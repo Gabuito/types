@@ -24,7 +24,9 @@ export function withHistory<T>(use: (folder: string) => T): T {
   } else {
     git("worktree", "add", "-q", "--detach", "--no-checkout", folder, "HEAD");
     git("-C", folder, "checkout", "-q", "--orphan", temporary);
-    git("-C", folder, "rm", "-rqf", "--cached", "--ignore-unmatch", ".");
+    // A branch nasce vazia, sem os arquivos do código.
+    git("-C", folder, "read-tree", "--empty");
+    git("-C", folder, "clean", "-ffdxq");
   }
   try {
     return use(folder);

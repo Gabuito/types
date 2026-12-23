@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { timeChart } from "./chart.ts";
 import { type Entry, type Regression, toEntry } from "./history.ts";
-import type { Results } from "./model.ts";
+import { type Results, typesTotals } from "./model.ts";
 import { decimal, headline, measureTable, platformName, summarize } from "./summary.ts";
 
 // Registro de uma validação, guardado em commits/COMMIT/ na branch historico.
@@ -12,8 +12,18 @@ export interface Validation {
   tree: string;
   date: string;
   approved: boolean;
-  steps: { name: string; ok: boolean; detail: string }[];
+  // "ok" é null quando a etapa não rodou.
+  steps: { name: string; ok: boolean | null; detail: string }[];
   results: Results[];
+}
+
+// "Aprovado" só quando toda verificação da Types passou de fato.
+export function verdict({ approved, results }: Validation): string {
+  if (!approved) return "Reprovado";
+  const totals = results.map((result) => typesTotals(result.checks));
+  const passed = totals.reduce((sum, item) => sum + item.pass, 0);
+  const all = totals.reduce((sum, item) => sum + item.total, 0);
+  return passed === all ? "Aprovado" : `Pode juntar, com a Types pendente (${passed} de ${all} verificações passaram)`;
 }
 
 const system = (platform: string) => platformName[platform] ?? platform;
@@ -47,10 +57,10 @@ export function writeValidation(folder: string, validation: Validation, regressi
   const target = join(folder, "commits", validation.commit);
   mkdirSync(target, { recursive: true });
   writeFileSync(join(target, "validacao.json"), `${JSON.stringify(validation, null, 2)}\n`);
-  const lines = [`# ${validation.approved ? "Aprovado" : "Reprovado"}: ${validation.commit.slice(0, 7)}`, ""];
+  const lines = [`# ${verdict(validation)}: ${validation.commit.slice(0, 7)}`, ""];
   lines.push(`Validado no host da sessão em ${validation.date} (UTC).`, "", "| Etapa | Situação | Detalhe |", "| --- | --- | --- |");
   for (const { name, ok, detail } of validation.steps) {
-    lines.push(`| ${name} | ${ok ? "✅ passou" : "❌ falhou"} | ${detail.replaceAll("|", "\\|").replaceAll("\n", " ")} |`);
+    lines.push(`| ${name} | ${ok === null ? "⬜ não rodou" : ok ? "✅ passou" : "❌ falhou"} | ${detail.replaceAll("|", "\\|").replaceAll("\n", " ")} |`);
   }
   lines.push("", "## Regressões de desempenho", "", regressionTable(regressions), "");
   lines.push(...validation.results.map(summarize));

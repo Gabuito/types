@@ -1,5 +1,6 @@
-// Lança a versão escrita em VERSION, com os mesmos arquivos que a validação testou.
-// node tools/release.ts [--dry-run]
+// Prepara em out/release/ a versão escrita em VERSION, com os mesmos arquivos que a
+// validação testou. Com --publish, também cria a versão no GitHub.
+// node tools/release.ts [--publish]
 //
 // Uma versão final exige todas as verificações da Types aprovadas nos dois sistemas.
 // Uma prévia, como 0.1.0-previa.1, pode ter verificações que não rodaram, e as lista.
@@ -12,7 +13,7 @@ import { run } from "./lib/process.ts";
 import type { Validation } from "./lib/report.ts";
 import { headline, platformName } from "./lib/summary.ts";
 
-const { values: options } = parseArgs({ options: { "dry-run": { type: "boolean", default: false } } });
+const { values: options } = parseArgs({ options: { publish: { type: "boolean", default: false } } });
 const repository = "Gabuito/types";
 
 function api(...args: string[]): string {
@@ -77,10 +78,11 @@ writeFileSync(join(out, "SHA256SUMS"), sums);
 files.push("SHA256SUMS");
 notes.push("", `[Validação completa](https://github.com/${repository}/blob/historico/commits/${commit}/README.md)`);
 const body = notes.join("\n");
+writeFileSync(join(out, "notes.md"), `${body}\n`);
 console.log(body);
 console.log(sums);
 
-if (!options["dry-run"]) {
+if (options.publish) {
   // Fica como rascunho até todos os arquivos chegarem; ninguém vê uma versão pela metade.
   const fields = ["-f", `tag_name=${tag}`, "-f", `target_commitish=${commit}`, "-f", `name=Types ${version}`, "-f", `body=${body}`];
   const id = api(`repos/${repository}/releases`, ...fields, "-F", "draft=true", "-F", `prerelease=${preview}`, "--jq", ".id");

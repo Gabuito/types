@@ -15,6 +15,7 @@ import {
   describe,
   readEntries,
   regressionTable,
+  verdict,
   withResults,
   writeHistory,
   writeValidation,
@@ -58,14 +59,14 @@ function step(name: string, command: string[]): Promise<Step> {
 
 async function buildCompiler(): Promise<Step> {
   const name = "Compilador reproduzível";
-  if (!existsSync(join(root, "compiler", "build.sh"))) return { name, ok: true, detail: "ainda não há compilador" };
+  if (!existsSync(join(root, "compiler", "build.sh"))) return { name, ok: null, detail: "ainda não há compilador" };
   const build = join(root, "build");
   const first = mkdtempSync(join(tmpdir(), "types-build-"));
   try {
     for (const copy of [true, false]) {
       rmSync(build, { recursive: true, force: true });
       const built = await step(name, ["bash", "compiler/build.sh"]);
-      if (!built.ok) return built;
+      if (built.ok === false) return built;
       if (copy) cpSync(build, first, { recursive: true });
     }
     const same = run(["diff", "-r", first, build]);
@@ -106,7 +107,7 @@ async function validate(): Promise<Validation> {
     results.push(result);
     steps.push({ ...compared, detail: compared.ok ? compared.detail : result.problems.join("; ") });
   }
-  return { commit, tree, date: new Date().toISOString(), approved: steps.every((item) => item.ok), steps, results };
+  return { commit, tree, date: new Date().toISOString(), approved: steps.every((item) => item.ok !== false), steps, results };
 }
 
 // Um merge que não mudou nenhum arquivo em relação ao PR aprovado não precisa rodar de novo.
@@ -136,9 +137,9 @@ if (record) {
   });
 }
 
-console.log(`${validation.approved ? "APROVADO" : "REPROVADO"} ${commit}`);
+console.log(`${verdict(validation)}: ${commit}`);
 console.log(describe(validation));
-for (const { name, ok, detail } of validation.steps) if (!ok) console.log(`falhou: ${name}: ${detail}`);
+for (const { name, ok, detail } of validation.steps) if (ok === false) console.log(`falhou: ${name}: ${detail}`);
 console.log(`Regressões de desempenho: ${regressionTable(regressions)}`);
 if (record) console.log(`Registro: https://github.com/Gabuito/types/blob/historico/commits/${commit}/README.md`);
 if (!validation.approved) process.exitCode = 1;

@@ -1,0 +1,304 @@
+# Um caso por bloco. § marca a posição do erro e é retirado antes de compilar.
+# Sem "function main", o teste acrescenta uma main vazia no fim.
+=== T0101 caractere inválido
+function f(): void { let a: u8 = 1 §@ 2; }
+=== T0101 byte fora do ASCII
+function §é(): void { }
+=== T0101 string sem fim
+function f(): void { print(§"abc
+"); }
+=== T0101 escape desconhecido
+function f(): void { print(§"a\q"); }
+=== T0101 escape hexadecimal curto
+function f(): void { print(§"\x4"); }
+=== T0101 comentário sem fim
+function f(): void { }
+§/* nunca fecha
+=== T0101 número com sublinhado no fim
+const a: u32 = §1_;
+=== T0101 hexadecimal vazio
+const a: u32 = §0x;
+=== T0101 número colado em nome
+const a: u32 = §12abc;
+=== T0101 expoente vazio
+const a: f64 = §1e;
+=== T0102 sem ponto e vírgula
+function f(): void { let a: u8 = 1 §}
+=== T0102 instrução solta no arquivo
+§let a: u8 = 1;
+=== T0102 nome igual a palavra da gramática
+function f(): void { let §while: u8 = 1; }
+=== T0102 nome igual a um tipo
+function f(): void { let §u8: u8 = 1; }
+=== T0102 bloco sem chaves
+function f(): void { if (true) §return; }
+=== T0102 for sem ponto e vírgula
+function f(): void { for (let i: u8 = 0; i < 3§) { } }
+=== T0102 try sem chamada
+function f(): void { let a: u8 = try §1; }
+=== T0102 catch sem switch
+function f(): void { try { } catch (e) { §return; } }
+=== T0102 default não existe
+function f(): void { try { } catch (e) { switch (e.kind) { §default: return; } } }
+=== T0102 arquivo acaba no meio
+export function main(): void {
+§
+=== T0102 igualdade fraca não existe
+function f(): void { let a: boolean = 1 §== 2; }
+=== T0201 nome desconhecido
+function f(): u8 { return §x; }
+=== T0201 função desconhecida
+function f(): void { §g(); }
+=== T0201 fora do bloco em que foi declarado
+function f(): u8 { { const x: u8 = 1; } return §x; }
+=== T0201 uso na própria declaração
+function f(): void { const x: u8 = §x; }
+=== T0201 erro desconhecido em throws
+function f(): void throws §Nada { }
+=== T0201 erro desconhecido em throw
+function f(): void { throw new §Nada(); }
+=== T0202 duas funções
+function f(): void { }
+function §f(): void { }
+=== T0202 duas variáveis no bloco
+function f(): void { let a: u8 = 1; let §a: u8 = 2; }
+=== T0202 dois parâmetros
+function f(a: u8, §a: u8): void { }
+=== T0202 nome de função predefinida
+function §print(): void { }
+=== T0202 erro predefinido
+class §OutOfMemory extends Error {}
+=== T0202 variável igual a função predefinida
+function f(): void { let §free: u8 = 1; }
+=== T0203 atribuição a const
+function f(): void { const a: u8 = 1; §a = 2; }
+=== T0203 incremento de const
+function f(): void { const a: u8 = 1; §a++; }
+=== T0203 escrita em ref readonly
+function f(a: ref readonly u8[]): void { §a[0] = 1; }
+=== T0203 escrita em string
+function f(): void { const s: string = "abc"; §s[0] = 1; }
+=== T0203 constante global
+const a: u8 = 1;
+function f(): void { §a = 2; }
+=== T0301 any em variável
+function f(): void { let a: §any = 1; }
+=== T0301 any em parâmetro
+function f(a: §any): void { }
+=== T0301 any como retorno
+function f(): §any { return 1; }
+=== T0302 lados diferentes
+function f(a: u8, b: u32): u32 { return b §+ a; }
+=== T0302 u64 e usize são distintos
+function f(a: u64, b: usize): boolean { return a §=== b; }
+=== T0302 argumento
+function g(a: u8): void { }
+function f(a: u32): void { g(§a); }
+=== T0302 retorno
+function f(a: u32): u8 { return §a; }
+=== T0302 retorno de valor em void
+function f(): void { return §1; }
+=== T0302 condição não booleana
+function f(a: u32): void { if (§a) { } }
+=== T0302 literal com ponto em inteiro
+function f(): void { let a: u8 = §1.5; }
+=== T0302 resto de f64
+function f(a: f64): f64 { return a §% a; }
+=== T0302 bits de f64
+function f(a: f64): f64 { return a §& a; }
+=== T0302 comparação de string
+function f(a: string): boolean { return a §=== a; }
+=== T0302 menos em tipo sem sinal
+function f(a: u32): u32 { return §-a; }
+=== T0302 não lógico em número
+function f(a: u32): boolean { return !§a; }
+=== T0302 complemento de boolean
+function f(a: boolean): boolean { return §~a; }
+=== T0302 menor entre boolean
+function f(a: boolean): boolean { return a §< a; }
+=== T0302 índice com sinal
+function f(a: ref u8[], i: i32): u8 { return a[§i]; }
+=== T0302 índice f64
+function f(a: ref u8[]): u8 { return a[§1.0]; }
+=== T0302 own em let
+function f(): void throws OutOfMemory { let §a: own u8[] = try alloc<u8>(1); }
+=== T0302 const de const own
+function f(): void throws OutOfMemory { const a: own u8[] = try alloc<u8>(1); const b: own u8[] = §a; }
+=== T0302 own ignorado
+function f(): void throws OutOfMemory { §try alloc<u8>(1); }
+=== T0302 own temporário em ref
+function g(a: ref u8[]): void { }
+function f(): void throws OutOfMemory { g(§try alloc<u8>(1)); }
+=== T0302 union fora da main
+function f(): §0 | 2 { return 0; }
+=== T0302 retorno fora da união da main
+export function main(): 0 | 2 { return §1; }
+=== T0302 ref como tipo de variável
+function f(a: ref u8[]): void { const b: §ref u8[] = a; }
+=== T0302 vetor de tipo diferente
+function g(a: ref u16[]): void { }
+function f(a: ref u8[]): void { g(§a); }
+=== T0302 print de f64
+function f(a: f64): void { print(§a); }
+=== T0302 readInput em vetor de outro tipo
+function f(a: ref u16[]): void { const n: usize = try readInput(§a); }
+=== T0302 wrap de f64
+function f(a: f64): u8 { return wrap<u8>(§a); }
+=== T0302 void usado como valor
+function g(): void { }
+function f(): void { let a: u8 = §g(); }
+=== T0302 atribuição composta de tipos diferentes
+function f(a: u8): void { let b: u32 = 1; b §+= a; }
+=== T0302 length de número
+function f(a: u8): usize { return §a.length; }
+=== T0303 não cabe em u8
+const a: u8 = §256;
+=== T0303 não cabe em i8
+const a: i8 = §-129;
+=== T0303 positivo de i8
+const a: i8 = §128;
+=== T0303 não cabe em tipo nenhum
+const a: u64 = §18446744073709551616;
+=== T0303 negativo em sem sinal
+const a: u32 = §-1;
+=== T0304 print de literal
+function f(): void { print(§5); }
+=== T0304 wrap de literal
+function f(): void { const a: u8 = wrap<u8>(§300); }
+=== T0304 const sem tipo
+function f(): void { const a = §5; }
+=== T0304 dois literais comparados
+function f(): boolean { return §1 < 2; }
+=== T0305 argumento faltando
+function g(a: u8): void { }
+function f(): void { §g(); }
+=== T0305 argumento sobrando
+function g(): void { }
+function f(): void { §g(1); }
+=== T0305 free sem argumento
+function f(): void { §free(); }
+=== T0306 fim sem return
+function §f(a: boolean): u8 { if (a) { return 1; } }
+=== T0306 while com break
+function §f(): u8 { while (true) { break; } }
+=== T0306 break só do laço de fora
+function §f(a: boolean): u8 { for (;;) { while (true) { return 1; } if (a) { break; } } }
+=== T0308 break fora de laço
+function f(): void { §break; }
+=== T0308 continue no switch fora de laço
+class E extends Error {}
+function g(): void throws E { throw new E(); }
+function f(): void { try { try g(); } catch (e) { switch (e.kind) { case "E": §continue; } } }
+=== T0411 uso após return não, após passar sim
+function g(a: own u8[]): void { }
+function f(a: own u8[]): usize { g(a); return §a.length; }
+=== T0411 no mesmo chamado
+function g(a: own u8[], n: usize): void { }
+function f(a: own u8[]): void { g(a, §a.length); }
+=== T0411 duas vezes no mesmo chamado
+function g(a: own u8[], b: own u8[]): void { }
+function f(a: own u8[]): void { g(a, §a); }
+=== T0411 consumido em um ramo
+function g(a: own u8[]): void { }
+function f(a: own u8[], c: boolean): usize { if (c) { g(a); } return §a.length; }
+=== T0412 leitura após free
+function f(a: own u8[]): u8 { free(a); return §a[0]; }
+=== T0412 escrita após free
+function f(a: own u8[]): void { free(a); §a[0] = 1; }
+=== T0412 devolver após free
+function f(a: own u8[]): own u8[] { free(a); return §a; }
+=== T0413 free duplo
+function f(a: own u8[]): void { free(a); free(§a); }
+=== T0413 free duplo após ramo
+function f(a: own u8[], c: boolean): void { if (c) { free(a); } free(§a); }
+=== T0414 free em laço
+function f(a: own u8[]): void { while (true) { free(§a); } }
+=== T0414 free dentro de try
+class E extends Error {}
+function g(): void throws E { throw new E(); }
+function f(a: own u8[]): void { try { try g(); free(§a); } catch (e) { switch (e.kind) { case "E": return; } } }
+=== T0415 ref duas vezes
+function g(a: ref u8[], b: ref u8[]): void { }
+function f(a: ref u8[]): void { g(a, §a); }
+=== T0415 ref e leitura
+function g(a: ref u8[], n: usize): void { }
+function f(a: ref u8[]): void { g(a, §a.length); }
+=== T0415 leitura e depois ref
+function g(a: ref readonly u8[], b: ref u8[]): void { }
+function f(a: ref u8[]): void { g(a, §a); }
+=== T0415 consumir o emprestado
+function g(a: ref readonly u8[], b: own u8[]): void { }
+function f(a: own u8[]): void { g(a, §a); }
+=== T0416 free de ref
+function f(a: ref u8[]): void { free(§a); }
+=== T0416 devolver ref
+function f(a: ref u8[]): own u8[] { return §a; }
+=== T0416 passar ref a own
+function g(a: own u8[]): void { }
+function f(a: ref u8[]): void { g(§a); }
+=== T0501 dentro de try também exige
+class E extends Error {}
+function g(): void throws E { throw new E(); }
+function f(): void { try { §g(); } catch (e) { switch (e.kind) { case "E": return; } } }
+=== T0501 alloc sem try
+function f(): void { const a: own u8[] = §alloc<u8>(1); }
+=== T0502 export sem throws
+export function f(): void { const a: own u8[] = try §alloc<u8>(1); }
+=== T0502 throws incompleto
+class E extends Error {}
+class G extends Error {}
+function f(a: boolean): void throws E { if (a) { throw new E(); } throw new §G(); }
+=== T0503 try à toa
+function g(): void { }
+function f(): void { §try g(); }
+=== T0504 falta um erro
+class E extends Error {}
+function g(a: boolean): void { if (a) { throw new E(); } const x: own u8[] = try alloc<u8>(1); }
+function f(): void { try { try g(true); } catch (e) { §switch (e.kind) { case "E": return; } } }
+=== T0505 erro que não ocorre
+class E extends Error {}
+function g(): void { throw new E(); }
+function f(): void { try { try g(); } catch (e) { switch (e.kind) { case "E": return; case §"OutOfMemory": return; } } }
+=== T0506 case continua
+class E extends Error {}
+function g(): void { throw new E(); }
+function f(): void { try { try g(); } catch (e) { switch (e.kind) { §case "E": print("x"); } } }
+=== T0601 export sem uses
+export function f(): void { §print("x"); }
+=== T0601 efeito indireto
+function g(): void { print("x"); }
+export function f(): void uses io.in { §g(); }
+=== T0701 memória em raw
+raw x64 function f(a: u32 in eax): u32 in eax { §push eax }
+=== T0701 registrador preservado
+raw x64 function f(a: u32 in §ebx): u32 in eax { mov eax, ecx }
+=== T0701 larguras diferentes
+raw x64 function f(a: u32 in eax): u32 in eax { mov rax, §ecx }
+=== T0701 rótulo inexistente
+raw x64 function f(a: u32 in eax): u32 in eax { jmp §fora }
+=== ok nomes contextuais
+function f(length: u32, kind: u32): u32 { const x64: u32 = length + kind; return x64; }
+=== ok nome interno reusa externo
+function f(a: u32): u32 { { const a: u32 = 5; if (a > 3) { return a; } } return a; }
+=== ok menos literal
+const a: i8 = -128; const b: i64 = -9223372036854775808; const c: u64 = 18446744073709551615;
+=== ok leituras junto com ref readonly
+function g(a: ref readonly u8[], n: usize, b: ref readonly u8[], c: u8): void { }
+function f(a: own u8[]): void { g(a, a.length, a, a[0]); }
+=== ok return dentro de laço consome
+function f(a: own u8[]): own u8[] { while (true) { return a; } }
+=== ok ramo que sai não participa da junção
+function f(a: own u8[], c: boolean): usize { if (c) { free(a); return 0; } return a.length; }
+=== ok for sem condição não termina
+function f(): u8 { for (;;) { } }
+=== ok quebras CRLF e bloco seco
+function f(a:u8):u8{return a;}function g():u8{return f(1);}
+=== T0307 main ausente
+#nomain
+§function f(): void { }
+=== T0307 main sem export
+function §main(): void { }
+=== T0307 main com parâmetro
+export function §main(a: u8): void { }
+=== T0307 literal acima de 99
+export function main(): 0 | §100 { return 0; }

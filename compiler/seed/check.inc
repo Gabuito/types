@@ -135,17 +135,7 @@ fail_function:                          ; edi = code, rbx = function
 ; what is declared, and the body may do less.
 check_signature:
         push    r12
-        mov     eax, [rbx+F.ret]
-        and     eax, TY_MODE
-        mov     edi, 416
-        cmp     eax, TY_REF
-        jae     fail_function
-        cmp     dword [rbx+F.ret], TY_EXIT
-        jne     .t
-        cmp     qword [rbx+F.name], W_main
-        mov     edi, 302
-        jne     fail_function
-.t:     mov     r12, [rbx+F.throwdecl]
+        mov     r12, [rbx+F.throwdecl]
         mov     qword [rbx+F.throwdecl], 0
 .tl:    test    r12, r12
         jz      .uses
@@ -450,7 +440,9 @@ check_return:
 .none:  mov     rdi, rbx
         xor     edx, edx
         jmp     mismatch
-.value: cmp     esi, TY_EXIT
+.value: test    esi, esi
+        jz      .void
+        cmp     esi, TY_EXIT
         je      .exit
         cmp     esi, TY_OWN
         jb      check_as
@@ -466,6 +458,8 @@ check_return:
         jb      mismatch
         FAIL    416, rdi
 .r:     ret
+.void:  call    first_token
+        FAIL    302, rdi
 .exit:  mov     edx, TY_VOID
         cmp     dword [rdi+N.kind], E_INT
         jne     mismatch
@@ -575,6 +569,17 @@ check_assign:
         mov     eax, esi
         call    operator_ok
         jc      .noop
+        mov     r12d, esi
+        mov     rdi, [rbx+N.b]
+        call    untyped
+        je      .plain
+        mov     rdi, [rbx+N.b]
+        xor     esi, esi
+        call    check_expr
+        cmp     eax, r12d
+        jne     pair_mismatch
+        pop     r12
+        ret
 .plain: mov     rdi, [rbx+N.b]
         pop     r12
         jmp     check_as
@@ -794,25 +799,8 @@ check_pair:
         call    check_expr
         cmp     eax, r14d
         je      .r
-        ; different types: report at the operator
-        mov     r13d, eax
         mov     r12d, r14d
-        mov     r14d, [rbx+N.line]
-        mov     r15d, [rbx+N.col]
-        lea     rdi, [msgbuf]
-        mov     eax, r12d
-        call    put_type
-        lea     rsi, [w_and]
-        call    put_z
-        mov     eax, r13d
-        call    put_type
-        lea     rcx, [msgbuf]
-        mov     r8, rdi
-        sub     r8, rcx
-        mov     edi, 302
-        mov     esi, r14d
-        mov     edx, r15d
-        jmp     fail_at
+        jmp     pair_mismatch
 .right: mov     eax, r14d
         NOTNUM  eax, .operand
         mov     rdi, r13
@@ -830,6 +818,26 @@ check_pair:
 .operand:
         mov     rdi, rbx
         jmp     bad_operand
+
+; pair_mismatch: rbx = operation, r12d and eax = types of its sides, reported at the operator
+pair_mismatch:
+        mov     r13d, eax
+        mov     r14d, [rbx+N.line]
+        mov     r15d, [rbx+N.col]
+        lea     rdi, [msgbuf]
+        mov     eax, r12d
+        call    put_type
+        lea     rsi, [w_and]
+        call    put_z
+        mov     eax, r13d
+        call    put_type
+        lea     rcx, [msgbuf]
+        mov     r8, rdi
+        sub     r8, rcx
+        mov     edi, 302
+        mov     esi, r14d
+        mov     edx, r15d
+        jmp     fail_at
 w_and:  db " and ", 0
 
 ; check_expr: rdi = expression, esi = type for literals or 0. Returns eax = type.

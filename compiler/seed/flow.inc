@@ -240,9 +240,7 @@ flow_statement:                         ; rbx = statement
         call    may_throw
         jmp     .dead
 
-.break: mov     rdi, [fl_break]
-        cmp     qword [fl_reach], 0
-        je      .dead
+.break: mov     rdi, [fl_break]         ; counts even where it is never reached
         mov     qword [rdi+B.hit], 1
         call    join_add
         jmp     .dead
@@ -312,7 +310,7 @@ flow_loop:
         cmp     qword [rcx+N.val], 0
         je      .set
 .endless:
-        mov     rax, rdx
+        and     rax, rdx
 .set:   mov     [fl_reach], rax
         pop     rbx
         pop     rax

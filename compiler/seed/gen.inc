@@ -2606,6 +2606,7 @@ struc RL                        ; label of a raw function
 .next:  resq 1
 .name:  resq 1
 .label: resq 1
+.tok:   resq 1                  ; where it first appears
 endstruc
 
 ; gen_raw: rbx = function. r14 = current token, r12 = line of the current instruction.
@@ -2669,8 +2670,9 @@ gen_raw:
         jz      .close
         mov     rcx, [rax+RL.label]
         mov     rdx, [labels]
+        mov     r14, [rax+RL.tok]
         cmp     qword [rdx+rcx*8], 0
-        je      .badsig                 ; a jump to a label that does not exist
+        je      .bad                    ; a jump to a label that does not exist
         mov     rax, [rax+RL.next]
         jmp     .known
 .close: call    resolve_labels
@@ -2714,6 +2716,7 @@ raw_label:                              ; rdi = name. Returns eax = label
         pop     rdi
         mov     r8, rax
         mov     [r8+RL.name], rdi
+        mov     [r8+RL.tok], r14
         mov     rcx, [raw_labels]
         mov     [r8+RL.next], rcx
         mov     [raw_labels], r8

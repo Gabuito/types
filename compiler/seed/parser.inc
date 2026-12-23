@@ -253,6 +253,9 @@ parse_function:
 .notvoid:
         cmp     dword [r15], K_INT
         jne     .rtype
+        cmp     qword [r12+F.name], W_main
+        mov     edi, 302
+        jne     fail_token
         mov     dword [r12+F.ret], TY_EXIT
 .exit:  cmp     dword [r15], K_INT
         jne     syntax_error
@@ -270,9 +273,16 @@ parse_function:
 .badmain:
         mov     edi, 307
         jmp     fail_token
-.rtype: call    parse_type
+.rtype: push    r15
+        call    parse_type
+        pop     rcx
         mov     [r12+F.ret], eax
-        jmp     .throws
+        and     eax, TY_MODE            ; a function cannot return a ref
+        cmp     eax, TY_REF
+        jb      .throws
+        mov     r15, rcx
+        mov     edi, 416
+        jmp     fail_token
 .rawret:
         call    parse_scalar
         mov     [r12+F.ret], eax

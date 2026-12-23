@@ -1,0 +1,59 @@
+function crc32cStep(crc: u32, byte: u8): u32 {
+  let value: u32 = crc ^ u32(byte);
+  for (let bit: u32 = 0; bit < 8; bit++) {
+    if ((value & 1) === 1) {
+      value = (value >> 1) ^ 0x82f63b78;
+    } else {
+      value = value >> 1;
+    }
+  }
+  return value;
+}
+
+function checksum(data: ref readonly u8[]): u32 {
+  let crc: u32 = 0xffffffff;
+  for (let i: usize = 0; i < data.length; i++) {
+    crc = crc32cStep(crc, data[i]);
+  }
+  return crc ^ 0xffffffff;
+}
+
+// "123456789" é a entrada de conferência padrão: o resultado é 0xe3069283.
+function checkValue(): u32 throws OutOfMemory {
+  const digits: own u8[] = try alloc<u8>(9);
+  for (let i: usize = 0; i < 9; i++) {
+    digits[i] = u8(i + 49);
+  }
+  const crc: u32 = checksum(digits);
+  free(digits);
+  return crc;
+}
+
+function largeBuffer(): u32 throws OutOfMemory {
+  const size: usize = 67108864;
+  const data: own u8[] = try alloc<u8>(size);
+  let state: u32 = 1;
+  for (let i: usize = 0; i < size; i++) {
+    state = state ^ (state << 13);
+    state = state ^ (state >> 17);
+    state = state ^ (state << 5);
+    data[i] = u8(state & 0xff);
+  }
+  const crc: u32 = checksum(data);
+  free(data);
+  return crc;
+}
+
+// 3: faltou memória
+export function main(): 0 | 3 uses io.out {
+  try {
+    print(try checkValue());
+    print(try largeBuffer());
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        return 3;
+    }
+  }
+}

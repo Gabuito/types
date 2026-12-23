@@ -1,0 +1,12 @@
+export function main(): 0 | 3 {
+  try {
+    const values: own u8[] = try alloc<u8>(4);
+    free(values);
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        return 3;
+    }
+  }
+}

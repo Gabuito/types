@@ -1,0 +1,20 @@
+class Odd extends Error {}
+
+function half(value: u32): u32 throws Odd {
+  if (value % 2 === 1) {
+    throw new Odd();
+  }
+  return value / 2;
+}
+
+export function main(): 0 | 2 uses io.out {
+  try {
+    print(try half(4));
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "Odd":
+        return 2;
+    }
+  }
+}

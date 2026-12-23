@@ -58,6 +58,15 @@ Quando uma verificação passa pela primeira vez, o comparador pede para incluí
 
 Um PR só entra na `main` se o último commit dele estiver aprovado e a branch contiver a `main` atual. Depois de juntar, rode o comando de novo na `main`: como os arquivos são os mesmos, ele reaproveita o resultado e atualiza o histórico e os gráficos.
 
+## Quem junta um PR
+
+Cada thread junta o próprio PR quando a validação do último commit estiver aprovada. Precisa antes do acordo do coordenador do projeto qualquer mudança que:
+
+- altere garantias, escopo ou metas da linguagem;
+- retire ou afrouxe um teste, um resultado esperado, um item de `tests/required.json` ou o comparador.
+
+## Desempenho e limites do Wine
+
 As regressões de desempenho aparecem no resultado e no relatório, e não reprovam. Os limites são 3% em instruções, 10% no tamanho do binário e 25% no tempo relativo ao C `-O0`, que tem mais ruído.
 
 **Wine não é Windows.** Ele executa o mesmo binário PE, mas com outra implementação do `kernel32.dll`. Por isso os resultados aparecem como "Windows (Wine)". O WSL também não é testado.
@@ -65,6 +74,7 @@ As regressões de desempenho aparecem no resultado e no relatório, e não repro
 ## Lançar uma versão
 
 1. Mude o arquivo `VERSION` em um PR, valide e junte.
-2. Na `main`, rode `node tools/validate.ts` e `node tools/release.ts`.
+2. Na `main`, rode `node tools/validate.ts` e `node tools/release.ts`. Os arquivos ficam em `out/release/`.
+3. Publique com `node tools/release.ts --publish`, em um computador cujo `gh` possa criar versões. As sessões na nuvem não podem. A alternativa é criar a versão na página do GitHub, com os arquivos e o texto de `notes.md`.
 
-O lançamento recusa um commit sem validação aprovada ou um binário diferente do que foi testado, e publica os arquivos com somas SHA-256. Uma versão final exige tudo aprovado nos dois sistemas; uma prévia, como `0.1.0-previa.1`, lista o que falta.
+O comando recusa um commit sem validação aprovada ou um binário diferente do que foi testado, e gera as somas SHA-256. Uma versão final exige tudo aprovado nos dois sistemas; uma prévia, como `0.1.0-previa.1`, lista o que falta.

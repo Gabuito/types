@@ -172,6 +172,7 @@ Todo programa tem `export function main()`, sem parâmetros e sem `throws`. O re
 | 101 | Defeito em execução |
 | 102 | CPU sem um recurso exigido |
 | 103 | `types0 run` com programa que não compila |
+| 104 | `types0 run` com recurso de Types-0 que o compilador ainda não implementa |
 
 ### Defeitos
 
@@ -216,7 +217,8 @@ types0 build arquivo.ty -o saida [--target linux-x64 | windows-x64] [--debug-all
 types0 run   arquivo.ty [--debug-alloc]
 ```
 
-- `check` e `build` saem com 0 em sucesso, 1 se o programa tem erro e 2 em erro de uso ou de arquivo. `run` sai com o código do programa.
+- `check` e `build` saem com 0 em sucesso, 1 se o programa tem erro, 2 em erro de uso ou de arquivo e 3 se o compilador ainda não implementa um recurso de Types-0 usado no programa. `run` sai com o código do programa, ou com 103 ou 104.
+- Os códigos 3 e 104 só existem durante a construção do compilador. Um compilador completo nunca os usa, e um compilador incompleto nunca recusa um programa válido com 1.
 - Sem `--target`, vale o sistema em que o compilador roda. O compilador de um sistema gera binários para os dois.
 - O mesmo programa e as mesmas opções geram sempre o mesmo binário, byte a byte.
 

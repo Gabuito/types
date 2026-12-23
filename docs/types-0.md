@@ -29,8 +29,12 @@ Todo programa Types-0 é um programa Types. O que não aparece aqui não existe 
 
 - Não há conversão implícita entre tipos. Os dois lados de um operador têm o mesmo tipo.
 - Um literal numérico assume o tipo exigido pelo contexto. Se não couber nele, ou se não houver contexto, é erro de compilação.
+  - Em uma conversão como `u64(5)`, o contexto é o tipo de destino. Em um índice e no argumento de `alloc`, é `usize`. Em um operador, é o tipo do outro lado.
+  - `print(5)` e `wrap<u8>(300)` não têm contexto: `T0304`.
+  - Um literal inteiro pode assumir `f64`. Um literal com ponto ou expoente só pode ser `f64`; em outro contexto, `T0302`.
 - `const` e `let` podem omitir o tipo quando o valor inicial o determina.
 - `any` é recusado com `T0301`.
+- Uma `string` aceita `s.length`, do tipo `usize`, e `s[i]`, do tipo `u8` e só para ler.
 - Uma `string` pode ser passada onde se espera `ref readonly u8[]`.
 
 ### Conversões
@@ -121,7 +125,7 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 - As palavras da gramática, os tipos e as funções predefinidas não podem ser redeclarados. `<` depois de `alloc` ou `wrap` sempre abre o tipo.
 - Um `-` logo antes de um literal faz parte dele. Assim, `-128` é um `i8` válido.
 - Um nome não pode ser declarado duas vezes no mesmo bloco. Um bloco interno pode reusar um nome externo.
-- Todo caminho de uma função que não é `void` termina em `return` ou `throw`.
+- Todo caminho de uma função que não é `void` termina em `return` ou `throw`. Um `while (true)` ou um `for` sem condição, sem `break` que saia dele, conta como caminho que não continua.
 - Um índice pode ter qualquer tipo inteiro sem sinal. Fora de `0 <= i < length`, `D0001`. `length` é `usize`.
 
 ### Memória
@@ -129,7 +133,9 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 - `alloc<T>(n)` devolve um `own T[]` com `n` elementos zerados e lança `OutOfMemory`. `n` tem qualquer tipo inteiro sem sinal. Um tamanho total que não caiba em 64 bits também é `OutOfMemory`. `alloc<T>(0)` é válido.
 - Uma variável `own` só pode ser `const`. Um parâmetro `own` segue as mesmas regras de uma variável declarada no início da função.
 - Ela é **consumida** por `free(x)`, por `return x` ou ao ser passada a um parâmetro `own`. Usá-la depois é erro de compilação.
-- Passá-la a um parâmetro `ref` a empresta durante a chamada. Na mesma chamada, um vetor emprestado por `ref` não pode aparecer em outro argumento. Por `ref readonly`, pode aparecer em outros `ref readonly`.
+- Um valor `own` recém-criado por uma chamada só pode iniciar uma `const`, ser devolvido por `return` ou ser passado a um parâmetro `own`. Ignorá-lo, passá-lo a um `ref` ou usá-lo em `?:` é `T0302`. Também são `T0302` um `own` em `let` e `const b = a` com `a` do tipo `own`.
+- Em uma chamada, um argumento `own` conta como consumido a partir da sua posição: em `f(a, a.length)`, o segundo uso é `T0411`. Se um argumento seguinte lançar, o compilador libera os `own` já avaliados.
+- Passá-la a um parâmetro `ref` a empresta durante a chamada. Na mesma chamada, um vetor emprestado por `ref` não pode aparecer em outro argumento. Por `ref readonly`, os outros argumentos podem lê-lo, como em `a.length` ou `a[0]`, e emprestá-lo por `ref readonly`, mas não consumi-lo nem emprestá-lo por `ref`. A violação é `T0415`.
 - Um parâmetro `ref` pode ser emprestado adiante, mas não consumido, devolvido nem guardado. Um `ref readonly` só pode ser emprestado como `ref readonly`.
 - Ao sair do escopo por qualquer caminho (`return`, `break`, `continue`, `throw` ou erro propagado), o compilador libera toda variável `own` ainda não consumida, na ordem inversa da declaração.
 - Se um ramo de um `if` consome uma variável e o outro não, ela conta como consumida depois da junção, e o compilador a libera no fim do ramo que não a consumiu. Um `if` sem `else` tem um `else` vazio. Ramos que saem da função ou do laço não participam da junção. A mesma regra vale entre os `case` de um `catch` e o bloco `try`.
@@ -141,7 +147,7 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 - O compilador deduz os erros de cada função. Uma função `export` que lança precisa declará-los em `throws`; nas outras a declaração é opcional. Se houver declaração, todo erro que pode sair precisa estar nela.
 - Toda chamada que pode lançar exige `try` antes dela, inclusive dentro de um bloco `try`. `try` antes de uma chamada que não lança é erro.
 - O `switch` do `catch` cobre exatamente os erros que o bloco pode lançar: faltar ou sobrar um é erro, e não há `default`.
-- Um `case` com instruções não continua no seguinte: precisa terminar em `return`, `throw`, `break` ou `continue`. `break` sai do `switch`.
+- Um `case` com instruções não continua no seguinte. Todo `case` assim, inclusive o último, precisa terminar em `return`, `throw`, `break` ou `continue`. `break` sai do `switch`.
 
 ### Efeitos
 
@@ -172,7 +178,7 @@ Todo programa tem `export function main()`, sem parâmetros e sem `throws`. O re
 | 101 | Defeito em execução |
 | 102 | CPU sem um recurso exigido |
 | 103 | `types0 run` com programa que não compila |
-| 104 | `types0 run` com recurso de Types-0 que o compilador ainda não implementa |
+| 104 | `types0 run` com recurso não implementado ou limite interno excedido |
 
 ### Defeitos
 
@@ -217,8 +223,8 @@ types0 build arquivo.ty -o saida [--target linux-x64 | windows-x64] [--debug-all
 types0 run   arquivo.ty [--debug-alloc]
 ```
 
-- `check` e `build` saem com 0 em sucesso, 1 se o programa tem erro, 2 em erro de uso ou de arquivo e 3 se o compilador ainda não implementa um recurso de Types-0 usado no programa. `run` sai com o código do programa, ou com 103 ou 104.
-- Os códigos 3 e 104 só existem durante a construção do compilador. Um compilador completo nunca os usa, e um compilador incompleto nunca recusa um programa válido com 1.
+- `check` e `build` saem com 0 em sucesso, 1 se o programa tem erro, 2 em erro de uso ou de arquivo e 3 se o programa usa um recurso de Types-0 que o compilador não implementa ou passa de um limite interno dele. `run` sai com o código do programa, ou com 103 ou 104.
+- Um programa válido nunca é recusado com 1. Um compilador completo implementa todos os recursos, então só usa 3 e 104 para limites internos, que precisam estar documentados.
 - Sem `--target`, vale o sistema em que o compilador roda. O compilador de um sistema gera binários para os dois.
 - O mesmo programa e as mesmas opções geram sempre o mesmo binário, byte a byte.
 
@@ -262,14 +268,23 @@ Linha e coluna começam em 1, e a coluna conta bytes. `code`, `at` e `error` sã
 | `T0601` | `undeclared_effect` | Efeito ausente de `uses` |
 | `T0701` | `invalid_raw` | Instrução, operando ou registrador não aceito |
 
-A posição é a do uso que causou o erro. Em `T0413`, por exemplo, é a do segundo `free`.
+A posição é a do uso que causou o erro:
+
+- Em `T0413`, é a do segundo `free`.
+- Em `T0302` por contexto, é o início da expressão. Por operador com lados de tipos diferentes, é o operador.
+
+Outros casos:
+
+- Declarar um nome igual a uma palavra da gramática é `T0102`. Igual a uma função ou a um erro predefinido, é `T0202`.
+- Um literal que não cabe em nenhum tipo é `T0303`.
+- Um retorno como `0 | 2` fora de `main` é `T0302`.
 
 ### Alocação em teste
 
 Um programa gerado com `--debug-alloc` tem dois comportamentos a mais:
 
 - Se a variável de ambiente `TYPES_FAIL_ALLOC` for `N`, a enésima chamada a `alloc`, contada a partir de 1, lança `OutOfMemory`.
-- Ao terminar sem defeito, escreve na saída de erro `alloc live=<bytes> peak=<bytes> count=<chamadas>`. Um programa correto termina com `live=0`.
+- Ao terminar sem defeito, escreve na saída de erro `alloc live=<bytes> peak=<bytes> count=<chamadas>`. Um programa correto termina com `live=0`. Os bytes são `n` vezes o tamanho de `T`, sem cabeçalho nem arredondamento, para serem iguais nos dois sistemas.
 
 ## 8. Fora de Types-0
 

@@ -1,0 +1,13 @@
+export function main(): 0 | 3 uses io.out {
+  try {
+    const values: own u8[] = try alloc<u8>(4);
+    free(values);
+    print(values[0]); //~ T0412 use_after_free
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        return 3;
+    }
+  }
+}

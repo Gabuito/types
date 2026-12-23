@@ -1,0 +1,54 @@
+class Empty extends Error {}
+class NotDigit extends Error {}
+class TooLarge extends Error {}
+
+// Lê um número de 0 a 255 e mostra o dobro.
+function parseByte(text: ref readonly u8[], length: usize): u32 throws Empty | NotDigit | TooLarge {
+  if (length === 0) {
+    throw new Empty();
+  }
+  let value: u32 = 0;
+  for (let i: usize = 0; i < length; i++) {
+    if (text[i] < 48 || text[i] > 57) {
+      throw new NotDigit();
+    }
+    value = value * 10 + u32(text[i] - 48);
+    if (value > 255) {
+      throw new TooLarge();
+    }
+  }
+  return value;
+}
+
+function readByte(): u32 throws OutOfMemory | ReadFailed | Empty | NotDigit | TooLarge uses io.in {
+  const text: own u8[] = try alloc<u8>(64);
+  let length: usize = try readInput(text);
+  if (length > 0 && text[length - 1] === 10) {
+    length--;
+  }
+  return try parseByte(text, length);
+}
+
+// 2: não é um número, 3: faltou memória, 4: vazio, 5: maior que 255, 6: falha de leitura
+export function main(): 0 | 2 | 3 | 4 | 5 | 6 uses io.in, io.out {
+  try {
+    print((try readByte()) * 2);
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "NotDigit":
+        print("not a digit");
+        return 2;
+      case "OutOfMemory":
+        return 3;
+      case "Empty":
+        print("empty");
+        return 4;
+      case "TooLarge":
+        print("too large");
+        return 5;
+      case "ReadFailed":
+        return 6;
+    }
+  }
+}

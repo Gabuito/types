@@ -1,0 +1,429 @@
+// Compara a Types com as versões de referência em C e TypeScript.
+// Uso e contrato com o compilador: docs/contrato.md
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpus } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import {
+  type Check,
+  type Implementation,
+  type Measure,
+  type Results,
+  findProblems,
+  implementations,
+  median,
+  quantile,
+} from "./lib/model.ts";
+import { type Outcome, run } from "./lib/process.ts";
+import { summarize } from "./lib/summary.ts";
+
+const root = resolve(import.meta.dirname, "..");
+const windows = process.platform === "win32";
+const platform = `${windows ? "windows" : process.platform}-${process.arch}`;
+const exe = windows ? ".exe" : "";
+
+const { values: options } = parseArgs({
+  options: {
+    program: { type: "string", multiple: true },
+    rounds: { type: "string", default: "5" },
+    compiler: { type: "string", default: join(root, "build", platform, `types0${exe}`) },
+    tests: { type: "string", default: join(root, "tests") },
+    out: { type: "string", default: join(root, "out") },
+    "no-benchmark": { type: "boolean", default: false },
+    help: { type: "boolean", default: false },
+  },
+});
+
+if (options.help) {
+  console.log(`node tools/compare.ts [opções]
+  --program NOME    só este programa ou recusa (pode repetir)
+  --rounds N        rodadas de medição (padrão 5; o CI usa 30 na main)
+  --no-benchmark    só confere resultados
+  --compiler ARQ    compilador a testar (padrão build/${platform}/types0${exe})
+  --tests PASTA     pasta dos testes (padrão tests)
+  --out PASTA       onde gravar results.json e summary.md (padrão out)`);
+  process.exit(0);
+}
+
+const rounds = Number(options.rounds);
+if (!Number.isInteger(rounds) || rounds < 1) throw new Error("--rounds precisa ser um inteiro positivo");
+const tests = resolve(options.tests);
+const out = resolve(options.out);
+const work = join(out, "work");
+const compiler = existsSync(options.compiler) ? resolve(options.compiler) : null;
+
+interface Case {
+  name: string;
+  stdin?: string;
+  exit: number;
+  stdout: string;
+  // Código do defeito que a Types precisa informar no stderr.
+  defect?: string;
+}
+
+interface Program {
+  proves: string;
+  cases: Case[];
+  benchmark: boolean;
+  allocates?: boolean;
+  outOfMemoryExit?: number;
+}
+
+const checks: Check[] = [];
+const measures: Measure[] = [];
+
+function record(id: string, subject: Check["subject"], problem: string | null): boolean {
+  checks.push(problem === null ? { id, subject, status: "pass" } : { id, subject, status: "fail", detail: problem });
+  return problem === null;
+}
+
+function notRun(id: string, detail: string): void {
+  checks.push({ id, subject: "types", status: "not-run", detail });
+}
+
+const quote = (text: string) => JSON.stringify(text.length > 200 ? `${text.slice(0, 200)}…` : text);
+
+function mismatch(outcome: Outcome, expected: Case): string | null {
+  const where = `caso ${expected.name}: `;
+  if (outcome.failure) return where + outcome.failure;
+  if (outcome.stdout !== expected.stdout) {
+    return `${where}saída ${quote(outcome.stdout)}, esperada ${quote(expected.stdout)}`;
+  }
+  if (outcome.exit !== expected.exit) return `${where}código ${outcome.exit}, esperado ${expected.exit}`;
+  return null;
+}
+
+function firstMismatch(command: string[], cases: Case[], subject: Check["subject"] = "reference"): string | null {
+  for (const item of cases) {
+    const outcome = run(command, item.stdin);
+    const problem = mismatch(outcome, item);
+    if (problem) return problem;
+    if (subject === "types" && item.defect) {
+      const line = new RegExp(`^defect ${item.defect} \\w+ at .+:\\d+:\\d+\\r?$`, "m");
+      if (!line.test(outcome.stderr)) return `caso ${item.name}: faltou "defect ${item.defect}" em ${quote(outcome.stderr)}`;
+    }
+  }
+  return null;
+}
+
+const unsupported = (outcome: Outcome) => !outcome.failure && outcome.exit === 3;
+
+function compilerProblem(outcome: Outcome): string {
+  const text = (outcome.stdout + outcome.stderr).trim();
+  return `compilador: ${outcome.failure ?? `código ${outcome.exit}`}${text ? `, ${quote(text)}` : ""}`;
+}
+
+interface Built {
+  outcome: Outcome;
+  file: string;
+  // Compilou e gravou o arquivo.
+  ok: boolean;
+}
+
+function build(source: string, name: string, extra: string[] = []): Built {
+  const file = join(work, `${name}${exe}`);
+  rmSync(file, { force: true });
+  const outcome = run([compiler!, "build", source, "-o", file, ...extra]);
+  return { outcome, file, ok: !outcome.failure && outcome.exit === 0 && existsSync(file) };
+}
+
+const memoryReport = /^alloc live=(\d+) peak=\d+ count=(\d+)\r?$/m;
+
+function checkMemory(name: string, source: string, program: Program): void {
+  const memoryId = `${name}/memory`;
+  const failureId = `${name}/alloc-failure`;
+  const plain = build(source, `${name}-memory`, ["--debug-alloc"]);
+  if (unsupported(plain.outcome)) {
+    notRun(memoryId, "--debug-alloc ainda não é suportado");
+    notRun(failureId, "depende de --debug-alloc");
+    return;
+  }
+  if (!plain.ok) {
+    record(memoryId, "types", compilerProblem(plain.outcome));
+    notRun(failureId, "depende de --debug-alloc");
+    return;
+  }
+
+  // Um defeito encerra o programa sem desfazer nada, então só saídas normais contam.
+  const normal = program.cases.filter((item) => item.exit !== 101);
+  let problem: string | null = null;
+  const allocations = new Map<Case, number>();
+  for (const item of normal) {
+    const outcome = run([plain.file], item.stdin);
+    problem ??= mismatch(outcome, item);
+    const report = memoryReport.exec(outcome.stderr);
+    if (!report) problem ??= `caso ${item.name}: não escreveu a linha alloc live=... peak=... count=...`;
+    else {
+      allocations.set(item, Number(report[2]));
+      if (report[1] !== "0") problem ??= `caso ${item.name}: ${report[1]} bytes ainda alocados`;
+    }
+  }
+  if (problem === null && Math.max(...allocations.values()) === 0) {
+    problem = "o relatório diz que o programa não aloca nada, mas ele aloca";
+  }
+  if (!record(memoryId, "types", problem)) {
+    notRun(failureId, "depende de um relatório de memória correto");
+    return;
+  }
+
+  const highest = Math.max(...allocations.values());
+  if (highest > 1000) {
+    record(failureId, "types", `${highest} alocações; o teste cobre no máximo 1000`);
+    return;
+  }
+  problem = null;
+  for (let n = 1; n <= highest && problem === null; n++) {
+    for (const [item, count] of allocations) {
+      if (n > count || problem !== null) continue;
+      const outcome = run([plain.file], item.stdin, { env: { TYPES_FAIL_ALLOC: String(n) } });
+      const where = `alloc ${n} falhou, caso ${item.name}: `;
+      if (outcome.failure) problem = where + outcome.failure;
+      else if (outcome.exit !== program.outOfMemoryExit) {
+        problem = `${where}código ${outcome.exit}, esperado ${program.outOfMemoryExit}`;
+      } else if (!item.stdout.startsWith(outcome.stdout)) problem = `${where}saída ${quote(outcome.stdout)}`;
+      else {
+        const live = memoryReport.exec(outcome.stderr)?.[1];
+        if (live !== "0") problem = `${where}${live ?? "?"} bytes ainda alocados`;
+      }
+    }
+  }
+  record(failureId, "types", problem);
+}
+
+function peakMemoryKb(command: string[], item: Case): number | undefined {
+  if (!existsSync("/usr/bin/time")) return undefined;
+  const outcome = run(["/usr/bin/time", "-f", "peak=%M", ...command], item.stdin);
+  const peak = /peak=(\d+)/.exec(outcome.stderr)?.[1];
+  return peak === undefined ? undefined : Number(peak);
+}
+
+// A contagem de instruções quase não varia entre rodadas, ao contrário do tempo.
+const valgrind = !windows && run(["valgrind", "--version"]).exit === 0;
+
+function countInstructions(command: string[], item: Case): number | undefined {
+  if (!valgrind) return undefined;
+  const tool = ["valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null"];
+  const outcome = run([...tool, ...command], item.stdin, { timeoutMs: 600_000 });
+  const total = /I\s+refs:\s+([\d,]+)/.exec(outcome.stderr)?.[1];
+  if (mismatch(outcome, item) || total === undefined) return undefined;
+  return Number(total.replaceAll(",", ""));
+}
+
+interface Runnable {
+  implementation: Implementation;
+  command: string[];
+  binary?: string;
+  compileMs?: number;
+}
+
+function benchmark(name: string, item: Case, runnables: Runnable[]): void {
+  const times = new Map(runnables.map((runnable) => [runnable, [] as number[]]));
+  const broken = new Map<Runnable, string>();
+  // Alternar as implementações espalha por todas elas o ruído da máquina.
+  for (let round = -1; round < rounds; round++) {
+    for (const [runnable, samples] of times) {
+      const outcome = run(runnable.command, item.stdin);
+      const problem = mismatch(outcome, item);
+      if (problem) broken.set(runnable, `rodada ${round + 1}: ${problem}`);
+      if (round >= 0) samples.push(outcome.ms);
+    }
+  }
+  for (const [runnable, samples] of times) {
+    const { implementation, command, binary, compileMs } = runnable;
+    const problem = broken.get(runnable);
+    if (problem) {
+      // Passou na conferência e falhou na medição: o resultado não é estável.
+      const id = implementation.startsWith("types-") ? `${name}/${implementation.slice(6)}` : `${name}/${implementation}`;
+      const check = checks.find((candidate) => candidate.id === id)!;
+      check.status = "fail";
+      check.detail = problem;
+      continue;
+    }
+    const measure: Measure = {
+      program: name,
+      implementation,
+      rounds,
+      medianMs: median(samples),
+      spreadMs: (quantile(samples, 0.75) - quantile(samples, 0.25)) / 2,
+    };
+    if (binary) measure.binaryBytes = statSync(binary).size;
+    if (compileMs !== undefined) measure.compileMs = compileMs;
+    const peak = peakMemoryKb(command, item);
+    if (peak !== undefined) measure.peakMemoryKb = peak;
+    if (implementation === "types-build") {
+      const instructions = countInstructions(command, item);
+      if (instructions !== undefined) measure.instructions = instructions;
+    }
+    measures.push(measure);
+  }
+}
+
+function checkProgram(name: string): void {
+  const folder = join(tests, "programs", name);
+  const program: Program = JSON.parse(readFileSync(join(folder, "test.json"), "utf8"));
+  const source = join(folder, "main.ty");
+  const runnables: Runnable[] = [];
+
+  for (const level of ["O0", "O2"] as const) {
+    const file = join(work, `${name}-${level}${exe}`);
+    const flags = ["-std=c17", `-${level}`, "-Wall", "-Wextra", "-Werror", "-ffp-contract=off"];
+    if (windows) flags.push("-D_CRT_SECURE_NO_WARNINGS");
+    const compiled = run(["clang", ...flags, join(folder, "ref.c"), "-o", file]);
+    const problem =
+      compiled.failure || compiled.exit !== 0
+        ? `clang: ${compiled.failure ?? quote(compiled.stderr)}`
+        : firstMismatch([file], program.cases);
+    if (record(`${name}/c-${level}`, "reference", problem)) {
+      runnables.push({ implementation: `c-${level}`, command: [file], binary: file, compileMs: compiled.ms });
+    }
+  }
+
+  const node = [process.execPath, join(folder, "ref.ts")];
+  if (record(`${name}/node`, "reference", firstMismatch(node, program.cases))) {
+    runnables.push({ implementation: "node", command: node });
+  }
+
+  if (!compiler) {
+    const reason = "não há compilador";
+    notRun(`${name}/build`, reason);
+    notRun(`${name}/run`, reason);
+    if (program.allocates) {
+      notRun(`${name}/memory`, reason);
+      notRun(`${name}/alloc-failure`, reason);
+    }
+  } else {
+    const built = build(source, `${name}-types`);
+    if (unsupported(built.outcome)) notRun(`${name}/build`, "o compilador ainda não suporta este programa");
+    else {
+      const problem = built.ok ? firstMismatch([built.file], program.cases, "types") : compilerProblem(built.outcome);
+      if (record(`${name}/build`, "types", problem)) {
+        const { file, outcome } = built;
+        runnables.push({ implementation: "types-build", command: [file], binary: file, compileMs: outcome.ms });
+      }
+    }
+    if (program.allocates) {
+      if (built.ok) checkMemory(name, source, program);
+      else {
+        notRun(`${name}/memory`, "o programa não compilou");
+        notRun(`${name}/alloc-failure`, "o programa não compilou");
+      }
+    }
+
+    const live = [compiler, "run", source];
+    const first = run(live, program.cases[0]!.stdin);
+    if (!first.failure && first.exit === 104) {
+      notRun(`${name}/run`, "o runner ainda não suporta este programa");
+    } else if (record(`${name}/run`, "types", firstMismatch(live, program.cases, "types"))) {
+      runnables.push({ implementation: "types-run", command: live });
+    }
+  }
+
+  if (program.benchmark && !options["no-benchmark"]) benchmark(name, program.cases[0]!, runnables);
+}
+
+// Linha marcada com "//~ T0000 nome_do_erro": onde e por que o compilador precisa recusar.
+function expectedError(source: string): { line: number; error: string } {
+  const lines = readFileSync(source, "utf8").split("\n");
+  const index = lines.findIndex((line) => line.includes("//~"));
+  const error = lines[index]?.split("//~")[1]?.trim();
+  if (!error) throw new Error(`${source}: falta a marca //~`);
+  return { line: index + 1, error };
+}
+
+function rejectionProblem(bad: string, good: string, checked: Outcome, accepted: Outcome): string | null {
+  // Sem o par correto, um compilador que recusa tudo seria aprovado.
+  if (accepted.failure || accepted.exit !== 0) return `recusou a versão correta: ${compilerProblem(accepted)}`;
+  if (checked.failure || checked.exit !== 1) return `deveria recusar com código 1; ${compilerProblem(checked)}`;
+
+  const expected = expectedError(bad);
+  const found: string[] = [];
+  let matches = false;
+  for (const line of checked.stdout.split("\n").filter((text) => text.trim())) {
+    let diagnostic: { code?: unknown; at?: unknown; error?: unknown };
+    try {
+      diagnostic = JSON.parse(line);
+    } catch {
+      return `linha que não é JSON: ${quote(line)}`;
+    }
+    const at = /:(\d+):\d+$/.exec(String(diagnostic.at))?.[1];
+    if (!diagnostic.code || !at) return `faltam "code" ou "at" em ${quote(line)}`;
+    const error = `${diagnostic.code} ${diagnostic.error}`;
+    found.push(`${error} na linha ${at}`);
+    matches ||= error === expected.error && Number(at) === expected.line;
+  }
+  if (!matches || found.length !== 1) {
+    return `esperado só ${expected.error} na linha ${expected.line}; veio ${found.join(", ") || "nada"}`;
+  }
+
+  const built = build(bad, "rejected");
+  if (built.outcome.failure || built.outcome.exit !== 1) return `build: ${compilerProblem(built.outcome)}`;
+  if (existsSync(built.file)) return "build gravou um binário de um programa recusado";
+  const live = run([compiler!, "run", bad]);
+  if (live.exit !== 103) return `run deveria sair com 103; ${compilerProblem(live)}`;
+  const goodBuild = build(good, "accepted");
+  if (!goodBuild.ok) return `build da versão correta: ${compilerProblem(goodBuild.outcome)}`;
+  return null;
+}
+
+function checkRejected(name: string): void {
+  const id = `rejected/${name}`;
+  if (!compiler) return notRun(id, "não há compilador");
+  const bad = join(tests, "rejected", name, "bad.ty");
+  const good = join(tests, "rejected", name, "good.ty");
+  const checked = run([compiler, "check", "--json", bad]);
+  const accepted = run([compiler, "check", "--json", good]);
+  if (unsupported(checked) || unsupported(accepted)) return notRun(id, "o compilador ainda não faz esta verificação");
+  record(id, "types", rejectionProblem(bad, good, checked, accepted));
+}
+
+function names(kind: string): string[] {
+  const folder = join(tests, kind);
+  return existsSync(folder) ? readdirSync(folder).sort() : [];
+}
+
+rmSync(out, { recursive: true, force: true });
+mkdirSync(work, { recursive: true });
+
+const wanted = options.program;
+const programs = names("programs").filter((name) => !wanted || wanted.includes(name));
+const rejected = names("rejected").filter((name) => !wanted || wanted.includes(name));
+const unknown = wanted?.filter((name) => !programs.includes(name) && !rejected.includes(name)) ?? [];
+if (unknown.length > 0 || programs.length + rejected.length === 0) {
+  throw new Error(`não há teste chamado ${unknown.join(", ") || "algum"} em ${tests}`);
+}
+
+for (const name of programs) {
+  console.error(`programa ${name}`);
+  checkProgram(name);
+}
+for (const name of rejected) {
+  console.error(`recusa ${name}`);
+  checkRejected(name);
+}
+
+const requiredByPlatform: Record<string, string[]> = JSON.parse(readFileSync(join(tests, "required.json"), "utf8"));
+const required = requiredByPlatform[platform];
+if (!required) throw new Error(`tests/required.json não tem a plataforma ${platform}`);
+const selected = [...programs, ...rejected];
+const applicable = wanted ? required.filter((id) => id.split("/").some((part) => selected.includes(part))) : required;
+
+const version = compiler ? run([compiler, "--version"]) : null;
+const results: Results = {
+  commit: process.env["COMMIT_SHA"] ?? run(["git", "-C", dirname(tests), "rev-parse", "HEAD"]).stdout.trim(),
+  date: new Date().toISOString(),
+  platform,
+  machine: cpus()[0]?.model ?? "?",
+  compiler: version && (version.exit === 0 ? version.stdout.trim() : "sem versão"),
+  checks,
+  measures: measures.sort(
+    (a, b) => implementations.indexOf(a.implementation) - implementations.indexOf(b.implementation),
+  ),
+  problems: findProblems(checks, applicable),
+};
+
+const summary = summarize(results);
+writeFileSync(join(out, "results.json"), `${JSON.stringify(results, null, 2)}\n`);
+writeFileSync(join(out, "summary.md"), summary);
+rmSync(work, { recursive: true, force: true });
+console.log(summary);
+if (results.problems.length > 0) process.exitCode = 1;

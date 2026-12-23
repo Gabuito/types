@@ -1,0 +1,13 @@
+{
+  "proves": "throws, catch e códigos de saída",
+  "cases": [
+    { "name": "valid", "stdin": "21\n", "exit": 0, "stdout": "42\n" },
+    { "name": "limit", "stdin": "255", "exit": 0, "stdout": "510\n" },
+    { "name": "letter", "stdin": "1x\n", "exit": 2, "stdout": "not a digit\n" },
+    { "name": "empty", "stdin": "", "exit": 4, "stdout": "empty\n" },
+    { "name": "too-large", "stdin": "256\n", "exit": 5, "stdout": "too large\n" }
+  ],
+  "benchmark": false,
+  "allocates": true,
+  "outOfMemoryExit": 3
+}

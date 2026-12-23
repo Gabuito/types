@@ -122,7 +122,7 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 ### Nomes e fluxo
 
 - Funções, erros e constantes globais são visíveis em todo o arquivo, em qualquer ordem.
-- As palavras da gramática, os tipos e as funções predefinidas não podem ser redeclarados. `<` depois de `alloc` ou `wrap` sempre abre o tipo.
+- As palavras da gramática, os tipos e as funções predefinidas não podem ser redeclarados. As exceções são `length`, `kind` e `x64`: só têm significado próprio depois de um ponto, em `e.kind` e depois de `raw`, e podem ser usadas como nomes. Instruções e registradores também só têm significado em funções `raw x64`. `<` depois de `alloc` ou `wrap` sempre abre o tipo.
 - Um `-` logo antes de um literal faz parte dele. Assim, `-128` é um `i8` válido.
 - Um nome não pode ser declarado duas vezes no mesmo bloco. Um bloco interno pode reusar um nome externo.
 - Todo caminho de uma função que não é `void` termina em `return` ou `throw`. Um `while (true)` ou um `for` sem condição, sem `break` que saia dele, conta como caminho que não continua.
@@ -145,6 +145,7 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 
 - `class Nome extends Error {}` declara um erro. Em Types-0 ele não tem campos nem mensagem. `OutOfMemory` e `ReadFailed` são predefinidos.
 - O compilador deduz os erros de cada função. Uma função `export` que lança precisa declará-los em `throws`; nas outras a declaração é opcional. Se houver declaração, todo erro que pode sair precisa estar nela.
+- A declaração é o contrato: quem chama precisa tratar todos os erros declarados, mesmo que o corpo lance menos. O que foi deduzido só vale para funções sem declaração.
 - Toda chamada que pode lançar exige `try` antes dela, inclusive dentro de um bloco `try`. `try` antes de uma chamada que não lança é erro.
 - O `switch` do `catch` cobre exatamente os erros que o bloco pode lançar: faltar ou sobrar um é erro, e não há `default`.
 - Um `case` com instruções não continua no seguinte. Todo `case` assim, inclusive o último, precisa terminar em `return`, `throw`, `break` ou `continue`. `break` sai do `switch`.
@@ -152,7 +153,7 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 ### Efeitos
 
 - `print`, `write` e `readInput` têm os efeitos da tabela abaixo; uma função `raw x64` tem os que declara.
-- `uses` segue a regra de `throws`: é deduzido, obrigatório em funções `export` e precisa cobrir tudo o que a função chama.
+- `uses` segue a regra de `throws`: é deduzido, obrigatório em funções `export` e precisa cobrir tudo o que a função chama. Quando declarado, é ele que vale para quem chama.
 - Efeitos conhecidos: `io.in`, `io.out` e `cpu.sse42`. Um programa que usa `cpu.sse42` verifica a CPU ao iniciar; se ela não tiver o recurso, termina com o código 102.
 
 ### Funções predefinidas

@@ -56,11 +56,13 @@ Quando uma verificação passa pela primeira vez, o comparador pede para incluí
 2. compara no Linux e depois no Wine, com 30 rodadas de medição;
 3. grava o resultado em `commits/COMMIT/` na branch [`historico`](../../../tree/historico), aprovado ou não.
 
-Um PR só entra na `main` se o último commit dele estiver aprovado e a branch contiver a `main` atual. Depois de juntar, rode o comando de novo na `main`: como os arquivos são os mesmos, ele reaproveita o resultado e atualiza o histórico e os gráficos.
+O resultado é **Reprovado**, **Pode juntar, com a Types pendente**, quando nada falhou mas alguma verificação não rodou, ou **Aprovado**, quando todas passaram.
+
+Um PR só entra na `main` se o último commit dele não estiver reprovado e a branch contiver a `main` atual. Depois de juntar, rode o comando de novo na `main`: como os arquivos são os mesmos, ele reaproveita o resultado e atualiza o histórico e os gráficos.
 
 ## Quem junta um PR
 
-Cada thread junta o próprio PR quando a validação do último commit estiver aprovada. Precisa antes do acordo do coordenador do projeto qualquer mudança que:
+Cada thread junta o próprio PR quando a validação do último commit não for reprovada. Precisa antes do acordo do coordenador do projeto qualquer mudança que:
 
 - altere garantias, escopo ou metas da linguagem;
 - retire ou afrouxe um teste, um resultado esperado, um item de `tests/required.json` ou o comparador.

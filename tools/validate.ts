@@ -15,6 +15,7 @@ import {
   describe,
   readEntries,
   regressionTable,
+  verdict,
   withResults,
   writeHistory,
   writeValidation,
@@ -136,7 +137,7 @@ if (record) {
   });
 }
 
-console.log(`${validation.approved ? "APROVADO" : "REPROVADO"} ${commit}`);
+console.log(`${verdict(validation)}: ${commit}`);
 console.log(describe(validation));
 for (const { name, ok, detail } of validation.steps) if (!ok) console.log(`falhou: ${name}: ${detail}`);
 console.log(`Regressões de desempenho: ${regressionTable(regressions)}`);

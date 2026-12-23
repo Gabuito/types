@@ -2,7 +2,7 @@ import { type Measure, type Results, type Status, implementations, typesTotals }
 
 const label: Record<Status, string> = { pass: "✅ passou", fail: "❌ falhou", "not-run": "⬜ não rodou" };
 
-export const platformName: Record<string, string> = { "linux-x64": "Linux", "windows-x64": "Windows" };
+export const platformName: Record<string, string> = { "linux-x64": "Linux", "windows-x64": "Windows", "windows-x64-wine": "Windows (Wine)" };
 
 export const decimal = (value: number, digits = 1) =>
   value.toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits });

@@ -1,8 +1,9 @@
 // Compara a Types com as versões de referência em C e TypeScript.
 // Uso e contrato com o compilador: docs/contrato.md
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
   type Check,
@@ -15,18 +16,18 @@ import {
   quantile,
 } from "./lib/model.ts";
 import { type Outcome, run } from "./lib/process.ts";
+import { startWine } from "./lib/wine.ts";
 import { summarize } from "./lib/summary.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const windows = process.platform === "win32";
-const platform = `${windows ? "windows" : process.platform}-${process.arch}`;
-const exe = windows ? ".exe" : "";
+const native = process.platform === "win32" ? "windows-x64" : "linux-x64";
 
 const { values: options } = parseArgs({
   options: {
     program: { type: "string", multiple: true },
     rounds: { type: "string", default: "5" },
-    compiler: { type: "string", default: join(root, "build", platform, `types0${exe}`) },
+    wine: { type: "boolean", default: false },
+    compiler: { type: "string" },
     tests: { type: "string", default: join(root, "tests") },
     out: { type: "string", default: join(root, "out") },
     "no-benchmark": { type: "boolean", default: false },
@@ -37,20 +38,43 @@ const { values: options } = parseArgs({
 if (options.help) {
   console.log(`node tools/compare.ts [opções]
   --program NOME    só este programa ou recusa (pode repetir)
-  --rounds N        rodadas de medição (padrão 5; o CI usa 30 na main)
+  --rounds N        rodadas de medição (padrão 5; a validação usa 30)
   --no-benchmark    só confere resultados
-  --compiler ARQ    compilador a testar (padrão build/${platform}/types0${exe})
+  --wine            testa os binários de Windows com o Wine, no Linux
+  --compiler ARQ    compilador a testar (padrão build/SISTEMA/types0)
   --tests PASTA     pasta dos testes (padrão tests)
   --out PASTA       onde gravar results.json e summary.md (padrão out)`);
   process.exit(0);
 }
+
+// O sistema para o qual os programas são compilados, e como os resultados o chamam.
+const target = options.wine ? "windows-x64" : native;
+const platform = options.wine ? "windows-x64-wine" : native;
+const windows = target === "windows-x64";
+const exe = windows ? ".exe" : "";
 
 const rounds = Number(options.rounds);
 if (!Number.isInteger(rounds) || rounds < 1) throw new Error("--rounds precisa ser um inteiro positivo");
 const tests = resolve(options.tests);
 const out = resolve(options.out);
 const work = join(out, "work");
-const compiler = existsSync(options.compiler) ? resolve(options.compiler) : null;
+const compilerFile = resolve(options.compiler ?? join(root, "build", target, `types0${exe}`));
+const compiler = existsSync(compilerFile) ? compilerFile : null;
+const wine = options.wine ? startWine() : null;
+
+// Comando que executa um programa do sistema testado.
+function launch(file: string, args: string[] = [], env: Record<string, string> = {}): string[] {
+  if (wine) return [...wine.prefix, ...Object.entries(env).map(([key, value]) => `${key}=${value}`), wine.loader, file, ...args];
+  if (Object.keys(env).length === 0) return [file, ...args];
+  return ["/usr/bin/env", ...Object.entries(env).map(([key, value]) => `${key}=${value}`), file, ...args];
+}
+
+// Caminho como o compilador testado o enxerga.
+const pathFor = (file: string) => (wine ? `Z:${file.replaceAll("/", "\\")}` : file);
+
+function compile(args: string[]): Outcome {
+  return run(launch(compiler!, args));
+}
 
 interface Case {
   name: string;
@@ -123,7 +147,7 @@ interface Built {
 function build(source: string, name: string, extra: string[] = []): Built {
   const file = join(work, `${name}${exe}`);
   rmSync(file, { force: true });
-  const outcome = run([compiler!, "build", source, "-o", file, ...extra]);
+  const outcome = compile(["build", pathFor(source), "-o", pathFor(file), ...extra]);
   return { outcome, file, ok: !outcome.failure && outcome.exit === 0 && existsSync(file) };
 }
 
@@ -149,7 +173,7 @@ function checkMemory(name: string, source: string, program: Program): void {
   let problem: string | null = null;
   const allocations = new Map<Case, number>();
   for (const item of normal) {
-    const outcome = run([plain.file], item.stdin);
+    const outcome = run(launch(plain.file), item.stdin);
     problem ??= mismatch(outcome, item);
     const report = memoryReport.exec(outcome.stderr);
     if (!report) problem ??= `caso ${item.name}: não escreveu a linha alloc live=... peak=... count=...`;
@@ -175,7 +199,7 @@ function checkMemory(name: string, source: string, program: Program): void {
   for (let n = 1; n <= highest && problem === null; n++) {
     for (const [item, count] of allocations) {
       if (n > count || problem !== null) continue;
-      const outcome = run([plain.file], item.stdin, { env: { TYPES_FAIL_ALLOC: String(n) } });
+      const outcome = run(launch(plain.file, [], { TYPES_FAIL_ALLOC: String(n) }), item.stdin);
       const where = `alloc ${n} falhou, caso ${item.name}: `;
       if (outcome.failure) problem = where + outcome.failure;
       else if (outcome.exit !== program.outOfMemoryExit) {
@@ -191,7 +215,7 @@ function checkMemory(name: string, source: string, program: Program): void {
 }
 
 function peakMemoryKb(command: string[], item: Case): number | undefined {
-  if (!existsSync("/usr/bin/time")) return undefined;
+  if (windows || !existsSync("/usr/bin/time")) return undefined;
   const outcome = run(["/usr/bin/time", "-f", "peak=%M", ...command], item.stdin);
   const peak = /peak=(\d+)/.exec(outcome.stderr)?.[1];
   return peak === undefined ? undefined : Number(peak);
@@ -268,18 +292,20 @@ function checkProgram(name: string): void {
     const file = join(work, `${name}-${level}${exe}`);
     const flags = ["-std=c17", `-${level}`, "-Wall", "-Wextra", "-Werror", "-ffp-contract=off"];
     if (windows) flags.push("-D_CRT_SECURE_NO_WARNINGS");
+    if (wine) flags.push("--target=x86_64-w64-mingw32");
     const compiled = run(["clang", ...flags, join(folder, "ref.c"), "-o", file]);
     const problem =
       compiled.failure || compiled.exit !== 0
         ? `clang: ${compiled.failure ?? quote(compiled.stderr)}`
-        : firstMismatch([file], program.cases);
+        : firstMismatch(launch(file), program.cases);
     if (record(`${name}/c-${level}`, "reference", problem)) {
-      runnables.push({ implementation: `c-${level}`, command: [file], binary: file, compileMs: compiled.ms });
+      runnables.push({ implementation: `c-${level}`, command: launch(file), binary: file, compileMs: compiled.ms });
     }
   }
 
+  // No Wine, o Node seria o mesmo do Linux e não acrescentaria nada.
   const node = [process.execPath, join(folder, "ref.ts")];
-  if (record(`${name}/node`, "reference", firstMismatch(node, program.cases))) {
+  if (!wine && record(`${name}/node`, "reference", firstMismatch(node, program.cases))) {
     runnables.push({ implementation: "node", command: node });
   }
 
@@ -295,10 +321,10 @@ function checkProgram(name: string): void {
     const built = build(source, `${name}-types`);
     if (unsupported(built.outcome)) notRun(`${name}/build`, "o compilador ainda não suporta este programa");
     else {
-      const problem = built.ok ? firstMismatch([built.file], program.cases, "types") : compilerProblem(built.outcome);
+      const problem = built.ok ? firstMismatch(launch(built.file), program.cases, "types") : compilerProblem(built.outcome);
       if (record(`${name}/build`, "types", problem)) {
         const { file, outcome } = built;
-        runnables.push({ implementation: "types-build", command: [file], binary: file, compileMs: outcome.ms });
+        runnables.push({ implementation: "types-build", command: launch(file), binary: file, compileMs: outcome.ms });
       }
     }
     if (program.allocates) {
@@ -309,7 +335,7 @@ function checkProgram(name: string): void {
       }
     }
 
-    const live = [compiler, "run", source];
+    const live = launch(compiler, ["run", pathFor(source)]);
     const first = run(live, program.cases[0]!.stdin);
     if (!first.failure && first.exit === 104) {
       notRun(`${name}/run`, "o runner ainda não suporta este programa");
@@ -358,7 +384,7 @@ function rejectionProblem(bad: string, good: string, checked: Outcome, accepted:
   const built = build(bad, "rejected");
   if (built.outcome.failure || built.outcome.exit !== 1) return `build: ${compilerProblem(built.outcome)}`;
   if (existsSync(built.file)) return "build gravou um binário de um programa recusado";
-  const live = run([compiler!, "run", bad]);
+  const live = compile(["run", pathFor(bad)]);
   if (live.exit !== 103) return `run deveria sair com 103; ${compilerProblem(live)}`;
   const goodBuild = build(good, "accepted");
   if (!goodBuild.ok) return `build da versão correta: ${compilerProblem(goodBuild.outcome)}`;
@@ -370,8 +396,8 @@ function checkRejected(name: string): void {
   if (!compiler) return notRun(id, "não há compilador");
   const bad = join(tests, "rejected", name, "bad.ty");
   const good = join(tests, "rejected", name, "good.ty");
-  const checked = run([compiler, "check", "--json", bad]);
-  const accepted = run([compiler, "check", "--json", good]);
+  const checked = compile(["check", "--json", pathFor(bad)]);
+  const accepted = compile(["check", "--json", pathFor(good)]);
   if (unsupported(checked) || unsupported(accepted)) return notRun(id, "o compilador ainda não faz esta verificação");
   record(id, "types", rejectionProblem(bad, good, checked, accepted));
 }
@@ -402,18 +428,19 @@ for (const name of rejected) {
 }
 
 const requiredByPlatform: Record<string, string[]> = JSON.parse(readFileSync(join(tests, "required.json"), "utf8"));
-const required = requiredByPlatform[platform];
-if (!required) throw new Error(`tests/required.json não tem a plataforma ${platform}`);
+const required = requiredByPlatform[target];
+if (!required) throw new Error(`tests/required.json não tem a plataforma ${target}`);
 const selected = [...programs, ...rejected];
 const applicable = wanted ? required.filter((id) => id.split("/").some((part) => selected.includes(part))) : required;
 
-const version = compiler ? run([compiler, "--version"]) : null;
+const version = compiler ? compile(["--version"]) : null;
 const results: Results = {
-  commit: process.env["COMMIT_SHA"] ?? run(["git", "-C", dirname(tests), "rev-parse", "HEAD"]).stdout.trim(),
+  commit: run(["git", "-C", root, "rev-parse", "HEAD"]).stdout.trim(),
   date: new Date().toISOString(),
   platform,
   machine: cpus()[0]?.model ?? "?",
   compiler: version && (version.exit === 0 ? version.stdout.trim() : "sem versão"),
+  compilerSha256: compiler && createHash("sha256").update(readFileSync(compiler)).digest("hex"),
   checks,
   measures: measures.sort(
     (a, b) => implementations.indexOf(a.implementation) - implementations.indexOf(b.implementation),

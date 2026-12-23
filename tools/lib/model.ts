@@ -32,6 +32,7 @@ export interface Results {
   platform: string;
   machine: string;
   compiler: string | null;
+  compilerSha256: string | null;
   checks: Check[];
   measures: Measure[];
   problems: string[];

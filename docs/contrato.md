@@ -1,6 +1,6 @@
 # Contrato entre o compilador e os testes
 
-A linguagem, os comandos, os códigos de saída e as mensagens do compilador estão em [`types-0.md`](types-0.md), que é a norma. Este documento trata das pastas, do comparador e do CI.
+A linguagem, os comandos, os códigos de saída e as mensagens do compilador estão em [`types-0.md`](types-0.md), que é a norma. Este documento trata das pastas, do comparador, da validação e das versões.
 
 ## Pastas
 
@@ -8,7 +8,7 @@ A linguagem, os comandos, os códigos de saída e as mensagens do compilador est
 | --- | --- |
 | `compiler/build.sh` | Constrói o compilador. Roda no Linux e precisa gerar os mesmos bytes toda vez |
 | `compiler/seed/` | A semente em Assembly |
-| `build/linux-x64/types0`, `build/windows-x64/types0.exe` | O que `build.sh` gera. O CI testa e publica esses mesmos arquivos |
+| `build/linux-x64/types0`, `build/windows-x64/types0.exe` | O que `build.sh` gera. A validação testa e o lançamento publica esses mesmos arquivos |
 | `tests/programs/NOME/` | Programa em Types (`main.ty`), referências (`ref.c`, `ref.ts`) e resultado esperado (`test.json`) |
 | `tests/rejected/NOME/` | Programa que o compilador precisa recusar (`bad.ty`) e a versão correta dele (`good.ty`) |
 | `tests/required.json` | O que já passou em cada sistema e não pode deixar de passar |
@@ -16,12 +16,14 @@ A linguagem, os comandos, os códigos de saída e as mensagens do compilador est
 
 ## Rodar
 
-Precisa de Node 24 e clang. No Linux, `valgrind` e `/usr/bin/time` acrescentam a contagem de instruções e o pico de memória.
+Tudo roda no host da sessão, que é Linux. Nada é testado na infraestrutura do GitHub.
 
 ```
+tools/setup-host.sh                                      # uma vez por host
 bash compiler/build.sh
-node tools/compare.ts --program fibonacci --no-benchmark
-node tools/compare.ts
+node tools/compare.ts --program fibonacci --no-benchmark # rápido, durante o trabalho
+node tools/compare.ts --wine --program fibonacci         # o binário de Windows, no Wine
+node tools/validate.ts                                   # tudo, antes de juntar um PR
 ```
 
 O comparador grava `out/results.json` e `out/summary.md`, e sai com 1 se algo bloquear.
@@ -36,7 +38,7 @@ O comparador grava `out/results.json` e `out/summary.md`, e sai com 1 se algo bl
 | `NOME/alloc-failure` | Cada `alloc`, ao falhar, leva ao código `outOfMemoryExit`, sem interrupção e com `live=0` |
 | `rejected/NOME` | `check` aponta só o erro marcado com `//~`, na mesma linha; `build` recusa sem gravar arquivo; `run` sai com 103; `good.ty` é aceito |
 
-As referências em C (`-O0` e `-O2`) e em TypeScript passam pelos mesmos casos. Se uma delas divergir, o CI falha.
+As referências em C (`-O0` e `-O2`) e em TypeScript passam pelos mesmos casos. Se uma delas divergir, a validação é reprovada. No Wine só rodam as versões em C, porque o Node seria o mesmo do Linux.
 
 ## Situações possíveis
 
@@ -44,17 +46,25 @@ As referências em C (`-O0` e `-O2`) e em TypeScript passam pelos mesmos casos. 
 - **Falhou:** rodou e deu outra coisa. Sempre bloqueia.
 - **Não rodou:** não há compilador, ou ele respondeu "ainda não implementado" (3 em `check` e `build`, 104 em `run`). Nunca conta como aprovado, nem como recusa correta.
 
-Quando uma verificação passa pela primeira vez, o comparador pede para incluí-la em `tests/required.json` no mesmo PR. Dali em diante, se ela falhar ou não rodar, o CI bloqueia.
+Quando uma verificação passa pela primeira vez, o comparador pede para incluí-la em `tests/required.json` no mesmo PR. Dali em diante, se ela falhar ou não rodar, a validação é reprovada. A lista `windows-x64` vale para o Wine.
 
-## CI
+## Validação
 
-- **CI aprovado** é o resultado exigido para juntar um PR.
-- **Types no Linux** e **Types no Windows** mostram quantas verificações passaram. Ficam cinza enquanto alguma não tiver rodado.
-- A cada commit da `main`, os resultados entram na branch [`historico`](../../../tree/historico), que tem o relatório com gráficos.
-- Uma regressão de desempenho abre uma issue, que se fecha sozinha quando some. Os limites são 3% em instruções, 10% no tamanho do binário e 25% no tempo relativo ao C `-O0`, que tem mais ruído.
+`node tools/validate.ts` exige que tudo esteja em um commit e, nesta ordem:
 
-O Linux do CI é o Ubuntu do GitHub. O WSL não é testado.
+1. confere os tipos e os testes das ferramentas, e constrói o compilador duas vezes, exigindo bytes idênticos;
+2. compara no Linux e depois no Wine, com 30 rodadas de medição;
+3. grava o resultado em `commits/COMMIT/` na branch [`historico`](../../../tree/historico), aprovado ou não.
+
+Um PR só entra na `main` se o último commit dele estiver aprovado e a branch contiver a `main` atual. Depois de juntar, rode o comando de novo na `main`: como os arquivos são os mesmos, ele reaproveita o resultado e atualiza o histórico e os gráficos.
+
+As regressões de desempenho aparecem no resultado e no relatório, e não reprovam. Os limites são 3% em instruções, 10% no tamanho do binário e 25% no tempo relativo ao C `-O0`, que tem mais ruído.
+
+**Wine não é Windows.** Ele executa o mesmo binário PE, mas com outra implementação do `kernel32.dll`. Por isso os resultados aparecem como "Windows (Wine)". O WSL também não é testado.
 
 ## Lançar uma versão
 
-Mude o arquivo `VERSION` em um PR. Depois que ele entra na `main`, o CI publica os binários testados, com somas SHA-256 e atestado de origem. Uma versão final exige tudo aprovado nos dois sistemas; uma prévia, como `0.1.0-previa.1`, lista o que falta.
+1. Mude o arquivo `VERSION` em um PR, valide e junte.
+2. Na `main`, rode `node tools/validate.ts` e `node tools/release.ts`.
+
+O lançamento recusa um commit sem validação aprovada ou um binário diferente do que foi testado, e publica os arquivos com somas SHA-256. Uma versão final exige tudo aprovado nos dois sistemas; uma prévia, como `0.1.0-previa.1`, lista o que falta.

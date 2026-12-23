@@ -30,7 +30,7 @@ export function findMeasure(entry: Entry, program: string, implementation: strin
   return entry.measures.find((item) => item.program === program && item.implementation === implementation);
 }
 
-// Os computadores do CI mudam de velocidade a cada execução. A razão contra o C,
+// Cada sessão pode cair em um computador diferente. A razão contra o C,
 // medido na mesma máquina e nas mesmas rodadas, cancela a maior parte disso.
 export function timeRatio(entry: Entry, program: string, implementation: string): number | undefined {
   const measured = findMeasure(entry, program, implementation);

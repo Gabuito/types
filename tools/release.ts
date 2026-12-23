@@ -1,64 +1,92 @@
-// Decide se há versão a lançar e prepara os arquivos.
-// node tools/release.ts PASTA_DOS_ARTEFATOS PASTA_DE_SAIDA
+// Lança a versão escrita em VERSION, com os mesmos arquivos que a validação testou.
+// node tools/release.ts [--dry-run]
 //
 // Uma versão final exige todas as verificações da Types aprovadas nos dois sistemas.
 // Uma prévia, como 0.1.0-previa.1, pode ter verificações que não rodaram, e as lista.
 import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Results } from "./lib/model.ts";
+import { parseArgs } from "node:util";
+import { git, root, withHistory } from "./lib/git.ts";
 import { run } from "./lib/process.ts";
+import type { Validation } from "./lib/report.ts";
 import { headline, platformName } from "./lib/summary.ts";
 
-const [artifacts, out] = process.argv.slice(2);
-if (!artifacts || !out) throw new Error("uso: node tools/release.ts ARTEFATOS SAIDA");
+const { values: options } = parseArgs({ options: { "dry-run": { type: "boolean", default: false } } });
+const repository = "Gabuito/types";
 
-const version = readFileSync(join(import.meta.dirname, "..", "VERSION"), "utf8").trim();
+function api(...args: string[]): string {
+  const outcome = run(["gh", "api", ...args]);
+  if (outcome.exit !== 0) throw new Error(`gh api ${args.join(" ")}: ${outcome.stdout}${outcome.stderr}`);
+  return outcome.stdout.trim();
+}
+
+const version = readFileSync(join(root, "VERSION"), "utf8").trim();
 if (!/^\d+\.\d+\.\d+(-[0-9a-z.]+)?$/.test(version)) throw new Error(`VERSION inválida: ${version}`);
+if (version === "0.0.0") throw new Error("VERSION ainda é 0.0.0: não há versão a lançar");
+const preview = version.includes("-");
+const tag = `v${version}`;
 
-function finish(values: Record<string, string>): void {
-  const lines = Object.entries(values).map(([key, value]) => `${key}=${value}\n`);
-  const output = process.env["GITHUB_OUTPUT"];
-  if (output) appendFileSync(output, lines.join(""));
-  console.log(lines.join(""));
-}
+const commit = git("rev-parse", "HEAD");
+git("fetch", "-q", "origin", "main");
+if (commit !== git("rev-parse", "FETCH_HEAD")) throw new Error("só o último commit da main pode ser lançado");
+if (git("ls-remote", "origin", `refs/tags/${tag}`) !== "") throw new Error(`${tag} já foi lançada`);
 
-function alreadyReleased(): boolean {
-  const { exit, stdout, stderr } = run(["gh", "api", `repos/${process.env["GITHUB_REPOSITORY"]}/releases/tags/v${version}`]);
-  if (exit === 0) return true;
-  if (/HTTP 404/.test(stdout + stderr)) return false;
-  throw new Error(`não consegui consultar as versões: ${stderr}`);
-}
+const validation = withHistory((folder): Validation | null => {
+  const file = join(folder, "commits", commit, "validacao.json");
+  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+});
+if (!validation) throw new Error("commit sem validação; rode node tools/validate.ts");
+if (!validation.approved) throw new Error("a validação deste commit foi reprovada");
 
-if (version === "0.0.0" || alreadyReleased()) {
-  finish({ publish: "false" });
-} else {
-  const preview = version.includes("-");
-  const platforms = ["linux-x64", "windows-x64"];
-  const notes = [`Types ${version}`, ""];
-  const sums: string[] = [];
-  mkdirSync(out, { recursive: true });
+const out = join(root, "out", "release");
+rmSync(out, { recursive: true, force: true });
+mkdirSync(out, { recursive: true });
+const notes = [`Types ${version}`, ""];
+const files: string[] = [];
+let sums = "";
 
-  for (const platform of platforms) {
-    const file = join(artifacts, `results-${platform}`, "results.json");
-    const results: Results = JSON.parse(readFileSync(file, "utf8"));
-    const missing = results.checks.filter((check) => check.subject === "types" && check.status !== "pass");
-    if (missing.length > 0 && !preview) {
-      throw new Error(`versão final com verificações sem aprovação no ${platform}: ${missing.map((c) => c.id).join(", ")}`);
-    }
-    notes.push(`- **${platformName[platform]}:** ${headline(results)}.`);
-    if (missing.length > 0) notes.push(`  Sem aprovação: ${missing.map((check) => check.id).join(", ")}.`);
-
-    const exe = platform.startsWith("windows") ? ".exe" : "";
-    const name = `types0-${version}-${platform}${exe}`;
-    const source = join(artifacts, "compiler", platform, `types0${exe}`);
-    copyFileSync(source, join(out, name));
-    sums.push(`${createHash("sha256").update(readFileSync(source)).digest("hex")}  ${name}\n`);
+for (const [platform, folder, exe] of [
+  ["linux-x64", "linux-x64", ""],
+  ["windows-x64-wine", "windows-x64", ".exe"],
+] as const) {
+  const results = validation.results.find((item) => item.platform === platform);
+  if (!results) throw new Error(`a validação não tem resultados de ${platform}`);
+  const missing = results.checks.filter((check) => check.subject === "types" && check.status !== "pass");
+  if (missing.length > 0 && !preview) {
+    throw new Error(`versão final com verificações sem aprovação em ${platform}: ${missing.map((c) => c.id).join(", ")}`);
   }
+  notes.push(`- **${platformName[platform]}:** ${headline(results)}.`);
+  if (missing.length > 0) notes.push(`  Sem aprovação: ${missing.map((check) => check.id).join(", ")}.`);
 
-  const repository = process.env["GITHUB_REPOSITORY"];
-  notes.push("", `Para conferir a origem de um arquivo: \`gh attestation verify ARQUIVO --repo ${repository}\`.`);
-  writeFileSync(join(out, "SHA256SUMS"), sums.join(""));
-  writeFileSync(join(out, "notes.md"), `${notes.join("\n")}\n`);
-  finish({ publish: "true", version, kind: preview ? "--prerelease" : "" });
+  if (results.compilerSha256 === null) {
+    if (!preview) throw new Error(`não há compilador para ${platform}`);
+    continue;
+  }
+  const content = readFileSync(join(root, "build", folder, `types0${exe}`));
+  const sha256 = createHash("sha256").update(content).digest("hex");
+  if (sha256 !== results.compilerSha256) throw new Error(`build/${folder} não é o arquivo que foi testado`);
+  const name = `types0-${version}-${folder}${exe}`;
+  writeFileSync(join(out, name), content);
+  files.push(name);
+  sums += `${sha256}  ${name}\n`;
+}
+if (files.length === 0) throw new Error("não há nenhum compilador para lançar");
+
+writeFileSync(join(out, "SHA256SUMS"), sums);
+files.push("SHA256SUMS");
+notes.push("", `[Validação completa](https://github.com/${repository}/blob/historico/commits/${commit}/README.md)`);
+const body = notes.join("\n");
+console.log(body);
+console.log(sums);
+
+if (!options["dry-run"]) {
+  // Fica como rascunho até todos os arquivos chegarem; ninguém vê uma versão pela metade.
+  const fields = ["-f", `tag_name=${tag}`, "-f", `target_commitish=${commit}`, "-f", `name=Types ${version}`, "-f", `body=${body}`];
+  const id = api(`repos/${repository}/releases`, ...fields, "-F", "draft=true", "-F", `prerelease=${preview}`, "--jq", ".id");
+  for (const name of files) {
+    const url = `https://uploads.github.com/repos/${repository}/releases/${id}/assets?name=${name}`;
+    api("-X", "POST", url, "-H", "Content-Type: application/octet-stream", "--input", join(out, name));
+  }
+  console.log(api("-X", "PATCH", `repos/${repository}/releases/${id}`, "-F", "draft=false", "--jq", ".html_url"));
 }

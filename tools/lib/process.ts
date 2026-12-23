@@ -41,5 +41,7 @@ export function run(command: string[], stdin = "", options: Options = {}): Outco
   else if (child.signal) outcome.failure = `morto por ${child.signal}`;
   // No Windows, uma falha grave aparece como código NTSTATUS, a partir de 0xC0000000.
   else if ((child.status ?? 0) >= 0xc0000000) outcome.failure = `falha 0x${child.status!.toString(16)}`;
+  // No Wine, uma falha grave vira um código comum, que poderia parecer o esperado.
+  else if (/^wine: /m.test(outcome.stderr)) outcome.failure = outcome.stderr.match(/^wine: .*/m)![0];
   return outcome;
 }

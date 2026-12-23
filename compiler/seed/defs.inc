@@ -4,6 +4,7 @@
 %define MAX_NAMES 0x8000
 %define HASH_SIZE 0x10000
 %define MAX_LABELS 0x10000
+%define MAX_TEMPS  0x2000
 %define MAX_FIXES  0x20000
 
 ; ---------------------------------------------------------------- types
@@ -114,7 +115,6 @@ endstruc
   %1 let
   %1 function
   %1 raw
-  %1 x64
   %1 throws
   %1 uses
   %1 if
@@ -129,14 +129,13 @@ endstruc
   %1 try
   %1 catch
   %1 switch
-  %1 kind
   %1 case
   %1 in
-  %1 length
   %1 true
   %1 false
 %endmacro
-; Predefined names: ordinary identifiers that cannot be declared again.
+; Predefined names: ordinary identifiers that cannot be declared again. From main on, they are
+; free for the program to use, and only listed here to have known numbers.
 %macro PREDEFINED 1
   %1 alloc
   %1 wrap
@@ -148,6 +147,9 @@ endstruc
   %1 OutOfMemory
   %1 ReadFailed
   %1 main
+  %1 length
+  %1 kind
+  %1 x64
 %endmacro
 
 %assign n 1
@@ -261,7 +263,6 @@ struc F
 .scope: resq 1                  ; last parameter symbol, for lookups
 .calls: resq 1                  ; list of C
 .syms:  resq 1                  ; every symbol, linked by S.all
-.nslots: resq 1                 ; upper bound of frame slots
 .addr:  resq 1                  ; address of its code
 .size:  resq 1
 .tok:   resq 1                  ; raw: first token of the body
@@ -284,6 +285,14 @@ endstruc
 ; ---------------------------------------------------------------- macros
 %macro EXPECT 1                 ; r15 = current token
         cmp     dword [r15], %1
+        jne     syntax_error
+        add     r15, T_size
+%endmacro
+
+%macro EXPECT_WORD 1            ; a word that is not reserved, by name number
+        cmp     dword [r15], K_IDENT
+        jne     syntax_error
+        cmp     dword [r15+T.val], %1
         jne     syntax_error
         add     r15, T_size
 %endmacro

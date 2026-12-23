@@ -189,8 +189,6 @@ check_function:
         mov     qword [scope_mark], 0
         mov     rax, [rbx+F.params]
         mov     [rbx+F.syms], rax
-        mov     eax, [rbx+F.nparam]
-        mov     [rbx+F.nslots], rax
         mov     qword [weight], 1
         mov     dword [in_try], 0
         mov     dword [in_loop], 0
@@ -417,7 +415,6 @@ check_decl:
         mov     rcx, [rdx+F.syms]
         mov     [rax+S.all], rcx
         mov     [rdx+F.syms], rax
-        inc     qword [rdx+F.nslots]
         mov     [rbx+N.d], rax
         pop     r12
         ret
@@ -1320,10 +1317,6 @@ check_arg:
 .r:     ret
 .own:   cmp     eax, esi
         jne     .notown
-        cmp     dword [rdi+N.kind], E_NAME
-        je      .r
-        mov     rcx, [cur_fn]           ; a temporary needs a place in the frame
-        inc     qword [rcx+F.nslots]
         ret
 .notown:
         cmp     eax, TY_REF

@@ -91,9 +91,12 @@ data_page:
         VAR g_throws
         VAR g_defects
         VAR g_slots
-        VAR g_frames
+        VAR g_prologue
+        VAR g_outgoing
+        VAR g_temps
+        VAR g_temps_made
+        VAR temps
         VAR g_ret
-        VAR g_big
         VAR g_nregs
         VAR g_nxmm
         VAR o_kind
@@ -373,6 +376,9 @@ prepare:                                ; memory in proportion to the source
         mov     rdi, MAX_FIXES*16
         call    pages
         mov     [fixes], rax
+        mov     rdi, MAX_TEMPS*4
+        call    pages
+        mov     [temps], rax
         mov     rdi, rbx
         shl     rdi, 8
         add     rdi, 0x40000

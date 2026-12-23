@@ -175,7 +175,7 @@ parse_function:
         jne     .fn
         mov     dword [r12+F.raw], 1
         add     r15, T_size
-        EXPECT  KW_x64
+        EXPECT_WORD W_x64
 .fn:    EXPECT  KW_function
         mov     eax, [r15+T.line]
         mov     [r12+F.line], eax
@@ -562,7 +562,7 @@ parse_statement:
         jne     fail_token
         add     r15, T_size
         EXPECT  P_dot
-        EXPECT  KW_kind
+        EXPECT_WORD W_kind
         EXPECT  P_rparen
         EXPECT  P_lbrace
         lea     r12, [rbx+N.b]
@@ -884,7 +884,7 @@ parse_unary:
         mov     [rax+N.a], rbx
         mov     rbx, rax
         add     r15, T_size
-        EXPECT  KW_length
+        EXPECT_WORD W_length
         jmp     .node
 
 parse_primary:

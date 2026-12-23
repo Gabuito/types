@@ -2,10 +2,12 @@
 ;
 ; An expression leaves its value in rax, or in xmm0 for f64. Integers narrower than 64 bits
 ; are always kept sign- or zero-extended to 64. rcx, rdx and xmm1 are scratch, and partial
-; results wait on the stack. The most used variables live in registers that calls preserve.
+; results wait in slots of the frame: generated code never moves rsp in the middle of a
+; function. The most used variables live in registers that calls preserve.
 ;
-; Calling convention of Types functions: arguments are pushed from left to right and removed
-; by the caller. A function that can throw returns the error number in edx, 0 for none.
+; Calling convention of Types functions: the last argument goes in rax or xmm0 and the others
+; at [rsp], [rsp+8] and so on, in order. A function that can throw returns the error number
+; in edx, 0 for none.
 ;
 ; rbx = current node, r15 = where the next byte of code goes.
 
@@ -176,44 +178,42 @@ gen_function:                           ; rbx = function
         mov     [g_throws], rax
         mov     [g_defects], rax
         mov     [g_slots], rax
-        mov     [g_frames], rax
+        mov     [g_outgoing], rax
+        mov     [g_temps], rax
+        mov     [g_temps_made], rax
         call    new_label
         mov     [g_ret], rax
         call    assign_registers
 
         EMIT    0x55, 0x48, 0x89, 0xe5  ; push rbp; mov rbp, rsp
-        mov     rax, [rbx+F.nslots]
-        lea     rax, [rax*8+(VAR_REGS+VAR_XMM+1)*8]
-        mov     qword [g_big], 0
-        cmp     rax, 4000
-        jb      .small
-        ; large frame: touch every page, so that an overflow always hits the guard page
-        mov     [g_big], rax
-        shr     rax, 12
-        inc     eax
-        mov     byte [r15], 0xb9        ; mov ecx, pages
-        mov     [r15+1], eax
-        add     r15, 5
-        EMIT    0x48, 0x81, 0xec, 0, 0x10, 0, 0  ; sub rsp, 4096
-        EMIT    0x83, 0x0c, 0x24, 0     ; or dword [rsp], 0
-        EMIT    0xff, 0xc9, 0x75, 0xf1  ; dec ecx; jnz
-.small: call    reset_stack
-
+        mov     [g_prologue], r15
+        EMIT    0x48, 0x81, 0xec, 0, 0, 0, 0    ; sub rsp, frame
         call    save_registers
-        ; parameters
+        ; parameters: all but the last are where the caller left them
         mov     r12, [rbx+F.params]
         mov     r13d, [rbx+F.nparam]
-        lea     r14d, [r13*8+8]
+        mov     r14d, 16
 .param: test    r13d, r13d
         jz      .body
+        cmp     r13d, 1
+        je      .plast
         mov     [r12+S.slot], r14
         cmp     dword [r12+S.reg], 0
         jl      .pown
         OPND_MEM 5, r14d
         call    load_symbol_register
+        jmp     .pown
+.plast: cmp     dword [r12+S.reg], 0
+        jge     .pstore
+        call    new_slot
+        cdqe
+        mov     [r12+S.slot], rax
+.pstore:
+        mov     rcx, r12
+        call    store_symbol
 .pown:  mov     rcx, r12
         call    chain_add
-        sub     r14d, 8
+        add     r14d, 8
         mov     r12, [r12+S.all]
         dec     r13d
         jmp     .param
@@ -232,44 +232,96 @@ gen_function:                           ; rbx = function
         je      .epilogue
         EMIT    0x31, 0xd2
 .epilogue:
+        call    drop_last_jump
         mov     rdi, [g_ret]
         call    bind
         call    restore_registers
-        EMIT    0xc9, 0xc3              ; leave; ret
+        push    r15
+        EMIT    0x48, 0x81, 0xc4, 0, 0, 0, 0    ; add rsp, frame
+        EMIT    0x5d, 0xc3              ; pop rbp; ret
 
         call    gen_throw_stubs
         call    gen_defect_stubs
         call    resolve_labels
         ; the size of the frame is known now
+        pop     rdx
+        mov     rcx, [g_prologue]
         mov     rax, [g_slots]
+        add     rax, [g_outgoing]
         shl     rax, 3
-        cmp     qword [g_big], 0
-        cmovne  rax, [g_big]
-        neg     eax
-        mov     rcx, [g_frames]
-.frame: test    rcx, rcx
-        jz      .r
-        mov     rdx, [rcx+FX.site]
-        mov     [rdx], eax
-        mov     rcx, [rcx+FX.next]
-        jmp     .frame
+        jz      .noframe
+        mov     [rdx+3], eax
+        mov     [rcx+3], eax
+        cmp     eax, 4096
+        jb      .r
+        ; large frame: a detour touches every page, so that an overflow always hits the
+        ; guard page
+        mov     rdx, r15
+        sub     rdx, rcx
+        sub     rdx, 5
+        mov     byte [rcx], 0xe9        ; jmp detour
+        mov     [rcx+1], edx
+        mov     word [rcx+5], 0x9066
+        push    rax
+        mov     edx, eax
+        shr     edx, 12
+        mov     byte [r15], 0xb9        ; mov ecx, pages
+        mov     [r15+1], edx
+        add     r15, 5
+        EMIT    0x48, 0x81, 0xec, 0, 0x10, 0, 0  ; sub rsp, 4096
+        EMIT    0x83, 0x0c, 0x24, 0     ; or dword [rsp], 0
+        EMIT    0xff, 0xc9, 0x75, 0xf1  ; dec ecx; jnz
+        pop     rax
+        and     eax, 4095
+        EMIT    0x48, 0x81, 0xec        ; sub rsp, rest
+        mov     [r15], eax
+        add     r15, 4
+        mov     rcx, [g_prologue]
+        add     rcx, 7
+        sub     rcx, r15
+        sub     rcx, 5
+        mov     byte [r15], 0xe9
+        mov     [r15+1], ecx
+        add     r15, 5
+        jmp     .r
+.noframe:                               ; 7-byte nops
+        mov     dword [rcx], 0x801f0f
+        mov     dword [rdx], 0x801f0f
 .r:     pop     r14
         pop     r13
         pop     r12
         pop     rbx
         ret
 
-; reset_stack: emits lea rsp, [rbp - frame]
-reset_stack:
-        EMIT    0x48, 0x8d, 0xa5
-        mov     edi, FX_size
-        call    arena
-        mov     [rax+FX.site], r15
-        mov     rcx, [g_frames]
-        mov     [rax+FX.next], rcx
-        mov     [g_frames], rax
-        add     r15, 4
-        ret
+; drop_last_jump: removes a jump to the end of the function that is its last instruction
+drop_last_jump:
+        mov     eax, [nfixes]
+        test    eax, eax
+        jz      .r
+        dec     eax
+        shl     rax, 4
+        add     rax, [fixes]
+        mov     rcx, [rax+8]
+        cmp     rcx, [g_ret]
+        jne     .r
+        mov     rcx, [rax]
+        lea     rdx, [rcx+4]
+        cmp     rdx, r15
+        jne     .r
+        cmp     byte [rcx-1], 0xe9
+        jne     .r
+        dec     dword [nfixes]
+        lea     rdx, [rcx-1]
+        mov     ecx, [nlabels]          ; labels at the old end move with it
+        mov     rax, [labels]
+.l:     dec     ecx
+        js      .cut
+        cmp     [rax+rcx*8], r15
+        jne     .l
+        mov     [rax+rcx*8], rdx
+        jmp     .l
+.cut:   mov     r15, rdx
+.r:     ret
 
 ; assign_registers: gives registers to the variables with the highest estimated use
 assign_registers:
@@ -279,7 +331,7 @@ assign_registers:
         xor     r13d, r13d              ; xmm registers given
 .again: mov     rcx, [rbx+F.syms]
         xor     edx, edx                ; best so far
-        mov     r8d, 2                  ; a register costs a save and a restore
+        mov     r8d, 4                  ; a register costs a save, a load and a restore
 .l:     test    rcx, rcx
         jz      .best
         cmp     dword [rcx+S.reg], 0
@@ -510,18 +562,54 @@ free_mask:                              ; rax = variables consumed on some paths
         pop     r12
 .z:     ret
 
-%macro PUSH_VALUE 1                     ; type in %1: keep rax or xmm0 on the stack
-        cmp     %1, TY_F64
-        jne     %%i
-        EMIT    0x66, 0x48, 0x0f, 0x7e, 0xc0    ; movq rax, xmm0
-%%i:    EMIT    0x50
+; Partial results: a stack of frame slots, reused as soon as they are free.
+; push_value: eax = type. Keeps rax or xmm0 for later.
+push_value:
+        push    rax
+        mov     rcx, [g_temps]
+        cmp     ecx, MAX_TEMPS
+        jae     .full
+        inc     qword [g_temps]
+        cmp     rcx, [g_temps_made]
+        jb      .have
+        inc     qword [g_temps_made]
+        call    new_slot
+        mov     rdx, [temps]
+        mov     [rdx+rcx*4], eax
+.have:  mov     rdx, [temps]
+        mov     eax, [rdx+rcx*4]
+        OPND_MEM 5, eax
+        pop     rax
+        xor     esi, esi
+        mov     edi, 0x89
+        mov     edx, X_W
+        cmp     eax, TY_F64
+        jne     enc
+        mov     edi, 0x0f11
+        mov     edx, X_F2
+        jmp     enc
+.full:  LIMIT   "expression too complex"
+
+; pop_value: eax = type. Brings the last value kept back to rax or xmm0.
+pop_value:
+        xor     esi, esi
+pop_value_to:                           ; esi = register
+        push    rax
+        dec     qword [g_temps]
+        mov     rcx, [g_temps]
+        mov     rdx, [temps]
+        mov     eax, [rdx+rcx*4]
+        OPND_MEM 5, eax
+        pop     rcx
+        jmp     load_to
+
+%macro PUSH_VALUE 1
+        mov     eax, %1
+        call    push_value
 %endmacro
 %macro POP_VALUE 1
-        EMIT    0x58
-        cmp     %1, TY_F64
-        jne     %%i
-        EMIT    0x66, 0x48, 0x0f, 0x6e, 0xc0    ; movq xmm0, rax
-%%i:
+        mov     eax, %1
+        call    pop_value
 %endmacro
 
 ; ---------------------------------------------------------------- errors and defects
@@ -887,7 +975,6 @@ gen_try:
 
         mov     rdi, [r12+TR.label]
         call    bind
-        call    reset_stack             ; the error may come from inside an expression
         push    rbx
         mov     rbx, [rbx+N.b]
 .disp:  test    rbx, rbx
@@ -1074,10 +1161,12 @@ gen_assign:
         mov     rdi, [rbx+N.b]
         call    gen_expr
         jmp     .irdx
-.ipush: EMIT    0x50                    ; the index waits on the stack
+.ipush: PUSH_VALUE TY_U64               ; the index waits
         mov     rdi, [rbx+N.b]
         call    gen_expr
-        EMIT    0x5a                    ; pop rdx
+        mov     eax, TY_U64
+        mov     esi, 2
+        call    pop_value_to
 .irdx:  mov     esi, 2
         jmp     .icheck
 .isimple:
@@ -1101,7 +1190,7 @@ gen_assign:
         je      .ireg
         mov     rdi, [r12+N.b]
         call    gen_expr
-        EMIT    0x50
+        PUSH_VALUE TY_U64
         xor     esi, esi
         jmp     .iload
 .ireg:  mov     rdi, [r12+N.b]
@@ -1127,6 +1216,7 @@ gen_assign:
         mov     ecx, r13d
         call    second_from_first
         POP_VALUE r13d
+        OPND_REG 1
 .iapply:
         mov     eax, [rbx+N.op]
         mov     ecx, r13d
@@ -1134,7 +1224,9 @@ gen_assign:
         mov     rdi, [r12+N.b]
         call    in_register
         je      .ireg2
-        EMIT    0x5a                    ; pop rdx
+        mov     eax, TY_U64
+        mov     esi, 2
+        call    pop_value_to
         mov     esi, 2
         jmp     .iaddr
 .ireg2: mov     rdi, [r12+N.b]
@@ -1360,7 +1452,8 @@ move_element:
 
 ; ---------------------------------------------------------------- expressions
 
-; second_from_first: ecx = type. Moves rax to rcx, or xmm0 to xmm1, and makes it the operand
+; second_from_first: ecx = type. Moves rax to rcx, or xmm0 to xmm1, and makes it the operand.
+; Fetching the first value changes the operand, so callers set it again after that.
 second_from_first:
         cmp     ecx, TY_F64
         je      .f
@@ -1407,6 +1500,7 @@ gen_operands:
         mov     ecx, r14d
         call    second_from_first
         POP_VALUE r14d
+        OPND_REG 1
 .r:     pop     r14
         pop     r13
         pop     r12
@@ -2303,23 +2397,34 @@ convert_int:
 call_user:
         push    r13
         push    r14
+        push    qword [g_temps]
         push    qword [g_chain]
-        mov     r12, [rbx+N.a]
         mov     r13, [rbx+N.d]
+        ; First, what takes work: each argument is evaluated in order and kept in a slot.
+        ; Variables and literals are fetched at the end, because nothing can change them.
+        mov     r12, [rbx+N.a]
         mov     r14, [r13+F.params]
 .arg:   test    r12, r12
-        jz      .args_done
+        jz      .place
+        mov     rdi, [r12+N.a]
+        call    is_simple
+        je      .next
         mov     rdi, [r12+N.a]
         call    gen_expr
         mov     eax, [r14+S.type]
         and     eax, TY_MODE
         cmp     eax, TY_OWN
-        jne     .push
-        mov     rdi, [r12+N.a]
-        cmp     dword [rdi+N.kind], E_NAME
-        mov     rcx, [rdi+N.d]
-        je      .ownvar
-        ; a temporary has an owner until the call, in case a later argument throws
+        je      .owntemp
+        cmp     qword [r12+N.next], 0   ; the last one is already where it must be
+        jne     .keep
+        cmp     dword [r13+F.raw], 0
+        je      .next
+.keep:  mov     rax, [g_temps]
+        mov     [r12+N.val], rax        ; number of its slot
+        PUSH_VALUE dword [r14+S.type]
+        jmp     .next
+.owntemp:
+        ; it has an owner until the call, in case a later argument throws
         mov     edi, S_size
         call    arena
         mov     rcx, rax
@@ -2330,32 +2435,85 @@ call_user:
         call    new_slot
         cdqe
         mov     [rcx+S.slot], rax
+        mov     [r12+N.d], rcx
         push    rcx
         call    store_symbol
-        mov     rcx, [rsp]
-        call    chain_add
         pop     rcx
-.ownvar:
-        mov     [r12+N.d], rcx          ; cleared just before the call
-.push:  PUSH_VALUE dword [r14+S.type]
-        mov     r12, [r12+N.next]
+        call    chain_add
+.next:  mov     r12, [r12+N.next]
         mov     r14, [r14+S.all]
         jmp     .arg
-.args_done:
+
+.place: ; then each one goes to its place
         mov     r12, [rbx+N.a]
+        mov     r14, [r13+F.params]
+        push    0                       ; position
+.pl:    test    r12, r12
+        jz      .placed
+        cmp     dword [r13+F.raw], 0
+        jne     .praw
+        cmp     qword [r12+N.next], 0
+        je      .plast
+        mov     esi, 1
+        call    argument_to
+        mov     rax, [rsp]
+        shl     eax, 3
+        OPND_MEM 4, eax
+        mov     esi, 1
+        mov     edi, 0x89
+        mov     edx, X_W
+        call    enc
+        jmp     .pn
+.praw:  movzx   esi, byte [r14+S.reg]
+        call    argument_to
+        jmp     .pn
+.plast: mov     rdi, [r12+N.a]
+        call    is_simple
+        jne     .pltemp
+        mov     rdi, [r12+N.a]
+        call    gen_expr
+        jmp     .pn
+.pltemp:
+        cmp     qword [r12+N.d], 0      ; otherwise it is still in rax or xmm0
+        je      .pn
+        xor     esi, esi
+        call    argument_to
+.pn:    inc     qword [rsp]
+        mov     r12, [r12+N.next]
+        mov     r14, [r14+S.all]
+        jmp     .pl
+.placed:
+        pop     rax
+        dec     rax
+        cmp     dword [r13+F.raw], 0
+        jne     .clears
+        cmp     rax, [g_outgoing]
+        jle     .clears
+        mov     [g_outgoing], rax
+
+.clears: ; own arguments belong to the function from here on
+        mov     r12, [rbx+N.a]
+        mov     r14, [r13+F.params]
 .clear: test    r12, r12
         jz      .call
+        mov     eax, [r14+S.type]
+        and     eax, TY_MODE
+        cmp     eax, TY_OWN
+        jne     .cn
         mov     rcx, [r12+N.d]
         test    rcx, rcx
-        jz      .cn
-        call    clear_symbol
+        jnz     .cz
+        mov     rcx, [r12+N.a]
+        mov     rcx, [rcx+N.d]
+.cz:    call    clear_symbol
 .cn:    mov     r12, [r12+N.next]
+        mov     r14, [r14+S.all]
         jmp     .clear
 .call:  pop     qword [g_chain]
+        pop     qword [g_temps]
         cmp     dword [r13+F.raw], 0
         jne     .raw
         call    emit_call
-        call    .drop
         cmp     qword [r13+F.throws], 0
         je      .r
         EMIT    0x85, 0xd2              ; test edx, edx
@@ -2367,31 +2525,8 @@ call_user:
 .r:     pop     r14
         pop     r13
         ret
-.drop:  mov     eax, [r13+F.nparam]
-        test    eax, eax
-        jz      .dr
-        shl     eax, 3
-        mov     dword [r15], 0xc48148   ; add rsp, imm32
-        mov     [r15+3], eax
-        add     r15, 7
-.dr:    ret
 
-.raw:   ; arguments go from the stack to the registers of the signature
-        mov     r14, [r13+F.params]
-        mov     r12d, [r13+F.nparam]
-.rarg:  test    r12d, r12d
-        jz      .rgo
-        dec     r12d
-        lea     eax, [r12*8]
-        OPND_MEM 4, eax
-        movzx   esi, byte [r14+S.reg]
-        mov     edi, 0x8b
-        mov     edx, X_W
-        call    enc
-        mov     r14, [r14+S.all]
-        jmp     .rarg
-.rgo:   call    .drop
-        mov     rcx, [r13+F.size]
+.raw:   mov     rcx, [r13+F.size]
         cmp     rcx, 64
         ja      .rcall
         mov     rsi, [r13+F.addr]       ; a short body is copied in place
@@ -2415,6 +2550,43 @@ call_user:
         jmp     .r
 .rb:    EMIT    0x84, 0xc0, 0x0f, 0x95, 0xc0, 0x0f, 0xb6, 0xc0  ; any nonzero is true
         jmp     .r
+
+; argument_to: r12 = argument already evaluated, esi = integer register that receives its 64
+; bits
+argument_to:
+        mov     rdi, [r12+N.a]
+        mov     rcx, [r12+N.d]          ; own temporary
+        test    rcx, rcx
+        jnz     .sym
+        mov     eax, [rdi+N.kind]
+        cmp     eax, E_BOOL
+        jbe     .lit
+        cmp     eax, E_NAME
+        je      .name
+        mov     rcx, [r12+N.val]
+        mov     rax, [temps]
+        mov     eax, [rax+rcx*4]
+        OPND_MEM 5, eax
+        jmp     .load
+.lit:   mov     rax, [rdi+N.val]
+        mov     ecx, esi
+        jmp     mov_imm
+.name:  mov     rcx, [rdi+N.d]
+.sym:   call    opnd_symbol
+        cmp     dword [rcx+S.type], TY_F64
+        jne     .load
+        cmp     dword [o_kind], O_REG
+        jne     .load
+        ; movq reg, xmm: the xmm register is in the register field
+        mov     eax, [o_reg]
+        OPND_REG esi
+        mov     esi, eax
+        mov     edi, 0x0f7e
+        mov     edx, X_66 | X_W
+        jmp     enc
+.load:  mov     edi, 0x8b
+        mov     edx, X_W
+        jmp     enc
 
 emit_call:                              ; r13 = function
         mov     edi, FX_size

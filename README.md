@@ -9,3 +9,5 @@ O compilador é escrito na própria Types, compila a si mesmo e gera programas p
 - [O compilador](compiler/README.md): como construir, testar e quais são os limites
 - [Contrato entre o compilador e os testes](docs/contrato.md): pastas, comandos e validação
 - [Resultados e desempenho](../../tree/historico), atualizados a cada commit da `main`
+
+Licença: [Apache 2.0](LICENSE). Copyright 2026 The Types Authors. Há partes de terceiros, com os [créditos](THIRD-PARTY.md).

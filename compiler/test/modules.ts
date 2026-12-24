@@ -192,7 +192,7 @@ const below = (n: number) => {
   state = (state * 48271) % 2147483647;
   return Math.floor(state / 7) % n;
 };
-const damaged = show ? 0 : option("--count", wine ? 100 : 2000);
+const damaged = show ? 0 : option("--count", wine ? 100 : 6000);
 for (let i = 0; i < damaged && failures < 5; i++) {
   const files = new Map(everyFile[below(everyFile.length)]!);
   const at = join(folder, `damaged${i}`);

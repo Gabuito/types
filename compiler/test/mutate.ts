@@ -161,10 +161,11 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
     writeFileSync(file, text, "latin1");
     printed++;
   }
-  // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções.
+  // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções. As
+  // sugestões ficam de fora, porque podem trazer um nome que a semente não conhece, como `args`.
   for (let n = 0; n < 100; n++) {
     const { status, stdout } = spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8", timeout: 5000 });
-    const fix = status === 1 ? reportsOf(stdout).find((one) => one.fix)?.fix : undefined;
+    const fix = status === 1 ? reportsOf(stdout).find((one) => one.fix && !one.fix.review)?.fix : undefined;
     if (!fix) break;
     fixes++;
     text = applyFix(Buffer.from(text, "latin1"), fix, file).toString("latin1");

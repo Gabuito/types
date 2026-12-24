@@ -132,10 +132,10 @@ function closing(m: Compiler, first: u64): u64 {
     if (kind === P_LPAREN || kind === P_LBRACE || kind === P_LBRACKET || kind === K_HEAD) {
       depth++;
     } else if (kind === P_RPAREN || kind === P_RBRACE || kind === P_RBRACKET || kind === K_TAIL) {
-      depth--;
-      if (depth === 0) {
-        return token + 1;
+      if (depth <= 1) {
+        return depth === 0 ? 0 : token + 1;
       }
+      depth--;
     }
     token += 1;
   }

@@ -2409,3 +2409,84 @@ function f(e: O): void uses io.out {
 }
 --- in this `catch`, `e` is the error and hides the `e` declared on line 6: give one of them another name
 --- 6:12 `e` is declared here
+=== ok outro objeto ao lado do parâmetro
+interface Circle { readonly kind: "circle"; r: u32; }
+interface Square { readonly kind: "square"; w: u32; }
+interface Box { c: Circle; s: Square; }
+function makeBox(c: Circle): Box { const b: Box = { c, s: { kind: "square", w: 1 } }; b.s.w = 2; return b; }
+=== ok a união sem uso não muda a resposta
+interface Circle { readonly kind: "circle"; r: u32; }
+interface Square { readonly kind: "square"; w: u32; }
+interface Box { c: Circle; s: Square; }
+function makeBox(c: Circle): Box { const b: Box = { c, s: { kind: "square", w: 1 } }; b.s.w = 2; return b; }
+type Shape = Circle | Square;
+=== ok união em que só o outro caso é possível
+interface Circle { readonly kind: "circle"; r: u32; x: u32; }
+interface Square { readonly kind: "square"; w: u32; x: u32; }
+type Shape = Circle | Square;
+function pick(c: Circle): Shape { return c.r === 0 ? c : { kind: "square", w: 1, x: 1 }; }
+function f(c: Circle): void { let s: Shape = c; if (c.r > 1) s = pick(c); if (s.kind === "square") s.w = 2; }
+=== T0203 parâmetro guardado como união, campo comum
+interface Circle { readonly kind: "circle"; r: u32; x: u32; }
+interface Square { readonly kind: "square"; w: u32; x: u32; }
+type Shape = Circle | Square;
+function f(c: Circle): void { const s: Shape = c; §s.x = 1; }
+--- `s` comes from a parameter without `ref`, so it can only be read
+--- 4:37 `s` is declared here
+=== T0203 parâmetro guardado como união, no caso dele
+interface Circle { readonly kind: "circle"; r: u32; x: u32; }
+interface Square { readonly kind: "square"; w: u32; x: u32; }
+type Shape = Circle | Square;
+function f(c: Circle): void { const s: Shape = c; if (s.kind === "circle") §s.r = 2; }
+--- `s` comes from a parameter without `ref`, so it can only be read
+--- 4:37 `s` is declared here
+=== T0203 parâmetro em um vetor de uniões
+interface Circle { readonly kind: "circle"; r: u32; x: u32; }
+interface Square { readonly kind: "square"; w: u32; x: u32; }
+type Shape = Circle | Square;
+function f(c: Circle): void { const all: Shape[] = [c]; §all[0].x = 1; }
+--- `all` holds what comes from a parameter without `ref`, which can only be read
+--- 4:37 `all` is declared here
+=== T0203 parâmetro em um campo de tipo união
+interface Circle { readonly kind: "circle"; r: u32; x: u32; }
+interface Square { readonly kind: "square"; w: u32; x: u32; }
+type Shape = Circle | Square;
+interface Holder { shape: Shape; }
+function f(c: Circle): void { const b: Holder = { shape: c }; §b.shape.x = 1; }
+--- `b` holds what comes from a parameter without `ref`, which can only be read
+--- 5:37 `b` is declared here
+=== T0203 parâmetro guardado como união e passado com ref
+interface Circle { readonly kind: "circle"; r: u32; x: u32; }
+interface Square { readonly kind: "square"; w: u32; x: u32; }
+type Shape = Circle | Square;
+function grow(ref s: Shape): void { s.x += 1; }
+function f(c: Circle): void { const s: Shape = c; grow(ref §s); }
+--- `s` comes from a parameter without `ref`, so it can only be read
+--- 5:37 `s` is declared here
+=== T0203 caso de duas uniões, alterado pela segunda
+interface Circle { readonly kind: "circle"; r: u32; x: u32; }
+interface Square { readonly kind: "square"; w: u32; x: u32; }
+type Shape = Circle | Square;
+interface Dot { readonly kind: "dot"; x: u32; }
+type Mark = Circle | Dot;
+function f(c: Circle): void { const m: Mark = c; §m.x = 1; }
+--- `m` comes from a parameter without `ref`, so it can only be read
+--- 6:37 `m` is declared here
+=== T0203 caso tirado de um campo união do parâmetro
+interface Circle { readonly kind: "circle"; r: u32; x: u32; }
+interface Square { readonly kind: "square"; w: u32; x: u32; }
+type Shape = Circle | Square;
+interface Box { shape: Shape; }
+function f(box: Box): void { const s = box.shape; if (s.kind === "square") §s.w = 1; }
+--- `s` comes from a parameter without `ref`, so it can only be read
+--- 5:36 `s` is declared here
+=== T0203 o caso do parâmetro volta a ser possível
+interface Circle { readonly kind: "circle"; r: u32; x: u32; }
+interface Square { readonly kind: "square"; w: u32; x: u32; }
+type Shape = Circle | Square;
+function f(c: Circle, n: u32): void {
+  let s: Shape = { kind: "square", w: 1, x: 1 };
+  for (let i: u32 = 0; i < n; i++) { if (s.kind === "square") s.w = 2; §s.x = 1; s = c; }
+}
+--- `s` comes from a parameter without `ref`, so it can only be read
+--- 6:85 `c` is stored here

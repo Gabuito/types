@@ -13,10 +13,11 @@ export interface Entry {
   totals: ReturnType<typeof typesTotals>;
   problems: number;
   measures: Measure[];
+  remeasures?: Measure[];
 }
 
 export function toEntry(results: Results): Entry {
-  const { commit, date, platform, machine, compiler, node, notes, measures } = results;
+  const { commit, date, platform, machine, compiler, node, notes, measures, remeasures } = results;
   return {
     commit,
     date,
@@ -28,19 +29,33 @@ export function toEntry(results: Results): Entry {
     totals: typesTotals(results.checks),
     problems: results.problems.length,
     measures,
+    ...(remeasures && { remeasures }),
   };
 }
 
-export function findMeasure(entry: Entry, program: string, implementation: string): Measure | undefined {
+type Measured = Pick<Entry, "measures">;
+
+export function findMeasure(entry: Measured, program: string, implementation: string): Measure | undefined {
   return entry.measures.find((item) => item.program === program && item.implementation === implementation);
 }
 
 // Cada sessão pode cair em um computador diferente. A razão contra o C,
 // medido na mesma máquina e nas mesmas rodadas, cancela a maior parte disso.
-export function timeRatio(entry: Entry, program: string, implementation: string): number | undefined {
+export function timeRatio(entry: Measured, program: string, implementation: string): number | undefined {
   const measured = findMeasure(entry, program, implementation);
   const base = findMeasure(entry, program, "c-O0");
   return measured && base ? measured.medianMs / base.medianMs : undefined;
+}
+
+// A menor e a maior razão que a dispersão das duas medidas permite.
+function timeRange(entry: Measured, program: string, implementation: string): [low: number, high: number] | undefined {
+  const measured = findMeasure(entry, program, implementation);
+  const base = findMeasure(entry, program, "c-O0");
+  if (!measured || !base) return undefined;
+  return [
+    (measured.medianMs - measured.spreadMs) / (base.medianMs + base.spreadMs),
+    (measured.medianMs + measured.spreadMs) / Math.max(base.medianMs - base.spreadMs, Number.MIN_VALUE),
+  ];
 }
 
 export interface Regression {
@@ -49,6 +64,10 @@ export interface Regression {
   metric: string;
   before: number;
   now: number;
+  // O aumento passou do limite, mas cabe na dispersão, e uma segunda medição não o confirmou.
+  inconclusive: boolean;
+  // Razão da segunda medição, se houve.
+  again?: number;
 }
 
 const window = 10;
@@ -74,7 +93,23 @@ export function findRegressions(entries: Entry[]): Regression[] {
         const values = earlier.map(value).filter((item) => item !== undefined);
         if (now === undefined || values.length < minimum) return;
         const before = baseline(values);
-        if (now > before * limit) found.push({ platform, program, metric, before, now });
+        if (now > before * limit) found.push({ platform, program, metric, before, now, inconclusive: false });
+      };
+      const compareTime = (metric: string, implementation: string) => {
+        const limit = 1.25;
+        const now = timeRatio(latest, program, implementation);
+        const range = timeRange(latest, program, implementation);
+        const known = earlier.filter((entry) => timeRatio(entry, program, implementation) !== undefined);
+        if (now === undefined || !range || known.length < 3) return;
+        const before = median(known.map((entry) => timeRatio(entry, program, implementation)!));
+        if (now <= before * limit) return;
+        const beforeHigh = median(known.map((entry) => timeRange(entry, program, implementation)![1]));
+        const again = timeRatio({ measures: latest.remeasures ?? [] }, program, implementation);
+        const clear = range[0] > beforeHigh;
+        const confirmed = again !== undefined && again > before * limit;
+        const regression: Regression = { platform, program, metric, before, now, inconclusive: !clear && !confirmed };
+        if (again !== undefined) regression.again = again;
+        found.push(regression);
       };
       const smallest = (values: number[]) => Math.min(...values);
 
@@ -84,7 +119,7 @@ export function findRegressions(entries: Entry[]): Regression[] {
       compare("bytes do binário", (entry) => binary(entry)?.binaryBytes, smallest, 1.1, 1);
       for (const implementation of implementations.filter((item) => item.startsWith("types-"))) {
         const name = implementation === "types-build" ? "binário" : "runner";
-        compare(`tempo do ${name}, em vezes o C -O0`, (entry) => timeRatio(entry, program, implementation), median, 1.25, 3);
+        compareTime(`tempo do ${name}, em vezes o C -O0`, implementation);
       }
     }
   }

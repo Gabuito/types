@@ -40,6 +40,8 @@ export interface Results {
   // Testes próprios do compilador, que só rodam aqui na pasta montada por tools/kit.ts.
   compilerTests?: { name: string; ok: boolean; detail: string }[];
   measures: Measure[];
+  // Segunda medição dos programas em que o ruído não deixou concluir se houve regressão.
+  remeasures?: Measure[];
   problems: string[];
 }
 

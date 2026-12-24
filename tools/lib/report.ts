@@ -61,13 +61,21 @@ export function withDevice(validation: Validation, results: Results[]): Validati
 }
 
 export function regressionTable(regressions: Regression[]): string {
+  const real = regressions.filter((item) => !item.inconclusive);
+  const noisy = regressions.filter((item) => item.inconclusive);
+  if (noisy.length === 0) return table(real);
+  const note = "O aumento passou do limite, mas cabe na dispersão das medidas, e não se repetiu em uma segunda medição, quando houve.";
+  return [table(real), "", "**Inconclusivo por ruído**", "", note, "", table(noisy)].join("\n");
+}
+
+function table(regressions: Regression[]): string {
   if (regressions.length === 0) return "Nenhuma.";
-  const rows = regressions.map(({ platform, program, metric, before, now }) => {
+  const rows = regressions.map(({ platform, program, metric, before, now, again }) => {
     const digits = before < 1000 ? 2 : 0;
     const growth = decimal((now / before - 1) * 100);
-    return `| ${system(platform)} | ${program} | ${metric} | ${decimal(before, digits)} | ${decimal(now, digits)} | ${growth}% |`;
+    return `| ${system(platform)} | ${program} | ${metric} | ${decimal(before, digits)} | ${decimal(now, digits)} | ${growth}% | ${again === undefined ? "" : decimal(again, digits)} |`;
   });
-  const header = ["| Sistema | Programa | Medida | Antes | Agora | Aumento |", "| --- | --- | --- | ---: | ---: | ---: |"];
+  const header = ["| Sistema | Programa | Medida | Antes | Agora | Aumento | Segunda medição |", "| --- | --- | --- | ---: | ---: | ---: | ---: |"];
   return [...header, ...rows].join("\n");
 }
 

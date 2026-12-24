@@ -83,7 +83,7 @@ Cada thread junta o próprio PR quando a validação do último commit não for 
 
 ## Desempenho e limites do Wine
 
-As regressões de desempenho aparecem no resultado e no relatório, e não reprovam. Os limites são 3% em instruções, 10% no tamanho do binário e 25% no tempo relativo ao C `-O0`, que tem mais ruído.
+As regressões de desempenho aparecem no resultado e no relatório, e não reprovam. Os limites são 3% em instruções, 10% no tamanho do binário e 25% no tempo relativo ao C `-O0`, que tem mais ruído. Um aumento de tempo acima do limite, mas dentro da dispersão das medidas, aparece como "inconclusivo por ruído": o programa é medido de novo uma vez e, se o aumento se repetir, vira regressão.
 
 **Wine não é Windows.** Ele executa o mesmo binário PE, mas com outra implementação do `kernel32.dll`. Por isso os resultados aparecem como "Windows (Wine)".
 

@@ -1294,7 +1294,11 @@ function findMain(ref m: Compiler, project: Project, root: string): Loading thro
 // The output would take the place of one of the files.
 function writesOver(output: string, files: Loaded[]): boolean {
   const place = realPath(output);
-  return place !== MISSING && files.some((file) => file.place === place);
+  const identity = fileIdentity(output); // a file can have two names in the same disk
+  return files.some((file) => {
+    const path = file.place === MISSING ? file.path : file.place; // from the current folder
+    return (place !== MISSING && realPath(path) === place) || (identity !== MISSING && fileIdentity(path) === identity);
+  });
 }
 
 // Returns the exit code.

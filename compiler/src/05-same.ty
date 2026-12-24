@@ -96,8 +96,9 @@ function errorOfBlock(ref m: Compiler, base: u64, block: u64, thrown: u64): u64 
     if (call.block === block && !call.holds) {
       errors = errors | errorsOf(m, call);
       const callee = sourceOf(m, call);
-      if (callee !== null && !callee.checked && !callee.hasThrows) {
-        guessed = guessed | errorsCited(m, callee);
+      if (callee !== null && !callee.finished && !callee.hasThrows) {
+        const seen: Func[] = [];
+        guessed = guessed | errorsCited(m, callee, ref seen);
       }
     }
   }
@@ -115,16 +116,22 @@ function onlyError(errors: u64): u64 {
   return error;
 }
 
-// What a function that waits for this one, because each calls the other, seems to throw.
-function errorsCited(m: Compiler, f: Func): u64 {
+// What seems to be thrown by a function that waits for this one, because each calls the other, or
+// by this one. Seen are those already looked into.
+function errorsCited(m: Compiler, f: Func, ref seen: Func[]): u64 {
   let errors: u64 = 0;
+  seen.push(f);
   const end: u64 = closing(m, f.token);
   for (let token: u64 = f.token; token < end; token += 1) {
     if (m.tokens[token].kind === K_NAME) {
       const name: u64 = m.tokens[token].value;
       const symbol = globalSymbol(m, name);
       if (symbol !== null && symbol.kind === SY_FUNCTION && symbol.func !== null) {
-        errors = errors | symbol.func!.throwsMask;
+        const callee = symbol.func!;
+        errors = errors | callee.throwsMask & ~PASSED;
+        if (!callee.hasThrows && !callee.isRaw && callee.token !== 0 && !seen.includes(callee)) {
+          errors = errors | errorsCited(m, callee, ref seen);
+        }
       } else if (m.tokens[token - 1].kind === KW_NEW && symbol !== null && symbol.kind === SY_ERROR) {
         errors = errors | 1 << symbol.error;
       }
@@ -153,21 +160,20 @@ function namesSame(m: Compiler, f: Func): boolean {
 // Checks the functions that this one calls before it, because their errors tell which one a case
 // is for.
 function checkLater(ref m: Compiler, ref f: Func): void throws Rejected | Limit {
-  if (f.checked) {
+  if (f.followed) {
     return;
   }
-  f.checked = true;
+  f.followed = true;
   if (!f.isRaw && f.kind === 0 && (f.body !== null || f.template !== null)) {
     const end: u64 = closing(m, f.token);
     for (let token: u64 = f.token; token < end; token += 1) {
       const symbol = m.tokens[token].kind === K_NAME ? globalSymbol(m, m.tokens[token].value) : null;
       const callee = symbol === null || symbol.kind !== SY_FUNCTION ? null : symbol.func;
-      if (callee !== null && !callee.checked && !callee.hasThrows) {
+      if (callee !== null && !callee.hasThrows) {
         try checkLater(ref m, ref callee);
       }
     }
   }
-  f.checked = false; // until its body is
   try checkBody(ref m, ref f);
 }
 
@@ -180,7 +186,7 @@ function checkBrought(ref m: Compiler): void throws Rejected {
   }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     if (f.kind === FUNCTION_JOINED || f.kind === FUNCTION_CLOSED) {
-      try checkUses(ref m, usesOf(m, f, []), 0);
+      try checkUses(ref m, usesOf(m, f, [], 0), 0);
     }
     for (let call: Call | null = f.calls; call !== null; call = call.next) {
       if (call.maps && call.given !== null && call.func !== null && call.at === 0) {
@@ -188,7 +194,7 @@ function checkBrought(ref m: Compiler): void throws Rejected {
         let list: Brought[] = [];
         for (let given: Given | null = call.given; given !== null; given = given.next) {
           if ((source.passes & given.promised!.passes & PASSES_ERRORS) !== 0) {
-            list = usesOf(m, given.func!, list);
+            list = usesOf(m, given.func!, list, given.promised!.throwsMask & ~PASSED);
           }
         }
         try checkUses(ref m, list, source.throwsMask & ~PASSED);
@@ -202,12 +208,13 @@ interface Brought {
   readonly at: u64;
 }
 
-// The functions that were converted to this one, with their positions.
-function usesOf(m: Compiler, f: Func, before: Brought[]): Brought[] {
+// The functions that were converted to this one, with their positions. The errors in known are for
+// who receives them.
+function usesOf(m: Compiler, f: Func, before: Brought[], known: u64): Brought[] {
   const list = before.slice(0);
   for (let call: Call | null = f.calls; call !== null; call = call.next) {
     if (call.at !== 0) {
-      list.push({ errors: call.func!.throwsMask & ~PASSED, at: call.at });
+      list.push({ errors: call.func!.throwsMask & ~PASSED & ~known, at: call.at });
     }
   }
   return list;

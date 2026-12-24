@@ -774,13 +774,14 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
     m.half = half;
     m.token = token;
   }
-  if (entry.type === 0 && (name === W_MAP_TYPE || name === W_SET_TYPE)) {
+  const word: u64 = wordAt(m, token);
+  if (entry.type === 0 && (word === W_MAP_TYPE || word === W_SET_TYPE)) { // what the file has with this name is not a type
     advance(ref m);
     const list = blankTypeListEnds();
     const count: u64 = try parseTypeArguments(ref m, ref list);
-    try countTypes(ref m, token, count, name === W_MAP_TYPE ? 2 : 1);
+    try countTypes(ref m, token, count, word === W_MAP_TYPE ? 2 : 1);
     const types = list.first!;
-    return try collectionOf(ref m, name, types);
+    return try collectionOf(ref m, word, types);
   }
   if (entry.type === 0 && peekNext(m) === P_LT) {
     try rejectToken(ref m, 201, "%1k is not declared", 0);

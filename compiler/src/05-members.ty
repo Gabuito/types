@@ -824,7 +824,7 @@ function checkArrayMethod(ref m: Compiler, ref n: Node, type: u64, wanted: u64):
 
 // The object before the dot is the predefined Math.
 function isMath(m: Compiler, n: Node): boolean {
-  return n.kind === E_NAME && n.value === W_MATH && find(m, W_MATH) === null;
+  return n.kind === E_NAME && valueName(m, n) === W_MATH && find(m, W_MATH) === null;
 }
 
 function checkMath(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {
@@ -962,7 +962,7 @@ function needsLibrary(m: Compiler): boolean {
   let before: u64 = 0;
   for (let token: u64 = m.first; token < m.last; token += 1) {
     const kind: u64 = m.tokens[token].kind;
-    const name: u64 = m.tokens[token].value;
+    const name: u64 = wordAt(m, token);
     if (kind === K_HEAD || (kind === K_NAME && (name === W_ARGS || (name >= W_READ_ALL && name <= W_PARSE)
       || ((before === P_DOT || before === P_CHAIN) && ((name >= W_SQRT && name <= W_TO_FIXED) || (name >= W_MAP && name <= W_VALUES) || name === W_ADD)) || name === W_COMPARE || name === W_MAP_TYPE || name === W_SET_TYPE)) || (kind === P_SPREAD && before !== P_LBRACE)) {
       return true;

@@ -216,15 +216,22 @@ function declareGlobal(ref m: Compiler, kind: u64): Symbol throws Rejected | Lim
   symbol.name = name;
   symbol.at = at;
   const known = globalSymbol(m, name);
-  if (known !== null) {
-    if (kind === SY_ERROR && fileOf(known.at) !== fileOf(at) && known.kind === SY_ERROR) { // a predefined one, which every file can declare
-      return known;
-    }
+  const shared: boolean = known !== null && kind === SY_ERROR && fileOf(known.at) !== fileOf(at) && known.kind === SY_ERROR; // a predefined one, which every file can declare
+  if (known !== null && !shared) {
     try rejectRepeated(ref m, at, known);
   }
-  const imported: u64 | null = m.inLibrary ? null : m.modules[m.module].imported.get(plain(m, name));
+  const here = m.modules[m.module];
+  const imported: u64 | null = m.inLibrary ? null : here.imported.get(plain(m, name));
   if (imported !== null) {
     try rejectImported(ref m, at, name, imported);
+  }
+  if (shared) {
+    const first: u64 = m.tokens[here.declared.get(name)!.token].at;
+    if (first !== at) {
+      symbol.at = first;
+      try rejectRepeated(ref m, at, symbol);
+    }
+    return known!;
   }
   m.names[name].symbol = symbol;
   return symbol;
@@ -1167,9 +1174,6 @@ function parseLambda(ref m: Compiler, chosen: boolean): Node throws Rejected | L
         break;
       }
       advance(ref m);
-      if (peek(m) === P_RPAREN) {
-        try syntaxError(ref m, "another parameter");
-      }
     }
     try expect(ref m, P_RPAREN);
     if (peek(m) === P_COLON) {
@@ -1460,7 +1464,12 @@ function callsGeneric(ref m: Compiler): boolean {
     return false;
   }
   const name: u64 = m.tokens[m.token].value;
-  return (plain(m, name) === W_PARSE || m.names[name].generic) && !declaresLocal(m, name);
+  return (isParse(m, name) || m.names[name].generic) && !declaresLocal(m, name);
+}
+
+// The predefined parse, or something that the program declares and calls here by that name.
+function isParse(m: Compiler, name: u64): boolean {
+  return plain(m, name) === W_PARSE && wordAt(m, m.token) === W_PARSE;
 }
 
 // A variable or parameter with this name can be seen from this point.
@@ -1720,6 +1729,7 @@ function parseCall(ref m: Compiler): Node throws Rejected | Limit {
   call.value = name;
   const type: u64 = peek(m) === K_NAME ? boundType(m, name) : 0;
   call.note = type; // T(n), if no variable hides T
+  const parses: boolean = isParse(m, name) && !m.names[name].generic;
   advance(ref m);
   if (name === W_ALLOC || name === W_WRAP) {
     try expect(ref m, P_LT);
@@ -1727,14 +1737,14 @@ function parseCall(ref m: Compiler): Node throws Rejected | Limit {
     call.note = type;
     try expect(ref m, P_GT);
   } else if (peek(m) === P_LT) {
-    if (plain(m, name) === W_PARSE && peekNext(m) === KW_STRING && !m.names[name].generic) {
+    if (parses && peekNext(m) === KW_STRING) {
       advance(ref m);
       try syntaxError(ref m, "a type of number or `boolean`");
     }
     const types = blankTypeListEnds();
     const count: u64 = try parseTypeArguments(ref m, ref types);
     call.detail = types.first;
-    if (plain(m, name) === W_PARSE && !m.names[name].generic) {
+    if (parses) {
       if (count > 1) {
         const token: u64 = tokenAt(m, call.at);
         try countTypes(ref m, token, count, 1);

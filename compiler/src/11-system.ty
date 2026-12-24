@@ -10,6 +10,7 @@ const MISSING: string = ""; // no path is empty
 
 const LINUX_OPEN: u64 = 2;
 const LINUX_CLOSE: u64 = 3;
+const LINUX_STATUS: u64 = 4; // stat: the disk and the file come first
 const LINUX_CURRENT: u64 = 79; // getcwd
 const LINUX_READ_LINK: u64 = 89;
 const LINUX_LIST: u64 = 217; // getdents64
@@ -212,6 +213,23 @@ function listLinuxFolder(path: string): string[] | null {
 // The whole path of an existing file or folder, without links, or MISSING.
 function realPath(path: string): string {
   return HOST_WINDOWS ? realWindowsPath(path) : realLinuxPath(path);
+}
+
+// What tells an existing file from all others, whatever the path to it, or MISSING.
+function fileIdentity(path: string): string {
+  const ended = `${path}\0`;
+  const found = zeros(256);
+  if (HOST_WINDOWS) {
+    const name = wideOf(path);
+    const handle: u64 = #callLong(#imported(WINDOWS_CREATE), [addressOf(name), 0, 7, 0, 3, 0x2000000, 0]);
+    if (handle === WINDOWS_NONE) {
+      return MISSING;
+    }
+    const known: u64 = #call(windowsFunction("GetFileInformationByHandle"), handle, addressOf(found), 0, 0, 0, 0) & 0xffffffff;
+    #call(#imported(WINDOWS_CLOSE), handle, 0, 0, 0, 0, 0);
+    return known === 0 ? MISSING : `${textAt(found, 28, 32)}${textAt(found, 44, 52)}`; // the disk and the file
+  }
+  return isFailure(#call(LINUX_STATUS, addressOfText(ended), addressOf(found), 0, 0, 0, 0)) ? MISSING : textAt(found, 0, 16);
 }
 
 // The whole path of a folder, to which /name can be added, or null.

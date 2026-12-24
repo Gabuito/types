@@ -76,7 +76,7 @@ function hostError(ref m: Compiler, name: u64): void throws Limit {
 function numberHostErrors(ref m: Compiler): void throws Limit {
   for (let token: u64 = m.first; token < m.last; token += 1) {
     if (m.tokens[token].kind === K_NAME) {
-      const name: u64 = m.tokens[token].value;
+      const name: u64 = wordAt(m, token);
       if (name === W_WRITE_FILE || name === W_SEND_OUTPUT || name === W_WRITE_FAILED || name === W_WRITE_TEXT) {
         try numberHostError(ref m, W_WRITE_FAILED);
       } else if (name === W_RUN_PROGRAM || name === W_RUN_FAILED) {
@@ -227,6 +227,7 @@ function checkBody(ref m: Compiler, ref f: Func): void throws Rejected | Limit {
     try checkFunction(ref m, ref f);
     f.managed = m.managed;
   }
+  f.finished = true;
 }
 
 // One step of finding the functions of the library that the program reaches. False when nothing
@@ -450,14 +451,13 @@ function errorNumber(m: Compiler, name: u64): u64 {
     return symbol.error;
   }
   // the program can give the name of an error of checked to something else
-  const text: u64 = plain(m, name);
-  return text >= W_OVERFLOW && text <= W_OUT_OF_RANGE ? m.checkedErrors[text - W_OVERFLOW] : 0;
+  return name >= W_OVERFLOW && name <= W_OUT_OF_RANGE ? m.checkedErrors[name - W_OVERFLOW] : 0;
 }
 
 // The number of the error named by a node.
 function errorOf(ref m: Compiler, node: Node): u64 throws Rejected {
-  const name: u64 = node.value;
-  const error: u64 = errorNumber(m, name);
+  const known: u64 = errorNumber(m, node.value);
+  const error: u64 = known !== 0 ? known : errorNumber(m, wordAt(m, tokenAt(m, node.at)));
   if (error === 0) {
     try rejectNode(ref m, 201, node, "there is no error %1n", 0, 0);
   }
@@ -1410,6 +1410,9 @@ function typeOf(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected 
   const kind: u64 = n.kind;
   const a = n.first;
   const b = n.second;
+  if (kind === E_NAME || kind === E_CALL) {
+    n.value = valueName(m, n);
+  }
   if (kind === E_NAME) {
     const symbol = n.value === 0 ? null : find(m, n.value);
     if ((symbol !== null && symbol.kind === SY_FUNCTION) || (symbol === null && isValueName(n.value))) {
@@ -2144,7 +2147,7 @@ function mayNotFit(from: u64, to: u64): boolean {
 function settleConversion(ref m: Compiler, ref call: Node): void {
   const name: u64 = call.value;
   const type: u64 = call.note;
-  if (type === 0 || name < W_MAIN || plain(m, name) === W_PARSE) {
+  if (type === 0 || name < W_MAIN || callsParse(m, call)) {
     return;
   }
   const symbol = find(m, name);
@@ -2178,7 +2181,7 @@ function checkConversion(ref m: Compiler, ref call: Node): u64 throws Rejected |
 function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rejected | Limit {
   const name: u64 = call.value; // before it is replaced
   const asked: u64 = call.note;
-  if (asked !== 0 && plain(m, name) !== W_PARSE && !isLinear(asked)) { // a type parameter: only the parser fills this in
+  if (asked !== 0 && !callsParse(m, call) && !isLinear(asked)) { // a type parameter: only the parser fills this in
     return try checkGenericConversion(ref m, call, asked);
   }
   if (name === L_HASH) {

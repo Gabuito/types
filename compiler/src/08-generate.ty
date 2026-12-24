@@ -11,7 +11,7 @@
 // at [rsp], [rsp+8] and so on, in order. A function that can throw returns the error number in
 // edx, 0 for none.
 
-const CLOSURE_SIZE: u64 = 16; // before the code of a function kept as a value
+const CLOSURE_SIZE: u64 = 16; // the value of a function that captures nothing: a constant
 const VAR_REGS: u64 = 8; // registers for variables, preserved by every function
 const VAR_XMM: u64 = 10; // xmm6 to xmm15; in Symbol.reg, xmm registers are numbered from 16
 
@@ -60,17 +60,51 @@ function generateProgram(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): vo
     const site: u64 = fix.site;
     put32(ref c, site, distance(site + 4, fix.func!.address));
   }
+  const size: u64 = m.pos;
+  m.codeEnd = size;
+  try placeConstants(ref m, ref c, s);
+}
+
+// What the program only reads goes after its code, from the next page on: it cannot be executed.
+function placeConstants(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): void throws Limit {
+  const start: u64 = alignUp(m.pos, PAGE);
+  m.pos = start;
+  m.readOnlyAt = start;
+  try room(ref m, c);
+  if (m.managed && isPartUsed(m, L_POWER)) {
+    const from: u64 = planWord(m, PLAN_POWERS);
+    const size: u64 = planWord(m, PLAN_POWERS + 4);
+    if (start + size + 0x2000 > u64(c.length)) {
+      try limit(ref m, LIMIT_PROGRAM);
+    }
+    for (let i: u64 = 0; i < size; i++) {
+      c[start + i] = u8(runtimeByte(m, from + i));
+    }
+    m.powersAt = start;
+    m.pos = start + size;
+  }
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.value && f.captures === null && f.address !== 0) {
+      try room(ref m, c);
+      align16(ref m, ref c);
+      const place: u64 = m.pos;
+      put32(ref c, place, f.address);
+      f.constant = place;
+      m.pos = place + CLOSURE_SIZE;
+    }
+  }
   let texts: u64 = 0;
   for (let fix: Patch | null = m.stringFixes; fix !== null && texts === 0; fix = fix.next) {
-    if (fix.node === null) {
+    if (fix.node === null && fix.func === null) {
       texts = try placeTexts(ref m, ref c, s);
     }
   }
-  for (let fix: Patch | null = m.stringFixes; fix !== null; fix = fix.next) { // constants follow the code
+  for (let fix: Patch | null = m.stringFixes; fix !== null; fix = fix.next) {
     const site: u64 = fix.site;
     const text = fix.node;
     if (text === null) {
-      put32(ref c, site, distance(site + 4, texts));
+      const f = fix.func;
+      put32(ref c, site, distance(site + 4, f === null ? texts : f.constant));
       continue;
     }
     const pos: u64 = text.value;
@@ -84,47 +118,35 @@ function generateProgram(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): vo
   m.file = file;
 }
 
-// The runtime comes first. Its second part, the host functions, only when the program names one,
-// and the last one, managed memory, only when the program needs it. Two parts at the end of that
-// one, the hash of keys and the powers of ten that numbers use, also go only where they are used.
+// The runtime comes first, always with each part at the same place. The parts that the program does
+// not use are filled with int3, and those after the last that it uses are not there at all.
 function placeRuntime(ref m: Compiler, c: ref u8[]): void {
-  const host: u64 = runtimeWord(m, RT_HOST);
-  const table: u64 = host + 8 * HOST_FUNCTIONS; // followed by the place of the last part
-  const managed: u64 = runtimeWord(m, table);
-  let size: u64 = host;
-  for (let token: u64 = m.first; m.tokens[token].kind !== K_END; token += 1) {
-    if (m.tokens[token].kind === K_NAME) {
-      const name: u64 = m.tokens[token].value;
-      if (name >= W_READ_ARGUMENTS && name < W_READ_ARGUMENTS + HOST_FUNCTIONS) {
-        size = managed;
-        const entry: u64 = runtimeWord(m, RT_LOADER);
-        m.entry = entry;
+  const parts: u64 = partsUsed(m);
+  let size: u64 = 0;
+  for (let part: u64 = 0; part < PARTS; part++) {
+    if ((parts >> part & 1) !== 0) {
+      const end: u64 = partStart(m, part + 1);
+      const used: u64 = partStart(m, part);
+      for (let i: u64 = size; i < end; i++) {
+        c[i] = i < used ? 0xcc : u8(runtimeByte(m, CONST_SIZE + i));
       }
+      size = end;
     }
-  }
-  const parts: u64 = managed + 8 * (RM_FUNCTIONS + MANAGED_FUNCTIONS); // where each one starts
-  const hashes: u64 = runtimeWord(m, parts);
-  const powers: u64 = parts + 8 + runtimeWord(m, parts + 8);
-  if (m.managed) {
-    size = isPartUsed(m, L_HASH_NUMBER) || isPartUsed(m, L_HASH_TEXT) ? powers : hashes;
-    m.managedAt = managed;
-  }
-  for (let i: u64 = 0; i < size; i++) {
-    c[i] = u8(runtimeByte(m, i));
-  }
-  if (m.managed && isPartUsed(m, L_POWER)) {
-    const start: u64 = alignUp(size, 16);
-    const end: u64 = u64(m.windows === 1 ? RUNTIME_WINDOWS.length : RUNTIME_LINUX.length);
-    for (let i: u64 = powers; i < end; i++) {
-      c[start + i - powers] = u8(runtimeByte(m, i));
-    }
-    put32(ref c, parts + 8, start - parts - 8);
-    size = start + end - powers;
   }
   m.pos = size;
+  if (m.windows === 1) {
+    importUsed(ref m, ref c, parts);
+  }
+  if (hasPart(parts, PART_RUN)) {
+    m.entry = planWord(m, PLAN_LOADER);
+  }
+  const managed: u64 = planWord(m, PLAN_MANAGED);
+  if (m.managed) {
+    m.managedAt = managed;
+  }
   for (let i: u64 = 0; i < HOST_FUNCTIONS; i++) {
     const f = globalSymbol(m, W_READ_ARGUMENTS + i)!.func!;
-    f.address = host + 8 * i;
+    f.address = planWord(m, PLAN_HOST) + 8 * i;
   }
   if (m.loaded) {
     for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
@@ -135,13 +157,103 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   }
 }
 
+// The parts of the runtime that the program uses, one bit each: a function that it names, or that
+// it reaches in the library.
+function partsUsed(m: Compiler): u64 {
+  let parts: u64 = 1 << PART_BASE;
+  if (m.debug === 1) {
+    parts = parts | 1 << PART_ENV;
+  }
+  if (m.managed) {
+    parts = parts | 1 << PART_MANAGED | 1 << PART_MEMORY;
+  }
+  if (isPartUsed(m, L_HASH_NUMBER) || isPartUsed(m, L_HASH_TEXT)) {
+    parts = parts | 1 << PART_HASH;
+  }
+  if (isPartUsed(m, L_INPUT_FILL)) {
+    parts = parts | 1 << PART_INPUT;
+  }
+  for (let i: u64 = 0; i < HOST_FUNCTIONS; i++) {
+    if (isPartUsed(m, W_READ_ARGUMENTS + i)) {
+      parts = parts | hostParts(i);
+    }
+  }
+  for (let token: u64 = m.first; m.tokens[token].kind !== K_END; token += 1) {
+    if (m.tokens[token].kind === K_NAME) {
+      const name: u64 = m.tokens[token].value;
+      if (name === W_ALLOC) {
+        parts = parts | 1 << PART_MEMORY;
+      } else if (name === W_READ_INPUT || name === W_READ_INPUT_PART) {
+        parts = parts | 1 << PART_INPUT;
+      } else if (name >= W_READ_ARGUMENTS && name < W_READ_ARGUMENTS + HOST_FUNCTIONS) {
+        parts = parts | hostParts(name - W_READ_ARGUMENTS);
+      }
+    }
+  }
+  return parts;
+}
+
+// The parts that host function i needs, in the order of the names in 01-defs.ty.
+function hostParts(i: u64): u64 {
+  const name: u64 = W_READ_ARGUMENTS + i;
+  if (name === W_READ_ARGUMENTS) {
+    return 1 << PART_HOST | 1 << PART_ARGS | 1 << PART_MEMORY;
+  }
+  if (name === W_READ_FILE || name === W_WRITE_FILE) {
+    return 1 << PART_HOST | 1 << PART_FILES;
+  }
+  if (name === W_RUN_PROGRAM) {
+    return 1 << PART_HOST | 1 << PART_FILES | 1 << PART_RUN | 1 << PART_MEMORY;
+  }
+  return 1 << PART_HOST;
+}
+
+function hasPart(parts: u64, part: u64): boolean {
+  return (parts >> part & 1) !== 0;
+}
+
+function partStart(m: Compiler, part: u64): u64 {
+  return part === PARTS ? planWord(m, PLAN_TEXT) : planWord(m, PLAN_PARTS + part * 4);
+}
+
+// The functions of Windows that the parts of the runtime in the program call, and the place of the
+// address of each in every call. Who runs other programs has them all, to give them.
+function importUsed(ref m: Compiler, c: ref u8[], parts: u64): void {
+  const sites: u64 = planWord(m, PLAN_SITES);
+  const count: u64 = planWord(m, PLAN_SITES + 4);
+  let imports: u64 = hasPart(parts, PART_RUN) ? (1 << IMPORTS) - 1 : 0;
+  for (let i: u64 = 0; i < count; i++) {
+    const site: u64 = planWord(m, sites + i * 4);
+    if (hasPart(parts, partOf(m, site & 0xffffff))) {
+      imports = imports | 1 << (site >> 24);
+    }
+  }
+  for (let i: u64 = 0; i < count; i++) {
+    const site: u64 = planWord(m, sites + i * 4);
+    const at: u64 = site & 0xffffff;
+    if (hasPart(parts, partOf(m, at))) {
+      put32(ref c, at, distance(at + 4 + TEXT_AT, importPlace(imports, site >> 24)));
+    }
+  }
+  m.imports = imports;
+}
+
+function partOf(m: Compiler, at: u64): u64 {
+  let part: u64 = 0;
+  while (at >= partStart(m, part + 1)) {
+    part++;
+  }
+  return part;
+}
+
 // The program calls this function of the runtime.
 function isPartUsed(m: Compiler, name: u64): boolean {
   return m.loaded && globalSymbol(m, name)!.func!.wanted;
 }
 
-function runtimeWord(m: Compiler, i: u64): u64 {
-  return runtimeByte(m, i) + runtimeByte(m, i + 1) * 256;
+// A number of the runtime, in 32 bits. The first ones, PLAN_..., describe it.
+function planWord(m: Compiler, i: u64): u64 {
+  return runtimeByte(m, i) | runtimeByte(m, i + 1) << 8 | runtimeByte(m, i + 2) << 16 | runtimeByte(m, i + 3) << 24;
 }
 
 function runtimeByte(m: Compiler, i: u64): u64 {
@@ -194,12 +306,6 @@ function generateFunction(ref m: Compiler, c: ref u8[], ref f: Func): void throw
   try room(ref m, c);
   align16(ref m, ref c);
   m.func = f;
-  if (f.value && f.captures === null) { // the constant for its values
-    const place: u64 = m.pos;
-    put32(ref c, place, place + CLOSURE_SIZE);
-    put32(ref c, place + 4, 0);
-    m.pos += CLOSURE_SIZE;
-  }
   f.address = m.pos;
   const end: u64 = try newLabel(ref m);
   m.returns = end;
@@ -1189,9 +1295,15 @@ function element(ref m: Compiler, c: ref u8[], n: Node, index: u64, checked: boo
 
 // The 32-bit distance to the text of an E_STRING goes here.
 function fixString(ref m: Compiler, n: Node | null): void throws Limit {
+  try fixConstant(ref m, n, null);
+}
+
+// The same, for whatever constant a Patch can be.
+function fixConstant(ref m: Compiler, n: Node | null, f: Func | null): void throws Limit {
   const fix = blankPatch();
   fix.site = m.pos;
   fix.node = n;
+  fix.func = f;
   fix.next = m.stringFixes;
   m.stringFixes = fix;
   m.pos += 4;

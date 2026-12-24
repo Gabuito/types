@@ -14,7 +14,7 @@ compiler/test.sh            # testes próprios, alguns minutos
 2. `chain.sh` refaz, do primeiro ao último, os compiladores registrados em `chain.txt`: a semente compila o primeiro, e cada um compila o seguinte. O SHA-256 de cada binário precisa ser igual ao registrado.
 3. O último da corrente compila `src/`.
 4. O resultado compila a si mesmo duas vezes. Se os dois binários não forem idênticos, a construção para.
-5. O último gera o binário de Windows.
+5. O último gera o binário de Windows, e `version.asm` põe nele o nome, a versão de `version.json` e o manifesto.
 
 Assim tudo é refeito do zero, sem depender de um binário pronto. O código de cada elo sai do commit dele, então o repositório precisa ter o histórico completo (`git fetch --unshallow`). Os elos já refeitos ficam em `build/chain/`; `compiler/chain.sh --again` ignora o que está lá.
 
@@ -25,7 +25,7 @@ Assim tudo é refeito do zero, sem depender de um binário pronto. O código de 
 
 As linhas de `chain.txt` nunca mudam nem saem.
 
-A semente só compila o primeiro elo e não recebe recursos novos. Ela também serve de segunda opinião nos testes. Confere menos que o compilador em Types: aceita a marca `ref` na chamada sem verificar se ela falta ou sobra. Ela não conhece Types-1.
+A semente só compila o primeiro elo e não recebe recursos novos. Ela também serve de segunda opinião nos testes. Confere menos que o compilador em Types: aceita a marca `ref` na chamada sem verificar se ela falta ou sobra. Ela não conhece Types-1. O runtime que ela põe nos programas é dela, em `seed/runtime/`, e não muda com o outro.
 
 ## Partes
 
@@ -70,9 +70,26 @@ O gerador traduz a árvore direto, sem representação intermediária, com quatr
 
 O comando `run` gera os mesmos bytes que `build` gravaria e os executa como outro processo, que herda a entrada, as saídas e o ambiente. O programa inteiro é gerado a cada vez.
 
+## O executável
+
+O compilador escreve o arquivo inteiro, sem ligador. Na memória, na ordem dos endereços:
+
+| Parte | No PE | Permissão | Conteúdo |
+| --- | --- | --- | --- |
+| Constantes do runtime | `.idata` | leitura | Importações, textos e tabelas do runtime, e o que o programa diz a ele, como o endereço de `main` |
+| Dados | `.data` | leitura e escrita | 128 KB que começam em zero e não ocupam lugar no arquivo |
+| Código | `.text` | leitura e execução | As partes do runtime e as funções do programa |
+| Constantes do programa | `.rdata` | leitura | Literais de texto, funções usadas como valor e a tabela de potências |
+
+Nada pode ser alterado e executado, e o código não tem constantes dentro. O runtime alcança os dados e as constantes dele por distâncias fixas, em `runtime/layout.inc`.
+
+O runtime é dividido em partes (`PART_...`), e um programa só leva as que usa. Cada uma fica sempre no mesmo lugar: o espaço das que faltam no meio é preenchido com `int3`, e as que faltam no fim não ocupam nada. No Windows, a macro `SYSTEM` registra cada chamada ao sistema, e o compilador importa só as funções que as partes presentes chamam. Um programa que só escreve importa cinco. Quem usa `runProgram`, como o compilador, importa todas, porque as entrega ao programa que executa.
+
+No cabeçalho do PE, os tamanhos, a versão do ligador, que é a do compilador, e a soma de verificação são verdadeiros. A data fica em zero, que quer dizer "sem data", para que o mesmo fonte gere sempre os mesmos bytes. Só o `types.exe` traz nome e versão, porque ainda não há como um programa declarar os seus.
+
 ## Memória gerenciada
 
-O coletor está em `runtime/heap.inc`, e o resto do que só os programas com texto, objetos ou vetores que crescem usam, em `runtime/text.inc`. Os outros programas não levam essa parte. No fim dela há duas que também só vão com quem usa: a função de hash (`hash.inc`), com `Map` e `Set`, e a tabela de potências de dez (`powers.inc`), com a escrita e a leitura de `f64`.
+O coletor está em `runtime/heap.inc`, e o resto do que só os programas com texto, objetos ou vetores que crescem usam, em `runtime/text.inc`. Os outros programas não levam essa parte. Há mais duas que também só vão com quem usa: a função de hash (`hash.inc`), com `Map` e `Set`, e a tabela de potências de dez (`powers.inc`), com a escrita e a leitura de `f64`.
 
 - **Uma área por thread.** Todo o estado do coletor fica em um registro (`HP_...`), que a thread acha pelo meio padrão do sistema: no Linux, uma variável de thread do executável, na palavra logo antes de onde `fs` aponta; no Windows, um lugar de `TlsAlloc`. Os dois servem também com uma biblioteca C no mesmo processo. No Linux, `D_TLS` = 1 avisa que `fs` é dela; sem isso, o runtime faz o bloco da thread. Uma coleta só olha para a pilha, os registradores e a área da própria thread.
 - **Marcar e liberar, sem mover.** Blocos de 64 KB têm objetos de um só tamanho e um mapa de bits. A pilha é lida de forma conservadora: uma palavra igual ao endereço de um objeto o mantém vivo. Dentro dos objetos, as referências são conhecidas.
@@ -110,13 +127,13 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 | Operações ou membros em sequência na mesma expressão, como em `a + b + c` ou `a.b.c` | 6.000 |
 | Tamanho de uma função e resultados intermediários de uma expressão | proporcional às tabelas de `01-defs.ty`: 65 mil desvios e 8 mil valores |
 
-No Windows, o binário carrega em endereço fixo (sem ASLR).
+No Windows, o binário carrega em endereço fixo (sem ASLR) e não traz a tabela para desenrolar a pilha (`.pdata`). Os dois estão no [plano](../docs/plano.md#types-4-desempenho).
 
 No Windows, a primeira execução de um arquivo novo é lenta. Por isso `runProgram`, que `run` usa, não grava o programa:
 
 1. Inicia o próprio executável atual como outro processo e lhe passa a imagem do programa por memória compartilhada, que só quem cria o processo pode indicar.
-2. Antes de qualquer código próprio, o processo novo copia a imagem para páginas suas, confere cabeçalho, tamanhos e importações, e só então torna o código executável, já sem permissão de escrita.
-3. Uma imagem que não seja de um programa com este mesmo formato, ou que o processo novo não aceite, vai para um arquivo temporário, na pasta indicada pela variável `TMP`, apagado quando o programa termina.
+2. Antes de qualquer código próprio, o processo novo copia a imagem para páginas suas, refaz por conta própria o cabeçalho e as importações que ela deveria ter e exige que sejam iguais, byte a byte. Só então dá a cada parte a permissão dela: o código, executável, já sem permissão de escrita.
+3. Qualquer outra imagem, mesmo que a diferença seja só uma importação ou uma permissão, e a que o processo novo não aceitar vão para um arquivo temporário, na pasta indicada pela variável `TMP`. O sistema a carrega como qualquer programa, e o arquivo é apagado quando o programa termina.
 
 Se o processo que chamou `runProgram` for encerrado à força, o programa termina junto.
 
@@ -132,6 +149,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `compatible.ts` | Refaz a 0.1.0 e confere que tudo o que ela aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md). As recusas permitidas estão no arquivo, uma a uma |
 | `unused.ts` | Acrescenta declarações sem uso, como uma união de tipos que já existem, aos programas dos outros testes e a programas sorteados: a resposta do compilador precisa ser a mesma. Os sorteados tentam alterar o que veio de um parâmetro só de leitura, por uniões, objetos e vetores. Os aceitos rodam, e o parâmetro precisa sair igual |
 | `fuzz-passing.ts` | Programas aleatórios com erros e efeitos que passam de uma função para outra, também dentro de interfaces, vetores e `Map`, e com funções entregues depois a um objeto pronto: o programa precisa ser aceito com exatamente os que o teste calculou e recusado sem um deles |
+| `images.ts` | Lê os executáveis dos dois sistemas, e o `types.exe`: cada campo do cabeçalho, as permissões, a soma, a versão, as funções importadas, que precisam ser exatamente as que o código chama, e que não há constantes no código |
 | `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, também depois de aplicado cada `fix`. Nos de Types-0, com a mesma posição, o mesmo código e o mesmo nome de erro da semente, menos onde ela recusa a sintaxe ou o código usa uma palavra que Types-1 reservou (os nomes que ele já traz prontos, como `args`, são trocados antes por um que ninguém conhece, e também o nome de uma função usado sem chamada, que é um valor desde Types-2 e que `rejected-2.txt` confere em cada posição); o teste mostra quantos foram, por motivo. Nos de Types-1 e Types-2, um programa que ainda é aceito roda e precisa terminar bem |
 | `numbers.ts` | A escrita e a leitura de mais de 500 mil números `f64`, comparadas com as do Node |
 | `collector.ts` | O coletor em programas da Types: mais de 10 GiB de lixo em ciclos, com pico de até 64 MiB, uma lista de 10 milhões de objetos e um vetor de 10 milhões de `f64` |

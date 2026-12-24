@@ -52,6 +52,7 @@ A [ordem](types-3.md#ordem) põe antes tudo de que o piloto de agentes precisa: 
 - **`raw` com ponteiros, só para a biblioteca padrão:** as threads e a rede do Types-5 dependem dele. `ptr<T>` e `uses raw` passam a existir, mas só nos arquivos de `std`; no programa, o compilador os recusa até o Types-7.
 - **`types audit`:** lista cada trecho `raw`, com o motivo escrito ao lado, e o número de linhas de Assembly do runtime.
 - **`types view --costs`:** mostra as alocações, checagens e liberações que o compilador inseriu.
+- **Executável do Windows:** endereço sorteado a cada execução (ASLR, com as relocações) e a tabela `.pdata`, com que o sistema e os depuradores desenrolam a pilha. Um programa passa a poder declarar o próprio nome e a própria versão, que o Windows mostra; sem isso, não traz nenhum.
 - **Leitura de arquivos:** `readText` deixa de ler para um vetor `own` e copiar tudo para a memória gerenciada.
 - **Runner:** `types run --watch` verifica o arquivo inteiro a cada gravação e troca só as funções alteradas, todas de uma vez. Uma chamada em andamento termina com o código antigo. Se mudar uma assinatura, incluindo erros e efeitos, ou um tipo, nada é trocado e o comando avisa que é preciso reiniciar. O programa segue em outro processo, sem memória gravável e executável ao mesmo tempo.
 

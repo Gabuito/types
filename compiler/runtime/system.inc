@@ -76,11 +76,15 @@ system_failure:
         mov     rax, [D(D_FAILURE)]
         ret
 
-; #imported(i): u64, on Windows, the address of a function that every program has, in the order
-; of layout.inc
+; #imported(i): u64, on Windows, the address of function i of layout.inc. Only a program with
+; the part RUN, like the compiler, has them all; others cannot use this
 system_import:
 %if WINDOWS
-        lea     rcx, [D(0)]
+        xor     ecx, ecx
+        cmp     rax, I_KERNEL
+        setae   cl                      ; the zero after a library
+        add     rax, rcx
+        lea     rcx, [C(IAT_AT)]
         mov     rax, [rcx+rax*8]
         ret
 %else

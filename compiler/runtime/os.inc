@@ -1,5 +1,3 @@
-; System services used both by the runtime and by the compiler.
-
 ; os_write: edi = 1 (output) or 2 (error), rsi = bytes, rdx = count. Writes everything, or
 ; returns why not: rax = 0, OS_FAILED or OS_CLOSED.
 os_write:
@@ -17,7 +15,7 @@ os_write:
         sub     rsp, 48
         mov     ecx, -10
         sub     ecx, edi                ; STD_OUTPUT_HANDLE = -11, STD_ERROR_HANDLE = -12
-        call    [D(I_GetStdHandle)]
+        SYSTEM  GetStdHandle
         mov     rbx, rax
 .l:     test    r13, r13
         jz      .done
@@ -29,7 +27,7 @@ os_write:
         lea     r9, [rsp+40]
         mov     dword [rsp+40], 0
         mov     qword [rsp+32], 0
-        call    [D(I_WriteFile)]
+        SYSTEM  WriteFile
         test    eax, eax
         jz      .error
         mov     eax, [rsp+40]
@@ -92,40 +90,4 @@ os_write:
         pop     rsi
         pop     rbp
         pop     rbx
-        ret
-
-; os_pages: rax = size, multiple of 4096. Returns rax = zeroed memory, or 0.
-os_pages:
-        push    rbp
-        mov     rbp, rsp
-        push    rsi
-        push    rdi
-        and     rsp, -16
-%if WINDOWS
-        sub     rsp, 32
-        xor     ecx, ecx
-        mov     rdx, rax
-        mov     r8d, 0x3000             ; MEM_COMMIT | MEM_RESERVE
-        mov     r9d, 4                  ; PAGE_READWRITE
-        call    [D(I_VirtualAlloc)]
-%else
-        push    r10
-        push    r8
-        mov     rsi, rax
-        xor     edi, edi
-        mov     edx, 3
-        mov     r10d, 0x22              ; MAP_PRIVATE | MAP_ANONYMOUS
-        mov     r8, -1
-        xor     r9d, r9d
-        mov     eax, 9
-        syscall
-        cmp     rax, -4096
-        jb      .ok
-        xor     eax, eax
-.ok:
-%endif
-        lea     rsp, [rbp-16]
-        pop     rdi
-        pop     rsi
-        pop     rbp
         ret

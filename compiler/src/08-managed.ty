@@ -781,10 +781,10 @@ function generateManaged(ref m: Compiler, c: ref u8[], ref n: Node): void throws
     try generateLet(ref m, ref c, ref n);
   } else if (kind === E_APPLY) {
     try applyValue(ref m, ref c, ref n);
-  } else if (kind === E_LAMBDA) { // the constant before its code
+  } else if (kind === E_LAMBDA) {
     const f = calleeOf(n);
-    try placeCode(ref m, ref c, f);
-    emit4(ref m, ref c, 0x48, 0x83, 0xe8, u8(CLOSURE_SIZE)); // sub rax, 16
+    emit3(ref m, ref c, 0x48, 0x8d, 0x05); // lea rax, [its constant]
+    try fixConstant(ref m, null, f);
   } else if (kind === E_CODE) {
     const f = calleeOf(n);
     try placeCode(ref m, ref c, f);

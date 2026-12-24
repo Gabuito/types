@@ -17,12 +17,15 @@ const LINUX_LIST: u64 = 217; // getdents64
 const LINUX_FOLDER: u64 = 0x90000; // O_DIRECTORY, O_CLOEXEC
 const LINUX_NOT_LINK: u64 = 0xffffffffffffffea; // -EINVAL
 
-const WINDOWS_CLOSE: u64 = 6; // places in PE_IMPORT_NAMES
+const WINDOWS_CLOSE: u64 = 6; // places in IMPORT_NAMES
 const WINDOWS_CREATE: u64 = 9;
 const WINDOWS_TO_BYTES: u64 = 12;
 const WINDOWS_TO_WIDE: u64 = 13;
-const WINDOWS_LIBRARY: u64 = 35;
-const WINDOWS_FUNCTION: u64 = 36;
+const WINDOWS_REAL_PATH: u64 = 35;
+const WINDOWS_FIRST: u64 = 36;
+const WINDOWS_NEXT: u64 = 37;
+const WINDOWS_END: u64 = 38;
+const WINDOWS_ABOUT: u64 = 39;
 const WINDOWS_NONE: u64 = 0xffffffffffffffff; // INVALID_HANDLE_VALUE
 const UTF8: u64 = 65001;
 const FOUND_NAME: u64 = 44; // in WIN32_FIND_DATAW
@@ -37,7 +40,7 @@ function textAt(bytes: u8[], start: u64, end: u64): string {
   return text;
 }
 
-function partOf(s: ref readonly u8[], start: u64, length: u64): string {
+function pieceOf(s: ref readonly u8[], start: u64, length: u64): string {
   const text = #text(usize(length));
   for (let i: u64 = 0; i < length; i++) {
     #put(text, usize(i), s[start + i]);
@@ -62,13 +65,6 @@ function isFailure(result: u64): boolean {
 }
 
 // ---------------------------------------------------------------- Windows
-
-function windowsFunction(name: string): u64 {
-  const library = "kernel32.dll\0";
-  const handle: u64 = #call(#imported(WINDOWS_LIBRARY), addressOfText(library), 0, 0, 0, 0, 0);
-  const ended = `${name}\0`;
-  return #call(#imported(WINDOWS_FUNCTION), handle, addressOfText(ended), 0, 0, 0, 0);
-}
 
 // A path in UTF-16, ended by a zero.
 function wideOf(path: string): u8[] {
@@ -96,7 +92,7 @@ function realWindowsPath(path: string): string {
     return MISSING;
   }
   const wide = zeros(usize(PATH_SIZE * 2 + 2));
-  const length: u64 = #call(windowsFunction("GetFinalPathNameByHandleW"), handle, addressOf(wide), PATH_SIZE, 0, 0, 0) & 0xffffffff;
+  const length: u64 = #call(#imported(WINDOWS_REAL_PATH), handle, addressOf(wide), PATH_SIZE, 0, 0, 0) & 0xffffffff;
   #call(#imported(WINDOWS_CLOSE), handle, 0, 0, 0, 0, 0);
   if (length === 0 || length >= PATH_SIZE) {
     return MISSING;
@@ -108,19 +104,18 @@ function realWindowsPath(path: string): string {
 function listWindowsFolder(path: string): string[] | null {
   const pattern = wideOf(`${path}/*`);
   const found = zeros(FOUND_SIZE);
-  const handle: u64 = #call(windowsFunction("FindFirstFileW"), addressOf(pattern), addressOf(found), 0, 0, 0, 0);
+  const handle: u64 = #call(#imported(WINDOWS_FIRST), addressOf(pattern), addressOf(found), 0, 0, 0, 0);
   if (handle === WINDOWS_NONE) {
     return null;
   }
   const names: string[] = [];
-  const next: u64 = windowsFunction("FindNextFileW");
   while (true) {
     names.push(narrowOf(found, FOUND_NAME));
-    if ((#call(next, handle, addressOf(found), 0, 0, 0, 0) & 0xffffffff) === 0) {
+    if ((#call(#imported(WINDOWS_NEXT), handle, addressOf(found), 0, 0, 0, 0) & 0xffffffff) === 0) {
       break;
     }
   }
-  #call(windowsFunction("FindClose"), handle, 0, 0, 0, 0, 0);
+  #call(#imported(WINDOWS_END), handle, 0, 0, 0, 0, 0);
   return names;
 }
 
@@ -225,7 +220,7 @@ function fileIdentity(path: string): string {
     if (handle === WINDOWS_NONE) {
       return MISSING;
     }
-    const known: u64 = #call(windowsFunction("GetFileInformationByHandle"), handle, addressOf(found), 0, 0, 0, 0) & 0xffffffff;
+    const known: u64 = #call(#imported(WINDOWS_ABOUT), handle, addressOf(found), 0, 0, 0, 0) & 0xffffffff;
     #call(#imported(WINDOWS_CLOSE), handle, 0, 0, 0, 0, 0);
     return known === 0 ? MISSING : `${textAt(found, 28, 32)}${textAt(found, 44, 52)}`; // the disk and the file
   }

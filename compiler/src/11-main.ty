@@ -1308,7 +1308,7 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
   const running: boolean = command === COMMAND_RUN;
   const json: boolean = o[A_JSON] === 1;
   const hasFile: boolean = o[A_PATH] !== NO_ARGUMENT;
-  const path = hasFile ? partOf(a, o[A_PATH], argumentLength(a, o[A_PATH])) : PROJECT_FILE;
+  const path = hasFile ? pieceOf(a, o[A_PATH], argumentLength(a, o[A_PATH])) : PROJECT_FILE;
   try {
     const m = blankCompiler();
     const loading = hasFile ? try loadProgram(path) : try loadProject(ref m, command === COMMAND_CHECK, json);
@@ -1316,7 +1316,7 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
       return running ? 103 : 1;
     }
     const files = loading.files;
-    if (command === COMMAND_BUILD && writesOver(partOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT])), files)) {
+    if (command === COMMAND_BUILD && writesOver(pieceOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT])), files)) {
       writeError("types: the output cannot be one of the files of the program\n");
       return 2;
     }

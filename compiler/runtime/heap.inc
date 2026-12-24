@@ -118,7 +118,7 @@ heap_start:
         mov     rbx, rsp
         and     rsp, -16
         sub     rsp, 32
-        call    [D(I_TlsAlloc)]
+        SYSTEM  TlsAlloc
         mov     rsp, rbx
         cmp     eax, -1
         je      exhausted
@@ -129,7 +129,7 @@ heap_start:
         test    rax, rax
         jz      exhausted
         mov     rbx, rax
-        cmp     qword [D(D_DEBUG)], 0
+        cmp     qword [C(C_DEBUG)], 0
         je      .r
         lea     rdx, [s_stress]
         call    read_env
@@ -148,9 +148,11 @@ heap_start:
         pop     rbx
         ret
 
+        CONST
 s_stress:     db "TYPES_GC_STRESS", 0
 s_limit:      db "TYPES_HEAP_LIMIT", 0
 s_exhausted:  db "memory exhausted", 10, 0
+        TEXT
 
 ; heap_new: makes a heap for this thread. Rax = end of its stack. Returns the heap, or 0.
 heap_new:
@@ -221,7 +223,7 @@ os_reserve:
         mov     rdx, rax
         mov     r8d, 0x2000             ; MEM_RESERVE
         mov     r9d, 1                  ; PAGE_NOACCESS
-        call    [D(I_VirtualAlloc)]
+        SYSTEM  VirtualAlloc
 %else
         lea     rsi, [rax+BLOCK]
         xor     edi, edi
@@ -257,7 +259,7 @@ os_commit:
         mov     rcx, rax
         mov     r8d, 0x1000             ; MEM_COMMIT
         mov     r9d, 4                  ; PAGE_READWRITE
-        call    [D(I_VirtualAlloc)]
+        SYSTEM  VirtualAlloc
 %else
         mov     rdi, rax
         mov     rsi, rdx
@@ -285,7 +287,7 @@ os_thread_storage:
         sub     rsp, 32
         mov     rcx, [D(D_TLS)]
         mov     rdx, rax
-        call    [D(I_TlsSetValue)]
+        SYSTEM  TlsSetValue
 %else
         cmp     qword [D(D_TLS)], 0
         jne     .library
@@ -319,6 +321,8 @@ exhausted:
 
 ; ---------------------------------------------------------------- allocation
 
+        CONST
+        align   4, db 0
 class_sizes:    dd 16, 32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512
                 dd 640, 768, 896, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3840, 5120
                 dd 6400, 7936, 8960, 10496, 12800, 15872, 21248, SMALL_LIMIT
@@ -338,6 +342,7 @@ class_by_16:    CLASS_TABLE 0, 1,0, 2,1, 3,2, 4,3, 5,4, 6,5, 7,6, 8,7, 10,8, 12,
                   20,12, 24,13, 28,14, 32,15, 40,16, 48,17, 56,18, 64,19
 class_by_256:   CLASS_TABLE 0, 4,19, 5,20, 6,21, 7,22, 8,23, 10,24, 12,25, 15,26, 20,27, 25,28, \
                   31,29, 35,30, 41,31, 50,32, 62,33, 83,34, 125,35
+        TEXT
 
 ; gc_alloc: rax = bytes with the header. Returns rax = their address, with any contents: the
 ; caller fills the object before it allocates again.

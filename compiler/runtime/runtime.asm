@@ -1,5 +1,5 @@
-; Runtime of Types programs. Assembled as a flat, position-independent blob, once per
-; system (-DWINDOWS=0 or 1), and copied by the compiler to the start of every program text.
+; Runtime of Types programs. Assembled once per system (-DWINDOWS=0 or 1), for any address. The
+; compiler copies to every program its constants and, to the start of the text, the parts in use.
 ;
 ; Unless stated otherwise, routines preserve rbx, rbp, rsi, rdi, r12-r15 and may change
 ; rax, rcx, rdx, r8-r11 and xmm0-xmm5. Register-allocated locals rely on this.
@@ -8,9 +8,60 @@
         default rel
         org     0
 %include "layout.inc"
-%define D(x) rel blob - DATA_SIZE + (x)
 
+; In the file: constants, text, the powers of ten and the list of the calls to Windows.
+        section .const  start=0 vstart=0
+        section .text   follows=.const align=16 vstart=TEXT_AT
+        section .powers follows=.text align=16 vstart=0
+        section .sites  follows=.powers align=4 vstart=0
+
+; What is a constant goes to its own section: the text has nothing but code.
+%define CONST [section .const]
+%define TEXT  [section .text]
+%define C(x) consts + (x)
+%define D(x) blob - DATA_SIZE + (x)
+
+; Calls a function of Windows, by the name in layout.inc, and registers where.
+%macro SYSTEM 1
+        call    [C(SLOT(I_%1))]
+%%after:
+        [section .sites]
+        dd      (%%after - 4 - blob) | (I_%1 << 24)
+        TEXT
+%endmacro
+
+%macro PART 1
+        align   16, db 0xcc
+part_%1:
+%endmacro
+
+        CONST
+consts:
+        dd      text_end - blob
+        dd      section..powers.start, powers_end - powers
+        dd      section..sites.start, (sites_end - sites) / 4
+        dd      host - blob, managed - blob
+%if WINDOWS
+        dd      loader - blob
+%else
+        dd      0
+%endif
+        dd      part_base - blob, part_memory - blob, part_input - blob, part_env - blob
+        dd      part_managed - blob, part_hash - blob, part_system - blob, part_host - blob
+        dd      part_args - blob, part_files - blob, part_run - blob
+%if ($ - consts) != PLAN_PARTS + PARTS*4
+  %error "the plan does not match layout.inc"
+%endif
+        times   C_MARK-($-consts) db 0
+        dq      PE_MARK
+        times   C_FIXED-($-consts) db 0
+
+        [section .sites]
+sites:
+        TEXT
 blob:
+part_base:
+; An entry of a part that the program does not have leads nowhere: nothing in it calls that.
 %macro ENTRY 1
         align   8, db 0xcc
         jmp     near %1
@@ -31,14 +82,8 @@ blob:
         ENTRY   defect
         ENTRY   read_all
         align   8, db 0xcc
-%if ($ - blob) != RT_HOST
+%if ($ - blob) != RT_ENTRIES*8
   %error "runtime entry table does not match layout.inc"
-%endif
-        dq      host - blob
-%if WINDOWS
-        dq      loader - blob
-%else
-        dq      0
 %endif
 
 ; ---------------------------------------------------------------- start and exit
@@ -63,15 +108,15 @@ run:
         sub     rsp, 32
         mov     ecx, 1
         lea     rdx, [on_exception]
-        call    [D(I_AddHandler)]
+        SYSTEM  AddHandler
         add     rsp, 32
 %endif
-        cmp     qword [D(D_DEBUG)], 0
+        cmp     qword [C(C_DEBUG)], 0
         je      .cpu
         lea     rdx, [s_fail_alloc]
         call    read_env
         mov     [D(D_FAILAT)], rax      ; -1 is as good as none
-.cpu:   cmp     qword [D(D_NEEDSSE42)], 0
+.cpu:   cmp     qword [C(C_NEEDSSE42)], 0
         je      .go
         mov     eax, 1
         cpuid
@@ -81,7 +126,7 @@ run:
         call    err_z
         mov     ebx, EXIT_NOCPU
         jmp     quit
-.go:    mov     rcx, [D(D_HEAP)]
+.go:    mov     rcx, [C(C_HEAP)]
         test    rcx, rcx
         jz      .main
         lea     rax, [blob]
@@ -89,12 +134,12 @@ run:
         mov     rax, rsp
         call    rcx                     ; heap_start
 .main:  lea     rax, [blob]
-        add     rax, [D(D_MAIN)]
+        add     rax, [C(C_MAIN)]
         call    rax                     ; main returns the exit code in eax
         mov     ebx, eax
         and     rsp, -16
         call    flush
-        cmp     qword [D(D_DEBUG)], 0
+        cmp     qword [C(C_DEBUG)], 0
         je      quit
         lea     rsi, [s_live]
         call    err_z
@@ -116,7 +161,7 @@ quit:   ; ebx = exit code
         and     rsp, -16
         sub     rsp, 32
         mov     ecx, ebx
-        call    [D(I_ExitProcess)]
+        SYSTEM  ExitProcess
 %else
         mov     edi, ebx
         mov     eax, 231                ; exit_group
@@ -135,7 +180,7 @@ on_exception:
         jne     .r
         sub     rsp, 40
         mov     rcx, -1                 ; this process
-        call    [D(I_Terminate)]
+        SYSTEM  Terminate
         ud2
 .r:     ret
 %endif
@@ -199,7 +244,7 @@ defect:
         lea     rsi, [s_at]
         call    err_z
         lea     rsi, [blob]
-        add     rsi, [D(D_FILE)]
+        add     rsi, [C(C_FILE)]
 .file:  mov     rdx, [rsi+OBJ_LEN]
         dec     r14d
         js      .path
@@ -223,62 +268,7 @@ defect:
         mov     ebx, EXIT_DEFECT
         jmp     quit
 
-; read_env: the decimal value of the environment variable named at rdx, or -1 if it is not set.
-; Preserves only rbx, rbp and r12 to r15.
-read_env:
-%if WINDOWS
-        push    rbp
-        mov     rbp, rsp
-        sub     rsp, 64
-        and     rsp, -16
-        mov     rcx, rdx
-        lea     rdx, [rbp-32]
-        mov     r8d, 32
-        call    [D(I_GetEnvA)]
-        lea     rsi, [rbp-32]
-        dec     eax
-        cmp     eax, 31
-        jae     .none
-        call    .parse
-        leave
-        ret
-.none:  mov     rax, -1
-        leave
-        ret
-%else
-        mov     rsi, [D(D_ENV)]
-.var:   mov     rdi, [rsi]
-        add     rsi, 8
-        test    rdi, rdi
-        jz      .none
-        mov     rcx, rdx
-.cmp:   mov     al, [rcx]
-        test    al, al
-        jz      .eq
-        cmp     al, [rdi]
-        jne     .var
-        inc     rcx
-        inc     rdi
-        jmp     .cmp
-.eq:    cmp     byte [rdi], '='
-        jne     .var
-        lea     rsi, [rdi+1]
-        jmp     .parse
-.none:  mov     rax, -1
-        ret
-%endif
-.parse: xor     ecx, ecx
-        xor     eax, eax
-.digit: lodsb
-        sub     al, '0'
-        cmp     al, 9
-        ja      .end
-        imul    rcx, rcx, 10
-        add     rcx, rax
-        jmp     .digit
-.end:   mov     rax, rcx
-        ret
-
+CONST
 s_fail_alloc: db "TYPES_FAIL_ALLOC", 0
 s_defect:     db "defect D000", 0
 defect_names: db " index_out_of_bounds", 0
@@ -297,6 +287,7 @@ s_peak:       db " peak=", 0
 s_count:      db " count=", 0
 s_true:       db "true"
 s_false:      db "false"
+TEXT
 
 ; err_z: write the zero-terminated text at rsi to standard error
 err_z:
@@ -326,255 +317,6 @@ err_u64:
 ; ---------------------------------------------------------------- operating system
 
 %include "os.inc"
-
-; read: fill the u8 array in rax from standard input, until full or end of input.
-; Returns rax = bytes read, or -1 on error.
-read:
-        push    rbx
-        push    rbp
-        mov     rbp, rsp
-        push    rsi
-        push    rdi
-        push    r12
-        push    r13
-        push    r14
-        and     rsp, -16
-        mov     r13, [rax+OBJ_LEN]
-        lea     r12, [rax+OBJ_DATA]
-        mov     r14, r12
-        mov     rcx, [D(D_INEND)]       ; what was read ahead comes first
-        sub     rcx, [D(D_INPOS)]
-        jz      .wait
-        cmp     rcx, r13
-        cmova   rcx, r13
-        mov     rsi, [D(D_INBUF)]
-        add     rsi, [D(D_INPOS)]
-        add     rsi, OBJ_DATA
-        add     [D(D_INPOS)], rcx
-        sub     r13, rcx
-        mov     rdi, r12
-        rep     movsb
-        mov     r12, rdi
-.wait:  call    flush                   ; a prompt must appear before the program waits
-%if WINDOWS
-        sub     rsp, 48
-        mov     ecx, -10
-        call    [D(I_GetStdHandle)]
-        mov     rbx, rax
-%endif
-.l:     test    r13, r13
-        jz      .done
-%if WINDOWS
-        mov     rcx, rbx
-        mov     rdx, r12
-        mov     r8d, 0x40000000
-        cmp     r13, r8
-        cmovb   r8, r13
-        lea     r9, [rsp+40]
-        mov     dword [rsp+40], 0
-        mov     qword [rsp+32], 0
-        call    [D(I_ReadFile)]
-        test    eax, eax
-        jz      .winerr
-        mov     eax, [rsp+40]
-%else
-        xor     edi, edi
-        mov     rsi, r12
-        mov     rdx, r13
-        xor     eax, eax
-        syscall
-        cmp     rax, -4
-        je      .l
-        test    rax, rax
-        js      .fail
-%endif
-        test    rax, rax
-        jz      .done
-        add     r12, rax
-        sub     r13, rax
-        jmp     .l
-%if WINDOWS
-.winerr:                                ; a closed pipe is reported as an error
-        mov     rax, [gs:0x30]
-        cmp     dword [rax+0x68], 109   ; ERROR_BROKEN_PIPE
-        je      .done
-%endif
-.fail:  mov     rax, -1
-        jmp     .ret
-.done:  mov     rax, r12
-        sub     rax, r14
-.ret:
-        lea     rsp, [rbp-40]
-        pop     r14
-        pop     r13
-        pop     r12
-        pop     rdi
-        pop     rsi
-        pop     rbp
-        pop     rbx
-        ret
-
-; read_all: like read, but the whole input must fit. Returns -2 if a byte is left: it is kept
-; for the next reading.
-read_all:
-        push    rbx
-        mov     rbx, [rax+OBJ_LEN]
-        call    read
-        cmp     rax, rbx                ; less is the end of the input, or an error
-        jne     .r
-        mov     rax, [D(D_INEND)]
-        cmp     rax, [D(D_INPOS)]
-        jne     .left
-        mov     rax, [D(D_INBUF)]
-        test    rax, rax
-        jnz     .one
-        lea     rax, [D(D_AHEAD)]
-        mov     [D(D_INBUF)], rax
-.one:   mov     qword [rax+OBJ_LEN], 1
-        call    read
-        test    rax, rax
-        js      .r
-        jz      .all
-        mov     qword [D(D_INPOS)], 0
-        mov     [D(D_INEND)], rax
-.left:  mov     rax, -2
-        jmp     .r
-.all:   mov     rax, rbx
-.r:     pop     rbx
-        ret
-
-; os_unpages: rax = address, rdx = size
-os_unpages:
-        push    rbp
-        mov     rbp, rsp
-        push    rsi
-        push    rdi
-        and     rsp, -16
-%if WINDOWS
-        sub     rsp, 32
-        mov     rcx, rax
-        xor     edx, edx
-        mov     r8d, 0x8000             ; MEM_RELEASE
-        call    [D(I_VirtualFree)]
-%else
-        mov     rdi, rax
-        mov     rsi, rdx
-        mov     eax, 11
-        syscall
-%endif
-        lea     rsp, [rbp-16]
-        pop     rdi
-        pop     rsi
-        pop     rbp
-        ret
-
-; ---------------------------------------------------------------- memory
-; Blocks up to 32 KB come from free lists of power-of-two sizes, carved from 1 MB chunks.
-; Larger blocks come straight from the system and return to it when freed.
-
-%define SMALL_MAX 0x8000
-%define CHUNK     0x100000
-
-alloc:
-        push    rbx
-        inc     qword [D(D_COUNT)]
-        mov     rdx, [D(D_COUNT)]
-        cmp     rdx, [D(D_FAILAT)]
-        je      .fail
-        mov     rdx, rax
-        shr     rdx, 47                 ; no address space holds more than this
-        jnz     .fail
-        mov     r10, rax                ; length
-        shl     rax, cl
-        mov     r9, rax                 ; bytes of elements
-        add     rax, OBJ_DATA
-        cmp     rax, SMALL_MAX
-        ja      .large
-
-        call    size_class
-        mov     r11d, 1
-        shl     r11, cl                 ; block size
-        lea     rbx, [D(D_FREE)]
-        mov     rax, [rbx+rcx*8]
-        test    rax, rax
-        jz      .carve
-        mov     rdx, [rax]
-        mov     [rbx+rcx*8], rdx
-.zero:  mov     qword [rax+r11-8], 0    ; a reused block has old contents
-        mov     qword [rax+r11-16], 0
-        sub     r11, 16
-        jnz     .zero
-        jmp     .done
-.carve: mov     rax, [D(D_CHUNK)]
-        lea     rdx, [rax+r11]
-        cmp     rdx, [D(D_CHUNKEND)]
-        ja      .chunk
-        mov     [D(D_CHUNK)], rdx
-        jmp     .done
-.chunk: push    r9
-        push    r10
-        push    r11
-        mov     eax, CHUNK
-        call    os_pages
-        pop     r11
-        pop     r10
-        pop     r9
-        test    rax, rax
-        jz      .fail
-        mov     [D(D_CHUNK)], rax
-        lea     rdx, [rax+CHUNK]
-        mov     [D(D_CHUNKEND)], rdx
-        jmp     .carve
-
-.large: push    r9
-        push    r10
-        add     rax, 4095
-        and     rax, -4096
-        call    os_pages
-        pop     r10
-        pop     r9
-        test    rax, rax
-        jz      .fail
-.done:  mov     [rax+OBJ_LEN], r10
-        add     r9, [D(D_LIVE)]
-        mov     [D(D_LIVE)], r9
-        cmp     r9, [D(D_PEAK)]
-        jbe     .r
-        mov     [D(D_PEAK)], r9
-.r:     pop     rbx
-        ret
-.fail:  xor     eax, eax
-        pop     rbx
-        ret
-
-; size_class: ecx = c, the smallest c >= 5 with rax <= 1 << c
-size_class:
-        lea     rcx, [rax-1]
-        or      rcx, 31
-        bsr     rcx, rcx
-        inc     ecx
-        ret
-
-free:
-        test    rax, rax
-        jz      .r
-        mov     r8, rax
-        mov     rax, [r8+OBJ_LEN]
-        shl     rax, cl
-        sub     [D(D_LIVE)], rax
-        add     rax, OBJ_DATA
-        cmp     rax, SMALL_MAX
-        ja      .large
-        call    size_class
-        lea     rax, [D(D_FREE)]
-        mov     rdx, [rax+rcx*8]
-        mov     [r8], rdx
-        mov     [rax+rcx*8], r8
-.r:     ret
-.large: lea     rdx, [rax+4095]
-        and     rdx, -4096
-        mov     rax, r8
-        jmp     os_unpages
 
 ; ---------------------------------------------------------------- numbers
 
@@ -738,6 +480,23 @@ u64_digits:
         jnz     .l
         ret
 
-        align   16, db 0xcc
-%include "host.inc"
+        PART    memory
+%include "memory.inc"
+        PART    input
+%include "input.inc"
+        PART    env
+%include "env.inc"
+        PART    managed
 %include "managed.inc"
+        PART    hash
+%include "hash.inc"
+        PART    system
+%include "system.inc"
+        PART    host
+%include "host.inc"
+text_end:
+
+        [section .sites]
+sites_end:
+        CONST
+        times   CONST_SIZE-($-consts) db 0

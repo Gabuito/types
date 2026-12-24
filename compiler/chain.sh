@@ -20,7 +20,7 @@ while read -r commit wanted; do
       exit 1
     fi
     mkdir "$work/$commit"
-    git archive "$commit" compiler | tar -x -C "$work/$commit"
+    git archive "$commit" compiler version.json | tar -x -C "$work/$commit"
     TYPES_PREVIOUS="$previous" bash "$work/$commit/compiler/build.sh" >&2
     built="$work/$commit/build/linux-x64/types"
     if ! echo "$wanted  $built" | sha256sum --check --status; then

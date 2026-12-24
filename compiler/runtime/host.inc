@@ -3,7 +3,6 @@
 ; They are called like functions of the program: the last argument in rax, the others at
 ; [rsp+8], [rsp+16] and so on, results in rax. Those that can fail return edx = 0 on success.
 
-        align   16, db 0xcc
 host:
         ENTRY   read_arguments
         ENTRY   read_file
@@ -16,7 +15,6 @@ host:
 %if ($ - host) != HOST_ENTRIES*8
   %error "host entry table does not match layout.inc"
 %endif
-        dq      managed - blob
 
 %define PATH_MAX 4096                   ; bytes of a path, with the zero that ends it
 
@@ -86,49 +84,14 @@ write_error:
 
 %if WINDOWS
 
-%define WIDE_PATH PATH_MAX*2
-
-; wide_path: rsi = path object, rdi = where to put it in UTF-16, WIDE_PATH bytes.
-; Carry set if it is not a path. Called with the stack aligned.
-wide_path:
-        push    rbx
-        sub     rsp, 48
-        mov     rbx, [rsi+OBJ_LEN]
-        lea     rax, [rbx-1]
-        cmp     rax, PATH_MAX-1
-        jae     .bad
-        lea     r8, [rsi+OBJ_DATA]
-        xor     ecx, ecx
-.zero:  cmp     byte [r8+rcx], 0
-        je      .bad
-        inc     rcx
-        cmp     rcx, rbx
-        jb      .zero
-        mov     ecx, 65001              ; UTF-8
-        mov     edx, 8                  ; refuse invalid text
-        mov     r9d, ebx
-        mov     [rsp+32], rdi
-        mov     qword [rsp+40], PATH_MAX-1
-        call    [D(I_BytesToWide)]
-        test    eax, eax
-        jz      .bad
-        mov     word [rdi+rax*2], 0
-        add     rsp, 48
-        pop     rbx
-        clc
-        ret
-.bad:   add     rsp, 48
-        pop     rbx
-        stc
-        ret
-
+        PART    args
 ; read_arguments(into): splits the command line as CommandLineToArgvW does
 read_arguments:
         HOST_ENTER 80
         mov     r14, [rax+OBJ_LEN]
         lea     r15, [rax+OBJ_DATA]
         xor     r13d, r13d              ; bytes of result
-        call    [D(I_GetCommandLineW)]
+        SYSTEM  GetCommandLineW
         mov     r12, rax
         xor     edi, edi
         xor     esi, esi                ; the first call gives the size
@@ -141,7 +104,7 @@ read_arguments:
         mov     [rsp+40], rsi
         mov     qword [rsp+48], 0
         mov     qword [rsp+56], 0
-        call    [D(I_WideToBytes)]
+        SYSTEM  WideToBytes
         test    rdi, rdi
         jnz     .split
         lea     esi, [rax+4095]
@@ -249,6 +212,43 @@ read_arguments:
 .done:  mov     rax, r13
         jmp     host_leave
 
+        PART    files
+%define WIDE_PATH PATH_MAX*2
+
+; wide_path: rsi = path object, rdi = where to put it in UTF-16, WIDE_PATH bytes.
+; Carry set if it is not a path. Called with the stack aligned.
+wide_path:
+        push    rbx
+        sub     rsp, 48
+        mov     rbx, [rsi+OBJ_LEN]
+        lea     rax, [rbx-1]
+        cmp     rax, PATH_MAX-1
+        jae     .bad
+        lea     r8, [rsi+OBJ_DATA]
+        xor     ecx, ecx
+.zero:  cmp     byte [r8+rcx], 0
+        je      .bad
+        inc     rcx
+        cmp     rcx, rbx
+        jb      .zero
+        mov     ecx, 65001              ; UTF-8
+        mov     edx, 8                  ; refuse invalid text
+        mov     r9d, ebx
+        mov     [rsp+32], rdi
+        mov     qword [rsp+40], PATH_MAX-1
+        SYSTEM  BytesToWide
+        test    eax, eax
+        jz      .bad
+        mov     word [rdi+rax*2], 0
+        add     rsp, 48
+        pop     rbx
+        clc
+        ret
+.bad:   add     rsp, 48
+        pop     rbx
+        stc
+        ret
+
 ; read_file(path, into)
 read_file:
         HOST_ENTER WIDE_PATH+96
@@ -265,17 +265,17 @@ read_file:
         mov     qword [rsp+32], 3       ; OPEN_EXISTING
         mov     qword [rsp+40], 0x80
         mov     qword [rsp+48], 0
-        call    [D(I_CreateFileW)]
+        SYSTEM  CreateFileW
         cmp     rax, -1
         je      host_fail
         mov     rbx, rax
         mov     rcx, rax
-        call    [D(I_GetFileType)]
+        SYSTEM  GetFileType
         cmp     eax, 1                  ; FILE_TYPE_DISK
         jne     .fail
         mov     rcx, rbx
         lea     rdx, [rsp+64]
-        call    [D(I_GetFileSizeEx)]
+        SYSTEM  GetFileSizeEx
         test    eax, eax
         jz      .fail
         mov     r12, [rsp+64]           ; size of the file
@@ -291,7 +291,7 @@ read_file:
         lea     r9, [rsp+64]
         mov     qword [rsp+64], 0
         mov     qword [rsp+32], 0
-        call    [D(I_ReadFile)]
+        SYSTEM  ReadFile
         test    eax, eax
         jz      .fail
         mov     rax, [rsp+64]
@@ -301,12 +301,12 @@ read_file:
         sub     r14, rax
         jmp     .l
 .done:  mov     rcx, rbx
-        call    [D(I_CloseHandle)]
+        SYSTEM  CloseHandle
         mov     rax, r12
         xor     edx, edx
         jmp     host_leave
 .fail:  mov     rcx, rbx
-        call    [D(I_CloseHandle)]
+        SYSTEM  CloseHandle
         jmp     host_fail
 
 ; write_file(path, data, executable)
@@ -334,7 +334,7 @@ store:
         mov     qword [rsp+32], 2       ; CREATE_ALWAYS
         mov     qword [rsp+40], 0x80
         mov     qword [rsp+48], 0
-        call    [D(I_CreateFileW)]
+        SYSTEM  CreateFileW
         cmp     rax, -1
         je      .no
         mov     rbx, rax
@@ -350,7 +350,7 @@ store:
         lea     r9, [rsp+48]
         mov     qword [rsp+48], 0
         mov     qword [rsp+32], 0
-        call    [D(I_WriteFile)]
+        SYSTEM  WriteFile
         test    eax, eax
         jz      .fail
         mov     rax, [rsp+48]
@@ -360,7 +360,7 @@ store:
         sub     r14, rax
         jmp     .l
 .done:  mov     rcx, rbx
-        call    [D(I_CloseHandle)]
+        SYSTEM  CloseHandle
         test    eax, eax
         jz      .no
         add     rsp, 64
@@ -368,12 +368,13 @@ store:
         clc
         ret
 .fail:  mov     rcx, rbx
-        call    [D(I_CloseHandle)]
+        SYSTEM  CloseHandle
 .no:    add     rsp, 64
         pop     r14
         stc
         ret
 
+        PART    run
 ; run_program(image): in a child process, in a job that ends together with this one. A program
 ; made by this compiler goes through shared memory to a copy of the current executable, whose
 ; loader (below) starts it: a new file is slow to run on Windows. Any other image, or one that
@@ -411,14 +412,14 @@ run_program:
         rep     stosq
         xor     ecx, ecx
         xor     edx, edx
-        call    [D(I_CreateJobW)]
+        SYSTEM  CreateJobW
         mov     r13, rax
         mov     dword [rsp+RP_JOB+16], 0x2000 ; KILL_ON_JOB_CLOSE
         mov     rcx, rax
         mov     edx, 9                  ; extended limits
         lea     r8, [rsp+RP_JOB]
         mov     r9d, 144
-        call    [D(I_SetJob)]
+        SYSTEM  SetJob
 
         lea     rsi, [r12+OBJ_DATA]
         mov     rdx, [r12+OBJ_LEN]
@@ -436,7 +437,7 @@ run_program:
         mov     eax, eax
         mov     [rsp+32], rax
         mov     qword [rsp+40], 0
-        call    [D(I_CreateMapping)]
+        SYSTEM  CreateMapping
         test    rax, rax
         jz      .file
         mov     [rsp+RP_SHARED], rax
@@ -445,7 +446,7 @@ run_program:
         xor     r8d, r8d
         xor     r9d, r9d
         mov     qword [rsp+32], 0
-        call    [D(I_MapView)]
+        SYSTEM  MapView
         test    rax, rax
         jz      .close
         mov     r15, rax
@@ -464,7 +465,7 @@ run_program:
         lea     rdi, [rsp+RP_FILE]
         mov     rdx, rdi
         mov     r8d, PATH_MAX
-        call    [D(I_GetModuleFileName)]
+        SYSTEM  GetModuleFileName
         dec     eax
         cmp     eax, PATH_MAX-1
         jae     .unmap
@@ -473,16 +474,16 @@ run_program:
         cmp     qword [r15], 0
         jne     quit
 .unmap: mov     rcx, r15
-        call    [D(I_UnmapView)]
+        SYSTEM  UnmapView
 .close: mov     rcx, [rsp+RP_SHARED]
-        call    [D(I_CloseHandle)]
+        SYSTEM  CloseHandle
         mov     qword [rsp+RP_SHARED], 0
         mov     word [rsp+RP_INFO+66], 0
         mov     qword [rsp+RP_INFO+72], 0
 
 .file:  mov     ecx, 261
         lea     rdx, [rsp+RP_FOLDER]
-        call    [D(I_GetTempPathW)]
+        SYSTEM  GetTempPathW
         dec     eax
         cmp     eax, 260
         jae     .fail
@@ -491,7 +492,7 @@ run_program:
         xor     r8d, r8d
         lea     rdi, [rsp+RP_FILE]
         mov     r9, rdi
-        call    [D(I_GetTempFileNameW)]
+        SYSTEM  GetTempFileNameW
         test    eax, eax
         jz      .fail
         mov     rsi, r12
@@ -500,16 +501,19 @@ run_program:
         call    launch
         jc      .delete
         mov     rcx, rdi
-        call    [D(I_DeleteFileW)]
+        SYSTEM  DeleteFileW
         jmp     quit
 .delete:
         mov     rcx, rdi
-        call    [D(I_DeleteFileW)]
+        SYSTEM  DeleteFileW
 .fail:  mov     rcx, r13
-        call    [D(I_CloseHandle)]
+        SYSTEM  CloseHandle
         jmp     host_fail
-        align   2, db 0xcc
+
+        CONST
+        align   2, db 0
 s_prefix: dw    't', 'y', 'p', 0
+        TEXT
 
 ; launch: rdi = path of the executable, r13 = job, r14 = frame of run_program. Returns ebx = exit
 ; code of the process, or carry if it did not start.
@@ -522,7 +526,7 @@ launch:
 .handle:
         mov     ecx, -10
         sub     ecx, ebx
-        call    [D(I_GetStdHandle)]
+        SYSTEM  GetStdHandle
         mov     [r14+RP_INFO+80+rbx*8], rax
         call    .add
         inc     ebx
@@ -536,7 +540,7 @@ launch:
         mov     edx, 1
         xor     r8d, r8d
         lea     r9, [r14+RP_LENGTH]
-        call    [D(I_InitAttributes)]
+        SYSTEM  InitAttributes
         test    eax, eax
         jz      .plain
         lea     rcx, [r14+RP_ATTR]
@@ -547,7 +551,7 @@ launch:
         mov     [rsp+32], rsi
         mov     qword [rsp+40], 0
         mov     qword [rsp+48], 0
-        call    [D(I_SetAttribute)]
+        SYSTEM  SetAttribute
         test    eax, eax
         jz      .plain
         lea     rax, [r14+RP_ATTR]
@@ -571,7 +575,7 @@ launch:
         mov     [rsp+64], rax
         lea     rax, [r14+RP_PROC]
         mov     [rsp+72], rax
-        call    [D(I_CreateProcessW)]
+        SYSTEM  CreateProcessW
         test    eax, eax
         jnz     .started
         test    esi, esi
@@ -581,18 +585,18 @@ launch:
 .started:
         mov     rcx, r13
         mov     rdx, [r14+RP_PROC]
-        call    [D(I_AssignJob)]
+        SYSTEM  AssignJob
         mov     rcx, [r14+RP_PROC]
         mov     edx, -1
-        call    [D(I_WaitObject)]
+        SYSTEM  WaitObject
         mov     rcx, [r14+RP_PROC]
         lea     rdx, [r14+RP_LINE]
-        call    [D(I_GetExitCode)]
+        SYSTEM  GetExitCode
         mov     ebx, [r14+RP_LINE]
         mov     rcx, [r14+RP_PROC]
-        call    [D(I_CloseHandle)]
+        SYSTEM  CloseHandle
         mov     rcx, [r14+RP_PROC+8]
-        call    [D(I_CloseHandle)]
+        SYSTEM  CloseHandle
         clc
 .r:     lea     rsp, [rsp+80]           ; keeps the carry
         pop     rsi
@@ -613,69 +617,257 @@ launch:
 .n:     ret
 
 ; types_image: rsi = executable file in memory, rdx = its size. Carry unless it is a program of
-; this same layout: the header of the current executable, but for the sizes, the same imports, and
-; every offset inside the text. Keeps rsi and rdx; returns eax = size of the text.
+; this same layout. Everything in its header, in its imports and in the constants of the runtime
+; must be exactly what the compiler writes for its sizes and for the functions that it says that it
+; imports, which must be among those of layout.inc, and every offset must be inside it. Keeps rsi
+; and rdx.
+%define TI_HEADER 0                     ; what the header must be
+%define TI_IMPORTS PE_HEADER            ; and the imports
+%define TI_SIZE   (PE_HEADER + IMPORTS_SIZE)
 types_image:
+        push    rbx
+        push    rbp
         push    rdi
+        push    r12
+        push    r13
+        push    r14
+        push    r15
+        push    rdx
         push    rsi
-        cmp     rdx, PE_HEADER + DATA_FILE + 0x200
+        sub     rsp, TI_SIZE
+        mov     rbx, rsi
+        mov     r12, rdx
+        cmp     rdx, PE_HEADER + CONST_SIZE + 0x400
         jb      .bad
-        mov     r8, PE_BASE             ; its header: executables of this layout do not move
-        xor     ecx, ecx
-.header:
-        mov     eax, [r8+rcx]
-        cmp     eax, [rsi+rcx]
-        je      .same
-        cmp     ecx, PE_CODE_AT
-        je      .same
-        cmp     ecx, PE_ENTRY_AT
-        je      .same
-        cmp     ecx, PE_IMAGE_AT
-        je      .same
-        cmp     ecx, PE_VSIZE_AT
-        je      .same
-        cmp     ecx, PE_RSIZE_AT
-        jne     .bad
-.same:  add     ecx, 4
-        cmp     ecx, PE_HEADER
-        jb      .header
-        mov     r9d, [rsi+PE_VSIZE_AT]
-        cmp     r9d, 0x40000000
-        ja      .bad
-        lea     eax, [r9+0x1ff]
+        mov     r13d, [rbx+PE_TEXT_AT+8] ; size of the text, and of the constants
+        mov     r14d, [rbx+PE_RDATA_AT+8]
+        lea     eax, [r13-1]
+        cmp     eax, 0x40000000
+        jae     .bad
+        lea     eax, [r14-1]
+        cmp     eax, 0x40000000
+        jae     .bad
+
+        mov     rsi, PE_BASE            ; the header of this process: this layout does not move
+        lea     rdi, [rsp+TI_HEADER]
+        mov     ecx, PE_HEADER / 8
+        rep     movsq
+        xor     eax, eax                ; the compiler has resources, and the programs do not
+        mov     word [rsp+PE_COUNT_AT], 4
+        mov     [rsp+PE_RSRC_AT], rax
+        lea     rdi, [rsp+PE_LAST_AT]
+        mov     ecx, 5
+        rep     stosq
+        mov     [rsp+PE_TEXT_AT+8], r13d
+        lea     eax, [r13+0x1ff]
         and     eax, -0x200
-        cmp     eax, [rsi+PE_RSIZE_AT]
+        mov     [rsp+PE_CODE_AT], eax
+        mov     [rsp+PE_TEXT_AT+16], eax
+        add     eax, PE_HEADER + CONST_SIZE
+        mov     [rsp+PE_RDATA_AT+20], eax
+        mov     ecx, eax
+        mov     [rsp+PE_RDATA_AT+8], r14d
+        lea     eax, [r14+0x1ff]
+        and     eax, -0x200
+        mov     [rsp+PE_RDATA_AT+16], eax
+        add     rcx, rax
+        cmp     rcx, r12                ; nothing after them
         jne     .bad
-        cmp     eax, [rsi+PE_CODE_AT]
-        jne     .bad
-        add     eax, PE_HEADER + DATA_FILE
-        cmp     rax, rdx
-        jne     .bad
-        lea     eax, [r9+PE_TEXT+0xfff]
+        add     eax, CONST_SIZE
+        mov     [rsp+PE_INIT_AT], eax
+        lea     eax, [r13+PE_TEXT+0xfff]
         and     eax, -0x1000
-        cmp     eax, [rsi+PE_IMAGE_AT]
-        jne     .bad
-        mov     eax, [rsi+PE_ENTRY_AT]
+        mov     [rsp+PE_RDATA_AT+12], eax
+        lea     r15d, [rax-PE_TEXT]
+        add     r15, r14                ; the end of the program, from its text
+        lea     eax, [rax+r14+0xfff]
+        and     eax, -0x1000
+        mov     [rsp+PE_IMAGE_AT], eax
+        mov     eax, [rbx+PE_ENTRY_AT]
+        mov     [rsp+PE_ENTRY_AT], eax
         sub     eax, PE_TEXT
-        cmp     eax, r9d
+        cmp     eax, r13d
         jae     .bad
-        cmp     [rsi+PE_HEADER+D_MAIN], r9
-        jae     .bad
-        cmp     [rsi+PE_HEADER+D_FILE], r9
-        jae     .bad
-        add     rsi, PE_HEADER + D_IMPORT
-        lea     rdi, [D(D_IMPORT)]
-        mov     ecx, D_MAIN - D_IMPORT
-        repe    cmpsb
+        call    .sum
+        mov     [rsp+PE_SUM_AT], eax
+
+        mov     r8, [rbx+PE_HEADER+C_IMPORTS]
+        mov     rax, r8
+        shr     rax, I_COUNT
+        jnz     .bad
+        lea     rdi, [rsp+TI_IMPORTS]
+        call    imports_of
+        mov     [rsp+PE_DIR_AT+4], eax
+        mov     [rsp+PE_IAT_AT+4], ecx
+        mov     rsi, rbx
+        lea     rdi, [rsp+TI_HEADER]
+        mov     ecx, (PE_HEADER + IMPORTS_SIZE) / 8
+        repe    cmpsq
         jne     .bad
-        mov     eax, r9d
+        add     rsi, C_FIXED - IMPORTS_SIZE
+        lea     rdi, [C(C_FIXED)]
+        mov     ecx, (CONST_SIZE - C_FIXED) / 8
+        repe    cmpsq
+        jne     .bad
+        lea     rsi, [rbx+PE_HEADER]
+        mov     rax, PE_MARK
+        cmp     [rsi+C_MARK], rax
+        jne     .bad
+        cmp     [rsi+C_MAIN], r13
+        jae     .bad
+        cmp     [rsi+C_HEAP], r13
+        jae     .bad
+        cmp     [rsi+C_FILE], r15
+        jae     .bad
+        cmp     [rsi+C_POWERS], r15
+        jae     .bad
+        mov     rax, [rsi+C_MOVING]     ; the list of addresses to correct, and each of them, must be
+        test    rax, rax                ; whole and in the constants of the program
+        jz      .good
+        lea     rdx, [r15-4]
+        cmp     rax, rdx
+        ja      .bad
+        sub     r15, r14                ; where the constants are, from the text
+        cmp     rax, r15
+        jb      .bad
+        mov     edi, [rbx+PE_RDATA_AT+20]
+        add     rdi, rbx
+        sub     rdi, r15                ; and in the file, from here
+        mov     ecx, [rdi+rax]
+        test    ecx, ecx
+        jz      .bad
+        lea     rdx, [rax+rcx*4+4]
+        lea     r8, [r15+r14]
+        cmp     rdx, r8
+        ja      .bad
+        add     rax, rdi
+        lea     r9, [r14-8]             ; the last place for an address
+.each:  mov     edx, [rax+rcx*4]
+        sub     rdx, r15
+        jb      .bad
+        cmp     rdx, r9
+        ja      .bad
+        dec     ecx
+        jnz     .each
+.good:  clc
+        jmp     .r
+.bad:   stc
+.r:     lea     rsp, [rsp+TI_SIZE]      ; keeps the carry
         pop     rsi
+        pop     rdx
+        pop     r15
+        pop     r14
+        pop     r13
+        pop     r12
         pop     rdi
-        clc
+        pop     rbp
+        pop     rbx
         ret
-.bad:   pop     rsi
-        pop     rdi
-        stc
+; Eax = the checksum of the file: the sum of its 16-bit words, with the carries added again, and
+; its size. The place of the checksum itself counts as zero. The size is a multiple of 4.
+.sum:   mov     eax, [rbx+PE_SUM_AT]
+        neg     rax
+        xor     ecx, ecx
+.word:  mov     edx, [rbx+rcx]
+        add     rax, rdx
+        add     rcx, 4
+        cmp     rcx, r12
+        jb      .word
+.fold:  mov     rdx, rax
+        shr     rdx, 16
+        jz      .sized
+        movzx   eax, ax
+        add     rax, rdx
+        jmp     .fold
+.sized: add     eax, r12d
+        ret
+
+; imports_of: r8 = bits of functions, as in C_IMPORTS, rdi = where to put the imports of a program
+; that uses these, IMPORTS_SIZE bytes. It copies the names from the imports of this process, which
+; has them all. Returns eax and ecx = sizes of the directory and of the addresses.
+%define SLOTS (I_COUNT + 2)              ; with the zero after each library
+imports_of:
+        push    rbx
+        push    rsi
+        push    rbp
+        mov     rbx, rdi
+        xor     eax, eax
+        mov     ecx, IMPORTS_SIZE / 8
+        rep     stosq
+        mov     r10, PE_BASE
+
+        xor     ecx, ecx
+        mov     r9d, 1                  ; addresses, with the zero after those of the kernel
+.count: bt      r8, rcx
+        adc     r9d, 0
+        inc     ecx
+        cmp     ecx, I_COUNT
+        jb      .count
+        bt      r8, I_KERNEL
+        adc     r9d, 0
+        shl     r9d, 3
+        lea     edx, [IAT_AT+r9*2]      ; the names come after the two lists
+        mov     r11d, IAT_AT
+        xor     ecx, ecx
+.next:  xor     eax, eax
+        cmp     ecx, I_KERNEL
+        jne     .same
+        add     r11d, 8
+.same:  setae   al
+        add     eax, ecx                ; its place in the list of this process
+        bt      r8, rcx
+        jnc     .skip
+        inc     edx
+        and     edx, -2
+        lea     esi, [rdx+PE_CONST]
+        mov     [rbx+r11], esi
+        lea     ebp, [r11+r9]
+        mov     [rbx+rbp], esi
+        add     r11d, 8
+        lea     rsi, [C(IAT_AT + SLOTS*8)]
+        mov     esi, [rsi+rax*8]
+        add     rsi, r10
+        mov     ax, [rsi]
+        mov     [rbx+rdx], ax
+        add     rsi, 2
+        add     edx, 2
+        call    .name
+.skip:  inc     ecx
+        cmp     ecx, I_COUNT
+        jb      .next
+
+        lea     eax, [r9+PE_CONST+IAT_AT] ; the directory
+        mov     [rbx], eax
+        mov     dword [rbx+16], PE_CONST + IAT_AT
+        lea     eax, [rdx+PE_CONST]
+        mov     [rbx+12], eax
+        mov     esi, [C(12)]
+        add     rsi, r10
+        call    .name
+        mov     eax, 2*20
+        bt      r8, I_KERNEL
+        jnc     .r
+        lea     eax, [r9*2+PE_CONST+IAT_AT-16]
+        mov     [rbx+20], eax
+        sub     eax, r9d
+        mov     [rbx+20+16], eax
+        lea     eax, [rdx+PE_CONST]
+        mov     [rbx+20+12], eax
+        mov     esi, [C(20+12)]
+        add     rsi, r10
+        call    .name
+        mov     eax, 3*20
+.r:     mov     ecx, r9d
+        pop     rbp
+        pop     rsi
+        pop     rbx
+        ret
+.name:  mov     al, [rsi]
+        mov     [rbx+rdx], al
+        inc     rsi
+        inc     edx
+        test    al, al
+        jnz     .name
         ret
 
 ; loader: where a program that has these functions begins. If run_program of another process
@@ -687,7 +879,7 @@ loader:
         and     rsp, -16
         sub     rsp, 160
         lea     rcx, [rsp+LD_INFO]
-        call    [D(I_GetStartupInfo)]
+        SYSTEM  GetStartupInfo
         cmp     word [rsp+LD_INFO+66], PASS_SIZE
         jne     .own
         mov     rax, [rsp+LD_INFO+72]
@@ -702,7 +894,7 @@ loader:
         xor     r8d, r8d
         xor     r9d, r9d
         mov     qword [rsp+32], 0
-        call    [D(I_MapView)]
+        SYSTEM  MapView
         test    rax, rax
         jz      .fail
         mov     r15, rax
@@ -722,84 +914,96 @@ loader:
         mov     rdx, r12
         call    types_image
         jc      .fail
-        mov     r14d, eax
 
-        lea     rax, [r14+DATA_SIZE+0xfff]
-        and     rax, -0x1000
+        mov     eax, [r13+PE_IMAGE_AT]
+        sub     eax, PE_CONST
         call    os_pages
         test    rax, rax
         jz      .fail
-        lea     rbp, [rax+DATA_SIZE]    ; its text
+        lea     rbp, [rax+TEXT_AT]      ; its text
         mov     rdi, rax
         lea     rsi, [r13+PE_HEADER]
-        mov     ecx, DATA_FILE
+        mov     ecx, CONST_SIZE
         rep     movsb
         mov     rdi, rbp
-        mov     ecx, r14d
+        mov     ecx, [r13+PE_TEXT_AT+8]
         rep     movsb
-        lea     rdi, [rbp-DATA_SIZE+D_IAT]
-        lea     rsi, [D(D_IAT)]
-        mov     ecx, I_COUNT
-        rep     movsq
-        mov     esi, [rbp-DATA_SIZE+D_MOVING]
-        test    esi, esi
+        mov     r14d, [r13+PE_RDATA_AT+12]
+        lea     r14, [rbp+r14-PE_TEXT]  ; its constants
+        mov     rdi, r14
+        mov     esi, [r13+PE_RDATA_AT+20]
+        add     rsi, r13
+        mov     ecx, [r13+PE_RDATA_AT+8]
+        rep     movsb
+
+        mov     r8d, [r13+PE_HEADER+C_MOVING]
+        test    r8d, r8d
         jz      .placed
-        add     rsi, rbp                ; its addresses are those of an executable
+        add     r8, rbp                 ; its addresses are those of an executable
         mov     rdi, PE_BASE + PE_TEXT
         neg     rdi
         add     rdi, rbp
-        mov     ecx, [rsi]
-.move:  mov     eax, [rsi+rcx*4]
+        mov     ecx, [r8]
+.move:  mov     eax, [r8+rcx*4]
         add     [rbp+rax], rdi
         dec     ecx
         jnz     .move
 .placed:
+
+        mov     r8, [r13+PE_HEADER+C_IMPORTS]
+        lea     rdi, [rbp-TEXT_AT+IAT_AT]
+        lea     rsi, [C(IAT_AT)]
+        xor     ecx, ecx
+.next:  cmp     ecx, I_KERNEL
+        jne     .same
+        add     rsi, 8                  ; the zero after a library
+        add     rdi, 8
+.same:  lodsq
+        bt      r8, rcx
+        jnc     .skip
+        stosq
+.skip:  inc     ecx
+        cmp     ecx, I_COUNT
+        jb      .next
+
+        lea     rcx, [rbp-TEXT_AT]
+        mov     edx, CONST_SIZE
+        mov     r8d, 2                  ; PAGE_READONLY
+        call    .protect
+        mov     rcx, r14
+        mov     edx, [r13+PE_RDATA_AT+8]
+        mov     r8d, 2
+        call    .protect
         mov     rcx, rbp
-        mov     rdx, r14
+        mov     edx, [r13+PE_TEXT_AT+8]
         mov     r8d, 0x20               ; PAGE_EXECUTE_READ
-        lea     r9, [rsp+40]
-        call    [D(I_VirtualProtect)]
-        test    eax, eax
-        jz      .fail
+        call    .protect
         mov     rax, r13
         mov     rdx, r12
         call    os_unpages
         mov     qword [r15], 1          ; from here on, what happens is up to the program
         mov     rcx, r15
-        call    [D(I_UnmapView)]
+        SYSTEM  UnmapView
         mov     rcx, rbx
-        call    [D(I_CloseHandle)]
+        SYSTEM  CloseHandle
         jmp     rbp                     ; not through its loader
 .own:   add     rsp, 160
         jmp     start
-.fail:  mov     ebx, 1
+.protect:
+        sub     rsp, 40
+        lea     r9, [rsp+32]
+        SYSTEM  VirtualProtect
+        add     rsp, 40
+        test    eax, eax
+        jz      .fail
+        ret
+.fail:  and     rsp, -16
+        mov     ebx, 1
         jmp     quit
 
 %else
 
-; path_text: rsi = path object, rdi = where to copy it, PATH_MAX bytes, with a final zero.
-; Carry set if it is not a path. Keeps rdi.
-path_text:
-        push    rdi
-        mov     rcx, [rsi+OBJ_LEN]
-        lea     rax, [rcx-1]
-        cmp     rax, PATH_MAX-1
-        jae     .bad
-        add     rsi, OBJ_DATA
-.l:     lodsb
-        test    al, al
-        jz      .bad
-        stosb
-        dec     rcx
-        jnz     .l
-        mov     byte [rdi], 0
-        pop     rdi
-        clc
-        ret
-.bad:   pop     rdi
-        stc
-        ret
-
+        PART    args
 ; read_arguments(into)
 read_arguments:
         push    rsi
@@ -826,6 +1030,30 @@ read_arguments:
         jnz     .ch
         jmp     .next
 .r:     pop     rsi
+        ret
+
+        PART    files
+; path_text: rsi = path object, rdi = where to copy it, PATH_MAX bytes, with a final zero.
+; Carry set if it is not a path. Keeps rdi.
+path_text:
+        push    rdi
+        mov     rcx, [rsi+OBJ_LEN]
+        lea     rax, [rcx-1]
+        cmp     rax, PATH_MAX-1
+        jae     .bad
+        add     rsi, OBJ_DATA
+.l:     lodsb
+        test    al, al
+        jz      .bad
+        stosb
+        dec     rcx
+        jnz     .l
+        mov     byte [rdi], 0
+        pop     rdi
+        clc
+        ret
+.bad:   pop     rdi
+        stc
         ret
 
 %define STAT_SIZE 144
@@ -974,6 +1202,7 @@ store:
         stc
         ret
 
+        PART    run
 ; run_program(image): this process becomes the program, from a file that exists only in memory
 run_program:
         HOST_ENTER 32
@@ -1013,9 +1242,10 @@ run_program:
         mov     eax, 3
         syscall
         jmp     host_fail
+
+        CONST
 s_program: db   "types"
 s_empty:   db   0
+        TEXT
 
 %endif
-
-        align   16, db 0xcc

@@ -83,12 +83,25 @@
   %1 ReadFile
   %1 VirtualAlloc
   %1 VirtualFree
-  %1 VirtualProtect
-  %1 CreateFileA
   %1 CloseHandle
-  %1 GetCommandLineA
   %1 GetEnvironmentVariableA
   %1 GetFileSizeEx
+  %1 CreateFileW
+  %1 GetFileType
+  %1 GetCommandLineW
+  %1 WideCharToMultiByte
+  %1 MultiByteToWideChar
+  %1 GetTempPathW
+  %1 GetTempFileNameW
+  %1 DeleteFileW
+  %1 CreateProcessW
+  %1 WaitForSingleObject
+  %1 GetExitCodeProcess
+  %1 CreateJobObjectW
+  %1 SetInformationJobObject
+  %1 AssignProcessToJobObject
+  %1 AddVectoredExceptionHandler
+  %1 TerminateProcess
 %endmacro
 
 %macro IAT_ENTRY 1

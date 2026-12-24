@@ -384,13 +384,15 @@ O primeiro compilador, a semente, é escrito em Assembly x64 e entende só o nec
 3. **Autocompilação.** O compilador compila a si mesmo duas vezes. Se os dois binários forem idênticos, a semente é congelada e só serve para reconstruir tudo do zero.
 4. **Linguagem completa.** Coletor, classes, genéricos, concorrência, provas e otimizações entram já escritos em Types.
 
-Quase todo o código da semente é comum aos dois sistemas. Muda a camada que fala com o sistema: chamadas diretas ao kernel no Linux e `kernel32.dll` no Windows.
+A semente só roda no Linux, mas gera programas para os dois sistemas. Neles, muda só a camada que fala com o sistema: chamadas diretas ao kernel no Linux e `kernel32.dll` no Windows.
 
 Assembly é a parte mais cara e mais sujeita a erros do projeto, e nada nela é verificado pela própria linguagem. Por isso a semente deve ser a menor possível e não recebe otimizações.
 
 ### Runner ao vivo
 
 O runner usa o mesmo gerador de código do binário, mas escreve as instruções na memória e as executa na hora. Quando uma função muda, só ela é gerada de novo.
+
+Em Types-0, `types0 run` ainda gera o programa inteiro e o executa em outro processo. Gerar de novo só a função alterada vem depois.
 
 Isso dá a experiência de uma linguagem interpretada, sem máquina virtual, e evita duas implementações com comportamentos diferentes. Um interpretador de verdade, passo a passo, pode vir depois para depuração e para conferir o gerador.
 

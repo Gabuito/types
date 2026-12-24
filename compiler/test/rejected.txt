@@ -302,3 +302,119 @@ function §main(): void { }
 export function §main(a: u8): void { }
 === T0307 literal acima de 99
 export function main(): 0 | §100 { return 0; }
+=== ok efeito de readArguments
+export function f(b: ref u8[]): void uses os.args { readArguments(b); }
+=== T0601 efeito de readArguments
+export function f(b: ref u8[]): void uses io.in { §readArguments(b); }
+=== T0202 redeclarar readArguments
+function §readArguments(): void { }
+=== T0503 readArguments com try
+function f(b: ref u8[]): void { §try readArguments(b); }
+=== ok efeito de readFile
+export function f(b: ref u8[]): void throws ReadFailed uses fs.read { try readFile("a", b); }
+=== T0601 efeito de readFile
+export function f(b: ref u8[]): void throws ReadFailed uses io.in { try §readFile("a", b); }
+=== T0202 redeclarar readFile
+function §readFile(): void { }
+=== T0501 readFile sem try
+function f(b: ref u8[]): void { §readFile("a", b); }
+=== T0502 erro de readFile
+export function f(b: ref u8[]): void throws OutOfMemory uses fs.read { try §readFile("a", b); }
+=== ok efeito de writeFile
+export function f(b: ref u8[]): void throws WriteFailed uses fs.write { try writeFile("a", b, true); }
+=== T0601 efeito de writeFile
+export function f(b: ref u8[]): void throws WriteFailed uses io.in { try §writeFile("a", b, true); }
+=== T0202 redeclarar writeFile
+function §writeFile(): void { }
+=== T0501 writeFile sem try
+function f(b: ref u8[]): void { §writeFile("a", b, true); }
+=== T0502 erro de writeFile
+export function f(b: ref u8[]): void throws OutOfMemory uses fs.write { try §writeFile("a", b, true); }
+=== ok efeito de writeOutput
+export function f(b: ref u8[]): void uses io.out { writeOutput(b); }
+=== T0601 efeito de writeOutput
+export function f(b: ref u8[]): void uses io.in { §writeOutput(b); }
+=== T0202 redeclarar writeOutput
+function §writeOutput(): void { }
+=== T0503 writeOutput com try
+function f(b: ref u8[]): void { §try writeOutput(b); }
+=== ok efeito de writeError
+export function f(b: ref u8[]): void uses io.err { writeError(b); }
+=== T0601 efeito de writeError
+export function f(b: ref u8[]): void uses io.in { §writeError(b); }
+=== T0202 redeclarar writeError
+function §writeError(): void { }
+=== T0503 writeError com try
+function f(b: ref u8[]): void { §try writeError(b); }
+=== ok efeito de runProgram
+export function f(b: ref u8[]): void throws RunFailed uses process.run { try runProgram(b); }
+=== T0601 efeito de runProgram
+export function f(b: ref u8[]): void throws RunFailed uses io.in { try §runProgram(b); }
+=== T0202 redeclarar runProgram
+function §runProgram(): void { }
+=== T0501 runProgram sem try
+function f(b: ref u8[]): void { §runProgram(b); }
+=== T0502 erro de runProgram
+export function f(b: ref u8[]): void throws OutOfMemory uses process.run { try §runProgram(b); }
+=== T0202 redeclarar WriteFailed
+class §WriteFailed extends Error {}
+=== T0202 redeclarar RunFailed
+class §RunFailed extends Error {}
+=== ok capturar WriteFailed e RunFailed
+function f(b: ref readonly u8[]): void {
+  try { try writeFile("a", b, false); try runProgram(b); }
+  catch (e) { switch (e.kind) { case "RunFailed": case "WriteFailed": return; } }
+}
+=== T0504 falta RunFailed
+function f(b: ref readonly u8[]): void {
+  try { try writeFile("a", b, false); try runProgram(b); }
+  catch (e) { §switch (e.kind) { case "WriteFailed": return; } }
+}
+=== ok lançar os erros novos
+function f(a: boolean): void throws WriteFailed | RunFailed { if (a) { throw new WriteFailed(); } throw new RunFailed(); }
+=== T0305 argumento a menos
+function f(b: ref u8[]): void throws WriteFailed { try §writeFile("a", b); }
+=== T0302 executável não é boolean
+function f(b: ref u8[]): void throws WriteFailed { try writeFile("a", b, §b[0]); }
+=== T0302 vetor de outro tipo
+function f(b: ref u32[]): void { readArguments(§b); }
+=== T0302 string onde se escreve
+function f(): void { readArguments(§"abc"); }
+=== T0302 resultado sem valor
+function f(): void { const a: u64 = §writeOutput("a"); }
+=== T0302 ler em um ref readonly
+function f(b: ref readonly u8[]): void throws ReadFailed { try readFile("a", §b); }
+=== T0415 caminho e destino iguais
+function f(b: ref u8[]): void throws ReadFailed { try readFile(b, §b); }
+=== T0201 efeito inexistente
+function f(): void uses §os.nada { }
+=== T0307 103 sem process.run
+export function main(): 0 | §103 { return 0; }
+=== T0307 104 com outro efeito
+export function main(): 0 | §104 uses os.args, fs.read { return 0; }
+=== T0307 101 com process.run
+export function main(): 0 | §101 uses process.run { return 0; }
+=== T0307 102 com process.run
+export function main(): §102 uses process.run { return 102; }
+=== T0307 105 com process.run
+export function main(): 0 | 103 | §105 uses process.run { return 0; }
+=== ok 103 e 104 com process.run
+export function main(): 0 | 103 | 104 uses io.out, process.run { return 104; }
+=== T0411 índice consome o vetor lido
+function g(a: own u8[]): u64 { return 0; }
+function f(a: own u8[]): u8 { return §a[g(a)]; }
+=== T0411 índice consome e depois lê o tamanho
+function g(a: own u8[]): u64 { return 0; }
+function f(a: own u8[]): u8 { return a[g(a) % u64(§a.length)]; }
+=== T0411 índice consome o vetor gravado
+function g(a: own u8[]): u64 { return 0; }
+function f(a: own u8[]): void { §a[g(a)] = 1; }
+=== T0411 valor consome o vetor gravado
+function g(a: own u8[]): u64 { return 0; }
+function f(a: own u8[]): void { §a[0] = u8(g(a)); }
+=== T0411 índice consome em atribuição composta
+function g(a: own u8[]): u64 { return 0; }
+function f(a: own u8[]): void { §a[g(a)] += 1; }
+=== T0411 valor consome em atribuição composta
+function g(a: own u8[]): u64 { return 0; }
+function f(a: own u8[]): void { §a[0] += u8(g(a)); }

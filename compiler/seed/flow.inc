@@ -509,7 +509,10 @@ flow_expr:                              ; rdi = expression
         mov     rdi, [rbx+N.b]
         call    flow_expr
         jmp     .r
-.index: mov     rdi, [rbx+N.b]          ; the array is read after the index is known
+.index: mov     rax, [rbx+N.a]
+        cmp     dword [rax+N.kind], E_NAME
+        jne     .bin                    ; a computed string comes before its index
+        mov     rdi, [rbx+N.b]          ; an array is read after the index is known
         call    flow_expr
         mov     rdi, [rbx+N.a]
         call    flow_expr

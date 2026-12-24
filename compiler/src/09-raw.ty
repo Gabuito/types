@@ -1,0 +1,180 @@
+
+// ================================================================ raw x64
+
+function generateRaw(m: ref u64[], c: ref u8[], f: u64): void throws Rejected | Limit {
+  // the registers of the signature: wide enough and not repeated
+  let seen: u64 = 0;
+  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    const register: u64 = m[parameter + Y_REG];
+    const bit: u64 = 1 << (register & 0xff);
+    const type: u64 = m[parameter + Y_TYPE];
+    if ((seen & bit) !== 0 || !registerFits(register, type)) {
+      try rejectFunction(m, 701, f);
+    }
+    seen = seen | bit;
+  }
+  if (!registerFits(m[f + F_RESULT_REG], m[f + F_RESULT])) {
+    try rejectFunction(m, 701, f);
+  }
+  align16(m, c);
+  m[f + F_ADDRESS] = m[G_POS];
+  m[G_RAW_LABELS] = 0;
+  m[G_TOKEN] = m[f + F_TOKEN];
+  while (peek(m) !== P_RBRACE) {
+    try room(m, c);
+    if (peek(m) !== K_NAME) {
+      try rejectToken(m, 701);
+    }
+    if (peekNext(m) === P_COLON) {
+      const label: u64 = try rawLabel(m);
+      if (m[m[G_LABELS] + label] !== 0) {
+        try rejectToken(m, 701);
+      }
+      bind(m, label);
+      advance(m);
+      advance(m);
+    } else {
+      const line: u64 = m[m[G_TOKEN] + T_AT] >> 32;
+      try rawInstruction(m, c, f);
+      if (peek(m) !== P_RBRACE && m[m[G_TOKEN] + T_AT] >> 32 === line) { // one per line
+        try rejectToken(m, 701);
+      }
+    }
+  }
+  for (let label: u64 = m[G_RAW_LABELS]; label !== 0; label = m[label + V_NEXT]) {
+    if (m[m[G_LABELS] + m[label + V_LABEL]] === 0) { // a jump to a label that does not exist
+      m[G_TOKEN] = m[label + V_TOKEN];
+      try rejectToken(m, 701);
+    }
+  }
+  resolveLabels(m, c);
+  m[f + F_LENGTH] = m[G_POS] - m[f + F_ADDRESS];
+  emit1(m, c, 0xc3);
+}
+
+function registerFits(register: u64, type: u64): boolean {
+  return register >> 8 >= 1 << sizeShift(type);
+}
+
+// The label named by the current token.
+function rawLabel(m: ref u64[]): u64 throws Limit {
+  const token: u64 = m[G_TOKEN];
+  const name: u64 = m[token + T_VALUE];
+  for (let known: u64 = m[G_RAW_LABELS]; known !== 0; known = m[known + V_NEXT]) {
+    if (m[known + V_NAME] === name) {
+      return m[known + V_LABEL];
+    }
+  }
+  const added: u64 = try take(m, V_SIZE);
+  m[added + V_NAME] = name;
+  m[added + V_TOKEN] = token;
+  m[added + V_NEXT] = m[G_RAW_LABELS];
+  m[G_RAW_LABELS] = added;
+  const label: u64 = try newLabel(m);
+  m[added + V_LABEL] = label;
+  return label;
+}
+
+function rejectPrevious(m: ref u64[]): void throws Rejected {
+  m[G_TOKEN] -= T_SIZE;
+  try rejectToken(m, 701);
+}
+
+// In the order of the names: mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae.
+const RAW_MOV: u64 = 0;
+const RAW_SHL: u64 = 7;
+const RAW_SHR: u64 = 8;
+const RAW_CRC32: u64 = 9;
+const RAW_JMP: u64 = 10;
+
+function rawOpcode(operation: u64): u64 {
+  if (operation === 0) { return 0x8b; }
+  if (operation === 1) { return 0x03; }
+  if (operation === 2) { return 0x2b; }
+  if (operation === 3) { return 0x23; }
+  if (operation === 4) { return 0x0b; }
+  return operation === 5 ? 0x33 : 0x3b;
+}
+
+// The field that selects the operation when the other operand is an immediate.
+function rawField(operation: u64): u64 {
+  if (operation <= 1) { return 0; }
+  if (operation === 2 || operation === RAW_SHR) { return 5; }
+  if (operation === 3 || operation === RAW_SHL) { return 4; }
+  return operation === 4 ? 1 : operation + 1; // xor 6, cmp 7
+}
+
+// Opcode and flags for an operand size: the byte form comes right before the others.
+function encodeSized(m: ref u64[], c: ref u8[], opcode: u64, field: u64, size: u64): void {
+  encode(m, c, size === 1 ? opcode - 1 : opcode, field, size === 8 ? X_W : size === 1 ? X_BYTE : 0);
+}
+
+function rawInstruction(m: ref u64[], c: ref u8[], f: u64): void throws Rejected | Limit {
+  const name: u64 = m[m[G_TOKEN] + T_VALUE];
+  if (name < FIRST_OPCODE || name > LAST_OPCODE) {
+    try rejectToken(m, 701);
+  }
+  const operation: u64 = name - FIRST_OPCODE;
+  if (operation === RAW_CRC32 && (m[f + F_USES_DECLARED] & USES_SSE42) === 0) {
+    try rejectToken(m, 601);
+  }
+  advance(m);
+  if (operation >= RAW_JMP) {
+    if (peek(m) !== K_NAME) {
+      try rejectToken(m, 701);
+    }
+    const label: u64 = try rawLabel(m);
+    advance(m);
+    if (operation === RAW_JMP) {
+      try jump(m, c, label);
+    } else {
+      const order: u64 = operation - RAW_JMP;
+      try jumpIf(m, c, order === 1 ? CC_E : order === 2 ? CC_NE : order === 3 ? CC_C : CC_AE, label);
+    }
+    return;
+  }
+  const target: u64 = try parseRegister(m);
+  const size: u64 = target >> 8;
+  const register: u64 = target & 0xff;
+  if (peek(m) !== P_COMMA) {
+    try rejectToken(m, 701);
+  }
+  advance(m);
+  if (peek(m) === K_INT) {
+    try rawImmediate(m, c, operation, register, size);
+    return;
+  }
+  const source: u64 = try parseRegister(m);
+  const sourceSize: u64 = source >> 8;
+  operandRegister(m, source & 0xff);
+  if (operation === RAW_CRC32) {
+    if (size === 1 || (sourceSize !== 1 && sourceSize !== size)) {
+      try rejectPrevious(m);
+    }
+    encode(m, c, sourceSize === 1 ? 0x0f38f0 : 0x0f38f1, register, size === 8 ? X_F2 | X_W : X_F2);
+    return;
+  }
+  if (operation >= RAW_SHL || size !== sourceSize) {
+    try rejectPrevious(m);
+  }
+  encodeSized(m, c, rawOpcode(operation), register, size);
+}
+
+function rawImmediate(m: ref u64[], c: ref u8[], operation: u64, register: u64, size: u64): void throws Rejected {
+  const token: u64 = m[G_TOKEN];
+  const value: u64 = m[token + T_VALUE];
+  const shifts: boolean = operation === RAW_SHL || operation === RAW_SHR;
+  // the value must mean the same as it reads: no sign extension
+  const highest: u64 = shifts ? size * 8 - 1 : size === 1 ? 0xff : size === 4 ? 0xffffffff : 0x7fffffff;
+  if (m[token + T_FLAG] !== 0 || operation === RAW_CRC32 || value > highest) {
+    try rejectToken(m, 701);
+  }
+  operandRegister(m, register);
+  encodeSized(m, c, shifts ? 0xc1 : operation === RAW_MOV ? 0xc7 : 0x81, rawField(operation), size);
+  if (shifts || size === 1) {
+    emit1(m, c, u8(value));
+  } else {
+    emit32(m, c, value);
+  }
+  advance(m);
+}

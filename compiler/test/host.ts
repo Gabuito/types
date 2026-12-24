@@ -1,0 +1,95 @@
+// Confere argumentos, arquivos, saída de erro e execução de outro programa com host.ty.
+// Uso: node compiler/test/host.ts [--wine] [--work PASTA]
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { run } from "../../tools/lib/process.ts";
+import { exe, root, windows, wine, workFolder } from "./system.ts";
+
+const target = windows ? "windows-x64" : "linux-x64";
+const compiler = join(root, process.platform === "win32" ? "build/windows-x64/types0.exe" : "build/linux-x64/types0");
+const folder = workFolder("host");
+const at = (name: string) => join(folder, name);
+let checks = 0;
+let failures = 0;
+function expect(name: string, actual: unknown, wanted: unknown) {
+  checks++;
+  const [a, b] = [JSON.stringify(actual), JSON.stringify(wanted)];
+  if (a === b) return;
+  failures++;
+  console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 400)}\n  obtido:   ${a?.slice(0, 400)}`);
+}
+function build(name: string, text: string) {
+  writeFileSync(at(`${name}.ty`), text);
+  const built = run([compiler, "build", at(`${name}.ty`), "-o", at(name + exe), "--target", target]);
+  if (built.exit !== 0) throw new Error(`não compilou: ${built.stderr}`);
+  return at(name + exe);
+}
+const program = build("host", readFileSync(join(import.meta.dirname, "host.ty"), "utf8"));
+function host(args: string[], stdin = "", variables: Record<string, string> = {}) {
+  const extra = Object.entries(variables).map(([name, value]) => `${name}=${value}`);
+  const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", ...extra, wine.loader, program, ...args] : [program, ...args];
+  const { exit, failure, stdout, stderr } = run(command, stdin, { timeoutMs: 60_000, env: variables });
+  return [exit ?? failure, stdout, stderr];
+}
+
+expect("sem argumentos", host([]), [0, "nenhum\n", ""]);
+for (const args of [["a"], ["a", ""], ["a", "", "b"], ["a", "com espaço", "\taba"], ["a", 'as"pas', '"'], ["a", "fim\\", "\\\\"], ["a", '\\"', '\\\\"x y\\\\'], ["a", "é", "日本", "𝄞"], ["a", "x".repeat(20_000)]]) {
+  expect(`argumentos ${JSON.stringify(args).slice(0, 60)}`, host(args), [0, `${args.map((arg) => `${arg}\0`).join("")}M`, ""]);
+}
+expect("saídas", host(["e"]), [104, "um\ntrês\n", "dois\n\0quatro"]);
+expect("byte zero no caminho", host(["z"]), [0, "leitura\ngravação\n", ""]);
+
+// Todos os bytes, em um tamanho que passa de uma leitura do sistema.
+const data = Buffer.from(Array.from({ length: 300_001 }, (_, i) => (i * 7 + (i >> 8)) & 255));
+writeFileSync(at("dados é"), data);
+writeFileSync(at("vazio"), "");
+expect("copiar", host(["c", at("dados é"), at("cópia")]), [0, "300001\n", ""]);
+expect("cópia igual", readFileSync(at("cópia")).equals(data), true);
+expect("copiar vazio", host(["c", at("vazio"), at("cópia")]), [0, "0\n", ""]);
+expect("cópia trunca", readFileSync(at("cópia")).length, 0);
+expect("leitura parcial", host(["p", at("host.ty")]), [0, `${statSync(at("host.ty")).size}\n// `, ""]);
+expect("arquivo ausente", host(["p", at("nada")]), [2, "", ""]);
+expect("ler pasta", host(["p", folder]), [2, "", ""]);
+expect("caminho vazio", host(["p", ""]), [2, "", ""]);
+expect("caminho longo demais", host(["p", `/${"x".repeat(30_000)}`]), [2, "", ""]);
+expect("gravar caminho vazio", host(["w", ""]), [3, "", ""]);
+expect("gravar em pasta", host(["w", folder]), [3, "", ""]);
+expect("gravar em pasta ausente", host(["w", join(folder, "nada", "x")]), [3, "", ""]);
+expect("gravar texto", host(["w", at("texto")]), [0, "", ""]);
+expect("texto gravado", readFileSync(at("texto"), "utf8"), "novo");
+if (!windows) {
+  expect("ler dispositivo", host(["p", "/dev/zero"]), [2, "", ""]);
+  expect("gravar em disco cheio", host(["w", "/dev/full"]), [3, "", ""]);
+  host(["x", program, at("executável")]);
+  host(["c", program, at("comum")]);
+  expect("permissão de execução", [statSync(at("executável")).mode & 0o111, statSync(at("comum")).mode & 0o111], [0o111 & ~process.umask(), 0]);
+}
+
+// O programa executado herda entrada, saídas e ambiente, e o código dele é o do processo.
+const child = build("filho", `export function main(): 0 | 7 | 9 uses io.in, io.out, io.err, os.args {
+  try {
+    const b: own u8[] = try alloc<u8>(4);
+    if (readArguments(b) !== 0) { return 9; }
+    print(try readInput(b)); writeOutput(b); writeError("filho");
+  } catch (e) { switch (e.kind) { case "OutOfMemory": return 9; case "ReadFailed": return 9; } }
+  return 7;
+}`);
+const size = statSync(child).size;
+expect("executar", host(["r", child], "oi!\n"), [7, `${size}\nantes 4\noi!\n`, "filho"]);
+const broken = build("defeito", "export function main(): void { const a: u64 = 0; f(a); }\nfunction f(a: u64): void { const b: u64 = 1 / a; }");
+expect("executar defeito", host(["r", broken]), [101, `${statSync(broken).size}\nantes `, `defect D0003 division_by_zero at ${at("defeito.ty")}:2:45\n`]);
+expect("executar o que não é programa", host(["r", at("texto")]), [4, "4\nantes ", ""]);
+expect("executar vazio", host(["r", at("vazio")]), [4, "0\nantes ", ""]);
+if (windows) {
+  const temporary = at("temporários");
+  mkdirSync(temporary);
+  const path = wine ? `Z:${temporary.replaceAll("/", "\\")}` : temporary;
+  const inside = { TMP: path, TEMP: path };
+  expect("executar com pasta temporária própria", host(["r", child], "oi!\n", inside)[0], 7);
+  expect("defeito com pasta temporária própria", host(["r", broken], "", inside)[0], 101);
+  expect("arquivos temporários apagados", existsSync(temporary) && readdirSync(temporary), []);
+}
+
+rmSync(folder, { recursive: true });
+console.log(`${checks} verificações, ${failures} falhas`);
+process.exit(failures ? 1 : 0);

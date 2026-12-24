@@ -135,7 +135,7 @@ endstruc
   %1 false
 %endmacro
 ; Predefined names: ordinary identifiers that cannot be declared again. From main on, they are
-; free for the program to use, and only listed here to have known numbers.
+; free for the program to use, except the last eight, and only listed here to have known numbers.
 %macro PREDEFINED 1
   %1 alloc
   %1 wrap
@@ -150,7 +150,19 @@ endstruc
   %1 length
   %1 kind
   %1 x64
+  %1 readArguments
+  %1 readFile
+  %1 writeFile
+  %1 writeOutput
+  %1 writeError
+  %1 runProgram
+  %1 WriteFailed
+  %1 RunFailed
 %endmacro
+; The last eight are the host functions and their errors. A host function is checked and called
+; like a function of the program; only its body is in the runtime (see names.inc).
+%define FIRST_HOST W_readArguments
+%define LAST_HOST  W_RunFailed
 
 %assign n 1
 %macro WORDNUM 1
@@ -267,7 +279,7 @@ struc F
 .size:  resq 1
 .tok:   resq 1                  ; raw: first token of the body
 .retreg: resd 1
-.pad:   resd 1
+.hosterr: resd 1                ; host function: the error it throws, or 0
 endstruc
 
 struc C                         ; one call, for the deduction of throws and uses
@@ -279,6 +291,11 @@ endstruc
 %define FX_IN    1              ; effects
 %define FX_OUT   2
 %define FX_SSE42 4
+%define FX_ARGS  8
+%define FX_READ  16
+%define FX_WRITE 32
+%define FX_ERR   64
+%define FX_RUN   128
 %define ERR_MEMORY 1            ; predefined errors
 %define ERR_READ   2
 

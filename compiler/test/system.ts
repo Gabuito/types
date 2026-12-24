@@ -1,0 +1,23 @@
+// Onde os testes rodam: Linux, Wine (--wine) ou Windows real, e a pasta em que trabalham.
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { startWine } from "../../tools/lib/wine.ts";
+
+export const root = resolve(import.meta.dirname, "../..");
+const option = (name: string) => {
+  const at = process.argv.indexOf(name);
+  return at < 0 ? undefined : process.argv[at + 1];
+};
+
+export const wine = process.argv.includes("--wine") ? startWine() : null;
+export const windows = wine !== null || process.platform === "win32";
+export const exe = windows ? ".exe" : "";
+export const compiler = join(root, windows ? "build/windows-x64/types0.exe" : "build/linux-x64/types0");
+
+// Uma pasta nova dentro da pasta de --work ou, sem essa opção, da pasta temporária do sistema.
+export function workFolder(name: string): string {
+  const parent = resolve(option("--work") ?? tmpdir());
+  mkdirSync(parent, { recursive: true });
+  return mkdtempSync(join(parent, `types-${name}-`));
+}

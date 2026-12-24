@@ -143,7 +143,7 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 
 ### Erros
 
-- `class Nome extends Error {}` declara um erro. Em Types-0 ele não tem campos nem mensagem. `OutOfMemory` e `ReadFailed` são predefinidos.
+- `class Nome extends Error {}` declara um erro. Em Types-0 ele não tem campos nem mensagem. `OutOfMemory`, `ReadFailed`, `WriteFailed` e `RunFailed` são predefinidos.
 - O compilador deduz os erros de cada função. Uma função `export` que lança precisa declará-los em `throws`; nas outras a declaração é opcional. Se houver declaração, todo erro que pode sair precisa estar nela.
 - A declaração é o contrato: quem chama precisa tratar todos os erros declarados, mesmo que o corpo lance menos. O que foi deduzido só vale para funções sem declaração.
 - Toda chamada que pode lançar exige `try` antes dela, inclusive dentro de um bloco `try`. `try` antes de uma chamada que não lança é erro.
@@ -152,9 +152,9 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 
 ### Efeitos
 
-- `print`, `write` e `readInput` têm os efeitos da tabela abaixo; uma função `raw x64` tem os que declara.
+- As funções predefinidas têm os efeitos das tabelas abaixo; uma função `raw x64` tem os que declara.
 - `uses` segue a regra de `throws`: é deduzido, obrigatório em funções `export` e precisa cobrir tudo o que a função chama. Quando declarado, é ele que vale para quem chama.
-- Efeitos conhecidos: `io.in`, `io.out` e `cpu.sse42`. Um programa que usa `cpu.sse42` verifica a CPU ao iniciar; se ela não tiver o recurso, termina com o código 102.
+- Efeitos conhecidos: `io.in`, `io.out`, `io.err`, `os.args`, `fs.read`, `fs.write`, `process.run` e `cpu.sse42`. Um programa que usa `cpu.sse42` verifica a CPU ao iniciar; se ela não tiver o recurso, termina com o código 102.
 
 ### Funções predefinidas
 
@@ -167,11 +167,29 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 | `readInput(b: ref u8[]): usize` | `io.in` | Lê da entrada padrão, sem conversão, até `b.length` bytes. Devolve quantos leu; `0` é o fim. Lança `ReadFailed` |
 | `bitsOf(x: f64): u64` | | Os 64 bits de `x`. É a forma de comparar resultados `f64` entre linguagens |
 
-Não há impressão de `f64` em Types-0. A saída pode ser acumulada na memória, mas é enviada antes de o processo terminar, inclusive em um defeito. Falha ao escrever na saída é ignorada.
+Não há impressão de `f64` em Types-0. A saída pode ser acumulada na memória, mas é enviada antes de o processo terminar, inclusive em um defeito. Falha ao escrever na saída ou na saída de erro é ignorada.
+
+### Argumentos, arquivos e processos
+
+Existem para que um compilador de Types possa ser escrito em Types-0.
+
+| Função | Efeito | Significado |
+| --- | --- | --- |
+| `readArguments(into: ref u8[]): usize` | `os.args` | Copia os argumentos, sem o nome do programa, cada um seguido de um byte zero. Devolve o tamanho total e copia só o que couber |
+| `readFile(path: ref readonly u8[], into: ref u8[]): usize` | `fs.read` | Lê um arquivo desde o início. Devolve o tamanho total e copia só o que couber. Lança `ReadFailed`, inclusive se não for um arquivo comum |
+| `writeFile(path: ref readonly u8[], data: ref readonly u8[], executable: boolean): void` | `fs.write` | Cria ou substitui um arquivo. `executable` dá permissão de execução no Linux, a quem pode ler, e não tem efeito no Windows. Lança `WriteFailed`, e então o conteúdo do arquivo é indefinido |
+| `writeOutput(data: ref readonly u8[]): void` | `io.out` | Escreve os bytes na saída, na ordem de `print` e `write` |
+| `writeError(data: ref readonly u8[]): void` | `io.err` | Escreve os bytes na saída de erro, sem acumular |
+| `runProgram(image: ref readonly u8[]): void` | `process.run` | Executa um programa, dado pelo conteúdo do arquivo executável. Lança `RunFailed` se ele não puder ser iniciado |
+
+- Para saber o tamanho antes de ler, passe um vetor de tamanho zero: `readFile(path, none)`.
+- Um caminho é UTF-8. Se for vazio, tiver um byte zero ou for longo demais para o sistema, a função lança `ReadFailed` ou `WriteFailed`.
+- No Windows, os argumentos são separados pelas regras de `CommandLineToArgvW` e convertidos para UTF-8. UTF-16 inválido vira U+FFFD.
+- `runProgram` executa em outro processo, nunca dentro do atual: os bytes não têm acesso à memória do programa. O programa executado não recebe argumentos e herda a entrada, as saídas e o ambiente. Em caso de sucesso a função não retorna: o processo atual termina com o código de saída dele. O que já foi escrito na saída é enviado antes.
 
 ## 5. Programa principal e códigos de saída
 
-Todo programa tem `export function main()`, sem parâmetros e sem `throws`. O retorno é `void`, que sai com 0, ou uma união de inteiros literais entre 0 e 99, como `0 | 2`. Nesse caso, cada `return` traz um dos literais.
+Todo programa tem `export function main()`, sem parâmetros e sem `throws`. O retorno é `void`, que sai com 0, ou uma união de inteiros literais entre 0 e 99, como `0 | 2`. Nesse caso, cada `return` traz um dos literais. Se `main` declara `uses process.run`, os literais 103 e 104 também são aceitos, para que ela possa ser um `types0 run`.
 
 | Código | Quem usa |
 | --- | --- |
@@ -199,7 +217,7 @@ defect D0001 index_out_of_bounds at primes.ty:12:5
 
 A posição é a do operador, do `[` ou do nome da conversão. O compilador pode recusar um defeito que ocorreria sempre, mas não é obrigado.
 
-O estouro de pilha encerra o processo pela página de guarda do sistema. O código de saída não é definido, mas a memória nunca é corrompida; por isso, uma função com quadro maior que uma página precisa tocar cada página ao entrar.
+O estouro de pilha encerra o processo pela página de guarda do sistema. Isso nunca parece sucesso, mas o código de saída não é definido, e a memória nunca é corrompida; por isso, uma função com quadro maior que uma página precisa tocar cada página ao entrar.
 
 ## 6. Funções `raw x64`
 
@@ -276,6 +294,7 @@ A posição é a do uso que causou o erro:
 
 Outros casos:
 
+- Um literal fora do permitido no retorno de `main` é `T0307`, na posição dele. Um efeito que não existe é `T0201`.
 - Declarar um nome igual a uma palavra da gramática é `T0102`. Igual a uma função ou a um erro predefinido, é `T0202`.
 - Um literal que não cabe em nenhum tipo é `T0303`.
 - Um retorno como `0 | 2` fora de `main` é `T0302`.
@@ -285,7 +304,7 @@ Outros casos:
 Um programa gerado com `--debug-alloc` tem dois comportamentos a mais:
 
 - Se a variável de ambiente `TYPES_FAIL_ALLOC` for `N`, a enésima chamada a `alloc`, contada a partir de 1, lança `OutOfMemory`.
-- Ao terminar sem defeito, escreve na saída de erro `alloc live=<bytes> peak=<bytes> count=<chamadas>`. Um programa correto termina com `live=0`. Os bytes são `n` vezes o tamanho de `T`, sem cabeçalho nem arredondamento, para serem iguais nos dois sistemas.
+- Ao terminar sem defeito, escreve na saída de erro `alloc live=<bytes> peak=<bytes> count=<chamadas>`. Um programa correto termina com `live=0`. Os bytes são `n` vezes o tamanho de `T`, sem cabeçalho nem arredondamento, para serem iguais nos dois sistemas. Um programa que termina por `runProgram` não escreve essa linha.
 
 ## 8. Fora de Types-0
 

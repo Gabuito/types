@@ -7,8 +7,10 @@ A linguagem, os comandos, os códigos de saída e as mensagens do compilador est
 | Caminho | Conteúdo |
 | --- | --- |
 | `compiler/build.sh` | Constrói o compilador. Roda no Linux e precisa gerar os mesmos bytes toda vez |
+| `compiler/src/` | O compilador, em Types-0 |
+| `compiler/seed/` | A semente em Assembly, que compila `src/` a partir do zero |
+| `compiler/runtime/` | O que acompanha cada programa gerado |
 | `compiler/test.sh` | Testes próprios do compilador. Recebe a semente do sorteio e sai com 1 se algo falhar |
-| `compiler/seed/` | A semente em Assembly |
 | `build/linux-x64/types0`, `build/windows-x64/types0.exe` | O que `build.sh` gera. A validação testa e o lançamento publica esses mesmos arquivos |
 | `tests/programs/NOME/` | Programa em Types (`main.ty`), referências (`ref.c`, `ref.ts`) e resultado esperado (`test.json`) |
 | `tests/rejected/NOME/` | Programa que o compilador precisa recusar (`bad.ty`) e a versão correta dele (`good.ty`) |

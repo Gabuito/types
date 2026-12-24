@@ -1,0 +1,479 @@
+
+// ================================================================ lexer
+// Turns the source into an array of tokens and numbers every name. The source is followed by
+// zero bytes in s, and then by room for the decoded strings.
+
+// The number of a name, given its text.
+function intern(m: ref u64[], s: ref readonly u8[], pos: u64, length: u64): u64 throws Limit {
+  let hash: u64 = 0x811c9dc5; // FNV-1a
+  for (let i: u64 = 0; i < length; i++) {
+    hash = ((hash ^ u64(s[pos + i])) * 0x01000193) & 0xffffffff;
+  }
+  const hashes: u64 = m[G_HASHES];
+  const names: u64 = m[G_NAMES];
+  let probe: u64 = (hash ^ (hash >> 16)) & (HASH_SIZE - 1);
+  while (m[hashes + probe] !== 0) {
+    const entry: u64 = names + m[hashes + probe] * NM_SIZE;
+    if (m[entry + NM_HASH] === hash && m[entry + NM_LEN] === length) {
+      const other: u64 = m[entry + NM_POS];
+      let i: u64 = 0;
+      while (i < length && s[pos + i] === s[other + i]) {
+        i++;
+      }
+      if (i === length) {
+        return m[hashes + probe];
+      }
+    }
+    probe = (probe + 1) & (HASH_SIZE - 1);
+  }
+  const name: u64 = m[G_NAME_COUNT] + 1;
+  if (name >= MAX_NAMES) {
+    try limit(m, LIMIT_NAMES);
+  }
+  m[G_NAME_COUNT] = name;
+  m[hashes + probe] = name;
+  const added: u64 = names + name * NM_SIZE;
+  m[added + NM_POS] = pos;
+  m[added + NM_LEN] = length;
+  m[added + NM_HASH] = hash;
+  return name;
+}
+
+// Numbers the known names, whose text is at the start of s.
+function internWords(m: ref u64[], s: ref readonly u8[]): void throws Limit {
+  let start: u64 = 0;
+  for (let i: u64 = 0; i < u64(WORDS.length); i++) {
+    if (s[i] === 32) {
+      try intern(m, s, start, i - start);
+      start = i + 1;
+    }
+  }
+}
+
+function isDigit(c: u8): boolean {
+  return c >= 48 && c <= 57;
+}
+
+function startsName(c: u8): boolean {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95 || c === 36;
+}
+
+function continuesName(c: u8): boolean {
+  return startsName(c) || isDigit(c);
+}
+
+// The value of a hexadecimal digit, or 16.
+function hexDigit(c: u8): u64 {
+  if (isDigit(c)) {
+    return u64(c - 48);
+  }
+  const lower: u8 = c | 0x20;
+  if (lower >= 97 && lower <= 102) {
+    return u64(lower - 87);
+  }
+  return 16;
+}
+
+// An upper limit for the number of tokens, to reserve memory.
+function countTokens(s: ref readonly u8[], from: u64, end: u64): u64 {
+  let count: u64 = 2;
+  let inside: boolean = false; // in a name or number
+  for (let i: u64 = from; i < end; i++) {
+    const part: boolean = continuesName(s[i]);
+    if (s[i] > 32 && !(part && inside)) {
+      count++;
+    }
+    inside = part;
+  }
+  return count;
+}
+
+function badToken(m: ref u64[], token: u64): void throws Rejected {
+  const at: u64 = m[token + T_AT];
+  try reject(m, 101, at, MSG_NONE, 0, 0);
+}
+
+function lex(m: ref u64[], s: ref u8[], from: u64, end: u64): void throws Rejected | Limit {
+  let token: u64 = m[G_TOKENS];
+  let pos: u64 = from;
+  let line: u64 = 1;
+  let lineStart: u64 = from;
+  while (true) {
+    const c: u8 = s[pos];
+    if (c === 32 || c === 9 || (c === 13 && s[pos + 1] === 10)) {
+      pos++;
+      continue;
+    }
+    if (c === 10) {
+      pos++;
+      line++;
+      lineStart = pos;
+      continue;
+    }
+    m[token + T_AT] = (line << 32) | (pos - lineStart + 1);
+    m[token + T_POS] = pos;
+    if (pos >= end) {
+      break;
+    }
+    if (c === 47 && s[pos + 1] === 47) {
+      while (pos < end && s[pos] !== 10) {
+        pos++;
+      }
+      continue;
+    }
+    if (c === 47 && s[pos + 1] === 42) {
+      pos += 2;
+      while (pos < end && !(s[pos] === 42 && s[pos + 1] === 47)) {
+        if (s[pos] === 10) {
+          line++;
+          lineStart = pos + 1;
+        }
+        pos++;
+      }
+      if (pos >= end) {
+        try badToken(m, token);
+      }
+      pos += 2;
+      continue;
+    }
+    if (startsName(c)) {
+      const start: u64 = pos;
+      while (continuesName(s[pos])) {
+        pos++;
+      }
+      const name: u64 = try intern(m, s, start, pos - start);
+      m[token + T_VALUE] = name;
+      m[token + T_KIND] = name <= LAST_WORD ? KEYWORD + name : K_NAME;
+    } else if (isDigit(c)) {
+      pos = try lexNumber(m, s, token, pos);
+    } else if (c === 34) {
+      pos = try lexString(m, s, token, pos, end);
+    } else {
+      const found: u64 = punctuation(c, s[pos + 1], s[pos + 2]);
+      if (found === 0) {
+        try badToken(m, token);
+      }
+      m[token + T_KIND] = found & 0xff;
+      pos += found >> 8;
+    }
+    m[token + T_LEN] = pos - m[token + T_POS];
+    token += T_SIZE;
+  }
+  m[token + T_KIND] = K_END;
+}
+
+// The kind of the longest token that starts with these characters, plus its length << 8.
+// 0 if there is none.
+function punctuation(a: u8, b: u8, c: u8): u64 {
+  const equals: boolean = b === 61;
+  if (a === 40) { return 0x100 | P_LPAREN; }
+  if (a === 41) { return 0x100 | P_RPAREN; }
+  if (a === 59) { return 0x100 | P_SEMICOLON; }
+  if (a === 58) { return 0x100 | P_COLON; }
+  if (a === 44) { return 0x100 | P_COMMA; }
+  if (a === 46) { return 0x100 | P_DOT; }
+  if (a === 91) { return 0x100 | P_LBRACKET; }
+  if (a === 93) { return 0x100 | P_RBRACKET; }
+  if (a === 123) { return 0x100 | P_LBRACE; }
+  if (a === 125) { return 0x100 | P_RBRACE; }
+  if (a === 63) { return 0x100 | P_QUESTION; }
+  if (a === 126) { return 0x100 | P_TILDE; }
+  if (a === 61) { return equals && c === 61 ? 0x300 | P_EQ : 0x100 | P_ASSIGN; }
+  if (a === 33) { return equals && c === 61 ? 0x300 | P_NE : 0x100 | P_NOT; }
+  if (a === 43) { return b === 43 ? 0x200 | P_INC : equals ? 0x200 | P_ASSIGN_ADD : 0x100 | P_PLUS; }
+  if (a === 45) { return b === 45 ? 0x200 | P_DEC : equals ? 0x200 | P_ASSIGN_SUB : 0x100 | P_MINUS; }
+  if (a === 42) { return equals ? 0x200 | P_ASSIGN_MUL : 0x100 | P_STAR; }
+  if (a === 47) { return equals ? 0x200 | P_ASSIGN_DIV : 0x100 | P_SLASH; }
+  if (a === 37) { return equals ? 0x200 | P_ASSIGN_MOD : 0x100 | P_PERCENT; }
+  if (a === 94) { return equals ? 0x200 | P_ASSIGN_XOR : 0x100 | P_CARET; }
+  if (a === 38) { return b === 38 ? 0x200 | P_ANDAND : equals ? 0x200 | P_ASSIGN_AND : 0x100 | P_AMP; }
+  if (a === 124) { return b === 124 ? 0x200 | P_OROR : equals ? 0x200 | P_ASSIGN_OR : 0x100 | P_BAR; }
+  if (a === 60) {
+    if (b === 60) { return c === 61 ? 0x300 | P_ASSIGN_SHL : 0x200 | P_SHL; }
+    return equals ? 0x200 | P_LE : 0x100 | P_LT;
+  }
+  if (a === 62) {
+    if (b === 62) { return c === 61 ? 0x300 | P_ASSIGN_SHR : 0x200 | P_SHR; }
+    return equals ? 0x200 | P_GE : 0x100 | P_GT;
+  }
+  return 0;
+}
+
+// Reads the string that starts at pos and returns the position after it. Its decoded text goes
+// to the end of s.
+function lexString(m: ref u64[], s: ref u8[], token: u64, start: u64, end: u64): u64 throws Rejected {
+  let pos: u64 = start + 1;
+  let to: u64 = m[G_TEXT_END];
+  m[token + T_KIND] = K_STRING;
+  m[token + T_VALUE] = to;
+  while (s[pos] !== 34) {
+    let c: u8 = s[pos];
+    if (pos >= end || c === 10 || c === 13) {
+      try badToken(m, token);
+    }
+    pos++;
+    if (c === 92) {
+      c = s[pos];
+      pos++;
+      if (c === 110) {
+        c = 10;
+      } else if (c === 114) {
+        c = 13;
+      } else if (c === 116) {
+        c = 9;
+      } else if (c === 48) {
+        c = 0;
+      } else if (c === 120) {
+        const high: u64 = hexDigit(s[pos]);
+        const low: u64 = hexDigit(s[pos + 1]);
+        if (high > 15 || low > 15) {
+          try badToken(m, token);
+        }
+        c = u8(high * 16 + low);
+        pos += 2;
+      } else if (c !== 92 && c !== 34) {
+        try badToken(m, token);
+      }
+    }
+    s[to] = c;
+    to++;
+  }
+  m[token + T_F64] = to - m[token + T_VALUE];
+  m[G_TEXT_END] = to;
+  return pos + 1;
+}
+
+// Reads the number that starts at pos and returns the position after it.
+function lexNumber(m: ref u64[], s: ref readonly u8[], token: u64, start: u64): u64 throws Rejected | Limit {
+  let pos: u64 = start;
+  let value: u64 = 0;
+  m[token + T_KIND] = K_INT;
+  if (s[pos] === 48 && s[pos + 1] === 120) {
+    pos += 2;
+    if (hexDigit(s[pos]) > 15) {
+      try badToken(m, token);
+    }
+    while (hexDigit(s[pos]) < 16) {
+      if (value >> 60 !== 0) {
+        m[token + T_FLAG] = 1;
+      }
+      value = (value << 4) | hexDigit(s[pos]);
+      pos++;
+      if (s[pos] === 95) {
+        pos++;
+        if (hexDigit(s[pos]) > 15) {
+          try badToken(m, token);
+        }
+      }
+    }
+    m[token + T_VALUE] = value;
+    m[token + T_F64] = bitsOf(f64(value));
+    if (continuesName(s[pos])) {
+      try badToken(m, token);
+    }
+    return pos;
+  }
+  if (s[pos] === 48 && (isDigit(s[pos + 1]) || s[pos + 1] === 95)) {
+    try badToken(m, token);
+  }
+
+  let count: u64 = 0; // significant digits
+  let exponent: i64 = 0;
+  let fraction: boolean = false;
+  while (true) {
+    const c: u8 = s[pos];
+    if (c === 95) {
+      if (!isDigit(s[pos - 1]) || !isDigit(s[pos + 1])) {
+        try badToken(m, token);
+      }
+      pos++;
+      continue;
+    }
+    if (c === 46 && !fraction) {
+      if (!isDigit(s[pos + 1])) {
+        try badToken(m, token);
+      }
+      pos++;
+      fraction = true;
+      m[token + T_KIND] = K_FLOAT;
+      continue;
+    }
+    if (!isDigit(c)) {
+      break;
+    }
+    pos++;
+    if (fraction) {
+      exponent--;
+    }
+    const digit: u64 = u64(c - 48);
+    if (count === 0 && digit === 0) {
+      continue;
+    }
+    if (count >= MAX_DIGITS) {
+      try limit(m, LIMIT_DIGITS);
+    }
+    m[G_DIGITS + count] = digit;
+    count++;
+    if (value > (0xffffffffffffffff - digit) / 10) {
+      m[token + T_FLAG] = 1;
+    } else {
+      value = value * 10 + digit;
+    }
+  }
+  if ((s[pos] | 0x20) === 101) {
+    m[token + T_KIND] = K_FLOAT;
+    pos++;
+    const negative: boolean = s[pos] === 45;
+    if (negative || s[pos] === 43) {
+      pos++;
+    }
+    if (!isDigit(s[pos])) {
+      try badToken(m, token);
+    }
+    let power: i64 = 0;
+    while (isDigit(s[pos])) {
+      if (power < 100000) {
+        power = power * 10 + i64(s[pos] - 48);
+      }
+      pos++;
+    }
+    exponent += negative ? -power : power;
+  }
+  if (continuesName(s[pos])) {
+    try badToken(m, token);
+  }
+  m[token + T_VALUE] = value;
+  if (m[token + T_KIND] === K_INT && m[token + T_FLAG] === 0) {
+    m[token + T_F64] = bitsOf(f64(value));
+    return pos;
+  }
+  const result: u64 = try decimalToF64(m, count, exponent);
+  m[token + T_F64] = result;
+  if (m[token + T_KIND] === K_FLOAT) {
+    m[token + T_VALUE] = result;
+  }
+  return pos;
+}
+
+// ---------------------------------------------------------------- decimal to f64
+// Exact arithmetic with integers of BIG_SIZE limbs of 32 bits, least significant first.
+
+const BIG_SIZE: u64 = 48;
+
+function bigMultiply(m: ref u64[], a: u64, by: u64): void {
+  let carry: u64 = 0;
+  for (let i: u64 = 0; i < BIG_SIZE; i++) {
+    const next: u64 = m[a + i] * by + carry;
+    m[a + i] = next & 0xffffffff;
+    carry = next >> 32;
+  }
+}
+
+function bigShiftLeft(m: ref u64[], a: u64, bits: u64): void {
+  for (let left: u64 = bits; left > 0; left -= left < 31 ? left : 31) {
+    bigMultiply(m, a, left < 31 ? 1 << left : 0x80000000);
+  }
+}
+
+function bigLess(m: ref readonly u64[], a: u64, b: u64): boolean {
+  for (let i: u64 = BIG_SIZE; i > 0; i--) {
+    if (m[a + i - 1] !== m[b + i - 1]) {
+      return m[a + i - 1] < m[b + i - 1];
+    }
+  }
+  return false;
+}
+
+function bigSubtract(m: ref u64[], a: u64, b: u64): void {
+  let borrow: u64 = 0;
+  for (let i: u64 = 0; i < BIG_SIZE; i++) {
+    const next: u64 = (m[a + i] | 0x100000000) - m[b + i] - borrow;
+    m[a + i] = next & 0xffffffff;
+    borrow = (next >> 32) ^ 1;
+  }
+}
+
+// The number of significant bits.
+function bigBits(m: ref readonly u64[], a: u64): u64 {
+  for (let i: u64 = BIG_SIZE; i > 0; i--) {
+    if (m[a + i - 1] !== 0) {
+      let bits: u64 = 32 * (i - 1);
+      for (let limb: u64 = m[a + i - 1]; limb !== 0; limb = limb >> 1) {
+        bits++;
+      }
+      return bits;
+    }
+  }
+  return 0;
+}
+
+// The bits of the f64 nearest to the integer in G_DIGITS times 10 to the exponent, ties to
+// even. Infinity if it is too large.
+function decimalToF64(m: ref u64[], count: u64, exponent: i64): u64 throws Limit {
+  const infinity: u64 = 0x7ff0000000000000;
+  const magnitude: i64 = i64(count) + exponent;
+  if (count === 0 || magnitude < -330) {
+    return 0;
+  }
+  if (magnitude > 310) {
+    return infinity;
+  }
+  // over / under = digits * 10^exponent
+  const over: u64 = try take(m, BIG_SIZE);
+  const under: u64 = try take(m, BIG_SIZE);
+  m[under] = 1;
+  for (let i: u64 = 0; i < count; i++) {
+    bigMultiply(m, over, 10);
+    const digit: u64 = m[G_DIGITS + i];
+    let limb: u64 = over;
+    m[limb] += digit;
+    while (m[limb] > 0xffffffff) {
+      m[limb] = m[limb] & 0xffffffff;
+      limb++;
+      m[limb] += 1;
+    }
+  }
+  for (let i: i64 = 0; i < exponent; i++) {
+    bigMultiply(m, over, 10);
+  }
+  for (let i: i64 = exponent; i < 0; i++) {
+    bigMultiply(m, under, 10);
+  }
+  // shift until under <= over < 2 * under
+  let binary: i64 = i64(bigBits(m, over)) - i64(bigBits(m, under));
+  if (binary >= 0) {
+    bigShiftLeft(m, under, u64(binary));
+  } else {
+    bigShiftLeft(m, over, u64(-binary));
+  }
+  if (bigLess(m, over, under)) {
+    binary--;
+    bigShiftLeft(m, over, 1);
+  }
+  let quotient: u64 = 0; // 64 bits, the first is 1
+  for (let i: u64 = 0; i < 64; i++) {
+    quotient = quotient << 1;
+    if (!bigLess(m, over, under)) {
+      bigSubtract(m, over, under);
+      quotient = quotient | 1;
+    }
+    bigShiftLeft(m, over, 1);
+  }
+  const exact: boolean = bigBits(m, over) === 0;
+
+  // round to 53 bits, or fewer for subnormal results
+  const kept: i64 = binary >= -1022 ? 53 : binary + 1075;
+  if (kept < 0) {
+    return 0;
+  }
+  const dropped: u64 = quotient << u64(kept);
+  let result: u64 = kept === 0 ? 0 : quotient >> u64(64 - kept);
+  const half: u64 = 0x8000000000000000;
+  if (dropped > half || (dropped === half && (!exact || (result & 1) === 1))) {
+    result++;
+  }
+  if (binary >= -1022) {
+    result += u64(binary + 1022) << 52; // a carry from rounding moves the exponent
+  }
+  return result > infinity ? infinity : result;
+}

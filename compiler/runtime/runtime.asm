@@ -30,9 +30,10 @@ blob:
         ENTRY   u2f
         ENTRY   defect
         align   8, db 0xcc
-%if ($ - blob) != RT_ENTRIES*8
+%if ($ - blob) != RT_HOST
   %error "runtime entry table does not match layout.inc"
 %endif
+        dq      host - blob
 
 ; ---------------------------------------------------------------- start and exit
 
@@ -40,11 +41,22 @@ start:
 %if WINDOWS == 0
         mov     rcx, [rsp]
         lea     rsi, [rsp+rcx*8+16]     ; environment, after argv and its null
+        mov     [D(D_ARGS)], rsp
 %endif
 run:
+%if WINDOWS == 0
+        mov     [D(D_ENV)], rsi
+%endif
         cld
         and     rsp, -16
         xor     ebp, ebp
+%if WINDOWS
+        sub     rsp, 32
+        mov     ecx, 1
+        lea     rdx, [on_exception]
+        call    [D(I_AddHandler)]
+        add     rsp, 32
+%endif
         cmp     qword [D(D_DEBUG)], 0
         je      .cpu
         call    read_fail_alloc
@@ -93,6 +105,22 @@ quit:   ; ebx = exit code
         syscall
 %endif
         ud2
+
+%if WINDOWS
+; A stack overflow ends the process here, with the code of the exception: what the system does
+; without this needs more stack than there is left, and the code can be lost.
+on_exception:
+        mov     rax, [rcx]
+        mov     edx, [rax]
+        xor     eax, eax                ; other exceptions: go on searching
+        cmp     edx, 0xc00000fd
+        jne     .r
+        sub     rsp, 40
+        mov     rcx, -1                 ; this process
+        call    [D(I_Terminate)]
+        ud2
+.r:     ret
+%endif
 
 ; defect: the program has a bug. Reports it and ends the process.
 defect:
@@ -591,3 +619,4 @@ u64_digits:
         ret
 
         align   16, db 0xcc
+%include "host.inc"

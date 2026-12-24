@@ -1,0 +1,67 @@
+// Exercita as funções que falam com o sistema. O primeiro argumento diz o que fazer.
+function argument(all: ref readonly u8[], n: u64): own u8[] throws OutOfMemory {
+  let start: u64 = 0;
+  for (let i: u64 = 0; i < n; i++) {
+    while (all[start] !== 0) { start++; }
+    start++;
+  }
+  let end: u64 = start;
+  while (all[end] !== 0) { end++; }
+  const one: own u8[] = try alloc<u8>(end - start);
+  for (let i: u64 = 0; i < u64(one.length); i++) { one[i] = all[start + i]; }
+  return one;
+}
+function load(path: ref readonly u8[]): own u8[] throws OutOfMemory | ReadFailed {
+  const none: own u8[] = try alloc<u8>(0);
+  const all: own u8[] = try alloc<u8>(try readFile(path, none));
+  print(try readFile(path, all));
+  return all;
+}
+export function main(): 0 | 1 | 2 | 3 | 4 | 5 | 103 | 104 uses os.args, io.out, io.err, io.in, fs.read, fs.write, process.run {
+  try {
+    const none: own u8[] = try alloc<u8>(0);
+    const size: usize = readArguments(none);
+    if (size === 0) { print("nenhum"); return 0; }
+    // Um vetor pequeno recebe só o que cabe; um grande não é tocado depois do fim.
+    const few: own u8[] = try alloc<u8>(3);
+    const all: own u8[] = try alloc<u8>(size + 1);
+    all[size] = 77;
+    if (readArguments(few) !== size || readArguments(all) !== size || all[size] !== 77) { return 5; }
+    for (let i: u64 = 0; i < 3 && i < u64(size); i++) { if (few[i] !== all[i]) { return 5; } }
+    const mode: u8 = all[0];
+    if (mode === 97) { writeOutput(all); return 0; } // a: argumentos
+    if (mode === 101) { // e: as duas saídas, na ordem de cada uma
+      print("um"); writeError("dois\n"); writeOutput("três"); writeOutput(none); writeError("\x00quatro"); print("");
+      return 104;
+    }
+    if (mode === 122) { // z: byte zero no caminho
+      try { print(try readFile("host\0.ty", few)); } catch (e) { switch (e.kind) { case "ReadFailed": print("leitura"); break; } }
+      try { try writeFile("host\0.ty", few, false); } catch (e) { switch (e.kind) { case "WriteFailed": print("gravação"); break; } }
+      return 0;
+    }
+    const path: own u8[] = try argument(all, 1);
+    if (mode === 112) { // p: leitura parcial
+      print(try readFile(path, few));
+      writeOutput(few);
+      return 0;
+    }
+    if (mode === 119) { try writeFile(path, "novo", false); return 0; } // w: grava texto
+    const data: own u8[] = try load(path);
+    if (mode === 114) { // r: executa
+      write("antes ");
+      try runProgram(data);
+      print("nunca");
+      return 5;
+    }
+    const to: own u8[] = try argument(all, 2);
+    try writeFile(to, data, mode === 120); // x: copia como executável; c: só copia
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory": return 1;
+      case "ReadFailed": return 2;
+      case "WriteFailed": return 3;
+      case "RunFailed": return 4;
+    }
+  }
+}

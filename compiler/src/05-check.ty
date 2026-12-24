@@ -1144,14 +1144,14 @@ function checkChoose(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   } else if (m[second + N_KIND] === E_OBJECT && wanted !== 0) {
     context = wanted;
   }
-  if (type === TY_VOID || type === TY_EXIT || isLinear(type)) { // arrays with an owner cannot be chosen
-    try badOperand(ref m, n, type);
-  }
   if (untyped(m, second, false) && !isNumber(withoutNull(type))) {
     try besideNumber(ref m, n, type);
   }
   m[G_FACTS] = swapped ? yes : no;
   const other: u64 = try checkExpression(ref m, second, context);
+  if (type === TY_VOID || type === TY_EXIT || isLinear(type)) { // arrays with an owner cannot be chosen
+    try badOperand(ref m, n, type);
+  }
   const result: u64 = try commonType(ref m, n, type, other);
   try convertTo(ref m, first, type, result);
   try convertTo(ref m, second, other, result);

@@ -68,7 +68,9 @@ run:
 %endif
         cmp     qword [D(D_DEBUG)], 0
         je      .cpu
-        call    read_fail_alloc
+        lea     rdx, [s_fail_alloc]
+        call    read_env
+        mov     [D(D_FAILAT)], rax      ; -1 is as good as none
 .cpu:   cmp     qword [D(D_NEEDSSE42)], 0
         je      .go
         mov     eax, 1
@@ -79,7 +81,14 @@ run:
         call    err_z
         mov     ebx, EXIT_NOCPU
         jmp     quit
-.go:    lea     rax, [blob]
+.go:    mov     rcx, [D(D_HEAP)]
+        test    rcx, rcx
+        jz      .main
+        lea     rax, [blob]
+        add     rcx, rax
+        mov     rax, rsp
+        call    rcx                     ; heap_start
+.main:  lea     rax, [blob]
         add     rax, [D(D_MAIN)]
         call    rax                     ; main returns the exit code in eax
         mov     ebx, eax
@@ -205,13 +214,15 @@ defect:
         mov     ebx, EXIT_DEFECT
         jmp     quit
 
-; read_fail_alloc: D_FAILAT = decimal value of TYPES_FAIL_ALLOC, if set
-read_fail_alloc:
+; read_env: the decimal value of the environment variable named at rdx, or -1 if it is not set.
+; Preserves only rbx, rbp and r12 to r15.
+read_env:
 %if WINDOWS
         push    rbp
         mov     rbp, rsp
         sub     rsp, 64
-        lea     rcx, [s_env]
+        and     rsp, -16
+        mov     rcx, rdx
         lea     rdx, [rbp-32]
         mov     r8d, 32
         call    [D(I_GetEnvA)]
@@ -220,41 +231,46 @@ read_fail_alloc:
         cmp     eax, 31
         jae     .none
         call    .parse
-.none:  leave
+        leave
+        ret
+.none:  mov     rax, -1
+        leave
         ret
 %else
+        mov     rsi, [D(D_ENV)]
 .var:   mov     rdi, [rsi]
         add     rsi, 8
         test    rdi, rdi
         jz      .none
-        lea     rdx, [s_env]
-.cmp:   mov     al, [rdx]
+        mov     rcx, rdx
+.cmp:   mov     al, [rcx]
         test    al, al
         jz      .eq
         cmp     al, [rdi]
         jne     .var
-        inc     rdx
+        inc     rcx
         inc     rdi
         jmp     .cmp
 .eq:    cmp     byte [rdi], '='
         jne     .var
         lea     rsi, [rdi+1]
         jmp     .parse
-.none:  ret
+.none:  mov     rax, -1
+        ret
 %endif
 .parse: xor     ecx, ecx
         xor     eax, eax
 .digit: lodsb
         sub     al, '0'
         cmp     al, 9
-        ja      .set
+        ja      .end
         imul    rcx, rcx, 10
         add     rcx, rax
         jmp     .digit
-.set:   mov     [D(D_FAILAT)], rcx
+.end:   mov     rax, rcx
         ret
 
-s_env:        db "TYPES_FAIL_ALLOC", 0
+s_fail_alloc: db "TYPES_FAIL_ALLOC", 0
 s_defect:     db "defect D000", 0
 defect_names: db " index_out_of_bounds", 0
               db " integer_overflow", 0
@@ -316,17 +332,20 @@ read:
         mov     r13, [rax+OBJ_LEN]
         lea     r12, [rax+OBJ_DATA]
         mov     r14, r12
-        call    flush                   ; a prompt must appear before the program waits
-        test    r13, r13
-        jz      .begin
-        mov     eax, [D(D_AHEAD)]
-        test    eax, eax
-        jz      .begin
-        mov     dword [D(D_AHEAD)], 0
-        mov     [r12], al
-        inc     r12
-        dec     r13
-.begin:
+        mov     rcx, [D(D_INEND)]       ; what was read ahead comes first
+        sub     rcx, [D(D_INPOS)]
+        jz      .wait
+        cmp     rcx, r13
+        cmova   rcx, r13
+        mov     rsi, [D(D_INBUF)]
+        add     rsi, [D(D_INPOS)]
+        add     rsi, OBJ_DATA
+        add     [D(D_INPOS)], rcx
+        sub     r13, rcx
+        mov     rdi, r12
+        rep     movsb
+        mov     r12, rdi
+.wait:  call    flush                   ; a prompt must appear before the program waits
 %if WINDOWS
         sub     rsp, 48
         mov     ecx, -10
@@ -393,19 +412,21 @@ read_all:
         call    read
         cmp     rax, rbx                ; less is the end of the input, or an error
         jne     .r
-        cmp     dword [D(D_AHEAD)], 0
+        mov     rax, [D(D_INEND)]
+        cmp     rax, [D(D_INPOS)]
         jne     .left
-        sub     rsp, OBJ_DATA+16        ; an array of one byte
-        mov     qword [rsp+OBJ_LEN], 1
-        mov     rax, rsp
+        mov     rax, [D(D_INBUF)]
+        test    rax, rax
+        jnz     .one
+        lea     rax, [D(D_AHEAD)]
+        mov     [D(D_INBUF)], rax
+.one:   mov     qword [rax+OBJ_LEN], 1
         call    read
-        movzx   ecx, byte [rsp+OBJ_DATA]
-        add     rsp, OBJ_DATA+16
         test    rax, rax
         js      .r
         jz      .all
-        or      ecx, 0x100
-        mov     [D(D_AHEAD)], ecx
+        mov     qword [D(D_INPOS)], 0
+        mov     [D(D_INEND)], rax
 .left:  mov     rax, -2
         jmp     .r
 .all:   mov     rax, rbx
@@ -709,3 +730,4 @@ u64_digits:
 
         align   16, db 0xcc
 %include "host.inc"
+%include "managed.inc"

@@ -99,6 +99,8 @@
   %1 VirtualProtect
   %1 InitializeProcThreadAttributeList
   %1 UpdateProcThreadAttribute
+  %1 TlsAlloc
+  %1 TlsSetValue
 %endmacro
 
 %macro IAT_ENTRY 1

@@ -11,7 +11,7 @@ import { join, resolve } from "node:path";
 import { applyFix, type Report } from "./system.ts";
 
 const root = resolve(import.meta.dirname, "../..");
-const compiler = resolve(process.argv[2] ?? join(root, "build/linux-x64/types0"));
+const compiler = resolve(process.argv[2] ?? join(root, "build/linux-x64/types"));
 const folder = mkdtempSync(join(tmpdir(), "types-rejected-"));
 // A semente só conhece Types-0.
 const files = process.argv[2] ? ["rejected.txt"] : ["rejected.txt", "rejected-1.txt"];

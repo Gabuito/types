@@ -13,7 +13,7 @@ const option = (name: string) => {
 export const wine = process.argv.includes("--wine") ? startWine() : null;
 export const windows = wine !== null || process.platform === "win32";
 export const exe = windows ? ".exe" : "";
-export const compiler = join(root, windows ? "build/windows-x64/types0.exe" : "build/linux-x64/types0");
+export const compiler = join(root, windows ? "build/windows-x64/types.exe" : "build/linux-x64/types");
 
 // Uma pasta nova dentro da pasta de --work ou, sem essa opção, da pasta temporária do sistema.
 export function workFolder(name: string): string {

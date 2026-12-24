@@ -9,7 +9,7 @@ import { run } from "../../tools/lib/process.ts";
 import { exe, root, windows, wine, workFolder } from "./system.ts";
 
 const target = windows ? "windows-x64" : "linux-x64";
-const compiler = join(root, process.platform === "win32" ? "build/windows-x64/types0.exe" : "build/linux-x64/types0");
+const compiler = join(root, process.platform === "win32" ? "build/windows-x64/types.exe" : "build/linux-x64/types");
 const folder = workFolder("host");
 const at = (name: string) => join(folder, name);
 let checks = 0;

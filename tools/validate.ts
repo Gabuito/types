@@ -78,7 +78,7 @@ async function buildCompiler(): Promise<Step> {
     }
     const same = run(["diff", "-r", first, build]);
     if (same.exit !== 0) return { name, ok: false, detail: `duas construções deram bytes diferentes: ${same.stdout}` };
-    if (!existsSync(join(build, "linux-x64", "types0"))) return { name, ok: false, detail: "não gerou linux-x64/types0" };
+    if (!existsSync(join(build, "linux-x64", "types"))) return { name, ok: false, detail: "não gerou linux-x64/types" };
     return { name, ok: true, detail: "duas construções idênticas" };
   } finally {
     rmSync(first, { recursive: true, force: true });

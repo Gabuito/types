@@ -73,7 +73,7 @@ Davi: 7
 | `Nome` | Objeto gerenciado, descrito por `interface Nome` |
 | `T \| null` | Um `T` ou nada. `T` é um escalar ou um tipo desta tabela |
 
-- `T` e `T[]` podem ser usados onde se espera, respectivamente, `T | null` e `readonly T[]`. São as únicas conversões implícitas novas. Elas não alcançam o tipo dos elementos: um `u8[]` não serve como `(u8 | null)[]`, nem um `u8[][]` como `(readonly u8[])[]`.
+- `T` e `T[]` podem ser usados onde se espera, respectivamente, `T | null` e `readonly T[]`, e `T[] | null`, onde se espera `readonly T[] | null`. São as únicas conversões implícitas novas. Elas não alcançam o tipo dos elementos: um `u8[]` não serve como `(u8 | null)[]`, nem um `u8[][]` como `(readonly u8[])[]`.
 - Uma `interface` é identificada pelo nome. Duas com os mesmos campos são tipos diferentes. Isso difere do TypeScript.
 - `own T[]` e `ref T[]` continuam só com elementos escalares. Não podem ser campo, elemento nem ter `| null`.
 - Um `T[]` não pode ser passado a um parâmetro `ref` ou `ref readonly`: outro nome do mesmo vetor poderia fazê-lo crescer durante a chamada. É `T0302`. Uma `string` pode ser passada a `ref readonly u8[]`, porque nunca muda.
@@ -237,7 +237,7 @@ Tamanhos e posições são `usize`.
 - Um `f64` é escrito como o `String(x)` do JavaScript: a menor quantidade de dígitos que, lida de volta, dá o mesmo valor, com a mesma escolha entre notação comum e exponencial. `NaN`, `Infinity` e `-Infinity` são escritos assim, e `-0` é `0`.
 - `x.toFixed(n)`, com `x` `f64` e `n` `usize`, segue o `toFixed` do JavaScript. `n` maior que 100 é defeito `D0004`.
 - `print` e `write` passam a aceitar `f64`, no formato acima.
-- `parse<T>(s)` devolve `T | null`, com `T` numérico. O texto inteiro precisa ser um número: sinal `-` opcional e dígitos e, em `f64`, também fração e expoente, no formato `-12.5e-3`. Espaço, `+`, texto vazio ou valor que não cabe em `T` dão `null`. Um `f64` é arredondado para o mais próximo, com empate para o par; se passar do maior finito, `null`.
+- `parse<T>(s)` devolve `T | null`, com `T` numérico. O texto inteiro precisa ser um número: sinal `-` opcional e dígitos e, em `f64`, também fração e expoente, no formato `-12.5e-3`. O expoente pode ter `+` ou `-`, mas no início do número só vale `-`. O ponto exige dígitos antes e depois: `.5` e `1.` dão `null`. Espaço, `+` no início, texto vazio ou valor que não cabe em `T` dão `null`. Um `f64` é arredondado para o mais próximo, com empate para o par; se passar do maior finito, `null`.
 
 ### Contas que podem falhar
 
@@ -266,6 +266,7 @@ function parseDigits(text: string): u32 throws Overflow | InvalidDigit {
 - Vale para tudo o que está escrito entre os parênteses, inclusive dentro de argumentos de chamadas, mas não para o corpo das funções chamadas.
 - Índice fora do limite, `x!` e `toFixed` continuam sendo defeitos. Compare antes de usar.
 - `checked` segue as regras de uma chamada que lança: exige `try`, e os erros precisam ser tratados ou declarados. Uma chamada interna que lança leva o próprio `try`, como em `try checked(a + try read())`.
+- Um `checked` dentro de outro trata das próprias contas, e o de fora não as conta.
 - Tem o tipo de `expr` e repassa o contexto a ela. `expr` não pode ser atribuição, então `total += x` vira `total = try checked(total + x)`.
 - A avaliação segue a ordem normal e para na primeira conta que falha. O destino de uma atribuição não muda.
 - Se nenhuma conta em `expr` pode falhar, `T0508`.
@@ -283,7 +284,7 @@ function parseDigits(text: string): u32 throws Overflow | InvalidDigit {
 Um **fato** diz que uma variável local ou um parâmetro `x`, declarado `T | null`, não é `null`. Enquanto o fato vale, `x` tem o tipo `T`.
 
 1. `x !== null` verdadeiro e `x === null` falso criam o fato para `x`.
-2. `A && B` verdadeiro dá os fatos de `A` e de `B` verdadeiros, e `B` é avaliado com os de `A` verdadeiro. `A || B` falso dá os de `A` e de `B` falsos, e `B` é avaliado com os de `A` falso. `!A` troca verdadeiro por falso.
+2. `A && B` verdadeiro dá os fatos de `A` e de `B` verdadeiros, e `B` é avaliado com os de `A` verdadeiro. `A || B` falso dá os de `A` e de `B` falsos, e `B` é avaliado com os de `A` falso. `!A` troca verdadeiro por falso. `A && B` falso e `A || B` verdadeiro têm dois caminhos possíveis, porque `B` só é avaliado depois de `A`: valem só os fatos comuns aos dois.
 3. Os fatos da condição valem nos ramos de `if` e `?:`, no corpo e na atualização de um laço e, se o laço não tem `break`, depois dele, com a condição falsa.
 4. Atribuir a `x`, ou declará-lo com um valor inicial, cria o fato se o valor é do tipo `T`, e o encerra se é `T | null`.
 5. Onde caminhos se juntam, valem só os fatos comuns a todos. Um caminho que terminou em `return`, `throw`, `break` ou `continue` não conta.
@@ -360,7 +361,15 @@ O compilador de Types-1 em diante se chama `types`, com os comandos e as opçõe
 | `T0507` | `missing_default` | `switch` sem `default` |
 | `T0508` | `unneeded_checked` | `checked` sem nenhuma conta que possa falhar |
 
-As posições são: em `T0310`, o início da expressão; em `T0311`, o nome do membro; em `T0312`, o `{`; em `T0313`, o segundo valor; em `T0507`, o `switch`; em `T0508`, o `checked`; em `D0006`, o `!`.
+As posições são: em `T0310`, o início da expressão; em `T0311`, o nome do membro; em `T0312`, o `{`; em `T0313`, o segundo valor; em `T0507`, o `switch`; em `T0508`, o `checked`; em `D0006`, o `!`. Além delas:
+
+- `T0203`: o nome do campo, se ele é `readonly`; senão, o início da expressão alterada.
+- `T0302` em `x!` e em `??`, se o valor não pode ser `null`.
+- `T0304`: o primeiro `null` de `null === null`, e o literal sem tipo, como em `print(1.5)`.
+- `T0310` em `n += 1`, com `n` que pode ser `null`: o `n`.
+- `T0311` também para um método que não existe para o tipo do elemento, como `join` em um vetor de objetos.
+- Erro no tipo de `try checked(...)`: o `try`.
+- `T0417` em um argumento que não é variável, campo nem elemento, como um literal, não tem `fix`.
 
 ### Teste da memória gerenciada
 
@@ -413,7 +422,16 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 6. **Sorteio:** `fuzz.ts` passa a gerar textos, vetores, objetos e `null`, com pelo menos mil programas por validação e nenhum resultado diferente do esperado.
 7. **Uso real:** dez programas novos em `tests/programs/`, com referências em C e TypeScript: contagem de palavras, soma de CSV, leitor de JSON, calculadora de expressões, árvore binária de busca, quebra de texto em colunas, `grep` simples, simulação de corpos (`f64`), ordenação por intercalação e jogo da vida.
 8. **Desempenho:** nesses dez, a média geométrica do tempo não é maior que a do Node.
-
 9. **Pronto para threads:** um teste do runtime, em Assembly ou C, cria quatro áreas gerenciadas em quatro threads do sistema, sem nenhuma trava entre elas. Cada uma aloca, coleta e confere os próprios dados um milhão de vezes, ao mesmo tempo, no Linux e no Wine, sem erro.
 
 O compilador pode responder "não implementado" (3 ou 104) enquanto a etapa estiver em andamento. A etapa não está pronta se algum recurso deste documento ainda der essa resposta.
+
+### Diferenças aceitas
+
+- **Critério 1:** além da marca `ref`, três recusas de Types-0 mudaram, porque o que elas recusavam passou a ser válido ou a ter outro erro, e `mutate.ts` não compara com a semente o que usa sintaxe ou palavra de Types-1. A lista está no [PR 17](https://github.com/Gabuito/types/pull/17).
+- **Critério 5:** cada validação confere cerca de 540 mil números, 400 mil deles sorteados pelos bits. A conferência completa rodou no commit `aca7d8f`: 12 milhões de `f64` sorteados pelos bits, em 20 sorteios, sem nenhuma diferença. Ela precisa rodar de novo se o código que escreve ou lê `f64` mudar: `node compiler/test/numbers.ts --seed N --count 500`, com `N` de 9001000 a 9020000, de mil em mil.
+- **Critério 6:** o sorteio com textos, vetores, objetos e `null` está em `fuzz-managed.ts`, e não em `fuzz.ts`.
+
+### Desempenho medido
+
+No commit `730b5fa`, no Linux, a média geométrica dos dez programas é 0,51 vez o tempo do Node. O leitor de JSON é o único mais lento, com 1,31 vez. Nele, cerca de um terço das instruções é do coletor, que percorre de novo a árvore inteira a cada coleta, embora quase nada dela tenha morrido. Outra parte é de textos curtos criados só para serem comparados, como em `text.slice(a, b) === "true"`. São os dois pontos a tratar no Types-4.

@@ -5,7 +5,7 @@ import { type Validation, verdict, withDevice } from "../lib/report.ts";
 import { summarize } from "../lib/summary.ts";
 
 const results = (platform: string, compilerTests?: Results["compilerTests"]): Results => ({
-  commit: "a", date: "", platform, machine: "", compiler: "types0", compilerSha256: "b", node: "v24", notes: ["uma explicação"],
+  commit: "a", date: "", platform, machine: "", compiler: "types", compilerSha256: "b", node: "v24", notes: ["uma explicação"],
   checks: [{ id: "x", program: "x", subject: "types", status: "pass" } as Results["checks"][number]],
   measures: [], problems: [], ...(compilerTests && { compilerTests }),
 });

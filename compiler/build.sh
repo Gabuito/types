@@ -32,15 +32,15 @@ for system in linux windows; do
     literal LIBRARY "$out/seed/library.ty"
     literal RUNTIME_LINUX "$out/seed/runtime-linux.bin"
     literal RUNTIME_WINDOWS "$out/seed/runtime-windows.bin"
-  } >"$out/stages/$system/types0.ty"
+  } >"$out/stages/$system/types.ty"
 done
 
 # The path of the source is part of a binary, so it must be the same everywhere.
 cd "$out/stages/linux"
-../../seed/types0 build types0.ty -o ../stage1
-../stage1 build types0.ty -o ../stage2
-../stage2 build types0.ty -o ../stage3
+../../seed/types0 build types.ty -o ../stage1
+../stage1 build types.ty -o ../stage2
+../stage2 build types.ty -o ../stage3
 cmp ../stage2 ../stage3 || { echo "the compiler does not reproduce itself" >&2; exit 1; }
-cp ../stage3 "$out/linux-x64/types0"
+cp ../stage3 "$out/linux-x64/types"
 cd ../windows
-../stage3 build types0.ty --target windows-x64 -o "$out/windows-x64/types0.exe"
+../stage3 build types.ty --target windows-x64 -o "$out/windows-x64/types.exe"

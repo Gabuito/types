@@ -400,3 +400,21 @@ export function main(): §102 uses process.run { return 102; }
 export function main(): 0 | 103 | §105 uses process.run { return 0; }
 === ok 103 e 104 com process.run
 export function main(): 0 | 103 | 104 uses io.out, process.run { return 104; }
+=== T0411 índice consome o vetor lido
+function g(a: own u8[]): u64 { return 0; }
+function f(a: own u8[]): u8 { return §a[g(a)]; }
+=== T0411 índice consome e depois lê o tamanho
+function g(a: own u8[]): u64 { return 0; }
+function f(a: own u8[]): u8 { return a[g(a) % u64(§a.length)]; }
+=== T0411 índice consome o vetor gravado
+function g(a: own u8[]): u64 { return 0; }
+function f(a: own u8[]): void { §a[g(a)] = 1; }
+=== T0411 valor consome o vetor gravado
+function g(a: own u8[]): u64 { return 0; }
+function f(a: own u8[]): void { §a[0] = u8(g(a)); }
+=== T0411 índice consome em atribuição composta
+function g(a: own u8[]): u64 { return 0; }
+function f(a: own u8[]): void { §a[g(a)] += 1; }
+=== T0411 valor consome em atribuição composta
+function g(a: own u8[]): u64 { return 0; }
+function f(a: own u8[]): void { §a[0] += u8(g(a)); }

@@ -261,7 +261,15 @@ class Generator {
     const b: Expr = { k: "literal", type, value: length, text: String(length) };
     return { k: "binary", type, op: "%", a: this.expr(type, depth, false), b };
   }
+  // O vetor é usado depois do índice, que por isso não pode consumi-lo.
   indexOf(v: Variable): Expr {
+    const before = this.banned.get(v);
+    if (!before) this.banned.set(v, "consume");
+    const index = this.indexFor(v);
+    if (!before) this.banned.delete(v);
+    return index;
+  }
+  indexFor(v: Variable): Expr {
     if (this.chance(40)) return this.index(BigInt(1 + this.below(4)), 1);
     const counters = this.visible((x) => x.mode === null && x.type === "usize");
     if (counters.length && this.chance(40)) return { k: "local", type: "usize", v: this.pick(counters) };

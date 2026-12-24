@@ -313,6 +313,9 @@ interface Func {
   result: Type | null;
 }
 
+const functionType = (f: Func): Type => ({ k: "func", params: f.params.map((p) => p.type), result: f.result! });
+let passed = 0; // nomes de função usados como valor
+
 // No lugar de uma variável que não pode ser usada em um trecho.
 const HIDDEN: Variable = { name: "", type: { k: "texts", name: "?", texts: [] }, frozen: true, writable: false };
 const join2 = (...list: Expr[]) => [...new Set(list.map((e) => e.fails).join(""))].join("");
@@ -394,6 +397,10 @@ class Generator {
     return type.k === "maybe" ? type.of : type;
   }
   func2(depth: number): Type {
+    const known = this.functions.filter((f) => f.result && !f.params.some((p) => p.ref));
+    if (known.length && this.chance(50)) { // o de uma função do programa, para o nome dela servir como valor
+      return functionType(this.pick(known));
+    }
     const params: Type[] = [];
     for (let n = this.below(3); n > 0; n--) params.push(this.type(depth - 1));
     return { k: "func", params, result: this.type(depth - 1) };
@@ -664,6 +671,12 @@ class Generator {
         return { ty: `new ${named(type)}(${list.ty})`, js: `H.made("set", ${list.js})`, fails: list.fails };
       }
       case "func": {
+        const known = this.functions.filter((f) => f.result && same(functionType(f), type) && !f.params.some((p) => p.ref));
+        if (known.length && this.chance(60)) {
+          const { name } = this.pick(known);
+          passed++;
+          return { ty: typed ? name : `same<${named(type)}>(${name})`, js: name, fails: "L" };
+        }
         const value = this.lambda(type.params, type.result, depth, true);
         return typed ? { ...value, ty: `(${value.ty})` } : { ...value, ty: `same<${named(type)}>(${value.ty})` };
       }
@@ -1504,5 +1517,5 @@ for (let seed = first; done < count && failures < 5; seed++) {
   }
 }
 if (!failures && !options.keep) rmSync(folder, { recursive: true, force: true });
-console.log(`${done} programas a partir da semente ${first}: ${failures} falhas; finais: ${JSON.stringify(seen)}`);
+console.log(`${done} programas a partir da semente ${first}: ${failures} falhas; ${passed} nomes de função como valor; finais: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

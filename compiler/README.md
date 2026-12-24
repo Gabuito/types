@@ -83,7 +83,6 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 | Nomes distintos no programa | cerca de 32 mil |
 | Tipos de erro, com os dois predefinidos | 63 |
 | Variáveis `own` por função, com os parâmetros | 64 |
-| Variáveis que podem ser `null` por função, com os parâmetros | 64 |
 | Interfaces e tipos de vetor distintos | cerca de 4 mil |
 | Modelos de texto dentro de modelos de texto | 64 |
 | Dígitos significativos em um número | 40 |

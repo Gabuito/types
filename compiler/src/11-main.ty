@@ -134,7 +134,6 @@ function limitTitle(what: u64): string {
   if (what === LIMIT_EXPRESSION) { return "expression too complex"; }
   if (what === LIMIT_PROGRAM) { return "program too large"; }
   if (what === LIMIT_TYPES) { return "too many types"; }
-  if (what === LIMIT_NULLS) { return "more than 64 variables that may be null in one function"; }
   if (what === LIMIT_TEMPLATES) { return "templates nested too deeply"; }
   return "source larger than 4 MB";
 }

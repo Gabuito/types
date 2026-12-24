@@ -52,7 +52,7 @@ function reserved(text: string): boolean {
 // Devolve o que há de errado.
 function execute(): string {
   const outcomes = ["0", "1"].map((stress) => {
-    const env = { TYPES_GC_STRESS: stress, TYPES_GC_LIMIT: "50000000" };
+    const env = { TYPES_GC_STRESS: stress, TYPES_HEAP_LIMIT: "50000000" };
     return spawnSync(join(folder, "case"), [], { cwd: folder, env, input: "um\ndois 3\n", timeout: 2000, maxBuffer: 1 << 26 });
   });
   ran++;

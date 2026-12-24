@@ -81,6 +81,20 @@ function check(name: string, source: string, exit: number, output?: string) {
 }
 const list = (n: number, f: (i: number) => string, glue = "") => Array.from({ length: n }, (_, i) => f(i)).join(glue);
 
+if (!process.argv.includes("--seed")) {
+  // Cada variável que pode ser null tem o seu fato, também com muitas na mesma função.
+  const pick = "function pick(i: u32): u32 | null { return i % 3 === 0 ? null : i; }\n";
+  for (const n of [65, 1100]) {
+    const declare = list(n, (i) => `let a${i} = pick(${i}); `);
+    const fill = (count: number) => list(count, (i) => `if (a${i} === null) { a${i} = 1; } `);
+    const sum = `let t: u32 = 0; for (let k: u32 = 0; k < 2; k++) { ${list(n, (i) => `t += a${i}; `)}} print(t);`;
+    const total = 2 * Array.from({ length: n }, (_, i) => (i % 3 === 0 ? 1 : i)).reduce((a, b) => a + b);
+    check(`${n} variáveis que podem ser null`, pick + main(declare + fill(n) + sum), 0, `${total}\n`);
+    check(`${n} variáveis que podem ser null, a última sem conferir`, pick + main(declare + fill(n - 1) + sum), 1);
+    check(`${n} variáveis que podem ser null, a primeira esquecida`, pick + main(`${declare + fill(n)}if (a1 === 2) { a0 = null; } ${sum}`), 1);
+  }
+}
+
 // quadro de várias páginas: 3000 variáveis vivas até o fim
 check("3000 variáveis", main(`${list(3000, (i) => `let a${i}: u64 = ${i};`)} let t: u64 = 0; ${list(3000, (i) => `t += a${i};`)} print(t);`), 0, "4498500\n");
 check("200 parâmetros", `function f(${list(200, (i) => `a${i}: u32`, ", ")}): u32 { return ${list(200, (i) => `a${i}`, " + ")}; }\n${main(`print(f(${list(200, String, ", ")}));`)}`, 0, "19900\n");

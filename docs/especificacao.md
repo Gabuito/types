@@ -80,6 +80,8 @@ export function countPrimes(limit: u32): u32 throws OutOfMemory {
 - **Funciona com pouca mudança:** código TS tipado que usa só funções, interfaces, uniões e controle de fluxo, sem bibliotecas do JavaScript.
 - **Igual na escrita, diferente no significado:** o tamanho e os índices de um texto contam bytes UTF-8, não unidades UTF-16. Dois tipos com os mesmos campos são diferentes se têm nomes diferentes. `sort()` ordena números como números, `!` é checado em execução, e um inteiro que não cabe no tipo é defeito.
 - **Não existe em Types:** `var`, `==`, `undefined`, `eval`, `prototype`, `arguments` e conversões implícitas. O compilador sugere a troca em cada caso.
+- **Mutação visível:** uma chamada que pode alterar um argumento o marca, como em `readInput(ref line)`. Sem a marca, a função não escreve por ele.
+- **Sem coerção e sem herança comum:** `===` exige o mesmo tipo dos dois lados, e `extends Error` só declara um erro.
 - **Novo em relação ao TS:** `own`, `ref`, `struct`, `throws`, `uses` e `raw`, além de `try` antes de uma chamada. Quem escreve provas usa também `requires`, `ensures`, `invariant` e `decreases`.
 
 ## Tipos

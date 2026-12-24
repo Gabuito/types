@@ -116,7 +116,9 @@ object       = "{" [ field { "," field } [ "," ] ] "}" ;
 field        = IDENT [ ":" expr ] ;
 newArray     = "new" "Array" "<" type ">" "(" expr ")" "." "fill" "(" expr ")" ;
 template     = "`" { texto | "${" expr "}" } "`" ;
-args         = expr { "," expr } ;
+args         = arg { "," arg } ;
+arg          = "ref" place | expr ;
+param        = [ "ref" ] IDENT ":" type ;
 ```
 
 - `??` não se mistura com `||` ou `&&` sem parênteses, como no TypeScript.
@@ -153,7 +155,37 @@ Uma área por thread, em vez de uma só para todas, dispensa pausas globais e tr
 - Campo ausente é `T0312`; campo que não existe, `T0311`; repetido, `T0202`.
 - `o.campo` lê e `o.campo = v` escreve. Escrever em um campo `readonly` é `T0203`. O campo é fixo, mas o objeto ou vetor para o qual ele aponta pode mudar.
 - Interfaces podem se referir a si mesmas e a outras declaradas depois.
-- Em Types-1 uma interface não tem métodos nem herança.
+- Em Types-1 uma interface não tem métodos nem herança. `extends` só existe em `class X extends Error {}`, com o significado de Types-0.
+
+### Quem pode alterar um parâmetro
+
+Um objeto ou vetor passado a uma função é o mesmo de quem chamou, então uma alteração nele aparece fora. Por isso ela precisa estar escrita na declaração **e** na chamada:
+
+```ts
+function birthday(ref person: Person): void {
+  person.age++;
+}
+
+function describe(person: Person): string {
+  return `${person.name}: ${person.age}`;
+}
+
+birthday(ref ana);
+print(describe(ana));
+```
+
+- `ref` antes do **nome** do parâmetro vale para objetos e vetores gerenciados, com ou sem `| null`. Em outro tipo é `T0302`. Ele não permite trocar a variável de quem chamou, só o conteúdo.
+- Na chamada valem as regras de Types-0: `ref` antes do argumento, com `T0417` se faltar e `T0418` se sobrar. Depois da marca pode vir também um campo ou elemento, como em `birthday(ref people[0])`.
+- Sem `ref`, o parâmetro é **só de leitura** na função: escrever em um campo ou elemento dele, chamar nele um método que altera, ou passá-lo com `ref` é `T0203`. Isso alcança tudo a que se chega por ele, como `person.address.city`.
+- Uma variável que recebe, em qualquer ponto da função, um valor a que se chegou por um parâmetro só de leitura também é só de leitura. Vale para `const`, `let` e a variável de `for...of`.
+- Um parâmetro só de leitura pode ser devolvido e guardado em outro objeto ou vetor. O resultado de uma chamada não é só de leitura.
+- `T0203` traz um `fix`, que acrescenta `ref` à declaração, quando a escrita começa pelo nome de um parâmetro.
+
+**O que a marca garante.** Sem ela, a função não escreve por meio daquele argumento. Ela não promete que o objeto fique igual: se a função o guardar em outro lugar que também pode alterar, ou o alcançar por outro argumento marcado, a mudança é possível, e está escrita nesse outro ponto.
+
+**Métodos.** Os que alteram são só `push`, `pop`, `reverse`, `fill` e `sort`. O objeto alterado está escrito antes do ponto, então a chamada não leva marca. O argumento de um `push` ou `fill` é guardado, não alterado, e também não leva. Interfaces ainda não têm métodos próprios.
+
+`ref line: u8[]` e `line: ref u8[]` são coisas diferentes. O primeiro é um vetor gerenciado, que pode crescer; o segundo, um empréstimo de memória `own`, de tamanho fixo. Na chamada, os dois se escrevem `f(ref line)`.
 
 ## 6. Vetores
 
@@ -245,6 +277,8 @@ if (next !== null) {
 
 `readonly T[]` e `T[]` podem ser comparados entre si. `own` e `ref` não têm igualdade.
 
+Não há coerção: os dois lados precisam ser do mesmo tipo, com as exceções da tabela, e `1 === "1"` é `T0302`.
+
 ## 10. `switch`
 
 - O valor é um inteiro ou uma `string`. Cada `case` traz um literal que precisa caber no tipo. Repetir um valor é `T0313`.
@@ -314,6 +348,11 @@ A linha `alloc` continua contando só `alloc`.
 | `const p: Person = { name: "Ana", age: 3, city: "Rio" };` | `T0311` |
 | `person.name = "Eva";`, com `name` `readonly` | `T0203` |
 | `function f(a: readonly u8[]): void { a.push(1); }` | `T0203` |
+| `function f(p: Person): void { p.age++; }` | `T0203` |
+| `function f(p: Person): void { const q = p; q.age++; }` | `T0203`, no `q` |
+| `birthday(ana)`, com `birthday(ref person: Person)` | `T0417` |
+| `describe(ref ana)`, com `describe(person: Person)` | `T0418` |
+| `function f(ref n: u32): void { ... }` | `T0302` |
 | `const s: string = "a" + 1;` | `T0302` |
 | `if (s.indexOf("x") === -1) { ... }` | `T0303` |
 | `const c: u8 = "ab";` | `T0302` |
@@ -323,13 +362,13 @@ A linha `alloc` continua contando só `alloc`.
 
 ## 14. Fora de Types-1
 
-Funções como valores, `sort` com comparação própria, genéricos, `Map`, `Set`, classes, métodos em interfaces, uniões além de `| null`, `?.`, espalhamento (`...`), desestruturação, campos opcionais, erros com campos, módulos, `struct`, `async` e `unknown`. A etapa de cada um está no [plano](plano.md).
+`ref` a escalares, funções como valores, `sort` com comparação própria, genéricos, `Map`, `Set`, classes, métodos em interfaces, uniões além de `| null`, `?.`, espalhamento (`...`), desestruturação, campos opcionais, erros com campos, módulos, `struct`, `async` e `unknown`. A etapa de cada um está no [plano](plano.md).
 
 ## 15. Pronto quando
 
 Tudo no Linux e no Windows (Wine), com a validação do repositório:
 
-1. **Compatibilidade:** todos os testes de Types-0 passam sem alteração, e o compilador continua compilando a si mesmo com bytes idênticos.
+1. **Compatibilidade:** todos os testes de Types-0 passam, e a única alteração neles é a marca `ref` nas chamadas, e o compilador continua compilando a si mesmo com bytes idênticos.
 2. **Cobertura:** cada linha das tabelas de métodos, funções e códigos deste documento, e cada linha da seção 13, tem ao menos um teste que a aceita ou recusa, com a posição.
 3. **Coletor correto:** todos os programas de teste dão a mesma saída com `TYPES_GC_STRESS=1`.
 4. **Coletor eficaz:** um programa que cria 10 GiB de objetos no total, em ciclos, com até 1 MiB alcançável, termina com pico de até 64 MiB de memória do processo. Uma lista ligada de 10 milhões de objetos é percorrida e coletada sem estouro de pilha.

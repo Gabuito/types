@@ -126,7 +126,7 @@ export function load(path: string): Config
 **Regras**
 
 - **`struct`:** objeto guardado por valor, dentro do vetor ou do objeto que o contém. Atribuir copia. Só contém escalares, `f32`, vetores de tamanho fixo `[T; N]` e outros `struct`.
-- **`own` e `ref`:** passam a aceitar `struct`, e `ref` aceita um escalar ou um elemento, como `ref u32`. As regras de posse e empréstimo não mudam.
+- **`own` e `ref`:** passam a aceitar `struct`, e `ref` aceita um escalar ou um elemento, como `ref u32`. Antes disso não faz falta: um cursor é um objeto de um campo, e dois resultados são um objeto. O que resta é o custo de alocar esse objeto em código crítico e o perfil `kernel`, que não tem objetos gerenciados. As regras de posse e empréstimo não mudam.
 - **`simd<T, N>`:** operações portáteis, com o mesmo resultado em qualquer CPU.
 - **Otimizador:** alocação de registradores, expansão de funções, remoção de checagens provadas, movimento de código para fora de laços. Nunca muda um resultado, um defeito ou a posição dele.
 - **Runner:** `types run --watch` verifica o arquivo inteiro a cada gravação e troca só as funções alteradas, todas de uma vez. Uma chamada em andamento termina com o código antigo. Se mudar uma assinatura, incluindo erros e efeitos, ou um tipo, nada é trocado e o comando avisa que é preciso reiniciar. O programa segue em outro processo, sem memória gravável e executável ao mesmo tempo.
@@ -221,10 +221,10 @@ try pool.close();
 
 **Regras**
 
-- **Classes:** campos, construtor, métodos, `private` e `implements`. Sem herança entre classes, exceto `extends Error`. Interfaces ganham métodos, e uma classe só atende a uma interface que declara com `implements`.
+- **Classes:** campos, construtor, métodos, `private` e `implements`. Sem herança entre classes, exceto `extends Error`. Um método que altera o próprio objeto precisa dizer isso na declaração, e o documento da etapa define como a chamada o mostra. Interfaces ganham métodos, e uma classe só atende a uma interface que declara com `implements`.
 - **`unknown`:** só recebe dados externos e precisa ser verificado com `is` na mesma função. `x is T` confere a estrutura inteira.
 - **`any`:** só no runner, com checagem em cada uso. `types build` o recusa.
-- **`types query` e `types edit`:** consulta e alteração por símbolo. `edit` recusa se a função mudou desde a leitura.
+- **`types query` e `types edit`:** partem do `signatures`, que já existe desde o Types-0. Consulta e alteração por símbolo. `edit` recusa se a função mudou desde a leitura.
 - **`types import`, `types build --node`, `types lsp` e `types fix`,** como na especificação.
 
 **Aceito:** `readAge`, na especificação.

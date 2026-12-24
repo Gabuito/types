@@ -95,7 +95,8 @@ product     = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = ( "-" | "!" | "~" ) unary | "try" call | postfix ;
 postfix     = primary [ "[" expr "]" | "." "length" ] ;
 primary     = literal | IDENT | call | "(" expr ")" ;
-call        = ( IDENT | scalar ) [ "<" scalar ">" ] "(" [ expr { "," expr } ] ")" ;
+call        = ( IDENT | scalar ) [ "<" scalar ">" ] "(" [ arg { "," arg } ] ")" ;
+arg         = "ref" IDENT | expr ;
 literal     = INT | FLOAT | STRING | "true" | "false" ;
 
 rawFunction = [ "export" ] "raw" "x64" "function" IDENT "(" [ rawParam { "," rawParam } ] ")"
@@ -116,7 +117,8 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 - `/` e `%` em inteiros truncam em direção a zero. Divisor zero causa `D0003`. O menor inteiro dividido por `-1`, com `/` ou `%`, causa `D0002`.
 - `<<` descarta os bits que saem. `>>` repete o sinal nos tipos com sinal e insere zeros nos demais. O deslocamento é um inteiro do mesmo tipo do valor; se for negativo ou maior ou igual à largura do tipo, `D0005`.
 - Em `f64`, `+`, `-`, `*` e `/` seguem o IEEE 754 e nunca causam defeito. `%` não existe para `f64`. O compilador não reordena nem funde operações.
-- `===` e `!==` valem para números e `boolean`, não para `string` nem vetores.
+- `===` e `!==` valem para números e `boolean`, não para `string` nem vetores. Os dois lados têm o mesmo tipo, e nada é convertido para comparar. `==` e `!=` não existem.
+- `class Nome extends Error {}` é a única forma de `class` e de `extends`. Não há herança: um erro não é subtipo de outro nem de `Error`, que não é um tipo utilizável, e o `catch` compara só o nome exato.
 - O `-` unário não existe para tipos sem sinal.
 
 ### Nomes e fluxo
@@ -136,6 +138,7 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 - Um valor `own` recém-criado por uma chamada só pode iniciar uma `const`, ser devolvido por `return` ou ser passado a um parâmetro `own`. Ignorá-lo, passá-lo a um `ref` ou usá-lo em `?:` é `T0302`. Também são `T0302` um `own` em `let` e `const b = a` com `a` do tipo `own`.
 - Em uma chamada, um argumento `own` conta como consumido a partir da sua posição: em `f(a, a.length)`, o segundo uso é `T0411`. Se um argumento seguinte lançar, o compilador libera os `own` já avaliados.
 - Passá-la a um parâmetro `ref` a empresta durante a chamada. Na mesma chamada, um vetor emprestado por `ref` não pode aparecer em outro argumento. Por `ref readonly`, os outros argumentos podem lê-lo, como em `a.length` ou `a[0]`, e emprestá-lo por `ref readonly`, mas não consumi-lo nem emprestá-lo por `ref`. A violação é `T0415`.
+- **Marca de mutação:** um argumento passado a um parâmetro `ref T[]` leva `ref` também na chamada, como em `try readInput(ref line)`. Depois da marca vem só o nome de uma variável ou parâmetro. Vale para toda função, inclusive as predefinidas, e também ao emprestar adiante um parâmetro `ref`. Um argumento sem marca nunca é alterado pela chamada. Assim, `ref readonly`, `own` e escalares não a levam. Falta de marca é `T0417`; marca onde não cabe, `T0418`.
 - Um parâmetro `ref` pode ser emprestado adiante, mas não consumido, devolvido nem guardado. Um `ref readonly` só pode ser emprestado como `ref readonly`.
 - Ao sair do escopo por qualquer caminho (`return`, `break`, `continue`, `throw` ou erro propagado), o compilador libera toda variável `own` ainda não consumida, na ordem inversa da declaração.
 - Se um ramo de um `if` consome uma variável e o outro não, ela conta como consumida depois da junção, e o compilador a libera no fim do ramo que não a consumiu. Um `if` sem `else` tem um `else` vazio. Ramos que saem da função ou do laço não participam da junção. A mesma regra vale entre os `case` de um `catch` e o bloco `try`.
@@ -240,9 +243,11 @@ raw x64 function crc32cStep(crc: u32 in eax, byte: u8 in dl): u32 in eax
 types0 check arquivo.ty [--json]
 types0 build arquivo.ty -o saida [--target linux-x64 | windows-x64] [--debug-alloc] [--json]
 types0 run   arquivo.ty [--debug-alloc]
+types0 signatures arquivo.ty [--json]
 ```
 
 - `check` e `build` saem com 0 em sucesso, 1 se o programa tem erro, 2 em erro de uso ou de arquivo e 3 se o programa usa um recurso de Types-0 que o compilador não implementa ou passa de um limite interno dele. `run` sai com o código do programa, ou com 103 ou 104.
+- `signatures` sai com os códigos de `check`. Ver [Assinaturas completas](#assinaturas-completas).
 - Um programa válido nunca é recusado com 1. Um compilador completo implementa todos os recursos, então só usa 3 e 104 para limites internos, que precisam estar documentados.
 - Sem `--target`, vale o sistema em que o compilador roda. O compilador de um sistema gera binários para os dois.
 - O mesmo programa e as mesmas opções geram sempre o mesmo binário, byte a byte.
@@ -256,6 +261,12 @@ O compilador pode parar no primeiro erro. As mensagens vão para a saída de err
 ```
 
 Linha e coluna começam em 1, e a coluna conta bytes. `code`, `at` e `error` são estáveis e podem ser testados. `message` é livre.
+
+Quando há uma única correção possível, o objeto traz também `fix`: em `at`, apague `remove` bytes e escreva `insert`. Aplicá-la elimina aquele erro. Em Types-0, só `T0417` e `T0418` a trazem:
+
+```json
+{"code":"T0417","at":"sum.ty:9:17","error":"missing_ref","message":"line","fix":{"at":"sum.ty:9:17","remove":0,"insert":"ref "}}
+```
 
 | Código | Nome | Quando |
 | --- | --- | --- |
@@ -278,6 +289,8 @@ Linha e coluna começam em 1, e a coluna conta bytes. `code`, `at` e `error` sã
 | `T0414` | `inconsistent_ownership` | Consumo, dentro de laço ou `try`, de variável declarada fora |
 | `T0415` | `borrow_conflict` | O mesmo vetor em um `ref` e em outro argumento |
 | `T0416` | `ref_escapes` | `ref` consumido ou devolvido |
+| `T0417` | `missing_ref` | Argumento de um parâmetro `ref` sem a marca |
+| `T0418` | `unneeded_ref` | Marca em argumento de um parâmetro que não é `ref` |
 | `T0501` | `missing_try` | Chamada que lança sem `try` |
 | `T0502` | `undeclared_error` | Erro ausente de `throws` |
 | `T0503` | `unneeded_try` | `try` em chamada que não lança |
@@ -290,6 +303,7 @@ Linha e coluna começam em 1, e a coluna conta bytes. `code`, `at` e `error` sã
 A posição é a do uso que causou o erro:
 
 - Em `T0413`, é a do segundo `free`.
+- Em `T0417`, é o início do argumento. Em `T0418`, é a palavra `ref`, e `remove` a cobre até o nome.
 - Em `T0302` por contexto, é o início da expressão. Por operador com lados de tipos diferentes, é o operador.
 
 Outros casos:
@@ -298,6 +312,26 @@ Outros casos:
 - Declarar um nome igual a uma palavra da gramática é `T0102`. Igual a uma função ou a um erro predefinido, é `T0202`.
 - Um literal que não cabe em nenhum tipo é `T0303`.
 - Um retorno como `0 | 2` fora de `main` é `T0302`.
+
+### Assinaturas completas
+
+Uma função interna não precisa declarar erros e efeitos, então o texto dela não conta tudo o que ela pode fazer. `types0 signatures` mostra a assinatura inteira de cada função, com o que foi deduzido, na ordem do arquivo e na saída padrão:
+
+```
+calc.ty:31:1: function factor(text: ref readonly u8[], size: usize, at: ref usize[]): i64 throws DivisionByZero | InvalidNumber
+calc.ty:80:1: export function main(): 0 | 1 uses io.in, io.out
+```
+
+- Cada linha depois da posição é uma assinatura válida em Types. Copiá-la para o código não muda o programa.
+- Erros e efeitos aparecem em ordem alfabética. Se a função os declara, aparece o que foi declarado, porque é isso que vale para quem chama.
+- Funções predefinidas não aparecem. As `raw x64` aparecem com os registradores.
+- Se o programa tem erro, a saída é a de `check`, e nenhuma assinatura é escrita.
+
+Com `--json`, há um objeto por linha. `deduced` lista o que não está escrito no código:
+
+```json
+{"function":"factor","at":"calc.ty:31:1","signature":"function factor(text: ref readonly u8[], size: usize, at: ref usize[]): i64 throws DivisionByZero | InvalidNumber","throws":["DivisionByZero","InvalidNumber"],"uses":[],"deduced":["throws"]}
+```
 
 ### Alocação em teste
 
@@ -313,3 +347,8 @@ Coletor de lixo, `struct`, classes, interfaces, genéricos, uniões, `null`, `un
 ## 9. Mudanças
 
 Uma dúvida ou contradição neste texto é um defeito dele. A correção entra no mesmo pull request que muda o compilador ou os testes, ou antes. Códigos de erro e de saída já publicados não mudam de significado.
+
+| Data | Mudança | O que fazer |
+| --- | --- | --- |
+| 2026-12-24 | A marca `ref` passa a ser obrigatória na chamada | Aplicar o `fix` de cada `T0417`. Vale a partir do pull request que migra o compilador e os testes. A semente, que só compila o compilador, aceita a marca e não a confere |
+| 2026-12-24 | Comando `signatures` | Nada |

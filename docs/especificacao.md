@@ -1,6 +1,6 @@
 # Types: especificação da linguagem, versão 0.2
 
-> Estado: visão geral da linguagem completa. O que já existe está em [`types-0.md`](types-0.md). O [plano](plano.md) divide o resto em etapas, e a primeira é o [`types-1.md`](types-1.md). Os documentos de cada etapa prevalecem sobre este.
+> Estado: visão geral da linguagem completa. O que já existe está em [`types-0.md`](types-0.md) e [`types-1.md`](types-1.md). O [plano](plano.md) divide o resto em etapas, e a próxima é o [`types-2.md`](types-2.md). Os documentos de cada etapa prevalecem sobre este.
 
 Types é uma linguagem com a sintaxe do TypeScript, compilada para binário nativo e executável ao vivo, sem máquina virtual. Agentes de IA e pessoas escrevem a mesma linguagem; muda só a formatação.
 
@@ -29,11 +29,11 @@ A versão 1.0 só é declarada pronta quando todos passarem.
 | Kernel | Um kernel mínimo e um driver, com falha injetada em cada alocação: zero interrupções |
 | Simplicidade | Alguém de fora escreve um segundo compilador do Types-0 só com a especificação, e ele passa em todos os testes |
 | Compiladores | O analisador sintático do TypeScript, portado para Types, dá a mesma saída que o de Go em tempo igual ou menor |
-| Provas | Um descompressor zlib com contrato provado, em Windows e Linux, no mínimo tão rápido quanto a libdeflate |
+| Provas | Um descompressor zlib com contrato provado, em Windows e Linux, no mínimo tão rápido quanto a libdeflate. O contrato diz, para toda entrada: a função termina, não para por defeito, devolve exatamente os bytes que as RFCs 1950 e 1951 definem se a entrada é válida e a recusa se não é. A definição das RFCs é escrita à parte, sem copiar o código provado |
 | Adoção | Três produtos em produção feitos por equipes sem ligação com o projeto |
 | Agentes | Vencer TypeScript, Rust e C no teste de agentes |
 | Servidor HTTP | Superar Express, Axum e Actix Web em desempenho e segurança, no [marco HTTP](marco-http.md) |
-| Inferência | Um motor roda um modelo aberto com os mesmos tokens do llama.cpp e pelo menos 90% da velocidade |
+| Inferência | Um motor roda um modelo aberto com os mesmos tokens do llama.cpp e pelo menos 90% da velocidade, tanto na leitura do texto quanto na geração, medidas em separado. Modelo, quantização, máquina, número de threads e versão do llama.cpp são fixados em um commit antes da primeira medição |
 
 O [POC](#o-que-o-poc-mostrou) mostrou que a base funciona. Estes testes exigem a linguagem completa.
 
@@ -46,15 +46,15 @@ Nenhum compilador garante que um programa faz o que o autor queria. Types elimin
 | Usar memória já liberada, liberar duas vezes | Erro de compilação | Não vale dentro de `raw` |
 | Memória esquecida | Coletor, ou liberação automática do `own` | Um objeto ainda referenciado, mas inútil, continua ocupando memória |
 | Acesso fora do limite, estouro de inteiro, divisão por zero | O compilador prova que não ocorre ou insere uma checagem | A checagem interrompe o programa. Com `throws never`, ou no perfil `kernel`, o código não compila |
-| Valor nulo ou não inicializado | Erro de compilação | Nenhum fora de `raw` |
-| Erro não tratado | Erro de compilação | Nenhum |
+| Valor nulo ou não inicializado | Erro de compilação | `x!` é um pedido explícito de checagem: se `x` for `null`, o programa para com um defeito. Não vale dentro de `raw` |
+| Erro não tratado | Erro de compilação | Uma saída de `print` ou `write` que não pode ser gravada encerra o programa com 106, sem passar pelo `catch`. Quem quer tratá-la usa `sendOutput` |
 | Lógica errada | Contratos opcionais `requires` e `ensures`, checados em testes e no runner | Um contrato errado aprova um código errado |
 | Falta de memória, estouro de pilha, laço infinito, defeito de hardware | Em alloc, falta de memória é um erro declarado. No coletor, encerra o programa | Os demais só podem ser testados |
-| Defeito no próprio compilador | Testes comparativos e recompilação de si mesmo com resultado idêntico | Reduz o risco, não o elimina |
+| Defeito no próprio compilador ou no runtime | Testes comparativos, coleta forçada e recompilação de si mesmo com resultado idêntico | Reduz o risco, não o elimina. O coletor e o alocador são escritos em Assembly, e um erro neles pode corromper a memória |
 
 Uma função `throws never` só compila se o compilador provar que nada nela pode falhar. No perfil `kernel`, uma checagem que não puder ser provada precisa virar um erro declarado, como em `try checked(a + b)`.
 
-O comando `types audit` lista todos os trechos `raw`, que são os únicos pontos onde as garantias de memória dependem de quem escreveu.
+O comando `types audit` lista todos os trechos `raw`, que são os únicos pontos do programa onde as garantias de memória dependem de quem escreveu. Ele informa também quantas linhas de Assembly tem o runtime, em que é preciso confiar.
 
 ## Sintaxe
 
@@ -80,7 +80,7 @@ export function countPrimes(limit: u32): u32 throws OutOfMemory {
 - **Funciona com pouca mudança:** código TS tipado que usa só funções, interfaces, uniões e controle de fluxo, sem bibliotecas do JavaScript.
 - **Igual na escrita, diferente no significado:** o tamanho e os índices de um texto contam bytes UTF-8, não unidades UTF-16. Dois tipos com os mesmos campos são diferentes se têm nomes diferentes. `sort()` ordena números como números, `!` é checado em execução, e um inteiro que não cabe no tipo é defeito.
 - **Não existe em Types:** `var`, `==`, `undefined`, `eval`, `prototype`, `arguments` e conversões implícitas. O compilador sugere a troca em cada caso.
-- **Mutação visível:** uma chamada que pode alterar um argumento o marca, como em `readInput(ref line)`. Sem a marca, a função não escreve por ele.
+- **Mutação visível:** uma chamada que pode alterar um argumento o marca, como em `readInput(ref line)`. Sem a marca, a função não o altera, com as [saídas conhecidas](types-1.md#quem-pode-alterar-um-parâmetro) que o Types-5 precisa fechar.
 - **Sem coerção e sem herança comum:** `===` exige o mesmo tipo dos dois lados, e `extends Error` só declara um erro.
 - **Novo em relação ao TS:** `own`, `ref`, `struct`, `throws`, `uses` e `raw`, além de `try` antes de uma chamada. Quem escreve provas usa também `requires`, `ensures`, `invariant` e `decreases`.
 
@@ -187,8 +187,8 @@ export async function parallelSum(values: Shared<u64[]>, workers: usize): Promis
 | O que atravessa threads | Regra |
 | --- | --- |
 | `own T` | A posse muda de thread; a origem perde o acesso |
-| `Shared<T>` | Imutável por inteiro. Liberado quando a última thread o solta |
-| `Mutex<T>`, `Atomic<T>`, `Channel<T>` | Únicas formas de alterar ou trocar dados |
+| `Shared<T>` | Imutável por inteiro. Só nasce de uma `region` ou de uma cópia. Liberado quando a última thread o solta |
+| `Mutex<T>`, `Atomic<T>`, `Channel<T>` | Únicas formas de alterar ou trocar dados. Só levam escalares, `string` copiado, `own` e `Shared` |
 | Objeto gerenciado comum | Não atravessa; precisa ser copiado ou criado em uma `region` |
 
 `region(() => parse(file))` cria os objetos em uma área própria e devolve um `Shared<T>`. A área inteira é congelada sem cópia, pode conter ciclos e é liberada de uma vez. É o que permite a várias threads lerem a mesma árvore de um compilador.
@@ -402,14 +402,14 @@ A comparação é a média geométrica do tempo em uma coleção fixa de program
 | Etapa | Meta contra `clang -O2` | O que entra |
 | --- | --- | --- |
 | POC | Sem meta; igualar `clang -O0`, programa a programa | Tradução direta |
-| [Types-4](plano.md#types-4-desempenho) | No máximo 1,5 vez o tempo | Alocação de registradores, expansão de funções, remoção de checagens provadas |
+| [Types-4](plano.md#types-4-desempenho) | No máximo 1,2 vez o tempo | Alocação de registradores, expansão de funções, remoção de checagens provadas |
 | Versão 1.0 | No máximo 1,1 vez o tempo | Vetorização e otimização de laços |
 
-Types tem uma vantagem possível sobre o C: `own` e `ref` informam quando duas referências não apontam para a mesma memória. Em C, o compilador muitas vezes não consegue saber isso. Se essa vantagem aparece na prática, só a medição dirá.
+Types tem uma vantagem possível sobre o C: `own` e `ref` informam quando duas referências não apontam para a mesma memória. Em C, o compilador só sabe isso com certeza quando alguém escreve `restrict`, que ele não confere. Se essa vantagem aparece na prática, só a medição dirá.
 
 Para o runner, a meta da versão 1.0 é executar uma função alterada em até 100 ms, em um projeto de 100 mil linhas.
 
-No POC, o tempo ficou em cerca de 1,85 vez o do `clang -O2`, com cinco programas pequenos. Escrever um otimizador próprio até 1,1 vez é o maior risco técnico do projeto. Se a meta de 1,5 vez não for atingida, a alternativa é usar o LLVM só para gerar binários finais.
+No POC, o tempo ficou em cerca de 1,85 vez o do `clang -O2`, com cinco programas pequenos. Escrever um otimizador próprio até 1,1 vez é o maior risco técnico do projeto. Se a meta de 1,2 vez não for atingida, a alternativa é usar o LLVM só para gerar binários finais. O custo dela é alto: dois geradores que precisam dar o mesmo resultado, e uma dependência enorme que a reconstrução a partir da semente não cobre.
 
 ## O que o POC mostrou
 

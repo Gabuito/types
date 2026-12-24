@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 330" width="780" height="330" role="img">
+<title>Tempo da Types em relação ao C -O0, por programa e commit</title>
+<style>
+svg { background: #ffffff; }
+text { font: 12px system-ui, sans-serif; fill: #666666; }
+.title { font-weight: 600; fill: #191919; }
+line, path { fill: none; stroke-width: 2; stroke-linejoin: round; }
+.axis { stroke: #d8d8d8; stroke-width: 1; }
+.goal { stroke: #8a8a8a; stroke-width: 1; stroke-dasharray: 4 3; }
+line.blue, path.blue { stroke: #257de0; }
+line.orange, path.orange { stroke: #f47230; }
+circle { stroke: #ffffff; stroke-width: 2; }
+circle.blue { fill: #257de0; }
+circle.orange { fill: #f47230; }
+@media (prefers-color-scheme: dark) {
+  svg { background: #191919; }
+  text { fill: #9c9c9c; }
+  .title { fill: #efefef; }
+  .axis { stroke: #3c3c3c; }
+  line.blue, path.blue { stroke: #338ced; }
+  line.orange, path.orange { stroke: #e76624; }
+  circle { stroke: #191919; }
+  circle.blue { fill: #338ced; }
+  circle.orange { fill: #e76624; }
+}
+</style>
+<line x1="34" x2="50" y1="14" y2="14" class="blue"/>
+<text x="56" y="18">Binário</text>
+<line x1="124" x2="140" y1="14" y2="14" class="orange"/>
+<text x="146" y="18">Runner</text>
+<line x1="214" x2="230" y1="14" y2="14" class="goal"/>
+<text x="236" y="18">C -O0, a meta do POC</text>
+<g transform="translate(0 30)">
+<text x="34" y="14" class="title">crc32c</text>
+<text x="248" y="14" text-anchor="end">0,78x · 0,78x</text>
+<line x1="34" x2="248" y1="128" y2="128" class="axis"/>
+<line x1="34" x2="248" y1="56.787878787878796" y2="56.787878787878796" class="goal"/>
+<text x="28" y="132" text-anchor="end">0</text>
+<text x="28" y="60.787878787878796" text-anchor="end">1x</text>
+<path d="M248.0 72.2" class="blue"/>
+<circle cx="248" cy="72.2261921821026" r="4" class="blue"/>
+<path d="M248.0 72.4" class="orange"/>
+<circle cx="248" cy="72.40450222166527" r="4" class="orange"/>
+</g>
+<g transform="translate(260 30)">
+<text x="34" y="14" class="title">crc32c-raw</text>
+<text x="248" y="14" text-anchor="end">0,98x · 0,97x</text>
+<line x1="34" x2="248" y1="128" y2="128" class="axis"/>
+<line x1="34" x2="248" y1="56.787878787878796" y2="56.787878787878796" class="goal"/>
+<text x="28" y="132" text-anchor="end">0</text>
+<text x="28" y="60.787878787878796" text-anchor="end">1x</text>
+<path d="M248.0 58.3" class="blue"/>
+<circle cx="248" cy="58.328722113959245" r="4" class="blue"/>
+<path d="M248.0 58.7" class="orange"/>
+<circle cx="248" cy="58.71356311984037" r="4" class="orange"/>
+</g>
+<g transform="translate(520 30)">
+<text x="34" y="14" class="title">exit-zero</text>
+<text x="248" y="14" text-anchor="end">0,93x · 0,94x</text>
+<line x1="34" x2="248" y1="128" y2="128" class="axis"/>
+<line x1="34" x2="248" y1="56.787878787878796" y2="56.787878787878796" class="goal"/>
+<text x="28" y="132" text-anchor="end">0</text>
+<text x="28" y="60.787878787878796" text-anchor="end">1x</text>
+<path d="M248.0 61.7" class="blue"/>
+<circle cx="248" cy="61.65018929433471" r="4" class="blue"/>
+<path d="M248.0 61.4" class="orange"/>
+<circle cx="248" cy="61.37654221334047" r="4" class="orange"/>
+</g>
+<g transform="translate(0 180)">
+<text x="34" y="14" class="title">fibonacci</text>
+<text x="248" y="14" text-anchor="end">1,06x · 1,07x</text>
+<line x1="34" x2="248" y1="128" y2="128" class="axis"/>
+<line x1="34" x2="248" y1="56.787878787878796" y2="56.787878787878796" class="goal"/>
+<text x="28" y="132" text-anchor="end">0</text>
+<text x="28" y="60.787878787878796" text-anchor="end">1x</text>
+<path d="M248.0 52.8" class="blue"/>
+<circle cx="248" cy="52.823371742844984" r="4" class="blue"/>
+<path d="M248.0 51.8" class="orange"/>
+<circle cx="248" cy="51.754151513501455" r="4" class="orange"/>
+</g>
+<g transform="translate(260 180)">
+<text x="34" y="14" class="title">matmul</text>
+<text x="248" y="14" text-anchor="end">0,79x · 0,82x</text>
+<line x1="34" x2="248" y1="128" y2="128" class="axis"/>
+<line x1="34" x2="248" y1="56.787878787878796" y2="56.787878787878796" class="goal"/>
+<text x="28" y="132" text-anchor="end">0</text>
+<text x="28" y="60.787878787878796" text-anchor="end">1x</text>
+<path d="M248.0 71.4" class="blue"/>
+<circle cx="248" cy="71.40238255067959" r="4" class="blue"/>
+<path d="M248.0 69.7" class="orange"/>
+<circle cx="248" cy="69.65145424629603" r="4" class="orange"/>
+</g>
+<g transform="translate(520 180)">
+<text x="34" y="14" class="title">primes</text>
+<text x="248" y="14" text-anchor="end">0,78x · 0,79x</text>
+<line x1="34" x2="248" y1="128" y2="128" class="axis"/>
+<line x1="34" x2="248" y1="56.787878787878796" y2="56.787878787878796" class="goal"/>
+<text x="28" y="132" text-anchor="end">0</text>
+<text x="28" y="60.787878787878796" text-anchor="end">1x</text>
+<path d="M248.0 72.2" class="blue"/>
+<circle cx="248" cy="72.21112445955117" r="4" class="blue"/>
+<path d="M248.0 71.6" class="orange"/>
+<circle cx="248" cy="71.61850201277451" r="4" class="orange"/>
+</g>
+</svg>

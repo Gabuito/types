@@ -6,39 +6,24 @@ Cada linha é um commit da `main`. Linux e Wine rodam no host de uma sessão na 
 
 ## Regressões no último commit
 
-| Sistema | Programa | Medida | Antes | Agora | Aumento | Segunda medição |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| Linux | exit-zero | instruções | 59,00 | 61,00 | 3,4% |  |
-| Windows (Wine) | exit-zero | tempo do runner, em vezes o C -O0 | 0,95 | 1,80 | 88,5% |  |
-| Windows | exit-zero | tempo do runner, em vezes o C -O0 | 0,93 | 4,45 | 380,5% |  |
-| Windows | fibonacci | tempo do runner, em vezes o C -O0 | 1,12 | 2,97 | 165,4% |  |
-| Windows | matmul | tempo do runner, em vezes o C -O0 | 0,60 | 5,39 | 796,8% |  |
-| Windows | primes | tempo do runner, em vezes o C -O0 | 0,55 | 2,05 | 275,2% |  |
-| WSL | exit-zero | tempo do runner, em vezes o C -O0 | 0,73 | 1,21 | 64,5% |  |
-
-**Inconclusivo por ruído**
-
-O aumento passou do limite, mas cabe na dispersão das medidas, e não se repetiu em uma segunda medição, quando houve.
-
-| Sistema | Programa | Medida | Antes | Agora | Aumento | Segunda medição |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| Linux | matmul | tempo do binário, em vezes o C -O0 | 0,62 | 1,03 | 65,1% |  |
-| Windows (Wine) | matmul | tempo do runner, em vezes o C -O0 | 0,77 | 0,98 | 26,4% |  |
+| Sistema | Programa | Medida | Antes | Agora | Aumento |
+| --- | --- | --- | ---: | ---: | ---: |
+| Windows (Wine) | exit-zero | tempo do runner, em vezes o C -O0 | 0,97 | 1,83 | 89,2% |
 
 ## Linux
 
-Último commit: [6611480](commits/661148038defb4be0227aa313bfc3c1b3e592cb2/README.md), types0 com SHA-256 347d17b32c91, em Intel(R) Xeon(R) Processor @ 2.30GHz.
+Último commit: [6252a0c](commits/6252a0c743fc08ffe331bcccb27d0c80de0855ab/README.md), types0 com SHA-256 e127b49edf3f, em Intel(R) Xeon(R) Processor @ 2.10GHz.
 
 Tempo em ms, mediana de 30 rodadas:
 
 | Programa | C -O0 | C -O2 | Node | Types binário | Types runner |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| crc32c | 3.632,5 ± 385,9 | 732,9 ± 32,3 | 2.697,5 ± 255,2 | 2.993,0 ± 298,7 | 2.833,1 ± 192,0 |
-| crc32c-raw | 256,3 ± 44,0 | 197,9 ± 5,3 | 375,4 ± 67,5 | 266,1 ± 6,2 | 267,5 ± 9,9 |
-| exit-zero | 2,7 ± 0,3 | 2,5 ± 0,3 | 53,1 ± 3,8 | 2,9 ± 0,3 | 2,4 ± 0,3 |
-| fibonacci | 133,6 ± 19,1 | 62,3 ± 6,2 | 306,6 ± 57,8 | 118,1 ± 10,4 | 123,1 ± 9,6 |
-| matmul | 66,1 ± 10,5 | 17,6 ± 2,8 | 122,5 ± 27,6 | 68,0 ± 12,9 | 42,7 ± 14,6 |
-| primes | 166,8 ± 11,9 | 111,7 ± 5,1 | 206,5 ± 9,0 | 126,5 ± 8,3 | 120,6 ± 5,0 |
+| crc32c | 4.526,2 ± 304,9 | 845,0 ± 14,9 | 3.198,4 ± 190,1 | 3.234,5 ± 213,5 | 3.351,5 ± 221,9 |
+| crc32c-raw | 281,4 ± 26,5 | 213,7 ± 3,6 | 416,1 ± 41,0 | 214,7 ± 3,6 | 216,5 ± 6,8 |
+| exit-zero | 3,0 ± 0,2 | 2,9 ± 0,2 | 49,0 ± 1,6 | 2,6 ± 0,3 | 2,7 ± 0,3 |
+| fibonacci | 146,7 ± 8,9 | 74,2 ± 4,0 | 308,4 ± 10,8 | 121,9 ± 3,6 | 123,0 ± 4,1 |
+| matmul | 81,1 ± 7,5 | 23,3 ± 2,5 | 129,5 ± 8,0 | 51,3 ± 9,3 | 50,8 ± 14,6 |
+| primes | 203,0 ± 7,9 | 137,2 ± 9,0 | 242,7 ± 11,2 | 151,4 ± 8,8 | 153,4 ± 9,2 |
 
 O valor depois de ± é metade da distância entre o primeiro e o terceiro quartil.
 
@@ -48,6 +33,7 @@ Node v22.24.0.
 
 | Commit | Data | Passaram | Falharam | Não rodaram |
 | --- | --- | ---: | ---: | ---: |
+| [6252a0c](commits/6252a0c743fc08ffe331bcccb27d0c80de0855ab/README.md) | 2026-12-24 02:37 | 32 de 32 | 0 | 0 |
 | [6611480](commits/661148038defb4be0227aa313bfc3c1b3e592cb2/README.md) | 2026-12-24 01:47 | 32 de 32 | 0 | 0 |
 | [5747c62](commits/5747c6233c540ccc6d99adb7ada635050d50c17d/README.md) | 2026-12-24 01:37 | 32 de 32 | 0 | 0 |
 | [5f1c1a8](commits/5f1c1a829ef29d4d2ccc0577cd61dad40d2dd4c4/README.md) | 2026-12-24 00:56 | 32 de 32 | 0 | 0 |
@@ -111,18 +97,18 @@ Node v24.18.0.
 
 ## Windows (Wine)
 
-Último commit: [6611480](commits/661148038defb4be0227aa313bfc3c1b3e592cb2/README.md), types0 com SHA-256 97cc00009c1b, em Intel(R) Xeon(R) Processor @ 2.30GHz.
+Último commit: [6252a0c](commits/6252a0c743fc08ffe331bcccb27d0c80de0855ab/README.md), types0 com SHA-256 4782e5d2478c, em Intel(R) Xeon(R) Processor @ 2.10GHz.
 
 Tempo em ms, mediana de 30 rodadas:
 
 | Programa | C -O0 | C -O2 | Node | Types binário | Types runner |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| crc32c | 3.744,6 ± 148,7 | 730,3 ± 12,3 | não medido | 2.820,0 ± 92,3 | 2.910,0 ± 85,5 |
-| crc32c-raw | 315,7 ± 17,4 | 230,6 ± 5,9 | não medido | 294,0 ± 7,9 | 322,4 ± 6,9 |
-| exit-zero | 30,6 ± 1,2 | 31,2 ± 0,9 | não medido | 29,2 ± 0,8 | 55,0 ± 2,0 |
-| fibonacci | 131,5 ± 10,1 | 84,1 ± 5,5 | não medido | 148,2 ± 6,0 | 181,0 ± 14,1 |
-| matmul | 96,3 ± 7,8 | 48,5 ± 3,7 | não medido | 68,0 ± 4,0 | 94,3 ± 4,7 |
-| primes | 225,9 ± 24,2 | 154,7 ± 10,6 | não medido | 167,2 ± 9,8 | 188,2 ± 22,1 |
+| crc32c | 4.287,2 ± 224,6 | 842,3 ± 11,0 | não medido | 3.018,1 ± 181,0 | 3.114,1 ± 207,2 |
+| crc32c-raw | 343,1 ± 30,0 | 249,9 ± 6,5 | não medido | 251,5 ± 9,6 | 280,0 ± 7,2 |
+| exit-zero | 33,7 ± 1,9 | 33,9 ± 1,7 | não medido | 32,1 ± 1,3 | 61,9 ± 2,1 |
+| fibonacci | 147,7 ± 5,1 | 93,7 ± 3,1 | não medido | 151,5 ± 4,6 | 185,5 ± 5,6 |
+| matmul | 107,5 ± 4,9 | 52,2 ± 3,2 | não medido | 76,9 ± 5,2 | 107,3 ± 7,0 |
+| primes | 245,1 ± 15,9 | 174,9 ± 11,2 | não medido | 185,3 ± 10,6 | 216,6 ± 5,6 |
 
 O valor depois de ± é metade da distância entre o primeiro e o terceiro quartil.
 
@@ -132,6 +118,7 @@ Node v22.24.0.
 
 | Commit | Data | Passaram | Falharam | Não rodaram |
 | --- | --- | ---: | ---: | ---: |
+| [6252a0c](commits/6252a0c743fc08ffe331bcccb27d0c80de0855ab/README.md) | 2026-12-24 02:45 | 32 de 32 | 0 | 0 |
 | [6611480](commits/661148038defb4be0227aa313bfc3c1b3e592cb2/README.md) | 2026-12-24 01:54 | 32 de 32 | 0 | 0 |
 | [5747c62](commits/5747c6233c540ccc6d99adb7ada635050d50c17d/README.md) | 2026-12-24 01:46 | 32 de 32 | 0 | 0 |
 | [5f1c1a8](commits/5f1c1a829ef29d4d2ccc0577cd61dad40d2dd4c4/README.md) | 2026-12-24 01:03 | 32 de 32 | 0 | 0 |

@@ -40,6 +40,13 @@ Um programa Types-0 é um arquivo só, então `build.sh` junta os de `src/` pela
 
 Types-0 não tem `struct`. A árvore, as tabelas e as variáveis do compilador são posições de um vetor `u64[]`, com um nome para cada posição. Um índice errado é um defeito com linha e coluna, nunca memória corrompida.
 
+O gerador traduz a árvore direto, sem representação intermediária, com quatro cuidados que não existem na semente:
+
+- As variáveis mais usadas ficam em registradores, e as operações sobre elas são feitas no próprio registrador.
+- Condições no início de uma função que só comparam parâmetros e já retornam, como o caso base de uma recursão, rodam antes de a função reservar pilha.
+- Não há registrador de quadro. O tamanho do quadro só é conhecido no fim, então cada função que tem um é gerada duas vezes.
+- Uma função `raw` curta é copiada no lugar da chamada, e seus argumentos vão direto para os registradores.
+
 O comando `run` gera os mesmos bytes que `build` gravaria e os executa como outro processo, que herda a entrada, as saídas e o ambiente. O programa inteiro é gerado a cada vez.
 
 ## Limites

@@ -7,19 +7,24 @@ export interface Entry {
   platform: string;
   machine: string;
   compiler: string | null;
+  // Ausentes nas entradas antigas.
+  node?: string;
+  notes?: string[];
   totals: ReturnType<typeof typesTotals>;
   problems: number;
   measures: Measure[];
 }
 
 export function toEntry(results: Results): Entry {
-  const { commit, date, platform, machine, compiler, measures } = results;
+  const { commit, date, platform, machine, compiler, node, notes, measures } = results;
   return {
     commit,
     date,
     platform,
     machine,
     compiler,
+    node,
+    notes,
     totals: typesTotals(results.checks),
     problems: results.problems.length,
     measures,

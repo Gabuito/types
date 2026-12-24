@@ -68,6 +68,7 @@ const mistakes: [mode: string, failing: string[]][] = [
   ["leak-on-error", ["sum/alloc-failure"]],
   ["ignores-failure", ["sum/alloc-failure"]],
   ["wrong-line", ["rejected/double-free"]],
+  ["mentions-path", ["sum/build", "sum/run", "rejected/double-free"]],
   ["accepts-everything", ["rejected/double-free"]],
   ["rejects-everything", ["sum/build", "sum/run", "rejected/double-free"]],
   ["writes-rejected", ["rejected/double-free"]],
@@ -100,6 +101,12 @@ test("no Wine, reconhece um compilador correto e um que quebra", { skip: !hasWin
   } finally {
     rmSync(folder, { recursive: true });
   }
+});
+
+test("um caminho da máquina não chega aos resultados", options, () => {
+  const text = JSON.stringify(compare("mentions-path").results);
+  assert.match(text, /não achei REPO/);
+  assert.ok(!text.includes(join(here, "..", "..")) && !text.includes(tmpdir()), text);
 });
 
 test("um teste obrigatório que não rodou bloqueia", () => {

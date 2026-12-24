@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Entry, findRegressions } from "../lib/history.ts";
 import { timeChart } from "../lib/chart.ts";
+import type { Results } from "../lib/model.ts";
+import { type Validation, verdict, withDevice } from "../lib/report.ts";
 
 function entry(typesMs: number, instructions = 1000, cMs = 100): Entry {
   const base = { program: "fib", rounds: 30, spreadMs: 1 };
@@ -44,4 +46,34 @@ test("sem medida da Types não há gráfico", () => {
   empty.measures = empty.measures.filter((item) => item.implementation === "c-O0");
   assert.equal(timeChart([empty]), null);
   assert.match(timeChart([entry(100), entry(120)])!, /<path/);
+});
+
+function deviceResults(platform: string, compilerSha256: string, problems: string[] = []): Results {
+  const check = { id: "fib/build", subject: "types", status: "pass" } as const;
+  return { commit: "c", date: "d", platform, machine: "m", compiler: "v", compilerSha256, node: "v24", notes: [], checks: [check], measures: [], problems };
+}
+
+const validation: Validation = {
+  commit: "c",
+  tree: "t",
+  date: "d",
+  approved: true,
+  steps: [],
+  results: [deviceResults("linux-x64", "aaa"), deviceResults("windows-x64-wine", "bbb")],
+};
+
+test("resultado de um computador real entra ao lado do Wine, sem substituí-lo", () => {
+  const added = withDevice(validation, [deviceResults("windows-x64", "bbb"), deviceResults("linux-x64-wsl", "aaa")]);
+  assert.deepEqual(added.results.map((item) => item.platform), ["linux-x64", "windows-x64-wine", "windows-x64", "linux-x64-wsl"]);
+  assert.equal(verdict(added), "Aprovado");
+});
+
+test("resultado de outro compilador é recusado", () => {
+  assert.throws(() => withDevice(validation, [deviceResults("windows-x64", "aaa")]), /não é o que foi validado/);
+});
+
+test("uma falha no computador real reprova o commit, até ser corrigida", () => {
+  const failed = withDevice(validation, [deviceResults("windows-x64", "bbb", ["fib/build: x"])]);
+  assert.equal(verdict(failed), "Reprovado");
+  assert.equal(verdict(withDevice(failed, [deviceResults("windows-x64", "bbb")])), "Aprovado");
 });

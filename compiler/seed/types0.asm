@@ -1,9 +1,10 @@
 ; types0: the seed compiler of Types. It understands Types-0 (docs/types-0.md) and writes
 ; ELF and PE executables with no assembler or linker.
 ;
-; Assembled as a flat file with -DWINDOWS=0 or 1. The result has the same layout as the
-; programs it generates (see headers.inc and layout.inc): its variables live in the data
-; region, and everything in this file is read-only.
+; It exists to compile src/, the compiler written in Types, so it only runs on Linux.
+; Assembled as a flat file with -DWINDOWS=0. The result has the same layout as the programs it
+; generates (see headers.inc and layout.inc): its variables live in the data region, and
+; everything in this file is read-only.
 
         bits    64
         default rel
@@ -13,14 +14,8 @@
 %include "defs.inc"
 %define D(x) rel blob - DATA_SIZE + (x)
 
-%if WINDOWS
-        PE_IMAGE text_size
-data_page:
-        WINDOWS_DATA
-%else
         ELF_IMAGE text_size
 data_page:
-%endif
         times   DATA_FILE-($-data_page) db 0
 
 ; ---------------------------------------------------------------- variables
@@ -111,7 +106,6 @@ data_page:
         VAR bn_den, 192
         VAR bn_tmp, 192
         VAR msgbuf, 256
-        VAR args, 64*8
         VAR outbuf, 0x4000
         VAR outlen
 %if at > DATA_SIZE
@@ -123,10 +117,6 @@ data_page:
 blob:
 start:
         cld
-%if WINDOWS
-        and     rsp, -16
-        call    windows_args
-%else
         mov     rax, [rsp]
         mov     [argc], rax
         lea     rcx, [rsp+8]
@@ -134,14 +124,15 @@ start:
         lea     rcx, [rcx+rax*8+8]
         mov     [envp], rcx
         and     rsp, -16
-%endif
         call    parse_args
         call    read_source
         call    prepare
         call    name_words
+        call    host_names
         call    lex
         mov     r15, [tokens]
         call    parse_program
+        call    host_errors
         call    check_program
         call    flow_program
         call    gen_program
@@ -156,67 +147,12 @@ start:
 
 quit:                                   ; ebx = exit code
         call    out_flush
-%if WINDOWS
-        and     rsp, -16
-        sub     rsp, 32
-        mov     ecx, ebx
-        call    [D(I_ExitProcess)]
-%else
         mov     edi, ebx
         mov     eax, 231
         syscall
-%endif
 
 ; ---------------------------------------------------------------- command line
 
-%if WINDOWS
-; windows_args: splits the command line on blanks outside double quotes
-windows_args:
-        sub     rsp, 40
-        call    [D(I_GetCommandLineA)]
-        add     rsp, 40
-        mov     rsi, rax
-        xor     ecx, ecx                ; arguments found
-        lea     rdx, [args]
-        mov     [argv], rdx
-.next:  mov     al, [rsi]
-        cmp     al, ' '
-        je      .skip
-        cmp     al, 9
-        je      .skip
-        test    al, al
-        jz      .end
-        cmp     ecx, 62
-        jae     .end
-        mov     [rdx+rcx*8], rsi
-        inc     ecx
-        mov     rdi, rsi                ; the text is rewritten without its quotes
-        xor     r8d, r8d
-.ch:    mov     al, [rsi]
-        test    al, al
-        jz      .last
-        inc     rsi
-        cmp     al, '"'
-        jne     .plain
-        xor     r8d, 1
-        jmp     .ch
-.plain: test    r8d, r8d
-        jnz     .put
-        cmp     al, ' '
-        je      .close
-        cmp     al, 9
-        je      .close
-.put:   stosb
-        jmp     .ch
-.close: mov     byte [rdi], 0
-        jmp     .next
-.last:  mov     byte [rdi], 0
-        jmp     .end
-.skip:  inc     rsi
-        jmp     .next
-.end:   mov     [argc], rcx
-        ret
-%endif
 
 ; same: zero flag set if the zero-terminated texts rdi and rsi are equal. Keeps rdi.
 same:   push    rdi
@@ -239,7 +175,7 @@ same:   push    rdi
 %endmacro
 
 parse_args:
-        mov     qword [opt_windows], WINDOWS
+        mov     qword [opt_windows], 0
         cmp     qword [argc], 3
         jb      usage
         mov     rbx, [argv]
@@ -415,53 +351,6 @@ prepare:                                ; memory in proportion to the source
 ; ---------------------------------------------------------------- files
 
 read_source:
-%if WINDOWS
-        push    rbp
-        mov     rbp, rsp
-        push    rbx
-        push    r12
-        sub     rsp, 80
-        mov     rcx, [path]
-        mov     edx, 0x80000000         ; GENERIC_READ
-        mov     r8d, 1                  ; FILE_SHARE_READ
-        xor     r9d, r9d
-        mov     qword [rsp+32], 3       ; OPEN_EXISTING
-        mov     qword [rsp+40], 0x80
-        mov     qword [rsp+48], 0
-        call    [D(I_CreateFileA)]
-        cmp     rax, -1
-        je      no_source
-        mov     rbx, rax
-        mov     rcx, rax
-        lea     rdx, [rsp+64]
-        call    [D(I_GetFileSizeEx)]
-        test    eax, eax
-        jz      no_source
-        mov     r12, [rsp+64]
-        cmp     r12, MAX_SOURCE
-        ja      .big
-        lea     rdi, [r12+64]
-        call    pages
-        mov     [src], rax
-        mov     rcx, rbx
-        mov     rdx, rax
-        mov     r8, r12
-        lea     r9, [rsp+64]
-        mov     qword [rsp+64], 0
-        mov     qword [rsp+32], 0
-        call    [D(I_ReadFile)]
-        test    eax, eax
-        jz      no_source
-        mov     eax, [rsp+64]
-        mov     [srclen], rax
-        mov     rcx, rbx
-        call    [D(I_CloseHandle)]
-        lea     rsp, [rbp-16]
-        pop     r12
-        pop     rbx
-        pop     rbp
-        ret
-%else
         push    rbx
         push    r12
         mov     rdi, [path]
@@ -516,7 +405,6 @@ read_source:
         pop     r12
         pop     rbx
         ret
-%endif
 .big:   LIMIT   "source larger than 4 MB"
 
 no_source:
@@ -560,21 +448,6 @@ fill_data:
 ; run_image: executes the program where it was built, once its text is no longer writable
 run_image:
         call    out_flush
-%if WINDOWS
-        mov     rdi, [text]             ; the runtime reaches the system through our imports
-        sub     rdi, DATA_SIZE
-        lea     rsi, [D(D_IAT)]
-        mov     ecx, I_COUNT
-        rep     movsq
-        sub     rsp, 48
-        mov     rcx, [text]
-        mov     rdx, [text_len]
-        mov     r8d, 0x20               ; PAGE_EXECUTE_READ
-        lea     r9, [rsp+40]
-        call    [D(I_VirtualProtect)]
-        test    eax, eax
-        jz      out_of_arena
-%else
         mov     rdi, [text]
         mov     rsi, [text_len]
         mov     edx, 5
@@ -583,7 +456,6 @@ run_image:
         test    rax, rax
         jnz     out_of_arena
         mov     rsi, [envp]
-%endif
         mov     rax, [text]
         add     rax, RT_RUN
         jmp     rax
@@ -636,37 +508,6 @@ write_image:
         add     r14, rdi
         sub     r14, r13                ; size of the file
 
-%if WINDOWS
-        push    rbp
-        mov     rbp, rsp
-        and     rsp, -16
-        sub     rsp, 80
-        mov     rcx, [out_path]
-        mov     edx, 0x40000000         ; GENERIC_WRITE
-        xor     r8d, r8d
-        xor     r9d, r9d
-        mov     qword [rsp+32], 2       ; CREATE_ALWAYS
-        mov     qword [rsp+40], 0x80
-        mov     qword [rsp+48], 0
-        call    [D(I_CreateFileA)]
-        cmp     rax, -1
-        je      no_output
-        mov     rbx, rax
-        mov     rcx, rax
-        mov     rdx, r13
-        mov     r8, r14
-        lea     r9, [rsp+64]
-        mov     qword [rsp+32], 0
-        call    [D(I_WriteFile)]
-        test    eax, eax
-        jz      no_output
-        cmp     [rsp+64], r14d
-        jne     no_output
-        mov     rcx, rbx
-        call    [D(I_CloseHandle)]
-        leave
-        ret
-%else
         mov     rdi, [out_path]         ; a running program cannot be written over
         mov     eax, 87                 ; unlink
         syscall
@@ -694,7 +535,6 @@ write_image:
         test    rax, rax
         js      no_output
         ret
-%endif
 
 ; ---------------------------------------------------------------- messages
 
@@ -945,6 +785,7 @@ error_list:
 %include "flow.inc"
 %include "encode.inc"
 %include "gen.inc"
+%include "names.inc"
 
 ; ---------------------------------------------------------------- parts of the programs
 
@@ -960,6 +801,3 @@ pe_template:    PE_IMAGE 0
 windows_data:   WINDOWS_DATA
         align   16
 text_size       equ     $-blob
-%if WINDOWS
-        align   512, db 0
-%endif

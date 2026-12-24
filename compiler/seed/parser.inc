@@ -40,6 +40,9 @@ declarable:
         mov     rax, [r15+T.val]
         cmp     eax, W_main
         jb      .pre
+        lea     ecx, [rax-FIRST_HOST]
+        cmp     ecx, LAST_HOST-FIRST_HOST
+        jbe     .pre
         add     r15, T_size
         ret
 .pre:   mov     edi, 202
@@ -260,10 +263,18 @@ parse_function:
 .exit:  cmp     dword [r15], K_INT
         jne     syntax_error
         mov     rax, [r15+T.val]
-        cmp     rax, 99
-        ja      .badmain
         cmp     dword [r15+T.flag], 0
         jne     .badmain
+        cmp     rax, 99
+        jbe     .code
+        cmp     rax, 103                ; only for a program that runs others
+        je      .runs
+        cmp     rax, 104
+        jne     .badmain
+.runs:  cmp     qword [r12+F.tok], 0
+        jne     .code
+        mov     [r12+F.tok], r15
+.code:
         bts     [r12+F.exits], rax
         add     r15, T_size
         cmp     dword [r15], P_bar
@@ -321,6 +332,14 @@ parse_function:
 
 .body:  cmp     dword [r12+F.raw], 0
         jne     .rawbody
+        mov     rax, [r12+F.tok]
+        test    rax, rax
+        jz      .codes
+        test    dword [r12+F.usesdecl], FX_RUN
+        jnz     .codes
+        mov     r15, rax
+        jmp     .badmain
+.codes:
         call    parse_block
         mov     [r12+F.body], rax
         jmp     .r
@@ -341,53 +360,71 @@ parse_function:
         pop     rbx
         ret
 
-; parse_effect: io.in, io.out or cpu.sse42. Returns rax = mask.
+; parse_effect: one of the effects below. Returns rax = mask.
 ; The words are compared as text, because "in" is a reserved word and the rest is not.
 parse_effect:
-        mov     esi, [r15+T.pos]
-        add     rsi, [src]
         cmp     dword [r15], K_IDENT
         jne     syntax_error
         cmp     dword [r15+T_size], P_dot
         jne     .unknown
-        mov     ecx, [r15+T.len]
-        cmp     ecx, 2
-        je      .io
-        cmp     ecx, 3
-        jne     .unknown
-        cmp     word [rsi], 'cp'
-        jne     .unknown
-        cmp     byte [rsi+2], 'u'
-        jne     .unknown
-        mov     esi, [r15+2*T_size+T.pos]
-        add     rsi, [src]
-        cmp     dword [r15+2*T_size+T.len], 5
-        jne     .unknown
-        cmp     dword [rsi], 'sse4'
-        jne     .unknown
-        cmp     byte [rsi+4], '2'
-        jne     .unknown
-        mov     eax, FX_SSE42
-        jmp     .ok
-.io:    cmp     word [rsi], 'io'
-        jne     .unknown
-        mov     esi, [r15+2*T_size+T.pos]
-        add     rsi, [src]
-        mov     eax, FX_IN
-        cmp     dword [r15+2*T_size], KW_in
-        je      .ok
-        mov     eax, FX_OUT
-        cmp     dword [r15+2*T_size+T.len], 3
-        jne     .unknown
-        cmp     word [rsi], 'ou'
-        jne     .unknown
-        cmp     byte [rsi+2], 't'
-        jne     .unknown
-.ok:    add     r15, 3*T_size
+        push    rbx
+        lea     rbx, [effect_list]
+.next:  movzx   eax, byte [rbx]
+        test    eax, eax
+        jz      .none
+        mov     rcx, r15                ; first word
+        lea     rsi, [rbx+1]
+        call    .same
+        jne     .skip
+        lea     rcx, [r15+2*T_size]     ; second word
+        call    .same
+        jne     .skip
+        pop     rbx
+        add     r15, 3*T_size
         ret
+.skip:  add     rbx, 16
+        jmp     .next
+.none:  pop     rbx
 .unknown:
         mov     edi, 201
         jmp     fail_token
+; zero flag set if the token rcx is the text rsi, preceded by its length; moves rsi after it
+.same:  push    rax
+        movzx   eax, byte [rsi]
+        lea     rdx, [rsi+1]
+        lea     rsi, [rdx+rax]
+        cmp     [rcx+T.len], eax
+        jne     .r
+        mov     edi, [rcx+T.pos]
+        add     rdi, [src]
+.ch:    mov     cl, [rdx]
+        cmp     cl, [rdi]
+        jne     .r
+        inc     rdx
+        inc     rdi
+        dec     eax
+        jnz     .ch
+.r:     pop     rax
+        ret
+
+%macro EFFECT 3
+%%s:    db      %3
+  %strlen %%n %1
+        db      %%n, %1
+  %strlen %%n %2
+        db      %%n, %2
+        times   16-($-%%s) db 0
+%endmacro
+effect_list:
+        EFFECT  "io", "in", FX_IN
+        EFFECT  "io", "out", FX_OUT
+        EFFECT  "io", "err", FX_ERR
+        EFFECT  "cpu", "sse42", FX_SSE42
+        EFFECT  "os", "args", FX_ARGS
+        EFFECT  "fs", "read", FX_READ
+        EFFECT  "fs", "write", FX_WRITE
+        EFFECT  "process", "run", FX_RUN
+        db      0
 
 ; ---------------------------------------------------------------- statements
 

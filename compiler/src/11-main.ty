@@ -1,0 +1,469 @@
+
+// ================================================================ messages
+
+// Text is gathered in r, and G_POS counts it. In JSON, special characters are escaped.
+function say(m: ref u64[], r: ref u8[], text: string): void {
+  const pos: u64 = m[G_POS];
+  putText(r, pos, text);
+  m[G_POS] = pos + u64(text.length);
+}
+
+function sayByte(m: ref u64[], r: ref u8[], c: u8, json: boolean): void {
+  if (json && c < 32) {
+    say(m, r, "\\u00");
+    emit1(m, r, 48 + c / 16);
+    emit1(m, r, c % 16 < 10 ? 48 + c % 16 : 87 + c % 16);
+    return;
+  }
+  if (json && (c === 34 || c === 92)) {
+    emit1(m, r, 92);
+  }
+  emit1(m, r, c);
+}
+
+function sayText(m: ref u64[], r: ref u8[], s: ref readonly u8[], pos: u64, length: u64, json: boolean): void {
+  for (let i: u64 = 0; i < length && i < MAX_MESSAGE; i++) {
+    sayByte(m, r, s[pos + i], json);
+  }
+}
+
+function sayNumber(m: ref u64[], r: ref u8[], value: u64): void {
+  if (value >= 10) {
+    sayNumber(m, r, value / 10);
+  }
+  emit1(m, r, u8(48 + value % 10));
+}
+
+const TYPE_NAMES: string = "void i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string exit-code ";
+
+function sayType(m: ref u64[], r: ref u8[], type: u64): void {
+  const mode: u64 = type & TY_MODE;
+  if (mode !== 0) {
+    say(m, r, mode === TY_OWN ? "own " : mode === TY_REF ? "ref " : "ref readonly ");
+  }
+  let word: u64 = 0;
+  for (let i: u64 = 0; i < u64(TYPE_NAMES.length); i++) {
+    if (TYPE_NAMES[i] === 32) {
+      word++;
+    } else if (word === (type & TY_ELEMENT)) {
+      emit1(m, r, TYPE_NAMES[i] === 45 ? 32 : TYPE_NAMES[i]);
+    }
+  }
+  if (mode !== 0) {
+    say(m, r, "[]");
+  }
+}
+
+function errorTitle(code: u64): string {
+  if (code === 101) { return "invalid_token"; }
+  if (code === 102) { return "syntax_error"; }
+  if (code === 201) { return "unknown_name"; }
+  if (code === 202) { return "duplicate_name"; }
+  if (code === 203) { return "assign_to_const"; }
+  if (code === 301) { return "any_not_allowed"; }
+  if (code === 302) { return "type_mismatch"; }
+  if (code === 303) { return "literal_out_of_range"; }
+  if (code === 304) { return "literal_without_type"; }
+  if (code === 305) { return "wrong_arguments"; }
+  if (code === 306) { return "missing_return"; }
+  if (code === 307) { return "invalid_main"; }
+  if (code === 308) { return "invalid_jump"; }
+  if (code === 411) { return "use_after_move"; }
+  if (code === 412) { return "use_after_free"; }
+  if (code === 413) { return "double_free"; }
+  if (code === 414) { return "inconsistent_ownership"; }
+  if (code === 415) { return "borrow_conflict"; }
+  if (code === 416) { return "ref_escapes"; }
+  if (code === 501) { return "missing_try"; }
+  if (code === 502) { return "undeclared_error"; }
+  if (code === 503) { return "unneeded_try"; }
+  if (code === 504) { return "catch_not_exhaustive"; }
+  if (code === 505) { return "catch_unreachable"; }
+  if (code === 506) { return "case_fallthrough"; }
+  if (code === 601) { return "undeclared_effect"; }
+  return "invalid_raw";
+}
+
+function limitTitle(what: u64): string {
+  if (what === LIMIT_MEMORY) { return "not enough memory for this program"; }
+  if (what === LIMIT_NAMES) { return "too many distinct names"; }
+  if (what === LIMIT_DIGITS) { return "number with too many digits"; }
+  if (what === LIMIT_ERRORS) { return "more than 63 kinds of error"; }
+  if (what === LIMIT_DEPTH) { return "code nested too deeply"; }
+  if (what === LIMIT_OWN) { return "more than 64 own variables in one function"; }
+  if (what === LIMIT_FUNCTION) { return "function too large"; }
+  if (what === LIMIT_EXPRESSION) { return "expression too complex"; }
+  if (what === LIMIT_PROGRAM) { return "program too large"; }
+  return "source larger than 4 MB";
+}
+
+function sayMessage(m: ref u64[], r: ref u8[], s: ref readonly u8[], json: boolean): void {
+  const kind: u64 = m[G_MESSAGE];
+  const a: u64 = m[G_MESSAGE_A];
+  const b: u64 = m[G_MESSAGE_B];
+  if (kind === MSG_TEXT) {
+    sayText(m, r, s, a, b, json);
+  } else if (kind === MSG_MAIN) {
+    say(m, r, "main");
+  } else if (kind === MSG_PAIR) {
+    sayType(m, r, a);
+    say(m, r, " and ");
+    sayType(m, r, b);
+  } else if (kind === MSG_NUMBER) {
+    say(m, r, "expected ");
+    sayType(m, r, a);
+    say(m, r, ", found a number");
+  } else if (kind !== MSG_NONE) {
+    if (kind === MSG_EXPECTED) {
+      say(m, r, "expected ");
+      sayType(m, r, a);
+      say(m, r, ", ");
+    } else if (kind === MSG_OPERAND) {
+      say(m, r, "operator not defined, ");
+    }
+    say(m, r, "found ");
+    sayType(m, r, b);
+  }
+}
+
+const MAX_MESSAGE: u64 = 1024;
+const REPORT_SIZE: usize = 20480; // a path and a message with every byte escaped
+
+// Tells the error of the program. JSON goes to the output, text to the error output.
+function report(m: ref u64[], s: ref readonly u8[], json: boolean): void throws OutOfMemory uses io.out, io.err {
+  const r: own u8[] = try alloc<u8>(REPORT_SIZE);
+  const code: u64 = m[G_REJECT_CODE];
+  const at: u64 = m[G_REJECT_AT];
+  const path: u64 = m[G_PATH];
+  const length: u64 = m[G_PATH_LENGTH];
+  m[G_POS] = 0;
+  if (json) {
+    say(m, r, "{\"code\":\"T0");
+    sayNumber(m, r, code);
+    say(m, r, "\",\"at\":\"");
+  }
+  for (let i: u64 = 0; i < length; i++) {
+    sayByte(m, r, s[path + i], json);
+  }
+  say(m, r, ":");
+  sayNumber(m, r, at >> 32);
+  say(m, r, ":");
+  sayNumber(m, r, at & 0xffffffff);
+  if (json) {
+    say(m, r, "\",\"error\":\"");
+    say(m, r, errorTitle(code));
+    say(m, r, "\",\"message\":\"");
+    sayMessage(m, r, s, true);
+    say(m, r, "\"}\n");
+  } else {
+    say(m, r, ": T0");
+    sayNumber(m, r, code);
+    say(m, r, " ");
+    say(m, r, errorTitle(code));
+    if (m[G_MESSAGE] !== MSG_NONE && (m[G_MESSAGE] !== MSG_TEXT || m[G_MESSAGE_B] > 0)) {
+      say(m, r, ": ");
+      sayMessage(m, r, s, false);
+    }
+    say(m, r, "\n");
+  }
+  const text: own u8[] = try copyPart(r, 0, m[G_POS]);
+  if (json) {
+    writeOutput(text);
+  } else {
+    writeError(text);
+  }
+}
+
+function reportLimit(what: u64): void uses io.err {
+  writeError("types0: not supported by this compiler: ");
+  writeError(limitTitle(what));
+  writeError("\n");
+}
+
+function copyPart(from: ref readonly u8[], start: u64, length: u64): own u8[] throws OutOfMemory {
+  const part: own u8[] = try alloc<u8>(length);
+  for (let i: u64 = 0; i < length; i++) {
+    part[i] = from[start + i];
+  }
+  return part;
+}
+
+// ================================================================ command
+
+const COMMAND_CHECK: u64 = 0;
+const COMMAND_BUILD: u64 = 1;
+const COMMAND_RUN: u64 = 2;
+
+// What the command line asks for: words of one array.
+const A_COMMAND: u64 = 0;
+const A_JSON: u64 = 1;
+const A_DEBUG: u64 = 2;
+const A_WINDOWS: u64 = 3;
+const A_PATH: u64 = 4; // offsets in the arguments, and NO_ARGUMENT if missing
+const A_OUTPUT: u64 = 5;
+const A_SIZE: usize = 6;
+const NO_ARGUMENT: u64 = 0xffffffff;
+
+function argumentLength(a: ref readonly u8[], start: u64): u64 {
+  let end: u64 = start;
+  while (a[end] !== 0) {
+    end++;
+  }
+  return end - start;
+}
+
+// The argument at start is this text.
+function argumentIs(a: ref readonly u8[], start: u64, text: ref readonly u8[]): boolean {
+  if (argumentLength(a, start) !== u64(text.length)) {
+    return false;
+  }
+  for (let i: u64 = 0; i < u64(text.length); i++) {
+    if (a[start + i] !== text[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Each argument ends in a zero byte. False if they are not a valid command.
+function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
+  const end: u64 = u64(a.length);
+  if (end === 0) {
+    return false;
+  }
+  if (argumentIs(a, 0, "check")) {
+    o[A_COMMAND] = COMMAND_CHECK;
+  } else if (argumentIs(a, 0, "build")) {
+    o[A_COMMAND] = COMMAND_BUILD;
+  } else if (argumentIs(a, 0, "run")) {
+    o[A_COMMAND] = COMMAND_RUN;
+  } else {
+    return false;
+  }
+  const command: u64 = o[A_COMMAND];
+  o[A_WINDOWS] = HOST_WINDOWS ? 1 : 0;
+  o[A_PATH] = NO_ARGUMENT;
+  o[A_OUTPUT] = NO_ARGUMENT;
+  let at: u64 = argumentLength(a, 0) + 1;
+  while (at < end) {
+    const next: u64 = at + argumentLength(a, at) + 1;
+    const hasValue: boolean = next < end && command === COMMAND_BUILD;
+    if (argumentIs(a, at, "--json") && command !== COMMAND_RUN) {
+      o[A_JSON] = 1;
+      at = next;
+    } else if (argumentIs(a, at, "--debug-alloc") && command !== COMMAND_CHECK) {
+      o[A_DEBUG] = 1;
+      at = next;
+    } else if (argumentIs(a, at, "-o") && hasValue) {
+      o[A_OUTPUT] = next;
+      at = next + argumentLength(a, next) + 1;
+    } else if (argumentIs(a, at, "--target") && hasValue) {
+      if (argumentIs(a, next, "linux-x64")) {
+        o[A_WINDOWS] = 0;
+      } else if (argumentIs(a, next, "windows-x64")) {
+        o[A_WINDOWS] = 1;
+      } else {
+        return false;
+      }
+      at = next + argumentLength(a, next) + 1;
+    } else if (a[at] !== 45 && o[A_PATH] === NO_ARGUMENT) {
+      o[A_PATH] = at;
+      at = next;
+    } else {
+      return false;
+    }
+  }
+  const path: u64 = o[A_PATH];
+  const output: u64 = o[A_OUTPUT];
+  if (path === NO_ARGUMENT || argumentLength(a, path) > u64(MAX_PATH)) {
+    return false;
+  }
+  if (command !== COMMAND_BUILD) {
+    return true;
+  }
+  if (output === NO_ARGUMENT) {
+    return false;
+  }
+  let i: u64 = 0; // never write over the source
+  while (a[path + i] === a[output + i] && a[path + i] !== 0) {
+    i++;
+  }
+  return a[path + i] !== a[output + i];
+}
+
+function usage(): void uses io.err {
+  writeError("types0 check file.ty [--json]\ntypes0 build file.ty -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes0 run   file.ty [--debug-alloc]\n");
+}
+
+function fileError(what: string, path: ref readonly u8[]): void uses io.err {
+  writeError("types0: cannot ");
+  writeError(what);
+  writeError(" ");
+  writeError(path);
+  writeError("\n");
+}
+
+function readSource(path: ref readonly u8[]): own u8[] throws OutOfMemory | ReadFailed | Limit uses fs.read {
+  const none: own u8[] = try alloc<u8>(0);
+  const size: usize = try readFile(path, none);
+  if (size > MAX_SOURCE) {
+    throw new Limit();
+  }
+  const source: own u8[] = try alloc<u8>(size);
+  if (try readFile(path, source) !== size) { // it changed in between
+    throw new ReadFailed();
+  }
+  return source;
+}
+
+// The text that the compiler works on: known names, path, source, zeros, and room for strings.
+function layText(path: ref readonly u8[], source: ref readonly u8[]): own u8[] throws OutOfMemory {
+  const s: own u8[] = try alloc<u8>(WORDS.length + path.length + source.length * 2 + 128);
+  putText(s, 0, WORDS);
+  let to: usize = WORDS.length;
+  for (let i: usize = 0; i < path.length; i++) {
+    s[to] = path[i];
+    to++;
+  }
+  for (let i: usize = 0; i < source.length; i++) {
+    s[to] = source[i];
+    to++;
+  }
+  return s;
+}
+
+// The memory of the compiler, in proportion to the number of tokens.
+function reserve(tokens: u64): own u64[] throws OutOfMemory {
+  const tables: u64 = G_SIZE + MAX_NAMES * NM_SIZE + HASH_SIZE + MAX_LABELS + MAX_FIXES * 2 + MAX_TEMPS;
+  const m: own u64[] = try alloc<u64>(tables + tokens * (T_SIZE + 40) + 0x8000);
+  let at: u64 = G_SIZE;
+  m[G_NAMES] = at;
+  at += MAX_NAMES * NM_SIZE;
+  m[G_HASHES] = at;
+  at += HASH_SIZE;
+  m[G_LABELS] = at;
+  at += MAX_LABELS;
+  m[G_FIXES] = at;
+  at += MAX_FIXES * 2;
+  m[G_TEMPS] = at;
+  at += MAX_TEMPS;
+  m[G_TOKENS] = at;
+  m[G_NEXT] = at + tokens * T_SIZE;
+  m[G_END] = u64(m.length);
+  return m;
+}
+
+// Every phase, from text to code.
+function compile(m: ref u64[], s: ref u8[], c: ref u8[], start: u64, end: u64): void throws Rejected | Limit {
+  m[G_ERROR_COUNT] = ERROR_READ;
+  m[G_TEXT_END] = end + 64;
+  try internWords(m, s);
+  try hostFunctions(m);
+  try lex(m, s, start, end);
+  m[G_TOKEN] = m[G_TOKENS];
+  try parseProgram(m);
+  try numberHostErrors(m);
+  try checkProgram(m, s);
+  try flowProgram(m);
+  try generateProgram(m, c, s);
+}
+
+// Returns the exit code.
+function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
+  throws OutOfMemory uses io.out, io.err, fs.read, fs.write, process.run {
+  const command: u64 = o[A_COMMAND];
+  const running: boolean = command === COMMAND_RUN;
+  const path: own u8[] = try copyPart(a, o[A_PATH], argumentLength(a, o[A_PATH]));
+  try {
+    const source: own u8[] = try readSource(path);
+    const s: own u8[] = try layText(path, source);
+    const start: u64 = u64(WORDS.length + path.length);
+    const end: u64 = start + u64(source.length);
+    const m: own u64[] = try reserve(countTokens(s, start, end));
+    const c: own u8[] = try alloc<u8>(source.length * 64 + 0x40000);
+    m[G_PATH] = u64(WORDS.length);
+    m[G_PATH_LENGTH] = u64(path.length);
+    m[G_DEBUG] = o[A_DEBUG];
+    m[G_WINDOWS] = o[A_WINDOWS];
+    try {
+      try compile(m, s, c, start, end);
+    } catch (e) {
+      switch (e.kind) {
+        case "Rejected":
+          try report(m, s, o[A_JSON] === 1);
+          return running ? 103 : 1;
+        case "Limit":
+          reportLimit(m[G_LIMIT]);
+          return running ? 104 : 3;
+      }
+    }
+    if (command === COMMAND_CHECK) {
+      return 0;
+    }
+    const image: own u8[] = try alloc<u8>(imageSize(m));
+    buildImage(m, c, image);
+    if (running) {
+      try runProgram(image);
+      return 0;
+    }
+    const output: own u8[] = try copyPart(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT]));
+    try {
+      try writeFile(output, image, true);
+    } catch (e) {
+      switch (e.kind) {
+        case "WriteFailed":
+          fileError("write", output);
+          return 2;
+      }
+    }
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        fileError("read", path);
+        return 2;
+      case "Limit":
+        reportLimit(NONE);
+        return running ? 104 : 3;
+      case "OutOfMemory":
+        reportLimit(LIMIT_MEMORY);
+        return running ? 104 : 3;
+      case "RunFailed":
+        fileError("run", path);
+        return 2;
+    }
+  }
+}
+
+function start(): u64 throws OutOfMemory uses os.args, io.out, io.err, fs.read, fs.write, process.run {
+  const none: own u8[] = try alloc<u8>(0);
+  const a: own u8[] = try alloc<u8>(readArguments(none));
+  readArguments(a);
+  const o: own u64[] = try alloc<u64>(A_SIZE);
+  if (!parseArguments(a, o)) {
+    usage();
+    return 2;
+  }
+  return try execute(a, o);
+}
+
+// 0: done, 1: error in the program, 2: wrong command or file, 3: limit of the compiler.
+// With run, 103 and 104 take the place of 1 and 3, and success is the exit of the program.
+export function main(): 0 | 1 | 2 | 3 | 103 | 104 uses os.args, io.out, io.err, fs.read, fs.write, process.run {
+  let code: u64 = 3;
+  try {
+    code = try start();
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        reportLimit(LIMIT_MEMORY);
+        return 3;
+    }
+  }
+  if (code === 0) { return 0; }
+  if (code === 1) { return 1; }
+  if (code === 2) { return 2; }
+  if (code === 103) { return 103; }
+  if (code === 104) { return 104; }
+  return 3;
+}

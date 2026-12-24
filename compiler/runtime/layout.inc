@@ -16,6 +16,7 @@
 %define D_DEBUG     0x810       ; q: 1 = built with --debug-alloc
 %define D_NEEDSSE42 0x818       ; q: 1 = the program declares cpu.sse42
 ; the fields below are zero in the file
+%define D_ARGS      0x820       ; Linux: argc and argv; 0 = no arguments
 %define D_OUTLEN    0x828       ; bytes waiting in the output buffer
 %define D_LIVE      0x830       ; bytes of elements currently allocated
 %define D_PEAK      0x838
@@ -24,6 +25,7 @@
 %define D_CHUNK     0x850       ; small-block allocator: next free byte
 %define D_CHUNKEND  0x858
 %define D_FREE      0x880       ; free lists, one per size class (16 classes)
+%define D_ENV       0x900       ; Linux: environment
 %define D_OUTBUF    0x1000
 %define OUTBUF_SIZE 0x10000
 
@@ -34,13 +36,26 @@
 %define I_ReadFile         0x18
 %define I_VirtualAlloc     0x20
 %define I_VirtualFree      0x28
-%define I_VirtualProtect   0x30
-%define I_CreateFileA      0x38
-%define I_CloseHandle      0x40
-%define I_GetCommandLineA  0x48
-%define I_GetEnvA          0x50
-%define I_GetFileSizeEx    0x58
-%define I_COUNT            12
+%define I_CloseHandle      0x30
+%define I_GetEnvA          0x38
+%define I_GetFileSizeEx    0x40
+%define I_CreateFileW      0x48
+%define I_GetFileType      0x50
+%define I_GetCommandLineW  0x58
+%define I_WideToBytes      0x60
+%define I_BytesToWide      0x68
+%define I_GetTempPathW     0x70
+%define I_GetTempFileNameW 0x78
+%define I_DeleteFileW      0x80
+%define I_CreateProcessW   0x88
+%define I_WaitObject       0x90
+%define I_GetExitCode      0x98
+%define I_CreateJobW       0xa0
+%define I_SetJob           0xa8
+%define I_AssignJob        0xb0
+%define I_AddHandler       0xb8
+%define I_Terminate        0xc0
+%define I_COUNT            25
 
 ; --- runtime entry points: offsets inside the text, 8 bytes apart ---
 %define RT_START      0x00      ; process entry point
@@ -58,6 +73,12 @@
 %define RT_U2F        0x60      ; unsigned rax to xmm0
 %define RT_DEFECT     0x68      ; eax = kind, edx = line, ecx = column; does not return
 %define RT_ENTRIES    14
+%define RT_HOST       RT_ENTRIES*8 ; q: size of the runtime without the host functions, which
+                                ; come last and are copied only into programs that use them
+
+; host functions: 8 bytes apart, from the offset in RT_HOST. Arguments and result follow the
+; convention of Types functions, but a failure returns any nonzero edx.
+%define HOST_ENTRIES  6
 
 ; Object header, shared by arrays and strings: length, then 8 unused bytes that keep the
 ; elements aligned to 16.

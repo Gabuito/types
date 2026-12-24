@@ -1,5 +1,5 @@
-// Compila e roda os programas de programs.txt, os limites da semente e os usos do comando.
-// Uso: node compiler/test/programs.ts [--wine]
+// Compila e roda os programas de programs.txt, os limites e os usos do comando.
+// Uso: node compiler/test/programs.ts [--wine | --seed], em que --seed testa a semente.
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -8,7 +8,7 @@ import { startWine } from "../../tools/lib/wine.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 const wine = process.argv.includes("--wine") ? startWine() : null;
-const compiler = join(root, wine ? "build/windows-x64/types0.exe" : "build/linux-x64/types0");
+const compiler = join(root, process.argv.includes("--seed") ? "build/seed/types0" : wine ? "build/windows-x64/types0.exe" : "build/linux-x64/types0");
 const folder = mkdtempSync(join(tmpdir(), "types-programs-"));
 const exe = wine ? ".exe" : "";
 const input = "2".repeat(100);
@@ -116,11 +116,13 @@ expect("json", command("check", bad, "--json")[1], `${JSON.stringify({ code: "T0
 expect("build recusado", command("build", bad, "-o", join(folder, "nunca")), [1, ""]);
 expect("build recusado não grava", existsSync(join(folder, "nunca")), false);
 
-// Os dois compiladores geram os mesmos bytes para os dois sistemas.
+// Os dois compiladores geram os mesmos bytes para os dois sistemas, inclusive deles mesmos.
 if (wine) {
-  for (const target of ["linux-x64", "windows-x64"]) {
-    const native = run([join(root, "build/linux-x64/types0"), "build", good, "-o", join(folder, "a"), "--target", target]);
-    expect(`mesmos bytes, ${target}`, [native.exit, command("build", good, "-o", join(folder, "b"), "--target", target)[0]], [0, 0]);
+  const itself = join(folder, "compilador.ty");
+  writeFileSync(itself, readFileSync(join(root, "build/stages/windows/types0.ty")));
+  for (const [source, target] of [[good, "linux-x64"], [good, "windows-x64"], [itself, "linux-x64"], [itself, "windows-x64"]] as const) {
+    const native = run([join(root, "build/linux-x64/types0"), "build", source, "-o", join(folder, "a"), "--target", target]);
+    expect(`mesmos bytes, ${target}`, [native.exit, command("build", source, "-o", join(folder, "b"), "--target", target)[0]], [0, 0]);
     expect(`mesmos bytes, ${target}`, readFileSync(join(folder, "a")).equals(readFileSync(join(folder, "b"))), true);
   }
 }

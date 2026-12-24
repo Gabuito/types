@@ -466,7 +466,7 @@ check_return:
         cmp     dword [rdi+N.flag], 0
         jne     mismatch
         mov     rcx, [rdi+N.val]
-        cmp     rcx, 99
+        cmp     rcx, 127
         ja      mismatch
         bt      [rax+F.exits], rcx
         jnc     mismatch

@@ -1,0 +1,87 @@
+
+// ================================================================ memory and errors
+
+class Rejected extends Error {} // the program has an error, described in G_REJECT_...
+class Limit extends Error {} // the program needs more than this compiler supports
+
+// Messages. A and b are what they mention: offset and length of a text, or types.
+const MSG_NONE: u64 = 0;
+const MSG_TEXT: u64 = 1;
+const MSG_EXPECTED: u64 = 2;
+const MSG_FOUND: u64 = 3;
+const MSG_OPERAND: u64 = 4;
+const MSG_PAIR: u64 = 5;
+const MSG_NUMBER: u64 = 6;
+const MSG_MAIN: u64 = 7;
+
+const LIMIT_MEMORY: u64 = 1;
+const LIMIT_NAMES: u64 = 2;
+const LIMIT_DIGITS: u64 = 3;
+const LIMIT_ERRORS: u64 = 4;
+const LIMIT_DEPTH: u64 = 5;
+const LIMIT_OWN: u64 = 6;
+const LIMIT_FUNCTION: u64 = 7;
+const LIMIT_EXPRESSION: u64 = 8;
+const LIMIT_PROGRAM: u64 = 9;
+
+// Words of zeros that are never released.
+function take(m: ref u64[], size: u64): u64 throws Limit {
+  const at: u64 = m[G_NEXT];
+  if (size > m[G_END] - at) {
+    m[G_LIMIT] = LIMIT_MEMORY;
+    throw new Limit();
+  }
+  m[G_NEXT] = at + size;
+  return at;
+}
+
+function limit(m: ref u64[], what: u64): void throws Limit {
+  m[G_LIMIT] = what;
+  throw new Limit();
+}
+
+function reject(m: ref u64[], code: u64, at: u64, message: u64, a: u64, b: u64): void throws Rejected {
+  m[G_REJECT_CODE] = code;
+  m[G_REJECT_AT] = at;
+  m[G_MESSAGE] = message;
+  m[G_MESSAGE_A] = a;
+  m[G_MESSAGE_B] = b;
+  throw new Rejected();
+}
+
+function rejectName(m: ref u64[], code: u64, at: u64, name: u64): void throws Rejected {
+  const entry: u64 = m[G_NAMES] + name * NM_SIZE;
+  const pos: u64 = m[entry + NM_POS];
+  const length: u64 = m[entry + NM_LEN];
+  try reject(m, code, at, MSG_TEXT, pos, length);
+}
+
+// At the current token, which is the message.
+function rejectToken(m: ref u64[], code: u64): void throws Rejected {
+  const token: u64 = m[G_TOKEN];
+  const at: u64 = m[token + T_AT];
+  const pos: u64 = m[token + T_POS];
+  const length: u64 = m[token + T_LEN];
+  try reject(m, code, at, MSG_TEXT, pos, length);
+}
+
+// At a node, with the name it carries as message.
+function rejectNode(m: ref u64[], code: u64, node: u64): void throws Rejected {
+  const kind: u64 = m[node + N_KIND];
+  const at: u64 = m[node + N_AT];
+  if (kind === E_NAME || kind === E_CALL || kind === S_DECLARE || kind === S_THROW) {
+    const name: u64 = m[node + N_VALUE];
+    try rejectName(m, code, at, name);
+  }
+  try reject(m, code, at, MSG_NONE, 0, 0);
+}
+
+function rejectFunction(m: ref u64[], code: u64, f: u64): void throws Rejected {
+  const at: u64 = m[f + F_AT];
+  const name: u64 = m[f + F_NAME];
+  try rejectName(m, code, at, name);
+}
+
+function globalSymbol(m: ref readonly u64[], name: u64): u64 {
+  return m[m[G_NAMES] + name * NM_SIZE + NM_SYMBOL];
+}

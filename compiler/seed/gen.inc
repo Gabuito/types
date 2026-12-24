@@ -69,6 +69,7 @@ gen_program:
         mov     rdi, r15
         rep     movsb
         mov     r15, rdi
+        call    host_code
         mov     rbx, [functions]        ; raw first: calls need their size
 .raw:   test    rbx, rbx
         jz      .fns
@@ -1550,6 +1551,8 @@ ge_name:
 ge_try: mov     rdi, [rbx+N.a]
         jmp     gen_expr
 ge_index:
+        call    computed_base
+        je      .computed
         mov     rdi, [rbx+N.b]
         call    is_simple
         jne     .complex
@@ -1565,7 +1568,40 @@ ge_index:
         call    element
         mov     ecx, [rbx+N.type]
         jmp     load_element
-ge_len: mov     rdi, [rbx+N.a]
+.computed:                              ; the string waits for the index
+        mov     rdi, [rbx+N.a]
+        call    gen_expr
+        PUSH_VALUE TY_STRING
+        mov     rdi, [rbx+N.b]
+        call    gen_expr
+        mov     eax, TY_STRING
+        mov     esi, 1
+        call    pop_value_to
+        EMIT    0x48, 0x3b, 0x01        ; cmp rax, [rcx]
+        DEFECT_IF CC_AE, DEF_BOUNDS
+        EMIT    0x0f, 0xb6, 0x44, 0x01, OBJ_DATA ; movzx eax, byte [rcx+rax+OBJ_DATA]
+        ret
+
+; computed_base: rbx = E_INDEX or E_LEN. Zero flag set if it applies to the result of an
+; expression, which can only be a string. Returns rdi = that expression.
+computed_base:
+        mov     rdi, [rbx+N.a]
+        mov     eax, [rdi+N.kind]
+        cmp     eax, E_STRING
+        je      .no
+        cmp     eax, E_NAME
+        je      .no
+        cmp     eax, eax
+        ret
+.no:    or      eax, 1
+        ret
+
+ge_len: call    computed_base
+        jne     .named
+        call    gen_expr
+        xor     eax, eax
+        jmp     .read
+.named:
         cmp     dword [rdi+N.kind], E_STRING
         jne     .var
         mov     rax, [rdi+N.val]
@@ -2517,7 +2553,7 @@ call_user:
         cmp     qword [r13+F.throws], 0
         je      .r
         EMIT    0x85, 0xd2              ; test edx, edx
-        xor     edi, edi
+        mov     edi, [r13+F.hosterr]
         call    throw_label
         mov     edi, eax
         mov     esi, CC_NE

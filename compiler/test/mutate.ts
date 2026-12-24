@@ -1,5 +1,5 @@
 // Entradas corrompidas: estraga programas válidos e exige que o compilador recuse ou aceite,
-// sem nunca travar nem cair.
+// sem nunca travar nem cair, e que a semente dê exatamente a mesma resposta.
 // Uso: node compiler/test/mutate.ts [--seed N] [--count N]
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -12,6 +12,7 @@ const { values: options } = parseArgs({
 });
 const root = resolve(import.meta.dirname, "../..");
 const compiler = join(root, "build/linux-x64/types0");
+const seedCompiler = join(root, "build/seed/types0");
 const folder = mkdtempSync(join(tmpdir(), "types-mutate-"));
 const sources = readdirSync(join(root, "tests/programs")).map((name) => readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1"));
 sources.push(...readFileSync(join(import.meta.dirname, "rejected.txt"), "latin1").split(/^=== .*\n/m).slice(1).map((text) => {
@@ -51,13 +52,14 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   const file = join(folder, "case.ty");
   writeFileSync(file, text, "latin1");
   const result = spawnSync(compiler, ["build", file, "-o", join(folder, "case")], { encoding: "utf8", timeout: 5000 });
+  const wanted = spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 });
   const code = result.status === 1 ? result.stderr.match(/T\d{4}/)?.[0] : result.status;
   seen[String(code)] = (seen[String(code)] ?? 0) + 1;
-  if (result.signal || ![0, 1, 3].includes(result.status!) || code === undefined) {
+  if (result.signal || ![0, 1, 3].includes(result.status!) || code === undefined || result.status !== wanted.status || result.stderr !== wanted.stderr) {
     failures++;
     const kept = join(tmpdir(), `types-mutate-${options.seed}-${i}.ty`);
     writeFileSync(kept, text, "latin1");
-    console.log(`FALHOU ${kept}: ${result.signal ?? result.status} ${result.stderr.slice(0, 200)}`);
+    console.log(`FALHOU ${kept}: ${result.signal ?? result.status} ${result.stderr.slice(0, 200)}; semente: ${wanted.signal ?? wanted.status} ${wanted.stderr.slice(0, 200)}`);
   }
 }
 rmSync(folder, { recursive: true });

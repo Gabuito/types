@@ -1,0 +1,502 @@
+// The Types compiler, written in Types-0. The files of this folder are one program: build.sh
+// joins them in the order of their names.
+//
+// Types-0 has no structures and no global variables, so everything the compiler knows lives in
+// one array of 64-bit words, m. The first words are the global variables (G_...). A record is
+// the index of its first word, 0 for none, and its fields are constants to add to that index:
+// m[node + N_KIND]. The other arrays are s, the text, and c, the code being generated.
+
+const NONE: u64 = 255; // no operator, register, type or bit
+
+// ---------------------------------------------------------------- types
+// An array type is its element type plus one of the modes below.
+const TY_VOID: u64 = 0;
+const TY_I8: u64 = 1;
+const TY_I16: u64 = 2;
+const TY_I32: u64 = 3;
+const TY_I64: u64 = 4;
+const TY_U8: u64 = 5;
+const TY_U16: u64 = 6;
+const TY_U32: u64 = 7;
+const TY_U64: u64 = 8;
+const TY_USIZE: u64 = 9;
+const TY_F64: u64 = 10;
+const TY_BOOLEAN: u64 = 11;
+const TY_STRING: u64 = 12;
+const TY_EXIT: u64 = 13; // result of main: a union of exit codes
+const TY_OWN: u64 = 0x20;
+const TY_REF: u64 = 0x40;
+const TY_READONLY: u64 = 0x60; // ref readonly
+const TY_MODE: u64 = 0x60;
+const TY_ELEMENT: u64 = 0x1f;
+
+// ---------------------------------------------------------------- tokens
+const T_KIND: u64 = 0;
+const T_AT: u64 = 1; // line << 32 | column
+const T_POS: u64 = 2; // offset in s
+const T_LEN: u64 = 3;
+const T_FLAG: u64 = 4; // integer: 1 = does not fit in 64 bits
+const T_VALUE: u64 = 5; // integer, f64 bits, name number, or offset of the text of a string
+const T_F64: u64 = 6; // integer read as f64; string: length
+const T_SIZE: u64 = 7;
+
+const K_END: u64 = 0;
+const K_NAME: u64 = 1;
+const K_INT: u64 = 2;
+const K_FLOAT: u64 = 3;
+const K_STRING: u64 = 4;
+const P_LPAREN: u64 = 16;
+const P_RPAREN: u64 = 17;
+const P_LBRACE: u64 = 18;
+const P_RBRACE: u64 = 19;
+const P_LBRACKET: u64 = 20;
+const P_RBRACKET: u64 = 21;
+const P_SEMICOLON: u64 = 22;
+const P_COLON: u64 = 23;
+const P_COMMA: u64 = 24;
+const P_DOT: u64 = 25;
+const P_QUESTION: u64 = 26;
+// binary operators, in the order of the operator codes
+const P_PLUS: u64 = 27;
+const P_MINUS: u64 = 28;
+const P_STAR: u64 = 29;
+const P_SLASH: u64 = 30;
+const P_PERCENT: u64 = 31;
+const P_AMP: u64 = 32;
+const P_BAR: u64 = 33;
+const P_CARET: u64 = 34;
+const P_SHL: u64 = 35;
+const P_SHR: u64 = 36;
+const P_EQ: u64 = 37;
+const P_NE: u64 = 38;
+const P_LT: u64 = 39;
+const P_LE: u64 = 40;
+const P_GT: u64 = 41;
+const P_GE: u64 = 42;
+const P_OROR: u64 = 43;
+const P_ANDAND: u64 = 44;
+// assignments, in the order of the operator codes
+const P_ASSIGN: u64 = 45;
+const P_ASSIGN_ADD: u64 = 46;
+const P_ASSIGN_SUB: u64 = 47;
+const P_ASSIGN_MUL: u64 = 48;
+const P_ASSIGN_DIV: u64 = 49;
+const P_ASSIGN_MOD: u64 = 50;
+const P_ASSIGN_AND: u64 = 51;
+const P_ASSIGN_OR: u64 = 52;
+const P_ASSIGN_XOR: u64 = 53;
+const P_ASSIGN_SHL: u64 = 54;
+const P_ASSIGN_SHR: u64 = 55;
+const P_INC: u64 = 56;
+const P_DEC: u64 = 57;
+const P_NOT: u64 = 58;
+const P_TILDE: u64 = 59;
+
+const OP_ADD: u64 = 0;
+const OP_SUB: u64 = 1;
+const OP_MUL: u64 = 2;
+const OP_DIV: u64 = 3;
+const OP_MOD: u64 = 4;
+const OP_AND: u64 = 5;
+const OP_OR: u64 = 6;
+const OP_XOR: u64 = 7;
+const OP_SHL: u64 = 8;
+const OP_SHR: u64 = 9;
+const OP_EQ: u64 = 10;
+const OP_NE: u64 = 11;
+const OP_LT: u64 = 12;
+const OP_LE: u64 = 13;
+const OP_GT: u64 = 14;
+const OP_GE: u64 = 15;
+const OP_NEG: u64 = 16;
+const OP_NOT: u64 = 17;
+const OP_INV: u64 = 18;
+
+// ---------------------------------------------------------------- names
+// Every name has a number. These are known from the start: the reserved words (the kind of
+// their tokens is KEYWORD plus the number, and the scalar types come first, so that their number
+// is also their type), the predefined names, and names with a meaning only in some places.
+const WORDS: string = "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string number void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false alloc wrap free print write readInput bitsOf OutOfMemory ReadFailed main length kind x64 readArguments readFile writeFile writeOutput writeError runProgram WriteFailed RunFailed rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run ";
+const KEYWORD: u64 = 64;
+const KW_NUMBER: u64 = 77;
+const KW_VOID: u64 = 78;
+const KW_OWN: u64 = 79;
+const KW_REF: u64 = 80;
+const KW_READONLY: u64 = 81;
+const KW_ANY: u64 = 82;
+const KW_CLASS: u64 = 83;
+const KW_EXTENDS: u64 = 84;
+const KW_ERROR: u64 = 85;
+const KW_EXPORT: u64 = 86;
+const KW_CONST: u64 = 87;
+const KW_LET: u64 = 88;
+const KW_FUNCTION: u64 = 89;
+const KW_RAW: u64 = 90;
+const KW_THROWS: u64 = 91;
+const KW_USES: u64 = 92;
+const KW_IF: u64 = 93;
+const KW_ELSE: u64 = 94;
+const KW_WHILE: u64 = 95;
+const KW_FOR: u64 = 96;
+const KW_BREAK: u64 = 97;
+const KW_CONTINUE: u64 = 98;
+const KW_RETURN: u64 = 99;
+const KW_THROW: u64 = 100;
+const KW_NEW: u64 = 101;
+const KW_TRY: u64 = 102;
+const KW_CATCH: u64 = 103;
+const KW_SWITCH: u64 = 104;
+const KW_CASE: u64 = 105;
+const KW_IN: u64 = 106;
+const KW_TRUE: u64 = 107;
+const KW_FALSE: u64 = 108;
+const KW_STRING: u64 = 76;
+const LAST_WORD: u64 = 44;
+// predefined names, which cannot be declared again
+const W_NUMBER: u64 = 13;
+const W_IN: u64 = 42;
+const W_ALLOC: u64 = 45;
+const W_WRAP: u64 = 46;
+const W_FREE: u64 = 47;
+const W_PRINT: u64 = 48;
+const W_WRITE: u64 = 49;
+const W_READ_INPUT: u64 = 50;
+const W_BITS_OF: u64 = 51;
+const W_OUT_OF_MEMORY: u64 = 52;
+const W_READ_FAILED: u64 = 53;
+const W_MAIN: u64 = 54;
+const W_LENGTH: u64 = 55;
+const W_KIND: u64 = 56;
+const W_X64: u64 = 57;
+// host functions and their errors, which cannot be declared again either
+const W_READ_ARGUMENTS: u64 = 58;
+const W_READ_FILE: u64 = 59;
+const W_WRITE_FILE: u64 = 60;
+const W_WRITE_OUTPUT: u64 = 61;
+const W_WRITE_ERROR: u64 = 62;
+const W_RUN_PROGRAM: u64 = 63;
+const W_WRITE_FAILED: u64 = 64;
+const W_RUN_FAILED: u64 = 65;
+// free for the program to use
+const FIRST_REGISTER: u64 = 66;
+const LAST_REGISTER: u64 = 86;
+const FIRST_OPCODE: u64 = 87;
+const LAST_OPCODE: u64 = 101;
+const W_IO: u64 = 102;
+const W_OUT: u64 = 103;
+const W_ERR: u64 = 104;
+const W_CPU: u64 = 105;
+const W_SSE42: u64 = 106;
+const W_OS: u64 = 107;
+const W_ARGS: u64 = 108;
+const W_FS: u64 = 109;
+const W_READ: u64 = 110;
+const W_PROCESS: u64 = 111;
+const W_RUN: u64 = 112;
+
+// a name
+const NM_POS: u64 = 0;
+const NM_LEN: u64 = 1;
+const NM_HASH: u64 = 2;
+const NM_SYMBOL: u64 = 3; // global with this name: function, constant or error
+const NM_SIZE: u64 = 4;
+
+// ---------------------------------------------------------------- syntax tree
+
+// a node
+const N_KIND: u64 = 0;
+const N_TYPE: u64 = 1;
+const N_AT: u64 = 2; // position, like T_AT
+const N_A: u64 = 3;
+const N_B: u64 = 4;
+const N_C: u64 = 5;
+const N_D: u64 = 6;
+const N_NEXT: u64 = 7;
+const N_VALUE: u64 = 8;
+const N_OP: u64 = 9;
+const N_FLAG: u64 = 10;
+const N_MASK: u64 = 11; // own variables to release where paths meet
+const N_SIZE: u64 = 12;
+
+// expressions
+//   E_INT    value = magnitude, flag 1 = negative, 2 = too large, d = value as f64
+//   E_FLOAT  value = f64 bits, sign included
+//   E_STRING value = offset of its text, d = length
+//   E_NAME   value = name, d = symbol
+//   E_BINARY op, a, b          E_UNARY  op, a
+//   E_CHOOSE a ? b : c         E_TRY    a = call
+//   E_INDEX  a[b]              E_LENGTH a.length
+//   E_CALL   value = name, a = arguments (S_EXPRESSION), c = type argument, d = function
+const E_INT: u64 = 1;
+const E_FLOAT: u64 = 2;
+const E_BOOLEAN: u64 = 3;
+const E_STRING: u64 = 4;
+const E_NAME: u64 = 5;
+const E_BINARY: u64 = 6;
+const E_UNARY: u64 = 7;
+const E_AND: u64 = 8;
+const E_OR: u64 = 9;
+const E_CHOOSE: u64 = 10;
+const E_TRY: u64 = 11;
+const E_INDEX: u64 = 12;
+const E_LENGTH: u64 = 13;
+const E_CALL: u64 = 14;
+// statements
+//   S_DECLARE value = name, c = type or NONE, a = initial value, flag 1 = const, d = symbol,
+//             op = position of the type
+//   S_ASSIGN  a = place, b = value, op = operator or NONE
+//   S_LOOP    a = first, b = condition, c = step, d = body
+//   S_TRY     a = block, b = cases, value = catch name, op = position of the switch
+//   S_CASE    a = labels (S_LABEL), b = statements, flag 1 = has statements
+const S_BLOCK: u64 = 15;
+const S_DECLARE: u64 = 16;
+const S_ASSIGN: u64 = 17;
+const S_EXPRESSION: u64 = 18;
+const S_IF: u64 = 19;
+const S_LOOP: u64 = 20;
+const S_BREAK: u64 = 21;
+const S_CONTINUE: u64 = 22;
+const S_RETURN: u64 = 23;
+const S_THROW: u64 = 24;
+const S_TRY: u64 = 25;
+const S_CASE: u64 = 26;
+const S_LABEL: u64 = 27;
+
+// ---------------------------------------------------------------- symbols and functions
+
+// a symbol
+const Y_NAME: u64 = 0;
+const Y_KIND: u64 = 1;
+const Y_TYPE: u64 = 2;
+const Y_CONST: u64 = 3; // 1 = cannot be assigned
+const Y_REGION: u64 = 4; // loops and try blocks around the declaration
+const Y_WEIGHT: u64 = 5; // estimated uses, for register allocation
+const Y_PREVIOUS: u64 = 6; // previous symbol in scope
+const Y_NEXT: u64 = 7; // next symbol of the same function
+const Y_BIT: u64 = 8; // own variables: number inside the function
+const Y_REG: u64 = 9; // register, or NONE when in the frame
+const Y_SLOT: u64 = 10; // displacement from rbp
+const Y_NODE: u64 = 11; // constant: its literal; function: its record
+const Y_ERROR: u64 = 12; // error: its number
+const Y_SIZE: u64 = 13;
+const SY_LOCAL: u64 = 0;
+const SY_CONST: u64 = 1;
+const SY_FUNCTION: u64 = 2;
+const SY_ERROR: u64 = 3;
+
+// a function
+const F_NAME: u64 = 0;
+const F_NEXT: u64 = 1;
+const F_AT: u64 = 2;
+const F_EXPORT: u64 = 3;
+const F_RAW: u64 = 4;
+const F_RESULT: u64 = 5;
+const F_COUNT: u64 = 6; // number of parameters
+const F_PARAMS: u64 = 7; // first parameter symbol, linked by Y_NEXT
+const F_HAS_THROWS: u64 = 8;
+const F_HAS_USES: u64 = 9;
+const F_THROWS_DECLARED: u64 = 10; // masks of errors
+const F_THROWS: u64 = 11;
+const F_USES_DECLARED: u64 = 12; // masks of effects
+const F_USES: u64 = 13;
+const F_EXITS: u64 = 14; // main: accepted exit codes, one bit each, in two words
+const F_EXITS2: u64 = 15;
+const F_BODY: u64 = 16;
+const F_SCOPE: u64 = 17; // last parameter symbol, for lookups
+const F_CALLS: u64 = 18; // list of calls
+const F_SYMBOLS: u64 = 19; // every symbol, linked by Y_NEXT
+const F_ADDRESS: u64 = 20; // offset of its code
+const F_LENGTH: u64 = 21; // raw: size of its code
+const F_TOKEN: u64 = 22; // raw: first token of the body
+const F_RESULT_REG: u64 = 23;
+const F_HOST_ERROR: u64 = 24; // host function: the error it throws, or 0
+const F_SIZE: u64 = 25;
+
+// one call, for the deduction of throws and uses
+const C_NEXT: u64 = 0;
+const C_FUNCTION: u64 = 1;
+const C_CAUGHT: u64 = 2;
+const C_SIZE: u64 = 3;
+
+const USES_IN: u64 = 1;
+const USES_OUT: u64 = 2;
+const USES_SSE42: u64 = 4;
+const USES_ARGS: u64 = 8;
+const USES_READ: u64 = 16;
+const USES_WRITE: u64 = 32;
+const USES_ERR: u64 = 64;
+const USES_RUN: u64 = 128;
+const ERROR_MEMORY: u64 = 1;
+const ERROR_READ: u64 = 2;
+const LAST_ERROR: u64 = 63;
+
+// ---------------------------------------------------------------- records of the later phases
+
+// states that meet at one point
+const J_ANY: u64 = 0;
+const J_USED: u64 = 1; // consumed on some path
+const J_FREED: u64 = 2;
+const J_ALL: u64 = 3; // consumed on every path
+const J_SIZE: u64 = 4;
+
+// target of break, for the flow analysis; starts as the states above
+const B_ANY: u64 = 0;
+const B_USED: u64 = 1;
+const B_FREED: u64 = 2;
+const B_ALL: u64 = 3;
+const B_PREVIOUS: u64 = 4;
+const B_HIT: u64 = 5;
+const B_SIZE: u64 = 6;
+
+// own variables to release, innermost first
+const O_PREVIOUS: u64 = 0;
+const O_SYMBOL: u64 = 1;
+const O_SIZE: u64 = 2;
+
+// target of break and continue
+const L_PREVIOUS: u64 = 0;
+const L_BREAK: u64 = 1;
+const L_CONTINUE: u64 = 2; // 0 for the switch of a catch
+const L_CHAIN: u64 = 3;
+const L_SIZE: u64 = 4;
+
+// try block being generated
+const R_LABEL: u64 = 0;
+const R_CHAIN: u64 = 1;
+const R_SIZE: u64 = 2;
+
+// stub that propagates an error, emitted after the function
+const U_NEXT: u64 = 0;
+const U_LABEL: u64 = 1;
+const U_ERROR: u64 = 2; // 0 = already in edx
+const U_CHAIN: u64 = 3;
+const U_TRY: u64 = 4;
+const U_SIZE: u64 = 5;
+
+// stub that reports a defect
+const D_NEXT: u64 = 0;
+const D_LABEL: u64 = 1;
+const D_KIND: u64 = 2;
+const D_AT: u64 = 3;
+const D_SIZE: u64 = 4;
+
+// address to fill in after all code exists
+const X_NEXT: u64 = 0;
+const X_SITE: u64 = 1;
+const X_TARGET: u64 = 2; // function, or the E_STRING node
+const X_SIZE: u64 = 3;
+
+// label of a raw function
+const V_NEXT: u64 = 0;
+const V_NAME: u64 = 1;
+const V_LABEL: u64 = 2;
+const V_TOKEN: u64 = 3; // where it first appears
+const V_SIZE: u64 = 4;
+
+// ---------------------------------------------------------------- runtime and image
+// These values repeat those of runtime/layout.inc.
+const RT_WRITE_I64: u64 = 0x10;
+const RT_WRITE_U64: u64 = 0x18;
+const RT_WRITE_BOOLEAN: u64 = 0x20;
+const RT_WRITE_STRING: u64 = 0x28;
+const RT_NEWLINE: u64 = 0x30;
+const RT_ALLOC: u64 = 0x38;
+const RT_FREE: u64 = 0x40;
+const RT_READ: u64 = 0x48;
+const RT_F2I: u64 = 0x50;
+const RT_F2U: u64 = 0x58;
+const RT_U2F: u64 = 0x60;
+const RT_DEFECT: u64 = 0x68;
+const RT_HOST: u64 = 0x70; // holds the size of the runtime without the host functions
+const HOST_FUNCTIONS: u64 = 6;
+const OBJ_LENGTH: u64 = 0; // an array or string starts with its length
+const OBJ_DATA: u64 = 16;
+const DEFECT_BOUNDS: u64 = 1;
+const DEFECT_OVERFLOW: u64 = 2;
+const DEFECT_ZERO: u64 = 3;
+const DEFECT_CONVERT: u64 = 4;
+const DEFECT_SHIFT: u64 = 5;
+
+// ---------------------------------------------------------------- limits
+const MAX_SOURCE: usize = 4194304;
+const MAX_PATH: usize = 2048;
+const MAX_DEPTH: u64 = 2000;
+const MAX_NAMES: u64 = 32768;
+const HASH_SIZE: u64 = 65536;
+const MAX_LABELS: u64 = 65536;
+const MAX_FIXES: u64 = 131072;
+const MAX_TEMPS: u64 = 8192;
+const MAX_DIGITS: u64 = 40;
+
+// ---------------------------------------------------------------- global variables
+const G_TOKEN: u64 = 0; // current token
+const G_NEXT: u64 = 1; // arena: next free word
+const G_END: u64 = 2;
+const G_TOKENS: u64 = 3; // first token
+const G_NAMES: u64 = 4; // table of names
+const G_HASHES: u64 = 5;
+const G_NAME_COUNT: u64 = 6;
+const G_TEXT_END: u64 = 7; // end of the decoded strings, in s
+const G_PATH: u64 = 8; // offset of the path of the source, in s
+const G_PATH_LENGTH: u64 = 9;
+const G_DEBUG: u64 = 10; // 1 = --debug-alloc
+const G_WINDOWS: u64 = 11; // 1 = target
+const G_REJECT_CODE: u64 = 12; // error of the program: its code, position and message
+const G_REJECT_AT: u64 = 13;
+const G_MESSAGE: u64 = 14;
+const G_MESSAGE_A: u64 = 15;
+const G_MESSAGE_B: u64 = 16;
+const G_LIMIT: u64 = 17;
+const G_DEPTH: u64 = 18;
+const G_FUNCTIONS: u64 = 19;
+const G_LAST_FUNCTION: u64 = 20;
+const G_CONSTANTS: u64 = 21;
+const G_ERROR_COUNT: u64 = 22;
+const G_MAIN: u64 = 23;
+const G_FUNCTION: u64 = 24; // being checked or generated
+const G_SCOPE: u64 = 25;
+const G_SCOPE_MARK: u64 = 26;
+const G_WEIGHT: u64 = 27;
+const G_IN_TRY: u64 = 28;
+const G_IN_LOOP: u64 = 29;
+const G_IN_SWITCH: u64 = 30;
+const G_USED: u64 = 31; // flow: own variables already consumed, one bit each
+const G_FREED: u64 = 32; // those consumed by free, to tell the errors apart
+const G_REACHED: u64 = 33; // 1 if the path can be reached
+const G_REGION: u64 = 34;
+const G_TRY: u64 = 35; // where to collect the errors of the try block
+const G_BREAK: u64 = 36;
+const G_BITS: u64 = 37;
+const G_THROWS: u64 = 38; // what may leave the function
+const G_USES: u64 = 39;
+const G_POS: u64 = 40; // end of the code
+const G_FILE: u64 = 41; // offset of the file name object
+const G_LABELS: u64 = 42;
+const G_LABEL_COUNT: u64 = 43;
+const G_FIXES: u64 = 44;
+const G_FIX_COUNT: u64 = 45;
+const G_CALL_FIXES: u64 = 46;
+const G_STRING_FIXES: u64 = 47;
+const G_RAW_LABELS: u64 = 48;
+const G_CHAIN: u64 = 49; // own variables of the current scopes
+const G_LOOP: u64 = 50;
+const G_GEN_TRY: u64 = 51;
+const G_THROW_STUBS: u64 = 52;
+const G_DEFECT_STUBS: u64 = 53;
+const G_SLOTS: u64 = 54;
+const G_PROLOGUE: u64 = 55;
+const G_OUTGOING: u64 = 56;
+const G_TEMPS: u64 = 57;
+const G_TEMPS_USED: u64 = 58;
+const G_TEMPS_MADE: u64 = 59;
+const G_RETURN: u64 = 60;
+const G_INT_REGS: u64 = 61;
+const G_FLOAT_REGS: u64 = 62;
+const G_OPERAND: u64 = 63; // operand of the next instruction: its kind, below
+const G_BASE: u64 = 64; // its register
+const G_OFFSET: u64 = 65; // displacement, 32 bits
+const G_INDEX: u64 = 66;
+const G_SCALE: u64 = 67;
+const G_IMMEDIATE: u64 = 68;
+const G_DIGITS: u64 = 69; // decimal digits of a number being read
+const G_SIZE: u64 = 109;

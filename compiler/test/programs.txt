@@ -226,6 +226,33 @@ export function main(): void uses io.out {
 a
 	\"A é
 7true-1
+=== string calculada
+function name(a: boolean): string { return a ? "um" : "dois"; }
+function pick(s: string, i: u64): u8 { return (i > 1 ? s : "abc")[i]; }
+export function main(): void uses io.out {
+  const c: boolean = true;
+  print((c ? "xy" : "abc").length); print(name(!c).length); print(name(c)[0]); print(name(false)[name(true).length + 1]);
+  print(pick("xyz", 1)); print(pick("xyz", 2)); print(name(c)[usize(name(c)[1]) - 108]);
+}
+--- 0
+2
+4
+117
+115
+98
+122
+109
+=== D0001 em string calculada
+function name(a: boolean): string { return a ? "um" : "dois"; }
+export function main(): void uses io.out { const i: u8 = 2; print(name(false)[i]); print(name(true)§[i]); }
+--- D0001
+105
+=== nomes antigos seguem livres
+function read(): u64 { return 1; }
+function args(file: u64): u64 { return file; }
+export function main(): void uses io.out { print(read() + args(2)); }
+--- 0
+3
 === leitura em pedaços
 function sum(a: ref readonly u8[], n: usize): u64 { let t: u64 = 0; for (let i: usize = 0; i < n; i++) { t += u64(a[i]); } return t; }
 export function main(): 0 | 1 uses io.in, io.out {

@@ -207,13 +207,13 @@ function adults(people: Person[]): Person[] {
 }
 ```
 
-**O que a marca garante.** Sem ela, a função não altera o argumento por nenhum caminho que comece no parâmetro e passe só por variáveis, campos, elementos, literais e métodos predefinidos. Restam três saídas, que o compilador ainda aceita:
+**O que a marca garante.** Sem ela, a função não altera o argumento por nenhum caminho que comece no parâmetro e passe só por variáveis, campos, elementos, literais e métodos predefinidos. Restam três saídas, que o compilador ainda aceita. Elas são um limite conhecido, a decidir antes do Types-5:
 
 - **Outra função.** O resultado de uma chamada não tem limite, então `const q = id(p); q.age++` altera `p`. O mesmo vale para passar com `ref` um vetor que contém `p`: a outra função pode alterar os elementos.
 - **Dois nomes do mesmo objeto local.** Em `const items = box.items; items.push(p); box.items[0].age++`, o compilador não sabe que `items` e `box.items` são o mesmo vetor.
 - **O mesmo objeto por outro argumento,** marcado com `ref`, ou guardado antes em um lugar que a função pode alterar.
 
-Fechá-las exige um `readonly` no tipo dos objetos. Entre threads essas saídas não podem existir, então essa decisão precisa estar tomada antes do [Types-5](plano.md#types-5-concorrência-e-rede).
+Fechá-las exige um `readonly` no tipo dos objetos. Entre threads essas saídas não podem existir, como diz o [plano do Types-5](plano.md#types-5-concorrência-e-rede).
 
 **Métodos.** Os que alteram são só `push`, `pop`, `reverse`, `fill` e `sort`. O objeto alterado está escrito antes do ponto, então a chamada não leva marca. O argumento de um `push` ou `fill` é guardado, não alterado, e também não leva. Interfaces ainda não têm métodos próprios.
 

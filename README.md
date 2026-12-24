@@ -6,22 +6,26 @@ Cada linha é um commit da `main`. Linux e Wine rodam no host de uma sessão na 
 
 ## Regressões no último commit
 
-Nenhuma.
+| Sistema | Programa | Medida | Antes | Agora | Aumento |
+| --- | --- | --- | ---: | ---: | ---: |
+| Linux | exit-zero | instruções | 59,00 | 61,00 | 3,4% |
+| Windows (Wine) | exit-zero | tempo do runner, em vezes o C -O0 | 0,94 | 1,77 | 88,4% |
+| Windows (Wine) | matmul | tempo do runner, em vezes o C -O0 | 0,73 | 0,95 | 29,8% |
 
 ## Linux
 
-Último commit: [5f1c1a8](commits/5f1c1a829ef29d4d2ccc0577cd61dad40d2dd4c4/README.md), sem versão, em Intel(R) Xeon(R) Processor @ 2.30GHz.
+Último commit: [5747c62](commits/5747c6233c540ccc6d99adb7ada635050d50c17d/README.md), sem versão, em Intel(R) Xeon(R) Processor @ 2.10GHz.
 
 Tempo em ms, mediana de 30 rodadas:
 
 | Programa | C -O0 | C -O2 | Node | Types binário | Types runner |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| crc32c | 3.323,1 ± 325,8 | 707,2 ± 17,3 | 2.506,1 ± 170,1 | 2.534,2 ± 225,5 | 2.536,3 ± 177,6 |
-| crc32c-raw | 232,4 ± 38,2 | 185,0 ± 5,2 | 350,4 ± 43,7 | 250,5 ± 11,9 | 251,9 ± 7,2 |
-| exit-zero | 2,8 ± 0,3 | 2,7 ± 0,3 | 46,8 ± 4,3 | 2,4 ± 0,3 | 2,0 ± 0,2 |
-| fibonacci | 128,9 ± 7,7 | 61,2 ± 7,4 | 299,0 ± 36,7 | 134,4 ± 13,4 | 135,6 ± 10,1 |
-| matmul | 71,7 ± 7,0 | 17,6 ± 2,1 | 106,4 ± 23,2 | 53,9 ± 12,4 | 38,9 ± 8,9 |
-| primes | 178,1 ± 17,1 | 114,0 ± 8,1 | 215,7 ± 11,2 | 132,2 ± 6,1 | 132,2 ± 10,6 |
+| crc32c | 4.129,7 ± 231,4 | 843,4 ± 24,0 | 3.023,3 ± 179,1 | 3.192,8 ± 168,0 | 3.233,1 ± 118,1 |
+| crc32c-raw | 288,1 ± 41,8 | 216,7 ± 6,1 | 428,2 ± 30,5 | 299,9 ± 9,4 | 298,4 ± 7,3 |
+| exit-zero | 3,0 ± 0,2 | 2,9 ± 0,3 | 52,3 ± 3,5 | 2,7 ± 0,3 | 2,8 ± 0,3 |
+| fibonacci | 159,0 ± 18,6 | 87,9 ± 10,0 | 333,6 ± 56,4 | 145,3 ± 13,8 | 164,1 ± 16,7 |
+| matmul | 81,4 ± 8,3 | 20,2 ± 1,8 | 130,7 ± 13,8 | 45,7 ± 13,0 | 55,4 ± 16,5 |
+| primes | 207,2 ± 14,2 | 138,4 ± 12,2 | 242,3 ± 18,5 | 152,3 ± 5,6 | 151,9 ± 5,6 |
 
 Node v22.24.0.
 
@@ -29,6 +33,7 @@ Node v22.24.0.
 
 | Commit | Data | Passaram | Falharam | Não rodaram |
 | --- | --- | ---: | ---: | ---: |
+| [5747c62](commits/5747c6233c540ccc6d99adb7ada635050d50c17d/README.md) | 2026-12-24 01:37 | 32 de 32 | 0 | 0 |
 | [5f1c1a8](commits/5f1c1a829ef29d4d2ccc0577cd61dad40d2dd4c4/README.md) | 2026-12-24 00:56 | 32 de 32 | 0 | 0 |
 | [9fe4e1a](commits/9fe4e1a69dc4a5ff7b4a539274735a75601173e6/README.md) | 2026-12-24 00:25 | 32 de 32 | 0 | 0 |
 | [e8842b8](commits/e8842b8094f26dda110fdedf9c71095ed334f4ac/README.md) | 2026-12-24 00:15 | 32 de 32 | 0 | 0 |
@@ -83,18 +88,18 @@ Node v24.18.0.
 
 ## Windows (Wine)
 
-Último commit: [5f1c1a8](commits/5f1c1a829ef29d4d2ccc0577cd61dad40d2dd4c4/README.md), sem versão, em Intel(R) Xeon(R) Processor @ 2.30GHz.
+Último commit: [5747c62](commits/5747c6233c540ccc6d99adb7ada635050d50c17d/README.md), sem versão, em Intel(R) Xeon(R) Processor @ 2.10GHz.
 
 Tempo em ms, mediana de 30 rodadas:
 
 | Programa | C -O0 | C -O2 | Node | Types binário | Types runner |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| crc32c | 3.610,6 ± 235,0 | 715,1 ± 13,3 | não medido | 2.868,5 ± 126,4 | 2.975,2 ± 213,2 |
-| crc32c-raw | 276,4 ± 3,1 | 208,3 ± 1,1 | não medido | 276,9 ± 2,3 | 277,2 ± 1,5 |
-| exit-zero | 29,1 ± 0,8 | 29,5 ± 0,7 | não medido | 28,1 ± 1,1 | 28,2 ± 0,6 |
-| fibonacci | 123,1 ± 1,4 | 78,9 ± 1,8 | não medido | 140,7 ± 5,7 | 140,8 ± 1,5 |
-| matmul | 90,8 ± 2,0 | 43,7 ± 0,9 | não medido | 62,9 ± 1,0 | 64,2 ± 1,3 |
-| primes | 179,7 ± 4,4 | 125,8 ± 1,4 | não medido | 133,9 ± 1,6 | 134,1 ± 2,0 |
+| crc32c | 4.192,2 ± 250,7 | 839,7 ± 10,2 | não medido | 3.181,0 ± 167,4 | 3.341,0 ± 308,8 |
+| crc32c-raw | 320,6 ± 6,4 | 239,5 ± 4,4 | não medido | 322,9 ± 3,7 | 350,2 ± 4,9 |
+| exit-zero | 31,4 ± 1,6 | 31,0 ± 1,5 | não medido | 29,4 ± 1,5 | 55,5 ± 1,7 |
+| fibonacci | 140,9 ± 1,6 | 88,1 ± 1,9 | não medido | 160,2 ± 2,6 | 187,7 ± 2,3 |
+| matmul | 103,9 ± 4,2 | 49,5 ± 2,0 | não medido | 72,4 ± 5,2 | 98,5 ± 5,9 |
+| primes | 223,7 ± 11,2 | 159,6 ± 9,3 | não medido | 168,7 ± 10,1 | 194,6 ± 8,6 |
 
 Node v22.24.0.
 
@@ -102,6 +107,7 @@ Node v22.24.0.
 
 | Commit | Data | Passaram | Falharam | Não rodaram |
 | --- | --- | ---: | ---: | ---: |
+| [5747c62](commits/5747c6233c540ccc6d99adb7ada635050d50c17d/README.md) | 2026-12-24 01:46 | 32 de 32 | 0 | 0 |
 | [5f1c1a8](commits/5f1c1a829ef29d4d2ccc0577cd61dad40d2dd4c4/README.md) | 2026-12-24 01:03 | 32 de 32 | 0 | 0 |
 | [9fe4e1a](commits/9fe4e1a69dc4a5ff7b4a539274735a75601173e6/README.md) | 2026-12-24 00:32 | 32 de 32 | 0 | 0 |
 | [e8842b8](commits/e8842b8094f26dda110fdedf9c71095ed334f4ac/README.md) | 2026-12-24 00:23 | 32 de 32 | 0 | 0 |

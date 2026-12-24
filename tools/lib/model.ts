@@ -33,10 +33,16 @@ export interface Results {
   machine: string;
   compiler: string | null;
   compilerSha256: string | null;
+  node: string;
+  // O que pode ter mudado as medidas.
+  notes: string[];
   checks: Check[];
   measures: Measure[];
   problems: string[];
 }
+
+// Sistemas testados fora do host da sessão, em um computador de verdade.
+export const isDevice = (platform: string) => platform === "windows-x64" || platform === "linux-x64-wsl";
 
 export function median(values: number[]): number {
   return quantile(values, 0.5);

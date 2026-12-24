@@ -1,8 +1,8 @@
 // Compara a Types com as versões de referência em C e TypeScript.
 // Uso e contrato com o compilador: docs/contrato.md
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { cpus } from "node:os";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpus, homedir, release } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -12,15 +12,18 @@ import {
   type Results,
   findProblems,
   implementations,
+  isDevice,
   median,
   quantile,
 } from "./lib/model.ts";
 import { type Outcome, run } from "./lib/process.ts";
+import { type Target, compileReference, levels, names, referenceFile } from "./lib/references.ts";
 import { startWine } from "./lib/wine.ts";
 import { summarize } from "./lib/summary.ts";
 
 const root = resolve(import.meta.dirname, "..");
-const native = process.platform === "win32" ? "windows-x64" : "linux-x64";
+const native: Target = process.platform === "win32" ? "windows-x64" : "linux-x64";
+const wsl = process.platform === "linux" && /microsoft/i.test(release());
 
 const { values: options } = parseArgs({
   options: {
@@ -49,9 +52,12 @@ if (options.help) {
 
 // O sistema para o qual os programas são compilados, e como os resultados o chamam.
 const target = options.wine ? "windows-x64" : native;
-const platform = options.wine ? "windows-x64-wine" : native;
+const platform = options.wine ? "windows-x64-wine" : wsl ? "linux-x64-wsl" : native;
 const windows = target === "windows-x64";
 const exe = windows ? ".exe" : "";
+
+// Existe só na pasta montada por tools/kit.ts: referências em C já compiladas.
+const references = join(root, "references", target);
 
 const rounds = Number(options.rounds);
 if (!Number.isInteger(rounds) || rounds < 1) throw new Error("--rounds precisa ser um inteiro positivo");
@@ -62,11 +68,11 @@ const compilerFile = resolve(options.compiler ?? join(root, "build", target, `ty
 const compiler = existsSync(compilerFile) ? compilerFile : null;
 const wine = options.wine ? startWine() : null;
 
-// Comando que executa um programa do sistema testado.
+// Comando que executa um programa do sistema testado. O Wine recebe o ambiente aqui,
+// porque parte de um ambiente limpo; os demais, pela opção env de run().
 function launch(file: string, args: string[] = [], env: Record<string, string> = {}): string[] {
   if (wine) return [...wine.prefix, ...Object.entries(env).map(([key, value]) => `${key}=${value}`), wine.loader, file, ...args];
-  if (Object.keys(env).length === 0) return [file, ...args];
-  return ["/usr/bin/env", ...Object.entries(env).map(([key, value]) => `${key}=${value}`), file, ...args];
+  return [file, ...args];
 }
 
 // Caminho como o compilador testado o enxerga.
@@ -197,9 +203,10 @@ function checkMemory(name: string, source: string, program: Program): void {
   }
   problem = null;
   for (let n = 1; n <= highest && problem === null; n++) {
+    const env = { TYPES_FAIL_ALLOC: String(n) };
     for (const [item, count] of allocations) {
       if (n > count || problem !== null) continue;
-      const outcome = run(launch(plain.file, [], { TYPES_FAIL_ALLOC: String(n) }), item.stdin);
+      const outcome = run(launch(plain.file, [], env), item.stdin, { env });
       const where = `alloc ${n} falhou, caso ${item.name}: `;
       if (outcome.failure) problem = where + outcome.failure;
       else if (outcome.exit !== program.outOfMemoryExit) {
@@ -288,18 +295,18 @@ function checkProgram(name: string): void {
   const source = join(folder, "main.ty");
   const runnables: Runnable[] = [];
 
-  for (const level of ["O0", "O2"] as const) {
-    const file = join(work, `${name}-${level}${exe}`);
-    const flags = ["-std=c17", `-${level}`, "-Wall", "-Wextra", "-Werror", "-ffp-contract=off"];
-    if (windows) flags.push("-D_CRT_SECURE_NO_WARNINGS");
-    if (wine) flags.push("--target=x86_64-w64-mingw32");
-    const compiled = run(["clang", ...flags, join(folder, "ref.c"), "-o", file]);
+  for (const level of levels) {
+    const ready = existsSync(references);
+    const file = join(ready ? references : work, referenceFile(name, level, target));
+    const compiled = ready ? null : compileReference(join(folder, "ref.c"), level, target, file);
     const problem =
-      compiled.failure || compiled.exit !== 0
+      compiled && (compiled.failure || compiled.exit !== 0)
         ? `clang: ${compiled.failure ?? quote(compiled.stderr)}`
         : firstMismatch(launch(file), program.cases);
     if (record(`${name}/c-${level}`, "reference", problem)) {
-      runnables.push({ implementation: `c-${level}`, command: launch(file), binary: file, compileMs: compiled.ms });
+      const runnable: Runnable = { implementation: `c-${level}`, command: launch(file), binary: file };
+      if (compiled) runnable.compileMs = compiled.ms;
+      runnables.push(runnable);
     }
   }
 
@@ -402,17 +409,12 @@ function checkRejected(name: string): void {
   record(id, "types", rejectionProblem(bad, good, checked, accepted));
 }
 
-function names(kind: string): string[] {
-  const folder = join(tests, kind);
-  return existsSync(folder) ? readdirSync(folder).sort() : [];
-}
-
 rmSync(out, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
 
 const wanted = options.program;
-const programs = names("programs").filter((name) => !wanted || wanted.includes(name));
-const rejected = names("rejected").filter((name) => !wanted || wanted.includes(name));
+const programs = names(join(tests, "programs")).filter((name) => !wanted || wanted.includes(name));
+const rejected = names(join(tests, "rejected")).filter((name) => !wanted || wanted.includes(name));
 const unknown = wanted?.filter((name) => !programs.includes(name) && !rejected.includes(name)) ?? [];
 if (unknown.length > 0 || programs.length + rejected.length === 0) {
   throw new Error(`não há teste chamado ${unknown.join(", ") || "algum"} em ${tests}`);
@@ -433,20 +435,49 @@ if (!required) throw new Error(`tests/required.json não tem a plataforma ${targ
 const selected = [...programs, ...rejected];
 const applicable = wanted ? required.filter((id) => id.split("/").some((part) => selected.includes(part))) : required;
 
+// Os resultados vão para um repositório público, e um caminho pode ter o nome de alguém.
+function withoutPaths(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutPaths);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withoutPaths(item)]));
+  }
+  if (typeof value !== "string") return value;
+  let text = value;
+  for (const [folder, name] of [[out, "OUT"], [root, "REPO"], [homedir(), "HOME"]] as const) {
+    if (folder.length < 2) continue;
+    // Dentro de uma mensagem entre aspas, cada barra invertida aparece dobrada.
+    for (const form of [folder.replaceAll("\\", "\\\\"), folder, folder.replaceAll("\\", "/"), folder.replaceAll("/", "\\")]) {
+      text = text.replaceAll(form, name);
+    }
+  }
+  return text;
+}
+
+const kitCommit = join(root, "COMMIT");
+const notes: string[] = [];
+if (wsl && [root, out].some((folder) => folder.startsWith("/mnt/"))) {
+  notes.push("Os arquivos estavam em um disco do Windows, o que pode aumentar o tempo de partida de cada programa.");
+}
+
 const version = compiler ? compile(["--version"]) : null;
-const results: Results = {
-  commit: run(["git", "-C", root, "rev-parse", "HEAD"]).stdout.trim(),
+const results = withoutPaths({
+  commit: existsSync(kitCommit)
+    ? readFileSync(kitCommit, "utf8").trim()
+    : run(["git", "-C", root, "rev-parse", "HEAD"]).stdout.trim(),
   date: new Date().toISOString(),
   platform,
-  machine: cpus()[0]?.model ?? "?",
+  // O modelo do computador de uma pessoa não precisa ser público.
+  machine: isDevice(platform) ? "um computador real" : (cpus()[0]?.model ?? "?"),
   compiler: version && (version.exit === 0 ? version.stdout.trim() : "sem versão"),
   compilerSha256: compiler && createHash("sha256").update(readFileSync(compiler)).digest("hex"),
+  node: process.version,
+  notes,
   checks,
   measures: measures.sort(
     (a, b) => implementations.indexOf(a.implementation) - implementations.indexOf(b.implementation),
   ),
   problems: findProblems(checks, applicable),
-};
+}) as Results;
 
 const summary = summarize(results);
 writeFileSync(join(out, "results.json"), `${JSON.stringify(results, null, 2)}\n`);

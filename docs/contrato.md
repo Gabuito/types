@@ -39,6 +39,7 @@ O comparador grava `out/results.json` e `out/summary.md`, e sai com 1 se algo bl
 | `NOME/run` | `types run` dá o mesmo resultado |
 | `NOME/memory` | Com `--debug-alloc`, termina com `live=0` em toda saída que não é um defeito |
 | `NOME/alloc-failure` | Cada `alloc`, ao falhar, leva ao código `outOfMemoryExit`, sem interrupção e com `live=0` |
+| `NOME/gc-stress` | Com `TYPES_GC_STRESS=1`, que faz uma coleta em cada alocação, a saída é a mesma. Só nos programas com `collects` em `test.json`: `all` para todos os casos, ou `small` sem o primeiro, grande demais para isso |
 | `rejected/NOME` | `check` aponta só o erro marcado com `//~`, na mesma linha; `build` recusa sem gravar arquivo; `run` sai com 103; `good.ty` é aceito |
 
 As referências em C (`-O0` e `-O2`) e em TypeScript passam pelos mesmos casos. Se uma delas divergir, a validação é reprovada. No Wine só rodam as versões em C, porque o Node seria o mesmo do Linux.

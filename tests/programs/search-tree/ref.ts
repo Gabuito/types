@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 interface Node {
   readonly key: number;
   count: number;
@@ -45,9 +47,10 @@ function collect(node: Node | null, keys: number[]): void {
   }
 }
 
+const amount = Number(readFileSync(0, "utf8") || "400000");
 let root: Node | null = null;
 let seed = 1;
-for (let i = 0; i < 400000; i++) {
+for (let i = 0; i < amount; i++) {
   seed = (seed * 48271) % 2147483647;
   root = insert(root, seed % 1000000);
 }

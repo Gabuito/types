@@ -38,9 +38,11 @@ static void collect(const node *n) {
 
 int main(void) {
   ref_init();
+  char *text = read_all();
+  uint32_t amount = *text ? (uint32_t)strtoul(text, NULL, 10) : 400000;
   node *root = NULL;
   uint64_t seed = 1, sum = 0;
-  for (uint32_t i = 0; i < 400000; i++) {
+  for (uint32_t i = 0; i < amount; i++) {
     seed = seed * 48271 % 2147483647;
     insert(&root, (uint32_t)(seed % 1000000));
   }

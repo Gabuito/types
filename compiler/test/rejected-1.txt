@@ -8,9 +8,20 @@ function f(a: readonly u8[]): void { §a.push(1); }
 --- `a` is `readonly u8[]`, so it can only be read
 --- 1:12 `a` is declared here
 === T0203 elemento de readonly
-function f(ref a: readonly u8[]): void { §a[0] = 1; }
+function f(a: readonly u8[]): void { §a[0] = 1; }
 --- `a` is `readonly u8[]`, so it can only be read
---- 1:16 `a` is declared here
+--- 1:12 `a` is declared here
+=== T0203 dentro de um elemento de readonly, sem correção
+interface P { age: u8; }
+function f(a: readonly P[]): void { §a[0].age = 1; }
+--- `a` is `readonly P[]`, a parameter that cannot have `ref`, so what it holds can only be read
+--- 2:12 `a` is declared here
+=== T0302 ref em parâmetro readonly
+function f(§ref a: readonly u8[]): void { }
+--- `ref` before the name is for what the function changes, and it cannot change `readonly u8[]`
+=== T0302 ref em parâmetro readonly ou null
+function f(§ref a: readonly u8[] | null): void { }
+--- `ref` before the name is for what the function changes, and it cannot change `readonly u8[] | null`
 === T0203 campo de parâmetro sem ref, com correção
 interface P { age: u8; }
 function f(p: P): void { §p.age++; }
@@ -31,7 +42,7 @@ function f(p: P): void { §p.q.n = 1; }
 interface P { age: u8; next: P | null; }
 function f(p: P, r: P): void { let q: P | null = null; let i: u8 = 0; while (i < 2) { if (q !== null) { §q.age = 1; } q = p; i++; } }
 --- `q` comes from a parameter without `ref`, so it can only be read
---- 2:36 `q` is declared here
+--- 2:122 `p` is stored here
 === T0203 elemento de for...of
 interface P { age: u8; }
 function f(all: P[]): void { for (const p of all) { §p.age = 1; } }
@@ -642,7 +653,7 @@ function f(all: P[], i: usize): void throws Overflow { (try checked(§all[i + 0]
 interface P { age: u8; }
 function f(all: P[], q: P, i: usize): void throws Overflow { let p: P = { age: 1 }; p = i === 0 ? { age: 2 } : try checked(all[i + 0]); §p.age = 9; }
 --- `p` comes from a parameter without `ref`, so it can only be read
---- 2:66 `p` is declared here
+--- 2:124 `all` is stored here
 === T0203 checked no vetor de um for...of
 interface P { age: u8; }
 function f(all: P[][], i: usize): void throws Overflow { for (const p of try checked(all[i + 0])) { §p.age = 9; } }
@@ -694,3 +705,339 @@ function f(p: P): u8 { return p.§length; }
 function g(ref a: u8[]): void { a.push(1); }
 function f(ref a: u8[], ref b: u8[], c: boolean): void { g(ref §(c ? a : b)); }
 --- found `(`, expected the name of a variable
+=== T0203 só de leitura por níveis 1
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const box: P[] = [p]; §box[0].age++; }
+--- `box` holds what comes from a parameter without `ref`, which can only be read
+--- 9:46 `box` is declared here
+=== T0203 só de leitura por níveis 2
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const c = l.slice(0); §c[0].age++; }
+--- `c` holds what comes from a parameter without `ref`, which can only be read
+--- 9:46 `c` is declared here
+=== T0203 só de leitura por níveis 3
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const c = l.slice(0); §c[0].home.city = "x"; }
+--- `c` holds what comes from a parameter without `ref`, which can only be read
+--- 9:46 `c` is declared here
+=== T0203 só de leitura por níveis 4
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const q: P[] = []; q.push(p); §q[0].age++; }
+--- `q` holds what comes from a parameter without `ref`, which can only be read
+--- 9:66 `p` is stored here
+=== T0203 só de leitura por níveis 5
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const q = new Array<P>(2).fill(p); §q[1].age = 2; }
+--- `q` holds what comes from a parameter without `ref`, which can only be read
+--- 9:46 `q` is declared here
+=== T0203 só de leitura por níveis 6
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const h: H = { items: [], other: p, name: "" }; §h.other.age = 1; }
+--- `h` holds what comes from a parameter without `ref`, which can only be read
+--- 9:46 `h` is declared here
+=== T0203 só de leitura por níveis 7
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const h: H = { items: [p], other: id(p), name: "" }; §h.items[0].age = 1; }
+--- `h` holds what comes from a parameter without `ref`, which can only be read
+--- 9:46 `h` is declared here
+=== T0203 só de leitura por níveis 8
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const h: H = { items: [], other: id(p), name: "" }; h.items.push(p); §h.items[0].age = 1; }
+--- `h` holds what comes from a parameter without `ref`, which can only be read
+--- 9:105 `p` is stored here
+=== T0203 só de leitura por níveis 9
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const h: H = { items: [], other: id(p), name: "" }; h.other = p; §h.other.age = 1; }
+--- `h` holds what comes from a parameter without `ref`, which can only be read
+--- 9:102 `p` is stored here
+=== T0203 só de leitura por níveis 10
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const q: P[] = [id(p)]; q[0] = p; g(ref §q[0]); }
+--- `q` holds what comes from a parameter without `ref`, which can only be read
+--- 9:71 `p` is stored here
+=== T0203 só de leitura por níveis 11
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const q: P[] = []; for (const x of l) { q.push(x); } §q.reverse()[0].age = 1; }
+--- `q` holds what comes from a parameter without `ref`, which can only be read
+--- 9:87 `x` is stored here
+=== T0203 só de leitura por níveis 12
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const q: P[] = [id(p)]; q.fill(p); §q[0].age = 1; }
+--- `q` holds what comes from a parameter without `ref`, which can only be read
+--- 9:71 `p` is stored here
+=== T0203 só de leitura por níveis 13
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const n: N = { kids: [], up: null }; n.kids.push(t); §n.kids[0].kids.pop(); }
+--- `n` holds what comes from a parameter without `ref`, which can only be read
+--- 9:89 `t` is stored here
+=== T0203 só de leitura por níveis 14
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const n: N = { kids: [t], up: null }; §n.kids[0].up = null; }
+--- `n` holds what comes from a parameter without `ref`, which can only be read
+--- 9:46 `n` is declared here
+=== T0203 só de leitura por níveis 15
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const n: N = { kids: [], up: t }; §n.kids.push(id2(t)); }
+--- `n` holds what comes from a parameter without `ref`, which can only be read
+--- 9:46 `n` is declared here
+=== T0203 só de leitura por níveis 16
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const q: P[] = [id(p)]; const z = q.fill(p); §z[0].age = 1; }
+--- `z` holds what comes from a parameter without `ref`, which can only be read
+--- 9:70 `z` is declared here
+=== T0203 só de leitura por níveis 17
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const q: P[] = [p]; const z = q.pop(); if (z !== null) { §z.age = 1; } }
+--- `z` comes from a parameter without `ref`, so it can only be read
+--- 9:66 `z` is declared here
+=== T0203 só de leitura por níveis 18
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const q: P[] = [p]; for (const z of q) { §z.age = 1; } }
+--- `z` comes from a parameter without `ref`, so it can only be read
+--- 9:71 `z` is declared here
+=== T0203 só de leitura por níveis 19
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const q = (l.length > 1 ? l : [p]); §q.push(p); }
+--- `q` comes from a parameter without `ref`, so it can only be read
+--- 9:46 `q` is declared here
+=== T0203 só de leitura por níveis 20, com correção
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { [§p][0].age = 1; }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 9:12 `p` is declared here
+=== T0203 só de leitura por níveis 21, com correção
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { §l.slice(0)[0].age = 1; }
+--- `l` is a parameter without `ref` before its name, so it can only be read
+--- 9:18 `l` is declared here
+=== T0203 só de leitura por níveis 22
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const q: P[][] = [l]; §q[0].push(p); }
+--- `q` holds what comes from a parameter without `ref`, which can only be read
+--- 9:46 `q` is declared here
+=== T0203 só de leitura por níveis 23
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const q: P[][] = [l.slice(0)]; §q[0][0].age = 1; }
+--- `q` holds what comes from a parameter without `ref`, which can only be read
+--- 9:46 `q` is declared here
+=== T0203 só de leitura por níveis 24
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { let z: P | null = null; const q: P[] = []; q.push(p); z = q[0]; §z.age = 2; }
+--- `z` comes from a parameter without `ref`, so it can only be read
+--- 9:98 `q` is stored here
+=== T0203 só de leitura por níveis 25
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const q: P[] = [p]; const w = q.slice(0); §w[0].age = 1; }
+--- `w` holds what comes from a parameter without `ref`, which can only be read
+--- 9:66 `w` is declared here
+=== T0203 só de leitura por níveis 26
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { let x = id(p); while (x.age < 3) { x = p; } §x.age = 1; }
+--- `x` comes from a parameter without `ref`, so it can only be read
+--- 9:79 `p` is stored here
+=== T0203 só de leitura por níveis 27
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const a: P[] = []; const b: P[][] = [a]; a.push(p); §b[0][0].age = 2; }
+--- `b` holds what comes from a parameter without `ref`, which can only be read
+--- 9:65 `b` is declared here
+=== T0203 só de leitura por níveis 28
+interface A { city: string; }
+interface P { age: u8; home: A; name: string; }
+interface H { items: P[]; other: P; name: string; }
+interface N { kids: N[]; up: N | null; }
+function id2(n: N): N { return n; }
+function id(p: P): P { return p; }
+function g(ref p: P): void { p.age = 1; }
+function gl(ref p: P[]): void { p.pop(); }
+function f(p: P, l: P[], t: N): void { const q: P[] = []; (l.length > 1 ? q : q).push(p); §q[0].age = 1; }
+--- `q` holds what comes from a parameter without `ref`, which can only be read
+--- 9:87 `p` is stored here

@@ -489,6 +489,10 @@ function checkArrayMethod(m: ref u64[], n: u64, type: u64): u64 throws Rejected 
     try changes(ref m, a);
     const count: u64 = name === W_PUSH || name === W_FILL ? 1 : 0;
     try checkValues(ref m, n, count, count, element, 0);
+    if (count === 1) {
+      const value: u64 = m[m[n + N_B] + N_A];
+      try flows(ref m, FLOW_STORE, value, a);
+    }
   }
   if (name === W_PUSH) {
     m[n + N_KIND] = E_PUSH;

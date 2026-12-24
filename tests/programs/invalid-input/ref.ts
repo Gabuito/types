@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 
 function run(): [string, number] {
-  const text = readFileSync(0, "latin1").slice(0, 64).replace(/\n$/, "");
+  const input = readFileSync(0, "latin1");
+  if (input.length > 64) return ["too long", 7];
+  const text = input.replace(/\n$/, "");
   if (text === "") return ["empty", 4];
   let value = 0;
   for (const char of text) {

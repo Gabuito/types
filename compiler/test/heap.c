@@ -14,7 +14,8 @@
 typedef uint64_t u64;
 
 enum { THREADS = 4, SLOTS = 64, DATA_SIZE = 0x20000, STACK = 1 << 20 };
-enum { RT_HOST = 0x70, HOST_ENTRIES = 6 }; // de layout.inc
+// heap.ts lê RT_ENTRIES e HOST_ENTRIES de layout.inc.
+enum { RT_HOST = RT_ENTRIES * 8 };
 enum { HEAP_START, NEW_OBJECT, NEW_ARRAY, ARRAY_GROW, HEAP_NEW = 14, TEXT_NEW = 17 };
 enum { HP_COUNT = 144 / 8, HP_STRESS = 128 / 8, HP_CAREFUL = 120 / 8, HP_LIVE = 64 / 8 };
 

@@ -5,7 +5,9 @@
     { "name": "limit", "stdin": "255", "exit": 0, "stdout": "510\n" },
     { "name": "letter", "stdin": "1x\n", "exit": 2, "stdout": "not a digit\n" },
     { "name": "empty", "stdin": "", "exit": 4, "stdout": "empty\n" },
-    { "name": "too-large", "stdin": "256\n", "exit": 5, "stdout": "too large\n" }
+    { "name": "too-large", "stdin": "256\n", "exit": 5, "stdout": "too large\n" },
+    { "name": "full", "stdin": "0000000000000000000000000000000000000000000000000000000000000255", "exit": 0, "stdout": "510\n" },
+    { "name": "too-long", "stdin": "00000000000000000000000000000000000000000000000000000000000000255", "exit": 7, "stdout": "too long\n" }
   ],
   "benchmark": false,
   "allocates": true,

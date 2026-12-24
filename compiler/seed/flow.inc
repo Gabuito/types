@@ -588,9 +588,15 @@ flow_call:
         cmp     eax, W_alloc
         jne     .n1
         mov     r12d, 1 << ERR_MEMORY
-.n1:    cmp     eax, W_readInput
+.n1:    cmp     eax, W_readInputPart
+        je      .read
+        cmp     eax, W_readInput
         jne     .n2
-        mov     r12d, 1 << ERR_READ
+        push    rax
+        call    long_error
+        bts     r12, rax
+        pop     rax
+.read:  or      r12, 1 << ERR_READ
         mov     r13d, FX_IN
 .n2:    cmp     eax, W_print
         je      .out
@@ -790,6 +796,8 @@ find_use:
 .pre:   cmp     eax, W_free             ; these consume or lend their argument
         je      .strong
         cmp     eax, W_readInput
+        je      .strong
+        cmp     eax, W_readInputPart
         jne     .arg
 .strong:
         test    r13d, r13d

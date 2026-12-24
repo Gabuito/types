@@ -28,9 +28,11 @@
 %define D_TLS       0x868       ; Windows: where each thread keeps the address of its heap
 %define D_FREE      0x880       ; free lists, one per size class (16 classes)
 %define D_ENV       0x900       ; Linux: environment
-%define D_INBUF     0x908       ; input read ahead by the managed part: a u8 array,
+%define D_INBUF     0x908       ; input read before it was asked for: a u8 array,
 %define D_INPOS     0x910       ; what was used of it,
 %define D_INEND     0x918       ; and what there is
+%define D_PIPE      0x920       ; Linux: what SIGPIPE did when the program started
+%define D_AHEAD     0x930       ; the array of D_INBUF when one byte is enough
 %define D_OUTBUF    0x1000
 %define OUTBUF_SIZE 0x10000
 
@@ -87,14 +89,15 @@
 %define RT_F2U        0x58      ; xmm0 to unsigned rax; carry set if out of range
 %define RT_U2F        0x60      ; unsigned rax to xmm0
 %define RT_DEFECT     0x68      ; eax = kind, edx = line, ecx = column; does not return
-%define RT_ENTRIES    14
+%define RT_READ_ALL   0x70      ; the same, but -2 if something was left in the input
+%define RT_ENTRIES    15
 %define RT_HOST       RT_ENTRIES*8 ; q: size of the runtime without the host functions, which
                                 ; come last and are copied only into programs that use them
 %define RT_LOADER     RT_HOST + 8 ; q: entry point of a Windows program that uses them
 
 ; host functions: 8 bytes apart, from the offset in RT_HOST. Arguments and result follow the
 ; convention of Types functions, but a failure returns any nonzero edx.
-%define HOST_ENTRIES  6
+%define HOST_ENTRIES  7
 ; After their table, a word with the size of the runtime without the managed part, which comes
 ; last. It starts with a table too: the entries of managed.inc.
 %define MANAGED_CODE       15
@@ -115,6 +118,11 @@
 %define EXIT_DEFECT  101
 %define EXIT_NOCPU   102
 %define EXIT_EXHAUSTED 105
+%define EXIT_OUTPUT  106
+
+; why os_write could not write everything
+%define OS_FAILED    1
+%define OS_CLOSED    2                  ; nobody reads the pipe any more
 
 ; Windows executable: header | first page of the data region | text
 %define PE_BASE     0x140000000

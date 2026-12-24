@@ -180,6 +180,13 @@ function checkChanges(m: ref u64[]): void throws Rejected {
       m[G_REPAIR] = REPAIR_MARK;
       m[G_REPAIR_AT] = m[m[symbol + Y_NODE] + T_AT];
     }
-    try rejectNode(ref m, 203, first);
+    if (symbol === 0 || m[first + N_VALUE] === 0) {
+      const at: u64 = m[first + N_AT];
+      try reject(ref m, 203, at, "this comes from a parameter without `ref`, so it can only be read", 0, 0, 0);
+    }
+    relate(ref m, symbol);
+    const received: boolean = m[G_REPAIR] === REPAIR_MARK;
+    try rejectNode(ref m, 203, first, received ? "%1n is a parameter without `ref` before its name, so it can only be read"
+      : "%1n comes from a parameter without `ref`, so it can only be read", 0, 0);
   }
 }

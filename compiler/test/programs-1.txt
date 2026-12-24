@@ -326,7 +326,7 @@ export function main(): 0 | 1 uses io.in, io.out {
     const n = try readInput(ref b); print(n); print(b[0]);
     const c = try readAll(); print(c.length); print((try readLine()) === null); print((try readAll()).length);
     return 0;
-  } catch (e) { switch (e.kind) { case "ReadFailed": case "OutOfMemory": return 1; } }
+  } catch (e) { switch (e.kind) { case "ReadFailed": case "OutOfMemory": case "InputTooLong": return 1; } }
 }
 --- 0
 2222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222
@@ -335,6 +335,29 @@ export function main(): 0 | 1 uses io.in, io.out {
 0
 true
 0
+=== o que readInput deixa segue para readLine e readAll
+function fits(b: ref u8[]): boolean throws ReadFailed {
+  try { try readInput(ref b); return true; }
+  catch (e) { switch (e.kind) { case "ReadFailed": throw new ReadFailed(); case "InputTooLong": print(textOf(b)); return false; } }
+}
+export function main(): 0 | 1 uses io.in, io.out {
+  try {
+    const b: own u8[] = try alloc<u8>(3);
+    const one: own u8[] = try alloc<u8>(1);
+    print(try fits(ref b)); print(try fits(ref one));
+    const rest = try readLine(); print((rest ?? "").length);
+    print((try readAll()).length); print(try fits(ref one));
+  } catch (e) { switch (e.kind) { case "ReadFailed": case "OutOfMemory": return 1; } }
+  return 0;
+}
+--- 0
+222
+false
+2
+false
+96
+0
+true
 === defeito: x! com null
 export function main(): void uses io.out { const s: string | null = "abc".indexOf("z") === null ? null : "a"; print("antes"); print(s§!); }
 --- D0006

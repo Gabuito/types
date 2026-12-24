@@ -2292,6 +2292,8 @@ gen_call:                               ; rbx = E_CALL
         cmp     eax, W_wrap
         je      .wrap
         cmp     eax, W_readInput
+        je      .readall
+        cmp     eax, W_readInputPart
         je      .read
         cmp     eax, W_bitsOf
         je      .bits
@@ -2335,6 +2337,20 @@ gen_call:                               ; rbx = E_CALL
         call    throw_label
         mov     edi, eax
         mov     esi, CC_E
+        jmp     jump_if
+.readall:
+        CALL_RT RT_READ_ALL
+        EMIT    0x48, 0x83, 0xf8, 0xfe  ; cmp rax, -2
+        call    long_error
+        mov     edi, eax
+        call    throw_label
+        mov     edi, eax
+        mov     esi, CC_E
+        call    jump_if
+        mov     edi, ERR_READ
+        call    throw_label
+        mov     edi, eax
+        mov     esi, CC_A
         jmp     jump_if
 .read:  CALL_RT RT_READ
         EMIT    0x48, 0x85, 0xc0

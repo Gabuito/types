@@ -234,7 +234,7 @@ function isAlmost(s: ref readonly u8[], a: u64, aLength: u64, b: u64, bLength: u
 // The last token of the value that starts here, with its .field, [index] and (arguments), or 0.
 function lastOfValue(ref m: Compiler, first: u64): u64 {
   const kind: u64 = m.tokens[first].kind;
-  let token: u64 = kind === P_LPAREN || kind === P_LBRACKET || kind === K_HEAD ? closing(m, first) : kind === K_NAME || isScalar(kind) ? first + 1 : 0;
+  let token: u64 = kind === P_LPAREN || kind === P_LBRACKET || kind === K_HEAD ? closing(m, first) : kind === K_NAME || kind === K_STRING || kind === K_TEXT || kind === K_INT || kind === K_FLOAT || isScalar(kind) ? first + 1 : 0;
   while (token !== 0) {
     const next: u64 = m.tokens[token].kind;
     if (next === P_DOT || next === P_CHAIN) {
@@ -261,6 +261,12 @@ function lastOfExpression(m: Compiler, first: u64): u64 {
   if (before !== P_ASSIGN && before !== P_LPAREN && before !== P_COMMA && before !== P_LBRACKET && before !== P_COLON && before !== KW_RETURN && before !== P_ARROW) {
     return 0;
   }
+  return lastBefore(m, first);
+}
+
+// The last token before what ends an expression, or 0.
+function lastBefore(m: Compiler, first: u64): u64 {
+  let choices: u64 = 0; // ? without its :
   let token: u64 = first;
   while (true) {
     const kind: u64 = m.tokens[token].kind;
@@ -271,14 +277,67 @@ function lastOfExpression(m: Compiler, first: u64): u64 {
       }
       continue;
     }
-    if (kind === P_COMMA || kind === P_SEMICOLON || kind === P_RPAREN || kind === P_RBRACKET || kind === P_RBRACE) {
+    if (kind === P_COMMA || kind === P_SEMICOLON || kind === P_RPAREN || kind === P_RBRACKET || kind === P_RBRACE || (kind === P_COLON && choices === 0)) {
       return token === first ? 0 : token - 1;
     }
-    if (kind === P_QUESTION || kind === P_COLON || kind === P_ARROW || kind === P_COALESCE || kind === K_END || kind === K_TAIL || kind === K_MIDDLE) {
+    if (kind === P_ARROW || kind === K_END || kind === K_TAIL || kind === K_MIDDLE) {
       return 0;
     }
+    choices = kind === P_QUESTION ? choices + 1 : kind === P_COLON ? choices - 1 : choices;
     token++;
   }
+}
+
+// The last token of an operand that starts here, with the operators of at least this precedence,
+// or 0.
+function lastOfOperand(ref m: Compiler, first: u64, lowest: u64): u64 {
+  let token: u64 = first;
+  while (true) {
+    let kind: u64 = m.tokens[token].kind;
+    while (kind === P_MINUS || kind === P_NOT || kind === P_TILDE || kind === KW_TRY) {
+      token++;
+      kind = m.tokens[token].kind;
+    }
+    let last: u64 = lastOfValue(ref m, token);
+    if (last === 0) {
+      return 0;
+    }
+    if (m.tokens[last + 1].kind === P_NOT) {
+      last += 1;
+      const next: u64 = m.tokens[last + 1].kind;
+      if (next === P_NOT || next === P_DOT || next === P_CHAIN || next === P_LPAREN || next === P_LBRACKET) {
+        return 0;
+      }
+    }
+    if (precedence(m.tokens[last + 1].kind) < lowest) {
+      return last;
+    }
+    token = last + 2;
+  }
+}
+
+// The first token of what ends here, which starts at this one or at a parenthesis before it.
+function firstOfOperand(m: Compiler, from: u64, last: u64): u64 {
+  let depth: u64 = 0;
+  let open: u64 = 0; // parentheses that start before
+  for (let token: u64 = from; token <= last; token += 1) {
+    const kind: u64 = m.tokens[token].kind;
+    if (kind === P_LPAREN || kind === P_LBRACE || kind === P_LBRACKET || kind === K_HEAD) {
+      depth++;
+    } else if (kind === P_RPAREN || kind === P_RBRACE || kind === P_RBRACKET || kind === K_TAIL) {
+      if (depth === 0) {
+        open++;
+      } else {
+        depth--;
+      }
+    }
+  }
+  let first: u64 = from;
+  while (open > 0 && first > 0) {
+    first -= 1;
+    open = m.tokens[first].kind === P_LPAREN ? open - 1 : open;
+  }
+  return first;
 }
 
 // Every value of the first type is one of the other, and both are integers.
@@ -286,15 +345,45 @@ function isWider(from: u64, to: u64): boolean {
   return from !== to && from > 0 && from < TY_F64 && to > 0 && to < TY_F64 && !mayNotFit(from, to);
 }
 
-// The value is of an integer type and another is needed. whole: nothing else is in the expression.
-function mendInteger(ref m: Compiler, n: Node, from: u64, to: u64, whole: boolean): void {
-  if (!isWider(from, to)) {
+// The value is of an integer type and another is needed.
+function mendInteger(ref m: Compiler, n: Node, from: u64, to: u64): void {
+  if (isWider(from, to)) {
+    const first: u64 = tokenAt(m, firstToken(m, n)!.at);
+    const isValue: boolean = n.kind === E_NAME || n.kind === E_FIELD || n.kind === E_INDEX || n.kind === E_LENGTH || n.kind === E_APPLY || (n.kind === E_CALL && n.flag === 0);
+    mendTokens(ref m, first, isValue ? lastOfValue(ref m, first) : lastOfExpression(m, first), to);
+  }
+}
+
+// One side of the operation n, or of a choice, is of a type of integers, and the other of another.
+function mendSides(ref m: Compiler, n: Node, left: Node, right: Node, a: u64, b: u64): void {
+  const sign: u64 = tokenAt(m, n.at);
+  const chooses: boolean = n.kind === E_CHOOSE;
+  if (isWider(a, b) && isWider(b, a)) { // u64 and usize: nobody knows which one was meant
     return;
   }
-  const kind: u64 = n.kind;
-  const isValue: boolean = kind === E_NAME || kind === E_FIELD || kind === E_INDEX || kind === E_LENGTH || kind === E_APPLY || (kind === E_CALL && n.flag === 0);
-  const first: u64 = tokenAt(m, firstToken(m, n)!.at);
-  const last: u64 = isValue ? lastOfValue(ref m, first) : whole ? lastOfExpression(m, first) : 0;
+  if (!chooses && precedence(m.tokens[sign].kind) === 0) { // two arguments
+    mendInteger(ref m, left, a, b);
+    mendInteger(ref m, right, b, a);
+    return;
+  }
+  let middle: u64 = sign;
+  if (chooses) { // to the : of this ?
+    middle = lastBefore(m, sign + 1) + 1;
+    if (middle === 1 || m.tokens[middle].kind !== P_COLON) {
+      return;
+    }
+  }
+  if (isWider(a, b)) {
+    const first: u64 = chooses ? sign + 1 : firstOfOperand(m, tokenAt(m, firstToken(m, left)!.at), sign - 1);
+    mendTokens(ref m, first, middle - 1, b);
+  } else if (isWider(b, a)) {
+    const last: u64 = chooses ? lastBefore(m, middle + 1) : lastOfOperand(ref m, sign + 1, precedence(m.tokens[sign].kind) + 1);
+    mendTokens(ref m, middle + 1, last, a);
+  }
+}
+
+// Puts a conversion to the type around these tokens. Last can be 0, if nobody knows it.
+function mendTokens(ref m: Compiler, first: u64, last: u64, to: u64): void {
   if (last !== 0) {
     m.repairAt = m.tokens[first].at;
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;

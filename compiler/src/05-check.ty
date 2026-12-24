@@ -1224,7 +1224,7 @@ function checkOperator(ref m: Compiler, ref n: Node, type: u64): void throws Rej
   }
   if (found !== type) {
     const at: u64 = n.at;
-    mendInteger(ref m, value, found, type, true);
+    mendInteger(ref m, value, found, type);
     try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", type, found, 0);
   }
 }
@@ -1373,7 +1373,7 @@ function mismatch(ref m: Compiler, n: Node, expected: u64, found: u64): void thr
     m.repairRemove = m.names[n.value].len;
   }
   m.repairFunction = f;
-  mendInteger(ref m, n, found, expected, true);
+  mendInteger(ref m, n, found, withoutNull(expected));
   try reject(ref m, 302, at, "found %1t, expected %2t", found, expected, 0);
 }
 
@@ -1511,8 +1511,7 @@ function checkPair(ref m: Compiler, n: Node, ref left: Node, ref right: Node, wa
   }
   if (other !== type) {
     const at: u64 = n.at;
-    mendInteger(ref m, left, type, other, false);
-    mendInteger(ref m, right, other, type, false);
+    mendSides(ref m, n, left, right, type, other);
     try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", type, other, 0);
   }
   return type;
@@ -1805,6 +1804,9 @@ function commonType(ref m: Compiler, n: Node, a: u64, b: u64): u64 throws Reject
     }
   }
   const at: u64 = n.at;
+  if (n.kind === E_CHOOSE) {
+    mendSides(ref m, n, n, n, a, b);
+  }
   try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", a, b, 0);
   return 0;
 }
@@ -2061,6 +2063,7 @@ function checkComparison(ref m: Compiler, ref n: Node): void throws Rejected | L
     const y: u64 = isLinear(other) ? other : withoutNull(other);
     if ((!fits(m, x, y) && !fits(m, y, x)) || isLiterals(m, y)) {
       const at: u64 = n.at;
+      mendSides(ref m, n, a, b, swapped ? other : type, swapped ? type : other);
       try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", swapped ? other : type, swapped ? type : other, 0);
     }
     if (!isLinear(x) && !isLinear(y)) {

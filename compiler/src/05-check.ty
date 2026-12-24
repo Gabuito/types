@@ -464,7 +464,7 @@ function settleSignature(ref m: Compiler, ref f: Func): void throws Rejected {
     if (errorAt(m, name) === 0) {
       if (!isSuspect(m, name.value, fileOf(at))) {
         const unknown: u64 = name.value;
-        suspect(ref m, unknown, fileOf(at));
+        suspectUnknown(ref m, unknown, fileOf(at));
         describe(ref m, 201, at, "there is no error %1n", unknown, 0, 0);
         keepRejection(ref m);
       }

@@ -158,7 +158,15 @@ function undeclared(ref m: Compiler, name: u64, at: u64): void throws Rejected {
   if (isSuspect(m, name, fileOf(at)) || m.modules[fileOf(at)].broken !== 0) {
     try dismiss(ref m);
   }
-  suspect(ref m, name, fileOf(at));
+  suspectUnknown(ref m, name, fileOf(at));
+}
+
+// Nothing declares this name, so nothing else is told about it. The predefined function with the
+// same name, as in `x: print`, is still what it is.
+function suspectUnknown(ref m: Compiler, name: u64, file: u64): void {
+  if (!isValueName(plain(m, name))) {
+    suspect(ref m, name, file);
+  }
 }
 
 // A text or comment that does not end took the rest of the file, from before this token on.

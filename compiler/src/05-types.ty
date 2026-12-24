@@ -123,7 +123,7 @@ function placeFields(ref m: Compiler): void throws Limit {
         const at: u64 = record.at;
         const name: u64 = record.name;
         if (record.template === 0 && !isSuspect(m, name, fileOf(at))) {
-          suspect(ref m, name, fileOf(at));
+          suspectUnknown(ref m, name, fileOf(at));
           describe(ref m, 201, at, "%1n is not declared", name, 0, 0);
           keepRejection(ref m);
         }

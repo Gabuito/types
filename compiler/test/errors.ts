@@ -103,7 +103,7 @@ function check(binary: string, file: string): Promise<Outcome> {
 }
 let failures = 0;
 const codes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0 };
 function fail(title: string, text: string, message: string) {
   failures++;
   if (failures <= 40) console.log(`FALHOU ${title}: ${message.slice(0, 700)}`);
@@ -132,8 +132,12 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       totals["não suportados"]++;
       continue;
     }
+    if (first.status === 101 && found.status === 1) { // o antigo quebra em `Math.abs()` e em `compare()`
+      totals["quedas do antigo"]++;
+      continue;
+    }
     // Types-3 aceita uma vírgula no fim, export antes de outras declarações.
-    if (/T0102 syntax_error: found (`(\)|>|>>)`, expected (another argument|an expression|a type|a name|the name of a type parameter)|`(const|{|class|interface|\w+)`, expected `function`)/.test(first.text)) continue;
+    if (/T0102 syntax_error: found (`(\)|>|>>)`, expected (another argument|another parameter|an expression|a type|a name|the name of a type parameter)|`(const|{|class|interface|\w+)`, expected `function`)/.test(first.text) || /,\s*>\s*\(/.test(text)) continue;
     // Tudo o que vem depois de um texto que não termina faz parte dele.
     const taken = found.errors[[...found.text.matchAll(/: (T\d{4}) [^\n]*/g)].findIndex((m) => /this (template|comment) does not end/.test(m[0]))];
     if (taken && (plan.alone.length > 1 || / T0201 /.test(first.text))) continue;
@@ -154,6 +158,11 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       if (callee && plan.names.includes(callee)) continue;
       const unknown = /T0201 unknown_name: (`\w+` is not declared)/.exec(first.text);
       if (unknown && found.text.includes(unknown[1]!)) continue;
+      // Uma instrução com esse nome não é mais lida até o fim.
+      const [line, column] = place(first.errors[0] ?? "0:0 ");
+      const written = text.split("\n")[line - 1] ?? "";
+      const instruction = `${/[^;{}]*$/.exec(written.slice(0, column - 1))![0]}${/^[^;{}]*/.exec(written.slice(column - 1))![0]}`;
+      if ([...found.text.matchAll(/T0201 unknown_name: `(\w+)` is not declared/g)].some((m) => new RegExp(`\\b${m[1]}\\b`).test(instruction))) continue;
       if (/T0503|T0505/.test(first.errors[0] ?? "")) continue;
     }
     if (first.errors.length > 0 && !found.errors.includes(first.errors[0]!)) return fail(title, plan.whole, `falta ${first.text}obtido ${found.text}`);

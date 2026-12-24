@@ -806,7 +806,7 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
   }
   if (entry.type === 0 && peekNext(m) === P_LT) {
     if (!isSuspect(m, name, m.module)) {
-      suspect(ref m, name, m.module);
+      suspectUnknown(ref m, name, m.module);
       describe(ref m, 201, at, "%1k is not declared", token, 0, 0);
       keepRejection(ref m);
     }

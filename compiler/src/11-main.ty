@@ -417,6 +417,8 @@ function sayArgument(m: ref u64[], r: ref u8[], s: ref readonly u8[], kind: u64,
   const value: u64 = m[at];
   if (kind === 110) { // n
     sayName(ref m, ref r, s, value);
+  } else if (kind === 109) { // m
+    sayPlain(ref m, ref r, s, value, true);
   } else if (kind === 116) { // t
     say(ref m, ref r, "`");
     sayType(ref m, ref r, s, value, true);
@@ -890,8 +892,9 @@ function compile(m: ref u64[], s: ref u8[], c: ref u8[], start: u64, end: u64): 
   if (needsLibrary(m)) {
     try loadLibrary(ref m, ref s);
   }
-  try checkProgram(ref m, s);
+  try checkProgram(ref m);
   try flowProgram(ref m);
+  try settleProgram(ref m);
   try generateProgram(ref m, ref c, s);
 }
 

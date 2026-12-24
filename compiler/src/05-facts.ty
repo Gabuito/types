@@ -152,7 +152,7 @@ function factOf(m: ref readonly u64[], symbol: u64): u64 {
 function giveFact(m: ref u64[], symbol: u64): void {
   const type: u64 = m[symbol + Y_TYPE];
   m[symbol + Y_FACT] = 0;
-  if (isLinear(type)) {
+  if (isLinear(type) || m[symbol + Y_MARKS] === MARK_BOXED) { // others could change it at any time
     return;
   }
   const texts: boolean = hasTexts(m, withoutNull(type));
@@ -538,14 +538,15 @@ function checkChanges(m: ref u64[]): void throws Rejected | Limit {
   // the first change, in the order of the program, that some parameter does not allow
   let first: u64 = 0;
   let root: u64 = 0;
-  const f: u64 = m[G_FUNCTION];
-  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
-    const type: u64 = withoutNull(m[parameter + Y_TYPE]);
-    if (canChange(m, type) && m[parameter + Y_REF] === 0 && isFirstOfType(m, parameter, type)) {
-      const found: u64 = try compareLevels(ref m, list, type, first);
-      if (found !== first) {
-        first = found;
-        root = type;
+  for (let f: u64 = m[G_FUNCTION]; f !== 0; f = m[f + F_NEST]) { // with the literals inside
+    for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+      const type: u64 = withoutNull(m[parameter + Y_TYPE]);
+      if (canChange(m, type) && m[parameter + Y_REF] === 0 && isFirstOfType(m, parameter, type)) {
+        const found: u64 = try compareLevels(ref m, list, type, first);
+        if (found !== first) {
+          first = found;
+          root = type;
+        }
       }
     }
   }
@@ -560,12 +561,15 @@ function checkChanges(m: ref u64[]): void throws Rejected | Limit {
 
 // No parameter without ref before this one has the same type.
 function isFirstOfType(m: ref readonly u64[], parameter: u64, type: u64): boolean {
-  let other: u64 = m[m[G_FUNCTION] + F_PARAMS];
-  while (other !== parameter) {
-    if (m[other + Y_REF] === 0 && withoutNull(m[other + Y_TYPE]) === type) {
-      return false;
+  for (let f: u64 = m[G_FUNCTION]; f !== 0; f = m[f + F_NEST]) {
+    for (let other: u64 = m[f + F_PARAMS]; other !== 0; other = m[other + Y_NEXT]) {
+      if (other === parameter) {
+        return true;
+      }
+      if (m[other + Y_REF] === 0 && withoutNull(m[other + Y_TYPE]) === type) {
+        return false;
+      }
     }
-    other = m[other + Y_NEXT];
   }
   return true;
 }
@@ -574,14 +578,15 @@ function isFirstOfType(m: ref readonly u64[], parameter: u64, type: u64): boolea
 // that is not reached from this one cannot be part of them, so changing it is always allowed.
 // Returns the first change before the one at end that is not allowed, or end.
 function compareLevels(m: ref u64[], list: u64, root: u64, end: u64): u64 throws Limit {
-  const f: u64 = m[G_FUNCTION];
-  for (let symbol: u64 = m[f + F_SYMBOLS]; symbol !== 0; symbol = m[symbol + Y_NEXT]) {
-    m[symbol + Y_SHIELD] = 0;
-    m[symbol + Y_SOURCE] = 0;
-  }
-  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
-    m[parameter + Y_SHIELD] = m[parameter + Y_REF] === 0 && withoutNull(m[parameter + Y_TYPE]) === root ? 1 : 0;
-    m[parameter + Y_SOURCE] = 0;
+  for (let f: u64 = m[G_FUNCTION]; f !== 0; f = m[f + F_NEST]) {
+    for (let symbol: u64 = m[f + F_SYMBOLS]; symbol !== 0; symbol = m[symbol + Y_NEXT]) {
+      m[symbol + Y_SHIELD] = 0;
+      m[symbol + Y_SOURCE] = 0;
+    }
+    for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+      m[parameter + Y_SHIELD] = m[parameter + Y_REF] === 0 && withoutNull(m[parameter + Y_TYPE]) === root ? 1 : 0;
+      m[parameter + Y_SOURCE] = 0;
+    }
   }
   let grows: boolean = true;
   while (grows) {

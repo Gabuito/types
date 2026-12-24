@@ -1,0 +1,894 @@
+// ================================================================ functions as values
+// A function kept as a value is an object whose first word is the distance of its code from the
+// start of the program. The variables from outside that it uses come after it. One that uses
+// none is a constant. A variable that some literal uses and that is assigned after its
+// declaration lives in an object of its own, a box, which everyone shares.
+
+// ---------------------------------------------------------------- variables of literals
+
+// a variable, while the program is searched for those that literals use
+const SC_OUTER: u64 = 0;
+const SC_NAME: u64 = 1;
+const SC_DEPTH: u64 = 2; // literals around its declaration
+const SC_MARKS: u64 = 3; // where to write what is found
+const SC_SIZE: u64 = 4;
+const MARK_CAPTURED: u64 = 1;
+const MARK_ASSIGNED: u64 = 2;
+const MARK_BOXED: u64 = 3;
+
+function scanFunction(m: ref u64[], f: u64, depth: u64): void throws Limit {
+  const scope: u64 = m[G_SCAN];
+  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    const name: u64 = m[parameter + Y_NAME];
+    try scanName(ref m, name, parameter + Y_MARKS, depth);
+  }
+  const body: u64 = m[f + F_BODY];
+  try scan(ref m, body, depth);
+  m[G_SCAN] = scope;
+}
+
+function scanName(m: ref u64[], name: u64, marks: u64, depth: u64): void throws Limit {
+  const added: u64 = try take(ref m, SC_SIZE);
+  m[added + SC_OUTER] = m[G_SCAN];
+  m[added + SC_NAME] = name;
+  m[added + SC_DEPTH] = depth;
+  m[added + SC_MARKS] = marks;
+  m[G_SCAN] = added;
+}
+
+function scanUse(m: ref u64[], name: u64, depth: u64, mark: u64): void {
+  let entry: u64 = m[G_SCAN];
+  while (entry !== 0 && m[entry + SC_NAME] !== name) {
+    entry = m[entry + SC_OUTER];
+  }
+  if (entry !== 0) {
+    const marks: u64 = m[entry + SC_MARKS];
+    m[marks] = m[marks] | mark | (m[entry + SC_DEPTH] < depth ? MARK_CAPTURED : 0);
+  }
+}
+
+function scanList(m: ref u64[], first: u64, depth: u64): void throws Limit {
+  for (let part: u64 = first; part !== 0; part = m[part + N_NEXT]) {
+    const kind: u64 = m[part + N_KIND];
+    const value: u64 = kind === S_EXPRESSION || kind === S_FIELD ? m[part + N_A] : part;
+    try scan(ref m, value, depth);
+  }
+}
+
+// Marks the variables used and assigned from this node on, before the checker sees it.
+function scan(m: ref u64[], n: u64, depth: u64): void throws Limit {
+  if (n === 0) {
+    return;
+  }
+  const kind: u64 = m[n + N_KIND];
+  const a: u64 = m[n + N_A];
+  const b: u64 = m[n + N_B];
+  const c: u64 = m[n + N_C];
+  const name: u64 = m[n + N_VALUE];
+  if (kind <= E_STRING || kind === E_NULL || kind === E_HOLE || kind === S_BREAK || kind === S_CONTINUE) {
+    return;
+  }
+  if (kind === E_NAME) {
+    scanUse(ref m, name, depth, 0);
+  } else if (kind === E_LAMBDA) {
+    const f: u64 = m[n + N_D];
+    try scanFunction(ref m, f, depth + 1);
+  } else if (kind === E_CALL || kind === E_ARRAY || kind === E_CONCAT) {
+    if (kind === E_CALL) {
+      scanUse(ref m, name, depth, 0);
+    }
+    try scanList(ref m, a, depth);
+  } else if (kind === E_APPLY || kind === E_METHOD || kind === E_COLLECTION) {
+    try scan(ref m, a, depth);
+    try scanList(ref m, b, depth);
+  } else if (kind === E_OBJECT) {
+    try scan(ref m, b, depth);
+    try scanList(ref m, a, depth);
+  } else if (kind === S_BLOCK || kind === S_GROUP) {
+    const scope: u64 = m[G_SCAN];
+    for (let statement: u64 = a; statement !== 0; statement = m[statement + N_NEXT]) {
+      try scan(ref m, statement, depth);
+    }
+    if (kind === S_BLOCK) {
+      m[G_SCAN] = scope;
+    }
+  } else if (kind === S_DECLARE) {
+    try scan(ref m, a, depth);
+    try scanName(ref m, name, n + N_B, depth);
+  } else if (kind === S_ASSIGN) {
+    if (m[a + N_KIND] === E_NAME) {
+      const assigned: u64 = m[a + N_VALUE];
+      scanUse(ref m, assigned, depth, MARK_ASSIGNED);
+    } else {
+      try scan(ref m, a, depth);
+    }
+    try scan(ref m, b, depth);
+  } else if (kind === S_LOOP) {
+    const scope: u64 = m[G_SCAN];
+    try scan(ref m, a, depth);
+    try scan(ref m, b, depth);
+    try scan(ref m, c, depth);
+    const body: u64 = m[n + N_D];
+    try scan(ref m, body, depth);
+    m[G_SCAN] = scope;
+  } else if (kind === S_EACH) {
+    try scan(ref m, a, depth);
+    const scope: u64 = m[G_SCAN];
+    const unused: u64 = try take(ref m, 1); // they are never assigned
+    try scanName(ref m, name, unused, depth);
+    try scanName(ref m, b, unused, depth);
+    const body: u64 = m[n + N_D];
+    try scan(ref m, body, depth);
+    m[G_SCAN] = scope;
+  } else if (kind === S_TRY || kind === S_SWITCH) {
+    try scan(ref m, a, depth);
+    const scope: u64 = m[G_SCAN];
+    if (kind === S_TRY) {
+      const unused: u64 = try take(ref m, 1);
+      try scanName(ref m, name, unused, depth);
+    }
+    for (let clause: u64 = b; clause !== 0; clause = m[clause + N_NEXT]) {
+      const body: u64 = m[clause + N_B];
+      try scan(ref m, body, depth);
+    }
+    m[G_SCAN] = scope;
+    if (kind === S_SWITCH) {
+      try scan(ref m, c, depth);
+    }
+  } else if (kind === E_FILLED || (kind !== E_CHOOSE && kind !== S_IF)) {
+    try scan(ref m, a, depth);
+    try scan(ref m, b, depth);
+  } else {
+    try scan(ref m, a, depth);
+    try scan(ref m, b, depth);
+    try scan(ref m, c, depth);
+  }
+}
+
+// ---------------------------------------------------------------- captured variables
+
+// The current function uses this variable. If it is of a function around, this one and those in
+// between keep it.
+function capture(m: ref u64[], n: u64, symbol: u64): void throws Rejected | Limit {
+  const owner: u64 = m[symbol + Y_OWNER];
+  let f: u64 = m[G_FUNCTION];
+  if (owner === f) {
+    return;
+  }
+  const type: u64 = m[symbol + Y_TYPE];
+  if (isLinear(type)) {
+    relate(ref m, symbol);
+    try rejectNode(ref m, 419, n, isLent(type) ? "%1n is lent by `ref`, so a function kept as a value cannot use it"
+      : "%1n is %2t, and this function could be called after it is freed, so it cannot use it", type, 0);
+  }
+  while (f !== owner) {
+    if (captureOf(m, f, symbol) === 0) {
+      const added: u64 = try take(ref m, CP_SIZE);
+      m[added + CP_NEXT] = m[f + F_CAPTURES];
+      m[added + CP_SYMBOL] = symbol;
+      m[f + F_CAPTURES] = added;
+    }
+    if (m[f + F_SELF] === 0) {
+      const self: u64 = try take(ref m, Y_SIZE);
+      m[self + Y_REG] = NONE;
+      m[self + Y_TYPE] = TY_STRING; // any type of reference
+      m[self + Y_OWNER] = f;
+      m[self + Y_NEXT] = m[f + F_SYMBOLS];
+      m[f + F_SYMBOLS] = self;
+      m[f + F_SELF] = self;
+    }
+    m[m[f + F_SELF] + Y_WEIGHT] += m[G_WEIGHT];
+    f = m[f + F_PARENT];
+  }
+}
+
+function captureOf(m: ref readonly u64[], f: u64, symbol: u64): u64 {
+  let entry: u64 = m[f + F_CAPTURES];
+  while (entry !== 0 && m[entry + CP_SYMBOL] !== symbol) {
+    entry = m[entry + CP_NEXT];
+  }
+  return entry;
+}
+
+// ---------------------------------------------------------------- literals
+
+// (parameters) => body. The parameters take their types from the context, and may be fewer.
+function checkLambda(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
+  const f: u64 = m[n + N_D];
+  const context: u64 = isLinear(wanted) ? 0 : withoutNull(wanted);
+  const expected: u64 = isFunctional(m, context) ? functionOf(m, context) : 0;
+  if (wanted !== 0 && expected === 0 && !isUndecided(m, context)) {
+    try unlike(ref m, n, wanted, "found a function, expected %1t");
+  }
+  try takeParameters(ref m, n, expected);
+  const written: u64 = m[n + N_C];
+  const result: u64 = expected === 0 ? NONE : m[expected + F_RESULT];
+  const asked: boolean = expected !== 0 && !isUndecided(m, result);
+  if (written !== NONE && asked && written !== result) {
+    const at: u64 = m[n + N_AT];
+    try reject(ref m, 302, at, "this function returns %1t, expected %2t", written, result, 0);
+  }
+  m[f + F_RESULT] = written !== NONE ? written : asked ? result : NONE;
+  try checkNested(ref m, f);
+  return try typeOfValue(ref m, f);
+}
+
+// The types and the missing parameters come from the function that the context expects, or 0.
+function takeParameters(m: ref u64[], n: u64, expected: u64): void throws Rejected | Limit {
+  const f: u64 = m[n + N_D];
+  let given: u64 = expected === 0 ? 0 : m[expected + F_PARAMS];
+  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    const at: u64 = m[parameter + Y_AT];
+    const name: u64 = m[parameter + Y_NAME];
+    if (expected !== 0 && given === 0) {
+      const count: u64 = m[expected + F_COUNT];
+      try reject(ref m, 302, at, "%1n is one parameter too many: the function expected here takes %2d", name, count, 0);
+    }
+    const type: u64 = given === 0 ? 0 : m[given + Y_TYPE];
+    if (m[parameter + Y_TYPE] === 0) {
+      if (type === 0 || isUndecided(m, type)) {
+        try reject(ref m, 304, at, "nothing here tells the type of %1n: write it, as in `(%1m: u32) => ...`", name, 0, 0);
+      }
+      m[parameter + Y_TYPE] = type;
+    } else if (given !== 0 && !isUndecided(m, type) && m[parameter + Y_TYPE] !== type) {
+      const written: u64 = m[parameter + Y_TYPE];
+      try reject(ref m, 302, at, "%1n is %2t, but the function expected here receives %3t", name, written, type);
+    }
+    if (given !== 0 && m[given + Y_REF] !== m[parameter + Y_REF]) {
+      const marked: boolean = m[parameter + Y_REF] !== 0;
+      try reject(ref m, 302, at, marked ? "the function expected here does not change this argument, so %1n cannot be `ref`"
+        : "the function expected here has `ref` before this parameter, so %1n needs it too", name, 0, 0);
+    }
+    given = given === 0 ? 0 : m[given + Y_NEXT];
+  }
+  while (given !== 0) { // the caller gives them, and nobody reads them
+    const type: u64 = m[given + Y_TYPE];
+    const marked: u64 = m[given + Y_REF];
+    try addParameter(ref m, f, 0, type, marked);
+    given = m[given + Y_NEXT];
+  }
+}
+
+function addParameter(m: ref u64[], f: u64, name: u64, type: u64, marked: u64): u64 throws Limit {
+  const symbol: u64 = try take(ref m, Y_SIZE);
+  m[symbol + Y_NAME] = name;
+  m[symbol + Y_TYPE] = type;
+  m[symbol + Y_REF] = marked;
+  m[symbol + Y_REG] = NONE;
+  const last: u64 = m[f + F_SCOPE];
+  if (last === 0) {
+    m[f + F_PARAMS] = symbol;
+  } else {
+    m[last + Y_NEXT] = symbol;
+  }
+  m[symbol + Y_PREVIOUS] = last;
+  m[f + F_SCOPE] = symbol;
+  m[f + F_COUNT] += 1;
+  return symbol;
+}
+
+// The body of a literal, in the middle of the function where it is written.
+function checkNested(m: ref u64[], f: u64): void throws Rejected | Limit {
+  const outer: u64 = m[G_FUNCTION];
+  const weight: u64 = m[G_WEIGHT];
+  const inTry: u64 = m[G_IN_TRY];
+  const inLoop: u64 = m[G_IN_LOOP];
+  const inSwitch: u64 = m[G_IN_SWITCH];
+  const breaks: u64 = m[G_BREAK_FACTS];
+  const continues: u64 = m[G_CONTINUE_FACTS];
+  const alive: u64 = m[G_ALIVE];
+  const mark: u64 = m[G_SCOPE_MARK];
+  const scope: u64 = m[G_SCOPE];
+  const facts: u64 = m[G_FACTS];
+  const count: u64 = m[G_FACT_COUNT];
+  try nest(ref m, f);
+  m[G_FUNCTION] = f;
+  m[G_WEIGHT] = 8;
+  m[G_IN_TRY] = 0;
+  m[G_IN_LOOP] = 0;
+  m[G_IN_SWITCH] = 0;
+  m[G_ALIVE] = 1;
+  m[G_SCOPE_MARK] = scope;
+  m[f + F_SYMBOLS] = m[f + F_PARAMS];
+  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    m[parameter + Y_OWNER] = f;
+    openName(ref m, parameter);
+    giveFact(ref m, parameter);
+  }
+  if (m[f + F_SHORT] !== 0) {
+    try checkShort(ref m, f);
+  } else {
+    const body: u64 = m[f + F_BODY];
+    try checkList(ref m, body);
+    if (m[f + F_RESULT] === NONE) { // no return with a value
+      m[f + F_RESULT] = TY_VOID;
+    }
+  }
+  closeNames(ref m, scope);
+  m[G_FUNCTION] = outer;
+  m[G_WEIGHT] = weight;
+  m[G_IN_TRY] = inTry;
+  m[G_IN_LOOP] = inLoop;
+  m[G_IN_SWITCH] = inSwitch;
+  m[G_BREAK_FACTS] = breaks;
+  m[G_CONTINUE_FACTS] = continues;
+  m[G_ALIVE] = alive;
+  m[G_SCOPE_MARK] = mark;
+  m[G_FACTS] = facts;
+  m[G_FACT_COUNT] = count;
+  m[G_MANAGED] = 1;
+}
+
+// The function f, which is a value made in the current one, follows it in the program.
+function nest(m: ref u64[], f: u64): void throws Limit {
+  const outer: u64 = m[G_FUNCTION];
+  let root: u64 = outer; // the function of the program around all
+  while (m[root + F_PARENT] !== 0) {
+    root = m[root + F_PARENT];
+  }
+  let last: u64 = root;
+  while (m[last + F_NEST] !== 0) {
+    last = m[last + F_NEST];
+  }
+  m[last + F_NEST] = f;
+  m[f + F_NEXT] = m[last + F_NEXT];
+  m[last + F_NEXT] = f;
+  if (m[G_LAST_FUNCTION] === last) {
+    m[G_LAST_FUNCTION] = f;
+  }
+  m[f + F_PARENT] = outer;
+  m[f + F_LIBRARY] = m[root + F_LIBRARY];
+  m[f + F_ABSTRACT] = m[root + F_ABSTRACT];
+  m[f + F_MANAGED] = 1;
+  m[f + F_NAME] = m[root + F_NAME];
+  try useFunction(ref m, f);
+}
+
+// The current function makes a value of f, without a call.
+function useFunction(m: ref u64[], f: u64): void throws Limit {
+  m[f + F_VALUE] = 1;
+  const entry: u64 = try noteCall(ref m, f);
+  m[entry + C_HOLDS] = 1;
+}
+
+// x => expression. Where the context expects nothing, it must be a call, whose result is lost.
+function checkShort(m: ref u64[], f: u64): void throws Rejected | Limit {
+  const value: u64 = m[f + F_BODY];
+  const block: u64 = try made(ref m, value, S_BLOCK, 0);
+  const statement: u64 = try made(ref m, value, S_RETURN, 0);
+  m[statement + N_A] = value;
+  m[block + N_A] = statement;
+  if (m[f + F_RESULT] === TY_VOID) {
+    if (!isCall(m, value)) {
+      const first: u64 = firstToken(m, value);
+      const at: u64 = m[first + N_AT];
+      try reject(ref m, 302, at, "the function expected here returns nothing, so this must be a call", 0, 0, 0);
+    }
+    m[statement + N_KIND] = S_EXPRESSION;
+    try checkStatement(ref m, statement);
+  } else if (m[f + F_RESULT] === NONE) {
+    const type: u64 = try checkExpression(ref m, value, 0);
+    try deduceResult(ref m, value, type);
+    if (type === TY_VOID) {
+      m[statement + N_KIND] = S_EXPRESSION;
+    }
+  } else {
+    try checkReturn(ref m, statement);
+  }
+  m[f + F_BODY] = block;
+}
+
+// The type of the first value that a literal returns is that of its result.
+function deduceResult(m: ref u64[], value: u64, type: u64): void throws Rejected {
+  if (isLinear(type) || type === TY_EXIT) {
+    try unexpected(ref m, value, type, "a function kept as a value cannot return %1t");
+  }
+  m[m[G_FUNCTION] + F_RESULT] = type;
+}
+
+// The type of the values made of this function.
+function typeOfValue(m: ref u64[], f: u64): u64 throws Limit {
+  if (m[f + F_TYPE] === 0) {
+    m[f + F_TYPE] = try typeOfFunction(ref m, f);
+  }
+  return m[f + F_TYPE];
+}
+
+// ---------------------------------------------------------------- functions with names
+
+// The name of a function, used as a value.
+function checkFunctionName(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
+  const name: u64 = m[n + N_VALUE];
+  const symbol: u64 = globalSymbol(m, name);
+  let f: u64 = symbol === 0 ? 0 : m[symbol + Y_NODE];
+  if (symbol === 0) {
+    const known: u64 = name === W_READ_ALL || name === W_READ_LINE || name === W_READ_TEXT ? name - W_READ_ALL + L_READ_ALL
+      : name === W_ARGS ? L_ARGS : 0;
+    if (known === 0) {
+      try rejectNode(ref m, 302, n, name === W_MAP_TYPE || name === W_SET_TYPE ? "%1n is a type, not a value"
+        : "%1n is not a function that can be kept as a value: write `(x) => %1m(x)`", 0, 0);
+    }
+    f = library(m, known);
+  }
+  if (m[f + F_PARAMETERS] !== 0) {
+    try rejectNode(ref m, 317, n, "%1n is generic, so it cannot be kept as a value: write `(x) => %1m(x)`", 0, 0);
+  }
+  const lowLevel: boolean = m[f + F_RAW] !== 0;
+  if (lowLevel || m[f + F_RESULT] === TY_EXIT) {
+    try rejectNode(ref m, 302, n, lowLevel ? "%1n is `raw`, so it cannot be kept as a value: write a literal that calls it"
+      : "%1n returns exit codes, so it cannot be kept as a value", 0, 0);
+  }
+  let linear: u64 = isLinear(m[f + F_RESULT]) ? m[f + F_RESULT] : 0;
+  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    if (isLinear(m[parameter + Y_TYPE])) {
+      linear = m[parameter + Y_TYPE];
+    }
+  }
+  if (linear !== 0) {
+    try rejectNode(ref m, 302, n, "%1n receives or returns %2t, so it cannot be kept as a value", linear, 0);
+  }
+  const context: u64 = isLinear(wanted) ? 0 : withoutNull(wanted);
+  const expected: u64 = isFunctional(m, context) ? functionOf(m, context) : 0;
+  m[n + N_KIND] = E_LAMBDA;
+  m[G_MANAGED] = 1;
+  if (expected !== 0 && m[expected + F_COUNT] > m[f + F_COUNT]) {
+    f = try wrapFunction(ref m, n, f, expected);
+  } else {
+    try useFunction(ref m, f);
+  }
+  m[n + N_D] = f;
+  return try typeOfValue(ref m, f);
+}
+
+// A literal that calls the function without the last arguments that it receives.
+function wrapFunction(m: ref u64[], n: u64, callee: u64, expected: u64): u64 throws Rejected | Limit {
+  const f: u64 = try take(ref m, F_SIZE);
+  m[f + F_KIND] = FUNCTION_LITERAL;
+  m[f + F_AT] = m[n + N_AT];
+  m[f + F_RESULT] = m[callee + F_RESULT];
+  try nest(ref m, f);
+  const result: u64 = m[callee + F_RESULT];
+  const call: u64 = try made(ref m, n, E_CALL, result);
+  m[call + N_VALUE] = m[callee + F_NAME];
+  m[call + N_D] = callee;
+  m[call + N_FLAG] = CALL_MADE;
+  let last: u64 = 0;
+  let given: u64 = m[expected + F_PARAMS];
+  for (let parameter: u64 = m[callee + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    const type: u64 = m[parameter + Y_TYPE];
+    const marked: u64 = m[parameter + Y_REF];
+    const symbol: u64 = try addParameter(ref m, f, 0, type, marked);
+    m[symbol + Y_OWNER] = f;
+    const argument: u64 = try made(ref m, n, S_EXPRESSION, 0);
+    const read: u64 = try made(ref m, n, E_NAME, type);
+    m[read + N_D] = symbol;
+    m[argument + N_A] = read;
+    append(ref m, call + N_A, last, argument);
+    last = argument;
+    given = m[given + Y_NEXT];
+  }
+  while (given !== 0) {
+    const type: u64 = m[given + Y_TYPE];
+    const marked: u64 = m[given + Y_REF];
+    const symbol: u64 = try addParameter(ref m, f, 0, type, marked);
+    m[symbol + Y_OWNER] = f;
+    given = m[given + Y_NEXT];
+  }
+  m[f + F_SYMBOLS] = m[f + F_PARAMS];
+  const statement: u64 = try made(ref m, n, result === TY_VOID ? S_EXPRESSION : S_RETURN, 0);
+  m[statement + N_A] = call;
+  const block: u64 = try made(ref m, n, S_BLOCK, 0);
+  m[block + N_A] = statement;
+  m[f + F_BODY] = block;
+  const outer: u64 = m[G_FUNCTION];
+  m[G_FUNCTION] = f;
+  m[call + N_OP] = try noteCall(ref m, callee);
+  m[G_FUNCTION] = outer;
+  return f;
+}
+
+// ---------------------------------------------------------------- calls
+
+// a(b), where a is a value of this type.
+function checkApply(m: ref u64[], n: u64, type: u64, name: u64): u64 throws Rejected | Limit {
+  const a: u64 = m[n + N_A];
+  if (!isLinear(type)) {
+    try rejectNull(ref m, a, type);
+  }
+  if (isLinear(type) || !isFunctional(m, type)) {
+    try unexpected(ref m, a, type, "found %1t, which is not a function");
+  }
+  const f: u64 = functionOf(m, type);
+  m[n + N_KIND] = E_APPLY;
+  m[n + N_D] = f;
+  m[n + N_OP] = try noteCall(ref m, f);
+  m[G_MANAGED] = 1;
+  const list: u64 = m[n + N_B];
+  try checkArguments(ref m, n, f, list, name);
+  return m[f + F_RESULT];
+}
+
+// ---------------------------------------------------------------- promises about errors and effects
+
+// The value will be used as one of a type that promises its errors and effects, which are only
+// known at the end.
+function demand(m: ref u64[], found: u64, wanted: u64, at: u64): void throws Limit {
+  const from: u64 = withoutNull(found);
+  const to: u64 = withoutNull(wanted);
+  if (from === to || !isManaged(from) || !isManaged(to)) {
+    return;
+  }
+  const a: u64 = typeRecord(m, from);
+  const b: u64 = typeRecord(m, to);
+  const kind: u64 = m[a + TR_KIND];
+  if (kind === TR_FUNCTIONAL) {
+    const f: u64 = m[a + TR_FUNCTION];
+    const g: u64 = m[b + TR_FUNCTION];
+    if (isSettled(m, f) && isSettled(m, g)) {
+      return;
+    }
+    const added: u64 = try take(ref m, DM_SIZE);
+    m[added + DM_NEXT] = m[G_DEMANDS];
+    m[added + DM_FOUND] = from;
+    m[added + DM_WANTED] = to;
+    m[added + DM_AT] = at;
+    m[G_DEMANDS] = added;
+  } else if (kind === TR_ARRAY || kind === TR_COLLECTION) { // both ways: others see the same elements
+    const x: u64 = kind === TR_ARRAY ? m[a + TR_ELEMENT] : m[a + TR_FIELDS];
+    const y: u64 = kind === TR_ARRAY ? m[b + TR_ELEMENT] : m[b + TR_FIELDS];
+    try demand(ref m, x, y, at);
+    try demand(ref m, y, x, at);
+  }
+}
+
+function checkDemands(m: ref u64[]): void throws Rejected {
+  let first: u64 = 0;
+  for (let entry: u64 = m[G_DEMANDS]; entry !== 0; entry = m[entry + DM_NEXT]) {
+    if (!doesLess(m, functionOf(m, m[entry + DM_FOUND]), functionOf(m, m[entry + DM_WANTED]))) {
+      first = entry; // in the order of the program
+    }
+  }
+  if (first !== 0) {
+    const at: u64 = m[first + DM_AT];
+    const found: u64 = m[first + DM_FOUND];
+    const wanted: u64 = m[first + DM_WANTED];
+    try reject(ref m, 302, at, "found %1t, expected %2t", found, wanted, 0);
+  }
+}
+
+// Its errors and effects are those written in its type, not to be deduced from a body.
+function isSettled(m: ref readonly u64[], f: u64): boolean {
+  return m[f + F_KIND] === FUNCTION_TYPE;
+}
+
+// A function that may do what either of these does.
+function joinedType(m: ref u64[], a: u64, b: u64): u64 throws Limit {
+  const f: u64 = functionOf(m, a);
+  const joined: u64 = try take(ref m, F_SIZE);
+  m[joined + F_KIND] = FUNCTION_JOINED;
+  m[joined + F_PARAMS] = m[f + F_PARAMS];
+  m[joined + F_COUNT] = m[f + F_COUNT];
+  m[joined + F_RESULT] = m[f + F_RESULT];
+  m[joined + F_ABSTRACT] = 1;
+  m[m[G_LAST_FUNCTION] + F_NEXT] = joined;
+  m[G_LAST_FUNCTION] = joined;
+  const current: u64 = m[G_FUNCTION];
+  m[G_FUNCTION] = joined;
+  const g: u64 = functionOf(m, b);
+  const inTry: u64 = m[G_IN_TRY];
+  m[G_IN_TRY] = 0;
+  try noteCall(ref m, f);
+  try noteCall(ref m, g);
+  m[G_IN_TRY] = inTry;
+  m[G_FUNCTION] = current;
+  return try typeOfFunction(ref m, joined);
+}
+
+// ---------------------------------------------------------------- after the checks
+
+// Puts captured variables and boxes in place in every function that will have code.
+function settleProgram(m: ref u64[]): void throws Limit {
+  for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
+    if (m[f + F_RAW] === 0 && m[f + F_ABSTRACT] === 0 && m[f + F_BODY] !== 0 && (m[f + F_PARENT] !== 0 || m[f + F_NEST] !== 0)) {
+      m[G_FUNCTION] = f;
+      const body: u64 = m[f + F_BODY];
+      try settle(ref m, body);
+      let first: u64 = m[body + N_A];
+      for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+        if (m[parameter + Y_MARKS] === MARK_BOXED) {
+          const type: u64 = m[parameter + Y_TYPE];
+          const read: u64 = try made(ref m, body, E_NAME, type);
+          m[read + N_D] = parameter;
+          const declared: u64 = try made(ref m, body, S_DECLARE, 0);
+          m[declared + N_D] = try boxOf(ref m, parameter);
+          m[declared + N_A] = try inBox(ref m, parameter, read);
+          m[declared + N_NEXT] = first;
+          first = declared;
+        }
+      }
+      m[body + N_A] = first;
+    }
+  }
+}
+
+// The variable that holds the box of another.
+function boxOf(m: ref u64[], symbol: u64): u64 throws Limit {
+  if (m[symbol + Y_BOX] === 0) {
+    const owner: u64 = m[symbol + Y_OWNER];
+    const box: u64 = try take(ref m, Y_SIZE);
+    const type: u64 = m[symbol + Y_TYPE];
+    m[box + Y_TYPE] = try boxType(ref m, type);
+    m[box + Y_REG] = NONE;
+    m[box + Y_WEIGHT] = m[symbol + Y_WEIGHT];
+    m[box + Y_OWNER] = owner;
+    m[box + Y_NEXT] = m[owner + F_SYMBOLS];
+    m[owner + F_SYMBOLS] = box;
+    m[symbol + Y_BOX] = box;
+    m[symbol + Y_WEIGHT] = 0;
+  }
+  return m[symbol + Y_BOX];
+}
+
+// The type of an object with one field of this type.
+function boxType(m: ref u64[], type: u64): u64 throws Limit {
+  for (let entry: u64 = m[G_BOXES]; entry !== 0; entry = m[entry + AR_NEXT]) {
+    if (m[entry + AR_AT] === type) {
+      return m[entry + AR_TYPE];
+    }
+  }
+  const box: u64 = try objectType(ref m, type, 0);
+  const entry: u64 = try take(ref m, AR_SIZE);
+  m[entry + AR_NEXT] = m[G_BOXES];
+  m[entry + AR_TYPE] = box;
+  m[entry + AR_AT] = type;
+  m[G_BOXES] = entry;
+  return box;
+}
+
+// An object that no program can write, with a field of this type.
+function objectType(m: ref u64[], type: u64, name: u64): u64 throws Limit {
+  const made: u64 = try newType(ref m, TR_INTERFACE);
+  const field: u64 = try take(ref m, FD_SIZE);
+  m[field + FD_TYPE] = type;
+  m[field + FD_NAME] = name;
+  const record: u64 = typeRecord(m, made);
+  m[record + TR_FIELDS] = field;
+  m[record + TR_DECLARED] = 1;
+  placeRecord(ref m, record);
+  return made;
+}
+
+// { value }, a new box for the variable.
+function inBox(m: ref u64[], symbol: u64, value: u64): u64 throws Limit {
+  const box: u64 = try boxOf(ref m, symbol);
+  const type: u64 = m[box + Y_TYPE];
+  const object: u64 = try made(ref m, value, E_OBJECT, type);
+  const part: u64 = try made(ref m, value, S_FIELD, 0);
+  m[part + N_A] = value;
+  m[part + N_D] = m[typeRecord(m, type) + TR_FIELDS];
+  m[object + N_A] = part;
+  return object;
+}
+
+// The type of the object with what this literal captured: the place of its code comes first.
+function closureType(m: ref u64[], f: u64): u64 throws Limit {
+  if (m[f + F_CLOSURE] === 0) {
+    const type: u64 = try newType(ref m, TR_INTERFACE);
+    const record: u64 = typeRecord(m, type);
+    const code: u64 = try take(ref m, FD_SIZE);
+    m[code + FD_TYPE] = TY_U64;
+    m[record + TR_FIELDS] = code;
+    m[record + TR_CLOSURE] = 1;
+    m[record + TR_DECLARED] = 1;
+    let last: u64 = code;
+    for (let entry: u64 = m[f + F_CAPTURES]; entry !== 0; entry = m[entry + CP_NEXT]) {
+      const symbol: u64 = m[entry + CP_SYMBOL];
+      const field: u64 = try take(ref m, FD_SIZE);
+      if (m[symbol + Y_MARKS] === MARK_BOXED) {
+        const box: u64 = try boxOf(ref m, symbol);
+        m[field + FD_TYPE] = m[box + Y_TYPE];
+      } else {
+        m[field + FD_TYPE] = m[symbol + Y_TYPE];
+      }
+      m[entry + CP_FIELD] = field;
+      m[last + FD_NEXT] = field;
+      last = field;
+    }
+    placeRecord(ref m, record);
+    m[f + F_CLOSURE] = type;
+  }
+  return m[f + F_CLOSURE];
+}
+
+// n, whose symbol is of a function around or lives in a box, becomes the field that holds it.
+function settleName(m: ref u64[], n: u64, whole: boolean): void throws Limit {
+  const f: u64 = m[G_FUNCTION];
+  const symbol: u64 = m[n + N_D];
+  const boxed: boolean = m[symbol + Y_MARKS] === MARK_BOXED;
+  const outside: boolean = m[symbol + Y_OWNER] !== f && m[symbol + Y_OWNER] !== 0;
+  if (!boxed && !outside) {
+    return;
+  }
+  let place: u64 = 0;
+  if (outside) {
+    const type: u64 = try closureType(ref m, f);
+    const field: u64 = m[captureOf(m, f, symbol) + CP_FIELD];
+    const held: u64 = m[field + FD_TYPE];
+    place = try made(ref m, n, E_FIELD, held);
+    const self: u64 = try made(ref m, n, E_NAME, type);
+    m[self + N_D] = m[f + F_SELF];
+    m[place + N_A] = self;
+    m[place + N_D] = field;
+  } else {
+    const box: u64 = try boxOf(ref m, symbol);
+    const type: u64 = m[box + Y_TYPE];
+    place = try made(ref m, n, E_NAME, type);
+    m[place + N_D] = box;
+  }
+  if (boxed && !whole) {
+    const box: u64 = try boxOf(ref m, symbol);
+    m[n + N_KIND] = E_FIELD;
+    m[n + N_A] = place;
+    m[n + N_B] = 0;
+    m[n + N_C] = 0;
+    m[n + N_D] = m[typeRecord(m, m[box + Y_TYPE]) + TR_FIELDS];
+    return;
+  }
+  const type: u64 = m[n + N_TYPE];
+  for (let i: u64 = 0; i < N_SIZE; i++) {
+    if (i !== N_NEXT) {
+      m[n + i] = m[place + i];
+    }
+  }
+  if (!whole) {
+    m[n + N_TYPE] = type;
+  }
+}
+
+function settleList(m: ref u64[], first: u64): void throws Limit {
+  for (let part: u64 = first; part !== 0; part = m[part + N_NEXT]) {
+    const kind: u64 = m[part + N_KIND];
+    const value: u64 = kind === S_EXPRESSION || kind === S_FIELD ? m[part + N_A] : part;
+    try settle(ref m, value);
+  }
+}
+
+// The same walk as scan, over what the checker made.
+function settle(m: ref u64[], n: u64): void throws Limit {
+  if (n === 0) {
+    return;
+  }
+  const kind: u64 = m[n + N_KIND];
+  const a: u64 = m[n + N_A];
+  const b: u64 = m[n + N_B];
+  const c: u64 = m[n + N_C];
+  if (kind <= E_STRING || kind === E_CODE || kind === S_BREAK || kind === S_CONTINUE) {
+    return;
+  }
+  if (kind === E_NAME) {
+    try settleName(ref m, n, false);
+  } else if (kind === E_LAMBDA) {
+    try settleLambda(ref m, n);
+  } else if (kind === E_CALL || kind === E_ARRAY || kind === E_CONCAT || kind === E_OBJECT || kind === S_GROUP || kind === S_BLOCK) {
+    try settleList(ref m, a);
+  } else if (kind === E_APPLY) {
+    try settle(ref m, a);
+    try settleList(ref m, b);
+  } else if (kind === S_DECLARE) {
+    try settle(ref m, a);
+    const symbol: u64 = m[n + N_D];
+    if (m[symbol + Y_MARKS] === MARK_BOXED) {
+      m[n + N_A] = try inBox(ref m, symbol, a);
+      m[n + N_D] = try boxOf(ref m, symbol);
+    }
+  } else if (kind === S_LOOP) {
+    try settle(ref m, a);
+    try settle(ref m, b);
+    try settle(ref m, c);
+    const body: u64 = m[n + N_D];
+    try settle(ref m, body);
+    try renewBox(ref m, n);
+  } else if (kind === S_EACH) {
+    try settle(ref m, a);
+    const body: u64 = m[n + N_D];
+    try settle(ref m, body);
+  } else if (kind === S_TRY || kind === S_SWITCH) {
+    try settle(ref m, a);
+    for (let clause: u64 = b; clause !== 0; clause = m[clause + N_NEXT]) {
+      const body: u64 = m[clause + N_B];
+      try settle(ref m, body);
+    }
+    if (kind === S_SWITCH) {
+      try settle(ref m, c);
+    }
+  } else {
+    try settle(ref m, a);
+    try settle(ref m, b);
+    if (kind === E_CHOOSE || kind === S_IF) {
+      try settle(ref m, c);
+    }
+  }
+}
+
+// for (let i = ...): each time around has its own variable, which starts with the last value.
+function renewBox(m: ref u64[], loop: u64): void throws Limit {
+  const first: u64 = m[loop + N_A];
+  const step: u64 = m[loop + N_C];
+  if (first === 0 || step === 0 || m[first + N_KIND] !== S_DECLARE) {
+    return;
+  }
+  const box: u64 = m[first + N_D];
+  if (m[box + Y_NAME] !== 0 || m[m[first + N_A] + N_KIND] !== E_OBJECT || m[m[first + N_A] + N_TYPE] !== m[box + Y_TYPE]
+    || !isBox(m, m[box + Y_TYPE])) {
+    return;
+  }
+  const type: u64 = m[box + Y_TYPE];
+  const field: u64 = m[typeRecord(m, type) + TR_FIELDS];
+  const held: u64 = m[field + FD_TYPE];
+  const read: u64 = try made(ref m, first, E_FIELD, held);
+  m[read + N_A] = try made(ref m, first, E_NAME, type);
+  m[m[read + N_A] + N_D] = box;
+  m[read + N_D] = field;
+  const object: u64 = try made(ref m, first, E_OBJECT, type);
+  const part: u64 = try made(ref m, first, S_FIELD, 0);
+  m[part + N_A] = read;
+  m[part + N_D] = field;
+  m[object + N_A] = part;
+  const renewed: u64 = try made(ref m, first, S_ASSIGN, 0);
+  m[renewed + N_A] = try made(ref m, first, E_NAME, type);
+  m[m[renewed + N_A] + N_D] = box;
+  m[renewed + N_B] = object;
+  m[renewed + N_OP] = NONE;
+  const group: u64 = try made(ref m, first, S_GROUP, 0);
+  m[group + N_A] = renewed;
+  m[renewed + N_NEXT] = step;
+  m[loop + N_C] = group;
+}
+
+function isBox(m: ref readonly u64[], type: u64): boolean {
+  for (let entry: u64 = m[G_BOXES]; entry !== 0; entry = m[entry + AR_NEXT]) {
+    if (m[entry + AR_TYPE] === type) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The value of a literal: a constant, or an object with what it captured.
+function settleLambda(m: ref u64[], n: u64): void throws Limit {
+  const f: u64 = m[n + N_D];
+  if (m[f + F_CAPTURES] === 0) {
+    return;
+  }
+  const type: u64 = try closureType(ref m, f);
+  let field: u64 = m[typeRecord(m, type) + TR_FIELDS];
+  const code: u64 = try made(ref m, n, E_CODE, TY_U64);
+  m[code + N_D] = f;
+  let last: u64 = try made(ref m, n, S_FIELD, 0);
+  m[last + N_A] = code;
+  m[last + N_D] = field;
+  m[n + N_KIND] = E_OBJECT;
+  m[n + N_TYPE] = type;
+  m[n + N_A] = last;
+  m[n + N_B] = 0;
+  m[n + N_C] = 0;
+  m[n + N_D] = 0;
+  for (let entry: u64 = m[f + F_CAPTURES]; entry !== 0; entry = m[entry + CP_NEXT]) {
+    const symbol: u64 = m[entry + CP_SYMBOL];
+    field = m[entry + CP_FIELD];
+    const held: u64 = m[field + FD_TYPE];
+    const value: u64 = try made(ref m, n, E_NAME, held);
+    m[value + N_D] = symbol;
+    try settleName(ref m, value, true);
+    const part: u64 = try made(ref m, n, S_FIELD, 0);
+    m[part + N_A] = value;
+    m[part + N_D] = field;
+    m[last + N_NEXT] = part;
+    last = part;
+  }
+}
+
+// The type has a type parameter that the arguments of the call have not decided yet.
+function isUndecided(m: ref readonly u64[], type: u64): boolean {
+  return false;
+}

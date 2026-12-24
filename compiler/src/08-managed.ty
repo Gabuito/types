@@ -777,6 +777,19 @@ function generateManaged(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
     narrow(ref m, ref c, type);
   } else if (kind === E_CHAIN || kind === E_LET) {
     try generateLet(ref m, ref c, n);
+  } else if (kind === E_APPLY) {
+    try applyValue(ref m, ref c, n);
+  } else if (kind === E_LAMBDA) { // the constant before its code
+    const f: u64 = m[n + N_D];
+    try placeCode(ref m, ref c, f);
+    emit4(ref m, ref c, 0x48, 0x83, 0xe8, u8(CLOSURE_SIZE)); // sub rax, 16
+  } else if (kind === E_CODE) {
+    const f: u64 = m[n + N_D];
+    try placeCode(ref m, ref c, f);
+    emit3(ref m, ref c, 0x48, 0x8d, 0x0d); // lea rcx, [start of the program]
+    const site: u64 = m[G_POS];
+    emit32(ref m, ref c, distance(site + 4, 0));
+    emit3(ref m, ref c, 0x48, 0x29, 0xc8); // sub rax, rcx
   } else if (kind === E_SPELL) {
     try generateSpell(ref m, ref c, n);
   } else if (kind === E_PUSH) {

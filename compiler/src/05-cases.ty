@@ -270,7 +270,7 @@ function compareCases(m: ref u64[], n: u64, first: u64, second: u64, type: u64):
 // ---------------------------------------------------------------- switch
 
 // A switch over a type of literals, which must have every case that is still possible.
-function checkCases(m: ref u64[], s: ref readonly u8[], n: u64, type: u64): void throws Rejected | Limit {
+function checkCases(m: ref u64[], n: u64, type: u64): void throws Rejected | Limit {
   const value: u64 = m[n + N_A];
   const symbol: u64 = subjectOf(m, value);
   if (m[n + N_C] !== 0) {
@@ -305,7 +305,7 @@ function checkCases(m: ref u64[], s: ref readonly u8[], n: u64, type: u64): void
       m[label + N_VALUE] = m[literal + N_C];
       m[G_FACTS] = facts;
       try checkText(ref m, value, literal, type);
-      if (seenBefore(m, s, n, label)) {
+      if (seenBefore(m, n, label)) {
         try rejectLiteral(ref m, 313, literal, "%1s already has a `case` in this `switch`", 0);
       }
     }
@@ -329,7 +329,7 @@ function checkCases(m: ref u64[], s: ref readonly u8[], n: u64, type: u64): void
       m[G_FACTS] = try either(ref m, facts, others);
     }
     const body: u64 = m[clause + N_B];
-    try checkBlock(ref m, s, body);
+    try checkBlock(ref m, body);
     try joinFacts(ref m, join);
   }
   m[G_IN_SWITCH] -= 1;

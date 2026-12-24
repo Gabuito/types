@@ -61,7 +61,8 @@ const TR_WAITS: u64 = 21; // made before the generic type was read: next in the 
 const TR_INNER: u64 = 22; // collection: the interface of the library that implements it
 const TR_ALIAS: u64 = 23; // generic type that is only another name: what it stands for
 const TR_OPEN: u64 = 24; // 1 = it has type parameters inside
-const TR_SIZE: u64 = 25;
+const TR_CLOSURE: u64 = 25; // 1 = a function with what it captured
+const TR_SIZE: u64 = 26;
 const TR_ARRAY: u64 = 0;
 const TR_INTERFACE: u64 = 1;
 const TR_LITERALS: u64 = 2;
@@ -479,7 +480,8 @@ const N_SIZE: u64 = 12;
 //   E_BINARY op, a, b          E_UNARY  op, a
 //   E_CHOOSE a ? b : c         E_TRY    a = call
 //   E_INDEX  a[b]              E_LENGTH a.length, for the checker only after a type is known
-//   E_CALL   value = name, a = arguments (S_EXPRESSION), c = type argument, d = function
+//   E_CALL   value = name, a = arguments (S_EXPRESSION), c = type argument, d = function,
+//            b = types of a generic function, op = entry of the call
 const E_INT: u64 = 1;
 const E_FLOAT: u64 = 2;
 const E_BOOLEAN: u64 = 3;
@@ -495,7 +497,7 @@ const E_INDEX: u64 = 12;
 const E_LENGTH: u64 = 13;
 const E_CALL: u64 = 14;
 // statements
-//   S_DECLARE value = name, c = type or NONE, a = initial value, flag 1 = const, d = symbol,
+//   S_DECLARE b = marks, as in Y_MARKS, value = name, c = type or NONE, a = initial value, flag 1 = const, d = symbol,
 //             op = position of the type
 //   S_ASSIGN  a = place, b = value, op = operator or NONE
 //   S_LOOP    a = first, b = condition, c = step, d = body
@@ -554,9 +556,8 @@ const S_SWITCH: u64 = 45;
 const E_CHECKED: u64 = 46;
 // expressions of Types-2
 //   E_SPELL    a, a value of a type of literals, as string
-//   E_LAMBDA   b = parameters (S_FIELD), c = type of the result or NONE, a = body, flag 1 = the
-//              body is an expression; then a = object with the captured variables, d = function
-//   E_APPLY    a(b), d = function record of the type of a
+//   E_LAMBDA   a function as a value: d = function, c = type written for the result or NONE
+//   E_APPLY    a(b), d = function record of the type of a, op = entry of the call
 //   E_CHAIN    a?.b, where b starts with an E_HOLE, in d; then a goes to the hidden variable c
 //   E_HOLE     the variable declared by the statement d
 //   E_COLLECTION  new value<c>(b)
@@ -601,7 +602,10 @@ const Y_OUTER: u64 = 17; // variable with the same name that this one hides, or 
 const Y_ORDER: u64 = 18; // how many variables are in scope, with this one
 const Y_SOURCE: u64 = 19; // the read-only value stored in it that gave this limit, or 0
 const Y_VALUE: u64 = 20; // hidden variable: the expression it stands for, or 0
-const Y_SIZE: u64 = 21;
+const Y_OWNER: u64 = 21; // function that has it
+const Y_MARKS: u64 = 22; // 1 = some literal uses it, 2 = it is assigned after its declaration
+const Y_BOX: u64 = 23; // with both: the variable that holds its box
+const Y_SIZE: u64 = 24;
 const CONST_PARAMETER: u64 = 2;
 const CONST_GLOBAL: u64 = 3;
 const SY_LOCAL: u64 = 0;
@@ -661,15 +665,36 @@ const F_NODE: u64 = 46; // literal: its node
 const F_NEST: u64 = 47; // next literal inside the same function, for the rule of ref parameters
 const F_LITERALS: u64 = 48; // 1 = there are literals of function in it
 const F_READY: u64 = 49; // 1 = throws was already turned into a mask
-const F_SIZE: u64 = 50;
+const F_VALUE: u64 = 50; // 1 = kept as a value somewhere
+const F_TYPE: u64 = 51; // type of those values, or 0
+const F_SIZE: u64 = 52;
 const FUNCTION_TYPE: u64 = 1;
 const FUNCTION_LITERAL: u64 = 2;
+const FUNCTION_JOINED: u64 = 3; // may do what others do: only for its errors and effects
+
+// a variable from outside that a literal uses
+const CP_NEXT: u64 = 0;
+const CP_SYMBOL: u64 = 1;
+const CP_FIELD: u64 = 2;
+const CP_SIZE: u64 = 3;
+
+// a function used where a type promises its errors and effects
+const DM_NEXT: u64 = 0;
+const DM_FOUND: u64 = 1;
+const DM_WANTED: u64 = 2;
+const DM_AT: u64 = 3;
+const DM_SIZE: u64 = 4;
 
 // one call, for the deduction of throws and uses
 const C_NEXT: u64 = 0;
 const C_FUNCTION: u64 = 1;
 const C_CAUGHT: u64 = 2;
-const C_SIZE: u64 = 3;
+const C_HOLDS: u64 = 3; // 1 = only makes a value of it
+const C_GIVEN: u64 = 4; // functions given to a parameter that passes on errors and effects
+const C_SIZE: u64 = 5;
+const PASSED: u64 = 1; // in a mask of errors: those of the functions given
+const USES_PASSED: u64 = 256; // the same for effects
+const CALL_MADE: u64 = 2; // flag of a call made by the checker, where `try` is not needed
 
 const USES_IN: u64 = 1;
 const USES_OUT: u64 = 2;
@@ -955,7 +980,10 @@ const G_PLACED: u64 = 418; // how many types already have their fields in place
 const G_PARSING: u64 = 419; // function whose body is being read
 const G_START: u64 = 420; // first token of the expression being read
 const G_MOST_CASES: u64 = 421; // of a union or type of literals
-const G_SIZE: u64 = 422;
+const G_SCAN: u64 = 422; // variables in scope, while looking for those that literals use
+const G_DEMANDS: u64 = 423; // functions whose errors and effects a type limits
+const G_BOXES: u64 = 424; // types of the boxes
+const G_SIZE: u64 = 425;
 
 const RELATED_DECLARED: u64 = 0;
 const RELATED_MOVED: u64 = 1;

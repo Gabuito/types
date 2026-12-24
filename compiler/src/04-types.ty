@@ -52,7 +52,12 @@ function survey(m: ref u64[], s: ref readonly u8[]): void throws Limit {
   }
   m[G_TOKEN] = first;
   for (let token: u64 = first; m[token] !== K_END; token += T_SIZE) {
-    if (m[token] === K_STRING) { // the names that other strings have
+    if (m[token] === K_STRING && m[token - T_SIZE] === KW_CASE && token !== first) {
+      const pos: u64 = m[token + T_VALUE];
+      const length: u64 = m[token + T_F64];
+      const name: u64 = try intern(ref m, s, pos, length);
+      m[token + T_FLAG] = (m[token + T_FLAG] & 0xff) | name << 8;
+    } else if (m[token] === K_STRING) { // the names that other strings have
       const name: u64 = knownText(m, s, m[token + T_VALUE], m[token + T_F64]);
       m[token + T_FLAG] = (m[token + T_FLAG] & 0xff) | name << 8;
     }

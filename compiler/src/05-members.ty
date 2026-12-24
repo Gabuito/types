@@ -37,13 +37,14 @@ function madeNumber(m: ref u64[], n: u64, value: u64, type: u64): u64 throws Lim
 }
 
 // Calls of f by the current function: its errors and effects rise from there.
-function noteCall(m: ref u64[], callee: u64): void throws Limit {
+function noteCall(m: ref u64[], callee: u64): u64 throws Limit {
   const f: u64 = m[G_FUNCTION];
   const entry: u64 = try take(ref m, C_SIZE);
   m[entry + C_FUNCTION] = callee;
   m[entry + C_CAUGHT] = m[G_IN_TRY];
   m[entry + C_NEXT] = m[f + F_CALLS];
   m[f + F_CALLS] = entry;
+  return entry;
 }
 
 // n becomes a call of a function of the library, with its arguments still in N_A.
@@ -53,7 +54,7 @@ function becomeCall(m: ref u64[], n: u64, name: u64): void throws Limit {
   m[n + N_VALUE] = name;
   m[n + N_D] = callee;
   m[G_MANAGED] = 1;
-  try noteCall(ref m, callee);
+  m[n + N_OP] = try noteCall(ref m, callee);
 }
 
 // The method in n becomes a call where the object is the first argument.
@@ -463,6 +464,20 @@ function checkMethod(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   if (!isLinear(type) && isArray(m, type)) {
     return try checkArrayMethod(ref m, n, type);
   }
+  if (!isLinear(type) && (isUnion(m, type) || hasFields(m, type)) && fieldOfMethod(m, type, m[n + N_VALUE])) { // a function kept in a field
+    const field: u64 = try made(ref m, n, E_FIELD, 0);
+    m[field + N_A] = a;
+    m[field + N_VALUE] = m[n + N_VALUE];
+    m[a + N_TYPE] = type;
+    const found: u64 = isUnion(m, type) ? try checkCaseField(ref m, field, type) : m[fieldNamed(m, type, m[n + N_VALUE]) + FD_TYPE];
+    if (!isUnion(m, type)) {
+      m[field + N_D] = fieldNamed(m, type, m[n + N_VALUE]);
+    }
+    m[field + N_TYPE] = found;
+    m[n + N_A] = field;
+    const name: u64 = m[n + N_VALUE];
+    return try checkApply(ref m, n, found, name);
+  }
   if (type !== TY_F64 || m[n + N_VALUE] !== W_TO_FIXED) {
     try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
   }
@@ -474,6 +489,19 @@ function checkMethod(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   m[digits + N_VALUE] = 100;
   try becomeMethod(ref m, n, L_TO_FIXED);
   return TY_STRING;
+}
+
+// Some case of a union has the field, or the object itself.
+function fieldOfMethod(m: ref readonly u64[], type: u64, name: u64): boolean {
+  if (!isUnion(m, type)) {
+    return fieldNamed(m, type, name) !== 0;
+  }
+  for (let entry: u64 = m[typeRecord(m, type) + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
+    if (fieldNamed(m, m[entry + CS_TYPE], name) !== 0) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function checkTextMethod(m: ref u64[], n: u64): u64 throws Rejected | Limit {

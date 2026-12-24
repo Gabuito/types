@@ -141,8 +141,8 @@ function placeFields(m: ref u64[]): void throws Rejected | Limit {
 
 function placeRecord(m: ref u64[], record: u64): void {
   let place: u64 = 0;
-  const tag: u64 = tagOf(m, record);
-  if (tag !== 0) { // at the same place in every case of a union
+  const tag: u64 = m[record + TR_CLOSURE] !== 0 ? m[record + TR_FIELDS] : tagOf(m, record);
+  if (tag !== 0) { // at the same place in every case of a union, or in every function
     m[tag + FD_OFFSET] = 0;
     place = 1;
   }
@@ -154,7 +154,7 @@ function placeRecord(m: ref u64[], record: u64): void {
   }
   m[record + TR_TRACED] = place;
   for (let field: u64 = m[record + TR_FIELDS]; field !== 0; field = m[field + FD_NEXT]) {
-    if (!isTraced(m[field + FD_TYPE])) {
+    if (field !== tag && !isTraced(m[field + FD_TYPE])) {
       m[field + FD_OFFSET] = fieldOffset(place);
       place++;
     }
@@ -202,10 +202,35 @@ function fits(m: ref readonly u64[], found: u64, type: u64): boolean {
     return m[a + TR_NAME] === 0 && m[b + TR_NAME] === 0 && hasCases(m, to, from);
   }
   if (kind === TR_FUNCTIONAL) {
-    return sameShape(m, m[a + TR_FUNCTION], m[b + TR_FUNCTION]) && doesLess(m, m[a + TR_FUNCTION], m[b + TR_FUNCTION]);
+    return sameShape(m, m[a + TR_FUNCTION], m[b + TR_FUNCTION])
+      && (!isSettled(m, m[a + TR_FUNCTION]) || doesLess(m, m[a + TR_FUNCTION], m[b + TR_FUNCTION]));
   }
-  return (kind === TR_ARRAY || kind === TR_COLLECTION) && m[a + TR_ELEMENT] === m[b + TR_ELEMENT]
-    && (kind === TR_ARRAY || m[a + TR_FIELDS] === m[b + TR_FIELDS]) && m[b + TR_READONLY] !== 0;
+  return (kind === TR_ARRAY || kind === TR_COLLECTION) && (kind === TR_ARRAY ? isSameType(m, m[a + TR_ELEMENT], m[b + TR_ELEMENT])
+    : m[a + TR_ELEMENT] === m[b + TR_ELEMENT] && isSameType(m, m[a + TR_FIELDS], m[b + TR_FIELDS]))
+    && (m[b + TR_READONLY] !== 0 || m[a + TR_READONLY] === 0);
+}
+
+// The same type, or one that may turn out to be when the errors and effects of a function are
+// known. Demands compare them then.
+function isSameType(m: ref readonly u64[], a: u64, b: u64): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (isLinear(a) || isLinear(b) || isNullable(a) !== isNullable(b)) {
+    return false;
+  }
+  const kind: u64 = kindOf(m, withoutNull(a));
+  if (kind === NONE || kindOf(m, withoutNull(b)) !== kind) {
+    return false;
+  }
+  const x: u64 = typeRecord(m, withoutNull(a));
+  const y: u64 = typeRecord(m, withoutNull(b));
+  if (kind === TR_FUNCTIONAL) {
+    const f: u64 = m[x + TR_FUNCTION];
+    const g: u64 = m[y + TR_FUNCTION];
+    return (!isSettled(m, f) || !isSettled(m, g)) && sameShape(m, f, g);
+  }
+  return kind === TR_ARRAY && m[x + TR_READONLY] === m[y + TR_READONLY] && isSameType(m, m[x + TR_ELEMENT], m[y + TR_ELEMENT]);
 }
 
 // Every text of the second type is in the first.
@@ -320,11 +345,11 @@ function collectionOf(m: ref u64[], name: u64, list: u64): u64 throws Rejected |
 function sameShape(m: ref readonly u64[], a: u64, b: u64): boolean {
   let x: u64 = m[a + F_PARAMS];
   let y: u64 = m[b + F_PARAMS];
-  while (x !== 0 && y !== 0 && m[x + Y_TYPE] === m[y + Y_TYPE] && m[x + Y_REF] === m[y + Y_REF]) {
+  while (x !== 0 && y !== 0 && isSameType(m, m[x + Y_TYPE], m[y + Y_TYPE]) && m[x + Y_REF] === m[y + Y_REF]) {
     x = m[x + Y_NEXT];
     y = m[y + Y_NEXT];
   }
-  return x === y && m[a + F_RESULT] === m[b + F_RESULT]; // both 0
+  return x === y && isSameType(m, m[a + F_RESULT], m[b + F_RESULT]); // both 0
 }
 
 function hasName(m: ref readonly u64[], list: u64, name: u64): boolean {

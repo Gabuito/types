@@ -11,6 +11,7 @@
 // at [rsp], [rsp+8] and so on, in order. A function that can throw returns the error number in
 // edx, 0 for none.
 
+const CLOSURE_SIZE: u64 = 16; // before the code of a function kept as a value
 const VAR_REGS: u64 = 8; // registers for variables, preserved by every function
 const VAR_XMM: u64 = 10; // xmm6 to xmm15; in Y_REG, xmm registers are numbered from 16
 
@@ -50,7 +51,7 @@ function generateProgram(m: ref u64[], c: ref u8[], s: ref readonly u8[]): void 
     }
   }
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
-    if (m[f + F_RAW] === 0 && (m[f + F_LIBRARY] === 0 || m[f + F_WANTED] !== 0)) {
+    if (m[f + F_RAW] === 0 && m[f + F_ABSTRACT] === 0 && (m[f + F_LIBRARY] === 0 || m[f + F_WANTED] !== 0)) {
       try generateFunction(ref m, ref c, f);
     }
   }
@@ -169,6 +170,12 @@ function generateFunction(m: ref u64[], c: ref u8[], f: u64): void throws Limit 
   try room(ref m, c);
   align16(ref m, ref c);
   m[G_FUNCTION] = f;
+  if (m[f + F_VALUE] !== 0 && m[f + F_CAPTURES] === 0) { // the constant for its values
+    const place: u64 = m[G_POS];
+    put32(ref c, place, place + CLOSURE_SIZE);
+    put32(ref c, place + 4, 0);
+    m[G_POS] += CLOSURE_SIZE;
+  }
   m[f + F_ADDRESS] = m[G_POS];
   const end: u64 = try newLabel(ref m);
   m[G_RETURN] = end;
@@ -225,7 +232,7 @@ function generateBody(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
   if (m[f + F_RESULT] === TY_VOID) {
     emit2(ref m, ref c, 0x31, 0xc0); // the exit code of a void main
   }
-  if (m[f + F_THROWS] !== 0) {
+  if (reports(m, f)) {
     emit2(ref m, ref c, 0x31, 0xd2);
   }
   dropLastJump(ref m, c);
@@ -240,6 +247,12 @@ function generateBody(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
 
   try throwStubs(ref m, ref c);
   try defectStubs(ref m, ref c);
+}
+
+// It says in edx if it threw. One kept as a value always does, because whoever calls it does not
+// know if it can throw.
+function reports(m: ref readonly u64[], f: u64): boolean {
+  return m[f + F_THROWS] !== 0 || m[f + F_VALUE] !== 0;
 }
 
 // Rax holds the last argument.
@@ -325,7 +338,7 @@ function quickReturns(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
         load(ref m, ref c, TY_U64, RAX);
       }
     }
-    if (m[f + F_THROWS] !== 0) {
+    if (reports(m, f)) {
       emit2(ref m, ref c, 0x31, 0xd2);
     }
     emit1(ref m, ref c, 0xc3);
@@ -425,6 +438,12 @@ function moveRegisters(m: ref u64[], c: ref u8[], integer: u64, float: u64): voi
 
 // All parameters but the last are where the caller left them, above the return address.
 function receiveParameters(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
+  const self: u64 = m[f + F_SELF];
+  if (self !== 0) {
+    placeSymbol(ref m, self);
+    operandSymbol(ref m, self);
+    encode(ref m, ref c, 0x89, R10, X_W);
+  }
   let offset: u64 = 8;
   for (let symbol: u64 = m[f + F_PARAMS]; symbol !== 0; symbol = m[symbol + Y_NEXT]) {
     const register: u64 = m[symbol + Y_REG];
@@ -823,7 +842,7 @@ function generateReturn(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
     freeChain(ref m, ref c, chain, 0);
     popValue(ref m, ref c, type, 0);
   }
-  if (m[f + F_THROWS] !== 0) {
+  if (reports(m, f)) {
     emit2(ref m, ref c, 0x31, 0xd2);
   }
   const end: u64 = m[G_RETURN];
@@ -1815,6 +1834,75 @@ function convertInteger(m: ref u64[], c: ref u8[], from: u64, to: u64, at: u64):
   }
   narrowDiffers(ref m, ref c, to);
   try defectIf(ref m, ref c, CC_NE, DEFECT_CONVERT, at);
+}
+
+// a(b): the object goes in r10, for the function to find what it captured.
+function applyValue(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
+  const temps: u64 = m[G_TEMPS_USED];
+  const value: u64 = m[n + N_A];
+  const kept: boolean = !isSimple(m, value);
+  if (kept) {
+    try generateExpression(ref m, ref c, value);
+    try pushValue(ref m, ref c, TY_STRING);
+  }
+  const list: u64 = m[n + N_B];
+  for (let argument: u64 = list; argument !== 0; argument = m[argument + N_NEXT]) {
+    try room(ref m, c);
+    const given: u64 = m[argument + N_A];
+    if (!isSimple(m, given)) {
+      try generateExpression(ref m, ref c, given);
+      if (m[argument + N_NEXT] !== 0) {
+        m[argument + N_VALUE] = m[G_TEMPS_USED];
+        const type: u64 = m[given + N_TYPE];
+        try pushValue(ref m, ref c, type);
+      }
+    }
+  }
+  let position: u64 = 0;
+  for (let argument: u64 = list; argument !== 0; argument = m[argument + N_NEXT]) {
+    try room(ref m, c);
+    const given: u64 = m[argument + N_A];
+    if (m[argument + N_NEXT] !== 0) {
+      placeArgument(ref m, ref c, argument, RCX);
+      operandMemory(ref m, RSP, position * 8);
+      encode(ref m, ref c, 0x89, RCX, X_W);
+      position++;
+    } else if (isSimple(m, given)) {
+      try generateExpression(ref m, ref c, given);
+    }
+  }
+  if (position > m[G_OUTGOING]) {
+    m[G_OUTGOING] = position;
+  }
+  if (kept) {
+    operandTemp(ref m, temps);
+  } else {
+    const symbol: u64 = m[value + N_D];
+    operandSymbol(ref m, symbol);
+  }
+  load(ref m, ref c, TY_U64, R10);
+  m[G_TEMPS_USED] = temps;
+  emit3(ref m, ref c, 0x48, 0x8d, 0x0d); // lea rcx, [start of the program]
+  const site: u64 = m[G_POS];
+  emit32(ref m, ref c, distance(site + 4, 0));
+  emit3(ref m, ref c, 0x49, 0x03, 0x0a); // add rcx, [r10]
+  emit2(ref m, ref c, 0xff, 0xd1); // call rcx
+  if (m[m[n + N_D] + F_THROWS] !== 0) {
+    emit2(ref m, ref c, 0x85, 0xd2); // test edx, edx
+    const label: u64 = try throwLabel(ref m, 0);
+    try jumpIf(ref m, ref c, CC_NE, label);
+  }
+}
+
+// lea rax, [the code of the function]
+function placeCode(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
+  emit3(ref m, ref c, 0x48, 0x8d, 0x05);
+  const fix: u64 = try take(ref m, X_SIZE);
+  m[fix + X_SITE] = m[G_POS];
+  m[fix + X_TARGET] = f;
+  m[fix + X_NEXT] = m[G_CALL_FIXES];
+  m[G_CALL_FIXES] = fix;
+  m[G_POS] += 4;
 }
 
 function callUser(m: ref u64[], c: ref u8[], n: u64): void throws Limit {

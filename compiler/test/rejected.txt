@@ -32,7 +32,7 @@ const a: u32 = §12abc;
 === T0101 expoente vazio
 const a: f64 = §1e;
 --- an exponent needs a digit
-=== T0102 sem ponto e vírgula
+=== T0102 sem ponto e vírgula, com correção
 function f(): void { let a: u8 = 1 §}
 --- found `}`, expected `;`
 === T0102 instrução solta no arquivo
@@ -133,7 +133,7 @@ function f(a: §any): void { }
 === T0301 any como retorno
 function f(): §any { return 1; }
 --- `any` does not exist in Types: declare the exact type
-=== T0302 lados diferentes
+=== T0302 lados diferentes, com correção
 function f(a: u8, b: u32): u32 { return b §+ a; }
 --- found `u32` and `u8`, expected the same type on both sides
 === T0302 u64 e usize são distintos
@@ -221,7 +221,7 @@ function f(a: f64): u8 { return wrap<u8>(§a); }
 function g(): void { }
 function f(): void { let a: u8 = §g(); }
 --- found `void`, expected `u8`
-=== T0302 atribuição composta de tipos diferentes
+=== T0302 atribuição composta de tipos diferentes, com correção
 function f(a: u8): void { let b: u32 = 1; b §+= a; }
 --- found `u32` and `u8`, expected the same type on both sides
 === T0302 length de número
@@ -433,23 +433,23 @@ function f(a: ref u16[]): void { g(ref §a); }
 function g(a: ref u8[]): void { a[0] = 1; }
 function f(a: ref u8[]): void { g(ref // muda
   a); }
-=== T0501 dentro de try também exige
+=== T0501 dentro de try também exige, com correção
 class E extends Error {}
 function g(): void throws E { throw new E(); }
 function f(): void { try { §g(); } catch (e) { switch (e.kind) { case "E": return; } } }
 --- `g` can throw `E`, so the call needs `try`
-=== T0501 alloc sem try
+=== T0501 alloc sem try, com correção
 function f(): void { const a: own u8[] = §alloc<u8>(1); }
 --- `alloc` can throw `OutOfMemory`, so the call needs `try`
-=== T0502 export sem throws
+=== T0502 export sem throws, com correção
 export function f(): void { const a: own u8[] = try §alloc<u8>(1); }
 --- `alloc` can throw `OutOfMemory`, which `f` does not declare
-=== T0502 throws incompleto
+=== T0502 throws incompleto, com correção
 class E extends Error {}
 class G extends Error {}
 function f(a: boolean): void throws E { if (a) { throw new E(); } throw new §G(); }
 --- this throws `G`, which `f` does not declare
-=== T0503 try à toa
+=== T0503 try à toa, com correção
 function g(): void { }
 function f(): void { §try g(); }
 --- `g` does not throw, so it needs no `try`
@@ -468,10 +468,10 @@ class E extends Error {}
 function g(): void { throw new E(); }
 function f(): void { try { try g(); } catch (e) { switch (e.kind) { §case "E": print("x"); } } }
 --- this `case` must end with `break`, `return`, `throw` or `continue`: it cannot go on to the next
-=== T0601 export sem uses
+=== T0601 export sem uses, com correção
 export function f(): void { §print("x"); }
 --- `print` uses `io.out`, which `f` does not declare
-=== T0601 efeito indireto
+=== T0601 efeito indireto, com correção
 function g(): void { print("x"); }
 export function f(): void uses io.in { §g(); }
 --- `g` uses `io.out`, which `f` does not declare
@@ -519,77 +519,77 @@ export function main(): 0 | §100 { return 0; }
 --- `100` is not an exit code: they go from 0 to 99, or are 103 and 104
 === ok efeito de readArguments
 export function f(b: ref u8[]): void uses os.args { readArguments(ref b); }
-=== T0601 efeito de readArguments
+=== T0601 efeito de readArguments, com correção
 export function f(b: ref u8[]): void uses io.in { §readArguments(ref b); }
 --- `readArguments` uses `os.args`, which `f` does not declare
 === T0202 redeclarar readArguments
 function §readArguments(): void { }
 --- `readArguments` is predefined, so it cannot be declared
-=== T0503 readArguments com try
+=== T0503 readArguments com try, com correção
 function f(b: ref u8[]): void { §try readArguments(ref b); }
 --- `readArguments` does not throw, so it needs no `try`
 === ok efeito de readFile
 export function f(b: ref u8[]): void throws ReadFailed uses fs.read { try readFile("a", ref b); }
-=== T0601 efeito de readFile
+=== T0601 efeito de readFile, com correção
 export function f(b: ref u8[]): void throws ReadFailed uses io.in { try §readFile("a", ref b); }
 --- `readFile` uses `fs.read`, which `f` does not declare
 === T0202 redeclarar readFile
 function §readFile(): void { }
 --- `readFile` is predefined, so it cannot be declared
-=== T0501 readFile sem try
+=== T0501 readFile sem try, com correção
 function f(b: ref u8[]): void { §readFile("a", ref b); }
 --- `readFile` can throw `ReadFailed`, so the call needs `try`
-=== T0502 erro de readFile
+=== T0502 erro de readFile, com correção
 export function f(b: ref u8[]): void throws OutOfMemory uses fs.read { try §readFile("a", ref b); }
 --- `readFile` can throw `ReadFailed`, which `f` does not declare
 === ok efeito de writeFile
 export function f(b: ref u8[]): void throws WriteFailed uses fs.write { try writeFile("a", b, true); }
-=== T0601 efeito de writeFile
+=== T0601 efeito de writeFile, com correção
 export function f(b: ref u8[]): void throws WriteFailed uses io.in { try §writeFile("a", b, true); }
 --- `writeFile` uses `fs.write`, which `f` does not declare
 === T0202 redeclarar writeFile
 function §writeFile(): void { }
 --- `writeFile` is predefined, so it cannot be declared
-=== T0501 writeFile sem try
+=== T0501 writeFile sem try, com correção
 function f(b: ref u8[]): void { §writeFile("a", b, true); }
 --- `writeFile` can throw `WriteFailed`, so the call needs `try`
-=== T0502 erro de writeFile
+=== T0502 erro de writeFile, com correção
 export function f(b: ref u8[]): void throws OutOfMemory uses fs.write { try §writeFile("a", b, true); }
 --- `writeFile` can throw `WriteFailed`, which `f` does not declare
 === ok efeito de writeOutput
 export function f(b: ref u8[]): void uses io.out { writeOutput(b); }
-=== T0601 efeito de writeOutput
+=== T0601 efeito de writeOutput, com correção
 export function f(b: ref u8[]): void uses io.in { §writeOutput(b); }
 --- `writeOutput` uses `io.out`, which `f` does not declare
 === T0202 redeclarar writeOutput
 function §writeOutput(): void { }
 --- `writeOutput` is predefined, so it cannot be declared
-=== T0503 writeOutput com try
+=== T0503 writeOutput com try, com correção
 function f(b: ref u8[]): void { §try writeOutput(b); }
 --- `writeOutput` does not throw, so it needs no `try`
 === ok efeito de writeError
 export function f(b: ref u8[]): void uses io.err { writeError(b); }
-=== T0601 efeito de writeError
+=== T0601 efeito de writeError, com correção
 export function f(b: ref u8[]): void uses io.in { §writeError(b); }
 --- `writeError` uses `io.err`, which `f` does not declare
 === T0202 redeclarar writeError
 function §writeError(): void { }
 --- `writeError` is predefined, so it cannot be declared
-=== T0503 writeError com try
+=== T0503 writeError com try, com correção
 function f(b: ref u8[]): void { §try writeError(b); }
 --- `writeError` does not throw, so it needs no `try`
 === ok efeito de runProgram
 export function f(b: ref u8[]): void throws RunFailed uses process.run { try runProgram(b); }
-=== T0601 efeito de runProgram
+=== T0601 efeito de runProgram, com correção
 export function f(b: ref u8[]): void throws RunFailed uses io.in { try §runProgram(b); }
 --- `runProgram` uses `process.run`, which `f` does not declare
 === T0202 redeclarar runProgram
 function §runProgram(): void { }
 --- `runProgram` is predefined, so it cannot be declared
-=== T0501 runProgram sem try
+=== T0501 runProgram sem try, com correção
 function f(b: ref u8[]): void { §runProgram(b); }
 --- `runProgram` can throw `RunFailed`, so the call needs `try`
-=== T0502 erro de runProgram
+=== T0502 erro de runProgram, com correção
 export function f(b: ref u8[]): void throws OutOfMemory uses process.run { try §runProgram(b); }
 --- `runProgram` can throw `RunFailed`, which `f` does not declare
 === T0202 redeclarar WriteFailed
@@ -692,13 +692,13 @@ export function f(b: ref u8[]): void uses io.in, io.out {
   try { print(try readInputPart(ref b)); } catch (e) { switch (e.kind) { case "ReadFailed": break; case §"InputTooLong": break; } }
 }
 --- nothing in this `try` throws `InputTooLong`
-=== T0502 InputTooLong fora de throws
+=== T0502 InputTooLong fora de throws, com correção
 export function f(b: ref u8[]): usize throws ReadFailed uses io.in { return try §readInput(ref b); }
 --- `readInput` can throw `InputTooLong`, which `f` does not declare
-=== T0501 sendOutput sem try
+=== T0501 sendOutput sem try, com correção
 export function f(b: ref readonly u8[]): void throws WriteFailed uses io.out { §sendOutput(b); }
 --- `sendOutput` can throw `WriteFailed`, so the call needs `try`
-=== T0601 sendOutput sem o efeito
+=== T0601 sendOutput sem o efeito, com correção
 export function f(b: ref readonly u8[]): void throws WriteFailed uses io.in { try §sendOutput(b); }
 --- `sendOutput` uses `io.out`, which `f` does not declare
 === T0202 nome de função predefinida: readInputPart
@@ -767,7 +767,7 @@ function f(): void { try { try g(); } catch (e) { switch (e.kind) { case "E": br
 === T0505 nome que não é de erro
 function f(): void { try { } catch (e) { switch (e.kind) { case §"a\nb": break; } } }
 --- there is no error `a?b`
-=== T0601 vários efeitos
+=== T0601 vários efeitos, com correção
 function g(b: ref u8[]): usize throws ReadFailed { print(true); writeError("x"); return try readInputPart(ref b); }
 export function f(b: ref u8[]): void throws ReadFailed { print(try §g(ref b)); }
 --- `g` uses `io.err`, `io.in`, `io.out`, which `f` does not declare

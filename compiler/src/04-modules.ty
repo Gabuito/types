@@ -581,6 +581,7 @@ function checkLinked(ref m: Compiler, module: u64, token: u64, name: u64, types:
     }
     m.arguments[3] = m.modules[module].pathLength;
     const path: u64 = m.modules[module].path;
+    suggest(ref m, token, exportsOf(m, module));
     try reject(ref m, 205, at, "there is no %1n in %3s", name, 0, path);
   }
   if (types && declaredKind(m, found) !== KW_INTERFACE) {

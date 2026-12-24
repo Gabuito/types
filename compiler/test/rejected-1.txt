@@ -209,10 +209,10 @@ function f(a: u8 | null): u8 { return a ?? §"ab"; }
 === T0302 indexOf com número negativo de outro tipo
 function f(s: string): boolean { return s.indexOf(§1) === null; }
 --- found a number, expected `string`
-=== T0302 limite de slice que não é usize
+=== T0302 limite de slice que não é usize, com correção
 function f(s: string, i: u32): string { return s.slice(§i); }
 --- found `u32`, expected `usize`
-=== T0302 tamanho de Array que não é usize
+=== T0302 tamanho de Array que não é usize, com correção
 function f(i: u32): u8[] { return new Array<u8>(§i).fill(0); }
 --- found `u32`, expected `usize`
 === T0302 objeto onde se espera string
@@ -233,7 +233,7 @@ function f(s: string): void { const v = §parse<boolean>(s); }
 === T0302 Math.sqrt de inteiro
 function f(a: u32): void { const v = Math.sqrt(§a); }
 --- found `u32`, expected `f64`
-=== T0302 Math.min de tipos diferentes
+=== T0302 Math.min de tipos diferentes, com correção
 function f(a: u32, b: u8): void { const v = Math.§min(a, b); }
 --- found `u32` and `u8`, expected the same type on both sides
 === T0302 Math.abs de texto
@@ -458,28 +458,28 @@ function f(a: u8): void { switch (a) { §case 1: print(a); case 2: break; defaul
 === T0507 switch sem default
 function f(n: u8): u8 { §switch (n) { case 1: return 1; } return 0; }
 --- this `switch` has no `default` at its end
-=== T0503 try em método
+=== T0503 try em método, com correção
 function f(s: string): void { const a = §try s.trim(); }
 --- `trim` does not throw, so it needs no `try`
-=== T0501 readLine sem try
+=== T0501 readLine sem try, com correção
 function f(): void { const a = §readLine(); }
 --- `readLine` can throw `ReadFailed`, so the call needs `try`
-=== T0502 readText em função exportada
+=== T0502 readText em função exportada, com correção
 export function f(): string uses fs.read { return try §readText("a"); }
 --- `readText` can throw `ReadFailed`, which `f` does not declare
-=== T0502 writeText em função exportada
+=== T0502 writeText em função exportada, com correção
 export function f(): void uses fs.write { try §writeText("a", "b"); }
 --- `writeText` can throw `WriteFailed`, which `f` does not declare
-=== T0601 readAll sem uses
+=== T0601 readAll sem uses, com correção
 export function f(): string throws ReadFailed { return try §readAll(); }
 --- `readAll` uses `io.in`, which `f` does not declare
-=== T0601 args sem uses
+=== T0601 args sem uses, com correção
 export function f(): string[] { return §args(); }
 --- `args` uses `os.args`, which `f` does not declare
-=== T0601 readText sem uses
+=== T0601 readText sem uses, com correção
 export function f(): string throws ReadFailed { return try §readText("a"); }
 --- `readText` uses `fs.read`, which `f` does not declare
-=== T0601 writeText sem uses
+=== T0601 writeText sem uses, com correção
 export function f(): void throws WriteFailed { try §writeText("a", "b"); }
 --- `writeText` uses `fs.write`, which `f` does not declare
 === T0306 switch que nem sempre devolve
@@ -520,7 +520,7 @@ function of(Array: u8, max: u8, parse: u8): u8 { const args = Array; const Math 
 function parse(a: u8): u8 { return a; }
 function readAll(): u8 { return parse(1); }
 function trim(p: P): u8 { return p.interface + p.null + p.for + p.of + readAll(); }
-=== T0501 checked sem try
+=== T0501 checked sem try, com correção
 function f(a: u32): u32 { return §checked(a + a); }
 --- `checked` can throw `Overflow`, so it needs `try`
 === T0508 checked sem conta que falhe
@@ -538,7 +538,7 @@ function f(b: i32): void { try { const c = try checked(b / b); } catch (e) { §s
 === T0505 divisão sem sinal não estoura
 function f(a: u32): void { try { const c = try checked(a / a); } catch (e) { switch (e.kind) { case "DivisionByZero": break; case §"Overflow": break; } } }
 --- nothing in this `try` throws `Overflow`
-=== T0502 erro de checked não declarado
+=== T0502 erro de checked não declarado, com correção
 function f(a: u32): u32 throws Overflow { const c: u8 = try §checked(u8(a) + 1); return u32(c); }
 --- `checked` can throw `OutOfRange`, which `f` does not declare
 === T0305 checked com dois argumentos
@@ -550,7 +550,7 @@ function f(): u32 throws Overflow { return try §checked(); }
 === T0102 atribuição em checked
 function f(a: u32): void throws Overflow { let t: u32 = a; try checked(t §+= 1); }
 --- found `+=`, expected `)`
-=== T0503 try dentro de checked em função que não lança
+=== T0503 try dentro de checked em função que não lança, com correção
 function g(a: u32): u32 { return a; }
 function f(a: u32): u32 throws Overflow { return try checked(a + §try g(a)); }
 --- `g` does not throw, so it needs no `try`

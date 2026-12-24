@@ -211,7 +211,19 @@ function keepUntried(ref m: Compiler, errors: u64): void {
   } else if ((errors & ~m.throwsMask) !== 0) {
     f.vague = true;
   }
+  m.silent = m.silent || (target === null && f.kind === FUNCTION_LITERAL && breaksPromise(m, f, errors));
   keepRejection(ref m);
+}
+
+// The literal f was already rejected because of these errors: no try would make it right.
+function breaksPromise(m: Compiler, f: Func, errors: u64): boolean {
+  for (let entry: Demand | null = m.demands; entry !== null; entry = entry.next) {
+    if (entry.at === f.at && (errors & ~functionOf(m, entry.wanted)!.throwsMask) !== 0
+      && !keepsPromise(m, functionOf(m, entry.found)!, functionOf(m, entry.wanted)!, entry.part)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Errors that must be caught here or be allowed to leave the function.
@@ -224,6 +236,7 @@ function mayThrow(ref m: Compiler, errors: u64, n: Node): void {
     const undeclared: u64 = errors & ~m.throwsMask;
     const name: u64 = m.func!.name;
     const thrown: boolean = n.kind === S_THROW;
+    mendThrows(ref m, undeclared);
     describeWritten(ref m, 502, n, thrown ? "this throws %2e, which %3n does not declare"
       : "%1k can throw %2e, which %3n does not declare", undeclared, name);
     keepRejection(ref m);
@@ -526,6 +539,7 @@ function flowExpression(ref m: Compiler, ref n: Node): void throws Limit {
       return;
     }
     if (call === null) { // a method, which never throws
+      mendTried(ref m, n.at);
       describe(ref m, 503, n.at, "this does not throw, so it needs no `try`", 0, 0, 0);
       keepRejection(ref m);
     } else {
@@ -603,6 +617,7 @@ function flowChecked(ref m: Compiler, ref n: Node, tried: Node | null): void thr
     return;
   }
   if (tried === null) {
+    mendTry(ref m, n);
     describe(ref m, 501, n.at, "%1n can throw %2e, so it needs `try`", n.value, errors, 0);
     keepUntried(ref m, errors);
   } else {
@@ -649,9 +664,6 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
   } else if (calleeOf(call) === null) { // a conversion to a type parameter
     const argument = call.first!.first!;
     try flowExpression(ref m, ref argument);
-  } else if (calleeOf(call) === null) { // a conversion to a type parameter
-    const argument = call.first!.first!;
-    try flowExpression(ref m, ref argument);
   } else {
     const f = calleeOf(call)!;
     let parameter: Symbol | null = f.params;
@@ -686,6 +698,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
   }
   if (errors !== 0) {
     if (tried === 0) { // who writes the try will see what else is missing
+      mendTry(ref m, call);
       describeWritten(ref m, 501, call, "%1k can throw %2e, so the call needs `try`", errors, 0);
       keepUntried(ref m, errors);
     } else {
@@ -693,6 +706,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
     }
   } else if (tried !== 0 && !inInstance(m)) {
     const token: u64 = tokenAt(m, call.at);
+    mendTried(ref m, tried);
     describe(ref m, 503, tried, "%1k does not throw, so it needs no `try`", token, 0, 0);
     m.silent = isUnsure(m, call);
     keepRejection(ref m);
@@ -700,6 +714,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
   if ((effects & ~m.usesMask) !== 0) {
     const undeclared: u64 = effects & ~m.usesMask;
     const caller: u64 = m.func!.name;
+    mendUses(ref m, m.func!, undeclared);
     describeWritten(ref m, 601, call, "%1k uses %2u, which %3n does not declare", undeclared, caller);
     keepRejection(ref m);
     m.usesMask = m.usesMask | undeclared; // each effect is told once

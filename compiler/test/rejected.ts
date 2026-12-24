@@ -1,6 +1,8 @@
 // Confere o código e a posição exata de cada erro de compilação de rejected.txt e, de Types-1 e Types-2,
 // de rejected-1.txt e rejected-2.txt. Onde o erro traz a correção, ela é aplicada, e o programa precisa ser aceito: em
-// T0417 e T0418, menos nos casos "sem correção", e nos de T0203 e T0302 "com correção".
+// T0417 e T0418, menos nos casos "sem correção", e nos que terminam em "com correção". Se ela faz o compilador
+// acusar outro erro em quem chama, o caso diz qual: "com correção e depois T0601", que a segunda correção resolve,
+// ou "com correção e depois T0501 sem correção", quando a norma não dá correção para o segundo.
 // A semente aceita a marca ref na chamada sem conferir: para ela, esses casos são válidos.
 // O erro precisa estar entre os que o compilador acusa, que podem ser mais de um: errors.txt confere listas inteiras.
 // Linhas "--- " no fim de um caso: a mensagem e a posição relacionada. A semente tem as próprias.
@@ -30,7 +32,9 @@ for (const text of cases) {
   else if (!source.includes("function main") && !source.includes("function §main")) source += "\nexport function main(): void { }\n";
 
   let expected = "";
-  const hasFix = code === "T0203" || code === "T0302" ? title.endsWith(", com correção") : (code === "T0417" || code === "T0418") && !title.endsWith(", sem correção");
+  const marked = title.match(/, com correção(?: e depois (T\d{4})( sem correção)?)?$/);
+  const hasFix = marked !== null || ((code === "T0417" || code === "T0418") && !title.endsWith(", sem correção"));
+  const [, second, stays] = marked ?? [];
   if (code !== "ok") {
     const before = source.split("§", 1)[0]!;
     const line = before.split("\n").length;
@@ -55,8 +59,17 @@ for (const text of cases) {
       else if (report.fix) {
         const fixed = applyFix(Buffer.from(variant), report.fix, file);
         writeFileSync(file, fixed);
-        const again = spawnSync(compiler, ["check", file], { encoding: "utf8", timeout: 10_000 });
-        if (again.status !== 0) actual += `; corrigido: ${again.stderr}${fixed}`;
+        let again = spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8", timeout: 10_000 });
+        if (second !== undefined && again.status === 1) {
+          const left = reportsOf(again.stdout);
+          const next = left[0]!.fix;
+          if (left.length !== 1 || left[0]!.code !== second || (next === undefined) !== (stays !== undefined)) actual += `; e depois: ${again.stdout}`;
+          else if (next) {
+            writeFileSync(file, applyFix(fixed, next, file));
+            again = spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8", timeout: 10_000 });
+          }
+        } else if (second !== undefined) actual += "; sem o segundo erro";
+        if (again.status !== 0 && !stays) actual += `; corrigido: ${again.stdout}${fixed}`;
       }
     }
     if (actual !== expected) {

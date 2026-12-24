@@ -1000,6 +1000,7 @@ interface Compiler {
   signatures: boolean; // find what literals change
   repairName: u64; // of the function to call in the correction
   repairText: string;
+  mend: Mend | null; // the correction, if repair is REPAIR_MEND
   hole: u64; // type of what a call still has to find
   instances: u64; // how many functions were made from generic ones
   sameErrors: boolean; // two errors have the same name, in different files
@@ -1166,6 +1167,7 @@ function blankCompiler(): Compiler {
     signatures: false,
     repairName: 0,
     repairText: "",
+    mend: null,
     hole: 0,
     instances: 0,
     sameErrors: false,

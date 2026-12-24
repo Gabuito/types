@@ -182,6 +182,7 @@ function rawInstruction(ref m: Compiler, c: ref u8[], ref f: Func): void throws 
   const operation: u64 = name - FIRST_OPCODE;
   if (operation === RAW_CRC32 && (f.usesDeclared & USES_SSE42) === 0) {
     const caller: u64 = f.name;
+    mendUses(ref m, f, USES_SSE42);
     try rejectToken(ref m, 601, "%1k uses `cpu.sse42`, which %2n does not declare", caller);
   }
   advance(ref m);

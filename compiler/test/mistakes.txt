@@ -381,9 +381,13 @@ function inside(a: u32): u32 throws Low‹¦ | High› {
   if (a > 9) { throw new §High(); }
   return a;
 }
+function small(a: u32): u32 throws High {
+  if (a > 99) { throw new High(); }
+  return a;
+}
 export function main(): void uses io.out {
-  try { print(try inside(5)); } catch (e) {
-    switch (e.kind) { case "Low": print("baixo"); break; ‹¦case "High": print("alto"); break;› }
+  try { print(try small(try inside(5))); } catch (e) {
+    switch (e.kind) { case "Low": print("baixo"); break; case "High": print("alto"); break; }
   }
 }
 --- 5
@@ -637,8 +641,12 @@ function read(a: u32): u32 throws Empty‹¦ | Invalid› {
   if (a > 5) { throw new §Invalid({ at: a }); }
   return a;
 }
+function small(a: u32): u32 throws Invalid {
+  if (a > 99) { throw new Invalid({ at: a }); }
+  return a;
+}
 function start(a: u32): u32 {
-  try { return try read(a); } catch (e) { switch (e.kind) { ‹¦case "Invalid": ›case "Empty": return 0; } }
+  try { return try small(try read(a)); } catch (e) { switch (e.kind) { case "Invalid": case "Empty": return 0; } }
 }
 export function main(): void uses io.out { print(start(3)); }
 --- 3

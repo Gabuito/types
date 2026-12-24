@@ -38,6 +38,9 @@ function rejectExpected(ref m: Compiler, expected: string, b: u64): void throws 
 
 function expect(ref m: Compiler, kind: u64): void throws Rejected {
   if (peek(m) !== kind) {
+    if (kind === P_SEMICOLON) {
+      mendSemicolon(ref m);
+    }
     try rejectExpected(ref m, "%2p", kind);
   }
   advance(ref m);
@@ -863,6 +866,7 @@ function parseTry(ref m: Compiler): Node throws Rejected | Limit {
     try rejectExpected(ref m, "%2n", name);
   }
   if (m.tokens[m.token].value !== name) {
+    suggest(ref m, m.token, [name]);
     try rejectToken(ref m, 201, "found %1k, but the name in this `catch` is %2n", name);
   }
   advance(ref m);

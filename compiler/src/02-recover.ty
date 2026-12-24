@@ -21,6 +21,7 @@ interface Rejection {
   readonly repairAt: u64;
   readonly repairName: u64;
   readonly repairText: string;
+  readonly mend: Mend | null;
   readonly repairFunction: Func | null;
   readonly listed: Case | null;
   readonly func: Func | null;
@@ -56,6 +57,7 @@ function keepRejection(ref m: Compiler): void {
       repairAt: m.repairAt,
       repairName: m.repairName,
       repairText: m.repairText,
+      mend: m.mend,
       repairFunction: m.repairFunction,
       listed: m.listed,
       func: m.func,
@@ -73,6 +75,7 @@ function keepRejection(ref m: Compiler): void {
   m.repairAt = 0;
   m.repairName = 0;
   m.repairText = "";
+  m.mend = null;
   m.repairFunction = null;
   m.listed = null;
   m.blamed = 0;
@@ -98,6 +101,7 @@ function takeRejection(ref m: Compiler, ref one: Rejection): void {
   m.repairAt = one.repairAt;
   m.repairName = one.repairName;
   m.repairText = one.repairText;
+  m.mend = one.mend;
   m.repairFunction = one.repairFunction;
   m.listed = one.listed;
   m.func = one.func;

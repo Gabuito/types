@@ -16,7 +16,7 @@ const { values: options } = parseArgs({
   options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "3000" } },
 });
 const root = resolve(import.meta.dirname, "../..");
-const compiler = join(root, "build/linux-x64/types0");
+const compiler = join(root, "build/linux-x64/types");
 const seedCompiler = join(root, "build/seed/types0");
 const folder = mkdtempSync(join(tmpdir(), "types-mutate-"));
 const cases = (name: string) => readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== .*\n/m).slice(1).map((text) => {

@@ -3,8 +3,8 @@
 Um compilador completo de [Types-1](../docs/types-1.md), escrito em [Types-0](../docs/types-0.md). Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
 
 ```
-bash compiler/build.sh      # precisa só do NASM; gera build/linux-x64/types0 e build/windows-x64/types0.exe
-build/linux-x64/types0 run programa.ty
+bash compiler/build.sh      # precisa só do NASM; gera build/linux-x64/types e build/windows-x64/types.exe
+build/linux-x64/types run programa.ty
 compiler/test.sh            # testes próprios, alguns minutos
 ```
 
@@ -113,4 +113,4 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `heap.ts` | O coletor sozinho: quatro áreas em quatro threads do sistema, com um milhão de coletas em cada uma |
 | `host.ts` | Argumentos, arquivos, saída de erro e execução de outro programa |
 
-`programs.ts`, `fuzz.ts`, `host.ts` e `heap.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três primeiros usam `types0.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.
+`programs.ts`, `fuzz.ts`, `host.ts` e `heap.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três primeiros usam `types.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.

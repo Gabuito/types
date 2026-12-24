@@ -68,10 +68,10 @@ for (const [platform, folder, exe] of [
     if (!preview) throw new Error(`não há compilador para ${platform}`);
     continue;
   }
-  const content = readFileSync(join(root, "build", folder, `types0${exe}`));
+  const content = readFileSync(join(root, "build", folder, `types${exe}`));
   const sha256 = createHash("sha256").update(content).digest("hex");
   if (sha256 !== results.compilerSha256) throw new Error(`build/${folder} não é o arquivo que foi testado`);
-  const name = `types0-${version}-${folder}${exe}`;
+  const name = `types-${version}-${folder}${exe}`;
   writeFileSync(join(out, name), content);
   files.push(name);
   sums += `${sha256}  ${name}\n`;

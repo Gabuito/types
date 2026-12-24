@@ -429,7 +429,7 @@ function report(m: ref u64[], s: ref readonly u8[], json: boolean): void throws 
 }
 
 function reportLimit(what: u64): void uses io.err {
-  writeError("types0: not supported by this compiler: ");
+  writeError("types: not supported by this compiler: ");
   writeError(limitTitle(what));
   writeError("\n");
 }
@@ -667,11 +667,11 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
 }
 
 function usage(): void uses io.err {
-  writeError("types0 check file.ty [--json]\ntypes0 build file.ty -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes0 run   file.ty [--debug-alloc]\ntypes0 signatures file.ty [--json]\n");
+  writeError("types check file.ty [--json]\ntypes build file.ty -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   file.ty [--debug-alloc]\ntypes signatures file.ty [--json]\n");
 }
 
 function fileError(what: string, path: ref readonly u8[]): void uses io.err {
-  writeError("types0: cannot ");
+  writeError("types: cannot ");
   writeError(what);
   writeError(" ");
   writeError(path);

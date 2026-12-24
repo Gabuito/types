@@ -36,8 +36,8 @@ for (const entry of readdirSync(out, { recursive: true, withFileTypes: true })) 
 }
 
 for (const [target, compiler] of [
-  ["linux-x64", "types0"],
-  ["windows-x64", "types0.exe"],
+  ["linux-x64", "types"],
+  ["windows-x64", "types.exe"],
 ] satisfies [Target, string][]) {
   mkdirSync(join(out, "build", target), { recursive: true });
   cpSync(join(root, "build", target, compiler), join(out, "build", target, compiler));

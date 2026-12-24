@@ -95,7 +95,8 @@ product     = unary { ( "*" | "/" | "%" ) unary } ;
 unary       = ( "-" | "!" | "~" ) unary | "try" call | postfix ;
 postfix     = primary [ "[" expr "]" | "." "length" ] ;
 primary     = literal | IDENT | call | "(" expr ")" ;
-call        = ( IDENT | scalar ) [ "<" scalar ">" ] "(" [ expr { "," expr } ] ")" ;
+call        = ( IDENT | scalar ) [ "<" scalar ">" ] "(" [ arg { "," arg } ] ")" ;
+arg         = "ref" IDENT | expr ;
 literal     = INT | FLOAT | STRING | "true" | "false" ;
 
 rawFunction = [ "export" ] "raw" "x64" "function" IDENT "(" [ rawParam { "," rawParam } ] ")"
@@ -116,7 +117,8 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 - `/` e `%` em inteiros truncam em direção a zero. Divisor zero causa `D0003`. O menor inteiro dividido por `-1`, com `/` ou `%`, causa `D0002`.
 - `<<` descarta os bits que saem. `>>` repete o sinal nos tipos com sinal e insere zeros nos demais. O deslocamento é um inteiro do mesmo tipo do valor; se for negativo ou maior ou igual à largura do tipo, `D0005`.
 - Em `f64`, `+`, `-`, `*` e `/` seguem o IEEE 754 e nunca causam defeito. `%` não existe para `f64`. O compilador não reordena nem funde operações.
-- `===` e `!==` valem para números e `boolean`, não para `string` nem vetores.
+- `===` e `!==` valem para números e `boolean`, não para `string` nem vetores. Os dois lados têm o mesmo tipo, e nada é convertido para comparar. `==` e `!=` não existem.
+- `class Nome extends Error {}` é a única forma de `class` e de `extends`. Não há herança: um erro não é subtipo de outro nem de `Error`, que não é um tipo utilizável, e o `catch` compara só o nome exato.
 - O `-` unário não existe para tipos sem sinal.
 
 ### Nomes e fluxo
@@ -136,6 +138,7 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 - Um valor `own` recém-criado por uma chamada só pode iniciar uma `const`, ser devolvido por `return` ou ser passado a um parâmetro `own`. Ignorá-lo, passá-lo a um `ref` ou usá-lo em `?:` é `T0302`. Também são `T0302` um `own` em `let` e `const b = a` com `a` do tipo `own`.
 - Em uma chamada, um argumento `own` conta como consumido a partir da sua posição: em `f(a, a.length)`, o segundo uso é `T0411`. Se um argumento seguinte lançar, o compilador libera os `own` já avaliados.
 - Passá-la a um parâmetro `ref` a empresta durante a chamada. Na mesma chamada, um vetor emprestado por `ref` não pode aparecer em outro argumento. Por `ref readonly`, os outros argumentos podem lê-lo, como em `a.length` ou `a[0]`, e emprestá-lo por `ref readonly`, mas não consumi-lo nem emprestá-lo por `ref`. A violação é `T0415`.
+- **Marca de mutação:** um argumento passado a um parâmetro `ref T[]` leva `ref` também na chamada, como em `try readInput(ref line)`. Depois da marca vem só o nome de uma variável ou parâmetro. Vale para toda função, inclusive as predefinidas, e também ao emprestar adiante um parâmetro `ref`. Um argumento sem marca nunca é alterado pela chamada. Assim, `ref readonly`, `own` e escalares não a levam. Falta de marca é `T0417`; marca onde não cabe, `T0418`.
 - Um parâmetro `ref` pode ser emprestado adiante, mas não consumido, devolvido nem guardado. Um `ref readonly` só pode ser emprestado como `ref readonly`.
 - Ao sair do escopo por qualquer caminho (`return`, `break`, `continue`, `throw` ou erro propagado), o compilador libera toda variável `own` ainda não consumida, na ordem inversa da declaração.
 - Se um ramo de um `if` consome uma variável e o outro não, ela conta como consumida depois da junção, e o compilador a libera no fim do ramo que não a consumiu. Um `if` sem `else` tem um `else` vazio. Ramos que saem da função ou do laço não participam da junção. A mesma regra vale entre os `case` de um `catch` e o bloco `try`.
@@ -143,7 +146,7 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 
 ### Erros
 
-- `class Nome extends Error {}` declara um erro. Em Types-0 ele não tem campos nem mensagem. `OutOfMemory`, `ReadFailed`, `WriteFailed` e `RunFailed` são predefinidos.
+- `class Nome extends Error {}` declara um erro. Em Types-0 ele não tem campos nem mensagem. `OutOfMemory`, `ReadFailed`, `InputTooLong`, `WriteFailed` e `RunFailed` são predefinidos.
 - O compilador deduz os erros de cada função. Uma função `export` que lança precisa declará-los em `throws`; nas outras a declaração é opcional. Se houver declaração, todo erro que pode sair precisa estar nela.
 - A declaração é o contrato: quem chama precisa tratar todos os erros declarados, mesmo que o corpo lance menos. O que foi deduzido só vale para funções sem declaração.
 - Toda chamada que pode lançar exige `try` antes dela, inclusive dentro de um bloco `try`. `try` antes de uma chamada que não lança é erro.
@@ -164,10 +167,28 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 | `free(x)` | | Libera e consome um `own` |
 | `print(x)` | `io.out` | Escreve `x` e um `LF`, também no Windows. `x` é inteiro em decimal, `boolean` ou `string` |
 | `write(x)` | `io.out` | O mesmo, sem o `LF` |
-| `readInput(b: ref u8[]): usize` | `io.in` | Lê da entrada padrão, sem conversão, até `b.length` bytes. Devolve quantos leu; `0` é o fim. Lança `ReadFailed` |
+| `readInput(into: ref u8[]): usize` | `io.in` | Lê **toda** a entrada que resta, sem conversão, e devolve quantos bytes leu. Lança `ReadFailed`, e `InputTooLong` se ela não couber no vetor |
+| `readInputPart(into: ref u8[]): usize` | `io.in` | Lê até encher o vetor **ou** a entrada acabar, e devolve quantos bytes leu. Só um resultado menor que `into.length` indica o fim. Lança `ReadFailed` |
+| `sendOutput(data: ref readonly u8[]): void` | `io.out` | Envia o que estava acumulado e depois `data`. Só retorna quando tudo foi aceito pelo sistema. Lança `WriteFailed` |
 | `bitsOf(x: f64): u64` | | Os 64 bits de `x`. É a forma de comparar resultados `f64` entre linguagens |
 
-Não há impressão de `f64` em Types-0. A saída pode ser acumulada na memória, mas é enviada antes de o processo terminar, inclusive em um defeito. Falha ao escrever na saída ou na saída de erro é ignorada.
+Não há impressão de `f64` em Types-0. A saída pode ser acumulada na memória, mas é enviada antes de o processo terminar, inclusive em um defeito.
+
+**Entrada cortada.** Um programa que lê só o começo da entrada e segue adiante dá um resultado errado sem aviso. Por isso `readInput` nunca devolve uma entrada incompleta: se sobrar um byte, lança `InputTooLong`, e o `try` e o `catch` obrigam a decidir o que fazer. Nesse caso o vetor contém o começo da entrada, e a próxima leitura continua do primeiro byte que não coube. Quem quer ler em partes usa `readInputPart`, em um laço que só termina quando ela devolve menos que o tamanho do vetor. As duas esperam a entrada acabar ou o vetor encher; nenhuma para no fim de uma linha.
+
+### Falha ao gravar a saída
+
+`print`, `write` e `writeOutput` não lançam erro, mas uma saída perdida nunca parece sucesso:
+
+- Se a saída não puder ser gravada, o processo termina com o código **106**, sem executar `catch`, e escreve `output failed` na saída de erro. Isso ocorre quando a falha é percebida: em uma dessas chamadas ou ao enviar o que restou, no fim. Vale também se `main` já devolveu outro código.
+- Se quem lia a saída fechou o pipe, como em `programa | head -1`, o código também é 106, mas nada é escrito na saída de erro, porque parar de ler costuma ser intencional. No Linux o programa não é encerrado por `SIGPIPE`.
+- Uma gravação parcial ou interrompida por um sinal continua de onde parou e não é falha. Uma saída fechada antes de o programa começar só é falha se houver algo a escrever.
+- Um defeito mantém o código 101, mesmo que a saída também falhe.
+- `runProgram` envia o que estava acumulado antes de iniciar o outro programa. Se isso falhar, o código é 106 e o programa não é iniciado.
+
+Quem quer tratar a falha usa `try sendOutput(data)`. Se ela lançar, o que não foi enviado é descartado, e a falha conta como tratada: o código de saída é o de `main`, a menos que outra gravação falhe depois. Com um texto vazio, `sendOutput` só envia o que estava acumulado.
+
+Uma falha ao escrever na saída de erro é ignorada, porque não há onde avisar.
 
 ### Argumentos, arquivos e processos
 
@@ -198,6 +219,7 @@ Todo programa tem `export function main()`, sem parâmetros e sem `throws`. O re
 | 102 | CPU sem um recurso exigido |
 | 103 | `types0 run` com programa que não compila |
 | 104 | `types0 run` com recurso não implementado ou limite interno excedido |
+| 106 | Saída que não pôde ser gravada |
 
 ### Defeitos
 
@@ -240,9 +262,11 @@ raw x64 function crc32cStep(crc: u32 in eax, byte: u8 in dl): u32 in eax
 types0 check arquivo.ty [--json]
 types0 build arquivo.ty -o saida [--target linux-x64 | windows-x64] [--debug-alloc] [--json]
 types0 run   arquivo.ty [--debug-alloc]
+types0 signatures arquivo.ty [--json]
 ```
 
 - `check` e `build` saem com 0 em sucesso, 1 se o programa tem erro, 2 em erro de uso ou de arquivo e 3 se o programa usa um recurso de Types-0 que o compilador não implementa ou passa de um limite interno dele. `run` sai com o código do programa, ou com 103 ou 104.
+- `signatures` sai com os códigos de `check`. Ver [Assinaturas completas](#assinaturas-completas).
 - Um programa válido nunca é recusado com 1. Um compilador completo implementa todos os recursos, então só usa 3 e 104 para limites internos, que precisam estar documentados.
 - Sem `--target`, vale o sistema em que o compilador roda. O compilador de um sistema gera binários para os dois.
 - O mesmo programa e as mesmas opções geram sempre o mesmo binário, byte a byte.
@@ -255,7 +279,30 @@ O compilador pode parar no primeiro erro. As mensagens vão para a saída de err
 {"code":"T0412","at":"primes.ty:12:3","error":"use_after_free","message":"composite"}
 ```
 
-Linha e coluna começam em 1, e a coluna conta bytes. `code`, `at` e `error` são estáveis e podem ser testados. `message` é livre.
+Linha e coluna começam em 1, e a coluna conta bytes. `code`, `at` e `error` são estáveis e podem ser testados. O texto de `message` pode mudar, mas não o que ele informa. Ele é uma frase curta, em inglês, que diz **qual** nome ou tipo causou o erro e **por que** ele é recusado. Só o nome não basta:
+
+| Código | Precisa informar | Exemplo |
+| --- | --- | --- |
+| `T0102` | O que foi encontrado e o que era esperado | ``found `}`, expected `;` `` |
+| `T0203` | Se o nome é `const`, `ref readonly`, texto ou constante global | `` `text` is `ref readonly`, so it can only be read `` |
+| `T0302` | O tipo encontrado e o esperado | ``found `u32`, expected `usize` `` |
+| `T0303` | O valor, o tipo e os limites dele | ``300 does not fit in `u8` (0 to 255)`` |
+| `T0305` | Quantos argumentos vieram e quantos são precisos | `` `copy` takes 3 arguments, found 2 `` |
+| `T0411` a `T0413` | O nome e a linha em que foi consumido | `` `line` was freed on line 11 `` |
+| `T0501`, `T0502`, `T0504`, `T0505` | A função, se houver, e os erros | `` `readInput` can throw `InputTooLong`, `ReadFailed` `` |
+| `T0601` | A função e o efeito | `` `print` uses `io.out`, which `show` does not declare `` |
+
+Os demais seguem a mesma regra. Quando outra posição ajuda a entender o erro, o objeto traz `related`, com `at` e `message`. Ela é obrigatória em `T0202` e `T0203`, com a declaração do nome, exceto se ele for predefinido:
+
+```json
+{"code":"T0203","at":"calc.ty:14:5","error":"assign_to_const","message":"`text` is `ref readonly`, so it can only be read","related":{"at":"calc.ty:9:21","message":"`text` is declared here"}}
+```
+
+Quando há uma única correção possível, o objeto traz também `fix`: em `at`, apague `remove` bytes e escreva `insert`. Aplicá-la elimina aquele erro. Em Types-0, só `T0417` e `T0418` a trazem:
+
+```json
+{"code":"T0417","at":"sum.ty:9:17","error":"missing_ref","message":"line","fix":{"at":"sum.ty:9:17","remove":0,"insert":"ref "}}
+```
 
 | Código | Nome | Quando |
 | --- | --- | --- |
@@ -278,6 +325,8 @@ Linha e coluna começam em 1, e a coluna conta bytes. `code`, `at` e `error` sã
 | `T0414` | `inconsistent_ownership` | Consumo, dentro de laço ou `try`, de variável declarada fora |
 | `T0415` | `borrow_conflict` | O mesmo vetor em um `ref` e em outro argumento |
 | `T0416` | `ref_escapes` | `ref` consumido ou devolvido |
+| `T0417` | `missing_ref` | Argumento de um parâmetro `ref` sem a marca |
+| `T0418` | `unneeded_ref` | Marca em argumento de um parâmetro que não é `ref` |
 | `T0501` | `missing_try` | Chamada que lança sem `try` |
 | `T0502` | `undeclared_error` | Erro ausente de `throws` |
 | `T0503` | `unneeded_try` | `try` em chamada que não lança |
@@ -290,6 +339,7 @@ Linha e coluna começam em 1, e a coluna conta bytes. `code`, `at` e `error` sã
 A posição é a do uso que causou o erro:
 
 - Em `T0413`, é a do segundo `free`.
+- Em `T0417`, é o início do argumento. Em `T0418`, é a palavra `ref`, e `remove` a cobre até o nome.
 - Em `T0302` por contexto, é o início da expressão. Por operador com lados de tipos diferentes, é o operador.
 
 Outros casos:
@@ -298,6 +348,26 @@ Outros casos:
 - Declarar um nome igual a uma palavra da gramática é `T0102`. Igual a uma função ou a um erro predefinido, é `T0202`.
 - Um literal que não cabe em nenhum tipo é `T0303`.
 - Um retorno como `0 | 2` fora de `main` é `T0302`.
+
+### Assinaturas completas
+
+Uma função interna não precisa declarar erros e efeitos, então o texto dela não conta tudo o que ela pode fazer. `types0 signatures` mostra a assinatura inteira de cada função, com o que foi deduzido, na ordem do arquivo e na saída padrão:
+
+```
+calc.ty:31:1: function factor(text: ref readonly u8[], size: usize, at: ref usize[]): i64 throws DivisionByZero | InvalidNumber
+calc.ty:80:1: export function main(): 0 | 1 uses io.in, io.out
+```
+
+- Cada linha depois da posição é uma assinatura válida em Types. Copiá-la para o código não muda o programa.
+- Erros e efeitos aparecem em ordem alfabética. Se a função os declara, aparece o que foi declarado, porque é isso que vale para quem chama.
+- Funções predefinidas não aparecem. As `raw x64` aparecem com os registradores.
+- Se o programa tem erro, a saída é a de `check`, e nenhuma assinatura é escrita.
+
+Com `--json`, há um objeto por linha. `deduced` lista o que não está escrito no código:
+
+```json
+{"function":"factor","at":"calc.ty:31:1","signature":"function factor(text: ref readonly u8[], size: usize, at: ref usize[]): i64 throws DivisionByZero | InvalidNumber","throws":["DivisionByZero","InvalidNumber"],"uses":[],"deduced":["throws"]}
+```
 
 ### Alocação em teste
 
@@ -313,3 +383,13 @@ Coletor de lixo, `struct`, classes, interfaces, genéricos, uniões, `null`, `un
 ## 9. Mudanças
 
 Uma dúvida ou contradição neste texto é um defeito dele. A correção entra no mesmo pull request que muda o compilador ou os testes, ou antes. Códigos de erro e de saída já publicados não mudam de significado.
+
+| Data | Mudança | O que fazer |
+| --- | --- | --- |
+| 2026-12-24 | A marca `ref` passa a ser obrigatória na chamada | Aplicar o `fix` de cada `T0417`. Vale a partir do pull request que migra o compilador e os testes. A semente, que só compila o compilador, aceita a marca e não a confere |
+| 2026-12-24 | Comando `signatures` | Nada |
+| 2026-12-24 | `readInput` lê a entrada inteira e lança `InputTooLong`. O comportamento anterior passa a ser `readInputPart` | Tratar o erro novo, ou trocar o nome onde a leitura é em partes |
+| 2026-12-24 | Falha ao gravar a saída termina com 106, em vez de ser ignorada | Usar `sendOutput` onde ela deve ser tratada |
+| 2026-12-24 | `message` informa o motivo, e há o campo `related` | Nada |
+
+Uma mudança desta tabela vale a partir do pull request que a implementa. Os da entrada, da saída e das mensagens vêm depois do que migra a marca `ref`.

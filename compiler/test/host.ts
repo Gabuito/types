@@ -66,13 +66,15 @@ expect("gravar em pasta", host(["w", folder]), [3, "", ""]);
 expect("gravar em pasta ausente", host(["w", join(folder, "nada", "x")]), [3, "", ""]);
 expect("gravar texto", host(["w", at("texto")]), [0, "", ""]);
 expect("texto gravado", readFileSync(at("texto"), "utf8"), "novo");
+// Um disco do Windows montado no WSL pode mostrar todo arquivo como executável.
+writeFileSync(at("sonda"), "", { mode: 0o644 });
+const allExecutable = !windows && (statSync(at("sonda")).mode & 0o111) !== 0;
+const noPermission = "neste disco, um arquivo comum criado pelo Node já nasce executável";
 if (!windows) {
   expect("ler dispositivo", host(["p", "/dev/zero"]), [2, "", ""]);
   expect("gravar em disco cheio", host(["w", "/dev/full"]), [3, "", ""]);
-  // Um disco do Windows montado no WSL pode mostrar todo arquivo como executável.
-  writeFileSync(at("sonda"), "", { mode: 0o644 });
-  if (statSync(at("sonda")).mode & 0o111) {
-    skip("permissão de execução", "neste disco, um arquivo comum criado pelo Node já nasce executável");
+  if (allExecutable) {
+    skip("permissão de execução", noPermission);
   } else {
     host(["x", program, at("executável")]);
     host(["c", program, at("comum")]);
@@ -199,9 +201,16 @@ if (process.platform !== "win32") {
     return [exit ?? failure, stderr];
   };
   expect("saída fechada antes de começar", closed("p"), [106, lost]);
+}
+if (process.platform !== "win32") {
   // Um pipe que não espera: quando enche, a gravação é parcial ou recusada.
   const fifo = at("fifo");
-  run(["mkfifo", fifo]);
+  const made = run(["env", "LC_ALL=C", "mkfifo", fifo]);
+  const refused = /Operation not (supported|permitted)/.exec(made.stderr)?.[0];
+  if (refused) skip("pipe que não espera", `este disco não aceita mkfifo: ${refused}`);
+  else await fillPipe(fifo);
+}
+async function fillPipe(fifo: string) {
   const reading = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
   const writing = openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK);
   const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader, writer] : [writer];
@@ -268,7 +277,8 @@ if (!windows) {
   text("readText de dispositivo", ["ler", "/dev/zero"], "", 2, "");
   text("writeText em disco cheio", ["copiar", at("dados é"), "/dev/full"], "", 3, "");
   text("writeText sem execução", ["copiar", texts, at("cópia do programa")], "", 0, "");
-  expect("writeText e a permissão de execução", statSync(at("cópia do programa")).mode & 0o111, 0);
+  if (allExecutable) skip("writeText e a permissão de execução", noPermission);
+  else expect("writeText e a permissão de execução", statSync(at("cópia do programa")).mode & 0o111, 0);
 }
 
 rmSync(folder, { recursive: true });

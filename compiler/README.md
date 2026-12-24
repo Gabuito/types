@@ -57,7 +57,7 @@ O comando `run` gera os mesmos bytes que `build` gravaria e os executa como outr
 
 O coletor está em `runtime/heap.inc`, e o resto do que só os programas com texto, objetos ou vetores que crescem usam, em `runtime/text.inc`. Os outros programas não levam essa parte.
 
-- **Uma área por thread.** Todo o estado do coletor fica em um registro (`HP_...`), que a thread acha pelo registrador `fs` no Linux e por um lugar de `TlsAlloc` no Windows. Uma coleta só olha para a pilha, os registradores e a área da própria thread.
+- **Uma área por thread.** Todo o estado do coletor fica em um registro (`HP_...`), que a thread acha pelo meio padrão do sistema: no Linux, uma variável de thread do executável, na palavra logo antes de onde `fs` aponta; no Windows, um lugar de `TlsAlloc`. Os dois servem também com uma biblioteca C no mesmo processo. No Linux, `D_TLS` = 1 avisa que `fs` é dela; sem isso, o runtime faz o bloco da thread. Uma coleta só olha para a pilha, os registradores e a área da própria thread.
 - **Marcar e liberar, sem mover.** Blocos de 64 KB têm objetos de um só tamanho e um mapa de bits. A pilha é lida de forma conservadora: uma palavra igual ao endereço de um objeto o mantém vivo. Dentro dos objetos, as referências são conhecidas.
 - **Pilha de marcação de tamanho fixo.** Se ela encher, o coletor percorre de novo o que já marcou, até não faltar nada.
 - **Endereços de fora da área,** como os literais de texto, não são seguidos nem marcados.
@@ -111,7 +111,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, também depois de aplicado cada `fix`. Nos de Types-0, com a mesma posição, o mesmo código e o mesmo nome de erro da semente, menos onde ela recusa a sintaxe ou o código usa uma palavra que Types-1 reservou (os nomes que ele já traz prontos, como `args`, são trocados antes por um que ninguém conhece); o teste mostra quantos foram, por motivo. Nos de Types-1, um programa que ainda é aceito roda e precisa terminar bem |
 | `numbers.ts` | A escrita e a leitura de mais de 500 mil números `f64`, comparadas com as do Node |
 | `collector.ts` | O coletor em programas da Types: mais de 10 GiB de lixo em ciclos, com pico de até 64 MiB, uma lista de 10 milhões de objetos e um vetor de 10 milhões de `f64` |
-| `heap.ts` | O coletor sozinho: quatro áreas em quatro threads do sistema, com um milhão de coletas em cada uma |
+| `heap.ts` | O coletor sozinho: quatro áreas em quatro threads do sistema, com um milhão de coletas em cada uma, primeiro sem a biblioteca C e depois junto com ela |
 | `host.ts` | Argumentos, arquivos, saída de erro e execução de outro programa |
 
 `programs.ts`, `fuzz.ts`, `host.ts` e `heap.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três primeiros usam `types.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.

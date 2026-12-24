@@ -1219,3 +1219,171 @@ function f(s: u8[]): u8[] { try { return try s.map((x) => try checked(x + 1)); }
 === T0501 checked com contas nos argumentos de um valor de função
 function f(g: (x: u8) => u8, n: u8): u8 { return §checked(g(n + 1)); }
 --- `checked` can throw `Overflow`, so it needs `try`
+=== T0302 função como valor: resto
+function g(): void { }
+function f(a: f64): f64 { return a §% g; }
+--- found `f64` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: resto, à esquerda
+function g(): void { }
+function f(a: f64): f64 { return g §% a; }
+--- found `() => void` and `f64`, expected the same type on both sides
+=== T0302 função como valor: soma
+function g(): void { }
+function f(a: u32): u32 { return a §+ g; }
+--- found `u32` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: soma com literal
+function g(): void { }
+function f(a: u32): u32 { return g §+ 1; }
+--- found `() => void` and a number, expected the same type on both sides
+=== T0302 função como valor: deslocamento
+function g(): void { }
+function f(a: u32): u32 { return a §<< g; }
+--- found `u32` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: e de bits
+function g(): void { }
+function f(a: u32): u32 { return a §& g; }
+--- found `u32` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: soma de texto
+function g(): void { }
+function f(a: string): string { return a §+ g; }
+--- found `string` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: modelo
+function g(): void { }
+function f(a: string): string { return `${§g}`; }
+--- found `() => void`, expected a number, `boolean` or `string`
+=== T0302 função como valor: ordem
+function g(): void { }
+function f(a: u32): boolean { return a §< g; }
+--- found `u32` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: igualdade com número
+function g(): void { }
+function f(a: u32): boolean { return a §=== g; }
+--- found `u32` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: igualdade entre funções
+function g(): void { }
+function f(): boolean { return g §=== g; }
+--- the operator `===` does not exist for `() => void`
+=== T0302 função como valor: igualdade com null
+function g(): void { }
+function f(): boolean { return g §!== null; }
+--- this is `() => void` here, so comparing it with `null` does nothing
+=== T0302 função como valor: negação
+function g(): void { }
+function f(): boolean { return !§g; }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: sinal
+function g(): void { }
+function f(): u32 { return §-g; }
+--- the operator `-` does not exist for `() => void`
+=== T0302 função como valor: complemento
+function g(): void { }
+function f(): u32 { return §~g; }
+--- the operator `~` does not exist for `() => void`
+=== T0302 função como valor: lado direito de &&
+function g(): void { }
+function f(a: boolean): boolean { return a && §g; }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: lado esquerdo de barra dupla
+function g(): void { }
+function f(a: boolean): boolean { return §g || a; }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: índice
+function g(): void { }
+function f(a: u32[]): u32 { return a[§g]; }
+--- found `() => void`, expected `usize`
+=== T0302 função como valor: vetor indexado
+function g(): void { }
+function f(): u32 { return §g[0]; }
+--- found `() => void`, expected `string` or the name of an array
+=== T0311 função como valor: length
+function g(): void { }
+function f(): usize { return g.§length; }
+--- `() => void` has no field `length`
+=== T0302 função como valor: if
+function g(): void { }
+function f(): void { if (§g) { } }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: while
+function g(): void { }
+function f(): void { while (§g) { } }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: for
+function g(): void { }
+function f(): void { for (; §g; ) { } }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: switch
+function g(): void { }
+function f(): void { switch (§g) { default: } }
+--- found `() => void`, expected an integer, `string`, a type of texts or the tag of a union
+=== T0102 função como valor: case
+function g(): void { }
+function f(a: u32): void { switch (a) { case §g: break; default: } }
+--- found `g`, expected an integer or a string
+=== T0302 função como valor: for...of
+function g(): void { }
+function f(): void { for (const x of §g) { } }
+--- found `() => void`, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`
+=== T0302 função como valor: um lado de ? :
+function g(): void { }
+function f(a: boolean): u32 { return a §? 1 : g; }
+--- found `() => void` and a number, expected the same type on both sides
+=== T0302 função como valor: condição de ? :
+function g(): void { }
+function f(a: boolean): u32 { return §g ? 1 : 2; }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: argumento
+function g(): void { }
+function f(a: u32): void { f(§g); }
+--- found `() => void`, expected `u32`
+=== T0302 função como valor: retorno
+function g(): void { }
+function f(): u32 { return §g; }
+--- found `() => void`, expected `u32`
+=== T0302 função como valor: valor inicial
+function g(): void { }
+function f(): void { const a: u32 = §g; }
+--- found `() => void`, expected `u32`
+=== T0302 função como valor: atribuição
+function g(): void { }
+function f(): void { let a: u32 = 1; a = §g; }
+--- found `() => void`, expected `u32`
+=== T0302 função como valor: atribuição composta
+function g(): void { }
+function f(): void { let a: u32 = 1; a §+= g; }
+--- found `u32` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: atribuição à função
+function g(): void { }
+function f(): void { §g = g; }
+--- `g` is not a variable
+=== T0302 função como valor: incremento
+function g(): void { }
+function f(): void { §g++; }
+--- `g` is not a variable
+=== T0302 função como valor: conversão
+function g(): void { }
+function f(): f64 { return f64(§g); }
+--- found `() => void`, expected a number
+=== T0302 função como valor: wrap
+function g(): void { }
+function f(): u8 { return wrap<u8>(§g); }
+--- found `() => void`, expected an integer
+=== T0302 função como valor: print
+function g(): void { }
+function f(): void { print(§g); }
+--- found `() => void`, expected a number, `boolean` or `string`
+=== T0302 função como valor: elemento
+function g(): void { }
+function f(): void { const a: u32[] = [§g]; }
+--- found `() => void`, expected `u32`
+=== T0302 função como valor: tamanho de alloc
+function g(): void { }
+function f(): void { const a: own u8[] = try alloc<u8>(§g); }
+--- found `() => void`, expected `usize`
+=== T0302 função como valor: free
+function g(): void { }
+function f(a: own u8[]): void { free(§g); }
+--- found `() => void`, expected an `own` array
+=== T0302 função como valor: throw
+function g(): void { }
+function f(): void { throw §g; }
+--- only the error that a `catch` received can be thrown again, and `g` is not that

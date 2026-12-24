@@ -79,6 +79,7 @@ const seen: Record<string, number> = {};
 let failures = 0;
 const excused = { T0102: 0, "palavra reservada": 0 };
 let ran = 0;
+let renamed = 0; // entradas com uma função usada como valor
 let slow = 0;
 let fixes = 0;
 for (let i = 0; i < Number(options.count) && failures < 5; i++) {
@@ -108,8 +109,13 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   if (isOld) text = text.replace(/(?<![\w.])(args|readAll|readLine|readText|writeText|textOf|parse|checked|Math|Array|Overflow|DivisionByZero|OutOfRange)\b/g, "unknown$1");
   // Um texto de um byte vale como u8 desde Types-1, e a semente o recusa: aqui passa a ter dois.
   if (isOld) text = text.replace(/"([^"\\\n]|\\[^\n])"/g, '"$1$1"');
-  // Uma função sem chamada é um valor desde Types-2, e a semente a recusa: também vira um nome desconhecido.
-  if (isOld) for (const [, name] of text.matchAll(/\bfunction\s+([A-Za-z_]\w*)/g)) text = text.replace(new RegExp(`(?<![\\w.])${name}\\b(?!\\s*\\()`, "g"), "unknown$&");
+  // Uma função sem chamada é um valor desde Types-2, e a semente a recusa: também vira um nome que
+  // nenhum dos dois conhece. As chamadas ficam como estão. rejected-2.txt confere essas recusas.
+  if (isOld) {
+    const before = text;
+    for (const [, name] of before.matchAll(/\bfunction\s+([A-Za-z_]\w*)/g)) text = text.replace(new RegExp(`(?<!\\bfunction\\s+)(?<![\\w.])${name}\\b(?!\\s*\\()`, "g"), "unknown$&");
+    if (text !== before) renamed++;
+  }
   const file = join(folder, "case.ty");
   writeFileSync(file, text, "latin1");
   // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções.
@@ -137,5 +143,5 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   }
 }
 rmSync(folder, { recursive: true });
-console.log(`${options.count} entradas, ${failures} falhas, ${fixes} correções aplicadas, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
+console.log(`${options.count} entradas, ${failures} falhas, ${fixes} correções aplicadas, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

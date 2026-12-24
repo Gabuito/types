@@ -57,7 +57,7 @@ Quando uma verificação passa pela primeira vez, o comparador pede para incluí
 `node tools/validate.ts` exige que tudo esteja em um commit e, nesta ordem:
 
 1. confere os tipos e os testes das ferramentas, e constrói o compilador duas vezes, exigindo bytes idênticos;
-2. roda `compiler/test.sh`, com programas sorteados a partir do hash do commit;
+2. roda `compiler/test.sh`, com programas sorteados a partir do hash do commit. Nos programas estragados de Types-0, a resposta precisa ser igual à da semente, com três exceções, explicadas em [`compiler/README.md`](../compiler/README.md) e contadas na saída: sintaxe que ela não conhece, palavras reservadas depois dela e nomes de função usados como valor, que são trocados por um nome desconhecido antes da comparação;
 3. compara no Linux e depois no Wine, com 30 rodadas de medição;
 4. grava o resultado em `commits/COMMIT/` na branch [`historico`](../../../tree/historico), aprovado ou não.
 

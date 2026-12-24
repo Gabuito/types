@@ -13,7 +13,7 @@ const source = join(import.meta.dirname, "heap.c");
 const runtime = join(root, `build/seed/runtime-${wine ? "windows" : "linux"}.bin`);
 const layout = readFileSync(join(root, "compiler/runtime/layout.inc"), "utf8");
 const value = (name: string) => Number(layout.match(new RegExp(`^%define ${name}\\s+(0x[0-9a-f]+|\\d+)`, "m"))![1]);
-const options = ["-O1", ...["RT_ENTRIES", "HOST_ENTRIES"].map((name) => `-D${name}=${value(name)}`), `-DTLS_FIELD=${value("D_TLS")}`];
+const options = ["-O1", ...["ENTRY_SIZE", "RT_ENTRIES", "HOST_ENTRIES"].map((name) => `-D${name}=${value(name)}`), `-DTLS_FIELD=${value("D_TLS")}`];
 
 function test(library: boolean): number {
   const program = join(folder, `heap${library ? "-c" : ""}${exe}`);

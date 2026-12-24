@@ -563,6 +563,14 @@ export function main(): void { §TABLE.push(2); }
 const TABLE: readonly u8[] = [1, 2];
 export function main(): void { const a: u8[] = §TABLE; }
 --- T0302 found `readonly u8[]`, expected `u8[]`
+=== a pilha acaba em uma função de outro arquivo
+//// main.ty
+import { down } from "./lib/down.ty";
+export function main(): void uses io.out { print(down(["a"])); }
+//// lib/down.ty
+export function down(list: string[]): u64 { return down([list[0]]) + 1; }
+--- 101
+defect D0007 stack_overflow at lib/down.ty:1:17
 === defeito ao ler depois do fim de uma tabela
 //// main.ty
 const TABLE: readonly u8[] = [1, 2];

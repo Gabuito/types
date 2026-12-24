@@ -29,6 +29,7 @@
                                 ; of its heap. Linux: 1 = fs belongs to the C library
 %define D_MOVING    0x870       ; q: offset of the list of the addresses that are in the text, for
                                 ; the loader of host.inc: how many, and the offset of each. 0 = none
+%define D_FRAMES    0x878       ; q: offset of the list of functions for overflow.inc, 0 = none
 %define D_FREE      0x880       ; free lists, one per size class (16 classes)
 %define D_ENV       0x900       ; Linux: environment
 %define D_INBUF     0x908       ; input read before it was asked for: a u8 array,
@@ -39,7 +40,9 @@
 %define D_AHEAD     0x930       ; the array of D_INBUF when one byte is enough
 %define D_SECRET    0x940       ; 4 q: see hash.inc
 %define D_THROWN    0x960       ; the fields of the error on its way to a catch: see 05-errors.ty
+%define D_CALLER    0x990       ; rsp when the program last called the runtime
 %define D_OUTBUF    0x1000
+%define D_ALERT     0x12000     ; Linux: the stack where a stack overflow is reported, up to the end
 %define OUTBUF_SIZE 0x10000
 
 ; --- Windows imports, in IAT order ---
@@ -80,30 +83,32 @@
 %define I_TlsSetValue      0x110
 %define I_LoadLibrary      0x118
 %define I_GetProcAddress   0x120
-%define I_COUNT            37
+%define I_StackGuarantee   0x128
+%define I_COUNT            38
 
-; --- runtime entry points: offsets inside the text, 8 bytes apart ---
+; --- runtime entry points: offsets inside the text, ENTRY_SIZE bytes apart ---
+%define ENTRY_SIZE    16
 %define RT_START      0x00      ; process entry point
-%define RT_RUN        0x08      ; runner entry: rsi = environment (Linux)
-%define RT_WRITE_I64  0x10      ; rax
-%define RT_WRITE_U64  0x18      ; rax
-%define RT_WRITE_BOOL 0x20      ; rax
-%define RT_WRITE_STR  0x28      ; rax = object
-%define RT_NEWLINE    0x30
-%define RT_ALLOC      0x38      ; rax = length, rcx = log2(element size); returns rax = object or 0
-%define RT_FREE       0x40      ; rax = object, or 0 for nothing to do; rcx = log2(element size)
-%define RT_READ       0x48      ; rax = u8 array; returns rax = bytes read, or -1
-%define RT_F2I        0x50      ; xmm0 to signed rax; carry set if out of range
-%define RT_F2U        0x58      ; xmm0 to unsigned rax; carry set if out of range
-%define RT_U2F        0x60      ; unsigned rax to xmm0
-%define RT_DEFECT     0x68      ; eax = kind, edx = line, ecx = column; does not return
-%define RT_READ_ALL   0x70      ; the same, but -2 if something was left in the input
+%define RT_RUN        0x10      ; runner entry: rsi = environment (Linux)
+%define RT_WRITE_I64  0x20      ; rax
+%define RT_WRITE_U64  0x30      ; rax
+%define RT_WRITE_BOOL 0x40      ; rax
+%define RT_WRITE_STR  0x50      ; rax = object
+%define RT_NEWLINE    0x60
+%define RT_ALLOC      0x70      ; rax = length, rcx = log2(element size); returns rax = object or 0
+%define RT_FREE       0x80      ; rax = object, or 0 for nothing to do; rcx = log2(element size)
+%define RT_READ       0x90      ; rax = u8 array; returns rax = bytes read, or -1
+%define RT_F2I        0xa0      ; xmm0 to signed rax; carry set if out of range
+%define RT_F2U        0xb0      ; xmm0 to unsigned rax; carry set if out of range
+%define RT_U2F        0xc0      ; unsigned rax to xmm0
+%define RT_DEFECT     0xd0      ; eax = kind, edx = line, ecx = column; does not return
+%define RT_READ_ALL   0xe0      ; the same, but -2 if something was left in the input
 %define RT_ENTRIES    15
-%define RT_HOST       RT_ENTRIES*8 ; q: size of the runtime without the host functions, which
+%define RT_HOST       RT_ENTRIES*ENTRY_SIZE ; q: size of the runtime without the host functions, which
                                 ; come last and are copied only into programs that use them
 %define RT_LOADER     RT_HOST + 8 ; q: entry point of a Windows program that uses them
 
-; host functions: 8 bytes apart, from the offset in RT_HOST. Arguments and result follow the
+; host functions: ENTRY_SIZE bytes apart, from the offset in RT_HOST. Arguments and result follow the
 ; convention of Types functions, but a failure returns any nonzero edx.
 %define HOST_ENTRIES  7
 ; After their table, a word with the size of the runtime without the managed part, which comes
@@ -122,6 +127,9 @@
 %define DEF_DIVZERO  3
 %define DEF_CONVERT  4
 %define DEF_SHIFT    5
+%define DEF_STACK    7
+
+%define STACK_LEFT   0x10000            ; Windows: kept to report a stack overflow
 
 %define EXIT_DEFECT  101
 %define EXIT_NOCPU   102

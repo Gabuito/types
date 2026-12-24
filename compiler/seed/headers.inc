@@ -103,6 +103,7 @@
   %1 TlsSetValue
   %1 LoadLibraryA
   %1 GetProcAddress
+  %1 SetThreadStackGuarantee
 %endmacro
 
 %macro IAT_ENTRY 1

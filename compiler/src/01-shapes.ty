@@ -142,6 +142,7 @@ interface Func {
   calls: Call | null; // list of calls
   symbols: Symbol | null; // every symbol, linked by next
   address: u64; // offset of its code
+  frame: u64; // bytes of the stack that it takes, besides its return address
   length: u64; // raw: size of its code
   token: u64; // raw: first token of the body
   resultReg: u64;
@@ -201,6 +202,7 @@ function blankFunc(): Func {
     calls: null,
     symbols: null,
     address: 0,
+    frame: 0,
     length: 0,
     token: 0,
     resultReg: 0,
@@ -911,6 +913,7 @@ interface Compiler {
   callFixes: Patch | null;
   stringFixes: Patch | null;
   movingAt: u64; // and the list of those places, or 0
+  framesAt: u64; // the list of the functions and the size of their frames
   moving: u64[]; // where the text of the program has one of its own addresses
   rawLabels: RawLabel | null;
   chain: Owned | null; // own variables of the current scopes
@@ -1065,6 +1068,7 @@ function blankCompiler(): Compiler {
     callFixes: null,
     stringFixes: null,
     movingAt: 0,
+    framesAt: 0,
     moving: [],
     rawLabels: null,
     chain: null,

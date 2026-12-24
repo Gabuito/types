@@ -60,6 +60,7 @@ function generateProgram(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): vo
     const site: u64 = fix.site;
     put32(ref c, site, distance(site + 4, fix.func!.address));
   }
+  try placeFrames(ref m, ref c);
   let texts: u64 = 0;
   for (let fix: Patch | null = m.stringFixes; fix !== null && texts === 0; fix = fix.next) {
     if (fix.node === null) {
@@ -89,12 +90,44 @@ function generateProgram(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): vo
   }
 }
 
+// For runtime/overflow.inc, which says what function did not fit in the stack: how many there are
+// and, for each one, in the order of the code, its address, its frame and its place in the source.
+// The frame is odd in the library, whose functions are not the ones to be named. Then, the end.
+function placeFrames(ref m: Compiler, c: ref u8[]): void throws Limit {
+  const end: u64 = m.pos;
+  align16(ref m, ref c);
+  const list: u64 = m.pos;
+  let count: u64 = 0;
+  let isRaw: boolean = true;
+  while (true) {
+    for (let f: Func | null = m.functions; f !== null; f = f.next) {
+      if (f.isRaw !== isRaw || (!isRaw && (f.isAbstract || (f.library && !f.wanted)))) {
+        continue;
+      }
+      try room(ref m, c);
+      put32(ref c, m.pos + 8, f.address);
+      put32(ref c, m.pos + 12, f.library ? f.frame + 1 : f.frame);
+      put64(ref c, m.pos + 16, f.at);
+      m.pos += 16;
+      count++;
+    }
+    if (!isRaw) {
+      break;
+    }
+    isRaw = false;
+  }
+  put32(ref c, list, count);
+  put32(ref c, m.pos + 8, end);
+  m.pos += 12;
+  m.framesAt = list;
+}
+
 // The runtime comes first. Its second part, the host functions, only when the program names one,
 // and the last one, managed memory, only when the program needs it. Two parts at the end of that
 // one, the hash of keys and the powers of ten that numbers use, also go only where they are used.
 function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   const host: u64 = runtimeWord(m, RT_HOST);
-  const table: u64 = host + 8 * HOST_FUNCTIONS; // followed by the place of the last part
+  const table: u64 = host + RT_ENTRY * HOST_FUNCTIONS; // followed by the place of the last part
   const managed: u64 = runtimeWord(m, table);
   let size: u64 = host;
   for (let token: u64 = m.first; token < m.last; token += 1) {
@@ -107,7 +140,7 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
       }
     }
   }
-  const parts: u64 = managed + 8 * (RM_FUNCTIONS + MANAGED_FUNCTIONS); // where each one starts
+  const parts: u64 = managed + RT_ENTRY * (RM_FUNCTIONS + MANAGED_FUNCTIONS); // where each one starts
   const hashes: u64 = runtimeWord(m, parts);
   const powers: u64 = parts + 8 + runtimeWord(m, parts + 8);
   if (m.managed) {
@@ -129,13 +162,13 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   m.pos = size;
   for (let i: u64 = 0; i < HOST_FUNCTIONS; i++) {
     const f = globalSymbol(m, W_READ_ARGUMENTS + i)!.func!;
-    f.address = host + 8 * i;
+    f.address = host + RT_ENTRY * i;
   }
   if (m.loaded) {
     for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
       const name: u64 = FIRST_MANAGED + i <= L_INPUT_TAKE ? FIRST_MANAGED + i : LAST_MANAGED + 1 + i - MANAGED_FUNCTIONS;
       const f = globalSymbol(m, name)!.func!;
-      f.address = managed + 8 * (RM_FUNCTIONS + i);
+      f.address = managed + RT_ENTRY * (RM_FUNCTIONS + i);
     }
   }
 }
@@ -297,6 +330,7 @@ function generateFunction(ref m: Compiler, c: ref u8[], ref f: Func): void throw
   m.frame = 0;
   try generateBody(ref m, ref c, ref f);
   const frame: u64 = (m.slots + m.outgoing) * 8;
+  f.frame = frame;
   if (frame !== 0) {
     for (let i: u64 = start; i < m.pos; i++) {
       c[i] = 0;

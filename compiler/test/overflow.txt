@@ -1,0 +1,108 @@
+# Programas em que a pilha acaba. A função em § é a que não cabe: o nome dela é a posição do
+# defeito. Com mais de um §, vale qualquer uma. Depois de "--- ", como começa a saída do programa.
+# WIDE(N) são N variáveis u64, que o quadro da função guarda, e SUM(N) é a soma delas.
+=== recursão direta
+function §f(n: u64): u64 { return f(n + 1) + 1; }
+export function main(): void uses io.out { print("antes"); print(f(0)); }
+--- antes
+=== entre três funções
+function §a(n: u64): u64 { return b(n + 1) + 1; }
+function §b(n: u64): u64 { return c(n * 2 & 0xffff) + n; }
+function §c(n: u64): u64 { return n === 1 ? 0 : a(n & 0xff) + 2; }
+export function main(): void uses io.out { print(a(3)); }
+=== quadro de várias páginas
+function §f(n: u64): u64 {
+  WIDE(3000)
+  const r = f(n + 1);
+  return r + SUM(3000);
+}
+export function main(): void uses io.out { print(f(0)); }
+=== quadro que não cabe em toda a pilha
+function other(n: u64): u64 { return n === 0 ? 0 : other(n - 1) + 1; }
+function §f(n: u64): u64 {
+  WIDE(20000)
+  const r = n === 60 ? 0 : f(n + 1);
+  return r + SUM(20000);
+}
+export function main(): void uses io.out { print(other(1000)); print(f(0)); }
+--- 1000
+=== quadro grande e pequeno
+function §f(n: u64): u64 {
+  WIDE(700)
+  const r = g(n + 1);
+  return r + SUM(700);
+}
+function §g(n: u64): u64 { return f(n) + 1; }
+export function main(): void uses io.out { print(f(0)); }
+=== textos: dentro do runtime ou da biblioteca, depois de funções que já voltaram
+function other(n: u64): string { return `${n}-`; }
+function §f(n: u64): u64 {
+  const a = other(n);
+  const b = `${a}${n}`.replaceAll("1", "um").split("m").join("-");
+  return f(n + 1) + u64(b.length);
+}
+export function main(): void uses io.out { print(f(0)); }
+=== listas e coletas
+interface Item { value: u64; next: Item | null }
+function §made(n: u64): Item { return { value: n, next: { value: n + 1, next: null } }; }
+function §f(n: u64, last: Item): u64 {
+  const items: Item[] = [last];
+  for (let i: u64 = 0; i < 40; i++) { items.push(made(i)); }
+  return f(n + 1, items[items.length - 1]) + items[3].value;
+}
+export function main(): void uses io.out { print(f(0, made(1))); }
+=== números escritos
+function §f(n: u64): u64 uses io.out {
+  print(n & 0xffff);
+  print(f64(n) / 3);
+  return f(n + 1) + 1;
+}
+export function main(): void uses io.out { print(f(0)); }
+--- 0
+=== Map
+function §f(n: u64, ref m: Map<string, u64>): u64 {
+  m.set(`${n & 0xff}`, n);
+  return f(n + 1, ref m) + (m.get("7") ?? 0);
+}
+export function main(): void uses io.out { const m = new Map<string, u64>(); print(f(0, ref m)); }
+=== literal que chama a si mesmo
+interface Cell { go: ((n: u64) => u64) | null }
+export function main(): void uses io.out {
+  const cell: Cell = { go: null };
+  cell.go = §(n: u64): u64 => { const go = cell.go; return go === null ? 0 : go(n + 1) + 1; };
+  const go = cell.go;
+  if (go !== null) { print(go(0)); }
+}
+=== comparação de sort
+function §deep(n: u64): i32 {
+  const list: u64[] = [3, 1, 2, 5, 4, 9, 8, 7, 6, 11, 12, 10];
+  list.sort(§(x, y) => deep(n + 1) + (x < y ? -1 : 1));
+  return i32(list[0] & 1);
+}
+export function main(): void uses io.out { print(deep(0)); }
+=== map, filter e forEach
+function §deep(n: u64): u64 {
+  const list: u64[] = [3, 1, 2];
+  return list.map(§(x) => x + deep(n + 1)).filter(§(x) => x > deep(n)).reduce(§(a, b) => a + b, 0);
+}
+export function main(): void uses io.out { print(deep(0)); }
+=== genérica
+function §same<T>(x: T, n: u64): T { return n === 0 ? x : same<T>(same<T>(x, n + 1), n + 1); }
+export function main(): void uses io.out { print(same<string>("a", 1)); print(same<u64>(2, 1)); }
+=== com erros
+class Bad extends Error { readonly at: u64; }
+function §f(n: u64): u64 throws Bad {
+  let r: u64 = 0;
+  try { r = try f(n + 1); } catch (e) { switch (e.kind) { case "Bad": r = e.at; break; } }
+  if (r === 7) { throw new Bad({ at: n }); }
+  return r + 1;
+}
+export function main(): void uses io.out { try { print(try f(0)); } catch (e) { switch (e.kind) { case "Bad": print(e.at); break; } } }
+=== memória manual
+function §f(n: u64): u64 throws OutOfMemory {
+  const a: own u64[] = try alloc<u64>(4);
+  a[0] = n;
+  const r = try f(n + 1);
+  return r + a[0];
+}
+export function main(): void uses io.out { try { print(try f(0)); } catch (e) { switch (e.kind) { case "OutOfMemory": print("sem memória"); break; } } }

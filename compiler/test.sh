@@ -40,6 +40,7 @@ start 5-sem-uso unused.ts --seed "$seed"
 wait
 start 5-modulos modules.ts --seed "$seed"
 start 5-passagens passages.ts
+start 5-pilha overflow.ts --seed "$seed"
 wait
 start 5-divisao split.ts --seed "$seed"
 wait
@@ -65,6 +66,7 @@ wait
 # A semente, que só precisa ser boa o bastante para começar a corrente de versões, passa pelos mesmos casos.
 start 8-modulos-wine modules.ts --wine --seed "$((seed + 1000))"
 start 8-passagens-wine passages.ts --wine
+start 8-pilha-wine overflow.ts --wine --seed "$((seed + 1000))"
 wait
 start 8-divisao-wine split.ts --wine --seed "$((seed + 1000))" --count 100
 wait

@@ -11,8 +11,10 @@
 %define D(x) rel blob - DATA_SIZE + (x)
 
 blob:
+; The program calls the runtime through these, which keep where: see overflow.inc.
 %macro ENTRY 1
-        align   8, db 0xcc
+        align   ENTRY_SIZE, db 0xcc
+        mov     [D(D_CALLER)], rsp
         jmp     near %1
 %endmacro
         ENTRY   start
@@ -30,7 +32,7 @@ blob:
         ENTRY   u2f
         ENTRY   defect
         ENTRY   read_all
-        align   8, db 0xcc
+        align   ENTRY_SIZE, db 0xcc
 %if ($ - blob) != RT_HOST
   %error "runtime entry table does not match layout.inc"
 %endif
@@ -55,16 +57,26 @@ run:
         mov     eax, 1                  ; SIG_IGN: writing to a closed pipe is an error like others
         call    pipe_signal
         mov     [D(D_PIPE)], rax
+        call    watch_stack
 %endif
         cld
         and     rsp, -16
         xor     ebp, ebp
 %if WINDOWS
-        sub     rsp, 32
+        sub     rsp, 48
         mov     ecx, 1
         lea     rdx, [on_exception]
         call    [D(I_AddHandler)]
-        add     rsp, 32
+        mov     dword [rsp+40], STACK_LEFT
+        lea     rcx, [rsp+40]
+        call    [D(I_StackGuarantee)]
+        mov     rcx, [gs:0x1478]        ; the lowest address of the stack. Where all of it is usable
+        add     rcx, STACK_LEFT+0x1000  ; from the start, as in Wine, the guard page is too low to
+        mov     edx, 0x1000             ; leave those bytes, so this puts another one. Windows has
+        mov     r8d, 0x104              ; nothing there yet, refuses, and puts it by itself.
+        lea     r9, [rsp+40]            ; PAGE_READWRITE | PAGE_GUARD
+        call    [D(I_VirtualProtect)]
+        add     rsp, 48
 %endif
         cmp     qword [D(D_DEBUG)], 0
         je      .cpu
@@ -123,22 +135,6 @@ quit:   ; ebx = exit code
         syscall
 %endif
         ud2
-
-%if WINDOWS
-; A stack overflow ends the process here, with the code of the exception: what the system does
-; without this needs more stack than there is left, and the code can be lost.
-on_exception:
-        mov     rax, [rcx]
-        mov     edx, [rax]
-        xor     eax, eax                ; other exceptions: go on searching
-        cmp     edx, 0xc00000fd
-        jne     .r
-        sub     rsp, 40
-        mov     rcx, -1                 ; this process
-        call    [D(I_Terminate)]
-        ud2
-.r:     ret
-%endif
 
 %if WINDOWS == 0
 ; pipe_signal: SIGPIPE does what rax says from now on. Returns rax = what it did before.
@@ -287,6 +283,7 @@ defect_names: db " index_out_of_bounds", 0
               db " conversion_out_of_range", 0
               db " shift_out_of_range", 0
               db " null_value", 0
+              db " stack_overflow", 0
 s_at:         db " at ", 0
 s_colon:      db ":", 0
 s_nl:         db 10, 0
@@ -326,6 +323,7 @@ err_u64:
 ; ---------------------------------------------------------------- operating system
 
 %include "os.inc"
+%include "overflow.inc"
 
 ; read: fill the u8 array in rax from standard input, until full or end of input.
 ; Returns rax = bytes read, or -1 on error.

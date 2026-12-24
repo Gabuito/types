@@ -210,7 +210,7 @@ host_code:
         mov     rax, [rax+NM.sym]
         mov     rax, [rax+S.node]
         mov     [rax+F.addr], rcx
-        add     rcx, 8
+        add     rcx, ENTRY_SIZE
         add     rbx, HOST_ROW
         dec     edx
         jnz     .fn

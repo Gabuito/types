@@ -289,6 +289,7 @@ function limitTitle(what: u64): string {
   if (what === LIMIT_EXPRESSION) { return "expression too complex"; }
   if (what === LIMIT_PROGRAM) { return "program too large"; }
   if (what === LIMIT_TYPES) { return "too many types"; }
+  if (what === LIMIT_INSTANCES) { return "generic functions used with too many types"; }
   if (what === LIMIT_TEMPLATES) { return "templates nested too deeply"; }
   return "source larger than 4 MB";
 }
@@ -396,13 +397,16 @@ function sayErrors(m: ref u64[], r: ref u8[], s: ref readonly u8[], errors: u64)
   while (true) {
     const next: u64 = nextError(m, s, errors, last);
     if (next === 0) {
-      return;
+      break;
     }
     if (last !== 0) {
       say(ref m, ref r, ", ");
     }
     sayName(ref m, ref r, s, next);
     last = next;
+  }
+  if ((errors & PASSED) !== 0) {
+    say(ref m, ref r, last === 0 ? "errors that only the caller knows" : " and errors that only the caller knows");
   }
 }
 
@@ -429,6 +433,9 @@ function sayEffects(m: ref u64[], r: ref u8[], effects: u64): void {
       say(ref m, ref r, "`");
       found = true;
     }
+  }
+  if ((effects & USES_PASSED) !== 0) {
+    say(ref m, ref r, found ? " and effects that only the caller knows" : "effects that only the caller knows");
   }
 }
 
@@ -689,6 +696,32 @@ function sayUses(m: ref u64[], r: ref u8[], effects: u64, json: boolean): void {
   }
 }
 
+// The type parameters that stand for errors or effects, after those: the ones that it declares,
+// or else those of the functions that it receives.
+function sayPassed(m: ref u64[], r: ref u8[], s: ref readonly u8[], f: u64, json: boolean, errors: boolean): void {
+  let found: boolean = errors ? (m[f + F_THROWS] & ~PASSED) !== 0 : (m[f + F_USES] & ~USES_PASSED) !== 0;
+  const word: string = errors ? " throws " : " uses ";
+  const comma: string = errors ? " | " : ", ";
+  const place: u64 = errors ? F_ERRORS : F_EFFECTS;
+  if (m[f + (errors ? F_HAS_THROWS : F_HAS_USES)] === 0 && (errors ? m[f + F_THROWS] & PASSED : m[f + F_USES] & USES_PASSED) === 0) {
+    return;
+  }
+  for (let parameter: u64 = m[f + F_PARAMETERS]; parameter !== 0; parameter = m[parameter + AR_NEXT]) {
+    const type: u64 = m[parameter + AR_TYPE];
+    let cited: boolean = hasType(m, m[f + place], type);
+    for (let other: u64 = m[f + F_PARAMS]; other !== 0 && m[f + (errors ? F_HAS_THROWS : F_HAS_USES)] === 0; other = m[other + Y_NEXT]) {
+      cited = cited || (cites(m, m[other + Y_TYPE]) && hasType(m, m[functionInside(m, m[other + Y_TYPE]) + place], type));
+    }
+    if (cited) {
+      say(ref m, ref r, json ? found ? ",\"" : "\"" : found ? comma : word);
+      const name: u64 = m[typeRecord(m, type) + TR_NAME];
+      sayPlain(ref m, ref r, s, name, false);
+      say(ref m, ref r, json ? "\"" : "");
+      found = true;
+    }
+  }
+}
+
 // The function up to its body, with every error and effect. What it declares comes from its own
 // tokens, so any type is written as in the source.
 function saySignature(m: ref u64[], r: ref u8[], s: ref readonly u8[], names: ref readonly u64[], f: u64): void {
@@ -705,8 +738,10 @@ function saySignature(m: ref u64[], r: ref u8[], s: ref readonly u8[], names: re
   }
   const errors: u64 = m[f + F_THROWS];
   sayThrows(ref m, ref r, s, names, errors, false);
+  sayPassed(ref m, ref r, s, f, false, true);
   const effects: u64 = m[f + F_USES];
   sayUses(ref m, ref r, effects, false);
+  sayPassed(ref m, ref r, s, f, false, false);
 }
 
 function sayFunction(m: ref u64[], r: ref u8[], s: ref readonly u8[], names: ref readonly u64[], f: u64, json: boolean): void {
@@ -737,9 +772,11 @@ function sayDeduced(m: ref u64[], r: ref u8[], s: ref readonly u8[], names: ref 
   say(ref m, ref r, "\"throws\":[");
   const errors: u64 = m[f + F_THROWS];
   sayThrows(ref m, ref r, s, names, errors, true);
+  sayPassed(ref m, ref r, s, f, true, true);
   say(ref m, ref r, "],\"uses\":[");
   const effects: u64 = m[f + F_USES];
   sayUses(ref m, ref r, effects, true);
+  sayPassed(ref m, ref r, s, f, true, false);
   say(ref m, ref r, "],\"deduced\":[");
   const hidesThrows: boolean = errors !== 0 && m[f + F_HAS_THROWS] === 0;
   const hidesUses: boolean = effects !== 0 && m[f + F_HAS_USES] === 0;
@@ -818,7 +855,7 @@ function writeSignatures(m: ref u64[], s: ref readonly u8[], json: boolean): voi
   // One function has at most: its tokens, each with a space, and the names of the errors twice.
   const r: own u8[] = try alloc<u8>(s.length * 5 + MAX_PATH * 6 + 262144);
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
-    if (m[f + F_LIBRARY] === 0 && m[f + F_KIND] === 0) {
+    if (m[f + F_LIBRARY] === 0 && m[f + F_KIND] === 0 && m[f + F_TEMPLATE] === 0) {
       m[G_POS] = 0;
       sayFunction(ref m, ref r, s, names, f, json);
       const line: own u8[] = try copyPart(r, 0, m[G_POS]);

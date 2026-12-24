@@ -93,6 +93,8 @@ function arrayType(m: ref u64[], element: u64, readable: u64): u64 throws Limit 
   const record: u64 = typeRecord(m, type);
   m[record + TR_ELEMENT] = element;
   m[record + TR_READONLY] = readable;
+  m[record + TR_OPEN] = openBits(m, element);
+  m[record + TR_DEPTH] = 1 + depthOf(m, element);
   return type;
 }
 
@@ -321,7 +323,7 @@ function collectionType(m: ref u64[], key: u64, value: u64, readable: u64): u64 
   m[record + TR_ELEMENT] = key;
   m[record + TR_FIELDS] = value;
   m[record + TR_READONLY] = readable;
-  m[record + TR_OPEN] = isOpen(m, key) || isOpen(m, value) ? 1 : 0;
+  m[record + TR_OPEN] = openBits(m, key) | openBits(m, value);
   m[record + TR_DEPTH] = 1 + (depthOf(m, key) > depthOf(m, value) ? depthOf(m, key) : depthOf(m, value));
   return type;
 }
@@ -422,16 +424,16 @@ function typeOfFunction(m: ref u64[], f: u64): u64 throws Limit {
   const record: u64 = typeRecord(m, type);
   m[record + TR_FUNCTION] = f;
   let depth: u64 = depthOf(m, m[f + F_RESULT]);
-  let open: boolean = isOpen(m, m[f + F_RESULT]) || m[f + F_ERRORS] !== 0 || m[f + F_EFFECTS] !== 0;
+  let open: u64 = openBits(m, m[f + F_RESULT]);
   for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
     const inner: u64 = m[parameter + Y_TYPE];
-    open = open || isOpen(m, inner);
+    open = open | openBits(m, inner);
     if (!isLinear(inner) && depthOf(m, inner) > depth) {
       depth = depthOf(m, inner);
     }
   }
   m[record + TR_DEPTH] = depth + 1;
-  m[record + TR_OPEN] = open ? 1 : 0;
+  m[record + TR_OPEN] = open;
   return type;
 }
 
@@ -468,10 +470,10 @@ function instanceOf(m: ref u64[], generic: u64, list: u64, at: u64): u64 throws 
     }
   }
   let depth: u64 = 0;
-  let open: boolean = false;
+  let open: u64 = 0;
   for (let link: u64 = list; link !== 0; link = m[link + AR_NEXT]) {
     const inner: u64 = m[link + AR_TYPE];
-    open = open || isOpen(m, inner);
+    open = open | openBits(m, inner);
     if (depthOf(m, inner) > depth) {
       depth = depthOf(m, inner);
     }
@@ -496,7 +498,7 @@ function instanceOf(m: ref u64[], generic: u64, list: u64, at: u64): u64 throws 
   m[added + TR_TEMPLATE] = generic;
   m[added + TR_ARGUMENTS] = list;
   m[added + TR_DEPTH] = depth + 1;
-  m[added + TR_OPEN] = open ? 1 : 0;
+  m[added + TR_OPEN] = open;
   m[added + TR_WAITS] = m[G_WAITING];
   m[G_WAITING] = type;
   try completeTypes(ref m);
@@ -509,14 +511,18 @@ function completeTypes(m: ref u64[]): void throws Rejected | Limit {
     return;
   }
   m[G_COMPLETE] = 2; // not again from inside
-  while (m[G_WAITING] !== 0) {
-    const type: u64 = m[G_WAITING];
-    const record: u64 = typeRecord(m, type);
-    m[G_WAITING] = m[record + TR_WAITS];
-    try completeType(ref m, record);
+  let first: boolean = true;
+  while (first || m[G_WAITING] !== 0 || m[G_LIMITS] !== 0) {
+    first = false;
+    while (m[G_WAITING] !== 0) {
+      const type: u64 = m[G_WAITING];
+      const record: u64 = typeRecord(m, type);
+      m[G_WAITING] = m[record + TR_WAITS];
+      try completeType(ref m, record);
+    }
+    try placeFields(ref m);
+    try compareLimits(ref m); // which may need other types
   }
-  try placeFields(ref m);
-  try compareLimits(ref m);
   m[G_COMPLETE] = 1;
 }
 
@@ -536,9 +542,9 @@ function completeType(m: ref u64[], record: u64): void throws Rejected | Limit {
   }
   let last: u64 = 0;
   for (let entry: u64 = m[generic + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
-    const name: u64 = m[entry + CS_NAME];
     const written: u64 = m[entry + CS_AT];
     let inner: u64 = m[entry + CS_TYPE];
+    const name: u64 = inner === 0 ? m[entry + CS_NAME] : 0; // of a union, checkUnion finds it
     if (inner !== 0 && m[typeRecord(m, inner) + TR_NAME] === 0) { // written inside the union
       const from: u64 = typeRecord(m, inner);
       inner = try newType(ref m, TR_INTERFACE);
@@ -574,7 +580,7 @@ function copyFields(m: ref u64[], from: u64, record: u64, parameters: u64, list:
   }
 }
 
-// The type with the arguments in place of the parameters. Those without an argument, 0, stay.
+// The type with the arguments in place of the parameters, or a hole for those still without one.
 function substitute(m: ref u64[], type: u64, parameters: u64, list: u64, at: u64): u64 throws Rejected | Limit {
   if (!isOpen(m, type)) {
     return type;
@@ -589,7 +595,7 @@ function substitute(m: ref u64[], type: u64, parameters: u64, list: u64, at: u64
     let argument: u64 = list;
     for (let parameter: u64 = parameters; parameter !== 0 && argument !== 0; parameter = m[parameter + AR_NEXT]) {
       if (m[parameter + AR_TYPE] === type) {
-        return m[argument + AR_TYPE] === 0 ? type : m[argument + AR_TYPE];
+        return m[argument + AR_TYPE] === 0 ? try holeType(ref m) : m[argument + AR_TYPE];
       }
       argument = m[argument + AR_NEXT];
     }
@@ -684,6 +690,8 @@ function limitTypes(m: ref u64[], parameters: u64, list: u64): void throws Limit
     m[added + LM_PARAMETER] = typeRecord(m, m[parameter + AR_TYPE]);
     m[added + LM_TYPE] = m[argument + AR_TYPE];
     m[added + LM_AT] = m[argument + AR_AT];
+    m[added + LM_PARAMETERS] = parameters;
+    m[added + LM_LIST] = list;
     m[G_LIMITS] = added;
     argument = m[argument + AR_NEXT];
   }
@@ -704,14 +712,21 @@ function limitType(m: ref u64[], limited: u64, type: u64, at: u64): void throws 
   }
 }
 
-function compareLimits(m: ref u64[]): void throws Rejected {
+function compareLimits(m: ref u64[]): void throws Rejected | Limit {
   let first: u64 = 0; // the first of the program is the last of the list
   while (m[G_LIMITS] !== 0) {
     const entry: u64 = m[G_LIMITS];
+    m[G_LIMITS] = m[entry + LM_NEXT];
+    if (m[entry + LM_PARAMETERS] !== 0) {
+      const record: u64 = m[entry + LM_PARAMETER];
+      const all: u64 = m[entry + LM_PARAMETERS];
+      const list: u64 = m[entry + LM_LIST];
+      const at: u64 = m[entry + LM_AT];
+      m[entry + LM_PARAMETER] = try limitWith(ref m, record, all, list, at);
+    }
     if (!meets(m, m[entry + LM_TYPE], m[entry + LM_PARAMETER])) {
       first = entry;
     }
-    m[G_LIMITS] = m[entry + LM_NEXT];
   }
   if (first !== 0) {
     try rejectLimit(ref m, first);
@@ -723,7 +738,7 @@ function rejectLimit(m: ref u64[], entry: u64): void throws Rejected {
   const record: u64 = m[entry + LM_PARAMETER];
   const at: u64 = m[entry + LM_AT];
   const limited: u64 = m[record + TR_LIMIT];
-  if (isNullable(type)) {
+  if (isNullable(type) || limitOf(m, type) === LIMITED_NULLABLE) {
     try reject(ref m, 319, at, "%1t may be `null`, and only a parameter with `extends Nullable` accepts that", type, 0, 0);
   }
   if (limited === LIMITED_FIELDS) {
@@ -764,7 +779,7 @@ function hasField(m: ref readonly u64[], type: u64, wanted: u64): boolean {
 // The type meets the limit of the parameter with this record.
 function meets(m: ref readonly u64[], type: u64, record: u64): boolean {
   const limited: u64 = m[record + TR_LIMIT];
-  if (limited === LIMITED_NULLABLE) {
+  if (limited === LIMITED_NULLABLE || type === m[G_HOLE]) {
     return true;
   }
   if (isNullable(type) || limitOf(m, type) === LIMITED_NULLABLE) {

@@ -265,6 +265,7 @@ function parseTypeParameters(m: ref u64[], to: u64): void throws Rejected | Limi
       advance(ref m);
       const limited: u64 = try parseLimit(ref m, type);
       m[record + TR_LIMIT] = limited;
+      m[record + TR_OPEN] = limited === LIMITED_ERROR || limited === LIMITED_EFFECT ? 0 : 1; // these are never replaced
     }
     last = try appendType(ref m, to, last, type, at);
     try bindName(ref m, name, type);
@@ -455,7 +456,7 @@ function parseMembers(m: ref u64[], type: u64): void throws Rejected | Limit {
 
 // T | null, written at a token. A type parameter with the limit Nullable cannot have it.
 function nullableAt(m: ref u64[], type: u64, token: u64): u64 throws Rejected {
-  if (stands(m, type, LIMITED_NULLABLE)) {
+  if (stands(m, type, LIMITED_NULLABLE) && m[G_IN_LIBRARY] === 0) {
     m[G_TOKEN] = token;
     try rejectToken(ref m, 302, "%2t extends `Nullable`, so it may already include `null`, and adding it would mix the two", type);
   }

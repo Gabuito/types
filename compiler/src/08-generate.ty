@@ -1994,7 +1994,7 @@ function callUser(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
     return;
   }
   try emitCall(ref m, ref c, f);
-  if (m[f + F_THROWS] !== 0) {
+  if ((m[n + N_OP] === 0 ? m[f + F_THROWS] : errorsOf(m, m[n + N_OP])) !== 0) {
     emit2(ref m, ref c, 0x85, 0xd2); // test edx, edx
     const error: u64 = m[f + F_HOST_ERROR];
     const label: u64 = try throwLabel(ref m, error);

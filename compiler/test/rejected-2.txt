@@ -386,3 +386,344 @@ function g(s: string[]): void { const f = s.§push; }
 === T0302 método de número como valor
 function g(s: f64): void { const f = s.§toFixed; }
 --- `toFixed` is a method, so it cannot be kept as a value: write a literal that calls it
+=== T0317 nada diz o tipo
+function none<T>(): T[] { return []; }
+export function main(): void { §none(); }
+--- nothing here tells which type `T` is: write it, as in `none<u32>(...)`
+=== T0317 só números sem tipo
+function id<T>(x: T): T { return x; }
+export function main(): void { §id(3); }
+--- nothing here tells which type `T` is: write it, as in `id<u32>(...)`
+=== T0317 só null
+function wrapped<T>(x: T | null): T[] { return x === null ? [] : [x]; }
+export function main(): void { §wrapped(null); }
+--- nothing here tells which type `T` is: write it, as in `wrapped<u32>(...)`
+=== T0317 função genérica como valor
+function first<T>(list: readonly T[]): T | null { return list.length > 0 ? list[0] : null; }
+function f(lists: u32[][]): void { lists.map(§first); }
+--- `first` is generic, so it cannot be kept as a value: write `(x) => first(x)`
+=== T0318 função que cresce sem fim
+function deep<T>(x: T): void { §deep([x]); }
+export function main(): void { deep("a"); }
+--- `deep` leads to types inside types without end
+=== ok função que cresce, sem uso
+function deep<T>(x: T): void { deep([x]); }
+=== T0319 objetos sem ordem
+interface Person { name: string; }
+function largest<T extends Ordered>(list: readonly T[]): T | null { return null; }
+function f(ana: Person, bia: Person): void { §largest([ana, bia]); }
+--- `Person` does not meet the limit `Ordered`: only numbers and `string` have an order
+=== T0302 null em um vetor que o contexto define
+function largest<T extends Ordered>(list: readonly T[]): T | null { return null; }
+export function main(): void { const x: u32 | null = largest([1, §null]); }
+--- found `null`, expected `u32`
+=== T0319 elementos que podem ser null
+function largest<T extends Ordered>(list: readonly T[]): T | null { return null; }
+function f(list: (u32 | null)[]): void { §largest(list); }
+--- `u32 | null` may be `null`, and only a parameter with `extends Nullable` accepts that
+=== T0319 null escrito
+function first<T>(x: T): T { return x; }
+function f(): void { first<§u32 | null>(1); }
+--- `u32 | null` may be `null`, and only a parameter with `extends Nullable` accepts that
+=== T0319 null em uma interface
+interface Box<T> { value: T; }
+function f(x: Box<§u32 | null>): void { }
+--- `u32 | null` may be `null`, and only a parameter with `extends Nullable` accepts that
+=== ok Nullable aceita null
+interface Pair<A extends Nullable, B extends Nullable> { readonly first: A; readonly second: B; }
+function pair<A extends Nullable, B extends Nullable>(a: A, b: B): Pair<A, B> { return { first: a, second: b }; }
+function f(a: u32 | null): Pair<u32 | null, string> { return pair(a, "x"); }
+=== T0319 Equal de função
+function same<T extends Equal>(a: T, b: T): boolean { return a === b; }
+function f(a: () => void): void { §same(a, a); }
+--- `() => void` does not meet the limit `Equal`: its values cannot be compared with `===`
+=== T0319 Key de vetor
+function key<T extends Key>(a: T): void { }
+function f(a: u8[]): void { §key(a); }
+--- `u8[]` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0319 Key de objeto
+interface Person { name: string; }
+function key<T extends Key>(a: T): void { }
+function f(a: Person): void { §key(a); }
+--- `Person` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0319 Ordered de boolean
+function key<T extends Ordered>(a: T): void { }
+function f(a: boolean): void { §key(a); }
+--- `boolean` does not meet the limit `Ordered`: only numbers and `string` have an order
+=== T0319 Ordered de literais
+type Color = "red" | "blue";
+function key<T extends Ordered>(a: T): void { }
+function f(a: Color): void { §key(a); }
+--- `Color` does not meet the limit `Ordered`: only numbers and `string` have an order
+=== T0319 Numeric de texto
+function key<T extends Numeric>(a: T): void { }
+function f(a: string): void { §key(a); }
+--- `string` does not meet the limit `Numeric`: only numbers do
+=== T0319 falta o campo do limite
+interface Person { name: string; }
+function key<T extends { id: u32 }>(a: T): void { }
+function f(a: Person): void { §key(a); }
+--- `Person` has no field `id` of type `u32` that can be written, which the limit requires
+=== T0319 campo do limite com outro tipo
+interface Person { id: u8; }
+function key<T extends { id: u32 }>(a: T): void { }
+function f(a: Person): void { §key(a); }
+--- `Person` has no field `id` of type `u32` that can be written, which the limit requires
+=== T0319 campo readonly no argumento
+interface Person { readonly id: u32; }
+function key<T extends { id: u32 }>(a: T): void { }
+function f(a: Person): void { §key(a); }
+--- `Person` has no field `id` of type `u32` that can be written, which the limit requires
+=== ok campo readonly no limite
+interface Person { id: u32; }
+function key<T extends { readonly id: u32 }>(a: T): u32 { return a.id; }
+function f(a: Person): u32 { return key(a); }
+=== T0319 união com um caso sem o campo
+type Shape = { readonly kind: "a"; readonly id: u32 } | { readonly kind: "b" };
+function key<T extends { readonly id: u32 }>(a: T): u32 { return a.id; }
+function f(a: Shape): u32 { return §key(a); }
+--- `Shape` has no field `id` of type `u32`, which the limit requires
+=== T0319 campos de número
+function key<T extends { readonly id: u32 }>(a: T): u32 { return a.id; }
+function f(a: u32): u32 { return §key(a); }
+--- `u32` has no field `id` of type `u32`, which the limit requires
+=== T0319 parâmetro sem o limite pedido
+function same<T extends Equal>(a: T, b: T): boolean { return a === b; }
+function f<T>(a: T): boolean { return §same(a, a); }
+--- `T` does not meet the limit `Equal`: its values cannot be compared with `===`
+=== ok limites que cumprem outros
+function same<T extends Equal>(a: T, b: T): boolean { return a === b; }
+function key<T extends Key>(a: T): boolean { return same(a, a); }
+function order<T extends Ordered>(a: T): boolean { return key(a); }
+function amount<T extends Numeric>(a: T): boolean { return order(a); }
+function field<T extends { id: u32 }>(a: T): boolean { return same(a, a); }
+=== T0302 igualdade sem limite
+function same<T>(a: T, b: T): boolean { return a §=== b; }
+--- the operator `===` does not exist for `T`
+=== T0302 ordem com Equal
+function f<T extends Equal>(a: T, b: T): boolean { return a §< b; }
+--- the operator `<` does not exist for `T`
+=== T0302 ordem com Key
+function f<T extends Key>(a: T, b: T): boolean { return a §< b; }
+--- the operator `<` does not exist for `T`
+=== T0302 conta com Ordered
+function f<T extends Ordered>(a: T, b: T): T { return a §+ b; }
+--- the operator `+` does not exist for `T`
+=== T0302 resto com Numeric
+function f<T extends Numeric>(a: T, b: T): T { return a §% b; }
+--- the operator `%` does not exist for `T`
+=== T0302 negativo com Numeric
+function f<T extends Numeric>(a: T): T { return §-a; }
+--- the operator `-` does not exist for `T`
+=== T0302 bits com Numeric
+function f<T extends Numeric>(a: T, b: T): T { return a §& b; }
+--- the operator `&` does not exist for `T`
+=== T0302 literal grande com Numeric
+function f<T extends Numeric>(a: T): T { return a + §128; }
+--- `T` can be any type of number, so only whole numbers from 0 to 127 can be written for it
+=== T0302 literal com ponto com Numeric
+function f<T extends Numeric>(a: T): T { return a * §0.5; }
+--- `T` can be any type of number, so only whole numbers from 0 to 127 can be written for it
+=== T0302 literal negativo com Numeric
+function f<T extends Numeric>(a: T): T { return a + §-1; }
+--- `T` can be any type of number, so only whole numbers from 0 to 127 can be written for it
+=== T0302 texto sem Numeric
+function f<T extends Ordered>(a: T): string { return `${§a}`; }
+--- found `T`, expected a number, `boolean` or `string`
+=== T0302 conversão sem Numeric
+function f<T extends Ordered>(a: T): i64 { return i64(§a); }
+--- found `T`, expected a number
+=== T0302 conversão para T sem Numeric
+function f<T extends Ordered>(a: i64): T { return §T(a); }
+--- there is no conversion to `T`: it needs the limit `Numeric`
+=== T0302 indexOf sem Equal
+function f<T>(a: T[], x: T): boolean { return a.§includes(x); }
+--- the limit of `T` does not allow `includes`
+=== T0302 sort sem Ordered
+function f<T extends Equal>(ref a: T[]): void { a.§sort(); }
+--- the limit of `T` does not allow `sort`
+=== T0302 compare sem Ordered
+function f<T extends Equal>(a: T, b: T): i32 { return compare(§a, b); }
+--- found `T`, but only numbers and `string` have an order
+=== T0302 compare de boolean
+function f(a: boolean): i32 { return compare(§a, a); }
+--- found `boolean`, but only numbers and `string` have an order
+=== T0311 campo sem limite
+function f<T>(a: T): void { print(a.§id); }
+--- `T` has no field `id`
+=== T0311 campo fora do limite
+function f<T extends { id: u32 }>(a: T): void { print(a.§name); }
+--- `T` has no field `name`
+=== T0203 campo readonly do limite
+function f<T extends { readonly id: u32 }>(ref a: T): void { a.§id = 1; }
+--- `id` is a `readonly` field, so it cannot be assigned
+--- 1:33 `id` is declared here
+=== T0302 ref de T sem limite
+function set<T>(§ref x: T): void { }
+--- `ref` before the name needs an object, and `T` can be something else: give it a limit with fields
+=== T0302 ref de T com Equal
+function set<T extends Equal>(§ref x: T): void { }
+--- `ref` before the name needs an object, and `T` can be something else: give it a limit with fields
+=== ok ref de vetor de T
+function set<T>(ref x: T[], y: T): void { x.push(y); }
+=== T0302 T ou null com Nullable
+function last<T extends Nullable>(list: T[]): §T | null { return null; }
+--- `T` extends `Nullable`, so it may already include `null`, and adding it would mix the two
+=== T0302 pop com Nullable
+function last<T extends Nullable>(ref list: T[]): void { list.§pop(); }
+--- `pop` returns `null` when there is no element, and the elements here, `T`, may be `null` too
+=== T0302 shift com Nullable
+function last<T extends Nullable>(ref list: T[]): void { list.§shift(); }
+--- `shift` returns `null` when there is no element, and the elements here, `T`, may be `null` too
+=== T0302 find com Nullable
+function last<T extends Nullable>(list: T[]): void { list.§find((x) => true); }
+--- `find` returns `null` when there is no element, and the elements here, `T`, may be `null` too
+=== T0302 campo opcional com Nullable
+interface Box<T extends Nullable> { x?: §T; }
+--- `T` extends `Nullable`, so it may already include `null`, and adding it would mix the two
+=== T0302 interface como limite
+interface Person { name: string; }
+function show<T extends §Person>(x: T): void { }
+--- `Person` is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Error`, `Effect` or fields, as in `{ id: u32 }`
+=== T0302 own como argumento de tipo
+function f<T>(x: T): void { }
+export function main(): void { f<§own u8[]>([]); }
+--- found `own`, but `own u8[]` cannot be given to a type parameter
+=== T0302 void como argumento de tipo
+function f<T>(): void { }
+export function main(): void { f<§void>(); }
+--- `void` cannot be the type of a value here
+=== T0305 argumentos de tipo de menos
+function f<A, B>(a: A, b: B): void { }
+export function main(): void { §f<u32>(1, 2); }
+--- `f` takes 2 types, found 1
+=== T0305 argumentos de tipo demais
+function f<A>(a: A): void { }
+export function main(): void { §f<u32, u32>(1); }
+--- `f` takes 1 type, found 2
+=== T0302 argumentos de tipo em função comum
+function f(a: u32): void { }
+export function main(): void { §f<u32>(1); }
+--- `f` is not a generic function, so it takes no types
+=== T0302 E fora de throws
+function f<E extends Error>(x: §E): void { }
+--- `E` stands for errors, so it can only come after `throws`
+=== T0302 F fora de uses
+function f<F extends Effect>(x: §F[]): void { }
+--- `F` stands for effects, so it can only come after `uses`
+=== T0504 throws E dentro de try
+function f<E extends Error>(g: () => void throws E): void {
+  try { try §g(); } catch (e) { switch (e.kind) { } }
+}
+--- `g` can throw errors that only the caller knows, so it cannot be inside a `try` block
+=== T0501 throws E sem try
+function f<E extends Error>(g: () => void throws E): void throws E { §g(); }
+--- `g` can throw errors that only the caller knows, so the call needs `try`
+=== T0502 throws E não declarado
+class Bad extends Error {}
+function f<E extends Error>(g: () => void throws E): void throws Bad { throw new Bad(); }
+function h<E extends Error>(g: () => void throws E): void throws Bad { try §g(); }
+--- `g` can throw errors that only the caller knows, which `h` does not declare
+=== T0503 try sem erros a repassar
+function twice<E extends Error>(g: () => void throws E): void throws E { try g(); }
+export function main(): void { §try twice(() => { }); }
+--- `twice` does not throw, so it needs no `try`
+=== T0501 erros repassados sem try
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function twice<E extends Error>(g: () => void throws E): void throws E { try g(); }
+export function main(): void { §twice(bad); }
+--- `twice` can throw `Bad`, so the call needs `try`
+=== T0504 falta um erro repassado
+class Bad extends Error {}
+class Worse extends Error {}
+function bad(): void throws Bad | Worse { throw new Bad(); }
+function twice<E extends Error>(g: () => void throws E): void throws E { try g(); }
+export function main(): void { try { try twice(bad); } catch (e) { §switch (e.kind) { case "Bad": break; } } }
+--- this `switch` needs a `case` for `Worse`
+=== T0501 map com função que lança
+function f(paths: string[]): void uses fs.read { const texts = paths.§map(readText); }
+--- `map` can throw `ReadFailed`, so the call needs `try`
+=== T0503 map que não lança
+function f(paths: string[]): void { const texts = §try paths.map((x) => x); }
+--- `map` does not throw, so it needs no `try`
+=== T0302 print como função
+function f(names: string[]): void { names.forEach(§print); }
+--- `print` is not a function that can be kept as a value: write `(x) => print(x)`
+=== T0302 sort com resultado sem sinal
+function f(ref ages: u8[]): void { ages.sort(§(a, b) => a - b); }
+--- this function returns `u8`, which has no negative numbers, so it cannot say what comes first: use `compare(a, b)`
+=== T0302 sort com boolean
+function f(ref ages: u8[]): void { ages.sort(§(a, b) => a > b); }
+--- this function returns `boolean`, but only an integer with a sign or `f64` can say what comes first: use `compare(a, b)`
+=== T0305 map sem função
+function f(ages: u8[]): void { ages.§map(); }
+--- `map` takes 1 argument, found 0
+=== T0305 reduce sem início
+function f(ages: u8[]): void { ages.§reduce((a, b) => a); }
+--- `reduce` takes 2 arguments, found 1
+=== T0302 filter sem boolean
+function f(ages: u8[]): void { ages.filter((a) => §a); }
+--- found `u8`, expected `boolean`
+=== T0302 literal com parâmetros demais
+function f(ages: u8[]): void { ages.map((a, i, §z) => a); }
+--- `z` is one parameter too many: the function expected here takes 2
+=== T0203 ordenar parâmetro, com correção
+function f(ages: u8[]): void { §ages.sort((a, b) => compare(a, b)); }
+--- `ages` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `ages` is declared here
+=== T0203 shift em parâmetro, com correção
+function f(ages: u8[]): void { §ages.shift(); }
+--- `ages` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `ages` is declared here
+=== T0203 splice em parâmetro, com correção
+function f(ages: u8[]): void { §ages.splice(0, 1); }
+--- `ages` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `ages` is declared here
+=== T0203 shift em vetor readonly
+function f(ref a: u8[]): void { const ages: readonly u8[] = a; §ages.shift(); }
+--- `ages` is `readonly u8[]`, so it can only be read
+--- 1:39 `ages` is declared here
+=== T0203 elemento de filter, com correção
+interface Person { age: u8; }
+function f(people: Person[]): void { §people.filter((p) => p.age > 9)[0].age = 0; }
+--- `people` is a parameter without `ref` before its name, so it can only be read
+--- 2:12 `people` is declared here
+=== T0203 elemento de find
+interface Person { age: u8; }
+function f(people: Person[]): void { const p = people.find((q) => q.age > 9); if (p !== null) { §p.age = 0; } }
+--- `p` comes from a parameter without `ref`, so it can only be read
+--- 2:44 `p` is declared here
+=== T0203 elemento de cópia espalhada
+interface Person { age: u8; }
+function f(people: Person[]): void { const all = [...people]; §all[0].age = 0; }
+--- `all` holds what comes from a parameter without `ref`, which can only be read
+--- 2:44 `all` is declared here
+=== ok filtrado pode crescer
+interface Person { age: u8; }
+function f(people: Person[], p: Person): void { const all = people.filter((q) => q.age > 9); all.push({ age: 1 }); }
+=== ok map sem limite de níveis
+interface Person { age: u8; }
+interface Box { person: u8; }
+function f(people: Person[]): void { const all = people.map((q): Box => { return { person: q.age }; }); all[0].person = 1; }
+=== T0302 espalhar o que não é vetor
+function f(a: u8): void { const b: u8[] = [...§a, 1]; }
+--- found `u8`, but only an array that grows can come after `...` here
+=== T0302 espalhar vetor de outro tipo
+function f(a: u8[]): void { const b: u32[] = [...§a, 1]; }
+--- found `u8[]`, expected `readonly u32[]`
+=== T0304 espalhar vetor vazio
+function f(): void { const b = §[...[], 1]; }
+--- nothing here tells the type of this array: declare it, as in `const x: u32[] = ...`
+=== T0304 literal sem tipo
+function f(): void { const g = (§x) => x; }
+--- nothing here tells the type of `x`: write it, as in `(x: u32) => ...`
+=== T0307 main genérica
+export function §main<T>(): void { }
+--- `main` cannot have type parameters
+=== T0202 parâmetros de tipo repetidos
+function f<T, §T>(a: T): void { }
+--- `T` is already declared on line 1
+--- 1:12 `T` is declared here
+=== ok indexOf de vetores
+function f(s: u8[][]): usize | null { return s.indexOf([]); }

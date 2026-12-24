@@ -202,6 +202,9 @@ interface P { n: u8; }
 function lines(): string[] { return (try readAll()).split("\\n"); }
 function caught(): void { try { const a: own u8[] = try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return; } } }
 export function main(): 3 | 0x10 { print(low(1)); return 3; }
+function passed<T extends Ordered, U extends { id: T }, E extends Error, F extends Effect>(ref u: U, f: (t: T) => void throws E uses F): T | null throws First | E uses io.out, F { print("x"); if (u.id < u.id) throw new First(); try f(u.id); return null; }
+function hidden<E extends Error, F extends Effect>(f: () => void throws E uses F): void { try f(); }
+function used(): void { hidden(() => print("x")); hidden(() => { }); }
 `.replace("): 3 | 0x10 {", "): 3 | 0x10 uses io.out {"));
   const wanted = [
     ["low", "1:1", "raw x64 function low(a: u32 in ecx): u32 in eax", [], [], []],
@@ -211,6 +214,9 @@ export function main(): 3 | 0x10 { print(low(1)); return 3; }
     ["lines", "14:1", "function lines(): string[]", ["ReadFailed"], ["io.in"], ["throws", "uses"]],
     ["caught", "15:1", "function caught(): void", [], [], []],
     ["main", "16:1", "export function main(): 3 | 0x10", [], ["io.out"], []],
+    ["passed", "17:1", "function passed<T extends Ordered, U extends { id: T }, E extends Error, F extends Effect>(ref u: U, f: (t: T) => void throws E uses F): T | null", ["First", "E"], ["io.out", "F"], []],
+    ["hidden", "18:1", "function hidden<E extends Error, F extends Effect>(f: () => void throws E uses F): void", ["E"], ["F"], ["throws", "uses"]],
+    ["used", "19:1", "function used(): void", [], ["io.out"], ["uses"]],
   ] as const;
   const full = wanted.map(([name, at, head, throws, uses, deduced]) => ({ function: name, at: `${file}:${at}`,
     signature: head + (throws.length ? ` throws ${throws.join(" | ")}` : "") + (uses.length ? ` uses ${uses.join(", ")}` : ""), throws, uses, deduced }));

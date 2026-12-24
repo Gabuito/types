@@ -406,9 +406,9 @@ function f(s: u8[]): void { s.§join(","); }
 === T0311 sort de objetos
 function f(ref s: u8[][]): void { s.§sort(); }
 --- `u8[][]` has no method `sort`: only numbers and `string` have an order
-=== T0311 indexOf de objetos
-function f(s: u8[][]): void { s.§indexOf([]); }
---- `u8[][]` has no method `indexOf`
+=== T0311 indexOf de funções
+function f(s: (() => void)[]): void { s.§indexOf(() => { }); }
+--- `(() => void)[]` has no method `indexOf`
 === T0311 Math.PI
 function f(): void { const a = Math.§PI; }
 --- `Math` has no field `PI`

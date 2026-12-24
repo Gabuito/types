@@ -518,6 +518,7 @@ function parseBlock(m: ref u64[]): u64 throws Rejected | Limit {
 
 function parseStatement(m: ref u64[]): u64 throws Rejected | Limit {
   m[G_HEIGHT] = 0;
+  m[G_START] = m[G_TOKEN];
   const kind: u64 = peek(m);
   let statement: u64 = 0;
   if (kind === P_LBRACE) {
@@ -1270,6 +1271,10 @@ function rejectArguments(m: ref u64[], start: u64): void throws Rejected {
     m[G_REPAIR_AT] = m[first + T_AT];
     m[G_REPAIR_REMOVE] = size;
   }
+  if (m[after] !== P_COMMA) {
+    const place: u64 = m[start + T_AT];
+    try reject(ref m, 302, place, "%1s is not a generic function, so it takes no types", pos, length, 0);
+  }
   m[G_ARGUMENTS + 3] = size;
   const at: u64 = m[start + T_AT];
   addText(ref m, "%1s is not a generic function, so it takes no types: ");
@@ -1563,6 +1568,14 @@ function parseCall(m: ref u64[]): u64 throws Rejected | Limit {
   const call: u64 = try newNode(ref m, E_CALL);
   const name: u64 = m[m[G_TOKEN] + T_VALUE];
   m[call + N_VALUE] = name;
+  const type: u64 = peek(m) === K_NAME ? boundType(m, name) : 0;
+  if (type !== 0 && !declaresLocal(m, name)) { // T(n)
+    if (isNumber(type)) {
+      m[call + N_VALUE] = type;
+    } else {
+      m[call + N_C] = type;
+    }
+  }
   advance(ref m);
   if (name === W_ALLOC || name === W_WRAP) {
     try expect(ref m, P_LT);

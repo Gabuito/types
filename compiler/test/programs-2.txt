@@ -332,3 +332,214 @@ q2
 15
 novo
 3628800
+=== genéricos, limites e métodos de vetores
+class Bad extends Error {}
+interface Pair<A, B> { readonly first: A; readonly second: B; }
+type Result<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "failed"; readonly reason: string };
+interface Person { name: string; age: u8; }
+function largest<T extends Ordered>(list: readonly T[]): T | null {
+  let best: T | null = null;
+  for (const item of list) {
+    if (best === null || item > best) best = item;
+  }
+  return best;
+}
+function twice<E extends Error, F extends Effect>(action: () => void throws E uses F): void throws E uses F {
+  try action();
+  try action();
+}
+function pair<A, B>(a: A, b: B): Pair<A, B> { return { first: a, second: b }; }
+function swap<A, B>(p: Pair<A, B>): Pair<B, A> { return pair(p.second, p.first); }
+function same<T extends Equal>(a: T, b: T): boolean { return a === b; }
+function sum<T extends Numeric>(list: readonly T[]): T {
+  let total: T = 0;
+  for (const x of list) { total += x; }
+  return total;
+}
+function half<T extends Numeric>(n: u32): T throws OutOfRange | Overflow | DivisionByZero {
+  return try checked(T(n) / 2);
+}
+function idOf<T extends { id: u32 }>(x: T): u32 { return x.id; }
+function bump<T extends { id: u32 }>(ref x: T): void { x.id += 1; }
+interface Thing { id: u32; name: string; }
+function ok<T>(x: T): Result<T> { return { kind: "ok", value: x }; }
+function first<T>(list: readonly T[]): T | null { return list.length > 0 ? list[0] : null; }
+function fail(): void throws Bad { throw new Bad(); }
+export function main(): void uses io.out {
+  print(`${largest<u32>([3, 9, 2])!} ${largest(["b", "c", "a"])!} ${largest<f64>([1.5, -2])!}`);
+  print(largest<u8>([]) === null ? "null" : "x");
+  twice(() => print("oi"));
+  try { try twice(fail); } catch (e) { switch (e.kind) { case "Bad": print("bad"); break; } }
+  const p = swap(pair<string, u32>("a", 7));
+  print(`${p.first} ${p.second}`);
+  print(`${same("a", "a")} ${same<u8>(1, 2)} ${same(p, p)}`);
+  print(`${sum<i32>([1, 2, 3])} ${sum<f64>([0.5, 0.25])}`);
+  try { print(`${try half<u8>(100)} ${try half<f64>(5)}`); print(`${try half<u8>(600)}`); }
+  catch (e) { switch (e.kind) { case "OutOfRange": print("range"); break; case "Overflow": case "DivisionByZero": print("other"); break; } }
+  const t: Thing = { id: 4, name: "t" };
+  bump(ref t);
+  print(`${idOf(t)}`);
+  const r = ok("v");
+  if (r.kind === "ok") print(r.value);
+  const people: Person[] = [{ name: "ana", age: 30 }, { name: "bia", age: 20 }, { name: "caio", age: 20 }];
+  people.sort((a, b) => compare(a.age, b.age));
+  for (const x of people.map((q, i) => `${i}${q.name}`)) { print(x); }
+  people.sort((a, b) => a.name > b.name ? -1 : 1);
+  print(people.map((q) => q.name).join(","));
+  const xs: u32[] = [5, 3, 8, 1];
+  print(`${xs.reduce((s, x) => s + x, u32(0))} ${xs.find((x) => x > 5)!} ${xs.findIndex((x) => x === 8)!} ${xs.some((x) => x > 7)} ${xs.every((x) => x > 7)}`);
+  print(xs.filter((x) => x > 2).map((x) => `${x}`).join(" "));
+  xs.forEach((x, i) => print(`${i}:${x}`));
+  print(`${xs.shift()!} ${xs.length} ${xs.splice(1, 9).length} ${xs.length}`);
+  const all = [...xs, 4, ...[9, 9], 2];
+  print(all.map((x) => `${x}`).join(" "));
+  print(`${compare("a", "b")} ${compare(xs[0], 1)} ${compare(f64(xs[0]), 1.5)}`);
+  const n = first(people);
+  if (n !== null) print(n.name);
+}
+--- 0
+9 c 1.5
+null
+oi
+oi
+bad
+7 a
+true false true
+6 0.75
+50 2.5
+range
+5
+v
+0bia
+1caio
+2ana
+caio,bia,ana
+17 8 2 true false
+5 3 8
+0:5
+1:3
+2:8
+3:1
+5 3 2 1
+3 4 9 9 2
+-1 1 1
+caio
+=== genéricos com estruturas recursivas, funções devolvidas e erros repassados
+class Stop extends Error {}
+interface Node<T> { readonly value: T; next: Node<T> | null; }
+interface Person { name: string; age: u8; tags: string[]; }
+type Tree<T> = { readonly kind: "leaf" } | { readonly kind: "node"; readonly left: Tree<T>; readonly value: T; readonly right: Tree<T> };
+function chain<T>(list: readonly T[]): Node<T> | null {
+  let head: Node<T> | null = null;
+  for (let i: usize = list.length; i > 0; i--) { head = { value: list[i - 1], next: head }; }
+  return head;
+}
+function lengthOf<T>(node: Node<T> | null): u32 { return node === null ? 0 : 1 + lengthOf(node.next); }
+function insert<T extends Ordered>(tree: Tree<T>, x: T): Tree<T> {
+  if (tree.kind === "leaf") return { kind: "node", left: { kind: "leaf" }, value: x, right: { kind: "leaf" } };
+  return x < tree.value ? { kind: "node", left: insert(tree.left, x), value: tree.value, right: tree.right }
+    : { kind: "node", left: tree.left, value: tree.value, right: insert(tree.right, x) };
+}
+function walk<T>(tree: Tree<T>, visit: (x: T) => void): void {
+  if (tree.kind === "node") { walk(tree.left, visit); visit(tree.value); walk(tree.right, visit); }
+}
+function compose<A, B, C>(f: (a: A) => B, g: (b: B) => C): (a: A) => C { return (a) => g(f(a)); }
+function counter<T extends Numeric>(step: T): () => T { let n: T = 0; return () => { n += step; return n; }; }
+function memo<T extends Nullable>(x: T): () => T { return () => x; }
+function lazy<T, E extends Error>(f: () => T throws E): () => T throws E { return () => try f(); }
+function average<T extends Numeric>(list: readonly T[]): f64 { let s: f64 = 0; for (const x of list) { s += f64(x); } return s / f64(list.length); }
+function sorted<T extends Ordered>(list: readonly T[]): T[] { const copy = [...list]; copy.sort(); return copy; }
+function position<T extends Equal>(list: readonly T[], x: T): usize | null { return list.indexOf(x); }
+function bothOf<T extends Ordered>(a: T, b: T): string { return a < b ? "<" : a === b ? "=" : ">"; }
+function show<T extends Numeric>(x: T): string { return `<${x}>`; }
+function convert<A extends Numeric, B extends Numeric>(x: A): B throws OutOfRange { return try checked(B(x)); }
+function named<T extends { readonly name: string }>(list: readonly T[]): string { return list.map((x) => x.name).join("+"); }
+function grow<T extends { age: u8 }>(ref x: T, by: u8): void { x.age += by; }
+function risky(n: u32): u32 throws Stop { if (n === 3) throw new Stop(); return n * 10; }
+function pairs<T, F extends Effect>(list: readonly T[], f: (a: T, b: T) => void uses F): void uses F {
+  list.forEach((a, i) => list.forEach((b, j) => { if (i < j) f(a, b); }));
+}
+export function main(): void uses io.out {
+  print(`${lengthOf(chain(["a", "b", "c"]))} ${lengthOf(chain<u8>([]))}`);
+  let tree: Tree<string> = { kind: "leaf" };
+  for (const w of ["pera", "uva", "abacaxi", "manga"]) { tree = insert(tree, w); }
+  const words: string[] = [];
+  walk(tree, (w) => { words.push(w); });
+  print(words.join(" "));
+  const h = compose((x: u32) => x + 1, (y) => `(${y})`);
+  print(h(4));
+  const c = counter<f64>(0.5); c(); print(`${c()}`);
+  const d = counter<u8>(100); d(); print(`${d()}`);
+  const e = memo<u32 | null>(null); print(e() === null ? "nada" : "algo");
+  const g = lazy(() => try risky(3));
+  try { print(`${try g()}`); } catch (e) { switch (e.kind) { case "Stop": print("stop"); break; } }
+  const calm = lazy((): u32 => 9);
+  print(`${calm()}`);
+  const bytes: u8[] = [200, 100, 3];
+  print(`${average(bytes)} ${sorted(bytes).map((x) => `${x}`).join(",")} ${bytes[0]}`);
+  print(`${position(bytes, 3)!} ${position(["a"], "b") === null} ${position<f64>([1.5, 2], 2)!}`);
+  const ana: Person = { name: "ana", age: 30, tags: ["x"] };
+  const bia: Person = { name: "bia", age: 20, tags: [] };
+  print(`${position([bia, ana], ana)!} ${position([ana.tags], []) === null} ${position([bia.tags, ana.tags], ana.tags)!}`);
+  print(`${bothOf("a", "b")}${bothOf(bytes[0], 200)}${bothOf<i64>(-1, -2)}`);
+  print(`${show(ana.age)}${show<i8>(-5)}${show<f64>(1.25)}`);
+  try { print(`${try convert<u8, i64>(200)}`); print(`${try convert<f64, u8>(2.9)}`); print(`${try convert<u8, i8>(200)}`); }
+  catch (e) { switch (e.kind) { case "OutOfRange": print("fora"); break; } }
+  grow(ref ana, 5);
+  print(`${named([ana, bia])} ${ana.age}`);
+  const ns: u32[] = [1, 2, 3, 4];
+  try { print(`${(try ns.map(risky)).length}`); } catch (e) { switch (e.kind) { case "Stop": print("map parou"); break; } }
+  try { try ns.sort((a, b) => { if (a === 3) throw new Stop(); return a > b ? -1 : 1; }); } catch (e) { switch (e.kind) { case "Stop": print(`sort parou ${ns[0]}`); break; } }
+  pairs(["a", "b", "c"], (a, b) => print(a + b));
+  const some: (u32 | null)[] = ns.map((n): u32 | null => n % 2 === 0 ? n : null);
+  print(some.map((n) => n === null ? "-" : `${n}`).join(""));
+  const more = ns.filter((n) => { if (n < 3) ns.push(n + 10); return n > 1; });
+  print(`${more.length} ${ns.length}`);
+  const total = ns.reduce((all, n) => all + `${n};`, "");
+  print(total);
+  const best = ns.reduce((m: u32 | null, n) => m === null || n > m ? n : m, null);
+  print(`${best!}`);
+  const table = [[3, 1], [...ns, 2]];
+  print(`${table.map((r) => r.reduce((a, b) => a + b, u32(0))).map((x) => `${x}`).join("|")}`);
+  const people = [ana, bia, { ...ana, name: "caio" }];
+  people.sort((a, b) => a.age === b.age ? compare(b.name, a.name) : compare(a.age, b.age));
+  print(named(people));
+  const fs: f64[] = [2.5, -0.5, 9];
+  fs.sort((a, b) => b - a);
+  print(fs.map((x) => `${x}`).join(" "));
+  print(`${ns.find((n) => n > 99) === null} ${people.find((p) => p.age === 20)!.name}`);
+  const gone = ns.splice(1, 2);
+  print(`${gone.map((x) => `${x}`).join(",")} ${ns.length} ${ns.splice(99, 1).length}`);
+}
+--- 0
+3 0
+abacaxi manga pera uva
+(5)
+1
+200
+nada
+stop
+9
+101 3,100,200 200
+2 true 1
+1 true 1
+<=>
+<30><-5><1.25>
+200
+2
+fora
+ana+bia 35
+map parou
+sort parou 1
+ab
+ac
+bc
+-2-4
+5 6
+1;2;3;4;11;12;
+12
+4|35
+bia+caio+ana
+9 2.5 -0.5
+true bia
+2,3 4 0

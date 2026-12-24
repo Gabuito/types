@@ -369,7 +369,8 @@ function checkShort(m: ref u64[], f: u64): void throws Rejected | Limit {
     m[statement + N_KIND] = S_EXPRESSION;
     try checkStatement(ref m, statement);
   } else if (m[f + F_RESULT] === NONE) {
-    const type: u64 = try checkExpression(ref m, value, 0);
+    const context: u64 = defaultType(m, f, value);
+    const type: u64 = try checkExpression(ref m, value, context);
     try deduceResult(ref m, value, type);
     if (type === TY_VOID) {
       m[statement + N_KIND] = S_EXPRESSION;
@@ -378,6 +379,11 @@ function checkShort(m: ref u64[], f: u64): void throws Rejected | Limit {
     try checkReturn(ref m, statement);
   }
   m[f + F_BODY] = block;
+}
+
+// The type of a number that the literal returns when nothing else says it, or 0.
+function defaultType(m: ref readonly u64[], f: u64, value: u64): u64 {
+  return m[f + F_DEFAULT] !== 0 && untyped(m, value, false) ? TY_I32 : 0;
 }
 
 // The type of the first value that a literal returns is that of its result.
@@ -398,14 +404,18 @@ function typeOfValue(m: ref u64[], f: u64): u64 throws Limit {
 
 // ---------------------------------------------------------------- functions with names
 
+// The predefined functions that can be values.
+function valueNamed(name: u64): u64 {
+  return name === W_READ_ALL || name === W_READ_LINE || name === W_READ_TEXT ? name - W_READ_ALL + L_READ_ALL : name === W_ARGS ? L_ARGS : 0;
+}
+
 // The name of a function, used as a value.
 function checkFunctionName(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
   const name: u64 = m[n + N_VALUE];
   const symbol: u64 = globalSymbol(m, name);
   let f: u64 = symbol === 0 ? 0 : m[symbol + Y_NODE];
   if (symbol === 0) {
-    const known: u64 = name === W_READ_ALL || name === W_READ_LINE || name === W_READ_TEXT ? name - W_READ_ALL + L_READ_ALL
-      : name === W_ARGS ? L_ARGS : 0;
+    const known: u64 = valueNamed(name);
     if (known === 0) {
       try rejectNode(ref m, 302, n, name === W_MAP_TYPE || name === W_SET_TYPE ? "%1n is a type, not a value"
         : "%1n is not a function that can be kept as a value: write `(x) => %1m(x)`", 0, 0);
@@ -483,9 +493,12 @@ function wrapFunction(m: ref u64[], n: u64, callee: u64, expected: u64): u64 thr
   m[block + N_A] = statement;
   m[f + F_BODY] = block;
   const outer: u64 = m[G_FUNCTION];
+  const inTry: u64 = m[G_IN_TRY];
   m[G_FUNCTION] = f;
+  m[G_IN_TRY] = 0; // the literal only passes the errors on
   m[call + N_OP] = try noteCall(ref m, callee);
   m[G_FUNCTION] = outer;
+  m[G_IN_TRY] = inTry;
   return f;
 }
 
@@ -526,15 +539,11 @@ function demand(m: ref u64[], found: u64, wanted: u64, at: u64): void throws Lim
   if (kind === TR_FUNCTIONAL) {
     const f: u64 = m[a + TR_FUNCTION];
     const g: u64 = m[b + TR_FUNCTION];
-    if (isSettled(m, f) && isSettled(m, g)) {
-      return;
+    if (m[g + F_KIND] === FUNCTION_JOINED) { // it does what this one does
+      try noteUse(ref m, g, f);
+    } else if (!isSettled(m, f) || !isSettled(m, g)) {
+      try addDemand(ref m, from, to, at, 0);
     }
-    const added: u64 = try take(ref m, DM_SIZE);
-    m[added + DM_NEXT] = m[G_DEMANDS];
-    m[added + DM_FOUND] = from;
-    m[added + DM_WANTED] = to;
-    m[added + DM_AT] = at;
-    m[G_DEMANDS] = added;
   } else if (kind === TR_ARRAY || kind === TR_COLLECTION) { // both ways: others see the same elements
     const x: u64 = kind === TR_ARRAY ? m[a + TR_ELEMENT] : m[a + TR_FIELDS];
     const y: u64 = kind === TR_ARRAY ? m[b + TR_ELEMENT] : m[b + TR_FIELDS];
@@ -543,10 +552,37 @@ function demand(m: ref u64[], found: u64, wanted: u64, at: u64): void throws Lim
   }
 }
 
+function addDemand(m: ref u64[], found: u64, wanted: u64, at: u64, part: u64): void throws Limit {
+  const added: u64 = try take(ref m, DM_SIZE);
+  m[added + DM_NEXT] = m[G_DEMANDS];
+  m[added + DM_FOUND] = found;
+  m[added + DM_WANTED] = wanted;
+  m[added + DM_AT] = at;
+  m[added + DM_PART] = part;
+  m[G_DEMANDS] = added;
+}
+
+// The joined function may do what f does.
+function noteUse(m: ref u64[], joined: u64, f: u64): void throws Limit {
+  const entry: u64 = try take(ref m, C_SIZE);
+  m[entry + C_FUNCTION] = f;
+  m[entry + C_NEXT] = m[joined + F_CALLS];
+  m[joined + F_CALLS] = entry;
+}
+
+// The function f does no more than what the type of the other says.
+function keepsPromise(m: ref readonly u64[], f: u64, wanted: u64, part: u64): boolean {
+  if (part === 0) {
+    return doesLess(m, f, wanted);
+  }
+  return (m[wanted + F_ERRORS] !== 0 || (m[f + F_THROWS] & ~m[wanted + F_THROWS]) === 0)
+    && (m[wanted + F_EFFECTS] !== 0 || (m[f + F_USES] & ~m[wanted + F_USES]) === 0);
+}
+
 function checkDemands(m: ref u64[]): void throws Rejected {
   let first: u64 = 0;
   for (let entry: u64 = m[G_DEMANDS]; entry !== 0; entry = m[entry + DM_NEXT]) {
-    if (!doesLess(m, functionOf(m, m[entry + DM_FOUND]), functionOf(m, m[entry + DM_WANTED]))) {
+    if (!keepsPromise(m, functionOf(m, m[entry + DM_FOUND]), functionOf(m, m[entry + DM_WANTED]), m[entry + DM_PART])) {
       first = entry; // in the order of the program
     }
   }
@@ -566,24 +602,23 @@ function isSettled(m: ref readonly u64[], f: u64): boolean {
 // A function that may do what either of these does.
 function joinedType(m: ref u64[], a: u64, b: u64): u64 throws Limit {
   const f: u64 = functionOf(m, a);
+  const g: u64 = functionOf(m, b);
+  const joined: u64 = try joinedFunction(ref m, f);
+  try noteUse(ref m, joined, f);
+  try noteUse(ref m, joined, g);
+  return try typeOfValue(ref m, joined);
+}
+
+// A function like f that does nothing by itself.
+function joinedFunction(m: ref u64[], f: u64): u64 throws Limit {
   const joined: u64 = try take(ref m, F_SIZE);
   m[joined + F_KIND] = FUNCTION_JOINED;
   m[joined + F_PARAMS] = m[f + F_PARAMS];
   m[joined + F_COUNT] = m[f + F_COUNT];
   m[joined + F_RESULT] = m[f + F_RESULT];
   m[joined + F_ABSTRACT] = 1;
-  m[m[G_LAST_FUNCTION] + F_NEXT] = joined;
-  m[G_LAST_FUNCTION] = joined;
-  const current: u64 = m[G_FUNCTION];
-  m[G_FUNCTION] = joined;
-  const g: u64 = functionOf(m, b);
-  const inTry: u64 = m[G_IN_TRY];
-  m[G_IN_TRY] = 0;
-  try noteCall(ref m, f);
-  try noteCall(ref m, g);
-  m[G_IN_TRY] = inTry;
-  m[G_FUNCTION] = current;
-  return try typeOfFunction(ref m, joined);
+  appendFunction(ref m, joined);
+  return joined;
 }
 
 // ---------------------------------------------------------------- after the checks
@@ -888,9 +923,4 @@ function settleLambda(m: ref u64[], n: u64): void throws Limit {
     m[last + N_NEXT] = part;
     last = part;
   }
-}
-
-// The type has a type parameter that the arguments of the call have not decided yet.
-function isUndecided(m: ref readonly u64[], type: u64): boolean {
-  return false;
 }

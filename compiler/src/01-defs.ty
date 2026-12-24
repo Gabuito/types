@@ -105,7 +105,9 @@ const LM_NEXT: u64 = 0;
 const LM_PARAMETER: u64 = 1;
 const LM_TYPE: u64 = 2;
 const LM_AT: u64 = 3;
-const LM_SIZE: u64 = 4;
+const LM_PARAMETERS: u64 = 4; // all of them, and their types, when a limit may cite others
+const LM_LIST: u64 = 5;
+const LM_SIZE: u64 = 6;
 
 // what a type parameter accepts
 const LIMITED_NOT: u64 = 0;
@@ -224,7 +226,7 @@ const OP_CHOOSE: u64 = 19; // only for messages
 // Every name has a number. These are known from the start: the reserved words (the kind of
 // their tokens is KEYWORD plus the number, and the scalar types come first, so that their number
 // is also their type), the predefined names, and names with a meaning only in some places.
-const WORDS: string = "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string number void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine readText writeText textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiply #multiplyHigh #add #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #readText #writeText #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values add Equal Key Ordered Numeric Nullable Effect ";
+const WORDS: string = "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string number void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine readText writeText textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiply #multiplyHigh #add #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #readText #writeText #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values #unused Equal Key Ordered Numeric Nullable Effect #map #filter #findOne #findIndex #some #every #forEach #reduce #sortBy #shift #splice #append #compare #compareFloat ";
 const KEYWORD: u64 = 64;
 const KW_NUMBER: u64 = 77;
 const KW_VOID: u64 = 78;
@@ -435,13 +437,28 @@ const W_DELETE: u64 = 235;
 const W_CLEAR: u64 = 236;
 const W_KEYS: u64 = 237;
 const W_VALUES: u64 = 238;
-const W_ADD: u64 = 239;
+const W_ADD: u64 = 94; // also an instruction
 const W_EQUAL: u64 = 240;
 const W_KEY: u64 = 241;
 const W_ORDERED: u64 = 242;
 const W_NUMERIC: u64 = 243;
 const W_NULLABLE: u64 = 244;
 const W_EFFECT: u64 = 245;
+// functions of lib/array.ty
+const L_MAP: u64 = 246;
+const L_FILTER: u64 = 247;
+const L_FIND_ONE: u64 = 248;
+const L_FIND_INDEX: u64 = 249;
+const L_SOME: u64 = 250;
+const L_EVERY: u64 = 251;
+const L_FOR_EACH: u64 = 252;
+const L_REDUCE: u64 = 253;
+const L_SORT_BY: u64 = 254;
+const L_SHIFT: u64 = 255;
+const L_SPLICE: u64 = 256;
+const L_APPEND: u64 = 257;
+const L_COMPARE: u64 = 258;
+const L_COMPARE_FLOAT: u64 = 259;
 
 // a name
 const NM_POS: u64 = 0;
@@ -573,6 +590,8 @@ const E_CODE: u64 = 54;
 //   E_LET      a goes to the hidden variable c, and then b
 const S_GROUP: u64 = 55;
 const E_LET: u64 = 56;
+//   E_KNOWN    a, already checked to find the types of a call, until it is checked again
+const E_KNOWN: u64 = 57;
 // the flag of a comparison
 const COMPARE_TEXT: u64 = 1;
 const COMPARE_MAYBE: u64 = 2; // whole numbers that may be null
@@ -666,7 +685,8 @@ const F_LITERALS: u64 = 47; // 1 = there are literals of function in it
 const F_READY: u64 = 48; // 1 = throws was already turned into a mask
 const F_VALUE: u64 = 49; // 1 = kept as a value somewhere
 const F_TYPE: u64 = 50; // type of those values, or 0
-const F_SIZE: u64 = 51;
+const F_DEFAULT: u64 = 51; // literal: 1 = its result is i32 if it only returns numbers without a type
+const F_SIZE: u64 = 52;
 const FUNCTION_TYPE: u64 = 1;
 const FUNCTION_LITERAL: u64 = 2;
 const FUNCTION_JOINED: u64 = 3; // may do what others do: only for its errors and effects
@@ -683,7 +703,8 @@ const DM_NEXT: u64 = 0;
 const DM_FOUND: u64 = 1;
 const DM_WANTED: u64 = 2;
 const DM_AT: u64 = 3;
-const DM_SIZE: u64 = 4;
+const DM_PART: u64 = 4; // 1 = only of what the type does not pass on
+const DM_SIZE: u64 = 5;
 
 // one call, for the deduction of throws and uses
 const C_NEXT: u64 = 0;
@@ -692,6 +713,13 @@ const C_CAUGHT: u64 = 2;
 const C_HOLDS: u64 = 3; // 1 = only makes a value of it
 const C_GIVEN: u64 = 4; // functions given to a parameter that passes on errors and effects
 const C_SIZE: u64 = 5;
+
+// a function given to a parameter whose type passes on its errors or effects
+const GV_NEXT: u64 = 0;
+const GV_FUNCTION: u64 = 1;
+const GV_ERRORS: u64 = 2; // which of its errors and effects pass
+const GV_EFFECTS: u64 = 3;
+const GV_SIZE: u64 = 4;
 const PASSED: u64 = 1; // in a mask of errors: those of the functions given
 const USES_PASSED: u64 = 256; // the same for effects
 const CALL_MADE: u64 = 2; // flag of a call made by the checker, where `try` is not needed
@@ -987,7 +1015,9 @@ const G_BOXES: u64 = 424; // types of the boxes
 const G_SAY_END: u64 = 425; // where the text of a type is cut
 const G_SIGNATURES: u64 = 426; // 1 = find what literals change
 const G_REPAIR_NAME: u64 = 427; // of the function to call in the correction
-const G_SIZE: u64 = 428;
+const G_HOLE: u64 = 428; // type of what a call still has to find
+const G_INSTANCES: u64 = 429; // how many functions were made from generic ones
+const G_SIZE: u64 = 430;
 
 const RELATED_DECLARED: u64 = 0;
 const RELATED_MOVED: u64 = 1;

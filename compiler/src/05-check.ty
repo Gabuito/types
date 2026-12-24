@@ -156,6 +156,9 @@ function checkProgram(m: ref u64[]): void throws Rejected | Limit {
   m[G_COMPLETE] = 1;
   try checkMain(ref m);
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
+    if (m[f + F_TEMPLATE] !== 0) {
+      try readInstance(ref m, f);
+    }
     if (m[f + F_RAW] === 0 && m[f + F_KIND] === 0 && m[f + F_BODY] !== 0) {
       m[G_MANAGED] = 0;
       try checkFunction(ref m, f);
@@ -163,6 +166,13 @@ function checkProgram(m: ref u64[]): void throws Rejected | Limit {
     }
   }
   while (raiseEffects(ref m)) {
+  }
+  for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
+    const generic: u64 = m[f + F_TEMPLATE];
+    if (generic !== 0) { // the same for all made from it
+      m[f + F_THROWS] = m[generic + F_THROWS];
+      m[f + F_USES] = m[generic + F_USES];
+    }
   }
   try checkDemands(ref m);
   if (m[G_LOADED] !== 0) {
@@ -172,7 +182,7 @@ function checkProgram(m: ref u64[]): void throws Rejected | Limit {
   // What the library needs only counts where the program reaches it.
   m[G_MANAGED] = 0;
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
-    if (m[f + F_LIBRARY] === 0 || m[f + F_WANTED] !== 0) {
+    if (m[f + F_ABSTRACT] === 0 && (m[f + F_LIBRARY] === 0 || m[f + F_WANTED] !== 0)) {
       m[G_MANAGED] = m[G_MANAGED] | m[f + F_MANAGED];
     }
   }
@@ -183,7 +193,7 @@ function checkProgram(m: ref u64[]): void throws Rejected | Limit {
 function reach(m: ref u64[]): boolean {
   let changed: boolean = false;
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
-    if (m[f + F_LIBRARY] === 0 || m[f + F_WANTED] !== 0) {
+    if (m[f + F_ABSTRACT] === 0 && (m[f + F_LIBRARY] === 0 || m[f + F_WANTED] !== 0)) {
       for (let call: u64 = m[f + F_CALLS]; call !== 0; call = m[call + C_NEXT]) {
         const callee: u64 = m[call + C_FUNCTION];
         if (m[callee + F_WANTED] === 0) {
@@ -214,7 +224,7 @@ function checkMain(m: ref u64[]): void throws Rejected {
 function raiseEffects(m: ref u64[]): boolean {
   let changed: boolean = false;
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
-    for (let call: u64 = m[f + F_CALLS]; call !== 0; call = m[call + C_NEXT]) {
+    for (let call: u64 = m[f + F_CALLS]; call !== 0 && m[f + F_TEMPLATE] === 0; call = m[call + C_NEXT]) {
       if (m[call + C_HOLDS] !== 0) {
         continue;
       }
@@ -236,27 +246,33 @@ function raiseEffects(m: ref u64[]): boolean {
 // The errors that a call can throw. Those that the function only passes on are of the functions
 // that it received.
 function errorsOf(m: ref readonly u64[], call: u64): u64 {
-  const mine: u64 = m[m[call + C_FUNCTION] + F_THROWS];
-  if ((mine & PASSED) === 0) {
+  const mine: u64 = m[sourceOf(m, call) + F_THROWS];
+  if ((mine & PASSED) === 0 || m[m[call + C_FUNCTION] + F_TEMPLATE] === 0) {
     return mine;
   }
   let errors: u64 = mine & ~PASSED;
-  for (let given: u64 = m[call + C_GIVEN]; given !== 0; given = m[given]) {
-    errors = errors | m[m[given + 1] + F_THROWS];
+  for (let given: u64 = m[call + C_GIVEN]; given !== 0; given = m[given + GV_NEXT]) {
+    errors = errors | m[m[given + GV_FUNCTION] + F_THROWS] & m[given + GV_ERRORS];
   }
   return errors;
 }
 
 function effectsOf(m: ref readonly u64[], call: u64): u64 {
-  const mine: u64 = m[m[call + C_FUNCTION] + F_USES];
-  if ((mine & USES_PASSED) === 0) {
+  const mine: u64 = m[sourceOf(m, call) + F_USES];
+  if ((mine & USES_PASSED) === 0 || m[m[call + C_FUNCTION] + F_TEMPLATE] === 0) {
     return mine;
   }
   let effects: u64 = mine & ~USES_PASSED;
-  for (let given: u64 = m[call + C_GIVEN]; given !== 0; given = m[given]) {
-    effects = effects | m[m[given + 1] + F_USES];
+  for (let given: u64 = m[call + C_GIVEN]; given !== 0; given = m[given + GV_NEXT]) {
+    effects = effects | m[m[given + GV_FUNCTION] + F_USES] & m[given + GV_EFFECTS];
   }
   return effects;
+}
+
+// The function that is called, or the generic one that it was made from.
+function sourceOf(m: ref readonly u64[], call: u64): u64 {
+  const callee: u64 = m[call + C_FUNCTION];
+  return m[callee + F_TEMPLATE] !== 0 ? m[callee + F_TEMPLATE] : callee;
 }
 
 // A declared throws or uses is a contract: callers see what is declared, and the body may do less.
@@ -327,7 +343,7 @@ function checkFunction(m: ref u64[], f: u64): void throws Rejected | Limit {
   const body: u64 = m[f + F_BODY]; // shares the scope of the parameters
   try checkList(ref m, body);
   closeNames(ref m, 0);
-  if (m[G_SHIELDS] !== 0) {
+  if (m[G_SHIELDS] !== 0 && m[f + F_TEMPLATE] === 0) {
     try checkChanges(ref m);
   }
 }
@@ -737,7 +753,8 @@ function checkReturn(m: ref u64[], n: u64): void throws Rejected | Limit {
       m[f + F_RESULT] = TY_VOID;
       return;
     }
-    const found: u64 = try checkExpression(ref m, value, 0);
+    const context: u64 = defaultType(m, f, value);
+    const found: u64 = try checkExpression(ref m, value, context);
     if (found === TY_VOID) {
       try unexpected(ref m, value, found, "found %1t, expected a value");
     }
@@ -872,7 +889,7 @@ function checkAssign(m: ref u64[], n: u64): void throws Rejected | Limit {
 function checkOperator(m: ref u64[], n: u64, type: u64): void throws Rejected | Limit {
   const value: u64 = m[n + N_B];
   const operator: u64 = m[n + N_OP];
-  if (!operatorExists(operator, type)) {
+  if (!operatorExists(m, operator, type)) {
     try badOperand(ref m, n, type);
   }
   if (type === TY_STRING) {
@@ -949,8 +966,8 @@ function rejectReadOnly(m: ref u64[], n: u64, type: u64, symbol: u64): void thro
   try reject(ref m, 203, at, isLinear(type) ? "`ref readonly`, so it can only be read" : "%2t, so it can only be read", name, type, 0);
 }
 
-function operatorExists(operator: u64, type: u64): boolean {
-  return isInteger(type) || (type === TY_F64 && operator < OP_MOD) || (type === TY_STRING && operator === OP_ADD);
+function operatorExists(m: ref readonly u64[], operator: u64, type: u64): boolean {
+  return isInteger(type) || (isNumeric(m, type) && operator < OP_MOD) || (type === TY_STRING && operator === OP_ADD);
 }
 
 // ---------------------------------------------------------------- expressions
@@ -1001,7 +1018,7 @@ function firstToken(m: ref readonly u64[], n: u64): u64 {
       first = m[m[first + N_A] + N_A];
     } else if (kind === E_BINARY || kind === E_AND || kind === E_OR || kind === E_CHOOSE || kind === E_INDEX
       || kind === E_LENGTH || kind === E_FIELD || kind === E_METHOD || kind === E_COALESCE || kind === E_ASSERT
-      || kind === E_WIDEN || kind === E_NARROW || kind === E_SPELL || kind === E_CHAIN || kind === E_APPLY || kind === E_PUSH || kind === E_POP || kind === E_ATMOST) {
+      || kind === E_WIDEN || kind === E_NARROW || kind === E_SPELL || kind === E_CHAIN || kind === E_KNOWN || kind === E_APPLY || kind === E_PUSH || kind === E_POP || kind === E_ATMOST) {
       first = m[first + N_A];
     } else {
       return first;
@@ -1152,7 +1169,7 @@ function besideNumber(m: ref u64[], n: u64, type: u64): void throws Rejected {
 
 // The literal takes the type of the other side of operation n.
 function checkLiteral(m: ref u64[], n: u64, literal: u64, type: u64): void throws Rejected | Limit {
-  if (untyped(m, literal, false) && !isNumber(type)) {
+  if (untyped(m, literal, false) && !isNumeric(m, type)) {
     try besideNumber(ref m, n, type);
   }
   const found: u64 = try checkExpression(ref m, literal, type);
@@ -1192,6 +1209,9 @@ function typeOf(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit 
   if (kind === E_LAMBDA) {
     return try checkLambda(ref m, n, wanted);
   }
+  if (kind === E_KNOWN) {
+    return restore(ref m, n, wanted);
+  }
   if (kind === E_APPLY) {
     const type: u64 = try checkExpression(ref m, a, 0);
     return try checkApply(ref m, n, type, 0);
@@ -1218,7 +1238,7 @@ function typeOf(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit 
     if (m[n + N_VALUE] === W_CHECKED && find(m, W_CHECKED) === 0) {
       return try checkChecked(ref m, n, wanted);
     }
-    return try checkCall(ref m, n);
+    return try checkCall(ref m, n, wanted);
   }
   if (kind === E_TRY) {
     return try checkExpression(ref m, a, wanted);
@@ -1351,7 +1371,7 @@ function checkChoose(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   } else if (m[second + N_KIND] === E_OBJECT && wanted !== 0) {
     context = wanted;
   }
-  if (untyped(m, second, false) && !isNumber(withoutNull(type))) {
+  if (untyped(m, second, false) && !isNumeric(m, withoutNull(type))) {
     try besideNumber(ref m, n, type);
   }
   m[G_FACTS] = swapped ? yes : no;
@@ -1468,6 +1488,10 @@ function checkNumber(m: ref u64[], n: u64, wanted: u64): void throws Rejected {
     }
     return;
   }
+  if (!isLinear(wanted) && limitOf(m, wanted) === LIMITED_NUMERIC) {
+    try checkSmall(ref m, n, wanted);
+    return;
+  }
   if (!integer || !isInteger(wanted)) {
     const at: u64 = m[n + N_AT];
     try reject(ref m, 302, at, integer ? "found a number, expected %1t"
@@ -1549,7 +1573,7 @@ function checkBinary(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   const operator: u64 = m[n + N_OP];
   if (operator < OP_EQ) {
     const type: u64 = try checkPair(ref m, n, a, b, wanted);
-    if (!operatorExists(operator, type)) {
+    if (!operatorExists(m, operator, type)) {
       try badOperand(ref m, n, type);
     }
     if (type === TY_STRING) {
@@ -1569,7 +1593,7 @@ function checkComparison(m: ref u64[], n: u64): void throws Rejected | Limit {
   const equal: boolean = m[n + N_OP] === OP_EQ;
   if (m[n + N_OP] > OP_NE || untyped(m, a, false) && untyped(m, b, false)) {
     const type: u64 = try checkPair(ref m, n, a, b, 0); // a comparison gives no type to its literals
-    if (!isNumber(type) && type !== TY_STRING) {
+    if (!hasOrder(m, type)) {
       try badOperand(ref m, n, type);
     }
     try compareAs(ref m, n, type);
@@ -1602,7 +1626,7 @@ function checkComparison(m: ref u64[], n: u64): void throws Rejected | Limit {
     try compareCases(ref m, n, first, second, type);
     return;
   }
-  if (untyped(m, second, false) && !isNumber(withoutNull(type))) {
+  if (untyped(m, second, false) && !isNumeric(m, withoutNull(type))) {
     try besideNumber(ref m, n, type);
   }
   const literal: boolean = needsContext(m, second) || (untyped(m, second, true) && withoutNull(type) === TY_U8);
@@ -1615,7 +1639,7 @@ function checkComparison(m: ref u64[], n: u64): void throws Rejected | Limit {
       try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", swapped ? other : type, swapped ? type : other, 0);
     }
   }
-  if (type === TY_VOID || type === TY_EXIT || isLinear(type) || isFunctional(m, withoutNull(type))) {
+  if (type === TY_VOID || type === TY_EXIT || isLinear(type) || !hasEquality(m, type)) {
     try badOperand(ref m, n, type);
   }
   if (withoutNull(type) < TY_STRING) { // both as T | null
@@ -1696,10 +1720,10 @@ function oneArgument(m: ref u64[], call: u64): u64 throws Rejected {
   return m[argument + N_A];
 }
 
-function checkCall(m: ref u64[], call: u64): u64 throws Rejected | Limit {
+function checkCall(m: ref u64[], call: u64, wanted: u64): u64 throws Rejected | Limit {
   const name: u64 = m[call + N_VALUE];
   if (name >= W_MAIN) {
-    return try checkUserCall(ref m, call);
+    return try checkUserCall(ref m, call, wanted);
   }
   if (name <= W_NUMBER) {
     return try checkConversion(ref m, call);
@@ -1765,7 +1789,7 @@ function checkChecked(m: ref u64[], call: u64, wanted: u64): u64 throws Rejected
     try unexpected(ref m, argument, type, "found %1t, expected a calculation");
   }
   const errors: u64 = failures(m, argument);
-  if (errors === 0) {
+  if (errors === 0 && !inInstance(m)) {
     try rejectNode(ref m, 508, call, "no operation inside this %1n can fail, so it is not needed", 0, 0);
   }
   for (let error: u64 = 1; error <= LAST_ERROR; error++) {
@@ -1795,7 +1819,9 @@ function failures(m: ref readonly u64[], n: u64): u64 {
     for (let argument: u64 = a; argument !== 0; argument = m[argument + N_NEXT]) {
       errors = errors | failures(m, m[argument + N_A]);
     }
-    return to <= W_NUMBER && mayNotFit(m[m[a + N_A] + N_TYPE], to) ? errors | 1 << m[G_OUT_OF_RANGE] : errors;
+    const from: u64 = a === 0 ? 0 : m[m[a + N_A] + N_TYPE];
+    const fails: boolean = to > W_NUMBER ? m[n + N_C] !== 0 && to !== W_PARSE : isManaged(from) ? to !== TY_F64 : mayNotFit(from, to);
+    return fails ? errors | 1 << m[G_OUT_OF_RANGE] : errors;
   }
   if (kind === E_ARRAY || kind === E_OBJECT || kind === E_CONCAT) {
     let errors: u64 = 0;
@@ -1807,7 +1833,7 @@ function failures(m: ref readonly u64[], n: u64): u64 {
   const inside: u64 = failures(m, a);
   const type: u64 = m[n + N_TYPE];
   const operator: u64 = m[n + N_OP];
-  const signed: boolean = type < TY_U8;
+  const signed: boolean = type < TY_U8 || isManaged(type); // or a type parameter
   if (kind === E_UNARY) {
     return operator === OP_NEG && signed ? inside | overflow : inside;
   }
@@ -1862,15 +1888,21 @@ function checkConversion(m: ref u64[], call: u64): u64 throws Rejected | Limit {
   const argument: u64 = try oneArgument(ref m, call);
   const wanted: u64 = untyped(m, argument, false) ? type : 0;
   const from: u64 = try checkExpression(ref m, argument, wanted);
-  if (!isNumber(from)) {
+  if (!isNumeric(m, from)) {
     try unexpected(ref m, argument, from, "found %1t, expected a number");
   }
   return type;
 }
 
-function checkUserCall(m: ref u64[], call: u64): u64 throws Rejected | Limit {
+function checkUserCall(m: ref u64[], call: u64, wanted: u64): u64 throws Rejected | Limit {
   const name: u64 = m[call + N_VALUE]; // before it is replaced
   const asked: u64 = m[call + N_C];
+  if (asked !== 0 && name !== W_PARSE && !isLinear(asked)) { // a type parameter: only the parser fills this in
+    return try checkGenericConversion(ref m, call, asked);
+  }
+  if (name === W_COMPARE && find(m, name) === 0) {
+    return try checkCompare(ref m, call);
+  }
   if (name === W_PARSE && asked !== 0 && !isLinear(asked) && isLiterals(m, asked) && find(m, name) === 0) {
     return try checkGuess(ref m, call, asked);
   }
@@ -1901,6 +1933,13 @@ function checkUserCall(m: ref u64[], call: u64): u64 throws Rejected | Limit {
     try rejectNode(ref m, 302, call, "%1n is a function of this program, so it takes no type", 0, 0);
   }
   const callee: u64 = m[symbol + Y_NODE];
+  if (m[callee + F_PARAMETERS] !== 0) {
+    const list: u64 = m[call + N_A];
+    return try checkGeneric(ref m, call, callee, list, name, wanted);
+  }
+  if (m[call + N_B] !== 0) {
+    try rejectNode(ref m, 302, call, "%1n is not generic, so it takes no types", 0, 0);
+  }
   m[call + N_D] = callee;
   m[call + N_OP] = try noteCall(ref m, callee);
   const list: u64 = m[call + N_A];

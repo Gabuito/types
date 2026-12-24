@@ -118,7 +118,7 @@ function asText(m: ref u64[], n: u64): void throws Rejected | Limit {
     m[n + N_TYPE] = TY_STRING;
   } else if (!isLinear(type) && isLiterals(m, type)) {
     try convertTo(ref m, n, type, TY_STRING);
-  } else if (type !== TY_STRING) {
+  } else if (type !== TY_STRING && !isNumeric(m, type)) {
     try unexpected(ref m, n, type, "found %1t, expected a number, `boolean` or `string`");
   }
 }
@@ -284,6 +284,7 @@ function checkSpread(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
 
 // The type of the elements comes from the context, or else from the first one that has a type.
 function checkArray(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
+  const spreads: boolean = m[n + N_FLAG] !== 0;
   const context: u64 = withoutNull(wanted);
   m[G_MANAGED] = 1;
   let element: u64 = 0;
@@ -295,7 +296,7 @@ function checkArray(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Li
       try unlike(ref m, n, wanted, "found an array, expected %1t");
     }
     typed = m[n + N_A];
-    while (typed !== 0 && (m[m[typed + N_A] + N_KIND] === E_NULL || untyped(m, m[typed + N_A], false))) {
+    while (typed !== 0 && dependsOnContext(m, m[typed + N_A])) {
       typed = m[typed + N_NEXT];
     }
     if (typed === 0) {
@@ -303,6 +304,11 @@ function checkArray(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Li
     }
     const value: u64 = m[typed + N_A];
     element = try checkExpression(ref m, value, 0);
+    if (spreads && m[typed + N_FLAG] !== 0) {
+      element = try spreadElement(ref m, value, element);
+      try keep(ref m, value);
+      typed = 0;
+    }
     if (element === TY_VOID || element === TY_EXIT || isLinear(element)) {
       try unexpected(ref m, value, element, "found %1t, which cannot be an element of an array");
     }
@@ -310,10 +316,88 @@ function checkArray(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Li
   for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
     if (part !== typed) {
       const value: u64 = m[part + N_A];
-      try checkAs(ref m, value, element);
+      if (m[part + N_FLAG] !== 0 && spreads) {
+        const readable: u64 = try arrayType(ref m, element, 1);
+        const found: u64 = try checkExpression(ref m, value, readable);
+        try spreadElement(ref m, value, found);
+        try convertTo(ref m, value, found, readable);
+      } else {
+        try checkAs(ref m, value, element);
+      }
     }
   }
-  return try arrayType(ref m, element, 0);
+  const made: u64 = try arrayType(ref m, element, 0);
+  if (spreads) {
+    try joinArrays(ref m, n, element, made);
+  }
+  return made;
+}
+
+// The type of the elements of what comes after ... in an array.
+function spreadElement(m: ref u64[], value: u64, type: u64): u64 throws Rejected {
+  if (isLinear(type) || !isArray(m, type)) {
+    try unexpected(ref m, value, type, "found %1t, but only an array that grows can come after `...` here");
+  }
+  return elementOf(m, type);
+}
+
+// [...a, x, ...b] becomes #append(#append([...], a), [x]) and so on, in the order of the source.
+function joinArrays(m: ref u64[], n: u64, element: u64, type: u64): void throws Rejected | Limit {
+  let part: u64 = m[n + N_A];
+  let whole: u64 = try madeArray(ref m, n, type);
+  part = takeValues(ref m, whole, part);
+  while (part !== 0) {
+    let more: u64 = 0;
+    if (m[part + N_FLAG] !== 0) {
+      more = m[part + N_A];
+      part = m[part + N_NEXT];
+    } else {
+      more = try madeArray(ref m, n, type);
+      part = takeValues(ref m, more, part);
+    }
+    const call: u64 = try made(ref m, n, E_CALL, type);
+    m[call + N_VALUE] = L_APPEND;
+    m[call + N_FLAG] = CALL_MADE;
+    const first: u64 = try made(ref m, n, S_EXPRESSION, 0);
+    const second: u64 = try made(ref m, n, S_EXPRESSION, 0);
+    m[first + N_A] = whole;
+    m[first + N_NEXT] = second;
+    m[second + N_A] = more;
+    m[call + N_A] = first;
+    const generic: u64 = library(m, L_APPEND);
+    const list: u64 = try take(ref m, 1);
+    const at: u64 = m[n + N_AT];
+    try appendType(ref m, list, 0, element, at);
+    const types: u64 = m[list];
+    const callee: u64 = try instance(ref m, generic, types, at, L_APPEND);
+    m[call + N_D] = callee;
+    m[call + N_OP] = try noteCall(ref m, callee);
+    whole = call;
+  }
+  for (let i: u64 = 0; i < N_SIZE; i++) {
+    if (i !== N_NEXT) {
+      m[n + i] = m[whole + i];
+    }
+  }
+}
+
+function madeArray(m: ref u64[], n: u64, type: u64): u64 throws Limit {
+  return try made(ref m, n, E_ARRAY, type);
+}
+
+// Moves to the array the parts of the list before the next one with ..., which is returned.
+function takeValues(m: ref u64[], array: u64, list: u64): u64 {
+  let part: u64 = list;
+  let last: u64 = 0;
+  while (part !== 0 && m[part + N_FLAG] === 0) {
+    const next: u64 = m[part + N_NEXT];
+    m[part + N_NEXT] = 0;
+    append(ref m, array + N_A, last, part);
+    m[array + N_D] += 1;
+    last = part;
+    part = next;
+  }
+  return part;
 }
 
 function checkFilled(m: ref u64[], n: u64): u64 throws Rejected | Limit {
@@ -465,7 +549,7 @@ function checkMethod(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
     return try checkTextMethod(ref m, n);
   }
   if (!isLinear(type) && isArray(m, type)) {
-    return try checkArrayMethod(ref m, n, type);
+    return try checkArrayMethod(ref m, n, type, wanted);
   }
   if (!isLinear(type) && (isUnion(m, type) || hasFields(m, type)) && fieldOfMethod(m, type, m[n + N_VALUE])) { // a function kept in a field
     const field: u64 = try made(ref m, n, E_FIELD, 0);
@@ -501,7 +585,7 @@ function isMethodOf(m: ref readonly u64[], type: u64, name: u64): boolean {
   if (isArray(m, type)) {
     return (name >= W_SLICE && name <= W_INCLUDES) || (name >= W_PUSH && name <= W_JOIN) || (name >= W_MAP && name <= W_SPLICE);
   }
-  return isCollection(m, type) ? name >= W_GET && name <= W_ADD : type === TY_F64 && name === W_TO_FIXED;
+  return isCollection(m, type) ? (name >= W_GET && name <= W_VALUES) || name === W_ADD : type === TY_F64 && name === W_TO_FIXED;
 }
 
 // Some case of a union has the field, or the object itself.
@@ -579,13 +663,31 @@ function checkTextMethod(m: ref u64[], n: u64): u64 throws Rejected | Limit {
   return TY_STRING;
 }
 
-function checkArrayMethod(m: ref u64[], n: u64, type: u64): u64 throws Rejected | Limit {
+// sort(f), where the result of f must have negative values.
+function checkSortBy(m: ref u64[], n: u64): u64 throws Rejected | Limit {
+  const first: u64 = m[n + N_B];
+  const value: u64 = m[first + N_A];
+  const literal: boolean = m[value + N_KIND] === E_LAMBDA;
+  if (literal) {
+    m[m[value + N_D] + F_DEFAULT] = 1;
+  }
+  return try methodGeneric(ref m, n, L_SORT_BY, 0);
+}
+
+function checkArrayMethod(m: ref u64[], n: u64, type: u64, wanted: u64): u64 throws Rejected | Limit {
   const name: u64 = m[n + N_VALUE];
   const a: u64 = m[n + N_A];
   const element: u64 = elementOf(m, type);
   const shift: u64 = sizeShift(element);
-  if (name === W_PUSH || name === W_POP || name === W_REVERSE || name === W_FILL || name === W_SORT) {
-    if (name === W_SORT && !isNumber(element) && element !== TY_STRING) {
+  const sorts: boolean = name === W_SORT && m[n + N_B] === 0;
+  if ((name === W_POP || name === W_SHIFT || name === W_FIND) && !isLinear(element) && limitOf(m, element) === LIMITED_NULLABLE) {
+    try rejectNode(ref m, 302, n, "%1n returns `null` when there is no element, and the elements here, %2t, may be `null` too", element, 0);
+  }
+  if (name === W_PUSH || name === W_POP || name === W_REVERSE || name === W_FILL || name === W_SORT || name === W_SHIFT || name === W_SPLICE) {
+    if (sorts && !hasOrder(m, element)) {
+      if (limitOf(m, withoutNull(element)) !== NONE) {
+        try rejectNode(ref m, 302, n, "the limit of %2t does not allow %1n", element, 0);
+      }
       try rejectNode(ref m, 311, n, "%2t has no method %1n: only numbers and `string` have an order", type, 0);
     }
     if (m[typeRecord(m, type) + TR_READONLY] !== 0) {
@@ -595,7 +697,9 @@ function checkArrayMethod(m: ref u64[], n: u64, type: u64): u64 throws Rejected 
     }
     try changes(ref m, a);
     const count: u64 = name === W_PUSH || name === W_FILL ? 1 : 0;
-    try checkValues(ref m, n, count, count, element, 0);
+    if (count === 1 || (name !== W_SORT && name !== W_SPLICE) || sorts) {
+      try checkValues(ref m, n, count, count, element, 0);
+    }
     if (count === 1) {
       const value: u64 = m[m[n + N_B] + N_A];
       try flows(ref m, FLOW_STORE, value, a);
@@ -611,6 +715,12 @@ function checkArrayMethod(m: ref u64[], n: u64, type: u64): u64 throws Rejected 
     m[n + N_KIND] = E_POP;
     m[G_MANAGED] = 1;
     return withNull(element);
+  }
+  if (name === W_SORT && !sorts) {
+    return try checkSortBy(ref m, n);
+  }
+  if (name >= W_MAP && name <= W_SPLICE) {
+    return try methodGeneric(ref m, n, name - W_MAP + L_MAP + (name >= W_SHIFT ? 1 : 0), wanted);
   }
   if (name === W_SORT) {
     try becomeMethod(ref m, n, element === TY_STRING ? L_SORT_TEXTS : L_SORT_NUMBERS);
@@ -642,8 +752,9 @@ function checkArrayMethod(m: ref u64[], n: u64, type: u64): u64 throws Rejected 
     }
     result = try arrayType(ref m, element, 0);
   } else {
-    if ((name !== W_INDEX_OF && name !== W_INCLUDES) || element > TY_STRING) {
-      try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
+    if ((name !== W_INDEX_OF && name !== W_INCLUDES) || isNullable(element) || !hasEquality(m, element)) {
+      const limits: boolean = name <= W_INCLUDES && name >= W_INDEX_OF && limitOf(m, withoutNull(element)) !== NONE;
+      try rejectNode(ref m, limits ? 302 : 311, n, limits ? "the limit of %3t does not allow %1n" : "%2t has no method %1n", type, element);
     }
     try checkValues(ref m, n, 1, 1, element, 0);
     result = withNull(TY_USIZE);
@@ -798,7 +909,7 @@ function needsLibrary(m: ref readonly u64[]): boolean {
     const kind: u64 = m[token];
     const name: u64 = m[token + T_VALUE];
     if (kind === K_HEAD || (kind === K_NAME && (name === W_ARGS || (name >= W_READ_ALL && name <= W_PARSE)
-      || (before === P_DOT && name >= W_SQRT && name <= W_TO_FIXED)))) {
+      || (before === P_DOT && ((name >= W_SQRT && name <= W_TO_FIXED) || (name >= W_MAP && name <= W_VALUES) || name === W_ADD)) || name === W_COMPARE || name === W_MAP_TYPE || name === W_SET_TYPE)) || (kind === P_SPREAD && before !== P_LBRACE)) {
       return true;
     }
     before = kind;

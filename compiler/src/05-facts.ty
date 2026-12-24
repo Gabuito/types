@@ -343,7 +343,17 @@ function isReadOnly(m: ref readonly u64[], type: u64): boolean {
 
 // The methods that return the array itself.
 function returnsArray(name: u64): boolean {
-  return name === L_REVERSE || name === L_REFILL || name === L_SORT_NUMBERS || name === L_SORT_TEXTS;
+  return name === L_REVERSE || name === L_REFILL || name === L_SORT_NUMBERS || name === L_SORT_TEXTS || name === L_SORT_BY;
+}
+
+// The methods that return a new array with elements of another.
+function returnsPart(name: u64): boolean {
+  return name === L_SLICE_ARRAY || name === L_FILTER || name === L_SPLICE;
+}
+
+// The methods that return an element.
+function returnsElement(name: u64): boolean {
+  return name === L_FIND_ONE || name === L_SHIFT;
 }
 
 // The value is the same as that of its first part.
@@ -422,7 +432,25 @@ function levels(m: ref u64[], n: u64): u64 {
     return least === ALL_LEVELS ? least : least + 1;
   }
   const name: u64 = kind === E_CALL ? m[n + N_VALUE] : 0;
-  if (name === L_SLICE_ARRAY) { // a new array with the same elements
+  if (returnsElement(name)) {
+    const array: u64 = m[a + N_A];
+    const outer: u64 = levels(ref m, array);
+    return outer === ALL_LEVELS || outer === 0 ? outer : outer - 1;
+  }
+  if (name === L_APPEND) {
+    const array: u64 = m[a + N_A];
+    const more: u64 = m[m[a + N_NEXT] + N_A];
+    const first: u64 = levels(ref m, array);
+    const limiting: u64 = m[G_LIMITING];
+    const other: u64 = levels(ref m, more);
+    const second: u64 = other === 0 ? 1 : other;
+    if (first <= second) {
+      m[G_LIMITING] = limiting;
+      return first;
+    }
+    return second;
+  }
+  if (returnsPart(name)) { // a new array with the same elements
     const array: u64 = m[a + N_A];
     const outer: u64 = levels(ref m, array);
     return outer === 0 ? 1 : outer;
@@ -486,9 +514,20 @@ function confine(m: ref u64[], place: u64, most: u64, steps: u64, source: u64): 
     const second: boolean = confine(ref m, other, most, steps, source);
     return first || second;
   }
-  if (kind === E_CALL && (returnsArray(m[place + N_VALUE]) || (m[place + N_VALUE] === L_SLICE_ARRAY && steps !== 0))) {
+  if (kind === E_CALL && (returnsArray(m[place + N_VALUE]) || (returnsPart(m[place + N_VALUE]) && steps !== 0))) {
     const array: u64 = m[a + N_A];
     return confine(ref m, array, most, steps, source);
+  }
+  if (kind === E_CALL && returnsElement(m[place + N_VALUE])) {
+    const array: u64 = m[a + N_A];
+    return confine(ref m, array, most + 1, steps + 1, source);
+  }
+  if (kind === E_CALL && m[place + N_VALUE] === L_APPEND && steps !== 0) {
+    const array: u64 = m[a + N_A];
+    const more: u64 = m[m[a + N_NEXT] + N_A];
+    const first: boolean = confine(ref m, array, most, steps, source);
+    const second: boolean = confine(ref m, more, most, steps, source);
+    return first || second;
   }
   if (steps === 0 || most === 0) {
     return false;

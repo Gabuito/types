@@ -1,0 +1,185 @@
+// What the methods of arrays that receive functions do, and those that only need to work for any
+// element. The compiler makes one copy of each for the types with which it is used.
+
+function #map<T extends Nullable, U extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => U throws E uses F): U[]
+  throws E uses F {
+  const made: U[] = [];
+  for (let i: usize = 0; i < list.length; i++) {
+    made.push(try f(list[i], i));
+  }
+  return made;
+}
+
+function #filter<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F): T[]
+  throws E uses F {
+  const kept: T[] = [];
+  for (let i: usize = 0; i < list.length; i++) {
+    const x = list[i];
+    if (try f(x, i)) {
+      kept.push(x);
+    }
+  }
+  return kept;
+}
+
+function #findOne<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F): T | null
+  throws E uses F {
+  for (let i: usize = 0; i < list.length; i++) {
+    const x = list[i];
+    if (try f(x, i)) {
+      return x;
+    }
+  }
+  return null;
+}
+
+function #findIndex<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F): usize | null
+  throws E uses F {
+  for (let i: usize = 0; i < list.length; i++) {
+    if (try f(list[i], i)) {
+      return i;
+    }
+  }
+  return null;
+}
+
+function #some<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F): boolean
+  throws E uses F {
+  for (let i: usize = 0; i < list.length; i++) {
+    if (try f(list[i], i)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function #every<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F): boolean
+  throws E uses F {
+  for (let i: usize = 0; i < list.length; i++) {
+    if (!(try f(list[i], i))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function #forEach<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => void throws E uses F): void
+  throws E uses F {
+  for (let i: usize = 0; i < list.length; i++) {
+    try f(list[i], i);
+  }
+}
+
+function #reduce<T extends Nullable, A extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (total: A, x: T, i: usize) => A throws E uses F, start: A): A
+  throws E uses F {
+  let total = start;
+  for (let i: usize = 0; i < list.length; i++) {
+    total = try f(total, list[i], i);
+  }
+  return total;
+}
+
+// Merges runs of a copy, twice as long each time. If f contradicts itself, every element is
+// still in one of the runs.
+function #sortBy<T extends Nullable, N extends Numeric, E extends Error, F extends Effect>(ref list: T[], f: (a: T, b: T) => N throws E uses F): T[]
+  throws E uses F {
+  let from = list.slice(0);
+  const length = from.length;
+  const run: usize = 6;
+  for (let start: usize = 0; start < length; start += run) {
+    const end = Math.min(start + run, length);
+    for (let i = start + 1; i < end; i++) {
+      const x = from[i];
+      let j = i;
+      while (j > start && (try f(from[j - 1], x)) > 0) {
+        from[j] = from[j - 1];
+        j--;
+      }
+      from[j] = x;
+    }
+  }
+  let to = length > run ? from.slice(0) : from;
+  for (let width = run; width < length; width *= 2) {
+    for (let start: usize = 0; start < length; start += width * 2) {
+      const middle = Math.min(start + width, length);
+      const end = Math.min(start + width * 2, length);
+      let left = start;
+      let right = middle;
+      for (let i = start; i < end; i++) {
+        if (right >= end || (left < middle && !((try f(from[left], from[right])) > 0))) {
+          to[i] = from[left];
+          left++;
+        } else {
+          to[i] = from[right];
+          right++;
+        }
+      }
+    }
+    const other = from;
+    from = to;
+    to = other;
+  }
+  while (list.length > length) {
+    list.pop();
+  }
+  for (let i: usize = 0; i < length; i++) { // f may have changed the size
+    if (i < list.length) {
+      list[i] = from[i];
+    } else {
+      list.push(from[i]);
+    }
+  }
+  return list;
+}
+
+function #shift<T extends Nullable>(ref list: T[]): T | null {
+  if (list.length === 0) {
+    return null;
+  }
+  const first = list[0];
+  for (let i: usize = 1; i < list.length; i++) {
+    list[i - 1] = list[i];
+  }
+  list.pop();
+  return first;
+}
+
+function #splice<T extends Nullable>(ref list: T[], at: usize, count: usize): T[] {
+  const start = Math.min(at, list.length);
+  const size = Math.min(count, list.length - start);
+  const removed = list.slice(start, start + size);
+  for (let i = start + size; i < list.length; i++) {
+    list[i - size] = list[i];
+  }
+  for (let i: usize = 0; i < size; i++) {
+    list.pop();
+  }
+  return removed;
+}
+
+function #append<T extends Nullable>(ref list: T[], more: readonly T[]): T[] {
+  for (const x of more) {
+    list.push(x);
+  }
+  return list;
+}
+
+function #compare<T extends Ordered>(a: T, b: T): i32 {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// In the order of sort(): -0 before 0, and NaN after everything.
+function #compareFloat(a: f64, b: f64): i32 {
+  if (a < b) {
+    return -1;
+  }
+  if (a > b) {
+    return 1;
+  }
+  if (a !== b) {
+    return a === a ? -1 : b === b ? 1 : 0;
+  }
+  const x = bitsOf(a) >> 63;
+  const y = bitsOf(b) >> 63;
+  return x === y ? 0 : x > y ? -1 : 1;
+}

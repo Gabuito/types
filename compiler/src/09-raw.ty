@@ -1,70 +1,70 @@
 
 // ================================================================ raw x64
 
-function generateRaw(m: ref u64[], c: ref u8[], f: u64): void throws Rejected | Limit {
+function generateRaw(ref m: Compiler, c: ref u8[], ref f: Func): void throws Rejected | Limit {
   // the registers of the signature: wide enough and not repeated
   let seen: u64 = 0;
-  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
-    const register: u64 = m[parameter + Y_REG];
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    const register: u64 = parameter.reg;
     const bit: u64 = 1 << (register & 0xff);
-    const type: u64 = m[parameter + Y_TYPE];
+    const type: u64 = parameter.type;
     if ((seen & bit) !== 0 || !registerFits(register, type)) {
       try rejectFunction(ref m, 701, f, (seen & bit) !== 0 ? "two parameters of %1n are in the same register"
         : "a parameter of %1n does not fit in its register");
     }
     seen = seen | bit;
-    if (m[f + F_RESULT] === TY_U32 && (register & 0xff) === (m[f + F_RESULT_REG] & 0xff)
+    if (f.result === TY_U32 && (register & 0xff) === (f.resultReg & 0xff)
       && type >= TY_U8 && type <= TY_U32) { // until an instruction writes less, or more, than 32 bits
-      m[f + F_EXTENDED] = 1;
+      f.extended = true;
     }
   }
-  if (!registerFits(m[f + F_RESULT_REG], m[f + F_RESULT])) {
+  if (!registerFits(f.resultReg, f.result)) {
     try rejectFunction(ref m, 701, f, "the result of %1n does not fit in its register");
   }
   align16(ref m, ref c);
-  m[f + F_ADDRESS] = m[G_POS];
-  m[G_RAW_LABELS] = 0;
-  m[G_TOKEN] = m[f + F_TOKEN];
+  f.address = m.pos;
+  m.rawLabels = null;
+  m.token = f.token;
   while (peek(m) !== P_RBRACE) {
     try room(ref m, c);
-    const start: u64 = m[G_TOKEN];
-    const line: u64 = m[start + T_AT] >> 32;
+    const start: u64 = m.token;
+    const line: u64 = m.tokens[start].at >> 32;
     const labels: boolean = peekNext(m) === P_COLON;
     if (peek(m) !== K_NAME) {
       try rejectToken(ref m, 701, "found %1k, expected an instruction or a label", 0);
     }
     if (labels) {
       const label: u64 = try rawLabel(ref m);
-      if (m[m[G_LABELS] + label] !== 0) {
+      if (m.labels[label] !== 0) {
         try rejectToken(ref m, 701, "the label %1k already exists", 0);
       }
       bind(ref m, label);
       advance(ref m);
       advance(ref m);
     } else {
-      try rawInstruction(ref m, ref c, f);
+      try rawInstruction(ref m, ref c, ref f);
     }
     // one per line, and in one line
-    const next: u64 = m[G_TOKEN];
-    for (let token: u64 = start; token < next; token += T_SIZE) {
-      if (m[token + T_AT] >> 32 !== line) {
-        m[G_TOKEN] = token;
+    const next: u64 = m.token;
+    for (let token: u64 = start; token < next; token += 1) {
+      if (m.tokens[token].at >> 32 !== line) {
+        m.token = token;
         try rejectToken(ref m, 701, "found %1k in a new line, expected it in the line of what comes before it", 0);
       }
     }
-    if (peek(m) !== P_RBRACE && m[next + T_AT] >> 32 === line) {
+    if (peek(m) !== P_RBRACE && m.tokens[next].at >> 32 === line) {
       try rejectToken(ref m, 701, labels ? "found %1k, expected a new line: each label takes one"
         : "found %1k, expected a new line: each instruction takes one", 0);
     }
   }
-  for (let label: u64 = m[G_RAW_LABELS]; label !== 0; label = m[label + V_NEXT]) {
-    if (m[m[G_LABELS] + m[label + V_LABEL]] === 0) { // a jump to a label that does not exist
-      m[G_TOKEN] = m[label + V_TOKEN];
+  for (let label: RawLabel | null = m.rawLabels; label !== null; label = label.next) {
+    if (m.labels[label.label] === 0) { // a jump to a label that does not exist
+      m.token = label.token;
       try rejectToken(ref m, 701, "there is no label %1k", 0);
     }
   }
   resolveLabels(ref m, ref c);
-  m[f + F_LENGTH] = m[G_POS] - m[f + F_ADDRESS];
+  f.length = m.pos - f.address;
   emit1(ref m, ref c, 0xc3);
 }
 
@@ -73,26 +73,26 @@ function registerFits(register: u64, type: u64): boolean {
 }
 
 // The label named by the current token.
-function rawLabel(m: ref u64[]): u64 throws Limit {
-  const token: u64 = m[G_TOKEN];
-  const name: u64 = m[token + T_VALUE];
-  for (let known: u64 = m[G_RAW_LABELS]; known !== 0; known = m[known + V_NEXT]) {
-    if (m[known + V_NAME] === name) {
-      return m[known + V_LABEL];
+function rawLabel(ref m: Compiler): u64 throws Limit {
+  const token: u64 = m.token;
+  const name: u64 = m.tokens[token].value;
+  for (let known: RawLabel | null = m.rawLabels; known !== null; known = known.next) {
+    if (known.name === name) {
+      return known.label;
     }
   }
-  const added: u64 = try take(ref m, V_SIZE);
-  m[added + V_NAME] = name;
-  m[added + V_TOKEN] = token;
-  m[added + V_NEXT] = m[G_RAW_LABELS];
-  m[G_RAW_LABELS] = added;
+  const added = blankRawLabel();
+  added.name = name;
+  added.token = token;
+  added.next = m.rawLabels;
+  m.rawLabels = added;
   const label: u64 = try newLabel(ref m);
-  m[added + V_LABEL] = label;
+  added.label = label;
   return label;
 }
 
-function rejectPrevious(m: ref u64[], text: string): void throws Rejected {
-  m[G_TOKEN] -= T_SIZE;
+function rejectPrevious(ref m: Compiler, text: string): void throws Rejected {
+  m.token -= 1;
   try rejectToken(ref m, 701, text, 0);
 }
 
@@ -121,18 +121,18 @@ function rawField(operation: u64): u64 {
 }
 
 // Opcode and flags for an operand size: the byte form comes right before the others.
-function encodeSized(m: ref u64[], c: ref u8[], opcode: u64, field: u64, size: u64): void {
+function encodeSized(ref m: Compiler, c: ref u8[], opcode: u64, field: u64, size: u64): void {
   encode(ref m, ref c, size === 1 ? opcode - 1 : opcode, field, size === 8 ? X_W : size === 1 ? X_BYTE : 0);
 }
 
-function rawInstruction(m: ref u64[], c: ref u8[], f: u64): void throws Rejected | Limit {
-  const name: u64 = m[m[G_TOKEN] + T_VALUE];
+function rawInstruction(ref m: Compiler, c: ref u8[], ref f: Func): void throws Rejected | Limit {
+  const name: u64 = m.tokens[m.token].value;
   if (name < FIRST_OPCODE || name > LAST_OPCODE) {
     try rejectToken(ref m, 701, "%1k is not an instruction that `raw x64` accepts", 0);
   }
   const operation: u64 = name - FIRST_OPCODE;
-  if (operation === RAW_CRC32 && (m[f + F_USES_DECLARED] & USES_SSE42) === 0) {
-    const caller: u64 = m[f + F_NAME];
+  if (operation === RAW_CRC32 && (f.usesDeclared & USES_SSE42) === 0) {
+    const caller: u64 = f.name;
     try rejectToken(ref m, 601, "%1k uses `cpu.sse42`, which %2n does not declare", caller);
   }
   advance(ref m);
@@ -153,8 +153,8 @@ function rawInstruction(m: ref u64[], c: ref u8[], f: u64): void throws Rejected
   const target: u64 = try parseRegister(ref m);
   const size: u64 = target >> 8;
   const register: u64 = target & 0xff;
-  if (register === (m[f + F_RESULT_REG] & 0xff) && size !== 4) {
-    m[f + F_EXTENDED] = 0;
+  if (register === (f.resultReg & 0xff) && size !== 4) {
+    f.extended = false;
   }
   if (peek(m) !== P_COMMA) {
     try rejectToken(ref m, 701, "found %1k, expected `,`", 0);
@@ -181,13 +181,13 @@ function rawInstruction(m: ref u64[], c: ref u8[], f: u64): void throws Rejected
   encodeSized(ref m, ref c, rawOpcode(operation), register, size);
 }
 
-function rawImmediate(m: ref u64[], c: ref u8[], operation: u64, register: u64, size: u64): void throws Rejected {
-  const token: u64 = m[G_TOKEN];
-  const value: u64 = m[token + T_VALUE];
+function rawImmediate(ref m: Compiler, c: ref u8[], operation: u64, register: u64, size: u64): void throws Rejected {
+  const token: u64 = m.token;
+  const value: u64 = m.tokens[token].value;
   const shifts: boolean = operation === RAW_SHL || operation === RAW_SHR;
   // the value must mean the same as it reads: no sign extension
   const highest: u64 = shifts ? size * 8 - 1 : size === 1 ? 0xff : size === 4 ? 0xffffffff : 0x7fffffff;
-  if (m[token + T_FLAG] !== 0 || operation === RAW_CRC32 || value > highest) {
+  if (m.tokens[token].flag !== 0 || operation === RAW_CRC32 || value > highest) {
     try rejectToken(ref m, 701, operation === RAW_CRC32 ? "found %1k, expected a register"
       : "%1k does not fit here: the largest number is %2d", highest);
   }

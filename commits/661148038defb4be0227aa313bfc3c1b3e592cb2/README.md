@@ -10,15 +10,27 @@ Validado no host da sessão em 2026-12-24T01:54:48.991Z (UTC).
 | Testes próprios do compilador | ✅ passou | semente 11879728: 48 s |
 | Comparação no Linux | ✅ passou | 579 s |
 | Comparação no Windows (Wine) | ✅ passou | 448 s |
+| Comparação no Windows | ✅ passou | em outro computador |
 
 ## Regressões de desempenho
 
-| Sistema | Programa | Medida | Antes | Agora | Aumento |
-| --- | --- | --- | ---: | ---: | ---: |
-| Linux | exit-zero | instruções | 59,00 | 61,00 | 3,4% |
-| Linux | matmul | tempo do binário, em vezes o C -O0 | 0,62 | 1,03 | 65,1% |
-| Windows (Wine) | exit-zero | tempo do runner, em vezes o C -O0 | 0,95 | 1,80 | 88,5% |
-| Windows (Wine) | matmul | tempo do runner, em vezes o C -O0 | 0,77 | 0,98 | 26,4% |
+| Sistema | Programa | Medida | Antes | Agora | Aumento | Segunda medição |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Linux | exit-zero | instruções | 59,00 | 61,00 | 3,4% |  |
+| Windows (Wine) | exit-zero | tempo do runner, em vezes o C -O0 | 0,95 | 1,80 | 88,5% |  |
+| Windows | exit-zero | tempo do runner, em vezes o C -O0 | 0,93 | 4,45 | 380,5% |  |
+| Windows | fibonacci | tempo do runner, em vezes o C -O0 | 1,12 | 2,97 | 165,4% |  |
+| Windows | matmul | tempo do runner, em vezes o C -O0 | 0,60 | 5,39 | 796,8% |  |
+| Windows | primes | tempo do runner, em vezes o C -O0 | 0,55 | 2,05 | 275,2% |  |
+
+**Inconclusivo por ruído**
+
+O aumento passou do limite, mas cabe na dispersão das medidas, e não se repetiu em uma segunda medição, quando houve.
+
+| Sistema | Programa | Medida | Antes | Agora | Aumento | Segunda medição |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| Linux | matmul | tempo do binário, em vezes o C -O0 | 0,62 | 1,03 | 65,1% |  |
+| Windows (Wine) | matmul | tempo do runner, em vezes o C -O0 | 0,77 | 0,98 | 26,4% |  |
 
 ## Linux: 32 de 32 verificações da Types passaram
 
@@ -131,3 +143,67 @@ Compilador: types0 com SHA-256 97cc00009c1b. Referências em C e TypeScript: 16 
 O valor depois de ± é metade da distância entre o primeiro e o terceiro quartil.
 
 Node v22.24.0.
+
+## Windows: 32 de 32 verificações da Types passaram
+
+Compilador: types0 com SHA-256 97cc00009c1b. Referências em C e TypeScript: 24 de 24 passaram.
+
+### Verificações da Types
+
+| Verificação | Situação | Motivo |
+| --- | --- | --- |
+| crc32c/build | ✅ passou |  |
+| crc32c/memory | ✅ passou |  |
+| crc32c/alloc-failure | ✅ passou |  |
+| crc32c/run | ✅ passou |  |
+| crc32c-raw/build | ✅ passou |  |
+| crc32c-raw/memory | ✅ passou |  |
+| crc32c-raw/alloc-failure | ✅ passou |  |
+| crc32c-raw/run | ✅ passou |  |
+| defects/build | ✅ passou |  |
+| defects/memory | ✅ passou |  |
+| defects/alloc-failure | ✅ passou |  |
+| defects/run | ✅ passou |  |
+| exit-zero/build | ✅ passou |  |
+| exit-zero/run | ✅ passou |  |
+| fibonacci/build | ✅ passou |  |
+| fibonacci/run | ✅ passou |  |
+| invalid-input/build | ✅ passou |  |
+| invalid-input/memory | ✅ passou |  |
+| invalid-input/alloc-failure | ✅ passou |  |
+| invalid-input/run | ✅ passou |  |
+| matmul/build | ✅ passou |  |
+| matmul/memory | ✅ passou |  |
+| matmul/alloc-failure | ✅ passou |  |
+| matmul/run | ✅ passou |  |
+| primes/build | ✅ passou |  |
+| primes/memory | ✅ passou |  |
+| primes/alloc-failure | ✅ passou |  |
+| primes/run | ✅ passou |  |
+| rejected/any-not-allowed | ✅ passou |  |
+| rejected/double-free | ✅ passou |  |
+| rejected/missing-try | ✅ passou |  |
+| rejected/use-after-free | ✅ passou |  |
+
+### Testes próprios do compilador
+
+| Teste | Situação | Resultado |
+| --- | --- | --- |
+| programs | ✅ passou | 133 verificações, 0 falhas |
+| host | ✅ passou | 33 verificações, 0 falhas |
+| fuzz | ✅ passou | 300 programas a partir da semente 1: 0 falhas; finais: {"D0001":33,"ok":81,"D0002":103,"D0003":24,"D0005":16,"D0004":43} |
+
+### Tempo em ms, mediana de 30 rodadas
+
+| Programa | C -O0 | C -O2 | Node | Types binário | Types runner |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| crc32c | 2.341,9 ± 46,6 | 464,5 ± 15,9 | 1.533,2 ± 42,5 | 1.716,7 ± 36,2 | 1.824,6 ± 54,2 |
+| crc32c-raw | 541,3 ± 15,4 | 194,8 ± 4,2 | 266,0 ± 7,5 | 166,3 ± 3,8 | 197,4 ± 6,0 |
+| exit-zero | 6,8 ± 0,2 | 6,7 ± 0,3 | 39,9 ± 0,9 | 6,4 ± 0,2 | 30,3 ± 0,6 |
+| fibonacci | 99,9 ± 2,2 | 54,2 ± 1,2 | 269,6 ± 4,7 | 116,8 ± 3,0 | 296,9 ± 5,6 |
+| matmul | 79,2 ± 0,6 | 24,5 ± 0,5 | 75,2 ± 1,0 | 41,2 ± 0,7 | 426,9 ± 2,3 |
+| primes | 120,1 ± 1,9 | 53,4 ± 1,6 | 111,4 ± 3,0 | 60,6 ± 1,9 | 246,4 ± 2,8 |
+
+O valor depois de ± é metade da distância entre o primeiro e o terceiro quartil.
+
+Node v24.18.0.

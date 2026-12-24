@@ -10,6 +10,18 @@ A Types é distribuída sob a [Apache License 2.0](LICENSE). As partes abaixo fo
 
 As duas primeiras foram reescritas em Types, com mudanças. A função de hash em [hash.inc](compiler/runtime/hash.inc) segue o algoritmo publicado, em Assembly próprio.
 
+## Nos programas que você compila
+
+Um programa compilado leva só as partes que usa. Quem distribui o executável precisa cuidar disto:
+
+- **Se o programa lê `f64` de um texto,** com `parse<f64>`, ele contém a parte do Wuffs. A Apache License 2.0 exige que uma cópia dela vá junto com o executável. O modo mais simples é incluir os arquivos `LICENSE` e `THIRD-PARTY.md` deste repositório.
+- **Se o programa só escreve `f64`,** ele contém a parte do Drachennest. A licença Boost dispensa o aviso em executáveis.
+- **Todo programa** leva também o runtime da Types, que está sob a mesma [Apache License 2.0](LICENSE) e, portanto, pede a mesma cópia.
+
+O executável `types` contém as duas partes, a do Drachennest também em forma de texto, e por isso é distribuído com os dois arquivos.
+
+## Ferramentas
+
 As ferramentas de desenvolvimento, `typescript` e `@types/node`, são baixadas pelo `npm` e não fazem parte do repositório nem dos binários.
 
 ## Boost Software License 1.0

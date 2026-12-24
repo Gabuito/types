@@ -2381,3 +2381,31 @@ export function main(): void uses io.out {
 function run(f: () => void): void { f(); }
 function g(x: u32): void { run(() => §x); }
 --- the function expected here returns nothing, so this must be a call
+=== T0302 o parâmetro que guarda a função é trocado depois, com parênteses
+function a(f: (x: u32) => u32): void uses io.out {
+  const g: (x: u32, y: u32) => u32 = §f;
+  (f) = (x) => x + 100;
+  print(g(1, 0));
+}
+--- found `(x: u32) => u32`, expected `(x: u32, y: u32) => u32`
+=== T0302 o erro do catch esconde uma variável com um campo que só outro erro do programa tem
+class Boom extends Error {}
+class Other extends Error { readonly age: u32; }
+function boom(): void throws Boom { throw new Boom(); }
+interface O { readonly age: u32; }
+function f(e: O): void uses io.out {
+  try { try boom(); } catch (e) { switch (e.kind) { case "Boom": print(§e.age); break; } }
+}
+--- in this `catch`, `e` is the error and hides the `e` declared on line 5: give one of them another name
+--- 5:12 `e` is declared here
+=== T0302 o erro do catch esconde uma variável com um campo que só outro case tem
+class Boom extends Error {}
+class Other extends Error { readonly age: u32; }
+function boom(): void throws Boom { throw new Boom(); }
+function other(): void throws Other { throw new Other({ age: 1 }); }
+interface O { readonly age: u32; }
+function f(e: O): void uses io.out {
+  try { try boom(); try other(); } catch (e) { switch (e.kind) { case "Boom": print(§e.age); break; case "Other": break; } }
+}
+--- in this `catch`, `e` is the error and hides the `e` declared on line 6: give one of them another name
+--- 6:12 `e` is declared here

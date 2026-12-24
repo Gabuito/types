@@ -818,9 +818,14 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
   const type: u64 = try interfaceType(ref m);
   advance(ref m);
   if (m.failed && isManaged(type) && !isNullable(type) && typeRecord(m, type).broken) {
+    let given: u64 = 0;
     if (peek(m) === P_LT) {
       const ignored = blankTypeListEnds();
-      try parseTypeArguments(ref m, ref ignored);
+      given = try parseTypeArguments(ref m, ref ignored);
+    }
+    const takes: u64 = typeRecord(m, type).arity;
+    if (takes !== 0) { // its list was read to the end, so it is known
+      try countTypes(ref m, token, given, takes);
     }
     return type;
   }
@@ -917,7 +922,7 @@ function parseTypeArguments(ref m: Compiler, ref list: TypeListEnds): u64 throws
 function countTypes(ref m: Compiler, token: u64, found: u64, expected: u64): void throws Rejected {
   if (found !== expected) {
     const at: u64 = m.tokens[token].at;
-    m.blamed = m.tokens[token].value;
+    m.blamed = expected === 0 ? m.tokens[token].value : 0;
     try reject(ref m, 305, at, expected === 0 ? "%1k takes no types" : expected === 1 ? "%1k takes 1 type, found %3d"
       : "%1k takes %2d types, found %3d", token, expected, found);
   }

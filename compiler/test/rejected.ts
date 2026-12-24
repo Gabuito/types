@@ -4,7 +4,7 @@
 // acusar outro erro em quem chama, o caso diz qual: "com correção e depois T0601", que a segunda correção resolve,
 // ou "com correção e depois T0501 6:7 sem correção", com a posição do segundo, quando a norma não dá correção para o segundo.
 // A semente aceita a marca ref na chamada sem conferir: para ela, esses casos são válidos.
-// O erro precisa estar entre os que o compilador acusa, que podem ser mais de um: errors.txt confere listas inteiras.
+// O erro precisa estar entre os que o compilador acusa, que podem ser mais de um: fix.txt confere listas inteiras.
 // Linhas "--- " no fim de um caso: a mensagem e a posição relacionada. A semente tem as próprias.
 // Uso: node compiler/test/rejected.ts [compilador]
 import { spawnSync } from "node:child_process";
@@ -42,7 +42,8 @@ for (const text of cases) {
 
   let expected = "";
   const marked = title.match(/, com correção(?: e depois (T\d{4})(?: (\d+:\d+) sem correção)?)?$/);
-  const hasFix = marked !== null || ((code === "T0417" || code === "T0418") && !title.endsWith(", sem correção"));
+  const isMark = (code === "T0417" || code === "T0418") && !title.endsWith(", sem correção");
+  const hasFix = !isSeed && (marked !== null || isMark);
   const [, second, stays] = marked ?? [];
   if (stays !== undefined) {
     const name = title.slice(0, marked!.index);
@@ -55,7 +56,7 @@ for (const text of cases) {
     const before = source.split("§", 1)[0]!;
     const line = before.split("\n").length;
     const column = Buffer.byteLength(before.slice(before.lastIndexOf("\n") + 1)) + 1;
-    expected = hasFix && isSeed ? "" : `${code} ${line}:${column}`;
+    expected = isMark && isSeed ? "" : `${code} ${line}:${column}`;
     source = source.replace("§", "");
   }
   // Os fins de linha não podem mudar o resultado, nem a posição.

@@ -230,7 +230,7 @@ function skipDeclaration(ref m: Compiler, start: u64): void {
       const before: u64 = m.tokens[token - 1].kind;
       const name: u64 = m.tokens[token].value;
       if (heading || link || before === KW_FUNCTION || before === KW_INTERFACE || before === KW_CLASS || wordAt(m, token - 1) === W_TYPE
-        || (before === KW_CONST && depth === 0)) {
+        || (before === KW_CONST && (depth === 0 || columnOf(m.tokens[token - 1].at) === 1))) {
         suspect(ref m, name, m.module);
       }
     } else if (kind < KEYWORD) {
@@ -374,7 +374,7 @@ function breakVariables(ref m: Compiler, first: Node | null, all: boolean): void
     }
     if (n.kind === E_NAME && n.value !== 0) {
       const symbol = m.names[n.value].local;
-      if (symbol !== null && symbol.kind === SY_LOCAL && (isLinear(symbol.type) || (all && changesFacts(m, symbol.type)))) {
+      if (symbol !== null && symbol.kind === SY_LOCAL && ((symbol.type & TY_MODE) === TY_OWN || (all && changesFacts(m, symbol.type)))) {
         symbol.broken = true;
       }
     } else if (n.kind === S_ASSIGN && n.first !== null) {
@@ -382,7 +382,11 @@ function breakVariables(ref m: Compiler, first: Node | null, all: boolean): void
     } else if (n.mark !== 0 && n.kind === S_EXPRESSION && n.first !== null) { // ref
       breakBase(ref m, n.first);
     }
-    breakVariables(ref m, n.first, all);
+    const base = n.first;
+    const reads: boolean = (n.kind === E_INDEX || n.kind === E_LENGTH) && base !== null && base.kind === E_NAME;
+    if (!reads || all) { // a[i] and a.length do not consume an own a
+      breakVariables(ref m, base, all);
+    }
     breakVariables(ref m, n.second, all);
     breakVariables(ref m, n.third, all);
     breakVariables(ref m, n.body, all);
@@ -396,7 +400,7 @@ function breakBase(ref m: Compiler, place: Node | null): void {
   }
   if (base !== null && base.value !== 0) {
     const symbol = m.names[base.value].local;
-    if (symbol !== null && changesFacts(m, symbol.type)) {
+    if (symbol !== null && !isLinear(symbol.type) && changesFacts(m, symbol.type)) {
       symbol.broken = true;
     }
   }

@@ -135,3 +135,31 @@ export function main(): void uses io.out { print(hidden()); }
 export function main(): void uses io.out { const a = "ação ☃"; print(a); /* é */ print("ü") }
 //// main.ty depois
 export function main(): void uses io.out { const a = "ação ☃"; print(a); /* é */ print("ü"); }
+=== 1 um erro em uma instrução não esconde os das outras sobre o mesmo vetor
+//// main.ty
+function read(list: ref i8[], mine: own u8[]): void {
+  const a = missing + list.length;
+  const b = missingToo + mine[0];
+  const c: string = list[0];
+  const d: string = mine[1];
+}
+export function main(): void { }
+--- main.ty:2:13 T0201
+--- main.ty:3:13 T0201
+--- main.ty:4:21 T0302
+--- main.ty:5:21 T0302
+=== 1 os tipos que uma interface recebe valem também se o corpo dela tem erro
+//// main.ty
+function f(): Held { return { value: 1 }; }
+interface Held<T> { value: T;; }
+export function main(): void { }
+--- main.ty:1:15 T0305
+--- main.ty:2:30 T0102
+=== 1 uma constante depois de uma chave a mais não é acusada
+//// main.ty
+function f(): u32 { return LIMIT; }
+export function main(): void {
+  const a{ u32 = 1;
+}
+const LIMIT: u32 = 3;
+--- main.ty:3:10 T0102

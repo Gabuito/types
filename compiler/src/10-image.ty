@@ -1,59 +1,108 @@
 
 // ================================================================ executable files
-// header | first page of the data region | text. In memory, the data region has DATA_SIZE
-// bytes and comes right before the text. The values repeat runtime/layout.inc.
+// In the file: header | constants of the runtime | text | constants of the program. In memory, the
+// data region comes before the text, and nothing of it is in the file, because it starts with
+// zeros. Each part has only the access that it needs. The values repeat runtime/layout.inc.
 
+const PAGE: u64 = 0x1000;
+const CONST_SIZE: u64 = 0x1000;
 const DATA_SIZE: u64 = 0x20000;
+const TEXT_AT: u64 = 0x21000; // of the text, from the constants of the runtime
 const THROWN_AT: u64 = 0x960; // D_THROWN: the fields of the error on its way to a catch
-const DATA_FILE: u64 = 0x1000;
-const DATA_IMPORTS: u64 = 0x180;
-const DATA_MAIN: u64 = 0x800; // offset of main in the text
-const DATA_NAME: u64 = 0x808; // offset of the file name object
-const DATA_DEBUG: u64 = 0x810; // 1 = built with --debug-alloc
-const DATA_SSE42: u64 = 0x818; // 1 = the program declares cpu.sse42
-const DATA_HEAP: u64 = 0x860; // offset of the managed part of the runtime, 0 = not in use
+
+// The constants of the runtime.
+const IAT_AT: u64 = 0x40;
+const IMPORTS_SIZE: u64 = 0x600;
+const C_MAIN: u64 = 0x608;
+const C_FILE: u64 = 0x610;
+const C_DEBUG: u64 = 0x618;
+const C_SSE42: u64 = 0x620;
+const C_HEAP: u64 = 0x628;
+const C_IMPORTS: u64 = 0x630;
+const C_POWERS: u64 = 0x638;
+
+// What the runtime says of itself, in the place of the imports.
+const PLAN_TEXT: u64 = 0;
+const PLAN_POWERS: u64 = 0x4;
+const PLAN_SITES: u64 = 0xc;
+const PLAN_HOST: u64 = 0x14;
+const PLAN_MANAGED: u64 = 0x18;
+const PLAN_LOADER: u64 = 0x1c;
+const PLAN_PARTS: u64 = 0x20;
+const PART_BASE: u64 = 0;
+const PART_MEMORY: u64 = 1;
+const PART_INPUT: u64 = 2;
+const PART_ENV: u64 = 3;
+const PART_MANAGED: u64 = 4;
+const PART_HASH: u64 = 5;
+const PART_HOST: u64 = 6;
+const PART_ARGS: u64 = 7;
+const PART_FILES: u64 = 8;
+const PART_RUN: u64 = 9;
+const PARTS: u64 = 10;
 
 const ELF_HEADER: u64 = 0x1000;
-const ELF_BASE: u64 = 0x401000; // address of the data region
+const ELF_BASE: u64 = 0x401000; // address of the constants of the runtime
 
-const PE_HEADER: u64 = 0x200;
-const PE_DATA: u64 = 0x1000; // relative to the base of the image
-const PE_IMPORTS: u64 = 37;
+const PE_HEADER: u64 = 0x400;
+const PE_CONST: u64 = 0x1000; // relative to the base of the image
+const PE_COFF: u64 = 0x80;
+const PE_OPT: u64 = 0x98;
+const PE_DIRECTORIES: u64 = 0x108;
+const PE_SECTIONS: u64 = 0x188;
+const PE_SUM: u64 = 0xd8;
+const FILE_ALIGN: u64 = 0x200;
+const IMPORTS: u64 = 36;
+const KERNEL_IMPORTS: u64 = 35; // the first ones are from kernel32.dll, and the last from bcrypt.dll
 // In the order of layout.inc.
-const PE_IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess CreateFileMappingW MapViewOfFile UnmapViewOfFile GetModuleFileNameW GetStartupInfoW VirtualProtect InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue LoadLibraryA GetProcAddress ";
+const IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess CreateFileMappingW MapViewOfFile UnmapViewOfFile GetModuleFileNameW GetStartupInfoW VirtualProtect InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue BCryptGenRandom ";
 
 function alignUp(value: u64, to: u64): u64 {
   return (value + to - 1) / to * to;
 }
 
-function headerSize(m: Compiler): u64 {
-  return m.windows === 1 ? PE_HEADER : ELF_HEADER;
+function constantsSize(m: Compiler): u64 {
+  return m.pos - m.readOnlyAt;
 }
 
 function imageSize(m: Compiler): u64 {
-  const size: u64 = m.pos;
-  return headerSize(m) + DATA_FILE + (m.windows === 1 ? alignUp(size, 0x200) : size);
+  if (m.windows === 1) {
+    return PE_HEADER + CONST_SIZE + alignUp(m.codeEnd, FILE_ALIGN) + alignUp(constantsSize(m), FILE_ALIGN);
+  }
+  return ELF_HEADER + CONST_SIZE + m.pos;
 }
 
 // Fills an array of imageSize bytes, all zero.
 function buildImage(m: Compiler, c: ref readonly u8[], image: ref u8[]): void {
-  const data: u64 = headerSize(m);
-  const size: u64 = m.pos;
-  if (m.windows === 1) {
-    windowsHeader(ref image, size, m.entry);
-    windowsImports(ref image, data);
-  } else {
-    linuxHeader(ref image, size);
+  const start: u64 = m.windows === 1 ? PE_HEADER : ELF_HEADER;
+  for (let i: u64 = IMPORTS_SIZE; i < CONST_SIZE; i++) {
+    image[start + i] = u8(runtimeByte(m, i));
   }
   const main = m.main!;
-  put32(ref image, data + DATA_MAIN, main.address);
-  put32(ref image, data + DATA_NAME, m.file);
-  put32(ref image, data + DATA_DEBUG, m.debug);
-  put32(ref image, data + DATA_HEAP, m.managedAt);
-  put32(ref image, data + DATA_SSE42, main.usesMask & USES_SSE42);
-  const text: u64 = data + DATA_FILE;
-  for (let i: u64 = 0; i < size; i++) {
+  put32(ref image, start + C_MAIN, main.address);
+  put32(ref image, start + C_FILE, m.file);
+  put32(ref image, start + C_DEBUG, m.debug);
+  put32(ref image, start + C_SSE42, main.usesMask & USES_SSE42);
+  put32(ref image, start + C_HEAP, m.managedAt);
+  put32(ref image, start + C_IMPORTS, m.imports & 0xffffffff);
+  put32(ref image, start + C_IMPORTS + 4, m.imports >> 32);
+  put32(ref image, start + C_POWERS, m.powersAt);
+  const text: u64 = start + CONST_SIZE;
+  const end: u64 = m.codeEnd;
+  for (let i: u64 = 0; i < end; i++) {
     image[text + i] = c[i];
+  }
+  const from: u64 = m.readOnlyAt;
+  const size: u64 = constantsSize(m);
+  const to: u64 = text + (m.windows === 1 ? alignUp(end, FILE_ALIGN) : from);
+  for (let i: u64 = 0; i < size; i++) {
+    image[to + i] = c[from + i];
+  }
+  if (m.windows === 1) {
+    windowsImports(m, ref image);
+    windowsHeader(m, ref image);
+  } else {
+    linuxHeader(m, ref image);
   }
 }
 
@@ -63,18 +112,24 @@ function putText(image: ref u8[], pos: u64, text: string): void {
   }
 }
 
-function linuxHeader(image: ref u8[], size: u64): void {
-  const text: u64 = ELF_BASE + DATA_SIZE;
+function linuxHeader(m: Compiler, image: ref u8[]): void {
+  const text: u64 = ELF_BASE + TEXT_AT;
+  const code: u64 = m.codeEnd;
+  const from: u64 = m.readOnlyAt;
+  const size: u64 = constantsSize(m);
+  const file: u64 = ELF_HEADER + CONST_SIZE;
   putText(ref image, 0, "\x7fELF\x02\x01\x01");
   put32(ref image, 16, 0x3e0002); // executable, x86-64
   put32(ref image, 20, 1);
   put32(ref image, 24, text); // entry point
   put32(ref image, 32, 64); // program headers
   put32(ref image, 52, 0x380040); // sizes of this header and of a program header
-  put32(ref image, 56, 3); // how many
-  linuxSegment(ref image, 64, 1, 6, ELF_HEADER, ELF_BASE, DATA_FILE, DATA_SIZE, 0x1000);
-  linuxSegment(ref image, 120, 1, 5, ELF_HEADER + DATA_FILE, text, size, size, 0x1000);
-  linuxSegment(ref image, 176, 0x6474e551, 6, 0, 0, 0, 0, 16); // the stack is not executable
+  put32(ref image, 56, 5); // how many
+  linuxSegment(ref image, 64, 1, 4, ELF_HEADER, ELF_BASE, CONST_SIZE, CONST_SIZE, PAGE);
+  linuxSegment(ref image, 120, 1, 6, 0, ELF_BASE + CONST_SIZE, 0, DATA_SIZE, PAGE);
+  linuxSegment(ref image, 176, 1, 5, file, text, code, code, PAGE);
+  linuxSegment(ref image, 232, 1, 4, file + from, text + from, size, size, PAGE);
+  linuxSegment(ref image, 288, 0x6474e551, 6, 0, 0, 0, 0, 16); // the stack is not executable
 }
 
 function linuxSegment(image: ref u8[], pos: u64, kind: u64, access: u64, offset: u64, address: u64, stored: u64, size: u64, alignment: u64): void {
@@ -88,78 +143,155 @@ function linuxSegment(image: ref u8[], pos: u64, kind: u64, access: u64, offset:
   put32(ref image, pos + 48, alignment);
 }
 
-function windowsHeader(image: ref u8[], size: u64, entry: u64): void {
-  const text: u64 = PE_DATA + DATA_SIZE;
-  const stored: u64 = alignUp(size, 0x200);
-  putText(ref image, 0, "MZ");
-  putText(ref image, 8, "TYPES0\0\x01"); // for the loader of the runtime; the system ignores it
-  put32(ref image, 0x3c, 0x40);
-  putText(ref image, 0x40, "PE");
-  put32(ref image, 0x44, 0x28664); // x86-64, two sections
-  put32(ref image, 0x54, 0x2300f0); // executable, large addresses, no relocations
-  put32(ref image, 0x58, 0x20b);
-  put32(ref image, 0x5c, stored);
-  put32(ref image, 0x60, DATA_FILE);
-  put32(ref image, 0x68, text + entry);
-  put32(ref image, 0x6c, text);
-  put32(ref image, 0x70, 0x40000000); // base: 0x140000000
-  put32(ref image, 0x74, 1);
-  put32(ref image, 0x78, 0x1000);
-  put32(ref image, 0x7c, 0x200);
-  put32(ref image, 0x80, 6);
-  put32(ref image, 0x88, 6);
-  put32(ref image, 0x90, alignUp(text + size, 0x1000));
-  put32(ref image, 0x94, PE_HEADER);
-  put32(ref image, 0x9c, 0x81000003); // console; data is never executable
-  put32(ref image, 0xa0, 0x800000); // stack
-  put32(ref image, 0xa8, 0x10000);
-  put32(ref image, 0xb0, 0x100000);
-  put32(ref image, 0xb8, 0x1000);
-  put32(ref image, 0xc4, 16);
-  put32(ref image, 0xd0, PE_DATA + DATA_IMPORTS);
-  put32(ref image, 0xd4, 40);
-  put32(ref image, 0x128, PE_DATA); // import addresses
-  put32(ref image, 0x12c, PE_IMPORTS * 8 + 8);
-  putText(ref image, 0x148, ".data");
-  windowsSection(ref image, 0x150, DATA_SIZE, PE_DATA, DATA_FILE, PE_HEADER, 0xc0000040);
-  putText(ref image, 0x170, ".text");
-  windowsSection(ref image, 0x178, size, text, stored, PE_HEADER + DATA_FILE, 0x60000020);
+// After the rest of the file, because it has the checksum of everything.
+function windowsHeader(m: Compiler, image: ref u8[]): void {
+  const code: u64 = m.codeEnd;
+  const size: u64 = constantsSize(m);
+  const codeStored: u64 = alignUp(code, FILE_ALIGN);
+  const sizeStored: u64 = alignUp(size, FILE_ALIGN);
+  const text: u64 = PE_CONST + TEXT_AT;
+  const readOnly: u64 = text + m.readOnlyAt;
+  const far: boolean = hasFar(m.imports);
+
+  // For DOS, a program that only says that it does not run there.
+  putText(ref image, 0, "MZ\x80\0\x01\0\0\0\x04\0\0\0\xff\xff"); // 128 bytes, 64 of them header
+  put32(ref image, 0x10, 0xb8); // its stack
+  put32(ref image, 0x18, 0x40);
+  put32(ref image, 0x3c, PE_COFF);
+  putText(ref image, 0x40, "\x0e\x1f\xba\x0e\0\xb4\x09\xcd\x21\xb8\x01\x4c\xcd\x21This program cannot be run in DOS mode.\r\r\n$");
+
+  putText(ref image, PE_COFF, "PE");
+  put32(ref image, PE_COFF + 4, 0x48664); // x86-64, four sections
+  put32(ref image, PE_COFF + 20, 0x2300f0); // executable, large addresses, no relocations
+  // The date stays 0, which says that there is none: the same source makes the same file.
+  put32(ref image, PE_OPT, 0x20b | COMPILER_VERSION << 16);
+  put32(ref image, PE_OPT + 4, codeStored);
+  put32(ref image, PE_OPT + 8, CONST_SIZE + sizeStored);
+  put32(ref image, PE_OPT + 12, DATA_SIZE);
+  put32(ref image, PE_OPT + 16, text + m.entry);
+  put32(ref image, PE_OPT + 20, text);
+  put32(ref image, PE_OPT + 24, 0x40000000); // base: 0x140000000
+  put32(ref image, PE_OPT + 28, 1);
+  put32(ref image, PE_OPT + 32, PAGE);
+  put32(ref image, PE_OPT + 36, FILE_ALIGN);
+  put32(ref image, PE_OPT + 40, 6); // versions of the system
+  put32(ref image, PE_OPT + 48, 6);
+  put32(ref image, PE_OPT + 56, alignUp(readOnly + size, PAGE));
+  put32(ref image, PE_OPT + 60, PE_HEADER);
+  put32(ref image, PE_OPT + 68, 0x81000003); // console; data is never executable
+  put32(ref image, PE_OPT + 72, 0x800000); // stack
+  put32(ref image, PE_OPT + 80, 0x10000);
+  put32(ref image, PE_OPT + 88, 0x100000);
+  put32(ref image, PE_OPT + 96, 0x1000);
+  put32(ref image, PE_OPT + 108, 16);
+  put32(ref image, PE_DIRECTORIES + 8, PE_CONST);
+  put32(ref image, PE_DIRECTORIES + 12, far ? 60 : 40);
+  put32(ref image, PE_DIRECTORIES + 96, PE_CONST + IAT_AT);
+  put32(ref image, PE_DIRECTORIES + 100, importWords(m.imports) * 8);
+
+  const file: u64 = PE_HEADER + CONST_SIZE;
+  windowsSection(ref image, 0, ".idata", CONST_SIZE, PE_CONST, CONST_SIZE, PE_HEADER, 0x40000040);
+  windowsSection(ref image, 1, ".data", DATA_SIZE, PE_CONST + CONST_SIZE, 0, 0, 0xc0000080);
+  windowsSection(ref image, 2, ".text", code, text, codeStored, file, 0x60000020);
+  windowsSection(ref image, 3, ".rdata", size, readOnly, sizeStored, file + codeStored, 0x40000040);
+  const sum: u64 = checksum(image);
+  put32(ref image, PE_SUM, sum);
 }
 
-function windowsSection(image: ref u8[], pos: u64, size: u64, address: u64, stored: u64, offset: u64, access: u64): void {
-  put32(ref image, pos, size);
-  put32(ref image, pos + 4, address);
-  put32(ref image, pos + 8, stored);
-  put32(ref image, pos + 12, offset);
-  put32(ref image, pos + 28, access);
+function windowsSection(image: ref u8[], i: u64, name: string, size: u64, address: u64, stored: u64, offset: u64, access: u64): void {
+  const pos: u64 = PE_SECTIONS + i * 40;
+  putText(ref image, pos, name);
+  put32(ref image, pos + 8, size);
+  put32(ref image, pos + 12, address);
+  put32(ref image, pos + 16, stored);
+  put32(ref image, pos + 20, offset);
+  put32(ref image, pos + 36, access);
 }
 
-// The import table: addresses at the start of the data region, which the system fills in, and
-// the same list again with the names after it.
-function windowsImports(image: ref u8[], data: u64): void {
-  const directory: u64 = data + DATA_IMPORTS;
-  const list: u64 = DATA_IMPORTS + 40;
-  const library: u64 = list + PE_IMPORTS * 8 + 8;
-  put32(ref image, directory, PE_DATA + list);
-  put32(ref image, directory + 12, PE_DATA + library);
-  put32(ref image, directory + 16, PE_DATA);
-  putText(ref image, data + library, "kernel32.dll");
-  let at: u64 = library + 13; // each name comes after a 16-bit hint
-  let i: u64 = 0;
-  let start: boolean = true;
-  for (let j: u64 = 0; j < u64(PE_IMPORT_NAMES.length); j++) {
-    if (start) {
-      put32(ref image, data + 8 * i, PE_DATA + at);
-      put32(ref image, data + list + 8 * i, PE_DATA + at);
-      i++;
-      at += 2;
-      start = false;
-    }
-    if (PE_IMPORT_NAMES[j] === 32) {
-      start = true;
-    } else {
-      image[data + at] = PE_IMPORT_NAMES[j];
-    }
-    at++;
+// The sum of the 16-bit words of the file, with the carries added again, and its size.
+function checksum(image: ref readonly u8[]): u64 {
+  let sum: u64 = 0;
+  for (let i: u64 = 0; i < u64(image.length); i += 2) {
+    sum += u64(image[i]) | u64(image[i + 1]) << 8;
   }
+  while (sum >> 16 !== 0) {
+    sum = (sum & 0xffff) + (sum >> 16);
+  }
+  return sum + u64(image.length);
+}
+
+// ---------------------------------------------------------------- imports of a Windows program
+// One bit for each function of IMPORT_NAMES. Host.inc makes the same, to check a program.
+
+function isImported(imports: u64, i: u64): boolean {
+  return (imports >> i & 1) !== 0;
+}
+
+// Whether there is a library besides the kernel.
+function hasFar(imports: u64): boolean {
+  return isImported(imports, KERNEL_IMPORTS);
+}
+
+// The words of the list of addresses: one for each function, and a zero after each library.
+function importWords(imports: u64): u64 {
+  let count: u64 = hasFar(imports) ? 2 : 1;
+  for (let i: u64 = 0; i < IMPORTS; i++) {
+    if (isImported(imports, i)) {
+      count++;
+    }
+  }
+  return count;
+}
+
+// Where the address of function i is, from the constants of the runtime.
+function importPlace(imports: u64, i: u64): u64 {
+  let place: u64 = i >= KERNEL_IMPORTS ? 1 : 0;
+  for (let before: u64 = 0; before < i; before++) {
+    if (isImported(imports, before)) {
+      place++;
+    }
+  }
+  return IAT_AT + place * 8;
+}
+
+// The directory, the addresses, which the system fills in, the same list again, and the names.
+function windowsImports(m: Compiler, image: ref u8[]): void {
+  const imports: u64 = m.imports;
+  const size: u64 = importWords(imports) * 8;
+  let at: u64 = IAT_AT + size * 2;
+  let name: u64 = 0; // where the name of function i starts
+  for (let i: u64 = 0; i < IMPORTS; i++) {
+    const used: boolean = isImported(imports, i);
+    if (used) {
+      at = alignUp(at, 2);
+      const place: u64 = PE_HEADER + importPlace(imports, i);
+      put32(ref image, place, PE_CONST + at);
+      put32(ref image, place + size, PE_CONST + at);
+      at += 2; // a hint, which can be 0
+    }
+    while (IMPORT_NAMES[name] !== 32) {
+      if (used) {
+        image[PE_HEADER + at] = IMPORT_NAMES[name];
+        at++;
+      }
+      name++;
+    }
+    name++;
+    if (used) {
+      at++;
+    }
+  }
+  at = windowsLibrary(ref image, 0, IAT_AT, size, at, "kernel32.dll");
+  if (hasFar(imports)) {
+    windowsLibrary(ref image, 20, IAT_AT + size - 16, size, at, "bcrypt.dll");
+  }
+}
+
+// An entry of the directory. Returns where the next name goes.
+function windowsLibrary(image: ref u8[], pos: u64, list: u64, size: u64, at: u64, name: string): u64 {
+  put32(ref image, PE_HEADER + pos, PE_CONST + list + size);
+  put32(ref image, PE_HEADER + pos + 12, PE_CONST + at);
+  put32(ref image, PE_HEADER + pos + 16, PE_CONST + list);
+  putText(ref image, PE_HEADER + at, name);
+  return at + u64(name.length) + 1;
 }

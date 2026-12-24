@@ -29,6 +29,7 @@ start 5-colecoes collections.ts --seed "$seed"
 start 5-hash hash.ts
 start 5-exemplos docs.ts
 start 5-gramaticas grammars.ts --seed "$seed"
+start 5-formato images.ts
 wait
 start 5-genericos generics.ts
 wait

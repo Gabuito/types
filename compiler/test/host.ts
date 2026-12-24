@@ -1,7 +1,7 @@
 // Confere argumentos, arquivos, saída de erro e execução de outro programa com host.ty.
 // Uso: node compiler/test/host.ts [--wine] [--work PASTA] [--partial]
 // Uma verificação que o sistema não permite fazer conta como falha, a não ser com --partial.
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { exe, root, windows, wine, workFolder } from "./system.ts";
@@ -93,13 +93,44 @@ expect("executar defeito", host(["r", broken]), [101, `${statSync(broken).size}\
 expect("executar o que não é programa", host(["r", at("texto")]), [4, "4\nantes ", ""]);
 expect("executar vazio", host(["r", at("vazio")]), [4, "0\nantes ", ""]);
 if (windows) {
-  const temporary = at("temporários");
+  let temporary = at("temporários");
   mkdirSync(temporary);
-  const path = wine ? `Z:${temporary.replaceAll("/", "\\")}` : temporary;
-  const inside = { TMP: path, TEMP: path };
+  let inside: Record<string, string> = { TMP: temporary, TEMP: temporary };
+  if (wine) { // o Wine ignora TMP do Linux: a pasta é a do registro dele
+    const shown = run([...wine.prefix, wine.loader, "cmd", "/c", "echo %TMP%"]).stdout.trim();
+    const home = wine.prefix.find((item) => item.startsWith("WINEPREFIX="))!.slice("WINEPREFIX=".length);
+    temporary = join(home, "drive_c", ...shown.split("\\").slice(1));
+    inside = {};
+  }
+  const leftovers = () => readdirSync(temporary).filter((name) => /^typ.*\.tmp$/i.test(name));
   expect("executar com pasta temporária própria", host(["r", child], "oi!\n", inside)[0], 7);
   expect("defeito com pasta temporária própria", host(["r", broken], "", inside)[0], 101);
-  expect("arquivos temporários apagados", existsSync(temporary) && readdirSync(temporary), []);
+  expect("arquivos temporários apagados", leftovers(), []);
+
+  // A pasta temporária só muda se o programa passou por um arquivo.
+  const viaFile = (name: string) => {
+    const before = statSync(temporary).mtimeMs;
+    const result = host(["r", name], "oi!\n", inside);
+    return [statSync(temporary).mtimeMs !== before, result] as const;
+  };
+  const answer = [7, `${size}\nantes 4\noi!\n`, "filho"];
+  expect("programa deste compilador, sem arquivo", viaFile(child), [false, answer]);
+  expect("defeito, sem arquivo", [viaFile(broken)[0], viaFile(broken)[1][0]], [false, 101]);
+  // Qualquer outra imagem passa: sem a marca, com o texto de outro tamanho, com main fora do texto.
+  const image = readFileSync(child);
+  const change = (name: string, at32: number, value: number) => {
+    const changed = Buffer.from(image);
+    changed.writeUInt32LE(value, at32);
+    writeFileSync(at(name), changed);
+    return at(name);
+  };
+  const unmarked = change("sem marca.exe", 8, 0);
+  expect("sem marca, pelo arquivo", viaFile(unmarked), [true, answer]);
+  expect("outra importação, pelo arquivo", viaFile(change("importação.exe", 0x200 + 0x7fc, 1)), [true, answer]);
+  const wrongSize = viaFile(change("tamanho.exe", 0x180, 0x7ffffe00));
+  expect("tamanho errado", [wrongSize[0], wrongSize[1][0]], [true, 4]);
+  expect("main fora do texto, pelo arquivo", viaFile(change("main.exe", 0x200 + 0x800, 0x7fffffff))[0], true);
+  expect("nada fica na pasta temporária", leftovers(), []);
 }
 
 rmSync(folder, { recursive: true });

@@ -63,7 +63,15 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 | Níveis de aninhamento de blocos e expressões | 2.000 |
 | Tamanho de uma função e resultados intermediários de uma expressão | proporcional às tabelas de `01-defs.ty`: 65 mil desvios e 8 mil valores |
 
-No Windows, o binário carrega em endereço fixo (sem ASLR), e `run` grava o programa em um arquivo temporário, na pasta indicada pela variável `TMP`, e o apaga quando ele termina, também com defeito. Se o compilador for encerrado à força durante um `run`, o programa termina junto e o arquivo fica para trás.
+No Windows, o binário carrega em endereço fixo (sem ASLR).
+
+No Windows, a primeira execução de um arquivo novo é lenta. Por isso `runProgram`, que `run` usa, não grava o programa:
+
+1. Inicia o próprio executável atual como outro processo e lhe passa a imagem do programa por memória compartilhada, que só quem cria o processo pode indicar.
+2. Antes de qualquer código próprio, o processo novo copia a imagem para páginas suas, confere cabeçalho, tamanhos e importações, e só então torna o código executável, já sem permissão de escrita.
+3. Uma imagem que não seja de um programa com este mesmo formato, ou que o processo novo não aceite, vai para um arquivo temporário, na pasta indicada pela variável `TMP`, apagado quando o programa termina.
+
+Se o processo que chamou `runProgram` for encerrado à força, o programa termina junto.
 
 ## Testes
 

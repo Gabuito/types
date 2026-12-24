@@ -26,6 +26,7 @@ data_page:
   %assign at at + %2
 %endmacro
         VAR argc
+        VAR entry               ; entry point of the program, from the start of the text
         VAR argv
         VAR envp
         VAR command             ; 0 = check, 1 = build, 2 = run
@@ -490,6 +491,8 @@ write_image:
         mov     ecx, D_MAIN
         rep     movsb
         pop     rdi
+        mov     rax, [entry]
+        add     [r13+PE_ENTRY_AT], eax
         mov     [r13+PE_VSIZE_AT], ebx
         lea     r14, [rbx+0x1ff]
         and     r14, -0x200

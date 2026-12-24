@@ -155,31 +155,58 @@ function checkConstant(ref m: Compiler, ref n: Node, type: u64): void throws Rej
   }
 }
 
+function checkGlobal(ref m: Compiler, ref constant: Symbol): void throws Rejected | Limit {
+  const literal = constant.node!;
+  const type: u64 = constant.type;
+  if (isBroken(m, type)) {
+    return;
+  }
+  if (!isConstantType(m, type)) {
+    const at: u64 = literal.at;
+    const changes: boolean = !isLinear(type) && isArray(m, type) && !typeRecord(m, type).isReadonly;
+    try reject(ref m, 302, at, changes ? "a global constant cannot be %1t, which can be altered: write `readonly` before it"
+      : "a global constant cannot be %1t", type, 0, 0);
+  }
+  try checkConstant(ref m, ref literal, type);
+}
+
 function checkProgram(ref m: Compiler): void throws Rejected | Limit {
   for (let constant: Symbol | null = m.constants; constant !== null; constant = constant.next) {
-    const literal = constant.node!;
-    const type: u64 = constant.type;
-    if (!isConstantType(m, type)) {
-      const at: u64 = literal.at;
-      const changes: boolean = !isLinear(type) && isArray(m, type) && !typeRecord(m, type).isReadonly;
-      try reject(ref m, 302, at, changes ? "a global constant cannot be %1t, which can be altered: write `readonly` before it"
-        : "a global constant cannot be %1t", type, 0, 0);
+    m.func = null;
+    try {
+      try checkGlobal(ref m, ref constant);
+    } catch (e) {
+      switch (e.kind) {
+        case "Rejected":
+          keepRejection(ref m);
+          break;
+        case "Limit":
+          throw e;
+      }
     }
-    try checkConstant(ref m, ref literal, type);
   }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     try numberPassing(ref m, f);
-    try checkSignature(ref m, ref f);
+    checkSignature(ref m, ref f);
   }
   for (let i: u64 = 1; i < u64(m.types.length); i++) {
     const record = m.types[i];
     if (record.kind === TR_FUNCTIONAL) {
       const f = record.func!;
-      try checkSignature(ref m, ref f);
+      checkSignature(ref m, ref f);
     }
   }
   m.complete = 1;
-  try checkMain(ref m);
+  m.func = null;
+  try {
+    try checkMain(ref m);
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        keepRejection(ref m);
+        break;
+    }
+  }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     if (!namesSame(m, f)) {
       try checkBody(ref m, ref f);
@@ -200,7 +227,7 @@ function checkProgram(ref m: Compiler): void throws Rejected | Limit {
       f.passes = generic.passes;
     }
   }
-  try checkDemands(ref m);
+  checkDemands(ref m);
   if (m.loaded) {
     while (reach(ref m)) {
     }
@@ -220,6 +247,10 @@ function checkBody(ref m: Compiler, ref f: Func): void throws Rejected | Limit {
   }
   f.checked = true;
   if (f.template !== null) {
+    if (f.template!.failed) { // told there
+      f.failed = true;
+      return;
+    }
     try readInstance(ref m, ref f);
   }
   if (!f.isRaw && f.kind === 0 && f.body !== null) {
@@ -257,6 +288,7 @@ function checkMain(ref m: Compiler): void throws Rejected {
   }
   const symbol = globalSymbol(m, W_MAIN);
   if (symbol === null || symbol.kind !== SY_FUNCTION) {
+    m.silent = isSuspect(m, W_MAIN, 0) || m.modules[0].isPartial || m.modules[0].broken !== 0;
     try reject(ref m, 307, FILE_START, "the program has no function `main`", 0, 0, 0);
   }
   const f = symbol!.func!;
@@ -403,13 +435,42 @@ function passingBits(m: Compiler, list: TypeList | null): u64 {
 }
 
 // A declared throws or uses is a contract: callers see what is declared, and the body may do less.
-function checkSignature(ref m: Compiler, ref f: Func): void throws Rejected {
+function checkSignature(ref m: Compiler, ref f: Func): void {
+  const outer = m.func;
+  m.func = f;
+  try {
+    try settleSignature(ref m, ref f);
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        keepRejection(ref m);
+        f.vague = true;
+        m.vague = true;
+        break;
+    }
+  }
+  m.func = outer;
+}
+
+function settleSignature(ref m: Compiler, ref f: Func): void throws Rejected {
   if (f.ready) {
     return;
   }
   f.ready = true;
   let errors: u64 = f.errors !== null ? PASSED : 0;
   for (let name: Node | null = f.thrown; name !== null; name = name.next) {
+    const at: u64 = name.at;
+    if (errorNumber(m, name.value) === 0) {
+      if (!isSuspect(m, name.value, fileOf(at))) {
+        const unknown: u64 = name.value;
+        suspect(ref m, unknown, fileOf(at));
+        describe(ref m, 201, at, "there is no error %1n", unknown, 0, 0);
+        keepRejection(ref m);
+      }
+      f.vague = true;
+      m.vague = true;
+      continue;
+    }
     errors = errors | 1 << try errorOf(ref m, name);
   }
   if (sameName(m, errors, errors) !== 0) {
@@ -459,6 +520,7 @@ function errorOf(ref m: Compiler, node: Node): u64 throws Rejected {
   const name: u64 = node.value;
   const error: u64 = errorNumber(m, name);
   if (error === 0) {
+    try undeclared(ref m, name, node.at);
     try rejectNode(ref m, 201, node, "there is no error %1n", 0, 0);
   }
   return error;
@@ -489,9 +551,11 @@ function checkFunction(ref m: Compiler, ref f: Func): void throws Rejected | Lim
     openName(ref m, ref parameter);
     try giveFact(ref m, ref parameter);
   }
+  f.sound = false;
   const body = f.body!; // shares the scope of the parameters
   try checkList(ref m, ref body);
   closeNames(ref m, null);
+  f.sound = true;
   if (m.shields !== null && f.template === null) {
     try checkChanges(ref m);
   }
@@ -559,7 +623,14 @@ function checkList(ref m: Compiler, ref block: Node): void throws Rejected | Lim
   }
 }
 
-function checkStatement(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+// One statement. An error in it does not stop the next ones.
+function checkStatement(ref m: Compiler, ref n: Node): void throws Limit {
+  if (!try attempt(ref m, ref n, ATTEMPT_STATEMENT, 0)) {
+    try breakStatement(ref m, ref n);
+  }
+}
+
+function checkOne(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const kind: u64 = n.kind;
   const a = n.first;
   if (kind === S_ASSIGN) {
@@ -577,7 +648,7 @@ function checkStatement(ref m: Compiler, ref n: Node): void throws Rejected | Li
     try checkGroup(ref m, ref n);
   } else if (kind === S_IF) {
     const a2 = a!;
-    try checkAs(ref m, ref a2, TY_BOOLEAN);
+    try checkCondition(ref m, ref a2);
     const join = blankFactJoin();
     const alive: boolean = m.alive;
     const without = m.no;
@@ -626,6 +697,13 @@ function checkStatement(ref m: Compiler, ref n: Node): void throws Rejected | Li
   }
 }
 
+// The condition of an if or loop. After an error, what it says about variables is not known.
+function checkCondition(ref m: Compiler, ref n: Node): void throws Limit {
+  if (!try attempt(ref m, ref n, ATTEMPT_VALUE, TY_BOOLEAN)) {
+    try breakValue(ref m, ref n);
+  }
+}
+
 function checkLoop(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const scope = m.scope;
   const mark = m.scopeMark;
@@ -653,7 +731,7 @@ function checkLoop(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   m.inLoop += 1;
   const condition = n.second;
   if (condition !== null) {
-    try checkAs(ref m, ref condition, TY_BOOLEAN);
+    try checkCondition(ref m, ref condition);
     if (condition.kind !== E_BOOLEAN || condition.value === 0) {
       m.facts = m.no;
       try joinFacts(ref m, ref exit);
@@ -680,8 +758,39 @@ function checkLoop(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   closeNames(ref m, scope);
 }
 
+// What comes after of.
+function checkWalked(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  const array = n.first!;
+  const type: u64 = try checkExpression(ref m, ref array, 0);
+  const pair: boolean = n.flag !== 0;
+  if (!isLinear(type) && isCollection(m, type)) {
+    const isSet: boolean = typeRecord(m, type).values === 0;
+    if (pair === isSet) {
+      if (pair) {
+        n.at = n.flag;
+      }
+      try rejectNode(ref m, 302, n, pair ? "only a `Map` has a key and a value for each step, and this is %2t"
+        : "each step of %2t has a key and a value: write `[key, value]`", type, 0);
+    }
+    return;
+  }
+  if (isLinear(type) || !isArray(m, type)) {
+    try unexpected(ref m, array, type, "found %1t, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`");
+  }
+  if (pair) {
+    n.at = n.flag;
+    try rejectNode(ref m, 302, n, "only a `Map` has a key and a value for each step, and this is %2t", type, 0);
+  }
+}
+
 // for (const x of array), with hidden variables for the array and for the index.
 function checkEach(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  const array = n.first!;
+  if (!try attempt(ref m, ref n, ATTEMPT_WALKED, 0)) {
+    try breakValue(ref m, ref array);
+    try breakEach(ref m, ref n);
+    return;
+  }
   const scope = m.scope;
   const mark = m.scopeMark;
   const weight: u64 = m.weight;
@@ -689,18 +798,10 @@ function checkEach(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const count: u64 = m.factCount;
   const breaks = m.breakFacts;
   const continues = m.continueFacts;
-  const array = n.first!;
-  const type: u64 = try checkExpression(ref m, ref array, 0);
-  if (!isLinear(type) && isCollection(m, type)) {
+  const type: u64 = array.type;
+  if (isCollection(m, type)) {
     try checkWalk(ref m, ref n, type);
     return;
-  }
-  if (isLinear(type) || !isArray(m, type)) {
-    try unexpected(ref m, array, type, "found %1t, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`");
-  }
-  if (n.flag !== 0) {
-    n.at = n.flag;
-    try rejectNode(ref m, 302, n, "only a `Map` has a key and a value for each step, and this is %2t", type, 0);
   }
   const exit = blankFactJoin();
   const body = n.body!;
@@ -739,22 +840,33 @@ function checkEach(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   closeNames(ref m, scope);
 }
 
+// What comes after switch.
+function checkChoice(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  const type: u64 = try checkExpression(ref m, ref n, 0);
+  if (!isInteger(type) && type !== TY_STRING && (isLinear(type) || !isLiterals(m, type))) {
+    try unexpected(ref m, n, type, "found %1t, expected an integer, `string`, a type of texts or the tag of a union");
+  }
+}
+
 function checkSwitch(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const value = n.first!;
-  const type: u64 = try checkExpression(ref m, ref value, 0);
-  if (!isLinear(type) && isLiterals(m, type)) {
-    try checkCases(ref m, ref n, type);
+  if (!try attempt(ref m, ref value, ATTEMPT_CHOICE, 0)) {
+    try breakValue(ref m, ref value);
+    try breakSwitch(ref m, ref n);
     return;
   }
-  if (!isInteger(type) && type !== TY_STRING) {
-    try unexpected(ref m, value, type, "found %1t, expected an integer, `string`, a type of texts or the tag of a union");
+  const type: u64 = value.type;
+  if (isLiterals(m, type)) {
+    try checkCases(ref m, ref n, type);
+    return;
   }
   if (type === TY_STRING) {
     m.managed = true;
   }
   const otherwise = n.third;
   if (otherwise === null) {
-    try rejectNode(ref m, 507, n, "this `switch` has no `default` at its end", 0, 0);
+    describe(ref m, 507, n.at, "this `switch` has no `default` at its end", 0, 0, 0);
+    keepRejection(ref m);
   }
   const breaks = m.breakFacts;
   const join = blankFactJoin();
@@ -765,9 +877,11 @@ function checkSwitch(ref m: Compiler, ref n: Node): void throws Rejected | Limit
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
     for (let label: Node | null = clause.first; label !== null; label = label.next) {
       const literal = label.first!;
-      try checkAs(ref m, ref literal, type);
-      if (seenBefore(m, n, label)) {
-        try rejectLiteral(ref m, 313, literal, "%1s already has a `case` in this `switch`", 0);
+      if (!try attempt(ref m, ref literal, ATTEMPT_VALUE, type)) {
+        try breakValue(ref m, ref literal);
+      } else if (seenBefore(m, n, label)) {
+        describeLiteral(ref m, 313, literal, "%1s already has a `case` in this `switch`", 0);
+        keepRejection(ref m);
       }
     }
     const body = clause.second!;
@@ -778,9 +892,10 @@ function checkSwitch(ref m: Compiler, ref n: Node): void throws Rejected | Limit
   }
   m.alive = alive;
   m.facts = facts;
-  const otherwise2 = otherwise!;
-  try checkBlock(ref m, ref otherwise2);
-  try joinFacts(ref m, ref join);
+  if (otherwise !== null) {
+    try checkBlock(ref m, ref otherwise);
+    try joinFacts(ref m, ref join);
+  }
   m.inSwitch -= 1;
   m.breakFacts = breaks;
   endJoin(ref m, join);
@@ -806,7 +921,7 @@ function sameLiteral(m: Compiler, a: Node, b: Node): boolean {
   if (a.kind === E_INT) {
     return a.value === b.value;
   }
-  return a.note === b.note; // the number of the text
+  return b.kind === a.kind && a.note === b.note; // the number of the text
 }
 
 // A variable in the current scope.
@@ -978,6 +1093,7 @@ function checkTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   m.blockThrown = outerThrown;
   m.inSwitch += 1;
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
+    let broken: boolean = false; // some label is of no error
     for (let label: Node | null = clause.first; label !== null; label = label.next) {
       // the text of the label is the name of an error
       const pos: u64 = label.value;
@@ -986,11 +1102,18 @@ function checkTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
       const error: u64 = errorOfBlock(ref m, text, inside, thrownInside);
       const name: u64 = error === 0 ? text : m.errorNames[error];
       if (error === 0) {
+        broken = true;
+        label.extra = 0;
+        if (isSuspectError(m, text)) {
+          continue;
+        }
         const at: u64 = label.at;
         const known = globalSymbol(m, name); // a predefined error that this program never meets
         const isError: boolean = known !== null && known.kind === SY_ERROR;
-        try reject(ref m, 505, at, isError ? "nothing in this `try` throws %1s"
-          : "there is no error %1s", pos, length, 0);
+        describe(ref m, 505, at, isError ? "nothing in this `try` throws %1s"
+          : "there is no error %1s", pos, length, isError ? 0 : CERTAIN);
+        keepRejection(ref m);
+        continue;
       }
       label.value = name;
       label.extra = error;
@@ -1002,6 +1125,7 @@ function checkTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
     const count: u64 = m.factCount;
     if (clause.note !== 0) {
       try openCaught(ref m, n, ref clause, thrown);
+      m.scope!.broken = broken;
     }
     try checkBlock(ref m, ref body);
     try joinFacts(ref m, ref join);
@@ -1092,13 +1216,18 @@ function assignVariable(ref m: Compiler, ref n: Node): void throws Rejected | Li
   const place = n.first!;
   const symbol = find(m, place.value);
   if (symbol === null) {
+    try undeclared(ref m, place.value, place.at);
     try rejectNode(ref m, 201, place, "%1n is not declared", 0, 0);
+  }
+  if (symbol!.broken) {
+    try dismiss(ref m);
   }
   if (symbol!.caught) {
     try rejectCaught(ref m, place, symbol);
   }
   const kind: u64 = symbol!.kind;
   if (kind === SY_CONST || (kind === SY_LOCAL && symbol!.constant !== 0)) {
+    try tellOnce(ref m, symbol!.at);
     relate(ref m, symbol!);
     const why: u64 = kind === SY_CONST ? CONST_GLOBAL : symbol!.constant;
     const declared: u64 = symbol!.type;
@@ -1157,6 +1286,9 @@ function operatorExists(m: Compiler, operator: u64, type: u64): boolean {
 
 // Returns the type of the expression itself, which may be one that is not null.
 function checkAs(ref m: Compiler, ref n: Node, type: u64): u64 throws Rejected | Limit {
+  if (m.failed && isBroken(m, type)) {
+    try dismiss(ref m);
+  }
   const found: u64 = try checkExpression(ref m, ref n, type);
   try convertTo(ref m, ref n, found, type);
   return found;
@@ -1294,6 +1426,7 @@ function rejectNull(ref m: Compiler, n: Node, found: u64): void throws Rejected 
   const at: u64 = first.at;
   if (n.kind === E_NAME) {
     const name: u64 = n.value;
+    m.presumed = symbolOf(n);
     try reject(ref m, 310, at, "%1n may be `null`: compare it with `null` first, or use `??` or `!`", name, 0, 0);
   }
   try reject(ref m, 310, at, "this is %1t, which may be `null`: use `??` or `!`, or keep it in a `const` and compare it with `null`", found, 0, 0);
@@ -1400,6 +1533,9 @@ function checkExpression(ref m: Compiler, ref n: Node, wanted: u64): u64 throws 
   const type: u64 = try typeOf(ref m, ref n, wanted);
   n.type = type;
   m.facts = facts;
+  if (m.failed && isBroken(m, type)) {
+    try dismiss(ref m);
+  }
   if (!asks) {
     outcomes(ref m, facts, facts);
   }
@@ -1434,6 +1570,7 @@ function typeOf(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected 
   if (kind === E_HOLE) {
     n.kind = E_NAME;
     n.target = symbolOf(n.body!);
+    n.body = null; // the statement has this node inside
     return try checkName(ref m, ref n);
   }
   if (kind === E_INT || kind === E_FLOAT) {
@@ -1758,12 +1895,17 @@ function rejectNumber(ref m: Compiler, n: Node, type: u64): void throws Rejected
 
 // The first argument of the text is the literal at this node, as it was written.
 function rejectLiteral(ref m: Compiler, code: u64, n: Node, text: string, c: u64): void throws Rejected {
+  describeLiteral(ref m, code, n, text, c);
+  throw new Rejected();
+}
+
+function describeLiteral(ref m: Compiler, code: u64, n: Node, text: string, c: u64): void {
   const at: u64 = n.at;
   const token: u64 = tokenAt(m, at);
   const pos: u64 = m.tokens[token].pos;
   const last: u64 = m.tokens[token].kind === P_MINUS ? token + 1 : token;
   const length: u64 = m.tokens[last].pos + m.tokens[last].len - pos;
-  try reject(ref m, code, at, text, pos, length, c);
+  describe(ref m, code, at, text, pos, length, c);
 }
 
 function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
@@ -1771,9 +1913,14 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
   const symbol = name === 0 ? symbolOf(n) : find(m, name); // 0: a hidden variable
   if (symbol === null) { // predefined functions are not values either
     if (name < W_MAIN) {
+      m.blamed = name;
       try rejectNode(ref m, 302, n, "%1n is not a variable", 0, 0);
     }
+    try undeclared(ref m, name, n.at);
     try rejectNode(ref m, 201, n, "%1n is not declared", 0, 0);
+  }
+  if (symbol!.broken) {
+    try dismiss(ref m);
   }
   n.target = symbol;
   const kind: u64 = symbol!.kind;
@@ -1813,6 +1960,7 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
     n.value = literal.value;
     n.extra = literal.extra;
   } else {
+    m.blamed = name;
     try rejectNode(ref m, 302, n, "%1n is not a variable", 0, 0);
   }
   return symbol!.type;
@@ -1982,6 +2130,9 @@ function oneArgument(ref m: Compiler, call: Node): Node | null throws Rejected {
 function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rejected | Limit {
   settleConversion(ref m, ref call);
   const name: u64 = call.value;
+  if (m.failed && globalSymbol(m, name) === null && isSuspect(m, name, fileOf(call.at))) { // it may not be the predefined one
+    try dismiss(ref m);
+  }
   if (name >= W_MAIN) {
     return try checkUserCall(ref m, ref call, wanted);
   }
@@ -2199,10 +2350,14 @@ function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws
     m.managed = true;
   }
   const symbol = known !== 0 ? globalSymbol(m, known) : find(m, name); // a variable can hide a function
+  if (symbol !== null && (symbol.broken || (symbol.kind === SY_LOCAL && isBroken(m, symbol.type)))) {
+    try dismiss(ref m);
+  }
   if (symbol === null) {
     if (name === W_IMPORT || name === W_REQUIRE) {
       try reject(ref m, 102, call.at, "there is no `%1m(...)`: write `import { a } from \"./b.ty\";` before the declarations", name, 0, 0);
     }
+    try undeclared(ref m, name, call.at);
     try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);
   }
   if (symbol!.caught) {
@@ -2243,6 +2398,7 @@ function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws
 // The arguments in the list, for the function with this name.
 function checkArguments(ref m: Compiler, call: Node, callee: Func, ref list: Node | null, name: u64): void throws Rejected | Limit {
   let argument: Node | null = list;
+  let right: boolean = true;
   let parameter: Symbol | null = callee.params;
   while (parameter !== null && argument !== null) {
     const type: u64 = parameter.type;
@@ -2251,8 +2407,11 @@ function checkArguments(ref m: Compiler, call: Node, callee: Func, ref list: Nod
       try checkAs(ref m, ref value, type);
       try checkMarked(ref m, argument, name);
       try changes(ref m, value);
-    } else {
+    } else if (isLinear(type)) {
       try checkArgument(ref m, ref argument, type, name);
+    } else {
+      m.receiver = name;
+      right = try attempt(ref m, ref argument, ATTEMPT_ARGUMENT, type) && right;
     }
     argument = argument.next;
     parameter = parameter.next;
@@ -2260,6 +2419,9 @@ function checkArguments(ref m: Compiler, call: Node, callee: Func, ref list: Nod
   if (parameter !== null || argument !== null) {
     const count: u64 = callee.count;
     try rejectCount(ref m, call, list, count, count);
+  }
+  if (!right) {
+    try dismiss(ref m);
   }
 }
 

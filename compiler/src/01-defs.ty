@@ -45,6 +45,7 @@ const TR_PARAMETER: u64 = 5;
 const TR_COLLECTION: u64 = 6; // element = type of the keys
 const TR_NAMED: u64 = 7; // generic type that is only another name
 
+const FAILED: u64 = 0xfffffffe; // the same, after an error in it
 const READING: u64 = 0xffffffff; // in the place of the token of a declaration, while it is read
 
 // what a type parameter accepts
@@ -69,6 +70,7 @@ const K_TEXT: u64 = 5;
 const K_HEAD: u64 = 6;
 const K_MIDDLE: u64 = 7;
 const K_TAIL: u64 = 8;
+const K_BAD: u64 = 9; // what is not a token
 const P_LPAREN: u64 = 16;
 const P_RPAREN: u64 = 17;
 const P_LBRACE: u64 = 18;
@@ -533,6 +535,9 @@ const S_GROUP: u64 = 55;
 const E_LET: u64 = 56;
 //   E_KNOWN    a, already checked to find the types of a call, until it is checked again
 const E_KNOWN: u64 = 57;
+// after an error in it
+//   S_BROKEN  flag 1 = some path in it ends the function
+const S_BROKEN: u64 = 58;
 // the flag of a comparison
 const COMPARE_TEXT: u64 = 1;
 const COMPARE_MAYBE: u64 = 2; // whole numbers that may be null

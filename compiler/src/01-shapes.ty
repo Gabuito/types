@@ -176,6 +176,10 @@ interface Func {
   isDefault: boolean; // literal: its result is i32 if it only returns numbers without a type
   thrown: Node | null; // names after throws
   checked: boolean; // its body was checked
+  sound: boolean; // the checker reached the end of its body
+  failed: boolean; // something in it has an error, so it may do more than what is known
+  vague: boolean; // its throws or uses have an error, so nobody knows what they declare
+  unsure: boolean; // the same as failed, because of what it calls
 }
 
 function blankFunc(): Func {
@@ -236,6 +240,10 @@ function blankFunc(): Func {
     isDefault: false,
     thrown: null,
     checked: false,
+    sound: false,
+    failed: false,
+    vague: false,
+    unsure: false,
   };
 }
 
@@ -269,6 +277,7 @@ interface Symbol {
   marks: u64; // 1 = some literal uses it, 2 = it is assigned after its declaration
   box: Symbol | null; // with both: the variable that holds its box
   caught: boolean; // the name of a catch
+  broken: boolean; // an error hides what it is, so nothing is told about its uses
 }
 
 function blankSymbol(): Symbol {
@@ -301,6 +310,7 @@ function blankSymbol(): Symbol {
     marks: 0,
     box: null,
     caught: false,
+    broken: false,
   };
 }
 
@@ -366,6 +376,7 @@ interface TypeRecord {
   alias: u64; // generic type that is only another name: what it stands for
   open: u64; // 1 = it has type parameters inside, HOLE and CITES: see 05-generic.ty
   closure: boolean; // a function with what it captured
+  broken: boolean; // its declaration has an error, so nothing is told about its uses
 }
 
 function blankTypeRecord(): TypeRecord {
@@ -399,6 +410,7 @@ function blankTypeRecord(): TypeRecord {
     alias: 0,
     open: 0,
     closure: false,
+    broken: false,
   };
 }
 
@@ -740,11 +752,13 @@ function blankTrail(): Trail {
 // What the calls of a try block can throw.
 interface ErrorScope {
   errors: u64;
+  untried: u64; // those of something without `try`, which was told
 }
 
 function blankErrorScope(): ErrorScope {
   return {
     errors: 0,
+    untried: 0,
   };
 }
 
@@ -1014,6 +1028,16 @@ interface Compiler {
   temps: u64[]; // slot of each temporary value
   arrayTypes: Map<u64, u64>; // by the type of the elements and whether it is only read
   types: TypeRecord[]; // by type / TY_MANAGED. There is no type 0
+  rejections: Rejection[]; // errors that wait to be told: see 02-recover.ty
+  failed: boolean; // there was some error
+  silent: boolean; // Rejected comes from an error that was already told
+  blamed: u64; // a name whose declaration, if it has an error, explains the one being told
+  vague: boolean; // some function throws an error that nobody knows, and others may receive it
+  suspects: Set<u64>; // names that something with an error may declare
+  told: Set<u64>; // positions of declarations whose use was already told to be wrong
+  presumed: Symbol | null; // variable that was told not to be compared with null
+  receiver: u64; // name of the function that the argument being checked is for
+  pending: Pending[]; // names to look for in other files, once all are read
 }
 
 function blankCompiler(): Compiler {
@@ -1169,5 +1193,15 @@ function blankCompiler(): Compiler {
     temps: new Array<u64>(usize(MAX_TEMPS)).fill(0),
     arrayTypes: new Map<u64, u64>(),
     types: [blankTypeRecord()],
+    rejections: [],
+    failed: false,
+    silent: false,
+    blamed: 0,
+    vague: false,
+    suspects: new Set<u64>(),
+    told: new Set<u64>(),
+    presumed: null,
+    receiver: 0,
+    pending: [],
   };
 }

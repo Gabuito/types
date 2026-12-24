@@ -20,6 +20,9 @@ function syntaxError(ref m: Compiler, expected: string): void throws Rejected {
 }
 
 function rejectExpected(ref m: Compiler, expected: string, b: u64): void throws Rejected {
+  if (isPastBreak(m) || peek(m) === K_BAD) { // the lexer told it
+    try dismiss(ref m);
+  }
   if (peek(m) === KW_ANY) {
     try rejectToken(ref m, 301, "%1k does not exist in Types: declare the exact type", 0);
   }
@@ -79,7 +82,7 @@ function declarable(ref m: Compiler): u64 throws Rejected {
 }
 
 // Every file of the program.
-function parseModules(ref m: Compiler, s: ref readonly u8[]): void throws Rejected | Limit {
+function parseModules(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
   for (let i: u64 = 0; i < u64(m.modules.length); i++) {
     const module = m.modules[i];
     if (i < m.files) {
@@ -91,62 +94,80 @@ function parseModules(ref m: Compiler, s: ref readonly u8[]): void throws Reject
   }
 }
 
-function parseProgram(ref m: Compiler, s: ref readonly u8[]): void throws Rejected | Limit {
+// The declarations up to the end of the file. One with an error does not stop the others.
+function parseProgram(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
   while (peek(m) !== K_END) {
     const start: u64 = m.token;
-    const next: u64 = peek(m) === KW_EXPORT ? peekNext(m) : peek(m); // the word after export
-    const first: u64 = m.token + (peek(m) === KW_EXPORT ? 2 : 1); // and what it declares
-    if (next === KW_CLASS) {
-      m.token = first;
-      const symbol = try declareGlobal(ref m, SY_ERROR);
-      if (symbol.error === 0) {
-        const error: u64 = try numberError(ref m);
-        symbol.error = error;
+    const last = m.lastFunction;
+    try {
+      try parseDeclared(ref m, s);
+    } catch (e) {
+      switch (e.kind) {
+        case "Rejected":
+          skipDeclaration(ref m, start);
+          breakDeclaration(ref m, start, ref last);
+          break;
+        case "Limit":
+          throw e;
       }
-      try expect(ref m, KW_EXTENDS);
-      try expect(ref m, KW_ERROR);
-      try parseErrorFields(ref m, ref symbol);
-    } else if (next === KW_CONST) {
-      m.token = first;
-      const symbol = try declareGlobal(ref m, SY_CONST);
-      symbol.constant = 1;
-      try expect(ref m, P_COLON);
-      const type: u64 = try parseType(ref m);
-      symbol.type = type;
-      closeDeclared(ref m, first, m.token);
-      try expect(ref m, P_ASSIGN);
-      const literal = try parseConstant(ref m);
-      symbol.node = literal;
-      symbol.next = m.constants;
-      m.constants = symbol;
-      try expect(ref m, P_SEMICOLON);
-    } else if (next === KW_INTERFACE) {
-      try parseInterface(ref m);
-    } else if (startsType(m)) {
-      try parseTypeDeclaration(ref m);
-    } else if (peek(m) === KW_EXPORT && next === P_LBRACE) {
+    }
+  }
+}
+
+function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejected | Limit {
+  const start: u64 = m.token;
+  const next: u64 = peek(m) === KW_EXPORT ? peekNext(m) : peek(m); // the word after export
+  const first: u64 = m.token + (peek(m) === KW_EXPORT ? 2 : 1); // and what it declares
+  if (next === KW_CLASS) {
+    m.token = first;
+    const symbol = try declareGlobal(ref m, SY_ERROR);
+    if (symbol.error === 0) {
+      const error: u64 = try numberError(ref m);
+      symbol.error = error;
+    }
+    try expect(ref m, KW_EXTENDS);
+    try expect(ref m, KW_ERROR);
+    try parseErrorFields(ref m, ref symbol);
+  } else if (next === KW_CONST) {
+    m.token = first;
+    const symbol = try declareGlobal(ref m, SY_CONST);
+    symbol.constant = 1;
+    try expect(ref m, P_COLON);
+    const type: u64 = try parseType(ref m);
+    symbol.type = type;
+    closeDeclared(ref m, first, m.token);
+    try expect(ref m, P_ASSIGN);
+    const literal = try parseConstant(ref m);
+    symbol.node = literal;
+    symbol.next = m.constants;
+    m.constants = symbol;
+    try expect(ref m, P_SEMICOLON);
+  } else if (next === KW_INTERFACE) {
+    try parseInterface(ref m);
+  } else if (startsType(m)) {
+    try parseTypeDeclaration(ref m);
+  } else if (peek(m) === KW_EXPORT && next === P_LBRACE) {
+    advance(ref m);
+    try parseLink(ref m, s, true, false);
+  } else {
+    if (peek(m) === KW_EXPORT && (next === P_STAR || next === KW_DEFAULT)) {
       advance(ref m);
-      try parseLink(ref m, s, true, false);
-    } else {
-      if (peek(m) === KW_EXPORT && (next === P_STAR || next === KW_DEFAULT)) {
-        advance(ref m);
-        try syntaxError(ref m, EXPORT_FORM);
-      }
-      if (startsImport(m)) {
-        try rejectToken(ref m, 102, "%1k must come before the declarations of the file", 0);
-      }
-      if (peek(m) !== KW_FUNCTION && peek(m) !== KW_EXPORT && peek(m) !== KW_RAW) {
-        try syntaxError(ref m, "`import`, a function, `const`, `class`, `interface` or `type`");
-      }
-      try parseFunction(ref m);
-      continue;
+      try syntaxError(ref m, EXPORT_FORM);
     }
-    if (next !== KW_CONST) {
-      closeDeclared(ref m, first, m.token);
+    if (startsImport(m)) {
+      try rejectToken(ref m, 102, "%1k must come before the declarations of the file", 0);
     }
-    if (m.token === start) { // never, but it would not end
-      advance(ref m);
+    if (peek(m) !== KW_FUNCTION && peek(m) !== KW_EXPORT && peek(m) !== KW_RAW) {
+      try syntaxError(ref m, "`import`, a function, `const`, `class`, `interface` or `type`");
     }
+    try parseFunction(ref m);
+    return;
+  }
+  if (next !== KW_CONST) {
+    closeDeclared(ref m, first, m.token);
+  }
+  if (m.token === start) { // never, but it would not end
+    advance(ref m);
   }
 }
 
@@ -357,6 +378,7 @@ function parseUses(ref m: Compiler, ref f: Func): void throws Rejected | Limit {
       advance(ref m);
     } else {
       const effect: u64 = try parseEffect(ref m);
+      f.vague = f.vague || effect === 0;
       f.usesDeclared = f.usesDeclared | effect;
     }
     // in the parameters of a function, the comma may come before the next one
@@ -525,7 +547,9 @@ function parseEffect(ref m: Compiler): u64 throws Rejected {
   const at: u64 = m.tokens[token].at;
   const pos: u64 = m.tokens[token].pos;
   const length: u64 = m.tokens[last].pos + m.tokens[last].len - pos;
-  try reject(ref m, 201, at, "there is no effect %1s", pos, length, 0);
+  describe(ref m, 201, at, "there is no effect %1s", pos, length, 0);
+  keepRejection(ref m);
+  m.token = last + 1;
   return 0;
 }
 

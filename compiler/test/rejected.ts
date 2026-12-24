@@ -2,13 +2,14 @@
 // de rejected-1.txt e rejected-2.txt. Onde o erro traz a correção, ela é aplicada, e o programa precisa ser aceito: em
 // T0417 e T0418, menos nos casos "sem correção", e nos de T0203 e T0302 "com correção".
 // A semente aceita a marca ref na chamada sem conferir: para ela, esses casos são válidos.
+// O erro precisa estar entre os que o compilador acusa, que podem ser mais de um: errors.txt confere listas inteiras.
 // Linhas "--- " no fim de um caso: a mensagem e a posição relacionada. A semente tem as próprias.
 // Uso: node compiler/test/rejected.ts [compilador]
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { applyFix, type Report } from "./system.ts";
+import { applyFix, reportsOf } from "./system.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 const compiler = resolve(process.argv[2] ?? join(root, "build/linux-x64/types"));
@@ -45,7 +46,8 @@ for (const text of cases) {
     let actual = `código ${result.status ?? result.signal}`;
     if (result.status === 0) actual = "";
     if (result.status === 1) {
-      const report = JSON.parse(result.stdout.split("\n", 1)[0]!) as Report;
+      const reports = reportsOf(result.stdout);
+      const report = reports.find((one) => `${one.code} ${one.at.slice(file.length + 1)}` === expected) ?? reports[0]!;
       actual = `${report.code} ${report.at.slice(file.length + 1)}`;
       const other = report.related && `${report.related.at.slice(file.length + 1)} ${report.related.message}`;
       if (!isSeed && (report.message !== message || other !== related)) actual += `\n--- ${report.message}${other ? `\n--- ${other}` : ""}`;

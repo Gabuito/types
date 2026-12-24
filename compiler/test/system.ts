@@ -24,6 +24,8 @@ export function workFolder(name: string): string {
 
 // Um erro de compilação em JSON. fix é a única correção possível, quando existe.
 export type Report = { code: string; at: string; message: string; related?: { at: string; message: string }; fix?: { at: string; remove: number; insert: string } };
+// check --json escreve um erro por linha e, se passam de 100, quantos ficaram de fora.
+export const reportsOf = (stdout: string): Report[] => stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line)).filter((one) => one.more === undefined);
 export function applyFix(text: Buffer, fix: NonNullable<Report["fix"]>, file: string): Buffer {
   const [line, column] = fix.at.slice(file.length + 1).split(":").map(Number);
   let at = 0;

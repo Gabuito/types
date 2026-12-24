@@ -41,15 +41,20 @@ function addText(ref m: Compiler, text: string): void {
   m.messageLength = to;
 }
 
-// Ends the compilation. The text comes after what addText left.
+// Ends what is being done. The text comes after what addText left.
 function reject(ref m: Compiler, code: u64, at: u64, text: string, a: u64, b: u64, c: u64): void throws Rejected {
+  describe(ref m, code, at, text, a, b, c);
+  throw new Rejected();
+}
+
+// The error that Rejected or keepRejection is for.
+function describe(ref m: Compiler, code: u64, at: u64, text: string, a: u64, b: u64, c: u64): void {
   addText(ref m, text);
   m.rejectCode = code;
   m.rejectAt = at;
   m.arguments[0] = a;
   m.arguments[1] = b;
   m.arguments[2] = c;
-  throw new Rejected();
 }
 
 // At the current token, which is the first argument.
@@ -91,9 +96,14 @@ function tokenAt(m: Compiler, at: u64): u64 {
 
 // At a node. The first argument is its token: the program may have written a call in another way.
 function rejectWritten(ref m: Compiler, code: u64, node: Node, text: string, b: u64, c: u64): void throws Rejected {
+  describeWritten(ref m, code, node, text, b, c);
+  throw new Rejected();
+}
+
+function describeWritten(ref m: Compiler, code: u64, node: Node, text: string, b: u64, c: u64): void {
   const at: u64 = node.at;
   const token: u64 = tokenAt(m, at);
-  try reject(ref m, code, at, text, token, b, c);
+  describe(ref m, code, at, text, token, b, c);
 }
 
 // The name of a field at this position was already used at the first one.

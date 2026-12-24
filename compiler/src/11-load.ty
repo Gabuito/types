@@ -159,12 +159,12 @@ function linksIn(source: string): string[] throws Limit {
     putText(ref s, start, source);
     const m = reserve(countTokens(s, start, end));
     m.textEnd = end + 64;
+    m.modules.push(blankModule(0, 0, start, end, []));
     try internWords(ref m, s);
     try {
       m.last = try lex(ref m, ref s, start, end, m.first, 0);
     } catch (e) {
       switch (e.kind) {
-        case "Rejected":
         case "Limit": // only what comes before the error
           m.last = m.first;
           while (m.tokens[m.last].kind !== K_END) {
@@ -176,6 +176,10 @@ function linksIn(source: string): string[] throws Limit {
     let depth: u64 = 0;
     let before: u64 = P_SEMICOLON;
     for (let token: u64 = m.first; token < m.last; token += 1) {
+      if (depth !== 0 && startsAlone(m, token)) {
+        depth = 0;
+        before = P_SEMICOLON;
+      }
       if (depth === 0 && startsDeclaration(before) && startsLink(m, token)) {
         const path: u64 = linkToken(m, token);
         if (path !== 0) {

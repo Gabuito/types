@@ -1,7 +1,68 @@
 
 // ================================================================ raw x64
 
-function generateRaw(ref m: Compiler, c: ref u8[], ref f: Func): void throws Rejected | Limit {
+// Assembles all of them only to tell their errors, so nothing in the program changes.
+function checkRaw(ref m: Compiler, c: ref u8[]): void throws Limit {
+  const start: u64 = m.pos;
+  m.pos = start + 16; // a label at 0 is one without a place
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.isRaw && !f.failed) {
+      m.func = f;
+      try generateRaw(ref m, ref c, ref f);
+    }
+  }
+  for (let i: u64 = start; i < m.pos; i++) {
+    c[i] = 0;
+  }
+  m.pos = start;
+}
+
+function generateRaw(ref m: Compiler, c: ref u8[], ref f: Func): void throws Limit {
+  try {
+    try checkRegisters(ref m, ref f);
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        keepRejection(ref m);
+        break;
+    }
+  }
+  align16(ref m, ref c);
+  f.address = m.pos;
+  m.rawLabels = null;
+  m.token = f.token;
+  let whole: boolean = true; // no line has an error
+  while (peek(m) !== P_RBRACE) {
+    try room(ref m, c);
+    try {
+      try rawLine(ref m, ref c, ref f);
+    } catch (e) {
+      switch (e.kind) {
+        case "Limit":
+          throw new Limit();
+        case "Rejected":
+          const line: u64 = lineOf(m.rejectAt);
+          keepRejection(ref m);
+          whole = false;
+          while (peek(m) !== P_RBRACE && lineOf(m.tokens[m.token].at) <= line) {
+            advance(ref m);
+          }
+          break;
+      }
+    }
+  }
+  for (let label: RawLabel | null = m.rawLabels; label !== null && whole; label = label.next) {
+    if (m.labels[label.label] === 0) { // a jump to a label that does not exist
+      describe(ref m, 701, m.tokens[label.token].at, "there is no label %1k", label.token, 0, 0);
+      keepRejection(ref m);
+    }
+  }
+  resolveLabels(ref m, ref c);
+  f.length = m.pos - f.address;
+  emit1(ref m, ref c, 0xc3);
+}
+
+function checkRegisters(ref m: Compiler, ref f: Func): void throws Rejected {
   // the registers of the signature: wide enough and not repeated
   let seen: u64 = 0;
   for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
@@ -21,51 +82,39 @@ function generateRaw(ref m: Compiler, c: ref u8[], ref f: Func): void throws Rej
   if (!registerFits(f.resultReg, f.result)) {
     try rejectFunction(ref m, 701, f, "the result of %1n does not fit in its register");
   }
-  align16(ref m, ref c);
-  f.address = m.pos;
-  m.rawLabels = null;
-  m.token = f.token;
-  while (peek(m) !== P_RBRACE) {
-    try room(ref m, c);
-    const start: u64 = m.token;
-    const line: u64 = lineOf(m.tokens[start].at);
-    const labels: boolean = peekNext(m) === P_COLON;
-    if (peek(m) !== K_NAME) {
-      try rejectToken(ref m, 701, "found %1k, expected an instruction or a label", 0);
+}
+
+// An instruction or a label.
+function rawLine(ref m: Compiler, c: ref u8[], ref f: Func): void throws Rejected | Limit {
+  const start: u64 = m.token;
+  const line: u64 = lineOf(m.tokens[start].at);
+  const labels: boolean = peekNext(m) === P_COLON;
+  if (peek(m) !== K_NAME) {
+    try rejectToken(ref m, 701, "found %1k, expected an instruction or a label", 0);
+  }
+  if (labels) {
+    const label: u64 = try rawLabel(ref m);
+    if (m.labels[label] !== 0) {
+      try rejectToken(ref m, 701, "the label %1k already exists", 0);
     }
-    if (labels) {
-      const label: u64 = try rawLabel(ref m);
-      if (m.labels[label] !== 0) {
-        try rejectToken(ref m, 701, "the label %1k already exists", 0);
-      }
-      bind(ref m, label);
-      advance(ref m);
-      advance(ref m);
-    } else {
-      try rawInstruction(ref m, ref c, ref f);
-    }
-    // one per line, and in one line
-    const next: u64 = m.token;
-    for (let token: u64 = start; token < next; token += 1) {
-      if (lineOf(m.tokens[token].at) !== line) {
-        m.token = token;
-        try rejectToken(ref m, 701, "found %1k in a new line, expected it in the line of what comes before it", 0);
-      }
-    }
-    if (peek(m) !== P_RBRACE && lineOf(m.tokens[next].at) === line) {
-      try rejectToken(ref m, 701, labels ? "found %1k, expected a new line: each label takes one"
-        : "found %1k, expected a new line: each instruction takes one", 0);
+    bind(ref m, label);
+    advance(ref m);
+    advance(ref m);
+  } else {
+    try rawInstruction(ref m, ref c, ref f);
+  }
+  // one per line, and in one line
+  const next: u64 = m.token;
+  for (let token: u64 = start; token < next; token += 1) {
+    if (lineOf(m.tokens[token].at) !== line) {
+      m.token = token;
+      try rejectToken(ref m, 701, "found %1k in a new line, expected it in the line of what comes before it", 0);
     }
   }
-  for (let label: RawLabel | null = m.rawLabels; label !== null; label = label.next) {
-    if (m.labels[label.label] === 0) { // a jump to a label that does not exist
-      m.token = label.token;
-      try rejectToken(ref m, 701, "there is no label %1k", 0);
-    }
+  if (peek(m) !== P_RBRACE && lineOf(m.tokens[next].at) === line) {
+    try rejectToken(ref m, 701, labels ? "found %1k, expected a new line: each label takes one"
+      : "found %1k, expected a new line: each instruction takes one", 0);
   }
-  resolveLabels(ref m, ref c);
-  f.length = m.pos - f.address;
-  emit1(ref m, ref c, 0xc3);
 }
 
 function registerFits(register: u64, type: u64): boolean {

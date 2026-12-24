@@ -704,6 +704,23 @@ const MAX_MESSAGE: u64 = 1024; // bytes of each text of the source
 // Three paths, five texts and 63 names of errors, with every byte escaped.
 const REPORT_SIZE: usize = 524288;
 
+// Tells the errors of the program, in the order of the files and of the positions in each one.
+function reportAll(ref m: Compiler, s: ref readonly u8[], json: boolean): void throws OutOfMemory uses io.out, io.err {
+  const list = independent(m);
+  for (const one of list.slice(0, MOST_REJECTIONS < list.length ? MOST_REJECTIONS : list.length)) {
+    takeRejection(ref m, ref one);
+    try report(ref m, s, json);
+  }
+  if (list.length > MOST_REJECTIONS) {
+    const left: usize = list.length - MOST_REJECTIONS;
+    if (json) {
+      writeOutput(`{"more":${left}}\n`);
+    } else {
+      writeError(`types: ${left} more error${left === 1 ? "" : "s"}, not shown\n`);
+    }
+  }
+}
+
 // Tells the error of the program. JSON goes to the output, text to the error output.
 function report(ref m: Compiler, s: ref readonly u8[], json: boolean): void throws OutOfMemory uses io.out, io.err {
   const r: own u8[] = try alloc<u8>(REPORT_SIZE);
@@ -1174,6 +1191,7 @@ function addTokens(ref m: Compiler, count: u64): void {
 }
 
 // Every phase, from text to code.
+// Rejected means that m.rejections has what is wrong.
 function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejected | Limit {
   m.errorCount = ERROR_READ;
   try internWords(ref m, s);
@@ -1196,25 +1214,30 @@ function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejecte
   m.literalCount = LAST_ERROR; // the first numbers are of errors
   try survey(ref m, s);
   try parseModules(ref m, s);
+  checkPending(ref m);
   try numberHostErrors(ref m);
   try placeErrors(ref m);
   m.complete = 1;
   try completeTypes(ref m);
   if (linked) {
-    try checkCitations(ref m);
+    checkCitations(ref m);
   }
   if (needsLibrary(m)) {
     try loadLibrary(ref m, ref s);
   }
   try checkProgram(ref m);
   try flowProgram(ref m);
+  try checkRaw(ref m, ref c);
+  if (m.failed) {
+    try dismiss(ref m);
+  }
   try settleProgram(ref m);
   try generateProgram(ref m, ref c, s);
 }
 
 // The functions of lib/, after those of the program. Their text goes to the end of s, and their
 // tokens after the others.
-function loadLibrary(ref m: Compiler, s: ref u8[]): void throws Rejected | Limit {
+function loadLibrary(ref m: Compiler, s: ref u8[]): void throws Limit {
   const start: u64 = m.textEnd + 1;
   const end: u64 = start + u64(LIBRARY.length);
   putText(ref s, start, LIBRARY);
@@ -1335,9 +1358,14 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
     } catch (e) {
       switch (e.kind) {
         case "Rejected":
-          try report(ref m, s, json);
+          keepRejection(ref m);
+          try reportAll(ref m, s, json);
           return running ? 103 : 1;
         case "Limit":
+          if (m.failed) {
+            try reportAll(ref m, s, json);
+            return running ? 103 : 1;
+          }
           reportLimit(m.limit);
           return running ? 104 : 3;
       }

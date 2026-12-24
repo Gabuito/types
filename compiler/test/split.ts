@@ -299,7 +299,8 @@ function fail(name: string, detail: string, division: Division): void {
   write(kept, division.modules);
   console.log(`FALHOU ${name}: ${kept}\n${detail}`);
 }
-const same = (a: Outcome, b: Outcome, division: Division) => a.exit === b.exit && a.stdout === b.stdout && a.stderr === whole(b.stderr, division);
+const inOrder = (text: string) => text.split("\n").sort().join("\n"); // a dos arquivos muda a dos erros
+const same = (a: Outcome, b: Outcome, division: Division) => a.exit === b.exit && a.stdout === b.stdout && inOrder(a.stderr) === inOrder(whole(b.stderr, division));
 const show = (one: Outcome, division?: Division) => `${one.exit} ${(division ? whole(one.stderr, division) : one.stderr).trim().slice(0, 400)} ${JSON.stringify(one.stdout.slice(0, 300))}`;
 
 // O programa com o que cada função lança e usa escrito nela, se der para escrever.

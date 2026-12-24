@@ -18,6 +18,11 @@ function survey(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
       before = P_SEMICOLON;
       continue;
     }
+    if (depth !== 0 && startsAlone(m, token)) {
+      depth = 0;
+      where = 0;
+      before = P_SEMICOLON;
+    }
     if (depth === 0 && m.tokens[token + 1].kind !== K_END) {
       const next: u64 = token + 1;
       const after: u64 = m.tokens[next + 1].kind;
@@ -505,6 +510,8 @@ function parseTypeDeclaration(ref m: Compiler): void throws Rejected | Limit {
   if (entry.declared === start) {
     m.token = start;
     try readDeclaration(ref m);
+  } else if (entry.declared === FAILED) { // told already
+    try dismiss(ref m);
   } else {
     while (m.token < entry.declared) { // read already, up to there
       advance(ref m);
@@ -763,14 +770,28 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
   if (entry.declared !== 0 && entry.declared !== READING && entry.type === 0) { // not read yet
     const half: boolean = m.half;
     m.half = false;
-    m.token = entry.declared;
+    const start: u64 = entry.declared;
+    m.token = start;
     try deeper(ref m);
     const bindings = m.bindings; // of another declaration, whose names mean nothing there
     const outer = try hideBindings(ref m);
-    try readDeclaration(ref m);
+    const depth: u64 = m.depth;
+    const height: u64 = m.height;
+    try {
+      try readDeclaration(ref m);
+    } catch (e) {
+      switch (e.kind) {
+        case "Rejected":
+          try failDeclaration(ref m, ref entry, start);
+          break;
+        case "Limit":
+          throw e;
+      }
+    }
+    m.height = height;
     m.bindings = bindings;
     showBindings(ref m, outer);
-    m.depth -= 1;
+    m.depth = depth - 1;
     m.half = half;
     m.token = token;
   }
@@ -783,10 +804,24 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
     return try collectionOf(ref m, name, types);
   }
   if (entry.type === 0 && peekNext(m) === P_LT) {
-    try rejectToken(ref m, 201, "%1k is not declared", 0);
+    if (!isSuspect(m, name, m.module)) {
+      suspect(ref m, name, m.module);
+      describe(ref m, 201, at, "%1k is not declared", token, 0, 0);
+      keepRejection(ref m);
+    }
+    const unknown: u64 = try interfaceType(ref m);
+    const record = typeRecord(m, unknown);
+    breakType(ref m, ref record);
   }
   const type: u64 = try interfaceType(ref m);
   advance(ref m);
+  if (m.failed && isManaged(type) && !isNullable(type) && typeRecord(m, type).broken) {
+    if (peek(m) === P_LT) {
+      const ignored = blankTypeListEnds();
+      try parseTypeArguments(ref m, ref ignored);
+    }
+    return type;
+  }
   if (!isManaged(type) || isNullable(type)) {
     if (peek(m) === P_LT) {
       try countTypes(ref m, token, 1, 0);
@@ -880,6 +915,7 @@ function parseTypeArguments(ref m: Compiler, ref list: TypeListEnds): u64 throws
 function countTypes(ref m: Compiler, token: u64, found: u64, expected: u64): void throws Rejected {
   if (found !== expected) {
     const at: u64 = m.tokens[token].at;
+    m.blamed = m.tokens[token].value;
     try reject(ref m, 305, at, expected === 0 ? "%1k takes no types" : expected === 1 ? "%1k takes 1 type, found %3d"
       : "%1k takes %2d types, found %3d", token, expected, found);
   }

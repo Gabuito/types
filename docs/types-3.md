@@ -298,9 +298,9 @@ function writeNumbered(output: ref FileWriter, count: u32, line: string): void t
 - Os métodos são chamados em uma variável `own` ou em um parâmetro `ref`. O objeto alterado está escrito antes do ponto, então não há marca. A chamada o empresta como `ref`: usá-lo também nos argumentos, como em `w.write(closeAndName(w))`, é `T0415`.
 - `free(x)` fecha na hora. Sem `free`, o compilador fecha no fim do bloco, também quando um erro sobe.
 - **Escritas não descartadas em silêncio.** O que `write` recebe é acumulado, e a gravação pode falhar só no fim. Por isso, é `T0420` todo ponto em que o compilador fecharia sozinho um `own FileWriter`, com as duas exceções abaixo. O programa escolhe: `try closeFile(x)`, que entrega tudo ao sistema e lança se falhar, ou `free(x)`, que descarta o que ainda não foi entregue.
-- Isso inclui o ramo que não o fecha quando outro ramo fecha. Em `if (ok) { try closeFile(w); }`, falta o `else`. A posição é a instrução que sai do bloco, o `}` do ramo que não fecha ou, se esse ramo não está escrito, o `if`, o `switch` ou o laço. Em `&&`, `||` e `?:`, é o operador.
+- Isso inclui o ramo que não o fecha quando outro ramo fecha. Em `if (ok) { try closeFile(w); }`, falta o `else`. A posição é a instrução que sai do bloco, o `}` do ramo que não fecha ou, se esse ramo não está escrito, o `if`, o `switch` ou o laço. Em `&&`, `||`, `??`, `?.` e `?:`, é o operador.
 - **Exceção 1: o erro sai da função.** O arquivo é fechado sem gravar o resto, e quem chama recebe o erro, não um resultado.
-- **Exceção 2: o erro chega a um `catch` da mesma função** e é `FileFailed`, ou todo caminho daquele `case` termina em `throw`. Nos outros casos, em que um erro como `InvalidJson` pode chegar com o arquivo aberto e o `case` segue em frente, é `T0420`, no `case`, com `related` na declaração do arquivo. Sem isso, a função poderia devolver sucesso sem as linhas que `write` já tinha aceitado. A saída é escrever em outra função, que lança, e tratar o erro em quem a chama.
+- **Exceção 2: o erro chega a um `catch` da mesma função** e é `FileFailed`, ou todo caminho daquele `case` termina em um `throw` que sai da função. Um `throw` apanhado por outro `try` da mesma função não conta. Nos outros casos, em que um erro como `InvalidJson` pode chegar com o arquivo aberto e o `case` segue em frente, é `T0420`, no `case`, com `related` na declaração do arquivo. Sem isso, a função poderia devolver sucesso sem as linhas que `write` já tinha aceitado. A saída é escrever em outra função, que lança, e tratar o erro em quem a chama.
 - Um `case "FileFailed"` conta como tratado mesmo que o erro seja de outro arquivo: `path` diz qual. Para que um erro no meio nunca estrague o arquivo que já existia, use `replaceText`, ou escreva em outro nome e chame `rename` depois de `closeFile`.
 - Um defeito encerra o processo, e o sistema fecha tudo.
 
@@ -310,7 +310,7 @@ Em Types-0, um `own` declarado fora de um `try` ou laço não pode ser consumido
 
 > Se um dos caminhos que **chegam** ao ponto já consumiu a variável, ela está consumida dali em diante, e o compilador a libera no fim de cada um dos outros que chegam. Se nenhum consumiu, nada muda.
 
-Os pontos são o fim de um `if`, `switch`, `?:`, `&&` ou `||`, a entrada do `catch`, o fim do `try`, o passo do `for` e a saída do laço. Falta um só caso, o do ponto a que se volta:
+São os fins de tudo o que tem uma parte que pode não rodar: `if`, `switch`, `?:`, `&&`, `||`, `??` e `?.`, também dentro da condição de um laço. E são a entrada do `catch`, o fim do `try`, o passo do `for` e a saída do laço. Falta um só caso, o do ponto a que se volta:
 
 > O início da volta de um laço já foi compilado com a variável viva. Se um caminho volta a ele com ela consumida, por qualquer motivo, inclusive uma liberação que o compilador pôs em uma junção, é `T0414`, no consumo.
 
@@ -319,8 +319,8 @@ Não há outra regra. Usar uma variável consumida continua sendo `T0411`, `T041
 - **Condições não são avaliadas.** Um `if` pode seguir pelos dois lados, um `switch` por qualquer `case`, e um laço pode terminar ou repetir. Só `while (true)` e `for` sem condição não terminam sem `break`, como em Types-0.
 - **À entrada do `catch`** chega um caminho de cada ponto do bloco que pode lançar, com o estado daquele ponto. Uma chamada que consome a variável e lança chega com ela consumida: a função chamada responde por ela ao começar, e, se outro argumento lança antes disso, o compilador a libera ali.
 - **`return`, `throw`, `break` e `continue`** só chegam aonde levam. Por isso `return x` nunca conta para o `catch`, para depois do `try` ou para a volta seguinte.
-- **À volta seguinte** chegam o fim do corpo e o `continue` daquele laço. Um `break` de um `switch` ou de um laço interno não sai do de fora. Um passo de `for` a que nenhum caminho chega é conferido com o estado da entrada do laço, como hoje, e não conta para o resto.
-- **Fora do laço** é onde estão também a `const` do início do `for`, criada uma só vez, e o que o `for…of` percorre, que ele usa a cada volta. A de cada volta de um `for…of` é de dentro.
+- **À volta seguinte** chegam o fim do corpo e o `continue` daquele laço. Um `break` de um `switch` ou de um laço interno não sai do de fora. Um passo de `for` ou um `catch` a que nenhum caminho chega é conferido com o estado da entrada do laço ou do `try`, e não conta para o resto.
+- **Fora do laço** é onde está também uma `const` do início do `for`, criada uma só vez. Um `for…of` é um laço como os outros; ele não percorre um `own`, como hoje.
 
 O estado em cada ponto é sempre um só, conhecido ao compilar: o programa gerado não guarda marca nenhuma. Tudo o que Types-0 aceita continua aceito.
 
@@ -339,6 +339,7 @@ O estado em cada ponto é sempre um só, conhecido ao compilar: o programa gerad
 | `try { free(a); try g(); } catch (e) { ... }` e depois `a.length` | `T0412`, no uso |
 | `try { free(a); try g(); } catch (e) { ... }` e depois `free(a)` | `T0413`, no segundo `free` |
 | `while (c) { free(a); }` | `T0414` |
+| `while (c && eat(a)) { return; }`, com `eat(a)` que a consome, e depois `a[0]` | `T0411`, no uso |
 | `while (c) { free(a); if (d) break; }` | `T0414` |
 | `while (c) { if (d) { free(a); } }` | `T0414` |
 | `while (c) { if (d) { free(a); continue; } break; }` | `T0414` |
@@ -672,7 +673,7 @@ function answer(request: Request): Response uses fs.read {
 | `targetLimit: usize` | 8 KiB | 414 |
 | `headerLimit: usize` | 16 KiB, com até 100 campos | 431 |
 | `bodyLimit: usize` | 1 MiB | 413 |
-| `memoryLimit: usize` | 256 MiB, somando cabeçalhos, corpos e respostas ainda não enviadas de todas as conexões | Uma conexão lenta fecha, como descrito abaixo. 503 a uma requisição que não cabe nem sozinha |
+| `memoryLimit: usize` | 256 MiB, somando cabeçalhos, corpos e respostas ainda não enviadas de todas as conexões | Fecha conexões, como descrito abaixo |
 | `connectionLimit: u32` | 10.000 | Novas conexões esperam |
 | `headerTimeout: u32` | 10.000 | 408, e a conexão fecha |
 | `bodyTimeout: u32` | 30.000 para o corpo inteiro, mais 1 segundo a cada 16 KiB | 408, e a conexão fecha |
@@ -682,7 +683,16 @@ function answer(request: Request): Response uses fs.read {
 
 Estas respostas são do servidor, com corpo fixo, e não passam por `answer`. Depois de qualquer uma delas, e também de 400, 501 e 505, a conexão fecha: o que o cliente já enviou nunca é lido como outra requisição.
 
-**Falta de memória:** o servidor nunca para de atender para esperar que um cliente lento leia ou envie. Quando uma requisição ou resposta não cabe em `memoryLimit`, ele fecha na hora a conexão que mais o ocupa, e repete até caber. A que mais ocupa é a de maior produto entre os bytes que ela ainda segura e o tempo desde que começou a segurá-los, sem contar a que precisa do espaço. Assim, 256 clientes que pedem 1 MiB e não leem perdem a conexão, um a um, quando outros chegam, e quem pede pouco e lê logo não é afetado. O custo é que, com a memória cheia, um cliente honesto e lento com uma resposta grande também pode ser cortado.
+**Falta de memória:** o servidor nunca para de atender para esperar que um cliente leia ou envie. Quando uma requisição ou resposta não cabe em `memoryLimit`, ele fecha conexões na hora, até caber:
+
+1. Soma o que cada endereço ocupa, incluindo o que está pedindo espaço, e escolhe o que mais ocupa. Em IPv6, os endereços com os mesmos 64 primeiros bits contam como um.
+2. Dentro dele, fecha a conexão de maior produto entre os bytes que ainda segura e o tempo desde que começou a segurá-los, sem contar a que pede o espaço.
+3. Se só resta a que pede, ela recebe 503.
+
+Assim, quem enche a memória a partir de um só endereço corta a si mesmo, mesmo que renove as conexões. O custo existe, e só com a memória cheia:
+
+- Muitos clientes honestos atrás de um mesmo endereço, como o de uma empresa, contam como um só, e os downloads grandes deles são os primeiros a cair. Quem recebe respostas pequenas quase não ocupa memória e raramente é escolhido.
+- Atrás de um proxy, todos têm o endereço dele, e só vale o passo 2. O mesmo ocorre, na prática, com um ataque de muitos endereços. Nos dois casos, quem baixa uma resposta grande pode ser cortado, mesmo que leia depressa. Contra isso, o limite por cliente precisa estar no proxy, ou `memoryLimit` precisa ser maior.
 
 ### Leitura das requisições
 
@@ -857,7 +867,7 @@ Estas são todas as mudanças que um programa ou teste de Types-2 percebe. Se a 
 1. **Texto de mensagem:** cinco recusas mantêm código e posição. Nas duas de "instrução solta no arquivo", a lista do que é esperado passa a incluir `import` e `test`. Nas duas de `is not a limit`, a lista passa a incluir `Json`. Em "T0414 free em laço", a mensagem passa a dizer que o laço pode repetir com a variável já consumida.
 2. **Estouro de pilha:** termina com 101 e uma linha na saída de erro. Antes, terminava por sinal, e o código não era definido.
 3. **Mais de um erro:** `check`, `build` e `run` podem escrever mais linhas em um programa com mais de um erro. O que era acusado antes continua na lista, mas pode não ser o primeiro. `mutate.ts`, que lê a saída como um só objeto JSON, passa a ler um por linha.
-4. **Correções novas:** `rejected.ts` exige que só quatro códigos tragam `fix`. Os casos dos códigos da seção 12 passam a trazê-lo, com código, posição e mensagem iguais. Cada um é conferido aplicando a correção: aquele erro some, e o programa compila. Nos códigos que mudam uma assinatura ou põem `try`, em que outro erro pode ser pedido em seguida, o caso diz qual, e aplicar também a correção dele precisa chegar a um programa que compila.
+4. **Correções novas:** `rejected.ts` exige que só quatro códigos tragam `fix`. Os casos dos códigos da seção 12 passam a trazê-lo, com código, posição e mensagem iguais. Cada um é conferido aplicando a correção: aquele erro some, e o programa compila. Uma correção nova que faz o compilador pedir outra em seguida é marcada no próprio caso, que diz qual é a segunda. São no máximo duas, e o programa final compila. As quatro que já existem continuam tendo de compilar sozinhas.
 5. **Recusas que passam a ser aceitas:** o caso "T0414 free dentro de try", em que nada usa a variável depois, e a vírgula final onde ela era `T0102`. Cada um ganha um teste que confere o resultado ao rodar. No lugar da recusa que sai, entra um teste para cada linha da tabela da [seção 6](#consumir-dentro-de-try-e-de-laços).
 
 Nenhum programa aceito passa a ser recusado. Em especial, `import`, `from`, `as`, `test`, `Json` e os nomes de `std` continuam livres como nomes do programa. Todo efeito novo tem um ponto, então um tipo do programa chamado `random` ou `thread` continua valendo. O teste fixo com os programas aceitos pela 0.1.0 continua valendo, e a versão que fechar o Types-2 entra nele.

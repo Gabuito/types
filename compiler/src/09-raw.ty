@@ -12,6 +12,10 @@ function generateRaw(m: ref u64[], c: ref u8[], f: u64): void throws Rejected | 
       try rejectFunction(m, 701, f);
     }
     seen = seen | bit;
+    if (m[f + F_RESULT] === TY_U32 && (register & 0xff) === (m[f + F_RESULT_REG] & 0xff)
+      && type >= TY_U8 && type <= TY_U32) { // until an instruction writes less, or more, than 32 bits
+      m[f + F_EXTENDED] = 1;
+    }
   }
   if (!registerFits(m[f + F_RESULT_REG], m[f + F_RESULT])) {
     try rejectFunction(m, 701, f);
@@ -136,6 +140,9 @@ function rawInstruction(m: ref u64[], c: ref u8[], f: u64): void throws Rejected
   const target: u64 = try parseRegister(m);
   const size: u64 = target >> 8;
   const register: u64 = target & 0xff;
+  if (register === (m[f + F_RESULT_REG] & 0xff) && size !== 4) {
+    m[f + F_EXTENDED] = 0;
+  }
   if (peek(m) !== P_COMMA) {
     try rejectToken(m, 701);
   }

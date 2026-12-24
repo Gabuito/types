@@ -4,18 +4,18 @@
 //
 // An expression leaves its value in rax, or in xmm0 for f64. Integers narrower than 64 bits
 // are always kept sign- or zero-extended to 64. Rcx, rdx and xmm1 are scratch, and partial
-// results wait in slots of the frame: the generated code never moves rsp in the middle of a
+// results wait in slots of the frame, addressed from rsp, which never moves in the middle of a
 // function. The most used variables live in registers that calls preserve.
 //
 // Calling convention of Types functions: the last argument goes in rax or xmm0 and the others
 // at [rsp], [rsp+8] and so on, in order. A function that can throw returns the error number in
 // edx, 0 for none.
 
-const VAR_REGS: u64 = 7; // registers for variables, preserved by every function
+const VAR_REGS: u64 = 8; // registers for variables, preserved by every function
 const VAR_XMM: u64 = 10; // xmm6 to xmm15; in Y_REG, xmm registers are numbered from 16
 
 function variableRegister(i: u64): u64 {
-  return i === 0 ? 3 : i === 1 ? 6 : i === 2 ? 7 : i + 9; // rbx, rsi, rdi, r12 to r15
+  return i === 0 ? 3 : i === 1 ? 6 : i === 2 ? 7 : i === 3 ? 5 : i + 8; // rbx, rsi, rdi, rbp, r12 to r15
 }
 
 // Log2 of the size of an element of a type.
@@ -112,11 +112,48 @@ function placeString(m: ref u64[], c: ref u8[], s: ref readonly u8[], pos: u64, 
 
 // ---------------------------------------------------------------- functions
 
+// The size of the frame is only known after the code that uses it, so a function with a frame is
+// generated twice, the same way both times.
 function generateFunction(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
   try room(m, c);
   align16(m, c);
   m[G_FUNCTION] = f;
   m[f + F_ADDRESS] = m[G_POS];
+  const end: u64 = try newLabel(m);
+  m[G_RETURN] = end;
+  assignRegisters(m, f);
+  try quickReturns(m, c, f);
+
+  const start: u64 = m[G_POS];
+  const next: u64 = m[G_NEXT];
+  const labels: u64 = m[G_LABEL_COUNT];
+  const fixes: u64 = m[G_FIX_COUNT];
+  const calls: u64 = m[G_CALL_FIXES];
+  const strings: u64 = m[G_STRING_FIXES];
+  m[G_FRAME] = 0;
+  try generateBody(m, c, f);
+  const frame: u64 = (m[G_SLOTS] + m[G_OUTGOING]) * 8;
+  if (frame !== 0) {
+    for (let i: u64 = start; i < m[G_POS]; i++) {
+      c[i] = 0;
+    }
+    for (let i: u64 = next; i < m[G_NEXT]; i++) {
+      m[i] = 0;
+    }
+    m[G_POS] = start;
+    m[G_NEXT] = next;
+    m[G_LABEL_COUNT] = labels;
+    m[G_FIX_COUNT] = fixes;
+    m[G_CALL_FIXES] = calls;
+    m[G_STRING_FIXES] = strings;
+    m[G_FRAME] = frame;
+    try generateBody(m, c, f);
+  }
+  resolveLabels(m, c);
+}
+
+function generateBody(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
+  m[G_HELD] = 0;
   m[G_CHAIN] = 0;
   m[G_LOOP] = 0;
   m[G_GEN_TRY] = 0;
@@ -125,15 +162,8 @@ function generateFunction(m: ref u64[], c: ref u8[], f: u64): void throws Limit 
   m[G_OUTGOING] = 0;
   m[G_TEMPS_USED] = 0;
   m[G_TEMPS_MADE] = 0;
-  const end: u64 = try newLabel(m);
-  m[G_RETURN] = end;
-  assignRegisters(m, f);
-
-  emit4(m, c, 0x55, 0x48, 0x89, 0xe5); // push rbp; mov rbp, rsp
-  const prologue: u64 = m[G_POS];
-  emit3(m, c, 0x48, 0x81, 0xec); // sub rsp, frame
-  emit32(m, c, 0);
   m[G_SLOTS] = m[G_INT_REGS] + m[G_FLOAT_REGS];
+  enterFrame(m, c);
   moveRegisters(m, c, 0x89, 0x0f11);
   try receiveParameters(m, c, f);
 
@@ -148,53 +178,134 @@ function generateFunction(m: ref u64[], c: ref u8[], f: u64): void throws Limit 
     emit2(m, c, 0x31, 0xd2);
   }
   dropLastJump(m, c);
+  const end: u64 = m[G_RETURN];
   bind(m, end);
   moveRegisters(m, c, 0x8b, 0x0f10);
-  const epilogue: u64 = m[G_POS];
-  emit3(m, c, 0x48, 0x81, 0xc4); // add rsp, frame
-  emit32(m, c, 0);
-  emit2(m, c, 0x5d, 0xc3); // pop rbp; ret
+  const frame: u64 = m[G_FRAME];
+  if (frame !== 0) {
+    moveStack(m, c, 0, frame);
+  }
+  emit1(m, c, 0xc3);
 
   try throwStubs(m, c);
   try defectStubs(m, c);
-  resolveLabels(m, c);
-  placeFrame(m, c, prologue, epilogue);
 }
 
-// The size of the frame is known after the code.
-function placeFrame(m: ref u64[], c: ref u8[], prologue: u64, epilogue: u64): void {
-  const frame: u64 = (m[G_SLOTS] + m[G_OUTGOING]) * 8;
-  if (frame === 0) { // 7-byte nops
-    put32(c, prologue, 0x801f0f);
-    put32(c, epilogue, 0x801f0f);
+// Rax holds the last argument.
+function enterFrame(m: ref u64[], c: ref u8[]): void {
+  const frame: u64 = m[G_FRAME];
+  if (frame === 0) {
     return;
   }
-  put32(c, prologue + 3, frame);
-  put32(c, epilogue + 3, frame);
-  if (frame < 4096) {
-    return;
+  if (frame >= 4096) { // touches every page, so that an overflow always hits the guard page
+    emit1(m, c, 0xb9); // mov ecx, pages
+    emit32(m, c, frame / 4096);
+    moveStack(m, c, 5, 4096);
+    emit4(m, c, 0x83, 0x0c, 0x24, 0); // or dword [rsp], 0
+    emit4(m, c, 0xff, 0xc9, 0x75, 0xf1); // dec ecx; jnz
   }
-  // large frame: a detour touches every page, so that an overflow always hits the guard page
-  c[prologue] = 0xe9; // jmp detour
-  put32(c, prologue + 1, m[G_POS] - prologue - 5);
-  c[prologue + 5] = 0x66;
-  c[prologue + 6] = 0x90;
-  emit1(m, c, 0xb9); // mov ecx, pages
-  emit32(m, c, frame / 4096);
-  emit3(m, c, 0x48, 0x81, 0xec); // sub rsp, 4096
-  emit32(m, c, 4096);
-  emit4(m, c, 0x83, 0x0c, 0x24, 0); // or dword [rsp], 0
-  emit4(m, c, 0xff, 0xc9, 0x75, 0xf1); // dec ecx; jnz
-  emit3(m, c, 0x48, 0x81, 0xec); // sub rsp, rest
-  emit32(m, c, frame % 4096);
-  callFrom(m, c, 0xe9, prologue + 7);
+  if (frame % 4096 !== 0) {
+    moveStack(m, c, 5, frame % 4096);
+  }
 }
 
-// A jump or call to a known position.
-function callFrom(m: ref u64[], c: ref u8[], opcode: u8, target: u64): void {
-  emit1(m, c, opcode);
-  const pos: u64 = m[G_POS];
-  emit32(m, c, distance(pos + 4, target));
+// Add (0) or sub (5) of a constant to rsp.
+function moveStack(m: ref u64[], c: ref u8[], field: u64, size: u64): void {
+  operandRegister(m, RSP);
+  if (size < 0x80) {
+    encode(m, c, 0x83, field, X_W);
+    emit1(m, c, u8(size));
+  } else {
+    encode(m, c, 0x81, field, X_W);
+    emit32(m, c, size);
+  }
+}
+
+// Conditions at the start of a function that only compare parameters and return at once, such as
+// the base case of a recursion, run before there is a frame.
+function quickReturns(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
+  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    if ((m[parameter + Y_TYPE] & TY_MODE) === TY_OWN) {
+      return; // it would have to be released
+    }
+  }
+  const body: u64 = m[f + F_BODY];
+  while (true) {
+    const first: u64 = m[body + N_A];
+    if (first === 0 || m[first + N_KIND] !== S_IF || m[first + N_C] !== 0) {
+      return;
+    }
+    const condition: u64 = m[first + N_A];
+    let exit: u64 = m[first + N_B];
+    if (m[exit + N_KIND] === S_BLOCK) {
+      exit = m[exit + N_A];
+    }
+    if (exit === 0 || m[exit + N_KIND] !== S_RETURN || m[condition + N_KIND] !== E_BINARY) {
+      return;
+    }
+    const a: u64 = m[condition + N_A];
+    const b: u64 = m[condition + N_B];
+    const value: u64 = m[exit + N_A];
+    if (m[a + N_KIND] !== E_NAME || !isEntryOperand(m, a) || !isEntryOperand(m, b)
+      || (value !== 0 && !isEntryOperand(m, value))) {
+      return;
+    }
+    let register: u64 = RAX;
+    entryOperand(m, f, a);
+    if (m[G_OPERAND] === O_MEM) {
+      register = RCX;
+      load(m, c, TY_U64, RCX);
+    }
+    entryOperand(m, f, b);
+    compareOperand(m, c, register);
+    const next: u64 = try newLabel(m);
+    const failed: u64 = comparisonCode(m[condition + N_OP], m[a + N_TYPE] >= TY_U8) ^ 1;
+    try jumpIf(m, c, failed, next);
+    if (value === 0) {
+      emit2(m, c, 0x31, 0xc0);
+    } else {
+      const literal: u64 = m[value + N_VALUE];
+      entryOperand(m, f, value);
+      if (m[G_OPERAND] === O_IMM) {
+        moveImmediate(m, c, literal, RAX);
+      } else if (m[G_OPERAND] === O_MEM) {
+        load(m, c, TY_U64, RAX);
+      }
+    }
+    if (m[f + F_THROWS] !== 0) {
+      emit2(m, c, 0x31, 0xd2);
+    }
+    emit1(m, c, 0xc3);
+    bind(m, next);
+    m[body + N_A] = m[first + N_NEXT]; // done: the body goes on from the next statement
+  }
+}
+
+// A parameter or a literal that fits in an instruction, not f64. No other name is known at the
+// start of a function.
+function isEntryOperand(m: ref readonly u64[], n: u64): boolean {
+  const kind: u64 = m[n + N_KIND];
+  const value: u64 = m[n + N_VALUE];
+  return m[n + N_TYPE] !== TY_F64 && (kind === E_NAME
+    || ((kind === E_INT || kind === E_BOOLEAN) && (value < 0x80000000 || value >= 0xffffffff80000000)));
+}
+
+// Makes it the operand: the last parameter is in rax, and the others are above the return address.
+function entryOperand(m: ref u64[], f: u64, n: u64): void {
+  if (m[n + N_KIND] !== E_NAME) {
+    m[G_OPERAND] = O_IMM;
+    m[G_IMMEDIATE] = m[n + N_VALUE];
+    return;
+  }
+  let offset: u64 = 8;
+  for (let symbol: u64 = m[f + F_PARAMS]; m[symbol + Y_NEXT] !== 0; symbol = m[symbol + Y_NEXT]) {
+    if (symbol === m[n + N_D]) {
+      operandMemory(m, RSP, offset);
+      return;
+    }
+    offset += 8;
+  }
+  operandRegister(m, RAX);
 }
 
 // Removes a jump to the end of the function that is its last instruction.
@@ -249,25 +360,25 @@ function assignRegisters(m: ref u64[], f: u64): void {
 function moveRegisters(m: ref u64[], c: ref u8[], integer: u64, float: u64): void {
   const integers: u64 = m[G_INT_REGS];
   for (let i: u64 = 0; i < integers; i++) {
-    operandMemory(m, RBP, slotOffset(i + 1));
+    operandFrame(m, slotOffset(i + 1));
     encode(m, c, integer, variableRegister(i), X_W);
   }
   const floats: u64 = m[G_FLOAT_REGS];
   for (let i: u64 = 0; i < floats; i++) {
-    operandMemory(m, RBP, slotOffset(integers + i + 1));
+    operandFrame(m, slotOffset(integers + i + 1));
     encode(m, c, float, i + 6, X_F2);
   }
 }
 
-// All parameters but the last are where the caller left them.
+// All parameters but the last are where the caller left them, above the return address.
 function receiveParameters(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
-  let offset: u64 = 16;
+  let offset: u64 = 8;
   for (let symbol: u64 = m[f + F_PARAMS]; symbol !== 0; symbol = m[symbol + Y_NEXT]) {
     const register: u64 = m[symbol + Y_REG];
     if (m[symbol + Y_NEXT] !== 0) {
       m[symbol + Y_SLOT] = offset;
       if (register !== NONE) {
-        operandMemory(m, RBP, offset);
+        operandFrame(m, offset);
         if (register >= 16) {
           encode(m, c, 0x0f10, register - 16, X_F2);
         } else {
@@ -285,7 +396,13 @@ function receiveParameters(m: ref u64[], c: ref u8[], f: u64): void throws Limit
 
 // ---------------------------------------------------------------- symbols
 
-// Offset from rbp of a slot of the frame, counted from 1, in 32 bits.
+// Makes a place given by its distance from the top of the frame the operand.
+function operandFrame(m: ref u64[], offset: u64): void {
+  const place: u64 = m[G_FRAME] + offset & 0xffffffff;
+  operandMemory(m, RSP, place);
+}
+
+// Distance from the top of the frame, negative, to a slot counted from 1. In 32 bits.
 function slotOffset(slot: u64): u64 {
   return 0x100000000 - slot * 8;
 }
@@ -307,7 +424,7 @@ function operandSymbol(m: ref u64[], symbol: u64): void {
   const register: u64 = m[symbol + Y_REG];
   if (register === NONE) {
     const slot: u64 = m[symbol + Y_SLOT];
-    operandMemory(m, RBP, slot);
+    operandFrame(m, slot);
   } else {
     operandRegister(m, register & 15);
   }
@@ -334,6 +451,8 @@ function storeSymbol(m: ref u64[], c: ref u8[], symbol: u64): void {
   } else {
     encode(m, c, 0x0f11, 0, X_F2);
   }
+  m[G_HELD] = symbol;
+  m[G_HELD_AT] = m[G_POS];
 }
 
 // 0 in an own variable means nothing to release.
@@ -414,7 +533,7 @@ function pushValue(m: ref u64[], c: ref u8[], type: u64): void throws Limit {
 
 function operandTemp(m: ref u64[], temp: u64): void {
   const offset: u64 = m[m[G_TEMPS] + temp];
-  operandMemory(m, RBP, offset);
+  operandFrame(m, offset);
 }
 
 // Brings the last value kept back to a register.
@@ -442,6 +561,7 @@ function throwLabel(m: ref u64[], error: u64): u64 throws Limit {
 }
 
 function throwStubs(m: ref u64[], c: ref u8[]): void throws Limit {
+  let slot: u64 = 0; // keeps the error during the releases
   for (let stub: u64 = m[G_THROW_STUBS]; stub !== 0; stub = m[stub + U_NEXT]) {
     try room(m, c);
     const label: u64 = m[stub + U_LABEL];
@@ -455,9 +575,14 @@ function throwStubs(m: ref u64[], c: ref u8[]): void throws Limit {
     const from: u64 = m[stub + U_CHAIN];
     const to: u64 = target === 0 ? 0 : m[target + R_CHAIN];
     if (from !== to) {
-      emit1(m, c, 0x52); // push rdx
+      if (slot === 0) {
+        slot = newSlot(m);
+      }
+      operandFrame(m, slot);
+      encode(m, c, 0x89, RDX, 0);
       freeChain(m, c, from, to);
-      emit1(m, c, 0x5a); // pop rdx
+      operandFrame(m, slot);
+      encode(m, c, 0x8b, RDX, 0);
     }
     const exit: u64 = target === 0 ? m[G_RETURN] : m[target + R_LABEL];
     try jump(m, c, exit);
@@ -508,11 +633,13 @@ function generateStatement(m: ref u64[], c: ref u8[], n: u64): void throws Limit
   } else if (kind === S_EXPRESSION) {
     try generateExpression(m, c, a);
   } else if (kind === S_DECLARE) {
-    try generateExpression(m, c, a);
     const symbol: u64 = m[n + N_D];
-    placeSymbol(m, symbol);
-    storeSymbol(m, c, symbol);
-    try chainAdd(m, symbol);
+    if (!setRegister(m, c, symbol, a)) {
+      try generateExpression(m, c, a);
+      placeSymbol(m, symbol);
+      storeSymbol(m, c, symbol);
+      try chainAdd(m, symbol);
+    }
   } else if (kind === S_IF) {
     try generateIf(m, c, n);
   } else if (kind === S_LOOP) {
@@ -696,27 +823,63 @@ function generateAssign(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
     return;
   }
   const symbol: u64 = m[place + N_D];
+  const at: u64 = m[n + N_AT];
+  const type: u64 = m[place + N_TYPE];
   if (operator === NONE) {
+    if (setRegister(m, c, symbol, value)) {
+      return;
+    }
+    if (m[value + N_KIND] === E_BINARY && m[m[value + N_A] + N_KIND] === E_NAME
+      && m[m[value + N_A] + N_D] === symbol && isDirect(m, symbol, m[value + N_OP])) { // x = x op y
+      const inner: u64 = m[value + N_OP];
+      const right: u64 = m[value + N_B];
+      const position: u64 = m[value + N_AT];
+      try updateRegister(m, c, symbol, inner, right, position);
+      return;
+    }
     try generateExpression(m, c, value);
   } else {
-    const type: u64 = m[place + N_TYPE];
-    const direct: boolean = type === TY_F64 || (operator <= OP_SUB && sizeShift(type) >= 2);
-    if (direct && m[symbol + Y_REG] !== NONE) {
-      try updateRegister(m, c, n);
+    if (isDirect(m, symbol, operator)) {
+      try updateRegister(m, c, symbol, operator, value, at);
       return;
     }
     try generateOperands(m, c, place, value);
-    const at: u64 = m[n + N_AT];
     try apply(m, c, operator, type, at);
   }
   storeSymbol(m, c, symbol);
 }
 
+// A literal or a variable goes straight to the register of an integer variable. False if it is
+// another case.
+function setRegister(m: ref u64[], c: ref u8[], symbol: u64, value: u64): boolean {
+  const register: u64 = m[symbol + Y_REG];
+  const kind: u64 = m[value + N_KIND];
+  if (register >= 16 || m[symbol + Y_TYPE] >= TY_OWN) {
+    return false;
+  }
+  if (kind === E_INT || kind === E_BOOLEAN) {
+    const literal: u64 = m[value + N_VALUE];
+    moveImmediate(m, c, literal, register);
+    return true;
+  }
+  if (kind !== E_NAME) {
+    return false;
+  }
+  const source: u64 = m[value + N_D];
+  operandSymbol(m, source);
+  load(m, c, TY_U64, register);
+  return true;
+}
+
+// The variable is in a register that the operation can change in place.
+function isDirect(m: ref readonly u64[], symbol: u64, operator: u64): boolean {
+  const type: u64 = m[symbol + Y_TYPE];
+  return m[symbol + Y_REG] !== NONE && (type === TY_F64 ? operator <= OP_DIV
+    : operator <= OP_SUB ? sizeShift(type) >= 2 : operator >= OP_AND && operator <= OP_XOR);
+}
+
 // An operation directly on the register of a variable.
-function updateRegister(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
-  const value: u64 = m[n + N_B];
-  const operator: u64 = m[n + N_OP];
-  const symbol: u64 = m[m[n + N_A] + N_D];
+function updateRegister(m: ref u64[], c: ref u8[], symbol: u64, operator: u64, value: u64, at: u64): void throws Limit {
   const type: u64 = m[symbol + Y_TYPE];
   const register: u64 = m[symbol + Y_REG] & 15;
   if (isOperand(m, value)) {
@@ -729,16 +892,19 @@ function updateRegister(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
     encode(m, c, floatOpcode(operator), register, X_F2);
     return;
   }
-  const flags: u64 = isWide(type) ? X_W : 0;
+  const flags: u64 = isWide(type) || operator >= OP_AND ? X_W : 0;
+  const opcode: u64 = integerOpcode(operator);
   if (m[G_OPERAND] === O_IMM) {
     const immediate: u64 = m[G_IMMEDIATE];
     operandRegister(m, register);
-    encode(m, c, 0x81, operator === OP_SUB ? 5 : 0, flags);
+    encode(m, c, 0x81, opcode >> 3, flags);
     emit32(m, c, immediate & 0xffffffff);
   } else {
-    encode(m, c, operator === OP_SUB ? 0x2b : 0x03, register, flags);
+    encode(m, c, opcode, register, flags);
   }
-  const at: u64 = m[n + N_AT];
+  if (operator >= OP_AND) {
+    return; // the bits above the type stay right
+  }
   try defectIf(m, c, type >= TY_U8 ? CC_C : CC_O, DEFECT_OVERFLOW, at);
   if (type === TY_I32) { // movsxd
     operandRegister(m, register);
@@ -983,8 +1149,10 @@ function generateExpression(m: ref u64[], c: ref u8[], n: u64): void throws Limi
   const value: u64 = m[n + N_VALUE];
   if (kind === E_NAME) {
     const symbol: u64 = m[n + N_D];
-    operandSymbol(m, symbol);
-    load(m, c, type, 0);
+    if (m[G_HELD] !== symbol || m[G_HELD_AT] !== m[G_POS]) {
+      operandSymbol(m, symbol);
+      load(m, c, type, 0);
+    }
   } else if (kind === E_INT || kind === E_BOOLEAN) {
     moveImmediate(m, c, value, RAX);
   } else if (kind === E_FLOAT) {
@@ -1001,7 +1169,20 @@ function generateExpression(m: ref u64[], c: ref u8[], n: u64): void throws Limi
     const b: u64 = m[n + N_B];
     const operator: u64 = m[n + N_OP];
     const at: u64 = m[n + N_AT];
-    try generateOperands(m, c, a, b);
+    const swaps: boolean = type !== TY_F64 && (operator === OP_ADD || operator === OP_MUL || (operator >= OP_AND && operator <= OP_XOR));
+    if (!swaps || isOperand(m, b)) {
+      try generateOperands(m, c, a, b);
+    } else if (isSimple(m, a)) { // the second value stays in rax and the first is the operand
+      try generateExpression(m, c, b);
+      try rightOperand(m, c, a);
+    } else {
+      try generateExpression(m, c, a);
+      try pushValue(m, c, type);
+      try generateExpression(m, c, b);
+      m[G_TEMPS_USED] -= 1;
+      const temp: u64 = m[G_TEMPS_USED];
+      operandTemp(m, temp);
+    }
     try apply(m, c, operator, type, at);
   } else if (kind === E_CALL) {
     try generateCall(m, c, n);
@@ -1140,6 +1321,11 @@ function floatOpcode(operator: u64): u64 {
   return operator === OP_ADD ? 0x0f58 : operator === OP_SUB ? 0x0f5c : operator === OP_MUL ? 0x0f59 : 0x0f5e;
 }
 
+// Register = register operator operand. The field for immediates is in bits 3 to 5.
+function integerOpcode(operator: u64): u64 {
+  return operator === OP_ADD ? 0x03 : operator === OP_SUB ? 0x2b : operator === OP_AND ? 0x23 : operator === OP_OR ? 0x0b : 0x33;
+}
+
 // Extends the low bits of rax to 64 bits, in rax or rcx. Nothing for 64-bit types.
 function extend(m: ref u64[], c: ref u8[], type: u64, register: u64): void {
   const field: u8 = u8(0xc0 | register << 3);
@@ -1202,14 +1388,14 @@ function apply(m: ref u64[], c: ref u8[], operator: u64, type: u64, at: u64): vo
   if (type === TY_F64) {
     encode(m, c, floatOpcode(operator), 0, X_F2);
   } else if (operator <= OP_SUB) {
-    accumulate(m, c, operator === OP_SUB ? 0x2b : 0x03, flags);
+    accumulate(m, c, integerOpcode(operator), flags);
     try checkOverflow(m, c, type, type >= TY_U8 ? CC_C : CC_O, at);
   } else if (operator === OP_MUL) {
     try multiply(m, c, type, flags, at);
   } else if (operator <= OP_MOD) {
     try divide(m, c, operator, type, at);
   } else if (operator <= OP_XOR) {
-    accumulate(m, c, operator === OP_AND ? 0x23 : operator === OP_OR ? 0x0b : 0x33, X_W);
+    accumulate(m, c, integerOpcode(operator), X_W);
   } else {
     try shift(m, c, operator, type, at);
   }
@@ -1307,17 +1493,24 @@ function divide(m: ref u64[], c: ref u8[], operator: u64, type: u64, at: u64): v
 
 function shift(m: ref u64[], c: ref u8[], operator: u64, type: u64, at: u64): void throws Limit {
   const width: u64 = 8 << sizeShift(type);
+  const short: boolean = operator === OP_SHL && width === 32; // drops the high bits by itself
   const field: u8 = operator === OP_SHL ? 0xe0 : type < TY_U8 ? 0xf8 : 0xe8; // shl, sar or shr
   if (m[G_OPERAND] === O_IMM && m[G_IMMEDIATE] < width) {
     const count: u64 = m[G_IMMEDIATE];
-    emit4(m, c, 0x48, 0xc1, field, u8(count));
+    if (!short) {
+      emit1(m, c, 0x48);
+    }
+    emit3(m, c, 0xc1, field, u8(count));
   } else {
     operandToRcx(m, c);
     emit4(m, c, 0x48, 0x83, 0xf9, u8(width)); // cmp rcx, width
     try defectIf(m, c, CC_AE, DEFECT_SHIFT, at);
-    emit3(m, c, 0x48, 0xd3, field);
+    if (!short) {
+      emit1(m, c, 0x48);
+    }
+    emit2(m, c, 0xd3, field);
   }
-  if (operator === OP_SHL) {
+  if (operator === OP_SHL && type !== TY_U32) {
     normalize(m, c, type);
   }
 }
@@ -1381,6 +1574,12 @@ function generateComparison(m: ref u64[], c: ref u8[], n: u64, label: u64, when:
   } else {
     try generateOperands(m, c, a, b);
   }
+  compareOperand(m, c, register);
+  const condition: u64 = comparisonCode(operator, type >= TY_U8);
+  try jumpIf(m, c, when ? condition : condition ^ 1, label);
+}
+
+function compareOperand(m: ref u64[], c: ref u8[], register: u64): void {
   if (m[G_OPERAND] === O_IMM) {
     const value: u64 = m[G_IMMEDIATE];
     operandRegister(m, register);
@@ -1394,8 +1593,6 @@ function generateComparison(m: ref u64[], c: ref u8[], n: u64, label: u64, when:
   } else {
     encode(m, c, 0x3b, register, X_W);
   }
-  const condition: u64 = comparisonCode(operator, type >= TY_U8);
-  try jumpIf(m, c, when ? condition : condition ^ 1, label);
 }
 
 function compareFloats(m: ref u64[], c: ref u8[], n: u64, label: u64, when: boolean): void throws Limit {
@@ -1521,6 +1718,12 @@ function callUser(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   const chain: u64 = m[G_CHAIN];
   // First, what takes work: each argument is evaluated in order and kept in a slot. Variables
   // and literals are fetched at the end, because nothing can change them.
+  let last: u64 = 0; // the last one that takes work
+  for (let argument: u64 = m[n + N_A]; argument !== 0; argument = m[argument + N_NEXT]) {
+    if (!isSimple(m, m[argument + N_A])) {
+      last = argument;
+    }
+  }
   let parameter: u64 = m[f + F_PARAMS];
   for (let argument: u64 = m[n + N_A]; argument !== 0; argument = m[argument + N_NEXT]) {
     const value: u64 = m[argument + N_A];
@@ -1537,6 +1740,12 @@ function callUser(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
         m[argument + N_D] = owner;
         storeSymbol(m, c, owner);
         try chainAdd(m, owner);
+      } else if (isRaw && argument === last && type !== TY_F64) { // nothing uses the registers after it
+        const register: u64 = m[parameter + Y_REG] & 0xff;
+        if (register !== RAX) {
+          operandRegister(m, RAX);
+          load(m, c, TY_U64, register);
+        }
       } else if (isRaw || m[argument + N_NEXT] !== 0) { // the last one is already where it must be
         m[argument + N_VALUE] = m[G_TEMPS_USED];
         try pushValue(m, c, type);
@@ -1552,7 +1761,9 @@ function callUser(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
     const value: u64 = m[argument + N_A];
     if (isRaw) {
       const register: u64 = m[parameter + Y_REG] & 0xff;
-      placeArgument(m, c, argument, register);
+      if (argument !== last || m[parameter + Y_TYPE] === TY_F64) {
+        placeArgument(m, c, argument, register);
+      }
     } else if (m[argument + N_NEXT] !== 0) {
       placeArgument(m, c, argument, RCX);
       operandMemory(m, RSP, position * 8);
@@ -1644,14 +1855,16 @@ function callRaw(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
   }
   const register: u64 = m[f + F_RESULT_REG] & 0xff;
   const type: u64 = m[f + F_RESULT];
-  operandRegister(m, register);
-  load(m, c, TY_U64, RAX);
+  if (register !== RAX) {
+    operandRegister(m, register);
+    load(m, c, TY_U64, RAX);
+  }
   if (type === TY_F64) {
     emit5(m, c, 0x66, 0x48, 0x0f, 0x6e, 0xc0);
   } else if (type === TY_BOOLEAN) { // any nonzero is true
     emit5(m, c, 0x84, 0xc0, 0x0f, 0x95, 0xc0);
     emit3(m, c, 0x0f, 0xb6, 0xc0);
-  } else {
+  } else if (m[f + F_EXTENDED] === 0) {
     normalize(m, c, type);
   }
 }

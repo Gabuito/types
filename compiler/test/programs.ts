@@ -69,6 +69,29 @@ if (!process.argv.includes("--seed")) {
     return statSync(join(folder, `small${exe}`)).size;
   });
   expect(`binário sem coletor (${sizes.join(" e ")} bytes)`, sizes[0]! + 10_000 < sizes[1]!, true);
+
+  // Cada parte do fim do runtime só vai com quem a usa: a função de hash e a tabela de potências de dez.
+  const parts: [string, string, string][] = [
+    ["nenhuma", "const words = [text]; print(words[0]);", "ab\n"],
+    ["hash de números", "const ages = new Map<u32, string>(); ages.set(7, text); print(ages.get(7) ?? text);", "ab\n"],
+    ["hash de textos", "const ages = new Map<string, u32>(); ages.set(text, 7); print(ages.get(text + \"\") ?? 0);", "7\n"],
+    ["potências, para escrever", "print(`${text}${f64(text.length) / 8.0}`);", "ab0.25\n"],
+    ["potências, para ler", "print((parse<f64>(text.slice(2) + \"2.5e3\") ?? 0.0) === 2500.0);", "true\n"],
+    ["as duas", "const halves = new Map<string, f64>(); halves.set(text, 0.5); print(halves.get(text) ?? 1.0);", "0.5\n"],
+  ];
+  const all = parts.map(([name, body, output]) => {
+    writeFileSync(file, main(`const text: string = "ab"; ${body}`));
+    const binary = join(folder, `small${exe}`);
+    const built = launch([compiler, "build", file, "-o", binary]);
+    expect(`partes do runtime: ${name} (compilar)`, [built.exit, built.stderr], [0, ""]);
+    const result = launch([binary]);
+    expect(`partes do runtime: ${name}`, [result.exit, result.stdout], [0, output]);
+    return readFileSync(binary);
+  });
+  const rounds = Buffer.from("4d01c84d01da49c1c10d49c1c310", "hex"); // add r8, r9; add r10, r11; rol r9, 13; rol r11, 16
+  const powers = Buffer.from(new BigUint64Array([0xff77b1fcbebcdc4fn, 0x25e8e89c13bb0f7bn]).buffer); // 10^-292
+  expect("função de hash só em quem usa Map ou Set", all.map((bytes) => bytes.includes(rounds)), [false, true, true, false, false, true]);
+  expect("potências de dez só em quem lê ou escreve f64", all.map((bytes) => bytes.includes(powers)), [false, false, false, true, true, true]);
 }
 function check(name: string, source: string, exit: number, output?: string) {
   const file = join(folder, "large.ty");

@@ -589,6 +589,7 @@ interface Flow {
   symbol: Symbol | null; // the variable
   func: Func | null;
   place: Node | null; // or the object or array where the value is stored
+  types: TypeList | null; // of a change: the types that the object may have there
 }
 
 function blankFlow(): Flow {
@@ -599,6 +600,7 @@ function blankFlow(): Flow {
     symbol: null,
     func: null,
     place: null,
+    types: null,
   };
 }
 

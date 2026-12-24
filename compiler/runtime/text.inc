@@ -671,7 +671,8 @@ from_bits:
         ret
 ; #power(i): u64, a word of the table of powers of ten
 power:
-        lea     rcx, [powers]
+        lea     rcx, [power_table]
+        add     rcx, [rcx]
         mov     rax, [rcx+rax*8]
         ret
 
@@ -1119,10 +1120,3 @@ input_take:
         pop     rdi
         pop     rsi
         ret
-
-; ---------------------------------------------------------------- numbers of the compiler
-; 10^k for k from -292 to 324, as two words, the high one first: the 128 highest bits, rounded
-; up. Made by powers.ts, which checks them too.
-        align   16, db 0xcc
-powers:
-%include "powers.inc"

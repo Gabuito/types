@@ -1108,7 +1108,7 @@ function first(b: ref readonly u8[]): () => u8 { return () => §b[0]; }
 === T0302 14: tipo de função com ref
 function g(): void { const f: (b: §ref readonly u8[]) => u8 = (b) => b[0]; }
 --- a function kept as a value cannot have a parameter of type `ref readonly u8[]`
-=== T0302 14: comparações que parecem uma chamada
+=== T0302 14: comparações que parecem uma chamada, com correção
 function both(p: boolean, q: boolean): boolean { return p && q; }
 function f(a: u32, b: u32, c: u32, d: u32): void { both(§a < b, c > (d)); }
 --- `a` is not a generic function, so it takes no types: to compare, put parentheses around `a < b`
@@ -1150,7 +1150,7 @@ interface Person { name: string; age: u8; }
 function f(m: Map<string, Person>): void { const p = m.get("ana"); if (p !== null) §p.age = 0; }
 --- `p` comes from a parameter without `ref`, so it can only be read
 --- 2:50 `p` is declared here
-=== T0203 14: elemento de filter
+=== T0203 14: elemento de filter, com correção
 interface Person { name: string; age: u8; }
 function f(people: Person[]): void { §people.filter((p) => p.age > 9)[0].age = 0; }
 --- `people` is a parameter without `ref` before its name, so it can only be read
@@ -1169,7 +1169,7 @@ export function main(): void { const n: u32 = 1; deep(n); }
 === T0310 14: conta com o que get devolve
 function f(map: Map<string, u32>): void { print(§map.get("a") + 1); }
 --- this is `u32 | null`, which may be `null`: use `??` or `!`, or keep it in a `const` and compare it with `null`
-=== T0203 14: set em um parâmetro
+=== T0203 14: set em um parâmetro, com correção
 function f(m: Map<string, u32>): void { §m.set("a", 1); }
 --- `m` is a parameter without `ref` before its name, so it can only be read
 --- 1:12 `m` is declared here
@@ -1189,3 +1189,33 @@ function f(p: Person): void { const q: Person = { age: 3, §...p }; }
 interface Person { name: string; }
 function f(person: Person): void { print(§person?.name); }
 --- this is `Person`, which is never `null`, so it needs no `?.`
+=== T0203 vetor de um parâmetro lançado de novo por um catch interno
+class Bad extends Error { readonly list: u8[]; }
+function f(list: u8[]): void { try { try { throw new Bad({ list }); } catch (e) { switch (e.kind) { case "Bad": throw e; } } } catch (x) { switch (x.kind) { case "Bad": §x.list.push(1); break; } } }
+--- `x` holds what comes from a parameter without `ref`, which can only be read
+--- 2:135 `x` is declared here
+=== ok vetor de um parâmetro que só o try interno lança
+class Bad extends Error { readonly list: u8[]; }
+function f(list: u8[]): void { try { try { throw new Bad({ list }); } catch (e) { switch (e.kind) { case "Bad": break; } } throw new Bad({ list: [] }); } catch (x) { switch (x.kind) { case "Bad": x.list.push(1); break; } } }
+=== T0510 14: conta de um literal dentro de checked
+function f(s: u8[]): void { const l = try checked(s.map((x) => x §+ 1)); }
+--- this can fail, and the `checked` around the function does not reach what it calculates: use `try checked(...)` here too
+=== T0510 conta de um literal dentro de um literal
+function f(s: u8[]): void { const l = try checked(s.map((x) => s.map((y) => §-i32(y)))); }
+--- this can fail, and the `checked` around the function does not reach what it calculates: use `try checked(...)` here too
+=== T0510 conta em uma instrução de um literal
+function f(s: u8[], y: u8): void { const l = try checked(y + s.reduce((t, x) => { let n = t; for (const z of s) { if (z > 1) { n §+= x; } } return n; }, u8(0))); }
+--- this can fail, and the `checked` around the function does not reach what it calculates: use `try checked(...)` here too
+=== T0510 conversão em um literal
+function f(s: u32[]): void { const l = try checked(s.map((x) => §u8(x))); }
+--- this can fail, and the `checked` around the function does not reach what it calculates: use `try checked(...)` here too
+=== T0508 14: checked sem contas próprias
+function f(s: u8[]): void { const l = try §checked(s.map((x) => try checked(x + 1))); }
+--- no operation inside this `checked` can fail, so it is not needed
+=== ok checked fora e dentro do literal
+function f(s: u8[], y: u8): u8 { try { return try checked(y + try s.reduce((t, x) => try checked(t + x), u8(0))); } catch (e) { switch (e.kind) { case "Overflow": return 0; } } }
+=== ok checked dentro do literal
+function f(s: u8[]): u8[] { try { return try s.map((x) => try checked(x + 1)); } catch (e) { switch (e.kind) { case "Overflow": return []; } } }
+=== T0501 checked com contas nos argumentos de um valor de função
+function f(g: (x: u8) => u8, n: u8): u8 { return §checked(g(n + 1)); }
+--- `checked` can throw `Overflow`, so it needs `try`

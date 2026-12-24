@@ -254,6 +254,7 @@ function errorTitle(code: u64): string {
   if (code === 320) { return "field_not_in_all_cases"; }
   if (code === 419) { return "invalid_capture"; }
   if (code === 509) { return "unneeded_default"; }
+  if (code === 510) { return "unchecked_in_literal"; }
   if (code === 417) { return "missing_ref"; }
   if (code === 418) { return "unneeded_ref"; }
   if (code === 507) { return "missing_default"; }

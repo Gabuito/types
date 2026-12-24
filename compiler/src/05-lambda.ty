@@ -274,6 +274,7 @@ function checkNested(m: ref u64[], f: u64): void throws Rejected | Limit {
   const outer: u64 = m[G_FUNCTION];
   const weight: u64 = m[G_WEIGHT];
   const inTry: u64 = m[G_IN_TRY];
+  const inChecked: u64 = m[G_IN_CHECKED];
   const inLoop: u64 = m[G_IN_LOOP];
   const inSwitch: u64 = m[G_IN_SWITCH];
   const breaks: u64 = m[G_BREAK_FACTS];
@@ -287,6 +288,7 @@ function checkNested(m: ref u64[], f: u64): void throws Rejected | Limit {
   m[G_FUNCTION] = f;
   m[G_WEIGHT] = 8;
   m[G_IN_TRY] = 0;
+  m[G_IN_CHECKED] = 0;
   m[G_IN_LOOP] = 0;
   m[G_IN_SWITCH] = 0;
   m[G_ALIVE] = 1;
@@ -307,6 +309,13 @@ function checkNested(m: ref u64[], f: u64): void throws Rejected | Limit {
     }
   }
   closeNames(ref m, scope);
+  const whole: u64 = m[f + F_BODY];
+  const unsafe: u64 = inChecked !== 0 && !inInstance(m) ? unguarded(m, whole) : 0;
+  if (unsafe !== 0) {
+    const at: u64 = m[unsafe + N_AT];
+    try reject(ref m, 510, at, "this can fail, and the `checked` around the function does not reach what it calculates: use `try checked(...)` here too", 0, 0, 0);
+  }
+  m[G_IN_CHECKED] = inChecked;
   m[G_FUNCTION] = outer;
   m[G_WEIGHT] = weight;
   m[G_IN_TRY] = inTry;
@@ -788,6 +797,50 @@ function settleList(m: ref u64[], first: u64): void throws Limit {
     const value: u64 = kind === S_EXPRESSION || kind === S_FIELD ? m[part + N_A] : part;
     try settle(ref m, value);
   }
+}
+
+// The first operation from this node on, or in those that follow it if they are statements, that
+// can fail and is not inside checked, or 0.
+function unguarded(m: ref readonly u64[], n: u64): u64 {
+  const kind: u64 = m[n + N_KIND];
+  if (n === 0 || kind <= E_NAME || kind === E_CHECKED || kind === E_CODE || kind === E_HOLE || kind === S_BREAK || kind === S_CONTINUE) {
+    return 0;
+  }
+  if (kind === E_LAMBDA) {
+    return unguarded(m, m[m[n + N_D] + F_BODY]);
+  }
+  const a: u64 = m[n + N_A];
+  const lists: boolean = kind === E_CALL || kind === E_ARRAY || kind === E_CONCAT || kind === E_OBJECT || kind === S_GROUP || kind === S_BLOCK;
+  let found: u64 = lists ? unguardedList(m, a) : unguarded(m, a);
+  if (found === 0 && failuresHere(m, n) !== 0) {
+    return n;
+  }
+  if (found !== 0 || lists || kind === S_DECLARE || kind === E_FIELD) {
+    return found;
+  }
+  if (kind === S_TRY || kind === S_SWITCH) {
+    for (let clause: u64 = m[n + N_B]; clause !== 0 && found === 0; clause = m[clause + N_NEXT]) {
+      found = unguarded(m, m[clause + N_B]);
+    }
+    return found !== 0 || kind === S_TRY ? found : unguarded(m, m[n + N_C]);
+  }
+  if (kind === S_EACH) {
+    return unguarded(m, m[n + N_D]);
+  }
+  found = kind === E_APPLY ? unguardedList(m, m[n + N_B]) : unguarded(m, m[n + N_B]);
+  if (found === 0 && (kind === E_CHOOSE || kind === S_IF || kind === S_LOOP)) {
+    found = unguarded(m, m[n + N_C]);
+  }
+  return found === 0 && kind === S_LOOP ? unguarded(m, m[n + N_D]) : found;
+}
+
+function unguardedList(m: ref readonly u64[], first: u64): u64 {
+  let found: u64 = 0;
+  for (let part: u64 = first; part !== 0 && found === 0; part = m[part + N_NEXT]) {
+    const kind: u64 = m[part + N_KIND];
+    found = unguarded(m, kind === S_EXPRESSION || kind === S_FIELD ? m[part + N_A] : part);
+  }
+  return found;
 }
 
 // The same walk as scan, over what the checker made.

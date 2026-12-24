@@ -239,6 +239,7 @@ Uma função do programa, predefinida ou literal pode ter **menos parâmetros** 
 - O retorno é o escrito, o do contexto ou o deduzido do corpo, nesta ordem. Com bloco e sem nenhum dos dois primeiros, todos os `return` têm o mesmo tipo do primeiro. `(x) => { }` é `void`. Para devolver um objeto, use parênteses: `() => ({ x: 1 })`.
 - Se o contexto espera `void`, um corpo de expressão precisa ser uma chamada, e o resultado dela é ignorado.
 - Erros e efeitos são sempre deduzidos do corpo. Eles contam quando a função é **chamada**, não quando é criada. Por isso um `try` dentro do literal sobe para quem o chama, não para o bloco `try` em volta.
+- As contas dentro de um literal não são de um `checked` em volta dele, porque o literal pode ser chamado depois. Para ninguém supor o contrário, uma conta que pode falhar em um literal escrito dentro de `checked` precisa do seu próprio `checked` no literal; senão, `T0510`. Quem quer o defeito comum cria o literal antes, em uma `const`.
 - `return` sai do literal. `break` e `continue` não saem dele: `T0308`.
 - O nome de uma `const` não existe no próprio valor inicial, então um literal não pode chamar a si mesmo. Use uma `function`.
 
@@ -475,8 +476,10 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `x.filter(f)`, `x.splice(i, n)`, `x.values()`, `[...x]` e `{ ...x }` | Os de `x`, e no mínimo 1. Com outros valores no literal, o menor entre isso e um a mais que cada um deles |
 | `x.sort(f)`, `x.set(k, v)` e `x.add(k)` | Os de `x` |
 | `x.map(f)`, `x.reduce(f, start)` e a chamada de um valor de função | Sem limite, como o resultado de uma função do programa |
+| `e` de um `catch` | O menor entre os objetos lançados com `throw` no bloco `try` desse `catch`, fora de literais de função e de blocos `try` internos. O que vem de uma chamada não tem limite, como o resultado de uma função do programa |
 
 - `x.set(k, v)` guarda `v` em `x`, como `push`.
+- `new Bad({ list })` tem os níveis de um objeto literal, e `throw e;` tem os de `e`. Um `throw` dentro de um `catch` interno conta para o `try` de fora.
 - Ao calcular os tipos que se alcançam a partir de um parâmetro, uma união alcança todos os seus casos, um caso alcança as uniões que o contêm, porque é o mesmo objeto, e uma coleção alcança os seus valores.
 - Por isso `map.get("ana")` de um parâmetro só de leitura não pode ser alterado, e `people.filter(isAdult)` pode crescer, mas as pessoas dentro dele, não.
 
@@ -493,8 +496,9 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `T0320` | `field_not_in_all_cases` | Campo que falta ou difere em algum caso possível |
 | `T0419` | `invalid_capture` | `own` ou empréstimo usado em um literal de função |
 | `T0509` | `unneeded_default` | `default` em um `switch` exaustivo |
+| `T0510` | `unchecked_in_literal` | Conta que pode falhar em um literal de função dentro de `checked`, sem `checked` próprio |
 
-- As posições são: em `T0314`, o caso ou campo que quebra a regra, ou o nome da união, se falta a marca; em `T0315`, o texto literal; em `T0316`, o `switch`; em `T0317`, o nome da função; em `T0318`, o nome do tipo ou da função; em `T0319`, o argumento de tipo, ou o nome da função, se foi deduzido; em `T0320`, o campo; em `T0419`, a variável; em `T0509`, o `default`.
+- As posições são: em `T0314`, o caso ou campo que quebra a regra, ou o nome da união, se falta a marca; em `T0315`, o texto literal; em `T0316`, o `switch`; em `T0317`, o nome da função; em `T0318`, o nome do tipo ou da função; em `T0319`, o argumento de tipo, ou o nome da função, se foi deduzido; em `T0320`, o campo; em `T0419`, a variável; em `T0509`, o `default`; em `T0510`, a mesma que a conta tem em um defeito.
 - As mensagens informam: em `T0315`, os casos ainda possíveis; em `T0316`, os que faltam; em `T0319`, o tipo, o limite e o que falta; em `T0320`, os casos sem o campo.
 - `signatures` mostra as funções genéricas uma vez, com os parâmetros de tipo. Dos literais de função, mostra os que [alteram variáveis de fora](#o-que-um-literal-altera).
 
@@ -543,6 +547,8 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `throw new NotFound();`, com o campo `path` | `T0312` |
 | `const q: Person = { age: 3, ...p };` | `T0102` |
 | `person?.name`, com `person: Person` | `T0302` |
+| `try checked(s.map((x) => x + 1))`, com `s: u8[]` | `T0510` |
+| `try checked(s.map((x) => try checked(x + 1)))` | `T0508` |
 
 ## 15. Fora de Types-2
 
@@ -554,7 +560,7 @@ Estas metas foram fixadas antes da implementação e, a partir daí, só podem f
 
 Tudo no Linux e no Windows (Wine), com a validação do repositório:
 
-1. **Compatibilidade:** todos os testes de Types-0 e Types-1 passam sem alteração, e o compilador continua compilando a si mesmo com bytes idênticos. A exceção são dez recusas antigas. Cinco passam a ser aceitas, porque o Types-2 aceita o recurso: `if` sem chaves, campo opcional, `[...a]`, `?.` e `indexOf` em vetor de vetores. Cinco mantêm código e posição e mudam só o texto da mensagem: `readonly` sem vetor, `switch` de `f64`, `switch` de `boolean` e as duas de instrução solta no arquivo. Cada uma das cinco ganha um teste que confere o resultado ao rodar.
+1. **Compatibilidade:** todos os testes de Types-0 e Types-1 passam sem alteração, e o compilador continua compilando a si mesmo com bytes idênticos. A exceção são doze recusas antigas. Cinco passam a ser aceitas, porque o Types-2 aceita o recurso: `if` sem chaves, campo opcional, `[...a]`, `?.` e `indexOf` em vetor de vetores. Sete mantêm código e posição e mudam só o texto da mensagem: `readonly` sem vetor, `switch` de `f64`, `switch` de `boolean`, as duas de instrução solta no arquivo e as duas de `for...of` sobre `string` e sobre `own`. Cada uma das cinco ganha um teste que confere o resultado ao rodar.
 2. **Cobertura:** cada linha das tabelas de métodos, limites e códigos, e cada linha da seção 14, tem ao menos um teste que a aceita ou recusa, com a posição. Todos os exemplos deste documento são compilados como testes, e o da seção 1 dá a saída escrita. `signatures` tem testes para cada forma de alterar uma variável capturada.
 3. **Coletor:** todos os programas de teste dão a mesma saída com `TYPES_GC_STRESS=1`, inclusive com funções guardadas que alteram variáveis capturadas.
 4. **Coleções:** um milhão de sequências sorteadas de operações em `Map` e `Set`, inclusive alterando durante o `for`, dão o mesmo resultado que no Node. A posição de toda chave vem de uma função de hash com segredo já conhecida e estudada, como a SipHash, que passa nos vetores de teste publicados por seus autores. Inserir um milhão de chaves `string` feitas para colidir em uma tabela sem segredo leva até 2 vezes o tempo de um milhão de chaves sorteadas do mesmo tamanho.

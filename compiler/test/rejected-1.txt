@@ -172,10 +172,10 @@ function f(a: P): void { free(§a); }
 --- found `P`, expected an `own` array
 === T0302 for...of em string
 function f(s: string): void { for (const c of §s) { } }
---- found `string`, but only arrays that grow, such as `u32[]`, can come after `of`
+--- found `string`, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`
 === T0302 for...of em own
 function f(a: own u8[]): void { for (const c of §a) { } }
---- found `own u8[]`, but only arrays that grow, such as `u32[]`, can come after `of`
+--- found `own u8[]`, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`
 === T0302 comparar com null o que não é null
 function f(a: u8): boolean { return a §=== null; }
 --- this is `u8` here, so comparing it with `null` does nothing

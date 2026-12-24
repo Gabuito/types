@@ -1049,7 +1049,8 @@ const G_CAUGHT_TYPE: u64 = 431; // union of all the errors, if so
 const G_ALLOWED: u64 = 432; // the use of that name that is being checked, which is a correct one
 const G_THROWN: u64 = 433; // hidden variable for what the try around throws, for the rule of ref parameters
 const G_TAGS: u64 = 434; // address of the constants of the errors without fields
-const G_SIZE: u64 = 435;
+const G_IN_CHECKED: u64 = 435; // 1 = inside checked, and not in a literal there
+const G_SIZE: u64 = 436;
 
 const RELATED_DECLARED: u64 = 0;
 const RELATED_MOVED: u64 = 1;

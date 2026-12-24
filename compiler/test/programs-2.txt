@@ -806,3 +806,20 @@ export function main(): void uses io.out {
 }
 --- 0
 ana 30 60 called,called,ana
+=== D0002 literal criado antes de checked
+export function main(): void uses io.out {
+  const list: u8[] = [1, 255];
+  const next = (x: u8): u8 => x §+ 1;
+  try {
+    const n = try checked(u8(list.length) + list.map(next)[1]);
+    print(n);
+  } catch (e) {
+    switch (e.kind) {
+      case "Overflow":
+      case "OutOfRange":
+        print(e.kind);
+        break;
+    }
+  }
+}
+--- D0002

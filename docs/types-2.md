@@ -2,7 +2,7 @@
 
 Types-2 acrescenta ao [Types-1](types-1.md) o que falta para modelar dados e reaproveitar código: uniões, funções como valores, genéricos, `Map`, `Set` e erros com campos. Este documento é normativo e só diz o que muda. O que ele não menciona continua como em Types-1 e [Types-0](types-0.md).
 
-- Todo programa Types-1 válido é um programa Types-2 válido, com o mesmo resultado. Nenhuma palavra nova é reservada.
+- Todo programa Types-1 válido é um programa Types-2 válido, com o mesmo resultado, com uma exceção: [comparações que parecem uma chamada genérica](#comparações-que-parecem-uma-chamada-genérica). Elas passam a ser recusadas e nunca mudam de sentido em silêncio. Nenhuma palavra nova é reservada.
 - O que não está em nenhum dos três documentos é recusado, nunca aceito com outro significado.
 - **Os exemplos ainda não foram compilados**, porque não há compilador de Types-2. A implementação compila todos eles como testes, e este aviso sai quando passarem.
 
@@ -88,15 +88,16 @@ Substitui ou acrescenta estas regras. As não listadas são as de Types-1.
 ```ebnf
 program      = { errorDecl | constDecl | interface | typeDecl | function | rawFunction } ;
 errorDecl    = "class" IDENT "extends" "Error" "{" { "readonly" IDENT ":" type ";" } "}" ;
-interface    = [ "export" ] "interface" IDENT [ typeParams ] "{" { member } "}" ;
-member       = [ "readonly" ] IDENT [ "?" ] ":" ( type | STRING ) ";" ;
+interface    = [ "export" ] "interface" IDENT [ typeParams ] members ;
+members      = "{" [ member { ";" member } [ ";" ] ] "}" ;
+member       = [ "readonly" ] IDENT [ "?" ] ":" ( type | STRING ) ;
 typeDecl     = [ "export" ] "type" IDENT [ typeParams ] "=" ( type | literals | union ) ";" ;
 literals     = [ "|" ] STRING { "|" STRING } ;
 union        = [ "|" ] case "|" case { "|" case } ;
-case         = IDENT [ typeArgs ] | "{" { member } "}" ;
+case         = IDENT [ typeArgs ] | members ;
 
 typeParams   = "<" typeParam { "," typeParam } ">" ;
-typeParam    = IDENT [ "extends" ( IDENT [ typeArgs ] | "{" { member } "}" ) ] ;
+typeParam    = IDENT [ "extends" ( IDENT | members ) ] ;      (* IDENT é um limite predefinido *)
 typeArgs     = "<" type { "," type } ">" ;
 function     = [ "export" ] "function" IDENT [ typeParams ] "(" [ params ] ")" ":" returnType
                [ throws ] [ uses ] block ;
@@ -105,7 +106,7 @@ value        = [ "readonly" ] base { "[" "]" } ;
 base         = scalar | "string" | IDENT [ typeArgs ] | functionType | "(" value [ "|" "null" ] ")" ;
 functionType = "(" [ params ] ")" "=>" ( "void" | type ) [ throws ] [ uses ] ;
 
-statement    = (* as de Types-1 *) | "throw" IDENT ";" ;
+statement    = (* as de Types-1 *) | throwNew | "throw" IDENT ";" ;
 localDecl    = ( "const" | "let" ) ( IDENT [ ":" type ] | "{" bind { "," bind } [ "," ] "}" ) "=" expr ;
 bind         = IDENT [ ":" IDENT ] ;
 if           = "if" "(" expr ")" body [ "else" body ] ;
@@ -122,17 +123,27 @@ callExpr     = postfix ;                         (* o último sufixo é uma cham
 array        = "[" [ item { "," item } [ "," ] ] "]" ;
 item         = [ "..." ] expr ;
 object       = "{" [ [ "..." expr "," ] field { "," field } [ "," ] | "..." expr [ "," ] ] "}" ;
+primary      = (* as de Types-1 *) | newCollection ;
 newCollection = "new" ( "Map" | "Set" ) [ typeArgs ] "(" [ expr ] ")" ;
 throwNew     = "throw" "new" IDENT "(" [ object ] ")" ";" ;
 ```
 
 - Em um tipo, `>>` conta como dois `>`.
-- `f<A, B>(...)` é uma chamada genérica sempre que o texto entre `<` e `>` forma uma lista de tipos e um `(` vem logo depois. Uma comparação escrita assim nunca seria válida.
+- `f<A, B>(...)` é uma chamada genérica sempre que o texto entre `<` e `>` forma uma lista de tipos e um `(` vem logo depois, como no TypeScript.
 - `?.` seguido de um dígito é `?` e um número, como no TypeScript.
 - Um tipo de função dentro de `| null`, de um vetor ou de outra função fica entre parênteses: `((x: i32) => i32) | null`.
 - `throws` e `uses` depois de um tipo de função pertencem a ele. Para dar erros à função que o devolve, use parênteses no tipo.
 - `type`, `Map`, `Set` e `compare` não são reservadas. Se o programa declara um desses nomes, vale o dele. `type` só abre uma declaração no nível do arquivo, antes de um nome.
 - Sem chaves, o corpo de um `if` ou `else` é uma única instrução. Uma declaração ali é `T0102`. Um `else` pertence ao `if` mais próximo. Laços continuam exigindo chaves.
+- Em `c ? (a) : b => d`, o `:` é o do `?`, e `b => d` é o literal. `(a) : b => d` só é um literal com retorno escrito, depois de um `?`, se vier outro `:` em seguida, como no TypeScript.
+
+### Comparações que parecem uma chamada genérica
+
+Em Types-1, `both(a < b, c > (d))` passa duas comparações. Em Types-2, o texto é a chamada genérica `a<b, c>(d)`, como no TypeScript. O mesmo vale para `[a < b, c > (d)]` e `both(a < b, c < d >> (e))`.
+
+- O programa é sempre recusado. Para a comparação ser válida em Types-1, o que vem antes do primeiro `<` é um número ou texto, e só uma função genérica pode ser chamada com argumentos de tipo. Nenhum valor é uma função genérica.
+- O erro é `T0302`, na expressão antes do primeiro `<`, e a mensagem diz que ela não é uma função genérica e mostra a comparação entre parênteses. O `fix` põe os parênteses: `both((a < b), c > (d))`.
+- Esse erro vem antes de qualquer outro na mesma expressão, como o de um nome de tipo que não existe.
 
 ## 3. `type`
 
@@ -175,8 +186,8 @@ Uma união reúne objetos distinguidos por um campo, chamado **marca**. Cada cas
 O compilador acompanha quais casos uma variável ainda pode ter. Isso amplia os **fatos** de `null` do Types-1: um fato passa a ser o conjunto de casos possíveis de uma variável local ou parâmetro, e `null` é um deles.
 
 1. `x.kind === "a"` verdadeiro deixa só o caso `a`; falso, retira o caso `a`. `!==` é o contrário. Em um tipo de literais, `x === "a"` faz o mesmo com os valores.
-2. As regras 2 a 4 e 6 de Types-1 valem sem mudança.
-3. Onde caminhos se juntam, somam-se os casos possíveis de cada um.
+2. As regras 2, 3 e 6 de Types-1 valem sem mudança. Em lugar da 4: declarar `x` com um valor inicial, ou atribuir a `x`, deixa só os casos possíveis daquele valor. Um objeto ou texto literal tem um só caso; uma variável, os que ela tem naquele ponto; um valor de uma interface, o dela; qualquer outra expressão, todos os do seu tipo.
+3. Onde caminhos se juntam, somam-se os casos possíveis de cada um. Isso inclui os dois caminhos de `A && B` falso e de `A || B` verdadeiro.
 4. Em `switch (x.kind)` ou `switch (x)`, cada grupo deixa só os casos dele.
 5. Restando um só caso, `x` tem o tipo daquele caso, e pode ser usado como a interface dele.
 
@@ -203,22 +214,24 @@ O `switch` sobre inteiros e `string` continua como em Types-1, com `default`.
 
 `(path: string) => string throws ReadFailed uses fs.read` é o tipo de uma função. Os nomes dos parâmetros são obrigatórios e não fazem parte do tipo; `ref` faz.
 
-- Sem `throws`, a função não lança. Sem `uses`, não tem efeitos. Aqui nada é deduzido: o tipo é o contrato.
+- Sem `throws`, o tipo diz que a função não lança. Sem `uses`, que não tem efeitos. No tipo nada é deduzido: ele é o contrato.
 - Uma função com **menos** erros ou efeitos serve onde se espera uma com mais. O resto do tipo precisa ser igual.
-- Parâmetros e retorno não podem ser `own` nem `ref T[]`: `T0302`. `ref nome: T`, de objetos gerenciados, pode.
+- Parâmetros e retorno não podem ser `own T[]`, `ref T[]` nem `ref readonly T[]`: `T0302`. `ref nome: T`, de objetos gerenciados, pode.
 - Funções não têm `===`. Um `F | null` pode ser comparado com `null`.
 
 ### De onde vêm
 
 | Origem | Regra |
 | --- | --- |
-| Função do programa: `paths.map(load)` | Aceita, exceto as genéricas e as que têm `own` ou `ref T[]` |
+| Função do programa: `paths.map(load)` | Aceita, exceto as genéricas, as `raw` e as que têm `own T[]`, `ref T[]` ou `ref readonly T[]` |
 | Função predefinida: `paths.map(readText)` | Só `readText`, `readAll`, `readLine` e `args` |
 | Literal: `(x) => x + 1` | Aceito em qualquer expressão |
 
+Uma função do programa usada como valor tem no tipo os erros e efeitos que declara ou, se não declara, os deduzidos do corpo. Eles nunca somem: `paths.map(readFirst)` exige `try` se `readFirst` lança.
+
 Outros nomes, como `print`, `parse`, `u32` e os métodos, não são valores: `T0302`. Escreva `(x) => print(x)`.
 
-Uma função do programa, predefinida ou literal pode ter **menos parâmetros** do que o contexto espera; os que sobram são ignorados. Um valor guardado em variável precisa ter o número exato.
+Uma função do programa, predefinida ou literal pode ter **menos parâmetros** do que o contexto espera; os que sobram são ignorados. Um valor guardado em variável precisa ter o número exato; senão, é `T0302`, com um `fix` que troca `trim` por `(x) => trim(x)`.
 
 ### Literais de função
 
@@ -234,7 +247,7 @@ Uma função do programa, predefinida ou literal pode ter **menos parâmetros** 
 Um literal usa as variáveis em volta, não cópias. Uma alteração feita de um lado é vista do outro, mesmo depois de a função que as declarou terminar.
 
 - Em `for (const x of ...)`, cada volta tem a sua variável. Em `for (let i ...; ...; ...)`, também: antes da atualização, o valor passa para uma variável nova, como no JavaScript.
-- Uma variável `own` e um parâmetro `own` ou `ref T[]` não podem ser usados em um literal que está dentro da função deles: `T0419`. Um literal pode declarar os seus.
+- Uma variável ou parâmetro `own T[]`, `ref T[]` ou `ref readonly T[]` não pode ser usado em um literal que está dentro da função dele: `T0419`. O literal pode ser chamado depois do `free`, então nem ler é permitido. Um literal pode declarar os seus.
 - Um parâmetro só de leitura continua só de leitura dentro do literal. Um parâmetro `ref nome: T` pode ser alterado por ele, inclusive depois que a chamada terminou, se o literal foi guardado.
 - **Fatos:** se uma variável é usada em um literal e atribuída em qualquer ponto depois da declaração, ela não tem fatos, nem dentro nem fora do literal. Nas demais, os fatos do ponto em que o literal foi criado valem dentro dele.
 
@@ -251,11 +264,12 @@ report.ty:12:17: (line: string) => void // in main, alters: lines, total
 - Chamar uma função guardada em uma variável não conta. O que ela altera aparece na linha do literal que a criou.
 - Com `--json`, a linha tem `"function"` com o nome da função em que o literal está, `"literal": true` e `"alters"`, a lista de nomes. As linhas seguem a ordem do arquivo.
 
-O tipo da função não mostra essas alterações, por três motivos:
+O tipo da função não mostra essas alterações. Seria possível, com um efeito em `uses` que `F extends Effect` repassaria. Dois motivos pesam contra:
 
 - Quem recebe a função não conhece os nomes capturados. O tipo só poderia dizer "altera algo", sem dizer o quê.
-- Essa marca teria de ser repassada como os erros, com um terceiro parâmetro de tipo em toda função genérica que recebe outra.
-- Ela daria uma certeza falsa. Uma função sem a marca ainda poderia alterar um objeto por meio de outra função que chama.
+- A marca apareceria em muito código comum, como todo `forEach` que soma em uma variável, e perderia o valor de aviso.
+
+Onde não basta avisar, o compilador recusa: no Types-5, `spawn` e `region` só aceitam um literal escrito ali ou uma função do programa, porque assim ele vê tudo o que é capturado.
 
 ### Chamada
 
@@ -282,12 +296,11 @@ function largest<T extends Ordered>(list: readonly T[]): T | null {
 ```
 
 - Funções, interfaces e `type` podem ter parâmetros de tipo. `main`, funções `raw`, erros e literais de função, não.
-- Um argumento de tipo é um escalar, `string` ou qualquer tipo gerenciado, com ou sem `| null`. `own`, `ref` e `void` são `T0302`.
+- Um argumento de tipo é um escalar, `string`, tipo de literais, interface, união, vetor, `Map`, `Set` ou tipo de função, ou um deles com `| null`, se o parâmetro [aceitar](#null-como-argumento-de-tipo). `own`, `ref` e `void` são `T0302`.
 - Em um tipo, todos os argumentos são escritos: `Pair<string, u32>`. O número errado é `T0305`.
 - `Pair<A, B>` e `Pair<C, D>` só são o mesmo tipo se os argumentos são iguais.
-- `(T | null) | null` é `T | null`. Então, com `T` igual a `u32 | null`, uma função que devolve `T | null` não distingue os dois `null`.
 - O compilador gera código próprio para cada combinação de argumentos. Não há custo de chamada indireta nem de conversão, e o preço é um binário maior.
-- O corpo é verificado uma vez, só com o que os limites garantem. Uma função genérica aceita nunca falha ao ser usada com argumentos que cumprem os limites.
+- O corpo é verificado uma vez, só com o que os limites garantem. Uma função genérica aceita não falha ao ser usada com argumentos que cumprem os limites, com uma exceção: a do item seguinte.
 - Se as combinações levam a um tipo com mais de 64 níveis, como em `f<T>` que chama `f<T[]>`, `T0318`.
 
 ### Limites
@@ -299,14 +312,27 @@ Um `T` sem limite só pode ser atribuído, passado, guardado e devolvido. `T ext
 | `Equal` | Números, `boolean`, `string`, literais, objetos, uniões, vetores, `Map` e `Set` | `===`, `!==`, `indexOf`, `includes` |
 | `Key` | Números, `boolean`, `string` e literais | O mesmo de `Equal`, e ser chave de `Map` e `Set` |
 | `Ordered` | Números e `string` | O mesmo de `Key`, `<`, `<=`, `>`, `>=`, `compare` e `sort()` |
-| `Numeric` | Números | O mesmo de `Ordered`, `+`, `-`, `*`, `/`, as conversões, `${}`, e literais de 0 a 127 sem ponto |
-| Uma interface, ou campos escritos ali: `T extends { id: u32 }` | Interfaces, casos e uniões com **pelo menos** aqueles campos, dos mesmos tipos | Ler esses campos, e escrever nos que não são `readonly` no limite |
+| `Numeric` | Números | O mesmo de `Ordered`, `+`, `-`, `*`, `/`, `${}`, literais de 0 a 127 sem ponto, a conversão de `T` para qualquer tipo numérico, como `i64(x)`, e a de qualquer número para `T`, como `T(n)` |
+| `Nullable` | Qualquer argumento, com ou sem `\| null` | O mesmo que sem limite |
+| Campos escritos ali: `T extends { id: u32 }` | Interfaces, casos e uniões com **pelo menos** aqueles campos, dos mesmos tipos | Ler esses campos, e escrever nos que não são `readonly` no limite |
 
-- Um argumento que não cumpre o limite é `T0319`. Um valor com `| null` não cumpre nenhum.
+- Um argumento que não cumpre o limite é `T0319`. Com `| null`, só `Nullable` é cumprido.
 - Um campo que não é `readonly` no limite também não pode ser no argumento.
+- `ref x: T` só é aceito se o limite são campos escritos ali, porque só então todo argumento é um objeto. Senão, `T0302` na declaração. `ref list: T[]` é sempre aceito.
 - Usar uma operação que o limite não permite é `T0302`; um campo, `T0311`.
-- Com `Numeric`, uma conta segue o tipo real: inteiros têm defeitos, `f64` não. `checked` lança `Overflow` e `DivisionByZero` como se `T` fosse um inteiro com sinal. `-` unário e `%` não são permitidos.
-- Os quatro primeiros nomes só têm esse significado depois de `extends`, e um tipo do programa com o mesmo nome prevalece.
+- Com `Numeric`, uma conta segue o tipo real: inteiros têm defeitos, `f64` não. Dentro de `checked`, os erros são os que algum tipo numérico causaria: as contas lançam `Overflow`, a divisão também `DivisionByZero`, e uma conversão de `T` para inteiro ou de um número para `T`, `OutOfRange`. É preciso tratá-los mesmo que, com `f64`, as contas nunca falhem. `-` unário e `%` não são permitidos.
+- Depois de `extends`, em um parâmetro de tipo, `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Error` e `Effect` são sempre os predefinidos, mesmo que o programa tenha um tipo com o mesmo nome. Fora dali, os nomes são do programa. Qualquer outro nome depois de `extends` é `T0302`.
+- Uma interface não serve como limite: `T extends Meters` aceitaria `Seconds`, com os mesmos campos, embora tipos sejam identificados pelo nome. Escreva os campos. Limites com interface ficam para o `implements`, no Types-6.
+
+### `null` como argumento de tipo
+
+Um parâmetro de tipo não aceita um argumento que admite `null`, como `u32 | null`: é `T0319`. Se aceitasse, em uma função que devolve `T | null`, o `null` de "não há" e o `null` guardado seriam o mesmo, e `list.pop()!` poderia causar `D0006` com a lista cheia.
+
+- Quem só guarda e devolve valores pode aceitar, com `T extends Nullable`, como em `interface Pair<A extends Nullable, B extends Nullable>`.
+- Com esse limite, `T | null`, `x?: T` e os métodos que devolvem `T | null`, como `pop`, `shift` e `find`, são `T0302` no corpo. Assim os dois `null` nunca se misturam.
+- Quem precisa distinguir ausência de `null` usa uma união.
+- O valor de um `Map` também não admite `null`: `Map<string, u32 | null>` é `T0319`. Vetores continuam como em Types-1, onde `(u32 | null)[]` é aceito e quem o escreve vê o `null`.
+- O tipo que `map` cria e o que `reduce` acumula podem admitir `null`.
 
 ### Erros e efeitos repassados
 
@@ -320,8 +346,8 @@ function twice<E extends Error, F extends Effect>(action: () => void throws E us
 ```
 
 - `E extends Error` representa uma lista de erros, talvez vazia, e só pode aparecer em `throws`. `F extends Effect` representa uma lista de efeitos e só pode aparecer em `uses`. Fora daí, `T0302`.
-- São sempre deduzidos da função recebida, nunca escritos na chamada.
-- Dentro da função, uma chamada com `throws E` exige `try`. Ela não pode estar em um bloco `try`, porque o `catch` não teria como listar os erros: `T0504`.
+- São sempre deduzidos das funções recebidas, nunca escritos na chamada. Cada um é a soma das listas de todos os argumentos cujo tipo o cita, sem repetir. Em `throws E | NotFound`, `NotFound` não entra em `E`. Se nenhum argumento traz uma lista, ela é vazia.
+- Dentro da função, uma chamada com `throws E` exige `try`. Ela não pode estar em um bloco `try`, porque o `catch` não teria como listar os erros: `T0504`. Por isso ainda não dá para escrever, como genéricas, uma função que tenta de novo ou que troca qualquer erro por `null`. É um limite conhecido, e aceitar isso depois não quebra nenhum programa.
 - Para quem chama, a lista é a real: `twice(() => print("oi"))` não lança, e pôr `try` antes dela é `T0503`.
 
 ### Dedução na chamada
@@ -340,7 +366,7 @@ Uma função genérica não pode ser usada como valor: `T0317`. Escreva `(x) => 
 
 - `new Map<K, V>()` e `new Set<K>()` criam uma coleção vazia. `new Set<K>(list)` começa com os elementos de um `readonly K[]`. Os argumentos de tipo podem ser omitidos quando o contexto os dá; em `new Set(list)`, também a lista.
 - `K` precisa cumprir `Key`; senão, `T0319`.
-- Duas chaves são iguais se `===` diz que são. Em `f64`, `NaN` é igual a si mesmo, e `-0` é guardado como `0`.
+- Duas chaves são iguais se `===` diz que são, exceto `NaN`, que aqui é igual a si mesmo. `-0` é guardado como `0`.
 - `===` entre coleções compara se são a mesma.
 - `readonly Map<K, V>` e `readonly Set<K>` são a mesma coleção, vista por quem só pode ler, com as regras de `readonly T[]`.
 
@@ -377,7 +403,7 @@ Uma função genérica não pode ser usada como valor: `T0317`. Escreva `(x) => 
 | `some(f)`, `every(f)` | `boolean` | Se `f` é verdadeiro para algum, ou para todos. Param assim que sabem |
 | `forEach(f)`, com `f: (x: T, i: usize) => void` | `void` | Chama `f` para cada elemento |
 | `reduce(f, start)`, com `f: (total: A, x: T, i: usize) => A` | `A` | Acumula a partir de `start`, que é obrigatório |
-| `sort(f)`, com `f: (a: T, b: T) => N` | `T[]` | Ordena no lugar. `N` é um inteiro com sinal ou `f64`: negativo põe `a` antes, e zero ou `NaN` mantém a ordem |
+| `sort(f)`, com `f: (a: T, b: T) => N` | `T[]` | Ordena no lugar. `N` é um inteiro com sinal ou `f64`: negativo põe `a` antes, e zero ou `NaN` mantém a ordem. Se nada define `N`, é `i32`, como em `a.age < b.age ? -1 : 1` |
 | `shift()` | `T \| null` | Retira e devolve o primeiro, com as regras de `pop` |
 | `splice(i, n)` | `T[]` | Retira até `n` elementos a partir de `i` e os devolve. Limites grandes demais são cortados, como em `slice` |
 
@@ -386,6 +412,17 @@ Uma função genérica não pode ser usada como valor: `T0317`. Escreva `(x) => 
 - O método lança o que `f` lança e tem os efeitos dela. `try` vai antes do método: `try paths.map(readText)`.
 - Se `f` altera o vetor percorrido, valem as regras de `for...of`: o índice é comparado com o tamanho atual antes de cada chamada.
 - `sort(f)` ordena uma cópia e, no fim, troca todo o conteúdo do vetor por ela. Se `f` lança, o vetor não muda. Se `f` se contradiz, o resultado tem os mesmos elementos em alguma ordem, sem defeito.
+- Em `reduce`, `total` é um parâmetro só de leitura, então não serve para acumular em um `Map` ou vetor. Para agrupar, use um `for`:
+
+```ts
+const byCity = new Map<string, Person[]>();
+for (const person of people) {
+  const group = byCity.get(person.city);
+  if (group === null) byCity.set(person.city, [person]);
+  else group.push(person);
+}
+```
+
 - `compare(a, b)` é uma função predefinida, para dois valores do mesmo tipo `Ordered`. Devolve `-1`, `0` ou `1`, como `i32`, na ordem de `sort()`. Em inteiros sem sinal, `a - b` causaria `D0002`: use `people.sort((a, b) => compare(a.age, b.age))`.
 
 ### Texto
@@ -422,15 +459,26 @@ Uma função genérica não pode ser usada como valor: `T0317`. Escreva `(x) => 
 
 ### Campos opcionais
 
-`note?: T` é um campo do tipo `T | null` que pode faltar em um objeto literal; nesse caso, vale `null`. `T` não pode já admitir `null`: `T0302`. Uma marca não pode ser opcional.
+`note?: T` é um campo do tipo `T | null` que pode faltar em um objeto literal; nesse caso, vale `null`. O tipo escrito não pode já admitir `null`: `T0302`. Uma marca não pode ser opcional.
 
 ## 12. Só de leitura
 
 As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é novo:
 
-- Um valor a que se chega por um parâmetro só de leitura por meio de `for...of`, desestruturação, `?.` ou um literal que o usa também é só de leitura.
 - O parâmetro de um literal de função é só de leitura, a não ser que tenha `ref` no literal e no tipo.
-- Um vetor, objeto ou coleção novo, criado com `...`, `map`, `filter` ou `keys`, pode ser alterado. Os elementos obtidos dele por uma chamada, também, como em Types-1.
+- Uma variável capturada tem os mesmos níveis dentro e fora do literal, contando o que ela recebe nos dois lugares.
+- Os [níveis](types-1.md#quem-pode-alterar-um-parâmetro) dos valores novos são:
+
+| Valor | Níveis |
+| --- | --- |
+| `x.get(k)`, `x.find(f)`, `x.shift()`, `x?.campo`, `x?.[i]`, uma variável de `const { campo } = x`, e `k` e `v` de `for (const [k, v] of x)` | Um a menos que `x`, e no mínimo 0 |
+| `x.filter(f)`, `x.splice(i, n)`, `x.values()`, `[...x]` e `{ ...x }` | Os de `x`, e no mínimo 1. Com outros valores no literal, o menor entre isso e um a mais que cada um deles |
+| `x.sort(f)`, `x.set(k, v)` e `x.add(k)` | Os de `x` |
+| `x.map(f)`, `x.reduce(f, start)` e a chamada de um valor de função | Sem limite, como o resultado de uma função do programa |
+
+- `x.set(k, v)` guarda `v` em `x`, como `push`.
+- Ao calcular os tipos que se alcançam a partir de um parâmetro, uma união alcança todos os seus casos, um caso alcança as uniões que o contêm, porque é o mesmo objeto, e uma coleção alcança os seus valores.
+- Por isso `map.get("ana")` de um parâmetro só de leitura não pode ser alterado, e `people.filter(isAdult)` pode crescer, mas as pessoas dentro dele, não.
 
 ## 13. Códigos
 
@@ -462,6 +510,7 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `if (token.kind === "minus") { ... }` | `T0302` |
 | `if (token.kind === "plus") { if (token.kind === "number") { ... } }` | `T0315` |
 | `const t: Token = { value: 1 };` | `T0312` |
+| `const t: Token = { kind: "plus" }; switch (t.kind) { case "plus": return; case "number": return; }` | `T0315` |
 | `type Bad = Circle \| u32;` | `T0314` |
 | `const c: Color = "green";` | `T0302` |
 | `const c: Color = readName();`, com `readName(): string` | `T0302` |
@@ -471,9 +520,19 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `const texts = paths.map(readText);` | `T0501` |
 | `const f: () => void = () => { try writeText("a", "b"); };` | `T0302` |
 | `const b = try alloc<u8>(1); const f = () => b.length;` | `T0419` |
+| `function first(b: ref readonly u8[]): () => u8 { return () => b[0]; }` | `T0419` |
+| `const f: (b: ref readonly u8[]) => u8 = (b) => b[0];` | `T0302` |
+| `both(a < b, c > (d))`, com números | `T0302` |
+| `function set<T>(ref x: T): void { }` | `T0302` |
 | `let x: Person \| null = ana; const f = () => { x = null; }; if (x !== null) { print(x.name); }` | `T0310` |
 | `function same<T>(a: T, b: T): boolean { return a === b; }` | `T0302` |
 | `largest([ana, bia])` | `T0319` |
+| `largest([1, null])`, com contexto `u32 \| null` | `T0319` |
+| `new Map<string, u32 \| null>()` | `T0319` |
+| `function last<T extends Nullable>(list: T[]): T \| null { ... }` | `T0302` |
+| `function show<T extends Person>(x: T): void { }` | `T0302` |
+| `function f(m: Map<string, Person>): void { const p = m.get("ana"); if (p !== null) p.age = 0; }` | `T0203` |
+| `function f(people: Person[]): void { people.filter((p) => p.age > 9)[0].age = 0; }` | `T0203` |
 | `new Map<Person, u32>()` | `T0319` |
 | `const m = new Map();` | `T0317` |
 | `function deep<T>(x: T): void { deep([x]); }`, se usada | `T0318` |
@@ -497,9 +556,9 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 1. **Compatibilidade:** todos os testes de Types-0 e Types-1 passam sem alteração, e o compilador continua compilando a si mesmo com bytes idênticos.
 2. **Cobertura:** cada linha das tabelas de métodos, limites e códigos, e cada linha da seção 14, tem ao menos um teste que a aceita ou recusa, com a posição. Todos os exemplos deste documento são compilados como testes, e o da seção 1 dá a saída escrita. `signatures` tem testes para cada forma de alterar uma variável capturada.
 3. **Coletor:** todos os programas de teste dão a mesma saída com `TYPES_GC_STRESS=1`, inclusive com funções guardadas que alteram variáveis capturadas.
-4. **Coleções:** um milhão de sequências sorteadas de operações em `Map` e `Set`, inclusive alterando durante o `for`, dão o mesmo resultado que no Node. Inserir um milhão de chaves `string` feitas para colidir em uma tabela sem segredo leva até 2 vezes o tempo de um milhão de chaves sorteadas do mesmo tamanho.
-5. **Genéricos:** em 100 funções genéricas de teste, o tempo é igual, com até 5% de diferença, ao da versão escrita à mão para um tipo.
+4. **Coleções:** um milhão de sequências sorteadas de operações em `Map` e `Set`, inclusive alterando durante o `for`, dão o mesmo resultado que no Node. A posição de toda chave vem de uma função de hash com segredo já conhecida e estudada, como a SipHash, que passa nos vetores de teste publicados por seus autores. Inserir um milhão de chaves `string` feitas para colidir em uma tabela sem segredo leva até 2 vezes o tempo de um milhão de chaves sorteadas do mesmo tamanho.
+5. **Genéricos:** em 100 funções genéricas de teste, o número de instruções executadas, contado no Linux, é igual ao da versão escrita à mão para um tipo, com até 3% de diferença. Instruções não têm o ruído do tempo.
 6. **Sorteio:** `fuzz.ts` passa a gerar uniões, funções, genéricos e coleções, com pelo menos mil programas por validação e nenhum resultado diferente do esperado.
-7. **Uso real:** cinco programas novos em `tests/programs/`, com referências em C e TypeScript: frequência de palavras com `Map`, menor caminho em um grafo, simplificador de expressões algébricas, agrupamento de registros com `map`, `filter` e `reduce`, e um interpretador de uma linguagem pequena, com até 600 linhas de Types, conferido em 200 programas.
-8. **Desempenho:** nesses cinco, a média geométrica do tempo não é maior que a do Node.
+7. **Uso real:** cinco programas novos em `tests/programs/`, com referências em C e TypeScript: compressão LZW com `Map`, solucionador SAT, coloração de grafos com `map`, `filter` e `reduce`, índice espacial genérico e um gerador de tabelas para analisadores sintáticos, com até 600 linhas de Types, conferido em 200 gramáticas. Nenhum deles é tarefa do [teste de agentes](teste-de-agentes.md).
+8. **Desempenho:** nesses cinco, no Linux, a média geométrica do tempo não é maior que a do Node, com entradas em que o Node leva pelo menos 1 segundo. Assim, a partida dele não favorece Types. No Wine, o Node não é medido.
 9. **O compilador usa o Types-2:** ele deixa de guardar o programa em um vetor `u64[]` com posições fixas e passa a usar interfaces, uniões e `Map`, com os mesmos resultados. O tempo para compilar a si mesmo não passa de 1,5 vez o anterior. É a última mudança da etapa, compilada pela versão que cumpre os itens 1 a 8.

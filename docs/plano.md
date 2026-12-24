@@ -22,7 +22,7 @@ O teste de agentes vem depois do Types-5 porque suas tarefas usam módulos, thre
 ## Regras para todas as etapas
 
 1. **Texto antes do código.** Cada etapa tem um documento normativo, no nível de detalhe do `types-0.md`, escrito antes da implementação. O Types-1 e o Types-2 estão assim. As seções abaixo fixam o conteúdo, as decisões e o critério das demais.
-2. **Nada quebra.** Um programa válido em uma etapa continua válido e com o mesmo resultado nas seguintes. A exceção são palavras novas reservadas, listadas no documento de cada etapa.
+2. **Nada quebra.** Um programa válido em uma etapa continua válido e com o mesmo resultado nas seguintes. As exceções são palavras novas reservadas e, até a versão 1.0, uma forma que passa a ser lida como no TypeScript. Cada uma é listada no documento da etapa, e o programa afetado é sempre recusado com uma mensagem clara, nunca muda de sentido em silêncio.
 3. **Nenhuma garantia diminui.** Memória, tipos e erros nunca ficam mais fracos para uma etapa passar.
 4. **Sem atalhos silenciosos.** O que não está pronto é recusado com 3 ou 104. A etapa só termina sem nenhuma dessas respostas para recursos dela.
 5. **Critério comum.** Além do critério próprio, valem em toda etapa: todos os testes anteriores passam no Linux e no Wine; o compilador compila a si mesmo com bytes idênticos; cada regra e cada código de erro novos têm teste de aceite e de recusa; e o gerador de programas sorteados cobre os recursos novos.

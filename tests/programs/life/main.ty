@@ -1,0 +1,71 @@
+function next(world: u8[][]): u8[][] {
+  const height = world.length;
+  const width = world[0].length;
+  const result: u8[][] = [];
+  for (let y: usize = 0; y < height; y++) {
+    const above = world[(y + height - 1) % height];
+    const row = world[y];
+    const below = world[(y + 1) % height];
+    const line = new Array<u8>(width).fill(0);
+    for (let x: usize = 0; x < width; x++) {
+      const left = x === 0 ? width - 1 : x - 1;
+      const right = x === width - 1 ? 0 : x + 1;
+      const around = above[left] + above[x] + above[right] + row[left] + row[right] + below[left] + below[x] + below[right];
+      line[x] = around === 3 || (around === 2 && row[x] === 1) ? 1 : 0;
+    }
+    result.push(line);
+  }
+  return result;
+}
+
+function show(world: u8[][]): string {
+  const lines: string[] = [];
+  for (const row of world) {
+    let line = "";
+    for (const cell of row) {
+      line += cell === 1 ? "#" : ".";
+    }
+    lines.push(line);
+  }
+  return lines.join("\n");
+}
+
+function alive(world: u8[][]): u32 {
+  let count: u32 = 0;
+  for (const row of world) {
+    for (const cell of row) {
+      count += u32(cell);
+    }
+  }
+  return count;
+}
+
+export function main(): void uses io.out {
+  let world: u8[][] = [];
+  for (const line of [".#......", "..#.....", "###.....", "........", "........", "........"]) {
+    const row: u8[] = [];
+    for (let i: usize = 0; i < line.length; i++) {
+      row.push(line[i] === "#" ? 1 : 0);
+    }
+    world.push(row);
+  }
+  for (let i: u32 = 0; i < 10; i++) {
+    world = next(world);
+  }
+  print(show(world));
+
+  world = [];
+  let seed: u64 = 1;
+  for (let y: u32 = 0; y < 256; y++) {
+    const row: u8[] = [];
+    for (let x: u32 = 0; x < 256; x++) {
+      seed = seed * 48271 % 2147483647;
+      row.push(seed % 3 === 0 ? 1 : 0);
+    }
+    world.push(row);
+  }
+  for (let i: u32 = 0; i < 500; i++) {
+    world = next(world);
+  }
+  print(`${alive(world)} vivas`);
+}

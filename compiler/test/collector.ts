@@ -1,0 +1,97 @@
+// O coletor em programas grandes: lixo com ciclos, memória que não cresce e uma lista longa.
+// Uso: node compiler/test/collector.ts [--wine] [--work PASTA]
+import { rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { run } from "../../tools/lib/process.ts";
+import { compiler, exe, windows, wine, workFolder } from "./system.ts";
+
+const MIB = 1024;
+const programs = [
+  {
+    // Cada volta deixa para trás três objetos que apontam uns para os outros, com um texto e um
+    // vetor: cerca de 1,5 KiB em cada uma das 9 milhões de voltas, com 512 trios em uso.
+    name: "10 GiB de lixo com ciclos e até 1 MiB em uso",
+    peak: 64 * MIB,
+    output: "512 512\n",
+    source: `
+interface Node { other: Node | null; text: string; values: u64[]; id: u64; }
+function node(id: u64, text: string): Node { return { other: null, text, values: new Array<u64>(16).fill(id), id }; }
+export function main(): void uses io.out {
+  const kept = new Array<Node>(512).fill(node(0, ""));
+  const text = "0123456789".repeat(40);
+  let sum: u64 = 0;
+  for (let i: u64 = 0; i < 9000000; i++) {
+    const a = node(i, text + "a");
+    const b = node(i, text.slice(0, 200));
+    const c = node(i, text.slice(0, 200));
+    a.other = b;
+    b.other = c;
+    c.other = a;
+    kept[i % 512] = c;
+  }
+  for (const c of kept) {
+    const a = c.other;
+    if (a !== null) {
+      const b = a.other;
+      if (b !== null && b.other === c && c.values[15] === c.id && a.text.length === 401) { sum++; }
+    }
+  }
+  print(\`\${kept.length} \${sum}\`);
+}`,
+  },
+  {
+    name: "lista de 10 milhões de nós, percorrida e liberada",
+    peak: 1024 * MIB,
+    output: "10000000 49999995000000\nfim\n",
+    source: `
+interface Node { readonly id: u64; next: Node | null; }
+export function main(): void uses io.out {
+  let list: Node | null = null;
+  for (let i: u64 = 0; i < 10000000; i++) { list = { id: i, next: list }; }
+  let count: u64 = 0;
+  let sum: u64 = 0;
+  let node = list;
+  while (node !== null) { count++; sum += node.id; node = node.next; }
+  print(\`\${count} \${sum}\`);
+  list = { id: 1, next: null };
+  // outras coletas, já sem a lista
+  for (let i: u64 = 0; i < 30000000; i++) { list = { id: i, next: null }; }
+  print("fim");
+}`,
+  },
+  {
+    name: "vetores e textos que crescem",
+    peak: 64 * MIB,
+    output: "1000000 500000 100000\n",
+    source: `
+export function main(): void uses io.out {
+  let text = "";
+  for (let i: u32 = 0; i < 100000; i++) { text += "x"; }
+  const all: u32[] = [];
+  for (let round: u32 = 0; round < 20; round++) {
+    while (all.pop() !== null) { }
+    for (let i: u32 = 0; i < 1000000; i++) { all.push(i); }
+  }
+  print(\`\${all.length} \${all[500000]} \${text.length}\`);
+}`,
+  },
+];
+
+const folder = workFolder("collector");
+let failures = 0;
+for (const { name, peak, output, source } of programs) {
+  const file = join(folder, "program.ty");
+  const binary = join(folder, `program${exe}`);
+  writeFileSync(file, source);
+  const launch = (command: string[]) => run(wine ? [...wine.prefix, wine.loader, ...command] : command, "", { timeoutMs: 600_000 });
+  const built = launch([compiler, "build", file, "-o", binary]);
+  // No Wine e no Windows o pico de memória teria o do sistema junto: só a saída é conferida.
+  const result = built.exit !== 0 ? built : windows ? launch([binary]) : run(["/usr/bin/time", "-f", "%M", binary], "", { timeoutMs: 600_000 });
+  const used = windows ? 0 : Number(result.stderr);
+  const good = result.exit === 0 && result.stdout === output && used <= peak;
+  if (!good) failures++;
+  console.log(`${good ? "ok" : "FALHOU"} ${name}: ${(result.ms / 1000).toFixed(1)} s${windows ? "" : `, pico de ${(used / 1024).toFixed(0)} MiB de até ${peak / 1024}`}`);
+  if (!good) console.log(`  ${JSON.stringify([result.exit ?? result.failure, result.stdout.slice(0, 200), result.stderr.slice(0, 300)])}`);
+}
+rmSync(folder, { recursive: true, force: true });
+process.exit(failures ? 1 : 0);

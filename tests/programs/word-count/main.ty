@@ -1,0 +1,81 @@
+interface Entry {
+  readonly word: string;
+  count: u32;
+  readonly next: Entry | null;
+}
+
+function hash(word: string): u32 {
+  let value: u32 = 2166136261;
+  for (let i: usize = 0; i < word.length; i++) {
+    value = wrap<u32>(u64(value ^ u32(word[i])) * 16777619);
+  }
+  return value;
+}
+
+function add(ref table: (Entry | null)[], word: string): void {
+  const place = hash(word) % u32(table.length);
+  let entry = table[place];
+  while (entry !== null) {
+    if (entry.word === word) {
+      entry.count++;
+      return;
+    }
+    entry = entry.next;
+  }
+  table[place] = { word, count: 1, next: table[place] };
+}
+
+// Um milhão e meio de palavras, para medir.
+function sample(): string {
+  const syllables = ["ba", "ce", "di", "fo", "gu", "la", "me", "ni", "po", "ru"];
+  const words: string[] = [];
+  let seed: u64 = 1;
+  for (let i: u32 = 0; i < 1500000; i++) {
+    seed = seed * 48271 % 2147483647;
+    const a = syllables[seed % 10];
+    const b = syllables[seed / 10 % 10];
+    const c = syllables[seed / 100 % 10];
+    words.push(seed / 1000 % 3 === 0 ? a + b : a + b + c);
+  }
+  return words.join(" ");
+}
+
+// 2: a entrada não pôde ser lida
+export function main(): 0 | 2 uses io.in, io.out {
+  try {
+    let text = try readAll();
+    if (text === "") {
+      text = sample();
+    }
+    const table = new Array<Entry | null>(4096).fill(null);
+    let total: u32 = 0;
+    for (const line of text.split("\n")) {
+      for (const word of line.split(" ")) {
+        if (word !== "") {
+          add(ref table, word.toLowerCase());
+          total++;
+        }
+      }
+    }
+    // da mais frequente para a menos, e na mesma contagem em ordem alfabética
+    const lines: string[] = [];
+    for (const first of table) {
+      let entry = first;
+      while (entry !== null) {
+        lines.push(`${4294967295 - entry.count}`.padStart(10, "0") + ` ${entry.word}: ${entry.count}`);
+        entry = entry.next;
+      }
+    }
+    lines.sort();
+    for (const line of lines.slice(0, 10)) {
+      print(line.slice(11));
+    }
+    print(`${total} palavras, ${lines.length} diferentes`);
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return 2;
+    }
+  }
+}

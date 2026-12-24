@@ -1,4 +1,5 @@
-// Confere argumentos, arquivos, falhas de saída, saída de erro e execução de outro programa com host.ty.
+// Confere argumentos, arquivos, falhas de saída, saída de erro e execução de outro programa com
+// host.ty, e as funções de Types-1 que fazem o mesmo com textos, com texts.ty.
 // Uso: node compiler/test/host.ts [--wine] [--work PASTA] [--partial]
 // Uma verificação que o sistema não permite fazer conta como falha, a não ser com --partial.
 import { spawn } from "node:child_process";
@@ -25,14 +26,15 @@ function skip(name: string, reason: string) {
   skipped++;
   console.log(`NÃO RODOU ${name}: ${reason}`);
 }
-function build(name: string, text: string) {
+function build(name: string, text: string, ...options: string[]) {
   writeFileSync(at(`${name}.ty`), text);
-  const built = run([compiler, "build", at(`${name}.ty`), "-o", at(name + exe), "--target", target]);
+  const built = run([compiler, "build", at(`${name}.ty`), "-o", at(name + exe), "--target", target, ...options]);
   if (built.exit !== 0) throw new Error(`não compilou: ${built.stderr}`);
   return at(name + exe);
 }
 const program = build("host", readFileSync(join(import.meta.dirname, "host.ty"), "utf8"));
-function host(args: string[], stdin = "", variables: Record<string, string> = {}) {
+const host = (args: string[], stdin = "", variables: Record<string, string> = {}) => start(program, args, stdin, variables);
+function start(program: string, args: string[], stdin: string, variables: Record<string, string>) {
   const extra = Object.entries(variables).map(([name, value]) => `${name}=${value}`);
   const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", ...extra, wine.loader, program, ...args] : [program, ...args];
   const { exit, failure, stdout, stderr } = run(command, stdin, { timeoutMs: 60_000, env: variables });
@@ -231,6 +233,42 @@ if (!windows) {
   const shell = realpathSync("/bin/sh");
   const inherited = (host(["r", shell], signals)[1] as string).split("\n")[1]!.replace("antes ", "");
   expect("SIGPIPE do programa executado", `${inherited}\n`, run([shell], signals).stdout);
+}
+
+// Textos: cada verificação roda também com uma coleta em cada alocação.
+const texts = build("texts", readFileSync(join(import.meta.dirname, "texts.ty"), "utf8"), "--debug-alloc");
+function text(name: string, args: string[], stdin: string, exit: number, stdout: string) {
+  for (const stress of stdin.length + stdout.length < 10_000 ? ["0", "1"] : ["0"]) {
+    const [code, output, errors] = start(texts, args, stdin, { TYPES_GC_STRESS: stress });
+    expect(`${name}, coleta ${stress}`, [code, output, String(errors).replace(/peak=\d+ count=\d+/, "")], [exit, stdout, "alloc live=0 \n"]);
+  }
+}
+text("args vazio", [], "", 0, "nenhum\n");
+for (const args of [["args"], ["args", ""], ["args", "", "é 日本 𝄞", 'as"pas\\', "x".repeat(3000)]]) text(`args ${args.length}`, args, "", 0, `${args.join("|")}\n`);
+text("args grandes", ["args", "y".repeat(20_000)], "", 0, `args|${"y".repeat(20_000)}\n`);
+text("readLine", ["linhas"], "um\n\ndois\r\n\r\ntrês\rx\nfim", 0, "2:um\n0:\n4:dois\n0:\n7:três\rx\n3:fim\nfim\nfim\n");
+text("readLine com LF no fim", ["linhas"], "a\n", 0, "1:a\nfim\nfim\n");
+text("readLine sem entrada", ["linhas"], "", 0, "fim\nfim\n");
+text("readLine só com CR", ["linhas"], "\r", 0, "1:\r\nfim\nfim\n");
+const lengths = [4095, 4096, 65_535, 65_536, 65_537, 0, 1, 300_000];
+text("readLine longa", ["linhas"], lengths.map((n) => "z".repeat(n)).join("\r\n"), 0, `${lengths.map((n) => `${n}:${"z".repeat(Math.min(n, 20))}\n`).join("")}fim\nfim\n`);
+text("readAll", ["tudo"], "é\r\nb", 0, "5:é\r\nb\n0:\n");
+text("readAll longo", ["tudo"], "w".repeat(1_000_001), 0, `1000001:${"w".repeat(20)}\n0:\n`);
+text("leituras misturadas", ["misto"], "linha\nabcresto\ntudo\nmais", 0, "5:linha\n3\nabc\n5:resto\n9:tudo\nmais\nfim\n");
+text("readText vazio", ["ler", at("vazio")], "", 0, "0:\n");
+text("readText ausente", ["ler", at("nada")], "", 2, "");
+text("readText de pasta", ["ler", folder], "", 2, "");
+text("readText sem caminho", ["ler", ""], "", 2, "");
+text("writeText", ["copiar", at("dados é"), at("cópia de texto é")], "", 0, "");
+expect("writeText igual", readFileSync(at("cópia de texto é")).equals(data), true);
+text("writeText trunca", ["copiar", at("vazio"), at("cópia de texto é")], "", 0, "");
+expect("writeText vazio", statSync(at("cópia de texto é")).size, 0);
+text("writeText em pasta ausente", ["copiar", at("vazio"), join(folder, "nada", "x")], "", 3, "");
+if (!windows) {
+  text("readText de dispositivo", ["ler", "/dev/zero"], "", 2, "");
+  text("writeText em disco cheio", ["copiar", at("dados é"), "/dev/full"], "", 3, "");
+  text("writeText sem execução", ["copiar", texts, at("cópia do programa")], "", 0, "");
+  expect("writeText e a permissão de execução", statSync(at("cópia do programa")).mode & 0o111, 0);
 }
 
 rmSync(folder, { recursive: true });

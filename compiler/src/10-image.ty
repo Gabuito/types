@@ -10,15 +10,16 @@ const DATA_MAIN: u64 = 0x800; // offset of main in the text
 const DATA_NAME: u64 = 0x808; // offset of the file name object
 const DATA_DEBUG: u64 = 0x810; // 1 = built with --debug-alloc
 const DATA_SSE42: u64 = 0x818; // 1 = the program declares cpu.sse42
+const DATA_HEAP: u64 = 0x860; // offset of the managed part of the runtime, 0 = not in use
 
 const ELF_HEADER: u64 = 0x1000;
 const ELF_BASE: u64 = 0x401000; // address of the data region
 
 const PE_HEADER: u64 = 0x200;
 const PE_DATA: u64 = 0x1000; // relative to the base of the image
-const PE_IMPORTS: u64 = 33;
+const PE_IMPORTS: u64 = 35;
 // In the order of layout.inc.
-const PE_IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess CreateFileMappingW MapViewOfFile UnmapViewOfFile GetModuleFileNameW GetStartupInfoW VirtualProtect InitializeProcThreadAttributeList UpdateProcThreadAttribute ";
+const PE_IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess CreateFileMappingW MapViewOfFile UnmapViewOfFile GetModuleFileNameW GetStartupInfoW VirtualProtect InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue ";
 
 function alignUp(value: u64, to: u64): u64 {
   return (value + to - 1) / to * to;
@@ -47,6 +48,7 @@ function buildImage(m: ref readonly u64[], c: ref readonly u8[], image: ref u8[]
   put32(ref image, data + DATA_MAIN, m[main + F_ADDRESS]);
   put32(ref image, data + DATA_NAME, m[G_FILE]);
   put32(ref image, data + DATA_DEBUG, m[G_DEBUG]);
+  put32(ref image, data + DATA_HEAP, m[G_MANAGED_AT]);
   put32(ref image, data + DATA_SSE42, m[main + F_USES] & USES_SSE42);
   const text: u64 = data + DATA_FILE;
   for (let i: u64 = 0; i < size; i++) {

@@ -1,11 +1,11 @@
 # Compilador da Types
 
-Um compilador completo de [Types-0](../docs/types-0.md), escrito em Types-0. Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
+Um compilador completo de [Types-1](../docs/types-1.md), escrito em [Types-0](../docs/types-0.md). Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
 
 ```
 bash compiler/build.sh      # precisa só do NASM; gera build/linux-x64/types0 e build/windows-x64/types0.exe
 build/linux-x64/types0 run programa.ty
-compiler/test.sh            # testes próprios, cerca de um minuto
+compiler/test.sh            # testes próprios, alguns minutos
 ```
 
 ## Como é construído
@@ -15,7 +15,7 @@ compiler/test.sh            # testes próprios, cerca de um minuto
 3. O resultado compila a si mesmo duas vezes. Se os dois binários não forem idênticos, a construção para.
 4. O último gera o binário de Windows.
 
-A semente fica no repositório para reconstruir tudo do zero, sem depender de um binário pronto. Ela só precisa mudar quando `src/` usa algo que ela não conhece. Confere menos que o compilador em Types: aceita a marca `ref` na chamada sem verificar se ela falta ou sobra.
+A semente fica no repositório para reconstruir tudo do zero, sem depender de um binário pronto. Ela só precisa mudar quando `src/` usa algo que ela não conhece. Confere menos que o compilador em Types: aceita a marca `ref` na chamada sem verificar se ela falta ou sobra. Ela não conhece Types-1.
 
 ## Partes
 
@@ -28,14 +28,18 @@ Um programa Types-0 é um arquivo só, então `build.sh` junta os de `src/` pela
 | `03-lexer.ty` | Símbolos; conversão exata de decimal para `f64` |
 | `04-parser.ty` | Árvore do programa |
 | `05-check.ty` | Nomes, tipos e dedução de `throws` e `uses` |
+| `05-facts.ty` | O que se sabe de um valor que pode ser `null` em cada ponto do programa |
+| `05-members.ty` | Campos, métodos, `switch`, chamadas e a marca `ref` |
+| `05-types.ty` | Tipos com partes: vetores, interfaces e `T \| null` |
 | `06-flow.ty` | Posse de memória, empréstimos, caminhos sem `return`, `try` e `catch` |
-| `07-encode.ty`, `08-generate.ty`, `09-raw.ty` | Geração das instruções |
+| `07-encode.ty`, `08-generate.ty`, `08-managed.ty`, `09-raw.ty` | Geração das instruções; `08-managed.ty` cuida de texto, objetos e vetores |
 | `10-image.ty` | Formatos ELF e PE |
 | `11-main.ty` | Comando, arquivos e mensagens de erro |
 
 | Outras pastas | Conteúdo |
 | --- | --- |
 | `runtime/` | O que acompanha cada programa, em Assembly: memória, entrada, saída, defeitos e, só para quem usa, argumentos, arquivos e execução |
+| `lib/` | A parte dos métodos de texto e da escrita e leitura de números que é escrita na própria Types. O compilador a leva junto e compila só as funções que o programa usa |
 | `seed/` | A semente, com as mesmas partes de `src/`. `names.inc` descreve as funções do sistema |
 
 Types-0 não tem `struct`. A árvore, as tabelas e as variáveis do compilador são posições de um vetor `u64[]`, com um nome para cada posição. Um índice errado é um defeito com linha e coluna, nunca memória corrompida.
@@ -49,6 +53,26 @@ O gerador traduz a árvore direto, sem representação intermediária, com quatr
 
 O comando `run` gera os mesmos bytes que `build` gravaria e os executa como outro processo, que herda a entrada, as saídas e o ambiente. O programa inteiro é gerado a cada vez.
 
+## Memória gerenciada
+
+O coletor está em `runtime/heap.inc`, e o resto do que só os programas com texto, objetos ou vetores que crescem usam, em `runtime/text.inc`. Os outros programas não levam essa parte.
+
+- **Uma área por thread.** Todo o estado do coletor fica em um registro (`HP_...`), que a thread acha pelo registrador `fs` no Linux e por um lugar de `TlsAlloc` no Windows. Uma coleta só olha para a pilha, os registradores e a área da própria thread.
+- **Marcar e liberar, sem mover.** Blocos de 64 KB têm objetos de um só tamanho e um mapa de bits. A pilha é lida de forma conservadora: uma palavra igual ao endereço de um objeto o mantém vivo. Dentro dos objetos, as referências são conhecidas.
+- **Pilha de marcação de tamanho fixo.** Se ela encher, o coletor percorre de novo o que já marcou, até não faltar nada.
+- **Endereços de fora da área,** como os literais de texto, não são seguidos nem marcados.
+
+O que muda e é do processo inteiro, e não de uma área, vai precisar de trava ou de operação atômica quando houver threads:
+
+| Em `runtime/layout.inc` | O que é |
+| --- | --- |
+| `D_OUTLEN`, `D_OUTBUF` | Saída acumulada |
+| `D_INBUF`, `D_INPOS`, `D_INEND` | Entrada lida e ainda não usada |
+| `D_CHUNK`, `D_CHUNKEND`, `D_FREE` | Blocos livres de `alloc` e `free` |
+| `D_LIVE`, `D_PEAK`, `D_COUNT`, `D_FAILAT` | Contagem do `--debug-alloc` |
+
+`D_TLS`, `D_ENV` e `D_ARGS` são escritos uma vez, antes de `main`.
+
 ## Limites
 
 Um programa válido que passa de um destes limites é recusado com o código 3, ou 104 em `run`, com uma mensagem que diz qual foi. Ele nunca é compilado de forma errada por isso.
@@ -59,6 +83,9 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 | Nomes distintos no programa | cerca de 32 mil |
 | Tipos de erro, com os dois predefinidos | 63 |
 | Variáveis `own` por função, com os parâmetros | 64 |
+| Variáveis que podem ser `null` por função, com os parâmetros | 64 |
+| Interfaces e tipos de vetor distintos | cerca de 4 mil |
+| Modelos de texto dentro de modelos de texto | 64 |
 | Dígitos significativos em um número | 40 |
 | Níveis de aninhamento de blocos e expressões | 2.000 |
 | Tamanho de uma função e resultados intermediários de uma expressão | proporcional às tabelas de `01-defs.ty`: 65 mil desvios e 8 mil valores |
@@ -77,10 +104,14 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 
 | Arquivo em `test/` | O que confere |
 | --- | --- |
-| `rejected.ts` | O código e a posição exata de cada erro de compilação. Onde há `fix`, aplica-o e exige que o programa passe |
-| `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando |
+| `rejected.ts` | O código e a posição exata de cada erro de compilação. Onde há `fix`, aplica-o e exige que o programa passe. `rejected.txt` tem os casos de Types-0 e `rejected-1.txt`, os de Types-1 |
+| `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1, em `programs-1.txt`, rodam também com uma coleta em cada alocação |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
-| `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, com a mesma mensagem da semente, depois de aplicado cada `fix` |
+| `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos e `null`: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
+| `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, também depois de aplicado cada `fix`. Nos de Types-0, com a mesma mensagem da semente, menos onde ela recusa a sintaxe ou o código usa uma palavra que Types-1 reservou; o teste mostra quantos foram, por motivo. Nos de Types-1, um programa que ainda é aceito roda e precisa terminar bem |
+| `numbers.ts` | A escrita e a leitura de mais de 500 mil números `f64`, comparadas com as do Node |
+| `collector.ts` | O coletor em programas da Types: mais de 10 GiB de lixo em ciclos, com pico de até 64 MiB, uma lista de 10 milhões de objetos e um vetor de 10 milhões de `f64` |
+| `heap.ts` | O coletor sozinho: quatro áreas em quatro threads do sistema, com um milhão de coletas em cada uma |
 | `host.ts` | Argumentos, arquivos, saída de erro e execução de outro programa |
 
-`programs.ts`, `fuzz.ts` e `host.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três usam `types0.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.
+`programs.ts`, `fuzz.ts`, `host.ts` e `heap.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três primeiros usam `types0.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.

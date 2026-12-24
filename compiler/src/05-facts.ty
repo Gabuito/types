@@ -1,0 +1,185 @@
+
+// ================================================================ facts about null
+// A fact says that a variable declared T | null is not null here, so its type is T. Each such
+// variable has a bit, and G_FACTS holds those of the current path. After an expression, G_YES
+// and G_NO are the facts when it is true and when it is false.
+
+function outcomes(m: ref u64[], yes: u64, no: u64): void {
+  m[G_YES] = yes;
+  m[G_NO] = no;
+}
+
+// Adds the current path to a join, if it can be reached.
+function joinFacts(m: ref u64[], join: u64): void {
+  if (m[G_ALIVE] !== 0) {
+    m[join + JF_FACTS] = m[join + JF_ANY] === 0 ? m[G_FACTS] : m[join + JF_FACTS] & m[G_FACTS];
+    m[join + JF_ANY] = 1;
+  }
+}
+
+// The path continues with what was joined. After dead code, the facts stay as they are.
+function endJoin(m: ref u64[], join: u64): void {
+  m[G_ALIVE] = m[join + JF_ANY];
+  if (m[G_ALIVE] !== 0) {
+    m[G_FACTS] = m[join + JF_FACTS];
+  }
+}
+
+// The bit of a variable that may be null, as a mask, or 0.
+function factOf(m: ref readonly u64[], symbol: u64): u64 {
+  return m[symbol + Y_KIND] !== SY_LOCAL || m[symbol + Y_FACT] === NONE ? 0 : 1 << m[symbol + Y_FACT];
+}
+
+function giveFact(m: ref u64[], symbol: u64): void throws Limit {
+  m[symbol + Y_FACT] = NONE;
+  if (isNullable(m[symbol + Y_TYPE]) && !isLinear(m[symbol + Y_TYPE])) {
+    if (m[G_FACT_BITS] >= 64) {
+      try limit(ref m, LIMIT_NULLS);
+    }
+    m[symbol + Y_FACT] = m[G_FACT_BITS];
+    m[G_FACT_BITS] += 1;
+  }
+}
+
+// The variable has just received a value of this type.
+function setFact(m: ref u64[], symbol: u64, found: u64): void {
+  const bit: u64 = factOf(m, symbol);
+  m[G_FACTS] = isNullable(found) ? m[G_FACTS] & ~bit : m[G_FACTS] | bit;
+}
+
+// The facts of the variables assigned in a statement and in those after it, before the checker
+// has resolved their names.
+function assigned(m: ref u64[], first: u64): u64 throws Limit {
+  let mask: u64 = 0;
+  for (let n: u64 = first; n !== 0; n = m[n + N_NEXT]) {
+    const kind: u64 = m[n + N_KIND];
+    const name: u64 = m[n + N_VALUE];
+    const a: u64 = m[n + N_A];
+    const b: u64 = m[n + N_B];
+    const c: u64 = m[n + N_C];
+    const d: u64 = m[n + N_D];
+    if (kind === S_ASSIGN) {
+      if (m[a + N_KIND] === E_NAME) {
+        const symbol: u64 = find(m, m[a + N_VALUE]);
+        mask = mask | (symbol === 0 ? 0 : factOf(m, symbol));
+      }
+    } else if (kind === S_DECLARE) {
+      try hide(ref m, name);
+    } else if (kind === S_IF) {
+      mask = mask | try assignedInside(ref m, b);
+      mask = mask | try assignedInside(ref m, c);
+    } else if (kind === S_LOOP || kind === S_EACH) {
+      const scope: u64 = m[G_SCOPE];
+      if (kind === S_LOOP) {
+        mask = mask | try assigned(ref m, a);
+        mask = mask | try assigned(ref m, c);
+      } else {
+        try hide(ref m, name);
+      }
+      mask = mask | try assignedInside(ref m, d);
+      m[G_SCOPE] = scope;
+    } else if (kind === S_BLOCK) {
+      mask = mask | try assignedInside(ref m, a);
+    } else if (kind === S_TRY || kind === S_SWITCH) {
+      mask = mask | try assignedInside(ref m, kind === S_TRY ? a : c);
+      for (let clause: u64 = b; clause !== 0; clause = m[clause + N_NEXT]) {
+        const body: u64 = m[clause + N_B];
+        mask = mask | try assignedInside(ref m, body);
+      }
+    }
+  }
+  return mask;
+}
+
+function assignedInside(m: ref u64[], first: u64): u64 throws Limit {
+  const scope: u64 = m[G_SCOPE];
+  const mask: u64 = try assigned(ref m, first);
+  m[G_SCOPE] = scope;
+  return mask;
+}
+
+// Inside a block, this name is no longer the variable that may be null.
+function hide(m: ref u64[], name: u64): void throws Limit {
+  const symbol: u64 = find(m, name);
+  if (symbol !== 0 && factOf(m, symbol) !== 0) {
+    const other: u64 = try take(ref m, Y_SIZE);
+    m[other + Y_NAME] = name;
+    m[other + Y_FACT] = NONE;
+    m[other + Y_PREVIOUS] = m[G_SCOPE];
+    m[G_SCOPE] = other;
+  }
+}
+
+// What was assigned in these statements may be null from now on.
+function forget(m: ref u64[], first: u64): void throws Limit {
+  if (m[G_FACTS] !== 0) {
+    const mask: u64 = try assignedInside(ref m, first);
+    m[G_FACTS] = m[G_FACTS] & ~mask;
+  }
+}
+
+// ================================================================ parameters without ref
+// What is reached through a managed parameter without ref cannot be changed. A variable that
+// receives such a value anywhere in the function is the same. Values and changes are listed as
+// they are found and compared at the end of the function.
+
+function flows(m: ref u64[], symbol: u64, n: u64): void throws Limit {
+  if (isManaged(m[n + N_TYPE])) {
+    try record(ref m, symbol, n);
+  }
+}
+
+function changes(m: ref u64[], n: u64): void throws Limit {
+  try record(ref m, 0, n);
+}
+
+function record(m: ref u64[], symbol: u64, n: u64): void throws Limit {
+  const entry: u64 = try take(ref m, H_SIZE);
+  m[entry + H_SYMBOL] = symbol;
+  m[entry + H_NODE] = n;
+  m[entry + H_NEXT] = m[G_SHIELDS];
+  m[G_SHIELDS] = entry;
+}
+
+// The value of the expression was reached through a variable that cannot change it.
+function shielded(m: ref readonly u64[], n: u64): boolean {
+  const kind: u64 = m[n + N_KIND];
+  if (kind === E_NAME) {
+    return m[m[n + N_D] + Y_SHIELD] !== 0;
+  }
+  if (kind === E_CHOOSE) {
+    return shielded(m, m[n + N_B]) || shielded(m, m[n + N_C]);
+  }
+  if (kind === E_COALESCE) {
+    return shielded(m, m[n + N_A]) || shielded(m, m[n + N_B]);
+  }
+  return (kind === E_FIELD || kind === E_INDEX || kind === E_ASSERT) && shielded(m, m[n + N_A]);
+}
+
+function checkChanges(m: ref u64[]): void throws Rejected {
+  let grows: boolean = true;
+  while (grows) {
+    grows = false;
+    for (let entry: u64 = m[G_SHIELDS]; entry !== 0; entry = m[entry + H_NEXT]) {
+      const symbol: u64 = m[entry + H_SYMBOL];
+      if (symbol !== 0 && m[symbol + Y_SHIELD] === 0 && shielded(m, m[entry + H_NODE])) {
+        m[symbol + Y_SHIELD] = 1;
+        grows = true;
+      }
+    }
+  }
+  let first: u64 = 0; // the list is in the opposite order
+  for (let entry: u64 = m[G_SHIELDS]; entry !== 0; entry = m[entry + H_NEXT]) {
+    if (m[entry + H_SYMBOL] === 0 && shielded(m, m[entry + H_NODE])) {
+      first = firstToken(m, m[entry + H_NODE]);
+    }
+  }
+  if (first !== 0) {
+    const symbol: u64 = m[first + N_KIND] === E_NAME ? m[first + N_D] : 0;
+    if (symbol !== 0 && m[symbol + Y_KIND] === SY_LOCAL && m[symbol + Y_NODE] !== 0) { // a parameter: declare it with ref
+      m[G_REPAIR] = REPAIR_MARK;
+      m[G_REPAIR_AT] = m[m[symbol + Y_NODE] + T_AT];
+    }
+    try rejectNode(ref m, 203, first);
+  }
+}

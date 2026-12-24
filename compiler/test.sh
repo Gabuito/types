@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Testes próprios do compilador. Leva cerca de um minuto e usa quatro processos.
+# Testes próprios do compilador. Leva cerca de dois minutos e usa quatro processos.
 # Uso: compiler/test.sh [primeira semente], para sortear outros programas.
 set -uo pipefail
 cd "$(dirname "$0")/test"
@@ -17,10 +17,21 @@ start 2-programas programs.ts
 start 3-aleatorios fuzz.ts --seed "$seed" --count 1000
 start 4-corrompidos mutate.ts --seed "$seed" --count 6000
 wait
+start 4-coletor heap.ts
+wait
+start 4-coletor-esforco collector.ts
+start 4-numeros numbers.ts --seed "$seed" --count 300
+start 4-gerenciados fuzz-managed.ts --seed "$seed" --count 1500
+wait
 start 5-sistema host.ts
 start 6-programas-wine programs.ts --wine
 start 7-aleatorios-wine fuzz.ts --wine --seed $((seed + 1000)) --count 100
 start 8-sistema-wine host.ts --wine
+wait
+start 8-coletor-wine heap.ts --wine
+wait
+start 8-numeros-wine numbers.ts --wine --seed "$((seed + 1000))" --count 100
+start 8-gerenciados-wine fuzz-managed.ts --wine --seed "$((seed + 1000))" --count 100
 wait
 # A semente, que só precisa ser boa o bastante para compilar src/, passa pelos mesmos casos.
 start 9-semente-recusas rejected.ts "$PWD/../../build/seed/types0"

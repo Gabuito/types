@@ -1,0 +1,12 @@
+{
+  "proves": "Recursão sobre texto, com códigos de saída",
+  "cases": [
+    { "name": "base", "exit": 0, "stdout": "126: erro de bruno na linha 777\n986: erro de elisa na linha 777\n2479: erro de ana na linha 777\n3762: erro de carla na linha 777\n6163: erro de ana na linha 777\n6870: erro de ana na linha 7\n11915: erro de ana na linha 777\n12101: erro de davi na linha 77\n13425: erro de bruno na linha 77\n13969: erro de elisa na linha 77\n131 linhas\n" },
+    { "name": "start", "stdin": "^ab*c$\nac\nabbbc\nxabc\nabcd\n", "exit": 0, "stdout": "1: ac\n2: abbbc\n2 linhas\n" },
+    { "name": "none", "stdin": "zzz\nabc\n", "exit": 1, "stdout": "0 linhas\n" },
+    { "name": "dot", "stdin": "a.c\nabc\nac\nxa-cx\n", "exit": 0, "stdout": "1: abc\n3: xa-cx\n2 linhas\n" },
+    { "name": "any", "stdin": ".*\n\nabc\n", "exit": 0, "stdout": "1: \n2: abc\n2 linhas\n" }
+  ],
+  "benchmark": true,
+  "allocates": false
+}

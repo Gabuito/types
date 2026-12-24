@@ -1,0 +1,562 @@
+// Numbers to text and text to numbers.
+
+// ---------------------------------------------------------------- integers
+
+// The digits of s from a position on, or null if they are not a number that fits in 64 bits.
+function #magnitude(s: string, from: usize): u64 | null {
+  if (from >= s.length) {
+    return null;
+  }
+  let value: u64 = 0;
+  for (let i = from; i < s.length; i++) {
+    const c = s[i];
+    if (c < "0" || c > "9") {
+      return null;
+    }
+    const digit = u64(c - "0");
+    if (value > 1844674407370955161 || (value === 1844674407370955161 && digit > 5)) {
+      return null;
+    }
+    value = value * 10 + digit;
+  }
+  return value;
+}
+
+// The largest is the largest positive value of the type.
+function #signed(s: string, largest: i64): i64 | null {
+  const negative = s.length > 0 && s[0] === "-";
+  const value = #magnitude(s, negative ? 1 : 0);
+  if (value === null || value > u64(largest) + (negative ? 1 : 0)) {
+    return null;
+  }
+  if (!negative) {
+    return i64(value);
+  }
+  return value === 0 ? 0 : -i64(value - 1) - 1;
+}
+
+function #unsigned(s: string, largest: u64): u64 | null {
+  const negative = s.length > 0 && s[0] === "-";
+  const value = #magnitude(s, negative ? 1 : 0);
+  return value === null || value > (negative ? 0 : largest) ? null : value;
+}
+
+function #parseI8(s: string): i8 | null {
+  const value = #signed(s, 0x7f);
+  return value === null ? null : i8(value);
+}
+
+function #parseI16(s: string): i16 | null {
+  const value = #signed(s, 0x7fff);
+  return value === null ? null : i16(value);
+}
+
+function #parseI32(s: string): i32 | null {
+  const value = #signed(s, 0x7fffffff);
+  return value === null ? null : i32(value);
+}
+
+function #parseI64(s: string): i64 | null {
+  return #signed(s, 0x7fffffffffffffff);
+}
+
+function #parseU8(s: string): u8 | null {
+  const value = #unsigned(s, 0xff);
+  return value === null ? null : u8(value);
+}
+
+function #parseU16(s: string): u16 | null {
+  const value = #unsigned(s, 0xffff);
+  return value === null ? null : u16(value);
+}
+
+function #parseU32(s: string): u32 | null {
+  const value = #unsigned(s, 0xffffffff);
+  return value === null ? null : u32(value);
+}
+
+function #parseU64(s: string): u64 | null {
+  return #unsigned(s, 0xffffffffffffffff);
+}
+
+function #parseUsize(s: string): usize | null {
+  const value = #unsigned(s, 0xffffffffffffffff);
+  return value === null ? null : usize(value);
+}
+
+// ---------------------------------------------------------------- f64 to text
+
+const #FRACTION: u64 = 0xfffffffffffff; // the 52 low bits
+
+// The shortest decimal that reads back as x, and of those the closest, in the notation of
+// JavaScript. The digits come from Schubfach (Raffaello Giulietti, "The Schubfach way to render
+// doubles"), in the form given to it by Alexander Bolz.
+function #textFloat(x: f64): string {
+  const bits = bitsOf(x);
+  const fraction = bits & #FRACTION;
+  const biased = i64(bits >> 52 & 0x7ff);
+  if (biased === 0x7ff) {
+    return fraction !== 0 ? "NaN" : x > 0.0 ? "Infinity" : "-Infinity";
+  }
+  if (bits << 1 === 0) {
+    return "0";
+  }
+  const c = biased === 0 ? fraction : fraction | #FRACTION + 1; // x = c * 2^q
+  const q: i64 = biased === 0 ? -1074 : biased - 1075;
+  let digits: u64 = 0;
+  let exponent: i64 = 0;
+  if (q <= 0 && q > -53 && (c & (1 << u64(-q)) - 1) === 0) { // a whole number
+    digits = c >> u64(-q);
+  } else {
+    const closer = fraction === 0 && biased > 1; // the gap below is half the one above
+    const k = q * 1262611 - (closer ? 524031 : 0) >> 22;
+    const shift = u64(q + (-k * 1741647 >> 19) + 1);
+    const high = #power(u64(292 - k) * 2);
+    const low = #power(u64(292 - k) * 2 + 1);
+    const odd = c & 1; // the ends of the interval are only for even numbers
+    const lower = #roundToOdd(high, low, (4 * c - (closer ? 1 : 2)) << shift) + odd;
+    const middle = #roundToOdd(high, low, 4 * c << shift);
+    const upper = #roundToOdd(high, low, (4 * c + 2) << shift) - odd;
+    const s = middle / 4;
+    const tens = s / 10;
+    const down = s >= 10 && lower <= 40 * tens;
+    const up = s >= 10 && 40 * tens + 40 <= upper;
+    if (down !== up) {
+      digits = up ? tens + 1 : tens;
+      exponent = k + 1;
+    } else {
+      const under = lower <= 4 * s;
+      const over = 4 * s + 4 <= upper;
+      const half = 4 * s + 2;
+      const nearer = under !== over ? over : middle > half || (middle === half && (s & 1) !== 0);
+      digits = nearer ? s + 1 : s;
+      exponent = k;
+    }
+  }
+  while (digits % 10 === 0) {
+    digits = digits / 10;
+    exponent++;
+  }
+  return #notation(x < 0.0, #textUnsigned(digits), exponent);
+}
+
+// The high half of the product of two numbers of 128 and 64 bits, with the lowest bit set if
+// something was lost.
+function #roundToOdd(high: u64, low: u64, value: u64): u64 {
+  const carry = #multiplyHigh(low, value);
+  const middle = #add(#multiply(high, value), carry);
+  const top = #multiplyHigh(high, value) + (middle < carry ? 1 : 0);
+  return middle > 1 ? top | 1 : top;
+}
+
+// digits * 10^exponent as JavaScript writes it.
+function #notation(negative: boolean, digits: string, exponent: i64): string {
+  const sign = negative ? "-" : "";
+  const length = i64(digits.length);
+  const point = length + exponent; // the value is 0.digits * 10^point
+  if (point > 21 || point <= -6) {
+    const power = point - 1;
+    const e = power < 0 ? `e${power}` : `e+${power}`;
+    return length === 1 ? sign + digits + e : `${sign}${#slice(digits, 0, 1)}.${#slice(digits, 1, #NOWHERE)}${e}`;
+  }
+  if (point <= 0) {
+    return `${sign}0.${#repeat("0", usize(-point))}${digits}`;
+  }
+  if (exponent >= 0) {
+    return sign + digits + #repeat("0", usize(exponent));
+  }
+  return `${sign}${#slice(digits, 0, usize(point))}.${#slice(digits, usize(point), #NOWHERE)}`;
+}
+
+// Exact, with halves away from zero.
+function #toFixed(x: f64, count: usize): string {
+  const bits = bitsOf(x);
+  const biased = i64(bits >> 52 & 0x7ff);
+  if (biased >= 1075 + 17 && (biased === 0x7ff || x >= 1e21 || x <= -1e21)) {
+    return #textFloat(x);
+  }
+  const c = biased === 0 ? bits & #FRACTION : bits & #FRACTION | #FRACTION + 1;
+  const q: i64 = biased === 0 ? -1074 : biased - 1075;
+  let digits = "";
+  if (count <= 19 && q < 0) { // c * 10^count / 2^-q
+    let power: u64 = 1;
+    for (let i: usize = 0; i < count; i++) {
+      power *= 10;
+    }
+    const low = #multiply(c, power);
+    const high = #multiplyHigh(c, power);
+    const shift = u64(-q);
+    let whole: u64 = 0;
+    let half: u64 = 0; // the bit after the last one
+    if (shift >= 128) {
+      digits = "0";
+    } else if (shift > 64) {
+      whole = high >> shift - 64;
+      half = shift === 65 ? high & 1 : high >> shift - 65 & 1;
+      digits = #textUnsigned(whole + half);
+    } else if (shift === 64) {
+      half = low >> 63;
+      digits = high === #NOWHERE_WORD && half === 1 ? "" : #textUnsigned(high + half);
+    } else if (high >> shift - 1 === 0) {
+      whole = low >> shift | high << 64 - shift;
+      half = low >> shift - 1 & 1;
+      digits = #textUnsigned(whole + half);
+    }
+  }
+  if (digits === "") {
+    let big = #bigNumber(c);
+    #bigScale(ref big, count);
+    if (q >= 0) {
+      big = #bigShift(big, u64(q));
+    } else {
+      big = #bigHalf(big, u64(-q));
+    }
+    digits = #bigText(ref big);
+  }
+  const sign = x < 0.0 ? "-" : "";
+  if (count === 0) {
+    return sign + digits;
+  }
+  const all = #padStart(digits, count + 1, "0");
+  const point = all.length - count;
+  return `${sign}${#slice(all, 0, point)}.${#slice(all, point, all.length)}`;
+}
+
+// ---------------------------------------------------------------- text to f64
+
+const #NOWHERE_WORD: u64 = 0xffffffffffffffff;
+
+function #parseF64(s: string): f64 | null {
+  let i: usize = 0;
+  const negative = s.length > 0 && s[0] === "-";
+  if (negative) {
+    i++;
+  }
+  // the first 19 digits, without zeros before them, as a whole number times a power of ten
+  let value: u64 = 0;
+  let count: u64 = 0;
+  let exponent: i64 = 0;
+  let more = false; // digits other than zero after those
+  let start = i;
+  let fraction = false;
+  while (true) {
+    while (i < s.length && s[i] >= "0" && s[i] <= "9") {
+      const digit = u64(s[i] - "0");
+      if (count < 19) {
+        value = value * 10 + digit;
+        count += value === 0 ? 0 : 1;
+        exponent -= fraction ? 1 : 0;
+      } else {
+        more = more || digit !== 0;
+        exponent += fraction ? 0 : 1;
+      }
+      i++;
+    }
+    if (i === start) { // no digits where there must be some
+      return null;
+    }
+    if (fraction || i >= s.length || s[i] !== ".") {
+      break;
+    }
+    fraction = true;
+    i++;
+    start = i;
+  }
+  const end = i;
+  if (i < s.length) {
+    if (s[i] !== "e" && s[i] !== "E") {
+      return null;
+    }
+    i++;
+    const minus = i < s.length && s[i] === "-";
+    if (i < s.length && (s[i] === "-" || s[i] === "+")) {
+      i++;
+    }
+    if (i >= s.length) {
+      return null;
+    }
+    let power: i64 = 0;
+    while (i < s.length) {
+      const c = s[i];
+      if (c < "0" || c > "9") {
+        return null;
+      }
+      if (power < 0x100000000000000) { // more than any text can have in digits
+        power = power * 10 + i64(c - "0");
+      }
+      i++;
+    }
+    exponent += minus ? -power : power;
+  }
+  let bits: u64 = 0;
+  if (value !== 0) {
+    if (exponent > 310) {
+      return null;
+    }
+    if (exponent >= -400) {
+      let close = #closest(value, exponent);
+      if (close !== null && more && #closest(value + 1, exponent) !== close) {
+        close = null;
+      }
+      bits = close ?? #exact(s, end, value, exponent);
+    }
+    if (bits >= 0x7ff0000000000000) {
+      return null;
+    }
+  }
+  return #fromBits(negative ? bits | 1 << 63 : bits);
+}
+
+// The bits of value * 10^exponent, or null if it is too hard to tell. When both are small, one
+// operation gives the exact result rounded once. Else, the algorithm of Eisel and Lemire
+// ("Number parsing at a gigabyte per second").
+function #closest(value: u64, exponent: i64): u64 | null {
+  if (value <= #FRACTION * 2 + 1 && exponent >= -22 && exponent <= 22) {
+    let power: f64 = 1.0;
+    for (let i: i64 = exponent < 0 ? -exponent : exponent; i > 0; i--) {
+      power *= 10.0;
+    }
+    return bitsOf(exponent < 0 ? f64(value) / power : f64(value) * power);
+  }
+  if (exponent < -292) {
+    return null;
+  }
+  // the table is rounded up, and here the powers that are not exact must be rounded down
+  const place = u64(exponent + 292) * 2;
+  const exact = exponent >= 0 && exponent <= 55;
+  let low = #power(place + 1);
+  let high = #power(place);
+  if (!exact) {
+    high -= low === 0 ? 1 : 0;
+    low = low === 0 ? #NOWHERE_WORD : low - 1;
+  }
+  let zeros: u64 = 0;
+  for (let step: u64 = 32; step > 0; step = step >> 1) {
+    if (value << zeros >> 64 - step === 0) {
+      zeros += step;
+    }
+  }
+  const scaled = value << zeros;
+  let top = #multiplyHigh(scaled, high);
+  let rest = #multiply(scaled, high);
+  if ((top & 0x1ff) === 0x1ff && #add(rest, scaled) < scaled) {
+    const more = #multiplyHigh(scaled, low);
+    const last = #multiply(scaled, low);
+    rest = #add(rest, more);
+    top += rest < more ? 1 : 0;
+    if ((top & 0x1ff) === 0x1ff && rest === #NOWHERE_WORD && #add(last, scaled) < scaled) {
+      return null;
+    }
+  }
+  const first = top >> 63;
+  let mantissa = top >> first + 9;
+  if (rest === 0 && (top & 0x1ff) === 0 && (mantissa & 3) === 1) { // half way
+    return null;
+  }
+  mantissa = mantissa + (mantissa & 1) >> 1;
+  let power = (217706 * exponent >> 16) + 1087 - i64(zeros) - i64(1 - first);
+  if (mantissa >> 53 !== 0) {
+    mantissa = mantissa >> 1;
+    power++;
+  }
+  return power < 1 || power > 0x7fe ? null : u64(power) << 52 | mantissa & #FRACTION;
+}
+
+// The same with all the digits of s, whose first 19 are in value: starts close to the result and
+// compares the number with what is half way to the next ones.
+function #exact(s: string, end: usize, value: u64, exponent: i64): u64 {
+  let guess = f64(value);
+  let left = exponent;
+  while (left > 0) {
+    guess *= 10.0;
+    left--;
+  }
+  while (left < 0) {
+    const step: i64 = left < -22 ? 22 : -left;
+    let power: f64 = 1.0;
+    for (let i: i64 = 0; i < step; i++) {
+      power *= 10.0;
+    }
+    guess = guess / power;
+    left += step;
+  }
+  // the number is digits * 10^scale; after 800 digits, only that there are others matters
+  let digits = #bigNumber(0);
+  let count: u64 = 0;
+  let scale = exponent;
+  for (let i: usize = 0; i < end; i++) {
+    const c = s[i];
+    if (c < "0" || c > "9" || (count === 0 && c === "0")) {
+      continue;
+    }
+    count++;
+    if (count <= 800) {
+      #bigMultiply(ref digits, 10, u64(c - "0"));
+      scale -= count > 19 ? 1 : 0;
+    } else if (c !== "0") {
+      #bigMultiply(ref digits, 10, 1);
+      scale--;
+      break;
+    }
+  }
+  if (scale > 0) {
+    #bigScale(ref digits, usize(scale));
+    scale = 0;
+  }
+  let bits = bitsOf(guess);
+  if (bits >= 0x7ff0000000000000) {
+    bits = 0x7fefffffffffffff;
+  }
+  while (true) {
+    const above = #compareHalf(digits, scale, bits);
+    if (above > 0 || (above === 0 && (bits & 1) === 1)) {
+      bits++;
+      if (bits >= 0x7ff0000000000000) {
+        return bits;
+      }
+      continue;
+    }
+    if (bits === 0) {
+      return bits;
+    }
+    const below = #compareHalf(digits, scale, bits - 1);
+    if (below > 0 || (below === 0 && (bits & 1) === 0)) {
+      return bits;
+    }
+    bits--;
+  }
+}
+
+// Compares digits * 10^scale, where scale is not positive, with the middle point between the
+// number with these bits and the next: 1, 0 or -1.
+function #compareHalf(digits: readonly u64[], scale: i64, bits: u64): i64 {
+  const biased = i64(bits >> 52);
+  const c = biased === 0 ? bits : bits & #FRACTION | #FRACTION + 1;
+  const q: i64 = (biased === 0 ? -1074 : biased - 1075) - 1;
+  let half = #bigNumber(c * 2 + 1);
+  #bigScale(ref half, usize(-scale));
+  let big = digits.slice(0);
+  if (q > 0) {
+    half = #bigShift(half, u64(q));
+  } else {
+    big = #bigShift(big, u64(-q));
+  }
+  if (big.length !== half.length) {
+    return big.length > half.length ? 1 : -1;
+  }
+  for (let i = big.length; i > 0; i--) {
+    if (big[i - 1] !== half[i - 1]) {
+      return big[i - 1] > half[i - 1] ? 1 : -1;
+    }
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- whole numbers of any size
+// Pieces of 32 bits, the lowest first, and none that is zero at the end.
+
+function #bigNumber(value: u64): u64[] {
+  const big: u64[] = [];
+  let rest = value;
+  while (rest !== 0) {
+    big.push(rest & 0xffffffff);
+    rest = rest >> 32;
+  }
+  return big;
+}
+
+// number = number * by + plus, both of up to 32 bits
+function #bigMultiply(ref big: u64[], by: u64, plus: u64): void {
+  let carry = plus;
+  for (let i: usize = 0; i < big.length; i++) {
+    const product = big[i] * by + carry;
+    big[i] = product & 0xffffffff;
+    carry = product >> 32;
+  }
+  if (carry !== 0) {
+    big.push(carry);
+  }
+}
+
+// number = number * 10^power
+function #bigScale(ref big: u64[], power: usize): void {
+  let left = power;
+  while (left >= 9) {
+    #bigMultiply(ref big, 1000000000, 0);
+    left -= 9;
+  }
+  while (left > 0) {
+    #bigMultiply(ref big, 10, 0);
+    left--;
+  }
+}
+
+function #bigShift(big: readonly u64[], bits: u64): u64[] {
+  if (big.length === 0) {
+    return [];
+  }
+  const result = new Array<u64>(usize(bits / 32)).fill(0);
+  let carry: u64 = 0;
+  for (const piece of big) {
+    const moved = piece << bits % 32 | carry;
+    result.push(moved & 0xffffffff);
+    carry = moved >> 32;
+  }
+  if (carry !== 0) {
+    result.push(carry);
+  }
+  return result;
+}
+
+// number / 2^bits, to the nearest, with halves up
+function #bigHalf(big: readonly u64[], bits: u64): u64[] {
+  const result: u64[] = [];
+  const whole = usize(bits / 32);
+  const part = bits % 32;
+  for (let i = whole; i < big.length; i++) {
+    const above = i + 1 < big.length ? big[i + 1] : 0;
+    result.push((big[i] | above << 32) >> part & 0xffffffff);
+  }
+  const last = usize((bits - 1) / 32);
+  if (last < big.length && (big[last] >> (bits - 1) % 32 & 1) === 1) {
+    let i: usize = 0;
+    while (i < result.length && result[i] === 0xffffffff) {
+      result[i] = 0;
+      i++;
+    }
+    if (i < result.length) {
+      result[i] += 1;
+    } else {
+      result.push(1);
+    }
+  }
+  #bigCut(ref result);
+  return result;
+}
+
+function #bigCut(ref big: u64[]): void {
+  while (big.length > 0 && big[big.length - 1] === 0) {
+    big.pop();
+  }
+}
+
+// In decimal. The number is lost.
+function #bigText(ref big: u64[]): string {
+  if (big.length === 0) {
+    return "0";
+  }
+  const parts: string[] = [];
+  while (big.length > 0) {
+    let rest: u64 = 0;
+    for (let i = big.length; i > 0; i--) {
+      const value = rest << 32 | big[i - 1];
+      big[i - 1] = value / 1000000000;
+      rest = value % 1000000000;
+    }
+    #bigCut(ref big);
+    const text = #textUnsigned(rest);
+    parts.push(big.length > 0 ? #padStart(text, 9, "0") : text);
+  }
+  parts.reverse();
+  return #join(parts, "");
+}

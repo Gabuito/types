@@ -36,8 +36,39 @@ function sayNumber(m: ref u64[], r: ref u8[], value: u64): void {
 
 const TYPE_NAMES: string = "void i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string exit-code ";
 
-function sayType(m: ref u64[], r: ref u8[], type: u64): void {
+function sayType(m: ref u64[], r: ref u8[], s: ref readonly u8[], type: u64, json: boolean): void {
   const mode: u64 = type & TY_MODE;
+  if (type === withNull(TY_VOID)) {
+    say(ref m, ref r, "null");
+    return;
+  }
+  if (mode === 0 && isNullable(type)) {
+    const base: u64 = withoutNull(type);
+    sayType(ref m, ref r, s, base, json);
+    say(ref m, ref r, " | null");
+    return;
+  }
+  if (isManaged(type)) {
+    const which: u64 = typeRecord(m, type);
+    if (m[which + TR_KIND] === TR_INTERFACE) {
+      const entry: u64 = m[G_NAMES] + m[which + TR_NAME] * NM_SIZE;
+      const pos: u64 = m[entry + NM_POS];
+      const length: u64 = m[entry + NM_LEN];
+      sayText(ref m, ref r, s, pos, length, json);
+      return;
+    }
+    const element: u64 = m[which + TR_ELEMENT];
+    // readonly belongs to the array outside, unless there are parentheses
+    const grouped: boolean = isNullable(element)
+      || (isArray(m, element) && m[typeRecord(m, element) + TR_READONLY] !== 0);
+    if (m[which + TR_READONLY] !== 0) {
+      say(ref m, ref r, "readonly ");
+    }
+    say(ref m, ref r, grouped ? "(" : "");
+    sayType(ref m, ref r, s, element, json);
+    say(ref m, ref r, grouped ? ")[]" : "[]");
+    return;
+  }
   if (mode !== 0) {
     say(ref m, ref r, mode === TY_OWN ? "own " : mode === TY_REF ? "ref " : "ref readonly ");
   }
@@ -64,6 +95,14 @@ function errorTitle(code: u64): string {
   if (code === 302) { return "type_mismatch"; }
   if (code === 303) { return "literal_out_of_range"; }
   if (code === 304) { return "literal_without_type"; }
+  if (code === 310) { return "possibly_null"; }
+  if (code === 311) { return "unknown_member"; }
+  if (code === 312) { return "missing_field"; }
+  if (code === 313) { return "duplicate_case"; }
+  if (code === 417) { return "missing_ref"; }
+  if (code === 418) { return "unneeded_ref"; }
+  if (code === 507) { return "missing_default"; }
+  if (code === 508) { return "unneeded_checked"; }
   if (code === 305) { return "wrong_arguments"; }
   if (code === 306) { return "missing_return"; }
   if (code === 307) { return "invalid_main"; }
@@ -74,8 +113,6 @@ function errorTitle(code: u64): string {
   if (code === 414) { return "inconsistent_ownership"; }
   if (code === 415) { return "borrow_conflict"; }
   if (code === 416) { return "ref_escapes"; }
-  if (code === 417) { return "missing_ref"; }
-  if (code === 418) { return "unneeded_ref"; }
   if (code === 501) { return "missing_try"; }
   if (code === 502) { return "undeclared_error"; }
   if (code === 503) { return "unneeded_try"; }
@@ -96,6 +133,9 @@ function limitTitle(what: u64): string {
   if (what === LIMIT_FUNCTION) { return "function too large"; }
   if (what === LIMIT_EXPRESSION) { return "expression too complex"; }
   if (what === LIMIT_PROGRAM) { return "program too large"; }
+  if (what === LIMIT_TYPES) { return "too many types"; }
+  if (what === LIMIT_NULLS) { return "more than 64 variables that may be null in one function"; }
+  if (what === LIMIT_TEMPLATES) { return "templates nested too deeply"; }
   return "source larger than 4 MB";
 }
 
@@ -108,29 +148,31 @@ function sayMessage(m: ref u64[], r: ref u8[], s: ref readonly u8[], json: boole
   } else if (kind === MSG_MAIN) {
     say(ref m, ref r, "main");
   } else if (kind === MSG_PAIR) {
-    sayType(ref m, ref r, a);
+    sayType(ref m, ref r, s, a, json);
     say(ref m, ref r, " and ");
-    sayType(ref m, ref r, b);
+    sayType(ref m, ref r, s, b, json);
   } else if (kind === MSG_NUMBER) {
     say(ref m, ref r, "expected ");
-    sayType(ref m, ref r, a);
+    sayType(ref m, ref r, s, a, json);
     say(ref m, ref r, ", found a number");
+  } else if (kind === MSG_ONLY) {
+    say(ref m, ref r, "expected ");
+    sayType(ref m, ref r, s, a, json);
   } else if (kind !== MSG_NONE) {
     if (kind === MSG_EXPECTED) {
       say(ref m, ref r, "expected ");
-      sayType(ref m, ref r, a);
+      sayType(ref m, ref r, s, a, json);
       say(ref m, ref r, ", ");
     } else if (kind === MSG_OPERAND) {
       say(ref m, ref r, "operator not defined, ");
     }
     say(ref m, ref r, "found ");
-    sayType(ref m, ref r, b);
+    sayType(ref m, ref r, s, b, json);
   }
 }
 
-// The position of the error: path:line:column.
-function sayPlace(m: ref u64[], r: ref u8[], s: ref readonly u8[], json: boolean): void {
-  const at: u64 = m[G_REJECT_AT];
+// A position in the program: path:line:column.
+function sayPlace(m: ref u64[], r: ref u8[], s: ref readonly u8[], at: u64, json: boolean): void {
   const path: u64 = m[G_PATH];
   const length: u64 = m[G_PATH_LENGTH];
   for (let i: u64 = 0; i < length; i++) {
@@ -142,14 +184,15 @@ function sayPlace(m: ref u64[], r: ref u8[], s: ref readonly u8[], json: boolean
   sayNumber(ref m, ref r, at & 0xffffffff);
 }
 
-// The correction, in JSON: at the position, take out remove bytes and write insert.
+// The correction, in JSON: at a position, take out remove bytes and write insert.
 function sayRepair(m: ref u64[], r: ref u8[], s: ref readonly u8[]): void {
   const repair: u64 = m[G_REPAIR];
   if (repair === REPAIR_NONE || (repair === REPAIR_NAME && m[G_MESSAGE_B] > MAX_MESSAGE)) {
     return;
   }
   say(ref m, ref r, ",\"fix\":{\"at\":\"");
-  sayPlace(ref m, ref r, s, true);
+  const at: u64 = m[m[G_REPAIR_AT] === 0 ? G_REJECT_AT : G_REPAIR_AT];
+  sayPlace(ref m, ref r, s, at, true);
   say(ref m, ref r, "\",\"remove\":");
   const remove: u64 = m[G_REPAIR_REMOVE];
   sayNumber(ref m, ref r, remove);
@@ -170,13 +213,14 @@ const REPORT_SIZE: usize = 40960; // two paths and two messages with every byte 
 function report(m: ref u64[], s: ref readonly u8[], json: boolean): void throws OutOfMemory uses io.out, io.err {
   const r: own u8[] = try alloc<u8>(REPORT_SIZE);
   const code: u64 = m[G_REJECT_CODE];
+  const at: u64 = m[G_REJECT_AT];
   m[G_POS] = 0;
   if (json) {
     say(ref m, ref r, "{\"code\":\"T0");
     sayNumber(ref m, ref r, code);
     say(ref m, ref r, "\",\"at\":\"");
   }
-  sayPlace(ref m, ref r, s, json);
+  sayPlace(ref m, ref r, s, at, json);
   if (json) {
     say(ref m, ref r, "\",\"error\":\"");
     say(ref m, ref r, errorTitle(code));
@@ -348,7 +392,7 @@ function readSource(path: ref readonly u8[]): own u8[] throws OutOfMemory | Read
 
 // The text that the compiler works on: known names, path, source, zeros, and room for strings.
 function layText(path: ref readonly u8[], source: ref readonly u8[]): own u8[] throws OutOfMemory {
-  const s: own u8[] = try alloc<u8>(WORDS.length + path.length + source.length * 2 + 128);
+  const s: own u8[] = try alloc<u8>(WORDS.length + path.length + (source.length + LIBRARY.length) * 2 + 256);
   putText(ref s, 0, WORDS);
   let to: usize = WORDS.length;
   for (let i: usize = 0; i < path.length; i++) {
@@ -364,8 +408,9 @@ function layText(path: ref readonly u8[], source: ref readonly u8[]): own u8[] t
 
 // The memory of the compiler, in proportion to the number of tokens.
 function reserve(tokens: u64): own u64[] throws OutOfMemory {
-  const tables: u64 = G_SIZE + MAX_NAMES * NM_SIZE + HASH_SIZE + MAX_LABELS + MAX_FIXES * 2 + MAX_TEMPS;
-  const m: own u64[] = try alloc<u64>(tables + tokens * (T_SIZE + 40) + 0x8000);
+  const tables: u64 = G_SIZE + MAX_NAMES * NM_SIZE + HASH_SIZE + MAX_LABELS + MAX_FIXES * 2 + MAX_TEMPS
+    + MAX_TYPES;
+  const m: own u64[] = try alloc<u64>(tables + (tokens + u64(LIBRARY.length)) * (T_SIZE + 40) + 0x8000);
   let at: u64 = G_SIZE;
   m[G_NAMES] = at;
   at += MAX_NAMES * NM_SIZE;
@@ -377,6 +422,8 @@ function reserve(tokens: u64): own u64[] throws OutOfMemory {
   at += MAX_FIXES * 2;
   m[G_TEMPS] = at;
   at += MAX_TEMPS;
+  m[G_TYPES] = at;
+  at += MAX_TYPES;
   m[G_TOKENS] = at;
   m[G_NEXT] = at + tokens * T_SIZE;
   m[G_END] = u64(m.length);
@@ -393,9 +440,34 @@ function compile(m: ref u64[], s: ref u8[], c: ref u8[], start: u64, end: u64): 
   m[G_TOKEN] = m[G_TOKENS];
   try parseProgram(ref m);
   try numberHostErrors(ref m);
+  try placeFields(ref m);
+  if (needsLibrary(m)) {
+    try loadLibrary(ref m, ref s);
+  }
   try checkProgram(ref m, s);
   try flowProgram(ref m);
   try generateProgram(ref m, ref c, s);
+}
+
+// The functions of lib/, after those of the program. Their text goes to the end of s, and their
+// tokens after the others.
+function loadLibrary(m: ref u64[], s: ref u8[]): void throws Rejected | Limit {
+  const start: u64 = m[G_TEXT_END] + 1;
+  const end: u64 = start + u64(LIBRARY.length);
+  putText(ref s, start, LIBRARY);
+  m[G_TEXT_END] = end + 64;
+  m[G_LOADED] = 1;
+  m[G_IN_LIBRARY] = 1;
+  try managedFunctions(ref m);
+  const tokens: u64 = countTokens(s, start, end);
+  const first: u64 = m[G_TOKENS];
+  const place: u64 = try take(ref m, tokens * T_SIZE);
+  m[G_TOKENS] = place;
+  try lex(ref m, ref s, start, end);
+  m[G_TOKEN] = place;
+  try parseProgram(ref m);
+  m[G_TOKENS] = first;
+  m[G_IN_LIBRARY] = 0;
 }
 
 // Returns the exit code.

@@ -29,13 +29,39 @@ const TY_REF: u64 = 0x40;
 const TY_READONLY: u64 = 0x60; // ref readonly
 const TY_MODE: u64 = 0x60;
 const TY_ELEMENT: u64 = 0x1f;
+const TY_NULL: u64 = 0x10; // added to a type other than own and ref: | null
+const TY_ANYTHING: u64 = 14; // parameter of the library that takes any value, as 64 bits
+// Arrays that grow and interfaces are multiples of this one, by which they are numbered.
+const TY_MANAGED: u64 = 0x80;
+
+// such a type
+const TR_KIND: u64 = 0;
+const TR_ELEMENT: u64 = 1; // array
+const TR_READONLY: u64 = 2;
+const TR_FIELDS: u64 = 1; // interface: its fields, in the order of the source
+const TR_NAME: u64 = 3;
+const TR_AT: u64 = 4; // where its name first appears
+const TR_DECLARED: u64 = 5;
+const TR_TRACED: u64 = 6; // how many fields may be references, which come first in memory
+const TR_COUNT: u64 = 7;
+const TR_SIZE: u64 = 8;
+const TR_ARRAY: u64 = 0;
+const TR_INTERFACE: u64 = 1;
+
+// a field of an interface
+const FD_NAME: u64 = 0;
+const FD_TYPE: u64 = 1;
+const FD_READONLY: u64 = 2;
+const FD_NEXT: u64 = 3;
+const FD_OFFSET: u64 = 4;
+const FD_SIZE: u64 = 5;
 
 // ---------------------------------------------------------------- tokens
 const T_KIND: u64 = 0;
 const T_AT: u64 = 1; // line << 32 | column
 const T_POS: u64 = 2; // offset in s
 const T_LEN: u64 = 3;
-const T_FLAG: u64 = 4; // integer: 1 = does not fit in 64 bits
+const T_FLAG: u64 = 4; // integer: 1 = does not fit in 64 bits; string: its first byte
 const T_VALUE: u64 = 5; // integer, f64 bits, name number, or offset of the text of a string
 const T_F64: u64 = 6; // integer read as f64; string: length
 const T_SIZE: u64 = 7;
@@ -45,6 +71,11 @@ const K_NAME: u64 = 1;
 const K_INT: u64 = 2;
 const K_FLOAT: u64 = 3;
 const K_STRING: u64 = 4;
+// parts of a template: the whole text, or the texts before, between and after its expressions
+const K_TEXT: u64 = 5;
+const K_HEAD: u64 = 6;
+const K_MIDDLE: u64 = 7;
+const K_TAIL: u64 = 8;
 const P_LPAREN: u64 = 16;
 const P_RPAREN: u64 = 17;
 const P_LBRACE: u64 = 18;
@@ -91,6 +122,7 @@ const P_INC: u64 = 56;
 const P_DEC: u64 = 57;
 const P_NOT: u64 = 58;
 const P_TILDE: u64 = 59;
+const P_COALESCE: u64 = 60;
 
 const OP_ADD: u64 = 0;
 const OP_SUB: u64 = 1;
@@ -116,7 +148,7 @@ const OP_INV: u64 = 18;
 // Every name has a number. These are known from the start: the reserved words (the kind of
 // their tokens is KEYWORD plus the number, and the scalar types come first, so that their number
 // is also their type), the predefined names, and names with a meaning only in some places.
-const WORDS: string = "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string number void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run ";
+const WORDS: string = "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string number void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine readText writeText textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiply #multiplyHigh #add #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #readText #writeText #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange ";
 const KEYWORD: u64 = 64;
 const KW_NUMBER: u64 = 77;
 const KW_VOID: u64 = 78;
@@ -150,59 +182,168 @@ const KW_CASE: u64 = 105;
 const KW_IN: u64 = 106;
 const KW_TRUE: u64 = 107;
 const KW_FALSE: u64 = 108;
+const KW_INTERFACE: u64 = 109;
+const KW_NULL: u64 = 110;
+const KW_DEFAULT: u64 = 111;
 const KW_STRING: u64 = 76;
-const LAST_WORD: u64 = 44;
+const LAST_WORD: u64 = 47;
 // predefined names, which cannot be declared again
 const W_NUMBER: u64 = 13;
 const W_IN: u64 = 42;
-const W_ALLOC: u64 = 45;
-const W_WRAP: u64 = 46;
-const W_FREE: u64 = 47;
-const W_PRINT: u64 = 48;
-const W_WRITE: u64 = 49;
-const W_READ_INPUT: u64 = 50;
-const W_READ_INPUT_PART: u64 = 51;
-const W_BITS_OF: u64 = 52;
-const W_OUT_OF_MEMORY: u64 = 53;
-const W_READ_FAILED: u64 = 54;
-const W_MAIN: u64 = 55;
-const W_LENGTH: u64 = 56;
-const W_KIND: u64 = 57;
-const W_X64: u64 = 58;
+const W_ALLOC: u64 = 48;
+const W_WRAP: u64 = 49;
+const W_FREE: u64 = 50;
+const W_PRINT: u64 = 51;
+const W_WRITE: u64 = 52;
+const W_READ_INPUT: u64 = 53;
+const W_READ_INPUT_PART: u64 = 54;
+const W_BITS_OF: u64 = 55;
+const W_OUT_OF_MEMORY: u64 = 56;
+const W_READ_FAILED: u64 = 57;
+const W_MAIN: u64 = 58;
+const W_LENGTH: u64 = 59;
+const W_KIND: u64 = 60;
+const W_X64: u64 = 61;
 // host functions and their errors, which cannot be declared again either
-const W_READ_ARGUMENTS: u64 = 59;
-const W_READ_FILE: u64 = 60;
-const W_WRITE_FILE: u64 = 61;
-const W_WRITE_OUTPUT: u64 = 62;
-const W_WRITE_ERROR: u64 = 63;
-const W_RUN_PROGRAM: u64 = 64;
-const W_SEND_OUTPUT: u64 = 65;
-const W_WRITE_FAILED: u64 = 66;
-const W_RUN_FAILED: u64 = 67;
-const W_INPUT_TOO_LONG: u64 = 68;
+const W_READ_ARGUMENTS: u64 = 62;
+const W_READ_FILE: u64 = 63;
+const W_WRITE_FILE: u64 = 64;
+const W_WRITE_OUTPUT: u64 = 65;
+const W_WRITE_ERROR: u64 = 66;
+const W_RUN_PROGRAM: u64 = 67;
+const W_SEND_OUTPUT: u64 = 68;
+const W_WRITE_FAILED: u64 = 69;
+const W_RUN_FAILED: u64 = 70;
+const W_INPUT_TOO_LONG: u64 = 71;
 // free for the program to use
-const FIRST_REGISTER: u64 = 69;
-const LAST_REGISTER: u64 = 89;
-const FIRST_OPCODE: u64 = 90;
-const LAST_OPCODE: u64 = 104;
-const W_IO: u64 = 105;
-const W_OUT: u64 = 106;
-const W_ERR: u64 = 107;
-const W_CPU: u64 = 108;
-const W_SSE42: u64 = 109;
-const W_OS: u64 = 110;
-const W_ARGS: u64 = 111;
-const W_FS: u64 = 112;
-const W_READ: u64 = 113;
-const W_PROCESS: u64 = 114;
-const W_RUN: u64 = 115;
+const FIRST_REGISTER: u64 = 72;
+const LAST_REGISTER: u64 = 92;
+const FIRST_OPCODE: u64 = 93;
+const LAST_OPCODE: u64 = 107;
+const W_IO: u64 = 108;
+const W_OUT: u64 = 109;
+const W_ERR: u64 = 110;
+const W_CPU: u64 = 111;
+const W_SSE42: u64 = 112;
+const W_OS: u64 = 113;
+const W_ARGS: u64 = 114;
+const W_FS: u64 = 115;
+const W_READ: u64 = 116;
+const W_PROCESS: u64 = 117;
+const W_RUN: u64 = 118;
+
+// names of Types-1, free for the program to use: predefined functions, Math and its members, and
+// methods. After them, the functions of the runtime and of the library, whose names no program
+// can write
+const W_READ_ALL: u64 = 119;
+const W_READ_LINE: u64 = 120;
+const W_READ_TEXT: u64 = 121;
+const W_WRITE_TEXT: u64 = 122;
+const W_TEXT_OF: u64 = 123;
+const W_PARSE: u64 = 124;
+const W_MATH: u64 = 125;
+const W_SQRT: u64 = 126;
+const W_FLOOR: u64 = 127;
+const W_CEIL: u64 = 128;
+const W_TRUNC: u64 = 129;
+const W_ABS: u64 = 130;
+const W_MIN: u64 = 131;
+const W_MAX: u64 = 132;
+const W_SLICE: u64 = 133;
+const W_INDEX_OF: u64 = 134;
+const W_INCLUDES: u64 = 135;
+const W_STARTS_WITH: u64 = 136;
+const W_ENDS_WITH: u64 = 137;
+const W_SPLIT: u64 = 138;
+const W_TRIM: u64 = 139;
+const W_TO_UPPER_CASE: u64 = 140;
+const W_TO_LOWER_CASE: u64 = 141;
+const W_REPEAT: u64 = 142;
+const W_PAD_START: u64 = 143;
+const W_PAD_END: u64 = 144;
+const W_REPLACE_ALL: u64 = 145;
+const W_PUSH: u64 = 146;
+const W_POP: u64 = 147;
+const W_REVERSE: u64 = 148;
+const W_FILL: u64 = 149;
+const W_SORT: u64 = 150;
+const W_JOIN: u64 = 151;
+const W_TO_FIXED: u64 = 152;
+const W_ARRAY_TYPE: u64 = 153;
+const W_OF: u64 = 154;
+const FIRST_MANAGED: u64 = 155; // in the order of runtime/managed.inc
+const MANAGED_FUNCTIONS: u64 = 26;
+const L_SLICE: u64 = 155;
+const L_FIND: u64 = 156;
+const L_TEXT: u64 = 157;
+const L_PUT: u64 = 158;
+const L_COPY: u64 = 159;
+const L_SAME: u64 = 160;
+const L_TEXT_OF: u64 = 161;
+const L_TEXT_SIGNED: u64 = 162;
+const L_TEXT_UNSIGNED: u64 = 163;
+const L_MULTIPLY: u64 = 164;
+const L_MULTIPLY_HIGH: u64 = 165;
+const L_ADD: u64 = 166;
+const L_FROM_BITS: u64 = 167;
+const L_POWER: u64 = 168;
+const L_INDEX_OF_NUMBER: u64 = 169;
+const L_INDEX_OF_FLOAT: u64 = 170;
+const L_INDEX_OF_TEXT: u64 = 171;
+const L_SLICE_ARRAY: u64 = 172;
+const L_REVERSE: u64 = 173;
+const L_REFILL: u64 = 174;
+const L_KEYS: u64 = 175;
+const L_UNKEYS: u64 = 176;
+const L_EXHAUSTED: u64 = 177;
+const L_INPUT_FILL: u64 = 178;
+const L_INPUT_LINE: u64 = 179;
+const L_INPUT_TAKE: u64 = 180;
+const L_INDEX_OF: u64 = 181;
+const L_INCLUDES: u64 = 182;
+const L_STARTS_WITH: u64 = 183;
+const L_ENDS_WITH: u64 = 184;
+const L_SPLIT: u64 = 185;
+const L_TRIM: u64 = 186;
+const L_TO_UPPER_CASE: u64 = 187;
+const L_TO_LOWER_CASE: u64 = 188;
+const L_REPEAT: u64 = 189;
+const L_PAD_START: u64 = 190;
+const L_PAD_END: u64 = 191;
+const L_REPLACE_ALL: u64 = 192;
+const L_JOIN: u64 = 193;
+const L_TO_FIXED: u64 = 194;
+const L_TEXT_FLOAT: u64 = 195;
+const L_SORT_NUMBERS: u64 = 196;
+const L_SORT_TEXTS: u64 = 197;
+const L_READ_ALL: u64 = 198;
+const L_READ_LINE: u64 = 199;
+const L_READ_TEXT: u64 = 200;
+const L_WRITE_TEXT: u64 = 201;
+const L_ARGS: u64 = 202;
+const L_PARSE_I8: u64 = 203;
+const L_PARSE_I16: u64 = 204;
+const L_PARSE_I32: u64 = 205;
+const L_PARSE_I64: u64 = 206;
+const L_PARSE_U8: u64 = 207;
+const L_PARSE_U16: u64 = 208;
+const L_PARSE_U32: u64 = 209;
+const L_PARSE_U64: u64 = 210;
+const L_PARSE_USIZE: u64 = 211;
+const L_PARSE_F64: u64 = 212;
+// more names of Types-1 that the program may use
+const W_CHECKED: u64 = 213;
+const W_OVERFLOW: u64 = 214;
+const W_DIVISION_BY_ZERO: u64 = 215;
+const W_OUT_OF_RANGE: u64 = 216;
 
 // a name
 const NM_POS: u64 = 0;
 const NM_LEN: u64 = 1;
 const NM_HASH: u64 = 2;
 const NM_SYMBOL: u64 = 3; // global with this name: function, constant or error
-const NM_SIZE: u64 = 4;
+const NM_TYPE: u64 = 4; // interface with this name, declared or not
+const NM_SIZE: u64 = 5;
 
 // ---------------------------------------------------------------- syntax tree
 
@@ -224,11 +365,11 @@ const N_SIZE: u64 = 12;
 // expressions
 //   E_INT    value = magnitude, flag 1 = negative, 2 = too large, d = value as f64
 //   E_FLOAT  value = f64 bits, sign included
-//   E_STRING value = offset of its text, d = length
+//   E_STRING value = offset of its text, d = length, op = first byte
 //   E_NAME   value = name, d = symbol
 //   E_BINARY op, a, b          E_UNARY  op, a
 //   E_CHOOSE a ? b : c         E_TRY    a = call
-//   E_INDEX  a[b]              E_LENGTH a.length
+//   E_INDEX  a[b]              E_LENGTH a.length, for the checker only after a type is known
 //   E_CALL   value = name, a = arguments (S_EXPRESSION), c = type argument, d = function
 const E_INT: u64 = 1;
 const E_FLOAT: u64 = 2;
@@ -264,6 +405,48 @@ const S_THROW: u64 = 24;
 const S_TRY: u64 = 25;
 const S_CASE: u64 = 26;
 const S_LABEL: u64 = 27;
+// expressions of Types-1
+//   E_NULL     becomes an E_INT when its type is known
+//   E_FIELD    a.value, d = field
+//   E_METHOD   a.value(b), until the checker finds what it is
+//   E_ARRAY    a = elements (S_EXPRESSION), d = how many
+//   E_OBJECT   a = fields (S_FIELD: value = name, a, d = field)
+//   E_FILLED   new Array<c>(a).fill(b)
+//   E_CONCAT   a = parts (S_EXPRESSION), b = the last one, d = how many
+//   E_COALESCE a ?? b            E_ASSERT a!
+//   E_WIDEN    a of type T, as T | null, when they are not the same bits
+//   E_NARROW   the opposite, when it is known not to be null
+//   E_PUSH     a.push(b)         E_POP    a.pop()
+//   E_MATH     Math.value(a, b)
+//   E_ATMOST   a, with a defect if it is more than value
+//   E_CHECKED  a, whose operations throw instead of being defects; d = errors, one bit each
+const E_NULL: u64 = 28;
+const E_FIELD: u64 = 29;
+const E_METHOD: u64 = 30;
+const E_ARRAY: u64 = 31;
+const E_OBJECT: u64 = 32;
+const E_FILLED: u64 = 33;
+const E_CONCAT: u64 = 34;
+const E_COALESCE: u64 = 35;
+const E_ASSERT: u64 = 36;
+const E_WIDEN: u64 = 37;
+const E_NARROW: u64 = 38;
+const E_PUSH: u64 = 39;
+const E_POP: u64 = 40;
+const E_MATH: u64 = 41;
+const E_ATMOST: u64 = 42;
+const S_FIELD: u64 = 43;
+// statements of Types-1
+//   S_EACH     for (const value of a), d = body, c = symbol, op = symbol of the array, flag = of
+//              the index
+//   S_SWITCH   a = value, b = cases (S_CASE, whose labels have a literal in a), c = default block
+const S_EACH: u64 = 44;
+const S_SWITCH: u64 = 45;
+const E_CHECKED: u64 = 46;
+// the flag of a comparison
+const COMPARE_TEXT: u64 = 1;
+const COMPARE_MAYBE: u64 = 2; // whole numbers that may be null
+const COMPARE_MAYBE_F64: u64 = 3;
 
 // ---------------------------------------------------------------- symbols and functions
 
@@ -279,13 +462,17 @@ const Y_NEXT: u64 = 7; // next symbol of the same function
 const Y_BIT: u64 = 8; // own variables: number inside the function
 const Y_REG: u64 = 9; // register, or NONE when in the frame
 const Y_SLOT: u64 = 10; // displacement from the top of the frame
-const Y_NODE: u64 = 11; // constant: its literal; function: its record
+const Y_NODE: u64 = 11; // constant: its literal; function: its record; parameter: its token
 const Y_ERROR: u64 = 12; // error: its number
-const Y_SIZE: u64 = 13;
+const Y_FACT: u64 = 13; // variable that may be null: its bit in G_FACTS, or NONE
+const Y_SHIELD: u64 = 14; // 1 = what it refers to cannot be changed through it
+const Y_REF: u64 = 15; // 1 = parameter declared with ref before its name
+const Y_SIZE: u64 = 16;
 const SY_LOCAL: u64 = 0;
 const SY_CONST: u64 = 1;
 const SY_FUNCTION: u64 = 2;
 const SY_ERROR: u64 = 3;
+const SY_TYPE: u64 = 4;
 
 // a function
 const F_NAME: u64 = 0;
@@ -314,7 +501,9 @@ const F_TOKEN: u64 = 22; // raw: first token of the body
 const F_RESULT_REG: u64 = 23;
 const F_HOST_ERROR: u64 = 24; // host function: the error it throws, or 0
 const F_EXTENDED: u64 = 25; // raw: 1 when the result is known to be zero-extended
-const F_SIZE: u64 = 26;
+const F_LIBRARY: u64 = 26; // 1 = part of the library
+const F_WANTED: u64 = 27; // library: 1 = the program reaches it
+const F_SIZE: u64 = 28;
 
 // one call, for the deduction of throws and uses
 const C_NEXT: u64 = 0;
@@ -333,6 +522,17 @@ const USES_RUN: u64 = 128;
 const ERROR_MEMORY: u64 = 1;
 const ERROR_READ: u64 = 2;
 const LAST_ERROR: u64 = 63;
+
+// facts of the paths that meet at one point
+const JF_ANY: u64 = 0;
+const JF_FACTS: u64 = 1;
+const JF_SIZE: u64 = 2;
+
+// a value that goes to a variable, or a place that is changed, for the rule of ref parameters
+const H_NEXT: u64 = 0;
+const H_SYMBOL: u64 = 1; // 0 = a change
+const H_NODE: u64 = 2;
+const H_SIZE: u64 = 3;
 
 // ---------------------------------------------------------------- records of the later phases
 
@@ -422,6 +622,26 @@ const DEFECT_OVERFLOW: u64 = 2;
 const DEFECT_ZERO: u64 = 3;
 const DEFECT_CONVERT: u64 = 4;
 const DEFECT_SHIFT: u64 = 5;
+const DEFECT_NULL: u64 = 6;
+// entries of runtime/managed.inc
+const RM_NEW_OBJECT: u64 = 1;
+const RM_NEW_ARRAY: u64 = 2;
+const RM_ARRAY_GROW: u64 = 3;
+const RM_CONCAT: u64 = 4;
+const RM_TEXT_EQUAL: u64 = 5;
+const RM_TEXT_ORDER: u64 = 6;
+const RM_BOX: u64 = 7;
+const RM_MAYBE_EQUAL: u64 = 8;
+const RM_MAYBE_EQUAL_F64: u64 = 9;
+const RM_FILLED: u64 = 10;
+const RM_ROUND: u64 = 11;
+const RM_F64_MIN: u64 = 12;
+const RM_F64_MAX: u64 = 13;
+const RM_FUNCTIONS: u64 = 15; // the first of those called like functions of the program
+const ARRAY_STORAGE: u64 = 16;
+const ARRAY_CAPACITY: u64 = 24;
+const KIND_ARRAY: u64 = 2;
+const KIND_REFERENCES: u64 = 3;
 
 // ---------------------------------------------------------------- limits
 const MAX_SOURCE: usize = 4194304;
@@ -433,6 +653,8 @@ const MAX_LABELS: u64 = 65536;
 const MAX_FIXES: u64 = 131072;
 const MAX_TEMPS: u64 = 8192;
 const MAX_DIGITS: u64 = 40;
+const MAX_TYPES: u64 = 4096;
+const MAX_TEMPLATES: u64 = 64;
 
 // ---------------------------------------------------------------- global variables
 const G_TOKEN: u64 = 0; // current token
@@ -506,11 +728,35 @@ const G_SCALE: u64 = 67;
 const G_IMMEDIATE: u64 = 68;
 const G_HELD: u64 = 69; // the variable that rax or xmm0 also holds,
 const G_HELD_AT: u64 = 70; // if the code ends here
-const G_ENTRY: u64 = 71; // entry point, from the start of the text
-const G_DIGITS: u64 = 72; // decimal digits of a number being read
-const G_REPAIR: u64 = 112; // the only correction of the error, if there is one: what it writes,
-const G_REPAIR_REMOVE: u64 = 113; // over how many bytes
-const G_SIZE: u64 = 114;
+const G_DIGITS: u64 = 71; // decimal digits of a number being read
+const G_TYPES: u64 = 111; // table of the types that are multiples of TY_MANAGED
+const G_TYPE_COUNT: u64 = 112;
+const G_LIBRARY: u64 = 113; // offset of the text of the library, in s
+const G_LIBRARY_END: u64 = 114;
+const G_IN_LIBRARY: u64 = 115; // 1 while reading it
+const G_LOADED: u64 = 116; // 1 when it was read
+const G_TOKENS_END: u64 = 117; // where its tokens go
+const G_MANAGED: u64 = 118; // 1 = the program needs managed memory
+const G_FACTS: u64 = 119; // variables known not to be null here, one bit each
+const G_FACT_BITS: u64 = 120;
+const G_ALIVE: u64 = 121; // 1 if the path can be reached, for the checker
+const G_YES: u64 = 122; // facts after the last expression checked, when it is true
+const G_NO: u64 = 123; // and when it is false
+const G_BREAK_FACTS: u64 = 124;
+const G_CONTINUE_FACTS: u64 = 125;
+const G_SHIELDS: u64 = 126; // list of values and changes, for the rule of ref parameters
+const G_BRACES: u64 = 127; // open braces in each open template
+const G_TEMPLATES: u64 = 191; // how many are open
+const G_MANAGED_AT: u64 = 192; // offset of the managed part of the runtime
+const G_CHECKED: u64 = 193; // 1 = generating the inside of checked
+const G_OVERFLOW: u64 = 194; // numbers of the errors that checked throws, or 0
+const G_DIVISION_BY_ZERO: u64 = 195;
+const G_OUT_OF_RANGE: u64 = 196;
+const G_ENTRY: u64 = 197; // entry point, from the start of the text
+const G_REPAIR: u64 = 198; // the only correction of the error, if there is one: what it writes,
+const G_REPAIR_REMOVE: u64 = 199; // over how many bytes,
+const G_REPAIR_AT: u64 = 200; // and where, or 0 = at the error
+const G_SIZE: u64 = 201;
 
 const REPAIR_NONE: u64 = 0;
 const REPAIR_MARK: u64 = 1; // ref

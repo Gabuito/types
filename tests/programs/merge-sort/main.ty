@@ -1,0 +1,47 @@
+function sorted(values: u32[]): u32[] {
+  if (values.length < 2) {
+    return values;
+  }
+  const middle = values.length / 2;
+  const left = sorted(values.slice(0, middle));
+  const right = sorted(values.slice(middle));
+  const result: u32[] = [];
+  let i: usize = 0;
+  let j: usize = 0;
+  while (i < left.length && j < right.length) {
+    if (left[i] <= right[j]) {
+      result.push(left[i]);
+      i++;
+    } else {
+      result.push(right[j]);
+      j++;
+    }
+  }
+  while (i < left.length) {
+    result.push(left[i]);
+    i++;
+  }
+  while (j < right.length) {
+    result.push(right[j]);
+    j++;
+  }
+  return result;
+}
+
+export function main(): void uses io.out {
+  const values: u32[] = [];
+  let seed: u64 = 1;
+  for (let i: u32 = 0; i < 1000000; i++) {
+    seed = seed * 48271 % 2147483647;
+    values.push(u32(seed));
+  }
+  const result = sorted(values);
+  let ordered = true;
+  let mix: u64 = 0;
+  for (let i: usize = 0; i < result.length; i++) {
+    ordered = ordered && (i === 0 || result[i - 1] <= result[i]);
+    mix = (mix * 31 + u64(result[i])) % 1000000007;
+  }
+  print(`${result.length} números em ordem: ${ordered}`);
+  print(`${result[0]} ${result[result.length / 2]} ${result[result.length - 1]} ${mix}`);
+}

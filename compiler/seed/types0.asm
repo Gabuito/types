@@ -473,6 +473,13 @@ read_source:
         js      no_source
         mov     rbx, rax
         mov     rdi, rax
+        lea     rsi, [path]
+        xor     edx, edx
+        xor     eax, eax                ; reading nothing fails only for a directory
+        syscall
+        test    rax, rax
+        js      no_source
+        mov     rdi, rbx
         xor     esi, esi
         mov     edx, 2
         mov     eax, 8                  ; lseek to the end

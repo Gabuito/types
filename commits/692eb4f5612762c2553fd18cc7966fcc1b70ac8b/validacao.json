@@ -1,0 +1,2336 @@
+{
+  "commit": "692eb4f5612762c2553fd18cc7966fcc1b70ac8b",
+  "tree": "80172ad3dac7e9941f0f4a4c812ff4df7414952b",
+  "date": "2026-12-24T09:10:06.209Z",
+  "approved": true,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "2 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "55 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": true,
+      "detail": "semente 9058051: 196 s"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": true,
+      "detail": "1324 s"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": true,
+      "detail": "1147 s"
+    }
+  ],
+  "results": [
+    {
+      "commit": "692eb4f5612762c2553fd18cc7966fcc1b70ac8b",
+      "date": "2026-12-24T08:50:57.246Z",
+      "platform": "linux-x64",
+      "machine": "Intel(R) Xeon(R) Processor @ 2.60GHz",
+      "compiler": "types com SHA-256 59ec819b0abd",
+      "compilerSha256": "59ec819b0abd7452b690e79676f9689f8eb999d3d5befa34503e2ba52f301ced",
+      "node": "v22.24.0",
+      "notes": [],
+      "checks": [
+        {
+          "id": "bodies/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "bodies/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "bodies/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "bodies/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "bodies/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "calculator/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "calculator/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "calculator/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "calculator/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "calculator/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "csv-sum/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "csv-sum/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "csv-sum/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "csv-sum/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "csv-sum/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "defects/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "defects/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "defects/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "grep/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "grep/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "grep/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "grep/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "grep/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "json-reader/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "json-reader/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "json-reader/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "json-reader/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "json-reader/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "life/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "life/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "life/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "life/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "life/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "merge-sort/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "merge-sort/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "merge-sort/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "merge-sort/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "merge-sort/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "primes/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "primes/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "primes/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "search-tree/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "search-tree/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "search-tree/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "search-tree/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "search-tree/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "text-columns/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "text-columns/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "text-columns/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "text-columns/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "text-columns/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "word-count/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "word-count/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "word-count/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "word-count/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "word-count/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/any-not-allowed",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/double-free",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/missing-try",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/use-after-free",
+          "subject": "types",
+          "status": "pass"
+        }
+      ],
+      "measures": [
+        {
+          "program": "bodies",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 546.5058245,
+          "spreadMs": 18.075327749999985,
+          "binaryBytes": 16296,
+          "compileMs": 335.790947,
+          "peakMemoryKb": 1768
+        },
+        {
+          "program": "calculator",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 122.07907900000001,
+          "spreadMs": 21.634280249999996,
+          "binaryBytes": 17160,
+          "compileMs": 112.706524,
+          "peakMemoryKb": 1896
+        },
+        {
+          "program": "crc32c",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 4716.3757135,
+          "spreadMs": 119.62050050000016,
+          "binaryBytes": 16208,
+          "compileMs": 104.572265,
+          "peakMemoryKb": 66932
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 794.3922145,
+          "spreadMs": 43.321382125000014,
+          "binaryBytes": 16208,
+          "compileMs": 296.096436,
+          "peakMemoryKb": 67048
+        },
+        {
+          "program": "csv-sum",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 124.46026599999999,
+          "spreadMs": 35.355166374999996,
+          "binaryBytes": 16928,
+          "compileMs": 113.724897,
+          "peakMemoryKb": 10344
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 3.4482945000000003,
+          "spreadMs": 0.594868,
+          "binaryBytes": 15880,
+          "compileMs": 52.884924,
+          "peakMemoryKb": 1252
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 143.516067,
+          "spreadMs": 15.073300250000003,
+          "binaryBytes": 16064,
+          "compileMs": 58.924015,
+          "peakMemoryKb": 1640
+        },
+        {
+          "program": "grep",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 71.432144,
+          "spreadMs": 12.736400500000002,
+          "binaryBytes": 16744,
+          "compileMs": 74.963781,
+          "peakMemoryKb": 6892
+        },
+        {
+          "program": "json-reader",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 338.281615,
+          "spreadMs": 78.87471987499998,
+          "binaryBytes": 21240,
+          "compileMs": 88.094703,
+          "peakMemoryKb": 68788
+        },
+        {
+          "program": "life",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 364.20385650000003,
+          "spreadMs": 19.142007250000006,
+          "binaryBytes": 16296,
+          "compileMs": 112.85671,
+          "peakMemoryKb": 1768
+        },
+        {
+          "program": "matmul",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 123.647436,
+          "spreadMs": 21.5876095,
+          "binaryBytes": 16232,
+          "compileMs": 102.021403,
+          "peakMemoryKb": 3576
+        },
+        {
+          "program": "merge-sort",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 256.1296415,
+          "spreadMs": 23.261559125000005,
+          "binaryBytes": 16296,
+          "compileMs": 79.932901,
+          "peakMemoryKb": 13288
+        },
+        {
+          "program": "primes",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 551.1325395,
+          "spreadMs": 97.07578000000004,
+          "binaryBytes": 16224,
+          "compileMs": 82.029766,
+          "peakMemoryKb": 20980
+        },
+        {
+          "program": "search-tree",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 612.536356,
+          "spreadMs": 39.91430037500004,
+          "binaryBytes": 16344,
+          "compileMs": 75.81288,
+          "peakMemoryKb": 13164
+        },
+        {
+          "program": "text-columns",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 29.808054499999997,
+          "spreadMs": 6.5807400000000005,
+          "binaryBytes": 16832,
+          "compileMs": 69.689726,
+          "peakMemoryKb": 1768
+        },
+        {
+          "program": "word-count",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 180.63460250000003,
+          "spreadMs": 22.047222500000004,
+          "binaryBytes": 16824,
+          "compileMs": 69.85458,
+          "peakMemoryKb": 11124
+        },
+        {
+          "program": "bodies",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 138.133758,
+          "spreadMs": 5.651695375000003,
+          "binaryBytes": 16144,
+          "compileMs": 230.909706,
+          "peakMemoryKb": 1768
+        },
+        {
+          "program": "calculator",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 87.2674125,
+          "spreadMs": 13.420743375,
+          "binaryBytes": 16816,
+          "compileMs": 177.310938,
+          "peakMemoryKb": 1896
+        },
+        {
+          "program": "crc32c",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 738.6423355,
+          "spreadMs": 11.009398874999988,
+          "binaryBytes": 16112,
+          "compileMs": 107.937729,
+          "peakMemoryKb": 67052
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 232.12906750000002,
+          "spreadMs": 25.03119875,
+          "binaryBytes": 16144,
+          "compileMs": 119.325508,
+          "peakMemoryKb": 67044
+        },
+        {
+          "program": "csv-sum",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 113.193393,
+          "spreadMs": 19.109045499999993,
+          "binaryBytes": 16632,
+          "compileMs": 132.073328,
+          "peakMemoryKb": 10356
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 3.5328749999999998,
+          "spreadMs": 0.6851397499999998,
+          "binaryBytes": 15880,
+          "compileMs": 52.411737,
+          "peakMemoryKb": 1252
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 74.49993599999999,
+          "spreadMs": 10.505326500000002,
+          "binaryBytes": 16040,
+          "compileMs": 83.385088,
+          "peakMemoryKb": 1640
+        },
+        {
+          "program": "grep",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 46.645287999999994,
+          "spreadMs": 6.999351375,
+          "binaryBytes": 16456,
+          "compileMs": 113.885638,
+          "peakMemoryKb": 6888
+        },
+        {
+          "program": "json-reader",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 275.7585355,
+          "spreadMs": 78.432311,
+          "binaryBytes": 20984,
+          "compileMs": 188.633309,
+          "peakMemoryKb": 68784
+        },
+        {
+          "program": "life",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 129.9152385,
+          "spreadMs": 9.283881750000006,
+          "binaryBytes": 16280,
+          "compileMs": 126.09363,
+          "peakMemoryKb": 1640
+        },
+        {
+          "program": "matmul",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 39.6230425,
+          "spreadMs": 2.1102497500000013,
+          "binaryBytes": 16112,
+          "compileMs": 126.958626,
+          "peakMemoryKb": 3576
+        },
+        {
+          "program": "merge-sort",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 124.001605,
+          "spreadMs": 13.698328250000003,
+          "binaryBytes": 16240,
+          "compileMs": 116.100086,
+          "peakMemoryKb": 13292
+        },
+        {
+          "program": "primes",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 306.52529849999996,
+          "spreadMs": 19.659587249999987,
+          "binaryBytes": 16160,
+          "compileMs": 104.00164,
+          "peakMemoryKb": 20976
+        },
+        {
+          "program": "search-tree",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 481.119592,
+          "spreadMs": 35.17031850000001,
+          "binaryBytes": 16232,
+          "compileMs": 109.95365,
+          "peakMemoryKb": 13180
+        },
+        {
+          "program": "text-columns",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 22.5451355,
+          "spreadMs": 5.608936125,
+          "binaryBytes": 16704,
+          "compileMs": 112.336484,
+          "peakMemoryKb": 1768
+        },
+        {
+          "program": "word-count",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 98.7157705,
+          "spreadMs": 12.357232874999994,
+          "binaryBytes": 16584,
+          "compileMs": 126.121625,
+          "peakMemoryKb": 11136
+        },
+        {
+          "program": "bodies",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 299.1880285,
+          "spreadMs": 74.89896925000002,
+          "peakMemoryKb": 61156
+        },
+        {
+          "program": "calculator",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 388.4071755,
+          "spreadMs": 48.487808375000014,
+          "peakMemoryKb": 80840
+        },
+        {
+          "program": "crc32c",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 2919.233983,
+          "spreadMs": 80.56848912499981,
+          "peakMemoryKb": 124828
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 458.65342799999996,
+          "spreadMs": 63.292254125,
+          "peakMemoryKb": 125048
+        },
+        {
+          "program": "csv-sum",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 711.1608269999999,
+          "spreadMs": 72.23989987499999,
+          "peakMemoryKb": 212964
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 54.0267485,
+          "spreadMs": 3.858901124999999,
+          "peakMemoryKb": 53260
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 342.22034399999995,
+          "spreadMs": 25.079724000000027,
+          "peakMemoryKb": 57876
+        },
+        {
+          "program": "grep",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 283.67386550000003,
+          "spreadMs": 43.274872375,
+          "peakMemoryKb": 114672
+        },
+        {
+          "program": "json-reader",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 667.2699685,
+          "spreadMs": 143.55242587500004,
+          "peakMemoryKb": 160496
+        },
+        {
+          "program": "life",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 472.458924,
+          "spreadMs": 27.736760625000016,
+          "peakMemoryKb": 94348
+        },
+        {
+          "program": "matmul",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 184.8745585,
+          "spreadMs": 39.222378750000004,
+          "peakMemoryKb": 63288
+        },
+        {
+          "program": "merge-sort",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 657.7795535,
+          "spreadMs": 66.94353974999996,
+          "peakMemoryKb": 169884
+        },
+        {
+          "program": "primes",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 459.8555,
+          "spreadMs": 28.31735649999999,
+          "peakMemoryKb": 78024
+        },
+        {
+          "program": "search-tree",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 932.7753075,
+          "spreadMs": 66.94380437499996,
+          "peakMemoryKb": 107796
+        },
+        {
+          "program": "text-columns",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 230.594356,
+          "spreadMs": 36.43548324999999,
+          "peakMemoryKb": 65444
+        },
+        {
+          "program": "word-count",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 871.713672,
+          "spreadMs": 95.22470612500001,
+          "peakMemoryKb": 273748
+        },
+        {
+          "program": "bodies",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 255.0007215,
+          "spreadMs": 29.526156499999985,
+          "binaryBytes": 41790,
+          "compileMs": 6.895336,
+          "peakMemoryKb": 264,
+          "instructions": 2466006237
+        },
+        {
+          "program": "calculator",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 205.341037,
+          "spreadMs": 48.94322725000001,
+          "binaryBytes": 45490,
+          "compileMs": 6.510423,
+          "peakMemoryKb": 4188,
+          "instructions": 1422162306
+        },
+        {
+          "program": "crc32c",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 2879.6354185,
+          "spreadMs": 71.67360274999987,
+          "binaryBytes": 11678,
+          "compileMs": 5.263084,
+          "peakMemoryKb": 65540,
+          "instructions": 9865011362
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 270.239959,
+          "spreadMs": 16.03303224999999,
+          "binaryBytes": 11538,
+          "compileMs": 3.578414,
+          "peakMemoryKb": 65536,
+          "instructions": 2147484575
+        },
+        {
+          "program": "csv-sum",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 167.1217115,
+          "spreadMs": 36.471790375,
+          "binaryBytes": 49215,
+          "compileMs": 8.071794,
+          "peakMemoryKb": 64580,
+          "instructions": 1043554152
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 2.7914715,
+          "spreadMs": 0.6204616249999999,
+          "binaryBytes": 10641,
+          "compileMs": 2.514327,
+          "peakMemoryKb": 264,
+          "instructions": 86
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 120.830914,
+          "spreadMs": 6.942889875000006,
+          "binaryBytes": 10801,
+          "compileMs": 3.300244,
+          "peakMemoryKb": 264,
+          "instructions": 742675435
+        },
+        {
+          "program": "grep",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 78.7829515,
+          "spreadMs": 4.5032675,
+          "binaryBytes": 32444,
+          "compileMs": 5.75123,
+          "peakMemoryKb": 23660,
+          "instructions": 703526226
+        },
+        {
+          "program": "json-reader",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 694.316092,
+          "spreadMs": 125.57419275000001,
+          "binaryBytes": 54195,
+          "compileMs": 6.702378,
+          "peakMemoryKb": 166308,
+          "instructions": 2220134891
+        },
+        {
+          "program": "life",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 402.80956100000003,
+          "spreadMs": 28.33267699999999,
+          "binaryBytes": 31980,
+          "compileMs": 7.995647,
+          "peakMemoryKb": 4312,
+          "instructions": 3322963016
+        },
+        {
+          "program": "matmul",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 93.90158,
+          "spreadMs": 18.849872999999995,
+          "binaryBytes": 12926,
+          "compileMs": 4.53656,
+          "peakMemoryKb": 2048,
+          "instructions": 683921320
+        },
+        {
+          "program": "merge-sort",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 314.182062,
+          "spreadMs": 29.863796000000008,
+          "binaryBytes": 29794,
+          "compileMs": 6.134075,
+          "peakMemoryKb": 30432,
+          "instructions": 1234217420
+        },
+        {
+          "program": "primes",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 346.905255,
+          "spreadMs": 29.586875124999978,
+          "binaryBytes": 11214,
+          "compileMs": 4.237873,
+          "peakMemoryKb": 19464,
+          "instructions": 756848001
+        },
+        {
+          "program": "search-tree",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 597.061691,
+          "spreadMs": 51.021712750000006,
+          "binaryBytes": 29539,
+          "compileMs": 7.125993,
+          "peakMemoryKb": 20236,
+          "instructions": 432019162
+        },
+        {
+          "program": "text-columns",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 61.3153295,
+          "spreadMs": 6.903165749999999,
+          "binaryBytes": 32804,
+          "compileMs": 7.096463,
+          "peakMemoryKb": 4228,
+          "instructions": 462030613
+        },
+        {
+          "program": "word-count",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 318.485587,
+          "spreadMs": 41.89890637499997,
+          "binaryBytes": 34818,
+          "compileMs": 5.080175,
+          "peakMemoryKb": 106496,
+          "instructions": 1381643925
+        },
+        {
+          "program": "bodies",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 250.396952,
+          "spreadMs": 23.69175525,
+          "peakMemoryKb": 1892
+        },
+        {
+          "program": "calculator",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 176.26761299999998,
+          "spreadMs": 42.779455999999996,
+          "peakMemoryKb": 4180
+        },
+        {
+          "program": "crc32c",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 2862.4856824999997,
+          "spreadMs": 70.93106812500014,
+          "peakMemoryKb": 65548
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 272.62111649999997,
+          "spreadMs": 17.252287999999993,
+          "peakMemoryKb": 65540
+        },
+        {
+          "program": "csv-sum",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 171.75958500000002,
+          "spreadMs": 33.60097062499999,
+          "peakMemoryKb": 64568
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 2.7481185,
+          "spreadMs": 0.5774585000000003,
+          "peakMemoryKb": 828
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 122.45207500000001,
+          "spreadMs": 17.848129250000007,
+          "peakMemoryKb": 828
+        },
+        {
+          "program": "grep",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 81.80898450000001,
+          "spreadMs": 6.710848124999998,
+          "peakMemoryKb": 23580
+        },
+        {
+          "program": "json-reader",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 717.807904,
+          "spreadMs": 115.73564025000002,
+          "peakMemoryKb": 166300
+        },
+        {
+          "program": "life",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 415.14056949999997,
+          "spreadMs": 33.726163625,
+          "peakMemoryKb": 4308
+        },
+        {
+          "program": "matmul",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 74.4433405,
+          "spreadMs": 22.6716635,
+          "peakMemoryKb": 2064
+        },
+        {
+          "program": "merge-sort",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 314.644603,
+          "spreadMs": 27.021827124999987,
+          "peakMemoryKb": 30428
+        },
+        {
+          "program": "primes",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 331.32509749999997,
+          "spreadMs": 33.364582625,
+          "peakMemoryKb": 19468
+        },
+        {
+          "program": "search-tree",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 601.009832,
+          "spreadMs": 69.24781874999996,
+          "peakMemoryKb": 20228
+        },
+        {
+          "program": "text-columns",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 65.87128200000001,
+          "spreadMs": 16.690108625,
+          "peakMemoryKb": 4240
+        },
+        {
+          "program": "word-count",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 291.14351999999997,
+          "spreadMs": 42.297481499999975,
+          "peakMemoryKb": 106476
+        }
+      ],
+      "problems": []
+    },
+    {
+      "commit": "692eb4f5612762c2553fd18cc7966fcc1b70ac8b",
+      "date": "2026-12-24T09:10:02.888Z",
+      "platform": "windows-x64-wine",
+      "machine": "Intel(R) Xeon(R) Processor @ 2.60GHz",
+      "compiler": "types com SHA-256 688a094d1eba",
+      "compilerSha256": "688a094d1ebae194c910321a2da626070d390106aad086af192c63cd896a9ece",
+      "node": "v22.24.0",
+      "notes": [],
+      "checks": [
+        {
+          "id": "bodies/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "bodies/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "bodies/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "bodies/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "calculator/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "calculator/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "calculator/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "calculator/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "csv-sum/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "csv-sum/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "csv-sum/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "csv-sum/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "defects/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "defects/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "grep/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "grep/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "grep/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "grep/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "json-reader/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "json-reader/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "json-reader/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "json-reader/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "life/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "life/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "life/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "life/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "merge-sort/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "merge-sort/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "merge-sort/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "merge-sort/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "primes/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "primes/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "search-tree/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "search-tree/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "search-tree/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "search-tree/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "text-columns/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "text-columns/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "text-columns/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "text-columns/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "word-count/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "word-count/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "word-count/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "word-count/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/any-not-allowed",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/double-free",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/missing-try",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/use-after-free",
+          "subject": "types",
+          "status": "pass"
+        }
+      ],
+      "measures": [
+        {
+          "program": "bodies",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 766.22758,
+          "spreadMs": 121.53474837499994,
+          "binaryBytes": 329880,
+          "compileMs": 489.020364
+        },
+        {
+          "program": "calculator",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 439.95216949999997,
+          "spreadMs": 78.96488699999998,
+          "binaryBytes": 331091,
+          "compileMs": 451.943636
+        },
+        {
+          "program": "crc32c",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 5520.984571999999,
+          "spreadMs": 250.16718249999985,
+          "binaryBytes": 250439,
+          "compileMs": 93.258839
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 947.2168795,
+          "spreadMs": 23.619119624999996,
+          "binaryBytes": 250439,
+          "compileMs": 108.777825
+        },
+        {
+          "program": "csv-sum",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 379.71569250000005,
+          "spreadMs": 70.94991687500001,
+          "binaryBytes": 330222,
+          "compileMs": 110.651744
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 42.160969,
+          "spreadMs": 4.989384375,
+          "binaryBytes": 118747,
+          "compileMs": 74.799737
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 211.56695150000002,
+          "spreadMs": 22.911060250000006,
+          "binaryBytes": 250409,
+          "compileMs": 92.163413
+        },
+        {
+          "program": "grep",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 120.870565,
+          "spreadMs": 22.630880750000003,
+          "binaryBytes": 255245,
+          "compileMs": 85.934973
+        },
+        {
+          "program": "json-reader",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 699.955504,
+          "spreadMs": 127.57588325000006,
+          "binaryBytes": 332679,
+          "compileMs": 138.76734
+        },
+        {
+          "program": "life",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 404.26406299999996,
+          "spreadMs": 29.57969212499998,
+          "binaryBytes": 251627,
+          "compileMs": 81.699884
+        },
+        {
+          "program": "matmul",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 131.6293645,
+          "spreadMs": 24.585512875,
+          "binaryBytes": 250969,
+          "compileMs": 96.333853
+        },
+        {
+          "program": "merge-sort",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 379.673423,
+          "spreadMs": 32.18244812500001,
+          "binaryBytes": 251451,
+          "compileMs": 90.701094
+        },
+        {
+          "program": "primes",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 503.05924300000004,
+          "spreadMs": 41.97475912499999,
+          "binaryBytes": 250422,
+          "compileMs": 84.292312
+        },
+        {
+          "program": "search-tree",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 767.8272135,
+          "spreadMs": 56.90572437499998,
+          "binaryBytes": 251541,
+          "compileMs": 87.492816
+        },
+        {
+          "program": "text-columns",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 123.11386250000001,
+          "spreadMs": 19.825715874999986,
+          "binaryBytes": 256073,
+          "compileMs": 93.445799
+        },
+        {
+          "program": "word-count",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 195.5731735,
+          "spreadMs": 22.042397625000007,
+          "binaryBytes": 253009,
+          "compileMs": 106.278951
+        },
+        {
+          "program": "bodies",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 202.3772185,
+          "spreadMs": 29.14625325,
+          "binaryBytes": 328737,
+          "compileMs": 254.132314
+        },
+        {
+          "program": "calculator",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 383.347303,
+          "spreadMs": 84.97039412500001,
+          "binaryBytes": 329720,
+          "compileMs": 306.805947
+        },
+        {
+          "program": "crc32c",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 811.957673,
+          "spreadMs": 35.560089625000046,
+          "binaryBytes": 250373,
+          "compileMs": 152.654627
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 357.073899,
+          "spreadMs": 38.4138605,
+          "binaryBytes": 250403,
+          "compileMs": 136.762584
+        },
+        {
+          "program": "csv-sum",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 348.23260000000005,
+          "spreadMs": 48.54396112499998,
+          "binaryBytes": 329054,
+          "compileMs": 135.933379
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 44.396267,
+          "spreadMs": 4.737052750000004,
+          "binaryBytes": 118747,
+          "compileMs": 78.200086
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 120.17970349999999,
+          "spreadMs": 15.97884175,
+          "binaryBytes": 250391,
+          "compileMs": 91.658481
+        },
+        {
+          "program": "grep",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 95.4400195,
+          "spreadMs": 15.516657375000001,
+          "binaryBytes": 253584,
+          "compileMs": 148.964257
+        },
+        {
+          "program": "json-reader",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 602.834088,
+          "spreadMs": 60.77665712500004,
+          "binaryBytes": 333559,
+          "compileMs": 257.764447
+        },
+        {
+          "program": "life",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 167.08972699999998,
+          "spreadMs": 37.48673212499999,
+          "binaryBytes": 251591,
+          "compileMs": 137.635955
+        },
+        {
+          "program": "matmul",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 79.082538,
+          "spreadMs": 4.934545749999998,
+          "binaryBytes": 251397,
+          "compileMs": 113.042802
+        },
+        {
+          "program": "merge-sort",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 254.3309205,
+          "spreadMs": 41.17821050000002,
+          "binaryBytes": 250903,
+          "compileMs": 113.53832
+        },
+        {
+          "program": "primes",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 325.284142,
+          "spreadMs": 20.60967875,
+          "binaryBytes": 250373,
+          "compileMs": 120.159821
+        },
+        {
+          "program": "search-tree",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 676.8015895,
+          "spreadMs": 78.144594875,
+          "binaryBytes": 250957,
+          "compileMs": 184.726549
+        },
+        {
+          "program": "text-columns",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 110.29610149999999,
+          "spreadMs": 13.332722375000003,
+          "binaryBytes": 254930,
+          "compileMs": 155.809742
+        },
+        {
+          "program": "word-count",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 145.5999945,
+          "spreadMs": 12.048087374999994,
+          "binaryBytes": 252353,
+          "compileMs": 123.765807
+        },
+        {
+          "program": "bodies",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 381.530925,
+          "spreadMs": 95.04544137500002,
+          "binaryBytes": 40448,
+          "compileMs": 52.301771
+        },
+        {
+          "program": "calculator",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 262.04087849999996,
+          "spreadMs": 42.975994374999985,
+          "binaryBytes": 44032,
+          "compileMs": 51.774993
+        },
+        {
+          "program": "crc32c",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 3393.6883325,
+          "spreadMs": 225.72201025000004,
+          "binaryBytes": 8192,
+          "compileMs": 47.613857
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 322.56843649999996,
+          "spreadMs": 26.628795999999994,
+          "binaryBytes": 8192,
+          "compileMs": 40.217149
+        },
+        {
+          "program": "csv-sum",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 222.831575,
+          "spreadMs": 21.65977737500002,
+          "binaryBytes": 47616,
+          "compileMs": 44.65321
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 42.404251,
+          "spreadMs": 4.577113124999997,
+          "binaryBytes": 7168,
+          "compileMs": 47.628011
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 170.2054005,
+          "spreadMs": 23.41389749999999,
+          "binaryBytes": 7680,
+          "compileMs": 41.30412
+        },
+        {
+          "program": "grep",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 146.851897,
+          "spreadMs": 24.865460125,
+          "binaryBytes": 31232,
+          "compileMs": 43.287803
+        },
+        {
+          "program": "json-reader",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 819.2298625,
+          "spreadMs": 50.88526687500007,
+          "binaryBytes": 52736,
+          "compileMs": 45.923009
+        },
+        {
+          "program": "life",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 440.385169,
+          "spreadMs": 23.589025374999977,
+          "binaryBytes": 30720,
+          "compileMs": 49.600572
+        },
+        {
+          "program": "matmul",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 111.2771995,
+          "spreadMs": 27.747461249999994,
+          "binaryBytes": 9728,
+          "compileMs": 48.760406
+        },
+        {
+          "program": "merge-sort",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 367.47022949999996,
+          "spreadMs": 29.545848500000005,
+          "binaryBytes": 28672,
+          "compileMs": 41.560419
+        },
+        {
+          "program": "primes",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 350.31683599999997,
+          "spreadMs": 29.1789,
+          "binaryBytes": 7680,
+          "compileMs": 45.292701
+        },
+        {
+          "program": "search-tree",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 699.8864365,
+          "spreadMs": 67.02553762499997,
+          "binaryBytes": 28160,
+          "compileMs": 52.718604
+        },
+        {
+          "program": "text-columns",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 143.21750600000001,
+          "spreadMs": 21.090696375000007,
+          "binaryBytes": 31232,
+          "compileMs": 43.011241
+        },
+        {
+          "program": "word-count",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 302.954738,
+          "spreadMs": 45.08848899999998,
+          "binaryBytes": 33280,
+          "compileMs": 47.571203
+        },
+        {
+          "program": "bodies",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 490.390084,
+          "spreadMs": 69.94977724999995
+        },
+        {
+          "program": "calculator",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 314.630812,
+          "spreadMs": 34.588635874999994
+        },
+        {
+          "program": "crc32c",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 3574.993977,
+          "spreadMs": 203.35841062500003
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 377.012756,
+          "spreadMs": 21.584632625000012
+        },
+        {
+          "program": "csv-sum",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 266.68946900000003,
+          "spreadMs": 35.945037124999985
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 78.770954,
+          "spreadMs": 8.205856375000003
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 203.659153,
+          "spreadMs": 26.197428625000015
+        },
+        {
+          "program": "grep",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 186.16114299999998,
+          "spreadMs": 23.851408875000004
+        },
+        {
+          "program": "json-reader",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 834.216637,
+          "spreadMs": 42.551376000000005
+        },
+        {
+          "program": "life",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 475.424329,
+          "spreadMs": 12.49961562499999
+        },
+        {
+          "program": "matmul",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 145.0993345,
+          "spreadMs": 24.74100962499999
+        },
+        {
+          "program": "merge-sort",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 406.33191250000004,
+          "spreadMs": 24.561250875000013
+        },
+        {
+          "program": "primes",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 383.17182,
+          "spreadMs": 38.387212000000005
+        },
+        {
+          "program": "search-tree",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 739.1361695,
+          "spreadMs": 52.40199412499999
+        },
+        {
+          "program": "text-columns",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 170.91683949999998,
+          "spreadMs": 19.148408625000002
+        },
+        {
+          "program": "word-count",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 347.5943325,
+          "spreadMs": 30.665858749999984
+        }
+      ],
+      "problems": []
+    }
+  ]
+}

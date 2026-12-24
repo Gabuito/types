@@ -339,7 +339,25 @@ function caseLike(m: ref readonly u64[], type: u64, inner: u64): u64 {
       entry = m[entry + CS_NEXT];
     }
   }
+  const union: u64 = entry === 0 ? unionLike(m, type, inner) : 0;
+  if (union !== 0) { // the one in the same place
+    let other: u64 = m[typeRecord(m, union) + TR_CASES];
+    entry = m[typeRecord(m, type) + TR_CASES];
+    while (m[other + CS_TYPE] !== inner) {
+      other = m[other + CS_NEXT];
+      entry = m[entry + CS_NEXT];
+    }
+  }
   return entry;
+}
+
+// The union where this case is written, if it may turn out to be the same as the other, or 0.
+function unionLike(m: ref readonly u64[], type: u64, inner: u64): u64 {
+  let link: u64 = m[typeRecord(m, inner) + TR_TEMPLATE] !== 0 ? 0 : m[typeRecord(m, inner) + TR_UNIONS];
+  while (link !== 0 && !isSameType(m, m[link + 1], type)) {
+    link = m[link];
+  }
+  return link === 0 ? 0 : m[link + 1];
 }
 
 // ---------------------------------------------------------------- collections and functions
@@ -844,6 +862,9 @@ function meets(m: ref readonly u64[], type: u64, record: u64): boolean {
       field = m[field + FD_NEXT];
     }
     return field === 0;
+  }
+  if (limited === LIMITED_ERROR || limited === LIMITED_EFFECT) { // no type is a list of them
+    return false;
   }
   const has: u64 = limitOf(m, type);
   if (has !== NONE) {

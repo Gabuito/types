@@ -134,6 +134,16 @@ if (!process.argv.includes("--seed")) {
     check(`limite: 33 parâmetros de tipo que são ${word}`, passing(33), 3);
   }
 
+  // Uma correção com os nomes de todos os parâmetros não pode passar do espaço da mensagem.
+  const long = join(folder, "long.ty");
+  for (const [count, size, fixed] of [[4, 200, true], [4, 300, false], [270, 994, false]] as const) {
+    const names = list(count, (i) => `p${i}${"x".repeat(size - 2 - String(i).length)}: u8`, ", ");
+    writeFileSync(long, `function f(g: (${names}) => u8): void { const h: (${list(count + 1, (i) => `a${i}: u8`, ", ")}) => u8 = g; }\n${main("")}`);
+    const { exit, stdout } = launch([compiler, "check", long, "--json"]);
+    const report = JSON.parse(stdout || "{}");
+    expect(`correção com ${count} nomes de ${size} letras`, [exit, report.code, "fix" in report], [1, "T0302", fixed]);
+  }
+
   // O erro de número 60 em uma mensagem com --json.
   const file = join(folder, "errors.ty");
   for (const last of [59, 60, 61]) {
@@ -234,6 +244,25 @@ function used(): void { hidden(() => print("x")); hidden(() => { }); }
     signature: head + (throws.length ? ` throws ${throws.join(" | ")}` : "") + (uses.length ? ` uses ${uses.join(", ")}` : ""), throws, uses, deduced }));
   expect("signatures", command("signatures", file), [0, full.map((f) => `${f.at}: ${f.signature}\n`).join("")]);
   expect("signatures --json", command("signatures", file, "--json"), [0, full.map((f) => `${JSON.stringify(f)}\n`).join("")]);
+
+  // Um texto como tipo tem aspas, que o JSON escreve com \\.
+  const quoted = join(folder, "quoted.ty");
+  const signature = 'function f<T extends { readonly kind: "circle" }>(x: T, y: () => void): void';
+  writeFileSync(quoted, `${signature} { }\n${main("")}`);
+  expect("signatures --json com aspas", JSON.parse((command("signatures", quoted, "--json")[1] as string).split("\n")[0]!).signature, signature);
+  expect("signatures com aspas", (command("signatures", quoted)[1] as string).split("\n")[0], `${quoted}:1:1: ${signature}`);
+
+  // Um literal que só passa adiante o que outra função lança, e um que muda um objeto novo, com um de fora dentro.
+  const passing = join(folder, "passing.ty");
+  writeFileSync(passing, `interface P { n: u8; }
+interface G { owner: P; items: u32[]; }
+function run<E extends Error, F extends Effect>(f: () => void throws E uses F): void throws E uses F { let n: u32 = 0; const g = () => { n++; try f(); }; try g(); }
+function other<Wrong extends Error>(p: P): void { const h = () => { const g: G = { owner: p, items: [] }; g.items.push(42); }; h(); }
+${main("")}`);
+  expect("signatures de um literal que passa erros", (command("signatures", passing)[1] as string).split("\n").filter((line) => line.includes("//")),
+    [`${passing}:3:130: () => void throws E uses F // in run, alters: n`]);
+  const literal = (command("signatures", passing, "--json")[1] as string).split("\n").find((line) => line.includes("literal\":"))!;
+  expect("signatures de um literal que passa erros, --json", [JSON.parse(literal).throws, JSON.parse(literal).uses, JSON.parse(literal).deduced], [["E"], ["F"], ["throws", "uses"]]);
 
   // Os literais que alteram variáveis de fora, uma linha para cada forma de alterar.
   const literals = join(folder, "literals.ty");

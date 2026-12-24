@@ -2,7 +2,9 @@
 // funções, que as recebem, e que as guardam em interfaces, vetores e Map, com throws e uses genéricos.
 // Este arquivo sabe, em cada ponto, quais erros e efeitos são possíveis, e escreve o programa com
 // exatamente esses. Ele precisa ser aceito e dar a mesma saída que a versão em JavaScript. Depois um
-// erro ou efeito é retirado de um dos lugares que o declaram, e o programa precisa ser recusado.
+// erro ou efeito é retirado de um dos lugares que o declaram, e o programa precisa ser recusado. Também
+// é recusado quando um valor já criado, como o que uma função genérica devolveu, recebe depois uma função
+// que faz mais do que o tipo dele diz.
 // Uso: node compiler/test/fuzz-passing.ts [--seed N] [--count N] [--wine] [--keep PASTA] [--work PASTA] [--compiler ARQUIVO]
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -27,7 +29,7 @@ type Shape =
   | { k: "item" }
   | { k: "type"; name: string } // um parâmetro de tipo
   | { k: "func"; params: Shape[]; errors: string[]; effects: string[]; of: Shape }
-  | { k: "box" | "maker" | "list" | "map"; of: Shape }
+  | { k: "box" | "cell" | "maker" | "list" | "map"; of: Shape }
   | { k: "held"; name: string; of: Shape }; // uma interface sem parâmetros, só para este tipo
 type Func = Shape & { k: "func" };
 interface Value {
@@ -63,6 +65,7 @@ class Generator {
   state: number;
   names = 0;
   sites = 0; // lugares de onde um erro ou efeito pode ser retirado
+  wrongs = 0; // instruções que entregam uma função a um lugar que não a aceita
   generics: Generic[] = [];
   top: string[] = [];
   topJs: string[] = [];
@@ -105,6 +108,7 @@ class Generator {
       case "type":
       case "held": return shape.name;
       case "box": return `Box<${this.text(shape.of, site)}>`;
+      case "cell": return `Cell<${this.text(shape.of, site)}>`;
       case "maker": return `Maker<${this.text(shape.of, site)}>`;
       case "list": return `(${this.text(shape.of, site)})[]`;
       case "map": return `Map<string, ${this.text(shape.of, site)}>`;
@@ -220,7 +224,52 @@ class Generator {
     return args;
   }
 
+  // Este lugar aceita a função. Sem lists, pode aceitar uma que faz mais, nela ou dentro dela.
+  takes(wanted: Shape, found: Shape, lists = true): boolean {
+    if (lists) return this.bind({ name: "", types: [], params: [wanted], errors: [], effects: [], result: ITEM }, [found]) !== null;
+    const bare = (shape: Shape): Shape => {
+      const inner = "of" in shape ? { ...shape, of: bare(shape.of) } : shape;
+      return inner.k === "func" ? { ...inner, params: inner.params.map(bare), errors: [], effects: [] } : inner;
+    };
+    return this.key(bare(wanted)) === this.key(bare(found));
+  }
+  // Depois de criado, um valor recebe outra função: guardada nele ou como argumento dele.
+  give(body: Body) {
+    if (this.chance(15)) { // só valores do mesmo tipo podem ser comparados
+      const a = this.some(body, "box", "cell", "maker", "list", "map");
+      const others = body.values.filter((v) => a && v !== a && v.shape.k === a.shape.k && this.takes(a.shape, v.shape, false));
+      if (!a || !others.length) return;
+      const b = this.pick(others);
+      const line = `  const ${this.name("w")} = ${a.name} === ${b.name};`;
+      body.ty.push(this.key(a.shape) === this.key(b.shape) ? line : `\u0003${this.wrongs++}|${line}\u0004`);
+      return;
+    }
+    const holder = this.some(body, "cell", "list", "map", "func");
+    if (!holder) return;
+    const { shape } = holder;
+    if (shape.k === "func") { // só o errado: o certo já é uma chamada comum
+      const i = shape.params.length ? this.below(shape.params.length) : -1;
+      const found = body.values.filter((v) => i >= 0 && !this.takes(shape.params[i]!, v.shape) && this.takes(shape.params[i]!, v.shape, false));
+      const args = this.args(body, shape);
+      if (!found.length || !args) return;
+      args[i] = this.pick(found);
+      const call = this.called(shape.errors, `${holder.name}(${args.map((a) => a.name).join(", ")})`);
+      body.ty.push(`\u0003${this.wrongs++}|  const ${this.name("w")} = () => ${call};\u0004`);
+      return;
+    }
+    const set = (name: string) => ({ cell: `.f = ${name}`, list: `.push(${name})`, map: `.set("a", ${name})` })[shape.k as "cell" | "list" | "map"];
+    const right = body.values.filter((v) => this.takes(shape.of, v.shape));
+    const wrong = body.values.filter((v) => !this.takes(shape.of, v.shape) && this.takes(shape.of, v.shape, false));
+    if (right.length && this.chance(50)) {
+      const { name } = this.pick(right);
+      body.ty.push(`  ${holder.name}${set(name)};`);
+      body.js.push(`  ${holder.name}${set(name)};`);
+    }
+    if (wrong.length) body.ty.push(`\u0003${this.wrongs++}|  ${holder.name}${set(this.pick(wrong).name)};\u0004`);
+  }
+
   step(body: Body) {
+    if (body.depth === 0 && this.chance(20)) this.give(body); // em uma genérica, os valores podem vir de um parâmetro sem ref
     const v = this.pick(body.values);
     if (this.size(v.shape) > 9) return;
     const how = this.below(100);
@@ -246,6 +295,8 @@ class Generator {
       this.keep(body, { ...f.shape, params: [f.shape] }, `(g: ${this.text(f.shape)}) => ${this.called(f.shape.errors, "g()")}`, "(g) => g()");
     } else if (how < 45) {
       this.keep(body, { k: "box", of: v.shape }, `{ f: ${v.name} }`, `{ f: ${v.name} }`, true);
+    } else if (how < 46) {
+      this.keep(body, { k: "cell", of: v.shape }, `{ f: ${v.name} }`, `{ f: ${v.name} }`, true);
     } else if (how < 49) {
       this.keep(body, { k: "maker", of: v.shape }, `{ make: () => ${v.name} }`, `{ make: () => ${v.name} }`, true);
     } else if (how < 53) {
@@ -257,9 +308,9 @@ class Generator {
       this.top.push(`interface ${name} { readonly f: ${this.text(v.shape, true)}; }`);
       this.keep(body, { k: "held", name, of: v.shape }, `{ f: ${v.name} }`, `{ f: ${v.name} }`, true);
     } else if (how < 70) {
-      const holder = this.some(body, "box", "maker", "list", "map", "held");
+      const holder = this.some(body, "box", "cell", "maker", "list", "map", "held");
       if (!holder) return;
-      const [ty, js] = { box: [".f"], held: [".f"], maker: [".make()"], list: ["[0]"], map: ['.get("a")!', '.get("a")'] }[holder.shape.k] as [string, string?];
+      const [ty, js] = { box: [".f"], cell: [".f"], held: [".f"], maker: [".make()"], list: ["[0]"], map: ['.get("a")!', '.get("a")'] }[holder.shape.k] as [string, string?];
       this.keep(body, holder.shape.of, holder.name + ty, holder.name + (js ?? ty));
     } else if (how < 74) { // um tipo que permite mais do que a função faz
       const f = this.some(body, "func");
@@ -330,7 +381,7 @@ class Generator {
 
   program(): [string, string] {
     this.top.push(...[...ERRORS, "Spare"].map((e) => `class ${e} extends Error {}`));
-    this.top.push("interface Item { readonly name: string; }", "interface Box<T> { readonly f: T; }", "interface Maker<T> { readonly make: () => T; }");
+    this.top.push("interface Item { readonly name: string; }", "interface Box<T> { readonly f: T; }", "interface Cell<T> { f: T; }", "interface Maker<T> { readonly make: () => T; }");
     const body: Body = { values: [], ty: [], js: [], errors: new Set(), effects: new Set(), depth: 0 };
     for (let n = 2 + this.below(3); n > 0; n--) {
       const name = this.name("leaf");
@@ -355,8 +406,9 @@ class Generator {
   }
 }
 
-// O programa sem o erro ou efeito de número dropped, ou inteiro, com -1.
-function render(text: string, dropped: number): string {
+// O programa sem o erro ou efeito de número dropped e com a instrução errada de número wrong. -1: nenhum.
+function render(text: string, dropped: number, wrong = -1): string {
+  text = text.replace(/\u0003(\d+)\|([^\u0004]*)\u0004\n?/g, (_, n: string, line: string) => (Number(n) === wrong ? `${line}\n` : ""));
   for (let before = ""; before !== text; ) {
     before = text;
     text = text.replace(/\u0001([\w.-]+)\|([^\u0001\u0002]*)\u0002/g, (_, words: string, list: string) => {
@@ -377,6 +429,7 @@ const launch = (command: string[]) => run(wine ? [...wine.prefix, wine.loader, .
 const first = Number(options.seed);
 const count = Number(options.count);
 const refused: { [code: string]: number } = {};
+let given = 0;
 let failures = 0;
 for (let seed = first; seed < first + count && failures < 5; seed++) {
   const generator = new Generator(seed);
@@ -401,6 +454,15 @@ for (let seed = first; seed < first + count && failures < 5; seed++) {
     if (checked.exit !== 1 || !code) problem = `esperado: recusado, porque falta ${marked.match(new RegExp(`\\w[\\w.]*(?=#${dropped}\\b)`))} em uma declaração\n  obtido:   código ${checked.exit ?? checked.failure}, ${checked.stderr.slice(0, 300)}`;
     else refused[code] = (refused[code] ?? 0) + 1;
   }
+  for (let n = 0; n < 3 && !problem && generator.wrongs; n++) {
+    const wrong = generator.below(generator.wrongs);
+    writeFileSync(file, render(marked, -1, wrong));
+    const checked = launch([compiler, "check", file]);
+    if (checked.exit !== 1 || !checked.stderr.includes(" T0302 ")) {
+      const line = marked.match(new RegExp(`\\u0003${wrong}\\|([^\\u0004]*)`))![1]!.trim();
+      problem = `esperado: T0302, por causa de ${line}\n  obtido:   código ${checked.exit ?? checked.failure}, ${checked.stderr.slice(0, 300)}`;
+    } else given++;
+  }
   if (problem) {
     failures++;
     console.log(`FALHOU semente ${seed}: ${file}\n  ${problem}`);
@@ -410,5 +472,5 @@ for (let seed = first; seed < first + count && failures < 5; seed++) {
   }
 }
 if (!failures && !options.keep) rmSync(folder, { recursive: true, force: true });
-console.log(`${count} programas a partir da semente ${first}: ${failures} falhas; recusados: ${JSON.stringify(refused)}`);
+console.log(`${count} programas a partir da semente ${first}: ${failures} falhas; recusados: ${JSON.stringify(refused)}, e ${given} por uma função entregue depois`);
 process.exit(failures ? 1 : 0);

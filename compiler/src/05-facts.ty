@@ -201,13 +201,14 @@ function setFact(m: ref u64[], symbol: u64, value: u64, found: u64): void throws
   if (hasTexts(m, type)) {
     const record: u64 = typeRecord(m, type);
     const from: u64 = value !== 0 && m[value + N_KIND] === E_NAME ? m[value + N_D] : 0;
-    const same: boolean = from !== 0 && m[from + Y_KIND] === SY_LOCAL && withoutNull(m[from + Y_TYPE]) === type && m[from + Y_FACT] !== 0;
+    const same: boolean = from !== 0 && m[from + Y_KIND] === SY_LOCAL && isSameType(m, withoutNull(m[from + Y_TYPE]), type) && m[from + Y_FACT] !== 0;
     const text: u64 = value !== 0 && m[value + N_KIND] === E_INT && m[record + TR_KIND] === TR_LITERALS ? m[value + N_VALUE] : 0;
     const inner: u64 = withoutNull(found);
+    const only: u64 = isUnion(m, type) && isInterface(m, inner) ? caseLike(m, type, inner) : 0;
     let order: u64 = 0;
     for (let entry: u64 = m[record + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
       const possible: boolean = same ? isPossible(m, from, order) : text !== 0 ? literalOf(m, m[entry + CS_NAME]) === text
-        : !isInterface(m, inner) || m[entry + CS_TYPE] === inner;
+        : only === 0 || entry === only;
       if (!possible) {
         known = try withFact(ref m, known, first + 1 + order);
       }
@@ -618,7 +619,7 @@ function checkChanges(m: ref u64[]): void throws Rejected | Limit {
 }
 
 // 1 if the literal f changes what is reached through this variable from outside, as if it were a
-// parameter without ref. Only what is written in f counts.
+// parameter without ref: compareLevels has the rule. Only what is written in f counts.
 function alters(m: ref u64[], list: u64, f: u64, symbol: u64): u64 throws Limit {
   clearShields(ref m, 0);
   m[symbol + Y_SHIELD] = 1;
@@ -631,9 +632,10 @@ function alters(m: ref u64[], list: u64, f: u64, symbol: u64): u64 throws Limit 
       }
     }
   }
+  const type: u64 = withoutNull(m[symbol + Y_TYPE]);
+  const mark: u64 = try markReached(ref m, type);
   for (let entry: u64 = list; entry !== 0; entry = m[entry + H_NEXT]) {
-    const changed: u64 = m[entry + H_NODE];
-    if (m[entry + H_KIND] === FLOW_CHANGE && isInside(m, m[entry + H_FUNCTION], f) && levels(ref m, changed) === 0) {
+    if (isInside(m, m[entry + H_FUNCTION], f) && isForbidden(ref m, entry, mark)) {
       return 1;
     }
   }
@@ -692,17 +694,65 @@ function compareLevels(m: ref u64[], list: u64, root: u64, end: u64): u64 throws
       }
     }
   }
-  const mark: u64 = m[G_REACH] + 1;
-  m[G_REACH] = mark;
-  try reachTypes(ref m, root, mark);
+  const mark: u64 = try markReached(ref m, root);
   for (let entry: u64 = list; entry !== end; entry = m[entry + H_NEXT]) {
-    const changed: u64 = m[entry + H_NODE];
-    if (m[entry + H_KIND] === FLOW_CHANGE && levels(ref m, changed) === 0
-      && m[typeRecord(m, withoutNull(m[changed + N_TYPE])) + TR_REACHED] === mark) {
+    if (isForbidden(ref m, entry, mark)) {
       return entry;
     }
   }
   return end;
+}
+
+// This entry changes something read-only, whose type has the mark.
+function isForbidden(m: ref u64[], entry: u64, mark: u64): boolean {
+  const changed: u64 = m[entry + H_NODE];
+  return m[entry + H_KIND] === FLOW_CHANGE && levels(ref m, changed) === 0 && isReached(m, withoutNull(m[changed + N_TYPE]), mark);
+}
+
+// The type has the mark, or one that differs only in what its functions may do has it: both can
+// be of the same object.
+function isReached(m: ref readonly u64[], type: u64, mark: u64): boolean {
+  if (m[typeRecord(m, type) + TR_REACHED] === mark) {
+    return true;
+  }
+  if (!holdsFunction(m, type)) {
+    return false;
+  }
+  for (let i: u64 = m[G_TYPE_COUNT]; i > 0; i--) {
+    const other: u64 = i * TY_MANAGED;
+    if (m[typeRecord(m, other) + TR_REACHED] === mark && (isSameType(m, type, other)
+      || (isInterface(m, type) && isUnion(m, other) && unionLike(m, other, type) !== 0))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The type is made with one of a function.
+function holdsFunction(m: ref readonly u64[], type: u64): boolean {
+  const kind: u64 = kindOf(m, withoutNull(type));
+  if (kind === NONE || kind === TR_FUNCTIONAL) {
+    return kind === TR_FUNCTIONAL;
+  }
+  const record: u64 = typeRecord(m, withoutNull(type));
+  if (kind === TR_ARRAY || kind === TR_COLLECTION) {
+    const inner: u64 = m[record + (kind === TR_ARRAY ? TR_ELEMENT : TR_VALUES)];
+    return inner !== 0 && holdsFunction(m, inner);
+  }
+  const union: u64 = m[record + TR_TEMPLATE] === 0 ? m[record + TR_UNIONS] : 0; // of a case written in it
+  let link: u64 = m[(union === 0 ? record : typeRecord(m, m[union + 1])) + TR_ARGUMENTS];
+  while (link !== 0 && !holdsFunction(m, m[link + AR_TYPE])) {
+    link = m[link + AR_NEXT];
+  }
+  return link !== 0;
+}
+
+// Gives a new mark to the types that this one reaches. Returns it.
+function markReached(m: ref u64[], root: u64): u64 throws Limit {
+  const mark: u64 = m[G_REACH] + 1;
+  m[G_REACH] = mark;
+  try reachTypes(ref m, root, mark);
+  return mark;
 }
 
 // Marks the types of all objects and arrays that a value of this type can refer to, with itself.

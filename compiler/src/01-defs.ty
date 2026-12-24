@@ -718,6 +718,7 @@ const F_SIZE: u64 = 52;
 const FUNCTION_TYPE: u64 = 1;
 const FUNCTION_LITERAL: u64 = 2;
 const FUNCTION_JOINED: u64 = 3; // may do what others do: only for its errors and effects
+const FUNCTION_CLOSED: u64 = 4; // the same, but nothing else can be added to what it does
 
 // a variable from outside that a literal uses
 const CP_NEXT: u64 = 0;
@@ -1056,7 +1057,9 @@ const G_TAGS: u64 = 434; // address of the constants of the errors without field
 const G_IN_CHECKED: u64 = 435; // 1 = inside checked, and not in a literal there
 const G_RELAX: u64 = 436; // how functions that cite errors or effects are made from those of generic ones, or 0
 const G_RELAX_ENTRY: u64 = 437; // the entry of the call
-const G_SIZE: u64 = 438;
+const G_STATEMENT: u64 = 438; // expression that is a whole statement, so it may have no value
+const G_LOCALS: u64 = 439; // names of the variables that the parser can see
+const G_SIZE: u64 = 440;
 
 const RELATED_DECLARED: u64 = 0;
 const RELATED_MOVED: u64 = 1;

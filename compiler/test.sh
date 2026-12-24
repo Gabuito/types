@@ -34,6 +34,9 @@ start 5-genericos generics.ts
 wait
 start 5-colisoes collisions.ts
 wait
+start 5-compatibilidade compatible.ts --seed "$seed"
+start 5-metodos methods.ts
+wait
 start 6-programas-wine programs.ts --wine
 start 7-aleatorios-wine fuzz.ts --wine --seed $((seed + 1000)) --count 100
 start 8-sistema-wine host.ts --wine
@@ -45,6 +48,7 @@ start 8-gramaticas-wine grammars.ts --wine --seed "$((seed + 1000))"
 wait
 start 8-colisoes-wine collisions.ts --wine
 wait
+start 8-metodos-wine methods.ts --wine
 wait
 start 8-numeros-wine numbers.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-gerenciados-wine fuzz-managed.ts --wine --seed "$((seed + 1000))" --count 100

@@ -2,9 +2,8 @@
 
 Types-2 acrescenta ao [Types-1](types-1.md) o que falta para modelar dados e reaproveitar código: uniões, funções como valores, genéricos, `Map`, `Set` e erros com campos. Este documento é normativo e só diz o que muda. O que ele não menciona continua como em Types-1 e [Types-0](types-0.md).
 
-- Todo programa Types-1 válido é um programa Types-2 válido, com o mesmo resultado, com uma exceção: [comparações que parecem uma chamada genérica](#comparações-que-parecem-uma-chamada-genérica). Elas passam a ser recusadas e nunca mudam de sentido em silêncio. Nenhuma palavra nova é reservada.
+- Todo programa Types-1 válido é um programa Types-2 válido, com o mesmo resultado, com duas exceções, que passam a ser recusadas e nunca mudam de sentido em silêncio: [comparações que parecem uma chamada genérica](#comparações-que-parecem-uma-chamada-genérica) e o uso, dentro de um `case` de um `catch (e)`, de [uma variável de fora com o nome `e`](#10-erros-com-campos). Nenhuma palavra nova é reservada.
 - O que não está em nenhum dos três documentos é recusado, nunca aceito com outro significado.
-- **Os exemplos ainda não foram compilados**, porque não há compilador de Types-2. A implementação compila todos eles como testes, e este aviso sai quando passarem.
 
 ## 1. Exemplo
 
@@ -438,6 +437,7 @@ for (const person of people) {
 - O `switch` do `catch` mantém os códigos de Types-0: um erro que falta é `T0504`, não `T0316`.
 - `throw e;`, dentro de um `case`, lança de novo o mesmo erro, com os casos possíveis ali. Fora de um `catch`, ou com outro nome, é `T0302`.
 - `e` não pode ser usada de outra forma: `T0302`.
+- Dentro do `catch`, `e` esconde uma variável de fora com o mesmo nome, que em Types-1 continuava visível. Usá-la ali é `T0302`. Se ela tem um campo `kind`, `e.kind` dentro de um `case` é `T0202`, no `e`, com a declaração de fora em `related`: em Types-1, o valor seria o da outra variável. A saída é outro nome no `catch`. O `switch (e.kind)` do próprio `catch` não muda, e o `e` de um `catch` de fora não conta como essa variável.
 
 ## 11. Conveniências
 

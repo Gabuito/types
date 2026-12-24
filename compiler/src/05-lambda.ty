@@ -206,7 +206,7 @@ function checkLambda(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   const written: u64 = m[n + N_C];
   const result: u64 = expected === 0 ? NONE : m[expected + F_RESULT];
   const asked: boolean = expected !== 0 && !isUndecided(m, result);
-  if (written !== NONE && asked && written !== result) {
+  if (written !== NONE && asked && !isSameType(m, written, result)) {
     const at: u64 = m[n + N_AT];
     try reject(ref m, 302, at, "this function returns %1t, expected %2t", written, result, 0);
   }
@@ -232,9 +232,12 @@ function takeParameters(m: ref u64[], n: u64, expected: u64): void throws Reject
         try reject(ref m, 304, at, "nothing here tells the type of %1n: write it, as in `(%1m: u32) => ...`", name, 0, 0);
       }
       m[parameter + Y_TYPE] = type;
-    } else if (given !== 0 && !isUndecided(m, type) && m[parameter + Y_TYPE] !== type) {
+    } else if (given !== 0 && !isUndecided(m, type) && !isSameType(m, m[parameter + Y_TYPE], type)) {
       const written: u64 = m[parameter + Y_TYPE];
       try reject(ref m, 302, at, "%1n is %2t, but the function expected here receives %3t", name, written, type);
+    } else if (given !== 0 && !isUndecided(m, type)) {
+      const written: u64 = m[parameter + Y_TYPE];
+      try demandSame(ref m, type, written, at);
     }
     if (given !== 0 && m[given + Y_REF] !== m[parameter + Y_REF]) {
       const marked: boolean = m[parameter + Y_REF] !== 0;
@@ -379,6 +382,7 @@ function checkShort(m: ref u64[], f: u64): void throws Rejected | Limit {
     try checkStatement(ref m, statement);
   } else if (m[f + F_RESULT] === NONE) {
     const context: u64 = defaultType(m, f, value);
+    m[G_STATEMENT] = value;
     const type: u64 = try checkExpression(ref m, value, context);
     try deduceResult(ref m, value, type);
     if (type === TY_VOID) {
@@ -547,9 +551,10 @@ function demand(m: ref u64[], found: u64, wanted: u64, at: u64): void throws Lim
     try demandLess(ref m, from, to, at);
     try demandInside(ref m, from, to, at);
   } else if (isUnion(m, to) && isInterface(m, from)) {
-    const entry: u64 = caseLike(m, to, from);
+    const union: u64 = caseOfType(m, to, from) === 0 ? unionLike(m, to, from) : 0;
+    const entry: u64 = union === 0 ? caseLike(m, to, from) : 0;
     const type: u64 = entry === 0 ? from : m[entry + CS_TYPE];
-    try demandSame(ref m, from, type, at);
+    try demandSame(ref m, union === 0 ? from : union, union === 0 ? type : to, at);
   } else {
     try demandSame(ref m, from, to, at);
   }

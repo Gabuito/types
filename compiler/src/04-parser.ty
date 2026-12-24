@@ -209,7 +209,7 @@ function parseFunction(m: ref u64[]): void throws Rejected | Limit {
       try rejectFunction(ref m, 307, f, "%1n cannot have type parameters");
     }
     m[f + F_ABSTRACT] = 1;
-    try parseTypeParameters(ref m, f + F_PARAMETERS);
+    try parseTypeParameters(ref m, f + F_PARAMETERS, true);
   }
   try expect(ref m, P_LPAREN);
   if (peek(m) !== P_RPAREN) {
@@ -275,6 +275,8 @@ function parseFunction(m: ref u64[]): void throws Rejected | Limit {
       m[G_TOKEN] = closing(m, m[G_TOKEN]);
     } else {
       m[G_PARSING] = f;
+      m[G_LOCALS] = 0;
+      try showParameters(ref m, f);
       const body: u64 = try parseBlock(ref m);
       m[f + F_BODY] = body;
     }
@@ -366,9 +368,10 @@ function parseParameter(m: ref u64[], f: u64, isRaw: boolean): void throws Rejec
       m[symbol + Y_CONST] = CONST_PARAMETER;
     }
     if (marked) {
-      if (isParameter(m, type) && limitOf(m, type) !== LIMITED_FIELDS) {
+      const base: u64 = withoutNull(type);
+      if (isParameter(m, base) && limitOf(m, base) !== LIMITED_FIELDS) {
         m[G_TOKEN] = mark;
-        try rejectToken(ref m, 302, "%1k before the name needs an object, and %2t can be something else: give it a limit with fields", type);
+        try rejectToken(ref m, 302, "%1k before the name needs an object, and %2t can be something else: give it a limit with fields", base);
       }
       if (!isManaged(type) || isLiterals(m, withoutNull(type)) || isFunctional(m, withoutNull(type))) {
         m[G_TOKEN] = mark;
@@ -504,6 +507,7 @@ function parseBlock(m: ref u64[]): u64 throws Rejected | Limit {
   }
   try deeper(ref m);
   const block: u64 = try newNode(ref m, S_BLOCK);
+  const locals: u64 = m[G_LOCALS];
   advance(ref m);
   let last: u64 = 0;
   while (peek(m) !== P_RBRACE) {
@@ -512,6 +516,7 @@ function parseBlock(m: ref u64[]): u64 throws Rejected | Limit {
     last = statement;
   }
   advance(ref m);
+  m[G_LOCALS] = locals;
   m[G_DEPTH] -= 1;
   return block;
 }
@@ -638,6 +643,7 @@ function parseWhile(m: ref u64[]): u64 throws Rejected | Limit {
 
 function parseFor(m: ref u64[]): u64 throws Rejected | Limit {
   const loop: u64 = try newNode(ref m, S_LOOP);
+  const locals: u64 = m[G_LOCALS];
   advance(ref m);
   try expect(ref m, P_LPAREN);
   if (peek(m) !== P_SEMICOLON) {
@@ -658,6 +664,7 @@ function parseFor(m: ref u64[]): u64 throws Rejected | Limit {
   try expect(ref m, P_RPAREN);
   const body: u64 = try parseBlock(ref m);
   m[loop + N_D] = body;
+  m[G_LOCALS] = locals;
   return loop;
 }
 
@@ -689,8 +696,14 @@ function parseEach(m: ref u64[]): u64 throws Rejected | Limit {
   const array: u64 = try parseExpression(ref m);
   m[loop + N_A] = array;
   try expect(ref m, P_RPAREN);
+  const locals: u64 = m[G_LOCALS];
+  const first: u64 = m[loop + N_VALUE];
+  try showLocal(ref m, first);
+  const second: u64 = m[loop + N_B];
+  try showLocal(ref m, second);
   const body: u64 = try parseBlock(ref m);
   m[loop + N_D] = body;
+  m[G_LOCALS] = locals;
   return loop;
 }
 
@@ -715,12 +728,14 @@ function parseSwitch(m: ref u64[]): u64 throws Rejected | Limit {
     try expect(ref m, P_COLON);
     const block: u64 = try newNode(ref m, S_BLOCK);
     m[statement + N_C] = block;
+    const locals: u64 = m[G_LOCALS];
     last = 0;
     while (peek(m) !== P_RBRACE) {
       const inner: u64 = try parseStatement(ref m);
       append(ref m, block + N_A, last, inner);
       last = inner;
     }
+    m[G_LOCALS] = locals;
   }
   try expect(ref m, P_RBRACE);
   m[G_DEPTH] -= 1;
@@ -754,6 +769,8 @@ function parseTry(m: ref u64[]): u64 throws Rejected | Limit {
   try expectName(ref m, W_KIND);
   try expect(ref m, P_RPAREN);
   try expect(ref m, P_LBRACE);
+  const locals: u64 = m[G_LOCALS];
+  try showLocal(ref m, name);
   let last: u64 = 0;
   while (peek(m) !== P_RBRACE) {
     const first: u64 = m[G_TOKEN];
@@ -767,6 +784,7 @@ function parseTry(m: ref u64[]): u64 throws Rejected | Limit {
     append(ref m, statement + N_B, last, clause);
     last = clause;
   }
+  m[G_LOCALS] = locals;
   advance(ref m);
   try expect(ref m, P_RBRACE);
   m[G_DEPTH] -= 1;
@@ -806,6 +824,7 @@ function parseCase(m: ref u64[], values: boolean): u64 throws Rejected | Limit {
   // the statements of a case form a block
   const block: u64 = try newNode(ref m, S_BLOCK);
   m[clause + N_B] = block;
+  const locals: u64 = m[G_LOCALS];
   last = 0;
   while (peek(m) !== KW_CASE && peek(m) !== P_RBRACE && !(values && peek(m) === KW_DEFAULT)) {
     const statement: u64 = try parseStatement(ref m);
@@ -813,6 +832,7 @@ function parseCase(m: ref u64[], values: boolean): u64 throws Rejected | Limit {
     last = statement;
     m[clause + N_FLAG] = 1;
   }
+  m[G_LOCALS] = locals;
   return clause;
 }
 
@@ -837,6 +857,7 @@ function parseDeclaration(m: ref u64[]): u64 throws Rejected | Limit {
   try expect(ref m, P_ASSIGN);
   const value: u64 = try parseExpression(ref m);
   m[statement + N_A] = value;
+  try showLocal(ref m, name);
   return statement;
 }
 
@@ -883,6 +904,10 @@ function parseBindings(m: ref u64[], constant: boolean): u64 throws Rejected | L
   const value: u64 = try parseExpression(ref m);
   m[whole + N_A] = value;
   m[whole + N_AT] = m[value + N_AT];
+  for (let one: u64 = m[whole + N_NEXT]; one !== 0; one = m[one + N_NEXT]) {
+    const name: u64 = m[one + N_VALUE];
+    try showLocal(ref m, name);
+  }
   return group;
 }
 
@@ -1090,6 +1115,8 @@ function parseLambda(m: ref u64[], chosen: boolean): u64 throws Rejected | Limit
     }
   }
   try expect(ref m, P_ARROW);
+  const locals: u64 = m[G_LOCALS];
+  try showParameters(ref m, f);
   if (peek(m) === P_LBRACE) {
     const body: u64 = try parseBlock(ref m);
     m[f + F_BODY] = body;
@@ -1098,6 +1125,7 @@ function parseLambda(m: ref u64[], chosen: boolean): u64 throws Rejected | Limit
     const body: u64 = try parseValue(ref m, chosen);
     m[f + F_BODY] = body;
   }
+  m[G_LOCALS] = locals;
   m[f + F_LAST] = m[G_TOKEN];
   return lambda;
 }
@@ -1279,7 +1307,7 @@ function rejectArguments(m: ref u64[], start: u64): void throws Rejected {
   const length: u64 = m[opening - T_SIZE + T_POS] + m[opening - T_SIZE + T_LEN] - pos;
   const from: u64 = m[first + T_POS];
   const size: u64 = m[last + T_POS] + m[last + T_LEN] - from;
-  if (m[last] === K_NAME) {
+  if (m[last] === K_NAME && m[after] === P_COMMA) {
     m[G_REPAIR] = REPAIR_ENCLOSE;
     m[G_REPAIR_AT] = m[first + T_AT];
     m[G_REPAIR_REMOVE] = size;
@@ -1361,48 +1389,28 @@ function callsGeneric(m: ref u64[]): boolean {
   return (name === W_PARSE || m[m[G_NAMES] + name * NM_SIZE + NM_GENERIC] !== 0) && !declaresLocal(m, name);
 }
 
-// The function being read declares a variable or parameter with this name before this point.
+// A variable or parameter with this name can be seen from this point.
 function declaresLocal(m: ref readonly u64[], name: u64): boolean {
-  let pattern: u64 = 0; // where the names of let { a, b: c } or const [k, v] end
-  for (let token: u64 = m[m[G_PARSING] + F_FIRST]; token < m[G_TOKEN]; token += T_SIZE) {
-    const next: u64 = token + T_SIZE;
-    if ((m[token] === KW_LET || m[token] === KW_CONST) && (m[next] === P_LBRACE || m[next] === P_LBRACKET)) {
-      pattern = closing(m, next);
-    }
-    if (m[token] === K_NAME && m[token + T_VALUE] === name) {
-      const before: u64 = m[token - T_SIZE];
-      const after: u64 = m[next];
-      if (before === KW_LET || before === KW_CONST || (token < pattern && after !== P_COLON)
-        || (after === P_COLON && (before === P_LPAREN || before === P_COMMA || before === KW_REF)) || isLiteralName(m, token)) {
-        return true;
-      }
-    }
+  let local: u64 = m[G_LOCALS];
+  while (local !== 0 && m[local + 1] !== name) {
+    local = m[local];
   }
-  return false;
+  return local !== 0;
 }
 
-// This name is a parameter without a type of a literal, as in (a, b) => a.
-function isLiteralName(m: ref readonly u64[], first: u64): boolean {
-  let token: u64 = first + T_SIZE;
-  if (m[token] === P_ARROW) {
-    return true;
+// From here on, until the parser goes back to the list that it had, a variable has this name.
+function showLocal(m: ref u64[], name: u64): void throws Limit {
+  const local: u64 = try take(ref m, 2);
+  m[local] = m[G_LOCALS];
+  m[local + 1] = name;
+  m[G_LOCALS] = local;
+}
+
+function showParameters(m: ref u64[], f: u64): void throws Limit {
+  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    const name: u64 = m[parameter + Y_NAME];
+    try showLocal(ref m, name);
   }
-  if (m[token] !== P_COMMA && m[token] !== P_RPAREN) {
-    return false;
-  }
-  let depth: u64 = 0;
-  while (m[token] !== K_END && (depth !== 0 || m[token] !== P_RPAREN)) {
-    const kind: u64 = m[token];
-    if (kind === P_LPAREN || kind === P_LBRACE || kind === P_LBRACKET) {
-      depth++;
-    } else if (depth === 0 && (kind === P_RBRACE || kind === P_RBRACKET || kind === P_SEMICOLON)) {
-      return false;
-    } else if (kind === P_RPAREN || kind === P_RBRACE || kind === P_RBRACKET) {
-      depth--;
-    }
-    token += T_SIZE;
-  }
-  return m[token] === P_RPAREN && m[token + T_SIZE] === P_ARROW;
 }
 
 // Adds an expression to the list of a node, which ends at last. Returns its link.

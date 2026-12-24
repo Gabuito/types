@@ -103,8 +103,52 @@ function checkRethrow(m: ref u64[], n: u64): void throws Rejected | Limit {
   throwsHere(ref m, errors);
 }
 
-function rejectCaught(m: ref u64[], n: u64): void throws Rejected {
+// What the name of a catch hides: a variable, constant or function declared outside, or 0.
+function hiddenBy(m: ref readonly u64[], caught: u64): u64 {
+  let other: u64 = caught;
+  while (other !== 0 && m[other + Y_CAUGHT] !== 0) {
+    other = m[other + Y_OUTER];
+  }
+  return other !== 0 ? other : globalSymbol(m, m[caught + Y_NAME]);
+}
+
+function rejectCaught(m: ref u64[], n: u64, caught: u64): void throws Rejected {
+  const other: u64 = hiddenBy(m, caught);
+  if (other !== 0) {
+    const line: u64 = m[other + Y_AT];
+    relate(ref m, other);
+    try rejectNode(ref m, 302, n, "in this `catch`, %1n is the error and hides the %1n declared on line %2l: give one of them another name", line, 0);
+  }
   try rejectNode(ref m, 302, n, "%1n can only be used in `%1m.kind`, to read the fields of the error, and in `throw %1m`", 0, 0);
+}
+
+// In Types-1 the name of a catch was not a variable, so e.name was a member of an e declared
+// outside. Such a program must not change in silence.
+function checkHidden(m: ref u64[], n: u64, name: u64): void throws Rejected {
+  const caught: u64 = m[n + N_KIND] === E_NAME && m[n + N_VALUE] !== 0 ? find(m, m[n + N_VALUE]) : 0;
+  if (caught === 0 || m[caught + Y_CAUGHT] === 0) {
+    return;
+  }
+  const other: u64 = hiddenBy(m, caught);
+  if (other === 0 || m[other + Y_KIND] !== SY_LOCAL) {
+    return;
+  }
+  if (name === W_KIND) {
+    const type: u64 = m[other + Y_TYPE];
+    if (!isLinear(type) && isInterface(m, withoutNull(type)) && fieldNamed(m, withoutNull(type), name) !== 0) {
+      const line: u64 = m[other + Y_AT];
+      relate(ref m, other);
+      try rejectNode(ref m, 202, n, "in this `catch`, %1n is the error and hides the %1n declared on line %2l, which also has `kind`: give one of them another name", line, 0);
+    }
+    return;
+  }
+  let error: u64 = m[typeRecord(m, m[caught + Y_TYPE]) + TR_CASES];
+  while (error !== 0 && (m[error + CS_TYPE] === 0 || fieldNamed(m, m[error + CS_TYPE], name) === 0)) {
+    error = m[error + CS_NEXT];
+  }
+  if (error === 0) {
+    try rejectCaught(ref m, n, caught);
+  }
 }
 
 // The variable of the catch, for one of its cases.

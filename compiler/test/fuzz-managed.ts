@@ -315,6 +315,7 @@ interface Func {
 
 const functionType = (f: Func): Type => ({ k: "func", params: f.params.map((p) => p.type), result: f.result! });
 let passed = 0; // nomes de função usados como valor
+let chained = 0; // métodos chamados com ?.
 
 // No lugar de uma variável que não pode ser usada em um trecho.
 const HIDDEN: Variable = { name: "", type: { k: "texts", name: "?", texts: [] }, frozen: true, writable: false };
@@ -540,15 +541,15 @@ class Generator {
     if (of.k === "int" && of.name === "usize" && roll < 5) {
       if (this.chance(60)) {
         const [a, b] = [this.expr(STRING, depth - 1, false), this.expr(STRING, depth - 1, false)];
-        if (this.chance(50)) return { ty: `${this.receiver(a)}.indexOf(${b.ty})`, js: `H.indexOf(${a.js}, ${b.js})`, fails: join2(a, b) };
+        if (this.chance(50)) return { ty: this.method(this.receiver(a), `indexOf(${b.ty})`, true), js: `H.indexOf(${a.js}, ${b.js})`, fails: join2(a, b) };
         const from = this.expr(USIZE, 1, true);
-        return { ty: `${this.receiver(a)}.indexOf(${b.ty}, ${from.ty})`, js: `H.indexOf(${a.js}, ${b.js}, ${from.js})`, fails: join2(a, b, from) };
+        return { ty: this.method(this.receiver(a), `indexOf(${b.ty}, ${from.ty})`, true), js: `H.indexOf(${a.js}, ${b.js}, ${from.js})`, fails: join2(a, b, from) };
       }
       const element = this.chance(50) ? STRING : this.scalar();
       const list = this.place(array(element), false, 1);
       if (list) {
         const value = this.expr(element, 1, true);
-        return { ty: `${list.ty}.indexOf(${value.ty})`, js: `H.find(${list.js}, ${value.js})`, fails: join2(list, value) };
+        return { ty: this.method(list.ty, `indexOf(${value.ty})`, true), js: `H.find(${list.js}, ${value.js})`, fails: join2(list, value) };
       }
     }
     if (roll > 6 && this.chance(60)) {
@@ -556,12 +557,12 @@ class Generator {
       if (maps.length) {
         const v = this.pick(maps);
         const key = this.expr((v.type as { key: Type }).key, 1, true);
-        return { ty: `${v.name}.get(${key.ty})`, js: `H.get(${v.name}, ${key.js})`, fails: key.fails };
+        return { ty: this.method(v.name, `get(${key.ty})`, true), js: `H.get(${v.name}, ${key.js})`, fails: key.fails };
       }
       const list = this.place(array(of), mutable, 1);
       if (list) {
         const f = this.lambda(this.chance(70) ? [of] : [of, USIZE], BOOLEAN, 2, this.chance(50));
-        return { ty: `${this.receiver(list)}.find(${f.ty})`, js: `H.first(${list.js}, ${f.js}, null)`, fails: join2(list, f) };
+        return { ty: this.method(this.receiver(list), `find(${f.ty})`, true), js: `H.first(${list.js}, ${f.js}, null)`, fails: join2(list, f) };
       }
     }
     if (roll > 5 && this.chance(60)) { // ?.
@@ -604,6 +605,12 @@ class Generator {
       return p.ref ? { ...value, ty: `ref ${value.ty}` } : value;
     });
     return { ty: `${f.name}(${args.map((a) => a.ty).join(", ")})`, js: `${f.name}(${args.map((a) => a.js).join(", ")})`, fails: join2(...args) };
+  }
+  // Às vezes por ?., de um valor que só o tipo diz que pode ser null.
+  method(receiver: string, call: string, mayBeNull = false) {
+    if (!this.chance(12)) return `${receiver}.${call}`;
+    chained++;
+    return `maybe(${receiver})?.${call}${mayBeNull ? "" : "!"}`;
   }
   receiver(e: Expr) {
     return /^[\w."]*$/.test(e.ty) ? e.ty : `(${e.ty})`;
@@ -704,7 +711,7 @@ class Generator {
       if (list) {
         const start = this.expr(type, 1, false);
         const f = this.lambda([type, list[1]], type, 2, this.chance(50));
-        return { ty: `${list[0].ty}.reduce(${f.ty}, ${start.ty})`, js: `H.reduce(${list[0].js}, ${f.js}, ${start.js})`, fails: join2(start, f) };
+        return { ty: this.method(list[0].ty, `reduce(${f.ty}, ${start.ty})`), js: `H.reduce(${list[0].js}, ${f.js}, ${start.js})`, fails: join2(start, f) };
       }
     }
     if (t === "i32" && roll < 25) {
@@ -787,7 +794,7 @@ class Generator {
       if (found.length) {
         const v = this.pick(found);
         const key = this.expr((v.type as { key: Type }).key, 1, true);
-        return { ty: `${v.name}.has(${key.ty})`, js: `${v.name}.has(${key.js})`, fails: key.fails };
+        return { ty: this.method(v.name, `has(${key.ty})`), js: `${v.name}.has(${key.js})`, fails: key.fails };
       }
     }
     if (roll < 33 && this.literals < 2) {
@@ -795,7 +802,7 @@ class Generator {
       if (list) {
         const f = this.lambda([list[1]], BOOLEAN, 2, this.chance(50));
         const how = this.pick(["some", "every"]);
-        return { ty: `${list[0].ty}.${how}(${f.ty})`, js: `H.${how}(${list[0].js}, ${f.js})`, fails: "L" };
+        return { ty: this.method(list[0].ty, `${how}(${f.ty})`), js: `H.${how}(${list[0].js}, ${f.js})`, fails: "L" };
       }
     }
     if (roll < 36) {
@@ -813,17 +820,17 @@ class Generator {
       const [a, b] = [this.expr(STRING, depth - 1, false), this.expr(STRING, depth - 1, false)];
       if (this.chance(25)) {
         const at = this.expr(USIZE, 1, true);
-        return { ty: `${this.receiver(a)}.startsWith(${b.ty}, ${at.ty})`, js: `H.startsWith(${a.js}, ${b.js}, ${at.js})`, fails: join2(a, b, at) };
+        return { ty: this.method(this.receiver(a), `startsWith(${b.ty}, ${at.ty})`), js: `H.startsWith(${a.js}, ${b.js}, ${at.js})`, fails: join2(a, b, at) };
       }
       const [ty, js] = this.pick([["includes", "includes"], ["startsWith", "startsWith"], ["endsWith", "endsWith"]]);
-      return { ty: `${this.receiver(a)}.${ty}(${b.ty})`, js: `${a.js}.${js}(${b.js})`, fails: join2(a, b) };
+      return { ty: this.method(this.receiver(a), `${ty}(${b.ty})`), js: `${a.js}.${js}(${b.js})`, fails: join2(a, b) };
     }
     if (roll < 48) {
       const element = this.chance(50) ? STRING : this.scalar();
       const list = this.place(array(element), false, 1);
       if (list) {
         const value = this.expr(element, 1, true);
-        return { ty: `${list.ty}.includes(${value.ty})`, js: `H.has(${list.js}, ${value.js})`, fails: join2(list, value) };
+        return { ty: this.method(list.ty, `includes(${value.ty})`), js: `H.has(${list.js}, ${value.js})`, fails: join2(list, value) };
       }
     }
     if (roll < 65) {
@@ -882,7 +889,7 @@ class Generator {
     if (roll < 63) {
       const list = this.expr(array(STRING), depth - 1, false);
       const by = this.expr(STRING, 0, false);
-      if (!/^\(?\[/.test(list.ty)) return { ty: `${this.receiver(list)}.join(${by.ty})`, js: `small(${list.js}.join(${by.js}))`, fails: join2(list, by) };
+      if (!/^\(?\[/.test(list.ty)) return { ty: this.method(this.receiver(list), `join(${by.ty})`), js: `small(${list.js}.join(${by.js}))`, fails: join2(list, by) };
     }
     const s = this.expr(STRING, depth - 1, false);
     const on = this.receiver(s);
@@ -893,16 +900,16 @@ class Generator {
     if (roll < 73) {
       const [a, b] = [count(6), count(12)];
       return this.chance(50)
-        ? { ty: `${on}.slice(${a.ty})`, js: `H.slice(${s.js}, ${a.js})`, fails: join2(s, a) }
-        : { ty: `${on}.slice(${a.ty}, ${b.ty})`, js: `H.slice(${s.js}, ${a.js}, ${b.js})`, fails: join2(s, a, b) };
+        ? { ty: this.method(on, `slice(${a.ty})`), js: `H.slice(${s.js}, ${a.js})`, fails: join2(s, a) }
+        : { ty: this.method(on, `slice(${a.ty}, ${b.ty})`), js: `H.slice(${s.js}, ${a.js}, ${b.js})`, fails: join2(s, a, b) };
     }
     if (roll < 81) {
       const [ty, js] = this.pick([["trim", "trim"], ["toUpperCase", "upper"], ["toLowerCase", "lower"]]);
-      return { ty: `${on}.${ty}()`, js: `H.${js}(${s.js})`, fails: s.fails };
+      return { ty: this.method(on, `${ty}()`), js: `H.${js}(${s.js})`, fails: s.fails };
     }
     if (roll < 86) {
       const n = count(5);
-      return { ty: `${on}.repeat(${n.ty})`, js: `H.repeat(${s.js}, ${n.js})`, fails: join2(s, n) };
+      return { ty: this.method(on, `repeat(${n.ty})`), js: `H.repeat(${s.js}, ${n.js})`, fails: join2(s, n) };
     }
     if (roll < 94) {
       const start = this.chance(50);
@@ -911,7 +918,7 @@ class Generator {
       return { ty: `${on}.${start ? "padStart" : "padEnd"}(${n.ty}${by ? `, ${by.ty}` : ""})`, js: `H.pad(${s.js}, ${n.js}, ${by ? by.js : '" "'}, ${start})`, fails: join2(s, n, ...(by ? [by] : [])) };
     }
     const [a, b] = [this.expr(STRING, 0, true), this.expr(STRING, depth - 1, true)];
-    return { ty: `${on}.replaceAll(${a.ty}, ${b.ty})`, js: `H.replace(${s.js}, ${a.js}, ${b.js})`, fails: join2(s, a, b) };
+    return { ty: this.method(on, `replaceAll(${a.ty}, ${b.ty})`), js: `H.replace(${s.js}, ${a.js}, ${b.js})`, fails: join2(s, a, b) };
   }
   object(type: Type & { k: "object" }, depth: number, typed: boolean): Expr {
     // sem contexto, só por uma função que o cria
@@ -931,37 +938,37 @@ class Generator {
     const roll = this.below(100);
     if (depth > 0 && type.of.k === "string" && roll < 30) {
       const [s, by] = [this.expr(STRING, depth - 1, false), this.expr(STRING, 0, true)];
-      return { ty: `${this.receiver(s)}.split(${by.ty})`, js: `H.split(${s.js}, ${by.js})`, fails: join2(s, by) };
+      return { ty: this.method(this.receiver(s), `split(${by.ty})`), js: `H.split(${s.js}, ${by.js})`, fails: join2(s, by) };
     }
     if (depth > 0 && roll > 60 && this.chance(50) && this.literals < 2) {
       const kind = this.below(4);
       const source = this.someArray(false);
       if (kind === 0 && source) {
         const f = this.lambda(this.chance(70) ? [source[1]] : [source[1], USIZE], type.of, depth, true);
-        return { ty: `${source[0].ty}.map(${f.ty})`, js: `H.map(${source[0].js}, ${f.js})`, fails: "L" };
+        return { ty: this.method(source[0].ty, `map(${f.ty})`), js: `H.map(${source[0].js}, ${f.js})`, fails: "L" };
       }
       const list = this.place(type, mutable, 1);
       if (kind === 1 && list) {
         const f = this.lambda([type.of], BOOLEAN, 2, this.chance(50));
-        return { ty: `${list.ty}.filter(${f.ty})`, js: `H.filter(${list.js}, ${f.js})`, fails: join2(list, f) };
+        return { ty: this.method(list.ty, `filter(${f.ty})`), js: `H.filter(${list.js}, ${f.js})`, fails: join2(list, f) };
       }
       const colls = this.scope.filter((v) => !(mutable && v.frozen) && ((v.type.k === "map" && (same(v.type.key, type.of) || same(v.type.value, type.of))) || (v.type.k === "set" && same(v.type.key, type.of))));
       if (kind === 2 && colls.length) {
         const v = this.pick(colls);
         const how = v.type.k === "map" && same(v.type.key, type.of) ? "keys" : "values";
-        return { ty: `${v.name}.${how}()`, js: `[...${v.name}.${how}()]`, fails: "" };
+        return { ty: this.method(v.name, `${how}()`), js: `[...${v.name}.${how}()]`, fails: "" };
       }
       if (list && typed) {
         const more = this.expr(type.of, depth - 1, true, true);
         const other = this.chance(50) ? this.place(type, mutable, 1) : null;
-        return { ty: `[...${list.ty}, ${more.ty}${other ? `, ...${other.ty}` : ""}]`, js: `[...${list.js}, ${more.js}${other ? `, ...${other.js}` : ""}]`, fails: join2(list, more, ...(other ? [other] : [])) };
+        return { ty: `[...${list.ty}, ${more.ty}${other ? `, ...${other.ty}` : ""}]`, js: `small([...${list.js}, ${more.js}${other ? `, ...${other.js}` : ""}])`, fails: join2(list, more, ...(other ? [other] : [])) };
       }
     }
     if (roll < 45) {
       const list = this.place(type, mutable, 1);
       if (list) {
         const [a, b] = [this.below(4), this.below(9)];
-        return { ty: `${list.ty}.slice(${a}, ${b})`, js: `H.slice(${list.js}, ${a}n, ${b}n)`, fails: list.fails };
+        return { ty: this.method(list.ty, `slice(${a}, ${b})`), js: `H.slice(${list.js}, ${a}n, ${b}n)`, fails: list.fails };
       }
     }
     if (roll < 60 || !typed) {
@@ -1083,7 +1090,7 @@ class Generator {
         const value = this.expr(of, 2, true, true);
         const [m, id] = this.mark();
         const place = this.name("i");
-        this.put(`if (${v.name}.length > 0) { ${v.name}${m}[${index.ty}] = ${value.ty}; }`, `if (${v.name}.length > 0) { const ${place} = ${index.js}, x = ${value.js}; ${v.name}[H.at(${v.name}, ${place}, ${id})] = x; }`);
+        this.put(`if (${v.name}.length > 0) { ${v.name}${m}[${index.ty}] = ${value.ty}; }`, `if (${v.name}.length > 0) { const list = ${v.name}, ${place} = ${index.js}, x = ${value.js}; list[H.at(list, ${place}, ${id})] = x; }`);
       }
       return;
     }
@@ -1407,6 +1414,7 @@ class Generator {
     for (const union of this.unions) this.ty.push(`type ${union.name} = ${union.cases.map((c) => c.name).join(" | ")};`);
     this.ty.push("interface Box<T> { value: T; more: T[]; }");
     this.ty.push("function same<T extends Nullable>(x: T): T { return x; }");
+    this.ty.push("function maybe<T>(x: T): T | null { return x; }");
     this.ty.push("function choose<T extends Nullable>(a: T, b: T, first: boolean): T { return first ? a : b; }");
     this.ty.push("function count<T>(list: readonly T[], f: (x: T) => boolean uses io.out): usize { let n: usize = 0; for (const x of list) { if (f(x)) { n++; } } return n; }");
     this.ty.push("function group<K extends Key, V>(keys: readonly K[], value: V): Map<K, V> { const made = new Map<K, V>(); for (const key of keys) { made.set(key, value); } return made; }");
@@ -1520,5 +1528,5 @@ for (let seed = first; done < count && failures < 5; seed++) {
   }
 }
 if (!failures && !options.keep) rmSync(folder, { recursive: true, force: true });
-console.log(`${done} programas a partir da semente ${first}: ${failures} falhas; ${passed} nomes de função como valor; finais: ${JSON.stringify(seen)}`);
+console.log(`${done} programas a partir da semente ${first}: ${failures} falhas; ${passed} nomes de função como valor; ${chained} métodos com ?.; finais: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

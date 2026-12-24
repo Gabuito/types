@@ -474,10 +474,8 @@ function checkStatement(m: ref u64[], n: u64): void throws Rejected | Limit {
   if (kind === S_ASSIGN) {
     try checkAssign(ref m, n);
   } else if (kind === S_EXPRESSION) {
+    m[G_STATEMENT] = a;
     const type: u64 = try checkExpression(ref m, a, 0);
-    if (type === withNull(TY_VOID) && m[a + N_KIND] === E_CHAIN) {
-      return;
-    }
     if (isLinear(type)) { // an own result cannot be ignored
       try unexpected(ref m, a, type, "found %1t, which must be kept in a `const` or given to another function");
     }
@@ -995,7 +993,7 @@ function assignVariable(m: ref u64[], n: u64): void throws Rejected | Limit {
     try rejectNode(ref m, 201, place, "%1n is not declared", 0, 0);
   }
   if (m[symbol + Y_CAUGHT] !== 0) {
-    try rejectCaught(ref m, place);
+    try rejectCaught(ref m, place, symbol);
   }
   const kind: u64 = m[symbol + Y_KIND];
   if (kind === SY_CONST || (kind === SY_LOCAL && m[symbol + Y_CONST] !== 0)) {
@@ -1132,6 +1130,11 @@ function isWrappable(m: ref readonly u64[], n: u64, found: u64, expected: u64): 
   }
   const f: u64 = functionOf(m, found);
   const wanted: u64 = functionOf(m, withoutNull(expected));
+  const symbol: u64 = m[n + N_D];
+  if (m[symbol + Y_CONST] === 0 && (m[symbol + Y_NODE] === 0 || isAssigned(m, symbol))) {
+    return false; // the literal would call what the variable holds then
+  }
+  let size: u64 = 0;
   if (m[f + F_COUNT] >= m[wanted + F_COUNT] || m[f + F_RESULT] !== m[wanted + F_RESULT] || !doesLess(m, f, wanted)) {
     return false;
   }
@@ -1139,12 +1142,28 @@ function isWrappable(m: ref readonly u64[], n: u64, found: u64, expected: u64): 
   for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
     const name: u64 = m[parameter + Y_NAME];
     if (m[parameter + Y_TYPE] !== m[given + Y_TYPE] || m[parameter + Y_REF] !== 0 || m[given + Y_REF] !== 0
-      || name === 0 || name === m[n + N_VALUE] || m[m[G_NAMES] + name * NM_SIZE + NM_LEN] > MAX_MESSAGE) {
+      || name === 0 || name === m[n + N_VALUE]) {
+      return false;
+    }
+    size += m[m[G_NAMES] + name * NM_SIZE + NM_LEN];
+    if (size > MAX_MESSAGE) {
       return false;
     }
     given = m[given + Y_NEXT];
   }
   return true;
+}
+
+// Some token after the declaration of this parameter seems to assign to it.
+function isAssigned(m: ref readonly u64[], parameter: u64): boolean {
+  for (let token: u64 = m[parameter + Y_NODE] + T_SIZE; m[token] !== K_END; token += T_SIZE) {
+    const before: u64 = m[token - T_SIZE];
+    if (m[token] === K_NAME && m[token + T_VALUE] === m[parameter + Y_NAME] && m[token + T_SIZE] === P_ASSIGN
+      && before !== KW_LET && before !== KW_CONST && before !== P_DOT) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // The first argument of the text is the type found.
@@ -1434,7 +1453,7 @@ function needsContext(m: ref readonly u64[], n: u64): boolean {
   if (kind === E_CHOOSE) {
     return needsContext(m, m[n + N_B]) && needsContext(m, m[n + N_C]);
   }
-  return kind === E_NULL || kind === E_OBJECT || kind === E_LAMBDA || (kind === E_ARRAY && m[n + N_A] === 0) || untyped(m, n, false);
+  return kind === E_NULL || (kind === E_OBJECT && (m[n + N_B] === 0 || needsContext(m, m[n + N_B]))) || kind === E_LAMBDA || (kind === E_ARRAY && m[n + N_A] === 0) || untyped(m, n, false);
 }
 
 // a ? b : c. A side without a type of its own takes that of the other, or the wanted one.
@@ -1452,7 +1471,7 @@ function checkChoose(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   const type: u64 = try checkExpression(ref m, first, wanted);
   let context: u64 = type;
   if (m[second + N_KIND] === E_NULL) {
-    context = withNull(type);
+    context = isLinear(type) ? type : try nullableHere(ref m, n, type);
   } else if (wanted !== 0 && (m[second + N_KIND] === E_OBJECT || m[second + N_KIND] === E_LAMBDA || m[second + N_KIND] === E_CHOOSE)) {
     context = wanted;
   }
@@ -1473,6 +1492,14 @@ function checkChoose(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   return result;
 }
 
+// T | null, where the program does not write it.
+function nullableHere(m: ref u64[], n: u64, type: u64): u64 throws Rejected {
+  if (!isLinear(type) && stands(m, type, LIMITED_NULLABLE) && m[G_IN_LIBRARY] === 0) {
+    try unexpected(ref m, n, type, NULL_TWICE);
+  }
+  return withNull(type);
+}
+
 function commonType(m: ref u64[], n: u64, a: u64, b: u64): u64 throws Rejected | Limit {
   const values: boolean = !isLinear(a) && !isLinear(b) && a !== b && isFunctional(m, withoutNull(a)) && isFunctional(m, withoutNull(b));
   if (!values && fits(m, a, b)) {
@@ -1483,10 +1510,10 @@ function commonType(m: ref u64[], n: u64, a: u64, b: u64): u64 throws Rejected |
   }
   if (!isLinear(a) && !isLinear(b)) {
     if (!values && fits(m, a, withNull(b))) {
-      return withNull(b);
+      return try nullableHere(ref m, n, b);
     }
     if (!values && fits(m, b, withNull(a))) {
-      return withNull(a);
+      return try nullableHere(ref m, n, a);
     }
     const x: u64 = withoutNull(a);
     const y: u64 = withoutNull(b);
@@ -1517,6 +1544,7 @@ function checkChain(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Li
   const a: u64 = m[n + N_A];
   const b: u64 = m[n + N_B];
   const hole: u64 = m[n + N_D];
+  const isStatement: boolean = m[G_STATEMENT] === n;
   const type: u64 = try checkExpression(ref m, a, 0);
   if (isLinear(type) || !isNullable(type)) {
     try unexpected(ref m, a, type, "this is %1t, which is never `null`, so it needs no `?.`");
@@ -1532,10 +1560,14 @@ function checkChain(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Li
   if (isLinear(found)) {
     try unexpected(ref m, b, found, "found %1t, which cannot come after `?.`");
   }
-  const result: u64 = withNull(found);
-  if (found !== TY_VOID) {
-    try convertTo(ref m, b, found, result);
+  if (found === TY_VOID) {
+    if (!isStatement) {
+      try unexpected(ref m, a, found, "what comes after `?.` returns %1t, so this can only be a statement, not a value");
+    }
+    return TY_VOID;
   }
+  const result: u64 = try nullableHere(ref m, n, found);
+  try convertTo(ref m, b, found, result);
   return result;
 }
 
@@ -1625,7 +1657,7 @@ function checkName(m: ref u64[], n: u64): u64 throws Rejected | Limit {
   const kind: u64 = m[symbol + Y_KIND];
   if (kind === SY_LOCAL) {
     if (m[symbol + Y_CAUGHT] !== 0 && m[G_ALLOWED] !== n) {
-      try rejectCaught(ref m, n);
+      try rejectCaught(ref m, n, symbol);
     }
     m[symbol + Y_WEIGHT] += m[G_WEIGHT];
     try capture(ref m, n, symbol, 0);
@@ -1727,6 +1759,13 @@ function checkComparison(m: ref u64[], n: u64): void throws Rejected | Limit {
     if ((!fits(m, x, y) && !fits(m, y, x)) || isLiterals(m, y)) {
       const at: u64 = m[n + N_AT];
       try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", swapped ? other : type, swapped ? type : other, 0);
+    }
+    if (!isLinear(x) && !isLinear(y)) {
+      const at: u64 = m[n + N_AT];
+      const direct: boolean = fits(m, x, y);
+      const from: u64 = direct ? x : y;
+      const to: u64 = direct ? y : x;
+      try demand(ref m, from, to, at);
     }
   }
   if (type === TY_VOID || type === TY_EXIT || isLinear(type) || !hasEquality(m, type)) {
@@ -1930,7 +1969,7 @@ function failuresHere(m: ref readonly u64[], n: u64): u64 {
     const to: u64 = m[n + N_VALUE];
     const first: u64 = m[n + N_A];
     const from: u64 = first === 0 ? 0 : m[m[first + N_A] + N_TYPE];
-    const fails: boolean = to > W_NUMBER ? m[n + N_C] !== 0 && m[n + N_D] === 0 && to !== W_WRAP : isManaged(from) ? to !== TY_F64 : mayNotFit(from, to);
+    const fails: boolean = to > W_NUMBER ? isParameter(m, m[n + N_C]) && m[typeRecord(m, m[n + N_C]) + TR_NAME] === to && m[n + N_D] === 0 : isManaged(from) ? to !== TY_F64 : mayNotFit(from, to);
     return fails ? 1 << m[G_OUT_OF_RANGE] : 0;
   }
   const type: u64 = kind === S_ASSIGN ? m[m[n + N_A] + N_TYPE] : m[n + N_TYPE];
@@ -2027,6 +2066,9 @@ function checkUserCall(m: ref u64[], call: u64, wanted: u64): u64 throws Rejecte
   const symbol: u64 = known !== 0 ? globalSymbol(m, known) : find(m, name); // a variable can hide a function
   if (symbol === 0) {
     try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);
+  }
+  if (m[symbol + Y_CAUGHT] !== 0) {
+    try rejectCaught(ref m, call, symbol);
   }
   if (m[symbol + Y_KIND] === SY_LOCAL && !isLinear(m[symbol + Y_TYPE]) && isFunctional(m, withoutNull(m[symbol + Y_TYPE]))) {
     const value: u64 = try made(ref m, call, E_NAME, 0);

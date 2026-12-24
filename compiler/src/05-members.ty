@@ -146,6 +146,7 @@ function checkField(m: ref u64[], n: u64): u64 throws Rejected | Limit {
     m[n + N_KIND] = E_LENGTH;
     return TY_USIZE;
   }
+  try checkHidden(ref m, a, name);
   m[G_ALLOWED] = a;
   const type: u64 = try checkExpression(ref m, a, 0);
   if (isNullable(type) && !isLinear(type)) {
@@ -199,7 +200,9 @@ function checkObject(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   }
   let last: u64 = 0;
   let count: u64 = 0;
-  for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
+  const written: u64 = m[n + N_A];
+  let copied: u64 = 0; // the last field of what comes after ..., which are read before the others
+  for (let part: u64 = written; part !== 0; part = m[part + N_NEXT]) {
     const field: u64 = fieldNamed(m, type, m[part + N_VALUE]);
     if (field === 0 || (isError(m, type) && m[field + FD_NAME] === W_KIND)) {
       try rejectNode(ref m, 311, part, "%2t has no field %1n", type, 0);
@@ -255,8 +258,14 @@ function checkObject(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
         m[added + N_VALUE] = name;
         m[added + N_A] = value;
         m[added + N_D] = field;
-        append(ref m, n + N_A, last, added);
-        last = added;
+        if (hidden === 0) {
+          append(ref m, n + N_A, last, added);
+          last = added;
+        } else {
+          append(ref m, n + N_A, copied, added);
+          m[added + N_NEXT] = written;
+          copied = added;
+        }
       }
     }
   }
@@ -547,7 +556,9 @@ function checkMethod(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   if (isMath(m, a)) {
     return try checkMath(ref m, n, wanted);
   }
-  const context: u64 = m[n + N_VALUE] === W_TO_FIXED && untyped(m, a, false) ? TY_F64 : 0; // only f64 has it
+  const name: u64 = m[n + N_VALUE];
+  try checkHidden(ref m, a, name);
+  const context: u64 = name === W_TO_FIXED && untyped(m, a, false) ? TY_F64 : 0; // only f64 has it
   m[G_ALLOWED] = a;
   const type: u64 = try checkExpression(ref m, a, context);
   if (isNullable(type) && !isLinear(type)) {
@@ -932,7 +943,7 @@ function needsLibrary(m: ref readonly u64[]): boolean {
     const kind: u64 = m[token];
     const name: u64 = m[token + T_VALUE];
     if (kind === K_HEAD || (kind === K_NAME && (name === W_ARGS || (name >= W_READ_ALL && name <= W_PARSE)
-      || (before === P_DOT && ((name >= W_SQRT && name <= W_TO_FIXED) || (name >= W_MAP && name <= W_VALUES) || name === W_ADD)) || name === W_COMPARE || name === W_MAP_TYPE || name === W_SET_TYPE)) || (kind === P_SPREAD && before !== P_LBRACE)) {
+      || ((before === P_DOT || before === P_CHAIN) && ((name >= W_SQRT && name <= W_TO_FIXED) || (name >= W_MAP && name <= W_VALUES) || name === W_ADD)) || name === W_COMPARE || name === W_MAP_TYPE || name === W_SET_TYPE)) || (kind === P_SPREAD && before !== P_LBRACE)) {
       return true;
     }
     before = kind;

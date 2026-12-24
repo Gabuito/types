@@ -1,0 +1,431 @@
+// ================================================================ cases
+// A value of a type of literals is the number of its text, and a value of a union is an object
+// whose tag, a field with such a number, is always at the same place. The cases that a variable
+// may still have are facts, in 05-facts.ty.
+
+// The first field whose type is a text, or 0.
+function tagOf(m: ref readonly u64[], record: u64): u64 {
+  let field: u64 = m[record + TR_FIELDS];
+  while (field !== 0 && !isTag(m, m[field + FD_TYPE])) {
+    field = m[field + FD_NEXT];
+  }
+  return field;
+}
+
+function isTag(m: ref readonly u64[], type: u64): boolean {
+  const record: u64 = typeRecord(m, type);
+  return isLiterals(m, type) && m[record + TR_NAME] === 0 && m[record + TR_COUNT] === 1;
+}
+
+// Every case has one tag, with the same name and another text. Names the cases by their texts.
+function checkUnion(m: ref u64[], type: u64): void throws Rejected | Limit {
+  const record: u64 = typeRecord(m, type);
+  let first: u64 = m[record + TR_CASES];
+  while (first !== 0 && tagOf(m, typeRecord(m, m[first + CS_TYPE])) === 0) {
+    first = m[first + CS_NEXT];
+  }
+  if (first === 0) {
+    const at: u64 = m[record + TR_AT];
+    const name: u64 = m[record + TR_NAME];
+    try reject(ref m, 314, at, "the cases of %1n have no field that tells them apart, such as `readonly kind: \"circle\"`", name, 0, 0);
+  }
+  const wanted: u64 = m[tagOf(m, typeRecord(m, m[first + CS_TYPE])) + FD_NAME];
+  m[record + TR_TAG] = wanted;
+  for (let entry: u64 = m[record + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
+    const inner: u64 = typeRecord(m, m[entry + CS_TYPE]);
+    const field: u64 = tagOf(m, inner);
+    const at: u64 = m[entry + CS_AT];
+    if (field === 0) {
+      try reject(ref m, 314, at, "this case has no field %1n with a text as its type", wanted, 0, 0);
+    }
+    const name: u64 = m[field + FD_NAME];
+    const place: u64 = m[inner + TR_NAME] === 0 ? m[field + FD_AT] : at; // where this union can change
+    if (name !== wanted) {
+      try reject(ref m, 314, place, "this case is told apart by %1n, and the others by %2n", name, wanted, 0);
+    }
+    for (let other: u64 = m[field + FD_NEXT]; other !== 0; other = m[other + FD_NEXT]) {
+      if (isTag(m, m[other + FD_TYPE])) {
+        const second: u64 = m[other + FD_NAME];
+        const otherPlace: u64 = m[inner + TR_NAME] === 0 ? m[other + FD_AT] : at;
+        try reject(ref m, 314, otherPlace, "this case has two fields with a text as their type, %1n and %2n: it can only have one", name, second, 0);
+      }
+    }
+    const text: u64 = m[m[typeRecord(m, m[field + FD_TYPE]) + TR_CASES] + CS_NAME];
+    if (caseNamed(m, type, text) !== 0) {
+      const same: u64 = try takeCase(ref m, text);
+      try reject(ref m, 314, place, "another case of this union already has %1c", same, 0, 0);
+    }
+    m[entry + CS_NAME] = text;
+    const link: u64 = try take(ref m, 2);
+    m[link] = m[inner + TR_UNIONS];
+    m[link + 1] = type;
+    m[inner + TR_UNIONS] = link;
+  }
+}
+
+// A list with one text, for a message.
+function takeCase(m: ref u64[], name: u64): u64 throws Limit {
+  const entry: u64 = try take(ref m, CS_SIZE);
+  m[entry + CS_NAME] = name;
+  return entry;
+}
+
+// ---------------------------------------------------------------- what is still possible
+
+// The variable whose cases an expression tells: x in x.kind, or in x of a type of literals.
+function subjectOf(m: ref readonly u64[], n: u64): u64 {
+  const field: boolean = m[n + N_KIND] === E_FIELD;
+  const name: u64 = field ? m[n + N_A] : n;
+  if (m[name + N_KIND] !== E_NAME) {
+    return 0;
+  }
+  const symbol: u64 = m[name + N_D];
+  const type: u64 = m[symbol + Y_KIND] === SY_LOCAL ? m[symbol + Y_TYPE] : 0;
+  if (isLinear(type) || !hasTexts(m, withoutNull(type))) {
+    return 0;
+  }
+  if (field) {
+    return isUnion(m, withoutNull(type)) && m[typeRecord(m, withoutNull(type)) + TR_TAG] === m[n + N_VALUE] ? symbol : 0;
+  }
+  return isLiterals(m, withoutNull(type)) ? symbol : 0;
+}
+
+// The type is a union or one of literals.
+function hasTexts(m: ref readonly u64[], type: u64): boolean {
+  return isLiterals(m, type) || isUnion(m, type);
+}
+
+// The place of a case in its type, from 0. It must be there.
+function orderOf(m: ref readonly u64[], type: u64, name: u64): u64 {
+  let order: u64 = 0;
+  let entry: u64 = m[typeRecord(m, type) + TR_CASES];
+  while (m[entry + CS_NAME] !== name) {
+    entry = m[entry + CS_NEXT];
+    order++;
+  }
+  return order;
+}
+
+// The variable may be this case of its type here.
+function isPossible(m: ref readonly u64[], symbol: u64, order: u64): boolean {
+  return m[symbol + Y_FACT] === 0 || !holds(m, m[G_FACTS], m[symbol + Y_FACT] + 1 + order);
+}
+
+// The only case that the variable can have here, or 0.
+function onlyCase(m: ref readonly u64[], symbol: u64): u64 {
+  let found: u64 = 0;
+  let order: u64 = 0;
+  for (let entry: u64 = m[typeRecord(m, withoutNull(m[symbol + Y_TYPE])) + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
+    if (isPossible(m, symbol, order)) {
+      if (found !== 0) {
+        return 0;
+      }
+      found = entry;
+    }
+    order++;
+  }
+  return found;
+}
+
+// The type of the texts that the cases of a type can have. If symbol is not 0, only those still
+// possible for that variable.
+function textsOf(m: ref u64[], type: u64, symbol: u64): u64 throws Limit {
+  const record: u64 = typeRecord(m, type);
+  const full: u64 = m[record + TR_KIND] === TR_LITERALS && m[record + TR_NAME] === 0 ? type : m[record + TR_INNER];
+  if (full !== 0 && (symbol === 0 || m[symbol + Y_FACT] === 0)) {
+    return full;
+  }
+  let count: u64 = 0;
+  let order: u64 = 0;
+  let one: u64 = 0;
+  for (let entry: u64 = m[record + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
+    if (symbol === 0 || isPossible(m, symbol, order)) {
+      count++;
+      one = m[entry + CS_NAME];
+    }
+    order++;
+  }
+  if (count === 1) {
+    return try singleLiteral(ref m, one);
+  }
+  if (count === m[record + TR_COUNT] && full !== 0) {
+    return full;
+  }
+  for (let i: u64 = m[G_TYPE_COUNT]; i > 0; i--) {
+    const other: u64 = m[m[G_TYPES] + i];
+    if (m[other + TR_KIND] === TR_LITERALS && m[other + TR_NAME] === 0 && m[other + TR_COUNT] === count
+      && samePossible(m, other, record, symbol)) {
+      return i * TY_MANAGED;
+    }
+  }
+  const made: u64 = try newType(ref m, TR_LITERALS);
+  const added: u64 = typeRecord(m, made);
+  let last: u64 = 0;
+  order = 0;
+  for (let entry: u64 = m[record + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
+    if (symbol === 0 || isPossible(m, symbol, order)) {
+      const name: u64 = m[entry + CS_NAME];
+      last = try appendCase(ref m, added, last, name, 0, 0);
+    }
+    order++;
+  }
+  if (count === m[record + TR_COUNT]) {
+    m[record + TR_INNER] = made;
+  }
+  return made;
+}
+
+// The list of a type of literals has the possible cases, in the same order.
+function samePossible(m: ref readonly u64[], other: u64, record: u64, symbol: u64): boolean {
+  let mine: u64 = m[other + TR_CASES];
+  let order: u64 = 0;
+  for (let entry: u64 = m[record + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
+    if (symbol === 0 || isPossible(m, symbol, order)) {
+      if (mine === 0 || m[mine + CS_NAME] !== m[entry + CS_NAME]) {
+        return false;
+      }
+      mine = m[mine + CS_NEXT];
+    }
+    order++;
+  }
+  return mine === 0;
+}
+
+// The facts where the variable is not this case, or is no other.
+function withCase(m: ref u64[], facts: u64, symbol: u64, name: u64, only: boolean): u64 throws Limit {
+  const first: u64 = m[symbol + Y_FACT];
+  if (first === 0) {
+    return facts;
+  }
+  const type: u64 = withoutNull(m[symbol + Y_TYPE]);
+  const one: u64 = first + 1 + orderOf(m, type, name);
+  if (!only) {
+    return try withFact(ref m, facts, one);
+  }
+  const all: u64 = try rangeOf(ref m, symbol);
+  const kept: u64 = try withFact(ref m, 0, one);
+  const others: u64 = try without(ref m, all, kept); // also: not null
+  return try either(ref m, facts, others);
+}
+
+// ---------------------------------------------------------------- comparisons
+
+// A text where the expression n, of a type of literals, is compared with it. It becomes a
+// number. The error says which texts are possible.
+function checkText(m: ref u64[], n: u64, text: u64, type: u64): void throws Rejected | Limit {
+  const name: u64 = m[text + N_C];
+  const symbol: u64 = subjectOf(m, n);
+  const known: u64 = withoutNull(type);
+  const all: u64 = symbol === 0 ? known : withoutNull(m[symbol + Y_TYPE]);
+  if (name === 0 || caseNamed(m, all, name) === 0) {
+    const list: u64 = m[typeRecord(m, all) + TR_CASES];
+    try rejectLiteral(ref m, 302, text, "%1s is none of the values here, which are %3c", list);
+  }
+  if (symbol !== 0 && !isPossible(m, symbol, orderOf(m, all, name))) {
+    const possible: u64 = try textsOf(ref m, all, symbol);
+    const list: u64 = m[typeRecord(m, possible) + TR_CASES];
+    try rejectLiteral(ref m, 315, text, list === 0 ? "%1s is not possible here: no value is" : "%1s is not possible here: only %3c", list);
+  }
+  becomeText(ref m, text, name, known);
+}
+
+// A string of the program becomes a value of a type of literals.
+function becomeText(m: ref u64[], n: u64, name: u64, type: u64): void {
+  m[n + N_KIND] = E_INT;
+  m[n + N_VALUE] = literalOf(m, name);
+  m[n + N_TYPE] = type;
+  m[n + N_FLAG] = 0;
+}
+
+// n compares first, of a type of literals, with second. Sets G_YES and G_NO.
+function compareCases(m: ref u64[], n: u64, first: u64, second: u64, type: u64): void throws Rejected | Limit {
+  const facts: u64 = m[G_FACTS];
+  if (m[second + N_KIND] !== E_STRING) {
+    const other: u64 = try checkExpression(ref m, second, 0);
+    const base: u64 = withoutNull(type);
+    if (isLinear(other) || !isLiterals(m, withoutNull(other)) || (withoutNull(other) !== base
+      && (m[typeRecord(m, base) + TR_NAME] !== 0 || m[typeRecord(m, withoutNull(other)) + TR_NAME] !== 0))) {
+      const at: u64 = m[n + N_AT];
+      try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", type, other, 0);
+    }
+    outcomes(ref m, facts, facts);
+    return;
+  }
+  const name: u64 = m[second + N_C];
+  try checkText(ref m, first, second, type);
+  const symbol: u64 = subjectOf(m, first);
+  if (symbol === 0) {
+    outcomes(ref m, facts, facts);
+    return;
+  }
+  const yes: u64 = try withCase(ref m, facts, symbol, name, true);
+  const no: u64 = try withCase(ref m, facts, symbol, name, false);
+  if (m[n + N_OP] === OP_EQ) {
+    outcomes(ref m, yes, no);
+  } else {
+    outcomes(ref m, no, yes);
+  }
+}
+
+// ---------------------------------------------------------------- switch
+
+// A switch over a type of literals, which must have every case that is still possible.
+function checkCases(m: ref u64[], s: ref readonly u8[], n: u64, type: u64): void throws Rejected | Limit {
+  const value: u64 = m[n + N_A];
+  const symbol: u64 = subjectOf(m, value);
+  if (m[n + N_C] !== 0) {
+    const at: u64 = m[n + N_OP];
+    try reject(ref m, 509, at, "this `switch` has a `case` for every value, so it cannot have a `default`", 0, 0, 0);
+  }
+  const breaks: u64 = m[G_BREAK_FACTS];
+  const join: u64 = try take(ref m, JF_SIZE);
+  const alive: u64 = m[G_ALIVE];
+  const facts: u64 = m[G_FACTS];
+  const possible: u64 = try textsOf(ref m, type, symbol);
+  let left: u64 = 0; // those without a case, in the order of the type
+  let last: u64 = 0;
+  for (let entry: u64 = m[typeRecord(m, possible) + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
+    const name: u64 = m[entry + CS_NAME];
+    if (!hasLabel(m, n, name)) {
+      const missing: u64 = try takeCase(ref m, name);
+      if (last === 0) {
+        left = missing;
+      } else {
+        m[last + CS_NEXT] = missing;
+      }
+      last = missing;
+    }
+  }
+  for (let clause: u64 = m[n + N_B]; clause !== 0; clause = m[clause + N_NEXT]) {
+    for (let label: u64 = m[clause + N_A]; label !== 0; label = m[label + N_NEXT]) {
+      const literal: u64 = m[label + N_A];
+      if (m[literal + N_KIND] !== E_STRING) {
+        try unlike(ref m, literal, possible, "found a number, expected %1t");
+      }
+      m[label + N_VALUE] = m[literal + N_C];
+      m[G_FACTS] = facts;
+      try checkText(ref m, value, literal, type);
+      if (seenBefore(m, s, n, label)) {
+        try rejectLiteral(ref m, 313, literal, "%1s already has a `case` in this `switch`", 0);
+      }
+    }
+  }
+  if (left !== 0) {
+    const at: u64 = m[n + N_AT];
+    try reject(ref m, 316, at, "this `switch` needs a `case` for %1c", left, 0, 0);
+  }
+  m[G_BREAK_FACTS] = join;
+  m[G_IN_SWITCH] += 1;
+  for (let clause: u64 = m[n + N_B]; clause !== 0; clause = m[clause + N_NEXT]) {
+    m[G_ALIVE] = alive;
+    m[G_FACTS] = facts;
+    if (symbol !== 0 && m[symbol + Y_FACT] !== 0) {
+      let others: u64 = try rangeOf(ref m, symbol);
+      for (let label: u64 = m[clause + N_A]; label !== 0; label = m[label + N_NEXT]) {
+        const name: u64 = m[label + N_VALUE];
+        const one: u64 = try withCase(ref m, 0, symbol, name, false);
+        others = try without(ref m, others, one);
+      }
+      m[G_FACTS] = try either(ref m, facts, others);
+    }
+    const body: u64 = m[clause + N_B];
+    try checkBlock(ref m, s, body);
+    try joinFacts(ref m, join);
+  }
+  m[G_IN_SWITCH] -= 1;
+  m[G_BREAK_FACTS] = breaks;
+  endJoin(ref m, join);
+}
+
+// Before the texts of the labels become numbers.
+function hasLabel(m: ref readonly u64[], n: u64, name: u64): boolean {
+  for (let clause: u64 = m[n + N_B]; clause !== 0; clause = m[clause + N_NEXT]) {
+    for (let label: u64 = m[clause + N_A]; label !== 0; label = m[label + N_NEXT]) {
+      const literal: u64 = m[label + N_A];
+      if (m[literal + N_KIND] === E_STRING && m[literal + N_C] === name) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- fields
+
+// a.name, where a has the type of a union. All cases still possible must have the field.
+function checkCaseField(m: ref u64[], n: u64, type: u64): u64 throws Rejected | Limit {
+  const a: u64 = m[n + N_A];
+  const name: u64 = m[n + N_VALUE];
+  const record: u64 = typeRecord(m, type);
+  const variable: u64 = m[a + N_KIND] === E_NAME ? m[a + N_D] : 0;
+  if (name === m[record + TR_TAG]) {
+    m[n + N_D] = tagOf(m, typeRecord(m, m[m[record + TR_CASES] + CS_TYPE]));
+    return try textsOf(ref m, type, variable);
+  }
+  let found: u64 = 0;
+  let without: u64 = 0; // the cases that do not have it, or not with the same type
+  let last: u64 = 0;
+  let offsets: u64 = 0; // where it is in each one, if not always in the same place
+  let mixed: boolean = false;
+  let order: u64 = 0;
+  for (let entry: u64 = m[record + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
+    if (variable === 0 || isPossible(m, variable, order)) {
+      const text: u64 = m[entry + CS_NAME];
+      const field: u64 = fieldNamed(m, m[entry + CS_TYPE], name);
+      if (field === 0 || (found !== 0 && m[field + FD_TYPE] !== m[found + FD_TYPE])) {
+        const missing: u64 = try takeCase(ref m, text);
+        if (last === 0) {
+          without = missing;
+        } else {
+          m[last + CS_NEXT] = missing;
+        }
+        last = missing;
+      } else {
+        const place: u64 = try take(ref m, PL_SIZE);
+        m[place + PL_NEXT] = offsets;
+        m[place + PL_NAME] = text;
+        m[place + PL_OFFSET] = m[field + FD_OFFSET];
+        offsets = place;
+        mixed = mixed || (found !== 0 && m[found + FD_OFFSET] !== m[field + FD_OFFSET]);
+        if (found === 0 || m[field + FD_READONLY] !== 0) {
+          found = field;
+        }
+      }
+    }
+    order++;
+  }
+  if (found === 0) {
+    try rejectNode(ref m, 311, n, "%2t has no field %1n", type, 0);
+  }
+  if (without !== 0) {
+    try rejectNode(ref m, 320, n, "%1n is not in every case still possible, or has another type there: compare the tag first. Cases: %2c", without, 0);
+  }
+  m[n + N_D] = found;
+  m[n + N_C] = mixed ? offsets : 0;
+  return m[found + FD_TYPE];
+}
+
+// The case that an object literal chooses by its tag.
+function caseOfObject(m: ref u64[], n: u64, type: u64): u64 throws Rejected | Limit {
+  const tag: u64 = m[typeRecord(m, type) + TR_TAG];
+  let part: u64 = m[n + N_A];
+  while (part !== 0 && m[part + N_VALUE] !== tag) {
+    part = m[part + N_NEXT];
+  }
+  if (part === 0) {
+    const at: u64 = m[n + N_AT];
+    try reject(ref m, 312, at, "this object has no %1n, which tells the cases of %2t apart", tag, type, 0);
+  }
+  const value: u64 = m[part + N_A];
+  if (m[value + N_KIND] !== E_STRING) {
+    const first: u64 = firstToken(m, value);
+    const at: u64 = m[first + N_AT];
+    try reject(ref m, 302, at, "%1n chooses the case of %2t, so it must be a text written here", tag, type, 0);
+  }
+  const texts: u64 = try textsOf(ref m, type, 0);
+  try checkText(ref m, n, value, texts);
+  const name: u64 = m[value + N_C];
+  m[value + N_KIND] = E_STRING; // to be checked with the other fields
+  m[value + N_VALUE] = m[tokenAt(m, m[value + N_AT]) + T_VALUE];
+  return m[caseNamed(m, type, name) + CS_TYPE];
+}

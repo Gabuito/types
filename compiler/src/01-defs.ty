@@ -45,9 +45,77 @@ const TR_DECLARED: u64 = 5;
 const TR_TRACED: u64 = 6; // how many fields may be references, which come first in memory
 const TR_COUNT: u64 = 7;
 const TR_REACHED: u64 = 8; // the last value of G_REACH when it was reached
-const TR_SIZE: u64 = 9;
+const TR_FIRST: u64 = 9; // case written inside a union: its first token, and the one after it
+const TR_LAST: u64 = 10;
+const TR_CASES: u64 = 11; // union or literals: list of cases, and TR_COUNT of them
+const TR_TAG: u64 = 12; // union: name of the field that tells the cases apart
+const TR_UNIONS: u64 = 13; // interface: list of the unions that have it as a case
+const TR_FUNCTION: u64 = 14; // function: its record, with parameters, result, errors and effects
+const TR_TEMPLATE: u64 = 15; // made from a generic type: that type, and the arguments
+const TR_ARGUMENTS: u64 = 16;
+const TR_PARAMETERS: u64 = 17; // generic: list of its parameters, and how many
+const TR_ARITY: u64 = 18;
+const TR_LIMIT: u64 = 19; // parameter: one of LIMITED_...
+const TR_DEPTH: u64 = 20; // levels of types inside
+const TR_WAITS: u64 = 21; // made before the generic type was read: next in the list of those
+const TR_INNER: u64 = 22; // collection: the interface of the library that implements it
+const TR_ALIAS: u64 = 23; // generic type that is only another name: what it stands for
+const TR_OPEN: u64 = 24; // 1 = it has type parameters inside
+const TR_SIZE: u64 = 25;
 const TR_ARRAY: u64 = 0;
 const TR_INTERFACE: u64 = 1;
+const TR_LITERALS: u64 = 2;
+const TR_UNION: u64 = 3;
+const TR_FUNCTIONAL: u64 = 4;
+const TR_PARAMETER: u64 = 5;
+const TR_COLLECTION: u64 = 6; // element = key; TR_FIELDS = type of the values, or 0 in a Set
+const TR_NAMED: u64 = 7; // generic type that is only another name
+
+// a case
+const CS_NEXT: u64 = 0;
+const CS_NAME: u64 = 1; // its text, as a name
+const CS_TYPE: u64 = 2; // union: the interface
+const CS_AT: u64 = 3;
+const CS_SIZE: u64 = 4;
+
+// where a field is in a case, when cases have it in different places
+const PL_NEXT: u64 = 0;
+const PL_NAME: u64 = 1;
+const PL_OFFSET: u64 = 2;
+const PL_SIZE: u64 = 3;
+
+// a list of types
+const AR_NEXT: u64 = 0;
+const AR_TYPE: u64 = 1;
+const AR_AT: u64 = 2;
+const AR_SIZE: u64 = 3;
+
+// a name that stands for a type for some time
+const BD_NEXT: u64 = 0;
+const BD_NAME: u64 = 1;
+const BD_TYPE: u64 = 2;
+const BD_BEFORE: u64 = 3; // the entry of the name before that
+const BD_DECLARED: u64 = 4;
+const BD_SIZE: u64 = 5;
+const READING: u64 = 1; // NM_DECLARED while the declaration is read
+
+// a type argument whose limit is still to be compared
+const LM_NEXT: u64 = 0;
+const LM_PARAMETER: u64 = 1;
+const LM_TYPE: u64 = 2;
+const LM_AT: u64 = 3;
+const LM_SIZE: u64 = 4;
+
+// what a type parameter accepts
+const LIMITED_NOT: u64 = 0;
+const LIMITED_EQUAL: u64 = 1;
+const LIMITED_KEY: u64 = 2;
+const LIMITED_ORDERED: u64 = 3;
+const LIMITED_NUMERIC: u64 = 4;
+const LIMITED_NULLABLE: u64 = 5;
+const LIMITED_FIELDS: u64 = 6;
+const LIMITED_ERROR: u64 = 7; // E extends Error
+const LIMITED_EFFECT: u64 = 8;
 
 // a field of an interface
 const FD_NAME: u64 = 0;
@@ -56,7 +124,8 @@ const FD_READONLY: u64 = 2;
 const FD_NEXT: u64 = 3;
 const FD_OFFSET: u64 = 4;
 const FD_AT: u64 = 5;
-const FD_SIZE: u64 = 6;
+const FD_OPTIONAL: u64 = 6; // 1 = declared with ?
+const FD_SIZE: u64 = 7;
 
 // ---------------------------------------------------------------- tokens
 const T_KIND: u64 = 0;
@@ -125,6 +194,9 @@ const P_DEC: u64 = 57;
 const P_NOT: u64 = 58;
 const P_TILDE: u64 = 59;
 const P_COALESCE: u64 = 60;
+const P_ARROW: u64 = 61;
+const P_CHAIN: u64 = 62; // ?.
+const P_SPREAD: u64 = 63;
 
 const OP_ADD: u64 = 0;
 const OP_SUB: u64 = 1;
@@ -151,7 +223,7 @@ const OP_CHOOSE: u64 = 19; // only for messages
 // Every name has a number. These are known from the start: the reserved words (the kind of
 // their tokens is KEYWORD plus the number, and the scalar types come first, so that their number
 // is also their type), the predefined names, and names with a meaning only in some places.
-const WORDS: string = "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string number void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine readText writeText textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiply #multiplyHigh #add #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #readText #writeText #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange ";
+const WORDS: string = "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string number void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine readText writeText textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiply #multiplyHigh #add #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #readText #writeText #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values add Equal Key Ordered Numeric Nullable Effect ";
 const KEYWORD: u64 = 64;
 const KW_NUMBER: u64 = 77;
 const KW_VOID: u64 = 78;
@@ -339,6 +411,36 @@ const W_CHECKED: u64 = 213;
 const W_OVERFLOW: u64 = 214;
 const W_DIVISION_BY_ZERO: u64 = 215;
 const W_OUT_OF_RANGE: u64 = 216;
+// names of Types-2, also free for the program to use
+const W_MAP_TYPE: u64 = 217;
+const W_SET_TYPE: u64 = 218;
+const W_TYPE: u64 = 219;
+const W_COMPARE: u64 = 220;
+const W_MAP: u64 = 221;
+const W_FILTER: u64 = 222;
+const W_FIND: u64 = 223;
+const W_FIND_INDEX: u64 = 224;
+const W_SOME: u64 = 225;
+const W_EVERY: u64 = 226;
+const W_FOR_EACH: u64 = 227;
+const W_REDUCE: u64 = 228;
+const W_SHIFT: u64 = 229;
+const W_SPLICE: u64 = 230;
+const W_SIZE: u64 = 231;
+const W_GET: u64 = 232;
+const W_HAS: u64 = 233;
+const W_SET: u64 = 234;
+const W_DELETE: u64 = 235;
+const W_CLEAR: u64 = 236;
+const W_KEYS: u64 = 237;
+const W_VALUES: u64 = 238;
+const W_ADD: u64 = 239;
+const W_EQUAL: u64 = 240;
+const W_KEY: u64 = 241;
+const W_ORDERED: u64 = 242;
+const W_NUMERIC: u64 = 243;
+const W_NULLABLE: u64 = 244;
+const W_EFFECT: u64 = 245;
 
 // a name
 const NM_POS: u64 = 0;
@@ -347,7 +449,10 @@ const NM_HASH: u64 = 2;
 const NM_SYMBOL: u64 = 3; // global with this name: function, constant or error
 const NM_TYPE: u64 = 4; // interface with this name, declared or not
 const NM_LOCAL: u64 = 5; // variable with this name in the current scope, or 0
-const NM_SIZE: u64 = 6;
+const NM_LITERAL: u64 = 6; // value of this text in the types of literals, or 0
+const NM_DECLARED: u64 = 7; // token of its declaration as a type, until the parser reads it
+const NM_GENERIC: u64 = 8; // 1 = the file declares a generic function with this name
+const NM_SIZE: u64 = 9;
 
 // ---------------------------------------------------------------- syntax tree
 
@@ -411,7 +516,7 @@ const S_CASE: u64 = 26;
 const S_LABEL: u64 = 27;
 // expressions of Types-1
 //   E_NULL     becomes an E_INT when its type is known
-//   E_FIELD    a.value, d = field
+//   E_FIELD    a.value, d = field, c = its places in the cases of a union, if they differ
 //   E_METHOD   a.value(b), until the checker finds what it is
 //   E_ARRAY    a = elements (S_EXPRESSION), d = how many
 //   E_OBJECT   a = fields (S_FIELD: value = name, a, d = field)
@@ -447,6 +552,28 @@ const S_FIELD: u64 = 43;
 const S_EACH: u64 = 44;
 const S_SWITCH: u64 = 45;
 const E_CHECKED: u64 = 46;
+// expressions of Types-2
+//   E_SPELL    a, a value of a type of literals, as string
+//   E_LAMBDA   b = parameters (S_FIELD), c = type of the result or NONE, a = body, flag 1 = the
+//              body is an expression; then a = object with the captured variables, d = function
+//   E_APPLY    a(b), d = function record of the type of a
+//   E_CHAIN    a?.b, where b starts with an E_HOLE, in d; then a goes to the hidden variable c
+//   E_HOLE     the variable declared by the statement d
+//   E_COLLECTION  new value<c>(b)
+//   E_GUESS    parse of a type of literals: a = text, d = first case
+//   E_CODE     address of the function d, from the start of the text
+const E_SPELL: u64 = 47;
+const E_LAMBDA: u64 = 48;
+const E_APPLY: u64 = 49;
+const E_CHAIN: u64 = 50;
+const E_HOLE: u64 = 51;
+const E_COLLECTION: u64 = 52;
+const E_GUESS: u64 = 53;
+const E_CODE: u64 = 54;
+//   S_GROUP    a = statements in the scope around it
+//   E_LET      a goes to the hidden variable c, and then b
+const S_GROUP: u64 = 55;
+const E_LET: u64 = 56;
 // the flag of a comparison
 const COMPARE_TEXT: u64 = 1;
 const COMPARE_MAYBE: u64 = 2; // whole numbers that may be null
@@ -475,7 +602,8 @@ const Y_AT: u64 = 16; // where it is declared, or 0 if it is predefined
 const Y_OUTER: u64 = 17; // variable with the same name that this one hides, or 0
 const Y_ORDER: u64 = 18; // how many variables are in scope, with this one
 const Y_SOURCE: u64 = 19; // the read-only value stored in it that gave this limit, or 0
-const Y_SIZE: u64 = 20;
+const Y_VALUE: u64 = 20; // hidden variable: the expression it stands for, or 0
+const Y_SIZE: u64 = 21;
 const CONST_PARAMETER: u64 = 2;
 const CONST_GLOBAL: u64 = 3;
 const SY_LOCAL: u64 = 0;
@@ -516,7 +644,28 @@ const F_WANTED: u64 = 27; // library: 1 = the program reaches it
 const F_FIRST: u64 = 28; // first token, and the one after the type of the result
 const F_LAST: u64 = 29;
 const F_MANAGED: u64 = 30; // 1 = its body needs managed memory
-const F_SIZE: u64 = 31;
+const F_KIND: u64 = 31; // 0 = declared in the program
+const F_PARENT: u64 = 32; // literal: the function where it is written
+const F_PARAMETERS: u64 = 33; // generic: its type parameters
+const F_ARGUMENTS: u64 = 34; // made from a generic function: that one, and the types
+const F_TEMPLATE: u64 = 35;
+const F_INSTANCES: u64 = 36; // generic: list of those made from it, linked by this same field
+const F_ABSTRACT: u64 = 37; // 1 = with type parameters, so there is no code for it
+const F_ERRORS: u64 = 38; // type parameters after throws and after uses
+const F_EFFECTS: u64 = 39;
+const F_PASSES: u64 = 40; // 1 = some call gives it a function that throws
+const F_CAPTURES: u64 = 41; // literal: variables from outside
+const F_SHORT: u64 = 42; // literal: its body is an expression
+const F_CLOSURE: u64 = 43; // literal: type of the object with its captured variables
+const F_SELF: u64 = 44; // literal: symbol that holds that object
+const F_ALTERED: u64 = 45; // literal: names of the variables from outside that it changes
+const F_NODE: u64 = 46; // literal: its node
+const F_NEST: u64 = 47; // next literal inside the same function, for the rule of ref parameters
+const F_LITERALS: u64 = 48; // 1 = there are literals of function in it
+const F_READY: u64 = 49; // 1 = throws was already turned into a mask
+const F_SIZE: u64 = 50;
+const FUNCTION_TYPE: u64 = 1;
+const FUNCTION_LITERAL: u64 = 2;
 
 // one call, for the deduction of throws and uses
 const C_NEXT: u64 = 0;
@@ -685,7 +834,7 @@ const MAX_LABELS: u64 = 65536;
 const MAX_FIXES: u64 = 131072;
 const MAX_TEMPS: u64 = 8192;
 const MAX_DIGITS: u64 = 40;
-const MAX_TYPES: u64 = 4096;
+const MAX_TYPES: u64 = 16384;
 const MAX_TEMPLATES: u64 = 64;
 
 // ---------------------------------------------------------------- global variables
@@ -797,7 +946,18 @@ const G_BIG: u64 = 407; // the two integers that turn decimals into f64, or 0 be
 const G_HEIGHT: u64 = 408; // of the expression that the parser is reading
 const G_LIMITING: u64 = 409; // name that gave the last result of levels
 const G_REACH: u64 = 410; // how many times the types that others reach were marked
-const G_SIZE: u64 = 411;
+const G_LITERAL_COUNT: u64 = 411; // the last value given to a text in types of literals
+const G_SKIPPED: u64 = 412; // 1 = after half of a >>, when looking ahead
+const G_HALF: u64 = 413; // the same for the parser
+const G_BINDINGS: u64 = 414; // names that stand for type parameters
+const G_WAITING: u64 = 415; // types made from generic ones, still without fields
+const G_LIMITS: u64 = 416; // type arguments to compare with their limits
+const G_COMPLETE: u64 = 417; // 1 = every declaration was read
+const G_PLACED: u64 = 418; // how many types already have their fields in place
+const G_PARSING: u64 = 419; // function whose body is being read
+const G_START: u64 = 420; // first token of the expression being read
+const G_MOST_CASES: u64 = 421; // of a union or type of literals
+const G_SIZE: u64 = 422;
 
 const RELATED_DECLARED: u64 = 0;
 const RELATED_MOVED: u64 = 1;
@@ -809,3 +969,4 @@ const REPAIR_NONE: u64 = 0;
 const REPAIR_MARK: u64 = 1; // ref
 const REPAIR_NAME: u64 = 2; // ref and the name in the message
 const REPAIR_REMOVE: u64 = 3; // nothing
+const REPAIR_ENCLOSE: u64 = 4; // what it removes, in parentheses. Its place in s is the third argument

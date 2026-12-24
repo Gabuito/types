@@ -58,9 +58,19 @@ function generateProgram(m: ref u64[], c: ref u8[], s: ref readonly u8[]): void 
     const site: u64 = m[fix + X_SITE];
     put32(ref c, site, distance(site + 4, m[m[fix + X_TARGET] + F_ADDRESS]));
   }
+  let texts: u64 = 0;
+  for (let fix: u64 = m[G_STRING_FIXES]; fix !== 0 && texts === 0; fix = m[fix + X_NEXT]) {
+    if (m[fix + X_TARGET] === 0) {
+      texts = try placeTexts(ref m, ref c, s);
+    }
+  }
   for (let fix: u64 = m[G_STRING_FIXES]; fix !== 0; fix = m[fix + X_NEXT]) { // constants follow the code
     const site: u64 = m[fix + X_SITE];
     const text: u64 = m[fix + X_TARGET];
+    if (text === 0) {
+      put32(ref c, site, distance(site + 4, texts));
+      continue;
+    }
     const pos: u64 = m[text + N_VALUE];
     const length: u64 = m[text + N_D];
     const address: u64 = try placeString(ref m, ref c, s, pos, length);
@@ -111,6 +121,29 @@ function placeRuntime(m: ref u64[], c: ref u8[]): void {
 
 function runtimeByte(m: ref readonly u64[], i: u64): u64 {
   return u64(m[G_WINDOWS] === 1 ? RUNTIME_WINDOWS[i] : RUNTIME_LINUX[i]);
+}
+
+// The texts of the types of literals and of the errors, by number: the distance from the start of
+// this table to each, in 32 bits. Returns its address.
+function placeTexts(m: ref u64[], c: ref u8[], s: ref readonly u8[]): u64 throws Limit {
+  align16(ref m, ref c);
+  const table: u64 = m[G_POS];
+  const size: u64 = (m[G_LITERAL_COUNT] + 1) * 4;
+  if (table + size + 0x2000 > u64(c.length)) {
+    try limit(ref m, LIMIT_PROGRAM);
+  }
+  m[G_POS] = table + size;
+  for (let name: u64 = 1; name <= m[G_NAME_COUNT]; name++) {
+    const entry: u64 = m[G_NAMES] + name * NM_SIZE;
+    const value: u64 = m[entry + NM_LITERAL];
+    if (value !== 0) {
+      const pos: u64 = m[entry + NM_POS];
+      const length: u64 = m[entry + NM_LEN];
+      const address: u64 = try placeString(ref m, ref c, s, pos, length);
+      put32(ref c, table + value * 4, address - table);
+    }
+  }
+  return table;
 }
 
 // Returns the address of the string object.
@@ -666,6 +699,10 @@ function generateStatement(m: ref u64[], c: ref u8[], n: u64): void throws Limit
       storeSymbol(ref m, ref c, symbol);
       try chainAdd(ref m, symbol);
     }
+  } else if (kind === S_GROUP) {
+    for (let statement: u64 = a; statement !== 0; statement = m[statement + N_NEXT]) {
+      try generateStatement(ref m, ref c, statement);
+    }
   } else if (kind === S_IF) {
     try generateIf(ref m, ref c, n);
   } else if (kind === S_LOOP) {
@@ -1020,7 +1057,7 @@ function inRegister(m: ref readonly u64[], n: u64): boolean {
 function isOperand(m: ref readonly u64[], n: u64): boolean {
   const kind: u64 = m[n + N_KIND];
   if (kind === E_LENGTH || kind === E_FIELD) {
-    return inRegister(m, m[n + N_A]);
+    return inRegister(m, m[n + N_A]) && (kind === E_LENGTH || m[n + N_C] === 0);
   }
   if (kind === E_INDEX) {
     return isWide(m[n + N_TYPE]) && inRegister(m, m[n + N_B]) && inRegister(m, m[n + N_A]);
@@ -1041,7 +1078,7 @@ function rightOperand(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
     operandMemory(ref m, register, OBJ_LENGTH);
   } else if (kind === E_FIELD) {
     const register: u64 = m[m[m[n + N_A] + N_D] + Y_REG];
-    operandField(ref m, n, register);
+    try operandField(ref m, ref c, n, register);
   } else if (kind === E_INDEX) {
     const register: u64 = m[m[m[n + N_B] + N_D] + Y_REG];
     try element(ref m, ref c, n, register, true);

@@ -115,6 +115,8 @@ function asText(m: ref u64[], n: u64): void throws Rejected | Limit {
     m[n + N_B] = yes;
     m[n + N_C] = no;
     m[n + N_TYPE] = TY_STRING;
+  } else if (!isLinear(type) && isLiterals(m, type)) {
+    try convertTo(ref m, n, type, TY_STRING);
   } else if (type !== TY_STRING) {
     try unexpected(ref m, n, type, "found %1t, expected a number, `boolean` or `string`");
   }
@@ -157,7 +159,10 @@ function checkField(m: ref u64[], n: u64): u64 throws Rejected | Limit {
   if (isLinear(type)) {
     try unexpected(ref m, a, type, "found %1t, whose only field is `length`");
   }
-  const field: u64 = isInterface(m, type) ? fieldNamed(m, type, name) : 0;
+  if (isUnion(m, type)) {
+    return try checkCaseField(ref m, n, type);
+  }
+  const field: u64 = hasFields(m, type) ? fieldNamed(m, type, name) : 0;
   if (field === 0) {
     try rejectNode(ref m, 311, n, "%2t has no field %1n", type, 0);
   }
@@ -166,18 +171,33 @@ function checkField(m: ref u64[], n: u64): u64 throws Rejected | Limit {
 }
 
 function checkObject(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
-  const type: u64 = withoutNull(wanted);
-  if (wanted === 0) {
-    try rejectNode(ref m, 304, n, "nothing here tells the type of this object: declare it, as in `const x: T = ...`", 0, 0);
+  const spread: u64 = m[n + N_B];
+  let type: u64 = withoutNull(wanted);
+  let hidden: u64 = 0;
+  if (spread !== 0) {
+    type = try checkSpread(ref m, n, wanted);
+    hidden = try newLocal(ref m, 0, type);
+    m[hidden + Y_VALUE] = spread;
+  } else {
+    if (wanted === 0) {
+      try rejectNode(ref m, 304, n, "nothing here tells the type of this object: declare it, as in `const x: T = ...`", 0, 0);
+    }
+    if (isLinear(wanted) || (!isInterface(m, type) && !isUnion(m, type))) {
+      try unlike(ref m, n, wanted, "found an object, expected %1t");
+    }
+    if (isUnion(m, type)) {
+      type = try caseOfObject(ref m, n, type);
+    }
   }
-  if (isLinear(wanted) || !isInterface(m, type)) {
-    try unlike(ref m, n, wanted, "found an object, expected %1t");
-  }
+  let last: u64 = 0;
   let count: u64 = 0;
   for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
     const field: u64 = fieldNamed(m, type, m[part + N_VALUE]);
     if (field === 0) {
       try rejectNode(ref m, 311, part, "%2t has no field %1n", type, 0);
+    }
+    if (spread !== 0 && isTag(m, m[field + FD_TYPE])) {
+      try rejectNode(ref m, 203, part, "%1n tells the case of the object, so it cannot be another than that of what comes after `...`", 0, 0);
     }
     for (let other: u64 = m[n + N_A]; other !== part; other = m[other + N_NEXT]) {
       if (m[other + N_D] === field) {
@@ -191,8 +211,10 @@ function checkObject(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
     const value: u64 = m[part + N_A];
     const expected: u64 = m[field + FD_TYPE];
     try checkAs(ref m, value, expected);
+    last = part;
     count++;
   }
+  m[G_MANAGED] = 1;
   if (count < m[typeRecord(m, type) + TR_COUNT]) {
     for (let field: u64 = m[typeRecord(m, type) + TR_FIELDS]; field !== 0; field = m[field + FD_NEXT]) {
       let part: u64 = m[n + N_A];
@@ -200,16 +222,60 @@ function checkObject(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
         part = m[part + N_NEXT];
       }
       if (part === 0) {
-        const at: u64 = m[n + N_AT];
         const name: u64 = m[field + FD_NAME];
-        m[G_RELATED_AT] = m[field + FD_AT];
-        m[G_RELATED_NAME] = name;
-        try reject(ref m, 312, at, "this object has no %1n, which %2t requires", name, type, 0);
+        const missing: u64 = m[field + FD_TYPE];
+        let value: u64 = 0;
+        if (hidden !== 0) { // copied
+          value = try made(ref m, n, E_FIELD, missing);
+          m[value + N_A] = try made(ref m, n, E_NAME, type);
+          m[m[value + N_A] + N_D] = hidden;
+          m[hidden + Y_WEIGHT] += m[G_WEIGHT];
+          m[value + N_VALUE] = name;
+          m[value + N_D] = field;
+        } else if (m[field + FD_OPTIONAL] !== 0) {
+          value = try madeNumber(ref m, n, nullBits(missing), missing);
+        } else {
+          const at: u64 = m[n + N_AT];
+          m[G_RELATED_AT] = m[field + FD_AT];
+          m[G_RELATED_NAME] = name;
+          try reject(ref m, 312, at, "this object has no %1n, which %2t requires", name, type, 0);
+        }
+        const added: u64 = try made(ref m, n, S_FIELD, 0);
+        m[added + N_VALUE] = name;
+        m[added + N_A] = value;
+        m[added + N_D] = field;
+        append(ref m, n + N_A, last, added);
+        last = added;
       }
     }
   }
-  m[G_MANAGED] = 1;
+  if (hidden !== 0) {
+    const object: u64 = try moved(ref m, n);
+    m[object + N_B] = 0;
+    m[object + N_TYPE] = type;
+    m[n + N_KIND] = E_LET;
+    m[n + N_A] = spread;
+    m[n + N_B] = object;
+    m[n + N_C] = hidden;
+  }
   return type;
+}
+
+// The type of { ...p }, which is that of p.
+function checkSpread(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
+  const spread: u64 = m[n + N_B];
+  const context: u64 = isLinear(wanted) ? 0 : withoutNull(wanted);
+  const found: u64 = try checkExpression(ref m, spread, context);
+  if (!isLinear(found) && isUnion(m, found)) {
+    try unexpected(ref m, spread, found, "this is %1t, and copying its fields needs a single case still possible: compare the tag first");
+  }
+  if (isLinear(found) || !isInterface(m, found)) {
+    try unexpected(ref m, spread, found, "found %1t, but only an object can come after `...` here");
+  }
+  if (wanted !== 0 && !fits(m, found, wanted)) {
+    try mismatch(ref m, spread, wanted, found);
+  }
+  return found;
 }
 
 // The type of the elements comes from the context, or else from the first one that has a type.

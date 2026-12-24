@@ -111,6 +111,47 @@ function generateCoalesce(m: ref u64[], c: ref u8[], n: u64): void throws Limit 
   try meet(ref m, ref c, n, end);
 }
 
+// a goes to the hidden variable, and b uses it. In a?.b, not if it is null.
+function generateLet(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
+  const a: u64 = m[n + N_A];
+  const b: u64 = m[n + N_B];
+  const hidden: u64 = m[n + N_C];
+  const type: u64 = m[a + N_TYPE];
+  try generateExpression(ref m, ref c, a);
+  placeSymbol(ref m, hidden);
+  storeSymbol(ref m, ref c, hidden);
+  if (m[n + N_KIND] === E_LET) {
+    try generateExpression(ref m, ref c, b);
+    return;
+  }
+  const nothing: u64 = try newLabel(ref m);
+  const end: u64 = try newLabel(ref m);
+  compareNull(ref m, ref c, type);
+  try jumpIf(ref m, ref c, CC_E, nothing);
+  try generateExpression(ref m, ref c, b);
+  try jump(ref m, ref c, end);
+  bind(ref m, nothing);
+  const result: u64 = m[n + N_TYPE];
+  moveImmediate(ref m, ref c, nullBits(result), RAX);
+  try meet(ref m, ref c, n, end);
+}
+
+// The text of a value of a type of literals.
+function generateSpell(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
+  const a: u64 = m[n + N_A];
+  const end: u64 = try newLabel(ref m);
+  try generateExpression(ref m, ref c, a);
+  if (isNullable(m[a + N_TYPE])) {
+    emit3(ref m, ref c, 0x48, 0x85, 0xc0); // test rax, rax
+    try jumpIf(ref m, ref c, CC_E, end);
+  }
+  emit3(ref m, ref c, 0x48, 0x8d, 0x0d); // lea rcx, [table]
+  try fixString(ref m, 0);
+  emit3(ref m, ref c, 0x8b, 0x04, 0x81); // mov eax, [rcx+rax*4]
+  emit3(ref m, ref c, 0x48, 0x01, 0xc8); // add rax, rcx
+  bind(ref m, end);
+}
+
 // A comparison that needs the runtime. The two values are strings, or numbers that may be null.
 function compareManaged(m: ref u64[], c: ref u8[], n: u64, label: u64, when: boolean): void throws Limit {
   const a: u64 = m[n + N_A];
@@ -169,7 +210,7 @@ function operandPlace(m: ref u64[], c: ref u8[], place: u64): void throws Limit 
     load(ref m, ref c, TY_U64, RCX);
   }
   if (m[place + N_KIND] === E_FIELD) {
-    operandField(ref m, place, register);
+    try operandField(ref m, ref c, place, register);
     return;
   }
   const index: u64 = m[place + N_B];
@@ -184,10 +225,42 @@ function operandPlace(m: ref u64[], c: ref u8[], place: u64): void throws Limit 
   try operandElement(ref m, ref c, place, register, indexed);
 }
 
-// The field of the object in the register.
-function operandField(m: ref u64[], place: u64, register: u64): void {
+// The field of the object in the register. If the cases of a union have it in different places,
+// the tag tells where, and rdx gets the distance.
+function operandField(m: ref u64[], c: ref u8[], place: u64, register: u64): void throws Limit {
   const offset: u64 = m[m[place + N_D] + FD_OFFSET];
-  operandMemory(ref m, register, offset);
+  if (m[place + N_C] === 0) {
+    operandMemory(ref m, register, offset);
+    return;
+  }
+  const end: u64 = try newLabel(ref m);
+  operandMemory(ref m, register, 0);
+  load(ref m, ref c, TY_U64, RDX);
+  for (let other: u64 = m[place + N_C]; other !== 0; other = m[other + PL_NEXT]) {
+    if (m[other + PL_OFFSET] !== offset) {
+      try room(ref m, c);
+      const next: u64 = try newLabel(ref m);
+      m[G_OPERAND] = O_IMM;
+      m[G_IMMEDIATE] = literalOf(m, m[other + PL_NAME]);
+      compareOperand(ref m, ref c, RDX);
+      try jumpIf(ref m, ref c, CC_NE, next);
+      const there: u64 = m[other + PL_OFFSET];
+      moveImmediate(ref m, ref c, fromData(there), RDX);
+      try jump(ref m, ref c, end);
+      bind(ref m, next);
+    }
+  }
+  moveImmediate(ref m, ref c, fromData(offset), RDX);
+  bind(ref m, end);
+  m[G_OPERAND] = O_ELEMENT;
+  m[G_BASE] = register;
+  m[G_INDEX] = RDX;
+  m[G_SCALE] = 0;
+}
+
+// The operand of an element starts at OBJ_DATA.
+function fromData(offset: u64): u64 {
+  return offset >= OBJ_DATA ? offset - OBJ_DATA : negate(OBJ_DATA - offset);
 }
 
 // The element of the array in one register, with the index in another, after the check. Leaves
@@ -237,7 +310,7 @@ function generateField(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   } else {
     try generateExpression(ref m, ref c, base);
   }
-  operandField(ref m, n, register);
+  try operandField(ref m, ref c, n, register);
   loadPlace(ref m, ref c, n);
 }
 
@@ -587,9 +660,14 @@ function generateSwitch(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   const end: u64 = try newLabel(ref m);
   const otherwise: u64 = try newLabel(ref m);
   try generateExpression(ref m, ref c, value);
+  const complete: boolean = m[n + N_C] === 0; // so the last case needs no comparison
   for (let clause: u64 = m[n + N_B]; clause !== 0; clause = m[clause + N_NEXT]) {
     const start: u64 = try newLabel(ref m);
     m[clause + N_D] = start;
+    if (complete && m[clause + N_NEXT] === 0) {
+      try jump(ref m, ref c, start);
+      break;
+    }
     for (let label: u64 = m[clause + N_A]; label !== 0; label = m[label + N_NEXT]) {
       try room(ref m, c);
       const literal: u64 = m[label + N_A];
@@ -604,7 +682,9 @@ function generateSwitch(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
       try jumpIf(ref m, ref c, CC_E, start);
     }
   }
-  try jump(ref m, ref c, otherwise);
+  if (!complete) {
+    try jump(ref m, ref c, otherwise);
+  }
 
   const loop: u64 = try take(ref m, L_SIZE);
   const outer: u64 = m[G_LOOP];
@@ -620,7 +700,9 @@ function generateSwitch(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   }
   bind(ref m, otherwise);
   const rest: u64 = m[n + N_C];
-  try generateStatement(ref m, ref c, rest);
+  if (rest !== 0) {
+    try generateStatement(ref m, ref c, rest);
+  }
   m[G_LOOP] = outer;
   bind(ref m, end);
   const mask: u64 = m[n + N_MASK];
@@ -693,6 +775,10 @@ function generateManaged(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
     const type: u64 = m[a + N_TYPE];
     try generateExpression(ref m, ref c, a);
     narrow(ref m, ref c, type);
+  } else if (kind === E_CHAIN || kind === E_LET) {
+    try generateLet(ref m, ref c, n);
+  } else if (kind === E_SPELL) {
+    try generateSpell(ref m, ref c, n);
   } else if (kind === E_PUSH) {
     try generatePush(ref m, ref c, n);
   } else if (kind === E_POP) {

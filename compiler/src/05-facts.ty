@@ -1,7 +1,8 @@
 
 // ================================================================ facts about null
 // A fact says that a variable declared T | null is not null here, so its type is T. Each such
-// variable has a number, and G_FACTS is the set of those of the current path. After an
+// variable has a number, and G_FACTS is the set of those of the current path. A variable of a
+// union or type of literals has one more for each case, which says that it is not that case. After an
 // expression, G_YES and G_NO are the facts when it is true and when it is false.
 //
 // A set is a binary tree that never changes once made, so sets share their parts and keeping one
@@ -15,7 +16,7 @@ const FACTS_EITHER: u64 = 2; // those of a and those of b
 
 // Every variable has a node, so there are fewer facts than nodes.
 function measureFacts(m: ref u64[]): void {
-  const most: u64 = m[G_NEXT] / N_SIZE;
+  const most: u64 = m[G_NEXT] / N_SIZE * (m[G_MOST_CASES] + 1);
   m[G_FACT_TOP] = 1;
   while (m[G_FACT_TOP] * 128 <= most) {
     m[G_FACT_TOP] *= 2;
@@ -34,6 +35,11 @@ function withFact(m: ref u64[], facts: u64, fact: u64): u64 throws Limit {
   if (fact === 0 || holds(m, facts, fact)) {
     return facts;
   }
+  return try withBits(ref m, facts, fact, 1 << (fact & 63));
+}
+
+// Adds these bits of the leaf where the fact is.
+function withBits(m: ref u64[], facts: u64, fact: u64, bits: u64): u64 throws Limit {
   let first: u64 = 0;
   let parent: u64 = 0; // where to put what is made
   let at: u64 = facts;
@@ -52,7 +58,7 @@ function withFact(m: ref u64[], facts: u64, fact: u64): u64 throws Limit {
     at = m[parent];
   }
   const leaf: u64 = try take(ref m, 1);
-  m[leaf] = (at === 0 ? 0 : m[at]) | (1 << (fact & 63));
+  m[leaf] = (at === 0 ? 0 : m[at]) | bits;
   m[parent] = leaf;
   return first;
 }
@@ -144,22 +150,71 @@ function factOf(m: ref readonly u64[], symbol: u64): u64 {
 }
 
 function giveFact(m: ref u64[], symbol: u64): void {
+  const type: u64 = m[symbol + Y_TYPE];
   m[symbol + Y_FACT] = 0;
-  if (isNullable(m[symbol + Y_TYPE]) && !isLinear(m[symbol + Y_TYPE])) {
-    m[G_FACT_COUNT] += 1;
-    m[symbol + Y_FACT] = m[G_FACT_COUNT];
+  if (isLinear(type)) {
+    return;
+  }
+  const texts: boolean = hasTexts(m, withoutNull(type));
+  if (texts || isNullable(type)) {
+    m[symbol + Y_FACT] = m[G_FACT_COUNT] + 1;
+    m[G_FACT_COUNT] += texts ? 1 + m[typeRecord(m, withoutNull(type)) + TR_COUNT] : 1;
   }
 }
 
-// The variable has just received a value of this type.
-function setFact(m: ref u64[], symbol: u64, found: u64): void throws Limit {
-  const fact: u64 = factOf(m, symbol);
+// All the facts of a variable.
+function rangeOf(m: ref u64[], symbol: u64): u64 throws Limit {
+  const first: u64 = factOf(m, symbol);
+  if (first === 0) {
+    return 0;
+  }
+  const type: u64 = withoutNull(m[symbol + Y_TYPE]);
+  if (!hasTexts(m, type)) {
+    return try withFact(ref m, 0, first);
+  }
+  const end: u64 = first + 1 + m[typeRecord(m, type) + TR_COUNT];
+  let facts: u64 = 0;
+  let fact: u64 = first;
+  while (fact < end) {
+    const next: u64 = (fact | 63) + 1;
+    const high: u64 = end >= next ? 0xffffffffffffffff : (1 << (end & 63)) - 1;
+    facts = try withBits(ref m, facts, fact, high & ~((1 << (fact & 63)) - 1));
+    fact = next;
+  }
+  return facts;
+}
+
+// The variable has just received this value, or what node 0 stands for, whose type was found.
+function setFact(m: ref u64[], symbol: u64, value: u64, found: u64): void throws Limit {
+  const first: u64 = factOf(m, symbol);
+  if (first === 0) {
+    return;
+  }
   const facts: u64 = m[G_FACTS];
-  if (!isNullable(found)) {
-    m[G_FACTS] = try withFact(ref m, facts, fact);
-  } else if (fact !== 0 && holds(m, facts, fact)) {
-    const one: u64 = try withFact(ref m, 0, fact);
-    m[G_FACTS] = try without(ref m, facts, one);
+  const type: u64 = withoutNull(m[symbol + Y_TYPE]);
+  let known: u64 = isNullable(found) ? 0 : try withFact(ref m, 0, first);
+  if (hasTexts(m, type)) {
+    const record: u64 = typeRecord(m, type);
+    const from: u64 = value !== 0 && m[value + N_KIND] === E_NAME ? m[value + N_D] : 0;
+    const same: boolean = from !== 0 && m[from + Y_KIND] === SY_LOCAL && withoutNull(m[from + Y_TYPE]) === type && m[from + Y_FACT] !== 0;
+    const text: u64 = value !== 0 && m[value + N_KIND] === E_INT && m[record + TR_KIND] === TR_LITERALS ? m[value + N_VALUE] : 0;
+    const inner: u64 = withoutNull(found);
+    let order: u64 = 0;
+    for (let entry: u64 = m[record + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
+      const possible: boolean = same ? isPossible(m, from, order) : text !== 0 ? literalOf(m, m[entry + CS_NAME]) === text
+        : !isInterface(m, inner) || m[entry + CS_TYPE] === inner;
+      if (!possible) {
+        known = try withFact(ref m, known, first + 1 + order);
+      }
+      order++;
+    }
+  }
+  if (facts !== 0) {
+    const all: u64 = try rangeOf(ref m, symbol);
+    const rest: u64 = try without(ref m, facts, all);
+    m[G_FACTS] = try either(ref m, rest, known);
+  } else {
+    m[G_FACTS] = known;
   }
 }
 
@@ -177,11 +232,15 @@ function assigned(m: ref u64[], first: u64): u64 throws Limit {
     if (kind === S_ASSIGN) {
       if (m[a + N_KIND] === E_NAME) {
         const symbol: u64 = find(m, m[a + N_VALUE]);
-        const fact: u64 = symbol === 0 ? 0 : factOf(m, symbol);
-        found = try withFact(ref m, found, fact);
+        if (symbol !== 0 && factOf(m, symbol) !== 0) {
+          const all: u64 = try rangeOf(ref m, symbol);
+          found = try either(ref m, found, all);
+        }
       }
     } else if (kind === S_DECLARE) {
       try hide(ref m, name);
+    } else if (kind === S_GROUP) {
+      try assigned(ref m, a);
     } else if (kind === S_IF) {
       const yes: u64 = try assignedInside(ref m, b);
       found = try either(ref m, found, yes);
@@ -196,6 +255,7 @@ function assigned(m: ref u64[], first: u64): u64 throws Limit {
         found = try either(ref m, found, step);
       } else {
         try hide(ref m, name);
+        try hide(ref m, b);
       }
       const inside: u64 = try assignedInside(ref m, d);
       found = try either(ref m, found, inside);
@@ -225,7 +285,7 @@ function assignedInside(m: ref u64[], first: u64): u64 throws Limit {
 
 // Inside a block, this name is no longer the variable that may be null.
 function hide(m: ref u64[], name: u64): void throws Limit {
-  const symbol: u64 = find(m, name);
+  const symbol: u64 = name === 0 ? 0 : find(m, name);
   if (symbol !== 0 && factOf(m, symbol) !== 0) {
     const other: u64 = try take(ref m, Y_SIZE);
     m[other + Y_NAME] = name;
@@ -270,12 +330,14 @@ function changes(m: ref u64[], n: u64): void throws Limit {
 // Values of this type have parts that a program can change.
 function canChange(m: ref readonly u64[], type: u64): boolean {
   const value: u64 = withoutNull(type);
-  return !isLinear(type) && (isArray(m, value) || isInterface(m, value));
+  const kind: u64 = isLinear(type) ? NONE : kindOf(m, value);
+  return kind === TR_ARRAY || kind === TR_INTERFACE || kind === TR_UNION || kind === TR_COLLECTION
+    || (kind === TR_PARAMETER && limitOf(m, value) === LIMITED_FIELDS);
 }
 
 function isReadOnly(m: ref readonly u64[], type: u64): boolean {
   const value: u64 = withoutNull(type);
-  return isArray(m, value) && m[typeRecord(m, value) + TR_READONLY] !== 0;
+  return (isArray(m, value) || isCollection(m, value)) && m[typeRecord(m, value) + TR_READONLY] !== 0;
 }
 
 // The methods that return the array itself.
@@ -315,12 +377,19 @@ function levels(m: ref u64[], n: u64): u64 {
   const a: u64 = m[n + N_A];
   const b: u64 = m[n + N_B];
   if (kind === E_NAME) {
+    const stands: u64 = m[m[n + N_D] + Y_VALUE];
+    if (stands !== 0) {
+      return levels(ref m, stands);
+    }
     const shield: u64 = m[m[n + N_D] + Y_SHIELD];
     m[G_LIMITING] = n;
     return shield === 0 ? ALL_LEVELS : shield - 1;
   }
   if (isSame(m, n)) {
     return levels(ref m, a);
+  }
+  if (kind === E_CHAIN || kind === E_LET) {
+    return levels(ref m, b);
   }
   if (isStep(m, n)) {
     const outer: u64 = levels(ref m, a);
@@ -395,10 +464,17 @@ function confine(m: ref u64[], place: u64, most: u64, steps: u64, source: u64): 
   const b: u64 = m[place + N_B];
   if (kind === E_NAME) {
     const symbol: u64 = m[place + N_D];
+    const stands: u64 = m[symbol + Y_VALUE];
+    if (stands !== 0) {
+      return confine(ref m, stands, most, steps, source);
+    }
     return confineVariable(ref m, symbol, most, source);
   }
   if (isSame(m, place)) {
     return confine(ref m, a, most, steps, source);
+  }
+  if (kind === E_CHAIN || kind === E_LET) {
+    return confine(ref m, b, most, steps, source);
   }
   if (isStep(m, place)) {
     return confine(ref m, a, most + 1, steps + 1, source);
@@ -542,7 +618,24 @@ function reachTypes(m: ref u64[], root: u64, mark: u64): void throws Limit {
         m[typeRecord(m, other) + TR_REACHED] = mark;
       }
       pending = try reachType(ref m, inner, mark, pending);
+    } else if (m[record + TR_KIND] === TR_COLLECTION) {
+      const inner: u64 = m[record + TR_FIELDS];
+      if (m[record + TR_READONLY] !== 0) {
+        const key: u64 = m[record + TR_ELEMENT];
+        const other: u64 = try collectionType(ref m, key, inner, 0);
+        m[typeRecord(m, other) + TR_REACHED] = mark;
+      }
+      pending = try reachType(ref m, inner, mark, pending);
+    } else if (m[record + TR_KIND] === TR_UNION) {
+      for (let entry: u64 = m[record + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
+        const inner: u64 = m[entry + CS_TYPE];
+        pending = try reachType(ref m, inner, mark, pending);
+      }
     } else {
+      for (let link: u64 = m[record + TR_UNIONS]; link !== 0; link = m[link]) { // the same object
+        const union: u64 = m[link + 1];
+        pending = try reachType(ref m, union, mark, pending);
+      }
       for (let field: u64 = m[record + TR_FIELDS]; field !== 0; field = m[field + FD_NEXT]) {
         const inner: u64 = m[field + FD_TYPE];
         pending = try reachType(ref m, inner, mark, pending);

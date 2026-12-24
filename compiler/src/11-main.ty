@@ -44,22 +44,21 @@ function sayType(m: ref u64[], r: ref u8[], s: ref readonly u8[], type: u64, jso
   }
   if (mode === 0 && isNullable(type)) {
     const base: u64 = withoutNull(type);
+    const grouped: boolean = isFunctional(m, base);
+    say(ref m, ref r, grouped ? "(" : "");
     sayType(ref m, ref r, s, base, json);
-    say(ref m, ref r, " | null");
+    say(ref m, ref r, grouped ? ") | null" : " | null");
     return;
   }
   if (isManaged(type)) {
     const which: u64 = typeRecord(m, type);
-    if (m[which + TR_KIND] === TR_INTERFACE) {
-      const entry: u64 = m[G_NAMES] + m[which + TR_NAME] * NM_SIZE;
-      const pos: u64 = m[entry + NM_POS];
-      const length: u64 = m[entry + NM_LEN];
-      sayText(ref m, ref r, s, pos, length, json);
+    if (m[which + TR_KIND] !== TR_ARRAY) {
+      sayManaged(ref m, ref r, s, which, json);
       return;
     }
     const element: u64 = m[which + TR_ELEMENT];
     // readonly belongs to the array outside, unless there are parentheses
-    const grouped: boolean = isNullable(element)
+    const grouped: boolean = isNullable(element) || isFunctional(m, element) || (isLiterals(m, element) && m[typeRecord(m, element) + TR_NAME] === 0)
       || (isArray(m, element) && m[typeRecord(m, element) + TR_READONLY] !== 0);
     if (m[which + TR_READONLY] !== 0) {
       say(ref m, ref r, "readonly ");
@@ -78,6 +77,128 @@ function sayType(m: ref u64[], r: ref u8[], s: ref readonly u8[], type: u64, jso
   }
 }
 
+// A type with a record that is not an array.
+function sayManaged(m: ref u64[], r: ref u8[], s: ref readonly u8[], which: u64, json: boolean): void {
+  const kind: u64 = m[which + TR_KIND];
+  if (kind === TR_FUNCTIONAL) {
+    const f: u64 = m[which + TR_FUNCTION];
+    sayFunctionType(ref m, ref r, s, f, json);
+    return;
+  }
+  if (kind === TR_COLLECTION) {
+    const key: u64 = m[which + TR_ELEMENT];
+    const value: u64 = m[which + TR_FIELDS];
+    const fixed: boolean = m[which + TR_READONLY] !== 0;
+    say(ref m, ref r, fixed ? "readonly " : "");
+    say(ref m, ref r, value === 0 ? "Set<" : "Map<");
+    sayType(ref m, ref r, s, key, json);
+    if (value !== 0) {
+      say(ref m, ref r, ", ");
+      sayType(ref m, ref r, s, value, json);
+    }
+    say(ref m, ref r, ">");
+    return;
+  }
+  const name: u64 = m[which + TR_NAME];
+  if (name !== 0) {
+    const entry: u64 = m[G_NAMES] + name * NM_SIZE;
+    const pos: u64 = m[entry + NM_POS];
+    const length: u64 = m[entry + NM_LEN];
+    sayText(ref m, ref r, s, pos, length, json);
+    const list: u64 = m[which + TR_ARGUMENTS] !== 0 ? m[which + TR_ARGUMENTS] : m[which + TR_PARAMETERS];
+    for (let link: u64 = list; link !== 0; link = m[link + AR_NEXT]) {
+      const type: u64 = m[link + AR_TYPE];
+      say(ref m, ref r, link === list ? "<" : ", ");
+      sayType(ref m, ref r, s, type, json);
+    }
+    say(ref m, ref r, list === 0 ? "" : ">");
+  } else if (kind === TR_LITERALS) {
+    const list: u64 = m[which + TR_CASES];
+    sayCases(ref m, ref r, s, list, " | ", json);
+  } else { // as it is written
+    let before: u64 = P_LPAREN;
+    for (let token: u64 = m[which + TR_FIRST]; token < m[which + TR_LAST]; token += T_SIZE) {
+      const what: u64 = m[token];
+      if (spaced(before, what)) {
+        say(ref m, ref r, " ");
+      }
+      const pos: u64 = m[token + T_POS];
+      const length: u64 = m[token + T_LEN];
+      sayText(ref m, ref r, s, pos, length, json);
+      before = what;
+    }
+  }
+}
+
+// Texts, between quotes.
+function sayCases(m: ref u64[], r: ref u8[], s: ref readonly u8[], list: u64, between: string, json: boolean): void {
+  for (let entry: u64 = list; entry !== 0; entry = m[entry + CS_NEXT]) {
+    const name: u64 = m[G_NAMES] + m[entry + CS_NAME] * NM_SIZE;
+    const pos: u64 = m[name + NM_POS];
+    const length: u64 = m[name + NM_LEN];
+    say(ref m, ref r, entry === list ? "" : between);
+    sayByte(ref m, ref r, 34, json);
+    sayText(ref m, ref r, s, pos, length, json);
+    sayByte(ref m, ref r, 34, json);
+  }
+}
+
+function sayFunctionType(m: ref u64[], r: ref u8[], s: ref readonly u8[], f: u64, json: boolean): void {
+  say(ref m, ref r, "(");
+  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    const entry: u64 = m[G_NAMES] + m[parameter + Y_NAME] * NM_SIZE;
+    const pos: u64 = m[entry + NM_POS];
+    const length: u64 = m[entry + NM_LEN];
+    const type: u64 = m[parameter + Y_TYPE];
+    const marked: boolean = m[parameter + Y_REF] !== 0;
+    say(ref m, ref r, marked ? "ref " : "");
+    sayText(ref m, ref r, s, pos, length, json);
+    say(ref m, ref r, ": ");
+    sayType(ref m, ref r, s, type, json);
+    const last: boolean = m[parameter + Y_NEXT] === 0;
+    say(ref m, ref r, last ? "" : ", ");
+  }
+  say(ref m, ref r, ") => ");
+  const result: u64 = m[f + F_RESULT];
+  sayType(ref m, ref r, s, result, json);
+  let between: boolean = false;
+  let last: u64 = 0;
+  const errors: u64 = m[f + F_THROWS];
+  while (true) {
+    const next: u64 = nextError(m, s, errors, last);
+    if (next === 0) {
+      break;
+    }
+    say(ref m, ref r, between ? " | " : " throws ");
+    sayPlain(ref m, ref r, s, next, json);
+    between = true;
+    last = next;
+  }
+  for (let link: u64 = m[f + F_ERRORS]; link !== 0; link = m[link + AR_NEXT]) {
+    say(ref m, ref r, between ? " | " : " throws ");
+    const name: u64 = m[typeRecord(m, m[link + AR_TYPE]) + TR_NAME];
+    sayPlain(ref m, ref r, s, name, json);
+    between = true;
+  }
+  const effects: u64 = m[f + F_USES];
+  sayUses(ref m, ref r, effects, false);
+  between = effects !== 0;
+  for (let link: u64 = m[f + F_EFFECTS]; link !== 0; link = m[link + AR_NEXT]) {
+    say(ref m, ref r, between ? ", " : " uses ");
+    const name: u64 = m[typeRecord(m, m[link + AR_TYPE]) + TR_NAME];
+    sayPlain(ref m, ref r, s, name, json);
+    between = true;
+  }
+}
+
+// A name without quotes.
+function sayPlain(m: ref u64[], r: ref u8[], s: ref readonly u8[], name: u64, json: boolean): void {
+  const entry: u64 = m[G_NAMES] + name * NM_SIZE;
+  const pos: u64 = m[entry + NM_POS];
+  const length: u64 = m[entry + NM_LEN];
+  sayText(ref m, ref r, s, pos, length, json);
+}
+
 function errorTitle(code: u64): string {
   if (code === 101) { return "invalid_token"; }
   if (code === 102) { return "syntax_error"; }
@@ -92,6 +213,15 @@ function errorTitle(code: u64): string {
   if (code === 311) { return "unknown_member"; }
   if (code === 312) { return "missing_field"; }
   if (code === 313) { return "duplicate_case"; }
+  if (code === 314) { return "invalid_union"; }
+  if (code === 315) { return "impossible_case"; }
+  if (code === 316) { return "missing_case"; }
+  if (code === 317) { return "cannot_infer"; }
+  if (code === 318) { return "infinite_type"; }
+  if (code === 319) { return "limit_not_met"; }
+  if (code === 320) { return "field_not_in_all_cases"; }
+  if (code === 419) { return "invalid_capture"; }
+  if (code === 509) { return "unneeded_default"; }
   if (code === 417) { return "missing_ref"; }
   if (code === 418) { return "unneeded_ref"; }
   if (code === 507) { return "missing_default"; }
@@ -131,7 +261,7 @@ function limitTitle(what: u64): string {
   return "source larger than 4 MB";
 }
 
-const PUNCTUATION: string = "( ) { } [ ] ; : , . ? + - * / % & | ^ << >> === !== < <= > >= || && = += -= *= /= %= &= |= ^= <<= >>= ++ -- ! ~ ";
+const PUNCTUATION: string = "( ) { } [ ] ; : , . ? + - * / % & | ^ << >> === !== < <= > >= || && = += -= *= /= %= &= |= ^= <<= >>= ++ -- ! ~ ?? => ?. ... ";
 
 // The word with this order in a list where each one ends in a space.
 function sayWord(m: ref u64[], r: ref u8[], list: string, order: u64): void {
@@ -307,6 +437,10 @@ function sayArgument(m: ref u64[], r: ref u8[], s: ref readonly u8[], kind: u64,
     sayEffects(ref m, ref r, value);
   } else if (kind === 114) { // r
     sayRange(ref m, ref r, value);
+  } else if (kind === 99) { // c
+    say(ref m, ref r, "`");
+    sayCases(ref m, ref r, s, value, "`, `", true);
+    say(ref m, ref r, "`");
   } else { // s
     const length: u64 = m[at + 1];
     sayQuoted(ref m, ref r, s, value, length);
@@ -349,7 +483,7 @@ function sayRepair(m: ref u64[], r: ref u8[], s: ref readonly u8[]): void {
   const repair: u64 = m[G_REPAIR];
   // the name to insert; in the others the first argument can be anything
   const entry: u64 = repair === REPAIR_NAME ? m[G_NAMES] + m[G_ARGUMENTS] * NM_SIZE : 0;
-  if (repair === REPAIR_NONE || (repair === REPAIR_NAME && m[entry + NM_LEN] > MAX_MESSAGE)) {
+  if (repair === REPAIR_NONE || (repair === REPAIR_ENCLOSE && m[G_REPAIR_REMOVE] > MAX_MESSAGE) || (repair === REPAIR_NAME && m[entry + NM_LEN] > MAX_MESSAGE)) {
     return;
   }
   const at: u64 = m[m[G_REPAIR_AT] === 0 ? G_REJECT_AT : G_REPAIR_AT];
@@ -359,7 +493,12 @@ function sayRepair(m: ref u64[], r: ref u8[], s: ref readonly u8[]): void {
   const remove: u64 = m[G_REPAIR_REMOVE];
   sayNumber(ref m, ref r, remove);
   say(ref m, ref r, ",\"insert\":\"");
-  if (repair !== REPAIR_REMOVE) {
+  if (repair === REPAIR_ENCLOSE) {
+    const from: u64 = m[G_ARGUMENTS + 2];
+    say(ref m, ref r, "(");
+    sayText(ref m, ref r, s, from, remove, true);
+    say(ref m, ref r, ")");
+  } else if (repair !== REPAIR_REMOVE) {
     say(ref m, ref r, "ref ");
   }
   if (repair === REPAIR_NAME) {
@@ -458,7 +597,10 @@ function spaced(before: u64, kind: u64): boolean {
     return false;
   }
   if (kind === P_LPAREN) {
-    return before !== K_NAME;
+    return before !== K_NAME && before !== P_GT;
+  }
+  if (before === P_LT || kind === P_LT || kind === P_GT || kind === P_SHR || kind === P_SEMICOLON || kind === P_QUESTION) {
+    return false;
   }
   return kind !== P_RPAREN && kind !== P_LBRACKET && kind !== P_RBRACKET && kind !== P_COMMA && kind !== P_COLON;
 }
@@ -739,10 +881,12 @@ function compile(m: ref u64[], s: ref u8[], c: ref u8[], start: u64, end: u64): 
   try internWords(ref m, s);
   try hostFunctions(ref m);
   try lex(ref m, ref s, start, end);
-  m[G_TOKEN] = m[G_TOKENS];
+  m[G_LITERAL_COUNT] = LAST_ERROR; // the first numbers are of errors
+  try survey(ref m, s);
   try parseProgram(ref m);
   try numberHostErrors(ref m);
-  try placeFields(ref m);
+  m[G_COMPLETE] = 1;
+  try completeTypes(ref m);
   if (needsLibrary(m)) {
     try loadLibrary(ref m, ref s);
   }
@@ -766,8 +910,11 @@ function loadLibrary(m: ref u64[], s: ref u8[]): void throws Rejected | Limit {
   const place: u64 = try take(ref m, tokens * T_SIZE);
   m[G_TOKENS] = place;
   try lex(ref m, ref s, start, end);
-  m[G_TOKEN] = place;
+  m[G_COMPLETE] = 0;
+  try survey(ref m, s);
   try parseProgram(ref m);
+  m[G_COMPLETE] = 1;
+  try completeTypes(ref m);
   m[G_TOKENS] = first;
   m[G_IN_LIBRARY] = 0;
 }

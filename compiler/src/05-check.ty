@@ -353,11 +353,16 @@ function checkStatement(m: ref u64[], s: ref readonly u8[], n: u64): void throws
     try checkAssign(ref m, n);
   } else if (kind === S_EXPRESSION) {
     const type: u64 = try checkExpression(ref m, a, 0);
+    if (type === withNull(TY_VOID) && m[a + N_KIND] === E_CHAIN) {
+      return;
+    }
     if (isLinear(type)) { // an own result cannot be ignored
       try unexpected(ref m, a, type, "found %1t, which must be kept in a `const` or given to another function");
     }
   } else if (kind === S_DECLARE) {
     try checkDeclare(ref m, n);
+  } else if (kind === S_GROUP) {
+    try checkGroup(ref m, n);
   } else if (kind === S_IF) {
     try checkAs(ref m, a, TY_BOOLEAN);
     const join: u64 = try take(ref m, JF_SIZE);
@@ -492,7 +497,7 @@ function checkEach(m: ref u64[], s: ref readonly u8[], n: u64): void throws Reje
   try forget(ref m, body);
   try joinFacts(ref m, exit); // the end of the array
   const value: u64 = try newLocal(ref m, name, element);
-  try setFact(ref m, value, element);
+  try setFact(ref m, value, 0, element);
   m[value + Y_CONST] = 1;
   m[value + Y_AT] = m[n + N_AT];
   m[index + Y_WEIGHT] = m[G_WEIGHT] * 4;
@@ -520,8 +525,12 @@ function checkEach(m: ref u64[], s: ref readonly u8[], n: u64): void throws Reje
 function checkSwitch(m: ref u64[], s: ref readonly u8[], n: u64): void throws Rejected | Limit {
   const value: u64 = m[n + N_A];
   const type: u64 = try checkExpression(ref m, value, 0);
+  if (!isLinear(type) && isLiterals(m, type)) {
+    try checkCases(ref m, s, n, type);
+    return;
+  }
   if (!isInteger(type) && type !== TY_STRING) {
-    try unexpected(ref m, value, type, "found %1t, expected an integer or `string`");
+    try unexpected(ref m, value, type, "found %1t, expected an integer, `string`, a type of texts or the tag of a union");
   }
   if (type === TY_STRING) {
     m[G_MANAGED] = 1;
@@ -606,6 +615,27 @@ function newLocal(m: ref u64[], name: u64, type: u64): u64 throws Limit {
   return symbol;
 }
 
+// { a, b } = value
+function checkGroup(m: ref u64[], n: u64): void throws Rejected | Limit {
+  const whole: u64 = m[n + N_A];
+  try checkDeclare(ref m, whole);
+  const value: u64 = m[whole + N_A];
+  const type: u64 = m[m[whole + N_D] + Y_TYPE];
+  if (!isLinear(type)) {
+    try rejectNull(ref m, value, type);
+  }
+  if (isLinear(type) || !hasFields(m, type)) {
+    try unexpected(ref m, value, type, "found %1t, which has no fields");
+  }
+  for (let one: u64 = m[whole + N_NEXT]; one !== 0; one = m[one + N_NEXT]) {
+    try checkDeclare(ref m, one);
+  }
+}
+
+function hasFields(m: ref readonly u64[], type: u64): boolean {
+  return isInterface(m, type) || isUnion(m, type) || limitOf(m, type) === LIMITED_FIELDS;
+}
+
 function checkDeclare(m: ref u64[], n: u64): void throws Rejected | Limit {
   const value: u64 = m[n + N_A];
   let type: u64 = m[n + N_C];
@@ -642,7 +672,7 @@ function checkDeclare(m: ref u64[], n: u64): void throws Rejected | Limit {
   }
   const name: u64 = m[n + N_VALUE];
   const mark: u64 = m[G_SCOPE_MARK];
-  const other: u64 = m[m[G_NAMES] + name * NM_SIZE + NM_LOCAL];
+  const other: u64 = name === 0 ? 0 : m[m[G_NAMES] + name * NM_SIZE + NM_LOCAL];
   if (other !== 0 && m[other + Y_ORDER] > (mark === 0 ? 0 : m[mark + Y_ORDER])) {
     const at: u64 = m[n + N_AT];
     try rejectRepeated(ref m, at, other);
@@ -650,7 +680,7 @@ function checkDeclare(m: ref u64[], n: u64): void throws Rejected | Limit {
   const symbol: u64 = try newLocal(ref m, name, type);
   m[symbol + Y_AT] = m[n + N_AT];
   m[symbol + Y_CONST] = m[n + N_FLAG];
-  try setFact(ref m, symbol, received);
+  try setFact(ref m, symbol, value, received);
   try flows(ref m, FLOW_DECLARE, value, symbol);
   m[n + N_D] = symbol;
 }
@@ -842,7 +872,7 @@ function assignVariable(m: ref u64[], n: u64): void throws Rejected | Limit {
   }
   const value: u64 = m[n + N_B];
   const found: u64 = try checkAs(ref m, value, type);
-  try setFact(ref m, symbol, found);
+  try setFact(ref m, symbol, value, found);
   try flows(ref m, FLOW_ASSIGN, value, symbol);
 }
 
@@ -881,7 +911,12 @@ function convertTo(m: ref u64[], n: u64, found: u64, type: u64): void throws Rej
   if (!fits(m, found, type)) {
     try mismatch(ref m, n, type, found);
   }
-  if (withoutNull(type) < TY_STRING) { // from T to T | null
+  if (withoutNull(type) === TY_STRING && withoutNull(found) !== TY_STRING && found !== withNull(TY_VOID)) {
+    try moved(ref m, n);
+    m[n + N_KIND] = E_SPELL;
+    m[n + N_TYPE] = type;
+    m[G_MANAGED] = 1;
+  } else if (withoutNull(type) < TY_STRING) { // from T to T | null
     try moved(ref m, n);
     m[n + N_KIND] = E_WIDEN;
     m[n + N_TYPE] = type;
@@ -894,11 +929,15 @@ function firstToken(m: ref readonly u64[], n: u64): u64 {
   let first: u64 = n;
   while (true) {
     const kind: u64 = m[first + N_KIND];
-    if (kind === E_CALL && m[first + N_FLAG] !== 0) { // made from a method or conversion
+    if (kind === E_NAME && m[first + N_VALUE] === 0 && m[m[first + N_D] + Y_VALUE] !== 0) { // a hidden variable
+      first = m[m[first + N_D] + Y_VALUE];
+    } else if (kind === E_LET && m[first + N_FLAG] !== 0) { // made from a method
+      first = m[first + N_A];
+    } else if (kind === E_CALL && m[first + N_FLAG] !== 0) { // made from a method or conversion
       first = m[m[first + N_A] + N_A];
     } else if (kind === E_BINARY || kind === E_AND || kind === E_OR || kind === E_CHOOSE || kind === E_INDEX
       || kind === E_LENGTH || kind === E_FIELD || kind === E_METHOD || kind === E_COALESCE || kind === E_ASSERT
-      || kind === E_WIDEN || kind === E_NARROW || kind === E_PUSH || kind === E_POP || kind === E_ATMOST) {
+      || kind === E_WIDEN || kind === E_NARROW || kind === E_SPELL || kind === E_CHAIN || kind === E_APPLY || kind === E_PUSH || kind === E_POP || kind === E_ATMOST) {
       first = m[first + N_A];
     } else {
       return first;
@@ -987,6 +1026,15 @@ function checkPair(m: ref u64[], n: u64, left: u64, right: u64, wanted: u64): u6
     return type;
   }
   const other: u64 = try checkSide(ref m, right);
+  if (m[n + N_KIND] === E_BINARY && m[n + N_OP] === OP_ADD) { // + turns values of types of literals into text
+    const first: boolean = !isLinear(type) && isLiterals(m, type);
+    const second: boolean = !isLinear(other) && isLiterals(m, other);
+    if ((first || type === TY_STRING) && (second || other === TY_STRING)) {
+      try convertTo(ref m, left, type, TY_STRING);
+      try convertTo(ref m, right, other, TY_STRING);
+      return TY_STRING;
+    }
+  }
   if (other !== type) {
     const at: u64 = m[n + N_AT];
     try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", type, other, 0);
@@ -1041,6 +1089,11 @@ function typeOf(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit 
   const a: u64 = m[n + N_A];
   const b: u64 = m[n + N_B];
   if (kind === E_NAME) {
+    return try checkName(ref m, n);
+  }
+  if (kind === E_HOLE) {
+    m[n + N_KIND] = E_NAME;
+    m[n + N_D] = m[m[n + N_D] + N_D];
     return try checkName(ref m, n);
   }
   if (kind === E_INT || kind === E_FLOAT) {
@@ -1107,6 +1160,11 @@ function typeOf(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit 
       m[n + N_VALUE] = m[n + N_OP];
       return TY_U8;
     }
+    const context: u64 = isLinear(wanted) ? 0 : withoutNull(wanted);
+    if (isLiterals(m, context)) {
+      try checkText(ref m, n, n, context);
+      return context;
+    }
     return TY_STRING;
   }
   if (kind === E_FIELD) {
@@ -1128,6 +1186,9 @@ function typeOf(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit 
   }
   if (kind === E_COALESCE) {
     return try checkCoalesce(ref m, n, wanted);
+  }
+  if (kind === E_CHAIN) {
+    return try checkChain(ref m, n, wanted);
   }
   if (kind === E_ASSERT) {
     const type: u64 = try checkExpression(ref m, a, 0);
@@ -1187,7 +1248,8 @@ function checkChoose(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   if (type === TY_VOID || type === TY_EXIT || isLinear(type)) { // arrays with an owner cannot be chosen
     try badOperand(ref m, n, type);
   }
-  const result: u64 = try commonType(ref m, n, type, other);
+  const both: boolean = wanted !== 0 && !isLinear(wanted) && isUnion(m, withoutNull(wanted)) && fits(m, type, wanted) && fits(m, other, wanted);
+  const result: u64 = both ? wanted : try commonType(ref m, n, type, other);
   try convertTo(ref m, first, type, result);
   try convertTo(ref m, second, other, result);
   return result;
@@ -1223,6 +1285,33 @@ function checkCoalesce(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected |
   const other: u64 = try checkExpression(ref m, b, type);
   const result: u64 = isNullable(other) && !isLinear(other) ? type : withoutNull(type);
   try convertTo(ref m, b, other, result);
+  return result;
+}
+
+// a?.b: null if a is null.
+function checkChain(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
+  const a: u64 = m[n + N_A];
+  const b: u64 = m[n + N_B];
+  const hole: u64 = m[n + N_D];
+  const type: u64 = try checkExpression(ref m, a, 0);
+  if (isLinear(type) || !isNullable(type)) {
+    try unexpected(ref m, a, type, "this is %1t, which is never `null`, so it needs no `?.`");
+  }
+  const hidden: u64 = try newLocal(ref m, 0, type);
+  m[hidden + Y_VALUE] = a;
+  try setFact(ref m, hidden, 0, withoutNull(type));
+  m[hole + N_KIND] = E_NAME;
+  m[hole + N_D] = hidden;
+  m[n + N_C] = hidden;
+  m[G_MANAGED] = 1;
+  const found: u64 = try checkExpression(ref m, b, isLinear(wanted) ? 0 : withoutNull(wanted));
+  if (isLinear(found)) {
+    try unexpected(ref m, b, found, "found %1t, which cannot come after `?.`");
+  }
+  const result: u64 = withNull(found);
+  if (found !== TY_VOID) {
+    try convertTo(ref m, b, found, result);
+  }
   return result;
 }
 
@@ -1297,7 +1386,7 @@ function rejectLiteral(m: ref u64[], code: u64, n: u64, text: string, c: u64): v
 
 function checkName(m: ref u64[], n: u64): u64 throws Rejected | Limit {
   const name: u64 = m[n + N_VALUE];
-  const symbol: u64 = find(m, name);
+  const symbol: u64 = name === 0 ? m[n + N_D] : find(m, name); // 0: a hidden variable
   if (symbol === 0) { // predefined functions are not values either
     if (name < W_MAIN) {
       try rejectNode(ref m, 302, n, "%1n is not a variable", 0, 0);
@@ -1308,7 +1397,13 @@ function checkName(m: ref u64[], n: u64): u64 throws Rejected | Limit {
   const kind: u64 = m[symbol + Y_KIND];
   if (kind === SY_LOCAL) {
     m[symbol + Y_WEIGHT] += m[G_WEIGHT];
-    const type: u64 = m[symbol + Y_TYPE];
+    let type: u64 = m[symbol + Y_TYPE];
+    if (!isLinear(type) && isUnion(m, withoutNull(type))) {
+      const only: u64 = onlyCase(m, symbol);
+      if (only !== 0 && m[only + CS_TYPE] !== 0) {
+        type = m[only + CS_TYPE] | type & TY_NULL;
+      }
+    }
     if (holds(m, m[G_FACTS], factOf(m, symbol))) {
       if (isBoxed(type)) {
         m[n + N_TYPE] = type;
@@ -1380,10 +1475,15 @@ function checkComparison(m: ref u64[], n: u64): void throws Rejected | Limit {
     outcomes(ref m, equal ? facts : known, equal ? known : facts);
     return;
   }
-  const swapped: boolean = needsContext(m, a) || (untyped(m, a, true) && !untyped(m, b, true));
+  const swapped: boolean = needsContext(m, a) || (untyped(m, a, true) && !untyped(m, b, true))
+    || (m[a + N_KIND] === E_STRING && m[b + N_KIND] !== E_STRING);
   const first: u64 = swapped ? b : a;
   const second: u64 = swapped ? a : b;
   const type: u64 = try checkExpression(ref m, first, 0);
+  if (!isLinear(type) && isLiterals(m, withoutNull(type))) {
+    try compareCases(ref m, n, first, second, type);
+    return;
+  }
   if (untyped(m, second, false) && !isNumber(withoutNull(type))) {
     try besideNumber(ref m, n, type);
   }
@@ -1392,12 +1492,12 @@ function checkComparison(m: ref u64[], n: u64): void throws Rejected | Limit {
   if (type !== other) {
     const x: u64 = isLinear(type) ? type : withoutNull(type);
     const y: u64 = isLinear(other) ? other : withoutNull(other);
-    if (!fits(m, x, y) && !fits(m, y, x)) {
+    if ((!fits(m, x, y) && !fits(m, y, x)) || isLiterals(m, y)) {
       const at: u64 = m[n + N_AT];
       try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", swapped ? other : type, swapped ? type : other, 0);
     }
   }
-  if (type === TY_VOID || type === TY_EXIT || isLinear(type)) {
+  if (type === TY_VOID || type === TY_EXIT || isLinear(type) || isFunctional(m, withoutNull(type))) {
     try badOperand(ref m, n, type);
   }
   if (withoutNull(type) < TY_STRING) { // both as T | null
@@ -1529,7 +1629,7 @@ function checkCall(m: ref u64[], call: u64): u64 throws Rejected | Limit {
     }
     return TY_VOID;
   }
-  if (type === TY_F64 && name !== W_WRAP) {
+  if ((type === TY_F64 || (!isLinear(type) && isLiterals(m, type))) && name !== W_WRAP) {
     try asText(ref m, argument);
     return TY_VOID;
   }
@@ -1600,7 +1700,7 @@ function failures(m: ref readonly u64[], n: u64): u64 {
   if (kind === E_CHOOSE) {
     return inside | failures(m, b) | failures(m, m[n + N_C]);
   }
-  if (kind === E_AND || kind === E_OR || kind === E_INDEX || kind === E_PUSH || kind === E_FILLED
+  if (kind === E_AND || kind === E_OR || kind === E_INDEX || kind === E_CHAIN || kind === E_LET || kind === E_PUSH || kind === E_FILLED
     || kind === E_COALESCE) {
     return inside | failures(m, b);
   }

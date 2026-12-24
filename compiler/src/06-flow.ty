@@ -111,6 +111,10 @@ function flowStatement(m: ref u64[], n: u64): void throws Rejected | Limit {
     try flowExpression(ref m, a);
     const symbol: u64 = m[n + N_D];
     try flowDeclare(ref m, symbol);
+  } else if (kind === S_GROUP) {
+    for (let statement: u64 = a; statement !== 0; statement = m[statement + N_NEXT]) {
+      try flowStatement(ref m, statement);
+    }
   } else if (kind === S_IF) {
     try flowIf(ref m, n);
   } else if (kind === S_LOOP) {
@@ -279,8 +283,10 @@ function flowSwitch(m: ref u64[], n: u64): void throws Rejected | Limit {
     m[G_TRAIL] = trail;
   }
   const otherwise: u64 = m[n + N_C];
-  try flowStatement(ref m, otherwise);
-  try joinAdd(ref m, join);
+  if (otherwise !== 0) { // else the cases are all there are
+    try flowStatement(ref m, otherwise);
+    try joinAdd(ref m, join);
+  }
   m[G_BREAK] = outer;
   const release: u64 = joinEnd(ref m, join);
   m[n + N_MASK] = release;
@@ -449,10 +455,10 @@ function flowExpression(m: ref u64[], n: u64): void throws Rejected | Limit {
       const value: u64 = m[part + N_A];
       try flowExpression(ref m, value);
     }
-  } else if (kind === E_PUSH || kind === E_FILLED || (kind === E_MATH && b !== 0)) {
+  } else if (kind === E_PUSH || kind === E_FILLED || kind === E_LET || (kind === E_MATH && b !== 0)) {
     try flowExpression(ref m, a);
     try flowExpression(ref m, b);
-  } else if (kind === E_AND || kind === E_OR || kind === E_COALESCE) {
+  } else if (kind === E_AND || kind === E_OR || kind === E_COALESCE || kind === E_CHAIN) {
     try flowExpression(ref m, a);
     const join: u64 = try take(ref m, J_SIZE);
     try joinAdd(ref m, join);

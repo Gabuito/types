@@ -31,6 +31,7 @@ export function measureTable(measures: Measure[]): string {
     });
     lines.push(`| ${program} | ${cells.join(" | ")} |`);
   }
+  lines.push("", "O valor depois de ± é metade da distância entre o primeiro e o terceiro quartil.");
   return lines.join("\n");
 }
 

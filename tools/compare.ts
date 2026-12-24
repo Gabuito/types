@@ -477,7 +477,7 @@ if (wsl && [root, out].some((folder) => folder.startsWith("/mnt/"))) {
 
 const compilerTests = compiler && !wanted && existsSync(kitCommit) ? testCompiler() : undefined;
 
-const version = compiler ? compile(["--version"]) : null;
+const sha256 = compiler && createHash("sha256").update(readFileSync(compiler)).digest("hex");
 const results = withoutPaths({
   commit: existsSync(kitCommit)
     ? readFileSync(kitCommit, "utf8").trim()
@@ -486,8 +486,8 @@ const results = withoutPaths({
   platform,
   // O modelo do computador de uma pessoa não precisa ser público.
   machine: isDevice(platform) ? "um computador real" : (cpus()[0]?.model ?? "?"),
-  compiler: version && (version.exit === 0 ? version.stdout.trim() : "sem versão"),
-  compilerSha256: compiler && createHash("sha256").update(readFileSync(compiler)).digest("hex"),
+  compiler: sha256 && `types0 com SHA-256 ${sha256.slice(0, 12)}`,
+  compilerSha256: sha256,
   node: process.version,
   notes,
   checks,

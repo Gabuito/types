@@ -477,6 +477,7 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `x.map(f)`, `x.reduce(f, start)` e a chamada de um valor de função | Sem limite, como o resultado de uma função do programa |
 
 - `x.set(k, v)` guarda `v` em `x`, como `push`.
+- Ao calcular os tipos que se alcançam a partir de um parâmetro, uma união alcança todos os seus casos, um caso alcança as uniões que o contêm, porque é o mesmo objeto, e uma coleção alcança os seus valores.
 - Por isso `map.get("ana")` de um parâmetro só de leitura não pode ser alterado, e `people.filter(isAdult)` pode crescer, mas as pessoas dentro dele, não.
 
 ## 13. Códigos

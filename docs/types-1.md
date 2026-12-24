@@ -177,7 +177,7 @@ print(describe(ana));
 - `ref` antes do **nome** do parâmetro vale para objetos e vetores gerenciados, com ou sem `| null`. Em outro tipo é `T0302`, inclusive em `readonly T[]`, que nunca pode ser alterado. Ele não permite trocar a variável de quem chamou, só o conteúdo.
 - Na chamada valem as regras de Types-0: `ref` antes do argumento, com `T0417` se faltar e `T0418` se sobrar. Depois da marca pode vir também um campo ou elemento, como em `birthday(ref people[0])`.
 - Sem `ref`, o parâmetro é **só de leitura** na função: escrever em um campo ou elemento dele, chamar nele um método que altera, ou passá-lo com `ref` é `T0203`. Isso alcança tudo a que se chega por ele, como `person.address.city`.
-- `T0203` traz um `fix`, que acrescenta `ref` à declaração, quando a escrita começa pelo nome de um parâmetro.
+- `T0203` traz um `fix`, que acrescenta `ref` à declaração, quando a escrita começa pelo nome de um parâmetro. Em um `readonly T[]` não há `fix`, porque ali `ref` também é erro.
 
 **Níveis.** Guardar um valor só de leitura em outro objeto não apaga a proteção. O compilador conta quantos **níveis** a função pode alterar a partir de cada valor. Com 0, nada. Com 1, o próprio objeto ou vetor, mas nada do que se alcança por ele. Sem limite, tudo.
 
@@ -188,11 +188,13 @@ print(describe(ana));
 | `x.campo`, `x[i]`, `x.pop()` e a variável de `for (const v of x)` | Um a menos que `x`, e no mínimo 0 |
 | `[a, b]`, `{ campo: a }` e `new Array<T>(n).fill(a)` | Um a mais que o menor entre os valores guardados |
 | `x.slice(...)` | Os de `x`, e no mínimo 1 |
+| `x.reverse()`, `x.fill(v)` e `x.sort()` | Os de `x`, porque devolvem o próprio vetor |
 | `x!`, `(x)`, `c ? a : b` e `a ?? b` | Os de `x`, ou o menor entre `a` e `b` |
 
 - Um a menos ou a mais que "sem limite" continua sem limite.
 - Uma variável, `const`, `let` ou parâmetro, tem o menor entre tudo o que recebe, em qualquer ponto da função. Isso inclui o que é guardado a partir dela: `x.push(v)`, `x.fill(v)`, `x[i] = v` e `x.campo = v` contam como os níveis de `v` mais 1, e cada campo ou índice no caminho soma mais 1, como em `x.items.push(v)`.
 - Escrever em `x.campo` ou `x[i]`, chamar em `x` um método que altera, ou passar `ref x` exige 1 nível em `x`. Cada campo ou índice no caminho exige mais 1: `x[0].age = 3` exige 2. Se faltar, é `T0203`, e `related` aponta onde o valor só de leitura entrou.
+- **A conta é feita uma vez para cada tipo de parâmetro só de leitura.** Na conta do tipo `R`, só os parâmetros desse tipo começam com 0, e só é `T0203` alterar um objeto de um tipo que se alcança a partir de `R`: ele mesmo, os campos e os elementos, em qualquer profundidade. `T | null` alcança `T`, e `readonly T[]` e `T[]` contam como o mesmo tipo. Um objeto de outro tipo não pode fazer parte do parâmetro. Assim, em `const g: Group = { owner: person, items: [] }`, `g.items.push(x)` é aceito, se de `Person` não se chega a `Item[]`, e `g.owner.age++` é `T0203`.
 - Um parâmetro só de leitura pode ser devolvido e guardado em outro objeto ou vetor.
 
 ```ts

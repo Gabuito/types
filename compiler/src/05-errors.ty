@@ -149,6 +149,9 @@ function checkHidden(ref m: Compiler, n: Node, name: u64): void throws Rejected 
     order++;
   }
   if (error === null) {
+    if (caught.broken) { // nobody knows its fields
+      try dismiss(ref m);
+    }
     try rejectCaught(ref m, n, caught);
   }
 }

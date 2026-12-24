@@ -21,6 +21,15 @@ const files = process.argv[2] ? ["rejected.txt"] : ["rejected.txt", "rejected-1.
 const cases = files.flatMap((name) => readFileSync(join(import.meta.dirname, name), "utf8").split(/^=== /m).slice(1));
 const isSeed = compiler === join(root, "build/seed/types0");
 let failures = 0;
+// A correção leva o erro à `main`, que precisa tratá-lo, e não há correção automática para isso. São só estes
+// quatro, e cada um tem ao lado um caso em que quem chama pode declarar o erro. Outro só entra com o acordo do
+// coordenador.
+const stopsAtMain = new Set([
+  "T0502 erro que se soma ao do parâmetro de tipo",
+  "T0501 erros da genérica de dentro, que a de fora não declara",
+  "T0501 função devolvida por uma que também lança",
+  "T0502 erros de uma função guardada em interface",
+]);
 
 for (const text of cases) {
   const end = text.indexOf("\n");
@@ -35,6 +44,13 @@ for (const text of cases) {
   const marked = title.match(/, com correção(?: e depois (T\d{4})(?: (\d+:\d+) sem correção)?)?$/);
   const hasFix = marked !== null || ((code === "T0417" || code === "T0418") && !title.endsWith(", sem correção"));
   const [, second, stays] = marked ?? [];
+  if (stays !== undefined) {
+    const name = title.slice(0, marked!.index);
+    if (!stopsAtMain.delete(name) || !cases.some((one) => one.startsWith(`${name}, em quem pode declarar, com correção`))) {
+      failures++;
+      console.log(`FALHOU ${title}\n  não é um dos quatro casos em que o erro pode parar na main, ou falta o caso ao lado`);
+    }
+  }
   if (code !== "ok") {
     const before = source.split("§", 1)[0]!;
     const line = before.split("\n").length;
@@ -57,6 +73,7 @@ for (const text of cases) {
       if (!isSeed && (report.message !== message || other !== related)) actual += `\n--- ${report.message}${other ? `\n--- ${other}` : ""}`;
       if (hasFix !== (report.fix !== undefined)) actual += hasFix ? " sem correção" : " com correção";
       else if (report.fix) {
+        if (stays !== undefined && !report.fix.note) actual += "; a correção não diz o que falta";
         const fixed = applyFix(Buffer.from(variant), report.fix, file);
         writeFileSync(file, fixed);
         let again = spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8", timeout: 10_000 });
@@ -77,6 +94,10 @@ for (const text of cases) {
       console.log(`FALHOU ${title} (${name})\n  esperado: ${expected || "aceito"}\n  obtido:   ${actual || "aceito"}`);
     }
   }
+}
+if (files.length > 1 && stopsAtMain.size > 0) {
+  failures++;
+  console.log(`FALHOU: não há mais o caso ${[...stopsAtMain].join(", ")}`);
 }
 rmSync(folder, { recursive: true });
 console.log(`${cases.length} casos, ${failures} falhas`);

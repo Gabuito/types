@@ -624,6 +624,7 @@ interface Correction {
   readonly remove: u64;
   readonly insert: string;
   readonly review: boolean; // only a suggestion: it can be not what was meant
+  readonly note: string; // what else has to change, or ""
 }
 
 // The correction of the error of the program, if it has one.
@@ -633,6 +634,7 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
   let at: u64 = m.repairAt === 0 ? m.rejectAt : m.repairAt;
   let insert = "";
   let review: boolean = false;
+  let note = "";
   if (repair === REPAIR_NONE) {
     return null;
   }
@@ -646,6 +648,7 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
   } else if (repair === REPAIR_MEND) {
     const mended = m.mend!;
     review = mended.review;
+    note = mended.note;
     const near = mended.near;
     if (near !== null) {
       const meant: u64 = nearest(m, s, tokenAt(m, at), near);
@@ -678,7 +681,7 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
   } else if (repair !== REPAIR_REMOVE) {
     insert = "ref ";
   }
-  return insert.length > usize(MAX_MESSAGE) * 2 ? null : { at, remove, insert, review };
+  return insert.length > usize(MAX_MESSAGE) * 2 ? null : { at, remove, insert, review, note };
 }
 
 function sayRepair(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
@@ -694,7 +697,13 @@ function sayRepair(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
   for (let i: usize = 0; i < fix.insert.length; i++) {
     sayByte(ref m, ref r, fix.insert[i], true);
   }
-  say(ref m, ref r, fix.review ? "\",\"review\":true}" : "\"}");
+  say(ref m, ref r, fix.review ? "\",\"review\":true" : "\"");
+  if (fix.note !== "") {
+    say(ref m, ref r, ",\"note\":\"");
+    say(ref m, ref r, fix.note);
+    say(ref m, ref r, "\"");
+  }
+  say(ref m, ref r, "}");
 }
 
 // A name as this file has it.

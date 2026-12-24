@@ -620,6 +620,7 @@ export function main(): void { §say(); }
 //// b.ty
 export function say(): void uses io.out { print("a"); }
 --- T0601 `say` uses `io.out`, which `main` does not declare
+fix ok
 === T0418 parâmetro de outro módulo que não é alterado
 //// main.ty
 import { rename, User } from "./b.ty";
@@ -1416,7 +1417,7 @@ $ check
 //// main.ty
 export function main(): void { }
 --- 2
-types check [file.ty] [--json]
+types check [file.ty] [--fix] [--json]
 types build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]
 types run   [file.ty] [--debug-alloc]
 types signatures [file.ty] [--json]

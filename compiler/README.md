@@ -5,6 +5,7 @@ Um compilador completo de [Types-2](../docs/types-2.md), escrito na própria Typ
 ```
 bash compiler/build.sh      # precisa do NASM e do histórico do Git; gera build/linux-x64/types e build/windows-x64/types.exe
 build/linux-x64/types run programa.ty
+build/linux-x64/types check programa.ty --fix   # aplica as correções que não são só sugestões
 compiler/test.sh            # testes próprios, alguns minutos
 ```
 
@@ -38,6 +39,8 @@ O compilador ainda não é dividido em módulos: `build.sh` junta os arquivos de
 | `01-defs.ty` | Constantes: tipos, símbolos, nós da árvore, registros e limites |
 | `01-shapes.ty` | Os dados do compilador, em interfaces e uniões |
 | `02-memory.ty` | Memória do compilador e registro do erro encontrado |
+| `02-recover.ty` | A lista de erros: o que só vem de outro erro fica de fora, e a leitura recomeça depois de cada um |
+| `02-repair.ty` | As correções e sugestões |
 | `03-lexer.ty` | Símbolos; conversão exata de decimal para `f64` |
 | `04-modules.ty` | O que cada arquivo declara, importa e exporta, e os nomes de cada um |
 | `04-parser.ty` | Árvore do programa |
@@ -135,7 +138,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 
 | Arquivo em `test/` | O que confere |
 | --- | --- |
-| `rejected.ts` | O código, a posição exata e a mensagem de cada erro de compilação, e o lugar que `related` aponta. Da semente, só o código e a posição. Onde há `fix`, aplica-o e exige que o programa passe. `rejected.txt` tem os casos de Types-0, `rejected-1.txt`, os de Types-1, e `rejected-2.txt`, os de Types-2 |
+| `rejected.ts` | O código, a posição exata e a mensagem de cada erro de compilação, e o lugar que `related` aponta. Da semente, só o código e a posição. Onde há `fix`, aplica-o e exige que o programa passe; se ela leva a outro erro em quem chama, o caso diz qual. `rejected.txt` tem os casos de Types-0, `rejected-1.txt`, os de Types-1, e `rejected-2.txt`, os de Types-2 |
 | `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1 e Types-2, em `programs-1.txt` e `programs-2.txt`, rodam também com uma coleta em cada alocação |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
 | `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos, `null`, uniões, funções como valores, genéricos, `Map`, `Set`, constantes globais com vetores e erros com campos: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
@@ -150,6 +153,12 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `host.ts` | Argumentos, arquivos, saída de erro e execução de outro programa |
 | `modules.ts` | Programas de vários arquivos e `types.json`, de `modules.txt`: a saída, ou o código, a posição, a mensagem, as outras posições e a correção. Também os atalhos do sistema, os mesmos bytes em outra pasta e arquivos estragados ao acaso |
 | `split.ts` | Mil programas divididos ao acaso em até oito módulos: a mesma saída, os mesmos defeitos e as mesmas assinaturas que o arquivo único. Mil programas errados: o mesmo erro no mesmo lugar |
+| `errors.ts` | Programas estragados ao acaso, com enganos comuns ou qualquer troca, contra o último elo de `chain.txt`, que só acusa o primeiro erro: os dois aceitam os mesmos programas, e o erro do antigo está na lista. Dois enganos em funções diferentes aparecem os dois. Cada correção, sozinha, elimina o seu erro, e `check --fix` deixa menos erros e nenhuma correção, ou não toca no arquivo. Só no Linux |
+| `mistakes.ts` | Cem programas com um engano cada, em `mistakes.txt`, escritos antes das correções: um só erro, no lugar marcado, com a correção, a sugestão ou nenhuma, como o caso diz. Aplicada, o programa escreve o esperado |
+| `fix.ts` | `check --fix` em arquivos e projetos, de `fix.txt`: como fica cada arquivo, o que resta e o que não pode ser tocado |
+| `forms.ts` | Onde a correção põe `try` e a conversão entre inteiros em 113 formas de expressão, de `forms.txt`. Só no Linux |
+| `words.ts` | Cada palavra que o compilador conhece, com argumentos que não são os dela, em 50 mil formas: aceita ou recusa, sem cair. Só no Linux |
+| `overflow.ts` | O estouro de pilha: a mensagem, a função e a posição, em cada forma de chamar |
 | `passages.ts` | Cada forma de passar por uma função, cruzada com erros, efeitos e parâmetros só de leitura, em um arquivo e em dois: o que trata é aceito, e o que esquece, recusado |
 | `docs.ts` | Os exemplos de `docs/types-2.md`, tirados do próprio documento |
 | `collections.ts` | Um milhão de sequências sorteadas de operações em `Map` e `Set`, também durante o `for`, com o mesmo resultado que no Node |
@@ -158,4 +167,4 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `grammars.ts` | O gerador de tabelas de `tests/programs/parser-tables` em 400 gramáticas sorteadas: estados e conflitos comparados com os da tabela LR(1) canônica, e frases, com o algoritmo de Earley e com um analisador de precedência escrito à mão |
 | `generics.ts` | 100 funções genéricas, em `generics.txt`: até 3% de diferença no número de instruções da versão escrita à mão. Só no Linux |
 
-Todos menos `rejected.ts`, `mutate.ts`, `collector.ts` e `generics.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, `programs.ts`, `fuzz.ts` e `host.ts` usam `types.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.
+Todos menos `rejected.ts`, `mutate.ts`, `errors.ts`, `forms.ts`, `words.ts`, `collector.ts` e `generics.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, `programs.ts`, `fuzz.ts` e `host.ts` usam `types.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.

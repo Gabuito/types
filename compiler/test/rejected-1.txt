@@ -1038,3 +1038,11 @@ function f(p: P, l: P[], t: N): void { const q: P[] = []; (l.length > 1 ? q : q)
 === T0302 print de f64 usado como número
 function f(x: f64): void { const v: f64 = print(x) §/ 3.0; }
 --- found `void` and a number, expected the same type on both sides
+=== T0102 a classe do erro não foi lida, e o catch não acusa o nome que ele esconde
+class Low extends Error { §text: string; }
+const e: u32 = 1;
+function f(a: u32): u32 throws Low { if (a > 2) { throw new Low({ text: "" }); } return a; }
+export function main(): void uses io.out {
+  try { print(try f(1)); } catch (e) { switch (e.kind) { case "Low": print(e.text); break; } }
+}
+--- found `text`, expected `readonly`

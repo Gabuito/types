@@ -15,7 +15,11 @@ interface Mend {
   readonly after: u64; // the token after which it goes, or 0 = at repairAt
   readonly near: u64[] | null; // names that could be there: the correction is the only one like what was written
   readonly review: boolean; // the error goes away, but this may not be what the program means
+  note: string; // what else has to change, or ""
 }
+
+const NOTE_CALLERS: string = "the error now leaves the function: each caller must handle it or pass it on, and `main` must handle it";
+const NOTE_CATCH: string = "the `catch` around it must have a `case` for the error";
 
 const SHORTEST_NAME: u64 = 4; // a shorter one is like too many others
 
@@ -25,7 +29,14 @@ function piece(text: string, name: u64): Piece {
 
 function mend(ref m: Compiler, pieces: Piece[], after: u64): void {
   m.repair = REPAIR_MEND;
-  m.mend = { pieces, after, near: null, review: false };
+  m.mend = { pieces, after, near: null, review: false, note: "" };
+}
+
+function noteOn(ref m: Compiler, note: string): void {
+  const mended = m.mend;
+  if (mended !== null) {
+    mended.note = note;
+  }
 }
 
 // The word at this token may be one of these, written with a mistake.
@@ -34,7 +45,7 @@ function suggest(ref m: Compiler, token: u64, near: u64[]): void {
     m.repair = REPAIR_MEND;
     m.repairAt = m.tokens[token].at;
     m.repairRemove = m.tokens[token].len;
-    m.mend = { pieces: [], after: 0, near, review: true };
+    m.mend = { pieces: [], after: 0, near, review: true, note: "" };
   }
 }
 
@@ -428,6 +439,7 @@ function mendTry(ref m: Compiler, call: Node): void {
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
     mend(ref m, [piece("(try ", 0), { text: "", name: 0, first, last }, piece(")", 0)], 0);
   }
+  noteOn(ref m, m.tryErrors !== null ? NOTE_CATCH : f.hasThrows ? "" : NOTE_CALLERS);
 }
 
 // The ) of this call, or 0.
@@ -522,6 +534,7 @@ function mendThrows(ref m: Compiler, errors: u64): void {
   }
   if (plain(m, f.name) !== W_MAIN) {
     mendHeader(ref m, f, names, false);
+    noteOn(ref m, NOTE_CALLERS);
   }
 }
 

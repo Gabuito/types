@@ -15,6 +15,7 @@ host:
 %if ($ - host) != HOST_ENTRIES*8
   %error "host entry table does not match layout.inc"
 %endif
+        dq      managed - blob
 
 %define PATH_MAX 4096                   ; bytes of a path, with the zero that ends it
 

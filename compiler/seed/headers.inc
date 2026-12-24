@@ -102,6 +102,8 @@
   %1 AssignProcessToJobObject
   %1 AddVectoredExceptionHandler
   %1 TerminateProcess
+  %1 TlsAlloc
+  %1 TlsSetValue
 %endmacro
 
 %macro IAT_ENTRY 1

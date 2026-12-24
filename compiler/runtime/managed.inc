@@ -1,0 +1,54 @@
+; The part of the runtime that only managed programs have.
+
+        align   16, db 0xcc
+managed:
+        ; called from the code that the compiler makes, each in its own way
+        ENTRY   heap_start
+        ENTRY   new_object
+        ENTRY   new_array
+        ENTRY   array_grow
+        ENTRY   concat
+        ENTRY   text_equal
+        ENTRY   text_order
+        ENTRY   box
+        ENTRY   maybe_equal
+        ENTRY   maybe_equal_f64
+        ENTRY   filled
+        ENTRY   round
+        ENTRY   f64_min
+        ENTRY   f64_max
+        ENTRY   heap_new
+        ; called like functions of the program
+        ENTRY   text_slice
+        ENTRY   text_find
+        ENTRY   text_new
+        ENTRY   text_put
+        ENTRY   text_copy
+        ENTRY   text_same
+        ENTRY   text_of
+        ENTRY   text_signed
+        ENTRY   text_unsigned
+        ENTRY   multiply_low
+        ENTRY   multiply_high
+        ENTRY   add_wrap
+        ENTRY   from_bits
+        ENTRY   power
+        ENTRY   index_number
+        ENTRY   index_float
+        ENTRY   index_text
+        ENTRY   array_slice
+        ENTRY   array_reverse
+        ENTRY   array_fill
+        ENTRY   array_keys
+        ENTRY   array_unkeys
+        ENTRY   text_exhausted
+        ENTRY   input_fill
+        ENTRY   input_line
+        ENTRY   input_take
+        align   8, db 0xcc
+%if ($ - managed) != (MANAGED_CODE + MANAGED_FUNCTIONS)*8
+  %error "managed entry table does not match layout.inc"
+%endif
+
+%include "heap.inc"
+%include "text.inc"

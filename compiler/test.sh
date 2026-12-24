@@ -17,10 +17,14 @@ start 2-programas programs.ts
 start 3-aleatorios fuzz.ts --seed "$seed" --count 1000
 start 4-corrompidos mutate.ts --seed "$seed" --count 6000
 wait
+start 4-coletor heap.ts
+wait
 start 5-sistema host.ts
 start 6-programas-wine programs.ts --wine
 start 7-aleatorios-wine fuzz.ts --wine --seed $((seed + 1000)) --count 100
 start 8-sistema-wine host.ts --wine
+wait
+start 8-coletor-wine heap.ts --wine
 wait
 # A semente, que só precisa ser boa o bastante para compilar src/, passa pelos mesmos casos.
 start 9-semente-recusas rejected.ts "$PWD/../../build/seed/types0"

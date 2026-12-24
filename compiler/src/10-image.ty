@@ -16,9 +16,9 @@ const ELF_BASE: u64 = 0x401000; // address of the data region
 
 const PE_HEADER: u64 = 0x200;
 const PE_DATA: u64 = 0x1000; // relative to the base of the image
-const PE_IMPORTS: u64 = 25;
+const PE_IMPORTS: u64 = 27;
 // In the order of layout.inc.
-const PE_IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess ";
+const PE_IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess TlsAlloc TlsSetValue ";
 
 function alignUp(value: u64, to: u64): u64 {
   return (value + to - 1) / to * to;

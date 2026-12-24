@@ -177,3 +177,158 @@ ab1b.02
 a1.02
 2b.02
 3.02
+=== funções como valores
+interface Item { name: string; price: u32; }
+
+function trim(x: string): string { return x.trim(); }
+
+function apply(f: (x: u32) => u32, x: u32): u32 { return f(x); }
+
+function twice(x: u32): u32 { return x * 2; }
+
+function adder(n: u32): (x: u32) => u32 {
+  return (x) => x + n;
+}
+
+function counter(): () => u32 {
+  let count: u32 = 0;
+  return () => {
+    count += 1;
+    return count;
+  };
+}
+
+export function main(): void uses io.out {
+  print(`${apply(twice, 21)}`);
+  print(`${apply((x) => x + 1, 5)}`);
+  print(`${adder(3)(4)}`);
+  const next: () => u32 = counter();
+  const other: () => u32 = counter();
+  next();
+  next();
+  print(`${next()} ${other()}`);
+  const list: (() => u32)[] = [];
+  for (let i: u32 = 0; i < 3; i++) {
+    list.push(() => i * 10);
+  }
+  for (const f of list) {
+    print(`${f()}`);
+  }
+  let text: string = "a";
+  const show: () => void uses io.out = () => { print(text); };
+  text = "b";
+  show();
+  const t: (x: string, i: u64) => string = trim;
+  print(`[${t("  z ", 1)}]`);
+  const g: (a: u32, b: u32, c: f64) => f64 = (a, b, c) => f64(a) + f64(b) * c;
+  print(`${g(1, 2, 2.5)}`);
+}
+--- 0
+42
+6
+7
+3 1
+0
+10
+20
+b
+[z]
+6
+=== funções guardadas, variáveis capturadas e recursão
+interface Item { name: string; price: u32; }
+interface Button { label: string; click: (n: u32) => string; other: ((s: string) => u8) | null; }
+type Shape = { readonly kind: "a"; run: () => u32 } | { readonly kind: "b"; run: () => u32; k: u8 };
+
+function total(ref items: Item[], extra: Item): (n: u32) => void {
+  let sum: u32 = 0;
+  let last: Item = { name: "", price: 0 };
+  const names: string[] = [];
+  const add = (n: u32) => {
+    sum += n;
+    names.push(`${sum}`);
+    items[0].price = sum;
+    last.price += 1;
+    const inner = () => { last = { name: "z", price: 1 }; };
+    inner();
+  };
+  add(1);
+  add(2);
+  print(`${sum} ${names.join(",")} ${items[0].price} ${last.name}${last.price}`);
+  const read = () => sum;
+  print(`${read()}`);
+  return add;
+}
+
+function fail(n: u32): u32 throws ReadFailed { if (n > 2) { throw new ReadFailed(); } return n; }
+
+function safe(f: (n: u32) => u32 throws ReadFailed, n: u32): u32 {
+  try { return try f(n); } catch (e) { switch (e.kind) { case "ReadFailed": return 99; } }
+}
+
+function param(n: u32, f: f64): () => string {
+  const show = () => `${n} ${f}`;
+  n += 1;
+  f = f * 2.0;
+  return show;
+}
+
+function deep(a: string): () => () => () => string {
+  let count: u32 = 0;
+  return () => { count++; return () => { count++; return () => `${a}${count}`; }; };
+}
+
+export function main(): void uses io.out {
+  const items: Item[] = [{ name: "x", price: 5 }];
+  const add = total(ref items, { name: "e", price: 0 });
+  add(10);
+  print(`${items[0].price}`);
+  print(`${safe(fail, 1)} ${safe(fail, 3)} ${safe((n) => n * 7, 3)}`);
+  const b: Button = { label: "ok", click: (n) => `clicked ${n}`, other: null };
+  print(b.click(3));
+  b.other = (s) => s[0];
+  if (b.other !== null) { print("set"); }
+  print(`${(b.other!)("A")}`);
+  const s: Shape = items.length > 0 ? { kind: "a", run: () => items[0].price } : { kind: "b", run: () => 1, k: 1 };
+  print(`${s.run()}`);
+  print(param(1, 1.5)());
+  print(deep("q")()()());
+  const fs: ((x: u32, y: f64, z: string, w: u64, v: i8, u: string) => string)[] = [];
+  for (let i: u32 = 0; i < 3; i++) {
+    fs.push((x, y, z, w, v, u) => `${i} ${x} ${y} ${z} ${w} ${v} ${u}`);
+    if (i === 1) { i = 1; }
+  }
+  for (const f of fs) { print(f(1, 2.5, "three", 4, -5, `six${fs.length}`)); }
+  let n: u32 = 0;
+  const bump = (): u32 => { n += 1; return n; };
+  print(`${bump() + bump() * 10} ${n}`);
+  const chosen = n > 1 ? fail : (x: u32) => x;
+  try { print(`${try chosen(2)}`); } catch (e) { switch (e.kind) { case "ReadFailed": print("falhou"); break; } }
+  for (const it of items) { const g = () => { it.price += 1; }; g(); g(); }
+  print(`${items[0].price}`);
+  let node: Item | null = null;
+  const put = () => { node = { name: "novo", price: 1 }; };
+  put();
+  print(node?.name ?? "nada");
+  const rec: ((k: u32) => u32)[] = [];
+  rec.push((k) => k < 2 ? 1 : k * rec[0](k - 1));
+  print(`${rec[0](10)}`);
+}
+--- 0
+3 1,3 3 z1
+3
+13
+1 99 21
+clicked 3
+set
+65
+13
+2 3
+q2
+0 1 2.5 three 4 -5 six3
+1 1 2.5 three 4 -5 six3
+2 1 2.5 three 4 -5 six3
+21 2
+2
+15
+novo
+3628800

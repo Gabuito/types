@@ -1294,6 +1294,11 @@ function parseName(m: ref u64[]): u64 throws Limit {
 }
 
 function parsePrimary(m: ref u64[]): u64 throws Rejected | Limit {
+  const after: u64 = peekNext(m);
+  if (isConversion(peek(m)) && (after === P_COMMA || after === P_RPAREN || after === P_SEMICOLON || after === P_RBRACKET || after === P_RBRACE)) {
+    const type: u64 = m[m[G_TOKEN] + T_VALUE];
+    try rejectToken(ref m, 302, "%1k is not a function that can be kept as a value: write `(x) => %2m(x)`", type);
+  }
   if (startsCall(m) || callsGeneric(ref m)) {
     return try parseCall(ref m);
   }

@@ -36,7 +36,22 @@ function sayNumber(m: ref u64[], r: ref u8[], value: u64): void {
 
 const TYPE_NAMES: string = "void i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string exit-code ";
 
+// True after enough text of a type. One that repeats others can be longer than any program.
+function isCut(m: ref u64[], r: ref u8[]): boolean {
+  if (m[G_POS] < m[G_SAY_END]) {
+    return false;
+  }
+  if (m[G_SAY_END] !== 0) {
+    say(ref m, ref r, "...");
+  }
+  m[G_SAY_END] = 0; // only once
+  return true;
+}
+
 function sayType(m: ref u64[], r: ref u8[], s: ref readonly u8[], type: u64, json: boolean): void {
+  if (isCut(ref m, ref r)) {
+    return;
+  }
   const mode: u64 = type & TY_MODE;
   if (type === withNull(TY_VOID)) {
     say(ref m, ref r, "null");
@@ -108,6 +123,9 @@ function sayManaged(m: ref u64[], r: ref u8[], s: ref readonly u8[], which: u64,
     const list: u64 = m[which + TR_ARGUMENTS] !== 0 ? m[which + TR_ARGUMENTS] : m[which + TR_PARAMETERS];
     for (let link: u64 = list; link !== 0; link = m[link + AR_NEXT]) {
       const type: u64 = m[link + AR_TYPE];
+      if (isCut(ref m, ref r)) {
+        return;
+      }
       say(ref m, ref r, link === list ? "<" : ", ");
       sayType(ref m, ref r, s, type, json);
     }
@@ -125,6 +143,9 @@ function sayManaged(m: ref u64[], r: ref u8[], s: ref readonly u8[], which: u64,
       const pos: u64 = m[token + T_POS];
       const length: u64 = m[token + T_LEN];
       sayText(ref m, ref r, s, pos, length, json);
+      if (isCut(ref m, ref r)) {
+        return;
+      }
       before = what;
     }
   }
@@ -133,6 +154,9 @@ function sayManaged(m: ref u64[], r: ref u8[], s: ref readonly u8[], which: u64,
 // Texts, between quotes.
 function sayCases(m: ref u64[], r: ref u8[], s: ref readonly u8[], list: u64, between: string, json: boolean): void {
   for (let entry: u64 = list; entry !== 0; entry = m[entry + CS_NEXT]) {
+    if (isCut(ref m, ref r)) {
+      return;
+    }
     const name: u64 = m[G_NAMES] + m[entry + CS_NAME] * NM_SIZE;
     const pos: u64 = m[name + NM_POS];
     const length: u64 = m[name + NM_LEN];
@@ -150,9 +174,17 @@ function sayFunctionType(m: ref u64[], r: ref u8[], s: ref readonly u8[], f: u64
     const pos: u64 = m[entry + NM_POS];
     const length: u64 = m[entry + NM_LEN];
     const type: u64 = m[parameter + Y_TYPE];
+    if (isCut(ref m, ref r)) {
+      return;
+    }
     const marked: boolean = m[parameter + Y_REF] !== 0;
     say(ref m, ref r, marked ? "ref " : "");
-    sayText(ref m, ref r, s, pos, length, json);
+    const unnamed: boolean = m[parameter + Y_NAME] === 0;
+    if (unnamed) { // a literal that leaves it out
+      say(ref m, ref r, "_");
+    } else {
+      sayText(ref m, ref r, s, pos, length, json);
+    }
     say(ref m, ref r, ": ");
     sayType(ref m, ref r, s, type, json);
     const last: boolean = m[parameter + Y_NEXT] === 0;
@@ -421,6 +453,7 @@ function sayArgument(m: ref u64[], r: ref u8[], s: ref readonly u8[], kind: u64,
     sayPlain(ref m, ref r, s, value, true);
   } else if (kind === 116) { // t
     say(ref m, ref r, "`");
+    m[G_SAY_END] = m[G_POS] + MAX_TYPE;
     sayType(ref m, ref r, s, value, true);
     say(ref m, ref r, "`");
   } else if (kind === 107) { // k
@@ -441,6 +474,7 @@ function sayArgument(m: ref u64[], r: ref u8[], s: ref readonly u8[], kind: u64,
     sayRange(ref m, ref r, value);
   } else if (kind === 99) { // c
     say(ref m, ref r, "`");
+    m[G_SAY_END] = m[G_POS] + MAX_TYPE;
     sayCases(ref m, ref r, s, value, "`, `", true);
     say(ref m, ref r, "`");
   } else { // s
@@ -480,6 +514,18 @@ function sayPlace(m: ref u64[], r: ref u8[], s: ref readonly u8[], at: u64, json
   sayNumber(ref m, ref r, at & 0xffffffff);
 }
 
+// (a, b): the names of the parameters.
+function sayNames(m: ref u64[], r: ref u8[], s: ref readonly u8[], f: u64): void {
+  say(ref m, ref r, "(");
+  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    const name: u64 = m[parameter + Y_NAME];
+    const first: boolean = parameter === m[f + F_PARAMS];
+    say(ref m, ref r, first ? "" : ", ");
+    sayPlain(ref m, ref r, s, name, true);
+  }
+  say(ref m, ref r, ")");
+}
+
 // The correction, in JSON: at a position, take out remove bytes and write insert.
 function sayRepair(m: ref u64[], r: ref u8[], s: ref readonly u8[]): void {
   const repair: u64 = m[G_REPAIR];
@@ -500,6 +546,13 @@ function sayRepair(m: ref u64[], r: ref u8[], s: ref readonly u8[]): void {
     say(ref m, ref r, "(");
     sayText(ref m, ref r, s, from, remove, true);
     say(ref m, ref r, ")");
+  } else if (repair === REPAIR_WRAP) {
+    const f: u64 = m[G_ARGUMENTS + 2];
+    sayNames(ref m, ref r, s, f);
+    say(ref m, ref r, " => ");
+    const called: u64 = m[G_REPAIR_NAME];
+    sayPlain(ref m, ref r, s, called, true);
+    sayNames(ref m, ref r, s, f);
   } else if (repair !== REPAIR_REMOVE) {
     say(ref m, ref r, "ref ");
   }
@@ -528,6 +581,7 @@ function sayRelated(m: ref u64[], r: ref u8[], s: ref readonly u8[]): void {
   say(ref m, ref r, "\"}");
 }
 
+const MAX_TYPE: u64 = 4096;
 const MAX_MESSAGE: u64 = 1024; // bytes of each text of the source
 // Three paths, five texts and 63 names of errors, with every byte escaped.
 const REPORT_SIZE: usize = 524288;
@@ -673,7 +727,14 @@ function sayFunction(m: ref u64[], r: ref u8[], s: ref readonly u8[], names: ref
   sayPlace(ref m, ref r, s, at, true);
   say(ref m, ref r, "\",\"signature\":\"");
   saySignature(ref m, ref r, s, names, f);
-  say(ref m, ref r, "\",\"throws\":[");
+  say(ref m, ref r, "\",");
+  sayDeduced(ref m, ref r, s, names, f);
+  say(ref m, ref r, "}\n");
+}
+
+// Its errors and effects, and which of them it does not declare.
+function sayDeduced(m: ref u64[], r: ref u8[], s: ref readonly u8[], names: ref readonly u64[], f: u64): void {
+  say(ref m, ref r, "\"throws\":[");
   const errors: u64 = m[f + F_THROWS];
   sayThrows(ref m, ref r, s, names, errors, true);
   say(ref m, ref r, "],\"uses\":[");
@@ -683,8 +744,69 @@ function sayFunction(m: ref u64[], r: ref u8[], s: ref readonly u8[], names: ref
   const hidesThrows: boolean = errors !== 0 && m[f + F_HAS_THROWS] === 0;
   const hidesUses: boolean = effects !== 0 && m[f + F_HAS_USES] === 0;
   say(ref m, ref r, hidesThrows ? hidesUses ? "\"throws\",\"uses\"" : "\"throws\"" : hidesUses ? "\"uses\"" : "");
-  say(ref m, ref r, "]}\n");
+  say(ref m, ref r, "]");
 }
+
+// A literal, if it changes variables from outside.
+function sayLiteral(m: ref u64[], r: ref u8[], s: ref readonly u8[], names: ref readonly u64[], f: u64, json: boolean): void {
+  let last: u64 = nextAltered(m, s, f, 0);
+  if (last === 0) {
+    return;
+  }
+  const at: u64 = m[f + F_AT];
+  say(ref m, ref r, json ? "{\"function\":\"" : "");
+  const entry: u64 = m[G_NAMES] + m[f + F_NAME] * NM_SIZE;
+  const pos: u64 = m[entry + NM_POS];
+  const length: u64 = m[entry + NM_LEN];
+  if (json) {
+    sayPart(ref m, ref r, s, pos, length);
+    say(ref m, ref r, "\",\"at\":\"");
+  }
+  sayPlace(ref m, ref r, s, at, json);
+  say(ref m, ref r, json ? "\",\"signature\":\"" : ": ");
+  m[G_SAY_END] = m[G_POS] + MAX_LITERAL;
+  sayFunctionType(ref m, ref r, s, f, json);
+  if (json) {
+    say(ref m, ref r, "\",");
+    sayDeduced(ref m, ref r, s, names, f);
+    say(ref m, ref r, ",\"literal\":true,\"alters\":[\"");
+  } else {
+    say(ref m, ref r, " // in ");
+    sayPart(ref m, ref r, s, pos, length);
+    say(ref m, ref r, ", alters: ");
+  }
+  while (last !== 0) {
+    sayPlain(ref m, ref r, s, last, json);
+    last = nextAltered(m, s, f, last);
+    say(ref m, ref r, last === 0 ? "" : json ? "\",\"" : ", ");
+  }
+  say(ref m, ref r, json ? "\"]}\n" : "\n");
+}
+
+// The variable from outside changed by the literal that comes after this name, or 0.
+function nextAltered(m: ref readonly u64[], s: ref readonly u8[], f: u64, last: u64): u64 {
+  let next: u64 = 0;
+  for (let entry: u64 = m[f + F_CAPTURES]; entry !== 0; entry = m[entry + CP_NEXT]) {
+    const name: u64 = m[m[entry + CP_SYMBOL] + Y_NAME];
+    if (m[entry + CP_ALTERED] !== 0 && (last === 0 || nameBefore(m, s, last, name)) && (next === 0 || nameBefore(m, s, name, next))) {
+      next = name;
+    }
+  }
+  return next;
+}
+
+// The literal of this function that is written after this position, or 0.
+function nextLiteral(m: ref readonly u64[], f: u64, at: u64): u64 {
+  let next: u64 = 0;
+  for (let literal: u64 = m[f + F_NEST]; literal !== 0; literal = m[literal + F_NEST]) {
+    if (m[literal + F_AT] > at && (next === 0 || m[literal + F_AT] < m[next + F_AT])) {
+      next = literal;
+    }
+  }
+  return next;
+}
+
+const MAX_LITERAL: u64 = 65536;
 
 function writeSignatures(m: ref u64[], s: ref readonly u8[], json: boolean): void throws OutOfMemory uses io.out {
   const names: own u64[] = try alloc<u64>(LAST_ERROR + 1); // in alphabetical order
@@ -694,13 +816,19 @@ function writeSignatures(m: ref u64[], s: ref readonly u8[], json: boolean): voi
     last = nextError(m, s, ~u64(0), last);
   }
   // One function has at most: its tokens, each with a space, and the names of the errors twice.
-  const r: own u8[] = try alloc<u8>(s.length * 5 + MAX_PATH * 6 + 4096);
+  const r: own u8[] = try alloc<u8>(s.length * 5 + MAX_PATH * 6 + 262144);
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
-    if (m[f + F_LIBRARY] === 0) {
+    if (m[f + F_LIBRARY] === 0 && m[f + F_KIND] === 0) {
       m[G_POS] = 0;
       sayFunction(ref m, ref r, s, names, f, json);
       const line: own u8[] = try copyPart(r, 0, m[G_POS]);
       writeOutput(line);
+      for (let literal: u64 = nextLiteral(m, f, 0); literal !== 0; literal = nextLiteral(m, f, m[literal + F_AT])) {
+        m[G_POS] = 0;
+        sayLiteral(ref m, ref r, s, names, literal, json);
+        const more: own u8[] = try copyPart(r, 0, m[G_POS]);
+        writeOutput(more);
+      }
     }
   }
 }
@@ -939,6 +1067,7 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
     m[G_PATH_LENGTH] = u64(path.length);
     m[G_DEBUG] = o[A_DEBUG];
     m[G_WINDOWS] = o[A_WINDOWS];
+    m[G_SIGNATURES] = command === COMMAND_SIGNATURES ? 1 : 0;
     try {
       try compile(ref m, ref s, ref c, start, end);
     } catch (e) {

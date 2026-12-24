@@ -133,3 +133,256 @@ function f(p: P): void { const q = p.inner?.inner; if (q !== null) { §q.name = 
 type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
 function f(a: Token | null): void { const k = §a.kind; }
 --- `a` may be `null`: compare it with `null` first, or use `??` or `!`
+=== T0304 parâmetro sem tipo
+function g(): void { const f = (§x) => x; }
+--- nothing here tells the type of `x`: write it, as in `(x: u32) => ...`
+=== T0201 literal que chama a si mesmo
+function g(): void { const f = (n: u32): u32 => §f(n); }
+--- `f` is not declared
+=== T0302 print como valor
+function g(names: string[]): void { const f: (x: string) => void = §print; }
+--- `print` is not a function that can be kept as a value: write `(x) => print(x)`
+=== T0302 parse como valor
+function g(): void { const f = §parse; }
+--- `parse` is not a function that can be kept as a value: write `(x) => parse(x)`
+=== T0302 tipo como função
+function g(): void { const f: (x: u8) => u32 = §u32; }
+--- `u32` is not a function that can be kept as a value: write `(x) => u32(x)`
+=== T0302 função raw como valor
+raw x64 function low(a: u32 in ecx): u32 in eax { mov eax, ecx }
+function g(): void { const f = §low; }
+--- `low` is `raw`, so it cannot be kept as a value: write a literal that calls it
+=== T0302 função com vetor manual como valor
+function size(a: ref readonly u8[]): usize { return a.length; }
+function g(): void { const f = §size; }
+--- `size` receives or returns `ref readonly u8[]`, so it cannot be kept as a value
+=== T0302 main como valor
+export function main(): 3 { return 3; }
+function g(): void { const f = §main; }
+--- `main` returns exit codes, so it cannot be kept as a value
+=== T0302 erro e efeito que o tipo não tem
+function g(): void throws WriteFailed uses fs.write { const f: () => void = §() => { try writeText("a", "b"); }; }
+--- found `() => void throws WriteFailed uses fs.write`, expected `() => void`
+=== T0302 erro deduzido que o tipo não tem
+function fail(): void { throw new WriteFailed(); }
+function g(): void { const f: () => void = §fail; }
+--- found `() => void throws WriteFailed`, expected `() => void`
+=== T0302 erro no argumento
+function call(f: () => void): void { f(); }
+function fail(): void { throw new WriteFailed(); }
+function g(): void { call(§fail); }
+--- found `() => void throws WriteFailed`, expected `() => void`
+=== T0302 erro em um elemento
+function fail(): void { throw new WriteFailed(); }
+function g(): void { const f: (() => void)[] = [§fail]; }
+--- found `() => void throws WriteFailed`, expected `() => void`
+=== T0302 vetor de funções que lançam
+function fail(): void { throw new WriteFailed(); }
+function g(): void { const a = [fail]; const f: (() => void)[] = §a; }
+--- found `() => void throws WriteFailed`, expected `() => void`
+=== T0302 vetor de funções que poderia receber uma que lança
+function none(): void { }
+function g(): void { const a = [none]; const f: (() => void throws WriteFailed)[] = §a; }
+--- found `() => void throws WriteFailed`, expected `() => void`
+=== ok vetor de funções do mesmo tipo
+function none(): void { }
+function g(): void { const a = [none]; const f: (() => void)[] = a; f[0](); }
+=== T0302 erro que só aparece por outra função
+function a(n: u32): void { if (n > 0) { try b(n - 1); } }
+function b(n: u32): void { if (n === 5) { throw new WriteFailed(); } try a(n); }
+function g(): void { const f: (n: u32) => void = §a; }
+--- found `(n: u32) => void throws WriteFailed`, expected `(n: u32) => void`
+=== T0419 own em um literal
+function g(): void throws OutOfMemory { const b = try alloc<u8>(1); const f = () => §b.length; }
+--- `b` is `own u8[]`, and this function could be called after it is freed, so it cannot use it
+--- 1:47 `b` is declared here
+=== T0419 empréstimo em um literal
+function first(b: ref readonly u8[]): () => u8 { return () => §b[0]; }
+--- `b` is lent by `ref`, so a function kept as a value cannot use it
+--- 1:16 `b` is declared here
+=== T0419 empréstimo usado em um literal dentro de outro
+function first(b: ref u8[]): () => () => u8 { return () => () => §b[0]; }
+--- `b` is lent by `ref`, so a function kept as a value cannot use it
+--- 1:16 `b` is declared here
+=== ok own declarada em um literal
+function g(): void { const f = (): usize => { const b = try alloc<u8>(3); return b.length; }; }
+=== T0302 empréstimo no tipo de função
+function g(): void { const f: (b: §ref readonly u8[]) => u8 = (b) => b[0]; }
+--- a function kept as a value cannot have a parameter of type `ref readonly u8[]`
+=== T0302 own no retorno de um tipo de função
+type Make = () => §own u8[];
+--- found `own`, but a function kept as a value cannot return `own u8[]`
+=== T0302 own escrita em um literal
+function g(): void { const f = (b: §own u8[]) => 1; }
+--- a function kept as a value cannot have a parameter of type `own u8[]`
+=== T0302 own devolvida por um literal
+function g(): void { const f = () => §try alloc<u8>(1); }
+--- a function kept as a value cannot return `own u8[]`
+=== T0310 sem fatos fora do literal que atribui
+interface Person { name: string; }
+function g(ana: Person): void uses io.out { let x: Person | null = ana; const f = () => { x = null; }; if (x !== null) { print(§x.name); } }
+--- `x` may be `null`: compare it with `null` first, or use `??` or `!`
+=== T0310 sem fatos dentro do literal
+interface Person { name: string; }
+function g(ana: Person): void { let x: Person | null = ana; if (x !== null) { const f = () => §x.name; } x = null; }
+--- `x` may be `null`: compare it with `null` first, or use `??` or `!`
+=== ok fatos do ponto em que o literal foi criado
+interface Person { name: string; }
+function g(x: Person | null): void { if (x !== null) { const f = () => x.name; } }
+=== T0310 fato que não vale antes do ponto
+interface Person { name: string; }
+function g(x: Person | null): void { const f = () => §x.name; }
+--- `x` may be `null`: compare it with `null` first, or use `??` or `!`
+=== T0310 atribuída antes do literal, depois da declaração
+interface Person { name: string; }
+function g(ana: Person): void { let x: Person | null = null; x = ana; const f = () => §x.name; }
+--- `x` may be `null`: compare it with `null` first, or use `??` or `!`
+=== T0308 break dentro do literal
+function g(): void { while (true) { const f = () => { §break; }; } }
+--- there is no loop or `switch` around this `break`
+=== T0308 continue dentro do literal
+function g(): void { while (true) { const f = () => { §continue; }; } }
+--- there is no loop around this `continue`
+=== T0501 sem try dentro do literal
+function fail(): void { throw new WriteFailed(); }
+function g(): void { const f = () => { §fail(); }; }
+--- `fail` can throw `WriteFailed`, so the call needs `try`
+=== T0501 chamada de valor que lança
+function g(f: () => void throws WriteFailed): void { §f(); }
+--- `f` can throw `WriteFailed`, so the call needs `try`
+=== T0501 erro deduzido de uma função guardada
+function fail(): void { throw new WriteFailed(); }
+function g(): void { const f = fail; §f(); }
+--- `f` can throw `WriteFailed`, so the call needs `try`
+=== T0503 try em chamada de valor que não lança
+function g(f: () => void): void { §try f(); }
+--- `f` does not throw, so it needs no `try`
+=== T0505 erro só do literal não chega ao catch
+function fail(): void { throw new WriteFailed(); }
+function g(): void { try { const f = () => { try fail(); }; } catch (e) { switch (e.kind) { case §"WriteFailed": return; } } }
+--- nothing in this `try` throws `WriteFailed`
+=== T0601 efeito de um valor de função
+function g(f: () => void uses io.out): void uses io.in { §f(); }
+--- `f` uses `io.out`, which `g` does not declare
+=== ok criar o literal não tem efeito
+function g(): () => void uses io.out { return () => { print("a"); }; }
+=== T0306 literal sem return em um caminho
+function g(): void { const f = §(a: boolean): u8 => { if (a) { return 1; } }; }
+--- this function can reach its end without a `return`
+=== T0302 return com outro tipo
+function g(): void { const f = (a: boolean) => { if (a) { return "a"; } return §u32(1); }; }
+--- found `u32`, expected `string`
+=== T0302 return sem valor depois de um com valor
+function g(): void { const f = (a: boolean) => { if (a) { return "a"; } §return; }; }
+--- this `return` needs a value of type `string`
+=== T0302 return com valor depois de um sem valor
+function g(): void { const f = (a: boolean) => { if (a) { return; } return §"a"; }; }
+--- this function returns `void`, so this `return` cannot have a value
+=== T0302 corpo que não é chamada onde se espera void
+function g(): void { const f: () => void = () => §1 + 1; }
+--- the function expected here returns nothing, so this must be a call
+=== ok resultado ignorado onde se espera void
+function one(): u8 { return 1; }
+function g(): void { const f: () => void = () => one(); }
+=== T0302 literal com parâmetros demais
+function g(): void { const f: (a: u8) => u8 = (a, §b) => a; }
+--- `b` is one parameter too many: the function expected here takes 1
+=== T0302 parâmetro com outro tipo
+function g(): void { const f: (a: u8) => u8 = (§a: u16) => 1; }
+--- `a` is `u16`, but the function expected here receives `u8`
+=== T0302 retorno escrito diferente do contexto
+function g(): void { const f: (a: u8) => u8 = §(a): u16 => 1; }
+--- this function returns `u16`, expected `u8`
+=== T0302 literal onde não se espera função
+function g(): void { const f: u8 = §() => 1; }
+--- found a function, expected `u8`
+=== T0201 chamada de quem não é função
+function g(a: u8): void { §a(); }
+--- `a` is a variable here, not a function
+=== T0305 valor de função com argumentos de menos
+function g(f: (a: u8) => u8): void { §f(); }
+--- `f` takes 1 argument, found 0
+=== T0305 valor de função com argumentos demais
+function g(f: (a: u8) => u8): void { §f(1, 2); }
+--- `f` takes 1 argument, found 2
+=== T0310 função que pode ser null
+function g(f: (() => void) | null): void { §f(); }
+--- `f` may be `null`: compare it with `null` first, or use `??` or `!`
+=== ok função que pode ser null, depois do teste
+function g(f: (() => void) | null): void { if (f !== null) { f(); } }
+=== T0302 comparar funções
+function g(f: () => void, h: () => void): boolean { return f §=== h; }
+--- the operator `===` does not exist for `() => void`
+=== T0203 parâmetro de literal sem ref, com correção
+interface Person { name: string; }
+function g(): void { const f = (p: Person) => { §p.name = "a"; }; }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 2:33 `p` is declared here
+=== T0203 parâmetro só de leitura capturado, com correção
+interface Person { name: string; }
+function g(p: Person): void { const f = () => { §p.name = "a"; }; }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 2:12 `p` is declared here
+=== T0203 parâmetro só de leitura guardado em variável capturada
+interface Person { name: string; }
+function g(p: Person): void { let q: Person = { name: "a" }; const f = () => { q = p; }; §q.name = "a"; }
+--- `q` comes from a parameter without `ref`, so it can only be read
+--- 2:84 `p` is stored here
+=== ok parâmetro com ref capturado
+interface Person { name: string; }
+function g(ref p: Person): () => void { return () => { p.name = "a"; }; }
+=== T0302 ref no literal e não no tipo
+interface Person { name: string; }
+function g(): void { const f: (p: Person) => void = (ref §p) => { p.name = "a"; }; }
+--- the function expected here does not change this argument, so `p` cannot be `ref`
+=== T0302 ref no tipo e não no literal
+interface Person { name: string; }
+function g(): void { const f: (ref p: Person) => void = (§p) => { }; }
+--- the function expected here has `ref` before this parameter, so `p` needs it too
+=== T0417 falta ref na chamada de um valor
+interface Person { name: string; }
+function g(f: (ref p: Person) => void): void { const p: Person = { name: "a" }; f(§p); }
+--- `f` may change `p`, so the call must say `ref`
+=== T0302 função guardada com menos parâmetros, com correção
+function g(trim: (x: string) => string): void { const f: (x: string, i: usize) => string = §trim; }
+--- found `(x: string) => string`, expected `(x: string, i: usize) => string`
+=== T0302 função guardada como argumento, com correção
+function use(f: (x: string, y: string, i: usize) => string): void { }
+function g(join: (a: string, b: string) => string): void { use(§join); }
+--- found `(a: string, b: string) => string`, expected `(x: string, y: string, i: usize) => string`
+=== T0302 função guardada com menos parâmetros e outro retorno
+function g(trim: (x: string) => u8): void { const f: (x: string, i: usize) => string = §trim; }
+--- found `(x: string) => u8`, expected `(x: string, i: usize) => string`
+=== ok função do programa com menos parâmetros
+function trim(x: string): string { return x.trim(); }
+function g(): void { const f: (x: string, i: usize) => string = trim; }
+=== ok função predefinida como valor
+function g(): void { const f: (path: string) => string throws ReadFailed uses fs.read = readText; const h: (path: string, i: usize) => string throws ReadFailed uses fs.read = readText; }
+=== T0202 dois parâmetros iguais em um literal
+function g(): void { const f = (a: u8, §a: u8) => 1; }
+--- `a` is already declared on line 1
+--- 1:33 `a` is declared here
+=== T0102 função dentro de função
+function g(): void { §function f(): void { } }
+--- found `function`, expected an expression
+=== T0203 capturada const atribuída
+function g(): void { const n: u32 = 1; const f = () => { §n = 2; }; }
+--- `n` is `const`, so it cannot be assigned
+--- 1:28 `n` is declared here
+=== T0302 funções diferentes em ? :
+function g(a: boolean, f: () => u8, h: () => u16): void { const x = a §? f : h; }
+--- found `() => u8` and `() => u16`, expected the same type on both sides
+=== T0302 junção de funções com erro
+function fail(): void { throw new WriteFailed(); }
+function none(): void { }
+function g(a: boolean): void { const x = a ? fail : none; const y: () => void = §x; }
+--- found `() => void throws WriteFailed`, expected `() => void`
+=== T0302 método como valor
+function g(s: string): void { const f = s.§trim; }
+--- `trim` is a method, so it cannot be kept as a value: write a literal that calls it
+=== T0302 método de vetor como valor
+function g(s: string[]): void { const f = s.§push; }
+--- `push` is a method, so it cannot be kept as a value: write a literal that calls it
+=== T0302 método de número como valor
+function g(s: f64): void { const f = s.§toFixed; }
+--- `toFixed` is a method, so it cannot be kept as a value: write a literal that calls it

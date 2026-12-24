@@ -910,7 +910,7 @@ function assignVariable(m: ref u64[], n: u64): void throws Rejected | Limit {
   if (kind !== SY_LOCAL) {
     try rejectNode(ref m, 302, place, "%1n is not a variable", 0, 0);
   }
-  try capture(ref m, place, symbol);
+  try capture(ref m, place, symbol, 1);
   const type: u64 = m[symbol + Y_TYPE];
   m[place + N_D] = symbol;
   m[place + N_TYPE] = type;
@@ -1015,7 +1015,37 @@ function mismatch(m: ref u64[], n: u64, expected: u64, found: u64): void throws 
   if (fits(m, withoutNull(found), expected)) {
     try rejectNull(ref m, n, found);
   }
-  try reject(ref m, 302, at, "found %1t, expected %2t", found, expected, 0);
+  let f: u64 = 0;
+  if (m[n + N_KIND] === E_NAME && isWrappable(m, n, found, expected)) {
+    f = functionOf(m, found);
+    m[G_REPAIR] = REPAIR_WRAP;
+    m[G_REPAIR_NAME] = m[n + N_VALUE];
+    m[G_REPAIR_REMOVE] = m[m[G_NAMES] + m[n + N_VALUE] * NM_SIZE + NM_LEN];
+  }
+  try reject(ref m, 302, at, "found %1t, expected %2t", found, expected, f);
+}
+
+// The variable n holds a function that would serve, were it not for the last parameters that
+// are expected.
+function isWrappable(m: ref readonly u64[], n: u64, found: u64, expected: u64): boolean {
+  if (isLinear(found) || isLinear(expected) || isNullable(found) || !isFunctional(m, found) || !isFunctional(m, withoutNull(expected))) {
+    return false;
+  }
+  const f: u64 = functionOf(m, found);
+  const wanted: u64 = functionOf(m, withoutNull(expected));
+  if (m[f + F_COUNT] >= m[wanted + F_COUNT] || m[f + F_RESULT] !== m[wanted + F_RESULT] || !doesLess(m, f, wanted)) {
+    return false;
+  }
+  let given: u64 = m[wanted + F_PARAMS];
+  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    const name: u64 = m[parameter + Y_NAME];
+    if (m[parameter + Y_TYPE] !== m[given + Y_TYPE] || m[parameter + Y_REF] !== 0 || m[given + Y_REF] !== 0
+      || name === 0 || name === m[n + N_VALUE] || m[m[G_NAMES] + name * NM_SIZE + NM_LEN] > MAX_MESSAGE) {
+      return false;
+    }
+    given = m[given + Y_NEXT];
+  }
+  return true;
 }
 
 // The first argument of the text is the type found.
@@ -1289,7 +1319,7 @@ function typeOf(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit 
 
 // A predefined name that is a function, or a type that looks like one.
 function isValueName(name: u64): boolean {
-  return (name >= W_READ_ALL && name <= W_PARSE) || name === W_ARGS || name === W_CHECKED || name === W_MAP_TYPE || name === W_SET_TYPE
+  return (name >= W_READ_ALL && name <= W_PARSE) || name === W_ARGS || name === W_CHECKED || name === W_PRINT || name === W_WRITE || name === W_MAP_TYPE || name === W_SET_TYPE
     || name === W_COMPARE;
 }
 
@@ -1484,7 +1514,7 @@ function checkName(m: ref u64[], n: u64): u64 throws Rejected | Limit {
   const kind: u64 = m[symbol + Y_KIND];
   if (kind === SY_LOCAL) {
     m[symbol + Y_WEIGHT] += m[G_WEIGHT];
-    try capture(ref m, n, symbol);
+    try capture(ref m, n, symbol, 0);
     let type: u64 = m[symbol + Y_TYPE];
     if (!isLinear(type) && isUnion(m, withoutNull(type))) {
       const only: u64 = onlyCase(m, symbol);

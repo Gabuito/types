@@ -149,7 +149,7 @@ function scan(m: ref u64[], n: u64, depth: u64): void throws Limit {
 
 // The current function uses this variable. If it is of a function around, this one and those in
 // between keep it.
-function capture(m: ref u64[], n: u64, symbol: u64): void throws Rejected | Limit {
+function capture(m: ref u64[], n: u64, symbol: u64, altered: u64): void throws Rejected | Limit {
   const owner: u64 = m[symbol + Y_OWNER];
   let f: u64 = m[G_FUNCTION];
   if (owner === f) {
@@ -162,12 +162,14 @@ function capture(m: ref u64[], n: u64, symbol: u64): void throws Rejected | Limi
       : "%1n is %2t, and this function could be called after it is freed, so it cannot use it", type, 0);
   }
   while (f !== owner) {
-    if (captureOf(m, f, symbol) === 0) {
-      const added: u64 = try take(ref m, CP_SIZE);
-      m[added + CP_NEXT] = m[f + F_CAPTURES];
-      m[added + CP_SYMBOL] = symbol;
-      m[f + F_CAPTURES] = added;
+    let entry: u64 = captureOf(m, f, symbol);
+    if (entry === 0) {
+      entry = try take(ref m, CP_SIZE);
+      m[entry + CP_NEXT] = m[f + F_CAPTURES];
+      m[entry + CP_SYMBOL] = symbol;
+      m[f + F_CAPTURES] = entry;
     }
+    m[entry + CP_ALTERED] = m[entry + CP_ALTERED] | altered;
     if (m[f + F_SELF] === 0) {
       const self: u64 = try take(ref m, Y_SIZE);
       m[self + Y_REG] = NONE;

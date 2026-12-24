@@ -165,6 +165,9 @@ function checkField(m: ref u64[], n: u64): u64 throws Rejected | Limit {
   }
   const field: u64 = hasFields(m, type) ? fieldNamed(m, type, name) : 0;
   if (field === 0) {
+    if (isMethodOf(m, type, name)) {
+      try rejectNode(ref m, 302, n, "%1n is a method, so it cannot be kept as a value: write a literal that calls it", 0, 0);
+    }
     try rejectNode(ref m, 311, n, "%2t has no field %1n", type, 0);
   }
   m[n + N_D] = field;
@@ -489,6 +492,16 @@ function checkMethod(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   m[digits + N_VALUE] = 100;
   try becomeMethod(ref m, n, L_TO_FIXED);
   return TY_STRING;
+}
+
+function isMethodOf(m: ref readonly u64[], type: u64, name: u64): boolean {
+  if (type === TY_STRING) {
+    return name >= W_SLICE && name <= W_REPLACE_ALL;
+  }
+  if (isArray(m, type)) {
+    return (name >= W_SLICE && name <= W_INCLUDES) || (name >= W_PUSH && name <= W_JOIN) || (name >= W_MAP && name <= W_SPLICE);
+  }
+  return isCollection(m, type) ? name >= W_GET && name <= W_ADD : type === TY_F64 && name === W_TO_FIXED;
 }
 
 // Some case of a union has the field, or the object itself.

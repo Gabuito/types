@@ -216,6 +216,40 @@ export function main(): 3 | 0x10 { print(low(1)); return 3; }
     signature: head + (throws.length ? ` throws ${throws.join(" | ")}` : "") + (uses.length ? ` uses ${uses.join(", ")}` : ""), throws, uses, deduced }));
   expect("signatures", command("signatures", file), [0, full.map((f) => `${f.at}: ${f.signature}\n`).join("")]);
   expect("signatures --json", command("signatures", file, "--json"), [0, full.map((f) => `${JSON.stringify(f)}\n`).join("")]);
+
+  // Os literais que alteram variáveis de fora, uma linha para cada forma de alterar.
+  const literals = join(folder, "literals.ty");
+  writeFileSync(literals, `interface P { n: u8; next: P | null; }
+function change(ref p: P): void { p.n = 1; }
+function reads(a: P, b: string[]): () => usize { return () => b.length + usize(a.n); }
+function all(ref p: P, ref list: string[], ref many: P[]): void uses io.out {
+  let count: u32 = 0;
+  let total: f64 = 0.0;
+  const a = () => { count = 1; };
+  const b = () => { count += 1; total++; };
+  const c = () => { p.n = 1; };
+  const d = () => { list[0] = "a"; };
+  const e = () => { list.push("b"); };
+  const f = () => { change(ref p); };
+  const g = () => { const q = many[0]; q.n = 2; };
+  const h = () => { for (const q of many) { q.n = 2; } };
+  const i = () => { const q = p.next; if (q !== null) { q.n = 3; } };
+  const j = (list: string[], n: u32) => { print(list[0]); count = n; };
+  const k = () => { const inner = () => { total = 1.0; }; inner(); };
+  const l = () => { a(); };
+  const o = () => { const fresh: P = { n: 1, next: p }; fresh.n = 2; };
+  const r = () => { const count = p.n; print(count); return p; };
+}
+export function main(): void { }
+`);
+  const altered = [["7:13", "() => void", ["count"]], ["8:13", "() => void", ["count", "total"]], ["9:13", "() => void", ["p"]], ["10:13", "() => void", ["list"]],
+    ["11:13", "() => void", ["list"]], ["12:13", "() => void", ["p"]], ["13:13", "() => void", ["many"]], ["14:13", "() => void", ["many"]], ["15:13", "() => void", ["p"]],
+    ["16:13", "(list: string[], n: u32) => void uses io.out", ["count"]], ["17:13", "() => void", ["total"]], ["17:35", "() => void", ["total"]]] as const;
+  expect("signatures dos literais", (command("signatures", literals)[1] as string).split("\n").filter((line) => line.includes("//")),
+    altered.map(([at, type, names]) => `${literals}:${at}: ${type} // in all, alters: ${names.join(", ")}`));
+  expect("signatures dos literais, --json", (command("signatures", literals, "--json")[1] as string).split("\n").filter((line) => line.includes("literal\":")).map((line) => JSON.parse(line)),
+    altered.map(([at, type, names]) => ({ function: "all", at: `${literals}:${at}`, signature: type, throws: [], uses: type.includes("uses") ? ["io.out"] : [],
+      deduced: type.includes("uses") ? ["uses"] : [], literal: true, alters: names })));
   expect("signatures com erro", command("signatures", bad), [1, ""]);
   expect("signatures com erro, --json", command("signatures", bad, "--json"), command("check", bad, "--json"));
   expect("signatures --debug-alloc", command("signatures", good, "--debug-alloc")[0], 2);

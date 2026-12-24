@@ -660,14 +660,13 @@ const F_CAPTURES: u64 = 41; // literal: variables from outside
 const F_SHORT: u64 = 42; // literal: its body is an expression
 const F_CLOSURE: u64 = 43; // literal: type of the object with its captured variables
 const F_SELF: u64 = 44; // literal: symbol that holds that object
-const F_ALTERED: u64 = 45; // literal: names of the variables from outside that it changes
-const F_NODE: u64 = 46; // literal: its node
-const F_NEST: u64 = 47; // next literal inside the same function, for the rule of ref parameters
-const F_LITERALS: u64 = 48; // 1 = there are literals of function in it
-const F_READY: u64 = 49; // 1 = throws was already turned into a mask
-const F_VALUE: u64 = 50; // 1 = kept as a value somewhere
-const F_TYPE: u64 = 51; // type of those values, or 0
-const F_SIZE: u64 = 52;
+const F_NODE: u64 = 45; // literal: its node
+const F_NEST: u64 = 46; // next literal inside the same function, for the rule of ref parameters
+const F_LITERALS: u64 = 47; // 1 = there are literals of function in it
+const F_READY: u64 = 48; // 1 = throws was already turned into a mask
+const F_VALUE: u64 = 49; // 1 = kept as a value somewhere
+const F_TYPE: u64 = 50; // type of those values, or 0
+const F_SIZE: u64 = 51;
 const FUNCTION_TYPE: u64 = 1;
 const FUNCTION_LITERAL: u64 = 2;
 const FUNCTION_JOINED: u64 = 3; // may do what others do: only for its errors and effects
@@ -676,7 +675,8 @@ const FUNCTION_JOINED: u64 = 3; // may do what others do: only for its errors an
 const CP_NEXT: u64 = 0;
 const CP_SYMBOL: u64 = 1;
 const CP_FIELD: u64 = 2;
-const CP_SIZE: u64 = 3;
+const CP_ALTERED: u64 = 3; // 1 = the literal changes it, or something reached from it
+const CP_SIZE: u64 = 4;
 
 // a function used where a type promises its errors and effects
 const DM_NEXT: u64 = 0;
@@ -718,7 +718,8 @@ const H_NEXT: u64 = 0;
 const H_KIND: u64 = 1;
 const H_NODE: u64 = 2; // the value, or what is changed
 const H_WHERE: u64 = 3; // the variable, or the object or array where the value is stored
-const H_SIZE: u64 = 4;
+const H_FUNCTION: u64 = 4;
+const H_SIZE: u64 = 5;
 
 const FLOW_CHANGE: u64 = 0;
 const FLOW_DECLARE: u64 = 1;
@@ -983,7 +984,10 @@ const G_MOST_CASES: u64 = 421; // of a union or type of literals
 const G_SCAN: u64 = 422; // variables in scope, while looking for those that literals use
 const G_DEMANDS: u64 = 423; // functions whose errors and effects a type limits
 const G_BOXES: u64 = 424; // types of the boxes
-const G_SIZE: u64 = 425;
+const G_SAY_END: u64 = 425; // where the text of a type is cut
+const G_SIGNATURES: u64 = 426; // 1 = find what literals change
+const G_REPAIR_NAME: u64 = 427; // of the function to call in the correction
+const G_SIZE: u64 = 428;
 
 const RELATED_DECLARED: u64 = 0;
 const RELATED_MOVED: u64 = 1;
@@ -995,4 +999,5 @@ const REPAIR_NONE: u64 = 0;
 const REPAIR_MARK: u64 = 1; // ref
 const REPAIR_NAME: u64 = 2; // ref and the name in the message
 const REPAIR_REMOVE: u64 = 3; // nothing
+const REPAIR_WRAP: u64 = 5; // a literal that calls the function of the type in the third argument
 const REPAIR_ENCLOSE: u64 = 4; // what it removes, in parentheses. Its place in s is the third argument

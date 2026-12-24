@@ -318,6 +318,7 @@ function flows(m: ref u64[], kind: u64, value: u64, where: u64): void throws Lim
     m[entry + H_KIND] = kind;
     m[entry + H_NODE] = value;
     m[entry + H_WHERE] = where;
+    m[entry + H_FUNCTION] = m[G_FUNCTION];
     m[entry + H_NEXT] = m[G_SHIELDS];
     m[G_SHIELDS] = entry;
   }
@@ -535,6 +536,17 @@ function checkChanges(m: ref u64[]): void throws Rejected | Limit {
     m[entry + H_NEXT] = list;
     list = entry;
   }
+  if (m[G_SIGNATURES] !== 0) {
+    for (let f: u64 = m[m[G_FUNCTION] + F_NEST]; f !== 0; f = m[f + F_NEST]) {
+      for (let entry: u64 = m[f + F_CAPTURES]; entry !== 0; entry = m[entry + CP_NEXT]) {
+        const symbol: u64 = m[entry + CP_SYMBOL];
+        const type: u64 = m[symbol + Y_TYPE];
+        if (m[entry + CP_ALTERED] === 0 && canChange(m, type)) {
+          m[entry + CP_ALTERED] = try alters(ref m, list, f, symbol);
+        }
+      }
+    }
+  }
   // the first change, in the order of the program, that some parameter does not allow
   let first: u64 = 0;
   let root: u64 = 0;
@@ -559,6 +571,38 @@ function checkChanges(m: ref u64[]): void throws Rejected | Limit {
   }
 }
 
+// 1 if the literal f changes what is reached through this variable from outside, as if it were a
+// parameter without ref. Only what is written in f counts.
+function alters(m: ref u64[], list: u64, f: u64, symbol: u64): u64 throws Limit {
+  clearShields(ref m, 0);
+  m[symbol + Y_SHIELD] = 1;
+  let grows: boolean = true;
+  while (grows) {
+    grows = false;
+    for (let entry: u64 = list; entry !== 0; entry = m[entry + H_NEXT]) {
+      if (isInside(m, m[entry + H_FUNCTION], f) && applyFlow(ref m, entry)) {
+        grows = true;
+      }
+    }
+  }
+  for (let entry: u64 = list; entry !== 0; entry = m[entry + H_NEXT]) {
+    const changed: u64 = m[entry + H_NODE];
+    if (m[entry + H_KIND] === FLOW_CHANGE && isInside(m, m[entry + H_FUNCTION], f) && levels(ref m, changed) === 0) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// The function is f or a literal written in it.
+function isInside(m: ref readonly u64[], inner: u64, f: u64): boolean {
+  let around: u64 = inner;
+  while (around !== 0 && around !== f) {
+    around = m[around + F_PARENT];
+  }
+  return around === f;
+}
+
 // No parameter without ref before this one has the same type.
 function isFirstOfType(m: ref readonly u64[], parameter: u64, type: u64): boolean {
   for (let f: u64 = m[G_FUNCTION]; f !== 0; f = m[f + F_NEST]) {
@@ -574,10 +618,8 @@ function isFirstOfType(m: ref readonly u64[], parameter: u64, type: u64): boolea
   return true;
 }
 
-// Compares the list as if only the parameters of this type were read-only. An object of a type
-// that is not reached from this one cannot be part of them, so changing it is always allowed.
-// Returns the first change before the one at end that is not allowed, or end.
-function compareLevels(m: ref u64[], list: u64, root: u64, end: u64): u64 throws Limit {
+// Only the parameters of this type are read-only, or none if it is 0.
+function clearShields(m: ref u64[], root: u64): void {
   for (let f: u64 = m[G_FUNCTION]; f !== 0; f = m[f + F_NEST]) {
     for (let symbol: u64 = m[f + F_SYMBOLS]; symbol !== 0; symbol = m[symbol + Y_NEXT]) {
       m[symbol + Y_SHIELD] = 0;
@@ -588,6 +630,13 @@ function compareLevels(m: ref u64[], list: u64, root: u64, end: u64): u64 throws
       m[parameter + Y_SOURCE] = 0;
     }
   }
+}
+
+// Compares the list as if only the parameters of this type were read-only. An object of a type
+// that is not reached from this one cannot be part of them, so changing it is always allowed.
+// Returns the first change before the one at end that is not allowed, or end.
+function compareLevels(m: ref u64[], list: u64, root: u64, end: u64): u64 throws Limit {
+  clearShields(ref m, root);
   let grows: boolean = true;
   while (grows) {
     grows = false;

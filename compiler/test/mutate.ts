@@ -95,6 +95,9 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
       text = text.slice(0, target.index) + word + text.slice(target.index + (kind === 3 ? target[0].length : 0));
     }
   }
+  // As funções e os erros que Types-1 já traz prontos são nomes desconhecidos para a semente: aqui
+  // viram um nome que nenhum dos dois conhece, e a resposta continua tendo de ser a mesma.
+  if (isOld) text = text.replace(/(?<![\w.])(args|readAll|readLine|readText|writeText|textOf|parse|checked|Math|Array|Overflow|DivisionByZero|OutOfRange)\b/g, "unknown$1");
   const file = join(folder, "case.ty");
   writeFileSync(file, text, "latin1");
   // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções.

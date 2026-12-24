@@ -6,7 +6,8 @@
 // Depois, confere atalhos do sistema, que o caminho da máquina não entra no binário, e que arquivos
 // estragados ao acaso nunca derrubam o compilador.
 // Uso: node compiler/test/modules.ts [--wine] [--show] [--seed N] [--count N]
-import { linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, copyFileSync, linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { applyFix, compiler, exe, windows, wine, workFolder, type Report } from "./system.ts";
@@ -138,6 +139,47 @@ if (!windows) {
   }
   writeFileSync(join(at, "src/unused.ty"), "um arquivo que o programa não importa\n");
   expect("build -o em outro arquivo", outcome(["build", "-o", "src/unused.ty"], at), "0 ");
+}
+
+// Um `..` não passa da raiz do disco, e o caminho certo a partir dela leva ao arquivo.
+{
+  const at = join(folder, "raiz");
+  const path = `${"../".repeat(40)}${at.replaceAll("\\", "/").replace(/^(?:[A-Za-z]:)?\//, "")}/b.ty`;
+  write(at, new Map([["main.ty", `import { b } from "${path}";\nexport function main(): void uses io.out { print(b); }\n`], ["b.ty", "export const b: u32 = 7;\n"]]));
+  expect("acima da raiz", outcome(["run", "main.ty"], at), "0 7\n");
+  // Um caminho longo demais não cabe na correção.
+  writeFileSync(join(at, "main.ty"), `import { b } from "${"./".repeat(300_000)}B.ty";\nexport function main(): void { }\n`);
+  const long = launch(["check", "main.ty", "--json"], at);
+  expect("caminho longo demais", [long.exit, long.stdout.split("\n")[0]!.slice(0, 15), long.stdout.includes('"fix"'), long.stderr], [1, '{"code":"T0204"', false, ""]);
+}
+
+// A correção não leva para fora do projeto.
+{
+  const at = join(folder, "fora");
+  write(at, new Map([...program].map(([name, text]) => [`dentro/${name}`, text])));
+  writeFileSync(join(at, "b9.ty"), "export const b: u32 = 7;\n");
+  writeFileSync(join(at, "dentro/src/main.ty"), 'import { b } from "../../B9.ty";\nexport function main(): void { }\n');
+  const { stdout } = launch(["check", "--json"], join(at, "dentro"));
+  const { code, fix } = JSON.parse(stdout.split("\n", 1)[0]!) as Report;
+  expect("correção para fora do projeto", [code, fix], ["T0204", undefined]);
+}
+
+// A mensagem diz qual arquivo do projeto não pode ser lido. O administrador lê tudo, então, se for ele,
+// quem compila é outro usuário.
+if (!windows) {
+  const at = join(folder, "fechado");
+  write(at, program);
+  writeFileSync(join(at, "src/closed.ty"), "", { mode: 0 });
+  const other = process.getuid!() === 0 ? { uid: 65534, gid: 65534 } : {};
+  copyFileSync(compiler, join(at, "types"));
+  chmodSync(folder, 0o755);
+  const unread = (name: string) => {
+    const { status, stdout, stderr } = spawnSync(join(at, "types"), ["check"], { cwd: at, encoding: "utf8", ...other });
+    expect(`${name} sem permissão`, `${status} ${stdout}${stderr}`, `2 types: cannot read ${name}\n`);
+  };
+  unread("src/closed.ty");
+  chmodSync(join(at, "src/main.ty"), 0);
+  unread("src/main.ty");
 }
 
 // Arquivos estragados: uma resposta, nunca uma queda. Sorteia um caso e troca, tira ou repete trechos.

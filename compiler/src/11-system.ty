@@ -262,6 +262,12 @@ function parentOf(path: string): string {
   return end === 0 ? "" : path.slice(0, end - 1);
 }
 
+// The folder where this one is. The root of a disk is in no other, so .. does not leave it.
+function above(folder: string): string {
+  const isRoot: boolean = HOST_WINDOWS && (folder.startsWith("//") ? folder.split("/").length <= 4 : !folder.includes("/"));
+  return isRoot ? folder : parentOf(folder);
+}
+
 // The folder, or a path inside it. Both are whole paths.
 function isWithin(folder: string, path: string): boolean {
   return path === folder || path.startsWith(folder.endsWith("/") ? folder : `${folder}/`);

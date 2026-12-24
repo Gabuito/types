@@ -1121,6 +1121,39 @@ export function main(): void uses io.out { print(§Point); }
 //// b.ty
 export interface Point { x: u8; }
 --- T0302 `Point` is not a variable
+=== dois tipos com o mesmo nome em dois arquivos
+//// main.ty
+import { find } from "./b.ty";
+interface User { id: u32; }
+function show(user: User): void { }
+export function main(): void { show(§find()); }
+//// b.ty
+export interface User { name: string; }
+export function find(): User { return { name: "a" }; }
+--- T0302 found `User from b.ty`, expected `User from main.ty`
+=== T0102 from solto não faz ler o arquivo
+//// main.ty
+import { a } from "./a.ty";
+export function main(): void { a(); }
+§from "./b.ty";
+//// a.ty
+export function a(): void { }
+//// b.ty
+isto não é um programa
+--- T0102 found `from`, expected `import`, a function, `const`, `class`, `interface` or `type`
+=== assinatura com parênteses no limite e no resultado
+$ signatures main.ty
+//// main.ty
+import { on } from "./b.ty";
+interface G { g: () => void; }
+function make<T extends { g: () => void }>(x: T): () => void { print("a"); return on; }
+export function main(): void uses io.out { make<G>({ g: on }); }
+//// b.ty
+export function on(): void { }
+--- 0
+main.ty:3:1: function make<T extends { g: () => void }>(x: T): (() => void) uses io.out
+main.ty:4:1: export function main(): void uses io.out
+b.ty:1:1: export function on(): void
 === assinaturas de todos os arquivos
 $ signatures main.ty
 //// main.ty

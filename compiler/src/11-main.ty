@@ -266,7 +266,7 @@ function keepSaid(ref m: Compiler, name: u64): void {
 // Finds the names of the message that have the same text, here or where they are declared,
 // although they are of different files.
 function findAlike(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
-  if (m.names.length === 0 || m.modules.length < 3) {
+  if (m.names.length === 0 || m.modules.length < 2) {
     return;
   }
   const pos: u64 = m.pos;
@@ -626,7 +626,8 @@ function sayRepair(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
   const repair: u64 = m.repair;
   // the name to insert; in the others the first argument can be anything
   const entry = m.names[(repair === REPAIR_NAME ? m.arguments[0] : 0)];
-  if (repair === REPAIR_NONE || (repair === REPAIR_ENCLOSE && m.repairRemove > MAX_MESSAGE) || (repair === REPAIR_NAME && entry.len > MAX_MESSAGE)) {
+  if (repair === REPAIR_NONE || (repair === REPAIR_ENCLOSE && m.repairRemove > MAX_MESSAGE) || (repair === REPAIR_NAME && entry.len > MAX_MESSAGE)
+    || (repair === REPAIR_PATH && m.repairText.length > usize(MAX_MESSAGE))) {
     return;
   }
   const at: u64 = m.repairAt === 0 ? m.rejectAt : m.repairAt;
@@ -859,7 +860,7 @@ function bareResult(m: Compiler, f: Func): u64 {
   }
   let token: u64 = f.first;
   while (m.tokens[token].kind !== P_LPAREN) {
-    token++;
+    token = m.tokens[token].kind === P_LBRACE ? closing(m, token) : token + 1; // the limit of a type parameter
   }
   token = closing(m, token) + 1; // after the colon
   return m.tokens[token].kind !== P_LPAREN || closing(m, token) === f.last ? 0 : token;
@@ -1337,6 +1338,11 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
     const loading = hasFile ? try loadProgram(path) : try loadProject(ref m, command === COMMAND_CHECK, json);
     if (loading === null) {
       return running ? 103 : 1;
+    }
+    const unread = loading.unread;
+    if (unread !== null) {
+      fileError("read", unread);
+      return 2;
     }
     const files = loading.files;
     if (command === COMMAND_BUILD && writesOver(partOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT])), files)) {

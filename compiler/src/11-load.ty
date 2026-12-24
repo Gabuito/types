@@ -15,6 +15,7 @@ interface Loading {
   root: string | null; // folder of types.json, where every file must be
   base: string; // the folder from which paths are shown
   folders: Map<string, Folder>; // those already listed
+  unread: string | null; // the first file of the project that exists and cannot be read
 }
 
 interface Folder {
@@ -22,7 +23,7 @@ interface Folder {
 }
 
 function blankLoading(root: string | null): Loading {
-  return { files: [], root, base: root ?? "", folders: new Map<string, Folder>() };
+  return { files: [], root, base: root ?? "", folders: new Map<string, Folder>(), unread: null };
 }
 
 // Reads the main file, given as it was written in the command, and all those that it needs.
@@ -38,9 +39,25 @@ function loadProgram(path: string): Loading throws ReadFailed | Limit uses fs.re
 
 // The same for a project, whose main file is at this place.
 function loadMain(ref loading: Loading, place: string): void throws ReadFailed | Limit uses fs.read {
-  const source = try readProgram(place);
-  loading.files.push({ path: pathFrom(loading.base, place), place, source, links: [] });
+  try addFile(ref loading, place);
   try follow(ref loading, 0);
+}
+
+// Adds a file of the project that no import led to, if it can be read.
+function addFile(ref loading: Loading, place: string): void throws Limit uses fs.read {
+  const path = pathFrom(loading.base, place);
+  try {
+    const source = try readProgram(place);
+    loading.files.push({ path, place, source, links: [] });
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        loading.unread = loading.unread ?? path;
+        break;
+      case "Limit":
+        throw new Limit();
+    }
+  }
 }
 
 // Reads what the files from this one on import. The list grows on the way.
@@ -70,6 +87,7 @@ function linksAhead(source: string): string[] | null {
   const found: string[] = [];
   const outer: u64[] = []; // the depth around each template with code inside
   let depth: u64 = 0;
+  let list: usize = 0; // the last { outside of all others
   let i: usize = 0;
   while (i < source.length) {
     const c: u8 = source[i];
@@ -95,7 +113,7 @@ function linksAhead(source: string): string[] | null {
       if (byteOf(source, i) === 34) {
         const end: usize = afterText(source, i + 1, 34);
         const text = source.slice(i + 1, end - 1);
-        if (text.includes("\\")) {
+        if (text.includes("\\") || !startsList(source, list)) {
           return null;
         }
         if (!found.includes(text)) {
@@ -105,6 +123,7 @@ function linksAhead(source: string): string[] | null {
       }
     } else {
       if (c === 123) {
+        list = depth === 0 ? i : list;
         depth++;
       } else if (c === 125 && depth > 0) {
         depth--;
@@ -113,6 +132,17 @@ function linksAhead(source: string): string[] | null {
     }
   }
   return found;
+}
+
+// This { is after import, import type or export, without comments between them: a from after
+// anything else is an error, and leads nowhere.
+function startsList(source: string, at: usize): boolean {
+  let end: usize = at;
+  while (end > 0 && source[end - 1] <= 32) {
+    end--;
+  }
+  const before = source.slice(end < 6 ? 0 : end - 6, end);
+  return before === "import" || before === "export" || before.endsWith(" type");
 }
 
 function byteOf(source: string, at: usize): u8 {
@@ -276,8 +306,8 @@ function realAs(ref loading: Loading, folder: string, text: string): string {
   const parts = text.split("/");
   for (let i: usize = 0; i < parts.length; i++) {
     const part = parts[i];
-    if (part === ".." && here !== "") {
-      here = parentOf(here);
+    if (part === "..") {
+      here = above(here);
     } else if (part !== ".") {
       const names = listed(ref loading, here);
       if (names === null ? HOST_WINDOWS || part === "" : !names.includes(part)) { // Linux can hide the names of a folder that it opens
@@ -300,7 +330,7 @@ function likelyPath(ref loading: Loading, folder: string, text: string): string 
   for (const part of text.split("/")) {
     if (part === "." || part === "..") {
       found.push(part);
-      here = part === ".." ? parentOf(here) : here;
+      here = part === ".." ? above(here) : here;
       continue;
     }
     const names = listed(ref loading, here);
@@ -317,7 +347,8 @@ function likelyPath(ref loading: Loading, folder: string, text: string): string 
     found.push(name);
     here = real;
   }
-  return listed(ref loading, here) === null ? found.join("/") : null;
+  const root = loading.root;
+  return listed(ref loading, here) === null && (root === null || isWithin(root, here)) ? found.join("/") : null;
 }
 
 // For check without a file: every other .ty in the folder of the project and in those inside it.
@@ -338,8 +369,7 @@ function loadRest(ref loading: Loading, folder: string): void throws ReadFailed 
       }
     } else if (name.endsWith(".ty") && loading.files.every((file) => file.place !== real)) {
       const first: usize = loading.files.length;
-      const source = try readProgram(real);
-      loading.files.push({ path: pathFrom(loading.base, real), place: real, source, links: [] });
+      try addFile(ref loading, real);
       try follow(ref loading, first);
     }
   }

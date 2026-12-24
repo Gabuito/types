@@ -1,0 +1,933 @@
+=== ciclo, reexportação, as e função chamada type
+//// main.ty
+import { Point, addAll as sum, type } from "./lib/geo.ty";
+import type { Point as P } from "./lib/shapes/point.ty";
+export function start(): P { return { x: 1, y: 2 }; }
+export function main(): void uses io.out {
+  const p: Point = start();
+  print(sum(p));
+  type(p);
+}
+//// lib/geo.ty
+import { start } from "../main.ty";
+import { Point as Q, } from "./shapes/point.ty";
+export { Point } from "./shapes/point.ty";
+export function addAll(p: Q): u32 { return p.x + start().y; }
+export function type(p: Q): void uses io.out { print(p.y); }
+export function main(): void uses io.out { print("geo"); }
+//// lib/shapes/point.ty
+export interface Point { x: u32; y: u32; }
+--- 0
+3
+2
+=== o main de um arquivo que não é o principal
+$ run lib/geo.ty
+//// main.ty
+import { main as other } from "./lib/geo.ty";
+//// lib/geo.ty
+export function main(): void uses io.out { print("geo"); }
+--- 0
+geo
+=== nomes iguais em arquivos diferentes, sem export
+//// main.ty
+import { a } from "./a.ty";
+import { b } from "./b.ty";
+const N: u32 = 1;
+function help(): u32 { return N; }
+export function main(): void uses io.out { print(help() + a() * 10 + b() * 100); }
+//// a.ty
+const N: u32 = 2;
+function help(): u32 { return N; }
+export function a(): u32 { return help(); }
+//// b.ty
+const N: u32 = 3;
+function help(): u32 { return N; }
+export function b(): u32 { return help(); }
+--- 0
+321
+=== nomes que também são de campos, métodos e efeitos
+//// main.ty
+import { io, kind, value, length, of, Equal, parse, push, get } from "./n.ty";
+interface Box { kind: u32; value: string; length: u8; }
+type Shape = { readonly kind: "a"; value: u32 } | { readonly kind: "b"; length: u32 };
+function show(x: Shape): u32 { return x.kind === "a" ? x.value : x.length; }
+function out(kind: u32): u32 { return kind + 1; }
+export function main(): void uses io.out {
+  const box: Box = { kind, value, length };
+  const again: Box = { kind: kind, value: value, length: length };
+  print(`${box.kind + again.kind} ${box.value} ${box.length}`);
+  print(show({ kind: "a", value: 3 }) + show({ kind: "b", length: 4 }));
+  const { value: v, kind: k } = box;
+  print(`${v}${k}`);
+  const list: u32[] = [1];
+  list.push(push(2));
+  for (const of of list) { print(of); }
+  const m = new Map<string, u32>();
+  m.set("a", get());
+  print(m.get("a") ?? 0);
+  print(io + out(1) + of);
+  print(parse("12"));
+  const e: Equal = { n: 1 };
+  print(e.n);
+}
+//// n.ty
+export const io: u32 = 1;
+export const kind: u32 = 7;
+export const value: string = "v";
+export const length: u8 = 3;
+export const of: u32 = 100;
+export interface Equal { n: u32; }
+export function parse(s: string): usize { return s.length; }
+export function push(n: u32): u32 { return n * 2; }
+export function get(): u32 { return 5; }
+--- 0
+14 v 3
+7
+v7
+1
+4
+5
+103
+2
+1
+=== import, from, as e test continuam livres
+//// main.ty
+import { as as from, test } from "./b.ty";
+const as: u32 = 1;
+function import2(from: u32): u32 { return from; }
+export function main(): void uses io.out { print(from + as + import2(2) + test()); }
+//// b.ty
+export const as: u32 = 10;
+export function test(): u32 { const from: u32 = 5; return from; }
+--- 0
+18
+=== um arquivo só, com função chamada import
+//// main.ty
+function import(a: string): string { return a; }
+function require(a: string): string { return a; }
+export function main(): void uses io.out { print(import("a") + require("b")); }
+--- 0
+ab
+=== o defeito diz o arquivo
+//// main.ty
+import { at } from "./lib/b.ty";
+export function main(): void uses io.out { print(at([1, 2], 2)); }
+//// lib/b.ty
+export function at(list: readonly u8[], i: usize): u8 {
+  return list[i];
+}
+--- 101
+defect D0001 index_out_of_bounds at lib/b.ty:2:14
+=== o mesmo erro por dois caminhos, com campos, chega ao catch
+//// main.ty
+import { load } from "./b.ty";
+import { check } from "./c.ty";
+export function main(): void uses io.out {
+  try { check(1); print(try load(3)); } catch (e) {
+    switch (e.kind) { case "NotFound": print(`${e.kind} ${e.id}`); break; }
+  }
+}
+//// errors.ty
+export class NotFound extends Error { readonly id: u32; }
+//// b.ty
+import { NotFound as Gone } from "./errors.ty";
+export { NotFound as Missing } from "./errors.ty";
+export function load(id: u32): u32 throws Gone { throw new Gone({ id }); }
+//// c.ty
+export function check(id: u32): void { }
+--- 0
+NotFound 3
+=== erros de mesmo nome, cada um tratado em um lugar
+//// main.ty
+import { a } from "./a.ty";
+import { b } from "./b.ty";
+import { Bad as Mine } from "./a.ty";
+function first(): void uses io.out {
+  try { try a(1); } catch (e) { switch (e.kind) { case "Bad": print(`a ${e.kind} ${e.n}`); break; } }
+  try { try b(true); } catch (e) { switch (e.kind) { case "Bad": print(`b ${e.kind} ${e.s}`); break; case "Other": print("other"); break; } }
+}
+function again(n: u32): void throws Mine {
+  try { if (n > 0) { try a(n); } throw new Mine({ n: 9 }); } catch (e) { switch (e.kind) { case "Bad": throw e; } }
+}
+export function main(): void uses io.out {
+  first();
+  try { try again(4); } catch (e) { switch (e.kind) { case "Bad": print(e.n); break; } }
+  try { try again(0); } catch (e) { switch (e.kind) { case "Bad": print(e.n); break; } }
+}
+//// a.ty
+export class Bad extends Error { readonly n: u32; }
+export function a(n: u32): void throws Bad { throw new Bad({ n }); }
+//// b.ty
+export class Bad extends Error { readonly s: string; }
+export class Other extends Error { }
+export function b(x: boolean): void throws Bad | Other { if (x) { throw new Bad({ s: "x" }); } throw new Other(); }
+--- 0
+a Bad 1
+b Bad x
+4
+9
+=== um erro predefinido declarado em um módulo é o mesmo em todos
+//// main.ty
+import { add } from "./b.ty";
+export function main(): void uses io.out {
+  try { print(try add(255)); } catch (e) { switch (e.kind) { case "Overflow": print("cheio"); break; } }
+  try { print(try checked(u8(1) + 255)); } catch (e) { switch (e.kind) { case "Overflow": print("cheio"); break; } }
+}
+//// b.ty
+class Overflow extends Error { }
+export function add(a: u8): u8 throws Overflow { return try checked(a + 1); }
+--- 0
+cheio
+cheio
+=== genéricos com o corpo de outro módulo
+//// main.ty
+import { each, Pair } from "./b.ty";
+class Stop extends Error { }
+function helper(x: u32): u32 { return x + 1000; }
+export function main(): void uses io.out {
+  const seen: u32[] = [];
+  try { try each([u32(1), 2, 3], (x) => { if (x === 3) { throw new Stop(); } seen.push(helper(x)); }); } catch (e) { switch (e.kind) { case "Stop": print("stop"); break; } }
+  print(seen.length);
+  const p: Pair<u32, string> = { a: seen[0], b: "z" };
+  print(`${p.a}${p.b}`);
+}
+//// b.ty
+export interface Pair<A, B> { a: A; b: B; }
+function helper<T>(x: T): T { return x; }
+export function each<T, E extends Error, F extends Effect>(list: readonly T[], f: (x: T) => void throws E uses F): void throws E uses F {
+  for (const x of list) { try f(helper(x)); }
+}
+--- 0
+stop
+2
+1001z
+=== constantes que são tabelas, de um módulo para outro
+//// main.ty
+import { DAYS, COLORS, Color } from "./b.ty";
+const GRID: readonly (readonly i16[])[] = [[1, -2, 3], [], [-32768, 32767,],];
+const DEEP: readonly (readonly (readonly string[])[])[] = [[["a", "bé"], []], [["c"]]];
+const EMPTY: readonly u8[] = [];
+const REAL: readonly f64[] = [1.5, -0.25];
+const BIG: readonly u64[] = [18446744073709551615, 0];
+const FLAGS: readonly boolean[] = [true, false];
+function name(c: Color): string { return `<${c}>`; }
+export function main(): void uses io.out {
+  let days: u32 = 0;
+  for (const n of DAYS) { days += u32(n); }
+  print(days);
+  for (const row of GRID) { let sum: i32 = 0; for (const v of row) { sum += i32(v); } print(sum); }
+  print(DEEP[0][0][1] + DEEP[1][0][0]);
+  print(`${EMPTY.length} ${REAL[0] + REAL[1]} ${BIG[0]} ${FLAGS[0]} ${FLAGS[1]}`);
+  for (const c of COLORS) { print(name(c)); if (c === "red") { print("is red"); } }
+  const copy = DAYS.slice(0, 2);
+  copy.push(9);
+  print(copy.length + DAYS.length);
+  const later = () => DEEP[0][0][0];
+  print(later());
+}
+//// b.ty
+export type Color = "red" | "blue";
+export const DAYS: readonly u8[] = [31, 28, 31];
+export const COLORS: readonly Color[] = ["blue", "red"];
+--- 0
+90
+2
+0
+-1
+béc
+0 1.25 18446744073709551615 true false
+<blue>
+<red>
+is red
+6
+a
+=== os textos de outro módulo em uma união
+//// main.ty
+import { Color, next } from "./b.ty";
+export function main(): void uses io.out {
+  const c: Color = next("red");
+  switch (c) { case "red": print("r"); break; case "blue": print("b"); break; }
+}
+//// b.ty
+export type Color = "red" | "blue";
+export function next(c: Color): Color { return c === "red" ? "blue" : "red"; }
+--- 0
+b
+=== T0204 não existe
+//// main.ty
+import { a } from §"./b.ty";
+export function main(): void { }
+--- T0204 there is no file `./b.ty`
+=== T0204 sem extensão
+//// main.ty
+import { a } from §"./b";
+export function main(): void { }
+//// b.ty
+export const a: u8 = 1;
+--- T0204 `./b` needs the extension of the file: `.ty`
+fix ok
+=== T0204 maiúsculas
+//// main.ty
+import { a } from §"./lib/B.ty";
+export function main(): void { }
+//// Lib/b.ty
+export const a: u8 = 1;
+--- T0204 `./lib/B.ty` does not have the same capital letters as the name of the file
+fix ok
+=== T0204 pacote
+//// main.ty
+import { a } from §"left-pad";
+export function main(): void { }
+--- T0204 `left-pad` is not the path of a module: it starts with `./`, `../` or `std/`
+=== T0204 std que não existe
+//// main.ty
+import { a } from §"std/nothing";
+export function main(): void { }
+--- T0204 `std/nothing` is not a module of the standard library
+=== T0204 fora da pasta do projeto
+//// types.json
+{ "name": "a", "version": "0.1.0", "main": "main.ty", "effects": [] }
+//// main.ty
+import { a } from §"../b.ty";
+export function main(): void { }
+--- T0204 there is no file `../b.ty`
+=== T0205 sem export
+//// main.ty
+import { §hidden } from "./b.ty";
+export function main(): void { }
+//// b.ty
+function hidden(): void { }
+--- T0205 `hidden` is declared there without `export`
+related b.ty:1:10 `hidden` is declared here
+fix ok
+=== T0205 nome que não existe
+//// main.ty
+import { §other } from "./b.ty";
+export function main(): void { }
+//// b.ty
+export function hidden(): void { }
+--- T0205 there is no `other` in `b.ty`
+=== T0205 main
+//// main.ty
+import { §main as other } from "./b.ty";
+export function main(): void { }
+//// b.ty
+export function main(): void { }
+--- T0205 `main` is where its file starts when it runs, so other modules cannot use it
+related b.ty:1:17 `main` is declared here
+=== T0205 volta de reexportações
+//// main.ty
+import { §a } from "./b.ty";
+export function main(): void { }
+//// b.ty
+export { a } from "./c.ty";
+//// c.ty
+export { a } from "./b.ty";
+--- T0205 there is no `a` in `b.ty`
+=== T0205 sem export, por uma reexportação
+//// main.ty
+import { a } from "./b.ty";
+export function main(): void { }
+//// b.ty
+export { §c as a } from "./c.ty";
+//// c.ty
+const c: u8 = 1;
+--- T0205 `c` is declared there without `export`
+related c.ty:1:7 `c` is declared here
+fix ok
+=== T0205 erro citado sem export
+//// main.ty
+import { load } from "./b.ty";
+export function main(): void { }
+//// b.ty
+class Bad extends Error { }
+export function load(): void throws §Bad { throw new Bad(); }
+--- T0205 this is exported, so `Bad`, which it mentions, needs `export` too
+related b.ty:1:7 `Bad` is declared here
+fix ok
+=== T0205 união de textos citada sem export
+//// main.ty
+import { load } from "./b.ty";
+export function main(): void { }
+//// b.ty
+type Color = "red" | "blue";
+export function load(c: §Color): void { }
+--- T0205 this is exported, so `Color`, which it mentions, needs `export` too
+related b.ty:1:6 `Color` is declared here
+fix ok
+=== T0205 outro nome que leva a um tipo sem export
+//// main.ty
+import { load } from "./b.ty";
+export function main(): void { }
+//// b.ty
+type Color = "red" | "blue";
+type List = Color[];
+type F = (c: List) => void;
+export function load(f: §F): void { }
+--- T0205 this is exported, so `Color`, which it mentions, needs `export` too
+related b.ty:1:6 `Color` is declared here
+fix ok
+=== T0205 campo de uma interface
+//// main.ty
+import { Box } from "./b.ty";
+export function main(): void { }
+//// b.ty
+interface Item { n: u32; }
+export interface Box { items: Map<string, §Item>; }
+--- T0205 this is exported, so `Item`, which it mentions, needs `export` too
+related b.ty:1:11 `Item` is declared here
+fix ok
+=== outro nome para um tipo pode ser citado sem export
+//// main.ty
+import { load } from "./b.ty";
+export function main(): void uses io.out { print(load(2, { n: 1 })); }
+//// b.ty
+type Id = u32;
+export interface Point { n: u32; }
+type P = Point;
+type Maybe = P | null;
+export function load(id: Id, p: Maybe): Id { return id + (p?.n ?? 0); }
+--- 0
+3
+=== um arquivo que ninguém importa cita o que quiser
+//// main.ty
+interface Item { n: u32; }
+export function f(a: Item): void { }
+export function main(): void { }
+--- 0
+=== T0202 dois imports
+//// main.ty
+import { a } from "./b.ty";
+import { §a } from "./c.ty";
+export function main(): void { }
+//// b.ty
+export const a: u8 = 1;
+//// c.ty
+export const a: u8 = 1;
+--- T0202 `a` is already imported on line 1
+related main.ty:1:10 `a` is imported here
+=== T0202 importado e declarado
+//// main.ty
+import { a } from "./b.ty";
+function §a(): void { }
+export function main(): void { }
+//// b.ty
+export const a: u8 = 1;
+--- T0202 `a` is already imported on line 1
+related main.ty:1:10 `a` is imported here
+=== T0202 predefinido
+//// main.ty
+import { a as §print } from "./b.ty";
+export function main(): void { }
+//// b.ty
+export const a: u8 = 1;
+--- T0202 `print` is predefined, so it cannot be declared
+=== T0202 exportar dois nomes iguais
+//// main.ty
+import { a } from "./b.ty";
+export function main(): void { }
+//// b.ty
+export { §a } from "./c.ty";
+export const a: u8 = 1;
+//// c.ty
+export const a: u8 = 1;
+--- T0202 `a` is already exported on line 2
+related b.ty:2:14 `a` is exported here
+=== T0302 import type de uma função
+//// main.ty
+import type { §a } from "./b.ty";
+export function main(): void { }
+//// b.ty
+export function a(): void { }
+--- T0302 `a` is not a type or an error, so it cannot come in `import type`
+=== T0307 importar como main
+//// main.ty
+import { a as §main } from "./b.ty";
+//// b.ty
+export function a(): void { }
+--- T0307 `main` is only what a program starts with, so it cannot be the name of something imported
+=== T0307 reexportar como main
+//// main.ty
+import { b } from "./b.ty";
+export function main(): void { }
+//// b.ty
+export { a as §main } from "./c.ty";
+export const b: u8 = 1;
+//// c.ty
+export function a(): void { }
+--- T0307 `main` is only what a program starts with, so it cannot be the name of something exported from another module
+=== T0205 reexportar main
+//// main.ty
+import { b } from "./b.ty";
+export function main(): void { }
+//// b.ty
+export { §main } from "./c.ty";
+export const b: u8 = 1;
+//// c.ty
+export function main(): void { }
+--- T0205 `main` is where its file starts when it runs, so other modules cannot use it
+related c.ty:1:17 `main` is declared here
+=== T0102 import *
+//// main.ty
+import §* as b from "./b.ty";
+export function main(): void { }
+//// b.ty
+export const a: u8 = 1;
+--- T0102 found `*`, expected names between braces, as in `import { a } from "./b.ty"`
+=== T0102 import sem chaves
+//// main.ty
+import §b from "./b.ty";
+export function main(): void { }
+//// b.ty
+export const a: u8 = 1;
+--- T0102 found `b`, expected names between braces, as in `import { a } from "./b.ty"`
+=== T0102 export default
+//// main.ty
+export §default function main(): void { }
+--- T0102 found `default`, expected a declaration, or names between braces, as in `export { a } from "./b.ty"`
+=== T0102 export *
+//// main.ty
+export §* from "./b.ty";
+export function main(): void { }
+//// b.ty
+export const a: u8 = 1;
+--- T0102 found `*`, expected a declaration, or names between braces, as in `export { a } from "./b.ty"`
+=== T0102 import como função
+//// main.ty
+export function main(): void { const a = §import("./b.ty"); }
+--- T0102 there is no `import(...)`: write `import { a } from "./b.ty";` before the declarations
+=== T0102 require
+//// main.ty
+export function main(): void { const a = §require("./b.ty"); }
+--- T0102 there is no `require(...)`: write `import { a } from "./b.ty";` before the declarations
+=== T0102 import depois de uma declaração
+//// main.ty
+export function main(): void { }
+§import { a } from "./b.ty";
+//// b.ty
+export const a: u8 = 1;
+--- T0102 `import` must come before the declarations of the file
+=== T0201 nome de outro arquivo sem import
+//// main.ty
+import { a } from "./b.ty";
+export function main(): void uses io.out { print(a + §b); }
+//// b.ty
+export const a: u8 = 1;
+export const b: u8 = 1;
+--- T0201 `b` is not declared
+=== T0302 tipos de mesmo nome
+//// main.ty
+import { User, make } from "./a.ty";
+import { User as Other, take } from "./b.ty";
+export function main(): void { take(§make()); }
+//// a.ty
+export interface User { readonly n: u32; }
+export function make(): User { return { n: 1 }; }
+//// b.ty
+export interface User { readonly m: u32; }
+export function take(u: User): void { }
+--- T0302 found `User from a.ty`, expected `Other from b.ty`
+=== T0302 tabela que pode mudar
+//// main.ty
+const TABLE: u8[] = §[1, 2];
+export function main(): void { }
+--- T0302 a global constant cannot be `u8[]`, which can be altered: write `readonly` before it
+=== T0302 tabela de vetores que podem mudar
+//// main.ty
+const TABLE: readonly u8[][] = §[[1, 2]];
+export function main(): void { }
+--- T0302 a global constant cannot be `readonly u8[][]`
+=== T0302 tabela com null
+//// main.ty
+const TABLE: readonly (u8 | null)[] = §[1];
+export function main(): void { }
+--- T0302 a global constant cannot be `readonly (u8 | null)[]`
+=== T0303 número que não cabe na tabela
+//// main.ty
+const TABLE: readonly (readonly u8[])[] = [[1], [2, §300]];
+export function main(): void { }
+--- T0303 `300` does not fit in `u8` (0 to 255)
+=== T0203 alterar uma tabela
+//// main.ty
+const TABLE: readonly u8[] = [1, 2];
+export function main(): void { §TABLE[0] = 2; }
+--- T0203 `TABLE` is `readonly u8[]`, so it can only be read
+related main.ty:1:7 `TABLE` is declared here
+=== T0203 push em uma tabela
+//// main.ty
+const TABLE: readonly u8[] = [1, 2];
+export function main(): void { §TABLE.push(2); }
+--- T0203 this is `readonly u8[]`, so it can only be read
+=== T0302 guardar uma tabela onde pode mudar
+//// main.ty
+const TABLE: readonly u8[] = [1, 2];
+export function main(): void { const a: u8[] = §TABLE; }
+--- T0302 found `readonly u8[]`, expected `u8[]`
+=== defeito ao ler depois do fim de uma tabela
+//// main.ty
+const TABLE: readonly u8[] = [1, 2];
+function at(i: usize): u8 { return TABLE[i]; }
+export function main(): void uses io.out { print(at(1)); print(at(2)); }
+--- 101
+2
+defect D0001 index_out_of_bounds at main.ty:2:41
+=== T0501 função importada que lança
+//// main.ty
+import { load } from "./b.ty";
+export function main(): void { §load(); }
+//// b.ty
+export class Bad extends Error { }
+export function load(): void throws Bad { throw new Bad(); }
+--- T0501 `load` can throw `Bad`, so the call needs `try`
+=== T0501 a mesma, dada a map
+//// main.ty
+import { load } from "./b.ty";
+export function main(): void { const a: u32[] = [1]; const b = a.§map(load); }
+//// b.ty
+export class Bad extends Error { }
+export function load(n: u32): u32 throws Bad { throw new Bad(); }
+--- T0501 `map` can throw `Bad`, so the call needs `try`
+=== T0502 exportada que não declara
+//// main.ty
+import { load } from "./b.ty";
+export function get(): void { try §load(); }
+export function main(): void { }
+//// b.ty
+export class Bad extends Error { }
+export function load(): void throws Bad { throw new Bad(); }
+--- T0502 `load` can throw `Bad`, which `get` does not declare
+=== T0504 erro que outro módulo lança
+//// main.ty
+import { load } from "./b.ty";
+export function main(): void { try { try load(); } catch (e) { §switch (e.kind) { case "Bad": break; } } }
+//// b.ty
+export class Bad extends Error { }
+export class Worse extends Error { }
+export function load(): void throws Bad | Worse { throw new Bad(); }
+--- T0504 this `switch` needs a `case` for `Worse`
+=== T0601 efeito de outro módulo
+//// main.ty
+import { say } from "./b.ty";
+export function main(): void { §say(); }
+//// b.ty
+export function say(): void uses io.out { print("a"); }
+--- T0601 `say` uses `io.out`, which `main` does not declare
+=== T0418 parâmetro de outro módulo que não é alterado
+//// main.ty
+import { rename, User } from "./b.ty";
+export function main(): void { const user: User = { name: "a" }; rename(§ref user, "Eva"); }
+//// b.ty
+export interface User { name: string; }
+export function rename(user: User, name: string): void { }
+--- T0418 `rename` does not change `user`, so the call must not say `ref`
+fix ok
+=== T0417 parâmetro de outro módulo que é alterado
+//// main.ty
+import { rename, User } from "./b.ty";
+export function main(): void { const user: User = { name: "a" }; rename(§user, "Eva"); }
+//// b.ty
+export interface User { name: string; }
+export function rename(ref user: User, name: string): void { user.name = name; }
+--- T0417 `rename` may change `user`, so the call must say `ref`
+fix ok
+=== T0511 em um try
+//// main.ty
+import { a } from "./a.ty";
+import { b } from "./b.ty";
+export function main(): void {
+  try { try a(); try §b(); } catch (e) { switch (e.kind) { case "NotFound": break; } }
+}
+//// a.ty
+export class NotFound extends Error { }
+export function a(): void throws NotFound { throw new NotFound(); }
+//// b.ty
+export class NotFound extends Error { }
+export function b(): void throws NotFound { throw new NotFound(); }
+--- T0511 this brings another error called `NotFound`, which is not the one that is already here: catch one of them in a function that throws an error with another name
+related b.ty:1:14 `NotFound` is declared here
+also a.ty:1:14 `NotFound` is declared here
+=== T0511 em uma função que deduz
+//// main.ty
+import { a } from "./a.ty";
+import { b } from "./b.ty";
+function both(): void { try a(); try §b(); }
+export function main(): void { }
+//// a.ty
+export class Bad extends Error { }
+export function a(): void throws Bad { throw new Bad(); }
+//// b.ty
+export class Bad extends Error { }
+export function b(): void throws Bad { throw new Bad(); }
+--- T0511 this brings another error called `Bad`, which is not the one that is already here: catch one of them in a function that throws an error with another name
+related b.ty:1:14 `Bad` is declared here
+also a.ty:1:14 `Bad` is declared here
+=== T0511 em throws
+//// main.ty
+import { Bad } from "./a.ty";
+import { Bad as Worse } from "./b.ty";
+function both(n: u32): void throws Bad | §Worse { if (n > 0) { throw new Bad(); } throw new Worse(); }
+export function main(): void { }
+//// a.ty
+export class Bad extends Error { }
+//// b.ty
+export class Bad extends Error { }
+--- T0511 this brings another error called `Bad`, which is not the one that is already here: catch one of them in a function that throws an error with another name
+related b.ty:1:14 `Bad` is declared here
+also a.ty:1:14 `Bad` is declared here
+=== T0511 em um tipo de função
+//// main.ty
+import { Bad } from "./a.ty";
+import { Bad as Worse } from "./b.ty";
+type F = () => void throws Bad | §Worse;
+export function main(): void { }
+//// a.ty
+export class Bad extends Error { }
+//// b.ty
+export class Bad extends Error { }
+--- T0511 this brings another error called `Bad`, which is not the one that is already here: catch one of them in a function that throws an error with another name
+related b.ty:1:14 `Bad` is declared here
+also a.ty:1:14 `Bad` is declared here
+=== T0511 no segundo ramo
+//// main.ty
+import { a } from "./a.ty";
+import { b } from "./b.ty";
+function pick(x: boolean): void { const f = x ? a : §b; }
+export function main(): void { }
+//// a.ty
+export class Bad extends Error { }
+export function a(): void throws Bad { throw new Bad(); }
+//// b.ty
+export class Bad extends Error { }
+export function b(): void throws Bad { throw new Bad(); }
+--- T0511 this brings another error called `Bad`, which is not the one that is already here: catch one of them in a function that throws an error with another name
+related b.ty:1:14 `Bad` is declared here
+also a.ty:1:14 `Bad` is declared here
+=== T0511 no argumento que traz o segundo
+//// main.ty
+import { a } from "./a.ty";
+import { b } from "./b.ty";
+function both<E1 extends Error, E2 extends Error>(f: () => void throws E1, g: () => void throws E2): void throws E1 | E2 { try f(); try g(); }
+function run(): void { try both(a, §b); }
+export function main(): void { }
+//// a.ty
+export class Bad extends Error { }
+export function a(): void throws Bad { throw new Bad(); }
+//// b.ty
+export class Bad extends Error { }
+export function b(): void throws Bad { throw new Bad(); }
+--- T0511 this brings another error called `Bad`, which is not the one that is already here: catch one of them in a function that throws an error with another name
+related b.ty:1:14 `Bad` is declared here
+also a.ty:1:14 `Bad` is declared here
+=== T0511 com o erro que a genérica já declara
+//// main.ty
+import { a, once } from "./a.ty";
+import { b } from "./b.ty";
+function run(): void { try once(a); try once(§b); }
+export function main(): void { }
+//// a.ty
+export class Bad extends Error { }
+export function a(): void throws Bad { throw new Bad(); }
+export function once<E extends Error>(f: () => void throws E): void throws E | Bad { try f(); throw new Bad(); }
+//// b.ty
+export class Bad extends Error { }
+export function b(): void throws Bad { throw new Bad(); }
+--- T0511 this brings another error called `Bad`, which is not the one that is already here: catch one of them in a function that throws an error with another name
+related b.ty:1:14 `Bad` is declared here
+also a.ty:1:14 `Bad` is declared here
+=== assinaturas de todos os arquivos
+$ signatures main.ty
+//// main.ty
+import { a as other } from "./a.ty";
+import { c } from "./lib/c.ty";
+function run(): void { try other(); c(); }
+function pass(): () => void { print("x"); return () => { }; }
+export function main(): void uses io.out { pass()(); }
+//// a.ty
+export class Bad extends Error { }
+export function a(): void throws Bad { throw new Bad(); }
+//// lib/c.ty
+export function c(): void uses io.out { print("a"); }
+--- 0
+main.ty:3:1: function run(): void throws Bad uses io.out // Bad from a.ty
+main.ty:4:1: function pass(): (() => void) uses io.out
+main.ty:5:1: export function main(): void uses io.out
+a.ty:2:1: export function a(): void throws Bad
+lib/c.ty:1:1: export function c(): void uses io.out
+=== assinaturas em JSON
+$ signatures main.ty --json
+//// main.ty
+import { a as other } from "./a.ty";
+function run(): void { try other(); }
+export function main(): void { }
+//// a.ty
+export class Bad extends Error { }
+export function a(): void throws Bad { throw new Bad(); }
+--- 0
+{"function":"run","at":"main.ty:2:1","signature":"function run(): void throws Bad","throws":["Bad"],"uses":[],"deduced":["throws"],"from":[{"name":"Bad","file":"a.ty"}]}
+{"function":"main","at":"main.ty:3:1","signature":"export function main(): void","throws":[],"uses":[],"deduced":[]}
+{"function":"a","at":"a.ty:2:1","signature":"export function a(): void throws Bad","throws":["Bad"],"uses":[],"deduced":[]}
+=== projeto
+//// types.json
+{ "name": "loja-2", "version": "0.1.0", "main": "src/main.ty", "effects": ["io.out"], "compatibleSince": "0.0.9" }
+//// src/main.ty
+import { a } from "./a.ty";
+export function main(): void uses io.out { print(a[1]); }
+//// src/a.ty
+export const a: readonly u8[] = [1, 2];
+--- 0
+2
+=== o defeito em um projeto
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": "src/main.ty", "effects": ["io.out"] }
+//// src/main.ty
+import { at } from "./a.ty";
+export function main(): void uses io.out { print(at(4)); }
+//// src/a.ty
+export function at(n: usize): u8 { const a: u8[] = [1]; return a[n]; }
+--- 101
+defect D0001 index_out_of_bounds at src/a.ty:1:65
+=== check de um projeto olha o que ninguém importa
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": "src/main.ty", "effects": [] }
+//// src/main.ty
+export function main(): void { }
+//// tools/other.ty
+export function f(): u8 { return §"abc"; }
+//// .hidden/a.ty
+nada
+//// node_modules/a.ty
+nada
+--- T0302 found `string`, expected `u8`
+=== run de um projeto não olha o que ninguém importa
+$ run
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": "src/main.ty", "effects": ["io.out"] }
+//// src/main.ty
+export function main(): void uses io.out { print("ok"); }
+//// tools/other.ty
+export function f(): u8 { return "abc"; }
+--- 0
+ok
+=== com um arquivo no comando, types.json não conta
+$ run main.ty
+//// types.json
+nada
+//// main.ty
+export function main(): void uses io.out { print("ok"); }
+--- 0
+ok
+=== T0602 efeito que o projeto não tem
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": "main.ty", "effects": ["io.err"] }
+//// main.ty
+export function main(): void uses io.err, §io.out { print("ok"); writeError("a"); }
+--- T0602 `effects` in `types.json` does not have `io.out`
+related types.json:1:69 the effects that the program can have are here
+=== T0801 campo desconhecido
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": "main.ty", "effects": [], §"efects": [] }
+//// main.ty
+export function main(): void { }
+--- T0801 there is no field `efects`: there are `name`, `version`, `main`, `effects` and `compatibleSince`
+=== T0801 campo repetido
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": "main.ty", "effects": [], §"name": "b" }
+//// main.ty
+export function main(): void { }
+--- T0801 the field `name` is repeated
+=== T0801 falta um campo
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": "main.ty" §}
+//// main.ty
+export function main(): void { }
+--- T0801 the field `effects` is missing
+=== T0801 campo de outro tipo
+//// types.json
+{ "name": §3, "version": "0.1.0", "main": "main.ty", "effects": [] }
+//// main.ty
+export function main(): void { }
+--- T0801 found `3`, expected a string
+=== T0801 nome
+//// types.json
+{ "name": §"Loja", "version": "0.1.0", "main": "main.ty", "effects": [] }
+//// main.ty
+export function main(): void { }
+--- T0801 the name `Loja` must start with a lowercase letter and have only those, digits and `-`, up to 64
+=== T0801 versão
+//// types.json
+{ "name": "loja", "version": §"0.1", "main": "main.ty", "effects": [] }
+//// main.ty
+export function main(): void { }
+--- T0801 `0.1` is not a version: it needs three numbers, as in `1.0.0`
+=== T0801 versão com zero antes
+//// types.json
+{ "name": "loja", "version": §"0.01.0", "main": "main.ty", "effects": [] }
+//// main.ty
+export function main(): void { }
+--- T0801 `0.01.0` is not a version: it needs three numbers, as in `1.0.0`
+=== T0801 principal fora da pasta
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": §"../main.ty", "effects": [] }
+//// main.ty
+export function main(): void { }
+--- T0801 the main file `../main.ty` must be a path that ends in `.ty`, with `/`, inside the folder of `types.json`
+=== T0801 principal que não existe
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": §"nada.ty", "effects": [] }
+//// main.ty
+export function main(): void { }
+--- T0801 the main file does not exist, or its name has other capital letters
+=== T0801 efeito que não existe
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": "main.ty", "effects": ["io.out", §"fs.fly"] }
+//// main.ty
+export function main(): void { }
+--- T0801 there is no effect `fs.fly`
+=== T0801 efeito repetido
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": "main.ty", "effects": ["io.out", §"io.out"] }
+//// main.ty
+export function main(): void { }
+--- T0801 the effect `io.out` is repeated
+=== T0801 compatibleSince depois de version
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": "main.ty", "effects": [], "compatibleSince": §"0.2.0" }
+//// main.ty
+export function main(): void { }
+--- T0801 `compatibleSince` cannot be after `version`
+=== T0801 comentário
+//// types.json
+{ §// nome
+  "name": "loja", "version": "0.1.0", "main": "main.ty", "effects": [] }
+//// main.ty
+export function main(): void { }
+--- T0801 a comment is not JSON: expected the name of a field, in quotes
+=== T0801 vírgula no fim
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": "main.ty", "effects": [], §}
+//// main.ty
+export function main(): void { }
+--- T0801 found `}`, expected the name of a field, in quotes
+=== T0801 algo depois
+//// types.json
+{ "name": "loja", "version": "0.1.0", "main": "main.ty", "effects": [] }
+§x
+//// main.ty
+export function main(): void { }
+--- T0801 found `x`, expected the end of the file
+=== T0801 vazio, no fim do arquivo
+//// types.json
+
+//// main.ty
+export function main(): void { }
+--- T0801 em types.json:2:1, e não em  found the end of the file, expected `{`
+=== sem arquivo e sem types.json
+$ check
+//// main.ty
+export function main(): void { }
+--- 2
+types check [file.ty] [--json]
+types build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]
+types run   [file.ty] [--debug-alloc]
+types signatures [file.ty] [--json]
+Without a file, they use the project of the current folder, which has a types.json.

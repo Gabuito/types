@@ -525,6 +525,8 @@ const E_CHAIN: u64 = 50;
 const E_HOLE: u64 = 51;
 const E_COLLECTION: u64 = 52;
 const E_CODE: u64 = 54;
+//   E_TABLE    a global constant that is an array: target = symbol
+const E_TABLE: u64 = 53;
 //   S_GROUP    a = statements in the scope around it
 //   E_LET      a goes to the hidden variable in target, and then b
 const S_GROUP: u64 = 55;
@@ -622,6 +624,7 @@ const RM_F64_MAX: u64 = 13;
 const RM_FUNCTIONS: u64 = 15; // the first of those called like functions of the program
 const ARRAY_STORAGE: u64 = 16;
 const ARRAY_CAPACITY: u64 = 24;
+const ARRAY_SIZE: u64 = 32;
 const KIND_ARRAY: u64 = 2;
 const KIND_REFERENCES: u64 = 3;
 

@@ -13,9 +13,12 @@ const DATA_DEBUG: u64 = 0x810; // 1 = built with --debug-alloc
 const DATA_SSE42: u64 = 0x818; // 1 = the program declares cpu.sse42
 const DATA_HEAP: u64 = 0x860; // offset of the managed part of the runtime, 0 = not in use
 
+const DATA_MOVING: u64 = 0x870; // offset of the list of addresses in the text, 0 = none
+
 const ELF_HEADER: u64 = 0x1000;
 const ELF_BASE: u64 = 0x401000; // address of the data region
 
+const PE_BASE: u64 = 0x140000000;
 const PE_HEADER: u64 = 0x200;
 const PE_DATA: u64 = 0x1000; // relative to the base of the image
 const PE_IMPORTS: u64 = 37;
@@ -51,6 +54,7 @@ function buildImage(m: Compiler, c: ref readonly u8[], image: ref u8[]): void {
   put32(ref image, data + DATA_DEBUG, m.debug);
   put32(ref image, data + DATA_HEAP, m.managedAt);
   put32(ref image, data + DATA_SSE42, main.usesMask & USES_SSE42);
+  put32(ref image, data + DATA_MOVING, m.movingAt);
   const text: u64 = data + DATA_FILE;
   for (let i: u64 = 0; i < size; i++) {
     image[text + i] = c[i];

@@ -73,11 +73,10 @@ function generateProgram(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): vo
       put32(ref c, site, distance(site + 4, texts));
       continue;
     }
-    const pos: u64 = text.value;
-    const length: u64 = text.extra;
-    const address: u64 = try placeString(ref m, ref c, s, pos, length);
+    const address: u64 = try placeConstant(ref m, ref c, s, ref text);
     put32(ref c, site, distance(site + 4, address));
   }
+  try placeMoving(ref m, ref c);
   for (let i: u64 = 0; i < u64(m.modules.length); i++) {
     const module = m.modules[i]; // one after the other
     const pos: u64 = module.path;
@@ -178,6 +177,84 @@ function placeTexts(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): u64 thr
 }
 
 // Returns the address of the string object.
+// A string or an array of a constant. An array in two places goes there only once.
+function placeConstant(ref m: Compiler, c: ref u8[], s: ref readonly u8[], ref n: Node): u64 throws Limit {
+  if (n.kind === E_STRING) {
+    return try placeString(ref m, ref c, s, n.value, n.extra);
+  }
+  if (n.mark !== 0) {
+    return n.mark;
+  }
+  const count: u64 = n.extra;
+  const element: u64 = elementOf(m, n.type);
+  const shift: u64 = sizeShift(element);
+  const inside: u64[] = [];
+  for (let part: Node | null = n.first; part !== null; part = part.next) {
+    const value = part.first!;
+    const isPlace: boolean = value.kind === E_STRING || value.kind === E_ARRAY;
+    inside.push(isPlace ? try placeConstant(ref m, ref c, s, ref value) : value.value);
+  }
+  align16(ref m, ref c);
+  const storage: u64 = m.pos;
+  const address: u64 = storage + alignUp(OBJ_DATA + (count << shift), 16);
+  if (address + ARRAY_SIZE + 0x2000 > u64(c.length)) {
+    try limit(ref m, LIMIT_PROGRAM);
+  }
+  put64(ref c, storage, count);
+  put64(ref c, storage + 8, 0);
+  let i: u64 = 0;
+  for (let part: Node | null = n.first; part !== null; part = part.next) {
+    const value: u64 = inside[i];
+    const at: u64 = storage + OBJ_DATA + (i << shift);
+    if (part.first!.kind === E_STRING || part.first!.kind === E_ARRAY) {
+      putAddress(ref m, ref c, at, value);
+    } else {
+      for (let byte: u64 = 0; byte < 1 << shift; byte++) {
+        c[at + byte] = u8(value >> byte * 8 & 0xff);
+      }
+    }
+    i++;
+  }
+  put64(ref c, address, count);
+  put64(ref c, address + 8, arrayKind(element));
+  putAddress(ref m, ref c, address + ARRAY_STORAGE, storage);
+  put64(ref c, address + ARRAY_CAPACITY, count);
+  m.pos = address + ARRAY_SIZE;
+  n.mark = address;
+  return address;
+}
+
+function put64(c: ref u8[], pos: u64, value: u64): void {
+  put32(ref c, pos, value & 0xffffffff);
+  put32(ref c, pos + 4, value >> 32);
+}
+
+// Executables always go to the same address. Only run, on Windows, puts them in another one.
+function putAddress(ref m: Compiler, c: ref u8[], pos: u64, address: u64): void {
+  put64(ref c, pos, address + (m.windows === 1 ? PE_BASE + PE_DATA : ELF_BASE) + DATA_SIZE);
+  m.moving.push(pos);
+}
+
+// For the loader of runtime/host.inc: how many addresses there are, and where.
+function placeMoving(ref m: Compiler, c: ref u8[]): void throws Limit {
+  const count: u64 = u64(m.moving.length);
+  if (count === 0 || m.windows === 0) {
+    m.moving = [];
+    return;
+  }
+  align16(ref m, ref c);
+  const list: u64 = m.pos;
+  if (list + count * 4 + 0x2000 > u64(c.length)) {
+    try limit(ref m, LIMIT_PROGRAM);
+  }
+  put32(ref c, list, count);
+  for (let i: u64 = 0; i < count; i++) {
+    put32(ref c, list + 4 + i * 4, m.moving[i]);
+  }
+  m.movingAt = list;
+  m.pos = list + 4 + count * 4;
+}
+
 function placeString(ref m: Compiler, c: ref u8[], s: ref readonly u8[], pos: u64, length: u64): u64 throws Limit {
   align16(ref m, ref c);
   const address: u64 = m.pos;
@@ -1287,6 +1364,9 @@ function generateExpression(ref m: Compiler, c: ref u8[], ref n: Node): void thr
   } else if (kind === E_STRING) {
     emit3(ref m, ref c, 0x48, 0x8d, 0x05); // lea rax, [string]
     try fixString(ref m, n);
+  } else if (kind === E_TABLE) {
+    emit3(ref m, ref c, 0x48, 0x8d, 0x05); // lea rax, [array]
+    try fixString(ref m, symbolOf(n)!.node);
   } else if (kind === E_BINARY && n.op < OP_EQ) {
     const b = n.second!;
     const operator: u64 = n.op;

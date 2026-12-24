@@ -184,7 +184,7 @@ Nada se perde ao passar de um arquivo a outro. Um programa dividido em módulos 
 | `own` | Passar um `own` a uma função importada o consome, como a qualquer outra |
 | Defeitos | A posição diz o arquivo: `src/orders.ty:23:40` |
 
-`types signatures` mostra as funções de todos os módulos do programa, exceto os de `std`. Os arquivos vêm na ordem em que são importados pela primeira vez, a começar pelo principal. Um erro ou tipo que a função cita e o arquivo dela não importou vem explicado no fim da linha, como em `// NotFound from src/files.ty`, e em `"from"` com `--json`. Copiar a assinatura para o código continua não mudando o programa, depois de importar esses nomes, com `as` se o arquivo já tem outro igual.
+`types signatures` mostra as funções de todos os módulos do programa, exceto os de `std`. Os arquivos vêm na ordem em que são importados pela primeira vez, a começar pelo principal. Um erro ou tipo que a função cita e o arquivo dela não importou vem explicado no fim da linha, como em `// NotFound from src/files.ty`, e em `"from": [{ "name": "NotFound", "file": "src/files.ty" }]` com `--json`. Copiar a assinatura para o código continua não mudando o programa, depois de importar esses nomes, com `as` se o arquivo já tem outro igual.
 
 ### Caminhos nas mensagens
 

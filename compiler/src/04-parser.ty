@@ -115,7 +115,7 @@ function parseProgram(ref m: Compiler, s: ref readonly u8[]): void throws Reject
       symbol.type = type;
       closeDeclared(ref m, first, m.token);
       try expect(ref m, P_ASSIGN);
-      const literal = try parseLiteral(ref m);
+      const literal = try parseConstant(ref m);
       symbol.node = literal;
       symbol.next = m.constants;
       m.constants = symbol;
@@ -1460,7 +1460,7 @@ function callsGeneric(ref m: Compiler): boolean {
     return false;
   }
   const name: u64 = m.tokens[m.token].value;
-  return (name === W_PARSE || m.names[name].generic) && !declaresLocal(m, name);
+  return (plain(m, name) === W_PARSE || m.names[name].generic) && !declaresLocal(m, name);
 }
 
 // A variable or parameter with this name can be seen from this point.
@@ -1653,6 +1653,29 @@ function parseFilled(ref m: Compiler): Node throws Rejected | Limit {
 }
 
 // [-] literal. A negative literal starts at its sign.
+// The value of a global constant: a literal, or an array of them.
+function parseConstant(ref m: Compiler): Node throws Rejected | Limit {
+  if (peek(m) !== P_LBRACKET) {
+    return try parseLiteral(ref m);
+  }
+  try deeper(ref m);
+  const array = try newNode(ref m, E_ARRAY);
+  advance(ref m);
+  let last: Node | null = null;
+  while (peek(m) !== P_RBRACKET) {
+    const value = try parseConstant(ref m);
+    last = try appendPart(ref m, ref array, ref last, value);
+    array.extra += 1;
+    if (peek(m) !== P_COMMA) {
+      break;
+    }
+    advance(ref m);
+  }
+  try expect(ref m, P_RBRACKET);
+  m.depth -= 1;
+  return array;
+}
+
 function parseLiteral(ref m: Compiler): Node throws Rejected | Limit {
   const node = try newNode(ref m, E_BOOLEAN);
   const negative: boolean = peek(m) === P_MINUS;
@@ -1704,14 +1727,14 @@ function parseCall(ref m: Compiler): Node throws Rejected | Limit {
     call.note = type;
     try expect(ref m, P_GT);
   } else if (peek(m) === P_LT) {
-    if (name === W_PARSE && peekNext(m) === KW_STRING && !m.names[name].generic) {
+    if (plain(m, name) === W_PARSE && peekNext(m) === KW_STRING && !m.names[name].generic) {
       advance(ref m);
       try syntaxError(ref m, "a type of number or `boolean`");
     }
     const types = blankTypeListEnds();
     const count: u64 = try parseTypeArguments(ref m, ref types);
     call.detail = types.first;
-    if (name === W_PARSE && !m.names[name].generic) {
+    if (plain(m, name) === W_PARSE && !m.names[name].generic) {
       if (count > 1) {
         const token: u64 = tokenAt(m, call.at);
         try countTypes(ref m, token, count, 1);

@@ -243,10 +243,63 @@ function shownName(m: Compiler, name: u64): u64 {
 
 // A name without quotes.
 function sayPlain(ref m: Compiler, r: ref u8[], s: ref readonly u8[], name: u64, json: boolean): void {
-  const entry = m.names[shownName(m, name)];
+  const shown: u64 = shownName(m, name);
+  const entry = m.names[shown];
   const pos: u64 = entry.pos;
   const length: u64 = entry.len;
   sayText(ref m, ref r, s, pos, length, json);
+  keepSaid(ref m, name);
+  if (m.alike.has(name)) {
+    const module: u64 = m.names[name].module;
+    say(ref m, ref r, " from ");
+    sayPath(ref m, ref r, s, module, json);
+  }
+}
+
+function keepSaid(ref m: Compiler, name: u64): void {
+  const said = m.said;
+  if (said !== null && m.names[name].base !== 0 && !said.includes(name)) {
+    m.said!.push(name);
+  }
+}
+
+// Finds the names of the message that have the same text, here or where they are declared,
+// although they are of different files.
+function findAlike(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
+  if (m.names.length === 0 || m.modules.length < 3) {
+    return;
+  }
+  const pos: u64 = m.pos;
+  m.said = [];
+  sayMessage(ref m, ref r, s, true);
+  m.pos = pos;
+  for (const name of m.said!) {
+    for (const other of m.said!) {
+      if (name !== other && (plain(m, name) === plain(m, other) || plain(m, shownName(m, name)) === plain(m, shownName(m, other)))) {
+        m.alike.add(name);
+      }
+    }
+  }
+  m.said = null;
+}
+
+// The names in the signature that its file does not have: where each one comes from.
+function sayOrigins(ref m: Compiler, r: ref u8[], s: ref readonly u8[], first: string, json: boolean): void {
+  const file = m.modules[fileOf(m.rejectAt)];
+  let found: boolean = false;
+  for (const name of m.said!) {
+    const base: u64 = plain(m, name);
+    if (file.names.get(base) !== name && !file.aliases.has(name)) {
+      const module: u64 = m.names[name].module;
+      say(ref m, ref r, json ? found ? ",{\"name\":\"" : ",\"from\":[{\"name\":\"" : found ? ", " : first);
+      sayText(ref m, ref r, s, m.names[name].pos, m.names[name].len, json);
+      say(ref m, ref r, json ? "\",\"file\":\"" : " from ");
+      sayPath(ref m, ref r, s, module, json);
+      say(ref m, ref r, json ? "\"}" : "");
+      found = true;
+    }
+  }
+  say(ref m, ref r, json && found ? "]" : "");
 }
 
 function errorTitle(code: u64): string {
@@ -408,7 +461,8 @@ function nextError(m: Compiler, s: ref readonly u8[], errors: u64, last: u64): u
   let next: u64 = 0;
   for (let name: u64 = u64(m.names.length) - 1; name > 0; name--) {
     const error: u64 = errorNumber(m, name);
-    if (error !== 0 && (errors >> error & 1) !== 0 && (last === 0 || nameBefore(m, s, last, name))
+    const main: u64 = error === 0 ? 0 : m.errorNames[error];
+    if (error !== 0 && (main === 0 || main === name) && (errors >> error & 1) !== 0 && (last === 0 || nameBefore(m, s, last, name))
       && (next === 0 || nameBefore(m, s, name, next))) {
       next = name;
     }
@@ -498,6 +552,10 @@ function sayArgument(ref m: Compiler, r: ref u8[], s: ref readonly u8[], kind: u
     sayNumber(ref m, ref r, value);
   } else if (kind === 108) { // l
     sayNumber(ref m, ref r, lineOf(value));
+    if (fileOf(value) !== fileOf(m.rejectAt)) {
+      say(ref m, ref r, " of ");
+      sayPath(ref m, ref r, s, fileOf(value), true);
+    }
   } else if (kind === 101) { // e
     sayErrors(ref m, ref r, s, value);
   } else if (kind === 117) { // u
@@ -533,14 +591,18 @@ function sayMessage(ref m: Compiler, r: ref u8[], s: ref readonly u8[], json: bo
   }
 }
 
-// A position: path:line:column.
-function sayPlace(ref m: Compiler, r: ref u8[], s: ref readonly u8[], at: u64, json: boolean): void {
-  const module = m.modules[fileOf(at)];
+function sayPath(ref m: Compiler, r: ref u8[], s: ref readonly u8[], file: u64, json: boolean): void {
+  const module = m.modules[file];
   const path: u64 = module.path;
   const length: u64 = module.pathLength;
   for (let i: u64 = 0; i < length; i++) {
     sayByte(ref m, ref r, s[path + i], json);
   }
+}
+
+// A position: path:line:column.
+function sayPlace(ref m: Compiler, r: ref u8[], s: ref readonly u8[], at: u64, json: boolean): void {
+  sayPath(ref m, ref r, s, fileOf(at), json);
   say(ref m, ref r, ":");
   sayNumber(ref m, ref r, lineOf(at));
   say(ref m, ref r, ":");
@@ -648,6 +710,7 @@ function report(ref m: Compiler, s: ref readonly u8[], json: boolean): void thro
   const code: u64 = m.rejectCode;
   const at: u64 = m.rejectAt;
   m.pos = 0;
+  findAlike(ref m, ref r, s);
   if (json) {
     say(ref m, ref r, "{\"code\":\"T0");
     sayNumber(ref m, ref r, code);
@@ -660,6 +723,7 @@ function report(ref m: Compiler, s: ref readonly u8[], json: boolean): void thro
     say(ref m, ref r, "\",\"message\":\"");
     sayMessage(ref m, ref r, s, true);
     say(ref m, ref r, "\"");
+    m.alike.clear();
     sayRelated(ref m, ref r, s);
     sayAlso(ref m, ref r, s);
     sayRepair(ref m, ref r, s);
@@ -706,7 +770,7 @@ function sayPart(ref m: Compiler, r: ref u8[], s: ref readonly u8[], pos: u64, l
 
 // Whether a space goes between two tokens of a signature.
 function spaced(before: u64, kind: u64): boolean {
-  if (before === P_LPAREN || before === P_LBRACKET) {
+  if (before === P_LPAREN || before === P_LBRACKET || before === P_DOT || kind === P_DOT) {
     return false;
   }
   if (kind === P_LPAREN) {
@@ -724,10 +788,11 @@ function sayThrows(ref m: Compiler, r: ref u8[], s: ref readonly u8[], names: re
   for (let i: usize = 0; i < names.length && names[i] !== 0; i++) {
     if ((errors >> errorNumber(m, names[i]) & 1) !== 0) {
       say(ref m, ref r, json ? found ? ",\"" : "\"" : found ? " | " : " throws ");
-      const entry = m.names[names[i]];
+      const entry = m.names[shownName(m, names[i])];
       const pos: u64 = entry.pos;
       const length: u64 = entry.len;
       sayPart(ref m, ref r, s, pos, length, false);
+      keepSaid(ref m, names[i]);
       say(ref m, ref r, json ? "\"" : "");
       found = true;
     }
@@ -768,20 +833,38 @@ function sayPassed(ref m: Compiler, r: ref u8[], s: ref readonly u8[], f: Func, 
   }
 }
 
+// Where the type of the result starts, if it is a function type that needs parentheses: without
+// them, the errors and effects of the function would be of that type. Otherwise, 0.
+function bareResult(m: Compiler, f: Func): u64 {
+  const effects: boolean = f.throwsMask !== 0 || f.usesMask !== 0 || f.passes !== 0;
+  if (!effects || f.hasThrows || f.hasUses || isLinear(f.result) || !isFunctional(m, f.result)) {
+    return 0;
+  }
+  let token: u64 = f.first;
+  while (m.tokens[token].kind !== P_LPAREN) {
+    token++;
+  }
+  token = closing(m, token) + 1; // after the colon
+  return m.tokens[token].kind !== P_LPAREN || closing(m, token) === f.last ? 0 : token;
+}
+
 // The function up to its body, with every error and effect. What it declares comes from its own
 // tokens, so any type is written as in the source.
 function saySignature(ref m: Compiler, r: ref u8[], s: ref readonly u8[], names: ref readonly u64[], f: Func, json: boolean): void {
   let before: u64 = P_LPAREN;
+  const grouped: u64 = bareResult(m, f);
   for (let token: u64 = f.first; token !== f.last; token += 1) {
     const kind: u64 = m.tokens[token].kind;
     if (spaced(before, kind)) {
       say(ref m, ref r, " ");
     }
+    say(ref m, ref r, token === grouped ? "(" : "");
     const pos: u64 = m.tokens[token].pos;
     const length: u64 = m.tokens[token].len;
     sayPart(ref m, ref r, s, pos, length, json);
     before = kind;
   }
+  say(ref m, ref r, grouped === 0 ? "" : ")");
   const errors: u64 = f.throwsMask;
   sayThrows(ref m, ref r, s, names, errors, false);
   sayPassed(ref m, ref r, s, f, false, true);
@@ -792,10 +875,13 @@ function saySignature(ref m: Compiler, r: ref u8[], s: ref readonly u8[], names:
 
 function sayFunction(ref m: Compiler, r: ref u8[], s: ref readonly u8[], names: ref readonly u64[], f: Func, json: boolean): void {
   const at: u64 = m.tokens[f.first].at;
+  m.rejectAt = at; // names are those of its file
+  m.said = [];
   if (!json) {
     sayPlace(ref m, ref r, s, at, false);
     say(ref m, ref r, ": ");
     saySignature(ref m, ref r, s, names, f, false);
+    sayOrigins(ref m, ref r, s, " // ", false);
     say(ref m, ref r, "\n");
     return;
   }
@@ -810,6 +896,7 @@ function sayFunction(ref m: Compiler, r: ref u8[], s: ref readonly u8[], names: 
   saySignature(ref m, ref r, s, names, f, true);
   say(ref m, ref r, "\",");
   sayDeduced(ref m, ref r, s, names, f);
+  sayOrigins(ref m, ref r, s, "", true);
   say(ref m, ref r, "}\n");
 }
 
@@ -837,6 +924,8 @@ function sayLiteral(ref m: Compiler, r: ref u8[], s: ref readonly u8[], names: r
     return;
   }
   const at: u64 = f.at;
+  m.rejectAt = at;
+  m.said = [];
   say(ref m, ref r, json ? "{\"function\":\"" : "");
   const entry = m.names[f.name];
   const pos: u64 = entry.pos;
@@ -864,7 +953,9 @@ function sayLiteral(ref m: Compiler, r: ref u8[], s: ref readonly u8[], names: r
     last = nextAltered(m, s, f, last);
     say(ref m, ref r, last === 0 ? "" : json ? "\",\"" : ", ");
   }
-  say(ref m, ref r, json ? "\"]}\n" : "\n");
+  say(ref m, ref r, json ? "\"]" : "");
+  sayOrigins(ref m, ref r, s, "; ", json);
+  say(ref m, ref r, json ? "}\n" : "\n");
 }
 
 // The variable from outside changed by the literal that comes after this name, or 0.

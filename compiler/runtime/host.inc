@@ -741,6 +741,19 @@ loader:
         lea     rsi, [D(D_IAT)]
         mov     ecx, I_COUNT
         rep     movsq
+        mov     esi, [rbp-DATA_SIZE+D_MOVING]
+        test    esi, esi
+        jz      .placed
+        add     rsi, rbp                ; its addresses are those of an executable
+        mov     rdi, PE_BASE + PE_TEXT
+        neg     rdi
+        add     rdi, rbp
+        mov     ecx, [rsi]
+.move:  mov     eax, [rsi+rcx*4]
+        add     [rbp+rax], rdi
+        dec     ecx
+        jnz     .move
+.placed:
         mov     rcx, rbp
         mov     rdx, r14
         mov     r8d, 0x20               ; PAGE_EXECUTE_READ

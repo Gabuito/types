@@ -38,6 +38,11 @@ start 5-compatibilidade compatible.ts --seed "$seed"
 start 5-metodos methods.ts
 start 5-sem-uso unused.ts --seed "$seed"
 wait
+start 5-modulos modules.ts --seed "$seed"
+start 5-passagens passages.ts
+wait
+start 5-divisao split.ts --seed "$seed"
+wait
 start 6-programas-wine programs.ts --wine
 start 7-aleatorios-wine fuzz.ts --wine --seed $((seed + 1000)) --count 100
 start 8-sistema-wine host.ts --wine
@@ -58,6 +63,11 @@ start 8-passagem-wine fuzz-passing.ts --wine --seed "$((seed + 1000))" --count 1
 start 8-colecoes-wine collections.ts --wine --seed "$((seed + 1000))" --thousands 20
 wait
 # A semente, que só precisa ser boa o bastante para começar a corrente de versões, passa pelos mesmos casos.
+start 8-modulos-wine modules.ts --wine --seed "$((seed + 1000))"
+start 8-passagens-wine passages.ts --wine
+wait
+start 8-divisao-wine split.ts --wine --seed "$((seed + 1000))" --count 100
+wait
 start 9-semente-recusas rejected.ts "$PWD/../../build/seed/types0"
 start 9-semente-programas programs.ts --seed
 wait

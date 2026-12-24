@@ -10,7 +10,8 @@ function tagOfError(m: Compiler, error: u64): u64 {
   return name === 0 ? error : literalOf(m, name);
 }
 
-// After every error has its number. A tag is also the number of the text in types of literals.
+// After every error has its number. A tag is also the number of the text in types of literals. A
+// predefined error can have a second name, of a class without fields that declares it.
 function nameErrors(ref m: Compiler): void {
   for (let name: u64 = 1; name < u64(m.names.length); name++) {
     const error: u64 = errorNumber(m, name);
@@ -18,11 +19,13 @@ function nameErrors(ref m: Compiler): void {
       const base = m.names[plain(m, name)];
       if (base.literal === 0 || base.literal > LAST_ERROR) {
         base.literal = error;
-      } else {
+      } else if (base.literal !== error) {
         m.sameErrors = true;
       }
       m.names[name].literal = base.literal;
-      m.errorNames[error] = name;
+      if (m.errorNames[error] === 0) {
+        m.errorNames[error] = name;
+      }
     }
   }
 }
@@ -52,6 +55,11 @@ function sameName(m: Compiler, first: u64, second: u64): u64 {
   return 0;
 }
 
+function declaredAt(m: Compiler, name: u64): u64 {
+  const symbol = globalSymbol(m, name);
+  return symbol === null || symbol.kind !== SY_ERROR ? 0 : symbol.at;
+}
+
 // At this position, errors are added to those that a list already has.
 function checkSame(ref m: Compiler, known: u64, added: u64, at: u64): void throws Rejected {
   const old: u64 = sameName(m, known, added);
@@ -62,10 +70,11 @@ function checkSame(ref m: Compiler, known: u64, added: u64, at: u64): void throw
       error++;
     }
     const name: u64 = m.errorNames[error];
-    m.relatedAt = globalSymbol(m, name)!.at;
+    const place: u64 = declaredAt(m, name);
+    m.relatedAt = place !== 0 ? place : declaredAt(m, old); // one of them can be predefined
     m.relatedName = plain(m, name);
     m.related = RELATED_DECLARED;
-    m.relatedToo = globalSymbol(m, old)!.at;
+    m.relatedToo = place !== 0 ? declaredAt(m, old) : 0;
     try reject(ref m, 511, at, "this brings another error called %1n, which is not the one that is already here: catch one of them in a function that throws an error with another name", plain(m, name), 0, 0);
   }
 }

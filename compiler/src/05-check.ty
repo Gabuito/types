@@ -133,15 +133,39 @@ function hostThrows(ref m: Compiler, name: u64, error: u64): void {
 
 // ---------------------------------------------------------------- program
 
+// Numbers, texts and arrays of them that nothing can alter.
+function isConstantType(m: Compiler, type: u64): boolean {
+  if (isLinear(type) || isNullable(type)) {
+    return false;
+  }
+  return !isManaged(type) || isLiterals(m, type)
+    || (isArray(m, type) && typeRecord(m, type).isReadonly && isConstantType(m, elementOf(m, type)));
+}
+
+function checkConstant(ref m: Compiler, ref n: Node, type: u64): void throws Rejected | Limit {
+  if (n.kind !== E_ARRAY || !isArray(m, type)) {
+    try checkAs(ref m, ref n, type);
+    return;
+  }
+  n.type = type;
+  const element: u64 = elementOf(m, type);
+  for (let part: Node | null = n.first; part !== null; part = part.next) {
+    const value = part.first!;
+    try checkConstant(ref m, ref value, element);
+  }
+}
+
 function checkProgram(ref m: Compiler): void throws Rejected | Limit {
   for (let constant: Symbol | null = m.constants; constant !== null; constant = constant.next) {
     const literal = constant.node!;
     const type: u64 = constant.type;
-    if (type >= TY_OWN || isNullable(type)) {
+    if (!isConstantType(m, type)) {
       const at: u64 = literal.at;
-      try reject(ref m, 302, at, "a global constant cannot be %1t", type, 0, 0);
+      const changes: boolean = !isLinear(type) && isArray(m, type) && !typeRecord(m, type).isReadonly;
+      try reject(ref m, 302, at, changes ? "a global constant cannot be %1t, which can be altered: write `readonly` before it"
+        : "a global constant cannot be %1t", type, 0, 0);
     }
-    try checkAs(ref m, ref literal, type);
+    try checkConstant(ref m, ref literal, type);
   }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     try numberPassing(ref m, f);
@@ -426,7 +450,8 @@ function errorNumber(m: Compiler, name: u64): u64 {
     return symbol.error;
   }
   // the program can give the name of an error of checked to something else
-  return name >= W_OVERFLOW && name <= W_OUT_OF_RANGE ? m.checkedErrors[name - W_OVERFLOW] : 0;
+  const text: u64 = plain(m, name);
+  return text >= W_OVERFLOW && text <= W_OUT_OF_RANGE ? m.checkedErrors[text - W_OVERFLOW] : 0;
 }
 
 // The number of the error named by a node.
@@ -1778,6 +1803,12 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
   }
   if (kind === SY_CONST) { // replaced by its literal
     const literal = symbol!.node!;
+    if (literal.kind === E_ARRAY) {
+      n.kind = E_TABLE;
+      n.target = symbol;
+      m.managed = true;
+      return literal.type;
+    }
     n.kind = literal.kind;
     n.value = literal.value;
     n.extra = literal.extra;
@@ -2113,7 +2144,7 @@ function mayNotFit(from: u64, to: u64): boolean {
 function settleConversion(ref m: Compiler, ref call: Node): void {
   const name: u64 = call.value;
   const type: u64 = call.note;
-  if (type === 0 || name < W_MAIN || name === W_PARSE) {
+  if (type === 0 || name < W_MAIN || plain(m, name) === W_PARSE) {
     return;
   }
   const symbol = find(m, name);
@@ -2147,7 +2178,7 @@ function checkConversion(ref m: Compiler, ref call: Node): u64 throws Rejected |
 function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rejected | Limit {
   const name: u64 = call.value; // before it is replaced
   const asked: u64 = call.note;
-  if (asked !== 0 && name !== W_PARSE && !isLinear(asked)) { // a type parameter: only the parser fills this in
+  if (asked !== 0 && plain(m, name) !== W_PARSE && !isLinear(asked)) { // a type parameter: only the parser fills this in
     return try checkGenericConversion(ref m, call, asked);
   }
   if (name === L_HASH) {
@@ -2169,6 +2200,9 @@ function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws
   }
   const symbol = known !== 0 ? globalSymbol(m, known) : find(m, name); // a variable can hide a function
   if (symbol === null) {
+    if (name === W_IMPORT || name === W_REQUIRE) {
+      try reject(ref m, 102, call.at, "there is no `%1m(...)`: write `import { a } from \"./b.ty\";` before the declarations", name, 0, 0);
+    }
     try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);
   }
   if (symbol!.caught) {

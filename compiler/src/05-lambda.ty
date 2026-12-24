@@ -882,7 +882,7 @@ function unguarded(m: Compiler, n: Node | null): Node | null {
     return null;
   }
   const kind: u64 = n.kind;
-  if (kind <= E_NAME || kind === E_CHECKED || kind === E_CODE || kind === E_HOLE || kind === S_BREAK || kind === S_CONTINUE) {
+  if (kind <= E_NAME || kind === E_CHECKED || kind === E_CODE || kind === E_TABLE || kind === E_HOLE || kind === S_BREAK || kind === S_CONTINUE) {
     return null;
   }
   if (kind === E_LAMBDA) { // the name of a function of the program is not written here
@@ -932,7 +932,7 @@ function settle(ref m: Compiler, ref n: Node | null): void throws Limit {
   const a = n.first;
   const b = n.second;
   const c = n.third;
-  if (kind <= E_STRING || kind === E_CODE || kind === S_BREAK || kind === S_CONTINUE) {
+  if (kind <= E_STRING || kind === E_CODE || kind === E_TABLE || kind === S_BREAK || kind === S_CONTINUE) {
     return;
   }
   if (kind === E_NAME) {

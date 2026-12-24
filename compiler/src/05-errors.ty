@@ -18,7 +18,7 @@ function placeErrors(ref m: Compiler): void throws Limit {
   }
   for (let name: u64 = 1; name < u64(m.names.length); name++) {
     const error: u64 = errorNumber(m, name);
-    if (error !== 0) {
+    if (error !== 0 && m.errorNames[error] === name) {
       const symbol = globalSymbol(m, name);
       let type: u64 = symbol === null || symbol.kind !== SY_ERROR ? 0 : symbol.type;
       if (type !== 0 || union !== null) {

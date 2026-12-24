@@ -447,7 +447,7 @@ function rejectLink(ref m: Compiler, path: u64, link: Link | null): void throws 
   const fix = link === null ? null : link.fix;
   if (fix !== null) {
     m.repair = REPAIR_PATH;
-    m.repairText = fix;
+    m.repairText = `"${fix}"`;
     m.repairRemove = length;
   }
   try reject(ref m, 204, at, reason === LINK_EXTENSION ? "%1s needs the extension of the file: `.ty`"
@@ -455,7 +455,7 @@ function rejectLink(ref m: Compiler, path: u64, link: Link | null): void throws 
     : reason === LINK_OUTSIDE ? "%1s is outside of the folder of `types.json`"
     : reason === LINK_PACKAGE ? "%1s is not the path of a module: it starts with `./`, `../` or `std/`"
     : reason === LINK_STD ? "%1s is not a module of the standard library"
-    : reason === LINK_UNREADABLE ? "%1s cannot be read" : "there is no file %1s", pos, length, 0);
+    : reason === LINK_UNREADABLE ? "%1s cannot be read" : "there is no file %1s", pos + 1, length - 2, 0); // without the quotes
 }
 
 // The name in this token must be something that the other module exports.
@@ -463,6 +463,9 @@ function checkLinked(ref m: Compiler, module: u64, token: u64, name: u64, types:
   const at: u64 = m.tokens[token].at;
   const found: u64 = exportedName(m, module, name, 0);
   if (found === 0) {
+    if (name !== W_MAIN && endsElsewhere(m, module, name, 0)) {
+      return;
+    }
     const hidden = hiddenName(m, module, name, 0);
     if (name === W_MAIN && hidden !== null) {
       relateHidden(ref m, hidden);
@@ -480,6 +483,20 @@ function checkLinked(ref m: Compiler, module: u64, token: u64, name: u64, types:
   if (types && declaredKind(m, found) !== KW_INTERFACE) {
     try reject(ref m, 302, at, "%1n is not a type or an error, so it cannot come in `import type`", name, 0, 0);
   }
+}
+
+// The module exports this name from another one, so what is wrong is there, and not where the name
+// is used. If the exports turn around, no place is better than another.
+function endsElsewhere(m: Compiler, module: u64, base: u64, steps: u64): boolean {
+  if (steps > u64(m.modules.length)) {
+    return false;
+  }
+  for (const entry of m.modules[module].exports) {
+    if (entry.local === base) {
+      return endsElsewhere(m, entry.module, entry.name, steps + 1);
+    }
+  }
+  return steps > 0;
 }
 
 // Points to a declaration without `export`, and says how to correct it.

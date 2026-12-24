@@ -750,7 +750,7 @@ function blankErrorScope(): ErrorScope {
 interface Patch {
   next: Patch | null;
   site: u64;
-  func: Func | null; // what is there: a function or an E_STRING node
+  func: Func | null; // what is there: a function, or an E_STRING or E_ARRAY node
   node: Node | null;
 }
 
@@ -910,6 +910,8 @@ interface Compiler {
   fixCount: u64;
   callFixes: Patch | null;
   stringFixes: Patch | null;
+  movingAt: u64; // and the list of those places, or 0
+  moving: u64[]; // where the text of the program has one of its own addresses
   rawLabels: RawLabel | null;
   chain: Owned | null; // own variables of the current scopes
   loop: Loop | null;
@@ -971,6 +973,8 @@ interface Compiler {
   scan: ScanName | null; // variables in scope, while looking for those that literals use
   demands: Demand | null; // functions whose errors and effects a type limits
   boxes: TypeList | null; // types of the boxes
+  said: u64[] | null; // names written in the text being made, if they are to be kept
+  alike: Set<u64>; // those of the message that tell their files, because two have the same text
   sayEnd: u64; // where the text of a type is cut
   signatures: boolean; // find what literals change
   repairName: u64; // of the function to call in the correction
@@ -1060,6 +1064,8 @@ function blankCompiler(): Compiler {
     fixCount: 0,
     callFixes: null,
     stringFixes: null,
+    movingAt: 0,
+    moving: [],
     rawLabels: null,
     chain: null,
     loop: null,
@@ -1121,6 +1127,8 @@ function blankCompiler(): Compiler {
     scan: null,
     demands: null,
     boxes: null,
+    said: null,
+    alike: new Set<u64>(),
     sayEnd: 0,
     signatures: false,
     repairName: 0,

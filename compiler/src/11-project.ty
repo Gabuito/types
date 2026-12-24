@@ -48,7 +48,7 @@ function rejectProject(ref m: Compiler, j: Reader, pos: usize, text: string): vo
 // The value that starts at a place, in the message.
 function rejectValue(ref m: Compiler, j: Reader, pos: usize, text: string): void throws Rejected {
   const end: usize = j.pos;
-  try reject(ref m, 801, placeAt(j, pos), text, j.start + u64(pos), u64(end - pos), 0);
+  try reject(ref m, 801, placeAt(j, pos), text, j.start + u64(pos) + 1, u64(end - pos) - 2, 0); // a string, without the quotes
 }
 
 function skipSpace(ref j: Reader): void {

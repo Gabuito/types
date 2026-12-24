@@ -445,7 +445,7 @@ function flowExpression(ref m: Compiler, ref n: Node): void throws Rejected | Li
   const kind: u64 = n.kind;
   const a = n.first;
   const b = n.second;
-  if (kind <= E_STRING || kind === E_LAMBDA) { // the body of a literal has its own turn
+  if (kind <= E_STRING || kind === E_LAMBDA || kind === E_TABLE) { // the body of a literal has its own turn
     return;
   }
   if (kind === E_NAME) {
@@ -703,7 +703,7 @@ function modeOf(m: Compiler, parameter: Symbol): u64 {
 // node of the use, or null.
 function findUse(m: Compiler, n: Node, symbol: Symbol | null, mode: u64): Node | null {
   const kind: u64 = n.kind;
-  if (kind <= E_STRING || kind === E_LAMBDA) {
+  if (kind <= E_STRING || kind === E_LAMBDA || kind === E_TABLE) {
     return null;
   }
   if (kind === E_NAME) {

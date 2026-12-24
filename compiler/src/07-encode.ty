@@ -1,12 +1,12 @@
 
 // ================================================================ instruction encoder
-// c holds the text of the program: runtime, code and constants. G_POS is where the next byte
+// c holds the text of the program: runtime, code and constants. m.pos is where the next byte
 // goes. Every byte is written with a bounds check; room() turns a lack of space into a limit.
 
-const O_REG: u64 = 0; // register G_BASE
-const O_MEM: u64 = 1; // [G_BASE + G_OFFSET]
-const O_ELEMENT: u64 = 2; // [G_BASE + G_INDEX << G_SCALE + OBJ_DATA]
-const O_IMM: u64 = 3; // G_IMMEDIATE, a signed 32-bit value; only some callers accept it
+const O_REG: u64 = 0; // register m.base
+const O_MEM: u64 = 1; // [m.base + m.offset]
+const O_ELEMENT: u64 = 2; // [m.base + m.index << m.scale + OBJ_DATA]
+const O_IMM: u64 = 3; // m.immediate, a signed 32-bit value; only some callers accept it
 
 const X_W: u64 = 1; // 64-bit operands
 const X_66: u64 = 2;
@@ -34,29 +34,29 @@ const CC_GE: u64 = 13;
 const CC_LE: u64 = 14;
 const CC_G: u64 = 15;
 
-function emit1(m: ref u64[], c: ref u8[], a: u8): void {
-  c[m[G_POS]] = a;
-  m[G_POS] += 1;
+function emit1(ref m: Compiler, c: ref u8[], a: u8): void {
+  c[m.pos] = a;
+  m.pos += 1;
 }
 
-function emit2(m: ref u64[], c: ref u8[], a: u8, b: u8): void {
-  const pos: u64 = m[G_POS];
+function emit2(ref m: Compiler, c: ref u8[], a: u8, b: u8): void {
+  const pos: u64 = m.pos;
   c[pos] = a;
   c[pos + 1] = b;
-  m[G_POS] = pos + 2;
+  m.pos = pos + 2;
 }
 
-function emit3(m: ref u64[], c: ref u8[], a: u8, b: u8, d: u8): void {
+function emit3(ref m: Compiler, c: ref u8[], a: u8, b: u8, d: u8): void {
   emit2(ref m, ref c, a, b);
   emit1(ref m, ref c, d);
 }
 
-function emit4(m: ref u64[], c: ref u8[], a: u8, b: u8, d: u8, e: u8): void {
+function emit4(ref m: Compiler, c: ref u8[], a: u8, b: u8, d: u8, e: u8): void {
   emit2(ref m, ref c, a, b);
   emit2(ref m, ref c, d, e);
 }
 
-function emit5(m: ref u64[], c: ref u8[], a: u8, b: u8, d: u8, e: u8, f: u8): void {
+function emit5(ref m: Compiler, c: ref u8[], a: u8, b: u8, d: u8, e: u8, f: u8): void {
   emit4(ref m, ref c, a, b, d, e);
   emit1(ref m, ref c, f);
 }
@@ -68,9 +68,9 @@ function put32(c: ref u8[], pos: u64, value: u64): void {
   c[pos + 3] = u8(value >> 24 & 0xff);
 }
 
-function emit32(m: ref u64[], c: ref u8[], value: u64): void {
-  put32(ref c, m[G_POS], value);
-  m[G_POS] += 4;
+function emit32(ref m: Compiler, c: ref u8[], value: u64): void {
+  put32(ref c, m.pos, value);
+  m.pos += 4;
 }
 
 // The distance from a to b as the CPU wants it, modulo 2^32.
@@ -78,36 +78,36 @@ function distance(a: u64, b: u64): u64 {
   return b >= a ? b - a : 0x100000000 - (a - b);
 }
 
-function room(m: ref u64[], c: ref readonly u8[]): void throws Limit {
-  if (m[G_POS] + 0x2000 > u64(c.length)) { // no single node emits this much
+function room(ref m: Compiler, c: ref readonly u8[]): void throws Limit {
+  if (m.pos + 0x2000 > u64(c.length)) { // no single node emits this much
     try limit(ref m, LIMIT_PROGRAM);
   }
 }
 
-function align16(m: ref u64[], c: ref u8[]): void {
-  while (m[G_POS] % 16 !== 0) {
+function align16(ref m: Compiler, c: ref u8[]): void {
+  while (m.pos % 16 !== 0) {
     emit1(ref m, ref c, 0xcc);
   }
 }
 
 // ---------------------------------------------------------------- operands
 
-function operandRegister(m: ref u64[], register: u64): void {
-  m[G_OPERAND] = O_REG;
-  m[G_BASE] = register;
+function operandRegister(ref m: Compiler, register: u64): void {
+  m.operand = O_REG;
+  m.base = register;
 }
 
-function operandMemory(m: ref u64[], base: u64, offset: u64): void {
-  m[G_OPERAND] = O_MEM;
-  m[G_BASE] = base;
-  m[G_OFFSET] = offset;
+function operandMemory(ref m: Compiler, base: u64, offset: u64): void {
+  m.operand = O_MEM;
+  m.base = base;
+  m.offset = offset;
 }
 
 // One instruction with the current operand. The opcode includes its 0x0f or 0x0f38 prefix, and
 // register is the other operand or the extension of the opcode.
-function encode(m: ref u64[], c: ref u8[], opcode: u64, register: u64, flags: u64): void {
-  const kind: u64 = m[G_OPERAND];
-  const base: u64 = m[G_BASE];
+function encode(ref m: Compiler, c: ref u8[], opcode: u64, register: u64, flags: u64): void {
+  const kind: u64 = m.operand;
+  const base: u64 = m.base;
   if ((flags & X_66) !== 0) {
     emit1(ref m, ref c, 0x66);
   }
@@ -116,7 +116,7 @@ function encode(m: ref u64[], c: ref u8[], opcode: u64, register: u64, flags: u6
   }
   let rex: u64 = (flags & X_W) << 3 | register >> 3 << 2 | base >> 3;
   if (kind === O_ELEMENT) {
-    rex = rex | m[G_INDEX] >> 3 << 1;
+    rex = rex | m.index >> 3 << 1;
   }
   // spl, bpl, sil and dil need a prefix
   if (rex !== 0 || ((flags & X_BYTE) !== 0 && (register >= 4 || (kind === O_REG && base >= 4)))) {
@@ -133,7 +133,7 @@ function encode(m: ref u64[], c: ref u8[], opcode: u64, register: u64, flags: u6
   if (kind === O_REG) {
     emit1(ref m, ref c, u8(0xc0 | field | base & 7));
   } else if (kind === O_MEM) {
-    const offset: u64 = m[G_OFFSET];
+    const offset: u64 = m.offset;
     const short: boolean = offset < 0x80 || offset >= 0xffffff80;
     emit1(ref m, ref c, u8((short ? 0x40 : 0x80) | field | base & 7));
     if ((base & 7) === RSP) { // rsp and r12 as base need one more byte
@@ -145,13 +145,13 @@ function encode(m: ref u64[], c: ref u8[], opcode: u64, register: u64, flags: u6
       emit32(ref m, ref c, offset);
     }
   } else {
-    const element: u8 = u8(m[G_SCALE] << 6 | (m[G_INDEX] & 7) << 3 | base & 7);
+    const element: u8 = u8(m.scale << 6 | (m.index & 7) << 3 | base & 7);
     emit3(ref m, ref c, u8(0x44 | field), element, u8(OBJ_DATA));
   }
 }
 
 // The shortest move of a value to a register that gets the 64 bits right.
-function moveImmediate(m: ref u64[], c: ref u8[], value: u64, register: u64): void {
+function moveImmediate(ref m: Compiler, c: ref u8[], value: u64, register: u64): void {
   const low: u8 = u8(register & 7);
   if (value <= 0xffffffff) {
     if (register >= 8) {
@@ -175,58 +175,57 @@ function moveImmediate(m: ref u64[], c: ref u8[], value: u64, register: u64): vo
   emit32(ref m, ref c, value >> 32);
 }
 
-function callRuntime(m: ref u64[], c: ref u8[], entry: u64): void {
+function callRuntime(ref m: Compiler, c: ref u8[], entry: u64): void {
   emit1(ref m, ref c, 0xe8);
-  const pos: u64 = m[G_POS];
+  const pos: u64 = m.pos;
   emit32(ref m, ref c, distance(pos + 4, entry));
 }
 
 // ---------------------------------------------------------------- labels
 // They live for one function. The table holds the position of each, or 0 while unknown.
 
-function newLabel(m: ref u64[]): u64 throws Limit {
-  const label: u64 = m[G_LABEL_COUNT];
+function newLabel(ref m: Compiler): u64 throws Limit {
+  const label: u64 = m.labelCount;
   if (label >= MAX_LABELS) {
     try limit(ref m, LIMIT_FUNCTION);
   }
-  m[G_LABEL_COUNT] = label + 1;
-  m[m[G_LABELS] + label] = 0;
+  m.labelCount = label + 1;
+  m.labels[label] = 0;
   return label;
 }
 
-function bind(m: ref u64[], label: u64): void {
-  m[m[G_LABELS] + label] = m[G_POS];
-  m[G_HELD] = 0; // other paths come here
+function bind(ref m: Compiler, label: u64): void {
+  m.labels[label] = m.pos;
+  m.held = null; // other paths come here
 }
 
-function fixLabel(m: ref u64[], label: u64): void throws Limit {
-  const fix: u64 = m[G_FIX_COUNT];
+function fixLabel(ref m: Compiler, label: u64): void throws Limit {
+  const fix: u64 = m.fixCount;
   if (fix >= MAX_FIXES) {
     try limit(ref m, LIMIT_FUNCTION);
   }
-  m[G_FIX_COUNT] = fix + 1;
-  m[m[G_FIXES] + fix * 2] = m[G_POS];
-  m[m[G_FIXES] + fix * 2 + 1] = label;
-  m[G_POS] += 4;
+  m.fixCount = fix + 1;
+  m.fixes[fix * 2] = m.pos;
+  m.fixes[fix * 2 + 1] = label;
+  m.pos += 4;
 }
 
-function jump(m: ref u64[], c: ref u8[], label: u64): void throws Limit {
+function jump(ref m: Compiler, c: ref u8[], label: u64): void throws Limit {
   emit1(ref m, ref c, 0xe9);
   try fixLabel(ref m, label);
 }
 
-function jumpIf(m: ref u64[], c: ref u8[], condition: u64, label: u64): void throws Limit {
+function jumpIf(ref m: Compiler, c: ref u8[], condition: u64, label: u64): void throws Limit {
   emit2(ref m, ref c, 0x0f, u8(0x80 | condition));
   try fixLabel(ref m, label);
 }
 
-function resolveLabels(m: ref u64[], c: ref u8[]): void {
-  const fixes: u64 = m[G_FIXES];
-  for (let i: u64 = 0; i < m[G_FIX_COUNT]; i++) {
-    const site: u64 = m[fixes + i * 2];
-    const target: u64 = m[m[G_LABELS] + m[fixes + i * 2 + 1]];
+function resolveLabels(ref m: Compiler, c: ref u8[]): void {
+  for (let i: u64 = 0; i < m.fixCount; i++) {
+    const site: u64 = m.fixes[i * 2];
+    const target: u64 = m.labels[m.fixes[i * 2 + 1]];
     put32(ref c, site, distance(site + 4, target));
   }
-  m[G_FIX_COUNT] = 0;
-  m[G_LABEL_COUNT] = 0;
+  m.fixCount = 0;
+  m.labelCount = 0;
 }

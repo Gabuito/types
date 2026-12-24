@@ -1,7 +1,7 @@
 
 // ================================================================ types of Types-1
 // Arrays that grow and interfaces are numbered in multiples of TY_MANAGED, and TY_NULL can be
-// added to them, to string and to the scalar types. The table G_TYPES has a record for each.
+// added to them, to string and to the scalar types. The table m.types has a record for each.
 
 // own or ref, which are not managed.
 function isLinear(type: u64): boolean {
@@ -28,20 +28,20 @@ function isManaged(type: u64): boolean {
   return type >= TY_MANAGED;
 }
 
-function typeRecord(m: ref readonly u64[], type: u64): u64 {
-  return m[m[G_TYPES] + type / TY_MANAGED];
+function typeRecord(m: Compiler, type: u64): TypeRecord {
+  return m.types[type / TY_MANAGED];
 }
 
-function isArray(m: ref readonly u64[], type: u64): boolean {
-  return isManaged(type) && !isNullable(type) && m[typeRecord(m, type) + TR_KIND] === TR_ARRAY;
+function isArray(m: Compiler, type: u64): boolean {
+  return isManaged(type) && !isNullable(type) && typeRecord(m, type).kind === TR_ARRAY;
 }
 
-function isInterface(m: ref readonly u64[], type: u64): boolean {
-  return isManaged(type) && !isNullable(type) && m[typeRecord(m, type) + TR_KIND] === TR_INTERFACE;
+function isInterface(m: Compiler, type: u64): boolean {
+  return isManaged(type) && !isNullable(type) && typeRecord(m, type).kind === TR_INTERFACE;
 }
 
-function elementOf(m: ref readonly u64[], type: u64): u64 {
-  return m[typeRecord(m, type) + TR_ELEMENT];
+function elementOf(m: Compiler, type: u64): u64 {
+  return typeRecord(m, type).element;
 }
 
 // T | null has other bits than T for the numbers that use all of them.
@@ -70,98 +70,97 @@ function nullBits(type: u64): u64 {
   return base < TY_U8 ? 0xffffffff80000000 : 0xffffffffffffffff; // values that the type does not have
 }
 
-function newType(m: ref u64[], kind: u64): u64 throws Limit {
-  const count: u64 = m[G_TYPE_COUNT] + 1;
+function newType(ref m: Compiler, kind: u64): u64 throws Limit {
+  const count: u64 = u64(m.types.length);
   if (count >= MAX_TYPES) {
     try limit(ref m, LIMIT_TYPES);
   }
-  m[G_TYPE_COUNT] = count;
-  const record: u64 = try take(ref m, TR_SIZE);
-  m[record + TR_KIND] = kind;
-  m[m[G_TYPES] + count] = record;
+  const record = blankTypeRecord();
+  record.kind = kind;
+  m.types.push(record);
   return count * TY_MANAGED;
 }
 
-function arrayType(m: ref u64[], element: u64, readable: u64): u64 throws Limit {
-  for (let i: u64 = m[G_TYPE_COUNT]; i > 0; i--) {
-    const other: u64 = m[m[G_TYPES] + i];
-    if (m[other + TR_KIND] === TR_ARRAY && m[other + TR_ELEMENT] === element && m[other + TR_READONLY] === readable) {
-      return i * TY_MANAGED;
-    }
+function arrayType(ref m: Compiler, element: u64, readable: boolean): u64 throws Limit {
+  const key: u64 = element << 1 | (readable ? 1 : 0);
+  const known = m.arrayTypes.get(key);
+  if (known !== null) {
+    return known;
   }
   const type: u64 = try newType(ref m, TR_ARRAY);
-  const record: u64 = typeRecord(m, type);
-  m[record + TR_ELEMENT] = element;
-  m[record + TR_READONLY] = readable;
-  m[record + TR_OPEN] = openBits(m, element);
-  m[record + TR_DEPTH] = 1 + depthOf(m, element);
+  const record = typeRecord(m, type);
+  record.element = element;
+  record.isReadonly = readable;
+  record.open = openBits(m, element);
+  record.depth = 1 + depthOf(m, element);
+  m.arrayTypes.set(key, type);
   return type;
 }
 
 // The interface with the name in the current token, which may be declared later.
-function interfaceType(m: ref u64[]): u64 throws Limit {
-  const name: u64 = m[m[G_TOKEN] + T_VALUE];
-  const entry: u64 = m[G_NAMES] + name * NM_SIZE + NM_TYPE;
-  if (m[entry] === 0) {
+function interfaceType(ref m: Compiler): u64 throws Limit {
+  const name: u64 = m.tokens[m.token].value;
+  const entry = m.names[name];
+  if (entry.type === 0) {
     const type: u64 = try newType(ref m, TR_INTERFACE);
-    const record: u64 = typeRecord(m, type);
-    m[record + TR_NAME] = name;
-    m[record + TR_AT] = m[m[G_TOKEN] + T_AT];
-    m[entry] = type;
+    const record = typeRecord(m, type);
+    record.name = name;
+    record.at = m.tokens[m.token].at;
+    entry.type = type;
   }
-  return m[entry];
+  return entry.type;
 }
 
 // After the parser: every interface must exist. Places the fields, references first, and checks
 // the unions, of the types that are new since the last time.
-function placeFields(m: ref u64[]): void throws Rejected | Limit {
-  const first: u64 = m[G_PLACED] + 1;
-  const last: u64 = m[G_TYPE_COUNT];
+function placeFields(ref m: Compiler): void throws Rejected | Limit {
+  const first: u64 = m.placed + 1;
+  const last: u64 = u64(m.types.length) - 1;
   for (let i: u64 = first; i <= last; i++) {
-    const record: u64 = m[m[G_TYPES] + i];
-    if (m[record + TR_KIND] === TR_INTERFACE) {
-      if (m[record + TR_DECLARED] === 0) {
-        const at: u64 = m[record + TR_AT];
-        const name: u64 = m[record + TR_NAME];
+    const record = m.types[i];
+    if (record.kind === TR_INTERFACE) {
+      if (!record.declared) {
+        const at: u64 = record.at;
+        const name: u64 = record.name;
         try reject(ref m, 201, at, "%1n is not declared", name, 0, 0);
       }
-      placeRecord(ref m, record);
+      placeRecord(ref m, ref record);
     }
   }
   for (let i: u64 = first; i <= last; i++) {
-    const record: u64 = m[m[G_TYPES] + i];
-    const kind: u64 = m[record + TR_KIND];
-    if (kind === TR_UNION && m[record + TR_LIMIT] !== LIMITED_ERROR) {
+    const record = m.types[i];
+    const kind: u64 = record.kind;
+    if (kind === TR_UNION && record.limit !== LIMITED_ERROR) {
       try checkUnion(ref m, i * TY_MANAGED);
     }
-    if ((kind === TR_UNION || kind === TR_LITERALS) && m[record + TR_COUNT] > m[G_MOST_CASES]) {
-      m[G_MOST_CASES] = m[record + TR_COUNT];
+    if ((kind === TR_UNION || kind === TR_LITERALS) && record.count > m.mostCases) {
+      m.mostCases = record.count;
     }
   }
-  m[G_PLACED] = last;
+  m.placed = last;
 }
 
-function placeRecord(m: ref u64[], record: u64): void {
+function placeRecord(ref m: Compiler, ref record: TypeRecord): void {
   let place: u64 = 0;
-  const tag: u64 = m[record + TR_CLOSURE] !== 0 ? m[record + TR_FIELDS] : tagOf(m, record);
-  if (tag !== 0) { // at the same place in every case of a union, or in every function
-    m[tag + FD_OFFSET] = 0;
+  const tag = record.closure ? record.fields : tagOf(m, record);
+  if (tag !== null) { // at the same place in every case of a union, or in every function
+    tag.offset = 0;
     place = 1;
   }
-  for (let field: u64 = m[record + TR_FIELDS]; field !== 0; field = m[field + FD_NEXT]) {
-    if (field !== tag && isTraced(m[field + FD_TYPE])) {
-      m[field + FD_OFFSET] = fieldOffset(place);
+  for (let field: Field | null = record.fields; field !== null; field = field.next) {
+    if (field !== tag && isTraced(field.type)) {
+      field.offset = fieldOffset(place);
       place++;
     }
   }
-  m[record + TR_TRACED] = place;
-  for (let field: u64 = m[record + TR_FIELDS]; field !== 0; field = m[field + FD_NEXT]) {
-    if (field !== tag && !isTraced(m[field + FD_TYPE])) {
-      m[field + FD_OFFSET] = fieldOffset(place);
+  record.traced = place;
+  for (let field: Field | null = record.fields; field !== null; field = field.next) {
+    if (field !== tag && !isTraced(field.type)) {
+      field.offset = fieldOffset(place);
       place++;
     }
   }
-  m[record + TR_COUNT] = place;
+  record.count = place;
 }
 
 // The header is after the first field.
@@ -169,17 +168,17 @@ function fieldOffset(place: u64): u64 {
   return place === 0 ? 0 : place * 8 + 8;
 }
 
-function fieldNamed(m: ref readonly u64[], type: u64, name: u64): u64 {
-  let field: u64 = m[typeRecord(m, type) + TR_FIELDS];
-  while (field !== 0 && m[field + FD_NAME] !== name) {
-    field = m[field + FD_NEXT];
+function fieldNamed(m: Compiler, type: u64, name: u64): Field | null {
+  let field: Field | null = typeRecord(m, type).fields;
+  while (field !== null && field.name !== name) {
+    field = field.next;
   }
   return field;
 }
 
 // A value of the first type can be used where the second is expected. Only a value of a type of
 // literals as string, and the null of some types, need a conversion.
-function fits(m: ref readonly u64[], found: u64, type: u64): boolean {
+function fits(m: Compiler, found: u64, type: u64): boolean {
   if (found === type) {
     return true;
   }
@@ -199,28 +198,28 @@ function fits(m: ref readonly u64[], found: u64, type: u64): boolean {
     return isTableOf(m, from, to);
   }
   if (kind === NONE || kindOf(m, to) !== kind) {
-    return kind === TR_INTERFACE && isUnion(m, to) && caseLike(m, to, from) !== 0;
+    return kind === TR_INTERFACE && isUnion(m, to) && caseLike(m, to, from) !== null;
   }
-  const a: u64 = typeRecord(m, from);
-  const b: u64 = typeRecord(m, to);
+  const a = typeRecord(m, from);
+  const b = typeRecord(m, to);
   if (kind === TR_LITERALS) {
-    return m[a + TR_NAME] === 0 && m[b + TR_NAME] === 0 && hasCases(m, to, from);
+    return a.name === 0 && b.name === 0 && hasCases(m, to, from);
   }
   if (kind === TR_FUNCTIONAL) {
-    return sameShape(m, m[a + TR_FUNCTION], m[b + TR_FUNCTION])
-      && (!isSettled(m, m[a + TR_FUNCTION]) || !isSettled(m, m[b + TR_FUNCTION]) || doesLess(m, m[a + TR_FUNCTION], m[b + TR_FUNCTION]));
+    return sameShape(m, a.func!, b.func!)
+      && (!isSettled(m, a.func!) || !isSettled(m, b.func!) || doesLess(m, a.func!, b.func!));
   }
   if (kind === TR_INTERFACE || kind === TR_UNION) {
     return isSameType(m, from, to);
   }
-  return (kind === TR_ARRAY || kind === TR_COLLECTION) && (kind === TR_ARRAY ? isSameType(m, m[a + TR_ELEMENT], m[b + TR_ELEMENT])
-    : m[a + TR_ELEMENT] === m[b + TR_ELEMENT] && isSameType(m, m[a + TR_VALUES], m[b + TR_VALUES]))
-    && (m[b + TR_READONLY] !== 0 || m[a + TR_READONLY] === 0);
+  return (kind === TR_ARRAY || kind === TR_COLLECTION) && (kind === TR_ARRAY ? isSameType(m, a.element, b.element)
+    : a.element === b.element && isSameType(m, a.values, b.values))
+    && (b.isReadonly || !a.isReadonly);
 }
 
 // The same type, or one that may turn out to be when the errors and effects of a function are
 // known. Demands compare them then.
-function isSameType(m: ref readonly u64[], a: u64, b: u64): boolean {
+function isSameType(m: Compiler, a: u64, b: u64): boolean {
   if (a === b) {
     return true;
   }
@@ -231,37 +230,37 @@ function isSameType(m: ref readonly u64[], a: u64, b: u64): boolean {
   if (kind === NONE || kindOf(m, withoutNull(b)) !== kind) {
     return false;
   }
-  const x: u64 = typeRecord(m, withoutNull(a));
-  const y: u64 = typeRecord(m, withoutNull(b));
+  const x = typeRecord(m, withoutNull(a));
+  const y = typeRecord(m, withoutNull(b));
   if (kind === TR_FUNCTIONAL) {
-    const f: u64 = m[x + TR_FUNCTION];
-    const g: u64 = m[y + TR_FUNCTION];
+    const f = x.func!;
+    const g = y.func!;
     return (!isSettled(m, f) || !isSettled(m, g) || (doesLess(m, f, g) && doesLess(m, g, f))) && sameShape(m, f, g);
   }
   if (kind === TR_INTERFACE || kind === TR_UNION) { // made from the same generic type
-    let other: u64 = m[y + TR_ARGUMENTS];
-    if (m[x + TR_TEMPLATE] === 0 || m[x + TR_TEMPLATE] !== m[y + TR_TEMPLATE]) {
+    let other: TypeList | null = y.arguments;
+    if (x.template === 0 || x.template !== y.template) {
       return false;
     }
-    for (let link: u64 = m[x + TR_ARGUMENTS]; link !== 0; link = m[link + AR_NEXT]) {
-      if (other === 0 || !isSameType(m, m[link + AR_TYPE], m[other + AR_TYPE])) {
+    for (let link: TypeList | null = x.arguments; link !== null; link = link.next) {
+      if (other === null || !isSameType(m, link.type, other.type)) {
         return false;
       }
-      other = m[other + AR_NEXT];
+      other = other.next;
     }
-    return other === 0;
+    return other === null;
   }
-  if (kind === TR_COLLECTION && (m[x + TR_ELEMENT] !== m[y + TR_ELEMENT] || !isSameType(m, m[x + TR_VALUES], m[y + TR_VALUES]))) {
+  if (kind === TR_COLLECTION && (x.element !== y.element || !isSameType(m, x.values, y.values))) {
     return false;
   }
-  return (kind === TR_COLLECTION || (kind === TR_ARRAY && isSameType(m, m[x + TR_ELEMENT], m[y + TR_ELEMENT])))
-    && m[x + TR_READONLY] === m[y + TR_READONLY];
+  return (kind === TR_COLLECTION || (kind === TR_ARRAY && isSameType(m, x.element, y.element)))
+    && x.isReadonly === y.isReadonly;
 }
 
 // Every text of the second type is in the first.
-function hasCases(m: ref readonly u64[], type: u64, less: u64): boolean {
-  for (let entry: u64 = m[typeRecord(m, less) + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
-    if (caseNamed(m, type, m[entry + CS_NAME]) === 0) {
+function hasCases(m: Compiler, type: u64, less: u64): boolean {
+  for (let entry: Case | null = typeRecord(m, less).cases; entry !== null; entry = entry.next) {
+    if (caseNamed(m, type, entry.name) === null) {
       return false;
     }
   }
@@ -269,275 +268,274 @@ function hasCases(m: ref readonly u64[], type: u64, less: u64): boolean {
 }
 
 // The first function throws and uses nothing that the second does not.
-function doesLess(m: ref readonly u64[], f: u64, wanted: u64): boolean {
-  return (m[f + F_THROWS] & ~m[wanted + F_THROWS]) === 0 && (m[f + F_USES] & ~m[wanted + F_USES]) === 0
-    && (m[f + F_PASSES] & ~m[wanted + F_PASSES]) === 0;
+function doesLess(m: Compiler, f: Func, wanted: Func): boolean {
+  return (f.throwsMask & ~wanted.throwsMask) === 0 && (f.usesMask & ~wanted.usesMask) === 0
+    && (f.passes & ~wanted.passes) === 0;
 }
 
 // ---------------------------------------------------------------- kinds of Types-2
 
-function kindOf(m: ref readonly u64[], type: u64): u64 {
-  return isManaged(type) && !isNullable(type) ? m[typeRecord(m, type) + TR_KIND] : NONE;
+function kindOf(m: Compiler, type: u64): u64 {
+  return isManaged(type) && !isNullable(type) ? typeRecord(m, type).kind : NONE;
 }
 
-function isLiterals(m: ref readonly u64[], type: u64): boolean {
+function isLiterals(m: Compiler, type: u64): boolean {
   return kindOf(m, type) === TR_LITERALS;
 }
 
-function isUnion(m: ref readonly u64[], type: u64): boolean {
+function isUnion(m: Compiler, type: u64): boolean {
   return kindOf(m, type) === TR_UNION;
 }
 
-function isFunctional(m: ref readonly u64[], type: u64): boolean {
+function isFunctional(m: Compiler, type: u64): boolean {
   return kindOf(m, type) === TR_FUNCTIONAL;
 }
 
-function isParameter(m: ref readonly u64[], type: u64): boolean {
+function isParameter(m: Compiler, type: u64): boolean {
   return kindOf(m, type) === TR_PARAMETER;
 }
 
-function isCollection(m: ref readonly u64[], type: u64): boolean {
+function isCollection(m: Compiler, type: u64): boolean {
   return kindOf(m, type) === TR_COLLECTION;
 }
 
 // The limit of a type parameter, or NONE for other types.
-function limitOf(m: ref readonly u64[], type: u64): u64 {
-  return isParameter(m, type) ? m[typeRecord(m, type) + TR_LIMIT] : NONE;
+function limitOf(m: Compiler, type: u64): u64 {
+  return isParameter(m, type) ? typeRecord(m, type).limit : NONE;
 }
 
-function isOpen(m: ref readonly u64[], type: u64): boolean {
+function isOpen(m: Compiler, type: u64): boolean {
   return (openBits(m, type) & ~CITES) !== 0;
 }
 
-function depthOf(m: ref readonly u64[], type: u64): u64 {
-  return isManaged(type) ? m[typeRecord(m, withoutNull(type)) + TR_DEPTH] : 0;
+function depthOf(m: Compiler, type: u64): u64 {
+  return isManaged(type) ? typeRecord(m, withoutNull(type)).depth : 0;
 }
 
 // The case with this name in a union, once its tag is known, or in a type of literals. Or 0.
-function caseNamed(m: ref readonly u64[], type: u64, name: u64): u64 {
-  let entry: u64 = m[typeRecord(m, type) + TR_CASES];
-  while (entry !== 0 && m[entry + CS_NAME] !== name) {
-    entry = m[entry + CS_NEXT];
+function caseNamed(m: Compiler, type: u64, name: u64): Case | null {
+  let entry: Case | null = typeRecord(m, type).cases;
+  while (entry !== null && entry.name !== name) {
+    entry = entry.next;
   }
   return entry;
 }
 
-function caseOfType(m: ref readonly u64[], type: u64, inner: u64): u64 {
-  let entry: u64 = m[typeRecord(m, type) + TR_CASES];
-  while (entry !== 0 && m[entry + CS_TYPE] !== inner) {
-    entry = m[entry + CS_NEXT];
+function caseOfType(m: Compiler, type: u64, inner: u64): Case | null {
+  let entry: Case | null = typeRecord(m, type).cases;
+  while (entry !== null && entry.type !== inner) {
+    entry = entry.next;
   }
   return entry;
 }
 
 // The case that has this type, or one that may turn out to be the same.
-function caseLike(m: ref readonly u64[], type: u64, inner: u64): u64 {
-  let entry: u64 = caseOfType(m, type, inner);
-  if (entry === 0) {
-    entry = m[typeRecord(m, type) + TR_CASES];
-    while (entry !== 0 && !isSameType(m, m[entry + CS_TYPE], inner)) {
-      entry = m[entry + CS_NEXT];
+function caseLike(m: Compiler, type: u64, inner: u64): Case | null {
+  let entry: Case | null = caseOfType(m, type, inner);
+  if (entry === null) {
+    entry = typeRecord(m, type).cases;
+    while (entry !== null && !isSameType(m, entry.type, inner)) {
+      entry = entry.next;
     }
   }
-  const union: u64 = entry === 0 ? unionLike(m, type, inner) : 0;
+  const union: u64 = entry === null ? unionLike(m, type, inner) : 0;
   if (union !== 0) { // the one in the same place
-    let other: u64 = m[typeRecord(m, union) + TR_CASES];
-    entry = m[typeRecord(m, type) + TR_CASES];
-    while (m[other + CS_TYPE] !== inner) {
-      other = m[other + CS_NEXT];
-      entry = m[entry + CS_NEXT];
+    let other: Case | null = typeRecord(m, union).cases;
+    entry = typeRecord(m, type).cases;
+    while (other!.type !== inner) {
+      other = other!.next;
+      entry = entry!.next;
     }
   }
   return entry;
 }
 
 // The union where this case is written, if it may turn out to be the same as the other, or 0.
-function unionLike(m: ref readonly u64[], type: u64, inner: u64): u64 {
-  let link: u64 = m[typeRecord(m, inner) + TR_TEMPLATE] !== 0 ? 0 : m[typeRecord(m, inner) + TR_UNIONS];
-  while (link !== 0 && !isSameType(m, m[link + AR_TYPE], type)) {
-    link = m[link + AR_NEXT];
+function unionLike(m: Compiler, type: u64, inner: u64): u64 {
+  let link: TypeList | null = typeRecord(m, inner).template !== 0 ? null : typeRecord(m, inner).unions;
+  while (link !== null && !isSameType(m, link.type, type)) {
+    link = link.next;
   }
-  return link === 0 ? 0 : m[link + AR_TYPE];
+  return link === null ? 0 : link.type;
 }
 
 // ---------------------------------------------------------------- collections and functions
 
 // Map<key, value>, or Set<key> if value is 0.
-function collectionType(m: ref u64[], key: u64, value: u64, readable: u64): u64 throws Limit {
-  for (let i: u64 = m[G_TYPE_COUNT]; i > 0; i--) {
-    const other: u64 = m[m[G_TYPES] + i];
-    if (m[other + TR_KIND] === TR_COLLECTION && m[other + TR_ELEMENT] === key && m[other + TR_VALUES] === value
-      && m[other + TR_READONLY] === readable) {
+function collectionType(ref m: Compiler, key: u64, value: u64, readable: boolean): u64 throws Limit {
+  for (let i: u64 = u64(m.types.length) - 1; i > 0; i--) {
+    const other = m.types[i];
+    if (other.kind === TR_COLLECTION && other.element === key && other.values === value
+      && other.isReadonly === readable) {
       return i * TY_MANAGED;
     }
   }
   const type: u64 = try newType(ref m, TR_COLLECTION);
-  const record: u64 = typeRecord(m, type);
-  m[record + TR_ELEMENT] = key;
-  m[record + TR_VALUES] = value;
-  m[record + TR_READONLY] = readable;
-  m[record + TR_OPEN] = openBits(m, key) | openBits(m, value);
-  m[record + TR_DEPTH] = 1 + (depthOf(m, key) > depthOf(m, value) ? depthOf(m, key) : depthOf(m, value));
+  const record = typeRecord(m, type);
+  record.element = key;
+  record.values = value;
+  record.isReadonly = readable;
+  record.open = openBits(m, key) | openBits(m, value);
+  record.depth = 1 + (depthOf(m, key) > depthOf(m, value) ? depthOf(m, key) : depthOf(m, value));
   return type;
 }
 
 // The same, with arguments that must meet the limits.
-function collectionOf(m: ref u64[], name: u64, list: u64): u64 throws Rejected | Limit {
-  const key: u64 = m[list + AR_TYPE];
-  const keyAt: u64 = m[list + AR_AT];
+function collectionOf(ref m: Compiler, name: u64, list: TypeList): u64 throws Rejected | Limit {
+  const key: u64 = list.type;
+  const keyAt: u64 = list.at;
   try limitType(ref m, LIMITED_KEY, key, keyAt);
   let value: u64 = 0;
   if (name === W_MAP_TYPE) {
-    const second: u64 = m[list + AR_NEXT];
-    const at: u64 = m[second + AR_AT];
-    value = m[second + AR_TYPE];
+    const second = list.next!;
+    const at: u64 = second.at;
+    value = second.type;
     try limitType(ref m, LIMITED_NOT, value, at);
   }
-  return try collectionType(ref m, key, value, 0);
+  return try collectionType(ref m, key, value, false);
 }
 
 // The two functions have the same parameters and result.
-function sameShape(m: ref readonly u64[], a: u64, b: u64): boolean {
-  let x: u64 = m[a + F_PARAMS];
-  let y: u64 = m[b + F_PARAMS];
-  while (x !== 0 && y !== 0 && isSameType(m, m[x + Y_TYPE], m[y + Y_TYPE]) && m[x + Y_REF] === m[y + Y_REF]) {
-    x = m[x + Y_NEXT];
-    y = m[y + Y_NEXT];
+function sameShape(m: Compiler, a: Func, b: Func): boolean {
+  let x: Symbol | null = a.params;
+  let y: Symbol | null = b.params;
+  while (x !== null && y !== null && isSameType(m, x.type, y.type) && x.marked === y.marked) {
+    x = x.next;
+    y = y.next;
   }
-  return x === y && isSameType(m, m[a + F_RESULT], m[b + F_RESULT]); // both 0
+  return x === y && isSameType(m, a.result, b.result); // both 0
 }
 
 // The same, with exactly the same types.
-function equalShape(m: ref readonly u64[], a: u64, b: u64): boolean {
-  let x: u64 = m[a + F_PARAMS];
-  let y: u64 = m[b + F_PARAMS];
-  while (x !== 0 && y !== 0 && m[x + Y_TYPE] === m[y + Y_TYPE] && m[x + Y_REF] === m[y + Y_REF]) {
-    x = m[x + Y_NEXT];
-    y = m[y + Y_NEXT];
+function equalShape(m: Compiler, a: Func, b: Func): boolean {
+  let x: Symbol | null = a.params;
+  let y: Symbol | null = b.params;
+  while (x !== null && y !== null && x.type === y.type && x.marked === y.marked) {
+    x = x.next;
+    y = y.next;
   }
-  return x === y && m[a + F_RESULT] === m[b + F_RESULT]; // both 0
+  return x === y && a.result === b.result; // both 0
 }
 
-function hasName(m: ref readonly u64[], list: u64, name: u64): boolean {
-  for (let node: u64 = list; node !== 0; node = m[node + N_NEXT]) {
-    if (m[node + N_VALUE] === name) {
+function hasName(m: Compiler, list: Node | null, name: u64): boolean {
+  for (let node: Node | null = list; node !== null; node = node.next) {
+    if (node.value === name) {
       return true;
     }
   }
   return false;
 }
 
-function hasNames(m: ref readonly u64[], all: u64, list: u64): boolean {
-  for (let node: u64 = list; node !== 0; node = m[node + N_NEXT]) {
-    if (!hasName(m, all, m[node + N_VALUE])) {
+function hasNames(m: Compiler, all: Node | null, list: Node | null): boolean {
+  for (let node: Node | null = list; node !== null; node = node.next) {
+    if (!hasName(m, all, node.value)) {
       return false;
     }
   }
   return true;
 }
 
-function hasType(m: ref readonly u64[], list: u64, type: u64): boolean {
-  for (let link: u64 = list; link !== 0; link = m[link + AR_NEXT]) {
-    if (m[link + AR_TYPE] === type) {
+function hasType(m: Compiler, list: TypeList | null, type: u64): boolean {
+  for (let link: TypeList | null = list; link !== null; link = link.next) {
+    if (link.type === type) {
       return true;
     }
   }
   return false;
 }
 
-function hasTypes(m: ref readonly u64[], all: u64, list: u64): boolean {
-  for (let link: u64 = list; link !== 0; link = m[link + AR_NEXT]) {
-    if (!hasType(m, all, m[link + AR_TYPE])) {
+function hasTypes(m: Compiler, all: TypeList | null, list: TypeList | null): boolean {
+  for (let link: TypeList | null = list; link !== null; link = link.next) {
+    if (!hasType(m, all, link.type)) {
       return false;
     }
   }
   return true;
 }
 
-// The names after throws, which stay in N_NODE after they become a mask.
-function sameEffects(m: ref readonly u64[], a: u64, b: u64): boolean {
-  const x: u64 = m[a + F_BODY];
-  const y: u64 = m[b + F_BODY];
-  return ((m[a + F_USES_DECLARED] ^ m[b + F_USES_DECLARED]) & ~USES_PASSED) === 0 && hasNames(m, x, y) && hasNames(m, y, x)
-    && hasTypes(m, m[a + F_ERRORS], m[b + F_ERRORS]) && hasTypes(m, m[b + F_ERRORS], m[a + F_ERRORS])
-    && hasTypes(m, m[a + F_EFFECTS], m[b + F_EFFECTS]) && hasTypes(m, m[b + F_EFFECTS], m[a + F_EFFECTS]);
+// The names after throws, which stay in thrown after they become a mask.
+function sameEffects(m: Compiler, a: Func, b: Func): boolean {
+  const x = a.thrown;
+  const y = b.thrown;
+  return ((a.usesDeclared ^ b.usesDeclared) & ~USES_PASSED) === 0 && hasNames(m, x, y) && hasNames(m, y, x)
+    && hasTypes(m, a.errors, b.errors) && hasTypes(m, b.errors, a.errors)
+    && hasTypes(m, a.effects, b.effects) && hasTypes(m, b.effects, a.effects);
 }
 
-// The type written as f, whose names after throws are in F_BODY too, or an equal one.
-function functionType(m: ref u64[], f: u64): u64 throws Rejected | Limit {
-  m[f + F_BODY] = m[f + F_THROWS_DECLARED];
-  for (let i: u64 = m[G_TYPE_COUNT]; i > 0; i--) {
-    const other: u64 = m[m[G_TYPES] + i];
-    if (m[other + TR_KIND] === TR_FUNCTIONAL) {
-      const known: u64 = m[other + TR_FUNCTION];
-      if (m[known + F_KIND] === FUNCTION_TYPE && equalShape(m, known, f) && sameEffects(m, known, f)) {
+// The type written as f, or an equal one.
+function functionType(ref m: Compiler, ref f: Func): u64 throws Rejected | Limit {
+  for (let i: u64 = u64(m.types.length) - 1; i > 0; i--) {
+    const other = m.types[i];
+    if (other.kind === TR_FUNCTIONAL) {
+      const known = other.func!;
+      if (known.kind === FUNCTION_TYPE && equalShape(m, known, f) && sameEffects(m, known, f)) {
         return i * TY_MANAGED;
       }
     }
   }
   const type: u64 = try typeOfFunction(ref m, f);
-  m[f + F_TYPE] = type;
-  if (m[G_COMPLETE] !== 0) {
-    try checkSignature(ref m, f);
+  f.type = type;
+  if (m.complete !== 0) {
+    try checkSignature(ref m, ref f);
   }
   return type;
 }
 
 // A type for the values of this function only.
-function typeOfFunction(m: ref u64[], f: u64): u64 throws Limit {
+function typeOfFunction(ref m: Compiler, f: Func): u64 throws Limit {
   const type: u64 = try newType(ref m, TR_FUNCTIONAL);
-  const record: u64 = typeRecord(m, type);
-  m[record + TR_FUNCTION] = f;
-  let depth: u64 = depthOf(m, m[f + F_RESULT]);
-  let open: u64 = openBits(m, m[f + F_RESULT]) | (m[f + F_ERRORS] !== 0 || m[f + F_EFFECTS] !== 0 ? CITES : 0);
-  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
-    const inner: u64 = m[parameter + Y_TYPE];
+  const record = typeRecord(m, type);
+  record.func = f;
+  let depth: u64 = depthOf(m, f.result);
+  let open: u64 = openBits(m, f.result) | (f.errors !== null || f.effects !== null ? CITES : 0);
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    const inner: u64 = parameter.type;
     open = open | openBits(m, inner);
     if (!isLinear(inner) && depthOf(m, inner) > depth) {
       depth = depthOf(m, inner);
     }
   }
-  m[record + TR_DEPTH] = depth + 1;
-  m[record + TR_OPEN] = open;
+  record.depth = depth + 1;
+  record.open = open;
   return type;
 }
 
-function functionOf(m: ref readonly u64[], type: u64): u64 {
-  return m[typeRecord(m, withoutNull(type)) + TR_FUNCTION];
+function functionOf(m: Compiler, type: u64): Func | null {
+  return typeRecord(m, withoutNull(type)).func;
 }
 
 // ---------------------------------------------------------------- generic types
 
 const MAX_TYPE_DEPTH: u64 = 64;
 
-function sameTypes(m: ref readonly u64[], a: u64, b: u64): boolean {
-  let x: u64 = a;
-  let y: u64 = b;
-  while (x !== 0 && y !== 0 && m[x + AR_TYPE] === m[y + AR_TYPE]) {
-    x = m[x + AR_NEXT];
-    y = m[y + AR_NEXT];
+function sameTypes(m: Compiler, a: TypeList | null, b: TypeList | null): boolean {
+  let x: TypeList | null = a;
+  let y: TypeList | null = b;
+  while (x !== null && y !== null && x.type === y.type) {
+    x = x.next;
+    y = y.next;
   }
   return x === y;
 }
 
 // The generic type with these arguments. The name is at this position.
-function instanceOf(m: ref u64[], generic: u64, list: u64, at: u64): u64 throws Rejected | Limit {
-  const record: u64 = typeRecord(m, generic);
-  const name: u64 = m[record + TR_NAME];
-  const parameters: u64 = m[record + TR_PARAMETERS];
-  if (parameters !== 0 && sameTypes(m, parameters, list) && m[record + TR_KIND] !== TR_NAMED) {
+function instanceOf(ref m: Compiler, generic: u64, list: TypeList | null, at: u64): u64 throws Rejected | Limit {
+  const record = typeRecord(m, generic);
+  const name: u64 = record.name;
+  const parameters = record.parameters;
+  if (parameters !== null && sameTypes(m, parameters, list) && record.kind !== TR_NAMED) {
     return generic;
   }
-  for (let i: u64 = m[G_TYPE_COUNT]; i > 0; i--) {
-    const other: u64 = m[m[G_TYPES] + i];
-    if (m[other + TR_TEMPLATE] === generic && sameTypes(m, m[other + TR_ARGUMENTS], list)) {
+  for (let i: u64 = u64(m.types.length) - 1; i > 0; i--) {
+    const other = m.types[i];
+    if (other.template === generic && sameTypes(m, other.arguments, list)) {
       return i * TY_MANAGED;
     }
   }
   let depth: u64 = 0;
   let open: u64 = 0;
-  for (let link: u64 = list; link !== 0; link = m[link + AR_NEXT]) {
-    const inner: u64 = m[link + AR_TYPE];
+  for (let link: TypeList | null = list; link !== null; link = link.next) {
+    const inner: u64 = link.type;
     open = open | openBits(m, inner);
     if (depthOf(m, inner) > depth) {
       depth = depthOf(m, inner);
@@ -546,202 +544,202 @@ function instanceOf(m: ref u64[], generic: u64, list: u64, at: u64): u64 throws 
   if (depth >= MAX_TYPE_DEPTH) {
     try reject(ref m, 318, at, "%1n leads to types inside types without end", name, 0, 0);
   }
-  if (m[record + TR_KIND] === TR_NAMED) {
-    const alias: u64 = m[record + TR_ALIAS];
+  if (record.kind === TR_NAMED) {
+    const alias: u64 = record.alias;
     if (alias === 0) {
       try reject(ref m, 318, at, "%1n is another name for a type that contains %1n itself", name, 0, 0);
     }
     try limitTypes(ref m, parameters, list);
     return try substitute(ref m, alias, parameters, list, at);
   }
-  const kind: u64 = m[record + TR_KIND];
+  const kind: u64 = record.kind;
   const type: u64 = try newType(ref m, kind);
-  const added: u64 = typeRecord(m, type);
-  m[added + TR_NAME] = name;
-  m[added + TR_AT] = at;
-  m[added + TR_DECLARED] = m[record + TR_DECLARED];
-  m[added + TR_TEMPLATE] = generic;
-  m[added + TR_ARGUMENTS] = list;
-  m[added + TR_DEPTH] = depth + 1;
-  m[added + TR_OPEN] = open;
-  m[added + TR_WAITS] = m[G_WAITING];
-  m[G_WAITING] = type;
+  const added = typeRecord(m, type);
+  added.name = name;
+  added.at = at;
+  added.declared = record.declared;
+  added.template = generic;
+  added.arguments = list;
+  added.depth = depth + 1;
+  added.open = open;
+  added.waits = m.waiting;
+  m.waiting = type;
   try completeTypes(ref m);
   return type;
 }
 
 // Gives fields or cases to the types made from generic ones, once everything was read.
-function completeTypes(m: ref u64[]): void throws Rejected | Limit {
-  if (m[G_COMPLETE] !== 1) {
+function completeTypes(ref m: Compiler): void throws Rejected | Limit {
+  if (m.complete !== 1) {
     return;
   }
-  m[G_COMPLETE] = 2; // not again from inside
+  m.complete = 2; // not again from inside
   let first: boolean = true;
-  while (first || m[G_WAITING] !== 0 || m[G_LIMITS] !== 0) {
+  while (first || m.waiting !== 0 || m.limits !== null) {
     first = false;
-    while (m[G_WAITING] !== 0) {
-      const type: u64 = m[G_WAITING];
-      const record: u64 = typeRecord(m, type);
-      m[G_WAITING] = m[record + TR_WAITS];
-      try completeType(ref m, record);
+    while (m.waiting !== 0) {
+      const type: u64 = m.waiting;
+      const record = typeRecord(m, type);
+      m.waiting = record.waits;
+      try completeType(ref m, ref record);
     }
     try placeFields(ref m);
     try compareLimits(ref m); // which may need other types
   }
-  m[G_COMPLETE] = 1;
+  m.complete = 1;
 }
 
-function completeType(m: ref u64[], record: u64): void throws Rejected | Limit {
-  const generic: u64 = typeRecord(m, m[record + TR_TEMPLATE]);
-  const at: u64 = m[record + TR_AT];
-  const parameters: u64 = m[generic + TR_PARAMETERS];
-  const list: u64 = m[record + TR_ARGUMENTS];
-  if (m[generic + TR_DECLARED] === 0) {
+function completeType(ref m: Compiler, ref record: TypeRecord): void throws Rejected | Limit {
+  const generic = typeRecord(m, record.template);
+  const at: u64 = record.at;
+  const parameters = generic.parameters;
+  const list = record.arguments;
+  if (!generic.declared) {
     return; // placeFields rejects it
   }
-  m[record + TR_DECLARED] = 1;
+  record.declared = true;
   try limitTypes(ref m, parameters, list);
-  if (m[generic + TR_KIND] === TR_INTERFACE) {
-    try copyFields(ref m, generic, record, parameters, list, at);
+  if (generic.kind === TR_INTERFACE) {
+    try copyFields(ref m, generic, ref record, parameters, list, at);
     return;
   }
-  let last: u64 = 0;
-  for (let entry: u64 = m[generic + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
-    const written: u64 = m[entry + CS_AT];
-    let inner: u64 = m[entry + CS_TYPE];
-    const name: u64 = inner === 0 ? m[entry + CS_NAME] : 0; // of a union, checkUnion finds it
-    if (inner !== 0 && m[typeRecord(m, inner) + TR_NAME] === 0) { // written inside the union
-      const from: u64 = typeRecord(m, inner);
+  let last: Case | null = null;
+  for (let entry: Case | null = generic.cases; entry !== null; entry = entry.next) {
+    const written: u64 = entry.at;
+    let inner: u64 = entry.type;
+    const name: u64 = inner === 0 ? entry.name : 0; // of a union, checkUnion finds it
+    if (inner !== 0 && typeRecord(m, inner).name === 0) { // written inside the union
+      const from = typeRecord(m, inner);
       inner = try newType(ref m, TR_INTERFACE);
-      const made: u64 = typeRecord(m, inner);
-      m[made + TR_DECLARED] = 1;
-      m[made + TR_OPEN] = m[record + TR_OPEN];
-      m[made + TR_FIRST] = m[from + TR_FIRST];
-      m[made + TR_LAST] = m[from + TR_LAST];
-      try copyFields(ref m, from, made, parameters, list, at);
+      const made = typeRecord(m, inner);
+      made.declared = true;
+      made.open = record.open;
+      made.first = from.first;
+      made.last = from.last;
+      try copyFields(ref m, from, ref made, parameters, list, at);
     } else if (inner !== 0) {
       inner = try substitute(ref m, inner, parameters, list, at);
     }
-    last = try appendCase(ref m, record, last, name, inner, written);
+    last = try appendCase(ref m, ref record, ref last, name, inner, written);
   }
 }
 
-function copyFields(m: ref u64[], from: u64, record: u64, parameters: u64, list: u64, at: u64): void throws Rejected | Limit {
-  let last: u64 = 0;
-  for (let field: u64 = m[from + TR_FIELDS]; field !== 0; field = m[field + FD_NEXT]) {
-    const copy: u64 = try take(ref m, FD_SIZE);
-    for (let i: u64 = 0; i < FD_SIZE; i++) {
-      m[copy + i] = m[field + i];
-    }
-    m[copy + FD_NEXT] = 0;
-    const type: u64 = m[field + FD_TYPE];
-    m[copy + FD_TYPE] = try substitute(ref m, type, parameters, list, at);
-    if (last === 0) {
-      m[record + TR_FIELDS] = copy;
+function copyFields(ref m: Compiler, from: TypeRecord, ref record: TypeRecord, parameters: TypeList | null, list: TypeList | null, at: u64): void throws Rejected | Limit {
+  let last: Field | null = null;
+  for (let field: Field | null = from.fields; field !== null; field = field.next) {
+    const copy = blankField();
+    copy.name = field.name;
+    copy.isReadonly = field.isReadonly;
+    copy.offset = field.offset;
+    copy.at = field.at;
+    copy.optional = field.optional;
+    const type: u64 = field.type;
+    copy.type = try substitute(ref m, type, parameters, list, at);
+    if (last === null) {
+      record.fields = copy;
     } else {
-      m[last + FD_NEXT] = copy;
+      last.next = copy;
     }
     last = copy;
   }
 }
 
 // The type with the arguments in place of the parameters, or a hole for those still without one.
-function substitute(m: ref u64[], type: u64, parameters: u64, list: u64, at: u64): u64 throws Rejected | Limit {
-  if (!isOpen(m, type) && (m[G_RELAX] === 0 || !cites(m, type))) {
+function substitute(ref m: Compiler, type: u64, parameters: TypeList | null, list: TypeList | null, at: u64): u64 throws Rejected | Limit {
+  if (!isOpen(m, type) && (m.relax === 0 || !cites(m, type))) {
     return type;
   }
   if (isNullable(type)) {
     const base: u64 = withoutNull(type);
     return withNull(try substitute(ref m, base, parameters, list, at));
   }
-  const record: u64 = typeRecord(m, type);
-  const kind: u64 = m[record + TR_KIND];
+  const record = typeRecord(m, type);
+  const kind: u64 = record.kind;
   if (kind === TR_PARAMETER) {
-    let argument: u64 = list;
-    for (let parameter: u64 = parameters; parameter !== 0 && argument !== 0; parameter = m[parameter + AR_NEXT]) {
-      if (m[parameter + AR_TYPE] === type) {
-        return m[argument + AR_TYPE] === 0 ? try holeType(ref m) : m[argument + AR_TYPE];
+    let argument: TypeList | null = list;
+    for (let parameter: TypeList | null = parameters; parameter !== null && argument !== null; parameter = parameter.next) {
+      if (parameter.type === type) {
+        return argument.type === 0 ? try holeType(ref m) : argument.type;
       }
-      argument = m[argument + AR_NEXT];
+      argument = argument.next;
     }
     return type;
   }
   if (kind === TR_ARRAY) {
-    const readable: u64 = m[record + TR_READONLY];
-    const inner: u64 = m[record + TR_ELEMENT];
+    const readable: boolean = record.isReadonly;
+    const inner: u64 = record.element;
     const element: u64 = try substitute(ref m, inner, parameters, list, at);
     return try arrayType(ref m, element, readable);
   }
   if (kind === TR_COLLECTION) {
-    const readable: u64 = m[record + TR_READONLY];
-    const inner: u64 = m[record + TR_ELEMENT];
-    const second: u64 = m[record + TR_VALUES];
+    const readable: boolean = record.isReadonly;
+    const inner: u64 = record.element;
+    const second: u64 = record.values;
     const key: u64 = try substitute(ref m, inner, parameters, list, at);
     const value: u64 = try substitute(ref m, second, parameters, list, at);
     return try collectionType(ref m, key, value, readable);
   }
   if (kind === TR_FUNCTIONAL) {
-    const f: u64 = m[record + TR_FUNCTION];
-    if (m[f + F_KIND] !== FUNCTION_TYPE) {
+    const f = record.func!;
+    if (f.kind !== FUNCTION_TYPE) {
       return type;
     }
-    const copy: u64 = try copySignature(ref m, f, parameters, list, at);
-    if (m[G_RELAX] !== 0 && (m[f + F_ERRORS] !== 0 || m[f + F_EFFECTS] !== 0)) {
+    const copy = try copySignature(ref m, ref f, parameters, list, at);
+    if (m.relax !== 0 && (f.errors !== null || f.effects !== null)) {
       return try relaxedFunction(ref m, copy, f);
     }
-    m[copy + F_KIND] = FUNCTION_TYPE;
-    m[copy + F_THROWS_DECLARED] = m[f + F_BODY]; // still names
-    return try functionType(ref m, copy);
+    copy.kind = FUNCTION_TYPE;
+    copy.thrown = f.thrown;
+    return try functionType(ref m, ref copy);
   }
-  const generic: u64 = m[record + TR_TEMPLATE] !== 0 ? m[record + TR_TEMPLATE] : type;
-  if (m[typeRecord(m, generic) + TR_PARAMETERS] === 0) { // a case written inside a generic union
+  const generic: u64 = record.template !== 0 ? record.template : type;
+  if (typeRecord(m, generic).parameters === null) { // a case written inside a generic union
     return type;
   }
-  let mine: u64 = m[record + TR_TEMPLATE] !== 0 ? m[record + TR_ARGUMENTS] : m[record + TR_PARAMETERS];
-  const start: u64 = try take(ref m, 1);
-  let last: u64 = 0;
-  while (mine !== 0) {
-    const inner: u64 = m[mine + AR_TYPE];
-    const place: u64 = m[mine + AR_AT];
+  let mine: TypeList | null = record.template !== 0 ? record.arguments : record.parameters;
+  const start = blankTypeListEnds();
+  while (mine !== null) {
+    const inner: u64 = mine.type;
+    const place: u64 = mine.at;
     const other: u64 = try substitute(ref m, inner, parameters, list, at);
-    last = try appendType(ref m, start, last, other, place);
-    mine = m[mine + AR_NEXT];
+    try appendType(ref m, ref start, other, place);
+    mine = mine.next;
   }
-  const made: u64 = m[start];
+  const made = start.first;
   return try instanceOf(ref m, generic, made, at);
 }
 
 // A record with the parameters and the result of a function, with these arguments in place.
-function copySignature(m: ref u64[], f: u64, parameters: u64, list: u64, at: u64): u64 throws Rejected | Limit {
-  const copy: u64 = try take(ref m, F_SIZE);
-  const result: u64 = m[f + F_RESULT];
-  m[copy + F_NAME] = m[f + F_NAME];
-  m[copy + F_AT] = m[f + F_AT];
-  m[copy + F_COUNT] = m[f + F_COUNT];
-  m[copy + F_LIBRARY] = m[f + F_LIBRARY];
-  m[copy + F_HAS_THROWS] = 1;
-  m[copy + F_HAS_USES] = 1;
-  m[copy + F_USES_DECLARED] = m[f + F_USES_DECLARED];
-  m[copy + F_ERRORS] = m[f + F_ERRORS];
-  m[copy + F_EFFECTS] = m[f + F_EFFECTS];
-  m[copy + F_RESULT] = result === TY_EXIT ? result : try substitute(ref m, result, parameters, list, at);
-  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
-    const symbol: u64 = try take(ref m, Y_SIZE);
-    const type: u64 = m[parameter + Y_TYPE];
-    m[symbol + Y_TYPE] = try substitute(ref m, type, parameters, list, at);
-    m[symbol + Y_NAME] = m[parameter + Y_NAME];
-    m[symbol + Y_NODE] = m[parameter + Y_NODE];
-    m[symbol + Y_AT] = m[parameter + Y_AT];
-    m[symbol + Y_REF] = m[parameter + Y_REF];
-    m[symbol + Y_CONST] = m[parameter + Y_CONST];
-    m[symbol + Y_REG] = NONE;
-    const last: u64 = m[copy + F_SCOPE];
-    if (last === 0) {
-      m[copy + F_PARAMS] = symbol;
+function copySignature(ref m: Compiler, ref f: Func, parameters: TypeList | null, list: TypeList | null, at: u64): Func throws Rejected | Limit {
+  const copy = blankFunc();
+  const result: u64 = f.result;
+  copy.name = f.name;
+  copy.at = f.at;
+  copy.count = f.count;
+  copy.library = f.library;
+  copy.hasThrows = true;
+  copy.hasUses = true;
+  copy.usesDeclared = f.usesDeclared;
+  copy.errors = f.errors;
+  copy.effects = f.effects;
+  copy.result = result === TY_EXIT ? result : try substitute(ref m, result, parameters, list, at);
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    const symbol = blankSymbol();
+    const type: u64 = parameter.type;
+    symbol.type = try substitute(ref m, type, parameters, list, at);
+    symbol.name = parameter.name;
+    symbol.token = parameter.token;
+    symbol.at = parameter.at;
+    symbol.marked = parameter.marked;
+    symbol.constant = parameter.constant;
+    symbol.reg = NONE;
+    const last = copy.scope;
+    if (last === null) {
+      copy.params = symbol;
     } else {
-      m[last + Y_NEXT] = symbol;
+      last.next = symbol;
     }
-    m[copy + F_SCOPE] = symbol;
+    copy.scope = symbol;
   }
   return copy;
 }
@@ -750,73 +748,73 @@ function copySignature(m: ref u64[], f: u64, parameters: u64, list: u64, at: u64
 
 // Each argument must meet the limit of its parameter. They are compared when all types have
 // fields.
-function limitTypes(m: ref u64[], parameters: u64, list: u64): void throws Limit {
-  let argument: u64 = list;
-  for (let parameter: u64 = parameters; parameter !== 0; parameter = m[parameter + AR_NEXT]) {
-    const added: u64 = try take(ref m, LM_SIZE);
-    m[added + LM_NEXT] = m[G_LIMITS];
-    m[added + LM_PARAMETER] = typeRecord(m, m[parameter + AR_TYPE]);
-    m[added + LM_TYPE] = m[argument + AR_TYPE];
-    m[added + LM_AT] = m[argument + AR_AT];
-    m[added + LM_PARAMETERS] = parameters;
-    m[added + LM_LIST] = list;
-    m[G_LIMITS] = added;
-    argument = m[argument + AR_NEXT];
+function limitTypes(ref m: Compiler, parameters: TypeList | null, list: TypeList | null): void throws Limit {
+  let argument: TypeList | null = list;
+  for (let parameter: TypeList | null = parameters; parameter !== null; parameter = parameter.next) {
+    const added = blankLimitCheck();
+    added.next = m.limits;
+    added.parameter = typeRecord(m, parameter.type);
+    added.type = argument!.type;
+    added.at = argument!.at;
+    added.parameters = parameters;
+    added.list = list;
+    m.limits = added;
+    argument = argument!.next;
   }
 }
 
 // The same for a predefined limit.
-function limitType(m: ref u64[], limited: u64, type: u64, at: u64): void throws Rejected | Limit {
-  const record: u64 = try take(ref m, TR_SIZE);
-  const added: u64 = try take(ref m, LM_SIZE);
-  m[record + TR_LIMIT] = limited;
-  m[added + LM_NEXT] = m[G_LIMITS];
-  m[added + LM_PARAMETER] = record;
-  m[added + LM_TYPE] = type;
-  m[added + LM_AT] = at;
-  m[G_LIMITS] = added;
-  if (m[G_COMPLETE] === 1) {
+function limitType(ref m: Compiler, limited: u64, type: u64, at: u64): void throws Rejected | Limit {
+  const record = blankTypeRecord();
+  const added = blankLimitCheck();
+  record.limit = limited;
+  added.next = m.limits;
+  added.parameter = record;
+  added.type = type;
+  added.at = at;
+  m.limits = added;
+  if (m.complete === 1) {
     try compareLimits(ref m);
   }
 }
 
-function compareLimits(m: ref u64[]): void throws Rejected | Limit {
-  let first: u64 = 0; // the first of the program is the last of the list
-  while (m[G_LIMITS] !== 0) {
-    const entry: u64 = m[G_LIMITS];
-    m[G_LIMITS] = m[entry + LM_NEXT];
-    if (m[entry + LM_PARAMETERS] !== 0) {
-      const record: u64 = m[entry + LM_PARAMETER];
-      const all: u64 = m[entry + LM_PARAMETERS];
-      const list: u64 = m[entry + LM_LIST];
-      const at: u64 = m[entry + LM_AT];
-      m[entry + LM_PARAMETER] = try limitWith(ref m, record, all, list, at);
+function compareLimits(ref m: Compiler): void throws Rejected | Limit {
+  let first: LimitCheck | null = null; // the first of the program is the last of the list
+  while (m.limits !== null) {
+    const entry = m.limits!;
+    m.limits = entry.next;
+    if (entry.parameters !== null) {
+      const record = entry.parameter!;
+      const all = entry.parameters;
+      const list = entry.list;
+      const at: u64 = entry.at;
+      entry.parameter = try limitWith(ref m, record, all, list, at);
     }
-    if (!meets(m, m[entry + LM_TYPE], m[entry + LM_PARAMETER])) {
+    if (!meets(m, entry.type, entry.parameter!)) {
       first = entry;
     }
   }
-  if (first !== 0) {
+  if (first !== null) {
     try rejectLimit(ref m, first);
   }
 }
 
-function rejectLimit(m: ref u64[], entry: u64): void throws Rejected {
-  const type: u64 = m[entry + LM_TYPE];
-  const record: u64 = m[entry + LM_PARAMETER];
-  const at: u64 = m[entry + LM_AT];
-  const limited: u64 = m[record + TR_LIMIT];
+function rejectLimit(ref m: Compiler, entry: LimitCheck): void throws Rejected {
+  const type: u64 = entry.type;
+  const record = entry.parameter!;
+  const at: u64 = entry.at;
+  const limited: u64 = record.limit;
   if (isNullable(type) || limitOf(m, type) === LIMITED_NULLABLE) {
     try reject(ref m, 319, at, "%1t may be `null`, and only a parameter with `extends Nullable` accepts that", type, 0, 0);
   }
   if (limited === LIMITED_FIELDS) {
-    let field: u64 = m[record + TR_FIELDS];
-    while (field !== 0 && hasField(m, type, field)) {
-      field = m[field + FD_NEXT];
+    let field: Field | null = record.fields;
+    while (field !== null && hasField(m, type, field)) {
+      field = field.next;
     }
-    const name: u64 = m[field + FD_NAME];
-    const wanted: u64 = m[field + FD_TYPE];
-    const fixed: boolean = m[field + FD_READONLY] !== 0;
+    const name: u64 = field!.name;
+    const wanted: u64 = field!.type;
+    const fixed: boolean = field!.isReadonly;
     try reject(ref m, 319, at, fixed ? "%1t has no field %2n of type %3t, which the limit requires"
       : "%1t has no field %2n of type %3t that can be written, which the limit requires", type, name, wanted);
   }
@@ -827,11 +825,11 @@ function rejectLimit(m: ref u64[], entry: u64): void throws Rejected {
 }
 
 // The values of the type have this field, and it can be changed if the limit says so.
-function hasField(m: ref readonly u64[], type: u64, wanted: u64): boolean {
+function hasField(m: Compiler, type: u64, wanted: Field): boolean {
   const kind: u64 = kindOf(m, type);
   if (kind === TR_UNION) {
-    for (let entry: u64 = m[typeRecord(m, type) + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
-      if (!hasField(m, m[entry + CS_TYPE], wanted)) {
+    for (let entry: Case | null = typeRecord(m, type).cases; entry !== null; entry = entry.next) {
+      if (!hasField(m, entry.type, wanted)) {
         return false;
       }
     }
@@ -840,14 +838,14 @@ function hasField(m: ref readonly u64[], type: u64, wanted: u64): boolean {
   if (kind !== TR_INTERFACE && (kind !== TR_PARAMETER || limitOf(m, type) !== LIMITED_FIELDS)) {
     return false;
   }
-  const field: u64 = fieldNamed(m, type, m[wanted + FD_NAME]);
-  return field !== 0 && m[field + FD_TYPE] === m[wanted + FD_TYPE] && (m[field + FD_READONLY] === 0 || m[wanted + FD_READONLY] !== 0);
+  const field = fieldNamed(m, type, wanted.name);
+  return field !== null && field.type === wanted.type && (!field.isReadonly || wanted.isReadonly);
 }
 
 // The type meets the limit of the parameter with this record.
-function meets(m: ref readonly u64[], type: u64, record: u64): boolean {
-  const limited: u64 = m[record + TR_LIMIT];
-  if (limited === LIMITED_NULLABLE || type === m[G_HOLE]) {
+function meets(m: Compiler, type: u64, record: TypeRecord): boolean {
+  const limited: u64 = record.limit;
+  if (limited === LIMITED_NULLABLE || type === m.hole) {
     return true;
   }
   if (isNullable(type) || limitOf(m, type) === LIMITED_NULLABLE) {
@@ -857,11 +855,11 @@ function meets(m: ref readonly u64[], type: u64, record: u64): boolean {
     return true;
   }
   if (limited === LIMITED_FIELDS) {
-    let field: u64 = m[record + TR_FIELDS];
-    while (field !== 0 && hasField(m, type, field)) {
-      field = m[field + FD_NEXT];
+    let field: Field | null = record.fields;
+    while (field !== null && hasField(m, type, field)) {
+      field = field.next;
     }
-    return field === 0;
+    return field === null;
   }
   if (limited === LIMITED_ERROR || limited === LIMITED_EFFECT) { // no type is a list of them
     return false;

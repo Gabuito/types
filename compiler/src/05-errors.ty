@@ -5,117 +5,117 @@
 // is caught; one without fields is a constant.
 
 // After the parser: gives the errors their tags, and makes the union if some catch needs it.
-function placeErrors(m: ref u64[]): void throws Limit {
-  let union: u64 = 0;
-  let last: u64 = 0;
-  if (m[G_CATCHES] !== 0) {
-    m[G_CAUGHT_TYPE] = try newType(ref m, TR_UNION);
-    union = typeRecord(m, m[G_CAUGHT_TYPE]);
-    m[union + TR_NAME] = m[G_CATCHES]; // for the messages
-    m[union + TR_TAG] = W_KIND;
-    m[union + TR_LIMIT] = LIMITED_ERROR;
+function placeErrors(ref m: Compiler): void throws Limit {
+  let union: TypeRecord | null = null;
+  let last: Case | null = null;
+  if (m.catches !== 0) {
+    m.caughtType = try newType(ref m, TR_UNION);
+    union = typeRecord(m, m.caughtType);
+    union.name = m.catches; // for the messages
+    union.tag = W_KIND;
+    union.limit = LIMITED_ERROR;
   }
-  for (let name: u64 = 1; name <= m[G_NAME_COUNT]; name++) {
+  for (let name: u64 = 1; name < u64(m.names.length); name++) {
     const error: u64 = errorNumber(m, name);
     if (error !== 0) {
-      m[m[G_NAMES] + name * NM_SIZE + NM_LITERAL] = error;
-      const symbol: u64 = globalSymbol(m, name);
-      let type: u64 = symbol === 0 || m[symbol + Y_KIND] !== SY_ERROR ? 0 : m[symbol + Y_TYPE];
-      if (type !== 0 || union !== 0) {
+      m.names[name].literal = error;
+      const symbol = globalSymbol(m, name);
+      let type: u64 = symbol === null || symbol.kind !== SY_ERROR ? 0 : symbol.type;
+      if (type !== 0 || union !== null) {
         if (type === 0) {
           type = try newType(ref m, TR_INTERFACE);
-          const record: u64 = typeRecord(m, type);
-          m[record + TR_NAME] = name;
-          m[record + TR_DECLARED] = 1;
-          m[record + TR_LIMIT] = LIMITED_ERROR;
+          const record = typeRecord(m, type);
+          record.name = name;
+          record.declared = true;
+          record.limit = LIMITED_ERROR;
         }
-        const tag: u64 = try take(ref m, FD_SIZE);
-        m[tag + FD_NAME] = W_KIND;
-        m[tag + FD_TYPE] = try singleLiteral(ref m, name);
-        m[tag + FD_READONLY] = 1;
-        m[tag + FD_NEXT] = m[typeRecord(m, type) + TR_FIELDS];
-        m[typeRecord(m, type) + TR_FIELDS] = tag;
+        const tag = blankField();
+        tag.name = W_KIND;
+        tag.type = try singleLiteral(ref m, name);
+        tag.isReadonly = true;
+        tag.next = typeRecord(m, type).fields;
+        typeRecord(m, type).fields = tag;
       }
-      if (union !== 0) {
-        last = try appendCase(ref m, union, last, name, type, 0);
+      if (union !== null) {
+        last = try appendCase(ref m, ref union, ref last, name, type, 0);
       }
     }
   }
 }
 
-function isError(m: ref readonly u64[], type: u64): boolean {
-  return m[typeRecord(m, type) + TR_LIMIT] === LIMITED_ERROR;
+function isError(m: Compiler, type: u64): boolean {
+  return typeRecord(m, type).limit === LIMITED_ERROR;
 }
 
 // throw new NotFound({ path })
-function checkThrow(m: ref u64[], n: u64): void throws Rejected | Limit {
-  if (m[n + N_FLAG] !== 0) {
-    try checkRethrow(ref m, n);
+function checkThrow(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  if (n.flag !== 0) {
+    try checkRethrow(ref m, ref n);
     return;
   }
   const error: u64 = try errorOf(ref m, n);
-  m[n + N_D] = 1 << error;
-  const symbol: u64 = globalSymbol(m, m[n + N_VALUE]);
-  const type: u64 = symbol === 0 || m[symbol + Y_KIND] !== SY_ERROR ? 0 : m[symbol + Y_TYPE];
-  let object: u64 = m[n + N_A];
+  n.extra = 1 << error;
+  const symbol = globalSymbol(m, n.value);
+  const type: u64 = symbol === null || symbol.kind !== SY_ERROR ? 0 : symbol.type;
+  let object: Node | null = n.first;
   if (type !== 0) {
-    if (object === 0) { // says which field is missing
+    if (object === null) { // says which field is missing
       object = try made(ref m, n, E_OBJECT, 0);
-      m[n + N_A] = object;
+      n.first = object;
     }
-    try checkAs(ref m, object, type);
-    if (m[G_IN_TRY] !== 0) {
-      const thrown: u64 = m[G_THROWN];
+    try checkAs(ref m, ref object, type);
+    if (m.inTry !== 0) {
+      const thrown = m.thrown;
       try flows(ref m, FLOW_ASSIGN, object, thrown);
     }
-  } else if (object !== 0) {
+  } else if (object !== null) {
     try rejectNode(ref m, 311, n, "%1n has no fields, so nothing goes between the parentheses", 0, 0);
   }
-  const errors: u64 = m[n + N_D];
+  const errors: u64 = n.extra;
   throwsHere(ref m, errors);
 }
 
 // throw e
-function checkRethrow(m: ref u64[], n: u64): void throws Rejected | Limit {
-  const name: u64 = m[n + N_A];
-  const symbol: u64 = find(m, m[name + N_VALUE]);
-  if (symbol === 0 || m[symbol + Y_CAUGHT] === 0) {
-    const isDeclared: boolean = symbol !== 0 && m[symbol + Y_KIND] === SY_ERROR;
+function checkRethrow(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  const name = n.first!;
+  const symbol = find(m, name.value);
+  if (symbol === null || !symbol.caught) {
+    const isDeclared: boolean = symbol !== null && symbol.kind === SY_ERROR;
     try rejectNode(ref m, 302, name, isDeclared ? "%1n is an error: write `throw new %1m(...)`"
       : "only the error that a `catch` received can be thrown again, and %1n is not that", 0, 0);
   }
-  m[G_ALLOWED] = name;
-  try checkExpression(ref m, name, 0);
+  m.allowed = name;
+  try checkExpression(ref m, ref name, 0);
   let errors: u64 = 0;
   let order: u64 = 0;
-  for (let entry: u64 = m[typeRecord(m, m[symbol + Y_TYPE]) + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {
-    if (isPossible(m, symbol, order)) {
-      errors = errors | 1 << errorNumber(m, m[entry + CS_NAME]);
+  for (let entry: Case | null = typeRecord(m, symbol!.type).cases; entry !== null; entry = entry.next) {
+    if (isPossible(m, symbol!, order)) {
+      errors = errors | 1 << errorNumber(m, entry.name);
     }
     order++;
   }
-  m[n + N_D] = errors;
-  if (m[G_IN_TRY] !== 0) {
-    const thrown: u64 = m[G_THROWN];
-    m[name + N_TYPE] = m[symbol + Y_TYPE];
+  n.extra = errors;
+  if (m.inTry !== 0) {
+    const thrown = m.thrown;
+    name.type = symbol!.type;
     try flows(ref m, FLOW_ASSIGN, name, thrown);
   }
   throwsHere(ref m, errors);
 }
 
-// What the name of a catch hides: a variable, constant or function declared outside, or 0.
-function hiddenBy(m: ref readonly u64[], caught: u64): u64 {
-  let other: u64 = caught;
-  while (other !== 0 && m[other + Y_CAUGHT] !== 0) {
-    other = m[other + Y_OUTER];
+// What the name of a catch hides: a variable, constant or function declared outside, or null.
+function hiddenBy(m: Compiler, caught: Symbol | null): Symbol | null {
+  let other: Symbol | null = caught;
+  while (other !== null && other.caught) {
+    other = other.outer;
   }
-  return other !== 0 ? other : globalSymbol(m, m[caught + Y_NAME]);
+  return other !== null ? other : globalSymbol(m, caught!.name);
 }
 
-function rejectCaught(m: ref u64[], n: u64, caught: u64): void throws Rejected {
-  const other: u64 = hiddenBy(m, caught);
-  if (other !== 0) {
-    const line: u64 = m[other + Y_AT];
+function rejectCaught(ref m: Compiler, n: Node, caught: Symbol | null): void throws Rejected {
+  const other = hiddenBy(m, caught);
+  if (other !== null) {
+    const line: u64 = other.at;
     relate(ref m, other);
     try rejectNode(ref m, 302, n, "in this `catch`, %1n is the error and hides the %1n declared on line %2l: give one of them another name", line, 0);
   }
@@ -124,97 +124,97 @@ function rejectCaught(m: ref u64[], n: u64, caught: u64): void throws Rejected {
 
 // In Types-1 the name of a catch was not a variable, so e.name was a member of an e declared
 // outside. Such a program must not change in silence.
-function checkHidden(m: ref u64[], n: u64, name: u64): void throws Rejected {
-  const caught: u64 = m[n + N_KIND] === E_NAME && m[n + N_VALUE] !== 0 ? find(m, m[n + N_VALUE]) : 0;
-  if (caught === 0 || m[caught + Y_CAUGHT] === 0) {
+function checkHidden(ref m: Compiler, n: Node, name: u64): void throws Rejected {
+  const caught = n.kind === E_NAME && n.value !== 0 ? find(m, n.value) : null;
+  if (caught === null || !caught.caught) {
     return;
   }
-  const other: u64 = hiddenBy(m, caught);
-  if (other === 0 || (m[other + Y_KIND] !== SY_LOCAL && m[other + Y_KIND] !== SY_CONST)) {
+  const other = hiddenBy(m, caught);
+  if (other === null || (other.kind !== SY_LOCAL && other.kind !== SY_CONST)) {
     return;
   }
   if (name === W_KIND) {
-    const type: u64 = m[other + Y_TYPE];
-    if (!isLinear(type) && isInterface(m, withoutNull(type)) && fieldNamed(m, withoutNull(type), name) !== 0) {
-      const line: u64 = m[other + Y_AT];
+    const type: u64 = other.type;
+    if (!isLinear(type) && isInterface(m, withoutNull(type)) && fieldNamed(m, withoutNull(type), name) !== null) {
+      const line: u64 = other.at;
       relate(ref m, other);
       try rejectNode(ref m, 202, n, "in this `catch`, %1n is the error and hides the %1n declared on line %2l, which also has `kind`: give one of them another name", line, 0);
     }
     return;
   }
-  let error: u64 = m[typeRecord(m, m[caught + Y_TYPE]) + TR_CASES];
-  while (error !== 0 && (m[error + CS_TYPE] === 0 || fieldNamed(m, m[error + CS_TYPE], name) === 0)) {
-    error = m[error + CS_NEXT];
+  let error: Case | null = typeRecord(m, caught.type).cases;
+  while (error !== null && (error.type === 0 || fieldNamed(m, error.type, name) === null)) {
+    error = error.next;
   }
-  if (error === 0) {
+  if (error === null) {
     try rejectCaught(ref m, n, caught);
   }
 }
 
 // The variable of the catch, for one of its cases.
-function openCaught(m: ref u64[], n: u64, clause: u64, thrown: u64): void throws Limit {
-  const name: u64 = m[n + N_VALUE];
-  const type: u64 = m[G_CAUGHT_TYPE];
-  const symbol: u64 = try newLocal(ref m, name, type);
-  m[symbol + Y_CAUGHT] = 1;
-  m[symbol + Y_CONST] = 1;
-  m[symbol + Y_AT] = m[n + N_C];
-  m[symbol + Y_WEIGHT] = 0;
-  m[clause + N_C] = symbol;
-  let others: u64 = try rangeOf(ref m, symbol);
-  const facts: u64 = m[symbol + Y_FACT];
-  for (let label: u64 = m[clause + N_A]; label !== 0; label = m[label + N_NEXT]) {
-    const text: u64 = m[label + N_VALUE];
-    const one: u64 = try withCase(ref m, 0, symbol, text, false);
+function openCaught(ref m: Compiler, n: Node, ref clause: Node, thrown: Symbol): void throws Limit {
+  const name: u64 = n.value;
+  const type: u64 = m.caughtType;
+  const symbol = try newLocal(ref m, name, type);
+  symbol.caught = true;
+  symbol.constant = 1;
+  symbol.at = n.note;
+  symbol.weight = 0;
+  clause.target = symbol;
+  let others: Facts | null = try rangeOf(ref m, symbol);
+  const facts: u64 = symbol.fact;
+  for (let label: Node | null = clause.first; label !== null; label = label.next) {
+    const text: u64 = label.value;
+    const one = try withCase(ref m, null, symbol, text, false);
     others = try without(ref m, others, one);
   }
-  const notNull: u64 = try withFact(ref m, others, facts);
-  const before: u64 = m[G_FACTS];
-  m[G_FACTS] = try either(ref m, before, notNull);
-  const value: u64 = try made(ref m, n, E_NAME, type);
-  m[value + N_D] = thrown;
+  const notNull = try withFact(ref m, others, facts);
+  const before = m.facts;
+  m.facts = try either(ref m, before, notNull);
+  const value = try made(ref m, n, E_NAME, type);
+  value.target = thrown;
   try flows(ref m, FLOW_DECLARE, value, symbol);
 }
 
 // ---------------------------------------------------------------- code
 
 // The numbers of the errors, which are the constants of those without fields.
-function placeTags(m: ref u64[], c: ref u8[]): void {
-  if (m[G_CATCHES] !== 0) {
+function placeTags(ref m: Compiler, c: ref u8[]): void {
+  if (m.catches !== 0) {
     align16(ref m, ref c);
-    m[G_TAGS] = m[G_POS];
+    m.tags = m.pos;
     for (let error: u64 = 0; error <= LAST_ERROR; error++) {
-      const place: u64 = m[G_TAGS] + error * 8;
+      const place: u64 = m.tags + error * 8;
       put32(ref c, place, error);
       put32(ref c, place + 4, 0);
     }
-    m[G_POS] += (LAST_ERROR + 1) * 8;
+    m.pos += (LAST_ERROR + 1) * 8;
   }
 }
 
-function hasObject(m: ref readonly u64[], error: u64, name: u64): boolean {
-  const symbol: u64 = globalSymbol(m, name);
-  return symbol !== 0 && m[symbol + Y_KIND] === SY_ERROR && m[symbol + Y_ERROR] === error && m[symbol + Y_TYPE] !== 0;
+function hasObject(m: Compiler, error: u64, name: u64): boolean {
+  const symbol = globalSymbol(m, name);
+  return symbol !== null && symbol.kind === SY_ERROR && symbol.error === error && symbol.type !== 0;
 }
 
 // rax to THROWN_AT, or the opposite.
-function moveThrown(m: ref u64[], c: ref u8[], operation: u64): void {
+function moveThrown(ref m: Compiler, c: ref u8[], operation: u64): void {
   emit3(ref m, ref c, 0x48, u8(operation), 0x05); // mov [rip + there], rax
-  const site: u64 = m[G_POS];
+  const site: u64 = m.pos;
   emit32(ref m, ref c, distance(site + 4 + DATA_SIZE - THROWN_AT, 0));
 }
 
-function generateThrow(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
-  const object: u64 = m[n + N_A];
+function generateThrow(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const object = n.first;
   let error: u64 = 0;
-  if (object !== 0) {
-    try generateExpression(ref m, ref c, object);
+  if (object !== null) {
+    try generateExpression(ref m, ref c, ref object);
     moveThrown(ref m, ref c, 0x89);
   }
-  if (m[n + N_FLAG] !== 0) {
+  if (n.flag !== 0) {
     emit2(ref m, ref c, 0x8b, 0x10); // mov edx, [rax]
   } else {
-    while ((m[n + N_D] >> error) !== 1) {
+    while ((n.extra >> error) !== 1) {
       error++;
     }
   }
@@ -223,16 +223,16 @@ function generateThrow(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
 }
 
 // Whether a case uses its variable. One named only by a catch inside it is never read.
-function isReceived(m: ref readonly u64[], clause: u64): boolean {
-  const symbol: u64 = m[clause + N_C];
-  return symbol !== 0 && m[symbol + Y_WEIGHT] !== 0;
+function isReceived(m: Compiler, clause: Node): boolean {
+  const symbol = symbolOf(clause);
+  return symbol !== null && symbol.weight !== 0;
 }
 
 // Where the errors of a case arrive, with their number in edx. Those with fields bring an object.
-function receiveCaught(m: ref u64[], c: ref u8[], clause: u64): void throws Limit {
-  const symbol: u64 = m[clause + N_C];
-  const start: u64 = m[clause + N_D];
-  const bare: u64 = m[clause + N_OP];
+function receiveCaught(ref m: Compiler, c: ref u8[], clause: Node): void throws Limit {
+  const symbol = symbolOf(clause);
+  const start: u64 = clause.extra;
+  const bare: u64 = clause.op;
   if (bare === 0) {
     bind(ref m, start);
   }
@@ -243,8 +243,8 @@ function receiveCaught(m: ref u64[], c: ref u8[], clause: u64): void throws Limi
   if (bare !== 0) {
     bind(ref m, bare);
     emit3(ref m, ref c, 0x48, 0x8d, 0x05); // lea rax, [tags]
-    const site: u64 = m[G_POS];
-    const tags: u64 = m[G_TAGS];
+    const site: u64 = m.pos;
+    const tags: u64 = m.tags;
     emit32(ref m, ref c, distance(site + 4, tags));
     emit4(ref m, ref c, 0x48, 0x8d, 0x04, 0xd0); // lea rax, [rax + rdx*8]
     try jump(ref m, ref c, received);
@@ -252,6 +252,7 @@ function receiveCaught(m: ref u64[], c: ref u8[], clause: u64): void throws Limi
   }
   moveThrown(ref m, ref c, 0x8b);
   bind(ref m, received);
-  placeSymbol(ref m, symbol);
-  storeSymbol(ref m, ref c, symbol);
+  const symbol2 = symbol!;
+  placeSymbol(ref m, ref symbol2);
+  storeSymbol(ref m, ref c, symbol!);
 }

@@ -1,34 +1,51 @@
 # Compilador da Types
 
-Um compilador completo de [Types-1](../docs/types-1.md), escrito em [Types-0](../docs/types-0.md). Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
+Um compilador completo de [Types-2](../docs/types-2.md), escrito na própria Types, com interfaces, uniões, `null`, `Map` e vetores que crescem. Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
 
 ```
-bash compiler/build.sh      # precisa só do NASM; gera build/linux-x64/types e build/windows-x64/types.exe
+bash compiler/build.sh      # precisa do NASM e do histórico do Git; gera build/linux-x64/types e build/windows-x64/types.exe
 build/linux-x64/types run programa.ty
 compiler/test.sh            # testes próprios, alguns minutos
 ```
 
 ## Como é construído
 
-1. O NASM monta a semente, um compilador de Types-0 em Assembly que só roda no Linux.
-2. A semente compila `src/`, o compilador em Types.
-3. O resultado compila a si mesmo duas vezes. Se os dois binários não forem idênticos, a construção para.
-4. O último gera o binário de Windows.
+1. O NASM monta a semente, um compilador de [Types-0](../docs/types-0.md) em Assembly que só roda no Linux.
+2. `chain.sh` refaz, do primeiro ao último, os compiladores registrados em `chain.txt`: a semente compila o primeiro, e cada um compila o seguinte. O SHA-256 de cada binário precisa ser igual ao registrado.
+3. O último da corrente compila `src/`.
+4. O resultado compila a si mesmo duas vezes. Se os dois binários não forem idênticos, a construção para.
+5. O último gera o binário de Windows.
 
-A semente fica no repositório para reconstruir tudo do zero, sem depender de um binário pronto. Ela só precisa mudar quando `src/` usa algo que ela não conhece. Confere menos que o compilador em Types: aceita a marca `ref` na chamada sem verificar se ela falta ou sobra. Ela não conhece Types-1.
+Assim tudo é refeito do zero, sem depender de um binário pronto. O código de cada elo sai do commit dele, então o repositório precisa ter o histórico completo (`git fetch --unshallow`). Os elos já refeitos ficam em `build/chain/`; `compiler/chain.sh --again` ignora o que está lá.
+
+`src/` só pode usar recursos que o último elo já compila. Para usar um recurso novo no próprio compilador:
+
+1. O recurso entra na `main` sem que `src/` o use.
+2. Outra mudança acrescenta uma linha a `chain.txt`, com o commit que está na `main` e o SHA-256 do `build/linux-x64/types` dele. A partir daí, `src/` pode usá-lo.
+
+As linhas de `chain.txt` nunca mudam nem saem.
+
+A semente só compila o primeiro elo e não recebe recursos novos. Ela também serve de segunda opinião nos testes. Confere menos que o compilador em Types: aceita a marca `ref` na chamada sem verificar se ela falta ou sobra. Ela não conhece Types-1.
 
 ## Partes
 
-Um programa Types-0 é um arquivo só, então `build.sh` junta os de `src/` pela ordem do nome e acrescenta o que acompanha os programas gerados, em forma de string.
+Ainda não há módulos, então `build.sh` junta os de `src/` pela ordem do nome e acrescenta o que acompanha os programas gerados, em forma de string.
 
 | Arquivo em `src/` | Conteúdo |
 | --- | --- |
 | `01-defs.ty` | Constantes: tipos, símbolos, nós da árvore, registros e limites |
+| `01-shapes.ty` | Os dados do compilador, em interfaces e uniões |
 | `02-memory.ty` | Memória do compilador e registro do erro encontrado |
 | `03-lexer.ty` | Símbolos; conversão exata de decimal para `f64` |
 | `04-parser.ty` | Árvore do programa |
+| `04-types.ty` | Tipos escritos no programa, que podem ser usados antes da declaração |
+| `05-cases.ty` | Uniões e tipos de textos |
 | `05-check.ty` | Nomes, tipos e dedução de `throws` e `uses` |
+| `05-collections.ty` | `Map` e `Set` |
+| `05-errors.ty` | Erros com campos e o nome do `catch` |
 | `05-facts.ty` | O que se sabe de um valor que pode ser `null` em cada ponto do programa |
+| `05-generic.ty` | Funções genéricas e a dedução dos tipos delas |
+| `05-lambda.ty` | Funções como valores e as variáveis de fora que elas usam |
 | `05-members.ty` | Campos, métodos, `switch`, chamadas e a marca `ref` |
 | `05-types.ty` | Tipos com partes: vetores, interfaces e `T \| null` |
 | `06-flow.ty` | Posse de memória, empréstimos, caminhos sem `return`, `try` e `catch` |
@@ -42,7 +59,7 @@ Um programa Types-0 é um arquivo só, então `build.sh` junta os de `src/` pela
 | `lib/` | A parte dos métodos de texto e da escrita e leitura de números que é escrita na própria Types. O compilador a leva junto e compila só as funções que o programa usa |
 | `seed/` | A semente, com as mesmas partes de `src/`. `names.inc` descreve as funções do sistema |
 
-Types-0 não tem `struct`. A árvore, as tabelas e as variáveis do compilador são posições de um vetor `u64[]`, com um nome para cada posição. Um índice errado é um defeito com linha e coluna, nunca memória corrompida.
+Tudo o que o compilador sabe do programa está em um objeto, `m`, da interface `Compiler`, com vetores de símbolos, nomes e tipos, a árvore e as funções. `m`, o texto e o código gerado passam de função em função, e a marca `ref` mostra quem os altera.
 
 O gerador traduz a árvore direto, sem representação intermediária, com quatro cuidados que não existem na semente:
 

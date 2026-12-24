@@ -1,10 +1,11 @@
-// The Types compiler, written in Types-0. The files of this folder are one program: build.sh
-// joins them in the order of their names.
+// The Types compiler, written in Types. The files of this folder are one program: build.sh joins
+// them in the order of their names, and compiles them with an earlier version of the compiler,
+// registered in ../chain.txt.
 //
-// Types-0 has no structures and no global variables, so everything the compiler knows lives in
-// one array of 64-bit words, m. The first words are the global variables (G_...). A record is
-// the index of its first word, 0 for none, and its fields are constants to add to that index:
-// m[node + N_KIND]. The other arrays are s, the text, and c, the code being generated.
+// What the compiler knows about a program is in one object, m, of the interface Compiler in
+// 01-shapes.ty, with those of everything that it refers to: tokens, names, types, nodes of the
+// syntax tree, symbols and functions. The other arrays are s, the text, and c, the code being
+// generated.
 
 const NONE: u64 = 255; // no operator, register, type or bit
 
@@ -34,37 +35,7 @@ const TY_ANYTHING: u64 = 14; // parameter of the library that takes any value, a
 // Arrays that grow and interfaces are multiples of this one, by which they are numbered.
 const TY_MANAGED: u64 = 0x80;
 
-// such a type
-const TR_KIND: u64 = 0;
-const TR_ELEMENT: u64 = 1; // array
-const TR_READONLY: u64 = 2;
-const TR_FIELDS: u64 = 1; // interface: its fields, in the order of the source
-const TR_NAME: u64 = 3;
-const TR_AT: u64 = 4; // where its name first appears
-const TR_DECLARED: u64 = 5;
-const TR_TRACED: u64 = 6; // how many fields may be references, which come first in memory
-const TR_COUNT: u64 = 7;
-const TR_REACHED: u64 = 8; // the last value of G_REACH when it was reached
-const TR_FIRST: u64 = 9; // case written inside a union: its first token, and the one after it
-const TR_LAST: u64 = 10;
-const TR_CASES: u64 = 11; // union or literals: list of cases, and TR_COUNT of them
-const TR_TAG: u64 = 12; // union: name of the field that tells the cases apart
-const TR_UNIONS: u64 = 13; // interface: list of the unions that have it as a case
-const TR_FUNCTION: u64 = 14; // function: its record, with parameters, result, errors and effects
-const TR_TEMPLATE: u64 = 15; // made from a generic type: that type, and the arguments
-const TR_ARGUMENTS: u64 = 16;
-const TR_PARAMETERS: u64 = 17; // generic: list of its parameters, and how many
-const TR_ARITY: u64 = 18;
-const TR_BIT: u64 = 18; // parameter that stands for errors or effects: its bit in F_PASSES
-const TR_LIMIT: u64 = 19; // parameter: one of LIMITED_...
-const TR_DEPTH: u64 = 20; // levels of types inside
-const TR_WAITS: u64 = 21; // made before the generic type was read: next in the list of those
-const TR_VALUES: u64 = 22; // collection: type of the values, or 0 in a Set
-const TR_INNER: u64 = 22; // literals with a name or union: the type without a name with all of its texts
-const TR_ALIAS: u64 = 23; // generic type that is only another name: what it stands for
-const TR_OPEN: u64 = 24; // 1 = it has type parameters inside, HOLE and CITES: see 05-generic.ty
-const TR_CLOSURE: u64 = 25; // 1 = a function with what it captured
-const TR_SIZE: u64 = 26;
+// kinds of type
 const TR_ARRAY: u64 = 0;
 const TR_INTERFACE: u64 = 1;
 const TR_LITERALS: u64 = 2;
@@ -74,42 +45,7 @@ const TR_PARAMETER: u64 = 5;
 const TR_COLLECTION: u64 = 6; // element = type of the keys
 const TR_NAMED: u64 = 7; // generic type that is only another name
 
-// a case
-const CS_NEXT: u64 = 0;
-const CS_NAME: u64 = 1; // its text, as a name
-const CS_TYPE: u64 = 2; // union: the interface
-const CS_AT: u64 = 3;
-const CS_SIZE: u64 = 4;
-
-// where a field is in a case, when cases have it in different places
-const PL_NEXT: u64 = 0;
-const PL_NAME: u64 = 1;
-const PL_OFFSET: u64 = 2;
-const PL_SIZE: u64 = 3;
-
-// a list of types
-const AR_NEXT: u64 = 0;
-const AR_TYPE: u64 = 1;
-const AR_AT: u64 = 2;
-const AR_SIZE: u64 = 3;
-
-// a name that stands for a type for some time
-const BD_NEXT: u64 = 0;
-const BD_NAME: u64 = 1;
-const BD_TYPE: u64 = 2;
-const BD_BEFORE: u64 = 3; // the entry of the name before that
-const BD_DECLARED: u64 = 4;
-const BD_SIZE: u64 = 5;
-const READING: u64 = 1; // NM_DECLARED while the declaration is read
-
-// a type argument whose limit is still to be compared
-const LM_NEXT: u64 = 0;
-const LM_PARAMETER: u64 = 1;
-const LM_TYPE: u64 = 2;
-const LM_AT: u64 = 3;
-const LM_PARAMETERS: u64 = 4; // all of them, and their types, when a limit may cite others
-const LM_LIST: u64 = 5;
-const LM_SIZE: u64 = 6;
+const READING: u64 = 0xffffffff; // in the place of the token of a declaration, while it is read
 
 // what a type parameter accepts
 const LIMITED_NOT: u64 = 0;
@@ -122,26 +58,7 @@ const LIMITED_FIELDS: u64 = 6;
 const LIMITED_ERROR: u64 = 7; // E extends Error
 const LIMITED_EFFECT: u64 = 8;
 
-// a field of an interface
-const FD_NAME: u64 = 0;
-const FD_TYPE: u64 = 1;
-const FD_READONLY: u64 = 2;
-const FD_NEXT: u64 = 3;
-const FD_OFFSET: u64 = 4;
-const FD_AT: u64 = 5;
-const FD_OPTIONAL: u64 = 6; // 1 = declared with ?
-const FD_SIZE: u64 = 7;
-
 // ---------------------------------------------------------------- tokens
-const T_KIND: u64 = 0;
-const T_AT: u64 = 1; // line << 32 | column
-const T_POS: u64 = 2; // offset in s
-const T_LEN: u64 = 3;
-const T_FLAG: u64 = 4; // integer: 1 = does not fit in 64 bits; string: its first byte
-const T_VALUE: u64 = 5; // integer, f64 bits, name number, or offset of the text of a string
-const T_F64: u64 = 6; // integer read as f64; string: length
-const T_SIZE: u64 = 7;
-
 const K_END: u64 = 0;
 const K_NAME: u64 = 1;
 const K_INT: u64 = 2;
@@ -485,45 +402,20 @@ const L_NOTHING: u64 = 279;
 const L_HASH_NUMBER: u64 = 280;
 const L_HASH_TEXT: u64 = 281;
 
-// a name
-const NM_POS: u64 = 0;
-const NM_LEN: u64 = 1;
-const NM_HASH: u64 = 2;
-const NM_SYMBOL: u64 = 3; // global with this name: function, constant or error
-const NM_TYPE: u64 = 4; // interface with this name, declared or not
-const NM_LOCAL: u64 = 5; // variable with this name in the current scope, or 0
-const NM_LITERAL: u64 = 6; // value of this text in the types of literals, or 0
-const NM_DECLARED: u64 = 7; // token of its declaration as a type, until the parser reads it
-const NM_GENERIC: u64 = 8; // 1 = the file declares a generic function with this name
-const NM_SIZE: u64 = 9;
-
 // ---------------------------------------------------------------- syntax tree
 
-// a node
-const N_KIND: u64 = 0;
-const N_TYPE: u64 = 1;
-const N_AT: u64 = 2; // position, like T_AT
-const N_A: u64 = 3;
-const N_B: u64 = 4;
-const N_C: u64 = 5;
-const N_D: u64 = 6;
-const N_NEXT: u64 = 7;
-const N_VALUE: u64 = 8;
-const N_OP: u64 = 9;
-const N_FLAG: u64 = 10;
-const N_MASK: u64 = 11; // own variables to release where paths meet
-const N_SIZE: u64 = 12;
-
 // expressions
-//   E_INT    value = magnitude, flag 1 = negative, 2 = too large, d = value as f64
+// Here, a is the node in first, b the one in second and c the one in third.
+//   E_INT    value = magnitude, flag 1 = negative, 2 = too large, extra = value as f64
 //   E_FLOAT  value = f64 bits, sign included
-//   E_STRING value = offset of its text, d = length, op = first byte
-//   E_NAME   value = name, d = symbol
+//   E_STRING value = offset of its text, extra = length, op = first byte, note = its number in the
+//            types of literals
+//   E_NAME   value = name, target = symbol
 //   E_BINARY op, a, b          E_UNARY  op, a
 //   E_CHOOSE a ? b : c         E_TRY    a = call
 //   E_INDEX  a[b]              E_LENGTH a.length, for the checker only after a type is known
-//   E_CALL   value = name, a = arguments (S_EXPRESSION), c = type argument, d = function,
-//            b = types of a generic function, op = entry of the call
+//   E_CALL   value = name, a = arguments (S_EXPRESSION), note = type argument, target = function,
+//            detail = types of a generic function, and then the entry of the call
 const E_INT: u64 = 1;
 const E_FLOAT: u64 = 2;
 const E_BOOLEAN: u64 = 3;
@@ -539,14 +431,17 @@ const E_INDEX: u64 = 12;
 const E_LENGTH: u64 = 13;
 const E_CALL: u64 = 14;
 // statements
-//   S_DECLARE b = marks, as in Y_MARKS, value = name, c = type or NONE, a = initial value, flag 1 = const, d = symbol,
-//             op = position of the type
+//   S_DECLARE value = name, note = type or NONE, a = initial value, flag 1 = const, target = symbol,
+//             mark = marks of the symbol, op = position of the type
 //   S_ASSIGN  a = place, b = value, op = operator or NONE
-//   S_LOOP    a = first, b = condition, c = step, d = body
-//   S_TRY     a = block, b = cases, value = catch name, c = its position, op = position of the switch
-//   S_THROW   value = name, a = fields, d = errors, one bit each. Flag 1 = throw e, with e in a
-//   S_CASE    a = labels (S_LABEL), b = statements, flag 1 = has statements. In a catch: c = its variable,
-//             d and op = where errors with and without fields arrive
+//   S_LOOP    a = first, b = condition, c = step, body
+//   S_TRY     a = block, b = cases, value = catch name, note = its position, op = position of the
+//             switch
+//   S_THROW   value = name, a = fields, extra = errors, one bit each. Flag 1 = throw e, with e in a
+//   S_CASE    a = labels (S_LABEL), b = statements, flag 1 = has statements. In a catch: target = its
+//             variable, extra and op = where errors with and without fields arrive
+//   S_EXPRESSION a = the expression. An argument also has its first token in mark and its last one
+//             in note, and flag 1 = marked with ref
 const S_BLOCK: u64 = 15;
 const S_DECLARE: u64 = 16;
 const S_ASSIGN: u64 = 17;
@@ -562,19 +457,20 @@ const S_CASE: u64 = 26;
 const S_LABEL: u64 = 27;
 // expressions of Types-1
 //   E_NULL     becomes an E_INT when its type is known
-//   E_FIELD    a.value, d = field, c = its places in the cases of a union, if they differ
+//   E_FIELD    a.value, target = field, detail = its places in the cases of a union, if they
+//              differ
 //   E_METHOD   a.value(b), until the checker finds what it is
-//   E_ARRAY    a = elements (S_EXPRESSION), d = how many
-//   E_OBJECT   a = fields (S_FIELD: value = name, a, d = field)
-//   E_FILLED   new Array<c>(a).fill(b)
-//   E_CONCAT   a = parts (S_EXPRESSION), b = the last one, d = how many
+//   E_ARRAY    a = elements (S_EXPRESSION), extra = how many
+//   E_OBJECT   a = fields (S_FIELD: value = name, a, target = field)
+//   E_FILLED   new Array<note>(a).fill(b)
+//   E_CONCAT   a = parts (S_EXPRESSION), b = the last one, extra = how many
 //   E_COALESCE a ?? b            E_ASSERT a!
 //   E_WIDEN    a of type T, as T | null, when they are not the same bits
 //   E_NARROW   the opposite, when it is known not to be null
 //   E_PUSH     a.push(b)         E_POP    a.pop()
 //   E_MATH     Math.value(a, b)
 //   E_ATMOST   a, with a defect if it is more than value
-//   E_CHECKED  a, whose operations throw instead of being defects; d = errors, one bit each
+//   E_CHECKED  a, whose operations throw instead of being defects; extra = errors, one bit each
 const E_NULL: u64 = 28;
 const E_FIELD: u64 = 29;
 const E_METHOD: u64 = 30;
@@ -592,20 +488,22 @@ const E_MATH: u64 = 41;
 const E_ATMOST: u64 = 42;
 const S_FIELD: u64 = 43;
 // statements of Types-1
-//   S_EACH     for (const value of a), d = body, c = symbol, op = symbol of the array, flag = of
-//              the index
+//   S_EACH     for (const value of a), body, detail = its variables. In a map, mark = name of the
+//              second one, and flag 1 = there are two
 //   S_SWITCH   a = value, b = cases (S_CASE, whose labels have a literal in a), c = default block
 const S_EACH: u64 = 44;
 const S_SWITCH: u64 = 45;
 const E_CHECKED: u64 = 46;
 // expressions of Types-2
 //   E_SPELL    a, a value of a type of literals, as string
-//   E_LAMBDA   a function as a value: d = function, c = type written for the result or NONE
-//   E_APPLY    a(b), d = function record of the type of a, op = entry of the call
-//   E_CHAIN    a?.b, where b starts with an E_HOLE, in d; then a goes to the hidden variable c
-//   E_HOLE     the variable declared by the statement d
-//   E_COLLECTION  new value<c>(b)
-//   E_CODE     address of the function d, from the start of the text
+//   E_LAMBDA   a function as a value: target = function, note = type written for the result or
+//              NONE
+//   E_APPLY    a(b), target = function record of the type of a, detail = entry of the call
+//   E_CHAIN    a?.b, where b starts with an E_HOLE, in body; then a goes to the hidden variable
+//              in target
+//   E_HOLE     the variable declared by the statement in body
+//   E_COLLECTION  new value<detail>(b)
+//   E_CODE     address of the function in target, from the start of the text
 const E_SPELL: u64 = 47;
 const E_LAMBDA: u64 = 48;
 const E_APPLY: u64 = 49;
@@ -614,7 +512,7 @@ const E_HOLE: u64 = 51;
 const E_COLLECTION: u64 = 52;
 const E_CODE: u64 = 54;
 //   S_GROUP    a = statements in the scope around it
-//   E_LET      a goes to the hidden variable c, and then b
+//   E_LET      a goes to the hidden variable in target, and then b
 const S_GROUP: u64 = 55;
 const E_LET: u64 = 56;
 //   E_KNOWN    a, already checked to find the types of a call, until it is checked again
@@ -626,33 +524,7 @@ const COMPARE_MAYBE_F64: u64 = 3;
 
 // ---------------------------------------------------------------- symbols and functions
 
-// a symbol
-const Y_NAME: u64 = 0;
-const Y_KIND: u64 = 1;
-const Y_TYPE: u64 = 2;
-const Y_CONST: u64 = 3; // 1 = cannot be assigned, and CONST_PARAMETER because it is an array parameter
-const Y_REGION: u64 = 4; // loops and try blocks around the declaration
-const Y_WEIGHT: u64 = 5; // estimated uses, for register allocation
-const Y_PREVIOUS: u64 = 6; // previous symbol in scope
-const Y_NEXT: u64 = 7; // next symbol of the same function
-const Y_BIT: u64 = 8; // own variables: number inside the function
-const Y_REG: u64 = 9; // register, or NONE when in the frame
-const Y_SLOT: u64 = 10; // displacement from the top of the frame
-const Y_NODE: u64 = 11; // constant: its literal; function: its record; parameter: its token
-const Y_ERROR: u64 = 12; // error: its number
-const Y_FACT: u64 = 13; // variable that may be null: its number in the sets of facts, or 0
-const Y_SHIELD: u64 = 14; // how many levels can be changed through it, plus 1; 0 = all
-const Y_REF: u64 = 15; // 1 = parameter declared with ref before its name
-const Y_AT: u64 = 16; // where it is declared, or 0 if it is predefined
-const Y_OUTER: u64 = 17; // variable with the same name that this one hides, or 0
-const Y_ORDER: u64 = 18; // how many variables are in scope, with this one
-const Y_SOURCE: u64 = 19; // the read-only value stored in it that gave this limit, or 0
-const Y_VALUE: u64 = 20; // hidden variable: the expression it stands for, or 0
-const Y_OWNER: u64 = 21; // function that has it
-const Y_MARKS: u64 = 22; // 1 = some literal uses it, 2 = it is assigned after its declaration
-const Y_BOX: u64 = 23; // with both: the variable that holds its box
-const Y_CAUGHT: u64 = 24; // 1 = the name of a catch
-const Y_SIZE: u64 = 25;
+// kinds of symbol, after those of constant
 const CONST_PARAMETER: u64 = 2;
 const CONST_GLOBAL: u64 = 3;
 const SY_LOCAL: u64 = 0;
@@ -661,106 +533,19 @@ const SY_FUNCTION: u64 = 2;
 const SY_ERROR: u64 = 3;
 const SY_TYPE: u64 = 4;
 
-// a function
-const F_NAME: u64 = 0;
-const F_NEXT: u64 = 1;
-const F_AT: u64 = 2;
-const F_EXPORT: u64 = 3;
-const F_RAW: u64 = 4;
-const F_RESULT: u64 = 5;
-const F_COUNT: u64 = 6; // number of parameters
-const F_PARAMS: u64 = 7; // first parameter symbol, linked by Y_NEXT
-const F_HAS_THROWS: u64 = 8;
-const F_HAS_USES: u64 = 9;
-const F_THROWS_DECLARED: u64 = 10; // masks of errors
-const F_THROWS: u64 = 11;
-const F_USES_DECLARED: u64 = 12; // masks of effects
-const F_USES: u64 = 13;
-const F_EXITS: u64 = 14; // main: accepted exit codes, one bit each, in two words
-const F_EXITS2: u64 = 15;
-const F_BODY: u64 = 16;
-const F_SCOPE: u64 = 17; // last parameter symbol, for lookups
-const F_CALLS: u64 = 18; // list of calls
-const F_SYMBOLS: u64 = 19; // every symbol, linked by Y_NEXT
-const F_ADDRESS: u64 = 20; // offset of its code
-const F_LENGTH: u64 = 21; // raw: size of its code
-const F_TOKEN: u64 = 22; // raw: first token of the body
-const F_RESULT_REG: u64 = 23;
-const F_HOST_ERROR: u64 = 24; // host function: the error it throws, or 0
-const F_EXTENDED: u64 = 25; // raw: 1 when the result is known to be zero-extended
-const F_LIBRARY: u64 = 26; // 1 = part of the library
-const F_WANTED: u64 = 27; // library: 1 = the program reaches it
-const F_FIRST: u64 = 28; // first token, and the one after the type of the result
-const F_LAST: u64 = 29;
-const F_MANAGED: u64 = 30; // 1 = its body needs managed memory
-const F_KIND: u64 = 31; // 0 = declared in the program
-const F_PARENT: u64 = 32; // literal: the function where it is written
-const F_PARAMETERS: u64 = 33; // generic: its type parameters
-const F_ARGUMENTS: u64 = 34; // made from a generic function: that one, and the types
-const F_TEMPLATE: u64 = 35;
-const F_INSTANCES: u64 = 36; // generic: list of those made from it, linked by this same field
-const F_ABSTRACT: u64 = 37; // 1 = with type parameters, so there is no code for it
-const F_ERRORS: u64 = 38; // type parameters after throws and after uses
-const F_EFFECTS: u64 = 39;
-const F_PASSES: u64 = 40; // the bits (TR_BIT) of the type parameters whose errors and effects are also its own
-const F_CAPTURES: u64 = 41; // literal: variables from outside
-const F_SHORT: u64 = 42; // literal: its body is an expression
-const F_CLOSURE: u64 = 43; // literal: type of the object with its captured variables
-const F_SELF: u64 = 44; // literal: symbol that holds that object
-const F_NODE: u64 = 45; // literal: its node
-const F_NEST: u64 = 46; // next literal inside the same function, for the rule of ref parameters
-const F_LITERALS: u64 = 47; // 1 = there are literals of function in it
-const F_READY: u64 = 48; // 1 = throws was already turned into a mask
-const F_VALUE: u64 = 49; // 1 = kept as a value somewhere
-const F_TYPE: u64 = 50; // type of those values, or 0
-const F_DEFAULT: u64 = 51; // literal: 1 = its result is i32 if it only returns numbers without a type
-const F_SIZE: u64 = 52;
+// kinds of function that no program declares
 const FUNCTION_TYPE: u64 = 1;
 const FUNCTION_LITERAL: u64 = 2;
 const FUNCTION_JOINED: u64 = 3; // may do what others do: only for its errors and effects
 const FUNCTION_CLOSED: u64 = 4; // the same, but nothing else can be added to what it does
 
-// a name that the parser can see from where it is
-const VS_NEXT: u64 = 0;
-const VS_NAME: u64 = 1;
-const VS_SIZE: u64 = 2;
-
-// a variable from outside that a literal uses
-const CP_NEXT: u64 = 0;
-const CP_SYMBOL: u64 = 1;
-const CP_FIELD: u64 = 2;
-const CP_ALTERED: u64 = 3; // 1 = the literal changes it, or something reached from it
-const CP_SIZE: u64 = 4;
-
-// a function used where a type promises its errors and effects
-const DM_NEXT: u64 = 0;
-const DM_FOUND: u64 = 1;
-const DM_WANTED: u64 = 2;
-const DM_AT: u64 = 3;
-const DM_PART: u64 = 4; // 1 = only of what the type does not pass on
-const DM_FUNCTION: u64 = 5; // where it is
-const DM_SIZE: u64 = 6;
-
-// one call, for the deduction of throws and uses
-const C_NEXT: u64 = 0;
-const C_FUNCTION: u64 = 1;
-const C_CAUGHT: u64 = 2;
-const C_HOLDS: u64 = 3; // 1 = only makes a value of it
-const C_GIVEN: u64 = 4; // functions given to a parameter that passes on errors and effects
-const C_MAPS: u64 = 5; // 1 = what the function passes on is of the functions given, and not of the caller
-const C_SIZE: u64 = 6;
-
-// a function given to a parameter whose type passes on its errors or effects
-const GV_NEXT: u64 = 0;
-const GV_FUNCTION: u64 = 1;
-const GV_PROMISED: u64 = 2; // the function type in the parameter, which says what passes
-const GV_SIZE: u64 = 3;
-const PASSED: u64 = 1; // in a mask of errors: some of F_PASSES
+const PASSED: u64 = 1; // in a mask of errors: some of Func.passes
 const USES_PASSED: u64 = 256; // the same for effects
-const PASSES_ERRORS: u64 = 0xffffffff; // the bits of F_PASSES that stand for errors
+const PASSES_ERRORS: u64 = 0xffffffff; // the bits of Func.passes that stand for errors
 const PASSES_EFFECTS: u64 = 0xffffffff00000000;
 const CALL_MADE: u64 = 2; // flag of a call made by the checker, where `try` is not needed
 
+// effects, and predefined errors
 const USES_IN: u64 = 1;
 const USES_OUT: u64 = 2;
 const USES_SSE42: u64 = 4;
@@ -773,98 +558,12 @@ const ERROR_MEMORY: u64 = 1;
 const ERROR_READ: u64 = 2;
 const LAST_ERROR: u64 = 63;
 
-// facts of the paths that meet at one point
-const JF_ANY: u64 = 0;
-const JF_FACTS: u64 = 1;
-const JF_SIZE: u64 = 2;
-
-// a value that goes to a variable, or a place that is changed, for the rule of ref parameters
-const H_NEXT: u64 = 0;
-const H_KIND: u64 = 1;
-const H_NODE: u64 = 2; // the value, or what is changed
-const H_WHERE: u64 = 3; // the variable, or the object or array where the value is stored
-const H_FUNCTION: u64 = 4;
-const H_SIZE: u64 = 5;
-
+// how a value goes from one place to another
 const FLOW_CHANGE: u64 = 0;
 const FLOW_DECLARE: u64 = 1;
 const FLOW_ASSIGN: u64 = 2;
 const FLOW_EACH: u64 = 3; // the variable receives the elements of the value
 const FLOW_STORE: u64 = 4;
-
-// ---------------------------------------------------------------- records of the later phases
-
-// states that meet at one point
-const J_ANY: u64 = 0;
-const J_USED: u64 = 1; // consumed on some path
-const J_FREED: u64 = 2;
-const J_ALL: u64 = 3; // consumed on every path
-const J_TRAIL: u64 = 4;
-const J_SIZE: u64 = 5;
-// target of break, for the flow analysis; starts as the states above
-const B_ANY: u64 = 0;
-const B_USED: u64 = 1;
-const B_FREED: u64 = 2;
-const B_ALL: u64 = 3;
-const B_TRAIL: u64 = 4;
-const B_PREVIOUS: u64 = 5;
-const B_HIT: u64 = 6;
-const B_SIZE: u64 = 7;
-
-// where an own variable was consumed, or where two paths meet
-const Z_PREVIOUS: u64 = 0;
-const Z_OTHER: u64 = 1; // the other path, or 0
-const Z_SYMBOL: u64 = 2;
-const Z_AT: u64 = 3;
-const Z_FREED: u64 = 4;
-const Z_SEEN: u64 = 5;
-const Z_PENDING: u64 = 6; // links the paths still to search
-const Z_SIZE: u64 = 7;
-
-// own variables to release, innermost first
-const O_PREVIOUS: u64 = 0;
-const O_SYMBOL: u64 = 1;
-const O_SIZE: u64 = 2;
-
-// target of break and continue
-const L_PREVIOUS: u64 = 0;
-const L_BREAK: u64 = 1;
-const L_CONTINUE: u64 = 2; // 0 for the switch of a catch
-const L_CHAIN: u64 = 3;
-const L_SIZE: u64 = 4;
-
-// try block being generated
-const R_LABEL: u64 = 0;
-const R_CHAIN: u64 = 1;
-const R_SIZE: u64 = 2;
-
-// stub that propagates an error, emitted after the function
-const U_NEXT: u64 = 0;
-const U_LABEL: u64 = 1;
-const U_ERROR: u64 = 2; // 0 = already in edx
-const U_CHAIN: u64 = 3;
-const U_TRY: u64 = 4;
-const U_SIZE: u64 = 5;
-
-// stub that reports a defect
-const D_NEXT: u64 = 0;
-const D_LABEL: u64 = 1;
-const D_KIND: u64 = 2;
-const D_AT: u64 = 3;
-const D_SIZE: u64 = 4;
-
-// address to fill in after all code exists
-const X_NEXT: u64 = 0;
-const X_SITE: u64 = 1;
-const X_TARGET: u64 = 2; // function, or the E_STRING node
-const X_SIZE: u64 = 3;
-
-// label of a raw function
-const V_NEXT: u64 = 0;
-const V_NAME: u64 = 1;
-const V_LABEL: u64 = 2;
-const V_TOKEN: u64 = 3; // where it first appears
-const V_SIZE: u64 = 4;
 
 // ---------------------------------------------------------------- runtime and image
 // These values repeat those of runtime/layout.inc.
@@ -918,7 +617,6 @@ const MAX_PATH: usize = 2048;
 const MAX_DEPTH: u64 = 2000;
 const MAX_HEIGHT: u64 = 6000;
 const MAX_NAMES: u64 = 32768;
-const HASH_SIZE: u64 = 65536;
 const MAX_LABELS: u64 = 65536;
 const MAX_FIXES: u64 = 131072;
 const MAX_TEMPS: u64 = 8192;
@@ -926,145 +624,7 @@ const MAX_DIGITS: u64 = 40;
 const MAX_TYPES: u64 = 16384;
 const MAX_TEMPLATES: u64 = 64;
 
-// ---------------------------------------------------------------- global variables
-const G_TOKEN: u64 = 0; // current token
-const G_NEXT: u64 = 1; // arena: next free word
-const G_END: u64 = 2;
-const G_TOKENS: u64 = 3; // first token
-const G_NAMES: u64 = 4; // table of names
-const G_HASHES: u64 = 5;
-const G_NAME_COUNT: u64 = 6;
-const G_TEXT_END: u64 = 7; // end of the decoded strings, in s
-const G_PATH: u64 = 8; // offset of the path of the source, in s
-const G_PATH_LENGTH: u64 = 9;
-const G_DEBUG: u64 = 10; // 1 = --debug-alloc
-const G_WINDOWS: u64 = 11; // 1 = target
-const G_REJECT_CODE: u64 = 12; // error of the program: its code and position
-const G_REJECT_AT: u64 = 13;
-const G_MESSAGE_LENGTH: u64 = 14; // of the text in G_MESSAGE
-const G_RELATED_AT: u64 = 15; // another position that explains the error, or 0
-const G_RELATED_NAME: u64 = 16;
-const G_LIMIT: u64 = 17;
-const G_DEPTH: u64 = 18;
-const G_FUNCTIONS: u64 = 19;
-const G_LAST_FUNCTION: u64 = 20;
-const G_CONSTANTS: u64 = 21;
-const G_ERROR_COUNT: u64 = 22;
-const G_MAIN: u64 = 23;
-const G_FUNCTION: u64 = 24; // being checked or generated
-const G_SCOPE: u64 = 25;
-const G_SCOPE_MARK: u64 = 26;
-const G_WEIGHT: u64 = 27;
-const G_IN_TRY: u64 = 28;
-const G_IN_LOOP: u64 = 29;
-const G_IN_SWITCH: u64 = 30;
-const G_USED: u64 = 31; // flow: own variables already consumed, one bit each
-const G_FREED: u64 = 32; // those consumed by free, to tell the errors apart
-const G_REACHED: u64 = 33; // 1 if the path can be reached
-const G_REGION: u64 = 34;
-const G_TRY: u64 = 35; // where to collect the errors of the try block
-const G_BREAK: u64 = 36;
-const G_BITS: u64 = 37;
-const G_THROWS: u64 = 38; // what may leave the function
-const G_USES: u64 = 39;
-const G_POS: u64 = 40; // end of the code
-const G_FILE: u64 = 41; // offset of the file name object
-const G_LABELS: u64 = 42;
-const G_LABEL_COUNT: u64 = 43;
-const G_FIXES: u64 = 44;
-const G_FIX_COUNT: u64 = 45;
-const G_CALL_FIXES: u64 = 46;
-const G_STRING_FIXES: u64 = 47;
-const G_RAW_LABELS: u64 = 48;
-const G_CHAIN: u64 = 49; // own variables of the current scopes
-const G_LOOP: u64 = 50;
-const G_GEN_TRY: u64 = 51;
-const G_THROW_STUBS: u64 = 52;
-const G_DEFECT_STUBS: u64 = 53;
-const G_SLOTS: u64 = 54;
-const G_FRAME: u64 = 55; // size in bytes
-const G_OUTGOING: u64 = 56;
-const G_TEMPS: u64 = 57;
-const G_TEMPS_USED: u64 = 58;
-const G_TEMPS_MADE: u64 = 59;
-const G_RETURN: u64 = 60;
-const G_INT_REGS: u64 = 61;
-const G_FLOAT_REGS: u64 = 62;
-const G_OPERAND: u64 = 63; // operand of the next instruction: its kind, below
-const G_BASE: u64 = 64; // its register
-const G_OFFSET: u64 = 65; // displacement, 32 bits
-const G_INDEX: u64 = 66;
-const G_SCALE: u64 = 67;
-const G_IMMEDIATE: u64 = 68;
-const G_HELD: u64 = 69; // the variable that rax or xmm0 also holds,
-const G_HELD_AT: u64 = 70; // if the code ends here
-const G_DIGITS: u64 = 71; // decimal digits of a number being read
-const G_TYPES: u64 = 111; // table of the types that are multiples of TY_MANAGED
-const G_TYPE_COUNT: u64 = 112;
-const G_LIBRARY: u64 = 113; // offset of the text of the library, in s
-const G_LIBRARY_END: u64 = 114;
-const G_IN_LIBRARY: u64 = 115; // 1 while reading it
-const G_LOADED: u64 = 116; // 1 when it was read
-const G_FACT_TOP: u64 = 117; // half of the leaves of a set of facts
-const G_MANAGED: u64 = 118; // 1 = the program needs managed memory
-const G_FACTS: u64 = 119; // variables known not to be null here
-const G_FACT_COUNT: u64 = 120;
-const G_ALIVE: u64 = 121; // 1 if the path can be reached, for the checker
-const G_YES: u64 = 122; // facts after the last expression checked, when it is true
-const G_NO: u64 = 123; // and when it is false
-const G_BREAK_FACTS: u64 = 124;
-const G_CONTINUE_FACTS: u64 = 125;
-const G_SHIELDS: u64 = 126; // list of values and changes, for the rule of ref parameters
-const G_BRACES: u64 = 127; // open braces in each open template
-const G_TEMPLATES: u64 = 191; // how many are open
-const G_MANAGED_AT: u64 = 192; // offset of the managed part of the runtime
-const G_CHECKED: u64 = 193; // 1 = generating the inside of checked
-const G_OVERFLOW: u64 = 194; // numbers of the errors that checked throws, or 0
-const G_DIVISION_BY_ZERO: u64 = 195;
-const G_OUT_OF_RANGE: u64 = 196;
-const G_ENTRY: u64 = 197; // entry point, from the start of the text
-const G_REPAIR: u64 = 198; // the only correction of the error, if there is one: what it writes,
-const G_REPAIR_REMOVE: u64 = 199; // over how many bytes,
-const G_REPAIR_AT: u64 = 200; // and where, or 0 = at the error
-const G_RELATED: u64 = 201; // what happened at the other position
-const G_TRAIL: u64 = 202; // flow: where the own variables of this path were consumed
-const G_ARGUMENTS: u64 = 203; // of the message, four
-const G_MESSAGE: u64 = 207; // its text, one byte in each word
 const MAX_TEMPLATE: u64 = 200;
-const G_BIG: u64 = 407; // the two integers that turn decimals into f64, or 0 before the first
-const G_HEIGHT: u64 = 408; // of the expression that the parser is reading
-const G_LIMITING: u64 = 409; // name that gave the last result of levels
-const G_REACH: u64 = 410; // how many times the types that others reach were marked
-const G_LITERAL_COUNT: u64 = 411; // the last value given to a text in types of literals
-const G_SKIPPED: u64 = 412; // 1 = after half of a >>, when looking ahead
-const G_HALF: u64 = 413; // the same for the parser
-const G_BINDINGS: u64 = 414; // names that stand for type parameters
-const G_WAITING: u64 = 415; // types made from generic ones, still without fields
-const G_LIMITS: u64 = 416; // type arguments to compare with their limits
-const G_COMPLETE: u64 = 417; // 1 = every declaration was read
-const G_PLACED: u64 = 418; // how many types already have their fields in place
-const G_PARSING: u64 = 419; // function whose body is being read
-const G_START: u64 = 420; // first token of the expression being read
-const G_MOST_CASES: u64 = 421; // of a union or type of literals
-const G_SCAN: u64 = 422; // variables in scope, while looking for those that literals use
-const G_DEMANDS: u64 = 423; // functions whose errors and effects a type limits
-const G_BOXES: u64 = 424; // types of the boxes
-const G_SAY_END: u64 = 425; // where the text of a type is cut
-const G_SIGNATURES: u64 = 426; // 1 = find what literals change
-const G_REPAIR_NAME: u64 = 427; // of the function to call in the correction
-const G_HOLE: u64 = 428; // type of what a call still has to find
-const G_INSTANCES: u64 = 429; // how many functions were made from generic ones
-const G_CATCHES: u64 = 430; // name of a catch that some case uses, or 0
-const G_CAUGHT_TYPE: u64 = 431; // union of all the errors, if so
-const G_ALLOWED: u64 = 432; // the use of that name that is being checked, which is a correct one
-const G_THROWN: u64 = 433; // hidden variable for what the try around throws, for the rule of ref parameters
-const G_TAGS: u64 = 434; // address of the constants of the errors without fields
-const G_IN_CHECKED: u64 = 435; // 1 = inside checked, and not in a literal there
-const G_RELAX: u64 = 436; // how functions that cite errors or effects are made from those of generic ones, or 0
-const G_RELAX_ENTRY: u64 = 437; // the entry of the call
-const G_STATEMENT: u64 = 438; // expression that is a whole statement, so it may have no value
-const G_LOCALS: u64 = 439; // names of the variables that the parser can see
-const G_SIZE: u64 = 440;
 
 const RELATED_DECLARED: u64 = 0;
 const RELATED_MOVED: u64 = 1;

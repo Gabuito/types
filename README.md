@@ -14,6 +14,7 @@ Cada linha é um commit da `main`. Linux e Wine rodam no host de uma sessão na 
 | Windows | fibonacci | tempo do runner, em vezes o C -O0 | 1,12 | 2,97 | 165,4% |  |
 | Windows | matmul | tempo do runner, em vezes o C -O0 | 0,60 | 5,39 | 796,8% |  |
 | Windows | primes | tempo do runner, em vezes o C -O0 | 0,55 | 2,05 | 275,2% |  |
+| WSL | exit-zero | tempo do runner, em vezes o C -O0 | 0,73 | 1,21 | 64,5% |  |
 
 **Inconclusivo por ruído**
 
@@ -56,28 +57,30 @@ Node v22.24.0.
 
 ## WSL
 
-Último commit: [5f1c1a8](commits/5f1c1a829ef29d4d2ccc0577cd61dad40d2dd4c4/README.md), sem versão, em um computador real.
+Último commit: [6611480](commits/661148038defb4be0227aa313bfc3c1b3e592cb2/README.md), types0 com SHA-256 347d17b32c91, em um computador real.
 
 Tempo em ms, mediana de 30 rodadas:
 
 | Programa | C -O0 | C -O2 | Node | Types binário | Types runner |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| crc32c | 3.067,3 ± 103,2 | 491,7 ± 14,1 | 1.795,0 ± 45,0 | 1.756,9 ± 35,5 | 1.738,3 ± 40,2 |
-| crc32c-raw | 556,4 ± 6,5 | 213,1 ± 2,8 | 360,9 ± 4,1 | 179,1 ± 4,1 | 181,1 ± 4,3 |
-| exit-zero | 8,0 ± 0,2 | 8,0 ± 0,2 | 100,4 ± 0,9 | 4,1 ± 0,2 | 5,9 ± 0,2 |
-| fibonacci | 108,1 ± 1,2 | 52,5 ± 0,8 | 324,9 ± 4,0 | 121,5 ± 1,3 | 124,0 ± 1,5 |
-| matmul | 82,3 ± 0,5 | 25,7 ± 0,2 | 151,3 ± 1,5 | 40,1 ± 0,6 | 42,1 ± 0,9 |
-| primes | 148,4 ± 4,3 | 64,6 ± 2,2 | 204,3 ± 7,4 | 78,5 ± 2,0 | 80,0 ± 3,1 |
+| crc32c | 3.022,7 ± 66,6 | 503,9 ± 16,5 | 1.820,1 ± 46,0 | 1.762,4 ± 43,2 | 1.786,0 ± 32,8 |
+| crc32c-raw | 571,3 ± 29,5 | 216,9 ± 11,1 | 361,2 ± 10,8 | 181,7 ± 8,6 | 186,3 ± 6,4 |
+| exit-zero | 8,3 ± 0,3 | 8,4 ± 0,2 | 108,2 ± 7,0 | 4,3 ± 0,2 | 10,0 ± 0,4 |
+| fibonacci | 111,4 ± 2,6 | 53,6 ± 1,0 | 333,8 ± 6,1 | 110,5 ± 3,0 | 117,5 ± 3,2 |
+| matmul | 84,6 ± 1,8 | 26,8 ± 0,4 | 155,3 ± 2,7 | 39,9 ± 0,9 | 46,6 ± 0,6 |
+| primes | 149,0 ± 3,1 | 69,5 ± 2,8 | 205,0 ± 2,5 | 73,8 ± 2,5 | 82,0 ± 2,4 |
 
 O valor depois de ± é metade da distância entre o primeiro e o terceiro quartil.
 
 Node v22.22.1.
 Os arquivos estavam em um disco do Windows, o que pode aumentar o tempo de partida de cada programa.
+A única falha é a verificação de permissão de execução nos testes do compilador. O disco do Windows montado no WSL mostra todo arquivo como executável, mesmo depois de chmod 644, e não deixa conferir a permissão que o compilador gravou. Os kits seguintes registram esse caso como "não rodou".
 
 ![Tempo da Types em relação ao C -O0, por programa e commit](tempo-linux-x64-wsl.svg)
 
 | Commit | Data | Passaram | Falharam | Não rodaram |
 | --- | --- | ---: | ---: | ---: |
+| [6611480](commits/661148038defb4be0227aa313bfc3c1b3e592cb2/README.md) | 2026-12-24 02:11 | 32 de 32 | 0 | 0 |
 | [5f1c1a8](commits/5f1c1a829ef29d4d2ccc0577cd61dad40d2dd4c4/README.md) | 2026-12-24 01:17 | 32 de 32 | 0 | 0 |
 
 ## Windows

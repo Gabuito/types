@@ -2,7 +2,7 @@
   "commit": "661148038defb4be0227aa313bfc3c1b3e592cb2",
   "tree": "6d6ce0149f8096b255a7f707c19ce728b78846f9",
   "date": "2026-12-24T01:54:48.991Z",
-  "approved": true,
+  "approved": false,
   "steps": [
     {
       "name": "Tipos das ferramentas",
@@ -38,6 +38,11 @@
       "name": "Comparação no Windows",
       "ok": true,
       "detail": "em outro computador"
+    },
+    {
+      "name": "Comparação no WSL",
+      "ok": false,
+      "detail": "testes do compilador, host: FALHOU permissão de execução\n  esperado: [73,0]\n  obtido:   [73,73]\n33 verificações, 1 falhas"
     }
   ],
   "results": [
@@ -1622,6 +1627,587 @@
         }
       ],
       "problems": []
+    },
+    {
+      "commit": "661148038defb4be0227aa313bfc3c1b3e592cb2",
+      "date": "2026-12-24T02:11:09.644Z",
+      "platform": "linux-x64-wsl",
+      "machine": "um computador real",
+      "compiler": "types0 com SHA-256 347d17b32c91",
+      "compilerSha256": "347d17b32c91afee06a9b38b641223678e88e1915639e0d1a9bbd2e470eb654b",
+      "node": "v22.22.1",
+      "notes": [
+        "Os arquivos estavam em um disco do Windows, o que pode aumentar o tempo de partida de cada programa.",
+        "A única falha é a verificação de permissão de execução nos testes do compilador. O disco do Windows montado no WSL mostra todo arquivo como executável, mesmo depois de chmod 644, e não deixa conferir a permissão que o compilador gravou. Os kits seguintes registram esse caso como \"não rodou\"."
+      ],
+      "checks": [
+        {
+          "id": "crc32c/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "defects/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "defects/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "defects/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "primes/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "primes/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "primes/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/any-not-allowed",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/double-free",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/missing-try",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/use-after-free",
+          "subject": "types",
+          "status": "pass"
+        }
+      ],
+      "compilerTests": [
+        {
+          "name": "programs",
+          "ok": true,
+          "detail": "133 verificações, 0 falhas"
+        },
+        {
+          "name": "host",
+          "ok": false,
+          "detail": "FALHOU permissão de execução\n  esperado: [73,0]\n  obtido:   [73,73]\n33 verificações, 1 falhas"
+        },
+        {
+          "name": "fuzz",
+          "ok": true,
+          "detail": "300 programas a partir da semente 1: 0 falhas; finais: {\"D0001\":33,\"ok\":81,\"D0002\":103,\"D0003\":24,\"D0005\":16,\"D0004\":43}"
+        }
+      ],
+      "measures": [
+        {
+          "program": "crc32c",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 3022.747676,
+          "spreadMs": 66.60447075000025,
+          "binaryBytes": 793736,
+          "peakMemoryKb": 66060
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 571.302503,
+          "spreadMs": 29.50309012500003,
+          "binaryBytes": 793736,
+          "peakMemoryKb": 66060
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 8.279388999999998,
+          "spreadMs": 0.30915300000000023,
+          "binaryBytes": 793568,
+          "peakMemoryKb": 276
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 111.38108299999999,
+          "spreadMs": 2.5873139999999992,
+          "binaryBytes": 793696,
+          "peakMemoryKb": 524
+        },
+        {
+          "program": "matmul",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 84.583356,
+          "spreadMs": 1.7771263750000017,
+          "binaryBytes": 793760,
+          "peakMemoryKb": 2572
+        },
+        {
+          "program": "primes",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 148.955388,
+          "spreadMs": 3.139010500000012,
+          "binaryBytes": 793704,
+          "peakMemoryKb": 19980
+        },
+        {
+          "program": "crc32c",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 503.89232000000004,
+          "spreadMs": 16.46929162500004,
+          "binaryBytes": 793632,
+          "peakMemoryKb": 66060
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 216.8684475,
+          "spreadMs": 11.090050250000004,
+          "binaryBytes": 793672,
+          "peakMemoryKb": 66060
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 8.359593,
+          "spreadMs": 0.23165749999999985,
+          "binaryBytes": 793568,
+          "peakMemoryKb": 276
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 53.61526,
+          "spreadMs": 0.9566816250000016,
+          "binaryBytes": 793664,
+          "peakMemoryKb": 548
+        },
+        {
+          "program": "matmul",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 26.755062000000002,
+          "spreadMs": 0.41486862500000043,
+          "binaryBytes": 793632,
+          "peakMemoryKb": 2572
+        },
+        {
+          "program": "primes",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 69.5022925,
+          "spreadMs": 2.7786191249999987,
+          "binaryBytes": 793632,
+          "peakMemoryKb": 19980
+        },
+        {
+          "program": "crc32c",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 1820.1287915,
+          "spreadMs": 46.03603399999997,
+          "peakMemoryKb": 132252
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 361.1910455,
+          "spreadMs": 10.810643249999998,
+          "peakMemoryKb": 131828
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 108.225678,
+          "spreadMs": 6.952090124999998,
+          "peakMemoryKb": 58836
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 333.81771849999996,
+          "spreadMs": 6.07896812499996,
+          "peakMemoryKb": 65452
+        },
+        {
+          "program": "matmul",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 155.3157915,
+          "spreadMs": 2.683484375000006,
+          "peakMemoryKb": 70776
+        },
+        {
+          "program": "primes",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 205.0291575,
+          "spreadMs": 2.500128624999988,
+          "peakMemoryKb": 85760
+        },
+        {
+          "program": "crc32c",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 1762.419777,
+          "spreadMs": 43.164838625000016,
+          "binaryBytes": 11381,
+          "compileMs": 13.071355,
+          "peakMemoryKb": 65536
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 181.73240099999998,
+          "spreadMs": 8.625716124999997,
+          "binaryBytes": 11241,
+          "compileMs": 13.15233,
+          "peakMemoryKb": 65536
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 4.296073,
+          "spreadMs": 0.18819512500000046,
+          "binaryBytes": 10232,
+          "compileMs": 12.321149,
+          "peakMemoryKb": 256
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 110.47555600000001,
+          "spreadMs": 3.0016359999999978,
+          "binaryBytes": 10424,
+          "compileMs": 13.975243,
+          "peakMemoryKb": 256
+        },
+        {
+          "program": "matmul",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 39.8747935,
+          "spreadMs": 0.8982971250000027,
+          "binaryBytes": 12469,
+          "compileMs": 13.551607,
+          "peakMemoryKb": 2048
+        },
+        {
+          "program": "primes",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 73.7985355,
+          "spreadMs": 2.5444877499999947,
+          "binaryBytes": 10805,
+          "compileMs": 12.576437,
+          "peakMemoryKb": 19456
+        },
+        {
+          "program": "crc32c",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 1786.0307415,
+          "spreadMs": 32.76483600000006,
+          "peakMemoryKb": 65280
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 186.2673565,
+          "spreadMs": 6.388338500000003,
+          "peakMemoryKb": 65536
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 10.005492,
+          "spreadMs": 0.35474150000000026,
+          "peakMemoryKb": 256
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 117.4531285,
+          "spreadMs": 3.1696716249999994,
+          "peakMemoryKb": 256
+        },
+        {
+          "program": "matmul",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 46.5828875,
+          "spreadMs": 0.6268621250000024,
+          "peakMemoryKb": 2048
+        },
+        {
+          "program": "primes",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 82.03253900000001,
+          "spreadMs": 2.4343549999999965,
+          "peakMemoryKb": 19456
+        }
+      ],
+      "problems": [
+        "testes do compilador, host: FALHOU permissão de execução\n  esperado: [73,0]\n  obtido:   [73,73]\n33 verificações, 1 falhas"
+      ]
     }
   ]
 }

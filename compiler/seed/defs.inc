@@ -135,7 +135,7 @@ endstruc
   %1 false
 %endmacro
 ; Predefined names: ordinary identifiers that cannot be declared again. From main on, they are
-; free for the program to use, except the last eight, and only listed here to have known numbers.
+; free for the program to use, except the last ten, and only listed here to have known numbers.
 %macro PREDEFINED 1
   %1 alloc
   %1 wrap
@@ -143,6 +143,7 @@ endstruc
   %1 print
   %1 write
   %1 readInput
+  %1 readInputPart
   %1 bitsOf
   %1 OutOfMemory
   %1 ReadFailed
@@ -156,13 +157,15 @@ endstruc
   %1 writeOutput
   %1 writeError
   %1 runProgram
+  %1 sendOutput
   %1 WriteFailed
   %1 RunFailed
+  %1 InputTooLong
 %endmacro
-; The last eight are the host functions and their errors. A host function is checked and called
+; The last ten are the host functions, their errors and one of readInput. A host function is checked and called
 ; like a function of the program; only its body is in the runtime (see names.inc).
 %define FIRST_HOST W_readArguments
-%define LAST_HOST  W_RunFailed
+%define LAST_HOST  W_InputTooLong
 
 %assign n 1
 %macro WORDNUM 1

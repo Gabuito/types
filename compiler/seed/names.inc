@@ -23,6 +23,8 @@ host_table:                     ; in the order of the entries of the runtime
         HOST_FN_LAST 0
         HOST_FN runProgram, W_RunFailed, FX_RUN, TY_VOID, 1, BYTES_IN, 0
         HOST_FN_LAST 0
+        HOST_FN sendOutput, W_WriteFailed, FX_OUT, TY_VOID, 1, BYTES_IN, 0
+        HOST_FN_LAST 0
 
 ; host_names: gives the host functions and their errors a meaning, before the source is read
 host_names:
@@ -72,6 +74,8 @@ host_names:
         call    .error
         mov     ebx, W_RunFailed
         call    .error
+        mov     ebx, W_InputTooLong
+        call    .error
         pop     r15
         pop     r14
         pop     r13
@@ -101,12 +105,19 @@ host_errors:
         mov     ecx, W_WriteFailed
         cmp     eax, W_writeFile
         je      .number
+        cmp     eax, W_sendOutput
+        je      .number
         cmp     eax, W_WriteFailed
         je      .number
         mov     ecx, W_RunFailed
         cmp     eax, W_runProgram
         je      .number
         cmp     eax, W_RunFailed
+        je      .number
+        mov     ecx, W_InputTooLong
+        cmp     eax, W_readInput
+        je      .number
+        cmp     eax, W_InputTooLong
         jne     .skip
 .number:
         shl     ecx, 5
@@ -150,6 +161,13 @@ host_errors:
         jnz     .fn
         pop     r12
         pop     rbx
+        ret
+
+; long_error: returns eax = number of InputTooLong. Keeps the other registers.
+long_error:
+        mov     rax, [names]
+        mov     rax, [rax+W_InputTooLong*32+NM.sym]
+        mov     eax, [rax+S.err]
         ret
 
 ; host_code: r15 = end of the whole runtime, just copied. Takes the host functions out if the

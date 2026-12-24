@@ -103,11 +103,11 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 
 | Arquivo em `test/` | O que confere |
 | --- | --- |
-| `rejected.ts` | O código e a posição exata de cada erro de compilação. Onde há `fix`, aplica-o e exige que o programa passe. `rejected.txt` tem os casos de Types-0 e `rejected-1.txt`, os de Types-1 |
+| `rejected.ts` | O código, a posição exata e a mensagem de cada erro de compilação, e o lugar que `related` aponta. Da semente, só o código e a posição. Onde há `fix`, aplica-o e exige que o programa passe. `rejected.txt` tem os casos de Types-0 e `rejected-1.txt`, os de Types-1 |
 | `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1, em `programs-1.txt`, rodam também com uma coleta em cada alocação |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
 | `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos e `null`: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
-| `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, também depois de aplicado cada `fix`. Nos de Types-0, com a mesma mensagem da semente, menos onde ela recusa a sintaxe ou o código usa uma palavra que Types-1 reservou; o teste mostra quantos foram, por motivo. Nos de Types-1, um programa que ainda é aceito roda e precisa terminar bem |
+| `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, também depois de aplicado cada `fix`. Nos de Types-0, com a mesma posição, o mesmo código e o mesmo nome de erro da semente, menos onde ela recusa a sintaxe ou o código usa uma palavra que Types-1 reservou; o teste mostra quantos foram, por motivo. Nos de Types-1, um programa que ainda é aceito roda e precisa terminar bem |
 | `numbers.ts` | A escrita e a leitura de mais de 500 mil números `f64`, comparadas com as do Node |
 | `collector.ts` | O coletor em programas da Types: mais de 10 GiB de lixo em ciclos, com pico de até 64 MiB, uma lista de 10 milhões de objetos e um vetor de 10 milhões de `f64` |
 | `heap.ts` | O coletor sozinho: quatro áreas em quatro threads do sistema, com um milhão de coletas em cada uma |

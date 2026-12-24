@@ -29,6 +29,7 @@ blob:
         ENTRY   f2u
         ENTRY   u2f
         ENTRY   defect
+        ENTRY   read_all
         align   8, db 0xcc
 %if ($ - blob) != RT_HOST
   %error "runtime entry table does not match layout.inc"
@@ -51,6 +52,9 @@ start:
 run:
 %if WINDOWS == 0
         mov     [D(D_ENV)], rsi
+        mov     eax, 1                  ; SIG_IGN: writing to a closed pipe is an error like others
+        call    pipe_signal
+        mov     [D(D_PIPE)], rax
 %endif
         cld
         and     rsp, -16
@@ -136,13 +140,47 @@ on_exception:
 .r:     ret
 %endif
 
+%if WINDOWS == 0
+; pipe_signal: SIGPIPE does what rax says from now on. Returns rax = what it did before.
+pipe_signal:
+        push    rsi
+        push    rdi
+        sub     rsp, 32                 ; struct sigaction
+        mov     [rsp], rax
+        xor     eax, eax
+        mov     [rsp+8], rax
+        mov     [rsp+16], rax
+        mov     [rsp+24], rax
+        mov     edi, 13
+        mov     rsi, rsp
+        mov     rdx, rsp
+        mov     r10d, 8
+        mov     eax, 13                 ; rt_sigaction
+        syscall
+        mov     rax, [rsp]
+        add     rsp, 32
+        pop     rdi
+        pop     rsi
+        ret
+%endif
+
+; output_failed: what the program wrote was lost. Ends the process. eax = result of os_write
+output_failed:
+        and     rsp, -16
+        cmp     eax, OS_CLOSED          ; who closes a pipe has read enough
+        je      .quit
+        lea     rsi, [s_output]
+        call    err_z
+.quit:  mov     ebx, EXIT_OUTPUT
+        jmp     quit
+
 ; defect: the program has a bug. Reports it and ends the process.
 defect:
         and     rsp, -16
         mov     ebx, eax
         mov     r12d, edx
         mov     r13d, ecx
-        call    flush
+        call    send                    ; a failure here does not hide the defect
         lea     rsi, [s_defect]
         call    err_z
         mov     eax, ebx
@@ -244,6 +282,7 @@ s_at:         db " at ", 0
 s_colon:      db ":", 0
 s_nl:         db 10, 0
 s_nocpu:      db "this program needs a CPU with SSE4.2", 10, 0
+s_output:     db "output failed", 10, 0
 s_live:       db "alloc live=", 0
 s_peak:       db " peak=", 0
 s_count:      db " count=", 0
@@ -364,6 +403,35 @@ read:
         pop     rsi
         pop     rbp
         pop     rbx
+        ret
+
+; read_all: like read, but the whole input must fit. Returns -2 if a byte is left: it is kept
+; for the next reading.
+read_all:
+        push    rbx
+        mov     rbx, [rax+OBJ_LEN]
+        call    read
+        cmp     rax, rbx                ; less is the end of the input, or an error
+        jne     .r
+        mov     rax, [D(D_INEND)]
+        cmp     rax, [D(D_INPOS)]
+        jne     .left
+        mov     rax, [D(D_INBUF)]
+        test    rax, rax
+        jnz     .one
+        lea     rax, [D(D_AHEAD)]
+        mov     [D(D_INBUF)], rax
+.one:   mov     qword [rax+OBJ_LEN], 1
+        call    read
+        test    rax, rax
+        js      .r
+        jz      .all
+        mov     qword [D(D_INPOS)], 0
+        mov     [D(D_INEND)], rax
+.left:  mov     rax, -2
+        jmp     .r
+.all:   mov     rax, rbx
+.r:     pop     rbx
         ret
 
 ; os_unpages: rax = address, rdx = size
@@ -594,7 +662,15 @@ newline:
         mov     al, 10
         jmp     putc
 
+; flush: sends what waits in the buffer, or ends the process
 flush:
+        call    send
+        test    eax, eax
+        jnz     output_failed
+        ret
+
+; send: the same, but returns the result of os_write. What was not sent is lost.
+send:
         push    rsi
         push    rdi
         lea     rsi, [D(D_OUTBUF)]

@@ -2,6 +2,7 @@
 // rejected-1.txt. Onde o erro traz a correção, ela é aplicada, e o programa precisa ser aceito: em
 // T0417 e T0418, menos nos casos "sem correção", e nos de T0203 "com correção".
 // A semente aceita a marca ref na chamada sem conferir: para ela, esses casos são válidos.
+// Linhas "--- " no fim de um caso: a mensagem e a posição relacionada. A semente tem as próprias.
 // Uso: node compiler/test/rejected.ts [compilador]
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -22,7 +23,8 @@ for (const text of cases) {
   const end = text.indexOf("\n");
   const title = text.slice(0, end);
   const code = title.split(" ", 1)[0]!;
-  let source = text.slice(end + 1, -1);
+  // As linhas "--- " do fim trazem a mensagem e, se houver, a outra posição com a mensagem dela.
+  let [source, message, related] = text.slice(end + 1).split(/^--- /m).map((part) => part.slice(0, -1)) as [string, string?, string?];
   if (source.startsWith("#nomain\n")) source = source.slice(8);
   else if (!source.includes("function main") && !source.includes("function §main")) source += "\nexport function main(): void { }\n";
 
@@ -45,6 +47,8 @@ for (const text of cases) {
     if (result.status === 1) {
       const report = JSON.parse(result.stdout.split("\n", 1)[0]!) as Report;
       actual = `${report.code} ${report.at.slice(file.length + 1)}`;
+      const other = report.related && `${report.related.at.slice(file.length + 1)} ${report.related.message}`;
+      if (!isSeed && (report.message !== message || other !== related)) actual += `\n--- ${report.message}${other ? `\n--- ${other}` : ""}`;
       if (hasFix !== (report.fix !== undefined)) actual += hasFix ? " sem correção" : " com correção";
       else if (report.fix) {
         const fixed = applyFix(Buffer.from(variant), report.fix, file);

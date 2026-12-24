@@ -1713,6 +1713,14 @@ function generateCall(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
     const label: u64 = try throwLabel(ref m, ERROR_MEMORY);
     try jumpIf(ref m, ref c, CC_E, label);
   } else if (name === W_READ_INPUT) {
+    callRuntime(ref m, ref c, RT_READ_ALL);
+    emit4(ref m, ref c, 0x48, 0x83, 0xf8, 0xfe); // cmp rax, -2
+    const error: u64 = m[globalSymbol(m, W_INPUT_TOO_LONG) + Y_ERROR];
+    const long: u64 = try throwLabel(ref m, error);
+    try jumpIf(ref m, ref c, CC_E, long);
+    const failed: u64 = try throwLabel(ref m, ERROR_READ);
+    try jumpIf(ref m, ref c, CC_A, failed);
+  } else if (name === W_READ_INPUT_PART) {
     callRuntime(ref m, ref c, RT_READ);
     emit3(ref m, ref c, 0x48, 0x85, 0xc0);
     const label: u64 = try throwLabel(ref m, ERROR_READ);

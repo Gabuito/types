@@ -116,7 +116,7 @@ function asText(m: ref u64[], n: u64): void throws Rejected | Limit {
     m[n + N_C] = no;
     m[n + N_TYPE] = TY_STRING;
   } else if (type !== TY_STRING) {
-    try mismatch(ref m, n, 0, type);
+    try unexpected(ref m, n, type, "found %1t, expected a number, `boolean` or `string`");
   }
 }
 
@@ -134,7 +134,7 @@ function checkField(m: ref u64[], n: u64): u64 throws Rejected | Limit {
   const a: u64 = m[n + N_A];
   const name: u64 = m[n + N_VALUE];
   if (isMath(m, a)) {
-    try rejectNode(ref m, 311, n);
+    try rejectNode(ref m, 311, n, "`Math` has no field %1n", 0, 0);
   }
   if (name === W_LENGTH && (m[a + N_KIND] === E_NAME || m[a + N_KIND] === E_STRING)) {
     try checkBase(ref m, a);
@@ -143,21 +143,21 @@ function checkField(m: ref u64[], n: u64): u64 throws Rejected | Limit {
   }
   const type: u64 = try checkExpression(ref m, a, 0);
   if (isNullable(type) && !isLinear(type)) {
-    try mismatch(ref m, a, 0, type);
+    try rejectNull(ref m, a, type);
   }
   if (name === W_LENGTH && (type === TY_STRING || isArray(m, type) || type < TY_STRING)) {
     if (type < TY_STRING) {
-      try mismatch(ref m, a, 0, type);
+      try unexpected(ref m, a, type, "found %1t, which has no `length`");
     }
     m[n + N_KIND] = E_LENGTH;
     return TY_USIZE;
   }
   if (isLinear(type)) {
-    try mismatch(ref m, a, 0, type);
+    try unexpected(ref m, a, type, "found %1t, whose only field is `length`");
   }
   const field: u64 = isInterface(m, type) ? fieldNamed(m, type, name) : 0;
   if (field === 0) {
-    try rejectNode(ref m, 311, n);
+    try rejectNode(ref m, 311, n, "%2t has no field %1n", type, 0);
   }
   m[n + N_D] = field;
   return m[field + FD_TYPE];
@@ -166,20 +166,23 @@ function checkField(m: ref u64[], n: u64): u64 throws Rejected | Limit {
 function checkObject(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
   const type: u64 = withoutNull(wanted);
   if (wanted === 0) {
-    try rejectNode(ref m, 304, n);
+    try rejectNode(ref m, 304, n, "nothing here tells the type of this object: declare it, as in `const x: T = ...`", 0, 0);
   }
   if (isLinear(wanted) || !isInterface(m, type)) {
-    try unlike(ref m, n, wanted);
+    try unlike(ref m, n, wanted, "found an object, expected %1t");
   }
   let count: u64 = 0;
   for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
     const field: u64 = fieldNamed(m, type, m[part + N_VALUE]);
     if (field === 0) {
-      try rejectNode(ref m, 311, part);
+      try rejectNode(ref m, 311, part, "%2t has no field %1n", type, 0);
     }
     for (let other: u64 = m[n + N_A]; other !== part; other = m[other + N_NEXT]) {
       if (m[other + N_D] === field) {
-        try rejectNode(ref m, 202, part);
+        const at: u64 = m[part + N_AT];
+        const name: u64 = m[part + N_VALUE];
+        const first: u64 = m[other + N_AT];
+        try rejectField(ref m, at, name, first, true);
       }
     }
     m[part + N_D] = field;
@@ -197,7 +200,9 @@ function checkObject(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
       if (part === 0) {
         const at: u64 = m[n + N_AT];
         const name: u64 = m[field + FD_NAME];
-        try rejectName(ref m, 312, at, name);
+        m[G_RELATED_AT] = m[field + FD_AT];
+        m[G_RELATED_NAME] = name;
+        try reject(ref m, 312, at, "this object has no %1n, which %2t requires", name, type, 0);
       }
     }
   }
@@ -215,19 +220,19 @@ function checkArray(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Li
     element = elementOf(m, context);
   } else {
     if (wanted !== 0 && wanted !== TY_ANYTHING) {
-      try unlike(ref m, n, wanted);
+      try unlike(ref m, n, wanted, "found an array, expected %1t");
     }
     typed = m[n + N_A];
     while (typed !== 0 && (m[m[typed + N_A] + N_KIND] === E_NULL || untyped(m, m[typed + N_A], false))) {
       typed = m[typed + N_NEXT];
     }
     if (typed === 0) {
-      try rejectNode(ref m, 304, n);
+      try rejectNode(ref m, 304, n, "nothing here tells the type of this array: declare it, as in `const x: u32[] = ...`", 0, 0);
     }
     const value: u64 = m[typed + N_A];
     element = try checkExpression(ref m, value, 0);
     if (element === TY_VOID || element === TY_EXIT || isLinear(element)) {
-      try mismatch(ref m, value, 0, element);
+      try unexpected(ref m, value, element, "found %1t, which cannot be an element of an array");
     }
   }
   for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
@@ -316,34 +321,35 @@ function countList(m: ref readonly u64[], first: u64): u64 {
 // missing. None is marked with ref.
 function checkValues(m: ref u64[], n: u64, least: u64, most: u64, a: u64, b: u64): void throws Rejected | Limit {
   const first: u64 = m[n + N_B];
+  const name: u64 = m[n + N_VALUE];
   const count: u64 = countList(m, first);
   if (count < least || count > most) {
-    try rejectNode(ref m, 305, n);
+    try rejectCount(ref m, n, first, least, most);
   }
   if (count > 0) {
     const value: u64 = m[first + N_A];
-    try checkUnmarked(ref m, first);
+    try checkUnmarked(ref m, first, name);
     try checkAs(ref m, value, a);
   }
   if (count > 1) {
     const second: u64 = m[first + N_NEXT];
     const value: u64 = m[second + N_A];
-    try checkUnmarked(ref m, second);
+    try checkUnmarked(ref m, second, name);
     try checkAs(ref m, value, b);
   }
 }
 
 // The mark ref shows, in the call, which arguments it may change.
-function checkUnmarked(m: ref u64[], argument: u64): void throws Rejected {
+function checkUnmarked(m: ref u64[], argument: u64, callee: u64): void throws Rejected {
   if (m[argument + N_FLAG] !== 0) {
     const mark: u64 = m[argument + N_B];
     m[G_REPAIR] = REPAIR_REMOVE;
     m[G_REPAIR_REMOVE] = m[mark + T_SIZE + T_POS] - m[mark + T_POS];
-    try rejectArgument(ref m, 418, argument);
+    try rejectArgument(ref m, 418, argument, callee, "%2n does not change %1n, so the call must not say `ref`");
   }
 }
 
-function checkMarked(m: ref u64[], argument: u64): void throws Rejected {
+function checkMarked(m: ref u64[], argument: u64, callee: u64): void throws Rejected {
   if (m[argument + N_FLAG] !== 0) {
     return;
   }
@@ -356,18 +362,21 @@ function checkMarked(m: ref u64[], argument: u64): void throws Rejected {
   } else if ((kind === E_NAME || kind === E_FIELD || kind === E_INDEX) && m[first] === K_NAME) {
     m[G_REPAIR] = REPAIR_MARK;
   }
-  try rejectArgument(ref m, 417, argument);
+  try rejectArgument(ref m, 417, argument, callee, "%2n may change %1n, so the call must say `ref`");
 }
 
-// At the first token of the argument, with the name of its variable as message.
-function rejectArgument(m: ref u64[], code: u64, argument: u64): void throws Rejected {
+// At the first token of the argument. The text gets the name of its variable and that of the
+// function.
+function rejectArgument(m: ref u64[], code: u64, argument: u64, callee: u64, text: string): void throws Rejected {
   const at: u64 = m[m[argument + N_B] + T_AT];
-  const first: u64 = firstToken(m, m[argument + N_A]);
-  if (m[first + N_KIND] !== E_NAME) {
-    try reject(ref m, code, at, MSG_NONE, 0, 0);
+  const value: u64 = m[argument + N_A];
+  const kind: u64 = m[value + N_KIND];
+  const first: u64 = firstToken(m, value);
+  if (m[first + N_KIND] !== E_NAME || (kind !== E_NAME && kind !== E_FIELD && kind !== E_INDEX)) {
+    try reject(ref m, code, at, "%2n may change this argument, so it must be `ref` and a variable, a field or an element", 0, callee, 0);
   }
   const name: u64 = m[first + N_VALUE];
-  try rejectName(ref m, code, at, name);
+  try reject(ref m, code, at, text, name, callee, 0);
 }
 
 function checkMethod(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
@@ -377,7 +386,7 @@ function checkMethod(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   }
   const type: u64 = try checkExpression(ref m, a, 0);
   if (isNullable(type) && !isLinear(type)) {
-    try mismatch(ref m, a, 0, type);
+    try rejectNull(ref m, a, type);
   }
   if (type === TY_STRING) {
     return try checkTextMethod(ref m, n);
@@ -386,7 +395,7 @@ function checkMethod(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
     return try checkArrayMethod(ref m, n, type);
   }
   if (type !== TY_F64 || m[n + N_VALUE] !== W_TO_FIXED) {
-    try rejectNode(ref m, 311, n);
+    try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
   }
   try checkValues(ref m, n, 1, 1, TY_USIZE, 0);
   const digits: u64 = m[m[n + N_B] + N_A];
@@ -453,7 +462,7 @@ function checkTextMethod(m: ref u64[], n: u64): u64 throws Rejected | Limit {
     return TY_STRING;
   }
   if (name !== W_REPLACE_ALL) {
-    try rejectNode(ref m, 311, n);
+    try rejectNode(ref m, 311, n, "`string` has no method %1n", 0, 0);
   }
   try checkValues(ref m, n, 2, 2, TY_STRING, TY_STRING);
   try becomeMethod(ref m, n, L_REPLACE_ALL);
@@ -467,11 +476,12 @@ function checkArrayMethod(m: ref u64[], n: u64, type: u64): u64 throws Rejected 
   const shift: u64 = sizeShift(element);
   if (name === W_PUSH || name === W_POP || name === W_REVERSE || name === W_FILL || name === W_SORT) {
     if (name === W_SORT && !isNumber(element) && element !== TY_STRING) {
-      try rejectNode(ref m, 311, n);
+      try rejectNode(ref m, 311, n, "%2t has no method %1n: only numbers and `string` have an order", type, 0);
     }
     if (m[typeRecord(m, type) + TR_READONLY] !== 0) {
       const first: u64 = firstToken(m, a);
-      try rejectNode(ref m, 203, first);
+      const symbol: u64 = m[first + N_KIND] === E_NAME ? m[first + N_D] : 0;
+      try rejectReadOnly(ref m, a, type, symbol);
     }
     try changes(ref m, a);
     const count: u64 = name === W_PUSH || name === W_FILL ? 1 : 0;
@@ -519,7 +529,7 @@ function checkArrayMethod(m: ref u64[], n: u64, type: u64): u64 throws Rejected 
     result = try arrayType(ref m, element, 0);
   } else {
     if ((name !== W_INDEX_OF && name !== W_INCLUDES) || element > TY_STRING) {
-      try rejectNode(ref m, 311, n);
+      try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
     }
     try checkValues(ref m, n, 1, 1, element, 0);
     result = withNull(TY_USIZE);
@@ -555,14 +565,15 @@ function isMath(m: ref readonly u64[], n: u64): boolean {
 function checkMath(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
   const name: u64 = m[n + N_VALUE];
   if (name < W_SQRT || name > W_MAX) {
-    try rejectNode(ref m, 311, n);
+    try rejectNode(ref m, 311, n, "`Math` has no function %1n", 0, 0);
   }
   const first: u64 = m[n + N_B];
-  if (countList(m, first) !== (name >= W_MIN ? 2 : 1)) {
-    try rejectNode(ref m, 305, n);
+  const count: u64 = name >= W_MIN ? 2 : 1;
+  if (countList(m, first) !== count) {
+    try rejectCount(ref m, n, first, count, count);
   }
   for (let argument: u64 = first; argument !== 0; argument = m[argument + N_NEXT]) {
-    try checkUnmarked(ref m, argument);
+    try checkUnmarked(ref m, argument, name);
   }
   const at: u64 = m[m[n + N_A] + N_AT];
   const a: u64 = m[first + N_A];
@@ -580,7 +591,7 @@ function checkMath(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Lim
     try checkAs(ref m, a, TY_F64);
   }
   if (!isNumber(type)) {
-    try mismatch(ref m, a, 0, type);
+    try unexpected(ref m, a, type, "found %1t, expected a number");
   }
   m[n + N_KIND] = E_MATH;
   m[n + N_AT] = at;
@@ -610,7 +621,7 @@ function predefined(m: ref u64[], call: u64): u64 throws Rejected {
   }
   const type: u64 = m[call + N_C];
   if (!isNumber(type)) {
-    try rejectNode(ref m, 302, call);
+    try rejectNode(ref m, 302, call, type === TY_VOID ? "%1n needs the type of the number, as in `parse<u32>(text)`" : "%1n gives numbers, not %2t", type, 0);
   }
   return type - TY_I8 + L_PARSE_I8;
 }

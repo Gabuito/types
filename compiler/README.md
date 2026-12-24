@@ -83,4 +83,4 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, com a mesma mensagem da semente |
 | `host.ts` | Argumentos, arquivos, saída de erro e execução de outro programa |
 
-`programs.ts`, `fuzz.ts` e `host.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três usam `types0.exe` sem precisar de opção. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.
+`programs.ts`, `fuzz.ts` e `host.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três usam `types0.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.

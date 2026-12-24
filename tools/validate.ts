@@ -95,6 +95,23 @@ async function testCompiler(built: Step): Promise<Step> {
   return { ...tested, detail: `semente ${seed}: ${tested.detail}` };
 }
 
+// Mede de novo, uma vez, os programas em que o ruído não deixou concluir.
+async function measureAgain(result: Results, results: Results[]): Promise<Step | null> {
+  const found = withHistory((folder) => findRegressions(withResults(readEntries(folder), results)));
+  const doubtful = found.filter((item) => item.inconclusive && item.platform === result.platform);
+  const programs = [...new Set(doubtful.map((item) => item.program))];
+  if (programs.length === 0) return null;
+  const wine = result.platform === "windows-x64-wine";
+  const out = join(root, "out", wine ? "wine-again" : "linux-again");
+  const command = ["node", "tools/compare.ts", "--rounds", "30", "--out", out, ...programs.flatMap((name) => ["--program", name])];
+  if (wine) command.push("--wine");
+  const compared = await step(`Segunda medição no ${wine ? "Windows (Wine)" : "Linux"}`, command);
+  const file = join(out, "results.json");
+  if (!existsSync(file)) return { ...compared, ok: false };
+  result.remeasures = (JSON.parse(readFileSync(file, "utf8")) as Results).measures;
+  return { ...compared, detail: compared.ok ? programs.join(", ") : compared.detail };
+}
+
 async function validate(): Promise<Validation> {
   // Sem um compilador novo, um binário antigo em build/ seria testado por engano.
   if (!existsSync(join(root, "compiler", "build.sh"))) rmSync(join(root, "build"), { recursive: true, force: true });
@@ -126,6 +143,10 @@ async function validate(): Promise<Validation> {
     const result: Results = JSON.parse(readFileSync(file, "utf8"));
     results.push(result);
     steps.push({ ...compared, detail: compared.ok ? compared.detail : result.problems.join("; ") });
+  }
+  for (const result of results) {
+    const again = await measureAgain(result, results);
+    if (again) steps.push(again);
   }
   return { commit, tree, date: new Date().toISOString(), approved: steps.every((item) => item.ok !== false), steps, results };
 }

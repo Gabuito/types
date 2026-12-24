@@ -1,5 +1,6 @@
 // Confere argumentos, arquivos, saída de erro e execução de outro programa com host.ty.
-// Uso: node compiler/test/host.ts [--wine] [--work PASTA]
+// Uso: node compiler/test/host.ts [--wine] [--work PASTA] [--partial]
+// Uma verificação que o sistema não permite fazer conta como falha, a não ser com --partial.
 import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
@@ -11,12 +12,17 @@ const folder = workFolder("host");
 const at = (name: string) => join(folder, name);
 let checks = 0;
 let failures = 0;
+let skipped = 0;
 function expect(name: string, actual: unknown, wanted: unknown) {
   checks++;
   const [a, b] = [JSON.stringify(actual), JSON.stringify(wanted)];
   if (a === b) return;
   failures++;
   console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 400)}\n  obtido:   ${a?.slice(0, 400)}`);
+}
+function skip(name: string, reason: string) {
+  skipped++;
+  console.log(`NÃO RODOU ${name}: ${reason}`);
 }
 function build(name: string, text: string) {
   writeFileSync(at(`${name}.ty`), text);
@@ -60,9 +66,15 @@ expect("texto gravado", readFileSync(at("texto"), "utf8"), "novo");
 if (!windows) {
   expect("ler dispositivo", host(["p", "/dev/zero"]), [2, "", ""]);
   expect("gravar em disco cheio", host(["w", "/dev/full"]), [3, "", ""]);
-  host(["x", program, at("executável")]);
-  host(["c", program, at("comum")]);
-  expect("permissão de execução", [statSync(at("executável")).mode & 0o111, statSync(at("comum")).mode & 0o111], [0o111 & ~process.umask(), 0]);
+  // Um disco do Windows montado no WSL pode mostrar todo arquivo como executável.
+  writeFileSync(at("sonda"), "", { mode: 0o644 });
+  if (statSync(at("sonda")).mode & 0o111) {
+    skip("permissão de execução", "neste disco, um arquivo comum criado pelo Node já nasce executável");
+  } else {
+    host(["x", program, at("executável")]);
+    host(["c", program, at("comum")]);
+    expect("permissão de execução", [statSync(at("executável")).mode & 0o111, statSync(at("comum")).mode & 0o111], [0o111 & ~process.umask(), 0]);
+  }
 }
 
 // O programa executado herda entrada, saídas e ambiente, e o código dele é o do processo.
@@ -122,5 +134,5 @@ if (windows) {
 }
 
 rmSync(folder, { recursive: true });
-console.log(`${checks} verificações, ${failures} falhas`);
-process.exit(failures ? 1 : 0);
+console.log(`${checks} verificações, ${failures} falhas${skipped ? `, ${skipped} não rodaram` : ""}`);
+process.exit(failures || (skipped && !process.argv.includes("--partial")) ? 1 : 0);

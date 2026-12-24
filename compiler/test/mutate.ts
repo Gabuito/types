@@ -1,5 +1,5 @@
 // Entradas corrompidas: estraga programas válidos e exige que o compilador recuse ou aceite,
-// sem nunca travar nem cair, e que a semente dê exatamente a mesma resposta.
+// sem nunca travar nem cair, e que a semente recuse pelo mesmo motivo, na mesma posição.
 // Uso: node compiler/test/mutate.ts [--seed N] [--count N]
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -17,7 +17,7 @@ const seedCompiler = join(root, "build/seed/types0");
 const folder = mkdtempSync(join(tmpdir(), "types-mutate-"));
 const sources = readdirSync(join(root, "tests/programs")).map((name) => readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1"));
 sources.push(...readFileSync(join(import.meta.dirname, "rejected.txt"), "latin1").split(/^=== .*\n/m).slice(1).map((text) => {
-  const clean = text.replace("\xc2\xa7", "").replace("#nomain\n", "");
+  const clean = text.replace(/^--- .*\n/gm, "").replace("\xc2\xa7", "").replace("#nomain\n", "");
   return clean.includes("function main") ? clean : `${clean}export function main(): void { }\n`;
 }));
 const words = sources.join(" ").match(/[A-Za-z_]\w*|\d[\w.]*|"[^"\n]*"|[^\s\w]+/g)!;
@@ -30,6 +30,8 @@ const below = (n: number) => {
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
   return ((t ^ (t >>> 14)) >>> 0) % n;
 };
+// Posição, código e nome do erro. O texto da mensagem é próprio de cada compilador.
+const reason = (text: string) => text.match(/^.*?:\d+:\d+: T\d{4} \w+/)?.[0] ?? text;
 const seen: Record<string, number> = {};
 let failures = 0;
 let fixes = 0;
@@ -66,7 +68,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   const wanted = spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 });
   const code = result.status === 1 ? result.stderr.match(/T\d{4}/)?.[0] : result.status;
   seen[String(code)] = (seen[String(code)] ?? 0) + 1;
-  if (result.signal || ![0, 1, 3].includes(result.status!) || code === undefined || result.status !== wanted.status || result.stderr !== wanted.stderr) {
+  if (result.signal || ![0, 1, 3].includes(result.status!) || code === undefined || result.status !== wanted.status || reason(result.stderr) !== reason(wanted.stderr)) {
     failures++;
     const kept = join(tmpdir(), `types-mutate-${options.seed}-${i}.ty`);
     writeFileSync(kept, text, "latin1");

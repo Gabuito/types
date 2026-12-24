@@ -108,7 +108,7 @@ expect("saída que não pode ser gravada", command("build", good, "-o", join(fol
 expect("check", command("check", good), [0, ""]);
 expect("run", command("run", good), [0, "oi\n"]);
 expect("run recusado", command("run", bad), [103, ""]);
-expect("json", command("check", bad, "--json")[1], `${JSON.stringify({ code: "T0201", at: `${bad}:1:50`, error: "unknown_name", message: "x" })}\n`);
+expect("json", command("check", bad, "--json")[1], `${JSON.stringify({ code: "T0201", at: `${bad}:1:50`, error: "unknown_name", message: compiler === current ? "`x` is not declared" : "x" })}\n`);
 expect("build recusado", command("build", bad, "-o", join(folder, "nunca")), [1, ""]);
 expect("build recusado não grava", existsSync(join(folder, "nunca")), false);
 

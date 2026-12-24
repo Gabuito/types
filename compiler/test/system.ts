@@ -23,7 +23,7 @@ export function workFolder(name: string): string {
 }
 
 // Um erro de compilação em JSON. fix é a única correção possível, quando existe.
-export type Report = { code: string; at: string; fix?: { at: string; remove: number; insert: string } };
+export type Report = { code: string; at: string; message: string; related?: { at: string; message: string }; fix?: { at: string; remove: number; insert: string } };
 export function applyFix(text: Buffer, fix: NonNullable<Report["fix"]>, file: string): Buffer {
   const [line, column] = fix.at.slice(file.length + 1).split(":").map(Number);
   let at = 0;

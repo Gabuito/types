@@ -41,14 +41,7 @@ function sayType(m: ref u64[], r: ref u8[], type: u64): void {
   if (mode !== 0) {
     say(ref m, ref r, mode === TY_OWN ? "own " : mode === TY_REF ? "ref " : "ref readonly ");
   }
-  let word: u64 = 0;
-  for (let i: u64 = 0; i < u64(TYPE_NAMES.length); i++) {
-    if (TYPE_NAMES[i] === 32) {
-      word++;
-    } else if (word === (type & TY_ELEMENT)) {
-      emit1(ref m, ref r, TYPE_NAMES[i] === 45 ? 32 : TYPE_NAMES[i]);
-    }
-  }
+  sayWord(ref m, ref r, TYPE_NAMES, type & TY_ELEMENT);
   if (mode !== 0) {
     say(ref m, ref r, "[]");
   }
@@ -99,38 +92,189 @@ function limitTitle(what: u64): string {
   return "source larger than 4 MB";
 }
 
-function sayMessage(m: ref u64[], r: ref u8[], s: ref readonly u8[], json: boolean): void {
-  const kind: u64 = m[G_MESSAGE];
-  const a: u64 = m[G_MESSAGE_A];
-  const b: u64 = m[G_MESSAGE_B];
-  if (kind === MSG_TEXT) {
-    sayText(ref m, ref r, s, a, b, json);
-  } else if (kind === MSG_MAIN) {
-    say(ref m, ref r, "main");
-  } else if (kind === MSG_PAIR) {
-    sayType(ref m, ref r, a);
-    say(ref m, ref r, " and ");
-    sayType(ref m, ref r, b);
-  } else if (kind === MSG_NUMBER) {
-    say(ref m, ref r, "expected ");
-    sayType(ref m, ref r, a);
-    say(ref m, ref r, ", found a number");
-  } else if (kind !== MSG_NONE) {
-    if (kind === MSG_EXPECTED) {
-      say(ref m, ref r, "expected ");
-      sayType(ref m, ref r, a);
-      say(ref m, ref r, ", ");
-    } else if (kind === MSG_OPERAND) {
-      say(ref m, ref r, "operator not defined, ");
+const PUNCTUATION: string = "( ) { } [ ] ; : , . ? + - * / % & | ^ << >> === !== < <= > >= || && = += -= *= /= %= &= |= ^= <<= >>= ++ -- ! ~ ";
+
+// The word with this order in a list where each one ends in a space.
+function sayWord(m: ref u64[], r: ref u8[], list: string, order: u64): void {
+  let word: u64 = 0;
+  for (let i: u64 = 0; i < u64(list.length); i++) {
+    if (list[i] === 32) {
+      word++;
+    } else if (word === order) {
+      emit1(ref m, ref r, list[i]);
     }
-    say(ref m, ref r, "found ");
-    sayType(ref m, ref r, b);
   }
 }
 
-// The position of the error: path:line:column.
-function sayPlace(m: ref u64[], r: ref u8[], s: ref readonly u8[], json: boolean): void {
-  const at: u64 = m[G_REJECT_AT];
+function sayName(m: ref u64[], r: ref u8[], s: ref readonly u8[], name: u64): void {
+  const entry: u64 = m[G_NAMES] + name * NM_SIZE;
+  const pos: u64 = m[entry + NM_POS];
+  const length: u64 = m[entry + NM_LEN];
+  sayQuoted(ref m, ref r, s, pos, length);
+}
+
+// Text of the source between backquotes. It may have any byte.
+function sayQuoted(m: ref u64[], r: ref u8[], s: ref readonly u8[], pos: u64, length: u64): void {
+  say(ref m, ref r, "`");
+  for (let i: u64 = 0; i < length && i < MAX_MESSAGE; i++) {
+    const c: u8 = s[pos + i];
+    sayByte(ref m, ref r, c < 32 ? 63 : c, true);
+  }
+  say(ref m, ref r, "`");
+}
+
+function sayToken(m: ref u64[], r: ref u8[], s: ref readonly u8[], token: u64): void {
+  if (m[token] === K_END) {
+    say(ref m, ref r, "the end of the file");
+  } else if (m[token] === K_STRING) {
+    say(ref m, ref r, "a string");
+  } else {
+    const pos: u64 = m[token + T_POS];
+    const length: u64 = m[token + T_LEN];
+    sayQuoted(ref m, ref r, s, pos, length);
+  }
+}
+
+// A kind of token that was expected: a reserved word or punctuation.
+function sayKind(m: ref u64[], r: ref u8[], s: ref readonly u8[], kind: u64): void {
+  if (kind > KEYWORD) {
+    sayName(ref m, ref r, s, kind - KEYWORD);
+    return;
+  }
+  say(ref m, ref r, "`");
+  sayWord(ref m, ref r, PUNCTUATION, kind - P_LPAREN);
+  say(ref m, ref r, "`");
+}
+
+function sayOperator(m: ref u64[], r: ref u8[], operator: u64): void {
+  say(ref m, ref r, "`");
+  if (operator < OP_NEG) {
+    sayWord(ref m, ref r, PUNCTUATION, P_PLUS - P_LPAREN + operator);
+  } else {
+    say(ref m, ref r, operator === OP_NEG ? "-" : operator === OP_NOT ? "!" : operator === OP_INV ? "~" : "?:");
+  }
+  say(ref m, ref r, "`");
+}
+
+// Name a comes before name b in the alphabet.
+function nameBefore(m: ref readonly u64[], s: ref readonly u8[], a: u64, b: u64): boolean {
+  const first: u64 = m[G_NAMES] + a * NM_SIZE;
+  const second: u64 = m[G_NAMES] + b * NM_SIZE;
+  const length: u64 = m[first + NM_LEN];
+  const other: u64 = m[second + NM_LEN];
+  for (let i: u64 = 0; i < length && i < other; i++) {
+    const x: u8 = s[m[first + NM_POS] + i];
+    const y: u8 = s[m[second + NM_POS] + i];
+    if (x !== y) {
+      return x < y;
+    }
+  }
+  return length < other;
+}
+
+// The names of the errors of a mask, in alphabetical order.
+function sayErrors(m: ref u64[], r: ref u8[], s: ref readonly u8[], errors: u64): void {
+  let last: u64 = 0;
+  while (true) {
+    let next: u64 = 0;
+    for (let name: u64 = m[G_NAME_COUNT]; name > 0; name--) {
+      const error: u64 = errorNumber(m, name);
+      if (error !== 0 && (errors >> error & 1) !== 0 && (last === 0 || nameBefore(m, s, last, name))
+        && (next === 0 || nameBefore(m, s, name, next))) {
+        next = name;
+      }
+    }
+    if (next === 0) {
+      return;
+    }
+    if (last !== 0) {
+      say(ref m, ref r, ", ");
+    }
+    sayName(ref m, ref r, s, next);
+    last = next;
+  }
+}
+
+// In alphabetical order.
+const EFFECTS: string = "cpu.sse42 fs.read fs.write io.err io.in io.out os.args process.run ";
+
+function sayEffects(m: ref u64[], r: ref u8[], effects: u64): void {
+  let found: boolean = false;
+  for (let i: u64 = 0; i < 8; i++) {
+    const effect: u64 = i === 0 ? USES_SSE42 : i === 1 ? USES_READ : i === 2 ? USES_WRITE : i === 3 ? USES_ERR
+      : i === 4 ? USES_IN : i === 5 ? USES_OUT : i === 6 ? USES_ARGS : USES_RUN;
+    if ((effects & effect) !== 0) {
+      say(ref m, ref r, found ? ", `" : "`");
+      sayWord(ref m, ref r, EFFECTS, i);
+      say(ref m, ref r, "`");
+      found = true;
+    }
+  }
+}
+
+// The smallest and largest values of an integer type.
+function sayRange(m: ref u64[], r: ref u8[], type: u64): void {
+  const highest: u64 = largest(type);
+  if (isUnsigned(type)) {
+    say(ref m, ref r, "0");
+  } else {
+    say(ref m, ref r, "-");
+    sayNumber(ref m, ref r, highest + 1);
+  }
+  say(ref m, ref r, " to ");
+  sayNumber(ref m, ref r, highest);
+}
+
+function sayArgument(m: ref u64[], r: ref u8[], s: ref readonly u8[], kind: u64, at: u64): void {
+  const value: u64 = m[at];
+  if (kind === 110) { // n
+    sayName(ref m, ref r, s, value);
+  } else if (kind === 116) { // t
+    say(ref m, ref r, "`");
+    sayType(ref m, ref r, value);
+    say(ref m, ref r, "`");
+  } else if (kind === 107) { // k
+    sayToken(ref m, ref r, s, value);
+  } else if (kind === 112) { // p
+    sayKind(ref m, ref r, s, value);
+  } else if (kind === 111) { // o
+    sayOperator(ref m, ref r, value);
+  } else if (kind === 100) { // d
+    sayNumber(ref m, ref r, value);
+  } else if (kind === 108) { // l
+    sayNumber(ref m, ref r, value >> 32);
+  } else if (kind === 101) { // e
+    sayErrors(ref m, ref r, s, value);
+  } else if (kind === 117) { // u
+    sayEffects(ref m, ref r, value);
+  } else if (kind === 114) { // r
+    sayRange(ref m, ref r, value);
+  } else { // s
+    const length: u64 = m[at + 1];
+    sayQuoted(ref m, ref r, s, value, length);
+  }
+}
+
+// The message, with its arguments in place.
+function sayMessage(m: ref u64[], r: ref u8[], s: ref readonly u8[], json: boolean): void {
+  const end: u64 = G_MESSAGE + m[G_MESSAGE_LENGTH];
+  let i: u64 = G_MESSAGE;
+  while (i < end) {
+    const c: u64 = m[i];
+    if (c === 37) {
+      const at: u64 = G_ARGUMENTS + m[i + 1] - 49;
+      const kind: u64 = m[i + 2];
+      sayArgument(ref m, ref r, s, kind, at);
+      i += 3;
+    } else {
+      sayByte(ref m, ref r, u8(c), json);
+      i++;
+    }
+  }
+}
+
+// A position: path:line:column.
+function sayPlace(m: ref u64[], r: ref u8[], s: ref readonly u8[], at: u64, json: boolean): void {
   const path: u64 = m[G_PATH];
   const length: u64 = m[G_PATH_LENGTH];
   for (let i: u64 = 0; i < length; i++) {
@@ -145,11 +289,13 @@ function sayPlace(m: ref u64[], r: ref u8[], s: ref readonly u8[], json: boolean
 // The correction, in JSON: at the position, take out remove bytes and write insert.
 function sayRepair(m: ref u64[], r: ref u8[], s: ref readonly u8[]): void {
   const repair: u64 = m[G_REPAIR];
-  if (repair === REPAIR_NONE || (repair === REPAIR_NAME && m[G_MESSAGE_B] > MAX_MESSAGE)) {
+  const entry: u64 = m[G_NAMES] + m[G_ARGUMENTS] * NM_SIZE; // the name to insert
+  if (repair === REPAIR_NONE || (repair === REPAIR_NAME && m[entry + NM_LEN] > MAX_MESSAGE)) {
     return;
   }
+  const at: u64 = m[G_REJECT_AT];
   say(ref m, ref r, ",\"fix\":{\"at\":\"");
-  sayPlace(ref m, ref r, s, true);
+  sayPlace(ref m, ref r, s, at, true);
   say(ref m, ref r, "\",\"remove\":");
   const remove: u64 = m[G_REPAIR_REMOVE];
   sayNumber(ref m, ref r, remove);
@@ -158,13 +304,32 @@ function sayRepair(m: ref u64[], r: ref u8[], s: ref readonly u8[]): void {
     say(ref m, ref r, "ref ");
   }
   if (repair === REPAIR_NAME) {
-    sayMessage(ref m, ref r, s, true);
+    const pos: u64 = m[entry + NM_POS];
+    const length: u64 = m[entry + NM_LEN];
+    sayText(ref m, ref r, s, pos, length, true);
   }
   say(ref m, ref r, "\"}");
 }
 
-const MAX_MESSAGE: u64 = 1024;
-const REPORT_SIZE: usize = 40960; // two paths and two messages with every byte escaped
+// Another position that explains the error, in JSON.
+function sayRelated(m: ref u64[], r: ref u8[], s: ref readonly u8[]): void {
+  const at: u64 = m[G_RELATED_AT];
+  if (at === 0) {
+    return;
+  }
+  say(ref m, ref r, ",\"related\":{\"at\":\"");
+  sayPlace(ref m, ref r, s, at, true);
+  say(ref m, ref r, "\",\"message\":\"");
+  const name: u64 = m[G_RELATED_NAME];
+  sayName(ref m, ref r, s, name);
+  const what: u64 = m[G_RELATED];
+  say(ref m, ref r, what === RELATED_DECLARED ? " is declared here" : what === RELATED_MOVED ? " is moved here" : " is freed here");
+  say(ref m, ref r, "\"}");
+}
+
+const MAX_MESSAGE: u64 = 1024; // bytes of each text of the source
+// Three paths, five texts and 63 names of errors, with every byte escaped.
+const REPORT_SIZE: usize = 524288;
 
 // Tells the error of the program. JSON goes to the output, text to the error output.
 function report(m: ref u64[], s: ref readonly u8[], json: boolean): void throws OutOfMemory uses io.out, io.err {
@@ -176,13 +341,15 @@ function report(m: ref u64[], s: ref readonly u8[], json: boolean): void throws 
     sayNumber(ref m, ref r, code);
     say(ref m, ref r, "\",\"at\":\"");
   }
-  sayPlace(ref m, ref r, s, json);
+  const at: u64 = m[G_REJECT_AT];
+  sayPlace(ref m, ref r, s, at, json);
   if (json) {
     say(ref m, ref r, "\",\"error\":\"");
     say(ref m, ref r, errorTitle(code));
     say(ref m, ref r, "\",\"message\":\"");
     sayMessage(ref m, ref r, s, true);
     say(ref m, ref r, "\"");
+    sayRelated(ref m, ref r, s);
     sayRepair(ref m, ref r, s);
     say(ref m, ref r, "}\n");
   } else {
@@ -190,10 +357,8 @@ function report(m: ref u64[], s: ref readonly u8[], json: boolean): void throws 
     sayNumber(ref m, ref r, code);
     say(ref m, ref r, " ");
     say(ref m, ref r, errorTitle(code));
-    if (m[G_MESSAGE] !== MSG_NONE && (m[G_MESSAGE] !== MSG_TEXT || m[G_MESSAGE_B] > 0)) {
-      say(ref m, ref r, ": ");
-      sayMessage(ref m, ref r, s, false);
-    }
+    say(ref m, ref r, ": ");
+    sayMessage(ref m, ref r, s, false);
     say(ref m, ref r, "\n");
   }
   const text: own u8[] = try copyPart(r, 0, m[G_POS]);

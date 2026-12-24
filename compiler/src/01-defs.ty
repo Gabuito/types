@@ -111,6 +111,7 @@ const OP_GE: u64 = 15;
 const OP_NEG: u64 = 16;
 const OP_NOT: u64 = 17;
 const OP_INV: u64 = 18;
+const OP_CHOOSE: u64 = 19; // only for messages
 
 // ---------------------------------------------------------------- names
 // Every name has a number. These are known from the start: the reserved words (the kind of
@@ -271,7 +272,7 @@ const S_LABEL: u64 = 27;
 const Y_NAME: u64 = 0;
 const Y_KIND: u64 = 1;
 const Y_TYPE: u64 = 2;
-const Y_CONST: u64 = 3; // 1 = cannot be assigned
+const Y_CONST: u64 = 3; // 1 = cannot be assigned, and CONST_PARAMETER because it is an array parameter
 const Y_REGION: u64 = 4; // loops and try blocks around the declaration
 const Y_WEIGHT: u64 = 5; // estimated uses, for register allocation
 const Y_PREVIOUS: u64 = 6; // previous symbol in scope
@@ -281,7 +282,10 @@ const Y_REG: u64 = 9; // register, or NONE when in the frame
 const Y_SLOT: u64 = 10; // displacement from the top of the frame
 const Y_NODE: u64 = 11; // constant: its literal; function: its record
 const Y_ERROR: u64 = 12; // error: its number
-const Y_SIZE: u64 = 13;
+const Y_AT: u64 = 13; // where it is declared, or 0 if it is predefined
+const Y_SIZE: u64 = 14;
+const CONST_PARAMETER: u64 = 2;
+const CONST_GLOBAL: u64 = 3;
 const SY_LOCAL: u64 = 0;
 const SY_CONST: u64 = 1;
 const SY_FUNCTION: u64 = 2;
@@ -341,16 +345,27 @@ const J_ANY: u64 = 0;
 const J_USED: u64 = 1; // consumed on some path
 const J_FREED: u64 = 2;
 const J_ALL: u64 = 3; // consumed on every path
-const J_SIZE: u64 = 4;
-
+const J_TRAIL: u64 = 4;
+const J_SIZE: u64 = 5;
 // target of break, for the flow analysis; starts as the states above
 const B_ANY: u64 = 0;
 const B_USED: u64 = 1;
 const B_FREED: u64 = 2;
 const B_ALL: u64 = 3;
-const B_PREVIOUS: u64 = 4;
-const B_HIT: u64 = 5;
-const B_SIZE: u64 = 6;
+const B_TRAIL: u64 = 4;
+const B_PREVIOUS: u64 = 5;
+const B_HIT: u64 = 6;
+const B_SIZE: u64 = 7;
+
+// where an own variable was consumed, or where two paths meet
+const Z_PREVIOUS: u64 = 0;
+const Z_OTHER: u64 = 1; // the other path, or 0
+const Z_SYMBOL: u64 = 2;
+const Z_AT: u64 = 3;
+const Z_FREED: u64 = 4;
+const Z_SEEN: u64 = 5;
+const Z_PENDING: u64 = 6; // links the paths still to search
+const Z_SIZE: u64 = 7;
 
 // own variables to release, innermost first
 const O_PREVIOUS: u64 = 0;
@@ -447,11 +462,11 @@ const G_PATH: u64 = 8; // offset of the path of the source, in s
 const G_PATH_LENGTH: u64 = 9;
 const G_DEBUG: u64 = 10; // 1 = --debug-alloc
 const G_WINDOWS: u64 = 11; // 1 = target
-const G_REJECT_CODE: u64 = 12; // error of the program: its code, position and message
+const G_REJECT_CODE: u64 = 12; // error of the program: its code and position
 const G_REJECT_AT: u64 = 13;
-const G_MESSAGE: u64 = 14;
-const G_MESSAGE_A: u64 = 15;
-const G_MESSAGE_B: u64 = 16;
+const G_MESSAGE_LENGTH: u64 = 14; // of the text in G_MESSAGE
+const G_RELATED_AT: u64 = 15; // another position that explains the error, or 0
+const G_RELATED_NAME: u64 = 16;
 const G_LIMIT: u64 = 17;
 const G_DEPTH: u64 = 18;
 const G_FUNCTIONS: u64 = 19;
@@ -510,7 +525,16 @@ const G_ENTRY: u64 = 71; // entry point, from the start of the text
 const G_DIGITS: u64 = 72; // decimal digits of a number being read
 const G_REPAIR: u64 = 112; // the only correction of the error, if there is one: what it writes,
 const G_REPAIR_REMOVE: u64 = 113; // over how many bytes
-const G_SIZE: u64 = 114;
+const G_RELATED: u64 = 114; // what happened at the other position
+const G_TRAIL: u64 = 115; // flow: where the own variables of this path were consumed
+const G_ARGUMENTS: u64 = 116; // of the message, four
+const G_MESSAGE: u64 = 120; // its text, one byte in each word
+const MAX_TEMPLATE: u64 = 200;
+const G_SIZE: u64 = 320;
+
+const RELATED_DECLARED: u64 = 0;
+const RELATED_MOVED: u64 = 1;
+const RELATED_FREED: u64 = 2;
 
 const REPAIR_NONE: u64 = 0;
 const REPAIR_MARK: u64 = 1; // ref

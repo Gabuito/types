@@ -11,6 +11,9 @@ if (command === "--version") {
   console.log(`falso ${mode}`);
 } else if (mode === "unsupported") {
   process.exitCode = command === "run" ? 104 : 3;
+} else if (mode === "mentions-path") {
+  console.error(`não achei ${args.join(" ")}`);
+  process.exitCode = 2;
 } else if (mode === "crash") {
   process.kill(process.pid, "SIGSEGV");
 } else if (mode === "rejects-everything" || (bad && mode !== "accepts-everything")) {

@@ -47,7 +47,7 @@ As referências em C (`-O0` e `-O2`) e em TypeScript passam pelos mesmos casos. 
 - **Falhou:** rodou e deu outra coisa. Sempre bloqueia.
 - **Não rodou:** não há compilador, ou ele respondeu "ainda não implementado" (3 em `check` e `build`, 104 em `run`). Nunca conta como aprovado, nem como recusa correta.
 
-Quando uma verificação passa pela primeira vez, o comparador pede para incluí-la em `tests/required.json` no mesmo PR. Dali em diante, se ela falhar ou não rodar, a validação é reprovada. A lista `windows-x64` vale para o Wine.
+Quando uma verificação passa pela primeira vez, o comparador pede para incluí-la em `tests/required.json` no mesmo PR. Dali em diante, se ela falhar ou não rodar, a validação é reprovada. A lista `windows-x64` vale para o Windows e para o Wine, e `linux-x64` vale também para o WSL.
 
 ## Validação
 
@@ -62,6 +62,16 @@ O resultado é **Reprovado**, **Pode juntar, com a Types pendente**, quando nada
 
 Um PR só entra na `main` se o último commit dele não estiver reprovado e a branch contiver a `main` atual. Depois de juntar, rode o comando de novo na `main`: como os arquivos são os mesmos, ele reaproveita o resultado e atualiza o histórico e os gráficos.
 
+## Windows real e WSL
+
+O host não tem nenhum dos dois, então eles são testados em um computador real, com os binários que a validação já testou em `build/`:
+
+1. No host, `node tools/kit.ts PASTA` monta uma pasta com o compilador, os testes, as referências em C já compiladas e o comparador em JavaScript.
+2. Lá, com Node 20.11 ou mais novo e nada mais, `node tools/compare.js --rounds 30`. O WSL é reconhecido sozinho; copie a pasta para dentro dele, porque um disco do Windows deixa a partida dos programas mais lenta.
+3. No host, `node tools/record.ts results.json` acrescenta o resultado ao registro do commit.
+
+O registro recusa um compilador diferente do validado e qualquer caminho da máquina. "Windows", "WSL" e "Windows (Wine)" aparecem sempre separados.
+
 ## Quem junta um PR
 
 Cada thread junta o próprio PR quando a validação do último commit não for reprovada. Precisa antes do acordo do coordenador do projeto qualquer mudança que:
@@ -73,7 +83,7 @@ Cada thread junta o próprio PR quando a validação do último commit não for 
 
 As regressões de desempenho aparecem no resultado e no relatório, e não reprovam. Os limites são 3% em instruções, 10% no tamanho do binário e 25% no tempo relativo ao C `-O0`, que tem mais ruído.
 
-**Wine não é Windows.** Ele executa o mesmo binário PE, mas com outra implementação do `kernel32.dll`. Por isso os resultados aparecem como "Windows (Wine)". O WSL também não é testado.
+**Wine não é Windows.** Ele executa o mesmo binário PE, mas com outra implementação do `kernel32.dll`. Por isso os resultados aparecem como "Windows (Wine)".
 
 ## Lançar uma versão
 

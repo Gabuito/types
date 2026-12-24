@@ -2,7 +2,7 @@ import { type Measure, type Results, type Status, implementations, typesTotals }
 
 const label: Record<Status, string> = { pass: "✅ passou", fail: "❌ falhou", "not-run": "⬜ não rodou" };
 
-export const platformName: Record<string, string> = { "linux-x64": "Linux", "windows-x64": "Windows", "windows-x64-wine": "Windows (Wine)" };
+export const platformName: Record<string, string> = { "linux-x64": "Linux", "windows-x64": "Windows", "windows-x64-wine": "Windows (Wine)", "linux-x64-wsl": "WSL" };
 
 export const decimal = (value: number, digits = 1) =>
   value.toLocaleString("pt-BR", { minimumFractionDigits: digits, maximumFractionDigits: digits });
@@ -34,6 +34,10 @@ export function measureTable(measures: Measure[]): string {
   return lines.join("\n");
 }
 
+// Entradas antigas do histórico não têm estes dados.
+export const context = ({ node, notes }: { node?: string; notes?: string[] }) =>
+  [...(node ? [`Node ${node}.`] : []), ...(notes ?? [])];
+
 export function summarize(results: Results): string {
   const references = results.checks.filter((check) => check.subject === "reference");
   const passed = references.filter((check) => check.status === "pass").length;
@@ -52,6 +56,7 @@ export function summarize(results: Results): string {
   }
   if (results.measures.length > 0) {
     lines.push("", `### Tempo em ms, mediana de ${results.measures[0]!.rounds} rodadas`, "", measureTable(results.measures));
+    lines.push("", ...context(results));
   }
   return `${lines.join("\n")}\n`;
 }

@@ -2,8 +2,8 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { timeChart } from "./chart.ts";
 import { type Entry, type Regression, toEntry } from "./history.ts";
-import { type Results, typesTotals } from "./model.ts";
-import { decimal, headline, measureTable, platformName, summarize } from "./summary.ts";
+import { type Results, isDevice, typesTotals } from "./model.ts";
+import { context, decimal, headline, measureTable, platformName, summarize } from "./summary.ts";
 
 // Registro de uma validação, guardado em commits/COMMIT/ na branch historico.
 export interface Validation {
@@ -42,6 +42,24 @@ export function withResults(entries: Entry[], results: Results[]): Entry[] {
     .concat(fresh);
 }
 
+// Só aceita resultados do mesmo compilador que a validação testou.
+export function withDevice(validation: Validation, results: Results[]): Validation {
+  const added = results.map((result) => {
+    const tested = result.platform === "windows-x64" ? "windows-x64-wine" : "linux-x64";
+    const expected = validation.results.find((item) => item.platform === tested)?.compilerSha256;
+    if (!expected || result.compilerSha256 !== expected) {
+      throw new Error(`${system(result.platform)}: o compilador testado não é o que foi validado em ${tested}`);
+    }
+    const name = `Comparação no ${system(result.platform)}`;
+    const ok = result.problems.length === 0;
+    return { result, step: { name, ok, detail: ok ? "em outro computador" : result.problems.join("; ") } };
+  });
+  const steps = validation.steps.filter((item) => !added.some(({ step }) => step.name === item.name));
+  steps.push(...added.map(({ step }) => step));
+  const kept = validation.results.filter((item) => !results.some((result) => result.platform === item.platform));
+  return { ...validation, steps, approved: steps.every((item) => item.ok !== false), results: [...kept, ...results] };
+}
+
 export function regressionTable(regressions: Regression[]): string {
   if (regressions.length === 0) return "Nenhuma.";
   const rows = regressions.map(({ platform, program, metric, before, now }) => {
@@ -71,8 +89,8 @@ export function writeHistory(folder: string, entries: Entry[], regressions: Regr
   writeFileSync(join(folder, "historico.jsonl"), entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
   const commitLink = (sha: string) => `[${sha.slice(0, 7)}](commits/${sha}/README.md)`;
   const lines = ["# Resultados da Types", ""];
-  lines.push("Cada linha é um commit da `main`, validado no host de uma sessão na nuvem. Datas em UTC.", "");
-  lines.push("Os binários de Windows rodam no Wine, sobre Linux, e não em um Windows real.", "");
+  lines.push("Cada linha é um commit da `main`. Linux e Wine rodam no host de uma sessão na nuvem. Datas em UTC.", "");
+  lines.push("\"Windows (Wine)\" são os binários de Windows rodando sobre Linux. \"Windows\" e \"WSL\" vêm de um computador real, quando há.", "");
   lines.push("## Regressões no último commit", "", regressionTable(regressions), "");
 
   for (const platform of [...new Set(entries.map((entry) => entry.platform))].sort()) {
@@ -81,7 +99,7 @@ export function writeHistory(folder: string, entries: Entry[], regressions: Regr
     lines.push(`## ${system(platform)}`, "");
     lines.push(`Último commit: ${commitLink(latest.commit)}, ${latest.compiler ?? "ainda sem compilador"}, em ${latest.machine}.`, "");
     if (latest.measures.length > 0) {
-      lines.push(`Tempo em ms, mediana de ${latest.measures[0]!.rounds} rodadas:`, "", measureTable(latest.measures), "");
+      lines.push(`Tempo em ms, mediana de ${latest.measures[0]!.rounds} rodadas:`, "", measureTable(latest.measures), "", ...context(latest), "");
     }
     const chart = timeChart(series);
     const chartFile = `tempo-${platform}.svg`;

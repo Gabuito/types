@@ -243,75 +243,351 @@ function forget(m: ref u64[], first: u64): void throws Limit {
 }
 
 // ================================================================ parameters without ref
-// What is reached through a managed parameter without ref cannot be changed. A variable that
-// receives such a value anywhere in the function is the same. Values and changes are listed as
-// they are found and compared at the end of the function.
+// What is reached through a managed parameter without ref cannot be changed, also after it is
+// stored in another object. So each value has a number of levels that can be changed through it:
+// with 0, nothing, and with 1, the object or array itself, but not what it refers to. A variable
+// has the smallest number of all that it receives anywhere in the function. Values and changes
+// are listed as they are found and compared at the end of the function, once for each type of
+// parameter: otherwise, storing a person in one field would forbid a change in all the others.
 
-function flows(m: ref u64[], symbol: u64, n: u64): void throws Limit {
-  if (isManaged(m[n + N_TYPE])) {
-    try record(ref m, symbol, n);
+const ALL_LEVELS: u64 = 0x100000000;
+
+function flows(m: ref u64[], kind: u64, value: u64, where: u64): void throws Limit {
+  if (kind === FLOW_CHANGE || canChange(m, m[value + N_TYPE])) {
+    const entry: u64 = try take(ref m, H_SIZE);
+    m[entry + H_KIND] = kind;
+    m[entry + H_NODE] = value;
+    m[entry + H_WHERE] = where;
+    m[entry + H_NEXT] = m[G_SHIELDS];
+    m[G_SHIELDS] = entry;
   }
 }
 
 function changes(m: ref u64[], n: u64): void throws Limit {
-  try record(ref m, 0, n);
+  try flows(ref m, FLOW_CHANGE, n, 0);
 }
 
-function record(m: ref u64[], symbol: u64, n: u64): void throws Limit {
-  const entry: u64 = try take(ref m, H_SIZE);
-  m[entry + H_SYMBOL] = symbol;
-  m[entry + H_NODE] = n;
-  m[entry + H_NEXT] = m[G_SHIELDS];
-  m[G_SHIELDS] = entry;
+// Values of this type have parts that a program can change.
+function canChange(m: ref readonly u64[], type: u64): boolean {
+  const value: u64 = withoutNull(type);
+  return !isLinear(type) && (isArray(m, value) || isInterface(m, value));
 }
 
-// If the value of the expression was reached through a variable that cannot change it, the node
-// where that variable is, or 0. The result of a call is free, whatever it was made from.
-function shielded(m: ref readonly u64[], n: u64): u64 {
+function isReadOnly(m: ref readonly u64[], type: u64): boolean {
+  const value: u64 = withoutNull(type);
+  return isArray(m, value) && m[typeRecord(m, value) + TR_READONLY] !== 0;
+}
+
+// The methods that return the array itself.
+function returnsArray(name: u64): boolean {
+  return name === L_REVERSE || name === L_REFILL || name === L_SORT_NUMBERS || name === L_SORT_TEXTS;
+}
+
+// The value is the same as that of its first part.
+function isSame(m: ref readonly u64[], n: u64): boolean {
   const kind: u64 = m[n + N_KIND];
+  return kind === E_ASSERT || kind === E_TRY || kind === E_CHECKED;
+}
+
+function isStep(m: ref readonly u64[], n: u64): boolean {
+  const kind: u64 = m[n + N_KIND];
+  return kind === E_FIELD || kind === E_INDEX || kind === E_POP;
+}
+
+function smaller(m: ref u64[], a: u64, b: u64): u64 {
+  const first: u64 = levels(ref m, a);
+  const limiting: u64 = m[G_LIMITING];
+  const second: u64 = levels(ref m, b);
+  if (first <= second) {
+    m[G_LIMITING] = limiting;
+    return first;
+  }
+  return second;
+}
+
+// How many levels can be changed through the value, or ALL_LEVELS. If it is not all, G_LIMITING
+// is the name in the expression that gives the number.
+function levels(m: ref u64[], n: u64): u64 {
+  if (!canChange(m, m[n + N_TYPE])) {
+    return ALL_LEVELS;
+  }
+  const kind: u64 = m[n + N_KIND];
+  const a: u64 = m[n + N_A];
+  const b: u64 = m[n + N_B];
   if (kind === E_NAME) {
-    return m[m[n + N_D] + Y_SHIELD] !== 0 ? n : 0;
+    const shield: u64 = m[m[n + N_D] + Y_SHIELD];
+    m[G_LIMITING] = n;
+    return shield === 0 ? ALL_LEVELS : shield - 1;
+  }
+  if (isSame(m, n)) {
+    return levels(ref m, a);
+  }
+  if (isStep(m, n)) {
+    const outer: u64 = levels(ref m, a);
+    return outer === ALL_LEVELS || outer === 0 ? outer : outer - 1;
+  }
+  if (kind === E_COALESCE) {
+    return smaller(ref m, a, b);
+  }
+  if (kind === E_CHOOSE) {
+    const c: u64 = m[n + N_C];
+    return smaller(ref m, b, c);
+  }
+  if (kind === E_FILLED) {
+    const inner: u64 = levels(ref m, b);
+    return inner === ALL_LEVELS ? inner : inner + 1;
+  }
+  if (kind === E_ARRAY || kind === E_OBJECT) {
+    let least: u64 = ALL_LEVELS;
+    let limiting: u64 = 0;
+    for (let part: u64 = a; part !== 0; part = m[part + N_NEXT]) {
+      const value: u64 = m[part + N_A];
+      const inner: u64 = levels(ref m, value);
+      if (inner < least) {
+        least = inner;
+        limiting = m[G_LIMITING];
+      }
+    }
+    m[G_LIMITING] = limiting;
+    return least === ALL_LEVELS ? least : least + 1;
+  }
+  const name: u64 = kind === E_CALL ? m[n + N_VALUE] : 0;
+  if (name === L_SLICE_ARRAY) { // a new array with the same elements
+    const array: u64 = m[a + N_A];
+    const outer: u64 = levels(ref m, array);
+    return outer === 0 ? 1 : outer;
+  }
+  if (returnsArray(name)) {
+    const array: u64 = m[a + N_A];
+    const outer: u64 = levels(ref m, array);
+    if (name !== L_REFILL) {
+      return outer;
+    }
+    const limiting: u64 = m[G_LIMITING];
+    const value: u64 = m[m[a + N_NEXT] + N_A];
+    const inner: u64 = levels(ref m, value);
+    if (inner === ALL_LEVELS || inner + 1 >= outer) {
+      m[G_LIMITING] = limiting;
+      return outer;
+    }
+    return inner + 1;
+  }
+  return ALL_LEVELS; // the result of a call
+}
+
+// No more than this number of levels can be changed through the variable from now on.
+function confineVariable(m: ref u64[], symbol: u64, most: u64, source: u64): boolean {
+  const shield: u64 = m[symbol + Y_SHIELD];
+  if (most === ALL_LEVELS || (shield !== 0 && shield - 1 <= most)) {
+    return false;
+  }
+  m[symbol + Y_SHIELD] = most + 1;
+  m[symbol + Y_SOURCE] = source;
+  return true;
+}
+
+// The same for the variables from which a place is reached. Steps: how many fields and indexes
+// come after this part of the place. What is new here, such as a literal, belongs to nobody
+// until one of them reaches what it was made from.
+function confine(m: ref u64[], place: u64, most: u64, steps: u64, source: u64): boolean {
+  const kind: u64 = m[place + N_KIND];
+  const a: u64 = m[place + N_A];
+  const b: u64 = m[place + N_B];
+  if (kind === E_NAME) {
+    const symbol: u64 = m[place + N_D];
+    return confineVariable(ref m, symbol, most, source);
+  }
+  if (isSame(m, place)) {
+    return confine(ref m, a, most, steps, source);
+  }
+  if (isStep(m, place)) {
+    return confine(ref m, a, most + 1, steps + 1, source);
   }
   if (kind === E_CHOOSE || kind === E_COALESCE) {
-    const first: u64 = shielded(m, m[n + (kind === E_CHOOSE ? N_B : N_A)]);
-    return first !== 0 ? first : shielded(m, m[n + (kind === E_CHOOSE ? N_C : N_B)]);
+    const other: u64 = kind === E_CHOOSE ? m[place + N_C] : a;
+    const first: boolean = confine(ref m, b, most, steps, source);
+    const second: boolean = confine(ref m, other, most, steps, source);
+    return first || second;
   }
-  const inside: boolean = kind === E_FIELD || kind === E_INDEX || kind === E_ASSERT || kind === E_TRY || kind === E_CHECKED;
-  return inside ? shielded(m, m[n + N_A]) : 0;
-}
-
-function checkChanges(m: ref u64[]): void throws Rejected {
-  let grows: boolean = true;
-  while (grows) {
-    grows = false;
-    for (let entry: u64 = m[G_SHIELDS]; entry !== 0; entry = m[entry + H_NEXT]) {
-      const symbol: u64 = m[entry + H_SYMBOL];
-      if (symbol !== 0 && m[symbol + Y_SHIELD] === 0 && shielded(m, m[entry + H_NODE]) !== 0) {
-        m[symbol + Y_SHIELD] = 1;
+  if (kind === E_CALL && (returnsArray(m[place + N_VALUE]) || (m[place + N_VALUE] === L_SLICE_ARRAY && steps !== 0))) {
+    const array: u64 = m[a + N_A];
+    return confine(ref m, array, most, steps, source);
+  }
+  if (steps === 0 || most === 0) {
+    return false;
+  }
+  if (kind === E_FILLED) {
+    return confine(ref m, b, most - 1, steps - 1, source);
+  }
+  let grows: boolean = false;
+  if (kind === E_ARRAY || kind === E_OBJECT) {
+    for (let part: u64 = a; part !== 0; part = m[part + N_NEXT]) {
+      const value: u64 = m[part + N_A];
+      if (canChange(m, m[value + N_TYPE]) && confine(ref m, value, most - 1, steps - 1, source)) {
         grows = true;
       }
     }
   }
-  let first: u64 = 0; // the list is in the opposite order
-  for (let entry: u64 = m[G_SHIELDS]; entry !== 0; entry = m[entry + H_NEXT]) {
-    const found: u64 = m[entry + H_SYMBOL] === 0 ? shielded(m, m[entry + H_NODE]) : 0;
-    if (found !== 0) {
-      first = found;
+  return grows;
+}
+
+// Applies one entry of the list. True if a variable got a smaller number.
+function applyFlow(m: ref u64[], entry: u64): boolean {
+  const kind: u64 = m[entry + H_KIND];
+  if (kind === FLOW_CHANGE) {
+    return false;
+  }
+  const value: u64 = m[entry + H_NODE];
+  const where: u64 = m[entry + H_WHERE];
+  const found: u64 = levels(ref m, value);
+  const source: u64 = m[G_LIMITING];
+  if (found === ALL_LEVELS) {
+    return false;
+  }
+  if (kind === FLOW_STORE) {
+    return confine(ref m, where, found + 1, 0, source);
+  }
+  const received: u64 = kind === FLOW_EACH && found > 0 ? found - 1 : found;
+  return confineVariable(ref m, where, received, kind === FLOW_ASSIGN ? source : 0);
+}
+
+function checkChanges(m: ref u64[]): void throws Rejected | Limit {
+  let list: u64 = 0; // in the order of the program, which is the one that needs fewer rounds
+  while (m[G_SHIELDS] !== 0) {
+    const entry: u64 = m[G_SHIELDS];
+    m[G_SHIELDS] = m[entry + H_NEXT];
+    m[entry + H_NEXT] = list;
+    list = entry;
+  }
+  // the first change, in the order of the program, that some parameter does not allow
+  let first: u64 = 0;
+  let root: u64 = 0;
+  const f: u64 = m[G_FUNCTION];
+  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    const type: u64 = withoutNull(m[parameter + Y_TYPE]);
+    if (canChange(m, type) && m[parameter + Y_REF] === 0 && isFirstOfType(m, parameter, type)) {
+      const found: u64 = try compareLevels(ref m, list, type, first);
+      if (found !== first) {
+        first = found;
+        root = type;
+      }
     }
   }
   if (first !== 0) {
-    const symbol: u64 = m[first + N_D];
-    if (m[symbol + Y_KIND] === SY_LOCAL && m[symbol + Y_NODE] !== 0) { // a parameter: declare it with ref
-      m[G_REPAIR] = REPAIR_MARK;
-      m[G_REPAIR_AT] = m[m[symbol + Y_NODE] + T_AT];
-    }
-    if (m[first + N_VALUE] === 0) {
-      const at: u64 = m[first + N_AT];
-      try reject(ref m, 203, at, "this comes from a parameter without `ref`, so it can only be read", 0, 0, 0);
-    }
-    relate(ref m, symbol);
-    const received: boolean = m[G_REPAIR] === REPAIR_MARK;
-    try rejectNode(ref m, 203, first, received ? "%1n is a parameter without `ref` before its name, so it can only be read"
-      : "%1n comes from a parameter without `ref`, so it can only be read", 0, 0);
+    try compareLevels(ref m, list, root, 0);
+    const changed: u64 = m[first + H_NODE];
+    levels(ref m, changed);
+    const limiting: u64 = m[G_LIMITING];
+    try rejectChange(ref m, limiting);
   }
+}
+
+// No parameter without ref before this one has the same type.
+function isFirstOfType(m: ref readonly u64[], parameter: u64, type: u64): boolean {
+  let other: u64 = m[m[G_FUNCTION] + F_PARAMS];
+  while (other !== parameter) {
+    if (m[other + Y_REF] === 0 && withoutNull(m[other + Y_TYPE]) === type) {
+      return false;
+    }
+    other = m[other + Y_NEXT];
+  }
+  return true;
+}
+
+// Compares the list as if only the parameters of this type were read-only. An object of a type
+// that is not reached from this one cannot be part of them, so changing it is always allowed.
+// Returns the first change before the one at end that is not allowed, or end.
+function compareLevels(m: ref u64[], list: u64, root: u64, end: u64): u64 throws Limit {
+  const f: u64 = m[G_FUNCTION];
+  for (let symbol: u64 = m[f + F_SYMBOLS]; symbol !== 0; symbol = m[symbol + Y_NEXT]) {
+    m[symbol + Y_SHIELD] = 0;
+    m[symbol + Y_SOURCE] = 0;
+  }
+  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    m[parameter + Y_SHIELD] = m[parameter + Y_REF] === 0 && withoutNull(m[parameter + Y_TYPE]) === root ? 1 : 0;
+    m[parameter + Y_SOURCE] = 0;
+  }
+  let grows: boolean = true;
+  while (grows) {
+    grows = false;
+    for (let entry: u64 = list; entry !== 0; entry = m[entry + H_NEXT]) {
+      if (applyFlow(ref m, entry)) {
+        grows = true;
+      }
+    }
+  }
+  const mark: u64 = m[G_REACH] + 1;
+  m[G_REACH] = mark;
+  try reachTypes(ref m, root, mark);
+  for (let entry: u64 = list; entry !== end; entry = m[entry + H_NEXT]) {
+    const changed: u64 = m[entry + H_NODE];
+    if (m[entry + H_KIND] === FLOW_CHANGE && levels(ref m, changed) === 0
+      && m[typeRecord(m, withoutNull(m[changed + N_TYPE])) + TR_REACHED] === mark) {
+      return entry;
+    }
+  }
+  return end;
+}
+
+// Marks the types of all objects and arrays that a value of this type can refer to, with itself.
+function reachTypes(m: ref u64[], root: u64, mark: u64): void throws Limit {
+  let pending: u64 = 0;
+  let type: u64 = root;
+  while (type !== 0) {
+    const record: u64 = typeRecord(m, type);
+    if (m[record + TR_KIND] === TR_ARRAY) {
+      const inner: u64 = m[record + TR_ELEMENT];
+      if (m[record + TR_READONLY] !== 0) { // the same array may also be known as one that can change
+        const other: u64 = try arrayType(ref m, inner, 0);
+        m[typeRecord(m, other) + TR_REACHED] = mark;
+      }
+      pending = try reachType(ref m, inner, mark, pending);
+    } else {
+      for (let field: u64 = m[record + TR_FIELDS]; field !== 0; field = m[field + FD_NEXT]) {
+        const inner: u64 = m[field + FD_TYPE];
+        pending = try reachType(ref m, inner, mark, pending);
+      }
+    }
+    m[record + TR_REACHED] = mark;
+    type = 0;
+    if (pending !== 0) {
+      type = m[pending];
+      pending = m[pending + 1];
+    }
+  }
+}
+
+// Adds the type to the list of those to visit, unless it was there already.
+function reachType(m: ref u64[], type: u64, mark: u64, pending: u64): u64 throws Limit {
+  const inner: u64 = withoutNull(type);
+  if (!canChange(m, inner) || m[typeRecord(m, inner) + TR_REACHED] === mark) {
+    return pending;
+  }
+  m[typeRecord(m, inner) + TR_REACHED] = mark;
+  const next: u64 = try take(ref m, 2);
+  m[next] = inner;
+  m[next + 1] = pending;
+  return next;
+}
+
+// The variable with this name does not allow the change.
+function rejectChange(m: ref u64[], n: u64): void throws Rejected {
+  const symbol: u64 = m[n + N_D];
+  const type: u64 = m[symbol + Y_TYPE];
+  const source: u64 = m[symbol + Y_SOURCE];
+  relate(ref m, symbol);
+  if (source !== 0) {
+    m[G_RELATED_AT] = m[source + N_AT];
+    m[G_RELATED_NAME] = m[source + N_VALUE];
+    m[G_RELATED] = RELATED_STORED;
+  } else if (m[symbol + Y_NODE] !== 0 && isReadOnly(m, type)) {
+    try rejectNode(ref m, 203, n, "%1n is %2t, a parameter that cannot have `ref`, so what it holds can only be read", type, 0);
+  } else if (m[symbol + Y_NODE] !== 0) { // a parameter: declare it with ref
+    m[G_REPAIR] = REPAIR_MARK;
+    m[G_REPAIR_AT] = m[m[symbol + Y_NODE] + T_AT];
+    try rejectNode(ref m, 203, n, "%1n is a parameter without `ref` before its name, so it can only be read", 0, 0);
+  }
+  const nothing: boolean = m[symbol + Y_SHIELD] === 1;
+  try rejectNode(ref m, 203, n, nothing ? "%1n comes from a parameter without `ref`, so it can only be read"
+    : "%1n holds what comes from a parameter without `ref`, which can only be read", 0, 0);
 }

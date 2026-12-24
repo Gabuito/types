@@ -96,6 +96,8 @@ interface Program {
   cases: Case[];
   benchmark: boolean;
   allocates?: boolean;
+  // Usa o coletor. Com "small", o primeiro caso é grande demais para uma coleta em cada alocação.
+  collects?: "all" | "small";
   outOfMemoryExit?: number;
 }
 
@@ -221,6 +223,19 @@ function checkMemory(name: string, source: string, program: Program): void {
   record(failureId, "types", problem);
 }
 
+// Com uma coleta em cada alocação, um objeto que o coletor perca de vista muda a saída na hora.
+function checkStress(name: string, source: string, program: Program): void {
+  const id = `${name}/gc-stress`;
+  const built = build(source, `${name}-stress`, ["--debug-alloc"]);
+  if (!built.ok) return notRun(id, "o programa não compilou com --debug-alloc");
+  const env = { TYPES_GC_STRESS: "1" };
+  let problem: string | null = null;
+  for (const item of program.collects === "small" ? program.cases.slice(1) : program.cases) {
+    problem ??= mismatch(run(launch(built.file, [], env), item.stdin, { env, timeoutMs: 600_000 }), item);
+  }
+  record(id, "types", problem);
+}
+
 function peakMemoryKb(command: string[], item: Case): number | undefined {
   if (windows || !existsSync("/usr/bin/time")) return undefined;
   const outcome = run(["/usr/bin/time", "-f", "peak=%M", ...command], item.stdin);
@@ -324,6 +339,7 @@ function checkProgram(name: string): void {
       notRun(`${name}/memory`, reason);
       notRun(`${name}/alloc-failure`, reason);
     }
+    if (program.collects) notRun(`${name}/gc-stress`, reason);
   } else {
     const built = build(source, `${name}-types`);
     if (unsupported(built.outcome)) notRun(`${name}/build`, "o compilador ainda não suporta este programa");
@@ -340,6 +356,10 @@ function checkProgram(name: string): void {
         notRun(`${name}/memory`, "o programa não compilou");
         notRun(`${name}/alloc-failure`, "o programa não compilou");
       }
+    }
+    if (program.collects) {
+      if (built.ok) checkStress(name, source, program);
+      else notRun(`${name}/gc-stress`, "o programa não compilou");
     }
 
     const live = launch(compiler, ["run", pathFor(source)]);

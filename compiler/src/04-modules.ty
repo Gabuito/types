@@ -128,11 +128,12 @@ function wordAt(m: Compiler, token: u64): u64 {
 // name is a type, it is the predefined function with the same text, as in a program of one file.
 function valueName(m: Compiler, n: Node): u64 {
   const name: u64 = n.value;
-  if (name === 0 || m.names[name].base === 0 || m.names[name].local !== null || m.names[name].symbol !== null && m.names[name].symbol!.kind !== SY_TYPE) {
+  const symbol = m.names[name].symbol;
+  if (name === 0 || m.names[name].base === 0 || m.names[name].local !== null || (symbol !== null && symbol.kind !== SY_TYPE && symbol.kind !== SY_ERROR)) {
     return name;
   }
   const word: u64 = wordAt(m, tokenAt(m, n.at));
-  return isValueName(word) || word === W_MATH ? word : name;
+  return isPredefined(word) || isValueName(word) ? word : name;
 }
 
 // A call of parse, the predefined one or what the program declares with that name.

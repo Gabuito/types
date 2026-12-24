@@ -588,7 +588,17 @@ function closeNames(ref m: Compiler, until: Symbol | null): void {
 // The local or global symbol with this name, or null.
 function find(m: Compiler, name: u64): Symbol | null {
   const local = m.names[name].local;
-  return local !== null ? local : globalSymbol(m, name);
+  if (local !== null) {
+    return local;
+  }
+  const symbol = globalSymbol(m, name);
+  return symbol !== null && (symbol.kind === SY_TYPE || symbol.kind === SY_ERROR) && isPredefined(name) ? null : symbol;
+}
+
+// A function that is predefined, or Math. A type with this name does not hide it, because where a
+// value is expected no type can be.
+function isPredefined(name: u64): boolean {
+  return name === W_MATH || (isValueName(name) && name !== W_MAP_TYPE && name !== W_SET_TYPE);
 }
 
 // The current function throws these errors, or calls something predefined that does.

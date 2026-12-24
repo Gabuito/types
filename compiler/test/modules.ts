@@ -133,12 +133,15 @@ if (!windows) {
     symlinkSync("src/lib", join(at, "pasta"));
     others.push("atalho", "pasta/a.ty");
   }
+  const named = "2 types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in\n";
   for (const output of others) {
-    expect(`build -o ${output.replace(at, "PROJETO")}`, outcome(["build", "-o", output], at), "2 types: the output cannot be one of the files of the program\n");
+    expect(`build -o ${output.replace(at, "PROJETO")}`, outcome(["build", "-o", output], at), /\.(ty|json)$/i.test(output) ? named : "2 types: the output cannot be one of the files of the program\n");
     for (const name of files) expect(`${name} depois de build -o ${output.replace(at, "PROJETO")}`, readFileSync(join(at, name), "utf8"), program.get(name));
   }
-  writeFileSync(join(at, "src/unused.ty"), "um arquivo que o programa não importa\n");
-  expect("build -o em outro arquivo", outcome(["build", "-o", "src/unused.ty"], at), "0 ");
+  // Nem o que outro programa pode ler, exista ou não. O Windows abre `b.ty` também por estes nomes.
+  for (const output of ["src/unused.ty", "src/UNUSED.Ty", "src/types.json", ...(windows ? ["src/b.ty.", "src/b.ty ", "src/b.ty::$DATA"] : [])]) expect(`build -o ${output}`, outcome(["build", "-o", output], at), named);
+  writeFileSync(join(at, "src/notes.txt"), "um arquivo que não é de um programa\n");
+  expect("build -o em outro arquivo", outcome(["build", "-o", "src/notes.txt"], at), "0 ");
 }
 
 // Um `..` não passa da raiz do disco, e o caminho certo a partir dela leva ao arquivo.

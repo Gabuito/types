@@ -1493,7 +1493,7 @@ function callsGeneric(ref m: Compiler): boolean {
 
 // The predefined parse, or something that the program declares and calls here by that name.
 function isParse(m: Compiler, name: u64): boolean {
-  return plain(m, name) === W_PARSE && wordAt(m, m.token) === W_PARSE;
+  return wordAt(m, m.token) === W_PARSE && (plain(m, name) === W_PARSE || declaredKind(m, name) === KW_INTERFACE);
 }
 
 // A variable or parameter with this name can be seen from this point.

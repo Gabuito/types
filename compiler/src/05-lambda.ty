@@ -436,7 +436,7 @@ function valueNamed(name: u64): u64 {
 // The name of a function, used as a value.
 function checkFunctionName(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {
   const name: u64 = n.value;
-  const symbol = globalSymbol(m, name);
+  const symbol = find(m, name);
   let f: Func | null = symbol === null ? null : symbol.func;
   if (symbol === null) {
     const known: u64 = valueNamed(name);

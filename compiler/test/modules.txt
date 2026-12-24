@@ -899,26 +899,84 @@ export const x: u32 = 1;
 export const Set: u32 = 8;
 --- 0
 2 5 1 8 1
-=== tipos com o nome do que é predefinido
+=== tipos com o nome do que é predefinido, em um arquivo
 //// main.ty
-import { parse, compare } from "./b.ty";
 interface Math { a: u32; }
 interface args { b: u32; }
+interface parse { c: u32; }
+interface compare { d: u32; }
 class checked extends Error { }
+type textOf = u32;
 export function main(): void uses io.out, os.args {
   const m: Math = { a: 2 };
   const p: parse = { c: 3 };
   const q: args = { b: 4 };
   const r: compare = { d: 5 };
-  print(`${m.a} ${p.c} ${q.b} ${r.d} ${Math.max(f64(1.5), 2.5)} ${args().length} ${parse<u32>("12") ?? 0} ${compare(u32(1), 2)}`);
+  const t: textOf = 7;
+  try { print(try checked(u32(4294967295) + p.c)); } catch (e) { switch (e.kind) { case "Overflow": print("cheio"); break; } }
+  try { throw new checked(); } catch (e) { switch (e.kind) { case "checked": print("checked"); break; } }
+  print(`${m.a} ${p.c} ${q.b} ${r.d} ${t} ${Math.max(f64(1.5), 2.5)} ${args().length} ${parse<u32>("12") ?? 0} ${compare(u32(1), 2)}`);
+  const f: () => string[] uses os.args = args;
+  print(f().length);
+}
+--- 0
+cheio
+checked
+2 3 4 5 7 2.5 0 12 -1
+0
+=== tipos com o nome do que é predefinido, importados
+//// main.ty
+import { Math, args, parse, compare, checked, textOf } from "./b.ty";
+export function main(): void uses io.out, os.args {
+  const m: Math = { a: 2 };
+  const p: parse = { c: 3 };
+  const q: args = { b: 4 };
+  const r: compare = { d: 5 };
+  const t: textOf = 7;
+  try { print(try checked(u32(4294967295) + p.c)); } catch (e) { switch (e.kind) { case "Overflow": print("cheio"); break; } }
+  try { throw new checked(); } catch (e) { switch (e.kind) { case "checked": print("checked"); break; } }
+  print(`${m.a} ${p.c} ${q.b} ${r.d} ${t} ${Math.max(f64(1.5), 2.5)} ${args().length} ${parse<u32>("12") ?? 0} ${compare(u32(1), 2)}`);
   const f: () => string[] uses os.args = args;
   print(f().length);
 }
 //// b.ty
+export interface Math { a: u32; }
+export interface args { b: u32; }
 export interface parse { c: u32; }
 export interface compare { d: u32; }
+export class checked extends Error { }
+export type textOf = u32;
 --- 0
-2 3 4 5 2.5 0 12 -1
+cheio
+checked
+2 3 4 5 7 2.5 0 12 -1
+0
+=== tipos com o nome do que é predefinido, com as
+//// main.ty
+import { zq0 as Math, zq1 as args, zq2 as parse, zq3 as compare, zq4 as checked, zq5 as textOf } from "./b.ty";
+export function main(): void uses io.out, os.args {
+  const m: Math = { a: 2 };
+  const p: parse = { c: 3 };
+  const q: args = { b: 4 };
+  const r: compare = { d: 5 };
+  const t: textOf = 7;
+  try { print(try checked(u32(4294967295) + p.c)); } catch (e) { switch (e.kind) { case "Overflow": print("cheio"); break; } }
+  try { throw new checked(); } catch (e) { switch (e.kind) { case "zq4": print("checked"); break; } }
+  print(`${m.a} ${p.c} ${q.b} ${r.d} ${t} ${Math.max(f64(1.5), 2.5)} ${args().length} ${parse<u32>("12") ?? 0} ${compare(u32(1), 2)}`);
+  const f: () => string[] uses os.args = args;
+  print(f().length);
+}
+//// b.ty
+export interface zq0 { a: u32; }
+export interface zq1 { b: u32; }
+export interface zq2 { c: u32; }
+export interface zq3 { d: u32; }
+export class zq4 extends Error { }
+export type zq5 = u32;
+--- 0
+cheio
+checked
+2 3 4 5 7 2.5 0 12 -1
 0
 === saída em cima do types.json
 $ build -o types.json
@@ -927,7 +985,7 @@ $ build -o types.json
 //// main.ty
 export function main(): void { }
 --- 2
-types: the output cannot be one of the files of the program
+types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in
 === saída em cima do types.json, por outro caminho
 $ build -o lib/../types.json
 //// types.json
@@ -938,13 +996,25 @@ export function main(): void { a(); }
 //// lib/a.ty
 export function a(): void { }
 --- 2
-types: the output cannot be one of the files of the program
+types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in
 === saída em cima do programa, sem nenhum import
 $ build main.ty -o ./main.ty
 //// main.ty
 export function main(): void { }
 --- 2
-types: the output cannot be one of the files of the program
+types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in
+=== saída com o nome de um arquivo de programa que não existe
+$ build main.ty -o lib/other.TY
+//// main.ty
+export function main(): void { }
+--- 2
+types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in
+=== saída com o nome de types.json, com outras maiúsculas
+$ build main.ty -o lib/Types.JSON
+//// main.ty
+export function main(): void { }
+--- 2
+types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in
 === case "Bad" com um literal que lança outro Bad
 //// main.ty
 import { Bad as ABad } from "./a.ty";

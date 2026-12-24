@@ -1325,6 +1325,21 @@ function writesOver(output: string, files: Loaded[]): boolean {
   });
 }
 
+// The name of a file of some program, which the output would destroy if it is there.
+function isSourceName(output: string): boolean {
+  const path = HOST_WINDOWS ? output.replaceAll("\\", "/") : output;
+  const parts = path.split("/");
+  let name = parts[parts.length - 1].toLowerCase();
+  if (HOST_WINDOWS) { // C:a.ty, a.ty::$DATA, `a.ty.` and `a.ty ` are a.ty there
+    const pieces = name.split(":");
+    name = pieces[pieces.length > 1 && pieces[0].length === 1 ? 1 : 0];
+    while (name.endsWith(".") || name.endsWith(" ")) {
+      name = name.slice(0, name.length - 1);
+    }
+  }
+  return name.endsWith(".ty") || name === PROJECT_FILE;
+}
+
 // Returns the exit code.
 function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
   throws OutOfMemory uses io.out, io.err, fs.read, fs.write, process.run {
@@ -1333,6 +1348,11 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
   const json: boolean = o[A_JSON] === 1;
   const hasFile: boolean = o[A_PATH] !== NO_ARGUMENT;
   const path = hasFile ? partOf(a, o[A_PATH], argumentLength(a, o[A_PATH])) : PROJECT_FILE;
+  const target = command === COMMAND_BUILD ? partOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT])) : "";
+  if (isSourceName(target)) {
+    writeError("types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in\n");
+    return 2;
+  }
   try {
     const m = blankCompiler();
     const loading = hasFile ? try loadProgram(path) : try loadProject(ref m, command === COMMAND_CHECK, json);
@@ -1345,7 +1365,7 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
       return 2;
     }
     const files = loading.files;
-    if (command === COMMAND_BUILD && writesOver(partOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT])), files)) {
+    if (command === COMMAND_BUILD && writesOver(target, files)) {
       writeError("types: the output cannot be one of the files of the program\n");
       return 2;
     }

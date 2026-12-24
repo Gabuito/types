@@ -171,7 +171,8 @@ host_code:
         adc     edx, 0
 .skip:  add     rbx, T_size
         jmp     .next
-.end:   test    edx, edx
+.end:   mov     qword [entry], 0
+        test    edx, edx
         jnz     .place
         mov     rdi, rcx                ; what follows the program must stay zero
         mov     rcx, r15
@@ -180,7 +181,10 @@ host_code:
         xor     eax, eax
         rep     stosb
         ret
-.place: lea     rbx, [host_table]
+.place: mov     rax, [target_rt]
+        mov     rax, [rax+RT_LOADER]
+        mov     [entry], rax
+        lea     rbx, [host_table]
         mov     edx, HOST_ENTRIES
 .fn:    mov     eax, [rbx]
         shl     eax, 5

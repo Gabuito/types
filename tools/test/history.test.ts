@@ -5,8 +5,8 @@ import { timeChart } from "../lib/chart.ts";
 import type { Results } from "../lib/model.ts";
 import { type Validation, verdict, withDevice } from "../lib/report.ts";
 
-function entry(typesMs: number, instructions = 1000, cMs = 100): Entry {
-  const base = { program: "fib", rounds: 30, spreadMs: 1 };
+function entry(typesMs: number, instructions = 1000, cMs = 100, spreadMs = 1): Entry {
+  const base = { program: "fib", rounds: 30, spreadMs };
   return {
     commit: "c",
     date: "2026-01-01T00:00:00Z",
@@ -34,6 +34,22 @@ test("máquina mais lenta para todos não é regressão", () => {
 
 test("tempo 30% pior é regressão", () => {
   assert.deepEqual(metrics([entry(100), entry(100), entry(100), entry(130)]), ["tempo do binário, em vezes o C -O0"]);
+});
+
+test("aumento dentro da dispersão é inconclusivo, e a segunda medição decide", () => {
+  const earlier = [entry(100), entry(100), entry(100)];
+  const noisy = entry(140, 1000, 100, 30);
+  const judge = (latest: Entry) => findRegressions([...earlier, latest]).map((item) => item.inconclusive);
+  assert.deepEqual(judge(noisy), [true]);
+  assert.deepEqual(judge({ ...noisy, remeasures: entry(105).measures }), [true]);
+  assert.deepEqual(judge({ ...noisy, remeasures: entry(135, 1000, 100, 30).measures }), [false]);
+  assert.deepEqual(judge(entry(140)), [false]);
+});
+
+test("em um computador real, uma medida anterior basta", () => {
+  const on = (platform: string, item: Entry) => ({ ...item, platform });
+  assert.deepEqual(metrics([entry(50), entry(400)]), []);
+  assert.deepEqual(metrics([on("windows-x64", entry(50)), on("windows-x64", entry(400))]), ["tempo do binário, em vezes o C -O0"]);
 });
 
 test("instruções 5% acima bastam, e o aviso continua no commit seguinte", () => {

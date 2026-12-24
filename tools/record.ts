@@ -1,7 +1,9 @@
 // Acrescenta à validação de um commit os resultados de outro computador.
-// node tools/record.ts results.json [results.json ...]
+// node tools/record.ts [--note TEXTO] results.json [results.json ...]
+// --note acrescenta uma explicação aos resultados dados.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseArgs } from "node:util";
 import { git, root, updateHistory } from "./lib/git.ts";
 import { findRegressions } from "./lib/history.ts";
 import { type Results, isDevice } from "./lib/model.ts";
@@ -18,9 +20,10 @@ import {
 } from "./lib/report.ts";
 import { run } from "./lib/process.ts";
 
-const files = process.argv.slice(2);
-if (files.length === 0) throw new Error("uso: node tools/record.ts results.json [...]");
+const { values, positionals: files } = parseArgs({ allowPositionals: true, options: { note: { type: "string", multiple: true } } });
+if (files.length === 0) throw new Error("uso: node tools/record.ts [--note TEXTO] results.json [...]");
 const results = files.map((file) => JSON.parse(readFileSync(file, "utf8")) as Results);
+for (const result of results) result.notes = [...(result.notes ?? []), ...(values.note ?? [])];
 
 const commit = results[0]!.commit;
 for (const result of results) {

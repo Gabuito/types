@@ -357,43 +357,42 @@ store:
         stc
         ret
 
-; run_program(image): from a temporary file, in a job that ends together with this process
-%define RP_INFO   96                    ; STARTUPINFOW, 104 bytes
-%define RP_PROC   208                   ; PROCESS_INFORMATION, 24 bytes
-%define RP_LINE   240                   ; command line, writable
-%define RP_JOB    256                   ; JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 144 bytes
-%define RP_FOLDER 400                   ; 261 characters
-%define RP_FILE   928                   ; 261 characters
-%define RP_SIZE   1456
+; run_program(image): in a child process, in a job that ends together with this one. A program
+; made by this compiler goes through shared memory to a copy of the current executable, whose
+; loader (below) starts it: a new file is slow to run on Windows. Any other image, or one that
+; the loader did not accept, goes to a temporary file.
+%define RP_INFO    96                   ; STARTUPINFOEXW, 112 bytes
+%define RP_LIST    RP_INFO + 104        ; its attribute list
+%define RP_PROC    208                  ; PROCESS_INFORMATION, 24 bytes
+%define RP_LINE    232                  ; command line, writable; then the exit code
+%define RP_JOB     240                  ; JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 144 bytes
+%define RP_PASS    384                  ; for the loader: mark, handle of the shared memory
+%define RP_SHARED  RP_PASS + 8
+%define RP_ACCESS  400                  ; SECURITY_ATTRIBUTES, 24 bytes
+%define RP_HANDLES 424                  ; what the child inherits, up to 4 handles
+%define RP_LENGTH  456                  ; size of the attribute list
+%define RP_ATTR    464                  ; attribute list, 112 bytes
+%define RP_FOLDER  576                  ; 261 characters
+%define RP_FILE    1104                 ; PATH_MAX characters
+%define RP_SIZE    RP_FILE + PATH_MAX*2
+%define PASS_SIZE  16
+
+; Shared memory: whether the program was started, size of the image, image.
+%define SHARED_IMAGE 16
+
 run_program:
         HOST_ENTER RP_SIZE
-        mov     rsi, rax
+        mov     r12, rax
+        mov     r14, rsp
         call    flush
         lea     rdi, [rsp+RP_INFO]
         mov     ecx, (RP_FOLDER-RP_INFO)/8
         xor     eax, eax
         rep     stosq
-        mov     ecx, 261
-        lea     rdx, [rsp+RP_FOLDER]
-        call    [D(I_GetTempPathW)]
-        dec     eax
-        cmp     eax, 260
-        jae     host_fail
-        lea     rcx, [rsp+RP_FOLDER]
-        lea     rdx, [s_prefix]
-        xor     r8d, r8d
-        lea     r9, [rsp+RP_FILE]
-        call    [D(I_GetTempFileNameW)]
-        test    eax, eax
-        jz      host_fail
-        lea     rdi, [rsp+RP_FILE]
-        call    store
-        jc      .delete
-
         xor     ecx, ecx
         xor     edx, edx
         call    [D(I_CreateJobW)]
-        mov     r12, rax
+        mov     r13, rax
         mov     dword [rsp+RP_JOB+16], 0x2000 ; KILL_ON_JOB_CLOSE
         mov     rcx, rax
         mov     edx, 9                  ; extended limits
@@ -401,52 +400,346 @@ run_program:
         mov     r9d, 144
         call    [D(I_SetJob)]
 
-        mov     dword [rsp+RP_INFO], 104
-        mov     dword [rsp+RP_INFO+60], 0x100 ; STARTF_USESTDHANDLES
-        xor     ebx, ebx
-.handle:
-        mov     ecx, -10
-        sub     ecx, ebx
-        call    [D(I_GetStdHandle)]
-        mov     [rsp+RP_INFO+80+rbx*8], rax
-        inc     ebx
-        cmp     ebx, 3
-        jb      .handle
-        mov     dword [rsp+RP_LINE], 'p' ; "p": the program sees no arguments
-        lea     rcx, [rsp+RP_FILE]
-        lea     rdx, [rsp+RP_LINE]
+        lea     rsi, [r12+OBJ_DATA]
+        mov     rdx, [r12+OBJ_LEN]
+        call    types_image
+        jc      .file
+        mov     rcx, -1                 ; memory, not a file
+        lea     rdx, [rsp+RP_ACCESS]
+        mov     dword [rdx], 24
+        mov     dword [rdx+16], 1       ; can be inherited
+        mov     r8d, 4                  ; PAGE_READWRITE
+        mov     rax, [r12+OBJ_LEN]
+        add     rax, SHARED_IMAGE
+        mov     r9, rax
+        shr     r9, 32
+        mov     eax, eax
+        mov     [rsp+32], rax
+        mov     qword [rsp+40], 0
+        call    [D(I_CreateMapping)]
+        test    rax, rax
+        jz      .file
+        mov     [rsp+RP_SHARED], rax
+        mov     rcx, rax
+        mov     edx, 2                  ; FILE_MAP_WRITE
         xor     r8d, r8d
         xor     r9d, r9d
-        mov     qword [rsp+32], 1       ; inherit handles
-        mov     qword [rsp+40], 0
-        mov     qword [rsp+48], 0
-        mov     qword [rsp+56], 0
-        lea     rax, [rsp+RP_INFO]
-        mov     [rsp+64], rax
-        lea     rax, [rsp+RP_PROC]
-        mov     [rsp+72], rax
-        call    [D(I_CreateProcessW)]
+        mov     qword [rsp+32], 0
+        call    [D(I_MapView)]
+        test    rax, rax
+        jz      .close
+        mov     r15, rax
+        mov     rcx, [r12+OBJ_LEN]
+        mov     [r15+8], rcx
+        lea     rsi, [r12+OBJ_DATA]
+        lea     rdi, [r15+SHARED_IMAGE]
+        rep     movsb
+        mov     rax, PE_MARK
+        mov     [rsp+RP_PASS], rax
+        mov     word [rsp+RP_INFO+66], PASS_SIZE
+        lea     rax, [rsp+RP_PASS]
+        mov     [rsp+RP_INFO+72], rax
+        xor     ecx, ecx
+        lea     rdi, [rsp+RP_FILE]
+        mov     rdx, rdi
+        mov     r8d, PATH_MAX
+        call    [D(I_GetModuleFileName)]
+        dec     eax
+        cmp     eax, PATH_MAX-1
+        jae     .unmap
+        call    launch
+        jc      .unmap
+        cmp     qword [r15], 0
+        jne     quit
+.unmap: mov     rcx, r15
+        call    [D(I_UnmapView)]
+.close: mov     rcx, [rsp+RP_SHARED]
+        call    [D(I_CloseHandle)]
+        mov     qword [rsp+RP_SHARED], 0
+        mov     word [rsp+RP_INFO+66], 0
+        mov     qword [rsp+RP_INFO+72], 0
+
+.file:  mov     ecx, 261
+        lea     rdx, [rsp+RP_FOLDER]
+        call    [D(I_GetTempPathW)]
+        dec     eax
+        cmp     eax, 260
+        jae     .fail
+        lea     rcx, [rsp+RP_FOLDER]
+        lea     rdx, [s_prefix]
+        xor     r8d, r8d
+        lea     rdi, [rsp+RP_FILE]
+        mov     r9, rdi
+        call    [D(I_GetTempFileNameW)]
         test    eax, eax
-        jz      .delete
-        mov     rcx, r12
-        mov     rdx, [rsp+RP_PROC]
-        call    [D(I_AssignJob)]
-        mov     rcx, [rsp+RP_PROC]
-        mov     edx, -1
-        call    [D(I_WaitObject)]
-        mov     rcx, [rsp+RP_PROC]
-        lea     rdx, [rsp+RP_LINE]
-        call    [D(I_GetExitCode)]
-        mov     ebx, [rsp+RP_LINE]
+        jz      .fail
+        mov     rsi, r12
+        call    store
+        jc      .delete
+        call    launch
+        jc      .delete
         mov     rcx, rdi
         call    [D(I_DeleteFileW)]
         jmp     quit
 .delete:
         mov     rcx, rdi
         call    [D(I_DeleteFileW)]
+.fail:  mov     rcx, r13
+        call    [D(I_CloseHandle)]
         jmp     host_fail
         align   2, db 0xcc
 s_prefix: dw    't', 'y', 'p', 0
+
+; launch: rdi = path of the executable, r13 = job, r14 = frame of run_program. Returns ebx = exit
+; code of the process, or carry if it did not start.
+launch:
+        push    rsi
+        sub     rsp, 80
+        xor     esi, esi                ; handles to inherit
+        mov     dword [r14+RP_INFO+60], 0x100 ; STARTF_USESTDHANDLES
+        xor     ebx, ebx
+.handle:
+        mov     ecx, -10
+        sub     ecx, ebx
+        call    [D(I_GetStdHandle)]
+        mov     [r14+RP_INFO+80+rbx*8], rax
+        call    .add
+        inc     ebx
+        cmp     ebx, 3
+        jb      .handle
+        mov     rax, [r14+RP_SHARED]
+        call    .add
+
+        mov     qword [r14+RP_LENGTH], 112
+        lea     rcx, [r14+RP_ATTR]
+        mov     edx, 1
+        xor     r8d, r8d
+        lea     r9, [r14+RP_LENGTH]
+        call    [D(I_InitAttributes)]
+        test    eax, eax
+        jz      .plain
+        lea     rcx, [r14+RP_ATTR]
+        xor     edx, edx
+        mov     r8d, 0x20002            ; PROC_THREAD_ATTRIBUTE_HANDLE_LIST
+        lea     r9, [r14+RP_HANDLES]
+        shl     esi, 3
+        mov     [rsp+32], rsi
+        mov     qword [rsp+40], 0
+        mov     qword [rsp+48], 0
+        call    [D(I_SetAttribute)]
+        test    eax, eax
+        jz      .plain
+        lea     rax, [r14+RP_ATTR]
+        mov     [r14+RP_LIST], rax
+        mov     dword [r14+RP_INFO], 112
+        mov     esi, 0x80000            ; EXTENDED_STARTUPINFO_PRESENT
+        jmp     .create
+.plain: xor     esi, esi                ; a standard handle that cannot be in the list
+        mov     dword [r14+RP_INFO], 104
+.create:
+        mov     dword [r14+RP_LINE], 'p' ; "p": the program sees no arguments
+        mov     rcx, rdi
+        lea     rdx, [r14+RP_LINE]
+        xor     r8d, r8d
+        xor     r9d, r9d
+        mov     qword [rsp+32], 1       ; inherit handles
+        mov     [rsp+40], rsi
+        mov     qword [rsp+48], 0
+        mov     qword [rsp+56], 0
+        lea     rax, [r14+RP_INFO]
+        mov     [rsp+64], rax
+        lea     rax, [r14+RP_PROC]
+        mov     [rsp+72], rax
+        call    [D(I_CreateProcessW)]
+        test    eax, eax
+        jnz     .started
+        test    esi, esi
+        jnz     .plain
+        stc
+        jmp     .r
+.started:
+        mov     rcx, r13
+        mov     rdx, [r14+RP_PROC]
+        call    [D(I_AssignJob)]
+        mov     rcx, [r14+RP_PROC]
+        mov     edx, -1
+        call    [D(I_WaitObject)]
+        mov     rcx, [r14+RP_PROC]
+        lea     rdx, [r14+RP_LINE]
+        call    [D(I_GetExitCode)]
+        mov     ebx, [r14+RP_LINE]
+        mov     rcx, [r14+RP_PROC]
+        call    [D(I_CloseHandle)]
+        mov     rcx, [r14+RP_PROC+8]
+        call    [D(I_CloseHandle)]
+        clc
+.r:     lea     rsp, [rsp+80]           ; keeps the carry
+        pop     rsi
+        ret
+.add:   lea     rcx, [rax+1]            ; neither 0 nor -1, and only once
+        cmp     rcx, 1
+        jbe     .n
+        lea     rdx, [r14+RP_HANDLES]
+        xor     ecx, ecx
+.seen:  cmp     ecx, esi
+        je      .new
+        cmp     [rdx+rcx*8], rax
+        je      .n
+        inc     ecx
+        jmp     .seen
+.new:   mov     [rdx+rcx*8], rax
+        inc     esi
+.n:     ret
+
+; types_image: rsi = executable file in memory, rdx = its size. Carry unless it is a program of
+; this same layout: the header of the current executable, but for the sizes, the same imports, and
+; every offset inside the text. Keeps rsi and rdx; returns eax = size of the text.
+types_image:
+        push    rdi
+        push    rsi
+        cmp     rdx, PE_HEADER + DATA_FILE + 0x200
+        jb      .bad
+        mov     r8, PE_BASE             ; its header: executables of this layout do not move
+        xor     ecx, ecx
+.header:
+        mov     eax, [r8+rcx]
+        cmp     eax, [rsi+rcx]
+        je      .same
+        cmp     ecx, PE_CODE_AT
+        je      .same
+        cmp     ecx, PE_ENTRY_AT
+        je      .same
+        cmp     ecx, PE_IMAGE_AT
+        je      .same
+        cmp     ecx, PE_VSIZE_AT
+        je      .same
+        cmp     ecx, PE_RSIZE_AT
+        jne     .bad
+.same:  add     ecx, 4
+        cmp     ecx, PE_HEADER
+        jb      .header
+        mov     r9d, [rsi+PE_VSIZE_AT]
+        cmp     r9d, 0x40000000
+        ja      .bad
+        lea     eax, [r9+0x1ff]
+        and     eax, -0x200
+        cmp     eax, [rsi+PE_RSIZE_AT]
+        jne     .bad
+        cmp     eax, [rsi+PE_CODE_AT]
+        jne     .bad
+        add     eax, PE_HEADER + DATA_FILE
+        cmp     rax, rdx
+        jne     .bad
+        lea     eax, [r9+PE_TEXT+0xfff]
+        and     eax, -0x1000
+        cmp     eax, [rsi+PE_IMAGE_AT]
+        jne     .bad
+        mov     eax, [rsi+PE_ENTRY_AT]
+        sub     eax, PE_TEXT
+        cmp     eax, r9d
+        jae     .bad
+        cmp     [rsi+PE_HEADER+D_MAIN], r9
+        jae     .bad
+        cmp     [rsi+PE_HEADER+D_FILE], r9
+        jae     .bad
+        add     rsi, PE_HEADER + D_IMPORT
+        lea     rdi, [D(D_IMPORT)]
+        mov     ecx, D_MAIN - D_IMPORT
+        repe    cmpsb
+        jne     .bad
+        mov     eax, r9d
+        pop     rsi
+        pop     rdi
+        clc
+        ret
+.bad:   pop     rsi
+        pop     rdi
+        stc
+        ret
+
+; loader: where a program that has these functions begins. If run_program of another process
+; left an image for it, that image becomes the program; otherwise its own code starts. Only the
+; creator of a process can fill the field that tells it, not the command line or the environment.
+%define LD_INFO 48                      ; STARTUPINFOW
+loader:
+        cld
+        and     rsp, -16
+        sub     rsp, 160
+        lea     rcx, [rsp+LD_INFO]
+        call    [D(I_GetStartupInfo)]
+        cmp     word [rsp+LD_INFO+66], PASS_SIZE
+        jne     .own
+        mov     rax, [rsp+LD_INFO+72]
+        test    rax, rax
+        jz      .own
+        mov     rcx, PE_MARK
+        cmp     [rax], rcx
+        jne     .own
+        mov     rbx, [rax+8]
+        mov     rcx, rbx
+        mov     edx, 2                  ; FILE_MAP_WRITE
+        xor     r8d, r8d
+        xor     r9d, r9d
+        mov     qword [rsp+32], 0
+        call    [D(I_MapView)]
+        test    rax, rax
+        jz      .fail
+        mov     r15, rax
+
+        mov     r12, [r15+8]            ; a private copy, checked after it is made
+        lea     rax, [r12+0xfff]
+        and     rax, -0x1000
+        call    os_pages
+        test    rax, rax
+        jz      .fail
+        mov     r13, rax
+        mov     rdi, rax
+        lea     rsi, [r15+SHARED_IMAGE]
+        mov     rcx, r12
+        rep     movsb
+        mov     rsi, r13
+        mov     rdx, r12
+        call    types_image
+        jc      .fail
+        mov     r14d, eax
+
+        lea     rax, [r14+DATA_SIZE+0xfff]
+        and     rax, -0x1000
+        call    os_pages
+        test    rax, rax
+        jz      .fail
+        lea     rbp, [rax+DATA_SIZE]    ; its text
+        mov     rdi, rax
+        lea     rsi, [r13+PE_HEADER]
+        mov     ecx, DATA_FILE
+        rep     movsb
+        mov     rdi, rbp
+        mov     ecx, r14d
+        rep     movsb
+        lea     rdi, [rbp-DATA_SIZE+D_IAT]
+        lea     rsi, [D(D_IAT)]
+        mov     ecx, I_COUNT
+        rep     movsq
+        mov     rcx, rbp
+        mov     rdx, r14
+        mov     r8d, 0x20               ; PAGE_EXECUTE_READ
+        lea     r9, [rsp+40]
+        call    [D(I_VirtualProtect)]
+        test    eax, eax
+        jz      .fail
+        mov     rax, r13
+        mov     rdx, r12
+        call    os_unpages
+        mov     qword [r15], 1          ; from here on, what happens is up to the program
+        mov     rcx, r15
+        call    [D(I_UnmapView)]
+        mov     rcx, rbx
+        call    [D(I_CloseHandle)]
+        jmp     rbp                     ; not through its loader
+.own:   add     rsp, 160
+        jmp     start
+.fail:  mov     ebx, 1
+        jmp     quit
 
 %else
 

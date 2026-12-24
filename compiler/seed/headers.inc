@@ -1,6 +1,7 @@
 ; Executable headers. The compiler itself and the programs it writes share one layout:
 ;   header | first DATA_FILE bytes of the data region | text
-; The entry point is the first byte of the text. %1 = size of the text in bytes.
+; The entry point is the first byte of the text, or the loader of host.inc in a Windows program
+; that uses host functions. %1 = size of the text in bytes.
 
 %define ELF_BASE    0x400000
 %define ELF_HEADER  0x1000
@@ -31,24 +32,12 @@
 %endmacro
 %define ELF_SIZE_AT 64 + 56 + 32
 
-%define PE_BASE     0x140000000
-%define PE_HEADER   0x200
-%define PE_DATA     0x1000              ; relative to the base, like the two below
-%define PE_TEXT     PE_DATA + DATA_SIZE
-%define ALIGN_UP(x, a) (((x) + (a) - 1) / (a) * (a))
-
-%define PE_COFF     0x40
-%define PE_OPT      PE_COFF + 24
-%define PE_SECTIONS PE_OPT + 240
-%define PE_CODE_AT  PE_OPT + 4          ; size of code
-%define PE_IMAGE_AT PE_OPT + 56         ; size of image
-%define PE_VSIZE_AT PE_SECTIONS + 40 + 8
-%define PE_RSIZE_AT PE_SECTIONS + 40 + 16
-
 %macro PE_IMAGE 1
 %%start:
         db      "MZ"
-        times   0x3c-2 db 0
+        times   PE_MARK_AT-2 db 0
+        dq      PE_MARK
+        times   0x3c-PE_MARK_AT-8 db 0
         dd      PE_COFF
         db      "PE", 0, 0
         dw      0x8664, 2
@@ -102,6 +91,14 @@
   %1 AssignProcessToJobObject
   %1 AddVectoredExceptionHandler
   %1 TerminateProcess
+  %1 CreateFileMappingW
+  %1 MapViewOfFile
+  %1 UnmapViewOfFile
+  %1 GetModuleFileNameW
+  %1 GetStartupInfoW
+  %1 VirtualProtect
+  %1 InitializeProcThreadAttributeList
+  %1 UpdateProcThreadAttribute
   %1 TlsAlloc
   %1 TlsSetValue
 %endmacro

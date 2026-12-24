@@ -54,6 +54,12 @@ export function summarize(results: Results): string {
   for (const check of results.checks) {
     if (check.subject === "types") lines.push(`| ${check.id} | ${label[check.status]} | ${escape(check.detail ?? "")} |`);
   }
+  if (results.compilerTests) {
+    lines.push("", "### Testes próprios do compilador", "", "| Teste | Situação | Resultado |", "| --- | --- | --- |");
+    for (const { name, ok, detail } of results.compilerTests) {
+      lines.push(`| ${name} | ${label[ok ? "pass" : "fail"]} | ${escape(detail)} |`);
+    }
+  }
   if (results.measures.length > 0) {
     lines.push("", `### Tempo em ms, mediana de ${results.measures[0]!.rounds} rodadas`, "", measureTable(results.measures));
     lines.push("", ...context(results));

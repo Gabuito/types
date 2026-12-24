@@ -476,3 +476,23 @@ function f(a: own u8[]): void { §a[g(a)] += 1; }
 === T0411 valor consome em atribuição composta
 function g(a: own u8[]): u64 { return 0; }
 function f(a: own u8[]): void { §a[0] += u8(g(a)); }
+=== T0504 entrada longa demais sem case
+export function f(b: ref u8[]): void uses io.in {
+  try { print(try readInput(ref b)); } catch (e) { §switch (e.kind) { case "ReadFailed": break; } }
+}
+=== T0505 readInputPart não lança InputTooLong
+export function f(b: ref u8[]): void uses io.in, io.out {
+  try { print(try readInputPart(ref b)); } catch (e) { switch (e.kind) { case "ReadFailed": break; case §"InputTooLong": break; } }
+}
+=== T0502 InputTooLong fora de throws
+export function f(b: ref u8[]): usize throws ReadFailed uses io.in { return try §readInput(ref b); }
+=== T0501 sendOutput sem try
+export function f(b: ref readonly u8[]): void throws WriteFailed uses io.out { §sendOutput(b); }
+=== T0601 sendOutput sem o efeito
+export function f(b: ref readonly u8[]): void throws WriteFailed uses io.in { try §sendOutput(b); }
+=== T0202 nome de função predefinida: readInputPart
+function §readInputPart(): void { }
+=== T0202 nome de função do sistema: sendOutput
+function §sendOutput(): void { }
+=== T0202 nome de erro predefinido: InputTooLong
+class §InputTooLong extends Error {}

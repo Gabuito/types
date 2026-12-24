@@ -26,6 +26,8 @@
 %define D_CHUNKEND  0x858
 %define D_FREE      0x880       ; free lists, one per size class (16 classes)
 %define D_ENV       0x900       ; Linux: environment
+%define D_PIPE      0x908       ; Linux: what SIGPIPE did when the program started
+%define D_AHEAD     0x910       ; 0x100 + a byte of the input read before it was asked for, or 0
 %define D_OUTBUF    0x1000
 %define OUTBUF_SIZE 0x10000
 
@@ -80,14 +82,15 @@
 %define RT_F2U        0x58      ; xmm0 to unsigned rax; carry set if out of range
 %define RT_U2F        0x60      ; unsigned rax to xmm0
 %define RT_DEFECT     0x68      ; eax = kind, edx = line, ecx = column; does not return
-%define RT_ENTRIES    14
+%define RT_READ_ALL   0x70      ; the same, but -2 if something was left in the input
+%define RT_ENTRIES    15
 %define RT_HOST       RT_ENTRIES*8 ; q: size of the runtime without the host functions, which
                                 ; come last and are copied only into programs that use them
 %define RT_LOADER     RT_HOST + 8 ; q: entry point of a Windows program that uses them
 
 ; host functions: 8 bytes apart, from the offset in RT_HOST. Arguments and result follow the
 ; convention of Types functions, but a failure returns any nonzero edx.
-%define HOST_ENTRIES  6
+%define HOST_ENTRIES  7
 
 ; Object header, shared by arrays and strings: length, then 8 unused bytes that keep the
 ; elements aligned to 16.
@@ -103,6 +106,11 @@
 
 %define EXIT_DEFECT  101
 %define EXIT_NOCPU   102
+%define EXIT_OUTPUT  106
+
+; why os_write could not write everything
+%define OS_FAILED    1
+%define OS_CLOSED    2                  ; nobody reads the pipe any more
 
 ; Windows executable: header | first page of the data region | text
 %define PE_BASE     0x140000000

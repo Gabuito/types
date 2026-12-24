@@ -11,6 +11,7 @@ host:
         ENTRY   write_output
         ENTRY   write_error
         ENTRY   run_program
+        ENTRY   send_output
         align   8, db 0xcc
 %if ($ - host) != HOST_ENTRIES*8
   %error "host entry table does not match layout.inc"
@@ -52,6 +53,22 @@ host_fail:
 
 write_output:
         jmp     write_str
+send_output:
+        push    rax
+        call    send
+        pop     rcx
+        test    eax, eax
+        jnz     .r
+        push    rsi
+        push    rdi
+        mov     rdx, [rcx+OBJ_LEN]
+        lea     rsi, [rcx+OBJ_DATA]
+        mov     edi, 1
+        call    os_write
+        pop     rdi
+        pop     rsi
+.r:     mov     edx, eax
+        ret
 write_error:
         push    rsi
         push    rdi
@@ -960,6 +977,8 @@ run_program:
         mov     rsi, r12
         call    store
         jc      .fail
+        mov     rax, [D(D_PIPE)]        ; the next program finds what this one found
+        call    pipe_signal
         lea     rax, [s_program]
         mov     [rsp], rax              ; its only argument is its name
         mov     qword [rsp+8], 0
@@ -970,6 +989,8 @@ run_program:
         mov     r8d, 0x1000             ; AT_EMPTY_PATH
         mov     eax, 322                ; execveat
         syscall
+        mov     eax, 1
+        call    pipe_signal
 .fail:  mov     edi, ebx
         mov     eax, 3
         syscall

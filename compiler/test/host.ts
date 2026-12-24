@@ -1,7 +1,8 @@
-// Confere argumentos, arquivos, saída de erro e execução de outro programa com host.ty.
+// Confere argumentos, arquivos, falhas de saída, saída de erro e execução de outro programa com host.ty.
 // Uso: node compiler/test/host.ts [--wine] [--work PASTA] [--partial]
 // Uma verificação que o sistema não permite fazer conta como falha, a não ser com --partial.
-import { mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { closeSync, constants, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { exe, root, windows, wine, workFolder } from "./system.ts";
@@ -83,7 +84,7 @@ const child = build("filho", `export function main(): 0 | 7 | 9 uses io.in, io.o
     const b: own u8[] = try alloc<u8>(4);
     if (readArguments(ref b) !== 0) { return 9; }
     print(try readInput(ref b)); writeOutput(b); writeError("filho");
-  } catch (e) { switch (e.kind) { case "OutOfMemory": return 9; case "ReadFailed": return 9; } }
+  } catch (e) { switch (e.kind) { case "OutOfMemory": return 9; case "ReadFailed": return 9; case "InputTooLong": return 9; } }
   return 7;
 }`);
 const size = statSync(child).size;
@@ -131,6 +132,105 @@ if (windows) {
   expect("tamanho errado", [wrongSize[0], wrongSize[1][0]], [true, 4]);
   expect("main fora do texto, pelo arquivo", viaFile(change("main.exe", 0x200 + 0x800, 0x7fffffff))[0], true);
   expect("nada fica na pasta temporária", leftovers(), []);
+}
+
+// ---------------------------------------------------------------- saída que não pode ser gravada
+
+const writer = build("saída", `export function main(): 0 | 5 | 9 uses os.args, io.in, io.out, io.err, process.run, fs.read {
+  try {
+    const a: own u8[] = try alloc<u8>(1000);
+    const b: own u8[] = try alloc<u8>(1);
+    const n: usize = readArguments(ref a);
+    try { print(try readInputPart(ref b)); } catch (e) { switch (e.kind) { case "ReadFailed": return 9; } }
+    if (a[0] === 112) { print("texto"); return 9; } // p: falha só no fim, e main devolve outro código
+    if (a[0] === 109) { for (let i: u32 = 0; i < 200000; i++) { print(i); } writeError("fim"); return 0; } // m: muito texto
+    if (a[0] === 100) { print(b[n]); } // d: defeito
+    if (a[0] === 101) { writeError("erro"); return 9; } // e: a saída sai antes da mensagem
+    if (a[0] === 114) { // r: outro programa não começa
+      const path: own u8[] = try alloc<u8>(n - 3);
+      for (let i: usize = 0; i < path.length; i++) { path[i] = a[i + 2]; }
+      const none: own u8[] = try alloc<u8>(0);
+      const image: own u8[] = try alloc<u8>(try readFile(path, ref none));
+      try readFile(path, ref image);
+      try runProgram(image);
+    }
+    try { try sendOutput("texto"); } catch (e) { switch (e.kind) { case "WriteFailed": writeError("tratada"); if (a[0] === 116) { return 5; } print("de novo"); return 0; } }
+    print("depois");
+  } catch (e) { switch (e.kind) { case "OutOfMemory": case "ReadFailed": case "RunFailed": return 9; } }
+  return 0;
+}`);
+// Roda com a saída já aberta em output. Com "pipe", quem lê fecha antes de o programa escrever.
+function send(args: string[], output: number | "pipe", input = "x"): Promise<unknown[]> {
+  const [file, ...rest] = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader, writer, ...args] : [writer, ...args];
+  return new Promise((done) => {
+    const started = spawn(file!, rest, { stdio: ["pipe", output, "pipe"] });
+    let errors = "";
+    started.stderr!.setEncoding("utf8").on("data", (text: string) => (errors += text));
+    started.stdin!.on("error", () => {});
+    started.on("close", (code, signal) => done([signal ?? code, errors]));
+    if (started.stdout) started.stdout.on("close", () => started.stdin!.end(input)).destroy();
+    else started.stdin!.end(input);
+  });
+}
+const lost = "output failed\n";
+const bad: [string, () => number | "pipe", string][] = [["pipe fechado", () => "pipe", ""]];
+if (process.platform !== "win32") bad.push(["disco cheio", () => openSync("/dev/full", "w"), lost]);
+bad.push(["saída só de leitura", () => openSync(at("texto"), "r"), lost]);
+for (const [how, open, message] of bad) {
+  const attempt = async (name: string, args: string[], wanted: unknown[]) => {
+    const output = open();
+    expect(`${how}: ${name}`, await send(args, output), wanted);
+    if (output !== "pipe") closeSync(output);
+  };
+  await attempt("percebida no fim", ["p"], [106, message]);
+  await attempt("percebida no meio", ["m"], [106, message]);
+  await attempt("antes de um defeito", ["d"], [101, `defect D0001 index_out_of_bounds at ${at("saída.ty")}:9:32\n`]);
+  await attempt("antes de uma mensagem", ["e"], [106, message]);
+  await attempt("antes de outro programa", ["r", child], [106, message]);
+  await attempt("tratada", ["t"], [5, "tratada"]);
+  await attempt("tratada e repetida", ["u"], [106, `tratada${message}`]);
+}
+if (process.platform !== "win32") {
+  const closed = (args: string) => {
+    const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader, writer] : [writer];
+    const { exit, failure, stderr } = run(["sh", "-c", `"$@" ${args} >&-`, "sh", ...command], "x");
+    return [exit ?? failure, stderr];
+  };
+  expect("saída fechada antes de começar", closed("p"), [106, lost]);
+  // Um pipe que não espera: quando enche, a gravação é parcial ou recusada.
+  const fifo = at("fifo");
+  run(["mkfifo", fifo]);
+  const reading = openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK);
+  const writing = openSync(fifo, constants.O_WRONLY | constants.O_NONBLOCK);
+  const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader, writer] : [writer];
+  // O Node tira O_NONBLOCK de 0, 1 e 2 do processo que inicia, por isso o sh.
+  const started = spawn("sh", ["-c", '"$@" m >&3 3>&-', "sh", ...command], { stdio: ["pipe", "ignore", "pipe", writing] });
+  closeSync(writing);
+  started.stdin!.end("x");
+  let errors = "";
+  started.stderr!.on("data", (text: Buffer) => (errors += text));
+  const ended = new Promise((done) => started.on("close", done));
+  const chunks: Buffer[] = [];
+  for (let size = -1; size !== 0; ) {
+    const chunk = Buffer.alloc(50_000);
+    try {
+      size = readSync(reading, chunk);
+      chunks.push(chunk.subarray(0, size));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EAGAIN") throw error;
+      await new Promise((resume) => setTimeout(resume, 5));
+    }
+  }
+  closeSync(reading);
+  expect("pipe que não espera", [await ended, errors], [0, "fim"]);
+  expect("pipe que não espera, texto", Buffer.concat(chunks).toString() === `1\n${Array.from({ length: 200_000 }, (_, i) => `${i}\n`).join("")}`, true);
+}
+if (!windows) {
+  // O programa executado recebe SIGPIPE como quem o executou recebeu.
+  const signals = "while read name value; do [ $name = SigIgn: ] && echo $value; done </proc/$$/status\n";
+  const shell = realpathSync("/bin/sh");
+  const inherited = (host(["r", shell], signals)[1] as string).split("\n")[1]!.replace("antes ", "");
+  expect("SIGPIPE do programa executado", `${inherited}\n`, run([shell], signals).stdout);
 }
 
 rmSync(folder, { recursive: true });

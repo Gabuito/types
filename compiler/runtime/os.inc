@@ -1,6 +1,7 @@
 ; System services used both by the runtime and by the compiler.
 
-; os_write: edi = 1 (output) or 2 (error), rsi = bytes, rdx = count
+; os_write: edi = 1 (output) or 2 (error), rsi = bytes, rdx = count. Writes everything, or
+; returns why not: rax = 0, OS_FAILED or OS_CLOSED.
 os_write:
         push    rbx
         push    rbp
@@ -22,13 +23,15 @@ os_write:
         jz      .done
         mov     rcx, rbx
         mov     rdx, r12
-        mov     r8, r13
+        mov     r8d, 0x40000000
+        cmp     r13, r8
+        cmovb   r8, r13
         lea     r9, [rsp+40]
         mov     dword [rsp+40], 0
         mov     qword [rsp+32], 0
         call    [D(I_WriteFile)]
         test    eax, eax
-        jz      .done
+        jz      .error
         mov     eax, [rsp+40]
 %else
         mov     ebx, edi
@@ -41,15 +44,46 @@ os_write:
         syscall
         cmp     rax, -4                 ; EINTR
         je      .l
+        cmp     rax, -11                ; EAGAIN: the pipe is full and was told not to wait
+        je      .wait
+        cmp     rax, -32                ; EPIPE
+        je      .closed
         test    rax, rax
-        js      .done
+        js      .failed
 %endif
         test    rax, rax
-        jz      .done
+        jz      .failed
         add     r12, rax
         sub     r13, rax
         jmp     .l
-.done:  lea     rsp, [rbp-32]
+%if WINDOWS
+.error: mov     rax, [gs:0x30]
+        mov     eax, [rax+0x68]         ; the last error
+        cmp     eax, 109                ; ERROR_BROKEN_PIPE
+        je      .closed
+        cmp     eax, 232                ; ERROR_NO_DATA: the pipe is being closed
+        je      .closed
+%else
+        jmp     .failed
+.wait:  sub     rsp, 16
+        mov     [rsp], ebx              ; struct pollfd
+        mov     dword [rsp+4], 4        ; POLLOUT
+        mov     rdi, rsp
+        mov     esi, 1
+        mov     edx, -1
+        mov     eax, 7                  ; poll
+        syscall
+        add     rsp, 16
+        jmp     .l
+%endif
+.failed:
+        mov     eax, OS_FAILED
+        jmp     .r
+.closed:
+        mov     eax, OS_CLOSED
+        jmp     .r
+.done:  xor     eax, eax
+.r:     lea     rsp, [rbp-32]
         pop     r13
         pop     r12
         pop     rdi

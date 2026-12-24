@@ -371,8 +371,11 @@ function flowCall(m: ref u64[], call: u64, tried: u64): void throws Rejected | L
     }
     if (name === W_ALLOC) {
       errors = 1 << ERROR_MEMORY;
-    } else if (name === W_READ_INPUT) {
+    } else if (isReading(name)) {
       errors = 1 << ERROR_READ;
+      if (name === W_READ_INPUT) {
+        errors = errors | 1 << m[globalSymbol(m, W_INPUT_TOO_LONG) + Y_ERROR];
+      }
       effects = USES_IN;
     } else if (name === W_PRINT || name === W_WRITE) {
       effects = USES_OUT;
@@ -483,7 +486,7 @@ function findUse(m: ref readonly u64[], n: u64, symbol: u64, mode: u64): u64 {
     if (mode !== 0) {
       if (parameter !== 0) {
         passed = modeOf(m, parameter);
-      } else if (name === W_FREE || name === W_READ_INPUT) { // they consume or lend it
+      } else if (name === W_FREE || isReading(name)) { // they consume or lend it
         passed = TY_REF;
       }
     }

@@ -28,8 +28,10 @@ function hostFunctions(m: ref u64[]): void throws Limit {
   try hostFunction(ref m, W_WRITE_OUTPUT, USES_OUT, TY_VOID, input, 0, 0);
   try hostFunction(ref m, W_WRITE_ERROR, USES_ERR, TY_VOID, input, 0, 0);
   try hostFunction(ref m, W_RUN_PROGRAM, USES_RUN, TY_VOID, input, 0, 0);
+  try hostFunction(ref m, W_SEND_OUTPUT, USES_OUT, TY_VOID, input, 0, 0);
   try hostError(ref m, W_WRITE_FAILED);
   try hostError(ref m, W_RUN_FAILED);
+  try hostError(ref m, W_INPUT_TOO_LONG);
 }
 
 function hostFunction(m: ref u64[], name: u64, effect: u64, result: u64, a: u64, b: u64, c: u64): void throws Limit {
@@ -75,16 +77,19 @@ function numberHostErrors(m: ref u64[]): void throws Limit {
   for (let token: u64 = m[G_TOKENS]; m[token] !== K_END; token += T_SIZE) {
     if (m[token] === K_NAME) {
       const name: u64 = m[token + T_VALUE];
-      if (name === W_WRITE_FILE || name === W_WRITE_FAILED) {
+      if (name === W_WRITE_FILE || name === W_SEND_OUTPUT || name === W_WRITE_FAILED) {
         try numberHostError(ref m, W_WRITE_FAILED);
       } else if (name === W_RUN_PROGRAM || name === W_RUN_FAILED) {
         try numberHostError(ref m, W_RUN_FAILED);
+      } else if (name === W_READ_INPUT || name === W_INPUT_TOO_LONG) {
+        try numberHostError(ref m, W_INPUT_TOO_LONG);
       }
     }
   }
   hostThrows(ref m, W_READ_FILE, ERROR_READ);
   const written: u64 = m[globalSymbol(m, W_WRITE_FAILED) + Y_ERROR];
   hostThrows(ref m, W_WRITE_FILE, written);
+  hostThrows(ref m, W_SEND_OUTPUT, written);
   const run: u64 = m[globalSymbol(m, W_RUN_FAILED) + Y_ERROR];
   hostThrows(ref m, W_RUN_PROGRAM, run);
 }
@@ -744,13 +749,18 @@ function checkCount(m: ref u64[], n: u64): void throws Rejected | Limit {
 
 // ---------------------------------------------------------------- calls
 
-// The only argument of a call, which only readInput may change.
+// readInput or readInputPart.
+function isReading(name: u64): boolean {
+  return name === W_READ_INPUT || name === W_READ_INPUT_PART;
+}
+
+// The only argument of a call, which only those two may change.
 function oneArgument(m: ref u64[], call: u64): u64 throws Rejected {
   const argument: u64 = m[call + N_A];
   if (argument === 0 || m[argument + N_NEXT] !== 0) {
     try rejectNode(ref m, 305, call);
   }
-  if (m[call + N_VALUE] !== W_READ_INPUT) {
+  if (!isReading(m[call + N_VALUE])) {
     try checkUnmarked(ref m, argument);
   }
   return m[argument + N_A];
@@ -772,8 +782,12 @@ function checkCall(m: ref u64[], call: u64): u64 throws Rejected | Limit {
   }
   if (name === W_ALLOC) {
     throwsHere(ref m, ERROR_MEMORY);
-  } else if (name === W_READ_INPUT) {
+  } else if (isReading(name)) {
     throwsHere(ref m, ERROR_READ);
+    if (name === W_READ_INPUT) {
+      const error: u64 = m[globalSymbol(m, W_INPUT_TOO_LONG) + Y_ERROR];
+      throwsHere(ref m, error);
+    }
     usesHere(ref m, USES_IN);
   } else if (name === W_PRINT || name === W_WRITE) {
     usesHere(ref m, USES_OUT);
@@ -783,7 +797,7 @@ function checkCall(m: ref u64[], call: u64): u64 throws Rejected | Limit {
     try checkCount(ref m, argument);
     return m[call + N_C] | TY_OWN;
   }
-  if (name === W_READ_INPUT) {
+  if (isReading(name)) {
     const wrapper: u64 = m[call + N_A];
     try checkArgument(ref m, wrapper, TY_REF | TY_U8);
     return TY_USIZE;

@@ -260,7 +260,7 @@ export function main(): 0 | 1 uses io.in, io.out {
     const buffer: own u8[] = try alloc<u8>(7);
     let total: u64 = 0;
     while (true) {
-      const n: usize = try readInput(ref buffer);
+      const n: usize = try readInputPart(ref buffer);
       if (n === 0) { break; }
       total += try pass(buffer, n);
     }
@@ -271,3 +271,67 @@ export function main(): 0 | 1 uses io.in, io.out {
 function pass(a: ref readonly u8[], n: usize): u64 throws OutOfMemory { return sum(a, n); }
 --- 0
 5000
+=== entrada inteira, com o tamanho exato
+export function main(): 0 | 1 uses io.in, io.out {
+  try {
+    const all: own u8[] = try alloc<u8>(100);
+    print(try readInput(ref all));
+    print(all[99]);
+    print(try readInput(ref all));
+    print(try readInputPart(ref all));
+  } catch (e) { switch (e.kind) { case "OutOfMemory": case "ReadFailed": case "InputTooLong": return 1; } }
+  return 0;
+}
+--- 0
+100
+50
+0
+0
+=== entrada longa demais, sem perder nenhum byte
+function tooLong(b: ref u8[]): boolean uses io.in {
+  try { readsAll(try readInput(ref b)); } catch (e) { switch (e.kind) { case "InputTooLong": return true; case "ReadFailed": break; } }
+  return false;
+}
+function readsAll(n: usize): void { }
+export function main(): 0 | 1 uses io.in, io.out {
+  try {
+    const none: own u8[] = try alloc<u8>(0);
+    const some: own u8[] = try alloc<u8>(7);
+    const rest: own u8[] = try alloc<u8>(200);
+    print(tooLong(ref none));
+    print(tooLong(ref none));
+    print(try readInputPart(ref none));
+    print(tooLong(ref some));
+    print(some[6]);
+    print(tooLong(ref some));
+    print(try readInputPart(ref some));
+    print(try readInput(ref rest));
+    print(rest[0]);
+    print(rest[78]);
+    print(tooLong(ref none));
+  } catch (e) { switch (e.kind) { case "OutOfMemory": case "ReadFailed": case "InputTooLong": return 1; } }
+  return 0;
+}
+--- 0
+true
+true
+0
+true
+50
+true
+7
+79
+50
+50
+false
+=== sendOutput mantém a ordem
+export function main(): 0 | 1 uses io.out {
+  try {
+    write("a"); try sendOutput("b\n"); print("c"); try sendOutput(""); print("d");
+  } catch (e) { switch (e.kind) { case "WriteFailed": return 1; } }
+  return 0;
+}
+--- 0
+ab
+c
+d

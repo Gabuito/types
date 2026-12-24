@@ -105,7 +105,7 @@ Um programa feito para a versão X funciona na versão Y quando X não é poster
 
 ## Lançar uma versão
 
-1. Mude o arquivo `version.json` em um PR, valide e junte.
+1. Em um PR, mude o arquivo `version.json` e escreva as notas em `docs/versoes/VERSÃO.md`: o que há de novo e os limites conhecidos. Valide e junte. O resultado da validação é acrescentado no fim das notas.
 2. Na `main`, rode `node tools/validate.ts` e `node tools/release.ts`. Os arquivos ficam em `out/release/`.
 3. Publique com `node tools/release.ts --publish`, em um computador cujo `gh` possa criar versões. As sessões na nuvem não podem. A alternativa é criar a versão na página do GitHub, com os arquivos e o texto de `notes.md`.
 

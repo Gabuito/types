@@ -202,7 +202,7 @@ print(describe(ana));
 function adults(people: Person[]): Person[] {
   const found: Person[] = [];
   for (const person of people) {
-    if (person.age >= 18) found.push(person); // aceito: found pode crescer
+    if (person.age >= 18) { found.push(person); } // aceito: found pode crescer
   }
   found.reverse(); // aceito: altera só found
   found[0].age = 0; // T0203: found[0] veio de people

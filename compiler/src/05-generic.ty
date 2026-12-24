@@ -484,9 +484,10 @@ function deduceFrom(m: ref u64[], n: u64, type: u64, parameters: u64, found: u64
       const value: u64 = m[part + N_A];
       try deduceFrom(ref m, value, element, parameters, found, at);
     }
-  } else if (kind === E_OBJECT && isInterface(m, place)) {
+  } else if (kind === E_OBJECT && (isInterface(m, place) || isUnion(m, place))) {
+    const shape: u64 = isUnion(m, place) ? try caseOfObject(ref m, n, place) : place;
     for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
-      const field: u64 = fieldNamed(m, place, m[part + N_VALUE]);
+      const field: u64 = fieldNamed(m, shape, m[part + N_VALUE]);
       if (field !== 0) {
         const value: u64 = m[part + N_A];
         const inner: u64 = m[field + FD_TYPE];

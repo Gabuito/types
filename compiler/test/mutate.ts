@@ -2,7 +2,7 @@
 // sem nunca travar nem cair. Nos programas de Types-0, a semente precisa recusar pelo
 // mesmo motivo, na mesma posição, com a mensagem dela. A exceção é o que ela recusa por sintaxe (T0102) e as palavras que Types-1 reservou: a
 // comparação é dispensada, e o teste mostra quantas foram. Os programas de Types-1 não têm com que
-// comparar: os que ainda forem aceitos rodam, com e sem uma coleta em cada alocação, e precisam
+// comparar, nem os de Types-2: os que ainda forem aceitos rodam, com e sem uma coleta em cada alocação, e precisam
 // terminar bem e dar a mesma saída.
 // Uso: node compiler/test/mutate.ts [--seed N] [--count N]
 import { spawnSync } from "node:child_process";
@@ -13,7 +13,7 @@ import { parseArgs } from "node:util";
 import { applyFix, type Report } from "./system.ts";
 
 const { values: options } = parseArgs({
-  options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "3000" } },
+  options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "4500" } },
 });
 const root = resolve(import.meta.dirname, "../..");
 const compiler = join(root, "build/linux-x64/types");
@@ -31,9 +31,14 @@ const old = (text: string) => {
 const sources = [...programs.filter(old), ...cases("rejected.txt")]; // de Types-0
 const sources1 = [...programs.filter((text) => !old(text)), ...cases("rejected-1.txt")];
 for (const text of cases("programs-1.txt")) sources1.push(text.replace(/^--- [^]*/m, ""));
+const sources2 = cases("rejected-2.txt");
+for (const text of cases("programs-2.txt")) sources2.push(text.replace(/^--- [^]*/m, ""));
 const split = (list: string[]) => list.join(" ").match(/[A-Za-z_]\w*|\d[\w.]*|"[^"\n]*"|[^\s\w]+/g)!;
 const words = split(sources);
 const words1 = [...words, ...split(sources1)];
+const words2 = [...words1, ...split(sources2)];
+
+const sort = (word: string) => (/^[A-Za-z_]/.test(word) ? "nome" : /^\d/.test(word) ? "número" : word.length === 1 ? "sinal" : "sinais");
 
 let state = Number(options.seed);
 const below = (n: number) => {
@@ -77,8 +82,9 @@ let ran = 0;
 let slow = 0;
 let fixes = 0;
 for (let i = 0; i < Number(options.count) && failures < 5; i++) {
-  const isOld = i % 2 === 0;
-  let text = isOld ? sources[below(sources.length)]! : sources1[below(sources1.length)]!;
+  const isOld = i % 3 === 0;
+  const [from, some] = isOld ? [sources, words] : i % 3 === 1 ? [sources1, words1] : [sources2, words2];
+  let text = from[below(from.length)]!;
   for (let n = below(3) ? 1 : 1 + below(4); n > 0; n--) {
     const at = below(text.length + 1);
     const size = below(below(4) === 0 ? 200 : 6);
@@ -91,13 +97,17 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
       const found = [...text.matchAll(/[A-Za-z_]\w*|\d[\w.]*|[^\s\w]+/g)];
       if (!found.length) continue;
       const target = found[below(found.length)]!;
-      const word = isOld ? words[below(words.length)]! : words1[below(words1.length)]!;
+      let word = some[below(some.length)]!;
+      // Nos de Types-2, por uma do mesmo tipo, para passar mais vezes também da análise sintática.
+      if (from === sources2 && kind === 3) while (sort(word) !== sort(target[0])) word = some[below(some.length)]!;
       text = text.slice(0, target.index) + word + text.slice(target.index + (kind === 3 ? target[0].length : 0));
     }
   }
   // As funções e os erros que Types-1 já traz prontos são nomes desconhecidos para a semente: aqui
   // viram um nome que nenhum dos dois conhece, e a resposta continua tendo de ser a mesma.
   if (isOld) text = text.replace(/(?<![\w.])(args|readAll|readLine|readText|writeText|textOf|parse|checked|Math|Array|Overflow|DivisionByZero|OutOfRange)\b/g, "unknown$1");
+  // Um texto de um byte vale como u8 desde Types-1, e a semente o recusa: aqui passa a ter dois.
+  if (isOld) text = text.replace(/"([^"\\\n]|\\[^\n])"/g, '"$1$1"');
   const file = join(folder, "case.ty");
   writeFileSync(file, text, "latin1");
   // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções.
@@ -125,5 +135,5 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   }
 }
 rmSync(folder, { recursive: true });
-console.log(`${options.count} entradas, ${failures} falhas, ${fixes} correções aplicadas, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${ran} programas de Types-1 executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
+console.log(`${options.count} entradas, ${failures} falhas, ${fixes} correções aplicadas, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

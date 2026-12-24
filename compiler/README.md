@@ -104,14 +104,19 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 
 | Arquivo em `test/` | O que confere |
 | --- | --- |
-| `rejected.ts` | O código, a posição exata e a mensagem de cada erro de compilação, e o lugar que `related` aponta. Da semente, só o código e a posição. Onde há `fix`, aplica-o e exige que o programa passe. `rejected.txt` tem os casos de Types-0 e `rejected-1.txt`, os de Types-1 |
-| `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1, em `programs-1.txt`, rodam também com uma coleta em cada alocação |
+| `rejected.ts` | O código, a posição exata e a mensagem de cada erro de compilação, e o lugar que `related` aponta. Da semente, só o código e a posição. Onde há `fix`, aplica-o e exige que o programa passe. `rejected.txt` tem os casos de Types-0, `rejected-1.txt`, os de Types-1, e `rejected-2.txt`, os de Types-2 |
+| `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1 e Types-2, em `programs-1.txt` e `programs-2.txt`, rodam também com uma coleta em cada alocação |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
-| `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos e `null`: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
-| `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, também depois de aplicado cada `fix`. Nos de Types-0, com a mesma posição, o mesmo código e o mesmo nome de erro da semente, menos onde ela recusa a sintaxe ou o código usa uma palavra que Types-1 reservou (os nomes que ele já traz prontos, como `args`, são trocados antes por um que ninguém conhece); o teste mostra quantos foram, por motivo. Nos de Types-1, um programa que ainda é aceito roda e precisa terminar bem |
+| `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos, `null`, uniões, funções como valores, genéricos, `Map`, `Set` e erros com campos: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
+| `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, também depois de aplicado cada `fix`. Nos de Types-0, com a mesma posição, o mesmo código e o mesmo nome de erro da semente, menos onde ela recusa a sintaxe ou o código usa uma palavra que Types-1 reservou (os nomes que ele já traz prontos, como `args`, são trocados antes por um que ninguém conhece); o teste mostra quantos foram, por motivo. Nos de Types-1 e Types-2, um programa que ainda é aceito roda e precisa terminar bem |
 | `numbers.ts` | A escrita e a leitura de mais de 500 mil números `f64`, comparadas com as do Node |
 | `collector.ts` | O coletor em programas da Types: mais de 10 GiB de lixo em ciclos, com pico de até 64 MiB, uma lista de 10 milhões de objetos e um vetor de 10 milhões de `f64` |
 | `heap.ts` | O coletor sozinho: quatro áreas em quatro threads do sistema, com um milhão de coletas em cada uma |
 | `host.ts` | Argumentos, arquivos, saída de erro e execução de outro programa |
+| `docs.ts` | Os exemplos de `docs/types-2.md`, tirados do próprio documento |
+| `collections.ts` | Um milhão de sequências sorteadas de operações em `Map` e `Set`, também durante o `for`, com o mesmo resultado que no Node |
+| `hash.ts` | A função de hash com os 64 vetores publicados pelos autores da SipHash, e o segredo sorteado uma vez por processo |
+| `collisions.ts` | Um milhão de chaves feitas para colidir em uma tabela sem segredo: até 2 vezes o tempo de um milhão de chaves sorteadas |
+| `generics.ts` | 100 funções genéricas, em `generics.txt`: até 3% de diferença no número de instruções da versão escrita à mão. Só no Linux |
 
-`programs.ts`, `fuzz.ts`, `host.ts` e `heap.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três primeiros usam `types.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.
+Todos menos `rejected.ts`, `mutate.ts`, `collector.ts` e `generics.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, `programs.ts`, `fuzz.ts` e `host.ts` usam `types.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.

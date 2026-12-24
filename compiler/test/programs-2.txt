@@ -890,3 +890,14 @@ export function main(): void uses io.out {
 --- 0
 36 1 2 3 10 20
 2 4 6 / 1 2
+=== a união de um objeto literal também diz o argumento de tipo
+type Result<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "none"; readonly why: string };
+function valueOr<T>(r: Result<T>, other: T): T { return r.kind === "ok" ? r.value : other; }
+export function main(): void uses io.out {
+  const a: u32 = 5;
+  print(valueOr({ kind: "ok", value: a }, 7));
+  print(valueOr({ kind: "none", why: "x" }, a));
+}
+--- 0
+5
+5

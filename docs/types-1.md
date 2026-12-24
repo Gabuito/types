@@ -422,7 +422,16 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 6. **Sorteio:** `fuzz.ts` passa a gerar textos, vetores, objetos e `null`, com pelo menos mil programas por validação e nenhum resultado diferente do esperado.
 7. **Uso real:** dez programas novos em `tests/programs/`, com referências em C e TypeScript: contagem de palavras, soma de CSV, leitor de JSON, calculadora de expressões, árvore binária de busca, quebra de texto em colunas, `grep` simples, simulação de corpos (`f64`), ordenação por intercalação e jogo da vida.
 8. **Desempenho:** nesses dez, a média geométrica do tempo não é maior que a do Node.
-
 9. **Pronto para threads:** um teste do runtime, em Assembly ou C, cria quatro áreas gerenciadas em quatro threads do sistema, sem nenhuma trava entre elas. Cada uma aloca, coleta e confere os próprios dados um milhão de vezes, ao mesmo tempo, no Linux e no Wine, sem erro.
 
 O compilador pode responder "não implementado" (3 ou 104) enquanto a etapa estiver em andamento. A etapa não está pronta se algum recurso deste documento ainda der essa resposta.
+
+### Diferenças aceitas
+
+- **Critério 1:** além da marca `ref`, três recusas de Types-0 mudaram, porque o que elas recusavam passou a ser válido ou a ter outro erro, e `mutate.ts` não compara com a semente o que usa sintaxe ou palavra de Types-1. A lista está no [PR 17](https://github.com/Gabuito/types/pull/17).
+- **Critério 5:** cada validação confere cerca de 540 mil números, 400 mil deles sorteados pelos bits. A conferência completa rodou no commit `aca7d8f`: 12 milhões de `f64` sorteados pelos bits, em 20 sorteios, sem nenhuma diferença. Ela precisa rodar de novo se o código que escreve ou lê `f64` mudar: `node compiler/test/numbers.ts --seed N --count 500`, com `N` de 9001000 a 9020000, de mil em mil.
+- **Critério 6:** o sorteio com textos, vetores, objetos e `null` está em `fuzz-managed.ts`, e não em `fuzz.ts`.
+
+### Desempenho medido
+
+No commit `730b5fa`, no Linux, a média geométrica dos dez programas é 0,51 vez o tempo do Node. O leitor de JSON é o único mais lento, com 1,31 vez. Nele, cerca de um terço das instruções é do coletor, que percorre de novo a árvore inteira a cada coleta, embora quase nada dela tenha morrido. Outra parte é de textos curtos criados só para serem comparados, como em `text.slice(a, b) === "true"`. São os dois pontos a tratar no Types-4.

@@ -81,6 +81,12 @@ const excused = { T0102: 0, "palavra reservada": 0 };
 let ran = 0;
 let renamed = 0; // entradas com uma função usada como valor
 let slow = 0;
+let compared = 0; // operadores de textos trocados
+let generic = 0; // comparações que parecem uma chamada genérica
+// Onde começa a linha e a coluna de um erro.
+function placeOf(text: string, [, line, column]: RegExpExecArray): number {
+  return text.split("\n").slice(0, Number(line) - 1).reduce((sum, part) => sum + part.length + 1, 0) + Number(column) - 1;
+}
 let fixes = 0;
 for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   const isOld = i % 3 === 0;
@@ -118,6 +124,27 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   }
   const file = join(folder, "case.ty");
   writeFileSync(file, text, "latin1");
+  // `a<b>(c)` é uma chamada genérica desde Types-2, com um erro próprio se `a` não é uma. O `<` vira
+  // `-`, e a resposta também precisa ser a mesma. rejected-2.txt confere esse erro.
+  while (isOld) {
+    const found = /:(\d+):(\d+): T0302 type_mismatch: .* is not a generic function, so it takes no types/.exec(spawnSync(compiler, ["check", file], { encoding: "latin1", timeout: 5000 }).stderr);
+    const at = found ? text.indexOf("<", placeOf(text, found)) : -1;
+    if (at < 0) break;
+    text = `${text.slice(0, at)}-${text.slice(at + 1)}`;
+    writeFileSync(file, text, "latin1");
+    generic++;
+  }
+  // Textos se comparam e se juntam desde Types-1, e a semente recusa o operador. Ele vira `-`, que
+  // nenhum dos dois aceita em textos, e a resposta continua tendo de ser a mesma.
+  while (isOld) {
+    const found = /:(\d+):(\d+): T0302 type_mismatch: operator not defined, found string/.exec(spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 }).stderr);
+    const at = found ? placeOf(text, found) : 0;
+    const operator = /^(?:[=!]==|[<>]=?(?![<>=])|\+=?)/.exec(text.slice(at))?.[0];
+    if (!found || !operator) break;
+    text = text.slice(0, at) + (operator === "+=" ? "-=" : "-") + text.slice(at + operator.length);
+    writeFileSync(file, text, "latin1");
+    compared++;
+  }
   // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções.
   for (let n = 0; n < 100; n++) {
     const { status, stdout } = spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8", timeout: 5000 });
@@ -143,5 +170,5 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   }
 }
 rmSync(folder, { recursive: true });
-console.log(`${options.count} entradas, ${failures} falhas, ${fixes} correções aplicadas, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
+console.log(`${options.count} entradas, ${failures} falhas, ${fixes} correções aplicadas, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos e ${generic} chamadas genéricas trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

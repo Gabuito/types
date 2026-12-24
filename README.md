@@ -8,22 +8,22 @@ Cada linha é um commit da `main`. Linux e Wine rodam no host de uma sessão na 
 
 | Sistema | Programa | Medida | Antes | Agora | Aumento |
 | --- | --- | --- | ---: | ---: | ---: |
-| Windows (Wine) | exit-zero | tempo do runner, em vezes o C -O0 | 0,97 | 1,83 | 89,2% |
+| Windows (Wine) | exit-zero | tempo do runner, em vezes o C -O0 | 1,37 | 1,73 | 26,5% |
 
 ## Linux
 
-Último commit: [6252a0c](commits/6252a0c743fc08ffe331bcccb27d0c80de0855ab/README.md), types0 com SHA-256 e127b49edf3f, em Intel(R) Xeon(R) Processor @ 2.10GHz.
+Último commit: [be2630c](commits/be2630cc4e7743c1db044a7bce97b6205bbc931d/README.md), types0 com SHA-256 aca4af763580, em Intel(R) Xeon(R) Processor @ 2.10GHz.
 
 Tempo em ms, mediana de 30 rodadas:
 
 | Programa | C -O0 | C -O2 | Node | Types binário | Types runner |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| crc32c | 4.526,2 ± 304,9 | 845,0 ± 14,9 | 3.198,4 ± 190,1 | 3.234,5 ± 213,5 | 3.351,5 ± 221,9 |
-| crc32c-raw | 281,4 ± 26,5 | 213,7 ± 3,6 | 416,1 ± 41,0 | 214,7 ± 3,6 | 216,5 ± 6,8 |
-| exit-zero | 3,0 ± 0,2 | 2,9 ± 0,2 | 49,0 ± 1,6 | 2,6 ± 0,3 | 2,7 ± 0,3 |
-| fibonacci | 146,7 ± 8,9 | 74,2 ± 4,0 | 308,4 ± 10,8 | 121,9 ± 3,6 | 123,0 ± 4,1 |
-| matmul | 81,1 ± 7,5 | 23,3 ± 2,5 | 129,5 ± 8,0 | 51,3 ± 9,3 | 50,8 ± 14,6 |
-| primes | 203,0 ± 7,9 | 137,2 ± 9,0 | 242,7 ± 11,2 | 151,4 ± 8,8 | 153,4 ± 9,2 |
+| crc32c | 4.614,0 ± 204,4 | 869,1 ± 21,6 | 3.500,2 ± 178,4 | 3.389,1 ± 196,8 | 3.372,2 ± 167,8 |
+| crc32c-raw | 335,9 ± 49,5 | 219,8 ± 6,8 | 445,3 ± 53,1 | 223,1 ± 6,7 | 221,7 ± 9,7 |
+| exit-zero | 3,3 ± 0,2 | 3,2 ± 0,1 | 56,5 ± 4,1 | 3,0 ± 0,2 | 3,0 ± 0,2 |
+| fibonacci | 160,2 ± 12,2 | 80,9 ± 10,9 | 365,9 ± 59,9 | 129,3 ± 7,7 | 130,5 ± 7,6 |
+| matmul | 103,5 ± 8,7 | 23,9 ± 1,6 | 149,3 ± 25,9 | 70,6 ± 12,9 | 72,9 ± 14,1 |
+| primes | 230,7 ± 12,7 | 142,9 ± 7,4 | 260,2 ± 27,4 | 155,4 ± 10,1 | 160,7 ± 9,3 |
 
 O valor depois de ± é metade da distância entre o primeiro e o terceiro quartil.
 
@@ -33,6 +33,7 @@ Node v22.24.0.
 
 | Commit | Data | Passaram | Falharam | Não rodaram |
 | --- | --- | ---: | ---: | ---: |
+| [be2630c](commits/be2630cc4e7743c1db044a7bce97b6205bbc931d/README.md) | 2026-12-24 03:00 | 32 de 32 | 0 | 0 |
 | [6252a0c](commits/6252a0c743fc08ffe331bcccb27d0c80de0855ab/README.md) | 2026-12-24 02:37 | 32 de 32 | 0 | 0 |
 | [6611480](commits/661148038defb4be0227aa313bfc3c1b3e592cb2/README.md) | 2026-12-24 01:47 | 32 de 32 | 0 | 0 |
 | [5747c62](commits/5747c6233c540ccc6d99adb7ada635050d50c17d/README.md) | 2026-12-24 01:37 | 32 de 32 | 0 | 0 |
@@ -97,18 +98,18 @@ Node v24.18.0.
 
 ## Windows (Wine)
 
-Último commit: [6252a0c](commits/6252a0c743fc08ffe331bcccb27d0c80de0855ab/README.md), types0 com SHA-256 4782e5d2478c, em Intel(R) Xeon(R) Processor @ 2.10GHz.
+Último commit: [be2630c](commits/be2630cc4e7743c1db044a7bce97b6205bbc931d/README.md), types0 com SHA-256 7139282adddf, em Intel(R) Xeon(R) Processor @ 2.10GHz.
 
 Tempo em ms, mediana de 30 rodadas:
 
 | Programa | C -O0 | C -O2 | Node | Types binário | Types runner |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| crc32c | 4.287,2 ± 224,6 | 842,3 ± 11,0 | não medido | 3.018,1 ± 181,0 | 3.114,1 ± 207,2 |
-| crc32c-raw | 343,1 ± 30,0 | 249,9 ± 6,5 | não medido | 251,5 ± 9,6 | 280,0 ± 7,2 |
-| exit-zero | 33,7 ± 1,9 | 33,9 ± 1,7 | não medido | 32,1 ± 1,3 | 61,9 ± 2,1 |
-| fibonacci | 147,7 ± 5,1 | 93,7 ± 3,1 | não medido | 151,5 ± 4,6 | 185,5 ± 5,6 |
-| matmul | 107,5 ± 4,9 | 52,2 ± 3,2 | não medido | 76,9 ± 5,2 | 107,3 ± 7,0 |
-| primes | 245,1 ± 15,9 | 174,9 ± 11,2 | não medido | 185,3 ± 10,6 | 216,6 ± 5,6 |
+| crc32c | 4.316,0 ± 271,9 | 842,9 ± 33,5 | não medido | 3.187,7 ± 198,2 | 3.362,4 ± 123,0 |
+| crc32c-raw | 328,2 ± 30,4 | 239,8 ± 5,0 | não medido | 241,5 ± 4,2 | 268,7 ± 4,4 |
+| exit-zero | 32,9 ± 1,7 | 31,9 ± 1,9 | não medido | 30,1 ± 1,5 | 57,0 ± 2,0 |
+| fibonacci | 146,3 ± 4,0 | 92,5 ± 3,8 | não medido | 141,7 ± 4,4 | 175,6 ± 8,5 |
+| matmul | 107,5 ± 5,6 | 51,7 ± 3,0 | não medido | 75,9 ± 13,0 | 104,1 ± 6,9 |
+| primes | 242,8 ± 20,6 | 167,1 ± 8,8 | não medido | 184,4 ± 7,4 | 212,8 ± 11,9 |
 
 O valor depois de ± é metade da distância entre o primeiro e o terceiro quartil.
 
@@ -118,6 +119,7 @@ Node v22.24.0.
 
 | Commit | Data | Passaram | Falharam | Não rodaram |
 | --- | --- | ---: | ---: | ---: |
+| [be2630c](commits/be2630cc4e7743c1db044a7bce97b6205bbc931d/README.md) | 2026-12-24 03:08 | 32 de 32 | 0 | 0 |
 | [6252a0c](commits/6252a0c743fc08ffe331bcccb27d0c80de0855ab/README.md) | 2026-12-24 02:45 | 32 de 32 | 0 | 0 |
 | [6611480](commits/661148038defb4be0227aa313bfc3c1b3e592cb2/README.md) | 2026-12-24 01:54 | 32 de 32 | 0 | 0 |
 | [5747c62](commits/5747c6233c540ccc6d99adb7ada635050d50c17d/README.md) | 2026-12-24 01:46 | 32 de 32 | 0 | 0 |

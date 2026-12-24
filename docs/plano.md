@@ -137,7 +137,7 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 **Antes de escrever o documento desta etapa**
 
 - **Só de leitura no tipo dos objetos.** O Types-1 deixa [três saídas](types-1.md#quem-pode-alterar-um-parâmetro) por onde uma função altera um argumento sem a marca. Entre threads elas não podem existir. A forma de um `readonly` no tipo dos objetos, que as fecha, precisa ser decidida aqui, com o efeito nos programas que já existem.
-- **Convívio com a biblioteca C.** O meio de achar a área da thread muda, como diz o [Types-1](types-1.md#preparado-para-várias-threads).
+- **Um erro lançado por thread.** Hoje, os campos de um erro a caminho do `catch` ficam em um lugar só para o processo inteiro (`D_THROWN`, no runtime). Com duas threads, uma receberia o erro da outra. Esse lugar passa a ser de cada thread. O teste: duas threads lançam e apanham, ao mesmo tempo e um milhão de vezes cada uma, erros com campos diferentes, com coletas no meio, e cada `catch` recebe exatamente o que a sua thread lançou. Tudo o mais que ainda é do processo inteiro, na lista do [README do compilador](../compiler/README.md), também precisa de uma decisão: de cada thread, trava ou operação atômica.
 - **Quanto dá para ganhar.** O [servidor mínimo](marco-http.md#servidor-mínimo) do marco HTTP é medido.
 
 **Regras**

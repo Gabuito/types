@@ -1392,17 +1392,17 @@ function callsGeneric(m: ref u64[]): boolean {
 // A variable or parameter with this name can be seen from this point.
 function declaresLocal(m: ref readonly u64[], name: u64): boolean {
   let local: u64 = m[G_LOCALS];
-  while (local !== 0 && m[local + 1] !== name) {
-    local = m[local];
+  while (local !== 0 && m[local + VS_NAME] !== name) {
+    local = m[local + VS_NEXT];
   }
   return local !== 0;
 }
 
 // From here on, until the parser goes back to the list that it had, a variable has this name.
 function showLocal(m: ref u64[], name: u64): void throws Limit {
-  const local: u64 = try take(ref m, 2);
-  m[local] = m[G_LOCALS];
-  m[local + 1] = name;
+  const local: u64 = try take(ref m, VS_SIZE);
+  m[local + VS_NEXT] = m[G_LOCALS];
+  m[local + VS_NAME] = name;
   m[G_LOCALS] = local;
 }
 

@@ -736,11 +736,12 @@ function holdsFunction(m: ref readonly u64[], type: u64): boolean {
   }
   const record: u64 = typeRecord(m, withoutNull(type));
   if (kind === TR_ARRAY || kind === TR_COLLECTION) {
-    const inner: u64 = m[record + (kind === TR_ARRAY ? TR_ELEMENT : TR_VALUES)];
+    const inner: u64 = kind === TR_ARRAY ? m[record + TR_ELEMENT] : m[record + TR_VALUES];
     return inner !== 0 && holdsFunction(m, inner);
   }
   const union: u64 = m[record + TR_TEMPLATE] === 0 ? m[record + TR_UNIONS] : 0; // of a case written in it
-  let link: u64 = m[(union === 0 ? record : typeRecord(m, m[union + 1])) + TR_ARGUMENTS];
+  const whole: u64 = union === 0 ? record : typeRecord(m, m[union + AR_TYPE]);
+  let link: u64 = m[whole + TR_ARGUMENTS];
   while (link !== 0 && !holdsFunction(m, m[link + AR_TYPE])) {
     link = m[link + AR_NEXT];
   }

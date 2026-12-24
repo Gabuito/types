@@ -354,10 +354,10 @@ function caseLike(m: ref readonly u64[], type: u64, inner: u64): u64 {
 // The union where this case is written, if it may turn out to be the same as the other, or 0.
 function unionLike(m: ref readonly u64[], type: u64, inner: u64): u64 {
   let link: u64 = m[typeRecord(m, inner) + TR_TEMPLATE] !== 0 ? 0 : m[typeRecord(m, inner) + TR_UNIONS];
-  while (link !== 0 && !isSameType(m, m[link + 1], type)) {
-    link = m[link];
+  while (link !== 0 && !isSameType(m, m[link + AR_TYPE], type)) {
+    link = m[link + AR_NEXT];
   }
-  return link === 0 ? 0 : m[link + 1];
+  return link === 0 ? 0 : m[link + AR_TYPE];
 }
 
 // ---------------------------------------------------------------- collections and functions

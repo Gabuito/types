@@ -720,6 +720,11 @@ const FUNCTION_LITERAL: u64 = 2;
 const FUNCTION_JOINED: u64 = 3; // may do what others do: only for its errors and effects
 const FUNCTION_CLOSED: u64 = 4; // the same, but nothing else can be added to what it does
 
+// a name that the parser can see from where it is
+const VS_NEXT: u64 = 0;
+const VS_NAME: u64 = 1;
+const VS_SIZE: u64 = 2;
+
 // a variable from outside that a literal uses
 const CP_NEXT: u64 = 0;
 const CP_SYMBOL: u64 = 1;

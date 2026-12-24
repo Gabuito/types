@@ -40,7 +40,6 @@
 %define BS_REST      3                  ; not the first block of a large object
 
 ; --- the heap record ---
-%define HP_SELF      0                  ; its own address, to be read through fs on Linux
 %define HP_BASE      8                  ; first block
 %define HP_TABLE     16                 ; state of each block
 %define HP_TOP       24                 ; blocks ever used
@@ -59,6 +58,9 @@
 %define HP_STRESS    128                ; 1 = collect at every allocation
 %define HP_LIMIT     136                ; bytes in use must not pass this
 %define HP_COUNT     144                ; collections so far
+%define HP_SELF      152                ; its own address, just below the thread block
+%define HP_THREAD    160                ; Linux: fs points here if there is no C library. The
+                                        ; first word of a thread block is its own address
 %define HP_PTR       0x100              ; by class: the current run,
 %define HP_END       (HP_PTR + CLASSES*8)
 %define HP_CURRENT   (HP_END + CLASSES*8) ; its block
@@ -79,12 +81,28 @@
 %define ARR_SIZE     32
 ; What may be a reference is 0, an address, or an odd number, which is not an address.
 
-%macro HEAP 1                           ; the heap of this thread, to a register
+; The heap of this thread, to a register. On Linux it is in the last word of the thread
+; variables of the executable, which end where fs points: a C library in the same process keeps
+; its own data from there on. On Windows it is in the place that TlsAlloc gave.
+; For the places after the first 64, HEAP_FAR has the rest, at label %2, and returns to %3.
+%macro HEAP 3
   %if WINDOWS
         mov     %1, [D(D_TLS)]
+        cmp     %1, 64
+        jae     %2
         mov     %1, [gs:%1*8+0x1480]    ; TlsSlots
+%3:
   %else
-        mov     %1, [fs:HP_SELF]
+        mov     %1, [fs:-8]
+  %endif
+%endmacro
+
+%macro HEAP_FAR 3                       ; the same arguments, outside the usual path
+  %if WINDOWS
+%2:     shl     %1, 3
+        add     %1, [gs:0x1780]         ; TlsExpansionSlots
+        mov     %1, [%1-64*8]
+        jmp     %3
   %endif
 %endmacro
 
@@ -102,8 +120,8 @@ heap_start:
         sub     rsp, 32
         call    [D(I_TlsAlloc)]
         mov     rsp, rbx
-        cmp     eax, 63                 ; more would be kept elsewhere
-        ja      exhausted
+        cmp     eax, -1
+        je      exhausted
         mov     [D(D_TLS)], rax
 %endif
         pop     rax
@@ -182,6 +200,8 @@ heap_new:
         mov     [rbx+HP_TABLE], rax
         mov     rax, rbx
         call    os_thread_storage
+        test    rax, rax
+        jz      .r
         mov     rax, rbx
 .r:     pop     r13
         pop     r12
@@ -254,7 +274,7 @@ os_commit:
         pop     rbp
         ret
 
-; os_thread_storage: rax = heap of this thread from here on
+; os_thread_storage: rax = heap of this thread from here on. Returns 0 if it cannot.
 os_thread_storage:
         push    rbp
         mov     rbp, rsp
@@ -267,10 +287,20 @@ os_thread_storage:
         mov     rdx, rax
         call    [D(I_TlsSetValue)]
 %else
-        mov     rsi, rax
+        cmp     qword [D(D_TLS)], 0
+        jne     .library
+        lea     rsi, [rax+HP_THREAD]
+        mov     [rsi], rsi
         mov     edi, 0x1002             ; ARCH_SET_FS
         mov     eax, 158                ; arch_prctl
         syscall
+        test    rax, rax
+        setz    al
+        movzx   eax, al
+        jmp     .r
+.library:
+        mov     [fs:-8], rax
+.r:
 %endif
         lea     rsp, [rbp-16]
         pop     rdi
@@ -313,7 +343,7 @@ class_by_256:   CLASS_TABLE 0, 4,19, 5,20, 6,21, 7,22, 8,23, 10,24, 12,25, 15,26
 ; caller fills the object before it allocates again.
         align   16, db 0xcc
 gc_alloc:
-        HEAP    r11
+        HEAP    r11, .far, .got
         cmp     rax, 1024
         ja      .medium
         add     eax, 15
@@ -337,6 +367,7 @@ gc_alloc.medium:
         lea     rdx, [class_by_256]
         movzx   ecx, byte [rdx+rax]
         jmp     gc_alloc.class
+        HEAP_FAR r11, gc_alloc.far, gc_alloc.got
 
 ; Finds another run of free slots, collecting first if it is time to, and tries again.
 gc_refill:
@@ -506,7 +537,7 @@ gc_large:
 ; gc_release: gives back at once the storage in rax, which nothing refers to any more, if it is
 ; large. Smaller ones wait for the next collection.
 gc_release:
-        HEAP    r11
+        HEAP    r11, .far, .got
         mov     rcx, rax
         sub     rcx, [r11+HP_BASE]
         shr     rcx, 16
@@ -531,6 +562,7 @@ gc_release:
         dec     rcx
         jnz     .clear
 .r:     ret
+        HEAP_FAR r11, .far, .got
 
 ; gc_blocks: rax = how many neighbours; rbx = heap. Returns rax = the first, with an empty
 ; header, and rdx = its place in the table; or rax = 0. Changes rcx, r8 to r11.

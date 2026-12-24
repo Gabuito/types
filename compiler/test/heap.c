@@ -1,9 +1,20 @@
 // Testa o coletor sem o compilador: quatro threads do sistema, cada uma com a sua área
 // gerenciada e nenhuma trava, alocam, coletam e conferem os próprios dados ao mesmo tempo.
-// No Linux não usa a biblioteca C, porque o runtime fica com o registrador fs.
+// Com LIBRARY, as threads são da biblioteca C e também a usam, entre uma alocação e outra. Sem
+// isso, no Linux, não há biblioteca C e o registrador fs é do runtime, como nos programas da Types.
 // Uso: heap runtime.bin [voltas]
+#ifdef LIBRARY
+#define _GNU_SOURCE
+#include <errno.h>
+#include <stdio.h>
+#include <stdlib.h>
+#endif
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(LIBRARY)
+#include <pthread.h>
+#include <sys/mman.h>
+#include <sys/syscall.h>
 #else
 #include <linux/sched.h>
 #include <sys/mman.h>
@@ -14,8 +25,8 @@
 typedef uint64_t u64;
 
 enum { THREADS = 4, SLOTS = 64, DATA_SIZE = 0x20000, STACK = 1 << 20 };
-// heap.ts lê RT_ENTRIES e HOST_ENTRIES de layout.inc.
-enum { RT_HOST = RT_ENTRIES * 8 };
+// heap.ts lê RT_ENTRIES, HOST_ENTRIES e TLS_FIELD de layout.inc.
+enum { RT_HOST = RT_ENTRIES * 8, D_TLS = TLS_FIELD };
 enum { HEAP_START, NEW_OBJECT, NEW_ARRAY, ARRAY_GROW, HEAP_NEW = 14, TEXT_NEW = 17 };
 enum { HP_COUNT = 144 / 8, HP_STRESS = 128 / 8, HP_CAREFUL = 120 / 8, HP_LIVE = 64 / 8 };
 
@@ -73,7 +84,28 @@ static u64 next(u64 *seed) {
 }
 static u64 mix(u64 x) { return (x ^ x >> 31) * 0x9e3779b97f4a7c15u; }
 
+#ifdef LIBRARY
+// O endereço da área é a única variável de thread deste executável, então fica logo antes de fs.
+#ifndef _WIN32
+static __thread u64 heapOfThread;
+#endif
+// O que a biblioteca C guarda para cada thread precisa continuar certo: errno, a memória que ela
+// reserva por thread e o texto de um número. Uma troca de fs derruba o programa ou muda isto.
+static void useLibrary(int id, u64 r, char **kept) {
+  if (errno != id + 1) fail("errno de outra thread");
+  if (*kept && strtoull(*kept, 0, 16) % THREADS != (u64)id) fail("memória da biblioteca C trocada");
+  free(*kept);
+  *kept = malloc(32 + r % 512);
+  if (!*kept) fail("malloc");
+  snprintf(*kept, 32, "%llx", (unsigned long long)((r & ~(u64)(THREADS - 1)) | (u64)id));
+  errno = id + 1;
+}
+#endif
+
 static void work(int id, u64 stackEnd) {
+#if defined(LIBRARY) && !defined(_WIN32)
+  if ((char *)&heapOfThread + 8 != (char *)pthread_self()) fail("a variável não está logo antes de fs");
+#endif
   u64 *heap = (u64 *)enter(HEAP_NEW, stackEnd, 0, 0);
   if (!heap) fail("sem memória para a área");
   heap[HP_STRESS] = heap[HP_CAREFUL] = 1; // coleta a cada alocação
@@ -81,8 +113,15 @@ static void work(int id, u64 stackEnd) {
   Array *volatile slots = (Array *)enter(NEW_ARRAY, SLOTS, 3, 3);
   for (int i = 0; i < SLOTS; i++) slots->storage[i + 2] = 0;
   slots->length = SLOTS;
+#ifdef LIBRARY
+  char *kept = 0;
+  errno = id + 1;
+#endif
   while (heap[HP_COUNT] < rounds) {
     u64 r = next(&seed);
+#ifdef LIBRARY
+    useLibrary(id, r, &kept);
+#endif
     u64 *place = &slots->storage[2 + r % SLOTS];
     u64 *wanted = &expected[id][r % SLOTS];
     switch (r >> 20 & 7) {
@@ -127,6 +166,9 @@ static void work(int id, u64 stackEnd) {
     }
     if (heap[HP_LIVE] > 64 << 20) fail("a memória só cresce");
   }
+#if defined(LIBRARY) && !defined(_WIN32)
+  if (heapOfThread != (u64)heap) fail("a área não está na variável da thread");
+#endif
   __atomic_store_n(&finished[id], 1, __ATOMIC_SEQ_CST);
 }
 
@@ -144,6 +186,11 @@ static u64 parse(const char *s) {
 }
 
 #ifdef _WIN32
+#ifdef LIBRARY
+#define PLACE " threads com a biblioteca C e um lugar de TlsAlloc depois dos 64 primeiros, "
+#else
+#define PLACE " threads, "
+#endif
 static DWORD WINAPI threadMain(void *id) {
   NT_TIB *tib = (NT_TIB *)NtCurrentTeb();
   work((int)(intptr_t)id, (u64)tib->StackBase);
@@ -162,12 +209,45 @@ int main(int argc, char **argv) {
   ((void **)region)[TLS_IMPORT] = GetProcAddress(kernel, "TlsAlloc");
   ((void **)region)[TLS_IMPORT + 1] = GetProcAddress(kernel, "TlsSetValue");
   prepare(region, size);
+#ifdef LIBRARY
+  DWORD place = 0; // ocupa os 64 primeiros lugares, para o runtime receber um dos outros
+  while (place < 63) if ((place = TlsAlloc()) == TLS_OUT_OF_INDEXES) fail("TlsAlloc");
+#endif
   enter(HEAP_START, (u64)((NT_TIB *)NtCurrentTeb())->StackBase, 0, 0); // escolhe o lugar do endereço em cada thread
+#ifdef LIBRARY
+  if (*(u64 *)(region + D_TLS) < 64) fail("o runtime ficou com um dos 64 primeiros lugares");
+#else
+  if (*(u64 *)(region + D_TLS) >= 64) fail("o runtime não ficou com um dos 64 primeiros lugares");
+#endif
   HANDLE threads[THREADS];
   for (int i = 0; i < THREADS; i++) threads[i] = CreateThread(0, STACK, threadMain, (void *)(intptr_t)i, 0, 0);
   WaitForMultipleObjects(THREADS, threads, TRUE, INFINITE);
   for (int i = 0; i < THREADS; i++) if (!finished[i]) fail("uma thread não terminou");
-  sayNumber(THREADS); say(" threads, "); sayNumber(rounds); say(" coletas em cada uma, 0 falhas\n");
+  sayNumber(THREADS); say(PLACE); sayNumber(rounds); say(" coletas em cada uma, 0 falhas\n");
+  return 0;
+}
+#elif defined(LIBRARY)
+static void *threadMain(void *id) {
+  pthread_attr_t attributes;
+  void *low;
+  size_t size;
+  if (pthread_getattr_np(pthread_self(), &attributes) || pthread_attr_getstack(&attributes, &low, &size)) fail("pilha");
+  work((int)(intptr_t)id, (u64)low + size);
+  return 0;
+}
+int main(int argc, char **argv) {
+  if (argc < 2) fail("uso: heap runtime.bin [voltas]");
+  if (argc > 2) rounds = parse(argv[2]);
+  FILE *file = fopen(argv[1], "rb");
+  unsigned char *region = mmap(0, DATA_SIZE + (1 << 20), 7, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (!file || region == MAP_FAILED) fail("não leu o runtime");
+  size_t size = fread(region + DATA_SIZE, 1, 1 << 20, file);
+  prepare(region, size);
+  *(u64 *)(region + D_TLS) = 1; // fs é da biblioteca C
+  pthread_t threads[THREADS];
+  for (int i = 0; i < THREADS; i++) if (pthread_create(&threads[i], 0, threadMain, (void *)(intptr_t)i)) fail("pthread_create");
+  for (int i = 0; i < THREADS; i++) if (pthread_join(threads[i], 0) || !finished[i]) fail("uma thread não terminou");
+  sayNumber(THREADS); say(" threads com a biblioteca C, "); sayNumber(rounds); say(" coletas em cada uma, 0 falhas\n");
   return 0;
 }
 #else

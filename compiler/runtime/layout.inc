@@ -25,7 +25,8 @@
 %define D_CHUNK     0x850       ; small-block allocator: next free byte
 %define D_CHUNKEND  0x858
 %define D_HEAP      0x860       ; q: offset of the managed part of the runtime, 0 = not in use
-%define D_TLS       0x868       ; Windows: where each thread keeps the address of its heap
+%define D_TLS       0x868       ; Windows: place of TlsAlloc where each thread keeps the address
+                                ; of its heap. Linux: 1 = fs belongs to the C library
 %define D_FREE      0x880       ; free lists, one per size class (16 classes)
 %define D_ENV       0x900       ; Linux: environment
 %define D_INBUF     0x908       ; input read before it was asked for: a u8 array,

@@ -78,16 +78,29 @@ async function buildCompiler(): Promise<Step> {
   }
 }
 
+// Os programas sorteados mudam a cada commit, mas o mesmo commit repete os mesmos.
+async function testCompiler(built: Step): Promise<Step> {
+  const name = "Testes próprios do compilador";
+  if (!existsSync(join(root, "compiler", "test.sh"))) return { name, ok: null, detail: "não há compiler/test.sh" };
+  if (built.ok !== true) return { name, ok: null, detail: "o compilador não foi construído" };
+  const seed = String(Number.parseInt(commit.slice(0, 6), 16));
+  const tested = await step(name, ["bash", "compiler/test.sh", seed]);
+  return { ...tested, detail: `semente ${seed}: ${tested.detail}` };
+}
+
 async function validate(): Promise<Validation> {
   // Sem um compilador novo, um binário antigo em build/ seria testado por engano.
   if (!existsSync(join(root, "compiler", "build.sh"))) rmSync(join(root, "build"), { recursive: true, force: true });
 
   // Estas etapas não medem tempo, então podem dividir a máquina.
-  const steps = await Promise.all([
+  const steps: [Step, Step, Step, ...Step[]] = await Promise.all([
     step("Tipos das ferramentas", ["npx", "tsc", "--noEmit"]),
     step("Testes das ferramentas", ["npm", "test"]),
     buildCompiler(),
   ]);
+
+  // Usa todos os processadores, então roda sozinho.
+  steps.push(await testCompiler(steps[2]));
 
   // As comparações medem tempo: uma por vez, com a máquina livre.
   const results: Results[] = [];

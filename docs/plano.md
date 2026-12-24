@@ -184,6 +184,7 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 
 - Criar threads exige o efeito `thread`. Falta de recursos lança `ThreadFailed`.
 - Uma função enviada a outra thread só captura `Shared`, `Mutex`, `Atomic`, `Channel`, escalares, `string` e `own` transferido.
+- **Nenhuma alteração por outra referência entre threads.** No Types-1, a falta da marca `ref` não promete que um objeto fique igual, porque ele pode ser alterado por outro caminho. Isso não pode valer entre threads: um objeto alcançável por duas delas é imutável por inteiro ou só é acessado com a proteção de `Mutex`, `Atomic` ou `Channel`, e o compilador recusa o resto. O que está dentro de um `Mutex` não pode sair dele por uma referência guardada.
 - Um erro em uma tarefa cancela as irmãs e sobe pelo `scope`. O cancelamento só acontece em pontos de espera.
 - **Servidor HTTP com várias threads:** `serve({ port, threads, cores })`. Cada thread aceita e atende as próprias conexões, com a sua área gerenciada, e o encerramento termina as respostas em andamento.
 - **Um defeito em uma resposta** hoje derrubaria o servidor inteiro, porque encerra o processo. O documento do Types-5 precisa resolver isso sem deixar memória em estado inválido. A proposta inicial é um processo que reinicia o servidor.
@@ -203,6 +204,8 @@ try pool.close();
 | Trecho | Motivo |
 | --- | --- |
 | `tasks.spawn(() => { list.push(1); })`, com `list` de fora | Objeto gerenciado comum não atravessa threads |
+| Guardar fora do `Mutex` uma referência ao que ele protege | O objeto seria alterado sem a trava |
+| Alterar um objeto depois de colocá-lo em um `Shared` | Outra thread pode estar lendo |
 | Usar um `own` depois de enviá-lo | A posse mudou de thread |
 | Guardar uma tarefa fora do seu `scope` | A tarefa sobreviveria ao dono |
 | `await` com um `Mutex` travado | Bloquearia as demais tarefas |

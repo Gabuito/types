@@ -27,6 +27,7 @@ start 5-sistema host.ts
 start 5-colecoes collections.ts --seed "$seed"
 start 5-hash hash.ts
 start 5-exemplos docs.ts
+start 5-gramaticas grammars.ts --seed "$seed"
 wait
 start 5-genericos generics.ts
 wait
@@ -39,6 +40,7 @@ wait
 start 8-coletor-wine heap.ts --wine
 start 8-hash-wine hash.ts --wine
 start 8-exemplos-wine docs.ts --wine
+start 8-gramaticas-wine grammars.ts --wine --seed "$((seed + 1000))"
 wait
 start 8-colisoes-wine collisions.ts --wine
 wait

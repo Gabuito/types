@@ -1,0 +1,15 @@
+{
+  "proves": "Uniões, tipos de literais, erros com campos e objetos compartilhados",
+  "cases": [
+    { "name": "base", "exit": 0, "stdout": "com solução, 6562 conflitos, conferida\nsem solução, 1764 conflitos\ncom solução, 498 conflitos, conferida\nsem solução, 3824 conflitos\nsem solução, 10233 conflitos\ncom solução, 731 conflitos, conferida\ncom solução, 9694 conflitos, conferida\ncom solução, 1410 conflitos, conferida\ncom solução, 590 conflitos, conferida\nsem solução, 6748 conflitos\nsem solução, 5918 conflitos\ncom solução, 2732 conflitos, conferida\nsem solução, 4118 conflitos\n" },
+    { "name": "solution", "stdin": "c exemplo\np cnf 3 3\n1 -2 0\n2 3 0 -1 0\n", "exit": 0, "stdout": "com solução, 0 conflitos, conferida\n-1 -2 3\n" },
+    { "name": "none", "stdin": "p cnf 2 4\n1 2 0\n-1 2 0\n1 -2 0\n-1 -2 0\n", "exit": 0, "stdout": "sem solução, 1 conflitos\n" },
+    { "name": "variable", "stdin": "p cnf 2 1\n1 3 0\n", "exit": 1, "stdout": "linha 2: 3 não é uma variável\n" },
+    { "name": "header", "stdin": "1 2 0\n", "exit": 1, "stdout": "linha 1: falta o cabeçalho\n" },
+    { "name": "end", "stdin": "p cnf 2 1\n1 1 2", "exit": 1, "stdout": "linha 2: falta o 0 no fim\n" },
+    { "name": "empty-clause", "stdin": "p cnf 1 1\n0\n", "exit": 0, "stdout": "sem solução, 0 conflitos\n" }
+  ],
+  "benchmark": true,
+  "allocates": false,
+  "collects": "small"
+}

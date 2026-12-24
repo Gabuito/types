@@ -1,0 +1,154 @@
+// Coloração de grafos: vizinhos nunca ficam com a mesma cor. Começa pelos vértices com mais vizinhos
+// e depois repete com os grupos de cada cor em outra ordem, o que nunca aumenta o número de cores.
+interface Graph {
+  readonly names: string[];
+  readonly neighbors: usize[][];
+}
+
+function indexes(count: usize): usize[] {
+  return new Array<usize>(count).fill(0).map((_, i) => i);
+}
+
+// A menor cor que nenhum vizinho tem. NONE é a de quem ainda não tem.
+const NONE: usize = 18446744073709551615;
+
+function freeColor(neighbors: readonly usize[], colors: readonly usize[]): usize {
+  const taken = new Array<boolean>(neighbors.length + 1).fill(false);
+  neighbors
+    .map((other) => colors[other])
+    .filter((color) => color < taken.length)
+    .forEach((color) => {
+      taken[color] = true;
+    });
+  return taken.findIndex((used) => !used) ?? 0;
+}
+
+function paint(graph: Graph, order: readonly usize[]): usize[] {
+  const colors = new Array<usize>(order.length).fill(NONE);
+  for (const vertex of order) {
+    colors[vertex] = freeColor(graph.neighbors[vertex], colors);
+  }
+  return colors;
+}
+
+function countColors(colors: readonly usize[]): usize {
+  return colors.reduce((most, color) => Math.max(most, color + 1), usize(0));
+}
+
+// Os vértices de cada cor.
+function groupsOf(colors: readonly usize[]): usize[][] {
+  const groups = indexes(countColors(colors)).map((_): usize[] => []);
+  colors.forEach((color, vertex) => {
+    groups[color].push(vertex);
+  });
+  return groups;
+}
+
+function improve(graph: Graph, first: usize[], rounds: u32): usize[] {
+  let colors = first;
+  for (let round: u32 = 0; round < rounds; round++) {
+    const groups = groupsOf(colors);
+    if (round % 3 === 0) {
+      groups.reverse();
+    } else if (round % 3 === 1) {
+      groups.sort((a, b) => compare(b.length, a.length));
+    } else {
+      groups.sort((a, b) => compare(a[0] * 7919 % 101, b[0] * 7919 % 101));
+    }
+    const order: usize[] = [];
+    groups.forEach((group) => {
+      group.forEach((vertex) => {
+        order.push(vertex);
+      });
+    });
+    colors = paint(graph, order);
+  }
+  return colors;
+}
+
+function isRight(graph: Graph, colors: readonly usize[]): boolean {
+  return graph.neighbors.every((neighbors, vertex) => neighbors.every((other) => colors[other] !== colors[vertex]));
+}
+
+function color(graph: Graph, rounds: u32): usize[] {
+  const order = indexes(graph.neighbors.length);
+  order.sort((a, b) => compare(graph.neighbors[b].length, graph.neighbors[a].length));
+  return improve(graph, paint(graph, order), rounds);
+}
+
+// Provas em horários: cada estudante faz algumas, e duas provas dele não podem ser juntas.
+function sample(exams: usize, students: u32): Graph {
+  const seen = new Set<usize>();
+  const graph: Graph = { names: indexes(exams).map((i) => `prova ${i}`), neighbors: indexes(exams).map((_): usize[] => []) };
+  let seed: usize = 11;
+  for (let student: u32 = 0; student < students; student++) {
+    const taken: usize[] = [];
+    while (taken.length < 5) {
+      seed = seed * 48271 % 2147483647;
+      const exam = seed / 13 % exams;
+      if (!taken.includes(exam)) {
+        taken.push(exam);
+      }
+    }
+    taken.forEach((a) => {
+      taken.filter((b) => b !== a && !seen.has(a * exams + b)).forEach((b) => {
+        seen.add(a * exams + b);
+        graph.neighbors[a].push(b);
+      });
+    });
+  }
+  return graph;
+}
+
+// Uma linha "a b" para cada par de vizinhos. null se alguma for de outro jeito.
+function read(text: string): Graph | null {
+  const places = new Map<string, usize>();
+  const graph: Graph = { names: [], neighbors: [] };
+  for (const line of text.trim().split("\n")) {
+    const pair = line.split(" ");
+    if (pair.length !== 2 || pair[0] === pair[1] || pair.includes("")) {
+      return null;
+    }
+    const ends = pair.map((name) => {
+      const known = places.get(name);
+      if (known !== null) {
+        return known;
+      }
+      places.set(name, graph.names.length);
+      graph.names.push(name);
+      graph.neighbors.push([]);
+      return graph.names.length - 1;
+    });
+    if (!graph.neighbors[ends[0]].includes(ends[1])) {
+      graph.neighbors[ends[0]].push(ends[1]);
+      graph.neighbors[ends[1]].push(ends[0]);
+    }
+  }
+  return graph;
+}
+
+// 1: grafo inválido; 2: a entrada não pôde ser lida
+export function main(): 0 | 1 | 2 uses io.in, io.out {
+  try {
+    const text = try readAll();
+    const graph = text === "" ? sample(3000, 12000) : read(text);
+    if (graph === null) {
+      print("grafo inválido");
+      return 1;
+    }
+    const colors = color(graph, text === "" ? 120 : 6);
+    const edges = graph.neighbors.reduce((sum, neighbors) => sum + neighbors.length, usize(0)) / 2;
+    if (text !== "") {
+      groupsOf(colors).forEach((group, i) => print(`${i + 1}: ${group.map((vertex) => graph.names[vertex]).join(" ")}`));
+    }
+    const sum = colors.reduce((total, color) => (total * 31 + color) % 1000000007, usize(7));
+    print(`${colors.length} vértices, ${edges} arestas, ${countColors(colors)} cores, soma ${sum}`);
+    print(isRight(graph, colors) ? "certa" : "errada");
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return 2;
+    }
+  }
+}

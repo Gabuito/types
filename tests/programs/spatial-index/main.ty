@@ -1,0 +1,235 @@
+// Índice espacial para qualquer tipo de item: uma árvore k-d, que divide os itens ao meio, em um nível
+// por x e no seguinte por y. O índice só sabe de um item onde ele está, pela função recebida.
+interface Point {
+  readonly x: f64;
+  readonly y: f64;
+}
+
+interface Area {
+  readonly low: Point;
+  readonly high: Point;
+}
+
+interface Branch<T> {
+  readonly item: T;
+  readonly place: Point;
+  readonly before: Branch<T> | null;
+  readonly after: Branch<T> | null;
+}
+
+interface Index<T> {
+  readonly root: Branch<T> | null;
+  readonly size: usize;
+}
+
+interface Placed<T> {
+  readonly item: T;
+  readonly place: Point;
+}
+
+interface Found<T> {
+  readonly item: T;
+  readonly distance: f64; // ao quadrado
+}
+
+function newIndex<T>(items: readonly T[], placeOf: (item: T) => Point): Index<T> {
+  const placed = items.map((item): Placed<T> => ({ item, place: placeOf(item) }));
+  return { root: grow(placed, true), size: items.length };
+}
+
+function grow<T>(items: Placed<T>[], byX: boolean): Branch<T> | null {
+  if (items.length === 0) {
+    return null;
+  }
+  const sorted = items.slice(0);
+  if (byX) {
+    sorted.sort((a, b) => a.place.x - b.place.x);
+  } else {
+    sorted.sort((a, b) => a.place.y - b.place.y);
+  }
+  const middle = sorted.length / 2;
+  const { item, place } = sorted[middle];
+  return { item, place, before: grow(sorted.slice(0, middle), !byX), after: grow(sorted.slice(middle + 1), !byX) };
+}
+
+function visitArea<T, F extends Effect>(branch: Branch<T> | null, area: Area, byX: boolean, visit: (item: T) => void uses F): void uses F {
+  if (branch === null) {
+    return;
+  }
+  const { x, y } = branch.place;
+  const { low, high } = area;
+  if (byX ? low.x <= x : low.y <= y) {
+    visitArea(branch.before, area, !byX, visit);
+  }
+  if (x >= low.x && x <= high.x && y >= low.y && y <= high.y) {
+    visit(branch.item);
+  }
+  if (byX ? high.x >= x : high.y >= y) {
+    visitArea(branch.after, area, !byX, visit);
+  }
+}
+
+function within<T>(index: Index<T>, area: Area): T[] {
+  const found: T[] = [];
+  visitArea(index.root, area, true, (item) => {
+    found.push(item);
+  });
+  return found;
+}
+
+// Os mais próximos, do mais perto para o mais longe. Só entra em uma metade se ela ainda pode ter um.
+function nearest<T>(index: Index<T>, to: Point, count: usize): T[] {
+  const best: Found<T>[] = [];
+  search(ref best, index.root, to, Math.min(count, index.size), true);
+  return best.map((found) => found.item);
+}
+
+function search<T>(ref best: Found<T>[], branch: Branch<T> | null, to: Point, count: usize, byX: boolean): void {
+  if (branch === null || count === 0) {
+    return;
+  }
+  const { x, y } = branch.place;
+  const side = byX ? to.x - x : to.y - y;
+  search(ref best, side < 0.0 ? branch.before : branch.after, to, count, !byX);
+  if (best.length < count || side * side < best[best.length - 1].distance) {
+    keep(ref best, { item: branch.item, distance: (to.x - x) * (to.x - x) + (to.y - y) * (to.y - y) }, count);
+    search(ref best, side < 0.0 ? branch.after : branch.before, to, count, !byX);
+  }
+}
+
+function keep<T>(ref best: Found<T>[], found: Found<T>, count: usize): void {
+  if (best.length === count) {
+    if (found.distance >= best[count - 1].distance) {
+      return;
+    }
+    best.pop();
+  }
+  let at = best.length;
+  best.push(found);
+  while (at > 0 && best[at - 1].distance > found.distance) {
+    best[at] = best[at - 1];
+    at--;
+  }
+  best[at] = found;
+}
+
+// ---------------------------------------------------------------- para medir
+
+interface Bus {
+  readonly line: u32;
+  readonly at: Point;
+}
+
+interface Stop {
+  readonly name: string;
+  readonly at: Point;
+  readonly buses: u32;
+}
+
+interface Random {
+  seed: u64;
+}
+
+function next(ref random: Random): f64 {
+  random.seed = random.seed * 48271 % 2147483647;
+  return f64(random.seed) / 2147483647.0;
+}
+
+function randomPoint(ref random: Random): Point {
+  const x = next(ref random) * 1000.0;
+  return { x, y: next(ref random) * 1000.0 };
+}
+
+function measure(): void uses io.out {
+  const random: Random = { seed: 42 };
+  const buses: Bus[] = [];
+  const stops: Stop[] = [];
+  for (let i: u32 = 0; i < 70000; i++) {
+    buses.push({ line: i % 997, at: randomPoint(ref random) });
+  }
+  for (let i: u32 = 0; i < 35000; i++) {
+    stops.push({ name: `parada ${i}`, at: randomPoint(ref random), buses: i % 7 });
+  }
+  const busIndex = newIndex(buses, (bus) => bus.at);
+  const stopIndex = newIndex(stops, (stop) => stop.at);
+  let lines: u64 = 0;
+  let letters: usize = 0;
+  for (let i: u32 = 0; i < 40000; i++) {
+    const center = randomPoint(ref random);
+    for (const bus of nearest(busIndex, center, 5)) {
+      lines += u64(bus.line);
+    }
+    for (const stop of nearest(stopIndex, center, 3)) {
+      letters += stop.name.length;
+    }
+  }
+  let inside: usize = 0;
+  let waiting: u32 = 0;
+  for (let i: u32 = 0; i < 10000; i++) {
+    const low = randomPoint(ref random);
+    const area: Area = { low, high: { x: low.x + 20.0, y: low.y + 15.0 } };
+    inside += within(busIndex, area).length;
+    waiting += within(stopIndex, area).reduce((sum, stop) => sum + stop.buses, u32(0));
+  }
+  print(`${lines} ${letters} ${inside} ${waiting}`);
+}
+
+// ---------------------------------------------------------------- da entrada
+
+interface Named {
+  readonly name: string;
+  readonly at: Point;
+}
+
+function numbers(words: readonly string[]): f64[] | null {
+  const values: f64[] = [];
+  for (const word of words) {
+    const value = parse<f64>(word);
+    if (value === null) {
+      return null;
+    }
+    values.push(value);
+  }
+  return values;
+}
+
+function answer(words: readonly string[], ref items: Named[]): string {
+  const values = numbers(words.slice(1));
+  if (values === null || values.length < 2 || values.length > 4) {
+    return "linha inválida";
+  }
+  const at: Point = { x: values[0], y: values[1] };
+  if (words[0] === "perto" && values.length === 3 && values[2] >= 0.0) {
+    return nearest(newIndex(items, (item) => item.at), at, usize(Math.min(values[2], 1000.0))).map((item) => item.name).join(" ");
+  }
+  if (words[0] === "dentro" && values.length === 4) {
+    const found = within(newIndex(items, (item) => item.at), { low: at, high: { x: values[2], y: values[3] } });
+    return found.map((item) => item.name).sort().join(" ");
+  }
+  if (values.length !== 2) {
+    return "linha inválida";
+  }
+  items.push({ name: words[0], at });
+  return `${items.length}`;
+}
+
+// 2: a entrada não pôde ser lida
+export function main(): 0 | 2 uses io.in, io.out {
+  try {
+    const text = try readAll();
+    if (text === "") {
+      measure();
+      return 0;
+    }
+    const items: Named[] = [];
+    for (const line of text.trim().split("\n")) {
+      print(answer(line.split(" "), ref items));
+    }
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return 2;
+    }
+  }
+}

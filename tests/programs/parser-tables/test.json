@@ -1,0 +1,17 @@
+{
+  "proves": "Uniões, genéricos, erros com campos, `Map` e objetos com vetores em um programa de uso real",
+  "cases": [
+    { "name": "base", "exit": 0, "stdout": "118 estados, 995 ações, 0 conflitos\n30665 palavras, 131990 nós, altura 4023\n206 estados, 2667 ações, 0 conflitos\n30665 palavras, 206654 nós, altura 4039\n294 estados, 5107 ações, 0 conflitos\n30665 palavras, 282638 nós, altura 4055\n382 estados, 8315 ações, 0 conflitos\n30665 palavras, 355966 nós, altura 4071\n470 estados, 12291 ações, 0 conflitos\n30665 palavras, 430638 nós, altura 4087\n558 estados, 17035 ações, 0 conflitos\n30665 palavras, 506654 nós, altura 4103\n" },
+    { "name": "precedence", "stdin": "%left + -\n%left *\ne -> e + e | e * e | e - e | ( e ) | id\n> id + id * id\n> ( id\n> id - id - id\n> x\n---\n%nonassoc <\n%right ^\ne -> e < e | e ^ e | id\n> id < id\n> id ^ id ^ id\n> id < id < id\n", "exit": 0, "stdout": "12 estados, 0 conflitos\nsim: (e (e id) + (e (e id) * (e id)))\nnão: 3, $; esperava + - * )\nsim: (e (e (e id) - (e id)) - (e id))\nnão: x não é um terminal\n7 estados, 0 conflitos\nsim: (e (e id) < (e id))\nsim: (e (e id) ^ (e (e id) ^ (e id)))\nnão: 4, <; esperava $ ^\n" },
+    { "name": "conflicts", "stdin": "e -> e + e | e * e | id\n> id\n---\ncomando -> se comando | se comando senão comando | x\n---\ns -> a b | a c\na -> x\nb -> y\nc -> y\n", "exit": 0, "stdout": "7 estados, 4 conflitos\nestado 5 com +: empilhar ou reduzir e -> e + e\nestado 5 com *: empilhar ou reduzir e -> e + e\nestado 6 com +: empilhar ou reduzir e -> e * e\nestado 6 com *: empilhar ou reduzir e -> e * e\nambígua\n7 estados, 1 conflitos\nestado 4 com senão: empilhar ou reduzir comando -> se comando\n7 estados, 1 conflitos\nestado 6 com $: reduzir b -> y ou reduzir c -> y\n" },
+    { "name": "lalr", "stdin": "s -> l = r | r\nl -> * r | id\nr -> l\n> * id = id\n> * * id\n> id = = id\n", "exit": 0, "stdout": "10 estados, 0 conflitos\nsim: (s (l * (r (l id))) = (r (l id)))\nsim: (s (r (l * (r (l * (r (l id)))))))\nnão: 3, =; esperava * id\n" },
+    { "name": "empty", "stdin": "s -> a s |\n> a a\n>\n", "exit": 0, "stdout": "4 estados, 0 conflitos\nsim: (s a (s a (s)))\nsim: (s)\n" },
+    { "name": "directive", "stdin": "s -> a\n---\n%foo x\n", "exit": 1, "stdout": "3 estados, 0 conflitos\nlinha 3: não conheço %foo\n" },
+    { "name": "arrow", "stdin": "a b\n", "exit": 1, "stdout": "linha 1: falta ->\n" },
+    { "name": "none", "stdin": "\n>\n", "exit": 1, "stdout": "linha 1: não há regras\n" },
+    { "name": "reserved", "stdin": "a -> $x\n", "exit": 1, "stdout": "linha 1: um nome não pode começar com $\n" }
+  ],
+  "benchmark": true,
+  "allocates": false,
+  "collects": "small"
+}

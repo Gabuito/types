@@ -70,6 +70,8 @@ O que muda e é do processo inteiro, e não de uma área, vai precisar de trava 
 | `D_INBUF`, `D_INPOS`, `D_INEND` | Entrada lida e ainda não usada |
 | `D_CHUNK`, `D_CHUNKEND`, `D_FREE` | Blocos livres de `alloc` e `free` |
 | `D_LIVE`, `D_PEAK`, `D_COUNT`, `D_FAILAT` | Contagem do `--debug-alloc` |
+| `D_THROWN` | Objeto do erro que está sendo lançado: passa a ser de cada thread |
+| `D_SECRET` | Segredo da função de hash, sorteado no primeiro uso |
 
 `D_TLS`, `D_ENV` e `D_ARGS` são escritos uma vez, antes de `main`.
 

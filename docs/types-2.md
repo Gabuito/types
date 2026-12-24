@@ -569,3 +569,14 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 7. **Uso real:** cinco programas novos em `tests/programs/`, com referências em C e TypeScript: compressão LZW com `Map`, solucionador SAT, coloração de grafos com `map`, `filter` e `reduce`, índice espacial genérico e um gerador de tabelas para analisadores sintáticos, com até 600 linhas de Types, conferido em 200 gramáticas. Nenhum deles é tarefa do [teste de agentes](teste-de-agentes.md).
 8. **Desempenho:** nesses cinco, no Linux, a média geométrica do tempo não é maior que a do Node, com entradas em que o Node leva pelo menos 1 segundo. Assim, a partida dele não favorece Types. No Wine, o Node não é medido.
 9. **O compilador usa o Types-2:** ele deixa de guardar o programa em um vetor `u64[]` com posições fixas e passa a usar interfaces, uniões e `Map`, com os mesmos resultados. O tempo para compilar a si mesmo não passa de 1,5 vez o anterior. É a última mudança da etapa, compilada pela versão que cumpre os itens 1 a 8.
+
+O item 9 fica em um PR próprio, porque precisa ser compilado por uma versão já registrada com os itens 1 a 8.
+
+### Diferenças aceitas
+
+- **Critério 6:** o sorteio dos recursos novos está em `fuzz-managed.ts`, e não em `fuzz.ts`, como no Types-1. São 1.500 programas por validação.
+- **Critério 5:** nas funções que usam `Map` ou `Set`, compara-se a média de 24 execuções, porque o segredo sorteado muda o número de buscas de um processo para outro. Nas outras, basta uma, e a diferença é zero.
+
+### Desempenho medido
+
+No Linux, a média geométrica dos cinco programas do item 7 é 0,60 vez o tempo do Node: 0,48 na coloração de grafos, 0,56 no índice espacial, 0,60 no gerador de tabelas, 0,61 no LZW e 0,75 no solucionador SAT. As chaves feitas para colidir levam 1,01 vez o tempo das sorteadas, e 1,07 no Wine.

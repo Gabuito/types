@@ -1,6 +1,6 @@
 # Types: especificação da linguagem, versão 0.2
 
-> Estado: visão geral da linguagem completa. O que já existe está em [`types-0.md`](types-0.md) e [`types-1.md`](types-1.md). O [plano](plano.md) divide o resto em etapas, e a próxima é o [`types-2.md`](types-2.md). Os documentos de cada etapa prevalecem sobre este.
+> Estado: visão geral da linguagem completa. O que já existe está em [`types-0.md`](types-0.md), [`types-1.md`](types-1.md) e [`types-2.md`](types-2.md). O [plano](plano.md) divide o resto em etapas. Os documentos de cada etapa prevalecem sobre este.
 
 Types é uma linguagem com a sintaxe do TypeScript, compilada para binário nativo e executável ao vivo, sem máquina virtual. Agentes de IA e pessoas escrevem a mesma linguagem; muda só a formatação.
 

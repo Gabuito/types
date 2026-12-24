@@ -8,7 +8,15 @@ Cada linha é um commit da `main`. Linux e Wine rodam no host de uma sessão na 
 
 | Sistema | Programa | Medida | Antes | Agora | Aumento | Segunda medição |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
-| Windows (Wine) | exit-zero | tempo do runner, em vezes o C -O0 | 1,86 | 2,41 | 29,3% |  |
+| Linux | exit-zero | bytes do binário | 10.632 | 12.353 | 16,2% |  |
+| Linux | fibonacci | bytes do binário | 10.792 | 12.353 | 14,5% |  |
+| Linux | grep | bytes do binário | 22.732 | 25.180 | 10,8% |  |
+| Linux | primes | bytes do binário | 11.205 | 12.350 | 10,2% |  |
+| Linux | text-columns | bytes do binário | 22.996 | 25.444 | 10,6% |  |
+| Windows (Wine) | exit-zero | tempo do runner, em vezes o C -O0 | 1,87 | 2,99 | 59,5% |  |
+| Windows (Wine) | grep | tempo do runner, em vezes o C -O0 | 1,60 | 2,11 | 31,8% | 2,02 |
+| Windows (Wine) | matmul | tempo do runner, em vezes o C -O0 | 1,05 | 1,44 | 37,0% |  |
+| Windows (Wine) | text-columns | tempo do runner, em vezes o C -O0 | 1,68 | 2,30 | 37,2% |  |
 
 **Inconclusivo por ruído**
 
@@ -20,33 +28,33 @@ O aumento passou do limite, mas cabe na dispersão das medidas, e não se repeti
 
 ## Linux
 
-Último commit: [9a65d68](commits/9a65d689e3a2039da7ba912e849fad23ea5c2f37/README.md), types com SHA-256 9ab910e0bfb5, em Intel(R) Xeon(R) Processor @ 2.60GHz.
+Último commit: [1eb3711](commits/1eb3711ba476d1bc176785207291f89d67693ba9/README.md), types com SHA-256 8034f2d84765, em Intel(R) Xeon(R) Processor @ 2.60GHz.
 
 Tempo em ms, mediana de 30 rodadas:
 
 | Programa | C -O0 | C -O2 | Node | Types binário | Types runner |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| bodies | 560,5 ± 10,8 | 140,1 ± 2,3 | 294,4 ± 7,3 | 251,7 ± 19,4 | 252,5 ± 7,2 |
-| calculator | 109,8 ± 2,1 | 82,7 ± 2,2 | 353,5 ± 6,3 | 161,1 ± 3,2 | 162,9 ± 2,9 |
-| crc32c | 5.079,6 ± 103,7 | 791,1 ± 26,5 | 3.149,9 ± 126,6 | 3.119,1 ± 69,0 | 3.105,2 ± 72,0 |
-| crc32c-raw | 814,7 ± 19,1 | 235,8 ± 4,5 | 469,2 ± 11,8 | 271,7 ± 4,6 | 269,8 ± 3,2 |
-| csv-sum | 126,3 ± 5,9 | 114,0 ± 4,2 | 553,9 ± 23,1 | 155,4 ± 39,2 | 159,0 ± 11,6 |
-| exit-zero | 3,1 ± 0,2 | 3,3 ± 0,2 | 58,4 ± 2,1 | 2,4 ± 0,2 | 3,3 ± 0,2 |
-| fibonacci | 157,0 ± 5,8 | 80,4 ± 2,5 | 381,8 ± 24,7 | 131,8 ± 13,2 | 131,0 ± 4,2 |
-| graph-coloring | 222,8 ± 7,4 | 124,0 ± 4,3 | 1.272,3 ± 66,0 | 622,9 ± 36,1 | 623,2 ± 25,7 |
-| grep | 74,2 ± 1,8 | 47,7 ± 1,3 | 287,1 ± 10,3 | 87,2 ± 2,8 | 89,3 ± 4,2 |
-| json-reader | 329,7 ± 8,4 | 249,6 ± 6,5 | 587,1 ± 31,1 | 606,8 ± 16,5 | 613,3 ± 19,2 |
-| life | 363,9 ± 5,3 | 128,1 ± 1,9 | 466,2 ± 9,2 | 406,1 ± 6,2 | 411,2 ± 6,4 |
-| lzw | 414,6 ± 23,1 | 180,3 ± 5,9 | 1.422,9 ± 64,4 | 856,8 ± 22,8 | 858,4 ± 34,6 |
-| matmul | 88,0 ± 2,3 | 35,3 ± 0,8 | 139,4 ± 4,2 | 60,6 ± 1,6 | 64,3 ± 2,0 |
-| merge-sort | 240,5 ± 3,2 | 111,2 ± 1,5 | 530,3 ± 7,7 | 275,2 ± 5,0 | 278,7 ± 4,8 |
-| parser-tables | 199,0 ± 3,5 | 135,9 ± 2,5 | 1.110,5 ± 49,3 | 672,4 ± 19,0 | 670,9 ± 16,6 |
-| primes | 345,9 ± 39,0 | 191,6 ± 14,9 | 306,4 ± 13,5 | 204,6 ± 12,5 | 211,6 ± 11,9 |
-| sat-solver | 1.047,3 ± 12,0 | 537,4 ± 8,0 | 1.796,2 ± 48,6 | 1.308,3 ± 20,5 | 1.307,8 ± 16,3 |
-| search-tree | 439,1 ± 12,6 | 307,4 ± 11,2 | 618,2 ± 29,3 | 397,2 ± 21,5 | 402,0 ± 19,0 |
-| spatial-index | 343,2 ± 16,2 | 271,6 ± 11,6 | 1.321,1 ± 83,3 | 744,4 ± 52,5 | 754,9 ± 43,8 |
-| text-columns | 24,6 ± 0,4 | 18,0 ± 0,4 | 164,6 ± 4,1 | 48,5 ± 0,9 | 51,9 ± 0,9 |
-| word-count | 138,4 ± 0,9 | 77,1 ± 0,3 | 612,4 ± 6,4 | 205,2 ± 2,0 | 208,7 ± 2,0 |
+| bodies | 540,1 ± 4,6 | 133,2 ± 1,8 | 292,7 ± 4,2 | 236,5 ± 4,4 | 241,7 ± 5,6 |
+| calculator | 107,8 ± 2,0 | 81,2 ± 1,5 | 369,9 ± 13,2 | 162,6 ± 3,9 | 164,3 ± 3,7 |
+| crc32c | 4.781,7 ± 106,7 | 749,9 ± 13,9 | 2.963,2 ± 108,4 | 2.925,1 ± 89,5 | 2.919,5 ± 110,9 |
+| crc32c-raw | 759,8 ± 6,0 | 225,1 ± 2,2 | 439,0 ± 5,3 | 257,9 ± 1,6 | 259,4 ± 1,5 |
+| csv-sum | 114,7 ± 0,7 | 103,0 ± 1,0 | 488,4 ± 10,7 | 146,6 ± 1,6 | 151,5 ± 1,9 |
+| exit-zero | 3,1 ± 0,1 | 3,2 ± 0,2 | 60,4 ± 1,6 | 2,4 ± 0,1 | 3,8 ± 0,2 |
+| fibonacci | 140,5 ± 1,1 | 72,5 ± 0,6 | 343,1 ± 2,7 | 108,4 ± 0,5 | 109,5 ± 0,6 |
+| graph-coloring | 217,7 ± 4,1 | 119,3 ± 1,9 | 1.227,0 ± 23,4 | 600,4 ± 17,3 | 602,5 ± 13,6 |
+| grep | 67,5 ± 0,3 | 42,5 ± 0,4 | 245,2 ± 2,5 | 74,0 ± 0,6 | 78,0 ± 0,5 |
+| json-reader | 309,8 ± 2,3 | 236,4 ± 1,3 | 503,0 ± 5,6 | 556,2 ± 9,8 | 562,4 ± 8,0 |
+| life | 339,9 ± 6,1 | 121,0 ± 1,7 | 448,4 ± 10,1 | 388,8 ± 6,3 | 395,5 ± 8,0 |
+| lzw | 392,6 ± 8,2 | 178,8 ± 2,9 | 1.419,4 ± 51,2 | 837,8 ± 9,7 | 849,6 ± 21,1 |
+| matmul | 84,1 ± 2,0 | 34,4 ± 0,3 | 140,0 ± 2,7 | 51,3 ± 1,0 | 55,9 ± 1,4 |
+| merge-sort | 237,5 ± 4,8 | 111,2 ± 2,6 | 591,1 ± 13,3 | 280,4 ± 5,8 | 285,7 ± 6,3 |
+| parser-tables | 222,9 ± 6,9 | 158,2 ± 7,8 | 1.305,8 ± 101,1 | 767,6 ± 63,3 | 771,4 ± 42,2 |
+| primes | 504,8 ± 9,8 | 270,6 ± 10,2 | 408,3 ± 12,9 | 299,7 ± 13,6 | 293,5 ± 14,8 |
+| sat-solver | 1.034,6 ± 20,8 | 533,4 ± 16,1 | 1.876,3 ± 90,3 | 1.319,6 ± 48,5 | 1.320,9 ± 48,0 |
+| search-tree | 473,3 ± 16,7 | 336,5 ± 14,9 | 683,2 ± 29,0 | 435,0 ± 16,4 | 438,1 ± 11,8 |
+| spatial-index | 337,9 ± 13,5 | 269,8 ± 8,4 | 1.382,1 ± 95,0 | 760,9 ± 52,9 | 779,1 ± 46,7 |
+| text-columns | 25,3 ± 0,6 | 19,0 ± 0,7 | 184,1 ± 4,5 | 50,7 ± 2,0 | 54,8 ± 1,6 |
+| word-count | 140,5 ± 0,8 | 79,0 ± 0,7 | 658,1 ± 6,9 | 225,7 ± 2,8 | 229,9 ± 3,6 |
 
 O valor depois de ± é metade da distância entre o primeiro e o terceiro quartil.
 
@@ -56,6 +64,7 @@ Node v22.24.0.
 
 | Commit | Data | Passaram | Falharam | Não rodaram |
 | --- | --- | ---: | ---: | ---: |
+| [1eb3711](commits/1eb3711ba476d1bc176785207291f89d67693ba9/README.md) | 2026-12-24 22:43 | 79 de 79 | 0 | 0 |
 | [9a65d68](commits/9a65d689e3a2039da7ba912e849fad23ea5c2f37/README.md) | 2026-12-24 20:23 | 79 de 79 | 0 | 0 |
 | [8f961d8](commits/8f961d87e2ac67890ec425d400f68c687dd42adc/README.md) | 2026-12-24 19:01 | 79 de 79 | 0 | 0 |
 | [a7c4fb5](commits/a7c4fb5f9b5fd32e22fcba2026876583c6c6de91/README.md) | 2026-12-24 18:56 | 79 de 79 | 0 | 0 |
@@ -75,7 +84,6 @@ Node v22.24.0.
 | [be2630c](commits/be2630cc4e7743c1db044a7bce97b6205bbc931d/README.md) | 2026-12-24 03:00 | 32 de 32 | 0 | 0 |
 | [6252a0c](commits/6252a0c743fc08ffe331bcccb27d0c80de0855ab/README.md) | 2026-12-24 02:37 | 32 de 32 | 0 | 0 |
 | [6611480](commits/661148038defb4be0227aa313bfc3c1b3e592cb2/README.md) | 2026-12-24 01:47 | 32 de 32 | 0 | 0 |
-| [5747c62](commits/5747c6233c540ccc6d99adb7ada635050d50c17d/README.md) | 2026-12-24 01:37 | 32 de 32 | 0 | 0 |
 
 ## WSL
 
@@ -158,33 +166,33 @@ Tempos com ruído nos programas curtos.
 
 ## Windows (Wine)
 
-Último commit: [9a65d68](commits/9a65d689e3a2039da7ba912e849fad23ea5c2f37/README.md), types com SHA-256 df66681445b6, em Intel(R) Xeon(R) Processor @ 2.60GHz.
+Último commit: [1eb3711](commits/1eb3711ba476d1bc176785207291f89d67693ba9/README.md), types com SHA-256 7fdb54031ba5, em Intel(R) Xeon(R) Processor @ 2.60GHz.
 
 Tempo em ms, mediana de 30 rodadas:
 
 | Programa | C -O0 | C -O2 | Node | Types binário | Types runner |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| bodies | 613,1 ± 7,3 | 176,2 ± 4,5 | não medido | 314,2 ± 7,2 | 379,5 ± 7,4 |
-| calculator | 308,1 ± 8,2 | 280,1 ± 7,9 | não medido | 203,9 ± 7,1 | 259,0 ± 11,9 |
-| crc32c | 4.779,5 ± 117,0 | 768,7 ± 20,0 | não medido | 3.024,1 ± 73,7 | 3.089,0 ± 94,1 |
-| crc32c-raw | 852,6 ± 6,1 | 263,9 ± 1,7 | não medido | 276,1 ± 1,7 | 325,3 ± 2,1 |
-| csv-sum | 302,6 ± 5,9 | 319,7 ± 5,5 | não medido | 178,9 ± 5,7 | 231,4 ± 5,0 |
-| exit-zero | 33,8 ± 0,6 | 33,3 ± 0,6 | não medido | 31,9 ± 0,6 | 81,3 ± 2,3 |
-| fibonacci | 191,5 ± 3,4 | 106,5 ± 2,8 | não medido | 150,9 ± 3,2 | 203,6 ± 5,7 |
-| graph-coloring | 270,1 ± 5,7 | 170,8 ± 3,1 | não medido | 682,9 ± 25,9 | 756,1 ± 27,5 |
-| grep | 104,8 ± 3,5 | 86,1 ± 1,7 | não medido | 124,0 ± 3,7 | 178,5 ± 5,6 |
-| json-reader | 627,6 ± 19,8 | 535,7 ± 16,5 | não medido | 592,5 ± 15,9 | 646,5 ± 22,6 |
-| life | 402,3 ± 7,7 | 163,0 ± 5,1 | não medido | 431,4 ± 8,8 | 485,0 ± 10,2 |
-| lzw | 411,2 ± 15,1 | 212,9 ± 6,4 | não medido | 823,7 ± 40,0 | 888,9 ± 31,0 |
-| matmul | 109,1 ± 0,8 | 63,1 ± 0,3 | não medido | 76,9 ± 0,6 | 128,1 ± 1,5 |
-| merge-sort | 333,4 ± 1,0 | 219,2 ± 0,9 | não medido | 313,3 ± 1,5 | 363,9 ± 2,3 |
-| parser-tables | 339,4 ± 7,5 | 293,1 ± 6,5 | não medido | 692,1 ± 21,3 | 744,7 ± 17,1 |
-| primes | 468,7 ± 22,8 | 265,6 ± 10,0 | não medido | 275,3 ± 12,6 | 319,8 ± 24,6 |
-| sat-solver | 1.110,3 ± 33,7 | 578,3 ± 15,3 | não medido | 1.427,0 ± 59,9 | 1.474,4 ± 52,1 |
-| search-tree | 546,0 ± 17,5 | 444,7 ± 31,9 | não medido | 447,8 ± 32,0 | 499,3 ± 30,1 |
-| spatial-index | 441,5 ± 10,4 | 347,6 ± 10,5 | não medido | 819,1 ± 19,7 | 868,8 ± 24,9 |
-| text-columns | 82,5 ± 2,9 | 76,8 ± 2,3 | não medido | 98,7 ± 3,2 | 154,1 ± 4,3 |
-| word-count | 169,5 ± 3,0 | 122,9 ± 2,7 | não medido | 256,7 ± 8,1 | 308,6 ± 4,9 |
+| bodies | 612,4 ± 25,6 | 175,4 ± 6,8 | não medido | 321,1 ± 12,7 | 395,9 ± 19,6 |
+| calculator | 314,2 ± 4,1 | 286,9 ± 4,2 | não medido | 226,6 ± 7,0 | 305,0 ± 7,5 |
+| crc32c | 4.886,4 ± 152,8 | 792,4 ± 10,8 | não medido | 3.212,7 ± 73,3 | 3.289,6 ± 52,0 |
+| crc32c-raw | 902,5 ± 15,4 | 299,6 ± 8,0 | não medido | 307,1 ± 8,1 | 389,8 ± 9,0 |
+| csv-sum | 353,8 ± 22,7 | 365,3 ± 16,7 | não medido | 241,8 ± 14,6 | 330,2 ± 17,5 |
+| exit-zero | 42,3 ± 2,0 | 42,2 ± 2,0 | não medido | 41,3 ± 1,7 | 126,4 ± 4,3 |
+| fibonacci | 213,7 ± 8,5 | 121,6 ± 6,6 | não medido | 175,4 ± 6,3 | 267,0 ± 7,5 |
+| graph-coloring | 308,1 ± 15,5 | 185,6 ± 9,2 | não medido | 885,0 ± 59,9 | 955,4 ± 98,7 |
+| grep | 144,4 ± 15,1 | 114,5 ± 7,7 | não medido | 200,7 ± 19,9 | 304,2 ± 30,6 |
+| json-reader | 686,3 ± 28,2 | 592,4 ± 21,3 | não medido | 730,0 ± 39,6 | 828,5 ± 52,8 |
+| life | 409,4 ± 7,2 | 167,6 ± 3,5 | não medido | 446,6 ± 5,3 | 533,2 ± 11,3 |
+| lzw | 606,9 ± 66,3 | 311,6 ± 44,3 | não medido | 1.239,5 ± 112,6 | 1.333,5 ± 98,4 |
+| matmul | 140,8 ± 11,5 | 79,9 ± 1,2 | não medido | 99,9 ± 2,8 | 202,2 ± 8,2 |
+| merge-sort | 391,8 ± 37,3 | 260,9 ± 17,9 | não medido | 388,4 ± 15,8 | 469,5 ± 18,2 |
+| parser-tables | 438,1 ± 21,9 | 379,3 ± 24,0 | não medido | 914,0 ± 61,3 | 991,0 ± 65,5 |
+| primes | 542,0 ± 20,2 | 362,6 ± 12,8 | não medido | 383,3 ± 13,9 | 478,7 ± 13,3 |
+| sat-solver | 1.233,0 ± 50,5 | 643,3 ± 58,6 | não medido | 1.663,6 ± 85,1 | 1.773,7 ± 106,0 |
+| search-tree | 658,6 ± 34,1 | 555,2 ± 14,4 | não medido | 586,1 ± 36,8 | 675,1 ± 42,5 |
+| spatial-index | 457,8 ± 10,6 | 375,5 ± 8,8 | não medido | 908,9 ± 24,2 | 993,2 ± 14,9 |
+| text-columns | 89,9 ± 1,6 | 81,5 ± 1,9 | não medido | 121,2 ± 2,4 | 207,2 ± 4,0 |
+| word-count | 188,7 ± 2,7 | 137,4 ± 2,7 | não medido | 331,8 ± 10,3 | 417,5 ± 9,2 |
 
 O valor depois de ± é metade da distância entre o primeiro e o terceiro quartil.
 
@@ -194,6 +202,7 @@ Node v22.24.0.
 
 | Commit | Data | Passaram | Falharam | Não rodaram |
 | --- | --- | ---: | ---: | ---: |
+| [1eb3711](commits/1eb3711ba476d1bc176785207291f89d67693ba9/README.md) | 2026-12-24 23:11 | 79 de 79 | 0 | 0 |
 | [9a65d68](commits/9a65d689e3a2039da7ba912e849fad23ea5c2f37/README.md) | 2026-12-24 20:47 | 79 de 79 | 0 | 0 |
 | [8f961d8](commits/8f961d87e2ac67890ec425d400f68c687dd42adc/README.md) | 2026-12-24 19:20 | 79 de 79 | 0 | 0 |
 | [a7c4fb5](commits/a7c4fb5f9b5fd32e22fcba2026876583c6c6de91/README.md) | 2026-12-24 19:20 | 79 de 79 | 0 | 0 |
@@ -213,4 +222,3 @@ Node v22.24.0.
 | [be2630c](commits/be2630cc4e7743c1db044a7bce97b6205bbc931d/README.md) | 2026-12-24 03:08 | 32 de 32 | 0 | 0 |
 | [6252a0c](commits/6252a0c743fc08ffe331bcccb27d0c80de0855ab/README.md) | 2026-12-24 02:45 | 32 de 32 | 0 | 0 |
 | [6611480](commits/661148038defb4be0227aa313bfc3c1b3e592cb2/README.md) | 2026-12-24 01:54 | 32 de 32 | 0 | 0 |
-| [5747c62](commits/5747c6233c540ccc6d99adb7ada635050d50c17d/README.md) | 2026-12-24 01:46 | 32 de 32 | 0 | 0 |

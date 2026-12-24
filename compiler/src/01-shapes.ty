@@ -142,6 +142,7 @@ interface Func {
   calls: Call | null; // list of calls
   symbols: Symbol | null; // every symbol, linked by next
   address: u64; // offset of its code
+  constant: u64; // and of the object that is its value, when it captures nothing
   length: u64; // raw: size of its code
   token: u64; // raw: first token of the body
   resultReg: u64;
@@ -200,6 +201,7 @@ function blankFunc(): Func {
     calls: null,
     symbols: null,
     address: 0,
+    constant: 0,
     length: 0,
     token: 0,
     resultReg: 0,
@@ -740,7 +742,7 @@ function blankErrorScope(): ErrorScope {
 interface Patch {
   next: Patch | null;
   site: u64;
-  func: Func | null; // what is there: a function or an E_STRING node
+  func: Func | null; // what is there: a function, an E_STRING node, or neither: the table of texts
   node: Node | null;
 }
 
@@ -933,6 +935,10 @@ interface Compiler {
   managedAt: u64; // offset of the managed part of the runtime
   checked: boolean; // generating the inside of checked
   entry: u64; // entry point, from the start of the text
+  codeEnd: u64; // size of the text. The constants of the program start in the next page
+  readOnlyAt: u64;
+  powersAt: u64; // offset of the powers of ten, or 0
+  imports: u64; // the functions of Windows that the program uses, one bit each
   repair: u64; // how to correct the error, one of REPAIR_...
   repairRemove: u64; // how many bytes the correction takes away
   repairAt: u64; // where it is, or 0 = at the error
@@ -1070,6 +1076,10 @@ function blankCompiler(): Compiler {
     managedAt: 0,
     checked: false,
     entry: 0,
+    codeEnd: 0,
+    readOnlyAt: 0,
+    powersAt: 0,
+    imports: 0,
     repair: 0,
     repairRemove: 0,
     repairAt: 0,

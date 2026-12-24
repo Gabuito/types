@@ -439,7 +439,8 @@ const count = Number(options.count);
 const refused: { [code: string]: number } = {};
 let given = 0;
 let failures = 0;
-for (let seed = first; seed < first + count && failures < 5; seed++) {
+let ran = 0; // na quinta falha, o teste para
+for (let seed = first; seed < first + count && failures < 5; seed++, ran++) {
   const generator = new Generator(seed);
   const [marked, js] = generator.program();
   const file = join(folder, `${seed}.ty`);
@@ -480,5 +481,5 @@ for (let seed = first; seed < first + count && failures < 5; seed++) {
   }
 }
 if (!failures && !options.keep) rmSync(folder, { recursive: true, force: true });
-console.log(`${count} programas a partir da semente ${first}: ${failures} falhas; recusados: ${JSON.stringify(refused)}, e ${given} por uma função entregue depois`);
+console.log(`${ran} programas a partir da semente ${first}: ${failures} falhas; recusados: ${JSON.stringify(refused)}, e ${given} por uma função entregue depois`);
 process.exit(failures ? 1 : 0);

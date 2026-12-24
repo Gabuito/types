@@ -454,8 +454,11 @@ text_slice:
         ret
 .all:   mov     rax, rcx
         ret
-        align   16, db 0xcc
+
+        CONST
+        align   16, db 0
 empty_text:   dq 0, 0
+        TEXT
 
 ; #find(s, t, from): usize, the largest one if t is not there
 text_find:
@@ -671,8 +674,8 @@ from_bits:
         ret
 ; #power(i): u64, a word of the table of powers of ten
 power:
-        lea     rcx, [power_table]
-        add     rcx, [rcx]
+        lea     rcx, [blob]
+        add     rcx, [C(C_POWERS)]
         mov     rax, [rcx+rax*8]
         ret
 
@@ -995,7 +998,7 @@ text_exhausted:
         jmp     exhausted
 
 ; ---------------------------------------------------------------- lines of the input
-; The input has one buffer for the whole process, like the output. Read, in runtime.asm, empties
+; The input has one buffer for the whole process, like the output. Read, in input.inc, empties
 ; it first.
 
 ; #inputFill(): usize, how many bytes are in the buffer; it reads if there are none, and 0 is
@@ -1026,51 +1029,6 @@ input_fill:
 .r:     xor     edx, edx
         ret
 .fail:  mov     edx, 1
-        ret
-
-; read_some: fills in the u8 array in rax with what standard input has now, waiting if there is
-; nothing. Returns rax = bytes read, 0 at the end, or -1 on error.
-read_some:
-        push    rbp
-        mov     rbp, rsp
-        push    rsi
-        push    rdi
-        push    rax
-        call    flush                   ; a prompt must appear before the program waits
-        pop     rdi
-        and     rsp, -16
-%if WINDOWS
-        sub     rsp, 48
-        mov     ecx, -10
-        call    [D(I_GetStdHandle)]
-        mov     rcx, rax
-        lea     rdx, [rdi+OBJ_DATA]
-        mov     r8, [rdi]
-        lea     r9, [rsp+40]
-        mov     dword [rsp+40], 0
-        mov     qword [rsp+32], 0
-        call    [D(I_ReadFile)]
-        test    eax, eax
-        mov     eax, [rsp+40]
-        jnz     .r
-        mov     rax, [gs:0x30]
-        cmp     dword [rax+0x68], 109   ; ERROR_BROKEN_PIPE: the other side closed it
-        mov     eax, 0
-        je      .r
-        mov     rax, -1
-%else
-        lea     rsi, [rdi+OBJ_DATA]
-        mov     rdx, [rdi]
-.l:     xor     edi, edi
-        xor     eax, eax
-        syscall
-        cmp     rax, -4                 ; EINTR
-        je      .l
-%endif
-.r:     lea     rsp, [rbp-16]
-        pop     rdi
-        pop     rsi
-        pop     rbp
         ret
 
 ; #inputLine(): usize, the distance to the next LF in the buffer, or to its end

@@ -15,9 +15,12 @@ mkdir -p "$out/seed" "$out/stages" "$out/linux-x64" "$out/windows-x64"
 nasm=(nasm -w+all -f bin -I runtime/)
 "${nasm[@]}" -DWINDOWS=0 runtime/runtime.asm -o "$out/seed/runtime-linux.bin"
 "${nasm[@]}" -DWINDOWS=1 runtime/runtime.asm -o "$out/seed/runtime-windows.bin"
-# For the tests, which compare the two compilers.
-"${nasm[@]}" -I seed/ -DWINDOWS=0 "-DRUNTIME_LINUX=\"$out/seed/runtime-linux.bin\"" \
-  "-DRUNTIME_WINDOWS=\"$out/seed/runtime-windows.bin\"" seed/types0.asm -o "$out/seed/types0"
+# For the tests, which compare the two compilers. The seed has its own runtime.
+nasm=(nasm -w+all -f bin -I seed/runtime/)
+"${nasm[@]}" -DWINDOWS=0 seed/runtime/runtime.asm -o "$out/seed/seed-linux.bin"
+"${nasm[@]}" -DWINDOWS=1 seed/runtime/runtime.asm -o "$out/seed/seed-windows.bin"
+"${nasm[@]}" -I seed/ -DWINDOWS=0 "-DRUNTIME_LINUX=\"$out/seed/seed-linux.bin\"" \
+  "-DRUNTIME_WINDOWS=\"$out/seed/seed-windows.bin\"" seed/types0.asm -o "$out/seed/types0"
 chmod +x "$out/seed/types0"
 
 # The runtime and the library go into the compiler as strings. The library, without what only
@@ -28,12 +31,17 @@ literal() {
   od -An -v -tx1 "$2" | tr -d '\n' | sed 's/ /\\x/g'
   printf '";\n'
 }
+# "version": "1.2.3" of version.json, which also goes into the executables.
+version=$(sed -n 's/^ *"version": "\([0-9.]*\)".*/\1/p' "$root/version.json")
+IFS=. read -r major minor patch <<<"$version"
 for system in linux windows; do
   mkdir -p "$out/stages/$system"
   {
     cat src/*.ty
     printf '\n// ================================================================ made by build.sh\n'
     [ $system = windows ] && echo 'const HOST_WINDOWS: boolean = true;' || echo 'const HOST_WINDOWS: boolean = false;'
+    # The version of the linker in a Windows header has one byte for each number.
+    echo "const COMPILER_VERSION: u64 = $((major % 100 | minor << 8));"
     literal LIBRARY "$out/seed/library.ty"
     literal RUNTIME_LINUX "$out/seed/runtime-linux.bin"
     literal RUNTIME_WINDOWS "$out/seed/runtime-windows.bin"
@@ -48,4 +56,17 @@ cd "$out/stages/linux"
 cmp ../stage2 ../stage3 || { echo "the compiler does not reproduce itself" >&2; exit 1; }
 cp ../stage3 "$out/linux-x64/types"
 cd ../windows
-../stage3 build types.ty --target windows-x64 -o "$out/windows-x64/types.exe"
+../stage3 build types.ty --target windows-x64 -o ../types.exe
+
+# The name and the version of the compiler, which Windows shows. The numbers are of its header.
+cd "$out/stages"
+word() { od -An -tu4 -j "$1" -N 4 types.exe | tr -d ' '; }
+finish() {
+  nasm -w+all -f bin -I "$root/compiler/runtime/" -DPROGRAM='"types.exe"' "-DIMAGE=$(word 0xd0)" "-DINIT=$(word 0xa0)" \
+    "-DMAJOR=$major" "-DMINOR=$minor" "-DPATCH=$patch" "-DCHECKSUM=$1" "$root/compiler/version.asm" -o "$2"
+}
+finish 0 unsummed.exe
+sum=$(od -An -v -tu2 unsummed.exe | awk '
+  { for (i = 1; i <= NF; i++) sum += $i }
+  END { while (sum > 65535) sum = sum % 65536 + int(sum / 65536); print sum }')
+finish $((sum + $(wc -c <unsummed.exe))) "$out/windows-x64/types.exe"

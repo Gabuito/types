@@ -662,6 +662,9 @@ function f(ages: u8[]): void { ages.§map(); }
 === T0305 reduce sem início
 function f(ages: u8[]): void { ages.§reduce((a, b) => a); }
 --- `reduce` takes 2 arguments, found 1
+=== T0305 compare sem argumentos
+function f(): void { const c = §compare(); }
+--- `compare` takes 2 arguments, found 0
 === T0302 filter sem boolean
 function f(ages: u8[]): void { ages.filter((a) => §a); }
 --- found `u8`, expected `boolean`

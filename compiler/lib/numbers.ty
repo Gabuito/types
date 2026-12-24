@@ -90,7 +90,8 @@ const #FRACTION: u64 = 0xfffffffffffff; // the 52 low bits
 
 // The shortest decimal that reads back as x, and of those the closest, in the notation of
 // JavaScript. The digits come from Schubfach (Raffaello Giulietti, "The Schubfach way to render
-// doubles"), in the form given to it by Alexander Bolz.
+// doubles"), in the form given to it by Alexander Bolz: rewritten in Types, with changes, from
+// src/schubfach_64.cc of Drachennest, Copyright 2020 Alexander Bolz, Boost Software License 1.0.
 function #textFloat(x: f64): string {
   const bits = bitsOf(x);
   const fraction = bits & #FRACTION;
@@ -309,7 +310,8 @@ function #parseF64(s: string): f64 | null {
 
 // The bits of value * 10^exponent, or null if it is too hard to tell. When both are small, one
 // operation gives the exact result rounded once. Else, the algorithm of Eisel and Lemire
-// ("Number parsing at a gigabyte per second").
+// ("Number parsing at a gigabyte per second"): rewritten in Types, with changes, from
+// floatconv-submodule-code.c of Wuffs, Copyright 2020 The Wuffs Authors, Apache License 2.0.
 function #closest(value: u64, exponent: i64): u64 | null {
   if (value <= #FRACTION * 2 + 1 && exponent >= -22 && exponent <= 22) {
     let power: f64 = 1.0;

@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import { closeSync, constants, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
+import { checksum } from "./image.ts";
 import { exe, root, windows, wine, workFolder } from "./system.ts";
 
 const target = windows ? "windows-x64" : "linux-x64";
@@ -121,20 +122,49 @@ if (windows) {
   const answer = [7, `${size}\nantes 4\noi!\n`, "filho"];
   expect("programa deste compilador, sem arquivo", viaFile(child), [false, answer]);
   expect("defeito, sem arquivo", [viaFile(broken)[0], viaFile(broken)[1][0]], [false, 101]);
-  // Qualquer outra imagem passa: sem a marca, com o texto de outro tamanho, com main fora do texto.
+  // O processo novo só recebe por memória uma imagem igual à que este compilador faria, também nas
+  // importações e nas permissões. Qualquer outra passa pelo arquivo, e o sistema decide. A soma do
+  // cabeçalho é refeita, para que não seja ela que denuncia a mudança.
   const image = readFileSync(child);
-  const change = (name: string, at32: number, value: number) => {
-    const changed = Buffer.from(image);
-    changed.writeUInt32LE(value, at32);
-    writeFileSync(at(name), changed);
-    return at(name);
+  const constants = 0x400; // onde .idata começa no arquivo
+  const section = (i: number) => 0x188 + i * 40;
+  const change = (name: string, edit: (changed: Buffer) => Buffer | void, sum = true) => {
+    let changed: Buffer = Buffer.from(image);
+    changed = edit(changed) ?? changed;
+    if (sum) changed.writeUInt32LE(checksum(changed), 0xd8);
+    writeFileSync(at("mudada.exe"), changed);
+    const [file, result] = viaFile(at("mudada.exe"));
+    return [name, file, result] as const;
   };
-  const unmarked = change("sem marca.exe", 8, 0);
-  expect("sem marca, pelo arquivo", viaFile(unmarked), [true, answer]);
-  expect("outra importação, pelo arquivo", viaFile(change("importação.exe", 0x200 + 0x7fc, 1)), [true, answer]);
-  const wrongSize = viaFile(change("tamanho.exe", 0x180, 0x7ffffe00));
-  expect("tamanho errado", [wrongSize[0], wrongSize[1][0]], [true, 4]);
-  expect("main fora do texto, pelo arquivo", viaFile(change("main.exe", 0x200 + 0x800, 0x7fffffff))[0], true);
+  const put = (place: number, value: number) => (changed: Buffer) => { changed.writeUInt32LE(value, place); };
+  expect("a mesma imagem", change("igual", () => {}), ["igual", false, answer]);
+  const refused: [string, (changed: Buffer) => Buffer | void, boolean?][] = [
+    ["sem a marca do formato", put(constants + 0x600, 0)],
+    ["soma errada", put(0xd8, 1), false],
+    ["data no cabeçalho", put(0x88, 1)],
+    ["constante do runtime mudada", put(constants + 0xff8, 1)],
+    ["código que pode ser alterado", put(section(2) + 36, 0xe0000020)],
+    ["importações que podem ser alteradas", put(section(0) + 36, 0xc0000040)],
+    ["constantes que podem ser executadas", put(section(3) + 36, 0x60000040)],
+    ["função importada que o programa não declara", put(constants + 0x630, image.readUInt32LE(constants + 0x630) & ~(1 << 3))],
+    ["função declarada que ele não importa", put(constants + 0x630, image.readUInt32LE(constants + 0x630) | 1 << 17)],
+    ["função que não está entre as permitidas", put(constants + 0x634, 1 << 4)],
+    ["dica no nome de uma importação", (changed) => { changed.writeUInt16LE(7, changed.indexOf("\0ReadFile\0") - 1); }],
+    ["bytes a mais no fim", (changed) => Buffer.concat([changed, Buffer.alloc(0x200)])],
+  ];
+  for (const [name, edit, sum] of refused) {
+    const [, file, [exit, output, errors]] = change(name, edit, sum);
+    expect(`pelo arquivo: ${name}`, [file, exit, (output as string).split("\n").slice(1), errors], [true, 7, ["antes 4", "oi!", ""], "filho"]);
+  }
+  // Estas nem o sistema aceita: uma função que não existe, e um tamanho impossível.
+  for (const [name, edit] of [
+    ["outra função", (changed) => { changed.write("ReadFilE", changed.indexOf("\0ReadFile\0") + 1, "latin1"); }],
+    ["tamanho do código", put(section(2) + 8, 0x7ffffe00)],
+  ] as [string, (changed: Buffer) => void][]) {
+    const [, file, result] = change(name, edit);
+    expect(`recusada: ${name}`, [file, result[0] !== 7, result[1]], [true, true, `${size}\nantes `]);
+  }
+  expect("pelo arquivo: main fora do código", change("main", put(constants + 0x608, 0x7fffffff))[1], true);
   expect("nada fica na pasta temporária", leftovers(), []);
 }
 

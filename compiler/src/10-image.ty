@@ -5,7 +5,7 @@
 
 const DATA_SIZE: u64 = 0x20000;
 const DATA_FILE: u64 = 0x1000;
-const DATA_IMPORTS: u64 = 0x100;
+const DATA_IMPORTS: u64 = 0x180;
 const DATA_MAIN: u64 = 0x800; // offset of main in the text
 const DATA_NAME: u64 = 0x808; // offset of the file name object
 const DATA_DEBUG: u64 = 0x810; // 1 = built with --debug-alloc
@@ -16,9 +16,9 @@ const ELF_BASE: u64 = 0x401000; // address of the data region
 
 const PE_HEADER: u64 = 0x200;
 const PE_DATA: u64 = 0x1000; // relative to the base of the image
-const PE_IMPORTS: u64 = 25;
+const PE_IMPORTS: u64 = 33;
 // In the order of layout.inc.
-const PE_IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess ";
+const PE_IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess CreateFileMappingW MapViewOfFile UnmapViewOfFile GetModuleFileNameW GetStartupInfoW VirtualProtect InitializeProcThreadAttributeList UpdateProcThreadAttribute ";
 
 function alignUp(value: u64, to: u64): u64 {
   return (value + to - 1) / to * to;
@@ -38,7 +38,7 @@ function buildImage(m: ref readonly u64[], c: ref readonly u8[], image: ref u8[]
   const data: u64 = headerSize(m);
   const size: u64 = m[G_POS];
   if (m[G_WINDOWS] === 1) {
-    windowsHeader(image, size);
+    windowsHeader(image, size, m[G_ENTRY]);
     windowsImports(image, data);
   } else {
     linuxHeader(image, size);
@@ -85,10 +85,11 @@ function linuxSegment(image: ref u8[], pos: u64, kind: u64, access: u64, offset:
   put32(image, pos + 48, alignment);
 }
 
-function windowsHeader(image: ref u8[], size: u64): void {
+function windowsHeader(image: ref u8[], size: u64, entry: u64): void {
   const text: u64 = PE_DATA + DATA_SIZE;
   const stored: u64 = alignUp(size, 0x200);
   putText(image, 0, "MZ");
+  putText(image, 8, "TYPES0\0\x01"); // for the loader of the runtime; the system ignores it
   put32(image, 0x3c, 0x40);
   putText(image, 0x40, "PE");
   put32(image, 0x44, 0x28664); // x86-64, two sections
@@ -96,7 +97,7 @@ function windowsHeader(image: ref u8[], size: u64): void {
   put32(image, 0x58, 0x20b);
   put32(image, 0x5c, stored);
   put32(image, 0x60, DATA_FILE);
-  put32(image, 0x68, text); // entry point
+  put32(image, 0x68, text + entry);
   put32(image, 0x6c, text);
   put32(image, 0x70, 0x40000000); // base: 0x140000000
   put32(image, 0x74, 1);

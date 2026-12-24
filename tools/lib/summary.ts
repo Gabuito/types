@@ -58,12 +58,12 @@ export function summarize(results: Results): string {
   if (results.compilerTests) {
     lines.push("", "### Testes próprios do compilador", "", "| Teste | Situação | Resultado |", "| --- | --- | --- |");
     for (const { name, ok, detail } of results.compilerTests) {
-      lines.push(`| ${name} | ${label[ok ? "pass" : "fail"]} | ${escape(detail)} |`);
+      lines.push(`| ${name} | ${label[ok === null ? "not-run" : ok ? "pass" : "fail"]} | ${escape(detail)} |`);
     }
   }
   if (results.measures.length > 0) {
     lines.push("", `### Tempo em ms, mediana de ${results.measures[0]!.rounds} rodadas`, "", measureTable(results.measures));
-    lines.push("", ...context(results));
   }
+  lines.push("", ...context(results));
   return `${lines.join("\n")}\n`;
 }

@@ -1,4 +1,4 @@
-# Aprovado: d68fe86
+# Pode juntar, com 1 dos testes do compilador sem rodar: d68fe86
 
 Validado no host da sessão em 2026-12-24T03:03:39.553Z (UTC).
 
@@ -10,6 +10,7 @@ Validado no host da sessão em 2026-12-24T03:03:39.553Z (UTC).
 | Testes próprios do compilador | ✅ passou | semente 6309811: 43 s |
 | Comparação no Linux | ✅ passou | 496 s |
 | Comparação no Windows (Wine) | ✅ passou | 388 s |
+| Comparação no WSL | ✅ passou | em outro computador; não rodou: host, permissão de execução |
 
 ## Regressões de desempenho
 
@@ -19,7 +20,6 @@ Validado no host da sessão em 2026-12-24T03:03:39.553Z (UTC).
 | Windows | fibonacci | tempo do runner, em vezes o C -O0 | 1,12 | 2,97 | 165,4% |  |
 | Windows | matmul | tempo do runner, em vezes o C -O0 | 0,60 | 5,39 | 796,8% |  |
 | Windows | primes | tempo do runner, em vezes o C -O0 | 0,55 | 2,05 | 275,2% |  |
-| WSL | exit-zero | tempo do runner, em vezes o C -O0 | 0,73 | 1,21 | 64,5% |  |
 
 ## Linux: 32 de 32 verificações da Types passaram
 
@@ -132,3 +132,69 @@ Compilador: types0 com SHA-256 7139282adddf. Referências em C e TypeScript: 16 
 O valor depois de ± é metade da distância entre o primeiro e o terceiro quartil.
 
 Node v22.24.0.
+
+## WSL: 32 de 32 verificações da Types passaram
+
+Compilador: types0 com SHA-256 aca4af763580. Referências em C e TypeScript: 24 de 24 passaram.
+
+### Verificações da Types
+
+| Verificação | Situação | Motivo |
+| --- | --- | --- |
+| crc32c/build | ✅ passou |  |
+| crc32c/memory | ✅ passou |  |
+| crc32c/alloc-failure | ✅ passou |  |
+| crc32c/run | ✅ passou |  |
+| crc32c-raw/build | ✅ passou |  |
+| crc32c-raw/memory | ✅ passou |  |
+| crc32c-raw/alloc-failure | ✅ passou |  |
+| crc32c-raw/run | ✅ passou |  |
+| defects/build | ✅ passou |  |
+| defects/memory | ✅ passou |  |
+| defects/alloc-failure | ✅ passou |  |
+| defects/run | ✅ passou |  |
+| exit-zero/build | ✅ passou |  |
+| exit-zero/run | ✅ passou |  |
+| fibonacci/build | ✅ passou |  |
+| fibonacci/run | ✅ passou |  |
+| invalid-input/build | ✅ passou |  |
+| invalid-input/memory | ✅ passou |  |
+| invalid-input/alloc-failure | ✅ passou |  |
+| invalid-input/run | ✅ passou |  |
+| matmul/build | ✅ passou |  |
+| matmul/memory | ✅ passou |  |
+| matmul/alloc-failure | ✅ passou |  |
+| matmul/run | ✅ passou |  |
+| primes/build | ✅ passou |  |
+| primes/memory | ✅ passou |  |
+| primes/alloc-failure | ✅ passou |  |
+| primes/run | ✅ passou |  |
+| rejected/any-not-allowed | ✅ passou |  |
+| rejected/double-free | ✅ passou |  |
+| rejected/missing-try | ✅ passou |  |
+| rejected/use-after-free | ✅ passou |  |
+
+### Testes próprios do compilador
+
+| Teste | Situação | Resultado |
+| --- | --- | --- |
+| programs | ✅ passou | 133 verificações, 0 falhas |
+| host | ✅ passou | NÃO RODOU permissão de execução: neste disco, um arquivo comum criado pelo Node já nasce executável 32 verificações, 0 falhas, 1 não rodaram |
+| host, permissão de execução | ⬜ não rodou | neste disco, um arquivo comum criado pelo Node já nasce executável |
+| fuzz | ✅ passou | 300 programas a partir da semente 1: 0 falhas; finais: {"D0001":33,"ok":81,"D0002":103,"D0003":24,"D0005":16,"D0004":43} |
+
+### Tempo em ms, mediana de 30 rodadas
+
+| Programa | C -O0 | C -O2 | Node | Types binário | Types runner |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| crc32c | 3.012,5 ± 68,6 | 495,1 ± 12,1 | 1.810,1 ± 56,4 | 1.751,2 ± 76,5 | 1.779,5 ± 65,7 |
+| crc32c-raw | 560,8 ± 10,6 | 214,6 ± 3,7 | 363,1 ± 10,6 | 171,5 ± 2,8 | 180,1 ± 3,8 |
+| exit-zero | 8,1 ± 0,3 | 8,1 ± 0,2 | 103,9 ± 3,3 | 4,0 ± 0,2 | 9,8 ± 0,3 |
+| fibonacci | 109,1 ± 2,4 | 53,1 ± 0,9 | 323,4 ± 4,2 | 93,3 ± 1,8 | 99,7 ± 2,3 |
+| matmul | 84,3 ± 1,4 | 26,3 ± 0,5 | 155,5 ± 4,2 | 38,9 ± 0,8 | 45,8 ± 1,0 |
+| primes | 149,8 ± 7,1 | 67,6 ± 3,6 | 205,8 ± 5,6 | 74,7 ± 3,0 | 82,1 ± 3,4 |
+
+O valor depois de ± é metade da distância entre o primeiro e o terceiro quartil.
+
+Node v22.22.1.
+Os arquivos estavam em um disco do Windows, o que pode aumentar o tempo de partida de cada programa.

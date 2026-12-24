@@ -100,21 +100,14 @@ draw_secret:
         mov     rbx, rsp
         and     rsp, -16
         sub     rsp, 32
-        lea     rcx, [s_advapi]
-        call    [D(I_LoadLibrary)]
-        test    rax, rax
-        jz      .failed
-        mov     rcx, rax
-        lea     rdx, [s_random]
-        call    [D(I_GetProcAddress)]
-        test    rax, rax
-        jz      .failed
-        mov     rcx, rbx
-        mov     edx, 16
-        call    rax
+        xor     ecx, ecx                ; no algorithm of ours:
+        mov     rdx, rbx
+        mov     r8d, 16
+        mov     r9d, 2                  ; BCRYPT_USE_SYSTEM_PREFERRED_RNG
+        SYSTEM  GenRandom
         mov     rsp, rbx
-        test    al, al
-        jz      .failed
+        test    eax, eax
+        jnz     .failed
 %else
         mov     eax, 318                ; getrandom
         mov     rdi, rsp
@@ -155,8 +148,6 @@ draw_secret:
         mov     ebx, EXIT_EXHAUSTED
         jmp     quit
 
+        CONST
 s_no_random:    db "the system gave no random numbers", 10, 0
-%if WINDOWS
-s_advapi:       db "advapi32.dll", 0
-s_random:       db "SystemFunction036", 0
-%endif
+        TEXT

@@ -672,11 +672,10 @@ function methodGeneric(ref m: Compiler, ref n: Node, name: u64, wanted: u64): u6
 
 // compare(a, b), in the order of sort().
 function checkCompare(ref m: Compiler, ref call: Node): u64 throws Rejected | Limit {
-  const given = call.first;
-  if (countList(m, given) !== 2) {
-    try rejectCount(ref m, call, given, 2, 2);
+  if (countList(m, call.first) !== 2) {
+    try rejectCount(ref m, call, call.first, 2, 2);
   }
-  const list = given!;
+  const list = call.first!;
   const second = list.next!;
   try checkUnmarked(ref m, list, W_COMPARE);
   try checkUnmarked(ref m, second, W_COMPARE);

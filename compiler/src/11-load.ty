@@ -225,7 +225,7 @@ function linksIn(source: string): string[] throws Limit {
       if (depth === 0 && startsDeclaration(before) && startsLink(m, token)) {
         const path: u64 = linkToken(m, token);
         if (path !== 0) {
-          const text = partOf(s, m.tokens[path].value, m.tokens[path].f64);
+          const text = pieceOf(s, m.tokens[path].value, m.tokens[path].f64);
           if (!found.includes(text)) {
             found.push(text);
           }

@@ -1,6 +1,5 @@
 ; The part of the runtime that only managed programs have.
 
-        align   16, db 0xcc
 managed:
         ; called from the code that the compiler makes, each in its own way
         ENTRY   heap_start
@@ -58,23 +57,15 @@ managed:
 %if ($ - managed) != (MANAGED_CODE + MANAGED_FUNCTIONS)*ENTRY_SIZE
   %error "managed entry table does not match layout.inc"
 %endif
-        ; where the parts that not every managed program has start, for the compiler
-        dq      hashes - $$
-power_table:                            ; distance from here, which the compiler corrects
-        dq      powers - power_table
 
 %include "heap.inc"
 %include "text.inc"
-%include "system.inc"
 
-; Only programs that use a Map or a Set.
-        align   16, db 0xcc
-hashes:
-%include "hash.inc"
-
-; Only programs that write or read an f64. The compiler may place it elsewhere.
+; Only programs that write or read an f64: the compiler puts them with the constants of the program.
 ; 10^k for k from -292 to 324, as two words, the high one first: the 128 highest bits, rounded
 ; up. Made by powers.ts, which checks them too.
-        align   16, db 0xcc
+        [section .powers]
 powers:
 %include "powers.inc"
+powers_end:
+        TEXT

@@ -1156,6 +1156,7 @@ const launch = (command: string[], fail: number) => {
 const first = Number(options.seed);
 const count = Number(options.count);
 let failures = 0;
+let ran = 0; // sem os longos demais, e o teste para na quinta falha
 const seen: Record<string, number> = {};
 for (let seed = first; seed < first + count && failures < 5; seed++) {
   const generator = new Generator(seed);
@@ -1184,6 +1185,7 @@ for (let seed = first; seed < first + count && failures < 5; seed++) {
     stderr = `defect ${error.code} ${defects[error.code]} at ${file}:${printer.place(error.at)}\n`;
   }
   seen[ending] = (seen[ending] ?? 0) + 1;
+  ran++;
   const stdout = Buffer.concat(machine.output).toString();
 
   writeFileSync(file, printer.text);
@@ -1210,5 +1212,5 @@ for (let seed = first; seed < first + count && failures < 5; seed++) {
   }
 }
 if (!failures && !options.keep) rmSync(folder, { recursive: true, force: true });
-console.log(`${count} programas a partir da semente ${first}: ${failures} falhas; finais: ${JSON.stringify(seen)}`);
+console.log(`${ran} programas a partir da semente ${first}: ${failures} falhas; finais: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

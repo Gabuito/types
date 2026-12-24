@@ -91,7 +91,8 @@ function placeOf(text: string, [, line, column]: RegExpExecArray): number {
   return text.split("\n").slice(0, Number(line) - 1).reduce((sum, part) => sum + part.length + 1, 0) + Number(column) - 1;
 }
 let fixes = 0;
-for (let i = 0; i < Number(options.count) && failures < 5; i++) {
+let tried = 0; // na quinta falha, o teste para
+for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   const isOld = i % 3 === 0;
   const [from, some] = isOld ? [sources, words] : i % 3 === 1 ? [sources1, words1] : [sources2, words2];
   let text = from[below(from.length)]!;
@@ -185,5 +186,5 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   }
 }
 rmSync(folder, { recursive: true });
-console.log(`${options.count} entradas, ${failures} falhas, ${fixes} correções aplicadas, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${generic} chamadas genéricas e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
+console.log(`${tried} entradas, ${failures} falhas, ${fixes} correções aplicadas, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${generic} chamadas genéricas e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

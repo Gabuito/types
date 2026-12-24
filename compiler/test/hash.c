@@ -6,6 +6,7 @@
 #include <stdio.h>
 #ifdef _WIN32
 #include <windows.h>
+#include <bcrypt.h>
 #else
 #include <sys/mman.h>
 #endif
@@ -48,15 +49,18 @@ int main(int argc, char **argv) {
   rewind(file);
 #ifdef _WIN32
   unsigned char *region = VirtualAlloc(0, DATA_SIZE + size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-  ((void **)region)[LOAD_IMPORT] = (void *)LoadLibraryA;
-  ((void **)region)[LOAD_IMPORT + 1] = (void *)GetProcAddress;
 #else
   unsigned char *region = mmap(0, DATA_SIZE + size, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 #endif
-  unsigned char *text = region + DATA_SIZE;
-  if (fread(text, 1, size, file) != (size_t)size) return 2;
-  entries = text + *(u64 *)(text + *(u64 *)(text + RT_ENTRIES * ENTRY_SIZE) + HOST_ENTRIES * ENTRY_SIZE);
-  u64 *secret = (u64 *)(region + D_SECRET);
+  // Constantes, dados e código: o arquivo tem o primeiro e o último.
+  if (fread(region, 1, CONST_SIZE, file) != CONST_SIZE) return 2;
+  unsigned char *text = region + CONST_SIZE + DATA_SIZE;
+  if (fread(text, 1, size - CONST_SIZE, file) != (size_t)size - CONST_SIZE) return 2;
+  entries = text + *(uint32_t *)(region + PLAN_MANAGED);
+#ifdef _WIN32
+  ((void **)(region + IAT_AT))[RANDOM_IMPORT] = (void *)BCryptGenRandom;
+#endif
+  u64 *secret = (u64 *)(region + CONST_SIZE + D_SECRET);
 
   static Text t;
   int failures = 0;

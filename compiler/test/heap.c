@@ -25,8 +25,8 @@
 typedef uint64_t u64;
 
 enum { THREADS = 4, SLOTS = 64, DATA_SIZE = 0x20000, STACK = 1 << 20 };
-// heap.ts lê ENTRY_SIZE, RT_ENTRIES, HOST_ENTRIES e TLS_FIELD de layout.inc.
-enum { RT_HOST = RT_ENTRIES * ENTRY_SIZE, D_TLS = TLS_FIELD };
+// heap.ts lê de layout.inc ENTRY_SIZE, PLAN_MANAGED, CONST_SIZE, TLS_FIELD, IAT e TLS_IMPORT.
+enum { D_TLS = CONST_SIZE + TLS_FIELD };
 enum { HEAP_START, NEW_OBJECT, NEW_ARRAY, ARRAY_GROW, HEAP_NEW = 14, TEXT_NEW = 17 };
 enum { HP_COUNT = 144 / 8, HP_STRESS = 128 / 8, HP_CAREFUL = 120 / 8, HP_LIVE = 64 / 8 };
 
@@ -174,10 +174,12 @@ static void work(int id, u64 stackEnd) {
 
 // ---------------------------------------------------------------- partida
 static void prepare(unsigned char *region, u64 size) {
-  text = region + DATA_SIZE;
-  u64 host = *(u64 *)(text + RT_HOST);
-  entries = text + *(u64 *)(text + host + HOST_ENTRIES * ENTRY_SIZE);
-  if (size < host) fail("runtime inválido");
+  // O arquivo, constantes e código, foi lido para depois do espaço dos dados. Os dados ficam no meio.
+  unsigned char *file = region + DATA_SIZE;
+  if (size < CONST_SIZE) fail("runtime inválido");
+  for (u64 i = 0; i < CONST_SIZE; i++) region[i] = file[i], file[i] = 0;
+  text = file + CONST_SIZE;
+  entries = text + *(uint32_t *)(region + PLAN_MANAGED);
 }
 static u64 parse(const char *s) {
   u64 n = 0;
@@ -205,10 +207,11 @@ int main(int argc, char **argv) {
   unsigned char *region = VirtualAlloc(0, DATA_SIZE + size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
   if (!ReadFile(file, region + DATA_SIZE, size, &got, 0) || got != size) fail("não leu o runtime");
   HMODULE kernel = GetModuleHandleA("kernel32.dll");
-  for (int i = 0; i < 6; i++) ((void **)region)[i] = GetProcAddress(kernel, names[i]);
-  ((void **)region)[TLS_IMPORT] = GetProcAddress(kernel, "TlsAlloc");
-  ((void **)region)[TLS_IMPORT + 1] = GetProcAddress(kernel, "TlsSetValue");
   prepare(region, size);
+  void **imports = (void **)(region + IAT);
+  for (int i = 0; i < 6; i++) imports[i] = GetProcAddress(kernel, names[i]);
+  imports[TLS_IMPORT] = GetProcAddress(kernel, "TlsAlloc");
+  imports[TLS_IMPORT + 1] = GetProcAddress(kernel, "TlsSetValue");
 #ifdef LIBRARY
   DWORD place = 0; // ocupa os 64 primeiros lugares, para o runtime receber um dos outros
   while (place < 63) if ((place = TlsAlloc()) == TLS_OUT_OF_INDEXES) fail("TlsAlloc");

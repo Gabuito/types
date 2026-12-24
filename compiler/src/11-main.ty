@@ -642,7 +642,7 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
     if (remove > MAX_MESSAGE) {
       return null;
     }
-    insert = `(${partOf(s, m.arguments[2], remove)})`;
+    insert = `(${pieceOf(s, m.arguments[2], remove)})`;
   } else if (repair === REPAIR_PATH) {
     insert = m.repairText;
   } else if (repair === REPAIR_MEND) {
@@ -665,7 +665,7 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
       }
       if (one.first !== 0) {
         const from: u64 = m.tokens[one.first].pos;
-        texts.push(partOf(s, from, m.tokens[one.last].pos + m.tokens[one.last].len - from));
+        texts.push(pieceOf(s, from, m.tokens[one.last].pos + m.tokens[one.last].len - from));
       }
     }
     insert = texts.join("");
@@ -709,7 +709,7 @@ function sayRepair(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
 // A name as this file has it.
 function writtenAs(m: Compiler, s: ref readonly u8[], name: u64): string {
   const entry = m.names[shownName(m, name)];
-  return partOf(s, entry.pos, entry.len);
+  return pieceOf(s, entry.pos, entry.len);
 }
 
 // The position after a token, which can have more than one line.
@@ -1537,8 +1537,8 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
   const running: boolean = command === COMMAND_RUN;
   const json: boolean = o[A_JSON] === 1;
   const hasFile: boolean = o[A_PATH] !== NO_ARGUMENT;
-  const path = hasFile ? partOf(a, o[A_PATH], argumentLength(a, o[A_PATH])) : PROJECT_FILE;
-  const target = command === COMMAND_BUILD ? partOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT])) : "";
+  const path = hasFile ? pieceOf(a, o[A_PATH], argumentLength(a, o[A_PATH])) : PROJECT_FILE;
+  const target = command === COMMAND_BUILD ? pieceOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT])) : "";
   if (isSourceName(target)) {
     writeError("types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in\n");
     return 2;

@@ -293,6 +293,12 @@ function f(s: string): void { s.§trim(1); }
 === T0305 argumentos de Math
 function f(a: f64): void { const b = Math.§max(a); }
 --- `max` takes 2 arguments, found 1
+=== T0305 Math sem argumentos
+function f(): void { const b = Math.§abs(); }
+--- `abs` takes 1 argument, found 0
+=== T0305 Math de dois argumentos sem nenhum
+function f(): void { const b = Math.§min(); }
+--- `min` takes 2 arguments, found 0
 === T0305 argumentos de readAll
 function f(): void { try §readAll(1); }
 --- `readAll` takes no arguments, found 1

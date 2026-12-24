@@ -13,12 +13,12 @@ const source = join(import.meta.dirname, "heap.c");
 const runtime = join(root, `build/seed/runtime-${wine ? "windows" : "linux"}.bin`);
 const layout = readFileSync(join(root, "compiler/runtime/layout.inc"), "utf8");
 const value = (name: string) => Number(layout.match(new RegExp(`^(?:%define|field) ${name},?\\s+(0x[0-9a-f]+|\\d+)`, "m"))![1]);
-const options = ["-O1", ...["ENTRY_SIZE", "RT_ENTRIES", "HOST_ENTRIES"].map((name) => `-D${name}=${value(name)}`), `-DTLS_FIELD=${value("D_TLS")}`];
+const options = ["-O1", ...["ENTRY_SIZE", "PLAN_MANAGED", "CONST_SIZE"].map((name) => `-D${name}=${value(name)}`), `-DTLS_FIELD=${value("D_TLS")}`];
 
 function test(library: boolean): number {
   const program = join(folder, `heap${library ? "-c" : ""}${exe}`);
   const built = wine
-    ? spawnSync("x86_64-w64-mingw32-gcc", [...options, ...(library ? ["-DLIBRARY"] : []), `-DTLS_IMPORT=${value("I_TlsAlloc") / 8}`,
+    ? spawnSync("x86_64-w64-mingw32-gcc", [...options, ...(library ? ["-DLIBRARY"] : []), `-DIAT=${value("IAT_AT")}`, `-DTLS_IMPORT=${value("I_TlsAlloc")}`,
       "-o", program, source], { stdio: "inherit" })
     : spawnSync("gcc", [...options, "-mno-red-zone", ...(library ? ["-DLIBRARY", "-pthread"] : ["-fno-stack-protector",
       "-fno-tree-loop-distribute-patterns", "-nostdlib", "-static"]), "-o", program, source], { stdio: "inherit" });

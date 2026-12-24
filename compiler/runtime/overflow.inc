@@ -1,6 +1,6 @@
 ; Stack overflow: the defect D0007, at the name of the function that did not fit in the stack.
 ;
-; Functions of the program have frames of a fixed size, which the compiler lists at D_FRAMES:
+; Functions of the program have frames of a fixed size, which the compiler lists at C_FRAMES:
 ;       q: how many; for each one, in the order of the code, d: address, d: size of its frame,
 ;       plus 1 if it is part of the library, q: its place in the source (FRAME_SIZE bytes); and
 ;       d: the end of the code.
@@ -25,7 +25,7 @@ on_exception:
         call    overflowed
         mov     rcx, -1                 ; not in the program: ends with the code of the exception.
         mov     edx, 0xc00000fd         ; What the system does without this needs more stack
-        call    [D(I_Terminate)]        ; than there is left, and the code can be lost
+        SYSTEM  Terminate               ; than there is left, and the code can be lost
         ud2
 .other: xor     eax, eax                ; go on searching
         ret
@@ -91,7 +91,7 @@ on_fault:
 ; say where, and then may have changed any register.
 overflowed:
         cld
-        cmp     qword [D(D_FRAMES)], 0
+        cmp     qword [C(C_FRAMES)], 0
         je      .r
         mov     r12, rax
         mov     r13, rdx
@@ -152,12 +152,12 @@ overflowed:
         and     edx, 0x7fffff
         jmp     defect
 
-; frame_of: rdi = the function of the program with the address rax, in the list of D_FRAMES, or
+; frame_of: rdi = the function of the program with the address rax, in the list of C_FRAMES, or
 ; the zero flag set if there is none.
 frame_of:
         lea     rsi, [blob]
         sub     rax, rsi
-        add     rsi, [D(D_FRAMES)]
+        add     rsi, [C(C_FRAMES)]
         mov     rcx, [rsi]
         add     rsi, 8
         xor     edi, edi

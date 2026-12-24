@@ -840,12 +840,11 @@ function checkMath(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reject
     suggest(ref m, tokenAt(m, n.at), mathHere());
     try rejectNode(ref m, 311, n, "`Math` has no function %1n", 0, 0);
   }
-  const given = n.second;
   const count: u64 = name >= W_MIN ? 2 : 1;
-  if (countList(m, given) !== count) {
-    try rejectCount(ref m, n, given, count, count);
+  if (countList(m, n.second) !== count) {
+    try rejectCount(ref m, n, n.second, count, count);
   }
-  const first = given!;
+  const first = n.second!;
   for (let argument: Node | null = first; argument !== null; argument = argument.next) {
     try checkUnmarked(ref m, argument, name);
   }

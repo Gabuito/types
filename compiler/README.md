@@ -25,6 +25,8 @@ Assim tudo é refeito do zero, sem depender de um binário pronto. O código de 
 
 As linhas de `chain.txt` nunca mudam nem saem.
 
+O compilador precisa de coisas do sistema que nenhum programa pode pedir, como o caminho real de um arquivo. Para isso ele usa funções internas do runtime (`runtime/system.inc`), cujos nomes começam com `#`. Elas só existem para a biblioteca e com a opção `--internal` de `build`, que só o `build.sh` usa e que não faz parte da linguagem.
+
 A semente só compila o primeiro elo e não recebe recursos novos. Ela também serve de segunda opinião nos testes. Confere menos que o compilador em Types: aceita a marca `ref` na chamada sem verificar se ela falta ou sobra. Ela não conhece Types-1.
 
 ## Partes

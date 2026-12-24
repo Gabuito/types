@@ -33,6 +33,7 @@
 %define D_INPOS     0x910       ; what was used of it,
 %define D_INEND     0x918       ; and what there is
 %define D_PIPE      0x920       ; Linux: what SIGPIPE did when the program started
+%define D_FAILURE   0x928       ; Windows: GetLastError after the last #call
 %define D_AHEAD     0x930       ; the array of D_INBUF when one byte is enough
 %define D_SECRET    0x940       ; 4 q: see hash.inc
 %define D_THROWN    0x960       ; the fields of the error on its way to a catch: see 05-errors.ty
@@ -106,7 +107,7 @@
 ; After their table, a word with the size of the runtime without the managed part, which comes
 ; last. It starts with a table too: the entries of managed.inc.
 %define MANAGED_CODE       15
-%define MANAGED_FUNCTIONS  28
+%define MANAGED_FUNCTIONS  35
 
 ; Object header, shared by arrays and strings: length, then 8 unused bytes that keep the
 ; elements aligned to 16.

@@ -128,7 +128,7 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   }
   if (m.loaded) {
     for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
-      const name: u64 = i < MANAGED_FUNCTIONS - 2 ? FIRST_MANAGED + i : L_HASH_NUMBER + i - (MANAGED_FUNCTIONS - 2);
+      const name: u64 = FIRST_MANAGED + i <= L_INPUT_TAKE ? FIRST_MANAGED + i : LAST_MANAGED + 1 + i - MANAGED_FUNCTIONS;
       const f = globalSymbol(m, name)!.func!;
       f.address = managed + 8 * (RM_FUNCTIONS + i);
     }

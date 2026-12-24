@@ -918,6 +918,7 @@ interface Compiler {
   held: Symbol | null; // the variable that rax or xmm0 also holds,
   heldAt: u64; // if the code ends here
   inLibrary: boolean; // reading it
+  internal: boolean; // --internal: the program is this compiler, which uses functions of the library
   loaded: boolean; // it was read
   factTop: u64; // half of the leaves of a set of facts
   managed: boolean; // the program needs managed memory
@@ -1055,6 +1056,7 @@ function blankCompiler(): Compiler {
     held: null,
     heldAt: 0,
     inLibrary: false,
+    internal: false,
     loaded: false,
     factTop: 0,
     managed: false,

@@ -928,6 +928,13 @@ function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_INPUT_TAKE, text, size);
   try managedFunction(ref m, L_HASH_NUMBER, word, all);
   try managedFunction(ref m, L_HASH_TEXT, word, text);
+  try managedFunction(ref m, L_CALL, word, word * 0x01010101010101);
+  try managedFunction(ref m, L_CALL_LONG, word, word | all << 8);
+  try managedFunction(ref m, L_FAILURE, word, 0);
+  try managedFunction(ref m, L_IMPORTED, word, word);
+  try managedFunction(ref m, L_WINDOWS, TY_BOOLEAN, 0);
+  try managedFunction(ref m, L_PLACE, word, all);
+  try managedFunction(ref m, L_WORD, word, word);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;
@@ -946,6 +953,9 @@ function managedFunction(ref m: Compiler, name: u64, result: u64, parameters: u6
 // The program may need the library: it has a function or, after a dot, a method of Types-1, a
 // template, or an f64 to print.
 function needsLibrary(m: Compiler): boolean {
+  if (m.internal) {
+    return true;
+  }
   let floats: boolean = false;
   let prints: boolean = false;
   let before: u64 = 0;

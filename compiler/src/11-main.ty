@@ -900,7 +900,8 @@ const A_DEBUG: u64 = 2;
 const A_WINDOWS: u64 = 3;
 const A_PATH: u64 = 4; // offsets in the arguments, and NO_ARGUMENT if missing
 const A_OUTPUT: u64 = 5;
-const A_SIZE: usize = 6;
+const A_INTERNAL: u64 = 6; // --internal, which only build.sh uses
+const A_SIZE: usize = 7;
 const NO_ARGUMENT: u64 = 0xffffffff;
 
 function argumentLength(a: ref readonly u8[], start: u64): u64 {
@@ -954,6 +955,9 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
       at = next;
     } else if (argumentIs(a, at, "--debug-alloc") && (command === COMMAND_BUILD || command === COMMAND_RUN)) {
       o[A_DEBUG] = 1;
+      at = next;
+    } else if (argumentIs(a, at, "--internal") && command === COMMAND_BUILD) {
+      o[A_INTERNAL] = 1;
       at = next;
     } else if (argumentIs(a, at, "-o") && hasValue) {
       o[A_OUTPUT] = next;
@@ -1111,6 +1115,7 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
     m.pathLength = u64(path.length);
     m.debug = o[A_DEBUG];
     m.windows = o[A_WINDOWS];
+    m.internal = o[A_INTERNAL] === 1;
     m.signatures = command === COMMAND_SIGNATURES;
     try {
       try compile(ref m, ref s, ref c, start, end);

@@ -154,7 +154,7 @@ function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64): void throws Rej
       pos += 2;
       continue;
     }
-    if (startsName(c) || (c === 35 && m.inLibrary)) {
+    if (startsName(c) || (c === 35 && (m.inLibrary || m.internal))) {
       const start: u64 = pos;
       pos++;
       while (continuesName(s[pos])) {

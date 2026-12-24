@@ -63,6 +63,8 @@ os_write:
         je      .closed
         cmp     eax, 232                ; ERROR_NO_DATA: the pipe is being closed
         je      .closed
+        cmp     eax, 233                ; ERROR_PIPE_NOT_CONNECTED
+        je      .closed
 %else
         jmp     .failed
 .wait:  sub     rsp, 16

@@ -49,6 +49,26 @@ O gerador traduz a árvore direto, sem representação intermediária, com quatr
 
 O comando `run` gera os mesmos bytes que `build` gravaria e os executa como outro processo, que herda a entrada, as saídas e o ambiente. O programa inteiro é gerado a cada vez.
 
+## Memória gerenciada
+
+O coletor está em `runtime/heap.inc`, e o resto do que só os programas com texto, objetos ou vetores que crescem usam, em `runtime/text.inc`. Os outros programas não levam essa parte.
+
+- **Uma área por thread.** Todo o estado do coletor fica em um registro (`HP_...`), que a thread acha pelo registrador `fs` no Linux e por um lugar de `TlsAlloc` no Windows. Uma coleta só olha para a pilha, os registradores e a área da própria thread.
+- **Marcar e liberar, sem mover.** Blocos de 64 KB têm objetos de um só tamanho e um mapa de bits. A pilha é lida de forma conservadora: uma palavra igual ao endereço de um objeto o mantém vivo. Dentro dos objetos, as referências são conhecidas.
+- **Pilha de marcação de tamanho fixo.** Se ela encher, o coletor percorre de novo o que já marcou, até não faltar nada.
+- **Endereços de fora da área,** como os literais de texto, não são seguidos nem marcados.
+
+O que muda e é do processo inteiro, e não de uma área, vai precisar de trava ou de operação atômica quando houver threads:
+
+| Em `runtime/layout.inc` | O que é |
+| --- | --- |
+| `D_OUTLEN`, `D_OUTBUF` | Saída acumulada |
+| `D_INBUF`, `D_INPOS`, `D_INEND` | Entrada lida e ainda não usada |
+| `D_CHUNK`, `D_CHUNKEND`, `D_FREE` | Blocos livres de `alloc` e `free` |
+| `D_LIVE`, `D_PEAK`, `D_COUNT`, `D_FAILAT` | Contagem do `--debug-alloc` |
+
+`D_TLS`, `D_ENV` e `D_ARGS` são escritos uma vez, antes de `main`.
+
 ## Limites
 
 Um programa válido que passa de um destes limites é recusado com o código 3, ou 104 em `run`, com uma mensagem que diz qual foi. Ele nunca é compilado de forma errada por isso.
@@ -81,6 +101,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
 | `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, com a mesma mensagem da semente, depois de aplicado cada `fix` |
+| `heap.ts` | O coletor sozinho: quatro áreas em quatro threads do sistema, com um milhão de coletas em cada uma |
 | `host.ts` | Argumentos, arquivos, saída de erro e execução de outro programa |
 
-`programs.ts`, `fuzz.ts` e `host.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três usam `types0.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.
+`programs.ts`, `fuzz.ts`, `host.ts` e `heap.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três primeiros usam `types0.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.

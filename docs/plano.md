@@ -7,7 +7,7 @@ Este plano divide a [especificação 0.2](especificacao.md) em etapas pequenas d
 | Etapa | Entrega | Pronto quando, em resumo |
 | --- | --- | --- |
 | [Types-1](types-1.md) | Texto, vetores que crescem, objetos, `null` e coletor | Dez programas comuns rodam, com tempo médio até o do Node |
-| [Types-2](#types-2-dados-e-abstração) | Uniões, funções como valores, genéricos, `Map`, `Set` e erros com campos | O compilador é reescrito com tipos no lugar do vetor de números |
+| [Types-2](types-2.md) | Uniões, funções como valores, genéricos, `Map`, `Set` e erros com campos | O compilador é reescrito com tipos no lugar do vetor de números |
 | [Types-3](#types-3-projetos-e-ferramentas) | Módulos, `types test`, `types guide`, erros com correção, JSON e arquivos | O compilador é um projeto com módulos, um servidor HTTP de uma thread passa nos testes de segurança, e o piloto de agentes roda |
 | [Types-4](#types-4-desempenho) | `struct`, `f32`, otimizador e troca de função ao vivo | Até 1,5 vez o tempo do `clang -O2` |
 | [Types-5](#types-5-concorrência-e-rede) | Threads do sistema geridas pelo código, `async` e servidor HTTP com várias threads | Zero corrida de dados, e o [marco HTTP](marco-http.md) medido |
@@ -21,58 +21,17 @@ O teste de agentes vem depois do Types-5 porque suas tarefas usam módulos, thre
 
 ## Regras para todas as etapas
 
-1. **Texto antes do código.** Cada etapa tem um documento normativo, no nível de detalhe do `types-0.md`, escrito antes da implementação. Só o Types-1 está assim. As seções abaixo fixam o conteúdo, as decisões e o critério das demais.
+1. **Texto antes do código.** Cada etapa tem um documento normativo, no nível de detalhe do `types-0.md`, escrito antes da implementação. O Types-1 e o Types-2 estão assim. As seções abaixo fixam o conteúdo, as decisões e o critério das demais.
 2. **Nada quebra.** Um programa válido em uma etapa continua válido e com o mesmo resultado nas seguintes. A exceção são palavras novas reservadas, listadas no documento de cada etapa.
 3. **Nenhuma garantia diminui.** Memória, tipos e erros nunca ficam mais fracos para uma etapa passar.
 4. **Sem atalhos silenciosos.** O que não está pronto é recusado com 3 ou 104. A etapa só termina sem nenhuma dessas respostas para recursos dela.
 5. **Critério comum.** Além do critério próprio, valem em toda etapa: todos os testes anteriores passam no Linux e no Wine; o compilador compila a si mesmo com bytes idênticos; cada regra e cada código de erro novos têm teste de aceite e de recusa; e o gerador de programas sorteados cobre os recursos novos.
 6. **Windows real e WSL.** São testados ao fim de cada etapa.
-7. **Reconstrução a partir da semente.** O compilador de uma etapa só usa recursos que a versão final da etapa anterior já compila. O repositório lista os commits dessa corrente, e um comando a refaz desde a semente até os mesmos bytes. Sem isso, a confiança na autocompilação se perderia no primeiro recurso novo usado pelo compilador.
+7. **Reconstrução a partir da semente.** Cada versão do compilador só usa recursos que uma versão anterior da corrente já compila. O repositório registra cada elo dessa corrente, com o commit e o SHA-256 do binário, e um comando a refaz desde a semente até os mesmos bytes. Esse comando é testado ao fechar cada etapa. Sem isso, a confiança na autocompilação se perderia no primeiro recurso novo usado pelo compilador.
 
 ## Types-2: dados e abstração
 
-**Regras**
-
-- **Uniões:** `type Shape = Circle | Square` junta interfaces que têm em comum um campo `readonly` com um literal de texto diferente em cada uma. Um caso também pode ser escrito ali mesmo, sem nome. Só o campo comum pode ser lido antes de descobrir o caso.
-- **Literais como tipo:** `type Color = "red" | "blue"` é guardado como número pequeno, não como texto.
-- **Descoberta do tipo:** comparar o campo com um literal, ou usá-lo em um `switch`, cria um fato, com as regras de `null` do Types-1. O `switch` sobre uma união ou literal é exaustivo e não admite `default`.
-- **Funções como valores:** `(x: i32) => x + 1`. O tipo inclui erros e efeitos: `(path: string) => string throws ReadFailed uses fs.read`. Variáveis capturadas são as mesmas de fora. Um `own` ou `ref` não pode ser capturado.
-- **Genéricos:** funções, interfaces e uniões com parâmetros de tipo, e limites com `extends`. Uma função genérica pode repassar os erros e os efeitos da função que recebe, então `map(f)` só lança se `f` lança.
-- **Coleções:** `Map<K, V>` e `Set<K>`, percorridos na ordem de inserção. A chave é número, `boolean`, `string` ou literal. `map.get(k)` é `V | null`.
-- **Vetores:** `map`, `filter`, `find`, `some`, `every`, `reduce` e `sort((a, b) => ...)`, estável e com qualquer inteiro com sinal como resultado.
-- **Erros com campos:** `class NotFound extends Error { readonly path: string; }`, criado com `new NotFound({ path })` e lido no `case` correspondente.
-- **Conveniências:** `?.`, desestruturação de objetos, `...` em vetores e objetos, campos opcionais `x?: T`, que valem `null` se ausentes, `if` sem chaves para uma única instrução e `for` sobre `Map` e `Set`.
-
-**Aceito**
-
-```ts
-type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
-
-function describe(token: Token): string {
-  switch (token.kind) {
-    case "number":
-      return `${token.value}`;
-    case "plus":
-      return "+";
-  }
-}
-```
-
-**Recusado**
-
-| Trecho | Motivo |
-| --- | --- |
-| `token.value` antes de testar `kind` | O campo não existe em todos os casos |
-| `switch (token.kind)` sem `case "plus"` | Falta um caso |
-| `const color: Color = "green";` | Fora da união |
-| `paths.map(readText)` sem `try` | A função recebida lança |
-| `new Map<Person, u32>()` | Um objeto não pode ser chave |
-
-**Pronto quando**
-
-- O compilador deixa de guardar o programa em um vetor `u64[]` com posições fixas e passa a usar interfaces, uniões e `Map`, com os mesmos resultados. O tempo para compilar a si mesmo não passa de 1,5 vez o anterior.
-- Em 100 funções genéricas de teste, o tempo é igual, com até 5% de diferença, ao da versão escrita à mão para um tipo.
-- Um interpretador de uma linguagem pequena, com até 600 linhas de Types, dá os mesmos resultados que a versão em TypeScript em 200 programas.
+As regras exatas, os exemplos e o critério de pronto estão em [`types-2.md`](types-2.md).
 
 ## Types-3: projetos e ferramentas
 

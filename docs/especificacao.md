@@ -383,7 +383,7 @@ Um pacote declara no manifesto tudo o que usa. Não há scripts de instalação,
 
 O primeiro compilador, a semente, foi escrito em Assembly x64 e entende só o Types-0. Ele compila o compilador escrito em Types, que depois compila a si mesmo até gerar dois binários idênticos. Os dois geram direto os formatos ELF e PE, sem montador nem ligador externos.
 
-A semente só roda no Linux e não recebe os recursos novos. A partir do Types-1, cada versão do compilador é compilada pela última versão da etapa anterior. Essa corrente começa na semente e pode ser refeita do zero.
+A semente só roda no Linux e não recebe os recursos novos. A partir do Types-1, cada versão do compilador é compilada por uma anterior, que já conhece os recursos que ela usa. Essa corrente começa na semente e pode ser refeita do zero.
 
 Entre os dois sistemas, muda só a camada que fala com o sistema: chamadas diretas ao kernel no Linux e `kernel32.dll` no Windows.
 

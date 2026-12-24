@@ -2490,3 +2490,47 @@ function f(c: Circle, n: u32): void {
 }
 --- `s` comes from a parameter without `ref`, so it can only be read
 --- 6:85 `c` is stored here
+=== T0203 parâmetro guardado como união com null e passado com ref
+interface Circle { readonly kind: "circle"; r: u32; x: u32; }
+interface Square { readonly kind: "square"; w: u32; x: u32; }
+type Shape = Circle | Square;
+function touch(ref s: Shape | null): void { if (s !== null) s.x += 1; }
+function f(c: Circle): void { const s: Shape | null = c; touch(ref §s); }
+--- `s` comes from a parameter without `ref`, so it can only be read
+--- 5:37 `s` is declared here
+=== T0203 parâmetro com null guardado como união com null
+interface Circle { readonly kind: "circle"; r: u32; x: u32; }
+interface Square { readonly kind: "square"; w: u32; x: u32; }
+type Shape = Circle | Square;
+function f(c: Circle | null): void { const s: Shape | null = c; if (s !== null) §s.x = 1; }
+--- `s` comes from a parameter without `ref`, so it can only be read
+--- 4:44 `s` is declared here
+=== T0203 parâmetro guardado como união com null, alterado com !
+interface Circle { readonly kind: "circle"; r: u32; x: u32; }
+interface Square { readonly kind: "square"; w: u32; x: u32; }
+type Shape = Circle | Square;
+function f(c: Circle, b: boolean): void { const s: Shape | null = b ? c : null; §s!.x = 1; }
+--- `s` comes from a parameter without `ref`, so it can only be read
+--- 4:49 `s` is declared here
+=== T0203 parâmetro em um vetor de uniões com null
+interface Circle { readonly kind: "circle"; r: u32; x: u32; }
+interface Square { readonly kind: "square"; w: u32; x: u32; }
+type Shape = Circle | Square;
+function f(c: Circle): void { const all: (Shape | null)[] = [c]; §all[0]!.x = 1; }
+--- `all` holds what comes from a parameter without `ref`, which can only be read
+--- 4:37 `all` is declared here
+=== T0203 trocar a função de um parâmetro, por uma união genérica com null
+interface Item { readonly name: string; }
+interface A<T> { readonly kind: "a"; v: T; }
+interface B<T> { readonly kind: "b"; v: T; }
+type R<T> = A<T> | B<T>;
+function ok(): Item { return { name: "ok" }; }
+function ok2(): Item { return { name: "ok2" }; }
+function keep<E extends Error>(f: () => Item throws E): R<() => Item throws E> | null { return { kind: "a", v: f }; }
+function g(l: A<() => Item>, flag: boolean): void {
+  let k = keep(ok);
+  if (flag) { k = l; }
+  if (k !== null) { §k.v = ok2; }
+}
+--- `k` comes from a parameter without `ref`, so it can only be read
+--- 10:19 `l` is stored here

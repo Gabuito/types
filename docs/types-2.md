@@ -480,7 +480,7 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 
 - `x.set(k, v)` guarda `v` em `x`, como `push`.
 - `new Bad({ list })` tem os níveis de um objeto literal, e `throw e;` tem os de `e`. Um `throw` dentro de um `catch` interno conta para o `try` de fora.
-- Ao calcular os tipos que se alcançam a partir de um parâmetro, uma união alcança todos os seus casos, e uma coleção alcança os seus valores. Um caso **não** alcança as uniões que o contêm. Em vez disso, alterar um valor de tipo união conta como alterar um objeto de qualquer um dos casos ainda possíveis ali: é `T0203` se algum deles se alcança. Assim, declarar uma união em outro lugar nunca muda o resultado.
+- Ao calcular os tipos que se alcançam a partir de um parâmetro, uma união alcança todos os seus casos, e uma coleção alcança os seus valores. Um caso **não** alcança as uniões que o contêm. Em vez disso, alterar um valor de tipo união, com ou sem `| null`, conta como alterar um objeto de qualquer um dos casos ainda possíveis ali: é `T0203` se algum deles se alcança. Assim, declarar uma união em outro lugar nunca muda o resultado.
 - Por isso `map.get("ana")` de um parâmetro só de leitura não pode ser alterado, e `people.filter(isAdult)` pode crescer, mas as pessoas dentro dele, não.
 
 ## 13. Códigos

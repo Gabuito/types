@@ -118,7 +118,7 @@ const header = [
 ];
 const isUsed = (name: string, text: string) => new RegExp(`\\b${name}\\b`).test(text);
 
-interface Name { name: string; type: string; param: boolean; changes: boolean }
+interface Name { name: string; type: string; param: boolean; changes: boolean; maybe?: boolean }
 
 class Body {
   names: Name[];
@@ -136,7 +136,7 @@ class Body {
       if (type.endsWith("[]")) visit(`${text}[0]`, type.slice(0, -2), at, false);
       for (const [field, inner] of Object.entries(holders[type] ?? {})) visit(`${text}.${field}`, inner, at, false);
     };
-    for (const name of from) visit(name.name, name.type, name, true);
+    for (const name of from) visit(name.maybe ? `${name.name}!` : name.name, name.type, name, !name.maybe);
     return found;
   }
 
@@ -161,7 +161,11 @@ class Body {
     const cases = casesOf(place.type);
     const by = 1 + below(9);
     const what = below(10);
-    if (cases.length > 1 && place.whole && what < 5) {
+    if (place.root.maybe && what < 6) {
+      const { name, type } = place.root;
+      const test = chance(50) ? ` && ${name}.kind === "${pick(cases)}"` : "";
+      this.lines.push(chance(40) ? `${indent}maybe${type}(ref ${name});` : `${indent}if (${name} !== null${test}) ${name}.x += ${by};`);
+    } else if (cases.length > 1 && place.whole && what < 5) {
       const kind = pick(cases);
       if (chance(30)) this.lines.push(`${indent}switch (${place.text}.kind) { case "${kind}": ${place.text}.${own(kind)} += ${by}; break; default: ${chance(50) ? `${place.text}.x += ${by}; ` : ""}break; }`);
       else if (chance(30)) this.lines.push(`${indent}if (${place.text}.kind !== "${kind}") ${place.text}.x += ${by};`);
@@ -170,7 +174,7 @@ class Body {
       this.lines.push(`${indent}${place.text}.${cases.length === 1 && chance(50) ? own(place.type) : "x"} += ${by};`);
     } else {
       const wanted = pick(Object.keys(unions).filter((name) => name === place.type).concat(cases.length === 1 ? [place.type] : []));
-      this.lines.push(`${indent}grow${wanted}(ref ${place.text});`);
+      this.lines.push(place.root.maybe ? `${indent}maybe${wanted}(ref ${place.root.name});` : `${indent}grow${wanted}(ref ${place.text});`);
     }
   }
 
@@ -180,11 +184,16 @@ class Body {
     if (what < 4) {
       const type = pick(types);
       const name = `v${this.count++}`;
+      if (casesOf(type).length > 0 && chance(25)) { // sempre com valor, porque n é 2
+        this.lines.push(`${indent}const ${name}: ${type} | null = n > 1 ? ${this.value(type)} : null;`);
+        this.names.push({ name, type, param: false, changes: false, maybe: true });
+        return;
+      }
       const changes = casesOf(type).length > 0 && chance(40);
       this.lines.push(`${indent}${changes ? "let" : "const"} ${name}: ${type} = ${this.value(type)};`);
       this.names.push({ name, type, param: false, changes });
     } else if (what < 6 && local.length > 0) {
-      const places = this.paths(local).filter((path) => casesOf(path.type).length > 0 && (path.root.changes || !path.whole));
+      const places = this.paths(local).filter((path) => casesOf(path.type).length > 0 && !path.root.maybe && (path.root.changes || !path.whole));
       if (places.length === 0) return;
       const place = pick(places);
       this.lines.push(`${indent}${place.text} = ${this.value(place.type)};`);
@@ -218,6 +227,7 @@ function digests(): string[] {
     lines.push(`function see${kind}(v: ${kind}): u64 { return u64(v.x) * 1000 + u64(v.${own(kind)}); }`);
     lines.push(`function grow${kind}(ref v: ${kind}): void { v.${own(kind)} += 1; }`);
   }
+  for (const name of [...kinds, ...Object.keys(unions)]) lines.push(`function maybe${name}(ref v: ${name} | null): void { if (v !== null) v.x += 1; }`);
   for (const [name, fields] of Object.entries(holders)) {
     lines.push(`function see${name}(v: ${name}): u64 { return ${Object.entries(fields).map(([field, type]) => see(`v.${field}`, type)).join(" + ")}; }`);
   }

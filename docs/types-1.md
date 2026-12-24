@@ -190,6 +190,7 @@ print(describe(ana));
 | `x.slice(...)` | Os de `x`, e no mínimo 1 |
 | `x!`, `(x)`, `c ? a : b` e `a ?? b` | Os de `x`, ou o menor entre `a` e `b` |
 
+- Um a menos ou a mais que "sem limite" continua sem limite.
 - Uma variável, `const`, `let` ou parâmetro, tem o menor entre tudo o que recebe, em qualquer ponto da função. Isso inclui o que é guardado a partir dela: `x.push(v)`, `x.fill(v)`, `x[i] = v` e `x.campo = v` contam como os níveis de `v` mais 1, e cada campo ou índice no caminho soma mais 1, como em `x.items.push(v)`.
 - Escrever em `x.campo` ou `x[i]`, chamar em `x` um método que altera, ou passar `ref x` exige 1 nível em `x`. Cada campo ou índice no caminho exige mais 1: `x[0].age = 3` exige 2. Se faltar, é `T0203`, e `related` aponta onde o valor só de leitura entrou.
 - Um parâmetro só de leitura pode ser devolvido e guardado em outro objeto ou vetor.

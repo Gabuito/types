@@ -46,6 +46,12 @@ test("aumento dentro da dispersão é inconclusivo, e a segunda medição decide
   assert.deepEqual(judge(entry(140)), [false]);
 });
 
+test("em um computador real, uma medida anterior basta", () => {
+  const on = (platform: string, item: Entry) => ({ ...item, platform });
+  assert.deepEqual(metrics([entry(50), entry(400)]), []);
+  assert.deepEqual(metrics([on("windows-x64", entry(50)), on("windows-x64", entry(400))]), ["tempo do binário, em vezes o C -O0"]);
+});
+
 test("instruções 5% acima bastam, e o aviso continua no commit seguinte", () => {
   assert.deepEqual(metrics([entry(100), entry(100, 1050)]), ["instruções"]);
   assert.deepEqual(metrics([entry(100), entry(100, 1050), entry(100, 1050)]), ["instruções"]);

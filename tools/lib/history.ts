@@ -1,4 +1,4 @@
-import { type Measure, type Results, implementations, median, typesTotals } from "./model.ts";
+import { type Measure, type Results, implementations, median, typesTotals, isDevice } from "./model.ts";
 
 // Uma linha de historico.jsonl: um commit da main em um sistema.
 export interface Entry {
@@ -97,10 +97,12 @@ export function findRegressions(entries: Entry[]): Regression[] {
       };
       const compareTime = (metric: string, implementation: string) => {
         const limit = 1.25;
+        // Um computador real mede raramente, então ali uma medida anterior já serve de base.
+        const minimum = isDevice(platform) ? 1 : 3;
         const now = timeRatio(latest, program, implementation);
         const range = timeRange(latest, program, implementation);
         const known = earlier.filter((entry) => timeRatio(entry, program, implementation) !== undefined);
-        if (now === undefined || !range || known.length < 3) return;
+        if (now === undefined || !range || known.length < minimum) return;
         const before = median(known.map((entry) => timeRatio(entry, program, implementation)!));
         if (now <= before * limit) return;
         const beforeHigh = median(known.map((entry) => timeRange(entry, program, implementation)![1]));

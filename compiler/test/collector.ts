@@ -1,6 +1,6 @@
 // O coletor em programas grandes: lixo com ciclos, memória que não cresce e uma lista longa.
 // Uso: node compiler/test/collector.ts [--wine] [--work PASTA]
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { compiler, exe, windows, wine, workFolder } from "./system.ts";
@@ -78,6 +78,11 @@ export function main(): void uses io.out {
 ];
 
 const folder = workFolder("collector");
+// No Wine e no Windows o pico de memória teria o do sistema junto. Um computador que recebe o kit
+// pode não ter o time, que a validação do host exige. Sem o pico, só a saída é conferida.
+const time = "/usr/bin/time";
+const measured = !windows && existsSync(time);
+if (!windows && !measured) console.log(`NÃO RODOU pico de memória: não há ${time}`);
 let failures = 0;
 for (const { name, peak, output, source } of programs) {
   const file = join(folder, "program.ty");
@@ -85,12 +90,11 @@ for (const { name, peak, output, source } of programs) {
   writeFileSync(file, source);
   const launch = (command: string[]) => run(wine ? [...wine.prefix, wine.loader, ...command] : command, "", { timeoutMs: 600_000 });
   const built = launch([compiler, "build", file, "-o", binary]);
-  // No Wine e no Windows o pico de memória teria o do sistema junto: só a saída é conferida.
-  const result = built.exit !== 0 ? built : windows ? launch([binary]) : run(["/usr/bin/time", "-f", "%M", binary], "", { timeoutMs: 600_000 });
-  const used = windows ? 0 : Number(result.stderr);
+  const result = built.exit !== 0 ? built : !measured ? launch([binary]) : run([time, "-f", "%M", binary], "", { timeoutMs: 600_000 });
+  const used = !measured ? 0 : Number(result.stderr);
   const good = result.exit === 0 && result.stdout === output && used <= peak;
   if (!good) failures++;
-  console.log(`${good ? "ok" : "FALHOU"} ${name}: ${(result.ms / 1000).toFixed(1)} s${windows ? "" : `, pico de ${(used / 1024).toFixed(0)} MiB de até ${peak / 1024}`}`);
+  console.log(`${good ? "ok" : "FALHOU"} ${name}: ${(result.ms / 1000).toFixed(1)} s${!measured ? "" : `, pico de ${(used / 1024).toFixed(0)} MiB de até ${peak / 1024}`}`);
   if (!good) console.log(`  ${JSON.stringify([result.exit ?? result.failure, result.stdout.slice(0, 200), result.stderr.slice(0, 300)])}`);
 }
 rmSync(folder, { recursive: true, force: true });

@@ -41,6 +41,9 @@ for (const [target, compiler] of [
 ] satisfies [Target, string][]) {
   mkdirSync(join(out, "build", target), { recursive: true });
   cpSync(join(root, "build", target, compiler), join(out, "build", target, compiler));
+  // O código do compilador, que os testes dele também compilam.
+  const stage = join("build", "stages", target.replace("-x64", ""), "types.ty");
+  cpSync(join(root, stage), join(out, stage));
   const folder = join(out, "references", target);
   mkdirSync(folder, { recursive: true });
   for (const program of names(join(root, "tests", "programs"))) {

@@ -457,7 +457,8 @@ function withoutPaths(value: unknown): unknown {
 
 // No host, quem roda estes testes é compiler/test.sh, chamado por tools/validate.ts.
 function testCompiler(): NonNullable<Results["compilerTests"]> {
-  const commands = [["programs"], ["host", "--partial"], ["fuzz", "--seed", "1", "--count", "300"]];
+  const commands = [["programs"], ["host", "--partial"], ["fuzz", "--seed", "1", "--count", "300"],
+    ["fuzz-managed", "--seed", "1", "--count", "300"], ["numbers"], ["collector"]];
   return commands.flatMap(([name, ...args]) => {
     console.error(`testes do compilador: ${name}`);
     const file = join(root, "compiler", "test", `${name}.js`);

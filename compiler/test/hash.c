@@ -10,7 +10,7 @@
 #include <sys/mman.h>
 #endif
 typedef uint64_t u64;
-enum { HASH_NUMBER = MANAGED_CODE + MANAGED_FUNCTIONS - 2, HASH_TEXT };
+enum { HASH_NUMBER = MANAGED_CODE + MANAGED_FUNCTIONS - 9, HASH_TEXT };
 typedef struct { u64 length, kind; unsigned char bytes[64]; } Text;
 
 static const u64 vectors[64] = {

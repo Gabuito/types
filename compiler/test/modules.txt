@@ -931,3 +931,23 @@ types build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-allo
 types run   [file.ty] [--debug-alloc]
 types signatures [file.ty] [--json]
 Without a file, they use the project of the current folder, which has a types.json.
+=== textos, comentários e modelos com cara de import
+//// main.ty
+// import { x } from "./no.ty";
+/* export { x } from "./no.ty"; */
+import { a } from /* ; from "./no.ty" */
+  // aqui
+  "./b.ty";
+import{b}from"./\x62.ty";
+export function main(): void uses io.out {
+  const s = "import { x } from \"./no.ty\";";
+  print(`${s.length} ${`} from "./no.ty" ${a} { `} from "./no.ty"`);
+  print(b);
+}
+export { a as z } from "./b.ty";
+//// b.ty
+export const a: string = "a";
+export const b: u8 = 7;
+--- 0
+28 } from "./no.ty" a {  from "./no.ty"
+7

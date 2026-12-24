@@ -457,15 +457,16 @@ function withoutPaths(value: unknown): unknown {
 
 // No host, quem roda estes testes é compiler/test.sh, chamado por tools/validate.ts.
 function testCompiler(): NonNullable<Results["compilerTests"]> {
-  const commands = [["programs"], ["host"], ["fuzz", "--seed", "1", "--count", "300"]];
-  return commands.map(([name, ...args]) => {
+  const commands = [["programs"], ["host", "--partial"], ["fuzz", "--seed", "1", "--count", "300"]];
+  return commands.flatMap(([name, ...args]) => {
     console.error(`testes do compilador: ${name}`);
     const file = join(root, "compiler", "test", `${name}.js`);
     const folder = join(work, `compiler-${name}`);
     const outcome = run([process.execPath, file, ...args, "--work", folder], "", { timeoutMs: 1_200_000 });
     const text = (outcome.stdout + outcome.stderr).trim();
     const ok = !outcome.failure && outcome.exit === 0;
-    return { name: name!, ok, detail: ok ? text : `${outcome.failure ?? ""} ${text}`.trim().slice(0, 4000) };
+    const skipped = [...text.matchAll(/^NÃO RODOU (.+?): (.+)$/gm)].map(([, check, reason]) => ({ name: `${name}, ${check}`, ok: null, detail: reason! }));
+    return [{ name: name!, ok, detail: ok ? text : `${outcome.failure ?? ""} ${text}`.trim().slice(0, 4000) }, ...skipped];
   });
 }
 
@@ -497,7 +498,7 @@ const results = withoutPaths({
   ),
   problems: [
     ...findProblems(checks, applicable),
-    ...(compilerTests ?? []).filter((item) => !item.ok).map(({ name, detail }) => `testes do compilador, ${name}: ${detail}`),
+    ...(compilerTests ?? []).filter((item) => item.ok === false).map(({ name, detail }) => `testes do compilador, ${name}: ${detail}`),
   ],
 }) as Results;
 

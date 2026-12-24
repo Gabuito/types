@@ -60,7 +60,7 @@ Quando uma verificação passa pela primeira vez, o comparador pede para incluí
 3. compara no Linux e depois no Wine, com 30 rodadas de medição;
 4. grava o resultado em `commits/COMMIT/` na branch [`historico`](../../../tree/historico), aprovado ou não.
 
-O resultado é **Reprovado**, **Pode juntar, com a Types pendente**, quando nada falhou mas alguma verificação não rodou, ou **Aprovado**, quando todas passaram.
+O resultado é **Reprovado**, **Pode juntar, com a Types pendente**, quando nada falhou mas alguma verificação não rodou, contando os testes do compilador em outro computador, ou **Aprovado**, quando todas passaram.
 
 Um PR só entra na `main` se o último commit dele não estiver reprovado e a branch contiver a `main` atual. Depois de juntar, rode o comando de novo na `main`: como os arquivos são os mesmos, ele reaproveita o resultado e atualiza o histórico e os gráficos.
 
@@ -68,7 +68,7 @@ Um PR só entra na `main` se o último commit dele não estiver reprovado e a br
 
 O host não tem nenhum dos dois, então eles são testados em um computador real, com os binários que a validação já testou em `build/`:
 
-1. No host, `node tools/kit.ts PASTA` monta uma pasta com o compilador, os testes, as referências em C já compiladas, o comparador em JavaScript e os testes próprios do compilador que funcionam fora do host.
+1. No host, `node tools/kit.ts PASTA` monta uma pasta com o compilador, os testes, as referências em C já compiladas, o comparador em JavaScript e os testes próprios do compilador que funcionam fora do host. Uma verificação que o disco ou o sistema de lá não permite fazer aparece como "não rodou", com o motivo. No host, ela é obrigatória.
 2. Lá, com Node 20.11 ou mais novo e nada mais, `node tools/compare.js --rounds 30`. Tudo é gravado dentro da pasta. O WSL é reconhecido sozinho, e o resultado avisa quando a pasta está em um disco do Windows, que deixa a partida dos programas mais lenta.
 3. No host, `node tools/record.ts results.json` acrescenta o resultado ao registro do commit.
 

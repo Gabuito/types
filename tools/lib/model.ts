@@ -37,8 +37,8 @@ export interface Results {
   // O que pode ter mudado as medidas.
   notes: string[];
   checks: Check[];
-  // Testes próprios do compilador, que só rodam aqui na pasta montada por tools/kit.ts.
-  compilerTests?: { name: string; ok: boolean; detail: string }[];
+  // Testes próprios do compilador, que só rodam aqui na pasta montada por tools/kit.ts. "ok" é null no que não rodou.
+  compilerTests?: { name: string; ok: boolean | null; detail: string }[];
   measures: Measure[];
   // Segunda medição dos programas em que o ruído não deixou concluir se houve regressão.
   remeasures?: Measure[];

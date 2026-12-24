@@ -17,12 +17,16 @@ export interface Validation {
   results: Results[];
 }
 
+const skippedTests = (results: Results) => (results.compilerTests ?? []).filter((item) => item.ok === null);
+
 // "Aprovado" só quando toda verificação da Types passou de fato.
 export function verdict({ approved, results }: Validation): string {
   if (!approved) return "Reprovado";
   const totals = results.map((result) => typesTotals(result.checks));
   const passed = totals.reduce((sum, item) => sum + item.pass, 0);
   const all = totals.reduce((sum, item) => sum + item.total, 0);
+  const skipped = results.flatMap(skippedTests).length;
+  if (passed === all && skipped > 0) return `Pode juntar, com ${skipped} dos testes do compilador sem rodar`;
   return passed === all ? "Aprovado" : `Pode juntar, com a Types pendente (${passed} de ${all} verificações passaram)`;
 }
 
@@ -52,7 +56,7 @@ export function withDevice(validation: Validation, results: Results[]): Validati
     }
     const name = `Comparação no ${system(result.platform)}`;
     const ok = result.problems.length === 0;
-    return { result, step: { name, ok, detail: ok ? "em outro computador" : result.problems.join("; ") } };
+    return { result, step: { name, ok, detail: ok ? ["em outro computador", ...skippedTests(result).map((item) => `não rodou: ${item.name}`)].join("; ") : result.problems.join("; ") } };
   });
   const steps = validation.steps.filter((item) => !added.some(({ step }) => step.name === item.name));
   steps.push(...added.map(({ step }) => step));

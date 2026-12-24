@@ -77,7 +77,18 @@ check("limite: aninhamento", main(`print(${"(".repeat(100_000)}true${")".repeat(
 check("limite: blocos aninhados", main("{".repeat(100_000) + "}".repeat(100_000)), 3);
 check("limite: negações", main(`print(${"!".repeat(100_000)}true);`), 3);
 check("limite: else if", main(`const a: u32 = 1; if (a === 0) { }${" else if (a === 0) { }".repeat(100_000)}`), 3);
+check("limite: 64 erros", `${list(62, (i) => `class E${i} extends Error {}\n`)}${main("")}`, 3);
+check("limite: nomes", `${list(40000, (i) => `const c${i}: u8 = 0;\n`)}${main("")}`, 3);
+check("limite: dígitos", main(`const a: f64 = 0.${"123456789".repeat(5)};`), 3);
+check("limite: desvios em uma função", main(`let a: u32 = 0; ${"if (a < 9) { a += 1; } ".repeat(70000)}`), 3);
+check("limite: arquivo", `${main("")}${" ".repeat(4 * 1024 * 1024)}`, 3);
+check("quase 4 MB", `${main('print("oi");')}${"// comentário\n".repeat(270_000)}`, 0, "oi\n");
 check("arquivo vazio", "", 1);
+
+// O estouro de pilha encerra o processo, sem código definido.
+writeFileSync(join(folder, "deep.ty"), `function f(n: u64): u64 { return f(n + 1) + 1; }\n${main("print(f(0));")}`);
+const overflow = launch([compiler, "run", join(folder, "deep.ty")]);
+expect("estouro de pilha", [overflow.stdout, overflow.exit === 0], ["", false]);
 
 // ---------------------------------------------------------------- comando
 

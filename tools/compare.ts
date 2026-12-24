@@ -411,6 +411,8 @@ function checkRejected(name: string): void {
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
+// "types0 run" grava ali um arquivo temporário no Windows; assim nada sai da pasta de trabalho.
+if (process.platform === "win32") process.env["TMP"] = process.env["TEMP"] = work;
 
 const wanted = options.program;
 const programs = names(join(tests, "programs")).filter((name) => !wanted || wanted.includes(name));
@@ -453,13 +455,29 @@ function withoutPaths(value: unknown): unknown {
   return text;
 }
 
+// No host, quem roda estes testes é compiler/test.sh, chamado por tools/validate.ts.
+function testCompiler(): NonNullable<Results["compilerTests"]> {
+  const commands = [["programs"], ["host"], ["fuzz", "--seed", "1", "--count", "300"]];
+  return commands.map(([name, ...args]) => {
+    console.error(`testes do compilador: ${name}`);
+    const file = join(root, "compiler", "test", `${name}.js`);
+    const folder = join(work, `compiler-${name}`);
+    const outcome = run([process.execPath, file, ...args, "--work", folder], "", { timeoutMs: 1_200_000 });
+    const text = (outcome.stdout + outcome.stderr).trim();
+    const ok = !outcome.failure && outcome.exit === 0;
+    return { name: name!, ok, detail: ok ? text : `${outcome.failure ?? ""} ${text}`.trim().slice(0, 4000) };
+  });
+}
+
 const kitCommit = join(root, "COMMIT");
 const notes: string[] = [];
 if (wsl && [root, out].some((folder) => folder.startsWith("/mnt/"))) {
   notes.push("Os arquivos estavam em um disco do Windows, o que pode aumentar o tempo de partida de cada programa.");
 }
 
-const version = compiler ? compile(["--version"]) : null;
+const compilerTests = compiler && !wanted && existsSync(kitCommit) ? testCompiler() : undefined;
+
+const sha256 = compiler && createHash("sha256").update(readFileSync(compiler)).digest("hex");
 const results = withoutPaths({
   commit: existsSync(kitCommit)
     ? readFileSync(kitCommit, "utf8").trim()
@@ -468,15 +486,19 @@ const results = withoutPaths({
   platform,
   // O modelo do computador de uma pessoa não precisa ser público.
   machine: isDevice(platform) ? "um computador real" : (cpus()[0]?.model ?? "?"),
-  compiler: version && (version.exit === 0 ? version.stdout.trim() : "sem versão"),
-  compilerSha256: compiler && createHash("sha256").update(readFileSync(compiler)).digest("hex"),
+  compiler: sha256 && `types0 com SHA-256 ${sha256.slice(0, 12)}`,
+  compilerSha256: sha256,
   node: process.version,
   notes,
   checks,
+  compilerTests,
   measures: measures.sort(
     (a, b) => implementations.indexOf(a.implementation) - implementations.indexOf(b.implementation),
   ),
-  problems: findProblems(checks, applicable),
+  problems: [
+    ...findProblems(checks, applicable),
+    ...(compilerTests ?? []).filter((item) => !item.ok).map(({ name, detail }) => `testes do compilador, ${name}: ${detail}`),
+  ],
 }) as Results;
 
 const summary = summarize(results);

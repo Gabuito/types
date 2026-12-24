@@ -22,6 +22,7 @@ mkdirSync(out, { recursive: true });
 writeFileSync(join(out, "COMMIT"), `${git("rev-parse", "HEAD")}\n`);
 cpSync(join(root, "package.json"), join(out, "package.json"));
 cpSync(join(root, "tests"), join(out, "tests"), { recursive: true });
+cpSync(join(root, "compiler", "test"), join(out, "compiler", "test"), { recursive: true });
 cpSync(join(root, "tools", "compare.ts"), join(out, "tools", "compare.ts"));
 cpSync(join(root, "tools", "lib"), join(out, "tools", "lib"), { recursive: true });
 

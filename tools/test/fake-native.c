@@ -32,7 +32,6 @@ int main(int argc, char **argv) {
 #endif
   if (strstr(argv[0], "crash")) __builtin_trap();
   if (argc == 1) return program();
-  if (strcmp(argv[1], "--version") == 0) return puts("falso nativo") < 0;
   int bad = 0;
   for (int i = 2; i < argc; i++) bad |= strstr(argv[i], "bad.ty") != NULL;
   if (strcmp(argv[1], "run") == 0) return bad ? 103 : program();

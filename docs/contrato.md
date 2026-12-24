@@ -68,8 +68,8 @@ Um PR só entra na `main` se o último commit dele não estiver reprovado e a br
 
 O host não tem nenhum dos dois, então eles são testados em um computador real, com os binários que a validação já testou em `build/`:
 
-1. No host, `node tools/kit.ts PASTA` monta uma pasta com o compilador, os testes, as referências em C já compiladas e o comparador em JavaScript.
-2. Lá, com Node 20.11 ou mais novo e nada mais, `node tools/compare.js --rounds 30`. O WSL é reconhecido sozinho; copie a pasta para dentro dele, porque um disco do Windows deixa a partida dos programas mais lenta.
+1. No host, `node tools/kit.ts PASTA` monta uma pasta com o compilador, os testes, as referências em C já compiladas, o comparador em JavaScript e os testes próprios do compilador que funcionam fora do host.
+2. Lá, com Node 20.11 ou mais novo e nada mais, `node tools/compare.js --rounds 30`. Tudo é gravado dentro da pasta. O WSL é reconhecido sozinho, e o resultado avisa quando a pasta está em um disco do Windows, que deixa a partida dos programas mais lenta.
 3. No host, `node tools/record.ts results.json` acrescenta o resultado ao registro do commit.
 
 O registro recusa um compilador diferente do validado e qualquer caminho da máquina. "Windows", "WSL" e "Windows (Wine)" aparecem sempre separados.

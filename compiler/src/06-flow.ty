@@ -19,7 +19,7 @@ function flowProgram(ref m: Compiler): void throws Limit {
 }
 
 // Adds the current path to a join, if it can be reached.
-function joinAdd(ref m: Compiler, ref join: Join): void throws Limit {
+function joinAdd(ref m: Compiler, ref join: Join): void {
   if (m.reached === 0) {
     return;
   }
@@ -57,10 +57,10 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
   m.freed = 0;
   m.trail = null;
   m.reached = 1;
-  m.region = 0;
   m.tryErrors = null;
   m.thrownHere = 0;
   m.breaks = null;
+  m.continues = null;
   m.bits = 0;
   // what may leave the function: a contract, or anything if there is none
   const anything: u64 = 0xffffffffffffffff;
@@ -87,7 +87,6 @@ function flowDeclare(ref m: Compiler, ref symbol: Symbol): void throws Limit {
       try limit(ref m, LIMIT_OWN);
     }
     symbol.bit = m.bits;
-    symbol.region = m.region;
     m.bits += 1;
   }
 }
@@ -151,7 +150,7 @@ function flowStatement(ref m: Compiler, ref n: Node): void throws Limit {
   } else {
     if (kind === S_RETURN && a !== null) {
       if (a.kind === E_NAME) {
-        try consume(ref m, ref a, false, true);
+        try consume(ref m, ref a, false);
       } else {
         try flowExpression(ref m, ref a);
       }
@@ -164,7 +163,10 @@ function flowStatement(ref m: Compiler, ref n: Node): void throws Limit {
     } else if (kind === S_BREAK) {
       const target = m.breaks!;
       target.hit = 1; // counts even where it is never reached
-      try joinAdd(ref m, ref target);
+      joinAdd(ref m, ref target);
+    } else if (kind === S_CONTINUE) {
+      const target = m.continues!;
+      joinAdd(ref m, ref target);
     }
     m.reached = 0;
   }
@@ -188,7 +190,7 @@ function flowIf(ref m: Compiler, ref n: Node): void throws Limit {
   const trail = m.trail;
   const yes = n.second!;
   try flowStatement(ref m, ref yes);
-  try joinAdd(ref m, ref join);
+  joinAdd(ref m, ref join);
   m.reached = reached;
   m.used = used;
   m.freed = freed;
@@ -197,7 +199,7 @@ function flowIf(ref m: Compiler, ref n: Node): void throws Limit {
   if (no !== null) {
     try flowStatement(ref m, ref no);
   }
-  try joinAdd(ref m, ref join);
+  joinAdd(ref m, ref join);
   const release: u64 = joinEnd(ref m, join);
   n.mask = release;
 }
@@ -208,6 +210,8 @@ function keepUntried(ref m: Compiler, errors: u64): void {
   const f = m.func!;
   if (target !== null) {
     target.untried = target.untried | errors;
+    const thrown = target.thrown;
+    joinAdd(ref m, ref thrown);
   } else if ((errors & ~m.throwsMask) !== 0) {
     f.vague = true;
   }
@@ -232,6 +236,8 @@ function mayThrow(ref m: Compiler, errors: u64, n: Node): void {
   if (target !== null) {
     checkSameHere(ref m, target.errors, errors, n.at);
     target.errors = target.errors | errors;
+    const thrown = target.thrown;
+    joinAdd(ref m, ref thrown);
   } else if ((errors & ~m.throwsMask) !== 0) {
     const undeclared: u64 = errors & ~m.throwsMask;
     const name: u64 = m.func!.name;
@@ -255,62 +261,110 @@ function flowLoop(ref m: Compiler, ref n: Node): void throws Limit {
   if (first !== null) {
     try flowStatement(ref m, ref first);
   }
-  // nothing declared outside can be consumed inside, so the state at the exit is the state at
-  // the entry
+  const inside: u64 = m.bits;
   const reached: u64 = m.reached;
   const used: u64 = m.used;
   const freed: u64 = m.freed;
   const trail = m.trail;
   const outer = m.breaks;
-  const target = blankJoin();
-  m.breaks = target;
-  m.region += 1;
+  const around = m.continues;
+  const exits = blankJoin();
+  const rounds = blankJoin();
+  m.breaks = exits;
+  m.continues = rounds;
+  // without an end condition, only a break leaves the loop
   const condition = n.second;
+  const endless: boolean = condition === null || (condition.kind === E_BOOLEAN && condition.value !== 0);
   if (condition !== null) {
     try flowExpression(ref m, ref condition);
   }
+  if (!endless) {
+    joinAdd(ref m, ref exits);
+  }
   const body = n.body!;
   try flowStatement(ref m, ref body);
-  // the step runs after a `continue` or the end of the body, which consumed nothing from outside:
-  // what a `return` consumed does not count
-  m.reached = 1;
-  m.used = used;
-  m.freed = freed;
-  m.trail = trail;
+  joinAdd(ref m, ref rounds);
+  joinEnd(ref m, rounds);
   const step = n.third;
-  if (step !== null) {
+  if (step !== null && rounds.any !== 0) {
     try flowStatement(ref m, ref step);
+  } else if (step !== null) { // no path comes here: it is only checked, as if the loop started here
+    m.reached = 1;
+    m.used = used;
+    m.freed = freed;
+    m.trail = trail;
+    const errors = m.tryErrors;
+    const kept = errors === null ? null : errors.thrown;
+    if (errors !== null) {
+      errors.thrown = blankJoin();
+    }
+    try flowStatement(ref m, ref step);
+    if (errors !== null) {
+      errors.thrown = kept!;
+    }
+    m.reached = 0;
   }
-  m.region -= 1;
+  flowBack(ref m, used, inside);
   m.breaks = outer;
-  m.used = used;
-  m.freed = freed;
-  m.trail = trail;
-  // without an end condition, only a break leaves the loop
-  const endless: boolean = condition === null || (condition.kind === E_BOOLEAN && condition.value !== 0);
-  m.reached = endless ? reached & target.hit : reached;
+  m.continues = around;
+  leaveLoop(ref m, ref n, exits);
+  if (exits.any === 0) {
+    m.reached = reached & exits.hit;
+    m.used = used;
+    m.freed = freed;
+    m.trail = trail;
+  }
   forgetFrom(ref m, bits);
+}
+
+// The variables that this path consumed since the start of the loop, where they were not. The loop
+// goes back there, and would find them consumed.
+function flowBack(ref m: Compiler, used: u64, bits: u64): void {
+  if (m.reached === 0) {
+    return;
+  }
+  const outside: u64 = bits < 64 ? (1 << bits) - 1 : 0xffffffffffffffff;
+  const consumed: u64 = m.used & ~used & outside;
+  for (let bit: u64 = 0; bit < bits && consumed >> bit !== 0; bit++) {
+    if ((consumed >> bit & 1) !== 0) {
+      const trail = lastConsumed(ref m, bit);
+      const symbol = trail === null ? null : trail.symbol;
+      if (symbol !== null && !symbol.broken) {
+        relate(ref m, symbol);
+        describe(ref m, 414, trail!.at, "%1n is declared outside of this loop, which goes on after this and would find it consumed", symbol.name, 0, 0);
+        symbol.broken = true;
+        keepRejection(ref m);
+      }
+    }
+  }
+}
+
+function leaveLoop(ref m: Compiler, ref n: Node, exits: Join): void {
+  const release: u64 = joinEnd(ref m, exits);
+  n.mask = release;
 }
 
 function flowEach(ref m: Compiler, ref n: Node): void throws Limit {
   const array = n.first!;
   try flowExpression(ref m, ref array);
-  const reached: u64 = m.reached;
+  const bits: u64 = m.bits;
   const used: u64 = m.used;
-  const freed: u64 = m.freed;
-  const trail = m.trail;
   const outer = m.breaks;
-  const target = blankJoin();
-  m.breaks = target;
-  m.region += 1;
+  const around = m.continues;
+  const exits = blankJoin();
+  const rounds = blankJoin();
+  joinAdd(ref m, ref exits);
+  m.breaks = exits;
+  m.continues = rounds;
   const body = n.body!;
   try flowStatement(ref m, ref body);
-  m.region -= 1;
+  joinAdd(ref m, ref rounds);
+  joinEnd(ref m, rounds);
+  flowBack(ref m, used, bits);
   m.breaks = outer;
-  m.used = used;
-  m.freed = freed;
-  m.trail = trail;
-  m.reached = reached;
+  m.continues = around;
+  leaveLoop(ref m, ref n, exits);
+  forgetFrom(ref m, bits);
 }
 
 function flowSwitch(ref m: Compiler, ref n: Node): void throws Limit {
@@ -338,7 +392,7 @@ function flowSwitch(ref m: Compiler, ref n: Node): void throws Limit {
   const otherwise = n.third;
   if (otherwise !== null) { // else the cases are all there are
     try flowStatement(ref m, ref otherwise);
-    try joinAdd(ref m, ref join);
+    joinAdd(ref m, ref join);
   }
   m.breaks = outer;
   const release: u64 = joinEnd(ref m, join);
@@ -355,21 +409,36 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
   const freed: u64 = m.freed;
   const trail = m.trail;
   m.tryErrors = errors;
-  m.region += 1;
   const block = n.first!;
   try flowStatement(ref m, ref block);
-  m.region -= 1;
   m.tryErrors = outerTry;
-  try joinAdd(ref m, ref join);
-  m.breaks = join; // break leaves the switch
+  joinAdd(ref m, ref join);
+  // the paths that come to the `catch` meet there. If none does, it is only checked, as if the
+  // `try` started there.
+  const thrown = errors.thrown;
+  const arrives: boolean = thrown.any !== 0;
+  const nowhere = blankJoin();
+  const around = m.continues;
+  const kept = outerTry === null ? null : outerTry.thrown;
+  if (!arrives) {
+    thrown.used = used;
+    thrown.freed = freed;
+    thrown.trail = trail;
+    m.continues = nowhere;
+    if (outerTry !== null) {
+      outerTry.thrown = blankJoin();
+    }
+  }
+  const cases = arrives ? join : nowhere;
+  m.breaks = cases; // break leaves the switch
 
   let left: u64 = errors.errors; // errors still without a case
   let unknown: boolean = false; // some label is of no error
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
-    m.reached = reached; // a case starts as the try block did
-    m.used = used;
-    m.freed = freed;
-    m.trail = trail;
+    m.reached = reached;
+    m.used = thrown.used;
+    m.freed = thrown.freed;
+    m.trail = thrown.trail;
     for (let label: Node | null = clause.first; label !== null; label = label.next) {
       if (label.extra === 0) {
         unknown = true;
@@ -396,13 +465,18 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
       describe(ref m, 506, clause.at, "this `case` must end with `break`, `return`, `throw` or `continue`: it cannot go on to the next", 0, 0, 0);
       keepRejection(ref m);
     }
-    try joinAdd(ref m, ref join); // an empty last case just ends the switch
+    joinAdd(ref m, ref cases); // an empty last case just ends the switch
   }
   if (left !== 0 && !unknown) {
     describe(ref m, 504, n.op, "this `switch` needs a `case` for %1e", left, 0, 0);
     keepRejection(ref m);
   }
   m.breaks = outerBreak;
+  m.continues = around;
+  if (outerTry !== null) {
+    outerTry.thrown = kept!;
+  }
+  n.note = thrown.used & ~used; // an argument of a call not made yet still has its value there
   const release: u64 = joinEnd(ref m, join);
   n.mask = release;
 }
@@ -418,31 +492,48 @@ function ownBit(m: Compiler, n: Node): u64 {
 // Where the variable was consumed on some path that leads here, which the message will show.
 function consumedAt(ref m: Compiler, n: Node, freed: boolean): u64 {
   const symbol = symbolOf(n)!;
+  const trail = consumption(ref m, symbol.bit, freed);
+  if (trail === null) {
+    return 0;
+  }
+  m.relatedAt = trail.at;
+  m.relatedName = symbol.name;
+  m.related = freed ? RELATED_FREED : RELATED_MOVED;
+  return trail.at;
+}
+
+function lastConsumed(ref m: Compiler, bit: u64): Trail | null {
+  const freed = consumption(ref m, bit, true);
+  return freed === null ? consumption(ref m, bit, false) : freed;
+}
+
+// The last place where the variable with this bit was freed, or moved, on some path that leads here.
+function consumption(ref m: Compiler, bit: u64, freed: boolean): Trail | null {
+  m.searches++;
+  const search: u64 = m.searches;
   let trail: Trail | null = m.trail;
   let pending: Trail | null = null;
   while (trail !== null || pending !== null) {
-    if (trail === null || trail.seen) {
+    if (trail === null || trail.seen === search) {
       if (pending === null) {
-        return 0;
+        return null;
       }
       trail = pending.other;
       pending = pending.pending;
       continue;
     }
-    if (trail.symbol === symbol && trail.freed === freed) {
-      m.relatedAt = trail.at;
-      m.relatedName = symbol.name;
-      m.related = freed ? RELATED_FREED : RELATED_MOVED;
-      return trail.at;
+    const symbol = trail.symbol;
+    if (symbol !== null && symbol.bit === bit && trail.freed === freed) {
+      return trail;
     }
-    trail.seen = true;
+    trail.seen = search;
     if (trail.other !== null) {
       trail.pending = pending;
       pending = trail;
     }
     trail = trail.previous;
   }
-  return 0;
+  return null;
 }
 
 // An own variable must still be valid.
@@ -468,7 +559,7 @@ function keepOwned(ref m: Compiler, ref n: Node): void {
 }
 
 // The variable is moved, freed or returned.
-function consume(ref m: Compiler, ref n: Node, frees: boolean, returns: boolean): void throws Limit {
+function consume(ref m: Compiler, ref n: Node, frees: boolean): void throws Limit {
   const bit: u64 = ownBit(m, n);
   if (bit === NONE) {
     return;
@@ -480,13 +571,6 @@ function consume(ref m: Compiler, ref n: Node, frees: boolean, returns: boolean)
     return;
   }
   useName(ref m, ref n);
-  if (!returns && !symbolOf(n)!.broken && symbolOf(n)!.region !== m.region) {
-    const symbol = symbolOf(n)!;
-    relate(ref m, symbol);
-    describe(ref m, 414, n.at, "%1n is declared outside of this loop or `try`, so it cannot be consumed inside", n.value, 0, 0);
-    keepOwned(ref m, ref n);
-    return;
-  }
   if (m.reached !== 0) {
     const trail = blankTrail();
     trail.previous = m.trail;
@@ -561,10 +645,10 @@ function flowExpression(ref m: Compiler, ref n: Node): void throws Limit {
     const a7 = a!;
     try flowExpression(ref m, ref a7);
     const join = blankJoin();
-    try joinAdd(ref m, ref join);
+    joinAdd(ref m, ref join);
     const b5 = b!;
     try flowExpression(ref m, ref b5);
-    try joinAdd(ref m, ref join);
+    joinAdd(ref m, ref join);
     flowMeet(ref m, ref n, join);
   } else if (kind === E_CHOOSE) {
     const a8 = a!;
@@ -575,13 +659,13 @@ function flowExpression(ref m: Compiler, ref n: Node): void throws Limit {
     const trail = m.trail;
     const b6 = b!;
     try flowExpression(ref m, ref b6);
-    try joinAdd(ref m, ref join);
+    joinAdd(ref m, ref join);
     m.used = used;
     m.freed = freed;
     m.trail = trail;
     const c = n.third!;
     try flowExpression(ref m, ref c);
-    try joinAdd(ref m, ref join);
+    joinAdd(ref m, ref join);
     flowMeet(ref m, ref n, join);
   } else { // one part
     const a9 = a!;
@@ -645,7 +729,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
     const argument = call.first!.first;
     if (name === W_FREE && argument!.kind === E_NAME) {
       const freed = argument!;
-      try consume(ref m, ref freed, true, false);
+      try consume(ref m, ref freed, true);
     } else {
       const argument2 = argument!;
       try flowExpression(ref m, ref argument2);
@@ -671,7 +755,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
       const value = argument.first;
       if ((parameter!.type & TY_MODE) === TY_OWN && value!.kind === E_NAME) {
         const moved = value!;
-        try consume(ref m, ref moved, false, false);
+        try consume(ref m, ref moved, false);
       } else {
         const value2 = value!;
         try flowExpression(ref m, ref value2);

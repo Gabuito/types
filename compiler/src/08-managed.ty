@@ -651,6 +651,8 @@ function generateEach(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
   try jumpIf(ref m, ref c, CC_C, start);
   bind(ref m, end);
   m.loop = outer;
+  const mask: u64 = n.mask;
+  freeMask(ref m, ref c, mask);
 }
 
 // ---------------------------------------------------------------- switch

@@ -260,7 +260,6 @@ interface Symbol {
   kind: u64;
   type: u64;
   constant: u64; // 1 = cannot be assigned, and CONST_PARAMETER because it is an array parameter
-  region: u64; // loops and try blocks around the declaration
   weight: u64; // estimated uses, for register allocation
   previous: Symbol | null; // previous symbol in scope
   next: Symbol | null; // next symbol of the same function
@@ -293,7 +292,6 @@ function blankSymbol(): Symbol {
     kind: 0,
     type: 0,
     constant: 0,
-    region: 0,
     weight: 0,
     previous: null,
     next: null,
@@ -739,7 +737,7 @@ interface Trail {
   symbol: Symbol | null;
   at: u64;
   freed: boolean;
-  seen: boolean;
+  seen: u64; // the last search that came here
   pending: Trail | null; // links the paths still to search
 }
 
@@ -750,7 +748,7 @@ function blankTrail(): Trail {
     symbol: null,
     at: 0,
     freed: false,
-    seen: false,
+    seen: 0,
     pending: null,
   };
 }
@@ -759,12 +757,14 @@ function blankTrail(): Trail {
 interface ErrorScope {
   errors: u64;
   untried: u64; // those of something without `try`, which was told
+  thrown: Join; // the paths that go to the `catch`
 }
 
 function blankErrorScope(): ErrorScope {
   return {
     errors: 0,
     untried: 0,
+    thrown: blankJoin(),
   };
 }
 
@@ -920,9 +920,10 @@ interface Compiler {
   used: u64; // flow: own variables already consumed, one bit each
   freed: u64; // those consumed by free, to tell the errors apart
   reached: u64; // 1 if the path can be reached
-  region: u64;
+  searches: u64; // of where a variable was consumed
   tryErrors: ErrorScope | null; // where to collect the errors of the try block
   breaks: Join | null;
+  continues: Join | null;
   bits: u64;
   throwsMask: u64; // what may leave the function
   usesMask: u64;
@@ -1091,9 +1092,10 @@ function blankCompiler(): Compiler {
     used: 0,
     freed: 0,
     reached: 0,
-    region: 0,
+    searches: 0,
     tryErrors: null,
     breaks: null,
+    continues: null,
     bits: 0,
     throwsMask: 0,
     usesMask: 0,

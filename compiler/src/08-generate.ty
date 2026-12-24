@@ -1064,6 +1064,8 @@ function generateLoop(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
   }
   bind(ref m, end);
   m.loop = outer;
+  const mask: u64 = n.mask;
+  freeMask(ref m, ref c, mask);
   leaveScope(ref m, ref c, chain);
 }
 
@@ -1107,6 +1109,15 @@ function generateTry(ref m: Compiler, c: ref u8[], ref n: Node): void throws Lim
   try jump(ref m, ref c, end);
 
   bind(ref m, caught);
+  const consumed: u64 = n.note;
+  if (consumed !== 0) { // on some paths that come here
+    const slot: u64 = newSlot(ref m);
+    operandFrame(ref m, slot);
+    encode(ref m, ref c, 0x89, RDX, 0);
+    freeMask(ref m, ref c, consumed);
+    operandFrame(ref m, slot);
+    encode(ref m, ref c, 0x8b, RDX, 0);
+  }
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
     const start: u64 = try newLabel(ref m);
     clause.extra = start;

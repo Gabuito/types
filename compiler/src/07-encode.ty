@@ -17,7 +17,6 @@ const RAX: u64 = 0;
 const RCX: u64 = 1;
 const RDX: u64 = 2;
 const RSP: u64 = 4;
-const RBP: u64 = 5;
 
 // Condition codes. The opposite of each differs in the low bit.
 const CC_O: u64 = 0;
@@ -196,6 +195,7 @@ function newLabel(m: ref u64[]): u64 throws Limit {
 
 function bind(m: ref u64[], label: u64): void {
   m[m[G_LABELS] + label] = m[G_POS];
+  m[G_HELD] = 0; // other paths come here
 }
 
 function fixLabel(m: ref u64[], label: u64): void throws Limit {

@@ -16,7 +16,7 @@ const { values: options } = parseArgs({
   options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "3000" } },
 });
 const root = resolve(import.meta.dirname, "../..");
-const compiler = join(root, "build/linux-x64/types0");
+const compiler = join(root, "build/linux-x64/types");
 const seedCompiler = join(root, "build/seed/types0");
 const folder = mkdtempSync(join(tmpdir(), "types-mutate-"));
 const cases = (name: string) => readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== .*\n/m).slice(1).map((text) => {
@@ -52,7 +52,7 @@ function reserved(text: string): boolean {
 // Devolve o que há de errado.
 function execute(): string {
   const outcomes = ["0", "1"].map((stress) => {
-    const env = { TYPES_GC_STRESS: stress, TYPES_GC_LIMIT: "50000000" };
+    const env = { TYPES_GC_STRESS: stress, TYPES_HEAP_LIMIT: "50000000" };
     return spawnSync(join(folder, "case"), [], { cwd: folder, env, input: "um\ndois 3\n", timeout: 2000, maxBuffer: 1 << 26 });
   });
   ran++;
@@ -95,6 +95,9 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
       text = text.slice(0, target.index) + word + text.slice(target.index + (kind === 3 ? target[0].length : 0));
     }
   }
+  // As funções e os erros que Types-1 já traz prontos são nomes desconhecidos para a semente: aqui
+  // viram um nome que nenhum dos dois conhece, e a resposta continua tendo de ser a mesma.
+  if (isOld) text = text.replace(/(?<![\w.])(args|readAll|readLine|readText|writeText|textOf|parse|checked|Math|Array|Overflow|DivisionByZero|OutOfRange)\b/g, "unknown$1");
   const file = join(folder, "case.ty");
   writeFileSync(file, text, "latin1");
   // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções.

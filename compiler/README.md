@@ -3,8 +3,8 @@
 Um compilador completo de [Types-1](../docs/types-1.md), escrito em [Types-0](../docs/types-0.md). Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
 
 ```
-bash compiler/build.sh      # precisa só do NASM; gera build/linux-x64/types0 e build/windows-x64/types0.exe
-build/linux-x64/types0 run programa.ty
+bash compiler/build.sh      # precisa só do NASM; gera build/linux-x64/types e build/windows-x64/types.exe
+build/linux-x64/types run programa.ty
 compiler/test.sh            # testes próprios, alguns minutos
 ```
 
@@ -83,7 +83,6 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 | Nomes distintos no programa | cerca de 32 mil |
 | Tipos de erro, com os dois predefinidos | 63 |
 | Variáveis `own` por função, com os parâmetros | 64 |
-| Variáveis que podem ser `null` por função, com os parâmetros | 64 |
 | Interfaces e tipos de vetor distintos | cerca de 4 mil |
 | Modelos de texto dentro de modelos de texto | 64 |
 | Dígitos significativos em um número | 40 |
@@ -108,10 +107,10 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1, em `programs-1.txt`, rodam também com uma coleta em cada alocação |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
 | `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos e `null`: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
-| `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, também depois de aplicado cada `fix`. Nos de Types-0, com a mesma posição, o mesmo código e o mesmo nome de erro da semente, menos onde ela recusa a sintaxe ou o código usa uma palavra que Types-1 reservou; o teste mostra quantos foram, por motivo. Nos de Types-1, um programa que ainda é aceito roda e precisa terminar bem |
+| `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, também depois de aplicado cada `fix`. Nos de Types-0, com a mesma posição, o mesmo código e o mesmo nome de erro da semente, menos onde ela recusa a sintaxe ou o código usa uma palavra que Types-1 reservou (os nomes que ele já traz prontos, como `args`, são trocados antes por um que ninguém conhece); o teste mostra quantos foram, por motivo. Nos de Types-1, um programa que ainda é aceito roda e precisa terminar bem |
 | `numbers.ts` | A escrita e a leitura de mais de 500 mil números `f64`, comparadas com as do Node |
 | `collector.ts` | O coletor em programas da Types: mais de 10 GiB de lixo em ciclos, com pico de até 64 MiB, uma lista de 10 milhões de objetos e um vetor de 10 milhões de `f64` |
 | `heap.ts` | O coletor sozinho: quatro áreas em quatro threads do sistema, com um milhão de coletas em cada uma |
 | `host.ts` | Argumentos, arquivos, saída de erro e execução de outro programa |
 
-`programs.ts`, `fuzz.ts`, `host.ts` e `heap.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três primeiros usam `types0.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.
+`programs.ts`, `fuzz.ts`, `host.ts` e `heap.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três primeiros usam `types.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.

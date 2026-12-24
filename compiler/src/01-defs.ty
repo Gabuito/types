@@ -466,7 +466,7 @@ const Y_REG: u64 = 9; // register, or NONE when in the frame
 const Y_SLOT: u64 = 10; // displacement from the top of the frame
 const Y_NODE: u64 = 11; // constant: its literal; function: its record; parameter: its token
 const Y_ERROR: u64 = 12; // error: its number
-const Y_FACT: u64 = 13; // variable that may be null: its bit in G_FACTS, or NONE
+const Y_FACT: u64 = 13; // variable that may be null: its number in the sets of facts, or 0
 const Y_SHIELD: u64 = 14; // 1 = what it refers to cannot be changed through it
 const Y_REF: u64 = 15; // 1 = parameter declared with ref before its name
 const Y_AT: u64 = 16; // where it is declared, or 0 if it is predefined
@@ -535,6 +535,11 @@ const LAST_ERROR: u64 = 63;
 const JF_ANY: u64 = 0;
 const JF_FACTS: u64 = 1;
 const JF_SIZE: u64 = 2;
+
+// one fact of a set, in 05-facts.ty
+const FS_FACT: u64 = 0;
+const FS_NEXT: u64 = 1;
+const FS_SIZE: u64 = 2;
 
 // a value that goes to a variable, or a place that is changed, for the rule of ref parameters
 const H_NEXT: u64 = 0;
@@ -756,8 +761,8 @@ const G_IN_LIBRARY: u64 = 115; // 1 while reading it
 const G_LOADED: u64 = 116; // 1 when it was read
 const G_TOKENS_END: u64 = 117; // where its tokens go
 const G_MANAGED: u64 = 118; // 1 = the program needs managed memory
-const G_FACTS: u64 = 119; // variables known not to be null here, one bit each
-const G_FACT_BITS: u64 = 120;
+const G_FACTS: u64 = 119; // variables known not to be null here
+const G_FACT_COUNT: u64 = 120;
 const G_ALIVE: u64 = 121; // 1 if the path can be reached, for the checker
 const G_YES: u64 = 122; // facts after the last expression checked, when it is true
 const G_NO: u64 = 123; // and when it is false

@@ -55,7 +55,6 @@ function hostParameter(m: ref u64[], f: u64, type: u64): void throws Limit {
   }
   const symbol: u64 = try take(ref m, Y_SIZE);
   m[symbol + Y_TYPE] = type;
-  m[symbol + Y_FACT] = NONE;
   if (m[f + F_COUNT] === 0) {
     m[f + F_PARAMS] = symbol;
   } else {
@@ -265,12 +264,12 @@ function checkFunction(m: ref u64[], s: ref readonly u8[], f: u64): void throws 
   m[G_IN_TRY] = 0;
   m[G_IN_LOOP] = 0;
   m[G_IN_SWITCH] = 0;
-  m[G_FACT_BITS] = 0;
+  m[G_FACT_COUNT] = 0;
   m[G_FACTS] = 0;
   m[G_ALIVE] = 1;
   m[G_SHIELDS] = 0;
   for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
-    try giveFact(ref m, parameter);
+    giveFact(ref m, parameter);
   }
   const body: u64 = m[f + F_BODY]; // shares the scope of the parameters
   try checkList(ref m, s, body);
@@ -309,10 +308,10 @@ function usesHere(m: ref u64[], effect: u64): void {
 function checkBlock(m: ref u64[], s: ref readonly u8[], block: u64): void throws Rejected | Limit {
   const scope: u64 = m[G_SCOPE];
   const mark: u64 = m[G_SCOPE_MARK];
-  const bits: u64 = m[G_FACT_BITS];
+  const count: u64 = m[G_FACT_COUNT];
   m[G_SCOPE_MARK] = scope;
   try checkList(ref m, s, block);
-  m[G_FACT_BITS] = bits;
+  m[G_FACT_COUNT] = count;
   m[G_SCOPE_MARK] = mark;
   m[G_SCOPE] = scope;
 }
@@ -344,14 +343,14 @@ function checkStatement(m: ref u64[], s: ref readonly u8[], n: u64): void throws
     m[G_FACTS] = m[G_YES];
     const yes: u64 = m[n + N_B];
     try checkBlock(ref m, s, yes);
-    joinFacts(ref m, join);
+    try joinFacts(ref m, join);
     m[G_ALIVE] = alive;
     m[G_FACTS] = without;
     const no: u64 = m[n + N_C];
     if (no !== 0) {
       try checkStatement(ref m, s, no);
     }
-    joinFacts(ref m, join);
+    try joinFacts(ref m, join);
     endJoin(ref m, join);
   } else if (kind === S_LOOP) {
     try checkLoop(ref m, s, n);
@@ -374,14 +373,14 @@ function checkStatement(m: ref u64[], s: ref readonly u8[], n: u64): void throws
       try rejectNode(ref m, 308, n, "there is no loop or `switch` around this `break`", 0, 0);
     }
     const target: u64 = m[G_BREAK_FACTS];
-    joinFacts(ref m, target);
+    try joinFacts(ref m, target);
     m[G_ALIVE] = 0;
   } else if (kind === S_CONTINUE) {
     if (m[G_IN_LOOP] === 0) {
       try rejectNode(ref m, 308, n, "there is no loop around this `continue`", 0, 0);
     }
     const target: u64 = m[G_CONTINUE_FACTS];
-    joinFacts(ref m, target);
+    try joinFacts(ref m, target);
     m[G_ALIVE] = 0;
   } else {
     try checkBlock(ref m, s, n);
@@ -393,7 +392,7 @@ function checkLoop(m: ref u64[], s: ref readonly u8[], n: u64): void throws Reje
   const mark: u64 = m[G_SCOPE_MARK];
   const weight: u64 = m[G_WEIGHT];
   const inSwitch: u64 = m[G_IN_SWITCH];
-  const bits: u64 = m[G_FACT_BITS];
+  const count: u64 = m[G_FACT_COUNT];
   m[G_SCOPE_MARK] = scope;
   const first: u64 = m[n + N_A];
   if (first !== 0) {
@@ -418,7 +417,7 @@ function checkLoop(m: ref u64[], s: ref readonly u8[], n: u64): void throws Reje
     try checkAs(ref m, condition, TY_BOOLEAN);
     if (m[condition + N_KIND] !== E_BOOLEAN || m[condition + N_VALUE] === 0) {
       m[G_FACTS] = m[G_NO];
-      joinFacts(ref m, exit);
+      try joinFacts(ref m, exit);
     }
     m[G_FACTS] = m[G_YES];
   }
@@ -429,13 +428,13 @@ function checkLoop(m: ref u64[], s: ref readonly u8[], n: u64): void throws Reje
   m[G_BREAK_FACTS] = breaks;
   m[G_CONTINUE_FACTS] = continues;
   m[G_IN_SWITCH] = inSwitch;
-  joinFacts(ref m, again);
+  try joinFacts(ref m, again);
   endJoin(ref m, again);
   if (step !== 0) {
     try checkStatement(ref m, s, step);
   }
   endJoin(ref m, exit);
-  m[G_FACT_BITS] = bits;
+  m[G_FACT_COUNT] = count;
   m[G_IN_LOOP] -= 1;
   m[G_WEIGHT] = weight;
   m[G_SCOPE_MARK] = mark;
@@ -448,7 +447,7 @@ function checkEach(m: ref u64[], s: ref readonly u8[], n: u64): void throws Reje
   const mark: u64 = m[G_SCOPE_MARK];
   const weight: u64 = m[G_WEIGHT];
   const inSwitch: u64 = m[G_IN_SWITCH];
-  const bits: u64 = m[G_FACT_BITS];
+  const count: u64 = m[G_FACT_COUNT];
   const breaks: u64 = m[G_BREAK_FACTS];
   const continues: u64 = m[G_CONTINUE_FACTS];
   const array: u64 = m[n + N_A];
@@ -468,9 +467,9 @@ function checkEach(m: ref u64[], s: ref readonly u8[], n: u64): void throws Reje
   const element: u64 = elementOf(m, type);
   try hide(ref m, name);
   try forget(ref m, body);
-  joinFacts(ref m, exit); // the end of the array
+  try joinFacts(ref m, exit); // the end of the array
   const value: u64 = try newLocal(ref m, name, element);
-  setFact(ref m, value, element);
+  try setFact(ref m, value, element);
   m[value + Y_CONST] = 1;
   m[value + Y_AT] = m[n + N_AT];
   m[index + Y_WEIGHT] = m[G_WEIGHT] * 4;
@@ -490,7 +489,7 @@ function checkEach(m: ref u64[], s: ref readonly u8[], n: u64): void throws Reje
   m[G_IN_LOOP] -= 1;
   endJoin(ref m, exit);
   m[G_WEIGHT] = weight;
-  m[G_FACT_BITS] = bits;
+  m[G_FACT_COUNT] = count;
   m[G_SCOPE_MARK] = mark;
   m[G_SCOPE] = scope;
 }
@@ -526,12 +525,12 @@ function checkSwitch(m: ref u64[], s: ref readonly u8[], n: u64): void throws Re
     m[G_ALIVE] = alive;
     m[G_FACTS] = facts;
     try checkBlock(ref m, s, body);
-    joinFacts(ref m, join);
+    try joinFacts(ref m, join);
   }
   m[G_ALIVE] = alive;
   m[G_FACTS] = facts;
   try checkBlock(ref m, s, otherwise);
-  joinFacts(ref m, join);
+  try joinFacts(ref m, join);
   m[G_IN_SWITCH] -= 1;
   m[G_BREAK_FACTS] = breaks;
   endJoin(ref m, join);
@@ -581,7 +580,7 @@ function newLocal(m: ref u64[], name: u64, type: u64): u64 throws Limit {
   m[G_SCOPE] = symbol;
   m[symbol + Y_NEXT] = m[f + F_SYMBOLS];
   m[f + F_SYMBOLS] = symbol;
-  try giveFact(ref m, symbol);
+  giveFact(ref m, symbol);
   return symbol;
 }
 
@@ -629,7 +628,7 @@ function checkDeclare(m: ref u64[], n: u64): void throws Rejected | Limit {
   const symbol: u64 = try newLocal(ref m, name, type);
   m[symbol + Y_AT] = m[n + N_AT];
   m[symbol + Y_CONST] = m[n + N_FLAG];
-  setFact(ref m, symbol, received);
+  try setFact(ref m, symbol, received);
   try flows(ref m, symbol, value);
   m[n + N_D] = symbol;
 }
@@ -674,12 +673,12 @@ function checkTry(m: ref u64[], s: ref readonly u8[], n: u64): void throws Rejec
   let facts: u64 = m[G_FACTS];
   if (facts !== 0) {
     const mask: u64 = try assignedInside(ref m, block);
-    facts = facts & ~mask;
+    facts = try without(ref m, facts, mask);
   }
   const breaks: u64 = m[G_BREAK_FACTS];
   const join: u64 = try take(ref m, JF_SIZE);
   try checkBlock(ref m, s, block);
-  joinFacts(ref m, join);
+  try joinFacts(ref m, join);
   m[G_BREAK_FACTS] = join;
   m[G_IN_TRY] -= 1;
   m[G_IN_SWITCH] += 1;
@@ -704,7 +703,7 @@ function checkTry(m: ref u64[], s: ref readonly u8[], n: u64): void throws Rejec
     m[G_ALIVE] = alive;
     m[G_FACTS] = facts;
     try checkBlock(ref m, s, body);
-    joinFacts(ref m, join);
+    try joinFacts(ref m, join);
   }
   m[G_IN_SWITCH] -= 1;
   m[G_BREAK_FACTS] = breaks;
@@ -818,7 +817,7 @@ function assignVariable(m: ref u64[], n: u64): void throws Rejected | Limit {
   }
   const value: u64 = m[n + N_B];
   const found: u64 = try checkAs(ref m, value, type);
-  setFact(ref m, symbol, found);
+  try setFact(ref m, symbol, found);
   try flows(ref m, symbol, value);
 }
 
@@ -1048,9 +1047,11 @@ function typeOf(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit 
     m[G_FACTS] = kind === E_AND ? yes : no;
     try checkAs(ref m, b, TY_BOOLEAN);
     if (kind === E_AND) {
-      m[G_NO] = no & m[G_NO];
+      const other: u64 = m[G_NO];
+      m[G_NO] = try common(ref m, no, other);
     } else {
-      m[G_YES] = yes & m[G_YES];
+      const other: u64 = m[G_YES];
+      m[G_YES] = try common(ref m, yes, other);
     }
     return TY_BOOLEAN;
   }
@@ -1283,7 +1284,7 @@ function checkName(m: ref u64[], n: u64): u64 throws Rejected | Limit {
   if (kind === SY_LOCAL) {
     m[symbol + Y_WEIGHT] += m[G_WEIGHT];
     const type: u64 = m[symbol + Y_TYPE];
-    if ((factOf(m, symbol) & m[G_FACTS]) !== 0) {
+    if (holds(m, m[G_FACTS], factOf(m, symbol))) {
       if (isBoxed(type)) {
         m[n + N_TYPE] = type;
         try moved(ref m, n);
@@ -1350,7 +1351,8 @@ function checkComparison(m: ref u64[], n: u64): void throws Rejected | Limit {
     if (m[other + N_KIND] === E_NAME) {
       fact = factOf(m, m[other + N_D]);
     }
-    outcomes(ref m, equal ? facts : facts | fact, equal ? facts | fact : facts);
+    const known: u64 = try withFact(ref m, facts, fact);
+    outcomes(ref m, equal ? facts : known, equal ? known : facts);
     return;
   }
   const swapped: boolean = needsContext(m, a) || (untyped(m, a, true) && !untyped(m, b, true));

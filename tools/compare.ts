@@ -44,7 +44,7 @@ if (options.help) {
   --rounds N        rodadas de medição (padrão 5; a validação usa 30)
   --no-benchmark    só confere resultados
   --wine            testa os binários de Windows com o Wine, no Linux
-  --compiler ARQ    compilador a testar (padrão build/SISTEMA/types0)
+  --compiler ARQ    compilador a testar (padrão build/SISTEMA/types)
   --tests PASTA     pasta dos testes (padrão tests)
   --out PASTA       onde gravar results.json e summary.md (padrão out)`);
   process.exit(0);
@@ -64,7 +64,7 @@ if (!Number.isInteger(rounds) || rounds < 1) throw new Error("--rounds precisa s
 const tests = resolve(options.tests);
 const out = resolve(options.out);
 const work = join(out, "work");
-const compilerFile = resolve(options.compiler ?? join(root, "build", target, `types0${exe}`));
+const compilerFile = resolve(options.compiler ?? join(root, "build", target, `types${exe}`));
 const compiler = existsSync(compilerFile) ? compilerFile : null;
 const wine = options.wine ? startWine() : null;
 
@@ -411,7 +411,7 @@ function checkRejected(name: string): void {
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(work, { recursive: true });
-// "types0 run" grava ali um arquivo temporário no Windows; assim nada sai da pasta de trabalho.
+// "types run" grava ali um arquivo temporário no Windows; assim nada sai da pasta de trabalho.
 if (process.platform === "win32") process.env["TMP"] = process.env["TEMP"] = work;
 
 const wanted = options.program;
@@ -487,7 +487,7 @@ const results = withoutPaths({
   platform,
   // O modelo do computador de uma pessoa não precisa ser público.
   machine: isDevice(platform) ? "um computador real" : (cpus()[0]?.model ?? "?"),
-  compiler: sha256 && `types0 com SHA-256 ${sha256.slice(0, 12)}`,
+  compiler: sha256 && `types com SHA-256 ${sha256.slice(0, 12)}`,
   compilerSha256: sha256,
   node: process.version,
   notes,

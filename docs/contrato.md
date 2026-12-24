@@ -11,7 +11,7 @@ A linguagem, os comandos, os códigos de saída e as mensagens do compilador est
 | `compiler/seed/` | A semente em Assembly, que compila `src/` a partir do zero |
 | `compiler/runtime/` | O que acompanha cada programa gerado |
 | `compiler/test.sh` | Testes próprios do compilador. Recebe a semente do sorteio e sai com 1 se algo falhar |
-| `build/linux-x64/types0`, `build/windows-x64/types0.exe` | O que `build.sh` gera. A validação testa e o lançamento publica esses mesmos arquivos |
+| `build/linux-x64/types`, `build/windows-x64/types.exe` | O que `build.sh` gera. A validação testa e o lançamento publica esses mesmos arquivos |
 | `tests/programs/NOME/` | Programa em Types (`main.ty`), referências (`ref.c`, `ref.ts`) e resultado esperado (`test.json`) |
 | `tests/rejected/NOME/` | Programa que o compilador precisa recusar (`bad.ty`) e a versão correta dele (`good.ty`) |
 | `tests/required.json` | O que já passou em cada sistema e não pode deixar de passar |
@@ -36,7 +36,7 @@ O comparador grava `out/results.json` e `out/summary.md`, e sai com 1 se algo bl
 | Verificação | Passa se |
 | --- | --- |
 | `NOME/build` | O binário dá a saída e o código esperados, byte a byte, em todos os casos |
-| `NOME/run` | `types0 run` dá o mesmo resultado |
+| `NOME/run` | `types run` dá o mesmo resultado |
 | `NOME/memory` | Com `--debug-alloc`, termina com `live=0` em toda saída que não é um defeito |
 | `NOME/alloc-failure` | Cada `alloc`, ao falhar, leva ao código `outOfMemoryExit`, sem interrupção e com `live=0` |
 | `rejected/NOME` | `check` aponta só o erro marcado com `//~`, na mesma linha; `build` recusa sem gravar arquivo; `run` sai com 103; `good.ty` é aceito |

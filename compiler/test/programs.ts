@@ -81,6 +81,20 @@ function check(name: string, source: string, exit: number, output?: string) {
 }
 const list = (n: number, f: (i: number) => string, glue = "") => Array.from({ length: n }, (_, i) => f(i)).join(glue);
 
+if (!process.argv.includes("--seed")) {
+  // Cada variável que pode ser null tem o seu fato, também com muitas na mesma função.
+  const pick = "function pick(i: u32): u32 | null { return i % 3 === 0 ? null : i; }\n";
+  for (const n of [65, 1100]) {
+    const declare = list(n, (i) => `let a${i} = pick(${i}); `);
+    const fill = (count: number) => list(count, (i) => `if (a${i} === null) { a${i} = 1; } `);
+    const sum = `let t: u32 = 0; for (let k: u32 = 0; k < 2; k++) { ${list(n, (i) => `t += a${i}; `)}} print(t);`;
+    const total = 2 * Array.from({ length: n }, (_, i) => (i % 3 === 0 ? 1 : i)).reduce((a, b) => a + b);
+    check(`${n} variáveis que podem ser null`, pick + main(declare + fill(n) + sum), 0, `${total}\n`);
+    check(`${n} variáveis que podem ser null, a última sem conferir`, pick + main(declare + fill(n - 1) + sum), 1);
+    check(`${n} variáveis que podem ser null, a primeira esquecida`, pick + main(`${declare + fill(n)}if (a1 === 2) { a0 = null; } ${sum}`), 1);
+  }
+}
+
 // quadro de várias páginas: 3000 variáveis vivas até o fim
 check("3000 variáveis", main(`${list(3000, (i) => `let a${i}: u64 = ${i};`)} let t: u64 = 0; ${list(3000, (i) => `t += a${i};`)} print(t);`), 0, "4498500\n");
 check("200 parâmetros", `function f(${list(200, (i) => `a${i}: u32`, ", ")}): u32 { return ${list(200, (i) => `a${i}`, " + ")}; }\n${main(`print(f(${list(200, String, ", ")}));`)}`, 0, "19900\n");
@@ -173,7 +187,7 @@ export function main(): 3 | 0x10 { print(low(1)); return 3; }
   // Com as assinaturas no lugar dos cabeçalhos, o compilador e os programas de teste dão o mesmo binário.
   const copied = join(folder, "copied.ty");
   const programs = readdirSync(join(root, "tests/programs")).map((name) => join(root, "tests/programs", name, "main.ty"));
-  for (const program of [join(root, `build/stages/${wine ? "windows" : "linux"}/types0.ty`), ...programs]) {
+  for (const program of [join(root, `build/stages/${wine ? "windows" : "linux"}/types.ty`), ...programs]) {
     const lines = readFileSync(program, "utf8").split("\n");
     const build = () => {
       writeFileSync(copied, lines.join("\n"));
@@ -197,9 +211,9 @@ export function main(): 3 | 0x10 { print(low(1)); return 3; }
 // Os dois compiladores geram os mesmos bytes para os dois sistemas, inclusive deles mesmos.
 if (wine) {
   const itself = join(folder, "compilador.ty");
-  writeFileSync(itself, readFileSync(join(root, "build/stages/windows/types0.ty")));
+  writeFileSync(itself, readFileSync(join(root, "build/stages/windows/types.ty")));
   for (const [source, target] of [[good, "linux-x64"], [good, "windows-x64"], [itself, "linux-x64"], [itself, "windows-x64"]] as const) {
-    const native = run([join(root, "build/linux-x64/types0"), "build", source, "-o", join(folder, "a"), "--target", target]);
+    const native = run([join(root, "build/linux-x64/types"), "build", source, "-o", join(folder, "a"), "--target", target]);
     expect(`mesmos bytes, ${target}`, [native.exit, command("build", source, "-o", join(folder, "b"), "--target", target)[0]], [0, 0]);
     expect(`mesmos bytes, ${target}`, readFileSync(join(folder, "a")).equals(readFileSync(join(folder, "b"))), true);
   }

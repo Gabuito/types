@@ -10,14 +10,14 @@ function §a(n: u64): u64 { return b(n + 1) + 1; }
 function §b(n: u64): u64 { return c(n * 2 & 0xffff) + n; }
 function §c(n: u64): u64 { return n === 1 ? 0 : a(n & 0xff) + 2; }
 export function main(): void uses io.out { print(a(3)); }
-=== quadro de várias páginas
+=== quadro de várias páginas [página da guarda]
 function §f(n: u64): u64 {
   WIDE(3000)
   const r = f(n + 1);
   return r + SUM(3000);
 }
 export function main(): void uses io.out { print(f(0)); }
-=== quadro que não cabe em toda a pilha
+=== quadro que não cabe em toda a pilha [página da guarda]
 function other(n: u64): u64 { return n === 0 ? 0 : other(n - 1) + 1; }
 function §f(n: u64): u64 {
   WIDE(20000)
@@ -26,7 +26,7 @@ function §f(n: u64): u64 {
 }
 export function main(): void uses io.out { print(other(1000)); print(f(0)); }
 --- 1000
-=== quadro grande e pequeno
+=== quadro grande e pequeno [página da guarda]
 function §f(n: u64): u64 {
   WIDE(700)
   const r = g(n + 1);

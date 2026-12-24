@@ -112,15 +112,9 @@ run:
         mov     ecx, 1
         lea     rdx, [on_exception]
         SYSTEM  AddHandler
-        mov     dword [rsp+40], STACK_LEFT
-        lea     rcx, [rsp+40]
+        mov     dword [rsp+40], STACK_LEFT ; without this, Windows ends the program with no message
+        lea     rcx, [rsp+40]           ; when what is left is less than it needs to call on_exception
         SYSTEM  StackGuarantee
-        mov     rcx, [gs:0x1478]        ; the lowest address of the stack. Where all of it is usable
-        add     rcx, STACK_LEFT+0x1000  ; from the start, as in Wine, the guard page is too low to
-        mov     edx, 0x1000             ; leave those bytes, so this puts another one. Windows has
-        mov     r8d, 0x104              ; nothing there yet, refuses, and puts it by itself.
-        lea     r9, [rsp+40]            ; PAGE_READWRITE | PAGE_GUARD
-        SYSTEM  VirtualProtect
         add     rsp, 48
 %endif
         cmp     qword [C(C_DEBUG)], 0

@@ -250,7 +250,8 @@ function declareGlobal(ref m: Compiler, kind: u64): Symbol throws Rejected | Lim
     try rejectImported(ref m, at, name, imported);
   }
   if (shared) {
-    const first: u64 = m.tokens[here.declared.get(name)!.token].at;
+    const declared = here.declared.get(name); // or null, after an error of syntax
+    const first: u64 = declared === null ? at : m.tokens[declared.token].at;
     if (first !== at) {
       symbol.at = first;
       try rejectRepeated(ref m, at, symbol);

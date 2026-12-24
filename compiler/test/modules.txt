@@ -1212,6 +1212,42 @@ export function a(): void { }
 //// b.ty
 isto não é um programa
 --- T0102 found `from`, expected `import`, a function, `const`, `class`, `interface` or `type`
+=== T0205 exportado de um arquivo que só o importa
+//// main.ty
+import { a } from "./b.ty";
+export { a as b } from "./b.ty";
+export function main(): void { }
+//// b.ty
+export { §a } from "./main.ty";
+--- T0205 there is no `a` in `main.ty`
+=== T0101 caminho sem fim não esconde o que vem depois
+//// main.ty
+import { b } from "./b.ty";
+export class Overflow extends Error { }
+export function main(): void { b(); }
+//// b.ty
+import { Overflow } from §" }
+/main.ty";
+class Overflow extends Error { }
+export function b(): void { }
+--- T0101 this string does not end on its line
+=== T0102 import sem fim não esconde o que vem depois
+//// main.ty
+import { b } from "./b.ty";
+export function main(): void { b(); }
+//// b.ty
+import { Overflow } from
+§class Overflow extends Error { }
+export function b(): void { }
+--- T0102 found `class`, expected the path of a module, in quotes
+=== T0102 classe sem nome depois de um tipo sem fim
+//// main.ty
+class Bad extends Error { }
+function run<E extends Error>(f: () => void throws Bad | E): void §}
+function  throws Bad | E {
+}
+export function main(): void { }
+--- T0102 found `}`, expected `{`
 === assinatura com parênteses no limite e no resultado
 $ signatures main.ty
 //// main.ty

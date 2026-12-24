@@ -172,6 +172,9 @@ function afterLink(m: Compiler, first: u64): u64 {
   let token: u64 = first;
   while (m.tokens[token].kind !== K_END && m.tokens[token].kind !== P_SEMICOLON && m.tokens[token].kind !== K_STRING) {
     token += 1;
+    if (startsAlone(m, token) || (columnOf(m.tokens[token].at) === 1 && (m.tokens[token].kind === KW_CONST || isModuleWord(m, token, W_IMPORT)))) {
+      return token; // this one has no end
+    }
   }
   if (m.tokens[token].kind === K_STRING) {
     token += 1;
@@ -565,7 +568,7 @@ function checkLinked(ref m: Compiler, module: u64, token: u64, name: u64, types:
     if (name !== W_MAIN && endsElsewhere(m, module, name)) {
       return;
     }
-    if (isSuspect(m, name, module)) {
+    if (isSuspect(m, name, module) && !comesIn(m, module, name)) {
       try dismiss(ref m);
     }
     const hidden = hiddenName(m, module, name);
@@ -587,6 +590,16 @@ function checkLinked(ref m: Compiler, module: u64, token: u64, name: u64, types:
   if (types && declaredKind(m, found) !== KW_INTERFACE) {
     try reject(ref m, 302, at, "%1n is not a type or an error, so it cannot come in `import type`", name, 0, 0);
   }
+}
+
+// The module imports something with this name, which says nothing of what it exports.
+function comesIn(m: Compiler, module: u64, name: u64): boolean {
+  for (const entry of m.modules[module].imports) {
+    if (entry.local === name) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // The module exports this name from another one, so what is wrong is there, and not where the name

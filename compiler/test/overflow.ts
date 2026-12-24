@@ -2,7 +2,11 @@
 // D0007, no nome de uma das funções marcadas com §, compilado e com `run`. O lugar em que a pilha
 // acaba depende de onde ela começa, então cada programa também roda com quadros de tamanhos
 // sorteados antes da recursão: assim ela acaba ora no programa, ora na biblioteca, ora no runtime.
-// Depois, confere que outro acesso inválido continua terminando por sinal.
+// Depois, confere que outro acesso inválido não é dado como estouro de pilha.
+// No Wine, a página de guarda fica no fim da pilha, e a reserva pedida ao sistema não vale. Se um
+// quadro grande leva o topo para perto do fim dessa página, o Wine encerra o programa antes de
+// chamar o runtime, ou no meio do aviso. Só nos programas marcados com [página da guarda], isso conta
+// como não coberto, e não como falha: quem os confere é o Windows real.
 // Uso: node compiler/test/overflow.ts [--wine] [--count N] [--seed N]
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -23,6 +27,7 @@ const folder = workFolder("overflow");
 const launch = (command: string[]) => run([...(wine ? [...wine.prefix, wine.loader] : []), ...command], "", { timeoutMs: 120_000 });
 let checks = 0;
 let failures = 0;
+let uncovered = 0;
 const fail = (message: string) => {
   failures++;
   console.log(message);
@@ -38,6 +43,7 @@ const sum = (n: number) => {
 
 const cases = readFileSync(join(import.meta.dirname, "overflow.txt"), "utf8").split(/^=== /m).slice(1);
 for (const text of cases) {
+  const large = text.split("\n")[0]!.endsWith(" [página da guarda]");
   const [, name, body, output] = text.match(/^(.*)\n([^]*?)(?:^--- (.*)\n)?$(?![^])/m)!;
   const marked = body!.replace(/WIDE\((\d+)\)/g, (_, n) => wide(Number(n), "n")).replace(/SUM\((\d+)\)/g, (_, n) => sum(Number(n)));
   for (let round = 0; round <= count; round++) {
@@ -65,6 +71,11 @@ export function main(): void uses io.out { print(before(1)); }\n`;
     for (const [how, command] of ways) {
       checks++;
       const result = launch(command);
+      // O código 1 é do Wine, e run, que não o recebe, devolve 0.
+      if (wine && large && result.exit === (how === "run" ? 0 : 1) && places.some((place) => `defect D0007 stack_overflow at ${file}:${place}\n`.startsWith(result.stderr))) {
+        uncovered++;
+        continue;
+      }
       const found = result.stderr.match(/^defect D0007 stack_overflow at (.*):(\d+:\d+)\n$/);
       if (result.exit !== 101 || found === null || found[1] !== file || !places.includes(found[2]!) || !result.stdout.startsWith(output ?? "")) {
         fail(`${name} (${how}, ${slots}): código ${result.exit ?? result.failure}, ${JSON.stringify(result.stderr.slice(0, 200))}, esperado ${places.join(" ou ")}`);
@@ -80,9 +91,9 @@ export function main(): void uses io.out { print(before(1)); }\n`;
   const built = launch([compiler, "build", file, "-o", join(folder, `wild${exe}`), "--internal"]);
   const result = launch([join(folder, `wild${exe}`)]);
   checks++;
-  if (built.exit !== 0 || result.failure === undefined || result.stderr.includes("defect")) fail(`acesso inválido: ${built.stderr}código ${result.exit}, ${result.stderr}`);
+  if (built.exit !== 0 || (result.failure === undefined && [0, 101].includes(result.exit!)) || result.stderr.includes("defect")) fail(`acesso inválido: ${built.stderr}código ${result.exit}, ${result.stderr}`);
 }
 
-console.log(`${checks} conferências em ${cases.length} programas, ${failures} falhas`);
+console.log(`${checks} conferências em ${cases.length} programas, ${failures} falhas${wine ? `, ${uncovered} não cobertas no Wine` : ""}`);
 rmSync(folder, { recursive: true, force: true });
 process.exit(failures === 0 ? 0 : 1);

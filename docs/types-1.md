@@ -395,7 +395,7 @@ O compilador de Types-1 em diante se chama `types`, com os comandos e as opçõe
 
 As posições são: em `T0310`, o início da expressão; em `T0311`, o nome do membro; em `T0312`, o `{`; em `T0313`, o segundo valor; em `T0507`, o `switch`; em `T0508`, o `checked`; em `D0006`, o `!`. Além delas:
 
-- `T0203`: o nome do campo, se ele é `readonly`; senão, o início da expressão alterada.
+- `T0203`: o nome do campo, se ele é `readonly`; senão, a variável que só permite ler, como o `p` de `(r ?? p).age = 1` com `ref r`; em outro caso, o início da expressão alterada.
 - `T0302` em `x!` e em `??`, se o valor não pode ser `null`.
 - `T0304`: o primeiro `null` de `null === null`, e o literal sem tipo, como em `print(1.5)`.
 - `T0310` em `n += 1`, com `n` que pode ser `null`: o `n`.

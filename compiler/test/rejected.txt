@@ -787,3 +787,25 @@ function f(): void {
 === T0201 nome errado no switch do catch
 function f(): void { try { } catch (e) { switch (§x.kind) { } } }
 --- found `x`, but the name in this `catch` is `e`
+=== T0302 a variável esconde a função
+function foo(): u32 { return 42; }
+function f(): u32 { const foo: u32 = 5; return §foo() + foo; }
+--- `foo` is not a function
+=== T0701 rótulo e instrução na mesma linha
+raw x64 function f(x: u32 in eax): u32 in eax {
+  L: §add eax, 1
+}
+--- found `add`, expected a new line: each label takes one
+=== T0701 instrução em duas linhas
+raw x64 function f(x: u32 in eax): u32 in eax {
+  add eax,
+  §1
+}
+--- found `1` in a new line, expected it in the line of what comes before it
+=== T0701 rótulo em duas linhas
+raw x64 function f(x: u32 in eax): u32 in eax {
+  L
+  §:
+  add eax, 1
+}
+--- found `:` in a new line, expected it in the line of what comes before it

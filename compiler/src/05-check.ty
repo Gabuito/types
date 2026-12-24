@@ -242,7 +242,11 @@ function errorNumber(m: ref readonly u64[], name: u64): u64 {
     return ERROR_READ;
   }
   const symbol: u64 = globalSymbol(m, name);
-  return symbol !== 0 && m[symbol + Y_KIND] === SY_ERROR ? m[symbol + Y_ERROR] : 0;
+  if (symbol !== 0 && m[symbol + Y_KIND] === SY_ERROR) {
+    return m[symbol + Y_ERROR];
+  }
+  // the program can give the name of an error of checked to something else
+  return name >= W_OVERFLOW && name <= W_OUT_OF_RANGE ? m[G_OVERFLOW + name - W_OVERFLOW] : 0;
 }
 
 // The number of the error named by a node.
@@ -257,7 +261,7 @@ function errorOf(m: ref u64[], node: u64): u64 throws Rejected {
 
 function checkFunction(m: ref u64[], s: ref readonly u8[], f: u64): void throws Rejected | Limit {
   m[G_FUNCTION] = f;
-  m[G_SCOPE] = m[f + F_SCOPE];
+  m[G_SCOPE] = 0;
   m[G_SCOPE_MARK] = 0;
   m[f + F_SYMBOLS] = m[f + F_PARAMS];
   m[G_WEIGHT] = 1;
@@ -265,27 +269,46 @@ function checkFunction(m: ref u64[], s: ref readonly u8[], f: u64): void throws 
   m[G_IN_LOOP] = 0;
   m[G_IN_SWITCH] = 0;
   m[G_FACT_COUNT] = 0;
+  measureFacts(ref m);
   m[G_FACTS] = 0;
   m[G_ALIVE] = 1;
   m[G_SHIELDS] = 0;
   for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    openName(ref m, parameter);
     giveFact(ref m, parameter);
   }
   const body: u64 = m[f + F_BODY]; // shares the scope of the parameters
   try checkList(ref m, s, body);
+  closeNames(ref m, 0);
   if (m[G_SHIELDS] !== 0) {
     try checkChanges(ref m);
   }
 }
 
+// The variable comes into scope, and hides the one with the same name, if there is one.
+function openName(m: ref u64[], symbol: u64): void {
+  const last: u64 = m[G_SCOPE];
+  const local: u64 = m[G_NAMES] + m[symbol + Y_NAME] * NM_SIZE + NM_LOCAL;
+  m[symbol + Y_PREVIOUS] = last;
+  m[symbol + Y_ORDER] = last === 0 ? 1 : m[last + Y_ORDER] + 1;
+  m[symbol + Y_OUTER] = m[local];
+  m[local] = symbol;
+  m[G_SCOPE] = symbol;
+}
+
+// Those that came into scope after this one, or all if it is 0, are out of it.
+function closeNames(m: ref u64[], until: u64): void {
+  while (m[G_SCOPE] !== until) {
+    const symbol: u64 = m[G_SCOPE];
+    m[m[G_NAMES] + m[symbol + Y_NAME] * NM_SIZE + NM_LOCAL] = m[symbol + Y_OUTER];
+    m[G_SCOPE] = m[symbol + Y_PREVIOUS];
+  }
+}
+
 // The local or global symbol with this name, or 0.
 function find(m: ref readonly u64[], name: u64): u64 {
-  for (let symbol: u64 = m[G_SCOPE]; symbol !== 0; symbol = m[symbol + Y_PREVIOUS]) {
-    if (m[symbol + Y_NAME] === name) {
-      return symbol;
-    }
-  }
-  return globalSymbol(m, name);
+  const local: u64 = m[m[G_NAMES] + name * NM_SIZE + NM_LOCAL];
+  return local !== 0 ? local : globalSymbol(m, name);
 }
 
 // The current function throws an error, or calls something predefined that does.
@@ -313,7 +336,7 @@ function checkBlock(m: ref u64[], s: ref readonly u8[], block: u64): void throws
   try checkList(ref m, s, block);
   m[G_FACT_COUNT] = count;
   m[G_SCOPE_MARK] = mark;
-  m[G_SCOPE] = scope;
+  closeNames(ref m, scope);
 }
 
 // The statements of a block, in the current scope.
@@ -438,7 +461,7 @@ function checkLoop(m: ref u64[], s: ref readonly u8[], n: u64): void throws Reje
   m[G_IN_LOOP] -= 1;
   m[G_WEIGHT] = weight;
   m[G_SCOPE_MARK] = mark;
-  m[G_SCOPE] = scope;
+  closeNames(ref m, scope);
 }
 
 // for (const x of array), with hidden variables for the array and for the index.
@@ -491,7 +514,7 @@ function checkEach(m: ref u64[], s: ref readonly u8[], n: u64): void throws Reje
   m[G_WEIGHT] = weight;
   m[G_FACT_COUNT] = count;
   m[G_SCOPE_MARK] = mark;
-  m[G_SCOPE] = scope;
+  closeNames(ref m, scope);
 }
 
 function checkSwitch(m: ref u64[], s: ref readonly u8[], n: u64): void throws Rejected | Limit {
@@ -576,8 +599,7 @@ function newLocal(m: ref u64[], name: u64, type: u64): u64 throws Limit {
   m[symbol + Y_TYPE] = type;
   m[symbol + Y_REG] = NONE;
   m[symbol + Y_WEIGHT] = m[G_WEIGHT];
-  m[symbol + Y_PREVIOUS] = m[G_SCOPE];
-  m[G_SCOPE] = symbol;
+  openName(ref m, symbol);
   m[symbol + Y_NEXT] = m[f + F_SYMBOLS];
   m[f + F_SYMBOLS] = symbol;
   giveFact(ref m, symbol);
@@ -619,11 +641,11 @@ function checkDeclare(m: ref u64[], n: u64): void throws Rejected | Limit {
     }
   }
   const name: u64 = m[n + N_VALUE];
-  for (let other: u64 = m[G_SCOPE]; other !== m[G_SCOPE_MARK]; other = m[other + Y_PREVIOUS]) {
-    if (m[other + Y_NAME] === name) {
-      const at: u64 = m[n + N_AT];
-      try rejectRepeated(ref m, at, other);
-    }
+  const mark: u64 = m[G_SCOPE_MARK];
+  const other: u64 = m[m[G_NAMES] + name * NM_SIZE + NM_LOCAL];
+  if (other !== 0 && m[other + Y_ORDER] > (mark === 0 ? 0 : m[mark + Y_ORDER])) {
+    const at: u64 = m[n + N_AT];
+    try rejectRepeated(ref m, at, other);
   }
   const symbol: u64 = try newLocal(ref m, name, type);
   m[symbol + Y_AT] = m[n + N_AT];
@@ -1632,12 +1654,18 @@ function checkUserCall(m: ref u64[], call: u64): u64 throws Rejected | Limit {
     m[call + N_VALUE] = known;
     m[G_MANAGED] = 1;
   }
-  const symbol: u64 = globalSymbol(m, m[call + N_VALUE]);
+  const symbol: u64 = known !== 0 ? globalSymbol(m, known) : find(m, name); // a variable can hide a function
   if (symbol === 0) {
     try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);
   }
   if (m[symbol + Y_KIND] !== SY_FUNCTION) {
+    if (globalSymbol(m, name) === 0) {
+      try rejectNode(ref m, 201, call, "%1n is a variable here, not a function", 0, 0);
+    }
     try rejectNode(ref m, 302, call, "%1n is not a function", 0, 0);
+  }
+  if (known === 0 && m[call + N_C] !== 0) { // the program declares its own parse
+    try rejectNode(ref m, 302, call, "%1n is a function of this program, so it takes no type", 0, 0);
   }
   const callee: u64 = m[symbol + Y_NODE];
   m[call + N_D] = callee;

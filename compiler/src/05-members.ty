@@ -136,7 +136,9 @@ function checkField(m: ref u64[], n: u64): u64 throws Rejected | Limit {
   if (isMath(m, a)) {
     try rejectNode(ref m, 311, n, "`Math` has no field %1n", 0, 0);
   }
-  if (name === W_LENGTH && (m[a + N_KIND] === E_NAME || m[a + N_KIND] === E_STRING)) {
+  const symbol: u64 = m[a + N_KIND] === E_NAME ? find(m, m[a + N_VALUE]) : 0;
+  if (name === W_LENGTH && symbol !== 0 && m[symbol + Y_KIND] === SY_LOCAL
+    && (isLinear(m[symbol + Y_TYPE]) || m[symbol + Y_TYPE] < TY_STRING)) {
     try checkBase(ref m, a);
     m[n + N_KIND] = E_LENGTH;
     return TY_USIZE;
@@ -384,7 +386,8 @@ function checkMethod(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   if (isMath(m, a)) {
     return try checkMath(ref m, n, wanted);
   }
-  const type: u64 = try checkExpression(ref m, a, 0);
+  const context: u64 = m[n + N_VALUE] === W_TO_FIXED && untyped(m, a, false) ? TY_F64 : 0; // only f64 has it
+  const type: u64 = try checkExpression(ref m, a, context);
   if (isNullable(type) && !isLinear(type)) {
     try rejectNull(ref m, a, type);
   }

@@ -95,6 +95,42 @@ if (!process.argv.includes("--seed")) {
   }
 }
 
+// Achados da revisão por pares: programas longos ou fundos que o compilador recusava, derrubava ou
+// demorava demais para conferir.
+if (!process.argv.includes("--seed")) {
+  const nullable = (n: number) => list(n, (i) => `let a${i}: string | null = null; `);
+  const backwards = (n: number) => list(n, (i) => `a${n - 1 - i} = "x"; `);
+  check("1500 variáveis preenchidas da última para a primeira", main(`${nullable(1500)}${backwards(1500)}${list(1500, (i) => `print(a${i}.length); `)}`), 0, "1\n".repeat(1500));
+  const start = Date.now();
+  check("20000 variáveis que podem ser null", main(`${nullable(20000)}${backwards(20000)}`), 0);
+  if (!wine) expect("20000 variáveis que podem ser null, em menos de 20 s", Date.now() - start < 20_000, true);
+  check("60001 números com expoente", main(`const a: f64[] = [${"1e1,\n".repeat(60000)}1e1]; print(a.length);`), 0, "60001\n");
+  check("expoente que compensa um milhão de zeros", main(`const a: f64 = 0.${"0".repeat(999_999)}1e1000000; print(a);`), 0, "1\n");
+  check("expoente que passa de cem mil zeros", main(`const a: f64 = 0.${"0".repeat(100_000)}1e1000000; print(a);`), 1);
+
+  const x = "const x: u32 = 1; ";
+  check("limite: switch no default", main(`${x}${"switch (x) { default: ".repeat(100_000)}${"}".repeat(100_000)}`), 3);
+  check("limite: switch em um case", main(`${x}${"switch (x) { case 1: ".repeat(100_000)}${"}".repeat(100_000)}`), 3);
+  check("limite: try em um case", `class A extends Error {}\n${main(`${'try { } catch (e) { switch (e.kind) { case "A": '.repeat(50_000)}${"}}".repeat(50_000)}`)}`, 3);
+  check("limite: soma de cem mil parcelas", main(`${x}print(${"x + ".repeat(100_000)}x);`), 3);
+  check("limite: cem mil textos", main(`const s = "a"; print(${"s + ".repeat(100_000)}s);`), 3);
+  check("limite: cem mil ??", main(`const s: string | null = null; print(${"s ?? ".repeat(100_000)}"b");`), 3);
+  check("limite: cem mil campos", `interface P { p: P | null; }\n${main(`const q: P = { p: null }; print(q${".p!".repeat(100_000)}.p === null);`)}`, 3);
+  check("limite: cem mil métodos", main(`const a: u8[] = [1]; print(a${".reverse()".repeat(100_000)}.length);`), 3);
+  check("limite: somas dentro de parênteses", main(`${x}print(${"(".repeat(1900)}x${`${" + x".repeat(400)})`.repeat(1900)});`), 3);
+  const sum = `print(${"x + ".repeat(5900)}x);`;
+  check("soma longa no fundo de muitos blocos", main(`${x}${"if (x === 1) { ".repeat(990)}${sum}${" }".repeat(990)}`), 0, "5901\n");
+  check("soma longa no fundo de muitos switch", main(`${x}${"switch (x) { default: ".repeat(1990)}${sum}${" }".repeat(1990)}`), 0, "5901\n");
+
+  // O erro de número 60 em uma mensagem com --json.
+  const file = join(folder, "errors.ty");
+  for (const last of [59, 60, 61]) {
+    writeFileSync(file, `${list(last, (i) => `class E${i + 1} extends Error {}\n`)}${main(`try { throw new E${last}(); } catch (e) { switch (e.kind) { } }`)}`);
+    const { exit, stdout } = launch([compiler, "check", file, "--json"]);
+    expect(`--json com o erro ${last}`, [exit, JSON.parse(stdout || "{}").code, JSON.parse(stdout || "{}").message], [1, "T0504", `this \`switch\` needs a \`case\` for \`E${last}\``]);
+  }
+}
+
 // quadro de várias páginas: 3000 variáveis vivas até o fim
 check("3000 variáveis", main(`${list(3000, (i) => `let a${i}: u64 = ${i};`)} let t: u64 = 0; ${list(3000, (i) => `t += a${i};`)} print(t);`), 0, "4498500\n");
 check("200 parâmetros", `function f(${list(200, (i) => `a${i}: u32`, ", ")}): u32 { return ${list(200, (i) => `a${i}`, " + ")}; }\n${main(`print(f(${list(200, String, ", ")}));`)}`, 0, "19900\n");

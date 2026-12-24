@@ -2698,12 +2698,20 @@ gen_raw:
         je      .end
         cmp     eax, K_IDENT
         jne     .bad
+        mov     r13, r14                ; its first token
         cmp     dword [r14+T_size], P_colon
         je      .label
-        mov     r12d, [r14+T.line]
         call    raw_instruction
-        ; one instruction per line
-        cmp     dword [r14], P_rbrace
+        ; one instruction or label per line, and in one line
+.done:  mov     r12d, [r13+T.line]
+.token: add     r13, T_size
+        cmp     r13, r14
+        jae     .whole
+        cmp     [r13+T.line], r12d
+        je      .token
+        mov     r14, r13
+        jmp     .bad
+.whole: cmp     dword [r14], P_rbrace
         je      .line
         cmp     [r14+T.line], r12d
         jne     .line
@@ -2716,7 +2724,7 @@ gen_raw:
         mov     edi, eax
         call    bind
         add     r14, 2*T_size
-        jmp     .line
+        jmp     .done
 .end:   mov     rax, [raw_labels]
 .known: test    rax, rax
         jz      .close

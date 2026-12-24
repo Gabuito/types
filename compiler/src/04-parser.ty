@@ -516,6 +516,19 @@ function deeper(m: ref u64[]): void throws Limit {
   }
 }
 
+// Each pass after the parser recurses into the left of a + b + c, or into the value before a
+// member, as many times as there are. So the height of what is being read is known at each
+// moment: with a new node above it, it is one more than the highest of its parts.
+function higher(m: ref u64[], before: u64): void throws Limit {
+  if (before > m[G_HEIGHT]) {
+    m[G_HEIGHT] = before;
+  }
+  m[G_HEIGHT] += 1;
+  if (m[G_HEIGHT] > MAX_HEIGHT) {
+    try limit(ref m, LIMIT_DEPTH);
+  }
+}
+
 function parseBlock(m: ref u64[]): u64 throws Rejected | Limit {
   if (peek(m) !== P_LBRACE) {
     try syntaxError(ref m, "`{`");
@@ -535,6 +548,7 @@ function parseBlock(m: ref u64[]): u64 throws Rejected | Limit {
 }
 
 function parseStatement(m: ref u64[]): u64 throws Rejected | Limit {
+  m[G_HEIGHT] = 0;
   const kind: u64 = peek(m);
   let statement: u64 = 0;
   if (kind === P_LBRACE) {
@@ -663,6 +677,7 @@ function parseEach(m: ref u64[]): u64 throws Rejected | Limit {
 }
 
 function parseSwitch(m: ref u64[]): u64 throws Rejected | Limit {
+  try deeper(ref m);
   const statement: u64 = try newNode(ref m, S_SWITCH);
   advance(ref m);
   try expect(ref m, P_LPAREN);
@@ -689,6 +704,7 @@ function parseSwitch(m: ref u64[]): u64 throws Rejected | Limit {
     }
   }
   advance(ref m);
+  m[G_DEPTH] -= 1;
   return statement;
 }
 
@@ -697,6 +713,7 @@ function parseTry(m: ref u64[]): u64 throws Rejected | Limit {
   advance(ref m);
   const block: u64 = try parseBlock(ref m);
   m[statement + N_A] = block;
+  try deeper(ref m);
   try expect(ref m, KW_CATCH);
   try expect(ref m, P_LPAREN);
   const name: u64 = try declarable(ref m);
@@ -725,6 +742,7 @@ function parseTry(m: ref u64[]): u64 throws Rejected | Limit {
   }
   advance(ref m);
   try expect(ref m, P_RBRACE);
+  m[G_DEPTH] -= 1;
   return statement;
 }
 
@@ -857,6 +875,8 @@ function parseSimple(m: ref u64[]): u64 throws Rejected | Limit {
 
 function parseExpression(m: ref u64[]): u64 throws Rejected | Limit {
   try deeper(ref m);
+  const before: u64 = m[G_HEIGHT];
+  m[G_HEIGHT] = 0;
   let result: u64 = try parseBinary(ref m, 1);
   if (peek(m) === P_COALESCE) {
     result = try parseCoalesce(ref m, result);
@@ -871,6 +891,10 @@ function parseExpression(m: ref u64[]): u64 throws Rejected | Limit {
     const no: u64 = try parseExpression(ref m);
     m[choose + N_C] = no;
     result = choose;
+  }
+  try higher(ref m, 0);
+  if (before > m[G_HEIGHT]) { // of the parts already read of what this is a part of
+    m[G_HEIGHT] = before;
   }
   m[G_DEPTH] -= 1;
   return result;
@@ -887,7 +911,10 @@ function parseCoalesce(m: ref u64[], first: u64): u64 throws Rejected | Limit {
     const node: u64 = try newNode(ref m, E_COALESCE);
     m[node + N_A] = left;
     advance(ref m);
+    const before: u64 = m[G_HEIGHT];
+    m[G_HEIGHT] = 0;
     const right: u64 = try parseBinary(ref m, 3);
+    try higher(ref m, before);
     m[node + N_B] = right;
     left = node;
   }
@@ -922,7 +949,10 @@ function parseBinary(m: ref u64[], lowest: u64): u64 throws Rejected | Limit {
     m[node + N_OP] = kind - P_PLUS;
     m[node + N_A] = left;
     advance(ref m);
+    const before: u64 = m[G_HEIGHT];
+    m[G_HEIGHT] = 0;
     const right: u64 = try parseBinary(ref m, precedence(kind) + 1);
+    try higher(ref m, before);
     m[node + N_B] = right;
     left = node;
   }
@@ -945,7 +975,11 @@ function parseUnary(m: ref u64[]): u64 throws Rejected | Limit {
     return node;
   }
   if (kind === P_MINUS && (peekNext(m) === K_INT || peekNext(m) === K_FLOAT)) {
-    return try parseLiteral(ref m);
+    // the sign is part of the literal, except in -1.5.toFixed(2), where the method comes first
+    const after: u64 = m[m[G_TOKEN] + 2 * T_SIZE];
+    if (after !== P_DOT && after !== P_LBRACKET) {
+      return try parseLiteral(ref m);
+    }
   }
   if (kind === P_MINUS || kind === P_NOT || kind === P_TILDE) {
     try deeper(ref m);
@@ -986,6 +1020,7 @@ function parsePostfix(m: ref u64[]): u64 throws Rejected | Limit {
     } else {
       return node;
     }
+    try higher(ref m, 0);
   }
 }
 
@@ -1232,11 +1267,17 @@ function parseValues(m: ref u64[]): u64 throws Rejected | Limit {
     if (peek(m) === KW_REF) {
       m[argument + N_FLAG] = 1;
       advance(ref m);
-      if (peek(m) !== K_NAME) {
+      if (peek(m) !== K_NAME && peek(m) !== P_LPAREN) {
         try syntaxError(ref m, "the name of a variable");
       }
+      const enclosed: boolean = peek(m) === P_LPAREN;
+      const opening: u64 = m[G_TOKEN];
       const place: u64 = try parsePostfix(ref m);
       const kind: u64 = m[place + N_KIND];
+      if (enclosed && kind !== E_FIELD && kind !== E_INDEX) { // (a ?? b)[0] can be marked, but not (a)
+        m[G_TOKEN] = opening;
+        try syntaxError(ref m, "the name of a variable");
+      }
       if (kind !== E_NAME && kind !== E_FIELD && kind !== E_INDEX) {
         try syntaxError(ref m, "a variable, a field or an element after `ref`");
       }

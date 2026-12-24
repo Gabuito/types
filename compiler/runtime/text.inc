@@ -1003,8 +1003,13 @@ input_fill:
         mov     rax, [D(D_INEND)]
         sub     rax, [D(D_INPOS)]
         jnz     .r
-        cmp     qword [D(D_INBUF)], 0
+        mov     rax, [D(D_INBUF)]
+        test    rax, rax
+        jz      .new
+        lea     rcx, [D(D_AHEAD)]       ; the array of one byte that read_all left
+        cmp     rax, rcx
         jne     .read
+.new:
         mov     eax, INBUF_SIZE + 4096
         call    os_pages
         test    rax, rax

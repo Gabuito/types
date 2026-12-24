@@ -118,7 +118,7 @@ function placeFields(m: ref u64[]): void throws Rejected {
       if (m[record + TR_DECLARED] === 0) {
         const at: u64 = m[record + TR_AT];
         const name: u64 = m[record + TR_NAME];
-        try rejectName(ref m, 201, at, name);
+        try reject(ref m, 201, at, "%1n is not declared", name, 0, 0);
       }
       let place: u64 = 0;
       for (let field: u64 = m[record + TR_FIELDS]; field !== 0; field = m[field + FD_NEXT]) {

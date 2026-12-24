@@ -15,8 +15,8 @@ function divide(divisor: u32): u32 {
   return 10 / divisor;
 }
 
-// 3: faltou memória, 6: falha de leitura
-export function main(): 0 | 3 | 6 uses io.in, io.out {
+// 3: faltou memória, 6: falha de leitura, 7: entrada longa demais
+export function main(): 0 | 3 | 6 | 7 uses io.in, io.out {
   try {
     const input: own u8[] = try alloc<u8>(1);
     try readInput(ref input);
@@ -39,6 +39,8 @@ export function main(): 0 | 3 | 6 uses io.in, io.out {
         return 3;
       case "ReadFailed":
         return 6;
+      case "InputTooLong":
+        return 7;
     }
   }
 }

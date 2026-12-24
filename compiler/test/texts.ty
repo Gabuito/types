@@ -31,7 +31,7 @@ export function main(): 0 | 2 | 3 | 5 uses io.in, io.out, os.args, fs.read, fs.w
       case "misto": { // as três leituras continuam uma de onde a outra parou
         print(counted(try readLine()));
         const some: own u8[] = try alloc<u8>(3);
-        print(try readInput(ref some));
+        print(try readInputPart(ref some));
         print(textOf(some));
         print(counted(try readLine()));
         print(counted(try readAll()));

@@ -1,50 +1,85 @@
 === T0203 campo readonly
 interface P { readonly name: string; age: u8; }
 function f(ref p: P): void { p.age = 1; p.§name = "Eva"; }
+--- `name` is a `readonly` field, so it cannot be assigned
+--- 1:24 `name` is declared here
 === T0203 push em readonly
 function f(a: readonly u8[]): void { §a.push(1); }
+--- `a` is `readonly u8[]`, so it can only be read
+--- 1:12 `a` is declared here
 === T0203 elemento de readonly
 function f(ref a: readonly u8[]): void { §a[0] = 1; }
+--- `a` is `readonly u8[]`, so it can only be read
+--- 1:16 `a` is declared here
 === T0203 campo de parâmetro sem ref, com correção
 interface P { age: u8; }
 function f(p: P): void { §p.age++; }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 2:12 `p` is declared here
 === T0203 variável que recebe parâmetro sem ref
 interface P { age: u8; }
 function f(p: P): void { const q = p; §q.age++; }
+--- `q` comes from a parameter without `ref`, so it can only be read
+--- 2:32 `q` is declared here
 === T0203 alcançado por dois campos, com correção
 interface Q { n: u8; }
 interface P { q: Q; }
 function f(p: P): void { §p.q.n = 1; }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 3:12 `p` is declared here
 === T0203 variável que recebe o parâmetro depois da escrita
 interface P { age: u8; next: P | null; }
 function f(p: P, r: P): void { let q: P | null = null; let i: u8 = 0; while (i < 2) { if (q !== null) { §q.age = 1; } q = p; i++; } }
+--- `q` comes from a parameter without `ref`, so it can only be read
+--- 2:36 `q` is declared here
 === T0203 elemento de for...of
 interface P { age: u8; }
 function f(all: P[]): void { for (const p of all) { §p.age = 1; } }
+--- `p` comes from a parameter without `ref`, so it can only be read
+--- 2:41 `p` is declared here
 === T0203 método que altera em parâmetro sem ref, com correção
 function f(a: u8[]): void { §a.sort(); }
+--- `a` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `a` is declared here
 === T0203 pop em parâmetro sem ref, com correção
 function f(a: u8[]): void { §a.pop(); }
+--- `a` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `a` is declared here
 === T0203 reverse em parâmetro sem ref, com correção
 function f(a: u8[]): void { §a.reverse(); }
+--- `a` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `a` is declared here
 === T0203 fill em parâmetro sem ref, com correção
 function f(a: u8[]): void { §a.fill(1); }
+--- `a` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `a` is declared here
 === T0203 parâmetro sem ref passado com ref, com correção
 interface P { age: u8; }
 function g(ref p: P): void { p.age = 1; }
 function f(p: P): void { g(ref §p); }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 3:12 `p` is declared here
 === T0203 parâmetro por ??
 interface P { age: u8; }
 function f(p: P | null, ref r: P): void { const q = p ?? r; §q.age = 1; }
+--- `q` comes from a parameter without `ref`, so it can only be read
+--- 2:49 `q` is declared here
 === T0203 parâmetro por ?:
 interface P { age: u8; }
 function f(p: P, ref r: P, c: boolean): void { const q = c ? r : p; §q.age = 1; }
+--- `q` comes from a parameter without `ref`, so it can only be read
+--- 2:54 `q` is declared here
 === T0203 length é só de leitura
 function f(ref a: u8[]): void { a.§length = 3; }
+--- `length` can only be read
 === T0203 byte de string
 function f(s: string): void { §s[0] = 1; }
+--- `s` is `string`, so it can only be read
+--- 1:12 `s` is declared here
 === T0203 variável de for...of
 function f(a: u8[]): void { for (const x of a) { §x = 1; } }
+--- `x` is `const`, so it cannot be assigned
+--- 1:40 `x` is declared here
 === ok parâmetro sem ref guardado, e o resultado de uma chamada
 interface P { age: u8; next: P | null; }
 function g(p: P): P { return p; }
@@ -54,186 +89,274 @@ interface P { age: u8; }
 function f(p: P): u8 { p = { age: 3 }; return p.age; }
 === T0202 campo repetido na interface
 interface P { a: u8; §a: u8; }
+--- `a` is already declared on line 1
+--- 1:15 `a` is declared here
 === T0202 campo repetido no objeto
 interface P { a: u8; }
 function f(): P { return { a: 1, §a: 2 }; }
+--- `a` already has a value on line 2
+--- 2:28 `a` is given here
 === T0202 interface e função de mesmo nome
 interface f { a: u8; }
 function §f(): void { }
+--- `f` is already declared on line 1
+--- 1:11 `f` is declared here
 === T0202 interface e classe de mesmo nome
 class A extends Error {}
 interface §A { a: u8; }
+--- `A` is already declared on line 1
+--- 1:7 `A` is declared here
 === T0201 tipo não declarado
 function f(a: §Person): void { }
+--- `Person` is not declared
 === T0201 tipo não declarado em um campo
 interface P { a: u8; b: §Q | null; }
+--- `Q` is not declared
 === T0302 const null com tipo que não aceita
 function f(): void { const s: string = §null; }
+--- found `null`, expected `string`
 === T0302 texto mais número
 function f(): void { const s: string = "a" §+ 1; }
+--- found `string` and a number, expected the same type on both sides
 === T0302 texto de dois bytes em u8
 function f(): void { const c: u8 = §"ab"; }
+--- found `string`, expected `u8`
 === T0302 vetor gerenciado em ref readonly
 function sum(v: ref readonly f64[]): void { }
 function f(numbers: f64[]): void { sum(§numbers); }
+--- found `f64[]`, expected `ref readonly f64[]`
 === T0302 vetor gerenciado em ref
 function g(v: ref u8[]): void { }
 function f(ref a: u8[]): void { g(ref §a); }
+--- found `u8[]`, expected `ref u8[]`
 === T0302 ref antes do nome de escalar
 function f(§ref n: u32): void { }
+--- `ref` before the name is only for objects and for arrays that grow, such as `u32[]`
 === T0302 ref antes do nome de string
 function f(§ref n: string): void { }
+--- `ref` before the name is only for objects and for arrays that grow, such as `u32[]`
 === T0302 own como campo
 interface P { a: §own u8[]; }
+--- found `own`, but a field cannot be `own` or `ref`
 === T0302 u8[] como (u8 | null)[]
 function f(a: u8[]): (u8 | null)[] { return §a; }
+--- found `u8[]`, expected `(u8 | null)[]`
 === T0302 u8[][] como (readonly u8[])[]
 function f(a: u8[][]): (readonly u8[])[] { return §a; }
+--- found `u8[][]`, expected `(readonly u8[])[]`
 === T0302 readonly u8[] como u8[]
 function f(a: readonly u8[]): u8[] { return §a; }
+--- found `readonly u8[]`, expected `u8[]`
 === T0302 interfaces iguais são tipos diferentes
 interface P { a: u8; }
 interface Q { a: u8; }
 function f(p: P): Q { return §p; }
+--- found `P`, expected `Q`
 === T0302 free de vetor gerenciado
 function f(a: u8[]): void { free(§a); }
+--- found `u8[]`, expected an `own` array
 === T0302 free de objeto
 interface P { a: u8; }
 function f(a: P): void { free(§a); }
+--- found `P`, expected an `own` array
 === T0302 for...of em string
 function f(s: string): void { for (const c of §s) { } }
+--- found `string`, but only arrays that grow, such as `u32[]`, can come after `of`
 === T0302 for...of em own
 function f(a: own u8[]): void { for (const c of §a) { } }
+--- found `own u8[]`, but only arrays that grow, such as `u32[]`, can come after `of`
 === T0302 comparar com null o que não é null
 function f(a: u8): boolean { return a §=== null; }
+--- this is `u8` here, so comparing it with `null` does nothing
 === T0302 comparar com null dentro do fato
 function f(a: u8 | null): void { if (a !== null) { if (a §=== null) { } } }
+--- this is `u8` here, so comparing it with `null` does nothing
 === T0302 comparar tipos diferentes
 function f(a: u8): boolean { return a §=== "ab"; }
+--- found `u8` and `string`, expected the same type on both sides
 === T0302 número com texto
 function f(): boolean { return 1 §=== "1"; }
+--- found `string` and a number, expected the same type on both sides
 === T0302 comparar vetores diferentes
 function f(a: u8[], b: u16[]): boolean { return a §=== b; }
+--- found `u8[]` and `u16[]`, expected the same type on both sides
 === T0302 ordem entre objetos
 function f(a: u8[], b: u8[]): boolean { return a §< b; }
+--- the operator `<` does not exist for `u8[]`
 === T0302 comparação de own
 function f(a: ref u8[], b: ref u8[]): boolean { return a §=== b; }
+--- the operator `===` does not exist for `ref u8[]`
 === T0302 ! no que não pode ser null
 function f(a: u8): u8 { return §a!; }
+--- this is `u8`, which is never `null`, so it needs no `!`
 === T0302 ?? no que não pode ser null
 function f(a: u8): u8 { return §a ?? 1; }
+--- this is `u8`, which is never `null`, so it needs no `??`
 === T0302 ?? com outro tipo
 function f(a: u8 | null): u8 { return a ?? §"ab"; }
+--- found `string`, expected `u8`
 === T0302 indexOf com número negativo de outro tipo
 function f(s: string): boolean { return s.indexOf(§1) === null; }
+--- found a number, expected `string`
 === T0302 limite de slice que não é usize
 function f(s: string, i: u32): string { return s.slice(§i); }
+--- found `u32`, expected `usize`
 === T0302 tamanho de Array que não é usize
 function f(i: u32): u8[] { return new Array<u8>(§i).fill(0); }
+--- found `u32`, expected `usize`
 === T0302 objeto onde se espera string
 function f(): void { const s: string = §{ a: 1 }; }
+--- found an object, expected `string`
 === T0302 [] onde se espera string
 function f(): void { const s: string = §[]; }
+--- found an array, expected `string`
 === T0302 elemento de outro tipo
 function f(a: u8, b: u16): void { const v = [a, §b]; }
+--- found `u16`, expected `u8`
 === T0102 parse de string
 function f(s: string): void { const v = parse<§string>(s); }
+--- found `string`, expected a type of number or `boolean`
 === T0302 parse de boolean
 function f(s: string): void { const v = §parse<boolean>(s); }
+--- `parse` gives numbers, not `boolean`
 === T0302 Math.sqrt de inteiro
 function f(a: u32): void { const v = Math.sqrt(§a); }
+--- found `u32`, expected `f64`
 === T0302 Math.min de tipos diferentes
 function f(a: u32, b: u8): void { const v = Math.§min(a, b); }
+--- found `u32` and `u8`, expected the same type on both sides
 === T0302 Math.abs de texto
 function f(a: string): void { const v = Math.abs(§a); }
+--- found `string`, expected a number
 === T0302 objeto em modelo de texto
 function f(a: u8[]): string { return `${§a}`; }
+--- found `u8[]`, expected a number, `boolean` or `string`
 === T0302 print de objeto
 function f(a: u8[]): void { print(§a); }
+--- found `u8[]`, expected a number, `boolean` or `string`
 === T0302 switch de f64
 function f(a: f64): void { switch (§a) { default: } }
+--- found `f64`, expected an integer or `string`
 === T0302 switch de boolean
 function f(a: boolean): void { switch (§a) { default: } }
+--- found `boolean`, expected an integer or `string`
 === T0302 case de outro tipo
 function f(a: string): void { switch (a) { case §1: break; default: } }
+--- found a number, expected `string`
 === T0303 case que não cabe
 function f(a: u8): void { switch (a) { case §256: break; default: } }
+--- `256` does not fit in `u8` (0 to 255)
 === T0303 indexOf comparado com -1
 function f(s: string): void { if (s.indexOf("x") === §-1) { } }
+--- `-1` does not fit in `usize` (0 to 18446744073709551615)
 === T0304 [] sem contexto
 function f(): void { const a = §[]; }
+--- nothing here tells the type of this array: declare it, as in `const x: u32[] = ...`
 === T0304 null sem contexto
 function f(): void { const a = §null; }
+--- nothing here tells the type of this `null`: declare it, as in `const x: T | null = null`
 === T0304 objeto sem contexto
 function f(): void { const a = §{ b: 1 }; }
+--- nothing here tells the type of this object: declare it, as in `const x: T = ...`
 === T0304 vetor só de números
 function f(): void { const a = §[1, 2]; }
+--- nothing here tells the type of this array: declare it, as in `const x: u32[] = ...`
 === T0304 vetor só de null
 function f(): void { const a = §[null, 1]; }
+--- nothing here tells the type of this array: declare it, as in `const x: u32[] = ...`
 === T0304 número em modelo
 function f(): string { return `${§1}`; }
+--- nothing here tells the type of this number: convert it, as in `u32(1)`
 === T0304 null === null
 function f(): boolean { return §null === null; }
+--- nothing here tells the type of this `null`: declare it, as in `const x: T | null = null`
 === T0305 argumentos de método
 function f(s: string): void { s.§split(); }
+--- `split` takes 1 argument, found 0
 === T0305 argumentos demais em método
 function f(s: string): void { s.§trim(1); }
+--- `trim` takes no arguments, found 1
 === T0305 argumentos de Math
 function f(a: f64): void { const b = Math.§max(a); }
+--- `max` takes 2 arguments, found 1
 === T0305 argumentos de readAll
 function f(): void { try §readAll(1); }
+--- `readAll` takes no arguments, found 1
 === T0310 posição que pode ser null
 function f(s: string): void { const n = s.indexOf("x"); print(s.slice(0, §n)); }
+--- `n` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 campo depois de comparado
 interface Node { next: Node | null; value: u8; }
 function f(node: Node): void { if (node.next !== null) { print(§node.next.value); } }
+--- this is `Node | null`, which may be `null`: use `??` or `!`, or keep it in a `const` and compare it with `null`
 === T0310 variável do laço depois de avançar
 interface Person { next: Person | null; name: string; }
 function find(): Person | null { return null; }
 export function main(): void uses io.out { let x: Person | null = find(); while (x !== null) { x = x.next; print(§x.name); } }
+--- `x` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 soma
 function f(a: u8 | null): u8 { return 1 + §a; }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 menos
 function f(a: i8 | null): i8 { return -§a; }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 condição
 function f(a: boolean | null): void { if (§a) { } }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 print
 function f(a: u8 | null): void { print(§a); }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 conversão
 function f(a: u8 | null): u16 { return u16(§a); }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 comparação de ordem
 function f(a: u8 | null): boolean { return §a < 3; }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 length
 function f(a: string | null): usize { return §a.length; }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 índice
 function f(a: u8[] | null): u8 { return §a[0]; }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 método
 function f(a: string | null): string { return §a.trim(); }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 for...of
 function f(a: u8[] | null): void { for (const x of §a) { } }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 modelo de texto
 function f(a: u8 | null): string { return `x${§a}`; }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 atribuição composta
 function f(a: u8 | null): void { §a += 1; }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 campo com atribuição composta
 interface P { a: u8 | null; }
 function f(ref p: P): void { §p.a += 1; }
+--- this is `u8 | null`, which may be `null`: use `??` or `!`, or keep it in a `const` and compare it with `null`
 === T0310 return
 function f(a: u8 | null): u8 { return §a; }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 fato perdido no laço
 function f(a: u8 | null, c: boolean): void { if (a === null) { return; } while (c) { print(§a); a = null; } }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 fato perdido no catch
 class E extends Error {}
 function g(): void { throw new E(); }
 function f(a: u8 | null): void { if (a === null) { return; } try { a = null; try g(); } catch (e) { switch (e.kind) { case "E": print(§a); } } }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 fato só em um ramo
 function f(a: u8 | null, c: boolean): void { if (c && a !== null) { } else { print(§a); } }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 || não dá fato
 function f(a: u8 | null, c: boolean): void { if (c || a !== null) { print(§a); } }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 fato do switch
 function f(a: u8 | null, n: u8): void { switch (n) { case 1: a = 1; break; default: } print(§a); }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === T0310 break antes de saber
 function f(a: u8 | null, c: boolean): void { while (a === null) { if (c) { break; } a = 1; } print(§a); }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
 === ok fatos
 function u(a: u8): void { }
 function f(a: u8 | null, b: u8 | null, c: boolean): void {
@@ -255,96 +378,137 @@ function m(a: u8 | null, c: boolean): void { if (a === null) { return; } while (
 === T0311 campo que não existe no objeto
 interface Person { name: string; age: u8; }
 function f(): void { const p: Person = { name: "Ana", age: 3, §city: "Rio" }; }
+--- `Person` has no field `city`
 === T0311 campo que não existe
 interface P { a: u8; }
 function f(p: P): u8 { return p.§b; }
+--- `P` has no field `b`
 === T0311 método que não existe em string
 function f(s: string): void { s.§push(1); }
+--- `string` has no method `push`
 === T0311 método que não existe em vetor
 function f(s: u8[]): void { s.§trim(); }
+--- `u8[]` has no method `trim`
 === T0311 join fora de string[]
 function f(s: u8[]): void { s.§join(","); }
+--- `u8[]` has no method `join`
 === T0311 sort de objetos
 function f(ref s: u8[][]): void { s.§sort(); }
+--- `u8[][]` has no method `sort`: only numbers and `string` have an order
 === T0311 indexOf de objetos
 function f(s: u8[][]): void { s.§indexOf([]); }
+--- `u8[][]` has no method `indexOf`
 === T0311 Math.PI
 function f(): void { const a = Math.§PI; }
+--- `Math` has no field `PI`
 === T0311 Math que não existe
 function f(a: f64): void { const b = Math.§sin(a); }
+--- `Math` has no function `sin`
 === T0311 toFixed de inteiro
 function f(a: u8): void { const b = a.§toFixed(1); }
+--- `u8` has no method `toFixed`
 === T0312 campo ausente
 interface Person { name: string; age: u8; }
 function f(): void { const p: Person = §{ name: "Ana" }; }
+--- this object has no `age`, which `Person` requires
+--- 1:34 `age` is declared here
 === T0313 case repetido
 function f(a: u8): void { switch (a) { case 1: break; case 97: break; case §"a": break; default: } }
+--- `"a"` already has a `case` in this `switch`
 === T0313 case repetido, em string
 function f(a: string): void { switch (a) { case "x": case "y": break; case §"x": break; default: } }
+--- `"x"` already has a `case` in this `switch`
 === T0417 falta a marca
 interface Person { age: u8; }
 function birthday(ref person: Person): void { person.age++; }
 function f(ref ana: Person): void { birthday(§ana); }
+--- `birthday` may change `ana`, so the call must say `ref`
 === T0418 marca que sobra
 interface Person { age: u8; }
 function describe(person: Person): void { }
 function f(ref ana: Person): void { describe(§ref ana); }
+--- `describe` does not change `ana`, so the call must not say `ref`
 === T0418 marca em método
 function f(ref a: u8[][], ref b: u8[]): void { a.push(§ref b); }
+--- `push` does not change `b`, so the call must not say `ref`
 === T0418 marca em print
 function f(a: string): void { print(§ref a); }
+--- `print` does not change `a`, so the call must not say `ref`
 === ok marca em campo e elemento
 interface P { age: u8; next: P[]; }
 function g(ref p: P): void { p.age++; }
 function f(ref p: P): void { g(ref p); g(ref p.next[0]); g(ref p.next[0].next[1]); }
 === T0506 case sem fim
 function f(a: u8): void { switch (a) { §case 1: print(a); case 2: break; default: } }
+--- this `case` can go on to the next one: end it with `break`, `return`, `throw` or `continue`
 === T0507 switch sem default
 function f(n: u8): u8 { §switch (n) { case 1: return 1; } return 0; }
+--- this `switch` has no `default` at its end
 === T0503 try em método
 function f(s: string): void { const a = §try s.trim(); }
+--- `trim` does not throw, so it needs no `try`
 === T0501 readLine sem try
 function f(): void { const a = §readLine(); }
+--- `readLine` can throw `ReadFailed`, so the call needs `try`
 === T0502 readText em função exportada
 export function f(): string uses fs.read { return try §readText("a"); }
+--- `readText` can throw `ReadFailed`, which `f` does not declare
 === T0502 writeText em função exportada
 export function f(): void uses fs.write { try §writeText("a", "b"); }
+--- `writeText` can throw `WriteFailed`, which `f` does not declare
 === T0601 readAll sem uses
 export function f(): string throws ReadFailed { return try §readAll(); }
+--- `readAll` uses `io.in`, which `f` does not declare
 === T0601 args sem uses
 export function f(): string[] { return §args(); }
+--- `args` uses `os.args`, which `f` does not declare
 === T0601 readText sem uses
 export function f(): string throws ReadFailed { return try §readText("a"); }
+--- `readText` uses `fs.read`, which `f` does not declare
 === T0601 writeText sem uses
 export function f(): void throws WriteFailed { try §writeText("a", "b"); }
+--- `writeText` uses `fs.write`, which `f` does not declare
 === T0306 switch que nem sempre devolve
 function §f(n: u8): u8 { switch (n) { case 1: return 1; default: } }
+--- `f` can reach its end without a `return`
 === T0102 ?? com ||
 function f(a: boolean | null, b: boolean): boolean { return a ?? b §|| b; }
+--- found `||`, expected parentheses around the `??` before it
 === T0102 || com ??
 function f(a: boolean | null, b: boolean): boolean { return b || a §?? b; }
+--- found `??`, expected parentheses around the `&&` or `||` before it
 === ok ?? com parênteses
 function f(a: boolean | null, b: boolean): boolean { return (a ?? b) || b; }
 === T0102 readonly sem vetor
 function f(a: readonly u8§): void { }
+--- found `)`, expected `[`, because only an array can be `readonly`
 === T0102 interface como nome
 function f(§interface: u8): void { }
+--- found `interface`, expected a name
 === T0102 null como nome
 function f(): void { const §null: u8 = 1; }
+--- found `null`, expected a name
 === T0102 default como nome
 function §default(): void { }
+--- found `default`, expected a name
 === T0102 extends em interface
 interface A §extends B { }
+--- found `extends`, expected `{`
 === T0102 campo opcional
 interface A { a§?: u8; }
+--- found `?`, expected `:`
 === T0102 espalhamento
 function f(a: u8[]): u8[] { return [§...a]; }
+--- found `.`, expected an expression
 === T0102 ?.
 function f(a: string | null): void { const b = a?§.length; }
+--- found `.`, expected an expression
 === T0101 modelo sem fim
 function f(): void { const a = §`abc; }
+--- this template does not end
 === T0101 escape de modelo em string
 function f(): void { const a = §"\$"; }
+--- a string only accepts the escapes `\n`, `\r`, `\t`, `\0`, `\x41`, `\\` and `\"`
 === ok nomes que só têm significado no lugar deles
 interface P { interface: u8; null: u8; for: u8; of: u8; }
 function of(Array: u8, max: u8, parse: u8): u8 { const args = Array; const Math = max; return parse < args ? Math : args; }
@@ -353,29 +517,41 @@ function readAll(): u8 { return parse(1); }
 function trim(p: P): u8 { return p.interface + p.null + p.for + p.of + readAll(); }
 === T0501 checked sem try
 function f(a: u32): u32 { return §checked(a + a); }
+--- `checked` can throw `Overflow`, so it needs `try`
 === T0508 checked sem conta que falhe
 function f(a: u32, b: i32): void { try { const c = try §checked(a & a); } catch (e) { switch (e.kind) { case "Overflow": break; } } }
+--- no operation inside this `checked` can fail, so it is not needed
 === T0508 checked só com conversão que cabe
 function f(a: u32, b: i32): void { try { const c = try §checked(u64(a)); } catch (e) { switch (e.kind) { case "Overflow": break; } } }
+--- no operation inside this `checked` can fail, so it is not needed
 === T0508 checked só com contas de f64
 function f(a: f64): f64 throws Overflow { return try §checked(a * a); }
+--- no operation inside this `checked` can fail, so it is not needed
 === T0504 divisão com sinal também pode estourar
 function f(b: i32): void { try { const c = try checked(b / b); } catch (e) { §switch (e.kind) { case "DivisionByZero": break; } } }
+--- this `switch` needs a `case` for `Overflow`
 === T0505 divisão sem sinal não estoura
 function f(a: u32): void { try { const c = try checked(a / a); } catch (e) { switch (e.kind) { case "DivisionByZero": break; case §"Overflow": break; } } }
+--- nothing in this `try` throws `Overflow`
 === T0502 erro de checked não declarado
 function f(a: u32): u32 throws Overflow { const c: u8 = try §checked(u8(a) + 1); return u32(c); }
+--- `checked` can throw `OutOfRange`, which `f` does not declare
 === T0305 checked com dois argumentos
 function f(a: u32): u32 throws Overflow { return try §checked(a + 1, a); }
+--- `checked` takes 1 argument, found 2
 === T0305 checked vazio
 function f(): u32 throws Overflow { return try §checked(); }
+--- `checked` takes 1 argument, found 0
 === T0102 atribuição em checked
 function f(a: u32): void throws Overflow { let t: u32 = a; try checked(t §+= 1); }
+--- found `+=`, expected `)`
 === T0503 try dentro de checked em função que não lança
 function g(a: u32): u32 { return a; }
 function f(a: u32): u32 throws Overflow { return try checked(a + §try g(a)); }
+--- `g` does not throw, so it needs no `try`
 === T0302 tipo de checked
 function f(a: u32): u8 throws Overflow { return §try checked(a + 1); }
+--- found `u32`, expected `u8`
 === ok checked
 class DivisionByZero extends Error {}
 function f(a: u32, b: i32): u32 throws DivisionByZero { return try checked(a / a); }
@@ -388,28 +564,37 @@ function f(Overflow: u32): u32 { return checked(Overflow); }
 === T0302 marca em elemento de vetor emprestado
 function g(a: ref u8[]): void { }
 function f(a: ref u8[]): void { g(ref §a[0]); }
+--- found `u8`, expected `ref u8[]`
 === T0417 marca ausente em elemento
 interface P { age: u8; }
 function g(ref p: P): void { p.age = 1; }
 function f(ref all: P[]): void { g(§all[(0)]); }
+--- `g` may change `all`, so the call must say `ref`
 === T0417 marca ausente em campo
 interface P { all: u8[]; }
 function g(ref a: u8[], n: u8): void { a.push(n); }
 function f(ref p: P): void { g(§p.all, 1); }
+--- `g` may change `p`, so the call must say `ref`
 === T0417 vetor gerenciado entre parênteses
 function g(ref a: u8[]): void { a.push(1); }
 function f(ref a: u8[]): void { g(§( (a) )); }
+--- `g` may change `a`, so the call must say `ref`
 === T0417 valor que não é variável, sem correção
 function g(ref a: u8[]): void { a.push(1); }
 function f(): void { g(§[1]); }
+--- `g` may change this argument, so it must be `ref` and a variable, a field or an element
 === T0417 escolha entre dois, sem correção
 function g(ref a: u8[]): void { a.push(1); }
 function f(ref a: u8[], ref b: u8[], c: boolean): void { g(§(c ? a : b)); }
+--- `g` may change this argument, so it must be `ref` and a variable, a field or an element
 === T0418 marca em parâmetro só de leitura
 interface P { age: u8; }
 function g(p: P): u8 { return p.age; }
 function f(ref p: P): u8 { return g(§ref p); }
+--- `g` does not change `p`, so the call must not say `ref`
 === T0418 marca em push
 function f(ref a: u8[], n: u8): void { a.push(§ref n); }
+--- `push` does not change `n`, so the call must not say `ref`
 === T0418 marca em toFixed
 function f(a: f64, n: usize): string { return a.toFixed(§ref n); }
+--- `toFixed` does not change `n`, so the call must not say `ref`

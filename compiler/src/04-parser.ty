@@ -14,14 +14,28 @@ function advance(m: ref u64[]): void {
   m[G_TOKEN] += T_SIZE;
 }
 
-function syntaxError(m: ref u64[]): void throws Rejected {
-  const code: u64 = peek(m) === KW_ANY ? 301 : 102;
-  try rejectToken(ref m, code);
+// The text completes "found this, expected".
+function syntaxError(m: ref u64[], expected: string): void throws Rejected {
+  try rejectExpected(ref m, expected, 0);
+}
+
+function rejectExpected(m: ref u64[], expected: string, b: u64): void throws Rejected {
+  if (peek(m) === KW_ANY) {
+    try rejectToken(ref m, 301, "%1k does not exist in Types: declare the exact type", 0);
+  }
+  if (peekNext(m) === P_ASSIGN && peek(m) === P_ASSIGN) {
+    try rejectToken(ref m, 102, "found `==`, expected `===`", 0);
+  }
+  if (peekNext(m) === P_ASSIGN && peek(m) === P_NOT) {
+    try rejectToken(ref m, 102, "found `!=`, expected `!==`", 0);
+  }
+  addText(ref m, "found %1k, expected ");
+  try rejectToken(ref m, 102, expected, b);
 }
 
 function expect(m: ref u64[], kind: u64): void throws Rejected {
   if (peek(m) !== kind) {
-    try syntaxError(ref m);
+    try rejectExpected(ref m, "%2p", kind);
   }
   advance(ref m);
 }
@@ -29,7 +43,7 @@ function expect(m: ref u64[], kind: u64): void throws Rejected {
 // A word that is not reserved.
 function expectName(m: ref u64[], name: u64): void throws Rejected {
   if (peek(m) !== K_NAME || m[m[G_TOKEN] + T_VALUE] !== name) {
-    try syntaxError(ref m);
+    try rejectExpected(ref m, "%2n", name);
   }
   advance(ref m);
 }
@@ -54,11 +68,11 @@ function append(m: ref u64[], first: u64, last: u64, node: u64): void {
 // The current token must be a name that a program may declare.
 function declarable(m: ref u64[]): u64 throws Rejected {
   if (peek(m) !== K_NAME) {
-    try syntaxError(ref m);
+    try syntaxError(ref m, "a name");
   }
   const name: u64 = m[m[G_TOKEN] + T_VALUE];
-  if (name < W_MAIN || (name >= W_READ_ARGUMENTS && name <= W_RUN_FAILED)) {
-    try rejectToken(ref m, 202);
+  if (name < W_MAIN || (name >= W_READ_ARGUMENTS && name <= W_INPUT_TOO_LONG)) {
+    try rejectToken(ref m, 202, "%1k is predefined, so it cannot be declared", 0);
   }
   advance(ref m);
   return name;
@@ -91,6 +105,9 @@ function parseProgram(m: ref u64[]): void throws Rejected | Limit {
     } else if (peek(m) === KW_INTERFACE || (peek(m) === KW_EXPORT && peekNext(m) === KW_INTERFACE)) {
       try parseInterface(ref m);
     } else {
+      if (peek(m) !== KW_FUNCTION && peek(m) !== KW_EXPORT && peek(m) !== KW_RAW) {
+        try syntaxError(ref m, "a function, `const`, `class` or `interface`");
+      }
       try parseFunction(ref m);
     }
   }
@@ -99,7 +116,7 @@ function parseProgram(m: ref u64[]): void throws Rejected | Limit {
 // A name after a dot or in an interface: any word will do.
 function memberName(m: ref u64[]): u64 throws Rejected {
   if (peek(m) !== K_NAME && peek(m) <= KEYWORD) {
-    try syntaxError(ref m);
+    try syntaxError(ref m, "a name");
   }
   const name: u64 = m[m[G_TOKEN] + T_VALUE];
   advance(ref m);
@@ -112,7 +129,7 @@ function parseInterface(m: ref u64[]): void throws Rejected | Limit {
   }
   advance(ref m);
   if (peek(m) !== K_NAME) {
-    try syntaxError(ref m);
+    try syntaxError(ref m, "the name of the interface");
   }
   const type: u64 = try interfaceType(ref m);
   const record: u64 = typeRecord(m, type);
@@ -129,17 +146,20 @@ function parseInterface(m: ref u64[]): void throws Rejected | Limit {
     }
     const start: u64 = m[G_TOKEN];
     const name: u64 = try memberName(ref m);
-    if (fieldNamed(m, type, name) !== 0) {
-      m[G_TOKEN] = start;
-      try rejectToken(ref m, 202);
+    const at: u64 = m[start + T_AT];
+    const known: u64 = fieldNamed(m, type, name);
+    if (known !== 0) {
+      const line: u64 = m[known + FD_AT];
+      try rejectField(ref m, at, name, line, false);
     }
     m[field + FD_NAME] = name;
+    m[field + FD_AT] = at;
     try expect(ref m, P_COLON);
     const first: u64 = m[G_TOKEN];
     const fieldType: u64 = try parseType(ref m);
     if (isLinear(fieldType)) {
       m[G_TOKEN] = first;
-      try rejectToken(ref m, 302);
+      try rejectToken(ref m, 302, "found %1k, but a field cannot be `own` or `ref`", 0);
     }
     m[field + FD_TYPE] = fieldType;
     try expect(ref m, P_SEMICOLON);
@@ -164,12 +184,14 @@ function numberError(m: ref u64[]): u64 throws Limit {
 // A global symbol with the name in the current token.
 function declareGlobal(m: ref u64[], kind: u64): u64 throws Rejected | Limit {
   const symbol: u64 = try take(ref m, Y_SIZE);
+  const at: u64 = m[m[G_TOKEN] + T_AT];
   const name: u64 = try declarable(ref m);
   m[symbol + Y_KIND] = kind;
   m[symbol + Y_NAME] = name;
-  if (globalSymbol(m, name) !== 0) {
-    m[G_TOKEN] -= T_SIZE;
-    try rejectToken(ref m, 202);
+  m[symbol + Y_AT] = at;
+  const known: u64 = globalSymbol(m, name);
+  if (known !== 0) {
+    try rejectRepeated(ref m, at, known);
   }
   m[m[G_NAMES] + name * NM_SIZE + NM_SYMBOL] = symbol;
   return symbol;
@@ -216,7 +238,7 @@ function parseMaybeNull(m: ref u64[]): u64 throws Rejected | Limit {
     type = try parseScalar(ref m);
   }
   if (readable && peek(m) !== P_LBRACKET) {
-    try syntaxError(ref m);
+    try syntaxError(ref m, "`[`, because only an array can be `readonly`");
   }
   while (peek(m) === P_LBRACKET) {
     advance(ref m);
@@ -232,6 +254,10 @@ function parseMaybeNull(m: ref u64[]): u64 throws Rejected | Limit {
   return type;
 }
 
+function isScalar(kind: u64): boolean {
+  return kind === KW_NUMBER || (kind > KEYWORD && kind <= KEYWORD + TY_BOOLEAN);
+}
+
 function parseScalar(m: ref u64[]): u64 throws Rejected {
   const kind: u64 = peek(m);
   if (kind === KW_NUMBER) {
@@ -242,8 +268,8 @@ function parseScalar(m: ref u64[]): u64 throws Rejected {
     advance(ref m);
     return TY_ANYTHING;
   }
-  if (kind <= KEYWORD || kind > KEYWORD + TY_BOOLEAN) {
-    try syntaxError(ref m);
+  if (!isScalar(kind)) {
+    try syntaxError(ref m, "a type of number or `boolean`");
   }
   advance(ref m);
   return kind - KEYWORD;
@@ -253,6 +279,7 @@ function parseScalar(m: ref u64[]): u64 throws Rejected {
 function parseFunction(m: ref u64[]): void throws Rejected | Limit {
   const f: u64 = try take(ref m, F_SIZE);
   m[f + F_LIBRARY] = m[G_IN_LIBRARY];
+  m[f + F_FIRST] = m[G_TOKEN];
   if (peek(m) === KW_EXPORT) {
     m[f + F_EXPORT] = 1;
     advance(ref m);
@@ -293,6 +320,7 @@ function parseFunction(m: ref u64[]): void throws Rejected | Limit {
     try expect(ref m, KW_IN);
     const register: u64 = try parseRegister(ref m);
     m[f + F_RESULT_REG] = register;
+    m[f + F_LAST] = m[G_TOKEN];
   } else {
     if (peek(m) === KW_VOID) {
       advance(ref m);
@@ -303,10 +331,11 @@ function parseFunction(m: ref u64[]): void throws Rejected | Limit {
       const result: u64 = try parseType(ref m);
       if (isLent(result)) { // a function cannot return a ref
         m[G_TOKEN] = start;
-        try rejectToken(ref m, 416);
+        try rejectToken(ref m, 416, "a function cannot return a `ref`: whoever lent the array still owns it", 0);
       }
       m[f + F_RESULT] = result;
     }
+    m[f + F_LAST] = m[G_TOKEN];
     if (peek(m) === KW_THROWS) {
       m[f + F_HAS_THROWS] = 1;
       try parseThrows(ref m, f);
@@ -324,7 +353,7 @@ function parseFunction(m: ref u64[]): void throws Rejected | Limit {
   }
   if (runs !== 0 && (m[f + F_USES_DECLARED] & USES_RUN) === 0) {
     m[G_TOKEN] = runs;
-    try rejectToken(ref m, 307);
+    try rejectToken(ref m, 307, "the exit code %1k needs `uses process.run`", 0);
   }
 
   if (isRaw) {
@@ -332,7 +361,7 @@ function parseFunction(m: ref u64[]): void throws Rejected | Limit {
     m[f + F_TOKEN] = m[G_TOKEN];
     while (peek(m) !== P_RBRACE) {
       if (peek(m) === K_END) {
-        try syntaxError(ref m);
+        try syntaxError(ref m, "`}`");
       }
       advance(ref m);
     }
@@ -350,15 +379,16 @@ function parseParameter(m: ref u64[], f: u64, isRaw: boolean): void throws Rejec
     advance(ref m);
   }
   const token: u64 = m[G_TOKEN];
+  const at: u64 = m[token + T_AT];
   const name: u64 = try declarable(ref m);
   const symbol: u64 = try take(ref m, Y_SIZE);
   m[symbol + Y_NODE] = token;
   m[symbol + Y_NAME] = name;
+  m[symbol + Y_AT] = at;
   const last: u64 = m[f + F_SCOPE];
   for (let other: u64 = last; other !== 0; other = m[other + Y_PREVIOUS]) {
     if (m[other + Y_NAME] === name) {
-      m[G_TOKEN] -= T_SIZE;
-      try rejectToken(ref m, 202);
+      try rejectRepeated(ref m, at, other);
     }
   }
   m[symbol + Y_PREVIOUS] = last;
@@ -380,12 +410,12 @@ function parseParameter(m: ref u64[], f: u64, isRaw: boolean): void throws Rejec
     const type: u64 = try parseType(ref m);
     m[symbol + Y_TYPE] = type;
     if (isLinear(type)) {
-      m[symbol + Y_CONST] = 1;
+      m[symbol + Y_CONST] = CONST_PARAMETER;
     }
     if (marked) {
       if (!isManaged(type)) {
         m[G_TOKEN] = mark;
-        try rejectToken(ref m, 302);
+        try rejectToken(ref m, 302, "%1k before the name is only for objects and for arrays that grow, such as `u32[]`", 0);
       }
       m[symbol + Y_REF] = 1;
     }
@@ -397,19 +427,19 @@ function parseParameter(m: ref u64[], f: u64, isRaw: boolean): void throws Rejec
 // The result of main. Returns the token of the first code that demands process.run, or 0.
 function parseExitCodes(m: ref u64[], f: u64): u64 throws Rejected {
   if (m[f + F_NAME] !== W_MAIN) {
-    try rejectToken(ref m, 302);
+    try rejectToken(ref m, 302, "found %1k, expected a type: only `main` returns exit codes", 0);
   }
   m[f + F_RESULT] = TY_EXIT;
   let runs: u64 = 0;
   while (true) {
     if (peek(m) !== K_INT) {
-      try syntaxError(ref m);
+      try syntaxError(ref m, "an exit code");
     }
     const token: u64 = m[G_TOKEN];
     const code: u64 = m[token + T_VALUE];
     if (code > 99 || m[token + T_FLAG] !== 0) {
       if ((code !== 103 && code !== 104) || m[token + T_FLAG] !== 0) {
-        try rejectToken(ref m, 307);
+        try rejectToken(ref m, 307, "%1k is not an exit code: they go from 0 to 99, or are 103 and 104", 0);
       }
       if (runs === 0) {
         runs = token;
@@ -430,7 +460,7 @@ function parseThrows(m: ref u64[], f: u64): void throws Rejected | Limit {
   while (list === 0 || peek(m) === P_BAR) {
     advance(ref m);
     if (peek(m) !== K_NAME) {
-      try syntaxError(ref m);
+      try syntaxError(ref m, "the name of an error");
     }
     const name: u64 = try parseName(ref m);
     m[name + N_NEXT] = list;
@@ -442,7 +472,7 @@ function parseThrows(m: ref u64[], f: u64): void throws Rejected | Limit {
 // One of the effects of the language, as a mask.
 function parseEffect(m: ref u64[]): u64 throws Rejected {
   if (peek(m) !== K_NAME) {
-    try syntaxError(ref m);
+    try syntaxError(ref m, "an effect");
   }
   const token: u64 = m[G_TOKEN];
   const word: u64 = token + 2 * T_SIZE;
@@ -453,7 +483,11 @@ function parseEffect(m: ref u64[]): u64 throws Rejected {
       return effect;
     }
   }
-  try rejectToken(ref m, 201);
+  const last: u64 = peekNext(m) === P_DOT ? word : token;
+  const at: u64 = m[token + T_AT];
+  const pos: u64 = m[token + T_POS];
+  const length: u64 = m[last + T_POS] + m[last + T_LEN] - pos;
+  try reject(ref m, 201, at, "there is no effect %1s", pos, length, 0);
   return 0;
 }
 
@@ -484,7 +518,7 @@ function deeper(m: ref u64[]): void throws Limit {
 
 function parseBlock(m: ref u64[]): u64 throws Rejected | Limit {
   if (peek(m) !== P_LBRACE) {
-    try syntaxError(ref m);
+    try syntaxError(ref m, "`{`");
   }
   try deeper(ref m);
   const block: u64 = try newNode(ref m, S_BLOCK);
@@ -539,7 +573,7 @@ function parseStatement(m: ref u64[]): u64 throws Rejected | Limit {
     advance(ref m);
     try expect(ref m, KW_NEW);
     if (peek(m) !== K_NAME) {
-      try syntaxError(ref m);
+      try syntaxError(ref m, "the name of an error");
     }
     statement = try newNode(ref m, S_THROW);
     m[statement + N_VALUE] = m[m[G_TOKEN] + T_VALUE];
@@ -673,10 +707,10 @@ function parseTry(m: ref u64[]): u64 throws Rejected | Limit {
   try expect(ref m, KW_SWITCH);
   try expect(ref m, P_LPAREN);
   if (peek(m) !== K_NAME) {
-    try syntaxError(ref m);
+    try rejectExpected(ref m, "%2n", name);
   }
   if (m[m[G_TOKEN] + T_VALUE] !== name) {
-    try rejectToken(ref m, 201);
+    try rejectToken(ref m, 201, "found %1k, but the name in this `catch` is %2n", name);
   }
   advance(ref m);
   try expect(ref m, P_DOT);
@@ -697,21 +731,21 @@ function parseTry(m: ref u64[]): u64 throws Rejected | Limit {
 // Labels are names of errors or, when values, any literal.
 function parseCase(m: ref u64[], values: boolean): u64 throws Rejected | Limit {
   if (peek(m) !== KW_CASE) {
-    try syntaxError(ref m);
+    try syntaxError(ref m, "`case`");
   }
   const clause: u64 = try newNode(ref m, S_CASE);
   let last: u64 = 0;
   while (peek(m) === KW_CASE) {
     advance(ref m);
     if (peek(m) !== K_STRING && (!values || (peek(m) !== K_INT && peek(m) !== P_MINUS))) {
-      try syntaxError(ref m);
+      try syntaxError(ref m, values ? "an integer or a string" : "the name of an error, in quotes");
     }
     const label: u64 = try newNode(ref m, S_LABEL);
     if (values) {
       const literal: u64 = try parseLiteral(ref m);
       if (m[literal + N_KIND] === E_FLOAT) {
         m[G_TOKEN] -= T_SIZE;
-        try syntaxError(ref m);
+        try syntaxError(ref m, "an integer or a string");
       }
       m[label + N_A] = literal;
     } else {
@@ -782,8 +816,9 @@ function startsParse(m: ref readonly u64[]): boolean {
 function parseSimple(m: ref u64[]): u64 throws Rejected | Limit {
   const first: u64 = m[m[G_TOKEN] + T_AT];
   const start: u64 = peek(m);
-  if (start === K_INT || start === K_FLOAT || start === P_MINUS || start === P_NOT || start === P_TILDE) {
-    try syntaxError(ref m);
+  if (start === K_INT || start === K_FLOAT || start === P_MINUS || start === P_NOT || start === P_TILDE
+    || start === K_END) {
+    try syntaxError(ref m, "a statement");
   }
   const place: u64 = start === KW_TRY ? try parseUnary(ref m) : try parsePostfix(ref m);
   const what: u64 = m[place + N_KIND];
@@ -794,7 +829,7 @@ function parseSimple(m: ref u64[]): u64 throws Rejected | Limit {
     return call;
   }
   if (what !== E_NAME && what !== E_INDEX && what !== E_FIELD) {
-    try syntaxError(ref m);
+    try syntaxError(ref m, "a call");
   }
   const statement: u64 = try newNode(ref m, S_ASSIGN);
   m[statement + N_A] = place;
@@ -809,7 +844,7 @@ function parseSimple(m: ref u64[]): u64 throws Rejected | Limit {
     return statement;
   }
   if (kind < P_ASSIGN || kind > P_ASSIGN_SHR) {
-    try syntaxError(ref m);
+    try syntaxError(ref m, "an assignment");
   }
   m[statement + N_OP] = kind === P_ASSIGN ? NONE : kind - P_ASSIGN_ADD;
   advance(ref m);
@@ -845,7 +880,7 @@ function parseExpression(m: ref u64[]): u64 throws Rejected | Limit {
 function parseCoalesce(m: ref u64[], first: u64): u64 throws Rejected | Limit {
   const kind: u64 = m[first + N_KIND];
   if ((kind === E_AND || kind === E_OR) && m[first + N_FLAG] === 0) {
-    try syntaxError(ref m);
+    try syntaxError(ref m, "parentheses around the `&&` or `||` before it");
   }
   let left: u64 = first;
   while (peek(m) === P_COALESCE) {
@@ -857,7 +892,7 @@ function parseCoalesce(m: ref u64[], first: u64): u64 throws Rejected | Limit {
     left = node;
   }
   if (precedence(peek(m)) !== 0) {
-    try syntaxError(ref m);
+    try syntaxError(ref m, "parentheses around the `??` before it");
   }
   return left;
 }
@@ -900,11 +935,11 @@ function parseUnary(m: ref u64[]): u64 throws Rejected | Limit {
     const node: u64 = try newNode(ref m, E_TRY);
     advance(ref m);
     if (peek(m) !== K_NAME && peek(m) !== P_LPAREN && !isConversion(peek(m))) {
-      try syntaxError(ref m);
+      try syntaxError(ref m, "a call that can throw");
     }
     const call: u64 = try parsePostfix(ref m);
     if (m[call + N_KIND] !== E_CALL && m[call + N_KIND] !== E_METHOD) {
-      try syntaxError(ref m);
+      try syntaxError(ref m, "a call that can throw");
     }
     m[node + N_A] = call;
     return node;
@@ -943,7 +978,7 @@ function parsePostfix(m: ref u64[]): u64 throws Rejected | Limit {
         m[member + N_B] = list;
       }
       node = member;
-    } else if (peek(m) === P_NOT) {
+    } else if (peek(m) === P_NOT && peekNext(m) !== P_ASSIGN) { // != does not exist
       const sure: u64 = try newNode(ref m, E_ASSERT);
       m[sure + N_A] = node;
       advance(ref m);
@@ -1050,7 +1085,7 @@ function parseObject(m: ref u64[]): u64 throws Rejected | Limit {
       m[G_TOKEN] = word;
       if (peek(m) !== K_NAME) {
         advance(ref m);
-        try syntaxError(ref m);
+        try syntaxError(ref m, "`:`");
       }
       const value: u64 = try parseName(ref m);
       m[field + N_A] = value;
@@ -1099,7 +1134,7 @@ function parseTemplate(m: ref u64[]): u64 throws Rejected | Limit {
     last = try appendPart(ref m, template + N_A, last, value);
     m[template + N_D] += 1;
     if (peek(m) !== K_MIDDLE && peek(m) !== K_TAIL) {
-      try syntaxError(ref m);
+      try syntaxError(ref m, "`}`");
     }
   }
 }
@@ -1114,7 +1149,7 @@ function parseFilled(m: ref u64[]): u64 throws Rejected | Limit {
   const type: u64 = try parseType(ref m);
   if (isLinear(type)) {
     m[G_TOKEN] = start;
-    try rejectToken(ref m, 302);
+    try rejectToken(ref m, 302, "found %1k, but the elements of `Array` cannot be `own` or `ref`", 0);
   }
   m[node + N_C] = type;
   try expect(ref m, P_GT);
@@ -1137,7 +1172,7 @@ function parseLiteral(m: ref u64[]): u64 throws Rejected | Limit {
   const negative: boolean = peek(m) === P_MINUS;
   if (negative) {
     if (peekNext(m) !== K_INT && peekNext(m) !== K_FLOAT) {
-      try syntaxError(ref m);
+      try syntaxError(ref m, "a number");
     }
     advance(ref m);
   }
@@ -1159,7 +1194,7 @@ function parseLiteral(m: ref u64[]): u64 throws Rejected | Limit {
   } else if (kind === KW_TRUE || kind === KW_FALSE) {
     m[node + N_VALUE] = kind === KW_TRUE ? 1 : 0;
   } else {
-    try syntaxError(ref m);
+    try syntaxError(ref m, "an expression");
   }
   advance(ref m);
   return node;
@@ -1168,7 +1203,7 @@ function parseLiteral(m: ref u64[]): u64 throws Rejected | Limit {
 // name [<scalar>] (arguments)
 function parseCall(m: ref u64[]): u64 throws Rejected | Limit {
   if (peek(m) !== K_NAME && !isConversion(peek(m))) {
-    try syntaxError(ref m);
+    try syntaxError(ref m, "a call");
   }
   const call: u64 = try newNode(ref m, E_CALL);
   const name: u64 = m[m[G_TOKEN] + T_VALUE];
@@ -1198,12 +1233,12 @@ function parseValues(m: ref u64[]): u64 throws Rejected | Limit {
       m[argument + N_FLAG] = 1;
       advance(ref m);
       if (peek(m) !== K_NAME) {
-        try syntaxError(ref m);
+        try syntaxError(ref m, "the name of a variable");
       }
       const place: u64 = try parsePostfix(ref m);
       const kind: u64 = m[place + N_KIND];
       if (kind !== E_NAME && kind !== E_FIELD && kind !== E_INDEX) {
-        try syntaxError(ref m);
+        try syntaxError(ref m, "a variable, a field or an element after `ref`");
       }
       m[argument + N_A] = place;
     } else {
@@ -1222,7 +1257,7 @@ function parseValues(m: ref u64[]): u64 throws Rejected | Limit {
     }
     advance(ref m);
     if (peek(m) === P_RPAREN) {
-      try syntaxError(ref m);
+      try syntaxError(ref m, "another argument");
     }
   }
   try expect(ref m, P_RPAREN);
@@ -1234,7 +1269,7 @@ function parseRegister(m: ref u64[]): u64 throws Rejected {
   const token: u64 = m[G_TOKEN];
   const register: u64 = registerAt(m, token);
   if (register === NONE) {
-    try rejectToken(ref m, 701);
+    try rejectToken(ref m, 701, "%1k is not a register that `raw x64` accepts", 0);
   }
   advance(ref m);
   return register;

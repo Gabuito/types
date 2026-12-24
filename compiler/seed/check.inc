@@ -1145,6 +1145,8 @@ ck_call:
         cmp     eax, W_free
         je      .free
         cmp     eax, W_readInput
+        je      .readall
+        cmp     eax, W_readInputPart
         je      .read
         cmp     eax, W_bitsOf
         je      .bits
@@ -1220,6 +1222,9 @@ ck_call:
         jb      .badarg
         FAIL    416, rdi
 
+.readall:
+        call    long_error
+        call    direct_throw
 .read:  mov     eax, ERR_READ
         call    direct_throw
         mov     eax, FX_IN

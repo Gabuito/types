@@ -292,7 +292,7 @@ Linha e coluna começam em 1, e a coluna conta bytes. `code`, `at` e `error` sã
 | `T0501`, `T0502`, `T0504`, `T0505` | A função, se houver, e os erros | `` `readInput` can throw `InputTooLong`, `ReadFailed` `` |
 | `T0601` | A função e o efeito | `` `print` uses `io.out`, which `show` does not declare `` |
 
-Os demais seguem a mesma regra. Quando outra posição ajuda a entender o erro, o objeto traz `related`, com `at` e `message`. Ela é obrigatória em `T0202` e `T0203`, com a declaração do nome, exceto se ele for predefinido:
+Os demais seguem a mesma regra. Quando outra posição ajuda a entender o erro, o objeto traz `related`, com `at` e `message`. Ela é obrigatória em `T0202`, `T0203` e `T0414`, com a declaração do nome, exceto se ele for predefinido, e em `T0411`, `T0412` e `T0413`, com o lugar em que o valor foi consumido:
 
 ```json
 {"code":"T0203","at":"calc.ty:14:5","error":"assign_to_const","message":"`text` is `ref readonly`, so it can only be read","related":{"at":"calc.ty:9:21","message":"`text` is declared here"}}
@@ -301,7 +301,7 @@ Os demais seguem a mesma regra. Quando outra posição ajuda a entender o erro, 
 Quando há uma única correção possível, o objeto traz também `fix`: em `at`, apague `remove` bytes e escreva `insert`. Aplicá-la elimina aquele erro. Em Types-0, só `T0417` e `T0418` a trazem:
 
 ```json
-{"code":"T0417","at":"sum.ty:9:17","error":"missing_ref","message":"line","fix":{"at":"sum.ty:9:17","remove":0,"insert":"ref "}}
+{"code":"T0417","at":"sum.ty:9:17","error":"missing_ref","message":"`readInput` may change `line`, so the call must say `ref`","fix":{"at":"sum.ty:9:17","remove":0,"insert":"ref "}}
 ```
 
 | Código | Nome | Quando |
@@ -339,7 +339,7 @@ Quando há uma única correção possível, o objeto traz também `fix`: em `at`
 A posição é a do uso que causou o erro:
 
 - Em `T0413`, é a do segundo `free`.
-- Em `T0417`, é o início do argumento. Em `T0418`, é a palavra `ref`, e `remove` a cobre até o nome.
+- Em `T0417`, é o início do argumento. Em `T0418`, é a palavra `ref`, e `remove` a cobre até o nome. Se o argumento de `T0417` está entre parênteses, `remove` cobre o argumento inteiro, e `insert` é `ref` e o nome.
 - Em `T0302` por contexto, é o início da expressão. Por operador com lados de tipos diferentes, é o operador.
 
 Outros casos:

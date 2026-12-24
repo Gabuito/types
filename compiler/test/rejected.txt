@@ -2,291 +2,436 @@
 # Sem "function main", o teste acrescenta uma main vazia no fim.
 === T0101 caractere inválido
 function f(): void { let a: u8 = 1 §@ 2; }
+--- `@` is not a symbol of the language
 === T0101 byte fora do ASCII
 function §é(): void { }
+--- only strings and comments may have characters outside ASCII, or control characters
 === T0101 string sem fim
 function f(): void { print(§"abc
 "); }
+--- this string does not end on its line
 === T0101 escape desconhecido
 function f(): void { print(§"a\q"); }
+--- a string only accepts the escapes `\n`, `\r`, `\t`, `\0`, `\x41`, `\\` and `\"`
 === T0101 escape hexadecimal curto
 function f(): void { print(§"\x4"); }
+--- `\x` needs two hexadecimal digits
 === T0101 comentário sem fim
 function f(): void { }
 §/* nunca fecha
+--- this comment does not end
 === T0101 número com sublinhado no fim
 const a: u32 = §1_;
+--- `_` must be between two digits
 === T0101 hexadecimal vazio
 const a: u32 = §0x;
+--- `0x` needs a hexadecimal digit
 === T0101 número colado em nome
 const a: u32 = §12abc;
+--- a number cannot end in a letter or `_`
 === T0101 expoente vazio
 const a: f64 = §1e;
+--- an exponent needs a digit
 === T0102 sem ponto e vírgula
 function f(): void { let a: u8 = 1 §}
+--- found `}`, expected `;`
 === T0102 instrução solta no arquivo
 §let a: u8 = 1;
+--- found `let`, expected a function, `const`, `class` or `interface`
 === T0102 nome igual a palavra da gramática
 function f(): void { let §while: u8 = 1; }
+--- found `while`, expected a name
 === T0102 nome igual a um tipo
 function f(): void { let §u8: u8 = 1; }
+--- found `u8`, expected a name
 === T0102 bloco sem chaves
 function f(): void { if (true) §return; }
+--- found `return`, expected `{`
 === T0102 for sem ponto e vírgula
 function f(): void { for (let i: u8 = 0; i < 3§) { } }
+--- found `)`, expected `;`
 === T0102 try sem chamada
 function f(): void { let a: u8 = try §1; }
+--- found `1`, expected a call that can throw
 === T0102 catch sem switch
 function f(): void { try { } catch (e) { §return; } }
+--- found `return`, expected `switch`
 === T0102 default não existe
 function f(): void { try { } catch (e) { switch (e.kind) { §default: return; } } }
+--- found `default`, expected `case`
 === T0102 arquivo acaba no meio
 export function main(): void {
 §
+--- found the end of the file, expected a statement
 === T0102 igualdade fraca não existe
 function f(): void { let a: boolean = 1 §== 2; }
+--- found `==`, expected `===`
 === T0201 nome desconhecido
 function f(): u8 { return §x; }
+--- `x` is not declared
 === T0201 função desconhecida
 function f(): void { §g(); }
+--- `g` is not declared
 === T0201 fora do bloco em que foi declarado
 function f(): u8 { { const x: u8 = 1; } return §x; }
+--- `x` is not declared
 === T0201 uso na própria declaração
 function f(): void { const x: u8 = §x; }
+--- `x` is not declared
 === T0201 erro desconhecido em throws
 function f(): void throws §Nada { }
+--- there is no error `Nada`
 === T0201 erro desconhecido em throw
 function f(): void { throw new §Nada(); }
+--- there is no error `Nada`
 === T0202 duas funções
 function f(): void { }
 function §f(): void { }
+--- `f` is already declared on line 1
+--- 1:10 `f` is declared here
 === T0202 duas variáveis no bloco
 function f(): void { let a: u8 = 1; let §a: u8 = 2; }
+--- `a` is already declared on line 1
+--- 1:26 `a` is declared here
 === T0202 dois parâmetros
 function f(a: u8, §a: u8): void { }
+--- `a` is already declared on line 1
+--- 1:12 `a` is declared here
 === T0202 nome de função predefinida
 function §print(): void { }
+--- `print` is predefined, so it cannot be declared
 === T0202 erro predefinido
 class §OutOfMemory extends Error {}
+--- `OutOfMemory` is predefined, so it cannot be declared
 === T0202 variável igual a função predefinida
 function f(): void { let §free: u8 = 1; }
+--- `free` is predefined, so it cannot be declared
 === T0203 atribuição a const
 function f(): void { const a: u8 = 1; §a = 2; }
+--- `a` is `const`, so it cannot be assigned
+--- 1:28 `a` is declared here
 === T0203 incremento de const
 function f(): void { const a: u8 = 1; §a++; }
+--- `a` is `const`, so it cannot be assigned
+--- 1:28 `a` is declared here
 === T0203 escrita em ref readonly
 function f(a: ref readonly u8[]): void { §a[0] = 1; }
+--- `a` is `ref readonly`, so it can only be read
+--- 1:12 `a` is declared here
 === T0203 escrita em string
 function f(): void { const s: string = "abc"; §s[0] = 1; }
+--- `s` is `string`, so it can only be read
+--- 1:28 `s` is declared here
 === T0203 constante global
 const a: u8 = 1;
 function f(): void { §a = 2; }
+--- `a` is a global constant, so it cannot be assigned
+--- 1:7 `a` is declared here
 === T0301 any em variável
 function f(): void { let a: §any = 1; }
+--- `any` does not exist in Types: declare the exact type
 === T0301 any em parâmetro
 function f(a: §any): void { }
+--- `any` does not exist in Types: declare the exact type
 === T0301 any como retorno
 function f(): §any { return 1; }
+--- `any` does not exist in Types: declare the exact type
 === T0302 lados diferentes
 function f(a: u8, b: u32): u32 { return b §+ a; }
+--- found `u32` and `u8`, expected the same type on both sides
 === T0302 u64 e usize são distintos
 function f(a: u64, b: usize): boolean { return a §=== b; }
+--- found `u64` and `usize`, expected the same type on both sides
 === T0302 argumento
 function g(a: u8): void { }
 function f(a: u32): void { g(§a); }
+--- found `u32`, expected `u8`
 === T0302 retorno
 function f(a: u32): u8 { return §a; }
+--- found `u32`, expected `u8`
 === T0302 retorno de valor em void
 function f(): void { return §1; }
+--- `f` returns `void`, so this `return` cannot have a value
 === T0302 condição não booleana
 function f(a: u32): void { if (§a) { } }
+--- found `u32`, expected `boolean`
 === T0302 literal com ponto em inteiro
 function f(): void { let a: u8 = §1.5; }
+--- found a number with a decimal point or exponent, expected `u8`
 === T0302 resto de f64
 function f(a: f64): f64 { return a §% a; }
+--- the operator `%` does not exist for `f64`
 === T0302 bits de f64
 function f(a: f64): f64 { return a §& a; }
+--- the operator `&` does not exist for `f64`
 === T0302 comparação de string com número
 function f(a: string, b: u32): boolean { return a §=== b; }
+--- found `string` and `u32`, expected the same type on both sides
 === T0302 menos em tipo sem sinal
 function f(a: u32): u32 { return §-a; }
+--- the operator `-` does not exist for `u32`
 === T0302 não lógico em número
 function f(a: u32): boolean { return !§a; }
+--- found `u32`, expected `boolean`
 === T0302 complemento de boolean
 function f(a: boolean): boolean { return §~a; }
+--- the operator `~` does not exist for `boolean`
 === T0302 menor entre boolean
 function f(a: boolean): boolean { return a §< a; }
+--- the operator `<` does not exist for `boolean`
 === T0302 índice com sinal
 function f(a: ref u8[], i: i32): u8 { return a[§i]; }
+--- found `i32`, expected `usize`
 === T0302 índice f64
 function f(a: ref u8[]): u8 { return a[§1.0]; }
+--- found a number with a decimal point or exponent, expected `usize`
 === T0302 own em let
 function f(): void throws OutOfMemory { let §a: own u8[] = try alloc<u8>(1); }
+--- `a` is `own u8[]`, so it must be declared with `const`
 === T0302 const de const own
 function f(): void throws OutOfMemory { const a: own u8[] = try alloc<u8>(1); const b: own u8[] = §a; }
+--- `a` is `own u8[]`, and copying it would make two owners
 === T0302 own ignorado
 function f(): void throws OutOfMemory { §try alloc<u8>(1); }
+--- found `own u8[]`, which must be kept in a `const` or given to another function
 === T0302 own temporário em ref
 function g(a: ref u8[]): void { }
 function f(): void throws OutOfMemory { g(§try alloc<u8>(1)); }
+--- found `own u8[]`, expected `ref u8[]`
 === T0302 union fora da main
 function f(): §0 | 2 { return 0; }
+--- found `0`, expected a type: only `main` returns exit codes
 === T0302 retorno fora da união da main
 export function main(): 0 | 2 { return §1; }
+--- expected one of the exit codes that `main` declares, written as a number
 === T0302 ref como tipo de variável
 function f(a: ref u8[]): void { const b: §ref u8[] = a; }
+--- `b` cannot be `ref u8[]`: only a parameter can
 === T0302 vetor de tipo diferente
 function g(a: ref u16[]): void { }
 function f(a: ref u8[]): void { g(§a); }
+--- found `ref u8[]`, expected `ref u16[]`
 === T0302 print de vetor
 function f(a: ref u8[]): void { print(§a); }
+--- found `ref u8[]`, expected a number, `boolean` or `string`
 === T0302 readInput em vetor de outro tipo
 function f(a: ref u16[]): void { const n: usize = try readInput(§a); }
+--- found `ref u16[]`, expected `ref u8[]`
 === T0302 wrap de f64
 function f(a: f64): u8 { return wrap<u8>(§a); }
+--- found `f64`, expected an integer
 === T0302 void usado como valor
 function g(): void { }
 function f(): void { let a: u8 = §g(); }
+--- found `void`, expected `u8`
 === T0302 atribuição composta de tipos diferentes
 function f(a: u8): void { let b: u32 = 1; b §+= a; }
+--- found `u32` and `u8`, expected the same type on both sides
 === T0302 length de número
 function f(a: u8): usize { return §a.length; }
+--- found `u8`, expected `string` or the name of an array
 === T0303 não cabe em u8
 const a: u8 = §256;
+--- `256` does not fit in `u8` (0 to 255)
 === T0303 não cabe em i8
 const a: i8 = §-129;
+--- `-129` does not fit in `i8` (-128 to 127)
 === T0303 positivo de i8
 const a: i8 = §128;
+--- `128` does not fit in `i8` (-128 to 127)
 === T0303 não cabe em tipo nenhum
 const a: u64 = §18446744073709551616;
+--- `18446744073709551616` does not fit in `u64` (0 to 18446744073709551615)
 === T0303 negativo em sem sinal
 const a: u32 = §-1;
+--- `-1` does not fit in `u32` (0 to 4294967295)
 === T0304 print de literal
 function f(): void { print(§5); }
+--- nothing here tells the type of this number: convert it, as in `u32(1)`
 === T0304 wrap de literal
 function f(): void { const a: u8 = wrap<u8>(§300); }
+--- nothing here tells the type of this number: convert it, as in `u32(1)`
 === T0304 const sem tipo
 function f(): void { const a = §5; }
+--- nothing here tells the type of this number: convert it, as in `u32(1)`
 === T0304 dois literais comparados
 function f(): boolean { return §1 < 2; }
+--- nothing here tells the type of this number: convert it, as in `u32(1)`
 === T0305 argumento faltando
 function g(a: u8): void { }
 function f(): void { §g(); }
+--- `g` takes 1 argument, found 0
 === T0305 argumento sobrando
 function g(): void { }
 function f(): void { §g(1); }
+--- `g` takes no arguments, found 1
 === T0305 free sem argumento
 function f(): void { §free(); }
+--- `free` takes 1 argument, found 0
 === T0306 fim sem return
 function §f(a: boolean): u8 { if (a) { return 1; } }
+--- `f` can reach its end without a `return`
 === T0306 while com break
 function §f(): u8 { while (true) { break; } }
+--- `f` can reach its end without a `return`
 === T0306 break só do laço de fora
 function §f(a: boolean): u8 { for (;;) { while (true) { return 1; } if (a) { break; } } }
+--- `f` can reach its end without a `return`
 === T0308 break fora de laço
 function f(): void { §break; }
+--- there is no loop or `switch` around this `break`
 === T0308 continue no switch fora de laço
 class E extends Error {}
 function g(): void throws E { throw new E(); }
 function f(): void { try { try g(); } catch (e) { switch (e.kind) { case "E": §continue; } } }
+--- there is no loop around this `continue`
 === T0411 uso após return não, após passar sim
 function g(a: own u8[]): void { }
 function f(a: own u8[]): usize { g(a); return §a.length; }
+--- `a` was moved to another owner on line 2
+--- 2:36 `a` is moved here
 === T0411 no mesmo chamado
 function g(a: own u8[], n: usize): void { }
 function f(a: own u8[]): void { g(a, §a.length); }
+--- `a` was moved to another owner on line 2
+--- 2:35 `a` is moved here
 === T0411 duas vezes no mesmo chamado
 function g(a: own u8[], b: own u8[]): void { }
 function f(a: own u8[]): void { g(a, §a); }
+--- `a` was moved to another owner on line 2
+--- 2:35 `a` is moved here
 === T0411 consumido em um ramo
 function g(a: own u8[]): void { }
 function f(a: own u8[], c: boolean): usize { if (c) { g(a); } return §a.length; }
+--- `a` was moved to another owner on line 2
+--- 2:57 `a` is moved here
 === T0412 leitura após free
 function f(a: own u8[]): u8 { free(a); return §a[0]; }
+--- `a` was freed on line 1
+--- 1:36 `a` is freed here
 === T0412 escrita após free
 function f(a: own u8[]): void { free(a); §a[0] = 1; }
+--- `a` was freed on line 1
+--- 1:38 `a` is freed here
 === T0412 devolver após free
 function f(a: own u8[]): own u8[] { free(a); return §a; }
+--- `a` was freed on line 1
+--- 1:42 `a` is freed here
 === T0413 free duplo
 function f(a: own u8[]): void { free(a); free(§a); }
+--- `a` was already freed on line 1
+--- 1:38 `a` is freed here
 === T0413 free duplo após ramo
 function f(a: own u8[], c: boolean): void { if (c) { free(a); } free(§a); }
+--- `a` was already freed on line 1
+--- 1:59 `a` is freed here
 === T0414 free em laço
 function f(a: own u8[]): void { while (true) { free(§a); } }
+--- `a` is declared outside of this loop or `try`, so it cannot be consumed inside
+--- 1:12 `a` is declared here
 === T0414 free dentro de try
 class E extends Error {}
 function g(): void throws E { throw new E(); }
 function f(a: own u8[]): void { try { try g(); free(§a); } catch (e) { switch (e.kind) { case "E": return; } } }
+--- `a` is declared outside of this loop or `try`, so it cannot be consumed inside
+--- 3:12 `a` is declared here
 === T0415 ref duas vezes
 function g(a: ref u8[], b: ref u8[]): void { }
 function f(a: ref u8[]): void { g(ref a, ref §a); }
+--- `g` receives `a` by `ref`, so no other argument can use it
 === T0415 ref e leitura
 function g(a: ref u8[], n: usize): void { }
 function f(a: ref u8[]): void { g(ref a, §a.length); }
+--- `g` receives `a` by `ref`, so no other argument can use it
 === T0415 leitura e depois ref
 function g(a: ref readonly u8[], b: ref u8[]): void { }
 function f(a: ref u8[]): void { g(a, ref §a); }
+--- `g` receives `a` by `ref readonly`, so no other argument can change or consume it
 === T0415 consumir o emprestado
 function g(a: ref readonly u8[], b: own u8[]): void { }
 function f(a: own u8[]): void { g(a, §a); }
+--- `g` receives `a` by `ref readonly`, so no other argument can change or consume it
 === T0416 free de ref
 function f(a: ref u8[]): void { free(§a); }
+--- `a` is lent by `ref`, so only its owner can free it
 === T0416 devolver ref
 function f(a: ref u8[]): own u8[] { return §a; }
+--- `a` is lent by `ref`, so it cannot be returned
 === T0416 passar ref a own
 function g(a: own u8[]): void { }
 function f(a: ref u8[]): void { g(§a); }
+--- `a` is lent by `ref`, so it cannot be given to an `own` parameter
 === T0417 marca ausente
 function g(a: ref u8[], n: u8): void { a[0] = n; }
 function f(): void throws OutOfMemory { const a: own u8[] = try alloc<u8>(1); g(§a, 1); }
+--- `g` may change `a`, so the call must say `ref`
 === T0417 marca ausente no segundo argumento
 function g(a: ref u8[], b: ref u8[]): void { a[0] = b[0]; b[0] = 1; }
 function f(a: ref u8[], b: ref u8[]): void { g(ref a, §b); }
+--- `g` may change `b`, so the call must say `ref`
 === T0417 marca ausente em função predefinida
 function f(b: ref u8[]): usize { return try readInput(§b); }
+--- `readInput` may change `b`, so the call must say `ref`
 === T0417 marca ausente em função do sistema
 function f(b: ref u8[]): usize { return readArguments(§b); }
+--- `readArguments` may change `b`, so the call must say `ref`
 === T0417 marca ausente ao repassar um parâmetro ref
 function f(a: ref u8[], n: usize): void { if (n > 0) { f(§a, n - 1); } }
+--- `f` may change `a`, so the call must say `ref`
 === T0417 argumento entre parênteses
 function g(a: ref u8[], n: u8): void { a[0] = n; }
 function f(a: ref u8[]): void { g(§( /* o vetor */ (a) ), 1); }
+--- `g` may change `a`, so the call must say `ref`
 === T0418 marca em ref readonly
 function g(a: ref readonly u8[]): usize { return a.length; }
 function f(a: ref u8[]): usize { return g(§ref a); }
+--- `g` does not change `a`, so the call must not say `ref`
 === T0418 marca em own
 function g(a: own u8[]): void { }
 function f(a: own u8[]): void { g(§ref a); }
+--- `g` does not change `a`, so the call must not say `ref`
 === T0418 marca em escalar
 function g(a: u8): void { }
 function f(a: u8): void { g(§ref a); }
+--- `g` does not change `a`, so the call must not say `ref`
 === T0418 marca em free
 function f(a: own u8[]): void { free(§ref a); }
+--- `free` does not change `a`, so the call must not say `ref`
 === T0418 marca em print
 function f(a: u8): void { print(§ref a); }
+--- `print` does not change `a`, so the call must not say `ref`
 === T0418 marca em alloc
 function f(n: usize): void { const a: own u8[] = try alloc<u8>(§ref n); }
+--- `alloc` does not change `n`, so the call must not say `ref`
 === T0418 marca em conversão
 function f(a: u8): u64 { return u64(§ref a); }
+--- `u64` does not change `a`, so the call must not say `ref`
 === T0418 marca em função do sistema
 function f(a: ref u8[]): void { writeOutput(§ref a); }
+--- `writeOutput` does not change `a`, so the call must not say `ref`
 === T0418 marca longe do nome
 function f(a: u8): void { print(§ref // nada
   /* nada */ a); }
+--- `print` does not change `a`, so the call must not say `ref`
 === T0102 marca em literal
 function g(a: u8): void { }
 function f(): void { g(ref §1); }
+--- found `1`, expected the name of a variable
 === T0102 marca antes de parênteses
 function g(a: ref u8[]): void { }
 function f(a: ref u8[]): void { g(ref §(a)); }
+--- found `(`, expected the name of a variable
 === T0102 marca fora de chamada
 function f(a: ref u8[]): usize { return §ref a.length; }
+--- found `ref`, expected an expression
 === T0302 marca não permite alterar o que é só de leitura
 function g(a: ref u8[]): void { }
 function f(a: ref readonly u8[]): void { g(ref §a); }
+--- found `ref readonly u8[]`, expected `ref u8[]`
 === T0302 marca com elemento de outro tipo
 function g(a: ref u8[]): void { }
 function f(a: ref u16[]): void { g(ref §a); }
+--- found `ref u16[]`, expected `ref u8[]`
 === ok marca em outra linha
 function g(a: ref u8[]): void { a[0] = 1; }
 function f(a: ref u8[]): void { g(ref // muda
@@ -295,42 +440,56 @@ function f(a: ref u8[]): void { g(ref // muda
 class E extends Error {}
 function g(): void throws E { throw new E(); }
 function f(): void { try { §g(); } catch (e) { switch (e.kind) { case "E": return; } } }
+--- `g` can throw `E`, so the call needs `try`
 === T0501 alloc sem try
 function f(): void { const a: own u8[] = §alloc<u8>(1); }
+--- `alloc` can throw `OutOfMemory`, so the call needs `try`
 === T0502 export sem throws
 export function f(): void { const a: own u8[] = try §alloc<u8>(1); }
+--- `alloc` can throw `OutOfMemory`, which `f` does not declare
 === T0502 throws incompleto
 class E extends Error {}
 class G extends Error {}
 function f(a: boolean): void throws E { if (a) { throw new E(); } throw new §G(); }
+--- this throws `G`, which `f` does not declare
 === T0503 try à toa
 function g(): void { }
 function f(): void { §try g(); }
+--- `g` does not throw, so it needs no `try`
 === T0504 falta um erro
 class E extends Error {}
 function g(a: boolean): void { if (a) { throw new E(); } const x: own u8[] = try alloc<u8>(1); }
 function f(): void { try { try g(true); } catch (e) { §switch (e.kind) { case "E": return; } } }
+--- this `switch` needs a `case` for `OutOfMemory`
 === T0505 erro que não ocorre
 class E extends Error {}
 function g(): void { throw new E(); }
 function f(): void { try { try g(); } catch (e) { switch (e.kind) { case "E": return; case §"OutOfMemory": return; } } }
+--- nothing in this `try` throws `OutOfMemory`
 === T0506 case continua
 class E extends Error {}
 function g(): void { throw new E(); }
 function f(): void { try { try g(); } catch (e) { switch (e.kind) { §case "E": print("x"); } } }
+--- this `case` must end with `break`, `return`, `throw` or `continue`: it cannot go on to the next
 === T0601 export sem uses
 export function f(): void { §print("x"); }
+--- `print` uses `io.out`, which `f` does not declare
 === T0601 efeito indireto
 function g(): void { print("x"); }
 export function f(): void uses io.in { §g(); }
+--- `g` uses `io.out`, which `f` does not declare
 === T0701 memória em raw
 raw x64 function f(a: u32 in eax): u32 in eax { §push eax }
+--- `push` is not an instruction that `raw x64` accepts
 === T0701 registrador preservado
 raw x64 function f(a: u32 in §ebx): u32 in eax { mov eax, ecx }
+--- `ebx` is not a register that `raw x64` accepts
 === T0701 larguras diferentes
 raw x64 function f(a: u32 in eax): u32 in eax { mov rax, §ecx }
+--- `ecx` does not have the size of the other register
 === T0701 rótulo inexistente
 raw x64 function f(a: u32 in eax): u32 in eax { jmp §fora }
+--- there is no label `fora`
 === ok nomes contextuais
 function f(length: u32, kind: u32): u32 { const x64: u32 = length + kind; return x64; }
 === ok nome interno reusa externo
@@ -351,70 +510,97 @@ function f(a:u8):u8{return a;}function g():u8{return f(1);}
 === T0307 main ausente
 #nomain
 §function f(): void { }
+--- the program has no function `main`
 === T0307 main sem export
 function §main(): void { }
+--- `main` must be `export function`, without parameters or `throws`, and return `void` or exit codes
 === T0307 main com parâmetro
 export function §main(a: u8): void { }
+--- `main` must be `export function`, without parameters or `throws`, and return `void` or exit codes
 === T0307 literal acima de 99
 export function main(): 0 | §100 { return 0; }
+--- `100` is not an exit code: they go from 0 to 99, or are 103 and 104
 === ok efeito de readArguments
 export function f(b: ref u8[]): void uses os.args { readArguments(ref b); }
 === T0601 efeito de readArguments
 export function f(b: ref u8[]): void uses io.in { §readArguments(ref b); }
+--- `readArguments` uses `os.args`, which `f` does not declare
 === T0202 redeclarar readArguments
 function §readArguments(): void { }
+--- `readArguments` is predefined, so it cannot be declared
 === T0503 readArguments com try
 function f(b: ref u8[]): void { §try readArguments(ref b); }
+--- `readArguments` does not throw, so it needs no `try`
 === ok efeito de readFile
 export function f(b: ref u8[]): void throws ReadFailed uses fs.read { try readFile("a", ref b); }
 === T0601 efeito de readFile
 export function f(b: ref u8[]): void throws ReadFailed uses io.in { try §readFile("a", ref b); }
+--- `readFile` uses `fs.read`, which `f` does not declare
 === T0202 redeclarar readFile
 function §readFile(): void { }
+--- `readFile` is predefined, so it cannot be declared
 === T0501 readFile sem try
 function f(b: ref u8[]): void { §readFile("a", ref b); }
+--- `readFile` can throw `ReadFailed`, so the call needs `try`
 === T0502 erro de readFile
 export function f(b: ref u8[]): void throws OutOfMemory uses fs.read { try §readFile("a", ref b); }
+--- `readFile` can throw `ReadFailed`, which `f` does not declare
 === ok efeito de writeFile
 export function f(b: ref u8[]): void throws WriteFailed uses fs.write { try writeFile("a", b, true); }
 === T0601 efeito de writeFile
 export function f(b: ref u8[]): void throws WriteFailed uses io.in { try §writeFile("a", b, true); }
+--- `writeFile` uses `fs.write`, which `f` does not declare
 === T0202 redeclarar writeFile
 function §writeFile(): void { }
+--- `writeFile` is predefined, so it cannot be declared
 === T0501 writeFile sem try
 function f(b: ref u8[]): void { §writeFile("a", b, true); }
+--- `writeFile` can throw `WriteFailed`, so the call needs `try`
 === T0502 erro de writeFile
 export function f(b: ref u8[]): void throws OutOfMemory uses fs.write { try §writeFile("a", b, true); }
+--- `writeFile` can throw `WriteFailed`, which `f` does not declare
 === ok efeito de writeOutput
 export function f(b: ref u8[]): void uses io.out { writeOutput(b); }
 === T0601 efeito de writeOutput
 export function f(b: ref u8[]): void uses io.in { §writeOutput(b); }
+--- `writeOutput` uses `io.out`, which `f` does not declare
 === T0202 redeclarar writeOutput
 function §writeOutput(): void { }
+--- `writeOutput` is predefined, so it cannot be declared
 === T0503 writeOutput com try
 function f(b: ref u8[]): void { §try writeOutput(b); }
+--- `writeOutput` does not throw, so it needs no `try`
 === ok efeito de writeError
 export function f(b: ref u8[]): void uses io.err { writeError(b); }
 === T0601 efeito de writeError
 export function f(b: ref u8[]): void uses io.in { §writeError(b); }
+--- `writeError` uses `io.err`, which `f` does not declare
 === T0202 redeclarar writeError
 function §writeError(): void { }
+--- `writeError` is predefined, so it cannot be declared
 === T0503 writeError com try
 function f(b: ref u8[]): void { §try writeError(b); }
+--- `writeError` does not throw, so it needs no `try`
 === ok efeito de runProgram
 export function f(b: ref u8[]): void throws RunFailed uses process.run { try runProgram(b); }
 === T0601 efeito de runProgram
 export function f(b: ref u8[]): void throws RunFailed uses io.in { try §runProgram(b); }
+--- `runProgram` uses `process.run`, which `f` does not declare
 === T0202 redeclarar runProgram
 function §runProgram(): void { }
+--- `runProgram` is predefined, so it cannot be declared
 === T0501 runProgram sem try
 function f(b: ref u8[]): void { §runProgram(b); }
+--- `runProgram` can throw `RunFailed`, so the call needs `try`
 === T0502 erro de runProgram
 export function f(b: ref u8[]): void throws OutOfMemory uses process.run { try §runProgram(b); }
+--- `runProgram` can throw `RunFailed`, which `f` does not declare
 === T0202 redeclarar WriteFailed
 class §WriteFailed extends Error {}
+--- `WriteFailed` is predefined, so it cannot be declared
 === T0202 redeclarar RunFailed
 class §RunFailed extends Error {}
+--- `RunFailed` is predefined, so it cannot be declared
 === ok capturar WriteFailed e RunFailed
 function f(b: ref readonly u8[]): void {
   try { try writeFile("a", b, false); try runProgram(b); }
@@ -425,51 +611,179 @@ function f(b: ref readonly u8[]): void {
   try { try writeFile("a", b, false); try runProgram(b); }
   catch (e) { §switch (e.kind) { case "WriteFailed": return; } }
 }
+--- this `switch` needs a `case` for `RunFailed`
 === ok lançar os erros novos
 function f(a: boolean): void throws WriteFailed | RunFailed { if (a) { throw new WriteFailed(); } throw new RunFailed(); }
 === T0305 argumento a menos
 function f(b: ref u8[]): void throws WriteFailed { try §writeFile("a", b); }
+--- `writeFile` takes 3 arguments, found 2
 === T0302 executável não é boolean
 function f(b: ref u8[]): void throws WriteFailed { try writeFile("a", b, §b[0]); }
+--- found `u8`, expected `boolean`
 === T0302 vetor de outro tipo
 function f(b: ref u32[]): void { readArguments(§b); }
+--- found `ref u32[]`, expected `ref u8[]`
 === T0302 string onde se escreve
 function f(): void { readArguments(§"abc"); }
+--- found `string`, expected `ref u8[]`
 === T0302 resultado sem valor
 function f(): void { const a: u64 = §writeOutput("a"); }
+--- found `void`, expected `u64`
 === T0302 ler em um ref readonly
 function f(b: ref readonly u8[]): void throws ReadFailed { try readFile("a", §b); }
+--- found `ref readonly u8[]`, expected `ref u8[]`
 === T0415 caminho e destino iguais
 function f(b: ref u8[]): void throws ReadFailed { try readFile(b, ref §b); }
+--- `readFile` receives `b` by `ref readonly`, so no other argument can change or consume it
 === T0201 efeito inexistente
 function f(): void uses §os.nada { }
+--- there is no effect `os.nada`
 === T0307 103 sem process.run
 export function main(): 0 | §103 { return 0; }
+--- the exit code `103` needs `uses process.run`
 === T0307 104 com outro efeito
 export function main(): 0 | §104 uses os.args, fs.read { return 0; }
+--- the exit code `104` needs `uses process.run`
 === T0307 101 com process.run
 export function main(): 0 | §101 uses process.run { return 0; }
+--- `101` is not an exit code: they go from 0 to 99, or are 103 and 104
 === T0307 102 com process.run
 export function main(): §102 uses process.run { return 102; }
+--- `102` is not an exit code: they go from 0 to 99, or are 103 and 104
 === T0307 105 com process.run
 export function main(): 0 | 103 | §105 uses process.run { return 0; }
+--- `105` is not an exit code: they go from 0 to 99, or are 103 and 104
 === ok 103 e 104 com process.run
 export function main(): 0 | 103 | 104 uses io.out, process.run { return 104; }
 === T0411 índice consome o vetor lido
 function g(a: own u8[]): u64 { return 0; }
 function f(a: own u8[]): u8 { return §a[g(a)]; }
+--- `a` was moved to another owner on line 2
+--- 2:42 `a` is moved here
 === T0411 índice consome e depois lê o tamanho
 function g(a: own u8[]): u64 { return 0; }
 function f(a: own u8[]): u8 { return a[g(a) % u64(§a.length)]; }
+--- `a` was moved to another owner on line 2
+--- 2:42 `a` is moved here
 === T0411 índice consome o vetor gravado
 function g(a: own u8[]): u64 { return 0; }
 function f(a: own u8[]): void { §a[g(a)] = 1; }
+--- `a` was moved to another owner on line 2
+--- 2:37 `a` is moved here
 === T0411 valor consome o vetor gravado
 function g(a: own u8[]): u64 { return 0; }
 function f(a: own u8[]): void { §a[0] = u8(g(a)); }
+--- `a` was moved to another owner on line 2
+--- 2:45 `a` is moved here
 === T0411 índice consome em atribuição composta
 function g(a: own u8[]): u64 { return 0; }
 function f(a: own u8[]): void { §a[g(a)] += 1; }
+--- `a` was moved to another owner on line 2
+--- 2:37 `a` is moved here
 === T0411 valor consome em atribuição composta
 function g(a: own u8[]): u64 { return 0; }
 function f(a: own u8[]): void { §a[0] += u8(g(a)); }
+--- `a` was moved to another owner on line 2
+--- 2:46 `a` is moved here
+=== T0504 entrada longa demais sem case
+export function f(b: ref u8[]): void uses io.in, io.out {
+  try { print(try readInput(ref b)); } catch (e) { §switch (e.kind) { case "ReadFailed": break; } }
+}
+--- this `switch` needs a `case` for `InputTooLong`
+=== T0505 readInputPart não lança InputTooLong
+export function f(b: ref u8[]): void uses io.in, io.out {
+  try { print(try readInputPart(ref b)); } catch (e) { switch (e.kind) { case "ReadFailed": break; case §"InputTooLong": break; } }
+}
+--- nothing in this `try` throws `InputTooLong`
+=== T0502 InputTooLong fora de throws
+export function f(b: ref u8[]): usize throws ReadFailed uses io.in { return try §readInput(ref b); }
+--- `readInput` can throw `InputTooLong`, which `f` does not declare
+=== T0501 sendOutput sem try
+export function f(b: ref readonly u8[]): void throws WriteFailed uses io.out { §sendOutput(b); }
+--- `sendOutput` can throw `WriteFailed`, so the call needs `try`
+=== T0601 sendOutput sem o efeito
+export function f(b: ref readonly u8[]): void throws WriteFailed uses io.in { try §sendOutput(b); }
+--- `sendOutput` uses `io.out`, which `f` does not declare
+=== T0202 nome de função predefinida: readInputPart
+function §readInputPart(): void { }
+--- `readInputPart` is predefined, so it cannot be declared
+=== T0202 nome de função do sistema: sendOutput
+function §sendOutput(): void { }
+--- `sendOutput` is predefined, so it cannot be declared
+=== T0202 nome de erro predefinido: InputTooLong
+class §InputTooLong extends Error {}
+--- `InputTooLong` is predefined, so it cannot be declared
+=== T0102 diferença fraca não existe
+function f(): boolean { return 1 §!= 2; }
+--- found `!=`, expected `!==`
+=== T0102 instrução solta: chamada
+§print("a");
+--- found `print`, expected a function, `const`, `class` or `interface`
+=== T0203 parâmetro de vetor
+function f(a: ref u8[], b: ref u8[]): void { §a = b; }
+--- `a` is a parameter of type `ref u8[]`, so only its elements can be assigned
+--- 1:12 `a` is declared here
+=== T0203 escrita em constante global de texto
+const S: string = "abc";
+function f(): void { §S[0] = 1; }
+--- `S` is `string`, so it can only be read
+--- 1:7 `S` is declared here
+=== T0303 grande demais para f64
+function f(): f64 { return §1e999; }
+--- `1e999` is too large for `f64`
+=== T0412 a linha é a do caminho que chega
+function g(a: own u8[]): void { }
+function f(a: own u8[], x: boolean): void {
+  if (x) {
+    free(a);
+  } else {
+    free(a);
+    return;
+  }
+  print(§a.length);
+}
+--- `a` was freed on line 4
+--- 4:10 `a` is freed here
+=== T0411 consumido só no segundo caminho
+function g(a: own u8[]): void { }
+function f(a: own u8[], b: own u8[], x: boolean): void {
+  if (x) {
+    g(b);
+  } else {
+    g(a);
+  }
+  print(§a.length);
+}
+--- `a` was moved to another owner on line 6
+--- 6:7 `a` is moved here
+=== T0504 faltam vários erros
+class Zebra extends Error {}
+class Abelha extends Error {}
+function g(a: u8): void throws Zebra | Abelha | OutOfMemory { }
+export function f(): void { try { try g(1); } catch (e) { §switch (e.kind) { case "Zebra": break; } } }
+--- this `switch` needs a `case` for `Abelha`, `OutOfMemory`
+=== T0505 dois cases iguais
+class E extends Error {}
+function g(): void throws E { }
+function f(): void { try { try g(); } catch (e) { switch (e.kind) { case "E": break; case §"E": break; } } }
+--- `E` already has a `case`
+=== T0505 nome que não é de erro
+function f(): void { try { } catch (e) { switch (e.kind) { case §"a\nb": break; } } }
+--- there is no error `a?b`
+=== T0601 vários efeitos
+function g(b: ref u8[]): usize throws ReadFailed { print(true); writeError("x"); return try readInputPart(ref b); }
+export function f(b: ref u8[]): void throws ReadFailed { print(try §g(ref b)); }
+--- `g` uses `io.err`, `io.in`, `io.out`, which `f` does not declare
+=== T0302 escolha entre vetores
+function f(a: ref u8[], b: ref u8[]): void { print((true §? a : b).length); }
+--- the operator `?:` does not exist for `ref u8[]`
+=== T0202 variável com o nome de outra, em outra linha
+function f(): void {
+  const total: u8 = 1;
+  let §total: u8 = 2;
+}
+--- `total` is already declared on line 2
+--- 2:9 `total` is declared here
+=== T0201 nome errado no switch do catch
+function f(): void { try { } catch (e) { switch (§x.kind) { } } }
+--- found `x`, but the name in this `catch` is `e`

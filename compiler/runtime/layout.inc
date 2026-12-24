@@ -10,7 +10,7 @@
 
 ; --- data region ---
 %define D_IAT       0x000       ; Windows: imported function addresses
-%define D_IMPORT    0x100       ; Windows: import directory and names
+%define D_IMPORT    0x180       ; Windows: import directory and names
 %define D_MAIN      0x800       ; q: offset of the user's main from the start of text
 %define D_FILE      0x808       ; q: offset of the source file name (string object) from text
 %define D_DEBUG     0x810       ; q: 1 = built with --debug-alloc
@@ -55,7 +55,15 @@
 %define I_AssignJob        0xb0
 %define I_AddHandler       0xb8
 %define I_Terminate        0xc0
-%define I_COUNT            25
+%define I_CreateMapping    0xc8
+%define I_MapView          0xd0
+%define I_UnmapView        0xd8
+%define I_GetModuleFileName 0xe0
+%define I_GetStartupInfo   0xe8
+%define I_VirtualProtect   0xf0
+%define I_InitAttributes   0xf8
+%define I_SetAttribute     0x100
+%define I_COUNT            33
 
 ; --- runtime entry points: offsets inside the text, 8 bytes apart ---
 %define RT_START      0x00      ; process entry point
@@ -75,6 +83,7 @@
 %define RT_ENTRIES    14
 %define RT_HOST       RT_ENTRIES*8 ; q: size of the runtime without the host functions, which
                                 ; come last and are copied only into programs that use them
+%define RT_LOADER     RT_HOST + 8 ; q: entry point of a Windows program that uses them
 
 ; host functions: 8 bytes apart, from the offset in RT_HOST. Arguments and result follow the
 ; convention of Types functions, but a failure returns any nonzero edx.
@@ -94,3 +103,21 @@
 
 %define EXIT_DEFECT  101
 %define EXIT_NOCPU   102
+
+; Windows executable: header | first page of the data region | text
+%define PE_BASE     0x140000000
+%define PE_HEADER   0x200
+%define PE_DATA     0x1000              ; relative to the base, like the two below
+%define PE_TEXT     PE_DATA + DATA_SIZE
+%define ALIGN_UP(x, a) (((x) + (a) - 1) / (a) * (a))
+
+%define PE_COFF     0x40
+%define PE_OPT      PE_COFF + 24
+%define PE_SECTIONS PE_OPT + 240
+%define PE_CODE_AT  PE_OPT + 4          ; size of code
+%define PE_ENTRY_AT PE_OPT + 16
+%define PE_IMAGE_AT PE_OPT + 56         ; size of image
+%define PE_VSIZE_AT PE_SECTIONS + 40 + 8
+%define PE_RSIZE_AT PE_SECTIONS + 40 + 16
+%define PE_MARK_AT  8                   ; in a part of the header that the system ignores
+%define PE_MARK     0x0100305345505954  ; "TYPES0", 0, 1: this layout, for the loader of host.inc

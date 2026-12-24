@@ -78,6 +78,8 @@ function placeRuntime(m: ref u64[], c: ref u8[]): void {
       const name: u64 = m[token + T_VALUE];
       if (name >= W_READ_ARGUMENTS && name < W_READ_ARGUMENTS + HOST_FUNCTIONS) {
         size = u64(m[G_WINDOWS] === 1 ? RUNTIME_WINDOWS.length : RUNTIME_LINUX.length);
+        const entry: u64 = runtimeByte(m, RT_LOADER) + runtimeByte(m, RT_LOADER + 1) * 256;
+        m[G_ENTRY] = entry;
       }
     }
   }

@@ -7,6 +7,7 @@ A linguagem, os comandos, os códigos de saída e as mensagens do compilador est
 | Caminho | Conteúdo |
 | --- | --- |
 | `compiler/build.sh` | Constrói o compilador. Roda no Linux e precisa gerar os mesmos bytes toda vez |
+| `compiler/test.sh` | Testes próprios do compilador. Recebe a semente do sorteio e sai com 1 se algo falhar |
 | `compiler/seed/` | A semente em Assembly |
 | `build/linux-x64/types0`, `build/windows-x64/types0.exe` | O que `build.sh` gera. A validação testa e o lançamento publica esses mesmos arquivos |
 | `tests/programs/NOME/` | Programa em Types (`main.ty`), referências (`ref.c`, `ref.ts`) e resultado esperado (`test.json`) |
@@ -53,8 +54,9 @@ Quando uma verificação passa pela primeira vez, o comparador pede para incluí
 `node tools/validate.ts` exige que tudo esteja em um commit e, nesta ordem:
 
 1. confere os tipos e os testes das ferramentas, e constrói o compilador duas vezes, exigindo bytes idênticos;
-2. compara no Linux e depois no Wine, com 30 rodadas de medição;
-3. grava o resultado em `commits/COMMIT/` na branch [`historico`](../../../tree/historico), aprovado ou não.
+2. roda `compiler/test.sh`, com programas sorteados a partir do hash do commit;
+3. compara no Linux e depois no Wine, com 30 rodadas de medição;
+4. grava o resultado em `commits/COMMIT/` na branch [`historico`](../../../tree/historico), aprovado ou não.
 
 O resultado é **Reprovado**, **Pode juntar, com a Types pendente**, quando nada falhou mas alguma verificação não rodou, ou **Aprovado**, quando todas passaram.
 

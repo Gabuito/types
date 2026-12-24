@@ -163,6 +163,9 @@ function checkField(m: ref u64[], n: u64): u64 throws Rejected | Limit {
   if (isUnion(m, type)) {
     return try checkCaseField(ref m, n, type);
   }
+  if (name === W_SIZE && isCollection(m, type)) {
+    return try checkSize(ref m, n, type);
+  }
   const field: u64 = hasFields(m, type) ? fieldNamed(m, type, name) : 0;
   if (field === 0) {
     if (isMethodOf(m, type, name)) {
@@ -551,6 +554,9 @@ function checkMethod(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   if (!isLinear(type) && isArray(m, type)) {
     return try checkArrayMethod(ref m, n, type, wanted);
   }
+  if (!isLinear(type) && isCollection(m, type)) {
+    return try checkCollectionMethod(ref m, n, type);
+  }
   if (!isLinear(type) && (isUnion(m, type) || hasFields(m, type)) && fieldOfMethod(m, type, m[n + N_VALUE])) { // a function kept in a field
     const field: u64 = try made(ref m, n, E_FIELD, 0);
     m[field + N_A] = a;
@@ -885,6 +891,8 @@ function managedFunctions(m: ref u64[]): void throws Limit {
   try managedFunction(ref m, L_INPUT_FILL, size, 0);
   try managedFunction(ref m, L_INPUT_LINE, size, 0);
   try managedFunction(ref m, L_INPUT_TAKE, text, size);
+  try managedFunction(ref m, L_HASH_NUMBER, word, all);
+  try managedFunction(ref m, L_HASH_TEXT, word, text);
   const fill: u64 = library(m, L_INPUT_FILL);
   m[fill + F_USES] = USES_IN;
   m[fill + F_HOST_ERROR] = ERROR_READ;

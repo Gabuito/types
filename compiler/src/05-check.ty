@@ -543,8 +543,16 @@ function checkEach(m: ref u64[], n: u64): void throws Rejected | Limit {
   const continues: u64 = m[G_CONTINUE_FACTS];
   const array: u64 = m[n + N_A];
   const type: u64 = try checkExpression(ref m, array, 0);
+  if (!isLinear(type) && isCollection(m, type)) {
+    try checkWalk(ref m, n, type);
+    return;
+  }
   if (isLinear(type) || !isArray(m, type)) {
     try unexpected(ref m, array, type, "found %1t, but only arrays that grow, such as `u32[]`, can come after `of`");
+  }
+  if (m[n + N_FLAG] !== 0) {
+    m[n + N_AT] = m[n + N_FLAG];
+    try rejectNode(ref m, 302, n, "only a `Map` has a key and a value for each step, and this is %2t", type, 0);
   }
   const exit: u64 = try take(ref m, JF_SIZE);
   const body: u64 = m[n + N_D];
@@ -854,6 +862,9 @@ function checkAssign(m: ref u64[], n: u64): void throws Rejected | Limit {
     try rejectNode(ref m, 203, place, "%1n can only be read", 0, 0);
   }
   if (m[place + N_KIND] === E_FIELD) {
+    if (isCollection(m, baseType)) {
+      try rejectNode(ref m, 203, place, "%1n can only be read", 0, 0);
+    }
     if (m[m[place + N_D] + FD_READONLY] !== 0) {
       m[G_RELATED_AT] = m[m[place + N_D] + FD_AT];
       m[G_RELATED_NAME] = m[place + N_VALUE];
@@ -1208,6 +1219,9 @@ function typeOf(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit 
   }
   if (kind === E_LAMBDA) {
     return try checkLambda(ref m, n, wanted);
+  }
+  if (kind === E_COLLECTION) {
+    return try checkCollection(ref m, n, wanted);
   }
   if (kind === E_KNOWN) {
     return restore(ref m, n, wanted);
@@ -1899,6 +1913,12 @@ function checkUserCall(m: ref u64[], call: u64, wanted: u64): u64 throws Rejecte
   const asked: u64 = m[call + N_C];
   if (asked !== 0 && name !== W_PARSE && !isLinear(asked)) { // a type parameter: only the parser fills this in
     return try checkGenericConversion(ref m, call, asked);
+  }
+  if (name === L_HASH) {
+    return try checkHash(ref m, call);
+  }
+  if (name === L_NOTHING) {
+    return checkNothing(ref m, call, wanted);
   }
   if (name === W_COMPARE && find(m, name) === 0) {
     return try checkCompare(ref m, call);

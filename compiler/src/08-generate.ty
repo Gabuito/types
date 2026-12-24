@@ -114,7 +114,8 @@ function placeRuntime(m: ref u64[], c: ref u8[]): void {
   }
   if (m[G_LOADED] !== 0) {
     for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
-      const f: u64 = m[globalSymbol(m, FIRST_MANAGED + i) + Y_NODE];
+      const name: u64 = i < MANAGED_FUNCTIONS - 2 ? FIRST_MANAGED + i : L_HASH_NUMBER + i - (MANAGED_FUNCTIONS - 2);
+      const f: u64 = m[globalSymbol(m, name) + Y_NODE];
       m[f + F_ADDRESS] = managed + 8 * (RM_FUNCTIONS + i);
     }
   }

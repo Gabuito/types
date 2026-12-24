@@ -58,7 +58,8 @@ const TR_ARITY: u64 = 18;
 const TR_LIMIT: u64 = 19; // parameter: one of LIMITED_...
 const TR_DEPTH: u64 = 20; // levels of types inside
 const TR_WAITS: u64 = 21; // made before the generic type was read: next in the list of those
-const TR_INNER: u64 = 22; // collection: the interface of the library that implements it
+const TR_VALUES: u64 = 22; // collection: type of the values, or 0 in a Set
+const TR_INNER: u64 = 22; // literals with a name or union: the type without a name with all of its texts
 const TR_ALIAS: u64 = 23; // generic type that is only another name: what it stands for
 const TR_OPEN: u64 = 24; // 1 = it has type parameters inside
 const TR_CLOSURE: u64 = 25; // 1 = a function with what it captured
@@ -69,7 +70,7 @@ const TR_LITERALS: u64 = 2;
 const TR_UNION: u64 = 3;
 const TR_FUNCTIONAL: u64 = 4;
 const TR_PARAMETER: u64 = 5;
-const TR_COLLECTION: u64 = 6; // element = key; TR_FIELDS = type of the values, or 0 in a Set
+const TR_COLLECTION: u64 = 6; // element = type of the keys
 const TR_NAMED: u64 = 7; // generic type that is only another name
 
 // a case
@@ -226,7 +227,7 @@ const OP_CHOOSE: u64 = 19; // only for messages
 // Every name has a number. These are known from the start: the reserved words (the kind of
 // their tokens is KEYWORD plus the number, and the scalar types come first, so that their number
 // is also their type), the predefined names, and names with a meaning only in some places.
-const WORDS: string = "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string number void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine readText writeText textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiply #multiplyHigh #add #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #readText #writeText #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values #unused Equal Key Ordered Numeric Nullable Effect #map #filter #findOne #findIndex #some #every #forEach #reduce #sortBy #shift #splice #append #compare #compareFloat ";
+const WORDS: string = "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string number void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine readText writeText textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiply #multiplyHigh #add #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #readText #writeText #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values #unused Equal Key Ordered Numeric Nullable Effect #map #filter #findOne #findIndex #some #every #forEach #reduce #sortBy #shift #splice #append #compare #compareFloat #Map #newMap #setOf #setOfFloats #mapGet #mapHas #mapSet #mapDelete #mapClear #mapKeys #mapValues #setAdd #keyBits #walk #advance #keyAt #valueAt #walking #hash #nothing #hashNumber #hashText ";
 const KEYWORD: u64 = 64;
 const KW_NUMBER: u64 = 77;
 const KW_VOID: u64 = 78;
@@ -350,7 +351,7 @@ const W_TO_FIXED: u64 = 152;
 const W_ARRAY_TYPE: u64 = 153;
 const W_OF: u64 = 154;
 const FIRST_MANAGED: u64 = 155; // in the order of runtime/managed.inc
-const MANAGED_FUNCTIONS: u64 = 26;
+const MANAGED_FUNCTIONS: u64 = 28; // two of them are L_HASH_NUMBER and L_HASH_TEXT
 const L_SLICE: u64 = 155;
 const L_FIND: u64 = 156;
 const L_TEXT: u64 = 157;
@@ -459,6 +460,29 @@ const L_SPLICE: u64 = 256;
 const L_APPEND: u64 = 257;
 const L_COMPARE: u64 = 258;
 const L_COMPARE_FLOAT: u64 = 259;
+// lib/map.ty
+const L_TABLE: u64 = 260;
+const L_NEW_MAP: u64 = 261;
+const L_SET_OF: u64 = 262;
+const L_SET_OF_FLOATS: u64 = 263;
+const L_MAP_GET: u64 = 264;
+const L_MAP_HAS: u64 = 265;
+const L_MAP_SET: u64 = 266;
+const L_MAP_DELETE: u64 = 267;
+const L_MAP_CLEAR: u64 = 268;
+const L_MAP_KEYS: u64 = 269;
+const L_MAP_VALUES: u64 = 270;
+const L_SET_ADD: u64 = 271;
+const L_KEY_BITS: u64 = 272;
+const L_WALK: u64 = 273;
+const L_ADVANCE: u64 = 274;
+const L_KEY_AT: u64 = 275;
+const L_VALUE_AT: u64 = 276;
+const L_WALKING: u64 = 277;
+const L_HASH: u64 = 278;
+const L_NOTHING: u64 = 279;
+const L_HASH_NUMBER: u64 = 280;
+const L_HASH_TEXT: u64 = 281;
 
 // a name
 const NM_POS: u64 = 0;

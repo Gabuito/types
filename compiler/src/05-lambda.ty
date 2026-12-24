@@ -545,8 +545,8 @@ function demand(m: ref u64[], found: u64, wanted: u64, at: u64): void throws Lim
       try addDemand(ref m, from, to, at, 0);
     }
   } else if (kind === TR_ARRAY || kind === TR_COLLECTION) { // both ways: others see the same elements
-    const x: u64 = kind === TR_ARRAY ? m[a + TR_ELEMENT] : m[a + TR_FIELDS];
-    const y: u64 = kind === TR_ARRAY ? m[b + TR_ELEMENT] : m[b + TR_FIELDS];
+    const x: u64 = kind === TR_ARRAY ? m[a + TR_ELEMENT] : m[a + TR_VALUES];
+    const y: u64 = kind === TR_ARRAY ? m[b + TR_ELEMENT] : m[b + TR_VALUES];
     try demand(ref m, x, y, at);
     try demand(ref m, y, x, at);
   }

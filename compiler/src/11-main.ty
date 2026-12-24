@@ -102,7 +102,7 @@ function sayManaged(m: ref u64[], r: ref u8[], s: ref readonly u8[], which: u64,
   }
   if (kind === TR_COLLECTION) {
     const key: u64 = m[which + TR_ELEMENT];
-    const value: u64 = m[which + TR_FIELDS];
+    const value: u64 = m[which + TR_VALUES];
     const fixed: boolean = m[which + TR_READONLY] !== 0;
     say(ref m, ref r, fixed ? "readonly " : "");
     say(ref m, ref r, value === 0 ? "Set<" : "Map<");

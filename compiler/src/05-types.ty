@@ -195,6 +195,9 @@ function fits(m: ref readonly u64[], found: u64, type: u64): boolean {
   if (kind === TR_LITERALS && to === TY_STRING) {
     return true;
   }
+  if (kind === TR_COLLECTION && isInterface(m, to)) {
+    return isTableOf(m, from, to);
+  }
   if (kind === NONE || kindOf(m, to) !== kind) {
     return kind === TR_INTERFACE && isUnion(m, to) && caseOfType(m, to, from) !== 0;
   }
@@ -208,7 +211,7 @@ function fits(m: ref readonly u64[], found: u64, type: u64): boolean {
       && (!isSettled(m, m[a + TR_FUNCTION]) || doesLess(m, m[a + TR_FUNCTION], m[b + TR_FUNCTION]));
   }
   return (kind === TR_ARRAY || kind === TR_COLLECTION) && (kind === TR_ARRAY ? isSameType(m, m[a + TR_ELEMENT], m[b + TR_ELEMENT])
-    : m[a + TR_ELEMENT] === m[b + TR_ELEMENT] && isSameType(m, m[a + TR_FIELDS], m[b + TR_FIELDS]))
+    : m[a + TR_ELEMENT] === m[b + TR_ELEMENT] && isSameType(m, m[a + TR_VALUES], m[b + TR_VALUES]))
     && (m[b + TR_READONLY] !== 0 || m[a + TR_READONLY] === 0);
 }
 
@@ -313,7 +316,7 @@ function caseOfType(m: ref readonly u64[], type: u64, inner: u64): u64 {
 function collectionType(m: ref u64[], key: u64, value: u64, readable: u64): u64 throws Limit {
   for (let i: u64 = m[G_TYPE_COUNT]; i > 0; i--) {
     const other: u64 = m[m[G_TYPES] + i];
-    if (m[other + TR_KIND] === TR_COLLECTION && m[other + TR_ELEMENT] === key && m[other + TR_FIELDS] === value
+    if (m[other + TR_KIND] === TR_COLLECTION && m[other + TR_ELEMENT] === key && m[other + TR_VALUES] === value
       && m[other + TR_READONLY] === readable) {
       return i * TY_MANAGED;
     }
@@ -321,7 +324,7 @@ function collectionType(m: ref u64[], key: u64, value: u64, readable: u64): u64 
   const type: u64 = try newType(ref m, TR_COLLECTION);
   const record: u64 = typeRecord(m, type);
   m[record + TR_ELEMENT] = key;
-  m[record + TR_FIELDS] = value;
+  m[record + TR_VALUES] = value;
   m[record + TR_READONLY] = readable;
   m[record + TR_OPEN] = openBits(m, key) | openBits(m, value);
   m[record + TR_DEPTH] = 1 + (depthOf(m, key) > depthOf(m, value) ? depthOf(m, key) : depthOf(m, value));
@@ -610,7 +613,7 @@ function substitute(m: ref u64[], type: u64, parameters: u64, list: u64, at: u64
   if (kind === TR_COLLECTION) {
     const readable: u64 = m[record + TR_READONLY];
     const inner: u64 = m[record + TR_ELEMENT];
-    const second: u64 = m[record + TR_FIELDS];
+    const second: u64 = m[record + TR_VALUES];
     const key: u64 = try substitute(ref m, inner, parameters, list, at);
     const value: u64 = try substitute(ref m, second, parameters, list, at);
     return try collectionType(ref m, key, value, readable);

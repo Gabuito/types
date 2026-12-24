@@ -343,17 +343,18 @@ function isReadOnly(m: ref readonly u64[], type: u64): boolean {
 
 // The methods that return the array itself.
 function returnsArray(name: u64): boolean {
-  return name === L_REVERSE || name === L_REFILL || name === L_SORT_NUMBERS || name === L_SORT_TEXTS || name === L_SORT_BY;
+  return name === L_REVERSE || name === L_REFILL || name === L_SORT_NUMBERS || name === L_SORT_TEXTS || name === L_SORT_BY
+    || name === L_MAP_SET || name === L_SET_ADD || name === L_WALK;
 }
 
 // The methods that return a new array with elements of another.
 function returnsPart(name: u64): boolean {
-  return name === L_SLICE_ARRAY || name === L_FILTER || name === L_SPLICE;
+  return name === L_SLICE_ARRAY || name === L_FILTER || name === L_SPLICE || name === L_MAP_VALUES;
 }
 
 // The methods that return an element.
 function returnsElement(name: u64): boolean {
-  return name === L_FIND_ONE || name === L_SHIFT;
+  return name === L_FIND_ONE || name === L_SHIFT || name === L_MAP_GET || name === L_KEY_AT || name === L_VALUE_AT;
 }
 
 // The value is the same as that of its first part.
@@ -712,7 +713,7 @@ function reachTypes(m: ref u64[], root: u64, mark: u64): void throws Limit {
       }
       pending = try reachType(ref m, inner, mark, pending);
     } else if (m[record + TR_KIND] === TR_COLLECTION) {
-      const inner: u64 = m[record + TR_FIELDS];
+      const inner: u64 = m[record + TR_VALUES];
       if (m[record + TR_READONLY] !== 0) {
         const key: u64 = m[record + TR_ELEMENT];
         const other: u64 = try collectionType(ref m, key, inner, 0);

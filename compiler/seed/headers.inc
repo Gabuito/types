@@ -101,6 +101,8 @@
   %1 UpdateProcThreadAttribute
   %1 TlsAlloc
   %1 TlsSetValue
+  %1 LoadLibraryA
+  %1 GetProcAddress
 %endmacro
 
 %macro IAT_ENTRY 1

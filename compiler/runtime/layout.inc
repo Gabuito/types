@@ -33,6 +33,7 @@
 %define D_INEND     0x918       ; and what there is
 %define D_PIPE      0x920       ; Linux: what SIGPIPE did when the program started
 %define D_AHEAD     0x930       ; the array of D_INBUF when one byte is enough
+%define D_SECRET    0x940       ; 4 q: see hash.inc
 %define D_OUTBUF    0x1000
 %define OUTBUF_SIZE 0x10000
 
@@ -72,7 +73,9 @@
 %define I_SetAttribute     0x100
 %define I_TlsAlloc         0x108
 %define I_TlsSetValue      0x110
-%define I_COUNT            35
+%define I_LoadLibrary      0x118
+%define I_GetProcAddress   0x120
+%define I_COUNT            37
 
 ; --- runtime entry points: offsets inside the text, 8 bytes apart ---
 %define RT_START      0x00      ; process entry point
@@ -101,7 +104,7 @@
 ; After their table, a word with the size of the runtime without the managed part, which comes
 ; last. It starts with a table too: the entries of managed.inc.
 %define MANAGED_CODE       15
-%define MANAGED_FUNCTIONS  26
+%define MANAGED_FUNCTIONS  28
 
 ; Object header, shared by arrays and strings: length, then 8 unused bytes that keep the
 ; elements aligned to 16.

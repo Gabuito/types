@@ -727,3 +727,160 @@ function f<T, §T>(a: T): void { }
 --- 1:12 `T` is declared here
 === ok indexOf de vetores
 function f(s: u8[][]): usize | null { return s.indexOf([]); }
+=== T0319 chave que é objeto
+interface Person { name: string; }
+function f(): void { const m = new Map<§Person, u32>(); }
+--- `Person` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0319 chave que é vetor, no tipo
+function f(m: Map<§u8[], u32>): void { }
+--- `u8[]` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0319 chave que admite null
+function f(s: Set<§string | null>): void { }
+--- `string | null` may be `null`, and only a parameter with `extends Nullable` accepts that
+=== T0319 valor que admite null
+function f(): void { const m = new Map<string, §u32 | null>(); }
+--- `u32 | null` may be `null`, and only a parameter with `extends Nullable` accepts that
+=== T0319 chave deduzida da lista
+function f(l: u8[][]): void { const s = new §Set(l); }
+--- `u8[]` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0319 parâmetro de tipo sem Key como chave
+function f<K extends Equal>(k: K): void { const s = new Set<§K>(); }
+--- `K` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0317 Map sem tipos
+function f(): void { const m = new §Map(); }
+--- nothing here tells the types of the keys and values: write them, as in `new Map<string, u32>()`
+=== T0317 Set sem tipo
+function f(): void { const m = new §Set(); }
+--- nothing here tells the type of the keys: write it, as in `new Set<string>()`
+=== T0317 Set de lista sem tipo
+function f(): void { const m = new §Set([1, 2]); }
+--- nothing here tells the type of the keys: write it, as in `new Set<string>()`
+=== T0305 Map com um tipo
+function f(): void { const m = new §Map<string>(); }
+--- `Map` takes 2 types, found 1
+=== T0305 Set com dois tipos
+function f(): void { const m = new §Set<string, u8>(); }
+--- `Set` takes 1 type, found 2
+=== T0305 Map com argumento
+function f(): void { const m = new §Map<string, u8>([]); }
+--- `Map` takes no arguments, found 1
+=== T0302 Set de outra coisa
+function f(): void { const m = new Set<u8>(§3); }
+--- found a number, expected `readonly u8[]`
+=== T0310 valor que pode faltar
+function f(map: Map<string, u32>): void { print(§map.get("a") + 1); }
+--- this is `u32 | null`, which may be `null`: use `??` or `!`, or keep it in a `const` and compare it with `null`
+=== T0203 set em parâmetro, com correção
+function f(m: Map<string, u32>): void { §m.set("a", 1); }
+--- `m` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `m` is declared here
+=== T0203 delete em parâmetro, com correção
+function f(m: Map<string, u32>): void { §m.delete("a"); }
+--- `m` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `m` is declared here
+=== T0203 clear em parâmetro, com correção
+function f(m: Map<string, u32>): void { §m.clear(); }
+--- `m` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `m` is declared here
+=== T0203 add em parâmetro, com correção
+function f(m: Set<string>): void { §m.add("a"); }
+--- `m` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `m` is declared here
+=== T0203 set em Map só de leitura
+function f(ref a: Map<string, u32>): void { const m: readonly Map<string, u32> = a; §m.set("a", 1); }
+--- `m` is `readonly Map<string, u32>`, so it can only be read
+--- 1:51 `m` is declared here
+=== T0203 add em Set só de leitura
+function f(ref a: Set<string>): void { const m: readonly Set<string> = a; §m.add("a"); }
+--- `m` is `readonly Set<string>`, so it can only be read
+--- 1:46 `m` is declared here
+=== T0203 delete em Set só de leitura
+function f(ref a: Set<string>): void { const m: readonly Set<string> = a; §m.delete("a"); }
+--- `m` is `readonly Set<string>`, so it can only be read
+--- 1:46 `m` is declared here
+=== T0203 clear em Set só de leitura
+function f(ref a: Set<string>): void { const m: readonly Set<string> = a; §m.clear(); }
+--- `m` is `readonly Set<string>`, so it can only be read
+--- 1:46 `m` is declared here
+=== T0203 valor de Map de parâmetro
+interface Person { name: string; age: u8; }
+function f(m: Map<string, Person>): void { const p = m.get("ana"); if (p !== null) §p.age = 0; }
+--- `p` comes from a parameter without `ref`, so it can only be read
+--- 2:50 `p` is declared here
+=== T0203 valor do for de parâmetro
+interface Person { name: string; age: u8; }
+function f(m: Map<string, Person>): void { for (const [k, v] of m) { §v.age = 0; } }
+--- `v` comes from a parameter without `ref`, so it can only be read
+--- 2:59 `v` is declared here
+=== T0203 elemento de values de parâmetro
+interface Person { name: string; age: u8; }
+function f(m: Map<string, Person>): void { for (const p of m.values()) { §p.age = 0; } }
+--- `p` comes from a parameter without `ref`, so it can only be read
+--- 2:55 `p` is declared here
+=== ok values de parâmetro pode crescer
+interface Person { name: string; age: u8; }
+function f(m: Map<string, Person>): void { const all = m.values(); all.push({ name: "", age: 1 }); }
+=== T0203 parâmetro guardado em Map e alterado
+interface Person { name: string; age: u8; }
+function f(p: Person): void { const m = new Map<string, Person>(); m.set("a", p); §m.get("a")!.age = 1; }
+--- `m` holds what comes from a parameter without `ref`, which can only be read
+--- 2:79 `p` is stored here
+=== T0203 size
+function f(ref m: Map<string, u32>): void { m.§size = 1; }
+--- `size` can only be read
+=== T0302 só de leitura para um que muda
+function f(m: readonly Map<string, u32>): void { const n: Map<string, u32> = §m; }
+--- found `readonly Map<string, u32>`, expected `Map<string, u32>`
+=== T0302 Map de outro valor
+function f(ref m: Map<string, u32>): void { const n: Map<string, u64> = §m; }
+--- found `Map<string, u32>`, expected `Map<string, u64>`
+=== T0302 chave de outro tipo
+function f(m: Map<string, u32>): boolean { return m.has(§1); }
+--- found a number, expected `string`
+=== T0302 valor de outro tipo
+function f(ref m: Map<string, u32>): void { m.set("a", §"b"); }
+--- found `string`, expected `u32`
+=== T0305 get sem chave
+function f(m: Map<string, u32>): void { m.§get(); }
+--- `get` takes 1 argument, found 0
+=== T0305 set sem valor
+function f(ref m: Map<string, u32>): void { m.§set("a"); }
+--- `set` takes 2 arguments, found 1
+=== T0311 get em Set
+function f(m: Set<string>): void { m.§get("a"); }
+--- `Set<string>` has no method `get`
+=== T0311 keys em Set
+function f(m: Set<string>): void { m.§keys(); }
+--- `Set<string>` has no method `keys`
+=== T0311 add em Map
+function f(ref m: Map<string, u32>): void { m.§add("a"); }
+--- `Map<string, u32>` has no method `add`
+=== T0311 forEach em Map
+function f(m: Map<string, u32>): void { m.§forEach(() => { }); }
+--- `Map<string, u32>` has no method `forEach`
+=== T0311 length de Map
+function f(m: Map<string, u32>): void { print(m.§length); }
+--- `Map<string, u32>` has no field `length`
+=== T0302 método como valor
+function f(m: Map<string, u32>): void { const g = m.§get; }
+--- `get` is a method, so it cannot be kept as a value: write a literal that calls it
+=== T0302 par em Set
+function f(m: Set<string>): void { for (const [§k, v] of m) { } }
+--- only a `Map` has a key and a value for each step, and this is `Set<string>`
+=== T0302 par em vetor
+function f(m: string[]): void { for (const [§k, v] of m) { } }
+--- only a `Map` has a key and a value for each step, and this is `string[]`
+=== T0302 Map sem par
+function f(m: Map<string, u32>): void { for (const §k of m) { } }
+--- each step of `Map<string, u32>` has a key and a value: write `[key, value]`
+=== T0202 par com nomes iguais
+function f(m: Map<string, u32>): void { for (const [k, §k] of m) { } }
+--- `k` is already declared on line 1
+--- 1:53 `k` is declared here
+=== T0203 atribuir ao valor do for
+function f(m: Map<string, u32>): void { for (const [k, v] of m) { §v = 1; } }
+--- `v` is `const`, so it cannot be assigned
+--- 1:56 `v` is declared here
+=== T0302 Map como função
+export function main(): void { const m = §Map; }
+--- `Map` is a type, not a value

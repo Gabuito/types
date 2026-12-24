@@ -543,3 +543,127 @@ bia+caio+ana
 9 2.5 -0.5
 true bia
 2,3 4 0
+=== Map e Set
+type Color = "red" | "blue" | "green";
+interface Person { readonly name: string; city: string; age: u8; }
+type Shape = { readonly kind: "circle"; readonly r: f64 } | { readonly kind: "none" };
+interface Cache { readonly byName: Map<string, Person>; seen: Set<u64>; }
+function count<K extends Key>(list: readonly K[]): Map<K, u32> {
+  const out = new Map<K, u32>();
+  for (const k of list) {
+    const old = out.get(k);
+    out.set(k, old === null ? 1 : old + 1);
+  }
+  return out;
+}
+function show<K extends Numeric, V extends Numeric>(map: readonly Map<K, V>): string {
+  const parts: string[] = [];
+  for (const [k, v] of map) { parts.push(`${k}:${v}`); }
+  return parts.join(" ");
+}
+function union<K extends Key>(a: readonly Set<K>, b: readonly Set<K>): Set<K> {
+  const all = new Set(a.values());
+  for (const k of b) { all.add(k); }
+  return all;
+}
+function firstOf(set: Set<string>): string | null { for (const s of set) { return s; } return null; }
+export function main(): void uses io.out {
+  const words = count(["b", "a", "b", "", "b", "a"]);
+  for (const [k, v] of words) { print(`[${k}] ${v}`); }
+  const fs = new Map<f64, string>();
+  const zero: f64 = 0.0;
+  const nan = zero / zero;
+  fs.set(0.0, "zero").set(-0.0, "menos zero").set(nan, "nan").set(1.5, "x");
+  print(`${fs.size} ${fs.get(0.0)!} ${fs.get(nan)!} ${fs.has(-0.0)} ${fs.keys().map((x) => `${x}`).join(",")} ${fs.values().join(",")}`);
+  for (const [k, v] of fs) { print(`${1.0 / k} ${v}`); }
+  const colors = new Map<Color, u8>();
+  colors.set("blue", 7);
+  print(`${colors.get("blue")!} ${colors.has("red")} ${colors.keys()[0]}`);
+  const flags = new Set<boolean>([true, false, true]);
+  print(`${flags.size} ${flags.delete(true)} ${flags.has(true)} ${flags.has(false)}`);
+  const signed = new Set<i8>([-1, 1, -128, -1]);
+  print(signed.values().map((x) => `${x}`).join(" "));
+  print(show(count<i16>([5, -5, 5])));
+  const u = union(new Set<u32>([1, 2]), new Set<u32>([2, 3]));
+  print(u.values().map((x) => `${x}`).join(" "));
+  print(`${firstOf(new Set(["q"]))!} ${firstOf(new Set()) === null}`);
+  const floats = new Set([1.5, nan, 0.0, -0.0, nan]);
+  print(`${floats.size} ${floats.has(nan)}`);
+  // changes in the middle
+  const m = new Map<u32, u32>();
+  for (let i: u32 = 0; i < 5; i++) { m.set(i, i); }
+  const seen: string[] = [];
+  for (const [k, v] of m) {
+    seen.push(`${k}`);
+    if (k === 1) { m.delete(2); m.delete(0); m.set(0, 9); m.set(100, 1); }
+    if (k === 3) { m.delete(3); m.set(3, 1); }
+    if (k === 100) { break; }
+  }
+  print(seen.join(" "));
+  const s = new Set<u32>([1]);
+  let steps: u32 = 0;
+  for (const k of s) { steps++; if (k < 1000) { s.delete(k); s.add(k + 1); } }
+  print(`${steps} ${s.size}`);
+  for (const k of s) { if (k === 1000) { s.clear(); s.add(5); } else if (k === 5) { s.add(6); } print(`${k}`); }
+  const cache: Cache = { byName: new Map(), seen: new Set() };
+  cache.byName.set("ana", { name: "ana", city: "x", age: 3 });
+  const ana = cache.byName.get("ana");
+  if (ana !== null) { ana.age++; cache.seen.add(u64(ana.age)); }
+  print(`${cache.byName.get("ana")!.age} ${cache.seen.has(4)} ${cache.byName.values()[0].city}`);
+  const groups = new Map<string, Person[]>();
+  for (const p of [ana!, { name: "bia", city: "y", age: 1 }, { ...ana!, name: "caio" }]) {
+    const group = groups.get(p.city);
+    if (group === null) groups.set(p.city, [p]); else group.push(p);
+  }
+  for (const [city, list] of groups) { print(`${city} ${list.map((p) => p.name).join("+")}`); }
+  const shapes = new Map<string, Shape>();
+  shapes.set("a", { kind: "circle", r: 2 }).set("b", { kind: "none" });
+  for (const [k, v] of shapes) { if (v.kind === "circle") print(`${k} ${v.r}`); else print(k); }
+  const fns = new Map<string, (x: i32) => i32>();
+  let base: i32 = 10;
+  fns.set("add", (x) => x + base).set("neg", (x) => -x);
+  base = 20;
+  const f = fns.get("add");
+  if (f !== null) print(`${f(1)} ${fns.get("neg")!(5)}`);
+  const nested = new Map<string, Map<string, u32>>();
+  nested.set("a", new Map<string, u32>().set("b", 3));
+  print(`${nested.get("a")?.get("b")!} ${nested.get("x")?.get("b") === null} ${nested.get("a")?.size!} ${m === m}`);
+  const total = words.values().reduce((a, b) => a + b, u32(0));
+  print(`${total}`);
+  const captured: (() => string)[] = [];
+  for (const [k, v] of words) { captured.push(() => `${k}${v}`); }
+  print(captured.map((g) => g()).join(","));
+  for (const [a, b] of count(["x", "y"])) { for (const [c, d] of count(["x", "z"])) { if (a === c) { continue; } print(`${a}${c}${b + d}`); } }
+}
+--- 0
+[b] 3
+[a] 2
+[] 1
+3 menos zero nan true 0,NaN,1.5 menos zero,nan,x
+Infinity menos zero
+NaN nan
+0.6666666666666666 x
+7 false blue
+2 true false true
+-1 1 -128
+5:2 -5:1
+1 2 3
+q true
+3 true
+0 1 3 4 0 100
+1000 1
+1000
+5
+6
+4 true x
+x ana+caio
+y bia
+a 2
+b
+21 -5
+3 true 1 true
+6
+b3,a2,1
+xz2
+yx2
+yz2

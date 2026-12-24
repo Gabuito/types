@@ -4,7 +4,7 @@ Este teste decide se Types cumpre o objetivo: ser uma linguagem em que agentes d
 
 ## Compromissos
 
-1. As medidas, os limites, a contagem e as 100 tarefas abaixo não mudam depois que este documento entra na `main`. A única mudança permitida é tornar uma regra mais difícil para Types, antes do congelamento.
+1. As medidas, os limites, a contagem e as 100 tarefas abaixo não mudam depois que este documento entra na `main`. Há duas exceções, ambas antes do congelamento: tornar uma regra mais difícil para Types e trocar tarefas pela [regra de dificuldade](#regra-de-dificuldade), que não olha para os resultados de Types.
 2. Uma tarefa nunca é trocada porque Types não tem um recurso. Se falta o recurso, a linguagem precisa ganhá-lo.
 3. Tudo é publicado, inclusive se Types perder: enunciados, testes, conversas, soluções, tokens e custos.
 4. Quem escreve o `types guide`, a biblioteca ou o compilador não usa as tarefas como exemplo, teste ou medida. O guia não cita nenhuma delas.
@@ -17,7 +17,7 @@ Antes da primeira execução, um commit registra:
 - o SHA-256 de um arquivo com os enunciados completos, os testes ocultos, as soluções de referência e o programa que conduz o teste;
 - a versão de Types, o texto do guia e as versões de Node, TypeScript, Rust e `clang`, que são as estáveis mais recentes naquele dia;
 - o identificador exato dos três modelos;
-- a semente que sorteia a ordem das execuções.
+- as sementes que sorteiam a ordem das execuções e o cálculo da incerteza, e o programa que faz esse cálculo.
 
 O arquivo fica fora do repositório até o fim e é publicado com os resultados. Qualquer pessoa pode conferir o hash.
 
@@ -84,20 +84,43 @@ Types vence se **todas** as condições forem verdadeiras:
 
 | Medida | Condição |
 | --- | --- |
-| Tarefas resolvidas | Porcentagem igual ou maior que a de TypeScript, a de Rust e a de C, no total e em pelo menos dois dos três modelos |
+| Tarefas resolvidas | Maior que a de TypeScript, a de Rust e a de C, no total, cada uma com diferença acima da incerteza. Além disso, maior que a das três em pelo menos dois dos três modelos |
 | Tokens por solução | Razão contra TypeScript de no máximo 1,00 |
 | Defeitos de memória e concorrência | Zero fora de `raw` |
 | Tempo de execução | Razão contra C de no máximo 1,20 |
 
-Os valores são comparados sem arredondar. Falhar em uma condição é perder. Não existe vitória parcial, por categoria ou por modelo.
+Os valores são comparados sem arredondar. Falhar em uma condição é não vencer. Não existe vitória parcial, por categoria ou por modelo.
 
-Para mostrar o quanto o acaso pesa, publica-se o intervalo de 95% de cada diferença, sorteando as tarefas com reposição 10 mil vezes. Se o intervalo contra uma linguagem inclui zero, o relatório diz “igual ou melhor na amostra”, e não “melhor”.
+### Incerteza do acerto
 
-## Se Types perder
+O cálculo é feito três vezes, uma para cada linguagem comparada:
+
+1. Para cada tarefa, a diferença é a porcentagem de acerto de Types menos a da outra linguagem, com as nove tentativas de cada uma, três por modelo.
+2. O resultado é a média das diferenças das tarefas.
+3. As tarefas são sorteadas com reposição 100 mil vezes, em quantidade igual à original, e a média é refeita a cada vez. Cada tarefa leva junto todas as suas tentativas.
+4. O intervalo de 95% vai do percentil 2,5 ao 97,5 dessas médias.
+
+| Resultado contra uma linguagem | Quando |
+| --- | --- |
+| Melhor | O intervalo inteiro está acima de zero |
+| Pior | O intervalo inteiro está abaixo de zero |
+| Empate | O intervalo contém zero |
+
+A condição de acerto exige “melhor” contra as três. Como todas são exigidas ao mesmo tempo, o intervalo não precisa de correção por serem três comparações.
+
+O relatório usa uma destas palavras, e nenhuma outra:
+
+- **Vitória:** as quatro condições foram cumpridas.
+- **Derrota:** Types foi pior que alguma linguagem no acerto, ou falhou em tokens, defeitos ou tempo.
+- **Empate:** nos demais casos. Empate não cumpre o objetivo.
+
+Em uma simulação com 60% de acerto nas outras três e variação entre tarefas suposta por nós, uma vantagem real de 5 pontos venceria as três em cerca de 22% das vezes; de 8 pontos, em 73%; de 10 pontos, em 93%. O teste, portanto, só reconhece uma vantagem clara.
+
+## Se Types não vencer
 
 A linguagem pode mudar, e um novo teste pode ser feito, com estas condições:
 
-- outras 100 tarefas, com a mesma divisão por categoria, publicadas em lista antes de serem usadas, e um novo congelamento;
+- outras 100 tarefas, com a mesma divisão por categoria, publicadas em lista antes de serem usadas, com novo piloto e novo congelamento;
 - as mesmas regras e limites;
 - todas as rodadas anteriores continuam publicadas, e qualquer anúncio diz quantas houve.
 
@@ -107,17 +130,31 @@ Depois do congelamento, uma tarefa só é anulada se um teste oculto contradiz o
 
 ## Custo
 
-O teste usa APIs pagas, e o orçamento precisa ser aprovado antes do congelamento. O piloto mede o custo por tentativa. Se o valor não couber, o número de tentativas cai de três para duas ou uma, para todas as linguagens e antes do congelamento. Tarefas, linguagens e modelos não são reduzidos.
+O teste e o piloto usam APIs pagas, e cada orçamento precisa ser aprovado antes. A [estimativa](plano.md#custo-do-teste-de-agentes) está no plano, e o piloto mede o custo real por tentativa. Se o valor não couber, o número de tentativas cai de três para duas ou uma, para todas as linguagens e antes do congelamento. Tarefas, linguagens e modelos não são reduzidos.
 
 ## Piloto
 
-Ao fim do [Types-3](plano.md#types-3-projetos-e-ferramentas), 20 tarefas diferentes das 100, uma tentativa por combinação, com as mesmas regras. Elas cobrem as categorias A a G e J, sem threads nem rede.
+Ao fim do [Types-3](plano.md#types-3-projetos-e-ferramentas), 20 tarefas são feitas nas quatro linguagens, com uma tentativa por combinação e as mesmas regras: 240 tentativas. São duas de cada categoria de A a D e três de cada uma de E, F, G e J, sem threads nem rede.
 
-O piloto serve para achar defeitos no programa que conduz o teste, medir o custo e mostrar onde os agentes erram em Types. Seus números são publicados, mas nunca contam como prova, e não autorizam mudar as regras acima.
+As tarefas do piloto não estão entre as 100 e nunca entram no teste final. Elas têm a mesma dificuldade esperada: em cada categoria, a mediana de linhas da solução de referência em TypeScript fica a até 20% da mediana na lista final.
+
+O piloto serve para aplicar a regra de dificuldade, achar defeitos no programa que conduz o teste, medir o custo e mostrar onde os agentes erram em Types. Seus números são publicados, mas nunca contam como prova.
+
+### Regra de dificuldade
+
+Se as outras linguagens acertam quase tudo, o teste não separa nada. A regra abaixo é aplicada por um programa que lê só os resultados de TypeScript, Rust e C. Os de Types ficam fechados até a decisão estar em um commit.
+
+1. Se **qualquer uma das três** resolver **80% ou mais** das suas 60 tentativas, a lista está fácil demais e a troca é obrigatória.
+2. Trocam-se 50 das 100 tarefas: em cada categoria, as cinco com a menor solução de referência em TypeScript, em linhas.
+3. Cada substituta é da mesma categoria, e sua referência em TypeScript tem pelo menos o dobro das linhas da tarefa que sai. A nova lista é publicada.
+4. Um novo piloto, com 20 tarefas inéditas no novo nível, repete a verificação. O ciclo se repete até as três ficarem abaixo de 80%.
+5. Se **as três** ficarem abaixo de 20%, a lista está difícil demais. A troca é a mesma ao contrário: saem as cinco maiores de cada categoria e entram outras com no máximo metade das linhas.
+
+Entre 20% e 80%, nada muda. Os resultados de Types nunca são motivo para trocar, manter ou reescrever uma tarefa. Cada piloto é publicado, inclusive os que levaram a uma troca.
 
 ## As 100 tarefas
 
-A lista abaixo fixa o que cada programa faz. O enunciado completo acrescenta formatos, casos de erro e exemplos, sem mudar o tema. Salvo indicação, o programa lê a entrada padrão e escreve na saída padrão.
+A lista abaixo fixa o que cada programa faz, e só muda pela [regra de dificuldade](#regra-de-dificuldade). O enunciado completo acrescenta formatos, casos de erro e exemplos, sem mudar o tema. Salvo indicação, o programa lê a entrada padrão e escreve na saída padrão.
 
 ### A. Texto
 

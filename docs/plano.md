@@ -11,13 +11,13 @@ Este plano divide a [especificação 0.2](especificacao.md) em etapas pequenas d
 | [Types-3](#types-3-projetos-e-ferramentas) | Módulos, `types test`, `types guide`, erros com correção, JSON e arquivos | O compilador é um projeto com módulos, e o piloto de agentes roda |
 | [Types-4](#types-4-desempenho) | `struct`, `f32`, otimizador e troca de função ao vivo | Até 1,5 vez o tempo do `clang -O2` |
 | [Types-5](#types-5-concorrência-e-rede) | Threads, `async`, rede e HTTP | Zero corrida de dados e um servidor sob carga |
-| **[Teste de agentes](teste-de-agentes.md)** | Resultado publicado | Types vence nas quatro medidas |
+| **[Teste de agentes](teste-de-agentes.md)** | Resultado publicado | Types vence, pelas regras já fixadas |
 | [Types-6](#types-6-classes-e-fronteiras) | Classes, `unknown`, `any` no runner, consulta e edição por símbolo | Um arquivo TS real é importado e um módulo roda no Node |
 | [Types-7](#types-7-c-e-memória-bruta) | `raw` com ponteiros, `layout c` e interface com C | Uma biblioteca C é usada, e uma em Types é usada por C |
 | [Types-8](#types-8-kernel) | `throws never` e perfil `kernel` | Um kernel mínimo sobrevive a toda falha injetada |
 | [Types-9](#types-9-provas-e-versão-10) | Provas, até 1,1 vez o `clang -O2`, pacotes e GPU | Os testes da versão 1.0 |
 
-O teste de agentes vem depois do Types-5 porque suas tarefas usam módulos, threads e rede. Se Types perder, as etapas seguintes esperam, e o trabalho volta para o que causou a derrota.
+O teste de agentes vem depois do Types-5 porque suas tarefas usam módulos, threads e rede. Se Types empatar ou perder, as etapas seguintes esperam, e o trabalho volta para o que faltou.
 
 ## Regras para todas as etapas
 
@@ -117,7 +117,7 @@ export function load(path: string): Config
 - O compilador é um projeto com módulos, e `build.sh` não junta mais arquivos.
 - Em 100 programas com um erro cada, a correção proposta, quando existe, compila e passa nos testes em todos os casos, e existe em pelo menos 60 deles.
 - `parseJson` concorda com o Node em todos os arquivos da coleção pública JSONTestSuite em que o resultado é obrigatório.
-- O [piloto de agentes](teste-de-agentes.md#piloto) roda do começo ao fim e publica acerto, tokens e custo.
+- O [piloto de agentes](teste-de-agentes.md#piloto) roda do começo ao fim e publica acerto, tokens e custo, se o gasto tiver sido aprovado. Sem aprovação, a etapa termina sem o piloto, e ele fica pendente até antes do teste.
 
 ## Types-4: desempenho
 
@@ -249,3 +249,29 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 **Aceito:** `max`, na especificação. **Recusado por `types prove`:** o mesmo contrato com `return a;`, com um exemplo de entrada que o quebra.
 
 **Pronto quando** todos os [testes da versão 1.0](especificacao.md#testes-da-versão-10) passam.
+
+## Custo do teste de agentes
+
+Nada até o fim do Types-3 depende deste gasto, exceto o próprio piloto. A decisão de gastar é do dono do projeto. As contas e as chaves também são criadas por ele.
+
+Os preços são os publicados em 24 de dezembro de 2026, em dólares por milhão de tokens, para o modelo que seria escolhido hoje:
+
+| Fabricante | Modelo | Entrada gravada em cache | Entrada lida do cache | Saída |
+| --- | --- | --- | --- | --- |
+| [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) | Claude Fable 5.2 | 10,00 | 0,20 | 40,00 |
+| [OpenAI](https://developers.openai.com/api/docs/pricing) | GPT-6.3 Astra | 10,00 | 0,40 | 40,00 |
+| [Google](https://aistudio.google.com/docs/pricing) | Gemini 4 Carbon | 5,00 | 0,20 | 20,00 |
+
+O valor de gravação do Google já é o anunciado para 12 de janeiro de 2027; hoje é 4,00. A OpenAI não diz por escrito qual é o modelo mais capaz; o GPT-6.3 Astra é o primeiro e o mais caro da lista principal.
+
+O que mais pesa é quanto cada agente trabalha, e isso ainda não foi medido. Por isso há três cenários, supostos por nós:
+
+| Cenário | Por tentativa | Piloto, 240 tentativas | Teste completo, 3.600 tentativas |
+| --- | --- | --- | --- |
+| Baixo | 15 comandos, 10 mil tokens gerados | US$ 150 | US$ 2.200 |
+| Médio | 30 comandos, 30 mil tokens gerados | US$ 430 | US$ 6.400 |
+| Alto | 60 comandos, 150 mil tokens gerados, os limites do teste | US$ 2.100 | US$ 32.000 |
+
+O cálculo relê toda a conversa do cache a cada comando e inclui os 8 mil tokens do guia de Types. Cada comando devolve 700, 1.000 ou 1.500 tokens, conforme o cenário. Não inclui impostos, câmbio nem tentativas repetidas por falha da API. Cada piloto extra exigido pela regra de dificuldade custa o mesmo que o primeiro. O teste roda em máquina própria ou da sessão, sem outro custo previsto.
+
+Depois do piloto, o custo medido substitui estes cenários, antes de qualquer decisão sobre o teste completo.

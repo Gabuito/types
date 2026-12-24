@@ -323,7 +323,7 @@ Exemplo de erro em JSON:
 
 ### Teste de agentes
 
-São 100 tarefas com testes ocultos, resolvidas em Types, TypeScript, Rust e C por três modelos de fabricantes diferentes. Types precisa resolver tantas quanto a melhor das três, gastar no máximo os tokens de TypeScript, não ter defeito de memória ou concorrência fora de `raw` e rodar em até 1,2 vez o tempo de C.
+São 100 tarefas com testes ocultos, resolvidas em Types, TypeScript, Rust e C por três modelos de fabricantes diferentes. Types precisa resolver mais que cada uma das três, com diferença acima da incerteza da medida, gastar no máximo os tokens de TypeScript, não ter defeito de memória ou concorrência fora de `raw` e rodar em até 1,2 vez o tempo de C.
 
 Types começa em desvantagem, porque os modelos já foram treinados nas outras três. As regras completas foram [fixadas antes dos resultados](teste-de-agentes.md).
 

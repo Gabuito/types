@@ -356,7 +356,7 @@ class Generator {
   pick<T>(list: readonly T[]): T {
     return list[this.below(list.length)]!;
   }
-  name(prefix: string) {
+  name(prefix: string): string {
     const name = `${prefix}${this.names++}`;
     return name === "f64" || (ints as string[]).includes(name) ? this.name(prefix) : name;
   }

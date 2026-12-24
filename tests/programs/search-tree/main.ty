@@ -57,10 +57,11 @@ function random(seed: u64): u64 {
   return seed * 48271 % 2147483647;
 }
 
-export function main(): void uses io.out {
+// A entrada diz quantas chaves inserir; vazia, são 400.000.
+function measure(amount: u32): void uses io.out {
   let root: Node | null = null;
   let seed: u64 = 1;
-  for (let i: u32 = 0; i < 400000; i++) {
+  for (let i: u32 = 0; i < amount; i++) {
     seed = random(seed);
     root = insert(ref root, u32(seed % 1000000));
   }
@@ -80,4 +81,17 @@ export function main(): void uses io.out {
   }
   print(`${keys.length} chaves, ${found} achadas, altura ${height(root)}`);
   print(`em ordem: ${ordered}, soma ${sum}`);
+}
+
+export function main(): 0 | 2 uses io.in, io.out {
+  try {
+    const text = try readAll();
+    measure(parse<u32>(text.trim()) ?? 400000);
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return 2;
+    }
+  }
 }

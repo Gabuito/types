@@ -500,7 +500,7 @@ function checkEach(m: ref u64[], s: ref readonly u8[], n: u64): void throws Reje
   m[n + N_OP] = hidden;
   m[n + N_FLAG] = index;
   m[n + N_C] = value;
-  try flows(ref m, value, array);
+  try flows(ref m, FLOW_EACH, array, value);
   m[G_IN_LOOP] += 1;
   m[G_IN_SWITCH] = 0;
   m[G_BREAK_FACTS] = exit;
@@ -651,7 +651,7 @@ function checkDeclare(m: ref u64[], n: u64): void throws Rejected | Limit {
   m[symbol + Y_AT] = m[n + N_AT];
   m[symbol + Y_CONST] = m[n + N_FLAG];
   try setFact(ref m, symbol, received);
-  try flows(ref m, symbol, value);
+  try flows(ref m, FLOW_DECLARE, value, symbol);
   m[n + N_D] = symbol;
 }
 
@@ -775,6 +775,9 @@ function checkAssign(m: ref u64[], n: u64): void throws Rejected | Limit {
     return;
   }
   try checkAs(ref m, value, type);
+  if (isManaged(baseType)) {
+    try flows(ref m, FLOW_STORE, value, base);
+  }
 }
 
 // place op= value, where the value has the type of the place.
@@ -840,7 +843,7 @@ function assignVariable(m: ref u64[], n: u64): void throws Rejected | Limit {
   const value: u64 = m[n + N_B];
   const found: u64 = try checkAs(ref m, value, type);
   try setFact(ref m, symbol, found);
-  try flows(ref m, symbol, value);
+  try flows(ref m, FLOW_ASSIGN, value, symbol);
 }
 
 // An expression that starts with this symbol, or 0, is changed, but its type is read-only.

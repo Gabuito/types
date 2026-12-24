@@ -417,6 +417,10 @@ function parseParameter(m: ref u64[], f: u64, isRaw: boolean): void throws Rejec
         m[G_TOKEN] = mark;
         try rejectToken(ref m, 302, "%1k before the name is only for objects and for arrays that grow, such as `u32[]`", 0);
       }
+      if (isReadOnly(m, type)) {
+        m[G_TOKEN] = mark;
+        try rejectToken(ref m, 302, "%1k before the name is for what the function changes, and it cannot change %2t", type);
+      }
       m[symbol + Y_REF] = 1;
     }
     m[symbol + Y_SHIELD] = isManaged(type) && !marked ? 1 : 0;

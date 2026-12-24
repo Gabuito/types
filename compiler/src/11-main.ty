@@ -383,7 +383,7 @@ function sayRelated(m: ref u64[], r: ref u8[], s: ref readonly u8[]): void {
   sayName(ref m, ref r, s, name);
   const what: u64 = m[G_RELATED];
   say(ref m, ref r, what === RELATED_DECLARED ? " is declared here" : what === RELATED_MOVED ? " is moved here"
-    : what === RELATED_FREED ? " is freed here" : " is given here");
+    : what === RELATED_FREED ? " is freed here" : what === RELATED_GIVEN ? " is given here" : " is stored here");
   say(ref m, ref r, "\"}");
 }
 

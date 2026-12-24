@@ -1,8 +1,10 @@
 {
   "proves": "Objetos com null e percurso recursivo",
   "cases": [
-    { "name": "base", "exit": 0, "stdout": "329632 chaves, 329632 achadas, altura 45\nem ordem: true, soma 164693051026\n" }
+    { "name": "base", "exit": 0, "stdout": "329632 chaves, 329632 achadas, altura 45\nem ordem: true, soma 164693051026\n" },
+    { "name": "small", "stdin": "10000\n", "exit": 0, "stdout": "9945 chaves, 9945 achadas, altura 30\nem ordem: true, soma 4938664963\n" }
   ],
   "benchmark": true,
-  "allocates": false
+  "allocates": false,
+  "collects": "small"
 }

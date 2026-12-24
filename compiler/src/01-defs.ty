@@ -44,7 +44,8 @@ const TR_AT: u64 = 4; // where its name first appears
 const TR_DECLARED: u64 = 5;
 const TR_TRACED: u64 = 6; // how many fields may be references, which come first in memory
 const TR_COUNT: u64 = 7;
-const TR_SIZE: u64 = 8;
+const TR_REACHED: u64 = 8; // the last value of G_REACH when it was reached
+const TR_SIZE: u64 = 9;
 const TR_ARRAY: u64 = 0;
 const TR_INTERFACE: u64 = 1;
 
@@ -468,12 +469,13 @@ const Y_SLOT: u64 = 10; // displacement from the top of the frame
 const Y_NODE: u64 = 11; // constant: its literal; function: its record; parameter: its token
 const Y_ERROR: u64 = 12; // error: its number
 const Y_FACT: u64 = 13; // variable that may be null: its number in the sets of facts, or 0
-const Y_SHIELD: u64 = 14; // 1 = what it refers to cannot be changed through it
+const Y_SHIELD: u64 = 14; // how many levels can be changed through it, plus 1; 0 = all
 const Y_REF: u64 = 15; // 1 = parameter declared with ref before its name
 const Y_AT: u64 = 16; // where it is declared, or 0 if it is predefined
 const Y_OUTER: u64 = 17; // variable with the same name that this one hides, or 0
 const Y_ORDER: u64 = 18; // how many variables are in scope, with this one
-const Y_SIZE: u64 = 19;
+const Y_SOURCE: u64 = 19; // the read-only value stored in it that gave this limit, or 0
+const Y_SIZE: u64 = 20;
 const CONST_PARAMETER: u64 = 2;
 const CONST_GLOBAL: u64 = 3;
 const SY_LOCAL: u64 = 0;
@@ -541,9 +543,16 @@ const JF_SIZE: u64 = 2;
 
 // a value that goes to a variable, or a place that is changed, for the rule of ref parameters
 const H_NEXT: u64 = 0;
-const H_SYMBOL: u64 = 1; // 0 = a change
-const H_NODE: u64 = 2;
-const H_SIZE: u64 = 3;
+const H_KIND: u64 = 1;
+const H_NODE: u64 = 2; // the value, or what is changed
+const H_WHERE: u64 = 3; // the variable, or the object or array where the value is stored
+const H_SIZE: u64 = 4;
+
+const FLOW_CHANGE: u64 = 0;
+const FLOW_DECLARE: u64 = 1;
+const FLOW_ASSIGN: u64 = 2;
+const FLOW_EACH: u64 = 3; // the variable receives the elements of the value
+const FLOW_STORE: u64 = 4;
 
 // ---------------------------------------------------------------- records of the later phases
 
@@ -786,12 +795,15 @@ const G_MESSAGE: u64 = 207; // its text, one byte in each word
 const MAX_TEMPLATE: u64 = 200;
 const G_BIG: u64 = 407; // the two integers that turn decimals into f64, or 0 before the first
 const G_HEIGHT: u64 = 408; // of the expression that the parser is reading
-const G_SIZE: u64 = 409;
+const G_LIMITING: u64 = 409; // name that gave the last result of levels
+const G_REACH: u64 = 410; // how many times the types that others reach were marked
+const G_SIZE: u64 = 411;
 
 const RELATED_DECLARED: u64 = 0;
 const RELATED_MOVED: u64 = 1;
 const RELATED_FREED: u64 = 2;
 const RELATED_GIVEN: u64 = 3;
+const RELATED_STORED: u64 = 4;
 
 const REPAIR_NONE: u64 = 0;
 const REPAIR_MARK: u64 = 1; // ref

@@ -1345,6 +1345,9 @@ function typeOf(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit 
     return try checkCall(ref m, n, wanted);
   }
   if (kind === E_TRY) {
+    if (m[G_STATEMENT] === n) {
+      m[G_STATEMENT] = a;
+    }
     return try checkExpression(ref m, a, wanted);
   }
   if (kind === E_AND || kind === E_OR) {

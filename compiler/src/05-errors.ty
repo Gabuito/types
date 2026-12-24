@@ -130,7 +130,7 @@ function checkHidden(m: ref u64[], n: u64, name: u64): void throws Rejected {
     return;
   }
   const other: u64 = hiddenBy(m, caught);
-  if (other === 0 || m[other + Y_KIND] !== SY_LOCAL) {
+  if (other === 0 || (m[other + Y_KIND] !== SY_LOCAL && m[other + Y_KIND] !== SY_CONST)) {
     return;
   }
   if (name === W_KIND) {

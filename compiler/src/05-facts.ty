@@ -721,7 +721,8 @@ function isReached(m: ref readonly u64[], type: u64, mark: u64): boolean {
   for (let i: u64 = m[G_TYPE_COUNT]; i > 0; i--) {
     const other: u64 = i * TY_MANAGED;
     if (m[typeRecord(m, other) + TR_REACHED] === mark && (isSameType(m, type, other)
-      || (isInterface(m, type) && isUnion(m, other) && unionLike(m, other, type) !== 0))) {
+      || (isInterface(m, type) && isUnion(m, other) && caseLike(m, other, type) !== 0)
+      || (isUnion(m, type) && isInterface(m, other) && caseLike(m, type, other) !== 0))) {
       return true;
     }
   }

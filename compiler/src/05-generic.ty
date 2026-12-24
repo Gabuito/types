@@ -99,8 +99,9 @@ function checkGeneric(m: ref u64[], call: u64, generic: u64, list: u64, name: u6
     const given: u64 = countTypeList(m, written);
     try countTypes(ref m, token, given, expected);
   }
+  const deduced: u64 = try take(ref m, C_SIZE); // the functions made to find the types
   if (written === 0 && expected !== 0) {
-    try deduce(ref m, generic, list, found, wanted, at);
+    try deduce(ref m, generic, list, found, wanted, at, deduced);
     const unknown: u64 = missing(m, parameters, found);
     if (unknown !== 0) {
       const type: u64 = m[unknown + AR_TYPE];
@@ -119,8 +120,17 @@ function checkGeneric(m: ref u64[], call: u64, generic: u64, list: u64, name: u6
   m[call + N_OP] = entry;
   m[entry + C_MAPS] = 1;
   try checkPassed(ref m, call, generic, callee, list, name, entry);
+  close(ref m, deduced);
+  close(ref m, entry);
   const result: u64 = m[generic + F_RESULT];
   return cites(m, result) ? try relaxed(ref m, result, parameters, found, at, entry, true) : m[callee + F_RESULT];
+}
+
+// After the call, nothing else is added to what these functions do, wherever their types went.
+function close(m: ref u64[], entry: u64): void {
+  for (let given: u64 = m[entry + C_GIVEN]; given !== 0; given = m[given + GV_NEXT]) {
+    m[m[given + GV_FUNCTION] + F_KIND] = FUNCTION_CLOSED;
+  }
 }
 
 // What the function given to sort returns must have negative values.
@@ -218,7 +228,7 @@ function noteMapped(m: ref u64[], f: u64, promised: u64, entry: u64): void throw
 // The type of a parameter or result of a generic function, with these arguments in place of the
 // type parameters, and with a function that may do anything where one cites errors or effects.
 // In a parameter, what it really does is what the functions converted to it do, and the entry of
-// the call, or 0, keeps it. In a result, it does what the ones given to the call do.
+// the call keeps it. In a result, it does what the ones given to the call do.
 function relaxed(m: ref u64[], type: u64, parameters: u64, list: u64, at: u64, entry: u64, isResult: boolean): u64 throws Rejected | Limit {
   m[G_RELAX] = isResult ? RELAX_RESULT : RELAX_PARAMETER;
   m[G_RELAX_ENTRY] = entry;
@@ -237,7 +247,7 @@ function relaxedFunction(m: ref u64[], f: u64, promised: u64): u64 throws Limit 
   if (m[G_RELAX] === RELAX_RESULT) { // the call says all that it does, also in its other types
     m[joined + F_KIND] = FUNCTION_CLOSED;
     try noteMapped(ref m, joined, promised, entry);
-  } else if (entry !== 0) {
+  } else {
     const given: u64 = try take(ref m, GV_SIZE);
     m[given + GV_NEXT] = m[entry + C_GIVEN];
     m[given + GV_FUNCTION] = joined;
@@ -392,14 +402,14 @@ function dependsOnContext(m: ref readonly u64[], n: u64): boolean {
 }
 
 // Fills in the types of the list that are 0, in the three steps of the language.
-function deduce(m: ref u64[], generic: u64, list: u64, found: u64, wanted: u64, at: u64): void throws Rejected | Limit {
+function deduce(m: ref u64[], generic: u64, list: u64, found: u64, wanted: u64, at: u64, deduced: u64): void throws Rejected | Limit {
   const parameters: u64 = m[generic + F_PARAMETERS];
   let argument: u64 = list;
   for (let parameter: u64 = m[generic + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
     const value: u64 = m[argument + N_A];
     const type: u64 = m[parameter + Y_TYPE];
     if (!dependsOnContext(m, value) && isOpen(m, type)) {
-      try deduceFrom(ref m, value, type, parameters, found, at);
+      try deduceFrom(ref m, value, type, parameters, found, at, deduced);
     }
     argument = m[argument + N_NEXT];
   }
@@ -413,16 +423,16 @@ function deduce(m: ref u64[], generic: u64, list: u64, found: u64, wanted: u64, 
     const value: u64 = m[argument + N_A];
     const type: u64 = m[parameter + Y_TYPE];
     if (dependsOnContext(m, value) && isOpen(m, type) && missing(m, parameters, found) !== 0) {
-      try deduceFrom(ref m, value, type, parameters, found, at);
+      try deduceFrom(ref m, value, type, parameters, found, at, deduced);
     }
     argument = m[argument + N_NEXT];
   }
 }
 
 // What this expression says about the parameters in the type of the place where it goes.
-function deduceFrom(m: ref u64[], n: u64, type: u64, parameters: u64, found: u64, at: u64): void throws Rejected | Limit {
+function deduceFrom(m: ref u64[], n: u64, type: u64, parameters: u64, found: u64, at: u64, deduced: u64): void throws Rejected | Limit {
   const kind: u64 = m[n + N_KIND];
-  const partial: u64 = try relaxed(ref m, type, parameters, found, at, 0, false);
+  const partial: u64 = try relaxed(ref m, type, parameters, found, at, deduced, false);
   const place: u64 = withoutNull(type);
   if (!isUndecided(m, partial)) {
     return;
@@ -438,7 +448,7 @@ function deduceFrom(m: ref u64[], n: u64, type: u64, parameters: u64, found: u64
         }
         given = m[given + Y_NEXT];
       }
-      const context: u64 = try relaxed(ref m, type, parameters, found, at, 0, false);
+      const context: u64 = try relaxed(ref m, type, parameters, found, at, deduced, false);
       const received: u64 = try checkExpression(ref m, n, context);
       try keep(ref m, n);
       unify(ref m, type, received, parameters, found);
@@ -466,13 +476,13 @@ function deduceFrom(m: ref u64[], n: u64, type: u64, parameters: u64, found: u64
   } else if (kind === E_CHOOSE) {
     const yes: u64 = m[n + N_B];
     const no: u64 = m[n + N_C];
-    try deduceFrom(ref m, yes, type, parameters, found, at);
-    try deduceFrom(ref m, no, type, parameters, found, at);
+    try deduceFrom(ref m, yes, type, parameters, found, at, deduced);
+    try deduceFrom(ref m, no, type, parameters, found, at, deduced);
   } else if (kind === E_ARRAY && isArray(m, place)) {
     const element: u64 = elementOf(m, place);
     for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
       const value: u64 = m[part + N_A];
-      try deduceFrom(ref m, value, element, parameters, found, at);
+      try deduceFrom(ref m, value, element, parameters, found, at, deduced);
     }
   } else if (kind === E_OBJECT && (isInterface(m, place) || isUnion(m, place))) {
     const shape: u64 = isUnion(m, place) ? try caseOfObject(ref m, n, place) : place;
@@ -481,7 +491,7 @@ function deduceFrom(m: ref u64[], n: u64, type: u64, parameters: u64, found: u64
       if (field !== 0) {
         const value: u64 = m[part + N_A];
         const inner: u64 = m[field + FD_TYPE];
-        try deduceFrom(ref m, value, inner, parameters, found, at);
+        try deduceFrom(ref m, value, inner, parameters, found, at, deduced);
       }
     }
   }

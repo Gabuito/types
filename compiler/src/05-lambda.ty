@@ -373,7 +373,8 @@ function checkShort(m: ref u64[], f: u64): void throws Rejected | Limit {
   m[statement + N_A] = value;
   m[block + N_A] = statement;
   if (m[f + F_RESULT] === TY_VOID) {
-    if (!isCall(m, value)) {
+    const called: u64 = m[value + N_KIND] === E_TRY ? m[value + N_A] : value;
+    if (!isCall(m, called)) {
       const first: u64 = firstToken(m, value);
       const at: u64 = m[first + N_AT];
       try reject(ref m, 302, at, "the function expected here returns nothing, so this must be a call", 0, 0, 0);

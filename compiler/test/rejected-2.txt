@@ -2288,3 +2288,96 @@ export function main(): void uses io.out {
 }
 --- `k` comes from a parameter without `ref`, so it can only be read
 --- 8:7 `l` is stored here
+=== T0302 função que lança, em um vetor deduzido de um literal
+class Boom extends Error {}
+interface Item { readonly name: string; }
+function boom(): Item throws Boom { throw new Boom(); }
+function ok(): Item { return { name: "ok" }; }
+
+function pass<T, E extends Error>(
+  f: (x: () => Item throws E) => T,
+  x: () => Item throws E
+): T {
+  return f(x);
+}
+
+export function main(): void {
+  const list = pass((x) => [x], ok);
+  list.push(§boom);
+}
+--- found `() => Item throws Boom`, expected `() => Item`
+=== T0302 função que lança, no lugar da que um literal devolveu
+class Boom extends Error {}
+interface Item { readonly name: string; }
+function boom(): Item throws Boom { throw new Boom(); }
+function ok(): Item { return { name: "ok" }; }
+function pass<T, E extends Error>(f: (x: () => Item throws E) => T, x: () => Item throws E): T { return f(x); }
+function f(): void { let g = pass((x) => x, ok); g = §boom; }
+--- found `() => Item throws Boom`, expected `() => Item`
+=== T0203 trocar a função de um parâmetro, por uma união genérica
+interface Item { readonly name: string; }
+interface A<T> { readonly kind: "a"; v: T; }
+interface B<T> { readonly kind: "b"; v: T; }
+type R<T> = A<T> | B<T>;
+
+function ok(): Item { return { name: "ok" }; }
+function ok2(): Item { return { name: "ok2" }; }
+function keep<E extends Error>(f: () => Item throws E): R<() => Item throws E> {
+  return { kind: "a", v: f };
+}
+
+function g(l: A<() => Item>, flag: boolean): void {
+  let k = keep(ok);
+  if (flag) {
+    k = l;
+  }
+  §k.v = ok2;
+}
+
+export function main(): void uses io.out {
+  const a: A<() => Item> = { kind: "a", v: ok };
+  g(a, true);
+  print(a.v().name);
+}
+--- `k` comes from a parameter without `ref`, so it can only be read
+--- 15:9 `l` is stored here
+=== T0302 o erro do catch esconde uma constante do programa
+class Boom extends Error {}
+const e: string = "hi";
+function boom(): void throws Boom { throw new Boom(); }
+
+export function main(): void uses io.out {
+  try {
+    try boom();
+  } catch (e) {
+    switch (e.kind) {
+      case "Boom":
+        print(§e.length);
+        break;
+    }
+  }
+}
+--- in this `catch`, `e` is the error and hides the `e` declared on line 2: give one of them another name
+--- 2:7 `e` is declared here
+=== T0302 o erro do catch esconde uma constante com um método
+class Boom extends Error {}
+const e: string = "hi";
+function boom(): void throws Boom { throw new Boom(); }
+
+export function main(): void uses io.out {
+  try {
+    try boom();
+  } catch (e) {
+    switch (e.kind) {
+      case "Boom":
+        print(§e.trim());
+        break;
+    }
+  }
+}
+--- in this `catch`, `e` is the error and hides the `e` declared on line 2: give one of them another name
+--- 2:7 `e` is declared here
+=== T0302 tentar algo que não é uma chamada, onde nada é esperado
+function run(f: () => void): void { f(); }
+function g(x: u32): void { run(() => §x); }
+--- the function expected here returns nothing, so this must be a call

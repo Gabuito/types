@@ -1444,3 +1444,67 @@ export function main(): void uses io.out {
 8
 1
 1
+=== try de uma cadeia que termina em void
+class Boom extends Error {}
+interface B { f: () => void throws Boom; }
+function mk(): B | null { return { f: () => { throw new Boom(); } }; }
+
+export function main(): void uses io.out {
+  const b = mk();
+  try {
+    try b?.f();
+  } catch (e) {
+    switch (e.kind) {
+      case "Boom": print("caught"); break;
+    }
+  }
+}
+--- 0
+caught
+=== try em um literal onde nada é esperado
+class Boom extends Error {}
+interface B { f: () => void throws Boom; g: () => void; }
+interface A<T> { readonly kind: "a"; v: T; }
+function mk(some: boolean): B | null { return some ? { f: () => { throw new Boom(); }, g: () => { } } : null; }
+function run(f: () => void throws Boom): void throws Boom { try f(); }
+export function main(): void uses io.out {
+  const b = mk(true);
+  const h = () => try b?.f();
+  const none = mk(false);
+  try { if (b !== null) try none?.f(); try run(() => try b?.f()); } catch (e) { switch (e.kind) { case "Boom": print("caught"); break; } }
+  try { try h(); } catch (e) { switch (e.kind) { case "Boom": print("again"); break; } }
+  try { try (b?.f()); } catch (e) { switch (e.kind) { case "Boom": print("three"); break; } }
+}
+--- 0
+caught
+again
+three
+=== try de uma chamada em um literal onde nada é esperado
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+function run(f: () => void throws Boom): void throws Boom { try f(); }
+export function main(): void uses io.out {
+  try { try run(() => try boom()); } catch (e) { switch (e.kind) { case "Boom": print("caught"); break; } }
+}
+--- 0
+caught
+=== constante do programa com o nome do catch, fora dele
+class Boom extends Error {}
+const e: string = "hi";
+function boom(): void throws Boom { throw new Boom(); }
+
+export function main(): void uses io.out {
+  print(e.length);
+  try {
+    try boom();
+  } catch (e) {
+    switch (e.kind) {
+      case "Boom":
+        print(e.kind);
+        break;
+    }
+  }
+}
+--- 0
+2
+Boom

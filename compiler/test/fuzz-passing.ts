@@ -327,6 +327,12 @@ class Generator {
       body.effects.add("io.out");
       body.ty.push(`  print(${item.name}.name);`);
       body.js.push(`  print(${item.name}.name);`);
+    } else if (how < 81) { // o tipo do resultado só se deduz do literal
+      const f = this.some(body, "func");
+      if (!f || f.shape.params.length) return;
+      const [made, shape] = this.pick<[string, Shape]>([["[x]", { k: "list", of: f.shape }], ["x", f.shape], ["() => x", { k: "func", params: [], errors: [], effects: [], of: f.shape }]]);
+      const call = `apply((x) => ${made}, ${f.name})`;
+      this.keep(body, shape, call, call);
     } else this.generic(body);
   }
 
@@ -382,6 +388,8 @@ class Generator {
   program(): [string, string] {
     this.top.push(...[...ERRORS, "Spare"].map((e) => `class ${e} extends Error {}`));
     this.top.push("interface Item { readonly name: string; }", "interface Box<T> { readonly f: T; }", "interface Cell<T> { f: T; }", "interface Maker<T> { readonly make: () => T; }");
+    this.top.push("function apply<T, U, E extends Error, F extends Effect>(make: (x: () => U throws E uses F) => T, x: () => U throws E uses F): T { return make(x); }");
+    this.topJs.push("function apply(make, x) { return make(x); }");
     const body: Body = { values: [], ty: [], js: [], errors: new Set(), effects: new Set(), depth: 0 };
     for (let n = 2 + this.below(3); n > 0; n--) {
       const name = this.name("leaf");

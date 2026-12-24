@@ -1,9 +1,9 @@
-// Prepara em out/release/ a versão escrita em VERSION, com os mesmos arquivos que a
+// Prepara em out/release/ a versão escrita em version.json, com os mesmos arquivos que a
 // validação testou. Com --publish, também cria a versão no GitHub.
 // node tools/release.ts [--publish]
 //
 // Uma versão final exige todas as verificações da Types aprovadas nos dois sistemas.
-// Uma prévia, como 0.1.0-previa.1, pode ter verificações que não rodaram, e as lista.
+// Uma pré-versão, como 0.1.0-rc.1, pode ter verificações que não rodaram, e as lista.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,6 +12,7 @@ import { git, root, withHistory } from "./lib/git.ts";
 import { run } from "./lib/process.ts";
 import type { Validation } from "./lib/report.ts";
 import { headline, platformName } from "./lib/summary.ts";
+import { type VersionFile, checkVersion } from "./lib/version.ts";
 
 const { values: options } = parseArgs({ options: { publish: { type: "boolean", default: false } } });
 const repository = "Gabuito/types";
@@ -22,16 +23,16 @@ function api(...args: string[]): string {
   return outcome.stdout.trim();
 }
 
-const version = readFileSync(join(root, "VERSION"), "utf8").trim();
-if (!/^\d+\.\d+\.\d+(-[0-9a-z.]+)?$/.test(version)) throw new Error(`VERSION inválida: ${version}`);
-if (version === "0.0.0") throw new Error("VERSION ainda é 0.0.0: não há versão a lançar");
-const preview = version.includes("-");
+const file: VersionFile = JSON.parse(readFileSync(join(root, "version.json"), "utf8"));
+const { version } = file;
+if (version === "0.0.0") throw new Error("a versão ainda é 0.0.0: não há o que lançar");
+const released = [...git("ls-remote", "--tags", "--refs", "origin").matchAll(/refs\/tags\/v(.+)$/gm)].map((found) => found[1]!);
+const preview = checkVersion(file, released, new Date()).preview.length > 0;
 const tag = `v${version}`;
 
 const commit = git("rev-parse", "HEAD");
 git("fetch", "-q", "origin", "main");
 if (commit !== git("rev-parse", "FETCH_HEAD")) throw new Error("só o último commit da main pode ser lançado");
-if (git("ls-remote", "origin", `refs/tags/${tag}`) !== "") throw new Error(`${tag} já foi lançada`);
 
 const validation = withHistory((folder): Validation | null => {
   const file = join(folder, "commits", commit, "validacao.json");
@@ -43,7 +44,10 @@ if (!validation.approved) throw new Error("a validação deste commit foi reprov
 const out = join(root, "out", "release");
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
-const notes = [`Types ${version}`, ""];
+const title = file.name ? `${file.name} (${version})` : `Types ${version}`;
+const notes = [title, ""];
+if (file.breaking.length > 0) notes.push("Quebra de compatibilidade:", "", ...file.breaking.map((item) => `- ${item}`), "");
+else if (file.compatibleSince !== version) notes.push(`Compatível com os programas da ${file.compatibleSince} em diante.`, "");
 const files: string[] = [];
 let sums = "";
 
@@ -76,6 +80,8 @@ if (files.length === 0) throw new Error("não há nenhum compilador para lançar
 
 writeFileSync(join(out, "SHA256SUMS"), sums);
 files.push("SHA256SUMS");
+writeFileSync(join(out, "version.json"), `${JSON.stringify({ ...file, commit }, null, 2)}\n`);
+files.push("version.json");
 notes.push("", `[Validação completa](https://github.com/${repository}/blob/historico/commits/${commit}/README.md)`);
 const body = notes.join("\n");
 writeFileSync(join(out, "notes.md"), `${body}\n`);
@@ -84,7 +90,7 @@ console.log(sums);
 
 if (options.publish) {
   // Fica como rascunho até todos os arquivos chegarem; ninguém vê uma versão pela metade.
-  const fields = ["-f", `tag_name=${tag}`, "-f", `target_commitish=${commit}`, "-f", `name=Types ${version}`, "-f", `body=${body}`];
+  const fields = ["-f", `tag_name=${tag}`, "-f", `target_commitish=${commit}`, "-f", `name=${title}`, "-f", `body=${body}`];
   const id = api(`repos/${repository}/releases`, ...fields, "-F", "draft=true", "-F", `prerelease=${preview}`, "--jq", ".id");
   for (const name of files) {
     const url = `https://uploads.github.com/repos/${repository}/releases/${id}/assets?name=${name}`;

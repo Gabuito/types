@@ -87,10 +87,25 @@ As regressões de desempenho aparecem no resultado e no relatório, e não repro
 
 **Wine não é Windows.** Ele executa o mesmo binário PE, mas com outra implementação do `kernel32.dll`. Por isso os resultados aparecem como "Windows (Wine)".
 
+## Versões
+
+Até a 1.0.0 estável vale o SemVer: `0.MENOR.CORREÇÃO`, com pré-versões como `1.0.0-rc.1`. Depois dela, a versão técnica é um CalVer no formato `AAAA.M.CORREÇÃO`, como `2027.3.0`. O nome comercial, como "Types 2", serve só para divulgação e aponta para uma versão CalVer.
+
+O CalVer não diz se houve quebra de compatibilidade. Por isso a versão fica em `version.json`, que também acompanha os arquivos de cada lançamento, com o commit de origem:
+
+| Campo | Conteúdo |
+| --- | --- |
+| `version` | A versão técnica |
+| `compatibleSince` | A versão mais antiga cujos programas esta ainda aceita e executa igual, sem mudança |
+| `breaking` | O que quebrou em relação à versão anterior e o que fazer em cada caso. Vazio quando nada quebrou |
+| `name` | O nome comercial, ou `null` |
+
+Um programa feito para a versão X funciona na versão Y quando X não é posterior a Y nem anterior ao `compatibleSince` de Y. Uma correção nunca quebra compatibilidade. `tools/release.ts` recusa um `version.json` que não siga estas regras.
+
 ## Lançar uma versão
 
-1. Mude o arquivo `VERSION` em um PR, valide e junte.
+1. Mude o arquivo `version.json` em um PR, valide e junte.
 2. Na `main`, rode `node tools/validate.ts` e `node tools/release.ts`. Os arquivos ficam em `out/release/`.
 3. Publique com `node tools/release.ts --publish`, em um computador cujo `gh` possa criar versões. As sessões na nuvem não podem. A alternativa é criar a versão na página do GitHub, com os arquivos e o texto de `notes.md`.
 
-O comando recusa um commit sem validação aprovada ou um binário diferente do que foi testado, e gera as somas SHA-256. Uma versão final exige tudo aprovado nos dois sistemas; uma prévia, como `0.1.0-previa.1`, lista o que falta.
+O comando recusa um commit sem validação aprovada ou um binário diferente do que foi testado, e gera as somas SHA-256. Uma versão final exige tudo aprovado nos dois sistemas; uma pré-versão, como `0.1.0-rc.1`, lista o que falta.

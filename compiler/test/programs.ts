@@ -1,6 +1,6 @@
 // Compila e roda os programas de programs.txt, os limites e os usos do comando.
 // Uso: node compiler/test/programs.ts [--wine | --seed] [--work PASTA], em que --seed testa a semente.
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { compiler as current, exe, root, wine, workFolder } from "./system.ts";
@@ -58,6 +58,18 @@ for (const text of files.flatMap((name) => readFileSync(join(import.meta.dirname
 // ---------------------------------------------------------------- limites e programas grandes
 
 const main = (body: string) => `export function main(): void uses io.out { ${body} }\n`;
+
+// Quem não usa memória gerenciada não leva o coletor, mesmo que use f64 e print.
+if (!process.argv.includes("--seed")) {
+  const file = join(folder, "small.ty");
+  const sizes = ["print(bitsOf(1.5));", "print(1.5 + f64(1));"].map((body) => {
+    writeFileSync(file, main(body));
+    const built = launch([compiler, "build", file, "-o", join(folder, `small${exe}`)]);
+    expect(`tamanho (compilar ${body})`, [built.exit, built.stderr], [0, ""]);
+    return statSync(join(folder, `small${exe}`)).size;
+  });
+  expect(`binário sem coletor (${sizes.join(" e ")} bytes)`, sizes[0]! + 10_000 < sizes[1]!, true);
+}
 function check(name: string, source: string, exit: number, output?: string) {
   const file = join(folder, "large.ty");
   writeFileSync(file, source);

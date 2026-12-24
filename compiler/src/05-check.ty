@@ -150,13 +150,22 @@ function checkProgram(m: ref u64[], s: ref readonly u8[]): void throws Rejected 
   try checkMain(ref m);
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
     if (m[f + F_RAW] === 0) {
+      m[G_MANAGED] = 0;
       try checkFunction(ref m, s, f);
+      m[f + F_MANAGED] = m[G_MANAGED];
     }
   }
   while (raiseEffects(ref m)) {
   }
   if (m[G_LOADED] !== 0) {
     while (reach(ref m)) {
+    }
+  }
+  // What the library needs only counts where the program reaches it.
+  m[G_MANAGED] = 0;
+  for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
+    if (m[f + F_LIBRARY] === 0 || m[f + F_WANTED] !== 0) {
+      m[G_MANAGED] = m[G_MANAGED] | m[f + F_MANAGED];
     }
   }
 }

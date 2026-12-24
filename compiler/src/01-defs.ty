@@ -510,7 +510,8 @@ const F_LIBRARY: u64 = 26; // 1 = part of the library
 const F_WANTED: u64 = 27; // library: 1 = the program reaches it
 const F_FIRST: u64 = 28; // first token, and the one after the type of the result
 const F_LAST: u64 = 29;
-const F_SIZE: u64 = 30;
+const F_MANAGED: u64 = 30; // 1 = its body needs managed memory
+const F_SIZE: u64 = 31;
 
 // one call, for the deduction of throws and uses
 const C_NEXT: u64 = 0;

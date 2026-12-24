@@ -1,0 +1,75 @@
+; Layout shared by the compiler and by the runtime blob that it copies into every program.
+;
+; Program image, contiguous in memory:
+;   [data region, DATA_SIZE bytes, RW][text: runtime blob | user code | constants, RX]
+; The runtime reaches its data at a fixed negative distance from its own first byte.
+; Only the first DATA_FILE bytes of the data region are stored in a binary.
+
+%define DATA_SIZE   0x20000
+%define DATA_FILE   0x1000
+
+; --- data region ---
+%define D_IAT       0x000       ; Windows: imported function addresses
+%define D_IMPORT    0x100       ; Windows: import directory and names
+%define D_MAIN      0x800       ; q: offset of the user's main from the start of text
+%define D_FILE      0x808       ; q: offset of the source file name (string object) from text
+%define D_DEBUG     0x810       ; q: 1 = built with --debug-alloc
+%define D_NEEDSSE42 0x818       ; q: 1 = the program declares cpu.sse42
+; the fields below are zero in the file
+%define D_OUTLEN    0x828       ; bytes waiting in the output buffer
+%define D_LIVE      0x830       ; bytes of elements currently allocated
+%define D_PEAK      0x838
+%define D_COUNT     0x840       ; calls to alloc
+%define D_FAILAT    0x848       ; allocation that must fail (0 = none)
+%define D_CHUNK     0x850       ; small-block allocator: next free byte
+%define D_CHUNKEND  0x858
+%define D_FREE      0x880       ; free lists, one per size class (16 classes)
+%define D_OUTBUF    0x1000
+%define OUTBUF_SIZE 0x10000
+
+; --- Windows imports, in IAT order ---
+%define I_ExitProcess      0x00
+%define I_GetStdHandle     0x08
+%define I_WriteFile        0x10
+%define I_ReadFile         0x18
+%define I_VirtualAlloc     0x20
+%define I_VirtualFree      0x28
+%define I_VirtualProtect   0x30
+%define I_CreateFileA      0x38
+%define I_CloseHandle      0x40
+%define I_GetCommandLineA  0x48
+%define I_GetEnvA          0x50
+%define I_GetFileSizeEx    0x58
+%define I_COUNT            12
+
+; --- runtime entry points: offsets inside the text, 8 bytes apart ---
+%define RT_START      0x00      ; process entry point
+%define RT_RUN        0x08      ; runner entry: rsi = environment (Linux)
+%define RT_WRITE_I64  0x10      ; rax
+%define RT_WRITE_U64  0x18      ; rax
+%define RT_WRITE_BOOL 0x20      ; rax
+%define RT_WRITE_STR  0x28      ; rax = object
+%define RT_NEWLINE    0x30
+%define RT_ALLOC      0x38      ; rax = length, rcx = log2(element size); returns rax = object or 0
+%define RT_FREE       0x40      ; rax = object, or 0 for nothing to do; rcx = log2(element size)
+%define RT_READ       0x48      ; rax = u8 array; returns rax = bytes read, or -1
+%define RT_F2I        0x50      ; xmm0 to signed rax; carry set if out of range
+%define RT_F2U        0x58      ; xmm0 to unsigned rax; carry set if out of range
+%define RT_U2F        0x60      ; unsigned rax to xmm0
+%define RT_DEFECT     0x68      ; eax = kind, edx = line, ecx = column; does not return
+%define RT_ENTRIES    14
+
+; Object header, shared by arrays and strings: length, then 8 unused bytes that keep the
+; elements aligned to 16.
+%define OBJ_LEN     0
+%define OBJ_DATA    16
+
+; --- kinds of defect: D0001 is kind 1 ---
+%define DEF_BOUNDS   1
+%define DEF_OVERFLOW 2
+%define DEF_DIVZERO  3
+%define DEF_CONVERT  4
+%define DEF_SHIFT    5
+
+%define EXIT_DEFECT  101
+%define EXIT_NOCPU   102

@@ -1,0 +1,246 @@
+# Um programa por bloco: "=== nome", o texto, "--- código" e a saída esperada.
+# § marca a posição do defeito. Rodam com --debug-alloc, em build e em run.
+=== raw: aritmética, desvio e rótulos
+raw x64 function sum(n: u64 in rcx): u64 in rax {
+  xor eax, eax
+  cmp rcx, 0
+  je done
+loop:
+  add rax, rcx
+  sub rcx, 1
+  jne loop
+done:
+}
+raw x64 function mix(a: u64 in r8, b: u32 in r9d): u64 in r10 {
+  mov r10, r8
+  shl r10, 4
+  mov r11d, r9d
+  or r10, r11
+  and r10, 0x7fffffff
+  shr r10, 1
+}
+raw x64 function bytes(a: u8 in dl, b: u8 in cl): u8 in al { mov al, dl
+ add al, cl }
+raw x64 function negative(): i32 in eax { mov eax, 0xfffffff9 }
+raw x64 function wide(): i64 in rax { mov eax, 0
+ sub rax, 7 }
+raw x64 function below(a: u64 in rax, b: u64 in rdx): u32 in ecx { mov ecx, 1
+ cmp rax, rdx
+ jb yes
+ mov ecx, 0
+yes: }
+raw x64 function above(a: u64 in rax, b: u64 in rdx): u32 in ecx { mov ecx, 1
+ cmp rax, rdx
+ jae yes
+ mov ecx, 0
+yes: }
+export function main(): void uses io.out {
+  print(sum(10)); print(sum(0)); print(mix(3, 5)); print(bytes(200, 100));
+  print(negative()); print(wide());
+  print(below(1, 2)); print(below(2, 2)); print(above(1, 2)); print(above(2, 2));
+  print(sum(sum(3) + 1) + sum(2));
+}
+--- 0
+55
+0
+26
+44
+-7
+-7
+1
+0
+0
+1
+31
+=== raw: crc32 nas quatro formas
+raw x64 function c8(c: u32 in eax, b: u8 in dl): u32 in eax uses cpu.sse42 { crc32 eax, dl }
+raw x64 function c32(c: u32 in eax, b: u32 in edx): u32 in eax uses cpu.sse42 { crc32 eax, edx }
+raw x64 function c648(c: u64 in r8, b: u8 in r9b): u64 in r8 uses cpu.sse42 { crc32 r8, r9b }
+raw x64 function c64(c: u64 in r8, b: u64 in r9): u64 in r8 uses cpu.sse42 { crc32 r8, r9 }
+export function main(): void uses io.out, cpu.sse42 {
+  let a: u32 = 0xffffffff;
+  for (let i: u8 = 0; i < 8; i++) { a = c8(a, i + 49); }
+  print(a ^ 0xffffffff);
+  print(c32(c32(0xffffffff, 0x34333231), 0x38373635) ^ 0xffffffff);
+  print(c64(0xffffffff, 0x3837363534333231) ^ 0xffffffff);
+  print(c648(0xffffffff, 49));
+}
+--- 0
+1619493018
+1619493018
+1619493018
+1862952476
+=== números f64: leitura exata e comparações com NaN
+export function main(): void uses io.out {
+  const zero: f64 = 0;
+  const nan: f64 = zero / zero;
+  print(nan === nan); print(nan !== nan); print(nan < 1.0); print(nan > 1.0); print(nan <= nan); print(nan >= nan);
+  print(!(nan < 1.0)); print(-zero === zero); print(1.0 / -zero < 0.0);
+  print(bitsOf(0.1)); print(bitsOf(1e308)); print(bitsOf(4.9e-324)); print(bitsOf(2.2250738585072011e-308));
+  print(bitsOf(9007199254740993.0)); print(bitsOf(1.7976931348623157e308)); print(bitsOf(1e-400)); print(bitsOf(5));
+  const most: f64 = 18446744073709549568.0; const least: f64 = -9223372036854775808.0; print(u64(most)); print(i64(least)); print(bitsOf(f64(u64(18446744073709551615))));
+  const small: f64 = -0.9; const top: f64 = 255.99; print(i32(small)); print(u8(small)); print(u8(top)); print(bitsOf(-zero));
+  if (nan === nan) { print("errado"); } else { print("certo"); }
+  if (nan !== nan && !(nan > 0.0 || nan < 0.0)) { print("certo"); }
+}
+--- 0
+false
+true
+false
+false
+false
+false
+true
+true
+true
+4591870180066957722
+9214871658872686752
+1
+4503599627370495
+4845873199050653696
+9218868437227405311
+0
+4617315517961601024
+18446744073709549568
+-9223372036854775808
+4895412794951729152
+0
+0
+255
+9223372036854775808
+certo
+certo
+=== f64 fora do intervalo de u64
+export function main(): void uses io.out {
+  const big: f64 = 18446744073709551616.0; print("antes"); print(§u64(big));
+}
+--- D0004
+antes
+=== menor inteiro dividido por -1
+export function main(): void uses io.out { const a: i32 = -2147483648; let b: i32 = -1; print(a § % b); }
+--- D0002
+=== menos seguido de literal
+export function main(): void uses io.out {
+  const x: i32 = 10;
+  print(x -3); print(x-3); print(x - -3); print(-3 + x); print(-(-3) + x); print(- 128 + i16(x));
+}
+--- 0
+7
+7
+13
+7
+13
+-118
+=== índice em 64 bits não dá a volta
+export function main(): 0 | 1 uses io.out {
+  try {
+    const a: own u32[] = try alloc<u32>(4);
+    const i: u64 = 0x4000000000000001;
+    print(a§[i]);
+  } catch (e) { switch (e.kind) { case "OutOfMemory": return 1; } }
+  return 0;
+}
+--- D0001
+=== tamanho que não cabe em 64 bits é falta de memória
+export function main(): 0 | 7 {
+  try { const a: own u64[] = try alloc<u64>(0x2000000000000001); a[0] = 1; }
+  catch (e) { switch (e.kind) { case "OutOfMemory": return 7; } }
+  return 0;
+}
+--- 7
+=== tamanho maior que a memória
+export function main(): 0 | 7 {
+  try { const a: own u8[] = try alloc<u8>(0x7000000000000000); a[0] = 1; }
+  catch (e) { switch (e.kind) { case "OutOfMemory": return 7; } }
+  return 0;
+}
+--- 7
+=== memória reusada volta zerada
+function fill(n: usize): boolean {
+  const a: own u64[] = try alloc<u64>(n);
+  let clean: boolean = true;
+  for (let i: usize = 0; i < n; i++) { if (a[i] !== 0) { clean = false; } a[i] = 0xffffffffffffffff; }
+  return clean;
+}
+export function main(): 0 | 7 uses io.out {
+  try {
+    let good: boolean = true;
+    for (let round: u32 = 0; round < 3; round++) {
+      for (let n: usize = 0; n < 3000; n += 7) { if (!(try fill(n))) { good = false; } }
+      if (!(try fill(1000000))) { good = false; }
+    }
+    print(good);
+  } catch (e) { switch (e.kind) { case "OutOfMemory": return 7; } }
+  return 0;
+}
+--- 0
+true
+=== own já avaliado é liberado se um argumento seguinte lançar
+class Odd extends Error {}
+function fail(): u8 { throw new Odd(); }
+function take(a: own u8[], b: own u32[], c: u8): void { }
+function go(): void {
+  const mine: own u8[] = try alloc<u8>(10);
+  take(mine, try alloc<u32>(5), try fail());
+}
+export function main(): 0 | 7 | 9 {
+  try { try go(); } catch (e) { switch (e.kind) { case "OutOfMemory": return 7; case "Odd": return 9; } }
+  return 0;
+}
+--- 9
+=== catch não pega erro lançado dentro do próprio case
+class A extends Error {}
+class B extends Error {}
+function a(): void { throw new A(); }
+function inner(): void { try { try a(); } catch (e) { switch (e.kind) { case "A": throw new B(); } } }
+export function main(): void uses io.out {
+  try { try inner(); } catch (e) { switch (e.kind) { case "B": print("B"); break; } }
+}
+--- 0
+B
+=== recursão com own e muitos argumentos
+function deep(n: u32, a: ref u32[], b: f64, c: i8, d: boolean, e: u64, f: f64, g: usize): u32 {
+  const mine: own u32[] = try alloc<u32>(g);
+  mine[0] = n;
+  if (n === 0) { return a[0]; }
+  a[0] += mine[0];
+  return try deep(n - 1, a, b + 1.0, c, !d, e ^ u64(n), f, g);
+}
+export function main(): 0 | 7 uses io.out {
+  try {
+    const a: own u32[] = try alloc<u32>(1);
+    print(try deep(1000, a, 0.5, -1, true, 9, 2.5, 3));
+  } catch (e) { switch (e.kind) { case "OutOfMemory": return 7; } }
+  return 0;
+}
+--- 0
+500500
+=== escapes de string
+export function main(): void uses io.out {
+  const s: string = "a\n\t\\\"\x41\0é";
+  print(s.length); print(s[5]); write(s); print(""); write(u8(7)); write(true); write(i64(-1)); print("");
+}
+--- 0
+9
+65
+a
+	\"A é
+7true-1
+=== leitura em pedaços
+function sum(a: ref readonly u8[], n: usize): u64 { let t: u64 = 0; for (let i: usize = 0; i < n; i++) { t += u64(a[i]); } return t; }
+export function main(): 0 | 1 uses io.in, io.out {
+  try {
+    const buffer: own u8[] = try alloc<u8>(7);
+    let total: u64 = 0;
+    while (true) {
+      const n: usize = try readInput(buffer);
+      if (n === 0) { break; }
+      total += try pass(buffer, n);
+    }
+    print(total);
+  } catch (e) { switch (e.kind) { case "OutOfMemory": case "ReadFailed": return 1; } }
+  return 0;
+}
+function pass(a: ref readonly u8[], n: usize): u64 throws OutOfMemory { return sum(a, n); }
+--- 0
+5000

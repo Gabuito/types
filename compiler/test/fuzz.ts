@@ -1,13 +1,12 @@
 // Teste diferencial: gera programas Types-0 válidos ao acaso, calcula o resultado aqui e
 // exige do compilador a mesma saída, o mesmo código, o mesmo defeito na mesma posição e
 // as mesmas contagens de memória.
-// Uso: node compiler/test/fuzz.ts [--seed N] [--count N] [--wine] [--keep PASTA]
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+// Uso: node compiler/test/fuzz.ts [--seed N] [--count N] [--wine] [--keep PASTA] [--work PASTA]
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { run } from "../../tools/lib/process.ts";
-import { startWine } from "../../tools/lib/wine.ts";
+import { compiler, exe, wine, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -15,6 +14,7 @@ const { values: options } = parseArgs({
     count: { type: "string", default: "500" },
     wine: { type: "boolean", default: false },
     keep: { type: "string" },
+    work: { type: "string" },
   },
 });
 
@@ -1136,10 +1136,7 @@ type Env = Map<Variable, Value | Vector> & { constants?: Map<Variable, Value | V
 
 // ------------------------------------------------------------------ comparação
 
-const root = resolve(import.meta.dirname, "../..");
-const wine = options.wine ? startWine() : null;
-const compiler = join(root, wine ? "build/windows-x64/types0.exe" : "build/linux-x64/types0");
-const folder = options.keep ? resolve(options.keep) : mkdtempSync(join(tmpdir(), "types-fuzz-"));
+const folder = options.keep ? resolve(options.keep) : workFolder("fuzz");
 mkdirSync(folder, { recursive: true });
 const launch = (command: string[], fail: number) => {
   const env = fail ? [`TYPES_FAIL_ALLOC=${fail}`] : [];
@@ -1181,7 +1178,7 @@ for (let seed = first; seed < first + count && failures < 5; seed++) {
   const stdout = Buffer.concat(machine.output).toString();
 
   writeFileSync(file, printer.text);
-  const binary = join(folder, `${seed}${wine ? ".exe" : ""}`);
+  const binary = join(folder, `${seed}${exe}`);
   const built = launch([compiler, "build", file, "-o", binary, "--debug-alloc"], 0);
   const results: [string, ReturnType<typeof run>][] = [["build", built]];
   if (built.exit === 0) results[0] = ["binário", launch([binary], machine.failAt)];

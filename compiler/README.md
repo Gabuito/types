@@ -56,7 +56,7 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 | Níveis de aninhamento de blocos e expressões | 2.000 |
 | Tamanho de uma função e resultados intermediários de uma expressão | proporcional às tabelas de `01-defs.ty`: 65 mil desvios e 8 mil valores |
 
-No Windows, o binário carrega em endereço fixo (sem ASLR), e `run` grava o programa em um arquivo temporário, apagado quando ele termina. Se o compilador for encerrado à força durante um `run`, o programa termina junto e o arquivo fica para trás.
+No Windows, o binário carrega em endereço fixo (sem ASLR), e `run` grava o programa em um arquivo temporário, na pasta indicada pela variável `TMP`, e o apaga quando ele termina, também com defeito. Se o compilador for encerrado à força durante um `run`, o programa termina junto e o arquivo fica para trás.
 
 ## Testes
 
@@ -68,4 +68,4 @@ No Windows, o binário carrega em endereço fixo (sem ASLR), e `run` grava o pro
 | `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, com a mesma mensagem da semente |
 | `host.ts` | Argumentos, arquivos, saída de erro e execução de outro programa |
 
-`programs.ts`, `fuzz.ts` e `host.ts` aceitam `--wine` para testar o compilador e os binários de Windows. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.
+`programs.ts`, `fuzz.ts` e `host.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três usam `types0.exe` sem precisar de opção. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.

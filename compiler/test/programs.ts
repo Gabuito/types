@@ -1,16 +1,12 @@
 // Compila e roda os programas de programs.txt, os limites e os usos do comando.
-// Uso: node compiler/test/programs.ts [--wine | --seed], em que --seed testa a semente.
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+// Uso: node compiler/test/programs.ts [--wine | --seed] [--work PASTA], em que --seed testa a semente.
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
-import { startWine } from "../../tools/lib/wine.ts";
+import { compiler as current, exe, root, wine, workFolder } from "./system.ts";
 
-const root = resolve(import.meta.dirname, "../..");
-const wine = process.argv.includes("--wine") ? startWine() : null;
-const compiler = join(root, process.argv.includes("--seed") ? "build/seed/types0" : wine ? "build/windows-x64/types0.exe" : "build/linux-x64/types0");
-const folder = mkdtempSync(join(tmpdir(), "types-programs-"));
-const exe = wine ? ".exe" : "";
+const compiler = process.argv.includes("--seed") ? join(root, "build/seed/types0") : current;
+const folder = workFolder("programs");
 const input = "2".repeat(100);
 const launch = (command: string[]) =>
   run(wine ? [...wine.prefix, wine.loader, ...command] : command, input, { timeoutMs: 60_000 });

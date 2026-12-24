@@ -1,18 +1,14 @@
 // Confere argumentos, arquivos, saída de erro e execução de outro programa com host.ty.
-// Uso: node compiler/test/host.ts [--wine]
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+// Uso: node compiler/test/host.ts [--wine] [--work PASTA]
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
-import { startWine } from "../../tools/lib/wine.ts";
+import { exe, root, windows, wine, workFolder } from "./system.ts";
 
-const root = resolve(import.meta.dirname, "../..");
-const wine = process.argv.includes("--wine") ? startWine() : null;
-const target = wine ? "windows-x64" : "linux-x64";
-const compiler = join(root, "build/linux-x64/types0");
-const folder = mkdtempSync(join(tmpdir(), "types-host-"));
+const target = windows ? "windows-x64" : "linux-x64";
+const compiler = join(root, process.platform === "win32" ? "build/windows-x64/types0.exe" : "build/linux-x64/types0");
+const folder = workFolder("host");
 const at = (name: string) => join(folder, name);
-const exe = wine ? ".exe" : "";
 let checks = 0;
 let failures = 0;
 function expect(name: string, actual: unknown, wanted: unknown) {
@@ -61,7 +57,7 @@ expect("gravar em pasta", host(["w", folder]), [3, "", ""]);
 expect("gravar em pasta ausente", host(["w", join(folder, "nada", "x")]), [3, "", ""]);
 expect("gravar texto", host(["w", at("texto")]), [0, "", ""]);
 expect("texto gravado", readFileSync(at("texto"), "utf8"), "novo");
-if (!wine) {
+if (!windows) {
   expect("ler dispositivo", host(["p", "/dev/zero"]), [2, "", ""]);
   expect("gravar em disco cheio", host(["w", "/dev/full"]), [3, "", ""]);
   host(["x", program, at("executável")]);
@@ -84,12 +80,14 @@ const broken = build("defeito", "export function main(): void { const a: u64 = 0
 expect("executar defeito", host(["r", broken]), [101, `${statSync(broken).size}\nantes `, `defect D0003 division_by_zero at ${at("defeito.ty")}:2:45\n`]);
 expect("executar o que não é programa", host(["r", at("texto")]), [4, "4\nantes ", ""]);
 expect("executar vazio", host(["r", at("vazio")]), [4, "0\nantes ", ""]);
-if (wine) {
+if (windows) {
   const temporary = at("temporários");
   mkdirSync(temporary);
-  const inside = { TMP: `Z:${temporary.replaceAll("/", "\\")}`, TEMP: `Z:${temporary.replaceAll("/", "\\")}` };
+  const path = wine ? `Z:${temporary.replaceAll("/", "\\")}` : temporary;
+  const inside = { TMP: path, TEMP: path };
   expect("executar com pasta temporária própria", host(["r", child], "oi!\n", inside)[0], 7);
-  expect("arquivo temporário apagado", existsSync(temporary) && readdirSync(temporary), []);
+  expect("defeito com pasta temporária própria", host(["r", broken], "", inside)[0], 101);
+  expect("arquivos temporários apagados", existsSync(temporary) && readdirSync(temporary), []);
 }
 
 rmSync(folder, { recursive: true });

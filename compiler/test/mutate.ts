@@ -82,6 +82,7 @@ let ran = 0;
 let renamed = 0; // entradas com uma função usada como valor
 let slow = 0;
 let compared = 0; // operadores de textos trocados
+let printed = 0; // `print` de f64 trocados
 let generic = 0; // comparações que parecem uma chamada genérica
 // Onde começa a linha e a coluna de um erro.
 function placeOf(text: string, [, line, column]: RegExpExecArray): number {
@@ -145,6 +146,18 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
     writeFileSync(file, text, "latin1");
     compared++;
   }
+  // `print` recebe f64 desde Types-1, e a semente o recusa no começo do argumento. Só essa chamada passa a
+  // ser de um nome que nenhum dos dois conhece, e a resposta continua tendo de ser a mesma.
+  // rejected-1.txt confere o uso errado de um `print` de f64.
+  while (isOld) {
+    const found = /:(\d+):(\d+): T0302 type_mismatch: found f64\n/.exec(spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 }).stderr);
+    const at = found ? placeOf(text, found) : 0;
+    const call = /(?<![\w.])print\s*\(\s*$/.exec(text.slice(0, at));
+    if (!found || !call) break;
+    text = `${text.slice(0, call.index)}unknown${text.slice(call.index)}`;
+    writeFileSync(file, text, "latin1");
+    printed++;
+  }
   // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções.
   for (let n = 0; n < 100; n++) {
     const { status, stdout } = spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8", timeout: 5000 });
@@ -170,5 +183,5 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   }
 }
 rmSync(folder, { recursive: true });
-console.log(`${options.count} entradas, ${failures} falhas, ${fixes} correções aplicadas, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos e ${generic} chamadas genéricas trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
+console.log(`${options.count} entradas, ${failures} falhas, ${fixes} correções aplicadas, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${generic} chamadas genéricas e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

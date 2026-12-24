@@ -8,39 +8,58 @@
 %define DATA_SIZE   0x20000
 %define DATA_FILE   0x1000
 
+; Object header, shared by arrays and strings: length, then 8 unused bytes that keep the
+; elements aligned to 16.
+%define OBJ_LEN     0
+%define OBJ_DATA    16
+
 ; --- data region ---
-%define D_IAT       0x000       ; Windows: imported function addresses
-%define D_IMPORT    0x180       ; Windows: import directory and names
-%define D_MAIN      0x800       ; q: offset of the user's main from the start of text
-%define D_FILE      0x808       ; q: offset of the source file name (string object) from text
-%define D_DEBUG     0x810       ; q: 1 = built with --debug-alloc
-%define D_NEEDSSE42 0x818       ; q: 1 = the program declares cpu.sse42
-; the fields below are zero in the file
-%define D_ARGS      0x820       ; Linux: argc and argv; 0 = no arguments
-%define D_OUTLEN    0x828       ; bytes waiting in the output buffer
-%define D_LIVE      0x830       ; bytes of elements currently allocated
-%define D_PEAK      0x838
-%define D_COUNT     0x840       ; calls to alloc
-%define D_FAILAT    0x848       ; allocation that must fail (0 = none)
-%define D_CHUNK     0x850       ; small-block allocator: next free byte
-%define D_CHUNKEND  0x858
-%define D_HEAP      0x860       ; q: offset of the managed part of the runtime, 0 = not in use
-%define D_TLS       0x868       ; Windows: place of TlsAlloc where each thread keeps the address
-                                ; of its heap. Linux: 1 = fs belongs to the C library
-%define D_MOVING    0x870       ; q: offset of the list of the addresses that are in the text, for
-                                ; the loader of host.inc: how many, and the offset of each. 0 = none
-%define D_FREE      0x880       ; free lists, one per size class (16 classes)
-%define D_ENV       0x900       ; Linux: environment
-%define D_INBUF     0x908       ; input read before it was asked for: a u8 array,
-%define D_INPOS     0x910       ; what was used of it,
-%define D_INEND     0x918       ; and what there is
-%define D_PIPE      0x920       ; Linux: what SIGPIPE did when the program started
-%define D_FAILURE   0x928       ; Windows: GetLastError after the last #call
-%define D_AHEAD     0x930       ; the array of D_INBUF when one byte is enough
-%define D_SECRET    0x940       ; 4 q: see hash.inc
-%define D_THROWN    0x960       ; the fields of the error on its way to a catch: see 05-errors.ty
-%define D_OUTBUF    0x1000
 %define OUTBUF_SIZE 0x10000
+
+; Name, address and size in bytes, in the order of the addresses. Fields that overlap do not assemble.
+%assign FIELDS_END 0
+%macro field 3
+  %if %2 < FIELDS_END
+    %error "a field of the data region overlaps the one before it"
+  %endif
+  %assign FIELDS_END %2 + (%3)
+  %if FIELDS_END > DATA_SIZE
+    %error "a field ends after the data region"
+  %endif
+  %define %1 %2
+%endmacro
+
+field D_IAT,       0x000, 0x180        ; Windows: imported function addresses
+field D_IMPORT,    0x180, 0x680        ; Windows: import directory and names
+field D_MAIN,      0x800, 8            ; q: offset of the user's main from the start of text
+field D_FILE,      0x808, 8            ; q: offset of the source file name (string object) from text
+field D_DEBUG,     0x810, 8            ; q: 1 = built with --debug-alloc
+field D_NEEDSSE42, 0x818, 8            ; q: 1 = the program declares cpu.sse42
+; the fields below are zero in the file
+field D_ARGS,      0x820, 8            ; Linux: argc and argv; 0 = no arguments
+field D_OUTLEN,    0x828, 8            ; bytes waiting in the output buffer
+field D_LIVE,      0x830, 8            ; bytes of elements currently allocated
+field D_PEAK,      0x838, 8
+field D_COUNT,     0x840, 8            ; calls to alloc
+field D_FAILAT,    0x848, 8            ; allocation that must fail (0 = none)
+field D_CHUNK,     0x850, 8            ; small-block allocator: next free byte
+field D_CHUNKEND,  0x858, 8
+field D_HEAP,      0x860, 8            ; q: offset of the managed part of the runtime, 0 = not in use
+field D_TLS,       0x868, 8            ; Windows: place of TlsAlloc where each thread keeps the address
+                                       ; of its heap. Linux: 1 = fs belongs to the C library
+field D_MOVING,    0x870, 8            ; q: offset of the list of the addresses that are in the text, for
+                                       ; the loader of host.inc: how many, and the offset of each. 0 = none
+field D_FREE,      0x880, 16*8         ; free lists, one per size class (16 classes)
+field D_ENV,       0x900, 8            ; Linux: environment
+field D_INBUF,     0x908, 8            ; input read before it was asked for: a u8 array,
+field D_INPOS,     0x910, 8            ; what was used of it,
+field D_INEND,     0x918, 8            ; and what there is
+field D_PIPE,      0x920, 8            ; Linux: what SIGPIPE did when the program started
+field D_FAILURE,   0x928, 8            ; Windows: GetLastError after the last #call
+field D_SECRET,    0x940, 4*8          ; 4 q: see hash.inc
+field D_THROWN,    0x960, 8            ; the fields of the error on its way to a catch: see 05-errors.ty
+field D_AHEAD,     0x970, OBJ_DATA + 1 ; the array of D_INBUF when one byte is enough
+field D_OUTBUF,    0x1000, OUTBUF_SIZE
 
 ; --- Windows imports, in IAT order ---
 %define I_ExitProcess      0x00
@@ -81,6 +100,9 @@
 %define I_LoadLibrary      0x118
 %define I_GetProcAddress   0x120
 %define I_COUNT            37
+%if I_COUNT*8 > D_IMPORT - D_IAT
+  %error "the imported addresses do not fit before D_IMPORT"
+%endif
 
 ; --- runtime entry points: offsets inside the text, 8 bytes apart ---
 %define RT_START      0x00      ; process entry point
@@ -110,11 +132,6 @@
 ; last. It starts with a table too: the entries of managed.inc.
 %define MANAGED_CODE       15
 %define MANAGED_FUNCTIONS  35
-
-; Object header, shared by arrays and strings: length, then 8 unused bytes that keep the
-; elements aligned to 16.
-%define OBJ_LEN     0
-%define OBJ_DATA    16
 
 ; --- kinds of defect: D0001 is kind 1 ---
 %define DEF_BOUNDS   1

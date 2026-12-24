@@ -1,5 +1,9 @@
 // Entradas corrompidas: estraga programas válidos e exige que o compilador recuse ou aceite,
-// sem nunca travar nem cair, e que a semente dê exatamente a mesma resposta.
+// sem nunca travar nem cair. Nos programas de Types-0, a semente precisa dar exatamente a mesma
+// resposta. A exceção é o que ela recusa por sintaxe (T0102) e as palavras que Types-1 reservou: a
+// comparação é dispensada, e o teste mostra quantas foram. Os programas de Types-1 não têm com que
+// comparar: os que ainda forem aceitos rodam, com e sem uma coleta em cada alocação, e precisam
+// terminar bem e dar a mesma saída.
 // Uso: node compiler/test/mutate.ts [--seed N] [--count N]
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -15,12 +19,21 @@ const root = resolve(import.meta.dirname, "../..");
 const compiler = join(root, "build/linux-x64/types0");
 const seedCompiler = join(root, "build/seed/types0");
 const folder = mkdtempSync(join(tmpdir(), "types-mutate-"));
-const sources = readdirSync(join(root, "tests/programs")).map((name) => readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1"));
-sources.push(...readFileSync(join(import.meta.dirname, "rejected.txt"), "latin1").split(/^=== .*\n/m).slice(1).map((text) => {
+const cases = (name: string) => readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== .*\n/m).slice(1).map((text) => {
   const clean = text.replace("\xc2\xa7", "").replace("#nomain\n", "");
   return clean.includes("function main") ? clean : `${clean}export function main(): void { }\n`;
-}));
-const words = sources.join(" ").match(/[A-Za-z_]\w*|\d[\w.]*|"[^"\n]*"|[^\s\w]+/g)!;
+});
+const programs = readdirSync(join(root, "tests/programs")).map((name) => readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1"));
+const old = (text: string) => {
+  writeFileSync(join(folder, "source.ty"), text, "latin1");
+  return spawnSync(seedCompiler, ["check", join(folder, "source.ty")]).status === 0;
+};
+const sources = [...programs.filter(old), ...cases("rejected.txt")]; // de Types-0
+const sources1 = [...programs.filter((text) => !old(text)), ...cases("rejected-1.txt")];
+for (const text of cases("programs-1.txt")) sources1.push(text.replace(/^--- [^]*/m, ""));
+const split = (list: string[]) => list.join(" ").match(/[A-Za-z_]\w*|\d[\w.]*|"[^"\n]*"|[^\s\w]+/g)!;
+const words = split(sources);
+const words1 = [...words, ...split(sources1)];
 
 let state = Number(options.seed);
 const below = (n: number) => {
@@ -30,11 +43,40 @@ const below = (n: number) => {
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
   return ((t ^ (t >>> 14)) >>> 0) % n;
 };
+// Se o código usa uma das palavras que Types-1 reservou, sem contar textos e comentários.
+function reserved(text: string): boolean {
+  const code = text.replace(/"(?:\\.|[^"\\\n])*"?|\/\/.*|\/\*[^]*?(?:\*\/|$)/g, " ");
+  return /\b(interface|null|default)\b/.test(code);
+}
+// Um programa estragado pode não terminar ou guardar cada vez mais: há limites de tempo e memória.
+// Devolve o que há de errado.
+function execute(): string {
+  const outcomes = ["0", "1"].map((stress) => {
+    const env = { TYPES_GC_STRESS: stress, TYPES_GC_LIMIT: "50000000" };
+    return spawnSync(join(folder, "case"), [], { cwd: folder, env, input: "um\ndois 3\n", timeout: 2000, maxBuffer: 1 << 26 });
+  });
+  ran++;
+  // Terminar sem ler a entrada dá EPIPE, que não é problema do programa.
+  if (outcomes.some((o) => /ETIMEDOUT|ENOBUFS/.test(String((o.error as NodeJS.ErrnoException | undefined)?.code)))) {
+    slow++;
+    return "";
+  }
+  const [plain, stressed] = outcomes.map((o) => ({ status: o.status, signal: o.signal, stdout: o.stdout.toString("latin1"), stderr: o.stderr.toString("latin1") }));
+  if (plain!.signal || stressed!.signal) return `sinal ${plain!.signal ?? stressed!.signal}`;
+  if (plain!.status === 105 || stressed!.status === 105) return ""; // o limite conta o lixo de modo diferente
+  if (JSON.stringify(plain) !== JSON.stringify(stressed)) return `${JSON.stringify(plain)} e, coletando sempre, ${JSON.stringify(stressed)}`;
+  const good = plain!.status === 101 ? /^defect D\d{4} / : /alloc live=0 peak=\d+ count=\d+\n$/;
+  return good.test(plain!.stderr) ? "" : `saída de erro ${plain!.stderr}`;
+}
 const seen: Record<string, number> = {};
 let failures = 0;
+const excused = { T0102: 0, "palavra reservada": 0 };
+let ran = 0;
+let slow = 0;
 let fixes = 0;
 for (let i = 0; i < Number(options.count) && failures < 5; i++) {
-  let text = sources[below(sources.length)]!;
+  const isOld = i % 2 === 0;
+  let text = isOld ? sources[below(sources.length)]! : sources1[below(sources1.length)]!;
   for (let n = below(3) ? 1 : 1 + below(4); n > 0; n--) {
     const at = below(text.length + 1);
     const size = below(below(4) === 0 ? 200 : 6);
@@ -47,7 +89,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
       const found = [...text.matchAll(/[A-Za-z_]\w*|\d[\w.]*|[^\s\w]+/g)];
       if (!found.length) continue;
       const target = found[below(found.length)]!;
-      const word = words[below(words.length)]!;
+      const word = isOld ? words[below(words.length)]! : words1[below(words1.length)]!;
       text = text.slice(0, target.index) + word + text.slice(target.index + (kind === 3 ? target[0].length : 0));
     }
   }
@@ -62,17 +104,21 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
     text = applyFix(Buffer.from(text, "latin1"), fix, file).toString("latin1");
     writeFileSync(file, text, "latin1");
   }
-  const result = spawnSync(compiler, ["build", file, "-o", join(folder, "case")], { encoding: "utf8", timeout: 5000 });
+  const result = spawnSync(compiler, ["build", file, "-o", join(folder, "case"), ...(isOld ? [] : ["--debug-alloc"])], { encoding: "utf8", timeout: 5000 });
   const wanted = spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 });
   const code = result.status === 1 ? result.stderr.match(/T\d{4}/)?.[0] : result.status;
   seen[String(code)] = (seen[String(code)] ?? 0) + 1;
-  if (result.signal || ![0, 1, 3].includes(result.status!) || code === undefined || result.status !== wanted.status || result.stderr !== wanted.stderr) {
+  const excuse = !isOld ? null : wanted.stderr.includes(": T0102 ") ? "T0102" : reserved(text) ? "palavra reservada" : null;
+  if (excuse && (result.status !== wanted.status || result.stderr !== wanted.stderr)) excused[excuse]++;
+  let broken = "";
+  if (!isOld && result.status === 0) broken = execute();
+  if (broken || result.signal || ![0, 1, 3].includes(result.status!) || code === undefined || (isOld && !excuse && (result.status !== wanted.status || result.stderr !== wanted.stderr))) {
     failures++;
     const kept = join(tmpdir(), `types-mutate-${options.seed}-${i}.ty`);
     writeFileSync(kept, text, "latin1");
-    console.log(`FALHOU ${kept}: ${result.signal ?? result.status} ${result.stderr.slice(0, 200)}; semente: ${wanted.signal ?? wanted.status} ${wanted.stderr.slice(0, 200)}`);
+    console.log(`FALHOU ${kept}: ${broken} ${result.signal ?? result.status} ${result.stderr.slice(0, 200)}; semente: ${wanted.signal ?? wanted.status} ${wanted.stderr.slice(0, 200)}`);
   }
 }
 rmSync(folder, { recursive: true });
-console.log(`${options.count} entradas, ${failures} falhas, ${fixes} correções aplicadas: ${JSON.stringify(seen)}`);
+console.log(`${options.count} entradas, ${failures} falhas, ${fixes} correções aplicadas, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${ran} programas de Types-1 executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

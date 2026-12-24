@@ -1,0 +1,11 @@
+{
+  "proves": "Montagem de texto em UTF-8",
+  "cases": [
+    { "name": "base", "exit": 0, "stdout": "A máquina não erra: quem | isso cada linha precisa  | falha precisa ter nome,\nerra é o programa, e o   | dizer o que faz, sem     | lugar e saída.\nprograma é nosso. Por    | esconder nada, e cada\n4220000\n" },
+    { "name": "short", "stdin": "um dois três\n", "exit": 0, "stdout": "um dois três\n" },
+    { "name": "long", "stdin": "palavramuitomaiordoqueacolunadetextopermite cabe outra ação à parte e mais uma linha\n\ne fim", "exit": 0, "stdout": "palavramuitomaiordoqueacolunadetextopermite | cabe outra ação à parte  | e mais uma linha e fim\n" },
+    { "name": "blank", "stdin": " \n", "exit": 0, "stdout": "\n" }
+  ],
+  "benchmark": true,
+  "allocates": false
+}

@@ -1,0 +1,358 @@
+// The part of the runtime that is written in Types: what the methods and functions of Types-1
+// that work with text do. The compiler reads these files after a program that may need them, and
+// only the functions that the program reaches go to its executable.
+//
+// Names that start with # cannot be written in a program, so these never meet its names. Those
+// that are not declared here are in runtime/text.inc: #text makes a string to be filled in with
+// #put and #copy before anyone else sees it.
+
+const #NOWHERE: usize = 0xffffffffffffffff;
+
+function #indexOf(s: string, t: string, from: usize): usize | null {
+  const at = #find(s, t, from);
+  return at === #NOWHERE ? null : at;
+}
+
+function #includes(s: string, t: string): boolean {
+  return #find(s, t, 0) !== #NOWHERE;
+}
+
+function #startsWith(s: string, t: string): boolean {
+  return t.length <= s.length && #same(s, 0, t);
+}
+
+function #endsWith(s: string, t: string): boolean {
+  return t.length <= s.length && #same(s, s.length - t.length, t);
+}
+
+function #split(s: string, t: string): string[] {
+  const parts: string[] = [];
+  if (t.length === 0) {
+    for (let i: usize = 0; i < s.length; i++) {
+      parts.push(#slice(s, i, i + 1));
+    }
+    return parts;
+  }
+  let start: usize = 0;
+  while (true) {
+    const at = #find(s, t, start);
+    if (at === #NOWHERE) {
+      parts.push(#slice(s, start, s.length));
+      return parts;
+    }
+    parts.push(#slice(s, start, at));
+    start = at + t.length;
+  }
+}
+
+function #isSpace(c: u8): boolean {
+  return c === " " || c === "\t" || c === "\n" || c === "\r";
+}
+
+function #trim(s: string): string {
+  let start: usize = 0;
+  let end = s.length;
+  while (start < end && #isSpace(s[start])) {
+    start++;
+  }
+  while (end > start && #isSpace(s[end - 1])) {
+    end--;
+  }
+  return #slice(s, start, end);
+}
+
+function #toUpperCase(s: string): string {
+  const result = #text(s.length);
+  for (let i: usize = 0; i < s.length; i++) {
+    const c = s[i];
+    #put(result, i, c >= "a" && c <= "z" ? c - 32 : c);
+  }
+  return result;
+}
+
+function #toLowerCase(s: string): string {
+  const result = #text(s.length);
+  for (let i: usize = 0; i < s.length; i++) {
+    const c = s[i];
+    #put(result, i, c >= "A" && c <= "Z" ? c + 32 : c);
+  }
+  return result;
+}
+
+// Fills in the bytes from start to end with t, repeated and cut.
+function #tile(result: string, start: usize, end: usize, t: string): void {
+  if (start >= end) {
+    return;
+  }
+  const first = Math.min(t.length, end - start);
+  #copy(result, start, t, 0, first);
+  let done = first;
+  while (done < end - start) { // twice as much each time
+    const more = Math.min(done, end - start - done);
+    #copy(result, start + done, result, start, more);
+    done += more;
+  }
+}
+
+function #repeat(s: string, times: usize): string {
+  if (s.length === 0 || times === 0) {
+    return "";
+  }
+  if (times > #NOWHERE / s.length) {
+    #exhausted();
+  }
+  const result = #text(s.length * times);
+  #tile(result, 0, result.length, s);
+  return result;
+}
+
+function #padStart(s: string, length: usize, t: string): string {
+  if (length <= s.length || t.length === 0) {
+    return s;
+  }
+  const result = #text(length);
+  const start = length - s.length;
+  #tile(result, 0, start, t);
+  #copy(result, start, s, 0, s.length);
+  return result;
+}
+
+function #padEnd(s: string, length: usize, t: string): string {
+  if (length <= s.length || t.length === 0) {
+    return s;
+  }
+  const result = #text(length);
+  #copy(result, 0, s, 0, s.length);
+  #tile(result, s.length, length, t);
+  return result;
+}
+
+function #replaceAll(s: string, a: string, b: string): string {
+  let at = a.length === 0 ? #NOWHERE : #find(s, a, 0);
+  if (at === #NOWHERE) {
+    return s;
+  }
+  const parts: string[] = [];
+  let start: usize = 0;
+  while (at !== #NOWHERE) {
+    parts.push(#slice(s, start, at));
+    start = at + a.length;
+    at = #find(s, a, start);
+  }
+  parts.push(#slice(s, start, s.length));
+  return #join(parts, b);
+}
+
+function #join(parts: readonly string[], separator: string): string {
+  if (parts.length === 0) {
+    return "";
+  }
+  if (separator.length !== 0 && parts.length > #NOWHERE / separator.length) {
+    #exhausted();
+  }
+  let length = separator.length * (parts.length - 1);
+  for (const part of parts) {
+    length += part.length;
+  }
+  const result = #text(length);
+  let at: usize = 0;
+  for (const part of parts) {
+    #copy(result, at, part, 0, part.length);
+    at += part.length;
+    if (at < length) {
+      #copy(result, at, separator, 0, separator.length);
+      at += separator.length;
+    }
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------- sorting
+
+function #sortNumbers(a: any, type: u64): any {
+  const keys = #keys(a, type);
+  if (keys.length < 64) {
+    #insertionSort(ref keys);
+    #unkeys(a, keys, type);
+  } else {
+    #unkeys(a, #radixSort(ref keys), type);
+  }
+  return a;
+}
+
+function #insertionSort(ref keys: u64[]): void {
+  for (let i: usize = 1; i < keys.length; i++) {
+    const key = keys[i];
+    let j = i;
+    while (j > 0 && keys[j - 1] > key) {
+      keys[j] = keys[j - 1];
+      j--;
+    }
+    keys[j] = key;
+  }
+}
+
+// One byte at a time, from the lowest. A byte that is the same in every key costs nothing.
+function #radixSort(ref keys: u64[]): u64[] {
+  const counts = new Array<usize>(2048).fill(0);
+  for (const key of keys) {
+    for (let digit: u64 = 0; digit < 8; digit++) {
+      counts[digit << 8 | key >> digit * 8 & 255] += 1;
+    }
+  }
+  let from = keys;
+  let to = new Array<u64>(keys.length).fill(0);
+  for (let digit: u64 = 0; digit < 8; digit++) {
+    const row = digit << 8;
+    const shift = digit * 8;
+    if (counts[row | from[0] >> shift & 255] === keys.length) {
+      continue;
+    }
+    let place: usize = 0;
+    for (let i = row; i < row + 256; i++) {
+      const count = counts[i];
+      counts[i] = place;
+      place += count;
+    }
+    for (const key of from) {
+      const at = row | key >> shift & 255;
+      const position = counts[at];
+      to[position] = key;
+      counts[at] = position + 1;
+    }
+    const other = from;
+    from = to;
+    to = other;
+  }
+  return from;
+}
+
+// Merges runs that are already in order, twice as long each time.
+function #sortTexts(ref a: string[]): string[] {
+  const run: usize = 8;
+  for (let start: usize = 0; start < a.length; start += run) {
+    const end = Math.min(start + run, a.length);
+    for (let i = start + 1; i < end; i++) {
+      const text = a[i];
+      let j = i;
+      while (j > start && a[j - 1] > text) {
+        a[j] = a[j - 1];
+        j--;
+      }
+      a[j] = text;
+    }
+  }
+  if (a.length <= run) {
+    return a;
+  }
+  let from = a;
+  let to = a.slice(0);
+  for (let width = run; width < a.length; width *= 2) {
+    for (let start: usize = 0; start < a.length; start += width * 2) {
+      const middle = Math.min(start + width, a.length);
+      const end = Math.min(start + width * 2, a.length);
+      let left = start;
+      let right = middle;
+      for (let i = start; i < end; i++) {
+        if (right >= end || (left < middle && from[left] <= from[right])) {
+          to[i] = from[left];
+          left++;
+        } else {
+          to[i] = from[right];
+          right++;
+        }
+      }
+    }
+    const other = from;
+    from = to;
+    to = other;
+  }
+  if (from !== a) {
+    for (let i: usize = 0; i < a.length; i++) {
+      a[i] = from[i];
+    }
+  }
+  return a;
+}
+
+// ---------------------------------------------------------------- input and output
+
+function #readAll(): string {
+  const parts: string[] = [];
+  while (true) {
+    const size = try #inputFill();
+    if (size === 0) {
+      return parts.length === 1 ? parts[0] : #join(parts, "");
+    }
+    parts.push(#inputTake(size));
+  }
+}
+
+function #readLine(): string | null {
+  let line: string | null = null;
+  while (true) {
+    const size = try #inputFill();
+    if (size === 0) {
+      return line;
+    }
+    const length = #inputLine();
+    const part = #inputTake(length);
+    const whole = line === null ? part : line + part;
+    if (length < size) {
+      #inputTake(1);
+      const end = whole.length;
+      return end > 0 && whole[end - 1] === "\r" ? #slice(whole, 0, end - 1) : whole;
+    }
+    line = whole;
+  }
+}
+
+function #readText(path: string): string {
+  try {
+    const none = try alloc<u8>(0);
+    let size = try readFile(path, ref none);
+    while (true) {
+      const bytes = try alloc<u8>(size);
+      const found = try readFile(path, ref bytes);
+      if (found <= size) {
+        return #slice(#textOf(bytes), 0, found);
+      }
+      size = found; // it has just grown
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        #exhausted();
+        return "";
+      case "ReadFailed":
+        throw new ReadFailed();
+    }
+  }
+}
+
+function #writeText(path: string, text: string): void {
+  try writeFile(path, text, false);
+}
+
+function #args(): string[] {
+  const all: string[] = [];
+  try {
+    const none = try alloc<u8>(0);
+    const bytes = try alloc<u8>(readArguments(ref none));
+    readArguments(ref bytes);
+    const text = #textOf(bytes);
+    let start: usize = 0;
+    while (start < text.length) { // each one ends in a zero byte
+      const end = #find(text, "\x00", start);
+      all.push(#slice(text, start, end));
+      start = end + 1;
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        #exhausted();
+        break;
+    }
+  }
+  return all;
+}

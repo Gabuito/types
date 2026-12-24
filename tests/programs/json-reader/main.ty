@@ -1,0 +1,230 @@
+// `kind` é null, boolean, number, string, array ou object. Cada um só preenche o que usa.
+interface Value {
+  readonly kind: string;
+  readonly amount: f64;
+  readonly text: string;
+  readonly names: string[];
+  readonly items: Value[];
+}
+
+interface Reader {
+  readonly text: string;
+  at: usize;
+  error: string | null;
+}
+
+function make(kind: string, amount: f64, text: string): Value {
+  return { kind, amount, text, names: [], items: [] };
+}
+
+function fail(ref reader: Reader, message: string): Value {
+  if (reader.error === null) {
+    reader.error = `${message} na posição ${reader.at}`;
+  }
+  return make("null", 0.0, "");
+}
+
+function skip(ref reader: Reader): void {
+  const text = reader.text;
+  while (reader.at < text.length && (text[reader.at] === " " || text[reader.at] === "\n" || text[reader.at] === "\t" || text[reader.at] === "\r")) {
+    reader.at++;
+  }
+}
+
+function take(ref reader: Reader, wanted: string): boolean {
+  skip(ref reader);
+  if (reader.text.slice(reader.at, reader.at + wanted.length) === wanted) {
+    reader.at += wanted.length;
+    return true;
+  }
+  return false;
+}
+
+function readText(ref reader: Reader): string {
+  const text = reader.text;
+  const parts: string[] = [];
+  let start = reader.at;
+  while (reader.at < text.length) {
+    const c = text[reader.at];
+    if (c === "\"") {
+      parts.push(text.slice(start, reader.at));
+      reader.at++;
+      return parts.join("");
+    }
+    if (c === "\\") {
+      parts.push(text.slice(start, reader.at));
+      reader.at++;
+      const code = text.slice(reader.at, reader.at + 1);
+      switch (code) {
+        case "n":
+          parts.push("\n");
+          break;
+        case "t":
+          parts.push("\t");
+          break;
+        case "\"":
+        case "\\":
+        case "/":
+          parts.push(code);
+          break;
+        default:
+          fail(ref reader, "escape desconhecido");
+          return "";
+      }
+      start = reader.at + 1;
+    }
+    reader.at++;
+  }
+  fail(ref reader, "texto sem fim");
+  return "";
+}
+
+function isNumber(c: u8): boolean {
+  return (c >= "0" && c <= "9") || c === "-" || c === "+" || c === "." || c === "e" || c === "E";
+}
+
+function readNumber(ref reader: Reader): Value {
+  const text = reader.text;
+  const start = reader.at;
+  while (reader.at < text.length && isNumber(text[reader.at])) {
+    reader.at++;
+  }
+  const amount = parse<f64>(text.slice(start, reader.at));
+  if (amount === null) {
+    reader.at = start;
+    return fail(ref reader, "valor inválido");
+  }
+  return make("number", amount, "");
+}
+
+function readValue(ref reader: Reader): Value {
+  if (take(ref reader, "{")) {
+    const result = make("object", 0.0, "");
+    if (take(ref reader, "}")) {
+      return result;
+    }
+    let more = true;
+    while (more) {
+      if (!take(ref reader, "\"")) {
+        return fail(ref reader, "faltou o nome");
+      }
+      result.names.push(readText(ref reader));
+      if (!take(ref reader, ":")) {
+        return fail(ref reader, "faltou ':'");
+      }
+      result.items.push(readValue(ref reader));
+      more = reader.error === null && take(ref reader, ",");
+    }
+    return take(ref reader, "}") ? result : fail(ref reader, "faltou '}'");
+  }
+  if (take(ref reader, "[")) {
+    const result = make("array", 0.0, "");
+    if (take(ref reader, "]")) {
+      return result;
+    }
+    let more = true;
+    while (more) {
+      result.items.push(readValue(ref reader));
+      more = reader.error === null && take(ref reader, ",");
+    }
+    return take(ref reader, "]") ? result : fail(ref reader, "faltou ']'");
+  }
+  if (take(ref reader, "\"")) {
+    return make("string", 0.0, readText(ref reader));
+  }
+  if (take(ref reader, "true")) {
+    return make("boolean", 1.0, "");
+  }
+  if (take(ref reader, "false")) {
+    return make("boolean", 0.0, "");
+  }
+  if (take(ref reader, "null")) {
+    return make("null", 0.0, "");
+  }
+  return readNumber(ref reader);
+}
+
+function quote(text: string): string {
+  return "\"" + text.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"").replaceAll("\n", "\\n").replaceAll("\t", "\\t") + "\"";
+}
+
+function show(value: Value): string {
+  switch (value.kind) {
+    case "null":
+      return "null";
+    case "boolean":
+      return value.amount === 1.0 ? "true" : "false";
+    case "number":
+      return `${value.amount}`;
+    case "string":
+      return quote(value.text);
+    default:
+      break;
+  }
+  const parts: string[] = [];
+  for (let i: usize = 0; i < value.items.length; i++) {
+    const item = show(value.items[i]);
+    parts.push(value.kind === "object" ? `${quote(value.names[i])}:${item}` : item);
+  }
+  return value.kind === "object" ? `{${parts.join(",")}}` : `[${parts.join(",")}]`;
+}
+
+function field(value: Value, name: string): Value | null {
+  for (let i: usize = 0; i < value.names.length; i++) {
+    if (value.names[i] === name) {
+      return value.items[i];
+    }
+  }
+  return null;
+}
+
+function sample(): string {
+  const items: string[] = [];
+  let seed: u64 = 1;
+  for (let i: u32 = 0; i < 60000; i++) {
+    seed = seed * 48271 % 2147483647;
+    items.push(`  { "id": ${i}, "nome": "item \\"${seed % 1000}\\"", "preço": ${f64(seed % 100000) / 100.0}, "marcas": [true, null, "é"] }`);
+  }
+  return `{ "itens": [\n${items.join(",\n")}\n] }`;
+}
+
+// 1: JSON inválido; 2: a entrada não pôde ser lida
+export function main(): 0 | 1 | 2 uses io.in, io.out {
+  try {
+    const input = try readAll();
+    const reader: Reader = { text: input === "" ? sample() : input, at: 0, error: null };
+    const root = readValue(ref reader);
+    skip(ref reader);
+    if (reader.at < reader.text.length) {
+      fail(ref reader, "sobrou texto");
+    }
+    const error = reader.error;
+    if (error !== null) {
+      print(error);
+      return 1;
+    }
+    if (input !== "") {
+      print(show(root));
+      return 0;
+    }
+    let sum: f64 = 0.0;
+    const items = field(root, "itens");
+    if (items !== null) {
+      for (const item of items.items) {
+        const price = field(item, "preço");
+        if (price !== null) {
+          sum += price.amount;
+        }
+      }
+      print(`${items.items.length} itens, soma ${sum.toFixed(2)}`);
+      print(show(items.items[7]));
+    }
+    print(`${show(root).length} bytes`);
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return 2;
+    }
+  }
+}

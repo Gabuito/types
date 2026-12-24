@@ -239,6 +239,7 @@ defect_names: db " index_out_of_bounds", 0
               db " division_by_zero", 0
               db " conversion_out_of_range", 0
               db " shift_out_of_range", 0
+              db " null_value", 0
 s_at:         db " at ", 0
 s_colon:      db ":", 0
 s_nl:         db 10, 0

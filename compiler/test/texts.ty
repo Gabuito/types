@@ -1,0 +1,61 @@
+// As funções de Types-1 que falam com o sistema. O primeiro argumento escolhe a parte.
+function counted(text: string | null): string {
+  return text === null ? "fim" : `${text.length}:${text.slice(0, 20)}`;
+}
+
+export function main(): 0 | 2 | 3 | 5 uses io.in, io.out, os.args, fs.read, fs.write {
+  const all = args();
+  if (all.length === 0) {
+    print("nenhum");
+    return 0;
+  }
+  try {
+    switch (all[0]) {
+      case "args":
+        print(all.join("|"));
+        break;
+      case "linhas":
+        while (true) {
+          const line = try readLine();
+          print(counted(line));
+          if (line === null) {
+            break;
+          }
+        }
+        print(counted(try readLine()));
+        break;
+      case "tudo":
+        print(counted(try readAll()));
+        print(counted(try readAll()));
+        break;
+      case "misto": { // as três leituras continuam uma de onde a outra parou
+        print(counted(try readLine()));
+        const some: own u8[] = try alloc<u8>(3);
+        print(try readInput(ref some));
+        print(textOf(some));
+        print(counted(try readLine()));
+        print(counted(try readAll()));
+        print(counted(try readLine()));
+        break;
+      }
+      case "ler":
+        print(counted(try readText(all[1])));
+        break;
+      case "copiar":
+        try writeText(all[2], try readText(all[1]));
+        break;
+      default:
+        return 5;
+    }
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return 2;
+      case "WriteFailed":
+        return 3;
+      case "OutOfMemory":
+        return 5;
+    }
+  }
+}

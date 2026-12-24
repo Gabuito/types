@@ -1,0 +1,684 @@
+
+// ================================================================ members
+// Fields, methods and Math. The checker turns methods into calls of functions of the runtime
+// (runtime/managed.inc) and of the library (lib/), whose names start with #.
+
+function library(m: ref readonly u64[], name: u64): u64 {
+  return m[globalSymbol(m, name) + Y_NODE];
+}
+
+// An expression made by the checker, at the place of another.
+function made(m: ref u64[], n: u64, kind: u64, type: u64): u64 throws Limit {
+  const node: u64 = try newNode(ref m, kind);
+  m[node + N_AT] = m[n + N_AT];
+  m[node + N_TYPE] = type;
+  return node;
+}
+
+// Moves the expression in n to a new node, for n to become something made of it.
+function moved(m: ref u64[], n: u64): u64 throws Limit {
+  const node: u64 = try take(ref m, N_SIZE);
+  for (let i: u64 = 0; i < N_SIZE; i++) {
+    m[node + i] = m[n + i];
+  }
+  m[node + N_NEXT] = 0;
+  m[n + N_A] = node;
+  m[n + N_B] = 0;
+  m[n + N_C] = 0;
+  m[n + N_D] = 0;
+  m[n + N_FLAG] = 0;
+  return node;
+}
+
+function madeNumber(m: ref u64[], n: u64, value: u64, type: u64): u64 throws Limit {
+  const node: u64 = try made(ref m, n, E_INT, type);
+  m[node + N_VALUE] = value;
+  return node;
+}
+
+// Calls of f by the current function: its errors and effects rise from there.
+function noteCall(m: ref u64[], callee: u64): void throws Limit {
+  const f: u64 = m[G_FUNCTION];
+  const entry: u64 = try take(ref m, C_SIZE);
+  m[entry + C_FUNCTION] = callee;
+  m[entry + C_CAUGHT] = m[G_IN_TRY];
+  m[entry + C_NEXT] = m[f + F_CALLS];
+  m[f + F_CALLS] = entry;
+}
+
+// n becomes a call of a function of the library, with its arguments still in N_A.
+function becomeCall(m: ref u64[], n: u64, name: u64): void throws Limit {
+  const callee: u64 = library(m, name);
+  m[n + N_KIND] = E_CALL;
+  m[n + N_VALUE] = name;
+  m[n + N_D] = callee;
+  m[G_MANAGED] = 1;
+  try noteCall(ref m, callee);
+}
+
+// The method in n becomes a call where the object is the first argument.
+function becomeMethod(m: ref u64[], n: u64, name: u64): void throws Limit {
+  const link: u64 = try made(ref m, n, S_EXPRESSION, 0);
+  m[link + N_A] = m[n + N_A];
+  m[link + N_NEXT] = m[n + N_B];
+  m[n + N_A] = link;
+  m[n + N_B] = 0;
+  m[n + N_FLAG] = 1;
+  try becomeCall(ref m, n, name);
+}
+
+function addArgument(m: ref u64[], call: u64, value: u64): void throws Limit {
+  const link: u64 = try made(ref m, call, S_EXPRESSION, 0);
+  m[link + N_A] = value;
+  let last: u64 = m[call + N_A];
+  while (m[last + N_NEXT] !== 0) {
+    last = m[last + N_NEXT];
+  }
+  m[last + N_NEXT] = link;
+}
+
+// Turns the value in n into an argument of another function.
+function convertBy(m: ref u64[], n: u64, name: u64, type: u64): void throws Limit {
+  const value: u64 = try moved(ref m, n);
+  const link: u64 = try made(ref m, n, S_EXPRESSION, 0);
+  m[link + N_A] = value;
+  m[n + N_A] = link;
+  m[n + N_FLAG] = 1;
+  m[n + N_TYPE] = type;
+  if (name === W_BITS_OF) {
+    m[n + N_KIND] = E_CALL;
+    m[n + N_VALUE] = name;
+  } else {
+    try becomeCall(ref m, n, name);
+  }
+}
+
+// For a function that takes any value as 64 bits.
+function asBits(m: ref u64[], n: u64): void throws Limit {
+  if (m[n + N_TYPE] === TY_F64) {
+    try convertBy(ref m, n, W_BITS_OF, TY_U64);
+  }
+}
+
+// The text of a number or boolean.
+function asText(m: ref u64[], n: u64): void throws Rejected | Limit {
+  const type: u64 = m[n + N_TYPE];
+  if (type === TY_F64) {
+    try convertBy(ref m, n, L_TEXT_FLOAT, TY_STRING);
+  } else if (isInteger(type)) {
+    try convertBy(ref m, n, isUnsigned(type) ? L_TEXT_UNSIGNED : L_TEXT_SIGNED, TY_STRING);
+  } else if (type === TY_BOOLEAN) {
+    try moved(ref m, n);
+    const yes: u64 = try wordText(ref m, n, KW_TRUE);
+    const no: u64 = try wordText(ref m, n, KW_FALSE);
+    m[n + N_KIND] = E_CHOOSE;
+    m[n + N_B] = yes;
+    m[n + N_C] = no;
+    m[n + N_TYPE] = TY_STRING;
+  } else if (type !== TY_STRING) {
+    try mismatch(ref m, n, 0, type);
+  }
+}
+
+function wordText(m: ref u64[], n: u64, keyword: u64): u64 throws Limit {
+  const text: u64 = try made(ref m, n, E_STRING, TY_STRING);
+  const entry: u64 = m[G_NAMES] + (keyword - KEYWORD) * NM_SIZE;
+  m[text + N_VALUE] = m[entry + NM_POS];
+  m[text + N_D] = m[entry + NM_LEN];
+  return text;
+}
+
+// ---------------------------------------------------------------- objects and arrays
+
+function checkField(m: ref u64[], n: u64): u64 throws Rejected | Limit {
+  const a: u64 = m[n + N_A];
+  const name: u64 = m[n + N_VALUE];
+  if (isMath(m, a)) {
+    try rejectNode(ref m, 311, n);
+  }
+  if (name === W_LENGTH && (m[a + N_KIND] === E_NAME || m[a + N_KIND] === E_STRING)) {
+    try checkBase(ref m, a);
+    m[n + N_KIND] = E_LENGTH;
+    return TY_USIZE;
+  }
+  const type: u64 = try checkExpression(ref m, a, 0);
+  if (isNullable(type) && !isLinear(type)) {
+    try mismatch(ref m, a, 0, type);
+  }
+  if (name === W_LENGTH && (type === TY_STRING || isArray(m, type) || type < TY_STRING)) {
+    if (type < TY_STRING) {
+      try mismatch(ref m, a, 0, type);
+    }
+    m[n + N_KIND] = E_LENGTH;
+    return TY_USIZE;
+  }
+  if (isLinear(type)) {
+    try mismatch(ref m, a, 0, type);
+  }
+  const field: u64 = isInterface(m, type) ? fieldNamed(m, type, name) : 0;
+  if (field === 0) {
+    try rejectNode(ref m, 311, n);
+  }
+  m[n + N_D] = field;
+  return m[field + FD_TYPE];
+}
+
+function checkObject(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
+  const type: u64 = withoutNull(wanted);
+  if (wanted === 0) {
+    try rejectNode(ref m, 304, n);
+  }
+  if (isLinear(wanted) || !isInterface(m, type)) {
+    try unlike(ref m, n, wanted);
+  }
+  let count: u64 = 0;
+  for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
+    const field: u64 = fieldNamed(m, type, m[part + N_VALUE]);
+    if (field === 0) {
+      try rejectNode(ref m, 311, part);
+    }
+    for (let other: u64 = m[n + N_A]; other !== part; other = m[other + N_NEXT]) {
+      if (m[other + N_D] === field) {
+        try rejectNode(ref m, 202, part);
+      }
+    }
+    m[part + N_D] = field;
+    const value: u64 = m[part + N_A];
+    const expected: u64 = m[field + FD_TYPE];
+    try checkAs(ref m, value, expected);
+    count++;
+  }
+  if (count < m[typeRecord(m, type) + TR_COUNT]) {
+    for (let field: u64 = m[typeRecord(m, type) + TR_FIELDS]; field !== 0; field = m[field + FD_NEXT]) {
+      let part: u64 = m[n + N_A];
+      while (part !== 0 && m[part + N_D] !== field) {
+        part = m[part + N_NEXT];
+      }
+      if (part === 0) {
+        const at: u64 = m[n + N_AT];
+        const name: u64 = m[field + FD_NAME];
+        try rejectName(ref m, 312, at, name);
+      }
+    }
+  }
+  m[G_MANAGED] = 1;
+  return type;
+}
+
+// The type of the elements comes from the context, or else from the first one that has a type.
+function checkArray(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
+  const context: u64 = withoutNull(wanted);
+  m[G_MANAGED] = 1;
+  let element: u64 = 0;
+  let typed: u64 = 0;
+  if (!isLinear(wanted) && isArray(m, context)) {
+    element = elementOf(m, context);
+  } else {
+    if (wanted !== 0 && wanted !== TY_ANYTHING) {
+      try unlike(ref m, n, wanted);
+    }
+    typed = m[n + N_A];
+    while (typed !== 0 && (m[m[typed + N_A] + N_KIND] === E_NULL || untyped(m, m[typed + N_A], false))) {
+      typed = m[typed + N_NEXT];
+    }
+    if (typed === 0) {
+      try rejectNode(ref m, 304, n);
+    }
+    const value: u64 = m[typed + N_A];
+    element = try checkExpression(ref m, value, 0);
+    if (element === TY_VOID || element === TY_EXIT || isLinear(element)) {
+      try mismatch(ref m, value, 0, element);
+    }
+  }
+  for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
+    if (part !== typed) {
+      const value: u64 = m[part + N_A];
+      try checkAs(ref m, value, element);
+    }
+  }
+  return try arrayType(ref m, element, 0);
+}
+
+function checkFilled(m: ref u64[], n: u64): u64 throws Rejected | Limit {
+  const size: u64 = m[n + N_A];
+  const value: u64 = m[n + N_B];
+  const element: u64 = m[n + N_C];
+  try checkAs(ref m, size, TY_USIZE);
+  try checkAs(ref m, value, element);
+  m[G_MANAGED] = 1;
+  return try arrayType(ref m, element, 0);
+}
+
+// ---------------------------------------------------------------- text
+
+// Each part of a template as text.
+function checkTemplate(m: ref u64[], n: u64): u64 throws Rejected | Limit {
+  for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
+    const value: u64 = m[part + N_A];
+    try checkExpression(ref m, value, 0);
+    try asText(ref m, value);
+  }
+  try flatten(ref m, n);
+  return TY_STRING;
+}
+
+// a + b, with both already text.
+function joinTexts(m: ref u64[], n: u64): void throws Limit {
+  const first: u64 = firstToken(m, m[n + N_A]);
+  const left: u64 = try made(ref m, n, S_EXPRESSION, 0);
+  const right: u64 = try made(ref m, n, S_EXPRESSION, 0);
+  m[left + N_A] = m[n + N_A];
+  m[left + N_NEXT] = right;
+  m[right + N_A] = m[n + N_B];
+  m[n + N_AT] = m[first + N_AT];
+  m[n + N_KIND] = E_CONCAT;
+  m[n + N_A] = left;
+  try flatten(ref m, n);
+}
+
+// The parts of a concatenation that are also concatenations join its own.
+function flatten(m: ref u64[], n: u64): void throws Limit {
+  let count: u64 = 0;
+  let last: u64 = 0;
+  let part: u64 = m[n + N_A];
+  while (part !== 0) {
+    const next: u64 = m[part + N_NEXT];
+    const value: u64 = m[part + N_A];
+    if (m[value + N_KIND] === E_CONCAT) {
+      const inner: u64 = m[value + N_A];
+      append(ref m, n + N_A, last, inner);
+      last = m[value + N_B];
+      count += m[value + N_D];
+    } else {
+      append(ref m, n + N_A, last, part);
+      last = part;
+      count++;
+    }
+    part = next;
+  }
+  m[last + N_NEXT] = 0;
+  m[n + N_B] = last;
+  m[n + N_D] = count;
+  m[G_MANAGED] = 1;
+}
+
+// ---------------------------------------------------------------- methods
+
+function countList(m: ref readonly u64[], first: u64): u64 {
+  let count: u64 = 0;
+  for (let link: u64 = first; link !== 0; link = m[link + N_NEXT]) {
+    count++;
+  }
+  return count;
+}
+
+// The arguments of a method: a and b are the types of the first two, and only the last can be
+// missing. None is marked with ref.
+function checkValues(m: ref u64[], n: u64, least: u64, most: u64, a: u64, b: u64): void throws Rejected | Limit {
+  const first: u64 = m[n + N_B];
+  const count: u64 = countList(m, first);
+  if (count < least || count > most) {
+    try rejectNode(ref m, 305, n);
+  }
+  if (count > 0) {
+    const value: u64 = m[first + N_A];
+    try checkUnmarked(ref m, first);
+    try checkAs(ref m, value, a);
+  }
+  if (count > 1) {
+    const second: u64 = m[first + N_NEXT];
+    const value: u64 = m[second + N_A];
+    try checkUnmarked(ref m, second);
+    try checkAs(ref m, value, b);
+  }
+}
+
+// The mark ref shows, in the call, which arguments it may change.
+function checkUnmarked(m: ref u64[], argument: u64): void throws Rejected {
+  if (m[argument + N_FLAG] !== 0) {
+    const mark: u64 = m[argument + N_B];
+    m[G_REPAIR] = REPAIR_REMOVE;
+    m[G_REPAIR_REMOVE] = m[mark + T_SIZE + T_POS] - m[mark + T_POS];
+    try rejectArgument(ref m, 418, argument);
+  }
+}
+
+function checkMarked(m: ref u64[], argument: u64): void throws Rejected {
+  if (m[argument + N_FLAG] !== 0) {
+    return;
+  }
+  const first: u64 = m[argument + N_B];
+  const last: u64 = m[argument + N_C];
+  const kind: u64 = m[m[argument + N_A] + N_KIND];
+  if (kind === E_NAME && first !== last) { // the mark does not go before parentheses
+    m[G_REPAIR] = REPAIR_NAME;
+    m[G_REPAIR_REMOVE] = m[last + T_POS] + m[last + T_LEN] - m[first + T_POS];
+  } else if ((kind === E_NAME || kind === E_FIELD || kind === E_INDEX) && m[first] === K_NAME) {
+    m[G_REPAIR] = REPAIR_MARK;
+  }
+  try rejectArgument(ref m, 417, argument);
+}
+
+// At the first token of the argument, with the name of its variable as message.
+function rejectArgument(m: ref u64[], code: u64, argument: u64): void throws Rejected {
+  const at: u64 = m[m[argument + N_B] + T_AT];
+  const first: u64 = firstToken(m, m[argument + N_A]);
+  if (m[first + N_KIND] !== E_NAME) {
+    try reject(ref m, code, at, MSG_NONE, 0, 0);
+  }
+  const name: u64 = m[first + N_VALUE];
+  try rejectName(ref m, code, at, name);
+}
+
+function checkMethod(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
+  const a: u64 = m[n + N_A];
+  if (isMath(m, a)) {
+    return try checkMath(ref m, n, wanted);
+  }
+  const type: u64 = try checkExpression(ref m, a, 0);
+  if (isNullable(type) && !isLinear(type)) {
+    try mismatch(ref m, a, 0, type);
+  }
+  if (type === TY_STRING) {
+    return try checkTextMethod(ref m, n);
+  }
+  if (!isLinear(type) && isArray(m, type)) {
+    return try checkArrayMethod(ref m, n, type);
+  }
+  if (type !== TY_F64 || m[n + N_VALUE] !== W_TO_FIXED) {
+    try rejectNode(ref m, 311, n);
+  }
+  try checkValues(ref m, n, 1, 1, TY_USIZE, 0);
+  const digits: u64 = m[m[n + N_B] + N_A];
+  try moved(ref m, digits);
+  m[digits + N_AT] = m[n + N_AT];
+  m[digits + N_KIND] = E_ATMOST;
+  m[digits + N_VALUE] = 100;
+  try becomeMethod(ref m, n, L_TO_FIXED);
+  return TY_STRING;
+}
+
+function checkTextMethod(m: ref u64[], n: u64): u64 throws Rejected | Limit {
+  const name: u64 = m[n + N_VALUE];
+  if (name === W_SLICE) {
+    try checkValues(ref m, n, 1, 2, TY_USIZE, TY_USIZE);
+    const all: boolean = m[m[n + N_B] + N_NEXT] === 0;
+    try becomeMethod(ref m, n, L_SLICE);
+    if (all) {
+      const end: u64 = try madeNumber(ref m, n, 0xffffffffffffffff, TY_USIZE);
+      try addArgument(ref m, n, end);
+    }
+    return TY_STRING;
+  }
+  if (name === W_INDEX_OF) {
+    try checkValues(ref m, n, 1, 2, TY_STRING, TY_USIZE);
+    const all: boolean = m[m[n + N_B] + N_NEXT] === 0;
+    try becomeMethod(ref m, n, L_INDEX_OF);
+    if (all) {
+      const start: u64 = try madeNumber(ref m, n, 0, TY_USIZE);
+      try addArgument(ref m, n, start);
+    }
+    return withNull(TY_USIZE);
+  }
+  if (name === W_INCLUDES || name === W_STARTS_WITH || name === W_ENDS_WITH) {
+    try checkValues(ref m, n, 1, 1, TY_STRING, 0);
+    try becomeMethod(ref m, n, name - W_INCLUDES + L_INCLUDES);
+    return TY_BOOLEAN;
+  }
+  if (name === W_SPLIT) {
+    try checkValues(ref m, n, 1, 1, TY_STRING, 0);
+    try becomeMethod(ref m, n, L_SPLIT);
+    return try arrayType(ref m, TY_STRING, 0);
+  }
+  if (name === W_TRIM || name === W_TO_UPPER_CASE || name === W_TO_LOWER_CASE) {
+    try checkValues(ref m, n, 0, 0, 0, 0);
+    try becomeMethod(ref m, n, name - W_TRIM + L_TRIM);
+    return TY_STRING;
+  }
+  if (name === W_REPEAT) {
+    try checkValues(ref m, n, 1, 1, TY_USIZE, 0);
+    try becomeMethod(ref m, n, L_REPEAT);
+    return TY_STRING;
+  }
+  if (name === W_PAD_START || name === W_PAD_END) {
+    try checkValues(ref m, n, 1, 2, TY_USIZE, TY_STRING);
+    const all: boolean = m[m[n + N_B] + N_NEXT] === 0;
+    try becomeMethod(ref m, n, name - W_PAD_START + L_PAD_START);
+    if (all) {
+      const space: u64 = try made(ref m, n, E_STRING, TY_STRING);
+      m[space + N_VALUE] = 2; // the one after i8, in WORDS
+      m[space + N_D] = 1;
+      try addArgument(ref m, n, space);
+    }
+    return TY_STRING;
+  }
+  if (name !== W_REPLACE_ALL) {
+    try rejectNode(ref m, 311, n);
+  }
+  try checkValues(ref m, n, 2, 2, TY_STRING, TY_STRING);
+  try becomeMethod(ref m, n, L_REPLACE_ALL);
+  return TY_STRING;
+}
+
+function checkArrayMethod(m: ref u64[], n: u64, type: u64): u64 throws Rejected | Limit {
+  const name: u64 = m[n + N_VALUE];
+  const a: u64 = m[n + N_A];
+  const element: u64 = elementOf(m, type);
+  const shift: u64 = sizeShift(element);
+  if (name === W_PUSH || name === W_POP || name === W_REVERSE || name === W_FILL || name === W_SORT) {
+    if (name === W_SORT && !isNumber(element) && element !== TY_STRING) {
+      try rejectNode(ref m, 311, n);
+    }
+    if (m[typeRecord(m, type) + TR_READONLY] !== 0) {
+      const first: u64 = firstToken(m, a);
+      try rejectNode(ref m, 203, first);
+    }
+    try changes(ref m, a);
+    const count: u64 = name === W_PUSH || name === W_FILL ? 1 : 0;
+    try checkValues(ref m, n, count, count, element, 0);
+  }
+  if (name === W_PUSH) {
+    m[n + N_KIND] = E_PUSH;
+    m[n + N_B] = m[m[n + N_B] + N_A];
+    m[G_MANAGED] = 1;
+    return TY_USIZE;
+  }
+  if (name === W_POP) {
+    m[n + N_KIND] = E_POP;
+    m[G_MANAGED] = 1;
+    return withNull(element);
+  }
+  if (name === W_SORT) {
+    try becomeMethod(ref m, n, element === TY_STRING ? L_SORT_TEXTS : L_SORT_NUMBERS);
+    if (element !== TY_STRING) {
+      const what: u64 = try madeNumber(ref m, n, element, TY_U64);
+      try addArgument(ref m, n, what);
+    }
+    return type;
+  }
+  if (name === W_JOIN && element === TY_STRING) {
+    try checkValues(ref m, n, 1, 1, TY_STRING, 0);
+    try becomeMethod(ref m, n, L_JOIN);
+    return TY_STRING;
+  }
+  let result: u64 = type;
+  if (name === W_REVERSE) {
+    try becomeMethod(ref m, n, L_REVERSE);
+  } else if (name === W_FILL) {
+    const value: u64 = m[m[n + N_B] + N_A];
+    try asBits(ref m, value);
+    try becomeMethod(ref m, n, L_REFILL);
+  } else if (name === W_SLICE) {
+    try checkValues(ref m, n, 1, 2, TY_USIZE, TY_USIZE);
+    const all: boolean = m[m[n + N_B] + N_NEXT] === 0;
+    try becomeMethod(ref m, n, L_SLICE_ARRAY);
+    if (all) {
+      const end: u64 = try madeNumber(ref m, n, 0xffffffffffffffff, TY_USIZE);
+      try addArgument(ref m, n, end);
+    }
+    result = try arrayType(ref m, element, 0);
+  } else {
+    if ((name !== W_INDEX_OF && name !== W_INCLUDES) || element > TY_STRING) {
+      try rejectNode(ref m, 311, n);
+    }
+    try checkValues(ref m, n, 1, 1, element, 0);
+    result = withNull(TY_USIZE);
+    if (element === TY_STRING || element === TY_F64) {
+      try becomeMethod(ref m, n, element === TY_F64 ? L_INDEX_OF_FLOAT : L_INDEX_OF_TEXT);
+    } else {
+      try becomeMethod(ref m, n, L_INDEX_OF_NUMBER);
+    }
+  }
+  if (m[n + N_VALUE] !== L_INDEX_OF_FLOAT && m[n + N_VALUE] !== L_INDEX_OF_TEXT) {
+    const size: u64 = try madeNumber(ref m, n, shift, TY_U64);
+    try addArgument(ref m, n, size);
+  }
+  if (name === W_INCLUDES) { // indexOf(x) !== null
+    m[n + N_TYPE] = result;
+    const nothing: u64 = try madeNumber(ref m, n, 0, result);
+    try moved(ref m, n);
+    m[n + N_KIND] = E_BINARY;
+    m[n + N_OP] = OP_NE;
+    m[n + N_B] = nothing;
+    return TY_BOOLEAN;
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------- Math
+
+// The object before the dot is the predefined Math.
+function isMath(m: ref readonly u64[], n: u64): boolean {
+  return m[n + N_KIND] === E_NAME && m[n + N_VALUE] === W_MATH && find(m, W_MATH) === 0;
+}
+
+function checkMath(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
+  const name: u64 = m[n + N_VALUE];
+  if (name < W_SQRT || name > W_MAX) {
+    try rejectNode(ref m, 311, n);
+  }
+  const first: u64 = m[n + N_B];
+  if (countList(m, first) !== (name >= W_MIN ? 2 : 1)) {
+    try rejectNode(ref m, 305, n);
+  }
+  for (let argument: u64 = first; argument !== 0; argument = m[argument + N_NEXT]) {
+    try checkUnmarked(ref m, argument);
+  }
+  const at: u64 = m[m[n + N_A] + N_AT];
+  const a: u64 = m[first + N_A];
+  let type: u64 = TY_F64;
+  m[n + N_A] = a;
+  m[n + N_B] = 0;
+  m[G_MANAGED] = 1;
+  if (name >= W_MIN) {
+    const b: u64 = m[m[first + N_NEXT] + N_A];
+    type = try checkPair(ref m, n, a, b, wanted);
+    m[n + N_B] = b;
+  } else if (name === W_ABS) {
+    type = try checkExpression(ref m, a, wanted);
+  } else {
+    try checkAs(ref m, a, TY_F64);
+  }
+  if (!isNumber(type)) {
+    try mismatch(ref m, a, 0, type);
+  }
+  m[n + N_KIND] = E_MATH;
+  m[n + N_AT] = at;
+  return type;
+}
+
+// ---------------------------------------------------------------- predefined functions
+
+// A call of a function of Types-1 that the program does not declare. Returns the name of what
+// implements it, or 0.
+function predefined(m: ref u64[], call: u64): u64 throws Rejected {
+  const name: u64 = m[call + N_VALUE];
+  if (find(m, name) !== 0) {
+    return 0;
+  }
+  if (name >= W_READ_ALL && name <= W_WRITE_TEXT) {
+    return name - W_READ_ALL + L_READ_ALL;
+  }
+  if (name === W_ARGS) {
+    return L_ARGS;
+  }
+  if (name === W_TEXT_OF) {
+    return L_TEXT_OF;
+  }
+  if (name !== W_PARSE) {
+    return 0;
+  }
+  const type: u64 = m[call + N_C];
+  if (!isNumber(type)) {
+    try rejectNode(ref m, 302, call);
+  }
+  return type - TY_I8 + L_PARSE_I8;
+}
+
+// The functions of the runtime. Parameters have 8 bits each, the first in the lowest.
+function managedFunctions(m: ref u64[]): void throws Limit {
+  const text: u64 = TY_STRING;
+  const size: u64 = TY_USIZE;
+  const all: u64 = TY_ANYTHING;
+  const word: u64 = TY_U64;
+  const where: u64 = withNull(TY_USIZE);
+  const words: u64 = try arrayType(ref m, TY_U64, 0);
+  try managedFunction(ref m, L_SLICE, text, text | size << 8 | size << 16);
+  try managedFunction(ref m, L_FIND, size, text | text << 8 | size << 16);
+  try managedFunction(ref m, L_TEXT, text, size);
+  try managedFunction(ref m, L_PUT, TY_VOID, text | size << 8 | TY_U8 << 16);
+  try managedFunction(ref m, L_COPY, TY_VOID, text | size << 8 | text << 16 | size << 24 | size << 32);
+  try managedFunction(ref m, L_SAME, TY_BOOLEAN, text | size << 8 | text << 16);
+  try managedFunction(ref m, L_TEXT_OF, text, TY_READONLY | TY_U8);
+  try managedFunction(ref m, L_TEXT_SIGNED, text, TY_I64);
+  try managedFunction(ref m, L_TEXT_UNSIGNED, text, word);
+  try managedFunction(ref m, L_MULTIPLY, word, word | word << 8);
+  try managedFunction(ref m, L_MULTIPLY_HIGH, word, word | word << 8);
+  try managedFunction(ref m, L_ADD, word, word | word << 8);
+  try managedFunction(ref m, L_FROM_BITS, TY_F64, word);
+  try managedFunction(ref m, L_POWER, word, word);
+  try managedFunction(ref m, L_INDEX_OF_NUMBER, where, all | all << 8 | word << 16);
+  try managedFunction(ref m, L_INDEX_OF_FLOAT, where, all | TY_F64 << 8);
+  try managedFunction(ref m, L_INDEX_OF_TEXT, where, all | text << 8);
+  try managedFunction(ref m, L_SLICE_ARRAY, all, all | size << 8 | size << 16 | word << 24);
+  try managedFunction(ref m, L_REVERSE, all, all | word << 8);
+  try managedFunction(ref m, L_REFILL, all, all | all << 8 | word << 16);
+  try managedFunction(ref m, L_KEYS, words, all | word << 8);
+  try managedFunction(ref m, L_UNKEYS, TY_VOID, all | all << 8 | word << 16);
+  try managedFunction(ref m, L_EXHAUSTED, TY_VOID, 0);
+  try managedFunction(ref m, L_INPUT_FILL, size, 0);
+  try managedFunction(ref m, L_INPUT_LINE, size, 0);
+  try managedFunction(ref m, L_INPUT_TAKE, text, size);
+  const fill: u64 = library(m, L_INPUT_FILL);
+  m[fill + F_USES] = USES_IN;
+  m[fill + F_HOST_ERROR] = ERROR_READ;
+  m[fill + F_THROWS] = 1 << ERROR_READ;
+}
+
+function managedFunction(m: ref u64[], name: u64, result: u64, parameters: u64): void throws Limit {
+  try hostFunction(ref m, name, 0, result, 0, 0, 0);
+  const f: u64 = library(m, name);
+  for (let rest: u64 = parameters; rest !== 0; rest = rest >> 8) {
+    try hostParameter(ref m, f, rest & 0xff);
+  }
+}
+
+// The program may need the library: it has a function or, after a dot, a method of Types-1, a
+// template, or an f64 to print.
+function needsLibrary(m: ref readonly u64[]): boolean {
+  let floats: boolean = false;
+  let prints: boolean = false;
+  let before: u64 = 0;
+  for (let token: u64 = m[G_TOKENS]; m[token] !== K_END; token += T_SIZE) {
+    const kind: u64 = m[token];
+    const name: u64 = m[token + T_VALUE];
+    if (kind === K_HEAD || (kind === K_NAME && (name === W_ARGS || (name >= W_READ_ALL && name <= W_PARSE)
+      || (before === P_DOT && name >= W_SQRT && name <= W_TO_FIXED)))) {
+      return true;
+    }
+    before = kind;
+    floats = floats || kind === KEYWORD + TY_F64 || kind === KW_NUMBER;
+    prints = prints || (kind === K_NAME && (name === W_PRINT || name === W_WRITE));
+  }
+  return floats && prints;
+}

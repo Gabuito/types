@@ -1,0 +1,415 @@
+=== T0203 campo readonly
+interface P { readonly name: string; age: u8; }
+function f(ref p: P): void { p.age = 1; p.§name = "Eva"; }
+=== T0203 push em readonly
+function f(a: readonly u8[]): void { §a.push(1); }
+=== T0203 elemento de readonly
+function f(ref a: readonly u8[]): void { §a[0] = 1; }
+=== T0203 campo de parâmetro sem ref, com correção
+interface P { age: u8; }
+function f(p: P): void { §p.age++; }
+=== T0203 variável que recebe parâmetro sem ref
+interface P { age: u8; }
+function f(p: P): void { const q = p; §q.age++; }
+=== T0203 alcançado por dois campos, com correção
+interface Q { n: u8; }
+interface P { q: Q; }
+function f(p: P): void { §p.q.n = 1; }
+=== T0203 variável que recebe o parâmetro depois da escrita
+interface P { age: u8; next: P | null; }
+function f(p: P, r: P): void { let q: P | null = null; let i: u8 = 0; while (i < 2) { if (q !== null) { §q.age = 1; } q = p; i++; } }
+=== T0203 elemento de for...of
+interface P { age: u8; }
+function f(all: P[]): void { for (const p of all) { §p.age = 1; } }
+=== T0203 método que altera em parâmetro sem ref, com correção
+function f(a: u8[]): void { §a.sort(); }
+=== T0203 pop em parâmetro sem ref, com correção
+function f(a: u8[]): void { §a.pop(); }
+=== T0203 reverse em parâmetro sem ref, com correção
+function f(a: u8[]): void { §a.reverse(); }
+=== T0203 fill em parâmetro sem ref, com correção
+function f(a: u8[]): void { §a.fill(1); }
+=== T0203 parâmetro sem ref passado com ref, com correção
+interface P { age: u8; }
+function g(ref p: P): void { p.age = 1; }
+function f(p: P): void { g(ref §p); }
+=== T0203 parâmetro por ??
+interface P { age: u8; }
+function f(p: P | null, ref r: P): void { const q = p ?? r; §q.age = 1; }
+=== T0203 parâmetro por ?:
+interface P { age: u8; }
+function f(p: P, ref r: P, c: boolean): void { const q = c ? r : p; §q.age = 1; }
+=== T0203 length é só de leitura
+function f(ref a: u8[]): void { a.§length = 3; }
+=== T0203 byte de string
+function f(s: string): void { §s[0] = 1; }
+=== T0203 variável de for...of
+function f(a: u8[]): void { for (const x of a) { §x = 1; } }
+=== ok parâmetro sem ref guardado, e o resultado de uma chamada
+interface P { age: u8; next: P | null; }
+function g(p: P): P { return p; }
+function f(p: P): P { const q = g(p); q.age = 1; const r: P = { age: 1, next: p }; r.age = 2; return r; }
+=== ok parâmetro sem ref pode mudar de valor
+interface P { age: u8; }
+function f(p: P): u8 { p = { age: 3 }; return p.age; }
+=== T0202 campo repetido na interface
+interface P { a: u8; §a: u8; }
+=== T0202 campo repetido no objeto
+interface P { a: u8; }
+function f(): P { return { a: 1, §a: 2 }; }
+=== T0202 interface e função de mesmo nome
+interface f { a: u8; }
+function §f(): void { }
+=== T0202 interface e classe de mesmo nome
+class A extends Error {}
+interface §A { a: u8; }
+=== T0201 tipo não declarado
+function f(a: §Person): void { }
+=== T0201 tipo não declarado em um campo
+interface P { a: u8; b: §Q | null; }
+=== T0302 const null com tipo que não aceita
+function f(): void { const s: string = §null; }
+=== T0302 texto mais número
+function f(): void { const s: string = "a" §+ 1; }
+=== T0302 texto de dois bytes em u8
+function f(): void { const c: u8 = §"ab"; }
+=== T0302 vetor gerenciado em ref readonly
+function sum(v: ref readonly f64[]): void { }
+function f(numbers: f64[]): void { sum(§numbers); }
+=== T0302 vetor gerenciado em ref
+function g(v: ref u8[]): void { }
+function f(ref a: u8[]): void { g(ref §a); }
+=== T0302 ref antes do nome de escalar
+function f(§ref n: u32): void { }
+=== T0302 ref antes do nome de string
+function f(§ref n: string): void { }
+=== T0302 own como campo
+interface P { a: §own u8[]; }
+=== T0302 u8[] como (u8 | null)[]
+function f(a: u8[]): (u8 | null)[] { return §a; }
+=== T0302 u8[][] como (readonly u8[])[]
+function f(a: u8[][]): (readonly u8[])[] { return §a; }
+=== T0302 readonly u8[] como u8[]
+function f(a: readonly u8[]): u8[] { return §a; }
+=== T0302 interfaces iguais são tipos diferentes
+interface P { a: u8; }
+interface Q { a: u8; }
+function f(p: P): Q { return §p; }
+=== T0302 free de vetor gerenciado
+function f(a: u8[]): void { free(§a); }
+=== T0302 free de objeto
+interface P { a: u8; }
+function f(a: P): void { free(§a); }
+=== T0302 for...of em string
+function f(s: string): void { for (const c of §s) { } }
+=== T0302 for...of em own
+function f(a: own u8[]): void { for (const c of §a) { } }
+=== T0302 comparar com null o que não é null
+function f(a: u8): boolean { return a §=== null; }
+=== T0302 comparar com null dentro do fato
+function f(a: u8 | null): void { if (a !== null) { if (a §=== null) { } } }
+=== T0302 comparar tipos diferentes
+function f(a: u8): boolean { return a §=== "ab"; }
+=== T0302 número com texto
+function f(): boolean { return 1 §=== "1"; }
+=== T0302 comparar vetores diferentes
+function f(a: u8[], b: u16[]): boolean { return a §=== b; }
+=== T0302 ordem entre objetos
+function f(a: u8[], b: u8[]): boolean { return a §< b; }
+=== T0302 comparação de own
+function f(a: ref u8[], b: ref u8[]): boolean { return a §=== b; }
+=== T0302 ! no que não pode ser null
+function f(a: u8): u8 { return §a!; }
+=== T0302 ?? no que não pode ser null
+function f(a: u8): u8 { return §a ?? 1; }
+=== T0302 ?? com outro tipo
+function f(a: u8 | null): u8 { return a ?? §"ab"; }
+=== T0302 indexOf com número negativo de outro tipo
+function f(s: string): boolean { return s.indexOf(§1) === null; }
+=== T0302 limite de slice que não é usize
+function f(s: string, i: u32): string { return s.slice(§i); }
+=== T0302 tamanho de Array que não é usize
+function f(i: u32): u8[] { return new Array<u8>(§i).fill(0); }
+=== T0302 objeto onde se espera string
+function f(): void { const s: string = §{ a: 1 }; }
+=== T0302 [] onde se espera string
+function f(): void { const s: string = §[]; }
+=== T0302 elemento de outro tipo
+function f(a: u8, b: u16): void { const v = [a, §b]; }
+=== T0102 parse de string
+function f(s: string): void { const v = parse<§string>(s); }
+=== T0302 parse de boolean
+function f(s: string): void { const v = §parse<boolean>(s); }
+=== T0302 Math.sqrt de inteiro
+function f(a: u32): void { const v = Math.sqrt(§a); }
+=== T0302 Math.min de tipos diferentes
+function f(a: u32, b: u8): void { const v = Math.§min(a, b); }
+=== T0302 Math.abs de texto
+function f(a: string): void { const v = Math.abs(§a); }
+=== T0302 objeto em modelo de texto
+function f(a: u8[]): string { return `${§a}`; }
+=== T0302 print de objeto
+function f(a: u8[]): void { print(§a); }
+=== T0302 switch de f64
+function f(a: f64): void { switch (§a) { default: } }
+=== T0302 switch de boolean
+function f(a: boolean): void { switch (§a) { default: } }
+=== T0302 case de outro tipo
+function f(a: string): void { switch (a) { case §1: break; default: } }
+=== T0303 case que não cabe
+function f(a: u8): void { switch (a) { case §256: break; default: } }
+=== T0303 indexOf comparado com -1
+function f(s: string): void { if (s.indexOf("x") === §-1) { } }
+=== T0304 [] sem contexto
+function f(): void { const a = §[]; }
+=== T0304 null sem contexto
+function f(): void { const a = §null; }
+=== T0304 objeto sem contexto
+function f(): void { const a = §{ b: 1 }; }
+=== T0304 vetor só de números
+function f(): void { const a = §[1, 2]; }
+=== T0304 vetor só de null
+function f(): void { const a = §[null, 1]; }
+=== T0304 número em modelo
+function f(): string { return `${§1}`; }
+=== T0304 null === null
+function f(): boolean { return §null === null; }
+=== T0305 argumentos de método
+function f(s: string): void { s.§split(); }
+=== T0305 argumentos demais em método
+function f(s: string): void { s.§trim(1); }
+=== T0305 argumentos de Math
+function f(a: f64): void { const b = Math.§max(a); }
+=== T0305 argumentos de readAll
+function f(): void { try §readAll(1); }
+=== T0310 posição que pode ser null
+function f(s: string): void { const n = s.indexOf("x"); print(s.slice(0, §n)); }
+=== T0310 campo depois de comparado
+interface Node { next: Node | null; value: u8; }
+function f(node: Node): void { if (node.next !== null) { print(§node.next.value); } }
+=== T0310 variável do laço depois de avançar
+interface Person { next: Person | null; name: string; }
+function find(): Person | null { return null; }
+export function main(): void uses io.out { let x: Person | null = find(); while (x !== null) { x = x.next; print(§x.name); } }
+=== T0310 soma
+function f(a: u8 | null): u8 { return 1 + §a; }
+=== T0310 menos
+function f(a: i8 | null): i8 { return -§a; }
+=== T0310 condição
+function f(a: boolean | null): void { if (§a) { } }
+=== T0310 print
+function f(a: u8 | null): void { print(§a); }
+=== T0310 conversão
+function f(a: u8 | null): u16 { return u16(§a); }
+=== T0310 comparação de ordem
+function f(a: u8 | null): boolean { return §a < 3; }
+=== T0310 length
+function f(a: string | null): usize { return §a.length; }
+=== T0310 índice
+function f(a: u8[] | null): u8 { return §a[0]; }
+=== T0310 método
+function f(a: string | null): string { return §a.trim(); }
+=== T0310 for...of
+function f(a: u8[] | null): void { for (const x of §a) { } }
+=== T0310 modelo de texto
+function f(a: u8 | null): string { return `x${§a}`; }
+=== T0310 atribuição composta
+function f(a: u8 | null): void { §a += 1; }
+=== T0310 campo com atribuição composta
+interface P { a: u8 | null; }
+function f(ref p: P): void { §p.a += 1; }
+=== T0310 return
+function f(a: u8 | null): u8 { return §a; }
+=== T0310 fato perdido no laço
+function f(a: u8 | null, c: boolean): void { if (a === null) { return; } while (c) { print(§a); a = null; } }
+=== T0310 fato perdido no catch
+class E extends Error {}
+function g(): void { throw new E(); }
+function f(a: u8 | null): void { if (a === null) { return; } try { a = null; try g(); } catch (e) { switch (e.kind) { case "E": print(§a); } } }
+=== T0310 fato só em um ramo
+function f(a: u8 | null, c: boolean): void { if (c && a !== null) { } else { print(§a); } }
+=== T0310 || não dá fato
+function f(a: u8 | null, c: boolean): void { if (c || a !== null) { print(§a); } }
+=== T0310 fato do switch
+function f(a: u8 | null, n: u8): void { switch (n) { case 1: a = 1; break; default: } print(§a); }
+=== T0310 break antes de saber
+function f(a: u8 | null, c: boolean): void { while (a === null) { if (c) { break; } a = 1; } print(§a); }
+=== ok fatos
+function u(a: u8): void { }
+function f(a: u8 | null, b: u8 | null, c: boolean): void {
+  if (a !== null && b !== null) { u(a + b); }
+  if (a === null || b === null) { return; }
+  u(a); u(b);
+  a = null;
+  a = 3; u(a);
+  while (c) { u(b); if (c) { continue; } }
+  const d = c ? a : 1; u(d);
+}
+function g(a: u8 | null): void { while (a === null) { a = 1; } u(a); }
+function h(a: u8 | null): void { if (!(a !== null)) { return; } u(a); }
+function i(a: u8 | null): u8 { return a !== null ? a : 0; }
+function j(a: u8 | null, c: boolean): void { if (c) { a = 1; } else { a = 2; } u(a); }
+function k(a: u8 | null): void { for (let i: u8 = 0; a !== null && i < 3; i += a) { u(a); } }
+function l(a: u8 | null, n: u8): void { switch (n) { case 1: a = 1; break; case 2: return; default: a = 2; } u(a); }
+function m(a: u8 | null, c: boolean): void { if (a === null) { return; } while (c) { const b: u8 | null = null; { let a: u8 | null = 1; a = null; } u(a); } }
+=== T0311 campo que não existe no objeto
+interface Person { name: string; age: u8; }
+function f(): void { const p: Person = { name: "Ana", age: 3, §city: "Rio" }; }
+=== T0311 campo que não existe
+interface P { a: u8; }
+function f(p: P): u8 { return p.§b; }
+=== T0311 método que não existe em string
+function f(s: string): void { s.§push(1); }
+=== T0311 método que não existe em vetor
+function f(s: u8[]): void { s.§trim(); }
+=== T0311 join fora de string[]
+function f(s: u8[]): void { s.§join(","); }
+=== T0311 sort de objetos
+function f(ref s: u8[][]): void { s.§sort(); }
+=== T0311 indexOf de objetos
+function f(s: u8[][]): void { s.§indexOf([]); }
+=== T0311 Math.PI
+function f(): void { const a = Math.§PI; }
+=== T0311 Math que não existe
+function f(a: f64): void { const b = Math.§sin(a); }
+=== T0311 toFixed de inteiro
+function f(a: u8): void { const b = a.§toFixed(1); }
+=== T0312 campo ausente
+interface Person { name: string; age: u8; }
+function f(): void { const p: Person = §{ name: "Ana" }; }
+=== T0313 case repetido
+function f(a: u8): void { switch (a) { case 1: break; case 97: break; case §"a": break; default: } }
+=== T0313 case repetido, em string
+function f(a: string): void { switch (a) { case "x": case "y": break; case §"x": break; default: } }
+=== T0417 falta a marca
+interface Person { age: u8; }
+function birthday(ref person: Person): void { person.age++; }
+function f(ref ana: Person): void { birthday(§ana); }
+=== T0418 marca que sobra
+interface Person { age: u8; }
+function describe(person: Person): void { }
+function f(ref ana: Person): void { describe(§ref ana); }
+=== T0418 marca em método
+function f(ref a: u8[][], ref b: u8[]): void { a.push(§ref b); }
+=== T0418 marca em print
+function f(a: string): void { print(§ref a); }
+=== ok marca em campo e elemento
+interface P { age: u8; next: P[]; }
+function g(ref p: P): void { p.age++; }
+function f(ref p: P): void { g(ref p); g(ref p.next[0]); g(ref p.next[0].next[1]); }
+=== T0506 case sem fim
+function f(a: u8): void { switch (a) { §case 1: print(a); case 2: break; default: } }
+=== T0507 switch sem default
+function f(n: u8): u8 { §switch (n) { case 1: return 1; } return 0; }
+=== T0503 try em método
+function f(s: string): void { const a = §try s.trim(); }
+=== T0501 readLine sem try
+function f(): void { const a = §readLine(); }
+=== T0502 readText em função exportada
+export function f(): string uses fs.read { return try §readText("a"); }
+=== T0502 writeText em função exportada
+export function f(): void uses fs.write { try §writeText("a", "b"); }
+=== T0601 readAll sem uses
+export function f(): string throws ReadFailed { return try §readAll(); }
+=== T0601 args sem uses
+export function f(): string[] { return §args(); }
+=== T0601 readText sem uses
+export function f(): string throws ReadFailed { return try §readText("a"); }
+=== T0601 writeText sem uses
+export function f(): void throws WriteFailed { try §writeText("a", "b"); }
+=== T0306 switch que nem sempre devolve
+function §f(n: u8): u8 { switch (n) { case 1: return 1; default: } }
+=== T0102 ?? com ||
+function f(a: boolean | null, b: boolean): boolean { return a ?? b §|| b; }
+=== T0102 || com ??
+function f(a: boolean | null, b: boolean): boolean { return b || a §?? b; }
+=== ok ?? com parênteses
+function f(a: boolean | null, b: boolean): boolean { return (a ?? b) || b; }
+=== T0102 readonly sem vetor
+function f(a: readonly u8§): void { }
+=== T0102 interface como nome
+function f(§interface: u8): void { }
+=== T0102 null como nome
+function f(): void { const §null: u8 = 1; }
+=== T0102 default como nome
+function §default(): void { }
+=== T0102 extends em interface
+interface A §extends B { }
+=== T0102 campo opcional
+interface A { a§?: u8; }
+=== T0102 espalhamento
+function f(a: u8[]): u8[] { return [§...a]; }
+=== T0102 ?.
+function f(a: string | null): void { const b = a?§.length; }
+=== T0101 modelo sem fim
+function f(): void { const a = §`abc; }
+=== T0101 escape de modelo em string
+function f(): void { const a = §"\$"; }
+=== ok nomes que só têm significado no lugar deles
+interface P { interface: u8; null: u8; for: u8; of: u8; }
+function of(Array: u8, max: u8, parse: u8): u8 { const args = Array; const Math = max; return parse < args ? Math : args; }
+function parse(a: u8): u8 { return a; }
+function readAll(): u8 { return parse(1); }
+function trim(p: P): u8 { return p.interface + p.null + p.for + p.of + readAll(); }
+=== T0501 checked sem try
+function f(a: u32): u32 { return §checked(a + a); }
+=== T0508 checked sem conta que falhe
+function f(a: u32, b: i32): void { try { const c = try §checked(a & a); } catch (e) { switch (e.kind) { case "Overflow": break; } } }
+=== T0508 checked só com conversão que cabe
+function f(a: u32, b: i32): void { try { const c = try §checked(u64(a)); } catch (e) { switch (e.kind) { case "Overflow": break; } } }
+=== T0508 checked só com contas de f64
+function f(a: f64): f64 throws Overflow { return try §checked(a * a); }
+=== T0504 divisão com sinal também pode estourar
+function f(b: i32): void { try { const c = try checked(b / b); } catch (e) { §switch (e.kind) { case "DivisionByZero": break; } } }
+=== T0505 divisão sem sinal não estoura
+function f(a: u32): void { try { const c = try checked(a / a); } catch (e) { switch (e.kind) { case "DivisionByZero": break; case §"Overflow": break; } } }
+=== T0502 erro de checked não declarado
+function f(a: u32): u32 throws Overflow { const c: u8 = try §checked(u8(a) + 1); return u32(c); }
+=== T0305 checked com dois argumentos
+function f(a: u32): u32 throws Overflow { return try §checked(a + 1, a); }
+=== T0305 checked vazio
+function f(): u32 throws Overflow { return try §checked(); }
+=== T0102 atribuição em checked
+function f(a: u32): void throws Overflow { let t: u32 = a; try checked(t §+= 1); }
+=== T0503 try dentro de checked em função que não lança
+function g(a: u32): u32 { return a; }
+function f(a: u32): u32 throws Overflow { return try checked(a + §try g(a)); }
+=== T0302 tipo de checked
+function f(a: u32): u8 throws Overflow { return §try checked(a + 1); }
+=== ok checked
+class DivisionByZero extends Error {}
+function f(a: u32, b: i32): u32 throws DivisionByZero { return try checked(a / a); }
+function g(a: u32, b: i32): i32 throws Overflow | DivisionByZero | OutOfRange { try checked(a + 1); throw new Overflow(); }
+function h(a: u32): u8 throws Overflow | OutOfRange { const s: u8 = try checked(u8(a) << 1); return try checked(s + 1); }
+function i(a: u32): u32 throws Overflow | DivisionByZero { return try checked(a + try checked(a % a)); }
+=== ok checked como nome do programa
+function checked(a: u32): u32 { return a & 1; }
+function f(Overflow: u32): u32 { return checked(Overflow); }
+=== T0302 marca em elemento de vetor emprestado
+function g(a: ref u8[]): void { }
+function f(a: ref u8[]): void { g(ref §a[0]); }
+=== T0417 marca ausente em elemento
+interface P { age: u8; }
+function g(ref p: P): void { p.age = 1; }
+function f(ref all: P[]): void { g(§all[(0)]); }
+=== T0417 marca ausente em campo
+interface P { all: u8[]; }
+function g(ref a: u8[], n: u8): void { a.push(n); }
+function f(ref p: P): void { g(§p.all, 1); }
+=== T0417 vetor gerenciado entre parênteses
+function g(ref a: u8[]): void { a.push(1); }
+function f(ref a: u8[]): void { g(§( (a) )); }
+=== T0417 valor que não é variável, sem correção
+function g(ref a: u8[]): void { a.push(1); }
+function f(): void { g(§[1]); }
+=== T0417 escolha entre dois, sem correção
+function g(ref a: u8[]): void { a.push(1); }
+function f(ref a: u8[], ref b: u8[], c: boolean): void { g(§(c ? a : b)); }
+=== T0418 marca em parâmetro só de leitura
+interface P { age: u8; }
+function g(p: P): u8 { return p.age; }
+function f(ref p: P): u8 { return g(§ref p); }
+=== T0418 marca em push
+function f(ref a: u8[], n: u8): void { a.push(§ref n); }
+=== T0418 marca em toFixed
+function f(a: f64, n: usize): string { return a.toFixed(§ref n); }

@@ -136,8 +136,9 @@ function lex(m: ref u64[], s: ref u8[], from: u64, end: u64): void throws Reject
       pos += 2;
       continue;
     }
-    if (startsName(c)) {
+    if (startsName(c) || (c === 35 && m[G_IN_LIBRARY] !== 0)) {
       const start: u64 = pos;
+      pos++;
       while (continuesName(s[pos])) {
         pos++;
       }
@@ -147,13 +148,37 @@ function lex(m: ref u64[], s: ref u8[], from: u64, end: u64): void throws Reject
     } else if (isDigit(c)) {
       pos = try lexNumber(ref m, s, token, pos);
     } else if (c === 34) {
-      pos = try lexString(ref m, ref s, token, pos, end);
+      pos = try lexText(ref m, ref s, token, pos + 1, end, K_STRING);
+    } else if (c === 96 || (c === 125 && closesHole(m))) {
+      if (c === 96) {
+        if (m[G_TEMPLATES] >= MAX_TEMPLATES) {
+          try limit(ref m, LIMIT_TEMPLATES);
+        }
+        m[G_TEMPLATES] += 1;
+        m[G_BRACES + m[G_TEMPLATES] - 1] = 0;
+      }
+      const start: u64 = pos;
+      pos = try lexText(ref m, ref s, token, pos + 1, end, c === 96 ? K_HEAD : K_MIDDLE);
+      for (let i: u64 = start; i < pos; i++) { // a template may have many lines
+        if (s[i] === 10) {
+          line++;
+          lineStart = i + 1;
+        }
+      }
     } else {
       const found: u64 = punctuation(c, s[pos + 1], s[pos + 2]);
       if (found === 0) {
         try badToken(ref m, token);
       }
       m[token + T_KIND] = found & 0xff;
+      if (m[G_TEMPLATES] > 0) {
+        const braces: u64 = G_BRACES + m[G_TEMPLATES] - 1;
+        if (c === 123) {
+          m[braces] += 1;
+        } else if (c === 125) {
+          m[braces] -= 1;
+        }
+      }
       pos += found >> 8;
     }
     m[token + T_LEN] = pos - m[token + T_POS];
@@ -176,7 +201,7 @@ function punctuation(a: u8, b: u8, c: u8): u64 {
   if (a === 93) { return 0x100 | P_RBRACKET; }
   if (a === 123) { return 0x100 | P_LBRACE; }
   if (a === 125) { return 0x100 | P_RBRACE; }
-  if (a === 63) { return 0x100 | P_QUESTION; }
+  if (a === 63) { return b === 63 ? 0x200 | P_COALESCE : 0x100 | P_QUESTION; }
   if (a === 126) { return 0x100 | P_TILDE; }
   if (a === 61) { return equals && c === 61 ? 0x300 | P_EQ : 0x100 | P_ASSIGN; }
   if (a === 33) { return equals && c === 61 ? 0x300 | P_NE : 0x100 | P_NOT; }
@@ -199,19 +224,34 @@ function punctuation(a: u8, b: u8, c: u8): u64 {
   return 0;
 }
 
-// Reads the string that starts at pos and returns the position after it. Its decoded text goes
-// to the end of s.
-function lexString(m: ref u64[], s: ref u8[], token: u64, start: u64, end: u64): u64 throws Rejected {
-  let pos: u64 = start + 1;
+// A closing brace here ends an expression inside a template.
+function closesHole(m: ref readonly u64[]): boolean {
+  return m[G_TEMPLATES] > 0 && m[G_BRACES + m[G_TEMPLATES] - 1] === 0;
+}
+
+// Reads a string, or the part of a template up to its next expression or its end, and returns
+// the position after it. The decoded text goes to the end of s. Kind is K_STRING, K_HEAD for
+// the start of a template or K_MIDDLE for what follows an expression.
+function lexText(m: ref u64[], s: ref u8[], token: u64, start: u64, end: u64, kind: u64): u64 throws Rejected {
+  const template: boolean = kind !== K_STRING;
+  let pos: u64 = start;
   let to: u64 = m[G_TEXT_END];
-  m[token + T_KIND] = K_STRING;
+  let hole: boolean = false;
   m[token + T_VALUE] = to;
-  while (s[pos] !== 34) {
+  while (s[pos] !== (template ? 96 : 34)) {
     let c: u8 = s[pos];
-    if (pos >= end || c === 10 || c === 13) {
+    if (pos >= end || (!template && (c === 10 || c === 13))) {
       try badToken(ref m, token);
     }
+    if (template && c === 36 && s[pos + 1] === 123) {
+      hole = true;
+      pos++;
+      break;
+    }
     pos++;
+    if (template && c === 13 && s[pos] === 10) {
+      continue; // a line ends in LF, whatever the file has
+    }
     if (c === 92) {
       c = s[pos];
       pos++;
@@ -231,7 +271,7 @@ function lexString(m: ref u64[], s: ref u8[], token: u64, start: u64, end: u64):
         }
         c = u8(high * 16 + low);
         pos += 2;
-      } else if (c !== 92 && c !== 34) {
+      } else if (c !== 92 && c !== 34 && (!template || (c !== 96 && c !== 36))) {
         try badToken(ref m, token);
       }
     }
@@ -239,7 +279,12 @@ function lexString(m: ref u64[], s: ref u8[], token: u64, start: u64, end: u64):
     to++;
   }
   m[token + T_F64] = to - m[token + T_VALUE];
-  m[G_TEXT_END] = to;
+  m[token + T_FLAG] = u64(s[m[token + T_VALUE]]);
+  m[G_TEXT_END] = to + 1; // text may be empty, and its first byte is always read
+  if (template && !hole) {
+    m[G_TEMPLATES] -= 1;
+  }
+  m[token + T_KIND] = !template ? K_STRING : hole ? kind : kind === K_HEAD ? K_TEXT : K_TAIL;
   return pos + 1;
 }
 

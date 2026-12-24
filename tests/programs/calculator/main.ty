@@ -1,0 +1,138 @@
+interface Node {
+  readonly operator: string; // vazio em um número
+  readonly amount: f64;
+  readonly left: Node | null;
+  readonly right: Node | null;
+}
+
+interface Parser {
+  readonly text: string;
+  at: usize;
+  failed: boolean;
+}
+
+function peek(parser: Parser): string {
+  let at = parser.at;
+  while (at < parser.text.length && parser.text[at] === " ") {
+    at++;
+  }
+  return parser.text.slice(at, at + 1);
+}
+
+function advance(ref parser: Parser): void {
+  while (parser.text[parser.at] === " ") {
+    parser.at++;
+  }
+  parser.at++;
+}
+
+function leaf(amount: f64): Node {
+  return { operator: "", amount, left: null, right: null };
+}
+
+function isDigit(c: u8): boolean {
+  return (c >= "0" && c <= "9") || c === ".";
+}
+
+function primary(ref parser: Parser): Node {
+  const next = peek(parser);
+  if (next === "(") {
+    advance(ref parser);
+    const inside = sum(ref parser);
+    if (peek(parser) === ")") {
+      advance(ref parser);
+    } else {
+      parser.failed = true;
+    }
+    return inside;
+  }
+  if (next === "-") {
+    advance(ref parser);
+    return { operator: "-", amount: 0.0, left: leaf(0.0), right: primary(ref parser) };
+  }
+  while (parser.at < parser.text.length && parser.text[parser.at] === " ") {
+    parser.at++;
+  }
+  const start = parser.at;
+  while (parser.at < parser.text.length && isDigit(parser.text[parser.at])) {
+    parser.at++;
+  }
+  const amount = parse<f64>(parser.text.slice(start, parser.at));
+  if (amount === null) {
+    parser.failed = true;
+  }
+  return leaf(amount ?? 0.0);
+}
+
+function product(ref parser: Parser): Node {
+  let left = primary(ref parser);
+  while (!parser.failed && (peek(parser) === "*" || peek(parser) === "/")) {
+    const operator = peek(parser);
+    advance(ref parser);
+    left = { operator, amount: 0.0, left, right: primary(ref parser) };
+  }
+  return left;
+}
+
+function sum(ref parser: Parser): Node {
+  let left = product(ref parser);
+  while (!parser.failed && (peek(parser) === "+" || peek(parser) === "-")) {
+    const operator = peek(parser);
+    advance(ref parser);
+    left = { operator, amount: 0.0, left, right: product(ref parser) };
+  }
+  return left;
+}
+
+function evaluate(node: Node | null): f64 {
+  if (node === null) {
+    return 0.0;
+  }
+  if (node.operator === "") {
+    return node.amount;
+  }
+  const left = evaluate(node.left);
+  const right = evaluate(node.right);
+  switch (node.operator) {
+    case "+":
+      return left + right;
+    case "-":
+      return left - right;
+    case "*":
+      return left * right;
+    default:
+      return left / right;
+  }
+}
+
+function calculate(text: string): f64 | null {
+  const parser: Parser = { text, at: 0, failed: false };
+  const tree = sum(ref parser);
+  return parser.failed || peek(parser) !== "" ? null : evaluate(tree);
+}
+
+// 2: a entrada não pôde ser lida
+export function main(): 0 | 2 uses io.in, io.out {
+  try {
+    const text = try readAll();
+    if (text !== "") {
+      for (const line of text.trim().split("\n")) {
+        const result = calculate(line);
+        print(result === null ? `${line} = inválida` : `${line} = ${result}`);
+      }
+      return 0;
+    }
+    let total: f64 = 0.0;
+    for (let i: u32 = 1; i <= 100000; i++) {
+      const result = calculate(`(${i} + 2.5) * 3 - ${i % 7} / (1 + ${i % 5}) - -(4 * ${i % 11})`);
+      total += result ?? 0.0;
+    }
+    print(total);
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return 2;
+    }
+  }
+}

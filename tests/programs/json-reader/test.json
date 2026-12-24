@@ -1,0 +1,17 @@
+{
+  "proves": "Leitura recursiva, null e erros com posição",
+  "cases": [
+    { "name": "base", "exit": 0, "stdout": "60000 itens, soma 30050535.57\n{\"id\":7,\"nome\":\"item \\\"505\\\"\",\"preço\":165.05,\"marcas\":[true,null,\"é\"]}\n4588487 bytes\n" },
+    { "name": "document", "stdin": "{\"a\": [1, -2.5, 3e3, []], \"b\": {}, \"ç\": \"x\\n\\\"\\\\\\/\\t\"}\n", "exit": 0, "stdout": "{\"a\":[1,-2.5,3000,[]],\"b\":{},\"ç\":\"x\\n\\\"\\\\/\\t\"}\n" },
+    { "name": "scalar", "stdin": " true ", "exit": 0, "stdout": "true\n" },
+    { "name": "missing", "stdin": "{\"a\" 1}", "exit": 1, "stdout": "faltou ':' na posição 5\n" },
+    { "name": "endless", "stdin": "[\"abc", "exit": 1, "stdout": "texto sem fim na posição 5\n" },
+    { "name": "escape", "stdin": "\"\\q\"", "exit": 1, "stdout": "escape desconhecido na posição 2\n" },
+    { "name": "extra", "stdin": "[1] 2", "exit": 1, "stdout": "sobrou texto na posição 4\n" },
+    { "name": "word", "stdin": "[1, nada]", "exit": 1, "stdout": "valor inválido na posição 4\n" },
+    { "name": "comma", "stdin": "[1,]", "exit": 1, "stdout": "valor inválido na posição 3\n" },
+    { "name": "open", "stdin": "[1", "exit": 1, "stdout": "faltou ']' na posição 2\n" }
+  ],
+  "benchmark": true,
+  "allocates": false
+}

@@ -13,6 +13,7 @@ const MSG_OPERAND: u64 = 4;
 const MSG_PAIR: u64 = 5;
 const MSG_NUMBER: u64 = 6;
 const MSG_MAIN: u64 = 7;
+const MSG_ONLY: u64 = 8;
 
 const LIMIT_MEMORY: u64 = 1;
 const LIMIT_NAMES: u64 = 2;
@@ -23,6 +24,9 @@ const LIMIT_OWN: u64 = 6;
 const LIMIT_FUNCTION: u64 = 7;
 const LIMIT_EXPRESSION: u64 = 8;
 const LIMIT_PROGRAM: u64 = 9;
+const LIMIT_TYPES: u64 = 10;
+const LIMIT_NULLS: u64 = 11;
+const LIMIT_TEMPLATES: u64 = 12;
 
 // Words of zeros that are never released.
 function take(m: ref u64[], size: u64): u64 throws Limit {
@@ -69,7 +73,8 @@ function rejectToken(m: ref u64[], code: u64): void throws Rejected {
 function rejectNode(m: ref u64[], code: u64, node: u64): void throws Rejected {
   const kind: u64 = m[node + N_KIND];
   const at: u64 = m[node + N_AT];
-  if (kind === E_NAME || kind === E_CALL || kind === S_DECLARE || kind === S_THROW) {
+  if (kind === E_NAME || kind === E_CALL || kind === S_DECLARE || kind === S_THROW
+    || kind === E_FIELD || kind === E_METHOD || kind === S_FIELD || kind === E_MATH) {
     const name: u64 = m[node + N_VALUE];
     try rejectName(ref m, code, at, name);
   }

@@ -1,0 +1,500 @@
+# Programas de Types-1, no formato de programs.txt. Rodam também com TYPES_GC_STRESS=1.
+=== textos
+function show(x: usize | null): string { return x === null ? "null" : `${x}`; }
+export function main(): void uses io.out {
+  const s = "banana";
+  print(s.slice(1, 3)); print(s.slice(2)); print(s.slice(0, 100)); print(s.slice(4, 2).length); print(s.slice(9).length);
+  print(show(s.indexOf("an"))); print(show(s.indexOf("an", 2))); print(show(s.indexOf("x"))); print(show(s.indexOf("", 6))); print(show(s.indexOf("", 7)));
+  print(s.includes("nan")); print(s.includes("nab")); print(s.startsWith("ban")); print(s.startsWith("banana!")); print(s.endsWith("ana")); print(s.endsWith("anb")); print(s.endsWith(""));
+  print("a,b,,c,".split(",").join("|")); print("abc".split("").join("-")); print("".split(",").length); print("".split("").length); print("aXXbXXX".split("XX").join("."));
+  print(`[${" \t x y \r\n".trim()}]`); print(`[${"   ".trim()}]`); print("Olá, Mundo".toUpperCase()); print("OLÁ zZ[@".toLowerCase());
+  print("ab".repeat(3)); print("ab".repeat(0).length); print("".repeat(5).length);
+  print("7".padStart(3, "0")); print("7".padStart(8, "abc")); print("7".padStart(3)); print(`${"7".padEnd(4)}|`); print("7".padEnd(8, "xyz")); print("1234".padStart(2, "0")); print("a".padEnd(9, ""));
+  print("a.b.c".replaceAll(".", "->")); print("aaa".replaceAll("aa", "b")); print("abc".replaceAll("", "x")); print("abc".replaceAll("z", "x")); print("aXbX".replaceAll("X", ""));
+  print("ção".length); print(s[0]); print(s === "ban" + "ana"); print(s !== "banan"); print("a" < "b"); print("ab" < "a"); print("" <= ""); print("b" >= "abc"); print("a" > "A");
+  let t = ""; for (let i: u32 = 0; i < 5; i++) { t += `${i},`; } print(t);
+  const f: f64 = 2.5; print(`${true} ${false} ${f} ${-7 + i8(3)} ${u8(255)}`); print(f.toFixed(2)); print((f * 1e21).toFixed(2)); write(f); write("\n");
+  print(`linha
+dois \`x\` \${y} "z"`);
+  const c: u8 = "a"; print(c); print(s[1] === "a"); print(s[1] - "0"); print("abc"[1]); print("0" <= s[0] && s[0] <= "z");
+  print(f64(3)); print(-0.0 * f); print(f / 0.0); print(textOf("xyz")); 
+}
+--- 0
+an
+nana
+banana
+0
+0
+1
+3
+null
+6
+null
+true
+false
+true
+false
+true
+false
+true
+a|b||c|
+a-b-c
+1
+0
+a.b.X
+[x y]
+[]
+OLá, MUNDO
+olÁ zz[@
+ababab
+0
+0
+007
+abcabca7
+  7
+7   |
+7xyzxyzx
+1234
+a
+a->b->c
+ba
+abc
+abc
+ab
+5
+98
+true
+true
+true
+false
+true
+true
+true
+0,1,2,3,4,
+true false 2.5 -4 255
+2.50
+2.5e+21
+2.5
+linha
+dois `x` ${y} "z"
+97
+true
+49
+98
+true
+3
+0
+Infinity
+xyz
+=== igualdade de textos e print de f64
+function same(a: string, b: string): u32 { return (a === b ? 1 : 0) + (a !== b ? 10 : 0); }
+function join(a: string, n: u32): string { let r = ""; for (let i: u32 = 0; i < n; i++) { r += a; } return r; }
+export function main(): void uses io.out {
+  const empty = join("x", 0);
+  print(`${same("", "")} ${same(empty, "")} ${same("", "a")} ${same("a", "")}`);
+  print(`${same("abc", join("abc", 1))} ${same("abc", "abd")} ${same("abc", "xbc")} ${same("abc", "ab")} ${same("ab", "abc")} ${same("a", "A")}`);
+  const long = join("0123456789", 7);
+  print(`${same(long, join("0123456789", 7))} ${same(long, long + "0")} ${same(long + "a", long + "b")} ${same("a" + long, "b" + long)}`);
+  print(`${same("a\0b", "a\0b")} ${same("a\0b", "a\0c")} ${same("a\0", "a")} ${same("\xc3\xa9", "e")}`);
+  const zero: f64 = 0.0;
+  const one: f64 = 1.0;
+  print(zero); print(-zero); print(`${1.0 / -zero} ${-zero}`);
+  print(zero / zero); print(one / zero); print(-one / zero);
+  const big: f64 = 1.7976931348623157e308; print(big); print(-big);
+  const small: f64 = 5e-324; print(small); print(-small);
+  const normal: f64 = 2.2250738585072014e-308; print(normal);
+  const a: f64 = 1e21; print(a); const b: f64 = 999999999999999900000.0; print(b);
+  const c: f64 = 0.000001; print(c); const d: f64 = 0.0000001; print(d);
+  const e: f64 = 9007199254740993.0; print(e); const f: f64 = 0.1; print(f + 0.2);
+  print(one);
+}
+--- 0
+1 1 10 10
+1 10 10 10 10 10
+1 10 10 10
+1 10 10 10
+0
+0
+-Infinity 0
+NaN
+Infinity
+-Infinity
+1.7976931348623157e+308
+-1.7976931348623157e+308
+5e-324
+-5e-324
+2.2250738585072014e-308
+1e+21
+999999999999999900000
+0.000001
+1e-7
+9007199254740992
+0.30000000000000004
+1
+=== objetos e null
+interface Node { value: u32; next: Node | null; tag: string; big: u64 | null; ratio: f64; readonly id: i8; on: boolean; list: u16[]; }
+interface Pair { a: u64 | null; b: f64 | null; c: i32 | null; d: boolean | null; e: string | null; f: u8 | null; g: i64 | null; h: i16 | null; }
+function make(v: u32): Node { return { tag: `n${v}`, value: v, next: null, big: null, ratio: f64(v) / 2.0, id: -5, on: v % 2 === 0, list: [u16(v), 9] }; }
+function sum(first: Node | null): u32 { let total: u32 = 0; let n = first; while (n !== null) { total += n.value; n = n.next; } return total; }
+function show(p: Pair): void uses io.out {
+  const a = p.a; const b = p.b; const c = p.c; const d = p.d; const e = p.e; const f = p.f; const g = p.g; const h = p.h;
+  print(`${a === null ? "null" : `${a}`} ${b === null ? "null" : `${b}`} ${c === null ? "null" : `${c}`} ${d === null ? "null" : `${d}`} ${e ?? "null"} ${f === null ? "null" : `${f}`} ${g === null ? "null" : `${g}`} ${h === null ? "null" : `${h}`}`);
+}
+function same(x: u64 | null, y: u64 | null): boolean { return x === y; }
+function samef(x: f64 | null, y: f64 | null): boolean { return x === y; }
+export function main(): void uses io.out {
+  const a = make(1); const b = make(2); a.next = b; b.next = make(3);
+  print(sum(a)); print(a.next!.tag); print(a.next!.next!.ratio); a.value += 10; a.value++; print(a.value); a.tag += "!"; print(a.tag); print(a.id); print(b.on); a.list.push(7); print(a.list.length); print(a.list[2]); a.list[0] += 100; print(a.list[0]);
+  print(a.big === null); a.big = 18446744073709551615; print(a.big!); a.big = 5; print(a.big ?? 0); print(a.big === 5); a.ratio *= 3.0; print(a.ratio);
+  show({ a: null, b: null, c: null, d: null, e: null, f: null, g: null, h: null });
+  show({ a: 0, b: 0.0, c: 0, d: false, e: "", f: 0, g: 0, h: 0 });
+  show({ a: 18446744073709551615, b: -1.5, c: -2147483648, d: true, e: "x", f: 255, g: -9223372036854775808, h: -32768 });
+  show({ a: 9223372036854775808, b: 1e300, c: 2147483647, d: true, e: "x", f: 1, g: 9223372036854775807, h: -1 });
+  show({ a: 9223372036854775807, b: 1e300, c: -1, d: true, e: "x", f: 1, g: 4611686018427387904, h: 1 });
+  show({ a: 1, b: 1.0, c: -1, d: true, e: "x", f: 1, g: -4611686018427387905, h: 1 });
+  const big: u64 = 1 << 63;
+  print(same(big, big)); print(same(big, null)); print(same(null, null)); print(same(3, 3)); print(same(3, 4)); print(same(big, big + 1)); const nan: f64 = 0.0 / 0.0; print(samef(nan, nan)); print(samef(null, nan)); print(samef(null, null)); print(samef(0.0, -0.0));
+  print(a === a); print(a === b); print(a.next === b); print(a.next !== null && a.next === make(2));
+}
+--- 0
+6
+n2
+1.5
+12
+n1!
+-5
+true
+3
+7
+101
+true
+18446744073709551615
+5
+true
+1.5
+null null null null null null null null
+0 0 0 false  0 0 0
+18446744073709551615 -1.5 -2147483648 true x 255 -9223372036854775808 -32768
+9223372036854775808 1e+300 2147483647 true x 1 9223372036854775807 -1
+9223372036854775807 1e+300 -1 true x 1 4611686018427387904 1
+1 1 -1 true x 1 -4611686018427387905 1
+true
+false
+true
+true
+false
+false
+false
+false
+true
+true
+true
+false
+true
+false
+=== vetores e Math
+function line(a: readonly i32[]): string { let s = "["; for (const x of a) { s += `${x} `; } return s + "]"; }
+function grow(ref a: i32[]): void { for (let i: i32 = 0; i < 20; i++) { a.push(i * i); } }
+function find(a: readonly string[], x: string): usize { return a.indexOf(x) ?? 99; }
+export function main(): void uses io.out {
+  const a: i32[] = [3, -1, 2]; print(line(a)); print(a.push(9)); print(line(a)); print(a.pop()!); print(line(a)); print(line(a.slice(1))); print(line(a.slice(0, 2))); print(line(a.slice(2, 1)));
+  a.reverse(); print(line(a)); a.sort(); print(line(a)); grow(ref a); print(line(a)); a.fill(7); print(a.length); print(line(a.slice(0, 3)));
+  const e: i32[] = []; print(e.pop() === null); print(e.length); print(line(e.sort())); print(line(e.reverse()));
+  const words = ["pera", "uva", "abacaxi", "uva", "maçã", ""]; print(find(words, "uva")); print(find(words, "figo")); print(words.includes("maçã")); print(words.sort().join(" "));
+  const f: f64[] = [3.5, -0.0, 0.0, -2.0, 0.0 / 0.0, 1e300, -1e300, 0.1]; f.sort(); let s = ""; for (const x of f) { s += `${x} `; } print(s); print(f.includes(0.0 / 0.0)); print(f.includes(0.1)); print((f.indexOf(3.5) ?? 77));
+  const b = new Array<boolean>(3).fill(true); b[1] = false; print(b.indexOf(false)!); const grid = new Array<u8[]>(2).fill([1, 2]); grid[0][1] = 9; print(grid[1][1]); const m: u8[][] = [[1], [2, 3], []]; m[2].push(4); print(m[2][0]); m[1][0] += 5; print(m[1][0]); print(m.length);
+  const n: (u64 | null)[] = [1, null, 1 << 63]; print(n[0]!); print(n[1] === null); print(n[2]!); n.push(null); print(n.pop() === null); print(n.pop()!); print(n.length);
+  const u: u8[] = [5, 3, 200, 0]; print(u.sort().reverse()[0]); const l: i64[] = [5, -3, 200, -9223372036854775808]; print(l.sort()[0]); const q: i8[] = [5, -3, 100, -128]; print(q.sort()[1]);
+  const many: u32[] = []; let seed: u32 = 1; for (let i: u32 = 0; i < 5000; i++) { seed = wrap<u32>(u64(seed) * 48271 % 2147483647); many.push(seed); } many.sort(); let ok = true; for (let i: usize = 1; i < many.length; i++) { if (many[i - 1] > many[i]) { ok = false; } } print(ok); print(many[0]); print(many[4999]);
+  const texts: string[] = []; for (const x of many) { texts.push(`${x * 1 % 1000}`); } texts.sort(); for (let i: usize = 1; i < texts.length; i++) { if (texts[i - 1] > texts[i]) { ok = false; } } print(ok); print(texts[17]); print(texts[4999]);
+  print(Math.min(3, a[0])); print(Math.max(a[0], -3)); print(Math.abs(q[0] + 1)); print(Math.sqrt(2.0)); print(Math.floor(-1.5)); print(Math.ceil(-1.5)); print(Math.trunc(-1.5)); print(Math.abs(f[1])); print(Math.min(f[3] * 0.0, -0.0)); print(f[7] / Math.min(f[3] * 0.0, -0.0)); print(Math.max(f[7], 0.0));
+  for (const x of [1, 2, a[0]]) { if (x === 2) { continue; } print(x); if (x === 7) { break; } }
+  const g: u32[] = [1]; for (const x of g) { if (g.length < 5) { g.push(x + 1); } } print(g.length); print(g[4]);
+}
+--- 0
+[3 -1 2 ]
+4
+[3 -1 2 9 ]
+9
+[3 -1 2 ]
+[-1 2 ]
+[3 -1 ]
+[]
+[2 -1 3 ]
+[-1 2 3 ]
+[-1 2 3 0 1 4 9 16 25 36 49 64 81 100 121 144 169 196 225 256 289 324 361 ]
+23
+[7 7 7 ]
+true
+0
+[]
+[]
+1
+99
+true
+ abacaxi maçã pera uva uva
+-1e+300 -2 0 0 0.1 3.5 1e+300 NaN 
+false
+true
+5
+1
+9
+4
+7
+3
+1
+true
+9223372036854775808
+true
+9223372036854775808
+2
+200
+-9223372036854775808
+-3
+true
+48271
+2145568456
+true
+103
+999
+3
+7
+127
+1.4142135623730951
+-2
+-1
+-1
+2
+0
+NaN
+NaN
+1
+7
+5
+5
+=== switch, fatos e parse
+function kind(s: string): u32 { switch (s) { case "a": case "b": return 1; case "ccc": return 2; default: return 3; } }
+function num(n: i32): string { switch (n) { case 0: return "zero"; case -5: return "menos cinco"; case 100000: { return "cem mil"; } default: } return "outro"; }
+function letter(c: u8): string { let r = "?"; switch (c) { case "a": r = "A"; break; case 98: r = "B"; break; default: r = "x"; } return r; }
+function facts(x: string | null, y: u64 | null): u64 {
+  if (x === null || y === null) { return 0; }
+  return u64(x.length) + y;
+}
+function loops(): u32 { let x: u32 | null = 5; let total: u32 = 0; while (x !== null) { total += x; x = x > 1 ? x - 1 : null; } return total; }
+function assign(c: boolean): string { let s: string | null = null; if (c) { s = "sim"; } else { s = "não"; } return s; }
+function count(): usize { let n: usize | null = 3; n += 4; n++; return n; }
+export function main(): void uses io.out {
+  print(kind("a")); print(kind("b")); print(kind("ccc")); print(kind("cc")); print(num(0)); print(num(-5)); print(num(100000)); print(num(7)); print(letter("a")); print(letter("b")); print(letter("c"));
+  print(facts("abc", 4)); print(facts(null, 4)); print(facts("a", null)); print(loops()); print(assign(true)); print(assign(false)); print(count());
+  const v = parse<u8>("200"); print(v ?? 1); print(parse<u8>("256") ?? 1); print(parse<i32>("-12")!); print(parse<f64>("1.5e2")!); print(parse<usize>("x") === null);
+  for (let i: u32 = 0; i < 6; i++) { switch (i) { case 1: continue; case 3: break; default: print(i); } if (i === 4) { break; } }
+  const w: string | null = "w"; print(w.length);
+}
+--- 0
+1
+1
+2
+3
+zero
+menos cinco
+cem mil
+outro
+A
+B
+x
+7
+0
+0
+15
+sim
+não
+8
+200
+1
+-12
+150
+true
+0
+2
+4
+1
+=== entrada por linhas e o resto
+export function main(): 0 | 1 uses io.in, io.out {
+  try {
+    const a = try readLine(); print(a ?? "fim");
+    const b: own u8[] = try alloc<u8>(3);
+    const n = try readInput(ref b); print(n); print(b[0]);
+    const c = try readAll(); print(c.length); print((try readLine()) === null); print((try readAll()).length);
+    return 0;
+  } catch (e) { switch (e.kind) { case "ReadFailed": case "OutOfMemory": return 1; } }
+}
+--- 0
+2222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222222
+0
+0
+0
+true
+0
+=== defeito: x! com null
+export function main(): void uses io.out { const s: string | null = "abc".indexOf("z") === null ? null : "a"; print("antes"); print(s§!); }
+--- D0006
+antes
+=== defeito: x! com número
+export function main(): void uses io.out { print("abc".indexOf("z")§!); }
+--- D0006
+=== defeito: índice de vetor gerenciado
+export function main(): void uses io.out { const a: u32[] = [1, 2]; const i: usize = 2; a§[i] = 3; }
+--- D0001
+=== defeito: índice de vetor devolvido por função
+function f(): u32[] { return [1, 2]; }
+export function main(): void uses io.out { print(f()[1]); print(f()§[a()]); }
+function a(): u8 { return 7; }
+--- D0001
+2
+=== defeito: índice de string calculada
+export function main(): void uses io.out { const a: u8 = 9; print("abcd".slice(1)[2]); print("abc".slice(1)§[a]); }
+--- D0001
+100
+=== defeito: o vetor encolhe enquanto o valor é calculado
+function shrink(ref a: u32[]): u32 { a.pop(); a.pop(); return 5; }
+export function main(): void uses io.out { const a: u32[] = [1, 2, 3]; a[0] = shrink(ref a); print(a.length); a.push(1); a§[1] = shrink(ref a); }
+--- D0001
+1
+=== defeito: toFixed
+export function main(): void uses io.out { const a: f64 = 1.5; const n: usize = 101; print(a.toFixed(100).length); print(a.§toFixed(n)); }
+--- D0004
+102
+=== defeito: Math.abs do menor inteiro
+export function main(): void uses io.out { const a: i32 = -2147483647; print(Math.abs(a)); print(§Math.abs(a - 1)); }
+--- D0002
+2147483647
+=== defeito: soma em campo
+interface P { a: u8; }
+export function main(): void uses io.out { const p: P = { a: 254 }; p.a++; print(p.a); p.a§++; }
+--- D0002
+255
+=== memória esgotada
+export function main(): void uses io.out { print("antes"); const s = "abc"; print(s.repeat(1 << 62)); }
+--- 105
+antes
+=== checked
+class InvalidDigit extends Error {}
+class Overflow extends Error {}
+
+function parseDigits(text: string): u32 throws Overflow | InvalidDigit {
+  let total: u32 = 0;
+  for (let i: usize = 0; i < text.length; i++) {
+    if (text[i] < "0" || text[i] > "9") {
+      throw new InvalidDigit();
+    }
+    total = try checked(total * 10 + u32(text[i] - "0"));
+  }
+  return total;
+}
+
+function show(text: string): void uses io.out {
+  try {
+    const n = try parseDigits(text);
+    print(n);
+  } catch (e) {
+    switch (e.kind) {
+      case "Overflow":
+        print("overflow");
+        break;
+      case "InvalidDigit":
+        print("digit"); break;
+    }
+  }
+}
+
+function op(k: u32, a: i32, b: i32): i32 {
+  let r: i32 = -1;
+  const keep = new Array<i32>(3).fill(7);
+  try {
+    switch (k) {
+      case 0: r = try checked(a + b); break;
+      case 1: r = try checked(a / b); break;
+      case 2: r = try checked(a % b); break;
+      case 3: r = try checked(-a); break;
+      case 4: r = try checked(Math.abs(a)); break;
+      case 5: r = try checked(a << b); break;
+      case 6: r = i32(try checked(i8(a))); break;
+      case 7: r = try checked(keep[u32(b)] * a - b); break;
+      case 8: r = try checked(i32(f64(a) * 1e3)); break;
+      case 9: keep[0] = try checked(a * a * (b > 0 ? b : 1)); r = keep[0]; break;
+      default: r = (try checked(a * b > 10)) ? 1 : 0; break;
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "Overflow": print("O"); break;
+      case "DivisionByZero": print("Z"); break;
+      case "OutOfRange": print("R"); break;
+    }
+  }
+  return r + keep[0] - 7;
+}
+
+export function main(): void uses io.out {
+  show("4294967295");
+  show("4294967296");
+  show("12a");
+  show("");
+  for (let k: u32 = 0; k < 11; k++) {
+    print(`${k}: ${op(k, 7, 2)}`);
+    print(`${k}: ${op(k, -2147483647 - 1, -1)}`);
+    print(`${k}: ${op(k, 100000, 0)}`);
+  }
+}
+--- 0
+4294967295
+overflow
+digit
+0
+0: 9
+O
+0: -1
+0: 100000
+1: 3
+O
+1: -1
+Z
+1: -1
+2: 1
+O
+2: -1
+Z
+2: -1
+3: -7
+O
+3: -1
+3: -100000
+4: 7
+O
+4: -1
+4: 100000
+5: 28
+R
+5: -1
+5: 100000
+6: 7
+R
+6: -1
+R
+6: -1
+7: 47
+R
+7: -1
+7: 700000
+8: 7000
+R
+8: -1
+8: 100000000
+9: 189
+O
+9: -1
+O
+9: -1
+10: 1
+O
+10: -1
+10: 0

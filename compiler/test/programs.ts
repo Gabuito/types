@@ -1,6 +1,6 @@
 // Compila e roda os programas de programs.txt, os limites e os usos do comando.
 // Uso: node compiler/test/programs.ts [--wine | --seed] [--work PASTA], em que --seed testa a semente.
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { compiler as current, exe, root, wine, workFolder } from "./system.ts";
@@ -8,8 +8,12 @@ import { compiler as current, exe, root, wine, workFolder } from "./system.ts";
 const compiler = process.argv.includes("--seed") ? join(root, "build/seed/types0") : current;
 const folder = workFolder("programs");
 const input = "2".repeat(100);
-const launch = (command: string[]) =>
-  run(wine ? [...wine.prefix, wine.loader, ...command] : command, input, { timeoutMs: 60_000 });
+// Com stress, uma coleta em cada alocação gerenciada. O Wine começa sem o ambiente de quem o chama.
+const launch = (command: string[], stress = false) => {
+  const extra = stress ? ["TYPES_GC_STRESS=1"] : [];
+  const line = wine ? [...wine.prefix, ...extra, wine.loader, ...command] : stress ? ["/usr/bin/env", ...extra, ...command] : command;
+  return run(line, input, { timeoutMs: 60_000 });
+};
 
 let checks = 0;
 let failures = 0;
@@ -21,10 +25,11 @@ function expect(name: string, actual: unknown, wanted: unknown) {
   console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 400)}\n  obtido:   ${a?.slice(0, 400)}`);
 }
 const names: Record<string, string> = {
-  D0001: "index_out_of_bounds", D0002: "integer_overflow", D0003: "division_by_zero", D0004: "conversion_out_of_range",
+  D0001: "index_out_of_bounds", D0002: "integer_overflow", D0003: "division_by_zero", D0004: "conversion_out_of_range", D0006: "null_value",
 };
 
-for (const text of readFileSync(join(import.meta.dirname, "programs.txt"), "utf8").split(/^=== /m).slice(1)) {
+const files = process.argv.includes("--seed") ? ["programs.txt"] : ["programs.txt", "programs-1.txt"]; // a semente só conhece Types-0
+for (const text of files.flatMap((name) => readFileSync(join(import.meta.dirname, name), "utf8").split(/^=== /m).slice(1))) {
   const [, name, marked, code, output] = text.match(/^(.*)\n([^]*?)^--- (\w+)\n([^]*)$/m)!;
   // Um espaço depois de § só separa a marca do operador.
   const before = marked!.split("§")[0]!;
@@ -40,7 +45,12 @@ for (const text of readFileSync(join(import.meta.dirname, "programs.txt"), "utf8
   for (const [how, command] of [["build", [binary]], ["run", [compiler, "run", file, "--debug-alloc"]]] as const) {
     const result = launch([...command]);
     expect(`${name} (${how})`, [result.exit ?? result.failure, result.stdout], wanted);
+    if (how === "build" && !process.argv.includes("--seed") && process.platform !== "win32") {
+      const stressed = launch([...command], true);
+      expect(`${name} (coleta em cada alocação)`, [stressed.exit ?? stressed.failure, stressed.stdout], wanted);
+    }
     if (defect) expect(`${name} (${how}, defeito)`, result.stderr, `defect ${code} ${names[code!]} at ${file}:${place}\n`);
+    else if (code === "105") expect(`${name} (${how}, memória)`, result.stderr, "memory exhausted\n");
     else expect(`${name} (${how}, memória)`, /^alloc live=0 peak=\d+ count=\d+\n$/.test(result.stderr) || result.stderr, true);
   }
 }
@@ -48,6 +58,18 @@ for (const text of readFileSync(join(import.meta.dirname, "programs.txt"), "utf8
 // ---------------------------------------------------------------- limites e programas grandes
 
 const main = (body: string) => `export function main(): void uses io.out { ${body} }\n`;
+
+// Quem não usa memória gerenciada não leva o coletor, mesmo que use f64 e print.
+if (!process.argv.includes("--seed")) {
+  const file = join(folder, "small.ty");
+  const sizes = ["print(bitsOf(1.5));", "print(1.5 + f64(1));"].map((body) => {
+    writeFileSync(file, main(body));
+    const built = launch([compiler, "build", file, "-o", join(folder, `small${exe}`)]);
+    expect(`tamanho (compilar ${body})`, [built.exit, built.stderr], [0, ""]);
+    return statSync(join(folder, `small${exe}`)).size;
+  });
+  expect(`binário sem coletor (${sizes.join(" e ")} bytes)`, sizes[0]! + 10_000 < sizes[1]!, true);
+}
 function check(name: string, source: string, exit: number, output?: string) {
   const file = join(folder, "large.ty");
   writeFileSync(file, source);

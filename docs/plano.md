@@ -266,7 +266,7 @@ try pool.close();
 
 **Regras**
 
-- `throws never`: o compilador prova que nenhuma checagem falha, ou recusa. `try checked(a + b)` transforma o defeito em erro declarado.
+- `throws never`: o compilador prova que nenhuma checagem falha, ou recusa. O `checked`, do Types-1, transforma o defeito em erro declarado.
 - Perfil `kernel`, com alocador explícito, `Mmio<T>`, `uses sleep`, `uses interrupt`, `Mutex<T, nível>` e pilha limitada: recursão não compila sem profundidade máxima.
 
 **Aceito:** `if (b === 0) { return 0; } return a / b;`, com `u32`, em uma função `throws never`. **Recusado:** a mesma divisão sem o teste; `[]` gerenciado no perfil `kernel`; alocação que espera em uma função com `uses interrupt`.

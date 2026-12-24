@@ -146,7 +146,7 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 
 ### Erros
 
-- `class Nome extends Error {}` declara um erro. Em Types-0 ele não tem campos nem mensagem. `OutOfMemory`, `ReadFailed`, `WriteFailed` e `RunFailed` são predefinidos.
+- `class Nome extends Error {}` declara um erro. Em Types-0 ele não tem campos nem mensagem. `OutOfMemory`, `ReadFailed`, `InputTooLong`, `WriteFailed` e `RunFailed` são predefinidos.
 - O compilador deduz os erros de cada função. Uma função `export` que lança precisa declará-los em `throws`; nas outras a declaração é opcional. Se houver declaração, todo erro que pode sair precisa estar nela.
 - A declaração é o contrato: quem chama precisa tratar todos os erros declarados, mesmo que o corpo lance menos. O que foi deduzido só vale para funções sem declaração.
 - Toda chamada que pode lançar exige `try` antes dela, inclusive dentro de um bloco `try`. `try` antes de uma chamada que não lança é erro.
@@ -167,10 +167,28 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 | `free(x)` | | Libera e consome um `own` |
 | `print(x)` | `io.out` | Escreve `x` e um `LF`, também no Windows. `x` é inteiro em decimal, `boolean` ou `string` |
 | `write(x)` | `io.out` | O mesmo, sem o `LF` |
-| `readInput(b: ref u8[]): usize` | `io.in` | Lê da entrada padrão, sem conversão, até `b.length` bytes. Devolve quantos leu; `0` é o fim. Lança `ReadFailed` |
+| `readInput(into: ref u8[]): usize` | `io.in` | Lê **toda** a entrada que resta, sem conversão, e devolve quantos bytes leu. Lança `ReadFailed`, e `InputTooLong` se ela não couber no vetor |
+| `readInputPart(into: ref u8[]): usize` | `io.in` | Lê até encher o vetor **ou** a entrada acabar, e devolve quantos bytes leu. Só um resultado menor que `into.length` indica o fim. Lança `ReadFailed` |
+| `sendOutput(data: ref readonly u8[]): void` | `io.out` | Envia o que estava acumulado e depois `data`. Só retorna quando tudo foi aceito pelo sistema. Lança `WriteFailed` |
 | `bitsOf(x: f64): u64` | | Os 64 bits de `x`. É a forma de comparar resultados `f64` entre linguagens |
 
-Não há impressão de `f64` em Types-0. A saída pode ser acumulada na memória, mas é enviada antes de o processo terminar, inclusive em um defeito. Falha ao escrever na saída ou na saída de erro é ignorada.
+Não há impressão de `f64` em Types-0. A saída pode ser acumulada na memória, mas é enviada antes de o processo terminar, inclusive em um defeito.
+
+**Entrada cortada.** Um programa que lê só o começo da entrada e segue adiante dá um resultado errado sem aviso. Por isso `readInput` nunca devolve uma entrada incompleta: se sobrar um byte, lança `InputTooLong`, e o `try` e o `catch` obrigam a decidir o que fazer. Nesse caso o vetor contém o começo da entrada, e a próxima leitura continua do primeiro byte que não coube. Quem quer ler em partes usa `readInputPart`, em um laço que só termina quando ela devolve menos que o tamanho do vetor. As duas esperam a entrada acabar ou o vetor encher; nenhuma para no fim de uma linha.
+
+### Falha ao gravar a saída
+
+`print`, `write` e `writeOutput` não lançam erro, mas uma saída perdida nunca parece sucesso:
+
+- Se a saída não puder ser gravada, o processo termina com o código **106**, sem executar `catch`, e escreve `output failed` na saída de erro. Isso ocorre quando a falha é percebida: em uma dessas chamadas ou ao enviar o que restou, no fim. Vale também se `main` já devolveu outro código.
+- Se quem lia a saída fechou o pipe, como em `programa | head -1`, o código também é 106, mas nada é escrito na saída de erro, porque parar de ler costuma ser intencional. No Linux o programa não é encerrado por `SIGPIPE`.
+- Uma gravação parcial ou interrompida por um sinal continua de onde parou e não é falha. Uma saída fechada antes de o programa começar só é falha se houver algo a escrever.
+- Um defeito mantém o código 101, mesmo que a saída também falhe.
+- `runProgram` envia o que estava acumulado antes de iniciar o outro programa. Se isso falhar, o código é 106 e o programa não é iniciado.
+
+Quem quer tratar a falha usa `try sendOutput(data)`. Se ela lançar, o que não foi enviado é descartado, e a falha conta como tratada: o código de saída é o de `main`, a menos que outra gravação falhe depois. Com um texto vazio, `sendOutput` só envia o que estava acumulado.
+
+Uma falha ao escrever na saída de erro é ignorada, porque não há onde avisar.
 
 ### Argumentos, arquivos e processos
 
@@ -201,6 +219,7 @@ Todo programa tem `export function main()`, sem parâmetros e sem `throws`. O re
 | 102 | CPU sem um recurso exigido |
 | 103 | `types0 run` com programa que não compila |
 | 104 | `types0 run` com recurso não implementado ou limite interno excedido |
+| 106 | Saída que não pôde ser gravada |
 
 ### Defeitos
 
@@ -260,7 +279,24 @@ O compilador pode parar no primeiro erro. As mensagens vão para a saída de err
 {"code":"T0412","at":"primes.ty:12:3","error":"use_after_free","message":"composite"}
 ```
 
-Linha e coluna começam em 1, e a coluna conta bytes. `code`, `at` e `error` são estáveis e podem ser testados. `message` é livre.
+Linha e coluna começam em 1, e a coluna conta bytes. `code`, `at` e `error` são estáveis e podem ser testados. O texto de `message` pode mudar, mas não o que ele informa. Ele é uma frase curta, em inglês, que diz **qual** nome ou tipo causou o erro e **por que** ele é recusado. Só o nome não basta:
+
+| Código | Precisa informar | Exemplo |
+| --- | --- | --- |
+| `T0102` | O que foi encontrado e o que era esperado | ``found `}`, expected `;` `` |
+| `T0203` | Se o nome é `const`, `ref readonly`, texto ou constante global | `` `text` is `ref readonly`, so it can only be read `` |
+| `T0302` | O tipo encontrado e o esperado | ``found `u32`, expected `usize` `` |
+| `T0303` | O valor, o tipo e os limites dele | ``300 does not fit in `u8` (0 to 255)`` |
+| `T0305` | Quantos argumentos vieram e quantos são precisos | `` `copy` takes 3 arguments, found 2 `` |
+| `T0411` a `T0413` | O nome e a linha em que foi consumido | `` `line` was freed on line 11 `` |
+| `T0501`, `T0502`, `T0504`, `T0505` | A função, se houver, e os erros | `` `readInput` can throw `InputTooLong`, `ReadFailed` `` |
+| `T0601` | A função e o efeito | `` `print` uses `io.out`, which `show` does not declare `` |
+
+Os demais seguem a mesma regra. Quando outra posição ajuda a entender o erro, o objeto traz `related`, com `at` e `message`. Ela é obrigatória em `T0202` e `T0203`, com a declaração do nome, exceto se ele for predefinido:
+
+```json
+{"code":"T0203","at":"calc.ty:14:5","error":"assign_to_const","message":"`text` is `ref readonly`, so it can only be read","related":{"at":"calc.ty:9:21","message":"`text` is declared here"}}
+```
 
 Quando há uma única correção possível, o objeto traz também `fix`: em `at`, apague `remove` bytes e escreva `insert`. Aplicá-la elimina aquele erro. Em Types-0, só `T0417` e `T0418` a trazem:
 
@@ -352,3 +388,8 @@ Uma dúvida ou contradição neste texto é um defeito dele. A correção entra 
 | --- | --- | --- |
 | 2026-12-24 | A marca `ref` passa a ser obrigatória na chamada | Aplicar o `fix` de cada `T0417`. Vale a partir do pull request que migra o compilador e os testes. A semente, que só compila o compilador, aceita a marca e não a confere |
 | 2026-12-24 | Comando `signatures` | Nada |
+| 2026-12-24 | `readInput` lê a entrada inteira e lança `InputTooLong`. O comportamento anterior passa a ser `readInputPart` | Tratar o erro novo, ou trocar o nome onde a leitura é em partes |
+| 2026-12-24 | Falha ao gravar a saída termina com 106, em vez de ser ignorada | Usar `sendOutput` onde ela deve ser tratada |
+| 2026-12-24 | `message` informa o motivo, e há o campo `related` | Nada |
+
+Uma mudança desta tabela vale a partir do pull request que a implementa. Os da entrada, da saída e das mensagens vêm depois do que migra a marca `ref`.

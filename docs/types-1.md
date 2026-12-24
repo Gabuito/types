@@ -239,6 +239,38 @@ Tamanhos e posições são `usize`.
 - `print` e `write` passam a aceitar `f64`, no formato acima.
 - `parse<T>(s)` devolve `T | null`, com `T` numérico. O texto inteiro precisa ser um número: sinal `-` opcional e dígitos e, em `f64`, também fração e expoente, no formato `-12.5e-3`. Espaço, `+`, texto vazio ou valor que não cabe em `T` dão `null`. Um `f64` é arredondado para o mais próximo, com empate para o par; se passar do maior finito, `null`.
 
+### Contas que podem falhar
+
+Um defeito encerra o programa, então uma conta feita com dados de fora precisa poder falhar sem derrubá-lo. `checked(expr)` transforma em erro os defeitos das contas escritas dentro dele:
+
+```ts
+function parseDigits(text: string): u32 throws Overflow | InvalidDigit {
+  let total: u32 = 0;
+  for (let i: usize = 0; i < text.length; i++) {
+    if (text[i] < "0" || text[i] > "9") {
+      throw new InvalidDigit();
+    }
+    total = try checked(total * 10 + u32(text[i] - "0"));
+  }
+  return total;
+}
+```
+
+| Conta dentro de `checked` | Defeito sem ele | Erro que lança |
+| --- | --- | --- |
+| `+`, `-`, `*` e `-` unário em inteiros; `/` e `%` em inteiros com sinal; `Math.abs` em inteiro com sinal | `D0002` | `Overflow` |
+| `/` e `%` em inteiros | `D0003` | `DivisionByZero` |
+| Conversão para inteiro que pode não caber, como `u8(x)` com `x: u32`; `<<` e `>>` | `D0004`, `D0005` | `OutOfRange` |
+
+- Os erros são deduzidos das operações escritas, pelo tipo delas, sem olhar valores: `checked(a / b)` com `u32` lança só `DivisionByZero`; com `i32`, também `Overflow`. Uma conversão em que todo valor cabe, como `u64(x)` com `x: u32`, não conta.
+- Vale para tudo o que está escrito entre os parênteses, inclusive dentro de argumentos de chamadas, mas não para o corpo das funções chamadas.
+- Índice fora do limite, `x!` e `toFixed` continuam sendo defeitos. Compare antes de usar.
+- `checked` segue as regras de uma chamada que lança: exige `try`, e os erros precisam ser tratados ou declarados. Uma chamada interna que lança leva o próprio `try`, como em `try checked(a + try read())`.
+- Tem o tipo de `expr` e repassa o contexto a ela. `expr` não pode ser atribuição, então `total += x` vira `total = try checked(total + x)`.
+- A avaliação segue a ordem normal e para na primeira conta que falha. O destino de uma atribuição não muda.
+- Se nenhuma conta em `expr` pode falhar, `T0508`.
+- `Overflow`, `DivisionByZero` e `OutOfRange` são erros predefinidos. Um programa pode declarar um erro com um desses nomes, e os dois são o mesmo.
+
 ## 8. `null`
 
 - `T | null` não tem operações além de `===`, `!==`, `??`, `!`, atribuir, passar e devolver. Usá-lo como `T` é `T0310`.
@@ -302,7 +334,8 @@ Não há coerção: os dois lados precisam ser do mesmo tipo, com as exceções 
 | `Math.abs(x)` | | Sobre qualquer número. O menor inteiro com sinal causa `D0002` |
 | `Math.min(a, b)`, `Math.max(a, b)` | | Dois números do mesmo tipo. Em `f64`, como no JavaScript |
 
-- `readInput`, `readLine` e `readAll` compartilham a mesma posição na entrada.
+- `readInput`, `readInputPart`, `readLine` e `readAll` compartilham a mesma posição na entrada.
+- Para ler linhas de uma pessoa ou de outro programa, use `readLine`: ela devolve cada linha assim que chega, inteira, sem limite de tamanho além da memória. As demais esperam o fim da entrada ou o vetor encher.
 - Um programa pode declarar uma função, `const` ou variável com um destes nomes, e a dele prevalece. `<` depois do `parse` predefinido sempre abre o tipo. Os nomes predefinidos de Types-0 continuam reservados.
 - `Math` não é um valor: só pode aparecer antes de um dos nomes acima. `Math.PI` e os demais são `T0311`.
 
@@ -325,8 +358,9 @@ O compilador de Types-1 em diante se chama `types`, com os comandos e as opçõe
 | `T0312` | `missing_field` | Objeto literal sem um campo da interface |
 | `T0313` | `duplicate_case` | Valor repetido em um `switch` |
 | `T0507` | `missing_default` | `switch` sem `default` |
+| `T0508` | `unneeded_checked` | `checked` sem nenhuma conta que possa falhar |
 
-As posições são: em `T0310`, o início da expressão; em `T0311`, o nome do membro; em `T0312`, o `{`; em `T0313`, o segundo valor; em `T0507`, o `switch`; em `D0006`, o `!`.
+As posições são: em `T0310`, o início da expressão; em `T0311`, o nome do membro; em `T0312`, o `{`; em `T0313`, o segundo valor; em `T0507`, o `switch`; em `T0508`, o `checked`; em `D0006`, o `!`.
 
 ### Teste da memória gerenciada
 
@@ -359,6 +393,9 @@ A linha `alloc` continua contando só `alloc`.
 | `sum(numbers)`, com `sum(v: ref readonly f64[])` e `numbers: f64[]` | `T0302` |
 | `let x: Person \| null = find(); while (x !== null) { x = x.next; print(x.name); }` | `T0310`, no `x` de `print` |
 | `switch (n) { case 1: return 1; }` | `T0507` |
+| `const c = checked(a + b);` | `T0501` |
+| `const c = try checked(a & b);` | `T0508` |
+| `try checked(a / b)` em um `catch` sem `case "DivisionByZero"` | `T0504` |
 
 ## 14. Fora de Types-1
 

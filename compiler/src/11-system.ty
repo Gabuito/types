@@ -1,0 +1,270 @@
+
+// ================================================================ files and folders
+// What the predefined functions do not have: where a path really leads, and what is in a folder.
+// Paths have / between their parts, on both systems. These functions work on the system where the
+// compiler runs, and not on the one that it compiles for.
+
+const PATH_SIZE: u64 = 32768; // more than either system accepts
+const MAX_LINKS: u64 = 40; // in one path, as in Linux
+const MISSING: string = ""; // no path is empty
+
+const LINUX_OPEN: u64 = 2;
+const LINUX_CLOSE: u64 = 3;
+const LINUX_CURRENT: u64 = 79; // getcwd
+const LINUX_READ_LINK: u64 = 89;
+const LINUX_LIST: u64 = 217; // getdents64
+const LINUX_FOLDER: u64 = 0x90000; // O_DIRECTORY, O_CLOEXEC
+const LINUX_NOT_LINK: u64 = 0xffffffffffffffea; // -EINVAL
+
+const WINDOWS_CLOSE: u64 = 6; // places in PE_IMPORT_NAMES
+const WINDOWS_CREATE: u64 = 9;
+const WINDOWS_TO_BYTES: u64 = 12;
+const WINDOWS_TO_WIDE: u64 = 13;
+const WINDOWS_LIBRARY: u64 = 35;
+const WINDOWS_FUNCTION: u64 = 36;
+const WINDOWS_NONE: u64 = 0xffffffffffffffff; // INVALID_HANDLE_VALUE
+const UTF8: u64 = 65001;
+const FOUND_NAME: u64 = 44; // in WIN32_FIND_DATAW
+const FOUND_SIZE: usize = 592;
+
+// The text that the bytes from start to end are.
+function textAt(bytes: u8[], start: u64, end: u64): string {
+  const text = #text(usize(end - start));
+  for (let i: u64 = start; i < end; i++) {
+    #put(text, usize(i - start), bytes[i]);
+  }
+  return text;
+}
+
+function partOf(s: ref readonly u8[], start: u64, length: u64): string {
+  const text = #text(usize(length));
+  for (let i: u64 = 0; i < length; i++) {
+    #put(text, usize(i), s[start + i]);
+  }
+  return text;
+}
+
+function addressOf(bytes: u8[]): u64 {
+  return #word(#place(bytes) + 16) + 16;
+}
+
+function addressOfText(text: string): u64 {
+  return #place(text) + 16;
+}
+
+function zeros(size: usize): u8[] {
+  return new Array<u8>(size).fill(0);
+}
+
+function isFailure(result: u64): boolean {
+  return result > 0xfffffffffffff000;
+}
+
+// ---------------------------------------------------------------- Windows
+
+function windowsFunction(name: string): u64 {
+  const library = "kernel32.dll\0";
+  const handle: u64 = #call(#imported(WINDOWS_LIBRARY), addressOfText(library), 0, 0, 0, 0, 0);
+  const ended = `${name}\0`;
+  return #call(#imported(WINDOWS_FUNCTION), handle, addressOfText(ended), 0, 0, 0, 0);
+}
+
+// A path in UTF-16, ended by a zero.
+function wideOf(path: string): u8[] {
+  const wide = zeros(path.length * 2 + 2);
+  #call(#imported(WINDOWS_TO_WIDE), UTF8, 0, addressOfText(path), u64(path.length), addressOf(wide), u64(path.length));
+  return wide;
+}
+
+// The text of the UTF-16 that starts here and ends in a zero.
+function narrowOf(wide: u8[], start: u64): string {
+  let length: u64 = 0;
+  while (wide[start + length * 2] !== 0 || wide[start + length * 2 + 1] !== 0) {
+    length++;
+  }
+  const bytes = zeros(usize(length * 3 + 1));
+  const size: u64 = #callLong(#imported(WINDOWS_TO_BYTES), [UTF8, 0, addressOf(wide) + start, length, addressOf(bytes), length * 3, 0, 0]) & 0xffffffff;
+  return textAt(bytes, 0, size);
+}
+
+function realWindowsPath(path: string): string {
+  const name = wideOf(path);
+  // FILE_FLAG_BACKUP_SEMANTICS opens folders too
+  const handle: u64 = #callLong(#imported(WINDOWS_CREATE), [addressOf(name), 0, 7, 0, 3, 0x2000000, 0]);
+  if (handle === WINDOWS_NONE) {
+    return MISSING;
+  }
+  const wide = zeros(usize(PATH_SIZE * 2 + 2));
+  const length: u64 = #call(windowsFunction("GetFinalPathNameByHandleW"), handle, addressOf(wide), PATH_SIZE, 0, 0, 0) & 0xffffffff;
+  #call(#imported(WINDOWS_CLOSE), handle, 0, 0, 0, 0, 0);
+  if (length === 0 || length >= PATH_SIZE) {
+    return MISSING;
+  }
+  const found = narrowOf(wide, 0).replaceAll("\\", "/");
+  return found.startsWith("//?/UNC/") ? `/${found.slice(7)}` : found.startsWith("//?/") ? found.slice(4) : found;
+}
+
+function listWindowsFolder(path: string): string[] | null {
+  const pattern = wideOf(`${path}/*`);
+  const found = zeros(FOUND_SIZE);
+  const handle: u64 = #call(windowsFunction("FindFirstFileW"), addressOf(pattern), addressOf(found), 0, 0, 0, 0);
+  if (handle === WINDOWS_NONE) {
+    return null;
+  }
+  const names: string[] = [];
+  const next: u64 = windowsFunction("FindNextFileW");
+  while (true) {
+    names.push(narrowOf(found, FOUND_NAME));
+    if ((#call(next, handle, addressOf(found), 0, 0, 0, 0) & 0xffffffff) === 0) {
+      break;
+    }
+  }
+  #call(windowsFunction("FindClose"), handle, 0, 0, 0, 0, 0);
+  return names;
+}
+
+// ---------------------------------------------------------------- Linux
+
+// The path where a symbolic link leads, MISSING if there is nothing here, or null if this is not a
+// link.
+function linkTarget(path: string): string | null {
+  const ended = `${path}\0`;
+  const bytes = zeros(usize(PATH_SIZE));
+  const length: u64 = #call(LINUX_READ_LINK, addressOfText(ended), addressOf(bytes), PATH_SIZE, 0, 0, 0);
+  if (length === LINUX_NOT_LINK) {
+    return null;
+  }
+  return isFailure(length) ? MISSING : textAt(bytes, 0, length);
+}
+
+function currentFolder(): string {
+  const bytes = zeros(usize(PATH_SIZE));
+  const length: u64 = #call(LINUX_CURRENT, addressOf(bytes), PATH_SIZE, 0, 0, 0, 0);
+  return isFailure(length) || length < 2 ? "/" : textAt(bytes, 0, length - 1);
+}
+
+function realLinuxPath(path: string): string {
+  let left: string[] = path.split("/").reverse(); // parts still to follow, the next one last
+  let here: string = path.startsWith("/") ? "" : currentFolder();
+  let links: u64 = 0;
+  if (here === "/") {
+    here = "";
+  }
+  while (left.length > 0) {
+    const part = left.pop() ?? "";
+    if (part === "" || part === ".") {
+      continue;
+    }
+    if (part === "..") {
+      here = parentOf(here);
+      continue;
+    }
+    const next = `${here}/${part}`;
+    const target = linkTarget(next);
+    if (target === null) {
+      here = next;
+      continue;
+    }
+    links++;
+    if (target === MISSING || links > MAX_LINKS) {
+      return MISSING;
+    }
+    if (target.startsWith("/")) {
+      here = "";
+    }
+    for (const one of target.split("/").reverse()) {
+      left.push(one);
+    }
+  }
+  return here === "" ? "/" : here;
+}
+
+function listLinuxFolder(path: string): string[] | null {
+  const ended = `${path}\0`;
+  const file: u64 = #call(LINUX_OPEN, addressOfText(ended), LINUX_FOLDER, 0, 0, 0, 0);
+  if (isFailure(file)) {
+    return null;
+  }
+  const names: string[] = [];
+  const bytes = zeros(65536);
+  while (true) {
+    const size: u64 = #call(LINUX_LIST, file, addressOf(bytes), u64(bytes.length), 0, 0, 0);
+    if (size === 0 || isFailure(size)) {
+      break;
+    }
+    let at: u64 = 0;
+    while (at < size) { // u64 inode, u64 offset, u16 length, u8 kind, name
+      const start: u64 = at + 19;
+      let end: u64 = start;
+      while (bytes[end] !== 0) {
+        end++;
+      }
+      names.push(textAt(bytes, start, end));
+      at += u64(bytes[at + 16]) + u64(bytes[at + 17]) * 256;
+    }
+  }
+  #call(LINUX_CLOSE, file, 0, 0, 0, 0, 0);
+  return names;
+}
+
+// ---------------------------------------------------------------- both
+
+// The whole path of an existing file or folder, without links, or MISSING.
+function realPath(path: string): string {
+  return HOST_WINDOWS ? realWindowsPath(path) : realLinuxPath(path);
+}
+
+// The whole path of a folder, to which /name can be added, or null.
+function realFolder(path: string): string | null {
+  const real = realPath(path);
+  return real === MISSING ? null : real.endsWith("/") ? real.slice(0, real.length - 1) : real;
+}
+
+// The names in a folder, in the order of their bytes, or null if there is no such folder.
+function listFolder(path: string): string[] | null {
+  const found = HOST_WINDOWS ? listWindowsFolder(path) : listLinuxFolder(path === "" ? "/" : path);
+  if (found === null) {
+    return null;
+  }
+  const names: string[] = [];
+  for (const name of found) {
+    if (name !== "." && name !== "..") {
+      names.push(name);
+    }
+  }
+  return names.sort();
+}
+
+// What comes before the last /. The folder of /a is "", to which /name can be added.
+function parentOf(path: string): string {
+  let end: usize = path.length;
+  while (end > 0 && path[end - 1] !== 47) {
+    end--;
+  }
+  return end === 0 ? "" : path.slice(0, end - 1);
+}
+
+// The folder, or a path inside it. Both are whole paths.
+function isWithin(folder: string, path: string): boolean {
+  return path === folder || path.startsWith(folder.endsWith("/") ? folder : `${folder}/`);
+}
+
+// A whole path as it is written from a folder.
+function pathFrom(folder: string, path: string): string {
+  const from = folder.split("/");
+  const to = path.split("/");
+  let same: usize = 0;
+  while (same < from.length && same + 1 < to.length && from[same] === to[same]) {
+    same++;
+  }
+  if (same === 0) { // in another disk: only the name, because a program never tells where it was built
+    return to[to.length - 1];
+  }
+  let text = "";
+  for (let i: usize = same; i < from.length; i++) {
+    if (from[i] !== "") {
+      text = `${text}../`;
+    }
+  }
+  return `${text}${to.slice(same).join("/")}`;
+}

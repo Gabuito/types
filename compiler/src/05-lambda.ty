@@ -277,6 +277,7 @@ function checkNested(ref m: Compiler, ref f: Func): void throws Rejected | Limit
   const outer = m.func;
   const weight: u64 = m.weight;
   const inTry: u64 = m.inTry;
+  const outerBlock: u64 = m.block;
   const inChecked: boolean = m.inChecked;
   const inLoop: u64 = m.inLoop;
   const inSwitch: u64 = m.inSwitch;
@@ -290,6 +291,7 @@ function checkNested(ref m: Compiler, ref f: Func): void throws Rejected | Limit
   try nest(ref m, ref f);
   m.func = f;
   m.weight = 8;
+  m.block = 0;
   m.inTry = 0;
   m.inChecked = false;
   m.inLoop = 0;
@@ -322,6 +324,7 @@ function checkNested(ref m: Compiler, ref f: Func): void throws Rejected | Limit
   m.func = outer;
   m.weight = weight;
   m.inTry = inTry;
+  m.block = outerBlock;
   m.inLoop = inLoop;
   m.inSwitch = inSwitch;
   m.breakFacts = breaks;
@@ -510,11 +513,14 @@ function wrapFunction(ref m: Compiler, n: Node, callee: Func, expected: Func): F
   f.body = block;
   const outer = m.func;
   const inTry: u64 = m.inTry;
+  const outerBlock: u64 = m.block;
   m.func = f;
+  m.block = 0;
   m.inTry = 0; // the literal only passes the errors on
   call.detail = try noteCall(ref m, callee);
   m.func = outer;
   m.inTry = inTry;
+  m.block = outerBlock;
   return f;
 }
 
@@ -568,7 +574,8 @@ function demandLess(ref m: Compiler, from: u64, to: u64, at: u64): void throws L
   const f = functionOf(m, from);
   const g = functionOf(m, to)!;
   if (g.kind === FUNCTION_JOINED) { // it does what this one does
-    try noteUse(ref m, ref g, f);
+    const use = try noteUse(ref m, ref g, f);
+    use.at = at;
   } else if (!isSettled(m, f!) || !isSettled(m, g)) {
     try addDemand(ref m, from, to, at, false);
   }
@@ -668,6 +675,7 @@ function checkDemands(ref m: Compiler): void throws Rejected {
     m.func = first.func;
     try reject(ref m, 302, at, "found %1t, expected %2t", found, wanted, 0);
   }
+  try checkBrought(ref m);
 }
 
 // Its errors and effects are those written in its type, not to be deduced from a body.
@@ -676,12 +684,14 @@ function isSettled(m: Compiler, f: Func): boolean {
 }
 
 // A function that may do what either of these does.
-function joinedType(ref m: Compiler, a: u64, b: u64): u64 throws Limit {
+function joinedType(ref m: Compiler, a: u64, b: u64, at: u64): u64 throws Limit {
   const f = functionOf(m, a)!;
   const g = functionOf(m, b);
   const joined = try joinedFunction(ref m, f);
-  try noteUse(ref m, ref joined, f);
-  try noteUse(ref m, ref joined, g);
+  const first = try noteUse(ref m, ref joined, f);
+  const second = try noteUse(ref m, ref joined, g);
+  first.at = 1; // before any other
+  second.at = at;
   return try typeOfValue(ref m, ref joined);
 }
 

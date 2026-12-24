@@ -154,7 +154,7 @@ Cada arquivo é um **módulo**, com nomes próprios. Só o que tem `export` pode
 - Um arquivo que não é o principal também pode ter `main`, com as regras de sempre, para rodar sozinho. Ela não pode ser importada: `T0205`.
 - **Um `export` só pode citar o que quem importa consegue escrever.** Se um módulo é importado ou reexportado por outro, cada tipo ou erro citado em um `export` dele precisa ter `export` onde foi declarado. Senão, `T0205`, no nome citado, com `related` na declaração e o `fix` que acrescenta `export` nela. É um só erro, no lugar da falta, e não um em cada `import`.
   - Conta tudo o que o `export` escreve: parâmetros, resultado, `throws`, limites de genéricas, o tipo de uma `export const`, os campos e os casos, também dentro de um tipo de função.
-  - Um `type` sem `export` vale pelo que significa. Se é outro nome para `u32`, pode ser citado; se leva a uma `interface` sem `export`, não.
+  - Um `type` sem `export` que é outro nome para um tipo vale por esse tipo: `type Id = u32` pode ser citado, e um que leva a `Color` sem `export`, não. Uma união, também a de textos literais, é um tipo com nome próprio e precisa de `export`.
   - Um erro predefinido, como `Overflow`, pode ser citado mesmo que o arquivo o declare sem `export`.
   - Um arquivo que ninguém importa não é conferido, então nada muda para um programa de um arquivo só.
 - Um arquivo importado é verificado por inteiro, mesmo que só um nome seja usado.
@@ -165,7 +165,7 @@ Um tipo ou erro é identificado pelo módulo em que foi declarado e pelo nome. I
 
 `e.kind` é o nome da declaração, não o de `as`. Por isso dois erros diferentes com o mesmo nome não podem chegar juntos ao mesmo lugar:
 
-- Nenhuma lista de erros pode ter dois diferentes com o mesmo nome: a de uma função, de um bloco `try`, de um tipo de função ou a que chega por `E extends Error`, escrita ou deduzida. É `T0511`, com `related` nas duas declarações. A saída é tratar um deles antes, em uma função que lança outro. O compilador nunca junta os dois em um só `case`.
+- Nenhuma lista de erros pode ter dois diferentes com o mesmo nome: a de uma função, de um bloco `try`, de um tipo de função ou a que chega por `E extends Error`, escrita ou deduzida. É `T0511`. `related` aponta a declaração do segundo erro, e `also`, um campo com a mesma forma que só existe aqui, a do primeiro. A saída é tratar um deles antes, em uma função que lança outro. O compilador nunca junta os dois em um só `case`.
 - A posição é a do que traz o segundo: a chamada, o `throw`, o nome em `throws` ou o segundo ramo de `?:`. Em uma genérica que junta as listas de duas funções recebidas, é o argumento que traz a segunda.
 - Em uma genérica com `throws E | Bad`, quem a usa com uma função que lança outro `Bad` recebe `T0511`. É uma segunda exceção, além de `T0318`, à regra do Types-2 de que uma genérica aceita não falha ao ser usada.
 - Um erro sem campos com o nome de um predefinido de Types-1, como `Overflow`, continua sendo o mesmo erro em todos os módulos.

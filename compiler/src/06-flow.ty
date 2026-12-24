@@ -53,6 +53,7 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Rejected | Limi
   m.reached = 1;
   m.region = 0;
   m.tryErrors = null;
+  m.thrownHere = 0;
   m.breaks = null;
   m.bits = 0;
   // what may leave the function: a contract, or anything if there is none
@@ -196,6 +197,7 @@ function flowIf(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
 function mayThrow(ref m: Compiler, errors: u64, n: Node): void throws Rejected {
   const target = m.tryErrors;
   if (target !== null) {
+    try checkSame(ref m, target.errors, errors, n.at);
     target.errors = target.errors | errors;
   } else if ((errors & ~m.throwsMask) !== 0) {
     const undeclared: u64 = errors & ~m.throwsMask;
@@ -203,6 +205,9 @@ function mayThrow(ref m: Compiler, errors: u64, n: Node): void throws Rejected {
     const thrown: boolean = n.kind === S_THROW;
     try rejectWritten(ref m, 502, n, thrown ? "this throws %2e, which %3n does not declare"
       : "%1k can throw %2e, which %3n does not declare", undeclared, name);
+  } else if (m.sameErrors) {
+    try checkSame(ref m, m.thrownHere, errors, n.at);
+    m.thrownHere = m.thrownHere | errors;
   }
 }
 

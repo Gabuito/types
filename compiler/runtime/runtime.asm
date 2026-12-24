@@ -174,10 +174,13 @@ output_failed:
 .quit:  mov     ebx, EXIT_OUTPUT
         jmp     quit
 
-; defect: the program has a bug. Reports it and ends the process.
+; defect: the program has a bug. Reports it and ends the process. al = its kind, the rest of eax =
+; the number of the file, whose names come one after the other, edx = line, ecx = column
 defect:
         and     rsp, -16
-        mov     ebx, eax
+        movzx   ebx, al
+        shr     eax, 8
+        mov     r14d, eax
         mov     r12d, edx
         mov     r13d, ecx
         call    send                    ; a failure here does not hide the defect
@@ -197,7 +200,13 @@ defect:
         call    err_z
         lea     rsi, [blob]
         add     rsi, [D(D_FILE)]
-        mov     rdx, [rsi+OBJ_LEN]
+.file:  mov     rdx, [rsi+OBJ_LEN]
+        dec     r14d
+        js      .path
+        lea     rsi, [rsi+rdx+OBJ_DATA+15]
+        and     rsi, -16
+        jmp     .file
+.path:
         add     rsi, OBJ_DATA
         mov     edi, 2
         call    os_write

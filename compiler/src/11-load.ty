@@ -1,0 +1,258 @@
+
+// ================================================================ loading
+// Before the compiler starts, finds every file of the program: from the main one, those that it
+// imports, and so on, in the order in which they are first named.
+
+interface Loaded {
+  readonly path: string; // as the messages show it
+  readonly place: string; // the whole one, without links, or MISSING if it was not needed
+  readonly source: string;
+  links: Link[];
+}
+
+interface Loading {
+  files: Loaded[];
+  root: string | null; // folder of types.json, where every file must be
+  base: string; // the folder from which paths are shown
+  folders: Map<string, Folder>; // those already listed
+}
+
+interface Folder {
+  names: string[] | null; // null if it is not one
+}
+
+function blankLoading(root: string | null): Loading {
+  return { files: [], root, base: root ?? "", folders: new Map<string, Folder>() };
+}
+
+// Reads the main file, given as it was written in the command, and all those that it needs.
+function loadProgram(path: string): Loading throws ReadFailed | Limit uses fs.read {
+  const source = try readProgram(path);
+  const loading = blankLoading(null);
+  const place = source.includes("from") ? realPath(path) : MISSING;
+  loading.base = parentOf(place);
+  loading.files.push({ path, place, source, links: [] });
+  try follow(ref loading, 0);
+  return loading;
+}
+
+// The same for a project, whose main file is at this place.
+function loadMain(ref loading: Loading, place: string): void throws ReadFailed | Limit uses fs.read {
+  const source = try readProgram(place);
+  loading.files.push({ path: pathFrom(loading.base, place), place, source, links: [] });
+  try follow(ref loading, 0);
+}
+
+// Reads what the files from this one on import. The list grows on the way.
+function follow(ref loading: Loading, first: usize): void throws ReadFailed | Limit uses fs.read {
+  for (let i: usize = first; i < loading.files.length; i++) {
+    const file = loading.files[i];
+    if (file.source.includes("from")) {
+      for (const text of try linksIn(file.source)) {
+        const link = try findLink(ref loading, parentOf(file.place), text);
+        file.links.push(link);
+      }
+    }
+  }
+}
+
+function readProgram(path: string): string throws ReadFailed | Limit uses fs.read {
+  const source = try readText(path);
+  if (source.length > MAX_SOURCE) {
+    throw new Limit();
+  }
+  return source;
+}
+
+// The paths after from, each one once. What is wrong in the file is for the compiler to tell.
+function linksIn(source: string): string[] throws Limit {
+  const found: string[] = [];
+  try {
+    const s: own u8[] = try alloc<u8>(WORDS.length + source.length * 2 + 128);
+    const start: u64 = u64(WORDS.length);
+    const end: u64 = start + u64(source.length);
+    putText(ref s, 0, WORDS);
+    putText(ref s, start, source);
+    const m = reserve(countTokens(s, start, end));
+    m.textEnd = end + 64;
+    try internWords(ref m, s);
+    try {
+      m.last = try lex(ref m, ref s, start, end, m.first, 0);
+    } catch (e) {
+      switch (e.kind) {
+        case "Rejected":
+        case "Limit": // only what comes before the error
+          m.last = m.first;
+          while (m.tokens[m.last].kind !== K_END) {
+            m.last += 1;
+          }
+          break;
+      }
+    }
+    let depth: u64 = 0;
+    let before: u64 = P_SEMICOLON;
+    for (let token: u64 = m.first; token < m.last; token += 1) {
+      if (depth === 0 && startsDeclaration(before) && startsLink(m, token)) {
+        const path: u64 = linkToken(m, token);
+        if (path !== 0) {
+          const text = partOf(s, m.tokens[path].value, m.tokens[path].f64);
+          if (!found.includes(text)) {
+            found.push(text);
+          }
+        }
+        token = afterLink(m, token) - 1;
+      }
+      before = m.tokens[token].kind;
+      if (before === P_LBRACE) {
+        depth++;
+      } else if (before === P_RBRACE && depth > 0) {
+        depth--;
+      }
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        throw new Limit();
+      case "Limit": // the compiler will find the same one
+        break;
+    }
+  }
+  return found;
+}
+
+function broken(text: string, reason: u64, fix: string | null): Link {
+  return { text, module: NO_MODULE, reason, fix };
+}
+
+// Where a path written in a file of this folder leads.
+function findLink(ref loading: Loading, folder: string, text: string): Link throws ReadFailed | Limit uses fs.read {
+  if (text.startsWith("std/")) {
+    return broken(text, LINK_STD, null);
+  }
+  if (!text.startsWith("./") && !text.startsWith("../")) {
+    return broken(text, LINK_PACKAGE, null);
+  }
+  const place = realAs(ref loading, folder, text);
+  if (place === MISSING || !text.endsWith(".ty")) {
+    const whole = text.endsWith(".ty") ? text : `${text}.ty`;
+    const fix = likelyPath(ref loading, folder, whole);
+    if (text.endsWith(".ty")) {
+      return broken(text, fix === null ? LINK_MISSING : LINK_CASE, fix);
+    }
+    return broken(text, LINK_EXTENSION, fix);
+  }
+  const root = loading.root;
+  if (root !== null && !isWithin(root, place)) {
+    return broken(text, LINK_OUTSIDE, null);
+  }
+  for (let i: usize = 0; i < loading.files.length; i++) {
+    const file = loading.files[i];
+    if (file.place === place) {
+      return { text, module: u64(i), reason: LINK_FOUND, fix: null };
+    }
+  }
+  if (listed(ref loading, place) !== null) { // a folder
+    return broken(text, LINK_MISSING, null);
+  }
+  let source = "";
+  try {
+    source = try readProgram(place);
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return broken(text, LINK_UNREADABLE, null);
+      case "Limit":
+        throw new Limit();
+    }
+  }
+  loading.files.push({ path: pathFrom(loading.base, place), place, source, links: [] });
+  return { text, module: u64(loading.files.length) - 1, reason: LINK_FOUND, fix: null };
+}
+
+// The names in a folder, or null if it is not one.
+function listed(ref loading: Loading, folder: string): readonly string[] | null {
+  const known = loading.folders.get(folder);
+  if (known !== null) {
+    return known.names;
+  }
+  const names = listFolder(folder);
+  loading.folders.set(folder, { names });
+  return names;
+}
+
+// The whole path of what is at the end of a path, if every part of it is written exactly as its
+// name is in the disk. Windows accepts other capital letters, and then the program would compile
+// only there.
+function realAs(ref loading: Loading, folder: string, text: string): string {
+  let here = folder;
+  const parts = text.split("/");
+  for (let i: usize = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part === ".." && here !== "") {
+      here = parentOf(here);
+    } else if (part !== ".") {
+      const names = listed(ref loading, here);
+      if (names === null ? HOST_WINDOWS || part === "" : !names.includes(part)) { // Linux can hide the names of a folder that it opens
+        return MISSING;
+      }
+      const real = realPath(`${here}/${part}`);
+      if (real === MISSING) {
+        return MISSING;
+      }
+      here = i + 1 === parts.length ? real : real.endsWith("/") ? real.slice(0, real.length - 1) : real;
+    }
+  }
+  return here;
+}
+
+// The only path with the same letters, capital or not, that leads to a file, or null.
+function likelyPath(ref loading: Loading, folder: string, text: string): string | null {
+  let here = folder;
+  const found: string[] = [];
+  for (const part of text.split("/")) {
+    if (part === "." || part === "..") {
+      found.push(part);
+      here = part === ".." ? parentOf(here) : here;
+      continue;
+    }
+    const names = listed(ref loading, here);
+    if (names === null) {
+      return null;
+    }
+    const lower = part.toLowerCase();
+    const alike = names.filter((name) => name.toLowerCase() === lower);
+    const name = names.includes(part) ? part : alike.length === 1 ? alike[0] : "";
+    const real = name === "" ? null : realFolder(`${here}/${name}`);
+    if (real === null) {
+      return null;
+    }
+    found.push(name);
+    here = real;
+  }
+  return listed(ref loading, here) === null ? found.join("/") : null;
+}
+
+// For check without a file: every other .ty in the folder of the project and in those inside it.
+function loadRest(ref loading: Loading, folder: string): void throws ReadFailed | Limit uses fs.read {
+  const names = listed(ref loading, folder);
+  if (names === null) {
+    return;
+  }
+  for (const name of names) {
+    const path = `${folder}/${name}`;
+    const real = name.startsWith(".") || name === "node_modules" ? MISSING : realPath(path);
+    if (real === MISSING || !isWithin(loading.root ?? "", real)) {
+      continue;
+    }
+    if (listed(ref loading, path) !== null) {
+      if (real === path) { // a link to a folder leads to files that are found without it, or to a circle
+        try loadRest(ref loading, path);
+      }
+    } else if (name.endsWith(".ty") && loading.files.every((file) => file.place !== real)) {
+      const first: usize = loading.files.length;
+      const source = try readProgram(real);
+      loading.files.push({ path: pathFrom(loading.base, real), place: real, source, links: [] });
+      try follow(ref loading, first);
+    }
+  }
+}

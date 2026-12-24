@@ -116,10 +116,7 @@ function sayManaged(ref m: Compiler, r: ref u8[], s: ref readonly u8[], which: T
   }
   const name: u64 = which.name;
   if (name !== 0) {
-    const entry = m.names[name];
-    const pos: u64 = entry.pos;
-    const length: u64 = entry.len;
-    sayText(ref m, ref r, s, pos, length, json);
+    sayPlain(ref m, ref r, s, name, json);
     const list = which.arguments !== null ? which.arguments : which.parameters;
     for (let link: TypeList | null = list; link !== null; link = link.next) {
       const type: u64 = link.type;
@@ -239,9 +236,14 @@ function sayPassing(ref m: Compiler, r: ref u8[], s: ref readonly u8[], f: Func,
   }
 }
 
+// The name as the file of the error, or of the function, writes it.
+function shownName(m: Compiler, name: u64): u64 {
+  return m.modules[fileOf(m.rejectAt)].aliases.get(name) ?? name;
+}
+
 // A name without quotes.
 function sayPlain(ref m: Compiler, r: ref u8[], s: ref readonly u8[], name: u64, json: boolean): void {
-  const entry = m.names[name];
+  const entry = m.names[shownName(m, name)];
   const pos: u64 = entry.pos;
   const length: u64 = entry.len;
   sayText(ref m, ref r, s, pos, length, json);
@@ -251,6 +253,8 @@ function errorTitle(code: u64): string {
   if (code === 101) { return "invalid_token"; }
   if (code === 102) { return "syntax_error"; }
   if (code === 201) { return "unknown_name"; }
+  if (code === 204) { return "module_not_found"; }
+  if (code === 205) { return "not_exported"; }
   if (code === 202) { return "duplicate_name"; }
   if (code === 203) { return "assign_to_const"; }
   if (code === 301) { return "any_not_allowed"; }
@@ -291,6 +295,9 @@ function errorTitle(code: u64): string {
   if (code === 504) { return "catch_not_exhaustive"; }
   if (code === 505) { return "catch_unreachable"; }
   if (code === 506) { return "case_fallthrough"; }
+  if (code === 511) { return "ambiguous_error"; }
+  if (code === 602) { return "effect_not_allowed"; }
+  if (code === 801) { return "invalid_manifest"; }
   if (code === 601) { return "undeclared_effect"; }
   return "invalid_raw";
 }
@@ -327,7 +334,7 @@ function sayWord(ref m: Compiler, r: ref u8[], list: string, order: u64): void {
 }
 
 function sayName(ref m: Compiler, r: ref u8[], s: ref readonly u8[], name: u64): void {
-  const entry = m.names[name];
+  const entry = m.names[shownName(m, name)];
   const pos: u64 = entry.pos;
   const length: u64 = entry.len;
   sayQuoted(ref m, ref r, s, pos, length);
@@ -393,7 +400,7 @@ function nameBefore(m: Compiler, s: ref readonly u8[], a: u64, b: u64): boolean 
       return x < y;
     }
   }
-  return length < other;
+  return length === other ? a < b : length < other;
 }
 
 // The error of a mask that comes after the name last (0: the first), in alphabetical order.
@@ -490,7 +497,7 @@ function sayArgument(ref m: Compiler, r: ref u8[], s: ref readonly u8[], kind: u
   } else if (kind === 100) { // d
     sayNumber(ref m, ref r, value);
   } else if (kind === 108) { // l
-    sayNumber(ref m, ref r, value >> 32);
+    sayNumber(ref m, ref r, lineOf(value));
   } else if (kind === 101) { // e
     sayErrors(ref m, ref r, s, value);
   } else if (kind === 117) { // u
@@ -528,15 +535,16 @@ function sayMessage(ref m: Compiler, r: ref u8[], s: ref readonly u8[], json: bo
 
 // A position: path:line:column.
 function sayPlace(ref m: Compiler, r: ref u8[], s: ref readonly u8[], at: u64, json: boolean): void {
-  const path: u64 = m.path;
-  const length: u64 = m.pathLength;
+  const module = m.modules[fileOf(at)];
+  const path: u64 = module.path;
+  const length: u64 = module.pathLength;
   for (let i: u64 = 0; i < length; i++) {
     sayByte(ref m, ref r, s[path + i], json);
   }
   say(ref m, ref r, ":");
-  sayNumber(ref m, ref r, at >> 32);
+  sayNumber(ref m, ref r, lineOf(at));
   say(ref m, ref r, ":");
-  sayNumber(ref m, ref r, at & 0xffffffff);
+  sayNumber(ref m, ref r, columnOf(at));
 }
 
 // (a, b): the names of the parameters.
@@ -571,6 +579,13 @@ function sayRepair(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
     say(ref m, ref r, "(");
     sayText(ref m, ref r, s, from, remove, true);
     say(ref m, ref r, ")");
+  } else if (repair === REPAIR_PATH) {
+    const text = m.repairText;
+    for (let i: usize = 0; i < text.length; i++) {
+      sayByte(ref m, ref r, text[i], true);
+    }
+  } else if (repair === REPAIR_EXPORT) {
+    say(ref m, ref r, "export ");
   } else if (repair === REPAIR_WRAP) {
     const f = m.repairFunction!;
     sayNames(ref m, ref r, s, f);
@@ -589,6 +604,17 @@ function sayRepair(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
   say(ref m, ref r, "\"}");
 }
 
+// The other error with the same name.
+function sayAlso(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
+  if (m.relatedToo !== 0) {
+    say(ref m, ref r, ",\"also\":{\"at\":\"");
+    sayPlace(ref m, ref r, s, m.relatedToo, true);
+    say(ref m, ref r, "\",\"message\":\"");
+    sayName(ref m, ref r, s, m.relatedName);
+    say(ref m, ref r, " is declared here\"}");
+  }
+}
+
 // Another position that explains the error, in JSON.
 function sayRelated(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
   const at: u64 = m.relatedAt;
@@ -599,10 +625,15 @@ function sayRelated(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
   sayPlace(ref m, ref r, s, at, true);
   say(ref m, ref r, "\",\"message\":\"");
   const name: u64 = m.relatedName;
-  sayName(ref m, ref r, s, name);
   const what: u64 = m.related;
+  if (what === RELATED_EFFECTS) {
+    say(ref m, ref r, "the effects that the program can have are here\"}");
+    return;
+  }
+  sayName(ref m, ref r, s, name);
   say(ref m, ref r, what === RELATED_DECLARED ? " is declared here" : what === RELATED_MOVED ? " is moved here"
-    : what === RELATED_FREED ? " is freed here" : what === RELATED_GIVEN ? " is given here" : " is stored here");
+    : what === RELATED_FREED ? " is freed here" : what === RELATED_GIVEN ? " is given here"
+    : what === RELATED_IMPORTED ? " is imported here" : what === RELATED_EXPORTED ? " is exported here" : " is stored here");
   say(ref m, ref r, "\"}");
 }
 
@@ -630,6 +661,7 @@ function report(ref m: Compiler, s: ref readonly u8[], json: boolean): void thro
     sayMessage(ref m, ref r, s, true);
     say(ref m, ref r, "\"");
     sayRelated(ref m, ref r, s);
+    sayAlso(ref m, ref r, s);
     sayRepair(ref m, ref r, s);
     say(ref m, ref r, "}\n");
   } else {
@@ -900,7 +932,7 @@ const A_DEBUG: u64 = 2;
 const A_WINDOWS: u64 = 3;
 const A_PATH: u64 = 4; // offsets in the arguments, and NO_ARGUMENT if missing
 const A_OUTPUT: u64 = 5;
-const A_INTERNAL: u64 = 6; // --internal, which only build.sh uses
+const A_INTERNAL: u64 = 6; // --internal, only for the compiler itself
 const A_SIZE: usize = 7;
 const NO_ARGUMENT: u64 = 0xffffffff;
 
@@ -956,7 +988,7 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
     } else if (argumentIs(a, at, "--debug-alloc") && (command === COMMAND_BUILD || command === COMMAND_RUN)) {
       o[A_DEBUG] = 1;
       at = next;
-    } else if (argumentIs(a, at, "--internal") && command === COMMAND_BUILD) {
+    } else if (argumentIs(a, at, "--internal") && command !== COMMAND_RUN) {
       o[A_INTERNAL] = 1;
       at = next;
     } else if (argumentIs(a, at, "-o") && hasValue) {
@@ -980,7 +1012,10 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
   }
   const path: u64 = o[A_PATH];
   const output: u64 = o[A_OUTPUT];
-  if (path === NO_ARGUMENT || argumentLength(a, path) > u64(MAX_PATH)) {
+  if (path === NO_ARGUMENT) { // the project of the current folder
+    return existsProject() && (command !== COMMAND_BUILD || output !== NO_ARGUMENT);
+  }
+  if (argumentLength(a, path) > u64(MAX_PATH)) {
     return false;
   }
   if (command !== COMMAND_BUILD) {
@@ -996,8 +1031,12 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
   return a[path + i] !== a[output + i];
 }
 
+function existsProject(): boolean {
+  return realPath(PROJECT_FILE) !== MISSING;
+}
+
 function usage(): void uses io.err {
-  writeError("types check file.ty [--json]\ntypes build file.ty -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   file.ty [--debug-alloc]\ntypes signatures file.ty [--json]\n");
+  writeError("types check [file.ty] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\nWithout a file, they use the project of the current folder, which has a types.json.\n");
 }
 
 function fileError(what: string, path: ref readonly u8[]): void uses io.err {
@@ -1008,32 +1047,25 @@ function fileError(what: string, path: ref readonly u8[]): void uses io.err {
   writeError("\n");
 }
 
-function readSource(path: ref readonly u8[]): own u8[] throws OutOfMemory | ReadFailed | Limit uses fs.read {
-  const none: own u8[] = try alloc<u8>(0);
-  const size: usize = try readFile(path, ref none);
-  if (size > MAX_SOURCE) {
-    throw new Limit();
+// The text that the compiler works on: known names, the path and source of each file with zeros
+// after it, and room for strings. The files become the modules of m.
+function layText(ref m: Compiler, files: Loaded[]): own u8[] throws OutOfMemory {
+  let size: usize = WORDS.length + LIBRARY.length * 2 + 256;
+  for (const file of files) {
+    size += file.path.length + file.source.length * 2 + 64;
   }
-  const source: own u8[] = try alloc<u8>(size);
-  if (try readFile(path, ref source) !== size) { // it changed in between
-    throw new ReadFailed();
-  }
-  return source;
-}
-
-// The text that the compiler works on: known names, path, source, zeros, and room for strings.
-function layText(path: ref readonly u8[], source: ref readonly u8[]): own u8[] throws OutOfMemory {
-  const s: own u8[] = try alloc<u8>(WORDS.length + path.length + (source.length + LIBRARY.length) * 2 + 256);
+  const s: own u8[] = try alloc<u8>(size);
   putText(ref s, 0, WORDS);
   let to: usize = WORDS.length;
-  for (let i: usize = 0; i < path.length; i++) {
-    s[to] = path[i];
-    to++;
+  for (const file of files) {
+    const start: usize = to + file.path.length;
+    const end: usize = start + file.source.length;
+    putText(ref s, u64(to), file.path);
+    putText(ref s, u64(start), file.source);
+    m.modules.push(blankModule(u64(to), u64(file.path.length), u64(start), u64(end), file.links));
+    to = end + 64;
   }
-  for (let i: usize = 0; i < source.length; i++) {
-    s[to] = source[i];
-    to++;
-  }
+  m.textEnd = u64(to);
   return s;
 }
 
@@ -1051,19 +1083,35 @@ function addTokens(ref m: Compiler, count: u64): void {
 }
 
 // Every phase, from text to code.
-function compile(ref m: Compiler, s: ref u8[], c: ref u8[], start: u64, end: u64): void throws Rejected | Limit {
+function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejected | Limit {
   m.errorCount = ERROR_READ;
-  m.textEnd = end + 64;
   try internWords(ref m, s);
   try hostFunctions(ref m);
-  try lex(ref m, ref s, start, end);
+  let next: u64 = m.first;
+  let linked: boolean = false; // some file names another
+  for (let i: u64 = 0; i < u64(m.modules.length); i++) {
+    const module = m.modules[i];
+    if (i < m.files) {
+      module.first = next;
+      module.last = try lex(ref m, ref s, module.start, module.end, next, i);
+      m.last = module.last;
+      next = module.last + 1;
+      linked = linked || module.links.length > 0;
+    }
+  }
+  if (linked || m.files > 1) {
+    try outlineModules(ref m, s);
+  }
   m.literalCount = LAST_ERROR; // the first numbers are of errors
   try survey(ref m, s);
-  try parseProgram(ref m);
+  try parseModules(ref m, s);
   try numberHostErrors(ref m);
   try placeErrors(ref m);
   m.complete = 1;
   try completeTypes(ref m);
+  if (linked) {
+    try checkCitations(ref m);
+  }
   if (needsLibrary(m)) {
     try loadLibrary(ref m, ref s);
   }
@@ -1085,17 +1133,77 @@ function loadLibrary(ref m: Compiler, s: ref u8[]): void throws Rejected | Limit
   try managedFunctions(ref m);
   const tokens: u64 = countTokens(s, start, end);
   const first: u64 = m.first;
+  const last: u64 = m.last;
   const place: u64 = u64(m.tokens.length);
   addTokens(ref m, tokens);
   m.first = place;
-  try lex(ref m, ref s, start, end);
+  m.last = try lex(ref m, ref s, start, end, place, 0);
   m.complete = 0;
   try survey(ref m, s);
-  try parseProgram(ref m);
+  m.token = place;
+  try parseProgram(ref m, s);
   m.complete = 1;
   try completeTypes(ref m);
   m.first = first;
+  m.last = last;
   m.inLibrary = false;
+}
+
+// The files of the project, or null after telling what is wrong in types.json.
+function loadProject(ref m: Compiler, everything: boolean, json: boolean): Loading | null
+  throws OutOfMemory | ReadFailed | Limit uses io.out, io.err, fs.read {
+  const root = realFolder(".");
+  if (root === null) {
+    throw new ReadFailed();
+  }
+  const text = try readProgram(PROJECT_FILE);
+  const alone: Loaded = { path: PROJECT_FILE, place: MISSING, source: text, links: [] };
+  m.files = 0;
+  const s: own u8[] = try layText(ref m, [alone]);
+  try {
+    const project = try readProject(ref m, text, 0, m.modules[0].start);
+    const loading = try findMain(ref m, project, root);
+    m.allowedEffects = project.effects;
+    m.allowedAt = project.effectsAt;
+    if (everything) {
+      try loadRest(ref loading, root);
+    }
+    m.files = u64(loading.files.length);
+    m.allowedAt = m.allowedAt | m.files << FILE_SHIFT;
+    loading.files.push(alone);
+    m.modules = [];
+    return loading;
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        try report(ref m, s, json);
+        return null;
+      case "ReadFailed":
+        throw e;
+      case "Limit":
+        throw e;
+    }
+  }
+}
+
+// The main file must be there, with the same capital letters.
+function findMain(ref m: Compiler, project: Project, root: string): Loading throws Rejected | ReadFailed | Limit uses fs.read {
+  const loading = blankLoading(root);
+  const place = realAs(ref loading, root, project.main);
+  if (place === MISSING || listed(ref loading, place) !== null) {
+    try reject(ref m, 801, project.mainAt, "the main file does not exist, or its name has other capital letters", 0, 0, 0);
+  }
+  if (!isWithin(root, place)) {
+    try reject(ref m, 801, project.mainAt, "the main file is outside of the folder of `types.json`", 0, 0, 0);
+  }
+  try loadMain(ref loading, place);
+  return loading;
+}
+
+// The output would take the place of one of the files.
+function writesOver(output: string, files: Loaded[]): boolean {
+  const place = realPath(output);
+  return place !== MISSING && files.some((file) => file.place === place);
 }
 
 // Returns the exit code.
@@ -1103,26 +1211,40 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
   throws OutOfMemory uses io.out, io.err, fs.read, fs.write, process.run {
   const command: u64 = o[A_COMMAND];
   const running: boolean = command === COMMAND_RUN;
-  const path: own u8[] = try copyPart(a, o[A_PATH], argumentLength(a, o[A_PATH]));
+  const json: boolean = o[A_JSON] === 1;
+  const hasFile: boolean = o[A_PATH] !== NO_ARGUMENT;
+  const path = hasFile ? partOf(a, o[A_PATH], argumentLength(a, o[A_PATH])) : PROJECT_FILE;
   try {
-    const source: own u8[] = try readSource(path);
-    const s: own u8[] = try layText(path, source);
-    const start: u64 = u64(WORDS.length + path.length);
-    const end: u64 = start + u64(source.length);
-    const m = reserve(countTokens(s, start, end));
-    const c: own u8[] = try alloc<u8>(source.length * 64 + 0x40000);
-    m.path = u64(WORDS.length);
-    m.pathLength = u64(path.length);
+    const m = blankCompiler();
+    const loading = hasFile ? try loadProgram(path) : try loadProject(ref m, command === COMMAND_CHECK, json);
+    if (loading === null) {
+      return running ? 103 : 1;
+    }
+    const files = loading.files;
+    if (command === COMMAND_BUILD && writesOver(partOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT])), files)) {
+      writeError("types: the output cannot be one of the files of the program\n");
+      return 2;
+    }
+    m.files = hasFile ? u64(files.length) : m.files;
+    const s: own u8[] = try layText(ref m, files);
+    let size: usize = 0;
+    let tokens: u64 = 0;
+    for (const module of m.modules) {
+      size += usize(module.end - module.start);
+      tokens += countTokens(s, module.start, module.end);
+    }
+    addTokens(ref m, tokens);
+    const c: own u8[] = try alloc<u8>(size * 64 + 0x40000);
     m.debug = o[A_DEBUG];
     m.windows = o[A_WINDOWS];
     m.internal = o[A_INTERNAL] === 1;
     m.signatures = command === COMMAND_SIGNATURES;
     try {
-      try compile(ref m, ref s, ref c, start, end);
+      try compile(ref m, ref s, ref c);
     } catch (e) {
       switch (e.kind) {
         case "Rejected":
-          try report(ref m, s, o[A_JSON] === 1);
+          try report(ref m, s, json);
           return running ? 103 : 1;
         case "Limit":
           reportLimit(m.limit);
@@ -1130,7 +1252,7 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
       }
     }
     if (command === COMMAND_SIGNATURES) {
-      try writeSignatures(ref m, s, o[A_JSON] === 1);
+      try writeSignatures(ref m, s, json);
       return 0;
     }
     if (command === COMMAND_CHECK) {

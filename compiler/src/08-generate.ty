@@ -78,10 +78,16 @@ function generateProgram(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): vo
     const address: u64 = try placeString(ref m, ref c, s, pos, length);
     put32(ref c, site, distance(site + 4, address));
   }
-  const pos: u64 = m.path;
-  const length: u64 = m.pathLength;
-  const file: u64 = try placeString(ref m, ref c, s, pos, length);
-  m.file = file;
+  for (let i: u64 = 0; i < u64(m.modules.length); i++) {
+    const module = m.modules[i]; // one after the other
+    const pos: u64 = module.path;
+    const length: u64 = module.pathLength;
+    const file: u64 = try placeString(ref m, ref c, s, pos, length);
+    m.file = i === 0 ? file : m.file;
+    if (i + 1 === m.files) {
+      break;
+    }
+  }
 }
 
 // The runtime comes first. Its second part, the host functions, only when the program names one,
@@ -92,7 +98,7 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   const table: u64 = host + 8 * HOST_FUNCTIONS; // followed by the place of the last part
   const managed: u64 = runtimeWord(m, table);
   let size: u64 = host;
-  for (let token: u64 = m.first; m.tokens[token].kind !== K_END; token += 1) {
+  for (let token: u64 = m.first; token < m.last; token += 1) {
     if (m.tokens[token].kind === K_NAME) {
       const name: u64 = m.tokens[token].value;
       if (name >= W_READ_ARGUMENTS && name < W_READ_ARGUMENTS + HOST_FUNCTIONS) {
@@ -161,7 +167,7 @@ function placeTexts(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): u64 thr
   for (let name: u64 = 1; name < u64(m.names.length); name++) {
     const entry = m.names[name];
     const value: u64 = entry.literal;
-    if (value !== 0) {
+    if (value !== 0 && entry.base === 0) {
       const pos: u64 = entry.pos;
       const length: u64 = entry.len;
       const address: u64 = try placeString(ref m, ref c, s, pos, length);
@@ -707,14 +713,14 @@ function defectStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
     try room(ref m, c);
     const label: u64 = stub.label;
     bind(ref m, label);
-    const kind: u64 = stub.kind;
     const at: u64 = stub.at;
-    emit1(ref m, ref c, 0xb8); // mov eax, kind
+    const kind: u64 = stub.kind | fileOf(at) << 8;
+    emit1(ref m, ref c, 0xb8); // mov eax, kind and file
     emit32(ref m, ref c, kind);
     emit1(ref m, ref c, 0xba); // mov edx, line
-    emit32(ref m, ref c, at >> 32);
+    emit32(ref m, ref c, lineOf(at));
     emit1(ref m, ref c, 0xb9); // mov ecx, column
-    emit32(ref m, ref c, at & 0xffffffff);
+    emit32(ref m, ref c, columnOf(at));
     callRuntime(ref m, ref c, RT_DEFECT);
   }
 }

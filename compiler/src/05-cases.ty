@@ -107,6 +107,20 @@ function orderOf(m: Compiler, type: u64, name: u64): u64 {
   return order;
 }
 
+// The case with this text: in the errors of the program, the one still possible for the variable.
+// Returns its name, or 0.
+function caseFor(m: Compiler, type: u64, symbol: Symbol | null, text: u64): u64 {
+  let found: u64 = 0;
+  let order: u64 = 0;
+  for (let entry: Case | null = typeRecord(m, type).cases; entry !== null && text !== 0; entry = entry.next) {
+    if (plain(m, entry.name) === text && (found === 0 || (symbol !== null && isPossible(m, symbol, order)))) {
+      found = entry.name;
+    }
+    order++;
+  }
+  return found;
+}
+
 // The variable may be this case of its type here.
 function isPossible(m: Compiler, symbol: Symbol, order: u64): boolean {
   return symbol.fact === 0 || !holds(m, m.facts, symbol.fact + 1 + order);
@@ -142,7 +156,7 @@ function textsOf(ref m: Compiler, type: u64, symbol: Symbol | null): u64 throws 
   for (let entry: Case | null = record.cases; entry !== null; entry = entry.next) {
     if (symbol === null || isPossible(m, symbol, order)) {
       count++;
-      one = entry.name;
+      one = plain(m, entry.name);
     }
     order++;
   }
@@ -165,7 +179,7 @@ function textsOf(ref m: Compiler, type: u64, symbol: Symbol | null): u64 throws 
   order = 0;
   for (let entry: Case | null = record.cases; entry !== null; entry = entry.next) {
     if (symbol === null || isPossible(m, symbol, order)) {
-      const name: u64 = entry.name;
+      const name: u64 = plain(m, entry.name);
       last = try appendCase(ref m, ref added, ref last, name, 0, 0);
     }
     order++;
@@ -182,7 +196,7 @@ function samePossible(m: Compiler, other: TypeRecord, record: TypeRecord, symbol
   let order: u64 = 0;
   for (let entry: Case | null = record.cases; entry !== null; entry = entry.next) {
     if (symbol === null || isPossible(m, symbol, order)) {
-      if (mine === null || mine.name !== entry.name) {
+      if (mine === null || mine.name !== plain(m, entry.name)) {
         return false;
       }
       mine = mine.next;
@@ -218,12 +232,13 @@ function checkText(ref m: Compiler, n: Node, ref text: Node, type: u64): void th
   const symbol = subjectOf(m, n);
   const known: u64 = withoutNull(type);
   const all: u64 = symbol === null ? known : withoutNull(symbol.type);
-  if (name === 0 || caseNamed(m, all, name) === null) {
+  const one: u64 = caseFor(m, all, symbol, name);
+  if (one === 0) {
     const list = typeRecord(m, all).cases;
     m.listed = list;
     try rejectLiteral(ref m, 302, text, "%1s is none of the values here, which are %3c", 0);
   }
-  if (symbol !== null && !isPossible(m, symbol, orderOf(m, all, name))) {
+  if (symbol !== null && !isPossible(m, symbol, orderOf(m, all, one))) {
     const possible: u64 = try textsOf(ref m, all, symbol);
     const list = typeRecord(m, possible).cases;
     m.listed = list;
@@ -254,13 +269,14 @@ function compareCases(ref m: Compiler, n: Node, first: Node, ref second: Node, t
     outcomes(ref m, facts, facts);
     return;
   }
-  const name: u64 = second.note;
+  const text: u64 = second.note;
   try checkText(ref m, first, ref second, type);
   const symbol = subjectOf(m, first);
   if (symbol === null) {
     outcomes(ref m, facts, facts);
     return;
   }
+  const name: u64 = caseFor(m, withoutNull(symbol.type), symbol, text);
   const yes = try withCase(ref m, facts, symbol, name, true);
   const no = try withCase(ref m, facts, symbol, name, false);
   if (n.op === OP_EQ) {
@@ -327,7 +343,7 @@ function checkCases(ref m: Compiler, ref n: Node, type: u64): void throws Reject
     if (symbol !== null && symbol.fact !== 0) {
       let others: Facts | null = try rangeOf(ref m, symbol);
       for (let label: Node | null = clause.first; label !== null; label = label.next) {
-        const name: u64 = label.value;
+        const name: u64 = caseFor(m, whole, symbol, label.value);
         const one = try withCase(ref m, null, symbol, name, false);
         others = try without(ref m, others, one);
       }

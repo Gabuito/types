@@ -208,7 +208,7 @@ function fits(m: ref readonly u64[], found: u64, type: u64): boolean {
   }
   if (kind === TR_FUNCTIONAL) {
     return sameShape(m, m[a + TR_FUNCTION], m[b + TR_FUNCTION])
-      && (!isSettled(m, m[a + TR_FUNCTION]) || doesLess(m, m[a + TR_FUNCTION], m[b + TR_FUNCTION]));
+      && (!isSettled(m, m[a + TR_FUNCTION]) || !isSettled(m, m[b + TR_FUNCTION]) || doesLess(m, m[a + TR_FUNCTION], m[b + TR_FUNCTION]));
   }
   return (kind === TR_ARRAY || kind === TR_COLLECTION) && (kind === TR_ARRAY ? isSameType(m, m[a + TR_ELEMENT], m[b + TR_ELEMENT])
     : m[a + TR_ELEMENT] === m[b + TR_ELEMENT] && isSameType(m, m[a + TR_VALUES], m[b + TR_VALUES]))

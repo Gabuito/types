@@ -811,7 +811,7 @@ export function main(): void uses io.out {
   const list: u8[] = [1, 255];
   const next = (x: u8): u8 => x §+ 1;
   try {
-    const n = try checked(u8(list.length) + list.map(next)[1]);
+    const n = try checked(u8(list.length) + list.map((x) => next(x))[1]);
     print(n);
   } catch (e) {
     switch (e.kind) {
@@ -823,3 +823,70 @@ export function main(): void uses io.out {
   }
 }
 --- D0002
+=== o que se sabia de uma variável acaba com o bloco dela
+function f(k: u8): u8 {
+  for (let i: u8 = 0; i < 1; i++) {
+    const a: string | null = "a";
+    const b: string | null = "b";
+    print(`${a}${b}`);
+  }
+  if (k === 0) {
+    const a: string | null = "a";
+    print(a);
+  } else {
+    const a: string | null = "b";
+    print(a);
+  }
+  const g = (x: string | null): u8 => x === null ? 1 : 2;
+  const h = (x: string | null): string => x ?? "nada";
+  print(h(null));
+  return g(null);
+}
+export function main(): void uses io.out {
+  print(f(0));
+}
+--- 0
+ab
+a
+nada
+1
+=== ?? com uma escolha entre objetos de uma união
+type Shape = { readonly kind: "a" } | { readonly kind: "b"; n: u8 };
+export function main(): void uses io.out {
+  const list: Shape[] = [{ kind: "b", n: 1 }];
+  const v = list.shift();
+  const w = list.shift();
+  const c = list.length === 0;
+  list.push(v ?? (c ? { kind: "a" } : { kind: "b", n: 2 }));
+  list.push(w ?? (c ? { kind: "a" } : { kind: "b", n: 2 }));
+  print(`${list[0].kind} ${list[1].kind}`);
+}
+--- 0
+b a
+=== escolha entre funções com efeitos diferentes
+function pr(): f64 { print("x"); return f64(1); }
+export function main(): void uses io.out {
+  const q: f64 = f64(2);
+  let v: () => f64 uses io.out = () => pr();
+  const p: u8 = 1;
+  v = (p === p) ? ((): f64 => pr()) : (!(false)) ? v : ((): f64 => q);
+  print(v());
+  v = p > 1 ? v : () => q;
+  print(v());
+}
+--- 0
+x
+1
+2
+=== um elemento acrescentado durante o método também é visitado
+function text(list: readonly u32[]): string { return list.map((x) => `${x}`).join(" "); }
+export function main(): void uses io.out {
+  const list: u32[] = [1, 2, 3];
+  const total = list.reduce((t, x) => { if (list.length < 5) { list.push(x * 10); } return t + x; }, u32(0));
+  print(`${total} ${text(list)}`);
+  const twice = list.map((x) => { list.pop(); return x * 2; });
+  print(`${text(twice)} / ${text(list)}`);
+}
+--- 0
+36 1 2 3 10 20
+2 4 6 / 1 2

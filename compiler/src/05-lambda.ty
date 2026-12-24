@@ -297,7 +297,7 @@ function checkNested(m: ref u64[], f: u64): void throws Rejected | Limit {
   for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
     m[parameter + Y_OWNER] = f;
     openName(ref m, parameter);
-    giveFact(ref m, parameter);
+    try giveFact(ref m, parameter);
   }
   if (m[f + F_SHORT] !== 0) {
     try checkShort(ref m, f);

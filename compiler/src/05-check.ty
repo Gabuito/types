@@ -339,7 +339,7 @@ function checkFunction(m: ref u64[], f: u64): void throws Rejected | Limit {
   for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
     m[parameter + Y_OWNER] = f;
     openName(ref m, parameter);
-    giveFact(ref m, parameter);
+    try giveFact(ref m, parameter);
   }
   const body: u64 = m[f + F_BODY]; // shares the scope of the parameters
   try checkList(ref m, body);
@@ -673,7 +673,7 @@ function newLocal(m: ref u64[], name: u64, type: u64): u64 throws Limit {
   openName(ref m, symbol);
   m[symbol + Y_NEXT] = m[f + F_SYMBOLS];
   m[f + F_SYMBOLS] = symbol;
-  giveFact(ref m, symbol);
+  try giveFact(ref m, symbol);
   return symbol;
 }
 
@@ -1395,7 +1395,7 @@ function checkChoose(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   let context: u64 = type;
   if (m[second + N_KIND] === E_NULL) {
     context = withNull(type);
-  } else if (m[second + N_KIND] === E_OBJECT && wanted !== 0) {
+  } else if (wanted !== 0 && (m[second + N_KIND] === E_OBJECT || m[second + N_KIND] === E_LAMBDA || m[second + N_KIND] === E_CHOOSE)) {
     context = wanted;
   }
   if (untyped(m, second, false) && !isNumeric(m, withoutNull(type))) {
@@ -1406,8 +1406,10 @@ function checkChoose(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   if (type === TY_VOID || type === TY_EXIT || isLinear(type)) { // arrays with an owner cannot be chosen
     try badOperand(ref m, n, type);
   }
-  const both: boolean = wanted !== 0 && !isLinear(wanted) && isUnion(m, withoutNull(wanted)) && fits(m, type, wanted) && fits(m, other, wanted);
-  const result: u64 = both ? wanted : try commonType(ref m, n, type, other);
+  const union: u64 = wanted === 0 || isLinear(wanted) || !isUnion(m, withoutNull(wanted)) ? 0
+    : isNullable(type) || isNullable(other) ? wanted : withoutNull(wanted);
+  const both: boolean = union !== 0 && fits(m, type, union) && fits(m, other, union);
+  const result: u64 = both ? union : try commonType(ref m, n, type, other);
   try convertTo(ref m, first, type, result);
   try convertTo(ref m, second, other, result);
   return result;
@@ -1869,7 +1871,7 @@ function failuresHere(m: ref readonly u64[], n: u64): u64 {
     const to: u64 = m[n + N_VALUE];
     const first: u64 = m[n + N_A];
     const from: u64 = first === 0 ? 0 : m[m[first + N_A] + N_TYPE];
-    const fails: boolean = to > W_NUMBER ? m[n + N_C] !== 0 && to !== W_PARSE : isManaged(from) ? to !== TY_F64 : mayNotFit(from, to);
+    const fails: boolean = to > W_NUMBER ? m[n + N_C] !== 0 && m[n + N_D] === 0 && to !== W_WRAP : isManaged(from) ? to !== TY_F64 : mayNotFit(from, to);
     return fails ? 1 << m[G_OUT_OF_RANGE] : 0;
   }
   const type: u64 = kind === S_ASSIGN ? m[m[n + N_A] + N_TYPE] : m[n + N_TYPE];

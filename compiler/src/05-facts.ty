@@ -149,7 +149,7 @@ function factOf(m: ref readonly u64[], symbol: u64): u64 {
   return m[symbol + Y_KIND] !== SY_LOCAL ? 0 : m[symbol + Y_FACT];
 }
 
-function giveFact(m: ref u64[], symbol: u64): void {
+function giveFact(m: ref u64[], symbol: u64): void throws Limit {
   const type: u64 = m[symbol + Y_TYPE];
   m[symbol + Y_FACT] = 0;
   if (isLinear(type) || m[symbol + Y_MARKS] === MARK_BOXED) { // others could change it at any time
@@ -159,6 +159,11 @@ function giveFact(m: ref u64[], symbol: u64): void {
   if (texts || isNullable(type)) {
     m[symbol + Y_FACT] = m[G_FACT_COUNT] + 1;
     m[G_FACT_COUNT] += texts ? 1 + m[typeRecord(m, withoutNull(type)) + TR_COUNT] : 1;
+    if (m[G_FACTS] !== 0) { // the numbers may have been of variables of a block that ended
+      const facts: u64 = m[G_FACTS];
+      const all: u64 = try rangeOf(ref m, symbol);
+      m[G_FACTS] = try without(ref m, facts, all);
+    }
   }
 }
 

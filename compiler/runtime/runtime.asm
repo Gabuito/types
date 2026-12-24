@@ -34,6 +34,11 @@ blob:
   %error "runtime entry table does not match layout.inc"
 %endif
         dq      host - blob
+%if WINDOWS
+        dq      loader - blob
+%else
+        dq      0
+%endif
 
 ; ---------------------------------------------------------------- start and exit
 

@@ -32,6 +32,7 @@ A versão 1.0 só é declarada pronta quando todos passarem.
 | Provas | Um descompressor zlib com contrato provado, em Windows e Linux, no mínimo tão rápido quanto a libdeflate |
 | Adoção | Três produtos em produção feitos por equipes sem ligação com o projeto |
 | Agentes | Vencer TypeScript, Rust e C no teste de agentes |
+| Servidor HTTP | Superar Express, Axum e Actix Web em desempenho e segurança, no [marco HTTP](marco-http.md) |
 | Inferência | Um motor roda um modelo aberto com os mesmos tokens do llama.cpp e pelo menos 90% da velocidade |
 
 O [POC](#o-que-o-poc-mostrou) mostrou que a base funciona. Estes testes exigem a linguagem completa.
@@ -79,6 +80,8 @@ export function countPrimes(limit: u32): u32 throws OutOfMemory {
 - **Funciona com pouca mudança:** código TS tipado que usa só funções, interfaces, uniões e controle de fluxo, sem bibliotecas do JavaScript.
 - **Igual na escrita, diferente no significado:** o tamanho e os índices de um texto contam bytes UTF-8, não unidades UTF-16. Dois tipos com os mesmos campos são diferentes se têm nomes diferentes. `sort()` ordena números como números, `!` é checado em execução, e um inteiro que não cabe no tipo é defeito.
 - **Não existe em Types:** `var`, `==`, `undefined`, `eval`, `prototype`, `arguments` e conversões implícitas. O compilador sugere a troca em cada caso.
+- **Mutação visível:** uma chamada que pode alterar um argumento o marca, como em `readInput(ref line)`. Sem a marca, a função não escreve por ele.
+- **Sem coerção e sem herança comum:** `===` exige o mesmo tipo dos dois lados, e `extends Error` só declara um erro.
 - **Novo em relação ao TS:** `own`, `ref`, `struct`, `throws`, `uses` e `raw`, além de `try` antes de uma chamada. Quem escreve provas usa também `requires`, `ensures`, `invariant` e `decreases`.
 
 ## Tipos
@@ -190,6 +193,7 @@ export async function parallelSum(values: Shared<u64[]>, workers: usize): Promis
 
 `region(() => parse(file))` cria os objetos em uma área própria e devolve um `Shared<T>`. A área inteira é congelada sem cópia, pode conter ciclos e é liberada de uma vez. É o que permite a várias threads lerem a mesma árvore de um compilador.
 
+- **Threads do sistema, geridas pelo código:** quantidade, núcleos, prioridade, espera, cancelamento e encerramento são escolhidos pelo programa. Os detalhes estão no [plano](plano.md#types-5-concorrência-e-rede).
 - **Coletor por thread:** cada thread tem sua própria área gerenciada. Uma coleta não pausa as demais.
 - **`async` e `await`:** iguais aos do TypeScript. Na mesma thread, a troca de tarefa só ocorre em um `await`.
 - **Tarefas com dono:** nenhuma sobrevive ao seu `scope`. Se uma falha, as outras são canceladas e o erro sobe.

@@ -116,7 +116,9 @@ object       = "{" [ field { "," field } [ "," ] ] "}" ;
 field        = IDENT [ ":" expr ] ;
 newArray     = "new" "Array" "<" type ">" "(" expr ")" "." "fill" "(" expr ")" ;
 template     = "`" { texto | "${" expr "}" } "`" ;
-args         = expr { "," expr } ;
+args         = arg { "," arg } ;
+arg          = "ref" place | expr ;
+param        = [ "ref" ] IDENT ":" type ;
 ```
 
 - `??` não se mistura com `||` ou `&&` sem parênteses, como no TypeScript.
@@ -134,13 +136,56 @@ args         = expr { "," expr } ;
 - Se faltar memória gerenciada, o processo termina com o código 105, depois de tentar liberar tudo o que puder. `OutOfMemory` continua valendo só para `alloc`.
 - Marcar valores vivos não pode usar pilha proporcional ao tamanho da estrutura.
 
+### Preparado para várias threads
+
+Types-1 tem uma thread só, mas o [Types-5](plano.md#types-5-concorrência-e-rede) terá threads do sistema, cada uma com a sua área gerenciada. Um coletor feito como se só houvesse uma teria de ser refeito. Por isso, desde já:
+
+1. **A área gerenciada é um objeto do runtime, não o processo.** Todo o estado do coletor (blocos, listas livres, limites, contadores, pilha de marcação) fica em um registro. O código gerado chega a ele por um registrador reservado ou pelo armazenamento da thread, nunca por um endereço global fixo.
+2. **Uma coleta só olha para a sua área.** Ela parte da pilha e dos registradores de uma única thread e nunca precisa parar outra.
+3. **Uma referência gerenciada aponta só para a própria área ou para memória que nunca muda,** como os literais de texto. O coletor reconhece um endereço de fora da área e não o segue nem o marca. No Types-5, é assim que `Shared<T>` será ignorado por ele.
+4. **`alloc` e `free` não pertencem à área gerenciada.** Um `own` alocado por uma thread poderá ser liberado por outra.
+5. **O resto do runtime segue a regra 1:** nada que muda fica em endereço global, exceto o que é do processo inteiro, como a saída padrão e a contagem do `--debug-alloc`. Esses pontos são listados no `README.md` do compilador, porque precisarão de trava ou atômico.
+6. **Um defeito e o código 105 encerram o processo inteiro,** venham de que thread vierem.
+
+Uma área por thread, em vez de uma só para todas, dispensa pausas globais e travas em cada alocação. O custo é copiar, ou congelar em `Shared<T>`, o que atravessa threads.
+
 ## 5. Objetos
 
 - Um objeto é criado com `{ campo: valor }`, com todos os campos da `interface`, em qualquer ordem. `{ name }` é o mesmo que `{ name: name }`. Os valores são avaliados na ordem escrita.
 - Campo ausente é `T0312`; campo que não existe, `T0311`; repetido, `T0202`.
 - `o.campo` lê e `o.campo = v` escreve. Escrever em um campo `readonly` é `T0203`. O campo é fixo, mas o objeto ou vetor para o qual ele aponta pode mudar.
 - Interfaces podem se referir a si mesmas e a outras declaradas depois.
-- Em Types-1 uma interface não tem métodos nem herança.
+- Em Types-1 uma interface não tem métodos nem herança. `extends` só existe em `class X extends Error {}`, com o significado de Types-0.
+
+### Quem pode alterar um parâmetro
+
+Um objeto ou vetor passado a uma função é o mesmo de quem chamou, então uma alteração nele aparece fora. Por isso ela precisa estar escrita na declaração **e** na chamada:
+
+```ts
+function birthday(ref person: Person): void {
+  person.age++;
+}
+
+function describe(person: Person): string {
+  return `${person.name}: ${person.age}`;
+}
+
+birthday(ref ana);
+print(describe(ana));
+```
+
+- `ref` antes do **nome** do parâmetro vale para objetos e vetores gerenciados, com ou sem `| null`. Em outro tipo é `T0302`. Ele não permite trocar a variável de quem chamou, só o conteúdo.
+- Na chamada valem as regras de Types-0: `ref` antes do argumento, com `T0417` se faltar e `T0418` se sobrar. Depois da marca pode vir também um campo ou elemento, como em `birthday(ref people[0])`.
+- Sem `ref`, o parâmetro é **só de leitura** na função: escrever em um campo ou elemento dele, chamar nele um método que altera, ou passá-lo com `ref` é `T0203`. Isso alcança tudo a que se chega por ele, como `person.address.city`.
+- Uma variável que recebe, em qualquer ponto da função, um valor a que se chegou por um parâmetro só de leitura também é só de leitura. Vale para `const`, `let` e a variável de `for...of`.
+- Um parâmetro só de leitura pode ser devolvido e guardado em outro objeto ou vetor. O resultado de uma chamada não é só de leitura.
+- `T0203` traz um `fix`, que acrescenta `ref` à declaração, quando a escrita começa pelo nome de um parâmetro.
+
+**O que a marca garante.** Sem ela, a função não escreve por meio daquele argumento. Ela não promete que o objeto fique igual: se a função o guardar em outro lugar que também pode alterar, ou o alcançar por outro argumento marcado, a mudança é possível, e está escrita nesse outro ponto.
+
+**Métodos.** Os que alteram são só `push`, `pop`, `reverse`, `fill` e `sort`. O objeto alterado está escrito antes do ponto, então a chamada não leva marca. O argumento de um `push` ou `fill` é guardado, não alterado, e também não leva. Interfaces ainda não têm métodos próprios.
+
+`ref line: u8[]` e `line: ref u8[]` são coisas diferentes. O primeiro é um vetor gerenciado, que pode crescer; o segundo, um empréstimo de memória `own`, de tamanho fixo. Na chamada, os dois se escrevem `f(ref line)`.
 
 ## 6. Vetores
 
@@ -194,6 +239,38 @@ Tamanhos e posições são `usize`.
 - `print` e `write` passam a aceitar `f64`, no formato acima.
 - `parse<T>(s)` devolve `T | null`, com `T` numérico. O texto inteiro precisa ser um número: sinal `-` opcional e dígitos e, em `f64`, também fração e expoente, no formato `-12.5e-3`. Espaço, `+`, texto vazio ou valor que não cabe em `T` dão `null`. Um `f64` é arredondado para o mais próximo, com empate para o par; se passar do maior finito, `null`.
 
+### Contas que podem falhar
+
+Um defeito encerra o programa, então uma conta feita com dados de fora precisa poder falhar sem derrubá-lo. `checked(expr)` transforma em erro os defeitos das contas escritas dentro dele:
+
+```ts
+function parseDigits(text: string): u32 throws Overflow | InvalidDigit {
+  let total: u32 = 0;
+  for (let i: usize = 0; i < text.length; i++) {
+    if (text[i] < "0" || text[i] > "9") {
+      throw new InvalidDigit();
+    }
+    total = try checked(total * 10 + u32(text[i] - "0"));
+  }
+  return total;
+}
+```
+
+| Conta dentro de `checked` | Defeito sem ele | Erro que lança |
+| --- | --- | --- |
+| `+`, `-`, `*` e `-` unário em inteiros; `/` e `%` em inteiros com sinal; `Math.abs` em inteiro com sinal | `D0002` | `Overflow` |
+| `/` e `%` em inteiros | `D0003` | `DivisionByZero` |
+| Conversão para inteiro que pode não caber, como `u8(x)` com `x: u32`; `<<` e `>>` | `D0004`, `D0005` | `OutOfRange` |
+
+- Os erros são deduzidos das operações escritas, pelo tipo delas, sem olhar valores: `checked(a / b)` com `u32` lança só `DivisionByZero`; com `i32`, também `Overflow`. Uma conversão em que todo valor cabe, como `u64(x)` com `x: u32`, não conta.
+- Vale para tudo o que está escrito entre os parênteses, inclusive dentro de argumentos de chamadas, mas não para o corpo das funções chamadas.
+- Índice fora do limite, `x!` e `toFixed` continuam sendo defeitos. Compare antes de usar.
+- `checked` segue as regras de uma chamada que lança: exige `try`, e os erros precisam ser tratados ou declarados. Uma chamada interna que lança leva o próprio `try`, como em `try checked(a + try read())`.
+- Tem o tipo de `expr` e repassa o contexto a ela. `expr` não pode ser atribuição, então `total += x` vira `total = try checked(total + x)`.
+- A avaliação segue a ordem normal e para na primeira conta que falha. O destino de uma atribuição não muda.
+- Se nenhuma conta em `expr` pode falhar, `T0508`.
+- `Overflow`, `DivisionByZero` e `OutOfRange` são erros predefinidos. Um programa pode declarar um erro com um desses nomes, e os dois são o mesmo.
+
 ## 8. `null`
 
 - `T | null` não tem operações além de `===`, `!==`, `??`, `!`, atribuir, passar e devolver. Usá-lo como `T` é `T0310`.
@@ -232,6 +309,8 @@ if (next !== null) {
 
 `readonly T[]` e `T[]` podem ser comparados entre si. `own` e `ref` não têm igualdade.
 
+Não há coerção: os dois lados precisam ser do mesmo tipo, com as exceções da tabela, e `1 === "1"` é `T0302`.
+
 ## 10. `switch`
 
 - O valor é um inteiro ou uma `string`. Cada `case` traz um literal que precisa caber no tipo. Repetir um valor é `T0313`.
@@ -255,7 +334,8 @@ if (next !== null) {
 | `Math.abs(x)` | | Sobre qualquer número. O menor inteiro com sinal causa `D0002` |
 | `Math.min(a, b)`, `Math.max(a, b)` | | Dois números do mesmo tipo. Em `f64`, como no JavaScript |
 
-- `readInput`, `readLine` e `readAll` compartilham a mesma posição na entrada.
+- `readInput`, `readInputPart`, `readLine` e `readAll` compartilham a mesma posição na entrada.
+- Para ler linhas de uma pessoa ou de outro programa, use `readLine`: ela devolve cada linha assim que chega, inteira, sem limite de tamanho além da memória. As demais esperam o fim da entrada ou o vetor encher.
 - Um programa pode declarar uma função, `const` ou variável com um destes nomes, e a dele prevalece. `<` depois do `parse` predefinido sempre abre o tipo. Os nomes predefinidos de Types-0 continuam reservados.
 - `Math` não é um valor: só pode aparecer antes de um dos nomes acima. `Math.PI` e os demais são `T0311`.
 
@@ -278,8 +358,9 @@ O compilador de Types-1 em diante se chama `types`, com os comandos e as opçõe
 | `T0312` | `missing_field` | Objeto literal sem um campo da interface |
 | `T0313` | `duplicate_case` | Valor repetido em um `switch` |
 | `T0507` | `missing_default` | `switch` sem `default` |
+| `T0508` | `unneeded_checked` | `checked` sem nenhuma conta que possa falhar |
 
-As posições são: em `T0310`, o início da expressão; em `T0311`, o nome do membro; em `T0312`, o `{`; em `T0313`, o segundo valor; em `T0507`, o `switch`; em `D0006`, o `!`.
+As posições são: em `T0310`, o início da expressão; em `T0311`, o nome do membro; em `T0312`, o `{`; em `T0313`, o segundo valor; em `T0507`, o `switch`; em `T0508`, o `checked`; em `D0006`, o `!`.
 
 ### Teste da memória gerenciada
 
@@ -301,22 +382,30 @@ A linha `alloc` continua contando só `alloc`.
 | `const p: Person = { name: "Ana", age: 3, city: "Rio" };` | `T0311` |
 | `person.name = "Eva";`, com `name` `readonly` | `T0203` |
 | `function f(a: readonly u8[]): void { a.push(1); }` | `T0203` |
+| `function f(p: Person): void { p.age++; }` | `T0203` |
+| `function f(p: Person): void { const q = p; q.age++; }` | `T0203`, no `q` |
+| `birthday(ana)`, com `birthday(ref person: Person)` | `T0417` |
+| `describe(ref ana)`, com `describe(person: Person)` | `T0418` |
+| `function f(ref n: u32): void { ... }` | `T0302` |
 | `const s: string = "a" + 1;` | `T0302` |
 | `if (s.indexOf("x") === -1) { ... }` | `T0303` |
 | `const c: u8 = "ab";` | `T0302` |
 | `sum(numbers)`, com `sum(v: ref readonly f64[])` e `numbers: f64[]` | `T0302` |
 | `let x: Person \| null = find(); while (x !== null) { x = x.next; print(x.name); }` | `T0310`, no `x` de `print` |
 | `switch (n) { case 1: return 1; }` | `T0507` |
+| `const c = checked(a + b);` | `T0501` |
+| `const c = try checked(a & b);` | `T0508` |
+| `try checked(a / b)` em um `catch` sem `case "DivisionByZero"` | `T0504` |
 
 ## 14. Fora de Types-1
 
-Funções como valores, `sort` com comparação própria, genéricos, `Map`, `Set`, classes, métodos em interfaces, uniões além de `| null`, `?.`, espalhamento (`...`), desestruturação, campos opcionais, erros com campos, módulos, `struct`, `async` e `unknown`. A etapa de cada um está no [plano](plano.md).
+`ref` a escalares, funções como valores, `sort` com comparação própria, genéricos, `Map`, `Set`, classes, métodos em interfaces, uniões além de `| null`, `?.`, espalhamento (`...`), desestruturação, campos opcionais, erros com campos, módulos, `struct`, `async` e `unknown`. A etapa de cada um está no [plano](plano.md).
 
 ## 15. Pronto quando
 
 Tudo no Linux e no Windows (Wine), com a validação do repositório:
 
-1. **Compatibilidade:** todos os testes de Types-0 passam sem alteração, e o compilador continua compilando a si mesmo com bytes idênticos.
+1. **Compatibilidade:** todos os testes de Types-0 passam, e a única alteração neles é a marca `ref` nas chamadas, e o compilador continua compilando a si mesmo com bytes idênticos.
 2. **Cobertura:** cada linha das tabelas de métodos, funções e códigos deste documento, e cada linha da seção 13, tem ao menos um teste que a aceita ou recusa, com a posição.
 3. **Coletor correto:** todos os programas de teste dão a mesma saída com `TYPES_GC_STRESS=1`.
 4. **Coletor eficaz:** um programa que cria 10 GiB de objetos no total, em ciclos, com até 1 MiB alcançável, termina com pico de até 64 MiB de memória do processo. Uma lista ligada de 10 milhões de objetos é percorrida e coletada sem estouro de pilha.
@@ -324,5 +413,7 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 6. **Sorteio:** `fuzz.ts` passa a gerar textos, vetores, objetos e `null`, com pelo menos mil programas por validação e nenhum resultado diferente do esperado.
 7. **Uso real:** dez programas novos em `tests/programs/`, com referências em C e TypeScript: contagem de palavras, soma de CSV, leitor de JSON, calculadora de expressões, árvore binária de busca, quebra de texto em colunas, `grep` simples, simulação de corpos (`f64`), ordenação por intercalação e jogo da vida.
 8. **Desempenho:** nesses dez, a média geométrica do tempo não é maior que a do Node.
+
+9. **Pronto para threads:** um teste do runtime, em Assembly ou C, cria quatro áreas gerenciadas em quatro threads do sistema, sem nenhuma trava entre elas. Cada uma aloca, coleta e confere os próprios dados um milhão de vezes, ao mesmo tempo, no Linux e no Wine, sem erro.
 
 O compilador pode responder "não implementado" (3 ou 104) enquanto a etapa estiver em andamento. A etapa não está pronta se algum recurso deste documento ainda der essa resposta.

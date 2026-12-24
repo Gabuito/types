@@ -27,7 +27,7 @@ O teste de agentes vem depois do Types-5 porque suas tarefas usam módulos, thre
 4. **Sem atalhos silenciosos.** O que não está pronto é recusado com 3 ou 104. A etapa só termina sem nenhuma dessas respostas para recursos dela.
 5. **Critério comum.** Além do critério próprio, valem em toda etapa: todos os testes anteriores passam no Linux e no Wine; o compilador compila a si mesmo com bytes idênticos; cada regra e cada código de erro novos têm teste de aceite e de recusa; e o gerador de programas sorteados cobre os recursos novos.
 6. **Windows real e WSL.** São testados ao fim de cada etapa.
-7. **Reconstrução a partir da semente.** Cada versão do compilador só usa recursos que uma versão anterior da corrente já compila. O repositório lista os commits dessa corrente, e um comando a refaz desde a semente até os mesmos bytes. Sem isso, a confiança na autocompilação se perderia no primeiro recurso novo usado pelo compilador.
+7. **Reconstrução a partir da semente.** Cada versão do compilador só usa recursos que uma versão anterior da corrente já compila. O repositório registra cada elo dessa corrente, com o commit e o SHA-256 do binário, e um comando a refaz desde a semente até os mesmos bytes. Esse comando é testado ao fechar cada etapa. Sem isso, a confiança na autocompilação se perderia no primeiro recurso novo usado pelo compilador.
 
 ## Types-2: dados e abstração
 

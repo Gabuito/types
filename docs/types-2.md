@@ -4,6 +4,7 @@ Types-2 acrescenta ao [Types-1](types-1.md) o que falta para modelar dados e rea
 
 - Todo programa Types-1 válido é um programa Types-2 válido, com o mesmo resultado. Nenhuma palavra nova é reservada.
 - O que não está em nenhum dos três documentos é recusado, nunca aceito com outro significado.
+- **Os exemplos ainda não foram compilados**, porque não há compilador de Types-2. A implementação compila todos eles como testes, e este aviso sai quando passarem.
 
 ## 1. Exemplo
 
@@ -237,7 +238,24 @@ Um literal usa as variáveis em volta, não cópias. Uma alteração feita de um
 - Um parâmetro só de leitura continua só de leitura dentro do literal. Um parâmetro `ref nome: T` pode ser alterado por ele, inclusive depois que a chamada terminou, se o literal foi guardado.
 - **Fatos:** se uma variável é usada em um literal e atribuída em qualquer ponto depois da declaração, ela não tem fatos, nem dentro nem fora do literal. Nas demais, os fatos do ponto em que o literal foi criado valem dentro dele.
 
-A marca `ref` mostra o que uma chamada altera pelos argumentos. Ela não mostra o que uma função altera em variáveis que capturou; isso está escrito no literal.
+### O que um literal altera
+
+A marca `ref` mostra o que uma chamada altera pelos argumentos, mas não o que uma função altera em variáveis que capturou. `signatures` mostra isso. Cada literal que altera variáveis de fora ganha uma linha, com o tipo completo, a função em que está e as variáveis em ordem alfabética:
+
+```
+report.ty:12:17: (line: string) => void // in main, alters: lines, total
+```
+
+- Uma variável entra na lista se o literal a atribui, ou se faz com ela o que, em um parâmetro, exigiria `ref`: escrever em um campo ou elemento, chamar um método que altera, ou passá-la com `ref`.
+- Um literal dentro de outro conta também para o de fora, se a variável é de fora dos dois.
+- Chamar uma função guardada em uma variável não conta. O que ela altera aparece na linha do literal que a criou.
+- Com `--json`, a linha tem `"function"` com o nome da função em que o literal está, `"literal": true` e `"alters"`, a lista de nomes. As linhas seguem a ordem do arquivo.
+
+O tipo da função não mostra essas alterações, por três motivos:
+
+- Quem recebe a função não conhece os nomes capturados. O tipo só poderia dizer "altera algo", sem dizer o quê.
+- Essa marca teria de ser repassada como os erros, com um terceiro parâmetro de tipo em toda função genérica que recebe outra.
+- Ela daria uma certeza falsa. Uma função sem a marca ainda poderia alterar um objeto por meio de outra função que chama.
 
 ### Chamada
 
@@ -430,7 +448,7 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 
 - As posições são: em `T0314`, o caso ou campo que quebra a regra, ou o nome da união, se falta a marca; em `T0315`, o texto literal; em `T0316`, o `switch`; em `T0317`, o nome da função; em `T0318`, o nome do tipo ou da função; em `T0319`, o argumento de tipo, ou o nome da função, se foi deduzido; em `T0320`, o campo; em `T0419`, a variável; em `T0509`, o `default`.
 - As mensagens informam: em `T0315`, os casos ainda possíveis; em `T0316`, os que faltam; em `T0319`, o tipo, o limite e o que falta; em `T0320`, os casos sem o campo.
-- `signatures` mostra as funções genéricas uma vez, com os parâmetros de tipo, e não mostra literais de função.
+- `signatures` mostra as funções genéricas uma vez, com os parâmetros de tipo. Dos literais de função, mostra os que [alteram variáveis de fora](#o-que-um-literal-altera).
 
 ## 14. Exemplos recusados
 
@@ -472,10 +490,12 @@ Módulos, classes, métodos em interfaces, `unknown`, uniões sem marca, literai
 
 ## 16. Pronto quando
 
+Estas metas foram fixadas antes da implementação e, a partir daí, só podem ficar mais exigentes.
+
 Tudo no Linux e no Windows (Wine), com a validação do repositório:
 
 1. **Compatibilidade:** todos os testes de Types-0 e Types-1 passam sem alteração, e o compilador continua compilando a si mesmo com bytes idênticos.
-2. **Cobertura:** cada linha das tabelas de métodos, limites e códigos, e cada linha da seção 14, tem ao menos um teste que a aceita ou recusa, com a posição.
+2. **Cobertura:** cada linha das tabelas de métodos, limites e códigos, e cada linha da seção 14, tem ao menos um teste que a aceita ou recusa, com a posição. Todos os exemplos deste documento são compilados como testes, e o da seção 1 dá a saída escrita. `signatures` tem testes para cada forma de alterar uma variável capturada.
 3. **Coletor:** todos os programas de teste dão a mesma saída com `TYPES_GC_STRESS=1`, inclusive com funções guardadas que alteram variáveis capturadas.
 4. **Coleções:** um milhão de sequências sorteadas de operações em `Map` e `Set`, inclusive alterando durante o `for`, dão o mesmo resultado que no Node. Inserir um milhão de chaves `string` feitas para colidir em uma tabela sem segredo leva até 2 vezes o tempo de um milhão de chaves sorteadas do mesmo tamanho.
 5. **Genéricos:** em 100 funções genéricas de teste, o tempo é igual, com até 5% de diferença, ao da versão escrita à mão para um tipo.

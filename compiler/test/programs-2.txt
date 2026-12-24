@@ -667,3 +667,142 @@ b3,a2,1
 xz2
 yx2
 yz2
+=== erros com campos
+class NotFound extends Error { readonly path: string; readonly code: u32; }
+class Gone extends Error { readonly when: f64; readonly code: u32; readonly path: string; }
+class Empty extends Error {}
+class Tangled extends Error { readonly names: string[]; readonly cause: string | null; }
+
+function open(path: string): u32 throws NotFound | Gone | Empty {
+  if (path === "") {
+    throw new Empty();
+  }
+  if (path === "gone") {
+    throw new Gone({ code: 410, path, when: 1.5 });
+  }
+  if (path === "ok") {
+    return 7;
+  }
+  throw new NotFound({ path: `${path}!`, code: 404 });
+}
+
+// throws again what it does not handle
+function retry(path: string): u32 throws Gone | NotFound {
+  try {
+    return try open(path);
+  } catch (e) {
+    switch (e.kind) {
+      case "Gone":
+      case "NotFound":
+        if (e.path === "gone") {
+          throw e;
+        }
+        print(`again: ${e.kind}`);
+        throw e;
+      case "Empty":
+        print(`${e.kind} becomes something else`);
+        throw new NotFound({ path: "?", code: 1 });
+    }
+  }
+}
+
+function describe(path: string): string {
+  try {
+    return `${try retry(path)}`;
+  } catch (problem) {
+    switch (problem.kind) {
+      case "NotFound":
+      case "Gone": {
+        const kind = problem.kind;
+        const later = () => `${problem.kind} ${problem.path} ${problem.code}`;
+        const more: string = problem.kind === "Gone" ? `${problem.when}` : "-";
+        let made: string[] = [];
+        for (let i: u32 = 0; i < 1000; i++) {
+          made.push(`${i}`); // the collector may run here
+        }
+        return `${later()} ${kind} ${more} ${made.length}`;
+      }
+    }
+  }
+}
+
+function nested(): string {
+  try {
+    try open("");
+  } catch (outer) {
+    switch (outer.kind) {
+      case "Empty":
+      case "NotFound":
+      case "Gone":
+        try {
+          throw new Tangled({ names: ["a", outer.kind], cause: null });
+        } catch (inner) {
+          switch (inner.kind) {
+            case "Tangled":
+              inner.names.push("b");
+              return `${outer.kind} ${inner.names.join("+")} ${inner.cause ?? "none"}`;
+          }
+        }
+    }
+  }
+  return "";
+}
+
+function check(n: u32): u32 throws Overflow | OutOfRange | DivisionByZero {
+  return try checked(4000000000 + n);
+}
+
+export function main(): void uses io.out {
+  for (const path of ["", "gone", "x", "ok"]) {
+    print(describe(path));
+  }
+  print(nested());
+  try {
+    print(try check(400000000));
+  } catch (e) {
+    switch (e.kind) {
+      case "Overflow":
+      case "OutOfRange":
+      case "DivisionByZero":
+        print(e.kind);
+        break;
+    }
+  }
+}
+--- 0
+Empty becomes something else
+NotFound ? 1 NotFound - 1000
+Gone gone 410 Gone 1.5 1000
+again: NotFound
+NotFound x! 404 NotFound - 1000
+7
+Empty a+Empty+b none
+Overflow
+=== startsWith em uma posição
+export function main(): void uses io.out {
+  const text = "let x = é;";
+  const far: usize = 0xffffffffffffffff;
+  print(`${text.startsWith("let")} ${text.startsWith("x")} ${text.startsWith("x", 4)} ${text.startsWith("x", 5)}`);
+  print(`${text.startsWith("é;", 8)} ${text.startsWith("é;;", 8)} ${text.startsWith("é", 9)}`);
+  print(`${text.startsWith("", text.length)} ${text.startsWith("", text.length + 1)} ${text.startsWith("", far)} ${text.startsWith("l", far)}`);
+}
+--- 0
+true false true false
+true false false
+true false false false
+=== desestruturar com outro nome, uma avaliação só
+interface Person { name: string; age: u8; tags: string[]; }
+function make(calls: string[]): Person {
+  return { name: "ana", age: 30, tags: calls };
+}
+export function main(): void uses io.out {
+  const calls: string[] = [];
+  const next = () => { calls.push("called"); return make(calls); };
+  const { name, age: years, tags } = next();
+  let { age } = next();
+  age += years;
+  tags.push(name);
+  print(`${name} ${years} ${age} ${calls.join(",")}`);
+}
+--- 0
+ana 30 60 called,called,ana

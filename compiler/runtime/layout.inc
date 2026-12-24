@@ -34,6 +34,7 @@
 %define D_PIPE      0x920       ; Linux: what SIGPIPE did when the program started
 %define D_AHEAD     0x930       ; the array of D_INBUF when one byte is enough
 %define D_SECRET    0x940       ; 4 q: see hash.inc
+%define D_THROWN    0x960       ; the fields of the error on its way to a catch: see 05-errors.ty
 %define D_OUTBUF    0x1000
 %define OUTBUF_SIZE 0x10000
 

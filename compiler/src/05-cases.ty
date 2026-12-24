@@ -281,7 +281,8 @@ function checkCases(m: ref u64[], n: u64, type: u64): void throws Rejected | Lim
   const join: u64 = try take(ref m, JF_SIZE);
   const alive: u64 = m[G_ALIVE];
   const facts: u64 = m[G_FACTS];
-  const possible: u64 = try textsOf(ref m, type, symbol);
+  const whole: u64 = symbol === 0 ? type : withoutNull(m[symbol + Y_TYPE]);
+  const possible: u64 = try textsOf(ref m, whole, symbol);
   let left: u64 = 0; // those without a case, in the order of the type
   let last: u64 = 0;
   for (let entry: u64 = m[typeRecord(m, possible) + TR_CASES]; entry !== 0; entry = m[entry + CS_NEXT]) {

@@ -146,6 +146,7 @@ function checkField(m: ref u64[], n: u64): u64 throws Rejected | Limit {
     m[n + N_KIND] = E_LENGTH;
     return TY_USIZE;
   }
+  m[G_ALLOWED] = a;
   const type: u64 = try checkExpression(ref m, a, 0);
   if (isNullable(type) && !isLinear(type)) {
     try rejectNull(ref m, a, type);
@@ -200,7 +201,7 @@ function checkObject(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
   let count: u64 = 0;
   for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
     const field: u64 = fieldNamed(m, type, m[part + N_VALUE]);
-    if (field === 0) {
+    if (field === 0 || (isError(m, type) && m[field + FD_NAME] === W_KIND)) {
       try rejectNode(ref m, 311, part, "%2t has no field %1n", type, 0);
     }
     if (spread !== 0 && isTag(m, m[field + FD_TYPE])) {
@@ -241,6 +242,9 @@ function checkObject(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
           m[value + N_D] = field;
         } else if (m[field + FD_OPTIONAL] !== 0) {
           value = try madeNumber(ref m, n, nullBits(missing), missing);
+        } else if (name === W_KIND && isError(m, type)) {
+          const error: u64 = literalOf(m, m[typeRecord(m, type) + TR_NAME]);
+          value = try madeNumber(ref m, n, error, missing);
         } else {
           const at: u64 = m[n + N_AT];
           m[G_RELATED_AT] = m[field + FD_AT];
@@ -544,6 +548,7 @@ function checkMethod(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | L
     return try checkMath(ref m, n, wanted);
   }
   const context: u64 = m[n + N_VALUE] === W_TO_FIXED && untyped(m, a, false) ? TY_F64 : 0; // only f64 has it
+  m[G_ALLOWED] = a;
   const type: u64 = try checkExpression(ref m, a, context);
   if (isNullable(type) && !isLinear(type)) {
     try rejectNull(ref m, a, type);
@@ -629,7 +634,17 @@ function checkTextMethod(m: ref u64[], n: u64): u64 throws Rejected | Limit {
     }
     return withNull(TY_USIZE);
   }
-  if (name === W_INCLUDES || name === W_STARTS_WITH || name === W_ENDS_WITH) {
+  if (name === W_STARTS_WITH) {
+    try checkValues(ref m, n, 1, 2, TY_STRING, TY_USIZE);
+    const all: boolean = m[m[n + N_B] + N_NEXT] === 0;
+    try becomeMethod(ref m, n, L_STARTS_WITH);
+    if (all) {
+      const start: u64 = try madeNumber(ref m, n, 0, TY_USIZE);
+      try addArgument(ref m, n, start);
+    }
+    return TY_BOOLEAN;
+  }
+  if (name === W_INCLUDES || name === W_ENDS_WITH) {
     try checkValues(ref m, n, 1, 1, TY_STRING, 0);
     try becomeMethod(ref m, n, name - W_INCLUDES + L_INCLUDES);
     return TY_BOOLEAN;

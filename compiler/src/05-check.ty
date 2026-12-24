@@ -374,11 +374,11 @@ function find(m: ref readonly u64[], name: u64): u64 {
   return local !== 0 ? local : globalSymbol(m, name);
 }
 
-// The current function throws an error, or calls something predefined that does.
-function throwsHere(m: ref u64[], error: u64): void {
+// The current function throws these errors, or calls something predefined that does.
+function throwsHere(m: ref u64[], errors: u64): void {
   const f: u64 = m[G_FUNCTION];
   if (m[G_IN_TRY] === 0 && m[f + F_HAS_THROWS] === 0) {
-    m[f + F_THROWS] = m[f + F_THROWS] | 1 << error;
+    m[f + F_THROWS] = m[f + F_THROWS] | errors;
   }
 }
 
@@ -453,9 +453,7 @@ function checkStatement(m: ref u64[], n: u64): void throws Rejected | Limit {
     try checkReturn(ref m, n);
     m[G_ALIVE] = 0;
   } else if (kind === S_THROW) {
-    const error: u64 = try errorOf(ref m, n);
-    m[n + N_D] = error;
-    throwsHere(ref m, error);
+    try checkThrow(ref m, n);
     m[G_ALIVE] = 0;
   } else if (kind === S_TRY) {
     try checkTry(ref m, n);
@@ -803,6 +801,9 @@ function checkReturn(m: ref u64[], n: u64): void throws Rejected | Limit {
 
 function checkTry(m: ref u64[], n: u64): void throws Rejected | Limit {
   m[G_IN_TRY] += 1;
+  const outer: u64 = m[G_THROWN];
+  const thrown: u64 = try newLocal(ref m, 0, TY_VOID);
+  m[G_THROWN] = thrown;
   const block: u64 = m[n + N_A];
   const alive: u64 = m[G_ALIVE];
   let facts: u64 = m[G_FACTS];
@@ -816,6 +817,7 @@ function checkTry(m: ref u64[], n: u64): void throws Rejected | Limit {
   try joinFacts(ref m, join);
   m[G_BREAK_FACTS] = join;
   m[G_IN_TRY] -= 1;
+  m[G_THROWN] = outer;
   m[G_IN_SWITCH] += 1;
   for (let clause: u64 = m[n + N_B]; clause !== 0; clause = m[clause + N_NEXT]) {
     for (let label: u64 = m[clause + N_A]; label !== 0; label = m[label + N_NEXT]) {
@@ -837,8 +839,15 @@ function checkTry(m: ref u64[], n: u64): void throws Rejected | Limit {
     const body: u64 = m[clause + N_B];
     m[G_ALIVE] = alive;
     m[G_FACTS] = facts;
+    const scope: u64 = m[G_SCOPE];
+    const count: u64 = m[G_FACT_COUNT];
+    if (m[clause + N_C] !== 0) {
+      try openCaught(ref m, n, clause, thrown);
+    }
     try checkBlock(ref m, body);
     try joinFacts(ref m, join);
+    closeNames(ref m, scope);
+    m[G_FACT_COUNT] = count;
   }
   m[G_IN_SWITCH] -= 1;
   m[G_BREAK_FACTS] = breaks;
@@ -925,6 +934,9 @@ function assignVariable(m: ref u64[], n: u64): void throws Rejected | Limit {
   const symbol: u64 = find(m, m[place + N_VALUE]);
   if (symbol === 0) {
     try rejectNode(ref m, 201, place, "%1n is not declared", 0, 0);
+  }
+  if (m[symbol + Y_CAUGHT] !== 0) {
+    try rejectCaught(ref m, place);
   }
   const kind: u64 = m[symbol + Y_KIND];
   if (kind === SY_CONST || (kind === SY_LOCAL && m[symbol + Y_CONST] !== 0)) {
@@ -1551,6 +1563,9 @@ function checkName(m: ref u64[], n: u64): u64 throws Rejected | Limit {
   m[n + N_D] = symbol;
   const kind: u64 = m[symbol + Y_KIND];
   if (kind === SY_LOCAL) {
+    if (m[symbol + Y_CAUGHT] !== 0 && m[G_ALLOWED] !== n) {
+      try rejectCaught(ref m, n);
+    }
     m[symbol + Y_WEIGHT] += m[G_WEIGHT];
     try capture(ref m, n, symbol, 0);
     let type: u64 = m[symbol + Y_TYPE];
@@ -1750,12 +1765,12 @@ function checkCall(m: ref u64[], call: u64, wanted: u64): u64 throws Rejected | 
     try rejectNode(ref m, 302, call, "found %2t, expected an integer type", element, 0);
   }
   if (name === W_ALLOC) {
-    throwsHere(ref m, ERROR_MEMORY);
+    throwsHere(ref m, 1 << ERROR_MEMORY);
   } else if (isReading(name)) {
-    throwsHere(ref m, ERROR_READ);
+    throwsHere(ref m, 1 << ERROR_READ);
     if (name === W_READ_INPUT) {
       const error: u64 = m[globalSymbol(m, W_INPUT_TOO_LONG) + Y_ERROR];
-      throwsHere(ref m, error);
+      throwsHere(ref m, 1 << error);
     }
     usesHere(ref m, USES_IN);
   } else if (name === W_PRINT || name === W_WRITE) {
@@ -1808,7 +1823,7 @@ function checkChecked(m: ref u64[], call: u64, wanted: u64): u64 throws Rejected
   }
   for (let error: u64 = 1; error <= LAST_ERROR; error++) {
     if ((errors >> error & 1) !== 0) {
-      throwsHere(ref m, error);
+      throwsHere(ref m, 1 << error);
     }
   }
   m[call + N_KIND] = E_CHECKED;

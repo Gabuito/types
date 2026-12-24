@@ -4,6 +4,7 @@
 // bytes and comes right before the text. The values repeat runtime/layout.inc.
 
 const DATA_SIZE: u64 = 0x20000;
+const THROWN_AT: u64 = 0x960; // D_THROWN: the fields of the error on its way to a catch
 const DATA_FILE: u64 = 0x1000;
 const DATA_IMPORTS: u64 = 0x180;
 const DATA_MAIN: u64 = 0x800; // offset of main in the text

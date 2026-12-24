@@ -1052,6 +1052,7 @@ function compile(m: ref u64[], s: ref u8[], c: ref u8[], start: u64, end: u64): 
   try survey(ref m, s);
   try parseProgram(ref m);
   try numberHostErrors(ref m);
+  try placeErrors(ref m);
   m[G_COMPLETE] = 1;
   try completeTypes(ref m);
   if (needsLibrary(m)) {

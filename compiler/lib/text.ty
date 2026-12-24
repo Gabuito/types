@@ -17,8 +17,8 @@ function #includes(s: string, t: string): boolean {
   return #find(s, t, 0) !== #NOWHERE;
 }
 
-function #startsWith(s: string, t: string): boolean {
-  return t.length <= s.length && #same(s, 0, t);
+function #startsWith(s: string, t: string, at: usize): boolean {
+  return at <= s.length && t.length <= s.length - at && #same(s, at, t);
 }
 
 function #endsWith(s: string, t: string): boolean {

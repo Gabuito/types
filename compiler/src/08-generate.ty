@@ -45,6 +45,7 @@ function isWide(type: u64): boolean {
 
 function generateProgram(m: ref u64[], c: ref u8[], s: ref readonly u8[]): void throws Rejected | Limit {
   placeRuntime(ref m, ref c);
+  placeTags(ref m, ref c);
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) { // calls need the size of raw functions
     if (m[f + F_RAW] !== 0) {
       try generateRaw(ref m, ref c, f);
@@ -730,9 +731,7 @@ function generateStatement(m: ref u64[], c: ref u8[], n: u64): void throws Limit
   } else if (kind === S_RETURN) {
     try generateReturn(ref m, ref c, n);
   } else if (kind === S_THROW) {
-    const error: u64 = m[n + N_D];
-    const label: u64 = try throwLabel(ref m, error);
-    try jump(ref m, ref c, label);
+    try generateThrow(ref m, ref c, n);
   } else if (kind === S_TRY) {
     try generateTry(ref m, ref c, n);
   } else if (kind === S_EACH) {
@@ -867,10 +866,18 @@ function generateTry(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   for (let clause: u64 = m[n + N_B]; clause !== 0; clause = m[clause + N_NEXT]) {
     const start: u64 = try newLabel(ref m);
     m[clause + N_D] = start;
+    m[clause + N_OP] = 0;
     for (let label: u64 = m[clause + N_A]; label !== 0; label = m[label + N_NEXT]) {
       const error: u64 = m[label + N_D];
       emit3(ref m, ref c, 0x83, 0xfa, u8(error)); // cmp edx, error
-      try jumpIf(ref m, ref c, CC_E, start);
+      let arrives: u64 = start;
+      if (m[clause + N_C] !== 0 && !hasObject(m, error, m[label + N_VALUE])) {
+        if (m[clause + N_OP] === 0) {
+          m[clause + N_OP] = try newLabel(ref m);
+        }
+        arrives = m[clause + N_OP];
+      }
+      try jumpIf(ref m, ref c, CC_E, arrives);
     }
     try room(ref m, c);
   }
@@ -883,8 +890,7 @@ function generateTry(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   m[loop + L_CHAIN] = m[G_CHAIN];
   m[G_LOOP] = loop;
   for (let clause: u64 = m[n + N_B]; clause !== 0; clause = m[clause + N_NEXT]) {
-    const start: u64 = m[clause + N_D];
-    bind(ref m, start);
+    try receiveCaught(ref m, ref c, clause);
     const body: u64 = m[clause + N_B];
     try generateStatement(ref m, ref c, body);
     try jump(ref m, ref c, end);

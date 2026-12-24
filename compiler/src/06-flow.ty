@@ -141,7 +141,10 @@ function flowStatement(m: ref u64[], n: u64): void throws Rejected | Limit {
         try flowExpression(ref m, a);
       }
     } else if (kind === S_THROW) {
-      const errors: u64 = 1 << m[n + N_D];
+      if (a !== 0) {
+        try flowExpression(ref m, a);
+      }
+      const errors: u64 = m[n + N_D];
       try mayThrow(ref m, errors, n);
     } else if (kind === S_BREAK) {
       const target: u64 = m[G_BREAK];

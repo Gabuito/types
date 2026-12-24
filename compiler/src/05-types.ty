@@ -131,7 +131,7 @@ function placeFields(m: ref u64[]): void throws Rejected | Limit {
   for (let i: u64 = first; i <= last; i++) {
     const record: u64 = m[m[G_TYPES] + i];
     const kind: u64 = m[record + TR_KIND];
-    if (kind === TR_UNION) {
+    if (kind === TR_UNION && m[record + TR_LIMIT] !== LIMITED_ERROR) {
       try checkUnion(ref m, i * TY_MANAGED);
     }
     if ((kind === TR_UNION || kind === TR_LITERALS) && m[record + TR_COUNT] > m[G_MOST_CASES]) {

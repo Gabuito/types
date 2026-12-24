@@ -564,7 +564,12 @@ function parseStatement(m: ref u64[]): u64 throws Rejected | Limit {
     }
     statement = try newNode(ref m, S_THROW);
     m[statement + N_VALUE] = m[m[G_TOKEN] + T_VALUE];
-    m[statement + N_FLAG] = again ? 1 : 0;
+    if (again) {
+      const caught: u64 = try newNode(ref m, E_NAME);
+      m[caught + N_VALUE] = m[m[G_TOKEN] + T_VALUE];
+      m[statement + N_A] = caught;
+      m[statement + N_FLAG] = 1;
+    }
     advance(ref m);
     if (!again) {
       try expect(ref m, P_LPAREN);
@@ -730,6 +735,7 @@ function parseTry(m: ref u64[]): u64 throws Rejected | Limit {
   try deeper(ref m);
   try expect(ref m, KW_CATCH);
   try expect(ref m, P_LPAREN);
+  m[statement + N_C] = m[m[G_TOKEN] + T_AT];
   const name: u64 = try declarable(ref m);
   m[statement + N_VALUE] = name;
   try expect(ref m, P_RPAREN);
@@ -750,7 +756,14 @@ function parseTry(m: ref u64[]): u64 throws Rejected | Limit {
   try expect(ref m, P_LBRACE);
   let last: u64 = 0;
   while (peek(m) !== P_RBRACE) {
+    const first: u64 = m[G_TOKEN];
     const clause: u64 = try parseCase(ref m, false);
+    for (let token: u64 = first; token < m[G_TOKEN]; token += T_SIZE) {
+      if (m[token] === K_NAME && m[token + T_VALUE] === name) {
+        m[clause + N_C] = 1;
+        m[G_CATCHES] = name;
+      }
+    }
     append(ref m, statement + N_B, last, clause);
     last = clause;
   }

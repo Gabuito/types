@@ -527,7 +527,8 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `let x: Person \| null = ana; const f = () => { x = null; }; if (x !== null) { print(x.name); }` | `T0310` |
 | `function same<T>(a: T, b: T): boolean { return a === b; }` | `T0302` |
 | `largest([ana, bia])` | `T0319` |
-| `largest([1, null])`, com contexto `u32 \| null` | `T0319` |
+| `largest([1, null])`, com contexto `u32 \| null` | `T0302` |
+| `largest(list)`, com `list: (u32 \| null)[]` | `T0319` |
 | `new Map<string, u32 \| null>()` | `T0319` |
 | `function last<T extends Nullable>(list: T[]): T \| null { ... }` | `T0302` |
 | `function show<T extends Person>(x: T): void { }` | `T0302` |
@@ -553,7 +554,7 @@ Estas metas foram fixadas antes da implementação e, a partir daí, só podem f
 
 Tudo no Linux e no Windows (Wine), com a validação do repositório:
 
-1. **Compatibilidade:** todos os testes de Types-0 e Types-1 passam sem alteração, e o compilador continua compilando a si mesmo com bytes idênticos. A exceção são nove recusas antigas. Quatro passam a ser aceitas, porque o Types-2 aceita o recurso: `if` sem chaves, campo opcional, `[...a]` e `?.`. Cinco mantêm código e posição e mudam só o texto da mensagem: `readonly` sem vetor, `switch` de `f64`, `switch` de `boolean` e as duas de instrução solta no arquivo. Cada uma das quatro ganha um teste que confere o resultado ao rodar.
+1. **Compatibilidade:** todos os testes de Types-0 e Types-1 passam sem alteração, e o compilador continua compilando a si mesmo com bytes idênticos. A exceção são dez recusas antigas. Cinco passam a ser aceitas, porque o Types-2 aceita o recurso: `if` sem chaves, campo opcional, `[...a]`, `?.` e `indexOf` em vetor de vetores. Cinco mantêm código e posição e mudam só o texto da mensagem: `readonly` sem vetor, `switch` de `f64`, `switch` de `boolean` e as duas de instrução solta no arquivo. Cada uma das cinco ganha um teste que confere o resultado ao rodar.
 2. **Cobertura:** cada linha das tabelas de métodos, limites e códigos, e cada linha da seção 14, tem ao menos um teste que a aceita ou recusa, com a posição. Todos os exemplos deste documento são compilados como testes, e o da seção 1 dá a saída escrita. `signatures` tem testes para cada forma de alterar uma variável capturada.
 3. **Coletor:** todos os programas de teste dão a mesma saída com `TYPES_GC_STRESS=1`, inclusive com funções guardadas que alteram variáveis capturadas.
 4. **Coleções:** um milhão de sequências sorteadas de operações em `Map` e `Set`, inclusive alterando durante o `for`, dão o mesmo resultado que no Node. A posição de toda chave vem de uma função de hash com segredo já conhecida e estudada, como a SipHash, que passa nos vetores de teste publicados por seus autores. Inserir um milhão de chaves `string` feitas para colidir em uma tabela sem segredo leva até 2 vezes o tempo de um milhão de chaves sorteadas do mesmo tamanho.

@@ -542,8 +542,10 @@ const E_CALL: u64 = 14;
 //             op = position of the type
 //   S_ASSIGN  a = place, b = value, op = operator or NONE
 //   S_LOOP    a = first, b = condition, c = step, d = body
-//   S_TRY     a = block, b = cases, value = catch name, op = position of the switch
-//   S_CASE    a = labels (S_LABEL), b = statements, flag 1 = has statements
+//   S_TRY     a = block, b = cases, value = catch name, c = its position, op = position of the switch
+//   S_THROW   value = name, a = fields, d = errors, one bit each. Flag 1 = throw e, with e in a
+//   S_CASE    a = labels (S_LABEL), b = statements, flag 1 = has statements. In a catch: c = its variable,
+//             d and op = where errors with and without fields arrive
 const S_BLOCK: u64 = 15;
 const S_DECLARE: u64 = 16;
 const S_ASSIGN: u64 = 17;
@@ -648,7 +650,8 @@ const Y_VALUE: u64 = 20; // hidden variable: the expression it stands for, or 0
 const Y_OWNER: u64 = 21; // function that has it
 const Y_MARKS: u64 = 22; // 1 = some literal uses it, 2 = it is assigned after its declaration
 const Y_BOX: u64 = 23; // with both: the variable that holds its box
-const Y_SIZE: u64 = 24;
+const Y_CAUGHT: u64 = 24; // 1 = the name of a catch
+const Y_SIZE: u64 = 25;
 const CONST_PARAMETER: u64 = 2;
 const CONST_GLOBAL: u64 = 3;
 const SY_LOCAL: u64 = 0;
@@ -1041,7 +1044,12 @@ const G_SIGNATURES: u64 = 426; // 1 = find what literals change
 const G_REPAIR_NAME: u64 = 427; // of the function to call in the correction
 const G_HOLE: u64 = 428; // type of what a call still has to find
 const G_INSTANCES: u64 = 429; // how many functions were made from generic ones
-const G_SIZE: u64 = 430;
+const G_CATCHES: u64 = 430; // name of a catch that some case uses, or 0
+const G_CAUGHT_TYPE: u64 = 431; // union of all the errors, if so
+const G_ALLOWED: u64 = 432; // the use of that name that is being checked, which is a correct one
+const G_THROWN: u64 = 433; // hidden variable for what the try around throws, for the rule of ref parameters
+const G_TAGS: u64 = 434; // address of the constants of the errors without fields
+const G_SIZE: u64 = 435;
 
 const RELATED_DECLARED: u64 = 0;
 const RELATED_MOVED: u64 = 1;

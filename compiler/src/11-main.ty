@@ -347,7 +347,8 @@ function sayPlace(m: ref u64[], r: ref u8[], s: ref readonly u8[], at: u64, json
 // The correction, in JSON: at a position, take out remove bytes and write insert.
 function sayRepair(m: ref u64[], r: ref u8[], s: ref readonly u8[]): void {
   const repair: u64 = m[G_REPAIR];
-  const entry: u64 = m[G_NAMES] + m[G_ARGUMENTS] * NM_SIZE; // the name to insert
+  // the name to insert; in the others the first argument can be anything
+  const entry: u64 = repair === REPAIR_NAME ? m[G_NAMES] + m[G_ARGUMENTS] * NM_SIZE : 0;
   if (repair === REPAIR_NONE || (repair === REPAIR_NAME && m[entry + NM_LEN] > MAX_MESSAGE)) {
     return;
   }

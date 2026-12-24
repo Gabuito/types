@@ -97,5 +97,41 @@ for (const { name, peak, output, source } of programs) {
   console.log(`${good ? "ok" : "FALHOU"} ${name}: ${(result.ms / 1000).toFixed(1)} s${!measured ? "" : `, pico de ${(used / 1024).toFixed(0)} MiB de até ${peak / 1024}`}`);
   if (!good) console.log(`  ${JSON.stringify([result.exit ?? result.failure, result.stdout.slice(0, 200), result.stderr.slice(0, 300)])}`);
 }
+
+// Sem espaço para um vetor, o coletor precisa tentar uma coleta antes de desistir, também quando
+// devolver um vetor antigo deixa a conta do que foi pedido desde a última coleta em zero. A conta
+// chega a zero em alguma destas voltas, que mudam onde a última coleta aconteceu.
+if (!windows) {
+  const file = join(folder, "limited.ty");
+  const binary = join(folder, "limited");
+  writeFileSync(file, `
+interface Holder { data: u8[] | null; }
+function put(ref h: Holder, n: usize): void { h.data = new Array<u8>(n).fill(1); }
+export function main(): void uses io.out, os.args {
+  const hole: Holder = { data: null };
+  const dead: Holder = { data: null };
+  put(ref hole, 60000);
+  const a = new Array<u8>(32000).fill(0);
+  put(ref dead, 39319600);
+  let trash: u8[] = [];
+  const turns = parse<u32>(args()[0]) ?? 0;
+  for (let i: u32 = 0; i < turns; i++) { trash = new Array<u8>(60000).fill(0); }
+  hole.data = null;
+  if (args()[1] === "push") { a.push(1); }
+  dead.data = null;
+  const next = new Array<u8>(32766000).fill(2);
+  print(next.length);
+}`);
+  const built = run([compiler, "build", file, "-o", binary], "", { timeoutMs: 60_000 });
+  const wrong: string[] = built.exit === 0 ? [] : [built.stderr];
+  for (let turns = 400; turns < 440 && built.exit === 0; turns++) {
+    for (const how of ["push", "no"]) {
+      const { exit, stdout, stderr } = run(["/bin/sh", "-c", 'ulimit -v 131072; exec "$0" "$@"', binary, String(turns), how], "", { timeoutMs: 60_000 });
+      if (exit !== 0 || stdout !== "32766000\n") wrong.push(`${turns} ${how}: ${JSON.stringify([exit, stdout, stderr])}`);
+    }
+  }
+  if (wrong.length) failures++;
+  console.log(`${wrong.length ? "FALHOU" : "ok"} coleta antes de desistir, com 128 MiB de endereços${wrong.map((line) => `\n  ${line}`).join("")}`);
+}
 rmSync(folder, { recursive: true, force: true });
 process.exit(failures ? 1 : 0);

@@ -87,6 +87,7 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 | Modelos de texto dentro de modelos de texto | 64 |
 | Dígitos significativos em um número | 40 |
 | Níveis de aninhamento de blocos e expressões | 2.000 |
+| Operações ou membros em sequência na mesma expressão, como em `a + b + c` ou `a.b.c` | 6.000 |
 | Tamanho de uma função e resultados intermediários de uma expressão | proporcional às tabelas de `01-defs.ty`: 65 mil desvios e 8 mil valores |
 
 No Windows, o binário carrega em endereço fixo (sem ASLR).

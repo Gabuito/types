@@ -4,108 +4,112 @@
 // variable has a number, and G_FACTS is the set of those of the current path. After an
 // expression, G_YES and G_NO are the facts when it is true and when it is false.
 //
-// A set is a list in decreasing order that never changes once made, so sets share their ends and
-// keeping one is keeping its address. Zero is the empty set.
+// A set is a binary tree that never changes once made, so sets share their parts and keeping one
+// is keeping its address. A leaf has 64 facts, one in each bit, and a node above has the two
+// halves of its facts. All trees have the same height, given by G_FACT_TOP: how many leaves are
+// under each half of the first node. An empty tree or part is zero.
+
+const FACTS_BOTH: u64 = 0; // the facts of a that b has too
+const FACTS_WITHOUT: u64 = 1; // those that b does not have
+const FACTS_EITHER: u64 = 2; // those of a and those of b
+
+// Every variable has a node, so there are fewer facts than nodes.
+function measureFacts(m: ref u64[]): void {
+  const most: u64 = m[G_NEXT] / N_SIZE;
+  m[G_FACT_TOP] = 1;
+  while (m[G_FACT_TOP] * 128 <= most) {
+    m[G_FACT_TOP] *= 2;
+  }
+}
 
 function holds(m: ref readonly u64[], facts: u64, fact: u64): boolean {
   let at: u64 = facts;
-  while (at !== 0 && m[at + FS_FACT] > fact) {
-    at = m[at + FS_NEXT];
+  for (let half: u64 = m[G_FACT_TOP]; half !== 0 && at !== 0; half = half >> 1) {
+    at = m[at + (((fact >> 6) & half) !== 0 ? 1 : 0)];
   }
-  return at !== 0 && m[at + FS_FACT] === fact;
-}
-
-// Puts a copy of the first facts of a set, until the one at end, before the others.
-function copyUntil(m: ref u64[], facts: u64, end: u64, others: u64): u64 throws Limit {
-  let first: u64 = others;
-  let last: u64 = 0;
-  for (let at: u64 = facts; at !== end; at = m[at + FS_NEXT]) {
-    const copy: u64 = try take(ref m, FS_SIZE);
-    m[copy + FS_FACT] = m[at + FS_FACT];
-    m[copy + FS_NEXT] = others;
-    if (last === 0) {
-      first = copy;
-    } else {
-      m[last + FS_NEXT] = copy;
-    }
-    last = copy;
-  }
-  return first;
+  return at !== 0 && ((m[at] >> (fact & 63)) & 1) !== 0;
 }
 
 function withFact(m: ref u64[], facts: u64, fact: u64): u64 throws Limit {
   if (fact === 0 || holds(m, facts, fact)) {
     return facts;
   }
-  let end: u64 = facts;
-  while (end !== 0 && m[end + FS_FACT] > fact) {
-    end = m[end + FS_NEXT];
-  }
-  const added: u64 = try take(ref m, FS_SIZE);
-  m[added + FS_FACT] = fact;
-  m[added + FS_NEXT] = end;
-  return try copyUntil(ref m, facts, end, added);
-}
-
-// The facts of a that b has too or, when shared is false, that it does not have.
-function chosen(m: ref u64[], a: u64, b: u64, shared: boolean): u64 throws Limit {
   let first: u64 = 0;
-  let last: u64 = 0;
-  let from: u64 = a; // what was not copied yet, up to x, stays
-  let x: u64 = a;
-  let y: u64 = b;
-  while (x !== 0 && x !== y) {
-    const fact: u64 = m[x + FS_FACT];
-    while (y !== 0 && m[y + FS_FACT] > fact) {
-      y = m[y + FS_NEXT];
+  let parent: u64 = 0; // where to put what is made
+  let at: u64 = facts;
+  for (let half: u64 = m[G_FACT_TOP]; half !== 0; half = half >> 1) {
+    const node: u64 = try take(ref m, 2);
+    if (at !== 0) {
+      m[node] = m[at];
+      m[node + 1] = m[at + 1];
     }
-    const next: u64 = m[x + FS_NEXT];
-    if (x === y) {
-      break;
+    if (parent === 0) {
+      first = node;
+    } else {
+      m[parent] = node;
     }
-    if ((y !== 0 && m[y + FS_FACT] === fact) !== shared) {
-      const kept: u64 = try copyUntil(ref m, from, x, 0);
-      if (kept !== 0) {
-        if (last === 0) {
-          first = kept;
-        } else {
-          m[last + FS_NEXT] = kept;
-        }
-        last = kept;
-        while (m[last + FS_NEXT] !== 0) {
-          last = m[last + FS_NEXT];
-        }
-      }
-      from = next;
-    }
-    x = next;
+    parent = node + (((fact >> 6) & half) !== 0 ? 1 : 0);
+    at = m[parent];
   }
-  // From here on the two are the same list, or a has ended.
-  const rest: u64 = shared || x === 0 ? from : try copyUntil(ref m, from, x, 0);
-  if (last === 0) {
-    return rest;
-  }
-  m[last + FS_NEXT] = rest;
+  const leaf: u64 = try take(ref m, 1);
+  m[leaf] = (at === 0 ? 0 : m[at]) | (1 << (fact & 63));
+  m[parent] = leaf;
   return first;
 }
 
+// The half is that of these parts, and zero for leaves. What the two sets share is not visited.
+function combined(m: ref u64[], a: u64, b: u64, half: u64, how: u64): u64 throws Limit {
+  if (a === b) {
+    return how === FACTS_WITHOUT ? 0 : a;
+  }
+  if (a === 0) {
+    return how === FACTS_EITHER ? b : 0;
+  }
+  if (b === 0) {
+    return how === FACTS_BOTH ? 0 : a;
+  }
+  if (half === 0) {
+    const x: u64 = m[a];
+    const y: u64 = m[b];
+    const facts: u64 = how === FACTS_BOTH ? x & y : how === FACTS_EITHER ? x | y : x & ~y;
+    if (facts === 0 || facts === x) {
+      return facts === 0 ? 0 : a;
+    }
+    const leaf: u64 = try take(ref m, 1);
+    m[leaf] = facts;
+    return leaf;
+  }
+  const firstA: u64 = m[a];
+  const firstB: u64 = m[b];
+  const first: u64 = try combined(ref m, firstA, firstB, half >> 1, how);
+  const secondA: u64 = m[a + 1];
+  const secondB: u64 = m[b + 1];
+  const second: u64 = try combined(ref m, secondA, secondB, half >> 1, how);
+  if (first === firstA && second === secondA) {
+    return a;
+  }
+  if (first === 0 && second === 0) {
+    return 0;
+  }
+  const node: u64 = try take(ref m, 2);
+  m[node] = first;
+  m[node + 1] = second;
+  return node;
+}
+
 function common(m: ref u64[], a: u64, b: u64): u64 throws Limit {
-  return try chosen(ref m, a, b, true);
+  const top: u64 = m[G_FACT_TOP];
+  return try combined(ref m, a, b, top, FACTS_BOTH);
 }
 
 function without(m: ref u64[], a: u64, b: u64): u64 throws Limit {
-  return try chosen(ref m, a, b, false);
+  const top: u64 = m[G_FACT_TOP];
+  return try combined(ref m, a, b, top, FACTS_WITHOUT);
 }
 
 function either(m: ref u64[], a: u64, b: u64): u64 throws Limit {
-  let facts: u64 = a === 0 ? b : a;
-  if (a !== 0) {
-    for (let at: u64 = b; at !== 0; at = m[at + FS_NEXT]) {
-      const fact: u64 = m[at + FS_FACT];
-      facts = try withFact(ref m, facts, fact);
-    }
-  }
-  return facts;
+  const top: u64 = m[G_FACT_TOP];
+  return try combined(ref m, a, b, top, FACTS_EITHER);
 }
 
 function outcomes(m: ref u64[], yes: u64, no: u64): void {
@@ -195,7 +199,7 @@ function assigned(m: ref u64[], first: u64): u64 throws Limit {
       }
       const inside: u64 = try assignedInside(ref m, d);
       found = try either(ref m, found, inside);
-      m[G_SCOPE] = scope;
+      closeNames(ref m, scope);
     } else if (kind === S_BLOCK) {
       const inside: u64 = try assignedInside(ref m, a);
       found = try either(ref m, found, inside);
@@ -215,7 +219,7 @@ function assigned(m: ref u64[], first: u64): u64 throws Limit {
 function assignedInside(m: ref u64[], first: u64): u64 throws Limit {
   const scope: u64 = m[G_SCOPE];
   const mask: u64 = try assigned(ref m, first);
-  m[G_SCOPE] = scope;
+  closeNames(ref m, scope);
   return mask;
 }
 
@@ -225,8 +229,7 @@ function hide(m: ref u64[], name: u64): void throws Limit {
   if (symbol !== 0 && factOf(m, symbol) !== 0) {
     const other: u64 = try take(ref m, Y_SIZE);
     m[other + Y_NAME] = name;
-      m[other + Y_PREVIOUS] = m[G_SCOPE];
-    m[G_SCOPE] = other;
+    openName(ref m, other);
   }
 }
 
@@ -262,19 +265,19 @@ function record(m: ref u64[], symbol: u64, n: u64): void throws Limit {
   m[G_SHIELDS] = entry;
 }
 
-// The value of the expression was reached through a variable that cannot change it.
-function shielded(m: ref readonly u64[], n: u64): boolean {
+// If the value of the expression was reached through a variable that cannot change it, the node
+// where that variable is, or 0. The result of a call is free, whatever it was made from.
+function shielded(m: ref readonly u64[], n: u64): u64 {
   const kind: u64 = m[n + N_KIND];
   if (kind === E_NAME) {
-    return m[m[n + N_D] + Y_SHIELD] !== 0;
+    return m[m[n + N_D] + Y_SHIELD] !== 0 ? n : 0;
   }
-  if (kind === E_CHOOSE) {
-    return shielded(m, m[n + N_B]) || shielded(m, m[n + N_C]);
+  if (kind === E_CHOOSE || kind === E_COALESCE) {
+    const first: u64 = shielded(m, m[n + (kind === E_CHOOSE ? N_B : N_A)]);
+    return first !== 0 ? first : shielded(m, m[n + (kind === E_CHOOSE ? N_C : N_B)]);
   }
-  if (kind === E_COALESCE) {
-    return shielded(m, m[n + N_A]) || shielded(m, m[n + N_B]);
-  }
-  return (kind === E_FIELD || kind === E_INDEX || kind === E_ASSERT) && shielded(m, m[n + N_A]);
+  const inside: boolean = kind === E_FIELD || kind === E_INDEX || kind === E_ASSERT || kind === E_TRY || kind === E_CHECKED;
+  return inside ? shielded(m, m[n + N_A]) : 0;
 }
 
 function checkChanges(m: ref u64[]): void throws Rejected {
@@ -283,7 +286,7 @@ function checkChanges(m: ref u64[]): void throws Rejected {
     grows = false;
     for (let entry: u64 = m[G_SHIELDS]; entry !== 0; entry = m[entry + H_NEXT]) {
       const symbol: u64 = m[entry + H_SYMBOL];
-      if (symbol !== 0 && m[symbol + Y_SHIELD] === 0 && shielded(m, m[entry + H_NODE])) {
+      if (symbol !== 0 && m[symbol + Y_SHIELD] === 0 && shielded(m, m[entry + H_NODE]) !== 0) {
         m[symbol + Y_SHIELD] = 1;
         grows = true;
       }
@@ -291,17 +294,18 @@ function checkChanges(m: ref u64[]): void throws Rejected {
   }
   let first: u64 = 0; // the list is in the opposite order
   for (let entry: u64 = m[G_SHIELDS]; entry !== 0; entry = m[entry + H_NEXT]) {
-    if (m[entry + H_SYMBOL] === 0 && shielded(m, m[entry + H_NODE])) {
-      first = firstToken(m, m[entry + H_NODE]);
+    const found: u64 = m[entry + H_SYMBOL] === 0 ? shielded(m, m[entry + H_NODE]) : 0;
+    if (found !== 0) {
+      first = found;
     }
   }
   if (first !== 0) {
-    const symbol: u64 = m[first + N_KIND] === E_NAME ? m[first + N_D] : 0;
-    if (symbol !== 0 && m[symbol + Y_KIND] === SY_LOCAL && m[symbol + Y_NODE] !== 0) { // a parameter: declare it with ref
+    const symbol: u64 = m[first + N_D];
+    if (m[symbol + Y_KIND] === SY_LOCAL && m[symbol + Y_NODE] !== 0) { // a parameter: declare it with ref
       m[G_REPAIR] = REPAIR_MARK;
       m[G_REPAIR_AT] = m[m[symbol + Y_NODE] + T_AT];
     }
-    if (symbol === 0 || m[first + N_VALUE] === 0) {
+    if (m[first + N_VALUE] === 0) {
       const at: u64 = m[first + N_AT];
       try reject(ref m, 203, at, "this comes from a parameter without `ref`, so it can only be read", 0, 0, 0);
     }

@@ -346,9 +346,11 @@ gc_refill:
         push    r12
         push    r13
         push    r14
+        push    r15
         mov     rbx, r11
         mov     r12, rcx
         mov     r13, r9
+        xor     r15d, r15d              ; 1 = it collected already
         cmp     qword [rbx+HP_CAREFUL], 0
         je      .block
         mov     rax, r13
@@ -400,6 +402,7 @@ gc_refill:
         mov     rcx, r12
         mov     r9, r13
         mov     r11, rbx
+        pop     r15
         pop     r14
         pop     r13
         pop     r12
@@ -418,16 +421,17 @@ gc_refill:
         jmp     .block
 .new:   mov     rax, [rbx+HP_SINCE]
         cmp     rax, [rbx+HP_TRIGGER]
-        jb      .take
-        call    gc_collect
-        jmp     .block
-.take:  mov     eax, 1
+        jae     .collect
+        mov     eax, 1
         call    gc_blocks
         test    rax, rax
         jnz     .got
-        cmp     qword [rbx+HP_SINCE], 0
-        je      exhausted
+        ; what was in use may not be any more, even if nothing was given out since the last time
+        test    r15d, r15d
+        jnz     exhausted
+.collect:
         call    gc_collect
+        mov     r15d, 1
         jmp     .block
 .got:   mov     [rbx+HP_CURRENT+r12*8], rax
         mov     byte [rdx], BS_SLOTS
@@ -451,8 +455,10 @@ gc_large:
         push    rdi
         push    r12
         push    r13
+        push    r14
         mov     rbx, r11
         mov     r12, rax
+        xor     r14d, r14d              ; 1 = it collected already
         shr     rax, 47                 ; no address space holds more than this
         jnz     exhausted
         cmp     qword [rbx+HP_CAREFUL], 0
@@ -470,13 +476,14 @@ gc_large:
         je      .take
 .collect:
         call    gc_collect
+        mov     r14d, 1
 .take:  mov     rax, r13
         call    gc_blocks
         test    rax, rax
         jnz     .got
-        cmp     qword [rbx+HP_SINCE], 0
-        je      exhausted
-        jmp     .collect
+        test    r14d, r14d              ; as in gc_refill
+        jz      .collect
+        jmp     exhausted
 .got:   mov     byte [rdx], BS_LARGE
         lea     rdi, [rdx+1]
         lea     rcx, [r13-1]
@@ -488,6 +495,7 @@ gc_large:
         shl     r13, 16
         add     [rbx+HP_SINCE], r13
         lea     rax, [rsi+B_DATA]
+        pop     r14
         pop     r13
         pop     r12
         pop     rdi

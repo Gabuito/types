@@ -269,6 +269,7 @@ function quickReturns(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
       || (value !== 0 && !isEntryOperand(m, value))) {
       return;
     }
+    try room(ref m, c);
     let register: u64 = RAX;
     entryOperand(ref m, f, a);
     if (m[G_OPERAND] === O_MEM) {
@@ -1794,6 +1795,7 @@ function callUser(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   }
   let parameter: u64 = m[f + F_PARAMS];
   for (let argument: u64 = m[n + N_A]; argument !== 0; argument = m[argument + N_NEXT]) {
+    try room(ref m, c);
     const value: u64 = m[argument + N_A];
     const type: u64 = m[parameter + Y_TYPE];
     if (!isSimple(m, value)) {
@@ -1826,6 +1828,7 @@ function callUser(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   let position: u64 = 0;
   parameter = m[f + F_PARAMS];
   for (let argument: u64 = m[n + N_A]; argument !== 0; argument = m[argument + N_NEXT]) {
+    try room(ref m, c);
     const value: u64 = m[argument + N_A];
     if (isRaw) {
       const register: u64 = m[parameter + Y_REG] & 0xff;
@@ -1852,6 +1855,7 @@ function callUser(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   parameter = m[f + F_PARAMS];
   for (let argument: u64 = m[n + N_A]; argument !== 0; argument = m[argument + N_NEXT]) {
     if ((m[parameter + Y_TYPE] & TY_MODE) === TY_OWN) {
+      try room(ref m, c);
       const owner: u64 = m[argument + N_D];
       const symbol: u64 = owner !== 0 ? owner : m[m[argument + N_A] + N_D];
       clearSymbol(ref m, ref c, symbol);

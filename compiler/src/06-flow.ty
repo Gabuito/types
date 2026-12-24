@@ -90,12 +90,15 @@ function flowStatement(m: ref u64[], n: u64): void throws Rejected | Limit {
   const a: u64 = m[n + N_A];
   if (kind === S_ASSIGN) {
     const value: u64 = m[n + N_B];
+    const base: u64 = m[a + N_A];
     if (m[a + N_KIND] === E_FIELD) {
       try flowExpression(ref m, a);
       try flowExpression(ref m, value);
-    } else if (m[a + N_KIND] === E_INDEX) {
+    } else if (m[a + N_KIND] === E_INDEX && m[base + N_KIND] !== E_NAME) { // what computes the array comes first
+      try flowExpression(ref m, a);
+      try flowExpression(ref m, value);
+    } else if (m[a + N_KIND] === E_INDEX) { // a variable is used last
       const index: u64 = m[a + N_B];
-      const base: u64 = m[a + N_A]; // the array is used last
       try flowExpression(ref m, index);
       try flowExpression(ref m, value);
       try flowExpression(ref m, base);
@@ -212,7 +215,12 @@ function flowLoop(m: ref u64[], n: u64): void throws Rejected | Limit {
   }
   const body: u64 = m[n + N_D];
   try flowStatement(ref m, body);
+  // the step runs after a `continue` or the end of the body, which consumed nothing from outside:
+  // what a `return` consumed does not count
   m[G_REACHED] = 1;
+  m[G_USED] = used;
+  m[G_FREED] = freed;
+  m[G_TRAIL] = trail;
   const step: u64 = m[n + N_C];
   if (step !== 0) {
     try flowStatement(ref m, step);

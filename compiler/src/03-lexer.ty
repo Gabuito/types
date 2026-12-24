@@ -304,11 +304,16 @@ function lexNumber(m: ref u64[], s: ref readonly u8[], token: u64, start: u64): 
     if (hexDigit(s[pos]) > 15) {
       try badToken(ref m, token, "`0x` needs a hexadecimal digit");
     }
+    let dropped: u64 = 0; // bits after the first 61 to 64, for f64
     while (hexDigit(s[pos]) < 16) {
+      const digit: u64 = hexDigit(s[pos]);
       if (value >> 60 !== 0) {
         m[token + T_FLAG] = 1;
+        dropped += 4;
+        value = value | (digit !== 0 ? 1 : 0); // the last bit tells if any of them is 1, which decides a tie
+      } else {
+        value = (value << 4) | digit;
       }
-      value = (value << 4) | hexDigit(s[pos]);
       pos++;
       if (s[pos] === 95) {
         pos++;
@@ -318,7 +323,9 @@ function lexNumber(m: ref u64[], s: ref readonly u8[], token: u64, start: u64): 
       }
     }
     m[token + T_VALUE] = value;
-    m[token + T_F64] = bitsOf(f64(value));
+    const nearest: u64 = bitsOf(f64(value));
+    const infinity: u64 = 0x7ff0000000000000;
+    m[token + T_F64] = dropped > 1023 || (nearest >> 52) + dropped >= 0x7ff ? infinity : nearest + (dropped << 52);
     if (continuesName(s[pos])) {
       try badToken(ref m, token, "a number cannot end in a letter or `_`");
     }
@@ -383,7 +390,7 @@ function lexNumber(m: ref u64[], s: ref readonly u8[], token: u64, start: u64): 
     }
     let power: i64 = 0;
     while (isDigit(s[pos])) {
-      if (power < 100000) {
+      if (power < 0x100000000000000) { // more than any program can have in digits
         power = power * 10 + i64(s[pos] - 48);
       }
       pos++;
@@ -470,8 +477,14 @@ function decimalToF64(m: ref u64[], count: u64, exponent: i64): u64 throws Limit
     return infinity;
   }
   // over / under = digits * 10^exponent
-  const over: u64 = try take(ref m, BIG_SIZE);
-  const under: u64 = try take(ref m, BIG_SIZE);
+  if (m[G_BIG] === 0) {
+    m[G_BIG] = try take(ref m, 2 * BIG_SIZE);
+  }
+  const over: u64 = m[G_BIG];
+  const under: u64 = over + BIG_SIZE;
+  for (let i: u64 = 0; i < 2 * BIG_SIZE; i++) { // from the number before
+    m[over + i] = 0;
+  }
   m[under] = 1;
   for (let i: u64 = 0; i < count; i++) {
     bigMultiply(ref m, over, 10);

@@ -55,13 +55,14 @@ const TR_TEMPLATE: u64 = 15; // made from a generic type: that type, and the arg
 const TR_ARGUMENTS: u64 = 16;
 const TR_PARAMETERS: u64 = 17; // generic: list of its parameters, and how many
 const TR_ARITY: u64 = 18;
+const TR_BIT: u64 = 18; // parameter that stands for errors or effects: its bit in F_PASSES
 const TR_LIMIT: u64 = 19; // parameter: one of LIMITED_...
 const TR_DEPTH: u64 = 20; // levels of types inside
 const TR_WAITS: u64 = 21; // made before the generic type was read: next in the list of those
 const TR_VALUES: u64 = 22; // collection: type of the values, or 0 in a Set
 const TR_INNER: u64 = 22; // literals with a name or union: the type without a name with all of its texts
 const TR_ALIAS: u64 = 23; // generic type that is only another name: what it stands for
-const TR_OPEN: u64 = 24; // 1 = it has type parameters inside
+const TR_OPEN: u64 = 24; // 1 = it has type parameters inside, HOLE and CITES: see 05-generic.ty
 const TR_CLOSURE: u64 = 25; // 1 = a function with what it captured
 const TR_SIZE: u64 = 26;
 const TR_ARRAY: u64 = 0;
@@ -701,7 +702,7 @@ const F_INSTANCES: u64 = 36; // generic: list of those made from it, linked by t
 const F_ABSTRACT: u64 = 37; // 1 = with type parameters, so there is no code for it
 const F_ERRORS: u64 = 38; // type parameters after throws and after uses
 const F_EFFECTS: u64 = 39;
-const F_PASSES: u64 = 40; // 1 = some call gives it a function that throws
+const F_PASSES: u64 = 40; // the bits (TR_BIT) of the type parameters whose errors and effects are also its own
 const F_CAPTURES: u64 = 41; // literal: variables from outside
 const F_SHORT: u64 = 42; // literal: its body is an expression
 const F_CLOSURE: u64 = 43; // literal: type of the object with its captured variables
@@ -731,7 +732,8 @@ const DM_FOUND: u64 = 1;
 const DM_WANTED: u64 = 2;
 const DM_AT: u64 = 3;
 const DM_PART: u64 = 4; // 1 = only of what the type does not pass on
-const DM_SIZE: u64 = 5;
+const DM_FUNCTION: u64 = 5; // where it is
+const DM_SIZE: u64 = 6;
 
 // one call, for the deduction of throws and uses
 const C_NEXT: u64 = 0;
@@ -739,16 +741,18 @@ const C_FUNCTION: u64 = 1;
 const C_CAUGHT: u64 = 2;
 const C_HOLDS: u64 = 3; // 1 = only makes a value of it
 const C_GIVEN: u64 = 4; // functions given to a parameter that passes on errors and effects
-const C_SIZE: u64 = 5;
+const C_MAPS: u64 = 5; // 1 = what the function passes on is of the functions given, and not of the caller
+const C_SIZE: u64 = 6;
 
 // a function given to a parameter whose type passes on its errors or effects
 const GV_NEXT: u64 = 0;
 const GV_FUNCTION: u64 = 1;
-const GV_ERRORS: u64 = 2; // which of its errors and effects pass
-const GV_EFFECTS: u64 = 3;
-const GV_SIZE: u64 = 4;
-const PASSED: u64 = 1; // in a mask of errors: those of the functions given
+const GV_PROMISED: u64 = 2; // the function type in the parameter, which says what passes
+const GV_SIZE: u64 = 3;
+const PASSED: u64 = 1; // in a mask of errors: some of F_PASSES
 const USES_PASSED: u64 = 256; // the same for effects
+const PASSES_ERRORS: u64 = 0xffffffff; // the bits of F_PASSES that stand for errors
+const PASSES_EFFECTS: u64 = 0xffffffff00000000;
 const CALL_MADE: u64 = 2; // flag of a call made by the checker, where `try` is not needed
 
 const USES_IN: u64 = 1;
@@ -1050,7 +1054,9 @@ const G_ALLOWED: u64 = 432; // the use of that name that is being checked, which
 const G_THROWN: u64 = 433; // hidden variable for what the try around throws, for the rule of ref parameters
 const G_TAGS: u64 = 434; // address of the constants of the errors without fields
 const G_IN_CHECKED: u64 = 435; // 1 = inside checked, and not in a literal there
-const G_SIZE: u64 = 436;
+const G_RELAX: u64 = 436; // how functions that cite errors or effects are made from those of generic ones, or 0
+const G_RELAX_ENTRY: u64 = 437; // the entry of the call
+const G_SIZE: u64 = 438;
 
 const RELATED_DECLARED: u64 = 0;
 const RELATED_MOVED: u64 = 1;

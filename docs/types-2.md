@@ -574,7 +574,7 @@ O item 9 fica em um PR próprio, porque precisa ser compilado por uma versão j�
 
 ### Diferenças aceitas
 
-- **Critério 6:** o sorteio dos recursos novos está em `fuzz-managed.ts`, e não em `fuzz.ts`, como no Types-1. São 1.500 programas por validação.
+- **Critério 6:** o sorteio dos recursos novos está em `fuzz-managed.ts`, e não em `fuzz.ts`, como no Types-1. São 1.500 programas por validação. Mais 1.500, em `fuzz-passing.ts`, são de erros e efeitos que passam de uma função para outra.
 - **Critério 5:** nas funções que usam `Map` ou `Set`, compara-se a média de 24 execuções, porque o segredo sorteado muda o número de buscas de um processo para outro. O limite de 3% vale também para essa média, e a maior diferença encontrada foi 1,9%. Nas outras, basta uma execução, e a diferença é zero.
 
 ### Desempenho medido

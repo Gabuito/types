@@ -30,7 +30,7 @@ function isTableOf(m: ref readonly u64[], type: u64, table: u64): boolean {
   const key: u64 = m[record + TR_ELEMENT];
   const value: u64 = m[record + TR_VALUES];
   return m[list + AR_TYPE] === (key === TY_F64 ? TY_U64 : key)
-    && m[m[list + AR_NEXT] + AR_TYPE] === (value === 0 ? TY_BOOLEAN : value);
+    && isSameType(m, m[m[list + AR_NEXT] + AR_TYPE], value === 0 ? TY_BOOLEAN : value);
 }
 
 // A key goes to the library as a value of the type that it has there.

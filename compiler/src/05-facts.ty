@@ -464,11 +464,12 @@ function levels(m: ref u64[], n: u64): u64 {
   if (returnsArray(name)) {
     const array: u64 = m[a + N_A];
     const outer: u64 = levels(ref m, array);
-    if (name !== L_REFILL) {
+    if (name !== L_REFILL && name !== L_MAP_SET) {
       return outer;
     }
     const limiting: u64 = m[G_LIMITING];
-    const value: u64 = m[m[a + N_NEXT] + N_A];
+    const second: u64 = m[a + N_NEXT];
+    const value: u64 = m[(name === L_REFILL ? second : m[second + N_NEXT]) + N_A];
     const inner: u64 = levels(ref m, value);
     if (inner === ALL_LEVELS || inner + 1 >= outer) {
       m[G_LIMITING] = limiting;

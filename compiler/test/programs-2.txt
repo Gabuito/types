@@ -926,3 +926,257 @@ bare
 inside
 full
 fine
+=== erros que passam por dentro de uma união
+class Fail extends Error {}
+interface Item { readonly name: string; }
+type Result<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "no"; readonly why: string };
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function keep<E extends Error, F extends Effect>(f: () => Item throws E uses F): Result<() => Item throws E uses F> { return { kind: "ok", value: f }; }
+export function main(): void uses io.out {
+const r: Result<() => Item throws Fail> = keep(fail); if (r.kind === "ok") { try { print((try r.value()).name); } catch (e) { switch (e.kind) { case "Fail": print("caught"); break; } } }
+}
+--- 0
+caught
+=== funções diferentes no mesmo Map
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+export function main(): void uses io.out {
+const m = new Map<string, () => Item throws Fail>(); m.set("a", fail); m.set("b", ok); for (const [k, f] of m) { try { print((try f()).name); } catch (e) { switch (e.kind) { case "Fail": print(k); break; } } }
+}
+--- 0
+a
+ok
+=== erros de uma função tirada de um Map
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function use<E extends Error>(m: Map<string, () => Item throws E>): Item throws E { return try m.get("a")!(); }
+export function main(): void uses io.out {
+const m = new Map<string, () => Item throws Fail>(); m.set("a", fail); try { print((try use(m)).name); } catch (e) { switch (e.kind) { case "Fail": print("caught"); break; } }
+}
+--- 0
+caught
+=== literais que passam erros e efeitos adiante
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
+function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E uses F { return () => try f(); }
+export function main(): void uses io.out {
+const g = lazy(lazy(ok)); print(g().name); print(lazy(loud)().name);
+}
+--- 0
+ok
+loud
+loud
+=== função que recebe outra
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function call<E extends Error>(f: (g: () => Item throws E) => Item throws E, g: () => Item throws E): Item throws E { return try f(g); }
+export function main(): void uses io.out {
+try { print((try call((g) => try g(), fail)).name); } catch (e) { switch (e.kind) { case "Fail": print("caught"); break; } }
+}
+--- 0
+caught
+=== funções como valor de T
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function ok(): Item { return { name: "ok" }; }
+function id<T>(x: T): T { return x; }
+function box<T>(x: T): Box<T> { return { f: x }; }
+function two<T>(a: T, b: T): T[] { return [a, b]; }
+export function main(): void uses io.out {
+print(id(ok)().name); print(box(ok).f().name); const l = two(ok, ok); print(l[1]().name);
+}
+--- 0
+ok
+ok
+ok
+=== função dentro de duas interfaces
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function box<T>(x: T): Box<T> { return { f: x }; }
+function inner<E extends Error>(b: Box<Box<() => Item throws E>>): string throws E { return (try b.f.f()).name; }
+export function main(): void uses io.out {
+try { print(try inner(box(box(fail)))); } catch (e) { switch (e.kind) { case "Fail": print("caught"); break; } } print(inner(box(box(ok))));
+}
+--- 0
+caught
+ok
+=== função devolvida por uma chamada de si mesma
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+function deep<E extends Error>(n: u32, f: () => Item throws E): () => Item throws E { if (n === 0) { return f; } return deep(n - 1, () => try f()); }
+export function main(): void uses io.out {
+print(deep(3, ok)().name);
+}
+--- 0
+ok
+=== só os erros do parâmetro de tipo que a função cita
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function n1<E1 extends Error, E2 extends Error>(a: () => Item throws E1, b: () => Item throws E2): Item throws E2 { return try b(); }
+export function main(): void uses io.out {
+print(n1(fail, ok).name);
+}
+--- 0
+ok
+=== devolver a função de um dos parâmetros de tipo
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function n1<E1 extends Error, E2 extends Error>(a: () => Item throws E1, b: () => Item throws E2): () => Item throws E1 { return a; }
+export function main(): void uses io.out {
+print(n1(ok, fail)().name);
+}
+--- 0
+ok
+=== parâmetro ref com função dentro de uma interface
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+interface H<T> { f: T; }
+function set<E extends Error>(ref h: H<() => Item throws E>, g: () => Item throws E): void { h.f = g; }
+export function main(): void uses io.out {
+const h: H<() => Item throws Fail> = { f: ok }; set(ref h, fail); try { print((try h.f()).name); } catch (e) { switch (e.kind) { case "Fail": print("caught"); break; } }
+}
+--- 0
+caught
+=== genérica que passa a função a outra genérica
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function a<T, E extends Error>(x: T, f: (x: T) => Item throws E): Item throws E { return try f(x); }
+function b<E extends Error>(f: () => Item throws E): Item throws E { return try a(f, (g) => try g()); }
+export function main(): void uses io.out {
+print(b(ok).name); try { print((try b(fail)).name); } catch (e) { switch (e.kind) { case "Fail": print("caught"); break; } }
+}
+--- 0
+ok
+caught
+=== textos de um tipo genérico com o nome de uma variável
+interface Item {
+  id: u64;
+}
+
+type Box<T extends { id: u64 }> =
+  | { readonly kind: "alpha"; readonly x: T; readonly s: string }
+  | { readonly kind: "beta"; readonly x: T; readonly n: u64 };
+
+function make(id: u64): Box<Item> {
+  return { kind: "beta", x: { id }, n: 42 };
+}
+
+export function main(): void uses io.out {
+  const alpha: u64 = 1;
+  const beta: u64 = 2;
+  const u: Box<Item> = make(alpha + beta);
+  if (u.kind === "alpha") {
+    print(u.s);
+  }
+}
+--- 0
+=== for sem passo com a variável em uma função
+export function main(): void uses io.out {
+  const fs: (() => u32)[] = [];
+  for (let i: u32 = 0; i < 3;) {
+    fs.push(() => i);
+    i++;
+  }
+  for (const f of fs) {
+    print(f());
+  }
+}
+--- 0
+1
+2
+3
+=== variável separada de um objeto com o nome de um tipo
+interface Box { readonly T: (n: u32) => u32; }
+
+function f<T extends Numeric>(b: Box, x: T): u32 {
+  const { T } = b;
+  return u32(T(1));
+}
+
+export function main(): void uses io.out {
+  const b: Box = { T: (n) => n + 10 };
+  print(f<u32>(b, 0));
+}
+--- 0
+11
+=== parâmetro e campo com o nome de um tipo
+interface Box { readonly T: (n: u32) => u32; }
+function f<T extends Numeric>(b: Box, x: T): u32 { const g = (T: (n: u32) => u32) => T(1); const list = [b].map((T) => T.T(1)); if (true) { const { T: U } = b; print0(U(3)); } return u32(T(1)) + g(b.T) + list[0]; }
+function print0(x: u32): void {}
+export function main(): void uses io.out { const b: Box = { T: (n) => n + 10 }; print(f<u32>(b, 0)); }
+--- 0
+23
+=== função com nome dentro de checked
+function self(x: u8, i: usize): u8 {
+  const f: (a: u8, b: usize) => u8 = self;
+  return x;
+}
+
+export function main(): void uses io.out {
+  const a: u8[] = [1];
+  try {
+    print(try checked(a[0] + a.map((x) => a.map(self)[0])[0]));
+  } catch (e) {
+    switch (e.kind) {
+      case "Overflow":
+        break;
+    }
+  }
+}
+--- 0
+2
+=== função com nome que pode estourar dentro de checked
+function add(x: u8, i: usize): u8 { return x + 1; }
+export function main(): void uses io.out {
+const a: u8[] = [1]; try { print(try checked(a[0] + a.map((x) => a.map(add)[0])[0])); } catch (e) { switch (e.kind) { case "Overflow": break; } } }
+--- 0
+3
+=== o corpo de uma genérica escreve de novo os tipos dos parâmetros
+class Late extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function ok(): Item throws Late uses os.args { return { name: "ok" }; }
+function inside<E extends Error, F extends Effect>(p: Box<() => Item throws E uses os.args>, g: () => () => Item throws Late uses F): Box<Box<() => Item throws E uses os.args>> {
+  const again: Box<() => Item throws E uses os.args> = p;
+  const h: () => () => Item throws Late uses F = () => g();
+  return { f: again };
+}
+export function main(): void uses io.out, os.args {
+  const b: Box<() => Item throws Late uses os.args> = { f: ok };
+  try { print((try inside(b, () => ok).f.f()).name); } catch (e) { switch (e.kind) { case "Late": break; } }
+}
+--- 0
+ok
+=== resultado de uma genérica com funções dentro, em um tipo escrito
+class Shut extends Error {}
+interface Item { readonly name: string; }
+interface Maker<T> { readonly make: () => T; }
+function leaf(): Item throws Shut uses os.args { return { name: "leaf" }; }
+function pass<E extends Error, F extends Effect>(p: () => Item throws E uses F): Maker<() => (() => Item throws E uses F)> {
+  const inner = () => p;
+  return { make: () => inner };
+}
+export function main(): void uses io.out, os.args {
+  const f: () => Item throws Shut uses os.args = leaf;
+  const m: Maker<() => (() => Item throws Shut uses os.args)> = pass(() => try f());
+  try { print((try m.make()()()).name); } catch (e) { switch (e.kind) { case "Shut": break; } }
+}
+--- 0
+leaf

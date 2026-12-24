@@ -538,6 +538,7 @@ function flowCall(m: ref u64[], call: u64, tried: u64): void throws Rejected | L
   const name: u64 = m[call + N_VALUE];
   let errors: u64 = 0;
   let effects: u64 = 0;
+  let passes: u64 = 0;
   if (m[call + N_KIND] === E_APPLY) {
     const value: u64 = m[call + N_A];
     try flowExpression(ref m, value);
@@ -547,6 +548,7 @@ function flowCall(m: ref u64[], call: u64, tried: u64): void throws Rejected | L
     }
     errors = errorsOf(m, m[call + N_OP]);
     effects = effectsOf(m, m[call + N_OP]);
+    passes = passesOf(m, m[call + N_OP]);
   } else if (name < W_MAIN) { // predefined function or conversion
     const argument: u64 = m[m[call + N_A] + N_A];
     if (name === W_FREE && m[argument + N_KIND] === E_NAME) {
@@ -565,6 +567,9 @@ function flowCall(m: ref u64[], call: u64, tried: u64): void throws Rejected | L
     } else if (name === W_PRINT || name === W_WRITE) {
       effects = USES_OUT;
     }
+  } else if (m[call + N_D] === 0) { // a conversion to a type parameter
+    const argument: u64 = m[m[call + N_A] + N_A];
+    try flowExpression(ref m, argument);
   } else {
     const f: u64 = m[call + N_D];
     let parameter: u64 = m[f + F_PARAMS];
@@ -580,6 +585,7 @@ function flowCall(m: ref u64[], call: u64, tried: u64): void throws Rejected | L
     try checkBorrows(ref m, call);
     errors = errorsOf(m, m[call + N_OP]);
     effects = effectsOf(m, m[call + N_OP]);
+    passes = passesOf(m, m[call + N_OP]);
   }
   if (m[call + N_FLAG] === CALL_MADE) {
     return;
@@ -588,7 +594,7 @@ function flowCall(m: ref u64[], call: u64, tried: u64): void throws Rejected | L
     if (m[G_TRY] !== 0) {
       try rejectWritten(ref m, 504, call, "%1k can throw errors that only the caller knows, so it cannot be inside a `try` block", 0, 0);
     }
-    if (m[call + N_KIND] === E_APPLY && m[m[G_FUNCTION] + F_HAS_THROWS] !== 0 && !hasTypes(m, m[m[G_FUNCTION] + F_ERRORS], m[m[call + N_D] + F_ERRORS])) {
+    if ((m[G_THROWS] & PASSED) !== 0 && (passes & PASSES_ERRORS & ~m[m[G_FUNCTION] + F_PASSES]) !== 0 && !inInstance(m)) {
       const name: u64 = m[m[G_FUNCTION] + F_NAME];
       try rejectWritten(ref m, 502, call, "%1k can throw errors that only the caller knows, which %3n does not declare", 0, name);
     }
@@ -607,6 +613,10 @@ function flowCall(m: ref u64[], call: u64, tried: u64): void throws Rejected | L
     const undeclared: u64 = effects & ~m[G_USES];
     const caller: u64 = m[m[G_FUNCTION] + F_NAME];
     try rejectWritten(ref m, 601, call, "%1k uses %2u, which %3n does not declare", undeclared, caller);
+  }
+  if ((passes & PASSES_EFFECTS & ~m[m[G_FUNCTION] + F_PASSES]) !== 0 && !inInstance(m)) {
+    const caller: u64 = m[m[G_FUNCTION] + F_NAME];
+    try rejectWritten(ref m, 601, call, "%1k uses effects that only the caller knows, which %3n does not declare", 0, caller);
   }
 }
 

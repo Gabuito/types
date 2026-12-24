@@ -535,30 +535,85 @@ function checkApply(m: ref u64[], n: u64, type: u64, name: u64): u64 throws Reje
 // ---------------------------------------------------------------- promises about errors and effects
 
 // The value will be used as one of a type that promises its errors and effects, which are only
-// known at the end.
+// known at the end. A function may do less than what the type says. What is inside the types must
+// be the same, as others may see it with the other type.
 function demand(m: ref u64[], found: u64, wanted: u64, at: u64): void throws Limit {
   const from: u64 = withoutNull(found);
   const to: u64 = withoutNull(wanted);
   if (from === to || !isManaged(from) || !isManaged(to)) {
     return;
   }
-  const a: u64 = typeRecord(m, from);
-  const b: u64 = typeRecord(m, to);
-  const kind: u64 = m[a + TR_KIND];
-  if (kind === TR_FUNCTIONAL) {
-    const f: u64 = m[a + TR_FUNCTION];
-    const g: u64 = m[b + TR_FUNCTION];
-    if (m[g + F_KIND] === FUNCTION_JOINED) { // it does what this one does
-      try noteUse(ref m, g, f);
-    } else if (!isSettled(m, f) || !isSettled(m, g)) {
-      try addDemand(ref m, from, to, at, 0);
-    }
-  } else if (kind === TR_ARRAY || kind === TR_COLLECTION) { // both ways: others see the same elements
-    const x: u64 = kind === TR_ARRAY ? m[a + TR_ELEMENT] : m[a + TR_VALUES];
-    const y: u64 = kind === TR_ARRAY ? m[b + TR_ELEMENT] : m[b + TR_VALUES];
-    try demand(ref m, x, y, at);
-    try demand(ref m, y, x, at);
+  if (isFunctional(m, from)) {
+    try demandLess(ref m, from, to, at);
+    try demandInside(ref m, from, to, at);
+  } else if (isUnion(m, to) && isInterface(m, from)) {
+    const entry: u64 = caseLike(m, to, from);
+    const type: u64 = entry === 0 ? from : m[entry + CS_TYPE];
+    try demandSame(ref m, from, type, at);
+  } else {
+    try demandSame(ref m, from, to, at);
   }
+}
+
+// The function of the first type does no more than what the second says.
+function demandLess(m: ref u64[], from: u64, to: u64, at: u64): void throws Limit {
+  const f: u64 = functionOf(m, from);
+  const g: u64 = functionOf(m, to);
+  if (m[g + F_KIND] === FUNCTION_JOINED) { // it does what this one does
+    try noteUse(ref m, g, f);
+  } else if (!isSettled(m, f) || !isSettled(m, g)) {
+    try addDemand(ref m, from, to, at, 0);
+  }
+}
+
+function demandSame(m: ref u64[], a: u64, b: u64, at: u64): void throws Limit {
+  const from: u64 = withoutNull(a);
+  const to: u64 = withoutNull(b);
+  if (from === to || !isManaged(from) || !isManaged(to)) {
+    return;
+  }
+  const x: u64 = typeRecord(m, from);
+  const y: u64 = typeRecord(m, to);
+  const kind: u64 = m[x + TR_KIND];
+  if (kind === TR_FUNCTIONAL) {
+    try demandLess(ref m, from, to, at);
+    try demandLess(ref m, to, from, at);
+    try demandInside(ref m, from, to, at);
+  } else if (kind === TR_ARRAY) {
+    const inner: u64 = m[x + TR_ELEMENT];
+    const other: u64 = m[y + TR_ELEMENT];
+    try demandSame(ref m, inner, other, at);
+  } else if (kind === TR_COLLECTION) {
+    const inner: u64 = m[x + TR_VALUES];
+    const other: u64 = m[y + TR_KIND] === TR_COLLECTION ? m[y + TR_VALUES] : m[m[m[y + TR_ARGUMENTS] + AR_NEXT] + AR_TYPE];
+    if (inner !== 0) {
+      try demandSame(ref m, inner, other, at);
+    }
+  } else if (kind === TR_INTERFACE || kind === TR_UNION) {
+    let other: u64 = m[y + TR_ARGUMENTS];
+    for (let link: u64 = m[x + TR_ARGUMENTS]; link !== 0 && other !== 0; link = m[link + AR_NEXT]) {
+      const inner: u64 = m[link + AR_TYPE];
+      const second: u64 = m[other + AR_TYPE];
+      try demandSame(ref m, inner, second, at);
+      other = m[other + AR_NEXT];
+    }
+  }
+}
+
+// The parameters and the results of two types of function.
+function demandInside(m: ref u64[], from: u64, to: u64, at: u64): void throws Limit {
+  const f: u64 = functionOf(m, from);
+  const g: u64 = functionOf(m, to);
+  let other: u64 = m[g + F_PARAMS];
+  for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0 && other !== 0; parameter = m[parameter + Y_NEXT]) {
+    const inner: u64 = m[parameter + Y_TYPE];
+    const second: u64 = m[other + Y_TYPE];
+    try demandSame(ref m, inner, second, at);
+    other = m[other + Y_NEXT];
+  }
+  const inner: u64 = m[f + F_RESULT];
+  const second: u64 = m[g + F_RESULT];
+  try demandSame(ref m, inner, second, at);
 }
 
 function addDemand(m: ref u64[], found: u64, wanted: u64, at: u64, part: u64): void throws Limit {
@@ -568,15 +623,17 @@ function addDemand(m: ref u64[], found: u64, wanted: u64, at: u64, part: u64): v
   m[added + DM_WANTED] = wanted;
   m[added + DM_AT] = at;
   m[added + DM_PART] = part;
+  m[added + DM_FUNCTION] = m[G_FUNCTION];
   m[G_DEMANDS] = added;
 }
 
-// The joined function may do what f does.
-function noteUse(m: ref u64[], joined: u64, f: u64): void throws Limit {
+// The joined function may do what f does. Returns the entry that says so.
+function noteUse(m: ref u64[], joined: u64, f: u64): u64 throws Limit {
   const entry: u64 = try take(ref m, C_SIZE);
   m[entry + C_FUNCTION] = f;
   m[entry + C_NEXT] = m[joined + F_CALLS];
   m[joined + F_CALLS] = entry;
+  return entry;
 }
 
 // The function f does no more than what the type of the other says.
@@ -584,8 +641,9 @@ function keepsPromise(m: ref readonly u64[], f: u64, wanted: u64, part: u64): bo
   if (part === 0) {
     return doesLess(m, f, wanted);
   }
-  return (m[wanted + F_ERRORS] !== 0 || (m[f + F_THROWS] & ~m[wanted + F_THROWS]) === 0)
-    && (m[wanted + F_EFFECTS] !== 0 || (m[f + F_USES] & ~m[wanted + F_USES]) === 0);
+  const beyond: u64 = m[f + F_PASSES] & ~m[wanted + F_PASSES];
+  return (m[wanted + F_ERRORS] !== 0 || ((m[f + F_THROWS] & ~m[wanted + F_THROWS]) === 0 && (beyond & PASSES_ERRORS) === 0))
+    && (m[wanted + F_EFFECTS] !== 0 || ((m[f + F_USES] & ~m[wanted + F_USES]) === 0 && (beyond & PASSES_EFFECTS) === 0));
 }
 
 function checkDemands(m: ref u64[]): void throws Rejected {
@@ -599,6 +657,7 @@ function checkDemands(m: ref u64[]): void throws Rejected {
     const at: u64 = m[first + DM_AT];
     const found: u64 = m[first + DM_FOUND];
     const wanted: u64 = m[first + DM_WANTED];
+    m[G_FUNCTION] = m[first + DM_FUNCTION];
     try reject(ref m, 302, at, "found %1t, expected %2t", found, wanted, 0);
   }
 }
@@ -806,8 +865,9 @@ function unguarded(m: ref readonly u64[], n: u64): u64 {
   if (n === 0 || kind <= E_NAME || kind === E_CHECKED || kind === E_CODE || kind === E_HOLE || kind === S_BREAK || kind === S_CONTINUE) {
     return 0;
   }
-  if (kind === E_LAMBDA) {
-    return unguarded(m, m[m[n + N_D] + F_BODY]);
+  if (kind === E_LAMBDA) { // the name of a function of the program is not written here
+    const f: u64 = m[n + N_D];
+    return m[f + F_KIND] === FUNCTION_LITERAL ? unguarded(m, m[f + F_BODY]) : 0;
   }
   const a: u64 = m[n + N_A];
   const lists: boolean = kind === E_CALL || kind === E_ARRAY || kind === E_CONCAT || kind === E_OBJECT || kind === S_GROUP || kind === S_BLOCK;
@@ -903,15 +963,38 @@ function settle(m: ref u64[], n: u64): void throws Limit {
 // for (let i = ...): each time around has its own variable, which starts with the last value.
 function renewBox(m: ref u64[], loop: u64): void throws Limit {
   const first: u64 = m[loop + N_A];
-  const step: u64 = m[loop + N_C];
-  if (first === 0 || step === 0 || m[first + N_KIND] !== S_DECLARE) {
+  if (first === 0) {
     return;
   }
+  const several: boolean = m[first + N_KIND] === S_GROUP; // let { a, b } = ...
+  const group: u64 = try made(ref m, first, S_GROUP, 0);
+  let last: u64 = 0;
+  for (let declared: u64 = several ? m[first + N_A] : first; declared !== 0; declared = several ? m[declared + N_NEXT] : 0) {
+    if (holdsBox(m, declared)) {
+      const renewed: u64 = try renewal(ref m, declared);
+      append(ref m, group + N_A, last, renewed);
+      last = renewed;
+    }
+  }
+  if (last !== 0) {
+    m[last + N_NEXT] = m[loop + N_C];
+    m[loop + N_C] = group;
+  }
+}
+
+// The node declares the variable that holds the box of another.
+function holdsBox(m: ref readonly u64[], n: u64): boolean {
+  if (m[n + N_KIND] !== S_DECLARE) {
+    return false;
+  }
+  const box: u64 = m[n + N_D];
+  const type: u64 = m[box + Y_TYPE];
+  return m[box + Y_NAME] === 0 && m[m[n + N_A] + N_KIND] === E_OBJECT && m[m[n + N_A] + N_TYPE] === type && isBox(m, type);
+}
+
+// Puts what is in the box in a new one, for the same variable.
+function renewal(m: ref u64[], first: u64): u64 throws Limit {
   const box: u64 = m[first + N_D];
-  if (m[box + Y_NAME] !== 0 || m[m[first + N_A] + N_KIND] !== E_OBJECT || m[m[first + N_A] + N_TYPE] !== m[box + Y_TYPE]
-    || !isBox(m, m[box + Y_TYPE])) {
-    return;
-  }
   const type: u64 = m[box + Y_TYPE];
   const field: u64 = m[typeRecord(m, type) + TR_FIELDS];
   const held: u64 = m[field + FD_TYPE];
@@ -929,10 +1012,7 @@ function renewBox(m: ref u64[], loop: u64): void throws Limit {
   m[m[renewed + N_A] + N_D] = box;
   m[renewed + N_B] = object;
   m[renewed + N_OP] = NONE;
-  const group: u64 = try made(ref m, first, S_GROUP, 0);
-  m[group + N_A] = renewed;
-  m[renewed + N_NEXT] = step;
-  m[loop + N_C] = group;
+  return renewed;
 }
 
 function isBox(m: ref readonly u64[], type: u64): boolean {

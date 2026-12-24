@@ -199,7 +199,7 @@ function fits(m: ref readonly u64[], found: u64, type: u64): boolean {
     return isTableOf(m, from, to);
   }
   if (kind === NONE || kindOf(m, to) !== kind) {
-    return kind === TR_INTERFACE && isUnion(m, to) && caseOfType(m, to, from) !== 0;
+    return kind === TR_INTERFACE && isUnion(m, to) && caseLike(m, to, from) !== 0;
   }
   const a: u64 = typeRecord(m, from);
   const b: u64 = typeRecord(m, to);
@@ -209,6 +209,9 @@ function fits(m: ref readonly u64[], found: u64, type: u64): boolean {
   if (kind === TR_FUNCTIONAL) {
     return sameShape(m, m[a + TR_FUNCTION], m[b + TR_FUNCTION])
       && (!isSettled(m, m[a + TR_FUNCTION]) || !isSettled(m, m[b + TR_FUNCTION]) || doesLess(m, m[a + TR_FUNCTION], m[b + TR_FUNCTION]));
+  }
+  if (kind === TR_INTERFACE || kind === TR_UNION) {
+    return isSameType(m, from, to);
   }
   return (kind === TR_ARRAY || kind === TR_COLLECTION) && (kind === TR_ARRAY ? isSameType(m, m[a + TR_ELEMENT], m[b + TR_ELEMENT])
     : m[a + TR_ELEMENT] === m[b + TR_ELEMENT] && isSameType(m, m[a + TR_VALUES], m[b + TR_VALUES]))
@@ -233,9 +236,26 @@ function isSameType(m: ref readonly u64[], a: u64, b: u64): boolean {
   if (kind === TR_FUNCTIONAL) {
     const f: u64 = m[x + TR_FUNCTION];
     const g: u64 = m[y + TR_FUNCTION];
-    return (!isSettled(m, f) || !isSettled(m, g)) && sameShape(m, f, g);
+    return (!isSettled(m, f) || !isSettled(m, g) || (doesLess(m, f, g) && doesLess(m, g, f))) && sameShape(m, f, g);
   }
-  return kind === TR_ARRAY && m[x + TR_READONLY] === m[y + TR_READONLY] && isSameType(m, m[x + TR_ELEMENT], m[y + TR_ELEMENT]);
+  if (kind === TR_INTERFACE || kind === TR_UNION) { // made from the same generic type
+    let other: u64 = m[y + TR_ARGUMENTS];
+    if (m[x + TR_TEMPLATE] === 0 || m[x + TR_TEMPLATE] !== m[y + TR_TEMPLATE]) {
+      return false;
+    }
+    for (let link: u64 = m[x + TR_ARGUMENTS]; link !== 0; link = m[link + AR_NEXT]) {
+      if (other === 0 || !isSameType(m, m[link + AR_TYPE], m[other + AR_TYPE])) {
+        return false;
+      }
+      other = m[other + AR_NEXT];
+    }
+    return other === 0;
+  }
+  if (kind === TR_COLLECTION && (m[x + TR_ELEMENT] !== m[y + TR_ELEMENT] || !isSameType(m, m[x + TR_VALUES], m[y + TR_VALUES]))) {
+    return false;
+  }
+  return (kind === TR_COLLECTION || (kind === TR_ARRAY && isSameType(m, m[x + TR_ELEMENT], m[y + TR_ELEMENT])))
+    && m[x + TR_READONLY] === m[y + TR_READONLY];
 }
 
 // Every text of the second type is in the first.
@@ -251,7 +271,7 @@ function hasCases(m: ref readonly u64[], type: u64, less: u64): boolean {
 // The first function throws and uses nothing that the second does not.
 function doesLess(m: ref readonly u64[], f: u64, wanted: u64): boolean {
   return (m[f + F_THROWS] & ~m[wanted + F_THROWS]) === 0 && (m[f + F_USES] & ~m[wanted + F_USES]) === 0
-    && hasTypes(m, m[wanted + F_ERRORS], m[f + F_ERRORS]) && hasTypes(m, m[wanted + F_EFFECTS], m[f + F_EFFECTS]);
+    && (m[f + F_PASSES] & ~m[wanted + F_PASSES]) === 0;
 }
 
 // ---------------------------------------------------------------- kinds of Types-2
@@ -286,7 +306,7 @@ function limitOf(m: ref readonly u64[], type: u64): u64 {
 }
 
 function isOpen(m: ref readonly u64[], type: u64): boolean {
-  return !isLinear(type) && isManaged(type) && m[typeRecord(m, withoutNull(type)) + TR_OPEN] !== 0;
+  return (openBits(m, type) & ~CITES) !== 0;
 }
 
 function depthOf(m: ref readonly u64[], type: u64): u64 {
@@ -306,6 +326,18 @@ function caseOfType(m: ref readonly u64[], type: u64, inner: u64): u64 {
   let entry: u64 = m[typeRecord(m, type) + TR_CASES];
   while (entry !== 0 && m[entry + CS_TYPE] !== inner) {
     entry = m[entry + CS_NEXT];
+  }
+  return entry;
+}
+
+// The case that has this type, or one that may turn out to be the same.
+function caseLike(m: ref readonly u64[], type: u64, inner: u64): u64 {
+  let entry: u64 = caseOfType(m, type, inner);
+  if (entry === 0) {
+    entry = m[typeRecord(m, type) + TR_CASES];
+    while (entry !== 0 && !isSameType(m, m[entry + CS_TYPE], inner)) {
+      entry = m[entry + CS_NEXT];
+    }
   }
   return entry;
 }
@@ -357,6 +389,17 @@ function sameShape(m: ref readonly u64[], a: u64, b: u64): boolean {
   return x === y && isSameType(m, m[a + F_RESULT], m[b + F_RESULT]); // both 0
 }
 
+// The same, with exactly the same types.
+function equalShape(m: ref readonly u64[], a: u64, b: u64): boolean {
+  let x: u64 = m[a + F_PARAMS];
+  let y: u64 = m[b + F_PARAMS];
+  while (x !== 0 && y !== 0 && m[x + Y_TYPE] === m[y + Y_TYPE] && m[x + Y_REF] === m[y + Y_REF]) {
+    x = m[x + Y_NEXT];
+    y = m[y + Y_NEXT];
+  }
+  return x === y && m[a + F_RESULT] === m[b + F_RESULT]; // both 0
+}
+
 function hasName(m: ref readonly u64[], list: u64, name: u64): boolean {
   for (let node: u64 = list; node !== 0; node = m[node + N_NEXT]) {
     if (m[node + N_VALUE] === name) {
@@ -397,7 +440,7 @@ function hasTypes(m: ref readonly u64[], all: u64, list: u64): boolean {
 function sameEffects(m: ref readonly u64[], a: u64, b: u64): boolean {
   const x: u64 = m[a + F_BODY];
   const y: u64 = m[b + F_BODY];
-  return m[a + F_USES_DECLARED] === m[b + F_USES_DECLARED] && hasNames(m, x, y) && hasNames(m, y, x)
+  return ((m[a + F_USES_DECLARED] ^ m[b + F_USES_DECLARED]) & ~USES_PASSED) === 0 && hasNames(m, x, y) && hasNames(m, y, x)
     && hasTypes(m, m[a + F_ERRORS], m[b + F_ERRORS]) && hasTypes(m, m[b + F_ERRORS], m[a + F_ERRORS])
     && hasTypes(m, m[a + F_EFFECTS], m[b + F_EFFECTS]) && hasTypes(m, m[b + F_EFFECTS], m[a + F_EFFECTS]);
 }
@@ -409,12 +452,13 @@ function functionType(m: ref u64[], f: u64): u64 throws Rejected | Limit {
     const other: u64 = m[m[G_TYPES] + i];
     if (m[other + TR_KIND] === TR_FUNCTIONAL) {
       const known: u64 = m[other + TR_FUNCTION];
-      if (m[known + F_KIND] === FUNCTION_TYPE && sameShape(m, known, f) && sameEffects(m, known, f)) {
+      if (m[known + F_KIND] === FUNCTION_TYPE && equalShape(m, known, f) && sameEffects(m, known, f)) {
         return i * TY_MANAGED;
       }
     }
   }
   const type: u64 = try typeOfFunction(ref m, f);
+  m[f + F_TYPE] = type;
   if (m[G_COMPLETE] !== 0) {
     try checkSignature(ref m, f);
   }
@@ -427,7 +471,7 @@ function typeOfFunction(m: ref u64[], f: u64): u64 throws Limit {
   const record: u64 = typeRecord(m, type);
   m[record + TR_FUNCTION] = f;
   let depth: u64 = depthOf(m, m[f + F_RESULT]);
-  let open: u64 = openBits(m, m[f + F_RESULT]);
+  let open: u64 = openBits(m, m[f + F_RESULT]) | (m[f + F_ERRORS] !== 0 || m[f + F_EFFECTS] !== 0 ? CITES : 0);
   for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
     const inner: u64 = m[parameter + Y_TYPE];
     open = open | openBits(m, inner);
@@ -585,7 +629,7 @@ function copyFields(m: ref u64[], from: u64, record: u64, parameters: u64, list:
 
 // The type with the arguments in place of the parameters, or a hole for those still without one.
 function substitute(m: ref u64[], type: u64, parameters: u64, list: u64, at: u64): u64 throws Rejected | Limit {
-  if (!isOpen(m, type)) {
+  if (!isOpen(m, type) && (m[G_RELAX] === 0 || !cites(m, type))) {
     return type;
   }
   if (isNullable(type)) {
@@ -624,6 +668,9 @@ function substitute(m: ref u64[], type: u64, parameters: u64, list: u64, at: u64
       return type;
     }
     const copy: u64 = try copySignature(ref m, f, parameters, list, at);
+    if (m[G_RELAX] !== 0 && (m[f + F_ERRORS] !== 0 || m[f + F_EFFECTS] !== 0)) {
+      return try relaxedFunction(ref m, copy, f);
+    }
     m[copy + F_KIND] = FUNCTION_TYPE;
     m[copy + F_THROWS_DECLARED] = m[f + F_BODY]; // still names
     return try functionType(ref m, copy);

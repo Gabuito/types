@@ -221,9 +221,9 @@ const H = {
     H.visit(list, (x) => void (f(x) && kept.push(x)));
     return kept;
   },
-  first(list: unknown[], f: (x: any) => boolean, other: unknown) {
+  first(list: unknown[], f: (x: any, i: bigint) => boolean, other: unknown) {
     let found = other;
-    H.visit(list, (x) => (f(x) ? ((found = x), H) : 0));
+    H.visit(list, (x, i) => (f(x, i) ? ((found = x), H) : 0));
     return found;
   },
   some: (list: unknown[], f: (x: any) => boolean) => H.first(list, f, H) !== H,
@@ -357,7 +357,8 @@ class Generator {
     return list[this.below(list.length)]!;
   }
   name(prefix: string) {
-    return `${prefix}${this.names++}`;
+    const name = `${prefix}${this.names++}`;
+    return name === "f64" || (ints as string[]).includes(name) ? this.name(prefix) : name;
   }
   mark(): [string, number] {
     const id = this.marks++;
@@ -1134,8 +1135,10 @@ class Generator {
       } else {
         const name = this.name("n");
         const limit = 1 + this.below(this.chance(90) ? 5 : 60);
-        this.put(`for (let ${name}: usize = 0; ${name} < ${limit}; ${name}++) {`, `for (let ${name} = 0n; ${name} < ${limit}n; ${name}++) { H.step();`);
+        const step = this.chance(70) ? `${name}++` : ""; // sem ele, o corpo muda a variável de cada volta
+        this.put(`for (let ${name}: usize = 0; ${name} < ${limit}; ${step}) {`, `for (let ${name} = 0n; ${name} < ${limit}n; ${step}) { H.step();`);
         this.block(4, depth - 1, [{ name, type: USIZE, frozen: false, writable: false }]);
+        if (!step) this.put(`  ${name}++;`);
       }
       if (this.chance(15)) {
         const test = this.expr(BOOLEAN, 1, true);

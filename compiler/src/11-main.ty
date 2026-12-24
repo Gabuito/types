@@ -206,20 +206,36 @@ function sayFunctionType(m: ref u64[], r: ref u8[], s: ref readonly u8[], f: u64
     between = true;
     last = next;
   }
-  for (let link: u64 = m[f + F_ERRORS]; link !== 0; link = m[link + AR_NEXT]) {
-    say(ref m, ref r, between ? " | " : " throws ");
-    const name: u64 = m[typeRecord(m, m[link + AR_TYPE]) + TR_NAME];
-    sayPlain(ref m, ref r, s, name, json);
-    between = true;
-  }
+  const settled: boolean = isSettled(m, f);
+  const passing: u64 = settled ? m[f + F_ERRORS] : passingAround(m);
+  sayPassing(ref m, ref r, s, f, passing, between ? " | " : " throws ", PASSES_ERRORS, json);
   const effects: u64 = m[f + F_USES];
   sayUses(ref m, ref r, effects, false);
-  between = effects !== 0;
-  for (let link: u64 = m[f + F_EFFECTS]; link !== 0; link = m[link + AR_NEXT]) {
-    say(ref m, ref r, between ? ", " : " uses ");
-    const name: u64 = m[typeRecord(m, m[link + AR_TYPE]) + TR_NAME];
-    sayPlain(ref m, ref r, s, name, json);
-    between = true;
+  const next: u64 = settled ? m[f + F_EFFECTS] : passing;
+  sayPassing(ref m, ref r, s, f, next, (effects & ~USES_PASSED) !== 0 ? ", " : " uses ", PASSES_EFFECTS, json);
+}
+
+// The type parameters of the function where the checker is, or of the one around it.
+function passingAround(m: ref readonly u64[]): u64 {
+  let f: u64 = m[G_FUNCTION];
+  while (f !== 0 && m[f + F_PARENT] !== 0) {
+    f = m[f + F_PARENT];
+  }
+  return f === 0 ? 0 : m[f + F_PARAMETERS];
+}
+
+// Those of the list that a function type cites, or whose errors or effects, which are the bits
+// of the part, the function passes on.
+function sayPassing(m: ref u64[], r: ref u8[], s: ref readonly u8[], f: u64, list: u64, first: string, part: u64, json: boolean): void {
+  let found: boolean = false;
+  for (let link: u64 = list; link !== 0; link = m[link + AR_NEXT]) {
+    const record: u64 = typeRecord(m, m[link + AR_TYPE]);
+    if (isSettled(m, f) || (m[f + F_PASSES] & m[record + TR_BIT] & part) !== 0) {
+      say(ref m, ref r, found ? part === PASSES_ERRORS ? " | " : ", " : first);
+      const name: u64 = m[record + TR_NAME];
+      sayPlain(ref m, ref r, s, name, json);
+      found = true;
+    }
   }
 }
 
@@ -291,6 +307,7 @@ function limitTitle(what: u64): string {
   if (what === LIMIT_PROGRAM) { return "program too large"; }
   if (what === LIMIT_TYPES) { return "too many types"; }
   if (what === LIMIT_INSTANCES) { return "generic functions used with too many types"; }
+  if (what === LIMIT_PASSING) { return "more than 32 type parameters for errors, or for effects, in one function"; }
   if (what === LIMIT_TEMPLATES) { return "templates nested too deeply"; }
   return "source larger than 4 MB";
 }
@@ -698,22 +715,14 @@ function sayUses(m: ref u64[], r: ref u8[], effects: u64, json: boolean): void {
 }
 
 // The type parameters that stand for errors or effects, after those: the ones that it declares,
-// or else those of the functions that it receives.
+// or else those of the functions that it calls.
 function sayPassed(m: ref u64[], r: ref u8[], s: ref readonly u8[], f: u64, json: boolean, errors: boolean): void {
   let found: boolean = errors ? (m[f + F_THROWS] & ~PASSED) !== 0 : (m[f + F_USES] & ~USES_PASSED) !== 0;
   const word: string = errors ? " throws " : " uses ";
   const comma: string = errors ? " | " : ", ";
-  const place: u64 = errors ? F_ERRORS : F_EFFECTS;
-  if (m[f + (errors ? F_HAS_THROWS : F_HAS_USES)] === 0 && (errors ? m[f + F_THROWS] & PASSED : m[f + F_USES] & USES_PASSED) === 0) {
-    return;
-  }
   for (let parameter: u64 = m[f + F_PARAMETERS]; parameter !== 0; parameter = m[parameter + AR_NEXT]) {
     const type: u64 = m[parameter + AR_TYPE];
-    let cited: boolean = hasType(m, m[f + place], type);
-    for (let other: u64 = m[f + F_PARAMS]; other !== 0 && m[f + (errors ? F_HAS_THROWS : F_HAS_USES)] === 0; other = m[other + Y_NEXT]) {
-      cited = cited || (cites(m, m[other + Y_TYPE]) && hasType(m, m[functionInside(m, m[other + Y_TYPE]) + place], type));
-    }
-    if (cited) {
+    if (isPassing(m, parameter) && (m[f + F_PASSES] & m[typeRecord(m, type) + TR_BIT] & (errors ? PASSES_ERRORS : PASSES_EFFECTS)) !== 0) {
       say(ref m, ref r, json ? found ? ",\"" : "\"" : found ? comma : word);
       const name: u64 = m[typeRecord(m, type) + TR_NAME];
       sayPlain(ref m, ref r, s, name, false);

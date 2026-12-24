@@ -84,6 +84,7 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 | Tamanho do arquivo | 4 MB |
 | Nomes distintos no programa | cerca de 32 mil |
 | Tipos de erro, com os dois predefinidos | 63 |
+| Parâmetros de tipo para erros em uma função, e também para efeitos | 32 |
 | Variáveis `own` por função, com os parâmetros | 64 |
 | Interfaces e tipos de vetor distintos | cerca de 4 mil |
 | Modelos de texto dentro de modelos de texto | 64 |
@@ -110,6 +111,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1 e Types-2, em `programs-1.txt` e `programs-2.txt`, rodam também com uma coleta em cada alocação |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
 | `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos, `null`, uniões, funções como valores, genéricos, `Map`, `Set` e erros com campos: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
+| `fuzz-passing.ts` | Programas aleatórios com erros e efeitos que passam de uma função para outra, também dentro de interfaces, vetores e `Map`: o programa precisa ser aceito com exatamente os que o teste calculou e recusado sem um deles |
 | `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, também depois de aplicado cada `fix`. Nos de Types-0, com a mesma posição, o mesmo código e o mesmo nome de erro da semente, menos onde ela recusa a sintaxe ou o código usa uma palavra que Types-1 reservou (os nomes que ele já traz prontos, como `args`, são trocados antes por um que ninguém conhece, e também o nome de uma função usado sem chamada, que é um valor desde Types-2 e que `rejected-2.txt` confere em cada posição); o teste mostra quantos foram, por motivo. Nos de Types-1 e Types-2, um programa que ainda é aceito roda e precisa terminar bem |
 | `numbers.ts` | A escrita e a leitura de mais de 500 mil números `f64`, comparadas com as do Node |
 | `collector.ts` | O coletor em programas da Types: mais de 10 GiB de lixo em ciclos, com pico de até 64 MiB, uma lista de 10 milhões de objetos e um vetor de 10 milhões de `f64` |

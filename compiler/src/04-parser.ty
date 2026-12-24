@@ -1363,16 +1363,46 @@ function callsGeneric(m: ref u64[]): boolean {
 
 // The function being read declares a variable or parameter with this name before this point.
 function declaresLocal(m: ref readonly u64[], name: u64): boolean {
+  let pattern: u64 = 0; // where the names of let { a, b: c } or const [k, v] end
   for (let token: u64 = m[m[G_PARSING] + F_FIRST]; token < m[G_TOKEN]; token += T_SIZE) {
+    const next: u64 = token + T_SIZE;
+    if ((m[token] === KW_LET || m[token] === KW_CONST) && (m[next] === P_LBRACE || m[next] === P_LBRACKET)) {
+      pattern = closing(m, next);
+    }
     if (m[token] === K_NAME && m[token + T_VALUE] === name) {
       const before: u64 = m[token - T_SIZE];
-      const after: u64 = m[token + T_SIZE];
-      if (before === KW_LET || before === KW_CONST || (after === P_COLON && (before === P_LPAREN || before === P_COMMA || before === KW_REF))) {
+      const after: u64 = m[next];
+      if (before === KW_LET || before === KW_CONST || (token < pattern && after !== P_COLON)
+        || (after === P_COLON && (before === P_LPAREN || before === P_COMMA || before === KW_REF)) || isLiteralName(m, token)) {
         return true;
       }
     }
   }
   return false;
+}
+
+// This name is a parameter without a type of a literal, as in (a, b) => a.
+function isLiteralName(m: ref readonly u64[], first: u64): boolean {
+  let token: u64 = first + T_SIZE;
+  if (m[token] === P_ARROW) {
+    return true;
+  }
+  if (m[token] !== P_COMMA && m[token] !== P_RPAREN) {
+    return false;
+  }
+  let depth: u64 = 0;
+  while (m[token] !== K_END && (depth !== 0 || m[token] !== P_RPAREN)) {
+    const kind: u64 = m[token];
+    if (kind === P_LPAREN || kind === P_LBRACE || kind === P_LBRACKET) {
+      depth++;
+    } else if (depth === 0 && (kind === P_RBRACE || kind === P_RBRACKET || kind === P_SEMICOLON)) {
+      return false;
+    } else if (kind === P_RPAREN || kind === P_RBRACE || kind === P_RBRACKET) {
+      depth--;
+    }
+    token += T_SIZE;
+  }
+  return m[token] === P_RPAREN && m[token + T_SIZE] === P_ARROW;
 }
 
 // Adds an expression to the list of a node, which ends at last. Returns its link.
@@ -1582,13 +1612,7 @@ function parseCall(m: ref u64[]): u64 throws Rejected | Limit {
   const name: u64 = m[m[G_TOKEN] + T_VALUE];
   m[call + N_VALUE] = name;
   const type: u64 = peek(m) === K_NAME ? boundType(m, name) : 0;
-  if (type !== 0 && !declaresLocal(m, name)) { // T(n)
-    if (isNumber(type)) {
-      m[call + N_VALUE] = type;
-    } else {
-      m[call + N_C] = type;
-    }
-  }
+  m[call + N_C] = type; // T(n), if no variable hides T
   advance(ref m);
   if (name === W_ALLOC || name === W_WRAP) {
     try expect(ref m, P_LT);

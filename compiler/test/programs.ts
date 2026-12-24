@@ -122,6 +122,18 @@ if (!process.argv.includes("--seed")) {
   check("soma longa no fundo de muitos blocos", main(`${x}${"if (x === 1) { ".repeat(990)}${sum}${" }".repeat(990)}`), 0, "5901\n");
   check("soma longa no fundo de muitos switch", main(`${x}${"switch (x) { default: ".repeat(1990)}${sum}${" }".repeat(1990)}`), 0, "5901\n");
 
+  for (const word of ["Error", "Effect"]) {
+    // Cada função recebida faz algo que só o último parâmetro de tipo diz.
+    const passing = (n: number) => {
+      const [does, leaf] = word === "Error" ? ["throws", "throws Bad"] : ["uses", "uses io.out"];
+      return `class Bad extends Error {}\nfunction quiet(): u8 { return 1; }\nfunction last(): u8 ${leaf} { return 2; }\n`
+        + `function all<${list(n, (i) => `P${i} extends ${word}`, ", ")}>(${list(n, (i) => `f${i}: () => u8 ${does} P${i}`, ", ")}): u8 ${does} P${n - 1} { return ${word === "Error" ? "try " : ""}f${n - 1}(); }\n`
+        + main(`print(all(${list(n - 1, () => "quiet, ")}quiet)); try { ${word === "Error" ? "" : "if (false) { throw new Bad(); } "}print(${word === "Error" ? "try " : ""}all(${list(n - 1, () => "quiet, ")}last)); } catch (e) { switch (e.kind) { case "Bad": break; } }`);
+    };
+    check(`32 parâmetros de tipo que são ${word}`, passing(32), 0, "1\n2\n");
+    check(`limite: 33 parâmetros de tipo que são ${word}`, passing(33), 3);
+  }
+
   // O erro de número 60 em uma mensagem com --json.
   const file = join(folder, "errors.ty");
   for (const last of [59, 60, 61]) {

@@ -1387,3 +1387,582 @@ function f(a: own u8[]): void { free(§g); }
 function g(): void { }
 function f(): void { throw §g; }
 --- only the error that a `catch` received can be thrown again, and `g` is not that
+=== T0501 erro que passa por dentro de uma união
+class Fail extends Error {}
+interface Item { readonly name: string; }
+type Result<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "no"; readonly why: string };
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function keep<E extends Error, F extends Effect>(f: () => Item throws E uses F): Result<() => Item throws E uses F> { return { kind: "ok", value: f }; }
+export function main(): void uses io.out {
+const r = keep(fail); if (r.kind === "ok") { print(r.§value().name); }
+}
+--- `value` can throw `Fail`, so the call needs `try`
+=== T0302 união com função que faz mais que o tipo
+class Fail extends Error {}
+interface Item { readonly name: string; }
+type Result<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "no"; readonly why: string };
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function keep<E extends Error, F extends Effect>(f: () => Item throws E uses F): Result<() => Item throws E uses F> { return { kind: "ok", value: f }; }
+export function main(): void uses io.out {
+const r: Result<() => Item> = §keep(fail); if (r.kind === "ok") { print(r.value().name); }
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0501 função guardada em Map que lança
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function table<E extends Error>(f: () => Item throws E): Map<string, () => Item throws E> { return new Map<string, () => Item throws E>().set("a", f); }
+export function main(): void uses io.out {
+const t = table(fail); print(§t.get("a")!().name);
+}
+--- `t` can throw `Fail`, so the call needs `try`
+=== T0302 Map de funções que fazem mais que o tipo
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function table<E extends Error>(f: () => Item throws E): Map<string, () => Item throws E> { return new Map<string, () => Item throws E>().set("a", f); }
+export function main(): void uses io.out {
+const t: Map<string, () => Item> = §table(fail); print(t.get("a")!().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0501 erros de uma função tirada de um Map
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function use<E extends Error>(m: Map<string, () => Item throws E>): Item throws E { return try m.get("a")!(); }
+export function main(): void uses io.out {
+const m = new Map<string, () => Item throws Fail>(); m.set("a", fail); print(§use(m).name);
+}
+--- `use` can throw `Fail`, so the call needs `try`
+=== T0501 erro que passa por dois literais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E uses F { return () => try f(); }
+export function main(): void uses io.out {
+const g = lazy(lazy(fail)); print(§g().name);
+}
+--- `g` can throw `Fail`, so the call needs `try`
+=== T0601 efeito que passa por um literal
+interface Item { readonly name: string; }
+function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
+function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E uses F { return () => try f(); }
+function q2(): string uses fs.read { return §lazy(loud)().name; }
+export function main(): void uses io.out {
+print(q2());
+}
+--- `lazy` uses `io.out`, which `q2` does not declare
+=== T0302 literal com efeitos que o tipo do resultado não diz
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E { return §() => try f(); }
+export function main(): void uses io.out {
+print(lazy(ok)().name);
+}
+--- found `() => Item throws E uses F`, expected `() => Item throws E`
+=== T0501 erros de uma função que recebe outra
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function call<E extends Error>(f: (g: () => Item throws E) => Item throws E, g: () => Item throws E): Item throws E { return try f(g); }
+export function main(): void uses io.out {
+print(§call((g) => try g(), fail).name);
+}
+--- `call` can throw `Fail`, so the call needs `try`
+=== T0302 parâmetro de um literal que faz menos que a função recebida
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function call(f: (g: () => Item throws Fail) => Item): Item { return f(fail); }
+export function main(): void uses io.out {
+const h = (g: () => Item): Item => g(); print(call(§h).name);
+}
+--- found `(g: () => Item) => Item`, expected `(g: () => Item throws Fail) => Item`
+=== T0302 o mesmo, por uma variável
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function call(f: (g: () => Item throws Fail) => Item): Item { return f(fail); }
+export function main(): void uses io.out {
+const h = (g: () => Item): Item => g(); const k = h; const o: (g: () => Item throws Fail) => Item = §k; print(call(o).name);
+}
+--- found `(g: () => Item) => Item`, expected `(g: () => Item throws Fail) => Item`
+=== T0501 função que lança, como valor de T
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function id<T>(x: T): T { return x; }
+export function main(): void uses io.out {
+print(§id(fail)().name);
+}
+--- `id` can throw `Fail`, so the call needs `try`
+=== T0501 função que lança, dentro de um T
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+print(box(fail).§f().name);
+}
+--- `f` can throw `Fail`, so the call needs `try`
+=== T0302 funções diferentes no mesmo T
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function two<T>(a: T, b: T): T[] { return [a, b]; }
+export function main(): void uses io.out {
+const l = two(ok, §fail); print(l[1]().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 T que faz mais que o tipo escrito
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+const b: Box<() => Item> = §box(fail); print(b.f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 trocar a variável por um valor que faz mais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+let b = box(ok); b = §box(fail); print(b.f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 pôr em um vetor um valor que faz mais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+const l = [box(ok)]; l.push(§box(fail)); print(l[1].f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 função que devolve um valor que faz mais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+const mk = () => box(fail); const f: () => Box<() => Item> = §mk; print(f().f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 função dentro de duas interfaces
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function box<T>(x: T): Box<T> { return { f: x }; }
+function inner(b: Box<Box<() => Item>>): string { return b.f.f().name; }
+export function main(): void uses io.out {
+print(inner(§box(box(fail))));
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0501 erros que passam por uma chamada de si mesma
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function again<E extends Error>(n: u32, f: () => Item throws E): Item throws E { if (n === 0) { return try f(); } return try again(n - 1, f); }
+export function main(): void uses io.out {
+print(§again(3, fail).name);
+}
+--- `again` can throw `Fail`, so the call needs `try`
+=== T0501 função devolvida por uma chamada de si mesma
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function deep<E extends Error>(n: u32, f: () => Item throws E): () => Item throws E { if (n === 0) { return f; } return deep(n - 1, () => try f()); }
+export function main(): void uses io.out {
+print(§deep(3, fail)().name);
+}
+--- `deep` can throw `Fail`, so the call needs `try`
+=== T0501 escolha entre uma função que lança e outra que não
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+export function main(): void uses io.out {
+const f = true ? ok : fail; print(§f().name);
+}
+--- `f` can throw `Fail`, so the call needs `try`
+=== T0302 escolha entre dois tipos com funções diferentes
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+const f = true ? §box(ok) : box(fail); print(f.f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 vetor de funções que devolvem funções
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+export function main(): void uses io.out {
+const l: (() => () => Item)[] = [() => ok, () => §fail]; print(l[1]()().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0501 função que lança, devolvida em map
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+export function main(): void uses io.out {
+const l = [u32(1), 2].map((x) => fail); print(§l[0]().name);
+}
+--- `l` can throw `Fail`, so the call needs `try`
+=== T0302 função que lança, no início de reduce
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+export function main(): void uses io.out {
+const l = [ok, ok]; const f = l.reduce((§a: () => Item, b) => b, fail); print(f().name);
+}
+--- `a` is `() => Item`, but the function expected here receives `() => Item throws Fail`
+=== T0302 devolver a função de outro parâmetro de tipo
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function n1<E1 extends Error, E2 extends Error>(a: () => Item throws E1, b: () => Item throws E2): () => Item throws E1 { return §b; }
+export function main(): void uses io.out {
+print(n1(ok, fail)().name);
+}
+--- found `() => Item throws E2`, expected `() => Item throws E1`
+=== T0501 erros do segundo parâmetro de tipo
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function n1<E1 extends Error, E2 extends Error>(a: () => Item throws E1, b: () => Item throws E2): Item throws E2 { return try b(); }
+export function main(): void uses io.out {
+print(§n1(ok, fail).name);
+}
+--- `n1` can throw `Fail`, so the call needs `try`
+=== T0502 erro que se soma ao do parâmetro de tipo
+class Boom extends Error {}
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+function run<E extends Error>(f: () => Item throws E | Boom): Item throws E { return try §f(); }
+export function main(): void uses io.out {
+print(run(ok).name);
+}
+--- `f` can throw `Boom`, which `run` does not declare
+=== T0501 chamar a função que outra devolveu, sem try
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E uses F { return () => try f(); }
+function run<E extends Error>(f: () => Item throws E): Item { return §lazy(f)(); }
+export function main(): void uses io.out {
+print(run(ok).name);
+}
+--- `lazy` can throw errors that only the caller knows, so the call needs `try`
+=== T0502 erro declarado que não é o do parâmetro de tipo
+class Boom extends Error {}
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E uses F { return () => try f(); }
+function run<E extends Error>(f: () => Item throws E): Item throws Boom { return try §lazy(f)(); }
+export function main(): void uses io.out {
+print(run(ok).name);
+}
+--- `lazy` can throw errors that only the caller knows, which `run` does not declare
+=== T0302 campo opcional com função que faz mais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+interface O { readonly f?: () => Item; }
+export function main(): void uses io.out {
+const o: O = { f: §fail }; print(o.f!().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 campo que muda por ref
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+interface H { f: () => Item; }
+function set(ref h: H): void { h.f = §fail; }
+export function main(): void uses io.out {
+const h: H = { f: ok }; set(ref h); print(h.f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 parâmetro ref com função dentro de uma interface
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+interface H<T> { f: T; }
+function set<E extends Error>(ref h: H<() => Item throws E>, g: () => Item throws E): void { h.f = g; }
+export function main(): void uses io.out {
+const h: H<() => Item> = { f: ok }; set(ref §h, fail); print(h.f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 parâmetro ref com vetor de funções
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function set<E extends Error>(ref l: (() => Item throws E)[], g: () => Item throws E): void { l.push(g); }
+export function main(): void uses io.out {
+const l = [ok]; set(ref §l, fail); print(l[0]().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 variável que admitia null
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+export function main(): void uses io.out {
+let f: (() => Item) | null = null; f = §fail;
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 campo com função que devolve função
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+interface H { readonly f: () => () => Item; }
+export function main(): void uses io.out {
+const h: H = { f: () => §fail }; print(h.f()().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0501 função dentro de um alias genérico
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+type Fn<T> = () => T;
+function w<E extends Error>(f: () => Item throws E): Fn<() => Item throws E> { return () => f; }
+export function main(): void uses io.out {
+print(§w(fail)()().name);
+}
+--- `w` can throw `Fail`, so the call needs `try`
+=== T0302 alias genérico com função que faz mais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+type Fn<T> = () => T;
+export function main(): void uses io.out {
+const f: Fn<() => Item> = () => §fail; print(f()().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 efeito de uma função devolvida
+interface Item { readonly name: string; }
+function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
+function pure(f: () => () => Item): string { return f()().name; }
+export function main(): void uses io.out {
+const m = () => loud; print(pure(§m));
+}
+--- found `() => Item uses io.out`, expected `() => Item`
+=== T0601 efeito que passa por uma interface
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
+function a<F extends Effect>(f: () => Item uses F): Box<() => Item uses F> { return { f }; }
+function quiet(): string uses os.args { return a(loud).§f().name; }
+export function main(): void uses io.out {
+print(quiet());
+}
+--- `f` uses `io.out`, which `quiet` does not declare
+=== T0302 efeito em um parâmetro que não admite nenhum
+interface Item { readonly name: string; }
+function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
+function a<E extends Error>(f: () => Item throws E): Item throws E { return try f(); }
+export function main(): void uses io.out {
+print(a(§loud).name);
+}
+--- found `() => Item uses io.out`, expected `() => Item throws E`
+=== T0302 o mesmo, dentro de uma interface
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
+function a<E extends Error>(f: Box<() => Item throws E>): Item throws E { return try f.f(); }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+print(a(§box(loud)).name);
+}
+--- found `() => Item uses io.out`, expected `() => Item throws E`
+=== T0501 genérica que passa a função a outra genérica
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function a<T, E extends Error>(x: T, f: (x: T) => Item throws E): Item throws E { return try f(x); }
+function b<E extends Error>(f: () => Item throws E): Item throws E { return try a(f, (g) => try g()); }
+export function main(): void uses io.out {
+print(§b(fail).name);
+}
+--- `b` can throw `Fail`, so the call needs `try`
+=== T0501 erros da genérica de dentro, que a de fora não declara
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function a<T, E extends Error>(x: T, f: (x: T) => Item throws E): Item throws E { return try f(x); }
+function b<E extends Error>(f: () => Item throws E): Item { return §a(f, (g) => try g()); }
+export function main(): void uses io.out {
+print(b(fail).name);
+}
+--- `a` can throw errors that only the caller knows, so the call needs `try`
+=== T0302 vetor em um campo com função que faz mais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+interface H { readonly l: (() => Item)[]; }
+export function main(): void uses io.out {
+const l = [ok, §fail]; const h: H = { l }; print(h.l[1]().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 função que devolve outra, por uma variável com tipo
+class Boom extends Error {}
+interface Box { name: string; }
+
+function fail(): Box {
+  throw new Boom();
+}
+
+export function main(): void uses io.out {
+  const make = () => fail;
+  const f: () => (() => Box) = §make;
+  const g = f();
+  const b = g();
+  print(b.name);
+}
+--- found `() => Box throws Boom`, expected `() => Box`
+=== T0502 erros de outro parâmetro de tipo
+class Fail extends Error {}
+interface Box { name: string; }
+
+function fail(): Box {
+  throw new Fail();
+}
+
+function run<E extends Error, F extends Effect>(
+  f: () => Box throws E uses F
+): Box throws E uses F {
+  return try f();
+}
+
+function bad<E1 extends Error, E2 extends Error, F1 extends Effect, F2 extends Effect>(
+  a: () => void throws E1 uses F1,
+  b: () => Box throws E2 uses F2
+): Box throws E1 uses F1 {
+  try a();
+  return try §run(b);
+}
+
+export function main(): void uses io.out {
+  const b = bad(() => {}, fail);
+  print(b.name);
+}
+--- `run` can throw errors that only the caller knows, which `bad` does not declare
+=== T0501 função devolvida por uma que também lança
+class Boom extends Error {}
+class Fail extends Error {}
+interface Box { name: string; }
+
+function fail(): Box {
+  throw new Fail();
+}
+
+function embrulha<E extends Error, F extends Effect>(
+  f: () => Box throws E uses F
+): (() => Box throws E uses F) throws Boom {
+  return f;
+}
+
+export function main(): void uses io.out {
+  try {
+    const g = try embrulha(fail);
+    const b = §g();
+    print(b.name);
+  } catch (e) {
+    switch (e.kind) {
+      case "Boom":
+        break;
+    }
+  }
+}
+--- `g` can throw `Fail`, so the call needs `try`
+=== T0502 erros de uma função guardada em interface
+class Fail extends Error {}
+interface Box<T> { readonly f: T; }
+interface Item { readonly name: string; }
+
+function fail(): Item {
+  throw new Fail();
+}
+
+function embrulha<E extends Error>(f: () => Item throws E): Box<() => Item throws E> {
+  return { f };
+}
+
+function helper(): Item {
+  const b = embrulha(fail);
+  return try b.f();
+}
+
+function callIt<E extends Error>(): Item throws E {
+  return try §helper();
+}
+
+export function main(): void uses io.out {
+  const item = callIt();
+  print(item.name);
+}
+--- `helper` can throw `Fail`, which `callIt` does not declare
+=== T0203 valor só de leitura que passa por set e get, com correção
+interface Person {
+  age: u32;
+}
+
+function bad(p: Person): void {
+  new Map<string, Person>().set("a", §p).get("a")!.age = 99;
+}
+export function main(): void { }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 5:14 `p` is declared here
+=== T0601 efeitos de outro parâmetro de tipo
+function leak<F extends Effect, F2 extends Effect>(
+  f: () => void uses F,
+  h: () => void uses F2
+): void uses F2 {
+  §f();
+}
+
+export function main(): void {}
+--- `f` uses effects that only the caller knows, which `leak` does not declare
+=== T0203 o mesmo, com set mais de uma vez
+interface C { x: u32; }
+function bad(p: C): void { const m = new Map<string, C>(); m.set("a", p).set("b", { x: 1 }); §m.get("a")!.x = 99; }
+function bad2(p: C): void { [p].concat([]).push(p); const a: C[] = []; a.push(p); a[0].x = 99; }
+export function main(): void { }
+--- `m` holds what comes from a parameter without `ref`, which can only be read
+--- 2:71 `p` is stored here
+=== T0203 campo copiado de um objeto só de leitura, com correção
+interface C { x: u32; }
+interface P { child: C; n: u32; }
+function bad(p: P): void { ({ ...§p, n: 2 }).child.x = 99; }
+export function main(): void { }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 3:14 `p` is declared here
+=== T0203 campo de um erro com um valor só de leitura
+interface C { x: u32; }
+class Bad extends Error { readonly who: C; }
+function bad(p: C): void { try { throw new Bad({ who: p }); } catch (e) { switch (e.kind) { case "Bad": §e.who.x = 99; break; } } }
+export function main(): void { }
+--- `e` holds what comes from a parameter without `ref`, which can only be read
+--- 3:70 `e` is declared here

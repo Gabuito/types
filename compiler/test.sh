@@ -22,6 +22,7 @@ wait
 start 4-coletor-esforco collector.ts
 start 4-numeros numbers.ts --seed "$seed" --count 300
 start 4-gerenciados fuzz-managed.ts --seed "$seed" --count 1500
+start 4-passagem fuzz-passing.ts --seed "$seed" --count 1500
 wait
 start 5-sistema host.ts
 start 5-colecoes collections.ts --seed "$seed"
@@ -47,6 +48,7 @@ wait
 wait
 start 8-numeros-wine numbers.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-gerenciados-wine fuzz-managed.ts --wine --seed "$((seed + 1000))" --count 100
+start 8-passagem-wine fuzz-passing.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-colecoes-wine collections.ts --wine --seed "$((seed + 1000))" --thousands 20
 wait
 # A semente, que só precisa ser boa o bastante para compilar src/, passa pelos mesmos casos.

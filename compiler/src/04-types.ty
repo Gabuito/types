@@ -7,7 +7,7 @@
 // are types.
 function survey(m: ref u64[], s: ref readonly u8[]): void throws Limit {
   let depth: u64 = 0;
-  let inType: boolean = false;
+  let where: u64 = 0; // 0 = where no text is a type
   let before: u64 = P_SEMICOLON;
   const first: u64 = m[G_TOKENS];
   for (let token: u64 = first; m[token] !== K_END; token += T_SIZE) {
@@ -17,18 +17,19 @@ function survey(m: ref u64[], s: ref readonly u8[]): void throws Limit {
       const after: u64 = m[next + T_SIZE];
       const entry: u64 = m[G_NAMES] + (m[next] === K_NAME ? m[next + T_VALUE] : 0) * NM_SIZE;
       if (kind === KW_INTERFACE && m[next] === K_NAME) {
-        inType = true;
+        where = IN_INTERFACE;
         m[G_TOKEN] = next;
         const type: u64 = try interfaceType(ref m);
         m[typeRecord(m, type) + TR_ARITY] = after === P_LT ? countParameters(m, next + T_SIZE) : 0;
       } else if (kind === K_NAME && m[token + T_VALUE] === W_TYPE && m[next] === K_NAME && startsDeclaration(before)) {
-        inType = true;
+        where = IN_ALIAS;
         if (m[entry + NM_DECLARED] === 0) {
           m[entry + NM_DECLARED] = next;
         }
       } else if (kind === KW_FUNCTION && m[next] === K_NAME) {
-        inType = false;
+        where = 0;
         if (after === P_LT) {
+          where = IN_PARAMETERS;
           m[entry + NM_GENERIC] = 1;
         }
       }
@@ -37,16 +38,17 @@ function survey(m: ref u64[], s: ref readonly u8[]): void throws Limit {
       depth++;
     } else if (kind === P_RBRACE && depth > 0) {
       depth--;
-      if (depth === 0 && m[token + T_SIZE] !== P_SEMICOLON && m[token + T_SIZE] !== P_BAR) {
-        inType = false;
+      const after: u64 = m[token + T_SIZE]; // the end of a limit is not that of the interface
+      if (depth === 0 && where === IN_INTERFACE && after !== P_COMMA && after !== P_GT) {
+        where = 0;
       }
-    } else if (kind === K_STRING && inType) {
+    } else if (kind === K_STRING && where !== 0) {
       const pos: u64 = m[token + T_VALUE];
       const length: u64 = m[token + T_F64];
       const name: u64 = try intern(ref m, s, pos, length);
       literalNumber(ref m, name);
-    } else if (kind === P_SEMICOLON && depth === 0) {
-      inType = false;
+    } else if (depth === 0 && (kind === P_SEMICOLON || (kind === P_LPAREN && where === IN_PARAMETERS))) {
+      where = 0;
     }
     before = kind;
   }
@@ -63,6 +65,10 @@ function survey(m: ref u64[], s: ref readonly u8[]): void throws Limit {
     }
   }
 }
+
+const IN_INTERFACE: u64 = 1;
+const IN_ALIAS: u64 = 2;
+const IN_PARAMETERS: u64 = 3; // the type parameters of a function
 
 // A declaration can come after a token of this kind.
 function startsDeclaration(before: u64): boolean {

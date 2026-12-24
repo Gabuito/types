@@ -144,6 +144,7 @@ function checkProgram(m: ref u64[]): void throws Rejected | Limit {
     try checkAs(ref m, literal, type);
   }
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
+    try numberPassing(ref m, f);
     try checkSignature(ref m, f);
   }
   for (let i: u64 = 1; i <= m[G_TYPE_COUNT]; i++) {
@@ -172,6 +173,7 @@ function checkProgram(m: ref u64[]): void throws Rejected | Limit {
     if (generic !== 0) { // the same for all made from it
       m[f + F_THROWS] = m[generic + F_THROWS];
       m[f + F_USES] = m[generic + F_USES];
+      m[f + F_PASSES] = m[generic + F_PASSES];
     }
   }
   try checkDemands(ref m);
@@ -229,13 +231,18 @@ function raiseEffects(m: ref u64[]): boolean {
         continue;
       }
       const effects: u64 = m[f + F_USES] | effectsOf(m, call);
-      if (m[f + F_HAS_USES] === 0 && effects !== m[f + F_USES]) {
+      const passes: u64 = passesOf(m, call);
+      const passed: u64 = m[f + F_PASSES] | passes & PASSES_EFFECTS;
+      if (m[f + F_HAS_USES] === 0 && (effects !== m[f + F_USES] || passed !== m[f + F_PASSES])) {
         m[f + F_USES] = effects;
+        m[f + F_PASSES] = passed;
         changed = true;
       }
       const raised: u64 = m[f + F_THROWS] | errorsOf(m, call);
-      if (m[call + C_CAUGHT] === 0 && m[f + F_HAS_THROWS] === 0 && raised !== m[f + F_THROWS]) {
+      const thrown: u64 = m[f + F_PASSES] | passes & PASSES_ERRORS;
+      if (m[call + C_CAUGHT] === 0 && m[f + F_HAS_THROWS] === 0 && (raised !== m[f + F_THROWS] || thrown !== m[f + F_PASSES])) {
         m[f + F_THROWS] = raised;
+        m[f + F_PASSES] = thrown;
         changed = true;
       }
     }
@@ -243,36 +250,86 @@ function raiseEffects(m: ref u64[]): boolean {
   return changed;
 }
 
-// The errors that a call can throw. Those that the function only passes on are of the functions
-// that it received.
+// The errors that a call can throw. Those that a generic function only passes on are of the
+// functions given to the parameters that cite the same type parameter.
 function errorsOf(m: ref readonly u64[], call: u64): u64 {
-  const mine: u64 = m[sourceOf(m, call) + F_THROWS];
-  if ((mine & PASSED) === 0 || m[m[call + C_FUNCTION] + F_TEMPLATE] === 0) {
+  const source: u64 = sourceOf(m, call);
+  const mine: u64 = m[source + F_THROWS];
+  if ((mine & PASSED) === 0 || m[call + C_MAPS] === 0) {
     return mine;
   }
   let errors: u64 = mine & ~PASSED;
   for (let given: u64 = m[call + C_GIVEN]; given !== 0; given = m[given + GV_NEXT]) {
-    errors = errors | m[m[given + GV_FUNCTION] + F_THROWS] & m[given + GV_ERRORS];
+    const promised: u64 = m[given + GV_PROMISED];
+    if ((m[source + F_PASSES] & m[promised + F_PASSES] & PASSES_ERRORS) !== 0) {
+      errors = errors | m[m[given + GV_FUNCTION] + F_THROWS] & ~(m[promised + F_THROWS] & ~PASSED);
+    }
   }
   return errors;
 }
 
 function effectsOf(m: ref readonly u64[], call: u64): u64 {
-  const mine: u64 = m[sourceOf(m, call) + F_USES];
-  if ((mine & USES_PASSED) === 0 || m[m[call + C_FUNCTION] + F_TEMPLATE] === 0) {
+  const source: u64 = sourceOf(m, call);
+  const mine: u64 = m[source + F_USES];
+  if ((mine & USES_PASSED) === 0 || m[call + C_MAPS] === 0) {
     return mine;
   }
   let effects: u64 = mine & ~USES_PASSED;
   for (let given: u64 = m[call + C_GIVEN]; given !== 0; given = m[given + GV_NEXT]) {
-    effects = effects | m[m[given + GV_FUNCTION] + F_USES] & m[given + GV_EFFECTS];
+    const promised: u64 = m[given + GV_PROMISED];
+    if ((m[source + F_PASSES] & m[promised + F_PASSES] & PASSES_EFFECTS) !== 0) {
+      effects = effects | m[m[given + GV_FUNCTION] + F_USES] & ~(m[promised + F_USES] & ~USES_PASSED);
+    }
   }
   return effects;
+}
+
+// The bits of the type parameters of the caller that stand for some of those errors and effects.
+function passesOf(m: ref readonly u64[], call: u64): u64 {
+  const mine: u64 = m[sourceOf(m, call) + F_PASSES];
+  if (m[call + C_MAPS] === 0) {
+    return mine;
+  }
+  let passes: u64 = 0;
+  for (let given: u64 = m[call + C_GIVEN]; given !== 0; given = m[given + GV_NEXT]) {
+    const cited: u64 = mine & m[m[given + GV_PROMISED] + F_PASSES];
+    const its: u64 = m[m[given + GV_FUNCTION] + F_PASSES];
+    passes = passes | ((cited & PASSES_ERRORS) !== 0 ? its & PASSES_ERRORS : 0) | ((cited & PASSES_EFFECTS) !== 0 ? its & PASSES_EFFECTS : 0);
+  }
+  return passes;
 }
 
 // The function that is called, or the generic one that it was made from.
 function sourceOf(m: ref readonly u64[], call: u64): u64 {
   const callee: u64 = m[call + C_FUNCTION];
   return m[callee + F_TEMPLATE] !== 0 ? m[callee + F_TEMPLATE] : callee;
+}
+
+// Gives a bit to each type parameter of the function that stands for errors or effects.
+function numberPassing(m: ref u64[], f: u64): void throws Limit {
+  let error: u64 = 1;
+  let effect: u64 = PASSES_ERRORS + 1;
+  for (let parameter: u64 = m[f + F_PARAMETERS]; parameter !== 0; parameter = m[parameter + AR_NEXT]) {
+    if (isPassing(m, parameter)) {
+      const record: u64 = typeRecord(m, m[parameter + AR_TYPE]);
+      const isError: boolean = m[record + TR_LIMIT] === LIMITED_ERROR;
+      if (isError ? error > PASSES_ERRORS : effect === 0) {
+        try limit(ref m, LIMIT_PASSING);
+      }
+      m[record + TR_BIT] = isError ? error : effect;
+      error = isError ? error << 1 : error;
+      effect = isError ? effect : effect << 1;
+    }
+  }
+}
+
+// The bits of the type parameters in a list.
+function passingBits(m: ref readonly u64[], list: u64): u64 {
+  let bits: u64 = 0;
+  for (let link: u64 = list; link !== 0; link = m[link + AR_NEXT]) {
+    bits = bits | m[typeRecord(m, m[link + AR_TYPE]) + TR_BIT];
+  }
+  return bits;
 }
 
 // A declared throws or uses is a contract: callers see what is declared, and the body may do less.
@@ -289,6 +346,7 @@ function checkSignature(m: ref u64[], f: u64): void throws Rejected {
   m[f + F_THROWS] = errors;
   m[f + F_USES_DECLARED] = m[f + F_USES_DECLARED] | (m[f + F_EFFECTS] !== 0 ? USES_PASSED : 0);
   m[f + F_USES] = m[f + F_USES_DECLARED];
+  m[f + F_PASSES] = passingBits(m, m[f + F_ERRORS]) | passingBits(m, m[f + F_EFFECTS]);
 }
 
 // The number of the error with this name, or 0.
@@ -1753,6 +1811,7 @@ function oneArgument(m: ref u64[], call: u64): u64 throws Rejected {
 }
 
 function checkCall(m: ref u64[], call: u64, wanted: u64): u64 throws Rejected | Limit {
+  settleConversion(ref m, call);
   const name: u64 = m[call + N_VALUE];
   if (name >= W_MAIN) {
     return try checkUserCall(ref m, call, wanted);
@@ -1906,6 +1965,23 @@ function mayNotFit(from: u64, to: u64): boolean {
   const source: u64 = sizeShift(from);
   const target: u64 = sizeShift(to);
   return from >= TY_U8 === to >= TY_U8 ? source > target : from < TY_U8 || source >= target;
+}
+
+// A call where the parser found the name of a type parameter: T(n) converts, unless a variable
+// hides T.
+function settleConversion(m: ref u64[], call: u64): void {
+  const name: u64 = m[call + N_VALUE];
+  const type: u64 = m[call + N_C];
+  if (type === 0 || name < W_MAIN || name === W_PARSE) {
+    return;
+  }
+  const symbol: u64 = find(m, name);
+  if (symbol !== 0 && m[symbol + Y_KIND] === SY_LOCAL) {
+    m[call + N_C] = 0;
+  } else if (isNumber(type)) {
+    m[call + N_VALUE] = type;
+    m[call + N_C] = 0;
+  }
 }
 
 function checkConversion(m: ref u64[], call: u64): u64 throws Rejected | Limit {

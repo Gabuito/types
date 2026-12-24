@@ -2,7 +2,7 @@
 
 Linguagem com a sintaxe do TypeScript, compilada para binário nativo e executável ao vivo, sem máquina virtual.
 
-O compilador é escrito na própria Types, compila a si mesmo e gera programas para Linux e Windows x64. Por enquanto, a linguagem tem os recursos do Types-0, do Types-1 e do Types-2: funções, erros, memória de dono único, texto, objetos, vetores, `null`, coletor, uniões, funções como valores, genéricos, `Map` e `Set`. A primeira versão, a [0.1.0](docs/versoes/0.1.0.md), ainda não tem os do Types-2.
+O compilador é escrito na própria Types, compila a si mesmo e gera programas para Linux e Windows x64. Por enquanto, a linguagem tem os recursos do Types-0, do Types-1 e do Types-2: funções, erros, memória de dono único, texto, objetos, vetores, `null`, coletor, uniões, funções como valores, genéricos, `Map` e `Set`. A versão [0.2.0](docs/versoes/0.2.0.md) tem todos eles; a [0.1.0](docs/versoes/0.1.0.md) não tem os do Types-2.
 
 - [Especificação](docs/especificacao.md) e as regras do que existe hoje: [Types-0](docs/types-0.md), [Types-1](docs/types-1.md) e [Types-2](docs/types-2.md)
 - [Plano da linguagem completa](docs/plano.md), o [teste de agentes](docs/teste-de-agentes.md) e o [marco do servidor HTTP](docs/marco-http.md)

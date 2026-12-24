@@ -6,6 +6,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { applyFix, type Report } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "3000" } },
@@ -31,6 +32,7 @@ const below = (n: number) => {
 };
 const seen: Record<string, number> = {};
 let failures = 0;
+let fixes = 0;
 for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   let text = sources[below(sources.length)]!;
   for (let n = below(3) ? 1 : 1 + below(4); n > 0; n--) {
@@ -51,6 +53,15 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   }
   const file = join(folder, "case.ty");
   writeFileSync(file, text, "latin1");
+  // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções.
+  for (let n = 0; n < 100; n++) {
+    const { status, stdout } = spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8", timeout: 5000 });
+    const fix = status === 1 ? (JSON.parse(stdout) as Report).fix : undefined;
+    if (!fix) break;
+    fixes++;
+    text = applyFix(Buffer.from(text, "latin1"), fix, file).toString("latin1");
+    writeFileSync(file, text, "latin1");
+  }
   const result = spawnSync(compiler, ["build", file, "-o", join(folder, "case")], { encoding: "utf8", timeout: 5000 });
   const wanted = spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 });
   const code = result.status === 1 ? result.stderr.match(/T\d{4}/)?.[0] : result.status;
@@ -63,5 +74,5 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   }
 }
 rmSync(folder, { recursive: true });
-console.log(`${options.count} entradas, ${failures} falhas: ${JSON.stringify(seen)}`);
+console.log(`${options.count} entradas, ${failures} falhas, ${fixes} correções aplicadas: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

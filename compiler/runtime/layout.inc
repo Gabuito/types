@@ -24,8 +24,13 @@
 %define D_FAILAT    0x848       ; allocation that must fail (0 = none)
 %define D_CHUNK     0x850       ; small-block allocator: next free byte
 %define D_CHUNKEND  0x858
+%define D_HEAP      0x860       ; q: offset of the managed part of the runtime, 0 = not in use
+%define D_TLS       0x868       ; Windows: where each thread keeps the address of its heap
 %define D_FREE      0x880       ; free lists, one per size class (16 classes)
 %define D_ENV       0x900       ; Linux: environment
+%define D_INBUF     0x908       ; input read ahead by the managed part: a u8 array,
+%define D_INPOS     0x910       ; what was used of it,
+%define D_INEND     0x918       ; and what there is
 %define D_OUTBUF    0x1000
 %define OUTBUF_SIZE 0x10000
 
@@ -63,7 +68,9 @@
 %define I_VirtualProtect   0xf0
 %define I_InitAttributes   0xf8
 %define I_SetAttribute     0x100
-%define I_COUNT            33
+%define I_TlsAlloc         0x108
+%define I_TlsSetValue      0x110
+%define I_COUNT            35
 
 ; --- runtime entry points: offsets inside the text, 8 bytes apart ---
 %define RT_START      0x00      ; process entry point
@@ -88,6 +95,10 @@
 ; host functions: 8 bytes apart, from the offset in RT_HOST. Arguments and result follow the
 ; convention of Types functions, but a failure returns any nonzero edx.
 %define HOST_ENTRIES  6
+; After their table, a word with the size of the runtime without the managed part, which comes
+; last. It starts with a table too: the entries of managed.inc.
+%define MANAGED_CODE       15
+%define MANAGED_FUNCTIONS  26
 
 ; Object header, shared by arrays and strings: length, then 8 unused bytes that keep the
 ; elements aligned to 16.
@@ -103,6 +114,7 @@
 
 %define EXIT_DEFECT  101
 %define EXIT_NOCPU   102
+%define EXIT_EXHAUSTED 105
 
 ; Windows executable: header | first page of the data region | text
 %define PE_BASE     0x140000000

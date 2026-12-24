@@ -19,7 +19,7 @@ function divide(divisor: u32): u32 {
 export function main(): 0 | 3 | 6 uses io.in, io.out {
   try {
     const input: own u8[] = try alloc<u8>(1);
-    try readInput(input);
+    try readInput(ref input);
     const choice: u8 = input[0];
     print("before");
     if (choice === 105) {

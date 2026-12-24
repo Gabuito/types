@@ -504,4 +504,11 @@ const G_HELD: u64 = 69; // the variable that rax or xmm0 also holds,
 const G_HELD_AT: u64 = 70; // if the code ends here
 const G_ENTRY: u64 = 71; // entry point, from the start of the text
 const G_DIGITS: u64 = 72; // decimal digits of a number being read
-const G_SIZE: u64 = 112;
+const G_REPAIR: u64 = 112; // the only correction of the error, if there is one: what it writes,
+const G_REPAIR_REMOVE: u64 = 113; // over how many bytes
+const G_SIZE: u64 = 114;
+
+const REPAIR_NONE: u64 = 0;
+const REPAIR_MARK: u64 = 1; // ref
+const REPAIR_NAME: u64 = 2; // ref and the name in the message
+const REPAIR_REMOVE: u64 = 3; // nothing

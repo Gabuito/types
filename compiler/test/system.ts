@@ -21,3 +21,13 @@ export function workFolder(name: string): string {
   mkdirSync(parent, { recursive: true });
   return mkdtempSync(join(parent, `types-${name}-`));
 }
+
+// Um erro de compilação em JSON. fix é a única correção possível, quando existe.
+export type Report = { code: string; at: string; fix?: { at: string; remove: number; insert: string } };
+export function applyFix(text: Buffer, fix: NonNullable<Report["fix"]>, file: string): Buffer {
+  const [line, column] = fix.at.slice(file.length + 1).split(":").map(Number);
+  let at = 0;
+  for (let i = 1; i < line!; i++) at = text.indexOf(10, at) + 1;
+  at += column! - 1;
+  return Buffer.concat([text.subarray(0, at), Buffer.from(fix.insert), text.subarray(at + fix.remove)]);
+}

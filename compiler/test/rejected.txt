@@ -219,13 +219,13 @@ function g(): void throws E { throw new E(); }
 function f(a: own u8[]): void { try { try g(); free(§a); } catch (e) { switch (e.kind) { case "E": return; } } }
 === T0415 ref duas vezes
 function g(a: ref u8[], b: ref u8[]): void { }
-function f(a: ref u8[]): void { g(a, §a); }
+function f(a: ref u8[]): void { g(ref a, ref §a); }
 === T0415 ref e leitura
 function g(a: ref u8[], n: usize): void { }
-function f(a: ref u8[]): void { g(a, §a.length); }
+function f(a: ref u8[]): void { g(ref a, §a.length); }
 === T0415 leitura e depois ref
 function g(a: ref readonly u8[], b: ref u8[]): void { }
-function f(a: ref u8[]): void { g(a, §a); }
+function f(a: ref u8[]): void { g(a, ref §a); }
 === T0415 consumir o emprestado
 function g(a: ref readonly u8[], b: own u8[]): void { }
 function f(a: own u8[]): void { g(a, §a); }
@@ -236,6 +236,64 @@ function f(a: ref u8[]): own u8[] { return §a; }
 === T0416 passar ref a own
 function g(a: own u8[]): void { }
 function f(a: ref u8[]): void { g(§a); }
+=== T0417 marca ausente
+function g(a: ref u8[], n: u8): void { a[0] = n; }
+function f(): void throws OutOfMemory { const a: own u8[] = try alloc<u8>(1); g(§a, 1); }
+=== T0417 marca ausente no segundo argumento
+function g(a: ref u8[], b: ref u8[]): void { a[0] = b[0]; b[0] = 1; }
+function f(a: ref u8[], b: ref u8[]): void { g(ref a, §b); }
+=== T0417 marca ausente em função predefinida
+function f(b: ref u8[]): usize { return try readInput(§b); }
+=== T0417 marca ausente em função do sistema
+function f(b: ref u8[]): usize { return readArguments(§b); }
+=== T0417 marca ausente ao repassar um parâmetro ref
+function f(a: ref u8[], n: usize): void { if (n > 0) { f(§a, n - 1); } }
+=== T0417 argumento entre parênteses
+function g(a: ref u8[], n: u8): void { a[0] = n; }
+function f(a: ref u8[]): void { g(§( /* o vetor */ (a) ), 1); }
+=== T0418 marca em ref readonly
+function g(a: ref readonly u8[]): usize { return a.length; }
+function f(a: ref u8[]): usize { return g(§ref a); }
+=== T0418 marca em own
+function g(a: own u8[]): void { }
+function f(a: own u8[]): void { g(§ref a); }
+=== T0418 marca em escalar
+function g(a: u8): void { }
+function f(a: u8): void { g(§ref a); }
+=== T0418 marca em free
+function f(a: own u8[]): void { free(§ref a); }
+=== T0418 marca em print
+function f(a: u8): void { print(§ref a); }
+=== T0418 marca em alloc
+function f(n: usize): void { const a: own u8[] = try alloc<u8>(§ref n); }
+=== T0418 marca em conversão
+function f(a: u8): u64 { return u64(§ref a); }
+=== T0418 marca em função do sistema
+function f(a: ref u8[]): void { writeOutput(§ref a); }
+=== T0418 marca longe do nome
+function f(a: u8): void { print(§ref // nada
+  /* nada */ a); }
+=== T0102 marca em elemento
+function g(a: ref u8[]): void { }
+function f(a: ref u8[]): void { g(ref a§[0]); }
+=== T0102 marca em literal
+function g(a: u8): void { }
+function f(): void { g(ref §1); }
+=== T0102 marca antes de parênteses
+function g(a: ref u8[]): void { }
+function f(a: ref u8[]): void { g(ref §(a)); }
+=== T0102 marca fora de chamada
+function f(a: ref u8[]): usize { return §ref a.length; }
+=== T0302 marca não permite alterar o que é só de leitura
+function g(a: ref u8[]): void { }
+function f(a: ref readonly u8[]): void { g(ref §a); }
+=== T0302 marca com elemento de outro tipo
+function g(a: ref u8[]): void { }
+function f(a: ref u16[]): void { g(ref §a); }
+=== ok marca em outra linha
+function g(a: ref u8[]): void { a[0] = 1; }
+function f(a: ref u8[]): void { g(ref // muda
+  a); }
 === T0501 dentro de try também exige
 class E extends Error {}
 function g(): void throws E { throw new E(); }
@@ -303,23 +361,23 @@ export function §main(a: u8): void { }
 === T0307 literal acima de 99
 export function main(): 0 | §100 { return 0; }
 === ok efeito de readArguments
-export function f(b: ref u8[]): void uses os.args { readArguments(b); }
+export function f(b: ref u8[]): void uses os.args { readArguments(ref b); }
 === T0601 efeito de readArguments
-export function f(b: ref u8[]): void uses io.in { §readArguments(b); }
+export function f(b: ref u8[]): void uses io.in { §readArguments(ref b); }
 === T0202 redeclarar readArguments
 function §readArguments(): void { }
 === T0503 readArguments com try
-function f(b: ref u8[]): void { §try readArguments(b); }
+function f(b: ref u8[]): void { §try readArguments(ref b); }
 === ok efeito de readFile
-export function f(b: ref u8[]): void throws ReadFailed uses fs.read { try readFile("a", b); }
+export function f(b: ref u8[]): void throws ReadFailed uses fs.read { try readFile("a", ref b); }
 === T0601 efeito de readFile
-export function f(b: ref u8[]): void throws ReadFailed uses io.in { try §readFile("a", b); }
+export function f(b: ref u8[]): void throws ReadFailed uses io.in { try §readFile("a", ref b); }
 === T0202 redeclarar readFile
 function §readFile(): void { }
 === T0501 readFile sem try
-function f(b: ref u8[]): void { §readFile("a", b); }
+function f(b: ref u8[]): void { §readFile("a", ref b); }
 === T0502 erro de readFile
-export function f(b: ref u8[]): void throws OutOfMemory uses fs.read { try §readFile("a", b); }
+export function f(b: ref u8[]): void throws OutOfMemory uses fs.read { try §readFile("a", ref b); }
 === ok efeito de writeFile
 export function f(b: ref u8[]): void throws WriteFailed uses fs.write { try writeFile("a", b, true); }
 === T0601 efeito de writeFile
@@ -385,7 +443,7 @@ function f(): void { const a: u64 = §writeOutput("a"); }
 === T0302 ler em um ref readonly
 function f(b: ref readonly u8[]): void throws ReadFailed { try readFile("a", §b); }
 === T0415 caminho e destino iguais
-function f(b: ref u8[]): void throws ReadFailed { try readFile(b, §b); }
+function f(b: ref u8[]): void throws ReadFailed { try readFile(b, ref §b); }
 === T0201 efeito inexistente
 function f(): void uses §os.nada { }
 === T0307 103 sem process.run

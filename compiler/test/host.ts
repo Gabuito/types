@@ -81,8 +81,8 @@ if (!windows) {
 const child = build("filho", `export function main(): 0 | 7 | 9 uses io.in, io.out, io.err, os.args {
   try {
     const b: own u8[] = try alloc<u8>(4);
-    if (readArguments(b) !== 0) { return 9; }
-    print(try readInput(b)); writeOutput(b); writeError("filho");
+    if (readArguments(ref b) !== 0) { return 9; }
+    print(try readInput(ref b)); writeOutput(b); writeError("filho");
   } catch (e) { switch (e.kind) { case "OutOfMemory": return 9; case "ReadFailed": return 9; } }
   return 7;
 }`);

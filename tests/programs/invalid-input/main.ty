@@ -22,7 +22,7 @@ function parseByte(text: ref readonly u8[], length: usize): u32 throws Empty | N
 
 function readByte(): u32 throws OutOfMemory | ReadFailed | Empty | NotDigit | TooLarge uses io.in {
   const text: own u8[] = try alloc<u8>(64);
-  let length: usize = try readInput(text);
+  let length: usize = try readInput(ref text);
   if (length > 0 && text[length - 1] === 10) {
     length--;
   }

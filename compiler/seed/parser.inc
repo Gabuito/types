@@ -1053,7 +1053,19 @@ parse_call:
         lea     r12, [rbx+N.a]
         cmp     dword [r15], P_rparen
         je      .end
-.arg:   call    parse_expr
+.arg:   cmp     dword [r15], KW_ref
+        jne     .value
+        ; the mark ref is only checked by the compiler written in Types
+        add     r15, T_size
+        cmp     dword [r15], K_IDENT
+        jne     syntax_error
+        cmp     dword [r15+T_size], P_comma
+        je      .value
+        cmp     dword [r15+T_size], P_rparen
+        je      .value
+        add     r15, T_size
+        jmp     syntax_error
+.value: call    parse_expr
         ; an argument is wrapped, because the expression's own link may be in use
         mov     rcx, rax
         push    rcx

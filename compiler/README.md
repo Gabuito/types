@@ -97,10 +97,10 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 
 | Arquivo em `test/` | O que confere |
 | --- | --- |
-| `rejected.ts` | O código e a posição exata de cada erro de compilação. Onde há `fix`, aplica-o e exige que o programa passe |
+| `rejected.ts` | O código, a posição exata e a mensagem de cada erro de compilação, e o lugar que `related` aponta. Da semente, só o código e a posição. Onde há `fix`, aplica-o e exige que o programa passe |
 | `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
-| `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, com a mesma mensagem da semente, depois de aplicado cada `fix` |
+| `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, com a mesma posição, o mesmo código e o mesmo nome de erro da semente, depois de aplicado cada `fix` |
 | `heap.ts` | O coletor sozinho: quatro áreas em quatro threads do sistema, com um milhão de coletas em cada uma |
 | `host.ts` | Argumentos, arquivos, saída de erro e execução de outro programa |
 

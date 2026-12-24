@@ -1,0 +1,52 @@
+raw x64 function crc32cStep(crc: u32 in eax, byte: u8 in dl): u32 in eax
+  uses cpu.sse42 {
+  crc32 eax, dl
+}
+
+function checksum(data: ref readonly u8[]): u32 uses cpu.sse42 {
+  let crc: u32 = 0xffffffff;
+  for (let i: usize = 0; i < data.length; i++) {
+    crc = crc32cStep(crc, data[i]);
+  }
+  return crc ^ 0xffffffff;
+}
+
+// "123456789" é a entrada de conferência padrão: o resultado é 0xe3069283.
+function checkValue(): u32 throws OutOfMemory uses cpu.sse42 {
+  const digits: own u8[] = try alloc<u8>(9);
+  for (let i: usize = 0; i < 9; i++) {
+    digits[i] = u8(i + 49);
+  }
+  const crc: u32 = checksum(digits);
+  free(digits);
+  return crc;
+}
+
+function largeBuffer(): u32 throws OutOfMemory uses cpu.sse42 {
+  const size: usize = 67108864;
+  const data: own u8[] = try alloc<u8>(size);
+  let state: u32 = 1;
+  for (let i: usize = 0; i < size; i++) {
+    state = state ^ (state << 13);
+    state = state ^ (state >> 17);
+    state = state ^ (state << 5);
+    data[i] = u8(state & 0xff);
+  }
+  const crc: u32 = checksum(data);
+  free(data);
+  return crc;
+}
+
+// 3: faltou memória
+export function main(): 0 | 3 uses io.out, cpu.sse42 {
+  try {
+    print(try checkValue());
+    print(try largeBuffer());
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        return 3;
+    }
+  }
+}

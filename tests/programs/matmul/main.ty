@@ -1,0 +1,53 @@
+function fillInputs(a: ref f64[], b: ref f64[], n: usize): void {
+  for (let i: usize = 0; i < n; i++) {
+    for (let j: usize = 0; j < n; j++) {
+      a[i * n + j] = f64(i + j + 1) / 7.0;
+      b[i * n + j] = (f64(i) - 2.0 * f64(j)) / 3.0;
+    }
+  }
+}
+
+function multiply(a: ref readonly f64[], b: ref readonly f64[], c: ref f64[], n: usize): void {
+  for (let i: usize = 0; i < n; i++) {
+    for (let j: usize = 0; j < n; j++) {
+      let sum: f64 = 0.0;
+      for (let k: usize = 0; k < n; k++) {
+        sum += a[i * n + k] * b[k * n + j];
+      }
+      c[i * n + j] = sum;
+    }
+  }
+}
+
+// 3: faltou memória
+export function main(): 0 | 3 uses io.out {
+  const n: usize = 300;
+  try {
+    const a: own f64[] = try alloc<f64>(n * n);
+    const b: own f64[] = try alloc<f64>(n * n);
+    const c: own f64[] = try alloc<f64>(n * n);
+    fillInputs(a, b, n);
+    multiply(a, b, c, n);
+    let trace: f64 = 0.0;
+    let total: f64 = 0.0;
+    for (let i: usize = 0; i < n; i++) {
+      trace += c[i * n + i];
+      for (let j: usize = 0; j < n; j++) {
+        total += c[i * n + j] / 11.0;
+      }
+    }
+    print(bitsOf(c[0]));
+    print(bitsOf(c[n * n - 1]));
+    print(bitsOf(trace));
+    print(bitsOf(total));
+    free(a);
+    free(b);
+    free(c);
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        return 3;
+    }
+  }
+}

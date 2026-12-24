@@ -1,0 +1,82 @@
+# Contrato entre o compilador e os testes
+
+A linguagem, os comandos, os códigos de saída e as mensagens do compilador estão em [`types-0.md`](types-0.md), que é a norma. Este documento trata das pastas, do comparador, da validação e das versões.
+
+## Pastas
+
+| Caminho | Conteúdo |
+| --- | --- |
+| `compiler/build.sh` | Constrói o compilador. Roda no Linux e precisa gerar os mesmos bytes toda vez |
+| `compiler/seed/` | A semente em Assembly |
+| `build/linux-x64/types0`, `build/windows-x64/types0.exe` | O que `build.sh` gera. A validação testa e o lançamento publica esses mesmos arquivos |
+| `tests/programs/NOME/` | Programa em Types (`main.ty`), referências (`ref.c`, `ref.ts`) e resultado esperado (`test.json`) |
+| `tests/rejected/NOME/` | Programa que o compilador precisa recusar (`bad.ty`) e a versão correta dele (`good.ty`) |
+| `tests/required.json` | O que já passou em cada sistema e não pode deixar de passar |
+| `tools/` | Comparador, relatório e testes deles |
+
+## Rodar
+
+Tudo roda no host da sessão, que é Linux. Nada é testado na infraestrutura do GitHub.
+
+```
+tools/setup-host.sh                                      # uma vez por host
+bash compiler/build.sh
+node tools/compare.ts --program fibonacci --no-benchmark # rápido, durante o trabalho
+node tools/compare.ts --wine --program fibonacci         # o binário de Windows, no Wine
+node tools/validate.ts                                   # tudo, antes de juntar um PR
+```
+
+O comparador grava `out/results.json` e `out/summary.md`, e sai com 1 se algo bloquear.
+
+## O que é verificado
+
+| Verificação | Passa se |
+| --- | --- |
+| `NOME/build` | O binário dá a saída e o código esperados, byte a byte, em todos os casos |
+| `NOME/run` | `types0 run` dá o mesmo resultado |
+| `NOME/memory` | Com `--debug-alloc`, termina com `live=0` em toda saída que não é um defeito |
+| `NOME/alloc-failure` | Cada `alloc`, ao falhar, leva ao código `outOfMemoryExit`, sem interrupção e com `live=0` |
+| `rejected/NOME` | `check` aponta só o erro marcado com `//~`, na mesma linha; `build` recusa sem gravar arquivo; `run` sai com 103; `good.ty` é aceito |
+
+As referências em C (`-O0` e `-O2`) e em TypeScript passam pelos mesmos casos. Se uma delas divergir, a validação é reprovada. No Wine só rodam as versões em C, porque o Node seria o mesmo do Linux.
+
+## Situações possíveis
+
+- **Passou:** rodou e deu o resultado certo.
+- **Falhou:** rodou e deu outra coisa. Sempre bloqueia.
+- **Não rodou:** não há compilador, ou ele respondeu "ainda não implementado" (3 em `check` e `build`, 104 em `run`). Nunca conta como aprovado, nem como recusa correta.
+
+Quando uma verificação passa pela primeira vez, o comparador pede para incluí-la em `tests/required.json` no mesmo PR. Dali em diante, se ela falhar ou não rodar, a validação é reprovada. A lista `windows-x64` vale para o Wine.
+
+## Validação
+
+`node tools/validate.ts` exige que tudo esteja em um commit e, nesta ordem:
+
+1. confere os tipos e os testes das ferramentas, e constrói o compilador duas vezes, exigindo bytes idênticos;
+2. compara no Linux e depois no Wine, com 30 rodadas de medição;
+3. grava o resultado em `commits/COMMIT/` na branch [`historico`](../../../tree/historico), aprovado ou não.
+
+O resultado é **Reprovado**, **Pode juntar, com a Types pendente**, quando nada falhou mas alguma verificação não rodou, ou **Aprovado**, quando todas passaram.
+
+Um PR só entra na `main` se o último commit dele não estiver reprovado e a branch contiver a `main` atual. Depois de juntar, rode o comando de novo na `main`: como os arquivos são os mesmos, ele reaproveita o resultado e atualiza o histórico e os gráficos.
+
+## Quem junta um PR
+
+Cada thread junta o próprio PR quando a validação do último commit não for reprovada. Precisa antes do acordo do coordenador do projeto qualquer mudança que:
+
+- altere garantias, escopo ou metas da linguagem;
+- retire ou afrouxe um teste, um resultado esperado, um item de `tests/required.json` ou o comparador.
+
+## Desempenho e limites do Wine
+
+As regressões de desempenho aparecem no resultado e no relatório, e não reprovam. Os limites são 3% em instruções, 10% no tamanho do binário e 25% no tempo relativo ao C `-O0`, que tem mais ruído.
+
+**Wine não é Windows.** Ele executa o mesmo binário PE, mas com outra implementação do `kernel32.dll`. Por isso os resultados aparecem como "Windows (Wine)". O WSL também não é testado.
+
+## Lançar uma versão
+
+1. Mude o arquivo `VERSION` em um PR, valide e junte.
+2. Na `main`, rode `node tools/validate.ts` e `node tools/release.ts`. Os arquivos ficam em `out/release/`.
+3. Publique com `node tools/release.ts --publish`, em um computador cujo `gh` possa criar versões. As sessões na nuvem não podem. A alternativa é criar a versão na página do GitHub, com os arquivos e o texto de `notes.md`.
+
+O comando recusa um commit sem validação aprovada ou um binário diferente do que foi testado, e gera as somas SHA-256. Uma versão final exige tudo aprovado nos dois sistemas; uma prévia, como `0.1.0-previa.1`, lista o que falta.

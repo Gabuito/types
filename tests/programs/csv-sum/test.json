@@ -1,0 +1,11 @@
+{
+  "proves": "parse de f64, split e toFixed",
+  "cases": [
+    { "name": "base", "exit": 0, "stdout": "Cuiabá: 57356 linhas, soma 286876642.88, média 5001.684965478762, maior 9999.76\nRecife: 57207 linhas, soma 286605357.78, média 5009.970069746673, maior 9999.9\nOlinda: 56961 linhas, soma 285054299.58, média 5004.37667140677, maior 9999.98\nSantos: 56911 linhas, soma 283507908.81, média 4981.601251251941, maior 9999.69\nNatal: 57128 linhas, soma 284753379.01, média 4984.480097500328, maior 9999.92\nBelém: 56868 linhas, soma 285532309.57, média 5020.9662652107145, maior 9999.62\nManaus: 57569 linhas, soma 287201981.49, média 4988.8304728239455, maior 9999.83\n" },
+    { "name": "table", "stdin": "id,cidade,valor\n1,Rio,10.50\r\n2,Bauru,-3\n\n3,Rio,1e2\n", "exit": 0, "stdout": "Rio: 2 linhas, soma 110.50, média 55.25, maior 100\nBauru: 1 linhas, soma -3.00, média -3, maior -3\n" },
+    { "name": "broken", "stdin": "id,cidade,valor\n1,Rio,10\n2,Rio,dez\n", "exit": 1, "stdout": "linha 3 inválida: 2,Rio,dez\n" },
+    { "name": "cells", "stdin": "id,cidade,valor\n1,Rio\n", "exit": 1, "stdout": "linha 2 inválida: 1,Rio\n" }
+  ],
+  "benchmark": true,
+  "allocates": false
+}

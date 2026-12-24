@@ -1,0 +1,82 @@
+const COLUMNS: usize = 3;
+const WIDTH: usize = 24;
+
+// Quantos caracteres há em um texto: os bytes que não continuam outro.
+function characters(text: string): usize {
+  let count: usize = 0;
+  for (let i: usize = 0; i < text.length; i++) {
+    if ((text[i] & 0xc0) !== 0x80) {
+      count++;
+    }
+  }
+  return count;
+}
+
+function wrapLines(text: string): string[] {
+  const lines: string[] = [];
+  let line = "";
+  let width: usize = 0;
+  for (const word of text.replaceAll("\n", " ").split(" ")) {
+    if (word === "") {
+      continue;
+    }
+    const length = characters(word);
+    if (width !== 0 && width + 1 + length > WIDTH) {
+      lines.push(line);
+      line = "";
+      width = 0;
+    }
+    if (width !== 0) {
+      line += " ";
+      width++;
+    }
+    line += word;
+    width += length;
+  }
+  if (width !== 0) {
+    lines.push(line);
+  }
+  return lines;
+}
+
+function layout(text: string): string {
+  const lines = wrapLines(text);
+  const height = (lines.length + COLUMNS - 1) / COLUMNS;
+  const rows: string[] = [];
+  for (let y: usize = 0; y < height; y++) {
+    const cells: string[] = [];
+    for (let x: usize = 0; x < COLUMNS; x++) {
+      const at = x * height + y;
+      if (at < lines.length) {
+        const line = lines[at];
+        const last = at + height >= lines.length; // sem espaço no fim da linha
+        cells.push(last ? line : line + " ".repeat(WIDTH - Math.min(WIDTH, characters(line))));
+      }
+    }
+    rows.push(cells.join(" | "));
+  }
+  return rows.join("\n");
+}
+
+const SAMPLE: string = "A máquina não erra: quem erra é o programa, e o programa é nosso. Por isso cada linha precisa dizer o que faz, sem esconder nada, e cada falha precisa ter nome, lugar e saída.";
+
+// 2: a entrada não pôde ser lida
+export function main(): 0 | 2 uses io.in, io.out {
+  try {
+    const text = try readAll();
+    print(layout(text === "" ? SAMPLE : text));
+    if (text === "") {
+      let size: usize = 0;
+      for (let i: u32 = 0; i < 20000; i++) {
+        size += layout(`${i} ${SAMPLE}`).length;
+      }
+      print(size);
+    }
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return 2;
+    }
+  }
+}

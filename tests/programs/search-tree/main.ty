@@ -1,0 +1,83 @@
+interface Node {
+  readonly key: u32;
+  count: u32;
+  left: Node | null;
+  right: Node | null;
+}
+
+// Devolve a raiz, que só muda quando a árvore está vazia.
+function insert(ref root: Node | null, key: u32): Node {
+  const leaf: Node = { key, count: 1, left: null, right: null };
+  if (root === null) {
+    return leaf;
+  }
+  let node = root;
+  while (true) {
+    if (key === node.key) {
+      node.count++;
+      return root;
+    }
+    const next = key < node.key ? node.left : node.right;
+    if (next === null) {
+      if (key < node.key) {
+        node.left = leaf;
+      } else {
+        node.right = leaf;
+      }
+      return root;
+    }
+    node = next;
+  }
+}
+
+function find(root: Node | null, key: u32): boolean {
+  let node = root;
+  while (node !== null) {
+    if (key === node.key) {
+      return true;
+    }
+    node = key < node.key ? node.left : node.right;
+  }
+  return false;
+}
+
+function height(node: Node | null): u32 {
+  return node === null ? 0 : 1 + Math.max(height(node.left), height(node.right));
+}
+
+function collect(node: Node | null, ref keys: u32[]): void {
+  if (node !== null) {
+    collect(node.left, ref keys);
+    keys.push(node.key);
+    collect(node.right, ref keys);
+  }
+}
+
+function random(seed: u64): u64 {
+  return seed * 48271 % 2147483647;
+}
+
+export function main(): void uses io.out {
+  let root: Node | null = null;
+  let seed: u64 = 1;
+  for (let i: u32 = 0; i < 400000; i++) {
+    seed = random(seed);
+    root = insert(ref root, u32(seed % 1000000));
+  }
+  let found: u32 = 0;
+  for (let key: u32 = 0; key < 1000000; key++) {
+    if (find(root, key)) {
+      found++;
+    }
+  }
+  const keys: u32[] = [];
+  collect(root, ref keys);
+  let ordered = true;
+  let sum: u64 = 0;
+  for (let i: usize = 0; i < keys.length; i++) {
+    ordered = ordered && (i === 0 || keys[i - 1] < keys[i]);
+    sum += u64(keys[i]);
+  }
+  print(`${keys.length} chaves, ${found} achadas, altura ${height(root)}`);
+  print(`em ordem: ${ordered}, soma ${sum}`);
+}

@@ -15,7 +15,9 @@ nasm=(nasm -w+all -f bin -I runtime/)
   "-DRUNTIME_WINDOWS=\"$out/seed/runtime-windows.bin\"" seed/types0.asm -o "$out/seed/types0"
 chmod +x "$out/seed/types0"
 
-# The runtime goes into the compiler as a string.
+# The runtime and the library go into the compiler as strings. The library, without what only
+# people read.
+sed -e 's|^ *||' -e '/^\/\//d' -e '/^$/d' lib/*.ty >"$out/seed/library.ty"
 literal() {
   printf 'const %s: string = "' "$1"
   od -An -v -tx1 "$2" | tr -d '\n' | sed 's/ /\\x/g'
@@ -27,6 +29,7 @@ for system in linux windows; do
     cat src/*.ty
     printf '\n// ================================================================ made by build.sh\n'
     [ $system = windows ] && echo 'const HOST_WINDOWS: boolean = true;' || echo 'const HOST_WINDOWS: boolean = false;'
+    literal LIBRARY "$out/seed/library.ty"
     literal RUNTIME_LINUX "$out/seed/runtime-linux.bin"
     literal RUNTIME_WINDOWS "$out/seed/runtime-windows.bin"
   } >"$out/stages/$system/types0.ty"

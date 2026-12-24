@@ -20,6 +20,9 @@ function variableRegister(i: u64): u64 {
 
 // Log2 of the size of an element of a type.
 function sizeShift(type: u64): u64 {
+  if (type >= TY_MANAGED || (type & TY_MODE) === 0 && isNullable(type)) {
+    return 3;
+  }
   const element: u64 = type & TY_ELEMENT;
   if (element === TY_I16 || element === TY_U16) {
     return 1;
@@ -47,7 +50,7 @@ function generateProgram(m: ref u64[], c: ref u8[], s: ref readonly u8[]): void 
     }
   }
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
-    if (m[f + F_RAW] === 0) {
+    if (m[f + F_RAW] === 0 && (m[f + F_LIBRARY] === 0 || m[f + F_WANTED] !== 0)) {
       try generateFunction(ref m, ref c, f);
     }
   }
@@ -69,19 +72,26 @@ function generateProgram(m: ref u64[], c: ref u8[], s: ref readonly u8[]): void 
   m[G_FILE] = file;
 }
 
-// The runtime comes first. Its last part, the host functions, only when the program names one.
+// The runtime comes first. Its second part, the host functions, only when the program names one,
+// and the last one, managed memory, only when the program needs it.
 function placeRuntime(m: ref u64[], c: ref u8[]): void {
   const host: u64 = runtimeByte(m, RT_HOST) + runtimeByte(m, RT_HOST + 1) * 256;
+  const table: u64 = host + 8 * HOST_FUNCTIONS; // followed by the place of the last part
+  const managed: u64 = runtimeByte(m, table) + runtimeByte(m, table + 1) * 256;
   let size: u64 = host;
   for (let token: u64 = m[G_TOKENS]; m[token] !== K_END; token += T_SIZE) {
     if (m[token] === K_NAME) {
       const name: u64 = m[token + T_VALUE];
       if (name >= W_READ_ARGUMENTS && name < W_READ_ARGUMENTS + HOST_FUNCTIONS) {
-        size = u64(m[G_WINDOWS] === 1 ? RUNTIME_WINDOWS.length : RUNTIME_LINUX.length);
+        size = managed;
         const entry: u64 = runtimeByte(m, RT_LOADER) + runtimeByte(m, RT_LOADER + 1) * 256;
         m[G_ENTRY] = entry;
       }
     }
+  }
+  if (m[G_MANAGED] !== 0) {
+    size = u64(m[G_WINDOWS] === 1 ? RUNTIME_WINDOWS.length : RUNTIME_LINUX.length);
+    m[G_MANAGED_AT] = managed;
   }
   for (let i: u64 = 0; i < size; i++) {
     c[i] = u8(runtimeByte(m, i));
@@ -90,6 +100,12 @@ function placeRuntime(m: ref u64[], c: ref u8[]): void {
   for (let i: u64 = 0; i < HOST_FUNCTIONS; i++) {
     const f: u64 = m[globalSymbol(m, W_READ_ARGUMENTS + i) + Y_NODE];
     m[f + F_ADDRESS] = host + 8 * i;
+  }
+  if (m[G_LOADED] !== 0) {
+    for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
+      const f: u64 = m[globalSymbol(m, FIRST_MANAGED + i) + Y_NODE];
+      m[f + F_ADDRESS] = managed + 8 * (RM_FUNCTIONS + i);
+    }
   }
 }
 
@@ -242,7 +258,8 @@ function quickReturns(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
     if (m[exit + N_KIND] === S_BLOCK) {
       exit = m[exit + N_A];
     }
-    if (exit === 0 || m[exit + N_KIND] !== S_RETURN || m[condition + N_KIND] !== E_BINARY) {
+    if (exit === 0 || m[exit + N_KIND] !== S_RETURN || m[condition + N_KIND] !== E_BINARY
+      || m[condition + N_FLAG] !== 0) {
       return;
     }
     const a: u64 = m[condition + N_A];
@@ -591,8 +608,14 @@ function throwStubs(m: ref u64[], c: ref u8[]): void throws Limit {
   }
 }
 
-// Jumps to a stub that reports a defect at a position.
+// Jumps to a stub that reports a defect at a position, or that throws, inside checked.
 function defectIf(m: ref u64[], c: ref u8[], condition: u64, kind: u64, at: u64): void throws Limit {
+  if (m[G_CHECKED] !== 0 && kind >= DEFECT_OVERFLOW && kind <= DEFECT_SHIFT) {
+    const error: u64 = m[kind === DEFECT_OVERFLOW ? G_OVERFLOW : kind === DEFECT_ZERO ? G_DIVISION_BY_ZERO : G_OUT_OF_RANGE];
+    const thrown: u64 = try throwLabel(ref m, error);
+    try jumpIf(ref m, ref c, condition, thrown);
+    return;
+  }
   let stub: u64 = m[G_DEFECT_STUBS];
   if (stub === 0 || m[stub + D_KIND] !== kind || m[stub + D_AT] !== at) { // else the last one says the same
     stub = try take(ref m, D_SIZE);
@@ -654,6 +677,10 @@ function generateStatement(m: ref u64[], c: ref u8[], n: u64): void throws Limit
     try jump(ref m, ref c, label);
   } else if (kind === S_TRY) {
     try generateTry(ref m, ref c, n);
+  } else if (kind === S_EACH) {
+    try generateEach(ref m, ref c, n);
+  } else if (kind === S_SWITCH) {
+    try generateSwitch(ref m, ref c, n);
   } else if (kind === S_BREAK || kind === S_CONTINUE) {
     let target: u64 = m[G_LOOP];
     while (kind === S_CONTINUE && m[target + L_CONTINUE] === 0) {
@@ -747,7 +774,7 @@ function generateReturn(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
     emit2(ref m, ref c, 0x31, 0xc0);
   } else {
     try generateExpression(ref m, ref c, value);
-    if (type >= TY_OWN && m[value + N_KIND] === E_NAME) { // the caller owns it now
+    if (isLinear(type) && m[value + N_KIND] === E_NAME) { // the caller owns it now
       const symbol: u64 = m[value + N_D];
       clearSymbol(ref m, ref c, symbol);
     }
@@ -816,6 +843,10 @@ function generateAssign(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   const place: u64 = m[n + N_A];
   const value: u64 = m[n + N_B];
   const operator: u64 = m[n + N_OP];
+  if (isManagedPlace(m, place)) {
+    try assignPlace(ref m, ref c, n);
+    return;
+  }
   if (m[place + N_KIND] === E_INDEX) {
     if (operator === NONE) {
       try assignElement(ref m, ref c, place, value);
@@ -856,7 +887,7 @@ function generateAssign(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
 function setRegister(m: ref u64[], c: ref u8[], symbol: u64, value: u64): boolean {
   const register: u64 = m[symbol + Y_REG];
   const kind: u64 = m[value + N_KIND];
-  if (register >= 16 || m[symbol + Y_TYPE] >= TY_OWN) {
+  if (register >= 16 || isLinear(m[symbol + Y_TYPE])) {
     return false;
   }
   if (kind === E_INT || kind === E_BOOLEAN) {
@@ -987,7 +1018,7 @@ function inRegister(m: ref readonly u64[], n: u64): boolean {
 // is in registers.
 function isOperand(m: ref readonly u64[], n: u64): boolean {
   const kind: u64 = m[n + N_KIND];
-  if (kind === E_LENGTH) {
+  if (kind === E_LENGTH || kind === E_FIELD) {
     return inRegister(m, m[n + N_A]);
   }
   if (kind === E_INDEX) {
@@ -1007,6 +1038,9 @@ function rightOperand(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   } else if (kind === E_LENGTH) {
     const register: u64 = m[m[m[n + N_A] + N_D] + Y_REG];
     operandMemory(ref m, register, OBJ_LENGTH);
+  } else if (kind === E_FIELD) {
+    const register: u64 = m[m[m[n + N_A] + N_D] + Y_REG];
+    operandField(ref m, n, register);
   } else if (kind === E_INDEX) {
     const register: u64 = m[m[m[n + N_B] + N_D] + Y_REG];
     try element(ref m, ref c, n, register, true);
@@ -1054,6 +1088,10 @@ function element(m: ref u64[], c: ref u8[], n: u64, index: u64, checked: boolean
     operandSymbol(ref m, symbol);
     load(ref m, ref c, TY_U64, RCX);
   }
+  if (isManaged(m[array + N_TYPE])) {
+    try operandElement(ref m, ref c, n, base, index);
+    return;
+  }
   if (checked) {
     operandMemory(ref m, base, OBJ_LENGTH);
     encode(ref m, ref c, 0x3b, index, X_W);
@@ -1098,14 +1136,7 @@ function loadElement(m: ref u64[], c: ref u8[], type: u64): void {
 // Rax or xmm0 to the operand, the element of place.
 function storeElement(m: ref u64[], c: ref u8[], place: u64): void {
   const type: u64 = m[place + N_TYPE];
-  const shift: u64 = sizeShift(type);
-  if (type === TY_F64) {
-    encode(ref m, ref c, 0x0f11, 0, X_F2);
-  } else if (shift === 0) {
-    encode(ref m, ref c, 0x88, RAX, X_BYTE);
-  } else {
-    encode(ref m, ref c, 0x89, RAX, shift === 1 ? X_66 : shift === 2 ? 0 : X_W);
-  }
+  storeAs(ref m, ref c, type);
 }
 
 // ---------------------------------------------------------------- expressions
@@ -1190,10 +1221,17 @@ function generateExpression(m: ref u64[], c: ref u8[], n: u64): void throws Limi
     try generateCall(ref m, ref c, n);
   } else if (kind === E_TRY) {
     try generateExpression(ref m, ref c, a);
+  } else if (kind === E_CHECKED) {
+    const outer: u64 = m[G_CHECKED];
+    m[G_CHECKED] = 1;
+    try generateExpression(ref m, ref c, a);
+    m[G_CHECKED] = outer;
   } else if (kind === E_INDEX) {
     try generateIndex(ref m, ref c, n);
   } else if (kind === E_LENGTH) {
     try generateLength(ref m, ref c, a);
+  } else if (kind >= E_NULL) {
+    try generateManaged(ref m, ref c, n);
   } else if (kind === E_CHOOSE) {
     try generateChoose(ref m, ref c, n);
   } else if (kind === E_UNARY && m[n + N_OP] !== OP_NOT) {
@@ -1220,7 +1258,7 @@ function generateExpression(m: ref u64[], c: ref u8[], n: u64): void throws Limi
   }
 }
 
-// A string computed by an expression, not in a variable or literal.
+// An array or string computed by an expression, not in a variable or literal.
 function isComputed(m: ref readonly u64[], n: u64): boolean {
   return m[n + N_KIND] !== E_NAME && m[n + N_KIND] !== E_STRING;
 }
@@ -1229,14 +1267,30 @@ function generateIndex(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   const base: u64 = m[n + N_A];
   const index: u64 = m[n + N_B];
   if (isComputed(m, base)) { // it waits for the index
+    let place: u64 = RAX;
     try generateExpression(ref m, ref c, base);
-    try pushValue(ref m, ref c, TY_STRING);
-    try generateExpression(ref m, ref c, index);
-    popValue(ref m, ref c, TY_STRING, RCX);
-    emit3(ref m, ref c, 0x48, 0x3b, 0x01); // cmp rax, [rcx]
-    const at: u64 = m[n + N_AT];
-    try defectIf(ref m, ref c, CC_AE, DEFECT_BOUNDS, at);
-    emit5(ref m, ref c, 0x0f, 0xb6, 0x44, 0x01, u8(OBJ_DATA)); // movzx eax, byte [rcx+rax+OBJ_DATA]
+    if (isSimple(m, index)) {
+      secondFromFirst(ref m, ref c, TY_STRING);
+      place = indexRegister(ref m, ref c, index, RAX);
+    } else {
+      try pushValue(ref m, ref c, TY_STRING);
+      try generateExpression(ref m, ref c, index);
+      popValue(ref m, ref c, TY_STRING, RCX);
+    }
+    const type: u64 = m[n + N_TYPE];
+    if (isManaged(m[base + N_TYPE])) {
+      try operandElement(ref m, ref c, n, RCX, place);
+    } else {
+      operandMemory(ref m, RCX, OBJ_LENGTH);
+      encode(ref m, ref c, 0x3b, place, X_W);
+      const at: u64 = m[n + N_AT];
+      try defectIf(ref m, ref c, CC_AE, DEFECT_BOUNDS, at);
+      m[G_OPERAND] = O_ELEMENT;
+      m[G_BASE] = RCX;
+      m[G_INDEX] = place;
+      m[G_SCALE] = 0;
+    }
+    loadElement(ref m, ref c, type);
     return;
   }
   let register: u64 = RAX;
@@ -1565,6 +1619,10 @@ function generateComparison(m: ref u64[], c: ref u8[], n: u64, label: u64, when:
   const b: u64 = m[n + N_B];
   const operator: u64 = m[n + N_OP];
   const type: u64 = m[a + N_TYPE];
+  if (m[n + N_FLAG] !== 0) {
+    try compareManaged(ref m, ref c, n, label, when);
+    return;
+  }
   if (type === TY_F64) {
     try compareFloats(ref m, ref c, n, label, when);
     return;

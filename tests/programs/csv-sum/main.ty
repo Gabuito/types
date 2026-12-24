@@ -1,0 +1,66 @@
+interface Group {
+  readonly name: string;
+  rows: u32;
+  sum: f64;
+  largest: f64;
+}
+
+function group(ref groups: Group[], name: string): Group {
+  for (const found of groups) {
+    if (found.name === name) {
+      return found;
+    }
+  }
+  const created: Group = { name, rows: 0, sum: 0.0, largest: -1e300 };
+  groups.push(created);
+  return created;
+}
+
+function sample(): string {
+  const cities = ["Recife", "Natal", "Belém", "Manaus", "Santos", "Olinda", "Cuiabá"];
+  const lines = ["id,cidade,valor"];
+  let seed: u64 = 1;
+  for (let i: u32 = 0; i < 400000; i++) {
+    seed = seed * 48271 % 2147483647;
+    const cents = seed / 7 % 100;
+    lines.push(`${i},${cities[seed % 7]},${seed / 700 % 10000}.${`${cents}`.padStart(2, "0")}`);
+  }
+  return lines.join("\n");
+}
+
+// 1: linha inválida; 2: a entrada não pôde ser lida
+export function main(): 0 | 1 | 2 uses io.in, io.out {
+  try {
+    let text = try readAll();
+    if (text === "") {
+      text = sample();
+    }
+    const groups: Group[] = [];
+    const lines = text.split("\n");
+    for (let i: usize = 1; i < lines.length; i++) {
+      const line = lines[i].trim();
+      if (line === "") {
+        continue;
+      }
+      const cells = line.split(",");
+      const value = cells.length === 3 ? parse<f64>(cells[2]) : null;
+      if (value === null) {
+        print(`linha ${i + 1} inválida: ${line}`);
+        return 1;
+      }
+      const place = group(ref groups, cells[1]);
+      place.rows++;
+      place.sum += value;
+      place.largest = Math.max(place.largest, value);
+    }
+    for (const g of groups) {
+      print(`${g.name}: ${g.rows} linhas, soma ${g.sum.toFixed(2)}, média ${g.sum / f64(g.rows)}, maior ${g.largest}`);
+    }
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return 2;
+    }
+  }
+}

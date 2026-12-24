@@ -1,5 +1,6 @@
-// Confere o código e a posição exata de cada erro de compilação de rejected.txt. Onde o erro
-// traz a correção, ela é aplicada, e o programa precisa ser aceito.
+// Confere o código e a posição exata de cada erro de compilação de rejected.txt e, de Types-1, de
+// rejected-1.txt. Onde o erro traz a correção, ela é aplicada, e o programa precisa ser aceito: em
+// T0417 e T0418, menos nos casos "sem correção", e nos de T0203 "com correção".
 // A semente aceita a marca ref na chamada sem conferir: para ela, esses casos são válidos.
 // Uso: node compiler/test/rejected.ts [compilador]
 import { spawnSync } from "node:child_process";
@@ -11,7 +12,9 @@ import { applyFix, type Report } from "./system.ts";
 const root = resolve(import.meta.dirname, "../..");
 const compiler = resolve(process.argv[2] ?? join(root, "build/linux-x64/types0"));
 const folder = mkdtempSync(join(tmpdir(), "types-rejected-"));
-const cases = readFileSync(join(import.meta.dirname, "rejected.txt"), "utf8").split(/^=== /m).slice(1);
+// A semente só conhece Types-0.
+const files = process.argv[2] ? ["rejected.txt"] : ["rejected.txt", "rejected-1.txt"];
+const cases = files.flatMap((name) => readFileSync(join(import.meta.dirname, name), "utf8").split(/^=== /m).slice(1));
 const isSeed = compiler === join(root, "build/seed/types0");
 let failures = 0;
 
@@ -24,13 +27,12 @@ for (const text of cases) {
   else if (!source.includes("function main") && !source.includes("function §main")) source += "\nexport function main(): void { }\n";
 
   let expected = "";
-  const hasFix = code === "T0417" || code === "T0418";
+  const hasFix = code === "T0203" ? title.endsWith(", com correção") : (code === "T0417" || code === "T0418") && !title.endsWith(", sem correção");
   if (code !== "ok") {
     const before = source.split("§", 1)[0]!;
     const line = before.split("\n").length;
     const column = Buffer.byteLength(before.slice(before.lastIndexOf("\n") + 1)) + 1;
-    expected = `${code} ${line}:${column}`;
-    if (hasFix && isSeed) expected = "";
+    expected = hasFix && isSeed ? "" : `${code} ${line}:${column}`;
     source = source.replace("§", "");
   }
   // Os fins de linha não podem mudar o resultado, nem a posição.

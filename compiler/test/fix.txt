@@ -1,0 +1,137 @@
+=== 0 vários enganos em um arquivo
+//// main.ty
+class Low extends Error {}
+function small(a: u32): u32 throws Low {
+  if (a > 2) { throw new Low() }
+  return a;
+}
+function wide(a: u32): u64 throws Low {
+  const x: u64 = small(a);
+  return x
+}
+export function main(): void {
+  try { print(try wide(1)); print(try small(2)); print(try same(3)); } catch (e) {
+    switch (e.kind) { case "Low": print("baixo"); break; }
+  }
+}
+function same(a: u32): u32 { return a; }
+//// main.ty depois
+class Low extends Error {}
+function small(a: u32): u32 throws Low {
+  if (a > 2) { throw new Low(); }
+  return a;
+}
+function wide(a: u32): u64 throws Low {
+  const x: u64 = u64(try small(a));
+  return x;
+}
+export function main(): void uses io.out {
+  try { print(try wide(1)); print(try small(2)); print(same(3)); } catch (e) {
+    switch (e.kind) { case "Low": print("baixo"); break; }
+  }
+}
+function same(a: u32): u32 { return a; }
+=== 0 throws e uses no mesmo lugar, um de cada vez
+//// main.ty
+class Low extends Error {}
+export function loud(a: u32): u32 { print(a); if (a > 2) { throw new Low(); } return a; }
+export function main(): void uses io.out {
+  try { print(try loud(1)); } catch (e) { switch (e.kind) { case "Low": break; } }
+}
+//// main.ty depois
+class Low extends Error {}
+export function loud(a: u32): u32 throws Low uses io.out { print(a); if (a > 2) { throw new Low(); } return a; }
+export function main(): void uses io.out {
+  try { print(try loud(1)); } catch (e) { switch (e.kind) { case "Low": break; } }
+}
+=== 1 a sugestão não é aplicada, e o resto sim
+//// main.ty
+export function main(): void uses io.out {
+  const total: u32 = 1;
+  print(totla);
+  print(total)
+}
+function other(a: u32): u32 { return a }
+//// main.ty depois
+export function main(): void uses io.out {
+  const total: u32 = 1;
+  print(totla);
+  print(total);
+}
+function other(a: u32): u32 { return a; }
+--- main.ty:3:9 T0201
+=== 1 o ponto e vírgula escondia outros erros, e o arquivo fica como estava
+//// main.ty
+export function main(): void uses io.out {
+  const a: u32 = 1
+  const b: string = a;
+  const c: boolean = a;
+}
+--- main.ty:3:3 T0102
+=== 1 nada a corrigir
+//// main.ty
+export function main(): void {
+  const a: string = false;
+}
+--- main.ty:2:21 T0302
+=== 0 programa certo
+//// main.ty
+export function main(): void   {   }
+=== 0 o caminho certo leva a outro arquivo com enganos
+//// main.ty
+import { twice } from "./lib/Twice";
+export function main(): void uses io.out { print(twice(4)); }
+//// lib/twice.ty
+export function twice(a: u32): u64 { return a * 2 }
+//// main.ty depois
+import { twice } from "./lib/twice.ty";
+export function main(): void uses io.out { print(twice(4)); }
+//// lib/twice.ty depois
+export function twice(a: u32): u64 { return u64(a * 2); }
+=== 0 dois arquivos que importam um ao outro
+//// main.ty
+import { odd } from "./odd.ty";
+export function even(a: u32): boolean { return a === 0 || odd(a - 1) }
+export function main(): void { print(even(4)); }
+//// odd.ty
+import { even } from "./main.ty";
+export function odd(a: u32): boolean { return a !== 0 && even(a - 1) }
+//// main.ty depois
+import { odd } from "./odd.ty";
+export function even(a: u32): boolean { return a === 0 || odd(a - 1); }
+export function main(): void uses io.out { print(even(4)); }
+//// odd.ty depois
+import { even } from "./main.ty";
+export function odd(a: u32): boolean { return a !== 0 && even(a - 1); }
+=== 0 projeto, com um arquivo que nenhum outro importa
+//// types.json
+{ "name": "a", "version": "0.1.0", "main": "src/main.ty", "effects": ["io.out"] }
+//// src/main.ty
+export function main(): void { print("oi"); }
+//// src/alone.ty
+export function alone(): u32 { return 1 }
+//// src/main.ty depois
+export function main(): void uses io.out { print("oi"); }
+//// src/alone.ty depois
+export function alone(): u32 { return 1; }
+=== 1 projeto com erro em types.json, dito uma vez
+//// types.json
+{ "name": "a", "version": "0.1.0", "main": "src/none.ty", "effects": [] }
+//// src/main.ty
+export function main(): void { print("oi") }
+--- types.json:1:44 T0801
+=== 1 a exportação que falta é uma sugestão
+//// main.ty
+import { hidden } from "./a.ty";
+export function main(): void uses io.out { print(hidden()) }
+//// a.ty
+function hidden(): u32 { return 1; }
+//// main.ty depois
+import { hidden } from "./a.ty";
+export function main(): void uses io.out { print(hidden()); }
+--- main.ty:1:10 T0205
+=== 0 conta bytes, e não letras
+//// main.ty
+export function main(): void uses io.out { const a = "ação ☃"; print(a); /* é */ print("ü") }
+//// main.ty depois
+export function main(): void uses io.out { const a = "ação ☃"; print(a); /* é */ print("ü"); }

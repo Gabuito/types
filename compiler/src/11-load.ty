@@ -15,6 +15,7 @@ interface Loading {
   root: string | null; // folder of types.json, where every file must be
   base: string; // the folder from which paths are shown
   folders: Map<string, Folder>; // those already listed
+  readonly edited: Map<string, string>; // what stands for the text of some files, by the path that reads them
   unread: string | null; // the first file of the project that exists and cannot be read
 }
 
@@ -22,14 +23,14 @@ interface Folder {
   names: string[] | null; // null if it is not one
 }
 
-function blankLoading(root: string | null): Loading {
-  return { files: [], root, base: root ?? "", folders: new Map<string, Folder>(), unread: null };
+function blankLoading(root: string | null, edited: Map<string, string>): Loading {
+  return { files: [], root, base: root ?? "", folders: new Map<string, Folder>(), edited, unread: null };
 }
 
 // Reads the main file, given as it was written in the command, and all those that it needs.
-function loadProgram(path: string): Loading throws ReadFailed | Limit uses fs.read {
-  const source = try readProgram(path);
-  const loading = blankLoading(null);
+function loadProgram(path: string, edited: Map<string, string>): Loading throws ReadFailed | Limit uses fs.read {
+  const source = try readSource(edited, path);
+  const loading = blankLoading(null, edited);
   const place = source.includes("from") ? realPath(path) : MISSING;
   loading.base = parentOf(place);
   loading.files.push({ path, place, source, links: [] });
@@ -47,7 +48,7 @@ function loadMain(ref loading: Loading, place: string): void throws ReadFailed |
 function addFile(ref loading: Loading, place: string): void throws Limit uses fs.read {
   const path = pathFrom(loading.base, place);
   try {
-    const source = try readProgram(place);
+    const source = try readSource(loading.edited, place);
     loading.files.push({ path, place, source, links: [] });
   } catch (e) {
     switch (e.kind) {
@@ -71,6 +72,17 @@ function follow(ref loading: Loading, first: usize): void throws ReadFailed | Li
       }
     }
   }
+}
+
+function readSource(edited: Map<string, string>, path: string): string throws ReadFailed | Limit uses fs.read {
+  const text = edited.get(path);
+  if (text === null) {
+    return try readProgram(path);
+  }
+  if (text.length > MAX_SOURCE) {
+    throw new Limit();
+  }
+  return text;
 }
 
 function readProgram(path: string): string throws ReadFailed | Limit uses fs.read {
@@ -274,7 +286,7 @@ function findLink(ref loading: Loading, folder: string, text: string): Link thro
   }
   let source = "";
   try {
-    source = try readProgram(place);
+    source = try readSource(loading.edited, place);
   } catch (e) {
     switch (e.kind) {
       case "ReadFailed":

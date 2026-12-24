@@ -639,7 +639,7 @@ function spreadFailure(ref m: Compiler): void {
     changed = false;
     for (let f: Func | null = m.functions; f !== null; f = f.next) {
       for (let call: Call | null = f.calls; call !== null && !f.unsure; call = call.next) {
-        if (mayDoMore(m, call.func)) {
+        if (mayCallDoMore(m, call)) {
           f.unsure = true;
           changed = true;
         }
@@ -654,7 +654,17 @@ function mayDoMore(m: Compiler, f: Func | null): boolean {
   return source !== null && (source.vague || (!source.hasThrows && (source.failed || source.unsure)));
 }
 
+// The same for a call, which can pass on what the functions given to it do.
+function mayCallDoMore(m: Compiler, call: Call): boolean {
+  for (let given: Given | null = call.given; given !== null; given = given.next) {
+    if (mayDoMore(m, given.func)) {
+      return true;
+    }
+  }
+  return mayDoMore(m, call.func);
+}
+
 function isUnsure(m: Compiler, call: Node): boolean {
   const entry = callOf(call);
-  return m.failed && (m.vague || (entry !== null && mayDoMore(m, entry.func)));
+  return m.failed && (m.vague || (entry !== null && mayCallDoMore(m, entry)));
 }

@@ -7,6 +7,8 @@
 //      do que se sabe.
 //   3. Cada correção ou sugestão, aplicada sozinha, elimina o seu erro. As de T0501 a T0601 e T0509 só
 //      podem fazer aparecer outro dos erros sobre o que uma função lança e usa.
+//   4. `check --fix` aplica até não haver mais: ou o arquivo tem menos erros e nenhuma correção que
+//      não seja sugestão, ou fica como estava. O código e o texto são os de `check` no que ficou.
 // Depois, os limites: mais de 100 erros, em texto e em JSON.
 // Uso: node compiler/test/errors.ts [--seed N] [--count N] [--old ARQUIVO] [--keep PASTA]
 import { spawn, spawnSync } from "node:child_process";
@@ -116,9 +118,9 @@ const bodies = (text: string): [number, number][] => {
 
 type Outcome = { status: number | string; errors: string[]; text: string };
 const limits = { cwd: folder, env: { ...process.env, TYPES_HEAP_LIMIT: "2000000000" } };
-function check(binary: string, file: string): Promise<Outcome> {
+function check(binary: string, file: string, ...more: string[]): Promise<Outcome> {
   return new Promise((done) => {
-    const child = spawn(binary, ["check", file], limits);
+    const child = spawn(binary, ["check", file, ...more], limits);
     let text = "";
     const timer = setTimeout(() => child.kill("SIGKILL"), 10_000);
     child.stderr.on("data", (part) => (text += part.toString("latin1")));
@@ -131,7 +133,7 @@ function check(binary: string, file: string): Promise<Outcome> {
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0 };
 function fail(title: string, text: string, message: string) {
   failures++;
   if (failures <= 40) console.log(`FALHOU ${title}: ${message.slice(0, 700)}`);
@@ -186,6 +188,21 @@ async function mends(file: string, title: string, whole: string): Promise<void> 
     }
   }
 }
+async function fixAll(file: string, title: string, whole: string): Promise<void> {
+  writeFileSync(file, whole, "latin1");
+  const before = await json(file);
+  const outcome = await check(compiler, file, "--fix");
+  const text = readFileSync(file, "latin1");
+  const again = await check(compiler, file);
+  const after = await json(file);
+  if (outcome.status !== again.status || outcome.text !== again.text) return fail(title, whole, `--fix termina com ${outcome.status} ${outcome.text}, e check, com ${again.status} ${again.text}`);
+  if (typeof before === "string" || typeof after === "string") return fail(title, whole, `${before} ${after}`);
+  if (text === whole) return void totals["--fix sem efeito"]++;
+  totals[after.length === 0 ? "--fix de tudo" : "--fix de uma parte"]++;
+  if (after.length >= before.length) return fail(title, whole, `--fix gravou com ${after.length} erros, e eram ${before.length}: ${again.text}`);
+  const left = after.find((one) => one.fix !== undefined && !("review" in one.fix));
+  if (left) fail(title, whole, `--fix deixou uma correção: ${JSON.stringify(left)}`);
+}
 const place = (error: string) => error.split(/[: ]/).slice(0, 2).map(Number) as [number, number];
 const ordered = (list: string[]) => list.every((one, i) => {
   if (i === 0) return true;
@@ -202,7 +219,10 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   if (/ on line 0\b/.test(found.text)) return fail(title, plan.whole, `fala da linha 0: ${found.text}`);
   if (found.status === 1 && found.errors.length === 0) return fail(title, plan.whole, "recusado sem nenhum erro");
   if (!ordered(found.errors)) return fail(title, plan.whole, `fora de ordem ou repetido: ${found.text}`);
-  if (found.status === 1) await mends(file, title, plan.whole);
+  if (found.status === 1) {
+    await mends(file, title, plan.whole);
+    await fixAll(file, title, plan.whole);
+  }
   for (const text of plan.alone) {
     writeFileSync(file, text, "latin1");
     const first = await check(old, file);
@@ -239,8 +259,9 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       // declara é acusado uma vez.
       if (/ does not end/.test(first.text)) continue;
       // O que uma função lança e usa só se sabe do seu corpo, se ela não o declara.
+      // O mesmo vale para um valor que é função, que pode ser qualquer uma delas.
       const callee = /T0[56]\d\d \w+: `(\w+)` /.exec(first.text)?.[1];
-      if (callee && plan.names.includes(callee)) continue;
+      if (callee && (plan.names.includes(callee) || new RegExp(`\\b${callee}: [^;{}]*=>`).test(text) || /T0201/.test(found.text) && new RegExp(`\\(${callee}\\) =>`).test(text))) continue;
       const unknown = /T0201 unknown_name: (`\w+` is not declared)/.exec(first.text);
       if (unknown && found.text.includes(unknown[1]!)) continue;
       // Uma instrução com esse nome não é mais lida até o fim.

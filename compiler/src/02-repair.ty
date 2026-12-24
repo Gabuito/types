@@ -313,15 +313,59 @@ function mendSemicolon(ref m: Compiler): void {
 // A try before the call at this token, where the error can leave.
 function mendTry(ref m: Compiler, call: Node): void {
   const f = m.func!;
-  if (m.tryErrors === null && (f.kind === FUNCTION_LITERAL || plain(m, f.name) === W_MAIN)) {
+  if (m.tryErrors === null && f.kind !== FUNCTION_LITERAL && plain(m, f.name) === W_MAIN) {
     return;
   }
-  const first: u64 = tokenAt(m, firstToken(m, call)!.at);
-  const last: u64 = lastOfValue(ref m, first);
-  if (last !== 0 && m.tokens[last].kind === P_RPAREN && m.tokens[last + 1].kind !== P_NOT) {
-    m.repairAt = m.tokens[first].at;
-    mend(ref m, [piece("try ", 0)], 0);
+  const last: u64 = lastOfCall(ref m, call);
+  let first: u64 = tokenAt(m, firstToken(m, call)!.at);
+  let open: u64 = first;
+  while (open !== 0) { // the parentheses around the start of the call
+    open = m.tokens[first - 1].kind === KW_TRY ? first - 2 : first - 1;
+    const after: u64 = m.tokens[open].kind === P_LPAREN ? closing(m, open) : 0;
+    if (after !== 0 && after <= last) {
+      first = open;
+    } else {
+      open = 0;
+    }
   }
+  const whole: u64 = last === 0 ? 0 : lastOfValue(ref m, first);
+  if (whole === 0) {
+    return;
+  }
+  m.repairAt = m.tokens[first].at;
+  if (whole === last && m.tokens[last + 1].kind !== P_NOT) {
+    mend(ref m, [piece("try ", 0)], 0);
+  } else { // what comes after the call takes its value
+    m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
+    mend(ref m, [piece("(try ", 0), { text: "", name: 0, first, last }, piece(")", 0)], 0);
+  }
+}
+
+// The ) of this call, or 0.
+function lastOfCall(ref m: Compiler, call: Node): u64 {
+  const callee = call.kind === E_APPLY ? call.first! : null;
+  let token: u64 = tokenAt(m, call.at) + 1;
+  if (callee !== null && (callee.kind === E_CALL || callee.kind === E_APPLY)) {
+    const last: u64 = lastOfCall(ref m, callee);
+    token = last === 0 ? 0 : last + 1;
+  } else if (callee !== null && callee.kind === E_FIELD) {
+    token = tokenAt(m, callee.at) + 1;
+  } else if (callee !== null && callee.kind === E_INDEX) { // list[i](), if there is no other call before
+    token = firstToken(m, callee)!.kind === E_NAME ? tokenAt(m, firstToken(m, callee)!.at) + 1 : 0;
+    while (token !== 0 && (m.tokens[token].kind === P_DOT || m.tokens[token].kind === P_LBRACKET)) {
+      token = m.tokens[token].kind === P_DOT ? token + 2 : closing(m, token);
+    }
+  }
+  if (token !== 0 && m.tokens[token].kind === P_LT) {
+    m.skipped = false;
+    token = skipArguments(ref m, token, 0);
+    token = m.skipped ? 0 : token;
+  }
+  if (token === 0 || m.tokens[token].kind !== P_LPAREN) {
+    return 0;
+  }
+  const after: u64 = closing(m, token);
+  return after === 0 ? 0 : after - 1;
 }
 
 // Takes out the try at this position.

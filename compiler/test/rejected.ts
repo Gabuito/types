@@ -2,7 +2,7 @@
 // de rejected-1.txt e rejected-2.txt. Onde o erro traz a correção, ela é aplicada, e o programa precisa ser aceito: em
 // T0417 e T0418, menos nos casos "sem correção", e nos que terminam em "com correção". Se ela faz o compilador
 // acusar outro erro em quem chama, o caso diz qual: "com correção e depois T0601", que a segunda correção resolve,
-// ou "com correção e depois T0501 sem correção", quando a norma não dá correção para o segundo.
+// ou "com correção e depois T0501 6:7 sem correção", com a posição do segundo, quando a norma não dá correção para o segundo.
 // A semente aceita a marca ref na chamada sem conferir: para ela, esses casos são válidos.
 // O erro precisa estar entre os que o compilador acusa, que podem ser mais de um: errors.txt confere listas inteiras.
 // Linhas "--- " no fim de um caso: a mensagem e a posição relacionada. A semente tem as próprias.
@@ -32,7 +32,7 @@ for (const text of cases) {
   else if (!source.includes("function main") && !source.includes("function §main")) source += "\nexport function main(): void { }\n";
 
   let expected = "";
-  const marked = title.match(/, com correção(?: e depois (T\d{4})( sem correção)?)?$/);
+  const marked = title.match(/, com correção(?: e depois (T\d{4})(?: (\d+:\d+) sem correção)?)?$/);
   const hasFix = marked !== null || ((code === "T0417" || code === "T0418") && !title.endsWith(", sem correção"));
   const [, second, stays] = marked ?? [];
   if (code !== "ok") {
@@ -63,7 +63,7 @@ for (const text of cases) {
         if (second !== undefined && again.status === 1) {
           const left = reportsOf(again.stdout);
           const next = left[0]!.fix;
-          if (left.length !== 1 || left[0]!.code !== second || (next === undefined) !== (stays !== undefined)) actual += `; e depois: ${again.stdout}`;
+          if (left.length !== 1 || left[0]!.code !== second || (stays !== undefined && left[0]!.at.slice(file.length + 1) !== stays) || (next === undefined) !== (stays !== undefined)) actual += `; e depois: ${again.stdout}`;
           else if (next) {
             writeFileSync(file, applyFix(fixed, next, file));
             again = spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8", timeout: 10_000 });

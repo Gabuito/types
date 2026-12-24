@@ -169,7 +169,7 @@ function uses(one: Declaration): Use[] {
   return list;
 }
 
-const RESERVED = new Set("break case catch class const continue default else export extends false finally for function if import in interface let new null raw ref return switch throw true try type typeof undefined void while main".split(" "));
+const RESERVED = new Set("alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong Error any unknown string boolean number u8 u16 u32 u64 usize i8 i16 i32 i64 isize f32 f64 own uses throws readonly extends break case catch class const continue default else export extends false finally for function if import in interface let new null raw ref return switch throw true try type typeof undefined void while main".split(" "));
 // As palavras que o arquivo pode dar a um nome importado e que já são, nele, campos, campos curtos, variáveis
 // ou parâmetros: nada disso é um uso do nome importado.
 function collisionsWith(mine: Declaration[], name: string, isTaken: (word: string) => boolean): string[] {

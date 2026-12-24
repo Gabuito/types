@@ -901,3 +901,28 @@ export function main(): void uses io.out {
 --- 0
 5
 5
+=== um catch dentro de outro não muda por onde chega um erro sem campos
+class Bare extends Error {}
+class Full extends Error { readonly size: u32; }
+function fail(which: u32): void throws Bare | Full {
+  if (which === 0) { throw new Bare(); }
+  if (which === 1) { throw new Full({ size: 7 }); }
+}
+function run(which: u32): void {
+  try { try fail(which); print("fine"); } catch (e) { switch (e.kind) {
+    case "Bare":
+      try { } catch (e) { switch (e.kind) { } }
+      print("bare");
+      break;
+    case "Full":
+      try { try fail(0); } catch (e) { switch (e.kind) { case "Bare": case "Full": print("inside"); break; } }
+      print("full");
+      break;
+  } }
+}
+export function main(): void uses io.out { run(0); run(1); run(2); }
+--- 0
+bare
+inside
+full
+fine

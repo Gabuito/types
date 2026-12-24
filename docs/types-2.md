@@ -570,12 +570,12 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 8. **Desempenho:** nesses cinco, no Linux, a média geométrica do tempo não é maior que a do Node, com entradas em que o Node leva pelo menos 1 segundo. Assim, a partida dele não favorece Types. No Wine, o Node não é medido.
 9. **O compilador usa o Types-2:** ele deixa de guardar o programa em um vetor `u64[]` com posições fixas e passa a usar interfaces, uniões e `Map`, com os mesmos resultados. O tempo para compilar a si mesmo não passa de 1,5 vez o anterior. É a última mudança da etapa, compilada pela versão que cumpre os itens 1 a 8.
 
-O item 9 fica em um PR próprio, porque precisa ser compilado por uma versão já registrada com os itens 1 a 8.
+O item 9 fica em um PR próprio, porque precisa ser compilado por uma versão já registrada com os itens 1 a 8. A etapa só fecha quando ele entrar.
 
 ### Diferenças aceitas
 
 - **Critério 6:** o sorteio dos recursos novos está em `fuzz-managed.ts`, e não em `fuzz.ts`, como no Types-1. São 1.500 programas por validação.
-- **Critério 5:** nas funções que usam `Map` ou `Set`, compara-se a média de 24 execuções, porque o segredo sorteado muda o número de buscas de um processo para outro. Nas outras, basta uma, e a diferença é zero.
+- **Critério 5:** nas funções que usam `Map` ou `Set`, compara-se a média de 24 execuções, porque o segredo sorteado muda o número de buscas de um processo para outro. O limite de 3% vale também para essa média, e a maior diferença encontrada foi 1,9%. Nas outras, basta uma execução, e a diferença é zero.
 
 ### Desempenho medido
 

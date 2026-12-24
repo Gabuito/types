@@ -871,7 +871,7 @@ function generateTry(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
       const error: u64 = m[label + N_D];
       emit3(ref m, ref c, 0x83, 0xfa, u8(error)); // cmp edx, error
       let arrives: u64 = start;
-      if (m[clause + N_C] !== 0 && !hasObject(m, error, m[label + N_VALUE])) {
+      if (isReceived(m, clause) && !hasObject(m, error, m[label + N_VALUE])) {
         if (m[clause + N_OP] === 0) {
           m[clause + N_OP] = try newLabel(ref m);
         }

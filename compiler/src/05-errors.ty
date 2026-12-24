@@ -178,6 +178,12 @@ function generateThrow(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   try jump(ref m, ref c, label);
 }
 
+// Whether a case uses its variable. One named only by a catch inside it is never read.
+function isReceived(m: ref readonly u64[], clause: u64): boolean {
+  const symbol: u64 = m[clause + N_C];
+  return symbol !== 0 && m[symbol + Y_WEIGHT] !== 0;
+}
+
 // Where the errors of a case arrive, with their number in edx. Those with fields bring an object.
 function receiveCaught(m: ref u64[], c: ref u8[], clause: u64): void throws Limit {
   const symbol: u64 = m[clause + N_C];
@@ -186,7 +192,7 @@ function receiveCaught(m: ref u64[], c: ref u8[], clause: u64): void throws Limi
   if (bare === 0) {
     bind(ref m, start);
   }
-  if (symbol === 0 || m[symbol + Y_WEIGHT] === 0) {
+  if (!isReceived(m, clause)) {
     return;
   }
   const received: u64 = try newLabel(ref m);

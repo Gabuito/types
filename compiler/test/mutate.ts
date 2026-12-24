@@ -108,6 +108,8 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   if (isOld) text = text.replace(/(?<![\w.])(args|readAll|readLine|readText|writeText|textOf|parse|checked|Math|Array|Overflow|DivisionByZero|OutOfRange)\b/g, "unknown$1");
   // Um texto de um byte vale como u8 desde Types-1, e a semente o recusa: aqui passa a ter dois.
   if (isOld) text = text.replace(/"([^"\\\n]|\\[^\n])"/g, '"$1$1"');
+  // Uma função sem chamada é um valor desde Types-2, e a semente a recusa: também vira um nome desconhecido.
+  if (isOld) for (const [, name] of text.matchAll(/\bfunction\s+([A-Za-z_]\w*)/g)) text = text.replace(new RegExp(`(?<![\\w.])${name}\\b(?!\\s*\\()`, "g"), "unknown$&");
   const file = join(folder, "case.ty");
   writeFileSync(file, text, "latin1");
   // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções.

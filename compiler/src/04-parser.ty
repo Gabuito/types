@@ -1562,6 +1562,10 @@ function parseCall(m: ref u64[]): u64 throws Rejected | Limit {
     m[call + N_C] = type;
     try expect(ref m, P_GT);
   } else if (peek(m) === P_LT) {
+    if (name === W_PARSE && peekNext(m) === KW_STRING && m[m[G_NAMES] + name * NM_SIZE + NM_GENERIC] === 0) {
+      advance(ref m);
+      try syntaxError(ref m, "a type of number or `boolean`");
+    }
     const count: u64 = try parseTypeArguments(ref m, call + N_B);
     if (name === W_PARSE && m[m[G_NAMES] + name * NM_SIZE + NM_GENERIC] === 0) {
       if (count > 1) {

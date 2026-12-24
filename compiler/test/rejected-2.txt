@@ -1,0 +1,135 @@
+=== T0302 comparação que parece chamada genérica, com correção
+function both(a: boolean, b: boolean): boolean { return a && b; }
+function f(a: u32, b: u32, c: u32, d: u32): boolean { return both(§a < b, c > (d)); }
+--- `a` is not a generic function, so it takes no types: to compare, put parentheses around `a < b`
+=== ok campo opcional
+interface A { a?: u8; }
+function f(): A { return { }; }
+=== ok espalhamento
+function f(a: u8[]): u8[] { return [...a, 1]; }
+=== ok ?.
+function f(a: string | null): void { const b = a?.length; }
+=== T0302 campo opcional que já admite null
+interface A { a?: §u8 | null; }
+--- an optional field already accepts `null`, so its type cannot say it
+=== T0302 ?. em valor que nunca é null
+interface P { name: string; }
+function f(p: P): void { const n = §p?.name; }
+--- this is `P`, which is never `null`, so it needs no `?.`
+=== T0102 atribuir a ?.
+interface P { name: string; }
+function f(ref p: P): void { const q: P | null = p; q?.name §= "a"; }
+--- found `=`, expected a call, because what comes after `?.` cannot be assigned
+=== T0320 campo que não está em todos os casos
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void uses io.out { print(token.§value); }
+--- `value` is not in every case still possible, or has another type there: compare the tag first. Cases: `"plus"`
+=== T0316 falta um caso
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { §switch (token.kind) { case "plus": return; } }
+--- this `switch` needs a `case` for `"number"`
+=== T0509 default em switch exaustivo
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { switch (token.kind) { case "plus": return; §default: return; } }
+--- this `switch` has a `case` for every value, so it cannot have a `default`
+=== T0302 texto que não é de nenhum caso
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { if (token.kind === §"minus") { return; } }
+--- `"minus"` is none of the values here, which are `"number"`, `"plus"`
+=== T0315 caso que já não é possível
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { if (token.kind === "plus") { if (token.kind === §"number") { return; } } }
+--- `"number"` is not possible here: only `"plus"`
+=== T0312 objeto sem a marca
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(): void { const t: Token = §{ value: 1 }; }
+--- this object has no `kind`, which tells the cases of `Token` apart
+=== T0315 case que já não é possível
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(): void { const t: Token = { kind: "plus" }; switch (t.kind) { case "plus": return; case §"number": return; } }
+--- `"number"` is not possible here: only `"plus"`
+=== T0314 caso que não é objeto
+interface Circle { readonly kind: "circle"; }
+type Bad = Circle | §u32;
+--- `u32` cannot be a case of a union: only interfaces and objects written here can
+=== T0302 literal que não é da lista
+type Color = "red" | "blue";
+function f(): void { const c: Color = §"green"; }
+--- `"green"` is none of the values here, which are `"red"`, `"blue"`
+=== T0302 string onde se espera um tipo de literais
+type Color = "red" | "blue";
+function readName(): string { return "red"; }
+function f(): void { const c: Color = §readName(); }
+--- found `string`, expected `Color`
+=== T0313 texto repetido na lista
+type Color = "red" | "blue" | §"red";
+--- `"red"` is already in this type
+=== T0313 case repetido
+type Color = "red" | "blue";
+function f(c: Color): void { switch (c) { case "red": case §"red": return; case "blue": return; } }
+--- `"red"` already has a `case` in this `switch`
+=== T0302 comparação com um string
+type Color = "red" | "blue";
+function f(c: Color, s: string): boolean { return c §=== s; }
+--- found `Color` and `string`, expected the same type on both sides
+=== T0302 ordem de literais
+type Color = "red" | "blue";
+function f(c: Color, d: Color): boolean { return c §< d; }
+--- the operator `<` does not exist for `Color`
+=== T0506 último grupo vazio
+type Color = "red" | "blue";
+function f(c: Color): void { switch (c) { case "red": return; §case "blue": } }
+--- this `case` can go on to the next one: end it with `break`, `return`, `throw` or `continue`
+=== T0314 marca que se escreve
+type Bad = { §kind: "a" } | { readonly kind: "b" };
+--- `kind` has a text as its type, so it must be `readonly`
+=== T0314 sem marca
+type §Bad = { a: u8 } | { b: u8 };
+--- the cases of `Bad` have no field that tells them apart, such as `readonly kind: "circle"`
+=== T0314 dois campos com texto como tipo
+type Bad = { readonly kind: "a"; readonly §other: "b" } | { readonly kind: "b" };
+--- this case has two fields with a text as their type, `kind` and `other`: it can only have one
+=== T0314 mesmo texto em dois casos
+type Bad = { readonly kind: "a" } | { readonly §kind: "a" };
+--- another case of this union already has `"a"`
+=== T0314 nomes de marca diferentes
+type Bad = { readonly kind: "a" } | { readonly §tag: "b" };
+--- this case is told apart by `tag`, and the others by `kind`
+=== T0318 outro nome para si mesmo
+type A = §A[];
+--- `A` is another name for a type that contains `A` itself
+=== T0311 campo que nenhum caso tem
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { const v = token.§size; }
+--- `Token` has no field `size`
+=== T0203 marca trocada ao espalhar
+interface C { readonly kind: "c"; a: u8; }
+function f(c: C): C { return { ...c, §kind: "c" }; }
+--- `kind` tells the case of the object, so it cannot be another than that of what comes after `...`
+=== T0102 espalhar depois de um campo
+interface Person { name: string; age: u32; }
+function f(p: Person): void { const q: Person = { age: 3, §...p }; }
+--- found `...`, expected a field: `...` can only come first
+=== ok if sem chaves
+function f(): void { if (true) return; }
+=== T0102 while sem chaves
+function f(a: boolean): void { while (a) §return; }
+--- found `return`, expected `{`
+=== T0102 for sem chaves
+function f(): void { for (let i: u8 = 0; i < 3; i++) §return; }
+--- found `return`, expected `{`
+=== T0102 declaração sem chaves depois de else
+function f(a: boolean): void { if (a) return; else §let x: u32 = 1; }
+--- found `let`, expected `{`, because a declaration here needs a block
+=== T0102 declaração sem chaves
+function f(a: boolean): void { if (a) §const x: u32 = 1; }
+--- found `const`, expected `{`, because a declaration here needs a block
+=== T0203 campo do que veio de ?.
+interface P { name: string; inner: P | null; }
+function f(p: P): void { const q = p.inner?.inner; if (q !== null) { §q.name = "a"; } }
+--- `q` comes from a parameter without `ref`, so it can only be read
+--- 2:32 `q` is declared here
+=== T0310 fato desfeito em uma união que admite null
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(a: Token | null): void { const k = §a.kind; }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`

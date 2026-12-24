@@ -560,7 +560,6 @@ const E_CHECKED: u64 = 46;
 //   E_CHAIN    a?.b, where b starts with an E_HOLE, in d; then a goes to the hidden variable c
 //   E_HOLE     the variable declared by the statement d
 //   E_COLLECTION  new value<c>(b)
-//   E_GUESS    parse of a type of literals: a = text, d = first case
 //   E_CODE     address of the function d, from the start of the text
 const E_SPELL: u64 = 47;
 const E_LAMBDA: u64 = 48;
@@ -568,7 +567,6 @@ const E_APPLY: u64 = 49;
 const E_CHAIN: u64 = 50;
 const E_HOLE: u64 = 51;
 const E_COLLECTION: u64 = 52;
-const E_GUESS: u64 = 53;
 const E_CODE: u64 = 54;
 //   S_GROUP    a = statements in the scope around it
 //   E_LET      a goes to the hidden variable c, and then b

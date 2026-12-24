@@ -429,3 +429,46 @@ function caseOfObject(m: ref u64[], n: u64, type: u64): u64 throws Rejected | Li
   m[value + N_VALUE] = m[tokenAt(m, m[value + N_AT]) + T_VALUE];
   return m[caseNamed(m, type, name) + CS_TYPE];
 }
+
+// ---------------------------------------------------------------- parse
+
+// parse<Color>(text) compares the text with each one of the type.
+function checkGuess(m: ref u64[], call: u64, type: u64): u64 throws Rejected | Limit {
+  const result: u64 = withNull(type);
+  const argument: u64 = try oneArgument(ref m, call);
+  try checkAs(ref m, argument, TY_STRING);
+  const hidden: u64 = try newLocal(ref m, 0, TY_STRING);
+  let chain: u64 = try madeNumber(ref m, call, 0, result);
+  for (let i: u64 = m[typeRecord(m, type) + TR_COUNT]; i > 0; i--) {
+    let entry: u64 = m[typeRecord(m, type) + TR_CASES];
+    for (let j: u64 = 1; j < i; j++) {
+      entry = m[entry + CS_NEXT];
+    }
+    const name: u64 = m[entry + CS_NAME];
+    const read: u64 = try made(ref m, call, E_NAME, TY_STRING);
+    m[read + N_D] = hidden;
+    m[hidden + Y_WEIGHT] += m[G_WEIGHT];
+    const text: u64 = try made(ref m, call, E_STRING, TY_STRING);
+    m[text + N_VALUE] = m[m[G_NAMES] + name * NM_SIZE + NM_POS];
+    m[text + N_D] = m[m[G_NAMES] + name * NM_SIZE + NM_LEN];
+    const same: u64 = try made(ref m, call, E_BINARY, TY_BOOLEAN);
+    m[same + N_OP] = OP_EQ;
+    m[same + N_A] = read;
+    m[same + N_B] = text;
+    try compareAs(ref m, same, TY_STRING);
+    const value: u64 = literalOf(m, name);
+    const found: u64 = try madeNumber(ref m, call, value, result);
+    const choice: u64 = try made(ref m, call, E_CHOOSE, result);
+    m[choice + N_A] = same;
+    m[choice + N_B] = found;
+    m[choice + N_C] = chain;
+    chain = choice;
+  }
+  m[call + N_KIND] = E_LET;
+  m[call + N_A] = argument;
+  m[call + N_B] = chain;
+  m[call + N_C] = hidden;
+  m[call + N_FLAG] = 0;
+  m[G_MANAGED] = 1;
+  return result;
+}

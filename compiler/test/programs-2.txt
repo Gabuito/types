@@ -1,0 +1,179 @@
+=== campo opcional, espalhamento e ?. dão o valor certo
+interface A { a?: u8; b: u32; }
+interface N { value: u32; next: N | null; }
+function maybe(yes: boolean): string | null { return yes ? "abc" : null; }
+export function main(): void uses io.out {
+  const x: A = { b: 1 };
+  const y: A = { a: 7, b: 2 };
+  print(x.a === null ? "sem" : "com");
+  print(y.a ?? 0);
+  const z: A = { ...y, b: 9 };
+  print(`${z.a ?? 0} ${z.b} ${y.b}`);
+  z.a = null;
+  print(y.a ?? 1);
+  const s = maybe(true);
+  const t = maybe(false);
+  print(s?.length ?? 99);
+  print(t?.length ?? 99);
+  const n: N = { value: 1, next: { value: 2, next: null } };
+  print(n.next?.value ?? 0);
+  print(n.next?.next?.value ?? 50);
+  print(n.next?.next === null);
+}
+--- 0
+sem
+7
+7 9 2
+7
+3
+99
+2
+50
+true
+=== literais como tipo
+type Color = "red" | "blue" | "green";
+interface Car { color: Color; other: Color | null; }
+function name(c: Color): string { return c; }
+function next(c: Color): Color {
+  switch (c) {
+    case "red": return "blue";
+    case "blue": return "green";
+    case "green": return "red";
+  }
+}
+function read(s: string): void uses io.out {
+  const c = parse<Color>(s);
+  if (c === null) { print(`${s}: nada`); return; }
+  print(`${s}: ${c}`);
+}
+export function main(): void uses io.out {
+  let c: Color = "red";
+  print(c);
+  c = next(c);
+  print(name(c));
+  print("cor " + c + "!");
+  write(c);
+  print("");
+  const car: Car = { color: "green", other: null };
+  car.other = car.color;
+  print(car.other ?? "red");
+  print(car.color === "green");
+  print("green" !== car.color);
+  print(car.color === c);
+  read("blue");
+  read("bluf");
+  read("");
+  const list: Color[] = ["red", "blue"];
+  for (const x of list) { print(x); }
+}
+--- 0
+red
+blue
+cor blue!
+blue
+green
+true
+false
+false
+blue: blue
+bluf: nada
+: nada
+red
+blue
+=== união, com campos em lugares diferentes
+interface Circle { readonly kind: "circle"; radius: f64; name: string; }
+interface Square { readonly kind: "square"; name: string; side: f64; }
+type Shape = Circle | Square | { readonly kind: "none"; name: string; };
+function area(s: Shape): f64 {
+  if (s.kind === "circle") return s.radius * s.radius * 3.0;
+  if (s.kind === "square") { return s.side * s.side; }
+  return 0.0;
+}
+function rename(ref s: Shape): void { s.name = `${s.name} (${s.kind})`; }
+export function main(): void uses io.out {
+  const circle: Circle = { kind: "circle", radius: 2.0, name: "a" };
+  const list: Shape[] = [circle, { kind: "square", side: 3.0, name: "b" }, { kind: "none", name: "c" }];
+  for (let i: usize = 0; i < list.length; i++) {
+    rename(ref list[i]);
+    print(`${list[i].name}: ${area(list[i])}`);
+  }
+  print(circle.name);
+  print(list[0] === circle);
+  print(list[1] === circle);
+  let s: Shape = circle;
+  print(s.radius);
+  s = { kind: "square", side: 1.0, name: "z" };
+  print(s.side);
+  const { name, side: size } = s;
+  print(`${name} ${size}`);
+}
+--- 0
+a (circle): 12
+b (square): 9
+c (none): 0
+a (circle)
+true
+false
+2
+1
+z 1
+=== união recursiva e switch exaustivo
+type Expr = { readonly kind: "number"; readonly value: i64 }
+  | { readonly kind: "add"; readonly left: Expr; readonly right: Expr }
+  | { readonly kind: "neg"; readonly value: Expr };
+function run(e: Expr): i64 {
+  switch (e.kind) {
+    case "number": return e.value;
+    case "add": return run(e.left) + run(e.right);
+    case "neg": return 0 - run(e.value);
+  }
+}
+function depth(e: Expr | null): u32 {
+  if (e === null) return 0;
+  let best: u32 = 0;
+  switch (e.kind) {
+    case "number": break;
+    case "neg": best = depth(e.value); break;
+    case "add":
+      best = depth(e.left);
+      const right = depth(e.right);
+      if (right > best) best = right;
+      break;
+  }
+  return best + 1;
+}
+export function main(): void uses io.out {
+  let e: Expr = { kind: "number", value: 5 };
+  for (let i: u32 = 0; i < 1000; i++) {
+    e = { kind: "add", left: e, right: { kind: "neg", value: { kind: "number", value: 2 } } };
+  }
+  print(run(e));
+  print(depth(e));
+}
+--- 0
+-1995
+1002
+=== if sem chaves: o else é do if mais próximo, e só uma instrução é do if
+function f(a: boolean, b: boolean): string {
+  let s: string = "";
+  if (a)
+    if (b) s += "ab";
+    else s += "a";
+  if (a) s += "1"; else if (b) s += "2"; else s += "3";
+  if (b)
+    s += "b";
+    s += ".";
+  for (let i: u32 = 0; i < 3; i++) { if (i === 1) continue; s += `${i}`; }
+  return s;
+}
+export function main(): void uses io.out {
+  print(f(true, true));
+  print(f(true, false));
+  print(f(false, true));
+  print(f(false, false));
+}
+--- 0
+ab1b.02
+a1.02
+2b.02
+3.02

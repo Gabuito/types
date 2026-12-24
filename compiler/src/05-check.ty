@@ -1752,6 +1752,10 @@ function checkConversion(m: ref u64[], call: u64): u64 throws Rejected | Limit {
 
 function checkUserCall(m: ref u64[], call: u64): u64 throws Rejected | Limit {
   const name: u64 = m[call + N_VALUE]; // before it is replaced
+  const asked: u64 = m[call + N_C];
+  if (name === W_PARSE && asked !== 0 && !isLinear(asked) && isLiterals(m, asked) && find(m, name) === 0) {
+    return try checkGuess(ref m, call, asked);
+  }
   const known: u64 = try predefined(ref m, call);
   if (known !== 0) {
     m[call + N_VALUE] = known;

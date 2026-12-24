@@ -336,9 +336,40 @@ function noteFlow(ref m: Compiler, kind: u64, value: Node, symbol: Symbol | null
     entry.symbol = symbol;
     entry.place = place;
     entry.func = m.func;
+    if (kind === FLOW_CHANGE) {
+      const cases = try possibleTypes(ref m, value);
+      entry.types = cases;
+    }
     entry.next = m.shields;
     m.shields = entry;
   }
+}
+
+// The types that the object may have here: those of the cases still possible, if it is of a union.
+function possibleTypes(ref m: Compiler, n: Node): TypeList | null throws Limit {
+  const type: u64 = withoutNull(n.type);
+  let name: Node = n;
+  while (isSame(m, name)) {
+    name = name.first!;
+  }
+  const symbol = name.kind === E_NAME ? symbolOf(name) : null;
+  const union: boolean = isUnion(m, type);
+  let list: TypeList | null = null;
+  let order: u64 = 0;
+  for (let entry: Case | null = union ? typeRecord(m, type).cases : null; entry !== null; entry = entry.next) {
+    if (symbol === null || withoutNull(symbol.type) !== type || isPossible(m, symbol, order)) {
+      list = listType(list, entry.type);
+    }
+    order++;
+  }
+  return union ? list : listType(null, type);
+}
+
+function listType(next: TypeList | null, type: u64): TypeList {
+  const link = blankTypeList();
+  link.type = type;
+  link.next = next;
+  return link;
 }
 
 function changes(ref m: Compiler, n: Node | null): void throws Limit {
@@ -715,14 +746,20 @@ function compareLevels(ref m: Compiler, ref list: Flow | null, root: u64, end: F
   return end;
 }
 
-// This entry changes something read-only, whose type has the mark.
+// This entry changes something read-only, and one of the types that it may have has the mark.
 function isForbidden(ref m: Compiler, entry: Flow, mark: u64): boolean {
-  const changed = entry.node;
-  return entry.kind === FLOW_CHANGE && levels(ref m, changed!) === 0 && isReached(m, withoutNull(changed!.type), mark);
+  if (entry.kind !== FLOW_CHANGE || levels(ref m, entry.node!) !== 0) {
+    return false;
+  }
+  let link: TypeList | null = entry.types;
+  while (link !== null && !isReached(m, link.type, mark)) {
+    link = link.next;
+  }
+  return link !== null;
 }
 
 // The type has the mark, or one that differs only in what its functions may do has it: both can
-// be of the same object.
+// be of the same object. It is not a union: those are compared by their cases.
 function isReached(m: Compiler, type: u64, mark: u64): boolean {
   if (typeRecord(m, type).reached === mark) {
     return true;
@@ -733,8 +770,7 @@ function isReached(m: Compiler, type: u64, mark: u64): boolean {
   for (let i: u64 = u64(m.types.length) - 1; i > 0; i--) {
     const other: u64 = i * TY_MANAGED;
     if (typeRecord(m, other).reached === mark && (isSameType(m, type, other)
-      || (isInterface(m, type) && isUnion(m, other) && caseLike(m, other, type) !== null)
-      || (isUnion(m, type) && isInterface(m, other) && caseLike(m, type, other) !== null))) {
+      || (isInterface(m, type) && isUnion(m, other) && caseLike(m, other, type) !== null))) {
       return true;
     }
   }
@@ -769,7 +805,8 @@ function markReached(ref m: Compiler, root: u64): u64 throws Limit {
   return mark;
 }
 
-// Marks the types of all objects and arrays that a value of this type can refer to, with itself.
+// Marks the types of all objects and arrays that a value of this type can refer to, with itself. A
+// case does not reach the unions that have it, or declaring one would change the rest of the program.
 function reachTypes(ref m: Compiler, root: u64, mark: u64): void throws Limit {
   let pending: TypeList | null = null;
   let type: u64 = root;
@@ -796,10 +833,6 @@ function reachTypes(ref m: Compiler, root: u64, mark: u64): void throws Limit {
         pending = try reachType(ref m, inner, mark, pending);
       }
     } else {
-      for (let link: TypeList | null = record.unions; link !== null; link = link.next) { // the same object
-        const union: u64 = link.type;
-        pending = try reachType(ref m, union, mark, pending);
-      }
       for (let field: Field | null = record.fields; field !== null; field = field.next) {
         const inner: u64 = field.type;
         pending = try reachType(ref m, inner, mark, pending);

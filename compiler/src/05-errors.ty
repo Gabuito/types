@@ -143,8 +143,10 @@ function checkHidden(ref m: Compiler, n: Node, name: u64): void throws Rejected 
     return;
   }
   let error: Case | null = typeRecord(m, caught.type).cases;
-  while (error !== null && (error.type === 0 || fieldNamed(m, error.type, name) === null)) {
+  let order: u64 = 0;
+  while (error !== null && (error.type === 0 || fieldNamed(m, error.type, name) === null || !isPossible(m, caught, order))) {
     error = error.next;
+    order++;
   }
   if (error === null) {
     try rejectCaught(ref m, n, caught);

@@ -392,6 +392,8 @@ Assembly é a parte mais cara e mais sujeita a erros do projeto, e nada nela é 
 
 O runner usa o mesmo gerador de código do binário, mas escreve as instruções na memória e as executa na hora. Quando uma função muda, só ela é gerada de novo.
 
+Em Types-0, `types0 run` ainda gera o programa inteiro e o executa em outro processo. Gerar de novo só a função alterada vem depois.
+
 Isso dá a experiência de uma linguagem interpretada, sem máquina virtual, e evita duas implementações com comportamentos diferentes. Um interpretador de verdade, passo a passo, pode vir depois para depuração e para conferir o gerador.
 
 ### Metas de desempenho

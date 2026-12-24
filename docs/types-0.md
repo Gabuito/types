@@ -304,7 +304,7 @@ Outros casos:
 Um programa gerado com `--debug-alloc` tem dois comportamentos a mais:
 
 - Se a variável de ambiente `TYPES_FAIL_ALLOC` for `N`, a enésima chamada a `alloc`, contada a partir de 1, lança `OutOfMemory`.
-- Ao terminar sem defeito, escreve na saída de erro `alloc live=<bytes> peak=<bytes> count=<chamadas>`. Um programa correto termina com `live=0`. Os bytes são `n` vezes o tamanho de `T`, sem cabeçalho nem arredondamento, para serem iguais nos dois sistemas.
+- Ao terminar sem defeito, escreve na saída de erro `alloc live=<bytes> peak=<bytes> count=<chamadas>`. Um programa correto termina com `live=0`. Os bytes são `n` vezes o tamanho de `T`, sem cabeçalho nem arredondamento, para serem iguais nos dois sistemas. Um programa que termina por `runProgram` não escreve essa linha.
 
 ## 8. Fora de Types-0
 

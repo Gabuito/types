@@ -30,6 +30,9 @@ const released = [...git("ls-remote", "--tags", "--refs", "origin").matchAll(/re
 const preview = checkVersion(file, released, new Date()).preview.length > 0;
 const tag = `v${version}`;
 
+const written = join(root, "docs", "versoes", `${version}.md`);
+if (!existsSync(written)) throw new Error(`faltam as notas em docs/versoes/${version}.md`);
+
 const commit = git("rev-parse", "HEAD");
 git("fetch", "-q", "origin", "main");
 if (commit !== git("rev-parse", "FETCH_HEAD")) throw new Error("só o último commit da main pode ser lançado");
@@ -48,6 +51,7 @@ const title = file.name ? `${file.name} (${version})` : `Types ${version}`;
 const notes = [title, ""];
 if (file.breaking.length > 0) notes.push("Quebra de compatibilidade:", "", ...file.breaking.map((item) => `- ${item}`), "");
 else if (file.compatibleSince !== version) notes.push(`Compatível com os programas da ${file.compatibleSince} em diante.`, "");
+notes.push(readFileSync(written, "utf8").trim(), "");
 const files: string[] = [];
 let sums = "";
 

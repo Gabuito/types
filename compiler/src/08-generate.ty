@@ -11,6 +11,7 @@
 // at [rsp], [rsp+8] and so on, in order. A function that can throw returns the error number in
 // edx, 0 for none.
 
+const CLOSURE_SIZE: u64 = 16; // before the code of a function kept as a value
 const VAR_REGS: u64 = 8; // registers for variables, preserved by every function
 const VAR_XMM: u64 = 10; // xmm6 to xmm15; in Y_REG, xmm registers are numbered from 16
 
@@ -44,13 +45,14 @@ function isWide(type: u64): boolean {
 
 function generateProgram(m: ref u64[], c: ref u8[], s: ref readonly u8[]): void throws Rejected | Limit {
   placeRuntime(ref m, ref c);
+  placeTags(ref m, ref c);
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) { // calls need the size of raw functions
     if (m[f + F_RAW] !== 0) {
       try generateRaw(ref m, ref c, f);
     }
   }
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
-    if (m[f + F_RAW] === 0 && (m[f + F_LIBRARY] === 0 || m[f + F_WANTED] !== 0)) {
+    if (m[f + F_RAW] === 0 && m[f + F_ABSTRACT] === 0 && (m[f + F_LIBRARY] === 0 || m[f + F_WANTED] !== 0)) {
       try generateFunction(ref m, ref c, f);
     }
   }
@@ -58,9 +60,19 @@ function generateProgram(m: ref u64[], c: ref u8[], s: ref readonly u8[]): void 
     const site: u64 = m[fix + X_SITE];
     put32(ref c, site, distance(site + 4, m[m[fix + X_TARGET] + F_ADDRESS]));
   }
+  let texts: u64 = 0;
+  for (let fix: u64 = m[G_STRING_FIXES]; fix !== 0 && texts === 0; fix = m[fix + X_NEXT]) {
+    if (m[fix + X_TARGET] === 0) {
+      texts = try placeTexts(ref m, ref c, s);
+    }
+  }
   for (let fix: u64 = m[G_STRING_FIXES]; fix !== 0; fix = m[fix + X_NEXT]) { // constants follow the code
     const site: u64 = m[fix + X_SITE];
     const text: u64 = m[fix + X_TARGET];
+    if (text === 0) {
+      put32(ref c, site, distance(site + 4, texts));
+      continue;
+    }
     const pos: u64 = m[text + N_VALUE];
     const length: u64 = m[text + N_D];
     const address: u64 = try placeString(ref m, ref c, s, pos, length);
@@ -103,7 +115,8 @@ function placeRuntime(m: ref u64[], c: ref u8[]): void {
   }
   if (m[G_LOADED] !== 0) {
     for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
-      const f: u64 = m[globalSymbol(m, FIRST_MANAGED + i) + Y_NODE];
+      const name: u64 = i < MANAGED_FUNCTIONS - 2 ? FIRST_MANAGED + i : L_HASH_NUMBER + i - (MANAGED_FUNCTIONS - 2);
+      const f: u64 = m[globalSymbol(m, name) + Y_NODE];
       m[f + F_ADDRESS] = managed + 8 * (RM_FUNCTIONS + i);
     }
   }
@@ -111,6 +124,29 @@ function placeRuntime(m: ref u64[], c: ref u8[]): void {
 
 function runtimeByte(m: ref readonly u64[], i: u64): u64 {
   return u64(m[G_WINDOWS] === 1 ? RUNTIME_WINDOWS[i] : RUNTIME_LINUX[i]);
+}
+
+// The texts of the types of literals and of the errors, by number: the distance from the start of
+// this table to each, in 32 bits. Returns its address.
+function placeTexts(m: ref u64[], c: ref u8[], s: ref readonly u8[]): u64 throws Limit {
+  align16(ref m, ref c);
+  const table: u64 = m[G_POS];
+  const size: u64 = (m[G_LITERAL_COUNT] + 1) * 4;
+  if (table + size + 0x2000 > u64(c.length)) {
+    try limit(ref m, LIMIT_PROGRAM);
+  }
+  m[G_POS] = table + size;
+  for (let name: u64 = 1; name <= m[G_NAME_COUNT]; name++) {
+    const entry: u64 = m[G_NAMES] + name * NM_SIZE;
+    const value: u64 = m[entry + NM_LITERAL];
+    if (value !== 0) {
+      const pos: u64 = m[entry + NM_POS];
+      const length: u64 = m[entry + NM_LEN];
+      const address: u64 = try placeString(ref m, ref c, s, pos, length);
+      put32(ref c, table + value * 4, address - table);
+    }
+  }
+  return table;
 }
 
 // Returns the address of the string object.
@@ -136,6 +172,12 @@ function generateFunction(m: ref u64[], c: ref u8[], f: u64): void throws Limit 
   try room(ref m, c);
   align16(ref m, ref c);
   m[G_FUNCTION] = f;
+  if (m[f + F_VALUE] !== 0 && m[f + F_CAPTURES] === 0) { // the constant for its values
+    const place: u64 = m[G_POS];
+    put32(ref c, place, place + CLOSURE_SIZE);
+    put32(ref c, place + 4, 0);
+    m[G_POS] += CLOSURE_SIZE;
+  }
   m[f + F_ADDRESS] = m[G_POS];
   const end: u64 = try newLabel(ref m);
   m[G_RETURN] = end;
@@ -192,7 +234,7 @@ function generateBody(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
   if (m[f + F_RESULT] === TY_VOID) {
     emit2(ref m, ref c, 0x31, 0xc0); // the exit code of a void main
   }
-  if (m[f + F_THROWS] !== 0) {
+  if (reports(m, f)) {
     emit2(ref m, ref c, 0x31, 0xd2);
   }
   dropLastJump(ref m, c);
@@ -207,6 +249,12 @@ function generateBody(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
 
   try throwStubs(ref m, ref c);
   try defectStubs(ref m, ref c);
+}
+
+// It says in edx if it threw. One kept as a value always does, because whoever calls it does not
+// know if it can throw.
+function reports(m: ref readonly u64[], f: u64): boolean {
+  return m[f + F_THROWS] !== 0 || m[f + F_VALUE] !== 0;
 }
 
 // Rax holds the last argument.
@@ -292,7 +340,7 @@ function quickReturns(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
         load(ref m, ref c, TY_U64, RAX);
       }
     }
-    if (m[f + F_THROWS] !== 0) {
+    if (reports(m, f)) {
       emit2(ref m, ref c, 0x31, 0xd2);
     }
     emit1(ref m, ref c, 0xc3);
@@ -392,6 +440,12 @@ function moveRegisters(m: ref u64[], c: ref u8[], integer: u64, float: u64): voi
 
 // All parameters but the last are where the caller left them, above the return address.
 function receiveParameters(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
+  const self: u64 = m[f + F_SELF];
+  if (self !== 0) {
+    placeSymbol(ref m, self);
+    operandSymbol(ref m, self);
+    encode(ref m, ref c, 0x89, R10, X_W);
+  }
   let offset: u64 = 8;
   for (let symbol: u64 = m[f + F_PARAMS]; symbol !== 0; symbol = m[symbol + Y_NEXT]) {
     const register: u64 = m[symbol + Y_REG];
@@ -666,6 +720,10 @@ function generateStatement(m: ref u64[], c: ref u8[], n: u64): void throws Limit
       storeSymbol(ref m, ref c, symbol);
       try chainAdd(ref m, symbol);
     }
+  } else if (kind === S_GROUP) {
+    for (let statement: u64 = a; statement !== 0; statement = m[statement + N_NEXT]) {
+      try generateStatement(ref m, ref c, statement);
+    }
   } else if (kind === S_IF) {
     try generateIf(ref m, ref c, n);
   } else if (kind === S_LOOP) {
@@ -673,9 +731,7 @@ function generateStatement(m: ref u64[], c: ref u8[], n: u64): void throws Limit
   } else if (kind === S_RETURN) {
     try generateReturn(ref m, ref c, n);
   } else if (kind === S_THROW) {
-    const error: u64 = m[n + N_D];
-    const label: u64 = try throwLabel(ref m, error);
-    try jump(ref m, ref c, label);
+    try generateThrow(ref m, ref c, n);
   } else if (kind === S_TRY) {
     try generateTry(ref m, ref c, n);
   } else if (kind === S_EACH) {
@@ -786,7 +842,7 @@ function generateReturn(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
     freeChain(ref m, ref c, chain, 0);
     popValue(ref m, ref c, type, 0);
   }
-  if (m[f + F_THROWS] !== 0) {
+  if (reports(m, f)) {
     emit2(ref m, ref c, 0x31, 0xd2);
   }
   const end: u64 = m[G_RETURN];
@@ -810,10 +866,18 @@ function generateTry(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   for (let clause: u64 = m[n + N_B]; clause !== 0; clause = m[clause + N_NEXT]) {
     const start: u64 = try newLabel(ref m);
     m[clause + N_D] = start;
+    m[clause + N_OP] = 0;
     for (let label: u64 = m[clause + N_A]; label !== 0; label = m[label + N_NEXT]) {
       const error: u64 = m[label + N_D];
       emit3(ref m, ref c, 0x83, 0xfa, u8(error)); // cmp edx, error
-      try jumpIf(ref m, ref c, CC_E, start);
+      let arrives: u64 = start;
+      if (isReceived(m, clause) && !hasObject(m, error, m[label + N_VALUE])) {
+        if (m[clause + N_OP] === 0) {
+          m[clause + N_OP] = try newLabel(ref m);
+        }
+        arrives = m[clause + N_OP];
+      }
+      try jumpIf(ref m, ref c, CC_E, arrives);
     }
     try room(ref m, c);
   }
@@ -826,8 +890,7 @@ function generateTry(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   m[loop + L_CHAIN] = m[G_CHAIN];
   m[G_LOOP] = loop;
   for (let clause: u64 = m[n + N_B]; clause !== 0; clause = m[clause + N_NEXT]) {
-    const start: u64 = m[clause + N_D];
-    bind(ref m, start);
+    try receiveCaught(ref m, ref c, clause);
     const body: u64 = m[clause + N_B];
     try generateStatement(ref m, ref c, body);
     try jump(ref m, ref c, end);
@@ -1020,7 +1083,7 @@ function inRegister(m: ref readonly u64[], n: u64): boolean {
 function isOperand(m: ref readonly u64[], n: u64): boolean {
   const kind: u64 = m[n + N_KIND];
   if (kind === E_LENGTH || kind === E_FIELD) {
-    return inRegister(m, m[n + N_A]);
+    return inRegister(m, m[n + N_A]) && (kind === E_LENGTH || m[n + N_C] === 0);
   }
   if (kind === E_INDEX) {
     return isWide(m[n + N_TYPE]) && inRegister(m, m[n + N_B]) && inRegister(m, m[n + N_A]);
@@ -1041,7 +1104,7 @@ function rightOperand(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
     operandMemory(ref m, register, OBJ_LENGTH);
   } else if (kind === E_FIELD) {
     const register: u64 = m[m[m[n + N_A] + N_D] + Y_REG];
-    operandField(ref m, n, register);
+    try operandField(ref m, ref c, n, register);
   } else if (kind === E_INDEX) {
     const register: u64 = m[m[m[n + N_B] + N_D] + Y_REG];
     try element(ref m, ref c, n, register, true);
@@ -1780,6 +1843,75 @@ function convertInteger(m: ref u64[], c: ref u8[], from: u64, to: u64, at: u64):
   try defectIf(ref m, ref c, CC_NE, DEFECT_CONVERT, at);
 }
 
+// a(b): the object goes in r10, for the function to find what it captured.
+function applyValue(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
+  const temps: u64 = m[G_TEMPS_USED];
+  const value: u64 = m[n + N_A];
+  const kept: boolean = !isSimple(m, value);
+  if (kept) {
+    try generateExpression(ref m, ref c, value);
+    try pushValue(ref m, ref c, TY_STRING);
+  }
+  const list: u64 = m[n + N_B];
+  for (let argument: u64 = list; argument !== 0; argument = m[argument + N_NEXT]) {
+    try room(ref m, c);
+    const given: u64 = m[argument + N_A];
+    if (!isSimple(m, given)) {
+      try generateExpression(ref m, ref c, given);
+      if (m[argument + N_NEXT] !== 0) {
+        m[argument + N_VALUE] = m[G_TEMPS_USED];
+        const type: u64 = m[given + N_TYPE];
+        try pushValue(ref m, ref c, type);
+      }
+    }
+  }
+  let position: u64 = 0;
+  for (let argument: u64 = list; argument !== 0; argument = m[argument + N_NEXT]) {
+    try room(ref m, c);
+    const given: u64 = m[argument + N_A];
+    if (m[argument + N_NEXT] !== 0) {
+      placeArgument(ref m, ref c, argument, RCX);
+      operandMemory(ref m, RSP, position * 8);
+      encode(ref m, ref c, 0x89, RCX, X_W);
+      position++;
+    } else if (isSimple(m, given)) {
+      try generateExpression(ref m, ref c, given);
+    }
+  }
+  if (position > m[G_OUTGOING]) {
+    m[G_OUTGOING] = position;
+  }
+  if (kept) {
+    operandTemp(ref m, temps);
+  } else {
+    const symbol: u64 = m[value + N_D];
+    operandSymbol(ref m, symbol);
+  }
+  load(ref m, ref c, TY_U64, R10);
+  m[G_TEMPS_USED] = temps;
+  emit3(ref m, ref c, 0x48, 0x8d, 0x0d); // lea rcx, [start of the program]
+  const site: u64 = m[G_POS];
+  emit32(ref m, ref c, distance(site + 4, 0));
+  emit3(ref m, ref c, 0x49, 0x03, 0x0a); // add rcx, [r10]
+  emit2(ref m, ref c, 0xff, 0xd1); // call rcx
+  if (m[m[n + N_D] + F_THROWS] !== 0) {
+    emit2(ref m, ref c, 0x85, 0xd2); // test edx, edx
+    const label: u64 = try throwLabel(ref m, 0);
+    try jumpIf(ref m, ref c, CC_NE, label);
+  }
+}
+
+// lea rax, [the code of the function]
+function placeCode(m: ref u64[], c: ref u8[], f: u64): void throws Limit {
+  emit3(ref m, ref c, 0x48, 0x8d, 0x05);
+  const fix: u64 = try take(ref m, X_SIZE);
+  m[fix + X_SITE] = m[G_POS];
+  m[fix + X_TARGET] = f;
+  m[fix + X_NEXT] = m[G_CALL_FIXES];
+  m[G_CALL_FIXES] = fix;
+  m[G_POS] += 4;
+}
+
 function callUser(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
   const f: u64 = m[n + N_D];
   const isRaw: boolean = m[f + F_RAW] !== 0;
@@ -1869,7 +2001,7 @@ function callUser(m: ref u64[], c: ref u8[], n: u64): void throws Limit {
     return;
   }
   try emitCall(ref m, ref c, f);
-  if (m[f + F_THROWS] !== 0) {
+  if ((m[n + N_OP] === 0 ? m[f + F_THROWS] : errorsOf(m, m[n + N_OP])) !== 0) {
     emit2(ref m, ref c, 0x85, 0xd2); // test edx, edx
     const error: u64 = m[f + F_HOST_ERROR];
     const label: u64 = try throwLabel(ref m, error);

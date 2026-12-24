@@ -1,0 +1,933 @@
+// ================================================================ declarations and types
+// A type can be used before its declaration. Interfaces only need their record, which the first
+// use makes, but what comes after `type` must be read at once. So a survey of the tokens finds
+// every declaration before the parser starts.
+
+// Before the parser: where each type is declared, which functions are generic, and the texts that
+// are types.
+function survey(m: ref u64[], s: ref readonly u8[]): void throws Limit {
+  let depth: u64 = 0;
+  let where: u64 = 0; // 0 = where no text is a type
+  let before: u64 = P_SEMICOLON;
+  const first: u64 = m[G_TOKENS];
+  for (let token: u64 = first; m[token] !== K_END; token += T_SIZE) {
+    const kind: u64 = m[token];
+    if (depth === 0 && m[token + T_SIZE] !== K_END) {
+      const next: u64 = token + T_SIZE;
+      const after: u64 = m[next + T_SIZE];
+      const entry: u64 = m[G_NAMES] + (m[next] === K_NAME ? m[next + T_VALUE] : 0) * NM_SIZE;
+      if (kind === KW_INTERFACE && m[next] === K_NAME) {
+        where = IN_INTERFACE;
+        m[G_TOKEN] = next;
+        const type: u64 = try interfaceType(ref m);
+        m[typeRecord(m, type) + TR_ARITY] = after === P_LT ? countParameters(m, next + T_SIZE) : 0;
+      } else if (kind === K_NAME && m[token + T_VALUE] === W_TYPE && m[next] === K_NAME && startsDeclaration(before)) {
+        where = IN_ALIAS;
+        if (m[entry + NM_DECLARED] === 0) {
+          m[entry + NM_DECLARED] = next;
+        }
+      } else if (kind === KW_FUNCTION && m[next] === K_NAME) {
+        where = 0;
+        if (after === P_LT) {
+          where = IN_PARAMETERS;
+          m[entry + NM_GENERIC] = 1;
+        }
+      }
+    }
+    if (kind === P_LBRACE) {
+      depth++;
+    } else if (kind === P_RBRACE && depth > 0) {
+      depth--;
+      const after: u64 = m[token + T_SIZE]; // the end of a limit is not that of the interface
+      if (depth === 0 && where === IN_INTERFACE && after !== P_COMMA && after !== P_GT) {
+        where = 0;
+      }
+    } else if (kind === K_STRING && where !== 0) {
+      const pos: u64 = m[token + T_VALUE];
+      const length: u64 = m[token + T_F64];
+      const name: u64 = try intern(ref m, s, pos, length);
+      literalNumber(ref m, name);
+    } else if (depth === 0 && (kind === P_SEMICOLON || (kind === P_LPAREN && where === IN_PARAMETERS))) {
+      where = 0;
+    }
+    before = kind;
+  }
+  m[G_TOKEN] = first;
+  for (let token: u64 = first; m[token] !== K_END; token += T_SIZE) {
+    if (m[token] === K_STRING && m[token - T_SIZE] === KW_CASE && token !== first) {
+      const pos: u64 = m[token + T_VALUE];
+      const length: u64 = m[token + T_F64];
+      const name: u64 = try intern(ref m, s, pos, length);
+      m[token + T_FLAG] = (m[token + T_FLAG] & 0xff) | name << 8;
+    } else if (m[token] === K_STRING) { // the names that other strings have
+      const name: u64 = knownText(m, s, m[token + T_VALUE], m[token + T_F64]);
+      m[token + T_FLAG] = (m[token + T_FLAG] & 0xff) | name << 8;
+    }
+  }
+}
+
+const IN_INTERFACE: u64 = 1;
+const IN_ALIAS: u64 = 2;
+const IN_PARAMETERS: u64 = 3; // the type parameters of a function
+
+// A declaration can come after a token of this kind.
+function startsDeclaration(before: u64): boolean {
+  return before === P_SEMICOLON || before === P_RBRACE || before === KW_EXPORT;
+}
+
+// How many names there are between < and >, where each can have a limit. >> closes two.
+function countParameters(m: ref readonly u64[], first: u64): u64 {
+  let count: u64 = 1;
+  let depth: u64 = 0;
+  for (let token: u64 = first + T_SIZE; m[token] !== K_END; token += T_SIZE) {
+    const kind: u64 = m[token];
+    if (kind === P_LBRACE || kind === P_LPAREN || kind === P_LT) {
+      depth++;
+    } else if (depth > 0 && (kind === P_RBRACE || kind === P_RPAREN || kind === P_GT)) {
+      depth--;
+    } else if (depth > 1 && kind === P_SHR) {
+      depth -= 2;
+    } else if (depth === 0 && kind === P_COMMA) {
+      count++;
+    } else if (kind === P_GT || kind === P_SHR) {
+      break;
+    }
+  }
+  return count;
+}
+
+// The value of a text in types of literals.
+function literalNumber(m: ref u64[], name: u64): void {
+  const entry: u64 = m[G_NAMES] + name * NM_SIZE;
+  if (m[entry + NM_LITERAL] === 0) {
+    m[G_LITERAL_COUNT] += 1;
+    m[entry + NM_LITERAL] = m[G_LITERAL_COUNT];
+  }
+}
+
+function literalOf(m: ref readonly u64[], name: u64): u64 {
+  return m[m[G_NAMES] + name * NM_SIZE + NM_LITERAL];
+}
+
+// ---------------------------------------------------------------- looking ahead
+// These read tokens without moving. They return the token after what they look for, or 0 if it
+// is something else. G_SKIPPED = 1 after the first half of >>.
+
+function closing(m: ref readonly u64[], first: u64): u64 {
+  let depth: u64 = 0;
+  let token: u64 = first;
+  while (m[token] !== K_END) {
+    const kind: u64 = m[token];
+    if (kind === P_LPAREN || kind === P_LBRACE || kind === P_LBRACKET || kind === K_HEAD) {
+      depth++;
+    } else if (kind === P_RPAREN || kind === P_RBRACE || kind === P_RBRACKET || kind === K_TAIL) {
+      depth--;
+      if (depth === 0) {
+        return token + T_SIZE;
+      }
+    }
+    token += T_SIZE;
+  }
+  return 0;
+}
+
+// The parenthesis here opens the parameters of a function type.
+function opensParameters(m: ref readonly u64[], token: u64): boolean {
+  const next: u64 = m[token + T_SIZE];
+  return next === P_RPAREN || (next === KW_REF && m[token + 2 * T_SIZE] === K_NAME) || (next === K_NAME && m[token + 2 * T_SIZE] === P_COLON);
+}
+
+const SKIP_DEPTH: u64 = 200;
+
+function skipType(m: ref u64[], first: u64, depth: u64): u64 {
+  let token: u64 = first;
+  while (m[token] === KW_READONLY || m[token] === KW_OWN || m[token] === KW_REF) {
+    token += T_SIZE;
+  }
+  const kind: u64 = m[token];
+  if (depth > SKIP_DEPTH) {
+    return 0;
+  }
+  if (isScalar(kind) || kind === KW_STRING || kind === KW_VOID || kind === KW_ANY) {
+    token += T_SIZE;
+  } else if (kind === K_NAME) {
+    token += T_SIZE;
+    if (m[token] === P_LT) {
+      token = skipArguments(ref m, token, depth + 1);
+    }
+  } else if (kind === P_LPAREN && opensParameters(m, token)) {
+    token = closing(m, token);
+    if (token === 0 || m[token] !== P_ARROW) {
+      return 0;
+    }
+    token = skipType(ref m, token + T_SIZE, depth + 1);
+    if (token === 0) {
+      return 0;
+    }
+    while (m[token] === KW_THROWS || m[token] === KW_USES) {
+      const joins: u64 = m[token] === KW_THROWS ? P_BAR : P_COMMA;
+      token += T_SIZE;
+      while (m[token] === K_NAME || m[token] === P_DOT || m[token] > KEYWORD || (m[token] === joins && m[token + T_SIZE] === K_NAME
+        && m[token + 2 * T_SIZE] === (joins === P_COMMA ? P_DOT : m[token + 2 * T_SIZE]))) {
+        if (m[token] === KW_USES) {
+          break;
+        }
+        token += T_SIZE;
+      }
+    }
+    return token;
+  } else if (kind === P_LPAREN) {
+    token = skipType(ref m, token + T_SIZE, depth + 1);
+    if (token === 0 || m[token] !== P_RPAREN) {
+      return 0;
+    }
+    token += T_SIZE;
+  } else {
+    return 0;
+  }
+  if (token === 0) {
+    return 0;
+  }
+  while (m[token] === P_LBRACKET && m[token + T_SIZE] === P_RBRACKET) {
+    token += 2 * T_SIZE;
+  }
+  if (m[token] === P_BAR && m[token + T_SIZE] === KW_NULL) {
+    token += 2 * T_SIZE;
+  }
+  return token;
+}
+
+// From < to after its >.
+function skipArguments(m: ref u64[], first: u64, depth: u64): u64 {
+  let token: u64 = first;
+  while (true) {
+    token = skipType(ref m, token + T_SIZE, depth);
+    if (token === 0) {
+      return 0;
+    }
+    if (m[token] === P_SHR) {
+      m[G_SKIPPED] = m[G_SKIPPED] ^ 1;
+      return m[G_SKIPPED] === 0 ? token + T_SIZE : token;
+    }
+    if (m[token] === P_GT) {
+      return m[G_SKIPPED] === 0 ? token + T_SIZE : 0;
+    }
+    if (m[token] !== P_COMMA) {
+      return 0;
+    }
+  }
+}
+
+// The < this far after the current token starts types between < and >, followed by an opening
+// parenthesis.
+function startsArguments(m: ref u64[], ahead: u64): boolean {
+  const token: u64 = m[G_TOKEN] + ahead;
+  if (m[token] !== P_LT) {
+    return false;
+  }
+  m[G_SKIPPED] = 0;
+  const after: u64 = skipArguments(ref m, token, 0);
+  return after !== 0 && m[G_SKIPPED] === 0 && m[after] === P_LPAREN;
+}
+
+// ---------------------------------------------------------------- type parameters
+
+// Adds to a list of types. Returns its new last element.
+function appendType(m: ref u64[], first: u64, last: u64, type: u64, at: u64): u64 throws Limit {
+  const link: u64 = try take(ref m, AR_SIZE);
+  m[link + AR_TYPE] = type;
+  m[link + AR_AT] = at;
+  if (last === 0) {
+    m[first] = link;
+  } else {
+    m[last + AR_NEXT] = link;
+  }
+  return link;
+}
+
+// < T, U extends Limit > into a list that starts at the word in to. The names stand for the
+// parameters until release. Only a function can pass errors or effects on.
+function parseTypeParameters(m: ref u64[], to: u64, ofFunction: boolean): void throws Rejected | Limit {
+  let last: u64 = 0;
+  while (last === 0 || peek(m) === P_COMMA) {
+    advance(ref m);
+    if (peek(m) !== K_NAME) {
+      try syntaxError(ref m, "the name of a type parameter");
+    }
+    const name: u64 = m[m[G_TOKEN] + T_VALUE];
+    const at: u64 = m[m[G_TOKEN] + T_AT];
+    for (let other: u64 = m[to]; other !== 0; other = m[other + AR_NEXT]) {
+      const record: u64 = typeRecord(m, m[other + AR_TYPE]);
+      if (m[record + TR_NAME] === name) {
+        const first: u64 = m[other + AR_AT];
+        try rejectField(ref m, at, name, first, false);
+      }
+    }
+    advance(ref m);
+    const type: u64 = try newType(ref m, TR_PARAMETER);
+    const record: u64 = typeRecord(m, type);
+    m[record + TR_NAME] = name;
+    m[record + TR_AT] = at;
+    m[record + TR_OPEN] = 1;
+    if (peek(m) === KW_EXTENDS) {
+      advance(ref m);
+      const token: u64 = m[G_TOKEN];
+      const limited: u64 = try parseLimit(ref m, type);
+      if (!ofFunction && (limited === LIMITED_ERROR || limited === LIMITED_EFFECT)) {
+        m[G_TOKEN] = token;
+        try rejectToken(ref m, 302, "only a type parameter of a function can extend %1k", 0);
+      }
+      m[record + TR_LIMIT] = limited;
+      m[record + TR_OPEN] = limited === LIMITED_ERROR || limited === LIMITED_EFFECT ? 0 : 1; // these are never replaced
+    }
+    last = try appendType(ref m, to, last, type, at);
+    try bindName(ref m, name, type);
+  }
+  try expectClose(ref m);
+}
+
+function parseLimit(m: ref u64[], type: u64): u64 throws Rejected | Limit {
+  if (peek(m) === P_LBRACE) {
+    const first: u64 = m[G_TOKEN];
+    try parseMembers(ref m, type);
+    const record: u64 = typeRecord(m, type);
+    m[record + TR_FIRST] = first;
+    m[record + TR_LAST] = m[G_TOKEN];
+    return LIMITED_FIELDS;
+  }
+  const kind: u64 = peek(m);
+  const name: u64 = m[m[G_TOKEN] + T_VALUE];
+  if (kind === KW_ERROR) {
+    advance(ref m);
+    return LIMITED_ERROR;
+  }
+  const limited: u64 = kind !== K_NAME || name < W_EQUAL || name > W_EFFECT ? 0
+    : name === W_EFFECT ? LIMITED_EFFECT : name - W_EQUAL + LIMITED_EQUAL;
+  if (limited === 0) {
+    if (kind !== K_NAME && !isScalar(kind) && kind !== KW_STRING) {
+      try syntaxError(ref m, "a limit");
+    }
+    try rejectToken(ref m, 302, "%1k is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Error`, `Effect` or fields, as in `{ id: u32 }`", 0);
+  }
+  advance(ref m);
+  return limited;
+}
+
+// The end of < types >, where >> counts as two.
+function expectClose(m: ref u64[]): void throws Rejected {
+  if (peek(m) === P_SHR) {
+    m[G_HALF] = m[G_HALF] ^ 1;
+    if (m[G_HALF] === 0) {
+      advance(ref m);
+    }
+    return;
+  }
+  try expect(ref m, P_GT);
+}
+
+// The name stands for this type from here to release.
+function bindName(m: ref u64[], name: u64, type: u64): void throws Limit {
+  const binding: u64 = try take(ref m, BD_SIZE);
+  const entry: u64 = m[G_NAMES] + name * NM_SIZE;
+  m[binding + BD_NEXT] = m[G_BINDINGS];
+  m[binding + BD_NAME] = name;
+  m[binding + BD_TYPE] = type;
+  m[binding + BD_BEFORE] = m[entry + NM_TYPE];
+  m[binding + BD_DECLARED] = m[entry + NM_DECLARED];
+  m[entry + NM_TYPE] = type;
+  m[entry + NM_DECLARED] = 0;
+  m[G_BINDINGS] = binding;
+}
+
+function release(m: ref u64[], until: u64): void {
+  while (m[G_BINDINGS] !== until) {
+    const binding: u64 = m[G_BINDINGS];
+    const entry: u64 = m[G_NAMES] + m[binding + BD_NAME] * NM_SIZE;
+    m[entry + NM_TYPE] = m[binding + BD_BEFORE];
+    m[entry + NM_DECLARED] = m[binding + BD_DECLARED];
+    m[G_BINDINGS] = m[binding + BD_NEXT];
+  }
+}
+
+// The type that a type parameter with this name stands for here, or 0.
+function boundType(m: ref readonly u64[], name: u64): u64 {
+  let binding: u64 = m[G_BINDINGS];
+  while (binding !== 0 && m[binding + BD_NAME] !== name) {
+    binding = m[binding + BD_NEXT];
+  }
+  return binding === 0 ? 0 : m[binding + BD_TYPE];
+}
+
+// A type parameter that stands for errors, or for effects, is not a type.
+function stands(m: ref readonly u64[], type: u64, limited: u64): boolean {
+  return isParameter(m, type) && m[typeRecord(m, type) + TR_LIMIT] === limited;
+}
+
+// ---------------------------------------------------------------- interfaces
+
+function parseInterface(m: ref u64[]): void throws Rejected | Limit {
+  if (peek(m) === KW_EXPORT) {
+    advance(ref m);
+  }
+  advance(ref m);
+  if (peek(m) !== K_NAME) {
+    try syntaxError(ref m, "the name of the interface");
+  }
+  const start: u64 = m[G_TOKEN];
+  const symbol: u64 = try declareGlobal(ref m, SY_TYPE);
+  const after: u64 = m[G_TOKEN];
+  m[G_TOKEN] = start;
+  const type: u64 = try interfaceType(ref m);
+  m[G_TOKEN] = after;
+  const record: u64 = typeRecord(m, type);
+  m[symbol + Y_TYPE] = type;
+  m[record + TR_DECLARED] = 1;
+  const bindings: u64 = m[G_BINDINGS];
+  if (peek(m) === P_LT) {
+    m[record + TR_OPEN] = 1;
+    try parseTypeParameters(ref m, record + TR_PARAMETERS, false);
+  }
+  try parseMembers(ref m, type);
+  release(ref m, bindings);
+}
+
+// { fields } of an interface, of a case of a union or of a limit.
+function parseMembers(m: ref u64[], type: u64): void throws Rejected | Limit {
+  const record: u64 = typeRecord(m, type);
+  try expect(ref m, P_LBRACE);
+  let last: u64 = 0;
+  while (peek(m) !== P_RBRACE) {
+    const field: u64 = try take(ref m, FD_SIZE);
+    if (peek(m) === KW_READONLY && peekNext(m) !== P_COLON && peekNext(m) !== P_QUESTION) {
+      m[field + FD_READONLY] = 1;
+      advance(ref m);
+    }
+    const isError: boolean = m[record + TR_LIMIT] === LIMITED_ERROR;
+    if (isError && m[field + FD_READONLY] === 0) {
+      try rejectExpected(ref m, "%2p", KW_READONLY);
+    }
+    const start: u64 = m[G_TOKEN];
+    const name: u64 = try memberName(ref m);
+    const at: u64 = m[start + T_AT];
+    const known: u64 = fieldNamed(m, type, name);
+    if (known !== 0) {
+      const line: u64 = m[known + FD_AT];
+      try rejectField(ref m, at, name, line, false);
+    }
+    m[field + FD_NAME] = name;
+    m[field + FD_AT] = at;
+    if (isError && name === W_KIND) {
+      try reject(ref m, 202, at, "%1n is already the name of what tells the errors apart", name, 0, 0);
+    }
+    const optional: boolean = peek(m) === P_QUESTION;
+    if (optional && !isError) {
+      advance(ref m);
+      m[field + FD_OPTIONAL] = 1;
+    }
+    try expect(ref m, P_COLON);
+    const first: u64 = m[G_TOKEN];
+    if (peek(m) === K_STRING && !isError) {
+      if (m[field + FD_READONLY] === 0 || optional) {
+        m[G_TOKEN] = start;
+        try rejectToken(ref m, 314, optional ? "%1k has a text as its type, so it cannot be optional"
+          : "%1k has a text as its type, so it must be `readonly`", 0);
+      }
+      const text: u64 = m[first + T_FLAG] >> 8;
+      const literal: u64 = try singleLiteral(ref m, text);
+      m[field + FD_TYPE] = literal;
+      advance(ref m);
+    } else {
+      let fieldType: u64 = try parseType(ref m);
+      if (isLinear(fieldType)) {
+        m[G_TOKEN] = first;
+        try rejectToken(ref m, 302, "found %1k, but a field cannot be `own` or `ref`", 0);
+      }
+      if (optional) {
+        if (isNullable(fieldType)) {
+          m[G_TOKEN] = first;
+          try rejectToken(ref m, 302, "an optional field already accepts `null`, so its type cannot say it", 0);
+        }
+        fieldType = try nullableAt(ref m, fieldType, first);
+      }
+      m[field + FD_TYPE] = fieldType;
+    }
+    if (last === 0) {
+      m[record + TR_FIELDS] = field;
+    } else {
+      m[last + FD_NEXT] = field;
+    }
+    last = field;
+    if (peek(m) !== P_SEMICOLON && peek(m) !== P_RBRACE) {
+      try rejectExpected(ref m, "%2p", P_SEMICOLON);
+    }
+    if (peek(m) === P_SEMICOLON) {
+      advance(ref m);
+    }
+  }
+  advance(ref m);
+}
+
+const NULL_TWICE: string = "%1t extends `Nullable`, so it may already include `null`, and adding it would mix the two";
+
+// T | null, written at a token. A type parameter with the limit Nullable cannot have it.
+function nullableAt(m: ref u64[], type: u64, token: u64): u64 throws Rejected {
+  if (stands(m, type, LIMITED_NULLABLE) && m[G_IN_LIBRARY] === 0) {
+    const at: u64 = m[token + T_AT];
+    try reject(ref m, 302, at, NULL_TWICE, type, 0, 0);
+  }
+  return withNull(type);
+}
+
+// ---------------------------------------------------------------- type
+
+// [export] type Name<...> = ... ;  The declaration may have been read by an earlier use.
+function parseTypeDeclaration(m: ref u64[]): void throws Rejected | Limit {
+  if (peek(m) === KW_EXPORT) {
+    advance(ref m);
+  }
+  advance(ref m);
+  const start: u64 = m[G_TOKEN];
+  const symbol: u64 = try declareGlobal(ref m, SY_TYPE);
+  const entry: u64 = m[G_NAMES] + m[symbol + Y_NAME] * NM_SIZE;
+  if (m[entry + NM_DECLARED] === start) {
+    m[G_TOKEN] = start;
+    try readDeclaration(ref m);
+  } else {
+    while (m[G_TOKEN] < m[entry + NM_DECLARED]) { // read already, up to there
+      advance(ref m);
+    }
+  }
+  m[symbol + Y_TYPE] = m[entry + NM_TYPE];
+  try expect(ref m, P_SEMICOLON);
+}
+
+// Reads the declaration whose name is the current token, up to its semicolon.
+function readDeclaration(m: ref u64[]): void throws Rejected | Limit {
+  const start: u64 = m[G_TOKEN];
+  const name: u64 = m[start + T_VALUE];
+  const entry: u64 = m[G_NAMES] + name * NM_SIZE;
+  m[entry + NM_DECLARED] = READING;
+  advance(ref m);
+  const bindings: u64 = m[G_BINDINGS];
+  const kept: u64 = try take(ref m, 1);
+  const generic: boolean = peek(m) === P_LT;
+  let type: u64 = 0;
+  if (generic) {
+    type = try newType(ref m, TR_NAMED);
+    const record: u64 = typeRecord(m, type);
+    m[record + TR_NAME] = name;
+    m[record + TR_AT] = m[start + T_AT];
+    m[record + TR_DECLARED] = 1;
+    m[record + TR_OPEN] = 1;
+    m[record + TR_ARITY] = countParameters(m, m[G_TOKEN]);
+    m[entry + NM_TYPE] = type;
+    try parseTypeParameters(ref m, kept, false);
+    m[record + TR_PARAMETERS] = m[kept];
+  }
+  try expect(ref m, P_ASSIGN);
+  m[G_SKIPPED] = 0;
+  const first: u64 = m[G_TOKEN];
+  const next: u64 = skipType(ref m, first, 0);
+  if (peek(m) === K_STRING || (peek(m) === P_BAR && peekNext(m) === K_STRING)) {
+    type = try declaredType(ref m, start, type, TR_LITERALS);
+    try parseLiterals(ref m, type);
+  } else if (peek(m) === P_BAR || peek(m) === P_LBRACE || (next !== 0 && m[next] === P_BAR)) {
+    type = try declaredType(ref m, start, type, TR_UNION);
+    try parseUnion(ref m, type);
+  } else {
+    const other: u64 = try parseType(ref m);
+    if (isLinear(other)) {
+      m[G_TOKEN] = first;
+      try rejectToken(ref m, 302, "found %1k, but only a parameter or variable can be `own` or `ref`", 0);
+    }
+    if (generic) {
+      m[typeRecord(m, type) + TR_ALIAS] = other;
+    } else {
+      m[entry + NM_TYPE] = other;
+    }
+  }
+  if (peek(m) !== P_SEMICOLON) {
+    try expect(ref m, P_SEMICOLON);
+  }
+  release(ref m, bindings);
+  m[entry + NM_DECLARED] = m[G_TOKEN];
+}
+
+// The type with a name of its own that the declaration at this token makes.
+function declaredType(m: ref u64[], start: u64, known: u64, kind: u64): u64 throws Limit {
+  const type: u64 = known !== 0 ? known : try newType(ref m, kind);
+  const record: u64 = typeRecord(m, type);
+  m[record + TR_KIND] = kind;
+  m[record + TR_NAME] = m[start + T_VALUE];
+  m[record + TR_AT] = m[start + T_AT];
+  m[record + TR_DECLARED] = 1;
+  m[m[G_NAMES] + m[start + T_VALUE] * NM_SIZE + NM_TYPE] = type;
+  return type;
+}
+
+// Adds a case at the end. Returns it.
+function appendCase(m: ref u64[], record: u64, last: u64, name: u64, type: u64, at: u64): u64 throws Limit {
+  const added: u64 = try take(ref m, CS_SIZE);
+  m[added + CS_NAME] = name;
+  m[added + CS_TYPE] = type;
+  m[added + CS_AT] = at;
+  m[record + TR_COUNT] += 1;
+  if (last === 0) {
+    m[record + TR_CASES] = added;
+  } else {
+    m[last + CS_NEXT] = added;
+  }
+  return added;
+}
+
+function parseLiterals(m: ref u64[], type: u64): void throws Rejected | Limit {
+  const record: u64 = typeRecord(m, type);
+  let last: u64 = 0;
+  if (peek(m) === P_BAR) {
+    advance(ref m);
+  }
+  while (true) {
+    if (peek(m) !== K_STRING) {
+      try syntaxError(ref m, "a string");
+    }
+    const token: u64 = m[G_TOKEN];
+    const name: u64 = m[token + T_FLAG] >> 8;
+    const at: u64 = m[token + T_AT];
+    if (caseNamed(m, type, name) !== 0) {
+      const pos: u64 = m[token + T_POS];
+      const length: u64 = m[token + T_LEN];
+      try reject(ref m, 313, at, "%1s is already in this type", pos, length, 0);
+    }
+    last = try appendCase(ref m, record, last, name, 0, at);
+    advance(ref m);
+    if (peek(m) !== P_BAR) {
+      return;
+    }
+    advance(ref m);
+  }
+}
+
+// The type whose only value is this text.
+function singleLiteral(m: ref u64[], name: u64): u64 throws Limit {
+  for (let i: u64 = m[G_TYPE_COUNT]; i > 0; i--) {
+    const other: u64 = m[m[G_TYPES] + i];
+    if (m[other + TR_KIND] === TR_LITERALS && m[other + TR_NAME] === 0 && m[other + TR_COUNT] === 1
+      && m[m[other + TR_CASES] + CS_NAME] === name) {
+      return i * TY_MANAGED;
+    }
+  }
+  const type: u64 = try newType(ref m, TR_LITERALS);
+  const record: u64 = typeRecord(m, type);
+  try appendCase(ref m, record, 0, name, 0, 0);
+  return type;
+}
+
+function parseUnion(m: ref u64[], type: u64): void throws Rejected | Limit {
+  const record: u64 = typeRecord(m, type);
+  let last: u64 = 0;
+  if (peek(m) === P_BAR) {
+    advance(ref m);
+  }
+  while (true) {
+    const first: u64 = m[G_TOKEN];
+    const at: u64 = m[first + T_AT];
+    let inner: u64 = 0;
+    if (peek(m) === P_LBRACE) {
+      inner = try newType(ref m, TR_INTERFACE);
+      const made: u64 = typeRecord(m, inner);
+      m[made + TR_DECLARED] = 1;
+      m[made + TR_OPEN] = m[record + TR_OPEN];
+      try deeper(ref m);
+      try parseMembers(ref m, inner);
+      m[G_DEPTH] -= 1;
+      m[made + TR_FIRST] = first;
+      m[made + TR_LAST] = m[G_TOKEN];
+    } else {
+      if (peek(m) !== K_NAME && peek(m) !== KW_NULL && peek(m) !== KW_STRING && !isScalar(peek(m))) {
+        try syntaxError(ref m, "an interface or `{`");
+      }
+      if (peek(m) === K_NAME) {
+        inner = try parseNamed(ref m);
+      }
+      if (inner === 0 || !isInterface(m, inner) || (peek(m) !== P_BAR && peek(m) !== P_SEMICOLON)) {
+        m[G_TOKEN] = first;
+        try rejectToken(ref m, 314, "%1k cannot be a case of a union: only interfaces and objects written here can", 0);
+      }
+    }
+    last = try appendCase(ref m, record, last, 0, inner, at);
+    if (peek(m) !== P_BAR) {
+      break;
+    }
+    advance(ref m);
+  }
+  if (m[record + TR_COUNT] < 2) {
+    try syntaxError(ref m, "`|` and another case");
+  }
+}
+
+// ---------------------------------------------------------------- uses of types
+
+function parseType(m: ref u64[]): u64 throws Rejected | Limit {
+  let mode: u64 = TY_OWN;
+  if (peek(m) === KW_REF) {
+    mode = TY_REF;
+    if (peekNext(m) === KW_READONLY) {
+      mode = TY_READONLY;
+      advance(ref m);
+    }
+  } else if (peek(m) !== KW_OWN) {
+    return try parseMaybeNull(ref m);
+  }
+  advance(ref m);
+  const element: u64 = try parseScalar(ref m);
+  try expect(ref m, P_LBRACKET);
+  try expect(ref m, P_RBRACKET);
+  return mode | element;
+}
+
+// [readonly] base [] ... [| null]
+function parseMaybeNull(m: ref u64[]): u64 throws Rejected | Limit {
+  const readable: boolean = peek(m) === KW_READONLY;
+  const start: u64 = m[G_TOKEN];
+  if (readable) {
+    advance(ref m);
+  }
+  const first: u64 = m[G_TOKEN];
+  let type: u64 = 0;
+  if (peek(m) === KW_STRING) {
+    advance(ref m);
+    type = TY_STRING;
+  } else if (peek(m) === K_NAME) {
+    type = try parseNamed(ref m);
+  } else if (peek(m) === P_LPAREN && opensParameters(m, first)) {
+    if (readable) {
+      try syntaxError(ref m, "an array, `Map` or `Set`, because a function cannot be `readonly`");
+    }
+    return try parseFunctionType(ref m);
+  } else if (peek(m) === P_LPAREN) {
+    try deeper(ref m);
+    advance(ref m);
+    type = try parseMaybeNull(ref m);
+    try expect(ref m, P_RPAREN);
+    m[G_DEPTH] -= 1;
+  } else {
+    type = try parseScalar(ref m);
+  }
+  if (readable && peek(m) !== P_LBRACKET) {
+    if (isNullable(type) || !isCollection(m, type)) {
+      try syntaxError(ref m, "`[`, because only arrays, `Map` and `Set` can be `readonly`");
+    }
+    const record: u64 = typeRecord(m, type);
+    const key: u64 = m[record + TR_ELEMENT];
+    const value: u64 = m[record + TR_VALUES];
+    type = try collectionType(ref m, key, value, 1);
+  }
+  while (peek(m) === P_LBRACKET) {
+    advance(ref m);
+    try expect(ref m, P_RBRACKET);
+    const last: boolean = peek(m) !== P_LBRACKET;
+    type = try arrayType(ref m, type, readable && last ? 1 : 0);
+  }
+  if (peek(m) === P_BAR && peekNext(m) === KW_NULL) {
+    const after: u64 = m[G_TOKEN];
+    type = try nullableAt(ref m, type, start);
+    m[G_TOKEN] = after + 2 * T_SIZE;
+  } else if (peek(m) === P_BAR) {
+    advance(ref m);
+    try expect(ref m, KW_NULL);
+  }
+  return type;
+}
+
+// Name or Name<types>. The current token is a name.
+function parseNamed(m: ref u64[]): u64 throws Rejected | Limit {
+  const token: u64 = m[G_TOKEN];
+  const name: u64 = m[token + T_VALUE];
+  const at: u64 = m[token + T_AT];
+  const entry: u64 = m[G_NAMES] + name * NM_SIZE;
+  if (m[entry + NM_DECLARED] === READING && m[entry + NM_TYPE] === 0) {
+    try rejectToken(ref m, 318, "%1k is another name for a type that contains %1k itself", 0);
+  }
+  if (m[entry + NM_DECLARED] !== 0 && m[entry + NM_DECLARED] !== READING && m[entry + NM_TYPE] === 0) { // not read yet
+    const half: u64 = m[G_HALF];
+    m[G_HALF] = 0;
+    m[G_TOKEN] = m[entry + NM_DECLARED];
+    try deeper(ref m);
+    const bindings: u64 = m[G_BINDINGS]; // of another declaration, whose names mean nothing there
+    const outer: u64 = try hideBindings(ref m);
+    try readDeclaration(ref m);
+    m[G_BINDINGS] = bindings;
+    showBindings(ref m, outer);
+    m[G_DEPTH] -= 1;
+    m[G_HALF] = half;
+    m[G_TOKEN] = token;
+  }
+  if (m[entry + NM_TYPE] === 0 && (name === W_MAP_TYPE || name === W_SET_TYPE)) {
+    advance(ref m);
+    const list: u64 = try take(ref m, 1);
+    const count: u64 = try parseTypeArguments(ref m, list);
+    try countTypes(ref m, token, count, name === W_MAP_TYPE ? 2 : 1);
+    const types: u64 = m[list];
+    return try collectionOf(ref m, name, types);
+  }
+  if (m[entry + NM_TYPE] === 0 && peekNext(m) === P_LT) {
+    try rejectToken(ref m, 201, "%1k is not declared", 0);
+  }
+  const type: u64 = try interfaceType(ref m);
+  advance(ref m);
+  if (!isManaged(type) || isNullable(type)) {
+    if (peek(m) === P_LT) {
+      try countTypes(ref m, token, 1, 0);
+    }
+    return type;
+  }
+  if (stands(m, type, LIMITED_ERROR) || stands(m, type, LIMITED_EFFECT)) {
+    const errors: boolean = stands(m, type, LIMITED_ERROR);
+    m[G_TOKEN] = token;
+    try rejectToken(ref m, 302, errors ? "%1k stands for errors, so it can only come after `throws`"
+      : "%1k stands for effects, so it can only come after `uses`", 0);
+  }
+  const arity: u64 = m[typeRecord(m, type) + TR_ARITY];
+  if (arity === 0 && peek(m) !== P_LT) {
+    return type;
+  }
+  const list: u64 = try take(ref m, 1);
+  const count: u64 = try parseTypeArguments(ref m, list);
+  try countTypes(ref m, token, count, arity);
+  const arguments: u64 = m[list];
+  return try instanceOf(ref m, type, arguments, at);
+}
+
+// While another declaration is read, the parameters of this one are not in scope.
+function hideBindings(m: ref u64[]): u64 throws Limit {
+  let hidden: u64 = 0;
+  for (let binding: u64 = m[G_BINDINGS]; binding !== 0; binding = m[binding + BD_NEXT]) {
+    const entry: u64 = m[G_NAMES] + m[binding + BD_NAME] * NM_SIZE;
+    const kept: u64 = try take(ref m, BD_SIZE);
+    m[kept + BD_NEXT] = hidden;
+    m[kept + BD_NAME] = m[binding + BD_NAME];
+    m[kept + BD_TYPE] = m[entry + NM_TYPE];
+    m[kept + BD_DECLARED] = m[entry + NM_DECLARED];
+    hidden = kept;
+    m[entry + NM_TYPE] = m[binding + BD_BEFORE];
+    m[entry + NM_DECLARED] = m[binding + BD_DECLARED];
+  }
+  m[G_BINDINGS] = 0;
+  return hidden;
+}
+
+function showBindings(m: ref u64[], hidden: u64): void {
+  for (let kept: u64 = hidden; kept !== 0; kept = m[kept + BD_NEXT]) {
+    const entry: u64 = m[G_NAMES] + m[kept + BD_NAME] * NM_SIZE;
+    const binding: u64 = bindingOf(m, m[kept + BD_NAME]);
+    m[binding + BD_BEFORE] = m[entry + NM_TYPE]; // it may have been read just now
+    m[binding + BD_DECLARED] = m[entry + NM_DECLARED];
+    m[entry + NM_TYPE] = m[kept + BD_TYPE];
+    m[entry + NM_DECLARED] = m[kept + BD_DECLARED];
+  }
+}
+
+function bindingOf(m: ref readonly u64[], name: u64): u64 {
+  let binding: u64 = m[G_BINDINGS];
+  while (m[binding + BD_NAME] !== name) {
+    binding = m[binding + BD_NEXT];
+  }
+  return binding;
+}
+
+// < types > into a list, and how many there are. 0 without the <.
+function parseTypeArguments(m: ref u64[], list: u64): u64 throws Rejected | Limit {
+  let count: u64 = 0;
+  let last: u64 = 0;
+  if (peek(m) !== P_LT) {
+    return 0;
+  }
+  try deeper(ref m);
+  while (count === 0 || peek(m) === P_COMMA) {
+    advance(ref m);
+    const first: u64 = m[G_TOKEN];
+    const at: u64 = m[first + T_AT];
+    if (peek(m) === KW_VOID) {
+      try rejectToken(ref m, 302, "%1k cannot be the type of a value here", 0);
+    }
+    const type: u64 = try parseType(ref m);
+    if (isLinear(type)) {
+      m[G_TOKEN] = first;
+      try rejectToken(ref m, 302, "found %1k, but %2t cannot be given to a type parameter", type);
+    }
+    last = try appendType(ref m, list, last, type, at);
+    count++;
+  }
+  try expectClose(ref m);
+  m[G_DEPTH] -= 1;
+  return count;
+}
+
+function countTypes(m: ref u64[], token: u64, found: u64, expected: u64): void throws Rejected {
+  if (found !== expected) {
+    const at: u64 = m[token + T_AT];
+    try reject(ref m, 305, at, expected === 0 ? "%1k takes no types" : expected === 1 ? "%1k takes 1 type, found %3d"
+      : "%1k takes %2d types, found %3d", token, expected, found);
+  }
+}
+
+// (parameters) => result [throws] [uses]
+function parseFunctionType(m: ref u64[]): u64 throws Rejected | Limit {
+  const f: u64 = try take(ref m, F_SIZE);
+  const start: u64 = m[G_TOKEN];
+  try deeper(ref m);
+  m[f + F_AT] = m[start + T_AT];
+  m[f + F_KIND] = FUNCTION_TYPE;
+  m[f + F_HAS_THROWS] = 1; // what is not written does not happen
+  m[f + F_HAS_USES] = 1;
+  try expect(ref m, P_LPAREN);
+  while (peek(m) !== P_RPAREN) {
+    try parseParameter(ref m, f, false);
+    if (peek(m) !== P_COMMA) {
+      break;
+    }
+    advance(ref m);
+  }
+  try expect(ref m, P_RPAREN);
+  try expect(ref m, P_ARROW);
+  if (peek(m) === KW_VOID) {
+    advance(ref m);
+  } else {
+    const first: u64 = m[G_TOKEN];
+    const result: u64 = try parseType(ref m);
+    if (isLinear(result)) {
+      m[G_TOKEN] = first;
+      try rejectToken(ref m, 302, "found %1k, but a function kept as a value cannot return %2t", result);
+    }
+    m[f + F_RESULT] = result;
+  }
+  if (peek(m) === KW_THROWS) {
+    try parseThrows(ref m, f);
+  }
+  if (peek(m) === KW_USES) {
+    try parseUses(ref m, f);
+  }
+  m[G_DEPTH] -= 1;
+  return try functionType(ref m, f);
+}
+
+function isScalar(kind: u64): boolean {
+  return kind === KW_NUMBER || (kind > KEYWORD && kind <= KEYWORD + TY_BOOLEAN);
+}
+
+function parseScalar(m: ref u64[]): u64 throws Rejected {
+  const kind: u64 = peek(m);
+  if (kind === KW_NUMBER) {
+    advance(ref m);
+    return TY_F64;
+  }
+  if (kind === KW_ANY && m[G_IN_LIBRARY] !== 0) {
+    advance(ref m);
+    return TY_ANYTHING;
+  }
+  if (!isScalar(kind)) {
+    try syntaxError(ref m, "a type of number or `boolean`");
+  }
+  advance(ref m);
+  return kind - KEYWORD;
+}

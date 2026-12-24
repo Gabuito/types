@@ -45,6 +45,8 @@ managed:
         ENTRY   input_fill
         ENTRY   input_line
         ENTRY   input_take
+        ENTRY   hash_number
+        ENTRY   hash_text
         align   8, db 0xcc
 %if ($ - managed) != (MANAGED_CODE + MANAGED_FUNCTIONS)*8
   %error "managed entry table does not match layout.inc"
@@ -52,3 +54,4 @@ managed:
 
 %include "heap.inc"
 %include "text.inc"
+%include "hash.inc"

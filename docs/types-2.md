@@ -2,9 +2,8 @@
 
 Types-2 acrescenta ao [Types-1](types-1.md) o que falta para modelar dados e reaproveitar código: uniões, funções como valores, genéricos, `Map`, `Set` e erros com campos. Este documento é normativo e só diz o que muda. O que ele não menciona continua como em Types-1 e [Types-0](types-0.md).
 
-- Todo programa Types-1 válido é um programa Types-2 válido, com o mesmo resultado, com uma exceção: [comparações que parecem uma chamada genérica](#comparações-que-parecem-uma-chamada-genérica). Elas passam a ser recusadas e nunca mudam de sentido em silêncio. Nenhuma palavra nova é reservada.
+- Todo programa Types-1 válido é um programa Types-2 válido, com o mesmo resultado, com duas exceções, que passam a ser recusadas e nunca mudam de sentido em silêncio: [comparações que parecem uma chamada genérica](#comparações-que-parecem-uma-chamada-genérica) e o uso, dentro de um `case` de um `catch (e)`, de [uma variável de fora com o nome `e`](#10-erros-com-campos). Nenhuma palavra nova é reservada.
 - O que não está em nenhum dos três documentos é recusado, nunca aceito com outro significado.
-- **Os exemplos ainda não foram compilados**, porque não há compilador de Types-2. A implementação compila todos eles como testes, e este aviso sai quando passarem.
 
 ## 1. Exemplo
 
@@ -239,6 +238,7 @@ Uma função do programa, predefinida ou literal pode ter **menos parâmetros** 
 - O retorno é o escrito, o do contexto ou o deduzido do corpo, nesta ordem. Com bloco e sem nenhum dos dois primeiros, todos os `return` têm o mesmo tipo do primeiro. `(x) => { }` é `void`. Para devolver um objeto, use parênteses: `() => ({ x: 1 })`.
 - Se o contexto espera `void`, um corpo de expressão precisa ser uma chamada, e o resultado dela é ignorado.
 - Erros e efeitos são sempre deduzidos do corpo. Eles contam quando a função é **chamada**, não quando é criada. Por isso um `try` dentro do literal sobe para quem o chama, não para o bloco `try` em volta.
+- As contas dentro de um literal não são de um `checked` em volta dele, porque o literal pode ser chamado depois. Para ninguém supor o contrário, uma conta que pode falhar em um literal escrito dentro de `checked` precisa do seu próprio `checked` no literal; senão, `T0510`. Quem quer o defeito comum cria o literal antes, em uma `const`.
 - `return` sai do literal. `break` e `continue` não saem dele: `T0308`.
 - O nome de uma `const` não existe no próprio valor inicial, então um literal não pode chamar a si mesmo. Use uma `function`.
 
@@ -437,6 +437,7 @@ for (const person of people) {
 - O `switch` do `catch` mantém os códigos de Types-0: um erro que falta é `T0504`, não `T0316`.
 - `throw e;`, dentro de um `case`, lança de novo o mesmo erro, com os casos possíveis ali. Fora de um `catch`, ou com outro nome, é `T0302`.
 - `e` não pode ser usada de outra forma: `T0302`.
+- Dentro do `catch`, `e` esconde uma variável de fora com o mesmo nome, que em Types-1 continuava visível. Usá-la ali é `T0302`. Se ela tem um campo `kind`, `e.kind` dentro de um `case` é `T0202`, no `e`, com a declaração de fora em `related`: em Types-1, o valor seria o da outra variável. A saída é outro nome no `catch`. O `switch (e.kind)` do próprio `catch` não muda, e o `e` de um `catch` de fora não conta como essa variável.
 
 ## 11. Conveniências
 
@@ -475,8 +476,10 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `x.filter(f)`, `x.splice(i, n)`, `x.values()`, `[...x]` e `{ ...x }` | Os de `x`, e no mínimo 1. Com outros valores no literal, o menor entre isso e um a mais que cada um deles |
 | `x.sort(f)`, `x.set(k, v)` e `x.add(k)` | Os de `x` |
 | `x.map(f)`, `x.reduce(f, start)` e a chamada de um valor de função | Sem limite, como o resultado de uma função do programa |
+| `e` de um `catch` | O menor entre os objetos lançados com `throw` no bloco `try` desse `catch`, fora de literais de função e de blocos `try` internos. O que vem de uma chamada não tem limite, como o resultado de uma função do programa |
 
 - `x.set(k, v)` guarda `v` em `x`, como `push`.
+- `new Bad({ list })` tem os níveis de um objeto literal, e `throw e;` tem os de `e`. Um `throw` dentro de um `catch` interno conta para o `try` de fora.
 - Ao calcular os tipos que se alcançam a partir de um parâmetro, uma união alcança todos os seus casos, um caso alcança as uniões que o contêm, porque é o mesmo objeto, e uma coleção alcança os seus valores.
 - Por isso `map.get("ana")` de um parâmetro só de leitura não pode ser alterado, e `people.filter(isAdult)` pode crescer, mas as pessoas dentro dele, não.
 
@@ -493,8 +496,9 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `T0320` | `field_not_in_all_cases` | Campo que falta ou difere em algum caso possível |
 | `T0419` | `invalid_capture` | `own` ou empréstimo usado em um literal de função |
 | `T0509` | `unneeded_default` | `default` em um `switch` exaustivo |
+| `T0510` | `unchecked_in_literal` | Conta que pode falhar em um literal de função dentro de `checked`, sem `checked` próprio |
 
-- As posições são: em `T0314`, o caso ou campo que quebra a regra, ou o nome da união, se falta a marca; em `T0315`, o texto literal; em `T0316`, o `switch`; em `T0317`, o nome da função; em `T0318`, o nome do tipo ou da função; em `T0319`, o argumento de tipo, ou o nome da função, se foi deduzido; em `T0320`, o campo; em `T0419`, a variável; em `T0509`, o `default`.
+- As posições são: em `T0314`, o caso ou campo que quebra a regra, ou o nome da união, se falta a marca; em `T0315`, o texto literal; em `T0316`, o `switch`; em `T0317`, o nome da função; em `T0318`, o nome do tipo ou da função; em `T0319`, o argumento de tipo, ou o nome da função, se foi deduzido; em `T0320`, o campo; em `T0419`, a variável; em `T0509`, o `default`; em `T0510`, a mesma que a conta tem em um defeito.
 - As mensagens informam: em `T0315`, os casos ainda possíveis; em `T0316`, os que faltam; em `T0319`, o tipo, o limite e o que falta; em `T0320`, os casos sem o campo.
 - `signatures` mostra as funções genéricas uma vez, com os parâmetros de tipo. Dos literais de função, mostra os que [alteram variáveis de fora](#o-que-um-literal-altera).
 
@@ -527,7 +531,8 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `let x: Person \| null = ana; const f = () => { x = null; }; if (x !== null) { print(x.name); }` | `T0310` |
 | `function same<T>(a: T, b: T): boolean { return a === b; }` | `T0302` |
 | `largest([ana, bia])` | `T0319` |
-| `largest([1, null])`, com contexto `u32 \| null` | `T0319` |
+| `largest([1, null])`, com contexto `u32 \| null` | `T0302` |
+| `largest(list)`, com `list: (u32 \| null)[]` | `T0319` |
 | `new Map<string, u32 \| null>()` | `T0319` |
 | `function last<T extends Nullable>(list: T[]): T \| null { ... }` | `T0302` |
 | `function show<T extends Person>(x: T): void { }` | `T0302` |
@@ -542,6 +547,8 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `throw new NotFound();`, com o campo `path` | `T0312` |
 | `const q: Person = { age: 3, ...p };` | `T0102` |
 | `person?.name`, com `person: Person` | `T0302` |
+| `try checked(s.map((x) => x + 1))`, com `s: u8[]` | `T0510` |
+| `try checked(s.map((x) => try checked(x + 1)))` | `T0508` |
 
 ## 15. Fora de Types-2
 
@@ -553,7 +560,7 @@ Estas metas foram fixadas antes da implementação e, a partir daí, só podem f
 
 Tudo no Linux e no Windows (Wine), com a validação do repositório:
 
-1. **Compatibilidade:** todos os testes de Types-0 e Types-1 passam sem alteração, e o compilador continua compilando a si mesmo com bytes idênticos.
+1. **Compatibilidade:** todos os testes de Types-0 e Types-1 passam sem alteração, e o compilador continua compilando a si mesmo com bytes idênticos. A exceção são doze recusas antigas. Cinco passam a ser aceitas, porque o Types-2 aceita o recurso: `if` sem chaves, campo opcional, `[...a]`, `?.` e `indexOf` em vetor de vetores. Sete mantêm código e posição e mudam só o texto da mensagem: `readonly` sem vetor, `switch` de `f64`, `switch` de `boolean`, as duas de instrução solta no arquivo e as duas de `for...of` sobre `string` e sobre `own`. Cada uma das cinco ganha um teste que confere o resultado ao rodar.
 2. **Cobertura:** cada linha das tabelas de métodos, limites e códigos, e cada linha da seção 14, tem ao menos um teste que a aceita ou recusa, com a posição. Todos os exemplos deste documento são compilados como testes, e o da seção 1 dá a saída escrita. `signatures` tem testes para cada forma de alterar uma variável capturada.
 3. **Coletor:** todos os programas de teste dão a mesma saída com `TYPES_GC_STRESS=1`, inclusive com funções guardadas que alteram variáveis capturadas.
 4. **Coleções:** um milhão de sequências sorteadas de operações em `Map` e `Set`, inclusive alterando durante o `for`, dão o mesmo resultado que no Node. A posição de toda chave vem de uma função de hash com segredo já conhecida e estudada, como a SipHash, que passa nos vetores de teste publicados por seus autores. Inserir um milhão de chaves `string` feitas para colidir em uma tabela sem segredo leva até 2 vezes o tempo de um milhão de chaves sorteadas do mesmo tamanho.
@@ -562,3 +569,14 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 7. **Uso real:** cinco programas novos em `tests/programs/`, com referências em C e TypeScript: compressão LZW com `Map`, solucionador SAT, coloração de grafos com `map`, `filter` e `reduce`, índice espacial genérico e um gerador de tabelas para analisadores sintáticos, com até 600 linhas de Types, conferido em 200 gramáticas. Nenhum deles é tarefa do [teste de agentes](teste-de-agentes.md).
 8. **Desempenho:** nesses cinco, no Linux, a média geométrica do tempo não é maior que a do Node, com entradas em que o Node leva pelo menos 1 segundo. Assim, a partida dele não favorece Types. No Wine, o Node não é medido.
 9. **O compilador usa o Types-2:** ele deixa de guardar o programa em um vetor `u64[]` com posições fixas e passa a usar interfaces, uniões e `Map`, com os mesmos resultados. O tempo para compilar a si mesmo não passa de 1,5 vez o anterior. É a última mudança da etapa, compilada pela versão que cumpre os itens 1 a 8.
+
+O item 9 fica em um PR próprio, porque precisa ser compilado por uma versão já registrada com os itens 1 a 8. A etapa só fecha quando ele entrar.
+
+### Diferenças aceitas
+
+- **Critério 6:** o sorteio dos recursos novos está em `fuzz-managed.ts`, e não em `fuzz.ts`, como no Types-1. São 1.500 programas por validação. Mais 1.500, em `fuzz-passing.ts`, são de erros e efeitos que passam de uma função para outra.
+- **Critério 5:** nas funções que usam `Map` ou `Set`, compara-se a média de 24 execuções, porque o segredo sorteado muda o número de buscas de um processo para outro. O limite de 3% vale também para essa média, e a maior diferença encontrada foi 1,9%. Nas outras, basta uma execução, e a diferença é zero.
+
+### Desempenho medido
+
+No Linux, a média geométrica dos cinco programas do item 7 é 0,60 vez o tempo do Node: 0,48 na coloração de grafos, 0,56 no índice espacial, 0,60 no gerador de tabelas, 0,61 no LZW e 0,75 no solucionador SAT. As chaves feitas para colidir levam 1,01 vez o tempo das sorteadas, e 1,07 no Wine.

@@ -1,0 +1,599 @@
+// Gerador de tabelas LALR(1). Lê uma gramática, constrói os estados do analisador com os símbolos que
+// podem vir depois de cada regra, resolve os conflitos por precedência e analisa frases com a tabela.
+//
+//   %left + -            precedência, da menor para a maior: %left, %right ou %nonassoc
+//   soma -> soma + num | num      a primeira regra é a inicial, e uma alternativa pode ser vazia
+//   > num + num          uma frase para analisar
+//   ---                  começa outra gramática
+type Side = "none" | "left" | "right" | "never";
+
+type Action =
+  | { readonly kind: "shift"; readonly to: usize }
+  | { readonly kind: "reduce"; readonly production: usize }
+  | { readonly kind: "accept" }
+  | { readonly kind: "refuse" }; // por %nonassoc
+
+class BadGrammar extends Error {
+  readonly line: usize;
+  readonly reason: string;
+}
+
+interface Production {
+  readonly left: usize;
+  readonly right: usize[];
+}
+
+interface Mark { // de um símbolo com precedência
+  readonly level: u32;
+  readonly side: Side;
+}
+
+// O símbolo 0 é o fim da frase, e a produção 0 leva do símbolo que ninguém escreve ao inicial.
+interface Grammar {
+  readonly names: string[];
+  readonly places: Map<string, usize>;
+  readonly marks: (Mark | null)[];
+  readonly productions: Production[];
+  readonly byLeft: usize[][]; // as produções de cada símbolo, nenhuma se ele é terminal
+  readonly nullable: boolean[];
+  readonly first: u32[][]; // conjuntos de símbolos, um bit para cada
+}
+
+interface Item {
+  readonly production: usize;
+  readonly dot: usize; // quantos símbolos já vieram
+  readonly ahead: u32[]; // o que pode vir depois da produção inteira
+}
+
+interface State {
+  readonly kernel: Item[];
+  readonly moves: Map<usize, usize>; // para que estado vai com cada símbolo
+  waiting: boolean; // mudou, e os estados seguintes ainda não sabem
+}
+
+interface Table {
+  readonly states: usize;
+  readonly actions: Map<usize, Action>[]; // de cada estado, por terminal
+  readonly moves: Map<usize, usize>[];
+  readonly conflicts: string[];
+}
+
+interface Tree {
+  readonly name: string;
+  readonly children: Tree[];
+  readonly nodes: u32;
+  readonly depth: u32;
+}
+
+type Result = { readonly kind: "accepted"; readonly tree: Tree } | { readonly kind: "refused"; readonly at: usize; readonly expected: usize[] };
+
+// ---------------------------------------------------------------- conjuntos
+
+function emptySet(symbols: usize): u32[] {
+  return new Array<u32>(symbols / 32 + 1).fill(0);
+}
+
+function insert(ref set: u32[], symbol: usize): void {
+  set[symbol / 32] = set[symbol / 32] | (1 << u32(symbol % 32));
+}
+
+// Devolve se mudou.
+function unite(ref set: u32[], more: readonly u32[]): boolean {
+  let changed = false;
+  for (let i: usize = 0; i < set.length; i++) {
+    const both = set[i] | more[i];
+    if (both !== set[i]) {
+      set[i] = both;
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function members(set: readonly u32[]): usize[] {
+  const found: usize[] = [];
+  for (let word: usize = 0; word < set.length; word++) {
+    for (let rest = set[word]; rest !== 0; rest = rest & (rest - 1)) {
+      let bit: usize = 0;
+      while (((rest >> u32(bit)) & 1) === 0) {
+        bit++;
+      }
+      found.push(word * 32 + bit);
+    }
+  }
+  return found;
+}
+
+// ---------------------------------------------------------------- a gramática
+
+function wordsOf(text: string): string[] {
+  return text.split(" ").filter((word) => word !== "");
+}
+
+function placeOf(ref grammar: Grammar, name: string): usize {
+  const known = grammar.places.get(name);
+  if (known !== null) {
+    return known;
+  }
+  const place = grammar.names.length;
+  grammar.names.push(name);
+  grammar.places.set(name, place);
+  grammar.marks.push(null);
+  grammar.byLeft.push([]);
+  return place;
+}
+
+function sideOf(word: string): Side {
+  switch (word) {
+    case "%left":
+      return "left";
+    case "%right":
+      return "right";
+    case "%nonassoc":
+      return "never";
+    default:
+      return "none";
+  }
+}
+
+function addProduction(ref grammar: Grammar, left: usize, right: usize[]): void {
+  grammar.byLeft[left].push(grammar.productions.length);
+  grammar.productions.push({ left, right });
+}
+
+function readGrammar(lines: readonly string[], firstLine: usize): Grammar throws BadGrammar {
+  const grammar: Grammar = {
+    names: [], places: new Map<string, usize>(), marks: [], productions: [], byLeft: [], nullable: [], first: [],
+  };
+  placeOf(ref grammar, "$");
+  const start = placeOf(ref grammar, "$início");
+  let level: u32 = 0;
+  for (let i: usize = 0; i < lines.length; i++) {
+    const line = firstLine + i;
+    const words = wordsOf(lines[i]);
+    if (words.length === 0 || words[0] === ">") {
+      continue;
+    }
+    if (words.some((word) => word.startsWith("$"))) {
+      throw new BadGrammar({ line, reason: "um nome não pode começar com $" });
+    }
+    if (words[0].startsWith("%")) {
+      const side = sideOf(words[0]);
+      if (side === "none") {
+        throw new BadGrammar({ line, reason: `não conheço ${words[0]}` });
+      }
+      level++;
+      for (const word of words.slice(1)) {
+        grammar.marks[placeOf(ref grammar, word)] = { level, side };
+      }
+      continue;
+    }
+    if (words.length < 2 || words[1] !== "->") {
+      throw new BadGrammar({ line, reason: "falta ->" });
+    }
+    const left = placeOf(ref grammar, words[0]);
+    if (grammar.productions.length === 0) {
+      addProduction(ref grammar, start, [left]);
+    }
+    let right: usize[] = [];
+    for (const word of words.slice(2)) {
+      if (word === "|") {
+        addProduction(ref grammar, left, right);
+        right = [];
+      } else {
+        right.push(placeOf(ref grammar, word));
+      }
+    }
+    addProduction(ref grammar, left, right);
+  }
+  if (grammar.productions.length === 0) {
+    throw new BadGrammar({ line: firstLine, reason: "não há regras" });
+  }
+  findFirst(ref grammar);
+  return grammar;
+}
+
+function isTerminal(grammar: Grammar, symbol: usize): boolean {
+  return grammar.byLeft[symbol].length === 0;
+}
+
+// Que símbolos podem ser vazios, e com que terminais cada um pode começar.
+function findFirst(ref grammar: Grammar): void {
+  const count = grammar.names.length;
+  for (let symbol: usize = 0; symbol < count; symbol++) {
+    const set = emptySet(count);
+    if (isTerminal(grammar, symbol)) {
+      insert(ref set, symbol);
+    }
+    grammar.first.push(set);
+    grammar.nullable.push(false);
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const production of grammar.productions) {
+      const { left, right } = production;
+      if (addFirst(ref grammar.first[left], grammar, right, 0)) {
+        changed = true;
+      }
+      if (!grammar.nullable[left] && canVanish(grammar, right, 0)) {
+        grammar.nullable[left] = true;
+        changed = true;
+      }
+    }
+  }
+}
+
+function canVanish(grammar: Grammar, right: readonly usize[], from: usize): boolean {
+  for (let i = from; i < right.length; i++) {
+    if (!grammar.nullable[right[i]]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Junta os terminais com que estes símbolos podem começar. Devolve se mudou.
+function addFirst(ref set: u32[], grammar: Grammar, right: readonly usize[], from: usize): boolean {
+  let changed = false;
+  for (let i = from; i < right.length; i++) {
+    if (unite(ref set, grammar.first[right[i]])) {
+      changed = true;
+    }
+    if (!grammar.nullable[right[i]]) {
+      break;
+    }
+  }
+  return changed;
+}
+
+// ---------------------------------------------------------------- os estados
+
+// Os não terminais que podem começar aqui, e o que pode vir depois de cada um.
+function closure(grammar: Grammar, kernel: readonly Item[]): Map<usize, u32[]> {
+  const found = new Map<usize, u32[]>();
+  const pending: usize[] = [];
+  for (const item of kernel) {
+    const { production, dot, ahead } = item;
+    expect(ref found, ref pending, grammar, grammar.productions[production].right, dot, ahead);
+  }
+  while (true) {
+    const symbol = pending.pop();
+    if (symbol === null) {
+      return found;
+    }
+    const ahead = found.get(symbol) ?? [];
+    for (const production of grammar.byLeft[symbol]) {
+      expect(ref found, ref pending, grammar, grammar.productions[production].right, 0, ahead);
+    }
+  }
+}
+
+function expect(ref found: Map<usize, u32[]>, ref pending: usize[], grammar: Grammar, right: readonly usize[], dot: usize, ahead: readonly u32[]): void {
+  if (dot >= right.length || isTerminal(grammar, right[dot])) {
+    return;
+  }
+  const symbol = right[dot];
+  const known = found.get(symbol);
+  const set = known ?? emptySet(grammar.names.length);
+  if (known === null) {
+    found.set(symbol, set);
+  }
+  let changed = addFirst(ref set, grammar, right, dot + 1);
+  if (canVanish(grammar, right, dot + 1) && unite(ref set, ahead)) {
+    changed = true;
+  }
+  if (changed || known === null) {
+    pending.push(symbol);
+  }
+}
+
+function buildStates(grammar: Grammar): State[] {
+  const ahead = emptySet(grammar.names.length);
+  insert(ref ahead, 0);
+  const states: State[] = [{ kernel: [{ production: 0, dot: 0, ahead }], moves: new Map<usize, usize>(), waiting: true }];
+  const known = new Map<string, usize>();
+  const queue: usize[] = [0];
+  for (let i: usize = 0; i < queue.length; i++) {
+    const state = states[queue[i]];
+    state.waiting = false;
+    const targets = targetsOf(grammar, state);
+    for (const symbol of targets.keys().sort()) {
+      const items = targets.get(symbol) ?? [];
+      const to = state.moves.get(symbol) ?? stateFor(ref states, ref known, ref queue, items);
+      state.moves.set(symbol, to);
+      if (learn(ref states[to], items) && !states[to].waiting) {
+        states[to].waiting = true;
+        queue.push(to);
+      }
+    }
+  }
+  return states;
+}
+
+// Os itens a que cada símbolo leva.
+function targetsOf(grammar: Grammar, state: State): Map<usize, Item[]> {
+  const targets = new Map<usize, Item[]>();
+  for (const item of state.kernel) {
+    addTarget(ref targets, grammar, item.production, item.dot, item.ahead);
+  }
+  for (const [symbol, ahead] of closure(grammar, state.kernel)) {
+    for (const production of grammar.byLeft[symbol]) {
+      addTarget(ref targets, grammar, production, 0, ahead);
+    }
+  }
+  return targets;
+}
+
+function addTarget(ref targets: Map<usize, Item[]>, grammar: Grammar, production: usize, dot: usize, ahead: readonly u32[]): void {
+  const right = grammar.productions[production].right;
+  if (dot >= right.length) {
+    return;
+  }
+  const item: Item = { production, dot: dot + 1, ahead: ahead.slice(0) };
+  const items = targets.get(right[dot]);
+  if (items === null) {
+    targets.set(right[dot], [item]);
+  } else {
+    items.push(item);
+  }
+}
+
+// O estado com estes itens, sem contar o que vem depois deles: é o que diferencia LALR de LR.
+function stateFor(ref states: State[], ref known: Map<string, usize>, ref queue: usize[], items: readonly Item[]): usize {
+  const name = items.map((item) => `${item.production}.${item.dot}`).sort().join(" ");
+  const place = known.get(name);
+  if (place !== null) {
+    return place;
+  }
+  const kernel = items.map((item): Item => ({ ...item, ahead: new Array<u32>(item.ahead.length).fill(0) }));
+  states.push({ kernel, moves: new Map<usize, usize>(), waiting: true });
+  const created = states.length - 1;
+  known.set(name, created);
+  queue.push(created);
+  return created;
+}
+
+// Devolve se o estado passou a esperar algum símbolo a mais.
+function learn(ref state: State, items: readonly Item[]): boolean {
+  let changed = false;
+  for (const mine of state.kernel) {
+    const item = items.find((other) => other.production === mine.production && other.dot === mine.dot);
+    if (item !== null && unite(ref mine.ahead, item.ahead)) {
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+// ---------------------------------------------------------------- a tabela
+
+function describe(grammar: Grammar, action: Action): string {
+  switch (action.kind) {
+    case "shift":
+      return "empilhar";
+    case "reduce": {
+      const { left, right } = grammar.productions[action.production];
+      return ["reduzir", grammar.names[left], "->", ...right.map((symbol) => grammar.names[symbol])].join(" ");
+    }
+    case "accept":
+      return "aceitar";
+    case "refuse":
+      return "recusar";
+  }
+}
+
+// Escolhe entre empilhar e reduzir pela precedência, que é a do último terminal da produção.
+// null se ela não decide.
+function choose(grammar: Grammar, current: Action, token: usize, reduce: Action, production: usize): Action | null {
+  if (current.kind !== "shift") {
+    return null;
+  }
+  const terminals = grammar.productions[production].right.filter((symbol) => isTerminal(grammar, symbol));
+  const mine = terminals.length === 0 ? null : grammar.marks[terminals[terminals.length - 1]];
+  const other = grammar.marks[token];
+  if (mine === null || other === null) {
+    return null;
+  }
+  if (mine.level !== other.level) {
+    return mine.level > other.level ? reduce : current;
+  }
+  switch (other.side) {
+    case "left":
+      return reduce;
+    case "right":
+      return current;
+    case "never":
+      return { kind: "refuse" };
+    case "none":
+      return null;
+  }
+}
+
+function buildTable(grammar: Grammar): Table {
+  const states = buildStates(grammar);
+  const conflicts: string[] = [];
+  const actions = states.map((state, index) => {
+    const row = new Map<usize, Action>();
+    for (const [symbol, to] of state.moves) {
+      if (isTerminal(grammar, symbol)) {
+        row.set(symbol, { kind: "shift", to });
+      }
+    }
+    const complete = state.kernel.filter((item) => item.dot === grammar.productions[item.production].right.length);
+    for (const [symbol, ahead] of closure(grammar, state.kernel)) {
+      for (const production of grammar.byLeft[symbol]) {
+        if (grammar.productions[production].right.length === 0) {
+          complete.push({ production, dot: 0, ahead });
+        }
+      }
+    }
+    complete.sort((a, b) => compare(a.production, b.production));
+    for (const item of complete) {
+      const { production, ahead } = item;
+      const action: Action = production === 0 ? { kind: "accept" } : { kind: "reduce", production };
+      for (const token of members(ahead)) {
+        const current = row.get(token);
+        const chosen = current === null ? action : choose(grammar, current, token, action, production);
+        if (chosen !== null) {
+          row.set(token, chosen);
+        } else if (current !== null) {
+          conflicts.push(`estado ${index} com ${grammar.names[token]}: ${describe(grammar, current)} ou ${describe(grammar, action)}`);
+        }
+      }
+    }
+    return row;
+  });
+  return { states: states.length, actions, moves: states.map((state) => state.moves), conflicts };
+}
+
+// ---------------------------------------------------------------- análise
+
+function branch(name: string, children: Tree[]): Tree {
+  return {
+    name, children,
+    nodes: children.reduce((sum, child) => sum + child.nodes, u32(1)),
+    depth: 1 + children.reduce((most, child) => Math.max(most, child.depth), u32(0)),
+  };
+}
+
+function parseTokens(grammar: Grammar, table: Table, tokens: readonly usize[]): Result {
+  const states: usize[] = [0];
+  const trees: Tree[] = [];
+  let at: usize = 0;
+  while (true) {
+    const token = at < tokens.length ? tokens[at] : 0;
+    const row = table.actions[states[states.length - 1]];
+    const action: Action = row.get(token) ?? { kind: "refuse" };
+    switch (action.kind) {
+      case "shift":
+        states.push(action.to);
+        trees.push(branch(grammar.names[token], []));
+        at++;
+        break;
+      case "reduce": {
+        const { left, right } = grammar.productions[action.production];
+        const children = trees.splice(trees.length - right.length, right.length);
+        states.splice(states.length - right.length, right.length);
+        trees.push(branch(grammar.names[left], children));
+        states.push(table.moves[states[states.length - 1]].get(left) ?? 0);
+        break;
+      }
+      case "accept":
+        return { kind: "accepted", tree: trees[0] };
+      case "refuse": {
+        const expected = row.keys().filter((symbol) => {
+          const other = row.get(symbol);
+          return other !== null && other.kind !== "refuse";
+        });
+        return { kind: "refused", at, expected: expected.sort() };
+      }
+    }
+  }
+}
+
+function outline(grammar: Grammar, tree: Tree): string {
+  const symbol = grammar.places.get(tree.name) ?? 0;
+  return isTerminal(grammar, symbol) ? tree.name : `(${[tree.name, ...tree.children.map((child) => outline(grammar, child))].join(" ")})`;
+}
+
+function answer(grammar: Grammar, table: Table, words: readonly string[]): string {
+  const tokens: usize[] = [];
+  for (const word of words) {
+    const symbol = grammar.places.get(word);
+    if (symbol === null || symbol < 2 || !isTerminal(grammar, symbol)) {
+      return `não: ${word} não é um terminal`;
+    }
+    tokens.push(symbol);
+  }
+  const result = parseTokens(grammar, table, tokens);
+  switch (result.kind) {
+    case "accepted":
+      return `sim: ${outline(grammar, result.tree)}`;
+    case "refused": {
+      const found = result.at < words.length ? words[result.at] : "$";
+      return `não: ${result.at + 1}, ${found}; esperava ${result.expected.map((symbol) => grammar.names[symbol]).join(" ")}`;
+    }
+  }
+}
+
+function report(lines: readonly string[], firstLine: usize): void throws BadGrammar uses io.out {
+  const grammar = try readGrammar(lines, firstLine);
+  const table = buildTable(grammar);
+  print(`${table.states} estados, ${table.conflicts.length} conflitos`);
+  for (const conflict of table.conflicts) {
+    print(conflict);
+  }
+  for (const line of lines) {
+    const words = wordsOf(line);
+    if (words.length > 0 && words[0] === ">") {
+      print(table.conflicts.length > 0 ? "ambígua" : answer(grammar, table, words.slice(1)));
+    }
+  }
+}
+
+// ---------------------------------------------------------------- para medir
+
+// Uma linguagem com muitos níveis de operadores e muitos tipos de comando.
+function sample(levels: usize): string[] {
+  const lines = ["programa -> comandos", "comandos -> comandos comando |", "comando -> id = e0 ; | { comandos } | se ( e0 ) comando senão comando"];
+  for (let i: usize = 0; i < levels; i++) {
+    lines.push(`comando -> faz${i} e${i} fim${i} | lista${i} ( args ) ;`);
+    lines.push(`e${i} -> e${i} op${i} e${i + 1} | e${i + 1}`);
+  }
+  lines.push(`e${levels} -> ( e0 ) | id | num | id ( args )`);
+  lines.push("args -> | lista");
+  lines.push("lista -> lista , e0 | e0");
+  return lines;
+}
+
+function measure(): void throws BadGrammar uses io.out {
+  for (let levels: usize = 8; levels <= 48; levels += 8) {
+    const grammar = try readGrammar(sample(levels), 1);
+    const table = buildTable(grammar);
+    const words: string[] = [];
+    for (let i: usize = 0; i < 4000; i++) {
+      const level = i * 7 % levels;
+      const text = i % 3 === 0 ? `id = id op${level} num ;` : i % 3 === 1 ? `faz${level} ( id op0 num ) fim${level}` : `lista${level} ( id , id ( num ) ) ;`;
+      for (const word of wordsOf(text)) {
+        words.push(word);
+      }
+    }
+    const tokens = words.map((word) => grammar.places.get(word) ?? 0);
+    const result = parseTokens(grammar, table, tokens);
+    const entries = table.actions.reduce((sum, row) => sum + row.size, usize(0));
+    print(`${table.states} estados, ${entries} ações, ${table.conflicts.length} conflitos`);
+    print(result.kind === "accepted" ? `${tokens.length} palavras, ${result.tree.nodes} nós, altura ${result.tree.depth}` : `recusada em ${result.at}`);
+  }
+}
+
+// 1: gramática inválida; 2: a entrada não pôde ser lida
+export function main(): 0 | 1 | 2 uses io.in, io.out {
+  try {
+    const text = try readAll();
+    if (text === "") {
+      try measure();
+      return 0;
+    }
+    let lines: string[] = [];
+    let firstLine: usize = 1;
+    for (const line of [...text.trim().split("\n"), "---"]) {
+      if (line !== "---") {
+        lines.push(line);
+        continue;
+      }
+      try report(lines, firstLine);
+      firstLine += lines.length + 1;
+      lines = [];
+    }
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "BadGrammar":
+        print(`linha ${e.line}: ${e.reason}`);
+        return 1;
+      case "ReadFailed":
+        return 2;
+    }
+  }
+}

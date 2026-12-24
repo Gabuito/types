@@ -3,12 +3,8 @@
 // Turns the source into an array of tokens and numbers every name. The source is followed by
 // zero bytes in s, and then by room for the decoded strings.
 
-// The number of a name, given its text.
-function intern(m: ref u64[], s: ref readonly u8[], pos: u64, length: u64): u64 throws Limit {
-  let hash: u64 = 0x811c9dc5; // FNV-1a
-  for (let i: u64 = 0; i < length; i++) {
-    hash = ((hash ^ u64(s[pos + i])) * 0x01000193) & 0xffffffff;
-  }
+// The place of a text in the table of names: that of its number, or the empty one where it goes.
+function placeOf(m: ref readonly u64[], s: ref readonly u8[], pos: u64, length: u64, hash: u64): u64 {
   const hashes: u64 = m[G_HASHES];
   const names: u64 = m[G_NAMES];
   let probe: u64 = (hash ^ (hash >> 16)) & (HASH_SIZE - 1);
@@ -21,18 +17,41 @@ function intern(m: ref u64[], s: ref readonly u8[], pos: u64, length: u64): u64 
         i++;
       }
       if (i === length) {
-        return m[hashes + probe];
+        break;
       }
     }
     probe = (probe + 1) & (HASH_SIZE - 1);
+  }
+  return hashes + probe;
+}
+
+function hashOf(s: ref readonly u8[], pos: u64, length: u64): u64 {
+  let hash: u64 = 0x811c9dc5; // FNV-1a
+  for (let i: u64 = 0; i < length; i++) {
+    hash = ((hash ^ u64(s[pos + i])) * 0x01000193) & 0xffffffff;
+  }
+  return hash;
+}
+
+// The number of a name, given its text, or 0 if there is no such name.
+function knownText(m: ref readonly u64[], s: ref readonly u8[], pos: u64, length: u64): u64 {
+  return m[placeOf(m, s, pos, length, hashOf(s, pos, length))];
+}
+
+// The number of a name, given its text.
+function intern(m: ref u64[], s: ref readonly u8[], pos: u64, length: u64): u64 throws Limit {
+  const hash: u64 = hashOf(s, pos, length);
+  const place: u64 = placeOf(m, s, pos, length, hash);
+  if (m[place] !== 0) {
+    return m[place];
   }
   const name: u64 = m[G_NAME_COUNT] + 1;
   if (name >= MAX_NAMES) {
     try limit(ref m, LIMIT_NAMES);
   }
   m[G_NAME_COUNT] = name;
-  m[hashes + probe] = name;
-  const added: u64 = names + name * NM_SIZE;
+  m[place] = name;
+  const added: u64 = m[G_NAMES] + name * NM_SIZE;
   m[added + NM_POS] = pos;
   m[added + NM_LEN] = length;
   m[added + NM_HASH] = hash;
@@ -201,14 +220,14 @@ function punctuation(a: u8, b: u8, c: u8): u64 {
   if (a === 59) { return 0x100 | P_SEMICOLON; }
   if (a === 58) { return 0x100 | P_COLON; }
   if (a === 44) { return 0x100 | P_COMMA; }
-  if (a === 46) { return 0x100 | P_DOT; }
+  if (a === 46) { return b === 46 && c === 46 ? 0x300 | P_SPREAD : 0x100 | P_DOT; }
   if (a === 91) { return 0x100 | P_LBRACKET; }
   if (a === 93) { return 0x100 | P_RBRACKET; }
   if (a === 123) { return 0x100 | P_LBRACE; }
   if (a === 125) { return 0x100 | P_RBRACE; }
-  if (a === 63) { return b === 63 ? 0x200 | P_COALESCE : 0x100 | P_QUESTION; }
+  if (a === 63) { return b === 63 ? 0x200 | P_COALESCE : b === 46 && !isDigit(c) ? 0x200 | P_CHAIN : 0x100 | P_QUESTION; }
   if (a === 126) { return 0x100 | P_TILDE; }
-  if (a === 61) { return equals && c === 61 ? 0x300 | P_EQ : 0x100 | P_ASSIGN; }
+  if (a === 61) { return b === 62 ? 0x200 | P_ARROW : equals && c === 61 ? 0x300 | P_EQ : 0x100 | P_ASSIGN; }
   if (a === 33) { return equals && c === 61 ? 0x300 | P_NE : 0x100 | P_NOT; }
   if (a === 43) { return b === 43 ? 0x200 | P_INC : equals ? 0x200 | P_ASSIGN_ADD : 0x100 | P_PLUS; }
   if (a === 45) { return b === 45 ? 0x200 | P_DEC : equals ? 0x200 | P_ASSIGN_SUB : 0x100 | P_MINUS; }

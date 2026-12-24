@@ -1,0 +1,692 @@
+
+// ================================================================ generic functions
+// The body of a generic function is checked once, with its type parameters as types of their
+// own that allow only what their limits say. Each combination of arguments gives another
+// function: the same tokens are read again, with the names of the parameters standing for the
+// arguments. What was accepted once is not refused there, so the errors that depend on the real
+// types, such as a try that is not needed with f64, are not reported in them.
+//
+// Parameters that stand for errors or effects are never replaced in the body. Each has a bit in
+// F_PASSES, and PASSED or USES_PASSED in a mask says that there is some. What they are is
+// different in each call, which finds it from the functions that it receives, wherever they are
+// in the types of the arguments, and puts it in the type of the result.
+
+const HOLE: u64 = 2; // in TR_OPEN: something is still to be found from the arguments of a call
+const CITES: u64 = 4; // in TR_OPEN: a function inside passes on what some type parameter stands for
+
+// ---------------------------------------------------------------- types with parameters
+
+// What a numeric limit allows is also allowed to real numbers.
+function isNumeric(m: ref readonly u64[], type: u64): boolean {
+  return isNumber(type) || (!isLinear(type) && limitOf(m, type) === LIMITED_NUMERIC);
+}
+
+function hasOrder(m: ref readonly u64[], type: u64): boolean {
+  return isNumber(type) || type === TY_STRING
+    || (!isLinear(type) && (limitOf(m, type) === LIMITED_NUMERIC || limitOf(m, type) === LIMITED_ORDERED));
+}
+
+// Its values can be compared with ===.
+function hasEquality(m: ref readonly u64[], type: u64): boolean {
+  if (isLinear(type) || !isManaged(type)) {
+    return type !== TY_VOID && type !== TY_EXIT && !isLinear(type);
+  }
+  const limited: u64 = limitOf(m, withoutNull(type));
+  return limited === NONE ? !isFunctional(m, withoutNull(type)) : limited >= LIMITED_EQUAL && limited <= LIMITED_NUMERIC;
+}
+
+// What a type has inside: 1 = type parameters, HOLE = one that a call looks for, and CITES.
+function openBits(m: ref readonly u64[], type: u64): u64 {
+  return isLinear(type) || !isManaged(type) ? 0 : m[typeRecord(m, withoutNull(type)) + TR_OPEN];
+}
+
+function isUndecided(m: ref readonly u64[], type: u64): boolean {
+  return (openBits(m, type) & HOLE) !== 0;
+}
+
+// The type that takes the place of a parameter that is still to be found.
+function holeType(m: ref u64[]): u64 throws Limit {
+  if (m[G_HOLE] === 0) {
+    const type: u64 = try newType(ref m, TR_PARAMETER);
+    const record: u64 = typeRecord(m, type);
+    m[record + TR_OPEN] = 1 | HOLE;
+    m[record + TR_LIMIT] = LIMITED_NULLABLE;
+    m[record + TR_NAME] = W_KIND;
+    m[G_HOLE] = type;
+  }
+  return m[G_HOLE];
+}
+
+// Some function inside this type passes on the errors or effects of a type parameter.
+function cites(m: ref readonly u64[], type: u64): boolean {
+  return (openBits(m, type) & CITES) !== 0;
+}
+
+// ---------------------------------------------------------------- calls
+
+// A call of a generic function, whose arguments are in this list. Name is what the messages
+// say. Returns the type of the result.
+function checkGeneric(m: ref u64[], call: u64, generic: u64, list: u64, name: u64, wanted: u64): u64 throws Rejected | Limit {
+  const parameters: u64 = m[generic + F_PARAMETERS];
+  const at: u64 = m[call + N_AT];
+  const count: u64 = m[generic + F_COUNT];
+  if (countList(m, list) !== count) {
+    try rejectCount(ref m, call, list, count, count);
+  }
+  const written: u64 = m[call + N_B];
+  const start: u64 = try take(ref m, 1);
+  let last: u64 = 0;
+  let next: u64 = written;
+  let expected: u64 = 0;
+  for (let parameter: u64 = parameters; parameter !== 0; parameter = m[parameter + AR_NEXT]) {
+    let type: u64 = 0;
+    let place: u64 = at;
+    if (isPassing(m, parameter)) {
+      type = m[parameter + AR_TYPE];
+    } else {
+      expected++;
+      if (next !== 0) {
+        type = m[next + AR_TYPE];
+        place = m[next + AR_AT];
+        next = m[next + AR_NEXT];
+      }
+    }
+    last = try appendType(ref m, start, last, type, place);
+  }
+  const found: u64 = m[start];
+  if (written !== 0 && (next !== 0 || missing(m, parameters, found) !== 0)) {
+    const token: u64 = tokenAt(m, at);
+    const given: u64 = countTypeList(m, written);
+    try countTypes(ref m, token, given, expected);
+  }
+  const deduced: u64 = try take(ref m, C_SIZE); // the functions made to find the types
+  if (written === 0 && expected !== 0) {
+    try deduce(ref m, generic, list, found, wanted, at, deduced);
+    const unknown: u64 = missing(m, parameters, found);
+    if (unknown !== 0) {
+      const type: u64 = m[unknown + AR_TYPE];
+      try reject(ref m, 317, at, "nothing here tells which type %2t is: write it, as in `%1m<u32>(...)`", name, type, 0);
+    }
+  }
+  if (m[generic + F_NAME] === L_SORT_BY) {
+    const second: u64 = m[m[list + N_NEXT] + N_A];
+    const order: u64 = m[m[found + AR_NEXT] + AR_TYPE];
+    try checkOrder(ref m, second, order);
+  }
+  const callee: u64 = try instance(ref m, generic, found, at, name);
+  m[call + N_B] = 0;
+  m[call + N_D] = callee;
+  const entry: u64 = try noteCall(ref m, callee);
+  m[call + N_OP] = entry;
+  m[entry + C_MAPS] = 1;
+  try checkPassed(ref m, call, generic, callee, list, name, entry);
+  close(ref m, deduced);
+  close(ref m, entry);
+  const result: u64 = m[generic + F_RESULT];
+  return cites(m, result) ? try relaxed(ref m, result, parameters, found, at, entry, true) : m[callee + F_RESULT];
+}
+
+// After the call, nothing else is added to what these functions do, wherever their types went.
+function close(m: ref u64[], entry: u64): void {
+  for (let given: u64 = m[entry + C_GIVEN]; given !== 0; given = m[given + GV_NEXT]) {
+    m[m[given + GV_FUNCTION] + F_KIND] = FUNCTION_CLOSED;
+  }
+}
+
+// What the function given to sort returns must have negative values.
+function checkOrder(m: ref u64[], value: u64, type: u64): void throws Rejected {
+  if (type !== TY_F64 && (!isInteger(type) || isUnsigned(type))) {
+    const at: u64 = m[firstToken(m, value) + N_AT];
+    try reject(ref m, 302, at, isInteger(type) ? "this function returns %1t, which has no negative numbers, so it cannot say what comes first: use `compare(a, b)`"
+      : "this function returns %1t, but only an integer with a sign or `f64` can say what comes first: use `compare(a, b)`", type, 0, 0);
+  }
+}
+
+function countTypeList(m: ref readonly u64[], list: u64): u64 {
+  let count: u64 = 0;
+  for (let link: u64 = list; link !== 0; link = m[link + AR_NEXT]) {
+    count++;
+  }
+  return count;
+}
+
+// The parameter stands for errors or effects.
+function isPassing(m: ref readonly u64[], parameter: u64): boolean {
+  const limited: u64 = m[typeRecord(m, m[parameter + AR_TYPE]) + TR_LIMIT];
+  return limited === LIMITED_ERROR || limited === LIMITED_EFFECT;
+}
+
+// The first parameter without a type in the list, or 0.
+function missing(m: ref readonly u64[], parameters: u64, list: u64): u64 {
+  let link: u64 = list;
+  for (let parameter: u64 = parameters; parameter !== 0; parameter = m[parameter + AR_NEXT]) {
+    if (m[link + AR_TYPE] === 0) {
+      return parameter;
+    }
+    link = m[link + AR_NEXT];
+  }
+  return 0;
+}
+
+// The arguments, each for a parameter of the callee. Functions given to a parameter that passes
+// on errors or effects are noted in the entry of the call.
+function checkPassed(m: ref u64[], call: u64, generic: u64, callee: u64, list: u64, name: u64, entry: u64): void throws Rejected | Limit {
+  let argument: u64 = list;
+  let written: u64 = m[generic + F_PARAMS];
+  for (let parameter: u64 = m[callee + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    let type: u64 = m[parameter + Y_TYPE];
+    const value: u64 = m[argument + N_A];
+    const asked: u64 = m[written + Y_TYPE];
+    if (cites(m, asked)) {
+      const before: u64 = m[entry + C_GIVEN];
+      const parameters: u64 = m[generic + F_PARAMETERS];
+      const types: u64 = m[callee + F_ARGUMENTS];
+      const at: u64 = m[m[argument + N_A] + N_AT];
+      const known: u64 = isFunctional(m, withoutNull(type)) ? type : 0;
+      type = try relaxed(ref m, asked, parameters, types, at, entry, false);
+      const first: u64 = firstToken(m, value);
+      const place: u64 = m[first + N_AT];
+      for (let given: u64 = m[entry + C_GIVEN]; given !== before; given = m[given + GV_NEXT]) {
+        const promised: u64 = m[given + GV_PROMISED];
+        if (m[promised + F_ERRORS] === 0 || m[promised + F_EFFECTS] === 0) { // the other part is a promise
+          const whole: boolean = known !== 0 && functionOf(m, asked) === promised;
+          const promise: u64 = whole ? known : try typeOfValue(ref m, promised);
+          const f: u64 = m[given + GV_FUNCTION];
+          const made: u64 = try typeOfValue(ref m, f);
+          try addDemand(ref m, made, withoutNull(promise), place, 1);
+        }
+      }
+    }
+    if (m[parameter + Y_REF] !== 0) {
+      try checkAs(ref m, value, type);
+      if (m[call + N_FLAG] === 0 || argument !== list) { // the object of a method has no mark
+        try checkMarked(ref m, argument, name);
+      }
+      try changes(ref m, value);
+    } else {
+      try checkArgument(ref m, argument, type, name);
+    }
+    argument = m[argument + N_NEXT];
+    written = m[written + Y_NEXT];
+  }
+  // A type parameter is the same in every place that cites it, so all of them do what any does.
+  // Where the argument may be changed, as in an array, this is compared with its type.
+  for (let given: u64 = m[entry + C_GIVEN]; given !== 0; given = m[given + GV_NEXT]) {
+    const f: u64 = m[given + GV_FUNCTION];
+    const promised: u64 = m[given + GV_PROMISED];
+    try noteMapped(ref m, f, promised, entry);
+  }
+}
+
+// The joined function f does what the one of a type of the callee stands for in this call.
+function noteMapped(m: ref u64[], f: u64, promised: u64, entry: u64): void throws Limit {
+  const does: u64 = try noteUse(ref m, f, promised);
+  m[does + C_MAPS] = 1;
+  m[does + C_GIVEN] = m[entry + C_GIVEN];
+}
+
+// The type of a parameter or result of a generic function, with these arguments in place of the
+// type parameters, and with a function that may do anything where one cites errors or effects.
+// In a parameter, what it really does is what the functions converted to it do, and the entry of
+// the call keeps it. In a result, it does what the ones given to the call do.
+function relaxed(m: ref u64[], type: u64, parameters: u64, list: u64, at: u64, entry: u64, isResult: boolean): u64 throws Rejected | Limit {
+  m[G_RELAX] = isResult ? RELAX_RESULT : RELAX_PARAMETER;
+  m[G_RELAX_ENTRY] = entry;
+  const made: u64 = try substitute(ref m, type, parameters, list, at);
+  m[G_RELAX] = 0;
+  return made;
+}
+
+const RELAX_PARAMETER: u64 = 1;
+const RELAX_RESULT: u64 = 2;
+
+// The function f, made from the one of a type that cites errors or effects.
+function relaxedFunction(m: ref u64[], f: u64, promised: u64): u64 throws Limit {
+  const joined: u64 = try joinedFunction(ref m, f);
+  const entry: u64 = m[G_RELAX_ENTRY];
+  if (m[G_RELAX] === RELAX_RESULT) { // the call says all that it does, also in its other types
+    m[joined + F_KIND] = FUNCTION_CLOSED;
+    try noteMapped(ref m, joined, promised, entry);
+  } else {
+    const given: u64 = try take(ref m, GV_SIZE);
+    m[given + GV_NEXT] = m[entry + C_GIVEN];
+    m[given + GV_FUNCTION] = joined;
+    m[given + GV_PROMISED] = promised;
+    m[entry + C_GIVEN] = given;
+  }
+  return try typeOfValue(ref m, joined);
+}
+
+// ---------------------------------------------------------------- functions made from a generic one
+
+// The function with these types in place of the parameters.
+function instance(m: ref u64[], generic: u64, list: u64, at: u64, name: u64): u64 throws Rejected | Limit {
+  const parameters: u64 = m[generic + F_PARAMETERS];
+  for (let known: u64 = m[generic + F_INSTANCES]; known !== 0; known = m[known + F_INSTANCES]) {
+    if (sameTypes(m, m[known + F_ARGUMENTS], list)) {
+      return known;
+    }
+  }
+  let abstract: boolean = false;
+  for (let link: u64 = list; link !== 0; link = m[link + AR_NEXT]) {
+    const type: u64 = m[link + AR_TYPE];
+    if (depthOf(m, type) >= MAX_TYPE_DEPTH) {
+      try reject(ref m, 318, at, "%1n leads to types inside types without end", name, 0, 0);
+    }
+    abstract = abstract || isOpen(m, type);
+  }
+  try checkLimits(ref m, parameters, list);
+  const copy: u64 = try copySignature(ref m, generic, parameters, list, at);
+  m[copy + F_NAME] = m[generic + F_NAME];
+  m[copy + F_ARGUMENTS] = list;
+  m[copy + F_TEMPLATE] = generic;
+  m[copy + F_INSTANCES] = m[generic + F_INSTANCES];
+  m[generic + F_INSTANCES] = copy;
+  m[copy + F_READY] = 1;
+  m[copy + F_FIRST] = m[generic + F_FIRST];
+  m[copy + F_LAST] = m[generic + F_LAST];
+  m[copy + F_TOKEN] = m[generic + F_TOKEN];
+  m[copy + F_HAS_THROWS] = m[generic + F_HAS_THROWS];
+  m[copy + F_HAS_USES] = m[generic + F_HAS_USES];
+  m[copy + F_THROWS_DECLARED] = m[generic + F_THROWS_DECLARED];
+  m[copy + F_THROWS] = m[generic + F_THROWS];
+  m[copy + F_USES] = m[generic + F_USES];
+  m[copy + F_PASSES] = m[generic + F_PASSES];
+  if (abstract) {
+    m[copy + F_ABSTRACT] = 1;
+    return copy;
+  }
+  m[G_INSTANCES] += 1;
+  if (m[G_INSTANCES] > MAX_INSTANCES) {
+    try limit(ref m, LIMIT_INSTANCES);
+  }
+  appendFunction(ref m, copy);
+  return copy;
+}
+
+const MAX_INSTANCES: u64 = 65536;
+
+function appendFunction(m: ref u64[], f: u64): void {
+  m[m[G_LAST_FUNCTION] + F_NEXT] = f;
+  m[G_LAST_FUNCTION] = f;
+}
+
+// Each type must meet the limit of its parameter.
+function checkLimits(m: ref u64[], parameters: u64, list: u64): void throws Rejected | Limit {
+  let link: u64 = list;
+  for (let parameter: u64 = parameters; parameter !== 0; parameter = m[parameter + AR_NEXT]) {
+    if (!isPassing(m, parameter)) {
+      const type: u64 = m[link + AR_TYPE];
+      const at: u64 = m[link + AR_AT];
+      const its: u64 = typeRecord(m, m[parameter + AR_TYPE]);
+      const record: u64 = try limitWith(ref m, its, parameters, list, at);
+      if (!meets(m, type, record)) {
+        const entry: u64 = try take(ref m, LM_SIZE);
+        m[entry + LM_PARAMETER] = record;
+        m[entry + LM_TYPE] = type;
+        m[entry + LM_AT] = at;
+        try rejectLimit(ref m, entry);
+      }
+    }
+    link = m[link + AR_NEXT];
+  }
+}
+
+// The record of a parameter, whose limit may have fields with the types of other parameters.
+function limitWith(m: ref u64[], record: u64, parameters: u64, list: u64, at: u64): u64 throws Rejected | Limit {
+  let open: boolean = false;
+  for (let field: u64 = m[record + TR_FIELDS]; field !== 0; field = m[field + FD_NEXT]) {
+    open = open || isOpen(m, m[field + FD_TYPE]);
+  }
+  if (m[record + TR_LIMIT] !== LIMITED_FIELDS || !open) {
+    return record;
+  }
+  const copy: u64 = try take(ref m, TR_SIZE);
+  m[copy + TR_KIND] = TR_PARAMETER;
+  m[copy + TR_LIMIT] = LIMITED_FIELDS;
+  try copyFields(ref m, record, copy, parameters, list, at);
+  return copy;
+}
+
+// Reads the body again, where the names of the parameters stand for the types.
+function readInstance(m: ref u64[], f: u64): void throws Rejected | Limit {
+  const generic: u64 = m[f + F_TEMPLATE];
+  const token: u64 = m[G_TOKEN];
+  let link: u64 = m[f + F_ARGUMENTS];
+  for (let parameter: u64 = m[generic + F_PARAMETERS]; parameter !== 0; parameter = m[parameter + AR_NEXT]) {
+    const name: u64 = m[typeRecord(m, m[parameter + AR_TYPE]) + TR_NAME];
+    const type: u64 = m[link + AR_TYPE];
+    try bindName(ref m, name, type);
+    link = m[link + AR_NEXT];
+  }
+  m[G_TOKEN] = m[f + F_TOKEN];
+  m[G_PARSING] = f;
+  m[G_LOCALS] = 0;
+  try showParameters(ref m, f);
+  m[G_DEPTH] = 0;
+  const library: u64 = m[G_IN_LIBRARY];
+  m[G_IN_LIBRARY] = m[f + F_LIBRARY];
+  const body: u64 = try parseBlock(ref m);
+  m[G_IN_LIBRARY] = library;
+  m[f + F_BODY] = body;
+  release(ref m, 0);
+  m[G_TOKEN] = token;
+}
+
+// The function where the checker is was made from a generic one, or is a literal in one.
+function inInstance(m: ref readonly u64[]): boolean {
+  let f: u64 = m[G_FUNCTION];
+  while (m[f + F_PARENT] !== 0) {
+    f = m[f + F_PARENT];
+  }
+  return m[f + F_TEMPLATE] !== 0;
+}
+
+// ---------------------------------------------------------------- finding the types
+
+// The expression takes its type from the context, so it comes after the others.
+function dependsOnContext(m: ref readonly u64[], n: u64): boolean {
+  const kind: u64 = m[n + N_KIND];
+  if (kind === E_ARRAY) {
+    for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
+      if (!dependsOnContext(m, m[part + N_A])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (kind === E_CHOOSE) {
+    return dependsOnContext(m, m[n + N_B]) && dependsOnContext(m, m[n + N_C]);
+  }
+  return kind === E_NULL || (kind === E_OBJECT && (m[n + N_B] === 0 || dependsOnContext(m, m[n + N_B]))) || kind === E_LAMBDA || (kind === E_COLLECTION && m[n + N_C] === 0 && (m[n + N_B] === 0 || dependsOnContext(m, m[m[n + N_B] + N_A]))) || untyped(m, n, false);
+}
+
+// Fills in the types of the list that are 0, in the three steps of the language.
+function deduce(m: ref u64[], generic: u64, list: u64, found: u64, wanted: u64, at: u64, deduced: u64): void throws Rejected | Limit {
+  const parameters: u64 = m[generic + F_PARAMETERS];
+  let argument: u64 = list;
+  for (let parameter: u64 = m[generic + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    const value: u64 = m[argument + N_A];
+    const type: u64 = m[parameter + Y_TYPE];
+    if (!dependsOnContext(m, value) && isOpen(m, type)) {
+      try deduceFrom(ref m, value, type, parameters, found, at, deduced);
+    }
+    argument = m[argument + N_NEXT];
+  }
+  if (wanted !== 0 && !isLinear(wanted)) {
+    const result: u64 = m[generic + F_RESULT];
+    const context: u64 = limitOf(m, result) === NONE ? wanted : withoutNull(wanted);
+    unify(ref m, result, context, parameters, found);
+  }
+  argument = list;
+  for (let parameter: u64 = m[generic + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
+    const value: u64 = m[argument + N_A];
+    const type: u64 = m[parameter + Y_TYPE];
+    if (dependsOnContext(m, value) && isOpen(m, type) && missing(m, parameters, found) !== 0) {
+      try deduceFrom(ref m, value, type, parameters, found, at, deduced);
+    }
+    argument = m[argument + N_NEXT];
+  }
+}
+
+// What this expression says about the parameters in the type of the place where it goes.
+function deduceFrom(m: ref u64[], n: u64, type: u64, parameters: u64, found: u64, at: u64, deduced: u64): void throws Rejected | Limit {
+  const kind: u64 = m[n + N_KIND];
+  const partial: u64 = try relaxed(ref m, type, parameters, found, at, deduced, false);
+  const place: u64 = withoutNull(type);
+  if (!isUndecided(m, partial)) {
+    return;
+  }
+  if (kind === E_LAMBDA) {
+    if (isFunctional(m, place)) {
+      let given: u64 = m[functionOf(m, place) + F_PARAMS];
+      for (let written: u64 = m[m[n + N_D] + F_PARAMS]; written !== 0 && given !== 0; written = m[written + Y_NEXT]) {
+        const known: u64 = m[written + Y_TYPE];
+        const asked: u64 = m[given + Y_TYPE];
+        if (known !== 0) { // the context of the body may depend on it
+          unify(ref m, asked, known, parameters, found);
+        }
+        given = m[given + Y_NEXT];
+      }
+      const context: u64 = try relaxed(ref m, type, parameters, found, at, deduced, false);
+      const received: u64 = try checkExpression(ref m, n, context);
+      try keep(ref m, n);
+      unify(ref m, type, received, parameters, found);
+    }
+    return;
+  }
+  if (kind === E_NAME) {
+    const f: u64 = functionNamed(m, m[n + N_VALUE]);
+    if (f !== 0 && m[f + F_PARAMETERS] !== 0) {
+      try checkExpression(ref m, n, partial); // rejects it
+    }
+    if (f !== 0 && isFunctional(m, place)) { // it may have fewer parameters
+      const wanted: u64 = functionOf(m, place);
+      unifyFunctions(ref m, wanted, f, parameters, found);
+      return;
+    }
+  }
+  if (!dependsOnContext(m, n)) {
+    const received: u64 = try checkExpression(ref m, n, 0);
+    if (isLinear(received) || received === TY_VOID || received === TY_EXIT) {
+      try unexpected(ref m, n, received, "found %1t, which cannot be given to a type parameter");
+    }
+    try keep(ref m, n);
+    unify(ref m, type, received, parameters, found);
+  } else if (kind === E_CHOOSE) {
+    const yes: u64 = m[n + N_B];
+    const no: u64 = m[n + N_C];
+    try deduceFrom(ref m, yes, type, parameters, found, at, deduced);
+    try deduceFrom(ref m, no, type, parameters, found, at, deduced);
+  } else if (kind === E_ARRAY && isArray(m, place)) {
+    const element: u64 = elementOf(m, place);
+    for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
+      const value: u64 = m[part + N_A];
+      try deduceFrom(ref m, value, element, parameters, found, at, deduced);
+    }
+  } else if (kind === E_OBJECT && (isInterface(m, place) || isUnion(m, place))) {
+    const shape: u64 = isUnion(m, place) ? try caseOfObject(ref m, n, place) : place;
+    for (let part: u64 = m[n + N_A]; part !== 0; part = m[part + N_NEXT]) {
+      const field: u64 = fieldNamed(m, shape, m[part + N_VALUE]);
+      if (field !== 0) {
+        const value: u64 = m[part + N_A];
+        const inner: u64 = m[field + FD_TYPE];
+        try deduceFrom(ref m, value, inner, parameters, found, at, deduced);
+      }
+    }
+  }
+}
+
+// The function of the program with this name, if it is not hidden by a variable, or one that is
+// predefined and can be a value. Or 0.
+function functionNamed(m: ref readonly u64[], name: u64): u64 {
+  const symbol: u64 = name === 0 ? 0 : find(m, name);
+  if (symbol !== 0) {
+    return m[symbol + Y_KIND] === SY_FUNCTION ? m[symbol + Y_NODE] : 0;
+  }
+  const known: u64 = valueNamed(name);
+  return known === 0 ? 0 : library(m, known);
+}
+
+// Compares a type that has parameters with a real one, and fills in those that it tells.
+function unify(m: ref u64[], type: u64, received: u64, parameters: u64, found: u64): void {
+  if (!isOpen(m, type) || isLinear(received) || received === TY_VOID || received === withNull(TY_VOID) || isUndecided(m, received)) {
+    return;
+  }
+  const place: u64 = withoutNull(type);
+  const a: u64 = typeRecord(m, place);
+  const kind: u64 = m[a + TR_KIND];
+  if (kind === TR_PARAMETER) {
+    let link: u64 = found;
+    for (let parameter: u64 = parameters; parameter !== 0; parameter = m[parameter + AR_NEXT]) {
+      if (m[parameter + AR_TYPE] === place && m[link + AR_TYPE] === 0) {
+        m[link + AR_TYPE] = type === place ? received : withoutNull(received);
+      }
+      link = m[link + AR_NEXT];
+    }
+    return;
+  }
+  const other: u64 = withoutNull(received);
+  if (!isManaged(other)) {
+    return;
+  }
+  const b: u64 = typeRecord(m, other);
+  const same: u64 = m[b + TR_KIND];
+  if (kind === TR_ARRAY && same === kind) {
+    const inner: u64 = m[a + TR_ELEMENT];
+    const its: u64 = m[b + TR_ELEMENT];
+    unify(ref m, inner, its, parameters, found);
+  } else if (kind === TR_COLLECTION && same === kind && (m[a + TR_VALUES] === 0) === (m[b + TR_VALUES] === 0)) {
+    const key: u64 = m[a + TR_ELEMENT];
+    const itsKey: u64 = m[b + TR_ELEMENT];
+    unify(ref m, key, itsKey, parameters, found);
+    const value: u64 = m[a + TR_VALUES];
+    const itsValue: u64 = m[b + TR_VALUES];
+    unify(ref m, value, itsValue, parameters, found);
+  } else if (kind === TR_FUNCTIONAL && same === kind) {
+    const f: u64 = m[a + TR_FUNCTION];
+    const g: u64 = m[b + TR_FUNCTION];
+    unifyFunctions(ref m, f, g, parameters, found);
+  } else if (kind === TR_UNION && same === TR_INTERFACE) { // one of its cases
+    for (let link: u64 = m[b + TR_UNIONS]; link !== 0; link = m[link]) {
+      const union: u64 = m[link + 1];
+      unify(ref m, place, union, parameters, found);
+    }
+  } else if (kind === TR_INTERFACE || kind === TR_UNION) {
+    const generic: u64 = m[a + TR_TEMPLATE] === 0 ? place : m[a + TR_TEMPLATE];
+    if (m[b + TR_TEMPLATE] !== generic && other !== generic) {
+      return;
+    }
+    let mine: u64 = m[a + TR_TEMPLATE] === 0 ? m[a + TR_PARAMETERS] : m[a + TR_ARGUMENTS];
+    let its: u64 = other === generic ? m[b + TR_PARAMETERS] : m[b + TR_ARGUMENTS];
+    while (mine !== 0 && its !== 0) {
+      const inner: u64 = m[mine + AR_TYPE];
+      const real: u64 = m[its + AR_TYPE];
+      unify(ref m, inner, real, parameters, found);
+      mine = m[mine + AR_NEXT];
+      its = m[its + AR_NEXT];
+    }
+  }
+}
+
+// The second may have fewer parameters.
+function unifyFunctions(m: ref u64[], wanted: u64, f: u64, parameters: u64, found: u64): void {
+  let y: u64 = m[f + F_PARAMS];
+  for (let x: u64 = m[wanted + F_PARAMS]; x !== 0 && y !== 0; x = m[x + Y_NEXT]) {
+    const type: u64 = m[x + Y_TYPE];
+    const real: u64 = m[y + Y_TYPE];
+    unify(ref m, type, real, parameters, found);
+    y = m[y + Y_NEXT];
+  }
+  const result: u64 = m[wanted + F_RESULT];
+  const real: u64 = m[f + F_RESULT];
+  unify(ref m, result, real, parameters, found);
+}
+
+// The expression was checked to find a type, and will be asked for again.
+function keep(m: ref u64[], n: u64): void throws Limit {
+  const type: u64 = m[n + N_TYPE];
+  try moved(ref m, n);
+  m[n + N_KIND] = E_KNOWN;
+  m[n + N_TYPE] = type;
+}
+
+// It becomes what it was. The parameters that a literal left out get their types now.
+function restore(m: ref u64[], n: u64, wanted: u64): u64 {
+  const inner: u64 = m[n + N_A];
+  for (let i: u64 = 0; i < N_SIZE; i++) {
+    if (i !== N_NEXT) {
+      m[n + i] = m[inner + i];
+    }
+  }
+  if (m[n + N_KIND] === E_LAMBDA && !isLinear(wanted) && isFunctional(m, withoutNull(wanted))) {
+    let given: u64 = m[functionOf(m, wanted) + F_PARAMS];
+    for (let parameter: u64 = m[m[n + N_D] + F_PARAMS]; parameter !== 0 && given !== 0; parameter = m[parameter + Y_NEXT]) {
+      if (isUndecided(m, m[parameter + Y_TYPE])) {
+        m[parameter + Y_TYPE] = m[given + Y_TYPE];
+      }
+      given = m[given + Y_NEXT];
+    }
+  }
+  return m[n + N_TYPE];
+}
+
+// ---------------------------------------------------------------- conversions
+
+// T(n), where T is a type parameter with the limit Numeric.
+function checkGenericConversion(m: ref u64[], call: u64, type: u64): u64 throws Rejected | Limit {
+  if (!isNumeric(m, type)) {
+    try rejectNode(ref m, 302, call, "there is no conversion to %1n: it needs the limit `Numeric`", 0, 0);
+  }
+  const argument: u64 = try oneArgument(ref m, call);
+  const wanted: u64 = untyped(m, argument, false) ? type : 0;
+  const from: u64 = try checkExpression(ref m, argument, wanted);
+  if (!isNumeric(m, from)) {
+    try unexpected(ref m, argument, from, "found %1t, expected a number");
+  }
+  return type;
+}
+
+// A number written where a value of T extends Numeric is expected: any number must have it.
+function checkSmall(m: ref u64[], n: u64, type: u64): void throws Rejected {
+  if (m[n + N_KIND] !== E_INT || m[n + N_FLAG] !== 0 || m[n + N_VALUE] > 127) {
+    try unlike(ref m, n, type, "%1t can be any type of number, so only whole numbers from 0 to 127 can be written for it");
+  }
+}
+
+// ---------------------------------------------------------------- functions of the library
+
+// n, whose arguments are in N_A, becomes a call of a generic function of the library. The
+// messages use the name of the method.
+function callGeneric(m: ref u64[], n: u64, name: u64, said: u64, wanted: u64): u64 throws Rejected | Limit {
+  const generic: u64 = library(m, name);
+  const list: u64 = m[n + N_A];
+  m[n + N_KIND] = E_CALL;
+  m[n + N_VALUE] = name;
+  m[n + N_B] = 0;
+  m[n + N_C] = 0;
+  m[G_MANAGED] = 1;
+  return try checkGeneric(ref m, n, generic, list, said, wanted);
+}
+
+// The same for a method, whose object goes before the other arguments and was already checked.
+function methodGeneric(m: ref u64[], n: u64, name: u64, wanted: u64): u64 throws Rejected | Limit {
+  const said: u64 = m[n + N_VALUE];
+  const object: u64 = m[n + N_A];
+  const list: u64 = m[n + N_B];
+  const count: u64 = m[library(m, name) + F_COUNT] - 1;
+  if (countList(m, list) !== count) {
+    try rejectCount(ref m, n, list, count, count);
+  }
+  const link: u64 = try made(ref m, n, S_EXPRESSION, 0);
+  m[link + N_A] = object;
+  m[link + N_NEXT] = list;
+  try keep(ref m, object);
+  m[n + N_A] = link;
+  m[n + N_FLAG] = 1;
+  return try callGeneric(ref m, n, name, said, wanted);
+}
+
+// compare(a, b), in the order of sort().
+function checkCompare(m: ref u64[], call: u64): u64 throws Rejected | Limit {
+  const list: u64 = m[call + N_A];
+  if (countList(m, list) !== 2) {
+    try rejectCount(ref m, call, list, 2, 2);
+  }
+  const second: u64 = m[list + N_NEXT];
+  try checkUnmarked(ref m, list, W_COMPARE);
+  try checkUnmarked(ref m, second, W_COMPARE);
+  const a: u64 = m[list + N_A];
+  const b: u64 = m[second + N_A];
+  const type: u64 = try checkPair(ref m, call, a, b, 0);
+  if (!hasOrder(m, type)) {
+    try unexpected(ref m, a, type, "found %1t, but only numbers and `string` have an order");
+  }
+  if (type === TY_F64) {
+    try becomeCall(ref m, call, L_COMPARE_FLOAT);
+    return TY_I32;
+  }
+  try keep(ref m, a);
+  try keep(ref m, b);
+  return try callGeneric(ref m, call, L_COMPARE, W_COMPARE, 0);
+}

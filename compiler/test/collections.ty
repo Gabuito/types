@@ -1,0 +1,98 @@
+// Random sequences of operations on Map and Set, also while a loop goes through them. Prints a
+// number for each thousand sequences, that collections.ts compares with what Node gives.
+// Arguments: seed, thousands of sequences.
+
+interface State { seed: u64; digest: u64; }
+
+function next(ref state: State, below: u64): u64 {
+  state.seed = state.seed * 48271 % 2147483647;
+  return state.seed / 7 % below;
+}
+
+function note(ref state: State, x: u64): void { state.digest = (state.digest * 31 + x + 1) % 1000000007; }
+
+function sequence<K extends Key>(ref state: State, keyOf: (n: u64) => K, numberOf: (k: K) => u64): void {
+  const map = new Map<K, u64>();
+  const set = new Set<K>();
+  const range = 1 + next(ref state, next(ref state, 4) === 0 ? 100 : 10);
+  const steps = next(ref state, next(ref state, 8) === 0 ? 120 : 24);
+  for (let i: u64 = 0; i < steps; i++) {
+    const what = next(ref state, 24);
+    if (what < 22) {
+      change(ref state, ref map, ref set, what, range, i, keyOf);
+      continue;
+    }
+    let left = 3 * range;
+    if (what === 22) {
+      for (const [k, v] of map) {
+        note(ref state, numberOf(k) * 7 + v);
+        if (next(ref state, 3) === 0) {
+          change(ref state, ref map, ref set, next(ref state, 22), range, i, keyOf);
+        }
+        left--;
+        if (left === 0) { break; }
+      }
+    } else {
+      for (const k of set) {
+        note(ref state, numberOf(k));
+        change(ref state, ref map, ref set, next(ref state, 22), range, i, keyOf);
+        for (const other of set) { note(ref state, numberOf(other)); }
+        left--;
+        if (left === 0) { break; }
+      }
+    }
+  }
+  for (const k of map.keys()) { note(ref state, numberOf(k)); }
+  for (const v of map.values()) { note(ref state, v); }
+  for (const k of set.values()) { note(ref state, numberOf(k)); }
+  note(ref state, u64(map.size * 1000 + set.size));
+}
+
+function change<K extends Key>(ref state: State, ref map: Map<K, u64>, ref set: Set<K>, what: u64, range: u64, i: u64, keyOf: (n: u64) => K): void {
+  const k = keyOf(next(ref state, range));
+  if (what < 7) {
+    map.set(k, i);
+  } else if (what < 11) {
+    note(ref state, map.delete(k) ? 1 : 0);
+  } else if (what < 13) {
+    const v = map.get(k);
+    note(ref state, v === null ? 1000 : v);
+  } else if (what === 13) {
+    note(ref state, map.has(k) ? 1 : 0);
+  } else if (what < 18) {
+    set.add(k);
+  } else if (what < 21) {
+    note(ref state, set.delete(k) ? 1 : 0);
+  } else if (next(ref state, 5) === 0) {
+    map.clear();
+    set.clear();
+  } else {
+    note(ref state, set.has(k) ? 1 : 0);
+  }
+}
+
+function floatOf(n: u64): f64 {
+  const zero: f64 = 0;
+  return n === 0 ? zero : n === 1 ? -zero : n === 2 ? zero / zero : n === 3 ? 1 / zero : f64(n) / 4;
+}
+
+function numberOfFloat(x: f64): u64 {
+  return x !== x ? 5 : 1 / x < 0 ? 6 : x > 1e9 ? 7 : u64(x * 4) + 10;
+}
+
+export function main(): void uses io.out, os.args {
+  const list = args();
+  const seed = parse<u64>(list[0]);
+  const count = parse<u64>(list[1]);
+  if (seed === null || count === null) { return; }
+  const state: State = { seed, digest: 0 };
+  for (let batch: u64 = 0; batch < count; batch++) {
+    for (let i: u64 = 0; i < 250; i++) {
+      sequence(ref state, (n): u64 => n * 0x100000001, (k) => k & 0xffffffff);
+      sequence(ref state, (n) => `chave ${n}`, (k) => u64(k.length) * 1000 + u64(k[k.length - 1]));
+      sequence(ref state, floatOf, numberOfFloat);
+      sequence(ref state, (n): i8 => i8(n) - 50, (k) => u64(i64(k) + 50));
+    }
+    print(state.digest);
+  }
+}

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Testes próprios do compilador. Leva cerca de dois minutos e usa quatro processos.
+# Testes próprios do compilador. Leva cerca de cinco minutos e usa quatro processos.
 # Uso: compiler/test.sh [primeira semente], para sortear outros programas.
 set -uo pipefail
 cd "$(dirname "$0")/test"
@@ -15,23 +15,45 @@ start() {
 start 1-recusas rejected.ts
 start 2-programas programs.ts
 start 3-aleatorios fuzz.ts --seed "$seed" --count 1000
-start 4-corrompidos mutate.ts --seed "$seed" --count 6000
+start 4-corrompidos mutate.ts --seed "$seed" --count 9000
 wait
 start 4-coletor heap.ts
 wait
 start 4-coletor-esforco collector.ts
 start 4-numeros numbers.ts --seed "$seed" --count 300
 start 4-gerenciados fuzz-managed.ts --seed "$seed" --count 1500
+start 4-passagem fuzz-passing.ts --seed "$seed" --count 1500
 wait
 start 5-sistema host.ts
+start 5-colecoes collections.ts --seed "$seed"
+start 5-hash hash.ts
+start 5-exemplos docs.ts
+start 5-gramaticas grammars.ts --seed "$seed"
+wait
+start 5-genericos generics.ts
+wait
+start 5-colisoes collisions.ts
+wait
+start 5-compatibilidade compatible.ts --seed "$seed"
+start 5-metodos methods.ts
+wait
 start 6-programas-wine programs.ts --wine
 start 7-aleatorios-wine fuzz.ts --wine --seed $((seed + 1000)) --count 100
 start 8-sistema-wine host.ts --wine
 wait
 start 8-coletor-wine heap.ts --wine
+start 8-hash-wine hash.ts --wine
+start 8-exemplos-wine docs.ts --wine
+start 8-gramaticas-wine grammars.ts --wine --seed "$((seed + 1000))"
+wait
+start 8-colisoes-wine collisions.ts --wine
+wait
+start 8-metodos-wine methods.ts --wine
 wait
 start 8-numeros-wine numbers.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-gerenciados-wine fuzz-managed.ts --wine --seed "$((seed + 1000))" --count 100
+start 8-passagem-wine fuzz-passing.ts --wine --seed "$((seed + 1000))" --count 100
+start 8-colecoes-wine collections.ts --wine --seed "$((seed + 1000))" --thousands 20
 wait
 # A semente, que só precisa ser boa o bastante para compilar src/, passa pelos mesmos casos.
 start 9-semente-recusas rejected.ts "$PWD/../../build/seed/types0"

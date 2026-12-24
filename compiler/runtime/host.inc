@@ -383,16 +383,19 @@ store:
 %define RP_PROC    208                  ; PROCESS_INFORMATION, 24 bytes
 %define RP_LINE    232                  ; command line, writable; then the exit code
 %define RP_JOB     240                  ; JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 144 bytes
-%define RP_PASS    384                  ; for the loader: mark, handle of the shared memory
-%define RP_SHARED  RP_PASS + 8
-%define RP_ACCESS  400                  ; SECURITY_ATTRIBUTES, 24 bytes
-%define RP_HANDLES 424                  ; what the child inherits, up to 4 handles
-%define RP_LENGTH  456                  ; size of the attribute list
-%define RP_ATTR    464                  ; attribute list, 112 bytes
-%define RP_FOLDER  576                  ; 261 characters
-%define RP_FILE    1104                 ; PATH_MAX characters
+%define RP_PASS    384                  ; for the loader: zero, mark, handle of the shared memory
+%define RP_SHARED  RP_PASS + 16
+%define RP_ACCESS  416                  ; SECURITY_ATTRIBUTES, 24 bytes
+%define RP_HANDLES 440                  ; what the child inherits, up to 4 handles
+%define RP_LENGTH  472                  ; size of the attribute list
+%define RP_ATTR    480                  ; attribute list, 112 bytes
+%define RP_FOLDER  592                  ; 261 characters
+%define RP_FILE    1120                 ; PATH_MAX characters
 %define RP_SIZE    RP_FILE + PATH_MAX*2
-%define PASS_SIZE  16
+%define PASS_SIZE  24
+
+; The C library of Windows reads the same field when a library of the system needs it: it finds
+; there the number of files that it inherits, and then the files. The zero says that there are none.
 
 ; Shared memory: whether the program was started, size of the image, image.
 %define SHARED_IMAGE 16
@@ -452,7 +455,8 @@ run_program:
         lea     rdi, [r15+SHARED_IMAGE]
         rep     movsb
         mov     rax, PE_MARK
-        mov     [rsp+RP_PASS], rax
+        mov     qword [rsp+RP_PASS], 0
+        mov     [rsp+RP_PASS+8], rax
         mov     word [rsp+RP_INFO+66], PASS_SIZE
         lea     rax, [rsp+RP_PASS]
         mov     [rsp+RP_INFO+72], rax
@@ -690,9 +694,9 @@ loader:
         test    rax, rax
         jz      .own
         mov     rcx, PE_MARK
-        cmp     [rax], rcx
+        cmp     [rax+8], rcx
         jne     .own
-        mov     rbx, [rax+8]
+        mov     rbx, [rax+16]
         mov     rcx, rbx
         mov     edx, 2                  ; FILE_MAP_WRITE
         xor     r8d, r8d

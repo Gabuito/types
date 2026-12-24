@@ -1,0 +1,1510 @@
+=== campo opcional, espalhamento e ?. dão o valor certo
+interface A { a?: u8; b: u32; }
+interface N { value: u32; next: N | null; }
+function maybe(yes: boolean): string | null { return yes ? "abc" : null; }
+export function main(): void uses io.out {
+  const x: A = { b: 1 };
+  const y: A = { a: 7, b: 2 };
+  print(x.a === null ? "sem" : "com");
+  print(y.a ?? 0);
+  const z: A = { ...y, b: 9 };
+  print(`${z.a ?? 0} ${z.b} ${y.b}`);
+  z.a = null;
+  print(y.a ?? 1);
+  const s = maybe(true);
+  const t = maybe(false);
+  print(s?.length ?? 99);
+  print(t?.length ?? 99);
+  const n: N = { value: 1, next: { value: 2, next: null } };
+  print(n.next?.value ?? 0);
+  print(n.next?.next?.value ?? 50);
+  print(n.next?.next === null);
+}
+--- 0
+sem
+7
+7 9 2
+7
+3
+99
+2
+50
+true
+=== literais como tipo
+type Color = "red" | "blue" | "green";
+interface Car { color: Color; other: Color | null; }
+function name(c: Color): string { return c; }
+function next(c: Color): Color {
+  switch (c) {
+    case "red": return "blue";
+    case "blue": return "green";
+    case "green": return "red";
+  }
+}
+function read(s: string): void uses io.out {
+  const c = parse<Color>(s);
+  if (c === null) { print(`${s}: nada`); return; }
+  print(`${s}: ${c}`);
+}
+export function main(): void uses io.out {
+  let c: Color = "red";
+  print(c);
+  c = next(c);
+  print(name(c));
+  print("cor " + c + "!");
+  write(c);
+  print("");
+  const car: Car = { color: "green", other: null };
+  car.other = car.color;
+  print(car.other ?? "red");
+  print(car.color === "green");
+  print("green" !== car.color);
+  print(car.color === c);
+  read("blue");
+  read("bluf");
+  read("");
+  const list: Color[] = ["red", "blue"];
+  for (const x of list) { print(x); }
+}
+--- 0
+red
+blue
+cor blue!
+blue
+green
+true
+false
+false
+blue: blue
+bluf: nada
+: nada
+red
+blue
+=== união, com campos em lugares diferentes
+interface Circle { readonly kind: "circle"; radius: f64; name: string; }
+interface Square { readonly kind: "square"; name: string; side: f64; }
+type Shape = Circle | Square | { readonly kind: "none"; name: string; };
+function area(s: Shape): f64 {
+  if (s.kind === "circle") return s.radius * s.radius * 3.0;
+  if (s.kind === "square") { return s.side * s.side; }
+  return 0.0;
+}
+function rename(ref s: Shape): void { s.name = `${s.name} (${s.kind})`; }
+export function main(): void uses io.out {
+  const circle: Circle = { kind: "circle", radius: 2.0, name: "a" };
+  const list: Shape[] = [circle, { kind: "square", side: 3.0, name: "b" }, { kind: "none", name: "c" }];
+  for (let i: usize = 0; i < list.length; i++) {
+    rename(ref list[i]);
+    print(`${list[i].name}: ${area(list[i])}`);
+  }
+  print(circle.name);
+  print(list[0] === circle);
+  print(list[1] === circle);
+  let s: Shape = circle;
+  print(s.radius);
+  s = { kind: "square", side: 1.0, name: "z" };
+  print(s.side);
+  const { name, side: size } = s;
+  print(`${name} ${size}`);
+}
+--- 0
+a (circle): 12
+b (square): 9
+c (none): 0
+a (circle)
+true
+false
+2
+1
+z 1
+=== união recursiva e switch exaustivo
+type Expr = { readonly kind: "number"; readonly value: i64 }
+  | { readonly kind: "add"; readonly left: Expr; readonly right: Expr }
+  | { readonly kind: "neg"; readonly value: Expr };
+function run(e: Expr): i64 {
+  switch (e.kind) {
+    case "number": return e.value;
+    case "add": return run(e.left) + run(e.right);
+    case "neg": return 0 - run(e.value);
+  }
+}
+function depth(e: Expr | null): u32 {
+  if (e === null) return 0;
+  let best: u32 = 0;
+  switch (e.kind) {
+    case "number": break;
+    case "neg": best = depth(e.value); break;
+    case "add":
+      best = depth(e.left);
+      const right = depth(e.right);
+      if (right > best) best = right;
+      break;
+  }
+  return best + 1;
+}
+export function main(): void uses io.out {
+  let e: Expr = { kind: "number", value: 5 };
+  for (let i: u32 = 0; i < 1000; i++) {
+    e = { kind: "add", left: e, right: { kind: "neg", value: { kind: "number", value: 2 } } };
+  }
+  print(run(e));
+  print(depth(e));
+}
+--- 0
+-1995
+1002
+=== if sem chaves: o else é do if mais próximo, e só uma instrução é do if
+function f(a: boolean, b: boolean): string {
+  let s: string = "";
+  if (a)
+    if (b) s += "ab";
+    else s += "a";
+  if (a) s += "1"; else if (b) s += "2"; else s += "3";
+  if (b)
+    s += "b";
+    s += ".";
+  for (let i: u32 = 0; i < 3; i++) { if (i === 1) continue; s += `${i}`; }
+  return s;
+}
+export function main(): void uses io.out {
+  print(f(true, true));
+  print(f(true, false));
+  print(f(false, true));
+  print(f(false, false));
+}
+--- 0
+ab1b.02
+a1.02
+2b.02
+3.02
+=== funções como valores
+interface Item { name: string; price: u32; }
+
+function trim(x: string): string { return x.trim(); }
+
+function apply(f: (x: u32) => u32, x: u32): u32 { return f(x); }
+
+function twice(x: u32): u32 { return x * 2; }
+
+function adder(n: u32): (x: u32) => u32 {
+  return (x) => x + n;
+}
+
+function counter(): () => u32 {
+  let count: u32 = 0;
+  return () => {
+    count += 1;
+    return count;
+  };
+}
+
+export function main(): void uses io.out {
+  print(`${apply(twice, 21)}`);
+  print(`${apply((x) => x + 1, 5)}`);
+  print(`${adder(3)(4)}`);
+  const next: () => u32 = counter();
+  const other: () => u32 = counter();
+  next();
+  next();
+  print(`${next()} ${other()}`);
+  const list: (() => u32)[] = [];
+  for (let i: u32 = 0; i < 3; i++) {
+    list.push(() => i * 10);
+  }
+  for (const f of list) {
+    print(`${f()}`);
+  }
+  let text: string = "a";
+  const show: () => void uses io.out = () => { print(text); };
+  text = "b";
+  show();
+  const t: (x: string, i: u64) => string = trim;
+  print(`[${t("  z ", 1)}]`);
+  const g: (a: u32, b: u32, c: f64) => f64 = (a, b, c) => f64(a) + f64(b) * c;
+  print(`${g(1, 2, 2.5)}`);
+}
+--- 0
+42
+6
+7
+3 1
+0
+10
+20
+b
+[z]
+6
+=== funções guardadas, variáveis capturadas e recursão
+interface Item { name: string; price: u32; }
+interface Button { label: string; click: (n: u32) => string; other: ((s: string) => u8) | null; }
+type Shape = { readonly kind: "a"; run: () => u32 } | { readonly kind: "b"; run: () => u32; k: u8 };
+
+function total(ref items: Item[], extra: Item): (n: u32) => void {
+  let sum: u32 = 0;
+  let last: Item = { name: "", price: 0 };
+  const names: string[] = [];
+  const add = (n: u32) => {
+    sum += n;
+    names.push(`${sum}`);
+    items[0].price = sum;
+    last.price += 1;
+    const inner = () => { last = { name: "z", price: 1 }; };
+    inner();
+  };
+  add(1);
+  add(2);
+  print(`${sum} ${names.join(",")} ${items[0].price} ${last.name}${last.price}`);
+  const read = () => sum;
+  print(`${read()}`);
+  return add;
+}
+
+function fail(n: u32): u32 throws ReadFailed { if (n > 2) { throw new ReadFailed(); } return n; }
+
+function safe(f: (n: u32) => u32 throws ReadFailed, n: u32): u32 {
+  try { return try f(n); } catch (e) { switch (e.kind) { case "ReadFailed": return 99; } }
+}
+
+function param(n: u32, f: f64): () => string {
+  const show = () => `${n} ${f}`;
+  n += 1;
+  f = f * 2.0;
+  return show;
+}
+
+function deep(a: string): () => () => () => string {
+  let count: u32 = 0;
+  return () => { count++; return () => { count++; return () => `${a}${count}`; }; };
+}
+
+export function main(): void uses io.out {
+  const items: Item[] = [{ name: "x", price: 5 }];
+  const add = total(ref items, { name: "e", price: 0 });
+  add(10);
+  print(`${items[0].price}`);
+  print(`${safe(fail, 1)} ${safe(fail, 3)} ${safe((n) => n * 7, 3)}`);
+  const b: Button = { label: "ok", click: (n) => `clicked ${n}`, other: null };
+  print(b.click(3));
+  b.other = (s) => s[0];
+  if (b.other !== null) { print("set"); }
+  print(`${(b.other!)("A")}`);
+  const s: Shape = items.length > 0 ? { kind: "a", run: () => items[0].price } : { kind: "b", run: () => 1, k: 1 };
+  print(`${s.run()}`);
+  print(param(1, 1.5)());
+  print(deep("q")()()());
+  const fs: ((x: u32, y: f64, z: string, w: u64, v: i8, u: string) => string)[] = [];
+  for (let i: u32 = 0; i < 3; i++) {
+    fs.push((x, y, z, w, v, u) => `${i} ${x} ${y} ${z} ${w} ${v} ${u}`);
+    if (i === 1) { i = 1; }
+  }
+  for (const f of fs) { print(f(1, 2.5, "three", 4, -5, `six${fs.length}`)); }
+  let n: u32 = 0;
+  const bump = (): u32 => { n += 1; return n; };
+  print(`${bump() + bump() * 10} ${n}`);
+  const chosen = n > 1 ? fail : (x: u32) => x;
+  try { print(`${try chosen(2)}`); } catch (e) { switch (e.kind) { case "ReadFailed": print("falhou"); break; } }
+  for (const it of items) { const g = () => { it.price += 1; }; g(); g(); }
+  print(`${items[0].price}`);
+  let node: Item | null = null;
+  const put = () => { node = { name: "novo", price: 1 }; };
+  put();
+  print(node?.name ?? "nada");
+  const rec: ((k: u32) => u32)[] = [];
+  rec.push((k) => k < 2 ? 1 : k * rec[0](k - 1));
+  print(`${rec[0](10)}`);
+}
+--- 0
+3 1,3 3 z1
+3
+13
+1 99 21
+clicked 3
+set
+65
+13
+2 3
+q2
+0 1 2.5 three 4 -5 six3
+1 1 2.5 three 4 -5 six3
+2 1 2.5 three 4 -5 six3
+21 2
+2
+15
+novo
+3628800
+=== genéricos, limites e métodos de vetores
+class Bad extends Error {}
+interface Pair<A, B> { readonly first: A; readonly second: B; }
+type Result<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "failed"; readonly reason: string };
+interface Person { name: string; age: u8; }
+function largest<T extends Ordered>(list: readonly T[]): T | null {
+  let best: T | null = null;
+  for (const item of list) {
+    if (best === null || item > best) best = item;
+  }
+  return best;
+}
+function twice<E extends Error, F extends Effect>(action: () => void throws E uses F): void throws E uses F {
+  try action();
+  try action();
+}
+function pair<A, B>(a: A, b: B): Pair<A, B> { return { first: a, second: b }; }
+function swap<A, B>(p: Pair<A, B>): Pair<B, A> { return pair(p.second, p.first); }
+function same<T extends Equal>(a: T, b: T): boolean { return a === b; }
+function sum<T extends Numeric>(list: readonly T[]): T {
+  let total: T = 0;
+  for (const x of list) { total += x; }
+  return total;
+}
+function half<T extends Numeric>(n: u32): T throws OutOfRange | Overflow | DivisionByZero {
+  return try checked(T(n) / 2);
+}
+function idOf<T extends { id: u32 }>(x: T): u32 { return x.id; }
+function bump<T extends { id: u32 }>(ref x: T): void { x.id += 1; }
+interface Thing { id: u32; name: string; }
+function ok<T>(x: T): Result<T> { return { kind: "ok", value: x }; }
+function first<T>(list: readonly T[]): T | null { return list.length > 0 ? list[0] : null; }
+function fail(): void throws Bad { throw new Bad(); }
+export function main(): void uses io.out {
+  print(`${largest<u32>([3, 9, 2])!} ${largest(["b", "c", "a"])!} ${largest<f64>([1.5, -2])!}`);
+  print(largest<u8>([]) === null ? "null" : "x");
+  twice(() => print("oi"));
+  try { try twice(fail); } catch (e) { switch (e.kind) { case "Bad": print("bad"); break; } }
+  const p = swap(pair<string, u32>("a", 7));
+  print(`${p.first} ${p.second}`);
+  print(`${same("a", "a")} ${same<u8>(1, 2)} ${same(p, p)}`);
+  print(`${sum<i32>([1, 2, 3])} ${sum<f64>([0.5, 0.25])}`);
+  try { print(`${try half<u8>(100)} ${try half<f64>(5)}`); print(`${try half<u8>(600)}`); }
+  catch (e) { switch (e.kind) { case "OutOfRange": print("range"); break; case "Overflow": case "DivisionByZero": print("other"); break; } }
+  const t: Thing = { id: 4, name: "t" };
+  bump(ref t);
+  print(`${idOf(t)}`);
+  const r = ok("v");
+  if (r.kind === "ok") print(r.value);
+  const people: Person[] = [{ name: "ana", age: 30 }, { name: "bia", age: 20 }, { name: "caio", age: 20 }];
+  people.sort((a, b) => compare(a.age, b.age));
+  for (const x of people.map((q, i) => `${i}${q.name}`)) { print(x); }
+  people.sort((a, b) => a.name > b.name ? -1 : 1);
+  print(people.map((q) => q.name).join(","));
+  const xs: u32[] = [5, 3, 8, 1];
+  print(`${xs.reduce((s, x) => s + x, u32(0))} ${xs.find((x) => x > 5)!} ${xs.findIndex((x) => x === 8)!} ${xs.some((x) => x > 7)} ${xs.every((x) => x > 7)}`);
+  print(xs.filter((x) => x > 2).map((x) => `${x}`).join(" "));
+  xs.forEach((x, i) => print(`${i}:${x}`));
+  print(`${xs.shift()!} ${xs.length} ${xs.splice(1, 9).length} ${xs.length}`);
+  const all = [...xs, 4, ...[9, 9], 2];
+  print(all.map((x) => `${x}`).join(" "));
+  print(`${compare("a", "b")} ${compare(xs[0], 1)} ${compare(f64(xs[0]), 1.5)}`);
+  const n = first(people);
+  if (n !== null) print(n.name);
+}
+--- 0
+9 c 1.5
+null
+oi
+oi
+bad
+7 a
+true false true
+6 0.75
+50 2.5
+range
+5
+v
+0bia
+1caio
+2ana
+caio,bia,ana
+17 8 2 true false
+5 3 8
+0:5
+1:3
+2:8
+3:1
+5 3 2 1
+3 4 9 9 2
+-1 1 1
+caio
+=== genéricos com estruturas recursivas, funções devolvidas e erros repassados
+class Stop extends Error {}
+interface Node<T> { readonly value: T; next: Node<T> | null; }
+interface Person { name: string; age: u8; tags: string[]; }
+type Tree<T> = { readonly kind: "leaf" } | { readonly kind: "node"; readonly left: Tree<T>; readonly value: T; readonly right: Tree<T> };
+function chain<T>(list: readonly T[]): Node<T> | null {
+  let head: Node<T> | null = null;
+  for (let i: usize = list.length; i > 0; i--) { head = { value: list[i - 1], next: head }; }
+  return head;
+}
+function lengthOf<T>(node: Node<T> | null): u32 { return node === null ? 0 : 1 + lengthOf(node.next); }
+function insert<T extends Ordered>(tree: Tree<T>, x: T): Tree<T> {
+  if (tree.kind === "leaf") return { kind: "node", left: { kind: "leaf" }, value: x, right: { kind: "leaf" } };
+  return x < tree.value ? { kind: "node", left: insert(tree.left, x), value: tree.value, right: tree.right }
+    : { kind: "node", left: tree.left, value: tree.value, right: insert(tree.right, x) };
+}
+function walk<T>(tree: Tree<T>, visit: (x: T) => void): void {
+  if (tree.kind === "node") { walk(tree.left, visit); visit(tree.value); walk(tree.right, visit); }
+}
+function compose<A, B, C>(f: (a: A) => B, g: (b: B) => C): (a: A) => C { return (a) => g(f(a)); }
+function counter<T extends Numeric>(step: T): () => T { let n: T = 0; return () => { n += step; return n; }; }
+function memo<T extends Nullable>(x: T): () => T { return () => x; }
+function lazy<T, E extends Error>(f: () => T throws E): () => T throws E { return () => try f(); }
+function average<T extends Numeric>(list: readonly T[]): f64 { let s: f64 = 0; for (const x of list) { s += f64(x); } return s / f64(list.length); }
+function sorted<T extends Ordered>(list: readonly T[]): T[] { const copy = [...list]; copy.sort(); return copy; }
+function position<T extends Equal>(list: readonly T[], x: T): usize | null { return list.indexOf(x); }
+function bothOf<T extends Ordered>(a: T, b: T): string { return a < b ? "<" : a === b ? "=" : ">"; }
+function show<T extends Numeric>(x: T): string { return `<${x}>`; }
+function convert<A extends Numeric, B extends Numeric>(x: A): B throws OutOfRange { return try checked(B(x)); }
+function named<T extends { readonly name: string }>(list: readonly T[]): string { return list.map((x) => x.name).join("+"); }
+function grow<T extends { age: u8 }>(ref x: T, by: u8): void { x.age += by; }
+function risky(n: u32): u32 throws Stop { if (n === 3) throw new Stop(); return n * 10; }
+function pairs<T, F extends Effect>(list: readonly T[], f: (a: T, b: T) => void uses F): void uses F {
+  list.forEach((a, i) => list.forEach((b, j) => { if (i < j) f(a, b); }));
+}
+export function main(): void uses io.out {
+  print(`${lengthOf(chain(["a", "b", "c"]))} ${lengthOf(chain<u8>([]))}`);
+  let tree: Tree<string> = { kind: "leaf" };
+  for (const w of ["pera", "uva", "abacaxi", "manga"]) { tree = insert(tree, w); }
+  const words: string[] = [];
+  walk(tree, (w) => { words.push(w); });
+  print(words.join(" "));
+  const h = compose((x: u32) => x + 1, (y) => `(${y})`);
+  print(h(4));
+  const c = counter<f64>(0.5); c(); print(`${c()}`);
+  const d = counter<u8>(100); d(); print(`${d()}`);
+  const e = memo<u32 | null>(null); print(e() === null ? "nada" : "algo");
+  const g = lazy(() => try risky(3));
+  try { print(`${try g()}`); } catch (e) { switch (e.kind) { case "Stop": print("stop"); break; } }
+  const calm = lazy((): u32 => 9);
+  print(`${calm()}`);
+  const bytes: u8[] = [200, 100, 3];
+  print(`${average(bytes)} ${sorted(bytes).map((x) => `${x}`).join(",")} ${bytes[0]}`);
+  print(`${position(bytes, 3)!} ${position(["a"], "b") === null} ${position<f64>([1.5, 2], 2)!}`);
+  const ana: Person = { name: "ana", age: 30, tags: ["x"] };
+  const bia: Person = { name: "bia", age: 20, tags: [] };
+  print(`${position([bia, ana], ana)!} ${position([ana.tags], []) === null} ${position([bia.tags, ana.tags], ana.tags)!}`);
+  print(`${bothOf("a", "b")}${bothOf(bytes[0], 200)}${bothOf<i64>(-1, -2)}`);
+  print(`${show(ana.age)}${show<i8>(-5)}${show<f64>(1.25)}`);
+  try { print(`${try convert<u8, i64>(200)}`); print(`${try convert<f64, u8>(2.9)}`); print(`${try convert<u8, i8>(200)}`); }
+  catch (e) { switch (e.kind) { case "OutOfRange": print("fora"); break; } }
+  grow(ref ana, 5);
+  print(`${named([ana, bia])} ${ana.age}`);
+  const ns: u32[] = [1, 2, 3, 4];
+  try { print(`${(try ns.map(risky)).length}`); } catch (e) { switch (e.kind) { case "Stop": print("map parou"); break; } }
+  try { try ns.sort((a, b) => { if (a === 3) throw new Stop(); return a > b ? -1 : 1; }); } catch (e) { switch (e.kind) { case "Stop": print(`sort parou ${ns[0]}`); break; } }
+  pairs(["a", "b", "c"], (a, b) => print(a + b));
+  const some: (u32 | null)[] = ns.map((n): u32 | null => n % 2 === 0 ? n : null);
+  print(some.map((n) => n === null ? "-" : `${n}`).join(""));
+  const more = ns.filter((n) => { if (n < 3) ns.push(n + 10); return n > 1; });
+  print(`${more.length} ${ns.length}`);
+  const total = ns.reduce((all, n) => all + `${n};`, "");
+  print(total);
+  const best = ns.reduce((m: u32 | null, n) => m === null || n > m ? n : m, null);
+  print(`${best!}`);
+  const table = [[3, 1], [...ns, 2]];
+  print(`${table.map((r) => r.reduce((a, b) => a + b, u32(0))).map((x) => `${x}`).join("|")}`);
+  const people = [ana, bia, { ...ana, name: "caio" }];
+  people.sort((a, b) => a.age === b.age ? compare(b.name, a.name) : compare(a.age, b.age));
+  print(named(people));
+  const fs: f64[] = [2.5, -0.5, 9];
+  fs.sort((a, b) => b - a);
+  print(fs.map((x) => `${x}`).join(" "));
+  print(`${ns.find((n) => n > 99) === null} ${people.find((p) => p.age === 20)!.name}`);
+  const gone = ns.splice(1, 2);
+  print(`${gone.map((x) => `${x}`).join(",")} ${ns.length} ${ns.splice(99, 1).length}`);
+}
+--- 0
+3 0
+abacaxi manga pera uva
+(5)
+1
+200
+nada
+stop
+9
+101 3,100,200 200
+2 true 1
+1 true 1
+<=>
+<30><-5><1.25>
+200
+2
+fora
+ana+bia 35
+map parou
+sort parou 1
+ab
+ac
+bc
+-2-4
+5 6
+1;2;3;4;11;12;
+12
+4|35
+bia+caio+ana
+9 2.5 -0.5
+true bia
+2,3 4 0
+=== Map e Set
+type Color = "red" | "blue" | "green";
+interface Person { readonly name: string; city: string; age: u8; }
+type Shape = { readonly kind: "circle"; readonly r: f64 } | { readonly kind: "none" };
+interface Cache { readonly byName: Map<string, Person>; seen: Set<u64>; }
+function count<K extends Key>(list: readonly K[]): Map<K, u32> {
+  const out = new Map<K, u32>();
+  for (const k of list) {
+    const old = out.get(k);
+    out.set(k, old === null ? 1 : old + 1);
+  }
+  return out;
+}
+function show<K extends Numeric, V extends Numeric>(map: readonly Map<K, V>): string {
+  const parts: string[] = [];
+  for (const [k, v] of map) { parts.push(`${k}:${v}`); }
+  return parts.join(" ");
+}
+function union<K extends Key>(a: readonly Set<K>, b: readonly Set<K>): Set<K> {
+  const all = new Set(a.values());
+  for (const k of b) { all.add(k); }
+  return all;
+}
+function firstOf(set: Set<string>): string | null { for (const s of set) { return s; } return null; }
+export function main(): void uses io.out {
+  const words = count(["b", "a", "b", "", "b", "a"]);
+  for (const [k, v] of words) { print(`[${k}] ${v}`); }
+  const fs = new Map<f64, string>();
+  const zero: f64 = 0.0;
+  const nan = zero / zero;
+  fs.set(0.0, "zero").set(-0.0, "menos zero").set(nan, "nan").set(1.5, "x");
+  print(`${fs.size} ${fs.get(0.0)!} ${fs.get(nan)!} ${fs.has(-0.0)} ${fs.keys().map((x) => `${x}`).join(",")} ${fs.values().join(",")}`);
+  for (const [k, v] of fs) { print(`${1.0 / k} ${v}`); }
+  const colors = new Map<Color, u8>();
+  colors.set("blue", 7);
+  print(`${colors.get("blue")!} ${colors.has("red")} ${colors.keys()[0]}`);
+  const flags = new Set<boolean>([true, false, true]);
+  print(`${flags.size} ${flags.delete(true)} ${flags.has(true)} ${flags.has(false)}`);
+  const signed = new Set<i8>([-1, 1, -128, -1]);
+  print(signed.values().map((x) => `${x}`).join(" "));
+  print(show(count<i16>([5, -5, 5])));
+  const u = union(new Set<u32>([1, 2]), new Set<u32>([2, 3]));
+  print(u.values().map((x) => `${x}`).join(" "));
+  print(`${firstOf(new Set(["q"]))!} ${firstOf(new Set()) === null}`);
+  const floats = new Set([1.5, nan, 0.0, -0.0, nan]);
+  print(`${floats.size} ${floats.has(nan)}`);
+  // changes in the middle
+  const m = new Map<u32, u32>();
+  for (let i: u32 = 0; i < 5; i++) { m.set(i, i); }
+  const seen: string[] = [];
+  for (const [k, v] of m) {
+    seen.push(`${k}`);
+    if (k === 1) { m.delete(2); m.delete(0); m.set(0, 9); m.set(100, 1); }
+    if (k === 3) { m.delete(3); m.set(3, 1); }
+    if (k === 100) { break; }
+  }
+  print(seen.join(" "));
+  const s = new Set<u32>([1]);
+  let steps: u32 = 0;
+  for (const k of s) { steps++; if (k < 1000) { s.delete(k); s.add(k + 1); } }
+  print(`${steps} ${s.size}`);
+  for (const k of s) { if (k === 1000) { s.clear(); s.add(5); } else if (k === 5) { s.add(6); } print(`${k}`); }
+  const cache: Cache = { byName: new Map(), seen: new Set() };
+  cache.byName.set("ana", { name: "ana", city: "x", age: 3 });
+  const ana = cache.byName.get("ana");
+  if (ana !== null) { ana.age++; cache.seen.add(u64(ana.age)); }
+  print(`${cache.byName.get("ana")!.age} ${cache.seen.has(4)} ${cache.byName.values()[0].city}`);
+  const groups = new Map<string, Person[]>();
+  for (const p of [ana!, { name: "bia", city: "y", age: 1 }, { ...ana!, name: "caio" }]) {
+    const group = groups.get(p.city);
+    if (group === null) groups.set(p.city, [p]); else group.push(p);
+  }
+  for (const [city, list] of groups) { print(`${city} ${list.map((p) => p.name).join("+")}`); }
+  const shapes = new Map<string, Shape>();
+  shapes.set("a", { kind: "circle", r: 2 }).set("b", { kind: "none" });
+  for (const [k, v] of shapes) { if (v.kind === "circle") print(`${k} ${v.r}`); else print(k); }
+  const fns = new Map<string, (x: i32) => i32>();
+  let base: i32 = 10;
+  fns.set("add", (x) => x + base).set("neg", (x) => -x);
+  base = 20;
+  const f = fns.get("add");
+  if (f !== null) print(`${f(1)} ${fns.get("neg")!(5)}`);
+  const nested = new Map<string, Map<string, u32>>();
+  nested.set("a", new Map<string, u32>().set("b", 3));
+  print(`${nested.get("a")?.get("b")!} ${nested.get("x")?.get("b") === null} ${nested.get("a")?.size!} ${m === m}`);
+  const total = words.values().reduce((a, b) => a + b, u32(0));
+  print(`${total}`);
+  const captured: (() => string)[] = [];
+  for (const [k, v] of words) { captured.push(() => `${k}${v}`); }
+  print(captured.map((g) => g()).join(","));
+  for (const [a, b] of count(["x", "y"])) { for (const [c, d] of count(["x", "z"])) { if (a === c) { continue; } print(`${a}${c}${b + d}`); } }
+}
+--- 0
+[b] 3
+[a] 2
+[] 1
+3 menos zero nan true 0,NaN,1.5 menos zero,nan,x
+Infinity menos zero
+NaN nan
+0.6666666666666666 x
+7 false blue
+2 true false true
+-1 1 -128
+5:2 -5:1
+1 2 3
+q true
+3 true
+0 1 3 4 0 100
+1000 1
+1000
+5
+6
+4 true x
+x ana+caio
+y bia
+a 2
+b
+21 -5
+3 true 1 true
+6
+b3,a2,1
+xz2
+yx2
+yz2
+=== erros com campos
+class NotFound extends Error { readonly path: string; readonly code: u32; }
+class Gone extends Error { readonly when: f64; readonly code: u32; readonly path: string; }
+class Empty extends Error {}
+class Tangled extends Error { readonly names: string[]; readonly cause: string | null; }
+
+function open(path: string): u32 throws NotFound | Gone | Empty {
+  if (path === "") {
+    throw new Empty();
+  }
+  if (path === "gone") {
+    throw new Gone({ code: 410, path, when: 1.5 });
+  }
+  if (path === "ok") {
+    return 7;
+  }
+  throw new NotFound({ path: `${path}!`, code: 404 });
+}
+
+// throws again what it does not handle
+function retry(path: string): u32 throws Gone | NotFound {
+  try {
+    return try open(path);
+  } catch (e) {
+    switch (e.kind) {
+      case "Gone":
+      case "NotFound":
+        if (e.path === "gone") {
+          throw e;
+        }
+        print(`again: ${e.kind}`);
+        throw e;
+      case "Empty":
+        print(`${e.kind} becomes something else`);
+        throw new NotFound({ path: "?", code: 1 });
+    }
+  }
+}
+
+function describe(path: string): string {
+  try {
+    return `${try retry(path)}`;
+  } catch (problem) {
+    switch (problem.kind) {
+      case "NotFound":
+      case "Gone": {
+        const kind = problem.kind;
+        const later = () => `${problem.kind} ${problem.path} ${problem.code}`;
+        const more: string = problem.kind === "Gone" ? `${problem.when}` : "-";
+        let made: string[] = [];
+        for (let i: u32 = 0; i < 1000; i++) {
+          made.push(`${i}`); // the collector may run here
+        }
+        return `${later()} ${kind} ${more} ${made.length}`;
+      }
+    }
+  }
+}
+
+function nested(): string {
+  try {
+    try open("");
+  } catch (outer) {
+    switch (outer.kind) {
+      case "Empty":
+      case "NotFound":
+      case "Gone":
+        try {
+          throw new Tangled({ names: ["a", outer.kind], cause: null });
+        } catch (inner) {
+          switch (inner.kind) {
+            case "Tangled":
+              inner.names.push("b");
+              return `${outer.kind} ${inner.names.join("+")} ${inner.cause ?? "none"}`;
+          }
+        }
+    }
+  }
+  return "";
+}
+
+function check(n: u32): u32 throws Overflow | OutOfRange | DivisionByZero {
+  return try checked(4000000000 + n);
+}
+
+export function main(): void uses io.out {
+  for (const path of ["", "gone", "x", "ok"]) {
+    print(describe(path));
+  }
+  print(nested());
+  try {
+    print(try check(400000000));
+  } catch (e) {
+    switch (e.kind) {
+      case "Overflow":
+      case "OutOfRange":
+      case "DivisionByZero":
+        print(e.kind);
+        break;
+    }
+  }
+}
+--- 0
+Empty becomes something else
+NotFound ? 1 NotFound - 1000
+Gone gone 410 Gone 1.5 1000
+again: NotFound
+NotFound x! 404 NotFound - 1000
+7
+Empty a+Empty+b none
+Overflow
+=== startsWith em uma posição
+export function main(): void uses io.out {
+  const text = "let x = é;";
+  const far: usize = 0xffffffffffffffff;
+  print(`${text.startsWith("let")} ${text.startsWith("x")} ${text.startsWith("x", 4)} ${text.startsWith("x", 5)}`);
+  print(`${text.startsWith("é;", 8)} ${text.startsWith("é;;", 8)} ${text.startsWith("é", 9)}`);
+  print(`${text.startsWith("", text.length)} ${text.startsWith("", text.length + 1)} ${text.startsWith("", far)} ${text.startsWith("l", far)}`);
+}
+--- 0
+true false true false
+true false false
+true false false false
+=== desestruturar com outro nome, uma avaliação só
+interface Person { name: string; age: u8; tags: string[]; }
+function make(calls: string[]): Person {
+  return { name: "ana", age: 30, tags: calls };
+}
+export function main(): void uses io.out {
+  const calls: string[] = [];
+  const next = () => { calls.push("called"); return make(calls); };
+  const { name, age: years, tags } = next();
+  let { age } = next();
+  age += years;
+  tags.push(name);
+  print(`${name} ${years} ${age} ${calls.join(",")}`);
+}
+--- 0
+ana 30 60 called,called,ana
+=== D0002 literal criado antes de checked
+export function main(): void uses io.out {
+  const list: u8[] = [1, 255];
+  const next = (x: u8): u8 => x §+ 1;
+  try {
+    const n = try checked(u8(list.length) + list.map((x) => next(x))[1]);
+    print(n);
+  } catch (e) {
+    switch (e.kind) {
+      case "Overflow":
+      case "OutOfRange":
+        print(e.kind);
+        break;
+    }
+  }
+}
+--- D0002
+=== o que se sabia de uma variável acaba com o bloco dela
+function f(k: u8): u8 {
+  for (let i: u8 = 0; i < 1; i++) {
+    const a: string | null = "a";
+    const b: string | null = "b";
+    print(`${a}${b}`);
+  }
+  if (k === 0) {
+    const a: string | null = "a";
+    print(a);
+  } else {
+    const a: string | null = "b";
+    print(a);
+  }
+  const g = (x: string | null): u8 => x === null ? 1 : 2;
+  const h = (x: string | null): string => x ?? "nada";
+  print(h(null));
+  return g(null);
+}
+export function main(): void uses io.out {
+  print(f(0));
+}
+--- 0
+ab
+a
+nada
+1
+=== ?? com uma escolha entre objetos de uma união
+type Shape = { readonly kind: "a" } | { readonly kind: "b"; n: u8 };
+export function main(): void uses io.out {
+  const list: Shape[] = [{ kind: "b", n: 1 }];
+  const v = list.shift();
+  const w = list.shift();
+  const c = list.length === 0;
+  list.push(v ?? (c ? { kind: "a" } : { kind: "b", n: 2 }));
+  list.push(w ?? (c ? { kind: "a" } : { kind: "b", n: 2 }));
+  print(`${list[0].kind} ${list[1].kind}`);
+}
+--- 0
+b a
+=== escolha entre funções com efeitos diferentes
+function pr(): f64 { print("x"); return f64(1); }
+export function main(): void uses io.out {
+  const q: f64 = f64(2);
+  let v: () => f64 uses io.out = () => pr();
+  const p: u8 = 1;
+  v = (p === p) ? ((): f64 => pr()) : (!(false)) ? v : ((): f64 => q);
+  print(v());
+  v = p > 1 ? v : () => q;
+  print(v());
+}
+--- 0
+x
+1
+2
+=== um elemento acrescentado durante o método também é visitado
+function text(list: readonly u32[]): string { return list.map((x) => `${x}`).join(" "); }
+export function main(): void uses io.out {
+  const list: u32[] = [1, 2, 3];
+  const total = list.reduce((t, x) => { if (list.length < 5) { list.push(x * 10); } return t + x; }, u32(0));
+  print(`${total} ${text(list)}`);
+  const twice = list.map((x) => { list.pop(); return x * 2; });
+  print(`${text(twice)} / ${text(list)}`);
+}
+--- 0
+36 1 2 3 10 20
+2 4 6 / 1 2
+=== a união de um objeto literal também diz o argumento de tipo
+type Result<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "none"; readonly why: string };
+function valueOr<T>(r: Result<T>, other: T): T { return r.kind === "ok" ? r.value : other; }
+export function main(): void uses io.out {
+  const a: u32 = 5;
+  print(valueOr({ kind: "ok", value: a }, 7));
+  print(valueOr({ kind: "none", why: "x" }, a));
+}
+--- 0
+5
+5
+=== um catch dentro de outro não muda por onde chega um erro sem campos
+class Bare extends Error {}
+class Full extends Error { readonly size: u32; }
+function fail(which: u32): void throws Bare | Full {
+  if (which === 0) { throw new Bare(); }
+  if (which === 1) { throw new Full({ size: 7 }); }
+}
+function run(which: u32): void {
+  try { try fail(which); print("fine"); } catch (e) { switch (e.kind) {
+    case "Bare":
+      try { } catch (e) { switch (e.kind) { } }
+      print("bare");
+      break;
+    case "Full":
+      try { try fail(0); } catch (e) { switch (e.kind) { case "Bare": case "Full": print("inside"); break; } }
+      print("full");
+      break;
+  } }
+}
+export function main(): void uses io.out { run(0); run(1); run(2); }
+--- 0
+bare
+inside
+full
+fine
+=== erros que passam por dentro de uma união
+class Fail extends Error {}
+interface Item { readonly name: string; }
+type Result<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "no"; readonly why: string };
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function keep<E extends Error, F extends Effect>(f: () => Item throws E uses F): Result<() => Item throws E uses F> { return { kind: "ok", value: f }; }
+export function main(): void uses io.out {
+const r: Result<() => Item throws Fail> = keep(fail); if (r.kind === "ok") { try { print((try r.value()).name); } catch (e) { switch (e.kind) { case "Fail": print("caught"); break; } } }
+}
+--- 0
+caught
+=== funções diferentes no mesmo Map
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+export function main(): void uses io.out {
+const m = new Map<string, () => Item throws Fail>(); m.set("a", fail); m.set("b", ok); for (const [k, f] of m) { try { print((try f()).name); } catch (e) { switch (e.kind) { case "Fail": print(k); break; } } }
+}
+--- 0
+a
+ok
+=== erros de uma função tirada de um Map
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function use<E extends Error>(m: Map<string, () => Item throws E>): Item throws E { return try m.get("a")!(); }
+export function main(): void uses io.out {
+const m = new Map<string, () => Item throws Fail>(); m.set("a", fail); try { print((try use(m)).name); } catch (e) { switch (e.kind) { case "Fail": print("caught"); break; } }
+}
+--- 0
+caught
+=== literais que passam erros e efeitos adiante
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
+function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E uses F { return () => try f(); }
+export function main(): void uses io.out {
+const g = lazy(lazy(ok)); print(g().name); print(lazy(loud)().name);
+}
+--- 0
+ok
+loud
+loud
+=== função que recebe outra
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function call<E extends Error>(f: (g: () => Item throws E) => Item throws E, g: () => Item throws E): Item throws E { return try f(g); }
+export function main(): void uses io.out {
+try { print((try call((g) => try g(), fail)).name); } catch (e) { switch (e.kind) { case "Fail": print("caught"); break; } }
+}
+--- 0
+caught
+=== funções como valor de T
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function ok(): Item { return { name: "ok" }; }
+function id<T>(x: T): T { return x; }
+function box<T>(x: T): Box<T> { return { f: x }; }
+function two<T>(a: T, b: T): T[] { return [a, b]; }
+export function main(): void uses io.out {
+print(id(ok)().name); print(box(ok).f().name); const l = two(ok, ok); print(l[1]().name);
+}
+--- 0
+ok
+ok
+ok
+=== função dentro de duas interfaces
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function box<T>(x: T): Box<T> { return { f: x }; }
+function inner<E extends Error>(b: Box<Box<() => Item throws E>>): string throws E { return (try b.f.f()).name; }
+export function main(): void uses io.out {
+try { print(try inner(box(box(fail)))); } catch (e) { switch (e.kind) { case "Fail": print("caught"); break; } } print(inner(box(box(ok))));
+}
+--- 0
+caught
+ok
+=== função devolvida por uma chamada de si mesma
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+function deep<E extends Error>(n: u32, f: () => Item throws E): () => Item throws E { if (n === 0) { return f; } return deep(n - 1, () => try f()); }
+export function main(): void uses io.out {
+print(deep(3, ok)().name);
+}
+--- 0
+ok
+=== só os erros do parâmetro de tipo que a função cita
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function n1<E1 extends Error, E2 extends Error>(a: () => Item throws E1, b: () => Item throws E2): Item throws E2 { return try b(); }
+export function main(): void uses io.out {
+print(n1(fail, ok).name);
+}
+--- 0
+ok
+=== devolver a função de um dos parâmetros de tipo
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function n1<E1 extends Error, E2 extends Error>(a: () => Item throws E1, b: () => Item throws E2): () => Item throws E1 { return a; }
+export function main(): void uses io.out {
+print(n1(ok, fail)().name);
+}
+--- 0
+ok
+=== parâmetro ref com função dentro de uma interface
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+interface H<T> { f: T; }
+function set<E extends Error>(ref h: H<() => Item throws E>, g: () => Item throws E): void { h.f = g; }
+export function main(): void uses io.out {
+const h: H<() => Item throws Fail> = { f: ok }; set(ref h, fail); try { print((try h.f()).name); } catch (e) { switch (e.kind) { case "Fail": print("caught"); break; } }
+}
+--- 0
+caught
+=== genérica que passa a função a outra genérica
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function a<T, E extends Error>(x: T, f: (x: T) => Item throws E): Item throws E { return try f(x); }
+function b<E extends Error>(f: () => Item throws E): Item throws E { return try a(f, (g) => try g()); }
+export function main(): void uses io.out {
+print(b(ok).name); try { print((try b(fail)).name); } catch (e) { switch (e.kind) { case "Fail": print("caught"); break; } }
+}
+--- 0
+ok
+caught
+=== textos de um tipo genérico com o nome de uma variável
+interface Item {
+  id: u64;
+}
+
+type Box<T extends { id: u64 }> =
+  | { readonly kind: "alpha"; readonly x: T; readonly s: string }
+  | { readonly kind: "beta"; readonly x: T; readonly n: u64 };
+
+function make(id: u64): Box<Item> {
+  return { kind: "beta", x: { id }, n: 42 };
+}
+
+export function main(): void uses io.out {
+  const alpha: u64 = 1;
+  const beta: u64 = 2;
+  const u: Box<Item> = make(alpha + beta);
+  if (u.kind === "alpha") {
+    print(u.s);
+  }
+}
+--- 0
+=== for sem passo com a variável em uma função
+export function main(): void uses io.out {
+  const fs: (() => u32)[] = [];
+  for (let i: u32 = 0; i < 3;) {
+    fs.push(() => i);
+    i++;
+  }
+  for (const f of fs) {
+    print(f());
+  }
+}
+--- 0
+1
+2
+3
+=== variável separada de um objeto com o nome de um tipo
+interface Box { readonly T: (n: u32) => u32; }
+
+function f<T extends Numeric>(b: Box, x: T): u32 {
+  const { T } = b;
+  return u32(T(1));
+}
+
+export function main(): void uses io.out {
+  const b: Box = { T: (n) => n + 10 };
+  print(f<u32>(b, 0));
+}
+--- 0
+11
+=== parâmetro e campo com o nome de um tipo
+interface Box { readonly T: (n: u32) => u32; }
+function f<T extends Numeric>(b: Box, x: T): u32 { const g = (T: (n: u32) => u32) => T(1); const list = [b].map((T) => T.T(1)); if (true) { const { T: U } = b; print0(U(3)); } return u32(T(1)) + g(b.T) + list[0]; }
+function print0(x: u32): void {}
+export function main(): void uses io.out { const b: Box = { T: (n) => n + 10 }; print(f<u32>(b, 0)); }
+--- 0
+23
+=== função com nome dentro de checked
+function self(x: u8, i: usize): u8 {
+  const f: (a: u8, b: usize) => u8 = self;
+  return x;
+}
+
+export function main(): void uses io.out {
+  const a: u8[] = [1];
+  try {
+    print(try checked(a[0] + a.map((x) => a.map(self)[0])[0]));
+  } catch (e) {
+    switch (e.kind) {
+      case "Overflow":
+        break;
+    }
+  }
+}
+--- 0
+2
+=== função com nome que pode estourar dentro de checked
+function add(x: u8, i: usize): u8 { return x + 1; }
+export function main(): void uses io.out {
+const a: u8[] = [1]; try { print(try checked(a[0] + a.map((x) => a.map(add)[0])[0])); } catch (e) { switch (e.kind) { case "Overflow": break; } } }
+--- 0
+3
+=== o corpo de uma genérica escreve de novo os tipos dos parâmetros
+class Late extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function ok(): Item throws Late uses os.args { return { name: "ok" }; }
+function inside<E extends Error, F extends Effect>(p: Box<() => Item throws E uses os.args>, g: () => () => Item throws Late uses F): Box<Box<() => Item throws E uses os.args>> {
+  const again: Box<() => Item throws E uses os.args> = p;
+  const h: () => () => Item throws Late uses F = () => g();
+  return { f: again };
+}
+export function main(): void uses io.out, os.args {
+  const b: Box<() => Item throws Late uses os.args> = { f: ok };
+  try { print((try inside(b, () => ok).f.f()).name); } catch (e) { switch (e.kind) { case "Late": break; } }
+}
+--- 0
+ok
+=== resultado de uma genérica com funções dentro, em um tipo escrito
+class Shut extends Error {}
+interface Item { readonly name: string; }
+interface Maker<T> { readonly make: () => T; }
+function leaf(): Item throws Shut uses os.args { return { name: "leaf" }; }
+function pass<E extends Error, F extends Effect>(p: () => Item throws E uses F): Maker<() => (() => Item throws E uses F)> {
+  const inner = () => p;
+  return { make: () => inner };
+}
+export function main(): void uses io.out, os.args {
+  const f: () => Item throws Shut uses os.args = leaf;
+  const m: Maker<() => (() => Item throws Shut uses os.args)> = pass(() => try f());
+  try { print((try m.make()()()).name); } catch (e) { switch (e.kind) { case "Shut": break; } }
+}
+--- 0
+leaf
+=== só ?.trim usa a biblioteca
+function g(): string | null { return " hi "; }
+export function main(): void uses io.out {
+const s = g(); const t = s?.trim(); if (t !== null) { print(t); } }
+--- 0
+hi
+=== só ?.map usa a biblioteca
+function g(): u32[] | null { return [1, 2]; }
+export function main(): void uses io.out {
+const s = g(); const t = s?.map((x) => x + 1); if (t !== null) { print(t.length); } }
+--- 0
+2
+=== variável de um bloco fechado com o nome parse
+export function main(): void uses io.out { { const parse = "a"; print(parse); } const n = parse<u32>("42"); if (n !== null) { print(n); } }
+--- 0
+a
+42
+=== parâmetro de um literal fechado com o nome parse
+export function main(): void uses io.out {
+  const xs = [u32(1)].map((parse) => parse + 1);
+  const n = parse<u32>("42");
+  if (n !== null) {
+    print(n + xs[0]);
+  }
+}
+--- 0
+44
+=== nomes de funções genéricas em campos, tipos e variáveis que já não valem
+function first<T>(a: T, b: T): T { return a; }
+interface O { parse: u32; first: u32; }
+export function main(): void uses io.out {
+  const o: O = { first: 1, parse: 2 };
+  const g: (x: u32, parse: u32) => u32 = (x, y) => x + y;
+  print(parse<u32>("8")!);
+  for (let parse: u32 = 0; parse < 1; parse++) { print(parse); }
+  const l: u32[] = [1, 2]; for (const parse of l) { print(parse); }
+  if (o.parse > 0) { const { parse, first } = o; print(`${parse} ${first}`); }
+  switch (o.parse) { case 2: const parse: u32 = 3; print(parse); break; default: const first: u32 = 4; print(first); }
+  const h = (parse: u32) => parse + 1;
+  const h2: (a: u32, b: u32) => u32 = (a, parse) => { return parse<a ? parse : a; }; print(h2(1, 2));
+  const parse = parse<u32>("42");
+  print(`${parse!} ${first<u32>(4, 5)} ${g(1, 2)} ${h(3)}`);
+}
+--- 0
+8
+0
+1
+2
+2 1
+3
+1
+42 4 3 4
+=== o campo copiado é lido antes dos escritos depois dele
+interface Pair {
+  a: i32;
+  b: i32;
+}
+
+function bump(ref p: Pair): i32 {
+  p.b = 99;
+  return 10;
+}
+
+export function main(): void uses io.out {
+  const p: Pair = { a: 1, b: 2 };
+  const q: Pair = { ...p, a: bump(ref p) };
+  print(q.b);
+}
+--- 0
+2
+=== objetos e vetores copiados, na ordem em que são escritos
+interface P { age: i32; b: i32; }
+function bump(ref l: i32[]): i32 { l.push(5); l[0] = 100; return i32(l.length); }
+export function main(): void uses io.out {
+  const l: i32[] = [1, 2];
+  const r = [...l, bump(ref l), ...l];
+  print(r.map((e) => `${e}`).join(","));
+  const r2 = [bump(ref l), ...l, bump(ref l)];
+  print(r2.map((e) => `${e}`).join(","));
+  let o: P = { age: 1, b: 2 };
+  const s = (): i32 => { o = { age: 8, b: 9 }; return 3; };
+  const t: P = { ...o, age: s() };
+  print(`${t.b} ${o.b}`);
+}
+--- 0
+1,2,3,100,2,5
+4,100,2,5,5,5
+2 9
+=== objetos copiados, sem um tipo em volta
+interface P { age: i32; b: i32; }
+function id<T>(x: T): T { return x; }
+export function main(): void uses io.out {
+  const p: P = { age: 30, b: 2 };
+  const c = p.b === 2;
+  const x = c ? { ...{ age: 1, b: 5 } } : p;
+  const y = c ? { ...p } : { ...p, b: 3 };
+  const z = c ? { ...p, age: 7 } : null;
+  const q = id({ ...p, age: 9 });
+  const l = [{ ...p }, { age: 1, b: 1 }];
+  const w = c ? { age: 3, b: 3 } : { ...p };
+  print(`${x.b} ${y.b} ${z!.age} ${q.age} ${l[1].b} ${w.age}`);
+}
+--- 0
+5 2 7 9 1 3
+=== vetor de um objeto copiado
+interface Person {
+  age: i32;
+}
+
+export function main(): void uses io.out {
+  const p: Person = { age: 30 };
+  const xs = [{ ...p }];
+  print(xs[0].age);
+}
+--- 0
+30
+=== cadeias que terminam em void
+interface B { f: () => void; g: () => u32; c: B | null; }
+function mk(): B | null { return { f: () => {}, g: () => 1, c: null }; }
+function call(f: () => void): void { f(); }
+export function main(): void uses io.out {
+  const b = mk();
+  b?.f();
+  b?.c?.f();
+  call(() => b?.f());
+  const h = () => b?.f();
+  h();
+  const k = (): void => b?.c?.f();
+  k();
+  for (let i: u32 = 0; i < 1; b?.f()) { i++; }
+  if (b !== null) { b.f(); }
+  print("ok");
+}
+--- 0
+ok
+=== cadeia com um literal que chama algo
+function list(): u32[] | null { return [1, 2]; }
+export function main(): void uses io.out {
+  const xs = list();
+  xs?.forEach((x) => { print(x); });
+}
+--- 0
+1
+2
+=== catch dentro de catch, com o mesmo nome
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+class Bad extends Error { readonly n: u32; }
+function bad(): void throws Bad { throw new Bad({ n: 7 }); }
+export function main(): void uses io.out {
+  try { try boom(); } catch (e) {
+    switch (e.kind) {
+      case "Boom":
+        try { try bad(); } catch (e) { switch (e.kind) { case "Bad": print(e.kind); print(e.n); break; } }
+        print(e.kind);
+        break;
+    }
+  }
+}
+--- 0
+Bad
+7
+Boom
+=== variável com o nome do catch, fora dele
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+interface O { age: u32; }
+function f(e: O): void uses io.out {
+  print(e.age);
+  try { try boom(); } catch (e) { switch (e.kind) { case "Boom": print(e.kind); break; } }
+  print(e.age);
+}
+export function main(): void uses io.out { f({ age: 3 }); }
+--- 0
+3
+Boom
+3
+=== variável com kind e um catch com outro nome
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+interface O { readonly kind: string; }
+export function main(): void uses io.out {
+  const e: O = { kind: "outer" };
+  try { try boom(); } catch (error) { switch (error.kind) { case "Boom": print(e.kind); break; } }
+}
+--- 0
+outer
+=== literal com o tipo do parâmetro escrito, em uma genérica com erros
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+
+function call<E extends Error>(
+  f: (g: () => Item throws E) => Item throws E,
+  g: () => Item throws E
+): Item throws E {
+  return try f(g);
+}
+
+export function main(): void uses io.out {
+  print(call((g: () => Item) => g(), ok).name);
+}
+--- 0
+ok
+=== caso já escolhido de uma união genérica com função
+interface Item { readonly name: string; }
+type Result<T> =
+  | { readonly kind: "ok"; readonly value: T }
+  | { readonly kind: "no" };
+function ok(): Item { return { name: "ok" }; }
+
+function keep<E extends Error>(f: () => Item throws E): Result<() => Item throws E> {
+  return { kind: "ok", value: f };
+}
+
+export function main(): void uses io.out {
+  const r = keep(ok);
+  if (r.kind === "ok") {
+    const r2: Result<() => Item> = r;
+    if (r2.kind === "ok") {
+      print(r2.value().name);
+    }
+  }
+}
+--- 0
+ok
+=== casos com nome de uma união genérica com função
+interface Item { readonly name: string; }
+interface Ok<T> { readonly kind: "ok"; readonly value: T; }
+interface No { readonly kind: "no"; }
+interface Num { readonly kind: "num"; readonly n: u32; }
+type Result<T> = Ok<T> | No | Num;
+function ok(): Item { return { name: "ok" }; }
+function keep<E extends Error>(f: () => Item throws E): Result<() => Item throws E> { return { kind: "ok", value: f }; }
+export function main(): void uses io.out {
+  const r = keep(ok);
+  if (r.kind === "ok") {
+    const r2: Result<() => Item> = r;
+    if (r2.kind === "ok") { print(r2.value().name); }
+  }
+  if (r.kind !== "num") { const r3: Result<() => Item> = r; switch (r3.kind) { case "ok": print("a"); break; case "no": break; } }
+  const m = [keep(ok)];
+  const r4: Result<() => Item>[] = m;
+  print(r4.length);
+}
+--- 0
+ok
+a
+1
+=== o vetor que recebe é o de antes do valor, e o tamanho é o de depois
+export function main(): void uses io.out {
+  let v: u32[] = [1, 2, 3];
+  const old = v;
+  const g = (): u32 => { v.push(9); return 7; };
+  v[3] = g();
+  print(v[3]);
+  const h = (): u32 => { v = [1]; return 8; };
+  v[3] = h();
+  print(old[3]); print(v[0]); print(v.length);
+}
+--- 0
+7
+8
+1
+1
+=== try de uma cadeia que termina em void
+class Boom extends Error {}
+interface B { f: () => void throws Boom; }
+function mk(): B | null { return { f: () => { throw new Boom(); } }; }
+
+export function main(): void uses io.out {
+  const b = mk();
+  try {
+    try b?.f();
+  } catch (e) {
+    switch (e.kind) {
+      case "Boom": print("caught"); break;
+    }
+  }
+}
+--- 0
+caught
+=== try em um literal onde nada é esperado
+class Boom extends Error {}
+interface B { f: () => void throws Boom; g: () => void; }
+interface A<T> { readonly kind: "a"; v: T; }
+function mk(some: boolean): B | null { return some ? { f: () => { throw new Boom(); }, g: () => { } } : null; }
+function run(f: () => void throws Boom): void throws Boom { try f(); }
+export function main(): void uses io.out {
+  const b = mk(true);
+  const h = () => try b?.f();
+  const none = mk(false);
+  try { if (b !== null) try none?.f(); try run(() => try b?.f()); } catch (e) { switch (e.kind) { case "Boom": print("caught"); break; } }
+  try { try h(); } catch (e) { switch (e.kind) { case "Boom": print("again"); break; } }
+  try { try (b?.f()); } catch (e) { switch (e.kind) { case "Boom": print("three"); break; } }
+}
+--- 0
+caught
+again
+three
+=== try de uma chamada em um literal onde nada é esperado
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+function run(f: () => void throws Boom): void throws Boom { try f(); }
+export function main(): void uses io.out {
+  try { try run(() => try boom()); } catch (e) { switch (e.kind) { case "Boom": print("caught"); break; } }
+}
+--- 0
+caught
+=== constante do programa com o nome do catch, fora dele
+class Boom extends Error {}
+const e: string = "hi";
+function boom(): void throws Boom { throw new Boom(); }
+
+export function main(): void uses io.out {
+  print(e.length);
+  try {
+    try boom();
+  } catch (e) {
+    switch (e.kind) {
+      case "Boom":
+        print(e.kind);
+        break;
+    }
+  }
+}
+--- 0
+2
+Boom

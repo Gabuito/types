@@ -17,6 +17,8 @@ const LIMIT_EXPRESSION: u64 = 8;
 const LIMIT_PROGRAM: u64 = 9;
 const LIMIT_TYPES: u64 = 10;
 const LIMIT_TEMPLATES: u64 = 12;
+const LIMIT_INSTANCES: u64 = 13;
+const LIMIT_PASSING: u64 = 14;
 
 // Words of zeros that are never released.
 function take(m: ref u64[], size: u64): u64 throws Limit {
@@ -39,6 +41,7 @@ function limit(m: ref u64[], what: u64): void throws Limit {
 //   n  number of a name           t  type                      o  operator
 //   k  token                      p  kind of token             s  offset of a text, before its length
 //   d  number                     l  position, to give its line
+//   c  list of cases              m  name, without quotes
 //   e  mask of errors             u  mask of effects           r  type, to give its smallest and largest values
 function addText(m: ref u64[], text: string): void {
   let to: u64 = m[G_MESSAGE_LENGTH];

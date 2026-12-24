@@ -6,7 +6,7 @@
 
 function flowProgram(m: ref u64[]): void throws Rejected | Limit {
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
-    if (m[f + F_RAW] === 0 && (m[f + F_LIBRARY] === 0 || m[f + F_WANTED] !== 0)) {
+    if (m[f + F_RAW] === 0 && m[f + F_BODY] !== 0 && (m[f + F_LIBRARY] === 0 || m[f + F_WANTED] !== 0)) {
       try flowFunction(ref m, f);
     }
   }
@@ -66,7 +66,8 @@ function flowFunction(m: ref u64[], f: u64): void throws Rejected | Limit {
   const body: u64 = m[f + F_BODY];
   try flowStatement(ref m, body);
   if (m[f + F_RESULT] !== TY_VOID && m[G_REACHED] !== 0) {
-    try rejectFunction(ref m, 306, f, "%1n can reach its end without a `return`");
+    const literal: boolean = m[f + F_KIND] === FUNCTION_LITERAL;
+    try rejectFunction(ref m, 306, f, literal ? "this function can reach its end without a `return`" : "%1n can reach its end without a `return`");
   }
 }
 
@@ -111,6 +112,10 @@ function flowStatement(m: ref u64[], n: u64): void throws Rejected | Limit {
     try flowExpression(ref m, a);
     const symbol: u64 = m[n + N_D];
     try flowDeclare(ref m, symbol);
+  } else if (kind === S_GROUP) {
+    for (let statement: u64 = a; statement !== 0; statement = m[statement + N_NEXT]) {
+      try flowStatement(ref m, statement);
+    }
   } else if (kind === S_IF) {
     try flowIf(ref m, n);
   } else if (kind === S_LOOP) {
@@ -136,7 +141,10 @@ function flowStatement(m: ref u64[], n: u64): void throws Rejected | Limit {
         try flowExpression(ref m, a);
       }
     } else if (kind === S_THROW) {
-      const errors: u64 = 1 << m[n + N_D];
+      if (a !== 0) {
+        try flowExpression(ref m, a);
+      }
+      const errors: u64 = m[n + N_D];
       try mayThrow(ref m, errors, n);
     } else if (kind === S_BREAK) {
       const target: u64 = m[G_BREAK];
@@ -279,8 +287,10 @@ function flowSwitch(m: ref u64[], n: u64): void throws Rejected | Limit {
     m[G_TRAIL] = trail;
   }
   const otherwise: u64 = m[n + N_C];
-  try flowStatement(ref m, otherwise);
-  try joinAdd(ref m, join);
+  if (otherwise !== 0) { // else the cases are all there are
+    try flowStatement(ref m, otherwise);
+    try joinAdd(ref m, join);
+  }
   m[G_BREAK] = outer;
   const release: u64 = joinEnd(ref m, join);
   m[n + N_MASK] = release;
@@ -312,6 +322,9 @@ function flowTry(m: ref u64[], n: u64): void throws Rejected | Limit {
     m[G_TRAIL] = trail;
     for (let label: u64 = m[clause + N_A]; label !== 0; label = m[label + N_NEXT]) {
       const error: u64 = 1 << m[label + N_D];
+      if ((left & error) === 0 && inInstance(m)) {
+        continue;
+      }
       if ((left & error) === 0) {
         const repeated: boolean = (m[errors] & error) !== 0;
         try rejectNode(ref m, 505, label, repeated ? "%1n already has a `case`"
@@ -422,7 +435,7 @@ function flowExpression(m: ref u64[], n: u64): void throws Rejected | Limit {
   const kind: u64 = m[n + N_KIND];
   const a: u64 = m[n + N_A];
   const b: u64 = m[n + N_B];
-  if (kind <= E_STRING) {
+  if (kind <= E_STRING || kind === E_LAMBDA) { // the body of a literal has its own turn
     return;
   }
   if (kind === E_NAME) {
@@ -433,26 +446,34 @@ function flowExpression(m: ref u64[], n: u64): void throws Rejected | Limit {
   } else if (kind === E_BINARY || kind === E_INDEX) {
     try flowExpression(ref m, a);
     try flowExpression(ref m, b);
-  } else if (kind === E_CALL) {
-    try flowCall(ref m, n, 0);
+  } else if (kind === E_CALL || kind === E_APPLY) {
+    const tried: u64 = m[n + N_MASK];
+    m[n + N_MASK] = 0;
+    try flowCall(ref m, n, tried);
   } else if (kind === E_CHECKED) {
     try flowChecked(ref m, n, 0);
   } else if (kind === E_TRY && m[a + N_KIND] === E_CHECKED) {
     try flowChecked(ref m, a, n);
   } else if (kind === E_TRY) {
-    if (m[a + N_KIND] !== E_CALL) { // a method, which never throws
+    const call: u64 = triedCall(m, a);
+    if (call === 0 && inInstance(m)) {
+      try flowExpression(ref m, a);
+      return;
+    }
+    if (call === 0) { // a method, which never throws
       try rejectNode(ref m, 503, n, "this does not throw, so it needs no `try`", 0, 0);
     }
-    try flowCall(ref m, a, n);
+    m[call + N_MASK] = n;
+    try flowExpression(ref m, a);
   } else if (kind === E_ARRAY || kind === E_OBJECT || kind === E_CONCAT) {
     for (let part: u64 = a; part !== 0; part = m[part + N_NEXT]) {
       const value: u64 = m[part + N_A];
       try flowExpression(ref m, value);
     }
-  } else if (kind === E_PUSH || kind === E_FILLED || (kind === E_MATH && b !== 0)) {
+  } else if (kind === E_PUSH || kind === E_FILLED || kind === E_LET || (kind === E_MATH && b !== 0)) {
     try flowExpression(ref m, a);
     try flowExpression(ref m, b);
-  } else if (kind === E_AND || kind === E_OR || kind === E_COALESCE) {
+  } else if (kind === E_AND || kind === E_OR || kind === E_COALESCE || kind === E_CHAIN) {
     try flowExpression(ref m, a);
     const join: u64 = try take(ref m, J_SIZE);
     try joinAdd(ref m, join);
@@ -479,6 +500,18 @@ function flowExpression(m: ref u64[], n: u64): void throws Rejected | Limit {
   }
 }
 
+// The call that a try before this expression is for, or 0: the last one of a chain.
+function triedCall(m: ref readonly u64[], n: u64): u64 {
+  const kind: u64 = m[n + N_KIND];
+  if (kind === E_CALL || kind === E_APPLY) {
+    return n;
+  }
+  if (kind === E_CHAIN || kind === E_LET) {
+    return triedCall(m, m[n + N_B]);
+  }
+  return kind === E_WIDEN || kind === E_NARROW || kind === E_SPELL ? triedCall(m, m[n + N_A]) : 0;
+}
+
 function flowMeet(m: ref u64[], n: u64, join: u64): void {
   if (m[G_REACHED] !== 0) {
     const release: u64 = joinEnd(ref m, join);
@@ -491,6 +524,9 @@ function flowChecked(m: ref u64[], n: u64, tried: u64): void throws Rejected | L
   const inside: u64 = m[n + N_A];
   try flowExpression(ref m, inside);
   const errors: u64 = m[n + N_D];
+  if (errors === 0) { // in a function made from a generic one
+    return;
+  }
   if (tried === 0) {
     try rejectNode(ref m, 501, n, "%1n can throw %2e, so it needs `try`", errors, 0);
   }
@@ -502,7 +538,18 @@ function flowCall(m: ref u64[], call: u64, tried: u64): void throws Rejected | L
   const name: u64 = m[call + N_VALUE];
   let errors: u64 = 0;
   let effects: u64 = 0;
-  if (name < W_MAIN) { // predefined function or conversion
+  let passes: u64 = 0;
+  if (m[call + N_KIND] === E_APPLY) {
+    const value: u64 = m[call + N_A];
+    try flowExpression(ref m, value);
+    for (let argument: u64 = m[call + N_B]; argument !== 0; argument = m[argument + N_NEXT]) {
+      const given: u64 = m[argument + N_A];
+      try flowExpression(ref m, given);
+    }
+    errors = errorsOf(m, m[call + N_OP]);
+    effects = effectsOf(m, m[call + N_OP]);
+    passes = passesOf(m, m[call + N_OP]);
+  } else if (name < W_MAIN) { // predefined function or conversion
     const argument: u64 = m[m[call + N_A] + N_A];
     if (name === W_FREE && m[argument + N_KIND] === E_NAME) {
       try consume(ref m, argument, true, false);
@@ -520,6 +567,9 @@ function flowCall(m: ref u64[], call: u64, tried: u64): void throws Rejected | L
     } else if (name === W_PRINT || name === W_WRITE) {
       effects = USES_OUT;
     }
+  } else if (m[call + N_D] === 0) { // a conversion to a type parameter
+    const argument: u64 = m[m[call + N_A] + N_A];
+    try flowExpression(ref m, argument);
   } else {
     const f: u64 = m[call + N_D];
     let parameter: u64 = m[f + F_PARAMS];
@@ -533,15 +583,28 @@ function flowCall(m: ref u64[], call: u64, tried: u64): void throws Rejected | L
       parameter = m[parameter + Y_NEXT];
     }
     try checkBorrows(ref m, call);
-    errors = m[f + F_THROWS];
-    effects = m[f + F_USES];
+    errors = errorsOf(m, m[call + N_OP]);
+    effects = effectsOf(m, m[call + N_OP]);
+    passes = passesOf(m, m[call + N_OP]);
+  }
+  if (m[call + N_FLAG] === CALL_MADE) {
+    return;
+  }
+  if ((errors & PASSED) !== 0) {
+    if (m[G_TRY] !== 0) {
+      try rejectWritten(ref m, 504, call, "%1k can throw errors that only the caller knows, so it cannot be inside a `try` block", 0, 0);
+    }
+    if ((m[G_THROWS] & PASSED) !== 0 && (passes & PASSES_ERRORS & ~m[m[G_FUNCTION] + F_PASSES]) !== 0 && !inInstance(m)) {
+      const name: u64 = m[m[G_FUNCTION] + F_NAME];
+      try rejectWritten(ref m, 502, call, "%1k can throw errors that only the caller knows, which %3n does not declare", 0, name);
+    }
   }
   if (errors !== 0) {
     if (tried === 0) {
       try rejectWritten(ref m, 501, call, "%1k can throw %2e, so the call needs `try`", errors, 0);
     }
     try mayThrow(ref m, errors, call);
-  } else if (tried !== 0) {
+  } else if (tried !== 0 && !inInstance(m)) {
     const at: u64 = m[tried + N_AT];
     const token: u64 = tokenAt(m, m[call + N_AT]);
     try reject(ref m, 503, at, "%1k does not throw, so it needs no `try`", token, 0, 0);
@@ -550,6 +613,10 @@ function flowCall(m: ref u64[], call: u64, tried: u64): void throws Rejected | L
     const undeclared: u64 = effects & ~m[G_USES];
     const caller: u64 = m[m[G_FUNCTION] + F_NAME];
     try rejectWritten(ref m, 601, call, "%1k uses %2u, which %3n does not declare", undeclared, caller);
+  }
+  if ((passes & PASSES_EFFECTS & ~m[m[G_FUNCTION] + F_PASSES]) !== 0 && !inInstance(m)) {
+    const caller: u64 = m[m[G_FUNCTION] + F_NAME];
+    try rejectWritten(ref m, 601, call, "%1k uses effects that only the caller knows, which %3n does not declare", 0, caller);
   }
 }
 
@@ -608,11 +675,18 @@ function modeOf(m: ref readonly u64[], parameter: u64): u64 {
 // node of the use, or 0.
 function findUse(m: ref readonly u64[], n: u64, symbol: u64, mode: u64): u64 {
   const kind: u64 = m[n + N_KIND];
-  if (kind <= E_STRING) {
+  if (kind <= E_STRING || kind === E_LAMBDA) {
     return 0;
   }
   if (kind === E_NAME) {
     return m[n + N_D] === symbol && mode !== TY_READONLY ? n : 0;
+  }
+  if (kind === E_APPLY) {
+    let found: u64 = findUse(m, m[n + N_A], symbol, mode === 0 ? 0 : TY_READONLY);
+    for (let argument: u64 = m[n + N_B]; argument !== 0 && found === 0; argument = m[argument + N_NEXT]) {
+      found = findUse(m, m[argument + N_A], symbol, mode === 0 ? 0 : TY_READONLY);
+    }
+    return found;
   }
   if (kind !== E_CALL) {
     const inner: u64 = mode === 0 ? 0 : TY_READONLY;

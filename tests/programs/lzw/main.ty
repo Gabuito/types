@@ -1,0 +1,134 @@
+// Compressão LZW. O dicionário leva de um código e do byte seguinte ao código dos dois juntos, e
+// recomeça quando chega ao limite. Quem descomprime refaz o mesmo dicionário só com os códigos.
+const FIRST: u32 = 256; // os códigos menores são os próprios bytes
+const LIMIT: u32 = 65536;
+
+function compress(text: string): u32[] {
+  const codes: u32[] = [];
+  if (text === "") {
+    return codes;
+  }
+  const known = new Map<u32, u32>();
+  let code = u32(text[0]);
+  for (let i: usize = 1; i < text.length; i++) {
+    const byte = u32(text[i]);
+    const pair = code * 256 + byte;
+    const longer = known.get(pair);
+    if (longer !== null) {
+      code = longer;
+      continue;
+    }
+    codes.push(code);
+    const next = FIRST + u32(known.size);
+    if (next === LIMIT) {
+      known.clear();
+    } else {
+      known.set(pair, next);
+    }
+    code = byte;
+  }
+  codes.push(code);
+  return codes;
+}
+
+// null se um código não pode estar ali
+function expand(codes: readonly u32[], bytes: readonly string[]): string | null {
+  const parts: string[] = [];
+  let known = bytes.slice(0);
+  let before = "";
+  for (const code of codes) {
+    let part = "";
+    if (usize(code) < known.length) {
+      part = known[code];
+    } else if (usize(code) === known.length && before !== "") {
+      part = before + before.slice(0, 1); // o que ainda ia entrar no dicionário
+    } else {
+      return null;
+    }
+    if (before !== "") {
+      if (known.length === usize(LIMIT)) {
+        known = bytes.slice(0); // aqui o dicionário de compress recomeçou, e este código é um byte
+      } else {
+        known.push(before + part.slice(0, 1));
+      }
+    }
+    parts.push(part);
+    before = part;
+  }
+  return parts.join("");
+}
+
+// Texto com palavras que se repetem de forma desigual, para medir.
+function sample(): string {
+  const syllables = ["ba", "ce", "di", "fo", "gu", "la", "me", "ni", "po", "ru"];
+  const words: string[] = [];
+  let seed: u64 = 1;
+  for (let i: u32 = 0; i < 1700000; i++) {
+    seed = seed * 48271 % 2147483647;
+    const wide: u64 = seed % 7 === 0 ? 10 : 3; // poucas sílabas na maior parte das palavras
+    const a = syllables[seed / 10 % wide];
+    const b = syllables[seed / 100 % wide];
+    const c = syllables[seed / 1000 % wide];
+    words.push(seed / 10000 % 3 === 0 ? a + b : a + b + c);
+  }
+  return words.join(" ");
+}
+
+function checksum(codes: readonly u32[]): u64 {
+  return codes.reduce((sum, code) => (sum * 31 + u64(code)) % 1000000007, u64(7));
+}
+
+// "#97 256" traz os códigos já prontos
+function expandText(text: string, bytes: readonly string[]): string {
+  const codes: u32[] = [];
+  for (const word of text.trim().slice(1).split(" ")) {
+    const code = parse<u32>(word);
+    if (code === null) {
+      return `não é um código: ${word}`;
+    }
+    codes.push(code);
+  }
+  return expand(codes, bytes) ?? "código fora de lugar";
+}
+
+// Um texto para cada byte.
+function allBytes(): string[] throws OutOfMemory {
+  const one: own u8[] = try alloc<u8>(1);
+  const bytes: string[] = [];
+  for (let byte: u32 = 0; byte < FIRST; byte++) {
+    one[0] = u8(byte);
+    bytes.push(textOf(one));
+  }
+  return bytes;
+}
+
+// 1: o texto não voltou igual; 2: a entrada não pôde ser lida; 3: faltou memória
+export function main(): 0 | 1 | 2 | 3 uses io.in, io.out {
+  try {
+    const bytes = try allBytes();
+    const input = try readAll();
+    if (input.startsWith("#")) {
+      print(expandText(input, bytes));
+      return 0;
+    }
+    const text = input === "" ? sample() : input;
+    const codes = compress(text);
+    if (input !== "") {
+      print(codes.map((code) => `${code}`).join(" "));
+    }
+    print(`${text.length} bytes, ${codes.length} códigos, soma ${checksum(codes)}`);
+    if (expand(codes, bytes) !== text) {
+      print("diferente");
+      return 1;
+    }
+    print("igual");
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return 2;
+      case "OutOfMemory":
+        return 3;
+    }
+  }
+}

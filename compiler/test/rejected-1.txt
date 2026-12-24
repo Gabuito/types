@@ -172,10 +172,10 @@ function f(a: P): void { free(§a); }
 --- found `P`, expected an `own` array
 === T0302 for...of em string
 function f(s: string): void { for (const c of §s) { } }
---- found `string`, but only arrays that grow, such as `u32[]`, can come after `of`
+--- found `string`, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`
 === T0302 for...of em own
 function f(a: own u8[]): void { for (const c of §a) { } }
---- found `own u8[]`, but only arrays that grow, such as `u32[]`, can come after `of`
+--- found `own u8[]`, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`
 === T0302 comparar com null o que não é null
 function f(a: u8): boolean { return a §=== null; }
 --- this is `u8` here, so comparing it with `null` does nothing
@@ -247,10 +247,10 @@ function f(a: u8[]): void { print(§a); }
 --- found `u8[]`, expected a number, `boolean` or `string`
 === T0302 switch de f64
 function f(a: f64): void { switch (§a) { default: } }
---- found `f64`, expected an integer or `string`
+--- found `f64`, expected an integer, `string`, a type of texts or the tag of a union
 === T0302 switch de boolean
 function f(a: boolean): void { switch (§a) { default: } }
---- found `boolean`, expected an integer or `string`
+--- found `boolean`, expected an integer, `string`, a type of texts or the tag of a union
 === T0302 case de outro tipo
 function f(a: string): void { switch (a) { case §1: break; default: } }
 --- found a number, expected `string`
@@ -406,9 +406,9 @@ function f(s: u8[]): void { s.§join(","); }
 === T0311 sort de objetos
 function f(ref s: u8[][]): void { s.§sort(); }
 --- `u8[][]` has no method `sort`: only numbers and `string` have an order
-=== T0311 indexOf de objetos
-function f(s: u8[][]): void { s.§indexOf([]); }
---- `u8[][]` has no method `indexOf`
+=== T0311 indexOf de funções
+function f(s: (() => void)[]): void { s.§indexOf(() => { }); }
+--- `(() => void)[]` has no method `indexOf`
 === T0311 Math.PI
 function f(): void { const a = Math.§PI; }
 --- `Math` has no field `PI`
@@ -492,7 +492,7 @@ function f(a: boolean | null, b: boolean): boolean { return b || a §?? b; }
 function f(a: boolean | null, b: boolean): boolean { return (a ?? b) || b; }
 === T0102 readonly sem vetor
 function f(a: readonly u8§): void { }
---- found `)`, expected `[`, because only an array can be `readonly`
+--- found `)`, expected `[`, because only arrays, `Map` and `Set` can be `readonly`
 === T0102 interface como nome
 function f(§interface: u8): void { }
 --- found `interface`, expected a name
@@ -505,15 +505,6 @@ function §default(): void { }
 === T0102 extends em interface
 interface A §extends B { }
 --- found `extends`, expected `{`
-=== T0102 campo opcional
-interface A { a§?: u8; }
---- found `?`, expected `:`
-=== T0102 espalhamento
-function f(a: u8[]): u8[] { return [§...a]; }
---- found `.`, expected an expression
-=== T0102 ?.
-function f(a: string | null): void { const b = a?§.length; }
---- found `.`, expected an expression
 === T0101 modelo sem fim
 function f(): void { const a = §`abc; }
 --- this template does not end

@@ -1,0 +1,440 @@
+// Solucionador SAT: decide se há valores que tornam verdadeira uma fórmula em cláusulas. Cada
+// conflito ensina uma cláusula nova, e as variáveis dos últimos conflitos são escolhidas antes.
+// O literal da variável v é 2v, e o da negação dela, 2v + 1.
+type Answer = { readonly kind: "yes"; readonly values: boolean[] } | { readonly kind: "no" };
+type Value = "unknown" | "true" | "false";
+
+class BadFormula extends Error {
+  readonly line: usize;
+  readonly reason: string;
+}
+
+interface Formula {
+  readonly variables: usize;
+  readonly clauses: usize[][];
+}
+
+interface Clause {
+  readonly literals: usize[]; // as duas primeiras são as vigiadas
+}
+
+interface Solver {
+  readonly watches: Clause[][]; // de cada literal, as cláusulas que o vigiam
+  readonly values: Value[]; // de cada literal
+  readonly levels: usize[]; // de cada variável, quantas escolhas havia quando recebeu valor
+  readonly reasons: (Clause | null)[]; // a cláusula que obrigou o valor
+  readonly phases: boolean[]; // o último valor
+  readonly trail: usize[]; // os literais verdadeiros, na ordem
+  readonly starts: usize[]; // onde cada escolha começa em trail
+  readonly activity: f64[];
+  readonly heap: usize[]; // variáveis, a de maior atividade na frente
+  readonly places: usize[]; // onde cada variável está em heap, ou OUT
+  next: usize; // o primeiro de trail ainda não propagado
+  step: f64;
+  conflicts: u64;
+}
+
+const OUT: usize = 18446744073709551615;
+
+function newSolver(variables: usize): Solver {
+  const each = new Array<usize>(variables).fill(0);
+  return {
+    watches: new Array<usize>(variables * 2).fill(0).map((_): Clause[] => []),
+    values: new Array<Value>(variables * 2).fill("unknown"),
+    levels: each.slice(0),
+    reasons: new Array<Clause | null>(variables).fill(null),
+    phases: new Array<boolean>(variables).fill(false),
+    trail: [],
+    starts: [],
+    activity: new Array<f64>(variables).fill(0.0),
+    heap: each.map((_, i) => i),
+    places: each.map((_, i) => i),
+    next: 0,
+    step: 1.0,
+    conflicts: 0,
+  };
+}
+
+// ---------------------------------------------------------------- a ordem das escolhas
+
+function put(ref solver: Solver, place: usize, variable: usize): void {
+  solver.heap[place] = variable;
+  solver.places[variable] = place;
+}
+
+function rise(ref solver: Solver, from: usize): void {
+  const variable = solver.heap[from];
+  let place = from;
+  while (place > 0) {
+    const above = (place - 1) / 2;
+    if (solver.activity[solver.heap[above]] >= solver.activity[variable]) {
+      break;
+    }
+    put(ref solver, place, solver.heap[above]);
+    place = above;
+  }
+  put(ref solver, place, variable);
+}
+
+function sink(ref solver: Solver, variable: usize): void {
+  const heap = solver.heap;
+  let place: usize = 0;
+  while (place * 2 + 1 < heap.length) {
+    let child = place * 2 + 1;
+    if (child + 1 < heap.length && solver.activity[heap[child + 1]] > solver.activity[heap[child]]) {
+      child++;
+    }
+    if (solver.activity[heap[child]] <= solver.activity[variable]) {
+      break;
+    }
+    put(ref solver, place, heap[child]);
+    place = child;
+  }
+  put(ref solver, place, variable);
+}
+
+function takeBest(ref solver: Solver): usize | null {
+  const last = solver.heap.pop();
+  if (last === null || solver.heap.length === 0) {
+    if (last !== null) {
+      solver.places[last] = OUT;
+    }
+    return last;
+  }
+  const best = solver.heap[0];
+  solver.places[best] = OUT;
+  sink(ref solver, last);
+  return best;
+}
+
+function bump(ref solver: Solver, variable: usize): void {
+  solver.activity[variable] += solver.step;
+  if (solver.activity[variable] > 1e100) {
+    for (let i: usize = 0; i < solver.activity.length; i++) {
+      solver.activity[i] *= 1e-100;
+    }
+    solver.step *= 1e-100;
+  }
+  if (solver.places[variable] !== OUT) {
+    rise(ref solver, solver.places[variable]);
+  }
+}
+
+// ---------------------------------------------------------------- valores
+
+function assign(ref solver: Solver, literal: usize, reason: Clause | null): void {
+  const variable = literal / 2;
+  solver.values[literal] = "true";
+  solver.values[literal ^ 1] = "false";
+  solver.levels[variable] = solver.starts.length;
+  solver.reasons[variable] = reason;
+  solver.phases[variable] = (literal & 1) === 0;
+  solver.trail.push(literal);
+}
+
+function undo(ref solver: Solver, level: usize): void {
+  if (solver.starts.length <= level) {
+    return;
+  }
+  const start = solver.starts[level];
+  while (solver.trail.length > start) {
+    const literal = solver.trail.pop();
+    if (literal !== null) {
+      const variable = literal / 2;
+      solver.values[literal] = "unknown";
+      solver.values[literal ^ 1] = "unknown";
+      if (solver.places[variable] === OUT) {
+        solver.heap.push(variable);
+        rise(ref solver, solver.heap.length - 1);
+      }
+    }
+  }
+  while (solver.starts.length > level) {
+    solver.starts.pop();
+  }
+  solver.next = start;
+}
+
+// Dá os valores que as cláusulas obrigam. Devolve a cláusula que ficou toda falsa, se houver.
+function propagate(ref solver: Solver): Clause | null {
+  const values = solver.values;
+  while (solver.next < solver.trail.length) {
+    const lost = solver.trail[solver.next] ^ 1;
+    solver.next++;
+    const watching = solver.watches[lost];
+    let kept: usize = 0;
+    for (let i: usize = 0; i < watching.length; i++) {
+      const clause = watching[i];
+      const literals = clause.literals;
+      if (literals[0] === lost) {
+        literals[0] = literals[1];
+        literals[1] = lost;
+      }
+      const other = literals[0];
+      if (values[other] !== "true") {
+        let at: usize = 2;
+        while (at < literals.length && values[literals[at]] === "false") {
+          at++;
+        }
+        if (at < literals.length) {
+          literals[1] = literals[at];
+          literals[at] = lost;
+          solver.watches[literals[1]].push(clause);
+          continue;
+        }
+      }
+      watching[kept] = clause;
+      kept++;
+      if (values[other] === "false") {
+        for (let rest = i + 1; rest < watching.length; rest++) {
+          watching[kept] = watching[rest];
+          kept++;
+        }
+        watching.splice(kept, watching.length);
+        return clause;
+      }
+      if (values[other] === "unknown") {
+        assign(ref solver, other, clause);
+      }
+    }
+    watching.splice(kept, watching.length);
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- conflitos
+
+// A cláusula que evita repetir este conflito. A primeira é a única variável da última escolha.
+function learn(ref solver: Solver, conflict: Clause): usize[] {
+  const seen = new Array<boolean>(solver.levels.length).fill(false);
+  const learned: usize[] = [0];
+  const level = solver.starts.length;
+  let open: usize = 0;
+  let at = solver.trail.length;
+  let reason: Clause | null = conflict;
+  let literal = OUT;
+  while (literal === OUT || open > 0) {
+    if (reason !== null) {
+      for (const other of reason.literals) {
+        const variable = other / 2;
+        if (other !== literal && !seen[variable] && solver.levels[variable] > 0) {
+          seen[variable] = true;
+          bump(ref solver, variable);
+          if (solver.levels[variable] === level) {
+            open++;
+          } else {
+            learned.push(other);
+          }
+        }
+      }
+    }
+    at--;
+    while (!seen[solver.trail[at] / 2]) {
+      at--;
+    }
+    literal = solver.trail[at];
+    reason = solver.reasons[literal / 2];
+    open--;
+  }
+  learned[0] = literal ^ 1;
+  return learned;
+}
+
+// Volta até onde a cláusula aprendida já obriga um valor.
+function recover(ref solver: Solver, ref learned: usize[]): void {
+  let level: usize = 0;
+  for (let i: usize = 1; i < learned.length; i++) {
+    if (solver.levels[learned[i] / 2] > level) {
+      level = solver.levels[learned[i] / 2];
+      const other = learned[1];
+      learned[1] = learned[i];
+      learned[i] = other;
+    }
+  }
+  undo(ref solver, level);
+  assign(ref solver, learned[0], add(ref solver, learned));
+}
+
+function add(ref solver: Solver, literals: usize[]): Clause {
+  const clause: Clause = { literals };
+  if (literals.length > 1) {
+    solver.watches[literals[0]].push(clause);
+    solver.watches[literals[1]].push(clause);
+  }
+  return clause;
+}
+
+// ---------------------------------------------------------------- a busca
+
+function solve(ref solver: Solver, formula: Formula): Answer {
+  for (const clause of formula.clauses) {
+    const literals = clause.filter((literal, i) => clause.indexOf(literal) === i);
+    if (literals.length === 0) {
+      return { kind: "no" };
+    }
+    if (literals.length === 1) {
+      if (solver.values[literals[0]] === "false") {
+        return { kind: "no" };
+      }
+      if (solver.values[literals[0]] === "unknown") {
+        assign(ref solver, literals[0], null);
+      }
+    } else {
+      add(ref solver, literals);
+    }
+  }
+  let limit: u64 = 100;
+  let since: u64 = 0;
+  while (true) {
+    const conflict = propagate(ref solver);
+    if (conflict !== null) {
+      if (solver.starts.length === 0) {
+        return { kind: "no" };
+      }
+      solver.conflicts++;
+      since++;
+      const learned = learn(ref solver, conflict);
+      recover(ref solver, ref learned);
+      solver.step /= 0.95;
+      continue;
+    }
+    if (since >= limit) {
+      since = 0;
+      limit += limit / 10;
+      undo(ref solver, 0);
+    }
+    let variable = takeBest(ref solver);
+    while (variable !== null && solver.values[variable * 2] !== "unknown") {
+      variable = takeBest(ref solver);
+    }
+    if (variable === null) {
+      return { kind: "yes", values: solver.phases };
+    }
+    solver.starts.push(solver.trail.length);
+    assign(ref solver, solver.phases[variable] ? variable * 2 : variable * 2 + 1, null);
+  }
+}
+
+function isTrue(formula: Formula, values: readonly boolean[]): boolean {
+  return formula.clauses.every((clause) => clause.some((literal) => values[literal / 2] === ((literal & 1) === 0)));
+}
+
+// ---------------------------------------------------------------- a fórmula
+
+// O formato DIMACS: "p cnf variáveis cláusulas" e cláusulas de números terminadas em 0.
+function read(text: string): Formula throws BadFormula {
+  let variables: usize | null = null;
+  const clauses: usize[][] = [];
+  let clause: usize[] = [];
+  const lines = text.split("\n");
+  for (let i: usize = 0; i < lines.length; i++) {
+    const line = i + 1;
+    const words = lines[i].split(" ").filter((word) => word !== "");
+    if (words.length === 0 || words[0] === "c") {
+      continue;
+    }
+    if (words[0] === "p") {
+      variables = words.length === 4 && words[1] === "cnf" ? parse<usize>(words[2]) : null;
+      if (variables === null || variables > 100000) {
+        throw new BadFormula({ line, reason: "cabeçalho inválido" });
+      }
+      continue;
+    }
+    if (variables === null) {
+      throw new BadFormula({ line, reason: "falta o cabeçalho" });
+    }
+    for (const word of words) {
+      const value = parse<i32>(word);
+      if (value === null || value === -2147483648 || usize(Math.abs(value)) > variables) {
+        throw new BadFormula({ line, reason: `${word} não é uma variável` });
+      }
+      if (value === 0) {
+        clauses.push(clause);
+        clause = [];
+      } else {
+        clause.push(value > 0 ? usize(value) * 2 - 2 : usize(-value) * 2 - 1);
+      }
+    }
+  }
+  if (variables === null) {
+    throw new BadFormula({ line: lines.length, reason: "falta o cabeçalho" });
+  }
+  if (clause.length > 0) {
+    throw new BadFormula({ line: lines.length, reason: "falta o 0 no fim" });
+  }
+  return { variables, clauses };
+}
+
+// Cláusulas de três variáveis sorteadas, na proporção em que é mais difícil decidir.
+function random(variables: usize, seed: u64): Formula {
+  const clauses: usize[][] = [];
+  let state = seed;
+  while (clauses.length < variables * 426 / 100) {
+    const clause: usize[] = [];
+    while (clause.length < 3) {
+      state = state * 48271 % 2147483647;
+      const literal = usize(state / 7) % (variables * 2);
+      if (clause.every((other) => other / 2 !== literal / 2)) {
+        clause.push(literal);
+      }
+    }
+    clauses.push(clause);
+  }
+  return { variables, clauses };
+}
+
+// Um pombo a mais que as casas, e no máximo um em cada: não há solução.
+function pigeons(holes: usize): Formula {
+  const clauses: usize[][] = [];
+  for (let pigeon: usize = 0; pigeon <= holes; pigeon++) {
+    const some: usize[] = [];
+    for (let hole: usize = 0; hole < holes; hole++) {
+      some.push((pigeon * holes + hole) * 2);
+      for (let other: usize = 0; other < pigeon; other++) {
+        clauses.push([(pigeon * holes + hole) * 2 + 1, (other * holes + hole) * 2 + 1]);
+      }
+    }
+    clauses.push(some);
+  }
+  return { variables: (holes + 1) * holes, clauses };
+}
+
+function show(formula: Formula, listed: boolean): void uses io.out {
+  const solver = newSolver(formula.variables);
+  const answer = solve(ref solver, formula);
+  switch (answer.kind) {
+    case "yes":
+      print(`com solução, ${solver.conflicts} conflitos, ${isTrue(formula, answer.values) ? "conferida" : "errada"}`);
+      if (listed) {
+        print(answer.values.map((value, i) => value ? `${i + 1}` : `-${i + 1}`).join(" "));
+      }
+      break;
+    case "no":
+      print(`sem solução, ${solver.conflicts} conflitos`);
+      break;
+  }
+}
+
+// 1: fórmula inválida; 2: a entrada não pôde ser lida
+export function main(): 0 | 1 | 2 uses io.in, io.out {
+  try {
+    const text = try readAll();
+    if (text !== "") {
+      show(try read(text), true);
+      return 0;
+    }
+    for (let seed: u64 = 1; seed <= 12; seed++) {
+      show(random(170, seed), false);
+    }
+    show(pigeons(7), false);
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "BadFormula":
+        print(`linha ${e.line}: ${e.reason}`);
+        return 1;
+      case "ReadFailed":
+        return 2;
+    }
+  }
+}

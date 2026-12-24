@@ -28,7 +28,7 @@ const names: Record<string, string> = {
   D0001: "index_out_of_bounds", D0002: "integer_overflow", D0003: "division_by_zero", D0004: "conversion_out_of_range", D0006: "null_value",
 };
 
-const files = process.argv.includes("--seed") ? ["programs.txt"] : ["programs.txt", "programs-1.txt"]; // a semente só conhece Types-0
+const files = process.argv.includes("--seed") ? ["programs.txt"] : ["programs.txt", "programs-1.txt", "programs-2.txt"]; // a semente só conhece Types-0
 for (const text of files.flatMap((name) => readFileSync(join(import.meta.dirname, name), "utf8").split(/^=== /m).slice(1))) {
   const [, name, marked, code, output] = text.match(/^(.*)\n([^]*?)^--- (\w+)\n([^]*)$/m)!;
   // Um espaço depois de § só separa a marca do operador.
@@ -122,6 +122,28 @@ if (!process.argv.includes("--seed")) {
   check("soma longa no fundo de muitos blocos", main(`${x}${"if (x === 1) { ".repeat(990)}${sum}${" }".repeat(990)}`), 0, "5901\n");
   check("soma longa no fundo de muitos switch", main(`${x}${"switch (x) { default: ".repeat(1990)}${sum}${" }".repeat(1990)}`), 0, "5901\n");
 
+  for (const word of ["Error", "Effect"]) {
+    // Cada função recebida faz algo que só o último parâmetro de tipo diz.
+    const passing = (n: number) => {
+      const [does, leaf] = word === "Error" ? ["throws", "throws Bad"] : ["uses", "uses io.out"];
+      return `class Bad extends Error {}\nfunction quiet(): u8 { return 1; }\nfunction last(): u8 ${leaf} { return 2; }\n`
+        + `function all<${list(n, (i) => `P${i} extends ${word}`, ", ")}>(${list(n, (i) => `f${i}: () => u8 ${does} P${i}`, ", ")}): u8 ${does} P${n - 1} { return ${word === "Error" ? "try " : ""}f${n - 1}(); }\n`
+        + main(`print(all(${list(n - 1, () => "quiet, ")}quiet)); try { ${word === "Error" ? "" : "if (false) { throw new Bad(); } "}print(${word === "Error" ? "try " : ""}all(${list(n - 1, () => "quiet, ")}last)); } catch (e) { switch (e.kind) { case "Bad": break; } }`);
+    };
+    check(`32 parâmetros de tipo que são ${word}`, passing(32), 0, "1\n2\n");
+    check(`limite: 33 parâmetros de tipo que são ${word}`, passing(33), 3);
+  }
+
+  // Uma correção com os nomes de todos os parâmetros não pode passar do espaço da mensagem.
+  const long = join(folder, "long.ty");
+  for (const [count, size, fixed] of [[4, 200, true], [4, 300, false], [270, 994, false]] as const) {
+    const names = list(count, (i) => `p${i}${"x".repeat(size - 2 - String(i).length)}: u8`, ", ");
+    writeFileSync(long, `function f(g: (${names}) => u8): void { const h: (${list(count + 1, (i) => `a${i}: u8`, ", ")}) => u8 = g; }\n${main("")}`);
+    const { exit, stdout } = launch([compiler, "check", long, "--json"]);
+    const report = JSON.parse(stdout || "{}");
+    expect(`correção com ${count} nomes de ${size} letras`, [exit, report.code, "fix" in report], [1, "T0302", fixed]);
+  }
+
   // O erro de número 60 em uma mensagem com --json.
   const file = join(folder, "errors.ty");
   for (const last of [59, 60, 61]) {
@@ -202,6 +224,9 @@ interface P { n: u8; }
 function lines(): string[] { return (try readAll()).split("\\n"); }
 function caught(): void { try { const a: own u8[] = try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return; } } }
 export function main(): 3 | 0x10 { print(low(1)); return 3; }
+function passed<T extends Ordered, U extends { id: T }, E extends Error, F extends Effect>(ref u: U, f: (t: T) => void throws E uses F): T | null throws First | E uses io.out, F { print("x"); if (u.id < u.id) throw new First(); try f(u.id); return null; }
+function hidden<E extends Error, F extends Effect>(f: () => void throws E uses F): void { try f(); }
+function used(): void { hidden(() => print("x")); hidden(() => { }); }
 `.replace("): 3 | 0x10 {", "): 3 | 0x10 uses io.out {"));
   const wanted = [
     ["low", "1:1", "raw x64 function low(a: u32 in ecx): u32 in eax", [], [], []],
@@ -211,11 +236,67 @@ export function main(): 3 | 0x10 { print(low(1)); return 3; }
     ["lines", "14:1", "function lines(): string[]", ["ReadFailed"], ["io.in"], ["throws", "uses"]],
     ["caught", "15:1", "function caught(): void", [], [], []],
     ["main", "16:1", "export function main(): 3 | 0x10", [], ["io.out"], []],
+    ["passed", "17:1", "function passed<T extends Ordered, U extends { id: T }, E extends Error, F extends Effect>(ref u: U, f: (t: T) => void throws E uses F): T | null", ["First", "E"], ["io.out", "F"], []],
+    ["hidden", "18:1", "function hidden<E extends Error, F extends Effect>(f: () => void throws E uses F): void", ["E"], ["F"], ["throws", "uses"]],
+    ["used", "19:1", "function used(): void", [], ["io.out"], ["uses"]],
   ] as const;
   const full = wanted.map(([name, at, head, throws, uses, deduced]) => ({ function: name, at: `${file}:${at}`,
     signature: head + (throws.length ? ` throws ${throws.join(" | ")}` : "") + (uses.length ? ` uses ${uses.join(", ")}` : ""), throws, uses, deduced }));
   expect("signatures", command("signatures", file), [0, full.map((f) => `${f.at}: ${f.signature}\n`).join("")]);
   expect("signatures --json", command("signatures", file, "--json"), [0, full.map((f) => `${JSON.stringify(f)}\n`).join("")]);
+
+  // Um texto como tipo tem aspas, que o JSON escreve com \\.
+  const quoted = join(folder, "quoted.ty");
+  const signature = 'function f<T extends { readonly kind: "circle" }>(x: T, y: () => void): void';
+  writeFileSync(quoted, `${signature} { }\n${main("")}`);
+  expect("signatures --json com aspas", JSON.parse((command("signatures", quoted, "--json")[1] as string).split("\n")[0]!).signature, signature);
+  expect("signatures com aspas", (command("signatures", quoted)[1] as string).split("\n")[0], `${quoted}:1:1: ${signature}`);
+
+  // Um literal que só passa adiante o que outra função lança, e um que muda um objeto novo, com um de fora dentro.
+  const passing = join(folder, "passing.ty");
+  writeFileSync(passing, `interface P { n: u8; }
+interface G { owner: P; items: u32[]; }
+function run<E extends Error, F extends Effect>(f: () => void throws E uses F): void throws E uses F { let n: u32 = 0; const g = () => { n++; try f(); }; try g(); }
+function other<Wrong extends Error>(p: P): void { const h = () => { const g: G = { owner: p, items: [] }; g.items.push(42); }; h(); }
+${main("")}`);
+  expect("signatures de um literal que passa erros", (command("signatures", passing)[1] as string).split("\n").filter((line) => line.includes("//")),
+    [`${passing}:3:130: () => void throws E uses F // in run, alters: n`]);
+  const literal = (command("signatures", passing, "--json")[1] as string).split("\n").find((line) => line.includes("literal\":"))!;
+  expect("signatures de um literal que passa erros, --json", [JSON.parse(literal).throws, JSON.parse(literal).uses, JSON.parse(literal).deduced], [["E"], ["F"], ["throws", "uses"]]);
+
+  // Os literais que alteram variáveis de fora, uma linha para cada forma de alterar.
+  const literals = join(folder, "literals.ty");
+  writeFileSync(literals, `interface P { n: u8; next: P | null; }
+function change(ref p: P): void { p.n = 1; }
+function reads(a: P, b: string[]): () => usize { return () => b.length + usize(a.n); }
+function all(ref p: P, ref list: string[], ref many: P[]): void uses io.out {
+  let count: u32 = 0;
+  let total: f64 = 0.0;
+  const a = () => { count = 1; };
+  const b = () => { count += 1; total++; };
+  const c = () => { p.n = 1; };
+  const d = () => { list[0] = "a"; };
+  const e = () => { list.push("b"); };
+  const f = () => { change(ref p); };
+  const g = () => { const q = many[0]; q.n = 2; };
+  const h = () => { for (const q of many) { q.n = 2; } };
+  const i = () => { const q = p.next; if (q !== null) { q.n = 3; } };
+  const j = (list: string[], n: u32) => { print(list[0]); count = n; };
+  const k = () => { const inner = () => { total = 1.0; }; inner(); };
+  const l = () => { a(); };
+  const o = () => { const fresh: P = { n: 1, next: p }; fresh.n = 2; };
+  const r = () => { const count = p.n; print(count); return p; };
+}
+export function main(): void { }
+`);
+  const altered = [["7:13", "() => void", ["count"]], ["8:13", "() => void", ["count", "total"]], ["9:13", "() => void", ["p"]], ["10:13", "() => void", ["list"]],
+    ["11:13", "() => void", ["list"]], ["12:13", "() => void", ["p"]], ["13:13", "() => void", ["many"]], ["14:13", "() => void", ["many"]], ["15:13", "() => void", ["p"]],
+    ["16:13", "(list: string[], n: u32) => void uses io.out", ["count"]], ["17:13", "() => void", ["total"]], ["17:35", "() => void", ["total"]]] as const;
+  expect("signatures dos literais", (command("signatures", literals)[1] as string).split("\n").filter((line) => line.includes("//")),
+    altered.map(([at, type, names]) => `${literals}:${at}: ${type} // in all, alters: ${names.join(", ")}`));
+  expect("signatures dos literais, --json", (command("signatures", literals, "--json")[1] as string).split("\n").filter((line) => line.includes("literal\":")).map((line) => JSON.parse(line)),
+    altered.map(([at, type, names]) => ({ function: "all", at: `${literals}:${at}`, signature: type, throws: [], uses: type.includes("uses") ? ["io.out"] : [],
+      deduced: type.includes("uses") ? ["uses"] : [], literal: true, alters: names })));
   expect("signatures com erro", command("signatures", bad), [1, ""]);
   expect("signatures com erro, --json", command("signatures", bad, "--json"), command("check", bad, "--json"));
   expect("signatures --debug-alloc", command("signatures", good, "--debug-alloc")[0], 2);

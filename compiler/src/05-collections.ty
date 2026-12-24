@@ -1,0 +1,290 @@
+
+// ================================================================ Map and Set
+// The library does everything: lib/map.ty has the type #Map<K, V> that every collection really
+// is, and here its methods become calls of generic functions with those types.
+
+// The types of the keys and values that #Map has for this type, as a list.
+function tableTypes(m: ref u64[], type: u64): u64 throws Limit {
+  const record: u64 = typeRecord(m, withoutNull(type));
+  const start: u64 = try take(ref m, 1);
+  const key: u64 = m[record + TR_ELEMENT];
+  const value: u64 = m[record + TR_VALUES];
+  const first: u64 = try appendType(ref m, start, 0, key === TY_F64 ? TY_U64 : key, 0);
+  try appendType(ref m, start, first, value === 0 ? TY_BOOLEAN : value, 0);
+  return m[start];
+}
+
+function tableType(m: ref u64[], type: u64): u64 throws Rejected | Limit {
+  const generic: u64 = m[m[G_NAMES] + L_TABLE * NM_SIZE + NM_TYPE];
+  const list: u64 = try tableTypes(ref m, type);
+  return try instanceOf(ref m, generic, list, 0);
+}
+
+// The type is what the library makes of this collection.
+function isTableOf(m: ref readonly u64[], type: u64, table: u64): boolean {
+  const record: u64 = typeRecord(m, type);
+  const list: u64 = m[typeRecord(m, table) + TR_ARGUMENTS];
+  if (list === 0 || m[typeRecord(m, table) + TR_NAME] !== L_TABLE) {
+    return false;
+  }
+  const key: u64 = m[record + TR_ELEMENT];
+  const value: u64 = m[record + TR_VALUES];
+  return m[list + AR_TYPE] === (key === TY_F64 ? TY_U64 : key)
+    && isSameType(m, m[m[list + AR_NEXT] + AR_TYPE], value === 0 ? TY_BOOLEAN : value);
+}
+
+// A key goes to the library as a value of the type that it has there.
+function checkKey(m: ref u64[], argument: u64, key: u64, name: u64): void throws Rejected | Limit {
+  const value: u64 = m[argument + N_A];
+  try checkUnmarked(ref m, argument, name);
+  try checkAs(ref m, value, key);
+  if (key === TY_F64) {
+    try convertBy(ref m, value, L_KEY_BITS, TY_U64);
+  }
+  try keep(ref m, value);
+}
+
+// n becomes a call of a function of the library that works with this collection.
+function callTable(m: ref u64[], n: u64, name: u64, type: u64): u64 throws Rejected | Limit {
+  const said: u64 = m[n + N_VALUE];
+  const generic: u64 = library(m, name);
+  const list: u64 = m[n + N_A];
+  const types: u64 = try tableTypes(ref m, type);
+  m[n + N_KIND] = E_CALL;
+  m[n + N_VALUE] = name;
+  m[n + N_B] = types;
+  m[n + N_C] = 0;
+  m[G_MANAGED] = 1;
+  if (m[types + AR_NEXT] !== 0 && m[m[generic + F_PARAMETERS] + AR_NEXT] === 0) { // only the keys
+    m[types + AR_NEXT] = 0;
+  }
+  return try checkGeneric(ref m, n, generic, list, said, 0);
+}
+
+function checkCollectionMethod(m: ref u64[], n: u64, type: u64): u64 throws Rejected | Limit {
+  const record: u64 = typeRecord(m, type);
+  const name: u64 = m[n + N_VALUE];
+  const object: u64 = m[n + N_A];
+  const list: u64 = m[n + N_B];
+  const key: u64 = m[record + TR_ELEMENT];
+  const value: u64 = m[record + TR_VALUES];
+  const isSet: boolean = value === 0;
+  if (!isMethodOf(m, type, name) || (isSet ? name === W_GET || name === W_SET || name === W_KEYS : name === W_ADD)) {
+    try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
+  }
+  const takes: u64 = name === W_SET ? 2 : name === W_CLEAR || name === W_KEYS || name === W_VALUES ? 0 : 1;
+  if (countList(m, list) !== takes) {
+    try rejectCount(ref m, n, list, takes, takes);
+  }
+  if (name === W_SET || name === W_ADD || name === W_DELETE || name === W_CLEAR) {
+    if (m[record + TR_READONLY] !== 0) {
+      const first: u64 = firstToken(m, object);
+      const symbol: u64 = m[first + N_KIND] === E_NAME ? m[first + N_D] : 0;
+      try rejectReadOnly(ref m, object, type, symbol);
+    }
+    try changes(ref m, object);
+  }
+  if (takes > 0) {
+    try checkKey(ref m, list, key, name);
+  }
+  if (takes === 2) {
+    const second: u64 = m[list + N_NEXT];
+    const stored: u64 = m[second + N_A];
+    try checkUnmarked(ref m, second, name);
+    try checkAs(ref m, stored, value);
+    try flows(ref m, FLOW_STORE, stored, object);
+    try keep(ref m, stored);
+  }
+  const link: u64 = try made(ref m, n, S_EXPRESSION, 0);
+  m[link + N_A] = object;
+  m[link + N_NEXT] = list;
+  try keep(ref m, object);
+  m[n + N_A] = link;
+  m[n + N_FLAG] = 1;
+  const called: u64 = name === W_ADD ? L_SET_ADD : isSet && name === W_VALUES ? L_MAP_KEYS : name - W_GET + L_MAP_GET;
+  const result: u64 = try callTable(ref m, n, called, type);
+  if (name === W_SET || name === W_ADD) {
+    return type;
+  }
+  return called === L_MAP_KEYS ? try arrayType(ref m, key, 0) : result;
+}
+
+// x.size
+function checkSize(m: ref u64[], n: u64, type: u64): u64 throws Rejected | Limit {
+  const table: u64 = try tableType(ref m, type);
+  m[n + N_D] = fieldNamed(m, table, W_SIZE);
+  return TY_USIZE;
+}
+
+// new Map<K, V>() or new Set<K>(list)
+function checkCollection(m: ref u64[], n: u64, wanted: u64): u64 throws Rejected | Limit {
+  const name: u64 = m[n + N_VALUE];
+  const at: u64 = m[n + N_OP];
+  const list: u64 = m[n + N_B];
+  const context: u64 = isLinear(wanted) ? 0 : withoutNull(wanted);
+  const isSet: boolean = name === W_SET_TYPE;
+  const count: u64 = countList(m, list);
+  if (count > (isSet ? 1 : 0)) {
+    m[n + N_AT] = at;
+    try rejectCount(ref m, n, list, 0, isSet ? 1 : 0);
+  }
+  if (count === 1) {
+    try checkUnmarked(ref m, list, name);
+  }
+  const elements: u64 = count === 1 ? m[list + N_A] : 0;
+  let type: u64 = 0;
+  if (m[n + N_C] !== 0) {
+    const types: u64 = m[n + N_C];
+    type = try collectionOf(ref m, name, types);
+  } else if (isCollection(m, context) && !isUndecided(m, context) && (m[typeRecord(m, context) + TR_VALUES] === 0) === isSet) {
+    const key: u64 = m[typeRecord(m, context) + TR_ELEMENT];
+    const value: u64 = m[typeRecord(m, context) + TR_VALUES];
+    type = try collectionType(ref m, key, value, 0);
+  } else if (elements !== 0 && !dependsOnContext(m, elements)) {
+    const found: u64 = try checkExpression(ref m, elements, 0);
+    if (isLinear(found) || !isArray(m, found)) {
+      try unexpected(ref m, elements, found, "found %1t, but only an array that grows can give the keys of a `Set`");
+    }
+    try keep(ref m, elements);
+    const key: u64 = elementOf(m, found);
+    try limitType(ref m, LIMITED_KEY, key, at);
+    type = try collectionType(ref m, key, 0, 0);
+  } else {
+    try reject(ref m, 317, at, isSet ? "nothing here tells the type of the keys: write it, as in `new %1m<string>()`"
+      : "nothing here tells the types of the keys and values: write them, as in `new %1m<string, u32>()`", name, 0, 0);
+  }
+  if (elements === 0) {
+    m[n + N_A] = 0;
+    return try madeCollection(ref m, n, L_NEW_MAP, type);
+  }
+  const key: u64 = m[typeRecord(m, type) + TR_ELEMENT];
+  const all: u64 = try arrayType(ref m, key, 1);
+  try checkAs(ref m, elements, all);
+  try keep(ref m, elements);
+  m[n + N_A] = list;
+  if (key !== TY_F64) {
+    return try madeCollection(ref m, n, L_SET_OF, type);
+  }
+  restore(ref m, elements, all);
+  m[n + N_AT] = at;
+  m[n + N_B] = 0;
+  m[n + N_C] = 0;
+  try becomeCall(ref m, n, L_SET_OF_FLOATS);
+  return type;
+}
+
+function madeCollection(m: ref u64[], n: u64, name: u64, type: u64): u64 throws Rejected | Limit {
+  m[n + N_AT] = m[n + N_OP];
+  try callTable(ref m, n, name, type);
+  return type;
+}
+
+// ---------------------------------------------------------------- for (const [k, v] of map)
+// The loop becomes
+//   { const #walking = #walk(map);
+//     while (#advance(#walking)) { const k = #keyAt(#walking); const v = #valueAt(#walking); {...} } }
+
+function checkWalk(m: ref u64[], n: u64, type: u64): void throws Rejected | Limit {
+  const map: u64 = m[n + N_A];
+  const body: u64 = m[n + N_D];
+  const isSet: boolean = m[typeRecord(m, type) + TR_VALUES] === 0;
+  const pair: boolean = m[n + N_FLAG] !== 0;
+  if (pair === isSet) {
+    if (pair) {
+      m[n + N_AT] = m[n + N_FLAG];
+    }
+    try rejectNode(ref m, 302, n, pair ? "only a `Map` has a key and a value for each step, and this is %2t"
+      : "each step of %2t has a key and a value: write `[key, value]`", type, 0);
+  }
+  try keep(ref m, map);
+  const start: u64 = try walkCall(ref m, map, L_WALK, type, map);
+  const walking: u64 = try made(ref m, map, S_DECLARE, 0);
+  m[walking + N_A] = start;
+  m[walking + N_VALUE] = L_WALKING;
+  m[walking + N_C] = NONE;
+  m[walking + N_FLAG] = 1;
+  const inside: u64 = try made(ref m, n, S_BLOCK, 0);
+  const key: u64 = try walkStep(ref m, n, L_KEY_AT, type);
+  m[key + N_AT] = pair ? m[n + N_FLAG] : m[n + N_AT];
+  m[key + N_VALUE] = m[n + N_VALUE];
+  m[inside + N_A] = key;
+  let last: u64 = key;
+  if (pair) {
+    const value: u64 = try walkStep(ref m, n, L_VALUE_AT, type);
+    m[value + N_AT] = m[n + N_OP];
+    m[value + N_VALUE] = m[n + N_B];
+    m[key + N_NEXT] = value;
+    last = value;
+  }
+  m[last + N_NEXT] = body;
+  const loop: u64 = try made(ref m, n, S_LOOP, 0);
+  m[loop + N_B] = try walkCall(ref m, n, L_ADVANCE, type, 0);
+  m[loop + N_D] = inside;
+  m[walking + N_NEXT] = loop;
+  const next: u64 = m[n + N_NEXT];
+  const at: u64 = m[n + N_AT];
+  for (let i: u64 = 0; i < N_SIZE; i++) {
+    m[n + i] = 0;
+  }
+  m[n + N_KIND] = S_BLOCK;
+  m[n + N_AT] = at;
+  m[n + N_NEXT] = next;
+  m[n + N_A] = walking;
+  try checkBlock(ref m, n);
+}
+
+// const x = one of the parts of this step
+function walkStep(m: ref u64[], n: u64, name: u64, type: u64): u64 throws Limit {
+  const step: u64 = try made(ref m, n, S_DECLARE, 0);
+  m[step + N_A] = try walkCall(ref m, n, name, type, 0);
+  m[step + N_C] = NONE;
+  m[step + N_FLAG] = 1;
+  if (name === L_KEY_AT && m[typeRecord(m, type) + TR_ELEMENT] === TY_F64) {
+    const link: u64 = try made(ref m, n, S_EXPRESSION, 0);
+    m[link + N_A] = m[step + N_A];
+    const real: u64 = try made(ref m, n, E_CALL, 0);
+    m[real + N_VALUE] = L_FROM_BITS;
+    m[real + N_FLAG] = CALL_MADE;
+    m[real + N_A] = link;
+    m[step + N_A] = real;
+  }
+  return step;
+}
+
+// A call with the map, or else with the hidden variable.
+function walkCall(m: ref u64[], n: u64, name: u64, type: u64, map: u64): u64 throws Limit {
+  const call: u64 = try made(ref m, n, E_CALL, 0);
+  m[call + N_VALUE] = name;
+  m[call + N_FLAG] = CALL_MADE;
+  m[call + N_B] = try tableTypes(ref m, type);
+  let value: u64 = map;
+  if (map === 0) {
+    value = try made(ref m, n, E_NAME, 0);
+    m[value + N_VALUE] = L_WALKING;
+  }
+  const link: u64 = try made(ref m, n, S_EXPRESSION, 0);
+  m[link + N_A] = value;
+  m[call + N_A] = link;
+  return call;
+}
+
+// ---------------------------------------------------------------- only in the library
+
+// #hash(k): the function for the type of k.
+function checkHash(m: ref u64[], call: u64): u64 throws Rejected | Limit {
+  const value: u64 = m[m[call + N_A] + N_A];
+  const type: u64 = try checkExpression(ref m, value, 0);
+  if (type !== TY_STRING) {
+    try asBits(ref m, value);
+  }
+  try becomeCall(ref m, call, type === TY_STRING ? L_HASH_TEXT : L_HASH_NUMBER);
+  return TY_U64;
+}
+
+// #nothing()
+function checkNothing(m: ref u64[], n: u64, wanted: u64): u64 {
+  m[n + N_KIND] = E_INT;
+  m[n + N_VALUE] = 0;
+  m[n + N_A] = 0;
+  return wanted;
+}

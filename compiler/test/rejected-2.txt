@@ -1,0 +1,2383 @@
+=== T0302 comparação que parece chamada genérica, com correção
+function both(a: boolean, b: boolean): boolean { return a && b; }
+function f(a: u32, b: u32, c: u32, d: u32): boolean { return both(§a < b, c > (d)); }
+--- `a` is not a generic function, so it takes no types: to compare, put parentheses around `a < b`
+=== ok campo opcional
+interface A { a?: u8; }
+function f(): A { return { }; }
+=== ok espalhamento
+function f(a: u8[]): u8[] { return [...a, 1]; }
+=== ok ?.
+function f(a: string | null): void { const b = a?.length; }
+=== T0302 campo opcional que já admite null
+interface A { a?: §u8 | null; }
+--- an optional field already accepts `null`, so its type cannot say it
+=== T0302 ?. em valor que nunca é null
+interface P { name: string; }
+function f(p: P): void { const n = §p?.name; }
+--- this is `P`, which is never `null`, so it needs no `?.`
+=== T0102 atribuir a ?.
+interface P { name: string; }
+function f(ref p: P): void { const q: P | null = p; q?.name §= "a"; }
+--- found `=`, expected a call, because what comes after `?.` cannot be assigned
+=== T0320 campo que não está em todos os casos
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void uses io.out { print(token.§value); }
+--- `value` is not in every case still possible, or has another type there: compare the tag first. Cases: `"plus"`
+=== T0316 falta um caso
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { §switch (token.kind) { case "plus": return; } }
+--- this `switch` needs a `case` for `"number"`
+=== T0509 default em switch exaustivo
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { switch (token.kind) { case "plus": return; §default: return; } }
+--- this `switch` has a `case` for every value, so it cannot have a `default`
+=== T0302 texto que não é de nenhum caso
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { if (token.kind === §"minus") { return; } }
+--- `"minus"` is none of the values here, which are `"number"`, `"plus"`
+=== T0315 caso que já não é possível
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { if (token.kind === "plus") { if (token.kind === §"number") { return; } } }
+--- `"number"` is not possible here: only `"plus"`
+=== T0312 objeto sem a marca
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(): void { const t: Token = §{ value: 1 }; }
+--- this object has no `kind`, which tells the cases of `Token` apart
+=== T0315 case que já não é possível
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(): void { const t: Token = { kind: "plus" }; switch (t.kind) { case "plus": return; case §"number": return; } }
+--- `"number"` is not possible here: only `"plus"`
+=== T0314 caso que não é objeto
+interface Circle { readonly kind: "circle"; }
+type Bad = Circle | §u32;
+--- `u32` cannot be a case of a union: only interfaces and objects written here can
+=== T0302 literal que não é da lista
+type Color = "red" | "blue";
+function f(): void { const c: Color = §"green"; }
+--- `"green"` is none of the values here, which are `"red"`, `"blue"`
+=== T0302 string onde se espera um tipo de literais
+type Color = "red" | "blue";
+function readName(): string { return "red"; }
+function f(): void { const c: Color = §readName(); }
+--- found `string`, expected `Color`
+=== T0313 texto repetido na lista
+type Color = "red" | "blue" | §"red";
+--- `"red"` is already in this type
+=== T0313 case repetido
+type Color = "red" | "blue";
+function f(c: Color): void { switch (c) { case "red": case §"red": return; case "blue": return; } }
+--- `"red"` already has a `case` in this `switch`
+=== T0302 comparação com um string
+type Color = "red" | "blue";
+function f(c: Color, s: string): boolean { return c §=== s; }
+--- found `Color` and `string`, expected the same type on both sides
+=== T0302 ordem de literais
+type Color = "red" | "blue";
+function f(c: Color, d: Color): boolean { return c §< d; }
+--- the operator `<` does not exist for `Color`
+=== T0506 último grupo vazio
+type Color = "red" | "blue";
+function f(c: Color): void { switch (c) { case "red": return; §case "blue": } }
+--- this `case` can go on to the next one: end it with `break`, `return`, `throw` or `continue`
+=== T0314 marca que se escreve
+type Bad = { §kind: "a" } | { readonly kind: "b" };
+--- `kind` has a text as its type, so it must be `readonly`
+=== T0314 sem marca
+type §Bad = { a: u8 } | { b: u8 };
+--- the cases of `Bad` have no field that tells them apart, such as `readonly kind: "circle"`
+=== T0314 dois campos com texto como tipo
+type Bad = { readonly kind: "a"; readonly §other: "b" } | { readonly kind: "b" };
+--- this case has two fields with a text as their type, `kind` and `other`: it can only have one
+=== T0314 mesmo texto em dois casos
+type Bad = { readonly kind: "a" } | { readonly §kind: "a" };
+--- another case of this union already has `"a"`
+=== T0314 nomes de marca diferentes
+type Bad = { readonly kind: "a" } | { readonly §tag: "b" };
+--- this case is told apart by `tag`, and the others by `kind`
+=== T0318 outro nome para si mesmo
+type A = §A[];
+--- `A` is another name for a type that contains `A` itself
+=== T0311 campo que nenhum caso tem
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { const v = token.§size; }
+--- `Token` has no field `size`
+=== T0203 marca trocada ao espalhar
+interface C { readonly kind: "c"; a: u8; }
+function f(c: C): C { return { ...c, §kind: "c" }; }
+--- `kind` tells the case of the object, so it cannot be another than that of what comes after `...`
+=== T0102 espalhar depois de um campo
+interface Person { name: string; age: u32; }
+function f(p: Person): void { const q: Person = { age: 3, §...p }; }
+--- found `...`, expected a field: `...` can only come first
+=== ok if sem chaves
+function f(): void { if (true) return; }
+=== T0102 while sem chaves
+function f(a: boolean): void { while (a) §return; }
+--- found `return`, expected `{`
+=== T0102 for sem chaves
+function f(): void { for (let i: u8 = 0; i < 3; i++) §return; }
+--- found `return`, expected `{`
+=== T0102 declaração sem chaves depois de else
+function f(a: boolean): void { if (a) return; else §let x: u32 = 1; }
+--- found `let`, expected `{`, because a declaration here needs a block
+=== T0102 declaração sem chaves
+function f(a: boolean): void { if (a) §const x: u32 = 1; }
+--- found `const`, expected `{`, because a declaration here needs a block
+=== T0203 campo do que veio de ?.
+interface P { name: string; inner: P | null; }
+function f(p: P): void { const q = p.inner?.inner; if (q !== null) { §q.name = "a"; } }
+--- `q` comes from a parameter without `ref`, so it can only be read
+--- 2:32 `q` is declared here
+=== T0310 fato desfeito em uma união que admite null
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(a: Token | null): void { const k = §a.kind; }
+--- `a` may be `null`: compare it with `null` first, or use `??` or `!`
+=== T0304 parâmetro sem tipo
+function g(): void { const f = (§x) => x; }
+--- nothing here tells the type of `x`: write it, as in `(x: u32) => ...`
+=== T0201 literal que chama a si mesmo
+function g(): void { const f = (n: u32): u32 => §f(n); }
+--- `f` is not declared
+=== T0302 print como valor
+function g(names: string[]): void { const f: (x: string) => void = §print; }
+--- `print` is not a function that can be kept as a value: write `(x) => print(x)`
+=== T0302 parse como valor
+function g(): void { const f = §parse; }
+--- `parse` is not a function that can be kept as a value: write `(x) => parse(x)`
+=== T0302 tipo como função
+function g(): void { const f: (x: u8) => u32 = §u32; }
+--- `u32` is not a function that can be kept as a value: write `(x) => u32(x)`
+=== T0302 função raw como valor
+raw x64 function low(a: u32 in ecx): u32 in eax { mov eax, ecx }
+function g(): void { const f = §low; }
+--- `low` is `raw`, so it cannot be kept as a value: write a literal that calls it
+=== T0302 função com vetor manual como valor
+function size(a: ref readonly u8[]): usize { return a.length; }
+function g(): void { const f = §size; }
+--- `size` receives or returns `ref readonly u8[]`, so it cannot be kept as a value
+=== T0302 main como valor
+export function main(): 3 { return 3; }
+function g(): void { const f = §main; }
+--- `main` returns exit codes, so it cannot be kept as a value
+=== T0302 erro e efeito que o tipo não tem
+function g(): void throws WriteFailed uses fs.write { const f: () => void = §() => { try writeText("a", "b"); }; }
+--- found `() => void throws WriteFailed uses fs.write`, expected `() => void`
+=== T0302 erro deduzido que o tipo não tem
+function fail(): void { throw new WriteFailed(); }
+function g(): void { const f: () => void = §fail; }
+--- found `() => void throws WriteFailed`, expected `() => void`
+=== T0302 erro no argumento
+function call(f: () => void): void { f(); }
+function fail(): void { throw new WriteFailed(); }
+function g(): void { call(§fail); }
+--- found `() => void throws WriteFailed`, expected `() => void`
+=== T0302 erro em um elemento
+function fail(): void { throw new WriteFailed(); }
+function g(): void { const f: (() => void)[] = [§fail]; }
+--- found `() => void throws WriteFailed`, expected `() => void`
+=== T0302 vetor de funções que lançam
+function fail(): void { throw new WriteFailed(); }
+function g(): void { const a = [fail]; const f: (() => void)[] = §a; }
+--- found `() => void throws WriteFailed`, expected `() => void`
+=== T0302 vetor de funções que poderia receber uma que lança
+function none(): void { }
+function g(): void { const a = [none]; const f: (() => void throws WriteFailed)[] = §a; }
+--- found `() => void throws WriteFailed`, expected `() => void`
+=== ok vetor de funções do mesmo tipo
+function none(): void { }
+function g(): void { const a = [none]; const f: (() => void)[] = a; f[0](); }
+=== T0302 erro que só aparece por outra função
+function a(n: u32): void { if (n > 0) { try b(n - 1); } }
+function b(n: u32): void { if (n === 5) { throw new WriteFailed(); } try a(n); }
+function g(): void { const f: (n: u32) => void = §a; }
+--- found `(n: u32) => void throws WriteFailed`, expected `(n: u32) => void`
+=== T0419 own em um literal
+function g(): void throws OutOfMemory { const b = try alloc<u8>(1); const f = () => §b.length; }
+--- `b` is `own u8[]`, and this function could be called after it is freed, so it cannot use it
+--- 1:47 `b` is declared here
+=== T0419 empréstimo em um literal
+function first(b: ref readonly u8[]): () => u8 { return () => §b[0]; }
+--- `b` is lent by `ref`, so a function kept as a value cannot use it
+--- 1:16 `b` is declared here
+=== T0419 empréstimo usado em um literal dentro de outro
+function first(b: ref u8[]): () => () => u8 { return () => () => §b[0]; }
+--- `b` is lent by `ref`, so a function kept as a value cannot use it
+--- 1:16 `b` is declared here
+=== ok own declarada em um literal
+function g(): void { const f = (): usize => { const b = try alloc<u8>(3); return b.length; }; }
+=== T0302 empréstimo no tipo de função
+function g(): void { const f: (b: §ref readonly u8[]) => u8 = (b) => b[0]; }
+--- a function kept as a value cannot have a parameter of type `ref readonly u8[]`
+=== T0302 own no retorno de um tipo de função
+type Make = () => §own u8[];
+--- found `own`, but a function kept as a value cannot return `own u8[]`
+=== T0302 own escrita em um literal
+function g(): void { const f = (b: §own u8[]) => 1; }
+--- a function kept as a value cannot have a parameter of type `own u8[]`
+=== T0302 own devolvida por um literal
+function g(): void { const f = () => §try alloc<u8>(1); }
+--- a function kept as a value cannot return `own u8[]`
+=== T0310 sem fatos fora do literal que atribui
+interface Person { name: string; }
+function g(ana: Person): void uses io.out { let x: Person | null = ana; const f = () => { x = null; }; if (x !== null) { print(§x.name); } }
+--- `x` may be `null`: compare it with `null` first, or use `??` or `!`
+=== T0310 sem fatos dentro do literal
+interface Person { name: string; }
+function g(ana: Person): void { let x: Person | null = ana; if (x !== null) { const f = () => §x.name; } x = null; }
+--- `x` may be `null`: compare it with `null` first, or use `??` or `!`
+=== ok fatos do ponto em que o literal foi criado
+interface Person { name: string; }
+function g(x: Person | null): void { if (x !== null) { const f = () => x.name; } }
+=== T0310 fato que não vale antes do ponto
+interface Person { name: string; }
+function g(x: Person | null): void { const f = () => §x.name; }
+--- `x` may be `null`: compare it with `null` first, or use `??` or `!`
+=== T0310 atribuída antes do literal, depois da declaração
+interface Person { name: string; }
+function g(ana: Person): void { let x: Person | null = null; x = ana; const f = () => §x.name; }
+--- `x` may be `null`: compare it with `null` first, or use `??` or `!`
+=== T0308 break dentro do literal
+function g(): void { while (true) { const f = () => { §break; }; } }
+--- there is no loop or `switch` around this `break`
+=== T0308 continue dentro do literal
+function g(): void { while (true) { const f = () => { §continue; }; } }
+--- there is no loop around this `continue`
+=== T0501 sem try dentro do literal
+function fail(): void { throw new WriteFailed(); }
+function g(): void { const f = () => { §fail(); }; }
+--- `fail` can throw `WriteFailed`, so the call needs `try`
+=== T0501 chamada de valor que lança
+function g(f: () => void throws WriteFailed): void { §f(); }
+--- `f` can throw `WriteFailed`, so the call needs `try`
+=== T0501 erro deduzido de uma função guardada
+function fail(): void { throw new WriteFailed(); }
+function g(): void { const f = fail; §f(); }
+--- `f` can throw `WriteFailed`, so the call needs `try`
+=== T0503 try em chamada de valor que não lança
+function g(f: () => void): void { §try f(); }
+--- `f` does not throw, so it needs no `try`
+=== T0505 erro só do literal não chega ao catch
+function fail(): void { throw new WriteFailed(); }
+function g(): void { try { const f = () => { try fail(); }; } catch (e) { switch (e.kind) { case §"WriteFailed": return; } } }
+--- nothing in this `try` throws `WriteFailed`
+=== T0601 efeito de um valor de função
+function g(f: () => void uses io.out): void uses io.in { §f(); }
+--- `f` uses `io.out`, which `g` does not declare
+=== ok criar o literal não tem efeito
+function g(): () => void uses io.out { return () => { print("a"); }; }
+=== T0306 literal sem return em um caminho
+function g(): void { const f = §(a: boolean): u8 => { if (a) { return 1; } }; }
+--- this function can reach its end without a `return`
+=== T0302 return com outro tipo
+function g(): void { const f = (a: boolean) => { if (a) { return "a"; } return §u32(1); }; }
+--- found `u32`, expected `string`
+=== T0302 return sem valor depois de um com valor
+function g(): void { const f = (a: boolean) => { if (a) { return "a"; } §return; }; }
+--- this `return` needs a value of type `string`
+=== T0302 return com valor depois de um sem valor
+function g(): void { const f = (a: boolean) => { if (a) { return; } return §"a"; }; }
+--- this function returns `void`, so this `return` cannot have a value
+=== T0302 corpo que não é chamada onde se espera void
+function g(): void { const f: () => void = () => §1 + 1; }
+--- the function expected here returns nothing, so this must be a call
+=== ok resultado ignorado onde se espera void
+function one(): u8 { return 1; }
+function g(): void { const f: () => void = () => one(); }
+=== T0302 literal com parâmetros demais
+function g(): void { const f: (a: u8) => u8 = (a, §b) => a; }
+--- `b` is one parameter too many: the function expected here takes 1
+=== T0302 parâmetro com outro tipo
+function g(): void { const f: (a: u8) => u8 = (§a: u16) => 1; }
+--- `a` is `u16`, but the function expected here receives `u8`
+=== T0302 retorno escrito diferente do contexto
+function g(): void { const f: (a: u8) => u8 = §(a): u16 => 1; }
+--- this function returns `u16`, expected `u8`
+=== T0302 literal onde não se espera função
+function g(): void { const f: u8 = §() => 1; }
+--- found a function, expected `u8`
+=== T0201 chamada de quem não é função
+function g(a: u8): void { §a(); }
+--- `a` is a variable here, not a function
+=== T0305 valor de função com argumentos de menos
+function g(f: (a: u8) => u8): void { §f(); }
+--- `f` takes 1 argument, found 0
+=== T0305 valor de função com argumentos demais
+function g(f: (a: u8) => u8): void { §f(1, 2); }
+--- `f` takes 1 argument, found 2
+=== T0310 função que pode ser null
+function g(f: (() => void) | null): void { §f(); }
+--- `f` may be `null`: compare it with `null` first, or use `??` or `!`
+=== ok função que pode ser null, depois do teste
+function g(f: (() => void) | null): void { if (f !== null) { f(); } }
+=== T0302 comparar funções
+function g(f: () => void, h: () => void): boolean { return f §=== h; }
+--- the operator `===` does not exist for `() => void`
+=== T0203 parâmetro de literal sem ref, com correção
+interface Person { name: string; }
+function g(): void { const f = (p: Person) => { §p.name = "a"; }; }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 2:33 `p` is declared here
+=== T0203 parâmetro só de leitura capturado, com correção
+interface Person { name: string; }
+function g(p: Person): void { const f = () => { §p.name = "a"; }; }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 2:12 `p` is declared here
+=== T0203 parâmetro só de leitura guardado em variável capturada
+interface Person { name: string; }
+function g(p: Person): void { let q: Person = { name: "a" }; const f = () => { q = p; }; §q.name = "a"; }
+--- `q` comes from a parameter without `ref`, so it can only be read
+--- 2:84 `p` is stored here
+=== ok parâmetro com ref capturado
+interface Person { name: string; }
+function g(ref p: Person): () => void { return () => { p.name = "a"; }; }
+=== T0302 ref no literal e não no tipo
+interface Person { name: string; }
+function g(): void { const f: (p: Person) => void = (ref §p) => { p.name = "a"; }; }
+--- the function expected here does not change this argument, so `p` cannot be `ref`
+=== T0302 ref no tipo e não no literal
+interface Person { name: string; }
+function g(): void { const f: (ref p: Person) => void = (§p) => { }; }
+--- the function expected here has `ref` before this parameter, so `p` needs it too
+=== T0417 falta ref na chamada de um valor
+interface Person { name: string; }
+function g(f: (ref p: Person) => void): void { const p: Person = { name: "a" }; f(§p); }
+--- `f` may change `p`, so the call must say `ref`
+=== T0302 função guardada com menos parâmetros, com correção
+function g(trim: (x: string) => string): void { const f: (x: string, i: usize) => string = §trim; }
+--- found `(x: string) => string`, expected `(x: string, i: usize) => string`
+=== T0302 função guardada como argumento, com correção
+function use(f: (x: string, y: string, i: usize) => string): void { }
+function g(join: (a: string, b: string) => string): void { use(§join); }
+--- found `(a: string, b: string) => string`, expected `(x: string, y: string, i: usize) => string`
+=== T0302 função guardada com menos parâmetros e outro retorno
+function g(trim: (x: string) => u8): void { const f: (x: string, i: usize) => string = §trim; }
+--- found `(x: string) => u8`, expected `(x: string, i: usize) => string`
+=== ok função do programa com menos parâmetros
+function trim(x: string): string { return x.trim(); }
+function g(): void { const f: (x: string, i: usize) => string = trim; }
+=== ok função predefinida como valor
+function g(): void { const f: (path: string) => string throws ReadFailed uses fs.read = readText; const h: (path: string, i: usize) => string throws ReadFailed uses fs.read = readText; }
+=== T0202 dois parâmetros iguais em um literal
+function g(): void { const f = (a: u8, §a: u8) => 1; }
+--- `a` is already declared on line 1
+--- 1:33 `a` is declared here
+=== T0102 função dentro de função
+function g(): void { §function f(): void { } }
+--- found `function`, expected an expression
+=== T0203 capturada const atribuída
+function g(): void { const n: u32 = 1; const f = () => { §n = 2; }; }
+--- `n` is `const`, so it cannot be assigned
+--- 1:28 `n` is declared here
+=== T0302 funções diferentes em ? :
+function g(a: boolean, f: () => u8, h: () => u16): void { const x = a §? f : h; }
+--- found `() => u8` and `() => u16`, expected the same type on both sides
+=== T0302 junção de funções com erro
+function fail(): void { throw new WriteFailed(); }
+function none(): void { }
+function g(a: boolean): void { const x = a ? fail : none; const y: () => void = §x; }
+--- found `() => void throws WriteFailed`, expected `() => void`
+=== T0302 método como valor
+function g(s: string): void { const f = s.§trim; }
+--- `trim` is a method, so it cannot be kept as a value: write a literal that calls it
+=== T0302 método de vetor como valor
+function g(s: string[]): void { const f = s.§push; }
+--- `push` is a method, so it cannot be kept as a value: write a literal that calls it
+=== T0302 método de número como valor
+function g(s: f64): void { const f = s.§toFixed; }
+--- `toFixed` is a method, so it cannot be kept as a value: write a literal that calls it
+=== T0317 nada diz o tipo
+function none<T>(): T[] { return []; }
+export function main(): void { §none(); }
+--- nothing here tells which type `T` is: write it, as in `none<u32>(...)`
+=== T0317 só números sem tipo
+function id<T>(x: T): T { return x; }
+export function main(): void { §id(3); }
+--- nothing here tells which type `T` is: write it, as in `id<u32>(...)`
+=== T0317 só null
+function wrapped<T>(x: T | null): T[] { return x === null ? [] : [x]; }
+export function main(): void { §wrapped(null); }
+--- nothing here tells which type `T` is: write it, as in `wrapped<u32>(...)`
+=== T0317 função genérica como valor
+function first<T>(list: readonly T[]): T | null { return list.length > 0 ? list[0] : null; }
+function f(lists: u32[][]): void { lists.map(§first); }
+--- `first` is generic, so it cannot be kept as a value: write `(x) => first(x)`
+=== T0318 função que cresce sem fim
+function deep<T>(x: T): void { §deep([x]); }
+export function main(): void { deep("a"); }
+--- `deep` leads to types inside types without end
+=== ok função que cresce, sem uso
+function deep<T>(x: T): void { deep([x]); }
+=== T0319 objetos sem ordem
+interface Person { name: string; }
+function largest<T extends Ordered>(list: readonly T[]): T | null { return null; }
+function f(ana: Person, bia: Person): void { §largest([ana, bia]); }
+--- `Person` does not meet the limit `Ordered`: only numbers and `string` have an order
+=== T0302 null em um vetor que o contexto define
+function largest<T extends Ordered>(list: readonly T[]): T | null { return null; }
+export function main(): void { const x: u32 | null = largest([1, §null]); }
+--- found `null`, expected `u32`
+=== T0319 elementos que podem ser null
+function largest<T extends Ordered>(list: readonly T[]): T | null { return null; }
+function f(list: (u32 | null)[]): void { §largest(list); }
+--- `u32 | null` may be `null`, and only a parameter with `extends Nullable` accepts that
+=== T0319 null escrito
+function first<T>(x: T): T { return x; }
+function f(): void { first<§u32 | null>(1); }
+--- `u32 | null` may be `null`, and only a parameter with `extends Nullable` accepts that
+=== T0319 null em uma interface
+interface Box<T> { value: T; }
+function f(x: Box<§u32 | null>): void { }
+--- `u32 | null` may be `null`, and only a parameter with `extends Nullable` accepts that
+=== ok Nullable aceita null
+interface Pair<A extends Nullable, B extends Nullable> { readonly first: A; readonly second: B; }
+function pair<A extends Nullable, B extends Nullable>(a: A, b: B): Pair<A, B> { return { first: a, second: b }; }
+function f(a: u32 | null): Pair<u32 | null, string> { return pair(a, "x"); }
+=== T0319 Equal de função
+function same<T extends Equal>(a: T, b: T): boolean { return a === b; }
+function f(a: () => void): void { §same(a, a); }
+--- `() => void` does not meet the limit `Equal`: its values cannot be compared with `===`
+=== T0319 Key de vetor
+function key<T extends Key>(a: T): void { }
+function f(a: u8[]): void { §key(a); }
+--- `u8[]` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0319 Key de objeto
+interface Person { name: string; }
+function key<T extends Key>(a: T): void { }
+function f(a: Person): void { §key(a); }
+--- `Person` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0319 Ordered de boolean
+function key<T extends Ordered>(a: T): void { }
+function f(a: boolean): void { §key(a); }
+--- `boolean` does not meet the limit `Ordered`: only numbers and `string` have an order
+=== T0319 Ordered de literais
+type Color = "red" | "blue";
+function key<T extends Ordered>(a: T): void { }
+function f(a: Color): void { §key(a); }
+--- `Color` does not meet the limit `Ordered`: only numbers and `string` have an order
+=== T0319 Numeric de texto
+function key<T extends Numeric>(a: T): void { }
+function f(a: string): void { §key(a); }
+--- `string` does not meet the limit `Numeric`: only numbers do
+=== T0319 falta o campo do limite
+interface Person { name: string; }
+function key<T extends { id: u32 }>(a: T): void { }
+function f(a: Person): void { §key(a); }
+--- `Person` has no field `id` of type `u32` that can be written, which the limit requires
+=== T0319 campo do limite com outro tipo
+interface Person { id: u8; }
+function key<T extends { id: u32 }>(a: T): void { }
+function f(a: Person): void { §key(a); }
+--- `Person` has no field `id` of type `u32` that can be written, which the limit requires
+=== T0319 campo readonly no argumento
+interface Person { readonly id: u32; }
+function key<T extends { id: u32 }>(a: T): void { }
+function f(a: Person): void { §key(a); }
+--- `Person` has no field `id` of type `u32` that can be written, which the limit requires
+=== ok campo readonly no limite
+interface Person { id: u32; }
+function key<T extends { readonly id: u32 }>(a: T): u32 { return a.id; }
+function f(a: Person): u32 { return key(a); }
+=== T0319 união com um caso sem o campo
+type Shape = { readonly kind: "a"; readonly id: u32 } | { readonly kind: "b" };
+function key<T extends { readonly id: u32 }>(a: T): u32 { return a.id; }
+function f(a: Shape): u32 { return §key(a); }
+--- `Shape` has no field `id` of type `u32`, which the limit requires
+=== T0319 campos de número
+function key<T extends { readonly id: u32 }>(a: T): u32 { return a.id; }
+function f(a: u32): u32 { return §key(a); }
+--- `u32` has no field `id` of type `u32`, which the limit requires
+=== T0319 parâmetro sem o limite pedido
+function same<T extends Equal>(a: T, b: T): boolean { return a === b; }
+function f<T>(a: T): boolean { return §same(a, a); }
+--- `T` does not meet the limit `Equal`: its values cannot be compared with `===`
+=== ok limites que cumprem outros
+function same<T extends Equal>(a: T, b: T): boolean { return a === b; }
+function key<T extends Key>(a: T): boolean { return same(a, a); }
+function order<T extends Ordered>(a: T): boolean { return key(a); }
+function amount<T extends Numeric>(a: T): boolean { return order(a); }
+function field<T extends { id: u32 }>(a: T): boolean { return same(a, a); }
+=== T0302 igualdade sem limite
+function same<T>(a: T, b: T): boolean { return a §=== b; }
+--- the operator `===` does not exist for `T`
+=== T0302 ordem com Equal
+function f<T extends Equal>(a: T, b: T): boolean { return a §< b; }
+--- the operator `<` does not exist for `T`
+=== T0302 ordem com Key
+function f<T extends Key>(a: T, b: T): boolean { return a §< b; }
+--- the operator `<` does not exist for `T`
+=== T0302 conta com Ordered
+function f<T extends Ordered>(a: T, b: T): T { return a §+ b; }
+--- the operator `+` does not exist for `T`
+=== T0302 resto com Numeric
+function f<T extends Numeric>(a: T, b: T): T { return a §% b; }
+--- the operator `%` does not exist for `T`
+=== T0302 negativo com Numeric
+function f<T extends Numeric>(a: T): T { return §-a; }
+--- the operator `-` does not exist for `T`
+=== T0302 bits com Numeric
+function f<T extends Numeric>(a: T, b: T): T { return a §& b; }
+--- the operator `&` does not exist for `T`
+=== T0302 literal grande com Numeric
+function f<T extends Numeric>(a: T): T { return a + §128; }
+--- `T` can be any type of number, so only whole numbers from 0 to 127 can be written for it
+=== T0302 literal com ponto com Numeric
+function f<T extends Numeric>(a: T): T { return a * §0.5; }
+--- `T` can be any type of number, so only whole numbers from 0 to 127 can be written for it
+=== T0302 literal negativo com Numeric
+function f<T extends Numeric>(a: T): T { return a + §-1; }
+--- `T` can be any type of number, so only whole numbers from 0 to 127 can be written for it
+=== T0302 texto sem Numeric
+function f<T extends Ordered>(a: T): string { return `${§a}`; }
+--- found `T`, expected a number, `boolean` or `string`
+=== T0302 conversão sem Numeric
+function f<T extends Ordered>(a: T): i64 { return i64(§a); }
+--- found `T`, expected a number
+=== T0302 conversão para T sem Numeric
+function f<T extends Ordered>(a: i64): T { return §T(a); }
+--- there is no conversion to `T`: it needs the limit `Numeric`
+=== T0302 indexOf sem Equal
+function f<T>(a: T[], x: T): boolean { return a.§includes(x); }
+--- the limit of `T` does not allow `includes`
+=== T0302 sort sem Ordered
+function f<T extends Equal>(ref a: T[]): void { a.§sort(); }
+--- the limit of `T` does not allow `sort`
+=== T0302 compare sem Ordered
+function f<T extends Equal>(a: T, b: T): i32 { return compare(§a, b); }
+--- found `T`, but only numbers and `string` have an order
+=== T0302 compare de boolean
+function f(a: boolean): i32 { return compare(§a, a); }
+--- found `boolean`, but only numbers and `string` have an order
+=== T0311 campo sem limite
+function f<T>(a: T): void { print(a.§id); }
+--- `T` has no field `id`
+=== T0311 campo fora do limite
+function f<T extends { id: u32 }>(a: T): void { print(a.§name); }
+--- `T` has no field `name`
+=== T0203 campo readonly do limite
+function f<T extends { readonly id: u32 }>(ref a: T): void { a.§id = 1; }
+--- `id` is a `readonly` field, so it cannot be assigned
+--- 1:33 `id` is declared here
+=== T0302 ref de T sem limite
+function set<T>(§ref x: T): void { }
+--- `ref` before the name needs an object, and `T` can be something else: give it a limit with fields
+=== T0302 ref de T com Equal
+function set<T extends Equal>(§ref x: T): void { }
+--- `ref` before the name needs an object, and `T` can be something else: give it a limit with fields
+=== ok ref de vetor de T
+function set<T>(ref x: T[], y: T): void { x.push(y); }
+=== T0302 T ou null com Nullable
+function last<T extends Nullable>(list: T[]): §T | null { return null; }
+--- `T` extends `Nullable`, so it may already include `null`, and adding it would mix the two
+=== T0302 pop com Nullable
+function last<T extends Nullable>(ref list: T[]): void { list.§pop(); }
+--- `pop` returns `null` when there is no element, and the elements here, `T`, may be `null` too
+=== T0302 shift com Nullable
+function last<T extends Nullable>(ref list: T[]): void { list.§shift(); }
+--- `shift` returns `null` when there is no element, and the elements here, `T`, may be `null` too
+=== T0302 find com Nullable
+function last<T extends Nullable>(list: T[]): void { list.§find((x) => true); }
+--- `find` returns `null` when there is no element, and the elements here, `T`, may be `null` too
+=== T0302 campo opcional com Nullable
+interface Box<T extends Nullable> { x?: §T; }
+--- `T` extends `Nullable`, so it may already include `null`, and adding it would mix the two
+=== T0302 interface como limite
+interface Person { name: string; }
+function show<T extends §Person>(x: T): void { }
+--- `Person` is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Error`, `Effect` or fields, as in `{ id: u32 }`
+=== T0302 own como argumento de tipo
+function f<T>(x: T): void { }
+export function main(): void { f<§own u8[]>([]); }
+--- found `own`, but `own u8[]` cannot be given to a type parameter
+=== T0302 void como argumento de tipo
+function f<T>(): void { }
+export function main(): void { f<§void>(); }
+--- `void` cannot be the type of a value here
+=== T0305 argumentos de tipo de menos
+function f<A, B>(a: A, b: B): void { }
+export function main(): void { §f<u32>(1, 2); }
+--- `f` takes 2 types, found 1
+=== T0305 argumentos de tipo demais
+function f<A>(a: A): void { }
+export function main(): void { §f<u32, u32>(1); }
+--- `f` takes 1 type, found 2
+=== T0302 argumentos de tipo em função comum
+function f(a: u32): void { }
+export function main(): void { §f<u32>(1); }
+--- `f` is not a generic function, so it takes no types
+=== T0302 E fora de throws
+function f<E extends Error>(x: §E): void { }
+--- `E` stands for errors, so it can only come after `throws`
+=== T0302 F fora de uses
+function f<F extends Effect>(x: §F[]): void { }
+--- `F` stands for effects, so it can only come after `uses`
+=== T0504 throws E dentro de try
+function f<E extends Error>(g: () => void throws E): void {
+  try { try §g(); } catch (e) { switch (e.kind) { } }
+}
+--- `g` can throw errors that only the caller knows, so it cannot be inside a `try` block
+=== T0501 throws E sem try
+function f<E extends Error>(g: () => void throws E): void throws E { §g(); }
+--- `g` can throw errors that only the caller knows, so the call needs `try`
+=== T0502 throws E não declarado
+class Bad extends Error {}
+function f<E extends Error>(g: () => void throws E): void throws Bad { throw new Bad(); }
+function h<E extends Error>(g: () => void throws E): void throws Bad { try §g(); }
+--- `g` can throw errors that only the caller knows, which `h` does not declare
+=== T0503 try sem erros a repassar
+function twice<E extends Error>(g: () => void throws E): void throws E { try g(); }
+export function main(): void { §try twice(() => { }); }
+--- `twice` does not throw, so it needs no `try`
+=== T0501 erros repassados sem try
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function twice<E extends Error>(g: () => void throws E): void throws E { try g(); }
+export function main(): void { §twice(bad); }
+--- `twice` can throw `Bad`, so the call needs `try`
+=== T0504 falta um erro repassado
+class Bad extends Error {}
+class Worse extends Error {}
+function bad(): void throws Bad | Worse { throw new Bad(); }
+function twice<E extends Error>(g: () => void throws E): void throws E { try g(); }
+export function main(): void { try { try twice(bad); } catch (e) { §switch (e.kind) { case "Bad": break; } } }
+--- this `switch` needs a `case` for `Worse`
+=== T0501 map com função que lança
+function f(paths: string[]): void uses fs.read { const texts = paths.§map(readText); }
+--- `map` can throw `ReadFailed`, so the call needs `try`
+=== T0503 map que não lança
+function f(paths: string[]): void { const texts = §try paths.map((x) => x); }
+--- `map` does not throw, so it needs no `try`
+=== T0302 print como função
+function f(names: string[]): void { names.forEach(§print); }
+--- `print` is not a function that can be kept as a value: write `(x) => print(x)`
+=== T0302 sort com resultado sem sinal
+function f(ref ages: u8[]): void { ages.sort(§(a, b) => a - b); }
+--- this function returns `u8`, which has no negative numbers, so it cannot say what comes first: use `compare(a, b)`
+=== T0302 sort com boolean
+function f(ref ages: u8[]): void { ages.sort(§(a, b) => a > b); }
+--- this function returns `boolean`, but only an integer with a sign or `f64` can say what comes first: use `compare(a, b)`
+=== T0305 map sem função
+function f(ages: u8[]): void { ages.§map(); }
+--- `map` takes 1 argument, found 0
+=== T0305 reduce sem início
+function f(ages: u8[]): void { ages.§reduce((a, b) => a); }
+--- `reduce` takes 2 arguments, found 1
+=== T0302 filter sem boolean
+function f(ages: u8[]): void { ages.filter((a) => §a); }
+--- found `u8`, expected `boolean`
+=== T0302 literal com parâmetros demais
+function f(ages: u8[]): void { ages.map((a, i, §z) => a); }
+--- `z` is one parameter too many: the function expected here takes 2
+=== T0203 ordenar parâmetro, com correção
+function f(ages: u8[]): void { §ages.sort((a, b) => compare(a, b)); }
+--- `ages` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `ages` is declared here
+=== T0203 shift em parâmetro, com correção
+function f(ages: u8[]): void { §ages.shift(); }
+--- `ages` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `ages` is declared here
+=== T0203 splice em parâmetro, com correção
+function f(ages: u8[]): void { §ages.splice(0, 1); }
+--- `ages` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `ages` is declared here
+=== T0203 shift em vetor readonly
+function f(ref a: u8[]): void { const ages: readonly u8[] = a; §ages.shift(); }
+--- `ages` is `readonly u8[]`, so it can only be read
+--- 1:39 `ages` is declared here
+=== T0203 elemento de filter, com correção
+interface Person { age: u8; }
+function f(people: Person[]): void { §people.filter((p) => p.age > 9)[0].age = 0; }
+--- `people` is a parameter without `ref` before its name, so it can only be read
+--- 2:12 `people` is declared here
+=== T0203 elemento de find
+interface Person { age: u8; }
+function f(people: Person[]): void { const p = people.find((q) => q.age > 9); if (p !== null) { §p.age = 0; } }
+--- `p` comes from a parameter without `ref`, so it can only be read
+--- 2:44 `p` is declared here
+=== T0203 elemento de cópia espalhada
+interface Person { age: u8; }
+function f(people: Person[]): void { const all = [...people]; §all[0].age = 0; }
+--- `all` holds what comes from a parameter without `ref`, which can only be read
+--- 2:44 `all` is declared here
+=== ok filtrado pode crescer
+interface Person { age: u8; }
+function f(people: Person[], p: Person): void { const all = people.filter((q) => q.age > 9); all.push({ age: 1 }); }
+=== ok map sem limite de níveis
+interface Person { age: u8; }
+interface Box { person: u8; }
+function f(people: Person[]): void { const all = people.map((q): Box => { return { person: q.age }; }); all[0].person = 1; }
+=== T0302 espalhar o que não é vetor
+function f(a: u8): void { const b: u8[] = [...§a, 1]; }
+--- found `u8`, but only an array that grows can come after `...` here
+=== T0302 espalhar vetor de outro tipo
+function f(a: u8[]): void { const b: u32[] = [...§a, 1]; }
+--- found `u8[]`, expected `readonly u32[]`
+=== T0304 espalhar vetor vazio
+function f(): void { const b = §[...[], 1]; }
+--- nothing here tells the type of this array: declare it, as in `const x: u32[] = ...`
+=== T0304 literal sem tipo
+function f(): void { const g = (§x) => x; }
+--- nothing here tells the type of `x`: write it, as in `(x: u32) => ...`
+=== T0307 main genérica
+export function §main<T>(): void { }
+--- `main` cannot have type parameters
+=== T0202 parâmetros de tipo repetidos
+function f<T, §T>(a: T): void { }
+--- `T` is already declared on line 1
+--- 1:12 `T` is declared here
+=== ok indexOf de vetores
+function f(s: u8[][]): usize | null { return s.indexOf([]); }
+=== T0319 chave que é objeto
+interface Person { name: string; }
+function f(): void { const m = new Map<§Person, u32>(); }
+--- `Person` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0319 chave que é vetor, no tipo
+function f(m: Map<§u8[], u32>): void { }
+--- `u8[]` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0319 chave que admite null
+function f(s: Set<§string | null>): void { }
+--- `string | null` may be `null`, and only a parameter with `extends Nullable` accepts that
+=== T0319 valor que admite null
+function f(): void { const m = new Map<string, §u32 | null>(); }
+--- `u32 | null` may be `null`, and only a parameter with `extends Nullable` accepts that
+=== T0319 chave deduzida da lista
+function f(l: u8[][]): void { const s = new §Set(l); }
+--- `u8[]` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0319 parâmetro de tipo sem Key como chave
+function f<K extends Equal>(k: K): void { const s = new Set<§K>(); }
+--- `K` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0317 Map sem tipos
+function f(): void { const m = new §Map(); }
+--- nothing here tells the types of the keys and values: write them, as in `new Map<string, u32>()`
+=== T0317 Set sem tipo
+function f(): void { const m = new §Set(); }
+--- nothing here tells the type of the keys: write it, as in `new Set<string>()`
+=== T0317 Set de lista sem tipo
+function f(): void { const m = new §Set([1, 2]); }
+--- nothing here tells the type of the keys: write it, as in `new Set<string>()`
+=== T0305 Map com um tipo
+function f(): void { const m = new §Map<string>(); }
+--- `Map` takes 2 types, found 1
+=== T0305 Set com dois tipos
+function f(): void { const m = new §Set<string, u8>(); }
+--- `Set` takes 1 type, found 2
+=== T0305 Map com argumento
+function f(): void { const m = new §Map<string, u8>([]); }
+--- `Map` takes no arguments, found 1
+=== T0302 Set de outra coisa
+function f(): void { const m = new Set<u8>(§3); }
+--- found a number, expected `readonly u8[]`
+=== T0310 valor que pode faltar
+function f(map: Map<string, u32>): void { print(§map.get("a") + 1); }
+--- this is `u32 | null`, which may be `null`: use `??` or `!`, or keep it in a `const` and compare it with `null`
+=== T0203 set em parâmetro, com correção
+function f(m: Map<string, u32>): void { §m.set("a", 1); }
+--- `m` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `m` is declared here
+=== T0203 delete em parâmetro, com correção
+function f(m: Map<string, u32>): void { §m.delete("a"); }
+--- `m` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `m` is declared here
+=== T0203 clear em parâmetro, com correção
+function f(m: Map<string, u32>): void { §m.clear(); }
+--- `m` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `m` is declared here
+=== T0203 add em parâmetro, com correção
+function f(m: Set<string>): void { §m.add("a"); }
+--- `m` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `m` is declared here
+=== T0203 set em Map só de leitura
+function f(ref a: Map<string, u32>): void { const m: readonly Map<string, u32> = a; §m.set("a", 1); }
+--- `m` is `readonly Map<string, u32>`, so it can only be read
+--- 1:51 `m` is declared here
+=== T0203 add em Set só de leitura
+function f(ref a: Set<string>): void { const m: readonly Set<string> = a; §m.add("a"); }
+--- `m` is `readonly Set<string>`, so it can only be read
+--- 1:46 `m` is declared here
+=== T0203 delete em Set só de leitura
+function f(ref a: Set<string>): void { const m: readonly Set<string> = a; §m.delete("a"); }
+--- `m` is `readonly Set<string>`, so it can only be read
+--- 1:46 `m` is declared here
+=== T0203 clear em Set só de leitura
+function f(ref a: Set<string>): void { const m: readonly Set<string> = a; §m.clear(); }
+--- `m` is `readonly Set<string>`, so it can only be read
+--- 1:46 `m` is declared here
+=== T0203 valor de Map de parâmetro
+interface Person { name: string; age: u8; }
+function f(m: Map<string, Person>): void { const p = m.get("ana"); if (p !== null) §p.age = 0; }
+--- `p` comes from a parameter without `ref`, so it can only be read
+--- 2:50 `p` is declared here
+=== T0203 valor do for de parâmetro
+interface Person { name: string; age: u8; }
+function f(m: Map<string, Person>): void { for (const [k, v] of m) { §v.age = 0; } }
+--- `v` comes from a parameter without `ref`, so it can only be read
+--- 2:59 `v` is declared here
+=== T0203 elemento de values de parâmetro
+interface Person { name: string; age: u8; }
+function f(m: Map<string, Person>): void { for (const p of m.values()) { §p.age = 0; } }
+--- `p` comes from a parameter without `ref`, so it can only be read
+--- 2:55 `p` is declared here
+=== ok values de parâmetro pode crescer
+interface Person { name: string; age: u8; }
+function f(m: Map<string, Person>): void { const all = m.values(); all.push({ name: "", age: 1 }); }
+=== T0203 parâmetro guardado em Map e alterado
+interface Person { name: string; age: u8; }
+function f(p: Person): void { const m = new Map<string, Person>(); m.set("a", p); §m.get("a")!.age = 1; }
+--- `m` holds what comes from a parameter without `ref`, which can only be read
+--- 2:79 `p` is stored here
+=== T0203 size
+function f(ref m: Map<string, u32>): void { m.§size = 1; }
+--- `size` can only be read
+=== T0302 só de leitura para um que muda
+function f(m: readonly Map<string, u32>): void { const n: Map<string, u32> = §m; }
+--- found `readonly Map<string, u32>`, expected `Map<string, u32>`
+=== T0302 Map de outro valor
+function f(ref m: Map<string, u32>): void { const n: Map<string, u64> = §m; }
+--- found `Map<string, u32>`, expected `Map<string, u64>`
+=== T0302 chave de outro tipo
+function f(m: Map<string, u32>): boolean { return m.has(§1); }
+--- found a number, expected `string`
+=== T0302 valor de outro tipo
+function f(ref m: Map<string, u32>): void { m.set("a", §"b"); }
+--- found `string`, expected `u32`
+=== T0305 get sem chave
+function f(m: Map<string, u32>): void { m.§get(); }
+--- `get` takes 1 argument, found 0
+=== T0305 set sem valor
+function f(ref m: Map<string, u32>): void { m.§set("a"); }
+--- `set` takes 2 arguments, found 1
+=== T0311 get em Set
+function f(m: Set<string>): void { m.§get("a"); }
+--- `Set<string>` has no method `get`
+=== T0311 keys em Set
+function f(m: Set<string>): void { m.§keys(); }
+--- `Set<string>` has no method `keys`
+=== T0311 add em Map
+function f(ref m: Map<string, u32>): void { m.§add("a"); }
+--- `Map<string, u32>` has no method `add`
+=== T0311 forEach em Map
+function f(m: Map<string, u32>): void { m.§forEach(() => { }); }
+--- `Map<string, u32>` has no method `forEach`
+=== T0311 length de Map
+function f(m: Map<string, u32>): void { print(m.§length); }
+--- `Map<string, u32>` has no field `length`
+=== T0302 método como valor
+function f(m: Map<string, u32>): void { const g = m.§get; }
+--- `get` is a method, so it cannot be kept as a value: write a literal that calls it
+=== T0302 par em Set
+function f(m: Set<string>): void { for (const [§k, v] of m) { } }
+--- only a `Map` has a key and a value for each step, and this is `Set<string>`
+=== T0302 par em vetor
+function f(m: string[]): void { for (const [§k, v] of m) { } }
+--- only a `Map` has a key and a value for each step, and this is `string[]`
+=== T0302 Map sem par
+function f(m: Map<string, u32>): void { for (const §k of m) { } }
+--- each step of `Map<string, u32>` has a key and a value: write `[key, value]`
+=== T0202 par com nomes iguais
+function f(m: Map<string, u32>): void { for (const [k, §k] of m) { } }
+--- `k` is already declared on line 1
+--- 1:53 `k` is declared here
+=== T0203 atribuir ao valor do for
+function f(m: Map<string, u32>): void { for (const [k, v] of m) { §v = 1; } }
+--- `v` is `const`, so it cannot be assigned
+--- 1:56 `v` is declared here
+=== T0302 Map como função
+export function main(): void { const m = §Map; }
+--- `Map` is a type, not a value
+=== T0302 e fora de um campo
+class Bad extends Error { readonly n: u32; }
+function f(): void { try { throw new Bad({ n: 1 }); } catch (e) { switch (e.kind) { case "Bad": const x = §e; break; } } }
+--- `e` can only be used in `e.kind`, to read the fields of the error, and in `throw e`
+=== T0302 e em um argumento
+class Bad extends Error { }
+function g(s: string): void { }
+function f(): void { try { throw new Bad(); } catch (e) { switch (e.kind) { case "Bad": g(§e); break; } } }
+--- `e` can only be used in `e.kind`, to read the fields of the error, and in `throw e`
+=== T0302 e desestruturado
+class Bad extends Error { readonly n: u32; }
+function f(): void { try { throw new Bad({ n: 1 }); } catch (e) { switch (e.kind) { case "Bad": const { n } = §e; break; } } }
+--- `e` can only be used in `e.kind`, to read the fields of the error, and in `throw e`
+=== T0302 atribuir a e
+class Bad extends Error { }
+function f(): void { try { throw new Bad(); } catch (e) { switch (e.kind) { case "Bad": §e = 1; break; } } }
+--- `e` can only be used in `e.kind`, to read the fields of the error, and in `throw e`
+=== T0203 atribuir a um campo de e
+class Bad extends Error { readonly n: u32; }
+function f(): void { try { throw new Bad({ n: 1 }); } catch (e) { switch (e.kind) { case "Bad": e.§n = 1; break; } } }
+--- `n` is a `readonly` field, so it cannot be assigned
+--- 1:36 `n` is declared here
+=== T0311 campo que nenhum erro do caso tem
+class Bad extends Error { readonly n: u32; }
+function f(): void { try { throw new Bad({ n: 1 }); } catch (e) { switch (e.kind) { case "Bad": print(e.§m); break; } } }
+--- `Bad` has no field `m`
+=== T0311 campo de um erro sem campos
+class Bad extends Error { }
+function f(): void { try { throw new Bad(); } catch (e) { switch (e.kind) { case "Bad": print(e.§message); break; } } }
+--- `Bad` has no field `message`
+=== T0320 campo que só um dos erros do caso tem
+class Bad extends Error { readonly n: u32; }
+class Worse extends Error { }
+function g(): void throws Bad | Worse { }
+function f(): void { try { try g(); } catch (e) { switch (e.kind) { case "Bad": case "Worse": print(e.§n); break; } } }
+--- `n` is not in every case still possible, or has another type there: compare the tag first. Cases: `"Worse"`
+=== T0320 campo com outro tipo em cada erro
+class Bad extends Error { readonly n: u32; }
+class Worse extends Error { readonly n: u64; }
+function g(): void throws Bad | Worse { }
+function f(): void { try { try g(); } catch (e) { switch (e.kind) { case "Bad": case "Worse": print(e.§n); break; } } }
+--- `n` is not in every case still possible, or has another type there: compare the tag first. Cases: `"Worse"`
+=== ok campo de todos os erros do caso, depois de comparar
+class Bad extends Error { readonly n: u32; }
+class Worse extends Error { readonly m: f64; readonly n: u32; }
+function g(): void throws Bad | Worse { }
+function f(): void { try { try g(); } catch (e) { switch (e.kind) { case "Bad": case "Worse": print(e.n); if (e.kind === "Worse") { print(e.m); } break; } } }
+=== T0315 erro que não é deste caso
+class Bad extends Error { }
+class Worse extends Error { }
+function g(): void throws Bad | Worse { }
+function f(): void { try { try g(); } catch (e) { switch (e.kind) { case "Bad": if (e.kind === §"Worse") { } break; case "Worse": break; } } }
+--- `"Worse"` is not possible here: only `"Bad"`
+=== T0316 switch dentro do caso, sem um dos erros
+class Bad extends Error { }
+class Worse extends Error { }
+function g(): void throws Bad | Worse { }
+function f(): void { try { try g(); } catch (e) { switch (e.kind) { case "Bad": case "Worse": §switch (e.kind) { case "Bad": break; } break; } } }
+--- this `switch` needs a `case` for `"Worse"`
+=== T0504 erro com campos sem case
+class Bad extends Error { readonly n: u32; }
+class Worse extends Error { }
+function g(): void throws Bad | Worse { }
+function f(): void { try { try g(); } catch (e) { §switch (e.kind) { case "Worse": break; } } }
+--- this `switch` needs a `case` for `Bad`
+=== T0312 throw sem um campo
+class NotFound extends Error { readonly path: string; }
+function f(): void throws NotFound { throw new §NotFound(); }
+--- this object has no `path`, which `NotFound` requires
+--- 1:41 `path` is declared here
+=== T0312 throw com um objeto sem o campo
+class NotFound extends Error { readonly path: string; }
+function f(): void throws NotFound { throw new NotFound(§{ }); }
+--- this object has no `path`, which `NotFound` requires
+--- 1:41 `path` is declared here
+=== T0311 throw com um campo a mais
+class NotFound extends Error { readonly path: string; }
+function f(): void throws NotFound { throw new NotFound({ path: "", §code: 1 }); }
+--- `NotFound` has no field `code`
+=== T0311 throw com kind
+class NotFound extends Error { readonly path: string; }
+function f(): void throws NotFound { throw new NotFound({ path: "", §kind: "NotFound" }); }
+--- `NotFound` has no field `kind`
+=== T0302 throw com um campo de outro tipo
+class NotFound extends Error { readonly path: string; }
+function f(): void throws NotFound { throw new NotFound({ path: §1 }); }
+--- found a number, expected `string`
+=== T0311 throw com campos de um erro que não os tem
+class Bad extends Error { }
+function f(): void throws Bad { throw new §Bad({ n: 1 }); }
+--- `Bad` has no fields, so nothing goes between the parentheses
+=== T0202 campo kind
+class Bad extends Error { readonly §kind: string; }
+--- `kind` is already the name of what tells the errors apart
+=== T0202 erro predefinido com campos
+class §Overflow extends Error { readonly n: u32; }
+--- `Overflow` is the name of a predefined error, which has no fields
+=== T0202 dois campos com o mesmo nome em um erro
+class Bad extends Error { readonly n: u32; readonly §n: u32; }
+--- `n` is already declared on line 1
+--- 1:36 `n` is declared here
+=== T0302 throw e fora de um catch
+function f(): void { throw §e; }
+--- only the error that a `catch` received can be thrown again, and `e` is not that
+=== T0302 throw e de uma variável
+function f(): void { const e: u32 = 1; throw §e; }
+--- only the error that a `catch` received can be thrown again, and `e` is not that
+=== T0302 throw sem new
+class Bad extends Error { }
+function f(): void throws Bad { throw §Bad; }
+--- `Bad` is an error: write `throw new Bad(...)`
+=== T0302 throw e com outro nome
+class Bad extends Error { }
+function f(x: u32): void throws Bad { try { throw new Bad(); } catch (e) { switch (e.kind) { case "Bad": throw §x; } } }
+--- only the error that a `catch` received can be thrown again, and `x` is not that
+=== T0502 throw e não declarado
+class Bad extends Error { }
+export function f(): void { try { throw new Bad(); } catch (e) { switch (e.kind) { case "Bad": throw §e; } } }
+--- this throws `Bad`, which `f` does not declare
+=== T0502 throw e lança só os erros possíveis ali
+class Bad extends Error { }
+class Worse extends Error { }
+function g(): void throws Bad | Worse { }
+export function f(): void throws Bad { try { try g(); } catch (e) { switch (e.kind) { case "Bad": case "Worse": if (e.kind === "Bad") { throw e; } throw §e; } } }
+--- this throws `Worse`, which `f` does not declare
+=== ok throw e depois de comparar
+class Bad extends Error { }
+class Worse extends Error { }
+function g(): void throws Bad | Worse { }
+export function f(): void throws Bad { try { try g(); } catch (e) { switch (e.kind) { case "Bad": case "Worse": if (e.kind === "Bad") { throw e; } break; } } }
+=== T0501 throw e de um literal
+class Bad extends Error { readonly n: u32; }
+export function f(): void throws Bad { try { throw new Bad({ n: 1 }); } catch (e) { switch (e.kind) { case "Bad": const g = () => { throw e; }; §g(); break; } } }
+--- `g` can throw `Bad`, so the call needs `try`
+=== ok e de dentro esconde o de fora
+class Bad extends Error { readonly n: u32; }
+function f(): void { const e: u32 = 1; try { throw new Bad({ n: 1 }); } catch (e) { switch (e.kind) { case "Bad": print(e.n); { const e: u64 = 2; print(e); } break; } } print(e); }
+=== T0201 e fora do catch
+class Bad extends Error { readonly n: u32; }
+function f(): void { try { throw new Bad({ n: 1 }); } catch (e) { switch (e.kind) { case "Bad": print(e.n); } } print(§e.n); }
+--- `e` is not declared
+=== T0203 vetor de um parâmetro que passa por um erro da própria função
+class Bad extends Error { readonly list: u8[]; }
+function f(list: u8[]): void { try { throw new Bad({ list }); } catch (e) { switch (e.kind) { case "Bad": §e.list.push(1); break; } } }
+--- `e` holds what comes from a parameter without `ref`, which can only be read
+--- 2:72 `e` is declared here
+=== ok vetor novo que passa por um erro
+class Bad extends Error { readonly list: u8[]; }
+function f(): void { try { throw new Bad({ list: [1] }); } catch (e) { switch (e.kind) { case "Bad": e.list.push(1); break; } } }
+=== T0316 switch depois de retirar um caso
+type S = { readonly kind: "a" } | { readonly kind: "b" } | { readonly kind: "c" };
+function f(s: S): void { if (s.kind === "a") { return; } §switch (s.kind) { case "c": print("b"); break; } }
+--- this `switch` needs a `case` for `"b"`
+=== T0316 switch depois de retirar o último caso
+type S = { readonly kind: "a" } | { readonly kind: "b" } | { readonly kind: "c" };
+function f(s: S): void { if (s.kind === "c") { return; } §switch (s.kind) { case "a": print("b"); break; } }
+--- this `switch` needs a `case` for `"b"`
+=== T0320 14: campo sem testar kind
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { print(token.§value); }
+--- `value` is not in every case still possible, or has another type there: compare the tag first. Cases: `"plus"`
+=== T0316 14: switch sem um caso
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { §switch (token.kind) { case "plus": return; } }
+--- this `switch` needs a `case` for `"number"`
+=== T0509 14: default em um switch exaustivo
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { switch (token.kind) { case "plus": return; §default: return; } }
+--- this `switch` has a `case` for every value, so it cannot have a `default`
+=== T0302 14: marca de nenhum caso
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { if (token.kind === §"minus") { } }
+--- `"minus"` is none of the values here, which are `"number"`, `"plus"`
+=== T0315 14: caso que já não é possível
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(token: Token): void { if (token.kind === "plus") { if (token.kind === §"number") { } } }
+--- `"number"` is not possible here: only `"plus"`
+=== T0312 14: objeto sem a marca
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(): void { const t: Token = §{ value: 1 }; }
+--- this object has no `kind`, which tells the cases of `Token` apart
+=== T0315 14: caso impossível em um switch
+type Token = { readonly kind: "number"; value: f64 } | { readonly kind: "plus" };
+function f(): void { const t: Token = { kind: "plus" }; switch (t.kind) { case "plus": return; case §"number": return; } }
+--- `"number"` is not possible here: only `"plus"`
+=== T0314 14: escalar em uma união
+interface Circle { readonly kind: "circle"; r: f64; }
+type Bad = Circle | §u32;
+--- `u32` cannot be a case of a union: only interfaces and objects written here can
+=== T0302 14: texto de outro tipo de literais
+type Color = "red" | "blue";
+function f(): void { const c: Color = §"green"; }
+--- `"green"` is none of the values here, which are `"red"`, `"blue"`
+=== T0302 14: string em um tipo de literais
+type Color = "red" | "blue";
+function readName(): string { return "red"; }
+function f(): void { const c: Color = §readName(); }
+--- found `string`, expected `Color`
+=== T0304 14: parâmetro sem tipo
+function g(): void { const f = (§x) => x; }
+--- nothing here tells the type of `x`: write it, as in `(x: u32) => ...`
+=== T0201 14: literal que chama a si mesmo
+function g(): void { const f = (n: u32): u32 => §f(n); }
+--- `f` is not declared
+=== T0302 14: print como valor
+function f(names: string[]): void { names.forEach(§print); }
+--- `print` is not a function that can be kept as a value: write `(x) => print(x)`
+=== T0501 14: map de uma função que lança, sem try
+function f(paths: string[]): void { const texts = paths.§map(readText); }
+--- `map` can throw `ReadFailed`, so the call needs `try`
+=== T0302 14: literal que lança onde se espera quem não lança
+function g(): void { const f: () => void = §() => { try writeText("a", "b"); }; }
+--- found `() => void throws WriteFailed uses fs.write`, expected `() => void`
+=== T0419 14: own em um literal
+function g(): void throws OutOfMemory { const b = try alloc<u8>(1); const f = () => §b.length; }
+--- `b` is `own u8[]`, and this function could be called after it is freed, so it cannot use it
+--- 1:47 `b` is declared here
+=== T0419 14: ref em um literal
+function first(b: ref readonly u8[]): () => u8 { return () => §b[0]; }
+--- `b` is lent by `ref`, so a function kept as a value cannot use it
+--- 1:16 `b` is declared here
+=== T0302 14: tipo de função com ref
+function g(): void { const f: (b: §ref readonly u8[]) => u8 = (b) => b[0]; }
+--- a function kept as a value cannot have a parameter of type `ref readonly u8[]`
+=== T0302 14: comparações que parecem uma chamada, com correção
+function both(p: boolean, q: boolean): boolean { return p && q; }
+function f(a: u32, b: u32, c: u32, d: u32): void { both(§a < b, c > (d)); }
+--- `a` is not a generic function, so it takes no types: to compare, put parentheses around `a < b`
+=== T0302 14: ref de um parâmetro de tipo
+function set<T>(§ref x: T): void { }
+--- `ref` before the name needs an object, and `T` can be something else: give it a limit with fields
+=== T0310 14: variável atribuída em um literal
+interface Person { name: string; }
+function g(ana: Person): void { let x: Person | null = ana; const f = () => { x = null; }; if (x !== null) { print(§x.name); } }
+--- `x` may be `null`: compare it with `null` first, or use `??` or `!`
+=== T0302 14: === sem limite
+function same<T>(a: T, b: T): boolean { return a §=== b; }
+--- the operator `===` does not exist for `T`
+=== T0319 14: largest de objetos
+interface Person { name: string; }
+function largest<T extends Ordered>(list: readonly T[]): T | null { return null; }
+function f(ana: Person, bia: Person): void { §largest([ana, bia]); }
+--- `Person` does not meet the limit `Ordered`: only numbers and `string` have an order
+=== T0302 14: largest com null, com contexto
+function largest<T extends Ordered>(list: readonly T[]): T | null { return null; }
+function f(): void { const x: u32 | null = largest([1, §null]); }
+--- found `null`, expected `u32`
+=== T0319 14: largest de um vetor com null
+function largest<T extends Ordered>(list: readonly T[]): T | null { return null; }
+function f(list: (u32 | null)[]): void { const x = §largest(list); }
+--- `u32 | null` may be `null`, and only a parameter with `extends Nullable` accepts that
+=== T0319 14: Map com null nos valores
+function f(): void { const m = new Map<string, §u32 | null>(); }
+--- `u32 | null` may be `null`, and only a parameter with `extends Nullable` accepts that
+=== T0302 14: T | null com Nullable
+function last<T extends Nullable>(list: T[]): §T | null { return null; }
+--- `T` extends `Nullable`, so it may already include `null`, and adding it would mix the two
+=== T0302 14: interface como limite
+interface Person { name: string; }
+function show<T extends §Person>(x: T): void { }
+--- `Person` is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Error`, `Effect` or fields, as in `{ id: u32 }`
+=== T0203 14: valor de um Map que é parâmetro
+interface Person { name: string; age: u8; }
+function f(m: Map<string, Person>): void { const p = m.get("ana"); if (p !== null) §p.age = 0; }
+--- `p` comes from a parameter without `ref`, so it can only be read
+--- 2:50 `p` is declared here
+=== T0203 14: elemento de filter, com correção
+interface Person { name: string; age: u8; }
+function f(people: Person[]): void { §people.filter((p) => p.age > 9)[0].age = 0; }
+--- `people` is a parameter without `ref` before its name, so it can only be read
+--- 2:12 `people` is declared here
+=== T0319 14: objeto como chave
+interface Person { name: string; }
+function f(): void { const m = new Map<§Person, u32>(); }
+--- `Person` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0317 14: new Map sem tipos
+function f(): void { const m = new §Map(); }
+--- nothing here tells the types of the keys and values: write them, as in `new Map<string, u32>()`
+=== T0318 14: função genérica sem fim
+function deep<T>(x: T): void { §deep([x]); }
+export function main(): void { const n: u32 = 1; deep(n); }
+--- `deep` leads to types inside types without end
+=== T0310 14: conta com o que get devolve
+function f(map: Map<string, u32>): void { print(§map.get("a") + 1); }
+--- this is `u32 | null`, which may be `null`: use `??` or `!`, or keep it in a `const` and compare it with `null`
+=== T0203 14: set em um parâmetro, com correção
+function f(m: Map<string, u32>): void { §m.set("a", 1); }
+--- `m` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `m` is declared here
+=== T0302 14: sort com uma conta de u8
+function f(ref ages: u8[]): void { ages.sort(§(a, b) => a - b); }
+--- this function returns `u8`, which has no negative numbers, so it cannot say what comes first: use `compare(a, b)`
+=== T0312 14: throw sem o campo
+class NotFound extends Error { readonly path: string; }
+function f(): void throws NotFound { throw new §NotFound(); }
+--- this object has no `path`, which `NotFound` requires
+--- 1:41 `path` is declared here
+=== T0102 14: espalhar no fim
+interface Person { name: string; age: u8; }
+function f(p: Person): void { const q: Person = { age: 3, §...p }; }
+--- found `...`, expected a field: `...` can only come first
+=== T0302 14: ?. sem null
+interface Person { name: string; }
+function f(person: Person): void { print(§person?.name); }
+--- this is `Person`, which is never `null`, so it needs no `?.`
+=== T0203 vetor de um parâmetro lançado de novo por um catch interno
+class Bad extends Error { readonly list: u8[]; }
+function f(list: u8[]): void { try { try { throw new Bad({ list }); } catch (e) { switch (e.kind) { case "Bad": throw e; } } } catch (x) { switch (x.kind) { case "Bad": §x.list.push(1); break; } } }
+--- `x` holds what comes from a parameter without `ref`, which can only be read
+--- 2:135 `x` is declared here
+=== ok vetor de um parâmetro que só o try interno lança
+class Bad extends Error { readonly list: u8[]; }
+function f(list: u8[]): void { try { try { throw new Bad({ list }); } catch (e) { switch (e.kind) { case "Bad": break; } } throw new Bad({ list: [] }); } catch (x) { switch (x.kind) { case "Bad": x.list.push(1); break; } } }
+=== T0510 14: conta de um literal dentro de checked
+function f(s: u8[]): void { const l = try checked(s.map((x) => x §+ 1)); }
+--- this can fail, and the `checked` around the function does not reach what it calculates: use `try checked(...)` here too
+=== T0510 conta de um literal dentro de um literal
+function f(s: u8[]): void { const l = try checked(s.map((x) => s.map((y) => §-i32(y)))); }
+--- this can fail, and the `checked` around the function does not reach what it calculates: use `try checked(...)` here too
+=== T0510 conta em uma instrução de um literal
+function f(s: u8[], y: u8): void { const l = try checked(y + s.reduce((t, x) => { let n = t; for (const z of s) { if (z > 1) { n §+= x; } } return n; }, u8(0))); }
+--- this can fail, and the `checked` around the function does not reach what it calculates: use `try checked(...)` here too
+=== T0510 conversão em um literal
+function f(s: u32[]): void { const l = try checked(s.map((x) => §u8(x))); }
+--- this can fail, and the `checked` around the function does not reach what it calculates: use `try checked(...)` here too
+=== T0508 14: checked sem contas próprias
+function f(s: u8[]): void { const l = try §checked(s.map((x) => try checked(x + 1))); }
+--- no operation inside this `checked` can fail, so it is not needed
+=== ok checked fora e dentro do literal
+function f(s: u8[], y: u8): u8 { try { return try checked(y + try s.reduce((t, x) => try checked(t + x), u8(0))); } catch (e) { switch (e.kind) { case "Overflow": return 0; } } }
+=== ok checked dentro do literal
+function f(s: u8[]): u8[] { try { return try s.map((x) => try checked(x + 1)); } catch (e) { switch (e.kind) { case "Overflow": return []; } } }
+=== T0501 checked com contas nos argumentos de um valor de função
+function f(g: (x: u8) => u8, n: u8): u8 { return §checked(g(n + 1)); }
+--- `checked` can throw `Overflow`, so it needs `try`
+=== T0302 função como valor: resto
+function g(): void { }
+function f(a: f64): f64 { return a §% g; }
+--- found `f64` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: resto, à esquerda
+function g(): void { }
+function f(a: f64): f64 { return g §% a; }
+--- found `() => void` and `f64`, expected the same type on both sides
+=== T0302 função como valor: soma
+function g(): void { }
+function f(a: u32): u32 { return a §+ g; }
+--- found `u32` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: soma com literal
+function g(): void { }
+function f(a: u32): u32 { return g §+ 1; }
+--- found `() => void` and a number, expected the same type on both sides
+=== T0302 função como valor: deslocamento
+function g(): void { }
+function f(a: u32): u32 { return a §<< g; }
+--- found `u32` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: e de bits
+function g(): void { }
+function f(a: u32): u32 { return a §& g; }
+--- found `u32` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: soma de texto
+function g(): void { }
+function f(a: string): string { return a §+ g; }
+--- found `string` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: modelo
+function g(): void { }
+function f(a: string): string { return `${§g}`; }
+--- found `() => void`, expected a number, `boolean` or `string`
+=== T0302 função como valor: ordem
+function g(): void { }
+function f(a: u32): boolean { return a §< g; }
+--- found `u32` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: igualdade com número
+function g(): void { }
+function f(a: u32): boolean { return a §=== g; }
+--- found `u32` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: igualdade entre funções
+function g(): void { }
+function f(): boolean { return g §=== g; }
+--- the operator `===` does not exist for `() => void`
+=== T0302 função como valor: igualdade com null
+function g(): void { }
+function f(): boolean { return g §!== null; }
+--- this is `() => void` here, so comparing it with `null` does nothing
+=== T0302 função como valor: negação
+function g(): void { }
+function f(): boolean { return !§g; }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: sinal
+function g(): void { }
+function f(): u32 { return §-g; }
+--- the operator `-` does not exist for `() => void`
+=== T0302 função como valor: complemento
+function g(): void { }
+function f(): u32 { return §~g; }
+--- the operator `~` does not exist for `() => void`
+=== T0302 função como valor: lado direito de &&
+function g(): void { }
+function f(a: boolean): boolean { return a && §g; }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: lado esquerdo de barra dupla
+function g(): void { }
+function f(a: boolean): boolean { return §g || a; }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: índice
+function g(): void { }
+function f(a: u32[]): u32 { return a[§g]; }
+--- found `() => void`, expected `usize`
+=== T0302 função como valor: vetor indexado
+function g(): void { }
+function f(): u32 { return §g[0]; }
+--- found `() => void`, expected `string` or the name of an array
+=== T0311 função como valor: length
+function g(): void { }
+function f(): usize { return g.§length; }
+--- `() => void` has no field `length`
+=== T0302 função como valor: if
+function g(): void { }
+function f(): void { if (§g) { } }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: while
+function g(): void { }
+function f(): void { while (§g) { } }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: for
+function g(): void { }
+function f(): void { for (; §g; ) { } }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: switch
+function g(): void { }
+function f(): void { switch (§g) { default: } }
+--- found `() => void`, expected an integer, `string`, a type of texts or the tag of a union
+=== T0102 função como valor: case
+function g(): void { }
+function f(a: u32): void { switch (a) { case §g: break; default: } }
+--- found `g`, expected an integer or a string
+=== T0302 função como valor: for...of
+function g(): void { }
+function f(): void { for (const x of §g) { } }
+--- found `() => void`, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`
+=== T0302 função como valor: um lado de ? :
+function g(): void { }
+function f(a: boolean): u32 { return a §? 1 : g; }
+--- found `() => void` and a number, expected the same type on both sides
+=== T0302 função como valor: condição de ? :
+function g(): void { }
+function f(a: boolean): u32 { return §g ? 1 : 2; }
+--- found `() => void`, expected `boolean`
+=== T0302 função como valor: argumento
+function g(): void { }
+function f(a: u32): void { f(§g); }
+--- found `() => void`, expected `u32`
+=== T0302 função como valor: retorno
+function g(): void { }
+function f(): u32 { return §g; }
+--- found `() => void`, expected `u32`
+=== T0302 função como valor: valor inicial
+function g(): void { }
+function f(): void { const a: u32 = §g; }
+--- found `() => void`, expected `u32`
+=== T0302 função como valor: atribuição
+function g(): void { }
+function f(): void { let a: u32 = 1; a = §g; }
+--- found `() => void`, expected `u32`
+=== T0302 função como valor: atribuição composta
+function g(): void { }
+function f(): void { let a: u32 = 1; a §+= g; }
+--- found `u32` and `() => void`, expected the same type on both sides
+=== T0302 função como valor: atribuição à função
+function g(): void { }
+function f(): void { §g = g; }
+--- `g` is not a variable
+=== T0302 função como valor: incremento
+function g(): void { }
+function f(): void { §g++; }
+--- `g` is not a variable
+=== T0302 função como valor: conversão
+function g(): void { }
+function f(): f64 { return f64(§g); }
+--- found `() => void`, expected a number
+=== T0302 função como valor: wrap
+function g(): void { }
+function f(): u8 { return wrap<u8>(§g); }
+--- found `() => void`, expected an integer
+=== T0302 função como valor: print
+function g(): void { }
+function f(): void { print(§g); }
+--- found `() => void`, expected a number, `boolean` or `string`
+=== T0302 função como valor: elemento
+function g(): void { }
+function f(): void { const a: u32[] = [§g]; }
+--- found `() => void`, expected `u32`
+=== T0302 função como valor: tamanho de alloc
+function g(): void { }
+function f(): void { const a: own u8[] = try alloc<u8>(§g); }
+--- found `() => void`, expected `usize`
+=== T0302 função como valor: free
+function g(): void { }
+function f(a: own u8[]): void { free(§g); }
+--- found `() => void`, expected an `own` array
+=== T0302 função como valor: throw
+function g(): void { }
+function f(): void { throw §g; }
+--- only the error that a `catch` received can be thrown again, and `g` is not that
+=== T0501 erro que passa por dentro de uma união
+class Fail extends Error {}
+interface Item { readonly name: string; }
+type Result<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "no"; readonly why: string };
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function keep<E extends Error, F extends Effect>(f: () => Item throws E uses F): Result<() => Item throws E uses F> { return { kind: "ok", value: f }; }
+export function main(): void uses io.out {
+const r = keep(fail); if (r.kind === "ok") { print(r.§value().name); }
+}
+--- `value` can throw `Fail`, so the call needs `try`
+=== T0302 união com função que faz mais que o tipo
+class Fail extends Error {}
+interface Item { readonly name: string; }
+type Result<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "no"; readonly why: string };
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function keep<E extends Error, F extends Effect>(f: () => Item throws E uses F): Result<() => Item throws E uses F> { return { kind: "ok", value: f }; }
+export function main(): void uses io.out {
+const r: Result<() => Item> = §keep(fail); if (r.kind === "ok") { print(r.value().name); }
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0501 função guardada em Map que lança
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function table<E extends Error>(f: () => Item throws E): Map<string, () => Item throws E> { return new Map<string, () => Item throws E>().set("a", f); }
+export function main(): void uses io.out {
+const t = table(fail); print(§t.get("a")!().name);
+}
+--- `t` can throw `Fail`, so the call needs `try`
+=== T0302 Map de funções que fazem mais que o tipo
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function table<E extends Error>(f: () => Item throws E): Map<string, () => Item throws E> { return new Map<string, () => Item throws E>().set("a", f); }
+export function main(): void uses io.out {
+const t: Map<string, () => Item> = §table(fail); print(t.get("a")!().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0501 erros de uma função tirada de um Map
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function use<E extends Error>(m: Map<string, () => Item throws E>): Item throws E { return try m.get("a")!(); }
+export function main(): void uses io.out {
+const m = new Map<string, () => Item throws Fail>(); m.set("a", fail); print(§use(m).name);
+}
+--- `use` can throw `Fail`, so the call needs `try`
+=== T0501 erro que passa por dois literais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E uses F { return () => try f(); }
+export function main(): void uses io.out {
+const g = lazy(lazy(fail)); print(§g().name);
+}
+--- `g` can throw `Fail`, so the call needs `try`
+=== T0601 efeito que passa por um literal
+interface Item { readonly name: string; }
+function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
+function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E uses F { return () => try f(); }
+function q2(): string uses fs.read { return §lazy(loud)().name; }
+export function main(): void uses io.out {
+print(q2());
+}
+--- `lazy` uses `io.out`, which `q2` does not declare
+=== T0302 literal com efeitos que o tipo do resultado não diz
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E { return §() => try f(); }
+export function main(): void uses io.out {
+print(lazy(ok)().name);
+}
+--- found `() => Item throws E uses F`, expected `() => Item throws E`
+=== T0501 erros de uma função que recebe outra
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function call<E extends Error>(f: (g: () => Item throws E) => Item throws E, g: () => Item throws E): Item throws E { return try f(g); }
+export function main(): void uses io.out {
+print(§call((g) => try g(), fail).name);
+}
+--- `call` can throw `Fail`, so the call needs `try`
+=== T0302 parâmetro de um literal que faz menos que a função recebida
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function call(f: (g: () => Item throws Fail) => Item): Item { return f(fail); }
+export function main(): void uses io.out {
+const h = (g: () => Item): Item => g(); print(call(§h).name);
+}
+--- found `(g: () => Item) => Item`, expected `(g: () => Item throws Fail) => Item`
+=== T0302 o mesmo, por uma variável
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function call(f: (g: () => Item throws Fail) => Item): Item { return f(fail); }
+export function main(): void uses io.out {
+const h = (g: () => Item): Item => g(); const k = h; const o: (g: () => Item throws Fail) => Item = §k; print(call(o).name);
+}
+--- found `(g: () => Item) => Item`, expected `(g: () => Item throws Fail) => Item`
+=== T0501 função que lança, como valor de T
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function id<T>(x: T): T { return x; }
+export function main(): void uses io.out {
+print(§id(fail)().name);
+}
+--- `id` can throw `Fail`, so the call needs `try`
+=== T0501 função que lança, dentro de um T
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+print(box(fail).§f().name);
+}
+--- `f` can throw `Fail`, so the call needs `try`
+=== T0302 funções diferentes no mesmo T
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function two<T>(a: T, b: T): T[] { return [a, b]; }
+export function main(): void uses io.out {
+const l = two(ok, §fail); print(l[1]().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 T que faz mais que o tipo escrito
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+const b: Box<() => Item> = §box(fail); print(b.f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 trocar a variável por um valor que faz mais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+let b = box(ok); b = §box(fail); print(b.f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 pôr em um vetor um valor que faz mais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+const l = [box(ok)]; l.push(§box(fail)); print(l[1].f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 função que devolve um valor que faz mais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+const mk = () => box(fail); const f: () => Box<() => Item> = §mk; print(f().f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 função dentro de duas interfaces
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function box<T>(x: T): Box<T> { return { f: x }; }
+function inner(b: Box<Box<() => Item>>): string { return b.f.f().name; }
+export function main(): void uses io.out {
+print(inner(§box(box(fail))));
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0501 erros que passam por uma chamada de si mesma
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function again<E extends Error>(n: u32, f: () => Item throws E): Item throws E { if (n === 0) { return try f(); } return try again(n - 1, f); }
+export function main(): void uses io.out {
+print(§again(3, fail).name);
+}
+--- `again` can throw `Fail`, so the call needs `try`
+=== T0501 função devolvida por uma chamada de si mesma
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function deep<E extends Error>(n: u32, f: () => Item throws E): () => Item throws E { if (n === 0) { return f; } return deep(n - 1, () => try f()); }
+export function main(): void uses io.out {
+print(§deep(3, fail)().name);
+}
+--- `deep` can throw `Fail`, so the call needs `try`
+=== T0501 escolha entre uma função que lança e outra que não
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+export function main(): void uses io.out {
+const f = true ? ok : fail; print(§f().name);
+}
+--- `f` can throw `Fail`, so the call needs `try`
+=== T0302 escolha entre dois tipos com funções diferentes
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+const f = true ? §box(ok) : box(fail); print(f.f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 vetor de funções que devolvem funções
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+export function main(): void uses io.out {
+const l: (() => () => Item)[] = [() => ok, () => §fail]; print(l[1]()().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0501 função que lança, devolvida em map
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+export function main(): void uses io.out {
+const l = [u32(1), 2].map((x) => fail); print(§l[0]().name);
+}
+--- `l` can throw `Fail`, so the call needs `try`
+=== T0302 função que lança, no início de reduce
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+export function main(): void uses io.out {
+const l = [ok, ok]; const f = l.reduce((§a: () => Item, b) => b, fail); print(f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 devolver a função de outro parâmetro de tipo
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function n1<E1 extends Error, E2 extends Error>(a: () => Item throws E1, b: () => Item throws E2): () => Item throws E1 { return §b; }
+export function main(): void uses io.out {
+print(n1(ok, fail)().name);
+}
+--- found `() => Item throws E2`, expected `() => Item throws E1`
+=== T0501 erros do segundo parâmetro de tipo
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function n1<E1 extends Error, E2 extends Error>(a: () => Item throws E1, b: () => Item throws E2): Item throws E2 { return try b(); }
+export function main(): void uses io.out {
+print(§n1(ok, fail).name);
+}
+--- `n1` can throw `Fail`, so the call needs `try`
+=== T0502 erro que se soma ao do parâmetro de tipo
+class Boom extends Error {}
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+function run<E extends Error>(f: () => Item throws E | Boom): Item throws E { return try §f(); }
+export function main(): void uses io.out {
+print(run(ok).name);
+}
+--- `f` can throw `Boom`, which `run` does not declare
+=== T0501 chamar a função que outra devolveu, sem try
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E uses F { return () => try f(); }
+function run<E extends Error>(f: () => Item throws E): Item { return §lazy(f)(); }
+export function main(): void uses io.out {
+print(run(ok).name);
+}
+--- `lazy` can throw errors that only the caller knows, so the call needs `try`
+=== T0502 erro declarado que não é o do parâmetro de tipo
+class Boom extends Error {}
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E uses F { return () => try f(); }
+function run<E extends Error>(f: () => Item throws E): Item throws Boom { return try §lazy(f)(); }
+export function main(): void uses io.out {
+print(run(ok).name);
+}
+--- `lazy` can throw errors that only the caller knows, which `run` does not declare
+=== T0302 campo opcional com função que faz mais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+interface O { readonly f?: () => Item; }
+export function main(): void uses io.out {
+const o: O = { f: §fail }; print(o.f!().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 campo que muda por ref
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+interface H { f: () => Item; }
+function set(ref h: H): void { h.f = §fail; }
+export function main(): void uses io.out {
+const h: H = { f: ok }; set(ref h); print(h.f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 parâmetro ref com função dentro de uma interface
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+interface H<T> { f: T; }
+function set<E extends Error>(ref h: H<() => Item throws E>, g: () => Item throws E): void { h.f = g; }
+export function main(): void uses io.out {
+const h: H<() => Item> = { f: ok }; set(ref §h, fail); print(h.f().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 parâmetro ref com vetor de funções
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function set<E extends Error>(ref l: (() => Item throws E)[], g: () => Item throws E): void { l.push(g); }
+export function main(): void uses io.out {
+const l = [ok]; set(ref §l, fail); print(l[0]().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 variável que admitia null
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+export function main(): void uses io.out {
+let f: (() => Item) | null = null; f = §fail;
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 campo com função que devolve função
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+interface H { readonly f: () => () => Item; }
+export function main(): void uses io.out {
+const h: H = { f: () => §fail }; print(h.f()().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0501 função dentro de um alias genérico
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+type Fn<T> = () => T;
+function w<E extends Error>(f: () => Item throws E): Fn<() => Item throws E> { return () => f; }
+export function main(): void uses io.out {
+print(§w(fail)()().name);
+}
+--- `w` can throw `Fail`, so the call needs `try`
+=== T0302 alias genérico com função que faz mais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+type Fn<T> = () => T;
+export function main(): void uses io.out {
+const f: Fn<() => Item> = () => §fail; print(f()().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 efeito de uma função devolvida
+interface Item { readonly name: string; }
+function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
+function pure(f: () => () => Item): string { return f()().name; }
+export function main(): void uses io.out {
+const m = () => loud; print(pure(§m));
+}
+--- found `() => Item uses io.out`, expected `() => Item`
+=== T0601 efeito que passa por uma interface
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
+function a<F extends Effect>(f: () => Item uses F): Box<() => Item uses F> { return { f }; }
+function quiet(): string uses os.args { return a(loud).§f().name; }
+export function main(): void uses io.out {
+print(quiet());
+}
+--- `f` uses `io.out`, which `quiet` does not declare
+=== T0302 efeito em um parâmetro que não admite nenhum
+interface Item { readonly name: string; }
+function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
+function a<E extends Error>(f: () => Item throws E): Item throws E { return try f(); }
+export function main(): void uses io.out {
+print(a(§loud).name);
+}
+--- found `() => Item uses io.out`, expected `() => Item throws E`
+=== T0302 o mesmo, dentro de uma interface
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
+function a<E extends Error>(f: Box<() => Item throws E>): Item throws E { return try f.f(); }
+function box<T>(x: T): Box<T> { return { f: x }; }
+export function main(): void uses io.out {
+print(a(§box(loud)).name);
+}
+--- found `() => Item uses io.out`, expected `() => Item throws E`
+=== T0501 genérica que passa a função a outra genérica
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function a<T, E extends Error>(x: T, f: (x: T) => Item throws E): Item throws E { return try f(x); }
+function b<E extends Error>(f: () => Item throws E): Item throws E { return try a(f, (g) => try g()); }
+export function main(): void uses io.out {
+print(§b(fail).name);
+}
+--- `b` can throw `Fail`, so the call needs `try`
+=== T0501 erros da genérica de dentro, que a de fora não declara
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function a<T, E extends Error>(x: T, f: (x: T) => Item throws E): Item throws E { return try f(x); }
+function b<E extends Error>(f: () => Item throws E): Item { return §a(f, (g) => try g()); }
+export function main(): void uses io.out {
+print(b(fail).name);
+}
+--- `a` can throw errors that only the caller knows, so the call needs `try`
+=== T0302 vetor em um campo com função que faz mais
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+interface H { readonly l: (() => Item)[]; }
+export function main(): void uses io.out {
+const l = [ok, §fail]; const h: H = { l }; print(h.l[1]().name);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 função que devolve outra, por uma variável com tipo
+class Boom extends Error {}
+interface Box { name: string; }
+
+function fail(): Box {
+  throw new Boom();
+}
+
+export function main(): void uses io.out {
+  const make = () => fail;
+  const f: () => (() => Box) = §make;
+  const g = f();
+  const b = g();
+  print(b.name);
+}
+--- found `() => Box throws Boom`, expected `() => Box`
+=== T0502 erros de outro parâmetro de tipo
+class Fail extends Error {}
+interface Box { name: string; }
+
+function fail(): Box {
+  throw new Fail();
+}
+
+function run<E extends Error, F extends Effect>(
+  f: () => Box throws E uses F
+): Box throws E uses F {
+  return try f();
+}
+
+function bad<E1 extends Error, E2 extends Error, F1 extends Effect, F2 extends Effect>(
+  a: () => void throws E1 uses F1,
+  b: () => Box throws E2 uses F2
+): Box throws E1 uses F1 {
+  try a();
+  return try §run(b);
+}
+
+export function main(): void uses io.out {
+  const b = bad(() => {}, fail);
+  print(b.name);
+}
+--- `run` can throw errors that only the caller knows, which `bad` does not declare
+=== T0501 função devolvida por uma que também lança
+class Boom extends Error {}
+class Fail extends Error {}
+interface Box { name: string; }
+
+function fail(): Box {
+  throw new Fail();
+}
+
+function embrulha<E extends Error, F extends Effect>(
+  f: () => Box throws E uses F
+): (() => Box throws E uses F) throws Boom {
+  return f;
+}
+
+export function main(): void uses io.out {
+  try {
+    const g = try embrulha(fail);
+    const b = §g();
+    print(b.name);
+  } catch (e) {
+    switch (e.kind) {
+      case "Boom":
+        break;
+    }
+  }
+}
+--- `g` can throw `Fail`, so the call needs `try`
+=== T0502 erros de uma função guardada em interface
+class Fail extends Error {}
+interface Box<T> { readonly f: T; }
+interface Item { readonly name: string; }
+
+function fail(): Item {
+  throw new Fail();
+}
+
+function embrulha<E extends Error>(f: () => Item throws E): Box<() => Item throws E> {
+  return { f };
+}
+
+function helper(): Item {
+  const b = embrulha(fail);
+  return try b.f();
+}
+
+function callIt<E extends Error>(): Item throws E {
+  return try §helper();
+}
+
+export function main(): void uses io.out {
+  const item = callIt();
+  print(item.name);
+}
+--- `helper` can throw `Fail`, which `callIt` does not declare
+=== T0203 valor só de leitura que passa por set e get, com correção
+interface Person {
+  age: u32;
+}
+
+function bad(p: Person): void {
+  new Map<string, Person>().set("a", §p).get("a")!.age = 99;
+}
+export function main(): void { }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 5:14 `p` is declared here
+=== T0601 efeitos de outro parâmetro de tipo
+function leak<F extends Effect, F2 extends Effect>(
+  f: () => void uses F,
+  h: () => void uses F2
+): void uses F2 {
+  §f();
+}
+
+export function main(): void {}
+--- `f` uses effects that only the caller knows, which `leak` does not declare
+=== T0203 o mesmo, com set mais de uma vez
+interface C { x: u32; }
+function bad(p: C): void { const m = new Map<string, C>(); m.set("a", p).set("b", { x: 1 }); §m.get("a")!.x = 99; }
+function bad2(p: C): void { [p].concat([]).push(p); const a: C[] = []; a.push(p); a[0].x = 99; }
+export function main(): void { }
+--- `m` holds what comes from a parameter without `ref`, which can only be read
+--- 2:71 `p` is stored here
+=== T0203 campo copiado de um objeto só de leitura, com correção
+interface C { x: u32; }
+interface P { child: C; n: u32; }
+function bad(p: P): void { ({ ...§p, n: 2 }).child.x = 99; }
+export function main(): void { }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 3:14 `p` is declared here
+=== T0203 campo de um erro com um valor só de leitura
+interface C { x: u32; }
+class Bad extends Error { readonly who: C; }
+function bad(p: C): void { try { throw new Bad({ who: p }); } catch (e) { switch (e.kind) { case "Bad": §e.who.x = 99; break; } } }
+export function main(): void { }
+--- `e` holds what comes from a parameter without `ref`, which can only be read
+--- 3:70 `e` is declared here
+=== T0302 erro como parâmetro de um tipo
+class Boom extends Error { }
+interface B { name: string; }
+function fail(): B { throw new Boom(); }
+type X<E extends §Error> = () => B throws E;
+function run<E extends Error>(x: X<u32>, g: () => void throws E): B throws E { return try x(); }
+export function main(): void uses io.out {
+print(run(fail, () => { }).name); }
+--- only a type parameter of a function can extend `Error`
+=== T0302 efeito como parâmetro de um tipo
+type X<F extends §Effect> = () => void uses F;
+function run<F extends Effect>(x: X<u32>, g: () => void uses F): void uses F { x(); }
+export function main(): void { run(() => print("escapou"), () => { }); }
+--- only a type parameter of a function can extend `Effect`
+=== T0302 erro como parâmetro de uma interface
+interface X<E extends §Error> { f: () => void throws E; }
+--- only a type parameter of a function can extend `Error`
+=== T0305 falta um tipo depois de um limite com >>
+interface O { m: Map<string, Set<u32>>; }
+interface Box<T extends { m: Map<string, Set<u32>> }, U> { x: T; y: U; }
+export function main(): void { const o: O = { m: new Map<string, Set<u32>>() }; const f = (b: §Box<O>) => { }; }
+--- `Box` takes 2 types, found 1
+=== ok limite que termina em >>
+interface Pair<X, Y> {
+  readonly a: X;
+  readonly b: Y;
+}
+
+interface Wrap<A extends { p: Pair<u32, Pair<u32, u32>> }, B> {
+  readonly a: A;
+  readonly b: B;
+}
+
+interface Obj {
+  p: Pair<u32, Pair<u32, u32>>;
+}
+
+function second(w: Wrap<Obj, u32>): u32 {
+  return w.b;
+}
+
+export function main(): void {}
+=== ok limites que terminam em >> e em >>>
+interface A { v: u32; }
+interface W<T extends { p: A }, U> { x: T; }
+function k<E extends Error, T>(x: T, f: () => void throws E): void throws E { try f(); }
+type Q<T extends { m: Map<string, Set<u32>> }> = T[];
+type R<T extends { m: Map<string, Map<u32, Set<u32>>> }, U extends { z: Set<u32> }> = { readonly kind: "a"; t: T } | { readonly kind: "b"; u: U };
+interface O { m: Map<string, Set<u32>>; }
+interface O2 { m: Map<string, Map<u32, Set<u32>>>; z: Set<u32>; }
+function h(q: Q<O>, r: R<O2, O2>): u32 { return 1; }
+export function main(): void {}
+=== T0302 cadeia que termina em void, como valor
+interface B { f: () => void; }
+function g(): B | null { return { f: () => { } }; }
+export function main(): void uses io.out {
+const b = g(); const x = §b?.f(); const h = () => x; const z = h(); print(z === null); }
+--- what comes after `?.` returns `void`, so this can only be a statement, not a value
+=== T0302 cadeia que termina em void, devolvida por um bloco
+interface B { f: () => void; }
+function g(b: B | null): void { const h = () => { return §b?.f(); }; }
+--- what comes after `?.` returns `void`, so this can only be a statement, not a value
+=== T0302 cadeia que termina em void, com ??
+interface B { f: () => void; }
+function g(b: B | null): void { const h = §b?.f() ?? 1; }
+--- what comes after `?.` returns `void`, so this can only be a statement, not a value
+=== T0302 cadeia de um valor que já pode ser null
+interface Box<T extends Nullable> {
+  value: T;
+}
+
+function unwrap<T extends Nullable>(b: Box<T> | null): T {
+  const v = §b?.value;
+  return v!;
+}
+
+export function main(): void uses io.out {
+  const b: Box<i32 | null> = { value: null };
+  const x = unwrap<i32 | null>(b);
+  print(x === null);
+}
+--- `T` extends `Nullable`, so it may already include `null`, and adding it would mix the two
+=== T0302 escolha com null de um valor que já pode ser null
+function bad<T extends Nullable>(c: boolean, x: T): T[] {
+  const v = §c ? x : null;
+  if (v !== null) {
+    const a = [v];
+    return a;
+  }
+  return [x];
+}
+
+export function main(): void uses io.out {
+  const r = bad<u32 | null>(true, 1);
+  print(r.length);
+}
+--- `T` extends `Nullable`, so it may already include `null`, and adding it would mix the two
+=== T0302 null na primeira parte de uma escolha com um valor que já pode ser null
+function a<T extends Nullable>(xs: T[], c: boolean): void { const v = §c ? null : xs[0]; }
+--- `T` extends `Nullable`, so it may already include `null`, and adding it would mix the two
+=== T0302 elemento de uma cadeia que já pode ser null
+function a<T extends Nullable>(xs: T[] | null): void { const v = §xs?.[0]; }
+--- `T` extends `Nullable`, so it may already include `null`, and adding it would mix the two
+=== ok método de uma cadeia com elementos que podem ser null
+function a<T extends Nullable>(xs: T[] | null): T[] { const v = xs?.slice(0); return v ?? []; }
+=== T0302 ref em T | null sem campos
+function bad<T>(§ref x: T | null): void {
+}
+
+export function main(): void {
+  let n: i32 | null = 1;
+  bad(ref n);
+}
+--- `ref` before the name needs an object, and `T` can be something else: give it a limit with fields
+=== T0102 readonly em um tipo de função
+function apply(g: readonly §(x: u32) => u32): u32 {
+  return g(1);
+}
+
+export function main(): void {}
+--- found `(`, expected an array, `Map` or `Set`, because a function cannot be `readonly`
+=== ok readonly em um vetor de funções
+function f(xs: readonly ((x: u32) => u32)[], ys: readonly (u32 | null)[]): usize { return xs.length + ys.length; }
+=== T0508 só um alloc dentro de checked
+function len(a: own u8[]): usize {
+  return a.length;
+}
+
+export function main(): void uses io.out {
+  try {
+    print(try §checked(len(try alloc<u8>(4))));
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+      case "OutOfRange":
+        print(e.kind);
+        break;
+    }
+  }
+}
+--- no operation inside this `checked` can fail, so it is not needed
+=== T0508 só um parse dentro de checked
+function f(): void { const x = try §checked(parse<u32>("7") ?? 3); }
+--- no operation inside this `checked` can fail, so it is not needed
+=== T0302 tipos em uma função que não é genérica, sem comparação
+interface Bar { x: u32; }
+function foo(n: u32): void { }
+export function main(): void { §foo<Bar>(1); }
+--- `foo` is not a generic function, so it takes no types
+=== T0302 a variável let que guarda a função pode mudar
+export function main(): void uses io.out {
+  let f: (x: u32) => u32 = (x) => x + 1;
+  const g: (x: u32, y: u32) => u32 = §f;
+  f = (x) => x + 100;
+  print(g(1, 0));
+}
+--- found `(x: u32) => u32`, expected `(x: u32, y: u32) => u32`
+=== T0302 o parâmetro que guarda a função é trocado depois
+function a(f: (x: u32) => u32): void { const g: (x: u32, y: u32) => u32 = §f; f = (x) => x + 1; }
+--- found `(x: u32) => u32`, expected `(x: u32, y: u32) => u32`
+=== T0302 o parâmetro que guarda a função não muda, com correção
+function a(f: (x: u32) => u32): void { const g: (x: u32, y: u32) => u32 = §f; }
+--- found `(x: u32) => u32`, expected `(x: u32, y: u32) => u32`
+=== T0202 o erro do catch esconde um parâmetro que também tem kind
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+interface O { readonly kind: string; }
+function f(e: O): void uses io.out { try { try boom(); } catch (e) { switch (e.kind) { case "Boom": print(§e.kind); break; } } }
+--- in this `catch`, `e` is the error and hides the `e` declared on line 4, which also has `kind`: give one of them another name
+--- 4:12 `e` is declared here
+=== T0202 o mesmo, com a variável de um for
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+interface O { readonly kind: string; }
+function f(list: O[]): void uses io.out { for (const e of list) { try { try boom(); } catch (e) { switch (e.kind) { case "Boom": print(§e.kind); break; } } } }
+--- in this `catch`, `e` is the error and hides the `e` declared on line 4, which also has `kind`: give one of them another name
+--- 4:54 `e` is declared here
+=== T0202 o mesmo, com uma variável de fora do literal
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+interface O { readonly kind: string; }
+function f(e: O): void { const g = () => { try { try boom(); } catch (e) { switch (e.kind) { case "Boom": print(§e.kind); break; } } }; }
+--- in this `catch`, `e` is the error and hides the `e` declared on line 4, which also has `kind`: give one of them another name
+--- 4:12 `e` is declared here
+=== T0202 o mesmo, por dentro de outro catch
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+interface O { readonly kind: string; }
+function f(e: O): void uses io.out { try { try boom(); } catch (e) { switch (e.kind) { case "Boom": try { try boom(); } catch (e) { switch (e.kind) { case "Boom": print(§e.kind); break; } } break; } } }
+--- in this `catch`, `e` is the error and hides the `e` declared on line 4, which also has `kind`: give one of them another name
+--- 4:12 `e` is declared here
+=== T0302 o erro do catch esconde outra variável
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+function f(e: u32): void uses io.out { try { try boom(); } catch (e) { switch (e.kind) { case "Boom": print(§e); break; } } }
+--- in this `catch`, `e` is the error and hides the `e` declared on line 3: give one of them another name
+--- 3:12 `e` is declared here
+=== T0302 o erro do catch esconde uma variável com outro campo
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+interface O { age: u32; }
+function f(e: O): void uses io.out { try { try boom(); } catch (e) { switch (e.kind) { case "Boom": print(§e.age); break; } } }
+--- in this `catch`, `e` is the error and hides the `e` declared on line 4: give one of them another name
+--- 4:12 `e` is declared here
+=== T0302 o erro do catch esconde uma variável com um método
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+function f(e: u32[]): void uses io.out { try { try boom(); } catch (e) { switch (e.kind) { case "Boom": print(§e.includes(1)); break; } } }
+--- in this `catch`, `e` is the error and hides the `e` declared on line 3: give one of them another name
+--- 3:12 `e` is declared here
+=== T0302 o erro do catch esconde uma variável que recebe um valor
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+function f(): void { let e: u32 = 1; try { try boom(); } catch (e) { switch (e.kind) { case "Boom": §e = 2; break; } } }
+--- in this `catch`, `e` is the error and hides the `e` declared on line 3: give one of them another name
+--- 3:26 `e` is declared here
+=== T0302 o erro do catch esconde uma função
+class Boom extends Error {}
+function boom(): void throws Boom { throw new Boom(); }
+function e(): void { try { try boom(); } catch (e) { switch (e.kind) { case "Boom": §e(); break; } } }
+--- in this `catch`, `e` is the error and hides the `e` declared on line 3: give one of them another name
+--- 3:10 `e` is declared here
+=== T0302 função que lança, dada à que uma genérica devolveu
+class Boom extends Error {}
+interface Item { readonly name: string; }
+function boom(): Item { throw new Boom(); }
+function ok(): Item { return { name: "ok" }; }
+
+function make<E extends Error>(
+  f: () => Item throws E
+): (g: () => Item throws E) => Item throws E {
+  return (g) => try g();
+}
+
+export function main(): void uses io.out {
+  const h = make(ok);
+  print(h(§boom).name);
+}
+--- found `() => Item throws Boom`, expected `() => Item`
+=== T0302 função que lança, em um Map que uma genérica devolveu
+class Boom extends Error { }
+interface Item { readonly name: string; }
+function boom(): Item { throw new Boom(); }
+function ok(): Item { return { name: "ok" }; }
+function same<E extends Error>(m: Map<string, () => Item throws E>): Map<string, () => Item throws E> { return m; }
+export function main(): void uses io.out {
+const m = new Map<string, () => Item>(); m.set("a", ok); const m2 = same(m); m2.set("a", §boom); print(m.get("a")!().name); }
+--- found `() => Item throws Boom`, expected `() => Item`
+=== T0302 função com efeito, dada à que uma genérica devolveu
+function mk<F extends Effect>(f: () => void uses F): (g: () => void uses F) => void uses F { return (g) => { g(); }; }
+export function main(): void { mk(() => { })(§() => print("escapou")); }
+--- found `() => void uses io.out`, expected `() => void`
+=== T0302 comparar tipos que só diferem nos erros de uma função
+class Fail extends Error {}
+interface Item { readonly name: string; }
+interface Box<T> { readonly f: T; }
+function fail(): Item { throw new Fail(); }
+function ok(): Item { return { name: "ok" }; }
+function box<T>(x: T): Box<T> { return { f: x }; }
+
+export function main(): void uses io.out {
+  const a: Box<() => Item> = { f: ok };
+  const b = box(fail);
+  print(a §=== b);
+}
+--- found `() => Item throws Fail`, expected `() => Item`
+=== T0302 tipo escrito no parâmetro de um literal, sem os erros da função
+class Boom extends Error {}
+interface Item { readonly name: string; }
+function boom(): Item { throw new Boom(); }
+function call<E extends Error>(f: (g: () => Item throws E) => Item throws E, g: () => Item throws E): Item throws E { return try f(g); }
+export function main(): void uses io.out {
+  print(call((§g: () => Item) => g(), boom).name);
+}
+--- found `() => Item throws Boom`, expected `() => Item`
+=== T0302 caso já escolhido de uma união com função que lança
+class Boom extends Error {}
+interface Item { readonly name: string; }
+type Result<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "no" };
+function boom(): Item throws Boom { throw new Boom(); }
+function keep<E extends Error>(f: () => Item throws E): Result<() => Item throws E> { return { kind: "ok", value: f }; }
+export function main(): void uses io.out {
+  const r = keep(boom);
+  if (r.kind === "ok") { const r2: Result<() => Item> = §r; if (r2.kind === "ok") { print(r2.value().name); } }
+}
+--- found `() => Item throws Boom`, expected `() => Item`
+=== T0203 trocar a função guardada em um parâmetro, pelo tipo que uma genérica devolveu
+interface Item { readonly name: string; }
+interface Box<T> { v: T; }
+function ok(): Item { return { name: "ok" }; }
+function ok2(): Item { return { name: "ok2" }; }
+function make<E extends Error>(f: () => Item throws E): Box<() => Item throws E> { return { v: f }; }
+function g(l: Box<() => Item>): void {
+  let k = make(ok);
+  k = l;
+  §k.v = ok2;
+}
+export function main(): void uses io.out {
+  const b: Box<() => Item> = { v: ok };
+  g(b);
+  print(b.v().name);
+}
+--- `k` comes from a parameter without `ref`, so it can only be read
+--- 8:7 `l` is stored here
+=== T0203 o mesmo, em um caso de uma união
+interface Item { readonly name: string; }
+type R<T> = { readonly kind: "ok"; value: T } | { readonly kind: "no" };
+function ok(): Item { return { name: "ok" }; }
+function ok2(): Item { return { name: "ok2" }; }
+function keep<E extends Error>(f: () => Item throws E): R<() => Item throws E> { return { kind: "ok", value: f }; }
+function g(l: R<() => Item>): void {
+  let k = keep(ok);
+  k = l;
+  if (k.kind === "ok") { §k.value = ok2; }
+}
+export function main(): void uses io.out {
+  const b: R<() => Item> = { kind: "ok", value: ok };
+  g(b);
+  if (b.kind === "ok") { print(b.value().name); }
+}
+--- `k` comes from a parameter without `ref`, so it can only be read
+--- 8:7 `l` is stored here
+=== T0302 função que lança, em um vetor deduzido de um literal
+class Boom extends Error {}
+interface Item { readonly name: string; }
+function boom(): Item throws Boom { throw new Boom(); }
+function ok(): Item { return { name: "ok" }; }
+
+function pass<T, E extends Error>(
+  f: (x: () => Item throws E) => T,
+  x: () => Item throws E
+): T {
+  return f(x);
+}
+
+export function main(): void {
+  const list = pass((x) => [x], ok);
+  list.push(§boom);
+}
+--- found `() => Item throws Boom`, expected `() => Item`
+=== T0302 função que lança, no lugar da que um literal devolveu
+class Boom extends Error {}
+interface Item { readonly name: string; }
+function boom(): Item throws Boom { throw new Boom(); }
+function ok(): Item { return { name: "ok" }; }
+function pass<T, E extends Error>(f: (x: () => Item throws E) => T, x: () => Item throws E): T { return f(x); }
+function f(): void { let g = pass((x) => x, ok); g = §boom; }
+--- found `() => Item throws Boom`, expected `() => Item`
+=== T0203 trocar a função de um parâmetro, por uma união genérica
+interface Item { readonly name: string; }
+interface A<T> { readonly kind: "a"; v: T; }
+interface B<T> { readonly kind: "b"; v: T; }
+type R<T> = A<T> | B<T>;
+
+function ok(): Item { return { name: "ok" }; }
+function ok2(): Item { return { name: "ok2" }; }
+function keep<E extends Error>(f: () => Item throws E): R<() => Item throws E> {
+  return { kind: "a", v: f };
+}
+
+function g(l: A<() => Item>, flag: boolean): void {
+  let k = keep(ok);
+  if (flag) {
+    k = l;
+  }
+  §k.v = ok2;
+}
+
+export function main(): void uses io.out {
+  const a: A<() => Item> = { kind: "a", v: ok };
+  g(a, true);
+  print(a.v().name);
+}
+--- `k` comes from a parameter without `ref`, so it can only be read
+--- 15:9 `l` is stored here
+=== T0302 o erro do catch esconde uma constante do programa
+class Boom extends Error {}
+const e: string = "hi";
+function boom(): void throws Boom { throw new Boom(); }
+
+export function main(): void uses io.out {
+  try {
+    try boom();
+  } catch (e) {
+    switch (e.kind) {
+      case "Boom":
+        print(§e.length);
+        break;
+    }
+  }
+}
+--- in this `catch`, `e` is the error and hides the `e` declared on line 2: give one of them another name
+--- 2:7 `e` is declared here
+=== T0302 o erro do catch esconde uma constante com um método
+class Boom extends Error {}
+const e: string = "hi";
+function boom(): void throws Boom { throw new Boom(); }
+
+export function main(): void uses io.out {
+  try {
+    try boom();
+  } catch (e) {
+    switch (e.kind) {
+      case "Boom":
+        print(§e.trim());
+        break;
+    }
+  }
+}
+--- in this `catch`, `e` is the error and hides the `e` declared on line 2: give one of them another name
+--- 2:7 `e` is declared here
+=== T0302 tentar algo que não é uma chamada, onde nada é esperado
+function run(f: () => void): void { f(); }
+function g(x: u32): void { run(() => §x); }
+--- the function expected here returns nothing, so this must be a call

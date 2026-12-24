@@ -1,0 +1,15 @@
+{
+  "proves": "`Map` com chaves inteiras e muitas trocas de dicionário",
+  "cases": [
+    { "name": "base", "exit": 0, "stdout": "10768313 bytes, 1050900 códigos, soma 654992398\nigual\n" },
+    { "name": "text", "stdin": "abababababa não é x\n", "exit": 0, "stdout": "97 98 256 258 257 257 32 110 195 163 111 32 195 169 32 120 10\n22 bytes, 17 códigos, soma 766286016\nigual\n" },
+    { "name": "one", "stdin": "z", "exit": 0, "stdout": "122\n1 bytes, 1 códigos, soma 339\nigual\n" },
+    { "name": "codes", "stdin": "#97 256 256 98 258\n", "exit": 0, "stdout": "aaaaabaab\n" },
+    { "name": "misplaced", "stdin": "#97 300\n", "exit": 0, "stdout": "código fora de lugar\n" },
+    { "name": "word", "stdin": "#97 é\n", "exit": 0, "stdout": "não é um código: é\n" }
+  ],
+  "benchmark": true,
+  "allocates": true,
+  "outOfMemoryExit": 3,
+  "collects": "small"
+}

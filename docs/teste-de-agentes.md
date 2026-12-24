@@ -155,7 +155,7 @@ O teste e o piloto usam APIs pagas, e cada orçamento precisa ser aprovado antes
 
 ## Piloto
 
-Ao fim do [Types-3](plano.md#types-3-projetos-e-ferramentas), 20 tarefas são feitas nas quatro linguagens, com uma tentativa por combinação e as mesmas regras: 240 tentativas. São duas de cada categoria de A a D e três de cada uma de E, F, G e J, sem threads nem rede.
+No [Types-3](plano.md#types-3-projetos-e-ferramentas), a partir do ponto que o plano indica, 20 tarefas são feitas nas quatro linguagens, com uma tentativa por combinação e as mesmas regras: 240 tentativas. São duas de cada categoria de A a D e três de cada uma de E, F, G e J, sem threads nem rede.
 
 As tarefas do piloto não estão entre as 100 e nunca entram no teste final. Elas têm a mesma dificuldade esperada: em cada categoria, a mediana de linhas da solução de referência em TypeScript fica a até 20% da mediana na lista final.
 

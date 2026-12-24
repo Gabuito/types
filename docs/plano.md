@@ -12,7 +12,7 @@ Este plano divide a [especificação 0.2](especificacao.md) em etapas pequenas d
 | [Types-4](#types-4-desempenho) | `struct`, `f32`, otimizador e troca de função ao vivo | Até 1,2 vez o tempo do `clang -O2` |
 | [Types-5](#types-5-concorrência-e-rede) | Threads do sistema geridas pelo código, `async` e servidor HTTP com várias threads | Zero corrida de dados, e o [marco HTTP](marco-http.md) medido |
 | **[Teste de agentes](teste-de-agentes.md)** | Resultado publicado | Types vence, pelas regras já fixadas |
-| [Types-6](#types-6-classes-e-fronteiras) | Classes, `unknown`, `any` no runner, consulta e edição por símbolo | Um arquivo TS real é importado e um módulo roda no Node |
+| [Types-6](#types-6-classes-e-fronteiras) | Classes, `unknown`, `any` no runner e troca de nome em todo o projeto | Um arquivo TS real é importado e um módulo roda no Node |
 | [Types-7](#types-7-c-e-memória-bruta) | `raw` com ponteiros, `layout c` e interface com C | Uma biblioteca C é usada, e uma em Types é usada por C |
 | [Types-8](#types-8-kernel) | `throws never` e perfil `kernel` | Um kernel mínimo sobrevive a toda falha injetada |
 | [Types-9](#types-9-provas-e-versão-10) | Provas, até 1,1 vez o `clang -O2`, pacotes e GPU | Os testes da versão 1.0 |
@@ -36,6 +36,8 @@ As regras exatas, os exemplos e o critério de pronto estão em [`types-2.md`](t
 ## Types-3: projetos e ferramentas
 
 As regras e o critério estão em [`types-3.md`](types-3.md): módulos, `types.json`, `types test`, todos os erros de uma vez com correções, recursos de dono único, a biblioteca padrão, JSON, um servidor HTTP de uma thread, `types guide`, `types format`, `types query` e `types edit`. A função de resposta do servidor já tem a [forma final](types-3.md#preparada-para-o-types-5).
+
+A [ordem](types-3.md#ordem) põe antes tudo de que o piloto de agentes precisa: módulos, erros com correção, arquivos, JSON, testes e o guia. Com essas seis partes na `main`, o piloto já pode rodar, se o gasto tiver sido aprovado. Rede, HTTP, `types query` e `types edit` vêm depois.
 
 ## Types-4: desempenho
 
@@ -113,12 +115,12 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 | Encerramento | `pool.close()` termina o que já foi aceito. `pool.cancel()` cancela o resto. Os dois esperam todas as threads acabarem |
 | Observação | `pool.stats()` com threads, fila e tarefas concluídas |
 
-- Criar threads exige o efeito `thread`. Falta de recursos lança `ThreadFailed`.
+- Criar threads exige o efeito `thread.start`. Falta de recursos lança `ThreadFailed`.
 - `spawn` e `region` só aceitam um literal de função escrito ali ou uma função do programa. Um valor de função guardado em variável é recusado, porque o tipo dele não diz o que ele capturou.
 - Uma função enviada a outra thread, ou passada a `region`, só captura `Shared`, `Mutex`, `Atomic`, `Channel`, escalares, `string` e `own` transferido.
 - **Nenhuma alteração por outra referência entre threads.** No Types-1, a falta da marca `ref` não promete que um objeto fique igual, porque ele pode ser alterado por outro caminho. Isso não pode valer entre threads: um objeto alcançável por duas delas é imutável por inteiro ou só é acessado com a proteção de `Mutex`, `Atomic` ou `Channel`, e o compilador recusa o resto. O que está dentro de um `Mutex` não pode sair dele por uma referência guardada.
 - Um erro em uma tarefa cancela as irmãs e sobe pelo `scope`. O cancelamento só acontece em pontos de espera.
-- **Servidor HTTP com várias threads:** `serveThreads`, com os parâmetros de [`serve`](types-3.md#a-função-de-resposta) mais `threads` e `cores`. É outra função porque a resposta só pode capturar o que atravessa threads, e `serve` continua aceitando o resto. As duas aceitam uma função `async`. Cada thread aceita e atende as próprias conexões, com a sua área gerenciada, e o encerramento termina as respostas em andamento.
+- **Servidor HTTP com várias threads:** `serveThreads`, com os parâmetros de [`serve`](types-3.md#a-função-de-resposta) mais `threads` e `cores`. A resposta é uma função `async` que só captura o que atravessa threads. `serveAsync` aceita uma `async` em uma só thread, e `serve` não muda. Cada thread aceita e atende as próprias conexões, com a sua área gerenciada, e o encerramento termina as respostas em andamento.
 - **Um defeito em uma resposta** hoje derrubaria o servidor inteiro, porque encerra o processo. O documento do Types-5 precisa resolver isso sem deixar memória em estado inválido e sem derrubar as outras conexões. Reiniciar o processo não serve, porque derruba todas e contraria as 24 horas sem queda do marco. A proposta é encerrar só a resposta: o que ela criou fica para o coletor, os `own` dela são liberados, e uma trava que ela segurava passa a recusar o uso, em vez de liberar dados pela metade.
 - TLS usa uma biblioteca C já auditada e, por isso, fica para o Types-7.
 

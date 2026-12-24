@@ -26,31 +26,31 @@ function alignUp(value: u64, to: u64): u64 {
   return (value + to - 1) / to * to;
 }
 
-function headerSize(m: ref readonly u64[]): u64 {
-  return m[G_WINDOWS] === 1 ? PE_HEADER : ELF_HEADER;
+function headerSize(m: Compiler): u64 {
+  return m.windows === 1 ? PE_HEADER : ELF_HEADER;
 }
 
-function imageSize(m: ref readonly u64[]): u64 {
-  const size: u64 = m[G_POS];
-  return headerSize(m) + DATA_FILE + (m[G_WINDOWS] === 1 ? alignUp(size, 0x200) : size);
+function imageSize(m: Compiler): u64 {
+  const size: u64 = m.pos;
+  return headerSize(m) + DATA_FILE + (m.windows === 1 ? alignUp(size, 0x200) : size);
 }
 
 // Fills an array of imageSize bytes, all zero.
-function buildImage(m: ref readonly u64[], c: ref readonly u8[], image: ref u8[]): void {
+function buildImage(m: Compiler, c: ref readonly u8[], image: ref u8[]): void {
   const data: u64 = headerSize(m);
-  const size: u64 = m[G_POS];
-  if (m[G_WINDOWS] === 1) {
-    windowsHeader(ref image, size, m[G_ENTRY]);
+  const size: u64 = m.pos;
+  if (m.windows === 1) {
+    windowsHeader(ref image, size, m.entry);
     windowsImports(ref image, data);
   } else {
     linuxHeader(ref image, size);
   }
-  const main: u64 = m[G_MAIN];
-  put32(ref image, data + DATA_MAIN, m[main + F_ADDRESS]);
-  put32(ref image, data + DATA_NAME, m[G_FILE]);
-  put32(ref image, data + DATA_DEBUG, m[G_DEBUG]);
-  put32(ref image, data + DATA_HEAP, m[G_MANAGED_AT]);
-  put32(ref image, data + DATA_SSE42, m[main + F_USES] & USES_SSE42);
+  const main = m.main!;
+  put32(ref image, data + DATA_MAIN, main.address);
+  put32(ref image, data + DATA_NAME, m.file);
+  put32(ref image, data + DATA_DEBUG, m.debug);
+  put32(ref image, data + DATA_HEAP, m.managedAt);
+  put32(ref image, data + DATA_SSE42, main.usesMask & USES_SSE42);
   const text: u64 = data + DATA_FILE;
   for (let i: u64 = 0; i < size; i++) {
     image[text + i] = c[i];

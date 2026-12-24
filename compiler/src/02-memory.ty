@@ -1,7 +1,7 @@
 
 // ================================================================ memory and errors
 
-class Rejected extends Error {} // the program has an error, described in G_REJECT_...
+class Rejected extends Error {} // the program has an error, described in m.rejectCode and those after it
 class Limit extends Error {} // the program needs more than this compiler supports
 
 // Messages. A and b are what they mention: offset and length of a text, or types.
@@ -20,19 +20,8 @@ const LIMIT_TEMPLATES: u64 = 12;
 const LIMIT_INSTANCES: u64 = 13;
 const LIMIT_PASSING: u64 = 14;
 
-// Words of zeros that are never released.
-function take(m: ref u64[], size: u64): u64 throws Limit {
-  const at: u64 = m[G_NEXT];
-  if (size > m[G_END] - at) {
-    m[G_LIMIT] = LIMIT_MEMORY;
-    throw new Limit();
-  }
-  m[G_NEXT] = at + size;
-  return at;
-}
-
-function limit(m: ref u64[], what: u64): void throws Limit {
-  m[G_LIMIT] = what;
+function limit(ref m: Compiler, what: u64): void throws Limit {
+  m.limit = what;
   throw new Limit();
 }
 
@@ -43,86 +32,106 @@ function limit(m: ref u64[], what: u64): void throws Limit {
 //   d  number                     l  position, to give its line
 //   c  list of cases              m  name, without quotes
 //   e  mask of errors             u  mask of effects           r  type, to give its smallest and largest values
-function addText(m: ref u64[], text: string): void {
-  let to: u64 = m[G_MESSAGE_LENGTH];
+function addText(ref m: Compiler, text: string): void {
+  let to: u64 = m.messageLength;
   for (let i: u64 = 0; i < u64(text.length) && to < MAX_TEMPLATE; i++) {
-    m[G_MESSAGE + to] = u64(text[i]);
+    m.message[to] = u64(text[i]);
     to++;
   }
-  m[G_MESSAGE_LENGTH] = to;
+  m.messageLength = to;
 }
 
 // Ends the compilation. The text comes after what addText left.
-function reject(m: ref u64[], code: u64, at: u64, text: string, a: u64, b: u64, c: u64): void throws Rejected {
+function reject(ref m: Compiler, code: u64, at: u64, text: string, a: u64, b: u64, c: u64): void throws Rejected {
   addText(ref m, text);
-  m[G_REJECT_CODE] = code;
-  m[G_REJECT_AT] = at;
-  m[G_ARGUMENTS] = a;
-  m[G_ARGUMENTS + 1] = b;
-  m[G_ARGUMENTS + 2] = c;
+  m.rejectCode = code;
+  m.rejectAt = at;
+  m.arguments[0] = a;
+  m.arguments[1] = b;
+  m.arguments[2] = c;
   throw new Rejected();
 }
 
 // At the current token, which is the first argument.
-function rejectToken(m: ref u64[], code: u64, text: string, b: u64): void throws Rejected {
-  const token: u64 = m[G_TOKEN];
-  const at: u64 = m[token + T_AT];
+function rejectToken(ref m: Compiler, code: u64, text: string, b: u64): void throws Rejected {
+  const token: u64 = m.token;
+  const at: u64 = m.tokens[token].at;
   try reject(ref m, code, at, text, token, b, 0);
 }
 
 // At a node. The first argument is the name it carries.
-function rejectNode(m: ref u64[], code: u64, node: u64, text: string, b: u64, c: u64): void throws Rejected {
-  const at: u64 = m[node + N_AT];
-  const name: u64 = m[node + N_VALUE];
+function rejectNode(ref m: Compiler, code: u64, node: Node, text: string, b: u64, c: u64): void throws Rejected {
+  const at: u64 = node.at;
+  const name: u64 = node.value;
   try reject(ref m, code, at, text, name, b, c);
 }
 
 // At the name of a function, which is the first argument.
-function rejectFunction(m: ref u64[], code: u64, f: u64, text: string): void throws Rejected {
-  const at: u64 = m[f + F_AT];
-  const name: u64 = m[f + F_NAME];
+function rejectFunction(ref m: Compiler, code: u64, f: Func, text: string): void throws Rejected {
+  const at: u64 = f.at;
+  const name: u64 = f.name;
   try reject(ref m, code, at, text, name, 0, 0);
 }
 
 // The message will also point to where the symbol is declared, if the program declares it.
-function relate(m: ref u64[], symbol: u64): void {
-  m[G_RELATED_AT] = m[symbol + Y_AT];
-  m[G_RELATED_NAME] = m[symbol + Y_NAME];
-  m[G_RELATED] = RELATED_DECLARED;
+function relate(ref m: Compiler, symbol: Symbol): void {
+  m.relatedAt = symbol.at;
+  m.relatedName = symbol.name;
+  m.related = RELATED_DECLARED;
 }
 
 // The token at this position of the program.
-function tokenAt(m: ref readonly u64[], at: u64): u64 {
-  let token: u64 = m[G_TOKENS];
-  while (m[token + T_AT] !== at) {
-    token += T_SIZE;
+function tokenAt(m: Compiler, at: u64): u64 {
+  let token: u64 = m.first;
+  while (m.tokens[token].at !== at) {
+    token += 1;
   }
   return token;
 }
 
 // At a node. The first argument is its token: the program may have written a call in another way.
-function rejectWritten(m: ref u64[], code: u64, node: u64, text: string, b: u64, c: u64): void throws Rejected {
-  const at: u64 = m[node + N_AT];
+function rejectWritten(ref m: Compiler, code: u64, node: Node, text: string, b: u64, c: u64): void throws Rejected {
+  const at: u64 = node.at;
   const token: u64 = tokenAt(m, at);
   try reject(ref m, code, at, text, token, b, c);
 }
 
 // The name of a field at this position was already used at the first one.
-function rejectField(m: ref u64[], at: u64, name: u64, first: u64, given: boolean): void throws Rejected {
-  m[G_RELATED_AT] = first;
-  m[G_RELATED_NAME] = name;
-  m[G_RELATED] = given ? RELATED_GIVEN : RELATED_DECLARED;
+function rejectField(ref m: Compiler, at: u64, name: u64, first: u64, given: boolean): void throws Rejected {
+  m.relatedAt = first;
+  m.relatedName = name;
+  m.related = given ? RELATED_GIVEN : RELATED_DECLARED;
   try reject(ref m, 202, at, given ? "%1n already has a value on line %2l" : "%1n is already declared on line %2l", name, first, 0);
 }
 
 // The name at this position is already taken by the symbol.
-function rejectRepeated(m: ref u64[], at: u64, symbol: u64): void throws Rejected {
-  const name: u64 = m[symbol + Y_NAME];
-  const first: u64 = m[symbol + Y_AT];
+function rejectRepeated(ref m: Compiler, at: u64, symbol: Symbol): void throws Rejected {
+  const name: u64 = symbol.name;
+  const first: u64 = symbol.at;
   relate(ref m, symbol);
   try reject(ref m, 202, at, "%1n is already declared on line %2l", name, first, 0);
 }
 
-function globalSymbol(m: ref readonly u64[], name: u64): u64 {
-  return m[m[G_NAMES] + name * NM_SIZE + NM_SYMBOL];
+function globalSymbol(m: Compiler, name: u64): Symbol | null {
+  return m.names[name].symbol;
+}
+
+// The node becomes a copy of the other one, in its own place of a list.
+function become(ref m: Compiler, ref n: Node, ref from: Node): void {
+  n.at = from.at;
+  n.value = from.value;
+  n.kind = from.kind;
+  n.first = from.first;
+  n.flag = from.flag;
+  n.second = from.second;
+  n.third = from.third;
+  n.body = from.body;
+  n.op = from.op;
+  n.mark = from.mark;
+  n.note = from.note;
+  n.extra = from.extra;
+  n.type = from.type;
+  n.mask = from.mask;
+  n.target = from.target;
+  n.detail = from.detail;
 }

@@ -302,9 +302,37 @@ function writeNumbered(output: ref FileWriter, count: u32, line: string): void t
 
 Em Types-0, um `own` declarado fora de um `try` ou laço não pode ser consumido dentro dele. Uma função que recebe um `own FileWriter` não teria como tratar a falha de `closeFile`. A regra passa a ser, para todo `own`:
 
-- **`try`:** pode ser consumido no bloco se não é usado no `catch` nem depois do `try`. Ao entrar no `catch`, se ainda não foi consumido, o compilador o libera ali. O programa gerado guarda essa informação em execução.
-- **Laço:** pode ser consumido se, dali em diante, todo caminho sai do laço, com `return`, `throw` ou `break`. Depois do laço, vale a regra das junções.
-- Fora disso, continua `T0414`.
+1. **`try`:** se `x` foi declarada fora de um bloco `try`, pode ser consumida nele se **nenhum `case` do `catch` a usa**.
+2. **Laço:** se `x` foi declarada fora de um laço, pode ser consumida nele se **nenhum caminho a partir do consumo chega à volta seguinte**.
+3. As duas regras valem para cada `try` e cada laço que está entre a declaração e o consumo, e não só para o mais próximo.
+
+Senão, é `T0414`, no consumo. Usar um `own` já consumido em qualquer outro ponto continua sendo `T0411`, `T0412` ou `T0413`, no uso. Os termos são exatos:
+
+- **Usar** é qualquer aparição do nome: ler, chamar um método, emprestar, passar, devolver ou liberar.
+- **Caminho** é toda sequência que o texto do programa permite, sem avaliar condições: cada `if` pode seguir pelos dois lados, cada `switch` por qualquer `case`, e cada laço pode terminar ou repetir. Só `while (true)` e `for` sem condição não terminam sem `break`, como em Types-0. Uma condição que nunca seria verdadeira não torna um programa aceito.
+- **A volta seguinte** começa na condição do `while` ou no passo do `for`. Fim do corpo e `continue` chegam a ela. Só `return`, `throw` ou `try` que saia do laço e `break` a evitam. O consumo na condição ou no passo segue a mesma regra.
+- **O `catch` conta como ponto de consumo.** Quem entra nele encontra `x` já consumida, pelo programa ou pelo compilador. Por isso, um `case` que volta ao laço com `continue`, ou que chega ao fim do corpo, também é `T0414` quando `x` foi declarada fora do laço.
+- **Depois do `try`**, `x` está consumida, tenha o bloco terminado ou o `catch` rodado. O ramo do bloco que não a consome a libera no seu fim. **Depois do laço**, também: o compilador a libera em cada saída que não passou pelo consumo, seja a condição falsa ou outro `break`. Em um `own FileWriter`, essas saídas são `T0420`, na instrução que sai ou, pela condição, no laço.
+- `return x` continua aceito em qualquer `try` ou laço, como em Types-0, mesmo que o `catch` use `x`: depois dele, nada mais roda na função.
+
+**Quem libera:** em cada instante, um só responde pelo valor. É a variável, até a chamada que a consome começar; se outro argumento lança antes disso, o compilador o libera uma vez. É a função chamada, a partir daí, mesmo que ela lance. Para o `catch`, o programa guarda em execução se `x` ainda é da variável: a marca muda no mesmo ponto em que a posse passa, e a entrada do `catch` libera só o que ainda é dela. Um `own` não pode ser guardado nem capturado, então não existe outro nome pelo qual o valor liberado seja alcançado.
+
+| Programa, com `a: own u8[]`, `take(x: own u8[])` e `g()` que lança | Resultado |
+| --- | --- |
+| `try { try g(); free(a); } catch (e) { ... }`, sem `a` no `catch` | Aceito |
+| `while (true) { if (c) { free(a); break; } a[0] = 1; }` | Aceito |
+| `try { free(a); try g(); } catch (e) { ... a.length ... }` | `T0414`, no `free` |
+| `try { free(a); try g(); } catch (e) { ... free(a) ... }` | `T0414`, no primeiro `free` |
+| `try { try { free(a); try g(); } catch ... try g(); } catch (e) { ... a[0] ... }`, usado só no de fora | `T0414`, no `free` |
+| `try { free(a); try g(); } catch (e) { ... }` e depois `a.length` | `T0412`, no uso |
+| `try { free(a); try g(); } catch (e) { ... }` e depois `free(a)` | `T0413`, no segundo `free` |
+| `while (c) { free(a); }` | `T0414` |
+| `while (c) { free(a); if (d) break; }` | `T0414` |
+| `while (c) { if (d) { free(a); continue; } break; }` | `T0414` |
+| `while (c) { while (d) { free(a); break; } }` | `T0414`, pelo laço de fora |
+| `while (true) { try { take(a); try g(); break; } catch (e) { ... continue; } }` | `T0414`, no `take` |
+| `for (...; ...; i += takeAndCount(a)) { }` | `T0414` |
+| `while (c) { free(a); break; }` e depois `a[0]` | `T0412`, no uso |
 
 ```ts
 function finish(output: own FileWriter): boolean uses fs.write {
@@ -799,11 +827,11 @@ Mudar uma assinatura costuma exigir mudar quem a chama. `--batch` recebe um obje
 
 Estas são todas as mudanças que um programa ou teste de Types-2 percebe. Se a implementação achar outra, ela entra nesta lista, com o acordo do coordenador, **antes** de o teste ser mudado.
 
-1. **Texto de mensagem:** quatro recusas mantêm código e posição. Nas duas de "instrução solta no arquivo", a lista do que é esperado passa a incluir `import` e `test`. Nas duas de `is not a limit`, a lista passa a incluir `Json`.
+1. **Texto de mensagem:** cinco recusas mantêm código e posição. Nas duas de "instrução solta no arquivo", a lista do que é esperado passa a incluir `import` e `test`. Nas duas de `is not a limit`, a lista passa a incluir `Json`. Em "T0414 free em laço", a mensagem passa a dizer que o laço pode repetir o consumo, e a de um `try`, em que linha o `catch` usa o valor.
 2. **Estouro de pilha:** termina com 101 e uma linha na saída de erro. Antes, terminava por sinal, e o código não era definido.
 3. **Mais de um erro:** `check`, `build` e `run` podem escrever mais linhas em um programa com mais de um erro. O que era acusado antes continua na lista, mas pode não ser o primeiro. `mutate.ts`, que lê a saída como um só objeto JSON, passa a ler um por linha.
 4. **Correções novas:** `rejected.ts` exige que só quatro códigos tragam `fix`. Os casos dos códigos da seção 12 passam a trazê-lo, com código, posição e mensagem iguais. Cada um é conferido aplicando a correção.
-5. **Recusas que passam a ser aceitas:** o caso "T0414 free dentro de try", se a variável não é usada depois, e a vírgula final onde ela era `T0102`. Cada um ganha um teste que confere o resultado ao rodar.
+5. **Recusas que passam a ser aceitas:** o caso "T0414 free dentro de try", em que nada usa a variável depois, e a vírgula final onde ela era `T0102`. Cada um ganha um teste que confere o resultado ao rodar. No lugar da recusa que sai, entra uma para cada linha recusada da tabela da [seção 6](#consumir-dentro-de-try-e-de-laços).
 
 Nenhum programa aceito passa a ser recusado. Em especial, `import`, `from`, `as`, `test`, `Json` e os nomes de `std` continuam livres como nomes do programa. Todo efeito novo tem um ponto, então um tipo do programa chamado `random` ou `thread` continua valendo. O teste fixo com os programas aceitos pela 0.1.0 continua valendo, e a versão que fechar o Types-2 entra nele.
 
@@ -822,7 +850,7 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 3. **Nada se perde entre funções e módulos:** duas verificações, a cada validação.
    - **Divisão sorteada:** programas com várias funções, dos testes e do sorteio, são divididos ao acaso em até oito módulos, também com ciclos, `as` e reexportação. Pelo menos mil divisões dão a mesma saída, as mesmas assinaturas e os mesmos defeitos que o arquivo único. Pelo menos mil programas errados, os mesmos erros.
    - **Tabela completa:** cada forma de passar por uma função (chamada, função como valor, literal, campo com função, genérica com `E` e `F`, reexportação, método de vetor, cada função de `std` que recebe outra, teste e `serve`) é cruzada com um erro sem campos, um com campos, um efeito e um parâmetro só de leitura, no mesmo módulo e em outro. Cada combinação tem um teste aceito e um em que esquecer de tratar é recusado.
-4. **Recursos:** em cada programa de teste com recursos, cada operação do sistema é forçada a falhar, uma por vez, e o processo termina sem nenhum arquivo ou conexão aberto a mais e sem falha de gravação perdida. Os casos das junções, do `try` e dos laços da seção 6 são cruzados entre si, com cada chamada falhando ou não. Um programa que abre um milhão de arquivos, um por volta, sem `free`, nunca tem mais de um aberto.
+4. **Recursos:** em cada programa de teste com recursos, cada operação do sistema é forçada a falhar, uma por vez, e o processo termina sem nenhum arquivo ou conexão aberto a mais e sem falha de gravação perdida. Os casos das junções, do `try` e dos laços da seção 6 são cruzados entre si, até três níveis, com cada chamada falhando ou não. Em cada execução, todo `own` é liberado exatamente uma vez, e a memória liberada é marcada, para que um uso posterior apareça. Um segundo verificador, escrito à parte nos testes, percorre todos os caminhos de cada programa sorteado: o compilador nunca aceita um que ele acusa de uso ou liberação depois do consumo. Um programa que abre um milhão de arquivos, um por volta, sem `free`, nunca tem mais de um aberto.
 5. **JSON:** `parseJson<JsonValue>` concorda com o Node em todos os arquivos `y_` e `n_` da [JSONTestSuite](https://github.com/nst/JSONTestSuite), e os `i_` seguem a seção 8. Em textos feitos para custar caro, como mil níveis com a marca no fim e milhões de objetos vazios, o tempo e a memória ficam nos limites da seção. Em um milhão de valores sorteados, escrever e ler devolve o mesmo conteúdo, e o Node lê o mesmo, exceto inteiros acima de 2^53, que ele arredonda. No Linux, ler e escrever três arquivos de 10 MB, com tipo conhecido, leva até 2 vezes o tempo do Node.
 6. **HTTP:** o servidor passa em todos os [testes de segurança](marco-http.md#segurança) do marco, com a duração de uma hora no lugar de 24. Isso inclui os clientes que leem aos poucos, com a memória dentro de `memoryLimit`. Um conjunto de requisições dá as mesmas respostas em `serve` e em `simulate`, inteiro, byte a byte e cortado em pontos sorteados. A velocidade é medida e publicada como intermediária.
 7. **Correções:** em 100 programas com um engano cada, escritos em um commit antes da implementação das correções, há exatamente um erro. São pelo menos três de cada código da tabela da seção 12 e pelo menos 25 em que não há correção única, nos quais nenhuma pode aparecer. Aplicar a correção ou sugestão, e as que ela pedir em seguida, deixa o programa compilando e passando nos testes, em todos os casos. Há correção em pelo menos 60.

@@ -40,6 +40,13 @@ const onMain = run(["git", "-C", root, "merge-base", "--is-ancestor", commit, "o
 
 type Step = Validation["steps"][number];
 
+// As linhas de falha podem estar no meio da saída, longe do fim.
+function failureText(output: string): string {
+  const lines = output.trim().split("\n");
+  const first = lines.findIndex((line) => /FALHOU|✖|not ok|error TS/.test(line));
+  return (first < 0 ? lines.slice(-10) : lines.slice(first, first + 10)).join("\n").slice(0, 1000);
+}
+
 function step(name: string, command: string[]): Promise<Step> {
   return new Promise((done) => {
     const start = Date.now();
@@ -52,7 +59,7 @@ function step(name: string, command: string[]): Promise<Step> {
       const seconds = Math.round((Date.now() - start) / 1000);
       console.error(`${code === 0 ? "ok    " : "FALHOU"} ${name} (${seconds} s)`);
       if (code !== 0) console.error(output);
-      done({ name, ok: code === 0, detail: code === 0 ? `${seconds} s` : output.trim().slice(-500) });
+      done({ name, ok: code === 0, detail: code === 0 ? `${seconds} s` : failureText(output) });
     });
   });
 }

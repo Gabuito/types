@@ -7,9 +7,7 @@ const [command, ...args] = process.argv.slice(2);
 const bad = args.some((arg) => arg.endsWith("bad.ty"));
 const debug = args.includes("--debug-alloc");
 
-if (command === "--version") {
-  console.log(`falso ${mode}`);
-} else if (mode === "unsupported") {
+if (mode === "unsupported") {
   process.exitCode = command === "run" ? 104 : 3;
 } else if (mode === "mentions-path") {
   console.error(`não achei ${args.join(" ")}`);

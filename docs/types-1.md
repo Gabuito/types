@@ -140,7 +140,7 @@ param        = [ "ref" ] IDENT ":" type ;
 
 Types-1 tem uma thread só, mas o [Types-5](plano.md#types-5-concorrência-e-rede) terá threads do sistema, cada uma com a sua área gerenciada. Um coletor feito como se só houvesse uma teria de ser refeito. Por isso, desde já:
 
-1. **A área gerenciada é um objeto do runtime, não o processo.** Todo o estado do coletor (blocos, listas livres, limites, contadores, pilha de marcação) fica em um registro. O código gerado chega a ele por um registrador reservado ou pelo armazenamento da thread, nunca por um endereço global fixo.
+1. **A área gerenciada é um objeto do runtime, não o processo.** Todo o estado do coletor (blocos, listas livres, limites, contadores, pilha de marcação) fica em um registro. O código gerado chega a ele por um registrador reservado ou pelo armazenamento da thread, nunca por um endereço global fixo. Esse meio também precisa conviver com a biblioteca C no mesmo processo. Hoje não convive: no Linux, o runtime troca o registrador `fs`, que ela usa para os dados de cada thread; no Windows, só aceita as 64 primeiras posições de `TlsAlloc`. Isso muda antes do Types-5, e o teste do critério 9 passa a rodar também com a biblioteca C.
 2. **Uma coleta só olha para a sua área.** Ela parte da pilha e dos registradores de uma única thread e nunca precisa parar outra.
 3. **Uma referência gerenciada aponta só para a própria área ou para memória que nunca muda,** como os literais de texto. O coletor reconhece um endereço de fora da área e não o segue nem o marca. No Types-5, é assim que `Shared<T>` será ignorado por ele.
 4. **`alloc` e `free` não pertencem à área gerenciada.** Um `own` alocado por uma thread poderá ser liberado por outra.
@@ -174,14 +174,45 @@ birthday(ref ana);
 print(describe(ana));
 ```
 
-- `ref` antes do **nome** do parâmetro vale para objetos e vetores gerenciados, com ou sem `| null`. Em outro tipo é `T0302`. Ele não permite trocar a variável de quem chamou, só o conteúdo.
+- `ref` antes do **nome** do parâmetro vale para objetos e vetores gerenciados, com ou sem `| null`. Em outro tipo é `T0302`, inclusive em `readonly T[]`, que nunca pode ser alterado. Ele não permite trocar a variável de quem chamou, só o conteúdo.
 - Na chamada valem as regras de Types-0: `ref` antes do argumento, com `T0417` se faltar e `T0418` se sobrar. Depois da marca pode vir também um campo ou elemento, como em `birthday(ref people[0])`.
 - Sem `ref`, o parâmetro é **só de leitura** na função: escrever em um campo ou elemento dele, chamar nele um método que altera, ou passá-lo com `ref` é `T0203`. Isso alcança tudo a que se chega por ele, como `person.address.city`.
-- Uma variável que recebe, em qualquer ponto da função, um valor a que se chegou por um parâmetro só de leitura também é só de leitura. Vale para `const`, `let` e a variável de `for...of`.
-- Um parâmetro só de leitura pode ser devolvido e guardado em outro objeto ou vetor. O resultado de uma chamada não é só de leitura.
 - `T0203` traz um `fix`, que acrescenta `ref` à declaração, quando a escrita começa pelo nome de um parâmetro.
 
-**O que a marca garante.** Sem ela, a função não escreve por meio daquele argumento. Ela não promete que o objeto fique igual: se a função o guardar em outro lugar que também pode alterar, ou o alcançar por outro argumento marcado, a mudança é possível, e está escrita nesse outro ponto.
+**Níveis.** Guardar um valor só de leitura em outro objeto não apaga a proteção. O compilador conta quantos **níveis** a função pode alterar a partir de cada valor. Com 0, nada. Com 1, o próprio objeto ou vetor, mas nada do que se alcança por ele. Sem limite, tudo.
+
+| Valor | Níveis |
+| --- | --- |
+| Parâmetro sem `ref` | 0 |
+| Parâmetro com `ref`, resultado de uma função do programa, escalar, `string` e `null` | Sem limite |
+| `x.campo`, `x[i]`, `x.pop()` e a variável de `for (const v of x)` | Um a menos que `x`, e no mínimo 0 |
+| `[a, b]`, `{ campo: a }` e `new Array<T>(n).fill(a)` | Um a mais que o menor entre os valores guardados |
+| `x.slice(...)` | Os de `x`, e no mínimo 1 |
+| `x!`, `(x)`, `c ? a : b` e `a ?? b` | Os de `x`, ou o menor entre `a` e `b` |
+
+- Uma variável, `const`, `let` ou parâmetro, tem o menor entre tudo o que recebe, em qualquer ponto da função. Isso inclui o que é guardado a partir dela: `x.push(v)`, `x.fill(v)`, `x[i] = v` e `x.campo = v` contam como os níveis de `v` mais 1, e cada campo ou índice no caminho soma mais 1, como em `x.items.push(v)`.
+- Escrever em `x.campo` ou `x[i]`, chamar em `x` um método que altera, ou passar `ref x` exige 1 nível em `x`. Cada campo ou índice no caminho exige mais 1: `x[0].age = 3` exige 2. Se faltar, é `T0203`, e `related` aponta onde o valor só de leitura entrou.
+- Um parâmetro só de leitura pode ser devolvido e guardado em outro objeto ou vetor.
+
+```ts
+function adults(people: Person[]): Person[] {
+  const found: Person[] = [];
+  for (const person of people) {
+    if (person.age >= 18) found.push(person); // aceito: found pode crescer
+  }
+  found.reverse(); // aceito: altera só found
+  found[0].age = 0; // T0203: found[0] veio de people
+  return found;
+}
+```
+
+**O que a marca garante.** Sem ela, a função não altera o argumento por nenhum caminho que comece no parâmetro e passe só por variáveis, campos, elementos, literais e métodos predefinidos. Restam três saídas, que o compilador ainda aceita:
+
+- **Outra função.** O resultado de uma chamada não tem limite, então `const q = id(p); q.age++` altera `p`. O mesmo vale para passar com `ref` um vetor que contém `p`: a outra função pode alterar os elementos.
+- **Dois nomes do mesmo objeto local.** Em `const items = box.items; items.push(p); box.items[0].age++`, o compilador não sabe que `items` e `box.items` são o mesmo vetor.
+- **O mesmo objeto por outro argumento,** marcado com `ref`, ou guardado antes em um lugar que a função pode alterar.
+
+Fechá-las exige um `readonly` no tipo dos objetos. Entre threads essas saídas não podem existir, então essa decisão precisa estar tomada antes do [Types-5](plano.md#types-5-concorrência-e-rede).
 
 **Métodos.** Os que alteram são só `push`, `pop`, `reverse`, `fill` e `sort`. O objeto alterado está escrito antes do ponto, então a chamada não leva marca. O argumento de um `push` ou `fill` é guardado, não alterado, e também não leva. Interfaces ainda não têm métodos próprios.
 
@@ -285,7 +316,7 @@ Um **fato** diz que uma variável local ou um parâmetro `x`, declarado `T | nul
 
 1. `x !== null` verdadeiro e `x === null` falso criam o fato para `x`.
 2. `A && B` verdadeiro dá os fatos de `A` e de `B` verdadeiros, e `B` é avaliado com os de `A` verdadeiro. `A || B` falso dá os de `A` e de `B` falsos, e `B` é avaliado com os de `A` falso. `!A` troca verdadeiro por falso. `A && B` falso e `A || B` verdadeiro têm dois caminhos possíveis, porque `B` só é avaliado depois de `A`: valem só os fatos comuns aos dois.
-3. Os fatos da condição valem nos ramos de `if` e `?:`, no corpo e na atualização de um laço e, se o laço não tem `break`, depois dele, com a condição falsa.
+3. Os fatos da condição valem nos ramos de `if` e `?:` e no corpo de um laço. A atualização de um `for` recebe os fatos comuns ao fim do corpo e a cada `continue`. Depois do laço valem os comuns à condição falsa e a cada `break`.
 4. Atribuir a `x`, ou declará-lo com um valor inicial, cria o fato se o valor é do tipo `T`, e o encerra se é `T | null`.
 5. Onde caminhos se juntam, valem só os fatos comuns a todos. Um caminho que terminou em `return`, `throw`, `break` ou `continue` não conta.
 6. Ao entrar em um laço, perdem-se os fatos das variáveis atribuídas dentro dele. Ao entrar em um `catch`, os das atribuídas no `try`.
@@ -395,6 +426,10 @@ A linha `alloc` continua contando só `alloc`.
 | `function f(p: Person): void { const q = p; q.age++; }` | `T0203`, no `q` |
 | `birthday(ana)`, com `birthday(ref person: Person)` | `T0417` |
 | `describe(ref ana)`, com `describe(person: Person)` | `T0418` |
+| `function f(p: Person): void { const box: Person[] = [p]; box[0].age++; }` | `T0203` |
+| `function f(people: Person[]): void { people.slice(0)[0].age++; }` | `T0203` |
+| `function f(p: Person): void { const all: Person[] = []; all.push(p); all[0].age++; }` | `T0203` |
+| `function f(ref list: readonly u8[]): void { ... }` | `T0302` |
 | `function f(ref n: u32): void { ... }` | `T0302` |
 | `const s: string = "a" + 1;` | `T0302` |
 | `if (s.indexOf("x") === -1) { ... }` | `T0303` |
@@ -416,7 +451,7 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 
 1. **Compatibilidade:** todos os testes de Types-0 passam, e a única alteração neles é a marca `ref` nas chamadas, e o compilador continua compilando a si mesmo com bytes idênticos.
 2. **Cobertura:** cada linha das tabelas de métodos, funções e códigos deste documento, e cada linha da seção 13, tem ao menos um teste que a aceita ou recusa, com a posição.
-3. **Coletor correto:** todos os programas de teste dão a mesma saída com `TYPES_GC_STRESS=1`.
+3. **Coletor correto:** todos os programas de teste dão a mesma saída com `TYPES_GC_STRESS=1`. Isso inclui os de `tests/programs/`, com os casos pequenos de cada um.
 4. **Coletor eficaz:** um programa que cria 10 GiB de objetos no total, em ciclos, com até 1 MiB alcançável, termina com pico de até 64 MiB de memória do processo. Uma lista ligada de 10 milhões de objetos é percorrida e coletada sem estouro de pilha.
 5. **Números:** em 10 milhões de `f64` sorteados pelos bits, mais os casos limite, o texto é idêntico ao do Node, e `parse<f64>` devolve os mesmos bits.
 6. **Sorteio:** `fuzz.ts` passa a gerar textos, vetores, objetos e `null`, com pelo menos mil programas por validação e nenhum resultado diferente do esperado.
@@ -429,6 +464,7 @@ O compilador pode responder "não implementado" (3 ou 104) enquanto a etapa esti
 ### Diferenças aceitas
 
 - **Critério 1:** além da marca `ref`, três recusas de Types-0 mudaram, porque o que elas recusavam passou a ser válido ou a ter outro erro, e `mutate.ts` não compara com a semente o que usa sintaxe ou palavra de Types-1. A lista está no [PR 17](https://github.com/Gabuito/types/pull/17).
+- **Critério 4:** o pico de memória só é medido no Linux. No Wine e no Windows, a medida incluiria a memória do próprio sistema, então lá se confere só a saída.
 - **Critério 5:** cada validação confere cerca de 540 mil números, 400 mil deles sorteados pelos bits. A conferência completa rodou no commit `aca7d8f`: 12 milhões de `f64` sorteados pelos bits, em 20 sorteios, sem nenhuma diferença. Ela precisa rodar de novo se o código que escreve ou lê `f64` mudar: `node compiler/test/numbers.ts --seed N --count 500`, com `N` de 9001000 a 9020000, de mil em mil.
 - **Critério 6:** o sorteio com textos, vetores, objetos e `null` está em `fuzz-managed.ts`, e não em `fuzz.ts`.
 

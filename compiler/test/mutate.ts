@@ -1,6 +1,6 @@
 // Entradas corrompidas: estraga programas válidos e exige que o compilador recuse ou aceite,
-// sem nunca travar nem cair. Nos programas de Types-0, a semente precisa dar exatamente a mesma
-// resposta. A exceção é o que ela recusa por sintaxe (T0102) e as palavras que Types-1 reservou: a
+// sem nunca travar nem cair. Nos programas de Types-0, a semente precisa recusar pelo
+// mesmo motivo, na mesma posição, com a mensagem dela. A exceção é o que ela recusa por sintaxe (T0102) e as palavras que Types-1 reservou: a
 // comparação é dispensada, e o teste mostra quantas foram. Os programas de Types-1 não têm com que
 // comparar: os que ainda forem aceitos rodam, com e sem uma coleta em cada alocação, e precisam
 // terminar bem e dar a mesma saída.
@@ -20,7 +20,7 @@ const compiler = join(root, "build/linux-x64/types0");
 const seedCompiler = join(root, "build/seed/types0");
 const folder = mkdtempSync(join(tmpdir(), "types-mutate-"));
 const cases = (name: string) => readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== .*\n/m).slice(1).map((text) => {
-  const clean = text.replace("\xc2\xa7", "").replace("#nomain\n", "");
+  const clean = text.replace(/^--- .*\n/gm, "").replace("\xc2\xa7", "").replace("#nomain\n", "");
   return clean.includes("function main") ? clean : `${clean}export function main(): void { }\n`;
 });
 const programs = readdirSync(join(root, "tests/programs")).map((name) => readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1"));
@@ -68,6 +68,8 @@ function execute(): string {
   const good = plain!.status === 101 ? /^defect D\d{4} / : /alloc live=0 peak=\d+ count=\d+\n$/;
   return good.test(plain!.stderr) ? "" : `saída de erro ${plain!.stderr}`;
 }
+// Posição, código e nome do erro. O texto da mensagem é próprio de cada compilador.
+const reason = (text: string) => text.match(/^.*?:\d+:\d+: T\d{4} \w+/)?.[0] ?? text;
 const seen: Record<string, number> = {};
 let failures = 0;
 const excused = { T0102: 0, "palavra reservada": 0 };
@@ -109,10 +111,10 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   const code = result.status === 1 ? result.stderr.match(/T\d{4}/)?.[0] : result.status;
   seen[String(code)] = (seen[String(code)] ?? 0) + 1;
   const excuse = !isOld ? null : wanted.stderr.includes(": T0102 ") ? "T0102" : reserved(text) ? "palavra reservada" : null;
-  if (excuse && (result.status !== wanted.status || result.stderr !== wanted.stderr)) excused[excuse]++;
+  if (excuse && (result.status !== wanted.status || reason(result.stderr) !== reason(wanted.stderr))) excused[excuse]++;
   let broken = "";
   if (!isOld && result.status === 0) broken = execute();
-  if (broken || result.signal || ![0, 1, 3].includes(result.status!) || code === undefined || (isOld && !excuse && (result.status !== wanted.status || result.stderr !== wanted.stderr))) {
+  if (broken || result.signal || ![0, 1, 3].includes(result.status!) || code === undefined || (isOld && !excuse && (result.status !== wanted.status || reason(result.stderr) !== reason(wanted.stderr)))) {
     failures++;
     const kept = join(tmpdir(), `types-mutate-${options.seed}-${i}.ty`);
     writeFileSync(kept, text, "latin1");

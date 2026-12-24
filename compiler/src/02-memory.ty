@@ -5,15 +5,6 @@ class Rejected extends Error {} // the program has an error, described in G_REJE
 class Limit extends Error {} // the program needs more than this compiler supports
 
 // Messages. A and b are what they mention: offset and length of a text, or types.
-const MSG_NONE: u64 = 0;
-const MSG_TEXT: u64 = 1;
-const MSG_EXPECTED: u64 = 2;
-const MSG_FOUND: u64 = 3;
-const MSG_OPERAND: u64 = 4;
-const MSG_PAIR: u64 = 5;
-const MSG_NUMBER: u64 = 6;
-const MSG_MAIN: u64 = 7;
-const MSG_ONLY: u64 = 8;
 
 const LIMIT_MEMORY: u64 = 1;
 const LIMIT_NAMES: u64 = 2;
@@ -44,47 +35,90 @@ function limit(m: ref u64[], what: u64): void throws Limit {
   throw new Limit();
 }
 
-function reject(m: ref u64[], code: u64, at: u64, message: u64, a: u64, b: u64): void throws Rejected {
+// The text of a message says which name or type is wrong and why. In it, % and a digit from 1
+// to 4 stand for an argument, and the letter after them tells what the argument is:
+//   n  number of a name           t  type                      o  operator
+//   k  token                      p  kind of token             s  offset of a text, before its length
+//   d  number                     l  position, to give its line
+//   e  mask of errors             u  mask of effects           r  type, to give its smallest and largest values
+function addText(m: ref u64[], text: string): void {
+  let to: u64 = m[G_MESSAGE_LENGTH];
+  for (let i: u64 = 0; i < u64(text.length) && to < MAX_TEMPLATE; i++) {
+    m[G_MESSAGE + to] = u64(text[i]);
+    to++;
+  }
+  m[G_MESSAGE_LENGTH] = to;
+}
+
+// Ends the compilation. The text comes after what addText left.
+function reject(m: ref u64[], code: u64, at: u64, text: string, a: u64, b: u64, c: u64): void throws Rejected {
+  addText(ref m, text);
   m[G_REJECT_CODE] = code;
   m[G_REJECT_AT] = at;
-  m[G_MESSAGE] = message;
-  m[G_MESSAGE_A] = a;
-  m[G_MESSAGE_B] = b;
+  m[G_ARGUMENTS] = a;
+  m[G_ARGUMENTS + 1] = b;
+  m[G_ARGUMENTS + 2] = c;
   throw new Rejected();
 }
 
-function rejectName(m: ref u64[], code: u64, at: u64, name: u64): void throws Rejected {
-  const entry: u64 = m[G_NAMES] + name * NM_SIZE;
-  const pos: u64 = m[entry + NM_POS];
-  const length: u64 = m[entry + NM_LEN];
-  try reject(ref m, code, at, MSG_TEXT, pos, length);
-}
-
-// At the current token, which is the message.
-function rejectToken(m: ref u64[], code: u64): void throws Rejected {
+// At the current token, which is the first argument.
+function rejectToken(m: ref u64[], code: u64, text: string, b: u64): void throws Rejected {
   const token: u64 = m[G_TOKEN];
   const at: u64 = m[token + T_AT];
-  const pos: u64 = m[token + T_POS];
-  const length: u64 = m[token + T_LEN];
-  try reject(ref m, code, at, MSG_TEXT, pos, length);
+  try reject(ref m, code, at, text, token, b, 0);
 }
 
-// At a node, with the name it carries as message.
-function rejectNode(m: ref u64[], code: u64, node: u64): void throws Rejected {
-  const kind: u64 = m[node + N_KIND];
+// At a node. The first argument is the name it carries.
+function rejectNode(m: ref u64[], code: u64, node: u64, text: string, b: u64, c: u64): void throws Rejected {
   const at: u64 = m[node + N_AT];
-  if (kind === E_NAME || kind === E_CALL || kind === S_DECLARE || kind === S_THROW
-    || kind === E_FIELD || kind === E_METHOD || kind === S_FIELD || kind === E_MATH) {
-    const name: u64 = m[node + N_VALUE];
-    try rejectName(ref m, code, at, name);
-  }
-  try reject(ref m, code, at, MSG_NONE, 0, 0);
+  const name: u64 = m[node + N_VALUE];
+  try reject(ref m, code, at, text, name, b, c);
 }
 
-function rejectFunction(m: ref u64[], code: u64, f: u64): void throws Rejected {
+// At the name of a function, which is the first argument.
+function rejectFunction(m: ref u64[], code: u64, f: u64, text: string): void throws Rejected {
   const at: u64 = m[f + F_AT];
   const name: u64 = m[f + F_NAME];
-  try rejectName(ref m, code, at, name);
+  try reject(ref m, code, at, text, name, 0, 0);
+}
+
+// The message will also point to where the symbol is declared, if the program declares it.
+function relate(m: ref u64[], symbol: u64): void {
+  m[G_RELATED_AT] = m[symbol + Y_AT];
+  m[G_RELATED_NAME] = m[symbol + Y_NAME];
+  m[G_RELATED] = RELATED_DECLARED;
+}
+
+// The token at this position of the program.
+function tokenAt(m: ref readonly u64[], at: u64): u64 {
+  let token: u64 = m[G_TOKENS];
+  while (m[token + T_AT] !== at) {
+    token += T_SIZE;
+  }
+  return token;
+}
+
+// At a node. The first argument is its token: the program may have written a call in another way.
+function rejectWritten(m: ref u64[], code: u64, node: u64, text: string, b: u64, c: u64): void throws Rejected {
+  const at: u64 = m[node + N_AT];
+  const token: u64 = tokenAt(m, at);
+  try reject(ref m, code, at, text, token, b, c);
+}
+
+// The name of a field at this position was already used at the first one.
+function rejectField(m: ref u64[], at: u64, name: u64, first: u64, given: boolean): void throws Rejected {
+  m[G_RELATED_AT] = first;
+  m[G_RELATED_NAME] = name;
+  m[G_RELATED] = given ? RELATED_GIVEN : RELATED_DECLARED;
+  try reject(ref m, 202, at, given ? "%1n already has a value on line %2l" : "%1n is already declared on line %2l", name, first, 0);
+}
+
+// The name at this position is already taken by the symbol.
+function rejectRepeated(m: ref u64[], at: u64, symbol: u64): void throws Rejected {
+  const name: u64 = m[symbol + Y_NAME];
+  const first: u64 = m[symbol + Y_AT];
+  relate(ref m, symbol);
+  try reject(ref m, 202, at, "%1n is already declared on line %2l", name, first, 0);
 }
 
 function globalSymbol(m: ref readonly u64[], name: u64): u64 {

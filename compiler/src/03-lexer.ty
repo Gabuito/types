@@ -28,7 +28,7 @@ function intern(m: ref u64[], s: ref readonly u8[], pos: u64, length: u64): u64 
   }
   const name: u64 = m[G_NAME_COUNT] + 1;
   if (name >= MAX_NAMES) {
-    try limit(m, LIMIT_NAMES);
+    try limit(ref m, LIMIT_NAMES);
   }
   m[G_NAME_COUNT] = name;
   m[hashes + probe] = name;
@@ -44,7 +44,7 @@ function internWords(m: ref u64[], s: ref readonly u8[]): void throws Limit {
   let start: u64 = 0;
   for (let i: u64 = 0; i < u64(WORDS.length); i++) {
     if (s[i] === 32) {
-      try intern(m, s, start, i - start);
+      try intern(ref m, s, start, i - start);
       start = i + 1;
     }
   }
@@ -90,7 +90,7 @@ function countTokens(s: ref readonly u8[], from: u64, end: u64): u64 {
 
 function badToken(m: ref u64[], token: u64): void throws Rejected {
   const at: u64 = m[token + T_AT];
-  try reject(m, 101, at, MSG_NONE, 0, 0);
+  try reject(ref m, 101, at, MSG_NONE, 0, 0);
 }
 
 function lex(m: ref u64[], s: ref u8[], from: u64, end: u64): void throws Rejected | Limit {
@@ -131,7 +131,7 @@ function lex(m: ref u64[], s: ref u8[], from: u64, end: u64): void throws Reject
         pos++;
       }
       if (pos >= end) {
-        try badToken(m, token);
+        try badToken(ref m, token);
       }
       pos += 2;
       continue;
@@ -141,17 +141,17 @@ function lex(m: ref u64[], s: ref u8[], from: u64, end: u64): void throws Reject
       while (continuesName(s[pos])) {
         pos++;
       }
-      const name: u64 = try intern(m, s, start, pos - start);
+      const name: u64 = try intern(ref m, s, start, pos - start);
       m[token + T_VALUE] = name;
       m[token + T_KIND] = name <= LAST_WORD ? KEYWORD + name : K_NAME;
     } else if (isDigit(c)) {
-      pos = try lexNumber(m, s, token, pos);
+      pos = try lexNumber(ref m, s, token, pos);
     } else if (c === 34) {
-      pos = try lexString(m, s, token, pos, end);
+      pos = try lexString(ref m, ref s, token, pos, end);
     } else {
       const found: u64 = punctuation(c, s[pos + 1], s[pos + 2]);
       if (found === 0) {
-        try badToken(m, token);
+        try badToken(ref m, token);
       }
       m[token + T_KIND] = found & 0xff;
       pos += found >> 8;
@@ -209,7 +209,7 @@ function lexString(m: ref u64[], s: ref u8[], token: u64, start: u64, end: u64):
   while (s[pos] !== 34) {
     let c: u8 = s[pos];
     if (pos >= end || c === 10 || c === 13) {
-      try badToken(m, token);
+      try badToken(ref m, token);
     }
     pos++;
     if (c === 92) {
@@ -227,12 +227,12 @@ function lexString(m: ref u64[], s: ref u8[], token: u64, start: u64, end: u64):
         const high: u64 = hexDigit(s[pos]);
         const low: u64 = hexDigit(s[pos + 1]);
         if (high > 15 || low > 15) {
-          try badToken(m, token);
+          try badToken(ref m, token);
         }
         c = u8(high * 16 + low);
         pos += 2;
       } else if (c !== 92 && c !== 34) {
-        try badToken(m, token);
+        try badToken(ref m, token);
       }
     }
     s[to] = c;
@@ -251,7 +251,7 @@ function lexNumber(m: ref u64[], s: ref readonly u8[], token: u64, start: u64): 
   if (s[pos] === 48 && s[pos + 1] === 120) {
     pos += 2;
     if (hexDigit(s[pos]) > 15) {
-      try badToken(m, token);
+      try badToken(ref m, token);
     }
     while (hexDigit(s[pos]) < 16) {
       if (value >> 60 !== 0) {
@@ -262,19 +262,19 @@ function lexNumber(m: ref u64[], s: ref readonly u8[], token: u64, start: u64): 
       if (s[pos] === 95) {
         pos++;
         if (hexDigit(s[pos]) > 15) {
-          try badToken(m, token);
+          try badToken(ref m, token);
         }
       }
     }
     m[token + T_VALUE] = value;
     m[token + T_F64] = bitsOf(f64(value));
     if (continuesName(s[pos])) {
-      try badToken(m, token);
+      try badToken(ref m, token);
     }
     return pos;
   }
   if (s[pos] === 48 && (isDigit(s[pos + 1]) || s[pos + 1] === 95)) {
-    try badToken(m, token);
+    try badToken(ref m, token);
   }
 
   let count: u64 = 0; // significant digits
@@ -284,14 +284,14 @@ function lexNumber(m: ref u64[], s: ref readonly u8[], token: u64, start: u64): 
     const c: u8 = s[pos];
     if (c === 95) {
       if (!isDigit(s[pos - 1]) || !isDigit(s[pos + 1])) {
-        try badToken(m, token);
+        try badToken(ref m, token);
       }
       pos++;
       continue;
     }
     if (c === 46 && !fraction) {
       if (!isDigit(s[pos + 1])) {
-        try badToken(m, token);
+        try badToken(ref m, token);
       }
       pos++;
       fraction = true;
@@ -310,7 +310,7 @@ function lexNumber(m: ref u64[], s: ref readonly u8[], token: u64, start: u64): 
       continue;
     }
     if (count >= MAX_DIGITS) {
-      try limit(m, LIMIT_DIGITS);
+      try limit(ref m, LIMIT_DIGITS);
     }
     m[G_DIGITS + count] = digit;
     count++;
@@ -328,7 +328,7 @@ function lexNumber(m: ref u64[], s: ref readonly u8[], token: u64, start: u64): 
       pos++;
     }
     if (!isDigit(s[pos])) {
-      try badToken(m, token);
+      try badToken(ref m, token);
     }
     let power: i64 = 0;
     while (isDigit(s[pos])) {
@@ -340,14 +340,14 @@ function lexNumber(m: ref u64[], s: ref readonly u8[], token: u64, start: u64): 
     exponent += negative ? -power : power;
   }
   if (continuesName(s[pos])) {
-    try badToken(m, token);
+    try badToken(ref m, token);
   }
   m[token + T_VALUE] = value;
   if (m[token + T_KIND] === K_INT && m[token + T_FLAG] === 0) {
     m[token + T_F64] = bitsOf(f64(value));
     return pos;
   }
-  const result: u64 = try decimalToF64(m, count, exponent);
+  const result: u64 = try decimalToF64(ref m, count, exponent);
   m[token + T_F64] = result;
   if (m[token + T_KIND] === K_FLOAT) {
     m[token + T_VALUE] = result;
@@ -371,7 +371,7 @@ function bigMultiply(m: ref u64[], a: u64, by: u64): void {
 
 function bigShiftLeft(m: ref u64[], a: u64, bits: u64): void {
   for (let left: u64 = bits; left > 0; left -= left < 31 ? left : 31) {
-    bigMultiply(m, a, left < 31 ? 1 << left : 0x80000000);
+    bigMultiply(ref m, a, left < 31 ? 1 << left : 0x80000000);
   }
 }
 
@@ -419,11 +419,11 @@ function decimalToF64(m: ref u64[], count: u64, exponent: i64): u64 throws Limit
     return infinity;
   }
   // over / under = digits * 10^exponent
-  const over: u64 = try take(m, BIG_SIZE);
-  const under: u64 = try take(m, BIG_SIZE);
+  const over: u64 = try take(ref m, BIG_SIZE);
+  const under: u64 = try take(ref m, BIG_SIZE);
   m[under] = 1;
   for (let i: u64 = 0; i < count; i++) {
-    bigMultiply(m, over, 10);
+    bigMultiply(ref m, over, 10);
     const digit: u64 = m[G_DIGITS + i];
     let limb: u64 = over;
     m[limb] += digit;
@@ -434,30 +434,30 @@ function decimalToF64(m: ref u64[], count: u64, exponent: i64): u64 throws Limit
     }
   }
   for (let i: i64 = 0; i < exponent; i++) {
-    bigMultiply(m, over, 10);
+    bigMultiply(ref m, over, 10);
   }
   for (let i: i64 = exponent; i < 0; i++) {
-    bigMultiply(m, under, 10);
+    bigMultiply(ref m, under, 10);
   }
   // shift until under <= over < 2 * under
   let binary: i64 = i64(bigBits(m, over)) - i64(bigBits(m, under));
   if (binary >= 0) {
-    bigShiftLeft(m, under, u64(binary));
+    bigShiftLeft(ref m, under, u64(binary));
   } else {
-    bigShiftLeft(m, over, u64(-binary));
+    bigShiftLeft(ref m, over, u64(-binary));
   }
   if (bigLess(m, over, under)) {
     binary--;
-    bigShiftLeft(m, over, 1);
+    bigShiftLeft(ref m, over, 1);
   }
   let quotient: u64 = 0; // 64 bits, the first is 1
   for (let i: u64 = 0; i < 64; i++) {
     quotient = quotient << 1;
     if (!bigLess(m, over, under)) {
-      bigSubtract(m, over, under);
+      bigSubtract(ref m, over, under);
       quotient = quotient | 1;
     }
-    bigShiftLeft(m, over, 1);
+    bigShiftLeft(ref m, over, 1);
   }
   const exact: boolean = bigBits(m, over) === 0;
 

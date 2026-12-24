@@ -46,18 +46,18 @@ function emit2(m: ref u64[], c: ref u8[], a: u8, b: u8): void {
 }
 
 function emit3(m: ref u64[], c: ref u8[], a: u8, b: u8, d: u8): void {
-  emit2(m, c, a, b);
-  emit1(m, c, d);
+  emit2(ref m, ref c, a, b);
+  emit1(ref m, ref c, d);
 }
 
 function emit4(m: ref u64[], c: ref u8[], a: u8, b: u8, d: u8, e: u8): void {
-  emit2(m, c, a, b);
-  emit2(m, c, d, e);
+  emit2(ref m, ref c, a, b);
+  emit2(ref m, ref c, d, e);
 }
 
 function emit5(m: ref u64[], c: ref u8[], a: u8, b: u8, d: u8, e: u8, f: u8): void {
-  emit4(m, c, a, b, d, e);
-  emit1(m, c, f);
+  emit4(ref m, ref c, a, b, d, e);
+  emit1(ref m, ref c, f);
 }
 
 function put32(c: ref u8[], pos: u64, value: u64): void {
@@ -68,7 +68,7 @@ function put32(c: ref u8[], pos: u64, value: u64): void {
 }
 
 function emit32(m: ref u64[], c: ref u8[], value: u64): void {
-  put32(c, m[G_POS], value);
+  put32(ref c, m[G_POS], value);
   m[G_POS] += 4;
 }
 
@@ -79,13 +79,13 @@ function distance(a: u64, b: u64): u64 {
 
 function room(m: ref u64[], c: ref readonly u8[]): void throws Limit {
   if (m[G_POS] + 0x2000 > u64(c.length)) { // no single node emits this much
-    try limit(m, LIMIT_PROGRAM);
+    try limit(ref m, LIMIT_PROGRAM);
   }
 }
 
 function align16(m: ref u64[], c: ref u8[]): void {
   while (m[G_POS] % 16 !== 0) {
-    emit1(m, c, 0xcc);
+    emit1(ref m, ref c, 0xcc);
   }
 }
 
@@ -108,10 +108,10 @@ function encode(m: ref u64[], c: ref u8[], opcode: u64, register: u64, flags: u6
   const kind: u64 = m[G_OPERAND];
   const base: u64 = m[G_BASE];
   if ((flags & X_66) !== 0) {
-    emit1(m, c, 0x66);
+    emit1(ref m, ref c, 0x66);
   }
   if ((flags & X_F2) !== 0) {
-    emit1(m, c, 0xf2);
+    emit1(ref m, ref c, 0xf2);
   }
   let rex: u64 = (flags & X_W) << 3 | register >> 3 << 2 | base >> 3;
   if (kind === O_ELEMENT) {
@@ -119,33 +119,33 @@ function encode(m: ref u64[], c: ref u8[], opcode: u64, register: u64, flags: u6
   }
   // spl, bpl, sil and dil need a prefix
   if (rex !== 0 || ((flags & X_BYTE) !== 0 && (register >= 4 || (kind === O_REG && base >= 4)))) {
-    emit1(m, c, u8(rex | 0x40));
+    emit1(ref m, ref c, u8(rex | 0x40));
   }
   if (opcode > 0xffff) {
-    emit2(m, c, 0x0f, 0x38);
+    emit2(ref m, ref c, 0x0f, 0x38);
   } else if (opcode > 0xff) {
-    emit1(m, c, 0x0f);
+    emit1(ref m, ref c, 0x0f);
   }
-  emit1(m, c, u8(opcode & 0xff));
+  emit1(ref m, ref c, u8(opcode & 0xff));
 
   const field: u64 = (register & 7) << 3;
   if (kind === O_REG) {
-    emit1(m, c, u8(0xc0 | field | base & 7));
+    emit1(ref m, ref c, u8(0xc0 | field | base & 7));
   } else if (kind === O_MEM) {
     const offset: u64 = m[G_OFFSET];
     const short: boolean = offset < 0x80 || offset >= 0xffffff80;
-    emit1(m, c, u8((short ? 0x40 : 0x80) | field | base & 7));
+    emit1(ref m, ref c, u8((short ? 0x40 : 0x80) | field | base & 7));
     if ((base & 7) === RSP) { // rsp and r12 as base need one more byte
-      emit1(m, c, 0x24);
+      emit1(ref m, ref c, 0x24);
     }
     if (short) {
-      emit1(m, c, u8(offset & 0xff));
+      emit1(ref m, ref c, u8(offset & 0xff));
     } else {
-      emit32(m, c, offset);
+      emit32(ref m, ref c, offset);
     }
   } else {
     const element: u8 = u8(m[G_SCALE] << 6 | (m[G_INDEX] & 7) << 3 | base & 7);
-    emit3(m, c, u8(0x44 | field), element, u8(OBJ_DATA));
+    emit3(ref m, ref c, u8(0x44 | field), element, u8(OBJ_DATA));
   }
 }
 
@@ -154,30 +154,30 @@ function moveImmediate(m: ref u64[], c: ref u8[], value: u64, register: u64): vo
   const low: u8 = u8(register & 7);
   if (value <= 0xffffffff) {
     if (register >= 8) {
-      emit1(m, c, 0x41);
+      emit1(ref m, ref c, 0x41);
     } else if (value === 0) {
-      emit2(m, c, 0x31, 0xc0 | low << 3 | low);
+      emit2(ref m, ref c, 0x31, 0xc0 | low << 3 | low);
       return;
     }
-    emit1(m, c, 0xb8 | low);
-    emit32(m, c, value);
+    emit1(ref m, ref c, 0xb8 | low);
+    emit32(ref m, ref c, value);
     return;
   }
   const wide: u8 = u8(0x48 | register >> 3);
   if (value >= 0xffffffff80000000) {
-    emit3(m, c, wide, 0xc7, 0xc0 | low);
-    emit32(m, c, value & 0xffffffff);
+    emit3(ref m, ref c, wide, 0xc7, 0xc0 | low);
+    emit32(ref m, ref c, value & 0xffffffff);
     return;
   }
-  emit2(m, c, wide, 0xb8 | low);
-  emit32(m, c, value & 0xffffffff);
-  emit32(m, c, value >> 32);
+  emit2(ref m, ref c, wide, 0xb8 | low);
+  emit32(ref m, ref c, value & 0xffffffff);
+  emit32(ref m, ref c, value >> 32);
 }
 
 function callRuntime(m: ref u64[], c: ref u8[], entry: u64): void {
-  emit1(m, c, 0xe8);
+  emit1(ref m, ref c, 0xe8);
   const pos: u64 = m[G_POS];
-  emit32(m, c, distance(pos + 4, entry));
+  emit32(ref m, ref c, distance(pos + 4, entry));
 }
 
 // ---------------------------------------------------------------- labels
@@ -186,7 +186,7 @@ function callRuntime(m: ref u64[], c: ref u8[], entry: u64): void {
 function newLabel(m: ref u64[]): u64 throws Limit {
   const label: u64 = m[G_LABEL_COUNT];
   if (label >= MAX_LABELS) {
-    try limit(m, LIMIT_FUNCTION);
+    try limit(ref m, LIMIT_FUNCTION);
   }
   m[G_LABEL_COUNT] = label + 1;
   m[m[G_LABELS] + label] = 0;
@@ -201,7 +201,7 @@ function bind(m: ref u64[], label: u64): void {
 function fixLabel(m: ref u64[], label: u64): void throws Limit {
   const fix: u64 = m[G_FIX_COUNT];
   if (fix >= MAX_FIXES) {
-    try limit(m, LIMIT_FUNCTION);
+    try limit(ref m, LIMIT_FUNCTION);
   }
   m[G_FIX_COUNT] = fix + 1;
   m[m[G_FIXES] + fix * 2] = m[G_POS];
@@ -210,13 +210,13 @@ function fixLabel(m: ref u64[], label: u64): void throws Limit {
 }
 
 function jump(m: ref u64[], c: ref u8[], label: u64): void throws Limit {
-  emit1(m, c, 0xe9);
-  try fixLabel(m, label);
+  emit1(ref m, ref c, 0xe9);
+  try fixLabel(ref m, label);
 }
 
 function jumpIf(m: ref u64[], c: ref u8[], condition: u64, label: u64): void throws Limit {
-  emit2(m, c, 0x0f, u8(0x80 | condition));
-  try fixLabel(m, label);
+  emit2(ref m, ref c, 0x0f, u8(0x80 | condition));
+  try fixLabel(ref m, label);
 }
 
 function resolveLabels(m: ref u64[], c: ref u8[]): void {
@@ -224,7 +224,7 @@ function resolveLabels(m: ref u64[], c: ref u8[]): void {
   for (let i: u64 = 0; i < m[G_FIX_COUNT]; i++) {
     const site: u64 = m[fixes + i * 2];
     const target: u64 = m[m[G_LABELS] + m[fixes + i * 2 + 1]];
-    put32(c, site, distance(site + 4, target));
+    put32(ref c, site, distance(site + 4, target));
   }
   m[G_FIX_COUNT] = 0;
   m[G_LABEL_COUNT] = 0;

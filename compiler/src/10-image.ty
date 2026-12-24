@@ -38,16 +38,16 @@ function buildImage(m: ref readonly u64[], c: ref readonly u8[], image: ref u8[]
   const data: u64 = headerSize(m);
   const size: u64 = m[G_POS];
   if (m[G_WINDOWS] === 1) {
-    windowsHeader(image, size, m[G_ENTRY]);
-    windowsImports(image, data);
+    windowsHeader(ref image, size, m[G_ENTRY]);
+    windowsImports(ref image, data);
   } else {
-    linuxHeader(image, size);
+    linuxHeader(ref image, size);
   }
   const main: u64 = m[G_MAIN];
-  put32(image, data + DATA_MAIN, m[main + F_ADDRESS]);
-  put32(image, data + DATA_NAME, m[G_FILE]);
-  put32(image, data + DATA_DEBUG, m[G_DEBUG]);
-  put32(image, data + DATA_SSE42, m[main + F_USES] & USES_SSE42);
+  put32(ref image, data + DATA_MAIN, m[main + F_ADDRESS]);
+  put32(ref image, data + DATA_NAME, m[G_FILE]);
+  put32(ref image, data + DATA_DEBUG, m[G_DEBUG]);
+  put32(ref image, data + DATA_SSE42, m[main + F_USES] & USES_SSE42);
   const text: u64 = data + DATA_FILE;
   for (let i: u64 = 0; i < size; i++) {
     image[text + i] = c[i];
@@ -62,73 +62,73 @@ function putText(image: ref u8[], pos: u64, text: string): void {
 
 function linuxHeader(image: ref u8[], size: u64): void {
   const text: u64 = ELF_BASE + DATA_SIZE;
-  putText(image, 0, "\x7fELF\x02\x01\x01");
-  put32(image, 16, 0x3e0002); // executable, x86-64
-  put32(image, 20, 1);
-  put32(image, 24, text); // entry point
-  put32(image, 32, 64); // program headers
-  put32(image, 52, 0x380040); // sizes of this header and of a program header
-  put32(image, 56, 3); // how many
-  linuxSegment(image, 64, 1, 6, ELF_HEADER, ELF_BASE, DATA_FILE, DATA_SIZE, 0x1000);
-  linuxSegment(image, 120, 1, 5, ELF_HEADER + DATA_FILE, text, size, size, 0x1000);
-  linuxSegment(image, 176, 0x6474e551, 6, 0, 0, 0, 0, 16); // the stack is not executable
+  putText(ref image, 0, "\x7fELF\x02\x01\x01");
+  put32(ref image, 16, 0x3e0002); // executable, x86-64
+  put32(ref image, 20, 1);
+  put32(ref image, 24, text); // entry point
+  put32(ref image, 32, 64); // program headers
+  put32(ref image, 52, 0x380040); // sizes of this header and of a program header
+  put32(ref image, 56, 3); // how many
+  linuxSegment(ref image, 64, 1, 6, ELF_HEADER, ELF_BASE, DATA_FILE, DATA_SIZE, 0x1000);
+  linuxSegment(ref image, 120, 1, 5, ELF_HEADER + DATA_FILE, text, size, size, 0x1000);
+  linuxSegment(ref image, 176, 0x6474e551, 6, 0, 0, 0, 0, 16); // the stack is not executable
 }
 
 function linuxSegment(image: ref u8[], pos: u64, kind: u64, access: u64, offset: u64, address: u64, stored: u64, size: u64, alignment: u64): void {
-  put32(image, pos, kind);
-  put32(image, pos + 4, access);
-  put32(image, pos + 8, offset);
-  put32(image, pos + 16, address);
-  put32(image, pos + 24, address);
-  put32(image, pos + 32, stored);
-  put32(image, pos + 40, size);
-  put32(image, pos + 48, alignment);
+  put32(ref image, pos, kind);
+  put32(ref image, pos + 4, access);
+  put32(ref image, pos + 8, offset);
+  put32(ref image, pos + 16, address);
+  put32(ref image, pos + 24, address);
+  put32(ref image, pos + 32, stored);
+  put32(ref image, pos + 40, size);
+  put32(ref image, pos + 48, alignment);
 }
 
 function windowsHeader(image: ref u8[], size: u64, entry: u64): void {
   const text: u64 = PE_DATA + DATA_SIZE;
   const stored: u64 = alignUp(size, 0x200);
-  putText(image, 0, "MZ");
-  putText(image, 8, "TYPES0\0\x01"); // for the loader of the runtime; the system ignores it
-  put32(image, 0x3c, 0x40);
-  putText(image, 0x40, "PE");
-  put32(image, 0x44, 0x28664); // x86-64, two sections
-  put32(image, 0x54, 0x2300f0); // executable, large addresses, no relocations
-  put32(image, 0x58, 0x20b);
-  put32(image, 0x5c, stored);
-  put32(image, 0x60, DATA_FILE);
-  put32(image, 0x68, text + entry);
-  put32(image, 0x6c, text);
-  put32(image, 0x70, 0x40000000); // base: 0x140000000
-  put32(image, 0x74, 1);
-  put32(image, 0x78, 0x1000);
-  put32(image, 0x7c, 0x200);
-  put32(image, 0x80, 6);
-  put32(image, 0x88, 6);
-  put32(image, 0x90, alignUp(text + size, 0x1000));
-  put32(image, 0x94, PE_HEADER);
-  put32(image, 0x9c, 0x81000003); // console; data is never executable
-  put32(image, 0xa0, 0x800000); // stack
-  put32(image, 0xa8, 0x10000);
-  put32(image, 0xb0, 0x100000);
-  put32(image, 0xb8, 0x1000);
-  put32(image, 0xc4, 16);
-  put32(image, 0xd0, PE_DATA + DATA_IMPORTS);
-  put32(image, 0xd4, 40);
-  put32(image, 0x128, PE_DATA); // import addresses
-  put32(image, 0x12c, PE_IMPORTS * 8 + 8);
-  putText(image, 0x148, ".data");
-  windowsSection(image, 0x150, DATA_SIZE, PE_DATA, DATA_FILE, PE_HEADER, 0xc0000040);
-  putText(image, 0x170, ".text");
-  windowsSection(image, 0x178, size, text, stored, PE_HEADER + DATA_FILE, 0x60000020);
+  putText(ref image, 0, "MZ");
+  putText(ref image, 8, "TYPES0\0\x01"); // for the loader of the runtime; the system ignores it
+  put32(ref image, 0x3c, 0x40);
+  putText(ref image, 0x40, "PE");
+  put32(ref image, 0x44, 0x28664); // x86-64, two sections
+  put32(ref image, 0x54, 0x2300f0); // executable, large addresses, no relocations
+  put32(ref image, 0x58, 0x20b);
+  put32(ref image, 0x5c, stored);
+  put32(ref image, 0x60, DATA_FILE);
+  put32(ref image, 0x68, text + entry);
+  put32(ref image, 0x6c, text);
+  put32(ref image, 0x70, 0x40000000); // base: 0x140000000
+  put32(ref image, 0x74, 1);
+  put32(ref image, 0x78, 0x1000);
+  put32(ref image, 0x7c, 0x200);
+  put32(ref image, 0x80, 6);
+  put32(ref image, 0x88, 6);
+  put32(ref image, 0x90, alignUp(text + size, 0x1000));
+  put32(ref image, 0x94, PE_HEADER);
+  put32(ref image, 0x9c, 0x81000003); // console; data is never executable
+  put32(ref image, 0xa0, 0x800000); // stack
+  put32(ref image, 0xa8, 0x10000);
+  put32(ref image, 0xb0, 0x100000);
+  put32(ref image, 0xb8, 0x1000);
+  put32(ref image, 0xc4, 16);
+  put32(ref image, 0xd0, PE_DATA + DATA_IMPORTS);
+  put32(ref image, 0xd4, 40);
+  put32(ref image, 0x128, PE_DATA); // import addresses
+  put32(ref image, 0x12c, PE_IMPORTS * 8 + 8);
+  putText(ref image, 0x148, ".data");
+  windowsSection(ref image, 0x150, DATA_SIZE, PE_DATA, DATA_FILE, PE_HEADER, 0xc0000040);
+  putText(ref image, 0x170, ".text");
+  windowsSection(ref image, 0x178, size, text, stored, PE_HEADER + DATA_FILE, 0x60000020);
 }
 
 function windowsSection(image: ref u8[], pos: u64, size: u64, address: u64, stored: u64, offset: u64, access: u64): void {
-  put32(image, pos, size);
-  put32(image, pos + 4, address);
-  put32(image, pos + 8, stored);
-  put32(image, pos + 12, offset);
-  put32(image, pos + 28, access);
+  put32(ref image, pos, size);
+  put32(ref image, pos + 4, address);
+  put32(ref image, pos + 8, stored);
+  put32(ref image, pos + 12, offset);
+  put32(ref image, pos + 28, access);
 }
 
 // The import table: addresses at the start of the data region, which the system fills in, and
@@ -137,17 +137,17 @@ function windowsImports(image: ref u8[], data: u64): void {
   const directory: u64 = data + DATA_IMPORTS;
   const list: u64 = DATA_IMPORTS + 40;
   const library: u64 = list + PE_IMPORTS * 8 + 8;
-  put32(image, directory, PE_DATA + list);
-  put32(image, directory + 12, PE_DATA + library);
-  put32(image, directory + 16, PE_DATA);
-  putText(image, data + library, "kernel32.dll");
+  put32(ref image, directory, PE_DATA + list);
+  put32(ref image, directory + 12, PE_DATA + library);
+  put32(ref image, directory + 16, PE_DATA);
+  putText(ref image, data + library, "kernel32.dll");
   let at: u64 = library + 13; // each name comes after a 16-bit hint
   let i: u64 = 0;
   let start: boolean = true;
   for (let j: u64 = 0; j < u64(PE_IMPORT_NAMES.length); j++) {
     if (start) {
-      put32(image, data + 8 * i, PE_DATA + at);
-      put32(image, data + list + 8 * i, PE_DATA + at);
+      put32(ref image, data + 8 * i, PE_DATA + at);
+      put32(ref image, data + list + 8 * i, PE_DATA + at);
       i++;
       at += 2;
       start = false;

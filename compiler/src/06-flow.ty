@@ -7,7 +7,7 @@
 function flowProgram(m: ref u64[]): void throws Rejected | Limit {
   for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
     if (m[f + F_RAW] === 0) {
-      try flowFunction(m, f);
+      try flowFunction(ref m, f);
     }
   }
 }
@@ -51,12 +51,12 @@ function flowFunction(m: ref u64[], f: u64): void throws Rejected | Limit {
   m[G_THROWS] = exported || m[f + F_HAS_THROWS] !== 0 ? m[f + F_THROWS_DECLARED] : anything;
   m[G_USES] = exported || m[f + F_HAS_USES] !== 0 ? m[f + F_USES_DECLARED] : anything;
   for (let parameter: u64 = m[f + F_PARAMS]; parameter !== 0; parameter = m[parameter + Y_NEXT]) {
-    try flowDeclare(m, parameter);
+    try flowDeclare(ref m, parameter);
   }
   const body: u64 = m[f + F_BODY];
-  try flowStatement(m, body);
+  try flowStatement(ref m, body);
   if (m[f + F_RESULT] !== TY_VOID && m[G_REACHED] !== 0) {
-    try rejectFunction(m, 306, f);
+    try rejectFunction(ref m, 306, f);
   }
 }
 
@@ -65,7 +65,7 @@ function flowDeclare(m: ref u64[], symbol: u64): void throws Limit {
   m[symbol + Y_BIT] = NONE;
   if ((m[symbol + Y_TYPE] & TY_MODE) === TY_OWN) {
     if (m[G_BITS] >= 64) {
-      try limit(m, LIMIT_OWN);
+      try limit(ref m, LIMIT_OWN);
     }
     m[symbol + Y_BIT] = m[G_BITS];
     m[symbol + Y_REGION] = m[G_REGION];
@@ -83,45 +83,45 @@ function flowStatement(m: ref u64[], n: u64): void throws Rejected | Limit {
     if (m[a + N_KIND] === E_INDEX) {
       const index: u64 = m[a + N_B];
       const base: u64 = m[a + N_A]; // the array is used last
-      try flowExpression(m, index);
-      try flowExpression(m, value);
-      try flowExpression(m, base);
+      try flowExpression(ref m, index);
+      try flowExpression(ref m, value);
+      try flowExpression(ref m, base);
     } else {
-      try flowExpression(m, value);
+      try flowExpression(ref m, value);
     }
   } else if (kind === S_EXPRESSION) {
-    try flowExpression(m, a);
+    try flowExpression(ref m, a);
   } else if (kind === S_DECLARE) {
-    try flowExpression(m, a);
+    try flowExpression(ref m, a);
     const symbol: u64 = m[n + N_D];
-    try flowDeclare(m, symbol);
+    try flowDeclare(ref m, symbol);
   } else if (kind === S_IF) {
-    try flowIf(m, n);
+    try flowIf(ref m, n);
   } else if (kind === S_LOOP) {
-    try flowLoop(m, n);
+    try flowLoop(ref m, n);
   } else if (kind === S_TRY) {
-    try flowTry(m, n);
+    try flowTry(ref m, n);
   } else if (kind === S_BLOCK) {
     // variables declared in the block end with it
     const bits: u64 = m[G_BITS];
     for (let statement: u64 = a; statement !== 0; statement = m[statement + N_NEXT]) {
-      try flowStatement(m, statement);
+      try flowStatement(ref m, statement);
     }
-    forgetFrom(m, bits);
+    forgetFrom(ref m, bits);
   } else {
     if (kind === S_RETURN && a !== 0) {
       if (m[a + N_KIND] === E_NAME) {
-        try consume(m, a, false, true);
+        try consume(ref m, a, false, true);
       } else {
-        try flowExpression(m, a);
+        try flowExpression(ref m, a);
       }
     } else if (kind === S_THROW) {
       const errors: u64 = 1 << m[n + N_D];
-      try mayThrow(m, errors, n);
+      try mayThrow(ref m, errors, n);
     } else if (kind === S_BREAK) {
       const target: u64 = m[G_BREAK];
       m[target + B_HIT] = 1; // counts even where it is never reached
-      joinAdd(m, target);
+      joinAdd(ref m, target);
     }
     m[G_REACHED] = 0;
   }
@@ -136,24 +136,24 @@ function forgetFrom(m: ref u64[], bits: u64): void {
 }
 
 function flowIf(m: ref u64[], n: u64): void throws Rejected | Limit {
-  const join: u64 = try take(m, J_SIZE);
+  const join: u64 = try take(ref m, J_SIZE);
   const condition: u64 = m[n + N_A];
-  try flowExpression(m, condition);
+  try flowExpression(ref m, condition);
   const reached: u64 = m[G_REACHED];
   const used: u64 = m[G_USED];
   const freed: u64 = m[G_FREED];
   const yes: u64 = m[n + N_B];
-  try flowStatement(m, yes);
-  joinAdd(m, join);
+  try flowStatement(ref m, yes);
+  joinAdd(ref m, join);
   m[G_REACHED] = reached;
   m[G_USED] = used;
   m[G_FREED] = freed;
   const no: u64 = m[n + N_C];
   if (no !== 0) {
-    try flowStatement(m, no);
+    try flowStatement(ref m, no);
   }
-  joinAdd(m, join);
-  const release: u64 = joinEnd(m, join);
+  joinAdd(ref m, join);
+  const release: u64 = joinEnd(ref m, join);
   m[n + N_MASK] = release;
 }
 
@@ -163,7 +163,7 @@ function mayThrow(m: ref u64[], errors: u64, n: u64): void throws Rejected {
   if (target !== 0) {
     m[target] = m[target] | errors;
   } else if ((errors & ~m[G_THROWS]) !== 0) {
-    try rejectNode(m, 502, n);
+    try rejectNode(ref m, 502, n);
   }
 }
 
@@ -171,7 +171,7 @@ function flowLoop(m: ref u64[], n: u64): void throws Rejected | Limit {
   const bits: u64 = m[G_BITS];
   const first: u64 = m[n + N_A];
   if (first !== 0) {
-    try flowStatement(m, first);
+    try flowStatement(ref m, first);
   }
   // nothing declared outside can be consumed inside, so the state at the exit is the state at
   // the entry
@@ -179,19 +179,19 @@ function flowLoop(m: ref u64[], n: u64): void throws Rejected | Limit {
   const used: u64 = m[G_USED];
   const freed: u64 = m[G_FREED];
   const outer: u64 = m[G_BREAK];
-  const target: u64 = try take(m, B_SIZE);
+  const target: u64 = try take(ref m, B_SIZE);
   m[G_BREAK] = target;
   m[G_REGION] += 1;
   const condition: u64 = m[n + N_B];
   if (condition !== 0) {
-    try flowExpression(m, condition);
+    try flowExpression(ref m, condition);
   }
   const body: u64 = m[n + N_D];
-  try flowStatement(m, body);
+  try flowStatement(ref m, body);
   m[G_REACHED] = 1;
   const step: u64 = m[n + N_C];
   if (step !== 0) {
-    try flowStatement(m, step);
+    try flowStatement(ref m, step);
   }
   m[G_REGION] -= 1;
   m[G_BREAK] = outer;
@@ -200,12 +200,12 @@ function flowLoop(m: ref u64[], n: u64): void throws Rejected | Limit {
   // without an end condition, only a break leaves the loop
   const endless: boolean = condition === 0 || (m[condition + N_KIND] === E_BOOLEAN && m[condition + N_VALUE] === 1);
   m[G_REACHED] = endless ? reached & m[target + B_HIT] : reached;
-  forgetFrom(m, bits);
+  forgetFrom(ref m, bits);
 }
 
 function flowTry(m: ref u64[], n: u64): void throws Rejected | Limit {
-  const join: u64 = try take(m, B_SIZE);
-  const errors: u64 = try take(m, 1);
+  const join: u64 = try take(ref m, B_SIZE);
+  const errors: u64 = try take(ref m, 1);
   const outerBreak: u64 = m[G_BREAK];
   const outerTry: u64 = m[G_TRY];
   const reached: u64 = m[G_REACHED];
@@ -214,10 +214,10 @@ function flowTry(m: ref u64[], n: u64): void throws Rejected | Limit {
   m[G_TRY] = errors;
   m[G_REGION] += 1;
   const block: u64 = m[n + N_A];
-  try flowStatement(m, block);
+  try flowStatement(ref m, block);
   m[G_REGION] -= 1;
   m[G_TRY] = outerTry;
-  joinAdd(m, join);
+  joinAdd(ref m, join);
   m[G_BREAK] = join; // break leaves the switch
 
   let left: u64 = m[errors]; // errors still without a case
@@ -228,16 +228,16 @@ function flowTry(m: ref u64[], n: u64): void throws Rejected | Limit {
     for (let label: u64 = m[clause + N_A]; label !== 0; label = m[label + N_NEXT]) {
       const error: u64 = 1 << m[label + N_D];
       if ((left & error) === 0) {
-        try rejectNode(m, 505, label);
+        try rejectNode(ref m, 505, label);
       }
       left = left ^ error;
     }
     const body: u64 = m[clause + N_B];
-    try flowStatement(m, body);
+    try flowStatement(ref m, body);
     if (m[clause + N_FLAG] !== 0 && m[G_REACHED] !== 0) {
-      try rejectNode(m, 506, clause);
+      try rejectNode(ref m, 506, clause);
     }
-    joinAdd(m, join); // an empty last case just ends the switch
+    joinAdd(ref m, join); // an empty last case just ends the switch
   }
   if (left !== 0) { // name the first error without a case
     let first: u64 = 0;
@@ -246,10 +246,10 @@ function flowTry(m: ref u64[], n: u64): void throws Rejected | Limit {
     }
     const at: u64 = m[n + N_OP];
     const name: u64 = errorName(m, first);
-    try rejectName(m, 504, at, name);
+    try rejectName(ref m, 504, at, name);
   }
   m[G_BREAK] = outerBreak;
-  const release: u64 = joinEnd(m, join);
+  const release: u64 = joinEnd(ref m, join);
   m[n + N_MASK] = release;
 }
 
@@ -279,7 +279,7 @@ function useName(m: ref u64[], n: u64): void throws Rejected {
   const bit: u64 = ownBit(m, n);
   if (bit !== NONE && (m[G_USED] >> bit & 1) !== 0) {
     const wasFreed: boolean = (m[G_FREED] >> bit & 1) !== 0;
-    try rejectNode(m, wasFreed ? 412 : 411, n);
+    try rejectNode(ref m, wasFreed ? 412 : 411, n);
   }
 }
 
@@ -290,11 +290,11 @@ function consume(m: ref u64[], n: u64, frees: boolean, returns: boolean): void t
     return;
   }
   if (frees && (m[G_FREED] >> bit & 1) !== 0) {
-    try rejectNode(m, 413, n);
+    try rejectNode(ref m, 413, n);
   }
-  try useName(m, n);
+  try useName(ref m, n);
   if (!returns && m[m[n + N_D] + Y_REGION] !== m[G_REGION]) {
-    try rejectNode(m, 414, n);
+    try rejectNode(ref m, 414, n);
   }
   if (m[G_REACHED] !== 0) {
     m[G_USED] = m[G_USED] | 1 << bit;
@@ -314,45 +314,45 @@ function flowExpression(m: ref u64[], n: u64): void throws Rejected | Limit {
     return;
   }
   if (kind === E_NAME) {
-    try useName(m, n);
+    try useName(ref m, n);
   } else if (kind === E_INDEX && m[a + N_KIND] === E_NAME) {
-    try flowExpression(m, b); // an array is read after the index is known
-    try flowExpression(m, a);
+    try flowExpression(ref m, b); // an array is read after the index is known
+    try flowExpression(ref m, a);
   } else if (kind === E_BINARY || kind === E_INDEX) {
-    try flowExpression(m, a);
-    try flowExpression(m, b);
+    try flowExpression(ref m, a);
+    try flowExpression(ref m, b);
   } else if (kind === E_CALL) {
-    try flowCall(m, n, 0);
+    try flowCall(ref m, n, 0);
   } else if (kind === E_TRY) {
-    try flowCall(m, a, n);
+    try flowCall(ref m, a, n);
   } else if (kind === E_AND || kind === E_OR) {
-    try flowExpression(m, a);
-    const join: u64 = try take(m, J_SIZE);
-    joinAdd(m, join);
-    try flowExpression(m, b);
-    joinAdd(m, join);
-    flowMeet(m, n, join);
+    try flowExpression(ref m, a);
+    const join: u64 = try take(ref m, J_SIZE);
+    joinAdd(ref m, join);
+    try flowExpression(ref m, b);
+    joinAdd(ref m, join);
+    flowMeet(ref m, n, join);
   } else if (kind === E_CHOOSE) {
-    try flowExpression(m, a);
-    const join: u64 = try take(m, J_SIZE);
+    try flowExpression(ref m, a);
+    const join: u64 = try take(ref m, J_SIZE);
     const used: u64 = m[G_USED];
     const freed: u64 = m[G_FREED];
-    try flowExpression(m, b);
-    joinAdd(m, join);
+    try flowExpression(ref m, b);
+    joinAdd(ref m, join);
     m[G_USED] = used;
     m[G_FREED] = freed;
     const c: u64 = m[n + N_C];
-    try flowExpression(m, c);
-    joinAdd(m, join);
-    flowMeet(m, n, join);
+    try flowExpression(ref m, c);
+    joinAdd(ref m, join);
+    flowMeet(ref m, n, join);
   } else { // E_UNARY, E_LENGTH
-    try flowExpression(m, a);
+    try flowExpression(ref m, a);
   }
 }
 
 function flowMeet(m: ref u64[], n: u64, join: u64): void {
   if (m[G_REACHED] !== 0) {
-    const release: u64 = joinEnd(m, join);
+    const release: u64 = joinEnd(ref m, join);
     m[n + N_MASK] = release;
   }
 }
@@ -365,9 +365,9 @@ function flowCall(m: ref u64[], call: u64, tried: u64): void throws Rejected | L
   if (name < W_MAIN) { // predefined function or conversion
     const argument: u64 = m[m[call + N_A] + N_A];
     if (name === W_FREE && m[argument + N_KIND] === E_NAME) {
-      try consume(m, argument, true, false);
+      try consume(ref m, argument, true, false);
     } else {
-      try flowExpression(m, argument);
+      try flowExpression(ref m, argument);
     }
     if (name === W_ALLOC) {
       errors = 1 << ERROR_MEMORY;
@@ -383,26 +383,26 @@ function flowCall(m: ref u64[], call: u64, tried: u64): void throws Rejected | L
     for (let argument: u64 = m[call + N_A]; argument !== 0; argument = m[argument + N_NEXT]) {
       const value: u64 = m[argument + N_A];
       if ((m[parameter + Y_TYPE] & TY_MODE) === TY_OWN && m[value + N_KIND] === E_NAME) {
-        try consume(m, value, false, false);
+        try consume(ref m, value, false, false);
       } else {
-        try flowExpression(m, value);
+        try flowExpression(ref m, value);
       }
       parameter = m[parameter + Y_NEXT];
     }
-    try checkBorrows(m, call);
+    try checkBorrows(ref m, call);
     errors = m[f + F_THROWS];
     effects = m[f + F_USES];
   }
   if (errors !== 0) {
     if (tried === 0) {
-      try rejectNode(m, 501, call);
+      try rejectNode(ref m, 501, call);
     }
-    try mayThrow(m, errors, call);
+    try mayThrow(ref m, errors, call);
   } else if (tried !== 0) {
-    try rejectNode(m, 503, tried);
+    try rejectNode(ref m, 503, tried);
   }
   if ((effects & ~m[G_USES]) !== 0) {
-    try rejectNode(m, 601, call);
+    try rejectNode(ref m, 601, call);
   }
 }
 
@@ -429,7 +429,7 @@ function checkBorrows(m: ref u64[], call: u64): void throws Rejected {
         const value: u64 = m[other + N_A];
         const conflict: u64 = findUse(m, value, symbol, exclusive ? 0 : modeOf(m, otherParameter));
         if (conflict !== 0) { // blame the later of the two
-          try rejectNode(m, 415, before ? name : conflict);
+          try rejectNode(ref m, 415, before ? name : conflict);
         }
       }
       other = m[other + N_NEXT];

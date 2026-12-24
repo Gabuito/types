@@ -15,7 +15,7 @@ compiler/test.sh            # testes próprios, cerca de um minuto
 3. O resultado compila a si mesmo duas vezes. Se os dois binários não forem idênticos, a construção para.
 4. O último gera o binário de Windows.
 
-A semente fica no repositório para reconstruir tudo do zero, sem depender de um binário pronto. Ela só precisa mudar quando `src/` usa algo que ela não conhece.
+A semente fica no repositório para reconstruir tudo do zero, sem depender de um binário pronto. Ela só precisa mudar quando `src/` usa algo que ela não conhece. Confere menos que o compilador em Types: aceita a marca `ref` na chamada sem verificar se ela falta ou sobra.
 
 ## Partes
 
@@ -77,10 +77,10 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 
 | Arquivo em `test/` | O que confere |
 | --- | --- |
-| `rejected.ts` | O código e a posição exata de cada erro de compilação |
+| `rejected.ts` | O código e a posição exata de cada erro de compilação. Onde há `fix`, aplica-o e exige que o programa passe |
 | `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
-| `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, com a mesma mensagem da semente |
+| `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, com a mesma mensagem da semente, depois de aplicado cada `fix` |
 | `host.ts` | Argumentos, arquivos, saída de erro e execução de outro programa |
 
 `programs.ts`, `fuzz.ts` e `host.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, os três usam `types0.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.

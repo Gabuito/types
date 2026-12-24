@@ -635,10 +635,11 @@ class Printer {
     if (f.throws.size) this.put("try ");
     this.put(f.name);
   }
-  args(args: Arg[]) {
+  args(f: Func, args: Arg[]) {
     this.put("(");
     args.forEach((arg, i) => {
       if (i) this.put(", ");
+      if (f.params[i]!.mode === "ref") this.put("ref ");
       if ("name" in arg) this.put(arg.name);
       else if (!("k" in arg)) this.quote(arg.text);
       else if (arg.k === "alloc" || arg.k === "make") this.create(arg);
@@ -649,7 +650,7 @@ class Printer {
   create(c: Create) {
     if (c.k === "make") {
       this.callee(c.f);
-      return this.args(c.args);
+      return this.args(c.f, c.args);
     }
     this.put(`try alloc<${c.type}>(`);
     this.expr(c.size);
@@ -705,7 +706,7 @@ class Printer {
       case "call":
         // "try" pega só a chamada; os parênteses deixam o texto claro
         this.callee(e.f);
-        return this.args(e.args);
+        return this.args(e.f, e.args);
     }
   }
   type(v: { type: Scalar; mode: Mode | null }) {
@@ -809,7 +810,7 @@ class Printer {
         return this.put(");");
       case "call":
         this.callee(s.f);
-        this.args(s.args);
+        this.args(s.f, s.args);
         return this.put(";");
       case "free":
         return this.put(`free(${s.v.name});`);

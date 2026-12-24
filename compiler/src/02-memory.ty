@@ -53,7 +53,7 @@ function rejectName(m: ref u64[], code: u64, at: u64, name: u64): void throws Re
   const entry: u64 = m[G_NAMES] + name * NM_SIZE;
   const pos: u64 = m[entry + NM_POS];
   const length: u64 = m[entry + NM_LEN];
-  try reject(m, code, at, MSG_TEXT, pos, length);
+  try reject(ref m, code, at, MSG_TEXT, pos, length);
 }
 
 // At the current token, which is the message.
@@ -62,7 +62,7 @@ function rejectToken(m: ref u64[], code: u64): void throws Rejected {
   const at: u64 = m[token + T_AT];
   const pos: u64 = m[token + T_POS];
   const length: u64 = m[token + T_LEN];
-  try reject(m, code, at, MSG_TEXT, pos, length);
+  try reject(ref m, code, at, MSG_TEXT, pos, length);
 }
 
 // At a node, with the name it carries as message.
@@ -71,15 +71,15 @@ function rejectNode(m: ref u64[], code: u64, node: u64): void throws Rejected {
   const at: u64 = m[node + N_AT];
   if (kind === E_NAME || kind === E_CALL || kind === S_DECLARE || kind === S_THROW) {
     const name: u64 = m[node + N_VALUE];
-    try rejectName(m, code, at, name);
+    try rejectName(ref m, code, at, name);
   }
-  try reject(m, code, at, MSG_NONE, 0, 0);
+  try reject(ref m, code, at, MSG_NONE, 0, 0);
 }
 
 function rejectFunction(m: ref u64[], code: u64, f: u64): void throws Rejected {
   const at: u64 = m[f + F_AT];
   const name: u64 = m[f + F_NAME];
-  try rejectName(m, code, at, name);
+  try rejectName(ref m, code, at, name);
 }
 
 function globalSymbol(m: ref readonly u64[], name: u64): u64 {

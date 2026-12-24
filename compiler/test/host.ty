@@ -13,20 +13,20 @@ function argument(all: ref readonly u8[], n: u64): own u8[] throws OutOfMemory {
 }
 function load(path: ref readonly u8[]): own u8[] throws OutOfMemory | ReadFailed {
   const none: own u8[] = try alloc<u8>(0);
-  const all: own u8[] = try alloc<u8>(try readFile(path, none));
-  print(try readFile(path, all));
+  const all: own u8[] = try alloc<u8>(try readFile(path, ref none));
+  print(try readFile(path, ref all));
   return all;
 }
 export function main(): 0 | 1 | 2 | 3 | 4 | 5 | 103 | 104 uses os.args, io.out, io.err, io.in, fs.read, fs.write, process.run {
   try {
     const none: own u8[] = try alloc<u8>(0);
-    const size: usize = readArguments(none);
+    const size: usize = readArguments(ref none);
     if (size === 0) { print("nenhum"); return 0; }
     // Um vetor pequeno recebe só o que cabe; um grande não é tocado depois do fim.
     const few: own u8[] = try alloc<u8>(3);
     const all: own u8[] = try alloc<u8>(size + 1);
     all[size] = 77;
-    if (readArguments(few) !== size || readArguments(all) !== size || all[size] !== 77) { return 5; }
+    if (readArguments(ref few) !== size || readArguments(ref all) !== size || all[size] !== 77) { return 5; }
     for (let i: u64 = 0; i < 3 && i < u64(size); i++) { if (few[i] !== all[i]) { return 5; } }
     const mode: u8 = all[0];
     if (mode === 97) { writeOutput(all); return 0; } // a: argumentos
@@ -35,13 +35,13 @@ export function main(): 0 | 1 | 2 | 3 | 4 | 5 | 103 | 104 uses os.args, io.out, 
       return 104;
     }
     if (mode === 122) { // z: byte zero no caminho
-      try { print(try readFile("host\0.ty", few)); } catch (e) { switch (e.kind) { case "ReadFailed": print("leitura"); break; } }
+      try { print(try readFile("host\0.ty", ref few)); } catch (e) { switch (e.kind) { case "ReadFailed": print("leitura"); break; } }
       try { try writeFile("host\0.ty", few, false); } catch (e) { switch (e.kind) { case "WriteFailed": print("gravação"); break; } }
       return 0;
     }
     const path: own u8[] = try argument(all, 1);
     if (mode === 112) { // p: leitura parcial
-      print(try readFile(path, few));
+      print(try readFile(path, ref few));
       writeOutput(few);
       return 0;
     }

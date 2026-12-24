@@ -26,8 +26,8 @@ export function main(): 0 | 3 uses io.out {
     const a: own f64[] = try alloc<f64>(n * n);
     const b: own f64[] = try alloc<f64>(n * n);
     const c: own f64[] = try alloc<f64>(n * n);
-    fillInputs(a, b, n);
-    multiply(a, b, c, n);
+    fillInputs(ref a, ref b, n);
+    multiply(a, b, ref c, n);
     let trace: f64 = 0.0;
     let total: f64 = 0.0;
     for (let i: usize = 0; i < n; i++) {

@@ -8,11 +8,11 @@ Este plano divide a [especificação 0.2](especificacao.md) em etapas pequenas d
 | --- | --- | --- |
 | [Types-1](types-1.md) | Texto, vetores que crescem, objetos, `null` e coletor | Dez programas comuns rodam, com tempo médio até o do Node |
 | [Types-2](types-2.md) | Uniões, funções como valores, genéricos, `Map`, `Set` e erros com campos | O compilador é reescrito com tipos no lugar do vetor de números |
-| [Types-3](#types-3-projetos-e-ferramentas) | Módulos, `types test`, `types guide`, erros com correção, JSON e arquivos | O compilador é um projeto com módulos, um servidor HTTP de uma thread passa nos testes de segurança, e o piloto de agentes roda |
+| [Types-3](types-3.md) | Módulos, `types test`, `types guide`, erros com correção, JSON e arquivos | O compilador é um projeto com módulos, um servidor HTTP de uma thread passa nos testes de segurança, e o piloto de agentes roda |
 | [Types-4](#types-4-desempenho) | `struct`, `f32`, otimizador e troca de função ao vivo | Até 1,2 vez o tempo do `clang -O2` |
 | [Types-5](#types-5-concorrência-e-rede) | Threads do sistema geridas pelo código, `async` e servidor HTTP com várias threads | Zero corrida de dados, e o [marco HTTP](marco-http.md) medido |
 | **[Teste de agentes](teste-de-agentes.md)** | Resultado publicado | Types vence, pelas regras já fixadas |
-| [Types-6](#types-6-classes-e-fronteiras) | Classes, `unknown`, `any` no runner, consulta e edição por símbolo | Um arquivo TS real é importado e um módulo roda no Node |
+| [Types-6](#types-6-classes-e-fronteiras) | Classes, `unknown`, `any` no runner e troca de nome em todo o projeto | Um arquivo TS real é importado e um módulo roda no Node |
 | [Types-7](#types-7-c-e-memória-bruta) | `raw` com ponteiros, `layout c` e interface com C | Uma biblioteca C é usada, e uma em Types é usada por C |
 | [Types-8](#types-8-kernel) | `throws never` e perfil `kernel` | Um kernel mínimo sobrevive a toda falha injetada |
 | [Types-9](#types-9-provas-e-versão-10) | Provas, até 1,1 vez o `clang -O2`, pacotes e GPU | Os testes da versão 1.0 |
@@ -21,7 +21,7 @@ O teste de agentes vem depois do Types-5 porque suas tarefas usam módulos, thre
 
 ## Regras para todas as etapas
 
-1. **Texto antes do código.** Cada etapa tem um documento normativo, no nível de detalhe do `types-0.md`, escrito antes da implementação. O Types-1 e o Types-2 estão assim. As seções abaixo fixam o conteúdo, as decisões e o critério das demais.
+1. **Texto antes do código.** Cada etapa tem um documento normativo, no nível de detalhe do `types-0.md`, escrito antes da implementação. O Types-1, o Types-2 e o Types-3 estão assim. As seções abaixo fixam o conteúdo, as decisões e o critério das demais.
 2. **Nada quebra.** Um programa válido em uma etapa continua válido e com o mesmo resultado nas seguintes. As exceções são palavras novas reservadas e, até a versão 1.0, uma forma que passa a ser lida como no TypeScript. Cada uma é listada no documento da etapa, e o programa afetado é sempre recusado com uma mensagem clara, nunca muda de sentido em silêncio.
 3. **Nenhuma garantia diminui.** Memória, tipos e erros nunca ficam mais fracos para uma etapa passar.
 4. **Sem atalhos silenciosos.** O que não está pronto é recusado com 3 ou 104. A etapa só termina sem nenhuma dessas respostas para recursos dela.
@@ -35,53 +35,9 @@ As regras exatas, os exemplos e o critério de pronto estão em [`types-2.md`](t
 
 ## Types-3: projetos e ferramentas
 
-**Regras**
+As regras e o critério estão em [`types-3.md`](types-3.md): módulos, `types.json`, `types test`, todos os erros de uma vez com correções, recursos de dono único, a biblioteca padrão, JSON, um servidor HTTP de uma thread, `types guide`, `types format`, `types query` e `types edit`. A função de resposta do servidor já tem a [forma final](types-3.md#preparada-para-o-types-5).
 
-- **Módulos:** `import { a } from "./b.ty"` e `export`. Um caminho sempre inclui a extensão. Ciclos entre módulos são aceitos, porque não há código executado ao importar. Biblioteca padrão: `import { parseJson } from "std/json"`.
-- **Manifesto:** `types.json` com nome, versão, arquivo principal e efeitos aceitos. Sem ele, um arquivo sozinho continua funcionando.
-- **`types test`:** cada `test("nome", () => { ... })` roda isolado, em ordem sorteada com semente impressa. Relógio, acaso e arquivos só entram por `uses`.
-- **Erros:** o compilador passa a relatar todos os erros independentes. Com `--json`, cada um traz a causa e, quando houver uma correção única, a edição pronta.
-- **`types guide`:** imprime o manual da versão, com no máximo 8 mil tokens em `o200k_base`. Todo exemplo dele é compilado e executado na validação.
-- **`types format`:** um único estilo, sem opções. **`types pack` e `types view`** tiram e devolvem a formatação, sem perda.
-- **`types query` e `types edit`,** por último na etapa e antes do piloto. `types query NOME` mostra a assinatura com erros e efeitos, quem chama a função, o que ela chama e o texto dela com um hash. `types edit NOME --expect HASH` recebe o texto novo, recusa se a função mudou desde a leitura, confere o projeto inteiro e só grava se ele compila, de uma vez e sem tocar no resto do arquivo.
-- **Estouro de pilha:** deixa de terminar por sinal, com código indefinido. O runtime o detecta na página de guarda, em toda thread, e encerra com o código 101 e um defeito próprio, que indica a função. A memória continua nunca sendo corrompida.
-- **`std`:** JSON tipado (`parseJson<T>`, com erro que diz o caminho do campo errado), pastas, caminhos, tempo, acaso, variáveis de ambiente, entrada e saída em partes, processos com argumentos e saída capturada.
-- **Rede, em uma thread:** `std/net`, com TCP, e `std/http`, com cliente e servidor HTTP/1.1. Toda espera tem limite de tempo, e os limites de tamanho vêm ligados. O servidor atende muitas conexões ao mesmo tempo, mas executa uma função de resposta por vez. A leitura das requisições e a forma de declarar rotas são as mesmas do Types-5. A função de resposta tem já a forma final: recebe a requisição e devolve a resposta. No Types-5, `serve` aceita também uma função `async` com os mesmos tipos, e a síncrona continua valendo, ocupando a thread enquanto roda. O documento do Types-3 traz as duas formas, para que a primeira não precise mudar.
-
-**Aceito**
-
-```ts
-import { parseJson } from "std/json";
-import { readText } from "std/fs";
-
-interface Config {
-  readonly name: string;
-  readonly port: u16;
-}
-
-export function load(path: string): Config
-  throws ReadFailed | InvalidJson uses fs.read {
-  return try parseJson<Config>(try readText(path));
-}
-```
-
-**Recusado**
-
-| Trecho | Motivo |
-| --- | --- |
-| `import { a } from "./b"` | Falta a extensão |
-| `import { hidden } from "./b.ty"`, sem `export` | O nome não é exportado |
-| `parseJson<Tree>`, com uma função entre os campos | JSON não representa uma função |
-| Usar rede sem o efeito no manifesto | Efeito não aceito pelo projeto |
-
-**Pronto quando**
-
-- O compilador é um projeto com módulos, e `build.sh` não junta mais arquivos.
-- Em 100 programas com um erro cada, a correção proposta, quando existe, compila e passa nos testes em todos os casos, e existe em pelo menos 60 deles.
-- `parseJson` concorda com o Node em todos os arquivos da coleção pública JSONTestSuite em que o resultado é obrigatório.
-- O servidor de uma thread passa em todos os [testes de segurança](marco-http.md#segurança) do marco HTTP, exceto o de 24 horas, que roda por uma hora. A medição de velocidade é publicada como intermediária.
-- Em 20 mudanças em um projeto próprio, fora das tarefas do teste de agentes e escritas em um commit antes da medição, os tokens lidos para achar e alterar a função com `types query` e `types edit` são no máximo metade dos que se leem com `grep` e a leitura só do trecho. O número contra a leitura do arquivo inteiro também é publicado. Se a meta não for atingida, os dois comandos voltam para o Types-6.
-- O [piloto de agentes](teste-de-agentes.md#piloto) roda do começo ao fim e publica acerto, tokens e custo, se o gasto tiver sido aprovado. Sem aprovação, a etapa termina sem o piloto, e ele fica pendente até antes do teste.
+A [ordem](types-3.md#ordem) põe antes tudo de que o piloto de agentes precisa: módulos, erros com correção, arquivos, JSON, testes e o guia. Com essas seis partes na `main`, o piloto já pode rodar, se o gasto tiver sido aprovado. Rede, HTTP, `types query` e `types edit` vêm depois.
 
 ## Types-4: desempenho
 
@@ -137,7 +93,7 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 **Antes de escrever o documento desta etapa**
 
 - **Só de leitura no tipo dos objetos.** O Types-1 deixa [três saídas](types-1.md#quem-pode-alterar-um-parâmetro) por onde uma função altera um argumento sem a marca. Entre threads elas não podem existir. A forma de um `readonly` no tipo dos objetos, que as fecha, precisa ser decidida aqui, com o efeito nos programas que já existem.
-- **Convívio com a biblioteca C.** O meio de achar a área da thread muda, como diz o [Types-1](types-1.md#preparado-para-várias-threads).
+- **Um erro lançado por thread.** Hoje, os campos de um erro a caminho do `catch` ficam em um lugar só para o processo inteiro (`D_THROWN`, no runtime). Com duas threads, uma receberia o erro da outra. Esse lugar passa a ser de cada thread. O teste: duas threads lançam e apanham, ao mesmo tempo e um milhão de vezes cada uma, erros com campos diferentes, com coletas no meio, e cada `catch` recebe exatamente o que a sua thread lançou. Tudo o mais que ainda é do processo inteiro, na lista do [README do compilador](../compiler/README.md), também precisa de uma decisão: de cada thread, trava ou operação atômica.
 - **Quanto dá para ganhar.** O [servidor mínimo](marco-http.md#servidor-mínimo) do marco HTTP é medido.
 
 **Regras**
@@ -159,12 +115,12 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 | Encerramento | `pool.close()` termina o que já foi aceito. `pool.cancel()` cancela o resto. Os dois esperam todas as threads acabarem |
 | Observação | `pool.stats()` com threads, fila e tarefas concluídas |
 
-- Criar threads exige o efeito `thread`. Falta de recursos lança `ThreadFailed`.
+- Criar threads exige o efeito `thread.start`. Falta de recursos lança `ThreadFailed`.
 - `spawn` e `region` só aceitam um literal de função escrito ali ou uma função do programa. Um valor de função guardado em variável é recusado, porque o tipo dele não diz o que ele capturou.
 - Uma função enviada a outra thread, ou passada a `region`, só captura `Shared`, `Mutex`, `Atomic`, `Channel`, escalares, `string` e `own` transferido.
 - **Nenhuma alteração por outra referência entre threads.** No Types-1, a falta da marca `ref` não promete que um objeto fique igual, porque ele pode ser alterado por outro caminho. Isso não pode valer entre threads: um objeto alcançável por duas delas é imutável por inteiro ou só é acessado com a proteção de `Mutex`, `Atomic` ou `Channel`, e o compilador recusa o resto. O que está dentro de um `Mutex` não pode sair dele por uma referência guardada.
 - Um erro em uma tarefa cancela as irmãs e sobe pelo `scope`. O cancelamento só acontece em pontos de espera.
-- **Servidor HTTP com várias threads:** `serve({ port, threads, cores })`. Cada thread aceita e atende as próprias conexões, com a sua área gerenciada, e o encerramento termina as respostas em andamento.
+- **Servidor HTTP com várias threads:** `serveThreads`, com os parâmetros de [`serve`](types-3.md#a-função-de-resposta) mais `threads` e `cores`. A resposta é uma função `async` que só captura o que atravessa threads. `serveAsync` aceita uma `async` em uma só thread, e `serve` não muda. Cada thread aceita e atende as próprias conexões, com a sua área gerenciada, e o encerramento termina as respostas em andamento.
 - **Um defeito em uma resposta** hoje derrubaria o servidor inteiro, porque encerra o processo. O documento do Types-5 precisa resolver isso sem deixar memória em estado inválido e sem derrubar as outras conexões. Reiniciar o processo não serve, porque derruba todas e contraria as 24 horas sem queda do marco. A proposta é encerrar só a resposta: o que ela criou fica para o coletor, os `own` dela são liberados, e uma trava que ela segurava passa a recusar o uso, em vez de liberar dados pela metade.
 - TLS usa uma biblioteca C já auditada e, por isso, fica para o Types-7.
 

@@ -226,6 +226,7 @@ Fechá-las exige um `readonly` no tipo dos objetos. Entre threads essas saídas 
 
 - `[a, b]` cria um vetor. `new Array<T>(n).fill(v)` cria um com `n` elementos iguais a `v`; `n` é `usize`. Se `v` for uma referência, todos apontam para o mesmo valor.
 - `a[i]` lê e escreve, com as regras de índice de Types-0. `a[a.length] = v` é defeito `D0001`; use `push`.
+- Em `a[i] = v`, o programa avalia `a`, `i` e `v`, nessa ordem, e só então compara o índice com o tamanho atual do vetor. Em `a[i] += v`, o elemento é lido antes de `v` ser avaliado, e o índice é conferido na leitura e de novo na escrita. Nos dois, o vetor alterado é o que `a` era no início.
 - `a.length` só pode ser lido.
 - `for (const x of a)` avalia `a` uma vez e percorre do índice 0 em diante. Antes de cada volta, compara o índice com o tamanho atual do vetor. `a` pode ser `T[]` ou `readonly T[]`; outro tipo é `T0302`.
 

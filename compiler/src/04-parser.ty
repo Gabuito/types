@@ -179,6 +179,7 @@ function parseScalar(m: ref u64[]): u64 throws Rejected {
 // [export] [raw x64] function name(parameters): result ...
 function parseFunction(m: ref u64[]): void throws Rejected | Limit {
   const f: u64 = try take(ref m, F_SIZE);
+  m[f + F_FIRST] = m[G_TOKEN];
   if (peek(m) === KW_EXPORT) {
     m[f + F_EXPORT] = 1;
     advance(ref m);
@@ -219,6 +220,7 @@ function parseFunction(m: ref u64[]): void throws Rejected | Limit {
     try expect(ref m, KW_IN);
     const register: u64 = try parseRegister(ref m);
     m[f + F_RESULT_REG] = register;
+    m[f + F_LAST] = m[G_TOKEN];
   } else {
     if (peek(m) === KW_VOID) {
       advance(ref m);
@@ -233,6 +235,7 @@ function parseFunction(m: ref u64[]): void throws Rejected | Limit {
       }
       m[f + F_RESULT] = result;
     }
+    m[f + F_LAST] = m[G_TOKEN];
     if (peek(m) === KW_THROWS) {
       m[f + F_HAS_THROWS] = 1;
       try parseThrows(ref m, f);

@@ -112,6 +112,60 @@ expect("json", command("check", bad, "--json")[1], `${JSON.stringify({ code: "T0
 expect("build recusado", command("build", bad, "-o", join(folder, "nunca")), [1, ""]);
 expect("build recusado não grava", existsSync(join(folder, "nunca")), false);
 
+if (compiler === current) {
+  const file = join(folder, "signatures.ty");
+  writeFileSync(file, `raw x64 function low( a:u32 in ecx ) : u32 in eax { mov eax , ecx }
+class Last extends Error { }
+class First extends Error { }
+  function deduced(own_ : own u8 [ ], // nota
+    b: ref   readonly u8[], length: f64): own u8[] {
+  if (length === 0.0) { throw new Last(); }
+  if (length === 1.0) { throw new First(); }
+  print(b.length);
+  return own_;
+}
+function declared(a: ref u64[]): boolean throws ReadFailed | First uses io.out, fs.read, cpu.sse42 { a[0] = 1; return true; }
+function quiet(): void { }
+function caught(): void { try { const a: own u8[] = try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return; } } }
+export function main(): 3 | 0x10 { print(low(1)); return 3; }
+`.replace("): 3 | 0x10 {", "): 3 | 0x10 uses io.out {"));
+  const wanted = [
+    ["low", "1:1", "raw x64 function low(a: u32 in ecx): u32 in eax", [], [], []],
+    ["deduced", "4:3", "function deduced(own_: own u8[], b: ref readonly u8[], length: f64): own u8[]", ["First", "Last"], ["io.out"], ["throws", "uses"]],
+    ["declared", "11:1", "function declared(a: ref u64[]): boolean", ["First", "ReadFailed"], ["cpu.sse42", "fs.read", "io.out"], []],
+    ["quiet", "12:1", "function quiet(): void", [], [], []],
+    ["caught", "13:1", "function caught(): void", [], [], []],
+    ["main", "14:1", "export function main(): 3 | 0x10", [], ["io.out"], []],
+  ] as const;
+  const full = wanted.map(([name, at, head, throws, uses, deduced]) => ({ function: name, at: `${file}:${at}`,
+    signature: head + (throws.length ? ` throws ${throws.join(" | ")}` : "") + (uses.length ? ` uses ${uses.join(", ")}` : ""), throws, uses, deduced }));
+  expect("signatures", command("signatures", file), [0, full.map((f) => `${f.at}: ${f.signature}\n`).join("")]);
+  expect("signatures --json", command("signatures", file, "--json"), [0, full.map((f) => `${JSON.stringify(f)}\n`).join("")]);
+  expect("signatures com erro", command("signatures", bad), [1, ""]);
+  expect("signatures com erro, --json", command("signatures", bad, "--json"), command("check", bad, "--json"));
+  expect("signatures --debug-alloc", command("signatures", good, "--debug-alloc")[0], 2);
+
+  // No lugar dos cabeçalhos do próprio compilador, as assinaturas dão o mesmo binário.
+  const copied = join(folder, "copied.ty");
+  const lines = readFileSync(join(root, `build/stages/${wine ? "windows" : "linux"}/types0.ty`), "utf8").split("\n");
+  writeFileSync(copied, lines.join("\n"));
+  const build = () => {
+    expect("compilador com assinaturas", command("build", copied, "-o", join(folder, "copied")), [0, ""]);
+    return readFileSync(join(folder, "copied"));
+  };
+  const original = build();
+  const signatures = command("signatures", copied)[1] as string;
+  for (const [, line, signature] of signatures.matchAll(/:(\d+):1: (.*)$/gm)) {
+    for (let at = Number(line) - 1, first = true; first || !lines[at - 1]!.includes("{"); at++, first = false) {
+      const body = lines[at]!.indexOf("{");
+      lines[at] = (first ? signature! : "") + (body < 0 ? "" : ` ${lines[at]!.slice(body)}`);
+    }
+  }
+  writeFileSync(copied, lines.join("\n"));
+  expect("mesmas assinaturas", command("signatures", copied)[1] === signatures, true);
+  expect("mesmo binário com as assinaturas", build().equals(original), true);
+}
+
 // Os dois compiladores geram os mesmos bytes para os dois sistemas, inclusive deles mesmos.
 if (wine) {
   const itself = join(folder, "compilador.ty");

@@ -172,18 +172,24 @@ function nameBefore(m: ref readonly u64[], s: ref readonly u8[], a: u64, b: u64)
   return length < other;
 }
 
-// The names of the errors of a mask, in alphabetical order.
+// The error of a mask that comes after the name last (0: the first), in alphabetical order.
+function nextError(m: ref readonly u64[], s: ref readonly u8[], errors: u64, last: u64): u64 {
+  let next: u64 = 0;
+  for (let name: u64 = m[G_NAME_COUNT]; name > 0; name--) {
+    const error: u64 = errorNumber(m, name);
+    if (error !== 0 && (errors >> error & 1) !== 0 && (last === 0 || nameBefore(m, s, last, name))
+      && (next === 0 || nameBefore(m, s, name, next))) {
+      next = name;
+    }
+  }
+  return next;
+}
+
+// The names of the errors of a mask.
 function sayErrors(m: ref u64[], r: ref u8[], s: ref readonly u8[], errors: u64): void {
   let last: u64 = 0;
   while (true) {
-    let next: u64 = 0;
-    for (let name: u64 = m[G_NAME_COUNT]; name > 0; name--) {
-      const error: u64 = errorNumber(m, name);
-      if (error !== 0 && (errors >> error & 1) !== 0 && (last === 0 || nameBefore(m, s, last, name))
-        && (next === 0 || nameBefore(m, s, name, next))) {
-        next = name;
-      }
-    }
+    const next: u64 = nextError(m, s, errors, last);
     if (next === 0) {
       return;
     }
@@ -197,13 +203,22 @@ function sayErrors(m: ref u64[], r: ref u8[], s: ref readonly u8[], errors: u64)
 
 // In alphabetical order.
 const EFFECTS: string = "cpu.sse42 fs.read fs.write io.err io.in io.out os.args process.run ";
+const EFFECT_COUNT: u64 = 8;
+
+function effectAt(order: u64): u64 {
+  if (order === 0) { return USES_SSE42; }
+  if (order === 1) { return USES_READ; }
+  if (order === 2) { return USES_WRITE; }
+  if (order === 3) { return USES_ERR; }
+  if (order === 4) { return USES_IN; }
+  if (order === 5) { return USES_OUT; }
+  return order === 6 ? USES_ARGS : USES_RUN;
+}
 
 function sayEffects(m: ref u64[], r: ref u8[], effects: u64): void {
   let found: boolean = false;
-  for (let i: u64 = 0; i < 8; i++) {
-    const effect: u64 = i === 0 ? USES_SSE42 : i === 1 ? USES_READ : i === 2 ? USES_WRITE : i === 3 ? USES_ERR
-      : i === 4 ? USES_IN : i === 5 ? USES_OUT : i === 6 ? USES_ARGS : USES_RUN;
-    if ((effects & effect) !== 0) {
+  for (let i: u64 = 0; i < EFFECT_COUNT; i++) {
+    if ((effects & effectAt(i)) !== 0) {
       say(ref m, ref r, found ? ", `" : "`");
       sayWord(ref m, ref r, EFFECTS, i);
       say(ref m, ref r, "`");
@@ -383,11 +398,128 @@ function copyPart(from: ref readonly u8[], start: u64, length: u64): own u8[] th
   return part;
 }
 
+// ================================================================ signatures
+
+// Text of the source as it is, of any length.
+function sayPart(m: ref u64[], r: ref u8[], s: ref readonly u8[], pos: u64, length: u64): void {
+  for (let i: u64 = 0; i < length; i++) {
+    emit1(ref m, ref r, s[pos + i]);
+  }
+}
+
+// Whether a space goes between two tokens of a signature.
+function spaced(before: u64, kind: u64): boolean {
+  if (before === P_LPAREN || before === P_LBRACKET) {
+    return false;
+  }
+  if (kind === P_LPAREN) {
+    return before !== K_NAME;
+  }
+  return kind !== P_RPAREN && kind !== P_LBRACKET && kind !== P_RBRACKET && kind !== P_COMMA && kind !== P_COLON;
+}
+
+// The names of a function's errors: joined by bars, or a list in JSON.
+function sayThrows(m: ref u64[], r: ref u8[], s: ref readonly u8[], names: ref readonly u64[], errors: u64, json: boolean): void {
+  let found: boolean = false;
+  for (let i: usize = 0; i < names.length && names[i] !== 0; i++) {
+    if ((errors >> errorNumber(m, names[i]) & 1) !== 0) {
+      say(ref m, ref r, json ? found ? ",\"" : "\"" : found ? " | " : " throws ");
+      const entry: u64 = m[G_NAMES] + names[i] * NM_SIZE;
+      const pos: u64 = m[entry + NM_POS];
+      const length: u64 = m[entry + NM_LEN];
+      sayPart(ref m, ref r, s, pos, length);
+      say(ref m, ref r, json ? "\"" : "");
+      found = true;
+    }
+  }
+}
+
+function sayUses(m: ref u64[], r: ref u8[], effects: u64, json: boolean): void {
+  let found: boolean = false;
+  for (let i: u64 = 0; i < EFFECT_COUNT; i++) {
+    if ((effects & effectAt(i)) !== 0) {
+      say(ref m, ref r, json ? found ? ",\"" : "\"" : found ? ", " : " uses ");
+      sayWord(ref m, ref r, EFFECTS, i);
+      say(ref m, ref r, json ? "\"" : "");
+      found = true;
+    }
+  }
+}
+
+// The function up to its body, with every error and effect. What it declares comes from its own
+// tokens, so any type is written as in the source.
+function saySignature(m: ref u64[], r: ref u8[], s: ref readonly u8[], names: ref readonly u64[], f: u64): void {
+  let before: u64 = P_LPAREN;
+  for (let token: u64 = m[f + F_FIRST]; token !== m[f + F_LAST]; token += T_SIZE) {
+    const kind: u64 = m[token];
+    if (spaced(before, kind)) {
+      say(ref m, ref r, " ");
+    }
+    const pos: u64 = m[token + T_POS];
+    const length: u64 = m[token + T_LEN];
+    sayPart(ref m, ref r, s, pos, length);
+    before = kind;
+  }
+  const errors: u64 = m[f + F_THROWS];
+  sayThrows(ref m, ref r, s, names, errors, false);
+  const effects: u64 = m[f + F_USES];
+  sayUses(ref m, ref r, effects, false);
+}
+
+function sayFunction(m: ref u64[], r: ref u8[], s: ref readonly u8[], names: ref readonly u64[], f: u64, json: boolean): void {
+  const at: u64 = m[m[f + F_FIRST] + T_AT];
+  if (!json) {
+    sayPlace(ref m, ref r, s, at, false);
+    say(ref m, ref r, ": ");
+    saySignature(ref m, ref r, s, names, f);
+    say(ref m, ref r, "\n");
+    return;
+  }
+  say(ref m, ref r, "{\"function\":\"");
+  const entry: u64 = m[G_NAMES] + m[f + F_NAME] * NM_SIZE;
+  const pos: u64 = m[entry + NM_POS];
+  const length: u64 = m[entry + NM_LEN];
+  sayPart(ref m, ref r, s, pos, length);
+  say(ref m, ref r, "\",\"at\":\"");
+  sayPlace(ref m, ref r, s, at, true);
+  say(ref m, ref r, "\",\"signature\":\"");
+  saySignature(ref m, ref r, s, names, f);
+  say(ref m, ref r, "\",\"throws\":[");
+  const errors: u64 = m[f + F_THROWS];
+  sayThrows(ref m, ref r, s, names, errors, true);
+  say(ref m, ref r, "],\"uses\":[");
+  const effects: u64 = m[f + F_USES];
+  sayUses(ref m, ref r, effects, true);
+  say(ref m, ref r, "],\"deduced\":[");
+  const hidesThrows: boolean = errors !== 0 && m[f + F_HAS_THROWS] === 0;
+  const hidesUses: boolean = effects !== 0 && m[f + F_HAS_USES] === 0;
+  say(ref m, ref r, hidesThrows ? hidesUses ? "\"throws\",\"uses\"" : "\"throws\"" : hidesUses ? "\"uses\"" : "");
+  say(ref m, ref r, "]}\n");
+}
+
+function writeSignatures(m: ref u64[], s: ref readonly u8[], json: boolean): void throws OutOfMemory uses io.out {
+  const names: own u64[] = try alloc<u64>(LAST_ERROR + 1); // in alphabetical order
+  let last: u64 = nextError(m, s, ~u64(0), 0);
+  for (let i: u64 = 0; last !== 0; i++) {
+    names[i] = last;
+    last = nextError(m, s, ~u64(0), last);
+  }
+  // One function has at most: its tokens, each with a space, and the names of the errors twice.
+  const r: own u8[] = try alloc<u8>(s.length * 5 + MAX_PATH * 6 + 4096);
+  for (let f: u64 = m[G_FUNCTIONS]; f !== 0; f = m[f + F_NEXT]) {
+    m[G_POS] = 0;
+    sayFunction(ref m, ref r, s, names, f, json);
+    const line: own u8[] = try copyPart(r, 0, m[G_POS]);
+    writeOutput(line);
+  }
+}
+
 // ================================================================ command
 
 const COMMAND_CHECK: u64 = 0;
 const COMMAND_BUILD: u64 = 1;
 const COMMAND_RUN: u64 = 2;
+const COMMAND_SIGNATURES: u64 = 3;
 
 // What the command line asks for: words of one array.
 const A_COMMAND: u64 = 0;
@@ -432,6 +564,8 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
     o[A_COMMAND] = COMMAND_BUILD;
   } else if (argumentIs(a, 0, "run")) {
     o[A_COMMAND] = COMMAND_RUN;
+  } else if (argumentIs(a, 0, "signatures")) {
+    o[A_COMMAND] = COMMAND_SIGNATURES;
   } else {
     return false;
   }
@@ -446,7 +580,7 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
     if (argumentIs(a, at, "--json") && command !== COMMAND_RUN) {
       o[A_JSON] = 1;
       at = next;
-    } else if (argumentIs(a, at, "--debug-alloc") && command !== COMMAND_CHECK) {
+    } else if (argumentIs(a, at, "--debug-alloc") && (command === COMMAND_BUILD || command === COMMAND_RUN)) {
       o[A_DEBUG] = 1;
       at = next;
     } else if (argumentIs(a, at, "-o") && hasValue) {
@@ -487,7 +621,7 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
 }
 
 function usage(): void uses io.err {
-  writeError("types0 check file.ty [--json]\ntypes0 build file.ty -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes0 run   file.ty [--debug-alloc]\n");
+  writeError("types0 check file.ty [--json]\ntypes0 build file.ty -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes0 run   file.ty [--debug-alloc]\ntypes0 signatures file.ty [--json]\n");
 }
 
 function fileError(what: string, path: ref readonly u8[]): void uses io.err {
@@ -591,6 +725,10 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
           reportLimit(m[G_LIMIT]);
           return running ? 104 : 3;
       }
+    }
+    if (command === COMMAND_SIGNATURES) {
+      try writeSignatures(ref m, s, o[A_JSON] === 1);
+      return 0;
     }
     if (command === COMMAND_CHECK) {
       return 0;

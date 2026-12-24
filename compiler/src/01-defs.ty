@@ -318,7 +318,9 @@ const F_TOKEN: u64 = 22; // raw: first token of the body
 const F_RESULT_REG: u64 = 23;
 const F_HOST_ERROR: u64 = 24; // host function: the error it throws, or 0
 const F_EXTENDED: u64 = 25; // raw: 1 when the result is known to be zero-extended
-const F_SIZE: u64 = 26;
+const F_FIRST: u64 = 26; // first token, and the one after the type of the result
+const F_LAST: u64 = 27;
+const F_SIZE: u64 = 28;
 
 // one call, for the deduction of throws and uses
 const C_NEXT: u64 = 0;

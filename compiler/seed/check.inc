@@ -1247,6 +1247,11 @@ ck_call:
         mov     rcx, [rcx+NM.sym]
         test    rcx, rcx
         jz      .unknown
+        push    rcx
+        call    find_local              ; a variable can hide the function
+        test    rcx, rcx
+        pop     rcx
+        jnz     .notvalue
         cmp     dword [rcx+S.kind], SY_FUNC
         jne     .notvalue
         push    r12

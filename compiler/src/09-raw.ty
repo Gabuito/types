@@ -27,10 +27,13 @@ function generateRaw(m: ref u64[], c: ref u8[], f: u64): void throws Rejected | 
   m[G_TOKEN] = m[f + F_TOKEN];
   while (peek(m) !== P_RBRACE) {
     try room(ref m, c);
+    const start: u64 = m[G_TOKEN];
+    const line: u64 = m[start + T_AT] >> 32;
+    const labels: boolean = peekNext(m) === P_COLON;
     if (peek(m) !== K_NAME) {
       try rejectToken(ref m, 701, "found %1k, expected an instruction or a label", 0);
     }
-    if (peekNext(m) === P_COLON) {
+    if (labels) {
       const label: u64 = try rawLabel(ref m);
       if (m[m[G_LABELS] + label] !== 0) {
         try rejectToken(ref m, 701, "the label %1k already exists", 0);
@@ -39,11 +42,19 @@ function generateRaw(m: ref u64[], c: ref u8[], f: u64): void throws Rejected | 
       advance(ref m);
       advance(ref m);
     } else {
-      const line: u64 = m[m[G_TOKEN] + T_AT] >> 32;
       try rawInstruction(ref m, ref c, f);
-      if (peek(m) !== P_RBRACE && m[m[G_TOKEN] + T_AT] >> 32 === line) { // one per line
-        try rejectToken(ref m, 701, "found %1k, expected a new line: each instruction takes one", 0);
+    }
+    // one per line, and in one line
+    const next: u64 = m[G_TOKEN];
+    for (let token: u64 = start; token < next; token += T_SIZE) {
+      if (m[token + T_AT] >> 32 !== line) {
+        m[G_TOKEN] = token;
+        try rejectToken(ref m, 701, "found %1k in a new line, expected it in the line of what comes before it", 0);
       }
+    }
+    if (peek(m) !== P_RBRACE && m[next + T_AT] >> 32 === line) {
+      try rejectToken(ref m, 701, labels ? "found %1k, expected a new line: each label takes one"
+        : "found %1k, expected a new line: each instruction takes one", 0);
     }
   }
   for (let label: u64 = m[G_RAW_LABELS]; label !== 0; label = m[label + V_NEXT]) {

@@ -598,3 +598,99 @@ function f(ref a: u8[], n: u8): void { a.push(§ref n); }
 === T0418 marca em toFixed
 function f(a: f64, n: usize): string { return a.toFixed(§ref n); }
 --- `toFixed` does not change `n`, so the call must not say `ref`
+=== T0411 a chamada que dá o vetor consome antes do valor
+function make(a: own u8[]): u8[] { free(a); return [0]; }
+function f(): void throws OutOfMemory { const a = try alloc<u8>(4); make(a)[0] = §a[0]; }
+--- `a` was moved to another owner on line 2
+--- 2:74 `a` is moved here
+=== T0411 a chamada que dá o vetor consome antes do índice
+function make(a: own u8[]): u8[] { free(a); return [0]; }
+function f(): void throws OutOfMemory { const a = try alloc<u8>(4); make(a)[§a.length] = 1; }
+--- `a` was moved to another owner on line 2
+--- 2:74 `a` is moved here
+=== T0411 a chamada que dá o vetor consome antes do valor, com soma
+function make(a: own u8[]): u8[] { free(a); return [0]; }
+function f(): void throws OutOfMemory { const a = try alloc<u8>(4); make(a)[0] += §a[0]; }
+--- `a` was moved to another owner on line 2
+--- 2:74 `a` is moved here
+=== T0411 a chamada que dá o objeto consome antes do valor
+interface P { age: u8; }
+function make(a: own u8[]): P { free(a); return { age: 0 }; }
+function f(): void throws OutOfMemory { const a = try alloc<u8>(4); make(a).age = §a[0]; }
+--- `a` was moved to another owner on line 3
+--- 3:74 `a` is moved here
+=== T0411 a chamada que dá o vetor de vetores consome antes do valor
+function make(a: own u8[]): u8[][] { free(a); return [[0]]; }
+function f(): void throws OutOfMemory { const a = try alloc<u8>(4); make(a)[0][0] = §a[0]; }
+--- `a` was moved to another owner on line 2
+--- 2:74 `a` is moved here
+=== T0412 o passo do for vê o que foi liberado antes do laço
+function f(a: own u8[]): void { free(a); for (let i: usize = 0; i < 4; i += §a.length) { } }
+--- `a` was freed on line 1
+--- 1:38 `a` is freed here
+=== T0203 elemento de parâmetro que passou por checked
+interface P { age: u8; }
+function f(all: P[], i: usize): void throws Overflow { const p = try checked(all[i + 0]); §p.age = 9; }
+--- `p` comes from a parameter without `ref`, so it can only be read
+--- 2:62 `p` is declared here
+=== T0203 checked na própria escrita, com correção
+interface P { age: u8; }
+function f(all: P[], i: usize): void throws Overflow { (try checked(§all[i + 0])).age = 9; }
+--- `all` is a parameter without `ref` before its name, so it can only be read
+--- 2:12 `all` is declared here
+=== T0203 checked dentro de uma escolha
+interface P { age: u8; }
+function f(all: P[], q: P, i: usize): void throws Overflow { let p: P = { age: 1 }; p = i === 0 ? { age: 2 } : try checked(all[i + 0]); §p.age = 9; }
+--- `p` comes from a parameter without `ref`, so it can only be read
+--- 2:66 `p` is declared here
+=== T0203 checked no vetor de um for...of
+interface P { age: u8; }
+function f(all: P[][], i: usize): void throws Overflow { for (const p of try checked(all[i + 0])) { §p.age = 9; } }
+--- `p` comes from a parameter without `ref`, so it can only be read
+--- 2:69 `p` is declared here
+=== T0203 checked passado com ref
+interface P { age: u8; }
+function g(ref p: P): void { p.age = 1; }
+function f(all: P[], i: usize): void throws Overflow { const p = try checked(all[i + 0]); g(ref §p); }
+--- `p` comes from a parameter without `ref`, so it can only be read
+--- 3:62 `p` is declared here
+=== T0203 só o segundo lado de ?? é só de leitura, com correção
+interface P { age: u8; }
+function f(ref r: P | null, p: P): void { (r ?? §p).age = 1; }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 2:29 `p` is declared here
+=== T0203 só um lado da escolha é só de leitura, com correção
+interface P { age: u8; }
+function f(ref r: P, p: P, c: boolean): void { (c ? r : §p).age = 1; }
+--- `p` is a parameter without `ref` before its name, so it can only be read
+--- 2:22 `p` is declared here
+=== T0303 hexadecimal além do maior f64
+const a: f64 = §0x10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000;
+--- `0x10000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000` is too large for `f64`
+=== T0303 hexadecimal de 65 bits em inteiro
+const a: u64 = §0x10000000000000000;
+--- `0x10000000000000000` does not fit in `u64` (0 to 18446744073709551615)
+=== T0303 expoente enorme
+const a: f64 = §0.00001e1000000;
+--- `0.00001e1000000` is too large for `f64`
+=== T0201 a variável esconde a função predefinida
+function f(): u32 { const args: u32 = 5; §args(); return args; }
+--- `args` is a variable here, not a function
+=== T0302 parse do programa não recebe tipo
+function parse(x: u8): u8 { return x; }
+function f(): u8 { return §parse<u32>(5); }
+--- `parse` is a function of this program, so it takes no type
+=== T0302 o sinal vem depois do método
+export function main(): void uses io.out { print(§-1.5.toFixed(2)); }
+--- the operator `-` does not exist for `string`
+=== T0304 método em número sem tipo
+function f(): void { const a = §5.5.length; }
+--- nothing here tells the type of this number: convert it, as in `u32(1)`
+=== T0311 length em interface sem esse campo
+interface P { age: u8; }
+function f(p: P): u8 { return p.§length; }
+--- `P` has no field `length`
+=== T0102 ref antes de escolha sem elemento
+function g(ref a: u8[]): void { a.push(1); }
+function f(ref a: u8[], ref b: u8[], c: boolean): void { g(ref §(c ? a : b)); }
+--- found `(`, expected the name of a variable

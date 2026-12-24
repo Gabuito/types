@@ -2534,3 +2534,6 @@ function g(l: A<() => Item>, flag: boolean): void {
 }
 --- `k` comes from a parameter without `ref`, so it can only be read
 --- 10:19 `l` is stored here
+=== T0305 compare sem argumento
+function f(): void { const v = §compare(); }
+--- `compare` takes 2 arguments, found 0

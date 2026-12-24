@@ -239,6 +239,9 @@ function f(a: u32, b: u8): void { const v = Math.§min(a, b); }
 === T0302 Math.abs de texto
 function f(a: string): void { const v = Math.abs(§a); }
 --- found `string`, expected a number
+=== T0305 função de Math sem argumento
+function f(): void { const v = Math.§abs(); }
+--- `abs` takes 1 argument, found 0
 === T0302 objeto em modelo de texto
 function f(a: u8[]): string { return `${§a}`; }
 --- found `u8[]`, expected a number, `boolean` or `string`

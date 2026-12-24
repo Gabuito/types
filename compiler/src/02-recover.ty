@@ -183,6 +183,11 @@ function keepParsed(ref m: Compiler, start: u64): void {
     m.silent = m.silent || m.tokens[token].kind === K_BAD;
   }
   m.silent = m.silent || isPastBreak(m);
+  for (let token: u64 = start; m.tokens[token].kind === K_NAME || m.tokens[token].kind > KEYWORD; token += 1) {
+    if (m.tokens[token].value === m.blamed && !isSuspect(m, m.blamed, m.module)) { // this is the error of the declaration itself
+      m.blamed = 0;
+    }
+  }
   keepRejection(ref m);
 }
 
@@ -190,7 +195,7 @@ function keepParsed(ref m: Compiler, start: u64): void {
 function skipDeclaration(ref m: Compiler, start: u64): void {
   keepParsed(ref m, start);
   m.modules[m.module].isPartial = true;
-  m.bindings = null;
+  release(ref m, null);
   m.locals = null;
   m.depth = 0;
   m.height = 0;

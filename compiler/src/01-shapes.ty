@@ -59,7 +59,7 @@ interface Token {
   len: u64;
   flag: u64; // integer: 1 = does not fit in 64 bits; string: its first byte
   value: u64; // integer, f64 bits, name number, or offset of the text of a string
-  f64: u64; // integer read as f64; string: length
+  f64: u64; // integer read as f64; string: length; name: the number of the word that is written there
 }
 
 function blankToken(): Token {
@@ -175,11 +175,13 @@ interface Func {
   type: u64; // type of those values, or 0
   isDefault: boolean; // literal: its result is i32 if it only returns numbers without a type
   thrown: Node | null; // names after throws
-  checked: boolean; // its body was checked
+  checked: boolean; // its body was checked, or is being checked
   sound: boolean; // the checker reached the end of its body
   failed: boolean; // something in it has an error, so it may do more than what is known
   vague: boolean; // its throws or uses have an error, so nobody knows what they declare
   unsure: boolean; // the same as failed, because of what it calls
+  finished: boolean; // it was, to the end
+  followed: boolean; // checkLater went through what it calls
 }
 
 function blankFunc(): Func {
@@ -244,6 +246,8 @@ function blankFunc(): Func {
     failed: false,
     vague: false,
     unsure: false,
+    finished: false,
+    followed: false,
   };
 }
 
@@ -1002,6 +1006,7 @@ interface Compiler {
   errorNames: u64[]; // by the number of the error
   block: u64; // number of the innermost try around what is being checked, or 0
   blockCount: u64;
+  passed: u64; // exports of names from other modules, in all of them
   blockThrown: u64; // what it throws, without what its calls do
   thrownHere: u64; // flow: all that leaves the function until here
   catches: u64; // name of a catch that some case uses, or 0
@@ -1167,6 +1172,7 @@ function blankCompiler(): Compiler {
     errorNames: new Array<u64>(usize(LAST_ERROR + 1)).fill(0),
     block: 0,
     blockCount: 0,
+    passed: 0,
     blockThrown: 0,
     thrownHere: 0,
     catches: 0,

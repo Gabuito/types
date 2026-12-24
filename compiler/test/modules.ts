@@ -6,7 +6,7 @@
 // Depois, confere atalhos do sistema, que o caminho da máquina não entra no binário, e que arquivos
 // estragados ao acaso nunca derrubam o compilador.
 // Uso: node compiler/test/modules.ts [--wine] [--show] [--seed N] [--count N]
-import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { applyFix, compiler, exe, windows, wine, workFolder, type Report } from "./system.ts";
@@ -116,6 +116,28 @@ if (!windows) {
   expect("atalho para nada", outcome(["check"], at).slice(0, 25), "1 src/b.ty:1:19: T0204 mo");
   writeFileSync(join(at, "src/b.ty"), 'import { n } from "./outside/n.ty";\nexport function b(): u32 { return n; }\n');
   expect("atalho para fora do projeto", outcome(["check"], at), '1 src/b.ty:1:19: T0204 module_not_found: `./outside/n.ty` is outside of the folder of `types.json`\n');
+}
+
+// A saída não apaga o que o compilador leu, seja qual for o caminho até lá.
+{
+  const at = join(folder, "saída");
+  write(at, program);
+  const files = [...program].map(([name]) => name);
+  const others = ["./types.json", "src/../types.json", join(at, "types.json"), "src/main.ty", "src/lib/../b.ty", "./src/lib/n.ty"];
+  if (windows) others.push("TYPES.JSON", "Src\\Main.TY", "src\\lib\\N.ty");
+  linkSync(join(at, "src/lib/n.ty"), join(at, "outro-nome"));
+  others.push("outro-nome");
+  if (!windows) {
+    symlinkSync("src/b.ty", join(at, "atalho"));
+    symlinkSync("src/lib", join(at, "pasta"));
+    others.push("atalho", "pasta/a.ty");
+  }
+  for (const output of others) {
+    expect(`build -o ${output.replace(at, "PROJETO")}`, outcome(["build", "-o", output], at), "2 types: the output cannot be one of the files of the program\n");
+    for (const name of files) expect(`${name} depois de build -o ${output.replace(at, "PROJETO")}`, readFileSync(join(at, name), "utf8"), program.get(name));
+  }
+  writeFileSync(join(at, "src/unused.ty"), "um arquivo que o programa não importa\n");
+  expect("build -o em outro arquivo", outcome(["build", "-o", "src/unused.ty"], at), "0 ");
 }
 
 // Arquivos estragados: uma resposta, nunca uma queda. Sorteia um caso e troca, tira ou repete trechos.

@@ -742,6 +742,385 @@ export function b(): void throws Bad { throw new Bad(); }
 --- T0511 this brings another error called `Bad`, which is not the one that is already here: catch one of them in a function that throws an error with another name
 related b.ty:1:14 `Bad` is declared here
 also a.ty:1:14 `Bad` is declared here
+=== import com as troca dois nomes que também são campos
+//// main.ty
+import { a as b, b as a } from "./b.ty";
+interface Pair { a: u32; b: u32; }
+export function main(): void uses io.out {
+  const p: Pair = { a: 10, b: 20 };
+  print(p.a);
+  const { a: first, b: second } = p;
+  print(`${first} ${second} ${a} ${b}`);
+  const q: Pair = { a, b };
+  print(`${q.a} ${q.b}`);
+}
+//// b.ty
+export const a: u32 = 1;
+export const b: u32 = 2;
+--- 0
+10
+10 20 2 1
+2 1
+=== import com as e o nome de um campo
+//// main.ty
+import { secret as x, a as y, kind as tag, Cor as id, Box } from "./b.ty";
+interface Point { x: u32; id: u32; y: u32; }
+type Shape = { readonly tag: "circle"; radius: f64 } | { readonly tag: "square"; side: f64 };
+function area(s: Shape): f64 {
+  switch (s.tag) { case "circle": return s.radius; case "square": return s.side; }
+}
+export function main(): void uses io.out {
+  const p: Point = { x: 5, id: 6, y };
+  const box: Box = { secret: 42 };
+  const c: id = { red: 9 };
+  p.x += x;
+  print(`${p.x} ${p.id} ${p.y} ${box.secret} ${c.red} ${tag} ${area({ tag: "square", side: 2.0 })}`);
+  const { x: one, y: two } = p;
+  print(`${one} ${two}`);
+}
+//// b.ty
+export const secret: u32 = 1;
+export const a: u32 = 2;
+export const kind: u32 = 3;
+export interface Cor { red: u32; }
+export interface Box { secret: u32; }
+--- 0
+6 6 2 42 9 3 2
+6 2
+=== T0311 o campo que import com as não muda
+//// main.ty
+import { secret as x, Box } from "./b.ty";
+export function main(): void uses io.out {
+  const box: Box = { §x: 42 };
+  print(box.secret + x);
+}
+//// b.ty
+export const secret: u32 = 1;
+export interface Box { secret: u32; }
+--- T0311 `Box` has no field `x`
+=== import com as dá o nome de palavras da linguagem
+//// main.ty
+import { foo as of, foo as io, bar as parse, three as from, three as type, three as as, three as uses2, foo as kind } from "./b.ty";
+class Bad extends Error { }
+type Num = u32;
+export function main(): void uses io.out {
+  const list: u32[] = [1, 2];
+  for (const n of list) { print(n + from + type + as); }
+  print(of() + io() + kind());
+  parse();
+  try { throw new Bad(); } catch (e) { switch (e.kind) { case "Bad": print("bad"); break; } }
+  const a: Num = 1;
+  print(a);
+}
+//// b.ty
+export const three: u32 = 3;
+export function foo(): u32 { return 7; }
+export function bar(): void uses io.out { print("bar"); }
+--- 0
+10
+11
+21
+bar
+bad
+1
+=== import com as e um parâmetro de tipo
+//// main.ty
+import { parse as T, three as K } from "./b.ty";
+function make<T extends Numeric>(x: u8): T { return T(x); }
+function same<K extends Key>(a: K, b: K): boolean { return a === b; }
+export function main(): void uses io.out {
+  print(make<f64>(3));
+  print(same(K, 3));
+  print(T("a"));
+}
+//// b.ty
+export const three: u32 = 3;
+export function parse(text: string): usize { return text.length; }
+--- 0
+3
+true
+1
+=== T0102 type com outro nome não é a palavra type
+//// main.ty
+import { type as alias } from "./b.ty";
+§alias Num = u32;
+export function main(): void { alias(); }
+//// b.ty
+export function type(): void { }
+--- T0102 found `alias`, expected `import`, a function, `const`, `class`, `interface` or `type`
+=== T0102 of com outro nome não é a palavra of
+//// main.ty
+import { of as inside } from "./b.ty";
+export function main(): void uses io.out {
+  for (const n §inside [1, 2]) { print(n); }
+  inside();
+}
+//// b.ty
+export function of(): void { }
+--- T0102 found `inside`, expected `=`
+=== T0201 io com outro nome não é um efeito
+//// main.ty
+import { io as screen } from "./b.ty";
+export function main(): void uses §screen.out { screen(); }
+//// b.ty
+export function io(): void { }
+--- T0201 there is no effect `screen.out`
+=== T0102 Map com outro nome não é a coleção
+//// main.ty
+import { Map as Dict } from "./b.ty";
+export function main(): void {
+  const n: u32 = Dict;
+  const m = new §Dict<string, u32>();
+}
+//// b.ty
+export const Map: u32 = 1;
+--- T0102 found `Dict`, expected `Array`
+=== T0302 um limite com outro nome não é um limite
+//// main.ty
+import { Key as K } from "./b.ty";
+function f<T extends §K>(a: T): void { }
+export function main(): void { f(1); }
+//// b.ty
+export interface Key { a: u32; }
+--- T0302 `K` is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Error`, `Effect` or fields, as in `{ id: u32 }`
+=== constantes chamadas Map e Set
+//// main.ty
+import { x, Set } from "./b.ty";
+const Map: u32 = 1;
+export function main(): void uses io.out {
+  const m = new Map<string, u32>();
+  m.set("a", 5);
+  const s: Set<u32> = new Set<u32>([x, x]);
+  const n: Map<string, u32> = m;
+  print(`${Map + x} ${m.get("a") ?? 0} ${s.size} ${Set} ${n.size}`);
+}
+//// b.ty
+export const x: u32 = 1;
+export const Set: u32 = 8;
+--- 0
+2 5 1 8 1
+=== tipos com o nome do que é predefinido
+//// main.ty
+import { parse, compare } from "./b.ty";
+interface Math { a: u32; }
+interface args { b: u32; }
+class checked extends Error { }
+export function main(): void uses io.out, os.args {
+  const m: Math = { a: 2 };
+  const p: parse = { c: 3 };
+  const q: args = { b: 4 };
+  const r: compare = { d: 5 };
+  print(`${m.a} ${p.c} ${q.b} ${r.d} ${Math.max(f64(1.5), 2.5)} ${args().length} ${parse<u32>("12") ?? 0} ${compare(u32(1), 2)}`);
+  const f: () => string[] uses os.args = args;
+  print(f().length);
+}
+//// b.ty
+export interface parse { c: u32; }
+export interface compare { d: u32; }
+--- 0
+2 3 4 5 2.5 0 12 -1
+0
+=== saída em cima do types.json
+$ build -o types.json
+//// types.json
+{ "name": "a", "version": "0.1.0", "main": "main.ty", "effects": [] }
+//// main.ty
+export function main(): void { }
+--- 2
+types: the output cannot be one of the files of the program
+=== saída em cima do types.json, por outro caminho
+$ build -o lib/../types.json
+//// types.json
+{ "name": "a", "version": "0.1.0", "main": "main.ty", "effects": [] }
+//// main.ty
+import { a } from "./lib/a.ty";
+export function main(): void { a(); }
+//// lib/a.ty
+export function a(): void { }
+--- 2
+types: the output cannot be one of the files of the program
+=== saída em cima do programa, sem nenhum import
+$ build main.ty -o ./main.ty
+//// main.ty
+export function main(): void { }
+--- 2
+types: the output cannot be one of the files of the program
+=== case "Bad" com um literal que lança outro Bad
+//// main.ty
+import { Bad as ABad } from "./a.ty";
+import { fail } from "./b.ty";
+export function main(): void uses io.out {
+  try {
+    const never = () => { throw new ABad({ a: 1 }); };
+    try fail();
+  } catch (e) { switch (e.kind) { case "Bad": print(e.b); break; } }
+}
+//// a.ty
+export class Bad extends Error { readonly a: u32; }
+//// b.ty
+export class Bad extends Error { readonly b: u32; }
+export function fail(): void throws Bad { throw new Bad({ b: 4 }); }
+--- 0
+4
+=== case "Bad" com o erro que vem de duas chamadas depois
+//// main.ty
+import { Bad as ABad } from "./a.ty";
+class Bad extends Error { readonly b: u32; }
+function f(): void uses io.out {
+  try { try g(1); } catch (e) { switch (e.kind) { case "Bad": print(e.b); break; } }
+}
+function g(n: u32): void { try h(n); }
+function h(n: u32): void {
+  try { throw new ABad({ a: 1 }); } catch (e) { switch (e.kind) { case "Bad": break; } }
+  if (n === 1) { throw new Bad({ b: 4 }); }
+}
+export function main(): void uses io.out { f(); }
+//// a.ty
+export class Bad extends Error { readonly a: u32; }
+--- 0
+4
+=== case "Bad" em uma função que chama a si mesma
+//// main.ty
+import { Bad as ABad } from "./a.ty";
+class Bad extends Error { readonly b: u32; }
+function f(n: u32): void uses io.out {
+  if (n > 0) {
+    try { try f(n - 1); } catch (e) { switch (e.kind) { case "Bad": print(e.b); break; } }
+    return;
+  }
+  throw new Bad({ b: 4 });
+}
+export function main(): void uses io.out {
+  try { try f(0); } catch (e) { switch (e.kind) { case "Bad": print(e.b + 1); break; } }
+  try { try f(1); } catch (e) { switch (e.kind) { case "Bad": break; } }
+  try { throw new ABad({ a: 1 }); } catch (e) { switch (e.kind) { case "Bad": print(e.a); break; } }
+}
+//// a.ty
+export class Bad extends Error { readonly a: u32; }
+--- 0
+5
+4
+1
+=== genérica que recebe um Bad e lança outro
+//// main.ty
+import { Bad as ABad, fa } from "./a.ty";
+class Bad extends Error { readonly b: u32; }
+function run<E extends Error>(f: () => void throws ABad | E): void throws Bad | E {
+  throw new Bad({ b: 6 });
+}
+export function main(): void uses io.out {
+  try { try run(fa); } catch (e) { switch (e.kind) { case "Bad": print(e.b); break; } }
+}
+//// a.ty
+export class Bad extends Error { readonly a: u32; }
+export function fa(): void throws Bad { throw new Bad({ a: 1 }); }
+--- 0
+6
+=== vírgula no fim dos parâmetros de um literal
+//// main.ty
+import { a, } from "./b.ty";
+export function main(): void uses io.out {
+  const f = (x: u32,) => x + a;
+  print(f(1,));
+  const list: u32[] = [1, 2];
+  print(list.map((x,): u32 => x * 2)[1]);
+}
+//// b.ty
+export const a: u32 = 2;
+--- 0
+3
+4
+=== limite predefinido com o nome de um tipo sem export
+//// main.ty
+import { same } from "./b.ty";
+export function main(): void uses io.out { print(same(u32(1), 1)); }
+//// b.ty
+interface Equal { a: u32; }
+export function same<T extends Equal>(a: T, b: T): boolean { return a === b; }
+export function main(): void { const e: Equal = { a: 1 }; }
+--- 0
+true
+=== reexportações em série, com mais passos do que arquivos
+//// main.ty
+import { a } from "./b.ty";
+export { d as c, b as a2 } from "./b.ty";
+export const e: u32 = 5;
+export function main(): void uses io.out { print(a); }
+//// b.ty
+export { c as b } from "./main.ty";
+export { e as d } from "./main.ty";
+export { a2 as a } from "./main.ty";
+--- 0
+5
+=== T0205 reexportações que não terminam
+//// main.ty
+import { §a } from "./b.ty";
+export { a as b } from "./b.ty";
+export function main(): void { }
+//// b.ty
+export { b as a } from "./main.ty";
+--- T0205 there is no `a` in `b.ty`
+=== T0201 constante chamada Overflow, com outro nome, não é um erro
+//// main.ty
+import { Overflow as Foo } from "./b.ty";
+function f(): void throws §Foo { }
+export function main(): void uses io.out { print(Foo); }
+//// b.ty
+export const Overflow: u32 = 1;
+--- T0201 there is no error `Foo`
+=== T0201 new com a constante chamada Overflow
+//// main.ty
+import { Overflow as Foo } from "./b.ty";
+export function main(): void uses io.out { print(Foo); throw new §Foo(); }
+//// b.ty
+export const Overflow: u32 = 1;
+--- T0201 there is no error `Foo`
+=== T0202 erro predefinido importado e declarado
+//// main.ty
+import { b } from "./b.ty";
+export class Overflow extends Error { }
+export function main(): void { b(); }
+//// b.ty
+import { Overflow } from "./main.ty";
+class §Overflow extends Error { }
+export function b(): void { }
+--- T0202 `Overflow` is already imported on line 1
+related b.ty:1:10 `Overflow` is imported here
+=== T0202 erro predefinido declarado duas vezes em outro arquivo
+//// main.ty
+import { b } from "./b.ty";
+export class Overflow extends Error { }
+export function main(): void { b(); }
+//// b.ty
+class Overflow extends Error { }
+class §Overflow extends Error { }
+export function b(): void { }
+--- T0202 `Overflow` is already declared on line 1
+related b.ty:1:7 `Overflow` is declared here
+=== T0205 tipo que um parâmetro só esconde depois
+//// main.ty
+import { f } from "./b.ty";
+export function main(): void { }
+//// b.ty
+interface U { b: u32; }
+export function f<T extends { readonly a: §U }, U>(a: T, b: U): void { }
+--- T0205 this is exported, so `U`, which it mentions, needs `export` too
+related b.ty:1:11 `U` is declared here
+fix ok
+=== T0302 parse de outro arquivo não recebe tipo
+//// main.ty
+import { parse } from "./b.ty";
+export function main(): void uses io.out { print(§parse<u32>(5)); }
+//// b.ty
+export function parse(x: u8): u8 { return x; }
+--- T0302 `parse` is a function of this program, so it takes no type
+=== T0302 um tipo de outro arquivo não é uma variável
+//// main.ty
+import { Point } from "./b.ty";
+export function main(): void uses io.out { print(§Point); }
+//// b.ty
+export interface Point { x: u8; }
+--- T0302 `Point` is not a variable
 === assinaturas de todos os arquivos
 $ signatures main.ty
 //// main.ty

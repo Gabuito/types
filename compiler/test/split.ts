@@ -2,18 +2,23 @@
 // reexportação, dá a mesma saída, os mesmos defeitos e as mesmas assinaturas que o arquivo único, e
 // um programa errado, o mesmo erro na mesma posição. Os programas são os dos outros testes e os dos
 // sorteios. Antes da divisão, toda função passa a declarar o que lança e usa, porque a que vai para
-// outro módulo é exportada. Um programa errado é um destes com uma palavra trocada, ou um dos casos
+// outro módulo é exportada. Um `as` pode dar a quem é importado o nome de um campo, de um campo curto,
+// de uma variável ou de um parâmetro do arquivo, que não muda com isso. Um programa errado é um destes com uma palavra trocada, ou um dos casos
 // de rejected*.txt.
-// Uso: node compiler/test/split.ts [--seed N] [--count N] [--wine] [--work PASTA]
+// Uso: node compiler/test/split.ts [--seed N] [--count N] [--wine] [--compiler ARQUIVO] [--work PASTA]
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { compiler, exe, root, wine, workFolder } from "./system.ts";
+import { compiler as built, exe, root, wine, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
-  options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "1000" }, wine: { type: "boolean", default: false }, work: { type: "string" } },
+  options: {
+    seed: { type: "string", default: "1" }, count: { type: "string", default: "1000" }, wine: { type: "boolean", default: false },
+    compiler: { type: "string", default: built }, work: { type: "string" },
+  },
 });
+const { compiler } = options;
 const folder = workFolder("split");
 const wanted = Number(options.count);
 
@@ -135,7 +140,54 @@ function declarationsOf(text: string): Declaration[] | null {
 type Module = { path: string; text: string; lines: number[] }; // lines: a linha do arquivo único, ou 0
 // declarations: as do arquivo único, na ordem em que o compilador as lê na divisão, porque de vários
 // erros ele mostra o primeiro.
-type Division = { modules: Module[]; aliases: Map<string, string>; declarations: Declaration[] };
+// isShifted: um campo curto virou `campo: Nome`, ou um nome mudou de tamanho; as colunas não se comparam.
+type Division = { modules: Module[]; aliases: Map<string, string>; declarations: Declaration[]; isShifted: boolean; renamed: number; collisions: number };
+
+type Use = "field" | "short" | "bound" | "free";
+// O que cada palavra é onde está escrita: um campo, um campo curto, um nome declarado ali ou o uso de um nome.
+const usesOf = new WeakMap<Declaration, Use[]>();
+function uses(one: Declaration): Use[] {
+  const known = usesOf.get(one);
+  if (known) return known;
+  const { tokens } = one;
+  const open: string[] = [];
+  const list = tokens.map(({ text }, i): Use => {
+    const [before, after] = [tokens[i - 1]?.text ?? "", tokens[i + 1]?.text ?? ""];
+    if ("([{".includes(text)) open.push(text);
+    if (")]}".includes(text)) open.pop();
+    const isColon = after === ":" || (after === "?" && tokens[i + 2]?.text === ":");
+    if (before === "." || before === "?.") return "field";
+    if (before === ":" && after === "=>") return "free"; // o tipo que um literal devolve
+    if (open.at(-1) === "{" && isColon && ["{", ",", ";", "}", "readonly"].includes(before)) return "field";
+    if (open.at(-1) === "{" && ["{", ","].includes(before) && [",", "}"].includes(after)) return "short";
+    if (["const", "let", "function", "class", "interface", "type"].includes(before) || (before === "<" && i === 3)) return "bound";
+    if (isColon && open.at(-1) === "(" && ["(", ",", "ref"].includes(before)) return "bound";
+    if (after === "=>" || (before === "(" && tokens[i - 2]?.text === "catch")) return "bound";
+    return "free";
+  });
+  usesOf.set(one, list);
+  return list;
+}
+
+const RESERVED = new Set("break case catch class const continue default else export extends false finally for function if import in interface let new null raw ref return switch throw true try type typeof undefined void while main".split(" "));
+// As palavras que o arquivo pode dar a um nome importado e que já são, nele, campos, campos curtos, variáveis
+// ou parâmetros: nada disso é um uso do nome importado.
+function collisionsWith(mine: Declaration[], name: string, isTaken: (word: string) => boolean): string[] {
+  const words = new Set<string>();
+  const refused = new Set<string>();
+  for (const one of mine) {
+    const list = uses(one);
+    const has = one.tokens.some((token, i) => token.text === name && list[i] !== "field");
+    if (one.tokens.some((token, i) => token.text === name && list[i] === "bound")) return [];
+    const bound = new Set(one.tokens.filter((_, i) => list[i] === "bound").map((token) => token.text));
+    one.tokens.forEach(({ text }, i) => {
+      if (!/^[A-Za-z_]/.test(text)) return;
+      if (list[i] === "field" || (!has && bound.has(text))) words.add(text);
+      else refused.add(text);
+    });
+  }
+  return [...words].filter((word) => word !== name && !refused.has(word) && !RESERVED.has(word) && !isTaken(word)).sort();
+}
 
 // Um nome que só aparece onde é o da declaração pode ter outro no arquivo.
 function canRename(declarations: Declaration[], name: string): boolean {
@@ -146,13 +198,20 @@ function canRename(declarations: Declaration[], name: string): boolean {
   }));
 }
 
-function divide(declarations: Declaration[], random: Random): Division {
+function divide(declarations: Declaration[], random: Random, isExact: boolean): Division {
   const count = Math.min(declarations.length, 2 + random.below(7));
   const paths = ["main.ty", ...Array.from({ length: count - 1 }, (_, i) => random.pick([`m${i}.ty`, `lib/m${i}.ty`, `lib/deep/m${i}.ty`]))];
   const home = new Map(declarations.map((one) => [one.name, one.name === "main" ? 0 : random.below(count)]));
   const all = new Set(declarations.map((one) => one.name));
   const taken = new Set(declarations.flatMap((one) => one.tokens.map((token) => token.text)));
   const aliases = new Map<string, string>();
+  // Dois arquivos podem dar o mesmo nome a coisas diferentes: todos os nomes ligados assim contam como um.
+  const alias = (as: string, name: string) => {
+    const root = (word: string): string => (aliases.has(word) ? root(aliases.get(word)!) : word);
+    if (root(as) !== root(name)) aliases.set(root(as), root(name));
+  };
+  let isShifted = false;
+  let collisions = 0;
   const exported: Map<string, number>[] = paths.map(() => new Map()); // reexportações: nome e de onde
   const imports: Map<string, { from: number; as: string }>[] = [];
 
@@ -169,12 +228,25 @@ function divide(declarations: Declaration[], random: Random): Division {
         from = through;
       }
       let as = name;
-      if (name.length > 2 && random.chance(25) && canRename(mine, name)) { // do mesmo tamanho, para as colunas não mudarem
+      // Quem muda de nome deixa de esconder o predefinido: a mensagem de parse e o erro Overflow são outros.
+      if ((isExact && name === "parse") || (name === "Overflow" && declarations.some((one) => one.name === name && one.kind === "const"))) {
+        list.set(name, { from, as });
+        continue;
+      }
+      const others = random.chance(40) ? collisionsWith(mine, name, (word) => mine.some((one) => one.name === word) || needs.has(word) || [...list.values()].some((one) => one.as === word)) : [];
+      const fitting = isExact ? others.filter((word) => word.length === name.length) : others;
+      const isShort = mine.some((one) => one.tokens.some((token, i) => token.text === name && uses(one)[i] === "short"));
+      if (fitting.length && !(isExact && isShort)) {
+        as = random.pick(fitting);
+        alias(as, name);
+        collisions++;
+        if (isShort || as.length !== name.length) isShifted = true;
+      } else if (name.length > 2 && random.chance(25) && canRename(mine, name)) { // do mesmo tamanho, para as colunas não mudarem
         const other = `${"QZXWKJ"[random.below(6)]}${"qzxwkj"[random.below(6)]}${name.slice(2)}`;
         if (!taken.has(other)) {
           as = other;
           taken.add(other);
-          aliases.set(other, name);
+          alias(other, name);
         }
       }
       list.set(name, { from, as });
@@ -218,9 +290,12 @@ function divide(declarations: Declaration[], random: Random): Division {
       if (home.get(one.name) !== here) continue;
       if (!one.exported) add("export", one);
       let part = one.text;
-      for (const { text: word, at } of [...one.tokens].reverse()) {
+      const list = uses(one);
+      for (let i = one.tokens.length - 1; i >= 0; i--) {
+        const { text: word, at } = one.tokens[i]!;
         const as = imports[here]!.get(word)?.as;
-        if (as !== undefined && as !== word) part = part.slice(0, at) + as + part.slice(at + word.length);
+        if (as === undefined || as === word || list[i] === "field") continue;
+        part = part.slice(0, at) + (list[i] === "short" ? `${word}: ${as}` : as) + part.slice(at + word.length);
       }
       add(" ".repeat(one.column) + part, one);
     }
@@ -236,7 +311,7 @@ function divide(declarations: Declaration[], random: Random): Division {
     return { ...one, line: places.get(one)! };
   });
   const modules = drafts.map(({ path, text, lines }): Module => ({ path, text, lines: Array.from(lines, (one) => (one ? places.get(one[0])! + one[1] : 0)) }));
-  return { modules, aliases, declarations: ordered };
+  return { modules, aliases, declarations: ordered, isShifted, renamed: imports.reduce((sum, list) => sum + [...list].filter(([name, { as }]) => as !== name).length, 0), collisions };
 }
 
 function write(at: string, modules: { path: string; text: string }[]): void {
@@ -245,7 +320,7 @@ function write(at: string, modules: { path: string; text: string }[]): void {
 }
 
 // As posições do programa dividido, como as do arquivo único.
-function whole(text: string, { modules, aliases }: Division): string {
+function whole(text: string, { modules }: Division): string {
   const lines = text.replace(/^((?:lib\/)?(?:deep\/)?\w+\.ty):.*$/gm, (all, here: string) => all.replace(/on line (\d+)(?: of ([\w/]+\.ty))?/g, (same, line: string, path?: string) => {
     const there = modules.find((one) => one.path === (path ?? here))?.lines[Number(line) - 1];
     return there ? `on line ${there}` : same;
@@ -254,17 +329,28 @@ function whole(text: string, { modules, aliases }: Division): string {
     const there = modules.find((one) => one.path === path)?.lines[Number(line) - 1];
     return there ? `main.ty:${there}:${column}` : all;
   });
-  return places.replace(/[A-Za-z_]\w*/g, (word) => aliases.get(word) ?? word);
+  return places;
+}
+
+// O que muda com a divisão fica igual nos dois lados: um nome e os outros dele, e, se elas mudaram, as colunas.
+function plain(text: string, { aliases, isShifted }: Division): string {
+  const root = (word: string): string => {
+    const other = aliases.get(word);
+    return other === undefined ? word : root(other);
+  };
+  return text.replace(/(main\.ty:\d+):\d+/g, isShifted ? "$1" : "$&").replace(/[A-Za-z_]\w*/g, root);
 }
 
 // Uma por linha. A de uma função exportada na divisão começa na linha de cima.
-function signatures(text: string, declarations: Declaration[]): string[] {
+function signatures(text: string, division: Division): string[] {
+  const { declarations } = division;
   const starts = new Map(declarations.map((one) => [`main.ty:${one.line}:1`, `main.ty:${one.line}:${one.column + 1}`]));
   return text.split("\n").filter(Boolean).map((line) => {
     const { from: _, ...one } = JSON.parse(line);
     one.signature = one.signature.replace(/^export /, "");
     one.at = one.literal ? one.at : starts.get(one.at) ?? one.at;
-    return JSON.stringify(one);
+    const text = plain(JSON.stringify(one), division);
+    return text.replace(/"alters":\[(.*)\]/, (_, list: string) => `"alters":[${list.split(",").sort()}]`); // na ordem dos nomes
   }).sort();
 }
 
@@ -291,7 +377,7 @@ await Promise.all(["fuzz", "fuzz-managed", "fuzz-passing"].map(async (name) => {
 // ------------------------------------------------------------------ conferência
 
 let failures = 0;
-const counts = { divided: 0, wrong: 0, undeclared: 0, alone: 0, unwritten: 0, defects: 0, modules: 0, aliases: 0 };
+const counts = { divided: 0, wrong: 0, undeclared: 0, alone: 0, unwritten: 0, defects: 0, modules: 0, aliases: 0, collisions: 0 };
 function fail(name: string, detail: string, division: Division): void {
   failures++;
   if (failures > 5) return;
@@ -300,7 +386,7 @@ function fail(name: string, detail: string, division: Division): void {
   console.log(`FALHOU ${name}: ${kept}\n${detail}`);
 }
 const inOrder = (text: string) => text.split("\n").sort().join("\n"); // a dos arquivos muda a dos erros
-const same = (a: Outcome, b: Outcome, division: Division) => a.exit === b.exit && a.stdout === b.stdout && inOrder(a.stderr) === inOrder(whole(b.stderr, division));
+const same = (a: Outcome, b: Outcome, division: Division) => a.exit === b.exit && a.stdout === b.stdout && inOrder(plain(a.stderr, division)) === inOrder(plain(whole(b.stderr, division), division));
 const show = (one: Outcome, division?: Division) => `${one.exit} ${(division ? whole(one.stderr, division) : one.stderr).trim().slice(0, 400)} ${JSON.stringify(one.stdout.slice(0, 300))}`;
 
 // O programa com o que cada função lança e usa escrito nela, se der para escrever.
@@ -342,7 +428,7 @@ function joined(declarations: Declaration[]): string {
 }
 
 async function checkGood(name: string, declarations: Declaration[], random: Random, at: string): Promise<void> {
-  const division = divide(declarations, random);
+  const division = divide(declarations, random, false);
   declarations = division.declarations;
   write(join(at, "one"), [{ path: "main.ty", text: joined(declarations) }]);
   write(join(at, "many"), division.modules);
@@ -353,9 +439,10 @@ async function checkGood(name: string, declarations: Declaration[], random: Rand
   if (a.exit !== 0) throw new Error(`${name}: ${a.stderr}`);
   counts.divided++;
   counts.modules += division.modules.length;
-  counts.aliases += division.aliases.size;
+  counts.aliases += division.renamed;
+  counts.collisions += division.collisions;
   if (!same(a, b, division)) return fail(name, `  esperado: ${show(a)}\n  obtido:   ${show(b, division)}`, division);
-  const [x, y] = [signatures(c.stdout, declarations), signatures(whole(d.stdout, division), declarations)];
+  const [x, y] = [signatures(c.stdout, division), signatures(whole(d.stdout, division), division)];
   const other = x.findIndex((line, i) => line !== y[i]);
   if (other >= 0 || x.length !== y.length) return fail(name, `  assinatura: ${x[other]}\n  obtida:     ${y[other]}`, division);
   const [e, f] = await Promise.all([start([join(one, `main${exe}`)], one), start([join(many, `main${exe}`)], many)]);
@@ -365,7 +452,7 @@ async function checkGood(name: string, declarations: Declaration[], random: Rand
 
 // O erro fica no mesmo lugar, com o mesmo código, e, se nenhum nome mudou, a mesma mensagem.
 async function checkWrong(name: string, declarations: Declaration[], random: Random, at: string, isDeclared: boolean): Promise<void> {
-  const division = divide(declarations, random);
+  const division = divide(declarations, random, true);
   write(join(at, "one"), [{ path: "main.ty", text: joined(division.declarations) }]);
   const a = await start([compiler, "check", "main.ty"], join(at, "one"));
   if (a.exit === 0) return;
@@ -435,5 +522,5 @@ if (failures === 0) {
   }
 }
 rmSync(folder, { recursive: true, force: true });
-console.log(`${counts.divided} divisões de ${ready.length} programas (de ${counts.unwritten} outros, as assinaturas não puderam ser escritas), em média ${(counts.modules / counts.divided).toFixed(1)} módulos, ${counts.aliases} nomes com \`as\`, ${counts.defects} defeitos; ${counts.wrong} programas errados, e ${counts.undeclared} em que a função exportada precisava declarar mais, ou ${counts.alone} com um nome que não se importa; ${failures} falhas`);
+console.log(`${counts.divided} divisões de ${ready.length} programas (de ${counts.unwritten} outros, as assinaturas não puderam ser escritas), em média ${(counts.modules / counts.divided).toFixed(1)} módulos, ${counts.aliases} nomes com \`as\` (${counts.collisions} iguais a campos ou variáveis do arquivo), ${counts.defects} defeitos; ${counts.wrong} programas errados, e ${counts.undeclared} em que a função exportada precisava declarar mais, ou ${counts.alone} com um nome que não se importa; ${failures} falhas`);
 process.exit(failures === 0 ? 0 : 1);

@@ -288,6 +288,7 @@ function checkNested(ref m: Compiler, ref f: Func): void throws Rejected | Limit
   const scope = m.scope;
   const facts = m.facts;
   const count: u64 = m.factCount;
+  const thrown: u64 = m.blockThrown; // what f throws, it only throws when it is called
   try nest(ref m, ref f);
   f.sound = false;
   m.func = f;
@@ -329,6 +330,7 @@ function checkNested(ref m: Compiler, ref f: Func): void throws Rejected | Limit
   m.weight = weight;
   m.inTry = inTry;
   m.block = outerBlock;
+  m.blockThrown = thrown;
   m.inLoop = inLoop;
   m.inSwitch = inSwitch;
   m.breakFacts = breaks;

@@ -201,6 +201,7 @@ function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64, first: u64, file
       }
       const name: u64 = try intern(ref m, s, start, pos - start);
       m.tokens[token].value = name;
+      m.tokens[token].f64 = name;
       m.tokens[token].kind = name <= LAST_WORD ? KEYWORD + name : K_NAME;
     } else if (isDigit(c)) {
       pos = try lexNumber(ref m, s, token, pos);

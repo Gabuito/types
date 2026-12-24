@@ -1,6 +1,6 @@
 # Plano da linguagem completa
 
-Este plano divide a [especificação 0.2](especificacao.md) em etapas pequenas depois do [Types-0](types-0.md). A ordem segue uma pergunta: o que falta para um agente escrever um programa útil? O objetivo final é o [teste de agentes](teste-de-agentes.md), cujas regras já estão fechadas.
+Este plano divide a [especificação 0.2](especificacao.md) em etapas pequenas depois do [Types-0](types-0.md). A ordem segue uma pergunta: o que falta para um agente escrever um programa útil? O objetivo final é o [teste de agentes](teste-de-agentes.md), cujas regras já estão fechadas. Há também um [marco do servidor HTTP](marco-http.md), com critério próprio.
 
 ## Etapas
 
@@ -8,9 +8,9 @@ Este plano divide a [especificação 0.2](especificacao.md) em etapas pequenas d
 | --- | --- | --- |
 | [Types-1](types-1.md) | Texto, vetores que crescem, objetos, `null` e coletor | Dez programas comuns rodam, com tempo médio até o do Node |
 | [Types-2](#types-2-dados-e-abstração) | Uniões, funções como valores, genéricos, `Map`, `Set` e erros com campos | O compilador é reescrito com tipos no lugar do vetor de números |
-| [Types-3](#types-3-projetos-e-ferramentas) | Módulos, `types test`, `types guide`, erros com correção, JSON e arquivos | O compilador é um projeto com módulos, e o piloto de agentes roda |
+| [Types-3](#types-3-projetos-e-ferramentas) | Módulos, `types test`, `types guide`, erros com correção, JSON e arquivos | O compilador é um projeto com módulos, um servidor HTTP de uma thread passa nos testes de segurança, e o piloto de agentes roda |
 | [Types-4](#types-4-desempenho) | `struct`, `f32`, otimizador e troca de função ao vivo | Até 1,5 vez o tempo do `clang -O2` |
-| [Types-5](#types-5-concorrência-e-rede) | Threads, `async`, rede e HTTP | Zero corrida de dados e um servidor sob carga |
+| [Types-5](#types-5-concorrência-e-rede) | Threads do sistema geridas pelo código, `async` e servidor HTTP com várias threads | Zero corrida de dados, e o [marco HTTP](marco-http.md) medido |
 | **[Teste de agentes](teste-de-agentes.md)** | Resultado publicado | Types vence, pelas regras já fixadas |
 | [Types-6](#types-6-classes-e-fronteiras) | Classes, `unknown`, `any` no runner, consulta e edição por símbolo | Um arquivo TS real é importado e um módulo roda no Node |
 | [Types-7](#types-7-c-e-memória-bruta) | `raw` com ponteiros, `layout c` e interface com C | Uma biblioteca C é usada, e uma em Types é usada por C |
@@ -85,6 +85,7 @@ function describe(token: Token): string {
 - **`types guide`:** imprime o manual da versão, com no máximo 8 mil tokens em `o200k_base`. Todo exemplo dele é compilado e executado na validação.
 - **`types format`:** um único estilo, sem opções.
 - **`std`:** JSON tipado (`parseJson<T>`, com erro que diz o caminho do campo errado), pastas, caminhos, tempo, acaso, variáveis de ambiente, entrada e saída em partes, processos com argumentos e saída capturada.
+- **Rede, em uma thread:** `std/net`, com TCP, e `std/http`, com cliente e servidor HTTP/1.1. Toda espera tem limite de tempo, e os limites de tamanho vêm ligados. O servidor atende muitas conexões ao mesmo tempo, mas executa uma função de resposta por vez. A leitura das requisições e a forma de declarar rotas são as mesmas do Types-5, então nada disto é refeito.
 
 **Aceito**
 
@@ -117,6 +118,7 @@ export function load(path: string): Config
 - O compilador é um projeto com módulos, e `build.sh` não junta mais arquivos.
 - Em 100 programas com um erro cada, a correção proposta, quando existe, compila e passa nos testes em todos os casos, e existe em pelo menos 60 deles.
 - `parseJson` concorda com o Node em todos os arquivos da coleção pública JSONTestSuite em que o resultado é obrigatório.
+- O servidor de uma thread passa em todos os [testes de segurança](marco-http.md#segurança) do marco HTTP, exceto o de 24 horas, que roda por uma hora. A medição de velocidade é publicada como intermediária.
 - O [piloto de agentes](teste-de-agentes.md#piloto) roda do começo ao fim e publica acerto, tokens e custo, se o gasto tiver sido aprovado. Sem aprovação, a etapa termina sem o piloto, e ele fica pendente até antes do teste.
 
 ## Types-4: desempenho
@@ -166,12 +168,35 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 
 **Regras**
 
-- As da seção [Concorrência](especificacao.md#concorrência) da especificação: `scope`, `region`, `Shared<T>`, `Mutex<T>`, `Atomic<T>`, `Channel<T>`, coletor por thread, `async` e `await`.
+- As da seção [Concorrência](especificacao.md#concorrência) da especificação: `scope`, `region`, `Shared<T>`, `Mutex<T>`, `Atomic<T>`, `Channel<T>`, coletor por thread, `async` e `await`. Um `string` que atravessa threads é copiado.
+- **Threads do sistema:** cada tarefa de `scope` roda em uma thread real do Linux ou do Windows. Não há laço de eventos único nem máquina virtual. `async` existe por cima disso, para esperar sem ocupar uma thread.
+- **Gestão pelo código:** nada é decidido às escondidas. `std/thread` oferece:
+
+| Controle | Como |
+| --- | --- |
+| Criação e quantidade | `tasks.spawn(f, { name, stackSize, cores, priority })`, ou `new ThreadPool({ threads, cores, priority })`. `cpuCount()` diz quantos núcleos o processo pode usar |
+| Fixação em núcleos | `cores: [0, 1]`. Um núcleo que não existe lança `InvalidCores` |
+| Prioridade | `"low"`, `"normal"` ou `"high"`. Se o sistema recusar, lança `PermissionDenied`, nunca ignora |
+| Espera | `task.join()` devolve o resultado ou lança o erro da tarefa. `task.join({ timeout })` pode lançar `TimedOut` |
+| Cancelamento | `task.cancel()` pede o fim. Toda espera da tarefa passa a lançar `Cancelled`, e um laço longo consulta `isCancelled()`. Nenhuma thread é morta à força |
+| Encerramento | `pool.close()` termina o que já foi aceito. `pool.cancel()` cancela o resto. Os dois esperam todas as threads acabarem |
+| Observação | `pool.stats()` com threads, fila e tarefas concluídas |
+
+- Criar threads exige o efeito `thread`. Falta de recursos lança `ThreadFailed`.
 - Uma função enviada a outra thread só captura `Shared`, `Mutex`, `Atomic`, `Channel`, escalares, `string` e `own` transferido.
 - Um erro em uma tarefa cancela as irmãs e sobe pelo `scope`. O cancelamento só acontece em pontos de espera.
-- `std/net` e `std/http`: TCP, cliente e servidor HTTP/1.1, com limite de tempo obrigatório em toda espera de rede. TLS usa uma biblioteca C já auditada e, por isso, fica para o Types-7.
+- **Servidor HTTP com várias threads:** `serve({ port, threads, cores })`. Cada thread aceita e atende as próprias conexões, com a sua área gerenciada, e o encerramento termina as respostas em andamento.
+- **Um defeito em uma resposta** hoje derrubaria o servidor inteiro, porque encerra o processo. O documento do Types-5 precisa resolver isso sem deixar memória em estado inválido. A proposta inicial é um processo que reinicia o servidor.
+- TLS usa uma biblioteca C já auditada e, por isso, fica para o Types-7.
 
-**Aceito:** `parallelSum`, na especificação.
+**Aceito:** `parallelSum`, na especificação, e:
+
+```ts
+const pool = try new ThreadPool({ threads: 2, cores: [0, 1], priority: "normal" });
+const task = try pool.spawn(() => countPrimes(1000000));
+const total = try task.join({ timeout: seconds(5) });
+try pool.close();
+```
 
 **Recusado**
 
@@ -181,13 +206,16 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 | Usar um `own` depois de enviá-lo | A posse mudou de thread |
 | Guardar uma tarefa fora do seu `scope` | A tarefa sobreviveria ao dono |
 | `await` com um `Mutex` travado | Bloquearia as demais tarefas |
+| Sair da função sem `close` nem `cancel` em um `ThreadPool` | Threads ficariam sem dono |
+| `priority: "max"` | Fora dos valores aceitos |
 
 **Pronto quando**
 
 - Em 100 programas com corrida de dados, traduzidos de defeitos conhecidos em C, nenhum compila.
 - A biblioteca de concorrência, cuja parte interna é `raw`, passa por 24 horas de execução com trocas de thread sorteadas, sem defeito.
-- Um servidor HTTP responde a um milhão de pedidos com mil conexões simultâneas, sem erro, com memória estável e pelo menos o dobro dos pedidos por segundo do Node.
-- A soma paralela com 4 threads é pelo menos 3 vezes mais rápida que com uma.
+- Cada linha da tabela de gestão tem teste no Linux e no Windows que confere o efeito no sistema: número de threads, núcleos permitidos, prioridade e nenhuma thread viva depois do encerramento.
+- O [marco HTTP](marco-http.md) é medido por inteiro, e o resultado, publicado. Se ele não for cumprido, a etapa continua aberta até que seja, ou até o dono do projeto decidir outra coisa.
+- A soma paralela com 4 threads é pelo menos 3 vezes mais rápida que com uma, em uma máquina com 4 núcleos livres.
 
 ## Types-6: classes e fronteiras
 
@@ -244,11 +272,15 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 
 ## Types-9: provas e versão 1.0
 
-**Regras:** `requires`, `ensures`, `invariant`, `decreases` e `types prove`; vetorização; pacotes com efeitos declarados e versões por hash; computação em GPU por uma interface de sistema já existente. A NPU só entra se houver uma interface pública estável.
+**Regras:** `requires`, `ensures`, `invariant`, `decreases` e `types prove`; vetorização; pacotes com efeitos declarados e versões por hash; API pública estável. A partir da 1.0 as versões seguem a data, então cada uma diz, em `compatibleSince`, qual é a mais antiga cujos programas ainda aceita com o mesmo resultado. O manifesto `types.json` de um pacote usa o mesmo campo, e o gerenciador recusa a combinação incompatível; computação em GPU por uma interface de sistema já existente. A NPU só entra se houver uma interface pública estável.
 
 **Aceito:** `max`, na especificação. **Recusado por `types prove`:** o mesmo contrato com `return a;`, com um exemplo de entrada que o quebra.
 
-**Pronto quando** todos os [testes da versão 1.0](especificacao.md#testes-da-versão-10) passam.
+**Pronto quando** todos os [testes da versão 1.0](especificacao.md#testes-da-versão-10) passam, e um pacote mantido fora deste repositório, com dependência de outro, é publicado, instalado e atualizado sem mudar o compilador.
+
+## Depois da versão 1.0
+
+Com a 1.0 publicada, começa a fase de **frameworks nativos**, feitos em paralelo para ampliar o ecossistema. Eles são pacotes comuns, fora do compilador e sem acesso especial. Por isso a 1.0 precisa ter pacotes, versões e uma API estável. Quais frameworks e em que ordem fica para essa fase.
 
 ## Custo do teste de agentes
 

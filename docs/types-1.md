@@ -134,6 +134,19 @@ args         = expr { "," expr } ;
 - Se faltar memória gerenciada, o processo termina com o código 105, depois de tentar liberar tudo o que puder. `OutOfMemory` continua valendo só para `alloc`.
 - Marcar valores vivos não pode usar pilha proporcional ao tamanho da estrutura.
 
+### Preparado para várias threads
+
+Types-1 tem uma thread só, mas o [Types-5](plano.md#types-5-concorrência-e-rede) terá threads do sistema, cada uma com a sua área gerenciada. Um coletor feito como se só houvesse uma teria de ser refeito. Por isso, desde já:
+
+1. **A área gerenciada é um objeto do runtime, não o processo.** Todo o estado do coletor (blocos, listas livres, limites, contadores, pilha de marcação) fica em um registro. O código gerado chega a ele por um registrador reservado ou pelo armazenamento da thread, nunca por um endereço global fixo.
+2. **Uma coleta só olha para a sua área.** Ela parte da pilha e dos registradores de uma única thread e nunca precisa parar outra.
+3. **Uma referência gerenciada aponta só para a própria área ou para memória que nunca muda,** como os literais de texto. O coletor reconhece um endereço de fora da área e não o segue nem o marca. No Types-5, é assim que `Shared<T>` será ignorado por ele.
+4. **`alloc` e `free` não pertencem à área gerenciada.** Um `own` alocado por uma thread poderá ser liberado por outra.
+5. **O resto do runtime segue a regra 1:** nada que muda fica em endereço global, exceto o que é do processo inteiro, como a saída padrão e a contagem do `--debug-alloc`. Esses pontos são listados no `README.md` do compilador, porque precisarão de trava ou atômico.
+6. **Um defeito e o código 105 encerram o processo inteiro,** venham de que thread vierem.
+
+Uma área por thread, em vez de uma só para todas, dispensa pausas globais e travas em cada alocação. O custo é copiar, ou congelar em `Shared<T>`, o que atravessa threads.
+
 ## 5. Objetos
 
 - Um objeto é criado com `{ campo: valor }`, com todos os campos da `interface`, em qualquer ordem. `{ name }` é o mesmo que `{ name: name }`. Os valores são avaliados na ordem escrita.
@@ -324,5 +337,7 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 6. **Sorteio:** `fuzz.ts` passa a gerar textos, vetores, objetos e `null`, com pelo menos mil programas por validação e nenhum resultado diferente do esperado.
 7. **Uso real:** dez programas novos em `tests/programs/`, com referências em C e TypeScript: contagem de palavras, soma de CSV, leitor de JSON, calculadora de expressões, árvore binária de busca, quebra de texto em colunas, `grep` simples, simulação de corpos (`f64`), ordenação por intercalação e jogo da vida.
 8. **Desempenho:** nesses dez, a média geométrica do tempo não é maior que a do Node.
+
+9. **Pronto para threads:** um teste do runtime, em Assembly ou C, cria quatro áreas gerenciadas em quatro threads do sistema, sem nenhuma trava entre elas. Cada uma aloca, coleta e confere os próprios dados um milhão de vezes, ao mesmo tempo, no Linux e no Wine, sem erro.
 
 O compilador pode responder "não implementado" (3 ou 104) enquanto a etapa estiver em andamento. A etapa não está pronta se algum recurso deste documento ainda der essa resposta.

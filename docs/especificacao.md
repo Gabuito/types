@@ -32,6 +32,7 @@ A versão 1.0 só é declarada pronta quando todos passarem.
 | Provas | Um descompressor zlib com contrato provado, em Windows e Linux, no mínimo tão rápido quanto a libdeflate |
 | Adoção | Três produtos em produção feitos por equipes sem ligação com o projeto |
 | Agentes | Vencer TypeScript, Rust e C no teste de agentes |
+| Servidor HTTP | Superar Express, Axum e Actix Web em desempenho e segurança, no [marco HTTP](marco-http.md) |
 | Inferência | Um motor roda um modelo aberto com os mesmos tokens do llama.cpp e pelo menos 90% da velocidade |
 
 O [POC](#o-que-o-poc-mostrou) mostrou que a base funciona. Estes testes exigem a linguagem completa.
@@ -190,6 +191,7 @@ export async function parallelSum(values: Shared<u64[]>, workers: usize): Promis
 
 `region(() => parse(file))` cria os objetos em uma área própria e devolve um `Shared<T>`. A área inteira é congelada sem cópia, pode conter ciclos e é liberada de uma vez. É o que permite a várias threads lerem a mesma árvore de um compilador.
 
+- **Threads do sistema, geridas pelo código:** quantidade, núcleos, prioridade, espera, cancelamento e encerramento são escolhidos pelo programa. Os detalhes estão no [plano](plano.md#types-5-concorrência-e-rede).
 - **Coletor por thread:** cada thread tem sua própria área gerenciada. Uma coleta não pausa as demais.
 - **`async` e `await`:** iguais aos do TypeScript. Na mesma thread, a troca de tarefa só ocorre em um `await`.
 - **Tarefas com dono:** nenhuma sobrevive ao seu `scope`. Se uma falha, as outras são canceladas e o erro sobe.

@@ -38,6 +38,11 @@
       "name": "Comparação no WSL",
       "ok": true,
       "detail": "em outro computador; não rodou: host, permissão de execução"
+    },
+    {
+      "name": "Comparação no Windows",
+      "ok": true,
+      "detail": "em outro computador"
     }
   ],
   "results": [
@@ -1656,6 +1661,554 @@
           "medianMs": 82.1180875,
           "spreadMs": 3.393791499999999,
           "peakMemoryKb": 19456
+        }
+      ],
+      "problems": []
+    },
+    {
+      "commit": "d68fe86d4111c31ecfa6beabdb1be076f9abb944",
+      "date": "2026-12-24T03:19:14.369Z",
+      "platform": "windows-x64",
+      "machine": "um computador real",
+      "compiler": "types0 com SHA-256 7139282adddf",
+      "compilerSha256": "7139282adddfca316a9ff578296dfd587a3c3956835fe9830de90e85dfabebcb",
+      "node": "v24.18.0",
+      "notes": [
+        "O computador estava ocupado durante esta medição, e as medidas têm mais ruído. Uma repetição de 30 rodadas, feita em seguida e que não está nos dados, deu em ms: fibonacci com C -O0 104,9 ± 4,8, Types binário 105,6 ± 4,1 e Types runner 110,5 ± 2,3; matmul com C -O0 84,3 ± 1,6, Types binário 43,3 ± 1,3 e Types runner 52,7 ± 1,9."
+      ],
+      "checks": [
+        {
+          "id": "crc32c/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "crc32c-raw/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "defects/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "defects/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "defects/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "defects/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "exit-zero/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "fibonacci/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "invalid-input/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "matmul/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/c-O0",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "primes/c-O2",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "primes/node",
+          "subject": "reference",
+          "status": "pass"
+        },
+        {
+          "id": "primes/build",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/memory",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/alloc-failure",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "primes/run",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/any-not-allowed",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/double-free",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/missing-try",
+          "subject": "types",
+          "status": "pass"
+        },
+        {
+          "id": "rejected/use-after-free",
+          "subject": "types",
+          "status": "pass"
+        }
+      ],
+      "compilerTests": [
+        {
+          "name": "programs",
+          "ok": true,
+          "detail": "133 verificações, 0 falhas"
+        },
+        {
+          "name": "host",
+          "ok": true,
+          "detail": "40 verificações, 0 falhas"
+        },
+        {
+          "name": "fuzz",
+          "ok": true,
+          "detail": "300 programas a partir da semente 1: 0 falhas; finais: {\"D0001\":33,\"ok\":81,\"D0002\":103,\"D0003\":24,\"D0005\":16,\"D0004\":43}"
+        }
+      ],
+      "measures": [
+        {
+          "program": "crc32c",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 3087.8074500000002,
+          "spreadMs": 452.8945000000001,
+          "binaryBytes": 250439
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 713.7132,
+          "spreadMs": 50.75735000000003,
+          "binaryBytes": 250439
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 6.71505,
+          "spreadMs": 0.21279999999999966,
+          "binaryBytes": 118747
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 150.74255,
+          "spreadMs": 12.050399999999982,
+          "binaryBytes": 250409
+        },
+        {
+          "program": "matmul",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 100.52135,
+          "spreadMs": 1.1321749999999966,
+          "binaryBytes": 250969
+        },
+        {
+          "program": "primes",
+          "implementation": "c-O0",
+          "rounds": 30,
+          "medianMs": 129.6166,
+          "spreadMs": 9.8476,
+          "binaryBytes": 250422
+        },
+        {
+          "program": "crc32c",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 526.85905,
+          "spreadMs": 52.00891249999995,
+          "binaryBytes": 250373
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 269.91985,
+          "spreadMs": 17.772599999999997,
+          "binaryBytes": 250403
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 6.84645,
+          "spreadMs": 0.15456249999999994,
+          "binaryBytes": 118747
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 80.57945000000001,
+          "spreadMs": 6.173662499999999,
+          "binaryBytes": 250391
+        },
+        {
+          "program": "matmul",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 31.549100000000003,
+          "spreadMs": 0.8600999999999992,
+          "binaryBytes": 251397
+        },
+        {
+          "program": "primes",
+          "implementation": "c-O2",
+          "rounds": 30,
+          "medianMs": 59.87335,
+          "spreadMs": 8.415899999999993,
+          "binaryBytes": 250373
+        },
+        {
+          "program": "crc32c",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 1839.1412500000001,
+          "spreadMs": 244.27613750000012
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 347.07230000000004,
+          "spreadMs": 29.28438749999998
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 42.46465,
+          "spreadMs": 1.007762500000002
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 421.23105,
+          "spreadMs": 35.149662500000005
+        },
+        {
+          "program": "matmul",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 122.8637,
+          "spreadMs": 7.980350000000001
+        },
+        {
+          "program": "primes",
+          "implementation": "node",
+          "rounds": 30,
+          "medianMs": 121.89035,
+          "spreadMs": 6.13333750000001
+        },
+        {
+          "program": "crc32c",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 2101.2093,
+          "spreadMs": 308.72681250000005,
+          "binaryBytes": 8192,
+          "compileMs": 13.7571
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 217.54705,
+          "spreadMs": 22.671737500000006,
+          "binaryBytes": 7680,
+          "compileMs": 11.8647
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 6.465,
+          "spreadMs": 0.12897500000000006,
+          "binaryBytes": 7168,
+          "compileMs": 8.6284
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 139.74835000000002,
+          "spreadMs": 6.528475,
+          "binaryBytes": 7168,
+          "compileMs": 9.2082
+        },
+        {
+          "program": "matmul",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 68.79195,
+          "spreadMs": 5.660250000000005,
+          "binaryBytes": 9216,
+          "compileMs": 10.8117
+        },
+        {
+          "program": "primes",
+          "implementation": "types-build",
+          "rounds": 30,
+          "medianMs": 68.8184,
+          "spreadMs": 7.779174999999999,
+          "binaryBytes": 7680,
+          "compileMs": 9.999
+        },
+        {
+          "program": "crc32c",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 2157.3793,
+          "spreadMs": 324.56506249999995
+        },
+        {
+          "program": "crc32c-raw",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 230.40455,
+          "spreadMs": 22.790337499999993
+        },
+        {
+          "program": "exit-zero",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 14.2136,
+          "spreadMs": 0.22494999999999976
+        },
+        {
+          "program": "fibonacci",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 148.94125,
+          "spreadMs": 5.924612500000009
+        },
+        {
+          "program": "matmul",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 82.55879999999999,
+          "spreadMs": 5.258387499999998
+        },
+        {
+          "program": "primes",
+          "implementation": "types-run",
+          "rounds": 30,
+          "medianMs": 73.41095,
+          "spreadMs": 7.271875000000001
         }
       ],
       "problems": []

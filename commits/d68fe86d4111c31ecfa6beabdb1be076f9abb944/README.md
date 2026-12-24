@@ -11,15 +11,11 @@ Validado no host da sessão em 2026-12-24T03:03:39.553Z (UTC).
 | Comparação no Linux | ✅ passou | 496 s |
 | Comparação no Windows (Wine) | ✅ passou | 388 s |
 | Comparação no WSL | ✅ passou | em outro computador; não rodou: host, permissão de execução |
+| Comparação no Windows | ✅ passou | em outro computador |
 
 ## Regressões de desempenho
 
-| Sistema | Programa | Medida | Antes | Agora | Aumento | Segunda medição |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| Windows | exit-zero | tempo do runner, em vezes o C -O0 | 0,93 | 4,45 | 380,5% |  |
-| Windows | fibonacci | tempo do runner, em vezes o C -O0 | 1,12 | 2,97 | 165,4% |  |
-| Windows | matmul | tempo do runner, em vezes o C -O0 | 0,60 | 5,39 | 796,8% |  |
-| Windows | primes | tempo do runner, em vezes o C -O0 | 0,55 | 2,05 | 275,2% |  |
+Nenhuma.
 
 ## Linux: 32 de 32 verificações da Types passaram
 
@@ -198,3 +194,68 @@ O valor depois de ± é metade da distância entre o primeiro e o terceiro quart
 
 Node v22.22.1.
 Os arquivos estavam em um disco do Windows, o que pode aumentar o tempo de partida de cada programa.
+
+## Windows: 32 de 32 verificações da Types passaram
+
+Compilador: types0 com SHA-256 7139282adddf. Referências em C e TypeScript: 24 de 24 passaram.
+
+### Verificações da Types
+
+| Verificação | Situação | Motivo |
+| --- | --- | --- |
+| crc32c/build | ✅ passou |  |
+| crc32c/memory | ✅ passou |  |
+| crc32c/alloc-failure | ✅ passou |  |
+| crc32c/run | ✅ passou |  |
+| crc32c-raw/build | ✅ passou |  |
+| crc32c-raw/memory | ✅ passou |  |
+| crc32c-raw/alloc-failure | ✅ passou |  |
+| crc32c-raw/run | ✅ passou |  |
+| defects/build | ✅ passou |  |
+| defects/memory | ✅ passou |  |
+| defects/alloc-failure | ✅ passou |  |
+| defects/run | ✅ passou |  |
+| exit-zero/build | ✅ passou |  |
+| exit-zero/run | ✅ passou |  |
+| fibonacci/build | ✅ passou |  |
+| fibonacci/run | ✅ passou |  |
+| invalid-input/build | ✅ passou |  |
+| invalid-input/memory | ✅ passou |  |
+| invalid-input/alloc-failure | ✅ passou |  |
+| invalid-input/run | ✅ passou |  |
+| matmul/build | ✅ passou |  |
+| matmul/memory | ✅ passou |  |
+| matmul/alloc-failure | ✅ passou |  |
+| matmul/run | ✅ passou |  |
+| primes/build | ✅ passou |  |
+| primes/memory | ✅ passou |  |
+| primes/alloc-failure | ✅ passou |  |
+| primes/run | ✅ passou |  |
+| rejected/any-not-allowed | ✅ passou |  |
+| rejected/double-free | ✅ passou |  |
+| rejected/missing-try | ✅ passou |  |
+| rejected/use-after-free | ✅ passou |  |
+
+### Testes próprios do compilador
+
+| Teste | Situação | Resultado |
+| --- | --- | --- |
+| programs | ✅ passou | 133 verificações, 0 falhas |
+| host | ✅ passou | 40 verificações, 0 falhas |
+| fuzz | ✅ passou | 300 programas a partir da semente 1: 0 falhas; finais: {"D0001":33,"ok":81,"D0002":103,"D0003":24,"D0005":16,"D0004":43} |
+
+### Tempo em ms, mediana de 30 rodadas
+
+| Programa | C -O0 | C -O2 | Node | Types binário | Types runner |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| crc32c | 3.087,8 ± 452,9 | 526,9 ± 52,0 | 1.839,1 ± 244,3 | 2.101,2 ± 308,7 | 2.157,4 ± 324,6 |
+| crc32c-raw | 713,7 ± 50,8 | 269,9 ± 17,8 | 347,1 ± 29,3 | 217,5 ± 22,7 | 230,4 ± 22,8 |
+| exit-zero | 6,7 ± 0,2 | 6,8 ± 0,2 | 42,5 ± 1,0 | 6,5 ± 0,1 | 14,2 ± 0,2 |
+| fibonacci | 150,7 ± 12,1 | 80,6 ± 6,2 | 421,2 ± 35,1 | 139,7 ± 6,5 | 148,9 ± 5,9 |
+| matmul | 100,5 ± 1,1 | 31,5 ± 0,9 | 122,9 ± 8,0 | 68,8 ± 5,7 | 82,6 ± 5,3 |
+| primes | 129,6 ± 9,8 | 59,9 ± 8,4 | 121,9 ± 6,1 | 68,8 ± 7,8 | 73,4 ± 7,3 |
+
+O valor depois de ± é metade da distância entre o primeiro e o terceiro quartil.
+
+Node v24.18.0.
+O computador estava ocupado durante esta medição, e as medidas têm mais ruído. Uma repetição de 30 rodadas, feita em seguida e que não está nos dados, deu em ms: fibonacci com C -O0 104,9 ± 4,8, Types binário 105,6 ± 4,1 e Types runner 110,5 ± 2,3; matmul com C -O0 84,3 ± 1,6, Types binário 43,3 ± 1,3 e Types runner 52,7 ± 1,9.

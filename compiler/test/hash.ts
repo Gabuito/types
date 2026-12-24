@@ -8,7 +8,7 @@ import { exe, root, wine, workFolder } from "./system.ts";
 const folder = workFolder("hash");
 const program = join(folder, `hash${exe}`);
 const layout = readFileSync(join(root, "compiler/runtime/layout.inc"), "utf8");
-const value = (name: string) => Number(layout.match(new RegExp(`^%define ${name}\\s+(0x[0-9a-f]+|\\d+)`, "m"))![1]);
+const value = (name: string) => Number(layout.match(new RegExp(`^(?:%define|field) ${name},?\\s+(0x[0-9a-f]+|\\d+)`, "m"))![1]);
 const names = ["ENTRY_SIZE", "RT_ENTRIES", "HOST_ENTRIES", "MANAGED_CODE", "MANAGED_FUNCTIONS", "DATA_SIZE", "D_SECRET"];
 const built = spawnSync(wine ? "x86_64-w64-mingw32-gcc" : "gcc", ["-O1", ...names.map((name) => `-D${name}=${value(name)}`),
   `-DLOAD_IMPORT=${value("I_LoadLibrary") / 8}`, "-o", program, join(import.meta.dirname, "hash.c")], { stdio: "inherit" });

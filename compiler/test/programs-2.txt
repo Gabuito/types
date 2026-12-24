@@ -1508,3 +1508,45 @@ export function main(): void uses io.out {
 --- 0
 2
 Boom
+=== Map e Set feitos antes de uma entrada maior que o vetor
+export function main(): 0 | 1 uses io.in, io.out {
+  const m = new Map<u32, u32>();
+  const s = new Set<string>();
+  for (let i: u32 = 0; i < 100; i++) { m.set(i, i); s.add(`k${i}`); }
+  try {
+    const b: own u8[] = try alloc<u8>(3);
+    print(try readInput(ref b));
+  } catch (e) { switch (e.kind) { case "InputTooLong": print("sobrou"); break; case "ReadFailed": case "OutOfMemory": return 1; } }
+  let n: u32 = 0;
+  for (let i: u32 = 0; i < 100; i++) { if (m.has(i)) { n++; } if (s.has(`k${i}`)) { n++; } }
+  print(n); print(m.size); print(s.size);
+  try { print((try readAll()).length); } catch (e) { switch (e.kind) { case "ReadFailed": return 1; } }
+  return 0;
+}
+--- 0
+sobrou
+200
+100
+100
+97
+=== Map e Set feitos depois de uma entrada maior que o vetor
+export function main(): 0 | 1 uses io.in, io.out {
+  try {
+    const b: own u8[] = try alloc<u8>(3);
+    print(try readInput(ref b));
+  } catch (e) { switch (e.kind) { case "InputTooLong": print("sobrou"); break; case "ReadFailed": case "OutOfMemory": return 1; } }
+  const m = new Map<u32, u32>();
+  const s = new Set<string>();
+  for (let i: u32 = 0; i < 100; i++) { m.set(i, i); s.add(`k${i}`); }
+  let n: u32 = 0;
+  for (let i: u32 = 0; i < 100; i++) { if (m.has(i)) { n++; } if (s.has(`k${i}`)) { n++; } }
+  print(n); print(m.size); print(s.size);
+  try { print((try readAll()).length); } catch (e) { switch (e.kind) { case "ReadFailed": return 1; } }
+  return 0;
+}
+--- 0
+sobrou
+200
+100
+100
+97

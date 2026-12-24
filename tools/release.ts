@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { git, root, withHistory } from "./lib/git.ts";
+import { copyLicense, licenseFiles } from "./lib/license.ts";
 import { run } from "./lib/process.ts";
 import type { Validation } from "./lib/report.ts";
 import { headline, platformName } from "./lib/summary.ts";
@@ -47,6 +48,7 @@ if (!validation.approved) throw new Error("a validação deste commit foi reprov
 const out = join(root, "out", "release");
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
+copyLicense(root, out);
 const title = file.name ? `${file.name} (${version})` : `Types ${version}`;
 const notes = [title, ""];
 if (file.breaking.length > 0) notes.push("Quebra de compatibilidade:", "", ...file.breaking.map((item) => `- ${item}`), "");
@@ -82,6 +84,10 @@ for (const [platform, folder, exe] of [
 }
 if (files.length === 0) throw new Error("não há nenhum compilador para lançar");
 
+for (const name of licenseFiles) {
+  sums += `${createHash("sha256").update(readFileSync(join(out, name))).digest("hex")}  ${name}\n`;
+  files.push(name);
+}
 writeFileSync(join(out, "SHA256SUMS"), sums);
 files.push("SHA256SUMS");
 writeFileSync(join(out, "version.json"), `${JSON.stringify({ ...file, commit }, null, 2)}\n`);

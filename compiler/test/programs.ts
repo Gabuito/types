@@ -1,6 +1,6 @@
 // Compila e roda os programas de programs.txt, os limites e os usos do comando.
 // Uso: node compiler/test/programs.ts [--wine | --seed] [--work PASTA], em que --seed testa a semente.
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { compiler as current, exe, root, wine, workFolder } from "./system.ts";
@@ -121,6 +121,66 @@ expect("run recusado", command("run", bad), [103, ""]);
 expect("json", command("check", bad, "--json")[1], `${JSON.stringify({ code: "T0201", at: `${bad}:1:50`, error: "unknown_name", message: compiler === current ? "`x` is not declared" : "x" })}\n`);
 expect("build recusado", command("build", bad, "-o", join(folder, "nunca")), [1, ""]);
 expect("build recusado não grava", existsSync(join(folder, "nunca")), false);
+
+if (compiler === current) {
+  const file = join(folder, "signatures.ty");
+  writeFileSync(file, `raw x64 function low( a:u32 in ecx ) : u32 in eax { mov eax , ecx }
+class Last extends Error { }
+class First extends Error { }
+  function deduced(own_ : own u8 [ ], // nota
+    b: ref   readonly u8[], length: f64): own u8[] {
+  if (length === 0.0) { throw new Last(); }
+  if (length === 1.0) { throw new First(); }
+  print(b.length);
+  return own_;
+}
+function declared(a: ref u64[]): boolean throws ReadFailed | First uses io.out, fs.read, cpu.sse42 { a[0] = 1; return true; }
+function quiet(ref p :P,b:(  u8|null ) [ ] ): readonly P[ ]|null { p.n++; return null; }
+interface P { n: u8; }
+function lines(): string[] { return (try readAll()).split("\\n"); }
+function caught(): void { try { const a: own u8[] = try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return; } } }
+export function main(): 3 | 0x10 { print(low(1)); return 3; }
+`.replace("): 3 | 0x10 {", "): 3 | 0x10 uses io.out {"));
+  const wanted = [
+    ["low", "1:1", "raw x64 function low(a: u32 in ecx): u32 in eax", [], [], []],
+    ["deduced", "4:3", "function deduced(own_: own u8[], b: ref readonly u8[], length: f64): own u8[]", ["First", "Last"], ["io.out"], ["throws", "uses"]],
+    ["declared", "11:1", "function declared(a: ref u64[]): boolean", ["First", "ReadFailed"], ["cpu.sse42", "fs.read", "io.out"], []],
+    ["quiet", "12:1", "function quiet(ref p: P, b: (u8 | null)[]): readonly P[] | null", [], [], []],
+    ["lines", "14:1", "function lines(): string[]", ["ReadFailed"], ["io.in"], ["throws", "uses"]],
+    ["caught", "15:1", "function caught(): void", [], [], []],
+    ["main", "16:1", "export function main(): 3 | 0x10", [], ["io.out"], []],
+  ] as const;
+  const full = wanted.map(([name, at, head, throws, uses, deduced]) => ({ function: name, at: `${file}:${at}`,
+    signature: head + (throws.length ? ` throws ${throws.join(" | ")}` : "") + (uses.length ? ` uses ${uses.join(", ")}` : ""), throws, uses, deduced }));
+  expect("signatures", command("signatures", file), [0, full.map((f) => `${f.at}: ${f.signature}\n`).join("")]);
+  expect("signatures --json", command("signatures", file, "--json"), [0, full.map((f) => `${JSON.stringify(f)}\n`).join("")]);
+  expect("signatures com erro", command("signatures", bad), [1, ""]);
+  expect("signatures com erro, --json", command("signatures", bad, "--json"), command("check", bad, "--json"));
+  expect("signatures --debug-alloc", command("signatures", good, "--debug-alloc")[0], 2);
+
+  // Com as assinaturas no lugar dos cabeçalhos, o compilador e os programas de teste dão o mesmo binário.
+  const copied = join(folder, "copied.ty");
+  const programs = readdirSync(join(root, "tests/programs")).map((name) => join(root, "tests/programs", name, "main.ty"));
+  for (const program of [join(root, `build/stages/${wine ? "windows" : "linux"}/types0.ty`), ...programs]) {
+    const lines = readFileSync(program, "utf8").split("\n");
+    const build = () => {
+      writeFileSync(copied, lines.join("\n"));
+      expect(`${program} (compilar)`, command("build", copied, "-o", join(folder, "copied")), [0, ""]);
+      return readFileSync(join(folder, "copied"));
+    };
+    const original = build();
+    const signatures = command("signatures", copied)[1] as string;
+    for (const [, line, signature] of signatures.matchAll(/:(\d+):1: (.*)$/gm)) {
+      const first = Number(line) - 1;
+      let last = first;
+      while (!lines[last]!.includes("{")) last++;
+      if (!lines[last]!.endsWith("{")) continue; // mudaria a coluna do que vem depois
+      for (let at = first; at < last; at++) lines[at] = "";
+      lines[last] = `${signature} {`;
+    }
+    expect(`${program} (assinaturas)`, [signatures.includes("main(): "), build().equals(original)], [true, true]);
+  }
+}
 
 // Os dois compiladores geram os mesmos bytes para os dois sistemas, inclusive deles mesmos.
 if (wine) {

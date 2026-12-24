@@ -1,6 +1,6 @@
 # Types: especificação da linguagem, versão 0.2
 
-> Estado: proposta. O subconjunto usado no POC está definido em [`types-0.md`](types-0.md), que prevalece sobre este texto durante o POC.
+> Estado: visão geral da linguagem completa. O que já existe está em [`types-0.md`](types-0.md). O [plano](plano.md) divide o resto em etapas, e a primeira é o [`types-1.md`](types-1.md). Os documentos de cada etapa prevalecem sobre este.
 
 Types é uma linguagem com a sintaxe do TypeScript, compilada para binário nativo e executável ao vivo, sem máquina virtual. Agentes de IA e pessoas escrevem a mesma linguagem; muda só a formatação.
 
@@ -17,7 +17,7 @@ Types é uma linguagem com a sintaxe do TypeScript, compilada para binário nati
 | 7 | Provas | Opcionais, por função, com solucionador automático |
 | 8 | IA em baixo nível | A mesma gramática sem formatação, funções `raw x64` com instruções da CPU e edição do programa por símbolo |
 | 9 | Código existente | Chama e é chamado por C. Módulos Types podem substituir partes de um projeto Node |
-| 10 | Primeiro compilador | Escrito em Assembly, para um subconjunto mínimo. O seguinte é escrito em Types |
+| 10 | Primeiro compilador | Escrito em Assembly, para um subconjunto mínimo. O atual é escrito em Types |
 | 11 | Extensão | `.ty` para todos os arquivos |
 
 ## Testes da versão 1.0
@@ -34,7 +34,7 @@ A versão 1.0 só é declarada pronta quando todos passarem.
 | Agentes | Vencer TypeScript, Rust e C no teste de agentes |
 | Inferência | Um motor roda um modelo aberto com os mesmos tokens do llama.cpp e pelo menos 90% da velocidade |
 
-A especificação decide as regras, o POC mostra se a base funciona, e os testes exigem o compilador completo em Types.
+O [POC](#o-que-o-poc-mostrou) mostrou que a base funciona. Estes testes exigem a linguagem completa.
 
 ## O que “sem falhas” garante
 
@@ -76,7 +76,8 @@ export function countPrimes(limit: u32): u32 throws OutOfMemory {
 }
 ```
 
-- **Funciona sem mudança:** código TS tipado que usa só funções, classes, uniões e controle de fluxo, sem bibliotecas do JavaScript.
+- **Funciona com pouca mudança:** código TS tipado que usa só funções, interfaces, uniões e controle de fluxo, sem bibliotecas do JavaScript.
+- **Igual na escrita, diferente no significado:** o tamanho e os índices de um texto contam bytes UTF-8, não unidades UTF-16. Dois tipos com os mesmos campos são diferentes se têm nomes diferentes. `sort()` ordena números como números, `!` é checado em execução, e um inteiro que não cabe no tipo é defeito.
 - **Não existe em Types:** `var`, `==`, `undefined`, `eval`, `prototype`, `arguments` e conversões implícitas. O compilador sugere a troca em cada caso.
 - **Novo em relação ao TS:** `own`, `ref`, `struct`, `throws`, `uses` e `raw`, além de `try` antes de uma chamada. Quem escreve provas usa também `requires`, `ensures`, `invariant` e `decreases`.
 
@@ -99,9 +100,15 @@ Todo valor tem um tipo conhecido na compilação, e o tipo é verdadeiro na exec
 Na proposta A, o runner registra os tipos que passaram por cada `any`, e `types fix` sugere o tipo definitivo. Mesmo no runner, cada uso de um `any` é checado e uma falha aponta a linha.
 
 ```ts
+class InvalidInput extends Error {
+  readonly field: string;
+}
+
 function readAge(input: unknown): u8 throws InvalidInput {
-  if (input is u8) return input;
-  throw new InvalidInput("idade");
+  if (input is u8) {
+    return input;
+  }
+  throw new InvalidInput({ field: "idade" });
 }
 ```
 
@@ -111,7 +118,7 @@ Há três modos, e o tipo de cada valor diz em qual ele está.
 
 | Modo | Como se escreve | Quem libera | Garantia |
 | --- | --- | --- | --- |
-| Gerenciado (padrão) | `const u = new User()` | Coletor de lixo. `gc.collect()` força uma limpeza | Total |
+| Gerenciado (padrão) | `const u: User = { name }` | Coletor de lixo | Total |
 | Dono único | `own T`, com `alloc` e `free` | O programador com `free`, ou o compilador no fim do escopo | Total, verificada na compilação |
 | Bruto | `ptr<T>`, dentro de `raw` | O programador | Nenhuma |
 
@@ -128,7 +135,7 @@ A assinatura de uma função diz tudo o que pode sair dela: o retorno, os erros 
 
 ```ts
 export function loadConfig(path: string): Config
-  throws NotFound | InvalidFormat uses fs.read {
+  throws ReadFailed | InvalidFormat uses fs.read {
   const text = try readText(path);
   return try parseConfig(text);
 }
@@ -141,7 +148,7 @@ export function main(): 0 | 2 uses fs.read, io.out {
     return 0;
   } catch (e) {
     switch (e.kind) {
-      case "NotFound":
+      case "ReadFailed":
       case "InvalidFormat":
         return 2;
     }
@@ -316,16 +323,9 @@ Exemplo de erro em JSON:
 
 ### Teste de agentes
 
-São 100 tarefas com testes ocultos, resolvidas em Types, TypeScript, Rust e C por pelo menos três modelos de fabricantes diferentes, com o mesmo orçamento. O `types guide` conta nos tokens de Types.
+São 100 tarefas com testes ocultos, resolvidas em Types, TypeScript, Rust e C por três modelos de fabricantes diferentes. Types precisa resolver mais que cada uma das três, com diferença acima da incerteza da medida, gastar no máximo os tokens de TypeScript, não ter defeito de memória ou concorrência fora de `raw` e rodar em até 1,2 vez o tempo de C.
 
-| Medida | Types vence se |
-| --- | --- |
-| Tarefas resolvidas | Igualar ou superar a melhor das três |
-| Tokens até a solução correta | Gastar no máximo o mesmo que TypeScript |
-| Defeitos de memória e concorrência achados depois | Zero fora de `raw` |
-| Tempo de execução das soluções | No máximo 1,2 vez o de C |
-
-Types começa em desvantagem, porque os modelos já foram treinados nas outras três. Tarefas, respostas e custos são publicados, inclusive se Types perder.
+Types começa em desvantagem, porque os modelos já foram treinados nas outras três. As regras completas foram [fixadas antes dos resultados](teste-de-agentes.md).
 
 ## Hardware, kernels e drivers
 
@@ -377,22 +377,17 @@ Um pacote declara no manifesto tudo o que usa. Não há scripts de instalação,
 
 ## Compilador e runner
 
-O primeiro compilador, a semente, é escrito em Assembly x64 e entende só o necessário para compilar o seu sucessor.
+O primeiro compilador, a semente, foi escrito em Assembly x64 e entende só o Types-0. Ele compila o compilador escrito em Types, que depois compila a si mesmo até gerar dois binários idênticos. Os dois geram direto os formatos ELF e PE, sem montador nem ligador externos.
 
-1. **Semente em Assembly.** Compila o subconjunto Types-0: inteiros, `f64`, funções, `if`, laços, `own`, `throws` e `raw x64`. Gera direto os formatos ELF e PE, sem montador nem ligador externos.
-2. **Compilador em Types.** É escrito em Types-0 e compilado pela semente.
-3. **Autocompilação.** O compilador compila a si mesmo duas vezes. Se os dois binários forem idênticos, a semente é congelada e só serve para reconstruir tudo do zero.
-4. **Linguagem completa.** Coletor, classes, genéricos, concorrência, provas e otimizações entram já escritos em Types.
+A semente só roda no Linux e não recebe os recursos novos. A partir do Types-1, cada versão do compilador é compilada pela última versão da etapa anterior. Essa corrente começa na semente e pode ser refeita do zero.
 
-A semente só roda no Linux, mas gera programas para os dois sistemas. Neles, muda só a camada que fala com o sistema: chamadas diretas ao kernel no Linux e `kernel32.dll` no Windows.
-
-Assembly é a parte mais cara e mais sujeita a erros do projeto, e nada nela é verificado pela própria linguagem. Por isso a semente deve ser a menor possível e não recebe otimizações.
+Entre os dois sistemas, muda só a camada que fala com o sistema: chamadas diretas ao kernel no Linux e `kernel32.dll` no Windows.
 
 ### Runner ao vivo
 
-O runner usa o mesmo gerador de código do binário, mas escreve as instruções na memória e as executa na hora. Quando uma função muda, só ela é gerada de novo.
+O runner usa o mesmo gerador de código do binário e executa o programa em outro processo, nunca dentro do compilador. Assim, um programa não alcança a memória de quem o executa.
 
-Em Types-0, `types0 run` ainda gera o programa inteiro e o executa em outro processo. Gerar de novo só a função alterada vem depois.
+Hoje, cada execução gera o programa inteiro. Quando a troca ao vivo existir, uma função alterada será a única gerada de novo.
 
 Isso dá a experiência de uma linguagem interpretada, sem máquina virtual, e evita duas implementações com comportamentos diferentes. Um interpretador de verdade, passo a passo, pode vir depois para depuração e para conferir o gerador.
 
@@ -402,56 +397,38 @@ A comparação é a média geométrica do tempo em uma coleção fixa de program
 
 | Etapa | Meta contra `clang -O2` | O que entra |
 | --- | --- | --- |
-| Semente, no POC | Sem meta; igualar `clang -O0` | Tradução direta |
-| Compilador em Types, versão 0.5 | No máximo 1,5 vez o tempo | Alocação de registradores, expansão de funções, remoção de checagens provadas |
+| POC | Sem meta; igualar `clang -O0`, programa a programa | Tradução direta |
+| [Types-4](plano.md#types-4-desempenho) | No máximo 1,5 vez o tempo | Alocação de registradores, expansão de funções, remoção de checagens provadas |
 | Versão 1.0 | No máximo 1,1 vez o tempo | Vetorização e otimização de laços |
 
 Types tem uma vantagem possível sobre o C: `own` e `ref` informam quando duas referências não apontam para a mesma memória. Em C, o compilador muitas vezes não consegue saber isso. Se essa vantagem aparece na prática, só a medição dirá.
 
 Para o runner, a meta da versão 1.0 é executar uma função alterada em até 100 ms, em um projeto de 100 mil linhas.
 
-Escrever um otimizador próprio nesse nível é o maior risco técnico do projeto. Se a meta de 1,5 vez não for atingida, a alternativa é usar o LLVM só para gerar binários finais.
+No POC, o tempo ficou em cerca de 1,85 vez o do `clang -O2`, com cinco programas pequenos. Escrever um otimizador próprio até 1,1 vez é o maior risco técnico do projeto. Se a meta de 1,5 vez não for atingida, a alternativa é usar o LLVM só para gerar binários finais.
 
-## POC
+## O que o POC mostrou
 
-O POC prova que o mesmo código Types roda ao vivo e como binário, em Windows e em Linux via WSL, com resultados idênticos. Ele usa a semente e o Types-0; o coletor de lixo fica para depois da autocompilação.
+O POC usou o Types-0 e terminou em 24 de dezembro de 2026. As 32 verificações passaram no Linux, no Wine, no Windows real e no WSL: o runner e o binário deram os mesmos resultados que C e TypeScript, os programas errados foram recusados, e cada falha de alocação virou um erro declarado, sem memória esquecida. Os números de cada commit estão na [branch `historico`](../../../tree/historico).
 
-### Programas de teste
+Média geométrica do tempo nos cinco programas de cálculo. Abaixo de 1, Types é mais rápida:
 
-| Programa | O que prova |
-| --- | --- |
-| Fibonacci recursivo | Chamadas de função e aritmética |
-| Contagem de primos | `alloc`, `free` e limites de vetor |
-| Multiplicação de matrizes `f64` | Ponto flutuante |
-| CRC32C de 64 MB, em código comum e em `raw x64` | Baixo nível com o mesmo resultado do alto nível |
-| Leitura de entrada inválida | `throws`, `catch` e códigos de saída |
-| Programas errados de propósito | O compilador recusa uso após `free`, `free` duplo, erro não tratado e `any` no binário |
+| Sistema | Contra `clang -O0` | Contra `clang -O2` | Contra Node |
+| --- | --- | --- | --- |
+| Linux, compilador em Types | 0,79 | 1,85 | 0,59 |
+| WSL, com a semente | 0,56 | 1,67 | 0,45 |
+| Windows, com a semente | 0,63 | 1,83 | 0,63 |
 
-Cada programa tem uma versão em C, compilada com `clang -O0` e `-O2`, e uma em TypeScript, executada no Node. Elas servem de referência independente para os resultados.
+O que mudou na especificação por causa dele:
 
-### Medidas e metas
-
-| Medida | Meta |
-| --- | --- |
-| Saída e código de saída: runner e binário, Windows e Linux, C e TS | 100% idênticos |
-| Programas errados recusados | 100%, com linha, motivo e saída em JSON |
-| Falha injetada em cada `alloc` | 100% viram erro declarado, nenhuma interrupção |
-| Memória ainda alocada ao terminar | 0 bytes |
-| Tempo de execução, mediana de 30 rodadas | Igual ou menor que `clang -O0` |
-| Tempo contra `clang -O2` e Node, tamanho do binário, tempo de compilação, pico de memória | Medir e publicar, sem meta |
-| Piloto do teste de agentes: 20 tarefas em Types-0, TypeScript e C | Medir acerto e tokens; decide se o projeto segue como linguagem para agentes |
-
-Sem otimizações, a semente não vai competir com `clang -O2`. Desempenho de ponta é uma meta do compilador escrito em Types.
-
-Concorrência, coletor, provas e interoperabilidade com C ficam fora do POC. Colocá-los em Assembly multiplicaria o custo da parte que será descartada.
-
-### Etapas
-
-1. Programas de teste, versões de referência em C e TS e o comparador automático
-2. Semente gerando binário para Linux
-3. Semente gerando binário para Windows
-4. Runner ao vivo nos dois sistemas
-5. Piloto do teste de agentes e relatório com todas as comparações
+| O que se supunha | O que se viu | Consequência |
+| --- | --- | --- |
+| Tradução direta iguala o `clang -O0` em tudo | Fibonacci levou 1,12 vez no WSL e 1,35 no Windows; o CRC32C em Assembly, 1,04 no Linux | O custo de chamar funções entra no Types-4 |
+| O runner executa as instruções na própria memória | Isso daria ao programa acesso à memória do compilador | O runner usa sempre outro processo |
+| Types-0 basta para escrever o compilador | Foi preciso acrescentar argumentos, arquivos e processos | Entrada e saída entram já no Types-1 |
+| Um subconjunto sem `struct` é cômodo | O compilador guarda tudo em um vetor `u64[]`, com posições nomeadas à mão | Objetos vêm antes de otimizações |
+| O piloto de agentes caberia no POC | Types-0 não tem texto nem objetos; quase nenhuma tarefa comum cabe nele. O piloto não foi feito | O piloto passa para o fim do Types-3 |
+| A troca de função ao vivo viria com o runner | Cada execução ainda gera o programa inteiro | A troca entra no Types-4 |
 
 ## Rattle e linguagens próximas
 
@@ -463,8 +440,8 @@ Concorrência, coletor, provas e interoperabilidade com C ficam fora do POC. Col
 | Garantia principal | Prova formal até o executável | Regras do compilador, com prova opcional por função |
 | Sistemas | Linux x64 | Windows e Linux x64 |
 | Kernel, sem sistema operacional | Questão em aberto | Perfil previsto |
-| Execução ao vivo | Não mencionada nas páginas consultadas | Runner |
-| Situação | Prévia de pesquisa, sem manutenção e não recomendada para produção | Especificação |
+| Execução ao vivo | Não mencionada nas páginas consultadas | Runner, sem troca de função por enquanto |
+| Situação | Prévia de pesquisa, sem manutenção e não recomendada para produção | Types-0 funciona; o resto está em etapas |
 
 Rattle oferece garantias mais fortes que as de Types, ao custo de escrever provas. Types toma dela duas ideias: contratos na assinatura e funções que comprovadamente não falham. Ela também mostra o limite do método: um agente pode afrouxar o contrato para o código passar, então contratos precisam de revisão.
 

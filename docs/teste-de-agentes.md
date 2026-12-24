@@ -1,0 +1,254 @@
+# Teste de agentes
+
+Este teste decide se Types cumpre o objetivo: ser uma linguagem em que agentes de IA criam programas melhor do que em TypeScript, Rust e C. As regras foram escritas em 24 de dezembro de 2026, antes de existir qualquer resultado.
+
+## Compromissos
+
+1. As medidas, os limites, a contagem e as 100 tarefas abaixo não mudam depois que este documento entra na `main`. A única mudança permitida é tornar uma regra mais difícil para Types, antes do congelamento.
+2. Uma tarefa nunca é trocada porque Types não tem um recurso. Se falta o recurso, a linguagem precisa ganhá-lo.
+3. Tudo é publicado, inclusive se Types perder: enunciados, testes, conversas, soluções, tokens e custos.
+4. Quem escreve o `types guide`, a biblioteca ou o compilador não usa as tarefas como exemplo, teste ou medida. O guia não cita nenhuma delas.
+5. A lista de temas é pública, então favorecer um tema na linguagem é possível. Por isso os enunciados completos e os testes ocultos só são abertos no fim, e os dados de entrada não aparecem em lugar nenhum antes disso.
+
+## Congelamento
+
+Antes da primeira execução, um commit registra:
+
+- o SHA-256 de um arquivo com os enunciados completos, os testes ocultos, as soluções de referência e o programa que conduz o teste;
+- a versão de Types, o texto do guia e as versões de Node, TypeScript, Rust e `clang`, que são as estáveis mais recentes naquele dia;
+- o identificador exato dos três modelos;
+- a semente que sorteia a ordem das execuções.
+
+O arquivo fica fora do repositório até o fim e é publicado com os resultados. Qualquer pessoa pode conferir o hash.
+
+Uma tarefa só é congelada se tiver uma solução de referência nas quatro linguagens que passe em todos os testes ocultos. O enunciado é o mesmo para todas, não cita linguagem nem recurso de linguagem, e define cada formato e cada caso de erro que os testes cobram.
+
+## Modelos e linguagens
+
+- **Modelos:** três, um da Anthropic, um da OpenAI e um do Google. De cada uma, o modelo mais capaz disponível ao público pela API no dia do congelamento, segundo a própria documentação, com o esforço de raciocínio padrão.
+- **Linguagens:** Types, TypeScript no Node, Rust e C, só com a biblioteca padrão de cada uma. Em C, isso inclui POSIX. Nada é baixado.
+- **Compilação:** Types com as opções padrão de `types build`; Node com `tsc --strict` sem erros; Rust com `cargo build --release`; C com `clang -std=c17 -O2 -Wall`.
+
+## Uma tentativa
+
+Cada combinação de tarefa, linguagem e modelo tem **três tentativas independentes**: 100 × 4 × 3 × 3 = 3.600. Uma tentativa não vê as outras.
+
+| Item | Regra |
+| --- | --- |
+| Ferramentas | Uma só: executar um comando em um contêiner Linux x64 sem internet, com o compilador da linguagem já instalado |
+| Texto inicial | O mesmo para as quatro linguagens, trocando o nome da linguagem e a ficha |
+| Ficha da linguagem | Pasta, versões, comandos de compilar, executar e testar. Até 300 tokens |
+| Documentação | Types recebe o `types guide`, de até 8 mil tokens, no texto inicial. As outras não recebem manual, porque os modelos já as conhecem. Em todas, a ajuda e os arquivos instalados com o compilador podem ser consultados |
+| Testes visíveis | Três exemplos de entrada e saída, no enunciado |
+| Limite | 60 comandos, 60 minutos ou 150 mil tokens gerados, o que vier primeiro. Cada comando tem até 2 minutos e devolve até 16 KB |
+| Fim | O agente diz que terminou, ou um limite é atingido. Vale o que está na pasta |
+| Ajuda humana | Nenhuma |
+
+Se a API ou o contêiner falhar por motivo alheio ao agente, a tentativa é descartada e repetida, e o descarte é publicado. Uma resposta errada, uma recusa do modelo ou um limite atingido nunca é repetido.
+
+## Medidas
+
+### 1. Tarefas resolvidas
+
+Uma tentativa **resolve** a tarefa se a solução compila do zero com o comando oficial e passa em **todos** os testes ocultos, que são pelo menos 20 por tarefa. Cada teste compara saída, código de saída e arquivos gerados. O limite é de 1 GiB de memória e de 10 segundos, ou 10 vezes o tempo da referência em C, se for maior. Não há acerto parcial nem avaliação por opinião.
+
+O resultado de uma linguagem é a porcentagem das suas 900 tentativas que resolveram.
+
+### 2. Tokens por solução
+
+Cada token conta uma vez, quando entra na conversa: texto inicial, guia, respostas dos comandos e tudo o que o modelo gera, inclusive raciocínio. A contagem é a informada por cada fabricante.
+
+Para cada modelo e linguagem, somam-se os tokens das 300 tentativas, inclusive as que falharam, e divide-se pelo número de tentativas que resolveram. A medida é a média geométrica, entre os três modelos, da razão entre Types e TypeScript.
+
+O custo em dinheiro é publicado, mas não decide.
+
+### 3. Defeitos de memória e concorrência
+
+Toda solução em Types que resolveu a tarefa é executada de novo:
+
+- com os testes ocultos e mil entradas sorteadas a partir deles;
+- com coleta a cada alocação e com falha em cada `alloc`;
+- 100 vezes nas tarefas de concorrência e rede, com trocas de thread sorteadas.
+
+Conta como defeito: término por sinal, memória corrompida, memória `own` viva no fim, saída que muda entre execuções iguais e corrida de dados. Um defeito dentro de `raw` escrito pelo agente é publicado, mas contado à parte. Um código 101 não é defeito de memória; se ocorrer em um teste oculto, a tentativa já não resolveu.
+
+Para comparação, C passa por ASan, UBSan e TSan e Rust pelos mesmos sorteios. Isso é publicado e não decide.
+
+### 4. Tempo de execução
+
+Entram as tarefas em que a referência em C leva pelo menos 100 ms no maior teste. Os testes ocultos incluem um desses em pelo menos 30 tarefas. Em cada tarefa, toma-se a mediana do tempo das soluções corretas em Types e em C, com 10 rodadas cada, na mesma máquina. A medida é a média geométrica da razão entre Types e C. Uma tarefa sem solução correta em uma das duas fica fora, e a lista é publicada. Com menos de 20 tarefas restantes, a medida conta como não atingida.
+
+## Vitória
+
+Types vence se **todas** as condições forem verdadeiras:
+
+| Medida | Condição |
+| --- | --- |
+| Tarefas resolvidas | Porcentagem igual ou maior que a de TypeScript, a de Rust e a de C, no total e em pelo menos dois dos três modelos |
+| Tokens por solução | Razão contra TypeScript de no máximo 1,00 |
+| Defeitos de memória e concorrência | Zero fora de `raw` |
+| Tempo de execução | Razão contra C de no máximo 1,20 |
+
+Os valores são comparados sem arredondar. Falhar em uma condição é perder. Não existe vitória parcial, por categoria ou por modelo.
+
+Para mostrar o quanto o acaso pesa, publica-se o intervalo de 95% de cada diferença, sorteando as tarefas com reposição 10 mil vezes. Se o intervalo contra uma linguagem inclui zero, o relatório diz “igual ou melhor na amostra”, e não “melhor”.
+
+## Se Types perder
+
+A linguagem pode mudar, e um novo teste pode ser feito, com estas condições:
+
+- outras 100 tarefas, com a mesma divisão por categoria, publicadas em lista antes de serem usadas, e um novo congelamento;
+- as mesmas regras e limites;
+- todas as rodadas anteriores continuam publicadas, e qualquer anúncio diz quantas houve.
+
+## Problemas em uma tarefa
+
+Depois do congelamento, uma tarefa só é anulada se um teste oculto contradiz o enunciado. Ela sai para as quatro linguagens, com o motivo publicado, e a decisão é tomada lendo só o enunciado e o teste, sem olhar que linguagens falharam. Com mais de cinco anuladas, a rodada inteira é anulada.
+
+## Custo
+
+O teste usa APIs pagas, e o orçamento precisa ser aprovado antes do congelamento. O piloto mede o custo por tentativa. Se o valor não couber, o número de tentativas cai de três para duas ou uma, para todas as linguagens e antes do congelamento. Tarefas, linguagens e modelos não são reduzidos.
+
+## Piloto
+
+Ao fim do [Types-3](plano.md#types-3-projetos-e-ferramentas), 20 tarefas diferentes das 100, uma tentativa por combinação, com as mesmas regras. Elas cobrem as categorias A a G e J, sem threads nem rede.
+
+O piloto serve para achar defeitos no programa que conduz o teste, medir o custo e mostrar onde os agentes erram em Types. Seus números são publicados, mas nunca contam como prova, e não autorizam mudar as regras acima.
+
+## As 100 tarefas
+
+A lista abaixo fixa o que cada programa faz. O enunciado completo acrescenta formatos, casos de erro e exemplos, sem mudar o tema. Salvo indicação, o programa lê a entrada padrão e escreve na saída padrão.
+
+### A. Texto
+
+1. Contar palavras e listar as mais frequentes, com desempate alfabético.
+2. Quebrar parágrafos em uma largura, justificando as linhas.
+3. Mostrar a diferença entre dois textos, linha a linha, no formato unificado.
+4. Procurar com expressões regulares simples: `.`, `*`, `+`, `?`, classes, âncoras e grupos.
+5. Converter um subconjunto de Markdown em HTML.
+6. Preencher modelos de texto com variáveis, condições e repetições.
+7. Alinhar uma tabela com colunas de larguras diferentes e caracteres UTF-8.
+8. Validar UTF-8 e apontar a posição do primeiro byte inválido.
+9. Sugerir correções de palavras por distância de edição, a partir de um dicionário.
+10. Extrair e normalizar endereços web de um texto.
+
+### B. Dados e formatos
+
+11. Ler JSON e imprimi-lo em forma canônica, com erros que indicam a posição.
+12. Converter CSV com aspas e quebras de linha em JSON.
+13. Consultar um JSON por um caminho com índices, filtros e curingas.
+14. Ler um arquivo de configuração no formato TOML, em um subconjunto definido.
+15. Ler XML, em um subconjunto definido, e listar os elementos com seus caminhos.
+16. Juntar dois arquivos CSV por uma coluna, como em um banco de dados.
+17. Agrupar registros e calcular soma, média, mediana e percentis.
+18. Validar JSON contra um esquema simples e listar todas as violações.
+19. Aplicar uma lista de alterações a um documento JSON e desfazê-las.
+20. Resumir um registro de acessos de servidor por hora, rota e código.
+
+### C. Algoritmos e estruturas
+
+21. Menor caminho em um grafo com pesos, com o trajeto.
+22. Ordem de execução de tarefas com dependências, apontando os ciclos.
+23. Cache com descarte do item menos usado e validade por tempo.
+24. Árvore balanceada com inserção, remoção e consulta por intervalo.
+25. Resolver Sudoku, dizendo se há zero, uma ou várias soluções.
+26. Alocar reuniões em salas, com o menor número de salas.
+27. Busca de vários padrões ao mesmo tempo em um texto grande.
+28. Fluxo máximo em uma rede, com o corte correspondente.
+29. Consultas de soma e atualização em intervalos, com um milhão de operações.
+30. Pontos mais próximos e envoltória convexa em um plano.
+
+### D. Números
+
+31. Calculadora de inteiros de tamanho arbitrário, com divisão e potência modular.
+32. Resolver sistemas lineares e indicar os que não têm solução única.
+33. Simulação de corpos com gravidade, com resultado exato bit a bit.
+34. Calcular parcelas e juros de um empréstimo em centavos, com arredondamento definido.
+35. Transformada rápida de Fourier e multiplicação de polinômios.
+36. Fatorar inteiros de 64 bits.
+37. Converter valores entre unidades, com expressões como `km/h`.
+38. Regressão linear com várias variáveis e medida de erro.
+39. Datas: diferença, soma de meses, dia da semana e semana do ano.
+40. Avaliar expressões com frações exatas.
+
+### E. Interpretadores e compiladores
+
+41. Calculadora com variáveis, funções e precedência.
+42. Interpretador de um Lisp pequeno, com funções que capturam variáveis.
+43. Máquina de pilha com chamadas, a partir de código em texto.
+44. Montador e simulador de uma CPU de 16 instruções.
+45. Verificador de tipos de uma linguagem com funções e registros.
+46. Tradutor de uma linguagem com `while` para a máquina de pilha da tarefa 43.
+47. Consultas SQL sobre CSV: `SELECT`, `WHERE`, `JOIN`, `GROUP BY` e `ORDER BY`.
+48. Formatador de uma linguagem pequena, que preserva os comentários.
+49. Simplificar expressões algébricas e calcular derivadas.
+50. Planilha com fórmulas, referências entre células e detecção de ciclos.
+
+### F. Arquivos e linha de comando
+
+51. Procurar texto em uma árvore de pastas, com filtros por nome.
+52. Encontrar arquivos repetidos pelo conteúdo.
+53. Sincronizar duas pastas, com modo que só mostra o que faria.
+54. Empacotar e extrair arquivos no formato `tar`.
+55. Lista de tarefas em linha de comando, com arquivo que nunca fica pela metade.
+56. Executor de tarefas parecido com o `make`, que refaz só o necessário.
+57. Renomear arquivos em lote por um padrão, sem perder nenhum em conflitos.
+58. Medir o uso de disco por pasta e mostrar as maiores.
+59. Guardar versões de arquivos por hash do conteúdo, com registro e restauração.
+60. Ordenar um arquivo de 200 MB usando no máximo 64 MiB de memória.
+
+### G. Bytes e baixo nível
+
+61. Descompactar arquivos `gzip`.
+62. Compactar e descompactar com códigos de Huffman, em um formato definido.
+63. Calcular SHA-256 de arquivos grandes.
+64. Ler um arquivo ELF e listar seções e símbolos.
+65. Ler PNG sem entrelaçamento e gravar em PPM.
+66. Reduzir e girar imagens PPM.
+67. Emular o processador CHIP-8 e imprimir a tela ao fim de N instruções.
+68. Alocador de memória simulado, com fusão de blocos livres e relatório de fragmentação.
+69. Codificar e decodificar Base64, Base32 e hexadecimal em fluxo.
+70. Banco de chave e valor em um arquivo binário, que se recupera de uma gravação interrompida.
+
+### H. Concorrência
+
+71. Contar palavras de muitos arquivos com várias threads.
+72. Fila limitada entre produtores e consumidores, sem perder nem repetir itens.
+73. Multiplicar matrizes grandes com várias threads.
+74. Transferências simultâneas entre contas, com o total conservado.
+75. Executar tarefas com dependências em um número fixo de threads.
+76. Gerar uma imagem do conjunto de Mandelbrot em paralelo.
+77. Ordenar 20 milhões de inteiros em paralelo.
+78. Pipeline de três fases, com cancelamento quando uma falha.
+79. Cache compartilhado em que cada chave é calculada uma única vez.
+80. Simular um elevador com pedidos simultâneos e registro em ordem definida.
+
+### I. Serviços em rede local
+
+Os testes ocultos são clientes e servidores em `127.0.0.1`.
+
+81. Servidor HTTP de arquivos, com intervalos de bytes e proteção contra caminhos externos.
+82. API de tarefas em HTTP e JSON, com validação e paginação.
+83. Encurtador de endereços com dados que sobrevivem ao reinício.
+84. Sala de conversa por TCP, com nomes e mensagens privadas.
+85. Repasse de pedidos HTTP a vários servidores, com desvio dos que falham.
+86. Limite de pedidos por cliente, com janela deslizante.
+87. Servidor de chave e valor com um subconjunto do protocolo do Redis.
+88. Coletor de páginas que segue links até uma profundidade, com limite de conexões.
+89. Fila de trabalhos por HTTP, com novas tentativas e prazo de entrega.
+90. Servidor de métricas que recebe, agrega e expõe valores em texto.
+
+### J. Manutenção de um projeto existente
+
+O agente recebe um projeto com vários arquivos, equivalente nas quatro linguagens, com 800 a 1.500 linhas em TypeScript. Os testes ocultos cobrem a mudança e o comportamento que já existia.
+
+91. Corrigir um cálculo errado em um sistema de estoque, a partir de um relato de usuário.
+92. Acrescentar desconto progressivo a um carrinho de compras.
+93. Achar e corrigir uma lentidão em um indexador de texto.
+94. Trocar o formato de gravação de uma agenda, lendo também os arquivos antigos.
+95. Acrescentar um operador e uma função a um interpretador.
+96. Fazer um importador continuar após linhas inválidas e relatar todas.
+97. Acrescentar desfazer e refazer a um editor de texto em linha de comando.
+98. Corrigir um erro que só aparece quando duas operações se sobrepõem.
+99. Separar um módulo que mistura leitura, regra e saída, mantendo a interface pública definida.
+100. Acrescentar permissões por usuário a um gerenciador de documentos.

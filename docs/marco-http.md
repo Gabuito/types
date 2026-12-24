@@ -1,6 +1,6 @@
 # Marco: servidor HTTP
 
-Um servidor HTTP escrito em Types precisa ser muito mais rápido e mais seguro que o Express e superar também os servidores mais usados em Rust. Este documento define como isso é medido. Ele foi escrito em 24 de dezembro de 2026, antes de existir servidor ou resultado.
+Um servidor HTTP escrito em Types precisa ser muito mais rápido e mais seguro que o Express e que os servidores mais usados em Rust. Este documento define como isso é medido. Ele foi escrito em 24 de dezembro de 2026, antes de existir servidor ou resultado.
 
 O marco é separado do [teste de agentes](teste-de-agentes.md) e só conta como cumprido na versão com **várias threads**, ao fim do [Types-5](plano.md#types-5-concorrência-e-rede).
 
@@ -27,7 +27,7 @@ O servidor em Types usa as opções padrão de `types build`, com todas as checa
 
 ## Desempenho
 
-**Ambiente:** o host da sessão, com 4 núcleos: 2 fixados para o servidor e 2 para o gerador de carga, pela interface `127.0.0.1`. Nada mais roda durante a medição. O relatório traz o modelo da CPU, o kernel e as versões. Dois núcleos mostram pouco sobre muitas threads, e o relatório diz isso.
+**Ambiente:** o host da sessão, com 4 núcleos: 2 fixados para o servidor e 2 para o gerador de carga, pela interface `127.0.0.1`. Nada mais roda durante a medição. O relatório traz o modelo da CPU, o kernel e as versões. **Este host não prova escala:** com 2 núcleos para o servidor, o resultado diz pouco sobre muitas threads. Todo relatório repete isso, e nenhum anúncio pode afirmar o contrário sem uma medição em máquina maior.
 
 | Carga | Pedido e resposta |
 | --- | --- |
@@ -47,12 +47,16 @@ Cada carga é medida com 64 e com 1.024 conexões, o que dá dez combinações.
 
 A ordem dos servidores é sorteada em cada rodada. Uma rodada com qualquer resposta errada ou perdida conta como falha daquele servidor na combinação e é publicada. A comparação é a média geométrica das razões nas dez combinações. O intervalo de 95% sorteia as rodadas com reposição, 100 mil vezes.
 
-| Contra | Superar significa |
-| --- | --- |
-| Express | Vazão pelo menos **5 vezes** maior, p99 e memória no máximo metade |
-| Axum e Actix Web, cada um | Vazão maior, com o intervalo inteiro acima de 1,00, e p99 e memória não maiores |
+Há dois níveis, e os dois são publicados:
 
-Se o intervalo da vazão contra um servidor Rust contém 1,00, o relatório diz **empate**. Se está abaixo, diz **derrota**. Empate não cumpre o marco.
+| Nível | Contra o Express | Contra o Rust |
+| --- | --- | --- |
+| **Supera** | Vazão pelo menos 5 vezes maior, p99 e memória no máximo metade | Vazão maior que a do Axum e a do Actix Web, com os dois intervalos inteiros acima de 1,00, e p99 e memória não maiores que os de nenhum deles |
+| **Marco cumprido** | O mesmo | O mesmo, e vazão pelo menos **1,5 vez** a do melhor dos dois |
+
+O melhor dos dois é o de maior média geométrica de vazão nas dez combinações. Só o dono do projeto pode reduzir o 1,5.
+
+Se o intervalo da vazão contra um servidor Rust contém 1,00, o relatório diz **empate**. Se está abaixo, diz **derrota**. Superar o Rust sem chegar a 1,5 vez é publicado assim, e o marco continua aberto.
 
 ## Segurança
 
@@ -76,7 +80,7 @@ Types supera um concorrente em segurança se passa em **todos** os testes e tem 
 
 ## Resultado
 
-O marco está cumprido se Types superar os três concorrentes em desempenho **e** em segurança, com várias threads. O relatório traz cada comparação, inclusive as que Types perder. Os limites acima não são afrouxados depois da primeira medição.
+O marco está cumprido se Types atingir o nível “marco cumprido” em desempenho **e** superar os três concorrentes em segurança, com várias threads. O relatório traz cada comparação, inclusive as que Types perder. Os limites acima não são afrouxados depois da primeira medição.
 
 ### Resultados intermediários
 

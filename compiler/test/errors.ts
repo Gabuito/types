@@ -5,13 +5,15 @@
 //   2. Dois enganos em funções diferentes: cada erro que o antigo acusa com um só deles continua na
 //      lista com os dois. Não conta T0503 nem T0505, porque a função que tem erro pode lançar mais
 //      do que se sabe.
+//   3. Cada correção ou sugestão, aplicada sozinha, elimina o seu erro. As de T0501 a T0601 e T0509 só
+//      podem fazer aparecer outro dos erros sobre o que uma função lança e usa.
 // Depois, os limites: mais de 100 erros, em texto e em JSON.
 // Uso: node compiler/test/errors.ts [--seed N] [--count N] [--old ARQUIVO] [--keep PASTA]
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { compiler, root, workFolder } from "./system.ts";
+import { applyFix, compiler, reportsOf, root, workFolder, type Report } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -58,7 +60,32 @@ type Piece = { text: string; at: number };
 const pieces = (text: string): Piece[] => [...text.matchAll(/"(?:\\.|[^"\\\n])*"|[A-Za-z_]\w*|\d[\w.]*|=>|===|!==|&&|\|\||\?\?|[^\s\w]/g)].map((m) => ({ text: m[0], at: m.index }));
 const words = pieces(sources.join("\n")).map((piece) => piece.text);
 const sort = (word: string) => (/^[A-Za-z_]/.test(word) ? "nome" : /^\d/.test(word) ? "número" : word[0] === '"' ? "texto" : "sinal");
+// Os enganos de quem escreve, para os quais há correção: sem `;`, sem `try` ou com um a mais, sem
+// parte da assinatura, um nome com uma letra trocada, outro tamanho de inteiro, um default a mais.
+const slips: [RegExp, (found: string) => string][] = [
+  [/;/g, () => ""],
+  [/\btry (?!\{)/g, () => ""],
+  [/\w+\(/g, (found) => `try ${found}`],
+  [/ uses [\w.]+(, [\w.]+)*(?= \{)/g, () => ""],
+  [/(?<= uses )[\w.]+, /g, () => ""],
+  [/ throws \w+( \| \w+)*(?= (\{|uses))/g, () => ""],
+  [/(?<= throws )\w+ \| /g, () => ""],
+  [/\b[A-Za-z]\w{3,}/g, (found) => {
+    const i = below(found.length - 1);
+    return found.slice(0, i) + (below(2) ? found[i + 1]! + found[i]! : "q" + found[i + 1]!) + found.slice(i + 2);
+  }],
+  [/\b([iu](8|16|32|64)|usize)\b/g, () => ["u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64"][below(9)]!],
+  [/(?<=\b(break|return[^;{}]*);\s*)\}/g, (found) => `default: ${below(2) ? "break;" : "{}"} ${found}`],
+];
+const slip = (text: string, from: number, to: number): string => {
+  const [pattern, change] = slips[below(slips.length)]!;
+  const found = [...text.matchAll(pattern)].filter((one) => one.index >= from && one.index + one[0].length <= to);
+  if (!found.length) return text;
+  const one = found[below(found.length)]!;
+  return text.slice(0, one.index) + change(one[0]) + text.slice(one.index + one[0].length);
+};
 const spoil = (text: string, from: number, to: number): string => {
+  if (below(2)) return slip(text, from, to);
   const found = pieces(text).filter((piece) => piece.at >= from && piece.at < to);
   if (!found.length) return text;
   const target = found[below(found.length)]!;
@@ -103,11 +130,61 @@ function check(binary: string, file: string): Promise<Outcome> {
 }
 let failures = 0;
 const codes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0 };
+const fixes = new Map<string, number>();
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0 };
 function fail(title: string, text: string, message: string) {
   failures++;
   if (failures <= 40) console.log(`FALHOU ${title}: ${message.slice(0, 700)}`);
   if (options.keep) writeFileSync(join(options.keep, `${title}.ty`), text, "latin1");
+}
+const offset = (text: Buffer, at: string) => {
+  const [line, column] = at.split(":").slice(-2).map(Number) as [number, number];
+  let start = 0;
+  for (let i = 1; i < line; i++) start = text.indexOf(10, start) + 1;
+  return start + column - 1;
+};
+const json = (file: string) => new Promise<Report[] | string>((done) => {
+  const child = spawn(compiler, ["check", file, "--json"], limits);
+  const parts: Buffer[] = [];
+  child.stdout.on("data", (part) => parts.push(part));
+  child.on("close", (code, signal) => {
+    if (code !== 0 && code !== 1) return done(`${code ?? signal}`);
+    try {
+      done(reportsOf(Buffer.concat(parts).toString("latin1")));
+    } catch (error) {
+      done(`${error} ${Buffer.concat(parts)}`);
+    }
+  });
+});
+const flow = /^T0(50[1-5]|601)$/;
+async function mends(file: string, title: string, whole: string): Promise<void> {
+  const text = Buffer.from(whole, "latin1");
+  writeFileSync(file, text);
+  const reports = await json(file);
+  if (typeof reports === "string") return fail(title, whole, `--json: ${reports}`);
+  for (const report of reports.filter((one) => one.fix !== undefined).slice(0, 4)) {
+    const fix = report.fix!;
+    const fixed = applyFix(text, fix, file);
+    writeFileSync(file, fixed);
+    const kind = `${report.code}${"review" in fix ? " sugestão" : ""}`;
+    fixes.set(kind, (fixes.get(kind) ?? 0) + 1);
+    const after = await json(file);
+    const what = `${report.code} ${report.at} ${report.message} ${JSON.stringify(fix)}`;
+    if (typeof after === "string") return fail(title, whole, `${what}: ${after}`);
+    const at = offset(text, report.at);
+    const moved = offset(text, fix.at) <= at ? at + Buffer.byteLength(fix.insert) - fix.remove : at;
+    const stays = after.find((one) => one.code === report.code && one.message === report.message && [at, moved].includes(offset(fixed, one.at)));
+    if (stays) return fail(title, whole, `continua depois da correção: ${what}`);
+    if (flow.test(report.code) || report.code === "T0509") {
+      const before = new Map<string, number>();
+      for (const one of reports) before.set(one.code, (before.get(one.code) ?? 0) + 1);
+      for (const one of after) {
+        const left = (before.get(one.code) ?? 0) - 1;
+        before.set(one.code, left);
+        if (left < 0 && !flow.test(one.code)) return fail(title, whole, `a correção traz ${one.code} ${one.at} ${one.message}: ${what}`);
+      }
+    }
+  }
 }
 const place = (error: string) => error.split(/[: ]/).slice(0, 2).map(Number) as [number, number];
 const ordered = (list: string[]) => list.every((one, i) => {
@@ -125,6 +202,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   if (/ on line 0\b/.test(found.text)) return fail(title, plan.whole, `fala da linha 0: ${found.text}`);
   if (found.status === 1 && found.errors.length === 0) return fail(title, plan.whole, "recusado sem nenhum erro");
   if (!ordered(found.errors)) return fail(title, plan.whole, `fora de ordem ou repetido: ${found.text}`);
+  if (found.status === 1) await mends(file, title, plan.whole);
   for (const text of plan.alone) {
     writeFileSync(file, text, "latin1");
     const first = await check(old, file);
@@ -142,6 +220,13 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     const taken = found.errors[[...found.text.matchAll(/: (T\d{4}) [^\n]*/g)].findIndex((m) => /this (template|comment) does not end/.test(m[0]))];
     if (taken && (plan.alone.length > 1 || / T0201 /.test(first.text))) continue;
     if (taken && first.errors.length > 0 && !ordered([first.errors[0]!, taken])) continue;
+    // Uma chave a mais esconde do antigo as declarações que vêm depois dela, e ele acusa o uso de uma
+    // delas. É consequência do outro erro, que está na lista.
+    const hidden = / T0201 \w+: `(\w+)` is not declared/.exec(first.text);
+    if (hidden && found.errors.some((one) => one.endsWith("T0102")) && new RegExp(`\\b(function|interface|class|type|const) ${hidden[1]}\\b`).test(text)) {
+      totals["escondidos por outro erro"]++;
+      continue;
+    }
     if (plan.alone.length === 1) {
       if (first.status !== found.status) return fail(title, plan.whole, `antes ${first.status} ${first.text}\nagora ${found.status} ${found.text}`);
       if (first.status === 0) totals.aceitos++;
@@ -212,5 +297,5 @@ for (const count of [1, 99, 100, 101, 250]) {
     || objects.length !== lines.length || (count > 100 && objects.at(-1).more !== count - 100)) fail(`limite ${count}`, "", `${lines.length} linhas, ${lines.at(-1)}`);
 }
 rmSync(folder, { recursive: true });
-console.log(`${options.count} programas, ${failures} falhas: ${JSON.stringify(totals)}, ${JSON.stringify(Object.fromEntries([...codes].sort()))}`);
+console.log(`${options.count} programas, ${failures} falhas: ${JSON.stringify(totals)}, ${JSON.stringify(Object.fromEntries([...codes].sort()))}, correções: ${JSON.stringify(Object.fromEntries([...fixes].sort()))}`);
 process.exit(failures ? 1 : 0);

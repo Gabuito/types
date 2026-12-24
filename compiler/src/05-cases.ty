@@ -297,12 +297,6 @@ function compareCases(ref m: Compiler, n: Node, first: Node, ref second: Node, t
 function checkCases(ref m: Compiler, ref n: Node, type: u64): void throws Rejected | Limit {
   const value = n.first!;
   const symbol = subjectOf(m, value);
-  if (n.third !== null) {
-    const at: u64 = n.op;
-    mendDefault(ref m, at);
-    describe(ref m, 509, at, "this `switch` has a `case` for every value, so it cannot have a `default`", 0, 0, 0);
-    keepRejection(ref m);
-  }
   const breaks = m.breakFacts;
   const join = blankFactJoin();
   const alive: boolean = m.alive;
@@ -322,6 +316,14 @@ function checkCases(ref m: Compiler, ref n: Node, type: u64): void throws Reject
       }
       last = missing;
     }
+  }
+  if (n.third !== null) {
+    const at: u64 = n.op;
+    if (left === null) {
+      mendDefault(ref m, at);
+    }
+    describe(ref m, 509, at, "this `switch` has a `case` for every value, so it cannot have a `default`", 0, 0, 0);
+    keepRejection(ref m);
   }
   let wrong: boolean = false; // some label is not what was meant
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {

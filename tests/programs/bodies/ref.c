@@ -1,6 +1,13 @@
-#include <math.h>
+#include <emmintrin.h>
 
 #include "../../support/text.h"
+
+// A instrução do processador, para não depender da biblioteca de matemática em nenhum nível de
+// otimização.
+static double squareRoot(double x) {
+  __m128d value = _mm_set_sd(x);
+  return _mm_cvtsd_f64(_mm_sqrt_sd(value, value));
+}
 
 typedef struct {
   double x, y, z, vx, vy, vz, mass;
@@ -21,7 +28,7 @@ static void advance(body *bodies, double step) {
       body *b = &bodies[j];
       double dx = a->x - b->x, dy = a->y - b->y, dz = a->z - b->z;
       double distance = dx * dx + dy * dy + dz * dz;
-      double force = step / (distance * sqrt(distance));
+      double force = step / (distance * squareRoot(distance));
       a->vx -= dx * b->mass * force;
       a->vy -= dy * b->mass * force;
       a->vz -= dz * b->mass * force;
@@ -45,7 +52,7 @@ static double energy(const body *bodies) {
     for (int j = i + 1; j < COUNT; j++) {
       const body *b = &bodies[j];
       double dx = a->x - b->x, dy = a->y - b->y, dz = a->z - b->z;
-      total -= a->mass * b->mass / sqrt(dx * dx + dy * dy + dz * dz);
+      total -= a->mass * b->mass / squareRoot(dx * dx + dy * dy + dz * dz);
     }
   }
   return total;

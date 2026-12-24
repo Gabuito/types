@@ -235,7 +235,7 @@ Tamanhos e posições são `usize`.
 
 - Um inteiro é escrito em decimal, e um `boolean`, como `true` ou `false`.
 - Um `f64` é escrito como o `String(x)` do JavaScript: a menor quantidade de dígitos que, lida de volta, dá o mesmo valor, com a mesma escolha entre notação comum e exponencial. `NaN`, `Infinity` e `-Infinity` são escritos assim, e `-0` é `0`.
-- `x.toFixed(n)`, com `x` `f64` e `n` `usize`, segue o `toFixed` do JavaScript. `n` maior que 100 é defeito `D0004`.
+- `x.toFixed(n)`, com `x` `f64` e `n` `usize`, segue o `toFixed` do JavaScript. `n` maior que 100 é defeito `D0004`. O sinal não faz parte do número: `-1.5.toFixed(2)` é o `-` aplicado ao texto `1.50`, então é `T0302`. Escreva `(-1.5).toFixed(2)`.
 - `print` e `write` passam a aceitar `f64`, no formato acima.
 - `parse<T>(s)` devolve `T | null`, com `T` numérico. O texto inteiro precisa ser um número: sinal `-` opcional e dígitos e, em `f64`, também fração e expoente, no formato `-12.5e-3`. O expoente pode ter `+` ou `-`, mas no início do número só vale `-`. O ponto exige dígitos antes e depois: `.5` e `1.` dão `null`. Espaço, `+` no início, texto vazio ou valor que não cabe em `T` dão `null`. Um `f64` é arredondado para o mais próximo, com empate para o par; se passar do maior finito, `null`.
 

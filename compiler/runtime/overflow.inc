@@ -18,16 +18,21 @@ on_exception:
         jne     .other
         push    rbx
         sub     rsp, 32
+        cmp     qword [D(D_FAULTED)], 0 ; the system looks for who handles the other access, and it
+        jne     .end                    ; can be that which ends the stack
         mov     rcx, [rcx+8]
         mov     rax, [rcx+0xf8]
         mov     rdx, [rcx+0x98]
         mov     rcx, [rcx+0x80]
         call    overflowed
-        mov     rcx, -1                 ; not in the program: ends with the code of the exception.
+.end:   mov     rcx, -1                 ; not in the program: ends with the code of the exception.
         mov     edx, 0xc00000fd         ; What the system does without this needs more stack
         SYSTEM  Terminate               ; than there is left, and the code can be lost
         ud2
-.other: xor     eax, eax                ; go on searching
+.other: cmp     dword [rax], 0xc0000005
+        jne     .next
+        mov     qword [D(D_FAULTED)], 1
+.next:  xor     eax, eax                ; go on searching
         ret
 
 %else

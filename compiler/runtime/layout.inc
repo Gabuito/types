@@ -53,6 +53,7 @@ field D_SECRET,    0x940, 4*8          ; 4 q: see hash.inc
 field D_THROWN,    0x960, 8            ; the fields of the error on its way to a catch: see 05-errors.ty
 field D_AHEAD,     0x970, OBJ_DATA + 1 ; the array of D_INBUF when one byte is enough
 field D_CALLER,    0x990, 8            ; rsp when the program last called the runtime
+field D_FAULTED,   0x998, 8            ; Windows: 1 after an access that is not valid
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
 field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack overflow is reported
 

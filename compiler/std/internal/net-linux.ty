@@ -298,6 +298,7 @@ const TRIES: u32 = 2;
 const PATIENCE: u64 = 5_000_000_000; // nanoseconds, for each server
 const SECOND_PATIENCE: u64 = 1_000_000_000; // for the addresses of IPv6, when there is one of IPv4
 const MESSAGE: usize = 4096;
+const ZONE: usize = 24; // where an address of IPv6 has the number of an interface
 const TYPE_4: u64 = 1;
 const TYPE_6: u64 = 28;
 
@@ -330,9 +331,15 @@ export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]
   let endings: string[] = [];
   for (const words of linesOf("/etc/resolv.conf")) {
     if (words[0] === "nameserver" && words.length > 1 && servers.length < MOST_SERVERS) {
-      const one = numbersOf(words[1]);
-      if (one !== null) {
-        servers.push(placeAt(one, 53, FAMILY_6));
+      const parts = words[1].split("%"); // fe80::1%eth0: by which interface to go
+      const one = numbersOf(parts[0]);
+      const zone = parts.length === 1 ? 0 : zoneOf(parts[1]);
+      if (one !== null && zone !== null && (parts.length === 1 || (parts.length === 2 && one.length === 16))) {
+        const place = placeAt(one, 53, FAMILY_6);
+        if (zone !== 0) {
+          put32(ref place, ZONE, zone);
+        }
+        servers.push(place);
       }
     } else if (words[0] === "search" || words[0] === "domain") {
       endings = words.slice(1).filter((ending) => isName(ending.toLowerCase()));
@@ -352,6 +359,17 @@ export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]
     result = isFailure(result, NO_NAME) ? answer : result; // another name can still work, but this says more than that there is none
   }
   return result;
+}
+
+// The number of an interface of this machine, by its name or by the number itself.
+function zoneOf(name: string): u64 | null {
+  const number = parse<u32>(name);
+  if (number !== null || name === "" || name.includes("/")) {
+    return number === null ? null : u64(number);
+  }
+  const lines = linesOf(`/sys/class/net/${name}/ifindex`);
+  const found = lines.length === 0 ? null : parse<u32>(lines[0][0]);
+  return found === null ? null : u64(found);
 }
 
 // The words of each line of a file, without comments. None if it cannot be read.

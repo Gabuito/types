@@ -276,6 +276,22 @@ async function names() {
     await of("quebrado.exemplo", failed("other", `quebrado.exemplo:${port}`), null);
     await of("nenhum.exemplo", failed("nameNotFound", `nenhum.exemplo:${port}`), ["nenhum.exemplo.1", "nenhum.exemplo.28", "nenhum.exemplo.dentro.exemplo.1", "nenhum.exemplo.dentro.exemplo.28"]);
     await of("mudo.exemplo", failed("timedOut", `mudo.exemplo:${port}`), null, "600");
+    // Um servidor com zona, fe80::1%eth0. O strace diz que há IPv6 e mostra a quem o programa pergunta.
+    if (run(["strace", "-V"], "").exit === 0) {
+      const other = join(folder, "nomes-zona");
+      mkdirSync(other);
+      writeFileSync(join(other, "hosts"), "");
+      const log = join(folder, "zona.txt");
+      for (const [server, wanted] of [
+        ["fe80::1%lo", 'inet_pton(AF_INET6, "fe80::1", &sin6_addr), sin6_scope_id=if_nametoindex("lo")'], ["fe80::1%1", 'inet_pton(AF_INET6, "fe80::1", &sin6_addr), sin6_scope_id=if_nametoindex("lo")'],
+        ["fe80::1", 'inet_pton(AF_INET6, "fe80::1", &sin6_addr), sin6_scope_id=0'], ...["fe80::1%", "fe80::1%nada", "fe80::1%../lo", "fe80::1%lo%lo", "127.0.0.9%lo"].map((one) => [one, 'sin_addr=inet_addr("127.0.0.1")'] as const),
+      ] as const) {
+        writeFileSync(join(other, "resolv.conf"), `nameserver ${server}\n`);
+        await said(["call", "um.exemplo", `${port}`, "500", "a"], [...inside.slice(0, -1), other, "strace", "-o", log, "-e", "trace=connect,socket", "-e", "inject=socket:retval=99"]);
+        const asked = readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("connect("));
+        expect(`o servidor de nomes ${server}`, asked.length > 0 && asked.every((line) => line.includes(wanted)) || asked[0], true);
+      }
+    }
   });
   dns.close();
   stream.close();

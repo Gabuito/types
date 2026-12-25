@@ -1,0 +1,298 @@
+// How std/process runs a program on Windows. launch-linux.ty has the same function.
+import {
+  addressOf, addressOfText, blankFacts, collect, Collected, DENIED, Ending, failed, INVALID_PATH, IS_FILE, newCollected, NOT_FOUND,
+  NOTHING, Order, OTHER, placeOf, put32, put64, roomOf, textIn, TIMED_OUT, TOO_LONG, word32, word64, zeros,
+} from "std/internal/bytes";
+import { closeHandle, failure, lookAt, pause, readFrom, steady, variable, wideOf } from "std/internal/system";
+
+// Places in the list of runtime/layout.inc.
+const WRITE_FILE: u64 = 2;
+const CREATE_PROCESS: u64 = 17;
+const WAIT: u64 = 18; // WaitForSingleObject
+const GET_CODE: u64 = 19; // GetExitCodeProcess
+const CREATE_JOB: u64 = 20;
+const JOIN_JOB: u64 = 22; // AssignProcessToJobObject
+const END: u64 = 24; // TerminateProcess
+const START_LIST: u64 = 31; // InitializeProcThreadAttributeList
+const ADD_TO_LIST: u64 = 32; // UpdateProcThreadAttribute
+const CREATE_PIPE: u64 = 52;
+const PEEK: u64 = 53; // PeekNamedPipe
+const SET_PIPE: u64 = 54; // SetNamedPipeHandleState
+const END_JOB: u64 = 55; // TerminateJobObject
+const RESUME: u64 = 56; // ResumeThread
+
+const LONGEST: usize = 32767; // units of UTF-16 in the line of a process
+
+// Only the ends of the pipes that the program uses go to it: 0 is what it reads, 3 and 5 are what
+// it writes.
+function closeEnd(ref pipes: u8[], place: usize): void {
+  const handle = word64(pipes, place * 8);
+  if (handle !== 0) {
+    closeHandle(handle);
+    put64(ref pipes, place * 8, 0);
+  }
+}
+
+// ---------------------------------------------------------------- what runs
+
+// cmd.exe would run these, and it understands the arguments in its own way.
+function isBatch(path: string): boolean {
+  let end = path.length;
+  while (end > 0 && (path[end - 1] === 46 || path[end - 1] === 32)) { // Windows ignores the dots and spaces of the end
+    end--;
+  }
+  const name = path.slice(0, end).toLowerCase();
+  return name.endsWith(".bat") || name.endsWith(".cmd");
+}
+
+function isFile(path: string): boolean {
+  const facts = blankFacts();
+  return lookAt(path, ref facts, true) === 0 && facts.type === IS_FILE;
+}
+
+// The file that a path or name means, which can go without .exe, or "".
+function fileOf(path: string): string {
+  const name = path.slice(lastSign(path));
+  const whole = `${path}.exe`;
+  return name.includes(".") && isFile(path) ? path : isFile(whole) ? whole : isFile(path) ? path : "";
+}
+
+// The place after the last sign that separates folders.
+function lastSign(path: string): usize {
+  let at = path.length;
+  while (at > 0 && path[at - 1] !== 47 && path[at - 1] !== 92 && path[at - 1] !== 58) {
+    at--;
+  }
+  return at;
+}
+
+function isWhole(folder: string): boolean {
+  return folder.startsWith("\\\\") || (folder.length >= 3 && folder[1] === 58 && (folder[2] === 92 || folder[2] === 47));
+}
+
+// The path of the program, or "" with a failure.
+function find(program: string, ref reason: u64[]): string {
+  reason[0] = isBatch(program) ? DENIED : NOT_FOUND;
+  if (isBatch(program)) {
+    return "";
+  }
+  if (lastSign(program) !== 0) {
+    return fileOf(program);
+  }
+  for (const part of (variable("PATH") ?? "").split(";")) {
+    const folder = part.replaceAll("\"", "");
+    if (isWhole(folder)) { // the others start from the current one
+      const path = fileOf(`${folder}\\${program}`);
+      if (path !== "") {
+        return path;
+      }
+      if (isFile(`${folder}\\${program}.cmd`) || isFile(`${folder}\\${program}.bat`)) {
+        reason[0] = DENIED;
+      }
+    }
+  }
+  return "";
+}
+
+// An argument written so that CommandLineToArgvW reads it back.
+function quoted(arg: string): string {
+  if (arg !== "" && !arg.includes(" ") && !arg.includes("\t") && !arg.includes("\n") && !arg.includes("\x0b") && !arg.includes("\"")) {
+    return arg;
+  }
+  const parts: string[] = ["\""];
+  let slashes: usize = 0;
+  let start: usize = 0;
+  for (let i: usize = 0; i < arg.length; i++) {
+    if (arg[i] === 34) { // all the \ before a " count twice, and one more is for the "
+      parts.push(`${arg.slice(start, i)}${"\\".repeat(slashes + 1)}`);
+      start = i;
+    }
+    slashes = arg[i] === 92 ? slashes + 1 : 0;
+  }
+  parts.push(`${arg.slice(start)}${"\\".repeat(slashes)}"`);
+  return parts.join("");
+}
+
+// ---------------------------------------------------------------- while it runs
+
+// Reads what there is in a pipe, without waiting. False if it passes the limit.
+function receive(ref pipes: u8[], place: usize, ref c: Collected, limit: usize, ref some: boolean[]): boolean {
+  const count = zeros(8);
+  const handle = word64(pipes, place * 8);
+  if (handle === 0) {
+    return true;
+  }
+  if ((#call(#imported(PEEK), handle, 0, 0, 0, addressOf(count), 0) & 0xffffffff) === 0) { // nobody writes to it any more
+    closeEnd(ref pipes, place);
+    return true;
+  }
+  let left = word32(count, 0);
+  while (left > 0) {
+    const size = readFrom(handle, placeOf(c), Math.min(roomOf(c), left));
+    if (size === 0 || failed(size)) {
+      closeEnd(ref pipes, place);
+      return true;
+    }
+    some[0] = true;
+    left -= size;
+    if (!collect(ref c, size, limit)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Writes what fits of the input, without waiting. Returns how much was already sent.
+function send(ref pipes: u8[], input: string, sent: usize, ref some: boolean[]): usize {
+  const handle = word64(pipes, 8);
+  if (handle === 0) {
+    return sent;
+  }
+  let place = sent;
+  let size = input.length - sent;
+  while (size > 0) {
+    const count = zeros(8);
+    const result: u64 = #call(#imported(WRITE_FILE), handle, addressOfText(input) + u64(place), u64(size), addressOf(count), 0, 0) & 0xffffffff;
+    if (result === 0) { // it does not want to read more
+      closeEnd(ref pipes, 1);
+      return place;
+    }
+    if (word32(count, 0) === 0) { // a part that is larger than the space left does not go at all
+      if (size <= 512) {
+        return place;
+      }
+      size = size > 4096 ? 4096 : 512;
+      continue;
+    }
+    some[0] = true;
+    place += usize(word32(count, 0));
+    size = Math.min(input.length - place, size);
+  }
+  if (place === input.length) {
+    closeEnd(ref pipes, 1);
+  }
+  return place;
+}
+
+function talk(order: Order, process: u64, ref pipes: u8[], ref output: Collected, ref errors: Collected, ref ending: Ending): u64 {
+  const deadline = steady() + order.timeout * 1_000_000;
+  const mode = zeros(4);
+  put32(ref mode, 0, 1); // PIPE_NOWAIT
+  #call(#imported(SET_PIPE), word64(pipes, 8), addressOf(mode), 0, 0, 0, 0);
+  let sent: usize = 0;
+  let wait: u64 = 0;
+  while (true) {
+    // What the program wrote before it ended is already in the pipes when this says that it ended.
+    const hasEnded: boolean = (#call(#imported(WAIT), process, wait, 0, 0, 0, 0) & 0xffffffff) === 0;
+    const some: boolean[] = [false];
+    sent = send(ref pipes, order.input, sent, ref some);
+    if (!receive(ref pipes, 2, ref output, order.limit, ref some) || !receive(ref pipes, 4, ref errors, order.limit, ref some)) {
+      return TOO_LONG;
+    }
+    if (hasEnded) {
+      const code = zeros(8);
+      #call(#imported(GET_CODE), process, addressOf(code), 0, 0, 0, 0);
+      ending.code = word32(code, 0);
+      return 0;
+    }
+    const now = steady();
+    if (now >= deadline) {
+      return TIMED_OUT;
+    }
+    wait = some[0] ? 0 : Math.min(wait + 1, Math.min(10, (deadline - now) / 1_000_000 + 1));
+  }
+}
+
+// ---------------------------------------------------------------- start and end
+
+// Why a process did not start.
+function refusal(): u64 {
+  const code: u64 = #failure();
+  return code === 740 ? DENIED : code === 193 || code === 216 ? OTHER : failure(); // it asks for an administrator, or it is not a program
+}
+
+// Creates the process, which does not run yet. Its handle and that of its thread go to `made`.
+function create(path: u8[], line: u8[], folder: u8[] | null, pipes: u8[], ref made: u8[]): u64 {
+  const handles = zeros(24);
+  const start = zeros(112); // STARTUPINFOEXW
+  put32(ref start, 0, 112);
+  put32(ref start, 60, 0x100); // STARTF_USESTDHANDLES
+  const theirs: usize[] = [0, 3, 5];
+  for (let i: usize = 0; i < 3; i++) {
+    put64(ref handles, i * 8, word64(pipes, theirs[i] * 8));
+    put64(ref start, 80 + i * 8, word64(pipes, theirs[i] * 8));
+  }
+  const list = zeros(128); // the only handles that it inherits
+  const size = zeros(8);
+  put64(ref size, 0, 128);
+  if ((#call(#imported(START_LIST), addressOf(list), 1, 0, addressOf(size), 0, 0) & 0xffffffff) === 0
+    || (#callLong(#imported(ADD_TO_LIST), [addressOf(list), 0, 0x20002, addressOf(handles), 24, 0, 0]) & 0xffffffff) === 0) {
+    return OTHER;
+  }
+  put64(ref start, 104, addressOf(list));
+  const where: u64 = folder === null ? 0 : addressOf(folder);
+  const flags: u64 = 0x80004; // EXTENDED_STARTUPINFO_PRESENT and CREATE_SUSPENDED
+  const result: u64 = #callLong(#imported(CREATE_PROCESS), [addressOf(path), addressOf(line), 0, 0, 1, flags, 0, where, addressOf(start), addressOf(made)]);
+  return (result & 0xffffffff) === 0 ? refusal() : 0;
+}
+
+export function launch(order: Order, ref ending: Ending): u64 {
+  const reason: u64[] = [0];
+  const words: string[] = [quoted(order.program)];
+  for (const arg of order.args) {
+    words.push(quoted(arg));
+  }
+  const line = wideOf(words.join(" "));
+  const folder = wideOf(order.directory ?? "");
+  if (line === null || folder === null || wideOf(order.program) === null || line.length / 2 > LONGEST) {
+    return INVALID_PATH;
+  }
+  const path = wideOf(find(order.program, ref reason));
+  if (path === null || path.length === 2) {
+    return reason[0];
+  }
+  const security = zeros(24); // SECURITY_ATTRIBUTES: handles that can be inherited
+  put32(ref security, 0, 24);
+  put32(ref security, 16, 1);
+  const pipes = zeros(48);
+  const made = zeros(24); // PROCESS_INFORMATION
+  let result: u64 = 0;
+  for (let i: usize = 0; i < 3 && result === 0; i++) {
+    const at = addressOf(pipes) + u64(i * 16);
+    result = (#call(#imported(CREATE_PIPE), at, at + 8, addressOf(security), 65536, 0, 0) & 0xffffffff) === 0 ? OTHER : 0;
+  }
+  const job: u64 = #call(#imported(CREATE_JOB), 0, 0, 0, 0, 0, 0);
+  if (result === 0) {
+    result = job === 0 ? OTHER : create(path, line, order.directory === null ? null : folder, pipes, ref made);
+  }
+  const theirs: usize[] = [0, 3, 5];
+  for (const place of theirs) {
+    closeEnd(ref pipes, place);
+  }
+  const output = newCollected();
+  const errors = newCollected();
+  if (result === 0) {
+    const process = word64(made, 0);
+    // All that comes from it is in the same job, even if it changes the console or the group.
+    const joined: u64 = #call(#imported(JOIN_JOB), job, process, 0, 0, 0, 0) & 0xffffffff;
+    if (joined === 0) {
+      #call(#imported(END), process, 1, 0, 0, 0, 0);
+    } else {
+      #call(#imported(RESUME), word64(made, 8), 0, 0, 0, 0, 0);
+    }
+    result = joined === 0 ? OTHER : talk(order, process, ref pipes, ref output, ref errors, ref ending);
+    if (result !== 0) {
+      #call(#imported(END_JOB), job, 1, 0, 0, 0, 0);
+      #call(#imported(WAIT), process, 0xffffffff, 0, 0, 0, 0);
+    }
+    closeHandle(word64(made, 8));
+    closeHandle(process);
+  }
+  closeHandle(job);
+  for (let i: usize = 0; i < 6; i++) {
+    closeEnd(ref pipes, i);
+  }
+  ending.output = textIn(output);
+  ending.errors = textIn(errors);
+  return result;
+}

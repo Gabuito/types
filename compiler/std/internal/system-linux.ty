@@ -1,4 +1,4 @@
-// What the other modules of std ask to Linux. windows.ty has the same functions.
+// What the other modules of std ask to Linux. system-windows.ty has the same functions.
 import {
   addressOf, addressOfText, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER,
   NOT_DIRECTORY, NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, textAt, textFrom, TO_APPEND, TO_CREATE, TO_CREATE_NEW,
@@ -106,7 +106,7 @@ const MOST_LINKS: u64 = 40; // in one path, as in Linux
 const LINK_SIZE: usize = 4096;
 
 // A result of the system, with one of the failures of bytes.ty in the place of its errors.
-function outcome(result: u64): u64 {
+export function outcome(result: u64): u64 {
   if (result <= NOTHING - 4095) {
     return result;
   }
@@ -133,7 +133,7 @@ function outcome(result: u64): u64 {
 }
 
 // The same call again if a signal interrupted it.
-function ask(call: u64, a: u64, b: u64, c: u64): u64 {
+export function ask(call: u64, a: u64, b: u64, c: u64): u64 {
   while (true) {
     const result: u64 = #call(call, a, b, c, 0, 0, 0);
     if (result !== INTERRUPTED) {
@@ -142,7 +142,7 @@ function ask(call: u64, a: u64, b: u64, c: u64): u64 {
   }
 }
 
-function askPath(call: u64, path: string, b: u64, c: u64): u64 {
+export function askPath(call: u64, path: string, b: u64, c: u64): u64 {
   const ended = `${path}\0`;
   return ask(call, addressOfText(ended), b, c);
 }

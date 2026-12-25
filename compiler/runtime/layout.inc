@@ -149,7 +149,7 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define I_FindClose         38
 %define I_FileInfo          39
 %define I_StackGuarantee    40
-; those that only the library calls: std/internal/windows.ty has these numbers too
+; those that only the library calls: std/internal/system-windows.ty and launch-windows.ty have these numbers too
 %define I_GetTime           41
 %define I_GetTicks          42
 %define I_GetTickRate       43

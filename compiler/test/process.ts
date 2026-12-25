@@ -1,0 +1,204 @@
+// Confere std/process com process.ty, que executa a si mesmo e a outros programas.
+// Uso: node compiler/test/process.ts [--wine] [--work PASTA] [--partial]
+// No Linux, também força a falhar cada chamada ao sistema, uma por vez, com o strace. Sem ele, é uma falha, a não ser
+// com --partial.
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { run } from "../../tools/lib/process.ts";
+import { exe, root, windows, wine, workFolder } from "./system.ts";
+
+const target = windows ? "windows-x64" : "linux-x64";
+const compiler = join(root, process.platform === "win32" ? "build/windows-x64/types.exe" : "build/linux-x64/types");
+const folder = workFolder("process");
+const place = join(folder, "pasta");
+mkdirSync(place);
+const file = join(folder, `quem${exe}`);
+// O Wine vê o disco do Linux na unidade Z.
+const native = (path: string) => wine ? `Z:${path.replaceAll("/", "\\")}` : path;
+const self = native(file);
+let checks = 0;
+let failures = 0;
+function expect(name: string, actual: unknown, wanted: unknown) {
+  checks++;
+  const [a, b] = [JSON.stringify(actual), JSON.stringify(wanted)];
+  if (a === b) return;
+  failures++;
+  console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 400)}\n  obtido:   ${a?.slice(0, 400)}`);
+}
+const holds = (name: string, value: boolean, shown: unknown) => expect(name, value || shown, true);
+const built = run([compiler, "build", join(import.meta.dirname, "process.ty"), "-o", file, "--target", target, "--debug-alloc"]);
+if (built.exit !== 0) throw new Error(`não compilou: ${built.stderr}`);
+
+type Options = { before?: string[]; variables?: Record<string, string> };
+function start(args: string[], { before = [], variables = {} }: Options = {}) {
+  const extra = Object.entries(variables).map(([name, value]) => `${name}=${value}`);
+  const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", ...extra, wine.loader, file, ...args] : [...before, file, ...args];
+  return run(command, "", { timeoutMs: 120_000, cwd: place, env: variables });
+}
+type Order = Options & { input?: string; directory?: string; timeout?: number; limit?: number; times?: number };
+function said(program: string, args: string[], { input = "", directory = "", timeout, limit, times, ...options }: Order = {}): string {
+  const words = ["run", program, input, directory, `${timeout ?? ""}`, `${limit ?? ""}`, ...args];
+  const { exit, failure, stdout, stderr } = start(times === undefined ? words : ["many", `${times}`, ...words], options);
+  // Quem é executado herda a saída de erro só se run falhar em trocá-la, e então haveria duas linhas.
+  if (exit !== 0 || !/^alloc live=0 peak=\d+ count=\d+\n$/.test(stderr)) return `${exit ?? failure} ${stdout} ${stderr}`;
+  return stdout.slice(0, -1);
+}
+// O que um dos programas de process.ty diz na saída de erro ao terminar.
+const LIVE = "alloc live=0 peak=";
+const code = (text: string) => text.split("|")[0];
+const output = (text: string) => text.split("|")[3];
+
+// ---------------------------------------------------------------- argumentos, entrada e saídas
+
+for (const args of [[], [""], ["a", "", "b"], ["com espaço", "\taba", "linha\nnova"], ['as"pas', '"', '""'], ["fim\\", "\\\\", "a b\\", "a b\\\\"], ['\\"', '\\\\"x y\\\\', 'a\\\\\\"b'], ["*", "%PATH%", "$HOME", "`ls`", "a&b", "a>b", "^", "'x'", "!x!"], ["é", "日本", "𝄞"], ["x".repeat(20_000)]]) {
+  expect(`argumentos ${JSON.stringify(args).slice(0, 60)}`, [output(said(self, ["args", ...args])), code(said(self, ["args", ...args]))], [args.map((arg) => `<${arg}>`).join("").slice(0, 5000), "0"]);
+}
+expect("entrada", output(said(self, ["cat"], { input: "um\ndois é" })), "um\ndois é");
+expect("sem entrada", said(self, ["cat"]).slice(0, 4), "0|0|");
+for (const size of [65_536, 1_000_000, 10_000_000]) {
+  const text = said(self, ["cat"], { input: `${size}` });
+  expect(`${size} bytes de ida e volta`, [text.split("|")[0], text.split("|")[1], output(text)], ["0", `${size - size % 16}`, "0123456789abcdef".repeat(313).slice(0, 5000)]);
+}
+expect("não lê a entrada", output(said(self, ["deaf"], { input: "5000000" })), "surdo");
+const both = said(self, ["both", "3000"]).split("|");
+holds("muito nas duas saídas", both[0] === "0" && both[1] === "3000000" && Number(both[2]) > 3_000_000 && Number(both[2]) < 3_000_100, both.slice(0, 3));
+const defect = said(self, ["defect"]).split("|");
+holds("código e saída de erro", defect[0] === "101" && defect[4]!.startsWith("defect D0001 index_out_of_bounds at "), defect);
+expect("dois níveis", output(said(self, ["run", self, "oi", "", "", "", "cat"]))?.slice(0, 4), "0");
+
+// ---------------------------------------------------------------- limites
+
+const failed = (reason: string) => `falhou: ${reason}`;
+expect("limite exato", said(self, ["args", "x".repeat(98)], { limit: 100 }).startsWith("0|100|"), true);
+expect("passa do limite", said(self, ["args", "x".repeat(99)], { limit: 100 }), failed("outputTooLong"));
+expect("passa do limite na saída de erro", said(self, ["defect"], { limit: 10 }), failed("outputTooLong"));
+expect("muito mais que o limite", said(self, ["both", "1000000"], { limit: 200_000 }), failed("outputTooLong"));
+const before = Date.now();
+expect("passa do tempo", said(self, ["late", "atrasado", "60000"], { timeout: 300 }), failed("timedOut"));
+holds("não espera mais que o tempo", Date.now() - before < 20_000, Date.now() - before);
+expect("tempo zero", start(["run", self, "", "", "0", ""]).exit, 101);
+holds("tempo zero, no programa", /^defect D0008 invalid_argument at .*process\.ty:\d+:\d+\n/.test(start(["run", self, "", "", "0", ""]).stderr), "outro lugar");
+// O neto, que gravaria um arquivo, termina com o filho.
+expect("os descendentes também", said(self, ["run", self, "", "", "", "", "late", native(join(place, "neto")), "3000"], { timeout: 1000 }), failed("timedOut"));
+
+// ---------------------------------------------------------------- qual programa
+
+expect("ausente", said("nenhum-programa-com-este-nome", []), failed("notFound"));
+expect("caminho ausente", said(native(join(place, "nada")), []), failed("notFound"));
+expect("vazio", said("", []), failed("invalidArgument"));
+expect("pasta ausente", said(self, ["args"], { directory: native(join(place, "nada")) }), failed("notFound"));
+writeFileSync(join(place, `texto${exe}`), "isto não é um programa\n");
+holds("arquivo que não é um programa", ["falhou: denied", "falhou: other"].includes(said(native(join(place, `texto${exe}`)), [])), said(native(join(place, `texto${exe}`)), []));
+mkdirSync(join(place, "sub"));
+copyFileSync(file, join(place, `atual${exe}`));
+chmodSync(join(place, `atual${exe}`), 0o755);
+expect("nunca na pasta atual", said("atual", ["args", "a"]), failed("notFound"));
+expect("na pasta atual, com caminho", output(said("./atual", ["args", "a"])), "<a>");
+expect("caminho a partir de quem chama", output(said("./atual", ["args", "a"], { directory: native(join(place, "sub")) })), "<a>");
+said(self, ["late", "aqui", "0"], { directory: native(join(place, "sub")) });
+expect("começa na outra pasta", existsSync(join(place, "sub/aqui")), true);
+
+if (windows) {
+  for (const name of ["a.bat", "b.CMD", "c.bat.", "d.cmd "]) {
+    writeFileSync(join(place, name.trimEnd().replace(/\.$/, "")), "@echo off\necho executou\n");
+    expect(`${name} não é executado`, said(native(join(place, name)), ["x"]), failed("denied"));
+  }
+  expect("um só nome, com .exe", code(said("cmd", ["/c", "exit 7"])), "7");
+  expect("um só nome, já com .exe", code(said("cmd.exe", ["/c", "exit 300000"])), "300000");
+  // O processo que fica não impede a volta.
+  // No Wine, quem nos chamou espera por ele, porque ele herda a nossa saída de erro no Linux. Por isso é o programa que mede.
+  const back = start(["timed", "cmd", "", "", "", "", "/c", "start", "/b", self, "late", native(join(place, "ficou")), "4000"]).stdout.split("\n");
+  expect("volta com outro ainda vivo", code(back[0]!), "0");
+  holds("sem esperar por ele", Number(back[1]) < 3000, back);
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5000);
+  expect("e ele continua", existsSync(join(place, "ficou")), true);
+} else {
+  const sh = (script: string, order: Order = {}) => said("sh", ["-c", script], order);
+  const wait = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  expect("código", sh("exit 7"), "7|0|0||");
+  expect("terminou por um sinal", sh("kill -9 $$"), "999|0|0||");
+  expect("SIGPIPE volta ao que era", sh("yes | head -1; kill -PIPE $$"), "999|2|0|y\n|");
+  expect("sem sinais bloqueados", sh("grep SigBlk /proc/self/status"), "0|25|0|SigBlk:\t0000000000000000\n|");
+  expect("nenhum arquivo a mais", sh("ls /proc/self/fd | wc -l"), "0|2|0|4\n|"); // com o de ls
+  expect("ambiente", sh("echo $TYPES_A", { variables: { TYPES_A: "é" } }), "0|3|0|é\n|");
+  expect("sem permissão", said("/etc/passwd", []), failed("denied"));
+  expect("pasta como programa", said("/etc", []), failed("denied"));
+  expect("PATH com a pasta atual", said("atual", ["args"], { variables: { PATH: ":.:sub/..:/nada" } }), failed("notFound"));
+  expect("PATH com a pasta inteira", output(said("atual", ["args", "a"], { variables: { PATH: `/nada:${place}` } })), "<a>");
+  writeFileSync(join(place, "sub/fechado"), "#!/bin/sh\necho não\n", { mode: 0o644 });
+  expect("PATH sem permissão", said("fechado", [], { variables: { PATH: join(place, "sub") } }), failed("denied"));
+  // Com uma ou mais das três saídas do programa fechadas, os canos novos ocupam os números delas.
+  for (const closed of ["<&-", ">&-", "2>&-", "<&- >&- 2>&-"]) {
+    const target = join(place, "visto");
+    rmSync(target, { force: true });
+    run(["/bin/sh", "-c", `exec "$0" "$@" ${closed}`, file, "run", "sh", "oi", "", "", "", "-c", `cat > ${target}; echo a; echo b >&2`], "", { cwd: place });
+    expect(`com ${closed}`, existsSync(target) && readFileSync(target, "utf8"), "oi");
+  }
+  // O que fica vivo não impede a volta, nem é encerrado.
+  const left = Date.now();
+  expect("volta com outro ainda vivo", sh("(sleep 1.5; echo > ficou) & echo pronto"), "0|7|0|pronto\n|");
+  holds("sem esperar por ele", Date.now() - left < 1400, Date.now() - left);
+  wait(2500);
+  expect("e ele continua", existsSync(join(place, "ficou")), true);
+  // Quem sai do grupo e da sessão, e perde o pai, também termina com os outros. Os de fora, não.
+  const other = run(["/bin/sh", "-c", "setsid sleep 86399 >/dev/null 2>&1 & echo $!"]).stdout.trim();
+  const alive = (text: string) => run(["/bin/sh", "-c", `ps -eo args | grep -c "^${text}$"`]).stdout.trim();
+  for (const [name, script] of [
+    ["setsid", "setsid sleep 86398 & sleep 86398"],
+    ["dois fork e setsid", "(setsid sh -c '(sleep 86398 &) ; sleep 86398' &) ; sleep 86398"],
+    ["ignora os sinais", "trap '' TERM HUP INT; (setsid sh -c \"trap '' TERM HUP; while :; do sleep 86398; done\" &); while :; do sleep 86398; done"],
+    ["cria outros sem parar", "f() { while :; do (setsid sleep 86398 &); sleep 0.002; done; }; f & f & f"],
+    ["nome com parênteses", `cp /bin/sleep '${place}/a) S 1 (b'; ('${place}/a) S 1 (b' 86398 &); sleep 86398`],
+  ] as const) {
+    expect(`encerrados: ${name}`, sh(script, { timeout: 700 }), failed("timedOut"));
+    expect(`nenhum vivo: ${name}`, [alive("sleep 86398"), run(["/bin/sh", "-c", 'ps -eo args | grep "[ ]86398$" | wc -l']).stdout.trim()], ["0", "0"]);
+  }
+  expect("os de fora continuam", alive("sleep 86399"), "1");
+  run(["kill", other]);
+  // Quem chama é morto: o intermediário sai, e o programa segue.
+  run(["/bin/sh", "-c", `"$0" run sleep "" "" "" "" 86397 & sleep 0.5; kill -9 $!; sleep 0.3`, file], "", { cwd: place });
+  expect("nada de intermediários sem dono", run(["/bin/sh", "-c", `ps -eo args | grep -c "^${file}"`]).stdout.trim(), "0");
+  run(["pkill", "-f", "^sleep 86397$"]);
+  expect("sem zumbis nem canos a mais, em 300 vezes", said("true", [], { times: 300, before: ["/bin/sh", "-c", 'ulimit -n 16; exec "$0" "$@"'] }), Array(300).fill("0|0|0||").join("\n"));
+  expect("coleta em cada alocação", output(said(self, ["args", "a b", "c"], { variables: { TYPES_GC_STRESS: "1" } })), "<a b><c>");
+
+  if (run(["strace", "-V"]).exit !== 0) {
+    console.log("NÃO RODOU a falha de cada chamada ao sistema: precisa do strace");
+    if (!process.argv.includes("--partial")) failures++;
+  } else {
+    // Só no processo que chama run: sem -f, o strace não segue os outros.
+    const log = join(folder, "strace.txt");
+    const CALLS = ["pipe2", "fork", "poll", "read", "write", "close", "ioctl", "fcntl", "access", "stat", "wait4", "rt_sigprocmask", "getcwd"];
+    let forced = 0;
+    for (const words of [["cat", "olá", "", "2000", ""], ["./atual", "", "", "2000", "", "args"], ["sleep", "", "", "50", "", "5"], ["yes", "", "", "2000", "1000"]]) {
+      const args = ["run", ...words];
+      start(args, { before: ["strace", "-o", log] });
+      const lines = readFileSync(log, "utf8").split("\n");
+      const seen: Record<string, number> = {};
+      for (const line of lines.slice(lines.findIndex((line) => line.startsWith("execve(")) + 1)) {
+        const call = line.match(/^(\w+)\(/)?.[1] ?? "";
+        const count = seen[call] = (seen[call] ?? 0) + 1;
+        if (!CALLS.includes(call) || count > 12 || /^write\([12],/.test(line)) continue;
+        const result = start(args, { before: ["strace", "-o", log, "-e", `inject=${call}:error=EIO:when=${count}`] });
+        forced++;
+        const name = `${words[0]}, ${call} número ${count}`;
+        expect(`${name}: fim`, [result.exit, result.stderr.startsWith(LIVE) || result.stderr], [0, true]);
+        const open: string[] = [];
+        for (const step of readFileSync(log, "utf8").split("\n")) {
+          const pair = step.match(/^pipe2\(\[(\d+), (\d+)\].* = 0$/);
+          if (pair) open.push(pair[1]!, pair[2]!);
+          const closed = step.match(/^close\((\d+)\)/)?.[1];
+          if (closed !== undefined) open.includes(closed) ? open.splice(open.indexOf(closed), 1) : open.push(`${closed} fechado de novo`);
+        }
+        expect(`${name}: canos abertos no fim`, open, []);
+      }
+    }
+    wait(200);
+    expect("nada vivo depois das falhas", run(["/bin/sh", "-c", `ps -eo args | grep -c "^yes$\\|^sleep 5$\\|^${file}"`]).stdout.trim(), "0");
+    console.log(`${forced} falhas forçadas`);
+  }
+}
+
+if (failures === 0) rmSync(folder, { recursive: true, force: true });
+console.log(`${checks} verificações, ${failures} falhas`);
+process.exitCode = failures === 0 ? 0 : 1;

@@ -83,6 +83,8 @@ export const NOT_EMPTY: u64 = 0xfffffffffffffff5;
 export const FULL: u64 = 0xfffffffffffffff6;
 export const INVALID_PATH: u64 = 0xfffffffffffffff7;
 export const OTHER: u64 = 0xfffffffffffffff8;
+export const TIMED_OUT: u64 = 0xfffffffffffffff9; // these two, only when another program runs
+export const TOO_LONG: u64 = 0xfffffffffffffffa;
 
 export function failed(result: u64): boolean {
   return result >= FAILURES;
@@ -112,4 +114,59 @@ export interface Facts {
 
 export function blankFacts(): Facts {
   return { type: IS_OTHER, size: 0, modified: 0, mode: 0, user: 0, group: 0 };
+}
+
+// ---------------------------------------------------------------- other programs
+
+export interface Order {
+  program: string;
+  args: readonly string[];
+  input: string;
+  directory: string | null;
+  timeout: u64; // milliseconds
+  limit: usize; // of each output
+}
+
+export interface Ending {
+  code: u64; // or NOTHING, if a signal ended it
+  output: string;
+  errors: string;
+}
+
+const PART: usize = 65536;
+
+// What comes from a pipe.
+export interface Collected {
+  part: string; // of PART bytes and one more, so that no slice is the part itself
+  used: usize;
+  parts: string[];
+  total: usize;
+}
+
+export function newCollected(): Collected {
+  return { part: #text(PART + 1), used: 0, parts: [], total: 0 };
+}
+
+// Where the next bytes go, and how many fit.
+export function placeOf(c: Collected): u64 {
+  return addressOfText(c.part) + u64(c.used);
+}
+
+export function roomOf(c: Collected): u64 {
+  return u64(PART - c.used);
+}
+
+// So many bytes came. False if with them there are more than the limit.
+export function collect(ref c: Collected, count: u64, limit: usize): boolean {
+  c.used += usize(count);
+  c.total += usize(count);
+  if (c.used === PART) {
+    c.parts.push(c.part.slice(0, PART));
+    c.used = 0;
+  }
+  return c.total <= limit;
+}
+
+export function textIn(c: Collected): string {
+  return `${c.parts.join("")}${c.part.slice(0, c.used)}`;
 }

@@ -13,6 +13,7 @@ import {
   findProblems,
   implementations,
   isDevice,
+  machineName,
   median,
   quantile,
 } from "./lib/model.ts";
@@ -34,6 +35,7 @@ const { values: options } = parseArgs({
     tests: { type: "string", default: join(root, "tests") },
     out: { type: "string", default: join(root, "out") },
     "no-benchmark": { type: "boolean", default: false },
+    virtual: { type: "boolean", default: false },
     help: { type: "boolean", default: false },
   },
 });
@@ -43,6 +45,7 @@ if (options.help) {
   --program NOME    só este programa ou recusa (pode repetir)
   --rounds N        rodadas de medição (padrão 5; a validação usa 30)
   --no-benchmark    só confere resultados
+  --virtual         este computador é uma máquina virtual (o QEMU é reconhecido sozinho)
   --wine            testa os binários de Windows com o Wine, no Linux
   --compiler ARQ    compilador a testar (padrão build/SISTEMA/types)
   --tests PASTA     pasta dos testes (padrão tests)
@@ -509,8 +512,7 @@ const results = withoutPaths({
     : run(["git", "-C", root, "rev-parse", "HEAD"]).stdout.trim(),
   date: new Date().toISOString(),
   platform,
-  // O modelo do computador de uma pessoa não precisa ser público.
-  machine: isDevice(platform) ? "um computador real" : (cpus()[0]?.model ?? "?"),
+  machine: machineName(platform, cpus()[0]?.model, options.virtual),
   compiler: sha256 && `types com SHA-256 ${sha256.slice(0, 12)}`,
   compilerSha256: sha256,
   node: process.version,

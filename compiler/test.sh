@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Testes próprios do compilador. Leva cerca de cinco minutos e usa quatro processos.
+# Testes próprios do compilador. Leva cerca de vinte minutos e usa quatro processos.
 # Uso: compiler/test.sh [primeira semente], para sortear outros programas.
 set -uo pipefail
 cd "$(dirname "$0")/test"
@@ -12,6 +12,25 @@ start() {
   shift
   { node "$@"; echo $? >"$logs/$name.code"; } >"$logs/$name.log" 2>&1 &
 }
+report() {
+  local log name failed=0
+  for log in "$logs"/$1.log; do
+    name=$(basename "$log" .log)
+    echo "$name: $(cat "$log")"
+    [ "$(cat "$logs/$name.code")" = 0 ] || failed=1
+  done
+  return $failed
+}
+# Primeiro, os sorteios que mais acham defeitos novos, com a semente do commit e outras duas. São uns oito
+# minutos. Se um falha, o resto nem começa.
+for other in "$seed" "$((seed + 1009))" "$((seed + 2018))"; do
+  for name in repairs errors mutate split own modules format; do
+    start "0-$name-$other" "$name.ts" --seed "$other"
+  done
+  start "0-edit-$other" edit.ts --seed "$other" --count 2000
+  wait
+  report "0-*-$other" || exit 1
+done
 start 1-recusas rejected.ts
 start 2-programas programs.ts
 start 3-aleatorios fuzz.ts --seed "$seed" --count 1000
@@ -33,7 +52,6 @@ start 5-std std.ts
 start 5-json json.ts --seed "$seed"
 start 5-processos process.ts
 start 5-testes tests.ts
-start 5-estilo format.ts --seed "$seed"
 start 5-sozinhas alone.ts
 start 5-biblioteca library.ts
 start 5-exemplos docs.ts
@@ -49,23 +67,15 @@ start 5-compatibilidade compatible.ts --seed "$seed"
 start 5-metodos methods.ts
 start 5-sem-uso unused.ts --seed "$seed"
 wait
-start 5-modulos modules.ts --seed "$seed"
 start 5-passagens passages.ts
 start 5-pilha overflow.ts --seed "$seed"
 wait
-start 5-divisao split.ts --seed "$seed"
-wait
-start 5-posse own.ts --seed "$seed"
 start 5-posse-estragada own.ts --broken
 wait
 start 5-enganos mistakes.ts
 start 5-correcoes fix.ts
-start 5-edicao edit.ts --seed "$seed" --count 2000
-start 5-consertos repairs.ts --seed "$seed"
 start 5-formas forms.ts
 start 5-palavras words.ts
-wait
-start 5-erros errors.ts --seed "$seed"
 wait
 start 6-programas-wine programs.ts --wine
 start 7-aleatorios-wine fuzz.ts --wine --seed $((seed + 1000)) --count 100
@@ -109,10 +119,4 @@ start 9-semente-recusas rejected.ts "$PWD/../../build/seed/types0"
 start 9-semente-programas programs.ts --seed
 wait
 
-failed=0
-for log in "$logs"/*.log; do
-  name=$(basename "$log" .log)
-  echo "$name: $(cat "$log")"
-  [ "$(cat "$logs/$name.code")" = 0 ] || failed=1
-done
-exit $failed
+report "[1-9]-*"

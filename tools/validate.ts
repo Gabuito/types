@@ -128,11 +128,17 @@ async function validate(): Promise<Validation> {
   steps.push(await testCompiler(steps[2]));
 
   // As comparações medem tempo: uma por vez, com a máquina livre.
+  // Um commit já reprovado não as espera: elas rodam inteiras quando ele for consertado.
+  const failed = steps.some((item) => item.ok === false);
   const results: Results[] = [];
   for (const [name, folder, extra] of [
     ["Linux", "linux", []],
     ["Windows (Wine)", "wine", ["--wine"]],
   ] as const) {
+    if (failed) {
+      steps.push({ name: `Comparação no ${name}`, ok: null, detail: "não rodou, porque uma etapa anterior falhou" });
+      continue;
+    }
     const out = join(root, "out", folder);
     rmSync(out, { recursive: true, force: true });
     const compared = await step(`Comparação no ${name}`, ["node", "tools/compare.ts", "--rounds", "30", "--out", out, ...extra]);

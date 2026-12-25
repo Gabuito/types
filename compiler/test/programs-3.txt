@@ -201,3 +201,38 @@ import { sleep } from "std/time";
 export function main(): void uses time.sleep, io.out { sleep(0); print("0"); }
 --- 0
 0
+=== own: ?. depois de soltar a primeira variável da função
+interface Box { pass: (x: boolean) => boolean; value: u32 | null; }
+function make(): own u8[] { try { return try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return make(); } } }
+function pass(a: own u8[], b: Box | null): boolean { free(a); return b?.pass(true) ?? false; }
+function value(a: own u8[], b: Box | null): u32 { free(a); return b?.value ?? 7; }
+function text(a: own u8[], b: string | null): string { free(a); return b?.trim() ?? "x"; }
+export function main(): void uses io.out {
+  const box: Box = { pass: (x) => !x, value: 3 };
+  print(`${pass(make(), null)} ${pass(make(), box)} ${value(make(), box)} ${value(make(), null)} ${text(make(), " a ")} ${text(make(), null)}`);
+}
+--- 0
+false false 3 7 a x
+=== own: arquivo, o case trata outro erro por dentro e termina lançando
+import { createFile, FileFailed, FileWriter } from "std/fs";
+class A extends Error {}
+class B extends Error {}
+function make(): own FileWriter throws FileFailed uses fs.write { return try createFile("nada/nada"); }
+function f(): void throws A | FileFailed uses fs.write {
+  try {
+    const w = try make();
+    throw new B();
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        throw new A();
+      case "B":
+        try { throw new B(); } catch (x) { switch (x.kind) { case "B": throw new A(); } }
+    }
+  }
+}
+export function main(): void uses fs.write, io.out {
+  try { try f(); } catch (e) { switch (e.kind) { case "A": print("A"); break; case "FileFailed": break; } }
+}
+--- 0
+A

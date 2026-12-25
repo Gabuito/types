@@ -642,7 +642,7 @@ interface Correction {
 // The correction of the error of the program, if it has one.
 function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
   const repair: u64 = m.repair;
-  const remove: u64 = m.repairRemove;
+  let remove: u64 = m.repairRemove;
   let at: u64 = m.repairAt === 0 ? m.rejectAt : m.repairAt;
   let insert = "";
   let review: boolean = false;
@@ -664,10 +664,19 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
     const near = mended.near;
     if (near !== null) {
       const meant: u64 = nearest(m, s, tokenAt(m, at), near);
-      if (meant === 0) {
-        return null;
+      if (meant !== 0) {
+        insert = writtenAs(m, s, meant);
+      } else {
+        const token: u64 = tokenAt(m, at);
+        const name = pieceOf(s, m.tokens[token].pos, m.tokens[token].len);
+        const module = mended.wanted === "" || isLikeSome(m, s, token, near) ? "" : standardWith(name, mended.wanted);
+        if (module === "") {
+          return null;
+        }
+        at = startOfFile(m, fileOf(at));
+        remove = 0;
+        insert = `import { ${name} } from "${module}";\n`;
       }
-      insert = writtenAs(m, s, meant);
     }
     const texts: string[] = [insert];
     for (const one of mended.pieces) {
@@ -694,6 +703,15 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
     insert = "ref ";
   }
   return insert.length > usize(MAX_MESSAGE) * 2 ? null : { at, remove, insert, review, note };
+}
+
+// Where its first token is.
+function startOfFile(m: Compiler, file: u64): u64 {
+  let token: u64 = m.first;
+  while (fileOf(m.tokens[token].at) !== file) {
+    token++;
+  }
+  return m.tokens[token].at;
 }
 
 function sayRepair(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {

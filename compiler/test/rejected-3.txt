@@ -159,3 +159,10 @@ import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } f
 class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
 function f(w: ref FileWriter): u64 { return §w.handle; }
 --- found `ref FileWriter`, which only has methods
+=== T0302 own de um objeto declarado depois
+function f(p: own §P): void { }
+interface P { x: u32; }
+--- `P` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0201 own de um nome que não existe
+function f(p: own §Pessoa): void { }
+--- `Pessoa` is not declared

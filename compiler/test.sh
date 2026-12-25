@@ -47,6 +47,9 @@ start 5-pilha overflow.ts --seed "$seed"
 wait
 start 5-divisao split.ts --seed "$seed"
 wait
+start 5-posse own.ts --seed "$seed"
+start 5-posse-estragada own.ts --broken
+wait
 start 5-enganos mistakes.ts
 start 5-correcoes fix.ts
 start 5-formas forms.ts
@@ -75,6 +78,7 @@ start 8-gerenciados-wine fuzz-managed.ts --wine --seed "$((seed + 1000))" --coun
 start 8-passagem-wine fuzz-passing.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-colecoes-wine collections.ts --wine --seed "$((seed + 1000))" --thousands 20
 wait
+start 8-posse-wine own.ts --wine --seed "$((seed + 1000))" --count 3000
 start 8-enganos-wine mistakes.ts --wine
 start 8-correcoes-wine fix.ts --wine
 # A semente, que só precisa ser boa o bastante para começar a corrente de versões, passa pelos mesmos casos.

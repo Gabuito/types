@@ -526,6 +526,7 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
   const bits: u64 = m.bits;
   m.joins++;
   errors.order = m.joins;
+  errors.thrown.order = m.joins;
   const outerBreak = m.breaks;
   const outerTry = m.tryErrors;
   const reached: u64 = m.reached;

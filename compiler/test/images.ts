@@ -28,7 +28,11 @@ const everything = [...always, ...managed, ...files, ...args, "AssignProcessToJo
   "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "FindClose", "FindFirstFileW", "FindNextFileW", "GetEnvironmentVariableA",
   "GetExitCodeProcess", "GetFileInformationByHandle", "GetFinalPathNameByHandleW", "GetModuleFileNameW",
   "GetStartupInfoW", "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "MapViewOfFile", "SetInformationJobObject",
-  "UnmapViewOfFile", "UpdateProcThreadAttribute", "VirtualProtect", "WaitForSingleObject"];
+  "UnmapViewOfFile", "UpdateProcThreadAttribute", "VirtualProtect", "WaitForSingleObject",
+  // as que só std chama, nos programas que ele executa
+  "CreateDirectoryW", "CreatePipe", "FlushFileBuffers", "GetEnvironmentVariableW", "GetFileAttributesW", "GetSystemTimePreciseAsFileTime",
+  "MoveFileExW", "PeekNamedPipe", "QueryPerformanceCounter", "QueryPerformanceFrequency", "RemoveDirectoryW", "ReplaceFileW", "ResumeThread",
+  "SetNamedPipeHandleState", "Sleep", "TerminateJobObject"];
 
 const main = (uses: string, body: string) => `export function main(): void uses ${uses} { ${body} }\n`;
 const caught = (body: string, ...errors: string[]) => `try { ${body} } catch (e) { switch (e.kind) { ${errors.map((e) => `case "${e}": break;`).join(" ")} } }`;

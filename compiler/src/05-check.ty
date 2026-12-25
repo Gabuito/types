@@ -485,7 +485,7 @@ function settleSignature(ref m: Compiler, ref f: Func): void throws Rejected {
       if (!isSuspect(m, name.value, fileOf(at))) {
         const unknown: u64 = name.value;
         suspectUnknown(ref m, unknown, fileOf(at));
-        suggest(ref m, tokenAt(m, at), errorsHere(m, fileOf(at)));
+        suggestDeclared(ref m, tokenAt(m, at), errorsHere(m, fileOf(at)), "class");
         describe(ref m, 201, at, "there is no error %1n", unknown, 0, 0);
         keepRejection(ref m);
       }
@@ -546,7 +546,7 @@ function errorOf(ref m: Compiler, node: Node): u64 throws Rejected {
   const error: u64 = errorAt(m, node);
   if (error === 0) {
     try undeclared(ref m, node.value, node.at);
-    suggest(ref m, tokenAt(m, node.at), errorsHere(m, fileOf(node.at)));
+    suggestDeclared(ref m, tokenAt(m, node.at), errorsHere(m, fileOf(node.at)), "class");
     try rejectNode(ref m, 201, node, "there is no error %1n", 0, 0);
   }
   return error;
@@ -1963,7 +1963,7 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
       try rejectNode(ref m, 302, n, "%1n is not a variable", 0, 0);
     }
     try undeclared(ref m, name, n.at);
-    suggest(ref m, tokenAt(m, n.at), valuesHere(m, false, fileOf(n.at)));
+    suggestDeclared(ref m, tokenAt(m, n.at), valuesHere(m, false, fileOf(n.at)), "function");
     try rejectNode(ref m, 201, n, "%1n is not declared", 0, 0);
   }
   if (symbol!.broken) {
@@ -2436,7 +2436,7 @@ function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws
       try reject(ref m, 102, call.at, "there is no `%1m(...)`: write `import { a } from \"./b.ty\";` before the declarations", name, 0, 0);
     }
     try undeclared(ref m, name, call.at);
-    suggest(ref m, tokenAt(m, call.at), valuesHere(m, true, fileOf(call.at)));
+    suggestDeclared(ref m, tokenAt(m, call.at), valuesHere(m, true, fileOf(call.at)), "function");
     try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);
   }
   if (symbol!.caught) {

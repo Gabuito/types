@@ -14,6 +14,7 @@ interface Mend {
   readonly pieces: Piece[];
   readonly after: u64; // the token after which it goes, or 0 = at repairAt
   readonly near: u64[] | null; // names that could be there: the correction is the only one like what was written
+  readonly wanted: string; // what std could export with this name, as in "class", or ""
   readonly review: boolean; // the error goes away, but this may not be what the program means
   note: string; // what else has to change, or ""
 }
@@ -29,7 +30,7 @@ function piece(text: string, name: u64): Piece {
 
 function mend(ref m: Compiler, pieces: Piece[], after: u64): void {
   m.repair = REPAIR_MEND;
-  m.mend = { pieces, after, near: null, review: false, note: "" };
+  m.mend = { pieces, after, near: null, wanted: "", review: false, note: "" };
 }
 
 function noteOn(ref m: Compiler, note: string): void {
@@ -45,8 +46,43 @@ function suggest(ref m: Compiler, token: u64, near: u64[]): void {
     m.repair = REPAIR_MEND;
     m.repairAt = m.tokens[token].at;
     m.repairRemove = m.tokens[token].len;
-    m.mend = { pieces: [], after: 0, near, review: true, note: "" };
+    m.mend = { pieces: [], after: 0, near, wanted: "", review: true, note: "" };
   }
+}
+
+// The same, if there is an error because nothing has this name: std may export what it means.
+function suggestDeclared(ref m: Compiler, token: u64, near: u64[], wanted: string): void {
+  suggest(ref m, token, near);
+  if (m.tokens[token].kind === K_NAME) {
+    const names: u64[] = m.repair === REPAIR_MEND ? near : [];
+    m.repair = REPAIR_MEND;
+    m.repairAt = m.tokens[token].at;
+    m.repairRemove = m.tokens[token].len;
+    m.mend = { pieces: [], after: 0, near: names, wanted, review: true, note: "" };
+  }
+}
+
+// The only module of std that exports this name, or "".
+function standardWith(name: string, wanted: string): string {
+  let found = "";
+  const names = standardNames();
+  const texts = standardTexts();
+  for (let i: usize = 0; i < names.length; i++) {
+    let isThere = false;
+    for (const word of wanted.split(" ")) {
+      const start = `\nexport ${word} ${name}`;
+      const at = texts[i].indexOf(start);
+      const after = at === null ? 0 : texts[i][at + start.length];
+      isThere = isThere || (at !== null && (after === 32 || after === 40 || after === 60)); // a space, ( or <
+    }
+    if (isThere && !names[i].startsWith("std/internal/")) {
+      if (found !== "") {
+        return "";
+      }
+      found = names[i];
+    }
+  }
+  return found;
 }
 
 // { a } is a field and a value, so another name there would change both.
@@ -214,6 +250,16 @@ function nearest(m: Compiler, s: ref readonly u8[], token: u64, names: readonly 
     }
   }
   return found;
+}
+
+// Some of the names is like the text.
+function isLikeSome(m: Compiler, s: ref readonly u8[], token: u64, names: readonly u64[]): boolean {
+  for (const name of names) {
+    if (isAlmost(s, m.tokens[token].pos, m.tokens[token].len, m.names[name].pos, m.names[name].len)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isSameText(s: ref readonly u8[], a: u64, aLength: u64, b: u64, bLength: u64): boolean {

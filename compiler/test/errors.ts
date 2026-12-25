@@ -290,7 +290,10 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     const words = new Map(declaredWords(plan.whole).map((one) => [one, false]));
     for (const text of plan.alone) {
       writeFileSync(file, text, "latin1");
-      const named = / T0202 \w+: `(\w+)` is predefined/.exec((await check(old, file)).text)?.[1];
+      const first = await check(old, file);
+      const named = / T0202 \w+: `(\w+)` is predefined/.exec(first.text)?.[1];
+      // Uma função `Math` do programa faz o antigo acusar a própria biblioteca, em uma linha que o arquivo não tem.
+      if (first.errors.length > 0 && place(first.errors[0]!)[0] > text.split("\n").length && /\bfunction Math\b/.test(text)) words.set("Math", true);
       if (named !== undefined && FUNCTIONS.includes(named)) words.set(named, true);
       for (const one of declaredWords(text)) words.set(one, words.get(one) ?? false);
     }
@@ -326,11 +329,6 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       continue;
     }
     if (first.status === 101 && found.status === 1) { // o antigo quebra em `Math.abs()` e em `compare()`
-      totals["quedas do antigo"]++;
-      continue;
-    }
-    // O antigo acusa a própria biblioteca, em uma linha que o arquivo não tem, se o programa declara uma função `Math`.
-    if (first.errors.length > 0 && place(first.errors[0]!)[0] > text.split("\n").length && /\bfunction Math\b/.test(text)) {
       totals["quedas do antigo"]++;
       continue;
     }
@@ -382,7 +380,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     }
     // Um nome predefinido usado como variável é acusado uma vez, e `x++` em um `for` é lido antes da condição.
     const used = / T0302 \w+: `(\w+)` is not a variable$/m.exec(first.text)?.[1];
-    if (used && !found.errors.includes(first.errors[0]!) && found.text.includes(`:${place(first.errors[0]!)[0]}:`) && found.text.includes(`T0201 unknown_name: \`${used}\` is not declared`)) {
+    if (used && !found.errors.includes(first.errors[0]!) && new RegExp(`:${place(first.errors[0]!)[0]}:\\d+: T0201 \\w+: \`${used}\` is not declared$`, "m").test(found.text)) {
       totals["escondidos por outro erro"]++;
       continue;
     }

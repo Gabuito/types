@@ -729,7 +729,7 @@ let ran = 0;
 
 function compare(programs: Program[], wanted: (string | null)[], first: number) {
   const file = join(folder, "check.ty");
-  writeFileSync(file, `${HEAD}${programs.map((program, i) => functionText(program, `f${i}`)).join("\n")}\nexport function main(): void { }\n`);
+  writeFileSync(file, `${HEAD}${programs.map((program, i) => functionText(program, `run${i}`)).join("\n")}\nexport function main(): void { }\n`);
   const lines = HEAD.split("\n").length;
   const { stdout, stderr, exit, failure } = launch([compiler, "check", file, "--json"]);
   // Uma função pode ter mais de um erro, então 40 podem passar do limite. Cada metade é conferida por inteiro.
@@ -761,7 +761,7 @@ function compare(programs: Program[], wanted: (string | null)[], first: number) 
 function execution(programs: Program[]) {
   const calls = programs.map((program, i) => {
     const errors = [...errorsOf(program.body)].sort();
-    const call = `f${i}(make()${program.files ? ", makeFile()" : ""});`;
+    const call = `run${i}(make()${program.files ? ", makeFile()" : ""});`;
     const held = program.returnsOwn ? `const r = ${errors.length ? "try " : ""}${call} r[0] = 1;` : `${errors.length ? "try " : ""}${call}`;
     return errors.length ? `try { ${held} } catch (e) { switch (e.kind) { ${errors.map((k) => `case "${ERRORS[k]}": break;`).join(" ")} } }` : `if (true) { ${held} }`;
   });
@@ -769,7 +769,7 @@ function execution(programs: Program[]) {
   const program = join(folder, `run${exe}`);
   const open = windows ? "" : `const opened = (try readDirectory("/proc/self/fd")).length;`;
   const count = windows ? "" : ` try { ${open} print(opened); } catch (e) { switch (e.kind) { case "FileFailed": break; } }`;
-  writeFileSync(file, `${HEAD}${programs.map((program, i) => functionText(program, `f${i}`)).join("\n")}
+  writeFileSync(file, `${HEAD}${programs.map((program, i) => functionText(program, `run${i}`)).join("\n")}
 function all(): void {\n${calls.join("\n")}\n}
 export function main(): void uses io.in, io.out, fs.read, fs.write {${count} for (let i: u32 = 0; i < 10; i++) { all(); }${count} print("fim"); }\n`);
   const built = launch([compiler, "build", file, "-o", program, "--debug-alloc"]);

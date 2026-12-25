@@ -56,6 +56,17 @@ Uma função `throws never` só compila se o compilador provar que nada nela pod
 
 O comando `types audit` lista todos os trechos `raw`, que são os únicos pontos do programa onde as garantias de memória dependem de quem escreveu. Ele informa também quantas linhas de Assembly tem o runtime, em que é preciso confiar.
 
+## Um caminho único
+
+Para cada ação há uma forma de escrevê-la, e ela é a mais clara.
+
+- **Um recurso novo que repete outro só entra se o antigo sair,** na mesma versão. O documento da etapa lista as formas que já fazem algo parecido e diz por que não bastam.
+- **O que sai:** uma forma sai se todo programa que a usa pode usar outra, que fica, com o mesmo resultado, os mesmos efeitos e erros que dizem o mesmo ou mais, sem custar mais. Coincidir só em alguns tipos não basta.
+- **O que fica mesmo assim:** uma forma mais curta ou mais restrita só fica por um de dois motivos, e a norma diz qual. Ela evita um erro que a geral permite, como `a.entries()`, em que não há índice a errar. Ou é um hábito tão comum do TypeScript que recusá-la custaria mais do que ajuda, como `i++`, `includes` e `map.has`.
+- Se duas formas fazem ações diferentes, a norma diz quando usar cada uma.
+- O compilador reconhece a forma que saiu e mostra a que ficou. `--fix` faz a troca quando ela não pode mudar o resultado.
+- Uma forma já lançada só sai em uma versão que declara a quebra em `breaking`.
+
 ## Sintaxe
 
 A referência é o TypeScript 7.1, [estável desde 18 de dezembro de 2026](https://alphasignal.ai/news/microsoft-s-typescript-7-1-cuts-type-checking-time-in-half-and-adds-framework). Funções, classes, interfaces, genéricos, uniões, `const`, `let`, `for`, `switch` e módulos são escritos da mesma forma.
@@ -79,16 +90,16 @@ export function countPrimes(limit: u32): u32 throws OutOfMemory {
 
 - **Funciona com pouca mudança:** código TS tipado que usa só funções, interfaces, uniões e controle de fluxo, sem bibliotecas do JavaScript.
 - **Igual na escrita, diferente no significado:** o tamanho e os índices de um texto contam bytes UTF-8, não unidades UTF-16. Dois tipos com os mesmos campos são diferentes se têm nomes diferentes. `sort()` ordena números como números, `!` é checado em execução, e um inteiro que não cabe no tipo é defeito.
-- **Não existe em Types:** `var`, `==`, `undefined`, `eval`, `prototype`, `arguments` e conversões implícitas. O compilador sugere a troca em cada caso.
-- **Mutação visível:** uma chamada que pode alterar um argumento o marca, como em `readInput(ref line)`. Sem a marca, a função não o altera, com as [saídas conhecidas](types-1.md#quem-pode-alterar-um-parâmetro) que o Types-5 precisa fechar.
-- **Sem coerção e sem herança comum:** `===` exige o mesmo tipo dos dois lados, e `extends Error` só declara um erro.
+- **Não existe em Types:** `var`, `==`, `undefined`, `number`, `forEach`, `as` para tipos, `eval`, `prototype`, `arguments` e conversões implícitas. O compilador sugere a troca em cada caso.
+- **Mutação visível:** uma chamada que pode alterar um argumento o marca, como em `readInput(ref line)`. Sem a marca, a função não o altera **diretamente**. Ainda pode alterá-lo por outro caminho, como o resultado de outra função, e estas são as [saídas conhecidas](types-1.md#quem-pode-alterar-um-parâmetro). Enquanto existirem, a falta da marca não é uma garantia, e o guia diz isso.
+- **Sem coerção e sem herança comum:** `===` exige o mesmo tipo dos dois lados, e `class X extends Error` só declara um erro.
 - **Novo em relação ao TS:** `own`, `ref`, `struct`, `throws`, `uses` e `raw`, além de `try` antes de uma chamada. Quem escreve provas usa também `requires`, `ensures`, `invariant` e `decreases`.
 
 ## Tipos
 
 Todo valor tem um tipo conhecido na compilação, e o tipo é verdadeiro na execução. `as` converte com checagem, nunca apenas silencia o compilador.
 
-- `number` continua sendo ponto flutuante de 64 bits. Há também `i8` a `i64`, `u8` a `u64`, `usize`, `f32` e `f64`.
+- Os números são `i8` a `i64`, `u8` a `u64`, `usize`, `f32` e `f64`. `number`, do TypeScript, não existe: ele é o `f64`, e quase sempre é usado para contar, onde o certo é `u32` ou `usize`.
 - `null` é a única ausência de valor, e só existe onde o tipo diz `T | null`.
 - Variáveis locais podem ter o tipo deduzido. Parâmetros, retornos e exportações sempre o declaram.
 
@@ -100,7 +111,7 @@ Todo valor tem um tipo conhecido na compilação, e o tipo é verdadeiro na exec
 | B. Prazo de validade | Cada `any` leva um motivo e a versão em que deixa de compilar | Permite publicar com a fraqueza, e o prazo tende a ser adiado |
 | C. Proibição | `any` não existe, só `unknown` | Prejudica o rascunho rápido no runner |
 
-Na proposta A, o runner registra os tipos que passaram por cada `any`, e `types fix` sugere o tipo definitivo. Mesmo no runner, cada uso de um `any` é checado e uma falha aponta a linha.
+Na proposta A, o runner registra os tipos que passaram por cada `any`, e `types check` sugere o tipo definitivo. Mesmo no runner, cada uso de um `any` é checado e uma falha aponta a linha.
 
 ```ts
 class InvalidInput extends Error {
@@ -137,8 +148,10 @@ Há três modos, e o tipo de cada valor diz em qual ele está.
 A assinatura de uma função diz tudo o que pode sair dela: o retorno, os erros e, no programa principal, os códigos de saída.
 
 ```ts
+import { FileFailed, readText } from "std/fs";
+
 export function loadConfig(path: string): Config
-  throws ReadFailed | InvalidFormat uses fs.read {
+  throws FileFailed | InvalidFormat uses fs.read {
   const text = try readText(path);
   return try parseConfig(text);
 }
@@ -151,7 +164,7 @@ export function main(): 0 | 2 uses fs.read, io.out {
     return 0;
   } catch (e) {
     switch (e.kind) {
-      case "ReadFailed":
+      case "FileFailed":
       case "InvalidFormat":
         return 2;
     }
@@ -250,11 +263,11 @@ Runner ao vivo · gera na memória e executa\
 Binário Linux · formato ELF\
 Binário Windows · formato PE
 
-As setas duplas são conversões sem perda: `types view` mostra na forma verbosa o que o agente escreveu na seca.
+As setas duplas são conversões sem perda: `types format` passa para a forma verbosa o que o agente escreveu na seca.
 
 ### Forma seca
 
-É o próprio código Types sem espaços nem recuos. `types pack` gera a forma seca e `types view` a formata de volta, sem perda:
+É o próprio código Types sem espaços nem recuos. `types pack` gera a forma seca e `types format` a formata de volta, sem perda:
 
 ```ts
 export function countPrimes(limit:u32):u32 throws OutOfMemory{
@@ -347,7 +360,7 @@ No perfil `kernel`, nada acontece escondido:
 
 - **Alocação:** `alloc` recebe sempre um alocador, que diz se pode esperar por memória.
 - **Registradores de dispositivo:** `Mmio<T>` garante que cada leitura e escrita aconteça, na ordem escrita.
-- **Custos:** `types view --costs` mostra as alocações, checagens e liberações inseridas pelo compilador.
+- **Custos:** `types build --costs` mostra as alocações, checagens e liberações inseridas pelo compilador.
 - **Módulos para o Linux:** entram pela interface C e usam os atômicos do próprio kernel, cujo modelo de memória é diferente do adotado por Types.
 
 `uses` aparece na assinatura e sobe para quem chama, como `throws`. O manifesto do projeto lista o que é aceito, e o compilador recusa o resto. Em um kernel, basta liberar tudo no manifesto.

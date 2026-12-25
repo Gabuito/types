@@ -5,6 +5,8 @@ Types-2 acrescenta ao [Types-1](types-1.md) o que falta para modelar dados e rea
 - Todo programa Types-1 válido é um programa Types-2 válido, com o mesmo resultado, com duas exceções, que passam a ser recusadas e nunca mudam de sentido em silêncio: [comparações que parecem uma chamada genérica](#comparações-que-parecem-uma-chamada-genérica) e o uso, dentro de um `case` de um `catch (e)`, de [uma variável de fora com o nome `e`](#10-erros-com-campos). Nenhuma palavra nova é reservada.
 - O que não está em nenhum dos três documentos é recusado, nunca aceito com outro significado.
 
+> **A partir da 0.3.0,** algumas formas deste documento saem da linguagem, como `number`, `forEach`, `slice(0)` e `readText` sem `import`. A lista e a forma que fica estão em [Types-3](types-3.md#formas-que-saem), que prevalece.
+
 ## 1. Exemplo
 
 ```ts
@@ -357,6 +359,23 @@ Em `f(...)` sem os argumentos de tipo, eles são deduzidos nesta ordem:
 1. Dos argumentos cujo tipo não depende de contexto, da esquerda para a direita. O primeiro que determina um parâmetro de tipo o fixa.
 2. Do tipo esperado do resultado, para os que faltam. Se o retorno é um parâmetro de tipo sozinho, sem o `| null` do contexto.
 3. Dos demais argumentos (literais numéricos, `null`, `[]`, objetos e literais de função), da esquerda para a direita, cada um com o contexto já conhecido. O corpo de um literal de função dá o tipo do retorno.
+
+Quando o parâmetro é uma união genérica, como `Maybe<T>` em `type Maybe<T> = Full<T> | Empty`:
+
+- Um argumento do tipo da união determina todos os parâmetros dela.
+- Um argumento do tipo de um caso determina só os parâmetros que esse caso cita. `Full<u32>` fixa `T` em `u32`. `Empty` não fixa nenhum, e os que faltam vêm dos outros argumentos e dos passos seguintes.
+- Um caso escrito dentro da própria união, como `{ readonly kind: "none" }` em `type Result<T> = Ok<T> | { readonly kind: "none" }`, só existe nela, então determina todos.
+- Uma variável onde só um caso é possível [tem o tipo desse caso](#casos-possíveis), também aqui. O tipo com que ela foi declarada só entra depois do passo 2, para os parâmetros que nada disse. Com `const m: Maybe<u32> = empty`, `f(m)` fixa `T` em `u32`, e `const r: Maybe<i32> = g(m)`, em `i32`. Se ela foi declarada com outra união, valem os casos que as duas têm: `Option<u32>`, onde só `Full<u32>` é possível, serve para `Maybe<T>`.
+- Só contam a chamada e os tipos do que aparece nela. Um tipo escrito em outro lugar do programa nunca muda a resposta.
+
+Assim, `f(empty)`, com `empty: Empty` e nada mais que diga o `T`, é `T0317`. A saída é `f<u32>(empty)`. E em `const r: Shape[] = h(empty, circle)`, com `h<T>(m: Maybe<T>, d: T): T[]` e `circle: Circle`, o passo 1 fixa `T` em `Circle` antes de olhar o tipo esperado. Como `Circle[]` não serve onde se pede `Shape[]`, é `T0302`, e a saída é `h<Shape>(empty, circle)`.
+
+**Limites da dedução.** Estas chamadas são recusadas, e escrever o tipo resolve as três primeiras:
+
+- `[full, empty]` para um parâmetro `readonly Maybe<T>[]`: o primeiro elemento dá o tipo do vetor;
+- um literal de função que devolve casos diferentes, para um parâmetro `() => Maybe<T>`;
+- um parâmetro citado só no limite de outro, como `U` em `T extends { readonly value: U }`;
+- `const x: u32 | null = id(null)`, com `id<T>(x: T): T`: `T` é `u32`, que não aceita `null`.
 
 Depois disso, cada argumento é verificado normalmente. Se faltar algum parâmetro de tipo, `T0317`. Ou todos são escritos na chamada, ou nenhum, sem contar os de erro e efeito.
 

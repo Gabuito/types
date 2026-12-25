@@ -1,0 +1,816 @@
+import {
+  Declaration,
+  Doubt,
+  Examined,
+  Kind,
+  Known,
+  Trouble,
+  Use,
+  examine,
+  firstExport,
+  importsOf,
+  nameIn,
+  Imported,
+} from "./declared.ty";
+import { digestOf } from "./digest.ty";
+import {
+  Change,
+  Reading,
+  changed,
+  existsProject,
+  fileError,
+  reportLimit,
+  usage,
+  wordsAfter,
+} from "./main.ty";
+import { LIMIT_MEMORY, Limit } from "./memory.ty";
+import { NONE, MAX_PATH } from "./defs.ty";
+import { canWrite } from "./system.ty";
+import { InvalidJson, JsonFailed, parseJsonExact, stringifyJson } from "std/json";
+import { replaceText } from "std/fs";
+
+// ================================================================ types query, types edit
+// They read and change one declaration, by its name, without the rest of the file.
+
+const HASH_DIGITS: usize = 16;
+
+interface Command {
+  name: string | null;
+  expect: string | null;
+  path: string | null;
+  batch: boolean;
+  json: boolean;
+  internal: boolean;
+}
+
+// A line of --batch.
+interface Item {
+  readonly name: string;
+  readonly expect: string;
+  readonly text: string;
+}
+
+// The lines of --json.
+interface Answer {
+  readonly name: string;
+  readonly kind: Kind;
+  readonly at: string;
+  readonly hash: string;
+  readonly signature: string;
+  readonly throws: string[];
+  readonly uses: string[];
+  readonly calledBy?: Use[]; // only of a function
+  readonly calls?: Use[]; // and of a test
+  readonly text: string;
+  readonly incomplete: string[];
+}
+
+interface Several {
+  readonly name: string;
+  readonly several: string[];
+}
+
+interface Refusal {
+  readonly done: boolean;
+  readonly name: string | null; // null if it is not of only one
+  readonly refused: string;
+}
+
+interface Outcome {
+  readonly done: boolean;
+  readonly name: string;
+  readonly declarations: Changed[];
+}
+
+interface Changed {
+  readonly name: string;
+  readonly at: string;
+  readonly hash: string;
+  readonly signature: string;
+  readonly before: string | null; // the signature, if its errors or effects are others now
+}
+
+type State = "changed" | "unchanged" | "restored" | "unknown";
+
+interface FileState {
+  readonly file: string;
+  readonly state: State;
+}
+
+// Returns the exit code.
+export function queryOrEdit(
+  a: ref readonly u8[],
+  editing: boolean,
+): u64 throws OutOfMemory uses io.in, io.out, io.err, fs.read, fs.write {
+  const command = readCommand(wordsAfter(a), editing);
+  if (command === null || (command.path === null && !existsProject())) {
+    usage();
+    return 2;
+  }
+  const path = command.path ?? "types.json";
+  const reading: Reading = {
+    path,
+    hasFile: command.path !== null,
+    json: command.json,
+    internal: command.internal,
+    told: false,
+    limited: false,
+  };
+  try {
+    if (!editing) {
+      return try query(ref reading, command.name!);
+    }
+    const input = try readAll();
+    const items = command.batch
+      ? itemsIn(input)
+      : [{ name: command.name!, expect: command.expect!, text: input }];
+    return items === null ? 2 : try edit(ref reading, items);
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        fileError("read", path);
+        return 2;
+      case "Limit":
+        reportLimit(NONE);
+        return 3;
+      case "JsonFailed":
+        writeError("types: the program has text that is not UTF-8, which JSON cannot have\n");
+        return 1;
+      case "OutOfMemory":
+        reportLimit(LIMIT_MEMORY);
+        return 3;
+    }
+  }
+}
+
+function readCommand(words: string[], editing: boolean): Command | null {
+  const command: Command = {
+    name: null,
+    expect: null,
+    path: null,
+    batch: false,
+    json: false,
+    internal: false,
+  };
+  for (let i: usize = 0; i < words.length; i++) {
+    const word = words[i];
+    if (word === "--json") {
+      command.json = true;
+    } else if (word === "--internal") {
+      command.internal = true;
+    } else if (word === "--batch" && editing) {
+      command.batch = true;
+    } else if (word === "--expect" && editing && i + 1 < words.length) {
+      i++;
+      command.expect = words[i];
+    } else if (word === "" || word.startsWith("-")) {
+      return null;
+    } else if (command.name === null && !command.batch) {
+      command.name = word;
+    } else if (command.path === null && word.length <= MAX_PATH) {
+      command.path = word;
+    } else {
+      return null;
+    }
+  }
+  if (command.batch) { // the name before --batch was the path
+    if (command.name !== null) {
+      if (command.path !== null) {
+        return null;
+      }
+      command.path = command.name;
+    }
+    return command.expect === null ? command : null;
+  }
+  return command.name === null || (editing && command.expect === null) ? null : command;
+}
+
+// Null after telling which line is wrong.
+function itemsIn(input: string): Item[] | null uses io.err {
+  const items: Item[] = [];
+  let line: usize = 0;
+  for (const text of input.split("\n")) {
+    line++;
+    if (text.trim() === "") {
+      continue;
+    }
+    try {
+      items.push(try parseJsonExact<Item>(text));
+    } catch (e) {
+      switch (e.kind) {
+        case "InvalidJson":
+          writeError(`types: line ${line}: ${e.path}: ${e.reason}\n`);
+          writeError("types: each line is {\"name\": \"\", \"expect\": \"\", \"text\": \"\"}\n");
+          return null;
+      }
+    }
+  }
+  if (items.length === 0) {
+    writeError("types: there are no changes in the input\n");
+    return null;
+  }
+  return items;
+}
+
+// ---------------------------------------------------------------- names
+
+// `load`, or `src/a.ty#load` if there are more.
+function fullName(one: Declaration, all: Declaration[]): string {
+  const alike = all.filter((other) => other.file === one.file && other.name === one.name);
+  if (alike.length < 2) {
+    return `${one.file}#${one.name}`;
+  }
+  const lines = one.at.split(":"); // the program has an error: two with one name in one file
+  return `${one.file}:${lines[lines.length - 2]}#${one.name}`;
+}
+
+function isNamed(one: Declaration, name: string): boolean {
+  if (one.name === "") {
+    return false;
+  }
+  if (one.name === name) {
+    return true;
+  }
+  if (!name.endsWith(`#${one.name}`)) {
+    return false;
+  }
+  const file = name.slice(0, name.length - one.name.length - 1);
+  const lines = one.at.split(":");
+  return file === one.file || file === `${one.file}:${lines[lines.length - 2]}`;
+}
+
+// The one with this name, or null after telling that there is none, or more. Those of the program
+// come before those of the library.
+function find(
+  name: string,
+  known: Known[],
+  examined: Examined,
+  json: boolean,
+): Known | null throws JsonFailed uses io.out, io.err {
+  const all = known.filter((one) => isNamed(one.declaration, name));
+  const mine = all.filter((one) => !one.declaration.isStandard);
+  const some = mine.length > 0 ? mine : all;
+  if (some.length === 1) {
+    return some[0];
+  }
+  if (some.length === 0) {
+    writeError(`types: nothing in the program is called ${name}\n`);
+    return null;
+  }
+  const several = some.map((one) => fullName(one.declaration, examined.declarations));
+  if (json) {
+    const answer: Several = { name, several };
+    print(try stringifyJson(answer));
+  } else {
+    writeError(`types: there is more than one ${name}:\n`);
+    print(several.join("\n"));
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- query
+
+function query(
+  ref reading: Reading,
+  name: string,
+): u64 throws OutOfMemory | ReadFailed | Limit | JsonFailed uses io.out, io.err, fs.read {
+  const nothing = new Map<string, string>();
+  const wanted = (one: Declaration): boolean => isNamed(one, name);
+  let examined = try examine(ref reading, nothing, false, wanted);
+  if (examined === null) {
+    return reading.limited ? 3 : 1;
+  }
+  if (examined.known.length === 0) { // of a module that the program does not import
+    const library = try examine(ref reading, nothing, true, wanted);
+    examined = library !== null && library.known.length > 0 ? library : examined;
+  }
+  const one = try find(name, examined.known, examined, reading.json);
+  if (one === null) {
+    return 2;
+  }
+  try show(one, examined, reading.json);
+  return 0;
+}
+
+function hashOf(one: Declaration): string {
+  return digestOf(one.text, HASH_DIGITS);
+}
+
+function show(one: Known, examined: Examined, json: boolean): void throws JsonFailed uses io.out {
+  const declaration = one.declaration;
+  const hash = hashOf(declaration);
+  const calledBy = declaration.kind === "function" ? one.calledBy : null;
+  const calls = declaration.kind === "function" || declaration.kind === "test" ? one.calls : null;
+  if (json) {
+    const answer: Answer = {
+      name: declaration.name,
+      kind: declaration.kind,
+      at: declaration.at,
+      hash,
+      signature: one.signature,
+      throws: one.throws,
+      uses: one.uses,
+      calledBy,
+      calls,
+      text: declaration.text,
+      incomplete: examined.incomplete,
+    };
+    print(try stringifyJson(answer));
+    return;
+  }
+  print(`${declaration.at} ${hash}`);
+  print(one.signature);
+  if (calledBy !== null) {
+    print(`called by: ${usesText(calledBy)}`);
+  }
+  if (calls !== null) {
+    print(`calls: ${usesText(calls)}`);
+  }
+  if (examined.incomplete.length > 0) {
+    print(`incomplete: ${examined.incomplete.join(", ")}`);
+  }
+  print("---");
+  print(declaration.text);
+}
+
+function usesText(list: Use[]): string {
+  if (list.length === 0) {
+    return "none";
+  }
+  return list.map((one) => {
+    const how = one.how === "call" ? "" : one.how === "value" ? " (value)" : " (unknown)";
+    return `${one.test ? `test "${one.name}"` : one.name} (${one.at})${how}`;
+  }).join(", ");
+}
+
+// ---------------------------------------------------------------- edit
+
+// A declaration that changes, and where its new text will be.
+interface Edited {
+  readonly item: Item;
+  readonly known: Known;
+  readonly change: Change;
+}
+
+interface Span {
+  readonly place: string;
+  readonly from: usize;
+  readonly to: usize;
+  readonly item: Item | null; // null for an import
+}
+
+function edit(
+  ref reading: Reading,
+  items: Item[],
+): u64 throws OutOfMemory | ReadFailed | Limit | JsonFailed uses io.out, io.err, fs.read, fs.write {
+  const start = try examine(
+    ref reading,
+    new Map<string, string>(),
+    false,
+    (one) => items.some((item) => isNamed(one, item.name)),
+  );
+  if (start === null) {
+    return reading.limited ? 3 : 1;
+  }
+  const chosen: Edited[] = [];
+  let code: u64 = 0;
+  for (const item of items) {
+    const known = try find(item.name, start.known, start, reading.json);
+    if (known === null) {
+      return 2;
+    }
+    const one = known.declaration;
+    if (one.isStandard) {
+      writeError(`types: ${item.name} is part of the library, which cannot change\n`);
+      return 2;
+    }
+    if (chosen.some((other) => other.known.declaration === one)) {
+      try refuse(reading, item.name, "it is there twice");
+      return 1;
+    }
+    if (item.expect !== hashOf(one)) {
+      try refuse(reading, item.name, "it is not the one expected. Now it is:");
+      try show(known, start, reading.json);
+      code = 1;
+    }
+    chosen.push({ item, known, change: try changeOf(item, one, start.sources.get(one.place)!) });
+  }
+  if (code !== 0) {
+    return code;
+  }
+  const edited = new Map<string, string>();
+  const spans: Span[] = [];
+  for (const [place, source] of start.sources) {
+    const changes = try changesIn(place, source, chosen, start.declarations);
+    if (changes.length > 0) {
+      edited.set(place, changed(source, changes.map((one) => one.change)));
+      let added: usize = 0;
+      let removed: usize = 0;
+      for (const one of changes) {
+        const from = one.change.from + added - removed;
+        const to = from + one.change.insert.length;
+        spans.push({ place, from, to, item: one.item });
+        added += one.change.insert.length;
+        removed += one.change.to - one.change.from;
+      }
+    }
+  }
+  const next = try examine(ref reading, edited, false, (one) => itemAt(one, spans) !== null);
+  if (next === null) {
+    return reading.limited ? 3 : 1;
+  }
+  const fresh = freshIn(start.troubles, next.troubles);
+  if (fresh.length > 0) {
+    const isOutside: boolean = fresh.some((one) => {
+      const owner = one.owner;
+      return owner === null || itemAt(owner, spans) === null;
+    });
+    const what = fresh.length === 1 ? "this error" : "these errors";
+    const where = !isOutside ? ""
+      : fresh.length === 1
+        ? ", which is outside what changes. `--batch` changes several declarations together"
+      : ", and not all are in what changes. `--batch` changes several declarations together";
+    try refuse(reading, null, `${what} would appear${where}:`);
+    for (const one of fresh) {
+      if (reading.json) {
+        write(one.text);
+      } else {
+        writeError(one.text);
+      }
+    }
+    return 1;
+  }
+  if (next.silenced > start.silenced) {
+    try refuse(
+      reading,
+      null,
+      "an error that was already there hides a new one. `types check` shows it. Fix it before, or in the same `--batch`",
+    );
+    return 1;
+  }
+  for (const one of chosen) {
+    const old = one.known.declaration;
+    const now = next.known.find((other) =>
+      itemAt(other.declaration, spans) === one.item && other.declaration.name === old.name
+    );
+    if (canHide(one.known, now, next.doubt)) {
+      try refuse(
+        reading,
+        one.item.name,
+        "it changes for others, and an error that was already there can hide a new one in them. `types check` shows it. Fix it before, or in the same `--batch`",
+      );
+      return 1;
+    }
+  }
+  const others = chosen.map((one) => one.known.declaration);
+  if (
+    !isSame(
+      start.declarations.filter((one) => next.sources.has(one.place) && !others.includes(one)),
+      next.declarations.filter((one) =>
+        start.sources.has(one.place) && itemAt(one, spans) === null
+      ),
+    )
+  ) {
+    try refuse(reading, null, "the new text would change other declarations too");
+    return 1;
+  }
+  const answers: string[] = []; // before the files change, because this can fail
+  for (const one of chosen) {
+    const now = next.known.filter((other) => itemAt(other.declaration, spans) === one.item);
+    answers.push(try answerOf(one, now, reading.json));
+  }
+  const failed = try save(start, edited, reading.json);
+  if (failed === 0) {
+    print(answers.join("\n"));
+  }
+  return failed;
+}
+
+function refuse(
+  reading: Reading,
+  name: string | null,
+  reason: string,
+): void throws JsonFailed uses io.out, io.err {
+  if (reading.json) {
+    const answer: Refusal = { done: false, name, refused: reason };
+    print(try stringifyJson(answer));
+  } else {
+    writeError(`types: nothing changed: ${name === null ? "" : `${name}: `}${reason}\n`);
+  }
+}
+
+function itemAt(one: Declaration, spans: Span[]): Item | null {
+  const span = spans.find((other) =>
+    other.item !== null && other.place === one.place && one.from >= other.from && one.to <= other.to
+  );
+  return span === null ? null : span.item;
+}
+
+// Those of each file in the same order. The files can be in another one, because of an import.
+function isSame(some: Declaration[], others: Declaration[]): boolean {
+  const left = textsIn(others);
+  const right = textsIn(some);
+  if (left.size !== right.size) {
+    return false;
+  }
+  for (const [place, texts] of right) {
+    const now = left.get(place) ?? [];
+    if (now.length !== texts.length || !texts.every((text, i) => text === now[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function textsIn(list: Declaration[]): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  for (const one of list) {
+    const texts = found.get(one.place) ?? [];
+    texts.push(one.text);
+    found.set(one.place, texts);
+  }
+  return found;
+}
+
+// What is different in this declaration, which now can be null, can make an error where not
+// everything was checked.
+function canHide(old: Known, now: Known | null, doubt: Doubt | null): boolean {
+  const one = old.declaration;
+  if (one.kind === "test") {
+    return false;
+  }
+  if (now === null) {
+    return doubt === null || doubt.named.has(nameIn("", one.name));
+  }
+  const name = nameIn(one.place, one.name);
+  const isMore: boolean = hasMore(old.throws, now.throws) || hasMore(old.uses, now.uses);
+  if (now.shape === old.shape && !isMore) {
+    return false;
+  }
+  return doubt === null
+    || (isMore || one.kind !== "function" ? doubt.reached.has(name) : doubt.named.has(name));
+}
+
+function hasMore(before: string[], after: string[]): boolean {
+  return after.some((one) => one !== "unknown" && !before.includes(one));
+}
+
+// Those of the second list that the first does not have. Each one counts once.
+function freshIn(before: Trouble[], after: Trouble[]): Trouble[] {
+  const left = new Map<string, usize>();
+  for (const one of before) {
+    left.set(one.key, (left.get(one.key) ?? 0) + 1);
+  }
+  return after.filter((one) => {
+    const count = left.get(one.key) ?? 0;
+    left.set(one.key, count === 0 ? 0 : count - 1);
+    return count === 0;
+  });
+}
+
+// ---------------------------------------------------------------- the new text
+
+interface Placed {
+  readonly change: Change;
+  readonly item: Item | null;
+}
+
+// The imports of a new text. One without names in braces stays in it, where the compiler refuses it.
+function wantedIn(text: string): Imported[] throws OutOfMemory {
+  return (try importsOf(text)).filter((one) => one.names.length > 0);
+}
+
+interface Wanted {
+  readonly head: string;
+  readonly path: string;
+  readonly names: string[];
+}
+
+// The new text of a declaration, without its imports. Without text, the line where it ended and an
+// empty line after it go away too.
+function changeOf(item: Item, one: Declaration, source: string): Change throws OutOfMemory {
+  const text = withoutImports(item.text, try wantedIn(item.text)).trim();
+  let to = one.to;
+  if (text === "") {
+    to = afterEnd(source, to);
+    const isAlone: boolean =
+      one.from < 2 || source.slice(0, one.from).replaceAll("\r", "").endsWith("\n\n");
+    to = isAlone ? afterEnd(source, to) : to;
+  }
+  return { file: one.place, from: one.from, to, insert: withEnds(text, source) };
+}
+
+// After the end of this line, if it has nothing else.
+function afterEnd(source: string, from: usize): usize {
+  let at: usize = from;
+  while (at < source.length && (source[at] === 32 || source[at] === 9 || source[at] === 13)) {
+    at++;
+  }
+  return at < source.length && source[at] === 10 ? at + 1 : at === source.length ? at : from;
+}
+
+function withEnds(text: string, source: string): string {
+  const lines = text.replaceAll("\r\n", "\n");
+  const first = source.indexOf("\n");
+  return first !== null && first > 0 && source[first - 1] === 13
+    ? lines.replaceAll("\n", "\r\n")
+    : lines;
+}
+
+function withoutImports(text: string, imports: Imported[]): string {
+  const parts: string[] = [];
+  let from: usize = 0;
+  for (const one of imports) {
+    parts.push(text.slice(from, one.from));
+    from = afterEnd(text, one.to);
+  }
+  parts.push(text.slice(from));
+  return parts.join("");
+}
+
+// What changes in a file, in order, with the imports of the new texts.
+function changesIn(
+  place: string,
+  source: string,
+  chosen: Edited[],
+  all: Declaration[],
+): Placed[] throws OutOfMemory {
+  const mine = chosen.filter((one) => one.change.file === place);
+  const changes: Placed[] = mine.map((one): Placed => {
+    return { change: one.change, item: one.item };
+  });
+  const known = try importsOf(source);
+  const fresh: Wanted[] = []; // from modules that the file does not import yet
+  const added = new Map<usize, string[]>(); // to those that the file has
+  for (const one of mine) {
+    for (const wanted of try wantedIn(one.item.text)) {
+      const names = wanted.names.filter(
+        (name) => !known.some((other) => other.path === wanted.path && other.names.includes(name)),
+      );
+      const at = known.findIndex((other) =>
+        other.path === wanted.path && other.head === wanted.head && other.names.length > 0
+      );
+      if (at === null) {
+        const line = fresh.find((other) =>
+          other.path === wanted.path && other.head === wanted.head
+        );
+        if (line === null) {
+          fresh.push({ head: wanted.head, path: wanted.path, names });
+        } else {
+          for (const name of names) {
+            if (!line.names.includes(name)) {
+              line.names.push(name);
+            }
+          }
+        }
+        continue;
+      }
+      const list = added.get(at) ?? [];
+      for (const name of names) {
+        if (!list.includes(name)) {
+          list.push(name);
+        }
+      }
+      added.set(at, list);
+    }
+  }
+  for (const [at, names] of added) {
+    if (names.length > 0) {
+      const last = known[at].lastName;
+      const start = (source.slice(0, last).split("\n").pop() ?? "");
+      const isOnly: boolean = start.trim() === known[at].names[known[at].names.length - 1];
+      const gap = isOnly ? `,\n${start.slice(0, start.length - start.trim().length)}` : ", ";
+      changes.push({
+        change: {
+          file: place,
+          from: last,
+          to: last,
+          insert: withEnds(`${gap}${names.join(gap)}`, source),
+        },
+        item: null,
+      });
+    }
+  }
+  const lines = fresh.filter((one) => one.names.length > 0).map((one) =>
+    `${one.head} { ${one.names.join(", ")} } from "${one.path}";`
+  );
+  if (lines.length > 0) {
+    const after = known.length > 0 ? known[known.length - 1].to : null;
+    const first = all.find((one) => one.place === place);
+    const from = after ?? try firstExport(source) ?? (first === null ? 0 : first.from);
+    const text = after === null ? `${lines.join("\n")}\n\n` : `\n${lines.join("\n")}`;
+    changes.push({
+      change: { file: place, from, to: from, insert: withEnds(text, source) },
+      item: null,
+    });
+  }
+  return changes.sort((x, y) =>
+    x.change.from === y.change.from
+      ? compare(x.change.to, y.change.to)
+      : compare(x.change.from, y.change.from)
+  );
+}
+
+// ---------------------------------------------------------------- the files
+
+// Every file is read again before the first one changes, and if one cannot change, those that did
+// go back. Returns 0, or the exit code.
+function save(
+  start: Examined,
+  edited: Map<string, string>,
+  json: boolean,
+): u64 throws JsonFailed uses io.out, io.err, fs.read, fs.write {
+  for (const place of edited.keys()) {
+    if (!canWrite(place)) {
+      fileError("write", place);
+      return 2;
+    }
+  }
+  const done: string[] = [];
+  for (const [place, text] of edited) {
+    const old = start.sources.get(place)!;
+    const reason = isNow(place, old) ? replaces(place, text) : "another program changed it";
+    if (reason !== null) {
+      writeError(`types: cannot write ${place}: ${reason}\n`);
+      const states: FileState[] = [];
+      for (const other of done) {
+        const isBack: boolean =
+          isNow(other, edited.get(other)!) && replaces(other, start.sources.get(other)!) === null;
+        states.push({ file: other, state: isBack ? "restored" : "changed" });
+      }
+      for (const other of edited.keys()) {
+        if (!done.includes(other)) {
+          states.push({
+            file: other,
+            state: other !== place || isNow(other, old) ? "unchanged" : "unknown",
+          });
+        }
+      }
+      for (const one of states) {
+        if (json) {
+          print(try stringifyJson(one));
+        } else {
+          writeError(`types: ${one.file}: ${one.state}\n`);
+        }
+      }
+      return 1;
+    }
+    done.push(place);
+  }
+  return 0;
+}
+
+function isNow(place: string, text: string): boolean uses fs.read {
+  try {
+    return try readText(place) === text;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return false;
+    }
+  }
+}
+
+// Null if the file now has this text, or why it does not.
+function replaces(place: string, text: string): string | null uses fs.write {
+  try {
+    try replaceText(place, text);
+    return null;
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return e.reason;
+    }
+  }
+}
+
+function answerOf(one: Edited, known: Known[], json: boolean): string throws JsonFailed {
+  const old = one.known;
+  const list = known.map((now): Changed => {
+    const isOther: boolean =
+      now.declaration.name === old.declaration.name
+      && (
+        now.throws.join(" | ") !== old.throws.join(" | ")
+        || now.uses.join(", ") !== old.uses.join(", ")
+      );
+    return {
+      name: now.declaration.name,
+      at: now.declaration.at,
+      hash: hashOf(now.declaration),
+      signature: now.signature,
+      before: isOther ? old.signature : null,
+    };
+  });
+  if (json) {
+    const answer: Outcome = { done: true, name: one.item.name, declarations: list };
+    return try stringifyJson(answer);
+  }
+  if (list.length === 0) {
+    return `${old.declaration.name}: removed`;
+  }
+  return list.map((now) => {
+    const before = now.before;
+    const more = before === null ? "" : `\nits errors or effects changed. Before: ${before}`;
+    return `${now.at} ${now.hash}\n${now.signature}${more}`;
+  }).join("\n");
+}

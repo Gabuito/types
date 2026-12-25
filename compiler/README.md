@@ -59,6 +59,9 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `encode.ty`, `generate.ty`, `managed.ty`, `raw.ty` | Geração das instruções; `managed.ty` cuida de texto, objetos e vetores |
 | `image.ty` | Formatos ELF e PE |
 | `format.ty` | `types format` e `types pack`: o único estilo |
+| `declared.ty` | As declarações de um programa, também com erros: onde cada uma está, quem a usa e quais são os erros, para `edit.ty` |
+| `edit.ty` | `types query` e `types edit` |
+| `digest.ty` | SHA-256 |
 | `guide.ty` | `types guide`: `guide.md` e o que cada módulo de `std` exporta, tirado do próprio texto dele |
 | `load.ty` | Os arquivos do programa, a partir do principal |
 | `main.ty` | Comando, arquivos e mensagens de erro |
@@ -191,6 +194,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `errors.ts` | Programas estragados ao acaso, com enganos comuns ou qualquer troca, contra o último elo de `chain.txt`, que só acusa o primeiro erro: os dois aceitam os mesmos programas, e o erro do antigo está na lista. Dois enganos em funções diferentes aparecem os dois. Cada correção, sozinha, elimina o seu erro, e `check --fix` deixa menos erros e nenhuma correção, ou não toca no arquivo. Só no Linux |
 | `mistakes.ts` | Cem programas com um engano cada, em `mistakes.txt`, escritos antes das correções, e os de `mistakes-std.txt`, com nomes de `std`: um só erro, no lugar marcado, com a correção, a sugestão ou nenhuma, como o caso diz. Aplicada, o programa escreve o esperado |
 | `fix.ts` | `check --fix` em arquivos e projetos, de `fix.txt`: como fica cada arquivo, o que resta e o que não pode ser tocado |
+| `edit.ts` | `types query` e `types edit`: casos com a resposta inteira, em projetos com nomes repetidos, com erros, com CRLF, de várias mudanças juntas e de uma troca que falha no meio; depois, cada declaração dos programas de `programs*.txt` e `rejected*.txt`, separada por um leitor próprio, trocada por ela mesma, por ela com um comentário e por um pedaço dela: só muda o que foi pedido, ou nada |
 | `cut.ts` | Programas cortados em qualquer ponto ou sem um pedaço, como enquanto alguém os escreve: `check`, também com `--fix`, responde sem cair. Só no Linux |
 | `repairs.ts` | `check --fix` em programas certos, estragados com os enganos que têm correção: o que compila no fim dá o mesmo resultado que o original, nada some, e nenhum erro de sintaxe aparece. Nomes de campos e de funções se repetem, e um segundo erro na mesma instrução não pode esconder um que a correção traz. `--compiler ARQUIVO` confere que ele acusa uma versão antiga. Só no Linux |
 | `forms.ts` | Onde a correção, ou a sugestão, põe `try` e a conversão entre inteiros em 133 formas de expressão, de `forms.txt`. Só no Linux |

@@ -195,7 +195,7 @@ function missing(before: string, after: string): string | null {
 }
 const errorsOf = (one: Outcome) => [...one.stderr.matchAll(/: T(\d{4}) \w+: ([^\n]*)/g)].map((m) => m[1]!);
 const messagesOf = (one: Outcome) => [...one.stderr.matchAll(/: (T\d{4}) \w+: ([^\n]*)/g)].map((m) => `${m[1]} ${m[2]!.replace(/line \d+/g, "line")}`);
-const counts = { "sem erro": 0, consertados: 0, comparados: 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0, "escondidos por um erro à vista": 0 };
+const counts = { "sem erro": 0, consertados: 0, comparados: 0, "já com outro erro antes": 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0, "escondidos por um erro à vista": 0 };
 const fixed = new Map<string, number>();
 let failures = 0;
 function fail(number: number, detail: string, before: string, after: string): void {
@@ -242,7 +242,10 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   counts.comparados++;
   if (!original.has(base)) original.set(base, await behaviour(base, worker));
   const wanted = original.get(base);
-  if (!wanted || wanted.exit === "SIGTERM") return;
+  if (!wanted || wanted.exit === "SIGTERM") {
+    counts["já com outro erro antes"]++;
+    return;
+  }
   const got = await behaviour(after, worker);
   if (got === null) return fail(number, "check aceitou, e build não", before, after);
   if (got.exit !== wanted.exit || got.stdout !== wanted.stdout || lines(got.stderr) !== lines(wanted.stderr)) {

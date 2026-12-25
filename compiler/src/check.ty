@@ -2280,6 +2280,13 @@ export function checkExpression(
   return type;
 }
 
+// A function is named at this position.
+export function mention(ref m: Compiler, at: u64, isValue: boolean): void {
+  if (m.tracing) {
+    m.mentions.set(at, isValue);
+  }
+}
+
 function typeOf(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {
   const kind: u64 = n.kind;
   const a = n.first;
@@ -3406,6 +3413,7 @@ export function checkUserCall(
     );
   }
   const callee = symbol!.func!;
+  mention(ref m, call.at, false);
   if (callee.parameters !== null) {
     const list = call.first;
     return try checkGeneric(ref m, ref call, ref callee, ref list, name, wanted);

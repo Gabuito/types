@@ -1491,6 +1491,9 @@ types test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--
 types format [file.ty ...] [--check]
 types pack  file.ty
 types guide [module]
+types query name [file.ty] [--json]
+types edit  name --expect hash [file.ty] [--json] < text
+types edit  --batch [file.ty] [--json] < changes
 Without a file, they use the project of the current folder, which has a types.json.
 === textos, comentários e modelos com cara de import
 //// main.ty

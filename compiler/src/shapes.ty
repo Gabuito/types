@@ -921,6 +921,8 @@ export interface Compiler {
   sayEnd: u64; // where the text of a type is cut
   styling: boolean; // only the syntax of one file matters
   signatures: boolean; // find what literals change
+  tracing: boolean; // keep where each function is named
+  mentions: Map<u64, boolean>; // those positions, and if it is there as a value
   repairName: u64; // of the function to call in the correction
   mend: Mend | null; // the correction, if repair is REPAIR_MEND
   hole: u64; // type of what a call still has to find
@@ -1106,6 +1108,8 @@ export function blankCompiler(): Compiler {
     sayEnd: 0,
     styling: false,
     signatures: false,
+    tracing: false,
+    mentions: new Map<u64, boolean>(),
     repairName: 0,
     mend: null,
     hole: 0,

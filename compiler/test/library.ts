@@ -106,6 +106,33 @@ const declared = readdirSync(lib).flatMap((file) => [...readFileSync(join(lib, f
 const tested = new Set(cases.map(([name]) => name));
 for (const name of declared) if (known.has(name) && !tested.has(name)) fail(`${name} não tem um caso`);
 for (const name of tested) if (!known.has(name) || !declared.includes(name)) fail(`${name} não é uma função de lib/ que o compilador chama`);
+
+// O que o programa declara não muda o que a biblioteca faz, mesmo com um nome que ela usa. O que
+// não puder ser declarado é recusado ali mesmo, na primeira linha.
+const words = new Set(readdirSync(lib).flatMap((file) => [...readFileSync(join(lib, file), "utf8").replace(/\/\/.*/g, "").matchAll(/(?<![#\w])[A-Za-z_]\w*/g)].map((found) => found[0])));
+const everything = `export function main(): void uses io.out {
+  const a: string[] = ["b", "a"]; a.sort(); a.sort((q1, q2) => compare(q1, q2)); const s7 = new Set(a); const m7 = new Map<string, f64>(); m7.set("a", 1.5);
+  for (const [k7, v7] of m7) { print(\`\${k7} \${v7} \${v7.toFixed(1)}\`); }
+  for (const z7 of s7) { print(z7.trim().split(" ").join("-").padStart(3, "x").padEnd(4, "y").replaceAll("a", "b").toUpperCase()); }
+  print(a.map((q3) => q3.repeat(2)).filter((q4) => q4.includes("a")).join(",")); const b7: string[] = [...a, "z"]; b7.splice(0, 1); b7.shift();
+  print(\`\${parse<f64>("1.25") ?? f64(0)} \${parse<i32>("-3") ?? 0} \${b7[0]} \${"abc".indexOf("c") ?? 9}\`); m7.delete("a"); s7.delete("a");
+  const n7: u32[] = [3, 1]; n7.sort(); print(\`\${n7[0]} \${s7.values().length} \${n7.reduce((q5, q6) => q5 + q6, u32(0))}\`);
+}
+`;
+const outcome = (declaration: string) => {
+  writeFileSync(join(folder, "nome.ty"), `${declaration}\n${everything}`);
+  const got = run([...(wine ? [...wine.prefix, wine.loader] : []), compiler, "run", "nome.ty"], "", { cwd: folder });
+  return `${got.exit} ${got.stdout}${got.stderr}`;
+};
+const normal = outcome("");
+if (normal !== "0 a 1.5 1.5\nXXBY\nXXBY\naa\n1.25 -3 z 2\n1 1 4\n") fail(`o programa sem outra declaração: ${normal}`);
+// No Wine, uma amostra: o compilador é o mesmo, e cada execução demora bem mais.
+for (const word of wine ? ["Math", "list"] : words) {
+  for (const declaration of [`function ${word}(a9: u32): u32 { return a9; }`, `const ${word}: u32 = 1;`, `interface ${word} { a9: u32; }`, `type ${word} = u32;`, `class ${word} extends Error { a9: u32; }`]) {
+    const got = outcome(declaration);
+    if (got !== normal && !got.includes("nome.ty:1:")) fail(`com ${declaration}\n${got}`);
+  }
+}
 rmSync(folder, { recursive: true, force: true });
 console.log(`${cases.length} programas, ${declared.length} declarações, ${failures} falhas`);
 if (failures > 0) process.exitCode = 1;

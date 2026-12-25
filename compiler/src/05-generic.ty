@@ -389,13 +389,18 @@ function readInstance(ref m: Compiler, ref f: Func): void throws Rejected | Limi
   m.token = token;
 }
 
-// The function where the checker is was made from a generic one, or is a literal in one.
-function inInstance(m: Compiler): boolean {
+// The function of the program where the checker is, also when it is inside a literal in it.
+function outerFunction(m: Compiler): Func {
   let f: Func | null = m.func;
   while (f!.parent !== null) {
     f = f!.parent;
   }
-  return f!.template !== null;
+  return f!;
+}
+
+// It was made from a generic one.
+function inInstance(m: Compiler): boolean {
+  return outerFunction(m).template !== null;
 }
 
 // ---------------------------------------------------------------- finding the types
@@ -590,9 +595,14 @@ function unify(ref m: Compiler, type: u64, received: u64, parameters: TypeList |
         unify(ref m, its, other, parameters, ref found);
       }
     }
+    // Where every type is known, a union with type parameters, like the `Maybe<T>` in the parameters
+    // of a function, says nothing.
+    const known: boolean = outerFunction(m).parameters === null;
     for (let link: TypeList | null = b.unions; link !== null; link = link.next) {
       const union: u64 = link.type;
-      unify(ref m, place, union, parameters, ref found);
+      if (!known || !isOpen(m, union)) {
+        unify(ref m, place, union, parameters, ref found);
+      }
     }
   } else if (kind === TR_INTERFACE || kind === TR_UNION) {
     const generic: u64 = a.template === 0 ? place : a.template;

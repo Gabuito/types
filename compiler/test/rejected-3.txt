@@ -611,3 +611,6 @@ export function f(a: own §Box): void { }
 interface User { a: u32; }
 export function f(a: own §User<u8>): void { }
 --- `User` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0101 muitos caracteres de controle
+§
+--- only strings and comments may have characters outside ASCII, or control characters

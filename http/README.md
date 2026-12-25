@@ -17,7 +17,7 @@ As respostas a cada entrada estão em `compiler/test/http.ts`, que faz parte da 
 
 ```sh
 node http/safety.ts                      # uma hora; --only GRUPO,GRUPO e --seconds N encurtam
-node http/differ.ts --count 100000000    # cerca de dois minutos com três processos
+node http/differ.ts --count 100000000    # cerca de três minutos com três processos
 node http/speed.ts                       # quase oito horas; --rounds, --seconds e --warm encurtam
 ```
 
@@ -51,13 +51,25 @@ servidor mínimo (0,58 a 0,63), com 3% da memória do Express. **A meta do marco
 versão não chega lá.** O gerador de carga ficou acima de 90% da CPU dele com o servidor mínimo em quase todas as cargas e
 com os dois na carga de uma conexão por requisição: nesses casos, a vazão real pode ser maior.
 
+## Uma hora de carga
+
+Em 25/12/2026, no commit 5ca7e6d, na mesma máquina: 15,6 milhões de respostas certas aos clientes normais e nenhum erro,
+com requisições erradas, clientes lentos e respostas que ninguém lê ao mesmo tempo. O p99 foi de 2,5 ms. A memória do
+processo ficou estável em 551 MiB, com `memoryLimit` de 256 MiB: o coletor só recolhe quando a memória dobra. Esta prova
+não olha os cortes entre leituras, que ficam com `differ.ts`.
+
 ## A comparação com outros leitores
 
 O que importa é onde cada requisição acaba e o que chega ao programa. Uma requisição que os dois aceitam precisa ser a
 mesma. Se só um aceita, `differ.rs` procura o motivo entre as regras das RFCs 9110 e 9112 e da seção 10 de
 [docs/types-3.md](../docs/types-3.md), sem saber a resposta de `std/http`. Sem motivo, é uma falha.
 
-Em 25/12/2026, com a semente 7: 100 milhões de entradas, 15,8 milhões de requisições aceitas pela Types e nenhuma falha.
+Cada entrada passa duas vezes pela Types: inteira, em `simulate`, e pelo servidor, com as leituras e os envios cortados em
+qualquer ponto por um sorteio, também com o lugar das leituras cheio (`compiler/test/http-cut.ts`). As duas precisam dar o
+mesmo. A primeira versão desta prova só usava `simulate`, e por isso não viu três defeitos do servidor nos cortes entre
+leituras, já corrigidos: com eles, esta falha nos primeiros milhões de entradas.
+
+Em 25/12/2026, com a semente 7: 100 milhões de entradas, 15,7 milhões de requisições aceitas pela Types e nenhuma falha.
 Quase todas as diferenças são recusas da Types por uma dessas regras. Estas são as que vão no outro sentido:
 
 | O que a Types faz e o outro não | Por quê |
@@ -69,4 +81,4 @@ Quase todas as diferenças são recusas da Types por uma dessas regras. Estas s�
 | Aceita um espaço antes do `;` da extensão. O llhttp recusa (erro 12) | A RFC 9112 permite, na seção 7.1.1 |
 | Aceita `Content-Length` e `Transfer-Encoding` depois do último bloco. O llhttp recusa (erros 11 e 15) | Os campos dali são descartados: não chegam ao programa e não decidem tamanho nenhum |
 | Lê outra requisição depois de `Connection: close d`. O llhttp fecha (erro 5) | `close d` não é a opção `close`. O Hyper também continua |
-| Fecha depois de `Connection: ÿx, Close`. O Hyper continua | `close` está na lista. A outra opção tem um byte que ela não admite, e o Hyper ignora o campo inteiro |
+| Fecha depois de `Connection: ÿx, Close`, e continua depois de `Connection:, x, keep-alive` em HTTP/1.0. O Hyper, não | A opção está na lista. Outra parte dela não é uma opção válida, e o Hyper ignora o campo inteiro |

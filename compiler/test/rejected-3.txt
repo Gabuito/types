@@ -1046,3 +1046,88 @@ function f(): void uses io.err, io.out { writeError("a"); write("b"); }
 === T0301 any como nome
 function §any(): void { }
 --- `any` does not exist in Types: declare the exact type
+=== T0317 o tipo de uma chamada não vem de outra declaração
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+interface Circle { readonly kind: "circle"; readonly r: u32; }
+interface Sq { readonly kind: "sq"; readonly s: u32; }
+type Shape = Circle | Sq;
+type Maybe<T> = Full<T> | Empty;
+type Unused = Maybe<u32> | null;
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function g<T>(m: Maybe<T>): Maybe<T> { return m; }
+function h<T>(m: Maybe<T>, d: T): T[] { return [d]; }
+function body(empty: Empty, circle: Circle): void { §f(empty); }
+--- nothing here tells which type `T` is: write it, as in `f<u32>(...)`
+=== T0302 o outro argumento diz o tipo, e o resultado não serve
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+interface Circle { readonly kind: "circle"; readonly r: u32; }
+interface Sq { readonly kind: "sq"; readonly s: u32; }
+type Shape = Circle | Sq;
+type Maybe<T> = Full<T> | Empty;
+type Unused = Maybe<u32> | null;
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function g<T>(m: Maybe<T>): Maybe<T> { return m; }
+function h<T>(m: Maybe<T>, d: T): T[] { return [d]; }
+function body(empty: Empty, circle: Circle): void { const r: Shape[] = §h(empty, circle); }
+--- found `Circle[]`, expected `Shape[]`
+=== ok o mesmo, com o tipo escrito
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+interface Circle { readonly kind: "circle"; readonly r: u32; }
+interface Sq { readonly kind: "sq"; readonly s: u32; }
+type Shape = Circle | Sq;
+type Maybe<T> = Full<T> | Empty;
+type Unused = Maybe<u32> | null;
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function g<T>(m: Maybe<T>): Maybe<T> { return m; }
+function h<T>(m: Maybe<T>, d: T): T[] { return [d]; }
+function body(empty: Empty, circle: Circle): void { const r: Shape[] = h<Shape>(empty, circle); }
+=== T0302 o outro argumento vem antes do tipo declarado da variável
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+interface Circle { readonly kind: "circle"; readonly r: u32; }
+interface Sq { readonly kind: "sq"; readonly s: u32; }
+type Shape = Circle | Sq;
+type Maybe<T> = Full<T> | Empty;
+type Unused = Maybe<u32> | null;
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function g<T>(m: Maybe<T>): Maybe<T> { return m; }
+function h<T>(m: Maybe<T>, d: T): T[] { return [d]; }
+function body(empty: Empty, circle: Circle): void { const m: Maybe<Shape> = empty; const r: Shape[] = §h(m, circle); }
+--- found `Circle[]`, expected `Shape[]`
+=== T0302 o tipo declarado da variável diz o que falta
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+interface Circle { readonly kind: "circle"; readonly r: u32; }
+interface Sq { readonly kind: "sq"; readonly s: u32; }
+type Shape = Circle | Sq;
+type Maybe<T> = Full<T> | Empty;
+type Unused = Maybe<u32> | null;
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function g<T>(m: Maybe<T>): Maybe<T> { return m; }
+function h<T>(m: Maybe<T>, d: T): T[] { return [d]; }
+function body(empty: Empty, circle: Circle): void { const m: Maybe<u32> = empty; const r = g(m); const z: Maybe<i32> = §r; }
+--- found `Maybe<u32>`, expected `Maybe<i32>`
+=== ok o tipo esperado vem antes do declarado
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+interface Circle { readonly kind: "circle"; readonly r: u32; }
+interface Sq { readonly kind: "sq"; readonly s: u32; }
+type Shape = Circle | Sq;
+type Maybe<T> = Full<T> | Empty;
+type Unused = Maybe<u32> | null;
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function g<T>(m: Maybe<T>): Maybe<T> { return m; }
+function h<T>(m: Maybe<T>, d: T): T[] { return [d]; }
+function body(empty: Empty, circle: Circle): void { const m: Maybe<u32> = empty; const z: Maybe<i32> = g(m); const y: Maybe<i32> = g<i32>(m); }
+=== T0317 um objeto escrito na chamada não tem tipo próprio
+interface Box { value: u32; }
+function first<T>(a: T[]): T { return a[0]; }
+function f(): void { const x = §first([...[{ value: u32(42) }]]); }
+--- an object written here does not tell which type `T` is: write the name of its interface, as in `first<Item>(...)`
+=== ok o mesmo, com a interface escrita
+interface Box { value: u32; }
+function first<T>(a: T[]): T { return a[0]; }
+function f(): u32 { return first<Box>([...[{ value: 42 }]]).value + first<Box>([{ value: 42 }]).value; }

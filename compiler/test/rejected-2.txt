@@ -2693,3 +2693,16 @@ function f<T>(m: Maybe<T>): string { return m.kind; }
 function g<T>(m: Maybe<T[]>): string { return m.kind; }
 function h(x: Empty): string { return §f(x); }
 --- nothing here tells which type `T` is: write it, as in `f<u32>(...)`
+=== T0317 o T de outra função, com outro limite, no corpo de uma genérica
+interface Full<T> { readonly kind: "full"; value: T; }
+interface Empty { readonly kind: "empty"; }
+type Maybe<T> = Full<T> | Empty;
+interface Box<T> { m: Maybe<T>; }
+function other<T extends Equal>(b: Maybe<Maybe<T>>): u32 { return 1; }
+function kind<T extends Equal>(b: Box<T>): string { return b.m.kind; }
+function inside<W>(w: Maybe<W>): string { const x: Empty = { kind: "empty" }; return §kind({ m: x }); }
+export function main(): void uses io.out {
+  const x: Empty = { kind: "empty" };
+  print(inside<u8>(x));
+}
+--- nothing here tells which type `T` is: write it, as in `kind<u32>(...)`

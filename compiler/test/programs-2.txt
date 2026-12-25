@@ -1625,7 +1625,7 @@ type Maybe<T> = Full<T> | Empty;
 interface Box<T> { m: Maybe<T>; }
 function other<T extends Equal>(b: Maybe<Maybe<T>>): u32 { return 1; }
 function kind<T extends Equal>(b: Box<T>): string { return b.m.kind; }
-function inside<W>(w: Maybe<W>): string { const x: Empty = { kind: "empty" }; return kind({ m: x }); }
+function inside<W>(w: Maybe<W>): string { const x: Empty = { kind: "empty" }; return kind<u8>({ m: x }); }
 export function main(): void uses io.out {
   const x: Empty = { kind: "empty" };
   print(inside<u8>(x));

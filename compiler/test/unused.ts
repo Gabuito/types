@@ -54,6 +54,10 @@ function tagged(text: string): { name: string; tag: string; value: string }[] {
 function unused(text: string): string {
   const cases = tagged(text);
   const lines = ['interface Zq1 { readonly zk: "a"; n: u32; }', 'interface Zq2 { readonly zk: "b"; n: u32; }', "type Zq3 = Zq1 | Zq2;", "interface Zq4 { all: Zq3[]; }"];
+  // Um caso de uma união genérica não pode ganhar o tipo de um uso que está em outro lugar.
+  for (const [, name, list] of text.matchAll(/^(?:export )?type (\w+)<([\w, ]+)> =/gm)) {
+    if (!list!.includes(" extends ")) lines.push(`interface Zq8${name} { it: ${name}<${list!.split(",").map(() => "u32").join(", ")}>; }`);
+  }
   for (const tag of new Set(cases.map((item) => item.tag))) {
     const same = cases.filter((item) => item.tag === tag);
     const parts = [...new Map(same.map((item) => [item.value, item.name])).values()];

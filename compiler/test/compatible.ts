@@ -37,6 +37,7 @@ const exceptions = [
   { name: "wrap dentro de checked", report: / T0508 \w+: / },
   { name: "um arquivo inteiro agora lança FileFailed", report: /\bFileFailed\b/ },
   { name: "slice(0) de um vetor que pode ser null", report: /for a new array with the same elements, write `[^`]+ === null \? null : / },
+  { name: "nada na chamada diz o tipo", report: / T0317 \w+: nothing here tells which type / },
   { name: "sem correção", report: / T0102 \w+: this `for` has no update[:,] | T0311 \w+: arrays have no `forEach`: / },
 ];
 

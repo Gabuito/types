@@ -370,10 +370,11 @@ Quando o parâmetro é uma união genérica, como `Maybe<T>` em `type Maybe<T> =
 
 Assim, `f(empty)`, com `empty: Empty` e nada mais que diga o `T`, é `T0317`. A saída é `f<u32>(empty)`. E em `const r: Shape[] = h(empty, circle)`, com `h<T>(m: Maybe<T>, d: T): T[]` e `circle: Circle`, o passo 1 fixa `T` em `Circle` antes de olhar o tipo esperado. Como `Circle[]` não serve onde se pede `Shape[]`, é `T0302`, e a saída é `h<Shape>(empty, circle)`.
 
-**Limites da dedução.** Estas chamadas são recusadas, e escrever o tipo resolve as três primeiras:
+**Limites da dedução.** Estas chamadas são recusadas, e escrever o tipo resolve as quatro primeiras:
 
 - `[full, empty]` para um parâmetro `readonly Maybe<T>[]`: o primeiro elemento dá o tipo do vetor;
 - um literal de função que devolve casos diferentes, para um parâmetro `() => Maybe<T>`;
+- um objeto escrito na chamada, sozinho ou em um vetor, para um parâmetro `T` ou `T[]`: ele não tem tipo próprio, então `first([{ value: 1 }])` pede `first<Box>(...)`;
 - um parâmetro citado só no limite de outro, como `U` em `T extends { readonly value: U }`;
 - `const x: u32 | null = id(null)`, com `id<T>(x: T): T`: `T` é `u32`, que não aceita `null`.
 

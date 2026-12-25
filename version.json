@@ -9,7 +9,8 @@
     "`wrap<T>(a * b)`, com `+`, `-`, `*` ou `-` unário, dá os bits baixos do resultado onde antes parava com `D0002`.",
     "`wrap` com uma dessas contas é recusado dentro de `checked`, que antes lançava `Overflow`: faça a conta fora.",
     "`a.slice(0)` saiu para vetores: use `[...a]`. `types check --fix` troca.",
-    "`readText`, `writeText`, `readFile` e `writeFile` agora vêm de `std/fs` e lançam `FileFailed`, com `path` e `reason`, no lugar de `ReadFailed` e `WriteFailed`."
+    "`readText`, `writeText`, `readFile` e `writeFile` agora vêm de `std/fs` e lançam `FileFailed`, com `path` e `reason`, no lugar de `ReadFailed` e `WriteFailed`.",
+    "O tipo de uma chamada genérica vem só dela, e nunca de uma declaração em outro lugar: escreva-o onde o compilador pedir, como em `f<u32>(vazio)`."
   ],
   "name": null
 }

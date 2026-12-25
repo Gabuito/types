@@ -69,8 +69,11 @@ const refused = [
   "ok os tipos que a chamada genérica diz",
   "own: ?. depois de soltar a primeira variável da função",
 ];
-// E este, que o antigo aceita, é recusado desde a 0.2.1.
-const changed = "T0317 caso sem parâmetros de uma união genérica, que nada mais no programa determina";
+// E estes, que o antigo aceita, são recusados desde a 0.2.1 e desde a 0.3.0.
+const changed = [
+  "T0317 caso sem parâmetros de uma união genérica, que nada mais no programa determina",
+  "T0317 o T de outra função, com outro limite, no corpo de uma genérica",
+];
 const missing = new Set<string>();
 const sources = written.filter((text) => {
   if (isNew(text)) return false;
@@ -91,7 +94,7 @@ for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
 }
 // Os enganos em pares partem de um programa sem nenhum.
 const accepted = sources.length;
-for (const name of refusals) sources.push(...cases(name, /^(?!ok )/).filter((text) => titles.get(text) !== changed && !isNew(text)));
+for (const name of refusals) sources.push(...cases(name, /^(?!ok )/).filter((text) => !changed.includes(titles.get(text)!) && !isNew(text)));
 
 type Piece = { text: string; at: number };
 const pieces = (text: string): Piece[] => [...text.matchAll(/"(?:\\.|[^"\\\n])*"|[A-Za-z_]\w*|\d[\w.]*|=>|===|!==|&&|\|\||\?\?|[^\s\w]/g)].map((m) => ({ text: m[0], at: m.index }));

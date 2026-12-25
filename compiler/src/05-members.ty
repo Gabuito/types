@@ -178,6 +178,9 @@ function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
     if (isMethodOf(m, type, name)) {
       try rejectNode(ref m, 302, n, "%1n is a method, so it cannot be kept as a value: write a literal that calls it", 0, 0);
     }
+    if (plain(m, name) === W_PROTOTYPE) {
+      try rejectNode(ref m, 311, n, NO_PROTOTYPE, 0, 0);
+    }
     suggest(ref m, tokenAt(m, n.at), membersOf(m, type, false));
     try rejectNode(ref m, 311, n, "%2t has no field %1n", type, 0);
   }

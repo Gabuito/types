@@ -725,17 +725,32 @@ function isDeclaredLater(m: Compiler, token: u64): boolean {
   return false;
 }
 
+function describeUnknown(ref m: Compiler, token: u64, file: u64): void {
+  const isAbsence: boolean = wordAt(m, token) === W_UNDEFINED;
+  if (!isAbsence) {
+    suggestDeclared(ref m, token, typesHere(m, file), "interface type");
+  }
+  describe(ref m, 201, m.tokens[token].at, isAbsence ? "%1k does not exist in Types: write `T | null` for a value that can be missing, or `void` for a function without a result"
+    : "%1k is not declared", token, 0, 0);
+}
+
 // The name at this token is of a type that nothing declares.
 function tellUnknown(ref m: Compiler, token: u64, type: u64): void {
   const name: u64 = m.tokens[token].value;
   if (!isSuspect(m, name, m.module)) {
     suspectUnknown(ref m, name, m.module);
-    suggestDeclared(ref m, token, typesHere(m, m.module), "interface type");
-    describe(ref m, 201, m.tokens[token].at, "%1k is not declared", token, 0, 0);
+    describeUnknown(ref m, token, m.module);
     keepRejection(ref m);
   }
   const record = typeRecord(m, type);
   breakType(ref m, ref record);
+}
+
+function rejectUndefined(ref m: Compiler): void throws Rejected {
+  if (wordAt(m, m.token) === W_UNDEFINED) {
+    mendWord(ref m, m.token, "null");
+    try rejectToken(ref m, 102, "%1k does not exist in Types: use `null`", 0);
+  }
 }
 
 // The name after own or ref.
@@ -829,6 +844,7 @@ function parseMaybeNull(ref m: Compiler): u64 throws Rejected | Limit {
     m.token = after + 2;
   } else if (peek(m) === P_BAR) {
     advance(ref m);
+    try rejectUndefined(ref m);
     try expect(ref m, KW_NULL);
   }
   return type;

@@ -1263,7 +1263,8 @@ function checkOperator(ref m: Compiler, ref n: Node, type: u64): void throws Rej
   if (found !== type) {
     const at: u64 = n.at;
     mendInteger(ref m, value, found, type);
-    try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", type, found, 0);
+    addText(ref m, "found %1t and %2t, expected the same type on both sides");
+    try reject(ref m, 302, at, sidesHint(m, type, found), type, found, 0);
   }
 }
 
@@ -1412,7 +1413,31 @@ function mismatch(ref m: Compiler, n: Node, expected: u64, found: u64): void thr
   }
   m.repairFunction = f;
   mendInteger(ref m, n, found, withoutNull(expected));
-  try reject(ref m, 302, at, "found %1t, expected %2t", found, expected, 0);
+  addText(ref m, "found %1t, expected %2t");
+  try reject(ref m, 302, at, m.repair === REPAIR_NONE ? conversionHint(m, first.kind === E_STRING, found, withoutNull(expected)) : "", found, expected, withoutNull(expected));
+}
+
+// What to write where a value of a type is and one of another was needed.
+function conversionHint(m: Compiler, isText: boolean, found: u64, expected: u64): string {
+  if (expected === TY_BOOLEAN && !isLinear(found)) {
+    return isNumber(found) ? ": nothing converts by itself, so compare it, as in `x !== 0`"
+      : found === TY_STRING ? ": nothing converts by itself, so compare it, as in `x !== \"\"`"
+      : isNullable(found) ? ": nothing converts by itself, so compare it, as in `x !== null`" : "";
+  }
+  if (isNumber(expected)) {
+    return isNumber(found) ? ": nothing converts by itself, so call %3t with the value"
+      : found === TY_STRING && !isText ? ": nothing converts by itself, so use `parse`, which reads a number in a text" : "";
+  }
+  return expected === TY_STRING && isNumber(found) ? ": nothing converts by itself, so write it in a text, as in `${x}`" : "";
+}
+
+// The same for the two sides of an operation or ?:.
+function sidesHint(m: Compiler, a: u64, b: u64): string {
+  if (m.repair !== REPAIR_NONE) {
+    return "";
+  }
+  return isNumber(a) && isNumber(b) ? ": nothing converts by itself, so call the type you want with the other value, as in `u64(x)`"
+    : (a === TY_STRING && isNumber(b)) || (b === TY_STRING && isNumber(a)) ? ": nothing converts by itself, so write the number in a text, as in `${x}`" : "";
 }
 
 // The variable n holds a function that would serve, were it not for the last parameters that
@@ -1563,7 +1588,8 @@ function checkPair(ref m: Compiler, n: Node, ref left: Node, ref right: Node, wa
   if (other !== type) {
     const at: u64 = n.at;
     mendSides(ref m, n, left, right, type, other);
-    try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", type, other, 0);
+    addText(ref m, "found %1t and %2t, expected the same type on both sides");
+    try reject(ref m, 302, at, sidesHint(m, type, other), type, other, 0);
   }
   return type;
 }
@@ -1579,7 +1605,8 @@ function checkSide(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
 // The other side of operation n is a number.
 function besideNumber(ref m: Compiler, n: Node, type: u64): void throws Rejected {
   const at: u64 = n.at;
-  try reject(ref m, 302, at, "found %1t and a number, expected the same type on both sides", type, 0, 0);
+  try reject(ref m, 302, at, type === TY_STRING ? "found %1t and a number, expected the same type on both sides: write the number in a text, as in `${x}`"
+    : "found %1t and a number, expected the same type on both sides", type, 0, 0);
 }
 
 // The literal takes the type of the other side of operation n.
@@ -1590,7 +1617,8 @@ function checkLiteral(ref m: Compiler, n: Node, ref literal: Node, type: u64): v
   const found: u64 = try checkExpression(ref m, ref literal, type);
   if (found !== type) {
     const at: u64 = n.at;
-    try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", type, found, 0);
+    addText(ref m, "found %1t and %2t, expected the same type on both sides");
+    try reject(ref m, 302, at, sidesHint(m, type, found), type, found, 0);
   }
 }
 
@@ -1858,7 +1886,8 @@ function commonType(ref m: Compiler, n: Node, a: u64, b: u64): u64 throws Reject
   if (n.kind === E_CHOOSE) {
     mendSides(ref m, n, n, n, a, b);
   }
-  try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", a, b, 0);
+  addText(ref m, "found %1t and %2t, expected the same type on both sides");
+  try reject(ref m, 302, at, sidesHint(m, a, b), a, b, 0);
   return 0;
 }
 
@@ -1985,10 +2014,30 @@ function describeLiteral(ref m: Compiler, code: u64, n: Node, text: string, c: u
   describe(ref m, code, at, text, pos, length, c);
 }
 
+// The name at this node is one that JavaScript has, or is before .prototype.
+function rejectForeign(ref m: Compiler, n: Node, name: u64): void throws Rejected {
+  const token: u64 = tokenAt(m, n.at);
+  const word: u64 = plain(m, name);
+  if (m.tokens[token + 1].kind === P_DOT && wordAt(m, token + 2) === W_PROTOTYPE) {
+    try undeclared(ref m, name, n.at);
+    try reject(ref m, 311, m.tokens[token + 2].at, NO_PROTOTYPE, W_PROTOTYPE, 0, 0);
+  }
+  if (word === W_UNDEFINED || word === W_EVAL || word === W_ARGUMENTS) {
+    try undeclared(ref m, name, n.at);
+    if (word === W_UNDEFINED) {
+      mendWord(ref m, token, "null");
+    }
+    try rejectNode(ref m, 201, n, word === W_UNDEFINED ? "%1n does not exist in Types: use `null`"
+      : word === W_EVAL ? "%1n does not exist in Types, because no program compiles a text: write a function, or read data with `parseJson`"
+      : "%1n does not exist in Types: declare each parameter, or one of type `T[]` for a list", 0, 0);
+  }
+}
+
 function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
   const name: u64 = n.value;
   const symbol = name === 0 ? symbolOf(n) : find(m, name); // 0: a hidden variable
   if (symbol === null) { // predefined functions are not values either
+    try rejectForeign(ref m, n, name);
     if (name < W_MAIN) {
       m.blamed = name;
       try rejectNode(ref m, 302, n, "%1n is not a variable", 0, 0);
@@ -2038,6 +2087,7 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
     n.value = literal.value;
     n.extra = literal.extra;
   } else {
+    try rejectForeign(ref m, n, name);
     m.blamed = name;
     try rejectNode(ref m, 302, n, "%1n is not a variable", 0, 0);
   }
@@ -2115,7 +2165,8 @@ function checkComparison(ref m: Compiler, ref n: Node): void throws Rejected | L
     if ((!fits(m, x, y) && !fits(m, y, x)) || isLiterals(m, y)) {
       const at: u64 = n.at;
       mendSides(ref m, n, a, b, swapped ? other : type, swapped ? type : other);
-      try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", swapped ? other : type, swapped ? type : other, 0);
+      addText(ref m, "found %1t and %2t, expected the same type on both sides");
+      try reject(ref m, 302, at, sidesHint(m, type, other), swapped ? other : type, swapped ? type : other, 0);
     }
     if (!isLinear(x) && !isLinear(y)) {
       const at: u64 = n.at;
@@ -2481,6 +2532,7 @@ function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws
     if (name === W_IMPORT || name === W_REQUIRE) {
       try reject(ref m, 102, call.at, "there is no `%1m(...)`: write `import { a } from \"./b.ty\";` before the declarations", name, 0, 0);
     }
+    try rejectForeign(ref m, call, name);
     try undeclared(ref m, name, call.at);
     suggestDeclared(ref m, tokenAt(m, call.at), valuesHere(m, true, fileOf(call.at)), "function");
     try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);

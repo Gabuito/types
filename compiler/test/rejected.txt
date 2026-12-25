@@ -138,20 +138,20 @@ function f(a: u8, b: u32): u32 { return b §+ a; }
 --- found `u32` and `u8`, expected the same type on both sides
 === T0302 u64 e usize são distintos
 function f(a: u64, b: usize): boolean { return a §=== b; }
---- found `u64` and `usize`, expected the same type on both sides
+--- found `u64` and `usize`, expected the same type on both sides: nothing converts by itself, so call the type you want with the other value, as in `u64(x)`
 === T0302 argumento
 function g(a: u8): void { }
 function f(a: u32): void { g(§a); }
---- found `u32`, expected `u8`
+--- found `u32`, expected `u8`: nothing converts by itself, so call `u8` with the value
 === T0302 retorno
 function f(a: u32): u8 { return §a; }
---- found `u32`, expected `u8`
+--- found `u32`, expected `u8`: nothing converts by itself, so call `u8` with the value
 === T0302 retorno de valor em void
 function f(): void { return §1; }
 --- `f` returns `void`, so this `return` cannot have a value
 === T0302 condição não booleana
 function f(a: u32): void { if (§a) { } }
---- found `u32`, expected `boolean`
+--- found `u32`, expected `boolean`: nothing converts by itself, so compare it, as in `x !== 0`
 === T0302 literal com ponto em inteiro
 function f(): void { let a: u8 = §1.5; }
 --- found a number with a decimal point or exponent, expected `u8`
@@ -163,13 +163,13 @@ function f(a: f64): f64 { return a §& a; }
 --- the operator `&` does not exist for `f64`
 === T0302 comparação de string com número
 function f(a: string, b: u32): boolean { return a §=== b; }
---- found `string` and `u32`, expected the same type on both sides
+--- found `string` and `u32`, expected the same type on both sides: nothing converts by itself, so write the number in a text, as in `${x}`
 === T0302 menos em tipo sem sinal
 function f(a: u32): u32 { return §-a; }
 --- the operator `-` does not exist for `u32`
 === T0302 não lógico em número
 function f(a: u32): boolean { return !§a; }
---- found `u32`, expected `boolean`
+--- found `u32`, expected `boolean`: nothing converts by itself, so compare it, as in `x !== 0`
 === T0302 complemento de boolean
 function f(a: boolean): boolean { return §~a; }
 --- the operator `~` does not exist for `boolean`
@@ -178,7 +178,7 @@ function f(a: boolean): boolean { return a §< a; }
 --- the operator `<` does not exist for `boolean`
 === T0302 índice com sinal
 function f(a: ref u8[], i: i32): u8 { return a[§i]; }
---- found `i32`, expected `usize`
+--- found `i32`, expected `usize`: nothing converts by itself, so call `usize` with the value
 === T0302 índice f64
 function f(a: ref u8[]): u8 { return a[§1.0]; }
 --- found a number with a decimal point or exponent, expected `usize`
@@ -610,7 +610,7 @@ function f(b: ref u8[]): void throws WriteFailed { try §writeFile("a", b); }
 --- `writeFile` takes 3 arguments, found 2
 === T0302 executável não é boolean
 function f(b: ref u8[]): void throws WriteFailed { try writeFile("a", b, §b[0]); }
---- found `u8`, expected `boolean`
+--- found `u8`, expected `boolean`: nothing converts by itself, so compare it, as in `x !== 0`
 === T0302 vetor de outro tipo
 function f(b: ref u32[]): void { readArguments(§b); }
 --- found `ref u32[]`, expected `ref u8[]`

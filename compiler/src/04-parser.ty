@@ -27,13 +27,33 @@ function rejectExpected(ref m: Compiler, expected: string, b: u64): void throws 
     try rejectToken(ref m, 301, "%1k does not exist in Types: declare the exact type", 0);
   }
   if (peekNext(m) === P_ASSIGN && peek(m) === P_ASSIGN) {
+    mendEquality(ref m, "===");
     try rejectToken(ref m, 102, "found `==`, expected `===`", 0);
   }
   if (peekNext(m) === P_ASSIGN && peek(m) === P_NOT) {
+    mendEquality(ref m, "!==");
     try rejectToken(ref m, 102, "found `!=`, expected `!==`", 0);
   }
   addText(ref m, "found %1k, expected ");
   try rejectToken(ref m, 102, expected, b);
+}
+
+// The current token starts a declaration with var, which is a name like any other.
+function startsVar(m: Compiler): boolean {
+  return wordAt(m, m.token) === W_VAR && (peekNext(m) === K_NAME || peekNext(m) === P_LBRACE || peekNext(m) === P_LBRACKET);
+}
+
+function rejectVar(ref m: Compiler): void throws Rejected {
+  mendWord(ref m, m.token, "let");
+  try rejectToken(ref m, 102, "%1k does not exist in Types: use `let`, or `const` if the value does not change", 0);
+}
+
+// The = of a declaration.
+function expectValue(ref m: Compiler): void throws Rejected {
+  if (peek(m) === P_SEMICOLON) {
+    try syntaxError(ref m, "`=`: every `let` and `const` needs a value where it is declared");
+  }
+  try expect(ref m, P_ASSIGN);
 }
 
 function expect(ref m: Compiler, kind: u64): void throws Rejected {
@@ -153,7 +173,7 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
     const type: u64 = try parseType(ref m);
     symbol.type = type;
     closeDeclared(ref m, first, m.token);
-    try expect(ref m, P_ASSIGN);
+    try expectValue(ref m);
     const literal = try parseConstant(ref m);
     symbol.node = literal;
     symbol.next = m.constants;
@@ -170,6 +190,11 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
     if (peek(m) === KW_EXPORT && (next === P_STAR || next === KW_DEFAULT)) {
       advance(ref m);
       try syntaxError(ref m, EXPORT_FORM);
+    }
+    if (wordAt(m, first - 1) === W_VAR && m.tokens[first].kind === K_NAME) {
+      m.token = first - 1;
+      mendWord(ref m, m.token, "const");
+      try rejectToken(ref m, 102, "%1k does not exist in Types: a file has only `const`, and a variable is declared in a function with `let`", 0);
     }
     if (startsImport(m)) {
       try rejectToken(ref m, 102, "%1k must come before the declarations of the file", 0);
@@ -1007,7 +1032,7 @@ function parseDeclaration(ref m: Compiler): Node throws Rejected | Limit {
     const type: u64 = try parseType(ref m);
     statement.note = type;
   }
-  try expect(ref m, P_ASSIGN);
+  try expectValue(ref m);
   const value = try parseExpression(ref m);
   statement.first = value;
   try showLocal(ref m, name);
@@ -1053,7 +1078,7 @@ function parseBindings(ref m: Compiler, constant: boolean): Node throws Rejected
     last = one;
   }
   try expect(ref m, P_RBRACE);
-  try expect(ref m, P_ASSIGN);
+  try expectValue(ref m);
   const value = (try parseExpression(ref m))!;
   whole.first = value;
   whole.at = value.at;
@@ -1080,6 +1105,9 @@ function startsCall(m: Compiler): boolean {
 
 // Assignment, ++, -- or call, without the semicolon.
 function parseSimple(ref m: Compiler): Node throws Rejected | Limit {
+  if (startsVar(m)) {
+    try rejectVar(ref m);
+  }
   const first: u64 = m.tokens[m.token].at;
   const start: u64 = peek(m);
   if (start === K_INT || start === K_FLOAT || start === P_MINUS || start === P_NOT || start === P_TILDE

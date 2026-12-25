@@ -1305,8 +1305,7 @@ function sayRelated(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
 const MAX_TYPE: u64 = 4096;
 export const MAX_MESSAGE: u64 = 1024; // bytes of each text of the source
 // Three paths, five texts and 63 names of errors, with every byte escaped.
-const REPORT_SIZE: usize =
-  524288;
+const REPORT_SIZE: usize = 524288;
 
 // Tells the errors of the program, in the order of the files and of the positions in each one.
 export function reportAll(
@@ -1714,15 +1713,13 @@ function writeSignatures(
 
 // ================================================================ command
 
-const COMMAND_CHECK: u64 =
-  0;
+const COMMAND_CHECK: u64 = 0;
 const COMMAND_BUILD: u64 = 1;
 const COMMAND_RUN: u64 = 2;
 const COMMAND_SIGNATURES: u64 = 3;
 
 // What the command line asks for: words of one array.
-const A_COMMAND: u64 =
-  0;
+const A_COMMAND: u64 = 0;
 const A_JSON: u64 = 1;
 const A_DEBUG: u64 = 2;
 const A_WINDOWS: u64 = 3;
@@ -2153,8 +2150,7 @@ export function roomFor(ref m: Compiler, s: ref readonly u8[]): usize {
 
 // ================================================================ check --fix
 
-const MOST_ROUNDS: u64 =
-  1000;
+const MOST_ROUNDS: u64 = 1000;
 const MOST_STEPS: u64 = 100; // corrections that one asks for, one after the other
 
 export interface Change {

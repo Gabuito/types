@@ -152,8 +152,7 @@ import { appendType, bindName, countTypes, release } from "./types.ty";
 // different in each call, which finds it from the functions that it receives, wherever they are
 // in the types of the arguments, and puts it in the type of the result.
 
-const HOLE: u64 =
-  2; // in TypeRecord.open: something is still to be found from the arguments of a call
+const HOLE: u64 = 2; // in TypeRecord.open: something is still to be found from the arguments of a call
 export const CITES: u64 = 4; // in TypeRecord.open: a function inside passes on what some type parameter stands for
 
 // ---------------------------------------------------------------- types with parameters
@@ -893,8 +892,7 @@ function unify(
     }
     // Where every type is known, a union with type parameters, like the `Maybe<T>` in the parameters
     // of a function, says nothing.
-    const known: boolean =
-      outerFunction(m).parameters === null;
+    const known: boolean = outerFunction(m).parameters === null;
     for (let link: TypeList | null = b.unions; link !== null; link = link.next) {
       const union: u64 = link.type;
       if (!known || !isOpen(m, union)) {

@@ -278,8 +278,7 @@ import { generateRun, isKept } from "./test.ty";
 // at [rsp], [rsp+8] and so on, in order. A function that can throw returns the error number in
 // edx, 0 for none.
 
-const CLOSURE_SIZE: u64 =
-  16; // the value of a function that captures nothing: a constant
+const CLOSURE_SIZE: u64 = 16; // the value of a function that captures nothing: a constant
 const VAR_REGS: u64 = 8; // registers for variables, preserved by every function
 const VAR_XMM: u64 = 10; // xmm6 to xmm15; in Symbol.reg, xmm registers are numbered from 16
 
@@ -2208,8 +2207,7 @@ function divide(
   at: u64,
 ): void throws Limit {
   // the checks that a literal makes useless are not emitted
-  const literal: boolean =
-    m.operand === O_IMM;
+  const literal: boolean = m.operand === O_IMM;
   const mayBeZero: boolean = !literal || m.immediate === 0;
   const mayBeMinusOne: boolean = mayBeZero || m.immediate === 0xffffffffffffffff;
   const wide: boolean = isWide(type);
@@ -2657,8 +2655,7 @@ function callUser(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit 
   const chain = m.chain;
   // First, what takes work: each argument is evaluated in order and kept in a slot. Variables
   // and literals are fetched at the end, because nothing can change them.
-  let last: Node | null =
-    null; // the last one that takes work
+  let last: Node | null = null; // the last one that takes work
   for (let argument: Node | null = n.first; argument !== null; argument = argument.next) {
     if (!isSimple(m, argument.first!)) {
       last = argument;
@@ -2696,8 +2693,7 @@ function callUser(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit 
   }
 
   // then each one goes to its place
-  let position: u64 =
-    0;
+  let position: u64 = 0;
   parameter = f.params;
   for (let argument: Node | null = n.first; argument !== null; argument = argument.next) {
     try room(ref m, c);
@@ -2724,8 +2720,7 @@ function callUser(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit 
   }
 
   // own arguments belong to the function from here on
-  parameter =
-    f.params;
+  parameter = f.params;
   for (let argument: Node | null = n.first; argument !== null; argument = argument.next) {
     if ((parameter!.type & TY_MODE) === TY_OWN) {
       try room(ref m, c);

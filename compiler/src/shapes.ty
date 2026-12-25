@@ -26,17 +26,10 @@ import { Test } from "./test.ty";
 // Each interface has a function that makes an empty one, whose fields are filled in later.
 
 // What the symbol, function or field of a node is.
-export type Target =
-  Symbol
-  | Func
-  | Field;
+export type Target = Symbol | Func | Field;
 
 // What else the node needs, by its kind.
-export type Detail =
-  Call
-  | Walk
-  | Place
-  | TypeList;
+export type Detail = Call | Walk | Place | TypeList;
 
 // The variables of S_EACH.
 export interface Walk {

@@ -113,8 +113,7 @@ import { closing, isScalar, opensParameters, startsArguments, survey } from "./t
 // but for the comma at the end of a list. The parser accepted the file before, so here there is
 // almost nothing to refuse.
 
-const COLUMNS: usize =
-  100;
+const COLUMNS: usize = 100;
 const TAB: usize = 2;
 
 export interface Doc {
@@ -391,8 +390,7 @@ function closeInside(ref f: Styling, ref inside: Doc[]): void {
 // ---------------------------------------------------------------- lists
 
 // What the parts of a list are.
-const ITEM_VALUE: u64 =
-  0;
+const ITEM_VALUE: u64 = 0;
 const ITEM_FIELD: u64 = 1;
 const ITEM_TYPE: u64 = 2;
 const ITEM_PARAMETER: u64 = 3;
@@ -736,8 +734,7 @@ function membersPiece(ref f: Styling, declared: boolean): Doc throws Rejected {
 
 // ---------------------------------------------------------------- expressions
 
-const SHAPE_PLAIN: u64 =
-  0; // no line can end in it, or only inside a template
+const SHAPE_PLAIN: u64 = 0; // no line can end in it, or only inside a template
 const SHAPE_CHAIN: u64 = 1; // a + b + c
 const SHAPE_CHOICE: u64 = 2; // a ? b : c
 const SHAPE_ENCLOSED: u64 = 3; // it ends in something between ( and ), [ and ] or { and }

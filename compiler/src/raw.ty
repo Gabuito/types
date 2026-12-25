@@ -104,8 +104,7 @@ export function generateRaw(ref m: Compiler, c: ref u8[], ref f: Func): void thr
 
 function checkRegisters(ref m: Compiler, ref f: Func): void throws Rejected {
   // the registers of the signature: wide enough and not repeated
-  let seen: u64 =
-    0;
+  let seen: u64 = 0;
   for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
     const register: u64 = parameter.reg;
     const bit: u64 = 1 << (register & 0xff);
@@ -155,8 +154,7 @@ function rawLine(ref m: Compiler, c: ref u8[], ref f: Func): void throws Rejecte
     try rawInstruction(ref m, ref c, ref f);
   }
   // one per line, and in one line
-  const next: u64 =
-    m.token;
+  const next: u64 = m.token;
   for (let token: u64 = start; token < next; token += 1) {
     if (lineOf(m.tokens[token].at) !== line) {
       m.token = token;
@@ -209,8 +207,7 @@ function rejectPrevious(ref m: Compiler, text: string): void throws Rejected {
 }
 
 // In the order of the names: mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae.
-const RAW_MOV: u64 =
-  0;
+const RAW_MOV: u64 = 0;
 const RAW_SHL: u64 = 7;
 const RAW_SHR: u64 = 8;
 const RAW_CRC32: u64 = 9;

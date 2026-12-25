@@ -726,8 +726,7 @@ function decimalToF64(ref m: Compiler, count: u64, exponent: i64): u64 throws Li
     return infinity;
   }
   // over / under = digits * 10^exponent
-  const over =
-    m.over;
+  const over = m.over;
   const under = m.under;
   for (let i: u64 = 0; i < BIG_SIZE; i++) { // from the number before
     over[i] = 0;
@@ -751,8 +750,7 @@ function decimalToF64(ref m: Compiler, count: u64, exponent: i64): u64 throws Li
     bigMultiply(ref under, 10);
   }
   // shift until under <= over < 2 * under
-  let binary: i64 =
-    i64(bigBits(over)) - i64(bigBits(under));
+  let binary: i64 = i64(bigBits(over)) - i64(bigBits(under));
   if (binary >= 0) {
     bigShiftLeft(ref under, u64(binary));
   } else {

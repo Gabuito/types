@@ -638,8 +638,7 @@ export function checkProgram(ref m: Compiler): void throws Rejected | Limit {
     while (reachMisuse(ref m)) {}
   }
   // What the library needs only counts where the program reaches it.
-  m.managed =
-    false;
+  m.managed = false;
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     if (!f.isAbstract && isKept(m, f)) {
       m.managed = m.managed || f.managed;
@@ -1639,8 +1638,7 @@ function checkTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
     let broken: boolean = false; // some label is of no error
     for (let label: Node | null = clause.first; label !== null; label = label.next) {
       // the text of the label is the name of an error
-      const pos: u64 =
-        label.value;
+      const pos: u64 = label.value;
       const length: u64 = label.extra;
       const text: u64 = label.note;
       const error: u64 = errorOfBlock(ref m, text, inside, thrownInside);
@@ -1725,8 +1723,7 @@ function checkAssign(ref m: Compiler, ref n: Node): void throws Rejected | Limit
     try changes(ref m, base);
   } else {
     // strings, ref readonly and readonly arrays cannot be written
-    const mode: u64 =
-      baseType & TY_MODE;
+    const mode: u64 = baseType & TY_MODE;
     const fixed: boolean = isManaged(baseType)
       ? typeRecord(m, baseType).isReadonly
       : mode !== TY_OWN && mode !== TY_REF;

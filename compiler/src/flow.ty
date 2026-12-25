@@ -290,8 +290,7 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
   m.joins = 0;
   m.least = 0;
   // what may leave the function: a contract, or anything if there is none
-  const anything: u64 =
-    0xffffffffffffffff;
+  const anything: u64 = 0xffffffffffffffff;
   const exported: boolean = f.isExport;
   m.throwsMask = f.vague ? anything : exported || f.hasThrows ? f.throwsDeclared : anything;
   m.usesMask = f.vague ? anything : exported || f.hasUses ? f.usesDeclared : anything;
@@ -383,8 +382,7 @@ function flowStatement(ref m: Compiler, ref n: Node): void throws Limit {
     try flowSwitch(ref m, ref n);
   } else if (kind === S_BLOCK) {
     // variables declared in the block end with it
-    const bits: u64 =
-      m.bits;
+    const bits: u64 = m.bits;
     for (let statement: Node | null = a; statement !== null; statement = statement.next) {
       try flowStatement(ref m, ref statement);
     }
@@ -565,8 +563,7 @@ function flowLoop(ref m: Compiler, ref n: Node): void throws Limit {
   m.breaks = exits;
   m.continues = rounds;
   // without an end condition, only a break leaves the loop
-  const condition =
-    n.second;
+  const condition = n.second;
   const endless: boolean =
     condition === null || (condition.kind === E_BOOLEAN && condition.value !== 0);
   if (condition !== null) {
@@ -740,8 +737,7 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
   joinAdd(ref m, ref join, block.value);
   // the paths that come to the `catch` meet there. If none does, it is only checked, as if the
   // `try` started there.
-  const thrown =
-    errors.thrown;
+  const thrown = errors.thrown;
   const arrives: boolean = thrown.any !== 0;
   const nowhere = newJoin(ref m);
   const around = m.continues;

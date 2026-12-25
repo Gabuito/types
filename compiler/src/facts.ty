@@ -114,8 +114,7 @@ import { literalOf, stands } from "./types.ty";
 // halves of its facts. All trees have the same height, given by m.factTop: how many leaves are
 // under each half of the first node. An empty tree or part is zero.
 
-const FACTS_BOTH: u64 =
-  0; // the facts of a that b has too
+const FACTS_BOTH: u64 = 0; // the facts of a that b has too
 const FACTS_WITHOUT: u64 = 1; // those that b does not have
 const FACTS_EITHER: u64 = 2; // those of a and those of b
 
@@ -463,8 +462,7 @@ export function forget(ref m: Compiler, first: Node | null): void throws Limit {
 // are listed as they are found and compared at the end of the function, once for each type of
 // parameter: otherwise, storing a person in one field would forbid a change in all the others.
 
-const ALL_LEVELS: u64 =
-  0x100000000;
+const ALL_LEVELS: u64 = 0x100000000;
 
 export function flows(
   ref m: Compiler,
@@ -823,8 +821,7 @@ export function checkChanges(ref m: Compiler): void throws Rejected | Limit {
     }
   }
   // the first change, in the order of the program, that some parameter does not allow
-  let first: Flow | null =
-    null;
+  let first: Flow | null = null;
   let root: u64 = 0;
   for (let f: Func | null = m.func; f !== null; f = f.nest) { // with the literals inside
     for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {

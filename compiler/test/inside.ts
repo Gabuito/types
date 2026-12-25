@@ -221,7 +221,7 @@ const changed = (text: string, ...changes: [string, string][]) => {
   }
   return text;
 };
-const STOPS = 4;
+const STOPS = windows ? 4 : 5;
 const START = 'export function openPart(folder: string, path: string): Inside {\n';
 const helpers = `
 // STOP=3: na parada 3, cria o arquivo parou e espera o teste, que faz a troca, criar o arquivo siga.
@@ -229,7 +229,7 @@ function stop(number: u64): void {
   const wanted = variable("STOP");
   if (wanted === "demora") { // para as trocas ao acaso caírem mais vezes entre achar e reabrir
     const end = steady() + 30_000;
-    while (number === 4 && steady() < end) {
+    while (number === ${STOPS} && steady() < end) {
     }
   } else if (wanted === \`\${number}\`) {
     closeHandle(openFile("parou", TO_CREATE));
@@ -264,12 +264,13 @@ function isSame(file: u64, folder: string, path: string): boolean {
 `;
 } else {
   copy = changed(copy,
-    ["  const file = top === null ? OTHER : findFrom(root, path);\n", "  stop(1);\n  const file = top === null ? OTHER : findFrom(root, path);\n  stop(2);\n"],
-    ["  const place = placeOfHandle(file);\n  const after", "  const place = placeOfHandle(file);\n  stop(3);\n  const after"],
-    ["  let result = whyRefused(file, top, place, after);\n", "  let result = whyRefused(file, top, place, after);\n  const wasSame = isSame(file, folder, path);\n  stop(4);\n"],
-    ["    result = openFile(`/proc/self/fd/${file}`, TO_READ);\n", "    result = openFile(`/proc/self/fd/${file}`, TO_READ);\n    exchanged = wasSame && !isSame(file, folder, path);\n"]);
+    ["    file = top === null ? OTHER : findFrom(root, path, 0);\n", "    stop(1);\n    file = top === null ? OTHER : findFrom(root, path, 0);\n    stop(2);\n"],
+    ["    const place = placeOfHandle(file);\n", "    const place = placeOfHandle(file);\n    stop(3);\n"],
+    ["    const known = reach(", "    stop(4);\n    const known = reach("],
+    ["      if (!failed(result)) {\n        result = openFile(`/proc", "      const wasNamed = isNamed(file, folder, path);\n      stop(5);\n      if (!failed(result)) {\n        result = openFile(`/proc"],
+    ["        result = openFile(`/proc/self/fd/${known}`, TO_READ);\n", "        result = openFile(`/proc/self/fd/${known}`, TO_READ);\n        exchanged = wasNamed && !isNamed(file, folder, path);\n"]);
   copy += `
-function isSame(file: u64, folder: string, path: string): boolean {
+function isNamed(file: u64, folder: string, path: string): boolean {
   const again = askPath(CALL_OPEN, \`\${folder}/\${path}\`, ONLY_NAME | NOT_INHERITED, 0);
   if (failed(again)) {
     return false;
@@ -323,12 +324,13 @@ const exchanges = {
   "a própria pasta": ["d", "velha", "nova-raiz"],
 } as const;
 // O que se espera, por parada: 1, antes de achar o arquivo; 2, antes de perguntar onde ele está; 3, antes de perguntar
-// de novo onde está a pasta; 4, antes de abrir para ler. O Wine responde onde um arquivo está pelo nome com que
+// de novo onde está a pasta; 4, no Linux, antes de alcançar o arquivo a partir da pasta; a última, antes de abrir
+// para ler. No Linux, quem não alcança o mesmo arquivo recomeça. O Wine responde onde um arquivo está pelo nome com que
 // ele foi aberto, e não pelo arquivo: lá, depois de qualquer uma destas trocas, ele está fora.
 const wantedAt: Record<keyof typeof exchanges, string[]> = {
-  "o arquivo": ["outside", "dentro", "dentro", "dentro"],
-  "uma pasta do caminho": ["outside", "dentro", "dentro", "dentro"],
-  "a própria pasta": ["other", "other", "other", "dentro"],
+  "o arquivo": windows ? ["outside", "dentro", "dentro", "dentro"] : ["outside", "dentro", "outside", "outside", "dentro"],
+  "uma pasta do caminho": windows ? ["outside", "dentro", "dentro", "dentro"] : ["outside", "dentro", "outside", "outside", "dentro"],
+  "a própria pasta": windows ? ["other", "other", "other", "dentro"] : ["other", "other", "other", "dentro", "dentro"],
 };
 const scene = join(folder, "cena");
 const prepare = () => {

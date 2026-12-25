@@ -177,48 +177,101 @@ export function openFile(path: string, how: u64): u64 {
 const ONLY_NAME: u64 = 0x200000; // O_PATH: nothing of the file is read yet
 
 // Opens a file to read only if it is inside a folder, whatever links the path has. First it finds
-// the file without opening it, asks where it is and what it is, and only then opens what it found:
-// nobody can change it in between. The path has no `..`.
+// the file without opening it and asks where it is. Then it has to reach the same file from the
+// folder, through no link, and only opens what it reached: nobody can change it in between. The path
+// has no `..`.
 export function openPart(folder: string, path: string): Inside {
   const root = askPath(CALL_OPEN, folder, ONLY_NAME | FOLDER | NOT_INHERITED, 0);
   if (failed(root)) {
     return { result: root, ofFolder: true };
   }
   const top = placeOfHandle(root);
-  const file = top === null ? OTHER : findFrom(root, path);
-  if (failed(file)) {
-    const itself = findFrom(root, "."); // the system can deny what is in the folder, or the folder
-    if (!failed(itself)) {
-      closeHandle(itself);
+  let file = OTHER;
+  let result = OTHER;
+  for (let tries: u32 = 0; tries < 16; tries++) { // someone can replace the file in the middle of one
+    file = top === null ? OTHER : findFrom(root, path, 0);
+    if (failed(file)) {
+      break;
     }
+    const place = placeOfHandle(file);
+    const after = placeOfHandle(root);
+    result = whyRefused(top, place, after);
+    if (failed(result)) {
+      break;
+    }
+    const known = reach(root, file, place!.slice(top === "/" ? 1 : top!.length + 1));
+    if (known !== null) {
+      result = failed(known) ? known : whyNotRead(known);
+      if (!failed(result)) {
+        result = openFile(`/proc/self/fd/${known}`, TO_READ);
+      }
+      if (!failed(known)) {
+        closeHandle(known);
+      }
+      break;
+    }
+    closeHandle(file);
+    file = OUTSIDE;
+  }
+  if (!failed(file)) {
+    closeHandle(file);
     closeHandle(root);
-    return { result: file, ofFolder: isFailure(file, DENIED) && isFailure(itself, DENIED) };
+    return { result, ofFolder: false };
   }
-  const place = placeOfHandle(file);
-  const after = placeOfHandle(root);
+  const itself = findFrom(root, ".", 0); // the system can deny what is in the folder, or the folder
+  if (!failed(itself)) {
+    closeHandle(itself);
+  }
   closeHandle(root);
-  let result = whyRefused(file, top, place, after);
-  if (!failed(result)) {
-    result = openFile(`/proc/self/fd/${file}`, TO_READ);
-  }
-  closeHandle(file);
-  return { result, ofFolder: false };
+  return { result: file, ofFolder: isFailure(file, DENIED) && isFailure(itself, DENIED) };
 }
+
+const NO_LINK: u64 = 0x20000; // a link is found itself, and not what it leads to
 
 // Finds what this path leads to from a folder that is already open.
-function findFrom(root: u64, path: string): u64 {
+function findFrom(root: u64, path: string, more: u64): u64 {
   const ended = `${path}\0`;
-  return ask(CALL_OPEN_FROM, root, addressOfText(ended), ONLY_NAME | NOT_INHERITED);
+  return ask(CALL_OPEN_FROM, root, addressOfText(ended), ONLY_NAME | NOT_INHERITED | more);
 }
 
-// 0, or why this file is not one to be read. Where it is comes before what it is.
-function whyRefused(file: u64, top: string | null, place: string | null, after: string | null): u64 {
+// The same file, reached from an open folder by the folders that contain it, one by one, and through no
+// link: the place that the system tells is only a text, and does not show that the file is there. null
+// if there is another one, or none.
+function reach(root: u64, file: u64, place: string): u64 | null {
+  let at = root;
+  for (const name of place.split("/")) {
+    const next = findFrom(at, name, NO_LINK);
+    if (at !== root) {
+      closeHandle(at);
+    }
+    if (failed(next)) {
+      return isFailure(next, NOT_FOUND) || isFailure(next, NOT_DIRECTORY) ? null : next;
+    }
+    at = next;
+  }
+  const one = zeros(144);
+  const two = zeros(144);
+  const first = ask(CALL_STATUS_OF, file, addressOf(one), 0);
+  const second = ask(CALL_STATUS_OF, at, addressOf(two), 0);
+  const wrong = failed(first) ? first : second;
+  if (!failed(wrong) && word64(one, 0) === word64(two, 0) && word64(one, 8) === word64(two, 8)) {
+    return at; // both are open, so no other file can have the same number
+  }
+  closeHandle(at);
+  return failed(wrong) ? wrong : null;
+}
+
+// 0, or why this place is not inside the folder.
+function whyRefused(top: string | null, place: string | null, after: string | null): u64 {
   if (top === null || place === null || top !== after) {
     return OTHER;
   }
-  if (place !== top && !place.startsWith(top.endsWith("/") ? top : `${top}/`)) {
-    return OUTSIDE;
-  }
+  return place === top ? NOT_FILE // the folder itself
+    : place.startsWith(top.endsWith("/") ? top : `${top}/`) ? 0 : OUTSIDE;
+}
+
+// 0, or why this file is not one to be read.
+function whyNotRead(file: u64): u64 {
   const status = zeros(144);
   const found = ask(CALL_STATUS_OF, file, addressOf(status), 0);
   return failed(found) ? found : word32(status, 24) >> 12 === 8 ? 0 : NOT_FILE;

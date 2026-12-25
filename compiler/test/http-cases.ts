@@ -1,0 +1,125 @@
+// Requisições escritas à mão a partir das RFCs 9110 e 9112, em bytes como texto em latin1, e as partes com
+// que http.ts e http/differ.ts as estragam.
+export const HOST = "Host: a\r\n";
+export const get = (line: string, headers = HOST) => `${line}\r\n${headers}\r\n`;
+export const post = (headers: string, body = "") => `POST / HTTP/1.1\r\n${HOST}${headers}\r\n${body}`;
+export const chunked = (body: string) => post("Transfer-Encoding: chunked\r\n", body);
+// O que cada um recebe: 100, 200 ou a recusa. Uma lista vazia é uma requisição que não terminou.
+export const cases: [string, string, number[]][] = [];
+const add = (name: string, input: string, ...wanted: number[]) => cases.push([name, input, wanted]);
+for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "QUERY", "get", "Get", "head", "options", "connects", "PROPFIND", "G", "GETS", "GE", "M-SEARCH", "!#$%&'*+-.^_`|~", "X".repeat(32)]) add(`método ${method}`, get(`${method} / HTTP/1.1`), 200);
+for (const method of ["CONNECT", "connect", "Connect", "X".repeat(33), "X".repeat(9000)]) add(`método ${method}`, get(`${method} / HTTP/1.1`), 400);
+add("CONNECT com servidor", get("CONNECT a:443 HTTP/1.1"), 400);
+add("* só com OPTIONS", get("QUERY * HTTP/1.1"), 400);
+add("options é outro método", get("options * HTTP/1.1"), 400);
+for (const c of "()<>@,;:\\\"/[]?={}\t\x00\x01\x0b\x0c\x7f\x80\xff\r") add(`método com ${JSON.stringify(c)}`, get(`G${c}T / HTTP/1.1`), 400);
+for (const line of ["", " GET / HTTP/1.1", "GET", "GET ", "GET /", "GET / ", "GET  / HTTP/1.1", "GET /  HTTP/1.1", "GET / HTTP/1.1 ", "GET\t/ HTTP/1.1", "GET /\tHTTP/1.1", "GET / HTTP/1.1\t", "GET / HTTP/1.1 x", "HTTP/1.1 200 OK"]) add(`linha ${JSON.stringify(line)}`, get(line), 400);
+for (const version of ["HTTP/2.0", "HTTP/1.2", "HTTP/0.9", "HTTP/3.0", "HTTP/9.9"]) add(`versão ${version}`, get(`GET / ${version}`), 505);
+for (const version of ["http/1.1", "HTTP/1", "HTTP/1.", "HTTP/11", "HTTP/1.10", "HTTP/01.1", "HTTP/1,1", "HTTP 1.1", "HTTPS/1.1", "HTTP/+1.1", "HTTP/1.1\0", "ICY/1.1"]) add(`versão ${JSON.stringify(version)}`, get(`GET / ${version}`), 400);
+for (const target of ["/a", "/?", "/?a=b&c=%20", "/a%20b", "//", "/a//b/../c", "/%2F", "/a;b=c", "/~a!$&'()*+,;=:@", "/a|b", "/[x]", "/?{}^`\\|", "/%FF", "/?%ff"]) add(`alvo ${target}`, get(`GET ${target} HTTP/1.1`), 200);
+for (const target of ["a", "?a", "*", "/%", "/%2", "/%zz", "/%2g", "/%00", "/?%00", "/?%", "/?%1", "/a#b", "/?a#b", "/a\"b", "/<a>", "/a\\b", "/a^b", "/a`b", "/{a}", "/a\x01", "/\x7f", "/é", "/?é", "/a\rb", "http:/a", "https://a/", "ftp://a/", "a:80", "//?a\x00"]) add(`alvo ${JSON.stringify(target)}`, get(`GET ${target} HTTP/1.1`), 400);
+add("OPTIONS *", get("OPTIONS * HTTP/1.1"), 200);
+add("OPTIONS *?", get("OPTIONS *? HTTP/1.1"), 400);
+for (const target of ["http://a", "http://a/", "http://a:80/", "HTTP://A/x?y", "http://a:/", "http://a?x"]) add(`alvo ${target}`, get(`GET ${target} HTTP/1.1`), 200);
+for (const target of ["http://b/", "http:///", "http://", "http://a:81/", "http://x@a/", "http://a:b/", "http://a%/"]) add(`alvo ${target} com outro Host`, get(`GET ${target} HTTP/1.1`), 400);
+add("sem Host", get("GET / HTTP/1.1", ""), 400);
+add("sem Host em 1.0", get("GET / HTTP/1.0", ""), 200);
+add("dois Host", get("GET / HTTP/1.1", HOST + HOST), 400);
+add("dois Host em 1.0", get("GET / HTTP/1.0", HOST + HOST), 400);
+add("dois Host diferentes", get("GET / HTTP/1.1", HOST + "host: b\r\n"), 400);
+for (const host of ["", "a.b", "a:80", "a:", "[::1]", "[::1]:80", "127.0.0.1:8080", "xn--a", "a_b", "%41"]) add(`Host ${host}`, get("GET / HTTP/1.1", `Host: ${host}\r\n`), 200);
+for (const host of ["a b", "a/b", "a@b", "a:b", "a:80:80", "[::1", "::1", "[]", "[g]", "[::1]x", ":80", "a,\"b", "a?", "a#", "http://a", "é", "a\\b"]) add(`Host ${host}`, get("GET / HTTP/1.1", `Host: ${host}\r\n`), 400);
+for (const field of ["A:b", "A: b", "A:\tb\t ", "A:", "A: ", "a!#$%&'*+-.^_`|~1: x", "A: \xe9\xff", "A: \"(,;:\\)\"", "A: b  c", ":".padStart(300, "a")]) add(`campo ${JSON.stringify(field)}`, get("GET / HTTP/1.1", `${HOST}${field}\r\n`), 200);
+for (const field of ["A : b", "A\t: b", " A: b", "\tA: b", "A", ": b", "", "A b: c", "A(: b", "A\0: b", "\xe9: b", "A: b\0", "A: b\rc", "A: \x01", "A: \x7f", "A: \x0b", "A: b\r", "A\r: b", "A:b\r\n c: d", "A:b\r\n\tc", "{a}: b", "a,b: c", "a/b: c", "\"a\": c"]) {
+  if (field !== "") add(`campo ${JSON.stringify(field)}`, get("GET / HTTP/1.1", `${HOST}${field}\r\n`), 400);
+}
+add("campo dobrado no primeiro", get("GET / HTTP/1.1", ` x: y\r\n${HOST}`), 400);
+add("LF sem CR na primeira linha", `GET / HTTP/1.1\n${HOST}\r\n`, 400);
+add("LF sem CR em um campo", `GET / HTTP/1.1\r\nHost: a\n\r\n`, 400);
+add("LF sem CR no fim", `GET / HTTP/1.1\r\n${HOST}\n`, 400);
+add("CR CR LF", `GET / HTTP/1.1\r\r\n${HOST}\r\n`, 400);
+add("CR solto no fim", `GET / HTTP/1.1\r\n${HOST}\r\r\n`, 400);
+add("linha vazia antes", `\r\n${get("GET / HTTP/1.1")}`, 400);
+add("LF antes", `\n${get("GET / HTTP/1.1")}`, 400);
+add("nada", "");
+add("só o começo", "GET / HT");
+add("sem a linha vazia", `GET / HTTP/1.1\r\n${HOST}`);
+add("metade do CR LF", `GET / HTTP/1.1\r\n${HOST}\r`);
+add("TLS", "\x16\x03\x01\x02\x00\x01\x00\x01\xfc\x03\x03\n", 400);
+add("prefácio de HTTP/2", "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n", 505);
+// tamanho do corpo e contrabando
+add("Content-Length: 0", post("Content-Length: 0\r\n"), 200);
+add("Content-Length: 3", post("Content-Length: 3\r\n", "abc"), 200);
+add("Content-Length: 003", post("Content-Length: 003\r\n", "abc"), 200);
+add("corpo pela metade", post("Content-Length: 3\r\n", "ab"));
+add("corpo em GET", `GET / HTTP/1.1\r\n${HOST}Content-Length: 3\r\n\r\nabc`, 200);
+add("HEAD e depois uma malformada", "HEAD / HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP1\r\nHost: a\r\n\r\n", 200, 400);
+for (const size of ["+3", "-3", "3,3", "3, 3", "3 3", "0x3", "3.0", "", "a", "3a", "18446744073709551616", "99999999999999999999999", "\xd9\xa3", "\"3\"", "3;", "1e1"]) add(`Content-Length: ${size}`, post(`Content-Length: ${size}\r\n`, "abc"), 400);
+for (const size of ["1048577", "18446744073709551615", "9999999999"]) add(`Content-Length: ${size}`, post(`Content-Length: ${size}\r\n`, "abc"), 413);
+add("Content-Length repetido", post("Content-Length: 3\r\nContent-Length: 3\r\n", "abc"), 400);
+add("Content-Length diferente", post("Content-Length: 3\r\ncontent-length: 4\r\n", "abc"), 400);
+add("CL e TE", post("Content-Length: 5\r\nTransfer-Encoding: chunked\r\n", "0\r\n\r\n"), 400);
+add("TE e CL", post("Transfer-Encoding: chunked\r\nContent-Length: 5\r\n", "0\r\n\r\n"), 400);
+add("TE repetido", post("Transfer-Encoding: chunked\r\nTransfer-Encoding: chunked\r\n", "0\r\n\r\n"), 400);
+add("TE em 1.0", `POST / HTTP/1.0\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n`, 400);
+for (const coding of ["identity", "gzip", "gzip, chunked", "chunked, chunked", "chunked, identity", "chunked,", ",chunked", "xchunked", "chunkedx", "\"chunked\"", "chunked;q=1", "", "chunked\t,", "x"]) add(`Transfer-Encoding: ${coding}`, post(`Transfer-Encoding: ${coding}\r\n`, "0\r\n\r\n"), 400);
+for (const line of ["Transfer-Encoding : chunked", "Transfer-Encoding: \x0bchunked", " Transfer-Encoding: chunked", "Transfer-Encoding\r\n : chunked"]) add(JSON.stringify(line), post(`${line}\r\n`, "0\r\n\r\n"), 400);
+for (const coding of ["chunked", "Chunked", "CHUNKED", " \tchunked \t"]) add(`Transfer-Encoding:${coding}`, post(`Transfer-Encoding:${coding}\r\n`, "0\r\n\r\n"), 200);
+add("blocos", chunked("3\r\nabc\r\n0A\r\n0123456789\r\n0\r\n\r\n"), 200);
+add("blocos com maiúsculas", chunked("a\r\n0123456789\r\nA\r\n0123456789\r\n000\r\n\r\n"), 200);
+for (const extra of [";a", ";a=b", ";a=\"b\"", " ;a", "\t; a = b", ";", ";;;", ";\xe9"]) add(`extensão ${JSON.stringify(extra)}`, chunked(`1${extra}\r\nx\r\n0${extra}\r\n\r\n`), 200);
+for (const size of ["", " 1", "+1", "-1", "0x1", "1 ", "1\t", "g", "1g", "1 x", "1\r", "1;\x01", "1;\0", "1;a\r", "12345678901234567", "00000000000000001", "1,"]) add(`tamanho ${JSON.stringify(size)}`, chunked(`${size}\r\nx\r\n0\r\n\r\n`), 400);
+for (const size of ["100001", "ffffffffffffffff", "7fffffffffffffff"]) add(`tamanho ${size}`, chunked(`${size}\r\nx`), 413);
+add("blocos que somam demais", chunked(`fffff\r\n${"x".repeat(0xfffff)}\r\n2\r\nxx\r\n0\r\n\r\n`), 413);
+add("tamanho com LF só", chunked("1\nx\r\n0\r\n\r\n"), 400);
+add("bloco sem CR LF", chunked("1\r\nxx\r\n0\r\n\r\n"), 400);
+add("bloco com LF só", chunked("1\r\nx\n0\r\n\r\n"), 400);
+add("bloco com CR e outro", chunked("1\r\nx\rx0\r\n\r\n"), 400);
+add("bloco pela metade", chunked("5\r\nabc"));
+add("sem o último bloco", chunked("1\r\nx\r\n"));
+add("sem o fim", chunked("0\r\n"));
+add("campos no fim", chunked("0\r\nA: b\r\nContent-Length: 9\r\n\r\n"), 200);
+for (const field of ["A : b", " A: b", "A", "A: \0", "A: b\n"]) add(`campo no fim ${JSON.stringify(field)}`, chunked(`0\r\n${field}\r\n\r\n`), 400);
+// limites
+add("alvo no limite", get(`GET /${"a".repeat(8191)} HTTP/1.1`), 200);
+add("alvo acima", get(`GET /${"a".repeat(8192)} HTTP/1.1`), 414);
+add("alvo sem fim", `GET /${"a".repeat(9000)}`, 414);
+add("método sem fim", "G".repeat(9000), 400);
+add("100 campos", get("GET / HTTP/1.1", HOST + "a:b\r\n".repeat(99)), 200);
+add("101 campos", get("GET / HTTP/1.1", HOST + "a:b\r\n".repeat(100)), 431);
+add("cabeçalhos no limite", get("GET / HTTP/1.1", `${HOST}a:${"b".repeat(16384 - 9 - 4 - 2)}\r\n`), 200);
+add("cabeçalhos acima", get("GET / HTTP/1.1", `${HOST}a:${"b".repeat(16384 - 9 - 4 - 1)}\r\n`), 431);
+add("campo sem fim", `GET / HTTP/1.1\r\n${HOST}a: ${"b".repeat(17000)}`, 431);
+add("extensões demais", chunked(`1;${"a".repeat(16384)}\r\nx\r\n0\r\n\r\n`), 431);
+add("extensões que somam demais", chunked(`1;${"a".repeat(999)}\r\nx\r\n`.repeat(17)), 431);
+add("campos no fim demais", chunked(`0\r\na: ${"b".repeat(17000)}\r\n\r\n`), 431);
+add("corpo no limite", post(`Content-Length: ${1 << 20}\r\n`, "x".repeat(1 << 20)), 200);
+// conexão, sequência e 100
+export const again = get("GET /2 HTTP/1.1");
+add("duas em sequência", get("GET /1 HTTP/1.1") + again, 200, 200);
+add("com corpo e outra", post("Content-Length: 3\r\n", "abc") + again, 200, 200);
+add("com blocos e outra", chunked("1\r\nx\r\n0\r\nA: b\r\n\r\n") + again, 200, 200);
+add("sobra do corpo", post("Content-Length: 3\r\n", "abcX") + again, 200, 200);
+add("depois de uma errada", get("GET  / HTTP/1.1") + again, 400);
+add("depois de um tamanho errado", post("Content-Length: x\r\n", "") + again, 400);
+add("Connection: close", get("GET / HTTP/1.1", `${HOST}Connection: close\r\n`) + again, 200);
+add("Connection: Close em uma lista", get("GET / HTTP/1.1", `${HOST}Connection: x, Close\r\n`) + again, 200);
+add("Connection: closed", get("GET / HTTP/1.1", `${HOST}Connection: closed\r\n`) + again, 200, 200);
+add("1.0 fecha", get("GET / HTTP/1.0") + again, 200);
+add("1.0 com keep-alive", get("GET / HTTP/1.0", "Connection: keep-alive\r\n") + again, 200, 200);
+add("keep-alive e close", get("GET / HTTP/1.0", "Connection: keep-alive\r\nConnection: close\r\n") + again, 200);
+const EXPECT = "Expect: 100-continue\r\n";
+add("100", post(`${EXPECT}Content-Length: 1\r\n`, "x"), 100, 200);
+add("100 sem o corpo", post(`${EXPECT}Content-Length: 1\r\n`), 100);
+add("100 com blocos", post(`${EXPECT}Transfer-Encoding: chunked\r\n`, "0\r\n\r\n"), 100, 200);
+add("100 sem corpo a esperar", post(EXPECT), 200);
+add("100 com corpo grande", post(`${EXPECT}Content-Length: 1048577\r\n`), 413);
+add("100 com tamanho errado", post(`${EXPECT}Content-Length: 1, 1\r\n`), 400);
+add("100 em 1.0", `POST / HTTP/1.0\r\n${EXPECT}Content-Length: 1\r\n\r\nx`, 200);
+add("outro Expect", post("Expect: x\r\nContent-Length: 1\r\n", "x"), 200);
+add("Expect e Connection: close", post(`${EXPECT}Connection: close\r\nContent-Length: 1\r\n`, "x") + again, 100, 200);
+
+// ---------------------------------------------------------------- o que sai
+
+export const PIECES = ["GET", "POST", "HEAD", "OPTIONS", " ", "/", "*", "?", "%20", "%00", "%", "http://a", " HTTP/1.1", " HTTP/1.0", "\r\n", "\n", "\r", "Host: a\r\n", "Host: b:80\r\n", "Content-Length: 5\r\n", "Content-Length: ", "Transfer-Encoding: chunked\r\n", "Expect: 100-continue\r\n", "Connection: close\r\n", "Connection: keep-alive\r\n", ": ", ":", ";", ",", "0\r\n\r\n", "5\r\nabcde\r\n", "\t", "\0", "\x7f", "\xff", "x", "1", "a: b\r\n", "\"", "[::1]", "#", "+", "-"];
+export const START = cases.map((one) => one[1]).filter((one) => one.length < 600);

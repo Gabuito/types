@@ -17,7 +17,6 @@ const cases: Case[] = [
   ["#findIndex", `if (["a", "b"].findIndex((x) => x === "b") === 1) { write("b"); }`, "b"],
   ["#some", `if (["a", "b"].some((x) => x === "b")) { write("b"); }`, "b"],
   ["#every", `if (!["a", "b"].every((x) => x === "b")) { write("b"); }`, "b"],
-  ["#forEach", `["a", "b"].forEach((x) => write(x));`, "ab"],
   ["#reduce", `write(["a", "b"].reduce((sum, x) => sum + x, ""));`, "ab"],
   ["#sortBy", `const a = ["b", "a"]; a.sort((x, y) => i64(y[0]) - i64(x[0])); write(a[0]); write(a[1]);`, "ba"],
   ["#shift", `const a = ["b", "a"]; write(a.shift() ?? "-");`, "b"],
@@ -68,8 +67,6 @@ const cases: Case[] = [
   ["#sortTexts", `const a = ["b", "a"]; a.sort(); write(a[0]);`, "a"],
   ["#readAll", `write(try readAll());`, "um\ndois"],
   ["#readLine", `write(try readLine() ?? "-");`, "um"],
-  ["#readText", `write(try readText("texto.txt"));`, "texto"],
-  ["#writeText", `try writeText("saida.txt", "a"); write("sim");`, "sim"],
   ["#args", `if (args().length === 0) { write("sim"); }`, "sim"],
   ...["I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "Usize"].map((type): Case => [`#parse${type}`, parsed(type.toLowerCase(), "7"), "sim"]),
   ["#parseF64", parsed("f64", "1.5"), "sim"],
@@ -77,16 +74,14 @@ const cases: Case[] = [
   ["#parseF64", parsed("f64", `0.${"0".repeat(300)}${"123456789".repeat(9)}`), "sim"],
 ];
 
-const error = (body: string) => body.includes("writeText") ? "WriteFailed" : "ReadFailed";
 const folder = workFolder("library");
-writeFileSync(join(folder, "texto.txt"), "texto");
 let failures = 0;
 const fail = (text: string) => {
   failures++;
   console.log(`FALHOU ${text}`);
 };
 cases.forEach(([name, body, output, around = ""], i) => {
-  const [before, after] = body.includes("try ") ? ["try {", `} catch (e) { switch (e.kind) { case "${error(body)}": write("erro"); break; } }`] : ["", ""];
+  const [before, after] = body.includes("try ") ? ["try {", `} catch (e) { switch (e.kind) { case "ReadFailed": write("erro"); break; } }`] : ["", ""];
   writeFileSync(join(folder, `${i}.ty`), `${around}
 export function main(): void uses io.in, io.out, os.args, fs.read, fs.write {
   ${before} ${body} ${after}

@@ -1,4 +1,6 @@
 // As funções de Types-1 que falam com o sistema. O primeiro argumento escolhe a parte.
+import { readText, writeText } from "std/fs";
+
 function counted(text: string | null): string {
   return text === null ? "fim" : `${text.length}:${text.slice(0, 20)}`;
 }
@@ -9,6 +11,7 @@ export function main(): 0 | 2 | 3 | 5 uses io.in, io.out, os.args, fs.read, fs.w
     print("nenhum");
     return 0;
   }
+  let writing = false;
   try {
     switch (all[0]) {
       case "args":
@@ -42,7 +45,9 @@ export function main(): 0 | 2 | 3 | 5 uses io.in, io.out, os.args, fs.read, fs.w
         print(counted(try readText(all[1])));
         break;
       case "copiar":
-        try writeText(all[2], try readText(all[1]));
+        const text = try readText(all[1]);
+        writing = true;
+        try writeText(all[2], text);
         break;
       default:
         return 5;
@@ -52,8 +57,8 @@ export function main(): 0 | 2 | 3 | 5 uses io.in, io.out, os.args, fs.read, fs.w
     switch (e.kind) {
       case "ReadFailed":
         return 2;
-      case "WriteFailed":
-        return 3;
+      case "FileFailed":
+        return writing ? 3 : 2;
       case "OutOfMemory":
         return 5;
     }

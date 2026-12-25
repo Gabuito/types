@@ -147,7 +147,7 @@ export function main(): 0 | 7 uses io.out {
 
 // ---------------------------------------------------------------- saída que não pode ser gravada
 
-const writer = build("saída", `export function main(): 0 | 5 | 9 uses os.args, io.in, io.out, io.err, process.run, fs.read {
+const writer = build("saída", `import { FileFailed, readFile } from "std/fs"; export function main(): 0 | 5 | 9 uses os.args, io.in, io.out, io.err, process.run, fs.read {
   try {
     const a: own u8[] = try alloc<u8>(1000);
     const b: own u8[] = try alloc<u8>(1);
@@ -167,7 +167,7 @@ const writer = build("saída", `export function main(): 0 | 5 | 9 uses os.args, 
     }
     try { try sendOutput("texto"); } catch (e) { switch (e.kind) { case "WriteFailed": writeError("tratada"); if (a[0] === 116) { return 5; } print("de novo"); return 0; } }
     print("depois");
-  } catch (e) { switch (e.kind) { case "OutOfMemory": case "ReadFailed": case "RunFailed": return 9; } }
+  } catch (e) { switch (e.kind) { case "OutOfMemory": case "FileFailed": case "RunFailed": return 9; } }
   return 0;
 }`);
 // Roda com a saída já aberta em output. Com "pipe", quem lê fecha antes de o programa escrever.

@@ -36,7 +36,7 @@ type Files = Record<string, string>;
 class Project {
   readonly at = join(folder, `caso-${made++}`);
   readonly files: Files;
-  constructor(files: Files, effects = ["io.out", "io.err", "fs.read", "random.read"]) {
+  constructor(files: Files, effects = ["io.out", "io.err", "io.in", "random.read"]) {
     this.files = { "types.json": `{ "name": "a", "version": "1.0.0", "main": "src/main.ty", "effects": ${JSON.stringify(effects)} }\n`, ...files };
     for (const [name, text] of Object.entries(this.files)) {
       mkdirSync(dirname(join(this.at, name)), { recursive: true });
@@ -72,8 +72,8 @@ export function totalOf(list: u32[]): u32 throws Empty {
   return list.reduce((a, b) => a + b, 0);
 }
 
-export function load(path: string): u32 throws ReadFailed uses fs.read {
-  const text = try readText(path);
+export function load(path: string): u32 throws ReadFailed uses io.in {
+  const text = path + (try readAll());
   return u32(text.length);
 }
 test("soma os itens", () => { check(try totalOf([1]) === 1); });
@@ -82,7 +82,7 @@ function check(ok: boolean): void { if (!ok) { print("no"); } }
 const main = `import { totalOf, load } from "./orders.ty";
 
 /* o começo */
-export function main(): void uses io.out, fs.read {
+export function main(): void uses io.out, io.in {
   print(answer([1, 2]));
 }
 
@@ -483,7 +483,8 @@ async function check({ name, text, wrong }: (typeof cases)[number], index: numbe
     return void rmSync(at, { recursive: true });
   }
   const plain = !pieces.some((one) => one.name.includes("\\")); // o nome de um teste pode ter escapes
-  const some = pieces.filter((one) => plain && pieces.filter((other) => other.name === one.name).length === 1);
+  // `any` como nome é um engano de tipo, e não de sintaxe, mas a declaração também não vale.
+  const some = pieces.filter((one) => plain && one.name !== "any" && pieces.filter((other) => other.name === one.name).length === 1);
   for (let i = 0; i < 3 && some.length > 0; i++) {
     const [one] = some.splice(random(some.length), 1) as [Piece];
     asked++;

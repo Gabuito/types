@@ -1,0 +1,139 @@
+// O servidor, o cliente e simulate, para http.ts. O primeiro argumento é o que fazer.
+import { FileFailed, openRead } from "std/fs";
+import {
+  fileResponse, findHeader, Header, header, InvalidHeader, InvalidResponse, jsonResponse, matchPath, queryValues, Request, Response, sendRequest,
+  serve, ServeOptions, ServerControl, simulate, textResponse,
+} from "std/http";
+import { JsonFailed } from "std/json";
+import { listen, NetFailed } from "std/net";
+import { sleep } from "std/time";
+
+export function main(): void uses io.out, io.err, os.args, net.connect, net.listen, fs.read, time.sleep {
+  const a = args();
+  try {
+    switch (a[0]) {
+      case "serve": // pasta dos arquivos, máquina e limites, na ordem de optionsOf
+        const listener = try listen({ host: a[2], port: 0 });
+        writeError(`${listener.port()}\n`);
+        try serve(listener, optionsOf(a.slice(3)), (request, server) => answer(request, server, a[1]));
+        print("fim");
+        break;
+      case "simulate": // um arquivo em que cada caso tem o tamanho, uma quebra de linha e os bytes
+        const file = try openRead(a[1]);
+        while (true) {
+          const line = try file.readLine();
+          if (line === null) {
+            break;
+          }
+          let left = parse<usize>(line) ?? 0;
+          const parts: string[] = [];
+          while (left > 0) {
+            const part = try file.read(left);
+            parts.push(part);
+            left -= part.length;
+          }
+          const said = simulate(parts.join(""), optionsOf(a.slice(2)), (request, server) => answer(request, server, ""));
+          print(`${said.length}`);
+          write(said);
+        }
+        break;
+      case "ask": // método, endereço, corpo (ou # e o tamanho), prazo, limite do corpo, limite dos cabeçalhos e pares de nome e valor
+        const headers: Header[] = [];
+        for (let i: usize = 7; i + 1 < a.length; i += 2) {
+          headers.push({ name: a[i], value: a[i + 1] });
+        }
+        const got = try sendRequest({
+          method: a[1], url: a[2], body: a[3].startsWith("#") ? "x".repeat(parse<usize>(a[3].slice(1)) ?? 0) : a[3], timeout: parse<u32>(a[4]) ?? 30_000, bodyLimit: parse<usize>(a[5]) ?? 0x1000000,
+          headerLimit: parse<usize>(a[6]) ?? 0x10000, headers,
+        });
+        write(`${got.status}\n${got.headers.map((one) => `${one.name}=${one.value}`).join("\n")}\n\n${got.body}`);
+        break;
+      case "parts": // modelo e caminho; ou consulta e nome
+        const match = a[1] === "path" ? matchPath(a[2], a[3]) : queryValues(a[2], a[3]);
+        write(match === null ? "null" : match.map((one) => `<${one}>`).join(""));
+        break;
+      case "header":
+        const one = try header(a[1], a[2]);
+        write(`${one.name}: ${one.value}`);
+        break;
+      default:
+        break;
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "NetFailed":
+        print(`NetFailed ${e.reason}/${e.systemCode} ${e.address}`);
+        break;
+      case "InvalidResponse":
+        print(`InvalidResponse ${e.reason}`);
+        break;
+      case "InvalidHeader":
+        print(`InvalidHeader ${e.name}: ${e.reason}`);
+        break;
+      case "FileFailed":
+        print(`FileFailed ${e.reason}/${e.systemCode}`);
+        break;
+    }
+  }
+}
+
+function optionsOf(a: string[]): ServeOptions {
+  const at = (i: usize): u32 | null => i < a.length ? parse<u32>(a[i]) : null;
+  const size = (i: usize): usize | null => i < a.length ? parse<usize>(a[i]) : null;
+  return {
+    headerTimeout: at(0) ?? 10_000, bodyTimeout: at(1) ?? 30_000, idleTimeout: at(2) ?? 30_000, writeTimeout: at(3) ?? 30_000, stopTimeout: at(4) ?? 10_000,
+    connectionLimit: at(5) ?? 10_000, memoryLimit: size(6) ?? 0x10000000, targetLimit: size(7) ?? 8192, headerLimit: size(8) ?? 16384,
+    bodyLimit: size(9) ?? 0x100000,
+  };
+}
+
+interface Point {
+  x: u32;
+  name: string;
+}
+
+function answer(request: Request, server: ServerControl, root: string): Response uses io.out, fs.read, time.sleep {
+  const parts = request.path.split("/");
+  switch (parts.length > 1 ? parts[1] : "") {
+    case "size":
+      return { status: 200, headers: [], body: "x".repeat(parse<usize>(parts[2]) ?? 0) };
+    case "status":
+      return { status: parse<u16>(parts[2]) ?? 200, headers: [], body: request.query };
+    case "header": // /header/nome?valor, com \n para um LF
+      return { status: 200, headers: [{ name: parts[2], value: request.query.replaceAll("(LF)", "\n") }], body: "" };
+    case "sleep":
+      sleep(parse<u32>(parts[2]) ?? 0);
+      return textResponse(200, "dormiu");
+    case "stop":
+      server.stop();
+      return textResponse(200, "parando");
+    case "print":
+      print(request.path);
+      return textResponse(200, "impresso");
+    case "peer":
+      return textResponse(200, request.peer);
+    case "json":
+      const point: Point = { x: 1, name: "é" };
+      try {
+        return try jsonResponse(200, point);
+      } catch (e) {
+        switch (e.kind) {
+          case "JsonFailed":
+            return textResponse(500, "");
+        }
+      }
+    case "file":
+      const path = matchPath("/file/*", request.path);
+      try {
+        return try fileResponse(root, path === null ? "" : path[0]);
+      } catch (e) {
+        switch (e.kind) {
+          case "FileFailed":
+            return textResponse(404, `${e.reason}/${e.systemCode}`);
+        }
+      }
+    default:
+      const about = `${request.method}|${request.path}|${request.query}|${request.headers.map((one) => `${one.name}=${one.value}`).join(";")}|${findHeader(request.headers, "HOST") ?? "sem"}|`;
+      return textResponse(200, about + request.body);
+  }
+}

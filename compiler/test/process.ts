@@ -69,7 +69,8 @@ expect("dois níveis", output(said(self, ["run", self, "oi", "", "", "", "cat"])
 
 // ---------------------------------------------------------------- limites
 
-const failed = (reason: string) => `falhou: ${reason}`;
+// Com o número que o sistema deu, ou 0 se o erro não veio dele. O segundo é o do Windows.
+const failed = (reason: string, linux = 0, other = 0) => `falhou: ${reason}/${windows ? other : linux}`;
 expect("limite exato", said(self, ["args", "x".repeat(98)], { limit: 100 }).startsWith("0|100|"), true);
 expect("passa do limite", said(self, ["args", "x".repeat(99)], { limit: 100 }), failed("outputTooLong"));
 expect("passa do limite na saída de erro", said(self, ["defect"], { limit: 10 }), failed("outputTooLong"));
@@ -85,11 +86,11 @@ expect("os descendentes também", said(self, ["run", self, "", "", "", "", "late
 // ---------------------------------------------------------------- qual programa
 
 expect("ausente", said("nenhum-programa-com-este-nome", []), failed("notFound"));
-expect("caminho ausente", said(native(join(place, "nada")), []), failed("notFound"));
+expect("caminho ausente", said(native(join(place, "nada")), []), failed("notFound", 2));
 expect("vazio", said("", []), failed("invalidArgument"));
-expect("pasta ausente", said(self, ["args"], { directory: native(join(place, "nada")) }), failed("notFound"));
+expect("pasta ausente", said(self, ["args"], { directory: native(join(place, "nada")) }), failed("notFound", 2, 267));
 writeFileSync(join(place, `texto${exe}`), "isto não é um programa\n");
-holds("arquivo que não é um programa", ["falhou: denied", "falhou: other"].includes(said(native(join(place, `texto${exe}`)), [])), said(native(join(place, `texto${exe}`)), []));
+expect("arquivo que não é um programa", said(native(join(place, `texto${exe}`)), []), windows ? failed("other", 0, wine ? 193 : 216) : failed("denied", 13));
 mkdirSync(join(place, "sub"));
 copyFileSync(file, join(place, `atual${exe}`));
 chmodSync(join(place, `atual${exe}`), 0o755);
@@ -122,12 +123,12 @@ if (windows) {
   expect("sem sinais bloqueados", sh("grep SigBlk /proc/self/status"), "0|25|0|SigBlk:\t0000000000000000\n|");
   expect("nenhum arquivo a mais", sh("ls /proc/self/fd | wc -l"), "0|2|0|4\n|"); // com o de ls
   expect("ambiente", sh("echo $TYPES_A", { variables: { TYPES_A: "é" } }), "0|3|0|é\n|");
-  expect("sem permissão", said("/etc/passwd", []), failed("denied"));
-  expect("pasta como programa", said("/etc", []), failed("denied"));
+  expect("sem permissão", said("/etc/passwd", []), failed("denied", 13));
+  expect("pasta como programa", said("/etc", []), failed("denied", 13));
   expect("PATH com a pasta atual", said("atual", ["args"], { variables: { PATH: ":.:sub/..:/nada" } }), failed("notFound"));
   expect("PATH com a pasta inteira", output(said("atual", ["args", "a"], { variables: { PATH: `/nada:${place}` } })), "<a>");
   writeFileSync(join(place, "sub/fechado"), "#!/bin/sh\necho não\n", { mode: 0o644 });
-  expect("PATH sem permissão", said("fechado", [], { variables: { PATH: join(place, "sub") } }), failed("denied"));
+  expect("PATH sem permissão", said("fechado", [], { variables: { PATH: join(place, "sub") } }), failed("denied", 13));
   // Com uma ou mais das três saídas do programa fechadas, os canos novos ocupam os números delas.
   for (const closed of ["<&-", ">&-", "2>&-", "<&- >&- 2>&-"]) {
     const target = join(place, "visto");
@@ -164,7 +165,7 @@ if (windows) {
   // Com poucos arquivos livres, o programa roda inteiro, ou run diz que não rodou.
   for (let most = 3; most <= 17; most++) {
     const few = (...words: string[]) => start(["run", ...words], { before: ["/bin/sh", "-c", `ulimit -n ${most}; exec "$0" "$@"`] }).stdout;
-    const wanted = most < 11 ? ["falhou: other\n", "falhou: other\n"] : ["0|3|0|oi\n|\n", "falhou: notFound\n"];
+    const wanted = most < 11 ? ["falhou: other/24\n", "falhou: other/24\n"] : ["0|3|0|oi\n|\n", "falhou: notFound/2\n"];
     expect(`com ${most} arquivos`, [few("/bin/echo", "", "", "", "", "oi"), few("/bin/nao-existe", "", "", "", "")], wanted);
   }
   // O mesmo com a entrada ou a saída de erros de quem chama fechada.
@@ -175,7 +176,7 @@ if (windows) {
   // Sem a pasta atual, um caminho que começa nela não leva a outro programa.
   const nowhere = `mkdir "${place}/sumiu"; cd "${place}/sumiu"; rmdir "${place}/sumiu"; exec "$0" "$@"`;
   const gone = (...words: string[]) => run(["/bin/sh", "-c", nowhere, file, "run", ...words], "", { cwd: place }).stdout;
-  expect("sem a pasta atual", [gone("bin/echo", "", "", "", "", "oi"), gone("bin/echo", "", "/", "", "", "oi"), gone("/bin/echo", "", "", "", "", "oi"), gone("echo", "", "/", "", "", "oi")], ["falhou: notFound\n", "falhou: notFound\n", "0|3|0|oi\n|\n", "0|3|0|oi\n|\n"]);
+  expect("sem a pasta atual", [gone("bin/echo", "", "", "", "", "oi"), gone("bin/echo", "", "/", "", "", "oi"), gone("/bin/echo", "", "", "", "", "oi"), gone("echo", "", "/", "", "", "oi")], ["falhou: notFound/2\n", "falhou: notFound/0\n", "0|3|0|oi\n|\n", "0|3|0|oi\n|\n"]);
   expect("coleta em cada alocação", output(said(self, ["args", "a b", "c"], { variables: { TYPES_GC_STRESS: "1" } })), "<a b><c>");
 
   if (run(["strace", "-V"]).exit !== 0) {
@@ -198,6 +199,8 @@ if (windows) {
         const result = start(args, { before: ["strace", "-o", log, "-e", `inject=${call}:error=EIO:when=${count}`] });
         forced++;
         const name = `${words[0]}, ${call} número ${count}`;
+        // O que falha por causa da chamada traz o número dela. O que std decide sozinho, como o prazo, traz 0.
+        holds(`${name}: número`, !/^falhou: (other|denied|notFound)\/(?!5$)/m.test(result.stdout) || call === "wait4" || call === "read", result.stdout);
         expect(`${name}: fim`, [result.exit, result.stderr.startsWith(LIVE) || result.stderr], [0, true]);
         const open: string[] = [];
         for (const step of readFileSync(log, "utf8").split("\n")) {

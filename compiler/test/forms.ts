@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { applyFix, compiler, reportsOf, workFolder } from "./system.ts";
 
 const around: Record<string, [string, string]> = {
-  "try": [`class Low extends Error {}
+  "try": [`import { FileFailed, readText } from "std/fs";
+class Low extends Error {}
 interface Item { name: string; list: u32[]; f: (a: u32) => u32 throws Low; g: () => Item throws Low; maybe: Item | null; }
 function item(a: u32): Item throws Low { if (a > 2) { throw new Low(); } return { name: "n", list: [1, 2], f: num, g: () => try item(1), maybe: null }; }
 function num(a: u32): u32 throws Low { if (a > 2) { throw new Low(); } return a; }
@@ -16,7 +17,7 @@ function same<T>(x: T): T throws Low { if (safe(1) > 5) { throw new Low(); } ret
 function safe(a: u32): u32 { return a; }
 function maker(): (b: u32) => u32 throws Low { return num; }
 function none(a: u32): u32 | null throws Low { if (a > 2) { throw new Low(); } return a; }
-export function go(x: Item, l: u32[], fs: ((a: u32) => u32 throws Low)[], h: Map<string, (a: u32) => u32 throws Low>): void throws Low | ReadFailed | Overflow uses fs.read {
+export function go(x: Item, l: u32[], fs: ((a: u32) => u32 throws Low)[], h: Map<string, (a: u32) => u32 throws Low>): void throws Low | FileFailed | Overflow uses fs.read {
 `, "\n}\nexport function main(): void { }\n"],
   "inteiros": [`interface P { f: u32; }
 function take(x: u64): void { }

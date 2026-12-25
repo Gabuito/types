@@ -45,6 +45,8 @@ const below = (n: number) => {
 // As palavras reservadas são as primeiras de WORDS, antes dos nomes predefinidos.
 const RESERVED = new Set(readFileSync(join(root, "compiler/src/defs.ty"), "utf8").match(/WORDS: string =\s*"(.*? default) /)![1]!.split(" "));
 
+// O que ele ainda não tinha.
+const isNew = (text: string) => /\.entries\(\)|from "std\/fs"/.test(text);
 const titles = new Map<string, string>();
 const cases = (name: string, only = /^/) => readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== /m).slice(1).filter((text) => only.test(text)).map((whole) => {
   const text = whole.slice(whole.indexOf("\n") + 1);
@@ -67,10 +69,14 @@ const refused = [
   "ok os tipos que a chamada genérica diz",
   "own: ?. depois de soltar a primeira variável da função",
 ];
-// E este, que o antigo aceita, é recusado desde a 0.2.1.
-const changed = "T0317 caso sem parâmetros de uma união genérica, que nada mais no programa determina";
+// E estes, que o antigo aceita, são recusados desde a 0.2.1 e desde a 0.3.0.
+const changed = [
+  "T0317 caso sem parâmetros de uma união genérica, que nada mais no programa determina",
+  "T0317 o T de outra função, com outro limite, no corpo de uma genérica",
+];
 const missing = new Set<string>();
 const sources = written.filter((text) => {
+  if (isNew(text)) return false;
   writeFileSync(join(folder, "source.ty"), text, "latin1");
   if (spawnSync(old, ["check", join(folder, "source.ty")]).status === 0) return true;
   missing.add(titles.get(text) ?? text);
@@ -88,7 +94,7 @@ for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
 }
 // Os enganos em pares partem de um programa sem nenhum.
 const accepted = sources.length;
-for (const name of refusals) sources.push(...cases(name, /^(?!ok )/).filter((text) => titles.get(text) !== changed));
+for (const name of refusals) sources.push(...cases(name, /^(?!ok )/).filter((text) => !changed.includes(titles.get(text)!) && !isNew(text)));
 
 type Piece = { text: string; at: number };
 const pieces = (text: string): Piece[] => [...text.matchAll(/"(?:\\.|[^"\\\n])*"|[A-Za-z_]\w*|\d[\w.]*|=>|===|!==|&&|\|\||\?\?|[^\s\w]/g)].map((m) => ({ text: m[0], at: m.index }));
@@ -167,7 +173,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0, "f<T>(x) com um f que não existe": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
 function fail(title: string, text: string, message: string) {
   failures++;
   if (failures <= 40) console.log(`FALHOU ${title}: ${message.slice(0, 700)}`);
@@ -316,6 +322,17 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       totals["escondidos por outro erro"]++;
       continue;
     }
+    // Um engano logo depois do nome de um tipo tira dele os parâmetros, e o antigo acusava antes um uso
+    // com eles. Nada que dependa dessa declaração é acusado (seção 12), só o engano.
+    const bare = / T0305 \w+: `(\w+)` takes no types/.exec(first.text)?.[1];
+    const name = bare && new RegExp(`^(?:export )?(?:interface|type) ${bare}(?=\\W)\\s*`, "m").exec(text);
+    if (name) {
+      const line = text.slice(0, name.index).split("\n").length;
+      if (found.errors.includes(`${line}:${Buffer.byteLength(name[0], "latin1") + 1} T0102`)) {
+        totals["escondidos por outro erro"]++;
+        continue;
+      }
+    }
     if (plan.alone.length === 1) {
       if (first.status !== found.status) return fail(title, plan.whole, `antes ${first.status} ${first.text}\nagora ${found.status} ${found.text}`);
       if (first.status === 0) totals.aceitos++;
@@ -370,6 +387,11 @@ async function test(number: number, worker: number, plan: { base: string; whole:
         totals["own ou ref antes de outro nome"]++;
         continue;
       }
+    }
+    // f<T>(x) com um f que não existe era T0302, e é T0201, no mesmo lugar.
+    if (/T0302 \w+: `[\w$]+` is not a generic function, so it takes no types\s*$/.test(first.text) && found.errors.includes(`${first.errors[0]!.slice(0, -5)}T0201`)) {
+      totals["f<T>(x) com um f que não existe"]++;
+      continue;
     }
     if (first.errors.length > 0 && !found.errors.includes(first.errors[0]!)) return fail(title, plan.whole, `falta ${first.text}obtido ${found.text}`);
   }

@@ -45,6 +45,7 @@ import {
   L_WALK,
   L_WALKING,
   NONE,
+  P_DOT,
   S_BLOCK,
   S_DECLARE,
   S_EXPRESSION,
@@ -57,6 +58,7 @@ import {
   W_ADD,
   W_CLEAR,
   W_DELETE,
+  W_ENTRIES,
   W_GET,
   W_KEYS,
   W_SET,
@@ -77,7 +79,7 @@ import {
   made,
 } from "./members.ty";
 import { Limit, Rejected, become, reject, rejectNode, tokenAt } from "./memory.ty";
-import { membersOf, suggest } from "./repair.ty";
+import { membersOf, mend, suggest } from "./repair.ty";
 import { Compiler, Node, TypeList, blankTypeListEnds, symbolOf, typesOf } from "./shapes.ty";
 import { appendType } from "./types.ty";
 
@@ -166,6 +168,22 @@ export function checkCollectionMethod(
   const key: u64 = record.element;
   const value: u64 = record.values;
   const isSet: boolean = value === 0;
+  if (name === W_ENTRIES && !isSet) {
+    const token: u64 = tokenAt(m, n.at);
+    if (n.mark !== 0 && list === null && m.tokens[token - 1].kind === P_DOT) { // the walk of a Map already has both
+      m.repairAt = m.tokens[token - 1].at;
+      m.repairRemove = m.tokens[token + 2].pos + 1 - m.tokens[token - 1].pos;
+      mend(ref m, [], 0);
+    }
+    try rejectNode(
+      ref m,
+      311,
+      n,
+      "%2t has no method %1n: write `for (const [key, value] of map)`",
+      type,
+      0,
+    );
+  }
   if (
     !isMethodOf(m, type, name)
     || (isSet ? name === W_GET || name === W_SET || name === W_KEYS : name === W_ADD)

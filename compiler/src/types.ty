@@ -1,4 +1,8 @@
 import {
+  NO_NUMBER,
+  tellNumber,
+} from "./leaving.ty";
+import {
   arrayType,
   caseNamed,
   collectionOf,
@@ -29,7 +33,6 @@ import {
   KW_FUNCTION,
   KW_INTERFACE,
   KW_NULL,
-  KW_NUMBER,
   KW_OWN,
   KW_READONLY,
   KW_REF,
@@ -88,6 +91,7 @@ import {
   W_KIND,
   W_LISTENER,
   W_MAP_TYPE,
+  W_NUMBER,
   W_SET_TYPE,
   W_TYPE,
   W_UNDEFINED,
@@ -119,7 +123,13 @@ import {
   startsAlone,
   suspectUnknown,
 } from "./recover.ty";
-import { mendWord, suggestDeclared, typesHere } from "./repair.ty";
+import {
+  UNION_NAME,
+  mendUnion,
+  mendWord,
+  suggestDeclared,
+  typesHere,
+} from "./repair.ty";
 import {
   Binding,
   Case,
@@ -570,6 +580,9 @@ export function parseInterface(ref m: Compiler): void throws Rejected | Limit {
     try syntaxError(ref m, "the name of the interface");
   }
   const start: u64 = m.token;
+  if (wordAt(m, start) === W_NUMBER) {
+    try rejectToken(ref m, 102, NO_NUMBER, 0);
+  }
   const symbol = try declareGlobal(ref m, SY_TYPE);
   const after: u64 = m.token;
   m.token = start;
@@ -630,6 +643,11 @@ export function parseMembers(ref m: Compiler, type: u64): void throws Rejected |
     }
     try expect(ref m, P_COLON);
     const first: u64 = m.token;
+    if (peek(m) === K_STRING && peekNext(m) === P_BAR) {
+      m.token = first + 1;
+      mendUnion(ref m, first);
+      try rejectToken(ref m, 102, UNION_NAME, 0);
+    }
     if (peek(m) === K_STRING && !isError) {
       if (!field.isReadonly || optional) {
         m.token = start;
@@ -703,6 +721,9 @@ export function parseTypeDeclaration(ref m: Compiler): void throws Rejected | Li
   }
   advance(ref m);
   const start: u64 = m.token;
+  if (wordAt(m, start) === W_NUMBER) {
+    try rejectToken(ref m, 102, NO_NUMBER, 0);
+  }
   const symbol = try declareGlobal(ref m, SY_TYPE);
   const entry = m.names[symbol.name];
   if (entry.declared === start) {
@@ -1086,6 +1107,9 @@ function parseMaybeNull(ref m: Compiler): u64 throws Rejected | Limit {
     type = try parseMaybeNull(ref m);
     try expect(ref m, P_RPAREN);
     m.depth -= 1;
+  } else if (peek(m) === K_STRING && peekNext(m) === P_BAR) {
+    mendUnion(ref m, m.token);
+    try rejectToken(ref m, 102, UNION_NAME, 0);
   } else {
     type = try parseScalar(ref m);
   }
@@ -1122,6 +1146,11 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
   const name: u64 = m.tokens[token].value;
   const at: u64 = m.tokens[token].at;
   const entry = m.names[name];
+  if (wordAt(m, token) === W_NUMBER) {
+    tellNumber(ref m, token);
+    advance(ref m);
+    return TY_F64;
+  }
   if (!m.inLibrary && resourceNamed(m, name) !== 0) {
     try rejectToken(
       ref m,
@@ -1361,12 +1390,14 @@ function parseFunctionType(ref m: Compiler): u64 throws Rejected | Limit {
 }
 
 export function isScalar(kind: u64): boolean {
-  return kind === KW_NUMBER || (kind > KEYWORD && kind <= KEYWORD + TY_BOOLEAN);
+  return kind > KEYWORD && kind <= KEYWORD + TY_BOOLEAN;
 }
 
 export function parseScalar(ref m: Compiler): u64 throws Rejected {
   const kind: u64 = peek(m);
-  if (kind === KW_NUMBER) {
+  if (wordAt(m, m.token) === W_NUMBER) {
+    const token: u64 = m.token;
+    tellNumber(ref m, token);
     advance(ref m);
     return TY_F64;
   }

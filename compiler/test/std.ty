@@ -1,8 +1,8 @@
 // O programa de std.ts. Faz o que cada argumento pede, como "put:arquivo:texto", e diz o que houve.
 import { environment } from "std/env";
 import {
-  closeFile, createFile, createNew, FileFailed, FileWriter, makeDirectory, openAppend, openRead, readDirectory, remove, rename,
-  replaceText, stat,
+  closeFile, createFile, createNew, FileFailed, FileWriter, makeDirectory, openAppend, openRead, readDirectory, readFile,
+  readText, remove, rename, replaceText, stat, writeFile, writeText,
 } from "std/fs";
 import { fromSystemPath } from "std/path";
 import { randomBelow, randomBytes, randomU64 } from "std/random";
@@ -24,6 +24,22 @@ function content(text: string): string {
 function fill(writer: own FileWriter, text: string): void throws FileFailed uses fs.write {
   try writer.write(text);
   try closeFile(writer);
+}
+
+// O tamanho do arquivo e tantos dos primeiros bytes.
+function start(path: string, count: usize): string throws FileFailed uses fs.read {
+  try {
+    const bytes = try alloc<u8>(count);
+    const size = try readFile(path, ref bytes);
+    return `${size}|${textOf(bytes)}`;
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        return "sem memória";
+      case "FileFailed":
+        throw e;
+    }
+  }
 }
 
 function act(what: string, path: string, text: string): string throws FileFailed uses fs.read, fs.write, time.read, time.sleep, random.read, os.env {
@@ -63,6 +79,15 @@ function act(what: string, path: string, text: string): string throws FileFailed
       }
       free(writer);
       return `${failures}`;
+    }
+    case "broken": { // o que falhou uma vez falha sempre, e nada mais chega ao arquivo
+      const writer = try createFile(path);
+      const said: string[] = [];
+      for (const step of text.split(",")) {
+        said.push(steps(ref writer, step));
+      }
+      said.push(ends(writer));
+      return said.join(" ");
     }
     case "odd": { // um nome só com bytes que continuam uma letra, que o Linux aceita
       const name = `${path}/${"\x80".repeat(201)}`;
@@ -124,6 +149,19 @@ function act(what: string, path: string, text: string): string throws FileFailed
       const reader = try openRead(path);
       return `${try reader.readLine() ?? "null"}|${try reader.read(3)}|${try reader.readLine() ?? "null"}`;
     }
+    case "text":
+      return try readText(path);
+    case "part":
+      return try start(path, parse<usize>(text) ?? 0);
+    case "whole":
+      try writeText(path, content(text));
+      return "ok";
+    case "program":
+      try writeFile(path, content(text), true);
+      return "ok";
+    case "data":
+      try writeFile(path, content(text), false);
+      return "ok";
     case "zero": {
       const reader = try openRead(path);
       return try reader.read(0);
@@ -283,6 +321,40 @@ function pushes(writer: ref FileWriter, text: string): boolean uses fs.write {
   }
 }
 
+function steps(writer: ref FileWriter, step: string): string uses fs.write {
+  try {
+    switch (step) {
+      case "flush":
+        try writer.flush();
+        break;
+      case "sync":
+        try writer.sync();
+        break;
+      default:
+        try writer.write(content(step));
+        break;
+    }
+    return "ok";
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return `${e.reason}/${e.systemCode}`;
+    }
+  }
+}
+
+function ends(writer: own FileWriter): string uses fs.write {
+  try {
+    try closeFile(writer);
+    return "ok";
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return `${e.reason}/${e.systemCode}`;
+    }
+  }
+}
+
 export function main(): void uses io.out, os.args, fs.read, fs.write, time.read, time.sleep, random.read, os.env {
   for (const command of args()) {
     const parts = command.split("::");
@@ -291,7 +363,8 @@ export function main(): void uses io.out, os.args, fs.read, fs.write, time.read,
     } catch (e) {
       switch (e.kind) {
         case "FileFailed":
-          print(e.path === parts[1] ? `falhou: ${e.reason}` : `falhou: ${e.reason} em ${e.path}`);
+          const reason = environment("TYPES_CODE") === null ? e.reason : `${e.reason}/${e.systemCode}`;
+          print(e.path === parts[1] ? `falhou: ${reason}` : `falhou: ${reason} em ${e.path}`);
           break;
       }
     }

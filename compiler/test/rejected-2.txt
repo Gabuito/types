@@ -161,8 +161,9 @@ export function main(): 3 { return 3; }
 function g(): void { const f = §main; }
 --- `main` returns exit codes, so it cannot be kept as a value
 === T0302 erro e efeito que o tipo não tem
+import { writeText } from "std/fs";
 function g(): void throws WriteFailed uses fs.write { const f: () => void = §() => { try writeText("a", "b"); }; }
---- found `() => void throws WriteFailed uses fs.write`, expected `() => void`
+--- found `() => void throws FileFailed uses fs.write`, expected `() => void`
 === T0302 erro deduzido que o tipo não tem
 function fail(): void { throw new WriteFailed(); }
 function g(): void { const f: () => void = §fail; }
@@ -365,7 +366,8 @@ function g(trim: (x: string) => u8): void { const f: (x: string, i: usize) => st
 function trim(x: string): string { return x.trim(); }
 function g(): void { const f: (x: string, i: usize) => string = trim; }
 === ok função predefinida como valor
-function g(): void { const f: (path: string) => string throws ReadFailed uses fs.read = readText; const h: (path: string, i: usize) => string throws ReadFailed uses fs.read = readText; }
+import { FileFailed, readText } from "std/fs";
+function g(): void { const f: (path: string) => string throws FileFailed uses fs.read = readText; const h: (path: string, i: usize) => string throws FileFailed uses fs.read = readText; }
 === T0202 dois parâmetros iguais em um literal
 function g(): void { const f = (a: u8, §a: u8) => 1; }
 --- `a` is already declared on line 1
@@ -650,13 +652,14 @@ function twice<E extends Error>(g: () => void throws E): void throws E { try g()
 export function main(): void { try { try twice(bad); } catch (e) { §switch (e.kind) { case "Bad": break; } } }
 --- this `switch` needs a `case` for `Worse`
 === T0501 map com função que lança, com correção
+import { readText } from "std/fs";
 function f(paths: string[]): void uses fs.read { const texts = paths.§map(readText); }
---- `map` can throw `ReadFailed`, so the call needs `try`
+--- `map` can throw `FileFailed`, so the call needs `try`
 === T0503 map que não lança, com correção
 function f(paths: string[]): void { const texts = §try paths.map((x) => x); }
 --- `map` does not throw, so it needs no `try`
 === T0302 print como função
-function f(names: string[]): void { names.forEach(§print); }
+function f(names: string[]): void { names.map(§print); }
 --- `print` is not a function that can be kept as a value: write `(x) => print(x)`
 === T0302 sort com resultado sem sinal
 function f(ref ages: u8[]): void { ages.sort(§(a, b) => a - b); }
@@ -878,9 +881,9 @@ function f(m: Map<string, u32>): void { const g = m.§get; }
 === T0302 par em Set
 function f(m: Set<string>): void { for (const [§k, v] of m) { } }
 --- only a `Map` has a key and a value for each step, and this is `Set<string>`
-=== T0302 par em vetor
+=== T0302 par em vetor, com correção
 function f(m: string[]): void { for (const [§k, v] of m) { } }
---- only a `Map` has a key and a value for each step, and this is `string[]`
+--- only a `Map` has a key and a value for each step, and this is `string[]`: for the index too, write `a.entries()`
 === T0302 Map sem par
 function f(m: Map<string, u32>): void { for (const §k of m) { } }
 --- each step of `Map<string, u32>` has a key and a value: write `[key, value]`
@@ -1100,14 +1103,16 @@ function g(): void { const f = (§x) => x; }
 function g(): void { const f = (n: u32): u32 => §f(n); }
 --- `f` is not declared
 === T0302 14: print como valor
-function f(names: string[]): void { names.forEach(§print); }
+function f(names: string[]): void { names.map(§print); }
 --- `print` is not a function that can be kept as a value: write `(x) => print(x)`
 === T0501 14: map de uma função que lança, sem try, com correção
+import { readText } from "std/fs";
 function f(paths: string[]): void { const texts = paths.§map(readText); }
---- `map` can throw `ReadFailed`, so the call needs `try`
+--- `map` can throw `FileFailed`, so the call needs `try`
 === T0302 14: literal que lança onde se espera quem não lança
+import { writeText } from "std/fs";
 function g(): void { const f: () => void = §() => { try writeText("a", "b"); }; }
---- found `() => void throws WriteFailed uses fs.write`, expected `() => void`
+--- found `() => void throws FileFailed uses fs.write`, expected `() => void`
 === T0419 14: own em um literal
 function g(): void throws OutOfMemory { const b = try alloc<u8>(1); const f = () => §b.length; }
 --- `b` is `own u8[]`, and this function could be called after it is freed, so it cannot use it
@@ -1318,9 +1323,9 @@ function f(): void { if (§g) { } }
 function g(): void { }
 function f(): void { while (§g) { } }
 --- found `() => void`, expected `boolean`
-=== T0302 função como valor: for
+=== T0302 função como valor: while
 function g(): void { }
-function f(): void { for (; §g; ) { } }
+function f(): void { while (§g) { } }
 --- found `() => void`, expected `boolean`
 === T0302 função como valor: switch
 function g(): void { }
@@ -2150,7 +2155,7 @@ function a<T extends Nullable>(xs: T[], c: boolean): void { const v = §c ? null
 function a<T extends Nullable>(xs: T[] | null): void { const v = §xs?.[0]; }
 --- `T` extends `Nullable`, so it may already include `null`, and adding it would mix the two
 === ok método de uma cadeia com elementos que podem ser null
-function a<T extends Nullable>(xs: T[] | null): T[] { const v = xs?.slice(0); return v ?? []; }
+function a<T extends Nullable>(xs: T[] | null): T[] { const v = xs?.slice(1); return v ?? []; }
 === T0302 ref em T | null sem campos
 function bad<T>(§ref x: T | null): void {
 }
@@ -2688,3 +2693,16 @@ function f<T>(m: Maybe<T>): string { return m.kind; }
 function g<T>(m: Maybe<T[]>): string { return m.kind; }
 function h(x: Empty): string { return §f(x); }
 --- nothing here tells which type `T` is: write it, as in `f<u32>(...)`
+=== T0317 o T de outra função, com outro limite, no corpo de uma genérica
+interface Full<T> { readonly kind: "full"; value: T; }
+interface Empty { readonly kind: "empty"; }
+type Maybe<T> = Full<T> | Empty;
+interface Box<T> { m: Maybe<T>; }
+function other<T extends Equal>(b: Maybe<Maybe<T>>): u32 { return 1; }
+function kind<T extends Equal>(b: Box<T>): string { return b.m.kind; }
+function inside<W>(w: Maybe<W>): string { const x: Empty = { kind: "empty" }; return §kind({ m: x }); }
+export function main(): void uses io.out {
+  const x: Empty = { kind: "empty" };
+  print(inside<u8>(x));
+}
+--- nothing here tells which type `T` is: write it, as in `kind<u32>(...)`

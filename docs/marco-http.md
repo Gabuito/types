@@ -103,4 +103,6 @@ O marco está cumprido se Types atingir o nível “marco cumprido” em desempe
 
 ### Resultados intermediários
 
-Ao fim do [Types-3](plano.md#types-3-projetos-e-ferramentas) há um servidor de uma thread. Ele passa pelos mesmos testes de segurança e é medido contra os concorrentes com uma thread ou um processo. O resultado é publicado como intermediário e não cumpre o marco. O mesmo vale para qualquer medição antes do fim do Types-5.
+Ao fim do [Types-3](plano.md#types-3-projetos-e-ferramentas) há um servidor de uma thread. Ele passa pelos mesmos testes de segurança e é medido contra o Express, com um processo, e contra o servidor mínimo, com uma thread. O resultado é publicado como intermediário e não cumpre o marco. O mesmo vale para qualquer medição antes do fim do Types-5.
+
+A medição contra o Axum e o Actix Web fica para a versão estável, por decisão do dono do projeto em 25 de dezembro de 2026, tomada antes de qualquer medição e não por causa de um resultado. As metas contra os dois não mudam, e sem ela o marco não é cumprido.

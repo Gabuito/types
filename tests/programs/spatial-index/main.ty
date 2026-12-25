@@ -41,7 +41,7 @@ function grow<T>(items: Placed<T>[], byX: boolean): Branch<T> | null {
   if (items.length === 0) {
     return null;
   }
-  const sorted = items.slice(0);
+  const sorted = [...items];
   if (byX) {
     sorted.sort((a, b) => a.place.x - b.place.x);
   } else {

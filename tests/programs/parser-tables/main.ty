@@ -330,7 +330,7 @@ function addTarget(ref targets: Map<usize, Item[]>, grammar: Grammar, production
   if (dot >= right.length) {
     return;
   }
-  const item: Item = { production, dot: dot + 1, ahead: ahead.slice(0) };
+  const item: Item = { production, dot: dot + 1, ahead: [...ahead] };
   const items = targets.get(right[dot]);
   if (items === null) {
     targets.set(right[dot], [item]);

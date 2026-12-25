@@ -89,6 +89,20 @@ for (const [what, load] of Object.entries(loads)) {
     for (const [how, text, expected] of forgotten) for (const [where, files] of Object.entries(place(text))) check(`${what}, ${name}, ${where}, ${how}`, files, expected);
   }
 }
+// A resposta de serve e de simulate, que também passa pela rede: o efeito dela é o de quem a chama.
+for (const [what, call] of Object.entries({
+  simulate: 'print(simulate("", {}, act).length);',
+  serve: 'try { const l = try listen({ port: 0 }); try serve(l, {}, act); } catch (e) { switch (e.kind) { case "NetFailed": break; } }',
+})) {
+  const module = `import { Request, Response, textResponse } from "std/http";\nexport function act(request: Request): Response uses time.read { return textResponse(200, \`\${now()}\${request.path}\`); }\n`.replace("import", `import { now } from "std/time";\nimport`);
+  const main = (uses: string) => `export function main(): void uses io.out, io.err, net.listen${uses} { ${call} }\n`;
+  const names = `import { listen, NetFailed } from "std/net";\nimport { serve, simulate } from "std/http";\n`;
+  for (const [how, uses, expected] of [["declarado", ", time.read", ""], ["sem declarar", "", /T0601/]] as const) {
+    const command = "check"; // serve não voltaria
+    check(`resposta de ${what}, em um arquivo, ${how}`, { "main.ty": names + module + main(uses) }, expected, command);
+    check(`resposta de ${what}, em outro módulo, ${how}`, { "main.ty": `${names}import { act } from "./lib.ty";\n${main(uses)}`, "lib.ty": module }, expected, command);
+  }
+}
 // O corpo de um teste. O que ele escreve não precisa ser declarado, então o efeito aqui é outro.
 for (const [what, load] of Object.entries(loads)) {
   const { imports, tried, ref } = load;

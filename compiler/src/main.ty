@@ -1,3 +1,4 @@
+import { replaceText, writeFile, writeText } from "std/fs";
 import {
   checkProgram,
   errorNumber,
@@ -159,7 +160,16 @@ import { parseModules, parseProgram } from "./parser.ty";
 import { PROJECT_FILE, Project, readProject } from "./project.ty";
 import { checkRaw } from "./raw.ty";
 import { MOST_REJECTIONS, dismiss, independent, keepRejection, takeRejection } from "./recover.ty";
-import { hasValue, isLikeSome, nearest, resultInside, standardWith } from "./repair.ty";
+import {
+  LEADING,
+  MADE_NAME,
+  Piece,
+  hasValue,
+  isLikeSome,
+  nearest,
+  resultInside,
+  standardWith,
+} from "./repair.ty";
 import {
   Capture,
   Case,
@@ -184,7 +194,6 @@ import {
   temporaryFile,
 } from "./system.ty";
 import { closing, survey } from "./types.ty";
-import { replaceText } from "std/fs";
 
 // ================================================================ messages
 
@@ -1022,6 +1031,16 @@ function sayArgument(ref m: Compiler, r: ref u8[], s: ref readonly u8[], kind: u
     sayErrors(ref m, ref r, s, value);
   } else if (kind === 117) { // u
     sayEffects(ref m, ref r, value);
+  } else if (kind === 118) { // v, the name of a type as that of a variable
+    const name = writtenAs(m, s, value);
+    const variable = name.slice(0, 1).toLowerCase() + name.slice(1);
+    const reserved = WORDS.slice(0, WORDS.indexOf(" alloc ") ?? 0);
+    say(ref m, ref r, ` ${reserved} `.includes(` ${variable} `) ? "it" : variable);
+  } else if (kind === 119) { // w
+    const length: u64 = m.arguments[at + 1];
+    for (let i: u64 = 0; i < length; i++) {
+      sayByte(ref m, ref r, s[value + i], true);
+    }
   } else if (kind === 114) { // r
     sayRange(ref m, ref r, value);
   } else if (kind === 99) { // c
@@ -1131,8 +1150,114 @@ function dividesAfter(s: ref readonly u8[], from: u64): boolean {
   return !words;
 }
 
+// How many bytes there are from the first comment right above this token, which starts a line, up to
+// it, or 0. A blank line separates the comments of something else.
+function commentsAbove(m: Compiler, s: ref readonly u8[], token: u64): u64 {
+  const until: u64 = m.tokens[token].pos;
+  const module = m.modules[fileOf(m.tokens[token].at)];
+  const isFirst: boolean = token === module.first;
+  let from: u64 = until;
+  while (from > 0 && s[from - 1] === 32) {
+    from--;
+  }
+  if (from === 0 || s[from - 1] !== 10) {
+    return 0;
+  }
+  let first: u64 = until;
+  let line: u64 = module.start; // where this line starts
+  let lines: u64 = 2; // ended since the last comment, or since the start of the file
+  let at: u64 = module.start;
+  if (!isFirst) { // a comment in the line of what comes before is not one of them
+    at = m.tokens[token - 1].pos + m.tokens[token - 1].len;
+    lines = 0;
+  }
+  while (at < from) {
+    if (s[at] === 47) {
+      if (lines > 1 || (lines === 1 && first === until)) {
+        first = line;
+      }
+      const isLine: boolean = s[at + 1] === 47;
+      at += isLine ? 2 : 4; // the shortest is /**/
+      while (isLine ? s[at] !== 10 : s[at - 1] !== 47 || s[at - 2] !== 42) {
+        at++;
+      }
+      lines = 0;
+    } else {
+      at++;
+      if (s[at - 1] === 10) {
+        lines++;
+        line = at;
+      }
+    }
+  }
+  return lines > 1 ? 0 : until - first;
+}
+
+const WITH_ERROR: string = "import { FileFailed, ";
+
+// A name for a type from the last of these tokens, or from all of them if the file already has a use
+// for it. "" if it has one for both. The names of the other corrections of the file count as uses.
+function madeName(ref m: Compiler, s: ref readonly u8[], tokens: readonly u64[]): string {
+  let name = "";
+  for (let i: usize = tokens.length; i > 0; i--) {
+    const token = m.tokens[tokens[i - 1]];
+    const part = pieceOf(s, token.pos, token.len);
+    name = part.slice(0, 1).toUpperCase() + part.slice(1) + name;
+    if (!isTaken(m, s, name, fileOf(token.at))) {
+      m.madeNames.push(`${fileOf(token.at)} ${name}`);
+      return name;
+    }
+  }
+  return "";
+}
+
+function isTaken(m: Compiler, s: ref readonly u8[], name: string, file: u64): boolean {
+  if (` ${WORDS}`.includes(` ${name} `)) {
+    return true;
+  }
+  if (m.madeNames.includes(`${file} ${name}`)) {
+    return true;
+  }
+  for (let token: u64 = m.modules[file].first; m.tokens[token].kind !== K_END; token++) {
+    const one = m.tokens[token];
+    if (
+      one.kind === K_NAME && one.len === u64(name.length) && pieceOf(s, one.pos, one.len) === name
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Between the tokens in these bytes there is a comment, in none of the pieces.
+function losesComment(
+  m: Compiler,
+  s: ref readonly u8[],
+  start: u64,
+  remove: u64,
+  pieces: Piece[],
+): boolean {
+  const end: u64 = m.tokens[start].pos + remove;
+  for (let token: u64 = start; m.tokens[token + 1].pos < end; token++) {
+    if (
+      !pieces.some((one) => one.first <= token && token < (one.until === 0 ? one.last : one.until))
+    ) {
+      for (
+        let pos: u64 = m.tokens[token].pos + m.tokens[token].len;
+        pos < m.tokens[token + 1].pos;
+        pos++
+      ) {
+        if (s[pos] > 32) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 // The correction of the error of the program, if it has one.
-function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
+function correctionOf(ref m: Compiler, s: ref readonly u8[]): Correction | null {
   const repair: u64 = m.repair;
   let remove: u64 = m.repairRemove;
   let at: u64 = m.repairAt === 0 ? m.rejectAt : m.repairAt;
@@ -1170,18 +1295,50 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
         insert = `import { ${name} } from "${module}";\n`;
       }
     }
+    const isMade: boolean = mended.pieces.some((one) => one.name === MADE_NAME);
+    const made = isMade ? madeName(ref m, s, mended.made) : "";
+    if (isMade && made === "") {
+      return null;
+    }
+    const above: u64 = mended.pieces.some((one) => one.name === LEADING)
+      ? commentsAbove(m, s, tokenAt(m, at))
+      : 0;
     const texts: string[] = [insert];
     for (const one of mended.pieces) {
       texts.push(one.text);
-      if (one.name !== 0) {
+      if (one.name === MADE_NAME) {
+        texts.push(made);
+      } else if (one.name === LEADING) {
+        texts.push(pieceOf(s, m.tokens[tokenAt(m, at)].pos - above, above));
+      } else if (one.name !== 0) {
         texts.push(writtenAs(m, s, one.name));
       }
       if (one.first !== 0) {
         const from: u64 = m.tokens[one.first].pos;
-        texts.push(pieceOf(s, from, m.tokens[one.last].pos + m.tokens[one.last].len - from));
+        const to: u64 = one.until !== 0
+          ? m.tokens[one.until].pos
+          : m.tokens[one.last].pos + m.tokens[one.last].len;
+        texts.push(pieceOf(s, from, to - from));
       }
     }
     insert = texts.join("");
+    if (insert.startsWith(WITH_ERROR)) { // the first of the file is enough
+      const known: string = `${fileOf(at)} ${WITH_ERROR}`;
+      if (m.madeNames.includes(known)) {
+        insert = "import { " + insert.slice(WITH_ERROR.length);
+      }
+      m.madeNames.push(known);
+    }
+    review = review || (remove > 0 && losesComment(m, s, tokenAt(m, at), remove, mended.pieces));
+    if (above > 0) {
+      const from: u64 = m.tokens[tokenAt(m, at)].pos - above;
+      let lines: u64 = 0;
+      for (let i: u64 = from; i < from + above; i++) {
+        lines += s[i] === 10 ? 1 : 0;
+      }
+      at = (at - (lines << LINE_SHIFT) - columnOf(at)) + 1;
+      remove += above;
+    }
     at = mended.after === 0 ? at : endOf(m, s, mended.after);
     if (
       mended.after !== 0 && dividesAfter(s, m.tokens[mended.after].pos + m.tokens[mended.after].len)
@@ -1213,20 +1370,36 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
   } else {
     insert = "ref ";
   }
+  if (insert.includes("\n") && hasReturns(m, s, fileOf(at))) {
+    insert = insert.replaceAll("\r\n", "\n").replaceAll("\n", "\r\n");
+  }
   return insert.length > usize(MAX_MESSAGE) * 2 ? null : { at, remove, insert, review, note };
+}
+
+// The first line of this file, from its first token on, ends with a carriage return.
+function hasReturns(m: Compiler, s: ref readonly u8[], file: u64): boolean {
+  let pos: u64 = m.tokens[startToken(m, file)].pos;
+  while (pos < u64(s.length) && s[pos] !== 10) {
+    pos++;
+  }
+  return pos < u64(s.length) && pos > 0 && s[pos - 1] === 13;
 }
 
 // Where its first token is.
 function startOfFile(m: Compiler, file: u64): u64 {
+  return m.tokens[startToken(m, file)].at;
+}
+
+function startToken(m: Compiler, file: u64): u64 {
   let token: u64 = m.first;
   while (fileOf(m.tokens[token].at) !== file) {
     token++;
   }
-  return m.tokens[token].at;
+  return token;
 }
 
 function sayRepair(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
-  const fix = correctionOf(m, s);
+  const fix = correctionOf(ref m, s);
   if (fix === null) {
     return;
   }
@@ -1323,7 +1496,7 @@ export function reportAll(
   if (list.length > MOST_REJECTIONS) {
     const left: usize = list.length - MOST_REJECTIONS;
     if (json) {
-      writeOutput(`{"more":${left}}\n`);
+      write(`{"more":${left}}\n`);
     } else {
       writeError(`types: ${left} more error${left === 1 ? "" : "s"}, not shown\n`);
     }
@@ -2321,7 +2494,7 @@ function overwrites(path: string, text: string): boolean uses fs.write {
     return true;
   } catch (e) {
     switch (e.kind) {
-      case "WriteFailed":
+      case "FileFailed":
         return false;
     }
   }
@@ -2474,7 +2647,7 @@ function faultsOf(
     m.pos = 0;
     sayMessage(ref m, ref r, s, false);
     const text = withoutLines(pieceOf(r, 0, m.pos));
-    const fix = correctionOf(m, s);
+    const fix = correctionOf(ref m, s);
     const f = one.func;
     let change: Change | null = null;
     if (fix !== null && !fix.review) {
@@ -2602,7 +2775,7 @@ function isSameFault(one: Fault, other: Fault): boolean {
 export function apart(faults: Fault[]): Fault[] {
   const kept: Fault[] = [];
   let before: Change | null = null;
-  for (const one of faults.slice(0).sort((a, b) => inOrder(a.change!, b.change!))) {
+  for (const one of [...faults].sort((a, b) => inOrder(a.change!, b.change!))) {
     const change = one.change!;
     if (
       before === null
@@ -2788,7 +2961,7 @@ function execute(
       try writeFile(output, image, true);
     } catch (e) {
       switch (e.kind) {
-        case "WriteFailed":
+        case "FileFailed":
           fileError("write", output);
           return 2;
       }
@@ -2993,7 +3166,7 @@ function runTests(
       case "ReadFailed":
         fileError("read", named);
         return 2;
-      case "WriteFailed":
+      case "FileFailed":
         fileError("write", named);
         return 2;
       case "RunFailed":

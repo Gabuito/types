@@ -347,6 +347,29 @@ await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, as
   put("comentarios.ty", remarks);
   expect("um comentário acima não quebra a linha de baixo", await run("format", "comentarios.ty"), 0, "", /^$/);
   differ("comando", "um comentário acima não quebra a linha de baixo", remarks, get("comentarios.ty"));
+  // O que vem depois de um comentário de várias linhas também precisa caber, com ou sem outro comentário mais adiante.
+  const first = 'type A =\n  { readonly kind: "ok"; /* a\n */ readonly value: u32 }\n';
+  for (const [name, text] of [
+    ["sem", `${first}  | { readonly kind: "failed"; readonly explanation: string; readonly more: string };\n`],
+    ["com", `${first}  | {\n    readonly kind: "failed";\n    // b\n    readonly explanation: string;\n    readonly more: string\n  };\n`],
+  ] as const) {
+    put("uniao.ty", text.replaceAll(/\n +(?=[|{])/g, " "));
+    expect(`união ${name} outro comentário`, await run("format", "uniao.ty"), 0, "uniao.ty\n", /^$/);
+    differ("comando", `união ${name} outro comentário`, text, get("uniao.ty"));
+  }
+  // Em pack, um comentário que acaba a linha não troca de lugar com o `;` ou o `)` que vem depois.
+  for (const [name, inside, small] of [
+    ["for", "  for ( //\n    ;;\n    f()\n  ) {\n    f();\n  }\n", "for(//\n;;f()){\nf();\n}\n"],
+    ["função no fim", "  g(\n    () => 1, // c\n  );\n", "g(()=>1// c\n);\n"],
+  ] as const) {
+    const text = `function f(): void {\n${inside}}\n`;
+    put("resto.ty", text);
+    expect(`${name}: já no estilo`, await run("format", "resto.ty"), 0, "", /^$/);
+    expect(`${name}: pack`, await run("pack", "resto.ty"), 0, `function f():void{\n${small}}\n`, /^$/);
+    put("resto.ty", `function f():void{\n${small}}\n`);
+    expect(`${name}: de volta`, await run("format", "resto.ty"), 0, "resto.ty\n", /^$/);
+    differ("comando", `${name}: de volta`, text, get("resto.ty"));
+  }
   expect("pack", await run("pack", "src/dentro/a.ty"), 0, "export function f():u32{\nreturn 1;\n}\n", /^$/);
   expect("arquivo que não existe", await run("format", "src/pronto.ty", "nada.ty"), 2, "", /^types: cannot read nada\.ty\n$/);
   for (const args of [["pack"], ["pack", "a.ty", "b.ty"], ["pack", "a.ty", "--check"], ["view", "a.ty"], ["format", "--json"]]) expect(args.join(" "), await run(...args), 2, "", /^types check /);

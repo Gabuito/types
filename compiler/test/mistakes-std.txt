@@ -177,3 +177,15 @@ export function main(): void uses io.out { print(name("right")); }
 function same(a: u32): u32 { return a; }
 export function main(): void uses io.out { const b: u32[] = [2]; print(same(§‹ref ¦›(b)[0])); }
 --- 2
+=== T0302 review o índice de um vetor, sem entries
+export function main(): void uses io.out {
+  const names: string[] = ["a", "b"];
+  for (const [§i, name] of names‹¦.entries()›) { print(`${i}${name}`); }
+}
+--- 0a,1b
+=== T0311 fix entries em um Map
+export function main(): void uses io.out {
+  const ages = new Map<string, u32>(); ages.set("a", 1);
+  for (const [name, age] of ages‹.§entries()¦›) { print(`${name}${age}`); }
+}
+--- a1

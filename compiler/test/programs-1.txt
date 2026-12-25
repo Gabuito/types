@@ -612,7 +612,7 @@ function id(p: P): P { return p; }
 function g(ref p: P): void { p.age = 1; }
 function gl(ref p: P[]): void { p.pop(); }
 function good29(p: P, l: P[], t: N): void { const box: P[] = [p]; box.push(id(p)); box.reverse(); box[0] = p; box.pop(); }
-function good30(p: P, l: P[], t: N): void { const c = l.slice(0); c.push(p); c.reverse(); gl(ref c); }
+function good30(p: P, l: P[], t: N): void { const c = [...l]; c.push(p); c.reverse(); gl(ref c); }
 function good31(p: P, l: P[], t: N): void { const q: P[] = []; for (const x of l) { if (x.age > 3) { q.push(x); } } q.reverse(); q.fill(p); }
 function good32(p: P, l: P[], t: N): void { const h: H = { items: [p], other: p, name: "" }; h.items.push(p); h.other = id(p); h.items = []; h.name = p.name; }
 function good33(p: P, l: P[], t: N): void { const x: P = { age: 1, home: { city: p.name }, name: p.name }; x.home.city = "a"; x.name = "b"; x.age = p.age; }
@@ -621,7 +621,7 @@ function good35(p: P, l: P[], t: N): void { const n: N = { kids: [t], up: null }
 function good36(p: P, l: P[], t: N): void { const s: string[] = []; s.push(p.name); s[0] = "a"; const u: string[][] = [[p.name]]; u[0][0] = "b"; }
 function good37(p: P, l: P[], t: N): void { const n: u8[] = [p.age]; n[0] = 1; const m: u8[][] = [n]; m[0][0]++; m[0] = [p.age]; }
 function good38(p: P, l: P[], t: N): void { const q: P[][] = [l]; q.push([p]); q[0] = []; }
-function good39(p: P, l: P[], t: N): void { const q: P[][] = [l.slice(0)]; q[0].push(p); }
+function good39(p: P, l: P[], t: N): void { const q: P[][] = [[...l]]; q[0].push(p); }
 function good40(p: P, l: P[], t: N): void { const a: P[] = []; const b: P[][] = [a]; b[0].push(p); }
 function adults(people: P[]): P[] { const found: P[] = []; for (const x of people) { if (x.age >= 18) { found.push(x); } } found.reverse(); return found; }
 interface Group { owner: P; items: P[]; names: string[]; }

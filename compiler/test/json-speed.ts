@@ -34,6 +34,7 @@ save("grafo", () => [
 ][random(3)]!());
 
 writeFileSync(join(folder, "main.ty"), `import { parseJson, stringifyJson } from "std/json";
+import { readText } from "std/fs";
 import { elapsed } from "std/time";
 interface Owner { id: u32; email: string; }
 interface Person { id: u32; name: string; active: boolean; score: f64; tags: string[]; owner: Owner; note?: string; }
@@ -53,7 +54,7 @@ function go<T extends Json>(name: string): void uses io.out, fs.read, time.read 
     }
   } catch (e) {
     switch (e.kind) {
-      case "ReadFailed": case "InvalidJson": case "JsonFailed": print("falhou"); break;
+      case "FileFailed": case "InvalidJson": case "JsonFailed": print("falhou"); break;
     }
   }
 }

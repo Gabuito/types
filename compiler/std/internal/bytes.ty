@@ -138,9 +138,11 @@ export function hasZero(text: string): boolean {
 }
 
 // ---------------------------------------------------------------- failures
-// What the system functions return when they fail: one of these, which no size or handle can be.
+// What the system functions return when they fail: one of these, which no size or handle can be. The
+// number that the system gave to the error, if it came from there, goes in the 32 bits before the
+// last four, so it is never compared with `===`.
 
-export const FAILURES: u64 = 0xfffffffffffffff0; // the lowest one
+const FAILURES: u64 = 0xfffffff000000000; // the lowest one
 export const NOT_FOUND: u64 = 0xfffffffffffffff0;
 export const DENIED: u64 = 0xfffffffffffffff1;
 export const EXISTS: u64 = 0xfffffffffffffff2;
@@ -152,9 +154,42 @@ export const INVALID_PATH: u64 = 0xfffffffffffffff7;
 export const OTHER: u64 = 0xfffffffffffffff8;
 export const TIMED_OUT: u64 = 0xfffffffffffffff9; // these two, only when another program runs
 export const TOO_LONG: u64 = 0xfffffffffffffffa;
+export const OUTSIDE: u64 = 0xfffffffffffffffb; // only from openInside
+// These, only on the network, where TIMED_OUT, DENIED and OTHER can come too.
+export const NO_NAME: u64 = 0xfffffffffffffffb;
+export const REFUSED: u64 = 0xfffffffffffffffc;
+export const UNREACHABLE: u64 = 0xfffffffffffffffd;
+export const IN_USE: u64 = 0xfffffffffffffffe;
+export const CLOSED: u64 = 0xffffffffffffffff;
+export const NOT_YET: u64 = 0xfffffffffffffff0; // there is nothing to read, or no room to write
 
 export function failed(result: u64): boolean {
   return result >= FAILURES;
+}
+
+// It failed in this way, whatever number the system gave to it.
+export function isFailure(result: u64, kind: u64): boolean {
+  return failed(result) && (result & 15) === (kind & 15);
+}
+
+// Which of the failures it is, from 0 on.
+export function kindOf(failure: u64): usize {
+  return usize(failure & 15);
+}
+
+// This failure, with the number of the system.
+export function withCode(kind: u64, code: u64): u64 {
+  return kind - (code & 0xffffffff) * 16;
+}
+
+// Another failure with the same number.
+export function asKind(failure: u64, kind: u64): u64 {
+  return withCode(kind, u64(systemCodeOf(failure)));
+}
+
+// The number of the system, or 0 if the error did not come from there.
+export function systemCodeOf(failure: u64): u32 {
+  return u32((0xffffffffffffffff - failure) / 16);
 }
 
 // ---------------------------------------------------------------- files

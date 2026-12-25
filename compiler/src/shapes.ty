@@ -159,6 +159,7 @@ export interface Func {
   wanted: boolean; // library: the program reaches it
   misuses: boolean; // library: it can say that its arguments are wrong
   imports: u64; // library: the functions of Windows that it calls by itself, one bit each
+  network: u64; // the same, from the bit 64 on
   first: u64; // first token, and the one after the type of the result
   last: u64;
   managed: boolean; // its body needs managed memory
@@ -231,6 +232,7 @@ export function blankFunc(): Func {
     wanted: false,
     misuses: false,
     imports: 0,
+    network: 0,
     first: 0,
     last: 0,
     managed: false,
@@ -826,6 +828,7 @@ export interface Compiler {
   inTry: u64;
   inLoop: u64;
   inSwitch: u64;
+  walked: Node | null; // the last a.entries() after of that became a
   used: u64; // flow: own variables already consumed, one bit each
   freed: u64; // those consumed by free, to tell the errors apart
   reached: u64; // 1 if the path can be reached
@@ -890,10 +893,12 @@ export interface Compiler {
   templates: u64; // how many are open
   managedAt: u64; // offset of the managed part of the runtime
   checked: boolean; // generating the inside of checked
+  wraps: boolean; // generating an operation of which only the low bits matter
   codeEnd: u64; // size of the text. The constants of the program start in the next page
   readOnlyAt: u64;
   powersAt: u64; // offset of the powers of ten, or 0
   imports: u64; // the functions of Windows that the program uses, one bit each
+  network: u64; // the same, from the bit 64 on
   repair: u64; // how to correct the error, one of REPAIR_...
   repairRemove: u64; // how many bytes the correction takes away
   repairAt: u64; // where it is, or 0 = at the error
@@ -925,6 +930,7 @@ export interface Compiler {
   mentions: Map<u64, boolean>; // those positions, and if it is there as a value
   repairName: u64; // of the function to call in the correction
   mend: Mend | null; // the correction, if repair is REPAIR_MEND
+  madeNames: string[]; // the names that corrections gave to types, each after the number of its file
   hole: u64; // type of what a call still has to find
   instances: u64; // how many functions were made from generic ones
   sameErrors: boolean; // two errors have the same name, in different files
@@ -1013,6 +1019,7 @@ export function blankCompiler(): Compiler {
     inTry: 0,
     inLoop: 0,
     inSwitch: 0,
+    walked: null,
     used: 0,
     freed: 0,
     reached: 0,
@@ -1077,10 +1084,12 @@ export function blankCompiler(): Compiler {
     templates: 0,
     managedAt: 0,
     checked: false,
+    wraps: false,
     codeEnd: 0,
     readOnlyAt: 0,
     powersAt: 0,
     imports: 0,
+    network: 0,
     repair: 0,
     repairRemove: 0,
     repairAt: 0,
@@ -1112,6 +1121,7 @@ export function blankCompiler(): Compiler {
     mentions: new Map<u64, boolean>(),
     repairName: 0,
     mend: null,
+    madeNames: [],
     hole: 0,
     instances: 0,
     sameErrors: false,

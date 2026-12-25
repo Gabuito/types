@@ -3,7 +3,7 @@
 // Uso: node compiler/test/std.ts [--wine] [--work PASTA] [--partial]
 // No Linux, também força a falhar cada chamada ao sistema, uma por vez, com o strace. Sem ele, ou no Windows, essa
 // parte é declarada como não feita. Sem --partial, isso no Linux é uma falha.
-import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { userInfo } from "node:os";
@@ -30,10 +30,10 @@ const holds = (name: string, value: boolean, shown: unknown) => expect(name, val
 const built = run([compiler, "build", join(import.meta.dirname, "std.ty"), "-o", program, "--target", target, "--debug-alloc"]);
 if (built.exit !== 0) throw new Error(`não compilou: ${built.stderr}`);
 
-type Options = { before?: string[]; variables?: Record<string, string> };
-function start(commands: string[], { before = [], variables = {} }: Options = {}) {
+type Options = { before?: string[]; variables?: Record<string, string>; file?: string };
+function start(commands: string[], { before = [], variables = {}, file = program }: Options = {}) {
   const extra = Object.entries(variables).map(([name, value]) => `${name}=${value}`);
-  const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", ...extra, wine.loader, program, ...commands] : [...before, program, ...commands];
+  const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", ...extra, wine.loader, file, ...commands] : [...before, file, ...commands];
   return run(command, "", { timeoutMs: 120_000, cwd: place, env: variables });
 }
 // As linhas que o programa escreveu. Todo recurso e toda memória foram soltos.
@@ -90,6 +90,52 @@ check("linha e bytes", "both::linhas", "um|doi|s três");
 check("desistir do que não foi entregue", "giveup::f::abc", "0");
 expect("limite zero", start(["zero::linhas"]).exit, 101);
 holds("defeito no programa, não em std", /^defect D0008 invalid_argument at .*std\.ty:\d+:\d+\n/.test(start(["zero::linhas"]).stderr), start(["zero::linhas"]).stderr);
+
+// ---------------------------------------------------------------- arquivos inteiros
+
+for (const count of [0, 1, 5000, 20_000]) {
+  const wanted = lines(count);
+  for (const how of ["whole", "data", "program"]) {
+    check("gravar inteiro", `${how}::g::#${count}`, "ok");
+    expect(`${how}: ${count} linhas gravadas`, text("g") === wanted, true);
+  }
+  expect(`${count} linhas lidas`, start(["text::g"]).stdout, `${wanted}\n`);
+  for (const size of new Set([0, 3, wanted.length, wanted.length + 5])) {
+    const got = start([`part::g::${size}`]).stdout;
+    expect(`${count} linhas em ${size} bytes`, got, `${wanted.length}|${wanted.slice(0, size)}${"\0".repeat(Math.max(0, size - wanted.length))}\n`);
+  }
+}
+for (const how of ["text", "part"]) {
+  check("ausente", `${how}::nada`, "falhou: notFound");
+  check("pasta", `${how}::.`, "falhou: notFile");
+  check("sem nome", `${how}::`, "falhou: invalidPath");
+}
+for (const how of ["whole", "data", "program"]) {
+  check("pasta ausente", `${how}::nada/x::a`, "falhou: notFound");
+  check("em uma pasta", `${how}::.::a`, "falhou: notFile");
+  check("sem nome", `${how}::::a`, "falhou: invalidPath");
+}
+if (!windows) {
+  const mode = (name: string) => statSync(at(name)).mode & 0o777;
+  rmSync(at("g"));
+  check("sem permissão de execução", "whole::g::a", "ok");
+  expect("modo do comum", mode("g") & 0o111, 0);
+  chmodSync(at("g"), 0o640);
+  check("um que já existe", "program::g::a", "ok");
+  expect("quem lê também executa", mode("g"), 0o750);
+  check("escrever não tira", "whole::g::b", "ok");
+  expect("fica como estava", mode("g"), 0o750);
+  // Um programa em execução dá lugar ao novo, com o mesmo nome, e segue até o fim.
+  copyFileSync("/bin/sleep", at("dorme"));
+  chmodSync(at("dorme"), 0o755);
+  const asleep = spawn(at("dorme"), ["30"]);
+  for (const how of ["whole", "program"]) check("sobre um que roda", `${how}::dorme::novo`, "ok");
+  expect("o novo", text("dorme"), "novo");
+  expect("o antigo segue", asleep.exitCode, null);
+  asleep.kill();
+  // O tamanho de um arquivo do sistema é 0.
+  holds("do sistema", start(["text::/proc/self/status"]).stdout.startsWith("Name:"), "");
+}
 
 // ---------------------------------------------------------------- caminhos e motivos
 
@@ -170,6 +216,20 @@ holds("estado de uma pasta", said(["stat::p"])[0]!.startsWith("directory 0 "), s
 check("estado de um ausente", "stat::nada", "null");
 check("estado abaixo de um arquivo", "stat::c/x", "null");
 check("caminho do sistema", "system::a\\b/c", windows ? "a/b/c" : "a\\b/c");
+
+// ---------------------------------------------------------------- o número do sistema em cada falha
+
+{
+  // O que o sistema disse, ou 0 no que std recusa sozinho. O segundo é o do Windows.
+  const codes: [string, string, number, number][] = [
+    ["get::nada", "notFound", 2, 2], ["put::nada/x::a", "notFound", 2, 3], ["get::", "invalidPath", 0, 0], ["nul::a", "invalidPath", 0, 0], ["new::c::y", "exists", 17, 80],
+    ["get::.", "notFile", 0, 5], ["put::.::a", "notFile", 21, 5], ["make::c", "exists", 17, 183], ["remove::p", "notEmpty", 39, 145], ["remove::nada", "notFound", 2, 2],
+    ["list::c", "notDirectory", 20, 0], ["list::nada", "notFound", 2, 2], ["rename::p::c", "notDirectory", 17, 183], ["rename::c::p", "notFile", 21, 5], ["rename::nada::x", "notFound", 2, 2],
+    ["replace::p::a", "notFile", 0, 0], ["replace::nada/x::a", "notFound", 2, 3],
+  ];
+  const shown = said(codes.map(([command]) => command), { variables: { TYPES_CODE: "1" } });
+  codes.forEach(([command, reason, linux, other], i) => expect(`número do sistema: ${command}`, shown[i]?.replace(/ em .*/s, ""), `falhou: ${reason}/${windows ? other : linux}`));
+}
 
 // ---------------------------------------------------------------- replaceText
 
@@ -313,6 +373,8 @@ if (!windows) {
   check("disco cheio, muito texto", "put::/dev/full::#20000", "falhou: full");
   expect("tratar a falha de closeFile", said(["finish::/dev/full::a", "finish::/dev/null::a"]), ["false", "true"]);
   check("tentar de novo no disco cheio", "again::/dev/full::a", "3");
+  check("o que não coube falha sempre", "broken::/dev/full::a,flush,b,flush,sync", "ok full/28 full/28 full/28 full/28 full/28");
+  check("também o que não passa pela memória", "broken::/dev/full::#20000,a,sync", "full/28 full/28 full/28 full/28");
   check("gravar em um dispositivo", "put::/dev/null::#20000", "ok");
   check("sync em um dispositivo", "pieces::/dev/null::a", "0");
   run(["mkfifo", at("cano")]);
@@ -369,6 +431,24 @@ if (!windows) {
   doors.forEach((door, i) => chmodSync(door, modes[i]!));
 }
 
+// ---------------------------------------------------------------- o que o Windows não grava
+
+if (windows) {
+  // O mesmo programa, em que o nome de FlushFileBuffers dá lugar ao de ResetEvent, que recusa um arquivo: todo sync
+  // falha, com o número 6, e todo o resto daria certo.
+  const bytes = readFileSync(program);
+  const from = bytes.indexOf("FlushFileBuffers\0", 0, "latin1");
+  expect("um só nome a trocar", [from > 0, bytes.indexOf("FlushFileBuffers\0", from + 1, "latin1")], [true, -1]);
+  bytes.write("ResetEvent\0\0\0\0\0\0", from, "latin1");
+  const other = join(folder, `sem-sync${exe}`);
+  writeFileSync(other, bytes);
+  const [one = "", two = ""] = said(["broken::x::a,flush,b", "broken::x::a,sync,b,flush,sync"], { file: other });
+  expect("um sync que falha", [one, two, text("x")], ["ok ok ok ok", "ok other/6 other/6 other/6 other/6 other/6", "a"]);
+  check("trocar sem gravar no disco não troca", "put::novo::velho", "ok");
+  expect("a troca falha", said(["replace::novo::outro"], { file: other, variables: { TYPES_CODE: "1" } }), ["falhou: other/6"]);
+  expect("e o antigo continua", [text("novo"), leftovers()], ["velho", []]);
+}
+
 // ---------------------------------------------------------------- um arquivo por volta
 
 const many = windows ? 20_000 : 1_000_000;
@@ -402,7 +482,18 @@ if (windows || run(["strace", "-V"], "").exit !== 0) {
   if (!windows && !process.argv.includes("--partial")) failures++;
 } else {
   let forced = 0;
-  for (const command of ["put::x::#9000", "finish::x::a", "new::y::a", "append::x::a", "pieces::x::#3", "giveup::x::#9000", "again::x::a", "get::x::100000", "lines::x", "both::x", "many::x::3", "replace::x::#9000", "replace::y::a", "stat::x", "list::.", "make::m/n/o", "remove::x", "rename::x::y"]) {
+  // Depois de um sync que falha, o Linux diz que o seguinte deu certo, sem que o texto esteja no disco.
+  const words = ["a", "sync", "b", "flush", "sync"];
+  for (const [call, error, wanted, left] of [["fsync", "EIO", "other/5", "a"], ["fsync", "ENOSPC", "full/28", "a"], ["fsync", "EDQUOT", "full/122", "a"], ["write", "EIO", "other/5", ""], ["write", "ENOSPC", "full/28", ""]] as const) {
+    fresh();
+    const result = traced([`broken::x::${words.join(",")}`], "-e", `inject=${call}:error=${error}:when=1`);
+    expect(`${call} com ${error} uma só vez`, [result.stdout, text("x")], [`ok ${Array(5).fill(wanted).join(" ")}\n`, left]);
+    const calls = readFileSync(log, "utf8").split("\n").filter((line) => /^(write\([^12]|fsync)/.test(line)).length;
+    expect(`${call} com ${error}: nada é tentado de novo`, calls, call === "write" ? 1 : 2);
+  }
+  expect("sync onde não há disco", traced(["broken::/dev/null::a,sync,b"]).stdout, "ok ok ok ok\n");
+  expect("free não diz nada", traced(["again::x::a"], "-e", "inject=write:error=EIO:when=1").stdout, "3\n");
+  for (const command of ["put::x::#9000", "finish::x::a", "new::y::a", "append::x::a", "pieces::x::#3", "giveup::x::#9000", "again::x::a", "get::x::100000", "lines::x", "both::x", "many::x::3", "replace::x::#9000", "replace::y::a", "stat::x", "list::.", "make::m/n/o", "remove::x", "rename::x::y", "text::x", "part::x::9999", "whole::x::#9000", "data::x::a", "program::x::a"]) {
     const prepare = () => {
       fresh();
       writeFileSync(at("x"), lines(9000));
@@ -433,8 +524,8 @@ if (windows || run(["strace", "-V"], "").exit !== 0) {
       }
       expect(`${name}: fim`, [result.exit, /^alloc live=0 /.test(result.stderr) || result.stderr], [0, true]);
       // fchmod e o resto dizem a falha; giveup e again a contam, e free fecha sem dizer nada.
-      const quiet = (command.startsWith("giveup") || command.startsWith("many") || command.startsWith("get") || command.startsWith("lines") || command.startsWith("both")) && call === "close";
-      const counted = command.startsWith("again") ? (call === "write" ? "1\n" : "0\n") : command.startsWith("finish") && "false\n";
+      const quiet = (command.startsWith("giveup") || command.startsWith("many") || command.startsWith("get") || command.startsWith("lines") || command.startsWith("both") || command.startsWith("text") || command.startsWith("part")) && call === "close";
+      const counted = command.startsWith("again") ? (call === "write" ? `${4 - count}\n` : "0\n") : command.startsWith("finish") && "false\n";
       if (!quiet && !(command.startsWith("list") && call === "close") && !(call === "readlink")) expect(`${name}: dito`, result.stdout.replace(/ em m(\/n)?\n/, "\n"), counted && call !== "open" ? counted : "falhou: other\n");
       if (command.startsWith("replace") && call !== "unlink") {
         expect(`${name}: temporários`, leftovers(), []);

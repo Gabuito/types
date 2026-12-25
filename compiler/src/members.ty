@@ -1,3 +1,4 @@
+import { tellForEach, tellSlice } from "./leaving.ty";
 import { caseOfObject, checkCaseField, isTag } from "./cases.ty";
 import {
   checkArguments,
@@ -65,24 +66,27 @@ import {
   E_STRING,
   KEYWORD,
   KW_FALSE,
-  KW_NUMBER,
   KW_TRUE,
   K_FLOAT,
   K_HEAD,
   K_NAME,
   LIMITED_NULLABLE,
-  L_ADD,
   L_APPEND,
   L_ARGS,
   L_CALL,
   L_CALL_LONG,
   L_COMPARE,
   L_COMPARE_FLOAT,
+  L_CONNECTION_FINISH,
+  L_CONNECTION_PEER,
+  L_CONNECTION_READ,
+  L_CONNECTION_WRITE,
   L_COPY,
   L_ENVIRONMENT,
   L_EXHAUSTED,
   L_FAILURE,
   L_FIND,
+  L_FLUSH,
   L_FROM_BITS,
   L_HASH_NUMBER,
   L_HASH_TEXT,
@@ -98,13 +102,15 @@ import {
   L_JOIN,
   L_KEYS,
   L_KEY_BITS,
+  L_LISTENER_ACCEPT,
+  L_LISTENER_PORT,
   L_MAP,
   L_MAP_GET,
   L_MAP_KEYS,
   L_MISUSE,
-  L_MULTIPLY,
   L_MULTIPLY_HIGH,
   L_NO_RANDOM,
+  L_ON_STOP,
   L_PAD_START,
   L_PARSE_F64,
   L_PARSE_I8,
@@ -133,6 +139,7 @@ import {
   L_SORT_TEXTS,
   L_SPLIT,
   L_STARTS_WITH,
+  L_STOPS,
   L_TABLE,
   L_TEXT,
   L_TEXT_FLOAT,
@@ -163,6 +170,7 @@ import {
   S_FIELD,
   TY_ANYTHING,
   TY_BOOLEAN,
+  TY_CONNECTION,
   TY_ELEMENT,
   TY_EXIT,
   TY_F64,
@@ -170,6 +178,7 @@ import {
   TY_FILE_WRITER,
   TY_I64,
   TY_I8,
+  TY_LISTENER,
   TY_READONLY,
   TY_STRING,
   TY_U64,
@@ -178,14 +187,18 @@ import {
   TY_VOID,
   USES_IN,
   W_ABS,
+  W_ACCEPT,
   W_ADD,
   W_ARGS,
   W_BITS_OF,
   W_COMPARE,
   W_ENDS_WITH,
+  W_ENTRIES,
   W_FILL,
   W_FIND,
+  W_FINISH,
   W_FLUSH,
+  W_FOR_EACH,
   W_GET,
   W_INCLUDES,
   W_INDEX_OF,
@@ -197,11 +210,14 @@ import {
   W_MATH,
   W_MAX,
   W_MIN,
+  W_NUMBER,
   W_OF,
   W_PAD_END,
   W_PAD_START,
   W_PARSE,
+  W_PEER,
   W_POP,
+  W_PORT,
   W_PRINT,
   W_PROTOTYPE,
   W_PUSH,
@@ -701,7 +717,8 @@ function spreadElement(ref m: Compiler, value: Node | null, type: u64): u64 thro
   return elementOf(m, type);
 }
 
-// [...a, x, ...b] becomes #append(#append([...], a), [x]) and so on, in the order of the source.
+// [...a, x, ...b] becomes #append(#append(a.slice(0), [x]), b) and so on, in the order of the
+// source: a copy with the right size is one allocation, and what comes before a starts with [].
 function joinArrays(
   ref m: Compiler,
   ref n: Node,
@@ -709,8 +726,15 @@ function joinArrays(
   type: u64,
 ): void throws Rejected | Limit {
   let part: Node | null = n.first;
-  let whole: Node | null = try madeArray(ref m, n, type);
-  part = takeValues(ref m, ref whole, ref part);
+  let whole: Node | null = null;
+  if (part !== null && part.flag !== 0) {
+    const source = part.first!;
+    whole = try copyArray(ref m, n, source, element, type);
+    part = part.next;
+  } else {
+    whole = try madeArray(ref m, n, type);
+    part = takeValues(ref m, ref whole, ref part);
+  }
   while (part !== null) {
     let more: Node | null = null;
     if (part.flag !== 0) {
@@ -741,6 +765,27 @@ function joinArrays(
   }
   const whole2 = whole!;
   become(ref m, ref n, ref whole2);
+}
+
+// source.slice(0)
+function copyArray(
+  ref m: Compiler,
+  n: Node,
+  source: Node,
+  element: u64,
+  type: u64,
+): Node throws Limit {
+  const call = try made(ref m, n, E_CALL, type);
+  const first = try made(ref m, n, S_EXPRESSION, 0);
+  first.first = source;
+  call.first = first;
+  call.flag = 1;
+  try becomeCall(ref m, ref call, L_SLICE_ARRAY);
+  for (const value of [0, 0xffffffffffffffff, sizeShift(element)]) {
+    const argument = try madeNumber(ref m, n, value, TY_USIZE);
+    try addArgument(ref m, ref call, ref argument);
+  }
+  return call;
 }
 
 function madeArray(ref m: Compiler, n: Node, type: u64): Node throws Limit {
@@ -1006,6 +1051,16 @@ function resourceMethod(type: u64, name: u64): u64 {
       : name === W_SYNC ? L_WRITER_SYNC
       : 0;
   }
+  if (resource === TY_LISTENER) {
+    return name === W_ACCEPT ? L_LISTENER_ACCEPT : name === W_PORT ? L_LISTENER_PORT : 0;
+  }
+  if (resource === TY_CONNECTION) {
+    return name === W_READ ? L_CONNECTION_READ
+      : name === W_WRITE ? L_CONNECTION_WRITE
+      : name === W_FINISH ? L_CONNECTION_FINISH
+      : name === W_PEER ? L_CONNECTION_PEER
+      : 0;
+  }
   return 0;
 }
 
@@ -1178,8 +1233,30 @@ function checkArrayMethod(
   const name: u64 = n.value;
   const a = n.first;
   const element: u64 = elementOf(m, type);
+  if (name === W_FOR_EACH) {
+    tellForEach(ref m, n);
+  } else if (name === W_SLICE) {
+    tellSlice(ref m, n);
+  }
   const shift: u64 = sizeShift(element);
   const sorts: boolean = name === W_SORT && n.second === null;
+  if (name === W_ENTRIES) {
+    if (n.mark === 0) {
+      try rejectNode(
+        ref m,
+        302,
+        n,
+        "%1n makes no value: it only comes after `of`, as in `for (const [i, x] of a.entries())`",
+        0,
+        0,
+      );
+    }
+    try checkValues(ref m, ref n, 0, 0, 0, 0);
+    const array = a!;
+    become(ref m, ref n, ref array);
+    m.walked = n;
+    return type;
+  }
   if (
     (name === W_POP || name === W_SHIFT || name === W_FIND)
     && !isLinear(element)
@@ -1385,7 +1462,7 @@ export function predefined(ref m: Compiler, call: Node): u64 throws Rejected {
   if (find(m, name) !== null) {
     return 0;
   }
-  if (name >= W_READ_ALL && name <= W_WRITE_TEXT) {
+  if (name === W_READ_ALL || name === W_READ_LINE) {
     return name - W_READ_ALL + L_READ_ALL;
   }
   if (name === W_ARGS) {
@@ -1435,9 +1512,7 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_TEXT_OF, text, TY_READONLY | TY_U8);
   try managedFunction(ref m, L_TEXT_SIGNED, text, TY_I64);
   try managedFunction(ref m, L_TEXT_UNSIGNED, text, word);
-  try managedFunction(ref m, L_MULTIPLY, word, word | word << 8);
   try managedFunction(ref m, L_MULTIPLY_HIGH, word, word | word << 8);
-  try managedFunction(ref m, L_ADD, word, word | word << 8);
   try managedFunction(ref m, L_FROM_BITS, TY_F64, word);
   try managedFunction(ref m, L_POWER, word, word);
   try managedFunction(ref m, L_INDEX_OF_NUMBER, where, all | all << 8 | word << 16);
@@ -1466,6 +1541,9 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_NO_RANDOM, TY_VOID, 0);
   try managedFunction(ref m, L_PLAIN, size, text | size << 8);
   try managedFunction(ref m, L_REPORT, TY_VOID, word | text << 8);
+  try managedFunction(ref m, L_FLUSH, TY_VOID, 0);
+  try managedFunction(ref m, L_ON_STOP, word, word);
+  try managedFunction(ref m, L_STOPS, word, 0);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;
@@ -1528,11 +1606,13 @@ export function askTokens(ref m: Compiler, ref needs: Needs, first: u64, last: u
       }
       if (name === W_ARGS) {
         ask(ref needs, L_ARGS);
+      } else if (name === W_NUMBER) { // a mistake, which goes on as f64
+        needs.floats = true;
       } else if (name === W_OF) {
         needs.loops = true;
       } else if (name === W_PRINT || name === W_WRITE || name === W_WRITE_ERROR) {
         needs.texts = true;
-      } else if (name >= W_READ_ALL && name <= W_WRITE_TEXT) {
+      } else if (name === W_READ_ALL || name === W_READ_LINE) {
         ask(ref needs, name - W_READ_ALL + L_READ_ALL);
       } else if (name === W_PARSE) {
         askAll(ref needs, L_PARSE_I8, L_PARSE_USIZE);
@@ -1549,7 +1629,7 @@ export function askTokens(ref m: Compiler, ref needs: Needs, first: u64, last: u
       }
     } else if (kind === K_HEAD) {
       needs.texts = true;
-    } else if (kind === K_FLOAT || kind === KEYWORD + TY_F64 || kind === KW_NUMBER) {
+    } else if (kind === K_FLOAT || kind === KEYWORD + TY_F64) {
       needs.floats = true;
     } else if (kind === P_SPREAD) {
       ask(ref needs, L_APPEND);
@@ -1631,7 +1711,7 @@ export function needsLibrary(m: Compiler): boolean {
       return true;
     }
     before = kind;
-    floats = floats || kind === KEYWORD + TY_F64 || kind === KW_NUMBER;
+    floats = floats || kind === KEYWORD + TY_F64 || (kind === K_NAME && name === W_NUMBER);
     prints = prints || (kind === K_NAME && (name === W_PRINT || name === W_WRITE));
   }
   return floats && prints;

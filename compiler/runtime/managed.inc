@@ -28,9 +28,7 @@ managed:
         ENTRY   text_of
         ENTRY   text_signed
         ENTRY   text_unsigned
-        ENTRY   multiply_low
         ENTRY   multiply_high
-        ENTRY   add_wrap
         ENTRY   from_bits
         ENTRY   power
         ENTRY   index_number
@@ -59,6 +57,9 @@ managed:
         ENTRY   no_random
         ENTRY   text_plain
         ENTRY   report
+        ENTRY   flush_now
+        ENTRY   on_stop
+        ENTRY   stops
         align   ENTRY_SIZE, db 0xcc
 %if ($ - managed) != (MANAGED_CODE + MANAGED_FUNCTIONS)*ENTRY_SIZE
   %error "managed entry table does not match layout.inc"

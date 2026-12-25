@@ -1,4 +1,4 @@
-import { caseOfObject } from "./cases.ty";
+import { caseOfObject, onlyCase } from "./cases.ty";
 import {
   checkArgument,
   checkAs,
@@ -275,7 +275,9 @@ export function checkGeneric(
         ref m,
         317,
         at,
-        "nothing here tells which type %2t is: write it, as in `%1m<u32>(...)`",
+        givesObject(m, generic, list, type)
+          ? "an object written here does not tell which type %2t is: write the name of its interface, as in `%1m<Item>(...)`"
+          : "nothing here tells which type %2t is: write it, as in `%1m<u32>(...)`",
         name,
         type,
         0,
@@ -640,6 +642,39 @@ export function inInstance(m: Compiler): boolean {
 
 // ---------------------------------------------------------------- finding the types
 
+// A place of this parameter receives an object written here, which has no type of its own.
+function givesObject(m: Compiler, generic: Func, list: Node | null, wanted: u64): boolean {
+  let argument: Node | null = list;
+  for (
+    let parameter: Symbol | null = generic.params;
+    parameter !== null && argument !== null;
+    parameter = parameter.next
+  ) {
+    if (isObjectFor(m, argument.first!, parameter.type, wanted)) {
+      return true;
+    }
+    argument = argument.next;
+  }
+  return false;
+}
+
+function isObjectFor(m: Compiler, value: Node, type: u64, wanted: u64): boolean {
+  const place: u64 = withoutNull(type);
+  if (value.kind !== E_ARRAY) {
+    return value.kind === E_OBJECT && place === wanted;
+  }
+  if (typeRecord(m, place).kind !== TR_ARRAY) {
+    return false;
+  }
+  for (let link: Node | null = value.first; link !== null; link = link.next) {
+    const inner: u64 = link.flag === 1 ? place : typeRecord(m, place).element;
+    if (isObjectFor(m, link.first!, inner, wanted)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // The expression takes its type from the context, so it comes after the others.
 export function dependsOnContext(m: Compiler, n: Node): boolean {
   const kind: u64 = n.kind;
@@ -676,6 +711,8 @@ function deduce(
   deduced: Call,
 ): void throws Rejected | Limit {
   const parameters = generic.parameters;
+  const narrowed: u64[] = []; // the declared types of the variables that can only be one case now
+  const places: u64[] = []; // and those of the parameters that receive them
   let argument: Node | null = list;
   for (
     let parameter: Symbol | null = generic.params;
@@ -685,6 +722,11 @@ function deduce(
     const value = argument!.first!;
     const type: u64 = parameter.type;
     if (!dependsOnContext(m, value) && isOpen(m, type)) {
+      const symbol = value.kind === E_NAME ? find(m, valueName(m, value)) : null;
+      if (symbol !== null && isUnion(m, withoutNull(symbol.type)) && onlyCase(m, symbol) !== null) {
+        narrowed.push(withoutNull(symbol.type));
+        places.push(type);
+      }
       try deduceFrom(ref m, ref value, type, parameters, ref found, at, deduced);
     }
     argument = argument!.next;
@@ -693,6 +735,10 @@ function deduce(
     const result: u64 = generic.result;
     const context: u64 = limitOf(m, result) === NONE ? wanted : withoutNull(wanted);
     unify(ref m, result, context, parameters, ref found);
+  }
+  for (const [i, declared] of narrowed.entries()) {
+    const type: u64 = places[i];
+    unifyDeclared(ref m, type, declared, parameters, ref found);
   }
   argument = list;
   for (
@@ -706,6 +752,24 @@ function deduce(
       try deduceFrom(ref m, ref value, type, parameters, ref found, at, deduced);
     }
     argument = argument!.next;
+  }
+}
+
+// A variable with this union as its declared type goes in a place of this type. If the place is of
+// another union, it is as if each of the cases went there.
+function unifyDeclared(
+  ref m: Compiler,
+  type: u64,
+  declared: u64,
+  parameters: TypeList | null,
+  ref found: TypeList,
+): void {
+  unify(ref m, type, declared, parameters, ref found);
+  for (let link: Case | null = typeRecord(m, declared).cases; link !== null; link = link.next) {
+    const one: u64 = link.type;
+    if (typeRecord(m, one).first === 0) {
+      unify(ref m, type, one, parameters, ref found);
+    }
   }
 }
 
@@ -887,14 +951,9 @@ function unify(
         unify(ref m, its, other, parameters, ref found);
       }
     }
-    // Where every type is known, a union with type parameters, like the `Maybe<T>` in the parameters
-    // of a function, says nothing.
-    const known: boolean = outerFunction(m).parameters === null;
-    for (let link: TypeList | null = b.unions; link !== null; link = link.next) {
-      const union: u64 = link.type;
-      if (!known || !isOpen(m, union)) {
-        unify(ref m, place, union, parameters, ref found);
-      }
+    if (b.first !== 0 && b.unions !== null) { // it was written inside a union, and only that one has it
+      const union: u64 = b.unions!.type;
+      unify(ref m, place, union, parameters, ref found);
     }
   } else if (kind === TR_INTERFACE || kind === TR_UNION) {
     const generic: u64 = a.template === 0 ? place : a.template;

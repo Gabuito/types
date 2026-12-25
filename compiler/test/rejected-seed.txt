@@ -1,0 +1,51 @@
+=== ok efeito de readFile
+export function f(b: ref u8[]): void throws ReadFailed uses fs.read { try readFile("a", ref b); }
+=== T0601 efeito de readFile, com correção
+export function f(b: ref u8[]): void throws ReadFailed uses io.in { try §readFile("a", ref b); }
+--- `readFile` uses `fs.read`, which `f` does not declare
+=== T0501 readFile sem try, com correção
+function f(b: ref u8[]): void { §readFile("a", ref b); }
+--- `readFile` can throw `ReadFailed`, so the call needs `try`
+=== T0502 erro de readFile, com correção
+export function f(b: ref u8[]): void throws OutOfMemory uses fs.read { try §readFile("a", ref b); }
+--- `readFile` can throw `ReadFailed`, which `f` does not declare
+=== ok efeito de writeFile
+export function f(b: ref u8[]): void throws WriteFailed uses fs.write { try writeFile("a", b, true); }
+=== T0601 efeito de writeFile, com correção
+export function f(b: ref u8[]): void throws WriteFailed uses io.in { try §writeFile("a", b, true); }
+--- `writeFile` uses `fs.write`, which `f` does not declare
+=== T0501 writeFile sem try, com correção
+function f(b: ref u8[]): void { §writeFile("a", b, true); }
+--- `writeFile` can throw `WriteFailed`, so the call needs `try`
+=== T0502 erro de writeFile, com correção
+export function f(b: ref u8[]): void throws OutOfMemory uses fs.write { try §writeFile("a", b, true); }
+--- `writeFile` can throw `WriteFailed`, which `f` does not declare
+=== ok capturar WriteFailed e RunFailed
+function f(b: ref readonly u8[]): void {
+  try { try writeFile("a", b, false); try runProgram(b); }
+  catch (e) { switch (e.kind) { case "RunFailed": case "WriteFailed": return; } }
+}
+=== T0504 falta RunFailed
+function f(b: ref readonly u8[]): void {
+  try { try writeFile("a", b, false); try runProgram(b); }
+  catch (e) { §switch (e.kind) { case "WriteFailed": return; } }
+}
+--- this `switch` needs a `case` for `RunFailed`
+=== T0305 argumento a menos
+function f(b: ref u8[]): void throws WriteFailed { try §writeFile("a", b); }
+--- `writeFile` takes 3 arguments, found 2
+=== T0302 executável não é boolean
+function f(b: ref u8[]): void throws WriteFailed { try writeFile("a", b, §b[0]); }
+--- found `u8`, expected `boolean`: nothing converts by itself, so compare it, as in `x !== 0`
+=== T0302 ler em um ref readonly
+function f(b: ref readonly u8[]): void throws ReadFailed { try readFile("a", §b); }
+--- found `ref readonly u8[]`, expected `ref u8[]`
+=== T0415 caminho e destino iguais
+function f(b: ref u8[]): void throws ReadFailed { try readFile(b, ref §b); }
+--- `readFile` receives `b` by `ref readonly`, so no other argument can change or consume it
+=== T0202 redeclarar readFile
+function §readFile(): void { }
+--- `readFile` is predefined, so it cannot be declared
+=== T0202 redeclarar writeFile
+function §writeFile(): void { }
+--- `writeFile` is predefined, so it cannot be declared

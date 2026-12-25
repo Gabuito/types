@@ -189,6 +189,22 @@ environment:
         ret
 %endif
 
+; #flush(): void, what the program printed goes out before it waits for something
+flush_now:
+        push    rbp
+        mov     rbp, rsp
+        push    rbx
+        push    rsi
+        push    rdi
+        and     rsp, -16
+        call    flush
+        lea     rsp, [rbp-24]
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        pop     rbp
+        ret
+
 ; close_resource: rax = what std keeps a file or connection in, or 0 for nothing to do. Closes it, once.
 close_resource:
         test    rax, rax
@@ -204,7 +220,13 @@ close_resource:
         and     rsp, -16
 %if WINDOWS
         sub     rsp, 32
-        SYSTEM  CloseHandle
+        mov     rax, [rax+RESOURCE_CLOSER]
+        test    rax, rax
+        jz      .file
+        call    rax
+        jmp     .closed
+.file:  SYSTEM  CloseHandle
+.closed:
 %else
         mov     rdi, rcx
         mov     eax, 3                  ; close

@@ -934,7 +934,9 @@ class Machine {
     return Number(index);
   }
 
-  eval(e: Expr, env: Env): Value {
+  // Com free, a largura do wrap a que o resultado chega só por + - * & | ^ ~, pelo - unário e pelo lado esquerdo de
+  // <<: em um tipo ao menos dessa largura, + - e * não são conferidos nem têm limite.
+  eval(e: Expr, env: Env, free = 0): Value {
     this.step();
     switch (e.k) {
       case "literal":
@@ -948,16 +950,23 @@ class Machine {
       case "choose":
         return this.eval(this.eval(e.a, env) ? e.b : e.c, env);
       case "unary": {
-        const a = this.eval(e.a, env);
+        const unchecked = e.type !== "f64" && e.type !== "boolean" && free !== 0 && bits(e.type) >= free;
+        const a = this.eval(e.a, env, e.op === "~" ? free : unchecked ? free : 0);
         if (e.op === "!") return !a;
         if (e.type === "f64") return -(a as number);
         if (e.op === "~") return wrap(e.type as Int, ~(a as bigint));
-        if (!fits(e.type as Int, -(a as bigint))) throw new Defect("D0002", e.at!);
+        if (!unchecked && !fits(e.type as Int, -(a as bigint))) throw new Defect("D0002", e.at!);
         return -(a as bigint);
       }
       case "binary": {
-        const a = this.eval(e.a, env);
-        const b = this.eval(e.b, env);
+        const unchecked = free !== 0 && "+-*".includes(e.op) && bits(e.type) >= free;
+        const isBits = "&|^".includes(e.op);
+        const a = this.eval(e.a, env, unchecked || isBits || e.op === "<<" ? free : 0);
+        const b = this.eval(e.b, env, unchecked || isBits ? free : 0);
+        if (unchecked) {
+          const [x, y] = [a as bigint, b as bigint];
+          return e.op === "+" ? x + y : e.op === "-" ? x - y : x * y;
+        }
         switch (e.op) {
           case "===": return a === b;
           case "!==": return a !== b;
@@ -969,7 +978,7 @@ class Machine {
         return arithmetic(e.op, e.type, a, b, e.at!);
       }
       case "wrap":
-        return wrap(e.type as Int, this.eval(e.a, env) as bigint);
+        return wrap(e.type as Int, this.eval(e.a, env, bits(e.type)) as bigint);
       case "convert": {
         const a = this.eval(e.a, env);
         if (e.type === "f64") return Number(a);

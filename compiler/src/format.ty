@@ -958,7 +958,7 @@ function argumentsPiece(ref f: Styling): Doc throws Rejected {
     }
     const one: Doc[] = [after(comments, last.piece)];
     more = try comma(ref f, ref one, P_RPAREN);
-    alone = alone && (more || one.length === 1) && !(more && hasRemark(one[one.length - 1]));
+    alone = alone && (more ? !hasRemark(one[one.length - 1]) : one.length === 1 && !one[0].told);
     items.parts.push(listPiece(one));
   }
   const inside = items.closing;
@@ -982,7 +982,7 @@ function argumentsPiece(ref f: Styling): Doc throws Rejected {
     before.push(items.parts[i]);
     before.push(breakPiece(D_SPACE));
   }
-  const hugged: Doc[] = before.slice(0);
+  const hugged: Doc[] = [...before];
   hugged.push(open);
   hugged.push(closing);
   before.push(last!.piece);
@@ -1115,7 +1115,7 @@ function readLambda(ref f: Styling, chosen: boolean): Value throws Rejected {
     return { piece: whole, shape: SHAPE_LAMBDA, open: whole };
   }
   const body = try readValue(ref f, chosen);
-  const under: Doc[] = head.slice(0);
+  const under: Doc[] = [...head];
   if (body.shape === SHAPE_ENCLOSED || body.shape === SHAPE_LAMBDA) {
     head.push(breakPiece(D_SPACE));
     head.push(body.piece);
@@ -1162,7 +1162,7 @@ function blockPiece(ref f: Styling): Doc throws Rejected {
 
 function closeBlock(ref f: Styling, opening: Doc, inside: Doc[]): Doc throws Rejected {
   const last = leading(ref f, true);
-  const all: Doc[] = inside.slice(0);
+  const all: Doc[] = [...inside];
   if (last.length > 0) {
     all.push(inside.length === 0 ? breakPiece(D_HARD) : between(f));
   }
@@ -1394,14 +1394,14 @@ function bareSimple(ref f: Styling): Doc throws Rejected {
 // What comes after =, in the same line if it can start there.
 function assignedPiece(ref f: Styling, left: Doc[]): Doc throws Rejected {
   const value = try readValue(ref f, false);
-  const parts = left.slice(0);
+  const parts = [...left];
   if (value.shape === SHAPE_CHAIN || value.shape === SHAPE_PLAIN) {
     parts.push(indentPiece([breakPiece(D_LINE), value.piece]));
     return groupPiece(parts);
   }
   parts.push(breakPiece(D_SPACE));
   parts.push(value.piece);
-  const under = left.slice(0);
+  const under = [...left];
   under.push(indentPiece([breakPiece(D_HARD), value.piece]));
   return pieceWith(D_START, "", [listPiece(parts), listPiece(under)]);
 }
@@ -1512,7 +1512,7 @@ function alternatives(ref f: Styling, left: Doc[]): Doc throws Rejected {
     inside.push(try typePiece(ref f));
     count++;
   }
-  const parts = left.slice(0);
+  const parts = [...left];
   if (count === 1 && !hasRemark(inside[0])) { // it has its own lines
     parts.push(breakPiece(D_SPACE));
     parts.push(inside[1]);
@@ -1524,7 +1524,7 @@ function alternatives(ref f: Styling, left: Doc[]): Doc throws Rejected {
 }
 
 function functionPiece(ref f: Styling, before: Doc[]): Doc throws Rejected {
-  const parts = before.slice(0);
+  const parts = [...before];
   const isRaw = kindHere(f) === KW_RAW;
   while (kindHere(f) !== KW_FUNCTION) {
     if (kindHere(f) === K_END) {
@@ -1686,7 +1686,8 @@ function writePiece(ref page: Page, text: string, indent: usize): void {
   if (text === "") {
     return;
   }
-  if (page.remarks.length > 0 && text !== "," && text !== ";") {
+  // What is packed is already in the style: there, a comment before one of these has its reasons.
+  if (page.remarks.length > 0 && (page.packed || (text !== "," && text !== ";"))) {
     endLine(ref page, indent);
   }
   if (page.last === 0) {
@@ -1747,7 +1748,18 @@ function fitsLine(first: Step, steps: Step[], room: usize, least: boolean): bool
       gap = gap && piece.text === "";
       left -= width;
       if (line !== null) {
-        return true;
+        if (kind === D_TEXT || !mine) {
+          return true;
+        }
+        let last: usize = piece.text.length; // after a comment, what is left has to fit too
+        while (piece.text[last - 1] !== 10) {
+          last--;
+        }
+        const taken = widthOf(piece.text.slice(last));
+        if (taken > COLUMNS) {
+          return false;
+        }
+        left = COLUMNS - taken;
       }
     } else if (kind === D_SPACE || (kind === D_LINE && step.flat)) {
       gap = true;
@@ -2117,14 +2129,14 @@ export function style(
       if (text === null) {
         code = 1;
       } else if (command.packs) {
-        writeOutput(text);
+        write(text);
       } else if (text !== file.source) {
         if (command.checks) {
           code = 1;
         } else if (!saves(file.path, text, file.source)) {
           return 2;
         }
-        writeOutput(`${file.path}\n`);
+        write(`${file.path}\n`);
       }
     }
     return code;

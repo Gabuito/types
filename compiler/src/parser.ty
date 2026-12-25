@@ -1,3 +1,4 @@
+import { tellLoop } from "./leaving.ty";
 import {
   isFunctional,
   isLent,
@@ -64,7 +65,6 @@ import {
   KW_LET,
   KW_NEW,
   KW_NULL,
-  KW_NUMBER,
   KW_RAW,
   KW_REF,
   KW_RETURN,
@@ -160,6 +160,7 @@ import {
   S_TRY,
   TR_INTERFACE,
   TY_EXIT,
+  TY_I32,
   TY_VOID,
   USES_ARGS,
   USES_CONNECT,
@@ -233,24 +234,34 @@ import {
   declaredKind,
   fileOf,
   isFixedName,
+  lineOf,
+  marksList,
   parseImports,
   parseLink,
   plain,
   rejectImported,
   startsImport,
-  wordAt,
-  marksList,
   startsLink,
   tellMark,
+  wordAt,
 } from "./modules.ty";
 import {
+  undeclared,
   breakDeclaration,
   dismiss,
   isPastBreak,
   keepRejection,
   skipDeclaration,
 } from "./recover.ty";
-import { mendBrace, mendEquality, mendSemicolon, mendWord, suggest } from "./repair.ty";
+import {
+  mendBrace,
+  mendEquality,
+  mendSemicolon,
+  mendWord,
+  suggest,
+  suggestDeclared,
+  valuesHere,
+} from "./repair.ty";
 import {
   Compiler,
   Func,
@@ -334,6 +345,63 @@ function rejectVar(ref m: Compiler): void throws Rejected {
     102,
     "%1k does not exist in Types: use `let`, or `const` if the value does not change",
     0,
+  );
+}
+
+// class Name { ... }, with its fields that are on the line of the first one.
+function rejectClass(ref m: Compiler, name: u64): void throws Rejected {
+  const at: u64 = m.tokens[m.token].at;
+  if (peek(m) === P_LT) {
+    try reject(
+      ref m,
+      102,
+      at,
+      "Types has no classes: write `interface %1m<T> { ... }` and functions like `function change<T>(ref %1v: %1m<T>): void`",
+      name,
+      0,
+      0,
+    );
+  }
+  while (peek(m) !== P_LBRACE && peek(m) !== P_SEMICOLON && peek(m) !== K_END) {
+    m.token += 1;
+  }
+  const first: u64 = m.token + 1;
+  let end: u64 = first;
+  let token: u64 = first;
+  while (
+    m.tokens[token].kind === K_NAME
+    && m.tokens[token + 1].kind === P_COLON
+    && lineOf(m.tokens[token].at) === lineOf(m.tokens[first].at)
+  ) {
+    while (
+      m.tokens[token].kind !== P_SEMICOLON
+      && m.tokens[token].kind !== P_LBRACE
+      && m.tokens[token].kind !== P_RBRACE
+      && m.tokens[token].kind !== P_ASSIGN
+      && m.tokens[token].kind !== K_END
+    ) {
+      token++;
+    }
+    if (m.tokens[token].kind !== P_SEMICOLON) {
+      break;
+    }
+    token++;
+    end = token;
+  }
+  const from: u64 = m.tokens[first].pos;
+  const size: u64 = end === first
+    ? 0
+    : m.tokens[end - 1].pos + m.tokens[end - 1].len - m.tokens[first].pos;
+  addText(ref m, "Types has no classes: write `interface %1m { ");
+  addText(ref m, size === 0 ? "..." : m.tokens[end].kind === P_RBRACE ? "%2w" : "%2w ...");
+  try reject(
+    ref m,
+    102,
+    at,
+    " }` and functions like `function change(ref %1v: %1m): void`",
+    name,
+    from,
+    size,
   );
 }
 
@@ -421,6 +489,9 @@ export function append(
 
 // The current token must be a name that a program may declare.
 function declarable(ref m: Compiler): u64 throws Rejected {
+  if (peek(m) > KEYWORD && peek(m) !== KW_ANY) {
+    try rejectToken(ref m, 102, "%1k is a reserved word, so it cannot be a name", 0);
+  }
   if (peek(m) !== K_NAME) {
     try syntaxError(ref m, "a name");
   }
@@ -478,7 +549,18 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
       const error: u64 = try numberError(ref m);
       symbol.error = error;
     }
+    if (peek(m) === P_LBRACE || peek(m) === P_LT || peek(m) === K_NAME) {
+      try rejectClass(ref m, symbol.name);
+    }
     try expect(ref m, KW_EXTENDS);
+    if (peek(m) === K_NAME) {
+      try rejectToken(
+        ref m,
+        102,
+        "Types has no inheritance: write an `interface`, or a union of the cases",
+        0,
+      );
+    }
     try expect(ref m, KW_ERROR);
     try parseErrorFields(ref m, ref symbol);
   } else if (next === KW_CONST) {
@@ -906,10 +988,43 @@ export function parseParameter(
   }
 }
 
+// Exit codes as the result of a function that is not main. The rest goes on with a number, so that
+// what main does with it is told too.
+function tellExit(ref m: Compiler, ref f: Func): void {
+  let codes: u64 = 1;
+  while (m.tokens[m.token + codes * 2 - 1].kind === P_BAR) {
+    codes++;
+  }
+  describe(
+    ref m,
+    302,
+    m.tokens[m.token].at,
+    codes > 2
+      ? "only `main` returns exit codes: return a type like `type Result = \"good\" | \"bad\" | \"late\";` here, and choose the code of each one in `main`"
+      : f.count === 0
+        ? "only `main` returns exit codes: return `boolean` here, and write `return %2m() ? 0 : 1;` in `main`"
+      : "only `main` returns exit codes: return `boolean` here, and write `return %2m(...) ? 0 : 1;` in `main`",
+    m.token,
+    f.name,
+    0,
+  );
+  m.silent = isPastBreak(m);
+  keepRejection(ref m);
+  f.result = TY_I32;
+  while (peek(m) === K_INT && peekNext(m) === P_BAR) {
+    advance(ref m);
+    advance(ref m);
+  }
+  if (peek(m) === K_INT) {
+    advance(ref m);
+  }
+}
+
 // The result of main. Returns the token of the first code that demands process.run, or 0.
 function parseExitCodes(ref m: Compiler, ref f: Func): u64 throws Rejected {
   if (plain(m, f.name) !== W_MAIN) {
-    try rejectToken(ref m, 302, "found %1k, expected a type: only `main` returns exit codes", 0);
+    tellExit(ref m, ref f);
+    return 0;
   }
   f.result = TY_EXIT;
   let runs: u64 = 0;
@@ -1194,6 +1309,7 @@ function parseWhile(ref m: Compiler): Node throws Rejected | Limit {
 function parseFor(ref m: Compiler): Node throws Rejected | Limit {
   const loop = try newNode(ref m, S_LOOP);
   const locals = m.locals;
+  const start: u64 = m.token;
   advance(ref m);
   try expect(ref m, P_LPAREN);
   if (peek(m) !== P_SEMICOLON) {
@@ -1201,6 +1317,7 @@ function parseFor(ref m: Compiler): Node throws Rejected | Limit {
     const first = declares ? try parseDeclaration(ref m) : try parseSimple(ref m);
     loop.first = first;
   }
+  const middle: u64 = m.token; // the first ;
   try expectEnd(ref m, loop.first ?? loop);
   if (peek(m) !== P_SEMICOLON) {
     const condition = try parseExpression(ref m);
@@ -1212,9 +1329,13 @@ function parseFor(ref m: Compiler): Node throws Rejected | Limit {
     loop.third = step;
   }
   try expect(ref m, P_RPAREN);
+  const close: u64 = m.token - 1;
   const body = try parseBlock(ref m);
   loop.body = body;
   m.locals = locals;
+  if (loop.third === null) {
+    tellLoop(ref m, start, middle, close);
+  }
   return loop;
 }
 
@@ -1477,7 +1598,7 @@ function parseBindings(ref m: Compiler, constant: boolean): Node throws Rejected
 
 // Conversions, like u8(x), are also calls.
 function isConversion(kind: u64): boolean {
-  return kind > KEYWORD && kind <= KW_NUMBER;
+  return kind > KEYWORD && kind <= KW_STRING;
 }
 
 // The current token starts a call, without a try.
@@ -1933,6 +2054,12 @@ function rejectArguments(ref m: Compiler, start: u64): void throws Rejected {
   }
   if (m.tokens[after].kind !== P_COMMA) {
     const place: u64 = m.tokens[start].at;
+    if (opening === start + 1 && isLeftOut(m, start)) {
+      const name: u64 = m.tokens[start].value;
+      try undeclared(ref m, name, place);
+      suggestDeclared(ref m, start, valuesHere(m, false, m.module), "function");
+      try reject(ref m, 201, place, "%1s is not declared", pos, length, 0);
+    }
     try reject(
       ref m,
       302,
@@ -1947,6 +2074,23 @@ function rejectArguments(ref m: Compiler, start: u64): void throws Rejected {
   const at: u64 = m.tokens[start].at;
   addText(ref m, "%1s is not a generic function, so it takes no types: ");
   try reject(ref m, 302, at, "to compare, put parentheses around %3s", pos, length, from);
+}
+
+// This name is only called in the file, which neither declares nor imports it.
+function isLeftOut(m: Compiler, token: u64): boolean {
+  const word: u64 = wordAt(m, token);
+  if (m.tokens[token].kind !== K_NAME || m.modules[m.module].imported.has(word)) {
+    return false;
+  }
+  for (let i: u64 = m.modules[m.module].first; m.tokens[i].kind !== K_END; i++) {
+    if (m.tokens[i].kind === K_NAME && wordAt(m, i) === word) {
+      const after: u64 = m.tokens[i + 1].kind;
+      if ((after !== P_LPAREN && after !== P_LT) || m.tokens[i - 1].kind === KW_FUNCTION) {
+        return false;
+      }
+    }
+  }
+  return true;
 }
 
 function parseIndex(ref m: Compiler, base: Node | null): Node throws Rejected | Limit {

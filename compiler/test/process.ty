@@ -17,7 +17,7 @@ function start(a: string[]): void uses io.out, process.run {
   } catch (e) {
     switch (e.kind) {
       case "ProcessFailed":
-        print(`falhou: ${e.reason}${e.program === a[1] ? "" : " em outro programa"}`);
+        print(`falhou: ${e.reason}/${e.systemCode}${e.program === a[1] ? "" : " em outro programa"}`);
         break;
     }
   }

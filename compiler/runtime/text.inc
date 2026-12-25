@@ -656,17 +656,10 @@ decimal:
         jnz     .digit
         ret
 
-; #multiply(a, b): u64, the low half of the product, and #multiplyHigh(a, b), the high half
-multiply_low:
-        imul    rax, [rsp+8]
-        ret
+; #multiplyHigh(a, b): u64, the high half of the product
 multiply_high:
         mul     qword [rsp+8]
         mov     rax, rdx
-        ret
-; #add(a, b): u64, without a check
-add_wrap:
-        add     rax, [rsp+8]
         ret
 ; #fromBits(x: u64): f64
 from_bits:

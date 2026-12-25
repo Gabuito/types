@@ -127,7 +127,7 @@ import {
   W_FREE,
   W_INPUT_TOO_LONG,
   W_MAIN,
-  W_NUMBER,
+  W_STRING,
   W_PRINT,
   W_READ_ARGUMENTS,
   W_READ_FILE,
@@ -136,6 +136,9 @@ import {
   W_RUN_PROGRAM,
   W_WRAP,
   W_WRITE_FILE,
+  L_FLUSH,
+  L_ON_STOP,
+  L_STOPS,
 } from "./defs.ty";
 import {
   CC_A,
@@ -222,6 +225,7 @@ import {
   TEXT_AT,
   alignUp,
   importPlace,
+  PART_STOP,
 } from "./image.ty";
 import { RUNTIME_LINUX, RUNTIME_WINDOWS } from "./made.ty";
 import {
@@ -487,8 +491,12 @@ function partsUsed(m: Compiler): u64 {
     || isPartUsed(m, L_FAILURE)
     || isPartUsed(m, L_PLAIN)
     || isPartUsed(m, L_REPORT)
+    || isPartUsed(m, L_FLUSH)
   ) {
     parts = parts | 1 << PART_SYSTEM;
+  }
+  if (isPartUsed(m, L_ON_STOP) || isPartUsed(m, L_STOPS)) {
+    parts = parts | 1 << PART_STOP;
   }
   if (isPartUsed(m, L_INPUT_FILL)) {
     parts = parts | 1 << PART_INPUT;
@@ -519,9 +527,6 @@ function hostParts(i: u64): u64 {
   if (name === W_READ_ARGUMENTS) {
     return 1 << PART_HOST | 1 << PART_ARGS | 1 << PART_MEMORY;
   }
-  if (name === W_READ_FILE || name === W_WRITE_FILE) {
-    return 1 << PART_HOST | 1 << PART_FILES;
-  }
   if (name === W_RUN_PROGRAM) {
     return 1 << PART_HOST | 1 << PART_FILES | 1 << PART_RUN | 1 << PART_MEMORY;
   }
@@ -537,16 +542,17 @@ function partStart(m: Compiler, part: u64): u64 {
 }
 
 // The functions of Windows that the parts of the runtime in the program call, and the place of the
-// address of each in every call. Who runs other programs has them all, for `#imported`.
+// address of each in every call.
 function importUsed(ref m: Compiler, c: ref u8[], parts: u64): void {
   const sites: u64 = planWord(m, PLAN_SITES);
   const count: u64 = planWord(m, PLAN_SITES + 4);
   let imports: u64 = 0;
-  if (hasPart(parts, PART_RUN)) { // the loader needs those that can be asked for
-    imports = (1 << IMPORTS) - 1;
-  }
+  let network: u64 = 0;
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    imports = f.isAbstract || !isKept(m, f) ? imports : imports | f.imports;
+    if (!f.isAbstract && isKept(m, f)) {
+      imports = imports | f.imports;
+      network = network | f.network;
+    }
   }
   for (let i: u64 = 0; i < count; i++) {
     const site: u64 = planWord(m, sites + i * 4);
@@ -554,14 +560,15 @@ function importUsed(ref m: Compiler, c: ref u8[], parts: u64): void {
       imports = imports | 1 << (site >> 24);
     }
   }
+  m.imports = imports;
+  m.network = network;
   for (let i: u64 = 0; i < count; i++) {
     const site: u64 = planWord(m, sites + i * 4);
     const at: u64 = site & 0xffffff;
     if (hasPart(parts, partOf(m, at))) {
-      put32(ref c, at, distance(at + 4 + TEXT_AT, importPlace(imports, site >> 24)));
+      put32(ref c, at, distance(at + 4 + TEXT_AT, importPlace(m, site >> 24)));
     }
   }
-  m.imports = imports;
 }
 
 function partOf(m: Compiler, at: u64): u64 {
@@ -1894,7 +1901,9 @@ export function generateExpression(ref m: Compiler, c: ref u8[], ref n: Node): v
       const temp: u64 = m.tempsUsed;
       operandTemp(ref m, temp);
     }
+    m.wraps = n.mark === 1;
     try apply(ref m, ref c, operator, type, at);
+    m.wraps = false;
   } else if (kind === E_CALL) {
     try generateCall(ref m, ref c, ref n);
   } else if (kind === E_TRY) {
@@ -2006,6 +2015,7 @@ function generateUnary(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
   const operand = n.first!;
   const type: u64 = n.type;
   try generateExpression(ref m, ref c, ref operand);
+  m.wraps = n.mark === 1;
   if (n.op === OP_INV) {
     emit3(ref m, ref c, 0x48, 0xf7, 0xd0); // not rax
     normalize(ref m, ref c, type);
@@ -2017,6 +2027,7 @@ function generateUnary(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
     const at: u64 = n.at;
     try negateRax(ref m, ref c, type, at);
   }
+  m.wraps = false;
 }
 
 export function negateRax(ref m: Compiler, c: ref u8[], type: u64, at: u64): void throws Limit {
@@ -2108,6 +2119,10 @@ function checkOverflow(
   condition: u64,
   at: u64,
 ): void throws Limit {
+  if (m.wraps) {
+    normalize(ref m, ref c, type);
+    return;
+  }
   if (sizeShift(type) >= 2) {
     try defectIf(ref m, ref c, condition, DEFECT_OVERFLOW, at);
     if (type === TY_I32) {
@@ -2453,7 +2468,7 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
     return; // the same object
   }
   const from: u64 = argument.type;
-  if (name <= W_NUMBER) {
+  if (name <= W_STRING) {
     const at: u64 = n.at;
     try convert(ref m, ref c, from, name, at);
   } else if (name === W_FREE) {
@@ -2642,7 +2657,7 @@ function callUser(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit 
     if (m.windows === 1) {
       emit3(ref m, ref c, 0x48, 0x8b, 0x05); // mov rax, [its address]
       const site: u64 = m.pos;
-      emit32(ref m, ref c, distance(site + 4 + TEXT_AT, importPlace(m.imports, importOf(n))));
+      emit32(ref m, ref c, distance(site + 4 + TEXT_AT, importPlace(m, importOf(n))));
     } else {
       emit2(ref m, ref c, 0x0f, 0x0b); // ud2: nothing calls it
     }

@@ -305,7 +305,11 @@ interface Variable {
 interface Expr {
   ty: string;
   js: string;
-  fails: string; // erros que daria dentro de checked: O, Z, R. L: tem um literal de função, que não pode ficar ali
+  // Os erros que daria dentro de checked: O, Z, R. L: tem um literal de função, e W, um wrap com conta modular, que não podem ficar ali.
+  fails: string;
+  // O mesmo em JavaScript, quando o resultado só chega por + - * & | ^ e pelo lado esquerdo de << a um wrap de tantos
+  // bits: em um tipo ao menos dessa largura, + - e * não são conferidos.
+  free?: (width: number) => string;
 }
 interface Func {
   name: string;
@@ -770,7 +774,8 @@ class Generator {
     if (roll < 55) {
       const from = this.chance(90) ? int(this.pick(ints)) : F64;
       const a = this.expr(from, depth - 1, false);
-      if (from.k === "int" && this.chance(85)) return { ty: `wrap<${t}>(${a.ty})`, js: `H.wrap("${t}", ${a.js})`, fails: a.fails };
+      const inner = a.free?.(bits(t)) ?? a.js;
+      if (from.k === "int" && this.chance(85)) return { ty: `wrap<${t}>(${a.ty})`, js: `H.wrap("${t}", ${inner})`, fails: join2(a, { ty: "", js: "", fails: inner === a.js ? "" : "W" }) };
       const [m, id] = this.mark();
       const mayFail = from.k !== "int" || low(from.name) < low(t) || high(from.name) > high(t);
       return { ty: `${m}${t}(${a.ty})`, js: `H.convert("${t}", ${a.js}, ${id})`, fails: mayFail ? join2(a, { ty: "", js: "", fails: "R" }) : a.fails };
@@ -791,7 +796,13 @@ class Generator {
     if (b.js === "") b.js = `${b.ty}n`;
     const [m, id] = this.mark();
     const own = "&|^".includes(op) ? "" : op === "<<" || op === ">>" ? "R" : op === "/" || op === "%" ? (signed(t) ? "OZ" : "Z") : "O";
-    return { ty: `${a.ty} ${m}${op} ${b.ty}`, js: `H.math("${op}", "${t}", ${a.js}, ${b.js}, ${id})`, fails: join2(a, b, { ty: "", js: "", fails: own }) };
+    const js = `H.math("${op}", "${t}", ${a.js}, ${b.js}, ${id})`;
+    const free = (width: number) => {
+      const [x, y] = [a, b].map((e) => (e.free ? e.free(width) : e.js));
+      if ("+-*".includes(op)) return bits(t) >= width ? `(${x} ${op} ${y})` : js;
+      return "&|^".includes(op) || op === "<<" ? `H.math("${op}", "${t}", ${x}, ${op === "<<" ? b.js : y}, ${id})` : js;
+    };
+    return { ty: `${a.ty} ${m}${op} ${b.ty}`, js, free, fails: join2(a, b, { ty: "", js: "", fails: own }) };
   }
   float(depth: number, typed: boolean): Expr {
     const roll = this.below(100);
@@ -1060,7 +1071,7 @@ class Generator {
   }
   assign(v: Variable) {
     const value = this.initial(v.type, !v.frozen);
-    if (value.fails && !value.fails.includes("L") && this.chance(50)) {
+    if (value.fails && !/[LW]/.test(value.fails) && this.chance(50)) {
       const cases = [["O", "Overflow"], ["Z", "DivisionByZero"], ["R", "OutOfRange"]].filter(([c]) => value.fails.includes(c!)).map(([, name]) => name!);
       this.put("try {");
       this.put(`  ${v.name} = try checked(${value.ty});`, `  ${v.name} = H.checked(() => ${value.js});`);
@@ -1176,13 +1187,24 @@ class Generator {
       if (lists.length && this.chance(60)) {
         const v = this.pick(lists);
         const name = this.name("e");
-        this.put(`for (const ${name} of ${v.name}) {`, `for (const ${name} of ${v.name}) { H.step();`);
-        this.block(4, depth - 1, [{ name, type: (v.type as { of: Type }).of, frozen: v.frozen, writable: false }]);
+        const element: Variable = { name, type: (v.type as { of: Type }).of, frozen: v.frozen, writable: false };
+        if (this.chance(40)) {
+          const index = this.name("n");
+          this.put(`for (const [${index}, ${name}] of ${v.name}.entries()) {`, `for (const [${index}Raw, ${name}] of ${v.name}.entries()) { const ${index} = BigInt(${index}Raw); H.step();`);
+          this.block(4, depth - 1, [{ name: index, type: USIZE, frozen: false, writable: false }, element]);
+        } else {
+          this.put(`for (const ${name} of ${v.name}) {`, `for (const ${name} of ${v.name}) { H.step();`);
+          this.block(4, depth - 1, [element]);
+        }
       } else {
         const name = this.name("n");
         const limit = 1 + this.below(this.chance(90) ? 5 : 60);
-        const step = this.chance(70) ? `${name}++` : ""; // sem ele, o corpo muda a variável de cada volta
-        this.put(`for (let ${name}: usize = 0; ${name} < ${limit}; ${step}) {`, `for (let ${name} = 0n; ${name} < ${limit}n; ${step}) { H.step();`);
+        const step = this.chance(70); // sem ele, um while, em que todas as voltas têm a mesma variável
+        if (step) this.put(`for (let ${name}: usize = 0; ${name} < ${limit}; ${name}++) {`, `for (let ${name} = 0n; ${name} < ${limit}n; ${name}++) { H.step();`);
+        else {
+          this.put(`let ${name}: usize = 0;`, `let ${name} = 0n;`);
+          this.put(`while (${name} < ${limit}) {`, `while (${name} < ${limit}n) { H.step();`);
+        }
         this.block(4, depth - 1, [{ name, type: USIZE, frozen: false, writable: false }]);
         if (!step) this.put(`  ${name}++;`);
       }

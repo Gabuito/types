@@ -316,13 +316,16 @@ class E extends Error {} interface Handler { id: u32; run: () => void; } interfa
 function f(t: string): void { try { const x: u32 = try §parseJsonExact(t); print(x); } catch (e) { switch (e.kind) { case "InvalidJson": break; } } }
 --- the type to read must be written, as in `parseJsonExact<Order>(...)`: the place of the result does not tell it
 === T0601 teste que lê um arquivo, com correção
+import { readText } from "std/fs";
 test("a", () => { print(try §readText("a")); });
 --- `readText` uses `fs.read`, which `test` does not declare
 === T0601 teste que já declara outro efeito, com correção
+import { readText } from "std/fs";
 test("a", () => { print(try §readText("a")); }) uses fs.write;
 --- `readText` uses `fs.read`, which `test` does not declare
 === T0601 teste com um efeito que vem de outra função, com correção
-function f(): string throws ReadFailed uses fs.read { return try readText("a"); }
+import { FileFailed, readText } from "std/fs";
+function f(): string throws FileFailed uses fs.read { return try readText("a"); }
 test("a", () => { print(try §f()); });
 --- `f` uses `fs.read`, which `test` does not declare
 === T0202 dois testes com o mesmo nome
@@ -591,6 +594,37 @@ export function main(): void uses fs.write {
   }
 }
 --- this error can come while a file that was not in a variable yet was open, and what was written to it could be lost: put it in a `const` first
+=== T0302 std/http: serve não aceita uma resposta que lança
+import { readText } from "std/fs";
+import { listen, NetFailed } from "std/net"; import { serve, textResponse } from "std/http";
+function f(): void throws NetFailed uses net.listen, io.err, fs.read { const l = try listen({ port: 0 }); try serve(l, {}, §(request) => textResponse(200, try readText(request.path))); }
+--- found `(request: Request, server: ServerControl) => Response throws FileFailed uses fs.read`, expected `(request: Request, server: ServerControl) => Response uses F`
+=== T0302 std/http: simulate também não
+import { readText } from "std/fs";
+import { simulate, textResponse } from "std/http";
+function f(): string uses io.err, fs.read { return simulate("", {}, §() => textResponse(200, try readText("a"))); }
+--- found `(request: Request, server: ServerControl) => Response throws FileFailed uses fs.read`, expected `(request: Request, server: ServerControl) => Response uses F`
+=== T0601 std/http: o efeito da resposta chega a quem chama serve, com correção
+import { listen, NetFailed } from "std/net"; import { serve, textResponse } from "std/http";
+function f(): void throws NetFailed uses net.listen, io.err { const l = try listen({ port: 0 }); try §serve(l, {}, (request) => { print(request.path); return textResponse(200, ""); }); }
+--- `serve` uses `io.out`, which `f` does not declare
+=== T0203 std/http: a requisição é só de leitura
+import { Request, Response, textResponse } from "std/http";
+function f(request: Request): Response { §request.headers.push({ name: "a", value: "b" }); return textResponse(200, ""); }
+--- this is `readonly Header[]`, so it can only be read
+--- 2:12 `request` is declared here
+=== T0201 função genérica de std sem import, com correção
+interface A { a: i32; }
+export function main(): void { try { const a = try §parseJson<A>("1"); const b = try parseJson<A>("2"); } catch (e) { switch (e.kind) { case "InvalidJson": break; } } }
+--- `parseJson` is not declared
+=== T0201 função que não existe, com tipos
+interface A { a: i32; }
+function f(): void { const x = §decodeAs<A>("1"); }
+--- `decodeAs` is not declared
+=== T0302 parâmetro chamado com tipos
+interface A { a: i32; }
+function f(decodeAs: (a: i32) => i32): void { const x = §decodeAs<A>(1); }
+--- `decodeAs` is not a generic function, so it takes no types
 === T0302 own: Set, sem dizer de quê
 export function f(a: own §Set): void { }
 --- `Set` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
@@ -699,3 +733,427 @@ function f(): boolean { return a §== 1; }
 === T0101 muitos caracteres de controle
 §
 --- only strings and comments may have characters outside ASCII, or control characters
+=== T0415 vetor em uso: pair(ref a, a);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function pair(a: ref u32[], b: own u32[]): void { a[0] = eat(b); }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  pair(ref a, §a);
+}
+--- `pair` receives `a` by `ref`, so no other argument can use it
+=== T0411 vetor em uso: a[0] = eat(a);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[0] = eat(a);
+}
+--- `a` was moved to another owner on line 4
+--- 4:14 `a` is moved here
+=== T0411 vetor em uso: a[eatI(a)] = 1;
+function eatI(a: own u32[]): usize { free(a); return 0; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[eatI(a)] = 1;
+}
+--- `a` was moved to another owner on line 4
+--- 4:10 `a` is moved here
+=== T0411 vetor em uso: a[0] += eat(a);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[0] += eat(a);
+}
+--- `a` was moved to another owner on line 4
+--- 4:15 `a` is moved here
+=== T0411 vetor em uso: a[eatI(a)] += 1;
+function eatI(a: own u32[]): usize { free(a); return 0; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[eatI(a)] += 1;
+}
+--- `a` was moved to another owner on line 4
+--- 4:10 `a` is moved here
+=== T0411 vetor em uso: a[eatI(a)]++;
+function eatI(a: own u32[]): usize { free(a); return 0; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[eatI(a)]++;
+}
+--- `a` was moved to another owner on line 4
+--- 4:10 `a` is moved here
+=== T0411 vetor em uso: const x = a[eatI(a)]; print(x);
+function eatI(a: own u32[]): usize { free(a); return 0; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const x = §a[eatI(a)]; print(x);
+}
+--- `a` was moved to another owner on line 4
+--- 4:20 `a` is moved here
+=== T0411 vetor em uso: a[b[eatI(a)]] = 1;
+function eatI(a: own u32[]): usize { free(a); return 0; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const b = try alloc<usize>(4);
+  §a[b[eatI(a)]] = 1;
+}
+--- `a` was moved to another owner on line 5
+--- 5:12 `a` is moved here
+=== T0411 vetor em uso: a[0] = c ? eat(a) : 1;
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const b = try alloc<usize>(4);
+  const c = b.length === 4;
+  §a[0] = c ? eat(a) : 1;
+}
+--- `a` was moved to another owner on line 6
+--- 6:18 `a` is moved here
+=== T0411 vetor em uso: a[0] = c && eatB(a) ? 1 : 2;
+function eatB(a: own u32[]): boolean { free(a); return true; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const b = try alloc<usize>(4);
+  const c = b.length === 4;
+  §a[0] = c && eatB(a) ? 1 : 2;
+}
+--- `a` was moved to another owner on line 6
+--- 6:20 `a` is moved here
+=== T0411 vetor em uso: a[c ? eatI(a) : 0] = 1;
+function eatI(a: own u32[]): usize { free(a); return 0; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const b = try alloc<usize>(4);
+  const c = b.length === 4;
+  §a[c ? eatI(a) : 0] = 1;
+}
+--- `a` was moved to another owner on line 6
+--- 6:14 `a` is moved here
+=== T0411 vetor em uso: a[0] = 1 + eat(a);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[0] = 1 + eat(a);
+}
+--- `a` was moved to another owner on line 4
+--- 4:18 `a` is moved here
+=== T0411 vetor em uso: a[0] = try eatT(a);
+function eatT(a: own u32[]): u32 throws OutOfMemory { free(a); throw new OutOfMemory(); }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[0] = try eatT(a);
+}
+--- `a` was moved to another owner on line 4
+--- 4:19 `a` is moved here
+=== T0411 vetor em uso: a[0] = try checked(1 + eat(a));
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[0] = try checked(1 + eat(a));
+}
+--- `a` was moved to another owner on line 4
+--- 4:30 `a` is moved here
+=== T0415 vetor em uso: const x = two(ref a, eat(a)); print(x);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function two(a: ref u32[], n: u32): u32 { a[0] = n; return a[0]; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const x = two(ref a, eat(§a)); print(x);
+}
+--- `two` receives `a` by `ref`, so no other argument can use it
+=== T0415 vetor em uso: const x = one(a, eat(a)); print(x);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function one(a: ref readonly u32[], n: u32): u32 { return a[0] + n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const x = one(a, eat(§a)); print(x);
+}
+--- `one` receives `a` by `ref readonly`, so no other argument can change or consume it
+=== T0415 vetor em uso: const x = one(a, 1 + (c ? eat(a) : 1)); print(x);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function one(a: ref readonly u32[], n: u32): u32 { return a[0] + n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const b = try alloc<usize>(4);
+  const c = b.length === 4;
+  const x = one(a, 1 + (c ? eat(§a) : 1)); print(x);
+}
+--- `one` receives `a` by `ref readonly`, so no other argument can change or consume it
+=== T0411 vetor em uso: const x = rd(eat(a), a); print(x);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function rd(n: u32, a: ref readonly u32[]): u32 { return a[0] + n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const x = rd(eat(a), §a); print(x);
+}
+--- `a` was moved to another owner on line 5
+--- 5:20 `a` is moved here
+=== T0302 entries fora do for
+function f(a: u32[]): void { const p = a.§entries(); }
+--- `entries` makes no value: it only comes after `of`, as in `for (const [i, x] of a.entries())`
+=== T0302 entries sem o par
+function f(a: u32[]): void { for (const x of a.§entries()) { } }
+--- `entries` makes no value: it only comes after `of`, as in `for (const [i, x] of a.entries())`
+=== T0305 entries com argumento
+function f(a: u32[]): void { for (const [i, x] of a.§entries(1)) { } }
+--- `entries` takes no arguments, found 1
+=== T0203 o índice é const
+function f(a: u32[]): void { for (const [i, x] of a.entries()) { §i = 2; } }
+--- `i` is `const`, so it cannot be assigned
+--- 1:42 `i` is declared here
+=== T0203 o elemento de entries de um parâmetro
+interface P { n: u32; }
+function f(a: P[]): void { for (const [i, x] of a.entries()) { §x.n = 2; } }
+--- `x` comes from a parameter without `ref`, so it can only be read
+--- 2:43 `x` is declared here
+=== T0311 entries em Map, com correção
+function f(m: Map<string, u32>): void { for (const [k, v] of m.§entries()) { } }
+--- `Map<string, u32>` has no method `entries`: write `for (const [key, value] of map)`
+=== T0311 entries em Map, sem correção fora do for
+function f(m: Map<string, u32>): void { const p = m.§entries(); }
+--- `Map<string, u32>` has no method `entries`: write `for (const [key, value] of map)`
+=== T0311 entries em string
+function f(m: string): void { for (const [i, c] of m.§entries()) { } }
+--- `string` has no method `entries`
+=== T0202 nomes repetidos com entries
+function f(a: u32[]): void { for (const [i, §i] of a.entries()) { } }
+--- `i` is already declared on line 1
+--- 1:42 `i` is declared here
+=== ok efeito de readFile
+import { FileFailed, readFile } from "std/fs";
+export function f(b: ref u8[]): void throws FileFailed uses fs.read { try readFile("a", ref b); }
+=== T0601 efeito de readFile, com correção
+import { FileFailed, readFile } from "std/fs";
+export function f(b: ref u8[]): void throws FileFailed uses io.in { try §readFile("a", ref b); }
+--- `readFile` uses `fs.read`, which `f` does not declare
+=== ok readFile com outro significado
+function readFile(): void { }
+=== T0501 readFile sem try, com correção
+import { readFile } from "std/fs";
+function f(b: ref u8[]): void { §readFile("a", ref b); }
+--- `readFile` can throw `FileFailed`, so the call needs `try`
+=== T0502 erro de readFile, com correção
+import { FileFailed, readFile } from "std/fs";
+export function f(b: ref u8[]): void throws OutOfMemory uses fs.read { try §readFile("a", ref b); }
+--- `readFile` can throw `FileFailed`, which `f` does not declare
+=== ok efeito de writeFile
+import { FileFailed, writeFile } from "std/fs";
+export function f(b: ref u8[]): void throws FileFailed uses fs.write { try writeFile("a", b, true); }
+=== T0601 efeito de writeFile, com correção
+import { FileFailed, writeFile } from "std/fs";
+export function f(b: ref u8[]): void throws FileFailed uses io.in { try §writeFile("a", b, true); }
+--- `writeFile` uses `fs.write`, which `f` does not declare
+=== ok writeFile com outro significado
+function writeFile(): void { }
+=== T0501 writeFile sem try, com correção
+import { writeFile } from "std/fs";
+function f(b: ref u8[]): void { §writeFile("a", b, true); }
+--- `writeFile` can throw `FileFailed`, so the call needs `try`
+=== T0502 erro de writeFile, com correção
+import { FileFailed, writeFile } from "std/fs";
+export function f(b: ref u8[]): void throws OutOfMemory uses fs.write { try §writeFile("a", b, true); }
+--- `writeFile` can throw `FileFailed`, which `f` does not declare
+=== ok capturar WriteFailed e RunFailed
+import { writeFile } from "std/fs";
+function f(b: ref readonly u8[]): void {
+  try { try writeFile("a", b, false); try runProgram(b); }
+  catch (e) { switch (e.kind) { case "RunFailed": case "FileFailed": return; } }
+}
+=== T0504 falta RunFailed
+import { writeFile } from "std/fs";
+function f(b: ref readonly u8[]): void {
+  try { try writeFile("a", b, false); try runProgram(b); }
+  catch (e) { §switch (e.kind) { case "FileFailed": return; } }
+}
+--- this `switch` needs a `case` for `RunFailed`
+=== T0305 argumento a menos
+import { writeFile } from "std/fs";
+function f(b: ref u8[]): void throws WriteFailed { try §writeFile("a", b); }
+--- `writeFile` takes 3 arguments, found 2
+=== T0302 executável não é boolean
+import { writeFile } from "std/fs";
+function f(b: ref u8[]): void throws WriteFailed { try writeFile("a", b, §b[0]); }
+--- found `u8`, expected `boolean`: nothing converts by itself, so compare it, as in `x !== 0`
+=== T0302 ler em um ref readonly
+import { readFile } from "std/fs";
+function f(b: ref readonly u8[]): void throws ReadFailed { try readFile("a", §b); }
+--- found `ref readonly u8[]`, expected `ref u8[]`
+=== T0415 caminho e destino iguais
+import { FileFailed, readFile } from "std/fs";
+function f(b: ref u8[]): void throws FileFailed { try readFile(b, ref §b); }
+--- `readFile` receives `b` by `ref readonly`, so no other argument can change or consume it
+=== T0102 classe com campos
+class Account §{ balance: u64; }
+function f(ref a: Account): void { }
+--- Types has no classes: write `interface Account { balance: u64; }` and functions like `function change(ref account: Account): void`
+=== T0102 classe sem campos
+class Bare §{ }
+--- Types has no classes: write `interface Bare { ... }` and functions like `function change(ref bare: Bare): void`
+=== T0102 herança
+interface Vehicle { speed: u32; }
+class Car extends §Vehicle { }
+--- Types has no inheritance: write an `interface`, or a union of the cases
+=== T0302 a main devolve o código por uma função
+function run(): 0 | 1 { return 0; }
+export function main(): 0 | 1 { return §run(); }
+--- expected one of the exit codes that `main` declares, written here as a number: for one of two, write `return ok ? 0 : 1;`
+=== ok a main escolhe entre dois códigos
+function run(): boolean { return true; }
+export function main(): 0 | 1 { return run() ? 0 : 1; }
+=== ok a main escolhe entre três códigos
+export function main(): 0 | 1 | 2 { const ok = true; const late = false; return ok ? (late ? 2 : 0) : 1; }
+=== T0102 palavra que não pode ser nome, em um parâmetro
+function f(§string: u32): void { }
+--- `string` is a reserved word, so it cannot be a name
+=== T0102 number como tipo, com sugestão e depois T0302
+function f(): u32 { const total: §number = 1; return total; }
+--- there is no type `number`: write `f64`, or `u32` or `usize` to count
+=== T0102 number como nome de tipo
+type §number = f64;
+--- there is no type `number`: write `f64`, or `u32` or `usize` to count
+=== T0102 number como nome de interface
+interface §number { x: f64; }
+--- there is no type `number`: write `f64`, or `u32` or `usize` to count
+=== ok number como nome de outras coisas
+interface Line { number: u32; }
+function twice(number: u32): u32 { const line: Line = { number }; return line.number + number; }
+=== ok entries e readText como nomes do programa
+function readText(entries: u32[]): usize { let n: usize = 0; for (const [i, x] of entries.entries()) { n += i + usize(x); } return n; }
+=== T0305 cópia com slice(0), com correção
+function f(a: u32[]): u32[] { return a.§slice(0); }
+--- for a new array with the same elements, write `[...a]`
+=== ok slice(0) de um texto e slice com fim
+function f(s: string, a: u32[]): u32[] { const t: string = s.slice(0); return a.slice(0, t.length); }
+=== T0508 wrap modular dentro de checked
+class E extends Error {}
+function f(a: u32, b: u32): u32 throws Overflow { return try checked(§wrap<u32>(a + b) + 1); }
+--- this `wrap` drops the high bits, so `checked` cannot see it overflow: compute it outside
+=== ok wrap modular em uma função literal dentro de checked
+function g(f: () => u32): u32 { return f(); }
+function f(a: u32, b: u32): u32 throws Overflow { return try checked(g(() => wrap<u32>(a + b)) + 1); }
+=== ok wrap que só converte dentro de checked
+function f(a: u64, b: u32): u32 throws Overflow { return try checked(wrap<u32>(a) + b); }
+=== T0102 for sem atualização, com o nome já usado no bloco
+function f(n: u32): u32 { const i: u32 = 3; for (let i: u32 = 0; i < n;§) { i++; } return i; }
+--- this `for` has no update: write a `while`, with another name for `i`, which this block already declares
+=== T0102 for sem atualização, com o nome declarado depois
+function f(n: u32): u32 { for (let i: u32 = 0; i < n;§) { i++; } const i: u32 = 3; return i; }
+--- this `for` has no update: write a `while`, with another name for `i`, which this block already declares
+=== T0102 for sem atualização, com o nome em um bloco de dentro, com correção
+function f(n: u32): u32 { { const i: u32 = 1; if (i > n) { return i; } } for (let i: u32 = 0; i < n;§) { i++; } return 0; }
+--- this `for` has no update: write `while (i < n)`
+=== ok writeOutput com um texto que mudou de função
+function f(): void uses io.err, io.out { writeError("a"); write("b"); }
+=== T0301 any como nome
+function §any(): void { }
+--- `any` does not exist in Types: declare the exact type
+=== T0317 o tipo de uma chamada não vem de outra declaração
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+interface Circle { readonly kind: "circle"; readonly r: u32; }
+interface Sq { readonly kind: "sq"; readonly s: u32; }
+type Shape = Circle | Sq;
+type Maybe<T> = Full<T> | Empty;
+type Unused = Maybe<u32> | null;
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function g<T>(m: Maybe<T>): Maybe<T> { return m; }
+function h<T>(m: Maybe<T>, d: T): T[] { return [d]; }
+function body(empty: Empty, circle: Circle): void { §f(empty); }
+--- nothing here tells which type `T` is: write it, as in `f<u32>(...)`
+=== T0302 o outro argumento diz o tipo, e o resultado não serve
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+interface Circle { readonly kind: "circle"; readonly r: u32; }
+interface Sq { readonly kind: "sq"; readonly s: u32; }
+type Shape = Circle | Sq;
+type Maybe<T> = Full<T> | Empty;
+type Unused = Maybe<u32> | null;
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function g<T>(m: Maybe<T>): Maybe<T> { return m; }
+function h<T>(m: Maybe<T>, d: T): T[] { return [d]; }
+function body(empty: Empty, circle: Circle): void { const r: Shape[] = §h(empty, circle); }
+--- found `Circle[]`, expected `Shape[]`
+=== ok o mesmo, com o tipo escrito
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+interface Circle { readonly kind: "circle"; readonly r: u32; }
+interface Sq { readonly kind: "sq"; readonly s: u32; }
+type Shape = Circle | Sq;
+type Maybe<T> = Full<T> | Empty;
+type Unused = Maybe<u32> | null;
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function g<T>(m: Maybe<T>): Maybe<T> { return m; }
+function h<T>(m: Maybe<T>, d: T): T[] { return [d]; }
+function body(empty: Empty, circle: Circle): void { const r: Shape[] = h<Shape>(empty, circle); }
+=== T0302 o outro argumento vem antes do tipo declarado da variável
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+interface Circle { readonly kind: "circle"; readonly r: u32; }
+interface Sq { readonly kind: "sq"; readonly s: u32; }
+type Shape = Circle | Sq;
+type Maybe<T> = Full<T> | Empty;
+type Unused = Maybe<u32> | null;
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function g<T>(m: Maybe<T>): Maybe<T> { return m; }
+function h<T>(m: Maybe<T>, d: T): T[] { return [d]; }
+function body(empty: Empty, circle: Circle): void { const m: Maybe<Shape> = empty; const r: Shape[] = §h(m, circle); }
+--- found `Circle[]`, expected `Shape[]`
+=== T0302 o tipo declarado da variável diz o que falta
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+interface Circle { readonly kind: "circle"; readonly r: u32; }
+interface Sq { readonly kind: "sq"; readonly s: u32; }
+type Shape = Circle | Sq;
+type Maybe<T> = Full<T> | Empty;
+type Unused = Maybe<u32> | null;
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function g<T>(m: Maybe<T>): Maybe<T> { return m; }
+function h<T>(m: Maybe<T>, d: T): T[] { return [d]; }
+function body(empty: Empty, circle: Circle): void { const m: Maybe<u32> = empty; const r = g(m); const z: Maybe<i32> = §r; }
+--- found `Maybe<u32>`, expected `Maybe<i32>`
+=== ok o tipo esperado vem antes do declarado
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+interface Circle { readonly kind: "circle"; readonly r: u32; }
+interface Sq { readonly kind: "sq"; readonly s: u32; }
+type Shape = Circle | Sq;
+type Maybe<T> = Full<T> | Empty;
+type Unused = Maybe<u32> | null;
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function g<T>(m: Maybe<T>): Maybe<T> { return m; }
+function h<T>(m: Maybe<T>, d: T): T[] { return [d]; }
+function body(empty: Empty, circle: Circle): void { const m: Maybe<u32> = empty; const z: Maybe<i32> = g(m); const y: Maybe<i32> = g<i32>(m); }
+=== T0317 um objeto escrito na chamada não tem tipo próprio
+interface Box { value: u32; }
+function first<T>(a: T[]): T { return a[0]; }
+function f(): void { const x = §first([...[{ value: u32(42) }]]); }
+--- an object written here does not tell which type `T` is: write the name of its interface, as in `first<Item>(...)`
+=== ok o mesmo, com a interface escrita
+interface Box { value: u32; }
+function first<T>(a: T[]): T { return a[0]; }
+function f(): u32 { return first<Box>([...[{ value: 42 }]]).value + first<Box>([{ value: 42 }]).value; }
+=== T0317 o tipo declarado de uma variável não vale dentro de um objeto
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+type Maybe<T> = Full<T> | Empty;
+interface Box<T> { readonly m: Maybe<T>; }
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function k<T>(b: Box<T>): string { return b.m.kind; }
+function body(empty: Empty): void { const m: Maybe<u32> = empty; f(m); §k({ m: m }); }
+--- nothing here tells which type `T` is: write it, as in `k<u32>(...)`
+=== T0317 nem dentro de um ? :
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+type Maybe<T> = Full<T> | Empty;
+interface Box<T> { readonly m: Maybe<T>; }
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function k<T>(b: Box<T>): string { return b.m.kind; }
+function body(empty: Empty, c: boolean): void { const m: Maybe<u32> = empty; §f(c ? m : m); }
+--- nothing here tells which type `T` is: write it, as in `f<u32>(...)`
+=== ok com o tipo escrito, os dois
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+type Maybe<T> = Full<T> | Empty;
+interface Box<T> { readonly m: Maybe<T>; }
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function k<T>(b: Box<T>): string { return b.m.kind; }
+function body(empty: Empty, c: boolean): void { const m: Maybe<u32> = empty; k<u32>({ m: m }); f<u32>(c ? m : m); }

@@ -50,7 +50,6 @@ const cases: [string, readonly [string, string], string, string | null, string][
   ["findIndex", LIST, "findIndex((x) => x < 3)", "print(r ?? 9);", "1"],
   ["some", LIST, "some((x) => x > 5)", SHOW, "false"],
   ["every", LIST, "every((x) => x > 0)", SHOW, "true"],
-  ["forEach", LIST, "forEach((x) => print(x))", null, "3\n1\n2\n3"],
   ["reduce", LIST, "reduce((a, x) => a + x, u32(0))", SHOW, "6"],
   ["shift", LIST, "shift()", "print(r ?? 9);", "3"],
   ["splice", LIST, "splice(0, 2)", EACH, "3\n1"],
@@ -71,7 +70,7 @@ const cases: [string, readonly [string, string], string, string | null, string][
 // Os nomes entre duas palavras da lista do compilador, com elas.
 const words = /const WORDS: string =\s+"([^"]*)"/.exec(readFileSync(join(root, "compiler/src/defs.ty"), "utf8"))![1]!.split(" ");
 const between = (first: string, last: string) => words.slice(words.indexOf(first), words.indexOf(last) + 1);
-const others = ["size", "add"]; // size é um campo; add é também uma instrução de x64
+const others = ["size", "add", "forEach"]; // size é um campo; add é também uma instrução de x64; forEach saiu na 0.3.0
 const known = [...between("slice", "toFixed"), ...between("map", "values").filter((name) => !others.includes(name)), "add"];
 const missing = known.filter((name) => !cases.some((one) => one[0] === name));
 const folder = workFolder("methods");

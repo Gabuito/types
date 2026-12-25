@@ -124,7 +124,7 @@ export function keepRejection(ref m: Compiler): void {
       code,
       at,
       message: m.message.slice(0, usize(m.messageLength)),
-      arguments: m.arguments.slice(0),
+      arguments: [...m.arguments],
       relatedAt: m.relatedAt,
       relatedToo: m.relatedToo,
       relatedName: m.relatedName,
@@ -191,7 +191,7 @@ export function takeRejection(ref m: Compiler, ref one: Rejection): void {
 export function independent(m: Compiler): Rejection[] {
   const all = m.rejections.every((one) => isEcho(m, one)); // should not happen: a program is never refused in silence
   const list: Rejection[] = [];
-  for (const one of m.rejections.slice(0).sort((a, b) =>
+  for (const one of [...m.rejections].sort((a, b) =>
     a.at === b.at ? compare(a.code, b.code) : compare(a.at, b.at)
   )) {
     const before = list.length === 0 ? null : list[list.length - 1];

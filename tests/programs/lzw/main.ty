@@ -34,7 +34,7 @@ function compress(text: string): u32[] {
 // null se um código não pode estar ali
 function expand(codes: readonly u32[], bytes: readonly string[]): string | null {
   const parts: string[] = [];
-  let known = bytes.slice(0);
+  let known = [...bytes];
   let before = "";
   for (const code of codes) {
     let part = "";
@@ -47,7 +47,7 @@ function expand(codes: readonly u32[], bytes: readonly string[]): string | null 
     }
     if (before !== "") {
       if (known.length === usize(LIMIT)) {
-        known = bytes.slice(0); // aqui o dicionário de compress recomeçou, e este código é um byte
+        known = [...bytes]; // aqui o dicionário de compress recomeçou, e este código é um byte
       } else {
         known.push(before + part.slice(0, 1));
       }

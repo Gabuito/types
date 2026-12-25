@@ -44,6 +44,13 @@ function expect(ref m: Compiler, kind: u64): void throws Rejected {
 }
 
 // The ; that ends this statement, or a constant of the file, if it is null.
+// The same after the comma that a list can have at its end.
+function skipLast(ref m: Compiler, close: u64): void {
+  if (peek(m) === P_COMMA && peekNext(m) === close) {
+    advance(ref m);
+  }
+}
+
 function expectEnd(ref m: Compiler, statement: Node | null): void throws Rejected {
   if (peek(m) !== P_SEMICOLON) {
     mendSemicolon(ref m, statement);
@@ -711,6 +718,7 @@ function parseStatement(ref m: Compiler): Node | null throws Rejected | Limit {
       if (peek(m) === P_LBRACE) {
         const fields = try parseObject(ref m);
         statement.first = fields;
+        skipLast(ref m, P_RPAREN);
       }
       try expect(ref m, P_RPAREN);
     }
@@ -818,6 +826,7 @@ function parseEach(ref m: Compiler): Node throws Rejected | Limit {
     }
     const value: u64 = try declarable(ref m);
     loop.mark = value;
+    skipLast(ref m, P_RBRACKET);
     try expect(ref m, P_RBRACKET);
   } else {
     const name: u64 = try declarable(ref m);
@@ -1711,16 +1720,19 @@ function parseFilled(ref m: Compiler): Node throws Rejected | Limit {
     try rejectToken(ref m, 302, "found %1k, but the elements of `Array` cannot be `own` or `ref`", 0);
   }
   node.note = type;
+  skipLast(ref m, P_GT);
   try expectClose(ref m);
   try expect(ref m, P_LPAREN);
   const size = try parseExpression(ref m);
   node.first = size;
+  skipLast(ref m, P_RPAREN);
   try expect(ref m, P_RPAREN);
   try expect(ref m, P_DOT);
   try expectName(ref m, W_FILL);
   try expect(ref m, P_LPAREN);
   const value = try parseExpression(ref m);
   node.second = value;
+  skipLast(ref m, P_RPAREN);
   try expect(ref m, P_RPAREN);
   return node;
 }
@@ -1799,6 +1811,7 @@ function parseCall(ref m: Compiler): Node throws Rejected | Limit {
     try expect(ref m, P_LT);
     const type: u64 = try parseScalar(ref m);
     call.note = type;
+    skipLast(ref m, P_GT);
     try expect(ref m, P_GT);
   } else if (peek(m) === P_LT) {
     if (parses && peekNext(m) === KW_STRING) {

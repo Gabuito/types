@@ -698,7 +698,7 @@ function parseType(ref m: Compiler): u64 throws Rejected | Limit {
     return try parseMaybeNull(ref m);
   }
   advance(ref m);
-  if (peek(m) === K_NAME && (mode !== TY_READONLY || resourceNamed(m, m.tokens[m.token].value) !== 0)) {
+  if (peek(m) === K_NAME && (mode !== TY_READONLY || (m.styling && m.tokens[m.token].value >= W_FILE_READER && m.tokens[m.token].value <= W_LISTENER) || resourceNamed(m, m.tokens[m.token].value) !== 0)) {
     return try parseResource(ref m, mode);
   }
   const element: u64 = try parseScalar(ref m);

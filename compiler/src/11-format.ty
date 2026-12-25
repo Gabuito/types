@@ -13,6 +13,7 @@ interface Doc {
   readonly text: string;
   readonly parts: Doc[];
   readonly hard: boolean; // some line ends in it, whatever its size
+  readonly told: boolean; // it ends in a comment that ends the line, so the line ends if anything comes after
 }
 
 const D_TEXT: u64 = 0;
@@ -33,9 +34,14 @@ const D_OPEN: u64 = 14; // nothing, but the group with it does not fit
 const D_START: u64 = 15; // the first of the two parts, if it can start in this line, or the other
 
 function pieceWith(kind: u64, text: string, parts: Doc[]): Doc {
-  const hard: boolean = kind === D_HARD || kind === D_BLANK || kind === D_ALONE || kind === D_OPEN || kind === D_REMARK
-    || (kind === D_CHOICE || kind === D_START ? parts[0].hard : parts.some((one) => one.hard));
-  return { kind, text, parts, hard };
+  const some = kind === D_CHOICE || kind === D_START ? parts.slice(0, 1) : parts;
+  const hard: boolean = kind === D_HARD || kind === D_BLANK || kind === D_ALONE || kind === D_OPEN
+    || some.some((one, i) => one.hard || (one.told && i + 1 < some.length));
+  return { kind, text, parts, hard, told: kind === D_REMARK || (some.length > 0 && some[some.length - 1].told) };
+}
+
+function hasRemark(piece: Doc): boolean {
+  return piece.hard || piece.told;
 }
 
 function wordPiece(text: string): Doc {
@@ -70,9 +76,10 @@ interface Styling {
 
 // A comment, or nothing, between two tokens.
 interface Remark {
-  readonly text: string;
+  text: string; // with those after it in the same line
   readonly starts: boolean; // a line
-  readonly ends: boolean; // the line
+  ends: boolean; // the line
+  readonly beside: boolean; // in the line of the token before it
   readonly blank: boolean; // there is a line with nothing before it
 }
 
@@ -99,6 +106,7 @@ function remarksBefore(f: Styling, token: u64): Remark[] {
   const end = f.m.tokens[token].kind === K_END ? f.source.length : startIn(f, token);
   let at: usize = token === f.m.first ? 0 : endIn(f, token - 1);
   let lines: usize = token === f.m.first ? 1 : 0;
+  let apart: boolean = lines > 0; // from the line of the token before
   while (at < end) {
     const c: u8 = f.source[at];
     if (c === 47) {
@@ -106,18 +114,25 @@ function remarksBefore(f: Styling, token: u64): Remark[] {
       const close = f.source.indexOf(isLine ? "\n" : "*/", at + 2) ?? end;
       const after = isLine ? close : Math.min(close + 2, end);
       const next = skipBlanks(f.source, after, end);
-      found.push({
-        text: isLine ? withoutEnd(f.source.slice(at, after)) : unixLines(f.source.slice(at, after)),
-        starts: lines > 0, ends: next === end || f.source[next] === 10, blank: lines > 1,
-      });
+      const text = isLine ? withoutEnd(f.source.slice(at, after)) : unixLines(f.source.slice(at, after));
+      const ends = next === f.source.length || f.source[next] === 10;
+      if (lines === 0 && found.length > 0) {
+        const last = found[found.length - 1];
+        last.text = `${last.text} ${text}`;
+        last.ends = ends;
+      } else {
+        found.push({ text, starts: lines > 0, ends, beside: !apart, blank: lines > 1 });
+      }
+      apart = apart || text.includes("\n");
       at = after;
       lines = 0;
       continue;
     }
     lines += c === 10 ? 1 : 0;
+    apart = apart || c === 10;
     at++;
   }
-  found.push({ text: "", starts: lines > 0, ends: false, blank: lines > 1 });
+  found.push({ text: "", starts: lines > 0, ends: false, beside: !apart, blank: lines > 1 });
   return found;
 }
 
@@ -141,6 +156,13 @@ function unixLines(text: string): string {
   return text.includes("\r") ? text.replaceAll("\r\n", "\n") : text;
 }
 
+// This comment is right before what closes a list, which may be in its line or in another.
+function staysInside(f: Styling, remarks: Remark[], i: usize): boolean {
+  const kind = kindHere(f);
+  return i + 2 === remarks.length && (kind === P_RPAREN || kind === P_RBRACKET || kind === P_RBRACE || kind === P_GT || kind === P_SHR)
+    && !remarks[i].text.includes("//");
+}
+
 // The comments before the current token that are not at the end of the line of the one before it.
 function leading(ref f: Styling, closes: boolean): Doc[] {
   const parts: Doc[] = [];
@@ -151,9 +173,9 @@ function leading(ref f: Styling, closes: boolean): Doc[] {
   const remarks = remarksBefore(f, f.m.token);
   for (let i: usize = 0; i + 1 < remarks.length; i++) {
     const one = remarks[i];
-    if (!one.ends) {
+    if (!one.ends || (staysInside(f, remarks, i) && (kindHere(f) !== P_RBRACE || !one.beside))) {
       parts.push(pieceWith(D_ASIDE, one.text, []));
-    } else if (one.starts) {
+    } else if (!one.beside) {
       parts.push(pieceWith(D_ALONE, one.text, []));
       if (remarks[i + 1].blank && !(closes && i + 2 === remarks.length)) {
         parts.push(breakPiece(D_BLANK));
@@ -165,11 +187,10 @@ function leading(ref f: Styling, closes: boolean): Doc[] {
 
 // Adds the comments at the end of the line of the token before the current one.
 function trailing(f: Styling, ref parts: Doc[]): void {
-  for (const one of remarksBefore(f, f.m.token)) {
-    if (one.starts) {
-      return;
-    }
-    if (one.ends) {
+  const remarks = remarksBefore(f, f.m.token);
+  for (let i: usize = 0; i + 1 < remarks.length; i++) {
+    const one = remarks[i];
+    if (one.beside && one.ends && (kindHere(f) === P_RBRACE || !staysInside(f, remarks, i))) {
       parts.push(pieceWith(D_REMARK, one.text, []));
     }
   }
@@ -409,7 +430,11 @@ function typePiece(ref f: Styling): Doc throws Rejected {
     parts.push(try takeAs(ref f, P_ARROW));
     parts.push(breakPiece(D_SPACE));
     parts.push(try typePiece(ref f));
-    try effectsPiece(ref f, ref parts, D_SPACE);
+    const effects: Doc[] = [];
+    try effectsPiece(ref f, ref effects, D_LINE);
+    if (effects.length > 0) {
+      parts.push(groupPiece([indentPiece(effects)]));
+    }
     return listPiece(parts);
   }
   if (kindHere(f) === P_LPAREN) {
@@ -739,7 +764,7 @@ function argumentsPiece(ref f: Styling): Doc throws Rejected {
   const items: Items = { parts: [], gaps: [], closing: [] };
   let last: Value | null = null;
   let more: boolean = kindHere(f) !== P_RPAREN;
-  let alone: boolean = !opening.hard; // no comment is between the parts
+  let alone: boolean = !hasRemark(opening); // no comment is between the parts
   while (more) {
     const gap = hasGap(f) && items.parts.length > 0;
     items.gaps.push(gap);
@@ -751,7 +776,7 @@ function argumentsPiece(ref f: Styling): Doc throws Rejected {
     }
     const one: Doc[] = [last.piece];
     more = try comma(ref f, ref one, P_RPAREN);
-    alone = alone && (more || one.length === 1) && !(more && one[one.length - 1].hard);
+    alone = alone && (more || one.length === 1) && !(more && hasRemark(one[one.length - 1]));
     items.parts.push(listPiece(one));
   }
   const inside = items.closing;
@@ -769,7 +794,7 @@ function argumentsPiece(ref f: Styling): Doc throws Rejected {
   }
   const before: Doc[] = [opening];
   for (let i: usize = 0; i + 1 < count; i++) {
-    if (items.parts[i].hard) {
+    if (hasRemark(items.parts[i])) {
       return groupPiece(flat);
     }
     before.push(items.parts[i]);
@@ -854,16 +879,16 @@ function readNew(ref f: Styling): Value throws Rejected {
   const word = take(ref f);
   const parts: Doc[] = [word, breakPiece(D_SPACE), take(ref f)];
   if (kindHere(f) === P_LT) {
-    parts.push(try enclosed(ref f, P_GT, ITEM_TYPE, false, !isArray));
+    parts.push(try enclosed(ref f, P_GT, ITEM_TYPE, false, true));
   }
   if (!isArray) {
     parts.push(try argumentsPiece(ref f));
     return valueOf(listPiece(parts), SHAPE_ENCLOSED);
   }
-  parts.push(try enclosed(ref f, P_RPAREN, ITEM_VALUE, false, false));
+  parts.push(try enclosed(ref f, P_RPAREN, ITEM_VALUE, false, true));
   parts.push(try takeAs(ref f, P_DOT));
   parts.push(try takeWord(ref f, W_FILL));
-  parts.push(try enclosed(ref f, P_RPAREN, ITEM_VALUE, false, false));
+  parts.push(try enclosed(ref f, P_RPAREN, ITEM_VALUE, false, true));
   return valueOf(listPiece(parts), SHAPE_ENCLOSED);
 }
 
@@ -1014,19 +1039,11 @@ function bodyPiece(ref f: Styling): Doc throws Rejected {
 function forPiece(ref f: Styling): Doc throws Rejected {
   const word = take(ref f);
   const opening = try takeAs(ref f, P_LPAREN);
-  const eachAt: u64 = kindAfter(f, 1) === P_LBRACKET ? 6 : 2; // const [a, b] of, const a of
+  const pair: boolean = kindAfter(f, 1) === P_LBRACKET; // const [a, b] of, const [a, b,] of, const a of
+  const eachAt: u64 = !pair ? 2 : kindAfter(f, 5) === P_COMMA ? 7 : 6;
   if (kindHere(f) === KW_CONST && wordAt(f.m, f.m.token + eachAt) === W_OF && kindAfter(f, eachAt) === K_NAME) {
     const parts: Doc[] = [word, breakPiece(D_SPACE), opening, take(ref f), breakPiece(D_SPACE)];
-    if (eachAt === 6) {
-      parts.push(take(ref f));
-      parts.push(take(ref f));
-      parts.push(take(ref f));
-      parts.push(breakPiece(D_SPACE));
-      parts.push(take(ref f));
-      parts.push(take(ref f));
-    } else {
-      parts.push(take(ref f));
-    }
+    parts.push(pair ? try enclosed(ref f, P_RBRACKET, ITEM_NAME, false, true) : take(ref f));
     parts.push(breakPiece(D_SPACE));
     parts.push(take(ref f));
     parts.push(breakPiece(D_SPACE));
@@ -1258,7 +1275,7 @@ function alternatives(ref f: Styling, left: Doc[]): Doc throws Rejected {
     count++;
   }
   const parts = left.slice(0);
-  if (count === 1 && !inside[0].hard) { // it has its own lines
+  if (count === 1 && !hasRemark(inside[0])) { // it has its own lines
     parts.push(breakPiece(D_SPACE));
     parts.push(inside[1]);
   } else {
@@ -1353,10 +1370,12 @@ function filePiece(ref f: Styling): Doc throws Rejected {
     }
     parts.push(try declarationPiece(ref f));
   }
-  if (parts.length > 0) {
-    parts.push(between(f));
+  const gap = between(f);
+  const last = leading(ref f, true);
+  if (parts.length > 0 && last.length > 0) {
+    parts.push(gap);
   }
-  for (const one of leading(ref f, true)) {
+  for (const one of last) {
     parts.push(one);
   }
   return listPiece(parts);
@@ -1382,7 +1401,7 @@ interface Page {
 
 function endLine(ref page: Page, indent: usize): void {
   for (const remark of page.remarks) {
-    page.parts.push(page.packed || page.last === 0 ? remark : ` ${remark}`);
+    page.parts.push((page.packed && page.last !== 32 && page.last !== 47) || page.last === 0 ? remark : ` ${remark}`);
     page.last = 32;
   }
   page.remarks = [];
@@ -1477,7 +1496,10 @@ function fitsLine(first: Step, steps: Step[], room: usize, least: boolean): bool
       return true;
     } else if (kind === D_COMMA) {
       if (!step.flat) {
-        left -= left > 0 ? 1 : 0;
+        if (left === 0) {
+          return false;
+        }
+        left--;
       }
     } else if (kind === D_CHOICE || kind === D_START) {
       next.push({ piece: piece.parts[(least || !mine) && !step.flat && kind === D_CHOICE ? piece.parts.length - 1 : 0], indent: 0, flat: step.flat });
@@ -1515,9 +1537,9 @@ function writeAllPieces(whole: Doc, packed: boolean): string {
       if (!flat) {
         writePiece(ref page, ",", indent);
       }
-    } else if (kind === D_REMARK) {
+    } else if (kind === D_REMARK && !page.remarks.some((one) => (one.split("\n").pop() ?? "").includes("//"))) {
       page.remarks.push(piece.text);
-    } else if (kind === D_ALONE) {
+    } else if (kind === D_ALONE || kind === D_REMARK) { // two that end the line do not fit in one
       endLine(ref page, indent);
       page.column = packed ? 0 : indent;
       writePiece(ref page, piece.text, indent);
@@ -1624,33 +1646,54 @@ function isSameProgram(m: Compiler, s: ref readonly u8[], file: Loaded, text: st
   try readTokens(ref other, ref t);
   let a: u64 = m.first;
   let b: u64 = other.first;
-  while (true) {
-    if (m.tokens[a].kind !== other.tokens[b].kind) {
-      if (isLastComma(m, a)) {
-        a++;
-      } else if (isLastComma(other, b)) {
-        b++;
-      } else {
-        return false;
-      }
-      continue;
-    }
-    const kind: u64 = m.tokens[a].kind;
-    if (kind === K_END) {
-      return withoutSpace(file.source) === withoutSpace(text);
-    }
-    const length: u64 = m.tokens[a].len;
-    if (length !== other.tokens[b].len) {
+  let halfA: boolean = false; // of a >>, which can be the ends of two lists of types
+  let halfB: boolean = false;
+  while (m.tokens[a].kind !== K_END || other.tokens[b].kind !== K_END) {
+    const one: u64 = m.tokens[a].kind;
+    const two: u64 = other.tokens[b].kind;
+    if ((one === P_SHR || one === P_GT) && (two === P_SHR || two === P_GT)) {
+      halfA = one === P_SHR && !halfA;
+      halfB = two === P_SHR && !halfB;
+      a += halfA ? 0 : 1;
+      b += halfB ? 0 : 1;
+    } else if (one === two && pieceOf(s, m.tokens[a].pos, m.tokens[a].len) === pieceOf(t, other.tokens[b].pos, other.tokens[b].len)) {
+      a++;
+      b++;
+    } else if (one !== two && isLastComma(m, a)) {
+      a++;
+    } else if (one !== two && isLastComma(other, b)) {
+      b++;
+    } else {
       return false;
     }
-    for (let i: u64 = 0; i < length; i++) {
-      if (s[m.tokens[a].pos + i] !== t[other.tokens[b].pos + i]) {
-        return false;
-      }
-    }
-    a++;
-    b++;
   }
+  if (remarksOf(m, file.source) !== remarksOf(other, text)) {
+    return false;
+  }
+  try readSyntax(ref other, t);
+  return other.rejections.length === 0;
+}
+
+// What the parser finds in the file, with only the errors of syntax.
+function readSyntax(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
+  m.styling = true;
+  try hostFunctions(ref m);
+  m.literalCount = LAST_ERROR;
+  try survey(ref m, s);
+  try parseModules(ref m, s);
+  m.rejections = m.rejections.filter((one) => one.code < 200);
+}
+
+// Every comment of the file, without its spaces.
+function remarksOf(m: Compiler, source: string): string {
+  const f: Styling = { m, source, offset: m.modules[0].start, told: 0, half: false };
+  const parts: string[] = [];
+  for (let token: u64 = m.first; token <= m.last; token++) {
+    for (const one of remarksBefore(f, token)) {
+      parts.push(withoutSpace(one.text));
+    }
+  }
+  return parts.join("");
 }
 
 function isLastComma(m: Compiler, token: u64): boolean {
@@ -1662,7 +1705,7 @@ function withoutSpace(text: string): string {
   const parts: string[] = [];
   let from: usize = 0;
   for (let i: usize = 0; i < text.length; i++) {
-    if (text[i] <= 32 || text[i] === 44) {
+    if (text[i] <= 32) {
       if (i > from) {
         parts.push(text.slice(from, i));
       }
@@ -1678,16 +1721,11 @@ function styled(file: Loaded, internal: boolean, packed: boolean): string | null
   const m = blankCompiler();
   m.files = 1;
   m.internal = internal;
-  m.styling = true;
   const s: own u8[] = try layText(ref m, [file]);
   roomFor(ref m, s);
   try {
     try readTokens(ref m, ref s);
-    try hostFunctions(ref m);
-    m.literalCount = LAST_ERROR;
-    try survey(ref m, s);
-    try parseModules(ref m, s);
-    m.rejections = m.rejections.filter((one) => one.code < 200);
+    try readSyntax(ref m, s);
     if (m.rejections.length === 0) {
       m.token = m.first;
       m.failed = false;

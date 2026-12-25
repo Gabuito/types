@@ -1,0 +1,47 @@
+// Responde a cada caso de um arquivo com as leituras cortadas pelo sorteio, para http.ts. Cada caso tem o tamanho,
+// uma quebra de linha e os bytes; os argumentos são o arquivo, a semente e os três limites.
+import { openRead } from "std/fs";
+import { cut, findHeader, openCutter, Request, Response, textResponse } from "./http.ty";
+
+export function main(): void uses io.out, io.err, os.args, fs.read {
+  const a = args();
+  try {
+    const file = try openRead(a[0]);
+    let seed = parse<u64>(a[1]) ?? 0;
+    const cutter = try openCutter({
+      targetLimit: parse<usize>(a[2]) ?? 0,
+      headerLimit: parse<usize>(a[3]) ?? 0,
+      bodyLimit: parse<usize>(a[4]) ?? 0,
+    });
+    while (true) {
+      const line = try file.readLine();
+      if (line === null) {
+        break;
+      }
+      let left = parse<usize>(line) ?? 0;
+      const parts: string[] = [];
+      while (left > 0) {
+        const part = try file.read(left);
+        parts.push(part);
+        left -= part.length;
+      }
+      const said = cut(ref cutter, parts.join(""), seed, answer);
+      seed++;
+      print(`${said.length}`);
+      write(said);
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+      case "NetFailed":
+        writeError(`${e.kind}\n`);
+        break;
+    }
+  }
+}
+
+function answer(request: Request): Response {
+  const about =
+    `${request.method}|${request.path}|${request.query}|${request.headers.map((one) => `${one.name}=${one.value}`).join(";")}|${findHeader(request.headers, "HOST") ?? "sem"}|`;
+  return textResponse(200, about + request.body);
+}

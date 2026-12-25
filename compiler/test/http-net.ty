@@ -1,0 +1,83 @@
+// A rede de mentira de http-cut.ts: uma só conexão, que recebe um texto e guarda o que foi enviado. O sorteio
+// decide quanto chega e quanto sai de cada vez.
+import { NOT_YET } from "std/internal/bytes";
+
+export const TO_READ: u64 = 1;
+export const TO_WRITE: u64 = 4;
+
+export interface Poller {
+  input: string;
+  at: usize; // o que já chegou
+  sent: string[];
+  state: u64; // do sorteio, nunca 0
+  isFull: boolean; // cada leitura traz tudo o que cabe
+  isOpen: boolean;
+}
+
+export function openPoller(ref failure: u64[]): Poller | null {
+  return { input: "", at: 0, sent: [], state: 1, isFull: false, isOpen: false };
+}
+
+export function draw(ref p: Poller, limit: usize): usize {
+  p.state = p.state ^ p.state << 13;
+  p.state = p.state ^ p.state >> 7;
+  p.state = p.state ^ p.state << 17;
+  return usize(p.state % u64(limit));
+}
+
+// Tudo o que cabe, um pouco, ou nada por agora.
+function amount(ref p: Poller, most: usize): usize {
+  const kind = draw(ref p, 8);
+  return kind === 0 ? 0 : p.isFull || kind < 4 ? most : kind < 6 ? 1 : 1 + draw(ref p, most);
+}
+
+export function receive(ref p: Poller, room: string): u64 {
+  const rest = p.input.length - p.at;
+  if (rest === 0) {
+    return 0;
+  }
+  const count = amount(ref p, Math.min(rest, room.length - 1));
+  #copy(room, 0, p.input, p.at, count);
+  p.at += count;
+  return count === 0 ? NOT_YET : u64(count);
+}
+
+export function send(ref p: Poller, text: string, from: usize): u64 {
+  const count = amount(ref p, text.length - from);
+  p.sent.push(text.slice(from, from + count));
+  return count === 0 ? NOT_YET : u64(count);
+}
+
+export function closeSocket(socket: u64): void {}
+
+export function closePoller(ref p: Poller): void {}
+
+export function endSending(socket: u64): u64 {
+  return 0;
+}
+
+export function forget(ref p: Poller, id: u64): void {
+  p.isOpen = false;
+}
+
+export function hangBell(ref p: Poller): void {}
+
+export function hasRung(p: Poller): boolean {
+  return false;
+}
+
+export function numberAt(p: Poller, i: usize): u64 {
+  return 0;
+}
+
+export function takeConnection(listener: u64, ref peer: u8[]): u64 {
+  return NOT_YET;
+}
+
+export function waitAny(ref p: Poller, ms: u64): usize {
+  return 0;
+}
+
+export function watch(ref p: Poller, socket: u64, id: u64, what: u64, before: u64): u64 {
+  return 0;
+}

@@ -22,7 +22,7 @@ const { compiler } = options;
 const folder = workFolder("split");
 const wanted = Number(options.count);
 
-type Outcome = { exit: number | string; stdout: string; stderr: string };
+type Outcome = { exit: number | string; stdout: string; stderr: string; came?: Buffer[] };
 function start(command: string[], cwd: string): Promise<Outcome> {
   const [file, ...args] = wine ? [...wine.prefix, wine.loader, ...command] : command;
   return new Promise((resolve) => {
@@ -34,7 +34,7 @@ function start(command: string[], cwd: string): Promise<Outcome> {
     child.stdin.end("um\ndois 3\n");
     child.on("close", (code, signal) => {
       const [stdout, stderr] = parts.map((list) => Buffer.concat(list).toString("latin1").replaceAll("\r\n", "\n"));
-      resolve({ exit: code ?? signal ?? "?", stdout: stdout!, stderr: stderr! });
+      resolve({ exit: code ?? signal ?? "?", stdout: stdout!, stderr: stderr!, came: parts[0] });
     });
   });
 }
@@ -431,9 +431,17 @@ async function declared(text: string, at: string): Promise<Declaration[] | null>
   // Sem isto, uma saída perdida pelo sistema apareceria depois, como um erro da divisão.
   const told = new Set(Array.from(result.stdout.matchAll(/^main\.ty:(\d+):1: /gm), (one) => Number(one[1])));
   const missing = declarationsOf(text)!.filter((one) => one.kind === "function" && one.column === 0 && !told.has(one.line));
-  if (missing.length > 0 || !result.stdout.endsWith("\n")) throw new Error(`signatures não listou ${missing.map((one) => one.name).join(", ")}: ${JSON.stringify(result)}\n${text}`);
+  // Os bytes como chegaram, o tamanho de cada pedaço e o que o mesmo comando diz de novo.
+  const wrong = async (what: string) => {
+    const again = await start([compiler, "signatures", "main.ty"], at);
+    const raw = (one: Outcome) => `${one.exit} em pedaços de ${one.came?.map((part) => part.length).join(", ")}: ${Buffer.concat(one.came ?? []).toString("base64")} ${JSON.stringify(one.stderr)}`;
+    return new Error(`${what}\nprimeira: ${raw(result)}\nsegunda: ${raw(again)}\n${text}`);
+  };
+  if (missing.length > 0 || !result.stdout.endsWith("\n")) throw await wrong(`signatures não listou ${missing.map((one) => one.name).join(", ")}`);
   const lines = text.split("\n");
+  let applied = 0;
   for (const [, line, signature] of result.stdout.matchAll(/^main\.ty:(\d+):1: ((?!\().*)$/gm)) {
+    applied++;
     const first = Number(line) - 1;
     let last = first;
     while (!lines[last]!.includes("{")) last++;
@@ -441,6 +449,12 @@ async function declared(text: string, at: string): Promise<Declaration[] | null>
     for (let i = first; i < last; i++) lines[i] = "";
     lines[last] = `${signature} ${lines[last]!.slice(open)}`;
   }
+  // Contadas de outro modo, para acusar também uma linha que a busca não vê.
+  const there = result.stdout.split("\n").filter((one) => {
+    const [name, line, column, ...rest] = one.split(":");
+    return name === "main.ty" && line !== "" && !Number.isNaN(Number(line)) && column === "1" && rest.join(":").startsWith(" ") && !rest.join(":").startsWith(" (");
+  }).length;
+  if (applied !== there) throw await wrong(`aplicou ${applied} assinaturas de ${there}`);
   // Um nome que o programa esconde, como o de um erro predefinido, não pode ser escrito ali.
   const found = declarationsOf(lines.join("\n"));
   if (found !== null) write(at, [{ path: "main.ty", text: joined(found) }]);

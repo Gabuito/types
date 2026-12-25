@@ -27,7 +27,7 @@ export function model(input: string, limits: Limits = DEFAULTS): Step[] {
     const word = TOKEN.exec(line)?.[0] ?? "";
     if (word.length > 32) return refuse(400);
     if (word === "" || line[word.length] !== " ") return refuse(400);
-    if (word === "CONNECT") return refuse(400);
+    if (word.toUpperCase() === "CONNECT") return refuse(400);
     const rest = line.slice(word.length + 1);
     const target = rest.split(" ", 1)[0]!;
     const question = target.indexOf("?") < 0 ? target.length : target.indexOf("?");

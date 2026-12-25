@@ -1,12 +1,17 @@
 // O leitor de std/http, para a comparação de differ.rs. A entrada são textos, cada um depois do seu
 // tamanho em 4 bytes. Para cada um, sai uma linha: o resumo de cada requisição que chegou à
 // aplicação e o fim, que é "-" se faltam bytes, "c" se a conexão acaba, ou o código da recusa.
-import { Request, simulate, textResponse } from "std/http";
+//
+// Cada texto passa também pelo servidor inteiro, com as leituras e os envios cortados por um sorteio: ver
+// compiler/test/http-cut.ts, que faz o módulo "./http.ty". Se o resultado muda com os cortes, este programa acaba.
+import { cut, openCutter, Request, simulate, textResponse } from "./http.ty";
 
 const PIECE: usize = 0x100000;
 
-export function main(): void uses io.in, io.out, io.err {
+export function main(): void uses io.in, io.out, io.err, os.args {
   try {
+    const cutter = try openCutter({});
+    let seed = parse<u64>(args()[0]) ?? 0;
     const room: own u8[] = try alloc<u8>(PIECE);
     let held = "";
     let at: usize = 0;
@@ -22,10 +27,22 @@ export function main(): void uses io.in, io.out, io.err {
         at = 0;
       }
       const end = at + 4 + sizeAt(held, at);
-      const said = simulate(held.slice(at + 4, end), {}, (request) => {
+      const input = held.slice(at + 4, end);
+      const said = simulate(input, {}, (request) => {
         seen.push(`r${digest(request)} `);
         return textResponse(200, "");
       });
+      const again: string[] = [];
+      const cutSaid = cut(ref cutter, input, seed, (request) => {
+        again.push(`r${digest(request)} `);
+        return textResponse(200, "");
+      });
+      if (cutSaid !== said || again.join("") !== seen.join("")) {
+        writeError(`o resultado muda com os cortes de ${seed}:\n${input}\n---- inteiro\n${said}\n---- cortado\n${cutSaid}\n`);
+        free(room);
+        return;
+      }
+      seed++;
       at = end;
       seen.push(endOf(said));
       print(seen.join(""));
@@ -35,6 +52,7 @@ export function main(): void uses io.in, io.out, io.err {
     switch (e.kind) {
       case "ReadFailed":
       case "OutOfMemory":
+      case "NetFailed":
         writeError(`${e.kind}\n`);
         break;
     }

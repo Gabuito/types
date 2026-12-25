@@ -1,6 +1,6 @@
 // Confere std/http com http.ty: as requisições contra http-model.ts, em simulate e em serve, inteiras, byte a byte e
 // cortadas em pontos sorteados; os limites, os prazos e a memória cheia de serve; os arquivos; e o cliente.
-// Uso: node compiler/test/http.ts [--wine] [--work PASTA] [--count N] [--seed N]
+// Uso: node compiler/test/http.ts [--wine] [--work PASTA] [--count N] [--seed N] [--only same,memory...]
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { connect, createServer, type AddressInfo, type Socket } from "node:net";
@@ -9,6 +9,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { randomInt } from "node:crypto";
 import { run } from "../../tools/lib/process.ts";
 import { again, cases, get, HOST, PIECES, post, chunked, START } from "./http-cases.ts";
+import { cutProject } from "./http-cut.ts";
 import { DEFAULTS, model, type Limits, type Step } from "./http-model.ts";
 import { exe, root, windows, wine, workFolder } from "./system.ts";
 
@@ -35,7 +36,11 @@ function expect(name: string, actual: unknown, wanted: unknown) {
 const holds = (name: string, value: boolean, shown: unknown) => expect(name, value || shown, true);
 const built = run([compiler, "build", join(import.meta.dirname, "http.ty"), "-o", file, "--target", target, "--debug-alloc"]);
 if (built.exit !== 0) throw new Error(`não compilou: ${built.stderr}`);
-const commandOf = (args: string[]) => wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader, file, ...args] : [file, ...args];
+const cutsFile = join(folder, `http-cuts${exe}`);
+cutProject(join(folder, "cuts"), join(import.meta.dirname, "http-cuts.ty"), target);
+const cutsBuilt = run([compiler, "build", "--internal", join(folder, "cuts/main.ty"), "-o", cutsFile, "--target", target, "--debug-alloc"]);
+if (cutsBuilt.exit !== 0) throw new Error(`não compilou o servidor com cortes: ${cutsBuilt.stderr}`);
+const commandOf = (args: string[], program = file) => wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader, program, ...args] : [program, ...args];
 const LIVE = /alloc live=0 peak=\d+ count=\d+\n$/;
 
 // ---------------------------------------------------------------- sorteio
@@ -68,10 +73,12 @@ function written(steps: Step[]): string {
 const statuses = (steps: Step[]) => steps.map((step) => "continue" in step ? 100 : "refuse" in step ? step.refuse : 200);
 const undated = (text: string) => text.replace(/^Date: \w{3}, \d\d \w{3} \d{4} \d\d:\d\d:\d\d GMT\r$/gm, `Date: ${EPOCH}\r`);
 
-function simulated(inputs: string[], limits: Limits): string[] {
+// Com uma semente, pelo servidor inteiro, com cortes sorteados.
+function simulated(inputs: string[], limits: Limits, cuts: number | null = null): string[] {
   const path = join(folder, "casos");
   writeFileSync(path, Buffer.concat(inputs.flatMap((one) => [Buffer.from(`${one.length}\n`), Buffer.from(one, "latin1")])));
-  const [command, ...args] = commandOf(["simulate", native(path), "", "", "", "", "", "", "", `${limits.target}`, `${limits.head}`, `${limits.body}`]);
+  const three = [limits.target, limits.head, limits.body].map(String);
+  const [command, ...args] = cuts === null ? commandOf(["simulate", native(path), "", "", "", "", "", "", "", ...three]) : commandOf([native(path), String(cuts), ...three], cutsFile);
   const { status, signal, stdout, stderr } = spawnSync(command!, args, { cwd: folder, encoding: "latin1", maxBuffer: 1 << 29, timeout: 300_000 });
   if (status !== 0 || !LIVE.test(stderr)) {
     expect("simulate terminou", [status, signal, stderr.slice(-300)], [0]);
@@ -93,6 +100,15 @@ for (const [name, input, wanted] of cases) expect(`o modelo: ${name}`, statuses(
   const outputs = simulated(cases.map((one) => one[1]), DEFAULTS);
   expect("casos respondidos", outputs.length, cases.length);
   cases.forEach(([name, input], i) => expect(name, outputs[i], written(model(input))));
+  for (let turn = 0; turn < (wine ? 2 : 10); turn++) {
+    const cut = simulated(cases.map((one) => one[1]), DEFAULTS, seed + turn * 1000);
+    cases.forEach(([name, input], i) => expect(`${name}, com os cortes de ${seed + turn * 1000 + i}`, cut[i], written(model(input))));
+  }
+}
+{ // o que sobra de uma requisição, no meio do que já foi lido, abre lugar para o que chega
+  const inputs = Array.from({ length: wine ? 4000 : 40_000 }, (_, i) => post(`Expect: 100-continue\r\na: ${"b".repeat(i % 64)}\r\nContent-Length: 1\r\n`, "x") + again);
+  const outputs = simulated(inputs, DEFAULTS, 1);
+  inputs.forEach((input, i) => expect(`um 100 e outra requisição, com os cortes de ${i + 1}`, outputs[i], written(model(input))));
 }
 console.log(`${cases.length} casos escritos à mão`);
 
@@ -120,10 +136,12 @@ for (const limits of [DEFAULTS, SMALL]) {
   for (let start = 0; start < drawn.length; start += 5000) {
     const some = drawn.slice(start, start + 5000);
     const outputs = simulated(some, limits);
+    const cut = simulated(some, limits, seed + start);
     some.forEach((input, i) => {
       const steps = model(input, limits);
       for (const one of statuses(steps)) seen[one] = (seen[one] ?? 0) + 1;
       expect(`sorteado com a semente ${seed}: ${JSON.stringify(input)}`, outputs[i], written(steps));
+      expect(`sorteado com a semente ${seed} e os cortes de ${seed + start + i}: ${JSON.stringify(input)}`, cut[i], written(steps));
     });
   }
   console.log(`${drawn.length} sorteados, limites de ${limits.target}, ${limits.head} e ${limits.body}: ${JSON.stringify(seen)}`);
@@ -206,6 +224,30 @@ async function same() {
   expect("serve terminou", [exit, stdout, LIVE.test(stderr) || stderr.slice(0, 300)], [0, "fim\n", true]);
   console.log(`${some.length} requisições em serve`);
 }
+// Um corpo em blocos que passa do fim de uma leitura de 65.536 bytes em cada ponto. O que esperou enquanto o servidor
+// dormia chega de uma vez. O bloco traz algo que parece outra requisição: ler um tamanho errado a mostraria.
+async function fullReads() {
+  const server = await serving();
+  const inner = "\r\nGET /b HTTP/1.1\r\nHost: x\r\n\r\n";
+  const end = `\r\n0${inner.length.toString(16)}\r\n${inner}\r\n0\r\n\r\n${get("GET /fim HTTP/1.1")}`;
+  const start = (size: number) => chunked(`${size.toString(16).padStart(5, "0")}\r\n`);
+  const cuts = Array.from({ length: end.length + 3 }, (_, i) => i - 1);
+  for (const after of [end.length, 1, 8, 15, 16]) {
+    const sleeping = talk(server.port, [get("GET /sleep/500 HTTP/1.1")]);
+    await sleep(100);
+    await each(cuts, cuts.length, async (at) => {
+      const text = start(65536 - at - start(0).length);
+      const input = text + "x".repeat(65536 - at - text.length) + end;
+      const parts = [input.slice(0, 65536 + after), input.slice(65536 + after)].filter((one) => one !== "");
+      const got = await talk(server.port, parts, { pause: 600 }).catch((error) => String(error));
+      const wanted = written(model(input));
+      if (got.length < wanted.length || undated(got) !== wanted) expect(`leitura cheia, cortada em ${at} e com mais ${after}`, undated(got).replace(/x{20,}/g, "x..."), wanted.replace(/x{20,}/g, "x..."));
+      else checks++;
+    });
+    await sleeping;
+  }
+  expect("leituras cheias: terminou", (await server.stop()).exit, 0);
+}
 const timed = async (body: () => Promise<string>): Promise<[string, number]> => {
   const start = Date.now();
   const text = await body().catch((error) => String(error));
@@ -277,6 +319,27 @@ async function memory() {
   expect("uma no limite", (await talk(port, [get("GET /size/29900000 HTTP/1.1")])).length > 29_900_000, true);
   const { exit, stderr } = await server.stop();
   expect("memória: terminou", [exit, LIVE.test(stderr)], [0, true]);
+  { // o caminho e a consulta contam enquanto os cabeçalhos não acabam, e não depois da resposta
+    const server = await serving(["", "", "", "", "", "", 1_000_000]);
+    let ended = 0;
+    const long = async (text: string) => {
+      const open = await Promise.all(Array.from({ length: 200 }, () => new Promise<Socket>((resolve) => {
+        const socket = connect({ port: server.port, host: "127.0.0.1" }, () => socket.write(text, () => resolve(socket)));
+        socket.on("error", () => {}).on("close", () => ended++).resume();
+      })));
+      await sleep(500);
+      const count = ended;
+      for (const socket of open) socket.destroy();
+      await sleep(100);
+      ended = 0;
+      return count;
+    };
+    const target = `/size/1/${"a".repeat(4000)}?${"b".repeat(4000)}`;
+    const cut = await long(`GET ${target} HTTP/1.1\r\nHost: a`);
+    holds("caminho e consulta contam em memoryLimit", cut >= 70 && cut < 100, cut);
+    expect("e saem da conta depois da resposta", await long(get(`GET ${target} HTTP/1.1`)), 0);
+    expect("conta do alvo: terminou", (await server.stop()).exit, 0);
+  }
 }
 
 async function control() {
@@ -347,6 +410,32 @@ async function control() {
     })();
     expect("stopTimeout", [exit, ms >= 480 && ms < 2500 || ms], [0, true]);
     await half;
+  }
+  { // quem recebia uma resposta com keep-alive não segura o fim, e esperar por ela não gasta a CPU
+    const server = await serving(["", "", "", "", 10_000, 2]);
+    const size = 30_000_000;
+    let came = 0;
+    const slow = connect(server.port, "127.0.0.1", () => slow.write(get(`GET /size/${size} HTTP/1.1`)));
+    const closed = new Promise<number>((resolve) => slow.on("close", () => resolve(Date.now())));
+    slow.on("data", (data) => came += data.length).on("error", () => {});
+    slow.pause();
+    await sleep(300);
+    const idle = connect(server.port, "127.0.0.1").on("error", () => {}); // a segunda, que é o limite
+    idle.resume();
+    await sleep(100);
+    idle.write(get("GET /stop HTTP/1.1"));
+    await sleep(300);
+    const ticks = () => windows ? 0 : Number(readFileSync(`/proc/${server.pid}/stat`, "utf8").split(") ")[1]!.split(" ").slice(11, 13).reduce((sum, one) => String(Number(sum) + Number(one)))); // de 10 ms
+    const before = ticks();
+    await sleep(1000);
+    const spent = ticks() - before;
+    expect("parar com o limite de conexões cheio não gasta a CPU", spent < 20 || spent, true);
+    const start = Date.now();
+    slow.resume();
+    const took = await closed - start;
+    expect("parar entrega a resposta que saía", came > size, true);
+    expect("e fecha a conexão logo depois", took < 5000 || took, true);
+    expect("parar no meio de uma resposta: terminou", ((await server.ended) as { exit: number }).exit, 0);
   }
   if (!windows) {
     for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -514,7 +603,8 @@ async function client() {
   const empty = [`${OK}Content-Length: 0\r\n\r\n`];
   for (const [name, args, wanted] of [
     ["GET", { path: "/a?b=c#d" }, "GET /a?b=c HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\n\r\n"], ["sem caminho", { path: "" }, "GET / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\n\r\n"],
-    ["só a consulta", { path: "?x" }, "GET /?x HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\n\r\n"], ["POST", { method: "POST", body: "corpo", headers: ["A", "b", "C", ""] }, "POST / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\nContent-Length: 5\r\nA: b\r\nC: \r\n\r\ncorpo"],
+    ["só a consulta", { path: "?x" }, "GET /?x HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\n\r\n"], ["GET com corpo", { body: "corpo" }, "GET / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\nContent-Length: 5\r\n\r\ncorpo"],
+    ["POST", { method: "POST", body: "corpo", headers: ["A", "b", "C", ""] }, "POST / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\nContent-Length: 5\r\nA: b\r\nC: \r\n\r\ncorpo"],
     ["POST vazio", { method: "POST" }, "POST / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"], ["um método que ninguém conhece", { method: "Quem-Sabe" }, "Quem-Sabe / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\n\r\n"], ["por nome", { host: "localhost" }, "GET / HTTP/1.1\r\nHost: localhost:PORTA\r\nConnection: close\r\n\r\n"],
   ] as [string, Parameters<typeof ask>[1], string][]) expect(`o que o cliente envia: ${name}`, await ask(empty, args), { got: "200\ncontent-length=0\n\n", seen: wanted });
   const refused = (url: string, ...headers: string[]) => run(commandOf(["ask", "GET", url, "", "2000", "", "", ...headers]), "", { cwd: folder }).stdout;
@@ -522,9 +612,24 @@ async function client() {
   for (const url of ["", "a", "/a", "http://", "http:///a", "http://a b/", "http://a/b c", "http://x@a/", "http://a:0/", "http://a:99999/", "http://a:b/", "http://a/\n", "http://a/é", "http://[::1/", "ftp://a/"]) expect(`endereço ${JSON.stringify(url)}`, refused(url), "InvalidResponse the address is not valid\n");
   const asking = (method: string) => run(commandOf(["ask", method, "http://127.0.0.1/", "", "2000", "", ""]), "", { cwd: folder }).stdout;
   for (const method of ["", "A B", "GET ", "A\r\nB", "é", "A:", "X".repeat(33)]) expect(`método ${JSON.stringify(method)}`, asking(method), "InvalidResponse the method is not valid\n");
-  expect("CONNECT", asking("CONNECT"), "InvalidResponse CONNECT is not supported\n");
+  for (const method of ["CONNECT", "connect", "Connect"]) expect(method, asking(method), "InvalidResponse CONNECT is not supported\n");
   expect("cabeçalho com LF", refused("http://127.0.0.1/", "A", "b\r\nC: d"), "InvalidResponse the value of a header has a character that it cannot have\n");
   expect("Host", refused("http://127.0.0.1/", "host", "b"), "InvalidResponse the header Host comes from the address\n");
+  { // quem fecha sem ler tudo: o número é o da falha ao enviar, e não o da leitura que vem depois
+    const rude = createServer((socket) => {
+      socket.pause().on("error", () => {});
+      setTimeout(() => socket.resetAndDestroy(), 200);
+    });
+    await new Promise<void>((resolve) => rude.listen(0, "127.0.0.1", resolve));
+    const { port } = rude.address() as AddressInfo;
+    const command = commandOf(["ask", "POST", `http://127.0.0.1:${port}/`, "#50000000", "", "", ""]);
+    const said = await new Promise<string>((resolve) => {
+      let text = "";
+      spawn(command[0]!, command.slice(1), { cwd: folder }).on("close", () => resolve(text)).stdout.on("data", (part) => text += part);
+    });
+    rude.close();
+    expect("quem fecha sem ler", said.replace("\r", ""), `NetFailed closed/${windows ? 10054 : 104} 127.0.0.1:${port}\n`);
+  }
   // os dois juntos
   const server = await serving();
   const both = run(commandOf(["ask", "POST", `http://127.0.0.1:${server.port}/x?y`, "z".repeat(500), "", "", ""]), "", { cwd: folder }).stdout;
@@ -594,6 +699,7 @@ async function broken() {
 }
 
 parts();
-for (const body of [folders, same, deadlines, memory, control, broken, client]) await body().catch((error) => expect(`${body.name} chegou ao fim`, String(error.stack), ""));
+const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf("--only") + 1]!.split(",") : null;
+for (const body of [folders, same, fullReads, deadlines, memory, control, broken, client]) if (only?.includes(body.name) ?? true) await body().catch((error) => expect(`${body.name} chegou ao fim`, String(error.stack), ""));
 console.log(`${checks} verificações com a semente ${seed}, ${failures} falhas`);
 process.exit(failures === 0 ? 0 : 1);

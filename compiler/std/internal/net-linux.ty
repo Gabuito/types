@@ -296,6 +296,7 @@ export function closePoller(ref p: Poller): void {
 const MOST_SERVERS: usize = 3;
 const TRIES: u32 = 2;
 const PATIENCE: u64 = 5_000_000_000; // nanoseconds, for each server
+const SECOND_PATIENCE: u64 = 1_000_000_000; // for the addresses of IPv6, when there is one of IPv4
 const MESSAGE: usize = 4096;
 const TYPE_4: u64 = 1;
 const TYPE_6: u64 = 28;
@@ -344,10 +345,11 @@ export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]
   const all = wanted.includes(".") ? [wanted, ...names] : [...names, wanted];
   let result = NO_NAME;
   for (const one of all) {
-    result = isName(one) ? askServers(one, port, servers, deadline, ref found) : NO_NAME;
-    if (!isFailure(result, NO_NAME)) {
-      return result;
+    const answer = isName(one) ? askServers(one, port, servers, deadline, ref found) : NO_NAME;
+    if (!failed(answer) || steady() >= deadline) {
+      return answer;
     }
+    result = isFailure(result, NO_NAME) ? answer : result; // another name can still work, but this says more than that there is none
   }
   return result;
 }
@@ -386,7 +388,10 @@ function askServers(name: string, port: u16, servers: u8[][], deadline: u64, ref
     for (const server of servers) {
       const end = Math.min(deadline, steady() + PATIENCE);
       const first = askServer(name, TYPE_4, port, server, end, ref found);
-      const second = first === 0 || isFailure(first, NO_NAME) ? askServer(name, TYPE_6, port, server, end, ref found) : first;
+      // Some servers never answer the second question, which cannot cost what the first one found.
+      const now = steady();
+      const last = found.length === 0 ? end : Math.min(end, now + Math.min(SECOND_PATIENCE, (Math.max(deadline, now) - now) / 2));
+      const second = first === 0 || isFailure(first, NO_NAME) ? askServer(name, TYPE_6, port, server, last, ref found) : first;
       if (found.length > 0) {
         return 0;
       }

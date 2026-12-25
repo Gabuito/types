@@ -1,0 +1,65 @@
+// ---------------------------------------------------------------- de compiler/test/http-cut.ts
+
+// Um servidor para cada tamanho de leitura.
+export interface Cutter {
+  halls: Hall[];
+}
+
+const ROOMS: readonly usize[] = [1, 2, 3, 5, 8, 13, 16, 20, 31, 47, 64, 100, 257];
+
+export function openCutter(options: ServeOptions): Cutter throws NetFailed {
+  const halls: Hall[] = [];
+  for (const size of ROOMS) {
+    const hall = try openHall(1, "", limitsOf(options));
+    halls.push({ ...hall, scratch: #text(size + 1), date: dateOf(0) });
+  }
+  return { halls };
+}
+
+// O que o servidor envia a quem manda este texto e encerra o envio, com as leituras e os envios cortados pelo
+// sorteio. Entre duas esperas, outro cliente usa o lugar das leituras.
+export function cut<F extends Effect>(
+  ref k: Cutter,
+  input: string,
+  seed: u64,
+  answer: (request: Request) => Response uses F,
+): string uses io.err, F {
+  const h = k.halls[usize(seed % u64(k.halls.length))];
+  h.poller.input = input;
+  h.poller.at = 0;
+  h.poller.sent = [];
+  h.poller.state = seed << 1 | 1;
+  h.poller.isFull = draw(ref h.poller, 2) === 0;
+  h.poller.isOpen = true;
+  enter(ref h, 2, [2, 0, 0, 0, 127, 0, 0, 1, ...zeros(20)]);
+  const c = h.clients[1];
+  const kept: Request[] = [];
+  const before: string[] = [];
+  let turns: usize = 0;
+  while (c !== null && h.poller.isOpen) {
+    c.mayRead = true;
+    while (step(ref h, ref c)) {
+      const request = takeRequest(ref c.talk);
+      kept.push(request);
+      before.push(wholeOf(request));
+      reply(ref h, ref c, answer(request));
+    }
+    for (let i: usize = 0; i < h.scratch.length; i++) {
+      #put(h.scratch, i, i % 2 === 0 ? 48 : 10);
+    }
+    turns++;
+    if (turns > 1000 + input.length * 100) {
+      return "o servidor não acaba";
+    }
+  }
+  for (let i: usize = 0; i < kept.length; i++) { // quem responde pode guardar o que recebeu
+    if (wholeOf(kept[i]) !== before[i]) {
+      return "uma requisição mudou depois de entregue";
+    }
+  }
+  return h.held !== 0 || h.count !== 0 ? `sobrou memória: ${h.held}` : h.poller.sent.join("");
+}
+
+function wholeOf(one: Request): string {
+  return `${one.method} ${one.path} ${one.query} ${one.headers.map((each) => `${each.name}:${each.value}`).join(" ")} ${one.body}`;
+}

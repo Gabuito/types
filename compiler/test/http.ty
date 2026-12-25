@@ -37,13 +37,13 @@ export function main(): void uses io.out, io.err, os.args, net.connect, net.list
           write(said);
         }
         break;
-      case "ask": // método, endereço, corpo, prazo, limite do corpo, limite dos cabeçalhos e pares de nome e valor
+      case "ask": // método, endereço, corpo (ou # e o tamanho), prazo, limite do corpo, limite dos cabeçalhos e pares de nome e valor
         const headers: Header[] = [];
         for (let i: usize = 7; i + 1 < a.length; i += 2) {
           headers.push({ name: a[i], value: a[i + 1] });
         }
         const got = try sendRequest({
-          method: a[1], url: a[2], body: a[3], timeout: parse<u32>(a[4]) ?? 30_000, bodyLimit: parse<usize>(a[5]) ?? 0x1000000,
+          method: a[1], url: a[2], body: a[3].startsWith("#") ? "x".repeat(parse<usize>(a[3].slice(1)) ?? 0) : a[3], timeout: parse<u32>(a[4]) ?? 30_000, bodyLimit: parse<usize>(a[5]) ?? 0x1000000,
           headerLimit: parse<usize>(a[6]) ?? 0x10000, headers,
         });
         write(`${got.status}\n${got.headers.map((one) => `${one.name}=${one.value}`).join("\n")}\n\n${got.body}`);

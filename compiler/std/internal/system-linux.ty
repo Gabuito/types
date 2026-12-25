@@ -1,6 +1,6 @@
 // What the other modules of std ask to Linux. system-windows.ty has the same functions.
 import {
-  addressOf, addressOfText, asKind, blankFacts, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER,
+  addressOf, addressOfText, asKind, blankFacts, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, Inside, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER,
   isFailure, NOT_DIRECTORY, NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, OUTSIDE, textAt, textFrom, TO_APPEND, TO_CREATE, TO_CREATE_PRIVATE,
   TO_READ, withCode, word16, word32, word64, zeros,
 } from "std/internal/bytes";
@@ -98,6 +98,7 @@ const CALL_READ_LINK: u64 = 89;
 const CALL_SET_MODE: u64 = 91; // fchmod
 const CALL_SET_OWNER: u64 = 93; // fchown
 const CALL_LIST: u64 = 217; // getdents64
+const CALL_OPEN_FROM: u64 = 257; // openat
 
 const CREATE: u64 = 0x40;
 const NEW: u64 = 0x80;
@@ -175,27 +176,52 @@ export function openFile(path: string, how: u64): u64 {
 
 const ONLY_NAME: u64 = 0x200000; // O_PATH: nothing of the file is read yet
 
-// Opens a file to read only if it is inside a folder, whatever links the path has: it says where it
-// is after it was found, so nobody can change it in between.
-export function openInside(folder: string, path: string): u64 {
+// Opens a file to read only if it is inside a folder, whatever links the path has. First it finds
+// the file without opening it, asks where it is and what it is, and only then opens what it found:
+// nobody can change it in between. The path has no `..`.
+export function openPart(folder: string, path: string): Inside {
   const root = askPath(CALL_OPEN, folder, ONLY_NAME | FOLDER | NOT_INHERITED, 0);
   if (failed(root)) {
-    return root;
-  }
-  const file = askPath(CALL_OPEN, `${folder}/${path}`, ONLY_NAME | NOT_INHERITED, 0);
-  if (failed(file)) {
-    closeHandle(root);
-    return file;
+    return { result: root, ofFolder: true };
   }
   const top = placeOfHandle(root);
-  const place = placeOfHandle(file);
-  let result = OTHER;
-  if (top !== null && place !== null) {
-    result = place.startsWith(top.endsWith("/") ? top : `${top}/`) ? openFile(`/proc/self/fd/${file}`, TO_READ) : place === top ? NOT_FILE : OUTSIDE;
+  const file = top === null ? OTHER : findFrom(root, path);
+  if (failed(file)) {
+    const itself = findFrom(root, "."); // the system can deny what is in the folder, or the folder
+    if (!failed(itself)) {
+      closeHandle(itself);
+    }
+    closeHandle(root);
+    return { result: file, ofFolder: isFailure(file, DENIED) && isFailure(itself, DENIED) };
   }
+  const place = placeOfHandle(file);
+  const after = placeOfHandle(root);
   closeHandle(root);
+  let result = whyRefused(file, top, place, after);
+  if (!failed(result)) {
+    result = openFile(`/proc/self/fd/${file}`, TO_READ);
+  }
   closeHandle(file);
-  return result;
+  return { result, ofFolder: false };
+}
+
+// Finds what this path leads to from a folder that is already open.
+function findFrom(root: u64, path: string): u64 {
+  const ended = `${path}\0`;
+  return ask(CALL_OPEN_FROM, root, addressOfText(ended), ONLY_NAME | NOT_INHERITED);
+}
+
+// 0, or why this file is not one to be read. Where it is comes before what it is.
+function whyRefused(file: u64, top: string | null, place: string | null, after: string | null): u64 {
+  if (top === null || place === null || top !== after) {
+    return OTHER;
+  }
+  if (place !== top && !place.startsWith(top.endsWith("/") ? top : `${top}/`)) {
+    return OUTSIDE;
+  }
+  const status = zeros(144);
+  const found = ask(CALL_STATUS_OF, file, addressOf(status), 0);
+  return failed(found) ? found : word32(status, 24) >> 12 === 8 ? 0 : NOT_FILE;
 }
 
 function placeOfHandle(handle: u64): string | null {

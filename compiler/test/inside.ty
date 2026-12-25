@@ -1,0 +1,42 @@
+// O programa de inside.ts: abre o que cada linha da entrada pede, `pasta<TAB>caminho`, em que %00 é um byte zero, e
+// escreve o conteúdo ou o motivo. Quem abre é openInside ou, se a linha tem um terceiro campo, fileResponse.
+import { FileFailed, openInside } from "std/fs";
+import { fileResponse } from "std/http";
+
+function textOf(folder: string, path: string, isResponse: boolean): string throws FileFailed uses fs.read {
+  if (isResponse) {
+    const response = try fileResponse(folder, path);
+    return `ok ${response.body}`;
+  }
+  const input = try openInside(folder, path);
+  return `ok ${try input.read(100)}`;
+}
+
+export function main(): 0 | 1 uses io.in, io.out, fs.read {
+  try {
+    while (true) {
+      const line = try readLine();
+      if (line === null) {
+        return 0;
+      }
+      const parts = line.replaceAll("%00", "\0").split("\t");
+      print(answerOf(parts[0], parts[1], parts.length > 2));
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return 1;
+    }
+  }
+}
+
+function answerOf(folder: string, path: string, isResponse: boolean): string uses fs.read {
+  try {
+    return try textOf(folder, path, isResponse);
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return `${e.reason} ${e.path === folder && folder !== path ? "pasta" : e.path === path ? "caminho" : "?"} ${e.systemCode}`;
+    }
+  }
+}

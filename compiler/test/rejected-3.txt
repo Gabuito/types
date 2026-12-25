@@ -1221,8 +1221,6 @@ function body(): void { g(§ref(1, 2).x); }
 function grow(ref l: u32[]): void { l.push(1); }
 function body(ref a: u32[][]): void { grow(ref (a)[0]); { const ref: u32 = 1; grow(§ref (a)[0]); } }
 --- this can be read in two ways: write `let item = ref(a)[0];` before and pass `item`, or give your `ref` another name to mark `(a)[0]`
-=== ok parse que se chama sempre, como na 0.3.0
-function parse(n: u32): void { parse(n); }
 === T0202 free que se chama antes de soltar o que recebe
 function free(a: own u8[]): void { §free(a); }
 --- `free` here is this function, not the predefined one: give the function another name
@@ -1254,3 +1252,123 @@ function body(a: u32[]): void { body([1, ref(a).§]); }
 === T0102 um campo que falta depois de ref(a), antes de uma chave
 function body(a: u32[]): void { body({ b: 1, ref§(a).}); }
 --- found `(`, expected `}`
+=== T0317 a ordem dos casos não decide o tipo
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Some<T> { readonly kind: "some"; readonly item: T; }
+interface Empty { readonly kind: "empty"; }
+type Place<T> = Full<T> | Some<T> | Empty;
+function g<T>(p: Place<T>): Place<T> { return p; }
+type Both = Full<u32> | Some<i32> | Empty;
+function body(empty: Empty): void { const m: Both = empty; const r = §g(m); }
+--- nothing here tells which type `T` is: write it, as in `g<u32>(...)`
+=== T0317 a ordem dos casos não decide o tipo, na outra ordem
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Some<T> { readonly kind: "some"; readonly item: T; }
+interface Empty { readonly kind: "empty"; }
+type Place<T> = Full<T> | Some<T> | Empty;
+function g<T>(p: Place<T>): Place<T> { return p; }
+type Both = Some<i32> | Full<u32> | Empty;
+function body(empty: Empty): void { const m: Both = empty; const r = §g(m); }
+--- nothing here tells which type `T` is: write it, as in `g<u32>(...)`
+=== ok os casos dizem o mesmo tipo
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Some<T> { readonly kind: "some"; readonly item: T; }
+interface Empty { readonly kind: "empty"; }
+type Place<T> = Full<T> | Some<T> | Empty;
+function g<T>(p: Place<T>): Place<T> { return p; }
+type Both = Some<u32> | Full<u32> | Empty;
+function body(empty: Empty): void { const m: Both = empty; const r = g(m); const z: Place<u32> = r; }
+=== ok o tipo escrito, com casos que dizem outros
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Some<T> { readonly kind: "some"; readonly item: T; }
+interface Empty { readonly kind: "empty"; }
+type Place<T> = Full<T> | Some<T> | Empty;
+function g<T>(p: Place<T>): Place<T> { return p; }
+type Both = Some<i32> | Full<u32> | Empty;
+function body(empty: Empty): void { const m: Both = empty; const r: Place<u8> = g(m); const z = g<u32>(m); }
+=== T0102 f32 como nome: variável
+function body(): void { const §f32: u32 = 1; }
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: função
+function §f32(): void { }
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: tipo
+type §f32 = u32;
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: interface
+interface §f32 { a: u32; }
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: erro
+class §f32 extends Error { }
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: parâmetro
+function f(§f32: u32): void { }
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: parâmetro de um literal
+function body(): void { const add = (§f32: u32): u32 => 1; }
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: parâmetro no tipo de uma função
+function f(add: (§f32: u32) => u32): void { }
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: parâmetro de tipo
+function f<§f32>(a: f32): void { }
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: parâmetro de tipo de uma interface
+interface Box<§f32> { a: f32; }
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: constante global
+const §f32: u32 = 1;
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: for…of
+function body(): void { for (const §f32 of [1]) { } }
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: chave de um Map
+function body(m: Map<u32, u32>): void { for (const [§f32, b] of m) { } }
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: valor de um Map
+function body(m: Map<u32, u32>): void { for (const [a, §f32] of m) { } }
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: catch
+function body(): void { try { throw new OutOfMemory(); } catch (§f32) { } }
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: import
+import { §f32 } from "std/fs";
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: import com as
+import { readText as §f32 } from "std/fs";
+--- `f32` will be a type: choose another name
+=== T0102 f32 como nome: export com as
+export { readText as §f32 } from "std/fs";
+--- `f32` will be a type: choose another name
+=== ok f32 como campo
+interface Point { f32: u32; }
+function body(): u32 { const p: Point = { f32: 1 }; p.f32 = 2; return p.f32; }
+=== T0202 parse que só chama a si mesma
+function parse(x: u32): u32 { return §parse(x); }
+--- `parse` here is this function, not the predefined one: give the function another name
+=== ok parse com um caminho que sai antes
+function parse(x: u32): u32 { if (x === 0) { return 0; } return parse(x - 1); }
+=== T0202 checked que só chama a si mesma
+function checked(x: u32): u32 { return §checked(x); }
+--- `checked` here is this function, not the predefined one: give the function another name
+=== ok checked com um caminho que sai antes
+function checked(x: u32): u32 { if (x === 0) { return 0; } return checked(x - 1); }
+=== T0202 Map que só chama a si mesma
+function Map(x: u32): u32 { return §Map(x); }
+--- `Map` here is this function, not the predefined one: give the function another name
+=== ok Map com um caminho que sai antes
+function Map(x: u32): u32 { if (x === 0) { return 0; } return Map(x - 1); }
+=== T0202 Set que só chama a si mesma
+function Set(x: u32): u32 { return §Set(x); }
+--- `Set` here is this function, not the predefined one: give the function another name
+=== ok Set com um caminho que sai antes
+function Set(x: u32): u32 { if (x === 0) { return 0; } return Set(x - 1); }
+=== T0202 compare que só chama a si mesma
+function compare(x: u32): u32 { return §compare(x); }
+--- `compare` here is this function, not the predefined one: give the function another name
+=== ok compare com um caminho que sai antes
+function compare(x: u32): u32 { if (x === 0) { return 0; } return compare(x - 1); }
+=== ok nomes que não são de uma função predefinida e só chamam a si mesmas
+function map(x: u32): u32 { return map(x); }
+function set(x: u32): u32 { return set(x); }
+function f(x: u32): u32 { return f(x); }

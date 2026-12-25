@@ -163,12 +163,13 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define I_ResumeThread      50
 %define I_FullPath          51
 %define I_SetStopHandler    52
-%define I_KERNEL            53      ; those before are from kernel32.dll
-%define I_GenRandom         53      ; bcrypt.dll
-%define I_SECURITY          54      ; those from here on are from advapi32.dll
-%define I_GetSecurity       54
-%define I_SetSecurity       55
-; From 56 on, they are from ws2_32.dll: see std/internal/net-windows.ty. The runtime calls none, and
+%define I_ReOpen            53
+%define I_KERNEL            54      ; those before are from kernel32.dll
+%define I_GenRandom         54      ; bcrypt.dll
+%define I_SECURITY          55      ; those from here on are from advapi32.dll
+%define I_GetSecurity       55
+%define I_SetSecurity       56
+; From 57 on, they are from ws2_32.dll: see std/internal/net-windows.ty. The runtime calls none, and
 ; a program that imports all the others does not have them for that.
 ; Where the address of each is in a program that imports them all.
 %define SLOT(i) (IAT_AT + 8*((i) + ((i) >= I_KERNEL) + ((i) >= I_SECURITY)))

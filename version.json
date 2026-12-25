@@ -1,6 +1,12 @@
 {
-  "version": "0.3.1",
-  "compatibleSince": "0.3.0",
-  "breaking": [],
+  "version": "0.4.0",
+  "compatibleSince": "0.4.0",
+  "breaking": [
+    "`types query` e `types edit` saíram: use `types signatures` e leia o arquivo, ou mude o arquivo e rode `types check`.",
+    "`f32` não pode mais ser um nome, a não ser de campo (`T0102`): vai ser um tipo. Escolha outro.",
+    "Uma chamada genérica em que só a ordem dos casos de uma união dava o tipo é recusada (`T0317`): escreva o tipo, como em `f<u32>(x)`.",
+    "Uma função chamada `parse`, `checked`, `Map`, `Set` ou `compare` que chama a si mesma em todos os caminhos é recusada (`T0202`): dê outro nome a ela.",
+    "`fileResponse`: `..` é resolvido no texto, antes dos atalhos, nos dois sistemas; um caminho que acaba em `/`, `/.` ou `/..` é `notFile`; no Windows, um nome que o sistema troca, como `note.txt.` e `NUL`, é `invalidPath`, e um atalho para qualquer coisa de fora é `outside`; se o problema está na pasta, o `path` do erro é o dela."
+  ],
   "name": null
 }

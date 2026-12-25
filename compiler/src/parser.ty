@@ -245,6 +245,7 @@ import {
   parseImports,
   parseLink,
   plain,
+  refuseComing,
   rejectImported,
   startsImport,
   startsLink,
@@ -583,6 +584,7 @@ function declarable(ref m: Compiler, ofType: boolean): u64 throws Rejected | Lim
     try syntaxError(ref m, "a name");
   }
   let name: u64 = m.tokens[m.token].value;
+  try refuseComing(ref m, name, m.tokens[m.token].at);
   if (ofType) {
     try refusePlaced(ref m);
   }

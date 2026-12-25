@@ -1,0 +1,45 @@
+// O programa das trocas de inside.ts, sobre uma cópia de std/internal que para em cada ponto de openPart.
+//   stops: abre uma vez, e a parada pedida em STOP faz a troca
+//   chance PASTA CAMINHO N: abre N vezes, enquanto outro processo troca, e conta
+import { addressOfText, failed, isFailure, kindOf, OUTSIDE } from "./bytes.ty";
+import { findInside } from "./inside.ty";
+import { closeHandle, readFrom } from "./SYSTEM.ty";
+
+function contentOf(file: u64): string {
+  const text = #text(101);
+  const count = readFrom(file, addressOfText(text), 100);
+  closeHandle(file);
+  return failed(count) ? "falha" : text.slice(0, usize(count));
+}
+
+export function main(): void uses io.out, os.args {
+  const a = args();
+  if (a[0] === "stops") {
+    const found = findInside(a[1], a[2]);
+    print(failed(found.result) ? `${kindOf(found.result)}` : contentOf(found.result));
+    return;
+  }
+  const count = parse<u32>(a[3]) ?? 0;
+  let opened: u32 = 0;
+  let outside: u32 = 0;
+  let exchanged: u32 = 0;
+  let others: u32 = 0;
+  let wrong: u32 = 0;
+  let highest: u64 = 0;
+  for (let i: u32 = 0; i < count; i++) {
+    const found = findInside(a[1], a[2]);
+    exchanged += found.exchanged ? 1 : 0;
+    if (failed(found.result)) {
+      if (isFailure(found.result, OUTSIDE)) {
+        outside++;
+      } else {
+        others++;
+      }
+      continue;
+    }
+    highest = Math.max(highest, found.result);
+    opened++;
+    wrong += contentOf(found.result) === "dentro" ? 0 : 1;
+  }
+  print(`{"opened":${opened},"outside":${outside},"exchanged":${exchanged},"others":${others},"wrong":${wrong},"highest":${highest}}`);
+}

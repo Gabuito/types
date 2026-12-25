@@ -97,7 +97,6 @@ import {
   USES_WRITE,
   WORDS,
 } from "./defs.ty";
-import { queryOrEdit } from "./edit.ty";
 import { emit1 } from "./encode.ty";
 import { placeErrors } from "./errors.ty";
 import { flowProgram } from "./flow.ty";
@@ -199,7 +198,7 @@ import { closing, survey } from "./types.ty";
 // ================================================================ messages
 
 // Text is gathered in r, and m.pos counts it. In JSON, special characters are escaped.
-export function say(ref m: Compiler, r: ref u8[], text: string): void {
+function say(ref m: Compiler, r: ref u8[], text: string): void {
   const pos: u64 = m.pos;
   putText(ref r, pos, text);
   m.pos = pos + u64(text.length);
@@ -875,7 +874,7 @@ export function nameBefore(m: Compiler, s: ref readonly u8[], a: u64, b: u64): b
 }
 
 // The error of a mask that comes after the name last (0: the first), in alphabetical order.
-export function nextError(m: Compiler, s: ref readonly u8[], errors: u64, last: u64): u64 {
+function nextError(m: Compiler, s: ref readonly u8[], errors: u64, last: u64): u64 {
   let next: u64 = 0;
   for (let name: u64 = u64(m.names.length) - 1; name > 0; name--) {
     const error: u64 = errorNumber(m, name);
@@ -1073,7 +1072,7 @@ function sayMessage(ref m: Compiler, r: ref u8[], s: ref readonly u8[], json: bo
   }
 }
 
-export function sayPath(
+function sayPath(
   ref m: Compiler,
   r: ref u8[],
   s: ref readonly u8[],
@@ -1089,7 +1088,7 @@ export function sayPath(
 }
 
 // A position: path:line:column.
-export function sayPlace(
+function sayPlace(
   ref m: Compiler,
   r: ref u8[],
   s: ref readonly u8[],
@@ -1113,7 +1112,7 @@ function namesOf(m: Compiler, s: ref readonly u8[], f: Func): string {
 }
 
 // What has to change in the source: at a position, take out some bytes and write a text.
-export interface Correction {
+interface Correction {
   readonly at: u64;
   readonly remove: u64;
   readonly insert: string;
@@ -1481,7 +1480,7 @@ function sayRelated(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
 const MAX_TYPE: u64 = 4096;
 export const MAX_MESSAGE: u64 = 1024; // bytes of each text of the source
 // Three paths, five texts and 63 names of errors, with every byte escaped.
-export const REPORT_SIZE: usize = 524288;
+const REPORT_SIZE: usize = 524288;
 
 // Tells the errors of the program, in the order of the files and of the positions in each one.
 export function reportAll(
@@ -1521,7 +1520,7 @@ function report(
 }
 
 // The line with the error, at the start of r.
-export function sayReport(ref m: Compiler, r: ref u8[], s: ref readonly u8[], json: boolean): void {
+function sayReport(ref m: Compiler, r: ref u8[], s: ref readonly u8[], json: boolean): void {
   const code: u64 = m.rejectCode;
   const at: u64 = m.rejectAt;
   m.pos = 0;
@@ -1571,7 +1570,7 @@ function copyPart(from: ref readonly u8[], start: u64, length: u64): own u8[] th
 // ================================================================ signatures
 
 // Text of the source as it is, of any length.
-export function sayPart(
+function sayPart(
   ref m: Compiler,
   r: ref u8[],
   s: ref readonly u8[],
@@ -1585,7 +1584,7 @@ export function sayPart(
 }
 
 // Whether a space goes between two tokens of a signature.
-export function spaced(before: u64, kind: u64): boolean {
+function spaced(before: u64, kind: u64): boolean {
   if (before === P_LPAREN || before === P_LBRACKET || before === P_DOT || kind === P_DOT) {
     return false;
   }
@@ -1690,7 +1689,7 @@ function bareResult(m: Compiler, f: Func): u64 {
 
 // The function up to its body, with every error and effect. What it declares comes from its own
 // tokens, so any type is written as in the source.
-export function saySignature(
+function saySignature(
   ref m: Compiler,
   r: ref u8[],
   s: ref readonly u8[],
@@ -1717,7 +1716,7 @@ export function saySignature(
 }
 
 // " throws A | B" or " uses a, b", or nothing.
-export function sayKnown(
+function sayKnown(
   ref m: Compiler,
   r: ref u8[],
   s: ref readonly u8[],
@@ -1747,7 +1746,7 @@ function sayUnknown(ref m: Compiler, r: ref u8[], f: Func, errors: boolean): voi
 }
 
 // Because of some error, not everything in this function was checked.
-export function isDoubtful(m: Compiler, f: Func): boolean {
+function isDoubtful(m: Compiler, f: Func): boolean {
   return m.failed && (!f.finished || f.failed || f.unsure || f.vague);
 }
 
@@ -2042,13 +2041,13 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
   return a[path + i] !== a[output + i];
 }
 
-export function existsProject(): boolean {
+function existsProject(): boolean {
   return realPath(PROJECT_FILE) !== MISSING;
 }
 
 export function usage(): void uses io.err {
   writeError(
-    "types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes guide [module]\ntypes query name [file.ty] [--json]\ntypes edit  name --expect hash [file.ty] [--json] < text\ntypes edit  --batch [file.ty] [--json] < changes\nWithout a file, they use the project of the current folder, which has a types.json.\n",
+    "types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes guide [module]\nWithout a file, they use the project of the current folder, which has a types.json.\n",
   );
 }
 
@@ -2106,7 +2105,7 @@ function addTokens(ref m: Compiler, count: u64): void {
 
 // Every phase, from text to code.
 // Rejected means that m.rejections has what is wrong.
-export function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejected | Limit {
+function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejected | Limit {
   m.errorCount = ERROR_READ;
   try internWords(ref m, s);
   try hostFunctions(ref m);
@@ -2232,7 +2231,7 @@ function placeName(
 }
 
 // The files of the project, or null after telling what is wrong in types.json.
-export function loadProject(
+function loadProject(
   ref m: Compiler,
   everything: boolean,
   json: boolean,
@@ -2365,7 +2364,7 @@ export function roomFor(ref m: Compiler, s: ref readonly u8[]): usize {
 const MOST_ROUNDS: u64 = 1000;
 const MOST_STEPS: u64 = 100; // corrections that one asks for, one after the other
 
-export interface Change {
+interface Change {
   readonly file: string; // the path that reads it
   readonly from: usize; // in its source
   readonly to: usize;
@@ -2373,7 +2372,7 @@ export interface Change {
 }
 
 // An error of the program as it is now, or one of before, which can only be between these places.
-export interface Fault {
+interface Fault {
   readonly file: string;
   readonly from: usize;
   readonly to: usize;
@@ -2384,7 +2383,7 @@ export interface Fault {
 }
 
 // The program with some texts in place of those of the files, and its errors.
-export interface Draft {
+interface Draft {
   readonly edited: Map<string, string>; // by the path that reads each file
   readonly sources: Map<string, string>; // of every file
   readonly faults: Fault[];
@@ -2392,13 +2391,13 @@ export interface Draft {
   readonly doubtful: Set<string> | null; // functions that others with errors may call; null = any
 }
 
-export interface Amended {
+interface Amended {
   readonly draft: Draft;
   readonly refused: Fault[]; // where they are now
 }
 
 // How the program is read again.
-export interface Reading {
+interface Reading {
   readonly path: string;
   readonly hasFile: boolean;
   readonly json: boolean;
@@ -2502,7 +2501,7 @@ function overwrites(path: string, text: string): boolean uses fs.write {
 }
 
 // Those that have a correction to try.
-export function waiting(faults: Fault[], refused: Fault[]): Fault[] {
+function waiting(faults: Fault[], refused: Fault[]): Fault[] {
   return faults.filter((one) =>
     one.change !== null && !refused.some((other) => isSameFault(one, other))
   );
@@ -2677,7 +2676,7 @@ function faultsOf(
 }
 
 // The message without the numbers of the lines, which other corrections change.
-export function withoutLines(message: string): string {
+function withoutLines(message: string): string {
   const parts = message.split("line ");
   return parts.map((part, i) => {
     let digits: usize = 0;
@@ -2773,7 +2772,7 @@ function isSameFault(one: Fault, other: Fault): boolean {
 }
 
 // Those whose corrections do not touch, in the order of their places.
-export function apart(faults: Fault[]): Fault[] {
+function apart(faults: Fault[]): Fault[] {
   const kept: Fault[] = [];
   let before: Change | null = null;
   for (const one of [...faults].sort((a, b) => inOrder(a.change!, b.change!))) {
@@ -2855,7 +2854,7 @@ function placeIn(lines: usize[], at: u64): usize {
   return lines[lineOf(at) - 1] + usize(columnOf(at)) - 1;
 }
 
-export function changed(source: string, changes: Change[]): string {
+function changed(source: string, changes: Change[]): string {
   const parts: string[] = [];
   let from: usize = 0;
   for (const change of changes) {
@@ -2988,7 +2987,7 @@ function execute(
 
 // ---------------------------------------------------------------- types test
 
-export interface TestCommand {
+interface TestCommand {
   paths: string[];
   only: string;
   seed: u32 | null;
@@ -3074,7 +3073,7 @@ function optionsText(command: TestCommand, executable: string): string {
   ].join("\n");
 }
 
-export function test(
+function test(
   command: TestCommand,
 ): u64 throws OutOfMemory uses io.out, io.err, fs.read, fs.write, process.run {
   // On Windows the tests need a file to run from, which the program that runs them removes.
@@ -3183,7 +3182,7 @@ function runTests(
   }
 }
 
-export function start(): u64
+function start(): u64
   throws OutOfMemory
   uses os.args, io.in, io.out, io.err, fs.read, fs.write, process.run {
   const none: own u8[] = try alloc<u8>(0);
@@ -3205,8 +3204,15 @@ export function start(): u64
     }
     return try style(command);
   }
-  if (a.length > 0 && (argumentIs(a, 0, "query") || argumentIs(a, 0, "edit"))) {
-    return try queryOrEdit(a, argumentIs(a, 0, "edit"));
+  if (a.length > 0 && argumentIs(a, 0, "query")) {
+    writeError(
+      "types: `types query` left in 0.4.0: use `types signatures` and read the file\n",
+    );
+    return 2;
+  }
+  if (a.length > 0 && argumentIs(a, 0, "edit")) {
+    writeError("types: `types edit` left in 0.4.0: change the file and run `types check`\n");
+    return 2;
   }
   if (a.length > 0 && argumentIs(a, 0, "guide")) {
     return guide(a);

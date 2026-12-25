@@ -14,6 +14,7 @@ const failed = "D0009 assertion_failed";
 const calls: Record<string, Call[]> = {
   "env.environment": [[`environment("NADA")`, "os.env"]],
   "fs.openRead": [[`const f = try openRead("nada"); free(f)`, "fs.read"], [`const f = try openRead("a.txt"); try f.read(0)`, "fs.read", misused], [`const f = try openRead("a.txt"); try f.readLine()`, "fs.read"]],
+  "fs.openInside": [[`const f = try openInside(".", "nada"); free(f)`, "fs.read"], [`const f = try openInside(".", "a.txt"); try f.read(0)`, "fs.read", misused]],
   "fs.createFile": [[`try closeFile(try createFile("b.txt"))`, "fs.write"]],
   "fs.createNew": [[`try closeFile(try createNew("a.txt"))`, "fs.write"]],
   "fs.openAppend": [[`try closeFile(try openAppend("b.txt"))`, "fs.write"]],

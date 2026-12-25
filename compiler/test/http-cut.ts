@@ -27,6 +27,6 @@ export function cutProject(folder: string, main: string, target: string): void {
   const opened = text.replace(/^(interface|type) /gm, "export $1 ");
   writeFileSync(join(folder, "http.ty"), moved(opened + readFileSync(join(here, "http-cut.ty"), "utf8")));
   writeFileSync(join(folder, "net.ty"), moved(readFileSync(join(here, "http-net.ty"), "utf8")));
-  for (const name of ["address", "bytes", system]) writeFileSync(join(folder, `${name}.ty`), moved(readFileSync(join(here, "../std/internal", `${name}.ty`), "utf8")));
+  for (const name of ["address", "bytes", "inside", system]) writeFileSync(join(folder, `${name}.ty`), moved(readFileSync(join(here, "../std/internal", `${name}.ty`), "utf8")));
   copyFileSync(main, join(folder, "main.ty"));
 }

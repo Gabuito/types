@@ -3,7 +3,7 @@
 // testes, exemplos e documentos daquele commit, programas sorteados por ele e o próprio
 // compilador. Cada um volta com nomes trocados por palavras que a linguagem ganhou depois.
 // Um programa com uma forma que saiu na 0.3.0 é passado à nova pelas correções do compilador, e tem de dar o
-// resultado antigo. Só as recusas da lista abaixo são aceitas. Contra a 0.3.0, nenhuma, e nada é corrigido.
+// resultado antigo. Só as recusas das duas listas abaixo são aceitas. Contra a 0.3.0, só as da 0.4.0, e nada é corrigido.
 // Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1|0.3.0] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -35,7 +35,7 @@ const versions: Record<string, { commit: string; sha256: string; cases: string[]
 };
 
 // As quebras declaradas em docs/types-2.md e, sem correção que as resolva sozinha, em docs/types-3.md. Outra recusa
-// reprova. Contra a 0.3.0, qualquer uma reprova.
+// reprova.
 const excuses = [
   { name: "comparações que parecem uma chamada genérica", report: / T0302 type_mismatch: `[^`]+` is not a generic function, so it takes no types/ },
   { name: "o nome de um catch esconde outro", report: / T0302 type_mismatch: in this `catch`, `(\w+)` is the error and hides the `\1` declared on line \d+: / },
@@ -45,6 +45,13 @@ const excuses = [
   { name: "slice(0) de um vetor que pode ser null", report: /for a new array with the same elements, write `[^`]+ === null \? null : / },
   { name: "nada na chamada diz o tipo", report: / T0317 \w+: nothing here tells which type / },
   { name: "sem correção", report: / T0102 \w+: this `for` has no update[:,] | T0311 \w+: arrays have no `forEach`: / },
+];
+
+// As da 0.4.0, declaradas em version.json, contra qualquer versão.
+const breaking = [
+  { name: "um nome f32", report: / T0102 \w+: `f32` will be a type: choose another name/ },
+  { name: "os casos de uma união dizem tipos diferentes", report: / T0317 \w+: nothing here tells which type / },
+  { name: "parse, checked, Map, Set ou compare que só chama a si mesma", report: / T0202 \w+: `(parse|checked|Map|Set|compare)` here is this function, not the predefined one: / },
 ];
 
 const { values: options } = parseArgs({
@@ -57,8 +64,8 @@ const { values: options } = parseArgs({
   },
 });
 const { commit, sha256, cases, documents } = versions[options.old]!;
-const isExact = options.old === "0.3.0"; // uma versão de correção aceita o mesmo texto, sem mudar nada, com o mesmo resultado
-const exceptions = isExact ? [] : excuses;
+const isExact = options.old === "0.3.0"; // o mesmo texto, sem mudar nada, com o mesmo resultado
+const exceptions = isExact ? breaking : [...excuses, ...breaking];
 const seed = Number(options.seed);
 const rounds = Number(options.rounds);
 const compiler = resolve(options.compiler);

@@ -149,13 +149,6 @@ const tested = await types(["test", "--json"], project);
 const still = (text: string) => text.replace(/"ms":\d+/g, '"ms":0').replace(/"seed":\d+/g, '"seed":0');
 if (tested.exit !== 0 || still(tested.stdout) !== still(results)) fail("projeto da seção 1, test --json", told(tested));
 
-// O que `query` diz de totalOf na seção 14, menos o hash, que ali só mostra a forma
-const asked = await types(["query", "totalOf"], project);
-const shown = third.match(/^```\n(src\/orders\.ty:[^]*?)^\.\.\.$/m)?.[1] ?? "";
-const plain = (text: string) => text.replace(/^(\S+) [0-9a-f]{16}$/m, "$1 HASH");
-count++;
-if (asked.exit !== 0 || shown === "" || !plain(asked.stdout).startsWith(plain(shown))) fail("query totalOf, seção 14", told(asked));
-
 // O mesmo servidor, com os pedidos dados por simulate no lugar da rede
 const served = server.slice(0, server.indexOf("export function main()"))
   .replace(PROJECT[1]!, 'import { jsonResponse, Request, Response, simulate, textResponse } from "std/http";')

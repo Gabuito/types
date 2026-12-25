@@ -154,7 +154,7 @@ export const INVALID_PATH: u64 = 0xfffffffffffffff7;
 export const OTHER: u64 = 0xfffffffffffffff8;
 export const TIMED_OUT: u64 = 0xfffffffffffffff9; // these two, only when another program runs
 export const TOO_LONG: u64 = 0xfffffffffffffffa;
-export const OUTSIDE: u64 = 0xfffffffffffffffb; // only from openInside
+export const OUTSIDE: u64 = 0xfffffffffffffffb; // only from findInside
 // These, only on the network, where TIMED_OUT, DENIED and OTHER can come too.
 export const NO_NAME: u64 = 0xfffffffffffffffb;
 export const REFUSED: u64 = 0xfffffffffffffffc;
@@ -219,6 +219,12 @@ export interface Facts {
 
 export function blankFacts(): Facts {
   return { type: IS_OTHER, size: 0, modified: 0, mode: 0, user: 0, group: 0, disk: 0, number: 0 };
+}
+
+// A file that has to be inside a folder: its handle, or a failure.
+export interface Inside {
+  readonly result: u64;
+  readonly ofFolder: boolean; // the failure is of the folder, not of the path
 }
 
 // ---------------------------------------------------------------- other programs

@@ -958,7 +958,7 @@ function argumentsPiece(ref f: Styling): Doc throws Rejected {
     }
     const one: Doc[] = [after(comments, last.piece)];
     more = try comma(ref f, ref one, P_RPAREN);
-    alone = alone && (more || one.length === 1) && !(more && hasRemark(one[one.length - 1]));
+    alone = alone && (more ? !hasRemark(one[one.length - 1]) : one.length === 1 && !one[0].told);
     items.parts.push(listPiece(one));
   }
   const inside = items.closing;
@@ -1686,7 +1686,8 @@ function writePiece(ref page: Page, text: string, indent: usize): void {
   if (text === "") {
     return;
   }
-  if (page.remarks.length > 0 && text !== "," && text !== ";") {
+  // What is packed is already in the style: there, a comment before one of these has its reasons.
+  if (page.remarks.length > 0 && (page.packed || (text !== "," && text !== ";"))) {
     endLine(ref page, indent);
   }
   if (page.last === 0) {

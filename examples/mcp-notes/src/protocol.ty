@@ -97,6 +97,12 @@ interface Refusal {
   readonly error: Fault;
 }
 
+// JSON-RPC 2.0 asks for `"id": null` when the id is not known. The schema of MCP does not allow a null, but allows no id.
+interface LostRefusal {
+  readonly jsonrpc: string;
+  readonly error: Fault;
+}
+
 // What has to be known of the requests before this one. Only the earlier revisions need it.
 export interface Session {
   initialized: boolean;
@@ -108,9 +114,16 @@ class Refused extends Error {
   readonly data: Versions | null;
 }
 
-function fieldsOf(value: JsonValue | null): Map<string, JsonValue> {
-  if (value !== null && value.kind === "object") return value.fields;
-  return new Map<string, JsonValue>();
+// An object that can be missing, but that cannot be anything else.
+function objectIn(
+  fields: Map<string, JsonValue>,
+  name: string,
+): Map<string, JsonValue> throws Refused {
+  const value = fields.get(name);
+  if (value === null) return new Map<string, JsonValue>();
+  if (value.kind !== "object")
+    throw new Refused({ code: -32602, message: `\`${name}\` must be an object`, data: null });
+  return value.fields;
 }
 
 function textOrNull(fields: Map<string, JsonValue>, name: string): string | null {
@@ -140,7 +153,7 @@ function tool(name: string, description: string, input: string | null, about: st
 
 function toolList(): ToolList {
   const tools = [
-    tool("list", "The names of all the notes, one in each line", null, ""),
+    tool("list", "The names of the notes, one in each line", null, ""),
     tool("read", "The whole text of a note", "name", "A name that `list` gave"),
     tool(
       "search",
@@ -160,7 +173,7 @@ function callTool(
   const name = textOrNull(params, "name");
   if (name === null)
     throw new Refused({ code: -32602, message: "`name` must be a string", data: null });
-  const input = fieldsOf(params.get("arguments"));
+  const input = try objectIn(params, "arguments");
   let isError = false;
   let text = "";
   try {
@@ -215,7 +228,7 @@ function welcome(params: Map<string, JsonValue>): Welcome throws Refused {
 }
 
 function checkVersion(session: Session, params: Map<string, JsonValue>): void throws Refused {
-  const about = fieldsOf(params.get("_meta"));
+  const about = try objectIn(params, "_meta");
   const version = textOrNull(about, VERSION_KEY);
   if (version === null) {
     if (session.initialized) return;
@@ -258,7 +271,9 @@ function answer(
     session.initialized = true;
     return try success(id, result);
   }
-  if (method === "ping") return try success<Empty>(id, {});
+  // The 2026-07-28 revision has no ping.
+  if (method === "ping" && !(try objectIn(params, "_meta")).has(VERSION_KEY))
+    return try success<Empty>(id, {});
   try checkVersion(session, params);
   switch (method) {
     case "server/discover":
@@ -282,46 +297,53 @@ function answer(
   }
 }
 
-// The answer to a line, or null if it is a notification, which has none.
+function isId(value: JsonValue): boolean {
+  if (value.kind === "number")
+    return !value.text.includes(".") && !value.text.toLowerCase().includes("e");
+  return value.kind === "string";
+}
+
+function refusal(id: JsonValue | null, error: Fault): string throws JsonFailed {
+  if (id === null) return try stringifyJson<LostRefusal>({ jsonrpc: "2.0", error });
+  return try stringifyJson<Refusal>({ jsonrpc: "2.0", id, error });
+}
+
+// The answer to a line, or null if it has none: a notification, or an answer to something that was not asked.
 export function handle(
   ref session: Session,
   folder: string,
   line: string,
 ): string | null throws JsonFailed uses fs.read {
-  let id: JsonValue = { kind: "null" };
+  let id: JsonValue | null = null;
   try {
     const message = try parseJson<JsonValue>(line);
     if (message.kind !== "object")
       throw new Refused({ code: -32600, message: "a message must be an object", data: null });
-    const method = textOrNull(message.fields, "method");
-    const given = message.fields.get("id");
+    const fields = message.fields;
+    const method = textOrNull(fields, "method");
+    const given = fields.get("id");
     if (given === null && method !== null) return null;
-    if (given === null || (given.kind !== "string" && given.kind !== "number"))
-      throw new Refused({ code: -32600, message: "`id` must be a string or a number", data: null });
+    if (!fields.has("method") && (fields.has("result") || fields.has("error"))) return null;
+    if (given === null || !isId(given))
+      throw new Refused({
+        code: -32600,
+        message: "`id` must be a string or an integer",
+        data: null,
+      });
     id = given;
+    if (textOrNull(fields, "jsonrpc") !== "2.0")
+      throw new Refused({ code: -32600, message: "`jsonrpc` must be \"2.0\"", data: null });
     if (method === null)
       throw new Refused({ code: -32600, message: "`method` must be a string", data: null });
-    return try answer(ref session, folder, given, method, fieldsOf(message.fields.get("params")));
+    return try answer(ref session, folder, given, method, try objectIn(fields, "params"));
   } catch (e) {
     switch (e.kind) {
       case "InvalidJson":
-        return try stringifyJson<Refusal>({
-          jsonrpc: "2.0",
-          id,
-          error: { code: -32700, message: `${e.reason}, at byte ${e.offset}` },
-        });
+        return try refusal(id, { code: -32700, message: `${e.reason}, at byte ${e.offset}` });
       case "Refused":
-        return try stringifyJson<Refusal>({
-          jsonrpc: "2.0",
-          id,
-          error: { code: e.code, message: e.message, data: e.data },
-        });
+        return try refusal(id, { code: e.code, message: e.message, data: e.data });
       case "JsonFailed":
-        return try stringifyJson<Refusal>({
-          jsonrpc: "2.0",
-          id,
-          error: { code: -32603, message: e.reason },
-        });
+        return try refusal(id, { code: -32603, message: e.reason });
     }
   }
 }
@@ -329,10 +351,10 @@ export function handle(
 const NOW: string =
   "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}";
 
-function codeOf(reply: string | null): string throws InvalidJson {
+function codeOf(reply: string | null): string throws InvalidJson | Refused {
   if (reply === null) return "no answer";
   const message = try parseJson<Map<string, JsonValue>>(reply);
-  const code = fieldsOf(message.get("error")).get("code");
+  const code = (try objectIn(message, "error")).get("code");
   return code !== null && code.kind === "number" ? code.text : "a result";
 }
 
@@ -349,20 +371,27 @@ test("a request that says its version needs no handshake", () => {
     try codeOf(try handle(ref session, ".", discover.replaceAll("2026-07-28", "1900-01-01"))),
     "-32022",
   );
-  assertEqual(try codeOf(try handle(ref session, ".", `{"id":1,"method":"tools/list"}`)), "-32602");
+  assertEqual(
+    try codeOf(try handle(ref session, ".", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)),
+    "-32602",
+  );
   assert(!session.initialized);
 }) uses fs.read;
 
 test("an earlier client starts with initialize", () => {
   const session: Session = { initialized: false };
-  const hello = `{"id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`;
+  const hello =
+    `{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`;
   assertEqual(
     try handle(ref session, ".", hello),
     `{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"types-notes","version":"0.1.0"}}}`,
   );
-  assertEqual(try handle(ref session, ".", `{"method":"notifications/initialized"}`), null);
   assertEqual(
-    try codeOf(try handle(ref session, ".", `{"id":1,"method":"tools/list"}`)),
+    try handle(ref session, ".", `{"jsonrpc":"2.0","method":"notifications/initialized"}`),
+    null,
+  );
+  assertEqual(
+    try codeOf(try handle(ref session, ".", `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)),
     "a result",
   );
 }) uses fs.read;
@@ -371,15 +400,22 @@ test("each mistake has its code, and the id as it was written", () => {
   const session: Session = { initialized: true };
   assertEqual(try codeOf(try handle(ref session, ".", "{")), "-32700");
   assertEqual(try codeOf(try handle(ref session, ".", "[]")), "-32600");
-  assertEqual(try codeOf(try handle(ref session, ".", `{"id":null,"method":"ping"}`)), "-32600");
+  assertEqual(
+    try codeOf(try handle(ref session, ".", `{"jsonrpc":"2.0","id":null,"method":"ping"}`)),
+    "-32600",
+  );
   assertEqual(
     try codeOf(
-      try handle(ref session, ".", `{"id":1,"method":"tools/call","params":{"name":"drop"}}`),
+      try handle(
+        ref session,
+        ".",
+        `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"drop"}}`,
+      ),
     ),
     "-32602",
   );
   assertEqual(
-    try handle(ref session, ".", `{"id":90071992547409931,"method":"x"}`),
+    try handle(ref session, ".", `{"jsonrpc":"2.0","id":90071992547409931,"method":"x"}`),
     `{"jsonrpc":"2.0","id":90071992547409931,"error":{"code":-32601,"message":"method not found: x"}}`,
   );
 }) uses fs.read;

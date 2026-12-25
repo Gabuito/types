@@ -1,16 +1,20 @@
-// The notes: the files at the top of one folder. Nothing here can write, or read outside of it.
+// The notes: the files at the top of one folder. That nothing here writes is checked by the compiler. That nothing
+// outside of the folder is read is not: it depends on `readNote` and `readListed`, below.
 import { FileFailed, FileReason, readDirectory, stat, writeText } from "std/fs";
 import { fileResponse } from "std/http";
 import { stringifyJson } from "std/json";
 import { joinPath } from "std/path";
-import { assertEqual, testDirectory } from "std/test";
+import { assert, assertEqual, testDirectory } from "std/test";
 
 export class NoteFailed extends Error {
   readonly reason: string;
 }
 
 const NOTE_LIMIT: u64 = 1048576;
-const LINE_LIMIT: usize = 200;
+const LINE_LIMIT: usize = 100;
+const SKIP_LIMIT: usize = 20;
+const BYTES_BEFORE: usize = 100;
+const EXCERPT_LIMIT: usize = 300;
 
 // JSON has no form for bytes that are not UTF-8, and one bad line would cost the whole answer.
 function isText(text: string): boolean {
@@ -44,14 +48,26 @@ function explain(reason: FileReason): string {
   }
 }
 
-export function readNote(folder: string, name: string): string throws NoteFailed uses fs.read {
+// The name comes from outside of the program. Only one that the folder itself gives is used, so `..`, `C:` and whatever
+// else a system understands in a path never get to it, and the answer says nothing of what is elsewhere.
+export function readNote(
+  folder: string,
+  name: string,
+): string throws NoteFailed | FileFailed uses fs.read {
+  if (!(try readDirectory(folder)).includes(name))
+    throw new NoteFailed({ reason: "there is no such note" });
+  return try readListed(folder, name);
+}
+
+function readListed(folder: string, name: string): string throws NoteFailed uses fs.read {
   try {
-    if (name.includes("/")) throw new NoteFailed({ reason: "a note has a name, not a path" });
     const info = try stat(joinPath(folder, name));
     if (info !== null && info.size > NOTE_LIMIT)
       throw new NoteFailed({ reason: `it has more than ${NOTE_LIMIT} bytes` });
     // Unlike readText, this refuses a link that leads out of the folder.
     const text = (try fileResponse(folder, name)).body;
+    if (u64(text.length) > NOTE_LIMIT)
+      throw new NoteFailed({ reason: `it has more than ${NOTE_LIMIT} bytes` }); // it grew
     if (!isText(text)) throw new NoteFailed({ reason: "it is not UTF-8 text" });
     return text;
   } catch (e) {
@@ -64,13 +80,42 @@ export function readNote(folder: string, name: string): string throws NoteFailed
   }
 }
 
+// What cannot be looked at, such as a link to itself, has a name too, and whoever reads it learns why.
+function canBeNote(path: string): boolean uses fs.read {
+  try {
+    const info = try stat(path);
+    return info !== null && info.type === "file";
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return true;
+    }
+  }
+}
+
 export function noteNames(folder: string): string[] throws FileFailed uses fs.read {
   const names: string[] = [];
   for (const name of try readDirectory(folder)) {
-    const info = try stat(joinPath(folder, name));
-    if (info !== null && info.type === "file" && isText(name)) names.push(name);
+    if (isText(name) && canBeNote(joinPath(folder, name))) names.push(name);
   }
   return names;
+}
+
+function isInside(line: string, i: usize): boolean {
+  return i < line.length && line[i] >= 0x80 && line[i] < 0xc0; // not the first byte of a character
+}
+
+// The part of a line that is around a match, without half a character at the ends.
+function excerpt(line: string, at: usize): string {
+  let start: usize = at > BYTES_BEFORE ? at - BYTES_BEFORE : 0;
+  while (isInside(line, start)) {
+    start++;
+  }
+  let end = Math.min(line.length, start + EXCERPT_LIMIT);
+  while (isInside(line, end)) {
+    end--;
+  }
+  return `${start > 0 ? "…" : ""}${line.slice(start, end).trim()}${end < line.length ? "…" : ""}`;
 }
 
 // One line for each match, as in "plan.md:3: buy bread", and one for each note that could not be read.
@@ -78,24 +123,28 @@ export function searchNotes(folder: string, text: string): string throws FileFai
   const found: string[] = [];
   const skipped: string[] = [];
   let total: usize = 0;
+  let failures: usize = 0;
   for (const name of try noteNames(folder)) {
     try {
-      const note = try readNote(folder, name);
+      const note = try readListed(folder, name);
       for (const [i, line] of note.split("\n").entries()) {
-        if (!line.includes(text)) continue;
+        const at = line.indexOf(text);
+        if (at === null) continue;
         total++;
-        if (total <= LINE_LIMIT) found.push(`${name}:${i + 1}: ${line.trim()}`);
+        if (total <= LINE_LIMIT) found.push(`${name}:${i + 1}: ${excerpt(line, at)}`);
       }
     } catch (e) {
       switch (e.kind) {
         case "NoteFailed":
-          skipped.push(`(not searched) ${name}: ${e.reason}`);
+          failures++;
+          if (failures <= SKIP_LIMIT) skipped.push(`(not searched) ${name}: ${e.reason}`);
           break;
       }
     }
   }
   if (total > LINE_LIMIT) found.push(`(${total - LINE_LIMIT} more matches)`);
   if (total === 0) found.push("no matches");
+  if (failures > SKIP_LIMIT) skipped.push(`(${failures - SKIP_LIMIT} more not searched)`);
   return [...found, ...skipped].join("\n");
 }
 
@@ -106,6 +155,8 @@ function whyNot(folder: string, name: string): string uses fs.read {
     switch (e.kind) {
       case "NoteFailed":
         return e.reason;
+      case "FileFailed":
+        return `the folder: ${e.reason}`;
     }
   }
 }
@@ -115,8 +166,9 @@ test("only what is in the folder can be read", () => {
   try writeText(joinPath(folder, "a.txt"), "one\n");
   assertEqual(whyNot(folder, "a.txt"), "read: one\n");
   assertEqual(whyNot(folder, "b.txt"), "there is no such note");
-  assertEqual(whyNot(folder, ".."), "it is outside of the folder");
-  assertEqual(whyNot(folder, "../a.txt"), "a note has a name, not a path");
+  assertEqual(whyNot(folder, ".."), "there is no such note");
+  assertEqual(whyNot(folder, "./a.txt"), "there is no such note");
+  assertEqual(whyNot(joinPath(folder, "none"), "a.txt"), "the folder: notFound");
 }) uses fs.read, fs.write;
 
 test("a search says where, and what it could not read", () => {
@@ -136,7 +188,19 @@ test("a search says where, and what it could not read", () => {
 test("a search stops showing at the limit, and says so", () => {
   const folder = try testDirectory();
   try writeText(joinPath(folder, "a.txt"), "x\n".repeat(LINE_LIMIT + 5));
+  for (let i: usize = 0; i < SKIP_LIMIT + 2; i++) {
+    try writeText(joinPath(folder, `b${i}`), "\xff");
+  }
   const lines = (try searchNotes(folder, "x")).split("\n");
-  assertEqual(lines.length, LINE_LIMIT + 1);
+  assertEqual(lines.length, LINE_LIMIT + SKIP_LIMIT + 2);
   assertEqual(lines[LINE_LIMIT], "(5 more matches)");
+  assertEqual(lines[lines.length - 1], "(2 more not searched)");
 }) uses fs.read, fs.write;
+
+test("a long line is cut around the match, between characters", () => {
+  const line = `${"é".repeat(60)}xmilk${"ç".repeat(400)}`;
+  const cut = excerpt(line, line.indexOf("milk") ?? 0);
+  assert(cut.startsWith("…éé") && cut.endsWith("çç…") && cut.includes("xmilkç"));
+  assert(cut.length <= EXCERPT_LIMIT + 6 && isText(cut));
+  assertEqual(excerpt("  milk\r", 2), "milk");
+});

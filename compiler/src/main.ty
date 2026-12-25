@@ -2230,6 +2230,7 @@ export interface Reading {
   readonly json: boolean;
   readonly internal: boolean;
   told: boolean; // it was not a program, and the error was told
+  limited: boolean; // this compiler does not support the program, and that was told
 }
 
 // Applies the corrections that are not suggestions, until there are no more. Each one only stays if
@@ -2715,7 +2716,14 @@ function execute(
   try {
     const m = blankCompiler();
     if (o[A_FIX] === 1) {
-      const reading: Reading = { path, hasFile, json, internal: o[A_INTERNAL] === 1, told: false };
+      const reading: Reading = {
+        path,
+        hasFile,
+        json,
+        internal: o[A_INTERNAL] === 1,
+        told: false,
+        limited: false,
+      };
       const code: u64 = try correct(ref reading);
       if (code !== 0) {
         return code;

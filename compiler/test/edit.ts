@@ -36,7 +36,7 @@ type Files = Record<string, string>;
 class Project {
   readonly at = join(folder, `caso-${made++}`);
   readonly files: Files;
-  constructor(files: Files, effects = ["io.out", "fs.read"]) {
+  constructor(files: Files, effects = ["io.out", "io.err", "fs.read", "random.read"]) {
     this.files = { "types.json": `{ "name": "a", "version": "1.0.0", "main": "src/main.ty", "effects": ${JSON.stringify(effects)} }\n`, ...files };
     for (const [name, text] of Object.entries(this.files)) {
       mkdirSync(dirname(join(this.at, name)), { recursive: true });
@@ -154,19 +154,13 @@ interface Point { x: u32; }
   expect("quem chama, só onde existe", fields, [["calledBy", "calls"], ["calls"], [], [], []]);
 
   // imports, comentários e efeitos
-  const thrower = `// new\nfunction check(ok: boolean): void {\n  if (!ok) {\n    writeError(\`\${u32(randomNumber())}\`);\n  }\n}`;
+  const thrower = `// new\nfunction check(ok: boolean): void {\n  if (!ok) {\n    const value: Value = { kind: "boolean", value: ok };\n    writeError(\`\${value.value}\`);\n  }\n}`;
   const changed = orders.replace("function check(ok: boolean): void { if (!ok) { print(\"no\"); } }", thrower)
-    .replace("export class Empty", "import { nextU32 as randomNumber } from \"std/random\";\n\nexport class Empty");
-  const random = readFileSync(join(import.meta.dirname, "../std/random.ty"), "utf8");
-  const named = /export function (\w+)\(\): u32/.exec(random)?.[1];
-  if (named !== undefined) {
-    const text = `import { ${named} as randomNumber } from "std/random";\n${thrower}\n`;
-    const old = (await asked("check")).signature;
-    const answer = await p.edit("check", text);
-    const wanted = changed.replace("nextU32", named);
-    expect("import novo", [answer.exit, answer.out.split("\n")[2], answer.err], [0, `its errors or effects changed. Before: ${old}`, ""]);
-    p.same("import novo", { "src/orders.ty": wanted });
-  }
+    .replace("export class Empty", "import { JsonValue as Value } from \"std/json\";\n\nexport class Empty");
+  const old = (await asked("check")).signature;
+  const answer = await p.edit("check", `import { JsonValue as Value } from "std/json";\n${thrower}\n`);
+  expect("import novo", [answer.exit, answer.out.split("\n")[2], answer.err], [0, `its errors or effects changed. Before: ${old}`, ""]);
+  p.same("import novo", { "src/orders.ty": changed });
   next = p.read("src/main.ty");
   const checked = `import { Empty as None, load } from "./orders.ty";\nfunction double(x: u32): u32 {\n  try {\n    if (x > 9) { throw new None(); }\n    return x + (try load("y"));\n  } catch (e) {\n    switch (e.kind) {\n      case "Empty":\n      case "ReadFailed":\n        return 0;\n    }\n  }\n}`;
   const into = await p.edit("double", checked);
@@ -250,6 +244,77 @@ interface Point { x: u32; }
   expect("todos juntos", [all.exit, all.err], [0, ""]);
   p.same("todos juntos", { "src/b.ty": `${fixed}\n`, "src/main.ty": text.replaceAll(": string", "") });
   expect("sem erros", (await types(p.at, ["check"])).exit, 0);
+}
+
+// Um erro que já existia não pode esconder um novo: o que não se pode saber não é gravado.
+{
+  const hides = "an error that was already there hides a new one. `types check` shows it. Fix it before, or in the same `--batch`";
+  const can = (name: string) => `${name}: it changes for others, and an error that was already there can hide a new one in them. \`types check\` shows it. Fix it before, or in the same \`--batch\``;
+  const cases: { title: string; text: string; name: string; now: string; says: string | null; also?: [string, string] }[] = [
+    { title: "o mesmo nome que não existe", text: "export function main(): void {}\nfunction a(): void { missing(); }\nfunction b(): void {}\n", name: "b", now: "function b(): void { missing(); }", says: hides },
+    { title: "outra chamada na mesma instrução", text: "class Bad extends Error {}\nexport function main(): void {}\nfunction a(): void { const x: u32 = \"a\".repeat(b()); }\nfunction b(): usize { return 1; }\n", name: "b", now: "function b(): usize { throw new Bad(); }", says: can("b") },
+    { title: "por outra função", text: "class Bad extends Error {}\nexport function main(): void {}\nfunction a(): void { const x: u32 = \"a\".repeat(c()); }\nfunction c(): usize { return b(); }\nfunction b(): usize { return 1; }\n", name: "b", now: "function b(): usize { throw new Bad(); }", says: null },
+    { title: "por outra função, que diz que lança", text: "class Bad extends Error {}\nexport function main(): void {}\nfunction a(): void { const x: u32 = \"a\".repeat(c()); }\nfunction c(): usize { return try b(1); }\nfunction b(x: usize): usize { if (x > 1) { throw new Bad(); } return x; }\nclass Worse extends Error {}\n", name: "b", now: "function b(x: usize): usize { if (x > 1) { throw new Bad(); } if (x > 2) { throw new Worse(); } return x; }", says: can("b") },
+    { title: "um campo que sai", text: "interface P { x: u32; y: u32; }\nexport function main(): void {}\nfunction a(p: P): void { const x: string = missing(p.y); }\n", name: "P", now: "interface P { x: u32; }", says: can("P") },
+    { title: "uma função que sai", text: "export function main(): void {}\nfunction a(): void { const x: u32 = missing(b()); }\nfunction b(): u32 { return 1; }\n", name: "b", now: "", says: can("b") },
+  ];
+  for (const one of cases) {
+    const p = new Project({ "src/main.ty": one.text });
+    const got = await p.edit(one.name, one.now);
+    expect(one.title, [got.exit, got.out, one.says === null ? "" : got.err], [1, "", one.says === null ? "" : `types: nothing changed: ${one.says}\n`]);
+    p.same(one.title);
+  }
+  // O que não muda para os outros, ou não é usado onde há um erro, muda. E os erros se consertam um a um.
+  const text = "interface P { x: u32; }\nexport function main(): void uses io.out { print(d(1)); }\nfunction a(): void { const x: u32 = \"a\".repeat(b()); }\nfunction b(): usize { const y: usize = true; return 1; }\nfunction c(): void { missing(); }\nfunction d(x: u32): u32 { return x; }\n";
+  const p = new Project({ "src/main.ty": text });
+  let now = text;
+  for (const [name, from, to] of [
+    ["d", "function d(x: u32): u32 { return x; }", "function d(x: u64): u64 { return x; }"],
+    ["P", "interface P { x: u32; }", "interface P { x: u32; y: u32; }"],
+    ["b", "function b(): usize { const y: usize = true; return 1; }", "function b(): usize { const y: usize = 1; return y; }"],
+    ["c", "function c(): void { missing(); }", "function c(): void { b(); }"],
+    ["a", "function a(): void { const x: u32 = \"a\".repeat(b()); }", "function a(): void { const x = \"a\".repeat(b()); }"],
+  ] as const) {
+    const got = await p.edit(name, to);
+    expect(`um a um: ${name}`, [got.exit, got.err], [0, ""]);
+    now = now.replace(from, to);
+    p.same(`um a um: ${name}`, { "src/main.ty": now });
+  }
+}
+
+// Os imports do texto novo: um arquivo que passa a vir antes de outro, um que exporta de outro sem importar
+// nada, dois itens com o mesmo nome, e um import que a linguagem não tem.
+{
+  const lib = "export function one(): u32 { return 1; }\nexport function two(): u32 { return 2; }\n";
+  const p = new Project({ "src/main.ty": "import { c } from \"./c.ty\";\nexport function main(): void uses io.out { print(c()); }\n", "src/a.ty": "export function a(): u32 { return 1; }\n", "src/b.ty": lib, "src/c.ty": "export function c(): u32 { return 1; }\n" });
+  const first = await p.edit("c", "import { one } from \"./b.ty\";\nexport function c(): u32 { return one(); }");
+  expect("outra ordem", [first.exit, first.err], [0, ""]);
+  p.same("outra ordem", { "src/c.ty": "import { one } from \"./b.ty\";\n\nexport function c(): u32 { return one(); }\n" });
+
+  const chance = await p.edit("main", "import { randomU64 } from \"std/random\";\nexport function main(): void uses io.out, random.read { print(randomU64()); print(c()); }");
+  expect("outro módulo da biblioteca", [chance.exit, chance.err], [0, ""]);
+  p.same("outro módulo da biblioteca", { "src/main.ty": "import { c } from \"./c.ty\";\nimport { randomU64 } from \"std/random\";\nexport function main(): void uses io.out, random.read { print(randomU64()); print(c()); }\n" });
+
+  const again = new Project({ "src/main.ty": "// Header\n\n// what b has\nexport { one } from \"./b.ty\";\n\nexport function main(): void uses io.out {}\nfunction f(): u32 { return 1; }\n", "src/b.ty": lib });
+  const lines = [["main", "import { two } from \"./b.ty\";\nexport function main(): void uses io.out { print(two()); }"], ["f", "import { two, one as uno } from \"./b.ty\";\nfunction f(): u32 { return two() + uno(); }"]];
+  const input: string[] = [];
+  for (const [name, next] of lines) input.push(JSON.stringify({ name, expect: await again.hash(name!), text: next }));
+  const both = await types(again.at, ["edit", "--batch"], input.join("\n"));
+  expect("import antes do export", [both.exit, both.err], [0, ""]);
+  again.same("import antes do export", { "src/main.ty": "// Header\n\nimport { two, one as uno } from \"./b.ty\";\n\n// what b has\nexport { one } from \"./b.ty\";\n\nexport function main(): void uses io.out { print(two()); }\nfunction f(): u32 { return two() + uno(); }\n" });
+  for (const line of ["import b from \"./b.ty\";", "import * as b from \"./b.ty\";", "import \"./b.ty\";"]) {
+    const got = await again.edit("f", `${line}\nfunction f(): u32 { return 2; }`);
+    expect(line, [got.exit, /T0102/.test(got.err)], [1, true]);
+    again.same(line);
+  }
+}
+
+// Uma resposta que não cabe em JSON é recusada antes de gravar.
+{
+  const p = new Project({ "src/main.ty": "export function main(): void {}\ntest(\"x\", () => {});\n" });
+  const got = await types(p.at, ["edit", "x", "--expect", await p.hash("x"), "--json"], Buffer.from("test(\"\xe9\", () => {});", "latin1") as unknown as string);
+  expect("texto fora de UTF-8", [got.exit, got.out, got.err], [1, "", "types: the program has text that is not UTF-8, which JSON cannot have\n"]);
+  p.same("texto fora de UTF-8");
 }
 
 // Várias mudanças juntas, com CRLF e sem ele.
@@ -400,7 +465,7 @@ async function check({ name, text, wrong }: (typeof cases)[number], index: numbe
   const file = join(at, "x.ty");
   writeFileSync(file, text, "latin1");
   const before = await types(at, ["check", "x.ty", "--json"]);
-  if (before.exit === 3) return void rmSync(at, { recursive: true });
+  if (!expect(`${name}: sem passar de um limite do compilador`, before.exit === 3, false)) return;
   const syntax = /"code":"T01/.test(before.out);
   const pieces = syntax ? [] : piecesOf(text);
   if (syntax) {

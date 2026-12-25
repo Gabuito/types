@@ -42,19 +42,20 @@ Sem o `try`, sem o `case` ou sem o `uses io.out`, o programa não compila, e a m
 
 ## Instalar
 
-O compilador é um arquivo só. Baixe o do seu sistema na [página da versão](https://github.com/Gabuito/types/releases/tag/v0.3.0), confira a soma em `SHA256SUMS` e ponha-o em uma pasta do `PATH`, com o nome `types`.
+O compilador é um arquivo só. Baixe o do seu sistema na [página da versão mais recente](https://github.com/Gabuito/types/releases/latest), confira a soma em `SHA256SUMS` e ponha-o em uma pasta do `PATH`, com o nome `types`.
 
 No Linux e no WSL:
 
 ```sh
-curl -LO https://github.com/Gabuito/types/releases/download/v0.3.0/types-0.3.0-linux-x64
-curl -LO https://github.com/Gabuito/types/releases/download/v0.3.0/SHA256SUMS
+version=0.3.0   # a que está na página
+curl -LO "https://github.com/Gabuito/types/releases/download/v$version/types-$version-linux-x64"
+curl -LO "https://github.com/Gabuito/types/releases/download/v$version/SHA256SUMS"
 sha256sum --ignore-missing -c SHA256SUMS
 mkdir -p ~/.local/bin
-install -m 755 types-0.3.0-linux-x64 ~/.local/bin/types
+install -m 755 "types-$version-linux-x64" ~/.local/bin/types
 ```
 
-No Windows, o arquivo é `types-0.3.0-windows-x64.exe`. Ele não tem assinatura digital, então o sistema pode avisar ao abrir. Antes de usá-lo, leia [o que se sabe do Windows](#windows).
+No Windows, o arquivo termina em `-windows-x64.exe`. Ele não tem assinatura digital, então o sistema pode avisar ao abrir. Antes de usá-lo, leia [o que se sabe do Windows](#windows).
 
 O próximo passo é [Começar com a Types](docs/comecar.md): do primeiro programa a um projeto com testes e um servidor HTTP.
 
@@ -68,14 +69,15 @@ O próximo passo é [Começar com a Types](docs/comecar.md): do primeiro program
 | `types test` | Executa os testes escritos ao lado do código |
 | `types format` | Deixa o código no único estilo |
 | `types signatures programa.ty` | Mostra os erros e efeitos de cada função |
-| `types query nome`, `types edit nome` | Mostra ou troca uma declaração pelo nome, sem abrir o arquivo inteiro |
 | `types guide` | Imprime o manual da linguagem. `types guide std/fs` mostra um módulo da biblioteca |
+
+`types query` e `types edit`, que mostram e trocam uma declaração pelo nome, ainda existem na 0.3.0 e vão sair na 0.4.0. Não conte com eles.
 
 Sem um arquivo, `check`, `run`, `build`, `test` e os outros usam o projeto da pasta, descrito em `types.json`.
 
 ## Para um agente de IA
 
-`types guide` é o [manual](compiler/guide.md) escrito para um agente ler antes de programar: curto, em inglês e com cada exemplo testado. Ele vem dentro do compilador, então é sempre o da versão instalada. Com `--json`, as respostas de `check`, `build`, `test`, `signatures`, `query` e `edit` saem em um formato para máquina, e um erro traz a correção quando há uma só.
+`types guide` é o [manual](compiler/guide.md) escrito para um agente ler antes de programar: curto, em inglês e com cada exemplo testado. Ele vem dentro do compilador, então é sempre o da versão instalada. Com `--json`, as respostas de `check`, `build`, `test` e `signatures` saem em um formato para máquina, e um erro traz a correção quando há uma só.
 
 ## O que já existe e o que falta
 

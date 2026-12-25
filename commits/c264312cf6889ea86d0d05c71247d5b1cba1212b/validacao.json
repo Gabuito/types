@@ -1,0 +1,39 @@
+{
+  "commit": "c264312cf6889ea86d0d05c71247d5b1cba1212b",
+  "tree": "328f45df4976d88c11538cc07b77f96a8aa3c795",
+  "date": "2026-12-25T14:31:17.969Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "2 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "50 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 12739633: 0-errors-12739633: FALHOU 12739633-3519: falta /tmp/types-errors-G5A0Kd/case-0.ty:5:166: T0302 type_mismatch: `$` is not a generic function, so it takes no types\nobtido /tmp/types-errors-G5A0Kd/case-0.ty:3:64: T0102 syntax_error: found `;`, expected an expression\n/tmp/types-errors-G5A0Kd/case-0.ty:5:166: T0201 unknown_name: `$` is not declared\n\n4000 programas, 1 falhas (7 programas certos que o antigo recusa ficaram de fora): {\"iguais\":3149,\"aceitos\":287,\"com mais de um erro\":740,\"pares\":847,\"não suportados\":0,\"quedas do antigo\":5,\"escondidos por outro erro\":35,\"f<T>(x) com um f que não existe\":7,\"own ou ref antes de outro nome\":3,\"var, um nome antes\":100,\"--fix de tudo\":264,\"--fix de uma parte\":219,\"--fix sem efeito\":3229,\"correções que --fix não aceita\":1}, {\"T0101\":50,\"T0102\":2279,\"T0201\":277,\"T0202\":73,\"T0203\":147,\"T0301\":4,\"T0302\":440,\"T0303\":18,\"T0304\":23,\"T0305\":35,\"T0306\":13,\"T0307\":63,\"T0308\":8,\"T0310\":34,\"T0311\":78,\"T0312\":7,\"T0313\":4,\"T0314\":23,\"T0315\":7,\"T0316\":3,\"T0317\":9,"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

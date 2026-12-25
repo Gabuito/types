@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { git, root, updateHistory } from "./lib/git.ts";
+import { git, releases, root, updateHistory } from "./lib/git.ts";
 import { findRegressions } from "./lib/history.ts";
 import { type Results, isDevice } from "./lib/model.ts";
 import {
@@ -43,7 +43,7 @@ updateHistory(`Resultados de outro computador para ${commit}`, (folder) => {
   if (!existsSync(file)) throw new Error(`o commit ${commit} não foi validado; rode antes tools/validate.ts`);
   const validation = withDevice(JSON.parse(readFileSync(file, "utf8")) as Validation, results);
   const entries = withResults(readEntries(folder), results);
-  const regressions = findRegressions(entries);
+  const regressions = findRegressions(entries, releases());
   writeValidation(folder, validation, regressions);
   if (onMain) writeHistory(folder, entries, regressions);
   message = `${verdict(validation)}: ${commit}\n${describe(validation)}\nRegressões de desempenho: ${regressionTable(regressions)}`;

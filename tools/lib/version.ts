@@ -53,6 +53,13 @@ export function compareVersions(a: Version, b: Version): number {
   return a.preview.length - b.preview.length;
 }
 
+// A mais nova das versões lançadas que são anteriores a esta.
+export function previousVersion(text: string, released: string[]): string | null {
+  const version = parseVersion(text);
+  const earlier = released.filter((item) => compareVersions(parseVersion(item), version) < 0);
+  return earlier.sort((a, b) => compareVersions(parseVersion(a), parseVersion(b))).at(-1) ?? null;
+}
+
 // Confere version.json contra as versões já lançadas e a data de hoje.
 export function checkVersion(file: VersionFile, released: string[], today: Date): Version {
   const version = parseVersion(file.version);
@@ -76,12 +83,8 @@ export function checkVersion(file: VersionFile, released: string[], today: Date)
   const first: Version = { ...version, numbers: [major, minor, 0], preview: [] };
   if (patch > 0 && compareVersions(since, first) > 0) throw new Error("uma correção não pode quebrar compatibilidade");
 
-  const previous = released
-    .map(parseVersion)
-    .filter((item) => compareVersions(item, version) < 0)
-    .sort(compareVersions)
-    .at(-1);
-  const breaks = previous !== undefined && compareVersions(since, previous) > 0;
+  const previous = previousVersion(file.version, released);
+  const breaks = previous !== null && compareVersions(since, parseVersion(previous)) > 0;
   if (breaks && file.breaking.length === 0) throw new Error("esta versão quebra a anterior, e breaking não diz o quê");
   if (!breaks && file.breaking.length > 0) throw new Error("breaking lista quebras, mas compatibleSince diz que não há");
   return version;

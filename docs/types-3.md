@@ -1049,7 +1049,7 @@ Types não tem classes: uma ação é uma função, e `class X extends Error` s�
 
 | Trecho | Mensagem |
 | --- | --- |
-| `class Account { balance: u64; }` | ``Types has no classes: write `interface Account { balance: u64; }` and functions like `function deposit(account: ref Account, amount: u64): void` `` |
+| `class Account { balance: u64; }` | ``Types has no classes: write `interface Account { balance: u64; }` and functions like `function deposit(ref account: Account, amount: u64): void` `` |
 | `class Car extends Vehicle { }` | ``Types has no inheritance: write an `interface`, or a union of the cases`` |
 
 O nome e os primeiros campos vêm do programa. Sem campos, a mensagem mostra só `interface Account { ... }`. Não há `fix`.

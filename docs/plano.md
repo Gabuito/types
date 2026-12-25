@@ -12,10 +12,10 @@ Este plano divide a [especificação 0.2](especificacao.md) em etapas pequenas d
 | [Types-4](#types-4-desempenho) | `struct`, `f32`, otimizador e troca de função ao vivo | Até 1,2 vez o tempo do `clang -O2` |
 | [Types-5](#types-5-concorrência-e-rede) | Threads do sistema geridas pelo código, `async` e servidor HTTP com várias threads | Zero corrida de dados, e o [marco HTTP](marco-http.md) medido |
 | **[Teste de agentes](teste-de-agentes.md)** | Resultado publicado | Types vence, pelas regras já fixadas |
-| [Types-6](#types-6-classes-e-fronteiras) | Classes, `unknown`, `any` no runner e troca de nome em todo o projeto | Um arquivo TS real é importado e um módulo roda no Node |
-| [Types-7](#types-7-c-e-memória-bruta) | `raw` com ponteiros, `layout c` e interface com C | Uma biblioteca C é usada, e uma em Types é usada por C |
+| [Types-6](#types-6-conviver-com-o-que-existe) | C, `raw` com ponteiros, `https`, pacotes, `private` e `own` em campos | O SQLite é usado, um programa em C usa Types, e um pacote de fora é instalado |
+| [Types-7](#types-7-fronteiras-com-o-typescript) | `unknown`, `any` no runner, `simd`, importação de TypeScript e troca de nome em todo o projeto | Um arquivo TS real é importado e um módulo roda no Node |
 | [Types-8](#types-8-kernel) | `throws never` e perfil `kernel` | Um kernel mínimo sobrevive a toda falha injetada |
-| [Types-9](#types-9-provas-e-versão-10) | Provas, até 1,1 vez o `clang -O2`, pacotes e GPU | Os testes da versão 1.0 |
+| [Types-9](#types-9-provas-e-versão-10) | Provas, até 1,1 vez o `clang -O2` e API estável | Os testes da versão 1.0 |
 
 O teste de agentes vem depois do Types-5 porque suas tarefas usam módulos, threads e rede. Se Types empatar ou perder, as etapas seguintes esperam, e o trabalho volta para o que faltou.
 
@@ -29,7 +29,7 @@ O teste de agentes vem depois do Types-5 porque suas tarefas usam módulos, thre
    - **Forma que repete outra:** só pelo [caminho único](especificacao.md#um-caminho-único), com a decisão do dono do projeto, a troca escrita no documento da etapa e a quebra em `breaking`. Só em uma versão 0.x nova. As primeiras estão no [Types-3](types-3.md#formas-que-saem).
 5. **Critério comum.** Além do critério próprio, valem em toda etapa: todos os testes anteriores passam no Linux e no Wine; o compilador compila a si mesmo com bytes idênticos; cada regra e cada código de erro novos têm teste de aceite e de recusa; e o gerador de programas sorteados cobre os recursos novos.
 6. **Windows real e WSL.** São testados ao fim de cada etapa.
-7. **Formas parecidas.** O documento de cada etapa traz uma tabela com cada recurso novo, as formas que já existem e fazem algo parecido, e a decisão: uma sai, ou as duas ficam, com um programa que só uma delas resolve. A etapa não termina sem essa tabela, e cada linha com uma recusa tem um teste. A primeira é a das [formas que saem](types-3.md#formas-que-saem).
+7. **Formas parecidas.** O documento de cada etapa traz uma tabela com cada recurso novo, as formas que já existem e fazem algo parecido, e a decisão: uma sai, ou as duas ficam, com um programa que só uma delas resolve. A etapa não termina sem essa tabela, e cada linha com uma recusa tem um teste. As tabelas abaixo já fixam as decisões do Types-4 ao Types-9. O documento da etapa pode acrescentar linhas; mudar uma decisão exige um motivo escrito.
 8. **Reconstrução a partir da semente.** Cada versão do compilador só usa recursos que uma versão anterior da corrente já compila. O repositório registra cada elo dessa corrente, com o commit e o SHA-256 do binário, e um comando a refaz desde a semente até os mesmos bytes. Esse comando é testado ao fechar cada etapa. Sem isso, a confiança na autocompilação se perderia no primeiro recurso novo usado pelo compilador.
 
 ## Types-2: dados e abstração
@@ -46,18 +46,63 @@ A [ordem](types-3.md#ordem) põe antes tudo de que o piloto de agentes precisa: 
 
 ## Types-4: desempenho
 
+**Antes de escrever o documento desta etapa:** o Types-1 deixa [três saídas](types-1.md#quem-pode-alterar-um-parâmetro) por onde uma função altera um argumento sem a marca. A forma de um `readonly` no tipo dos objetos, que as fecha, é decidida aqui, com o efeito nos programas que já existem. Decidir depois quebraria também os programas escritos com `struct` e `copy`.
+
 **Regras**
 
-- **`struct`:** objeto guardado por valor, dentro do vetor ou do objeto que o contém. Atribuir copia. Só contém escalares, `f32`, vetores de tamanho fixo `[T; N]` e outros `struct`.
+- **Função que devolve o próprio argumento:** o compilador passa a deduzir quais fazem isso, e recusa `const q = id(a); q.n = 9;` quando `a` só pode ser lido. É uma quebra, listada em `breaking`. Não alcança uma função guardada em um valor, então o guia continua dizendo o limite.
+
+- **`struct`:** objeto guardado por valor, dentro do vetor ou do objeto que o contém. Atribuir copia, e é o único caso em que `=` pode custar caro: `types build --costs` lista cada cópia acima de 64 bytes, e `ref` a evita. Só contém escalares, `f32`, vetores de tamanho fixo `[T; N]` e outros `struct`. Os campos ficam na ordem escrita, com o alinhamento de C.
+- **Um `const` de `struct` não tem campo alterado:** `const body = bodies[i]; body.x += dx;` é `T0203`, porque mudaria só a cópia, e a mensagem mostra `bodies[i].x += dx`. Vale também para a variável de `for…of`, para o interior, como em `body.pos[0] = 1`, e para passá-lo com `ref`, como em `move(ref body)`. Com `let` é aceito, porque pede uma cópia de trabalho; ali, o engano ainda é possível.
+- **`copy b`:** uma duplicata independente de um objeto, com as [regras abaixo](#copiar-um-objeto).
 - **`own` e `ref`:** passam a aceitar `struct`, e `ref` aceita um escalar, como `ref u32`. O argumento pode ser uma variável local, um campo de `struct` local ou um elemento de `own T[]`, de `ref T[]` ou de `[T; N]`. Nunca um elemento de um `T[]` gerenciado: em `bump(ref a[0], ref a)`, um `push` mudaria o vetor de lugar, e o primeiro `ref` apontaria para memória antiga. Antes disso não faz falta: um cursor é um objeto de um campo, e dois resultados são um objeto. O que resta é o custo de alocar esse objeto em código crítico e o perfil `kernel`, que não tem objetos gerenciados. As regras de posse e empréstimo não mudam.
-- **`simd<T, N>`:** operações portáteis, com o mesmo resultado em qualquer CPU.
+- **`fill` e `set` em `own T[]` e `[T; N]`:** o papel de `memset` e `memcpy`, com o tamanho conferido.
 - **Otimizador:** alocação de registradores, expansão de funções, remoção de checagens provadas, movimento de código para fora de laços. Nunca muda um resultado, um defeito ou a posição dele.
-- **`raw` com ponteiros, só para a biblioteca padrão:** as threads e a rede do Types-5 dependem dele. `ptr<T>` e `uses raw` passam a existir, mas só nos arquivos de `std`; no programa, o compilador os recusa até o Types-7.
+- **`raw` com ponteiros, só para a biblioteca padrão:** as threads e a rede do Types-5 dependem dele. `ptr<T>` e o efeito `memory.raw` passam a existir, mas só nos arquivos de `std`; no programa, o compilador os recusa até o Types-6.
 - **`types audit`:** lista cada trecho `raw`, com o motivo escrito ao lado, e o número de linhas de Assembly do runtime.
 - **`types build --costs`:** mostra as alocações, checagens e liberações que o compilador inseriu.
 - **Executável do Windows:** endereço sorteado a cada execução (ASLR, com as relocações) e a tabela `.pdata`, com que o sistema e os depuradores desenrolam a pilha. Um programa passa a poder declarar o próprio nome e a própria versão, que o Windows mostra; sem isso, não traz nenhum.
+- **Um defeito mostra quem chamou,** e o executável tem símbolos nos dois sistemas. A primeira linha não muda. As seguintes trazem as chamadas, verdadeiras também para uma função que o otimizador expandiu, e com um limite de linhas para a recursão.
 - **Leitura de arquivos:** `readText` deixa de ler para um vetor `own` e copiar tudo para a memória gerenciada.
 - **Runner:** `types run --watch` verifica o arquivo inteiro a cada gravação e troca só as funções alteradas, todas de uma vez. Uma chamada em andamento termina com o código antigo. Se mudar uma assinatura, incluindo erros e efeitos, ou um tipo, nada é trocado e o comando avisa que é preciso reiniciar. O programa segue em outro processo, sem memória gravável e executável ao mesmo tempo.
+
+### Copiar um objeto
+
+```ts
+const a = b;                 // o mesmo objeto: mudar a.age muda b.age
+const c = { ...b, age: 3 };  // objeto novo, mas c.tags e b.tags são o mesmo vetor
+const d = copy b;            // nada em comum com b
+```
+
+- **Escrita:** `copy` só tem esse sentido antes de um nome, na mesma linha, como em `copy b`, `copy b.items` ou `copy load(x)`. Não é reservada. `copy(b)` chama uma função `copy` do programa e, se não há nenhuma, é erro. Hoje dois nomes seguidos são `T0102`, então nenhum programa aceito muda. No Types-7, `copy is u8`, com `is` seguido de um tipo, é a conferência de uma variável chamada `copy`; `copy is;` copia uma variável chamada `is`.
+- **Precedência:** prende menos que `.`, `[i]`, `()` e `!`, e mais que os operadores de dois lados. `copy a!` copia `a!`, e `copy a ?? b` é `(copy a) ?? b`. `copy (a ?? b)` é uma chamada: a mensagem manda pôr `a ?? b` em uma `const` antes.
+- **Tipo do resultado:** o de `b`, com `readonly T[]` virando `T[]`, porque ninguém mais tem a cópia. `T | null` é aceito, e `null` dá `null`.
+- **Mantém os vínculos:** se dois campos levam ao mesmo objeto, na cópia levam ao mesmo objeto novo. Um ciclo vira um ciclo.
+- **Uma cópia, um grafo:** isso só vale dentro de cada `copy`. Se `selected` é um dos `items`, `copy state` mantém o vínculo, e `{ items: copy state.items, selected: copy state.selected }` o perde, sem aviso. O vínculo com quem está fora também se perde: se `world.owner` está em outra lista, o dono na cópia é outro objeto, e `===` entre os dois é `false`.
+- **Copia tudo, menos texto,** que nunca muda. Partes `readonly` também são copiadas, porque outro nome ainda pode alterá-las. `Map` e `Set` mantêm a ordem. O resultado tem níveis "sem limite", então pode ser alterado mesmo que `b` seja um parâmetro sem `ref`. Por isso, a mensagem de `T0203` só pode trazer `copy` como sugestão, nunca como correção automática: a alteração deixaria de chegar ao original.
+- **Recusa ao compilar**, com o caminho do campo: funções, que levam variáveis capturadas, recursos e `own`. Um escalar, um `string` e um `struct` também são recusados, porque `=` já basta. No Types-5, um campo `Shared` continua o mesmo na cópia, porque nunca muda, e `Mutex`, `Atomic` e `Channel` são recusados.
+- **Em uma genérica,** `T` precisa do limite predefinido `Copyable`, que aceita tudo o que se pode copiar e também escalares, `string` e `struct`. Como só há um limite por parâmetro, `T extends { id: u32 }` não permite `copy item`.
+- **Não usa pilha** proporcional ao tamanho. Se falta memória, o código é 105, como em qualquer alocação.
+- **Implementação:** o objeto antigo guarda no cabeçalho o endereço do novo, e o cabeçalho é restaurado no fim. No protótipo, uma tabela à parte levou de 1,4 a 1,8 vez esse tempo em objetos pequenos. Três cuidados:
+  - Um objeto sem referências tem hoje a mesma marca de um `string` no cabeçalho. Os dois precisam ser distinguidos.
+  - O que está fora da área gerenciada, como as constantes globais, não pode ser escrito. Para ele, uma tabela.
+  - Se for preciso coletar no meio, os cabeçalhos são restaurados, a coleta roda, e a cópia recomeça uma vez. Na segunda tentativa não há coleta: a área só cresce, até o limite de memória.
+- **Limites conhecidos:** se cada item aponta para o seu pedido, `copy order.items[0]` copia o pedido inteiro. O que é grande e nunca muda, como um catálogo, é duplicado a cada cópia. `types build --costs` lista os tipos que cada `copy` alcança. Em objetos pequenos sem vínculos, uma função à mão foi de 1,6 a 2,9 vezes mais rápida.
+
+Se a etapa apertar, `copy` é o primeiro recurso a passar para o Types-5, sem mudar o desenho.
+
+**Formas parecidas**
+
+| Parecidas | Decisão | Motivo |
+| --- | --- | --- |
+| `copy b`, `{ ...b }` e uma função à mão | Ficam. `...` para trocar algo; `copy` para a duplicata | Em um jogo em que cada unidade aponta para o seu alvo, a função curta com `...` compila e deixa os alvos antigos. A certa precisa procurar cada alvo: com 40 mil unidades, levou 284 ms, contra 2,2 ms do protótipo de `copy` |
+| `copy a` e `[...a]`, em uma lista de números | Ficam as duas, com o mesmo resultado nesse caso | `=` compartilha um vetor, então `copy` faz algo que `=` não faz, ao contrário do que ocorre com um número. Recusá-lo só quando os elementos são simples obrigaria a trocar a linha quando o tipo deles mudasse |
+| `struct` e `interface` | Ficam as duas. `interface` é o comum. `struct` é para dados só de números, em vetores grandes ou trocados com C | `=` compartilha uma `interface` e copia um `struct`. Um tipo com texto, vetor ou `null` só pode ser `interface`, e o compilador recusa o resto |
+| `===` em `struct` | Não existe: `T0302`. Compare os campos | Em `interface`, `===` pergunta se é o mesmo objeto, e um `struct` não tem identidade |
+| `struct` com e sem `layout c` | Só um `struct`, sempre com os bytes de C. `layout c` não existe | Duas ordens de campos seriam dois tipos com a mesma escrita. Quem quer menos espaço ordena os campos |
+| `[T; N]`, `T[]` e `own T[]` | Ficam as três | Uma mora dentro de um `struct`, uma cresce, e uma é liberada à mão |
+| `ref u32` e devolver um valor | Devolver é o comum. `ref` é para alterar o que já existe | `bump(ref counts[i])` altera um elemento no lugar. Se todo caminho escreve em um `ref` de escalar antes de o ler, a função é recusada: devolva |
+| `types build --costs` e `types audit` | Ficam os dois | Um mostra o custo de um programa; o outro, os trechos em que é preciso confiar |
 
 **Aceito**
 
@@ -82,10 +127,18 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 | Trecho | Motivo |
 | --- | --- |
 | `struct A { next: A; }` | Tamanho infinito |
+| `a === b`, com `a` e `b` de um `struct` | Um valor não tem identidade |
+| `function zero(n: ref u32): void { n = 0; }` | Só escreve em `n`: devolva o valor |
+| `const body = bodies[i]; body.x += dx;`, com `struct` | Mudaria só a cópia |
+| `const body = bodies[i]; body.pos[0] = 1;`, com `pos: [f64; 3]` | O mesmo, no interior |
+| `const body = bodies[i]; move(ref body);` | O mesmo, em outra função |
+| `copy handler`, com uma função entre os campos | A cópia dividiria as variáveis capturadas |
 | `struct A { name: string; }` | Referência gerenciada dentro de memória que pode ser `own` |
 | Guardar um `ref Body` em um campo | O empréstimo termina com a chamada |
 | `bump(ref a[0])`, com `a: u32[]` | O vetor gerenciado pode mudar de lugar |
-| `ptr<T>` fora de `std` | Só no Types-7 |
+| `ptr<T>` fora de `std` | Só no Types-6 |
+| `copy (a ?? b)` | É uma chamada: ponha o valor em uma `const` antes |
+| `const q = id(a); q.n = 9;`, com `a` sem `ref` | `id` devolve o próprio argumento |
 
 **Pronto quando**
 
@@ -93,66 +146,108 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 - Fibonacci fica igual ou melhor que o `clang -O0` no Windows real e no WSL.
 - Alterar uma função em um projeto de 100 mil linhas a coloca em execução em até 100 ms.
 - Um milhão de programas sorteados dão o mesmo resultado com e sem otimização.
+- Em cem mil grafos sorteados, com ciclos, vínculos e coletas forçadas no meio, `copy` dá um grafo de mesma forma, sem nenhum objeto em comum com o antigo, que fica igual. A cópia de uma lista encadeada de 3 milhões de objetos não estoura a pilha.
 
 ## Types-5: concorrência e rede
 
 **Antes de escrever o documento desta etapa**
 
-- **Só de leitura no tipo dos objetos.** O Types-1 deixa [três saídas](types-1.md#quem-pode-alterar-um-parâmetro) por onde uma função altera um argumento sem a marca. Entre threads elas não podem existir. A forma de um `readonly` no tipo dos objetos, que as fecha, precisa ser decidida aqui, com o efeito nos programas que já existem.
 - **Um erro lançado por thread.** Hoje, os campos de um erro a caminho do `catch` ficam em um lugar só para o processo inteiro (`D_THROWN`, no runtime). Com duas threads, uma receberia o erro da outra. Esse lugar passa a ser de cada thread. O teste: duas threads lançam e apanham, ao mesmo tempo e um milhão de vezes cada uma, erros com campos diferentes, com coletas no meio, e cada `catch` recebe exatamente o que a sua thread lançou. Tudo o mais que ainda é do processo inteiro, na lista do [README do compilador](../compiler/README.md), também precisa de uma decisão: de cada thread, trava ou operação atômica.
+- **Esperar.** Um protótipo confere a regra de [uma só função para esperar](#uma-só-função-para-esperar) em um servidor que consulta outro, antes de o texto ser escrito. Ele inclui uma função que espera guardada em um valor, duas consultas ao mesmo tempo com um `Map` local, e um grupo de threads que dura tanto quanto o servidor, em que o erro de um trabalho não derruba os outros.
 - **Quanto dá para ganhar.** O [servidor mínimo](marco-http.md#servidor-mínimo) do marco HTTP é medido.
 
 **Regras**
 
 - As da seção [Concorrência](especificacao.md#concorrência) da especificação: `scope`, `region`, `Shared<T>`, `Mutex<T>`, `Atomic<T>`, `Channel<T>`, coletor por thread, `async` e `await`. Um `string` que atravessa threads é copiado.
-- **`Shared<T>`** só nasce de uma `region` ou de uma cópia. Congelar um objeto que já existe não é aceito: em `const b = a; new Shared(a); b.age = 31`, o compilador não sabe que `b` é o mesmo objeto. Cada área mantém uma lista dos `Shared` que os seus objetos usam, conferida a cada coleta. Assim, um `Shared` guardado em um objeto que morreu também é solto.
-- **`Mutex<T>` e `Channel<T>`** só levam escalares, `string` copiado, `own` e `Shared`. Um `Mutex<Map<K, V>>` guardaria objetos criados nas áreas de threads diferentes, o que a regra 3 do coletor proíbe. O documento da etapa precisa dizer como se escreve um cache compartilhado, por exemplo com uma área própria para cada `Mutex`, em que tudo entra e sai por cópia.
+- **`Shared<T>`** só nasce de uma `region` ou de `new Shared(copy config)`, com o `copy` escrito ali. Essa forma copia o grafo **e os textos** direto para a área congelada: um texto criado pelo programa é da área de uma thread, e as outras não podem apontar para ele. No sentido contrário, `copy` do que está em um `Shared` usa a tabela à parte, porque duas threads não podem escrever no mesmo cabeçalho. Congelar um objeto que já existe não é aceito: em `const b = a; new Shared(a); b.age = 31`, o compilador não sabe que `b` é o mesmo objeto. Cada área mantém uma lista dos `Shared` que os seus objetos usam, conferida a cada coleta. Assim, um `Shared` guardado em um objeto que morreu também é solto.
+- **`Mutex<T>`** só leva `string` copiado, `struct`, `own` e `Shared`, e **`Channel<T>`**, também escalares. Um `Mutex<Map<K, V>>` guardaria objetos criados nas áreas de threads diferentes, o que a regra 3 do coletor proíbe. O documento da etapa precisa dizer como se escreve um cache compartilhado, por exemplo com uma área própria para cada `Mutex`, em que tudo entra e sai por cópia.
 - **Memória por pedido:** a falta de memória gerenciada encerra o processo. Um servidor precisa poder limitar a memória de cada pedido e recusar só ele. O coletor também devolve ao sistema a memória que sobrou depois de um pico.
-- **Threads do sistema:** cada tarefa de `scope` roda em uma thread real do Linux ou do Windows. Não há laço de eventos único nem máquina virtual. `async` existe por cima disso, para esperar sem ocupar uma thread.
+- **Threads do sistema:** cada tarefa comum de `scope` roda em uma thread real do Linux ou do Windows. Não há laço de eventos único nem máquina virtual. `async` existe por cima disso, para esperar sem ocupar uma thread. Sem `threads`, cada tarefa comum tem a própria. Com `scope({ threads: 4 }, ...)`, no máximo quatro rodam ao mesmo tempo, e as outras esperam a vez.
+- **Tarefas `async`:** `tasks.spawn(async () => { ... })` roda na thread de quem abriu o `scope` e alterna com as irmãs só nos `await`. Por isso pode capturar objetos gerenciados comuns, como um `Map` local, não conta em `threads` e não exige `thread.start`. O que ela leu antes de um `await` pode ter mudado depois dele.
 - **Gestão pelo código:** nada é decidido às escondidas. `std/thread` oferece:
 
 | Controle | Como |
 | --- | --- |
-| Criação e quantidade | `tasks.spawn(f, { name, stackSize, cores, priority })`, ou `new ThreadPool({ threads, cores, priority })`. `cpuCount()` diz quantos núcleos o processo pode usar |
+| Criação e quantidade | `scope({ threads, stackSize, cores, priority }, (tasks) => { ... })`, todos opcionais, e `tasks.spawn(f)`. `cpuCount()` diz quantos núcleos o processo pode usar |
 | Fixação em núcleos | `cores: [0, 1]`. Um núcleo que não existe lança `InvalidCores` |
 | Prioridade | `"low"`, `"normal"` ou `"high"`. Se o sistema recusar, lança `PermissionDenied`, nunca ignora |
 | Espera | `task.join()` devolve o resultado ou lança o erro da tarefa. `task.join({ timeout })` pode lançar `TimedOut` |
 | Cancelamento | `task.cancel()` pede o fim. Toda espera da tarefa passa a lançar `Cancelled`, e um laço longo consulta `isCancelled()`. Nenhuma thread é morta à força |
-| Encerramento | `pool.close()` termina o que já foi aceito. `pool.cancel()` cancela o resto. Os dois esperam todas as threads acabarem |
-| Observação | `pool.stats()` com threads, fila e tarefas concluídas |
+| Encerramento | O fim do `scope` termina o que já foi aceito. `tasks.cancel()` cancela o resto. Nos dois casos, `scope` só volta quando todas as threads acabaram |
+| Observação | `tasks.stats()` com threads, fila e tarefas concluídas |
 
-- Criar threads exige o efeito `thread.start`. Falta de recursos lança `ThreadFailed`.
+- Criar uma thread exige o efeito `thread.start` e pode lançar `ThreadFailed`: os dois são de um `spawn` com função comum.
+- **`Atomic.update(f)`** devolve o valor antigo. Sem trava, `f` pode rodar mais de uma vez, então não tem efeitos e não altera nenhuma variável de fora.
 - `spawn` e `region` só aceitam um literal de função escrito ali ou uma função do programa. Um valor de função guardado em variável é recusado, porque o tipo dele não diz o que ele capturou.
-- Uma função enviada a outra thread, ou passada a `region`, só captura `Shared`, `Mutex`, `Atomic`, `Channel`, escalares, `string` e `own` transferido.
+- Uma função comum enviada a outra thread, ou passada a `region`, só captura `Shared`, `Mutex`, `Atomic`, `Channel`, escalares, `string` e `own` transferido. Um `own` com partes gerenciadas não atravessa, nem por captura nem em um `Mutex` ou `Channel`: a referência apontaria para a área da primeira thread.
 - **Nenhuma alteração por outra referência entre threads.** No Types-1, a falta da marca `ref` não promete que um objeto fique igual, porque ele pode ser alterado por outro caminho. Isso não pode valer entre threads: um objeto alcançável por duas delas é imutável por inteiro ou só é acessado com a proteção de `Mutex`, `Atomic` ou `Channel`, e o compilador recusa o resto. O que está dentro de um `Mutex` não pode sair dele por uma referência guardada.
 - Um erro em uma tarefa cancela as irmãs e sobe pelo `scope`. O cancelamento só acontece em pontos de espera.
 - **Servidor HTTP com várias threads:** `serveThreads`, com os parâmetros de [`serve`](types-3.md#a-função-de-resposta) mais `threads` e `cores`. A resposta é uma função, comum ou `async`, que só captura o que atravessa threads. `serve` continua com uma thread e passa a aceitar também uma resposta `async`. Cada thread aceita e atende as próprias conexões, com a sua área gerenciada, e o encerramento termina as respostas em andamento.
 - **Um defeito em uma resposta** hoje derrubaria o servidor inteiro, porque encerra o processo. O documento do Types-5 precisa resolver isso sem deixar memória em estado inválido e sem derrubar as outras conexões. Reiniciar o processo não serve, porque derruba todas e contraria as 24 horas sem queda do marco. A proposta é encerrar só a resposta: o que ela criou fica para o coletor, os `own` dela são liberados, e uma trava que ela segurava passa a recusar o uso, em vez de liberar dados pela metade.
-- TLS usa uma biblioteca C já auditada e, por isso, fica para o Types-7.
+- TLS usa uma biblioteca C já auditada e, por isso, fica para o Types-6.
+
+### Uma só função para esperar
+
+`std` não tem uma versão `async` ao lado de cada função que espera. A mesma função serve nos dois lugares, e `await` marca a espera, como `try` marca o erro:
+
+```ts
+function load(url: string): string throws NetFailed | InvalidResponse uses net.connect {
+  return (try sendRequest({ url })).body;            // espera e ocupa a thread
+}
+
+async function loadAsync(url: string): Promise<string> throws NetFailed | InvalidResponse uses net.connect {
+  return (try await sendRequest({ url })).body;      // espera e deixa a thread livre
+}
+```
+
+- Em uma função `async`, uma chamada que pode esperar exige `await`: é ali, e só ali, que ela para e outra tarefa anda. Fora dela, `await` é recusado. Vale também para `scope`, que espera pelas tarefas: `try await scope(...)` em uma função `async`, `try scope(...)` em uma comum.
+- **Poder esperar é uma propriedade da função, deduzida pelo compilador.** Pode esperar quem chama algo que pode. Em `std`, cada função diz se pode, como `sendRequest`, `connection.read`, `connection.write`, `listener.accept`, `sleep`, `run`, `readInput`, `task.join` e as de `Channel` e `Mutex`. Uma lista de efeitos não serviria: `connection.read` não tem nenhum, e é a espera mais longa de um servidor. A leitura de um arquivo conta como curta.
+- **Nada fica escondido.** `types signatures` e `types query` marcam as funções que podem esperar, `types build --costs`, cada chamada, e o tipo de uma função guardada em um valor também o diz. O protótipo escolhe como isso se escreve no tipo, sem recusar um programa de etapas anteriores. O custo não é o mesmo: a primeira forma ocupa uma thread, e a segunda guarda as variáveis da função enquanto espera.
+- Uma função `async` não chama uma função comum do programa que pode esperar, porque ela prenderia a thread sem que isso se visse. A mensagem diz para torná-la `async`.
+- `Promise<T>` só aparece como retorno de uma função `async`. Não é um valor que se guarda, então não há `then`, `Promise.all` nem uma espera esquecida. Duas coisas ao mesmo tempo são duas tarefas de um `scope`.
+- Qual escrever: uma função comum, a não ser que muitas esperas aconteçam ao mesmo tempo.
+
+**Formas parecidas**
+
+| Parecidas | Decisão | Motivo |
+| --- | --- | --- |
+| Função comum e `async` em `std` | Uma só, com `await` onde a função é `async` | Duas repetiriam a biblioteca inteira |
+| `Promise.all`, `then` e `scope` | Só `scope` | É a única em que nenhuma tarefa sobrevive ao dono |
+| `ThreadPool` e `scope` | Só `scope`, com `threads` | Os dois limitam threads, enfileiram e esperam o fim. `tasks` pode ser passado com `ref` a outra função |
+| Opções de thread em `spawn` e em `scope` | Só em `scope` | Com threads reaproveitadas, a opção de uma tarefa não teria a quem se aplicar. Núcleos diferentes são dois `scope`, um dentro do outro |
+| `serve`, `serveAsync` e `serveThreads` | `serve` e `serveThreads` | As duas que ficam diferem no que a resposta pode capturar. `serveAsync` é `serve` com uma resposta `async` |
+| `Mutex<u64>` e `Atomic<u64>` | Um escalar só em `Atomic`, que ganha `update(f)` para qualquer conta, com `f` sem efeitos. `Mutex` de um escalar é recusado | Sem trava, nenhuma tarefa espera por outra |
+| `Atomic`, `Mutex`, `Channel` e o resultado da tarefa | Ficam. O resultado, com `join`, é o comum; `Channel`, para uma sequência; `Mutex` e `Atomic`, para um estado que várias alteram | Cada um resolve um programa que os outros não resolvem |
+| `region` e `new Shared(copy b)` | Ficam os dois | `region` cria sem copiar; a cópia serve para o que já existe |
+| `seconds(5)` e `5000` | Só o número, em milissegundos | É a regra de [`std`](types-3.md#7-biblioteca-padrão) |
 
 **Aceito:** `parallelSum`, na especificação, e:
 
 ```ts
-const pool = try new ThreadPool({ threads: 2, cores: [0, 1], priority: "normal" });
-const task = try pool.spawn(() => countPrimes(1000000));
-const total = try task.join({ timeout: seconds(5) });
-try pool.close();
+try scope({ threads: 2, cores: [0, 1], priority: "normal" }, (tasks) => {
+  const task = try tasks.spawn(() => countPrimes(1000000));
+  print(try task.join({ timeout: 5000 }));
+});
 ```
 
 **Recusado**
 
 | Trecho | Motivo |
 | --- | --- |
+| `total.update((x) => { count++; return x + 1; })` | A função pode rodar mais de uma vez |
+| `echo(ref connection)` em uma função `async`, com `echo` comum | `echo` chama `connection.read`, que pode esperar |
 | `tasks.spawn(() => { list.push(1); })`, com `list` de fora | Objeto gerenciado comum não atravessa threads |
 | `tasks.spawn(f)`, com `f` em uma variável | Ninguém sabe o que `f` capturou |
-| `new Shared(a)`, com `a` já usado por outro nome | Só `region` ou uma cópia criam um `Shared` |
+| `new Shared(a)`, com `a` já usado por outro nome | Só `region` ou `new Shared(copy a)` criam um `Shared` |
 | `new Mutex<Map<string, u32>>(...)` | Um objeto gerenciado teria partes em áreas diferentes |
 | Guardar fora do `Mutex` uma referência ao que ele protege | O objeto seria alterado sem a trava |
 | Alterar um objeto depois de colocá-lo em um `Shared` | Outra thread pode estar lendo |
 | Usar um `own` depois de enviá-lo | A posse mudou de thread |
 | Guardar uma tarefa fora do seu `scope` | A tarefa sobreviveria ao dono |
 | `await` com um `Mutex` travado | Bloquearia as demais tarefas |
-| Sair da função sem `close` nem `cancel` em um `ThreadPool` | Threads ficariam sem dono |
+| `new Mutex<u32>(0)` | Um escalar vai em `Atomic` |
+| `const p = loadAsync(url);`, sem `await` | A tarefa ficaria sem dono. Use `scope` |
+| `sendRequest(options)` sem `await`, em uma função `async` | Prenderia a thread |
 | `priority: "max"` | Fora dos valores aceitos |
 
 **Pronto quando**
@@ -163,17 +258,126 @@ try pool.close();
 - O [marco HTTP](marco-http.md) é medido por inteiro, e o resultado, publicado. Se ele não for cumprido, a etapa continua aberta até que seja, ou até o dono do projeto decidir outra coisa.
 - A soma paralela com 4 threads é pelo menos 3 vezes mais rápida que com uma, em uma máquina com 4 núcleos livres.
 
-## Types-6: classes e fronteiras
+## Types-6: conviver com o que existe
+
+Um programa útil fala com uma API `https`, usa uma biblioteca C e reaproveita o código de outra pessoa. Esta etapa vem antes da importação de TypeScript por isso.
+
+### `private` em um campo
+
+```ts
+// account.ty
+export interface Account {
+  readonly owner: string;
+  private balance: u64;
+}
+
+export function openAccount(owner: string): Account {
+  return { owner, balance: 0 };
+}
+
+export function deposit(account: ref Account, amount: u64): void {
+  account.balance += amount;
+}
+```
+
+- **No módulo que declara a interface,** é um campo comum, também em uma função genérica com `T extends { balance: u64 }`.
+- **Fora dele,** é recusado tudo o que lê, escreve ou supõe o campo: `account.balance`, um literal de `Account`, `{ ...account }`, desestruturar o campo, cumprir com ele o limite de um genérico, e `parseJson` ou `stringifyJson` de um tipo que o contém. A mensagem mostra as funções exportadas daquele módulo que recebem ou devolvem `Account`.
+- **Continuam aceitos fora:** passar, guardar, `===` e `copy account`. A cópia leva todos os campos, então leva também a regra deles.
+- `private` não é reservada: só tem esse sentido antes do nome de um campo, e `private: u32;` é um campo comum. Em uma união, o campo que separa os casos não pode ser `private`.
+
+**Não há classes.** Uma ação é sempre uma função, e os métodos são só dos tipos da linguagem e de `std`. Com classes, `total(order)` e `order.total()` fariam o mesmo, e nenhuma regra que tentamos impedia os dois. Dados com regra são uma `interface` com `private`; formas conhecidas de um serviço, uma união; formas vindas de outros módulos, uma `interface` com funções nos campos. `class X extends Error` continua sendo como se declara um erro. A decisão só é reaberta com um programa que nenhuma dessas formas resolva, ou se os agentes falharem por insistir em `class` nos ensaios.
+
+### `own` em um campo
+
+```ts
+export interface Tensor {
+  private data: own f32[];
+  readonly shape: usize[];
+}
+```
+
+Esta é a direção, não a norma. Um modelo das regras abaixo rodou com um milhão de programas sorteados, sem falha, com partes gerenciadas, como `shape`, e genéricos. Elas só viram norma depois de revisadas, junto com a regra de liberação dos [valores de C](#c-e-memória-bruta).
+
+- **O todo é `own`:** só existe em uma variável `own` ou em um parâmetro `own` ou `ref`, com as regras de posse que já existem. Ele não contém a si mesmo, direta ou indiretamente.
+- **Nunca se consome só um campo.** `free(t.data)` é recusado. `const { data, shape } = t;` consome `t` e dá um dono a cada parte; a que não foi citada é solta ali.
+- **Trocar um campo** avalia o valor novo, solta o antigo e guarda o novo. Se o valor novo lança, o antigo continua inteiro.
+- **Emprestar:** na mesma chamada, dois caminhos conflitam se um contém o outro e algum deles pode escrever. `f(ref t.a, ref t.b)` é aceito.
+- **Partes gerenciadas** e escalares são copiados como em todo programa, e nunca são um empréstimo: `f(ref t, t.shape)` é aceito.
+- **Genéricos:** `interface Buffer<T extends Numeric> { data: own T[]; }` é aceito. Um argumento de tipo continua sem poder ser `own`.
+- **Ordem:** os campos são soltos na ordem inversa da declaração. Um campo `private` só é trocado ou desmontado no módulo da `interface`, o que protege um par como um modelo e o contexto que o usa.
+- **O que precisa ser fechado,** como um `FileWriter`, passa a exigência para o todo. Soltá-lo sem fechar é `T0420`, também em uma troca ou no meio de uma construção que falhou.
+
+O compilador repete os sorteios do modelo antes de a etapa fechar.
+
+### C e memória bruta
+
+- `raw` com ponteiros, que `std` já usa desde o Types-4, passa a valer em qualquer programa. Dentro dele, `ptr<T>` tem leitura, escrita e aritmética. Uma função que contém `raw` declara o efeito `memory.raw`, e quem a envolve em uma interface segura diz por quê em um comentário obrigatório, listado por `types audit`.
+- `export "C"`, `types bind` e biblioteca dinâmica nos dois sistemas. Todo `struct` já tem os bytes de C desde o Types-4.
+- **Quem libera um valor de C:** o `types.json` diz, para cada tipo opaco, a função que o libera (`free`), as que entregam um dono (`returns`) e os parâmetros que o consomem (`takes`). `types bind` gera então um tipo `own`. O que não está em `returns` devolve um `ptr<T>`, e um `NULL` vira um erro. Só a função que libera não bastaria: uma biblioteca pode passar a ser dona do que recebe. Um `takes` esquecido causa soltura dupla e não pode ser descoberto, então `types audit` lista essas declarações junto com o `raw`. Se ela pode falhar, o tipo precisa ser fechado à mão, como um `FileWriter`. Sem essa linha, o valor é só um `ptr<T>`, dentro de `raw`.
+- Uma função C sempre é `raw`. Um erro de Types não atravessa C: vira código de retorno.
+
+### TLS e pacotes
+
+- **TLS:** `sendRequest` aceita `https`, e o servidor, um certificado. Usa uma biblioteca C já auditada. A verificação do certificado e do nome não pode ser desligada por uma opção.
+- **Pacotes, o mínimo:** uma pasta ou um endereço com o hash do conteúdo, escritos em `types.json`. Não há servidor de registro nem scripts de instalação. Cada pacote declara os seus efeitos, e uma atualização que exige um novo precisa ser aceita por uma pessoa.
+
+**Formas parecidas**
+
+| Parecidas | Decisão | Motivo |
+| --- | --- | --- |
+| `class` e `interface` com `private` | Só a `interface` | A classe traria um segundo modo de escrever cada ação |
+| `private` e uma função guardada em um campo | Ficam os dois | Um esconde um dado; a outra deixa outro módulo acrescentar formas |
+| União e `interface` com funções nos campos | União quando todos os casos são conhecidos | O `switch` confere todos os casos, o que uma `interface` aberta não pode |
+| `p.read()`, `p[0]` e `*p` | Só `read`, `write` e `add` | Um acesso sem checagem nunca se parece com o de um vetor, que é conferido |
+| Bloco `raw` e função `raw x64` | Ficam os dois | Um usa ponteiros; o outro, instruções da CPU que a linguagem não tem |
+| `alloc` e `malloc` de C | `alloc` para o programa. `malloc` só para o que C vai liberar | Cada memória é liberada por quem a criou |
+| Declaração de C à mão e `types bind` | Só `types bind`, que gera o arquivo | Uma declaração à mão pode discordar do `.h` sem aviso |
+| `export` e `export "C"` | Ficam os dois | Só o segundo tem a forma de chamada de C, e recusa tipos que C não tem |
+| `types.json` e um arquivo de pacote | Só `types.json` | O projeto e o pacote são a mesma pasta |
+
+**Aceito:** `Account`, acima, e `raw { const first = p.read(); }`, com `p: ptr<u32>`.
+
+**Recusado**
+
+| Trecho | Motivo |
+| --- | --- |
+| `account.balance = 999;`, em outro módulo | O campo é `private` |
+| `const a: Account = { owner: "Ana", balance: 5 };`, em outro módulo | O mesmo: use `openAccount` |
+| `free(tensor.data);` | Consumiria só uma parte |
+| `interface Node { next: own Node; }` | Tamanho infinito |
+| `p.read()` fora de `raw` | Acesso sem checagem |
+| Um `ref` gerenciado passado a C que o guarde | O coletor pode liberar o objeto |
+| `class Account { ... }` | Use uma `interface` e funções |
+
+**Pronto quando**
+
+- O SQLite é usado por Types, por meio de `types bind`, com a mesma saída da versão em C em mil consultas.
+- Uma biblioteca escrita em Types é chamada por um programa em C, no Linux e no Windows.
+- O layout de mil `struct` sorteados é idêntico ao do `clang` nos dois sistemas.
+- `sendRequest` lê uma página `https` nos dois sistemas e recusa um certificado vencido, de outro nome ou de uma autoridade desconhecida.
+- Um pacote mantido fora deste repositório, com dependência de outro, é instalado e atualizado sem mudar o compilador. Um conteúdo diferente do hash é recusado.
+- Cada uso recusado de um campo `private` tem um teste em dois módulos, e um programa sorteado aceito com `private` dá o mesmo resultado sem a palavra.
+
+## Types-7: fronteiras com o TypeScript
 
 **Regras**
 
-- **Classes:** campos, construtor, métodos, `private` e `implements`. Sem herança entre classes, exceto `extends Error`. Um método que altera o próprio objeto precisa dizer isso na declaração, e o documento da etapa define como a chamada o mostra. Interfaces ganham métodos, e uma classe só atende a uma interface que declara com `implements`.
 - **`unknown`:** só recebe dados externos e precisa ser verificado com `is` na mesma função. `x is T` confere a estrutura inteira.
-- **`as`:** converte com checagem, nunca só silencia o compilador.
-- **Limites com interface:** `T extends Meters` passa a existir, e só aceita uma classe que declara `implements Meters`.
+- **`as` para tipos** não existe, e a mensagem diz o que escrever: `u32(x)` converte um número, e `x is T` confere um tipo.
 - **`any`:** só no runner, com checagem em cada uso. `types build` o recusa.
 - **Alteração por símbolo em todo o projeto:** renomear e mudar uma assinatura com todos os usos, sobre o `types query` e o `types edit` do Types-3.
-- **`types import`, `types build --node`, `types lsp` e `types fix`,** como na especificação.
+- **`types import`, `types build --node` e `types lsp`,** como na especificação. `types import` converte uma classe sem herança em uma `interface` e funções, e explica as outras.
+- **`simd<T, N>`:** operações portáteis, com o mesmo resultado em qualquer CPU. Passa para o Types-4 só se a coleção de 20 programas precisar dele para chegar a 1,2 vez o C.
+
+**Formas parecidas**
+
+| Parecidas | Decisão | Motivo |
+| --- | --- | --- |
+| `as`, `is` e a conversão `u32(x)` | `is` e a conversão | Tudo o que um `as` conferido faz se escreve com `is`, e quem lê vê o que acontece quando falha |
+| `unknown` e `JsonValue` | `JsonValue` para JSON. `unknown` só para o que chega do JavaScript, em um módulo para o Node | `parseJson<T>` já confere a estrutura e diz onde está o erro |
+| `any` e `unknown` | Ficam | `any` só existe no runner, para rascunho |
+| `types edit` por função e por símbolo | Um só comando | Trocar um nome em todo o projeto é uma edição como as outras |
+| `simd`, `raw x64` e o laço comum | O laço é o comum, `simd` diz os elementos juntos, e `raw x64` fica para a instrução que `simd` não tem | O laço vetorizado sozinho é um trabalho do otimizador, não outra escrita |
 
 **Aceito:** `readAge`, na especificação.
 
@@ -183,7 +387,7 @@ try pool.close();
 | --- | --- |
 | `function f(x: unknown): unknown { return x; }` | `unknown` sai sem verificação |
 | `types build` com um `any` no programa | `any` só existe no runner |
-| Passar um objeto com os mesmos campos no lugar de uma classe que declara a interface | Os tipos são identificados pelo nome |
+| `value as u32` | Use `u32(value)` ou `value is u32` |
 
 **Pronto quando**
 
@@ -191,39 +395,46 @@ try pool.close();
 - Um projeto Node existente troca um módulo pelo de Types e passa nos próprios testes.
 - `types lsp` responde em até 100 ms em um projeto de 100 mil linhas.
 
-## Types-7: C e memória bruta
-
-**Regras**
-
-- `raw` com ponteiros, que `std` já usa desde o Types-4, passa a valer em qualquer programa. Dentro dele, `ptr<T>` tem leitura, escrita e aritmética. Uma função que contém `raw` declara `uses raw`, e quem a envolve em uma interface segura diz por quê em um comentário obrigatório, listado por `types audit`.
-- `struct` com `layout c`, `export "C"`, `types bind` e biblioteca dinâmica nos dois sistemas.
-- Uma função C sempre é `raw`. Um erro de Types não atravessa C: vira código de retorno.
-
-**Aceito:** `raw { const first = p.read(); }`, com `p: ptr<u32>`. **Recusado:** `p.read()` fora de `raw`; um `ref` gerenciado passado a C que o guarde; `layout c` com campo `string`.
-
-**Pronto quando**
-
-- O SQLite é usado por Types, por meio de `types bind`, com a mesma saída da versão em C em mil consultas.
-- Uma biblioteca escrita em Types é chamada por um programa em C, no Linux e no Windows.
-- O layout de mil `struct` sorteados é idêntico ao do `clang` nos dois sistemas.
-
 ## Types-8: kernel
 
 **Regras**
 
-- **`core` e `mem`:** as partes da biblioteca que funcionam sem sistema operacional e sem coletor, com texto, listas e mapas sobre um alocador.
+- **`core` e `mem`:** as partes da biblioteca que funcionam sem sistema operacional e sem coletor, com texto, listas e mapas sobre um alocador. As listas e os mapas são `own T[]` que cresce e `own Map<K, V>`, com os mesmos métodos dos gerenciados, e não tipos novos.
 - `throws never`: o compilador prova que nenhuma checagem falha, ou recusa. O `checked`, do Types-1, transforma o defeito em erro declarado.
-- Perfil `kernel`, com alocador explícito, `Mmio<T>`, `uses sleep`, `uses interrupt`, `Mutex<T, nível>` e pilha limitada: recursão não compila sem profundidade máxima.
+- Perfil `kernel`, com alocador explícito, `Mmio<T>`, os efeitos `time.sleep` e `cpu.interrupt`, `Mutex<T, nível>` e pilha limitada: recursão não compila sem profundidade máxima.
 
-**Aceito:** `if (b === 0) { return 0; } return a / b;`, com `u32`, em uma função `throws never`. **Recusado:** a mesma divisão sem o teste; `[]` gerenciado no perfil `kernel`; alocação que espera em uma função com `uses interrupt`.
+**Aceito:** `if (b === 0) { return 0; } return a / b;`, com `u32`, em uma função `throws never`. **Recusado:** a mesma divisão sem o teste; `[]` gerenciado no perfil `kernel`; alocação que espera em uma função com `uses cpu.interrupt`.
+
+**Formas parecidas**
+
+| Parecidas | Decisão | Motivo |
+| --- | --- | --- |
+| `Map` gerenciado e o de `mem` | O mesmo tipo, com `own` quando não há coletor | Quem aprendeu um sabe usar o outro, e a palavra `own` diz quem libera |
+| `alloc` com e sem alocador | Sem, no perfil `app`; com, no perfil `kernel` | Em cada perfil só uma compila |
+| `throws never` e uma função sem `throws` | Ficam as duas | A segunda ainda pode parar por um defeito |
+| `checked` e `throws never` | Ficam os dois | `checked` transforma o defeito em erro; `throws never` prova que não há nenhum |
+| `Mmio<T>` e `ptr<T>` | Dispositivo só com `Mmio<T>`, memória com `ptr<T>` | O otimizador pode juntar duas leituras de memória, nunca duas de um dispositivo |
+| `Mutex<T>` e `Mutex<T, nível>` | O mesmo tipo. O nível é obrigatório no perfil `kernel` e recusado no `app` | Em cada perfil só uma compila |
+
+**Protótipo de GPU:** depois do `throws never`, porque uma GPU não tem como parar por um defeito, um protótipo gera SPIR-V a partir de uma função de Types. Nada é prometido antes do resultado dele.
 
 **Pronto quando** um kernel mínimo inicia no QEMU, com memória, interrupções, temporizador e um driver de disco virtio, e continua funcionando com uma falha injetada em cada alocação e em cada leitura do disco.
 
 ## Types-9: provas e versão 1.0
 
-**Regras:** `requires`, `ensures`, `invariant`, `decreases` e `types prove`; vetorização; o programa tipado em formato binário, para troca entre ferramentas, que quem recebe verifica de novo; pacotes com efeitos declarados e versões por hash; API pública estável. A partir da 1.0 as versões seguem a data, então cada uma diz, em `compatibleSince`, qual é a mais antiga cujos programas ainda aceita com o mesmo resultado. O manifesto `types.json` de um pacote usa o mesmo campo, e o gerenciador recusa a combinação incompatível; computação em GPU por uma interface de sistema já existente. A NPU só entra se houver uma interface pública estável.
+**Regras:** `requires`, `ensures`, `invariant`, `decreases` e `types prove`; vetorização; o programa tipado em formato binário, para troca entre ferramentas, que quem recebe verifica de novo; publicação de pacotes, sobre o mínimo do Types-6; API pública estável. A partir da 1.0 as versões seguem a data, então cada uma diz, em `compatibleSince`, qual é a mais antiga cujos programas ainda aceita com o mesmo resultado. O manifesto `types.json` de um pacote usa o mesmo campo, e o gerenciador recusa a combinação incompatível; computação em GPU por uma interface de sistema já existente, se o protótipo do Types-8 mostrar que cabe. A NPU só entra se houver uma interface pública estável.
 
 **Aceito:** `max`, na especificação. **Recusado por `types prove`:** o mesmo contrato com `return a;`, com um exemplo de entrada que o quebra.
+
+**Formas parecidas**
+
+| Parecidas | Decisão | Motivo |
+| --- | --- | --- |
+| `requires`, `assert` e `throws` | `requires` para o que quem chama deve garantir, `throws` para o que vem de fora, `assert` para o que a própria função afirma, em um teste ou no meio do corpo | Cada um tem um culpado diferente: quem chama, o mundo ou a própria função |
+| `ensures` e um teste | Ficam os dois | A prova vale para toda entrada, e o teste mostra um caso e pode usar arquivos e rede |
+| `types pack` e o formato binário | Ficam os dois | O texto é para um modelo de linguagem, e o binário, só entre ferramentas |
+| `compatibleSince` e a comparação de assinaturas | Ficam os dois | Um é declarado, e a outra confere se a declaração é verdadeira |
+| GPU com linguagem própria e `struct` com funções de Types | Só a segunda, se o protótipo a confirmar | O mesmo laço é testado na CPU antes de ir para a GPU |
 
 **Pronto quando** todos os [testes da versão 1.0](especificacao.md#testes-da-versão-10) passam, e um pacote mantido fora deste repositório, com dependência de outro, é publicado, instalado e atualizado sem mudar o compilador.
 

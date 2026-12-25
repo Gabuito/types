@@ -324,7 +324,7 @@ Um `T` sem limite só pode ser atribuído, passado, guardado e devolvido. `T ext
 - Usar uma operação que o limite não permite é `T0302`; um campo, `T0311`.
 - Com `Numeric`, uma conta segue o tipo real: inteiros têm defeitos, `f64` não. Dentro de `checked`, os erros são os que algum tipo numérico causaria: as contas lançam `Overflow`, a divisão também `DivisionByZero`, e uma conversão de `T` para inteiro ou de um número para `T`, `OutOfRange`. É preciso tratá-los mesmo que, com `f64`, as contas nunca falhem. `-` unário e `%` não são permitidos.
 - Depois de `extends`, em um parâmetro de tipo, `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Error` e `Effect` são sempre os predefinidos, mesmo que o programa tenha um tipo com o mesmo nome. Fora dali, os nomes são do programa. Qualquer outro nome depois de `extends` é `T0302`.
-- Uma interface não serve como limite: `T extends Meters` aceitaria `Seconds`, com os mesmos campos, embora tipos sejam identificados pelo nome. Escreva os campos. Limites com interface ficam para o `implements`, no Types-6.
+- Uma interface não serve como limite: `T extends Meters` aceitaria `Seconds`, com os mesmos campos, embora tipos sejam identificados pelo nome. Escreva os campos.
 
 ### `null` como argumento de tipo
 

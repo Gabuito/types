@@ -190,7 +190,7 @@ Cada arquivo é um **módulo**, com nomes próprios. Só o que tem `export` pode
 | --- | --- |
 | `"./b.ty"`, `"../lib/c.ty"` | Um arquivo, a partir da pasta de quem importa. Sempre com `/` e com a extensão |
 | `"std/json"` | Um módulo da biblioteca padrão, da mesma versão do compilador |
-| Outro | `T0204`. Pacotes chegam no Types-9 |
+| Outro | `T0204`. Pacotes chegam no Types-6 |
 
 - O caminho precisa ter as mesmas letras maiúsculas e minúsculas que o nome no disco, também no Windows; senão, `T0204`, com um `fix`. Assim, um projeto que compila em um sistema compila no outro.
 - Dois caminhos que levam ao mesmo arquivo, inclusive por um atalho do sistema, são o mesmo módulo. Os atalhos são resolvidos antes, no arquivo e na pasta do projeto, e é o caminho resolvido que aparece nas mensagens e no binário.
@@ -626,7 +626,7 @@ export type NetReason = "nameNotFound" | "refused" | "unreachable" | "addressInU
 - Um nome cuja última parte é um número, como `1.2.3` ou `0x7f.1`, não é procurado: é `nameNotFound`. Alguns sistemas o leem como outro endereço, `1.2.0.3`, e uma conferência feita antes pelo programa não veria isso. Um endereço IPv4 tem quatro números decimais, sem zeros à esquerda.
 - `host: "::"` atende também IPv4, nos dois sistemas, diga o que disser a configuração deles. Uma conexão IPv4 aceita assim aparece em `peer` como IPv4, `1.2.3.4:5`, e não como `[::ffff:1.2.3.4]:5`.
 - O programa não termina por `SIGPIPE`: escrever em uma conexão fechada é `closed`.
-- Não há TLS nesta etapa. Ele vem no Types-7.
+- Não há TLS nesta etapa. Ele vem no Types-6.
 
 ## 10. `std/http`
 
@@ -698,12 +698,12 @@ Um teste com cliente e servidor de verdade precisa de dois processos, até exist
 
 ### Preparada para o Types-5
 
-A forma acima é a final. Um nome não pode ter duas assinaturas em Types, então o Types-5 acrescenta uma função. `serve` só passa a aceitar também uma resposta `async`:
+A forma acima continua valendo no Types-5. Lá, `answer` também pode ser `async`: uma função comum serve onde se espera uma `async`, como a que não lança serve onde se espera uma que lança. Só entra uma função nova:
 
 | Função | `answer` | Threads |
 | --- | --- | --- |
-| `serve` | A desta etapa. No Types-5, também uma `async`, com `Promise<Response>` no lugar de `Response` | Uma |
-| `serveThreads`, no Types-5 | As mesmas duas, se só capturam o que atravessa threads | Várias, com a quantidade e os núcleos escolhidos |
+| `serve` | A desta etapa. No Types-5, também `async`. Captura qualquer objeto, como um `Map` com o estado do servidor | Uma |
+| `serveThreads`, no Types-5 | Comum ou `async`, que só captura o que atravessa threads | Várias, com a quantidade e os núcleos escolhidos |
 
 `Request`, `Response`, `ServeOptions` e os outros parâmetros são os mesmos nas duas. Uma função de resposta já escrita serve em `serveThreads` sem ser alterada, se só captura o que atravessa threads. Três decisões desta etapa permitem isso:
 
@@ -804,7 +804,7 @@ export function sendRequest(options: ClientOptions): Response throws NetFailed |
 - Uma resposta 1xx é lida e ignorada. A `HEAD`, 204 e 304 não têm corpo, diga o que disser `Content-Length`. O tamanho segue as mesmas regras estritas das requisições; sem tamanho, o corpo vai até a conexão fechar.
 - `Host` vem sempre de `url`. Um `Host` em `headers`, ou um dos cabeçalhos do servidor, é `InvalidResponse`: com dois nomes, quem está no caminho e quem responde poderiam escolher um cada.
 - Usa uma conexão por chamada. Não segue redirecionamentos: a resposta 3xx é devolvida, e o programa decide.
-- O nome `fetch` fica livre para a versão `async` do Types-5.
+- Não haverá uma segunda função para `async`, como `fetch`. No Types-5, [a mesma função](plano.md#uma-só-função-para-esperar) é chamada com `await`.
 
 ## 11. Estouro de pilha
 

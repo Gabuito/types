@@ -212,7 +212,7 @@ function adults(people: Person[]): Person[] {
 }
 ```
 
-**O que a marca garante.** Sem ela, a função não altera o argumento por nenhum caminho que comece no parâmetro e passe só por variáveis, campos, elementos, literais e métodos predefinidos. Restam três saídas, que o compilador ainda aceita. Elas são um limite conhecido, a decidir antes do Types-5:
+**O que a marca garante.** Sem ela, a função não altera o argumento por nenhum caminho que comece no parâmetro e passe só por variáveis, campos, elementos, literais e métodos predefinidos. Restam três saídas, que o compilador ainda aceita. Elas são um limite conhecido, a decidir antes do [Types-4](plano.md#types-4-desempenho):
 
 - **Outra função.** O resultado de uma chamada não tem limite, então `const q = id(p); q.age++` altera `p`. O mesmo vale para passar com `ref` um vetor que contém `p`: a outra função pode alterar os elementos.
 - **Dois nomes do mesmo objeto local.** Em `const items = box.items; items.push(p); box.items[0].age++`, o compilador não sabe que `items` e `box.items` são o mesmo vetor.

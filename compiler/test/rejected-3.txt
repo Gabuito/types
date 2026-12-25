@@ -728,3 +728,157 @@ function f(): boolean { return a §== 1; }
 === T0101 muitos caracteres de controle
 §
 --- only strings and comments may have characters outside ASCII, or control characters
+=== T0415 vetor em uso: pair(ref a, a);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function pair(a: ref u32[], b: own u32[]): void { a[0] = eat(b); }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  pair(ref a, §a);
+}
+--- `pair` receives `a` by `ref`, so no other argument can use it
+=== T0411 vetor em uso: a[0] = eat(a);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[0] = eat(a);
+}
+--- `a` was moved to another owner on line 4
+--- 4:14 `a` is moved here
+=== T0411 vetor em uso: a[eatI(a)] = 1;
+function eatI(a: own u32[]): usize { free(a); return 0; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[eatI(a)] = 1;
+}
+--- `a` was moved to another owner on line 4
+--- 4:10 `a` is moved here
+=== T0411 vetor em uso: a[0] += eat(a);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[0] += eat(a);
+}
+--- `a` was moved to another owner on line 4
+--- 4:15 `a` is moved here
+=== T0411 vetor em uso: a[eatI(a)] += 1;
+function eatI(a: own u32[]): usize { free(a); return 0; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[eatI(a)] += 1;
+}
+--- `a` was moved to another owner on line 4
+--- 4:10 `a` is moved here
+=== T0411 vetor em uso: a[eatI(a)]++;
+function eatI(a: own u32[]): usize { free(a); return 0; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[eatI(a)]++;
+}
+--- `a` was moved to another owner on line 4
+--- 4:10 `a` is moved here
+=== T0411 vetor em uso: const x = a[eatI(a)]; print(x);
+function eatI(a: own u32[]): usize { free(a); return 0; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const x = §a[eatI(a)]; print(x);
+}
+--- `a` was moved to another owner on line 4
+--- 4:20 `a` is moved here
+=== T0411 vetor em uso: a[b[eatI(a)]] = 1;
+function eatI(a: own u32[]): usize { free(a); return 0; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const b = try alloc<usize>(4);
+  §a[b[eatI(a)]] = 1;
+}
+--- `a` was moved to another owner on line 5
+--- 5:12 `a` is moved here
+=== T0411 vetor em uso: a[0] = c ? eat(a) : 1;
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const b = try alloc<usize>(4);
+  const c = b.length === 4;
+  §a[0] = c ? eat(a) : 1;
+}
+--- `a` was moved to another owner on line 6
+--- 6:18 `a` is moved here
+=== T0411 vetor em uso: a[0] = c && eatB(a) ? 1 : 2;
+function eatB(a: own u32[]): boolean { free(a); return true; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const b = try alloc<usize>(4);
+  const c = b.length === 4;
+  §a[0] = c && eatB(a) ? 1 : 2;
+}
+--- `a` was moved to another owner on line 6
+--- 6:20 `a` is moved here
+=== T0411 vetor em uso: a[c ? eatI(a) : 0] = 1;
+function eatI(a: own u32[]): usize { free(a); return 0; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const b = try alloc<usize>(4);
+  const c = b.length === 4;
+  §a[c ? eatI(a) : 0] = 1;
+}
+--- `a` was moved to another owner on line 6
+--- 6:14 `a` is moved here
+=== T0411 vetor em uso: a[0] = 1 + eat(a);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[0] = 1 + eat(a);
+}
+--- `a` was moved to another owner on line 4
+--- 4:18 `a` is moved here
+=== T0411 vetor em uso: a[0] = try eatT(a);
+function eatT(a: own u32[]): u32 throws OutOfMemory { free(a); throw new OutOfMemory(); }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[0] = try eatT(a);
+}
+--- `a` was moved to another owner on line 4
+--- 4:19 `a` is moved here
+=== T0411 vetor em uso: a[0] = try checked(1 + eat(a));
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  §a[0] = try checked(1 + eat(a));
+}
+--- `a` was moved to another owner on line 4
+--- 4:30 `a` is moved here
+=== T0415 vetor em uso: const x = two(ref a, eat(a)); print(x);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function two(a: ref u32[], n: u32): u32 { a[0] = n; return a[0]; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const x = two(ref a, eat(§a)); print(x);
+}
+--- `two` receives `a` by `ref`, so no other argument can use it
+=== T0415 vetor em uso: const x = one(a, eat(a)); print(x);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function one(a: ref readonly u32[], n: u32): u32 { return a[0] + n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const x = one(a, eat(§a)); print(x);
+}
+--- `one` receives `a` by `ref readonly`, so no other argument can change or consume it
+=== T0415 vetor em uso: const x = one(a, 1 + (c ? eat(a) : 1)); print(x);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function one(a: ref readonly u32[], n: u32): u32 { return a[0] + n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const b = try alloc<usize>(4);
+  const c = b.length === 4;
+  const x = one(a, 1 + (c ? eat(§a) : 1)); print(x);
+}
+--- `one` receives `a` by `ref readonly`, so no other argument can change or consume it
+=== T0411 vetor em uso: const x = rd(eat(a), a); print(x);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function rd(n: u32, a: ref readonly u32[]): u32 { return a[0] + n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const x = rd(eat(a), §a); print(x);
+}
+--- `a` was moved to another owner on line 5
+--- 5:20 `a` is moved here

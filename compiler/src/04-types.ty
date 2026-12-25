@@ -753,15 +753,22 @@ function parseResource(ref m: Compiler, mode: u64): u64 throws Rejected | Limit 
     if (isBroken(m, type)) {
       try dismiss(ref m); // that there is no such type was told
     }
-    try rejectToken(ref m, 302, mode === TY_OWN
-      ? "%1k cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can"
-      : "%1k cannot come after `ref` here: `ref` goes before the name of the parameter, as in `ref x: %2m`", name);
+    try rejectOwned(ref m, token);
   }
   if (mode === TY_READONLY) {
     try rejectToken(ref m, 302, "%1k cannot be `ref readonly`, because to read from it already changes it: use `ref`", 0);
   }
   advance(ref m);
   return mode | resource;
+}
+
+// The type with this name, right after own or ref, has no single owner.
+function rejectOwned(ref m: Compiler, token: u64): void throws Rejected {
+  const at: u64 = m.tokens[token].at;
+  const name: u64 = m.tokens[token].value;
+  try reject(ref m, 302, at, m.tokens[token - 1].kind === KW_OWN
+    ? "%1k cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can"
+    : "%1k cannot come after `ref` here: `ref` goes before the name of the parameter, as in `ref x: %2m`", token, name, 0);
 }
 
 // What this name is if it is one of the types that std has with a single owner, or 0.
@@ -988,6 +995,10 @@ function parseTypeArguments(ref m: Compiler, ref list: TypeListEnds): u64 throws
 function countTypes(ref m: Compiler, token: u64, found: u64, expected: u64): void throws Rejected {
   if (found !== expected) {
     const at: u64 = m.tokens[token].at;
+    const before: u64 = m.tokens[token - 1].kind;
+    if (before === KW_OWN || before === KW_REF) { // with the right types it would be wrong too
+      try rejectOwned(ref m, token);
+    }
     m.blamed = expected === 0 ? m.tokens[token].value : 0;
     try reject(ref m, 305, at, expected === 0 ? "%1k takes no types" : expected === 1 ? "%1k takes 1 type, found %3d"
       : "%1k takes %2d types, found %3d", token, expected, found);

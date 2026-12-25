@@ -318,9 +318,10 @@ São os fins de tudo o que tem uma parte que pode não rodar: `if`, `switch`, `?
 Não há outra regra. Usar uma variável consumida continua sendo `T0411`, `T0412` ou `T0413`, no uso. Para que os caminhos sejam os mesmos em todo compilador:
 
 - **Condições não são avaliadas.** Um `if` pode seguir pelos dois lados, um `switch` por qualquer `case`, e um laço pode terminar ou repetir. Só `while (true)` e `for` sem condição não terminam sem `break`, como em Types-0.
-- **À entrada do `catch`** chega um caminho de cada ponto do bloco que pode lançar, com o estado daquele ponto. Uma chamada que consome a variável e lança chega com ela consumida: a função chamada responde por ela ao começar, e, se outro argumento lança antes disso, o compilador a libera ali.
+- **À entrada do `catch`** chega um caminho de cada ponto do bloco que pode lançar, com o estado daquele ponto. Uma chamada que consome a variável e lança chega com ela consumida: a função chamada responde por ela ao começar, e, se outro argumento lança antes disso, o compilador a libera ali. Dentro de `checked`, cada conta que pode falhar é um desses pontos: em `checked((a / b) | eat(x))`, se a divisão falha, `x` ainda não foi consumida.
 - **`return`, `throw`, `break` e `continue`** só chegam aonde levam. Por isso `return x` nunca conta para o `catch`, para depois do `try` ou para a volta seguinte.
 - **À volta seguinte** chegam o fim do corpo e o `continue` daquele laço. Um `break` de um `switch` ou de um laço interno não sai do de fora. Um passo de `for` ou um `catch` a que nenhum caminho chega é conferido com o estado da entrada do laço ou do `try`, e não conta para o resto.
+- **Depois de uma instrução de que nenhum caminho sai**, como um `return`, um `while (true)` sem `break` ou um `if` em que os dois lados lançam, o código nunca roda. Cada instrução dali até o fim do bloco é só conferida, com o estado que as variáveis tinham antes daquela instrução: usar o que já estava consumido é erro, e o que uma delas consome não conta para a seguinte. Um `break` escrito conta como saída do laço mesmo ali, porque é o que Types-0 olha: depois do laço, valem as variáveis como estavam na entrada dele, se nenhum outro caminho chega.
 - **Fora do laço** é onde está também uma `const` do início do `for`, criada uma só vez. Um `for…of` é um laço como os outros; ele não percorre um `own`, como hoje.
 
 O estado em cada ponto é sempre um só, conhecido ao compilar: o programa gerado não guarda marca nenhuma. Tudo o que Types-0 aceita continua aceito.
@@ -770,9 +771,10 @@ Uma **sugestão** traz `"review": true`: elimina o erro, mas pode não ser o que
 
 - **A troca de um nome.** Em `function check(a: u32): u32 { return b; }`, trocar `b` por `a` compila e pode estar errado. Um nome com menos de quatro letras não recebe nem sugestão.
 - **O `import` de `std`** e o **`export` de um nome importado**, porque o engano pode estar no `import`. Quando um `export` cita um tipo ou erro sem `export`, a correção é automática: ela só dá nome ao que o módulo já expõe, e o resultado do programa não muda.
-- **O `;`**, em dois casos:
+- **O `;`**, em três casos:
   - A instrução sem `;` é uma declaração, uma atribuição, um `return` ou um `throw`, e a linha de baixo é uma chamada que pode ter valor, com ou sem `try`. Em `total = total` seguido de `next();`, com `next(): i32`, podia faltar um `+`. Uma chamada de método e uma conversão, como `u32(x);`, contam como tendo valor; a de uma função `void` pelo nome, como `print(a);`, não.
   - A linha de cima termina em uma expressão, e o nome que começa a de baixo é um método ou campo do tipo dela, porque podia faltar um `.`. Em `a.sort()` seguido de `reverse();`, com uma função `reverse` no arquivo, os dois programas compilam. Vale também para `make()` seguido de `x = 3;`, se o objeto tem um campo `x`. Onde o compilador não sabe o tipo, basta que algum tipo tenha um membro com o nome.
+  - Depois do lugar do `;` vem um `//` na mesma linha, mesmo com um `/* */` entre os dois, e o comentário parece código: tem um `;`, ou não tem duas palavras separadas só por espaços. Quem vem de outra linguagem escreve `cents // 100;` para dividir, e com o `;` a divisão some. Com `// the first one`, a correção é automática.
 - **O `./`**, se outro arquivo do projeto, em qualquer pasta dele, tem um caminho que termina do mesmo modo, como `lib/one.ty` para `"one.ty"`. A pasta do projeto é a de `types.json` ou, com um arquivo no comando, a desse arquivo, sem as pastas que `types check` ignora. Um caminho que começa com `/` ou `std/`, ou que não termina em `.ty`, não recebe esta correção.
 - **A conversão de `T0302`:**
   - Quando a expressão está entre parênteses próprios, que não são os de uma chamada: em `const c: u64 = (a);`, podia faltar o nome de uma função antes deles.
@@ -936,7 +938,7 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 
 ### Meta trocada
 
-O item 7 dizia: "Há correção em pelo menos 60." **Essa meta não foi cumprida.** Dos 100 programas, 43 têm correção automática, e o máximo que se considera seguro é 45. Outros 20 têm sugestão.
+O item 7 dizia: "Há correção em pelo menos 60." **Essa meta não foi cumprida.** Quando a meta foi trocada, 43 dos 100 programas tinham correção automática, e outros 20, sugestão. Com as regras da [seção 12](#12-mensagens-de-erro), são 46 com correção automática e 19 com sugestão, 65 ao todo.
 
 | | Antes | Agora |
 | --- | --- | --- |

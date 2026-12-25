@@ -133,7 +133,8 @@ check("pasta ausente", "rename::sumida::outra", "falhou: notFound");
 check("pasta para uma ausente", "rename::vaga::sumida/vaga", "falhou: notFound");
 check("só as maiúsculas de uma pasta", "rename::vaga::Vaga", "ok");
 check("só as maiúsculas de um arquivo", "rename::c::C", "ok");
-expect("com os nomes novos", readdirSync(place).filter((name) => /^(vaga|c)$/i.test(name)).sort(), ["C", "Vaga"]);
+// O Wine aceita e deixa o nome como estava, também com o ren do sistema.
+if (!wine) expect("com os nomes novos", readdirSync(place).filter((name) => /^(vaga|c)$/i.test(name)).sort(), ["C", "Vaga"]);
 check("de volta", "rename::Vaga::vaga", "ok");
 check("o arquivo de volta", "rename::C::c", "ok");
 check("outro nome para uma pasta", "rename::cheia::vaga/cheia", "ok");
@@ -179,7 +180,7 @@ expect("texto trocado", text("novo"), "fim");
 check("trocar uma pasta", "replace::p::fim", "falhou: notFile");
 check("trocar em uma pasta ausente", "replace::nada/x::fim", "falhou: notFound");
 expect("nenhum temporário", leftovers(), []);
-for (const name of ["n".repeat(250), "é".repeat(windows ? 250 : 125), `${"n".repeat(199)}éé`]) {
+for (const name of ["n".repeat(250), "é".repeat(windows && !wine ? 250 : 125), `${"n".repeat(199)}éé`]) {
   check("trocar um de nome longo", `replace::${name}::um`, "ok");
   check("trocar de novo", `replace::${name}::dois`, "ok");
   expect("trocado", [text(name), leftovers()], ["dois", []]);

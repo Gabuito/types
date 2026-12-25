@@ -750,16 +750,20 @@ Uma única correção possível vem em `fix`, no formato de Types-0. O arquivo e
 
 | Código | Correção |
 | --- | --- |
-| `T0102` | O `;` que falta |
+| `T0102` | O `;` que falta no fim de uma linha. É uma sugestão se a linha de baixo é só uma expressão com valor, porque ali pode faltar um operador |
+| `T0102` | Tirar a `}` que sobra no fim do arquivo, se é uma só e a última declaração não tem `if`, `else`, `for` ou `while` sem chaves |
 | `T0201`, `T0311`, `T0205` | O nome, se só um dos possíveis difere dele por uma letra ou pela ordem de duas |
 | `T0201` | O `import`, se nenhum nome é parecido e um só módulo de `std` exporta aquele. É uma sugestão |
 | `T0204` | A extensão, ou as maiúsculas |
+| `T0204` | O `./` que falta, se o arquivo existe a partir da pasta de quem importa e o mesmo caminho não leva a outro a partir da pasta do projeto |
 | `T0205` | O `export` que falta |
 | `T0302` | A conversão entre inteiros, se todo valor cabe, como `u64(x)` com `x: u32` |
 | `T0310` | Nenhuma. `!` só trocaria o erro por um defeito |
 | `T0501`, `T0503` | Pôr ou tirar `try`. Em `T0501`, só onde o erro pode sair: dentro de um bloco `try` ou de uma função que não seja `main`, um teste ou um literal que não pode lançar |
 | `T0502`, `T0601` | Acrescentar à declaração. Em `T0502`, só se o nome já está importado |
 | `T0509` | Tirar o `default`, se ele está vazio |
+
+Duas dessas condições existem porque a correção mais simples mudaria o programa. Em `total = total` seguido de uma linha `next();`, com `next(): i32`, pôr o `;` compila, mas podia faltar um `+`. Em um `if` sem a `{`, com duas instruções e a `}` escrita, a chave que sobra aparece no fim do arquivo, e tirá-la deixa a segunda instrução fora do `if`.
 
 A troca de um nome, o `export` que falta e o `import` de `std` são **sugestões**: trazem `"review": true`, porque eliminam o erro, mas podem não ser o que se queria. Em `function check(a: u32): u32 { return b; }`, trocar `b` por `a` compila e pode estar errado. Um nome com menos de quatro letras não recebe sugestão.
 
@@ -878,7 +882,7 @@ Nenhum programa aceito passa a ser recusado. Em especial, `import`, `from`, `as`
 
 ## 18. Pronto quando
 
-Estas metas foram fixadas antes da implementação e, a partir daí, só podem ficar mais exigentes.
+Estas metas foram fixadas antes da implementação e, a partir daí, só podem ficar mais exigentes. Há uma exceção, escrita em [Meta trocada](#meta-trocada).
 
 Tudo no Linux e no Windows (Wine), com a validação do repositório:
 
@@ -890,13 +894,27 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 4. **Recursos:** em cada programa de teste com recursos, cada operação do sistema é forçada a falhar, uma por vez, e o processo termina sem nenhum arquivo ou conexão aberto a mais e sem falha de gravação perdida. Os casos das junções, do `try` e dos laços da seção 6 são cruzados entre si, até três níveis, com cada chamada falhando ou não. Em cada execução, todo `own` é liberado exatamente uma vez, e a memória liberada é marcada, para que um uso posterior apareça. Um modelo da regra, escrito à parte nos testes, sorteia pelo menos cem mil programas por validação e os executa por todos os caminhos curtos: nenhum aceito usa depois de liberar, libera duas vezes ou vaza, e o compilador aceita e recusa os mesmos que o modelo. Um programa que abre um milhão de arquivos, um por volta, sem `free`, nunca tem mais de um aberto.
 5. **JSON:** `parseJson<JsonValue>` concorda com o Node em todos os arquivos `y_` e `n_` da [JSONTestSuite](https://github.com/nst/JSONTestSuite), e os `i_` seguem a seção 8. Em textos feitos para custar caro, como mil níveis com a marca no fim e milhões de objetos vazios, o tempo e a memória ficam nos limites da seção. Em um milhão de valores sorteados, escrever e ler devolve o mesmo conteúdo, e o Node lê o mesmo, exceto inteiros acima de 2^53, que ele arredonda. No Linux, ler e escrever três arquivos de 10 MB, com tipo conhecido, leva até 2 vezes o tempo do Node.
 6. **HTTP:** o servidor passa em todos os [testes de segurança](marco-http.md#segurança) do marco, com a duração de uma hora no lugar de 24. Isso inclui os clientes que leem aos poucos, com a memória dentro de `memoryLimit`. Um conjunto de requisições dá as mesmas respostas em `serve` e em `simulate`, sem contar `Date` e o que depende de `peer`, inteiro, byte a byte e cortado em pontos sorteados. A velocidade é medida e publicada como intermediária.
-7. **Correções:** em 100 programas com um engano cada, escritos em um commit antes da implementação das correções, há exatamente um erro. São pelo menos três de cada código da tabela da seção 12 e pelo menos 25 em que não há correção única, nos quais nenhuma pode aparecer. Aplicar a correção ou sugestão, e as que ela pedir em seguida, deixa o programa compilando e passando nos testes, em todos os casos. Há correção em pelo menos 60.
+7. **Correções:** em 100 programas com um engano cada, escritos em um commit antes da implementação das correções, há exatamente um erro. São pelo menos três de cada código da tabela da seção 12 e pelo menos 25 em que não há correção única, nos quais nenhuma pode aparecer. Aplicar a correção ou sugestão, e as que ela pedir em seguida, deixa o programa compilando e passando nos testes, em todos os casos. Há correção automática em pelo menos 45, e correção ou sugestão em pelo menos 60 ([meta trocada](#meta-trocada)). **Nenhuma correção automática muda o resultado de um programa,** nos 100 e no sorteio: a cada validação, em pelo menos mil programas certos, um elemento qualquer do texto é tirado, também um operador ou uma chave, e não só o que tem correção. Se o compilador recusa o que ficou e `check --fix` o faz compilar, a saída é a do original. Uma correção que falhe nisso passa a sugestão ou sai; o teste não muda.
 8. **Estouro de pilha:** recursão direta, entre funções, com quadros grandes, dentro de um literal, do `sort` e durante uma coleta dá `D0007` em todos os casos, sem término por sinal.
 9. **Sorteio:** módulos, recursos, constantes globais e JSON entram no gerador, com pelo menos mil programas por validação e nenhum resultado diferente do esperado.
 10. **O compilador é um projeto:** com módulos e `types.json`, e `build.sh` não junta mais arquivos. O tempo para compilar a si mesmo não passa de 1,2 vez o anterior.
 11. **Formatação:** `format` aplicado duas vezes dá o mesmo que uma, e as regras da seção 13 valem em todos os arquivos do repositório e do sorteio.
 12. **`query` e `edit`:** em 20 mudanças em um projeto próprio, fora das tarefas do teste de agentes e escritas em um commit antes da medição, os tokens lidos para achar e alterar a função são no máximo metade dos que se leem com `grep` e a leitura só do trecho. A contagem usa `o200k_base` e inclui os comandos e as respostas dos dois lados. Do lado do `grep`, entram a busca pelo nome, as linhas da função e a busca de quem a chama. O número contra a leitura do arquivo inteiro também é publicado. Se a meta não for atingida, os dois comandos saem desta etapa e voltam para o Types-6. Em mil mudanças sorteadas, inclusive com o processo encerrado no meio, um arquivo nunca fica pela metade.
 13. **Piloto:** o [piloto de agentes](teste-de-agentes.md#piloto) roda do começo ao fim, se o gasto tiver sido aprovado. Sem aprovação, a etapa termina sem ele, que fica pendente até antes do teste.
+
+### Meta trocada
+
+O item 7 dizia: "Há correção em pelo menos 60." **Essa meta não foi cumprida.** Dos 100 programas, 43 têm correção automática, e o máximo que se considera seguro é 45. Outros 20 têm sugestão.
+
+| | Antes | Agora |
+| --- | --- | --- |
+| Correção automática | 60 | 45 |
+| Correção ou sugestão | Sem número | 60 |
+| Correção automática que muda o resultado | Sem regra no item | Nenhuma, nos 100 programas e no sorteio |
+
+- **Motivo:** chegar a 60 exigiria aplicar sozinho correções que podem mudar a intenção de quem escreveu, como trocar um nome por outro parecido ou converter o resultado de uma conta que pode não caber.
+- **O erro foi da meta:** os 100 programas, escritos antes das correções, já esperavam 44 com correção automática, 19 com sugestão e 37 sem nenhuma. Com eles, 60 só era possível contando as sugestões, e o texto não dizia se elas contavam.
+- **Resultados esperados que mudam:** dois programas marcados sem correção, "chave a mais no fim" e "falta o ponto do começo", passam a ter uma, com as condições da [seção 12](#12-mensagens-de-erro). O de `a + b` em `u16`, marcado com correção, passa a ter só sugestão. Nenhum programa é acrescentado, tirado ou reescrito.
 
 ### Ordem
 

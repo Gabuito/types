@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { timeChart } from "./chart.ts";
-import { type Entry, type Regression, toEntry } from "./history.ts";
+import { type Comparison, type Entry, type Regression, toEntry } from "./history.ts";
 import { type Results, isDevice, typesTotals } from "./model.ts";
 import { context, decimal, headline, measureTable, platformName, summarize } from "./summary.ts";
 
@@ -64,9 +64,17 @@ export function withDevice(validation: Validation, results: Results[]): Validati
   return { ...validation, steps, approved: steps.every((item) => item.ok !== false), results: [...kept, ...results] };
 }
 
-export function regressionTable(regressions: Regression[]): string {
+export function regressionTable({ regressions, uncompared }: Comparison): string {
+  const text = describeRegressions(regressions, uncompared.length > 0);
+  if (uncompared.length === 0) return text;
+  const lines = uncompared.map((platform) => `- **${system(platform)}:** tempo não comparado: processador sem medida anterior.`);
+  return [...lines, "", text].join("\n");
+}
+
+function describeRegressions(regressions: Regression[], partial: boolean): string {
   const real = regressions.filter((item) => !item.inconclusive);
   const noisy = regressions.filter((item) => item.inconclusive);
+  if (regressions.length === 0) return partial ? "Nenhuma no que foi comparado." : "Nenhuma.";
   if (noisy.length === 0) return table(real);
   const note = "O aumento passou do limite, mas cabe na dispersão das medidas, e não se repetiu em uma segunda medição, quando houve.";
   return [table(real), "", "**Inconclusivo por ruído**", "", note, "", table(noisy)].join("\n");
@@ -83,7 +91,7 @@ function table(regressions: Regression[]): string {
   return [...header, ...rows].join("\n");
 }
 
-export function writeValidation(folder: string, validation: Validation, regressions: Regression[]): void {
+export function writeValidation(folder: string, validation: Validation, compared: Comparison): void {
   const target = join(folder, "commits", validation.commit);
   mkdirSync(target, { recursive: true });
   writeFileSync(join(target, "validacao.json"), `${JSON.stringify(validation, null, 2)}\n`);
@@ -92,18 +100,18 @@ export function writeValidation(folder: string, validation: Validation, regressi
   for (const { name, ok, detail } of validation.steps) {
     lines.push(`| ${name} | ${ok === null ? "⬜ não rodou" : ok ? "✅ passou" : "❌ falhou"} | ${detail.replaceAll("|", "\\|").replaceAll("\n", " ")} |`);
   }
-  lines.push("", "## Regressões de desempenho", "", regressionTable(regressions), "");
+  lines.push("", "## Regressões de desempenho", "", regressionTable(compared), "");
   lines.push(...validation.results.map(summarize));
   writeFileSync(join(target, "README.md"), lines.join("\n"));
 }
 
-export function writeHistory(folder: string, entries: Entry[], regressions: Regression[]): void {
+export function writeHistory(folder: string, entries: Entry[], compared: Comparison): void {
   writeFileSync(join(folder, "historico.jsonl"), entries.map((entry) => `${JSON.stringify(entry)}\n`).join(""));
   const commitLink = (sha: string) => `[${sha.slice(0, 7)}](commits/${sha}/README.md)`;
   const lines = ["# Resultados da Types", ""];
   lines.push("Cada linha é um commit da `main`. Linux e Wine rodam no host de uma sessão na nuvem. Datas em UTC.", "");
   lines.push("\"Windows (Wine)\" são os binários de Windows rodando sobre Linux. \"Windows\" e \"WSL\" vêm de um computador real, quando há.", "");
-  lines.push("## Regressões no último commit", "", regressionTable(regressions), "");
+  lines.push("## Regressões no último commit", "", regressionTable(compared), "");
 
   for (const platform of [...new Set(entries.map((entry) => entry.platform))].sort()) {
     const series = entries.filter((entry) => entry.platform === platform);

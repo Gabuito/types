@@ -98,7 +98,7 @@ async function testCompiler(built: Step): Promise<Step> {
 // Mede de novo, uma vez, os programas em que o ruído não deixou concluir.
 async function measureAgain(result: Results, results: Results[]): Promise<Step | null> {
   const found = withHistory((folder) => findRegressions(withResults(readEntries(folder), results)));
-  const doubtful = found.filter((item) => item.inconclusive && item.platform === result.platform);
+  const doubtful = found.regressions.filter((item) => item.inconclusive && item.platform === result.platform);
   const programs = [...new Set(doubtful.map((item) => item.program))];
   if (programs.length === 0) return null;
   const wine = result.platform === "windows-x64-wine";

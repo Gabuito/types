@@ -45,9 +45,13 @@ function guideOf(name: string, lines: string[]): string {
     }
     if (line.startsWith("export ")) {
       const last: usize = line.startsWith("export function ") ? i : endOfDeclaration(lines, i);
-      const methods = line.startsWith("export interface ") ? methodsOf(line.slice(17).split(" ")[0], lines) : [];
+      const methods = line.startsWith("export interface ")
+        ? methodsOf(line.slice(17).split(" ")[0], lines)
+        : [];
       const written = lines.slice(i, last + 1).join("\n").slice(7);
-      const code = methods.length > 0 ? `${line.slice(7)}\n${methods.join("\n")}\n}` : last === i && written.endsWith(" {") ? `${written.slice(0, written.length - 2)};` : written;
+      const code = methods.length > 0 ? `${line.slice(7)}\n${methods.join("\n")}\n}`
+        : last === i && written.endsWith(" {") ? `${written.slice(0, written.length - 2)};`
+        : written;
       parts.push(notes.length === 0 ? code : `// ${notes.join(" ")}\n${code}`);
       i = last;
     }

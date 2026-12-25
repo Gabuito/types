@@ -1,10 +1,50 @@
 import { isPossible, withCase } from "./cases.ty";
-import { checkAs, checkExpression, errorNumber, errorOf, find, newLocal, throwsHere } from "./check.ty";
+import {
+  checkAs,
+  checkExpression,
+  errorNumber,
+  errorOf,
+  find,
+  newLocal,
+  throwsHere,
+} from "./check.ty";
 import { fieldNamed, isInterface, isLinear, newType, typeRecord, withoutNull } from "./compound.ty";
-import { E_NAME, E_OBJECT, FLOW_ASSIGN, FLOW_DECLARE, LAST_ERROR, LIMITED_ERROR, SY_CONST, SY_ERROR, SY_LOCAL, TR_INTERFACE, TR_UNION, W_KIND } from "./defs.ty";
-import { align16, bind, distance, emit1, emit2, emit3, emit32, emit4, jump, newLabel, put32, room } from "./encode.ty";
+import {
+  E_NAME,
+  E_OBJECT,
+  FLOW_ASSIGN,
+  FLOW_DECLARE,
+  LAST_ERROR,
+  LIMITED_ERROR,
+  SY_CONST,
+  SY_ERROR,
+  SY_LOCAL,
+  TR_INTERFACE,
+  TR_UNION,
+  W_KIND,
+} from "./defs.ty";
+import {
+  align16,
+  bind,
+  distance,
+  emit1,
+  emit2,
+  emit3,
+  emit32,
+  emit4,
+  jump,
+  newLabel,
+  put32,
+  room,
+} from "./encode.ty";
 import { either, flows, rangeOf, withFact, without } from "./facts.ty";
-import { fixConstant, generateExpression, placeSymbol, storeSymbol, throwLabel } from "./generate.ty";
+import {
+  fixConstant,
+  generateExpression,
+  placeSymbol,
+  storeSymbol,
+  throwLabel,
+} from "./generate.ty";
 import { DATA_SIZE, THROWN_AT } from "./image.ty";
 import { nameBefore, start } from "./main.ty";
 import { made } from "./members.ty";
@@ -97,7 +137,14 @@ export function checkThrow(ref m: Compiler, ref n: Node): void throws Rejected |
       try flows(ref m, FLOW_ASSIGN, object, thrown);
     }
   } else if (object !== null) {
-    try rejectNode(ref m, 311, n, "%1n has no fields, so nothing goes between the parentheses", 0, 0);
+    try rejectNode(
+      ref m,
+      311,
+      n,
+      "%1n has no fields, so nothing goes between the parentheses",
+      0,
+      0,
+    );
   }
   const errors: u64 = n.extra;
   throwsHere(ref m, errors);
@@ -109,14 +156,26 @@ function checkRethrow(ref m: Compiler, ref n: Node): void throws Rejected | Limi
   const symbol = find(m, name.value);
   if (symbol === null || !symbol.caught) {
     const isDeclared: boolean = symbol !== null && symbol.kind === SY_ERROR;
-    try rejectNode(ref m, 302, name, isDeclared ? "%1n is an error: write `throw new %1m(...)`"
-      : "only the error that a `catch` received can be thrown again, and %1n is not that", 0, 0);
+    try rejectNode(
+      ref m,
+      302,
+      name,
+      isDeclared
+        ? "%1n is an error: write `throw new %1m(...)`"
+        : "only the error that a `catch` received can be thrown again, and %1n is not that",
+      0,
+      0,
+    );
   }
   m.allowed = name;
   try checkExpression(ref m, ref name, 0);
   let errors: u64 = 0;
   let order: u64 = 0;
-  for (let entry: Case | null = typeRecord(m, symbol!.type).cases; entry !== null; entry = entry.next) {
+  for (
+    let entry: Case | null = typeRecord(m, symbol!.type).cases;
+    entry !== null;
+    entry = entry.next
+  ) {
     if (isPossible(m, symbol!, order)) {
       errors = errors | 1 << errorNumber(m, entry.name);
     }
@@ -140,14 +199,32 @@ function hiddenBy(m: Compiler, caught: Symbol | null): Symbol | null {
   return other !== null ? other : globalSymbol(m, caught!.name);
 }
 
-export function rejectCaught(ref m: Compiler, n: Node, caught: Symbol | null): void throws Rejected {
+export function rejectCaught(
+  ref m: Compiler,
+  n: Node,
+  caught: Symbol | null,
+): void throws Rejected {
   const other = hiddenBy(m, caught);
   if (other !== null) {
     const line: u64 = other.at;
     relate(ref m, other);
-    try rejectNode(ref m, 302, n, "in this `catch`, %1n is the error and hides the %1n declared on line %2l: give one of them another name", line, 0);
+    try rejectNode(
+      ref m,
+      302,
+      n,
+      "in this `catch`, %1n is the error and hides the %1n declared on line %2l: give one of them another name",
+      line,
+      0,
+    );
   }
-  try rejectNode(ref m, 302, n, "%1n can only be used in `%1m.kind`, to read the fields of the error, and in `throw %1m`", 0, 0);
+  try rejectNode(
+    ref m,
+    302,
+    n,
+    "%1n can only be used in `%1m.kind`, to read the fields of the error, and in `throw %1m`",
+    0,
+    0,
+  );
 }
 
 // In Types-1 the name of a catch was not a variable, so e.name was a member of an e declared
@@ -163,16 +240,32 @@ export function checkHidden(ref m: Compiler, n: Node, name: u64): void throws Re
   }
   if (name === W_KIND) {
     const type: u64 = other.type;
-    if (!isLinear(type) && isInterface(m, withoutNull(type)) && fieldNamed(m, withoutNull(type), name) !== null) {
+    if (
+      !isLinear(type)
+      && isInterface(m, withoutNull(type))
+      && fieldNamed(m, withoutNull(type), name) !== null
+    ) {
       const line: u64 = other.at;
       relate(ref m, other);
-      try rejectNode(ref m, 202, n, "in this `catch`, %1n is the error and hides the %1n declared on line %2l, which also has `kind`: give one of them another name", line, 0);
+      try rejectNode(
+        ref m,
+        202,
+        n,
+        "in this `catch`, %1n is the error and hides the %1n declared on line %2l, which also has `kind`: give one of them another name",
+        line,
+        0,
+      );
     }
     return;
   }
   let error: Case | null = typeRecord(m, caught.type).cases;
   let order: u64 = 0;
-  while (error !== null && (error.type === 0 || fieldNamed(m, error.type, name) === null || !isPossible(m, caught, order))) {
+  while (
+    error !== null
+    && (
+      error.type === 0 || fieldNamed(m, error.type, name) === null || !isPossible(m, caught, order)
+    )
+  ) {
     error = error.next;
     order++;
   }
@@ -185,7 +278,12 @@ export function checkHidden(ref m: Compiler, n: Node, name: u64): void throws Re
 }
 
 // The variable of the catch, for one of its cases.
-export function openCaught(ref m: Compiler, n: Node, ref clause: Node, thrown: Symbol): void throws Limit {
+export function openCaught(
+  ref m: Compiler,
+  n: Node,
+  ref clause: Node,
+  thrown: Symbol,
+): void throws Limit {
   const name: u64 = n.value;
   const type: u64 = m.caughtType;
   const symbol = try newLocal(ref m, name, type);

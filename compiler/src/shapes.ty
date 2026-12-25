@@ -1,5 +1,13 @@
 import { hostError, reach } from "./check.ty";
-import { LAST_ERROR, MAX_DIGITS, MAX_FIXES, MAX_LABELS, MAX_TEMPLATE, MAX_TEMPS, NONE } from "./defs.ty";
+import {
+  LAST_ERROR,
+  MAX_DIGITS,
+  MAX_FIXES,
+  MAX_LABELS,
+  MAX_TEMPLATE,
+  MAX_TEMPS,
+  NONE,
+} from "./defs.ty";
 import { holds } from "./facts.ty";
 import { joins } from "./format.ty";
 import { defectStubs, element, throwStubs } from "./generate.ty";
@@ -18,10 +26,17 @@ import { Test } from "./test.ty";
 // Each interface has a function that makes an empty one, whose fields are filled in later.
 
 // What the symbol, function or field of a node is.
-export type Target = Symbol | Func | Field;
+export type Target =
+  Symbol
+  | Func
+  | Field;
 
 // What else the node needs, by its kind.
-export type Detail = Call | Walk | Place | TypeList;
+export type Detail =
+  Call
+  | Walk
+  | Place
+  | TypeList;
 
 // The variables of S_EACH.
 export interface Walk {
@@ -78,15 +93,7 @@ export interface Token {
 }
 
 export function blankToken(): Token {
-  return {
-    kind: 0,
-    at: 0,
-    pos: 0,
-    len: 0,
-    flag: 0,
-    value: 0,
-    f64: 0,
-  };
+  return { kind: 0, at: 0, pos: 0, len: 0, flag: 0, value: 0, f64: 0 };
 }
 
 // A node of the syntax tree. What each field holds depends on the kind: see defs.ty. The checker
@@ -450,10 +457,7 @@ export interface TypeListEnds {
 }
 
 export function blankTypeListEnds(): TypeListEnds {
-  return {
-    first: null,
-    last: null,
-  };
+  return { first: null, last: null };
 }
 
 // A name that the parser can see from where it is.
@@ -463,10 +467,7 @@ export interface Visible {
 }
 
 export function blankVisible(): Visible {
-  return {
-    next: null,
-    name: 0,
-  };
+  return { next: null, name: 0 };
 }
 
 // A list of types.
@@ -478,12 +479,7 @@ export interface TypeList {
 }
 
 export function blankTypeList(): TypeList {
-  return {
-    is: "types",
-    next: null,
-    type: 0,
-    at: 0,
-  };
+  return { is: "types", next: null, type: 0, at: 0 };
 }
 
 // A name that stands for a type for some time.
@@ -496,13 +492,7 @@ export interface Binding {
 }
 
 export function blankBinding(): Binding {
-  return {
-    next: null,
-    name: 0,
-    type: 0,
-    before: 0,
-    declared: 0,
-  };
+  return { next: null, name: 0, type: 0, before: 0, declared: 0 };
 }
 
 // A field of an interface.
@@ -539,12 +529,7 @@ export interface Case {
 }
 
 export function blankCase(): Case {
-  return {
-    next: null,
-    name: 0,
-    type: 0,
-    at: 0,
-  };
+  return { next: null, name: 0, type: 0, at: 0 };
 }
 
 // Where a field is in a case, when cases have it in different places.
@@ -556,12 +541,7 @@ export interface Place {
 }
 
 export function blankPlace(): Place {
-  return {
-    is: "place",
-    next: null,
-    name: 0,
-    offset: 0,
-  };
+  return { is: "place", next: null, name: 0, offset: 0 };
 }
 
 // One call, for the deduction of throws and uses.
@@ -599,11 +579,7 @@ export interface Given {
 }
 
 export function blankGiven(): Given {
-  return {
-    next: null,
-    func: null,
-    promised: null,
-  };
+  return { next: null, func: null, promised: null };
 }
 
 // Part of a set of facts: two halves, or 64 facts.
@@ -614,11 +590,7 @@ export interface Facts {
 }
 
 export function blankFacts(): Facts {
-  return {
-    first: null,
-    second: null,
-    bits: 0,
-  };
+  return { first: null, second: null, bits: 0 };
 }
 
 // Facts of the paths that meet at one point.
@@ -628,10 +600,7 @@ export interface FactJoin {
 }
 
 export function blankFactJoin(): FactJoin {
-  return {
-    any: false,
-    facts: null,
-  };
+  return { any: false, facts: null };
 }
 
 // A value that goes to a variable, or a place that is changed, for the rule of ref parameters.
@@ -646,15 +615,7 @@ export interface Flow {
 }
 
 export function blankFlow(): Flow {
-  return {
-    next: null,
-    kind: 0,
-    node: null,
-    symbol: null,
-    func: null,
-    place: null,
-    types: null,
-  };
+  return { next: null, kind: 0, node: null, symbol: null, func: null, place: null, types: null };
 }
 
 // A variable from outside that a literal uses.
@@ -666,12 +627,7 @@ export interface Capture {
 }
 
 export function blankCapture(): Capture {
-  return {
-    next: null,
-    symbol: null,
-    field: null,
-    altered: false,
-  };
+  return { next: null, symbol: null, field: null, altered: false };
 }
 
 // A type argument whose limit is still to be compared.
@@ -685,14 +641,7 @@ export interface LimitCheck {
 }
 
 export function blankLimitCheck(): LimitCheck {
-  return {
-    next: null,
-    parameter: null,
-    type: 0,
-    at: 0,
-    parameters: null,
-    list: null,
-  };
+  return { next: null, parameter: null, type: 0, at: 0, parameters: null, list: null };
 }
 
 export interface ScanName {
@@ -704,13 +653,7 @@ export interface ScanName {
 }
 
 export function blankScanName(): ScanName {
-  return {
-    outer: null,
-    name: 0,
-    depth: 0,
-    symbol: null,
-    node: null,
-  };
+  return { outer: null, name: 0, depth: 0, symbol: null, node: null };
 }
 
 // A function used where a type promises its errors and effects.
@@ -724,14 +667,7 @@ export interface Demand {
 }
 
 export function blankDemand(): Demand {
-  return {
-    next: null,
-    found: 0,
-    wanted: 0,
-    at: 0,
-    part: false,
-    func: null,
-  };
+  return { next: null, found: 0, wanted: 0, at: 0, part: false, func: null };
 }
 
 // States that meet at one point.
@@ -757,17 +693,7 @@ export interface Open {
 }
 
 export function blankJoin(): Join {
-  return {
-    any: 0,
-    used: 0,
-    freed: 0,
-    all: 0,
-    trail: null,
-    hit: 0,
-    open: [],
-    order: 0,
-    bits: 0,
-  };
+  return { any: 0, used: 0, freed: 0, all: 0, trail: null, hit: 0, open: [], order: 0, bits: 0 };
 }
 
 // Where an own variable was consumed, or where two paths meet.
@@ -782,15 +708,7 @@ export interface Trail {
 }
 
 export function blankTrail(): Trail {
-  return {
-    previous: null,
-    other: null,
-    symbol: null,
-    at: 0,
-    freed: false,
-    seen: 0,
-    pending: null,
-  };
+  return { previous: null, other: null, symbol: null, at: 0, freed: false, seen: 0, pending: null };
 }
 
 // What the calls of a try block can throw.
@@ -802,12 +720,7 @@ export interface ErrorScope {
 }
 
 export function blankErrorScope(): ErrorScope {
-  return {
-    errors: 0,
-    untried: 0,
-    thrown: blankJoin(),
-    order: 0,
-  };
+  return { errors: 0, untried: 0, thrown: blankJoin(), order: 0 };
 }
 
 // Address to fill in after all code exists.
@@ -820,13 +733,7 @@ export interface Patch {
 }
 
 export function blankPatch(): Patch {
-  return {
-    next: null,
-    site: 0,
-    func: null,
-    node: null,
-    tags: false,
-  };
+  return { next: null, site: 0, func: null, node: null, tags: false };
 }
 
 // Own variables to release, innermost first.
@@ -836,10 +743,7 @@ export interface Owned {
 }
 
 export function blankOwned(): Owned {
-  return {
-    previous: null,
-    symbol: null,
-  };
+  return { previous: null, symbol: null };
 }
 
 // Stub that propagates an error, emitted after the function.
@@ -853,14 +757,7 @@ export interface ThrowStub {
 }
 
 export function blankThrowStub(): ThrowStub {
-  return {
-    next: null,
-    label: 0,
-    error: 0,
-    chain: null,
-    inTry: null,
-    at: 0,
-  };
+  return { next: null, label: 0, error: 0, chain: null, inTry: null, at: 0 };
 }
 
 // Try block being generated.
@@ -870,10 +767,7 @@ export interface TryBlock {
 }
 
 export function blankTryBlock(): TryBlock {
-  return {
-    label: 0,
-    chain: null,
-  };
+  return { label: 0, chain: null };
 }
 
 // Stub that reports a defect.
@@ -885,12 +779,7 @@ export interface DefectStub {
 }
 
 export function blankDefectStub(): DefectStub {
-  return {
-    next: null,
-    label: 0,
-    kind: 0,
-    at: 0,
-  };
+  return { next: null, label: 0, kind: 0, at: 0 };
 }
 
 // Target of break and continue.
@@ -902,12 +791,7 @@ export interface Loop {
 }
 
 export function blankLoop(): Loop {
-  return {
-    previous: null,
-    breaks: 0,
-    continues: 0,
-    chain: null,
-  };
+  return { previous: null, breaks: 0, continues: 0, chain: null };
 }
 
 // Label of a raw function.
@@ -919,12 +803,7 @@ export interface RawLabel {
 }
 
 export function blankRawLabel(): RawLabel {
-  return {
-    next: null,
-    name: 0,
-    label: 0,
-    token: 0,
-  };
+  return { next: null, name: 0, label: 0, token: 0 };
 }
 
 // What the compiler knows.

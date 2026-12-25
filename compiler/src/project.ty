@@ -60,7 +60,12 @@ function rejectValue(ref m: Compiler, j: Reader, pos: usize, text: string): void
 }
 
 function skipSpace(ref j: Reader): void {
-  while (byteAt(j, j.pos) === 32 || byteAt(j, j.pos) === 10 || byteAt(j, j.pos) === 13 || byteAt(j, j.pos) === 9) {
+  while (
+    byteAt(j, j.pos) === 32
+    || byteAt(j, j.pos) === 10
+    || byteAt(j, j.pos) === 13
+    || byteAt(j, j.pos) === 9
+  ) {
     j.pos += 1;
   }
 }
@@ -78,8 +83,13 @@ function rejectFound(ref m: Compiler, j: Reader, expected: string): void throws 
   const c: u8 = byteAt(j, j.pos);
   const at: u64 = placeAt(j, j.pos);
   const ends: boolean = j.pos >= j.text.length;
-  addText(ref m, ends ? "found the end of the file, expected " : c === 47 ? "a comment is not JSON: expected "
-    : c < 33 || c > 126 ? "found a character that goes only inside a string, expected " : "found %1s, expected ");
+  addText(
+    ref m,
+    ends ? "found the end of the file, expected "
+      : c === 47 ? "a comment is not JSON: expected "
+      : c < 33 || c > 126 ? "found a character that goes only inside a string, expected "
+      : "found %1s, expected ",
+  );
   try reject(ref m, 801, at, expected, j.start + u64(j.pos), 1, 0);
 }
 
@@ -118,7 +128,9 @@ function projectText(ref m: Compiler, ref j: Reader, expected: string): string t
       } else if (escape === 117 && at + 5 < j.text.length && unitAt(j, at + 2) < 0x10000) {
         let code: u64 = unitAt(j, at + 2);
         j.pos = at + 6;
-        if (code >= 0xd800 && code < 0xdc00 && byteAt(j, at + 6) === 92 && byteAt(j, at + 7) === 117) {
+        if (
+          code >= 0xd800 && code < 0xdc00 && byteAt(j, at + 6) === 92 && byteAt(j, at + 7) === 117
+        ) {
           const low: u64 = unitAt(j, at + 8);
           if (low >= 0xdc00 && low < 0xe000) {
             code = 0x10000 + (code - 0xd800 << 10) + (low - 0xdc00);
@@ -169,7 +181,12 @@ function characterOf(code: u64): string {
 }
 
 // The file is the module after those of the program, and starts at this place of s.
-export function readProject(ref m: Compiler, text: string, file: u64, start: u64): Project throws Rejected {
+export function readProject(
+  ref m: Compiler,
+  text: string,
+  file: u64,
+  start: u64,
+): Project throws Rejected {
   const j: Reader = { text, file, start, pos: 0 };
   const project: Project = { main: "", effects: 0, effectsAt: 0, mainAt: 0 };
   let seen: u64 = 0;
@@ -185,10 +202,19 @@ export function readProject(ref m: Compiler, text: string, file: u64, start: u64
     }
     const at: usize = j.pos;
     const name = try projectText(ref m, ref j, "the name of a field, in quotes");
-    const field: u64 = name === "name" ? J_NAME : name === "version" ? J_VERSION : name === "main" ? J_MAIN : name === "effects" ? J_EFFECTS
-      : name === "compatibleSince" ? J_SINCE : 0;
+    const field: u64 = name === "name" ? J_NAME
+      : name === "version" ? J_VERSION
+      : name === "main" ? J_MAIN
+      : name === "effects" ? J_EFFECTS
+      : name === "compatibleSince" ? J_SINCE
+      : 0;
     if (field === 0) {
-      try rejectValue(ref m, j, at, "there is no field %1s: there are `name`, `version`, `main`, `effects` and `compatibleSince`");
+      try rejectValue(
+        ref m,
+        j,
+        at,
+        "there is no field %1s: there are `name`, `version`, `main`, `effects` and `compatibleSince`",
+      );
     }
     if ((seen & field) !== 0) {
       try rejectValue(ref m, j, at, "the field %1s is repeated");
@@ -203,16 +229,31 @@ export function readProject(ref m: Compiler, text: string, file: u64, start: u64
     } else {
       const value = try projectText(ref m, ref j, "a string");
       if (field === J_NAME && !isProjectName(value)) {
-        try rejectValue(ref m, j, from, "the name %1s must start with a lowercase letter and have only those, digits and `-`, up to 64");
+        try rejectValue(
+          ref m,
+          j,
+          from,
+          "the name %1s must start with a lowercase letter and have only those, digits and `-`, up to 64",
+        );
       } else if (field === J_MAIN) {
         project.main = value;
         project.mainAt = placeAt(j, from);
         if (!isMainPath(value)) {
-          try rejectValue(ref m, j, from, "the main file %1s must be a path that ends in `.ty`, with `/`, inside the folder of `types.json`");
+          try rejectValue(
+            ref m,
+            j,
+            from,
+            "the main file %1s must be a path that ends in `.ty`, with `/`, inside the folder of `types.json`",
+          );
         }
       } else if (field === J_VERSION || field === J_SINCE) {
         if (!isVersion(value)) {
-          try rejectValue(ref m, j, from, "%1s is not a version: it needs three numbers, as in `1.0.0`");
+          try rejectValue(
+            ref m,
+            j,
+            from,
+            "%1s is not a version: it needs three numbers, as in `1.0.0`",
+          );
         }
         if (field === J_VERSION) {
           version = value;
@@ -226,8 +267,15 @@ export function readProject(ref m: Compiler, text: string, file: u64, start: u64
   }
   const closing: usize = j.pos;
   if ((seen & J_REQUIRED) !== J_REQUIRED) {
-    try rejectProject(ref m, j, closing, (seen & J_NAME) === 0 ? "the field `name` is missing" : (seen & J_VERSION) === 0 ? "the field `version` is missing"
-      : (seen & J_MAIN) === 0 ? "the field `main` is missing" : "the field `effects` is missing");
+    try rejectProject(
+      ref m,
+      j,
+      closing,
+      (seen & J_NAME) === 0 ? "the field `name` is missing"
+        : (seen & J_VERSION) === 0 ? "the field `version` is missing"
+        : (seen & J_MAIN) === 0 ? "the field `main` is missing"
+        : "the field `effects` is missing",
+    );
   }
   j.pos += 1;
   skipSpace(ref j);
@@ -282,7 +330,13 @@ function isProjectName(name: string): boolean {
 }
 
 function isMainPath(path: string): boolean {
-  if (!path.endsWith(".ty") || path.startsWith("/") || path.includes("\\") || path.includes(":") || path.includes("\0")) {
+  if (
+    !path.endsWith(".ty")
+    || path.startsWith("/")
+    || path.includes("\\")
+    || path.includes(":")
+    || path.includes("\0")
+  ) {
     return false;
   }
   let depth: u64 = 0;
@@ -305,7 +359,10 @@ function isMainPath(path: string): boolean {
 // X.Y.Z, each one a number without zeros before it.
 function isVersion(text: string): boolean {
   const parts = text.split(".");
-  return parts.length === 3 && parts.every((part) => part !== "" && part.length <= 9 && (part === "0" || part[0] !== 48) && isDigits(part));
+  return parts.length === 3
+    && parts.every((part) =>
+      part !== "" && part.length <= 9 && (part === "0" || part[0] !== 48) && isDigits(part)
+    );
 }
 
 function isDigits(text: string): boolean {

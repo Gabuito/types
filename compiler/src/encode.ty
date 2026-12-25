@@ -219,7 +219,12 @@ export function jump(ref m: Compiler, c: ref u8[], label: u64): void throws Limi
   try fixLabel(ref m, label);
 }
 
-export function jumpIf(ref m: Compiler, c: ref u8[], condition: u64, label: u64): void throws Limit {
+export function jumpIf(
+  ref m: Compiler,
+  c: ref u8[],
+  condition: u64,
+  label: u64,
+): void throws Limit {
   emit2(ref m, ref c, 0x0f, u8(0x80 | condition));
   try fixLabel(ref m, label);
 }

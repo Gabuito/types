@@ -1,10 +1,82 @@
-import { checkAs, checkBlock, checkExpression, firstToken, rejectCount, rejectReadOnly, unexpected } from "./check.ty";
-import { arrayType, collectionOf, collectionType, elementOf, fieldNamed, instanceOf, isArray, isCollection, isLinear, isSameType, limitType, typeRecord, withoutNull } from "./compound.ty";
-import { CALL_MADE, E_CALL, E_INT, E_NAME, LIMITED_KEY, L_ADVANCE, L_FROM_BITS, L_HASH_NUMBER, L_HASH_TEXT, L_KEY_AT, L_KEY_BITS, L_MAP_GET, L_MAP_KEYS, L_NEW_MAP, L_SET_ADD, L_SET_OF, L_SET_OF_FLOATS, L_TABLE, L_VALUE_AT, L_WALK, L_WALKING, NONE, S_BLOCK, S_DECLARE, S_EXPRESSION, S_LOOP, TY_BOOLEAN, TY_F64, TY_STRING, TY_U64, TY_USIZE, W_ADD, W_CLEAR, W_DELETE, W_GET, W_KEYS, W_SET, W_SET_TYPE, W_SIZE, W_VALUES } from "./defs.ty";
+import {
+  checkAs,
+  checkBlock,
+  checkExpression,
+  firstToken,
+  rejectCount,
+  rejectReadOnly,
+  unexpected,
+} from "./check.ty";
+import {
+  arrayType,
+  collectionOf,
+  collectionType,
+  elementOf,
+  fieldNamed,
+  instanceOf,
+  isArray,
+  isCollection,
+  isLinear,
+  isSameType,
+  limitType,
+  typeRecord,
+  withoutNull,
+} from "./compound.ty";
+import {
+  CALL_MADE,
+  E_CALL,
+  E_INT,
+  E_NAME,
+  LIMITED_KEY,
+  L_ADVANCE,
+  L_FROM_BITS,
+  L_HASH_NUMBER,
+  L_HASH_TEXT,
+  L_KEY_AT,
+  L_KEY_BITS,
+  L_MAP_GET,
+  L_MAP_KEYS,
+  L_NEW_MAP,
+  L_SET_ADD,
+  L_SET_OF,
+  L_SET_OF_FLOATS,
+  L_TABLE,
+  L_VALUE_AT,
+  L_WALK,
+  L_WALKING,
+  NONE,
+  S_BLOCK,
+  S_DECLARE,
+  S_EXPRESSION,
+  S_LOOP,
+  TY_BOOLEAN,
+  TY_F64,
+  TY_STRING,
+  TY_U64,
+  TY_USIZE,
+  W_ADD,
+  W_CLEAR,
+  W_DELETE,
+  W_GET,
+  W_KEYS,
+  W_SET,
+  W_SET_TYPE,
+  W_SIZE,
+  W_VALUES,
+} from "./defs.ty";
 import { changes, stores } from "./facts.ty";
 import { checkGeneric, dependsOnContext, isUndecided, keep, restore } from "./generic.ty";
 import { start } from "./main.ty";
-import { asBits, becomeCall, checkUnmarked, convertBy, countList, isMethodOf, library, made } from "./members.ty";
+import {
+  asBits,
+  becomeCall,
+  checkUnmarked,
+  convertBy,
+  countList,
+  isMethodOf,
+  library,
+  made,
+} from "./members.ty";
 import { Limit, Rejected, become, reject, rejectNode, tokenAt } from "./memory.ty";
 import { membersOf, suggest } from "./repair.ty";
 import { Compiler, Node, TypeList, blankTypeListEnds, symbolOf, typesOf } from "./shapes.ty";
@@ -45,7 +117,12 @@ export function isTableOf(m: Compiler, type: u64, table: u64): boolean {
 }
 
 // A key goes to the library as a value of the type that it has there.
-function checkKey(ref m: Compiler, ref argument: Node, key: u64, name: u64): void throws Rejected | Limit {
+function checkKey(
+  ref m: Compiler,
+  ref argument: Node,
+  key: u64,
+  name: u64,
+): void throws Rejected | Limit {
   const value = argument.first!;
   try checkUnmarked(ref m, argument, name);
   try checkAs(ref m, ref value, key);
@@ -56,7 +133,12 @@ function checkKey(ref m: Compiler, ref argument: Node, key: u64, name: u64): voi
 }
 
 // n becomes a call of a function of the library that works with this collection.
-function callTable(ref m: Compiler, ref n: Node, name: u64, type: u64): u64 throws Rejected | Limit {
+function callTable(
+  ref m: Compiler,
+  ref n: Node,
+  name: u64,
+  type: u64,
+): u64 throws Rejected | Limit {
   const said: u64 = n.value;
   const generic = library(m, name)!;
   const list = n.first;
@@ -73,7 +155,11 @@ function callTable(ref m: Compiler, ref n: Node, name: u64, type: u64): u64 thro
   return try checkGeneric(ref m, ref n, ref generic, ref list, said, 0);
 }
 
-export function checkCollectionMethod(ref m: Compiler, ref n: Node, type: u64): u64 throws Rejected | Limit {
+export function checkCollectionMethod(
+  ref m: Compiler,
+  ref n: Node,
+  type: u64,
+): u64 throws Rejected | Limit {
   const record = typeRecord(m, type);
   const name: u64 = n.value;
   const object = n.first!;
@@ -81,11 +167,16 @@ export function checkCollectionMethod(ref m: Compiler, ref n: Node, type: u64): 
   const key: u64 = record.element;
   const value: u64 = record.values;
   const isSet: boolean = value === 0;
-  if (!isMethodOf(m, type, name) || (isSet ? name === W_GET || name === W_SET || name === W_KEYS : name === W_ADD)) {
+  if (
+    !isMethodOf(m, type, name)
+    || (isSet ? name === W_GET || name === W_SET || name === W_KEYS : name === W_ADD)
+  ) {
     suggest(ref m, tokenAt(m, n.at), membersOf(m, type, true));
     try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
   }
-  const takes: u64 = name === W_SET ? 2 : name === W_CLEAR || name === W_KEYS || name === W_VALUES ? 0 : 1;
+  const takes: u64 = name === W_SET ? 2
+    : name === W_CLEAR || name === W_KEYS || name === W_VALUES ? 0
+    : 1;
   if (countList(m, list) !== takes) {
     try rejectCount(ref m, n, list, takes, takes);
   }
@@ -117,7 +208,9 @@ export function checkCollectionMethod(ref m: Compiler, ref n: Node, type: u64): 
   try keep(ref m, ref object);
   n.first = link;
   n.flag = 1;
-  const called: u64 = name === W_ADD ? L_SET_ADD : isSet && name === W_VALUES ? L_MAP_KEYS : name - W_GET + L_MAP_GET;
+  const called: u64 = name === W_ADD ? L_SET_ADD
+    : isSet && name === W_VALUES ? L_MAP_KEYS
+    : name - W_GET + L_MAP_GET;
   const result: u64 = try callTable(ref m, ref n, called, type);
   if (name === W_SET || name === W_ADD) {
     return type;
@@ -133,7 +226,11 @@ export function checkSize(ref m: Compiler, ref n: Node, type: u64): u64 throws R
 }
 
 // new Map<K, V>() or new Set<K>(list)
-export function checkCollection(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {
+export function checkCollection(
+  ref m: Compiler,
+  ref n: Node,
+  wanted: u64,
+): u64 throws Rejected | Limit {
   const name: u64 = n.value;
   const at: u64 = n.op;
   const list = n.second;
@@ -152,22 +249,40 @@ export function checkCollection(ref m: Compiler, ref n: Node, wanted: u64): u64 
   if (typesOf(n) !== null) {
     const types = typesOf(n)!;
     type = try collectionOf(ref m, name, types);
-  } else if (isCollection(m, context) && !isUndecided(m, context) && (typeRecord(m, context).values === 0) === isSet) {
+  } else if (
+    isCollection(m, context)
+    && !isUndecided(m, context)
+    && (typeRecord(m, context).values === 0) === isSet
+  ) {
     const key: u64 = typeRecord(m, context).element;
     const value: u64 = typeRecord(m, context).values;
     type = try collectionType(ref m, key, value, false);
   } else if (elements !== null && !dependsOnContext(m, elements)) {
     const found: u64 = try checkExpression(ref m, ref elements, 0);
     if (isLinear(found) || !isArray(m, found)) {
-      try unexpected(ref m, elements, found, "found %1t, but only an array that grows can give the keys of a `Set`");
+      try unexpected(
+        ref m,
+        elements,
+        found,
+        "found %1t, but only an array that grows can give the keys of a `Set`",
+      );
     }
     try keep(ref m, ref elements);
     const key: u64 = elementOf(m, found);
     try limitType(ref m, LIMITED_KEY, key, at);
     type = try collectionType(ref m, key, 0, false);
   } else {
-    try reject(ref m, 317, at, isSet ? "nothing here tells the type of the keys: write it, as in `new %1m<string>()`"
-      : "nothing here tells the types of the keys and values: write them, as in `new %1m<string, u32>()`", name, 0, 0);
+    try reject(
+      ref m,
+      317,
+      at,
+      isSet
+        ? "nothing here tells the type of the keys: write it, as in `new %1m<string>()`"
+        : "nothing here tells the types of the keys and values: write them, as in `new %1m<string, u32>()`",
+      name,
+      0,
+      0,
+    );
   }
   if (elements === null) {
     n.first = null;
@@ -191,7 +306,12 @@ export function checkCollection(ref m: Compiler, ref n: Node, wanted: u64): u64 
   return type;
 }
 
-function madeCollection(ref m: Compiler, ref n: Node, name: u64, type: u64): u64 throws Rejected | Limit {
+function madeCollection(
+  ref m: Compiler,
+  ref n: Node,
+  name: u64,
+  type: u64,
+): u64 throws Rejected | Limit {
   n.at = n.op;
   try callTable(ref m, ref n, name, type);
   return type;
@@ -211,8 +331,16 @@ export function checkWalk(ref m: Compiler, ref n: Node, type: u64): void throws 
     if (pair) {
       n.at = n.flag;
     }
-    try rejectNode(ref m, 302, n, pair ? "only a `Map` has a key and a value for each step, and this is %2t"
-      : "each step of %2t has a key and a value: write `[key, value]`", type, 0);
+    try rejectNode(
+      ref m,
+      302,
+      n,
+      pair
+        ? "only a `Map` has a key and a value for each step, and this is %2t"
+        : "each step of %2t has a key and a value: write `[key, value]`",
+      type,
+      0,
+    );
   }
   try keep(ref m, ref map);
   const start = try walkCall(ref m, map, L_WALK, type, ref map);
@@ -266,7 +394,13 @@ function walkStep(ref m: Compiler, n: Node, name: u64, type: u64): Node throws L
 }
 
 // A call with the map, or else with the hidden variable.
-function walkCall(ref m: Compiler, n: Node, name: u64, type: u64, ref map: Node | null): Node throws Limit {
+function walkCall(
+  ref m: Compiler,
+  n: Node,
+  name: u64,
+  type: u64,
+  ref map: Node | null,
+): Node throws Limit {
   const call = try made(ref m, n, E_CALL, 0);
   call.value = name;
   call.flag = CALL_MADE;

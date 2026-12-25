@@ -1,7 +1,53 @@
-import { checkAs, checkBlock, checkExpression, compareAs, firstToken, newLocal, oneArgument, rejectLiteral, seenBefore, unlike } from "./check.ty";
-import { caseNamed, fieldNamed, isLinear, isLiterals, isUnion, newType, typeRecord, withNull, withoutNull } from "./compound.ty";
-import { E_BINARY, E_BOOLEAN, E_CHOOSE, E_FIELD, E_INT, E_LET, E_NAME, E_STRING, NONE, OP_EQ, SY_LOCAL, TR_LITERALS, TY_BOOLEAN, TY_MANAGED, TY_STRING } from "./defs.ty";
-import { either, endJoin, holds, joinFacts, outcomes, rangeOf, withFact, without } from "./facts.ty";
+import {
+  checkAs,
+  checkBlock,
+  checkExpression,
+  compareAs,
+  firstToken,
+  newLocal,
+  oneArgument,
+  rejectLiteral,
+  seenBefore,
+  unlike,
+} from "./check.ty";
+import {
+  caseNamed,
+  fieldNamed,
+  isLinear,
+  isLiterals,
+  isUnion,
+  newType,
+  typeRecord,
+  withNull,
+  withoutNull,
+} from "./compound.ty";
+import {
+  E_BINARY,
+  E_BOOLEAN,
+  E_CHOOSE,
+  E_FIELD,
+  E_INT,
+  E_LET,
+  E_NAME,
+  E_STRING,
+  NONE,
+  OP_EQ,
+  SY_LOCAL,
+  TR_LITERALS,
+  TY_BOOLEAN,
+  TY_MANAGED,
+  TY_STRING,
+} from "./defs.ty";
+import {
+  either,
+  endJoin,
+  holds,
+  joinFacts,
+  outcomes,
+  rangeOf,
+  withFact,
+  without,
+} from "./facts.ty";
 import { missing } from "./generic.ty";
 import { broken } from "./load.ty";
 import { made, madeNumber } from "./members.ty";
@@ -9,7 +55,21 @@ import { Limit, Rejected, describe, reject, rejectNode, tokenAt } from "./memory
 import { plain } from "./modules.ty";
 import { keepRejection } from "./recover.ty";
 import { membersOf, mendDefault, suggest } from "./repair.ty";
-import { Case, Compiler, Facts, Field, Node, Place, Symbol, TypeRecord, blankCase, blankFactJoin, blankPlace, blankTypeList, symbolOf } from "./shapes.ty";
+import {
+  Case,
+  Compiler,
+  Facts,
+  Field,
+  Node,
+  Place,
+  Symbol,
+  TypeRecord,
+  blankCase,
+  blankFactJoin,
+  blankPlace,
+  blankTypeList,
+  symbolOf,
+} from "./shapes.ty";
 import { appendCase, literalOf, singleLiteral } from "./types.ty";
 
 // ================================================================ cases
@@ -41,7 +101,15 @@ export function checkUnion(ref m: Compiler, type: u64): void throws Rejected | L
   if (first === null) {
     const at: u64 = record.at;
     const name: u64 = record.name;
-    try reject(ref m, 314, at, "the cases of %1n have no field that tells them apart, such as `readonly kind: \"circle\"`", name, 0, 0);
+    try reject(
+      ref m,
+      314,
+      at,
+      "the cases of %1n have no field that tells them apart, such as `readonly kind: \"circle\"`",
+      name,
+      0,
+      0,
+    );
   }
   const wanted: u64 = tagOf(m, typeRecord(m, first!.type))!.name;
   record.tag = wanted;
@@ -50,18 +118,42 @@ export function checkUnion(ref m: Compiler, type: u64): void throws Rejected | L
     const field = tagOf(m, inner);
     const at: u64 = entry.at;
     if (field === null) {
-      try reject(ref m, 314, at, "this case has no field %1n with a text as its type", wanted, 0, 0);
+      try reject(
+        ref m,
+        314,
+        at,
+        "this case has no field %1n with a text as its type",
+        wanted,
+        0,
+        0,
+      );
     }
     const name: u64 = field!.name;
     const place: u64 = inner.name === 0 ? field!.at : at; // where this union can change
     if (name !== wanted) {
-      try reject(ref m, 314, place, "this case is told apart by %1n, and the others by %2n", name, wanted, 0);
+      try reject(
+        ref m,
+        314,
+        place,
+        "this case is told apart by %1n, and the others by %2n",
+        name,
+        wanted,
+        0,
+      );
     }
     for (let other: Field | null = field!.next; other !== null; other = other.next) {
       if (isTag(m, other.type)) {
         const second: u64 = other.name;
         const otherPlace: u64 = inner.name === 0 ? other.at : at;
-        try reject(ref m, 314, otherPlace, "this case has two fields with a text as their type, %1n and %2n: it can only have one", name, second, 0);
+        try reject(
+          ref m,
+          314,
+          otherPlace,
+          "this case has two fields with a text as their type, %1n and %2n: it can only have one",
+          name,
+          second,
+          0,
+        );
       }
     }
     const text: u64 = (typeRecord(m, field!.type).cases!).name;
@@ -100,7 +192,9 @@ function subjectOf(m: Compiler, n: Node): Symbol | null {
     return null;
   }
   if (field) {
-    return isUnion(m, withoutNull(type)) && typeRecord(m, withoutNull(type)).tag === n.value ? symbol : null;
+    return isUnion(m, withoutNull(type)) && typeRecord(m, withoutNull(type)).tag === n.value
+      ? symbol
+      : null;
   }
   return isLiterals(m, withoutNull(type)) ? symbol : null;
 }
@@ -127,8 +221,15 @@ function orderOf(m: Compiler, type: u64, name: u64): u64 {
 function caseFor(m: Compiler, type: u64, symbol: Symbol | null, text: u64): u64 {
   let found: u64 = 0;
   let order: u64 = 0;
-  for (let entry: Case | null = typeRecord(m, type).cases; entry !== null && text !== 0; entry = entry.next) {
-    if (plain(m, entry.name) === text && (found === 0 || (symbol !== null && isPossible(m, symbol, order)))) {
+  for (
+    let entry: Case | null = typeRecord(m, type).cases;
+    entry !== null && text !== 0;
+    entry = entry.next
+  ) {
+    if (
+      plain(m, entry.name) === text
+      && (found === 0 || (symbol !== null && isPossible(m, symbol, order)))
+    ) {
       found = entry.name;
     }
     order++;
@@ -145,7 +246,11 @@ export function isPossible(m: Compiler, symbol: Symbol, order: u64): boolean {
 export function onlyCase(m: Compiler, symbol: Symbol): Case | null {
   let found: Case | null = null;
   let order: u64 = 0;
-  for (let entry: Case | null = typeRecord(m, withoutNull(symbol.type)).cases; entry !== null; entry = entry.next) {
+  for (
+    let entry: Case | null = typeRecord(m, withoutNull(symbol.type)).cases;
+    entry !== null;
+    entry = entry.next
+  ) {
     if (isPossible(m, symbol, order)) {
       if (found !== null) {
         return null;
@@ -183,8 +288,12 @@ function textsOf(ref m: Compiler, type: u64, symbol: Symbol | null): u64 throws 
   }
   for (let i: u64 = u64(m.types.length) - 1; i > 0; i--) {
     const other = m.types[i];
-    if (other.kind === TR_LITERALS && other.name === 0 && other.count === count
-      && samePossible(m, other, record, symbol)) {
+    if (
+      other.kind === TR_LITERALS
+      && other.name === 0
+      && other.count === count
+      && samePossible(m, other, record, symbol)
+    ) {
       return i * TY_MANAGED;
     }
   }
@@ -206,7 +315,12 @@ function textsOf(ref m: Compiler, type: u64, symbol: Symbol | null): u64 throws 
 }
 
 // The list of a type of literals has the possible cases, in the same order.
-function samePossible(m: Compiler, other: TypeRecord, record: TypeRecord, symbol: Symbol | null): boolean {
+function samePossible(
+  m: Compiler,
+  other: TypeRecord,
+  record: TypeRecord,
+  symbol: Symbol | null,
+): boolean {
   let mine: Case | null = other.cases;
   let order: u64 = 0;
   for (let entry: Case | null = record.cases; entry !== null; entry = entry.next) {
@@ -222,7 +336,13 @@ function samePossible(m: Compiler, other: TypeRecord, record: TypeRecord, symbol
 }
 
 // The facts where the variable is not this case, or is no other.
-export function withCase(ref m: Compiler, facts: Facts | null, symbol: Symbol, name: u64, only: boolean): Facts | null throws Limit {
+export function withCase(
+  ref m: Compiler,
+  facts: Facts | null,
+  symbol: Symbol,
+  name: u64,
+  only: boolean,
+): Facts | null throws Limit {
   const first: u64 = symbol.fact;
   if (first === 0) {
     return facts;
@@ -246,7 +366,12 @@ export function withCase(ref m: Compiler, facts: Facts | null, symbol: Symbol, n
 
 // A text where the expression n, of a type of literals, is compared with it. It becomes a
 // number. The error says which texts are possible.
-export function checkText(ref m: Compiler, n: Node, ref text: Node, type: u64): void throws Rejected | Limit {
+export function checkText(
+  ref m: Compiler,
+  n: Node,
+  ref text: Node,
+  type: u64,
+): void throws Rejected | Limit {
   const name: u64 = text.note;
   const symbol = subjectOf(m, n);
   const known: u64 = withoutNull(type);
@@ -261,7 +386,15 @@ export function checkText(ref m: Compiler, n: Node, ref text: Node, type: u64): 
     const possible: u64 = try textsOf(ref m, all, symbol);
     const list = typeRecord(m, possible).cases;
     m.listed = list;
-    try rejectLiteral(ref m, 315, text, list === null ? "%1s is not possible here: no value is" : "%1s is not possible here: only %3c", 0);
+    try rejectLiteral(
+      ref m,
+      315,
+      text,
+      list === null
+        ? "%1s is not possible here: no value is"
+        : "%1s is not possible here: only %3c",
+      0,
+    );
   }
   becomeText(ref m, ref text, name, known);
 }
@@ -275,15 +408,35 @@ function becomeText(ref m: Compiler, ref n: Node, name: u64, type: u64): void {
 }
 
 // n compares first, of a type of literals, with second. Sets m.yes and m.no.
-export function compareCases(ref m: Compiler, n: Node, first: Node, ref second: Node, type: u64): void throws Rejected | Limit {
+export function compareCases(
+  ref m: Compiler,
+  n: Node,
+  first: Node,
+  ref second: Node,
+  type: u64,
+): void throws Rejected | Limit {
   const facts = m.facts;
   if (second.kind !== E_STRING) {
     const other: u64 = try checkExpression(ref m, ref second, 0);
     const base: u64 = withoutNull(type);
-    if (isLinear(other) || !isLiterals(m, withoutNull(other)) || (withoutNull(other) !== base
-      && (typeRecord(m, base).name !== 0 || typeRecord(m, withoutNull(other)).name !== 0))) {
+    if (
+      isLinear(other)
+      || !isLiterals(m, withoutNull(other))
+      || (
+        withoutNull(other) !== base
+        && (typeRecord(m, base).name !== 0 || typeRecord(m, withoutNull(other)).name !== 0)
+      )
+    ) {
       const at: u64 = n.at;
-      try reject(ref m, 302, at, "found %1t and %2t, expected the same type on both sides", type, other, 0);
+      try reject(
+        ref m,
+        302,
+        at,
+        "found %1t and %2t, expected the same type on both sides",
+        type,
+        other,
+        0,
+      );
     }
     outcomes(ref m, facts, facts);
     return;
@@ -337,7 +490,15 @@ export function checkCases(ref m: Compiler, ref n: Node, type: u64): void throws
     if (left === null) {
       mendDefault(ref m, at);
     }
-    describe(ref m, 509, at, "this `switch` has a `case` for every value, so it cannot have a `default`", 0, 0, 0);
+    describe(
+      ref m,
+      509,
+      at,
+      "this `switch` has a `case` for every value, so it cannot have a `default`",
+      0,
+      0,
+      0,
+    );
     keepRejection(ref m);
     n.third = null; // nothing runs it, so nobody checks what it has
     m.func!.unsure = true;
@@ -420,7 +581,11 @@ function hasLabel(m: Compiler, n: Node, name: u64): boolean {
 // ---------------------------------------------------------------- fields
 
 // a.name, where a has the type of a union. All cases still possible must have the field.
-export function checkCaseField(ref m: Compiler, ref n: Node, type: u64): u64 throws Rejected | Limit {
+export function checkCaseField(
+  ref m: Compiler,
+  ref n: Node,
+  type: u64,
+): u64 throws Rejected | Limit {
   const a = n.first!;
   const name: u64 = n.value;
   const record = typeRecord(m, type);
@@ -467,7 +632,14 @@ export function checkCaseField(ref m: Compiler, ref n: Node, type: u64): u64 thr
   }
   if (without !== null) {
     m.listed = without;
-    try rejectNode(ref m, 320, n, "%1n is not in every case still possible, or has another type there: compare the tag first. Cases: %2c", 0, 0);
+    try rejectNode(
+      ref m,
+      320,
+      n,
+      "%1n is not in every case still possible, or has another type there: compare the tag first. Cases: %2c",
+      0,
+      0,
+    );
   }
   n.target = found;
   n.detail = mixed ? offsets : null;
@@ -483,13 +655,29 @@ export function caseOfObject(ref m: Compiler, ref n: Node, type: u64): u64 throw
   }
   if (part === null) {
     const at: u64 = n.at;
-    try reject(ref m, 312, at, "this object has no %1n, which tells the cases of %2t apart", tag, type, 0);
+    try reject(
+      ref m,
+      312,
+      at,
+      "this object has no %1n, which tells the cases of %2t apart",
+      tag,
+      type,
+      0,
+    );
   }
   const value = part!.first!;
   if (value.kind !== E_STRING) {
     const first = firstToken(m, value)!;
     const at: u64 = first.at;
-    try reject(ref m, 302, at, "%1n chooses the case of %2t, so it must be a text written here", tag, type, 0);
+    try reject(
+      ref m,
+      302,
+      at,
+      "%1n chooses the case of %2t, so it must be a text written here",
+      tag,
+      type,
+      0,
+    );
   }
   const texts: u64 = try textsOf(ref m, type, null);
   try checkText(ref m, n, ref value, texts);
@@ -502,7 +690,11 @@ export function caseOfObject(ref m: Compiler, ref n: Node, type: u64): u64 throw
 // ---------------------------------------------------------------- parse
 
 // parse<Color>(text) compares the text with each one of the type.
-export function checkGuess(ref m: Compiler, ref call: Node, type: u64): u64 throws Rejected | Limit {
+export function checkGuess(
+  ref m: Compiler,
+  ref call: Node,
+  type: u64,
+): u64 throws Rejected | Limit {
   const result: u64 = withNull(type);
   const argument = (try oneArgument(ref m, call))!;
   try checkAs(ref m, ref argument, TY_STRING);

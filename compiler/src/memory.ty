@@ -46,13 +46,29 @@ export function addText(ref m: Compiler, text: string): void {
 }
 
 // Ends what is being done. The text comes after what addText left.
-export function reject(ref m: Compiler, code: u64, at: u64, text: string, a: u64, b: u64, c: u64): void throws Rejected {
+export function reject(
+  ref m: Compiler,
+  code: u64,
+  at: u64,
+  text: string,
+  a: u64,
+  b: u64,
+  c: u64,
+): void throws Rejected {
   describe(ref m, code, at, text, a, b, c);
   throw new Rejected();
 }
 
 // The error that Rejected or keepRejection is for.
-export function describe(ref m: Compiler, code: u64, at: u64, text: string, a: u64, b: u64, c: u64): void {
+export function describe(
+  ref m: Compiler,
+  code: u64,
+  at: u64,
+  text: string,
+  a: u64,
+  b: u64,
+  c: u64,
+): void {
   addText(ref m, text);
   m.rejectCode = code;
   m.rejectAt = at;
@@ -62,21 +78,38 @@ export function describe(ref m: Compiler, code: u64, at: u64, text: string, a: u
 }
 
 // At the current token, which is the first argument.
-export function rejectToken(ref m: Compiler, code: u64, text: string, b: u64): void throws Rejected {
+export function rejectToken(
+  ref m: Compiler,
+  code: u64,
+  text: string,
+  b: u64,
+): void throws Rejected {
   const token: u64 = m.token;
   const at: u64 = m.tokens[token].at;
   try reject(ref m, code, at, text, token, b, 0);
 }
 
 // At a node. The first argument is the name it carries.
-export function rejectNode(ref m: Compiler, code: u64, node: Node, text: string, b: u64, c: u64): void throws Rejected {
+export function rejectNode(
+  ref m: Compiler,
+  code: u64,
+  node: Node,
+  text: string,
+  b: u64,
+  c: u64,
+): void throws Rejected {
   const at: u64 = node.at;
   const name: u64 = node.value;
   try reject(ref m, code, at, text, name, b, c);
 }
 
 // At the name of a function, which is the first argument.
-export function rejectFunction(ref m: Compiler, code: u64, f: Func, text: string): void throws Rejected {
+export function rejectFunction(
+  ref m: Compiler,
+  code: u64,
+  f: Func,
+  text: string,
+): void throws Rejected {
   const at: u64 = f.at;
   const name: u64 = f.name;
   try reject(ref m, code, at, text, name, 0, 0);
@@ -99,23 +132,51 @@ export function tokenAt(m: Compiler, at: u64): u64 {
 }
 
 // At a node. The first argument is its token: the program may have written a call in another way.
-export function rejectWritten(ref m: Compiler, code: u64, node: Node, text: string, b: u64, c: u64): void throws Rejected {
+export function rejectWritten(
+  ref m: Compiler,
+  code: u64,
+  node: Node,
+  text: string,
+  b: u64,
+  c: u64,
+): void throws Rejected {
   describeWritten(ref m, code, node, text, b, c);
   throw new Rejected();
 }
 
-export function describeWritten(ref m: Compiler, code: u64, node: Node, text: string, b: u64, c: u64): void {
+export function describeWritten(
+  ref m: Compiler,
+  code: u64,
+  node: Node,
+  text: string,
+  b: u64,
+  c: u64,
+): void {
   const at: u64 = node.at;
   const token: u64 = tokenAt(m, at);
   describe(ref m, code, at, text, token, b, c);
 }
 
 // The name of a field at this position was already used at the first one.
-export function rejectField(ref m: Compiler, at: u64, name: u64, first: u64, given: boolean): void throws Rejected {
+export function rejectField(
+  ref m: Compiler,
+  at: u64,
+  name: u64,
+  first: u64,
+  given: boolean,
+): void throws Rejected {
   m.relatedAt = first;
   m.relatedName = name;
   m.related = given ? RELATED_GIVEN : RELATED_DECLARED;
-  try reject(ref m, 202, at, given ? "%1n already has a value on line %2l" : "%1n is already declared on line %2l", name, first, 0);
+  try reject(
+    ref m,
+    202,
+    at,
+    given ? "%1n already has a value on line %2l" : "%1n is already declared on line %2l",
+    name,
+    first,
+    0,
+  );
 }
 
 // The name at this position is already taken by the symbol.

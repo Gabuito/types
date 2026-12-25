@@ -1,5 +1,97 @@
-import { arrayType, caseNamed, collectionOf, collectionType, fieldNamed, functionType, instanceOf, interfaceType, isCollection, isInterface, isLinear, isManaged, isNullable, isParameter, newType, typeRecord, withNull } from "./compound.ty";
-import { FAILED, FUNCTION_TYPE, KEYWORD, KW_ANY, KW_CASE, KW_ERROR, KW_EXPORT, KW_EXTENDS, KW_FUNCTION, KW_INTERFACE, KW_NULL, KW_NUMBER, KW_OWN, KW_READONLY, KW_REF, KW_STRING, KW_THROWS, KW_USES, KW_VOID, K_END, K_HEAD, K_NAME, K_STRING, K_TAIL, LIMITED_EFFECT, LIMITED_EQUAL, LIMITED_ERROR, LIMITED_FIELDS, LIMITED_JSON, LIMITED_NULLABLE, P_ARROW, P_ASSIGN, P_BAR, P_COLON, P_COMMA, P_DOT, P_GT, P_LBRACE, P_LBRACKET, P_LPAREN, P_LT, P_QUESTION, P_RBRACE, P_RBRACKET, P_RPAREN, P_SEMICOLON, P_SHR, READING, SY_TYPE, TR_INTERFACE, TR_LITERALS, TR_NAMED, TR_PARAMETER, TR_UNION, TY_ANYTHING, TY_BOOLEAN, TY_F64, TY_FILE_READER, TY_MANAGED, TY_OWN, TY_READONLY, TY_REF, TY_STRING, W_EFFECT, W_EQUAL, W_FILE_READER, W_JSON, W_KIND, W_LISTENER, W_MAP_TYPE, W_SET_TYPE, W_TYPE, W_UNDEFINED } from "./defs.ty";
+import {
+  arrayType,
+  caseNamed,
+  collectionOf,
+  collectionType,
+  fieldNamed,
+  functionType,
+  instanceOf,
+  interfaceType,
+  isCollection,
+  isInterface,
+  isLinear,
+  isManaged,
+  isNullable,
+  isParameter,
+  newType,
+  typeRecord,
+  withNull,
+} from "./compound.ty";
+import {
+  FAILED,
+  FUNCTION_TYPE,
+  KEYWORD,
+  KW_ANY,
+  KW_CASE,
+  KW_ERROR,
+  KW_EXPORT,
+  KW_EXTENDS,
+  KW_FUNCTION,
+  KW_INTERFACE,
+  KW_NULL,
+  KW_NUMBER,
+  KW_OWN,
+  KW_READONLY,
+  KW_REF,
+  KW_STRING,
+  KW_THROWS,
+  KW_USES,
+  KW_VOID,
+  K_END,
+  K_HEAD,
+  K_NAME,
+  K_STRING,
+  K_TAIL,
+  LIMITED_EFFECT,
+  LIMITED_EQUAL,
+  LIMITED_ERROR,
+  LIMITED_FIELDS,
+  LIMITED_JSON,
+  LIMITED_NULLABLE,
+  P_ARROW,
+  P_ASSIGN,
+  P_BAR,
+  P_COLON,
+  P_COMMA,
+  P_DOT,
+  P_GT,
+  P_LBRACE,
+  P_LBRACKET,
+  P_LPAREN,
+  P_LT,
+  P_QUESTION,
+  P_RBRACE,
+  P_RBRACKET,
+  P_RPAREN,
+  P_SEMICOLON,
+  P_SHR,
+  READING,
+  SY_TYPE,
+  TR_INTERFACE,
+  TR_LITERALS,
+  TR_NAMED,
+  TR_PARAMETER,
+  TR_UNION,
+  TY_ANYTHING,
+  TY_BOOLEAN,
+  TY_F64,
+  TY_FILE_READER,
+  TY_MANAGED,
+  TY_OWN,
+  TY_READONLY,
+  TY_REF,
+  TY_STRING,
+  W_EFFECT,
+  W_EQUAL,
+  W_FILE_READER,
+  W_JSON,
+  W_KIND,
+  W_LISTENER,
+  W_MAP_TYPE,
+  W_SET_TYPE,
+  W_TYPE,
+  W_UNDEFINED,
+} from "./defs.ty";
 import { isError } from "./errors.ty";
 import { joins } from "./format.ty";
 import { element } from "./generate.ty";
@@ -8,10 +100,46 @@ import { start } from "./main.ty";
 import { made } from "./members.ty";
 import { Limit, Rejected, describe, reject, rejectField, rejectToken } from "./memory.ty";
 import { plain, wordAt } from "./modules.ty";
-import { advance, declareGlobal, deeper, expect, memberName, parseParameter, parseThrows, parseUses, peek, peekNext, rejectExpected, syntaxError } from "./parser.ty";
-import { breakType, dismiss, failDeclaration, isBroken, isSuspect, keepRejection, startsAlone, suspectUnknown } from "./recover.ty";
+import {
+  advance,
+  declareGlobal,
+  deeper,
+  expect,
+  memberName,
+  parseParameter,
+  parseThrows,
+  parseUses,
+  peek,
+  peekNext,
+  rejectExpected,
+  syntaxError,
+} from "./parser.ty";
+import {
+  breakType,
+  dismiss,
+  failDeclaration,
+  isBroken,
+  isSuspect,
+  keepRejection,
+  startsAlone,
+  suspectUnknown,
+} from "./recover.ty";
 import { mendWord, suggestDeclared, typesHere } from "./repair.ty";
-import { Binding, Case, Compiler, Field, TypeList, TypeListEnds, TypeRecord, blankBinding, blankCase, blankField, blankFunc, blankTypeList, blankTypeListEnds } from "./shapes.ty";
+import {
+  Binding,
+  Case,
+  Compiler,
+  Field,
+  TypeList,
+  TypeListEnds,
+  TypeRecord,
+  blankBinding,
+  blankCase,
+  blankField,
+  blankFunc,
+  blankTypeList,
+  blankTypeListEnds,
+} from "./shapes.ty";
 
 // ================================================================ declarations and types
 // A type can be used before its declaration. Interfaces only need their record, which the first
@@ -47,7 +175,9 @@ export function survey(ref m: Compiler, s: ref readonly u8[]): void throws Limit
         m.token = next;
         const type: u64 = try interfaceType(ref m);
         typeRecord(m, type).arity = after === P_LT ? countParameters(m, next + 1) : 0;
-      } else if (wordAt(m, token) === W_TYPE && m.tokens[next].kind === K_NAME && startsDeclaration(before)) {
+      } else if (
+        wordAt(m, token) === W_TYPE && m.tokens[next].kind === K_NAME && startsDeclaration(before)
+      ) {
         where = IN_ALIAS;
         if (entry.declared === 0) {
           entry.declared = next;
@@ -73,14 +203,18 @@ export function survey(ref m: Compiler, s: ref readonly u8[]): void throws Limit
       const length: u64 = m.tokens[token].f64;
       const name: u64 = try intern(ref m, s, pos, length);
       literalNumber(ref m, name);
-    } else if (depth === 0 && (kind === P_SEMICOLON || (kind === P_LPAREN && where === IN_PARAMETERS))) {
+    } else if (
+      depth === 0 && (kind === P_SEMICOLON || (kind === P_LPAREN && where === IN_PARAMETERS))
+    ) {
       where = 0;
     }
     before = kind;
   }
   m.token = first;
   for (let token: u64 = first; token < m.last; token += 1) {
-    if (m.tokens[token].kind === K_STRING && m.tokens[token - 1].kind === KW_CASE && token !== first) {
+    if (
+      m.tokens[token].kind === K_STRING && m.tokens[token - 1].kind === KW_CASE && token !== first
+    ) {
       const pos: u64 = m.tokens[token].value;
       const length: u64 = m.tokens[token].f64;
       const name: u64 = try intern(ref m, s, pos, length);
@@ -163,14 +297,20 @@ export function closing(m: Compiler, first: u64): u64 {
 // The parenthesis here opens the parameters of a function type.
 export function opensParameters(m: Compiler, token: u64): boolean {
   const next: u64 = m.tokens[token + 1].kind;
-  return next === P_RPAREN || (next === KW_REF && m.tokens[token + 2].kind === K_NAME) || (next === K_NAME && m.tokens[token + 2].kind === P_COLON);
+  return next === P_RPAREN
+    || (next === KW_REF && m.tokens[token + 2].kind === K_NAME)
+    || (next === K_NAME && m.tokens[token + 2].kind === P_COLON);
 }
 
 const SKIP_DEPTH: u64 = 200;
 
 export function skipType(ref m: Compiler, first: u64, depth: u64): u64 {
   let token: u64 = first;
-  while (m.tokens[token].kind === KW_READONLY || m.tokens[token].kind === KW_OWN || m.tokens[token].kind === KW_REF) {
+  while (
+    m.tokens[token].kind === KW_READONLY
+    || m.tokens[token].kind === KW_OWN
+    || m.tokens[token].kind === KW_REF
+  ) {
     token += 1;
   }
   const kind: u64 = m.tokens[token].kind;
@@ -196,8 +336,16 @@ export function skipType(ref m: Compiler, first: u64, depth: u64): u64 {
     while (m.tokens[token].kind === KW_THROWS || m.tokens[token].kind === KW_USES) {
       const joins: u64 = m.tokens[token].kind === KW_THROWS ? P_BAR : P_COMMA;
       token += 1;
-      while (m.tokens[token].kind === K_NAME || m.tokens[token].kind === P_DOT || m.tokens[token].kind > KEYWORD || (m.tokens[token].kind === joins && m.tokens[token + 1].kind === K_NAME
-        && m.tokens[token + 2].kind === (joins === P_COMMA ? P_DOT : m.tokens[token + 2].kind))) {
+      while (
+        m.tokens[token].kind === K_NAME
+        || m.tokens[token].kind === P_DOT
+        || m.tokens[token].kind > KEYWORD
+        || (
+          m.tokens[token].kind === joins
+          && m.tokens[token + 1].kind === K_NAME
+          && m.tokens[token + 2].kind === (joins === P_COMMA ? P_DOT : m.tokens[token + 2].kind)
+        )
+      ) {
         if (m.tokens[token].kind === KW_USES) {
           break;
         }
@@ -230,7 +378,9 @@ export function skipType(ref m: Compiler, first: u64, depth: u64): u64 {
 export function skipArguments(ref m: Compiler, first: u64, depth: u64): u64 {
   let token: u64 = first;
   while (true) {
-    if (token === first || (m.tokens[token + 1].kind !== P_GT && m.tokens[token + 1].kind !== P_SHR)) {
+    if (
+      token === first || (m.tokens[token + 1].kind !== P_GT && m.tokens[token + 1].kind !== P_SHR)
+    ) {
       token = skipType(ref m, token + 1, depth);
     } else { // a comma at the end
       token += 1;
@@ -266,7 +416,12 @@ export function startsArguments(ref m: Compiler, ahead: u64): boolean {
 // ---------------------------------------------------------------- type parameters
 
 // Adds to a list of types.
-export function appendType(ref m: Compiler, ref list: TypeListEnds, type: u64, at: u64): void throws Limit {
+export function appendType(
+  ref m: Compiler,
+  ref list: TypeListEnds,
+  type: u64,
+  at: u64,
+): void throws Limit {
   const link = blankTypeList();
   link.type = type;
   link.at = at;
@@ -279,7 +434,10 @@ export function appendType(ref m: Compiler, ref list: TypeListEnds, type: u64, a
 }
 
 // < T, U extends Limit > as a list. The names stand for the parameters until release. Only a function can pass errors or effects on.
-export function parseTypeParameters(ref m: Compiler, ofFunction: boolean): TypeList | null throws Rejected | Limit {
+export function parseTypeParameters(
+  ref m: Compiler,
+  ofFunction: boolean,
+): TypeList | null throws Rejected | Limit {
   const list = blankTypeListEnds();
   while (list.first === null || peek(m) === P_COMMA) {
     advance(ref m);
@@ -338,12 +496,19 @@ function parseLimit(ref m: Compiler, type: u64): u64 throws Rejected | Limit {
     return LIMITED_ERROR;
   }
   const limited: u64 = kind !== K_NAME || (name < W_EQUAL || name > W_EFFECT) && name !== W_JSON ? 0
-    : name === W_JSON ? LIMITED_JSON : name === W_EFFECT ? LIMITED_EFFECT : name - W_EQUAL + LIMITED_EQUAL;
+    : name === W_JSON ? LIMITED_JSON
+    : name === W_EFFECT ? LIMITED_EFFECT
+    : name - W_EQUAL + LIMITED_EQUAL;
   if (limited === 0) {
     if (kind !== K_NAME && !isScalar(kind) && kind !== KW_STRING) {
       try syntaxError(ref m, "a limit");
     }
-    try rejectToken(ref m, 302, "%1k is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Json`, `Error`, `Effect` or fields, as in `{ id: u32 }`", 0);
+    try rejectToken(
+      ref m,
+      302,
+      "%1k is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Json`, `Error`, `Effect` or fields, as in `{ id: u32 }`",
+      0,
+    );
   }
   advance(ref m);
   return limited;
@@ -453,7 +618,15 @@ export function parseMembers(ref m: Compiler, type: u64): void throws Rejected |
     field.name = name;
     field.at = at;
     if (isError && name === W_KIND) {
-      try reject(ref m, 202, at, "%1n is already the name of what tells the errors apart", name, 0, 0);
+      try reject(
+        ref m,
+        202,
+        at,
+        "%1n is already the name of what tells the errors apart",
+        name,
+        0,
+        0,
+      );
     }
     const optional: boolean = peek(m) === P_QUESTION;
     if (optional && !isError) {
@@ -465,8 +638,14 @@ export function parseMembers(ref m: Compiler, type: u64): void throws Rejected |
     if (peek(m) === K_STRING && !isError) {
       if (!field.isReadonly || optional) {
         m.token = start;
-        try rejectToken(ref m, 314, optional ? "%1k has a text as its type, so it cannot be optional"
-          : "%1k has a text as its type, so it must be `readonly`", 0);
+        try rejectToken(
+          ref m,
+          314,
+          optional
+            ? "%1k has a text as its type, so it cannot be optional"
+            : "%1k has a text as its type, so it must be `readonly`",
+          0,
+        );
       }
       const text: u64 = m.tokens[first].flag >> 8;
       const literal: u64 = try singleLiteral(ref m, text);
@@ -481,7 +660,12 @@ export function parseMembers(ref m: Compiler, type: u64): void throws Rejected |
       if (optional) {
         if (isNullable(fieldType)) {
           m.token = first;
-          try rejectToken(ref m, 302, "an optional field already accepts `null`, so its type cannot say it", 0);
+          try rejectToken(
+            ref m,
+            302,
+            "an optional field already accepts `null`, so its type cannot say it",
+            0,
+          );
         }
         fieldType = try nullableAt(ref m, fieldType, first);
       }
@@ -503,7 +687,8 @@ export function parseMembers(ref m: Compiler, type: u64): void throws Rejected |
   advance(ref m);
 }
 
-export const NULL_TWICE: string = "%1t extends `Nullable`, so it may already include `null`, and adding it would mix the two";
+export const NULL_TWICE: string =
+  "%1t extends `Nullable`, so it may already include `null`, and adding it would mix the two";
 
 // T | null, written at a token. A type parameter with the limit Nullable cannot have it.
 function nullableAt(ref m: Compiler, type: u64, token: u64): u64 throws Rejected {
@@ -567,14 +752,21 @@ function readDeclaration(ref m: Compiler): void throws Rejected | Limit {
   if (peek(m) === K_STRING || (peek(m) === P_BAR && peekNext(m) === K_STRING)) {
     type = try declaredType(ref m, start, type, TR_LITERALS);
     try parseLiterals(ref m, type);
-  } else if (peek(m) === P_BAR || peek(m) === P_LBRACE || (next !== 0 && m.tokens[next].kind === P_BAR)) {
+  } else if (
+    peek(m) === P_BAR || peek(m) === P_LBRACE || (next !== 0 && m.tokens[next].kind === P_BAR)
+  ) {
     type = try declaredType(ref m, start, type, TR_UNION);
     try parseUnion(ref m, type);
   } else {
     const other: u64 = try parseType(ref m);
     if (isLinear(other)) {
       m.token = first;
-      try rejectToken(ref m, 302, "found %1k, but only a parameter or variable can be `own` or `ref`", 0);
+      try rejectToken(
+        ref m,
+        302,
+        "found %1k, but only a parameter or variable can be `own` or `ref`",
+        0,
+      );
     }
     if (generic) {
       typeRecord(m, type).alias = other;
@@ -602,7 +794,14 @@ function declaredType(ref m: Compiler, start: u64, known: u64, kind: u64): u64 t
 }
 
 // Adds a case at the end. Returns it.
-export function appendCase(ref m: Compiler, ref record: TypeRecord, ref last: Case | null, name: u64, type: u64, at: u64): Case throws Limit {
+export function appendCase(
+  ref m: Compiler,
+  ref record: TypeRecord,
+  ref last: Case | null,
+  name: u64,
+  type: u64,
+  at: u64,
+): Case throws Limit {
   const added = blankCase();
   added.name = name;
   added.type = type;
@@ -647,8 +846,12 @@ function parseLiterals(ref m: Compiler, type: u64): void throws Rejected | Limit
 export function singleLiteral(ref m: Compiler, name: u64): u64 throws Limit {
   for (let i: u64 = u64(m.types.length) - 1; i > 0; i--) {
     const other = m.types[i];
-    if (other.kind === TR_LITERALS && other.name === 0 && other.count === 1
-      && other.cases!.name === name) {
+    if (
+      other.kind === TR_LITERALS
+      && other.name === 0
+      && other.count === 1
+      && other.cases!.name === name
+    ) {
       return i * TY_MANAGED;
     }
   }
@@ -680,7 +883,9 @@ function parseUnion(ref m: Compiler, type: u64): void throws Rejected | Limit {
       made.first = first;
       made.last = m.token;
     } else {
-      if (peek(m) !== K_NAME && peek(m) !== KW_NULL && peek(m) !== KW_STRING && !isScalar(peek(m))) {
+      if (
+        peek(m) !== K_NAME && peek(m) !== KW_NULL && peek(m) !== KW_STRING && !isScalar(peek(m))
+      ) {
         try syntaxError(ref m, "an interface or `{`");
       }
       if (peek(m) === K_NAME) {
@@ -688,7 +893,12 @@ function parseUnion(ref m: Compiler, type: u64): void throws Rejected | Limit {
       }
       if (inner === 0 || !isInterface(m, inner) || (peek(m) !== P_BAR && peek(m) !== P_SEMICOLON)) {
         m.token = first;
-        try rejectToken(ref m, 314, "%1k cannot be a case of a union: only interfaces and objects written here can", 0);
+        try rejectToken(
+          ref m,
+          314,
+          "%1k cannot be a case of a union: only interfaces and objects written here can",
+          0,
+        );
       }
     }
     last = try appendCase(ref m, ref record, ref last, 0, inner, at);
@@ -716,7 +926,18 @@ export function parseType(ref m: Compiler): u64 throws Rejected | Limit {
     return try parseMaybeNull(ref m);
   }
   advance(ref m);
-  if (peek(m) === K_NAME && (mode !== TY_READONLY || (m.styling && m.tokens[m.token].value >= W_FILE_READER && m.tokens[m.token].value <= W_LISTENER) || resourceNamed(m, m.tokens[m.token].value) !== 0)) {
+  if (
+    peek(m) === K_NAME
+    && (
+      mode !== TY_READONLY
+      || (
+        m.styling
+        && m.tokens[m.token].value >= W_FILE_READER
+        && m.tokens[m.token].value <= W_LISTENER
+      )
+      || resourceNamed(m, m.tokens[m.token].value) !== 0
+    )
+  ) {
     return try parseResource(ref m, mode);
   }
   const element: u64 = try parseScalar(ref m);
@@ -733,7 +954,11 @@ function isDeclaredLater(m: Compiler, token: u64): boolean {
   }
   for (let i: u64 = token; m.tokens[i].kind !== K_END; i++) {
     const before: u64 = m.tokens[i].kind;
-    if (m.tokens[i + 1].kind === K_NAME && wordAt(m, i + 1) === word && (before === KW_INTERFACE || (before === K_NAME && wordAt(m, i) === W_TYPE))) {
+    if (
+      m.tokens[i + 1].kind === K_NAME
+      && wordAt(m, i + 1) === word
+      && (before === KW_INTERFACE || (before === K_NAME && wordAt(m, i) === W_TYPE))
+    ) {
       return true;
     }
   }
@@ -745,8 +970,17 @@ export function describeUnknown(ref m: Compiler, token: u64, file: u64): void {
   if (!isAbsence) {
     suggestDeclared(ref m, token, typesHere(m, file), "interface type");
   }
-  describe(ref m, 201, m.tokens[token].at, isAbsence ? "%1k does not exist in Types: write `T | null` for a value that can be missing, or `void` for a function without a result"
-    : "%1k is not declared", token, 0, 0);
+  describe(
+    ref m,
+    201,
+    m.tokens[token].at,
+    isAbsence
+      ? "%1k does not exist in Types: write `T | null` for a value that can be missing, or `void` for a function without a result"
+      : "%1k is not declared",
+    token,
+    0,
+    0,
+  );
 }
 
 // The name at this token is of a type that nothing declares.
@@ -776,7 +1010,11 @@ function parseResource(ref m: Compiler, mode: u64): u64 throws Rejected | Limit 
   if (resource === 0) {
     const type: u64 = try parseNamed(ref m); // it may not exist at all
     m.token = token;
-    const isNew: boolean = isManaged(type) && !isNullable(type) && typeRecord(m, type).kind === TR_INTERFACE && !typeRecord(m, type).declared;
+    const isNew: boolean =
+      isManaged(type)
+      && !isNullable(type)
+      && typeRecord(m, type).kind === TR_INTERFACE
+      && !typeRecord(m, type).declared;
     if (isNew && !isBroken(m, type) && !isDeclaredLater(m, token)) {
       tellUnknown(ref m, token, type);
     }
@@ -786,7 +1024,12 @@ function parseResource(ref m: Compiler, mode: u64): u64 throws Rejected | Limit 
     try rejectOwned(ref m, token);
   }
   if (mode === TY_READONLY) {
-    try rejectToken(ref m, 302, "%1k cannot be `ref readonly`, because to read from it already changes it: use `ref`", 0);
+    try rejectToken(
+      ref m,
+      302,
+      "%1k cannot be `ref readonly`, because to read from it already changes it: use `ref`",
+      0,
+    );
   }
   advance(ref m);
   return mode | resource;
@@ -796,15 +1039,28 @@ function parseResource(ref m: Compiler, mode: u64): u64 throws Rejected | Limit 
 function rejectOwned(ref m: Compiler, token: u64): void throws Rejected {
   const at: u64 = m.tokens[token].at;
   const name: u64 = m.tokens[token].value;
-  try reject(ref m, 302, at, m.tokens[token - 1].kind === KW_OWN
-    ? "%1k cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can"
-    : "%1k cannot come after `ref` here: `ref` goes before the name of the parameter, as in `ref x: %2m`", token, name, 0);
+  try reject(
+    ref m,
+    302,
+    at,
+    m.tokens[token - 1].kind === KW_OWN
+      ? "%1k cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can"
+      : "%1k cannot come after `ref` here: `ref` goes before the name of the parameter, as in `ref x: %2m`",
+    token,
+    name,
+    0,
+  );
 }
 
 // What this name is if it is one of the types that std has with a single owner, or 0.
 export function resourceNamed(m: Compiler, name: u64): u64 {
   const base: u64 = plain(m, name);
-  if (base < W_FILE_READER || base > W_LISTENER || base === name || !m.modules[m.names[name].module].isStandard) {
+  if (
+    base < W_FILE_READER
+    || base > W_LISTENER
+    || base === name
+    || !m.modules[m.names[name].module].isStandard
+  ) {
     return 0;
   }
   return base - W_FILE_READER + TY_FILE_READER;
@@ -872,7 +1128,12 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
   const at: u64 = m.tokens[token].at;
   const entry = m.names[name];
   if (!m.inLibrary && resourceNamed(m, name) !== 0) {
-    try rejectToken(ref m, 302, "%1k has a single owner: it must come after `own` or `ref`, in a `const` or a parameter", 0);
+    try rejectToken(
+      ref m,
+      302,
+      "%1k has a single owner: it must come after `own` or `ref`, in a `const` or a parameter",
+      0,
+    );
   }
   if (entry.declared === READING && entry.type === 0) {
     try rejectToken(ref m, 318, "%1k is another name for a type that contains %1k itself", 0);
@@ -942,8 +1203,14 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
   if (stands(m, type, LIMITED_ERROR) || stands(m, type, LIMITED_EFFECT)) {
     const errors: boolean = stands(m, type, LIMITED_ERROR);
     m.token = token;
-    try rejectToken(ref m, 302, errors ? "%1k stands for errors, so it can only come after `throws`"
-      : "%1k stands for effects, so it can only come after `uses`", 0);
+    try rejectToken(
+      ref m,
+      302,
+      errors
+        ? "%1k stands for errors, so it can only come after `throws`"
+        : "%1k stands for effects, so it can only come after `uses`",
+      0,
+    );
   }
   const arity: u64 = typeRecord(m, type).arity;
   if (arity === 0 && peek(m) !== P_LT) {
@@ -994,7 +1261,10 @@ function bindingOf(m: Compiler, name: u64): Binding | null {
 }
 
 // < types > into a list, and how many there are. 0 without the <.
-export function parseTypeArguments(ref m: Compiler, ref list: TypeListEnds): u64 throws Rejected | Limit {
+export function parseTypeArguments(
+  ref m: Compiler,
+  ref list: TypeListEnds,
+): u64 throws Rejected | Limit {
   let count: u64 = 0;
   if (peek(m) !== P_LT) {
     return 0;
@@ -1023,7 +1293,12 @@ export function parseTypeArguments(ref m: Compiler, ref list: TypeListEnds): u64
   return count;
 }
 
-export function countTypes(ref m: Compiler, token: u64, found: u64, expected: u64): void throws Rejected {
+export function countTypes(
+  ref m: Compiler,
+  token: u64,
+  found: u64,
+  expected: u64,
+): void throws Rejected {
   if (found !== expected) {
     const at: u64 = m.tokens[token].at;
     const before: u64 = m.tokens[token - 1].kind;
@@ -1031,8 +1306,17 @@ export function countTypes(ref m: Compiler, token: u64, found: u64, expected: u6
       try rejectOwned(ref m, token);
     }
     m.blamed = expected === 0 ? m.tokens[token].value : 0;
-    try reject(ref m, 305, at, expected === 0 ? "%1k takes no types" : expected === 1 ? "%1k takes 1 type, found %3d"
-      : "%1k takes %2d types, found %3d", token, expected, found);
+    try reject(
+      ref m,
+      305,
+      at,
+      expected === 0 ? "%1k takes no types"
+        : expected === 1 ? "%1k takes 1 type, found %3d"
+        : "%1k takes %2d types, found %3d",
+      token,
+      expected,
+      found,
+    );
   }
 }
 
@@ -1062,7 +1346,12 @@ function parseFunctionType(ref m: Compiler): u64 throws Rejected | Limit {
     const result: u64 = try parseType(ref m);
     if (isLinear(result)) {
       m.token = first;
-      try rejectToken(ref m, 302, "found %1k, but a function kept as a value cannot return %2t", result);
+      try rejectToken(
+        ref m,
+        302,
+        "found %1k, but a function kept as a value cannot return %2t",
+        result,
+      );
     }
     f.result = result;
   }

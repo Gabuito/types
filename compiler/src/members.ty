@@ -1,20 +1,281 @@
 import { caseOfObject, checkCaseField, isTag } from "./cases.ty";
-import { checkArguments, checkAs, checkBase, checkExpression, checkPair, convertTo, find, firstToken, hasFields, hostFunction, hostParameter, isInteger, isNumber, isUnsigned, mismatch, newLocal, rejectCount, rejectNull, rejectReadOnly, unexpected, unlike, untyped } from "./check.ty";
+import {
+  checkArguments,
+  checkAs,
+  checkBase,
+  checkExpression,
+  checkPair,
+  convertTo,
+  find,
+  firstToken,
+  hasFields,
+  hostFunction,
+  hostParameter,
+  isInteger,
+  isNumber,
+  isUnsigned,
+  mismatch,
+  newLocal,
+  rejectCount,
+  rejectNull,
+  rejectReadOnly,
+  unexpected,
+  unlike,
+  untyped,
+} from "./check.ty";
 import { checkCollectionMethod, checkSize } from "./collections.ty";
-import { arrayType, elementOf, fieldNamed, fits, isArray, isCollection, isInterface, isLinear, isLiterals, isNullable, isResource, isUnion, limitOf, nullBits, typeRecord, withNull, withoutNull } from "./compound.ty";
-import { CALL_MADE, ERROR_READ, E_ARRAY, E_ATMOST, E_BINARY, E_CALL, E_CHOOSE, E_CONCAT, E_FIELD, E_INDEX, E_INT, E_LAMBDA, E_LENGTH, E_LET, E_MATH, E_NAME, E_POP, E_PUSH, E_STRING, KEYWORD, KW_FALSE, KW_NUMBER, KW_TRUE, K_FLOAT, K_HEAD, K_NAME, LIMITED_NULLABLE, L_ADD, L_APPEND, L_ARGS, L_CALL, L_CALL_LONG, L_COMPARE, L_COMPARE_FLOAT, L_COPY, L_ENVIRONMENT, L_EXHAUSTED, L_FAILURE, L_FIND, L_FROM_BITS, L_HASH_NUMBER, L_HASH_TEXT, L_IMPORTED, L_INCLUDES, L_INDEX_OF, L_INDEX_OF_FLOAT, L_INDEX_OF_NUMBER, L_INDEX_OF_TEXT, L_INPUT_FILL, L_INPUT_LINE, L_INPUT_TAKE, L_JOIN, L_KEYS, L_KEY_BITS, L_MAP, L_MAP_GET, L_MAP_KEYS, L_MISUSE, L_MULTIPLY, L_MULTIPLY_HIGH, L_NO_RANDOM, L_PAD_START, L_PARSE_F64, L_PARSE_I8, L_PARSE_USIZE, L_PLACE, L_PLAIN, L_POWER, L_PUT, L_READER_LINE, L_READER_READ, L_READ_ALL, L_REFILL, L_REPEAT, L_REPLACE_ALL, L_REPORT, L_REVERSE, L_SAME, L_SET_ADD, L_SET_OF, L_SET_OF_FLOATS, L_SHIFT, L_SLICE, L_SLICE_ARRAY, L_SORT_BY, L_SORT_NUMBERS, L_SORT_TEXTS, L_SPLIT, L_STARTS_WITH, L_TABLE, L_TEXT, L_TEXT_FLOAT, L_TEXT_OF, L_TEXT_SIGNED, L_TEXT_UNSIGNED, L_TO_FIXED, L_TRIM, L_UNKEYS, L_VALUE_AT, L_WALK, L_WINDOWS, L_WORD, L_WRITER_FLUSH, L_WRITER_SYNC, L_WRITER_WRITE, NONE, OP_NE, P_CHAIN, P_DOT, P_LBRACE, P_SPREAD, REPAIR_MARK, REPAIR_NAME, REPAIR_WORD, SY_LOCAL, S_EXPRESSION, S_FIELD, TY_ANYTHING, TY_BOOLEAN, TY_ELEMENT, TY_EXIT, TY_F64, TY_FILE_READER, TY_FILE_WRITER, TY_I64, TY_I8, TY_READONLY, TY_STRING, TY_U64, TY_U8, TY_USIZE, TY_VOID, USES_IN, W_ABS, W_ADD, W_ARGS, W_BITS_OF, W_COMPARE, W_ENDS_WITH, W_FILL, W_FIND, W_FLUSH, W_GET, W_INCLUDES, W_INDEX_OF, W_JOIN, W_KIND, W_LENGTH, W_MAP, W_MAP_TYPE, W_MATH, W_MAX, W_MIN, W_OF, W_PAD_END, W_PAD_START, W_PARSE, W_POP, W_PRINT, W_PROTOTYPE, W_PUSH, W_READ, W_READ_ALL, W_READ_LINE, W_REDUCE, W_REPEAT, W_REPLACE_ALL, W_REVERSE, W_SET_TYPE, W_SHIFT, W_SIZE, W_SLICE, W_SORT, W_SPLICE, W_SPLIT, W_SQRT, W_STARTS_WITH, W_SYNC, W_TEXT_OF, W_TO_FIXED, W_TO_LOWER_CASE, W_TO_UPPER_CASE, W_TRIM, W_VALUES, W_WRITE, W_WRITE_ERROR, W_WRITE_TEXT } from "./defs.ty";
+import {
+  arrayType,
+  elementOf,
+  fieldNamed,
+  fits,
+  isArray,
+  isCollection,
+  isInterface,
+  isLinear,
+  isLiterals,
+  isNullable,
+  isResource,
+  isUnion,
+  limitOf,
+  nullBits,
+  typeRecord,
+  withNull,
+  withoutNull,
+} from "./compound.ty";
+import {
+  CALL_MADE,
+  ERROR_READ,
+  E_ARRAY,
+  E_ATMOST,
+  E_BINARY,
+  E_CALL,
+  E_CHOOSE,
+  E_CONCAT,
+  E_FIELD,
+  E_INDEX,
+  E_INT,
+  E_LAMBDA,
+  E_LENGTH,
+  E_LET,
+  E_MATH,
+  E_NAME,
+  E_POP,
+  E_PUSH,
+  E_STRING,
+  KEYWORD,
+  KW_FALSE,
+  KW_NUMBER,
+  KW_TRUE,
+  K_FLOAT,
+  K_HEAD,
+  K_NAME,
+  LIMITED_NULLABLE,
+  L_ADD,
+  L_APPEND,
+  L_ARGS,
+  L_CALL,
+  L_CALL_LONG,
+  L_COMPARE,
+  L_COMPARE_FLOAT,
+  L_COPY,
+  L_ENVIRONMENT,
+  L_EXHAUSTED,
+  L_FAILURE,
+  L_FIND,
+  L_FROM_BITS,
+  L_HASH_NUMBER,
+  L_HASH_TEXT,
+  L_IMPORTED,
+  L_INCLUDES,
+  L_INDEX_OF,
+  L_INDEX_OF_FLOAT,
+  L_INDEX_OF_NUMBER,
+  L_INDEX_OF_TEXT,
+  L_INPUT_FILL,
+  L_INPUT_LINE,
+  L_INPUT_TAKE,
+  L_JOIN,
+  L_KEYS,
+  L_KEY_BITS,
+  L_MAP,
+  L_MAP_GET,
+  L_MAP_KEYS,
+  L_MISUSE,
+  L_MULTIPLY,
+  L_MULTIPLY_HIGH,
+  L_NO_RANDOM,
+  L_PAD_START,
+  L_PARSE_F64,
+  L_PARSE_I8,
+  L_PARSE_USIZE,
+  L_PLACE,
+  L_PLAIN,
+  L_POWER,
+  L_PUT,
+  L_READER_LINE,
+  L_READER_READ,
+  L_READ_ALL,
+  L_REFILL,
+  L_REPEAT,
+  L_REPLACE_ALL,
+  L_REPORT,
+  L_REVERSE,
+  L_SAME,
+  L_SET_ADD,
+  L_SET_OF,
+  L_SET_OF_FLOATS,
+  L_SHIFT,
+  L_SLICE,
+  L_SLICE_ARRAY,
+  L_SORT_BY,
+  L_SORT_NUMBERS,
+  L_SORT_TEXTS,
+  L_SPLIT,
+  L_STARTS_WITH,
+  L_TABLE,
+  L_TEXT,
+  L_TEXT_FLOAT,
+  L_TEXT_OF,
+  L_TEXT_SIGNED,
+  L_TEXT_UNSIGNED,
+  L_TO_FIXED,
+  L_TRIM,
+  L_UNKEYS,
+  L_VALUE_AT,
+  L_WALK,
+  L_WINDOWS,
+  L_WORD,
+  L_WRITER_FLUSH,
+  L_WRITER_SYNC,
+  L_WRITER_WRITE,
+  NONE,
+  OP_NE,
+  P_CHAIN,
+  P_DOT,
+  P_LBRACE,
+  P_SPREAD,
+  REPAIR_MARK,
+  REPAIR_NAME,
+  REPAIR_WORD,
+  SY_LOCAL,
+  S_EXPRESSION,
+  S_FIELD,
+  TY_ANYTHING,
+  TY_BOOLEAN,
+  TY_ELEMENT,
+  TY_EXIT,
+  TY_F64,
+  TY_FILE_READER,
+  TY_FILE_WRITER,
+  TY_I64,
+  TY_I8,
+  TY_READONLY,
+  TY_STRING,
+  TY_U64,
+  TY_U8,
+  TY_USIZE,
+  TY_VOID,
+  USES_IN,
+  W_ABS,
+  W_ADD,
+  W_ARGS,
+  W_BITS_OF,
+  W_COMPARE,
+  W_ENDS_WITH,
+  W_FILL,
+  W_FIND,
+  W_FLUSH,
+  W_GET,
+  W_INCLUDES,
+  W_INDEX_OF,
+  W_JOIN,
+  W_KIND,
+  W_LENGTH,
+  W_MAP,
+  W_MAP_TYPE,
+  W_MATH,
+  W_MAX,
+  W_MIN,
+  W_OF,
+  W_PAD_END,
+  W_PAD_START,
+  W_PARSE,
+  W_POP,
+  W_PRINT,
+  W_PROTOTYPE,
+  W_PUSH,
+  W_READ,
+  W_READ_ALL,
+  W_READ_LINE,
+  W_REDUCE,
+  W_REPEAT,
+  W_REPLACE_ALL,
+  W_REVERSE,
+  W_SET_TYPE,
+  W_SHIFT,
+  W_SIZE,
+  W_SLICE,
+  W_SORT,
+  W_SPLICE,
+  W_SPLIT,
+  W_SQRT,
+  W_STARTS_WITH,
+  W_SYNC,
+  W_TEXT_OF,
+  W_TO_FIXED,
+  W_TO_LOWER_CASE,
+  W_TO_UPPER_CASE,
+  W_TRIM,
+  W_VALUES,
+  W_WRITE,
+  W_WRITE_ERROR,
+  W_WRITE_TEXT,
+} from "./defs.ty";
 import { checkHidden, isError } from "./errors.ty";
 import { changes, stores } from "./facts.ty";
 import { element, shift, sizeShift } from "./generate.ty";
-import { dependsOnContext, hasEquality, hasOrder, instance, isNumeric, keep, methodGeneric, missing } from "./generic.ty";
+import {
+  dependsOnContext,
+  hasEquality,
+  hasOrder,
+  instance,
+  isNumeric,
+  keep,
+  methodGeneric,
+  missing,
+} from "./generic.ty";
 import { copied } from "./json.ty";
 import { checkApply } from "./lambda.ty";
 import { start } from "./main.ty";
-import { Limit, Rejected, become, globalSymbol, reject, rejectField, rejectNode, tokenAt } from "./memory.ty";
+import {
+  Limit,
+  Rejected,
+  become,
+  globalSymbol,
+  reject,
+  rejectField,
+  rejectNode,
+  tokenAt,
+} from "./memory.ty";
 import { plain, valueName, wordAt } from "./modules.ty";
 import { append, newNode } from "./parser.ty";
 import { NO_PROTOTYPE, mathHere, membersOf, suggest } from "./repair.ty";
-import { Call, Case, Compiler, Field, Func, Node, Symbol, blankCall, blankNode, blankTypeListEnds, calleeOf, fieldOf, symbolOf } from "./shapes.ty";
+import {
+  Call,
+  Case,
+  Compiler,
+  Field,
+  Func,
+  Node,
+  Symbol,
+  blankCall,
+  blankNode,
+  blankTypeListEnds,
+  calleeOf,
+  fieldOf,
+  symbolOf,
+} from "./shapes.ty";
 import { appendType, literalOf } from "./types.ty";
 
 // ================================================================ members
@@ -163,8 +424,12 @@ export function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | 
     try rejectNode(ref m, 311, n, "`Math` has no field %1n", 0, 0);
   }
   const symbol = a.kind === E_NAME ? find(m, a.value) : null;
-  if (name === W_LENGTH && symbol !== null && symbol.kind === SY_LOCAL
-    && (isLinear(symbol.type) || symbol.type < TY_STRING)) {
+  if (
+    name === W_LENGTH
+    && symbol !== null
+    && symbol.kind === SY_LOCAL
+    && (isLinear(symbol.type) || symbol.type < TY_STRING)
+  ) {
     try checkBase(ref m, ref a);
     n.kind = E_LENGTH;
     return TY_USIZE;
@@ -183,7 +448,14 @@ export function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | 
     return TY_USIZE;
   }
   if (isLinear(type)) {
-    try unexpected(ref m, a, type, isResource(type) ? "found %1t, which only has methods" : "found %1t, whose only field is `length`");
+    try unexpected(
+      ref m,
+      a,
+      type,
+      isResource(type)
+        ? "found %1t, which only has methods"
+        : "found %1t, whose only field is `length`",
+    );
   }
   if (isUnion(m, type)) {
     return try checkCaseField(ref m, ref n, type);
@@ -194,7 +466,14 @@ export function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | 
   const field = hasFields(m, type) ? fieldNamed(m, type, name) : null;
   if (field === null) {
     if (isMethodOf(m, type, name)) {
-      try rejectNode(ref m, 302, n, "%1n is a method, so it cannot be kept as a value: write a literal that calls it", 0, 0);
+      try rejectNode(
+        ref m,
+        302,
+        n,
+        "%1n is a method, so it cannot be kept as a value: write a literal that calls it",
+        0,
+        0,
+      );
     }
     if (plain(m, name) === W_PROTOTYPE) {
       try rejectNode(ref m, 311, n, NO_PROTOTYPE, 0, 0);
@@ -206,7 +485,11 @@ export function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | 
   return field!.type;
 }
 
-export function checkObject(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {
+export function checkObject(
+  ref m: Compiler,
+  ref n: Node,
+  wanted: u64,
+): u64 throws Rejected | Limit {
   const spread = n.second;
   let type: u64 = withoutNull(wanted);
   let hidden: Symbol | null = null;
@@ -216,7 +499,14 @@ export function checkObject(ref m: Compiler, ref n: Node, wanted: u64): u64 thro
     hidden.value = spread;
   } else {
     if (wanted === 0) {
-      try rejectNode(ref m, 304, n, "nothing here tells the type of this object: declare it, as in `const x: T = ...`", 0, 0);
+      try rejectNode(
+        ref m,
+        304,
+        n,
+        "nothing here tells the type of this object: declare it, as in `const x: T = ...`",
+        0,
+        0,
+      );
     }
     if (isLinear(wanted) || (!isInterface(m, type) && !isUnion(m, type))) {
       try unlike(ref m, n, wanted, "found an object, expected %1t");
@@ -236,7 +526,14 @@ export function checkObject(ref m: Compiler, ref n: Node, wanted: u64): u64 thro
       try rejectNode(ref m, 311, part, "%2t has no field %1n", type, 0);
     }
     if (spread !== null && isTag(m, field!.type)) {
-      try rejectNode(ref m, 203, part, "%1n tells the case of the object, so it cannot be another than that of what comes after `...`", 0, 0);
+      try rejectNode(
+        ref m,
+        203,
+        part,
+        "%1n tells the case of the object, so it cannot be another than that of what comes after `...`",
+        0,
+        0,
+      );
     }
     for (let other: Node | null = n.first; other !== part; other = other!.next) {
       if (fieldOf(other!) === field) {
@@ -317,7 +614,12 @@ function checkSpread(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reje
   const context: u64 = isLinear(wanted) ? 0 : withoutNull(wanted);
   const found: u64 = try checkExpression(ref m, ref spread, context);
   if (!isLinear(found) && isUnion(m, found)) {
-    try unexpected(ref m, spread, found, "this is %1t, and copying its fields needs a single case still possible: compare the tag first");
+    try unexpected(
+      ref m,
+      spread,
+      found,
+      "this is %1t, and copying its fields needs a single case still possible: compare the tag first",
+    );
   }
   if (isLinear(found) || !isInterface(m, found)) {
     try unexpected(ref m, spread, found, "found %1t, but only an object can come after `...` here");
@@ -346,7 +648,14 @@ export function checkArray(ref m: Compiler, ref n: Node, wanted: u64): u64 throw
       typed = typed.next;
     }
     if (typed === null) {
-      try rejectNode(ref m, 304, n, "nothing here tells the type of this array: declare it, as in `const x: u32[] = ...`", 0, 0);
+      try rejectNode(
+        ref m,
+        304,
+        n,
+        "nothing here tells the type of this array: declare it, as in `const x: u32[] = ...`",
+        0,
+        0,
+      );
     }
     const value = typed!.first!;
     element = try checkExpression(ref m, ref value, 0);
@@ -385,13 +694,23 @@ export function checkArray(ref m: Compiler, ref n: Node, wanted: u64): u64 throw
 // The type of the elements of what comes after ... in an array.
 function spreadElement(ref m: Compiler, value: Node | null, type: u64): u64 throws Rejected {
   if (isLinear(type) || !isArray(m, type)) {
-    try unexpected(ref m, value, type, "found %1t, but only an array that grows can come after `...` here");
+    try unexpected(
+      ref m,
+      value,
+      type,
+      "found %1t, but only an array that grows can come after `...` here",
+    );
   }
   return elementOf(m, type);
 }
 
 // [...a, x, ...b] becomes #append(#append([...], a), [x]) and so on, in the order of the source.
-function joinArrays(ref m: Compiler, ref n: Node, element: u64, type: u64): void throws Rejected | Limit {
+function joinArrays(
+  ref m: Compiler,
+  ref n: Node,
+  element: u64,
+  type: u64,
+): void throws Rejected | Limit {
   let part: Node | null = n.first;
   let whole: Node | null = try madeArray(ref m, n, type);
   part = takeValues(ref m, ref whole, ref part);
@@ -521,7 +840,14 @@ export function countList(m: Compiler, first: Node | null): u64 {
 
 // The arguments of a method: a and b are the types of the first two, and only the last can be
 // missing. None is marked with ref.
-function checkValues(ref m: Compiler, ref n: Node, least: u64, most: u64, a: u64, b: u64): void throws Rejected | Limit {
+function checkValues(
+  ref m: Compiler,
+  ref n: Node,
+  least: u64,
+  most: u64,
+  a: u64,
+  b: u64,
+): void throws Rejected | Limit {
   const first = n.second;
   const name: u64 = n.value;
   const count: u64 = countList(m, first);
@@ -548,7 +874,13 @@ export function checkUnmarked(ref m: Compiler, argument: Node, callee: u64): voi
     const mark: u64 = argument.mark;
     m.repair = REPAIR_WORD;
     m.repairRemove = m.tokens[mark].len;
-    try rejectArgument(ref m, 418, argument, callee, "%2n does not change %1n, so the call must not say `ref`");
+    try rejectArgument(
+      ref m,
+      418,
+      argument,
+      callee,
+      "%2n does not change %1n, so the call must not say `ref`",
+    );
   }
 }
 
@@ -562,27 +894,53 @@ export function checkMarked(ref m: Compiler, argument: Node, callee: u64): void 
   if (kind === E_NAME && first !== last) { // the mark does not go before parentheses
     m.repair = REPAIR_NAME;
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
-  } else if ((kind === E_NAME || kind === E_FIELD || kind === E_INDEX) && m.tokens[first].kind === K_NAME) {
+  } else if (
+    (kind === E_NAME || kind === E_FIELD || kind === E_INDEX) && m.tokens[first].kind === K_NAME
+  ) {
     m.repair = REPAIR_MARK;
   }
-  try rejectArgument(ref m, 417, argument, callee, "%2n may change %1n, so the call must say `ref`");
+  try rejectArgument(
+    ref m,
+    417,
+    argument,
+    callee,
+    "%2n may change %1n, so the call must say `ref`",
+  );
 }
 
 // At the first token of the argument. The text gets the name of its variable and that of the
 // function.
-function rejectArgument(ref m: Compiler, code: u64, argument: Node, callee: u64, text: string): void throws Rejected {
+function rejectArgument(
+  ref m: Compiler,
+  code: u64,
+  argument: Node,
+  callee: u64,
+  text: string,
+): void throws Rejected {
   const at: u64 = m.tokens[argument.mark].at;
   const value = argument.first!;
   const kind: u64 = value.kind;
   const first = firstToken(m, value)!;
   if (first.kind !== E_NAME || (kind !== E_NAME && kind !== E_FIELD && kind !== E_INDEX)) {
-    try reject(ref m, code, at, "%2n may change this argument, so it must be `ref` and a variable, a field or an element", 0, callee, 0);
+    try reject(
+      ref m,
+      code,
+      at,
+      "%2n may change this argument, so it must be `ref` and a variable, a field or an element",
+      0,
+      callee,
+      0,
+    );
   }
   const name: u64 = first.value;
   try reject(ref m, code, at, text, name, callee, 0);
 }
 
-export function checkMethod(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {
+export function checkMethod(
+  ref m: Compiler,
+  ref n: Node,
+  wanted: u64,
+): u64 throws Rejected | Limit {
   const a = n.first!;
   if (isMath(m, a)) {
     return try checkMath(ref m, ref n, wanted);
@@ -607,12 +965,16 @@ export function checkMethod(ref m: Compiler, ref n: Node, wanted: u64): u64 thro
   if (!isLinear(type) && isCollection(m, type)) {
     return try checkCollectionMethod(ref m, ref n, type);
   }
-  if (!isLinear(type) && (isUnion(m, type) || hasFields(m, type)) && fieldOfMethod(m, type, n.value)) { // a function kept in a field
+  if (
+    !isLinear(type) && (isUnion(m, type) || hasFields(m, type)) && fieldOfMethod(m, type, n.value)
+  ) { // a function kept in a field
     const field = try made(ref m, n, E_FIELD, 0);
     field.first = a;
     field.value = n.value;
     a.type = type;
-    const found: u64 = isUnion(m, type) ? try checkCaseField(ref m, ref field, type) : fieldNamed(m, type, n.value)!.type;
+    const found: u64 = isUnion(m, type)
+      ? try checkCaseField(ref m, ref field, type)
+      : fieldNamed(m, type, n.value)!.type;
     if (!isUnion(m, type)) {
       field.target = fieldNamed(m, type, n.value);
     }
@@ -642,7 +1004,10 @@ function resourceMethod(type: u64, name: u64): u64 {
     return name === W_READ ? L_READER_READ : name === W_READ_LINE ? L_READER_LINE : 0;
   }
   if (resource === TY_FILE_WRITER) {
-    return name === W_WRITE ? L_WRITER_WRITE : name === W_FLUSH ? L_WRITER_FLUSH : name === W_SYNC ? L_WRITER_SYNC : 0;
+    return name === W_WRITE ? L_WRITER_WRITE
+      : name === W_FLUSH ? L_WRITER_FLUSH
+      : name === W_SYNC ? L_WRITER_SYNC
+      : 0;
   }
   return 0;
 }
@@ -658,7 +1023,14 @@ function checkResourceMethod(ref m: Compiler, ref n: Node, type: u64): u64 throw
     try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
   }
   if (a.kind !== E_NAME) {
-    try rejectNode(ref m, 302, a, "this has no owner that would close it: put it in a `const` before calling its methods", 0, 0);
+    try rejectNode(
+      ref m,
+      302,
+      a,
+      "this has no owner that would close it: put it in a `const` before calling its methods",
+      0,
+      0,
+    );
   }
   const link = try made(ref m, n, S_EXPRESSION, 0);
   link.first = a;
@@ -694,9 +1066,13 @@ export function isMethodOf(m: Compiler, type: u64, name: u64): boolean {
     return name >= W_SLICE && name <= W_REPLACE_ALL;
   }
   if (isArray(m, type)) {
-    return (name >= W_SLICE && name <= W_INCLUDES) || (name >= W_PUSH && name <= W_JOIN) || (name >= W_MAP && name <= W_SPLICE);
+    return (name >= W_SLICE && name <= W_INCLUDES)
+      || (name >= W_PUSH && name <= W_JOIN)
+      || (name >= W_MAP && name <= W_SPLICE);
   }
-  return isCollection(m, type) ? (name >= W_GET && name <= W_VALUES) || name === W_ADD : type === TY_F64 && name === W_TO_FIXED;
+  return isCollection(m, type)
+    ? (name >= W_GET && name <= W_VALUES) || name === W_ADD
+    : type === TY_F64 && name === W_TO_FIXED;
 }
 
 // Some case of a union has the field, or the object itself.
@@ -796,21 +1172,52 @@ function checkSortBy(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit 
   return try methodGeneric(ref m, ref n, L_SORT_BY, 0);
 }
 
-function checkArrayMethod(ref m: Compiler, ref n: Node, type: u64, wanted: u64): u64 throws Rejected | Limit {
+function checkArrayMethod(
+  ref m: Compiler,
+  ref n: Node,
+  type: u64,
+  wanted: u64,
+): u64 throws Rejected | Limit {
   const name: u64 = n.value;
   const a = n.first;
   const element: u64 = elementOf(m, type);
   const shift: u64 = sizeShift(element);
   const sorts: boolean = name === W_SORT && n.second === null;
-  if ((name === W_POP || name === W_SHIFT || name === W_FIND) && !isLinear(element) && limitOf(m, element) === LIMITED_NULLABLE) {
-    try rejectNode(ref m, 302, n, "%1n returns `null` when there is no element, and the elements here, %2t, may be `null` too", element, 0);
+  if (
+    (name === W_POP || name === W_SHIFT || name === W_FIND)
+    && !isLinear(element)
+    && limitOf(m, element) === LIMITED_NULLABLE
+  ) {
+    try rejectNode(
+      ref m,
+      302,
+      n,
+      "%1n returns `null` when there is no element, and the elements here, %2t, may be `null` too",
+      element,
+      0,
+    );
   }
-  if (name === W_PUSH || name === W_POP || name === W_REVERSE || name === W_FILL || name === W_SORT || name === W_SHIFT || name === W_SPLICE) {
+  if (
+    name === W_PUSH
+    || name === W_POP
+    || name === W_REVERSE
+    || name === W_FILL
+    || name === W_SORT
+    || name === W_SHIFT
+    || name === W_SPLICE
+  ) {
     if (sorts && !hasOrder(m, element)) {
       if (limitOf(m, withoutNull(element)) !== NONE) {
         try rejectNode(ref m, 302, n, "the limit of %2t does not allow %1n", element, 0);
       }
-      try rejectNode(ref m, 311, n, "%2t has no method %1n: only numbers and `string` have an order", type, 0);
+      try rejectNode(
+        ref m,
+        311,
+        n,
+        "%2t has no method %1n: only numbers and `string` have an order",
+        type,
+        0,
+      );
     }
     if (typeRecord(m, type).isReadonly) {
       const first = firstToken(m, a)!;
@@ -842,7 +1249,12 @@ function checkArrayMethod(ref m: Compiler, ref n: Node, type: u64, wanted: u64):
     return try checkSortBy(ref m, ref n);
   }
   if (name >= W_MAP && name <= W_SPLICE) {
-    return try methodGeneric(ref m, ref n, name - W_MAP + L_MAP + (name >= W_SHIFT ? 1 : 0), wanted);
+    return try methodGeneric(
+      ref m,
+      ref n,
+      name - W_MAP + L_MAP + (name >= W_SHIFT ? 1 : 0),
+      wanted,
+    );
   }
   if (name === W_SORT) {
     try becomeMethod(ref m, ref n, element === TY_STRING ? L_SORT_TEXTS : L_SORT_NUMBERS);
@@ -874,12 +1286,24 @@ function checkArrayMethod(ref m: Compiler, ref n: Node, type: u64, wanted: u64):
     }
     result = try arrayType(ref m, element, false);
   } else {
-    if ((name !== W_INDEX_OF && name !== W_INCLUDES) || isNullable(element) || !hasEquality(m, element)) {
-      const limits: boolean = name <= W_INCLUDES && name >= W_INDEX_OF && limitOf(m, withoutNull(element)) !== NONE;
+    if (
+      (name !== W_INDEX_OF && name !== W_INCLUDES)
+      || isNullable(element)
+      || !hasEquality(m, element)
+    ) {
+      const limits: boolean =
+        name <= W_INCLUDES && name >= W_INDEX_OF && limitOf(m, withoutNull(element)) !== NONE;
       if (!limits) {
         suggest(ref m, tokenAt(m, n.at), membersOf(m, type, true));
       }
-      try rejectNode(ref m, limits ? 302 : 311, n, limits ? "the limit of %3t does not allow %1n" : "%2t has no method %1n", type, element);
+      try rejectNode(
+        ref m,
+        limits ? 302 : 311,
+        n,
+        limits ? "the limit of %3t does not allow %1n" : "%2t has no method %1n",
+        type,
+        element,
+      );
     }
     try checkValues(ref m, ref n, 1, 1, element, 0);
     result = withNull(TY_USIZE);
@@ -911,7 +1335,9 @@ function checkArrayMethod(ref m: Compiler, ref n: Node, type: u64, wanted: u64):
 // declares something with this name.
 function isMath(m: Compiler, n: Node): boolean {
   const f = m.func;
-  return n.kind === E_NAME && valueName(m, n) === W_MATH && ((f !== null && f.library) || find(m, W_MATH) === null);
+  return n.kind === E_NAME
+    && valueName(m, n) === W_MATH
+    && ((f !== null && f.library) || find(m, W_MATH) === null);
 }
 
 function checkMath(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {
@@ -976,7 +1402,16 @@ export function predefined(ref m: Compiler, call: Node): u64 throws Rejected {
   }
   const type: u64 = call.note;
   if (!isNumber(type)) {
-    try rejectNode(ref m, 302, call, type === TY_VOID ? "%1n needs the type of the number, as in `parse<u32>(text)`" : "%1n gives numbers, not %2t", type, 0);
+    try rejectNode(
+      ref m,
+      302,
+      call,
+      type === TY_VOID
+        ? "%1n needs the type of the number, as in `parse<u32>(text)`"
+        : "%1n gives numbers, not %2t",
+      type,
+      0,
+    );
   }
   return type - TY_I8 + L_PARSE_I8;
 }
@@ -993,7 +1428,12 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_FIND, size, text | text << 8 | size << 16);
   try managedFunction(ref m, L_TEXT, text, size);
   try managedFunction(ref m, L_PUT, TY_VOID, text | size << 8 | TY_U8 << 16);
-  try managedFunction(ref m, L_COPY, TY_VOID, text | size << 8 | text << 16 | size << 24 | size << 32);
+  try managedFunction(
+    ref m,
+    L_COPY,
+    TY_VOID,
+    text | size << 8 | text << 16 | size << 24 | size << 32,
+  );
   try managedFunction(ref m, L_SAME, TY_BOOLEAN, text | size << 8 | text << 16);
   try managedFunction(ref m, L_TEXT_OF, text, TY_READONLY | TY_U8);
   try managedFunction(ref m, L_TEXT_SIGNED, text, TY_I64);
@@ -1035,7 +1475,12 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   fill.throwsMask = 1 << ERROR_READ;
 }
 
-function managedFunction(ref m: Compiler, name: u64, result: u64, parameters: u64): void throws Limit {
+function managedFunction(
+  ref m: Compiler,
+  name: u64,
+  result: u64,
+  parameters: u64,
+): void throws Limit {
   try hostFunction(ref m, name, 0, result, 0, 0, 0);
   const f = library(m, name);
   for (let rest: u64 = parameters; rest !== 0; rest = rest >> 8) {
@@ -1164,8 +1609,28 @@ export function needsLibrary(m: Compiler): boolean {
   for (let token: u64 = m.first; token < m.last; token += 1) {
     const kind: u64 = m.tokens[token].kind;
     const name: u64 = wordAt(m, token);
-    if (kind === K_HEAD || (kind === K_NAME && (name === W_ARGS || (name >= W_READ_ALL && name <= W_PARSE)
-      || ((before === P_DOT || before === P_CHAIN) && ((name >= W_SQRT && name <= W_TO_FIXED) || (name >= W_MAP && name <= W_VALUES) || name === W_ADD)) || name === W_COMPARE || name === W_MAP_TYPE || name === W_SET_TYPE)) || (kind === P_SPREAD && before !== P_LBRACE)) {
+    if (
+      kind === K_HEAD
+      || (
+        kind === K_NAME
+        && (
+          name === W_ARGS
+          || (name >= W_READ_ALL && name <= W_PARSE)
+          || (
+            (before === P_DOT || before === P_CHAIN)
+            && (
+              (name >= W_SQRT && name <= W_TO_FIXED)
+              || (name >= W_MAP && name <= W_VALUES)
+              || name === W_ADD
+            )
+          )
+          || name === W_COMPARE
+          || name === W_MAP_TYPE
+          || name === W_SET_TYPE
+        )
+      )
+      || (kind === P_SPREAD && before !== P_LBRACE)
+    ) {
       return true;
     }
     before = kind;

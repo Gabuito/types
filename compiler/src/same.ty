@@ -1,5 +1,18 @@
 import { checkBody, errorNumber, errorsOf, raiseEffects, sourceOf } from "./check.ty";
-import { FUNCTION_CLOSED, FUNCTION_JOINED, KW_CASE, KW_NEW, K_NAME, K_STRING, LAST_ERROR, PASSED, PASSES_ERRORS, RELATED_DECLARED, SY_ERROR, SY_FUNCTION } from "./defs.ty";
+import {
+  FUNCTION_CLOSED,
+  FUNCTION_JOINED,
+  KW_CASE,
+  KW_NEW,
+  K_NAME,
+  K_STRING,
+  LAST_ERROR,
+  PASSED,
+  PASSES_ERRORS,
+  RELATED_DECLARED,
+  SY_ERROR,
+  SY_FUNCTION,
+} from "./defs.ty";
 import { Limit, Rejected, globalSymbol, reject } from "./memory.ty";
 import { lineOf, plain } from "./modules.ty";
 import { keepRejection } from "./recover.ty";
@@ -82,13 +95,24 @@ export function checkSame(ref m: Compiler, known: u64, added: u64, at: u64): voi
     m.relatedName = plain(m, name);
     m.related = RELATED_DECLARED;
     m.relatedToo = place !== 0 ? declaredAt(m, old) : 0;
-    try reject(ref m, 511, at, "this brings another error called %1n, which is not the one that is already here: catch one of them in a function that throws an error with another name", plain(m, name), 0, 0);
+    try reject(
+      ref m,
+      511,
+      at,
+      "this brings another error called %1n, which is not the one that is already here: catch one of them in a function that throws an error with another name",
+      plain(m, name),
+      0,
+      0,
+    );
   }
 }
 
 // The same, without ending what is being done. It is told once for each line.
 export function checkSameHere(ref m: Compiler, known: u64, added: u64, at: u64): void {
-  if (sameName(m, known, added) !== 0 && m.rejections.some((one) => one.code === 511 && lineOf(one.at) === lineOf(at))) {
+  if (
+    sameName(m, known, added) !== 0
+    && m.rejections.some((one) => one.code === 511 && lineOf(one.at) === lineOf(at))
+  ) {
     return;
   }
   try {
@@ -111,8 +135,7 @@ export function errorOfBlock(ref m: Compiler, base: u64, block: u64, thrown: u64
   if (named === 0 || (named & named - 1) === 0) {
     return named === 0 ? 0 : onlyError(named);
   }
-  while (raiseEffects(ref m)) {
-  }
+  while (raiseEffects(ref m)) {}
   let errors: u64 = thrown;
   let guessed: u64 = 0;
   for (let call: Call | null = m.func!.calls; call !== null; call = call.next) {
@@ -155,7 +178,9 @@ function errorsCited(m: Compiler, f: Func, ref seen: Func[]): u64 {
         if (!callee.hasThrows && !callee.isRaw && callee.token !== 0 && !seen.includes(callee)) {
           errors = errors | errorsCited(m, callee, ref seen);
         }
-      } else if (m.tokens[token - 1].kind === KW_NEW && symbol !== null && symbol.kind === SY_ERROR) {
+      } else if (
+        m.tokens[token - 1].kind === KW_NEW && symbol !== null && symbol.kind === SY_ERROR
+      ) {
         errors = errors | 1 << symbol.error;
       }
     }
@@ -190,7 +215,9 @@ export function checkLater(ref m: Compiler, ref f: Func): void throws Rejected |
   if (!f.isRaw && f.kind === 0 && (f.body !== null || f.template !== null)) {
     const end: u64 = closing(m, f.token);
     for (let token: u64 = f.token; token < end; token += 1) {
-      const symbol = m.tokens[token].kind === K_NAME ? globalSymbol(m, m.tokens[token].value) : null;
+      const symbol = m.tokens[token].kind === K_NAME
+        ? globalSymbol(m, m.tokens[token].value)
+        : null;
       const callee = symbol === null || symbol.kind !== SY_FUNCTION ? null : symbol.func;
       if (callee !== null && !callee.hasThrows) {
         try checkLater(ref m, ref callee);

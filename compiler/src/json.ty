@@ -1,12 +1,86 @@
 import { isInteger, isUnsigned, largest } from "./check.ty";
-import { isLinear, isLiterals, isManaged, isNullable, isUnknown, kindOf, typeRecord, withoutNull } from "./compound.ty";
-import { KEYWORD, KW_FALSE, KW_TRUE, K_INT, K_NAME, K_STRING, LAST_WORD, LIMITED_ERROR, LIMITED_JSON, L_MAP, MAX_NAMES, P_COMMA, P_LPAREN, P_RPAREN, TR_ARRAY, TR_COLLECTION, TR_INTERFACE, TR_LITERALS, TR_PARAMETER, TR_UNION, TY_BOOLEAN, TY_EXIT, TY_F64, TY_STRING, TY_VOID, V_ANY, V_BOOLEAN, V_CAME, V_CHOOSE, V_CONVERT, V_DECLARED, V_EACH, V_ELEMENT, V_FIELD, V_FIRST, V_FLOAT, V_HIGHEST, V_KNOWN, V_LIST, V_LITERALS, V_OBJECT, V_REQUIRED, V_SIGNED, V_SIZE, V_STRING, V_TAG, V_TAG_TEXT, V_TEXT, V_TYPE, V_UNION, V_UNSIGNED, V_VARIABLE, W_JSON_VALUE } from "./defs.ty";
+import {
+  isLinear,
+  isLiterals,
+  isManaged,
+  isNullable,
+  isUnknown,
+  kindOf,
+  typeRecord,
+  withoutNull,
+} from "./compound.ty";
+import {
+  KEYWORD,
+  KW_FALSE,
+  KW_TRUE,
+  K_INT,
+  K_NAME,
+  K_STRING,
+  LAST_WORD,
+  LIMITED_ERROR,
+  LIMITED_JSON,
+  L_MAP,
+  MAX_NAMES,
+  P_COMMA,
+  P_LPAREN,
+  P_RPAREN,
+  TR_ARRAY,
+  TR_COLLECTION,
+  TR_INTERFACE,
+  TR_LITERALS,
+  TR_PARAMETER,
+  TR_UNION,
+  TY_BOOLEAN,
+  TY_EXIT,
+  TY_F64,
+  TY_STRING,
+  TY_VOID,
+  V_ANY,
+  V_BOOLEAN,
+  V_CAME,
+  V_CHOOSE,
+  V_CONVERT,
+  V_DECLARED,
+  V_EACH,
+  V_ELEMENT,
+  V_FIELD,
+  V_FIRST,
+  V_FLOAT,
+  V_HIGHEST,
+  V_KNOWN,
+  V_LIST,
+  V_LITERALS,
+  V_OBJECT,
+  V_REQUIRED,
+  V_SIGNED,
+  V_SIZE,
+  V_STRING,
+  V_TAG,
+  V_TAG_TEXT,
+  V_TEXT,
+  V_TYPE,
+  V_UNION,
+  V_UNSIGNED,
+  V_VARIABLE,
+  W_JSON_VALUE,
+} from "./defs.ty";
 import { from } from "./flow.ty";
 import { start } from "./main.ty";
 import { LIMIT_NAMES, Limit, Rejected, limit, reject } from "./memory.ty";
 import { wordAt } from "./modules.ty";
 import { isBroken } from "./recover.ty";
-import { Case, Compiler, Field, Func, Token, TypeList, TypeRecord, blankName, blankToken, blankTypeRecord } from "./shapes.ty";
+import {
+  Case,
+  Compiler,
+  Field,
+  Func,
+  Token,
+  TypeList,
+  TypeRecord,
+  blankName,
+  blankToken,
+  blankTypeRecord,
+} from "./shapes.ty";
 import { bindName, closing, resourceNamed } from "./types.ty";
 
 // ---------------------------------------------------------------- types with a form in JSON
@@ -40,7 +114,9 @@ function withoutJson(m: Compiler, type: u64, way: Inside, ref seen: Set<u64>): I
     return withoutJson(m, record.element, { field: 0, before: way }, ref seen);
   }
   if (kind === TR_COLLECTION) {
-    return record.element !== TY_STRING || record.values === 0 ? way : withoutJson(m, record.values, { field: 0, before: way }, ref seen);
+    return record.element !== TY_STRING || record.values === 0
+      ? way
+      : withoutJson(m, record.values, { field: 0, before: way }, ref seen);
   }
   if (kind === TR_INTERFACE) {
     if (resourceNamed(m, record.name) !== 0) {
@@ -84,7 +160,9 @@ function isJsonValue(m: Compiler, type: u64): boolean {
     return false;
   }
   const name: u64 = typeRecord(m, type).name;
-  return name !== 0 && m.names[name].base === W_JSON_VALUE && m.modules[m.names[name].module].isStandard;
+  return name !== 0
+    && m.names[name].base === W_JSON_VALUE
+    && m.modules[m.names[name].module].isStandard;
 }
 
 export function hasJson(m: Compiler, type: u64): boolean {
@@ -103,8 +181,17 @@ export function rejectJson(ref m: Compiler, type: u64, at: u64): void throws Rej
   }
   names.reverse();
   m.path = names;
-  try reject(ref m, 319, at, names.length === 0 ? "%1t does not meet the limit `Json`: it has no form in JSON"
-    : "%1t does not meet the limit `Json`: %2j has no form in JSON", type, 0, 0);
+  try reject(
+    ref m,
+    319,
+    at,
+    names.length === 0
+      ? "%1t does not meet the limit `Json`: it has no form in JSON"
+      : "%1t does not meet the limit `Json`: %2j has no form in JSON",
+    type,
+    0,
+    0,
+  );
 }
 
 // ---------------------------------------------------------------- the functions made for each type
@@ -151,7 +238,11 @@ function formOf(m: Compiler, type: u64): u64 {
     return V_ANY;
   }
   const kind: u64 = kindOf(m, type);
-  return kind === TR_ARRAY ? V_LIST : kind === TR_COLLECTION ? L_MAP : kind === TR_LITERALS ? V_LITERALS : kind === TR_UNION ? V_UNION : V_OBJECT;
+  return kind === TR_ARRAY ? V_LIST
+    : kind === TR_COLLECTION ? L_MAP
+    : kind === TR_LITERALS ? V_LITERALS
+    : kind === TR_UNION ? V_UNION
+    : V_OBJECT;
 }
 
 // Copies the tokens from first up to end, with what the marks stand for in their places.
@@ -195,7 +286,15 @@ function copyMarked(ref m: Compiler, first: u64, end: u64, ref marks: Marks): vo
 
 export function copied(m: Compiler, token: u64): Token {
   const from = m.tokens[token];
-  return { kind: from.kind, at: from.at, pos: from.pos, len: from.len, flag: from.flag, value: from.value, f64: from.f64 };
+  return {
+    kind: from.kind,
+    at: from.at,
+    pos: from.pos,
+    len: from.len,
+    flag: from.flag,
+    value: from.value,
+    f64: from.f64,
+  };
 }
 
 export function chosen(m: Compiler, marks: Marks): u64 {
@@ -219,7 +318,11 @@ function copyEach(ref m: Compiler, first: u64, end: u64, ref marks: Marks): void
   marks.part = 0;
   if (record.kind === TR_INTERFACE) {
     const skipped: boolean = record.limit === LIMITED_ERROR; // the first field of an error is its name
-    for (let field: Field | null = skipped ? record.fields!.next : record.fields; field !== null; field = field.next) {
+    for (
+      let field: Field | null = skipped ? record.fields!.next : record.fields;
+      field !== null;
+      field = field.next
+    ) {
       marks.field = field;
       marks.name = field.name;
       marks.inner = withoutNull(field.type);
@@ -298,7 +401,12 @@ export function putString(m: Compiler, ref copy: Token, name: u64): void {
 }
 
 // A name that stands for the type until the end of the function.
-export function putType(ref m: Compiler, ref copy: Token, type: u64, place: usize): void throws Limit {
+export function putType(
+  ref m: Compiler,
+  ref copy: Token,
+  type: u64,
+  place: usize,
+): void throws Limit {
   const name: u64 = try spareName(ref m, place);
   try bindName(ref m, name, type);
   putName(ref copy, name);

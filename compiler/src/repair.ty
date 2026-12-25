@@ -1,6 +1,123 @@
 import { errorNumber, firstToken, hasFields, isPredefined, isReading, mayNotFit } from "./check.ty";
-import { isArray, isCollection, isFunctional, isLinear, isResource, isUnion, typeRecord, withoutNull } from "./compound.ty";
-import { E_APPLY, E_ASSERT, E_CALL, E_CHAIN, E_CHOOSE, E_FIELD, E_INDEX, E_LENGTH, E_NAME, FUNCTION_LITERAL, KEYWORD, KW_BREAK, KW_CASE, KW_ELSE, KW_EXPORT, KW_FALSE, KW_FOR, KW_IF, KW_NEW, KW_NULL, KW_READONLY, KW_RETURN, KW_STRING, KW_SWITCH, KW_TRUE, KW_TRY, KW_USES, KW_WHILE, K_END, K_FLOAT, K_HEAD, K_INT, K_MIDDLE, K_NAME, K_STRING, K_TAIL, K_TEXT, LAST_ERROR, P_ARROW, P_ASSIGN, P_ASSIGN_SHR, P_CHAIN, P_COLON, P_COMMA, P_DEC, P_DOT, P_GT, P_INC, P_LBRACE, P_LBRACKET, P_LPAREN, P_LT, P_MINUS, P_NOT, P_QUESTION, P_RBRACE, P_RBRACKET, P_RPAREN, P_SEMICOLON, P_SHL, P_SHR, P_TILDE, REPAIR_MARK, REPAIR_MEND, REPAIR_REMOVE, REPAIR_WORD, SY_CONST, SY_ERROR, SY_FUNCTION, SY_TYPE, S_BREAK, S_CONTINUE, S_EXPRESSION, S_THROW, TY_F64, TY_STRING, TY_VOID, W_ACCEPT, W_ADD, W_ALLOC, W_BITS_OF, W_CHECKED, W_FREE, W_IMPORT, W_LENGTH, W_MAIN, W_MAP, W_MAP_TYPE, W_MATH, W_MAX, W_PRINT, W_PUSH, W_REDUCE, W_RUN_PROGRAM, W_SEND_OUTPUT, W_SET_TYPE, W_SIZE, W_SQRT, W_TO_FIXED, W_TYPE, W_VALUES, W_WRAP, W_WRITE, W_WRITE_ERROR, W_WRITE_FILE, W_WRITE_OUTPUT, W_WRITE_TEXT } from "./defs.ty";
+import {
+  isArray,
+  isCollection,
+  isFunctional,
+  isLinear,
+  isResource,
+  isUnion,
+  typeRecord,
+  withoutNull,
+} from "./compound.ty";
+import {
+  E_APPLY,
+  E_ASSERT,
+  E_CALL,
+  E_CHAIN,
+  E_CHOOSE,
+  E_FIELD,
+  E_INDEX,
+  E_LENGTH,
+  E_NAME,
+  FUNCTION_LITERAL,
+  KEYWORD,
+  KW_BREAK,
+  KW_CASE,
+  KW_ELSE,
+  KW_EXPORT,
+  KW_FALSE,
+  KW_FOR,
+  KW_IF,
+  KW_NEW,
+  KW_NULL,
+  KW_READONLY,
+  KW_RETURN,
+  KW_STRING,
+  KW_SWITCH,
+  KW_TRUE,
+  KW_TRY,
+  KW_USES,
+  KW_WHILE,
+  K_END,
+  K_FLOAT,
+  K_HEAD,
+  K_INT,
+  K_MIDDLE,
+  K_NAME,
+  K_STRING,
+  K_TAIL,
+  K_TEXT,
+  LAST_ERROR,
+  P_ARROW,
+  P_ASSIGN,
+  P_ASSIGN_SHR,
+  P_CHAIN,
+  P_COLON,
+  P_COMMA,
+  P_DEC,
+  P_DOT,
+  P_GT,
+  P_INC,
+  P_LBRACE,
+  P_LBRACKET,
+  P_LPAREN,
+  P_LT,
+  P_MINUS,
+  P_NOT,
+  P_QUESTION,
+  P_RBRACE,
+  P_RBRACKET,
+  P_RPAREN,
+  P_SEMICOLON,
+  P_SHL,
+  P_SHR,
+  P_TILDE,
+  REPAIR_MARK,
+  REPAIR_MEND,
+  REPAIR_REMOVE,
+  REPAIR_WORD,
+  SY_CONST,
+  SY_ERROR,
+  SY_FUNCTION,
+  SY_TYPE,
+  S_BREAK,
+  S_CONTINUE,
+  S_EXPRESSION,
+  S_THROW,
+  TY_F64,
+  TY_STRING,
+  TY_VOID,
+  W_ACCEPT,
+  W_ADD,
+  W_ALLOC,
+  W_BITS_OF,
+  W_CHECKED,
+  W_FREE,
+  W_IMPORT,
+  W_LENGTH,
+  W_MAIN,
+  W_MAP,
+  W_MAP_TYPE,
+  W_MATH,
+  W_MAX,
+  W_PRINT,
+  W_PUSH,
+  W_REDUCE,
+  W_RUN_PROGRAM,
+  W_SEND_OUTPUT,
+  W_SET_TYPE,
+  W_SIZE,
+  W_SQRT,
+  W_TO_FIXED,
+  W_TYPE,
+  W_VALUES,
+  W_WRAP,
+  W_WRITE,
+  W_WRITE_ERROR,
+  W_WRITE_FILE,
+  W_WRITE_OUTPUT,
+  W_WRITE_TEXT,
+} from "./defs.ty";
 import { from } from "./flow.ty";
 import { joins } from "./format.ty";
 import { close, functionNamed } from "./generic.ty";
@@ -36,10 +153,12 @@ export interface Mend {
   note: string; // what else has to change, or ""
 }
 
-const NOTE_CALLERS: string = "the error now leaves the function: each caller must handle it or pass it on, and `main` must handle it";
+const NOTE_CALLERS: string =
+  "the error now leaves the function: each caller must handle it or pass it on, and `main` must handle it";
 const NOTE_CATCH: string = "the `catch` around it must have a `case` for the error";
 
-export const NO_PROTOTYPE: string = "%1n does not exist in Types: write a function that receives the value";
+export const NO_PROTOTYPE: string =
+  "%1n does not exist in Types: write a function that receives the value";
 
 const SHORTEST_NAME: u64 = 4; // a shorter one is like too many others
 
@@ -61,7 +180,11 @@ function noteOn(ref m: Compiler, note: string): void {
 
 // The word at this token may be one of these, written with a mistake.
 export function suggest(ref m: Compiler, token: u64, near: u64[]): void {
-  if (m.tokens[token].kind === K_NAME && m.tokens[token].len >= SHORTEST_NAME && !isShortField(m, token)) {
+  if (
+    m.tokens[token].kind === K_NAME
+    && m.tokens[token].len >= SHORTEST_NAME
+    && !isShortField(m, token)
+  ) {
     m.repair = REPAIR_MEND;
     m.repairAt = m.tokens[token].at;
     m.repairRemove = m.tokens[token].len;
@@ -74,7 +197,15 @@ export function mendWord(ref m: Compiler, token: u64, word: string): void {
   m.repair = REPAIR_MEND;
   m.repairAt = m.tokens[token].at;
   m.repairRemove = m.tokens[token].len;
-  m.mend = { pieces: [piece(word, 0)], after: 0, near: null, wanted: "", review: true, called: 0, note: "" };
+  m.mend = {
+    pieces: [piece(word, 0)],
+    after: 0,
+    near: null,
+    wanted: "",
+    review: true,
+    called: 0,
+    note: "",
+  };
 }
 
 // The current token and the next one are == or !=. It is only a suggestion if the comparison has some
@@ -135,7 +266,10 @@ function isShortField(m: Compiler, token: u64): boolean {
       depth++;
     } else if (kind === P_LPAREN || kind === P_LBRACE || kind === P_LBRACKET || kind === K_HEAD) {
       if (depth === 0) {
-        return kind === P_LBRACE && wordAt(m, i - 1) !== W_IMPORT && m.tokens[i - 1].kind !== KW_EXPORT && wordAt(m, i - 1) !== W_TYPE;
+        return kind === P_LBRACE
+          && wordAt(m, i - 1) !== W_IMPORT
+          && m.tokens[i - 1].kind !== KW_EXPORT
+          && wordAt(m, i - 1) !== W_TYPE;
       }
       depth--;
     }
@@ -167,7 +301,8 @@ export function valuesHere(m: Compiler, called: boolean, file: u64): u64[] {
   for (let name: u64 = 1; name < u64(m.names.length); name++) {
     const symbol = globalSymbol(m, name);
     const serves: boolean = symbol === null ? isPredefined(name) || (called && isBuiltIn(name))
-      : symbol.kind === SY_FUNCTION ? !symbol.func!.library && plain(m, name) !== W_MAIN : symbol.kind === SY_CONST && !called;
+      : symbol.kind === SY_FUNCTION ? !symbol.func!.library && plain(m, name) !== W_MAIN
+      : symbol.kind === SY_CONST && !called;
     const visible: u64 = serves ? visibleAs(m, name, file) : 0;
     if (visible !== 0) {
       list.push(visible);
@@ -177,7 +312,13 @@ export function valuesHere(m: Compiler, called: boolean, file: u64): u64[] {
 }
 
 function isBuiltIn(name: u64): boolean {
-  return name === W_PRINT || name === W_WRITE || name === W_ALLOC || name === W_WRAP || name === W_FREE || name === W_BITS_OF || isReading(name);
+  return name === W_PRINT
+    || name === W_WRITE
+    || name === W_ALLOC
+    || name === W_WRAP
+    || name === W_FREE
+    || name === W_BITS_OF
+    || isReading(name);
 }
 
 // The types that the file can name.
@@ -189,7 +330,10 @@ export function typesHere(m: Compiler, file: u64): u64[] {
   for (let name: u64 = 1; name < u64(m.names.length); name++) {
     const entry = m.names[name];
     const symbol = entry.symbol;
-    const isType: boolean = isScalar(KEYWORD + name) || KEYWORD + name === KW_STRING || entry.declared !== 0
+    const isType: boolean =
+      isScalar(KEYWORD + name)
+      || KEYWORD + name === KW_STRING
+      || entry.declared !== 0
       || (symbol !== null && (symbol.kind === SY_TYPE || symbol.kind === SY_ERROR));
     const visible: u64 = isType ? visibleAs(m, name, file) : 0;
     if (visible !== 0) {
@@ -278,7 +422,9 @@ export function nearest(m: Compiler, s: ref readonly u8[], token: u64, names: re
   for (const name of names) {
     const entry = m.names[name];
     if (isAlmost(s, pos, length, entry.pos, entry.len)) {
-      if (found !== 0 && !isSameText(s, m.names[found].pos, m.names[found].len, entry.pos, entry.len)) {
+      if (
+        found !== 0 && !isSameText(s, m.names[found].pos, m.names[found].len, entry.pos, entry.len)
+      ) {
         return 0;
       }
       found = name;
@@ -288,9 +434,16 @@ export function nearest(m: Compiler, s: ref readonly u8[], token: u64, names: re
 }
 
 // Some of the names is like the text.
-export function isLikeSome(m: Compiler, s: ref readonly u8[], token: u64, names: readonly u64[]): boolean {
+export function isLikeSome(
+  m: Compiler,
+  s: ref readonly u8[],
+  token: u64,
+  names: readonly u64[],
+): boolean {
   for (const name of names) {
-    if (isAlmost(s, m.tokens[token].pos, m.tokens[token].len, m.names[name].pos, m.names[name].len)) {
+    if (
+      isAlmost(s, m.tokens[token].pos, m.tokens[token].len, m.names[name].pos, m.names[name].len)
+    ) {
       return true;
     }
   }
@@ -315,10 +468,20 @@ function isAlmost(s: ref readonly u8[], a: u64, aLength: u64, b: u64, bLength: u
   const left: u64 = aLength - same;
   const other: u64 = bLength - same;
   if (left === other) {
-    return left > 0 && (isSameText(s, x + 1, left - 1, y + 1, other - 1)
-      || (left > 1 && s[x] === s[y + 1] && s[x + 1] === s[y] && isSameText(s, x + 2, left - 2, y + 2, other - 2)));
+    return left > 0
+      && (
+        isSameText(s, x + 1, left - 1, y + 1, other - 1)
+        || (
+          left > 1
+          && s[x] === s[y + 1]
+          && s[x + 1] === s[y]
+          && isSameText(s, x + 2, left - 2, y + 2, other - 2)
+        )
+      );
   }
-  return left === other + 1 ? isSameText(s, x + 1, left - 1, y, other) : other === left + 1 && isSameText(s, x, left, y + 1, other - 1);
+  return left === other + 1
+    ? isSameText(s, x + 1, left - 1, y, other)
+    : other === left + 1 && isSameText(s, x, left, y + 1, other - 1);
 }
 
 // ---------------------------------------------------------------- tokens
@@ -326,7 +489,15 @@ function isAlmost(s: ref readonly u8[], a: u64, aLength: u64, b: u64, bLength: u
 // The last token of the value that starts here, with its .field, [index] and (arguments), or 0.
 function lastOfValue(ref m: Compiler, first: u64): u64 {
   const kind: u64 = m.tokens[first].kind;
-  let token: u64 = kind === P_LPAREN || kind === P_LBRACKET || kind === K_HEAD ? closing(m, first) : kind === K_NAME || kind === K_STRING || kind === K_TEXT || kind === K_INT || kind === K_FLOAT || isScalar(kind) ? first + 1 : 0;
+  let token: u64 = kind === P_LPAREN || kind === P_LBRACKET || kind === K_HEAD ? closing(m, first)
+    : kind === K_NAME
+      || kind === K_STRING
+      || kind === K_TEXT
+      || kind === K_INT
+      || kind === K_FLOAT
+      || isScalar(kind)
+      ? first + 1
+    : 0;
   while (token !== 0) {
     const next: u64 = m.tokens[token].kind;
     if (next === P_CHAIN && m.tokens[token + 1].kind === P_LBRACKET) {
@@ -352,7 +523,15 @@ function lastOfValue(ref m: Compiler, first: u64): u64 {
 // The last token of the whole expression that starts here, or 0 if only a part of one does.
 function lastOfExpression(m: Compiler, first: u64): u64 {
   const before: u64 = m.tokens[first - 1].kind;
-  if (before !== P_ASSIGN && before !== P_LPAREN && before !== P_COMMA && before !== P_LBRACKET && before !== P_COLON && before !== KW_RETURN && before !== P_ARROW) {
+  if (
+    before !== P_ASSIGN
+    && before !== P_LPAREN
+    && before !== P_COMMA
+    && before !== P_LBRACKET
+    && before !== P_COLON
+    && before !== KW_RETURN
+    && before !== P_ARROW
+  ) {
     return 0;
   }
   return lastBefore(m, first);
@@ -371,7 +550,14 @@ function lastBefore(m: Compiler, first: u64): u64 {
       }
       continue;
     }
-    if (kind === P_COMMA || kind === P_SEMICOLON || kind === P_RPAREN || kind === P_RBRACKET || kind === P_RBRACE || (kind === P_COLON && choices === 0)) {
+    if (
+      kind === P_COMMA
+      || kind === P_SEMICOLON
+      || kind === P_RPAREN
+      || kind === P_RBRACKET
+      || kind === P_RBRACE
+      || (kind === P_COLON && choices === 0)
+    ) {
       return token === first ? 0 : token - 1;
     }
     if (kind === P_ARROW || kind === K_END || kind === K_TAIL || kind === K_MIDDLE) {
@@ -399,7 +585,13 @@ function lastOfOperand(ref m: Compiler, first: u64, lowest: u64): u64 {
     if (m.tokens[last + 1].kind === P_NOT) {
       last += 1;
       const next: u64 = m.tokens[last + 1].kind;
-      if (next === P_NOT || next === P_DOT || next === P_CHAIN || next === P_LPAREN || next === P_LBRACKET) {
+      if (
+        next === P_NOT
+        || next === P_DOT
+        || next === P_CHAIN
+        || next === P_LPAREN
+        || next === P_LBRACKET
+      ) {
         return 0;
       }
     }
@@ -512,9 +704,22 @@ function standsAlone(ref m: Compiler, from: u64, to: u64): boolean {
         return false;
       }
     } else {
-      const starts: boolean = (before >= P_ASSIGN && before <= P_ASSIGN_SHR) || before === P_LPAREN || before === P_COMMA || before === P_LBRACKET || before === P_COLON
-        || before === KW_RETURN || before === P_ARROW;
-      return starts && (after === P_COMMA || after === P_SEMICOLON || after === P_RPAREN || after === P_RBRACKET || after === P_RBRACE);
+      const starts: boolean =
+        (before >= P_ASSIGN && before <= P_ASSIGN_SHR)
+        || before === P_LPAREN
+        || before === P_COMMA
+        || before === P_LBRACKET
+        || before === P_COLON
+        || before === KW_RETURN
+        || before === P_ARROW;
+      return starts
+        && (
+          after === P_COMMA
+          || after === P_SEMICOLON
+          || after === P_RPAREN
+          || after === P_RBRACKET
+          || after === P_RBRACE
+        );
     }
   }
 }
@@ -522,7 +727,13 @@ function standsAlone(ref m: Compiler, from: u64, to: u64): boolean {
 // The parenthesis at this token opens the arguments of a call, and not a value.
 function opensArguments(m: Compiler, token: u64): boolean {
   const before: u64 = m.tokens[token - 1].kind;
-  return before === K_NAME || before === P_RPAREN || before === P_RBRACKET || before === P_GT || before === P_NOT || before === P_CHAIN || isScalar(before);
+  return before === K_NAME
+    || before === P_RPAREN
+    || before === P_RBRACKET
+    || before === P_GT
+    || before === P_NOT
+    || before === P_CHAIN
+    || isScalar(before);
 }
 
 // The : at this token is of a ?, and not of a field or of a type.
@@ -533,7 +744,15 @@ function isChoice(m: Compiler, colon: u64): boolean {
     const kind: u64 = m.tokens[token].kind;
     if (kind === P_RPAREN || kind === P_RBRACKET || kind === P_RBRACE || kind === K_TAIL) {
       token = opening(m, token);
-    } else if (kind === P_LPAREN || kind === P_LBRACKET || kind === P_LBRACE || kind === K_HEAD || kind === P_COMMA || kind === P_SEMICOLON || kind === K_END) {
+    } else if (
+      kind === P_LPAREN
+      || kind === P_LBRACKET
+      || kind === P_LBRACE
+      || kind === K_HEAD
+      || kind === P_COMMA
+      || kind === P_SEMICOLON
+      || kind === K_END
+    ) {
       return false;
     } else {
       choices = kind === P_COLON ? choices + 1 : kind === P_QUESTION ? choices - 1 : choices;
@@ -553,8 +772,19 @@ function firstAfter(m: Compiler, from: u64): u64 {
     const kind: u64 = m.tokens[token].kind;
     if (kind === P_RPAREN || kind === P_RBRACKET || kind === P_RBRACE || kind === K_TAIL) {
       token = opening(m, token);
-    } else if (kind === P_LPAREN || kind === P_LBRACKET || kind === P_LBRACE || kind === K_HEAD || kind === K_MIDDLE || kind === P_COMMA || kind === P_SEMICOLON
-      || kind === KW_RETURN || kind === P_ARROW || (kind >= P_ASSIGN && kind <= P_ASSIGN_SHR) || (kind === P_COLON && !isChoice(m, token))) {
+    } else if (
+      kind === P_LPAREN
+      || kind === P_LBRACKET
+      || kind === P_LBRACE
+      || kind === K_HEAD
+      || kind === K_MIDDLE
+      || kind === P_COMMA
+      || kind === P_SEMICOLON
+      || kind === KW_RETURN
+      || kind === P_ARROW
+      || (kind >= P_ASSIGN && kind <= P_ASSIGN_SHR)
+      || (kind === P_COLON && !isChoice(m, token))
+    ) {
       return token + 1;
     }
     token = token === 0 ? 0 : token - 1;
@@ -592,7 +822,14 @@ function computes(ref m: Compiler, first: u64, last: u64): boolean {
       }
       const next: u64 = m.tokens[after].kind;
       const isGroup: boolean = kind === P_LPAREN && (token === first || !opensArguments(m, token));
-      if (isGroup && (after > last || (next !== P_DOT && next !== P_CHAIN && next !== P_LBRACKET && next !== P_LPAREN)) && computes(ref m, token + 1, after - 2)) {
+      if (
+        isGroup
+        && (
+          after > last
+          || (next !== P_DOT && next !== P_CHAIN && next !== P_LBRACKET && next !== P_LPAREN)
+        )
+        && computes(ref m, token + 1, after - 2)
+      ) {
         return true;
       }
       token = after;
@@ -653,10 +890,20 @@ export function mendSides(ref m: Compiler, n: Node, left: Node, right: Node, a: 
   }
   if (isWider(a, b)) { // what a shift takes out depends on the type of its left side
     const kind: u64 = m.tokens[sign].kind;
-    const first: u64 = chooses ? sign + 1 : firstOfOperand(m, tokenAt(m, firstToken(m, left)!.at), sign - 1);
-    mendTokens(ref m, first, middle - 1, b, kind === P_SHL || kind === P_SHR || computes(ref m, first, middle - 1));
+    const first: u64 = chooses
+      ? sign + 1
+      : firstOfOperand(m, tokenAt(m, firstToken(m, left)!.at), sign - 1);
+    mendTokens(
+      ref m,
+      first,
+      middle - 1,
+      b,
+      kind === P_SHL || kind === P_SHR || computes(ref m, first, middle - 1),
+    );
   } else if (isWider(b, a)) {
-    const last: u64 = chooses ? lastBefore(m, middle + 1) : lastOfOperand(ref m, sign + 1, precedence(m.tokens[sign].kind) + 1);
+    const last: u64 = chooses
+      ? lastBefore(m, middle + 1)
+      : lastOfOperand(ref m, sign + 1, precedence(m.tokens[sign].kind) + 1);
     mendTokens(ref m, middle + 1, last, a, last !== 0 && computes(ref m, middle + 1, last));
   }
 }
@@ -668,7 +915,15 @@ function mendTokens(ref m: Compiler, first: u64, last: u64, to: u64, review: boo
     m.repairAt = m.tokens[first].at;
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
     m.repair = REPAIR_MEND;
-    m.mend = { pieces: [piece("", to), piece("(", 0), { text: "", name: 0, first, last }, piece(")", 0)], after: 0, near: null, wanted: "", review: review || m.tokens[first].kind === P_LPAREN, called: 0, note: "" };
+    m.mend = {
+      pieces: [piece("", to), piece("(", 0), { text: "", name: 0, first, last }, piece(")", 0)],
+      after: 0,
+      near: null,
+      wanted: "",
+      review: review || m.tokens[first].kind === P_LPAREN,
+      called: 0,
+      note: "",
+    };
   }
 }
 
@@ -677,10 +932,17 @@ function isBalanced(m: Compiler, first: u64, last: u64): boolean {
   let token: u64 = first;
   while (token <= last) {
     const kind: u64 = m.tokens[token].kind;
-    if (kind === P_RPAREN || kind === P_RBRACE || kind === P_RBRACKET || kind === K_TAIL || kind === K_MIDDLE) {
+    if (
+      kind === P_RPAREN
+      || kind === P_RBRACE
+      || kind === P_RBRACKET
+      || kind === K_TAIL
+      || kind === K_MIDDLE
+    ) {
       return false;
     }
-    const opens: boolean = kind === P_LPAREN || kind === P_LBRACE || kind === P_LBRACKET || kind === K_HEAD;
+    const opens: boolean =
+      kind === P_LPAREN || kind === P_LBRACE || kind === P_LBRACKET || kind === K_HEAD;
     token = opens ? closing(m, token) : token + 1;
     if (token === 0) {
       return false;
@@ -694,7 +956,11 @@ export function mendParameter(ref m: Compiler, token: u64): void {
   m.repairAt = m.tokens[token].at;
   if (m.tokens[token + 1].kind === P_ARROW) { // x => ... has no parentheses to put it in
     m.repairRemove = m.tokens[token].len;
-    mend(ref m, [piece("(ref ", 0), { text: "", name: 0, first: token, last: token }, piece(")", 0)], 0);
+    mend(
+      ref m,
+      [piece("(ref ", 0), { text: "", name: 0, first: token, last: token }, piece(")", 0)],
+      0,
+    );
   } else {
     m.repair = REPAIR_MARK;
   }
@@ -704,36 +970,71 @@ export function mendParameter(ref m: Compiler, token: u64): void {
 // operator that is missing, if both this statement and the next one have a value.
 export function mendSemicolon(ref m: Compiler, statement: Node | null): void {
   const last: u64 = m.token - 1;
-  if (peek(m) !== P_RBRACE && peek(m) !== K_END && lineOf(m.tokens[m.token].at) === lineOf(m.tokens[last].at)) {
+  if (
+    peek(m) !== P_RBRACE
+    && peek(m) !== K_END
+    && lineOf(m.tokens[m.token].at) === lineOf(m.tokens[last].at)
+  ) {
     return;
   }
   const kind: u64 = statement === null ? S_BREAK : statement.kind;
-  const joins: boolean = kind !== S_BREAK && kind !== S_CONTINUE && kind !== S_THROW && kind !== S_EXPRESSION;
+  const joins: boolean =
+    kind !== S_BREAK && kind !== S_CONTINUE && kind !== S_THROW && kind !== S_EXPRESSION;
   const first: u64 = peek(m) === KW_TRY ? m.token + 1 : m.token;
   const isCall: boolean = m.tokens[first].kind === K_NAME && m.tokens[first + 1].kind === P_LPAREN;
   const before: u64 = m.tokens[last].kind; // after a value, the . of a.b can also be what is missing
-  const misses: boolean = (joins || kind === S_EXPRESSION) && first === m.token && m.tokens[first].kind === K_NAME && before !== K_INT && before !== K_FLOAT
-    && before !== KW_TRUE && before !== KW_FALSE && before !== KW_NULL && isMember(m, m.tokens[first].value);
+  const misses: boolean =
+    (joins || kind === S_EXPRESSION)
+    && first === m.token
+    && m.tokens[first].kind === K_NAME
+    && before !== K_INT
+    && before !== K_FLOAT
+    && before !== KW_TRUE
+    && before !== KW_FALSE
+    && before !== KW_NULL
+    && isMember(m, m.tokens[first].value);
   let review: boolean = misses || (joins && startsValue(ref m, first));
   let called: u64 = 0;
-  if (review && !misses && isCall && !declaresLocal(m, m.tokens[first].value) && closing(m, first + 1) !== 0 && lastOfValue(ref m, first) === closing(m, first + 1) - 1) {
+  if (
+    review
+    && !misses
+    && isCall
+    && !declaresLocal(m, m.tokens[first].value)
+    && closing(m, first + 1) !== 0
+    && lastOfValue(ref m, first) === closing(m, first + 1) - 1
+  ) {
     review = false;
     called = first;
   }
   m.repair = REPAIR_MEND;
-  m.mend = { pieces: [piece(";", 0)], after: last, near: null, wanted: "", review, called, note: "" };
+  m.mend = {
+    pieces: [piece(";", 0)],
+    after: last,
+    near: null,
+    wanted: "",
+    review,
+    called,
+    note: "",
+  };
 }
 
 // Some type has a method with this name, or some interface a field.
 function isMember(m: Compiler, name: u64): boolean {
   const word: u64 = plain(m, name);
-  if ((word >= W_PUSH && word <= W_TO_FIXED) || (word >= W_MAP && word <= W_VALUES) || word === W_ADD) {
+  if (
+    (word >= W_PUSH && word <= W_TO_FIXED) || (word >= W_MAP && word <= W_VALUES) || word === W_ADD
+  ) {
     return true;
   }
   for (let token: u64 = m.first; token < m.last; token++) {
     const before: u64 = m.tokens[token - 1].kind;
     const after: u64 = m.tokens[token + 1].kind === P_QUESTION ? token + 2 : token + 1;
-    if (m.tokens[token].kind === K_NAME && m.tokens[after].kind === P_COLON && plain(m, m.tokens[token].value) === word && (before === P_LBRACE || before === P_SEMICOLON || before === KW_READONLY)) {
+    if (
+      m.tokens[token].kind === K_NAME
+      && m.tokens[after].kind === P_COLON
+      && plain(m, m.tokens[token].value) === word
+      && (before === P_LBRACE || before === P_SEMICOLON || before === KW_READONLY)
+    ) {
       return true;
     }
   }
@@ -743,12 +1044,18 @@ function isMember(m: Compiler, name: u64): boolean {
 // What starts at this token has a value, and is not the place of an assignment.
 function startsValue(ref m: Compiler, first: u64): boolean {
   const kind: u64 = m.tokens[first].kind;
-  if (kind === P_LBRACE || kind === P_RBRACE || kind === K_END || (kind > KEYWORD && !isScalar(kind) && kind !== KW_NEW)) {
+  if (
+    kind === P_LBRACE
+    || kind === P_RBRACE
+    || kind === K_END
+    || (kind > KEYWORD && !isScalar(kind) && kind !== KW_NEW)
+  ) {
     return false;
   }
   const last: u64 = lastOfValue(ref m, first);
   const after: u64 = m.tokens[last + 1].kind;
-  return last === 0 || ((after < P_ASSIGN || after > P_ASSIGN_SHR) && after !== P_INC && after !== P_DEC);
+  return last === 0
+    || ((after < P_ASSIGN || after > P_ASSIGN_SHR) && after !== P_INC && after !== P_DEC);
 }
 
 // A call of the function with the name at this token has a value, as far as anyone knows.
@@ -759,9 +1066,20 @@ export function hasValue(m: Compiler, token: u64): boolean {
   }
   const f = globalSymbol(m, name) === null ? null : functionNamed(m, name);
   const word: u64 = wordAt(m, token);
-  return f !== null ? f.parameters !== null || f.result !== TY_VOID
-    : globalSymbol(m, name) !== null || (word !== W_PRINT && word !== W_WRITE && word !== W_FREE && word !== W_WRITE_TEXT && word !== W_WRITE_FILE
-      && word !== W_WRITE_OUTPUT && word !== W_WRITE_ERROR && word !== W_RUN_PROGRAM && word !== W_SEND_OUTPUT);
+  return f !== null
+    ? f.parameters !== null || f.result !== TY_VOID
+    : globalSymbol(m, name) !== null
+      || (
+        word !== W_PRINT
+        && word !== W_WRITE
+        && word !== W_FREE
+        && word !== W_WRITE_TEXT
+        && word !== W_WRITE_FILE
+        && word !== W_WRITE_OUTPUT
+        && word !== W_WRITE_ERROR
+        && word !== W_RUN_PROGRAM
+        && word !== W_SEND_OUTPUT
+      );
 }
 
 // The } at the end of the file that closes nothing. It can only go if the last declaration has a
@@ -769,7 +1087,12 @@ export function hasValue(m: Compiler, token: u64): boolean {
 // the { of another one, that needs no word before it, can also be what is missing.
 export function mendBrace(ref m: Compiler): void {
   const last: u64 = m.token;
-  if (peek(m) !== P_RBRACE || peekNext(m) !== K_END || m.tokens[last - 1].kind !== P_RBRACE || m.rejections.some((one) => fileOf(one.at) === m.module)) {
+  if (
+    peek(m) !== P_RBRACE
+    || peekNext(m) !== K_END
+    || m.tokens[last - 1].kind !== P_RBRACE
+    || m.rejections.some((one) => fileOf(one.at) === m.module)
+  ) {
     return;
   }
   let review: boolean = false;
@@ -777,10 +1100,29 @@ export function mendBrace(ref m: Compiler): void {
   for (let token: u64 = start; token < last; token += 1) {
     const kind: u64 = m.tokens[token].kind;
     const before: u64 = m.tokens[token - 1].kind;
-    review = review || kind === KW_IF || kind === KW_ELSE || kind === KW_FOR || kind === KW_WHILE || kind === KW_SWITCH
-      || (kind === P_LBRACE && token !== start && (before === P_SEMICOLON || before === P_LBRACE || before === P_RBRACE || before === P_COLON));
-    const after: u64 = kind === KW_IF || kind === KW_FOR || kind === KW_WHILE ? closing(m, token + 1) : kind === KW_ELSE ? token + 1 : 0;
-    if (after !== 0 && m.tokens[after].kind !== P_LBRACE && (kind !== KW_ELSE || m.tokens[after].kind !== KW_IF)) {
+    review =
+      review
+      || kind === KW_IF
+      || kind === KW_ELSE
+      || kind === KW_FOR
+      || kind === KW_WHILE
+      || kind === KW_SWITCH
+      || (
+        kind === P_LBRACE
+        && token !== start
+        && (
+          before === P_SEMICOLON || before === P_LBRACE || before === P_RBRACE || before === P_COLON
+        )
+      );
+    const after: u64 = kind === KW_IF || kind === KW_FOR || kind === KW_WHILE
+      ? closing(m, token + 1)
+      : kind === KW_ELSE ? token + 1
+      : 0;
+    if (
+      after !== 0
+      && m.tokens[after].kind !== P_LBRACE
+      && (kind !== KW_ELSE || m.tokens[after].kind !== KW_IF)
+    ) {
       return;
     }
   }
@@ -817,7 +1159,10 @@ export function mendTry(ref m: Compiler, call: Node): void {
   } else { // what comes after the call takes its value
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
     const after: u64 = m.tokens[last + 1].kind; // outside of the chain, null no longer ends it
-    const close: string = !isChained(m, first, last) ? ")" : after === P_DOT ? ")?" : after === P_LBRACKET ? ")?." : ")";
+    const close: string = !isChained(m, first, last) ? ")"
+      : after === P_DOT ? ")?"
+      : after === P_LBRACKET ? ")?."
+      : ")";
     mend(ref m, [piece("(try ", 0), { text: "", name: 0, first, last }, piece(close, 0)], 0);
   }
   noteOn(ref m, m.tryErrors !== null ? NOTE_CATCH : f.hasThrows ? "" : NOTE_CALLERS);
@@ -890,13 +1235,22 @@ function mendHeader(ref m: Compiler, f: Func, names: Piece[], effects: boolean):
   }
   const has: boolean = effects ? f.test !== 0 ? f.listsUses : f.hasUses : f.hasThrows;
   const joins: string = effects ? ", " : " | ";
-  const pieces: Piece[] = names.map((one, i) => piece(`${i > 0 || has ? joins : effects ? " uses " : " throws "}${one.text}`, one.name));
+  const pieces: Piece[] = names.map(
+    (
+      one,
+      i,
+    ) => piece(`${i > 0 || has ? joins : effects ? " uses " : " throws "}${one.text}`, one.name),
+  );
   const grouped: u64 = !f.hasThrows && !f.hasUses && !f.isRaw ? resultInside(m, f) : 0;
   if (grouped !== 0) { // what comes after a function type is of that type
     const last: u64 = before - 1;
     m.repairAt = m.tokens[grouped].at;
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[grouped].pos;
-    mend(ref m, [piece("(", 0), { text: "", name: 0, first: grouped, last }, piece(")", 0), ...pieces], 0);
+    mend(
+      ref m,
+      [piece("(", 0), { text: "", name: 0, first: grouped, last }, piece(")", 0), ...pieces],
+      0,
+    );
   } else {
     mend(ref m, pieces, before - 1);
   }

@@ -1,6 +1,98 @@
-import { checkArguments, checkExpression, checkList, checkOne, checkReturn, closeNames, failuresHere, find, firstToken, openName, rejectNull, unexpected, unlike, untyped } from "./check.ty";
-import { caseLike, caseOfType, doesLess, functionOf, isFunctional, isInterface, isLent, isLinear, isManaged, isSameType, isUnion, newType, placeRecord, typeOfFunction, typeRecord, unionLike, withoutNull } from "./compound.ty";
-import { CALL_MADE, E_APPLY, E_ARRAY, E_CALL, E_CHECKED, E_CHOOSE, E_CODE, E_COLLECTION, E_CONCAT, E_FIELD, E_FILLED, E_HOLE, E_LAMBDA, E_METHOD, E_NAME, E_NULL, E_OBJECT, E_STRING, E_TABLE, E_TRY, FUNCTION_JOINED, FUNCTION_LITERAL, FUNCTION_TYPE, L_ARGS, L_READ_ALL, NONE, PASSES_EFFECTS, PASSES_ERRORS, S_ASSIGN, S_BLOCK, S_BREAK, S_CONTINUE, S_DECLARE, S_EACH, S_EXPRESSION, S_FIELD, S_GROUP, S_IF, S_LOOP, S_RETURN, S_SWITCH, S_TRY, TR_ARRAY, TR_COLLECTION, TR_FUNCTIONAL, TR_INTERFACE, TR_UNION, TY_EXIT, TY_I32, TY_STRING, TY_U64, TY_VOID, W_ARGS, W_MAP_TYPE, W_READ_ALL, W_READ_LINE, W_READ_TEXT, W_SET_TYPE } from "./defs.ty";
+import {
+  checkArguments,
+  checkExpression,
+  checkList,
+  checkOne,
+  checkReturn,
+  closeNames,
+  failuresHere,
+  find,
+  firstToken,
+  openName,
+  rejectNull,
+  unexpected,
+  unlike,
+  untyped,
+} from "./check.ty";
+import {
+  caseLike,
+  caseOfType,
+  doesLess,
+  functionOf,
+  isFunctional,
+  isInterface,
+  isLent,
+  isLinear,
+  isManaged,
+  isSameType,
+  isUnion,
+  newType,
+  placeRecord,
+  typeOfFunction,
+  typeRecord,
+  unionLike,
+  withoutNull,
+} from "./compound.ty";
+import {
+  CALL_MADE,
+  E_APPLY,
+  E_ARRAY,
+  E_CALL,
+  E_CHECKED,
+  E_CHOOSE,
+  E_CODE,
+  E_COLLECTION,
+  E_CONCAT,
+  E_FIELD,
+  E_FILLED,
+  E_HOLE,
+  E_LAMBDA,
+  E_METHOD,
+  E_NAME,
+  E_NULL,
+  E_OBJECT,
+  E_STRING,
+  E_TABLE,
+  E_TRY,
+  FUNCTION_JOINED,
+  FUNCTION_LITERAL,
+  FUNCTION_TYPE,
+  L_ARGS,
+  L_READ_ALL,
+  NONE,
+  PASSES_EFFECTS,
+  PASSES_ERRORS,
+  S_ASSIGN,
+  S_BLOCK,
+  S_BREAK,
+  S_CONTINUE,
+  S_DECLARE,
+  S_EACH,
+  S_EXPRESSION,
+  S_FIELD,
+  S_GROUP,
+  S_IF,
+  S_LOOP,
+  S_RETURN,
+  S_SWITCH,
+  S_TRY,
+  TR_ARRAY,
+  TR_COLLECTION,
+  TR_FUNCTIONAL,
+  TR_INTERFACE,
+  TR_UNION,
+  TY_EXIT,
+  TY_I32,
+  TY_STRING,
+  TY_U64,
+  TY_VOID,
+  W_ARGS,
+  W_MAP_TYPE,
+  W_READ_ALL,
+  W_READ_LINE,
+  W_READ_TEXT,
+  W_SET_TYPE,
+} from "./defs.ty";
 import { assigned, giveFact } from "./facts.ty";
 import { from } from "./flow.ty";
 import { appendFunction, inInstance, isUndecided } from "./generic.ty";
@@ -10,7 +102,28 @@ import { Limit, Rejected, become, describe, reject, rejectNode, relate } from ".
 import { append, isCall } from "./parser.ty";
 import { dismiss, keepRejection } from "./recover.ty";
 import { checkBrought } from "./same.ty";
-import { Call, Capture, Compiler, Demand, Field, Func, Node, ScanName, Symbol, TypeList, blankCall, blankCapture, blankDemand, blankField, blankFunc, blankScanName, blankSymbol, blankTypeList, calleeOf, symbolOf } from "./shapes.ty";
+import {
+  Call,
+  Capture,
+  Compiler,
+  Demand,
+  Field,
+  Func,
+  Node,
+  ScanName,
+  Symbol,
+  TypeList,
+  blankCall,
+  blankCapture,
+  blankDemand,
+  blankField,
+  blankFunc,
+  blankScanName,
+  blankSymbol,
+  blankTypeList,
+  calleeOf,
+  symbolOf,
+} from "./shapes.ty";
 
 // ================================================================ functions as values
 // A function kept as a value is an object whose first word is the distance of its code from the
@@ -20,7 +133,8 @@ import { Call, Capture, Compiler, Demand, Field, Func, Node, ScanName, Symbol, T
 
 // ---------------------------------------------------------------- variables of literals
 
-const MARK_CAPTURED: u64 = 1;
+const MARK_CAPTURED: u64 =
+  1;
 const MARK_ASSIGNED: u64 = 2;
 export const MARK_BOXED: u64 = 3;
 
@@ -35,7 +149,13 @@ export function scanFunction(ref m: Compiler, f: Func, depth: u64): void throws 
   m.scan = scope;
 }
 
-function scanName(ref m: Compiler, name: u64, symbol: Symbol | null, declaration: Node | null, depth: u64): void throws Limit {
+function scanName(
+  ref m: Compiler,
+  name: u64,
+  symbol: Symbol | null,
+  declaration: Node | null,
+  depth: u64,
+): void throws Limit {
   const added = blankScanName();
   added.outer = m.scan;
   added.name = name;
@@ -80,7 +200,13 @@ export function scan(ref m: Compiler, n: Node | null, depth: u64): void throws L
   const b = n.second;
   const c = n.third;
   const name: u64 = n.value;
-  if (kind <= E_STRING || kind === E_NULL || kind === E_HOLE || kind === S_BREAK || kind === S_CONTINUE) {
+  if (
+    kind <= E_STRING
+    || kind === E_NULL
+    || kind === E_HOLE
+    || kind === S_BREAK
+    || kind === S_CONTINUE
+  ) {
     return;
   }
   if (kind === E_NAME) {
@@ -163,7 +289,12 @@ export function scan(ref m: Compiler, n: Node | null, depth: u64): void throws L
 
 // The current function uses this variable. If it is of a function around, this one and those in
 // between keep it.
-export function capture(ref m: Compiler, n: Node, ref symbol: Symbol, altered: boolean): void throws Rejected | Limit {
+export function capture(
+  ref m: Compiler,
+  n: Node,
+  ref symbol: Symbol,
+  altered: boolean,
+): void throws Rejected | Limit {
   const owner = symbol.owner;
   let f: Func | null = m.func;
   if (owner === f) {
@@ -172,8 +303,16 @@ export function capture(ref m: Compiler, n: Node, ref symbol: Symbol, altered: b
   const type: u64 = symbol.type;
   if (isLinear(type)) {
     relate(ref m, symbol);
-    try rejectNode(ref m, 419, n, isLent(type) ? "%1n is lent by `ref`, so a function kept as a value cannot use it"
-      : "%1n is %2t, and this function could be called after it is freed, so it cannot use it", type, 0);
+    try rejectNode(
+      ref m,
+      419,
+      n,
+      isLent(type)
+        ? "%1n is lent by `ref`, so a function kept as a value cannot use it"
+        : "%1n is %2t, and this function could be called after it is freed, so it cannot use it",
+      type,
+      0,
+    );
   }
   while (f !== owner) {
     let entry: Capture | null = captureOf(m, f!, symbol);
@@ -230,7 +369,11 @@ export function checkLambda(ref m: Compiler, n: Node, wanted: u64): u64 throws R
 }
 
 // The types and the missing parameters come from the function that the context expects, or 0.
-function takeParameters(ref m: Compiler, n: Node, expected: Func | null): void throws Rejected | Limit {
+function takeParameters(
+  ref m: Compiler,
+  n: Node,
+  expected: Func | null,
+): void throws Rejected | Limit {
   const f = calleeOf(n)!;
   let given: Symbol | null = expected === null ? null : expected.params;
   for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
@@ -238,25 +381,58 @@ function takeParameters(ref m: Compiler, n: Node, expected: Func | null): void t
     const name: u64 = parameter.name;
     if (expected !== null && given === null) {
       const count: u64 = expected.count;
-      try reject(ref m, 302, at, "%1n is one parameter too many: the function expected here takes %2d", name, count, 0);
+      try reject(
+        ref m,
+        302,
+        at,
+        "%1n is one parameter too many: the function expected here takes %2d",
+        name,
+        count,
+        0,
+      );
     }
     const type: u64 = given === null ? 0 : given.type;
     if (parameter.type === 0) {
       if (type === 0 || isUndecided(m, type)) {
-        try reject(ref m, 304, at, "nothing here tells the type of %1n: write it, as in `(%1m: u32) => ...`", name, 0, 0);
+        try reject(
+          ref m,
+          304,
+          at,
+          "nothing here tells the type of %1n: write it, as in `(%1m: u32) => ...`",
+          name,
+          0,
+          0,
+        );
       }
       parameter.type = type;
     } else if (given !== null && !isUndecided(m, type) && !isSameType(m, parameter.type, type)) {
       const written: u64 = parameter.type;
-      try reject(ref m, 302, at, "%1n is %2t, but the function expected here receives %3t", name, written, type);
+      try reject(
+        ref m,
+        302,
+        at,
+        "%1n is %2t, but the function expected here receives %3t",
+        name,
+        written,
+        type,
+      );
     } else if (given !== null && !isUndecided(m, type)) {
       const written: u64 = parameter.type;
       try demandSame(ref m, type, written, at);
     }
     if (given !== null && given.marked !== parameter.marked) {
       const marked: boolean = parameter.marked;
-      try reject(ref m, 302, at, marked ? "the function expected here does not change this argument, so %1n cannot be `ref`"
-        : "the function expected here has `ref` before this parameter, so %1n needs it too", name, 0, 0);
+      try reject(
+        ref m,
+        302,
+        at,
+        marked
+          ? "the function expected here does not change this argument, so %1n cannot be `ref`"
+          : "the function expected here has `ref` before this parameter, so %1n needs it too",
+        name,
+        0,
+        0,
+      );
     }
     given = given === null ? null : given.next;
   }
@@ -268,7 +444,13 @@ function takeParameters(ref m: Compiler, n: Node, expected: Func | null): void t
   }
 }
 
-function addParameter(ref m: Compiler, ref f: Func, name: u64, type: u64, marked: boolean): Symbol throws Limit {
+function addParameter(
+  ref m: Compiler,
+  ref f: Func,
+  name: u64,
+  type: u64,
+  marked: boolean,
+): Symbol throws Limit {
   const symbol = blankSymbol();
   symbol.name = name;
   symbol.type = type;
@@ -337,7 +519,15 @@ function checkNested(ref m: Compiler, ref f: Func): void throws Rejected | Limit
   const unsafe = inChecked && !inInstance(m) ? unguarded(m, whole) : null;
   if (unsafe !== null) {
     const at: u64 = unsafe.at;
-    try reject(ref m, 510, at, "this can fail, and the `checked` around the function does not reach what it calculates: use `try checked(...)` here too", 0, 0, 0);
+    try reject(
+      ref m,
+      510,
+      at,
+      "this can fail, and the `checked` around the function does not reach what it calculates: use `try checked(...)` here too",
+      0,
+      0,
+      0,
+    );
   }
   m.inChecked = inChecked;
   m.func = outer;
@@ -401,7 +591,15 @@ function checkShort(ref m: Compiler, ref f: Func): void throws Rejected | Limit 
     if (!isCall(m, called!)) {
       const first = firstToken(m, value)!;
       const at: u64 = first.at;
-      try reject(ref m, 302, at, "the function expected here returns nothing, so this must be a call", 0, 0, 0);
+      try reject(
+        ref m,
+        302,
+        at,
+        "the function expected here returns nothing, so this must be a call",
+        0,
+        0,
+        0,
+      );
     }
     statement.kind = S_EXPRESSION;
     try checkOne(ref m, ref statement);
@@ -444,29 +642,59 @@ export function typeOfValue(ref m: Compiler, ref f: Func): u64 throws Limit {
 
 // The predefined functions that can be values.
 export function valueNamed(name: u64): u64 {
-  return name === W_READ_ALL || name === W_READ_LINE || name === W_READ_TEXT ? name - W_READ_ALL + L_READ_ALL : name === W_ARGS ? L_ARGS : 0;
+  return name === W_READ_ALL || name === W_READ_LINE || name === W_READ_TEXT
+    ? name - W_READ_ALL + L_READ_ALL
+    : name === W_ARGS ? L_ARGS
+    : 0;
 }
 
 // The name of a function, used as a value.
-export function checkFunctionName(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {
+export function checkFunctionName(
+  ref m: Compiler,
+  ref n: Node,
+  wanted: u64,
+): u64 throws Rejected | Limit {
   const name: u64 = n.value;
   const symbol = find(m, name);
   let f: Func | null = symbol === null ? null : symbol.func;
   if (symbol === null) {
     const known: u64 = valueNamed(name);
     if (known === 0) {
-      try rejectNode(ref m, 302, n, name === W_MAP_TYPE || name === W_SET_TYPE ? "%1n is a type, not a value"
-        : "%1n is not a function that can be kept as a value: write `(x) => %1m(x)`", 0, 0);
+      try rejectNode(
+        ref m,
+        302,
+        n,
+        name === W_MAP_TYPE || name === W_SET_TYPE
+          ? "%1n is a type, not a value"
+          : "%1n is not a function that can be kept as a value: write `(x) => %1m(x)`",
+        0,
+        0,
+      );
     }
     f = library(m, known);
   }
   if (f!.parameters !== null) {
-    try rejectNode(ref m, 317, n, "%1n is generic, so it cannot be kept as a value: write `(x) => %1m(x)`", 0, 0);
+    try rejectNode(
+      ref m,
+      317,
+      n,
+      "%1n is generic, so it cannot be kept as a value: write `(x) => %1m(x)`",
+      0,
+      0,
+    );
   }
   const lowLevel: boolean = f!.isRaw;
   if (lowLevel || f!.result === TY_EXIT) {
-    try rejectNode(ref m, 302, n, lowLevel ? "%1n is `raw`, so it cannot be kept as a value: write a literal that calls it"
-      : "%1n returns exit codes, so it cannot be kept as a value", 0, 0);
+    try rejectNode(
+      ref m,
+      302,
+      n,
+      lowLevel
+        ? "%1n is `raw`, so it cannot be kept as a value: write a literal that calls it"
+        : "%1n returns exit codes, so it cannot be kept as a value",
+      0,
+      0,
+    );
   }
   let linear: u64 = isLinear(f!.result) ? f!.result : 0;
   for (let parameter: Symbol | null = f!.params; parameter !== null; parameter = parameter.next) {
@@ -475,7 +703,14 @@ export function checkFunctionName(ref m: Compiler, ref n: Node, wanted: u64): u6
     }
   }
   if (linear !== 0) {
-    try rejectNode(ref m, 302, n, "%1n receives or returns %2t, so it cannot be kept as a value", linear, 0);
+    try rejectNode(
+      ref m,
+      302,
+      n,
+      "%1n receives or returns %2t, so it cannot be kept as a value",
+      linear,
+      0,
+    );
   }
   const context: u64 = isLinear(wanted) ? 0 : withoutNull(wanted);
   const expected = isFunctional(m, context) ? functionOf(m, context) : null;
@@ -493,7 +728,12 @@ export function checkFunctionName(ref m: Compiler, ref n: Node, wanted: u64): u6
 }
 
 // A literal that calls the function without the last arguments that it receives.
-function wrapFunction(ref m: Compiler, n: Node, callee: Func, expected: Func): Func throws Rejected | Limit {
+function wrapFunction(
+  ref m: Compiler,
+  n: Node,
+  callee: Func,
+  expected: Func,
+): Func throws Rejected | Limit {
   const f = blankFunc();
   f.kind = FUNCTION_LITERAL;
   f.at = n.at;
@@ -506,7 +746,11 @@ function wrapFunction(ref m: Compiler, n: Node, callee: Func, expected: Func): F
   call.flag = CALL_MADE;
   let last: Node | null = null;
   let given: Symbol | null = expected.params;
-  for (let parameter: Symbol | null = callee.params; parameter !== null; parameter = parameter.next) {
+  for (
+    let parameter: Symbol | null = callee.params;
+    parameter !== null;
+    parameter = parameter.next
+  ) {
     const type: u64 = parameter.type;
     const marked: boolean = parameter.marked;
     const symbol = try addParameter(ref m, ref f, 0, type, marked);
@@ -549,7 +793,12 @@ function wrapFunction(ref m: Compiler, n: Node, callee: Func, expected: Func): F
 // ---------------------------------------------------------------- calls
 
 // a(b), where a is a value of this type.
-export function checkApply(ref m: Compiler, ref n: Node, type: u64, name: u64): u64 throws Rejected | Limit {
+export function checkApply(
+  ref m: Compiler,
+  ref n: Node,
+  type: u64,
+  name: u64,
+): u64 throws Rejected | Limit {
   const a = n.first;
   if (!isLinear(type)) {
     try rejectNull(ref m, a!, type);
@@ -628,7 +877,11 @@ function demandSame(ref m: Compiler, a: u64, b: u64, at: u64): void throws Limit
     }
   } else if (kind === TR_INTERFACE || kind === TR_UNION) {
     let other: TypeList | null = y.arguments;
-    for (let link: TypeList | null = x.arguments; link !== null && other !== null; link = link.next) {
+    for (
+      let link: TypeList | null = x.arguments;
+      link !== null && other !== null;
+      link = link.next
+    ) {
       const inner: u64 = link.type;
       const second: u64 = other.type;
       try demandSame(ref m, inner, second, at);
@@ -642,7 +895,11 @@ function demandInside(ref m: Compiler, from: u64, to: u64, at: u64): void throws
   const f = functionOf(m, from);
   const g = functionOf(m, to)!;
   let other: Symbol | null = g.params;
-  for (let parameter: Symbol | null = f!.params; parameter !== null && other !== null; parameter = parameter.next) {
+  for (
+    let parameter: Symbol | null = f!.params;
+    parameter !== null && other !== null;
+    parameter = parameter.next
+  ) {
     const inner: u64 = parameter.type;
     const second: u64 = other.type;
     try demandSame(ref m, inner, second, at);
@@ -653,7 +910,13 @@ function demandInside(ref m: Compiler, from: u64, to: u64, at: u64): void throws
   try demandSame(ref m, inner, second, at);
 }
 
-export function addDemand(ref m: Compiler, found: u64, wanted: u64, at: u64, part: boolean): void throws Limit {
+export function addDemand(
+  ref m: Compiler,
+  found: u64,
+  wanted: u64,
+  at: u64,
+  part: boolean,
+): void throws Limit {
   const added = blankDemand();
   added.next = m.demands;
   added.found = found;
@@ -679,13 +942,23 @@ export function keepsPromise(m: Compiler, f: Func, wanted: Func, part: boolean):
     return doesLess(m, f, wanted);
   }
   const beyond: u64 = f.passes & ~wanted.passes;
-  return (wanted.errors !== null || ((f.throwsMask & ~wanted.throwsMask) === 0 && (beyond & PASSES_ERRORS) === 0))
-    && (wanted.effects !== null || ((f.usesMask & ~wanted.usesMask) === 0 && (beyond & PASSES_EFFECTS) === 0));
+  return (
+      wanted.errors !== null
+      || ((f.throwsMask & ~wanted.throwsMask) === 0 && (beyond & PASSES_ERRORS) === 0)
+    )
+    && (
+      wanted.effects !== null
+      || ((f.usesMask & ~wanted.usesMask) === 0 && (beyond & PASSES_EFFECTS) === 0)
+    );
 }
 
 // The same was demanded before, in the same function.
 function isDemanded(entry: Demand): boolean {
-  for (let other: Demand | null = entry.next; other !== null && other.func === entry.func; other = other.next) {
+  for (
+    let other: Demand | null = entry.next;
+    other !== null && other.func === entry.func;
+    other = other.next
+  ) {
     if (other.found === entry.found && other.wanted === entry.wanted) {
       return true;
     }
@@ -696,7 +969,10 @@ function isDemanded(entry: Demand): boolean {
 export function checkDemands(ref m: Compiler): void {
   const broken: Demand[] = [];
   for (let entry: Demand | null = m.demands; entry !== null; entry = entry.next) {
-    if (!keepsPromise(m, functionOf(m, entry.found)!, functionOf(m, entry.wanted)!, entry.part) && !isDemanded(entry)) {
+    if (
+      !keepsPromise(m, functionOf(m, entry.found)!, functionOf(m, entry.wanted)!, entry.part)
+      && !isDemanded(entry)
+    ) {
       broken.push(entry);
     }
   }
@@ -747,7 +1023,11 @@ export function settleProgram(ref m: Compiler): void throws Limit {
       const body = f.body;
       try settle(ref m, ref body);
       let first: Node | null = body!.first;
-      for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+      for (
+        let parameter: Symbol | null = f.params;
+        parameter !== null;
+        parameter = parameter.next
+      ) {
         if (parameter.marks === MARK_BOXED) {
           const type: u64 = parameter.type;
           const read = try made(ref m, body!, E_NAME, type);
@@ -912,7 +1192,15 @@ function unguarded(m: Compiler, n: Node | null): Node | null {
     return null;
   }
   const kind: u64 = n.kind;
-  if (kind <= E_NAME || kind === E_CHECKED || kind === E_CODE || kind === E_TABLE || kind === E_HOLE || kind === S_BREAK || kind === S_CONTINUE) {
+  if (
+    kind <= E_NAME
+    || kind === E_CHECKED
+    || kind === E_CODE
+    || kind === E_TABLE
+    || kind === E_HOLE
+    || kind === S_BREAK
+    || kind === S_CONTINUE
+  ) {
     return null;
   }
   if (kind === E_LAMBDA) { // the name of a function of the program is not written here
@@ -920,7 +1208,13 @@ function unguarded(m: Compiler, n: Node | null): Node | null {
     return f.kind === FUNCTION_LITERAL ? unguarded(m, f.body) : null;
   }
   const a = n.first;
-  const lists: boolean = kind === E_CALL || kind === E_ARRAY || kind === E_CONCAT || kind === E_OBJECT || kind === S_GROUP || kind === S_BLOCK;
+  const lists: boolean =
+    kind === E_CALL
+    || kind === E_ARRAY
+    || kind === E_CONCAT
+    || kind === E_OBJECT
+    || kind === S_GROUP
+    || kind === S_BLOCK;
   let found: Node | null = lists ? unguardedList(m, a) : unguarded(m, a);
   if (found === null && failuresHere(m, n) !== 0) {
     return n;
@@ -929,7 +1223,11 @@ function unguarded(m: Compiler, n: Node | null): Node | null {
     return found;
   }
   if (kind === S_TRY || kind === S_SWITCH) {
-    for (let clause: Node | null = n.second; clause !== null && found === null; clause = clause.next) {
+    for (
+      let clause: Node | null = n.second;
+      clause !== null && found === null;
+      clause = clause.next
+    ) {
       found = unguarded(m, clause.second);
     }
     return found !== null || kind === S_TRY ? found : unguarded(m, n.third);
@@ -962,14 +1260,27 @@ function settle(ref m: Compiler, ref n: Node | null): void throws Limit {
   const a = n.first;
   const b = n.second;
   const c = n.third;
-  if (kind <= E_STRING || kind === E_CODE || kind === E_TABLE || kind === S_BREAK || kind === S_CONTINUE) {
+  if (
+    kind <= E_STRING
+    || kind === E_CODE
+    || kind === E_TABLE
+    || kind === S_BREAK
+    || kind === S_CONTINUE
+  ) {
     return;
   }
   if (kind === E_NAME) {
     try settleName(ref m, ref n, false);
   } else if (kind === E_LAMBDA) {
     try settleLambda(ref m, ref n);
-  } else if (kind === E_CALL || kind === E_ARRAY || kind === E_CONCAT || kind === E_OBJECT || kind === S_GROUP || kind === S_BLOCK) {
+  } else if (
+    kind === E_CALL
+    || kind === E_ARRAY
+    || kind === E_CONCAT
+    || kind === E_OBJECT
+    || kind === S_GROUP
+    || kind === S_BLOCK
+  ) {
     try settleList(ref m, ref a);
   } else if (kind === E_APPLY) {
     try settle(ref m, ref a);
@@ -1019,7 +1330,11 @@ function renewBox(ref m: Compiler, ref loop: Node): void throws Limit {
   const several: boolean = first.kind === S_GROUP; // let { a, b } = ...
   const group = try made(ref m, first, S_GROUP, 0);
   let last: Node | null = null;
-  for (let declared: Node | null = several ? first.first : first; declared !== null; declared = several ? declared.next : null) {
+  for (
+    let declared: Node | null = several ? first.first : first;
+    declared !== null;
+    declared = several ? declared.next : null
+  ) {
     if (holdsBox(m, declared)) {
       const renewed = try renewal(ref m, declared);
       append(ref m, ref group, ref last, renewed);

@@ -1,7 +1,46 @@
 import { checkUnion, tagOf } from "./cases.ty";
 import { checkSignature, isNumber } from "./check.ty";
 import { isTableOf } from "./collections.ty";
-import { FUNCTION_TYPE, LIMITED_EFFECT, LIMITED_EQUAL, LIMITED_ERROR, LIMITED_FIELDS, LIMITED_JSON, LIMITED_KEY, LIMITED_NOT, LIMITED_NULLABLE, LIMITED_NUMERIC, LIMITED_ORDERED, MAX_TYPES, NONE, TR_ARRAY, TR_COLLECTION, TR_FUNCTIONAL, TR_INTERFACE, TR_LITERALS, TR_NAMED, TR_PARAMETER, TR_UNION, TY_BOOLEAN, TY_ELEMENT, TY_EXIT, TY_F64, TY_FILE_READER, TY_I32, TY_I64, TY_MANAGED, TY_MODE, TY_NULL, TY_REF, TY_STRING, TY_U64, TY_U8, TY_USIZE, USES_PASSED, W_MAP_TYPE } from "./defs.ty";
+import {
+  FUNCTION_TYPE,
+  LIMITED_EFFECT,
+  LIMITED_EQUAL,
+  LIMITED_ERROR,
+  LIMITED_FIELDS,
+  LIMITED_JSON,
+  LIMITED_KEY,
+  LIMITED_NOT,
+  LIMITED_NULLABLE,
+  LIMITED_NUMERIC,
+  LIMITED_ORDERED,
+  MAX_TYPES,
+  NONE,
+  TR_ARRAY,
+  TR_COLLECTION,
+  TR_FUNCTIONAL,
+  TR_INTERFACE,
+  TR_LITERALS,
+  TR_NAMED,
+  TR_PARAMETER,
+  TR_UNION,
+  TY_BOOLEAN,
+  TY_ELEMENT,
+  TY_EXIT,
+  TY_F64,
+  TY_FILE_READER,
+  TY_I32,
+  TY_I64,
+  TY_MANAGED,
+  TY_MODE,
+  TY_NULL,
+  TY_REF,
+  TY_STRING,
+  TY_U64,
+  TY_U8,
+  TY_USIZE,
+  USES_PASSED,
+  W_MAP_TYPE,
+} from "./defs.ty";
 import { from } from "./flow.ty";
 import { element } from "./generate.ty";
 import { CITES, cites, holeType, limitWith, openBits, relaxedFunction } from "./generic.ty";
@@ -11,8 +50,31 @@ import { start } from "./main.ty";
 import { made } from "./members.ty";
 import { LIMIT_TYPES, Limit, Rejected, limit, reject, tokenAt } from "./memory.ty";
 import { fileOf, plain } from "./modules.ty";
-import { breakType, dismiss, isBroken, isSuspect, keepRejection, suspectUnknown } from "./recover.ty";
-import { Case, Compiler, Field, Func, LimitCheck, Node, Symbol, TypeList, TypeRecord, blankField, blankFunc, blankLimitCheck, blankSymbol, blankTypeListEnds, blankTypeRecord } from "./shapes.ty";
+import {
+  breakType,
+  dismiss,
+  isBroken,
+  isSuspect,
+  keepRejection,
+  suspectUnknown,
+} from "./recover.ty";
+import {
+  Case,
+  Compiler,
+  Field,
+  Func,
+  LimitCheck,
+  Node,
+  Symbol,
+  TypeList,
+  TypeRecord,
+  blankField,
+  blankFunc,
+  blankLimitCheck,
+  blankSymbol,
+  blankTypeListEnds,
+  blankTypeRecord,
+} from "./shapes.ty";
 import { appendCase, appendType, describeUnknown } from "./types.ty";
 
 // ================================================================ types of Types-1
@@ -73,7 +135,9 @@ export function isBoxed(type: u64): boolean {
 
 // The collector must look at values of this type.
 export function isTraced(type: u64): boolean {
-  return isManaged(type) || withoutNull(type) === TY_STRING || (isNullable(type) && isBoxed(type) && type !== withNull(TY_F64));
+  return isManaged(type)
+    || withoutNull(type) === TY_STRING
+    || (isNullable(type) && isBoxed(type) && type !== withNull(TY_F64));
 }
 
 // The 64 bits of null.
@@ -169,7 +233,11 @@ function placeFields(ref m: Compiler): void throws Limit {
 // Checks a union, whose cases mean nothing after an error.
 function placeUnion(ref m: Compiler, type: u64): void throws Limit {
   const record = typeRecord(m, type);
-  for (let entry: Case | null = record.cases; entry !== null && !record.broken; entry = entry.next) {
+  for (
+    let entry: Case | null = record.cases;
+    entry !== null && !record.broken;
+    entry = entry.next
+  ) {
     record.broken = entry.type === 0 || typeRecord(m, entry.type).broken;
   }
   const generic = record.template === 0 ? record : typeRecord(m, record.template);
@@ -263,8 +331,12 @@ export function fits(m: Compiler, found: u64, type: u64): boolean {
   if (kind === TR_INTERFACE || kind === TR_UNION) {
     return isSameType(m, from, to);
   }
-  return (kind === TR_ARRAY || kind === TR_COLLECTION) && (kind === TR_ARRAY ? isSameType(m, a.element, b.element)
-    : a.element === b.element && isSameType(m, a.values, b.values))
+  return (kind === TR_ARRAY || kind === TR_COLLECTION)
+    && (
+      kind === TR_ARRAY
+        ? isSameType(m, a.element, b.element)
+        : a.element === b.element && isSameType(m, a.values, b.values)
+    )
     && (b.isReadonly || !a.isReadonly);
 }
 
@@ -286,7 +358,8 @@ export function isSameType(m: Compiler, a: u64, b: u64): boolean {
   if (kind === TR_FUNCTIONAL) {
     const f = x.func!;
     const g = y.func!;
-    return (!isSettled(m, f) || !isSettled(m, g) || (doesLess(m, f, g) && doesLess(m, g, f))) && sameShape(m, f, g);
+    return (!isSettled(m, f) || !isSettled(m, g) || (doesLess(m, f, g) && doesLess(m, g, f)))
+      && sameShape(m, f, g);
   }
   if (kind === TR_INTERFACE || kind === TR_UNION) { // made from the same generic type
     let other: TypeList | null = y.arguments;
@@ -320,7 +393,8 @@ function hasCases(m: Compiler, type: u64, less: u64): boolean {
 
 // The first function throws and uses nothing that the second does not.
 export function doesLess(m: Compiler, f: Func, wanted: Func): boolean {
-  return (f.throwsMask & ~wanted.throwsMask) === 0 && (f.usesMask & ~wanted.usesMask) === 0
+  return (f.throwsMask & ~wanted.throwsMask) === 0
+    && (f.usesMask & ~wanted.usesMask) === 0
     && (f.passes & ~wanted.passes) === 0;
 }
 
@@ -403,7 +477,9 @@ export function caseLike(m: Compiler, type: u64, inner: u64): Case | null {
 
 // The union where this case is written, if it may turn out to be the same as the other, or 0.
 export function unionLike(m: Compiler, type: u64, inner: u64): u64 {
-  let link: TypeList | null = typeRecord(m, inner).template !== 0 ? null : typeRecord(m, inner).unions;
+  let link: TypeList | null = typeRecord(m, inner).template !== 0
+    ? null
+    : typeRecord(m, inner).unions;
   while (link !== null && !isSameType(m, link.type, type)) {
     link = link.next;
   }
@@ -413,11 +489,20 @@ export function unionLike(m: Compiler, type: u64, inner: u64): u64 {
 // ---------------------------------------------------------------- collections and functions
 
 // Map<key, value>, or Set<key> if value is 0.
-export function collectionType(ref m: Compiler, key: u64, value: u64, readable: boolean): u64 throws Limit {
+export function collectionType(
+  ref m: Compiler,
+  key: u64,
+  value: u64,
+  readable: boolean,
+): u64 throws Limit {
   for (let i: u64 = u64(m.types.length) - 1; i > 0; i--) {
     const other = m.types[i];
-    if (other.kind === TR_COLLECTION && other.element === key && other.values === value
-      && other.isReadonly === readable) {
+    if (
+      other.kind === TR_COLLECTION
+      && other.element === key
+      && other.values === value
+      && other.isReadonly === readable
+    ) {
       return i * TY_MANAGED;
     }
   }
@@ -432,7 +517,11 @@ export function collectionType(ref m: Compiler, key: u64, value: u64, readable: 
 }
 
 // The same, with arguments that must meet the limits.
-export function collectionOf(ref m: Compiler, name: u64, list: TypeList): u64 throws Rejected | Limit {
+export function collectionOf(
+  ref m: Compiler,
+  name: u64,
+  list: TypeList,
+): u64 throws Rejected | Limit {
   const key: u64 = list.type;
   const keyAt: u64 = list.at;
   try limitType(ref m, LIMITED_KEY, key, keyAt);
@@ -508,9 +597,13 @@ function hasTypes(m: Compiler, all: TypeList | null, list: TypeList | null): boo
 function sameEffects(m: Compiler, a: Func, b: Func): boolean {
   const x = a.thrown;
   const y = b.thrown;
-  return ((a.usesDeclared ^ b.usesDeclared) & ~USES_PASSED) === 0 && hasNames(m, x, y) && hasNames(m, y, x)
-    && hasTypes(m, a.errors, b.errors) && hasTypes(m, b.errors, a.errors)
-    && hasTypes(m, a.effects, b.effects) && hasTypes(m, b.effects, a.effects);
+  return ((a.usesDeclared ^ b.usesDeclared) & ~USES_PASSED) === 0
+    && hasNames(m, x, y)
+    && hasNames(m, y, x)
+    && hasTypes(m, a.errors, b.errors)
+    && hasTypes(m, b.errors, a.errors)
+    && hasTypes(m, a.effects, b.effects)
+    && hasTypes(m, b.effects, a.effects);
 }
 
 // The type written as f, or an equal one.
@@ -570,7 +663,12 @@ export function sameTypes(m: Compiler, a: TypeList | null, b: TypeList | null): 
 }
 
 // The generic type with these arguments. The name is at this position.
-export function instanceOf(ref m: Compiler, generic: u64, list: TypeList | null, at: u64): u64 throws Rejected | Limit {
+export function instanceOf(
+  ref m: Compiler,
+  generic: u64,
+  list: TypeList | null,
+  at: u64,
+): u64 throws Rejected | Limit {
   const record = typeRecord(m, generic);
   const name: u64 = record.name;
   const parameters = record.parameters;
@@ -598,7 +696,15 @@ export function instanceOf(ref m: Compiler, generic: u64, list: TypeList | null,
   if (record.kind === TR_NAMED) {
     const alias: u64 = record.alias;
     if (alias === 0) {
-      try reject(ref m, 318, at, "%1n is another name for a type that contains %1n itself", name, 0, 0);
+      try reject(
+        ref m,
+        318,
+        at,
+        "%1n is another name for a type that contains %1n itself",
+        name,
+        0,
+        0,
+      );
     }
     try limitTypes(ref m, parameters, list);
     return try substitute(ref m, alias, parameters, list, at);
@@ -697,7 +803,14 @@ function completeType(ref m: Compiler, ref record: TypeRecord): void throws Reje
   }
 }
 
-export function copyFields(ref m: Compiler, from: TypeRecord, ref record: TypeRecord, parameters: TypeList | null, list: TypeList | null, at: u64): void throws Rejected | Limit {
+export function copyFields(
+  ref m: Compiler,
+  from: TypeRecord,
+  ref record: TypeRecord,
+  parameters: TypeList | null,
+  list: TypeList | null,
+  at: u64,
+): void throws Rejected | Limit {
   let last: Field | null = null;
   for (let field: Field | null = from.fields; field !== null; field = field.next) {
     const copy = blankField();
@@ -718,7 +831,13 @@ export function copyFields(ref m: Compiler, from: TypeRecord, ref record: TypeRe
 }
 
 // The type with the arguments in place of the parameters, or a hole for those still without one.
-export function substitute(ref m: Compiler, type: u64, parameters: TypeList | null, list: TypeList | null, at: u64): u64 throws Rejected | Limit {
+export function substitute(
+  ref m: Compiler,
+  type: u64,
+  parameters: TypeList | null,
+  list: TypeList | null,
+  at: u64,
+): u64 throws Rejected | Limit {
   if (!isOpen(m, type) && (m.relax === 0 || !cites(m, type))) {
     return type;
   }
@@ -730,7 +849,11 @@ export function substitute(ref m: Compiler, type: u64, parameters: TypeList | nu
   const kind: u64 = record.kind;
   if (kind === TR_PARAMETER) {
     let argument: TypeList | null = list;
-    for (let parameter: TypeList | null = parameters; parameter !== null && argument !== null; parameter = parameter.next) {
+    for (
+      let parameter: TypeList | null = parameters;
+      parameter !== null && argument !== null;
+      parameter = parameter.next
+    ) {
       if (parameter.type === type) {
         return argument.type === 0 ? try holeType(ref m) : argument.type;
       }
@@ -783,7 +906,13 @@ export function substitute(ref m: Compiler, type: u64, parameters: TypeList | nu
 }
 
 // A record with the parameters and the result of a function, with these arguments in place.
-export function copySignature(ref m: Compiler, ref f: Func, parameters: TypeList | null, list: TypeList | null, at: u64): Func throws Rejected | Limit {
+export function copySignature(
+  ref m: Compiler,
+  ref f: Func,
+  parameters: TypeList | null,
+  list: TypeList | null,
+  at: u64,
+): Func throws Rejected | Limit {
   const copy = blankFunc();
   const result: u64 = f.result;
   copy.name = f.name;
@@ -821,9 +950,17 @@ export function copySignature(ref m: Compiler, ref f: Func, parameters: TypeList
 
 // Each argument must meet the limit of its parameter. They are compared when all types have
 // fields.
-function limitTypes(ref m: Compiler, parameters: TypeList | null, list: TypeList | null): void throws Limit {
+function limitTypes(
+  ref m: Compiler,
+  parameters: TypeList | null,
+  list: TypeList | null,
+): void throws Limit {
   let argument: TypeList | null = list;
-  for (let parameter: TypeList | null = parameters; parameter !== null; parameter = parameter.next) {
+  for (
+    let parameter: TypeList | null = parameters;
+    parameter !== null;
+    parameter = parameter.next
+  ) {
     const added = blankLimitCheck();
     added.next = m.limits;
     added.parameter = typeRecord(m, parameter.type);
@@ -837,7 +974,12 @@ function limitTypes(ref m: Compiler, parameters: TypeList | null, list: TypeList
 }
 
 // The same for a predefined limit.
-export function limitType(ref m: Compiler, limited: u64, type: u64, at: u64): void throws Rejected | Limit {
+export function limitType(
+  ref m: Compiler,
+  limited: u64,
+  type: u64,
+  at: u64,
+): void throws Rejected | Limit {
   const record = blankTypeRecord();
   const added = blankLimitCheck();
   record.limit = limited;
@@ -853,7 +995,10 @@ export function limitType(ref m: Compiler, limited: u64, type: u64, at: u64): vo
 
 // The name of the type was not declared, which placeFields has not told yet.
 export function isUnknown(m: Compiler, type: u64): boolean {
-  return !isLinear(type) && isManaged(type) && typeRecord(m, type).kind === TR_INTERFACE && !typeRecord(m, type).declared;
+  return !isLinear(type)
+    && isManaged(type)
+    && typeRecord(m, type).kind === TR_INTERFACE
+    && !typeRecord(m, type).declared;
 }
 
 // True if some type does not meet its limit, which is told.
@@ -869,7 +1014,11 @@ function compareLimits(ref m: Compiler): boolean throws Rejected | Limit {
       const at: u64 = entry.at;
       entry.parameter = try limitWith(ref m, record, all, list, at);
     }
-    if (!isBroken(m, entry.type) && !isUnknown(m, entry.type) && !meets(m, entry.type, entry.parameter!)) {
+    if (
+      !isBroken(m, entry.type)
+      && !isUnknown(m, entry.type)
+      && !meets(m, entry.type, entry.parameter!)
+    ) {
       found = true;
       try {
         try rejectLimit(ref m, entry);
@@ -891,7 +1040,15 @@ export function rejectLimit(ref m: Compiler, entry: LimitCheck): void throws Rej
   const at: u64 = entry.at;
   const limited: u64 = record.limit;
   if (isNullable(type) || limitOf(m, type) === LIMITED_NULLABLE) {
-    try reject(ref m, 319, at, "%1t may be `null`, and only a parameter with `extends Nullable` accepts that", type, 0, 0);
+    try reject(
+      ref m,
+      319,
+      at,
+      "%1t may be `null`, and only a parameter with `extends Nullable` accepts that",
+      type,
+      0,
+      0,
+    );
   }
   if (limited === LIMITED_FIELDS) {
     let field: Field | null = record.fields;
@@ -901,16 +1058,36 @@ export function rejectLimit(ref m: Compiler, entry: LimitCheck): void throws Rej
     const name: u64 = field!.name;
     const wanted: u64 = field!.type;
     const fixed: boolean = field!.isReadonly;
-    try reject(ref m, 319, at, fixed ? "%1t has no field %2n of type %3t, which the limit requires"
-      : "%1t has no field %2n of type %3t that can be written, which the limit requires", type, name, wanted);
+    try reject(
+      ref m,
+      319,
+      at,
+      fixed
+        ? "%1t has no field %2n of type %3t, which the limit requires"
+        : "%1t has no field %2n of type %3t that can be written, which the limit requires",
+      type,
+      name,
+      wanted,
+    );
   }
   if (limited === LIMITED_JSON) {
     try rejectJson(ref m, type, at);
   }
-  try reject(ref m, 319, at, limited === LIMITED_EQUAL ? "%1t does not meet the limit `Equal`: its values cannot be compared with `===`"
-    : limited === LIMITED_KEY ? "%1t does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys"
-    : limited === LIMITED_ORDERED ? "%1t does not meet the limit `Ordered`: only numbers and `string` have an order"
-    : "%1t does not meet the limit `Numeric`: only numbers do", type, 0, 0);
+  try reject(
+    ref m,
+    319,
+    at,
+    limited === LIMITED_EQUAL
+      ? "%1t does not meet the limit `Equal`: its values cannot be compared with `===`"
+      : limited === LIMITED_KEY
+        ? "%1t does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys"
+      : limited === LIMITED_ORDERED
+        ? "%1t does not meet the limit `Ordered`: only numbers and `string` have an order"
+      : "%1t does not meet the limit `Numeric`: only numbers do",
+    type,
+    0,
+    0,
+  );
 }
 
 // The values of the type have this field, and it can be changed if the limit says so.
@@ -958,7 +1135,8 @@ export function meets(m: Compiler, type: u64, record: TypeRecord): boolean {
   }
   const has: u64 = limitOf(m, type);
   if (has !== NONE) {
-    return (has >= limited && has <= LIMITED_NUMERIC) || (has === LIMITED_FIELDS && limited === LIMITED_EQUAL);
+    return (has >= limited && has <= LIMITED_NUMERIC)
+      || (has === LIMITED_FIELDS && limited === LIMITED_EQUAL);
   }
   if (isNumber(type)) {
     return true;

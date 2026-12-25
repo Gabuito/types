@@ -1,18 +1,291 @@
-import { isFunctional, isLent, isLinear, isLiterals, isManaged, isParameter, limitOf, newType, typeRecord, withoutNull } from "./compound.ty";
-import { CONST_PARAMETER, E_AND, E_APPLY, E_ARRAY, E_ASSERT, E_BINARY, E_BOOLEAN, E_CALL, E_CHAIN, E_CHOOSE, E_COALESCE, E_COLLECTION, E_CONCAT, E_FIELD, E_FILLED, E_FLOAT, E_HOLE, E_INDEX, E_INT, E_LAMBDA, E_METHOD, E_NAME, E_NULL, E_OBJECT, E_OR, E_STRING, E_TRY, E_UNARY, FIRST_REGISTER, FUNCTION_LITERAL, FUNCTION_TYPE, KEYWORD, KW_ANY, KW_BREAK, KW_CASE, KW_CATCH, KW_CLASS, KW_CONST, KW_CONTINUE, KW_DEFAULT, KW_ELSE, KW_ERROR, KW_EXPORT, KW_EXTENDS, KW_FALSE, KW_FOR, KW_FUNCTION, KW_IF, KW_IN, KW_INTERFACE, KW_LET, KW_NEW, KW_NULL, KW_NUMBER, KW_RAW, KW_REF, KW_RETURN, KW_STRING, KW_SWITCH, KW_THROW, KW_THROWS, KW_TRUE, KW_TRY, KW_USES, KW_VOID, KW_WHILE, K_BAD, K_END, K_FLOAT, K_HEAD, K_INT, K_MIDDLE, K_NAME, K_STRING, K_TAIL, K_TEXT, LAST_ERROR, LAST_REGISTER, LIMITED_EFFECT, LIMITED_ERROR, LIMITED_FIELDS, MAX_DEPTH, MAX_HEIGHT, NONE, OP_ADD, OP_INV, OP_NEG, OP_NOT, OP_SUB, P_AMP, P_ANDAND, P_ARROW, P_ASSIGN, P_ASSIGN_ADD, P_ASSIGN_SHR, P_BAR, P_CARET, P_CHAIN, P_COALESCE, P_COLON, P_COMMA, P_DEC, P_DOT, P_EQ, P_GE, P_GT, P_INC, P_LBRACE, P_LBRACKET, P_LPAREN, P_LT, P_MINUS, P_NE, P_NOT, P_OROR, P_PERCENT, P_PLUS, P_QUESTION, P_RBRACE, P_RBRACKET, P_RPAREN, P_SEMICOLON, P_SHR, P_SPREAD, P_STAR, P_TILDE, REPAIR_ENCLOSE, SY_CONST, SY_ERROR, SY_FUNCTION, S_ASSIGN, S_BLOCK, S_BREAK, S_CASE, S_CONTINUE, S_DECLARE, S_EACH, S_EXPRESSION, S_FIELD, S_GROUP, S_IF, S_LABEL, S_LOOP, S_RETURN, S_SWITCH, S_THROW, S_TRY, TR_INTERFACE, TY_EXIT, TY_VOID, USES_ARGS, USES_CONNECT, USES_ENV, USES_ERR, USES_IN, USES_LISTEN, USES_OUT, USES_RANDOM, USES_READ, USES_RUN, USES_SLEEP, USES_SSE42, USES_TIME, USES_WRITE, W_ALLOC, W_ARGS, W_ARRAY_TYPE, W_CONNECT, W_CPU, W_ENV, W_ERR, W_FILL, W_FS, W_IN, W_IO, W_KIND, W_LISTEN, W_MAIN, W_MAP_TYPE, W_NET, W_OF, W_OS, W_OUT, W_OUT_OF_RANGE, W_OVERFLOW, W_PARSE, W_PROCESS, W_RANDOM, W_READ, W_RUN, W_SET_TYPE, W_SLEEP, W_SSE42, W_TIME, W_TYPE, W_VAR, W_WRAP, W_WRITE, W_X64 } from "./defs.ty";
+import {
+  isFunctional,
+  isLent,
+  isLinear,
+  isLiterals,
+  isManaged,
+  isParameter,
+  limitOf,
+  newType,
+  typeRecord,
+  withoutNull,
+} from "./compound.ty";
+import {
+  CONST_PARAMETER,
+  E_AND,
+  E_APPLY,
+  E_ARRAY,
+  E_ASSERT,
+  E_BINARY,
+  E_BOOLEAN,
+  E_CALL,
+  E_CHAIN,
+  E_CHOOSE,
+  E_COALESCE,
+  E_COLLECTION,
+  E_CONCAT,
+  E_FIELD,
+  E_FILLED,
+  E_FLOAT,
+  E_HOLE,
+  E_INDEX,
+  E_INT,
+  E_LAMBDA,
+  E_METHOD,
+  E_NAME,
+  E_NULL,
+  E_OBJECT,
+  E_OR,
+  E_STRING,
+  E_TRY,
+  E_UNARY,
+  FIRST_REGISTER,
+  FUNCTION_LITERAL,
+  FUNCTION_TYPE,
+  KEYWORD,
+  KW_ANY,
+  KW_BREAK,
+  KW_CASE,
+  KW_CATCH,
+  KW_CLASS,
+  KW_CONST,
+  KW_CONTINUE,
+  KW_DEFAULT,
+  KW_ELSE,
+  KW_ERROR,
+  KW_EXPORT,
+  KW_EXTENDS,
+  KW_FALSE,
+  KW_FOR,
+  KW_FUNCTION,
+  KW_IF,
+  KW_IN,
+  KW_INTERFACE,
+  KW_LET,
+  KW_NEW,
+  KW_NULL,
+  KW_NUMBER,
+  KW_RAW,
+  KW_REF,
+  KW_RETURN,
+  KW_STRING,
+  KW_SWITCH,
+  KW_THROW,
+  KW_THROWS,
+  KW_TRUE,
+  KW_TRY,
+  KW_USES,
+  KW_VOID,
+  KW_WHILE,
+  K_BAD,
+  K_END,
+  K_FLOAT,
+  K_HEAD,
+  K_INT,
+  K_MIDDLE,
+  K_NAME,
+  K_STRING,
+  K_TAIL,
+  K_TEXT,
+  LAST_ERROR,
+  LAST_REGISTER,
+  LIMITED_EFFECT,
+  LIMITED_ERROR,
+  LIMITED_FIELDS,
+  MAX_DEPTH,
+  MAX_HEIGHT,
+  NONE,
+  OP_ADD,
+  OP_INV,
+  OP_NEG,
+  OP_NOT,
+  OP_SUB,
+  P_AMP,
+  P_ANDAND,
+  P_ARROW,
+  P_ASSIGN,
+  P_ASSIGN_ADD,
+  P_ASSIGN_SHR,
+  P_BAR,
+  P_CARET,
+  P_CHAIN,
+  P_COALESCE,
+  P_COLON,
+  P_COMMA,
+  P_DEC,
+  P_DOT,
+  P_EQ,
+  P_GE,
+  P_GT,
+  P_INC,
+  P_LBRACE,
+  P_LBRACKET,
+  P_LPAREN,
+  P_LT,
+  P_MINUS,
+  P_NE,
+  P_NOT,
+  P_OROR,
+  P_PERCENT,
+  P_PLUS,
+  P_QUESTION,
+  P_RBRACE,
+  P_RBRACKET,
+  P_RPAREN,
+  P_SEMICOLON,
+  P_SHR,
+  P_SPREAD,
+  P_STAR,
+  P_TILDE,
+  REPAIR_ENCLOSE,
+  SY_CONST,
+  SY_ERROR,
+  SY_FUNCTION,
+  S_ASSIGN,
+  S_BLOCK,
+  S_BREAK,
+  S_CASE,
+  S_CONTINUE,
+  S_DECLARE,
+  S_EACH,
+  S_EXPRESSION,
+  S_FIELD,
+  S_GROUP,
+  S_IF,
+  S_LABEL,
+  S_LOOP,
+  S_RETURN,
+  S_SWITCH,
+  S_THROW,
+  S_TRY,
+  TR_INTERFACE,
+  TY_EXIT,
+  TY_VOID,
+  USES_ARGS,
+  USES_CONNECT,
+  USES_ENV,
+  USES_ERR,
+  USES_IN,
+  USES_LISTEN,
+  USES_OUT,
+  USES_RANDOM,
+  USES_READ,
+  USES_RUN,
+  USES_SLEEP,
+  USES_SSE42,
+  USES_TIME,
+  USES_WRITE,
+  W_ALLOC,
+  W_ARGS,
+  W_ARRAY_TYPE,
+  W_CONNECT,
+  W_CPU,
+  W_ENV,
+  W_ERR,
+  W_FILL,
+  W_FS,
+  W_IN,
+  W_IO,
+  W_KIND,
+  W_LISTEN,
+  W_MAIN,
+  W_MAP_TYPE,
+  W_NET,
+  W_OF,
+  W_OS,
+  W_OUT,
+  W_OUT_OF_RANGE,
+  W_OVERFLOW,
+  W_PARSE,
+  W_PROCESS,
+  W_RANDOM,
+  W_READ,
+  W_RUN,
+  W_SET_TYPE,
+  W_SLEEP,
+  W_SSE42,
+  W_TIME,
+  W_TYPE,
+  W_VAR,
+  W_WRAP,
+  W_WRITE,
+  W_X64,
+} from "./defs.ty";
 import { isReadOnly } from "./facts.ty";
 import { from } from "./flow.ty";
 import { enclosed } from "./format.ty";
 import { close } from "./generic.ty";
 import { chosen } from "./json.ty";
 import { start } from "./main.ty";
-import { LIMIT_DEPTH, LIMIT_ERRORS, Limit, Rejected, addText, describe, globalSymbol, limit, reject, rejectField, rejectFunction, rejectRepeated, rejectToken, tokenAt } from "./memory.ty";
-import { EXPORT_FORM, declaredKind, fileOf, isFixedName, parseImports, parseLink, plain, rejectImported, startsImport, wordAt } from "./modules.ty";
-import { breakDeclaration, dismiss, isPastBreak, keepRejection, skipDeclaration } from "./recover.ty";
+import {
+  LIMIT_DEPTH,
+  LIMIT_ERRORS,
+  Limit,
+  Rejected,
+  addText,
+  describe,
+  globalSymbol,
+  limit,
+  reject,
+  rejectField,
+  rejectFunction,
+  rejectRepeated,
+  rejectToken,
+  tokenAt,
+} from "./memory.ty";
+import {
+  EXPORT_FORM,
+  declaredKind,
+  fileOf,
+  isFixedName,
+  parseImports,
+  parseLink,
+  plain,
+  rejectImported,
+  startsImport,
+  wordAt,
+} from "./modules.ty";
+import {
+  breakDeclaration,
+  dismiss,
+  isPastBreak,
+  keepRejection,
+  skipDeclaration,
+} from "./recover.ty";
 import { mendBrace, mendEquality, mendSemicolon, mendWord, opening, suggest } from "./repair.ty";
-import { Compiler, Func, Node, Symbol, Visible, blankFunc, blankNode, blankSymbol, blankTypeListEnds, blankVisible, typesOf } from "./shapes.ty";
+import {
+  Compiler,
+  Func,
+  Node,
+  Symbol,
+  Visible,
+  blankFunc,
+  blankNode,
+  blankSymbol,
+  blankTypeListEnds,
+  blankVisible,
+  typesOf,
+} from "./shapes.ty";
 import { parseTest, startsTest } from "./test.ty";
-import { appendType, boundType, closing, countTypes, expectClose, opensParameters, parseInterface, parseMembers, parseScalar, parseType, parseTypeArguments, parseTypeDeclaration, parseTypeParameters, release, skipType, stands, startsArguments } from "./types.ty";
+import {
+  appendType,
+  boundType,
+  closing,
+  countTypes,
+  expectClose,
+  opensParameters,
+  parseInterface,
+  parseMembers,
+  parseScalar,
+  parseType,
+  parseTypeArguments,
+  parseTypeDeclaration,
+  parseTypeParameters,
+  release,
+  skipType,
+  stands,
+  startsArguments,
+} from "./types.ty";
 
 // ================================================================ parser
 // Recursive descent over the array of tokens. m.token is the current one.
@@ -58,7 +331,12 @@ function startsVar(m: Compiler): boolean {
 
 function rejectVar(ref m: Compiler): void throws Rejected {
   mendWord(ref m, m.token, "let");
-  try rejectToken(ref m, 102, "%1k does not exist in Types: use `let`, or `const` if the value does not change", 0);
+  try rejectToken(
+    ref m,
+    102,
+    "%1k does not exist in Types: use `let`, or `const` if the value does not change",
+    0,
+  );
 }
 
 // The comparison at the current token is == or !=. The rest of the statement is still checked.
@@ -70,7 +348,15 @@ function tellWeak(ref m: Compiler, equal: boolean): void {
   m.told.add(at);
   m.weak.add(at);
   mendEquality(ref m, equal ? "===" : "!==");
-  describe(ref m, 102, at, equal ? "found `==`, expected `===`" : "found `!=`, expected `!==`", 0, 0, 0);
+  describe(
+    ref m,
+    102,
+    at,
+    equal ? "found `==`, expected `===`" : "found `!=`, expected `!==`",
+    0,
+    0,
+    0,
+  );
   m.silent = isPastBreak(m);
   keepRejection(ref m);
 }
@@ -122,7 +408,12 @@ export function newNode(ref m: Compiler, kind: u64): Node throws Limit {
 }
 
 // Adds a node at the end of the list in the first field of a node.
-export function append(ref m: Compiler, ref list: Node, ref last: Node | null, node: Node | null): void {
+export function append(
+  ref m: Compiler,
+  ref list: Node,
+  ref last: Node | null,
+  node: Node | null,
+): void {
   if (last === null) {
     list.first = node;
   } else {
@@ -221,7 +512,12 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
     if (wordAt(m, first - 1) === W_VAR && m.tokens[first].kind === K_NAME) {
       m.token = first - 1;
       mendWord(ref m, m.token, "const");
-      try rejectToken(ref m, 102, "%1k does not exist in Types: a file has only `const`, and a variable is declared in a function with `let`", 0);
+      try rejectToken(
+        ref m,
+        102,
+        "%1k does not exist in Types: a file has only `const`, and a variable is declared in a function with `let`",
+        0,
+      );
     }
     if (startsImport(m)) {
       try rejectToken(ref m, 102, "%1k must come before the declarations of the file", 0);
@@ -232,7 +528,10 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
     }
     if (peek(m) !== KW_FUNCTION && peek(m) !== KW_EXPORT && peek(m) !== KW_RAW) {
       mendBrace(ref m);
-      try syntaxError(ref m, "`import`, a function, `const`, `class`, `interface`, `type` or `test`");
+      try syntaxError(
+        ref m,
+        "`import`, a function, `const`, `class`, `interface`, `type` or `test`",
+      );
     }
     try parseFunction(ref m);
     return;
@@ -272,7 +571,15 @@ function parseErrorFields(ref m: Compiler, ref symbol: Symbol): void throws Reje
   const name: u64 = symbol.name;
   if (name >= W_OVERFLOW && name <= W_OUT_OF_RANGE) {
     const at: u64 = symbol.at;
-    try reject(ref m, 202, at, "%1n is the name of a predefined error, which has no fields", name, 0, 0);
+    try reject(
+      ref m,
+      202,
+      at,
+      "%1n is the name of a predefined error, which has no fields",
+      name,
+      0,
+      0,
+    );
   }
   const type: u64 = try newType(ref m, TR_INTERFACE);
   const record = typeRecord(m, type);
@@ -311,7 +618,11 @@ export function declareGlobal(ref m: Compiler, kind: u64): Symbol throws Rejecte
   symbol.name = name;
   symbol.at = at;
   const known = globalSymbol(m, name);
-  const shared: boolean = known !== null && kind === SY_ERROR && fileOf(known.at) !== fileOf(at) && known.kind === SY_ERROR; // a predefined one, which every file can declare
+  const shared: boolean =
+    known !== null
+    && kind === SY_ERROR
+    && fileOf(known.at) !== fileOf(at)
+    && known.kind === SY_ERROR; // a predefined one, which every file can declare
   if (known !== null && !shared) {
     try rejectRepeated(ref m, at, known);
   }
@@ -401,7 +712,12 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
       const result: u64 = try parseType(ref m);
       if (isLent(result)) { // a function cannot return a ref
         m.token = start;
-        try rejectToken(ref m, 416, "a function cannot return a `ref`: whoever lent the array still owns it", 0);
+        try rejectToken(
+          ref m,
+          416,
+          "a function cannot return a `ref`: whoever lent the array still owns it",
+          0,
+        );
       }
       f.result = result;
     }
@@ -458,7 +774,9 @@ export function parseUses(ref m: Compiler, ref f: Func): void throws Rejected | 
   const passed = blankTypeListEnds();
   while (true) {
     advance(ref m);
-    const type: u64 = peek(m) === K_NAME && peekNext(m) !== P_DOT ? boundType(m, m.tokens[m.token].value) : 0;
+    const type: u64 = peek(m) === K_NAME && peekNext(m) !== P_DOT
+      ? boundType(m, m.tokens[m.token].value)
+      : 0;
     if (type !== 0 && stands(m, type, LIMITED_EFFECT)) {
       const at: u64 = m.tokens[m.token].at;
       try appendType(ref m, ref passed, type, at);
@@ -488,7 +806,11 @@ function continuesUses(m: Compiler): boolean {
   return type !== 0 && stands(m, type, LIMITED_EFFECT);
 }
 
-export function parseParameter(ref m: Compiler, ref f: Func, isRaw: boolean): void throws Rejected | Limit {
+export function parseParameter(
+  ref m: Compiler,
+  ref f: Func,
+  isRaw: boolean,
+): void throws Rejected | Limit {
   const marked: boolean = !isRaw && peek(m) === KW_REF;
   const mark: u64 = m.token;
   if (marked) {
@@ -534,7 +856,12 @@ export function parseParameter(ref m: Compiler, ref f: Func, isRaw: boolean): vo
     if (isLinear(type)) {
       if (f.kind !== 0) {
         m.token = first;
-        try rejectToken(ref m, 302, "a function kept as a value cannot have a parameter of type %2t", type);
+        try rejectToken(
+          ref m,
+          302,
+          "a function kept as a value cannot have a parameter of type %2t",
+          type,
+        );
       }
       symbol.constant = CONST_PARAMETER;
     }
@@ -542,15 +869,32 @@ export function parseParameter(ref m: Compiler, ref f: Func, isRaw: boolean): vo
       const base: u64 = withoutNull(type);
       if (isParameter(m, base) && limitOf(m, base) !== LIMITED_FIELDS) {
         m.token = mark;
-        try rejectToken(ref m, 302, "%1k before the name needs an object, and %2t can be something else: give it a limit with fields", base);
+        try rejectToken(
+          ref m,
+          302,
+          "%1k before the name needs an object, and %2t can be something else: give it a limit with fields",
+          base,
+        );
       }
-      if (!isManaged(type) || isLiterals(m, withoutNull(type)) || isFunctional(m, withoutNull(type))) {
+      if (
+        !isManaged(type) || isLiterals(m, withoutNull(type)) || isFunctional(m, withoutNull(type))
+      ) {
         m.token = mark;
-        try rejectToken(ref m, 302, "%1k before the name is only for objects and for arrays that grow, such as `u32[]`", 0);
+        try rejectToken(
+          ref m,
+          302,
+          "%1k before the name is only for objects and for arrays that grow, such as `u32[]`",
+          0,
+        );
       }
       if (isReadOnly(m, type)) {
         m.token = mark;
-        try rejectToken(ref m, 302, "%1k before the name is for what the function changes, and it cannot change %2t", type);
+        try rejectToken(
+          ref m,
+          302,
+          "%1k before the name is for what the function changes, and it cannot change %2t",
+          type,
+        );
       }
       symbol.marked = true;
     }
@@ -573,7 +917,12 @@ function parseExitCodes(ref m: Compiler, ref f: Func): u64 throws Rejected {
     const code: u64 = m.tokens[token].value;
     if (code > 99 || m.tokens[token].flag !== 0) {
       if ((code !== 103 && code !== 104) || m.tokens[token].flag !== 0) {
-        try rejectToken(ref m, 307, "%1k is not an exit code: they go from 0 to 99, or are 103 and 104", 0);
+        try rejectToken(
+          ref m,
+          307,
+          "%1k is not an exit code: they go from 0 to 99, or are 103 and 104",
+          0,
+        );
       }
       if (runs === 0) {
         runs = token;
@@ -726,8 +1075,14 @@ function parseStatement(ref m: Compiler): Node | null throws Rejected | Limit {
   }
   if (kind === KW_FOR) {
     const word: u64 = m.token + 4; // for ( const name of
-    if (peekNext(m) === P_LPAREN && m.tokens[word - 2].kind === KW_CONST && (m.tokens[word - 1].kind === P_LBRACKET
-      || (m.tokens[word - 1].kind === K_NAME && wordAt(m, word) === W_OF))) {
+    if (
+      peekNext(m) === P_LPAREN
+      && m.tokens[word - 2].kind === KW_CONST
+      && (
+        m.tokens[word - 1].kind === P_LBRACKET
+        || (m.tokens[word - 1].kind === K_NAME && wordAt(m, word) === W_OF)
+      )
+    ) {
       return try parseEach(ref m);
     }
     return try parseFor(ref m);
@@ -1137,8 +1492,14 @@ function parseSimple(ref m: Compiler): Node throws Rejected | Limit {
   }
   const first: u64 = m.tokens[m.token].at;
   const start: u64 = peek(m);
-  if (start === K_INT || start === K_FLOAT || start === P_MINUS || start === P_NOT || start === P_TILDE
-    || start === K_END) {
+  if (
+    start === K_INT
+    || start === K_FLOAT
+    || start === P_MINUS
+    || start === P_NOT
+    || start === P_TILDE
+    || start === K_END
+  ) {
     try syntaxError(ref m, "a statement");
   }
   const place = (start === KW_TRY ? try parseUnary(ref m) : try parsePostfix(ref m))!;
@@ -1150,7 +1511,10 @@ function parseSimple(ref m: Compiler): Node throws Rejected | Limit {
     return call;
   }
   if (what !== E_NAME && what !== E_INDEX && what !== E_FIELD) {
-    try syntaxError(ref m, what === E_CHAIN ? "a call, because what comes after `?.` cannot be assigned" : "a call");
+    try syntaxError(
+      ref m,
+      what === E_CHAIN ? "a call, because what comes after `?.` cannot be assigned" : "a call",
+    );
   }
   const statement = try newNode(ref m, S_ASSIGN);
   statement.first = place;
@@ -1177,7 +1541,10 @@ function parseSimple(ref m: Compiler): Node throws Rejected | Limit {
 // The last thing written is a call, which may be the end of a?.b(c).
 export function isCall(m: Compiler, n: Node): boolean {
   const kind: u64 = n.kind;
-  return kind === E_CALL || kind === E_METHOD || kind === E_APPLY || (kind === E_CHAIN && isCall(m, n.second!));
+  return kind === E_CALL
+    || kind === E_METHOD
+    || kind === E_APPLY
+    || (kind === E_CHAIN && isCall(m, n.second!));
 }
 
 // ---------------------------------------------------------------- expressions
@@ -1236,8 +1603,14 @@ export function startsLambda(ref m: Compiler, chosen: boolean): boolean {
   if (after === 0 || m.tokens[after].kind === P_ARROW) {
     return after !== 0;
   }
-  if (m.tokens[after].kind !== P_COLON || (!opensParameters(m, start) && m.tokens[start + 2].kind !== P_COMMA
-    && m.tokens[start + 2].kind !== P_RPAREN)) {
+  if (
+    m.tokens[after].kind !== P_COLON
+    || (
+      !opensParameters(m, start)
+      && m.tokens[start + 2].kind !== P_COMMA
+      && m.tokens[start + 2].kind !== P_RPAREN
+    )
+  ) {
     return false;
   }
   m.skipped = false;
@@ -1364,21 +1737,41 @@ export function precedence(kind: u64): u64 {
   if (kind < P_PLUS || kind > P_ANDAND) {
     return 0;
   }
-  if (kind <= P_MINUS) { return 9; }
-  if (kind <= P_PERCENT) { return 10; }
-  if (kind === P_AMP) { return 5; }
-  if (kind === P_BAR) { return 3; }
-  if (kind === P_CARET) { return 4; }
-  if (kind <= P_SHR) { return 8; }
-  if (kind <= P_NE) { return 6; }
-  if (kind <= P_GE) { return 7; }
+  if (kind <= P_MINUS) {
+    return 9;
+  }
+  if (kind <= P_PERCENT) {
+    return 10;
+  }
+  if (kind === P_AMP) {
+    return 5;
+  }
+  if (kind === P_BAR) {
+    return 3;
+  }
+  if (kind === P_CARET) {
+    return 4;
+  }
+  if (kind <= P_SHR) {
+    return 8;
+  }
+  if (kind <= P_NE) {
+    return 6;
+  }
+  if (kind <= P_GE) {
+    return 7;
+  }
   return kind === P_OROR ? 1 : 2;
 }
 
 // The operator that starts at the current token: == and != are read as === and !==.
 function operatorHere(m: Compiler): u64 {
   const kind: u64 = peek(m);
-  if ((kind === P_ASSIGN || kind === P_NOT) && peekNext(m) === P_ASSIGN && m.tokens[m.token + 1].pos === m.tokens[m.token].pos + 1) {
+  if (
+    (kind === P_ASSIGN || kind === P_NOT)
+    && peekNext(m) === P_ASSIGN
+    && m.tokens[m.token + 1].pos === m.tokens[m.token].pos + 1
+  ) {
     return kind === P_ASSIGN ? P_EQ : P_NE;
   }
   return kind;
@@ -1414,7 +1807,9 @@ function parseUnary(ref m: Compiler): Node | null throws Rejected | Limit {
   if (kind === KW_TRY) {
     const node = try newNode(ref m, E_TRY);
     advance(ref m);
-    if (peek(m) !== K_NAME && peek(m) !== P_LPAREN && peek(m) !== P_LBRACKET && !isConversion(peek(m))) {
+    if (
+      peek(m) !== K_NAME && peek(m) !== P_LPAREN && peek(m) !== P_LBRACKET && !isConversion(peek(m))
+    ) {
       try syntaxError(ref m, "a call that can throw");
     }
     const call = (try parsePostfix(ref m))!;
@@ -1534,7 +1929,15 @@ function rejectArguments(ref m: Compiler, start: u64): void throws Rejected {
   }
   if (m.tokens[after].kind !== P_COMMA) {
     const place: u64 = m.tokens[start].at;
-    try reject(ref m, 302, place, "%1s is not a generic function, so it takes no types", pos, length, 0);
+    try reject(
+      ref m,
+      302,
+      place,
+      "%1s is not a generic function, so it takes no types",
+      pos,
+      length,
+      0,
+    );
   }
   m.arguments[3] = size;
   const at: u64 = m.tokens[start].at;
@@ -1561,9 +1964,23 @@ function parseName(ref m: Compiler): Node throws Limit {
 
 function parsePrimary(ref m: Compiler): Node | null throws Rejected | Limit {
   const after: u64 = peekNext(m);
-  if (isConversion(peek(m)) && (after === P_COMMA || after === P_RPAREN || after === P_SEMICOLON || after === P_RBRACKET || after === P_RBRACE)) {
+  if (
+    isConversion(peek(m))
+    && (
+      after === P_COMMA
+      || after === P_RPAREN
+      || after === P_SEMICOLON
+      || after === P_RBRACKET
+      || after === P_RBRACE
+    )
+  ) {
     const type: u64 = m.tokens[m.token].value;
-    try rejectToken(ref m, 302, "%1k is not a function that can be kept as a value: write `(x) => %2m(x)`", type);
+    try rejectToken(
+      ref m,
+      302,
+      "%1k is not a function that can be kept as a value: write `(x) => %2m(x)`",
+      type,
+    );
   }
   if (startsCall(m) || callsGeneric(ref m)) {
     return try parseCall(ref m);
@@ -1614,7 +2031,8 @@ function callsGeneric(ref m: Compiler): boolean {
 
 // The predefined parse, or something that the program declares and calls here by that name.
 function isParse(m: Compiler, name: u64): boolean {
-  return wordAt(m, m.token) === W_PARSE && (plain(m, name) === W_PARSE || declaredKind(m, name) === KW_INTERFACE);
+  return wordAt(m, m.token) === W_PARSE
+    && (plain(m, name) === W_PARSE || declaredKind(m, name) === KW_INTERFACE);
 }
 
 // A variable or parameter with this name can be seen from this point.
@@ -1642,7 +2060,12 @@ export function showParameters(ref m: Compiler, f: Func): void throws Limit {
 }
 
 // Adds an expression to the list of a node, which ends at last. Returns its link.
-function appendPart(ref m: Compiler, ref list: Node, ref last: Node | null, value: Node): Node throws Limit {
+function appendPart(
+  ref m: Compiler,
+  ref list: Node,
+  ref last: Node | null,
+  value: Node,
+): Node throws Limit {
   const link = try newNode(ref m, S_EXPRESSION);
   link.at = value.at;
   link.first = value;
@@ -1789,7 +2212,12 @@ function parseFilled(ref m: Compiler): Node throws Rejected | Limit {
   const type: u64 = try parseType(ref m);
   if (isLinear(type)) {
     m.token = start;
-    try rejectToken(ref m, 302, "found %1k, but the elements of `Array` cannot be `own` or `ref`", 0);
+    try rejectToken(
+      ref m,
+      302,
+      "found %1k, but the elements of `Array` cannot be `own` or `ref`",
+      0,
+    );
   }
   node.note = type;
   skipLast(ref m, P_GT);

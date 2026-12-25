@@ -1,12 +1,162 @@
 import { negate } from "./check.ty";
-import { elementOf, isBoxed, isManaged, isNullable, isTraced, nullBits, typeRecord, withoutNull } from "./compound.ty";
-import { ARRAY_CAPACITY, ARRAY_STORAGE, COMPARE_MAYBE, COMPARE_MAYBE_F64, DEFECT_BOUNDS, DEFECT_CONVERT, DEFECT_NULL, E_APPLY, E_ARRAY, E_ASSERT, E_CHAIN, E_COALESCE, E_CODE, E_CONCAT, E_FIELD, E_FILLED, E_INDEX, E_INT, E_LAMBDA, E_LET, E_MATH, E_NAME, E_NARROW, E_OBJECT, E_POP, E_PUSH, E_SPELL, E_STRING, E_WIDEN, KIND_ARRAY, KIND_REFERENCES, NONE, OBJ_DATA, OBJ_LENGTH, OP_GT, OP_LT, OP_NE, RM_ARRAY_GROW, RM_BOX, RM_CONCAT, RM_F64_MAX, RM_F64_MIN, RM_FILLED, RM_MAYBE_EQUAL, RM_MAYBE_EQUAL_F64, RM_NEW_ARRAY, RM_NEW_OBJECT, RM_ROUND, RM_TEXT_EQUAL, RM_TEXT_ORDER, RT_ENTRY, TY_F64, TY_STRING, TY_U64, TY_U8, W_ABS, W_FLOOR, W_MIN, W_SQRT } from "./defs.ty";
-import { CC_A, CC_AE, CC_C, CC_E, CC_NE, CC_S, O_ELEMENT, O_IMM, O_REG, RAX, RCX, RDX, RSP, X_66, X_BYTE, X_F2, X_W, bind, callRuntime, distance, emit1, emit2, emit3, emit32, emit4, emit5, encode, jump, jumpIf, moveImmediate, newLabel, operandMemory, operandRegister, room } from "./encode.ty";
+import {
+  elementOf,
+  isBoxed,
+  isManaged,
+  isNullable,
+  isTraced,
+  nullBits,
+  typeRecord,
+  withoutNull,
+} from "./compound.ty";
+import {
+  ARRAY_CAPACITY,
+  ARRAY_STORAGE,
+  COMPARE_MAYBE,
+  COMPARE_MAYBE_F64,
+  DEFECT_BOUNDS,
+  DEFECT_CONVERT,
+  DEFECT_NULL,
+  E_APPLY,
+  E_ARRAY,
+  E_ASSERT,
+  E_CHAIN,
+  E_COALESCE,
+  E_CODE,
+  E_CONCAT,
+  E_FIELD,
+  E_FILLED,
+  E_INDEX,
+  E_INT,
+  E_LAMBDA,
+  E_LET,
+  E_MATH,
+  E_NAME,
+  E_NARROW,
+  E_OBJECT,
+  E_POP,
+  E_PUSH,
+  E_SPELL,
+  E_STRING,
+  E_WIDEN,
+  KIND_ARRAY,
+  KIND_REFERENCES,
+  NONE,
+  OBJ_DATA,
+  OBJ_LENGTH,
+  OP_GT,
+  OP_LT,
+  OP_NE,
+  RM_ARRAY_GROW,
+  RM_BOX,
+  RM_CONCAT,
+  RM_F64_MAX,
+  RM_F64_MIN,
+  RM_FILLED,
+  RM_MAYBE_EQUAL,
+  RM_MAYBE_EQUAL_F64,
+  RM_NEW_ARRAY,
+  RM_NEW_OBJECT,
+  RM_ROUND,
+  RM_TEXT_EQUAL,
+  RM_TEXT_ORDER,
+  RT_ENTRY,
+  TY_F64,
+  TY_STRING,
+  TY_U64,
+  TY_U8,
+  W_ABS,
+  W_FLOOR,
+  W_MIN,
+  W_SQRT,
+} from "./defs.ty";
+import {
+  CC_A,
+  CC_AE,
+  CC_C,
+  CC_E,
+  CC_NE,
+  CC_S,
+  O_ELEMENT,
+  O_IMM,
+  O_REG,
+  RAX,
+  RCX,
+  RDX,
+  RSP,
+  X_66,
+  X_BYTE,
+  X_F2,
+  X_W,
+  bind,
+  callRuntime,
+  distance,
+  emit1,
+  emit2,
+  emit3,
+  emit32,
+  emit4,
+  emit5,
+  encode,
+  jump,
+  jumpIf,
+  moveImmediate,
+  newLabel,
+  operandMemory,
+  operandRegister,
+  room,
+} from "./encode.ty";
 import { from } from "./flow.ty";
-import { apply, applyValue, clearSymbol, compareOperand, comparisonCode, defectIf, element, fixConstant, fixString, freeMask, generateExpression, generateOperands, generateStatement, inRegister, indexRegister, isOperand, isSimple, keepSite, load, loadElement, meet, negateRax, operandSymbol, operandTemp, operandToRcx, placeCode, placeSymbol, popValue, pushValue, rightOperand, secondFromFirst, shift, sizeShift, storeElement, storeSymbol } from "./generate.ty";
+import {
+  apply,
+  applyValue,
+  clearSymbol,
+  compareOperand,
+  comparisonCode,
+  defectIf,
+  element,
+  fixConstant,
+  fixString,
+  freeMask,
+  generateExpression,
+  generateOperands,
+  generateStatement,
+  inRegister,
+  indexRegister,
+  isOperand,
+  isSimple,
+  keepSite,
+  load,
+  loadElement,
+  meet,
+  negateRax,
+  operandSymbol,
+  operandTemp,
+  operandToRcx,
+  placeCode,
+  placeSymbol,
+  popValue,
+  pushValue,
+  rightOperand,
+  secondFromFirst,
+  shift,
+  sizeShift,
+  storeElement,
+  storeSymbol,
+} from "./generate.ty";
 import { start, test } from "./main.ty";
 import { Limit } from "./memory.ty";
-import { Compiler, Node, Place, blankLoop, calleeOf, fieldOf, placesOf, symbolOf, walkOf } from "./shapes.ty";
+import {
+  Compiler,
+  Node,
+  Place,
+  blankLoop,
+  calleeOf,
+  fieldOf,
+  placesOf,
+  symbolOf,
+  walkOf,
+} from "./shapes.ty";
 import { literalOf } from "./types.ty";
 
 // ================================================================ code for managed values
@@ -163,15 +313,27 @@ function generateSpell(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
 }
 
 // A comparison that needs the runtime. The two values are strings, or numbers that may be null.
-export function compareManaged(ref m: Compiler, c: ref u8[], ref n: Node, label: u64, when: boolean): void throws Limit {
+export function compareManaged(
+  ref m: Compiler,
+  c: ref u8[],
+  ref n: Node,
+  label: u64,
+  when: boolean,
+): void throws Limit {
   const a = n.first!;
   const b = n.second!;
   const operator: u64 = n.op;
   const how: u64 = n.flag;
   try generateOperands(ref m, ref c, ref a, ref b);
   operandToRcx(ref m, ref c);
-  callManaged(ref m, ref c, how === COMPARE_MAYBE ? RM_MAYBE_EQUAL : how === COMPARE_MAYBE_F64 ? RM_MAYBE_EQUAL_F64
-    : operator <= OP_NE ? RM_TEXT_EQUAL : RM_TEXT_ORDER);
+  callManaged(
+    ref m,
+    ref c,
+    how === COMPARE_MAYBE ? RM_MAYBE_EQUAL
+      : how === COMPARE_MAYBE_F64 ? RM_MAYBE_EQUAL_F64
+      : operator <= OP_NE ? RM_TEXT_EQUAL
+      : RM_TEXT_ORDER,
+  );
   const condition: u64 = comparisonCode(operator, true);
   try jumpIf(ref m, ref c, when ? condition : condition ^ 1, label);
 }
@@ -237,7 +399,12 @@ function operandPlace(ref m: Compiler, c: ref u8[], place: Node): void throws Li
 
 // The field of the object in the register. If the cases of a union have it in different places,
 // the tag tells where, and rdx gets the distance.
-export function operandField(ref m: Compiler, c: ref u8[], place: Node, register: u64): void throws Limit {
+export function operandField(
+  ref m: Compiler,
+  c: ref u8[],
+  place: Node,
+  register: u64,
+): void throws Limit {
   const offset: u64 = fieldOf(place)!.offset;
   if (placesOf(place) === null) {
     operandMemory(ref m, register, offset);
@@ -275,7 +442,13 @@ function fromData(offset: u64): u64 {
 
 // The element of the array in one register, with the index in another, after the check. Leaves
 // the storage in rcx.
-export function operandElement(ref m: Compiler, c: ref u8[], place: Node, array: u64, index: u64): void throws Limit {
+export function operandElement(
+  ref m: Compiler,
+  c: ref u8[],
+  place: Node,
+  array: u64,
+  index: u64,
+): void throws Limit {
   operandMemory(ref m, array, OBJ_LENGTH);
   encode(ref m, ref c, 0x3b, index, X_W);
   const at: u64 = place.at;

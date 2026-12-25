@@ -20,7 +20,8 @@ export const SITE_AT: u64 = 0x9a0; // D_SITE: where the program last called a fu
 export const THROWN_AT: u64 = 0x960; // D_THROWN: the fields of the error on its way to a catch
 
 // The constants of the runtime.
-const IAT_AT: u64 = 0x50;
+const IAT_AT: u64 =
+  0x50;
 const IMPORTS_SIZE: u64 = 0xc00;
 const C_MAIN: u64 = 0xc08;
 const C_FILE: u64 = 0xc10;
@@ -68,7 +69,8 @@ const LIBRARIES: u64 = 3;
 const KERNEL_IMPORTS: u64 = 52; // the first ones are from kernel32.dll,
 const CRYPT_IMPORTS: u64 = 53; // one is from bcrypt.dll, and the last from advapi32.dll
 // In the order of layout.inc.
-const IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue GetFinalPathNameByHandleW FindFirstFileW FindNextFileW FindClose GetFileInformationByHandle SetThreadStackGuarantee GetSystemTimePreciseAsFileTime QueryPerformanceCounter QueryPerformanceFrequency Sleep GetEnvironmentVariableW FlushFileBuffers CreateDirectoryW RemoveDirectoryW MoveFileExW SetFileInformationByHandle GetFileAttributesW CreatePipe PeekNamedPipe SetNamedPipeHandleState TerminateJobObject ResumeThread GetFullPathNameW BCryptGenRandom GetKernelObjectSecurity SetKernelObjectSecurity ";
+const IMPORT_NAMES: string =
+  "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue GetFinalPathNameByHandleW FindFirstFileW FindNextFileW FindClose GetFileInformationByHandle SetThreadStackGuarantee GetSystemTimePreciseAsFileTime QueryPerformanceCounter QueryPerformanceFrequency Sleep GetEnvironmentVariableW FlushFileBuffers CreateDirectoryW RemoveDirectoryW MoveFileExW SetFileInformationByHandle GetFileAttributesW CreatePipe PeekNamedPipe SetNamedPipeHandleState TerminateJobObject ResumeThread GetFullPathNameW BCryptGenRandom GetKernelObjectSecurity SetKernelObjectSecurity ";
 
 export function alignUp(value: u64, to: u64): u64 {
   return (value + to - 1) / to * to;
@@ -80,7 +82,10 @@ function constantsSize(m: Compiler): u64 {
 
 export function imageSize(m: Compiler): u64 {
   if (m.windows === 1) {
-    return PE_HEADER + CONST_SIZE + alignUp(m.codeEnd, FILE_ALIGN) + alignUp(constantsSize(m), FILE_ALIGN);
+    return PE_HEADER
+      + CONST_SIZE
+      + alignUp(m.codeEnd, FILE_ALIGN)
+      + alignUp(constantsSize(m), FILE_ALIGN);
   }
   return ELF_HEADER + CONST_SIZE + m.pos;
 }
@@ -146,7 +151,17 @@ function linuxHeader(m: Compiler, image: ref u8[]): void {
   linuxSegment(ref image, 288, 0x6474e551, 6, 0, 0, 0, 0, 16); // the stack is not executable
 }
 
-function linuxSegment(image: ref u8[], pos: u64, kind: u64, access: u64, offset: u64, address: u64, stored: u64, size: u64, alignment: u64): void {
+function linuxSegment(
+  image: ref u8[],
+  pos: u64,
+  kind: u64,
+  access: u64,
+  offset: u64,
+  address: u64,
+  stored: u64,
+  size: u64,
+  alignment: u64,
+): void {
   put32(ref image, pos, kind);
   put32(ref image, pos + 4, access);
   put32(ref image, pos + 8, offset);
@@ -171,7 +186,11 @@ function windowsHeader(m: Compiler, image: ref u8[]): void {
   put32(ref image, 0x10, 0xb8); // its stack
   put32(ref image, 0x18, 0x40);
   put32(ref image, 0x3c, PE_COFF);
-  putText(ref image, 0x40, "\x0e\x1f\xba\x0e\0\xb4\x09\xcd\x21\xb8\x01\x4c\xcd\x21This program cannot be run in DOS mode.\r\r\n$");
+  putText(
+    ref image,
+    0x40,
+    "\x0e\x1f\xba\x0e\0\xb4\x09\xcd\x21\xb8\x01\x4c\xcd\x21This program cannot be run in DOS mode.\r\r\n$",
+  );
 
   putText(ref image, PE_COFF, "PE");
   put32(ref image, PE_COFF + 4, 0x48664); // x86-64, four sections
@@ -211,7 +230,16 @@ function windowsHeader(m: Compiler, image: ref u8[]): void {
   put32(ref image, PE_SUM, sum);
 }
 
-function windowsSection(image: ref u8[], i: u64, name: string, size: u64, address: u64, stored: u64, offset: u64, access: u64): void {
+function windowsSection(
+  image: ref u8[],
+  i: u64,
+  name: string,
+  size: u64,
+  address: u64,
+  stored: u64,
+  offset: u64,
+  access: u64,
+): void {
   const pos: u64 = PE_SECTIONS + i * 40;
   putText(ref image, pos, name);
   put32(ref image, pos + 8, size);
@@ -242,13 +270,17 @@ function isImported(imports: u64, i: u64): boolean {
 
 // Where the functions of a library start in the list, and where the last ones end.
 function firstImport(library: u64): u64 {
-  return library === 0 ? 0 : library === 1 ? KERNEL_IMPORTS : library === 2 ? CRYPT_IMPORTS : IMPORTS;
+  return library === 0 ? 0
+    : library === 1 ? KERNEL_IMPORTS
+    : library === 2 ? CRYPT_IMPORTS
+    : IMPORTS;
 }
 
 // Every program uses the kernel, and only those that need them, the others.
 function hasLibrary(imports: u64, library: u64): boolean {
   const first: u64 = firstImport(library);
-  return library === 0 || (imports >> first & ((1 << (firstImport(library + 1) - first)) - 1)) !== 0;
+  return library === 0
+    || (imports >> first & ((1 << (firstImport(library + 1) - first)) - 1)) !== 0;
 }
 
 function librariesBefore(imports: u64, end: u64): u64 {
@@ -312,14 +344,23 @@ function windowsImports(m: Compiler, image: ref u8[]): void {
   for (let library: u64 = 0; library < LIBRARIES; library++) {
     if (hasLibrary(imports, library)) {
       const list: u64 = importPlace(imports, firstImport(library));
-      const name: string = library === 0 ? "kernel32.dll" : library === 1 ? "bcrypt.dll" : "advapi32.dll";
+      const name: string = library === 0 ? "kernel32.dll"
+        : library === 1 ? "bcrypt.dll"
+        : "advapi32.dll";
       at = windowsLibrary(ref image, librariesBefore(imports, library) * 20, list, size, at, name);
     }
   }
 }
 
 // An entry of the directory. Returns where the next name goes.
-function windowsLibrary(image: ref u8[], pos: u64, list: u64, size: u64, at: u64, name: string): u64 {
+function windowsLibrary(
+  image: ref u8[],
+  pos: u64,
+  list: u64,
+  size: u64,
+  at: u64,
+  name: string,
+): u64 {
   put32(ref image, PE_HEADER + pos, PE_CONST + list + size);
   put32(ref image, PE_HEADER + pos + 12, PE_CONST + at);
   put32(ref image, PE_HEADER + pos + 16, PE_CONST + list);

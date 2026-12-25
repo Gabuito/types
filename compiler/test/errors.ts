@@ -1,5 +1,5 @@
 // Todos os erros de uma vez, em programas estragados ao acaso, contra um compilador que só acusa o
-// primeiro: o último de chain.txt.
+// primeiro: o último assim de chain.txt.
 //   1. Os dois aceitam os mesmos programas, e o erro que o antigo acusa está sempre na lista, com o
 //      mesmo código e a mesma posição. A lista vem em ordem, sem repetição.
 //   2. Dois enganos em funções diferentes: cada erro que o antigo acusa com um só deles continua na
@@ -14,7 +14,7 @@
 // Uso: node compiler/test/errors.ts [--seed N] [--count N] [--old ARQUIVO] [--keep PASTA]
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { applyFix, compiler, reportsOf, root, workFolder, type Report } from "./system.ts";
 
@@ -27,7 +27,9 @@ const { values: options } = parseArgs({
     work: { type: "string" },
   },
 });
-const old = resolve(options.old ?? spawnSync("bash", [join(root, "compiler/chain.sh")], { encoding: "utf8" }).stdout.trim());
+const ONLY_FIRST = "36286af4420cc6768ad375ef03c60924e301deab"; // os seguintes da corrente já acusam todos
+const chained = spawnSync("bash", [join(root, "compiler/chain.sh")], { encoding: "utf8" }).stdout.trim();
+const old = resolve(options.old ?? join(dirname(chained), ONLY_FIRST));
 const folder = workFolder("errors");
 if (options.keep) mkdirSync(options.keep, { recursive: true });
 
@@ -39,6 +41,9 @@ const below = (n: number) => {
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
   return ((t ^ (t >>> 14)) >>> 0) % n;
 };
+
+// As palavras reservadas são as primeiras de WORDS, antes dos nomes predefinidos.
+const RESERVED = new Set(readFileSync(join(root, "compiler/src/defs.ty"), "utf8").match(/WORDS: string =\s*"(.*? default) /)![1]!.split(" "));
 
 const titles = new Map<string, string>();
 const cases = (name: string, only = /^/) => readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== /m).slice(1).filter((text) => only.test(text)).map((whole) => {
@@ -278,7 +283,8 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     if (/T0102 \w+: found `[^`]+`, expected an assignment/.test(first.text)) {
       const [line, column] = place(first.errors[0]!);
       const before = /\bvar\s+$/.exec(text.split("\n")[line - 1]!.slice(0, column - 1));
-      if (before) {
+      const reserved = RESERVED.has(first.text.match(/found `([^`]+)`/)![1]!); // aí `var` é só um nome antes dela, como antes
+      if (before && !reserved) {
         first.errors[0] = `${line}:${before.index + 1} T0102`;
         totals["var, um nome antes"]++;
       }
@@ -342,7 +348,10 @@ async function test(number: number, worker: number, plan: { base: string; whole:
         const heading = plan.whole.split("\n")[place(one)[0] - 1] ?? "";
         return [...heading.matchAll(/(?:^(?:export )?const|\b(?:function|interface|class|type)) (\w+)/g)].some((m) => uses(m[1]));
       });
-      if (broken || /T0102 syntax_error: found `\{`/.test(found.text) && [...later.matchAll(/^(?:const|function|interface|class|type) (\w+)/gm)].some((m) => uses(m[1]))) {
+      // Ou se um `const` do arquivo vem logo depois do erro, sem outra declaração no meio: no começo da linha
+      // ele também pode ser de dentro da função, que com o engano não terminou, então é pulado com ela.
+      const skipped = [...later.split(/^(?=(?:export|function|class|interface|raw|type|import)\b)/m)[0]!.matchAll(/^const (\w+)/gm)].some((m) => uses(m[1]));
+      if (broken || skipped || /T0102 syntax_error: found `\{`/.test(found.text) && [...later.matchAll(/^(?:const|function|interface|class|type) (\w+)/gm)].some((m) => uses(m[1]))) {
         // Sem o outro engano, o erro tem de aparecer.
         writeFileSync(file, text, "latin1");
         const alone = await check(compiler, file);

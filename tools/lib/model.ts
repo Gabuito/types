@@ -48,6 +48,13 @@ export interface Results {
 // Sistemas testados fora do host da sessão, em um computador de verdade.
 export const isDevice = (platform: string) => platform === "windows-x64" || platform === "linux-x64-wsl";
 
+// Onde um resultado foi medido. O modelo do computador de uma pessoa não precisa ser público. Uma máquina
+// virtual que mostra o processador do hospedeiro só se conhece pelo --virtual.
+export function machineName(platform: string, model = "?", virtual = false): string {
+  if (!isDevice(platform)) return model;
+  return virtual || /QEMU|KVM|Virtual/i.test(model) ? "uma máquina virtual" : "um computador real";
+}
+
 export function median(values: number[]): number {
   return quantile(values, 0.5);
 }

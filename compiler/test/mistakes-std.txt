@@ -173,3 +173,7 @@ function name(side: Side): string {
 }
 export function main(): void uses io.out { print(name("right")); }
 --- r
+=== T0418 review ref antes de ( pode ter perdido o nome da função
+function same(a: u32): u32 { return a; }
+export function main(): void uses io.out { const b: u32[] = [2]; print(same(§‹ref ¦›(b)[0])); }
+--- 2

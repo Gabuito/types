@@ -110,7 +110,7 @@ export function writeHistory(folder: string, entries: Entry[], compared: Compari
   const commitLink = (sha: string) => `[${sha.slice(0, 7)}](commits/${sha}/README.md)`;
   const lines = ["# Resultados da Types", ""];
   lines.push("Cada linha é um commit da `main`. Linux e Wine rodam no host de uma sessão na nuvem. Datas em UTC.", "");
-  lines.push("\"Windows (Wine)\" são os binários de Windows rodando sobre Linux. \"Windows\" e \"WSL\" vêm de um computador real, quando há.", "");
+  lines.push("\"Windows (Wine)\" são os binários de Windows rodando sobre Linux. \"Windows\" e \"WSL\" vêm de um computador real ou de uma máquina virtual, como diz cada parte.", "");
   lines.push("## Regressões no último commit", "", regressionTable(compared), "");
 
   for (const platform of [...new Set(entries.map((entry) => entry.platform))].sort()) {

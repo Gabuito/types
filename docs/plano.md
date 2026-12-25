@@ -91,6 +91,8 @@ function transaction<T, E extends Error, F extends Effect>(ref db: Db, work: (re
 - Se um dos erros possíveis é um `E`, `e` só pode aparecer em `throw e;`, e todo caminho do `catch` termina nele. Assim nenhum erro desconhecido é engolido.
 - O que o `catch` chama e pode lançar precisa do seu próprio `try`, com tratamento ali: só um erro sobe.
 - Um defeito não passa por `catch`. No Types-5, em que ele pode encerrar só uma resposta, uma conexão emprestada de um grupo é um `own` da tarefa, então é fechada, e não volta ao grupo com uma transação aberta.
+- Repetir a transação em um erro do próprio pacote, vindo por `E`, continua sem forma. Um `case` só com esse erro, e `throw e` no resto, pode ser aceito depois sem quebrar programa.
+- O otimizador trata toda chamada a C, ou a uma função que ele não vê, como uma que pode alterar qualquer objeto gerenciado.
 
 ### Copiar um objeto
 
@@ -178,7 +180,7 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 **Antes de escrever o documento desta etapa**
 
 - **Um erro lançado por thread.** Hoje, os campos de um erro a caminho do `catch` ficam em um lugar só para o processo inteiro (`D_THROWN`, no runtime). Com duas threads, uma receberia o erro da outra. Esse lugar passa a ser de cada thread. O teste: duas threads lançam e apanham, ao mesmo tempo e um milhão de vezes cada uma, erros com campos diferentes, com coletas no meio, e cada `catch` recebe exatamente o que a sua thread lançou. Tudo o mais que ainda é do processo inteiro, na lista do [README do compilador](../compiler/README.md), também precisa de uma decisão: de cada thread, trava ou operação atômica.
-- **Esperar.** Um protótipo confere a regra de [uma só função para esperar](#uma-só-função-para-esperar) em um servidor que consulta outro, antes de o texto ser escrito. Ele inclui uma função que espera guardada em um valor, duas consultas ao mesmo tempo com um `Map` local, e um grupo de threads que dura tanto quanto o servidor, em que o erro de um trabalho não derruba os outros e a resposta de `serve` consegue entregar trabalho ao grupo.
+- **Esperar.** Um protótipo confere a regra de [uma só função para esperar](#uma-só-função-para-esperar) em um servidor que consulta outro, antes de o texto ser escrito. Ele inclui uma função que espera guardada em um valor, duas consultas ao mesmo tempo com um `Map` local, um pacote que recebe uma função que espera, como a de uma transação, sem exportar duas versões, e um grupo de threads que dura tanto quanto o servidor, em que o erro de um trabalho não derruba os outros e a resposta de `serve` consegue entregar trabalho ao grupo.
 - **Quanto dá para ganhar.** O [servidor mínimo](marco-http.md#servidor-mínimo) do marco HTTP é medido.
 
 **Regras**
@@ -208,6 +210,8 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 - **Nenhuma alteração por outra referência entre threads.** No Types-1, a falta da marca `ref` não promete que um objeto fique igual, porque ele pode ser alterado por outro caminho. Isso não pode valer entre threads: um objeto alcançável por duas delas é imutável por inteiro ou só é acessado com a proteção de `Mutex`, `Atomic` ou `Channel`, e o compilador recusa o resto. O que está dentro de um `Mutex` não pode sair dele por uma referência guardada.
 - Um erro em uma tarefa cancela as irmãs e sobe pelo `scope`. O cancelamento só acontece em pontos de espera.
 - **Servidor HTTP com várias threads:** `serveThreads`, com os parâmetros de [`serve`](types-3.md#a-função-de-resposta) mais `threads` e `cores`. A resposta é uma função, comum ou `async`, que só captura o que atravessa threads. `serve` continua com uma thread e passa a aceitar também uma resposta `async`. Cada thread aceita e atende as próprias conexões, com a sua área gerenciada, e o encerramento termina as respostas em andamento.
+- **Uma trava que um defeito deixou para trás.** Quando um defeito encerra só uma resposta, o `Mutex` que ela tinha recusa o uso, porque o dado pode estar pela metade. O documento da etapa precisa de um modo escrito de reassumi-lo, consertar o dado e liberá-lo. Senão, um pedido ruim inutiliza um banco dentro do processo até reiniciar. Travar de novo na mesma thread é um defeito, nunca uma espera sem fim.
+- **Desfazer depois de `task.cancel()`:** toda espera continua lançando `Cancelled`, também no `catch`, e não há prazo extra. Quem tem algo aberto do outro lado da rede solta a conexão, e o outro lado desfaz.
 - **Corpo em partes.** Um arquivo grande, um proxy e a resposta de um modelo de linguagem não cabem em um `string`. O documento da etapa decide como `Request` e `Response` levam um corpo que chega ou sai aos poucos, e como uma resposta fica com a conexão, para WebSocket. Tem de ser a mesma função de resposta: um segundo jeito de responder é recusado.
 - **Um defeito em uma resposta** hoje derrubaria o servidor inteiro, porque encerra o processo. O documento do Types-5 precisa resolver isso sem deixar memória em estado inválido e sem derrubar as outras conexões. Reiniciar o processo não serve, porque derruba todas e contraria as 24 horas sem queda do marco. A proposta é encerrar só a resposta: o que ela criou fica para o coletor, os `own` dela são liberados, e uma trava que ela segurava passa a recusar o uso, em vez de liberar dados pela metade.
 - TLS usa uma biblioteca C já auditada e, por isso, fica para o Types-6.
@@ -349,7 +353,7 @@ O compilador repete os sorteios do modelo antes de a etapa fechar.
 - **C que chama Types,** como uma janela ou uma placa de som, é direção, sem protótipo:
   - C guarda um número, nunca o endereço de um objeto, que o coletor não veria. `std` troca o objeto pelo número e o devolve. O número é um `own`: quem o solta diz que C não chamará mais.
   - Um número solto, ou usado em uma thread que não é a do objeto, é um defeito. Uma thread criada por C ganha uma área gerenciada própria, e só alcança o que já atravessa threads.
-  - C pode chamar de volta enquanto Types o chama, e o Windows faz isso todo o tempo. Por isso o número leva a um objeto gerenciado comum, sem `own` dentro: dois caminhos até ele são seguros, como em qualquer programa. Marcar o objeto como em uso encerraria programas corretos.
+  - C pode chamar de volta enquanto Types o chama, e o Windows faz isso todo o tempo. Por isso o número leva a um objeto gerenciado comum, sem `own` dentro: dois caminhos até ele são seguros, como em qualquer programa. Marcar o objeto como em uso encerraria programas corretos. Um `own` de que a chamada precisa, como o que desenha a janela, fica em um `Mutex`.
   - Um defeito dentro da chamada encerra o processo, também em um servidor que encerraria só uma resposta: pular o código de C deixaria travas e memória dele pela metade.
 - **Soltar um `own` não roda código do programa,** nem quando um pacote o criou. Desfazer algo, como uma transação, pode falhar e tem efeitos, e nada disso apareceria no `}`. O pacote recebe a função que faz o trabalho e o desfaz no [`catch`](#desfazer-e-deixar-o-erro-subir).
 

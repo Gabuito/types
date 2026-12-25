@@ -1,0 +1,385 @@
+// The Model Context Protocol, as far as a server that only has tools needs it. One line in, at most one line out.
+// It answers both the 2026-07-28 revision, where every request says its version, and the earlier ones, which start with
+// `initialize`.
+import { InvalidJson, JsonFailed, JsonValue, parseJson, stringifyJson } from "std/json";
+import { assert, assertEqual } from "std/test";
+import { NoteFailed, noteNames, readNote, searchNotes } from "./notes.ty";
+
+const MODERN: string = "2026-07-28";
+const LEGACY: readonly string[] = ["2025-11-25", "2025-06-18"];
+const VERSION_KEY: string = "io.modelcontextprotocol/protocolVersion";
+const SERVER_KEY: string = "io.modelcontextprotocol/serverInfo";
+const CAPABILITIES_KEY: string = "io.modelcontextprotocol/clientCapabilities";
+
+interface Empty {}
+
+interface Property {
+  readonly type: string;
+  readonly description: string;
+}
+
+interface InputSchema {
+  readonly type: string;
+  readonly properties: Map<string, Property>;
+  readonly required: string[];
+}
+
+interface Tool {
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: InputSchema;
+}
+
+interface ToolList {
+  readonly resultType: string;
+  readonly tools: Tool[];
+  readonly ttlMs: u32;
+  readonly cacheScope: string;
+  readonly _meta: Map<string, ServerInfo>;
+}
+
+interface Content {
+  readonly type: string;
+  readonly text: string;
+}
+
+interface ToolResult {
+  readonly resultType: string;
+  readonly content: Content[];
+  readonly isError: boolean;
+  readonly _meta: Map<string, ServerInfo>;
+}
+
+interface Capabilities {
+  readonly tools: Empty;
+}
+
+interface ServerInfo {
+  readonly name: string;
+  readonly version: string;
+}
+
+interface Discovery {
+  readonly resultType: string;
+  readonly supportedVersions: string[];
+  readonly capabilities: Capabilities;
+  readonly ttlMs: u32;
+  readonly cacheScope: string;
+  readonly _meta: Map<string, ServerInfo>;
+}
+
+interface Welcome {
+  readonly protocolVersion: string;
+  readonly capabilities: Capabilities;
+  readonly serverInfo: ServerInfo;
+}
+
+interface Versions {
+  readonly supported: string[];
+  readonly requested: string;
+}
+
+interface Fault {
+  readonly code: i32;
+  readonly message: string;
+  readonly data?: Versions;
+}
+
+interface Reply<T> {
+  readonly jsonrpc: string;
+  readonly id: JsonValue;
+  readonly result: T;
+}
+
+interface Refusal {
+  readonly jsonrpc: string;
+  readonly id: JsonValue;
+  readonly error: Fault;
+}
+
+// What has to be known of the requests before this one. Only the earlier revisions need it.
+export interface Session {
+  initialized: boolean;
+}
+
+class Refused extends Error {
+  readonly code: i32;
+  readonly message: string;
+  readonly data: Versions | null;
+}
+
+function fieldsOf(value: JsonValue | null): Map<string, JsonValue> {
+  if (value !== null && value.kind === "object") return value.fields;
+  return new Map<string, JsonValue>();
+}
+
+function textOrNull(fields: Map<string, JsonValue>, name: string): string | null {
+  const value = fields.get(name);
+  return value !== null && value.kind === "string" ? value.value : null;
+}
+
+function serverInfo(): ServerInfo {
+  return { name: "types-notes", version: "0.1.0" };
+}
+
+function meta(): Map<string, ServerInfo> {
+  const info = new Map<string, ServerInfo>();
+  info.set(SERVER_KEY, serverInfo());
+  return info;
+}
+
+function tool(name: string, description: string, input: string | null, about: string): Tool {
+  const properties = new Map<string, Property>();
+  if (input !== null) properties.set(input, { type: "string", description: about });
+  return {
+    name,
+    description,
+    inputSchema: { type: "object", properties, required: properties.keys() },
+  };
+}
+
+function toolList(): ToolList {
+  const tools = [
+    tool("list", "The names of all the notes, one in each line", null, ""),
+    tool("read", "The whole text of a note", "name", "A name that `list` gave"),
+    tool(
+      "search",
+      "The lines of all the notes that have a text, as name:line: text",
+      "text",
+      "What to look for, exactly as it is written",
+    ),
+  ];
+  return { resultType: "complete", tools, ttlMs: 3600000, cacheScope: "public", _meta: meta() };
+}
+
+// What the model can correct is a result with isError. Only what the client did wrong is an error of the protocol.
+function callTool(
+  folder: string,
+  params: Map<string, JsonValue>,
+): ToolResult throws Refused uses fs.read {
+  const name = textOrNull(params, "name");
+  if (name === null)
+    throw new Refused({ code: -32602, message: "`name` must be a string", data: null });
+  const input = fieldsOf(params.get("arguments"));
+  let isError = false;
+  let text = "";
+  try {
+    switch (name) {
+      case "list":
+        text = (try noteNames(folder)).join("\n");
+        break;
+      case "read":
+        {
+          const note = textOrNull(input, "name");
+          if (note === null) throw new NoteFailed({ reason: "`name` must be a string" });
+          text = try readNote(folder, note);
+          break;
+        }
+      case "search":
+        {
+          const wanted = textOrNull(input, "text");
+          if (wanted === null || wanted === "")
+            throw new NoteFailed({ reason: "`text` must be a string that is not empty" });
+          text = try searchNotes(folder, wanted);
+          break;
+        }
+      default:
+        throw new Refused({ code: -32602, message: `unknown tool: ${name}`, data: null });
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "Refused":
+        throw new Refused({ code: e.code, message: e.message, data: e.data });
+      case "NoteFailed":
+        isError = true;
+        text = e.reason;
+        break;
+      case "FileFailed":
+        isError = true;
+        text = `the folder of the notes cannot be read: ${e.reason}`;
+        break;
+    }
+  }
+  return { resultType: "complete", content: [{ type: "text", text }], isError, _meta: meta() };
+}
+
+function welcome(params: Map<string, JsonValue>): Welcome throws Refused {
+  const wanted = textOrNull(params, "protocolVersion");
+  if (wanted === null)
+    throw new Refused({ code: -32602, message: "`protocolVersion` must be a string", data: null });
+  return {
+    protocolVersion: LEGACY.includes(wanted) ? wanted : LEGACY[0],
+    capabilities: { tools: {} },
+    serverInfo: serverInfo(),
+  };
+}
+
+function checkVersion(session: Session, params: Map<string, JsonValue>): void throws Refused {
+  const about = fieldsOf(params.get("_meta"));
+  const version = textOrNull(about, VERSION_KEY);
+  if (version === null) {
+    if (session.initialized) return;
+    throw new Refused({
+      code: -32602,
+      message: `\`_meta\` must have \`${VERSION_KEY}\`, or \`initialize\` must come first`,
+      data: null,
+    });
+  }
+  if (version !== MODERN) {
+    const supported = [MODERN, ...LEGACY];
+    throw new Refused({
+      code: -32022,
+      message: "Unsupported protocol version",
+      data: { supported, requested: version },
+    });
+  }
+  const capabilities = about.get(CAPABILITIES_KEY);
+  if (capabilities === null || capabilities.kind !== "object")
+    throw new Refused({
+      code: -32602,
+      message: `\`_meta\` must have \`${CAPABILITIES_KEY}\``,
+      data: null,
+    });
+}
+
+function success<T extends Json>(id: JsonValue, result: T): string throws JsonFailed {
+  return try stringifyJson<Reply<T>>({ jsonrpc: "2.0", id, result });
+}
+
+function answer(
+  ref session: Session,
+  folder: string,
+  id: JsonValue,
+  method: string,
+  params: Map<string, JsonValue>,
+): string throws Refused | JsonFailed uses fs.read {
+  if (method === "initialize") {
+    const result = try welcome(params);
+    session.initialized = true;
+    return try success(id, result);
+  }
+  if (method === "ping") return try success<Empty>(id, {});
+  try checkVersion(session, params);
+  switch (method) {
+    case "server/discover":
+      {
+        const supportedVersions = [MODERN, ...LEGACY];
+        return try success<Discovery>(id, {
+          resultType: "complete",
+          supportedVersions,
+          capabilities: { tools: {} },
+          ttlMs: 3600000,
+          cacheScope: "public",
+          _meta: meta(),
+        });
+      }
+    case "tools/list":
+      return try success(id, toolList());
+    case "tools/call":
+      return try success(id, try callTool(folder, params));
+    default:
+      throw new Refused({ code: -32601, message: `method not found: ${method}`, data: null });
+  }
+}
+
+// The answer to a line, or null if it is a notification, which has none.
+export function handle(
+  ref session: Session,
+  folder: string,
+  line: string,
+): string | null throws JsonFailed uses fs.read {
+  let id: JsonValue = { kind: "null" };
+  try {
+    const message = try parseJson<JsonValue>(line);
+    if (message.kind !== "object")
+      throw new Refused({ code: -32600, message: "a message must be an object", data: null });
+    const method = textOrNull(message.fields, "method");
+    const given = message.fields.get("id");
+    if (given === null && method !== null) return null;
+    if (given === null || (given.kind !== "string" && given.kind !== "number"))
+      throw new Refused({ code: -32600, message: "`id` must be a string or a number", data: null });
+    id = given;
+    if (method === null)
+      throw new Refused({ code: -32600, message: "`method` must be a string", data: null });
+    return try answer(ref session, folder, given, method, fieldsOf(message.fields.get("params")));
+  } catch (e) {
+    switch (e.kind) {
+      case "InvalidJson":
+        return try stringifyJson<Refusal>({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32700, message: `${e.reason}, at byte ${e.offset}` },
+        });
+      case "Refused":
+        return try stringifyJson<Refusal>({
+          jsonrpc: "2.0",
+          id,
+          error: { code: e.code, message: e.message, data: e.data },
+        });
+      case "JsonFailed":
+        return try stringifyJson<Refusal>({
+          jsonrpc: "2.0",
+          id,
+          error: { code: -32603, message: e.reason },
+        });
+    }
+  }
+}
+
+const NOW: string =
+  "\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}";
+
+function codeOf(reply: string | null): string throws InvalidJson {
+  if (reply === null) return "no answer";
+  const message = try parseJson<Map<string, JsonValue>>(reply);
+  const code = fieldsOf(message.get("error")).get("code");
+  return code !== null && code.kind === "number" ? code.text : "a result";
+}
+
+test("a request that says its version needs no handshake", () => {
+  const session: Session = { initialized: false };
+  const discover = `{"jsonrpc":"2.0","id":"a","method":"server/discover","params":{${NOW}}}`;
+  const found = try handle(ref session, ".", discover) ?? "";
+  assert(
+    found.startsWith(
+      `{"jsonrpc":"2.0","id":"a","result":{"resultType":"complete","supportedVersions":["2026-07-28",`,
+    ),
+  );
+  assertEqual(
+    try codeOf(try handle(ref session, ".", discover.replaceAll("2026-07-28", "1900-01-01"))),
+    "-32022",
+  );
+  assertEqual(try codeOf(try handle(ref session, ".", `{"id":1,"method":"tools/list"}`)), "-32602");
+  assert(!session.initialized);
+}) uses fs.read;
+
+test("an earlier client starts with initialize", () => {
+  const session: Session = { initialized: false };
+  const hello = `{"id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`;
+  assertEqual(
+    try handle(ref session, ".", hello),
+    `{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"types-notes","version":"0.1.0"}}}`,
+  );
+  assertEqual(try handle(ref session, ".", `{"method":"notifications/initialized"}`), null);
+  assertEqual(
+    try codeOf(try handle(ref session, ".", `{"id":1,"method":"tools/list"}`)),
+    "a result",
+  );
+}) uses fs.read;
+
+test("each mistake has its code, and the id as it was written", () => {
+  const session: Session = { initialized: true };
+  assertEqual(try codeOf(try handle(ref session, ".", "{")), "-32700");
+  assertEqual(try codeOf(try handle(ref session, ".", "[]")), "-32600");
+  assertEqual(try codeOf(try handle(ref session, ".", `{"id":null,"method":"ping"}`)), "-32600");
+  assertEqual(
+    try codeOf(
+      try handle(ref session, ".", `{"id":1,"method":"tools/call","params":{"name":"drop"}}`),
+    ),
+    "-32602",
+  );
+  assertEqual(
+    try handle(ref session, ".", `{"id":90071992547409931,"method":"x"}`),
+    `{"jsonrpc":"2.0","id":90071992547409931,"error":{"code":-32601,"message":"method not found: x"}}`,
+  );
+}) uses fs.read;

@@ -57,6 +57,7 @@ start 5-testes tests.ts
 start 5-sozinhas alone.ts
 start 5-biblioteca library.ts
 start 5-exemplos docs.ts
+start 5-paginas pages.ts
 start 5-manual guide.ts
 start 5-gramaticas grammars.ts --seed "$seed"
 start 5-formato images.ts
@@ -96,6 +97,7 @@ start 8-estilo-wine format.ts --wine --seed "$seed" --every 5 --count 60
 start 8-sozinhas-wine alone.ts --wine
 start 8-biblioteca-wine library.ts --wine
 start 8-exemplos-wine docs.ts --wine
+start 8-paginas-wine pages.ts --wine
 start 8-manual-wine guide.ts --wine
 start 8-gramaticas-wine grammars.ts --wine --seed "$((seed + 1000))"
 wait

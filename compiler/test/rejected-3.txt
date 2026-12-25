@@ -1157,3 +1157,100 @@ interface Box<T> { readonly m: Maybe<T>; }
 function f<T>(m: Maybe<T>): string { return m.kind; }
 function k<T>(b: Box<T>): string { return b.m.kind; }
 function body(empty: Empty, c: boolean): void { const m: Maybe<u32> = empty; k<u32>({ m: m }); f<u32>(c ? m : m); }
+=== T0102 own antes de uma variável
+function body(): void { §own a: u8[] = []; }
+--- `own` goes in the type: write `a: own u8[]`
+=== T0102 own antes de um parâmetro
+function g(§own a: u8[]): void { }
+--- `own` goes in the type: write `a: own u8[]`
+=== T0102 own em um argumento
+function g(a: own u8[]): void { }
+function body(a: own u8[]): void { g(§own a); }
+--- an `own` value is passed without a mark: write `g(a)`
+=== T0102 ref em um literal
+function g(ref a: u32[]): void { }
+function body(): void { g(ref §3); }
+--- `ref` marks a variable that the function may change, and `3` is not one
+=== T0102 ref fora de um argumento
+function body(a: u32[]): void { const b = §ref a; }
+--- `ref` only marks an argument or a parameter
+=== T0102 raw antes de function
+§raw function g(): void { }
+--- `raw` comes before `x64 function`
+=== T0102 raw antes de um tipo
+function g(a: §raw u8[]): void { }
+--- `raw` comes before `x64 function`
+=== T0102 throws antes do tipo
+class Bad extends Error {}
+function g() §throws Bad: void { throw new Bad(); }
+--- `throws` goes after the return type: write `: void throws Bad`
+=== T0102 uses antes do tipo
+function g() §uses io.out: void { print(1); }
+--- `uses` goes after the return type: write `: void uses io.out`
+=== T0102 uma interface chamada own
+interface §own { a: u32; }
+--- `own` means something in a type, so no type can have this name
+=== T0102 um tipo chamado raw
+type §raw = "a" | "b";
+--- `raw` means something in a type, so no type can have this name
+=== T0102 um erro chamado throws
+class §throws extends Error {}
+--- `throws` means something in a type, so no type can have this name
+=== T0102 um parâmetro de tipo chamado ref
+function g<§ref>(a: ref): void { }
+--- `ref` means something in a type, so no type can have this name
+=== T0102 uma função ref antes de parênteses e de um campo
+interface P { x: u32; }
+function ref(a: u32): P { return { x: a }; }
+function g(a: u32): void { }
+function body(): void { g(§ref(1).x); }
+--- this can be read in two ways: write `let item = ref(1).x;` before and pass `item`, or give your `ref` another name to mark `(1).x`
+=== T0102 a marca com o mesmo texto, e uma função ref
+interface Item { n: u32; }
+function ref(a: Item[]): Item[] { return [{ n: 100 }]; }
+function bump(ref x: Item): void { x.n += 1; }
+function body(a: Item[]): void { bump(§ref (a)[0]); }
+--- this can be read in two ways: write `let item = ref(a)[0];` before and pass `item`, or give your `ref` another name to mark `(a)[0]`
+=== T0102 uma função ref com dois argumentos
+interface P { x: u32; }
+function ref(a: u32, b: u32): P { return { x: a + b }; }
+function g(a: u32): void { }
+function body(): void { g(§ref(1, 2).x); }
+--- this can be read in two ways: write `let item = ref(1, 2).x;` before and pass `item`, or give your `ref` another name to mark `(1, 2).x`
+=== T0102 uma variável ref à vista
+function grow(ref l: u32[]): void { l.push(1); }
+function body(ref a: u32[][]): void { grow(ref (a)[0]); { const ref: u32 = 1; grow(§ref (a)[0]); } }
+--- this can be read in two ways: write `let item = ref(a)[0];` before and pass `item`, or give your `ref` another name to mark `(a)[0]`
+=== ok parse que se chama sempre, como na 0.3.0
+function parse(n: u32): void { parse(n); }
+=== T0202 free que se chama antes de soltar o que recebe
+function free(a: own u8[]): void { §free(a); }
+--- `free` here is this function, not the predefined one: give the function another name
+=== T0412 free predefinido, com um free local em outro bloco
+function body(a: own u8[]): u8 { { const free: u32 = 1; } free(a); return §a[0]; }
+--- `a` was freed on line 1
+--- 1:64 `a` is freed here
+=== T0202 embrulhar print com o mesmo nome
+function print(x: string): void { §print(x); }
+--- `print` here is this function, not the predefined one: give the function another name
+=== T0202 embrulhar com um laço e os dois lados de um if
+function write(x: string): void { if (x === "") { §write("a"); } else { write(x); } }
+--- `write` here is this function, not the predefined one: give the function another name
+=== ok um return antes da chamada
+function write(x: string): void { if (x === "") { return; } write(x); }
+=== T0202 dois nomes do programa, iguais aos de uma predefinida
+function body(): void { const free: u32 = 1; const §free: u32 = 2; }
+--- `free` is already declared on line 1
+--- 1:31 `free` is declared here
+=== T0202 um erro predefinido continua com o dono
+function §OutOfMemory(): void { }
+--- `OutOfMemory` is predefined, so it cannot be declared
+=== T0302 um texto em writeOutput, com um write do programa
+function body(): void uses io.out { const write = (x: u32) => x; writeOutput(§"a"); }
+--- a `string` goes to the predefined `write`, and the one declared on line 1 has its name: give that one another name
+=== T0102 um ponto sem campo depois de ref(a), antes de um ]
+function body(a: u32[]): void { body([1, ref(a).§]); }
+--- found `]`, expected a name
+=== T0102 um campo que falta depois de ref(a), antes de uma chave
+function body(a: u32[]): void { body({ b: 1, ref§(a).}); }
+--- found `(`, expected `}`

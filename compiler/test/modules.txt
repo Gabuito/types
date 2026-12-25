@@ -415,13 +415,21 @@ export function main(): void { }
 export const a: u8 = 1;
 --- T0202 `a` is already imported on line 1
 related main.ty:1:10 `a` is imported here
-=== T0202 predefinido
+=== importar com o nome de uma função predefinida
 //// main.ty
-import { a as §print } from "./b.ty";
+import { a as print } from "./b.ty";
+export function main(): void uses io.out { write(`${print}\n`); }
+//// b.ty
+export const a: u8 = 1;
+--- 0
+1
+=== T0202 erro predefinido
+//// main.ty
+import { a as §OutOfMemory } from "./b.ty";
 export function main(): void { }
 //// b.ty
 export const a: u8 = 1;
---- T0202 `print` is predefined, so it cannot be declared
+--- T0202 `OutOfMemory` is predefined, so it cannot be declared
 === T0202 exportar dois nomes iguais
 //// main.ty
 import { a } from "./b.ty";
@@ -1528,3 +1536,114 @@ function use(f: One): void {
 export type One = (f: u32) => u32;
 export function add(x: u32): u32 { return x + 1; }
 --- T0302 found `(f: u32) => u32`, expected `(x: u32, y: u32) => u32`
+=== funções com o nome de predefinidas, importadas, com um own solto no fim do bloco
+//// main.ty
+import { free, print as alloc, raw, wrap } from "./lib.ty";
+import { print } from "./lib.ty";
+import { reserve } from "./own.ty";
+import { readText } from "std/fs";
+export function main(): void uses fs.read, io.out {
+  try { const a = try make(); print(u32(a.length)); alloc(free(raw(2))); } catch (e) { switch (e.kind) { case "OutOfMemory": break; } }
+  try { print(u32((try readText("nada")).length)); } catch (e) { switch (e.kind) { case "FileFailed": write(e.reason + "\n"); break; } }
+  print(wrap(300));
+}
+function make(): own u8[] throws OutOfMemory { return try reserve(3); }
+//// lib.ty
+export function free(n: u32): u32 { return n + 1; }
+export function print(n: u32): void uses io.out { write(`[${n}]\n`); }
+export function raw(own: u32): u32 { return own * 2; }
+export function wrap(n: u32): u32 { return n; }
+//// own.ty
+export function reserve(n: usize): own u8[] throws OutOfMemory { return try alloc<u8>(n); }
+--- 0
+[3]
+[5]
+notFound
+[300]
+=== free, alloc e wrap de outro módulo, com os nomes predefinidos
+//// main.ty
+import { alloc, free, wrap } from "./own.ty";
+export function main(): void uses io.out {
+  const a = alloc(4);
+  print(free(ref a));
+  print(free(ref a) + wrap(1));
+}
+//// own.ty
+export function alloc(n: u32): u32[] { return [3, n]; }
+export function free(ref a: u32[]): u32 { a[0] += 1; return a[0]; }
+export function wrap(n: u32): u32 { return n * 100; }
+--- 0
+4
+105
+=== T0102 um tipo importado com o nome own
+//// main.ty
+import { Box as §own } from "./box.ty";
+export function main(): void { }
+//// box.ty
+export interface Box { x: u32; }
+--- T0102 `own` means something in a type, so no type can have this name
+=== T0202 um tipo importado com o nome de uma função predefinida
+//// main.ty
+import { Box as §free } from "./box.ty";
+export function main(): void { }
+//// box.ty
+export interface Box { x: u32; }
+--- T0202 `free` is predefined, so it cannot be declared
+=== a marca antes de parênteses, em um arquivo que só exporta de novo um ref
+//// main.ty
+export { ref, ref as own } from "./lib.ty";
+function grow(ref a: u32[]): void { a.push(1); }
+export function main(): void uses io.out { const a: u32[][] = [[1]]; grow(ref (a)[0]); print(a[0].length); }
+//// lib.ty
+export function ref(a: u32): u32 { return a; }
+--- 0
+2
+=== raw, own, ref, throws e uses importados com as e exportados de novo
+//// main.ty
+import { raw, own, ref, throws, uses } from "./mid.ty";
+import { raw2 as raw3, own2 as own3, ref2 as ref3, throws2 as throws3, uses2 as uses3 } from "./mid.ty";
+import { n0 as raw4, n1 as own4, n2 as ref4, n3 as throws4, n4 as uses4, n5 } from "./lib.ty";
+export function main(): void uses io.out {
+  print(raw(1) + own(1) + ref(1) + throws(1) + uses(1));
+  print(raw3(1) + own3(1) + ref3(1) + throws3(1) + uses3(1));
+  print(raw4 + own4 + ref4 + throws4 + uses4 + n5(3));
+}
+//// mid.ty
+export { raw, own, ref, throws, uses } from "./lib.ty";
+export { raw as raw2, own as own2, ref as ref2, throws as throws2, uses as uses2 } from "./lib.ty";
+//// lib.ty
+import { n0 as own2, n1 as uses2 } from "./other.ty";
+export function raw(n: u32): u32 { return n * 1; }
+export function own(n: u32): u32 { return n * 10; }
+export function ref(n: u32): u32 { return n * 100; }
+export function throws(n: u32): u32 { return n * 1000; }
+export function uses(n: u32): u32 { return n * 10000; }
+export const n0: u32 = 0;
+export const n1: u32 = 1;
+export const n2: u32 = 2;
+export const n3: u32 = 3;
+export const n4: u32 = 4;
+export function n5(raw: u32): u32 { return raw + own2 + uses2; }
+//// other.ty
+export const n0: u32 = 100;
+export const n1: u32 = 200;
+--- 0
+11111
+11111
+313
+=== signatures com funções raw, own, ref, throws e uses
+$ signatures main.ty
+//// main.ty
+export function raw(uses: u32, ref own: u32[]): u32 { own.push(uses); return uses; }
+export function own(uses: u32, ref own: u32[]): u32 { own.push(uses); return uses; }
+export function ref(uses: u32, ref own: u32[]): u32 { own.push(uses); return uses; }
+export function throws(uses: u32, ref own: u32[]): u32 { own.push(uses); return uses; }
+export function uses(uses: u32, ref own: u32[]): u32 { own.push(uses); return uses; }
+export function main(): void { }
+--- 0
+main.ty:1:1: export function raw(uses: u32, ref own: u32[]): u32
+main.ty:2:1: export function own(uses: u32, ref own: u32[]): u32
+main.ty:3:1: export function ref(uses: u32, ref own: u32[]): u32
+main.ty:4:1: export function throws(uses: u32, ref own: u32[]): u32
+main.ty:5:1: export function uses(uses: u32, ref own: u32[]): u32
+main.ty:6:1: export function main(): void

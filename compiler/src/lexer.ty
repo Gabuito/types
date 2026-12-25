@@ -1,5 +1,17 @@
 import {
   KEYWORD,
+  KW_CONST,
+  KW_FUNCTION,
+  KW_LET,
+  KW_NULL,
+  KW_OWN,
+  KW_RAW,
+  KW_READONLY,
+  KW_REF,
+  KW_STRING,
+  KW_THROWS,
+  KW_USES,
+  KW_VOID,
   K_BAD,
   K_END,
   K_FLOAT,
@@ -63,6 +75,10 @@ import {
   P_STAR,
   P_TILDE,
   WORDS,
+  W_AS,
+  W_OF,
+  W_RAW,
+  W_X64,
 } from "./defs.ty";
 import { LIMIT_DIGITS, LIMIT_NAMES, LIMIT_TEMPLATES, Limit, describe, limit } from "./memory.ty";
 import { FILE_SHIFT, LINE_SHIFT, fileOf, lineOf } from "./modules.ty";
@@ -138,6 +154,10 @@ export function internWords(ref m: Compiler, s: ref readonly u8[]): void throws 
       try intern(ref m, s, start, i - start);
       start = i + 1;
     }
+  }
+  for (let i: u64 = 0; i < 5; i++) { // without the #
+    m.names[W_RAW + i].pos++;
+    m.names[W_RAW + i].len--;
   }
 }
 
@@ -341,7 +361,139 @@ export function lex(
     token += 1;
   }
   m.tokens[token].kind = K_END;
+  let i: u64 = token;
+  while (i > first) { // from the last, because what comes next says what each one is
+    i--;
+    const word: u64 = placedWord(m.tokens[i].kind);
+    if (word !== 0 && !isInPlace(m, i, first)) {
+      m.tokens[i].kind = K_NAME;
+      m.tokens[i].value = word;
+      m.tokens[i].f64 = word;
+    }
+  }
   return token;
+}
+
+// The name that this word is out of its place, or 0 if it is not one of those that have a place.
+export function placedWord(kind: u64): u64 {
+  return kind === KW_RAW ? W_RAW
+    : kind === KW_OWN ? W_RAW + 1
+    : kind === KW_REF ? W_RAW + 2
+    : kind === KW_THROWS ? W_RAW + 3
+    : kind === KW_USES ? W_RAW + 4
+    : 0;
+}
+
+// The word means here what the language gives it, or is wrong and the parser says where it goes.
+// Otherwise, it is a name.
+function isInPlace(m: Compiler, token: u64, first: u64): boolean {
+  const kind: u64 = m.tokens[token].kind;
+  const before: u64 = token === first ? P_SEMICOLON : m.tokens[token - 1].kind;
+  const next: u64 = m.tokens[token + 1].kind;
+  const word: u64 = next === K_NAME ? m.tokens[token + 1].f64 : 0;
+  if (before === P_DOT || before === P_CHAIN) {
+    return false;
+  }
+  const isStart: boolean = before === P_SEMICOLON || before === P_LBRACE || before === P_RBRACE;
+  if (kind === KW_RAW) {
+    return word === W_X64
+      || (next === P_LBRACE && isStart)
+      || next === KW_FUNCTION
+      || startsType(next);
+  }
+  if (
+    (word === W_OF && (before === KW_CONST || before === KW_LET))
+    || (word === W_AS && m.tokens[token + 2].kind === K_NAME)
+  ) {
+    return false; // for (const own of all), import { own as mine }
+  }
+  const isBroken: boolean =
+    m.tokens[token].at >> LINE_SHIFT !== m.tokens[token + 1].at >> LINE_SHIFT; // a line ends here
+  if (kind === KW_THROWS || kind === KW_USES) {
+    if (word !== 0) {
+      return !isStart && (!isBroken || endsType(before));
+    }
+    // Where no name could come, it is still the word: the error is what follows it.
+    const link: u64 = before === K_NAME ? m.tokens[token - 1].value : 0;
+    return !isBroken
+      && endsType(before)
+      && link !== W_OF
+      && link !== W_AS
+      && (
+        (before !== P_RPAREN && before !== P_GT && before !== P_SHR) // if (a > uses) uses = 1;
+        || next > KEYWORD
+        || next === P_LBRACE
+        || next === K_STRING
+      );
+  }
+  const canBeType: boolean =
+    before === P_COLON
+    || before === P_COMMA
+    || before === P_LPAREN
+    || before === P_LT
+    || before === P_BAR;
+  if (isBroken && !canBeType) {
+    return false; // const y = own, without a ;
+  }
+  if (kind === KW_REF && next === P_LPAREN) {
+    return false; // the parser knows if this starts an argument
+  }
+  return word !== 0
+    || startsType(next)
+    || next === KW_READONLY
+    || (kind === KW_REF && canBeType && (next === K_INT || next === K_FLOAT || next === K_STRING));
+}
+
+function startsType(kind: u64): boolean {
+  return kind > KEYWORD && kind <= KW_STRING;
+}
+
+function endsType(kind: u64): boolean {
+  return kind === K_NAME
+    || kind === K_STRING
+    || kind === K_INT // an exit code of main
+    || kind === P_RBRACKET
+    || kind === P_GT
+    || kind === P_SHR // the end of Map<string, Map<string, u32>>
+    || kind === P_RPAREN
+    || kind === KW_NULL
+    || kind === KW_VOID
+    || startsType(kind);
+}
+
+// After ref, (a ?? b)[0] or (a)!.b, up to the end of an argument: a place, if it ends in a field or an
+// element. Otherwise the parentheses have the arguments of a call.
+export function marksPlace(m: Compiler, open: u64): boolean {
+  let depth: u64 = 0;
+  for (let token: u64 = open; m.tokens[token].kind !== K_END; token++) {
+    const kind: u64 = m.tokens[token].kind;
+    const before: u64 = m.tokens[token - 1].kind;
+    if (depth === 0 && token > open) {
+      if (kind === P_COMMA || kind === P_RPAREN) {
+        return before === P_RBRACKET || before === K_NAME || before > KEYWORD; // .length, .type
+      }
+      const isField: boolean = before === P_DOT || before === P_CHAIN;
+      if (
+        !isField
+        && kind !== P_DOT
+        && kind !== P_CHAIN
+        && kind !== P_NOT
+        && kind !== P_LBRACKET
+        && kind !== P_LPAREN
+      ) {
+        return false; // an operator
+      }
+    }
+    if (kind === P_LPAREN || kind === P_LBRACKET || kind === P_LBRACE) {
+      depth++;
+    } else if (kind === P_RPAREN || kind === P_RBRACKET || kind === P_RBRACE) {
+      if (depth === 0) {
+        return false; // f(ref (a).]
+      }
+      depth--;
+    }
+  }
+  return false;
 }
 
 // The kind of the longest token that starts with these characters, plus its length << 8.

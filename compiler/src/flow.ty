@@ -1,3 +1,4 @@
+import { checkItself } from "./itself.ty";
 import { effectsOf, errorsOf, failuresHere, isReading, passesOf } from "./check.ty";
 import { functionOf } from "./compound.ty";
 import {
@@ -85,14 +86,9 @@ import {
   relate,
   tokenAt,
 } from "./memory.ty";
+import { coverOf, fileOf } from "./modules.ty";
 import { isBroken, isUnsure, keepRejection, spreadFailure } from "./recover.ty";
-import {
-  mendOldFile,
-  mendThrows,
-  mendTried,
-  mendTry,
-  mendUses,
-} from "./repair.ty";
+import { mendOldFile, mendThrows, mendTried, mendTry, mendUses } from "./repair.ty";
 import { checkSameHere } from "./same.ty";
 import {
   Compiler,
@@ -190,14 +186,17 @@ function loseFiles(ref m: Compiler, files: u64, at: u64): void {
   for (let bit: u64 = 0; bit < 64 && files >> bit !== 0; bit++) {
     const symbol = (files >> bit & 1) === 0 ? null : m.owners[bit];
     if (symbol !== null && !symbol.broken) {
+      const cover: u64 = coverOf(m, W_FREE, fileOf(at));
       relate(ref m, symbol);
       describe(
         ref m,
         420,
         at,
-        "%1n is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`",
+        cover === 0
+          ? "%1n is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`"
+          : "%1n is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with the predefined `free`, after giving another name to the one declared on line %2l",
         symbol.name,
-        0,
+        cover,
         0,
       );
       symbol.broken = true;
@@ -300,6 +299,7 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
   for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
     try flowDeclare(ref m, ref parameter);
   }
+  checkItself(ref m, f);
   const body = f.body!;
   try flowStatement(ref m, ref body);
   leaveFiles(ref m, 0, body.value);

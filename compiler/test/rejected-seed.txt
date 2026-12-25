@@ -49,3 +49,27 @@ function §readFile(): void { }
 === T0202 redeclarar writeFile
 function §writeFile(): void { }
 --- `writeFile` is predefined, so it cannot be declared
+=== T0202 nome de função predefinida
+function §print(): void { }
+--- `print` is predefined, so it cannot be declared
+=== T0202 variável igual a função predefinida
+function f(): void { let §free: u8 = 1; }
+--- `free` is predefined, so it cannot be declared
+=== T0202 redeclarar readArguments
+function §readArguments(): void { }
+--- `readArguments` is predefined, so it cannot be declared
+=== T0202 redeclarar writeOutput
+function §writeOutput(): void { }
+--- `writeOutput` is predefined, so it cannot be declared
+=== T0202 redeclarar writeError
+function §writeError(): void { }
+--- `writeError` is predefined, so it cannot be declared
+=== T0202 redeclarar runProgram
+function §runProgram(): void { }
+--- `runProgram` is predefined, so it cannot be declared
+=== T0202 nome de função predefinida: readInputPart
+function §readInputPart(): void { }
+--- `readInputPart` is predefined, so it cannot be declared
+=== T0202 nome de função do sistema: sendOutput
+function §sendOutput(): void { }
+--- `sendOutput` is predefined, so it cannot be declared

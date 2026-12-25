@@ -34,6 +34,7 @@ done
 start 1-recusas rejected.ts
 start 2-programas programs.ts
 start 3-aleatorios fuzz.ts --seed "$seed" --count 1000
+start 3-nomes names.ts --seed "$seed"
 start 4-corrompidos mutate.ts --seed "$seed" --count 9000
 wait
 start 4-coletor heap.ts
@@ -67,6 +68,7 @@ start 5-colisoes collisions.ts
 wait
 start 5-compatibilidade-0.1.0 compatible.ts --old 0.1.0 --seed "$seed"
 start 5-compatibilidade-0.2.1 compatible.ts --old 0.2.1 --seed "$seed"
+start 5-compatibilidade-0.3.0 compatible.ts --old 0.3.0 --seed "$seed"
 start 5-wrap wrap.ts --seed "$seed"
 start 5-metodos methods.ts
 start 5-sem-uso unused.ts --seed "$seed"

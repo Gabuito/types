@@ -94,7 +94,7 @@ let fixes = 0;
 // Sugestões que não foram aplicadas, por código. mistakes.ts aplica uma de cada código e executa o
 // programa que resulta: aqui, um código que não esteja lá é uma falha.
 const left: Record<string, number> = {};
-const suggested = new Set([...readFileSync(join(import.meta.dirname, "mistakes.txt"), "utf8").matchAll(/^=== (T\d{4}) review /gm)].map((found) => found[1]));
+const suggested = new Set(["mistakes.txt", "mistakes-std.txt"].flatMap((name) => [...readFileSync(join(import.meta.dirname, name), "utf8").matchAll(/^=== (T\d{4}) review /gm)]).map((found) => found[1]));
 let tried = 0; // na quinta falha, o teste para
 for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   const isOld = i % 3 === 0;
@@ -176,7 +176,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
         left[code] = (left[code] ?? 0) + 1;
         if (!suggested.has(code)) {
           failures++;
-          console.log(`FALHOU mistakes.txt não tem uma sugestão de ${code}\n${text}`);
+          console.log(`FALHOU mistakes.txt e mistakes-std.txt não têm uma sugestão de ${code}\n${text}`);
         }
       }
       break;

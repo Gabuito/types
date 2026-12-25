@@ -16,7 +16,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { FUNCTIONS, PLACED, covering, declaredWord, uncovered } from "./covered.ts";
+import { FUNCTIONS, PLACED, covering, declaredWords, uncovered } from "./covered.ts";
 import { applyFix, compiler, reportsOf, root, workFolder, type Report } from "./system.ts";
 
 const { values: options } = parseArgs({
@@ -287,28 +287,26 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   // programa. Onde são, um nome comum toma o lugar deles, e os dois compiladores leem o mesmo texto. O programa sem a
   // troca só pode ser aceito se o antigo aceita o trocado.
   for (let round = 0; ; round++) {
-    let word: string | null = null;
+    const words = new Map(declaredWords(plan.whole).map((one) => [one, false]));
     for (const text of plan.alone) {
       writeFileSync(file, text, "latin1");
-      const first = (await check(old, file)).text;
-      word ??= / T0202 \w+: `(\w+)` is predefined/.exec(first)?.[1] ?? null;
-      if (word && !FUNCTIONS.includes(word)) word = null;
-      if (!word && / T0102 /.test(first)) word = declaredWord(text);
+      const named = / T0202 \w+: `(\w+)` is predefined/.exec((await check(old, file)).text)?.[1];
+      if (named !== undefined && FUNCTIONS.includes(named)) words.set(named, true);
+      for (const one of declaredWords(text)) words.set(one, words.get(one) ?? false);
     }
-    if (!word) break;
-    if (round > 8) return fail(title, plan.whole, `${word} continua no programa: ${plan.whole}`);
-    if (found.status === 0) {
-      writeFileSync(file, uncovered(plan.whole, word), "latin1");
-      const again = await check(compiler, file);
-      if (again.status !== 0) return fail(title, plan.whole, `aceito só com ${word}: ${again.text}`);
+    // De um par, fica o programa com os dois enganos: um deles pode ter posto ou tirado a declaração do nome.
+    const [word, whole] = [...words].map(([one, isDeclared]) => [one, uncovered(plan.whole, one, isDeclared)]).find(([, text]) => text !== plan.whole) ?? [];
+    if (word === undefined || whole === undefined) {
+      if (words.size > 0) plan = { ...plan, alone: [plan.whole] };
+      break;
     }
-    const everywhere = plan.alone.length > 1; // um dos enganos pode ter tirado a declaração
-    const next = { ...plan, whole: uncovered(plan.whole, word, everywhere), alone: plan.alone.map((text) => uncovered(text, word, everywhere)) };
-    if (next.whole === plan.whole && next.alone.every((text, i) => text === plan.alone[i])) break;
-    plan = next;
+    if (round > 20) return fail(title, plan.whole, `${word} continua no programa: ${plan.whole}`);
+    plan = { ...plan, whole, alone: [whole] };
+    writeFileSync(file, whole, "latin1");
+    const again = await check(compiler, file);
+    if (found.status === 0 && again.status !== 0) return fail(title, whole, `aceito só com ${word}: ${again.text}`);
+    found = again;
     totals["nomes trocados"]++;
-    writeFileSync(file, plan.whole, "latin1");
-    found = await check(compiler, file);
   }
   for (const text of plan.alone) {
     writeFileSync(file, text, "latin1");
@@ -331,6 +329,11 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       totals["quedas do antigo"]++;
       continue;
     }
+    // O antigo acusa a própria biblioteca, em uma linha que o arquivo não tem, se o programa declara uma função `Math`.
+    if (first.errors.length > 0 && place(first.errors[0]!)[0] > text.split("\n").length && /\bfunction Math\b/.test(text)) {
+      totals["quedas do antigo"]++;
+      continue;
+    }
     if (first.text.includes(" `` was freed on line 0\n")) { // o antigo confunde, em `?.`, o que ainda não tem nome com a primeira variável
       totals["quedas do antigo"]++;
       continue;
@@ -348,7 +351,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       const [line, column] = place(first.errors[0]!);
       const rows = text.split("\n");
       const earlier = [...rows.slice(0, line - 1), rows[line - 1]!.slice(0, column - 1)].join("\n").replace(/\/\/.*|\/\*[^]*?\*\//g, " ");
-      if (/^(?:raw|own|ref|throws|uses)\b/.test(rows[line - 1]!.slice(column - 1)) || /\b(?:raw|own|ref|throws|uses)\s*$|\bref\s*\([^;]*$/.test(earlier)) {
+      if (/^(?:(?:export )?(?:type|interface|class) )?(?:raw|own|ref|throws|uses)\b/.test(rows[line - 1]!.slice(column - 1)) || /\b(?:raw|own|ref|throws|uses)\s*$|\bref\s*\([^;]*$/.test(earlier)) {
         if (found.status !== 1) return fail(title, plan.whole, `antes ${first.text}\nagora ${found.status} ${found.text}`);
         totals["palavras que agora são nomes"]++;
         continue;
@@ -376,6 +379,18 @@ async function test(number: number, worker: number, plan: { base: string; whole:
         totals["escondidos por outro erro"]++;
         continue;
       }
+    }
+    // Um nome predefinido usado como variável é acusado uma vez, e `x++` em um `for` é lido antes da condição.
+    const used = / T0302 \w+: `(\w+)` is not a variable$/m.exec(first.text)?.[1];
+    if (used && !found.errors.includes(first.errors[0]!) && found.text.includes(`:${place(first.errors[0]!)[0]}:`) && found.text.includes(`T0201 unknown_name: \`${used}\` is not declared`)) {
+      totals["escondidos por outro erro"]++;
+      continue;
+    }
+    // `Set<u32>` no limite de um tipo que, por outro erro, não é usado: a mesma mensagem fica em outro uso do nome.
+    const same = / (T0305 \w+: `\w+` takes no types)$/m.exec(first.text)?.[1];
+    if (same && !found.errors.includes(first.errors[0]!) && found.errors.length > 1 && found.text.includes(same)) {
+      totals["escondidos por outro erro"]++;
+      continue;
     }
     if (plan.alone.length === 1) {
       if (first.status !== found.status) return fail(title, plan.whole, `antes ${first.status} ${first.text}\nagora ${found.status} ${found.text}`);

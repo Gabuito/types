@@ -35,8 +35,9 @@ function tokensOf(text: string): Token[] {
 
 const commonOf = (word: string) => `${word.slice(0, -1)}Q`;
 
-// O texto com o nome trocado no alcance de cada declaração dele ou, se não se acha nenhuma, em todo lugar.
-export function uncovered(text: string, word: string, everywhere = false): string {
+// O texto com o nome trocado no alcance de cada declaração dele. Se não se acha nenhuma e um compilador antigo diz
+// que há uma, é trocado em todo lugar.
+export function uncovered(text: string, word: string, isDeclared: boolean): string {
   const tokens = tokensOf(text);
   const opener: number[] = []; // o parêntese, colchete ou chave em que cada um está, ou -1
   const closing = new Map<number, number>();
@@ -50,9 +51,14 @@ export function uncovered(text: string, word: string, everywhere = false): strin
   const end = (i: number) => closing.get(i) ?? tokens.length - 1;
   // Até onde vai o que vem depois do parêntese que abre aqui: um corpo entre chaves, ou uma expressão ou instrução.
   const bodyEnd = (from: number) => {
-    for (let i = end(from) + 1; i < tokens.length; i++) {
+    let start = end(from) + 1;
+    if (said(start) === ":") { // o tipo do retorno, que pode ter vírgulas
+      const isNamed = said(from - 2) === "function" || said(from - 1) === ">";
+      while (start < tokens.length && said(start) !== "{" && (isNamed || said(start) !== "=>")) start = "([".includes(said(start)) ? end(start) + 1 : start + 1;
+    }
+    for (let i = start; i < tokens.length; i++) {
       if (said(i) === "{" && !(said(i - 1) === ":" || said(i - 1) === "|")) return end(i);
-      if ("([".includes(said(i))) i = end(i);
+      if (["(", "[", "${"].includes(said(i))) i = end(i);
       else if (";,)]}".includes(said(i))) return i;
     }
     return tokens.length - 1;
@@ -90,9 +96,10 @@ export function uncovered(text: string, word: string, everywhere = false): strin
     const isParameter = after === ":" && ["(", ",", "ref"].includes(before) || said(at - 1) === "catch" || said(end(at) + 1) === "=>" && ["(", ","].includes(before) && [")", ","].includes(after);
     if (isParameter) ranges.push([i, bodyEnd(at)]);
   });
+  if (ranges.length === 0 && !isDeclared) return text;
   let result = text;
   for (let i = tokens.length - 1; i >= 0; i--) {
-    if (said(i) !== word || !isName(i) || (!everywhere && ranges.length > 0 && !ranges.some(([from, to]) => i >= from && i <= to))) continue;
+    if (said(i) !== word || !isName(i) || (ranges.length > 0 && !ranges.some(([from, to]) => i >= from && i <= to))) continue;
     const inside = opener[i]!;
     const isKey = inside >= 0 && said(inside) === "{" && ["{", ",", ";", "readonly"].includes(said(i - 1));
     if (isKey && [":", "?"].includes(said(i + 1))) continue; // o nome de um campo
@@ -103,19 +110,15 @@ export function uncovered(text: string, word: string, everywhere = false): strin
   return result;
 }
 
-// Uma dessas cinco palavras é declarada no texto, e não só usada.
-export function declaredWord(text: string): string | null {
+// As dessas palavras e as funções predefinidas que o texto parece declarar, e não só usar.
+export function declaredWords(text: string): string[] {
   const tokens = tokensOf(text);
-  for (const word of PLACED) {
-    const found = tokens.some((token, i) => {
-      if (token.text !== word) return false;
-      const [before, after] = [tokens[i - 1]?.text ?? "", tokens[i + 1]?.text ?? ""];
-      if (/^[A-Za-z_]/.test(after) && !["of", "in"].includes(after)) return false;
-      return ["const", "let", "function"].includes(before) || (["(", ",", "ref", "[", "{"].includes(before) && ["=>", ":", ")", ",", "]", "}"].includes(after)) || after === "=>";
-    });
-    if (found) return word;
-  }
-  return null;
+  return [...PLACED, ...FUNCTIONS].filter((word) => tokens.some((token, i) => {
+    if (token.text !== word) return false;
+    const [before, after] = [tokens[i - 1]?.text ?? "", tokens[i + 1]?.text ?? ""];
+    if (/^[A-Za-z_]/.test(after) && !["of", "in"].includes(after)) return false;
+    return ["const", "let", "function"].includes(before) || (["(", ",", "ref", "[", "{"].includes(before) && ["=>", ":", ")", ",", "]", "}"].includes(after)) || after === "=>";
+  }));
 }
 
 // O texto com um nome que ele declara trocado por um destes. below dá um número sorteado menor que o que recebe.

@@ -173,7 +173,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   let covered = ""; // o que foi aceito só antes da troca
   while (isOld) {
     const word = /: T0202 duplicate_name: (\w+)\n/.exec(spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 }).stderr)?.[1];
-    const next = word && FUNCTIONS.includes(word) ? uncovered(text, word) : text;
+    const next = word && FUNCTIONS.includes(word) ? uncovered(text, word, true) : text;
     if (next === text) break;
     const [before, after] = [text, next].map((one) => {
       writeFileSync(file, one, "latin1");

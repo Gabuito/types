@@ -1,0 +1,79 @@
+// Os dois lados de uma conexão, para net.ts. O primeiro argumento é o que fazer.
+import { connect, Connection, listen, Listener, NetFailed } from "std/net";
+
+export function main(): void uses io.out, io.err, os.args, net.connect, net.listen {
+  const a = args();
+  try {
+    switch (a[0]) {
+      case "call": // máquina, porta, prazo, texto: envia, avisa que terminou e mostra o que volta
+        const calling = try connect({ host: a[1], port: portIn(a[2]), timeout: parse<u32>(a[3]) ?? 0 });
+        try calling.write(a[4]);
+        try calling.finish();
+        write(try rest(ref calling));
+        print(`|${calling.peer()}`);
+        break;
+      case "push": // máquina, porta, prazo, bytes: envia muito, sem ler
+        const pushing = try connect({ host: a[1], port: portIn(a[2]), timeout: parse<u32>(a[3]) ?? 0 });
+        for (let left = parse<u32>(a[4]) ?? 0; left > 0; left -= Math.min(left, 100_000)) {
+          try pushing.write("x".repeat(usize(Math.min(left, 100_000))));
+        }
+        print("enviado");
+        break;
+      case "wait": // máquina, porta, prazo: só lê
+        const waiting = try connect({ host: a[1], port: portIn(a[2]), timeout: parse<u32>(a[3]) ?? 0 });
+        print(try waiting.read(10));
+        print(try waiting.read(10));
+        break;
+      case "echo": // máquina, quantas: devolve em maiúsculas o que cada conexão envia
+        const listener = try listen({ host: a[1], port: 0, timeout: parse<u32>(a[3]) ?? 0 });
+        writeError(`${listener.port()}\n`);
+        for (let i: u32 = 0; i < (parse<u32>(a[2]) ?? 0); i++) {
+          try answer(ref listener);
+        }
+        break;
+      case "take": // máquina, porta: só ocupa
+        const taking = try listen({ host: a[1], port: portIn(a[2]) });
+        print(taking.port());
+        break;
+      case "zero":
+        const nothing = try connect({ host: a[1], port: portIn(a[2]) });
+        try nothing.read(0);
+        break;
+      default:
+        break;
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "NetFailed":
+        print(`falhou: ${e.reason}/${e.systemCode} em ${e.address}`);
+        break;
+    }
+  }
+}
+
+function portIn(text: string): u16 {
+  return parse<u16>(text) ?? 0;
+}
+
+function rest(connection: ref Connection): string throws NetFailed {
+  const parts: string[] = [];
+  while (true) {
+    const part = try connection.read(1_000_000);
+    if (part === "") {
+      return parts.join("");
+    }
+    parts.push(part);
+  }
+}
+
+function answer(listener: ref Listener): void throws NetFailed uses net.listen, io.err {
+  const one = try listener.accept();
+  while (true) {
+    const part = try one.read(1000);
+    if (part === "") {
+      break;
+    }
+    try one.write(part.toUpperCase());
+  }
+  writeError(`${one.peer()}\n`);
+}

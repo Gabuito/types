@@ -231,6 +231,21 @@ import {
   W_WRITE,
   W_WRITE_ERROR,
   W_WRITE_TEXT,
+  TY_LISTENER,
+  TY_CONNECTION,
+  W_ACCEPT,
+  W_PORT,
+  W_FINISH,
+  W_PEER,
+  L_LISTENER_ACCEPT,
+  L_LISTENER_PORT,
+  L_CONNECTION_READ,
+  L_CONNECTION_WRITE,
+  L_CONNECTION_FINISH,
+  L_CONNECTION_PEER,
+  L_FLUSH,
+  L_ON_STOP,
+  L_STOPS,
 } from "./defs.ty";
 import { checkHidden, isError } from "./errors.ty";
 import { changes, stores } from "./facts.ty";
@@ -1006,6 +1021,16 @@ function resourceMethod(type: u64, name: u64): u64 {
       : name === W_SYNC ? L_WRITER_SYNC
       : 0;
   }
+  if (resource === TY_LISTENER) {
+    return name === W_ACCEPT ? L_LISTENER_ACCEPT : name === W_PORT ? L_LISTENER_PORT : 0;
+  }
+  if (resource === TY_CONNECTION) {
+    return name === W_READ ? L_CONNECTION_READ
+      : name === W_WRITE ? L_CONNECTION_WRITE
+      : name === W_FINISH ? L_CONNECTION_FINISH
+      : name === W_PEER ? L_CONNECTION_PEER
+      : 0;
+  }
   return 0;
 }
 
@@ -1466,6 +1491,9 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_NO_RANDOM, TY_VOID, 0);
   try managedFunction(ref m, L_PLAIN, size, text | size << 8);
   try managedFunction(ref m, L_REPORT, TY_VOID, word | text << 8);
+  try managedFunction(ref m, L_FLUSH, TY_VOID, 0);
+  try managedFunction(ref m, L_ON_STOP, word, word);
+  try managedFunction(ref m, L_STOPS, word, 0);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;

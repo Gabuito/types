@@ -159,6 +159,7 @@ export interface Func {
   wanted: boolean; // library: the program reaches it
   misuses: boolean; // library: it can say that its arguments are wrong
   imports: u64; // library: the functions of Windows that it calls by itself, one bit each
+  network: u64; // the same, from the bit 64 on
   first: u64; // first token, and the one after the type of the result
   last: u64;
   managed: boolean; // its body needs managed memory
@@ -231,6 +232,7 @@ export function blankFunc(): Func {
     wanted: false,
     misuses: false,
     imports: 0,
+    network: 0,
     first: 0,
     last: 0,
     managed: false,
@@ -894,6 +896,7 @@ export interface Compiler {
   readOnlyAt: u64;
   powersAt: u64; // offset of the powers of ten, or 0
   imports: u64; // the functions of Windows that the program uses, one bit each
+  network: u64; // the same, from the bit 64 on
   repair: u64; // how to correct the error, one of REPAIR_...
   repairRemove: u64; // how many bytes the correction takes away
   repairAt: u64; // where it is, or 0 = at the error
@@ -1081,6 +1084,7 @@ export function blankCompiler(): Compiler {
     readOnlyAt: 0,
     powersAt: 0,
     imports: 0,
+    network: 0,
     repair: 0,
     repairRemove: 0,
     repairAt: 0,

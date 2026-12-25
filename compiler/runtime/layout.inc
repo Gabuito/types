@@ -58,6 +58,8 @@ field D_SITE,      0x9a0, 8            ; where the program last called a functio
                                        ; it was called in the wrong way: file << 46 | line << 23 | column
 field D_DETAIL,    0x9a8, 8            ; what the defect also says: a string, or 0
 field D_EAGER,     0x9b0, 8            ; 1 = each line that the program writes goes out at once
+field D_BELL,      0x9b8, 8            ; Linux: what #onStop rings
+field D_STOPS,     0x9c0, 8            ; how many times someone asked the program to end, after #onStop
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
 field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack overflow is reported
 
@@ -65,7 +67,7 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 ; In the file that build.sh makes, the first IMPORTS_SIZE bytes are the plan: what the compiler
 ; needs to know about the runtime. In a program the imports are there.
 %define IMPORTS_AT   0x000      ; import directory, one entry for each library and a blank one
-%define IAT_AT       0x050      ; addresses, which the system fills in: for each library, those of
+%define IAT_AT       0x070      ; addresses, which the system fills in: for each library, those of
                                 ; the functions that the program uses, in the order below, and a 0.
                                 ; Then the same list again, for names, and the names
 %define IMPORTS_SIZE 0xc00
@@ -75,6 +77,7 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define C_NEEDSSE42  0xc20      ; q: 1 = the program declares cpu.sse42
 %define C_HEAP       0xc28      ; q: offset of the managed part of the runtime, 0 = not in use
 %define C_IMPORTS    0xc30      ; q: bit i = the function I_... = i is imported
+%define C_NETWORK    0xc48      ; q: the same, for those from 64 on
 %define C_POWERS     0xc38      ; q: offset from text of the powers of ten, if they are there
 %define C_FRAMES     0xc40      ; q: offset from text of the list of functions for overflow.inc, 0 = none
 %define C_FIXED      0xc50      ; from here on, the constants of the runtime
@@ -98,11 +101,12 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define PART_MANAGED 4
 %define PART_HASH    5          ; keys of Map and Set
 %define PART_SYSTEM  6          ; what the library and the compiler use to ask the system for something
-%define PART_HOST    7          ; table of the host functions, and those that write
-%define PART_ARGS    8
-%define PART_FILES   9
-%define PART_RUN     10         ; needs FILES and MEMORY
-%define PARTS        11
+%define PART_STOP    7          ; asked to end, for serve
+%define PART_HOST    8          ; table of the host functions, and those that write
+%define PART_ARGS    9
+%define PART_FILES   10
+%define PART_RUN     11         ; needs FILES and MEMORY
+%define PARTS        12
 
 ; --- functions of Windows, by number ---
 %define I_ExitProcess       0
@@ -158,14 +162,14 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define I_TerminateJob      49
 %define I_ResumeThread      50
 %define I_FullPath          51
-%define I_KERNEL            52      ; those before are from kernel32.dll
-%define I_GenRandom         52      ; bcrypt.dll
-%define I_SECURITY          53      ; those from here on are from advapi32.dll
-%define I_GetSecurity       53
-%define I_SetSecurity       54
-%define I_COUNT             55
-%define CRYPT_MASK ((1 << I_SECURITY) - (1 << I_KERNEL)) ; in C_IMPORTS
-%define SECURITY_MASK ((1 << I_COUNT) - (1 << I_SECURITY))
+%define I_SetStopHandler    52
+%define I_KERNEL            53      ; those before are from kernel32.dll
+%define I_GenRandom         53      ; bcrypt.dll
+%define I_SECURITY          54      ; those from here on are from advapi32.dll
+%define I_GetSecurity       54
+%define I_SetSecurity       55
+; From 56 on, they are from ws2_32.dll: see std/internal/net-windows.ty. The runtime calls none, and
+; a program that imports all the others does not have them for that.
 ; Where the address of each is in a program that imports them all.
 %define SLOT(i) (IAT_AT + 8*((i) + ((i) >= I_KERNEL) + ((i) >= I_SECURITY)))
 
@@ -193,10 +197,11 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define HOST_ENTRIES  7
 ; the entries of managed.inc
 %define MANAGED_CODE       16
-%define MANAGED_FUNCTIONS  40
+%define MANAGED_FUNCTIONS  43
 
 ; what std keeps a file or connection in, which close_resource reads: two references, and then
 %define RESOURCE_HANDLE    24
+%define RESOURCE_CLOSER    32       ; Windows: the function that closes it, or 0 for CloseHandle
 
 ; --- kinds of defect: D0001 is kind 1 ---
 %define DEF_BOUNDS   1

@@ -24,6 +24,18 @@ const calls: Record<string, Call[]> = {
   "fs.makeDirectory": [[`try makeDirectory("p/q")`, "fs.write"]],
   "fs.remove": [[`try remove("nada")`, "fs.write"]],
   "fs.rename": [[`try rename("nada", "nada2")`, "fs.write"]],
+  "http.serve": [[`const l = try listen({ port: 0 }); try serve(l, { connectionLimit: 0 }, () => textResponse(200, ""))`, "net.listen, io.err", misused]],
+  "http.simulate": [[`simulate("GET / HTTP/1.1\\r\\n\\r\\n", {}, () => textResponse(200, ""))`, "io.err"]],
+  "http.sendRequest": [[`try sendRequest({ url: "http://127.0.0.1:1/" })`, "net.connect"]],
+  "http.matchPath": [[`matchPath("/:a", "/b")`, ""], [`matchPath("a", "/b")`, "", misused]],
+  "http.queryValues": [[`queryValues("a=b", "a")`, ""]],
+  "http.findHeader": [[`findHeader([], "a")`, ""]],
+  "http.header": [[`try header("A", "b")`, ""]],
+  "http.textResponse": [[`textResponse(200, "a")`, ""]],
+  "http.jsonResponse": [[`try jsonResponse<u32>(200, 1)`, ""]],
+  "http.fileResponse": [[`try fileResponse(".", "a.txt")`, "fs.read"]],
+  "net.connect": [[`const c = try connect({ host: "127.0.0.1", port: 1 }); try c.finish()`, "net.connect"]],
+  "net.listen": [[`const l = try listen({ port: 0 })`, "net.listen"], [`const l = try listen({ port: 0, timeout: 0 })`, "net.listen", misused]],
   "json.parseJson": [[`try parseJson<u32>("1")`, ""], [`try parseJson<string>("1")`, ""]],
   "json.parseJsonExact": [[`try parseJsonExact<boolean>("true")`, ""]],
   "json.stringifyJson": [[`try stringifyJson<u32>(1)`, ""]],
@@ -48,7 +60,9 @@ const calls: Record<string, Call[]> = {
   "time.formatTime": [[`formatTime(0)`, ""]],
   "time.parseTime": [[`parseTime("x")`, ""]],
 };
-const errors: Record<string, string> = { fs: "FileFailed", json: "InvalidJson", "json.stringifyJson": "JsonFailed", process: "ProcessFailed", test: "FileFailed" };
+const errors: Record<string, string> = {
+  "http.serve": "NetFailed", "http.sendRequest": "NetFailed\": case \"InvalidResponse", "http.header": "InvalidHeader", "http.jsonResponse": "JsonFailed", "http.fileResponse": "FileFailed", net: "NetFailed", fs: "FileFailed", json: "InvalidJson", "json.stringifyJson": "JsonFailed", process: "ProcessFailed", test: "FileFailed",
+};
 
 const folder = workFolder("alone");
 let checks = 0;
@@ -70,8 +84,9 @@ for (const file of readdirSync(join(root, "compiler/std")).filter((name) => name
     for (const [call, uses, answer = ""] of calls[title]!) {
       checks++;
       const names = [...source.matchAll(/^export function (\w+)/gm)].map((m) => m[1]!).filter((one) => new RegExp(`\\b${one}[<(]`).test(call));
+      const others = call.includes("listen(") && module === "http" ? 'import { listen } from "std/net";' : "";
       const body = call.includes("try ") ? `try { ${call}; } catch (e) { switch (e.kind) { case "${errors[title] ?? errors[module]}": break; } }` : `${call};`;
-      writeFileSync(join(folder, "main.ty"), `import { ${names.join(", ")} } from "std/${module}";\nexport function main(): void${uses && ` uses ${uses}`} { ${body} }\n`);
+      writeFileSync(join(folder, "main.ty"), `${others}\nimport { ${names.join(", ")} } from "std/${module}"; export function main(): void${uses && ` uses ${uses}`} { ${body} }\n`);
       writeFileSync(join(folder, "a.txt"), "a\n");
       const command = [compiler, "run", "main.ty"];
       const one = run(wine ? [...wine.prefix, wine.loader, ...command] : command, "", { cwd: folder });

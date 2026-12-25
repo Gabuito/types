@@ -365,7 +365,8 @@ export function broken(text: string, reason: u64, fix: string | null): Link {
 // The same for a module of the standard library.
 // Only another one can name those of std/internal. One of them has a text for each system.
 export function standardLink(ref loading: Loading, text: string, inside: boolean): Link {
-  const isForSystem: boolean = text === "std/internal/system" || text === "std/internal/launch";
+  const isForSystem: boolean =
+    text === "std/internal/system" || text === "std/internal/launch" || text === "std/internal/net";
   const path = isForSystem ? `${text}-${loading.windows ? "windows" : "linux"}` : text;
   const which: usize | null = standardNames().indexOf(path);
   if (!inside && path.startsWith("std/internal/")) {

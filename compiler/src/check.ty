@@ -3426,7 +3426,10 @@ export function checkUserCall(
   const list = call.first;
   try checkArguments(ref m, call, callee, ref list, name);
   if (name === L_IMPORTED) {
-    m.func!.imports = m.func!.imports | 1 << importOf(call);
+    const i: u64 = importOf(call);
+    const f = m.func!;
+    f.imports = i < 64 ? f.imports | 1 << i : f.imports;
+    f.network = i < 64 ? f.network : f.network | 1 << i - 64;
   }
   return callee.result;
 }

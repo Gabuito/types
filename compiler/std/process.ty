@@ -1,11 +1,12 @@
 // Other programs. No shell takes part: each argument gets to the program as it is written.
-import { failed, FAILURES, hasZero, INVALID_PATH, NOTHING, Order, textIn } from "std/internal/bytes";
+import { failed, hasZero, kindOf, NOTHING, Order, systemCodeOf, textIn } from "std/internal/bytes";
 import { begin, finish, step } from "std/internal/launch";
 
 // The program did not run to its end.
 export class ProcessFailed extends Error {
   readonly program: string;
   readonly reason: ProcessReason;
+  readonly systemCode: u32; // the number that the system gave to the error, or 0 if it did not come from there
 }
 
 export type ProcessReason = "notFound" | "denied" | "invalidArgument" | "timedOut" | "outputTooLong" | "other";
@@ -42,14 +43,14 @@ export function run(program: string, args: readonly string[], options: RunOption
   };
   const isWrong = program === "" || hasZero(program) || args.some((arg) => hasZero(arg)) || (directory !== null && (directory === "" || hasZero(directory)));
   if (isWrong) {
-    throw new ProcessFailed({ program, reason: REASONS[usize(INVALID_PATH - FAILURES)] });
+    throw new ProcessFailed({ program, reason: "invalidArgument", systemCode: 0 });
   }
   const running = begin(order);
   while (!step(ref running, NOTHING)) {
   }
   finish(ref running);
   if (failed(running.result)) {
-    throw new ProcessFailed({ program, reason: REASONS[usize(running.result - FAILURES)] });
+    throw new ProcessFailed({ program, reason: REASONS[kindOf(running.result)], systemCode: systemCodeOf(running.result) });
   }
   return { code: running.code === NOTHING ? null : u32(running.code), output: textIn(running.output), errors: textIn(running.errors) };
 }

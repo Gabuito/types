@@ -292,3 +292,114 @@ export function main(): void uses io.out {
 a 3 3 3,3,3
 2
 7
+=== vetor em uso: a[0] = two(ref a, 7) + a[1]; print(a[0]);
+function two(a: ref u32[], n: u32): u32 { a[0] = n; return a[0]; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  a[0] = two(ref a, 7) + a[1]; print(a[0]);
+}
+export function main(): void uses io.out { try { try body(); } catch (e) { switch (e.kind) { case "OutOfMemory": print("oom"); break; case "Overflow": print("ov"); break; } } }
+--- 0
+7
+=== vetor em uso: a[0] += two(ref a, 7); print(a[0]);
+function two(a: ref u32[], n: u32): u32 { a[0] = n; return a[0]; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  a[0] += two(ref a, 7); print(a[0]);
+}
+export function main(): void uses io.out { try { try body(); } catch (e) { switch (e.kind) { case "OutOfMemory": print("oom"); break; case "Overflow": print("ov"); break; } } }
+--- 0
+7
+=== vetor em uso: a[idx(ref a)] = 3; print(a[1]);
+function idx(a: ref u32[]): usize { a[0] = 9; return 1; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  a[idx(ref a)] = 3; print(a[1]);
+}
+export function main(): void uses io.out { try { try body(); } catch (e) { switch (e.kind) { case "OutOfMemory": print("oom"); break; case "Overflow": print("ov"); break; } } }
+--- 0
+3
+=== vetor em uso: const x = a[0] + eat(a); print(x);
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function body(): void throws OutOfMemory | Overflow uses io.out {
+  const a = try alloc<u32>(4);
+  const x = a[0] + eat(a); print(x);
+}
+export function main(): void uses io.out { try { try body(); } catch (e) { switch (e.kind) { case "OutOfMemory": print("oom"); break; case "Overflow": print("ov"); break; } } }
+--- 0
+0
+=== vetor em uso: x[0] = grow(ref x); print(x[0]); print(x.length);
+function junk(): void { for (let i: u32 = 0; i < 200000; i++) { const t: u32[] = [i, i, i, i, i, i, i, i]; if (t[0] !== i) { print("lixo"); } } }
+function grow(ref x: u32[]): u32 { for (let i: u32 = 0; i < 1000; i++) { x.push(i); } junk(); return 5; }
+export function main(): void uses io.out {
+  const x: u32[] = [1, 2];
+  x[0] = grow(ref x); print(x[0]); print(x.length);
+}
+--- 0
+5
+1002
+=== vetor em uso: x[0] += grow(ref x); print(x[0]);
+function junk(): void { for (let i: u32 = 0; i < 200000; i++) { const t: u32[] = [i, i, i, i, i, i, i, i]; if (t[0] !== i) { print("lixo"); } } }
+function grow(ref x: u32[]): u32 { for (let i: u32 = 0; i < 1000; i++) { x.push(i); } junk(); return 5; }
+export function main(): void uses io.out {
+  const x: u32[] = [1, 2];
+  x[0] += grow(ref x); print(x[0]);
+}
+--- 0
+6
+=== vetor em uso: x[0] = cut(ref x); print(x.length);
+function junk(): void { for (let i: u32 = 0; i < 200000; i++) { const t: u32[] = [i, i, i, i, i, i, i, i]; if (t[0] !== i) { print("lixo"); } } }
+function cut(ref x: u32[]): u32 { while (x.length > 0) { const y = x.pop(); if (y === null) { break; } } junk(); return 5; }
+export function main(): void uses io.out {
+  const x: u32[] = [1, 2];
+  x§[0] = cut(ref x); print(x.length);
+}
+--- D0001
+=== vetor em uso: x[1] += cut(ref x); print(x.length);
+function junk(): void { for (let i: u32 = 0; i < 200000; i++) { const t: u32[] = [i, i, i, i, i, i, i, i]; if (t[0] !== i) { print("lixo"); } } }
+function cut(ref x: u32[]): u32 { while (x.length > 0) { const y = x.pop(); if (y === null) { break; } } junk(); return 5; }
+export function main(): void uses io.out {
+  const x: u32[] = [1, 2];
+  x§[1] += cut(ref x); print(x.length);
+}
+--- D0001
+=== vetor em uso: b.items[0] = swap(ref b); print(b.items[0]);
+interface Box { items: u32[]; }
+function junk(): void { for (let i: u32 = 0; i < 200000; i++) { const t: u32[] = [i, i, i, i, i, i, i, i]; if (t[0] !== i) { print("lixo"); } } }
+function swap(ref b: Box): u32 { b.items = [70, 71]; junk(); return 5; }
+export function main(): void uses io.out {
+  const b: Box = { items: [1, 2] };
+  b.items[0] = swap(ref b); print(b.items[0]);
+}
+--- 0
+70
+=== vetor em uso: b.items[1] += swap(ref b); print(b.items[1]);
+interface Box { items: u32[]; }
+function junk(): void { for (let i: u32 = 0; i < 200000; i++) { const t: u32[] = [i, i, i, i, i, i, i, i]; if (t[0] !== i) { print("lixo"); } } }
+function swap(ref b: Box): u32 { b.items = [70, 71]; junk(); return 5; }
+export function main(): void uses io.out {
+  const b: Box = { items: [1, 2] };
+  b.items[1] += swap(ref b); print(b.items[1]);
+}
+--- 0
+71
+=== vetor em uso: b.items[swapI(ref b)] = 9; print(b.items[1]);
+interface Box { items: u32[]; }
+function junk(): void { for (let i: u32 = 0; i < 200000; i++) { const t: u32[] = [i, i, i, i, i, i, i, i]; if (t[0] !== i) { print("lixo"); } } }
+function swapI(ref b: Box): usize { b.items = [70, 71]; junk(); return 1; }
+export function main(): void uses io.out {
+  const b: Box = { items: [1, 2] };
+  b.items[swapI(ref b)] = 9; print(b.items[1]);
+}
+--- 0
+71
+=== vetor em uso: print(b.items[swapI(ref b)]);
+interface Box { items: u32[]; }
+function junk(): void { for (let i: u32 = 0; i < 200000; i++) { const t: u32[] = [i, i, i, i, i, i, i, i]; if (t[0] !== i) { print("lixo"); } } }
+function swapI(ref b: Box): usize { b.items = [70, 71]; junk(); return 1; }
+export function main(): void uses io.out {
+  const b: Box = { items: [1, 2] };
+  print(b.items[swapI(ref b)]);
+}
+--- 0
+2

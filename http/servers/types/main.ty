@@ -1,0 +1,153 @@
+// O servidor das medições e dos testes de segurança do marco HTTP (docs/marco-http.md). Os dos
+// concorrentes respondem os mesmos bytes. O primeiro argumento é a porta, e o segundo, a pasta dos arquivos.
+import { fileResponse, jsonResponse, matchPath, Request, Response, serve, textResponse } from "std/http";
+import { parseJson } from "std/json";
+import { listen } from "std/net";
+
+export function main(): void uses os.args, net.listen, fs.read, io.out, io.err {
+  const given = args();
+  const root = given[1];
+  const seen: string[] = []; // o que chegou desde o último GET /seen
+  try {
+    const listener = try listen({ port: parse<u16>(given[0]) ?? 0 });
+    writeError(`${listener.port()}\n`);
+    try serve(listener, { headerTimeout: 10_000, idleTimeout: 30_000 }, (request) => {
+      if (request.path === "/seen") {
+        const all = seen.join("");
+        seen.splice(0, seen.length);
+        return textResponse(200, all);
+      }
+      if (request.path.startsWith("/probe")) {
+        seen.push(`${request.method} ${request.path} ${request.body.length}\n`);
+      }
+      return answer(request, root);
+    });
+  } catch (e) {
+    switch (e.kind) {
+      case "NetFailed":
+        writeError(`${e.reason} em ${e.address}\n`);
+        break;
+    }
+  }
+}
+
+function answer(request: Request, root: string): Response uses fs.read {
+  if (request.path === "/") {
+    return textResponse(200, "Hello, World!");
+  }
+  const user = matchPath("/users/:id", request.path);
+  if (user !== null && request.method === "GET") {
+    return showUser(user[0]);
+  }
+  if (request.path === "/orders" && request.method === "POST") {
+    return takeOrder(request.body);
+  }
+  const file = matchPath("/files/*", request.path);
+  if (file !== null && request.method === "GET") {
+    try {
+      return try fileResponse(root, file[0]);
+    } catch (e) {
+      switch (e.kind) {
+        case "FileFailed":
+          return textResponse(404, "not found");
+      }
+    }
+  }
+  const size = matchPath("/size/:bytes", request.path);
+  if (size !== null) {
+    return textResponse(200, "x".repeat(Math.min(parse<usize>(size[0]) ?? 0, 0x4000000)));
+  }
+  if (request.path.startsWith("/probe")) {
+    return textResponse(200, "seen");
+  }
+  return textResponse(404, "not found");
+}
+
+interface Address {
+  street: string;
+  city: string;
+  country: string;
+}
+
+interface User {
+  id: u32;
+  name: string;
+  email: string;
+  roles: string[];
+  active: boolean;
+  balance: f64;
+  address: Address;
+}
+
+function showUser(id: string): Response {
+  const key = parse<u32>(id);
+  if (key === null) {
+    return textResponse(400, "invalid id");
+  }
+  const user: User = {
+    id: key, name: `User ${key}`, email: `user${key}@example.com`, roles: ["reader", "writer"], active: true, balance: 1234.5,
+    address: { street: "12 Example Street", city: "Porto Alegre", country: "BR" },
+  };
+  return answerJson(user);
+}
+
+interface Item {
+  sku: string;
+  quantity: u32;
+  cents: u32;
+}
+
+type Currency = "BRL" | "EUR" | "USD";
+
+interface Order {
+  id: string;
+  customer: string;
+  currency: Currency;
+  items: Item[];
+  note?: string;
+}
+
+interface Total {
+  id: string;
+  items: u32;
+  cents: u64;
+}
+
+function takeOrder(body: string): Response {
+  try {
+    return totalOf(try parseJson<Order>(body));
+  } catch (e) {
+    switch (e.kind) {
+      case "InvalidJson":
+        return textResponse(400, "invalid order");
+    }
+  }
+}
+
+function totalOf(order: Order): Response {
+  if (order.id === "" || order.customer === "" || order.items.length === 0 || order.items.length > 100) {
+    return textResponse(400, "invalid order");
+  }
+  let count: u32 = 0;
+  let cents: u64 = 0;
+  for (const item of order.items) {
+    if (item.sku === "" || item.quantity === 0 || item.quantity > 1000 || item.cents > 100_000_000) {
+      return textResponse(400, "invalid order");
+    }
+    count += item.quantity;
+    cents += u64(item.quantity) * u64(item.cents);
+  }
+  const total: Total = { id: order.id, items: count, cents };
+  return answerJson(total);
+}
+
+function answerJson<T extends Json>(value: T): Response {
+  try {
+    return try jsonResponse(200, value);
+  } catch (e) {
+    switch (e.kind) {
+      case "JsonFailed":
+        return textResponse(500, "cannot be written");
+    }
+  }
+}

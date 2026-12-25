@@ -1,0 +1,189 @@
+// Connections of TCP, one at a time. Every function fails with NetFailed. Nothing here is encrypted.
+import { portOf, shown } from "std/internal/address";
+import {
+  addressOfText, CLOSED, DENIED, failed, IN_USE, isFailure, NO_NAME, NOT_YET, NOTHING, REFUSED, systemCodeOf, TIMED_OUT, UNREACHABLE, zeros,
+} from "std/internal/bytes";
+import {
+  beginConnection, boundTo, closerOf, closeSocket, endConnection, endSending, lookUp, openListener, receive, send, takeConnection, TO_READ, TO_WRITE, waitFor,
+} from "std/internal/net";
+import { steady } from "std/internal/system";
+
+// What went wrong with this address.
+export class NetFailed extends Error {
+  readonly address: string;
+  readonly reason: NetReason;
+  readonly systemCode: u32; // the number that the system gave to the error, or 0 if it did not come from there
+}
+
+export type NetReason = "nameNotFound" | "refused" | "unreachable" | "addressInUse" | "denied" | "timedOut" | "closed" | "other";
+
+// Who to call. Each comment ends in what an option is if it is left out.
+export interface ConnectOptions {
+  readonly host: string; // a name or an address
+  readonly port: u16;
+  readonly timeout?: u32; // milliseconds, to connect and then for each wait: 30,000
+}
+
+// Where to be found.
+export interface ListenOptions {
+  readonly port: u16; // 0 asks for one that is free
+  readonly host?: string; // "0.0.0.0" or "::" for other machines too: "127.0.0.1"
+  readonly timeout?: u32; // milliseconds, for each wait of the connections that it accepts: 30,000
+}
+
+// A connection with another program.
+export interface Connection {
+  readonly address: string; // runtime/system.inc closes it, and finds the handle after two references
+  readonly spare: string;
+  handle: u64;
+  readonly closer: u64; // on Windows, the function that closes it, or 0 for the usual one
+  readonly patience: u64; // nanoseconds
+  end: u64; // of everything, if not NOTHING
+}
+
+// Who waits for connections.
+export interface Listener {
+  readonly address: string;
+  readonly spare: string;
+  handle: u64;
+  readonly closer: u64;
+  readonly patience: u64;
+}
+
+const DEFAULT_TIMEOUT: u32 = 30_000;
+
+function reasonOf(result: u64): NetReason {
+  return isFailure(result, NO_NAME) ? "nameNotFound" : isFailure(result, REFUSED) ? "refused" : isFailure(result, UNREACHABLE) ? "unreachable" : isFailure(result, IN_USE) ? "addressInUse"
+    : isFailure(result, DENIED) ? "denied" : isFailure(result, TIMED_OUT) ? "timedOut" : isFailure(result, CLOSED) ? "closed" : "other";
+}
+
+function patienceOf(timeout: u32 | null): u64 {
+  if (timeout === 0) {
+    #misuse(8);
+  }
+  return u64(timeout ?? DEFAULT_TIMEOUT) * 1_000_000;
+}
+
+function shownName(host: string, port: u16): string {
+  return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
+}
+
+// Tries each address that the name has, all in the same time.
+export function connect(options: ConnectOptions): own Connection throws NetFailed uses net.connect {
+  const patience = patienceOf(options.timeout);
+  const deadline = steady() + patience;
+  const address = shownName(options.host, options.port);
+  const places: u8[][] = [];
+  const found = lookUp(options.host, options.port, deadline, ref places);
+  if (failed(found)) {
+    throw new NetFailed({ address, reason: reasonOf(found), systemCode: systemCodeOf(found) });
+  }
+  let why = UNREACHABLE; // that a machine has no IPv6 says less than what another address answered
+  for (let i: usize = 0; i < places.length; i++) {
+    const now = steady();
+    if (now >= deadline) {
+      why = isFailure(why, UNREACHABLE) ? TIMED_OUT : why;
+      break;
+    }
+    const handle = beginConnection(places[i]);
+    let result = handle;
+    if (!failed(handle)) { // one that does not answer leaves time for the others
+      result = waitFor(handle, TO_WRITE, now + (deadline - now) / u64(places.length - i)) ? endConnection(handle) : TIMED_OUT;
+      if (!failed(result)) {
+        const connection: Connection = { address: shown(places[i]), spare: "", handle, closer: closerOf(), patience, end: NOTHING };
+        return #owned(connection);
+      }
+      closeSocket(handle);
+    }
+    why = isFailure(why, UNREACHABLE) ? result : why;
+  }
+  throw new NetFailed({ address, reason: reasonOf(why), systemCode: systemCodeOf(why) });
+}
+
+// Waits for calls at a port, from this machine only if nothing else is asked.
+export function listen(options: ListenOptions): own Listener throws NetFailed uses net.listen {
+  const patience = patienceOf(options.timeout);
+  const host = options.host ?? "127.0.0.1";
+  const address = shownName(host, options.port);
+  const places: u8[][] = [];
+  const found = lookUp(host, options.port, steady() + patience, ref places);
+  const handle = failed(found) ? found : openListener(places[0]);
+  if (failed(handle)) {
+    throw new NetFailed({ address, reason: reasonOf(handle), systemCode: systemCodeOf(handle) });
+  }
+  const listener: Listener = { address: shown(boundTo(handle)), spare: "", handle, closer: closerOf(), patience };
+  return #owned(listener);
+}
+
+// Waits for the next connection, for as long as it takes.
+function #listenerAccept(listener: ref Listener): own Connection throws NetFailed uses net.listen {
+  const l = #inside(listener);
+  while (true) {
+    const peer = zeros(28);
+    const handle = takeConnection(l.handle, ref peer);
+    if (!failed(handle)) {
+      const connection: Connection = { address: shown(peer), spare: "", handle, closer: closerOf(), patience: l.patience, end: NOTHING };
+      return #owned(connection);
+    }
+    if (!isFailure(handle, NOT_YET)) {
+      throw new NetFailed({ address: l.address, reason: reasonOf(handle), systemCode: systemCodeOf(handle) });
+    }
+    waitFor(l.handle, TO_READ, NOTHING);
+  }
+}
+
+// The port in use.
+function #listenerPort(listener: ref Listener): u16 {
+  return portOf(boundTo(#inside(listener).handle));
+}
+
+// Waits for something to come and gives up to so many bytes. "" is only when the other side will send no more.
+function #connectionRead(connection: ref Connection, limit: usize): string throws NetFailed {
+  if (limit === 0) {
+    #misuse(8);
+  }
+  const c = #inside(connection);
+  const deadline = Math.min(steady() + c.patience, c.end);
+  const room = #text(Math.min(limit, 65536) + 1);
+  while (true) {
+    const count = receive(c.handle, addressOfText(room), u64(room.length - 1));
+    if (!failed(count)) {
+      return room.slice(0, usize(count));
+    }
+    if (!isFailure(count, NOT_YET) || !waitFor(c.handle, TO_READ, deadline)) {
+      const why = isFailure(count, NOT_YET) ? TIMED_OUT : count;
+      throw new NetFailed({ address: c.address, reason: reasonOf(why), systemCode: systemCodeOf(why) });
+    }
+  }
+}
+
+// Sends a text, and only returns when the system has all of it.
+function #connectionWrite(connection: ref Connection, text: string): void throws NetFailed {
+  const c = #inside(connection);
+  let sent: usize = 0;
+  let deadline = Math.min(steady() + c.patience, c.end);
+  while (sent < text.length) {
+    const count = send(c.handle, addressOfText(text) + u64(sent), u64(text.length - sent), false);
+    if (!failed(count)) {
+      sent += usize(count);
+      deadline = Math.min(steady() + c.patience, c.end);
+    } else if (!isFailure(count, NOT_YET) || !waitFor(c.handle, TO_WRITE, deadline)) {
+      const why = isFailure(count, NOT_YET) ? TIMED_OUT : count;
+      throw new NetFailed({ address: c.address, reason: reasonOf(why), systemCode: systemCodeOf(why) });
+    }
+  }
+}
+
+// Says that nothing else will be sent. What the other side sends can still be read.
+function #connectionFinish(connection: ref Connection): void throws NetFailed {
+  const c = #inside(connection);
+  const result = endSending(c.handle);
+  if (failed(result)) {
+    throw new NetFailed({ address: c.address, reason: reasonOf(result), systemCode: systemCodeOf(result) });
+  }
+}
+
+// Address and port of the other side.
+function #connectionPeer(connection: ref Connection): string {
+  return #inside(connection).address;
+}

@@ -1,8 +1,8 @@
 // What the other modules of std ask to Windows. system-linux.ty has the same functions.
 import {
-  addressOf, addressOfText, blankFacts, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER, NOT_DIRECTORY,
-  NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, put32, put64, textAt, TO_APPEND, TO_CREATE, TO_CREATE_BESIDE, TO_CREATE_PRIVATE, TO_READ, word16,
-  word32, word64, zeros,
+  addressOf, addressOfText, asKind, blankFacts, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER,
+  isFailure, NOT_DIRECTORY, NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, OUTSIDE, put32, put64, textAt, TO_APPEND, TO_CREATE, TO_CREATE_BESIDE,
+  TO_CREATE_PRIVATE, TO_READ, withCode, word16, word32, word64, zeros,
 } from "std/internal/bytes";
 
 // Places in the list of runtime/layout.inc.
@@ -31,9 +31,9 @@ const REMOVE_FOLDER: u64 = 42; // RemoveDirectoryW
 const SET_FACTS: u64 = 44; // SetFileInformationByHandle
 const GET_ATTRIBUTES: u64 = 45; // GetFileAttributesW
 const FULL_PATH: u64 = 51; // GetFullPathNameW
-const DRAW: u64 = 52; // BCryptGenRandom
-const GET_SECURITY: u64 = 53; // GetKernelObjectSecurity
-const SET_SECURITY: u64 = 54; // SetKernelObjectSecurity
+const DRAW: u64 = 53; // BCryptGenRandom
+const GET_SECURITY: u64 = 54; // GetKernelObjectSecurity
+const SET_SECURITY: u64 = 55; // SetKernelObjectSecurity
 
 const UTF8: u64 = 65001;
 const NOT_UTF8: u64 = 8; // MB_ERR_INVALID_CHARS
@@ -166,7 +166,15 @@ function pathOf(path: string): u8[] | null {
 
 // The failure of bytes.ty for the last error of the system.
 export function failure(): u64 {
-  switch (#failure()) {
+  return failureFor(#failure());
+}
+
+export function failureFor(code: u64): u64 {
+  return withCode(kindFor(code), code);
+}
+
+function kindFor(code: u64): u64 {
+  switch (code) {
     case 2: case 3: case 53: case 67:
       return NOT_FOUND;
     case 5: case 19: case 32: case 33:
@@ -244,13 +252,47 @@ export function openFile(path: string, how: u64): u64 {
   const handle: u64 = #callLong(#imported(OPEN_FILE), [addressOf(wide), access, ANYONE, security, creation, 0x80, 0]);
   if (handle === NOTHING) {
     const reason = failure();
-    return reason === DENIED && isFolder(wide) ? NOT_FILE : reason;
+    return isFailure(reason, DENIED) && isFolder(wide) ? asKind(reason, NOT_FILE) : reason;
   }
   if (how === TO_READ && (#call(#imported(GET_TYPE), handle, 0, 0, 0, 0, 0) & 0xffffffff) !== 1) {
     closeHandle(handle);
     return NOT_FILE;
   }
   return handle;
+}
+
+// Opens a file to read only if it is inside a folder, whatever links the path has: it says where it
+// is after it was opened, so nobody can change it in between.
+export function openInside(folder: string, path: string): u64 {
+  if (path.includes("\\") || path.includes(":")) { // another way to leave the folder, or a stream
+    return OUTSIDE;
+  }
+  const wide = pathOf(folder);
+  if (wide === null) {
+    return INVALID_PATH;
+  }
+  const root: u64 = #callLong(#imported(OPEN_FILE), [addressOf(wide), 0, ANYONE, 0, 3, ANY_KIND, 0]);
+  if (root === NOTHING) {
+    return failure();
+  }
+  const top = placeOfHandle(root);
+  closeHandle(root);
+  const file = openFile(`${folder}/${path}`, TO_READ);
+  if (failed(file)) {
+    return file;
+  }
+  const place = placeOfHandle(file);
+  if (top !== null && place !== null && place.startsWith(top.endsWith("\\") ? top : `${top}\\`)) {
+    return file;
+  }
+  closeHandle(file);
+  return top === null || place === null ? OTHER : OUTSIDE;
+}
+
+function placeOfHandle(handle: u64): string | null {
+  const real = zeros(usize(LONGEST * 2 + 2));
+  const length: u64 = #call(#imported(GET_PATH), handle, addressOf(real), LONGEST, 0, 0, 0) & 0xffffffff;
+  return length === 0 || length >= LONGEST ? null : narrowOf(addressOf(real), length);
 }
 
 // How many bytes came to this address, or 0 at the end.
@@ -337,7 +379,7 @@ export function listNames(path: string, ref names: string[]): u64 {
   }
   const last: u64 = #failure();
   #call(#imported(FIND_END), search, 0, 0, 0, 0, 0);
-  return last === 18 ? 0 : OTHER; // ERROR_NO_MORE_FILES
+  return last === 18 ? 0 : asKind(failureFor(last), OTHER); // ERROR_NO_MORE_FILES
 }
 
 export function makeFolder(path: string): u64 {
@@ -388,7 +430,7 @@ function renameTo(handle: u64, to: u8[], flags: u64): u64 {
 // needs NTFS and Windows 10 or later. The common way, for the others, is refused while it is open.
 function takePlace(handle: u64, to: u8[]): u64 {
   const result = renameTo(handle, to, REPLACES | EVEN_OPEN);
-  return failed(result) && result !== DENIED ? renameTo(handle, to, REPLACES) : result;
+  return failed(result) && !isFailure(result, DENIED) ? renameTo(handle, to, REPLACES) : result;
 }
 
 // A folder never takes the place of anything.
@@ -410,10 +452,10 @@ export function moveFile(from: string, to: string): u64 {
   let result: u64 = 0;
   if (isRealFolder(first)) { // the system would remove a file to put a folder there
     result = renameTo(handle, second, 0);
-    result = result === EXISTS && !isRealFolder(second) ? NOT_DIRECTORY : result;
+    result = isFailure(result, EXISTS) && !isRealFolder(second) ? asKind(result, NOT_DIRECTORY) : result;
   } else {
     result = takePlace(handle, second);
-    result = failed(result) && isRealFolder(second) ? NOT_FILE : result;
+    result = failed(result) && isRealFolder(second) ? asKind(result, NOT_FILE) : result;
   }
   closeHandle(handle);
   return result;
@@ -425,7 +467,7 @@ export function exchange(handle: u64, from: string, to: string, exists: boolean)
   const wide = pathOf(to);
   const facts = blankFacts();
   const result = wide === null ? INVALID_PATH : takePlace(handle, wide);
-  if (failed(result) && (!exists || lookAt(to, ref facts, false) !== NOT_FOUND)) {
+  if (failed(result) && (!exists || !isFailure(lookAt(to, ref facts, false), NOT_FOUND))) {
     discard(handle, from);
   } else {
     closeHandle(handle); // everything is on the disk already
@@ -562,7 +604,7 @@ export function removeAll(path: string): boolean {
   const facts = blankFacts();
   const found = lookAt(path, ref facts, false);
   if (failed(found)) {
-    return found === NOT_FOUND;
+    return isFailure(found, NOT_FOUND);
   }
   if (facts.type === IS_DIRECTORY) {
     openFolder(path);

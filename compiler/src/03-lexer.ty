@@ -112,10 +112,10 @@ function badToken(ref m: Compiler, token: u64, text: string): void throws Reject
 }
 
 // The tokens of a file go from this one on. Returns the one that ends it.
-function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64, first: u64, file: u64): u64 throws Rejected | Limit {
+function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64, first: u64, file: u64, firstLine: u64): u64 throws Rejected | Limit {
   let token: u64 = first;
   let pos: u64 = from;
-  let line: u64 = 1;
+  let line: u64 = firstLine;
   let lineStart: u64 = from;
   while (true) {
     const c: u8 = s[pos];

@@ -697,7 +697,7 @@ function answer(request: Request): Response uses fs.read {
 Estas respostas são do servidor, com corpo fixo, e não passam por `answer`. Depois de qualquer uma delas, e também de 400, 501 e 505, a conexão fecha: o que o cliente já enviou nunca é lido como outra requisição.
 
 - Se os primeiros bytes da requisição seguinte chegam enquanto `answer` roda, o prazo dela começa quando o servidor volta a ler.
-- Ao fechar depois de uma resposta, o servidor encerra o envio e descarta o que ainda chega por até 2 segundos. Fechar na hora faria o sistema do cliente jogar fora uma resposta que ele ainda não leu.
+- Ao fechar depois de uma resposta, o servidor encerra o envio e descarta o que ainda chega por até 2 segundos. Fechar na hora faria o sistema do cliente jogar fora uma resposta que ele ainda não leu. Durante o descarte, a conexão ainda conta em `connectionLimit`, e o que chega nela não é guardado.
 
 **Falta de memória:** o servidor nunca para de atender para esperar que um cliente leia ou envie. Quando uma requisição ou resposta não cabe em `memoryLimit`, ele fecha conexões na hora, até caber:
 
@@ -718,7 +718,7 @@ HTTP/1.1 e HTTP/1.0, pelas RFCs 9110 e 9112. Onde elas deixam escolher, vale o m
 - São malformadas: `LF` sem `CR`, `CR` solto, `NUL`, linha dobrada, espaço antes de `:`, nome ou método com caractere inválido, `Host` ausente em HTTP/1.1 ou repetido, `%` sem dois dígitos hexadecimais e `%00` no alvo. Também o é uma linha vazia antes da requisição, que a RFC 9112 sugere ignorar: só clientes muito antigos a enviam.
 - **Caracteres do alvo:** no caminho valem os da RFC 3986 e também `|`, `[` e `]`. Na consulta vale todo caractere ASCII visível, exceto `"`, `<`, `>` e `#`. As exceções existem porque os navegadores enviam esses caracteres sem codificar, e recusá-los quebraria endereços comuns. Os outros são 400, e entre eles `\`, que alguns programas tratam como `/`, e todo byte acima de 127.
 - **Tamanho do corpo:** `Content-Length` com `Transfer-Encoding`, `Content-Length` repetido, mesmo igual, com sinal, com lista ou que não cabe em `u64`, `Transfer-Encoding` repetido e `Transfer-Encoding` que não seja exatamente `chunked` são malformados. Também o são em HTTP/1.0, no caso de `Transfer-Encoding`.
-- Extensões de bloco são ignoradas e contam em `headerLimit`. Campos depois do último bloco são lidos com as mesmas regras e descartados.
+- O tamanho de um bloco tem de um a 16 dígitos hexadecimais. Extensões de bloco são ignoradas e contam em `headerLimit`. Campos depois do último bloco são lidos com as mesmas regras e descartados.
 - Um método fora da lista é 501, e outra versão do protocolo, 505. O alvo pode ser um caminho, `*` em `OPTIONS` ou um endereço completo, que começa com `http://` e não tem usuário nem senha. Neste, ficam o caminho e a consulta, e o servidor precisa ser igual ao de `Host`, em que `:80` é o mesmo que nenhuma porta; senão, 400. A RFC mandaria ignorar `Host`, mas o programa poderia decidir por um nome que o proxy não usou.
 - Requisições enviadas em sequência são respondidas na mesma ordem, uma por vez.
 - `Expect: 100-continue` recebe o 100 só depois que os cabeçalhos passam em tudo; se o tamanho declarado excede o limite, recebe logo o 413. Em HTTP/1.0, `Expect` é ignorado.

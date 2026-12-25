@@ -1,0 +1,75 @@
+// O leitor de std/http, para a comparação de differ.rs. A entrada são textos, cada um depois do seu
+// tamanho em 4 bytes. Para cada um, sai uma linha: o resumo de cada requisição que chegou à
+// aplicação e o fim, que é "-" se faltam bytes, "c" se a conexão acaba, ou o código da recusa.
+import { Request, simulate, textResponse } from "std/http";
+
+const PIECE: usize = 0x100000;
+
+export function main(): void uses io.in, io.out, io.err {
+  try {
+    const room: own u8[] = try alloc<u8>(PIECE);
+    let held = "";
+    let at: usize = 0;
+    let seen: string[] = [];
+    while (true) {
+      while (held.length - at < 4 || held.length - at - 4 < sizeAt(held, at)) {
+        const size = try readInputPart(ref room);
+        if (size === 0) {
+          free(room);
+          return;
+        }
+        held = held.slice(at, held.length) + textOf(room).slice(0, size);
+        at = 0;
+      }
+      const end = at + 4 + sizeAt(held, at);
+      const said = simulate(held.slice(at + 4, end), {}, (request) => {
+        seen.push(`r${digest(request)} `);
+        return textResponse(200, "");
+      });
+      at = end;
+      seen.push(endOf(said));
+      print(seen.join(""));
+      seen = [];
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+      case "OutOfMemory":
+        writeError(`${e.kind}\n`);
+        break;
+    }
+  }
+}
+
+function sizeAt(text: string, at: usize): usize {
+  return usize(text[at]) | usize(text[at + 1]) << 8 | usize(text[at + 2]) << 16 | usize(text[at + 3]) << 24;
+}
+
+function endOf(said: string): string {
+  if (said !== "" && !said.endsWith("\r\n\r\n")) { // só uma recusa tem corpo
+    const parts = said.split("\r\n\r\n");
+    return parts[parts.length - 1].slice(0, 3);
+  }
+  return said.includes("\r\nConnection: close\r\n") ? "c" : "-";
+}
+
+// A soma dos resumos do começo, de cada cabeçalho e do corpo: a ordem dos cabeçalhos não conta,
+// porque o Hyper junta os de mesmo nome.
+function digest(request: Request): u64 {
+  let sum = mix(mix(mix(mix(START, request.method), "\n"), request.path), request.query === "" ? "" : `?${request.query}`);
+  sum += mix(mix(START, "\r"), request.body) * 3;
+  for (const one of request.headers) {
+    sum += mix(mix(mix(START, one.name), ":"), one.value) * 5;
+  }
+  return sum;
+}
+
+const START: u64 = 0x811c9dc5;
+
+function mix(from: u64, text: string): u64 {
+  let sum = from;
+  for (let i: usize = 0; i < text.length; i++) {
+    sum = ((sum ^ u64(text[i])) * 0x01000193) & 0xffffffff;
+  }
+  return sum;
+}

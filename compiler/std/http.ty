@@ -707,7 +707,8 @@ export function simulate<F extends Effect>(input: string, options: ServeOptions,
   };
   talk.held = input;
   talk.end = input.length;
-  while (talk.stays) {
+  let isLast: boolean = false; // talk.stays changes before the body of the last one is here
+  while (!isLast) {
     const what = advance(ref talk, limits);
     if (what === MORE) {
       break;
@@ -720,6 +721,7 @@ export function simulate<F extends Effect>(input: string, options: ServeOptions,
       const parcel = written(talk, response, limits, date);
       parts.push(parcel.head);
       parts.push(parcel.body);
+      isLast = !talk.stays;
     } else {
       parts.push(refusal(what, date, true, false));
       break;

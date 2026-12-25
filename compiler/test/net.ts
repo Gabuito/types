@@ -234,7 +234,7 @@ async function names() {
   dns.on("message", (question, from) => {
     for (const one of reply(question, false)) dns.send(one, from.port, from.address);
   });
-  stream.on("connection", (socket) => socket.on("error", () => {}).once("data", (data) => {
+  stream.on("connection", (socket) => socket.on("error", () => {}).once("data", (data: Buffer) => {
     for (const one of reply(data.subarray(2), true)) {
       const all = Buffer.concat([Buffer.from([one.length >> 8, one.length & 255]), one]);
       socket.write(all.subarray(0, 1));

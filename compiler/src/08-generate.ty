@@ -112,7 +112,6 @@ function placeConstants(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): voi
     const address: u64 = try placeConstant(ref m, ref c, s, ref text);
     put32(ref c, site, distance(site + 4, address));
   }
-  try placeMoving(ref m, ref c);
   for (let i: u64 = 0; i < u64(m.modules.length); i++) {
     const module = m.modules[i]; // one after the other
     const pos: u64 = module.path;
@@ -143,9 +142,6 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   m.pos = size;
   if (m.windows === 1) {
     importUsed(ref m, ref c, parts);
-  }
-  if (hasPart(parts, PART_RUN)) {
-    m.entry = planWord(m, PLAN_LOADER);
   }
   const managed: u64 = planWord(m, PLAN_MANAGED);
   if (m.managed) {
@@ -227,7 +223,7 @@ function partStart(m: Compiler, part: u64): u64 {
 }
 
 // The functions of Windows that the parts of the runtime in the program call, and the place of the
-// address of each in every call. Who runs other programs has them all, to give them.
+// address of each in every call. Who runs other programs has them all, for `#imported`.
 function importUsed(ref m: Compiler, c: ref u8[], parts: u64): void {
   const sites: u64 = planWord(m, PLAN_SITES);
   const count: u64 = planWord(m, PLAN_SITES + 4);
@@ -331,7 +327,7 @@ function placeConstant(ref m: Compiler, c: ref u8[], s: ref readonly u8[], ref n
     const value: u64 = inside[i];
     const at: u64 = storage + OBJ_DATA + (i << shift);
     if (part.first!.kind === E_STRING || part.first!.kind === E_ARRAY) {
-      putAddress(ref m, ref c, at, value);
+      putAddress(m, ref c, at, value);
     } else {
       for (let byte: u64 = 0; byte < 1 << shift; byte++) {
         c[at + byte] = u8(value >> byte * 8 & 0xff);
@@ -341,7 +337,7 @@ function placeConstant(ref m: Compiler, c: ref u8[], s: ref readonly u8[], ref n
   }
   put64(ref c, address, count);
   put64(ref c, address + 8, arrayKind(element));
-  putAddress(ref m, ref c, address + ARRAY_STORAGE, storage);
+  putAddress(m, ref c, address + ARRAY_STORAGE, storage);
   put64(ref c, address + ARRAY_CAPACITY, count);
   m.pos = address + ARRAY_SIZE;
   n.mark = address;
@@ -353,30 +349,9 @@ function put64(c: ref u8[], pos: u64, value: u64): void {
   put32(ref c, pos + 4, value >> 32);
 }
 
-// Executables always go to the same address. Only run, on Windows, puts them in another one.
-function putAddress(ref m: Compiler, c: ref u8[], pos: u64, address: u64): void {
+// Executables always go to the same address.
+function putAddress(m: Compiler, c: ref u8[], pos: u64, address: u64): void {
   put64(ref c, pos, address + (m.windows === 1 ? PE_BASE + PE_CONST : ELF_BASE) + TEXT_AT);
-  m.moving.push(pos);
-}
-
-// For the loader of runtime/host.inc: how many addresses there are, and where.
-function placeMoving(ref m: Compiler, c: ref u8[]): void throws Limit {
-  const count: u64 = u64(m.moving.length);
-  if (count === 0 || m.windows === 0) {
-    m.moving = [];
-    return;
-  }
-  align16(ref m, ref c);
-  const list: u64 = m.pos;
-  if (list + count * 4 + 0x2000 > u64(c.length)) {
-    try limit(ref m, LIMIT_PROGRAM);
-  }
-  put32(ref c, list, count);
-  for (let i: u64 = 0; i < count; i++) {
-    put32(ref c, list + 4 + i * 4, m.moving[i]);
-  }
-  m.movingAt = list;
-  m.pos = list + 4 + count * 4;
 }
 
 function placeString(ref m: Compiler, c: ref u8[], s: ref readonly u8[], pos: u64, length: u64): u64 throws Limit {

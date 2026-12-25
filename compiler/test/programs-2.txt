@@ -1602,3 +1602,29 @@ export function main(): void uses io.out {
 --- 0
 cba 1.5 xyxab
 4
+=== o parâmetro de tipo de uma função não vale na chamada dela nem em outra função
+interface Full<T> { readonly kind: "full"; value: T; }
+interface Empty { readonly kind: "empty"; }
+type Maybe<T> = Full<T> | Empty;
+function other<S>(m: Maybe<S[]>): boolean { return m.kind === "full"; }
+function second<T>(m: Maybe<T>, d: T): T { return d; }
+export function main(): void uses io.out {
+  const x: Empty = { kind: "empty" };
+  print(second(x, u32(5)));
+}
+--- 0
+5
+=== o T de outra função, com outro limite, no corpo de uma genérica
+interface Full<T> { readonly kind: "full"; value: T; }
+interface Empty { readonly kind: "empty"; }
+type Maybe<T> = Full<T> | Empty;
+interface Box<T> { m: Maybe<T>; }
+function other<T extends Equal>(b: Maybe<Maybe<T>>): u32 { return 1; }
+function kind<T extends Equal>(b: Box<T>): string { return b.m.kind; }
+function inside<W>(w: Maybe<W>): string { const x: Empty = { kind: "empty" }; return kind({ m: x }); }
+export function main(): void uses io.out {
+  const x: Empty = { kind: "empty" };
+  print(inside<u8>(x));
+}
+--- 0
+empty

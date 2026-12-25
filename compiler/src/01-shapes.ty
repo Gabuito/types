@@ -919,8 +919,6 @@ interface Compiler {
   callFixes: Patch | null;
   stringFixes: Patch | null;
   texts: Map<u64, u64>; // where each literal is in the image: from its place in s and length
-  movingAt: u64; // and the list of those places, or 0
-  moving: u64[]; // where the text of the program has one of its own addresses
   rawLabels: RawLabel | null;
   chain: Owned | null; // own variables of the current scopes
   loop: Loop | null;
@@ -959,7 +957,6 @@ interface Compiler {
   templates: u64; // how many are open
   managedAt: u64; // offset of the managed part of the runtime
   checked: boolean; // generating the inside of checked
-  entry: u64; // entry point, from the start of the text
   codeEnd: u64; // size of the text. The constants of the program start in the next page
   readOnlyAt: u64;
   powersAt: u64; // offset of the powers of ten, or 0
@@ -1078,8 +1075,6 @@ function blankCompiler(): Compiler {
     callFixes: null,
     stringFixes: null,
     texts: new Map(),
-    movingAt: 0,
-    moving: [],
     rawLabels: null,
     chain: null,
     loop: null,
@@ -1118,7 +1113,6 @@ function blankCompiler(): Compiler {
     templates: 0,
     managedAt: 0,
     checked: false,
-    entry: 0,
     codeEnd: 0,
     readOnlyAt: 0,
     powersAt: 0,

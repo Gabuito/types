@@ -30,6 +30,8 @@ for (const file of ["compiler/src/01-defs.ty", "compiler/runtime/layout.inc", "d
 cpSync(join(root, "compiler", "lib"), join(out, "compiler", "lib"), { recursive: true });
 cpSync(join(root, "tests"), join(out, "tests"), { recursive: true });
 cpSync(join(root, "compiler", "test"), join(out, "compiler", "test"), { recursive: true });
+// Estes precisam de clang e põem o runtime em memória executável, o que um computador real não deve rodar.
+for (const file of ["heap.c", "heap.ts", "hash.c", "hash.ts"]) rmSync(join(out, "compiler", "test", file));
 cpSync(join(root, "tools", "compare.ts"), join(out, "tools", "compare.ts"));
 cpSync(join(root, "tools", "lib"), join(out, "tools", "lib"), { recursive: true });
 

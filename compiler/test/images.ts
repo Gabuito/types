@@ -24,11 +24,11 @@ const memory = ["VirtualAlloc", "VirtualFree"];
 const managed = [...memory, "TlsAlloc", "TlsSetValue"];
 const files = ["CloseHandle", "CreateFileW", "GetFileSizeEx", "GetFileType", "MultiByteToWideChar", "ReadFile"];
 const args = [...memory, "GetCommandLineW", "WideCharToMultiByte"];
-const everything = [...always, ...managed, ...files, ...args, "AssignProcessToJobObject", "BCryptGenRandom", "CreateFileMappingW",
-  "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "FindClose", "FindFirstFileW", "FindNextFileW", "GetEnvironmentVariableA",
-  "GetExitCodeProcess", "GetFileInformationByHandle", "GetFinalPathNameByHandleW", "GetModuleFileNameW",
-  "GetStartupInfoW", "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "MapViewOfFile", "SetInformationJobObject",
-  "UnmapViewOfFile", "UpdateProcThreadAttribute", "VirtualProtect", "WaitForSingleObject"];
+// Nenhuma função que execute código que não veio de um arquivo, como VirtualProtect e MapViewOfFile.
+const everything = [...always, ...managed, ...files, ...args, "AssignProcessToJobObject", "BCryptGenRandom", "CreateJobObjectW",
+  "CreateProcessW", "DeleteFileW", "FindClose", "FindFirstFileW", "FindNextFileW", "GetEnvironmentVariableA", "GetExitCodeProcess",
+  "GetFileInformationByHandle", "GetFinalPathNameByHandleW", "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList",
+  "SetInformationJobObject", "UpdateProcThreadAttribute", "WaitForSingleObject"];
 
 const main = (uses: string, body: string) => `export function main(): void uses ${uses} { ${body} }\n`;
 const caught = (body: string, ...errors: string[]) => `try { ${body} } catch (e) { switch (e.kind) { ${errors.map((e) => `case "${e}": break;`).join(" ")} } }`;
@@ -102,7 +102,7 @@ function checkPe(name: string, bytes: Buffer, imports: string[], itself = false)
   const [iat, iatSize] = pe.directory(12);
   say("endereços onde o cabeçalho diz, sem escrita", [[...found.keys()].every((at) => at >= iat && at < iat + iatSize), pe.sectionAt(iat).access], [true, "r"]);
   // Cada chamada por .idata chega a uma função, e cada função é chamada. Quem executa outros
-  // programas importa também o que eles podem precisar.
+  // programas importa também as que o próprio compilador chama pelo número.
   const text = pe.sections[2]!;
   const code = bytes.subarray(text.offset, text.offset + text.size);
   const called: string[] = [];

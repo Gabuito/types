@@ -5,8 +5,22 @@
 // is caught; one without fields is a constant.
 
 // After the parser: gives the errors their tags, and makes the union if some catch needs it.
-function placeErrors(ref m: Compiler): void throws Limit {
+// They come in alphabetical order, so that the messages are the same if the errors change of file.
+function placeErrors(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
   nameErrors(ref m);
+  const names: u64[] = [];
+  for (let name: u64 = 1; name < u64(m.names.length); name++) {
+    const error: u64 = errorNumber(m, name);
+    if (error !== 0 && m.errorNames[error] === name) {
+      let place: usize = names.length;
+      names.push(name);
+      while (place > 0 && nameBefore(m, s, name, names[place - 1])) {
+        names[place] = names[place - 1];
+        place--;
+      }
+      names[place] = name;
+    }
+  }
   let union: TypeRecord | null = null;
   let last: Case | null = null;
   if (m.catches !== 0) {
@@ -16,29 +30,26 @@ function placeErrors(ref m: Compiler): void throws Limit {
     union.tag = W_KIND;
     union.limit = LIMITED_ERROR;
   }
-  for (let name: u64 = 1; name < u64(m.names.length); name++) {
-    const error: u64 = errorNumber(m, name);
-    if (error !== 0 && m.errorNames[error] === name) {
-      const symbol = globalSymbol(m, name);
-      let type: u64 = symbol === null || symbol.kind !== SY_ERROR ? 0 : symbol.type;
-      if (type !== 0 || union !== null) {
-        if (type === 0) {
-          type = try newType(ref m, TR_INTERFACE);
-          const record = typeRecord(m, type);
-          record.name = name;
-          record.declared = true;
-          record.limit = LIMITED_ERROR;
-        }
-        const tag = blankField();
-        tag.name = W_KIND;
-        tag.type = try singleLiteral(ref m, plain(m, name));
-        tag.isReadonly = true;
-        tag.next = typeRecord(m, type).fields;
-        typeRecord(m, type).fields = tag;
+  for (const name of names) {
+    const symbol = globalSymbol(m, name);
+    let type: u64 = symbol === null || symbol.kind !== SY_ERROR ? 0 : symbol.type;
+    if (type !== 0 || union !== null) {
+      if (type === 0) {
+        type = try newType(ref m, TR_INTERFACE);
+        const record = typeRecord(m, type);
+        record.name = name;
+        record.declared = true;
+        record.limit = LIMITED_ERROR;
       }
-      if (union !== null) {
-        last = try appendCase(ref m, ref union, ref last, name, type, 0);
-      }
+      const tag = blankField();
+      tag.name = W_KIND;
+      tag.type = try singleLiteral(ref m, plain(m, name));
+      tag.isReadonly = true;
+      tag.next = typeRecord(m, type).fields;
+      typeRecord(m, type).fields = tag;
+    }
+    if (union !== null) {
+      last = try appendCase(ref m, ref union, ref last, name, type, 0);
     }
   }
 }

@@ -1316,7 +1316,7 @@ function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejecte
   try parseModules(ref m, s);
   checkPending(ref m);
   try numberHostErrors(ref m);
-  try placeErrors(ref m);
+  try placeErrors(ref m, s);
   m.complete = 1;
   try completeTypes(ref m);
   if (linked) {

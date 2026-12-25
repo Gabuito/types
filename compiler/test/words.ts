@@ -7,7 +7,7 @@ import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compiler, root, workFolder } from "./system.ts";
 
-const texts = readFileSync(join(root, "compiler/src/01-defs.ty"), "utf8").match(/"[^"]*"/g)!.join(" ");
+const texts = readFileSync(join(root, "compiler/src/defs.ty"), "utf8").match(/"[^"]*"/g)!.join(" ");
 const names = [...new Set(texts.match(/[A-Za-z]\w+/g))];
 const values = ["a", "t", "m", "s", "Math", "f", "o", "checked", "n"];
 const lists = ["", "1", "t", "null", "[]", "{}", "(x) => x", "f", "1, 2", "a, 1, 2", "{}, {}", "...a", "ref a", "1, 2, 3, 4", "undefinedName"];

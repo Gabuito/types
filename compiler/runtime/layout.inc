@@ -50,7 +50,7 @@ field D_INEND,     0x918, 8            ; and what there is
 field D_PIPE,      0x920, 8            ; Linux: what SIGPIPE did when the program started
 field D_FAILURE,   0x928, 8            ; Windows: GetLastError after the last #call
 field D_SECRET,    0x940, 4*8          ; 4 q: see hash.inc
-field D_THROWN,    0x960, 8            ; the fields of the error on its way to a catch: see 05-errors.ty
+field D_THROWN,    0x960, 8            ; the fields of the error on its way to a catch: see errors.ty
 field D_AHEAD,     0x970, OBJ_DATA + 1 ; the array of D_INBUF when one byte is enough
 field D_CALLER,    0x990, 8            ; rsp when the program last called the runtime
 field D_FAULTED,   0x998, 8            ; Windows: 1 after an access that is not valid

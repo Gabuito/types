@@ -1,0 +1,786 @@
+import {
+  KEYWORD,
+  K_BAD,
+  K_END,
+  K_FLOAT,
+  K_HEAD,
+  K_INT,
+  K_MIDDLE,
+  K_NAME,
+  K_STRING,
+  K_TAIL,
+  K_TEXT,
+  LAST_WORD,
+  MAX_DIGITS,
+  MAX_NAMES,
+  MAX_TEMPLATES,
+  P_AMP,
+  P_ANDAND,
+  P_ARROW,
+  P_ASSIGN,
+  P_ASSIGN_ADD,
+  P_ASSIGN_AND,
+  P_ASSIGN_DIV,
+  P_ASSIGN_MOD,
+  P_ASSIGN_MUL,
+  P_ASSIGN_OR,
+  P_ASSIGN_SHL,
+  P_ASSIGN_SHR,
+  P_ASSIGN_SUB,
+  P_ASSIGN_XOR,
+  P_BAR,
+  P_CARET,
+  P_CHAIN,
+  P_COALESCE,
+  P_COLON,
+  P_COMMA,
+  P_DEC,
+  P_DOT,
+  P_EQ,
+  P_GE,
+  P_GT,
+  P_INC,
+  P_LBRACE,
+  P_LBRACKET,
+  P_LE,
+  P_LPAREN,
+  P_LT,
+  P_MINUS,
+  P_NE,
+  P_NOT,
+  P_OROR,
+  P_PERCENT,
+  P_PLUS,
+  P_QUESTION,
+  P_RBRACE,
+  P_RBRACKET,
+  P_RPAREN,
+  P_SEMICOLON,
+  P_SHL,
+  P_SHR,
+  P_SLASH,
+  P_SPREAD,
+  P_STAR,
+  P_TILDE,
+  WORDS,
+} from "./defs.ty";
+import { LIMIT_DIGITS, LIMIT_NAMES, LIMIT_TEMPLATES, Limit, describe, limit } from "./memory.ty";
+import { FILE_SHIFT, LINE_SHIFT, fileOf, lineOf } from "./modules.ty";
+import { keepRejection } from "./recover.ty";
+import { Compiler, blankName } from "./shapes.ty";
+
+// ================================================================ lexer
+// Turns the source into an array of tokens and numbers every name. The source is followed by
+// zero bytes in s, and then by room for the decoded strings.
+
+function hashOf(s: ref readonly u8[], pos: u64, length: u64): u64 {
+  let hash: u64 = 0x811c9dc5; // FNV-1a
+  for (let i: u64 = 0; i < length; i++) {
+    hash = ((hash ^ u64(s[pos + i])) * 0x01000193) & 0xffffffff;
+  }
+  return hash;
+}
+
+// The same, when the hash of the text is known. Names with the same hash are in a list.
+function findText(m: Compiler, s: ref readonly u8[], pos: u64, length: u64, hash: u64): u64 {
+  let name: u64 = m.numbers.get(hash) ?? 0;
+  while (name !== 0) {
+    const other = m.names[name];
+    if (other.len === length) {
+      let i: u64 = 0;
+      while (i < length && s[pos + i] === s[other.pos + i]) {
+        i++;
+      }
+      if (i === length) {
+        return name;
+      }
+    }
+    name = other.same;
+  }
+  return 0;
+}
+
+// The number of a name, given its text, or 0 if there is no such name.
+export function knownText(m: Compiler, s: ref readonly u8[], pos: u64, length: u64): u64 {
+  return findText(m, s, pos, length, hashOf(s, pos, length));
+}
+
+// The number of a name, given its text.
+export function intern(
+  ref m: Compiler,
+  s: ref readonly u8[],
+  pos: u64,
+  length: u64,
+): u64 throws Limit {
+  const hash: u64 = hashOf(s, pos, length);
+  const known: u64 = findText(m, s, pos, length, hash);
+  if (known !== 0) {
+    return known;
+  }
+  const name: u64 = u64(m.names.length);
+  if (name >= MAX_NAMES) {
+    try limit(ref m, LIMIT_NAMES);
+  }
+  const added = blankName();
+  added.pos = pos;
+  added.len = length;
+  added.same = m.numbers.get(hash) ?? 0;
+  m.names.push(added);
+  m.numbers.set(hash, name);
+  return name;
+}
+
+// Numbers the known names, whose text is at the start of s.
+export function internWords(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
+  let start: u64 = 0;
+  for (let i: u64 = 0; i < u64(WORDS.length); i++) {
+    if (s[i] === 32) {
+      try intern(ref m, s, start, i - start);
+      start = i + 1;
+    }
+  }
+}
+
+export function isDigit(c: u8): boolean {
+  return c >= 48 && c <= 57;
+}
+
+export function startsName(c: u8): boolean {
+  return (c >= 97 && c <= 122) || (c >= 65 && c <= 90) || c === 95 || c === 36;
+}
+
+export function continuesName(c: u8): boolean {
+  return startsName(c) || isDigit(c);
+}
+
+// The value of a hexadecimal digit, or 16.
+export function hexDigit(c: u8): u64 {
+  if (isDigit(c)) {
+    return u64(c - 48);
+  }
+  const lower: u8 = c | 0x20;
+  if (lower >= 97 && lower <= 102) {
+    return u64(lower - 87);
+  }
+  return 16;
+}
+
+// An upper limit for the number of tokens, to reserve memory.
+export function countTokens(s: ref readonly u8[], from: u64, end: u64): u64 {
+  let count: u64 = 2;
+  let inside: boolean = false; // in a name or number
+  for (let i: u64 = from; i < end; i++) {
+    const part: boolean = continuesName(s[i]);
+    if (s[i] !== 32 && s[i] !== 9 && s[i] !== 10 && !(part && inside)) { // each control character is a token, a wrong one
+      count++;
+    }
+    inside = part;
+  }
+  return count;
+}
+
+// The first argument of the text is the first character of the token.
+function badToken(ref m: Compiler, token: u64, text: string): void {
+  const at: u64 = m.tokens[token].at;
+  const pos: u64 = m.tokens[token].pos;
+  describe(ref m, 101, at, text, pos, 1, 0);
+  keepRejection(ref m);
+}
+
+// The end of what follows a wrong number without a space.
+function afterNumber(s: ref readonly u8[], from: u64): u64 {
+  let pos: u64 = from;
+  while (continuesName(s[pos]) || (s[pos] === 46 && isDigit(s[pos + 1]))) {
+    pos++;
+  }
+  return pos;
+}
+
+// The same, for one whose value nobody knows. It counts as 1.
+function endNumber(ref m: Compiler, s: ref readonly u8[], token: u64, from: u64): u64 {
+  const one: u64 = bitsOf(1.0);
+  m.tokens[token].value = m.tokens[token].kind === K_FLOAT ? one : 1;
+  m.tokens[token].f64 = one;
+  m.tokens[token].flag = 0;
+  return afterNumber(s, from);
+}
+
+// The end of characters that mean nothing: all until the next that does. A text between single
+// quotes counts as one of them.
+function afterBad(s: ref readonly u8[], from: u64, end: u64): u64 {
+  let pos: u64 = from + 1;
+  if (s[from] === 39) {
+    while (pos < end && s[pos] !== 39 && s[pos] !== 10 && s[pos] !== 13) {
+      pos++;
+    }
+    return s[pos] === 39 ? pos + 1 : from + 1;
+  }
+  while (
+    pos < end && (s[pos] === s[from] || s[pos] > 126 || (s[from] > 126 && continuesName(s[pos])))
+  ) {
+    pos++;
+  }
+  return pos;
+}
+
+// The tokens of a file go from this one on. Returns the one that ends it.
+export function lex(
+  ref m: Compiler,
+  s: ref u8[],
+  from: u64,
+  end: u64,
+  first: u64,
+  file: u64,
+  firstLine: u64,
+): u64 throws Limit {
+  m.templates = 0;
+  let token: u64 = first;
+  let pos: u64 = from;
+  let line: u64 = firstLine;
+  let lineStart: u64 = from;
+  while (true) {
+    const c: u8 = s[pos];
+    if (c === 32 || c === 9 || (c === 13 && s[pos + 1] === 10)) {
+      pos++;
+      continue;
+    }
+    if (c === 10) {
+      pos++;
+      line++;
+      lineStart = pos;
+      continue;
+    }
+    m.tokens[token].at = file << FILE_SHIFT | line << LINE_SHIFT | (pos - lineStart + 1);
+    m.tokens[token].pos = pos;
+    if (pos >= end) {
+      break;
+    }
+    if (c === 47 && s[pos + 1] === 47) {
+      while (pos < end && s[pos] !== 10) {
+        pos++;
+      }
+      continue;
+    }
+    if (c === 47 && s[pos + 1] === 42) {
+      pos += 2;
+      while (pos < end && !(s[pos] === 42 && s[pos + 1] === 47)) {
+        if (s[pos] === 10) {
+          line++;
+          lineStart = pos + 1;
+        }
+        pos++;
+      }
+      if (pos >= end) {
+        badToken(ref m, token, "this comment does not end");
+        m.modules[file].broken = m.tokens[token].at;
+        continue;
+      }
+      pos += 2;
+      continue;
+    }
+    if (startsName(c) || (c === 35 && (m.inLibrary || m.internal))) {
+      const start: u64 = pos;
+      pos++;
+      while (continuesName(s[pos])) {
+        pos++;
+      }
+      const name: u64 = try intern(ref m, s, start, pos - start);
+      m.tokens[token].value = name;
+      m.tokens[token].f64 = name;
+      m.tokens[token].kind = name <= LAST_WORD ? KEYWORD + name : K_NAME;
+    } else if (isDigit(c)) {
+      pos = try lexNumber(ref m, s, token, pos);
+    } else if (c === 34) {
+      pos = lexText(ref m, ref s, token, pos + 1, end, K_STRING);
+    } else if (c === 96 || (c === 125 && closesHole(m))) {
+      if (c === 96) {
+        if (m.templates >= MAX_TEMPLATES) {
+          try limit(ref m, LIMIT_TEMPLATES);
+        }
+        m.templates += 1;
+        m.braces[m.templates - 1] = 0;
+      }
+      const start: u64 = pos;
+      pos = lexText(ref m, ref s, token, pos + 1, end, c === 96 ? K_HEAD : K_MIDDLE);
+      if (m.tokens[token].kind === K_BAD) {
+        m.modules[file].broken = m.tokens[token].at;
+      }
+      for (let i: u64 = start; i < pos; i++) { // a template may have many lines
+        if (s[i] === 10) {
+          line++;
+          lineStart = i + 1;
+        }
+      }
+    } else {
+      const found: u64 = punctuation(c, s[pos + 1], s[pos + 2]);
+      if (found === 0) {
+        badToken(
+          ref m,
+          token,
+          c < 32 || c > 126
+            ? "only strings and comments may have characters outside ASCII, or control characters"
+            : "%1s is not a symbol of the language",
+        );
+        m.tokens[token].kind = K_BAD;
+        pos = afterBad(s, pos, end);
+        m.tokens[token].len = pos - m.tokens[token].pos;
+        token += 1;
+        continue;
+      }
+      m.tokens[token].kind = found & 0xff;
+      if (m.templates > 0) {
+        if (c === 123) {
+          m.braces[m.templates - 1] += 1;
+        } else if (c === 125) {
+          m.braces[m.templates - 1] -= 1;
+        }
+      }
+      pos += found >> 8;
+    }
+    m.tokens[token].len = pos - m.tokens[token].pos;
+    token += 1;
+  }
+  m.tokens[token].kind = K_END;
+  return token;
+}
+
+// The kind of the longest token that starts with these characters, plus its length << 8.
+// 0 if there is none.
+function punctuation(a: u8, b: u8, c: u8): u64 {
+  const equals: boolean = b === 61;
+  if (a === 40) {
+    return 0x100 | P_LPAREN;
+  }
+  if (a === 41) {
+    return 0x100 | P_RPAREN;
+  }
+  if (a === 59) {
+    return 0x100 | P_SEMICOLON;
+  }
+  if (a === 58) {
+    return 0x100 | P_COLON;
+  }
+  if (a === 44) {
+    return 0x100 | P_COMMA;
+  }
+  if (a === 46) {
+    return b === 46 && c === 46 ? 0x300 | P_SPREAD : 0x100 | P_DOT;
+  }
+  if (a === 91) {
+    return 0x100 | P_LBRACKET;
+  }
+  if (a === 93) {
+    return 0x100 | P_RBRACKET;
+  }
+  if (a === 123) {
+    return 0x100 | P_LBRACE;
+  }
+  if (a === 125) {
+    return 0x100 | P_RBRACE;
+  }
+  if (a === 63) {
+    return b === 63 ? 0x200 | P_COALESCE
+      : b === 46 && !isDigit(c) ? 0x200 | P_CHAIN
+      : 0x100 | P_QUESTION;
+  }
+  if (a === 126) {
+    return 0x100 | P_TILDE;
+  }
+  if (a === 61) {
+    return b === 62 ? 0x200 | P_ARROW : equals && c === 61 ? 0x300 | P_EQ : 0x100 | P_ASSIGN;
+  }
+  if (a === 33) {
+    return equals && c === 61 ? 0x300 | P_NE : 0x100 | P_NOT;
+  }
+  if (a === 43) {
+    return b === 43 ? 0x200 | P_INC : equals ? 0x200 | P_ASSIGN_ADD : 0x100 | P_PLUS;
+  }
+  if (a === 45) {
+    return b === 45 ? 0x200 | P_DEC : equals ? 0x200 | P_ASSIGN_SUB : 0x100 | P_MINUS;
+  }
+  if (a === 42) {
+    return equals ? 0x200 | P_ASSIGN_MUL : 0x100 | P_STAR;
+  }
+  if (a === 47) {
+    return equals ? 0x200 | P_ASSIGN_DIV : 0x100 | P_SLASH;
+  }
+  if (a === 37) {
+    return equals ? 0x200 | P_ASSIGN_MOD : 0x100 | P_PERCENT;
+  }
+  if (a === 94) {
+    return equals ? 0x200 | P_ASSIGN_XOR : 0x100 | P_CARET;
+  }
+  if (a === 38) {
+    return b === 38 ? 0x200 | P_ANDAND : equals ? 0x200 | P_ASSIGN_AND : 0x100 | P_AMP;
+  }
+  if (a === 124) {
+    return b === 124 ? 0x200 | P_OROR : equals ? 0x200 | P_ASSIGN_OR : 0x100 | P_BAR;
+  }
+  if (a === 60) {
+    if (b === 60) {
+      return c === 61 ? 0x300 | P_ASSIGN_SHL : 0x200 | P_SHL;
+    }
+    return equals ? 0x200 | P_LE : 0x100 | P_LT;
+  }
+  if (a === 62) {
+    if (b === 62) {
+      return c === 61 ? 0x300 | P_ASSIGN_SHR : 0x200 | P_SHR;
+    }
+    return equals ? 0x200 | P_GE : 0x100 | P_GT;
+  }
+  return 0;
+}
+
+// A closing brace here ends an expression inside a template.
+function closesHole(m: Compiler): boolean {
+  return m.templates > 0 && m.braces[m.templates - 1] === 0;
+}
+
+// The quote at this position ends a string that began on the line before, which was told.
+function continuesText(m: Compiler, s: ref readonly u8[], at: u64): boolean {
+  const count: usize = m.rejections.length;
+  if (count === 0) {
+    return false;
+  }
+  const last = m.rejections[count - 1];
+  return last.code === 101
+    && fileOf(last.at) === fileOf(at)
+    && lineOf(last.at) + 1 === lineOf(at)
+    && s[last.arguments[0]] === 34;
+}
+
+// Reads a string, or the part of a template up to its next expression or its end, and returns
+// the position after it. The decoded text goes to the end of s. Kind is K_STRING, K_HEAD for
+// the start of a template or K_MIDDLE for what follows an expression.
+function lexText(ref m: Compiler, s: ref u8[], token: u64, start: u64, end: u64, kind: u64): u64 {
+  const template: boolean = kind !== K_STRING;
+  let pos: u64 = start;
+  let to: u64 = m.textEnd;
+  let hole: boolean = false;
+  m.tokens[token].value = to;
+  while (s[pos] !== (template ? 96 : 34)) {
+    let c: u8 = s[pos];
+    if (pos >= end || (!template && (c === 10 || c === 13))) {
+      if (template || !continuesText(m, s, m.tokens[token].at)) {
+        badToken(
+          ref m,
+          token,
+          template ? "this template does not end" : "this string does not end on its line",
+        );
+      }
+      m.tokens[token].kind = K_BAD;
+      m.templates = 0; // what comes after the string can close nothing
+      return pos;
+    }
+    if (template && c === 36 && s[pos + 1] === 123) {
+      hole = true;
+      pos++;
+      break;
+    }
+    pos++;
+    if (template && c === 13 && s[pos] === 10) {
+      continue; // a line ends in LF, whatever the file has
+    }
+    if (c === 92) {
+      c = s[pos];
+      pos++;
+      if (c === 110) {
+        c = 10;
+      } else if (c === 114) {
+        c = 13;
+      } else if (c === 116) {
+        c = 9;
+      } else if (c === 48) {
+        c = 0;
+      } else if (c === 120) {
+        const high: u64 = hexDigit(s[pos]);
+        const low: u64 = hexDigit(s[pos + 1]);
+        if (high > 15 || low > 15) {
+          badToken(ref m, token, "`\\x` needs two hexadecimal digits");
+        } else {
+          c = u8(high * 16 + low);
+          pos += 2;
+        }
+      } else if (c !== 92 && c !== 34 && (!template || (c !== 96 && c !== 36))) {
+        badToken(
+          ref m,
+          token,
+          template
+            ? "a template only accepts the escapes `\\n`, `\\r`, `\\t`, `\\0`, `\\x41`, `\\\\`, `\\\"`, `\\$` and one for the backquote"
+            : "a string only accepts the escapes `\\n`, `\\r`, `\\t`, `\\0`, `\\x41`, `\\\\` and `\\\"`",
+        );
+      }
+    }
+    s[to] = c;
+    to++;
+  }
+  m.tokens[token].f64 = to - m.tokens[token].value;
+  m.tokens[token].flag = u64(s[m.tokens[token].value]);
+  m.textEnd = to + 1; // text may be empty, and its first byte is always read
+  if (template && !hole) {
+    m.templates -= 1;
+  }
+  m.tokens[token].kind = !template ? K_STRING : hole ? kind : kind === K_HEAD ? K_TEXT : K_TAIL;
+  return pos + 1;
+}
+
+// Reads the number that starts at pos and returns the position after it.
+function lexNumber(
+  ref m: Compiler,
+  s: ref readonly u8[],
+  token: u64,
+  start: u64,
+): u64 throws Limit {
+  let pos: u64 = start;
+  let value: u64 = 0;
+  m.tokens[token].kind = K_INT;
+  if (s[pos] === 48 && s[pos + 1] === 120) {
+    pos += 2;
+    if (hexDigit(s[pos]) > 15) {
+      badToken(ref m, token, "`0x` needs a hexadecimal digit");
+      return endNumber(ref m, s, token, pos);
+    }
+    let dropped: u64 = 0; // bits after the first 61 to 64, for f64
+    while (hexDigit(s[pos]) < 16) {
+      const digit: u64 = hexDigit(s[pos]);
+      if (value >> 60 !== 0) {
+        m.tokens[token].flag = 1;
+        dropped += 4;
+        value = value | (digit !== 0 ? 1 : 0); // the last bit tells if any of them is 1, which decides a tie
+      } else {
+        value = (value << 4) | digit;
+      }
+      pos++;
+      if (s[pos] === 95) {
+        pos++;
+        if (hexDigit(s[pos]) > 15) {
+          badToken(ref m, token, "`_` must be between two digits");
+          return endNumber(ref m, s, token, pos);
+        }
+      }
+    }
+    m.tokens[token].value = value;
+    const nearest: u64 = bitsOf(f64(value));
+    const infinity: u64 = 0x7ff0000000000000;
+    m.tokens[token].f64 = dropped > 1023 || (nearest >> 52) + dropped >= 0x7ff
+      ? infinity
+      : nearest + (dropped << 52);
+    if (continuesName(s[pos])) {
+      badToken(ref m, token, "a number cannot end in a letter or `_`");
+      pos = afterNumber(s, pos);
+    }
+    return pos;
+  }
+  if (s[pos] === 48 && (isDigit(s[pos + 1]) || s[pos + 1] === 95)) {
+    badToken(ref m, token, "a number cannot start with 0, except 0 itself");
+    return endNumber(ref m, s, token, pos);
+  }
+
+  let count: u64 = 0; // significant digits
+  let exponent: i64 = 0;
+  let fraction: boolean = false;
+  while (true) {
+    const c: u8 = s[pos];
+    if (c === 95) {
+      if (!isDigit(s[pos - 1]) || !isDigit(s[pos + 1])) {
+        badToken(ref m, token, "`_` must be between two digits");
+        return endNumber(ref m, s, token, pos);
+      }
+      pos++;
+      continue;
+    }
+    if (c === 46 && !fraction) {
+      if (!isDigit(s[pos + 1])) {
+        badToken(ref m, token, "a digit must come after the decimal point");
+        m.tokens[token].kind = K_FLOAT;
+        return endNumber(ref m, s, token, pos + 1);
+      }
+      pos++;
+      fraction = true;
+      m.tokens[token].kind = K_FLOAT;
+      continue;
+    }
+    if (!isDigit(c)) {
+      break;
+    }
+    pos++;
+    if (fraction) {
+      exponent--;
+    }
+    const digit: u64 = u64(c - 48);
+    if (count === 0 && digit === 0) {
+      continue;
+    }
+    if (count >= MAX_DIGITS) {
+      try limit(ref m, LIMIT_DIGITS);
+    }
+    m.digits[count] = digit;
+    count++;
+    if (value > (0xffffffffffffffff - digit) / 10) {
+      m.tokens[token].flag = 1;
+    } else {
+      value = value * 10 + digit;
+    }
+  }
+  if ((s[pos] | 0x20) === 101) {
+    m.tokens[token].kind = K_FLOAT;
+    pos++;
+    const negative: boolean = s[pos] === 45;
+    if (negative || s[pos] === 43) {
+      pos++;
+    }
+    if (!isDigit(s[pos])) {
+      badToken(ref m, token, "an exponent needs a digit");
+      return endNumber(ref m, s, token, pos);
+    }
+    let power: i64 = 0;
+    while (isDigit(s[pos])) {
+      if (power < 0x100000000000000) { // more than any program can have in digits
+        power = power * 10 + i64(s[pos] - 48);
+      }
+      pos++;
+    }
+    exponent += negative ? -power : power;
+  }
+  if (continuesName(s[pos])) {
+    badToken(ref m, token, "a number cannot end in a letter or `_`");
+    pos = afterNumber(s, pos);
+  }
+  m.tokens[token].value = value;
+  if (m.tokens[token].kind === K_INT && m.tokens[token].flag === 0) {
+    m.tokens[token].f64 = bitsOf(f64(value));
+    return pos;
+  }
+  const result: u64 = try decimalToF64(ref m, count, exponent);
+  m.tokens[token].f64 = result;
+  if (m.tokens[token].kind === K_FLOAT) {
+    m.tokens[token].value = result;
+  }
+  return pos;
+}
+
+// ---------------------------------------------------------------- decimal to f64
+// Exact arithmetic with integers of BIG_SIZE limbs of 32 bits, least significant first.
+
+export const BIG_SIZE: u64 = 48;
+
+function bigMultiply(ref a: u64[], by: u64): void {
+  let carry: u64 = 0;
+  for (let i: u64 = 0; i < BIG_SIZE; i++) {
+    const next: u64 = a[i] * by + carry;
+    a[i] = next & 0xffffffff;
+    carry = next >> 32;
+  }
+}
+
+function bigShiftLeft(ref a: u64[], bits: u64): void {
+  for (let left: u64 = bits; left > 0; left -= left < 31 ? left : 31) {
+    bigMultiply(ref a, left < 31 ? 1 << left : 0x80000000);
+  }
+}
+
+function bigLess(a: u64[], b: u64[]): boolean {
+  for (let i: u64 = BIG_SIZE; i > 0; i--) {
+    if (a[i - 1] !== b[i - 1]) {
+      return a[i - 1] < b[i - 1];
+    }
+  }
+  return false;
+}
+
+function bigSubtract(ref a: u64[], b: u64[]): void {
+  let borrow: u64 = 0;
+  for (let i: u64 = 0; i < BIG_SIZE; i++) {
+    const next: u64 = (a[i] | 0x100000000) - b[i] - borrow;
+    a[i] = next & 0xffffffff;
+    borrow = (next >> 32) ^ 1;
+  }
+}
+
+// The number of significant bits.
+function bigBits(a: u64[]): u64 {
+  for (let i: u64 = BIG_SIZE; i > 0; i--) {
+    if (a[i - 1] !== 0) {
+      let bits: u64 = 32 * (i - 1);
+      for (let limb: u64 = a[i - 1]; limb !== 0; limb = limb >> 1) {
+        bits++;
+      }
+      return bits;
+    }
+  }
+  return 0;
+}
+
+// The bits of the f64 nearest to the integer in m.digits times 10 to the exponent, ties to
+// even. Infinity if it is too large.
+function decimalToF64(ref m: Compiler, count: u64, exponent: i64): u64 throws Limit {
+  const infinity: u64 = 0x7ff0000000000000;
+  const magnitude: i64 = i64(count) + exponent;
+  if (count === 0 || magnitude < -330) {
+    return 0;
+  }
+  if (magnitude > 310) {
+    return infinity;
+  }
+  // over / under = digits * 10^exponent
+  const over = m.over;
+  const under = m.under;
+  for (let i: u64 = 0; i < BIG_SIZE; i++) { // from the number before
+    over[i] = 0;
+    under[i] = i === 0 ? 1 : 0;
+  }
+  for (let i: u64 = 0; i < count; i++) {
+    bigMultiply(ref over, 10);
+    const digit: u64 = m.digits[i];
+    let limb: u64 = 0;
+    over[limb] += digit;
+    while (over[limb] > 0xffffffff) {
+      over[limb] = over[limb] & 0xffffffff;
+      limb++;
+      over[limb] += 1;
+    }
+  }
+  for (let i: i64 = 0; i < exponent; i++) {
+    bigMultiply(ref over, 10);
+  }
+  for (let i: i64 = exponent; i < 0; i++) {
+    bigMultiply(ref under, 10);
+  }
+  // shift until under <= over < 2 * under
+  let binary: i64 = i64(bigBits(over)) - i64(bigBits(under));
+  if (binary >= 0) {
+    bigShiftLeft(ref under, u64(binary));
+  } else {
+    bigShiftLeft(ref over, u64(-binary));
+  }
+  if (bigLess(over, under)) {
+    binary--;
+    bigShiftLeft(ref over, 1);
+  }
+  let quotient: u64 = 0; // 64 bits, the first is 1
+  for (let i: u64 = 0; i < 64; i++) {
+    quotient = quotient << 1;
+    if (!bigLess(over, under)) {
+      bigSubtract(ref over, under);
+      quotient = quotient | 1;
+    }
+    bigShiftLeft(ref over, 1);
+  }
+  const exact: boolean = bigBits(over) === 0;
+
+  // round to 53 bits, or fewer for subnormal results
+  const kept: i64 = binary >= -1022 ? 53 : binary + 1075;
+  if (kept < 0) {
+    return 0;
+  }
+  const dropped: u64 = quotient << u64(kept);
+  let result: u64 = kept === 0 ? 0 : quotient >> u64(64 - kept);
+  const half: u64 = 0x8000000000000000;
+  if (dropped > half || (dropped === half && (!exact || (result & 1) === 1))) {
+    result++;
+  }
+  if (binary >= -1022) {
+    result += u64(binary + 1022) << 52; // a carry from rounding moves the exponent
+  }
+  return result > infinity ? infinity : result;
+}

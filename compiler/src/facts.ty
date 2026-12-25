@@ -1,0 +1,1139 @@
+import { hasTexts, isPossible } from "./cases.ty";
+import { closeNames, find, openName } from "./check.ty";
+import {
+  arrayType,
+  caseLike,
+  collectionType,
+  isArray,
+  isCollection,
+  isInterface,
+  isLinear,
+  isNullable,
+  isSameType,
+  isUnion,
+  kindOf,
+  limitOf,
+  typeRecord,
+  withoutNull,
+} from "./compound.ty";
+import {
+  E_ARRAY,
+  E_ASSERT,
+  E_CALL,
+  E_CHAIN,
+  E_CHECKED,
+  E_CHOOSE,
+  E_COALESCE,
+  E_FIELD,
+  E_FILLED,
+  E_INDEX,
+  E_INT,
+  E_LET,
+  E_NAME,
+  E_OBJECT,
+  E_POP,
+  E_TRY,
+  FLOW_ASSIGN,
+  FLOW_CHANGE,
+  FLOW_EACH,
+  FLOW_STORE,
+  LIMITED_FIELDS,
+  L_APPEND,
+  L_FILTER,
+  L_FIND_ONE,
+  L_KEY_AT,
+  L_MAP_GET,
+  L_MAP_SET,
+  L_MAP_VALUES,
+  L_REFILL,
+  L_REVERSE,
+  L_SET_ADD,
+  L_SHIFT,
+  L_SLICE_ARRAY,
+  L_SORT_BY,
+  L_SORT_NUMBERS,
+  L_SORT_TEXTS,
+  L_SPLICE,
+  L_VALUE_AT,
+  L_WALK,
+  NONE,
+  RELATED_STORED,
+  SY_LOCAL,
+  S_ASSIGN,
+  S_BLOCK,
+  S_DECLARE,
+  S_EACH,
+  S_GROUP,
+  S_IF,
+  S_LOOP,
+  S_SWITCH,
+  S_TRY,
+  TR_ARRAY,
+  TR_COLLECTION,
+  TR_FUNCTIONAL,
+  TR_INTERFACE,
+  TR_LITERALS,
+  TR_PARAMETER,
+  TR_UNION,
+  TY_MANAGED,
+} from "./defs.ty";
+import { MARK_BOXED } from "./lambda.ty";
+import { Limit, Rejected, rejectNode, relate } from "./memory.ty";
+import { breakFunction, keepRejection } from "./recover.ty";
+import { mendParameter } from "./repair.ty";
+import {
+  Capture,
+  Case,
+  Compiler,
+  FactJoin,
+  Facts,
+  Field,
+  Flow,
+  Func,
+  Node,
+  Symbol,
+  TypeList,
+  blankFacts,
+  blankFlow,
+  blankSymbol,
+  blankTypeList,
+  symbolOf,
+} from "./shapes.ty";
+import { literalOf } from "./types.ty";
+
+// ================================================================ facts about null
+// A fact says that a variable declared T | null is not null here, so its type is T. Each such
+// variable has a number, and m.facts is the set of those of the current path. A variable of a
+// union or type of literals has one more for each case, which says that it is not that case. After an
+// expression, m.yes and m.no are the facts when it is true and when it is false.
+//
+// A set is a binary tree that never changes once made, so sets share their parts and keeping one
+// is keeping its address. A leaf has 64 facts, one in each bit, and a node above has the two
+// halves of its facts. All trees have the same height, given by m.factTop: how many leaves are
+// under each half of the first node. An empty tree or part is zero.
+
+const FACTS_BOTH: u64 = 0; // the facts of a that b has too
+const FACTS_WITHOUT: u64 = 1; // those that b does not have
+const FACTS_EITHER: u64 = 2; // those of a and those of b
+
+// Every variable has a node, so there are fewer facts than nodes.
+export function measureFacts(ref m: Compiler): void {
+  const most: u64 = u64(m.tokens.length) * (m.mostCases + 1);
+  m.factTop = 1;
+  while (m.factTop * 128 <= most) {
+    m.factTop *= 2;
+  }
+}
+
+export function holds(m: Compiler, facts: Facts | null, fact: u64): boolean {
+  let at: Facts | null = facts;
+  for (let half: u64 = m.factTop; half !== 0 && at !== null; half = half >> 1) {
+    at = ((fact >> 6) & half) !== 0 ? at.second : at.first;
+  }
+  return at !== null && ((at.bits >> (fact & 63)) & 1) !== 0;
+}
+
+export function withFact(
+  ref m: Compiler,
+  facts: Facts | null,
+  fact: u64,
+): Facts | null throws Limit {
+  if (fact === 0 || holds(m, facts, fact)) {
+    return facts;
+  }
+  return try withBits(ref m, facts, fact, 1 << (fact & 63));
+}
+
+// Adds these bits of the leaf where the fact is.
+function withBits(ref m: Compiler, facts: Facts | null, fact: u64, bits: u64): Facts throws Limit {
+  const half: u64 = m.factTop;
+  return try withLeaf(ref m, facts, fact >> 6, bits, half);
+}
+
+// The half is that of this part, and zero for a leaf.
+function withLeaf(
+  ref m: Compiler,
+  at: Facts | null,
+  place: u64,
+  bits: u64,
+  half: u64,
+): Facts throws Limit {
+  const part = blankFacts();
+  if (at !== null) {
+    part.first = at.first;
+    part.second = at.second;
+    part.bits = at.bits;
+  }
+  if (half === 0) {
+    part.bits = part.bits | bits;
+  } else if ((place & half) !== 0) {
+    const second = part.second;
+    part.second = try withLeaf(ref m, second, place, bits, half >> 1);
+  } else {
+    const first = part.first;
+    part.first = try withLeaf(ref m, first, place, bits, half >> 1);
+  }
+  return part;
+}
+
+// The half is that of these parts, and zero for leaves. What the two sets share is not visited.
+function combined(
+  ref m: Compiler,
+  a: Facts | null,
+  b: Facts | null,
+  half: u64,
+  how: u64,
+): Facts | null throws Limit {
+  if (a === b) {
+    return how === FACTS_WITHOUT ? null : a;
+  }
+  if (a === null) {
+    return how === FACTS_EITHER ? b : null;
+  }
+  if (b === null) {
+    return how === FACTS_BOTH ? null : a;
+  }
+  if (half === 0) {
+    const x: u64 = a.bits;
+    const y: u64 = b.bits;
+    const facts: u64 = how === FACTS_BOTH ? x & y : how === FACTS_EITHER ? x | y : x & ~y;
+    if (facts === 0 || facts === x) {
+      return facts === 0 ? null : a;
+    }
+    const leaf = blankFacts();
+    leaf.bits = facts;
+    return leaf;
+  }
+  const firstA = a.first;
+  const firstB = b.first;
+  const first = try combined(ref m, firstA, firstB, half >> 1, how);
+  const secondA = a.second;
+  const secondB = b.second;
+  const second = try combined(ref m, secondA, secondB, half >> 1, how);
+  if (first === firstA && second === secondA) {
+    return a;
+  }
+  if (first === null && second === null) {
+    return null;
+  }
+  const node = blankFacts();
+  node.first = first;
+  node.second = second;
+  return node;
+}
+
+export function common(
+  ref m: Compiler,
+  a: Facts | null,
+  b: Facts | null,
+): Facts | null throws Limit {
+  const top: u64 = m.factTop;
+  return try combined(ref m, a, b, top, FACTS_BOTH);
+}
+
+export function without(
+  ref m: Compiler,
+  a: Facts | null,
+  b: Facts | null,
+): Facts | null throws Limit {
+  const top: u64 = m.factTop;
+  return try combined(ref m, a, b, top, FACTS_WITHOUT);
+}
+
+export function either(
+  ref m: Compiler,
+  a: Facts | null,
+  b: Facts | null,
+): Facts | null throws Limit {
+  const top: u64 = m.factTop;
+  return try combined(ref m, a, b, top, FACTS_EITHER);
+}
+
+export function outcomes(ref m: Compiler, yes: Facts | null, no: Facts | null): void {
+  m.yes = yes;
+  m.no = no;
+}
+
+// Adds the current path to a join, if it can be reached.
+export function joinFacts(ref m: Compiler, ref join: FactJoin): void throws Limit {
+  if (m.alive) {
+    let facts: Facts | null = m.facts;
+    if (join.any) {
+      const before = join.facts;
+      facts = try common(ref m, before, facts);
+    }
+    join.facts = facts;
+    join.any = true;
+  }
+}
+
+// The path continues with what was joined. After dead code, the facts stay as they are.
+export function endJoin(ref m: Compiler, join: FactJoin): void {
+  m.alive = join.any;
+  if (m.alive) {
+    m.facts = join.facts;
+  }
+}
+
+// The number of a variable that may be null, or 0.
+export function factOf(m: Compiler, symbol: Symbol): u64 {
+  return symbol.kind !== SY_LOCAL ? 0 : symbol.fact;
+}
+
+export function giveFact(ref m: Compiler, ref symbol: Symbol): void throws Limit {
+  const type: u64 = symbol.type;
+  symbol.fact = 0;
+  if (isLinear(type) || symbol.marks === MARK_BOXED) { // others could change it at any time
+    return;
+  }
+  const texts: boolean = hasTexts(m, withoutNull(type));
+  if (texts || isNullable(type)) {
+    symbol.fact = m.factCount + 1;
+    m.factCount += texts ? 1 + typeRecord(m, withoutNull(type)).count : 1;
+    if (m.facts !== null) { // the numbers may have been of variables of a block that ended
+      const facts = m.facts;
+      const all = try rangeOf(ref m, symbol);
+      m.facts = try without(ref m, facts, all);
+    }
+  }
+}
+
+// All the facts of a variable.
+export function rangeOf(ref m: Compiler, symbol: Symbol): Facts | null throws Limit {
+  const first: u64 = factOf(m, symbol);
+  if (first === 0) {
+    return null;
+  }
+  const type: u64 = withoutNull(symbol.type);
+  if (!hasTexts(m, type)) {
+    return try withFact(ref m, null, first);
+  }
+  const end: u64 = first + 1 + typeRecord(m, type).count;
+  let facts: Facts | null = null;
+  let fact: u64 = first;
+  while (fact < end) {
+    const next: u64 = (fact | 63) + 1;
+    const high: u64 = end >= next ? 0xffffffffffffffff : (1 << (end & 63)) - 1;
+    facts = try withBits(ref m, facts, fact, high & ~((1 << (fact & 63)) - 1));
+    fact = next;
+  }
+  return facts;
+}
+
+// The variable has just received this value, or what node 0 stands for, whose type was found.
+export function setFact(
+  ref m: Compiler,
+  symbol: Symbol,
+  value: Node | null,
+  found: u64,
+): void throws Limit {
+  const first: u64 = factOf(m, symbol);
+  if (first === 0) {
+    return;
+  }
+  const facts = m.facts;
+  const type: u64 = withoutNull(symbol.type);
+  let known: Facts | null = isNullable(found) ? null : try withFact(ref m, null, first);
+  if (hasTexts(m, type)) {
+    const record = typeRecord(m, type);
+    const from = value !== null && value.kind === E_NAME ? symbolOf(value) : null;
+    const same: boolean =
+      from !== null
+      && from.kind === SY_LOCAL
+      && isSameType(m, withoutNull(from.type), type)
+      && from.fact !== 0;
+    const text: u64 = value !== null && value.kind === E_INT && record.kind === TR_LITERALS
+      ? value.value
+      : 0;
+    const inner: u64 = withoutNull(found);
+    const only = isUnion(m, type) && isInterface(m, inner) ? caseLike(m, type, inner) : null;
+    let order: u64 = 0;
+    for (let entry: Case | null = record.cases; entry !== null; entry = entry.next) {
+      const possible: boolean = same ? isPossible(m, from!, order)
+        : text !== 0 ? literalOf(m, entry.name) === text
+        : only === null || entry === only;
+      if (!possible) {
+        known = try withFact(ref m, known, first + 1 + order);
+      }
+      order++;
+    }
+  }
+  if (facts !== null) {
+    const all = try rangeOf(ref m, symbol);
+    const rest = try without(ref m, facts, all);
+    m.facts = try either(ref m, rest, known);
+  } else {
+    m.facts = known;
+  }
+}
+
+// The facts of the variables assigned in a statement and in those after it, before the checker
+// has resolved their names.
+export function assigned(ref m: Compiler, first: Node | null): Facts | null throws Limit {
+  let found: Facts | null = null;
+  for (let n: Node | null = first; n !== null; n = n.next) {
+    const kind: u64 = n.kind;
+    const name: u64 = n.value;
+    const a = n.first;
+    const b = n.second;
+    const c = n.third;
+    const d = n.body;
+    if (kind === S_ASSIGN) {
+      if (a!.kind === E_NAME) {
+        const symbol = find(m, a!.value);
+        if (symbol !== null && factOf(m, symbol) !== 0) {
+          const all = try rangeOf(ref m, symbol);
+          found = try either(ref m, found, all);
+        }
+      }
+    } else if (kind === S_DECLARE) {
+      try hide(ref m, name);
+    } else if (kind === S_GROUP) {
+      try assigned(ref m, a);
+    } else if (kind === S_IF) {
+      const yes = try assignedInside(ref m, b);
+      found = try either(ref m, found, yes);
+      const no = try assignedInside(ref m, c);
+      found = try either(ref m, found, no);
+    } else if (kind === S_LOOP || kind === S_EACH) {
+      const scope = m.scope;
+      if (kind === S_LOOP) {
+        const start = try assigned(ref m, a);
+        found = try either(ref m, found, start);
+        const step = try assigned(ref m, c);
+        found = try either(ref m, found, step);
+      } else {
+        try hide(ref m, name);
+        const other: u64 = n.mark;
+        try hide(ref m, other);
+      }
+      const inside = try assignedInside(ref m, d);
+      found = try either(ref m, found, inside);
+      closeNames(ref m, scope);
+    } else if (kind === S_BLOCK) {
+      const inside = try assignedInside(ref m, a);
+      found = try either(ref m, found, inside);
+    } else if (kind === S_TRY || kind === S_SWITCH) {
+      const inside = try assignedInside(ref m, kind === S_TRY ? a : c);
+      found = try either(ref m, found, inside);
+      for (let clause: Node | null = b; clause !== null; clause = clause.next) {
+        const body = clause.second;
+        const more = try assignedInside(ref m, body);
+        found = try either(ref m, found, more);
+      }
+    }
+  }
+  return found;
+}
+
+export function assignedInside(ref m: Compiler, first: Node | null): Facts | null throws Limit {
+  const scope = m.scope;
+  const mask = try assigned(ref m, first);
+  closeNames(ref m, scope);
+  return mask;
+}
+
+// Inside a block, this name is no longer the variable that may be null.
+export function hide(ref m: Compiler, name: u64): void throws Limit {
+  const symbol = name === 0 ? null : find(m, name);
+  if (symbol !== null && factOf(m, symbol) !== 0) {
+    const other = blankSymbol();
+    other.name = name;
+    openName(ref m, ref other);
+  }
+}
+
+// What was assigned in these statements may be null from now on.
+export function forget(ref m: Compiler, first: Node | null): void throws Limit {
+  if (m.facts !== null) {
+    const found = try assignedInside(ref m, first);
+    const facts = m.facts;
+    m.facts = try without(ref m, facts, found);
+  }
+}
+
+// ================================================================ parameters without ref
+// What is reached through a managed parameter without ref cannot be changed, also after it is
+// stored in another object. So each value has a number of levels that can be changed through it:
+// with 0, nothing, and with 1, the object or array itself, but not what it refers to. A variable
+// has the smallest number of all that it receives anywhere in the function. Values and changes
+// are listed as they are found and compared at the end of the function, once for each type of
+// parameter: otherwise, storing a person in one field would forbid a change in all the others.
+
+const ALL_LEVELS: u64 = 0x100000000;
+
+export function flows(
+  ref m: Compiler,
+  kind: u64,
+  value: Node | null,
+  symbol: Symbol | null,
+): void throws Limit {
+  try noteFlow(ref m, kind, value!, symbol, null);
+}
+
+export function stores(ref m: Compiler, value: Node | null, place: Node | null): void throws Limit {
+  try noteFlow(ref m, FLOW_STORE, value!, null, place);
+}
+
+function noteFlow(
+  ref m: Compiler,
+  kind: u64,
+  value: Node,
+  symbol: Symbol | null,
+  place: Node | null,
+): void throws Limit {
+  if (kind === FLOW_CHANGE || canChange(m, value.type)) {
+    const entry = blankFlow();
+    entry.kind = kind;
+    entry.node = value;
+    entry.symbol = symbol;
+    entry.place = place;
+    entry.func = m.func;
+    if (kind === FLOW_CHANGE) {
+      const cases = try possibleTypes(ref m, value);
+      entry.types = cases;
+    }
+    entry.next = m.shields;
+    m.shields = entry;
+  }
+}
+
+// The types that the object may have here: those of the cases still possible, if it is of a union.
+function possibleTypes(ref m: Compiler, n: Node): TypeList | null throws Limit {
+  const type: u64 = withoutNull(n.type);
+  let name: Node = n;
+  while (isSame(m, name)) {
+    name = name.first!;
+  }
+  const symbol = name.kind === E_NAME ? symbolOf(name) : null;
+  const union: boolean = isUnion(m, type);
+  let list: TypeList | null = null;
+  let order: u64 = 0;
+  for (
+    let entry: Case | null = union ? typeRecord(m, type).cases : null;
+    entry !== null;
+    entry = entry.next
+  ) {
+    if (symbol === null || withoutNull(symbol.type) !== type || isPossible(m, symbol, order)) {
+      list = listType(list, entry.type);
+    }
+    order++;
+  }
+  return union ? list : listType(null, type);
+}
+
+function listType(next: TypeList | null, type: u64): TypeList {
+  const link = blankTypeList();
+  link.type = type;
+  link.next = next;
+  return link;
+}
+
+export function changes(ref m: Compiler, n: Node | null): void throws Limit {
+  try flows(ref m, FLOW_CHANGE, n, null);
+}
+
+// Values of this type have parts that a program can change.
+function canChange(m: Compiler, type: u64): boolean {
+  const value: u64 = withoutNull(type);
+  const kind: u64 = isLinear(type) ? NONE : kindOf(m, value);
+  return kind === TR_ARRAY
+    || kind === TR_INTERFACE
+    || kind === TR_UNION
+    || kind === TR_COLLECTION
+    || (kind === TR_PARAMETER && limitOf(m, value) === LIMITED_FIELDS);
+}
+
+export function isReadOnly(m: Compiler, type: u64): boolean {
+  const value: u64 = withoutNull(type);
+  return (isArray(m, value) || isCollection(m, value)) && typeRecord(m, value).isReadonly;
+}
+
+// The methods that return the array itself.
+function returnsArray(name: u64): boolean {
+  return name === L_REVERSE
+    || name === L_REFILL
+    || name === L_SORT_NUMBERS
+    || name === L_SORT_TEXTS
+    || name === L_SORT_BY
+    || name === L_MAP_SET
+    || name === L_SET_ADD
+    || name === L_WALK;
+}
+
+// The methods that return a new array with elements of another.
+function returnsPart(name: u64): boolean {
+  return name === L_SLICE_ARRAY || name === L_FILTER || name === L_SPLICE || name === L_MAP_VALUES;
+}
+
+// The methods that return an element.
+function returnsElement(name: u64): boolean {
+  return name === L_FIND_ONE
+    || name === L_SHIFT
+    || name === L_MAP_GET
+    || name === L_KEY_AT
+    || name === L_VALUE_AT;
+}
+
+// The value is the same as that of its first part.
+function isSame(m: Compiler, n: Node): boolean {
+  const kind: u64 = n.kind;
+  return kind === E_ASSERT || kind === E_TRY || kind === E_CHECKED;
+}
+
+function isStep(m: Compiler, n: Node): boolean {
+  const kind: u64 = n.kind;
+  return kind === E_FIELD || kind === E_INDEX || kind === E_POP;
+}
+
+function smaller(ref m: Compiler, a: Node, b: Node): u64 {
+  const first: u64 = levels(ref m, a);
+  const limiting = m.limiting;
+  const second: u64 = levels(ref m, b);
+  if (first <= second) {
+    m.limiting = limiting;
+    return first;
+  }
+  return second;
+}
+
+// How many levels can be changed through the value, or ALL_LEVELS. If it is not all, m.limiting
+// is the name in the expression that gives the number.
+function levels(ref m: Compiler, n: Node): u64 {
+  if (!canChange(m, n.type)) {
+    return ALL_LEVELS;
+  }
+  const kind: u64 = n.kind;
+  const a = n.first;
+  const b = n.second;
+  if (kind === E_NAME) {
+    const stands = symbolOf(n)!.value;
+    if (stands !== null) {
+      return levels(ref m, stands);
+    }
+    const shield: u64 = symbolOf(n)!.shield;
+    m.limiting = n;
+    return shield === 0 ? ALL_LEVELS : shield - 1;
+  }
+  if (isSame(m, n)) {
+    return levels(ref m, a!);
+  }
+  if (kind === E_CHAIN || kind === E_LET) {
+    return levels(ref m, b!);
+  }
+  if (isStep(m, n)) {
+    const outer: u64 = levels(ref m, a!);
+    return outer === ALL_LEVELS || outer === 0 ? outer : outer - 1;
+  }
+  if (kind === E_COALESCE) {
+    return smaller(ref m, a!, b!);
+  }
+  if (kind === E_CHOOSE) {
+    const c = n.third!;
+    return smaller(ref m, b!, c);
+  }
+  if (kind === E_FILLED) {
+    const inner: u64 = levels(ref m, b!);
+    return inner === ALL_LEVELS ? inner : inner + 1;
+  }
+  if (kind === E_ARRAY || kind === E_OBJECT) {
+    let least: u64 = ALL_LEVELS;
+    let limiting: Node | null = null;
+    for (let part: Node | null = a; part !== null; part = part.next) {
+      const value = part.first!;
+      const inner: u64 = levels(ref m, value);
+      if (inner < least) {
+        least = inner;
+        limiting = m.limiting;
+      }
+    }
+    m.limiting = limiting;
+    return least === ALL_LEVELS ? least : least + 1;
+  }
+  const name: u64 = kind === E_CALL ? n.value : 0;
+  if (returnsElement(name)) {
+    const array = a!.first!;
+    const outer: u64 = levels(ref m, array);
+    return outer === ALL_LEVELS || outer === 0 ? outer : outer - 1;
+  }
+  if (name === L_APPEND) {
+    const array = a!.first!;
+    const more = a!.next!.first!;
+    const first: u64 = levels(ref m, array);
+    const limiting = m.limiting;
+    const other: u64 = levels(ref m, more);
+    const second: u64 = other === 0 ? 1 : other;
+    if (first <= second) {
+      m.limiting = limiting;
+      return first;
+    }
+    return second;
+  }
+  if (returnsPart(name)) { // a new array with the same elements
+    const array = a!.first!;
+    const outer: u64 = levels(ref m, array);
+    return outer === 0 ? 1 : outer;
+  }
+  if (returnsArray(name)) {
+    const array = a!.first!;
+    const outer: u64 = levels(ref m, array);
+    if (name !== L_REFILL && name !== L_MAP_SET) {
+      return outer;
+    }
+    const limiting = m.limiting;
+    const second = a!.next;
+    const value = (((name === L_REFILL ? second : second!.next)!)).first;
+    const inner: u64 = levels(ref m, value!);
+    if (inner === ALL_LEVELS || inner + 1 >= outer) {
+      m.limiting = limiting;
+      return outer;
+    }
+    return inner + 1;
+  }
+  return ALL_LEVELS; // the result of a call
+}
+
+// No more than this number of levels can be changed through the variable from now on.
+function confineVariable(
+  ref m: Compiler,
+  ref symbol: Symbol,
+  most: u64,
+  source: Node | null,
+): boolean {
+  const shield: u64 = symbol.shield;
+  if (most === ALL_LEVELS || (shield !== 0 && shield - 1 <= most)) {
+    return false;
+  }
+  symbol.shield = most + 1;
+  symbol.source = source;
+  return true;
+}
+
+// The same for the variables from which a place is reached. Steps: how many fields and indexes
+// come after this part of the place. What is new here, such as a literal, belongs to nobody
+// until one of them reaches what it was made from.
+function confine(
+  ref m: Compiler,
+  place: Node,
+  most: u64,
+  steps: u64,
+  source: Node | null,
+): boolean {
+  const kind: u64 = place.kind;
+  const a = place.first;
+  const b = place.second;
+  if (kind === E_NAME) {
+    const symbol = symbolOf(place)!;
+    const stands = symbol.value;
+    if (stands !== null) {
+      return confine(ref m, stands, most, steps, source);
+    }
+    return confineVariable(ref m, ref symbol, most, source);
+  }
+  if (isSame(m, place)) {
+    return confine(ref m, a!, most, steps, source);
+  }
+  if (kind === E_CHAIN || kind === E_LET) {
+    return confine(ref m, b!, most, steps, source);
+  }
+  if (isStep(m, place)) {
+    return confine(ref m, a!, most + 1, steps + 1, source);
+  }
+  if (kind === E_CHOOSE || kind === E_COALESCE) {
+    const other = (kind === E_CHOOSE ? place.third : a)!;
+    const first: boolean = confine(ref m, b!, most, steps, source);
+    const second: boolean = confine(ref m, other, most, steps, source);
+    return first || second;
+  }
+  if (kind === E_CALL && (returnsArray(place.value) || (returnsPart(place.value) && steps !== 0))) {
+    const array = a!.first!;
+    return confine(ref m, array, most, steps, source);
+  }
+  if (kind === E_CALL && returnsElement(place.value)) {
+    const array = a!.first!;
+    return confine(ref m, array, most + 1, steps + 1, source);
+  }
+  if (kind === E_CALL && place.value === L_APPEND && steps !== 0) {
+    const array = a!.first!;
+    const more = a!.next!.first!;
+    const first: boolean = confine(ref m, array, most, steps, source);
+    const second: boolean = confine(ref m, more, most, steps, source);
+    return first || second;
+  }
+  if (steps === 0 || most === 0) {
+    return false;
+  }
+  if (kind === E_FILLED) {
+    return confine(ref m, b!, most - 1, steps - 1, source);
+  }
+  let grows: boolean = false;
+  if (kind === E_ARRAY || kind === E_OBJECT) {
+    for (let part: Node | null = a; part !== null; part = part.next) {
+      const value = part.first!;
+      if (canChange(m, value.type) && confine(ref m, value, most - 1, steps - 1, source)) {
+        grows = true;
+      }
+    }
+  }
+  return grows;
+}
+
+// Applies one entry of the list. True if a variable got a smaller number.
+function applyFlow(ref m: Compiler, ref entry: Flow): boolean {
+  const kind: u64 = entry.kind;
+  if (kind === FLOW_CHANGE) {
+    return false;
+  }
+  const value = entry.node!;
+  const found: u64 = levels(ref m, value);
+  const source = m.limiting;
+  if (found === ALL_LEVELS) {
+    return false;
+  }
+  if (kind === FLOW_STORE) {
+    const place = entry.place!;
+    return confine(ref m, place, found + 1, 0, source);
+  }
+  const received: u64 = kind === FLOW_EACH && found > 0 ? found - 1 : found;
+  const symbol = entry.symbol!;
+  return confineVariable(ref m, ref symbol, received, kind === FLOW_ASSIGN ? source : null);
+}
+
+export function checkChanges(ref m: Compiler): void throws Rejected | Limit {
+  let list: Flow | null = null; // in the order of the program, which is the one that needs fewer rounds
+  while (m.shields !== null) {
+    const entry = m.shields!;
+    m.shields = entry.next;
+    entry.next = list;
+    list = entry;
+  }
+  if (m.signatures) {
+    for (let f: Func | null = m.func!.nest; f !== null; f = f.nest) {
+      for (let entry: Capture | null = f.captures; entry !== null; entry = entry.next) {
+        const symbol = entry.symbol!;
+        const type: u64 = symbol.type;
+        if (!entry.altered && canChange(m, type)) {
+          entry.altered = try alters(ref m, ref list, f, ref symbol);
+        }
+      }
+    }
+  }
+  // the first change, in the order of the program, that some parameter does not allow
+  let first: Flow | null = null;
+  let root: u64 = 0;
+  for (let f: Func | null = m.func; f !== null; f = f.nest) { // with the literals inside
+    for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+      const type: u64 = withoutNull(parameter.type);
+      if (canChange(m, type) && !parameter.marked && isFirstOfType(m, parameter, type)) {
+        const found = try compareLevels(ref m, ref list, type, first);
+        if (found !== first) {
+          first = found;
+          root = type;
+        }
+      }
+    }
+  }
+  if (first !== null) {
+    try tellChange(ref m, ref list, root);
+    for (let f: Func | null = m.func; f !== null; f = f.nest) { // and the first of each other type
+      for (
+        let parameter: Symbol | null = f.params;
+        parameter !== null;
+        parameter = parameter.next
+      ) {
+        const type: u64 = withoutNull(parameter.type);
+        if (
+          type !== root
+          && canChange(m, type)
+          && !parameter.marked
+          && isFirstOfType(m, parameter, type)
+        ) {
+          try tellChange(ref m, ref list, type);
+        }
+      }
+    }
+  }
+}
+
+// Tells the first change that the parameters of this type do not allow, if there is one.
+function tellChange(ref m: Compiler, ref list: Flow | null, type: u64): void throws Limit {
+  const found = try compareLevels(ref m, ref list, type, null);
+  if (found === null) {
+    return;
+  }
+  const changed = found.node!;
+  levels(ref m, changed);
+  const limiting = m.limiting!;
+  try {
+    try rejectChange(ref m, limiting);
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        keepRejection(ref m);
+        breakFunction(ref m);
+        break;
+    }
+  }
+}
+
+// 1 if the literal f changes what is reached through this variable from outside, as if it were a
+// parameter without ref: compareLevels has the rule. Only what is written in f counts.
+function alters(
+  ref m: Compiler,
+  ref list: Flow | null,
+  f: Func | null,
+  ref symbol: Symbol,
+): boolean throws Limit {
+  clearShields(ref m, 0);
+  symbol.shield = 1;
+  let grows: boolean = true;
+  while (grows) {
+    grows = false;
+    for (let entry: Flow | null = list; entry !== null; entry = entry.next) {
+      if (isInside(m, entry.func, f) && applyFlow(ref m, ref entry)) {
+        grows = true;
+      }
+    }
+  }
+  const type: u64 = withoutNull(symbol.type);
+  const mark: u64 = try markReached(ref m, type);
+  for (let entry: Flow | null = list; entry !== null; entry = entry.next) {
+    if (isInside(m, entry.func, f) && isForbidden(ref m, entry, mark)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The function is f or a literal written in it.
+function isInside(m: Compiler, inner: Func | null, f: Func | null): boolean {
+  let around: Func | null = inner;
+  while (around !== null && around !== f) {
+    around = around.parent;
+  }
+  return around === f;
+}
+
+// No parameter without ref before this one has the same type.
+function isFirstOfType(m: Compiler, parameter: Symbol | null, type: u64): boolean {
+  for (let f: Func | null = m.func; f !== null; f = f.nest) {
+    for (let other: Symbol | null = f.params; other !== null; other = other.next) {
+      if (other === parameter) {
+        return true;
+      }
+      if (!other.marked && withoutNull(other.type) === type) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+// Only the parameters of this type are read-only, or none if it is 0.
+function clearShields(ref m: Compiler, root: u64): void {
+  for (let f: Func | null = m.func; f !== null; f = f.nest) {
+    for (let symbol: Symbol | null = f.symbols; symbol !== null; symbol = symbol.next) {
+      symbol.shield = 0;
+      symbol.source = null;
+    }
+    for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+      parameter.shield = !parameter.marked && withoutNull(parameter.type) === root ? 1 : 0;
+      parameter.source = null;
+    }
+  }
+}
+
+// Compares the list as if only the parameters of this type were read-only. An object of a type
+// that is not reached from this one cannot be part of them, so changing it is always allowed.
+// Returns the first change before the one at end that is not allowed, or end.
+function compareLevels(
+  ref m: Compiler,
+  ref list: Flow | null,
+  root: u64,
+  end: Flow | null,
+): Flow | null throws Limit {
+  clearShields(ref m, root);
+  let grows: boolean = true;
+  while (grows) {
+    grows = false;
+    for (let entry: Flow | null = list; entry !== null; entry = entry.next) {
+      if (applyFlow(ref m, ref entry)) {
+        grows = true;
+      }
+    }
+  }
+  const mark: u64 = try markReached(ref m, root);
+  for (let entry: Flow | null = list; entry !== end; entry = entry!.next) {
+    if (isForbidden(ref m, entry!, mark)) {
+      return entry;
+    }
+  }
+  return end;
+}
+
+// This entry changes something read-only, and one of the types that it may have has the mark.
+function isForbidden(ref m: Compiler, entry: Flow, mark: u64): boolean {
+  if (entry.kind !== FLOW_CHANGE || levels(ref m, entry.node!) !== 0) {
+    return false;
+  }
+  let link: TypeList | null = entry.types;
+  while (link !== null && !isReached(m, link.type, mark)) {
+    link = link.next;
+  }
+  return link !== null;
+}
+
+// The type has the mark, or one that differs only in what its functions may do has it: both can
+// be of the same object. It is not a union: those are compared by their cases.
+function isReached(m: Compiler, type: u64, mark: u64): boolean {
+  if (typeRecord(m, type).reached === mark) {
+    return true;
+  }
+  if (!holdsFunction(m, type)) {
+    return false;
+  }
+  for (let i: u64 = u64(m.types.length) - 1; i > 0; i--) {
+    const other: u64 = i * TY_MANAGED;
+    if (
+      typeRecord(m, other).reached === mark
+      && (
+        isSameType(m, type, other)
+        || (isInterface(m, type) && isUnion(m, other) && caseLike(m, other, type) !== null)
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The type is made with one of a function.
+function holdsFunction(m: Compiler, type: u64): boolean {
+  const kind: u64 = kindOf(m, withoutNull(type));
+  if (kind === NONE || kind === TR_FUNCTIONAL) {
+    return kind === TR_FUNCTIONAL;
+  }
+  const record = typeRecord(m, withoutNull(type));
+  if (kind === TR_ARRAY || kind === TR_COLLECTION) {
+    const inner: u64 = kind === TR_ARRAY ? record.element : record.values;
+    return inner !== 0 && holdsFunction(m, inner);
+  }
+  const union = record.template === 0 ? record.unions : null; // of a case written in it
+  const whole = union === null ? record : typeRecord(m, union.type);
+  let link: TypeList | null = whole.arguments;
+  while (link !== null && !holdsFunction(m, link.type)) {
+    link = link.next;
+  }
+  return link !== null;
+}
+
+// Gives a new mark to the types that this one reaches. Returns it.
+function markReached(ref m: Compiler, root: u64): u64 throws Limit {
+  const mark: u64 = m.reach + 1;
+  m.reach = mark;
+  try reachTypes(ref m, root, mark);
+  return mark;
+}
+
+// Marks the types of all objects and arrays that a value of this type can refer to, with itself. A
+// case does not reach the unions that have it, or declaring one would change the rest of the program.
+function reachTypes(ref m: Compiler, root: u64, mark: u64): void throws Limit {
+  let pending: TypeList | null = null;
+  let type: u64 = root;
+  while (type !== 0) {
+    const record = typeRecord(m, type);
+    if (record.kind === TR_ARRAY) {
+      const inner: u64 = record.element;
+      if (record.isReadonly) { // the same array may also be known as one that can change
+        const other: u64 = try arrayType(ref m, inner, false);
+        typeRecord(m, other).reached = mark;
+      }
+      pending = try reachType(ref m, inner, mark, pending);
+    } else if (record.kind === TR_COLLECTION) {
+      const inner: u64 = record.values;
+      if (record.isReadonly) {
+        const key: u64 = record.element;
+        const other: u64 = try collectionType(ref m, key, inner, false);
+        typeRecord(m, other).reached = mark;
+      }
+      pending = try reachType(ref m, inner, mark, pending);
+    } else if (record.kind === TR_UNION) {
+      for (let entry: Case | null = record.cases; entry !== null; entry = entry.next) {
+        const inner: u64 = entry.type;
+        pending = try reachType(ref m, inner, mark, pending);
+      }
+    } else {
+      for (let field: Field | null = record.fields; field !== null; field = field.next) {
+        const inner: u64 = field.type;
+        pending = try reachType(ref m, inner, mark, pending);
+      }
+    }
+    record.reached = mark;
+    type = 0;
+    if (pending !== null) {
+      type = pending.type;
+      pending = pending.next;
+    }
+  }
+}
+
+// Adds the type to the list of those to visit, unless it was there already.
+function reachType(
+  ref m: Compiler,
+  type: u64,
+  mark: u64,
+  pending: TypeList | null,
+): TypeList | null throws Limit {
+  const inner: u64 = withoutNull(type);
+  if (!canChange(m, inner) || typeRecord(m, inner).reached === mark) {
+    return pending;
+  }
+  typeRecord(m, inner).reached = mark;
+  const next = blankTypeList();
+  next.type = inner;
+  next.next = pending;
+  return next;
+}
+
+// The variable with this name does not allow the change.
+function rejectChange(ref m: Compiler, n: Node): void throws Rejected {
+  const symbol = symbolOf(n)!;
+  const type: u64 = symbol.type;
+  const source = symbol.source;
+  relate(ref m, symbol);
+  if (source !== null) {
+    m.relatedAt = source.at;
+    m.relatedName = source.value;
+    m.related = RELATED_STORED;
+  } else if (symbol.token !== 0 && isReadOnly(m, type)) {
+    try rejectNode(
+      ref m,
+      203,
+      n,
+      "%1n is %2t, a parameter that cannot have `ref`, so what it holds can only be read",
+      type,
+      0,
+    );
+  } else if (symbol.token !== 0) { // a parameter: declare it with ref
+    mendParameter(ref m, symbol.token);
+    try rejectNode(
+      ref m,
+      203,
+      n,
+      "%1n is a parameter without `ref` before its name, so it can only be read",
+      0,
+      0,
+    );
+  }
+  const nothing: boolean = symbol.shield === 1;
+  try rejectNode(
+    ref m,
+    203,
+    n,
+    nothing
+      ? "%1n comes from a parameter without `ref`, so it can only be read"
+      : "%1n holds what comes from a parameter without `ref`, which can only be read",
+    0,
+    0,
+  );
+}

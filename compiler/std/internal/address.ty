@@ -1,0 +1,165 @@
+// Addresses of machines, as text and as the bytes that both systems use: the family, the port, and
+// the 4 bytes of IPv4 or the 16 of IPv6.
+import { textAt, zeros } from "std/internal/bytes";
+
+const FAMILY_4: u8 = 2;
+const SIZE_4: usize = 16;
+const SIZE_6: usize = 28;
+const MAPPED: usize = 12; // an address of IPv6 that is one of IPv4 starts with 10 zeros and two 255
+
+// The 4 or 16 bytes that an address written with numbers is, or null.
+export function numbersOf(text: string): u8[] | null {
+  return text.includes(":") ? sixteenOf(text) : fourOf(text);
+}
+
+function fourOf(text: string): u8[] | null {
+  const parts = text.split(".");
+  if (parts.length !== 4) {
+    return null;
+  }
+  const bytes: u8[] = [];
+  for (const part of parts) {
+    const value = part.length > 3 || (part.length > 1 && part.startsWith("0")) || part.startsWith("-") ? null : parse<u8>(part);
+    if (value === null) {
+      return null;
+    }
+    bytes.push(value);
+  }
+  return bytes;
+}
+
+function sixteenOf(text: string): u8[] | null {
+  const halves = text.split("::");
+  if (halves.length > 2) {
+    return null;
+  }
+  const first = wordsOf(halves[0], halves.length === 1);
+  const second = halves.length === 2 ? wordsOf(halves[1], true) : [];
+  if (first === null || second === null) {
+    return null;
+  }
+  const size = first.length + second.length;
+  if (halves.length === 1 ? size !== 16 : size > 14) {
+    return null;
+  }
+  return [...first, ...zeros(16 - size), ...second];
+}
+
+// The bytes of numbers with a : between them. The last can be an address of IPv4.
+function wordsOf(text: string, isLast: boolean): u8[] | null {
+  const bytes: u8[] = [];
+  if (text === "") {
+    return bytes;
+  }
+  const parts = text.split(":");
+  for (let i: usize = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (isLast && i + 1 === parts.length && part.includes(".")) {
+      const four = fourOf(part);
+      if (four === null) {
+        return null;
+      }
+      bytes.push(four[0]);
+      bytes.push(four[1]);
+      bytes.push(four[2]);
+      bytes.push(four[3]);
+      return bytes;
+    }
+    if (part === "" || part.length > 4) {
+      return null;
+    }
+    let value: u16 = 0;
+    for (let j: usize = 0; j < part.length; j++) {
+      const c = part[j];
+      const digit: u8 = c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : 16;
+      if (digit > 15) {
+        return null;
+      }
+      value = value << 4 | u16(digit);
+    }
+    bytes.push(u8(value >> 8));
+    bytes.push(u8(value & 255));
+  }
+  return bytes;
+}
+
+// What the system takes as an address, which has this number for IPv6.
+export function placeAt(numbers: readonly u8[], port: u16, family6: u8): u8[] {
+  const isFour = numbers.length === 4;
+  const place = zeros(isFour ? SIZE_4 : SIZE_6);
+  place[0] = isFour ? FAMILY_4 : family6;
+  place[2] = u8(port >> 8);
+  place[3] = u8(port & 255);
+  for (let i: usize = 0; i < numbers.length; i++) {
+    place[(isFour ? 4 : 8) + i] = numbers[i];
+  }
+  return place;
+}
+
+export function isFamily4(place: readonly u8[]): boolean {
+  return place[0] === FAMILY_4;
+}
+
+export function sizeOf(place: readonly u8[]): u64 {
+  return isFamily4(place) ? u64(SIZE_4) : u64(SIZE_6);
+}
+
+export function portOf(place: readonly u8[]): u16 {
+  return u16(place[2]) << 8 | u16(place[3]);
+}
+
+// The address without the port. One of IPv4 written as one of IPv6 is shown as what it is.
+export function hostOf(place: readonly u8[]): string {
+  if (isFamily4(place)) {
+    return fourAt(place, 4);
+  }
+  let isMapped: boolean = place[8 + MAPPED - 1] === 255 && place[8 + MAPPED - 2] === 255;
+  for (let i: usize = 0; i < MAPPED - 2; i++) {
+    isMapped = isMapped && place[8 + i] === 0;
+  }
+  return isMapped ? fourAt(place, 8 + MAPPED) : sixteenAt(place, 8);
+}
+
+// Address and port, as in 127.0.0.1:80 and [::1]:80.
+export function shown(place: readonly u8[]): string {
+  const host = hostOf(place);
+  return host.includes(":") ? `[${host}]:${portOf(place)}` : `${host}:${portOf(place)}`;
+}
+
+function fourAt(place: readonly u8[], at: usize): string {
+  return `${place[at]}.${place[at + 1]}.${place[at + 2]}.${place[at + 3]}`;
+}
+
+// As RFC 5952 says: no zeros on the left, and :: for the longest run of zeros, the first if equal.
+function sixteenAt(place: readonly u8[], at: usize): string {
+  const words: u16[] = [];
+  for (let i: usize = 0; i < 16; i += 2) {
+    words.push(u16(place[at + i]) << 8 | u16(place[at + i + 1]));
+  }
+  let from: usize = 8;
+  let longest: usize = 1;
+  for (let i: usize = 0; i < 8; i++) {
+    let end = i;
+    while (end < 8 && words[end] === 0) {
+      end++;
+    }
+    if (end - i > longest) {
+      from = i;
+      longest = end - i;
+    }
+  }
+  const all = words.map((word) => hexOf(word));
+  return from === 8 ? all.join(":") : `${all.slice(0, from).join(":")}::${all.slice(from + longest).join(":")}`;
+}
+
+function hexOf(word: u16): string {
+  const digits = "0123456789abcdef";
+  const bytes: u8[] = [];
+  for (let shift: u16 = 16; shift > 0; shift -= 4) {
+    const digit = word >> (shift - 4) & 15;
+    if (digit !== 0 || bytes.length > 0 || shift === 4) {
+      bytes.push(digits[usize(digit)]);
+    }
+  }
+  return textAt(bytes, 0, bytes.length);
+}

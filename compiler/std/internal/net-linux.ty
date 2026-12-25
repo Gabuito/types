@@ -1,0 +1,436 @@
+// What std/net and std/http ask to Linux. net-windows.ty has the same functions.
+import { numbersOf, placeAt, sizeOf } from "std/internal/address";
+import {
+  addressOf, addressOfText, CLOSED, DENIED, failed, IN_USE, NO_NAME, NOT_YET, NOTHING, OTHER, put32, REFUSED, textAt, TIMED_OUT, UNREACHABLE, word16,
+  word32, zeros,
+} from "std/internal/bytes";
+import { closeHandle, drawBytes, openFile, readFrom, steady } from "std/internal/system";
+
+const CALL_POLL: u64 = 7;
+const CALL_SOCKET: u64 = 41;
+const CALL_CONNECT: u64 = 42;
+const CALL_SEND: u64 = 44; // sendto
+const CALL_RECEIVE: u64 = 45; // recvfrom
+const CALL_SHUTDOWN: u64 = 48;
+const CALL_BIND: u64 = 49;
+const CALL_LISTEN: u64 = 50;
+const CALL_NAME: u64 = 51; // getsockname
+const CALL_SET: u64 = 54; // setsockopt
+const CALL_GET: u64 = 55; // getsockopt
+const CALL_ACCEPT: u64 = 288; // accept4
+
+const INTERRUPTED: u64 = 0xfffffffffffffffc; // -EINTR
+const NO_WAIT: u64 = 0x80800; // SOCK_NONBLOCK and SOCK_CLOEXEC
+const STREAM: u64 = 1;
+const DATAGRAM: u64 = 2;
+const FAMILY_4: u64 = 2;
+const FAMILY_6: u8 = 10;
+const NO_SIGNAL: u64 = 0x4000;
+const WAITING_LINE: u64 = 4096; // the system can have a lower limit
+
+export const TO_READ: u64 = 1; // POLLIN
+export const TO_WRITE: u64 = 4; // POLLOUT
+
+// A result of the system, with a failure of bytes.ty in the place of its errors.
+function answerOf(result: u64): u64 {
+  if (result <= NOTHING - 4095) {
+    return result;
+  }
+  switch (NOTHING - result + 1) {
+    case 11: case 114: case 115:
+      return NOT_YET;
+    case 1: case 13:
+      return DENIED;
+    case 32: case 103: case 104: case 107: case 108:
+      return CLOSED;
+    case 98:
+      return IN_USE;
+    case 100: case 101: case 112: case 113: case 97: case 99:
+      return UNREACHABLE;
+    case 110:
+      return TIMED_OUT;
+    case 111:
+      return REFUSED;
+    default:
+      return OTHER;
+  }
+}
+
+function ask(call: u64, a: u64, b: u64, c: u64, d: u64, e: u64): u64 {
+  while (true) {
+    const result: u64 = #call(call, a, b, c, d, e, 0);
+    if (result !== INTERRUPTED) {
+      return answerOf(result);
+    }
+  }
+}
+
+function setOption(socket: u64, level: u64, option: u64): void {
+  const on: u8[] = [1, 0, 0, 0];
+  ask(CALL_SET, socket, level, option, addressOf(on), 4);
+}
+
+// Waits until one of these can be read or written, or until a moment. False if the moment came.
+export function waitFor(socket: u64, what: u64, deadline: u64): boolean {
+  const entry = zeros(8);
+  while (true) {
+    put32(ref entry, 0, socket);
+    put32(ref entry, 4, what);
+    let ms: u64 = NOTHING;
+    if (deadline !== NOTHING) {
+      const now = steady();
+      if (now >= deadline) {
+        return false;
+      }
+      ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
+    }
+    const count: u64 = #call(CALL_POLL, addressOf(entry), 1, ms, 0, 0, 0);
+    if (count === 1) {
+      return true;
+    }
+  }
+}
+
+// A new socket on the way to being connected to this address.
+export function beginConnection(place: readonly u8[]): u64 {
+  const socket = ask(CALL_SOCKET, u64(place[0]), STREAM | NO_WAIT, 0, 0, 0);
+  if (failed(socket)) {
+    return socket;
+  }
+  setOption(socket, 6, 1); // TCP_NODELAY
+  const result = ask(CALL_CONNECT, socket, addressOf(place.slice(0)), sizeOf(place), 0, 0);
+  if (failed(result) && result !== NOT_YET) {
+    closeHandle(socket);
+    return result;
+  }
+  return socket;
+}
+
+// How that ended, once the socket can be written.
+export function endConnection(socket: u64): u64 {
+  const error = zeros(4);
+  const size: u8[] = [4, 0, 0, 0];
+  const result = ask(CALL_GET, socket, 1, 4, addressOf(error), addressOf(size)); // SO_ERROR
+  const code = word32(error, 0);
+  return failed(result) ? result : code === 0 ? 0 : answerOf(NOTHING - code + 1);
+}
+
+export function openListener(place: readonly u8[]): u64 {
+  const socket = ask(CALL_SOCKET, u64(place[0]), STREAM | NO_WAIT, 0, 0, 0);
+  if (failed(socket)) {
+    return socket;
+  }
+  setOption(socket, 1, 2); // SO_REUSEADDR: only what is left of old connections does not count
+  if (place[0] === FAMILY_6) {
+    const off = zeros(4);
+    ask(CALL_SET, socket, 41, 26, addressOf(off), 4); // IPV6_V6ONLY
+  }
+  let result = ask(CALL_BIND, socket, addressOf(place.slice(0)), sizeOf(place), 0, 0);
+  result = failed(result) ? result : ask(CALL_LISTEN, socket, WAITING_LINE, 0, 0, 0);
+  if (failed(result)) {
+    closeHandle(socket);
+    return result;
+  }
+  return socket;
+}
+
+// The next connection that waits. Its address goes to peer.
+export function takeConnection(listener: u64, ref peer: u8[]): u64 {
+  while (true) {
+    const size: u8[] = [28, 0, 0, 0];
+    const result: u64 = #call(CALL_ACCEPT, listener, addressOf(peer), addressOf(size), NO_WAIT, 0, 0);
+    if (result <= NOTHING - 4095) {
+      setOption(result, 6, 1);
+      return result;
+    }
+    switch (NOTHING - result + 1) {
+      case 4: case 64: case 71: case 92: case 95: case 100: case 101: case 103: case 112: case 113:
+        break; // that connection ended before anyone took it
+      default:
+        return answerOf(result);
+    }
+  }
+}
+
+// The address of this side.
+export function boundTo(socket: u64): u8[] {
+  const place = zeros(28);
+  const size: u8[] = [28, 0, 0, 0];
+  ask(CALL_NAME, socket, addressOf(place), addressOf(size), 0, 0);
+  return place;
+}
+
+export function receive(socket: u64, address: u64, size: u64): u64 {
+  return ask(CALL_RECEIVE, socket, address, size, 0, 0);
+}
+
+export function send(socket: u64, address: u64, size: u64): u64 {
+  return ask(CALL_SEND, socket, address, size, NO_SIGNAL, 0);
+}
+
+export function endSending(socket: u64): u64 {
+  return ask(CALL_SHUTDOWN, socket, 1, 0, 0, 0);
+}
+
+export function closeSocket(socket: u64): void {
+  closeHandle(socket);
+}
+
+// ---------------------------------------------------------------- names
+
+const MOST_SERVERS: usize = 3;
+const TRIES: u32 = 2;
+const PATIENCE: u64 = 5_000_000_000; // nanoseconds, for each server
+const MESSAGE: usize = 4096;
+const TYPE_4: u64 = 1;
+const TYPE_6: u64 = 28;
+
+// Adds the addresses that a name has, with this port, until a moment. The name can be an address.
+export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]): u64 {
+  const numbers = numbersOf(name);
+  if (numbers !== null) {
+    found.push(placeAt(numbers, port, FAMILY_6));
+    return 0;
+  }
+  const wanted = (name.endsWith(".") ? name.slice(0, name.length - 1) : name).toLowerCase();
+  if (!isName(wanted)) {
+    return NO_NAME;
+  }
+  if (wanted === "localhost" || wanted.endsWith(".localhost")) {
+    found.push(placeAt([127, 0, 0, 1], port, FAMILY_6));
+    found.push(placeAt([...zeros(15), 1], port, FAMILY_6));
+    return 0;
+  }
+  for (const words of linesOf("/etc/hosts")) {
+    const one = words.slice(1).some((word) => word.toLowerCase() === wanted) ? numbersOf(words[0]) : null;
+    if (one !== null) {
+      found.push(placeAt(one, port, FAMILY_6));
+    }
+  }
+  if (found.length > 0) {
+    return 0;
+  }
+  const servers: u8[][] = [];
+  let endings: string[] = [];
+  for (const words of linesOf("/etc/resolv.conf")) {
+    if (words[0] === "nameserver" && words.length > 1 && servers.length < MOST_SERVERS) {
+      const one = numbersOf(words[1]);
+      if (one !== null) {
+        servers.push(placeAt(one, 53, FAMILY_6));
+      }
+    } else if (words[0] === "search" || words[0] === "domain") {
+      endings = words.slice(1).filter((ending) => isName(ending.toLowerCase()));
+    }
+  }
+  if (servers.length === 0) {
+    servers.push(placeAt([127, 0, 0, 1], 53, FAMILY_6));
+  }
+  const names = name.endsWith(".") ? [] : endings.map((ending) => `${wanted}.${ending.toLowerCase()}`);
+  const all = wanted.includes(".") ? [wanted, ...names] : [...names, wanted];
+  let result = NO_NAME;
+  for (const one of all) {
+    result = isName(one) ? askServers(one, port, servers, deadline, ref found) : NO_NAME;
+    if (result !== NO_NAME) {
+      return result;
+    }
+  }
+  return result;
+}
+
+// Letters, digits, - and _ in parts of up to 63.
+function isName(name: string): boolean {
+  return name.length <= 253 && name.split(".").every((part) => {
+    for (let i: usize = 0; i < part.length; i++) {
+      const c = part[i];
+      if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45 || c === 95)) {
+        return false;
+      }
+    }
+    return part !== "" && part.length <= 63;
+  });
+}
+
+// The words of each line of a file, without comments. None if it cannot be read.
+function linesOf(path: string): string[][] {
+  const file = openFile(path, 0);
+  const lines: string[][] = [];
+  if (failed(file)) {
+    return lines;
+  }
+  const parts: string[] = [];
+  while (true) {
+    const bytes = zeros(4096);
+    const size = readFrom(file, addressOf(bytes), 4096);
+    if (size === 0 || failed(size)) {
+      break;
+    }
+    parts.push(textAt(bytes, 0, usize(size)));
+  }
+  closeHandle(file);
+  for (const line of parts.join("").split("\n")) {
+    const end = Math.min(line.indexOf("#") ?? line.length, line.indexOf(";") ?? line.length);
+    const words = line.slice(0, end).replaceAll("\t", " ").replaceAll("\r", " ").split(" ").filter((word) => word !== "");
+    if (words.length > 0) {
+      lines.push(words);
+    }
+  }
+  return lines;
+}
+
+// Asks the two kinds of address to each server until one answers.
+function askServers(name: string, port: u16, servers: u8[][], deadline: u64, ref found: u8[][]): u64 {
+  let result = TIMED_OUT;
+  for (let i: u32 = 0; i < TRIES; i++) {
+    for (const server of servers) {
+      const end = Math.min(deadline, steady() + PATIENCE);
+      const first = askServer(name, TYPE_4, port, server, end, ref found);
+      const second = first === 0 || first === NO_NAME ? askServer(name, TYPE_6, port, server, end, ref found) : first;
+      if (found.length > 0) {
+        return 0;
+      }
+      if (first === NO_NAME || second === NO_NAME || (first === 0 && second === 0)) {
+        return NO_NAME;
+      }
+      result = first === 0 ? second : first;
+      if (steady() >= deadline) {
+        return TIMED_OUT;
+      }
+    }
+  }
+  return result;
+}
+
+// 0 if the server answered, even with no address; NO_NAME if there is no such name.
+function askServer(name: string, type: u64, port: u16, server: u8[], deadline: u64, ref found: u8[][]): u64 {
+  const secret = #text(2);
+  if (!drawBytes(secret)) {
+    return OTHER;
+  }
+  const question: u8[] = [secret[0], secret[1], 1, 0, 0, 1, 0, 0, 0, 0, 0, 0]; // recursion, one question
+  for (const part of name.split(".")) {
+    question.push(u8(part.length));
+    for (let i: usize = 0; i < part.length; i++) {
+      question.push(part[i]);
+    }
+  }
+  question.push(0);
+  question.push(0);
+  question.push(u8(type));
+  question.push(0);
+  question.push(1); // IN
+  const answer = zeros(MESSAGE);
+  let size = exchangeDatagram(question, server, deadline, ref answer);
+  if (!failed(size) && (answer[2] & 2) !== 0) { // it did not fit
+    size = exchangeStream(question, server, deadline, ref answer);
+  }
+  return failed(size) ? size : readAnswer(answer, usize(size), question.length, type, port, ref found);
+}
+
+// The answer is to this question, and not something that someone else sent.
+function isAnswer(answer: readonly u8[], size: usize, question: readonly u8[]): boolean {
+  if (size < question.length || (answer[2] & 0x80) === 0 || answer[4] !== 0 || answer[5] !== 1 || answer[0] !== question[0] || answer[1] !== question[1]) {
+    return false;
+  }
+  for (let i: usize = 12; i < question.length; i++) {
+    const c = answer[i];
+    if ((c >= 65 && c <= 90 ? c + 32 : c) !== question[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function exchangeDatagram(question: u8[], server: u8[], deadline: u64, ref answer: u8[]): u64 {
+  const socket = ask(CALL_SOCKET, u64(server[0]), DATAGRAM | NO_WAIT, 0, 0, 0);
+  if (failed(socket)) {
+    return socket;
+  }
+  let result = ask(CALL_CONNECT, socket, addressOf(server), sizeOf(server), 0, 0); // only this server can answer
+  result = failed(result) ? result : send(socket, addressOf(question), u64(question.length));
+  while (!failed(result)) {
+    if (!waitFor(socket, TO_READ, deadline)) {
+      result = TIMED_OUT;
+      break;
+    }
+    result = receive(socket, addressOf(answer), u64(MESSAGE));
+    if (result === NOT_YET) {
+      result = 0;
+    } else if (!failed(result) && isAnswer(answer, usize(result), question)) {
+      break;
+    }
+  }
+  closeHandle(socket);
+  return result;
+}
+
+// The same with a connection, where the size comes before each message.
+function exchangeStream(question: u8[], server: u8[], deadline: u64, ref answer: u8[]): u64 {
+  const socket = beginConnection(server);
+  if (failed(socket)) {
+    return socket;
+  }
+  const sized: u8[] = [u8(question.length >> 8), u8(question.length & 255), ...question];
+  let result: u64 = waitFor(socket, TO_WRITE, deadline) ? endConnection(socket) : TIMED_OUT;
+  result = failed(result) ? result : send(socket, addressOf(sized), u64(sized.length));
+  let came: usize = 0;
+  let wanted: usize = 2;
+  const first = zeros(2);
+  while (!failed(result) && came < wanted) {
+    if (!waitFor(socket, TO_READ, deadline)) {
+      result = TIMED_OUT;
+      break;
+    }
+    result = came < 2 ? receive(socket, addressOf(first) + u64(came), u64(2 - came)) : receive(socket, addressOf(answer) + u64(came - 2), u64(wanted - came));
+    if (result === NOT_YET) {
+      result = 0;
+      continue;
+    }
+    if (result === 0) {
+      result = CLOSED;
+    }
+    if (!failed(result)) {
+      came += usize(result);
+    }
+    if (came === 2 && wanted === 2) {
+      wanted = 2 + Math.min(usize(first[0]) << 8 | usize(first[1]), MESSAGE);
+    }
+  }
+  closeHandle(socket);
+  return failed(result) ? result : isAnswer(answer, wanted - 2, question) ? u64(wanted - 2) : OTHER;
+}
+
+// Adds the addresses of an answer. What is not whole ends it.
+function readAnswer(answer: readonly u8[], size: usize, start: usize, type: u64, port: u16, ref found: u8[][]): u64 {
+  const code = answer[3] & 15;
+  if (code === 3) {
+    return NO_NAME;
+  }
+  if (code !== 0) {
+    return OTHER;
+  }
+  let at = start;
+  for (let i: u64 = highFirst(answer, 6); i > 0; i--) {
+    while (at < size && answer[at] !== 0 && answer[at] < 0xc0) { // the name that it is about
+      at += usize(answer[at]) + 1;
+    }
+    at += at < size && answer[at] >= 0xc0 ? 2 : 1;
+    if (at + 10 > size) {
+      return 0;
+    }
+    const kind = highFirst(answer, at);
+    const length = usize(highFirst(answer, at + 8));
+    at += 10;
+    if (at + length > size) {
+      return 0;
+    }
+    if (kind === type && length === (type === TYPE_4 ? 4 : 16)) {
+      found.push(placeAt(answer.slice(at, at + length), port, FAMILY_6));
+    }
+    at += length;
+  }
+  return 0;
+}
+
+function highFirst(bytes: readonly u8[], at: usize): u64 {
+  return u64(bytes[at]) << 8 | u64(bytes[at + 1]);
+}

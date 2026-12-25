@@ -152,6 +152,13 @@ export const INVALID_PATH: u64 = 0xfffffffffffffff7;
 export const OTHER: u64 = 0xfffffffffffffff8;
 export const TIMED_OUT: u64 = 0xfffffffffffffff9; // these two, only when another program runs
 export const TOO_LONG: u64 = 0xfffffffffffffffa;
+// These, only on the network, where TIMED_OUT, DENIED and OTHER can come too.
+export const NO_NAME: u64 = 0xfffffffffffffffb;
+export const REFUSED: u64 = 0xfffffffffffffffc;
+export const UNREACHABLE: u64 = 0xfffffffffffffffd;
+export const IN_USE: u64 = 0xfffffffffffffffe;
+export const CLOSED: u64 = 0xffffffffffffffff;
+export const NOT_YET: u64 = 0xfffffffffffffff0; // there is nothing to read, or no room to write
 
 export function failed(result: u64): boolean {
   return result >= FAILURES;

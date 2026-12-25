@@ -623,6 +623,12 @@ function resourceMethod(type: u64, name: u64): u64 {
   if (resource === TY_FILE_WRITER) {
     return name === W_WRITE ? L_WRITER_WRITE : name === W_FLUSH ? L_WRITER_FLUSH : name === W_SYNC ? L_WRITER_SYNC : 0;
   }
+  if (resource === TY_LISTENER) {
+    return name === W_ACCEPT ? L_LISTENER_ACCEPT : name === W_PORT ? L_LISTENER_PORT : 0;
+  }
+  if (resource === TY_CONNECTION) {
+    return name === W_READ ? L_CONNECTION_READ : name === W_WRITE ? L_CONNECTION_WRITE : name === W_FINISH ? L_CONNECTION_FINISH : name === W_PEER ? L_CONNECTION_PEER : 0;
+  }
   return 0;
 }
 

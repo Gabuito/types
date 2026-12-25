@@ -1,0 +1,787 @@
+// HTTP/1.1, by RFC 9110 and RFC 9112, and by the stricter way where they leave a choice. A program
+// is only asked about whole requests with nothing wrong.
+import { oneLine } from "std/internal/bytes";
+
+export type Method = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS";
+
+// One field of a request or response.
+export interface Header {
+  readonly name: string;
+  readonly value: string;
+}
+
+// What a client asked for.
+export interface Request {
+  readonly method: Method;
+  readonly path: string; // as it came, without the query: "/users/a%20b"
+  readonly query: string; // without the "?"
+  readonly headers: readonly Header[]; // in the order in which they came, with names in lower case
+  readonly body: string;
+  readonly peer: string; // address and port
+}
+
+// What goes back. The server adds Date, Content-Length and Connection.
+export interface Response {
+  readonly status: u16;
+  readonly headers: readonly Header[];
+  readonly body: string;
+}
+
+// Each limit has the default in its comment, and none can be zero. Times are in milliseconds.
+export interface ServeOptions {
+  readonly targetLimit?: usize; // 8 KiB: 414
+  readonly headerLimit?: usize; // 16 KiB, with up to 100 fields: 431
+  readonly bodyLimit?: usize; // 1 MiB: 413
+  readonly memoryLimit?: usize; // 256 MiB, of all connections: closes those that hold the most
+  readonly connectionLimit?: u32; // 10,000: others wait
+  readonly headerTimeout?: u32; // 10,000: 408
+  readonly bodyTimeout?: u32; // 30,000, and one second more for every 16 KiB: 408
+  readonly idleTimeout?: u32; // 30,000
+  readonly writeTimeout?: u32; // 30,000, and one second more for every 16 KiB
+  readonly stopTimeout?: u32; // 10,000
+}
+
+// What answer can ask to the server that called it: stop ends serve after the answers under way.
+export interface ServerControl {
+  readonly stop: () => void;
+}
+
+// A header that cannot be sent. The reason never has the value in it.
+export class InvalidHeader extends Error {
+  readonly name: string;
+  readonly reason: string;
+}
+
+const MOST_FIELDS: usize = 100;
+const MOST_METHOD: usize = 32;
+const EXTRA_LINE: usize = 64; // of a first line, beyond the target
+const MOST_DIGITS: usize = 16; // of the size of a chunk
+const FIRST_ROOM: usize = 4096;
+
+interface Limits {
+  readonly target: usize;
+  readonly head: usize;
+  readonly body: usize;
+  readonly memory: usize;
+  readonly connections: u32;
+  readonly headTime: u32;
+  readonly bodyTime: u32;
+  readonly idleTime: u32;
+  readonly writeTime: u32;
+  readonly stopTime: u32;
+}
+
+function limitsOf(options: ServeOptions): Limits {
+  const limits: Limits = {
+    target: options.targetLimit ?? 8192, head: options.headerLimit ?? 16384, body: options.bodyLimit ?? 0x100000,
+    memory: options.memoryLimit ?? 0x10000000, connections: options.connectionLimit ?? 10_000, headTime: options.headerTimeout ?? 10_000,
+    bodyTime: options.bodyTimeout ?? 30_000, idleTime: options.idleTimeout ?? 30_000, writeTime: options.writeTimeout ?? 30_000,
+    stopTime: options.stopTimeout ?? 10_000,
+  };
+  if (limits.target === 0 || limits.head === 0 || limits.body === 0 || limits.memory === 0 || limits.connections === 0 || limits.headTime === 0
+    || limits.bodyTime === 0 || limits.idleTime === 0 || limits.writeTime === 0 || limits.stopTime === 0) {
+    #misuse(8);
+  }
+  return limits;
+}
+
+// ---------------------------------------------------------------- what characters are
+
+// 1: part of a token; 2: of a path; 4: of a query; 8: of a value.
+const KINDS: readonly u8[] = [
+  0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+  8, 15, 8, 9, 15, 15, 15, 15, 14, 14, 15, 15, 14, 15, 15, 14, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 14, 14, 8, 14, 8, 12,
+  14, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 14, 12, 14, 13, 15,
+  13, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 15, 12, 15, 12, 15, 0,
+];
+const TOKEN: u8 = 1;
+const PATH: u8 = 2;
+const QUERY: u8 = 4;
+const VALUE: u8 = 8;
+
+function isKind(c: u8, kind: u8): boolean {
+  return c < 128 ? (KINDS[usize(c)] & kind) !== 0 : kind === VALUE;
+}
+
+function isAll(text: string, kind: u8): boolean {
+  for (let i: usize = 0; i < text.length; i++) {
+    if (!isKind(text[i], kind)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// The value of a hexadecimal digit, or 16.
+function digitOf(c: u8): u8 {
+  return c >= 48 && c <= 57 ? c - 48 : c >= 65 && c <= 70 ? c - 55 : c >= 97 && c <= 102 ? c - 87 : 16;
+}
+
+// ---------------------------------------------------------------- reading a request
+
+type Phase = "line" | "head" | "body" | "size" | "chunk" | "gap" | "trailers";
+
+// One connection, as far as the protocol goes. What came is in held, from start to end.
+interface Talk {
+  readonly peer: string;
+  held: string;
+  start: usize;
+  end: usize;
+  seen: usize; // no line ends between start and here
+  phase: Phase;
+  method: Method;
+  isHead: boolean;
+  path: string;
+  query: string;
+  authority: string | null; // of a target that is a whole address
+  isOld: boolean; // HTTP/1.0
+  headers: Header[];
+  used: usize; // bytes of the headers, and of what else counts with them
+  stays: boolean; // the connection goes on after the answer
+  left: u64; // bytes of the body or of the chunk
+  body: string; // with room for more than what came
+  filled: usize;
+}
+
+function newTalk(peer: string): Talk {
+  return {
+    peer, held: "", start: 0, end: 0, seen: 0, phase: "line", method: "GET", isHead: false, path: "", query: "", authority: null, isOld: false,
+    headers: [], used: 0, stays: true, left: 0, body: "", filled: 0,
+  };
+}
+
+// What to do now: 0 is to wait for more, 1 to answer the request, 100 to say that the body can
+// come, and any other the status that refuses the request and ends the connection.
+//
+// What was sent decides it, never how it was cut on the way: each check only looks at bytes up to
+// the first that is wrong or passes a limit.
+const MORE: u16 = 0;
+const WHOLE: u16 = 1;
+const GO_ON: u16 = 100;
+
+function advance(ref t: Talk, limits: Limits): u16 {
+  while (true) {
+    const phase = t.phase;
+    const found: u16 | null = phase === "line" ? readFirst(ref t, limits) : phase === "head" ? readField(ref t, limits, false)
+      : phase === "body" ? takeBody(ref t, WHOLE) : phase === "size" ? readSize(ref t, limits) : phase === "chunk" ? takeBody(ref t, MORE)
+      : phase === "gap" ? passGap(ref t) : readField(ref t, limits, true);
+    if (found !== null) {
+      return found;
+    }
+  }
+}
+
+// Where the LF that ends this line is, or null if it did not come.
+function endOfLine(ref t: Talk): usize | null {
+  const at = t.held.indexOf("\n", Math.max(t.seen, t.start));
+  if (at === null || at >= t.end) {
+    t.seen = t.end;
+    return null;
+  }
+  return at;
+}
+
+function readFirst(ref t: Talk, limits: Limits): u16 | null {
+  const line = endOfLine(ref t);
+  if (line === null && t.end - t.start <= limits.target + EXTRA_LINE) {
+    return MORE;
+  }
+  const end = line ?? t.end;
+  const text = t.held;
+  let at = t.start;
+  while (at < end && isKind(text[at], TOKEN)) {
+    at++;
+    if (at - t.start > MOST_METHOD) {
+      return 501;
+    }
+  }
+  if (at === t.start || at === end || text[at] !== 32) {
+    return 400;
+  }
+  const method = parse<Method>(text.slice(t.start, at));
+  if (method === null) {
+    return 501;
+  }
+  const from = at + 1;
+  let question: usize | null = null;
+  for (at = from; at < end && text[at] !== 32; at++) {
+    const c = text[at];
+    if (at - from >= limits.target) {
+      return 414;
+    }
+    if (c === 63 && question === null) {
+      question = at;
+    } else if (!isKind(c, question === null ? PATH : QUERY)) {
+      return 400;
+    }
+    if (c === 37 && (at + 2 >= end || digitOf(text[at + 1]) > 15 || digitOf(text[at + 2]) > 15 || (text[at + 1] === 48 && text[at + 2] === 48))) {
+      return 400;
+    }
+  }
+  if (at === from || line === null || text[line - 1] !== 13 || line < at + 2) {
+    return 400;
+  }
+  const version = text.slice(at + 1, line - 1);
+  if (version !== "HTTP/1.1" && version !== "HTTP/1.0") {
+    return version.length === 8 && version.startsWith("HTTP/") && isDigit(version[5]) && version[6] === 46 && isDigit(version[7]) ? 505 : 400;
+  }
+  t.method = method;
+  t.isHead = method === "HEAD";
+  t.isOld = version === "HTTP/1.0";
+  t.stays = !t.isOld;
+  t.path = text.slice(from, question ?? at);
+  t.query = question === null ? "" : text.slice(question + 1, at);
+  t.authority = null;
+  if (text[from] !== 47 && !(t.path === "*" && method === "OPTIONS" && question === null)) {
+    if (!t.path.slice(0, 7).toLowerCase().startsWith("http://")) {
+      return 400;
+    }
+    const slash = t.path.indexOf("/", 7) ?? t.path.length;
+    t.authority = t.path.slice(7, slash);
+    t.path = slash === t.path.length ? "/" : t.path.slice(slash);
+  }
+  t.start = line + 1;
+  t.seen = t.start;
+  t.headers = [];
+  t.used = 0;
+  t.phase = "head";
+  return null;
+}
+
+function isDigit(c: u8): boolean {
+  return c >= 48 && c <= 57;
+}
+
+// One line of the headers, or of those that can come after the last chunk, which nobody sees.
+function readField(ref t: Talk, limits: Limits, isTrailer: boolean): u16 | null {
+  const line = endOfLine(ref t);
+  if ((line === null ? t.end : line + 1) - t.start > limits.head - t.used) {
+    return 431;
+  }
+  if (line === null) {
+    return MORE;
+  }
+  const text = t.held;
+  const start = t.start;
+  if (line === start || text[line - 1] !== 13) {
+    return 400;
+  }
+  t.used += line + 1 - start;
+  t.start = line + 1;
+  t.seen = t.start;
+  if (line === start + 1) {
+    return isTrailer ? WHOLE : endHead(ref t, limits);
+  }
+  if (t.headers.length === MOST_FIELDS) {
+    return 431;
+  }
+  let colon = start;
+  while (isKind(text[colon], TOKEN)) {
+    colon++;
+  }
+  if (colon === start || text[colon] !== 58) {
+    return 400;
+  }
+  let from = colon + 1;
+  let to = line - 1;
+  for (let i = from; i < to; i++) {
+    if (!isKind(text[i], VALUE)) {
+      return 400;
+    }
+  }
+  while (from < to && (text[from] === 32 || text[from] === 9)) {
+    from++;
+  }
+  while (from < to && (text[to - 1] === 32 || text[to - 1] === 9)) {
+    to--;
+  }
+  t.headers.push({ name: text.slice(start, colon).toLowerCase(), value: text.slice(from, to) });
+  return null;
+}
+
+// The headers are all here: how the body comes, and if the connection stays.
+function endHead(ref t: Talk, limits: Limits): u16 | null {
+  let host: string | null = null;
+  let length: string | null = null;
+  let coding: string | null = null;
+  let expects: boolean = false;
+  let closes: boolean = false;
+  for (const one of t.headers) {
+    const name = one.name;
+    const value = one.value;
+    if (name === "host") {
+      if (host !== null || !isHost(value)) {
+        return 400;
+      }
+      host = value;
+    } else if (name === "content-length") {
+      if (length !== null) {
+        return 400;
+      }
+      length = value;
+    } else if (name === "transfer-encoding") {
+      if (coding !== null) {
+        return 400;
+      }
+      coding = value;
+    } else if (name === "expect") {
+      expects = expects || value.toLowerCase() === "100-continue";
+    } else if (name === "connection") {
+      for (const part of value.toLowerCase().split(",")) {
+        closes = closes || part.trim() === "close";
+        t.stays = t.stays || part.trim() === "keep-alive";
+      }
+    }
+  }
+  t.stays = t.stays && !closes;
+  const authority = t.authority;
+  if ((host === null && !t.isOld) || (authority !== null && (!isHost(authority) || authority === "" || (host !== null && withoutPort(host) !== withoutPort(authority))))) {
+    return 400;
+  }
+  t.filled = 0;
+  t.body = "";
+  if (coding !== null) {
+    if (length !== null || t.isOld || coding.toLowerCase() !== "chunked") {
+      return 400;
+    }
+    t.phase = "size";
+    return expects ? GO_ON : null;
+  }
+  if (length === null) {
+    return WHOLE;
+  }
+  const size = isNumber(length) ? parse<u64>(length) : null;
+  if (size === null) {
+    return 400;
+  }
+  if (size > u64(limits.body)) {
+    return 413;
+  }
+  t.left = size;
+  t.phase = "body";
+  return expects && size > 0 && !t.isOld ? GO_ON : null;
+}
+
+function isNumber(text: string): boolean {
+  for (let i: usize = 0; i < text.length; i++) {
+    if (!isDigit(text[i])) {
+      return false;
+    }
+  }
+  return text !== "";
+}
+
+// The name of a machine or an address, perhaps with a port. It can be empty.
+function isHost(text: string): boolean {
+  let end = text.length;
+  if (text.startsWith("[")) {
+    const close = text.indexOf("]");
+    if (close === null || close < 3) {
+      return false;
+    }
+    for (let i: usize = 1; i < close; i++) {
+      if (digitOf(text[i]) > 15 && text[i] !== 58 && text[i] !== 46) {
+        return false;
+      }
+    }
+    end = close + 1;
+  } else {
+    end = text.indexOf(":") ?? end;
+    for (let i: usize = 0; i < end; i++) {
+      const c = text[i];
+      if (!isKind(c, PATH) || c === 47 || c === 64 || c === 91 || c === 93 || c === 124) {
+        return false;
+      }
+    }
+  }
+  return end === text.length || (text[end] === 58 && (end > 0 && (end + 1 === text.length || isNumber(text.slice(end + 1)))));
+}
+
+function withoutPort(host: string): string {
+  const name = host.toLowerCase();
+  return name.endsWith(":80") ? name.slice(0, name.length - 3) : name.endsWith(":") ? name.slice(0, name.length - 1) : name;
+}
+
+// The size of the next chunk. What comes after the number counts with the headers.
+function readSize(ref t: Talk, limits: Limits): u16 | null {
+  const line = endOfLine(ref t);
+  const end = line ?? t.end;
+  const text = t.held;
+  let size: u64 = 0;
+  let at = t.start;
+  while (at < end && digitOf(text[at]) < 16) {
+    if (at - t.start === MOST_DIGITS) {
+      return 400;
+    }
+    size = size << 4 | u64(digitOf(text[at]));
+    at++;
+  }
+  if (at === end) {
+    return line === null ? MORE : 400;
+  }
+  if (at === t.start) {
+    return 400;
+  }
+  const from = at;
+  while (at < end && (text[at] === 32 || text[at] === 9)) {
+    at++;
+  }
+  if (at < end && text[at] !== 59 && (text[at] !== 13 || at > from)) {
+    return 400;
+  }
+  for (; at < end && isKind(text[at], VALUE); at++) {
+    if (at - from >= limits.head - t.used) {
+      return 431;
+    }
+  }
+  if (at - from > limits.head - t.used) {
+    return 431;
+  }
+  if (at === end) { // of the line, without the CR, or of what came
+    return line === null ? MORE : 400;
+  }
+  if (text[at] !== 13) {
+    return 400;
+  }
+  if (line === null) {
+    return at + 1 === end ? MORE : 400;
+  }
+  if (at + 1 !== line) {
+    return 400;
+  }
+  t.used += at - from;
+  t.start = line + 1;
+  t.seen = t.start;
+  if (size === 0) {
+    t.phase = "trailers";
+    return null;
+  }
+  if (size > u64(limits.body - t.filled)) {
+    return 413;
+  }
+  t.left = size;
+  t.phase = "chunk";
+  return null;
+}
+
+// The CR LF after a chunk.
+function passGap(ref t: Talk): u16 | null {
+  if (t.start === t.end) {
+    return MORE;
+  }
+  if (t.held[t.start] !== 13 || (t.start + 1 < t.end && t.held[t.start + 1] !== 10)) {
+    return 400;
+  }
+  if (t.start + 1 === t.end) {
+    return MORE;
+  }
+  t.start += 2;
+  t.seen = t.start;
+  t.phase = "size";
+  return null;
+}
+
+// Keeps what came of the body or chunk.
+function takeBody(ref t: Talk, last: u16): u16 | null {
+  const came = t.end - t.start;
+  const count = u64(came) < t.left ? came : usize(t.left);
+  if (last === WHOLE && t.filled === 0 && u64(count) === t.left) { // all of it at once
+    t.body = t.held.slice(t.start, t.start + count);
+  } else if (count > 0) {
+    if (t.filled + count > t.body.length) {
+      const wanted = usize(Math.min(u64(t.filled) + t.left, u64(Math.max(FIRST_ROOM, Math.max(t.filled + count, t.filled * 2)))));
+      const more = #text(wanted);
+      #copy(more, 0, t.body, 0, t.filled);
+      t.body = more;
+    }
+    #copy(t.body, t.filled, t.held, t.start, count);
+  }
+  t.filled += count;
+  t.left -= u64(count);
+  t.start += count;
+  t.seen = t.start;
+  if (t.left > 0) {
+    return MORE;
+  }
+  if (last === WHOLE) {
+    return WHOLE;
+  }
+  t.phase = "gap";
+  return null;
+}
+
+// The request that is whole. The next one can start in what was held.
+function takeRequest(ref t: Talk): Request {
+  const headers = t.headers;
+  const body = t.filled === t.body.length ? t.body : t.body.slice(0, t.filled);
+  t.headers = [];
+  t.body = "";
+  t.filled = 0;
+  t.phase = "line";
+  return { method: t.method, path: t.path, query: t.query, headers, body, peer: t.peer };
+}
+
+// ---------------------------------------------------------------- writing a response
+
+const DAYS: string = "ThuFriSatSunMonTueWed"; // 1970 started on the first
+const MONTHS: string = "JanFebMarAprMayJunJulAugSepOctNovDec";
+
+// The seconds since 1970 as in Thu, 01 Jan 1970 00:00:00 GMT.
+function dateOf(seconds: u64): string {
+  const days = seconds / 86400;
+  const rest = seconds % 86400;
+  // Years start in March here, so that the day that some have more is their last.
+  const since = days + 719468;
+  const era = since / 146097;
+  const day = since % 146097;
+  const year = (day - day / 1460 + day / 36524 - day / 146096) / 365;
+  const ofYear = day - (365 * year + year / 4 - year / 100);
+  const month = (5 * ofYear + 2) / 153;
+  const calendar = month < 10 ? month + 3 : month - 9;
+  const name = usize(days % 7) * 3;
+  const at = usize(calendar - 1) * 3;
+  return `${DAYS.slice(name, name + 3)}, ${two(ofYear - (153 * month + 2) / 5 + 1)} ${MONTHS.slice(at, at + 3)} ${year + era * 400 + (calendar <= 2 ? 1 : 0)} ${two(rest / 3600)}:${two(rest / 60 % 60)}:${two(rest % 60)} GMT`;
+}
+
+function two(value: u64): string {
+  return value < 10 ? `0${value}` : `${value}`;
+}
+
+function nameOf(status: u16): string {
+  switch (status) {
+    case 200: return "OK";
+    case 201: return "Created";
+    case 202: return "Accepted";
+    case 204: return "No Content";
+    case 206: return "Partial Content";
+    case 301: return "Moved Permanently";
+    case 302: return "Found";
+    case 303: return "See Other";
+    case 304: return "Not Modified";
+    case 307: return "Temporary Redirect";
+    case 308: return "Permanent Redirect";
+    case 400: return "Bad Request";
+    case 401: return "Unauthorized";
+    case 403: return "Forbidden";
+    case 404: return "Not Found";
+    case 405: return "Method Not Allowed";
+    case 406: return "Not Acceptable";
+    case 408: return "Request Timeout";
+    case 409: return "Conflict";
+    case 410: return "Gone";
+    case 412: return "Precondition Failed";
+    case 413: return "Content Too Large";
+    case 414: return "URI Too Long";
+    case 415: return "Unsupported Media Type";
+    case 416: return "Range Not Satisfiable";
+    case 422: return "Unprocessable Content";
+    case 429: return "Too Many Requests";
+    case 431: return "Request Header Fields Too Large";
+    case 500: return "Internal Server Error";
+    case 501: return "Not Implemented";
+    case 502: return "Bad Gateway";
+    case 503: return "Service Unavailable";
+    case 504: return "Gateway Timeout";
+    case 505: return "HTTP Version Not Supported";
+    default: return "";
+  }
+}
+
+// What the server answers by itself.
+function refusal(status: u16, date: string, closes: boolean, isHead: boolean): string {
+  const text = `${status} ${nameOf(status)}\n`;
+  return `HTTP/1.1 ${status} ${nameOf(status)}\r\nDate: ${date}\r\nConnection: ${closes ? "close" : "keep-alive"}\r\nContent-Length: ${text.length}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${isHead ? "" : text}`;
+}
+
+// Why no program can send a header with this name, or null.
+function wrongName(name: string): string | null {
+  if (name === "" || !isAll(name, TOKEN)) {
+    return "the name of a header has a character that it cannot have";
+  }
+  switch (name.toLowerCase()) {
+    case "date": case "content-length": case "connection": case "transfer-encoding": case "keep-alive": case "upgrade": case "trailer":
+    case "te": case "proxy-connection":
+      return `the header ${name} belongs to the server`;
+    default:
+      return null;
+  }
+}
+
+function wrongValue(value: string): string | null {
+  return isAll(value, VALUE) ? null : "the value of a header has a character that it cannot have";
+}
+
+// Why this response cannot be sent, or null.
+function wrongWith(response: Response, limits: Limits): string | null {
+  if (response.status < 200 || response.status > 599) {
+    return `the status ${response.status} is not one from 200 to 599`;
+  }
+  if ((response.status === 204 || response.status === 304) && response.body !== "") {
+    return `a response with the status ${response.status} has no body`;
+  }
+  let size = response.body.length;
+  for (const one of response.headers) {
+    const wrong = wrongName(one.name) ?? wrongValue(one.value);
+    if (wrong !== null) {
+      return wrong;
+    }
+    size += one.name.length + one.value.length + 4;
+  }
+  return size > limits.memory ? "it is larger than memoryLimit" : null;
+}
+
+// The bytes of the response to the request that was just taken from t.
+function written(t: Talk, response: Response, limits: Limits, date: string): string uses io.err {
+  const wrong = wrongWith(response, limits);
+  if (wrong !== null) {
+    writeError(`types: the response to ${t.method} ${oneLine(t.path)} cannot be sent: ${wrong}\n`);
+    return refusal(500, date, !t.stays, t.isHead);
+  }
+  const status = response.status;
+  const isEmpty = status === 204 || status === 304;
+  const parts: string[] = [`HTTP/1.1 ${status} ${nameOf(status)}\r\nDate: ${date}\r\nConnection: ${t.stays ? "keep-alive" : "close"}\r\n`];
+  if (!isEmpty) {
+    parts.push(`Content-Length: ${response.body.length}\r\n`);
+  }
+  for (const one of response.headers) {
+    parts.push(one.name);
+    parts.push(": ");
+    parts.push(one.value);
+    parts.push("\r\n");
+  }
+  parts.push("\r\n");
+  if (!t.isHead) {
+    parts.push(response.body);
+  }
+  return parts.join("");
+}
+
+const GO_AHEAD: string = "HTTP/1.1 100 Continue\r\n\r\n";
+
+// What serve sends to a client that sends these bytes and no more. No time passes and there is no
+// network: the peer is 127.0.0.1:0, and the date is always the first of 1970.
+export function simulate<F extends Effect>(input: string, options: ServeOptions, answer: (request: Request, server: ServerControl) => Response uses F): string uses io.err, F {
+  const limits = limitsOf(options);
+  const date = dateOf(0);
+  const parts: string[] = [];
+  const talk = newTalk("127.0.0.1:0");
+  let stops: boolean = false;
+  const server: ServerControl = {
+    stop: () => {
+      stops = true;
+    },
+  };
+  talk.held = input;
+  talk.end = input.length;
+  while (talk.stays) {
+    const what = advance(ref talk, limits);
+    if (what === MORE) {
+      break;
+    }
+    if (what === GO_ON) {
+      parts.push(GO_AHEAD);
+    } else if (what === WHOLE) {
+      const response = answer(takeRequest(ref talk), server);
+      talk.stays = talk.stays && !stops;
+      parts.push(written(talk, response, limits, date));
+    } else {
+      parts.push(refusal(what, date, true, false));
+      break;
+    }
+  }
+  return parts.join("");
+}
+
+// ---------------------------------------------------------------- for who answers
+
+// The parts of a path that match a pattern, without their %20 and such, or null if it does not
+// match. In the pattern, :name is one part that is not empty, and * at the end is all the rest.
+export function matchPath(pattern: string, path: string): string[] | null {
+  const wanted = pattern.split("/");
+  if (!pattern.startsWith("/") || wanted.slice(0, wanted.length - 1).includes("*") || wanted.some((part) => part !== "*" && (part.includes("*") || part === ":"))) {
+    #misuse(8);
+  }
+  const parts = path.split("/");
+  const isOpen = wanted[wanted.length - 1] === "*";
+  if (isOpen ? parts.length < wanted.length : parts.length !== wanted.length) {
+    return null;
+  }
+  const values: string[] = [];
+  for (let i: usize = 0; i < wanted.length; i++) {
+    const one = wanted[i];
+    if (one === "*") {
+      values.push(decoded(parts.slice(i).join("/"), false));
+    } else if (one.startsWith(":")) {
+      if (parts[i] === "") {
+        return null;
+      }
+      values.push(decoded(parts[i], false));
+    } else if (one !== parts[i] && one !== decoded(parts[i], false)) {
+      return null;
+    }
+  }
+  return values;
+}
+
+// The bytes that each % with two digits is. In a query, + is a space.
+function decoded(text: string, isQuery: boolean): string {
+  if (!text.includes("%") && !(isQuery && text.includes("+"))) {
+    return text;
+  }
+  const parts: string[] = [];
+  let start: usize = 0;
+  for (let i: usize = 0; i < text.length; i++) {
+    const c = text[i];
+    if (isQuery && c === 43) {
+      parts.push(text.slice(start, i));
+      parts.push(" ");
+      start = i + 1;
+    } else if (c === 37 && i + 2 < text.length && digitOf(text[i + 1]) < 16 && digitOf(text[i + 2]) < 16) {
+      const one = #text(1);
+      #put(one, 0, digitOf(text[i + 1]) << 4 | digitOf(text[i + 2]));
+      parts.push(text.slice(start, i));
+      parts.push(one);
+      i += 2;
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts.join("");
+}
+
+// All the values that a query has with this name, without their %20 and such, and with + as a space.
+export function queryValues(query: string, name: string): string[] {
+  const values: string[] = [];
+  for (const part of query.split("&")) {
+    const equal = part.indexOf("=") ?? part.length;
+    if (part !== "" && decoded(part.slice(0, equal), true) === name) {
+      values.push(decoded(part.slice(Math.min(equal + 1, part.length)), true));
+    }
+  }
+  return values;
+}
+
+// The value of the first header with this name, in capitals or not.
+export function findHeader(headers: readonly Header[], name: string): string | null {
+  const wanted = name.toLowerCase();
+  for (const one of headers) {
+    if (one.name.toLowerCase() === wanted) {
+      return one.value;
+    }
+  }
+  return null;
+}
+
+// A header that can be sent, for a value that comes from outside, as in a Location.
+export function header(name: string, value: string): Header throws InvalidHeader {
+  const reason = wrongName(name) ?? wrongValue(value);
+  if (reason !== null) {
+    throw new InvalidHeader({ name, reason });
+  }
+  return { name, value };
+}
+
+// A response of type text/plain, in UTF-8.
+export function textResponse(status: u16, text: string): Response {
+  return { status, headers: [{ name: "Content-Type", value: "text/plain; charset=utf-8" }], body: text };
+}

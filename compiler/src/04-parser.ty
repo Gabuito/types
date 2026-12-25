@@ -96,8 +96,10 @@ function parseModules(ref m: Compiler, s: ref readonly u8[]): void throws Limit 
     if (i < m.files) {
       m.module = i;
       m.token = module.first;
+      m.inLibrary = module.isStandard;
       try parseImports(ref m, s);
       try parseProgram(ref m, s);
+      m.inLibrary = false;
     }
   }
 }
@@ -165,9 +167,13 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
     if (startsImport(m)) {
       try rejectToken(ref m, 102, "%1k must come before the declarations of the file", 0);
     }
+    if (startsTest(m)) {
+      try parseTest(ref m, s);
+      return;
+    }
     if (peek(m) !== KW_FUNCTION && peek(m) !== KW_EXPORT && peek(m) !== KW_RAW) {
       mendBrace(ref m);
-      try syntaxError(ref m, "`import`, a function, `const`, `class`, `interface` or `type`");
+      try syntaxError(ref m, "`import`, a function, `const`, `class`, `interface`, `type` or `test`");
     }
     try parseFunction(ref m);
     return;
@@ -182,7 +188,7 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
 
 // What other modules see of the declaration with its name at this token ends before the other one.
 function closeDeclared(ref m: Compiler, name: u64, end: u64): void {
-  if (m.inLibrary || m.tokens[name].kind !== K_NAME) {
+  if (m.loaded || m.tokens[name].kind !== K_NAME) {
     return;
   }
   const declared = m.modules[m.module].declared.get(wordAt(m, name));
@@ -251,7 +257,7 @@ function declareGlobal(ref m: Compiler, kind: u64): Symbol throws Rejected | Lim
     try rejectRepeated(ref m, at, known);
   }
   const here = m.modules[m.module];
-  const imported: u64 | null = m.inLibrary ? null : here.imported.get(plain(m, name));
+  const imported: u64 | null = m.loaded ? null : here.imported.get(plain(m, name));
   if (imported !== null) {
     try rejectImported(ref m, at, name, imported);
   }
@@ -370,7 +376,13 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
     f.token = m.token;
     closeDeclared(ref m, named, m.token);
     if (f.library && f.isAbstract && peek(m) === P_LBRACE) { // only what is made from it matters
-      m.token = closing(m, m.token);
+      const end: u64 = closing(m, m.token);
+      for (let token: u64 = m.token; token < end; token++) {
+        if (m.tokens[token].kind === KW_CATCH) { // which may need the union of the errors
+          m.catches = m.tokens[token + 2].value;
+        }
+      }
+      m.token = end;
     } else {
       m.parsing = f;
       m.locals = null;
@@ -581,8 +593,17 @@ function effectOf(group: u64, name: u64): u64 {
   if (group === W_CPU && name === W_SSE42) {
     return USES_SSE42;
   }
-  if (group === W_OS && name === W_ARGS) {
-    return USES_ARGS;
+  if (group === W_OS) {
+    return name === W_ARGS ? USES_ARGS : name === W_ENV ? USES_ENV : 0;
+  }
+  if (group === W_TIME) {
+    return name === W_READ ? USES_TIME : name === W_SLEEP ? USES_SLEEP : 0;
+  }
+  if (group === W_RANDOM && name === W_READ) {
+    return USES_RANDOM;
+  }
+  if (group === W_NET) {
+    return name === W_CONNECT ? USES_CONNECT : name === W_LISTEN ? USES_LISTEN : 0;
   }
   return group === W_PROCESS && name === W_RUN ? USES_RUN : 0;
 }
@@ -623,6 +644,7 @@ function parseBlock(ref m: Compiler): Node throws Rejected | Limit {
     append(ref m, ref block, ref last, statement);
     last = statement;
   }
+  block.value = m.tokens[m.token].at;
   advance(ref m);
   m.locals = locals;
   m.depth -= 1;
@@ -733,6 +755,7 @@ function parseBody(ref m: Compiler): Node throws Rejected | Limit {
   const block = try newNode(ref m, S_BLOCK);
   const statement = try parseStatement(ref m);
   block.first = statement;
+  block.value = block.at;
   m.depth -= 1;
   return block;
 }
@@ -777,10 +800,12 @@ function parseFor(ref m: Compiler): Node throws Rejected | Limit {
 }
 
 function parseEach(ref m: Compiler): Node throws Rejected | Limit {
+  const start: u64 = m.tokens[m.token].at;
   advance(ref m);
   advance(ref m);
   advance(ref m);
   const loop = try newNode(ref m, S_EACH);
+  loop.extra = start;
   if (peek(m) === P_LBRACKET) { // [key, value]
     advance(ref m);
     loop.flag = m.tokens[m.token].at;
@@ -847,6 +872,7 @@ function parseSwitch(ref m: Compiler): Node throws Rejected | Limit {
       append(ref m, ref block, ref last, inner);
       last = inner;
     }
+    block.value = m.tokens[m.token].at;
     m.locals = locals;
   }
   try expect(ref m, P_RBRACE);
@@ -949,6 +975,7 @@ function parseCase(ref m: Compiler, values: boolean): Node throws Rejected | Lim
     last = statement;
     clause.flag = 1;
   }
+  block.value = m.tokens[m.token].at;
   m.locals = locals;
   return clause;
 }

@@ -41,19 +41,12 @@ consts:
         dd      section..powers.start, powers_end - powers
         dd      section..sites.start, (sites_end - sites) / 4
         dd      host - blob, managed - blob
-%if WINDOWS
-        dd      loader - blob
-%else
-        dd      0
-%endif
         dd      part_base - blob, part_memory - blob, part_input - blob, part_env - blob
         dd      part_managed - blob, part_hash - blob, part_system - blob, part_host - blob
         dd      part_args - blob, part_files - blob, part_run - blob
 %if ($ - consts) != PLAN_PARTS + PARTS*4
   %error "the plan does not match layout.inc"
 %endif
-        times   C_MARK-($-consts) db 0
-        dq      PE_MARK
         times   C_FIXED-($-consts) db 0
 
         [section .sites]
@@ -219,8 +212,18 @@ defect:
         mov     r12d, edx
         mov     r13d, ecx
         call    send                    ; a failure here does not hide the defect
-        lea     rsi, [s_defect]
+        cmp     byte [D(D_EAGER)], 0
+        je      .told
+        lea     rsi, [s_nl]             ; in a test, always the start of a line
         call    err_z
+.told:
+        lea     rsi, [s_defect]
+        test    ebx, ebx
+        jnz     .named
+        lea     rsi, [s_error]
+        call    err_z
+        jmp     .place
+.named: call    err_z
         mov     eax, ebx
         call    err_u64
         lea     rsi, [defect_names]
@@ -231,7 +234,7 @@ defect:
         jnz     .skip
         jmp     .find
 .found: call    err_z
-        lea     rsi, [s_at]
+.place: lea     rsi, [s_at]
         call    err_z
         lea     rsi, [blob]
         add     rsi, [C(C_FILE)]
@@ -253,7 +256,16 @@ defect:
         call    err_z
         mov     eax, r13d
         call    err_u64
-        lea     rsi, [s_nl]
+        mov     r12, [D(D_DETAIL)]
+        test    r12, r12
+        jz      .end
+        lea     rsi, [s_then]
+        call    err_z
+        lea     rsi, [r12+OBJ_DATA]
+        mov     rdx, [r12+OBJ_LEN]
+        mov     edi, 2
+        call    os_write
+.end:   lea     rsi, [s_nl]
         call    err_z
         mov     ebx, EXIT_DEFECT
         jmp     quit
@@ -268,10 +280,15 @@ defect_names: db " index_out_of_bounds", 0
               db " shift_out_of_range", 0
               db " null_value", 0
               db " stack_overflow", 0
+              db " invalid_argument", 0
+              db " assertion_failed", 0
+s_error:      db "error", 0
 s_at:         db " at ", 0
+s_then:       db ": ", 0
 s_colon:      db ":", 0
 s_nl:         db 10, 0
 s_nocpu:      db "this program needs a CPU with SSE4.2", 10, 0
+s_no_random:  db "the system gave no random numbers", 10, 0
 s_output:     db "output failed", 10, 0
 s_live:       db "alloc live=", 0
 s_peak:       db " peak=", 0
@@ -279,6 +296,15 @@ s_count:      db " count=", 0
 s_true:       db "true"
 s_false:      db "false"
 TEXT
+
+; no_random: the system gave no random numbers, which a program can do nothing about
+no_random:
+        and     rsp, -16
+        call    flush
+        lea     rsi, [s_no_random]
+        call    err_z
+        mov     ebx, EXIT_EXHAUSTED
+        jmp     quit
 
 ; err_z: write the zero-terminated text at rsi to standard error
 err_z:
@@ -403,7 +429,10 @@ putc:
 
 newline:
         mov     al, 10
-        jmp     putc
+        call    putc
+        cmp     byte [D(D_EAGER)], 0
+        jne     flush
+        ret
 
 ; flush: sends what waits in the buffer, or ends the process
 flush:

@@ -1,0 +1,52 @@
+// Random numbers of the system, which nobody can guess, and a sequence that is always the same.
+import { word64 } from "std/internal/bytes";
+import { drawBytes } from "std/internal/system";
+
+export function randomU64(): u64 uses random.read {
+  const bytes = draw(8);
+  let value: u64 = 0;
+  for (let i: usize = 0; i < 8; i++) {
+    value = value << 8 | u64(bytes[i]);
+  }
+  return value;
+}
+
+// So many bytes, each from 0 to 255.
+export function randomBytes(n: usize): string uses random.read {
+  return draw(n);
+}
+
+// From 0 to less than the limit, all with the same chance.
+export function randomBelow(limit: u64): u64 uses random.read {
+  if (limit === 0) {
+    #misuse(8);
+  }
+  const extra = (0xffffffffffffffff % limit + 1) % limit; // how many of the 2^64 values are left over
+  while (true) {
+    const value = randomU64();
+    if (value <= 0xffffffffffffffff - extra) {
+      return value % limit;
+    }
+  }
+}
+
+// The sequence of SplitMix64 for this seed, the same on every system. Who sees some of its numbers
+// can find the others, so it is not for secrets.
+export function seededRandom(seed: u64): () => u64 {
+  let state = seed;
+  return () => {
+    state = #add(state, 0x9e3779b97f4a7c15);
+    let z = state;
+    z = #multiply(z ^ z >> 30, 0xbf58476d1ce4e5b9);
+    z = #multiply(z ^ z >> 27, 0x94d049bb133111eb);
+    return z ^ z >> 31;
+  };
+}
+
+function draw(count: usize): string {
+  const text = #text(count);
+  if (!drawBytes(text)) {
+    #noRandom();
+  }
+  return text;
+}

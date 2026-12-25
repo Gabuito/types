@@ -17,6 +17,7 @@ managed:
         ENTRY   f64_min
         ENTRY   f64_max
         ENTRY   heap_new
+        ENTRY   close_resource
         ; called like functions of the program
         ENTRY   text_slice
         ENTRY   text_find
@@ -53,6 +54,11 @@ managed:
         ENTRY   system_windows
         ENTRY   place_of
         ENTRY   word_at
+        ENTRY   misuse
+        ENTRY   environment
+        ENTRY   no_random
+        ENTRY   text_plain
+        ENTRY   report
         align   ENTRY_SIZE, db 0xcc
 %if ($ - managed) != (MANAGED_CODE + MANAGED_FUNCTIONS)*ENTRY_SIZE
   %error "managed entry table does not match layout.inc"

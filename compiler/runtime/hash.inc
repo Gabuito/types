@@ -107,7 +107,7 @@ draw_secret:
         SYSTEM  GenRandom
         mov     rsp, rbx
         test    eax, eax
-        jnz     .failed
+        jnz     no_random
 %else
         mov     eax, 318                ; getrandom
         mov     rdi, rsp
@@ -117,7 +117,7 @@ draw_secret:
         cmp     rax, -4                 ; EINTR
         je      .again
         cmp     rax, 16
-        jne     .failed
+        jne     no_random
 %endif
         mov     rsi, [rsp]
         mov     rdi, [rsp+8]
@@ -140,14 +140,3 @@ draw_secret:
         pop     rbx
         pop     rax
         ret
-.failed:
-        and     rsp, -16
-        call    flush
-        lea     rsi, [s_no_random]
-        call    err_z
-        mov     ebx, EXIT_EXHAUSTED
-        jmp     quit
-
-        CONST
-s_no_random:    db "the system gave no random numbers", 10, 0
-        TEXT

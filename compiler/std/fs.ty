@@ -1,0 +1,318 @@
+// Files and folders. Every function fails with FileFailed, which says what path it was about.
+// `/` separates the parts of a path on both systems.
+import {
+  addressOfText, blankFacts, failed, FAILURES, hasZero, IS_DIRECTORY, IS_FILE, NOT_DIRECTORY, NOT_FILE, NOT_FOUND, OTHER,
+  TO_APPEND, TO_CREATE, TO_CREATE_BESIDE, TO_CREATE_NEW, TO_CREATE_PRIVATE, TO_READ,
+} from "std/internal/bytes";
+import {
+  closeHandle, discard, drawBytes, exchange, linkEnd, listNames, lookAt, makeFolder, moveFile, openFile, protects, readFrom, removeFile, removeFolder,
+  shareAs, syncFile, writeTo,
+} from "std/internal/system";
+import { fileName, parentPath } from "std/path";
+
+export class FileFailed extends Error {
+  readonly path: string;
+  readonly reason: FileReason;
+}
+
+export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDirectory" | "notEmpty" | "full" | "invalidPath" | "outside" | "other";
+
+export interface FileInfo {
+  readonly type: FileType;
+  readonly size: u64;
+  readonly modified: i64; // milliseconds since 1970
+}
+
+export type FileType = "file" | "directory" | "other";
+
+const ROOM: usize = 65536; // what waits in memory
+const CLOSED: u64 = 0xffffffffffffffff;
+
+// A file open for reading. runtime/system.inc closes it, and finds the handle after two references.
+export interface FileReader {
+  readonly path: string;
+  readonly waiting: string; // what was read before it was asked for, from start to end
+  handle: u64;
+  start: usize;
+  end: usize;
+}
+
+// A file open for writing.
+export interface FileWriter {
+  readonly path: string;
+  readonly waiting: string; // what was not given to the system yet, from start to end
+  handle: u64;
+  start: usize;
+  end: usize;
+}
+
+// In the order of the failures of std/internal/bytes.ty.
+const REASONS: readonly FileReason[] = ["notFound", "denied", "exists", "notFile", "notDirectory", "notEmpty", "full", "invalidPath", "other"];
+
+// The result of the system, which was about this path, if it did not fail.
+function made(result: u64, path: string): u64 throws FileFailed {
+  if (failed(result)) {
+    throw new FileFailed({ path, reason: REASONS[usize(result - FAILURES)] });
+  }
+  return result;
+}
+
+function checkPath(path: string): void throws FileFailed {
+  if (path === "" || hasZero(path)) {
+    throw new FileFailed({ path, reason: "invalidPath" });
+  }
+}
+
+// ---------------------------------------------------------------- reading
+
+// Opens a regular file.
+export function openRead(path: string): own FileReader throws FileFailed uses fs.read {
+  try checkPath(path);
+  const handle = try made(openFile(path, TO_READ), path);
+  // One more byte than it will ever hold: a slice of a whole text is that same text, which changes.
+  const file: FileReader = { path, waiting: #text(ROOM + 1), handle, start: 0, end: 0 };
+  return #owned(file);
+}
+
+// Reads more if nothing waits. False at the end of the file.
+function fill(ref f: FileReader): boolean throws FileFailed {
+  if (f.start === f.end) {
+    f.start = 0;
+    f.end = 0;
+    f.end = usize(try made(readFrom(f.handle, addressOfText(f.waiting), u64(ROOM)), f.path));
+  }
+  return f.end !== 0;
+}
+
+// Takes what waits, up to this place.
+function take(ref f: FileReader, end: usize): string {
+  const text = f.waiting.slice(f.start, end);
+  f.start = end;
+  return text;
+}
+
+// Up to `limit` bytes, or "" at the end of the file.
+function #readerRead(file: ref FileReader, limit: usize): string throws FileFailed uses fs.read {
+  if (limit === 0) {
+    #misuse(8);
+  }
+  const f = #inside(file);
+  if (!try fill(ref f)) {
+    return "";
+  }
+  return take(ref f, limit < f.end - f.start ? f.start + limit : f.end);
+}
+
+// The next line, without the LF or CR LF that ends it, or null at the end of the file.
+function #readerLine(file: ref FileReader): string | null throws FileFailed uses fs.read {
+  const f = #inside(file);
+  const parts: string[] = [];
+  while (try fill(ref f)) {
+    const found = f.waiting.indexOf("\n", f.start) ?? f.end;
+    const ended = found < f.end;
+    parts.push(take(ref f, ended ? found : f.end));
+    if (ended) {
+      f.start++;
+      const line = parts.join("");
+      return line.endsWith("\r") ? line.slice(0, line.length - 1) : line;
+    }
+  }
+  return parts.length === 0 ? null : parts.join("");
+}
+
+// ---------------------------------------------------------------- writing
+
+function openWrite(path: string, how: u64): own FileWriter throws FileFailed {
+  try checkPath(path);
+  const handle = try made(openFile(path, how), path);
+  const file: FileWriter = { path, waiting: #text(ROOM), handle, start: 0, end: 0 };
+  return #owned(file);
+}
+
+// Creates a file, or empties the one that is there.
+export function createFile(path: string): own FileWriter throws FileFailed uses fs.write {
+  return try openWrite(path, TO_CREATE);
+}
+
+// Creates a file where there is nothing with this name. If there is, the reason is "exists".
+export function createNew(path: string): own FileWriter throws FileFailed uses fs.write {
+  return try openWrite(path, TO_CREATE_NEW);
+}
+
+// Writes after the end of a file, which is created if it is not there.
+export function openAppend(path: string): own FileWriter throws FileFailed uses fs.write {
+  return try openWrite(path, TO_APPEND);
+}
+
+// Gives to the system so many bytes of a text, from a place on. Returns how many it took, which is
+// all of them or, if it fails, fewer: then the failure goes to the last argument.
+function deliver(handle: u64, text: string, from: usize, count: usize, ref failure: u64[]): usize {
+  let sent: usize = 0;
+  while (sent < count) {
+    const result = writeTo(handle, addressOfText(text) + u64(from + sent), u64(count - sent));
+    if (failed(result) || result === 0) {
+      failure[0] = failed(result) ? result : OTHER;
+      return sent;
+    }
+    sent += usize(result);
+  }
+  return sent;
+}
+
+// Gives what waits to the system. What does not go still waits, so who tries again loses nothing.
+function empty(ref f: FileWriter): void throws FileFailed {
+  const failure: u64[] = [0];
+  f.start += deliver(f.handle, f.waiting, f.start, f.end - f.start, ref failure);
+  if (f.start === f.end) {
+    f.start = 0;
+    f.end = 0;
+  }
+  try made(failure[0], f.path);
+}
+
+// Writes a text, now or when there is more to write.
+function #writerWrite(file: ref FileWriter, text: string): void throws FileFailed uses fs.write {
+  const f = #inside(file);
+  if (text.length > ROOM - f.end) {
+    try empty(ref f);
+  }
+  if (text.length <= ROOM - f.end) {
+    #copy(f.waiting, f.end, text, 0, text.length);
+    f.end += text.length;
+    return;
+  }
+  const failure: u64[] = [0];
+  deliver(f.handle, text, 0, text.length, ref failure);
+  try made(failure[0], f.path);
+}
+
+// Gives all that was written to the system, where other programs can already read it.
+function #writerFlush(file: ref FileWriter): void throws FileFailed uses fs.write {
+  const f = #inside(file);
+  try empty(ref f);
+}
+
+// The same, and only returns when the disk has it, even if the energy ends.
+function #writerSync(file: ref FileWriter): void throws FileFailed uses fs.write {
+  const f = #inside(file);
+  try empty(ref f);
+  try made(syncFile(f.handle), f.path);
+}
+
+// Writes what is left and closes the file. If this fails, the file is closed anyway.
+export function closeFile(file: own FileWriter): void throws FileFailed uses fs.write {
+  const f = #inside(file);
+  try empty(ref f);
+  const handle = f.handle;
+  f.handle = CLOSED;
+  try made(closeHandle(handle), f.path);
+}
+
+const LONGEST_START: usize = 200; // a name has at most 255 bytes, and the rest of this one has up to 43
+
+// The whole file becomes this text at once: who reads it sees the old text or the new one. If this
+// fails, the old file is still there as it was.
+export function replaceText(path: string, text: string): void throws FileFailed uses fs.write {
+  try checkPath(path);
+  const target = linkEnd(path) ?? path;
+  const facts = blankFacts();
+  const found = lookAt(target, ref facts, true);
+  const exists = found !== NOT_FOUND;
+  if (exists) {
+    try made(found, path);
+    try made(facts.type === IS_FILE ? 0 : NOT_FILE, path);
+  }
+  const bytes = #text(8);
+  if (!drawBytes(bytes)) {
+    #noRandom();
+  }
+  const old = fileName(target);
+  let kept: usize = Math.min(old.length, LONGEST_START);
+  while (kept < old.length && old[kept] >> 6 === 2) { // not in the middle of a letter
+    kept--;
+  }
+  let name = `${old.slice(0, kept)}.types-`;
+  for (let i: usize = 0; i < 8; i++) {
+    name = `${name}${bytes[i]}-`;
+  }
+  const folder = target.slice(0, target.length - old.length);
+  const beside = `${folder}${name}.tmp`;
+  const handle = try made(openFile(beside, exists ? TO_CREATE_PRIVATE : TO_CREATE_BESIDE), path); // the old one can be secret
+  let result = exists ? protects(handle, facts) : 0;
+  if (!failed(result)) {
+    const failure: u64[] = [0];
+    deliver(handle, text, 0, text.length, ref failure);
+    result = failure[0];
+  }
+  result = failed(result) ? result : exists ? shareAs(handle, target, facts) : 0;
+  result = failed(result) ? result : syncFile(handle);
+  if (failed(result)) {
+    discard(handle, beside);
+  } else {
+    result = exchange(handle, beside, target, exists);
+  }
+  try made(result, path);
+}
+
+// ---------------------------------------------------------------- files and folders
+
+// What is at the end of a path, and of the links on the way, or null if there is nothing.
+export function stat(path: string): FileInfo | null throws FileFailed uses fs.read {
+  try checkPath(path);
+  const facts = blankFacts();
+  const result = lookAt(path, ref facts, true);
+  if (result === NOT_FOUND || result === NOT_DIRECTORY) {
+    return null;
+  }
+  try made(result, path);
+  return { type: facts.type === IS_FILE ? "file" : facts.type === IS_DIRECTORY ? "directory" : "other", size: facts.size, modified: facts.modified };
+}
+
+// The names of what is in a folder, without "." and "..", in the order of their bytes.
+export function readDirectory(path: string): string[] throws FileFailed uses fs.read {
+  try checkPath(path);
+  const names: string[] = [];
+  try made(listNames(path, ref names), path);
+  return names.sort();
+}
+
+// Creates a folder and those above it that do not exist yet. It can already be there.
+export function makeDirectory(path: string): void throws FileFailed uses fs.write {
+  try checkPath(path);
+  const result = makeFolder(path);
+  if (result === NOT_FOUND) {
+    const parent = parentPath(path);
+    if (parent !== path && parent !== ".") {
+      try makeDirectory(parent);
+      try accept(makeFolder(path), path);
+      return;
+    }
+  }
+  try accept(result, path);
+}
+
+// A folder that is already there is as good as a new one.
+function accept(result: u64, path: string): void throws FileFailed {
+  const facts = blankFacts();
+  if (failed(result) && lookAt(path, ref facts, true) === 0 && facts.type === IS_DIRECTORY) {
+    return;
+  }
+  try made(result, path);
+}
+
+// Removes a file, a link or an empty folder. What a link leads to stays.
+export function remove(path: string): void throws FileFailed uses fs.write {
+  try checkPath(path);
+  const facts = blankFacts();
+  try made(lookAt(path, ref facts, false), path);
+  const result = facts.type === IS_DIRECTORY ? removeFolder(path) : removeFile(path);
+  try made(result, path);
+}
+
+// Gives another name to a file or folder. If there is a file with the new name, this one takes its
+// place at once.
+export function rename(from: string, to: string): void throws FileFailed uses fs.write {
+  try checkPath(from);
+  try checkPath(to);
+  try made(moveFile(from, to), from);
+}

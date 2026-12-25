@@ -27,7 +27,7 @@ typedef uint64_t u64;
 enum { THREADS = 4, SLOTS = 64, DATA_SIZE = 0x20000, STACK = 1 << 20 };
 // heap.ts lê de layout.inc ENTRY_SIZE, PLAN_MANAGED, CONST_SIZE, TLS_FIELD, IAT e TLS_IMPORT.
 enum { D_TLS = CONST_SIZE + TLS_FIELD };
-enum { HEAP_START, NEW_OBJECT, NEW_ARRAY, ARRAY_GROW, HEAP_NEW = 14, TEXT_NEW = 17 };
+enum { HEAP_START, NEW_OBJECT, NEW_ARRAY, ARRAY_GROW, HEAP_NEW = 14, TEXT_NEW = 18 };
 enum { HP_COUNT = 144 / 8, HP_STRESS = 128 / 8, HP_CAREFUL = 120 / 8, HP_LIVE = 64 / 8 };
 
 static unsigned char *text, *entries;
@@ -226,6 +226,9 @@ int main(int argc, char **argv) {
   for (int i = 0; i < THREADS; i++) threads[i] = CreateThread(0, STACK, threadMain, (void *)(intptr_t)i, 0, 0);
   WaitForMultipleObjects(THREADS, threads, TRUE, INFINITE);
   for (int i = 0; i < THREADS; i++) if (!finished[i]) fail("uma thread não terminou");
+  MEMORY_BASIC_INFORMATION part; // nenhuma área reserva endereços muito antes de precisar
+  for (char *at = 0; VirtualQuery(at, &part, sizeof part); at = (char *)part.BaseAddress + part.RegionSize)
+    if (part.State == MEM_RESERVE && part.RegionSize > 64 << 20) fail("endereços demais reservados");
   sayNumber(THREADS); say(PLACE); sayNumber(rounds); say(" coletas em cada uma, 0 falhas\n");
   return 0;
 }

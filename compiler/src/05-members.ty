@@ -165,7 +165,7 @@ function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
     return TY_USIZE;
   }
   if (isLinear(type)) {
-    try unexpected(ref m, a, type, "found %1t, whose only field is `length`");
+    try unexpected(ref m, a, type, isResource(type) ? "found %1t, which only has methods" : "found %1t, whose only field is `length`");
   }
   if (isUnion(m, type)) {
     return try checkCaseField(ref m, ref n, type);
@@ -577,6 +577,9 @@ function checkMethod(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reje
   if (type === TY_STRING) {
     return try checkTextMethod(ref m, ref n);
   }
+  if (isResource(type)) {
+    return try checkResourceMethod(ref m, ref n, type);
+  }
   if (!isLinear(type) && isArray(m, type)) {
     return try checkArrayMethod(ref m, ref n, type, wanted);
   }
@@ -611,7 +614,61 @@ function checkMethod(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reje
   return TY_STRING;
 }
 
+// The function of std that does what a method of a file or connection does, or 0.
+function resourceMethod(type: u64, name: u64): u64 {
+  const resource: u64 = type & TY_ELEMENT;
+  if (resource === TY_FILE_READER) {
+    return name === W_READ ? L_READER_READ : name === W_READ_LINE ? L_READER_LINE : 0;
+  }
+  if (resource === TY_FILE_WRITER) {
+    return name === W_WRITE ? L_WRITER_WRITE : name === W_FLUSH ? L_WRITER_FLUSH : name === W_SYNC ? L_WRITER_SYNC : 0;
+  }
+  return 0;
+}
+
+// The object goes to the function as its first argument, by ref. Nobody writes the mark, because
+// what comes before the dot already says what changes.
+function checkResourceMethod(ref m: Compiler, ref n: Node, type: u64): u64 throws Rejected | Limit {
+  const a = n.first!;
+  const name: u64 = n.value;
+  const method: u64 = resourceMethod(type, name);
+  if (method === 0) {
+    suggest(ref m, tokenAt(m, n.at), membersOf(m, type, true));
+    try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
+  }
+  if (a.kind !== E_NAME) {
+    try rejectNode(ref m, 302, a, "this has no owner that would close it: put it in a `const` before calling its methods", 0, 0);
+  }
+  const link = try made(ref m, n, S_EXPRESSION, 0);
+  link.first = a;
+  link.flag = 1;
+  link.next = n.second;
+  let callee: Func | null = null;
+  for (const module of m.modules) {
+    const found: u64 | null = module.isStandard ? module.names.get(method) : null;
+    callee = found === null ? callee : globalSymbol(m, found)!.func;
+  }
+  const count: u64 = countList(m, n.second);
+  if (count !== callee!.count - 1) {
+    try rejectCount(ref m, n, n.second, callee!.count - 1, callee!.count - 1);
+  }
+  n.first = link;
+  n.second = null;
+  n.kind = E_CALL;
+  n.flag = 1;
+  n.target = callee;
+  m.managed = true;
+  n.detail = try noteCall(ref m, callee);
+  const list = n.first;
+  try checkArguments(ref m, n, callee!, ref list, name);
+  n.value = method;
+  return callee!.result;
+}
+
 function isMethodOf(m: Compiler, type: u64, name: u64): boolean {
+  if (isLinear(type)) {
+    return resourceMethod(type, name) !== 0;
+  }
   if (type === TY_STRING) {
     return name >= W_SLICE && name <= W_REPLACE_ALL;
   }
@@ -829,9 +886,11 @@ function checkArrayMethod(ref m: Compiler, ref n: Node, type: u64, wanted: u64):
 
 // ---------------------------------------------------------------- Math
 
-// The object before the dot is the predefined Math.
+// The object before the dot is the predefined Math. In the library it always is, even if the program
+// declares something with this name.
 function isMath(m: Compiler, n: Node): boolean {
-  return n.kind === E_NAME && valueName(m, n) === W_MATH && find(m, W_MATH) === null;
+  const f = m.func;
+  return n.kind === E_NAME && valueName(m, n) === W_MATH && ((f !== null && f.library) || find(m, W_MATH) === null);
 }
 
 function checkMath(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {
@@ -944,6 +1003,11 @@ function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_WINDOWS, TY_BOOLEAN, 0);
   try managedFunction(ref m, L_PLACE, word, all);
   try managedFunction(ref m, L_WORD, word, word);
+  try managedFunction(ref m, L_MISUSE, TY_VOID, word);
+  try managedFunction(ref m, L_ENVIRONMENT, word, 0);
+  try managedFunction(ref m, L_NO_RANDOM, TY_VOID, 0);
+  try managedFunction(ref m, L_PLAIN, size, text | size << 8);
+  try managedFunction(ref m, L_REPORT, TY_VOID, word | text << 8);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;
@@ -957,12 +1021,120 @@ function managedFunction(ref m: Compiler, name: u64, result: u64, parameters: u6
     const f2 = f!;
     try hostParameter(ref m, ref f2, rest & 0xff);
   }
+  f!.managed = true; // it is called through a table of that part of the runtime
+}
+
+// ---------------------------------------------------------------- what the library is read for
+
+// What the program can ask of the library, found in its tokens before any type is known. It may be
+// more than what the program uses, but never less: the checker expects each function to be there.
+interface Needs {
+  places: Map<u64, u64>; // the declarations not asked for yet: from the name to the number
+  asked: u64[]; // the numbers of the others, in the order in which they are read
+  floats: boolean; // there can be an f64
+  texts: boolean; // something can become text
+  parses: boolean; // some text is read as a number
+  collections: boolean; // there can be a Map or a Set
+  loops: boolean; // something can be walked
+}
+
+function ask(ref needs: Needs, name: u64): void {
+  const place = needs.places.get(name);
+  if (place !== null) {
+    needs.places.delete(name);
+    needs.asked.push(place);
+  }
+}
+
+function askAll(ref needs: Needs, first: u64, last: u64): void {
+  for (let name: u64 = first; name <= last; name++) {
+    ask(ref needs, name);
+  }
+}
+
+// What these tokens ask for: of the program, or of a declaration of the library. It has everything
+// that the checker can call by itself, even what another declaration would bring.
+function askTokens(ref m: Compiler, ref needs: Needs, first: u64, last: u64): void {
+  let before: u64 = 0;
+  for (let token: u64 = first; token < last; token++) {
+    const kind: u64 = m.tokens[token].kind;
+    if (kind === K_NAME) {
+      const name: u64 = wordAt(m, token);
+      if (m.inLibrary || m.internal) { // where #name can be written
+        ask(ref needs, name);
+      }
+      if (name === W_ARGS) {
+        ask(ref needs, L_ARGS);
+      } else if (name === W_OF) {
+        needs.loops = true;
+      } else if (name === W_PRINT || name === W_WRITE || name === W_WRITE_ERROR) {
+        needs.texts = true;
+      } else if (name >= W_READ_ALL && name <= W_WRITE_TEXT) {
+        ask(ref needs, name - W_READ_ALL + L_READ_ALL);
+      } else if (name === W_PARSE) {
+        askAll(ref needs, L_PARSE_I8, L_PARSE_USIZE);
+        needs.parses = true;
+      } else if (name === W_MATH) {
+        needs.floats = true;
+      } else if (name === W_COMPARE) {
+        askAll(ref needs, L_COMPARE, L_COMPARE_FLOAT);
+      } else if (name === W_MAP_TYPE || name === W_SET_TYPE) {
+        needs.collections = true;
+        askAll(ref needs, L_TABLE, L_SET_OF);
+      } else if (before === P_DOT || before === P_CHAIN) {
+        askMethod(ref needs, name);
+      }
+    } else if (kind === K_HEAD) {
+      needs.texts = true;
+    } else if (kind === K_FLOAT || kind === KEYWORD + TY_F64 || kind === KW_NUMBER) {
+      needs.floats = true;
+    } else if (kind === P_SPREAD) {
+      ask(ref needs, L_APPEND);
+    }
+    before = kind;
+  }
+  if (needs.floats && needs.texts) {
+    ask(ref needs, L_TEXT_FLOAT);
+  }
+  if (needs.floats && needs.parses) {
+    ask(ref needs, L_PARSE_F64);
+  }
+  if (needs.floats && needs.collections) {
+    ask(ref needs, L_SET_OF_FLOATS);
+    ask(ref needs, L_KEY_BITS);
+  }
+  if (needs.loops && needs.collections) {
+    askAll(ref needs, L_WALK, L_VALUE_AT);
+  }
+}
+
+// A method with this name can be of more than one type.
+function askMethod(ref needs: Needs, name: u64): void {
+  if (name >= W_INDEX_OF && name <= W_REPLACE_ALL) {
+    ask(ref needs, name - W_INDEX_OF + L_INDEX_OF);
+  } else if (name === W_SORT) {
+    askAll(ref needs, L_SORT_NUMBERS, L_SORT_TEXTS);
+    ask(ref needs, L_SORT_BY);
+  } else if (name === W_JOIN) {
+    ask(ref needs, L_JOIN);
+  } else if (name === W_TO_FIXED) {
+    ask(ref needs, L_TO_FIXED);
+  } else if (name >= W_MAP && name <= W_REDUCE) {
+    ask(ref needs, name - W_MAP + L_MAP);
+  } else if (name === W_SHIFT || name === W_SPLICE) {
+    ask(ref needs, name - W_SHIFT + L_SHIFT);
+  } else if (name >= W_GET && name <= W_VALUES) {
+    ask(ref needs, name - W_GET + L_MAP_GET);
+    ask(ref needs, L_MAP_KEYS); // which is also values() of a Set
+  } else if (name === W_ADD) {
+    ask(ref needs, L_SET_ADD);
+  }
 }
 
 // The program may need the library: it has a function or, after a dot, a method of Types-1, a
 // template, or an f64 to print.
 function needsLibrary(m: Compiler): boolean {
-  if (m.internal) {
+  if (m.internal || m.modules.some((module) => module.isStandard)) {
     return true;
   }
   let floats: boolean = false;

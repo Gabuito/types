@@ -1,4 +1,4 @@
-// Programas com um engano cada, de mistakes.txt. O programa certo compila e escreve o esperado. O
+// Programas com um engano cada, de mistakes.txt e mistakes-std.txt. O programa certo compila e escreve o esperado. O
 // errado tem exatamente um erro, no lugar marcado. Se há correção ou sugestão, aplicá-la, e as que o
 // compilador pedir em seguida, até duas, faz o programa escrever o mesmo que o certo.
 // Uso: node compiler/test/mistakes.ts [--wine] [--right], para conferir só os programas certos
@@ -16,7 +16,7 @@ const fail = (title: string, message: string) => {
 };
 const counts: Record<string, number> = { fix: 0, review: 0, none: 0 };
 const codes = new Map<string, number>();
-const cases = readFileSync(join(import.meta.dirname, "mistakes.txt"), "utf8").split(/^=== /m).slice(1);
+const cases = ["mistakes.txt", "mistakes-std.txt"].flatMap((name) => readFileSync(join(import.meta.dirname, name), "utf8").split(/^=== /m).slice(1));
 for (const [number, text] of cases.entries()) {
   const [, title, body, output] = text.match(/^(.*)\n([^]*?)^--- ([^]*)$/m)!;
   const [code, kind] = title!.split(" ") as [string, string];

@@ -1,0 +1,247 @@
+// Usado por json.ts: lê e escreve textos JSON e diz o que obteve.
+import { openRead } from "std/fs";
+import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
+
+type Level = "low" | "middle \"é\"" | "high";
+
+interface Price {
+  readonly cents: u64;
+  readonly currency: string;
+}
+
+interface Item {
+  readonly name: string;
+  readonly price: Price;
+  readonly count: u8;
+  readonly note?: string;
+  readonly level: Level | null;
+}
+
+interface Order {
+  id: i64;
+  items: readonly Item[];
+  extra: Map<string, f64>;
+  paid: boolean;
+  more: JsonValue;
+}
+
+type Shape =
+  | { readonly kind: "circle"; readonly radius: f64; readonly inside: Shape | null }
+  | { readonly kind: "group"; readonly shapes: Shape[]; readonly names?: (string | null)[] }
+  | Dot;
+
+interface Dot {
+  readonly kind: "dot";
+  readonly type: i8;
+  readonly at: Map<string, Price>;
+}
+
+interface Chain {
+  next: Chain | null;
+}
+
+interface Twice {
+  a: Twice | null;
+  b: Twice | null;
+}
+
+interface Whole {
+  a?: i8;
+  b?: i16;
+  c?: i32;
+  d?: i64;
+  e?: u8;
+  f?: u16;
+  g?: u32;
+  h?: u64;
+  i?: usize;
+  j?: f64;
+}
+
+interface Empty {
+  readonly none?: string;
+}
+
+// Reads and writes the text as a value of this type.
+function pass<T extends Json>(text: string, exact: boolean): string {
+  try {
+    const value = exact ? try parseJsonExact<T>(text) : try parseJson<T>(text);
+    return `ok ${try stringifyJson(value)}`;
+  } catch (e) {
+    switch (e.kind) {
+      case "InvalidJson":
+        return `no ${e.offset} ${e.path} ${e.reason}`;
+      case "JsonFailed":
+        return `failed ${e.path} ${e.reason}`;
+    }
+  }
+}
+
+function as(type: string, text: string, exact: boolean): string {
+  switch (type) {
+    case "any":
+      return pass<JsonValue>(text, exact);
+    case "order":
+      return pass<Order>(text, exact);
+    case "shape":
+      return pass<Shape>(text, exact);
+    case "chain":
+      return pass<Chain>(text, exact);
+    case "whole":
+      return pass<Whole>(text, exact);
+    case "empty":
+      return pass<Empty>(text, exact);
+    case "u8":
+      return pass<u8>(text, exact);
+    case "i8":
+      return pass<i8>(text, exact);
+    case "i64":
+      return pass<i64>(text, exact);
+    case "u64":
+      return pass<u64>(text, exact);
+    case "f64":
+      return pass<f64>(text, exact);
+    case "boolean":
+      return pass<boolean>(text, exact);
+    case "string":
+      return pass<string>(text, exact);
+    case "level":
+      return pass<Level>(text, exact);
+    case "list":
+      return pass<u32[]>(text, exact);
+    case "lists":
+      return pass<readonly u32[][]>(text, exact);
+    case "maybe":
+      return pass<(Level | null)[]>(text, exact);
+    case "map":
+      return pass<Map<string, Map<string, string>>>(text, exact);
+    case "empties":
+      return pass<Empty[]>(text, exact);
+    case "shapes":
+      return pass<Shape[]>(text, exact);
+    default:
+      return "?";
+  }
+}
+
+function failure<T extends Json>(value: T): string {
+  try {
+    return `ok ${(try stringifyJson(value)).length}`;
+  } catch (e) {
+    switch (e.kind) {
+      case "JsonFailed":
+        return `${e.path} ${e.reason}`;
+    }
+  }
+}
+
+// What cannot be written.
+function refusals(): void {
+  const chain: Chain = { next: null };
+  print(failure(chain));
+  chain.next = chain;
+  print(failure(chain));
+  let twice: Twice = { a: null, b: null };
+  for (let i: u32 = 0; i < 30; i++) {
+    twice = { a: twice, b: twice };
+  }
+  print(failure(twice));
+  const zero: f64 = 0.0;
+  print(failure(zero / zero));
+  const numbers: f64[] = [1.5, -1.0 / zero];
+  print(failure(numbers));
+  const map = new Map<string, string>();
+  map.set("a b", "x\xff");
+  print(failure(map));
+  map.clear();
+  map.set("\xc0", "x");
+  print(failure(map));
+  map.clear();
+  map.set("é\xe9\n\xe2\x82", "x");
+  print(failure(map));
+  const inside = new Map<string, Map<string, string>>();
+  inside.set("a", map);
+  map.clear();
+  map.set("\xff".repeat(300), "x");
+  print(failure(inside));
+  print(failure("\xff"));
+  const bad: JsonValue = { kind: "number", text: "01" };
+  const list: JsonValue[] = [{ kind: "number", text: "-0.5E+3" }, bad];
+  const value: JsonValue = { kind: "array", items: list };
+  print(failure(value));
+  for (const text of ["", "-", "1.", "1e", " 1", "1 ", "NaN", "+1", "0x1"]) {
+    const other: JsonValue = { kind: "number", text };
+    print(failure(other));
+  }
+  let deep: JsonValue = { kind: "null" };
+  for (let i: u32 = 0; i < 1000; i++) {
+    deep = { kind: "array", items: [deep] };
+  }
+  print(failure(deep));
+  deep = { kind: "array", items: [deep] };
+  print(failure(deep));
+}
+
+// Reads the text as this type and keeps it, for json.ts to see how much memory that took.
+function keep<T extends Json>(text: string): string {
+  try {
+    const value = try parseJson<T>(text);
+    const kept: T[] = [value];
+    return `ok ${kept.length}`;
+  } catch (e) {
+    switch (e.kind) {
+      case "InvalidJson":
+        return `no ${e.offset}`;
+    }
+  }
+}
+
+// The most memory that this process had, as Linux tells it.
+function memory(): void uses io.out, fs.read {
+  try {
+    const file = try openRead("/proc/self/status");
+    while (true) {
+      const line = try file.readLine();
+      if (line === null) {
+        break;
+      }
+      if (line.startsWith("VmHWM:")) {
+        print(line.slice(6, line.length).trim());
+      }
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        print("not Linux");
+        break;
+    }
+  }
+}
+
+export function main(): void uses io.out, os.args, fs.read {
+  const list = args();
+  if (list.length === 0) {
+    refusals();
+    return;
+  }
+  // type path, type! path for the exact reading
+  for (let i: usize = 0; i + 1 < list.length; i += 2) {
+    const exact = list[i].endsWith("!");
+    const type = exact ? list[i].slice(0, list[i].length - 1) : list[i];
+    try {
+      const text = try readText(list[i + 1]);
+      if (type.startsWith("keep ")) {
+        print(type === "keep any" ? keep<JsonValue>(text) : type === "keep shapes" ? keep<Shape[]>(text) : `${text.length}`);
+        memory();
+      } else {
+        print(as(type, text, exact));
+      }
+    } catch (e) {
+      switch (e.kind) {
+        case "ReadFailed":
+          print("not read");
+          break;
+      }
+    }
+  }
+}

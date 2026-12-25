@@ -1,0 +1,52 @@
+// Other programs. No shell takes part: each argument gets to the program as it is written.
+import { failed, FAILURES, hasZero, INVALID_PATH, NOTHING, Order, textIn } from "std/internal/bytes";
+import { begin, finish, step } from "std/internal/launch";
+
+export class ProcessFailed extends Error {
+  readonly program: string;
+  readonly reason: ProcessReason;
+}
+
+export type ProcessReason = "notFound" | "denied" | "invalidArgument" | "timedOut" | "outputTooLong" | "other";
+
+export interface RunOptions {
+  readonly input?: string; // what the program reads, or nothing
+  readonly directory?: string; // where it starts, or where this one is
+  readonly timeout?: u32; // milliseconds: 60,000
+  readonly outputLimit?: usize; // bytes of each output: 16 MiB
+}
+
+export interface RunResult {
+  readonly code: u32 | null; // null if a signal ended it
+  readonly output: string;
+  readonly errors: string;
+}
+
+// In the order of the failures of std/internal/bytes.ty.
+const REASONS: readonly ProcessReason[] = ["notFound", "denied", "other", "denied", "notFound", "other", "other", "invalidArgument", "other", "timedOut", "outputTooLong"];
+
+// Runs a program and waits for it. One that is only a name comes from the folders of PATH, and never
+// from the current one. If the time ends or an output passes its limit, the program is ended, and so
+// is all that came from it, before the error is thrown.
+export function run(program: string, args: readonly string[], options: RunOptions): RunResult throws ProcessFailed uses process.run {
+  const timeout = options.timeout ?? 60_000;
+  if (timeout === 0) {
+    #misuse(8);
+  }
+  const directory = options.directory;
+  const order: Order = {
+    program, ends: false, name: null, args, input: options.input ?? "", directory, timeout: u64(timeout), limit: options.outputLimit ?? 16_777_216, more: 0,
+  };
+  const isWrong = program === "" || hasZero(program) || args.some((arg) => hasZero(arg)) || (directory !== null && (directory === "" || hasZero(directory)));
+  if (isWrong) {
+    throw new ProcessFailed({ program, reason: REASONS[usize(INVALID_PATH - FAILURES)] });
+  }
+  const running = begin(order);
+  while (!step(ref running, NOTHING)) {
+  }
+  finish(ref running);
+  if (failed(running.result)) {
+    throw new ProcessFailed({ program, reason: REASONS[usize(running.result - FAILURES)] });
+  }
+  return { code: running.code === NOTHING ? null : u32(running.code), output: textIn(running.output), errors: textIn(running.errors) };
+}

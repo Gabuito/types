@@ -294,7 +294,7 @@ function writeNumbered(output: ref FileWriter, count: u32, line: string): void t
 | `Connection` | `connect`, `listener.accept()` | `read(limit)`, `write(text)`, `finish()`, `peer()` |
 | `Listener` | `listen` | `accept()`, `port()` |
 
-- Só existem os quatro tipos acima. `own Nome` e `ref Nome` com outro tipo são `T0302`, e um recurso sem `own` nem `ref`, também. `ref readonly` não é aceito, porque ler muda a posição.
+- Só existem os quatro tipos acima. Depois de `own` ou `ref`, o nome de outro tipo é `T0302`, e um nome que não existe é `T0201`, os dois na posição do nome, também quando `[]` vem depois. Um recurso sem `own` nem `ref` é `T0302`. `ref readonly` antes de um recurso também é `T0302`, porque ler muda a posição. Tipos escalares e `string` não entram aqui: `own u32`, `ref i32` e `own string` continuam `T0102`, como em Types-0, e `ref readonly` antes de outro nome, também.
 - Valem todas as regras de `own` e `ref` de Types-0: só em `const` e parâmetros, consumido uma vez, sem `| null`, sem ser campo, elemento ou argumento de tipo, com a marca `ref` na chamada. Os códigos são os mesmos, de `T0411` a `T0419`. Um literal de função não pode capturá-lo: `T0419`.
 - Os métodos são chamados em uma variável `own` ou em um parâmetro `ref`. O objeto alterado está escrito antes do ponto, então não há marca. A chamada o empresta como `ref`: usá-lo também nos argumentos, como em `w.write(closeAndName(w))`, é `T0415`.
 - `free(x)` fecha na hora. Sem `free`, o compilador fecha no fim do bloco, também quando um erro sobe.
@@ -397,17 +397,24 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 | `createFile(path: string): own FileWriter` | `fs.write` | Cria, ou esvazia o que existe |
 | `createNew(path: string): own FileWriter` | `fs.write` | Cria. Se já existe algo com o nome, `exists`, em uma só operação |
 | `openAppend(path: string): own FileWriter` | `fs.write` | Cria, ou escreve depois do fim |
-| `replaceText(path: string, text: string): void` | `fs.write` | Escreve em um arquivo temporário da mesma pasta, chama `sync` e o troca pelo antigo. Se falha, o antigo continua inteiro, e o temporário é apagado. Se `path` é um atalho, troca o arquivo a que ele leva. O novo tem as permissões do antigo, e o temporário nasce aberto só para o dono |
+| `replaceText(path: string, text: string): void` | `fs.write` | Escreve em um arquivo temporário da mesma pasta, chama `sync` e o troca pelo antigo. Se falha, o antigo continua inteiro, e o temporário é apagado. Ele só fica se já tinha o texto inteiro, havia um arquivo antigo e, na hora da falha, não há mais nada com aquele nome. O nome dele começa com o do arquivo. Se `path` é um atalho, troca o arquivo a que ele leva. O novo tem as permissões do antigo, e o temporário nasce aberto só para o dono |
 | `closeFile(file: own FileWriter): void` | `fs.write` | Grava o que falta e fecha |
 | `stat(path: string): FileInfo \| null` | `fs.read` | `null` se não existe. Segue atalhos. `FileInfo` tem `type`, que é `"file"`, `"directory"` ou `"other"`, `size: u64` e `modified: i64`, em milissegundos desde 1970 |
 | `readDirectory(path: string): string[]` | `fs.read` | Só os nomes, sem `.` e `..`, em ordem de bytes, igual nos dois sistemas |
 | `makeDirectory(path: string): void` | `fs.write` | Cria também as pastas acima. Se já é uma pasta, não faz nada |
 | `remove(path: string): void` | `fs.write` | Um arquivo, um atalho ou uma pasta vazia. Nunca segue um atalho |
-| `rename(from: string, to: string): void` | `fs.write` | Se `to` é um arquivo, ele é trocado de uma vez: quem lê vê o antigo ou o novo inteiro. No Windows, se outro programa tem `to` aberto, pode falhar com `denied`, e nada muda |
+| `rename(from: string, to: string): void` | `fs.write` | Se `to` é um arquivo, ele é trocado de uma vez: quem lê vê o antigo ou o novo inteiro. Uma pasta nunca toma o lugar de outra, vazia ou não: `exists`. Sobre um arquivo, `notDirectory`; um arquivo sobre uma pasta, `notFile`. Em cada falha, nada muda. O que foi movido mantém as suas permissões, os seus atributos e a sua data de criação |
 
 - Todas, exceto `readText` e `writeText`, lançam `FileFailed`. `reader.read(limit)` devolve até `limit` bytes, e `""` só no fim; `limit` zero é `D0008`. `reader.readLine()` segue `readLine`.
 - `reader.read` e `reader.readLine` têm `uses fs.read`; `writer.write` e `writer.flush`, `uses fs.write`.
 - `flush` e `closeFile` entregam tudo ao sistema: outro programa já lê o conteúdo, mas uma queda de energia ainda pode perdê-lo. `writer.sync()`, com `uses fs.write`, só volta quando o disco confirma.
+- No Windows, `replaceText` e `rename` trocam o arquivo mesmo aberto, e quem o abriu continua no antigo. Isso exige um disco NTFS, o Windows 10 ou mais novo, e que os outros programas o tenham aberto permitindo que seja apagado, como `std/fs` faz. Em outro volume, como exFAT ou uma pasta de rede, a troca é a comum do sistema, que recusa com `denied` um arquivo aberto. Em cada falha, nada muda.
+- No Windows, a troca de um arquivo que outro programa abre ou troca naquele mesmo instante pode falhar com `denied`: em um teste com um computador real, 3 em 18.000 trocas. O antigo continua inteiro e nenhum temporário sobra. Quem chama deve contar com essa falha e pode tentar de novo.
+- No Windows, `replaceText` dá ao novo também os atributos e a data de criação do antigo, mas não os fluxos alternativos (`arquivo:nome`) nem a compressão do NTFS. Um arquivo cifrado pelo sistema (EFS) só é trocado se o temporário também nasce cifrado, como em uma pasta cifrada. Isso é conferido antes de escrever o texto, que nunca fica no disco sem cifra. Senão, o motivo é `other`, e nada muda.
+- Em um caminho do WSL visto do Windows, como `//wsl.localhost/...`, `replaceText` sobre um arquivo que já existe dá `other`, e nada muda. Ainda não foram testadas em Windows real a troca em exFAT, a troca em outras pastas de rede e a troca de um arquivo cifrado.
+- Um arquivo só de leitura não é trocado no Windows: `denied`. No Linux, quem decide é a permissão da pasta.
+- No Linux, onde o disco não sabe trocar o nome só se não houver nada com o novo, a conferência é feita antes. O pior caso é tomar o lugar de uma pasta vazia, criada naquele instante.
+- Um caminho pode passar de 260 letras no Windows, sem configurar o sistema.
 - Nos dois sistemas, `/` separa pastas. Um byte zero no caminho é `invalidPath`.
 - Um motivo do sistema que não está na lista é `other`. A lista não cresce, para que um `switch` exaustivo continue válido.
 
@@ -478,7 +485,7 @@ export class JsonFailed extends Error {
 
 | Tipo | Em JSON |
 | --- | --- |
-| Inteiros | Número só com `-` opcional e dígitos, que cabe no tipo. `1.0`, `1e3` e um valor grande demais são `InvalidJson`. Todos os 64 bits são preservados |
+| Inteiros | Número só com `-` opcional e dígitos, que cabe no tipo. `1.0`, `1e3` e um valor grande demais são `InvalidJson`. Todos os 64 bits são preservados. `-0` vale 0, também sem sinal |
 | `f64` | Número, arredondado como em `parse<f64>` |
 | `boolean`, `string` | O mesmo |
 | Tipo de literais | Texto da lista |
@@ -490,21 +497,22 @@ export class JsonFailed extends Error {
 
 - Todos os campos, elementos e casos também precisam cumpri-lo. `Set`, funções, recursos e `Map` com outra chave não cumprem: `T0319`, e a mensagem diz o caminho do campo.
 - Um argumento com `| null`, como em `parseJson<u32 | null>`, é `T0319`, como nos outros limites. Assim, uma função genérica com `T extends Json` pode devolver `T | null`. Um `null` no lugar do valor inteiro é lido com `JsonValue`.
-- No corpo de uma função genérica, `Json` só permite chamar as funções de `std` que o pedem.
+- Um parâmetro de tipo só cumpre `Json` se é declarado com `extends Json`. No corpo da função, ele só permite chamar funções genéricas que o pedem, de `std` ou do programa.
 - `parseJson` e `parseJsonExact` exigem o tipo escrito: sem `<T>`, `T0317`. Deduzido do destino, `const x: u32 | null = try parseJson(text)` leria um `u32` e recusaria `null` sem que isso se visse.
 - Uma interface de outro módulo pode ser lida e escrita, exportada ou não.
 
 ### Leitura
 
 - O texto inteiro precisa ser um valor JSON da RFC 8259, em UTF-8 válido e sem BOM. Um `\u` que forma metade de um par é recusado, porque não há como guardá-lo em UTF-8.
-- **Campo ausente** é `InvalidJson`, exceto se for opcional (`note?: T`), que vira `null`. Um campo `T | null` sem `?` precisa estar no texto.
+- **Campo ausente** é `InvalidJson`, exceto se for opcional (`note?: T`), que vira `null`. Um campo `T | null` sem `?` precisa estar no texto. Um campo opcional também aceita `null` no texto, em `parseJson` e `parseJsonExact`, e fica como se não estivesse lá. Quem precisa distinguir os dois lê como `Map<string, JsonValue>`.
 - **Campo desconhecido** é ignorado por `parseJson` e recusado por `parseJsonExact`.
 - **Campo repetido** em uma interface ou união é recusado, se o tipo o conhece. Em um `Map`, vale o último, como no JavaScript.
 - Em um `f64`, um número que passa do maior finito é recusado.
 - Mais de 1.000 níveis é recusado, sem usar pilha proporcional ao texto.
 - O tempo é proporcional ao tamanho do texto, também com a marca de cada união no fim do objeto. Além do valor devolvido, a leitura usa memória de até 64 vezes o tamanho do texto, mais 1 KiB. Com `JsonValue`, o limite inclui o valor. Com um tipo do programa, não pode incluir: `{}` cria um objeto com todos os campos opcionais.
 - O valor criado é novo: tem níveis "sem limite" e nada dele aponta para outro objeto do programa.
-- `InvalidJson` traz o primeiro problema, na ordem do texto. Um campo ausente é acusado no `}` do objeto. `reason` diz o que era esperado e o tipo do que veio, nunca o valor. `path` traz nomes de campos e pode trazer chaves do texto; é cortado em 200 bytes. Os dois podem ser devolvidos a quem enviou o texto.
+- `InvalidJson` traz o primeiro problema, na ordem do texto. Um campo ausente é acusado no `}` do objeto. `reason` diz o que era esperado e o tipo do que veio, nunca o valor. `path` traz nomes de campos e pode trazer chaves do texto. Os dois podem ser devolvidos a quem enviou o texto.
+- `path` vai até o campo ou elemento que estava sendo lido ou escrito, inclusive quando falta a vírgula depois dele. Para um campo ausente ou uma marca ausente, é o caminho do objeto, com o nome em `reason`; para um campo repetido ou desconhecido, o caminho com ele. Uma chave que não é um nome simples aparece como está no texto, com escapes, em `["a b"]`. O corte em 200 bytes nunca parte um caractere, e `path` é sempre UTF-8 válido: em `JsonFailed`, cada byte inválido de uma chave de `Map` aparece como U+FFFD.
 
 ### Escrita
 
@@ -525,6 +533,8 @@ export type JsonValue =
 ```
 
 `JsonValue` cumpre `Json` com uma forma própria: `parseJson<JsonValue>` aceita qualquer JSON, e `stringifyJson` o escreve de volta. Também pode ser o tipo de um campo. `text` guarda o número como foi escrito, de qualquer tamanho, sem perder dígitos: `parse<f64>(n.text)` ou `parse<u64>(n.text)` o convertem. Na escrita, um `text` que não é um número JSON é `JsonFailed`.
+
+Cada caso de `JsonValue` tem a forma do próprio `JsonValue`, também onde só um é possível: `const v: JsonValue = { kind: "number", text: "1" }` é escrito `1`. Um caso com `| null` também é `T0319`.
 
 `JsonValue | null` e um campo opcional desse tipo são `T0319`, porque `null` e `{ kind: "null" }` seriam escritos do mesmo modo. Para saber se um campo veio, leia o objeto como `Map<string, JsonValue>`.
 
@@ -897,6 +907,7 @@ Estas são todas as mudanças que um programa ou teste de Types-2 percebe. Se a 
 4. **Correções novas:** `rejected.ts` exige que só quatro códigos tragam `fix`. Os casos dos códigos da seção 12 passam a trazê-lo, com código, posição e mensagem iguais. Cada um é conferido aplicando a correção: aquele erro some, e o programa compila. Uma correção nova que faz o compilador pedir outra em seguida é marcada no próprio caso, que diz qual é a segunda. São no máximo duas, e o programa final compila. As quatro que já existem continuam tendo de compilar sozinhas. Em quatro casos, listados pelo nome em `rejected.ts`, a correção leva o erro à `main`, onde ele precisa ser tratado e não há correção automática. O caso diz o código e a posição do único erro que resta, e um caso irmão, em que quem chama pode declarar o erro, chega a um programa que compila.
 5. **Recusas que passam a ser aceitas:** o caso "T0414 free dentro de try", em que nada usa a variável depois, e a vírgula final onde ela era `T0102`. Cada um ganha um teste que confere o resultado ao rodar. No lugar da recusa que sai, entra um teste para cada linha da tabela da [seção 6](#consumir-dentro-de-try-e-de-laços).
 6. **Linha de comando:** `build -o` recusa, com código 2, uma saída que termine em `.ty` ou se chame `types.json`, e a que seja um dos arquivos lidos, por qualquer caminho. Antes, só recusava o caminho escrito igual ao do programa.
+7. **Código de duas recusas:** `own Nome` e `ref Nome`, com o nome de um tipo que não é escalar, `string` nem recurso, eram `T0102` e passam a `T0302`, ou a `T0201` se o nome não existe, na mesma posição.
 
 **Uma quebra declarada:** o tipo de uma chamada genérica nunca mais vem de uma declaração em outro lugar do programa. A 0.2.0 fazia isso quando o argumento era um caso de união que não cita o parâmetro, e uma declaração sem uso podia mudar a resposta. O [texto de Types-2 na versão 0.2.0](https://github.com/Gabuito/types/blob/v0.2.0/docs/types-2.md#dedução-na-chamada) já pedia a recusa: onde só um caso é possível, a variável tem o tipo desse caso; o primeiro argumento que determina um parâmetro o fixa; e "se faltar algum parâmetro de tipo, `T0317`". Com `type Maybe<T> = Full<T> | Empty`, `f<T>(m: Maybe<T>)`, `g<T>(m: Maybe<T>): Maybe<T>` e `h<T>(m: Maybe<T>, d: T): T[]`:
 

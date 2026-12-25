@@ -1,0 +1,346 @@
+// What `types test` runs. The compiler puts in this program every test, and a module with the
+// options of the command, std/internal/options. The program starts in #start, which chooses the
+// tests and starts itself again for each one, with another name: "types test", the number of the
+// test, a mark that only this run has, and the path of its folder. The mark is the last thing that
+// a test writes when it ends: without it, something ended its process before.
+//
+// The compiler repeats what is inside #tests for every test, and what is inside #errors for every
+// error of the program: see src/05-test.ty.
+import { begin, finish, step } from "std/internal/launch";
+import { failed, NOTHING, oneLine, repaired, Running, textIn, TIMED_OUT, TOO_LONG } from "std/internal/bytes";
+import { drawBytes, ownName, ownProgram, removeAll, steady, temporaryFolder } from "std/internal/system";
+import { EXECUTABLE, HAS_SEED, JOBS, JSON, ONLY, SEED, TIMEOUT } from "std/internal/options";
+import { JsonFailed, stringifyJson } from "std/json";
+import { seededRandom } from "std/random";
+
+const OWN_NAME: string = "types test ";
+const LARGEST_OUTPUT: usize = 0x1000000;
+const TEST_STARTS: u64 = 255; // see #report in runtime/system.inc
+const EXIT_DEFECT: u64 = 101;
+
+interface Test {
+  readonly name: string;
+  readonly at: string;
+}
+
+type Result = "passed" | "failed" | "timed_out";
+
+// What is told of a test, with the fields that it has in JSON.
+interface Report {
+  readonly test: string;
+  readonly at: string;
+  readonly result: Result;
+  ms: u64;
+  reason?: string;
+  failedAt?: string;
+  output?: string;
+}
+
+interface Summary {
+  passed: usize;
+  failed: usize;
+  seed: u32;
+}
+
+interface Job {
+  readonly place: usize; // among the reports
+  readonly running: Running;
+  readonly start: u64;
+  readonly folder: string;
+}
+
+function #all<T extends Json>(): Test[] {
+  return [
+    #tests {
+      { name: #name, at: `${#path}:${u64(#line)}:${u64(#column)}` },
+    }
+  ];
+}
+
+// Runs the test with this number. Returns the number of the error that left it, or 0.
+function #attempt<T extends Json>(which: usize): u64 {
+  #tests {
+    if (which === #size) {
+      return #run(#test());
+    }
+  }
+  return 0;
+}
+
+// The error with this number, which was just thrown.
+function #tell<T extends Json>(error: u64): string {
+  #errors {
+    if (error === #number) {
+      return #known(#describe<#type>(), #name);
+    }
+  }
+  return "";
+}
+
+function #describe<T>(): string {
+  #object {
+    const error: T = #thrown();
+    const name: string = error.kind;
+    const parts: string[] = [];
+    #each {
+      parts.push(`${#name}: ${#known(shown<#type>(error.#field), "...")}`);
+    }
+    return `${name} { ${parts.join(", ")} }`;
+  }
+}
+
+function shown<T extends Json>(value: T | null): string {
+  if (value === null) {
+    return "null";
+  }
+  try {
+    return try stringifyJson(value);
+  } catch (e) {
+    switch (e.kind) {
+      case "JsonFailed":
+        return "...";
+    }
+  }
+}
+
+function #start(): u32 {
+  const name = ownName();
+  if (name.startsWith(OWN_NAME)) {
+    const end = name.indexOf(" ", OWN_NAME.length) ?? 0;
+    const which = parse<usize>(name.slice(OWN_NAME.length, end)) ?? 0;
+    #report(TEST_STARTS, "");
+    const error = #attempt<u8>(which);
+    if (error !== 0) {
+      #report(0, oneLine(#tell<u8>(error)));
+    }
+    const from = end + 1;
+    writeError(name.slice(from, name.indexOf(" ", from) ?? from));
+    return 0;
+  }
+  return runAll();
+}
+
+// ---------------------------------------------------------------- the process that starts the others
+
+function runAll(): u32 {
+  const all = #all<u8>();
+  const chosen: usize[] = [];
+  for (let i: usize = 0; i < all.length; i++) {
+    if (all[i].name.includes(ONLY)) {
+      chosen.push(i);
+    }
+  }
+  const drawn = draw();
+  const mark = `ended-${draw()}-${draw()}`;
+  const seed = HAS_SEED ? SEED : drawn;
+  const reports: (Report | null)[] = new Array<Report | null>(chosen.length).fill(null);
+  const order = shuffled(chosen.length, seed);
+  const program = EXECUTABLE === "" ? ownProgram() : EXECUTABLE;
+  const folder = `${temporaryFolder()}/types-test-${drawn}-${steady()}`;
+  let jobs: Job[] = [];
+  let next: usize = 0;
+  let told: usize = 0;
+  let passed: usize = 0;
+  while (told < chosen.length) {
+    while (next < order.length && jobs.length < JOBS) {
+      const place = order[next];
+      const itsOwn = `${folder}-${place}`;
+      const running = begin({
+        program, ends: true, name: `${OWN_NAME}${chosen[place]} ${mark} ${itsOwn}`, args: [], input: "", directory: null, timeout: TIMEOUT, limit: LARGEST_OUTPUT, more: mark.length,
+      });
+      jobs.push({ place, running, start: steady(), folder: itsOwn });
+      next++;
+    }
+    const left: Job[] = [];
+    for (const job of jobs) {
+      const running = job.running;
+      if (step(ref running, jobs.length === 1 ? NOTHING : 1)) {
+        finish(ref running);
+        reports[job.place] = reportOf(all[chosen[job.place]], running, mark, (steady() - job.start) / 1_000_000);
+        clean(job.folder);
+      } else {
+        left.push(job);
+      }
+    }
+    jobs = left;
+    while (told < chosen.length) {
+      const report = reports[told];
+      if (report === null) {
+        break;
+      }
+      tell(report);
+      passed += report.result === "passed" ? 1 : 0;
+      told++;
+    }
+  }
+  if (EXECUTABLE !== "") {
+    clean(EXECUTABLE);
+  }
+  const failures = chosen.length - passed;
+  if (JSON) {
+    const summary: Summary = { passed, failed: failures, seed };
+    print(line<Summary>(summary));
+  } else if (chosen.length === 0) {
+    print(all.length === 0 ? "there are no tests" : "no test has this text in its name");
+  } else {
+    print(`${passed} passed, ${failures} failed, seed ${seed}`);
+  }
+  return chosen.length === 0 || failures !== 0 ? 1 : 0;
+}
+
+function clean(path: string): void {
+  if (!removeAll(path)) {
+    writeError(`types: cannot remove all of ${path}\n`);
+  }
+}
+
+function draw(): u32 {
+  const bytes = #text(4);
+  if (!drawBytes(bytes)) {
+    #noRandom();
+  }
+  return u32(bytes[0]) | u32(bytes[1]) << 8 | u32(bytes[2]) << 16 | u32(bytes[3]) << 24;
+}
+
+// The numbers up to this one, in an order that only depends on the seed.
+function shuffled(count: usize, seed: u32): usize[] {
+  const random = seededRandom(u64(seed));
+  const order: usize[] = [];
+  for (let i: usize = 0; i < count; i++) {
+    order.push(i);
+  }
+  for (let i: usize = count; i > 1; i--) {
+    const other = usize(random() % u64(i));
+    const kept = order[i - 1];
+    order[i - 1] = order[other];
+    order[other] = kept;
+  }
+  return order;
+}
+
+// ---------------------------------------------------------------- what happened
+
+function reportOf(test: Test, running: Running, mark: string, ms: u64): Report {
+  let errors = textIn(running.errors);
+  const ended = errors.indexOf(mark);
+  if (ended !== null) {
+    errors = `${errors.slice(0, ended)}${errors.slice(ended + mark.length)}`;
+  }
+  const tooLong = running.result === TOO_LONG || running.errors.total - (ended === null ? 0 : mark.length) > LARGEST_OUTPUT;
+  const passed = running.result === 0 && running.code === 0 && ended !== null && !tooLong;
+  const report: Report = { test: test.name, at: test.at, result: passed ? "passed" : running.result === TIMED_OUT ? "timed_out" : "failed", ms };
+  if (passed) {
+    return report;
+  }
+  let shown = errors;
+  if (running.result === TIMED_OUT) {
+    report.reason = `it did not end in ${TIMEOUT} ms`;
+  } else if (tooLong) {
+    report.reason = "it wrote more than 16 MiB";
+  } else if (failed(running.result)) {
+    report.reason = "its process did not start, or was ended from outside";
+  } else if (running.code === NOTHING) {
+    report.reason = "a signal ended its process";
+  } else if (running.code === 0) {
+    report.reason = "its process ended before the end of the test";
+  } else {
+    report.reason = `its process ended with the code ${running.code}`;
+    const last = lastLine(errors);
+    const place = running.code === EXIT_DEFECT ? placeIn(errors, last) : null;
+    if (place !== null) { // the last line is of the runtime, and not of the test
+      const what = errors.slice(errors.startsWith("defect ", last) ? last + 7 : last, place.start - 4);
+      const text = errors.slice(place.end, errors.length - 1);
+      report.reason = what === "error" ? text.slice(2) : `${what}${text}`;
+      report.failedAt = errors.slice(place.start, place.end);
+      shown = errors.slice(0, last === 0 ? 0 : last - 1); // and so is the end of the line before it
+    }
+  }
+  report.output = `${textIn(running.output)}${shown}`;
+  return report;
+}
+
+function lastLine(text: string): usize {
+  let at = text.length === 0 ? 0 : text.length - 1;
+  while (at > 0 && text[at - 1] !== "\n") {
+    at--;
+  }
+  return at;
+}
+
+interface Part {
+  readonly start: usize;
+  readonly end: usize;
+}
+
+// The place that the line of a defect or error has after "at", or null if it is not such a line.
+function placeIn(text: string, line: usize): Part | null {
+  const before = text.indexOf(" at ", line);
+  if (before === null || !(text.startsWith("defect ", line) || text.startsWith("error at ", line))) {
+    return null;
+  }
+  const start = before + 4;
+  let at = start;
+  while (at < text.length) {
+    if (text[at] === ":") {
+      const second = afterDigits(text, at + 1);
+      if (second > at + 1 && second < text.length && text[second] === ":") {
+        const end = afterDigits(text, second + 1);
+        if (end > second + 1 && end < text.length && (text[end] === "\n" || text.startsWith(": ", end))) {
+          return { start, end };
+        }
+      }
+    }
+    at++;
+  }
+  return null;
+}
+
+function afterDigits(text: string, from: usize): usize {
+  let at = from;
+  while (at < text.length && text[at] >= "0" && text[at] <= "9") {
+    at++;
+  }
+  return at;
+}
+
+function tell(report: Report): void {
+  if (JSON) {
+    const reason = report.reason;
+    const place = report.failedAt;
+    const output = report.output;
+    print(line<Report>({
+      test: whole(report.test), at: whole(report.at), result: report.result, ms: report.ms, reason: reason === null ? null : whole(reason),
+      failedAt: place === null ? null : whole(place), output: output === null ? null : whole(output),
+    }));
+    return;
+  }
+  print(`${report.result === "passed" ? "passed" : report.result === "failed" ? "FAILED" : "TIMED OUT"} ${report.at} ${oneLine(report.test)} (${report.ms} ms)`);
+  if (report.result === "passed") {
+    return;
+  }
+  const place = report.failedAt;
+  print(`  ${report.reason ?? ""}${place === null ? "" : ` at ${place}`}`);
+  const output = report.output ?? "";
+  if (output !== "") {
+    print("  output:");
+    const text = output.endsWith("\n") ? output.slice(0, output.length - 1) : output;
+    for (const part of text.split("\n")) {
+      print(`    ${part}`);
+    }
+  }
+}
+
+function whole(text: string): string {
+  return repaired(text, text.length);
+}
+
+function line<T extends Json>(value: T): string {
+  try {
+    return try stringifyJson(value);
+  } catch (e) {
+    switch (e.kind) {
+      case "JsonFailed":
+        return `{"error":"${e.reason}"}`;
+    }
+  }
+}

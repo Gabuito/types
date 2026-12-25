@@ -1,0 +1,85 @@
+# Enganos com a biblioteca std, no formato de mistakes.txt. Aqueles foram escritos antes de existirem as correções;
+# estes, junto com a de `import`.
+=== T0201 review função de std sem import
+‹¦import { joinPath } from "std/path";
+›export function main(): void uses io.out { print(§joinPath("a", "b")); }
+--- a/b
+=== T0201 review função de std como valor, com outro import do mesmo módulo
+// O import vai depois deste comentário.
+‹¦import { parentPath } from "std/path";
+›import { fileName } from "std/path";
+export function main(): void uses io.out {
+  const paths: string[] = ["a/b"];
+  print(paths.map(§parentPath)[0]);
+  print(fileName("a/b"));
+}
+--- a,b
+=== T0201 review nome curto
+‹¦import { now } from "std/time";
+›export function main(): void uses io.out, time.read { print(§now() > 0); }
+--- true
+=== T0201 review erro de std sem import
+‹¦import { FileFailed } from "std/fs";
+›import { stat } from "std/fs";
+function find(): boolean throws §FileFailed uses fs.read { return try stat("nada/nada") === null; }
+export function main(): void uses io.out, fs.read {
+  try {
+    print(try find());
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        break;
+    }
+  }
+}
+--- true
+=== T0201 review tipo de std sem import
+‹¦import { FileInfo } from "std/fs";
+›export function main(): void uses io.out {
+  const none: §FileInfo | null = null;
+  print(none === null);
+}
+--- true
+=== T0201 review o recurso sem import
+‹¦import { FileWriter } from "std/fs";
+›import { createFile, FileFailed } from "std/fs";
+function drop(file: own §FileWriter): void { free(file); }
+export function main(): void uses io.out, fs.write {
+  try {
+    drop(try createFile("nada/nada"));
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        print(e.reason);
+        break;
+    }
+  }
+}
+--- notFound
+=== T0201 review no segundo arquivo
+//// main.ty
+import { base } from "./b.ty";
+export function main(): void uses io.out { print(base("a/b")); }
+//// b.ty
+‹¦import { fileName } from "std/path";
+›export function base(path: string): string { return §fileName(path); }
+--- b
+=== T0201 review um nome do programa é parecido, e não o de std
+function joinPaths(a: string, b: string): string { return `${a}+${b}`; }
+export function main(): void uses io.out { print(§joinPath‹¦s›("a", "b")); }
+--- a+b
+=== T0201 none dois nomes do programa são parecidos com o de std
+function joinPaths(a: string, b: string): string { return `${a}+${b}`; }
+function joinPat(a: string, b: string): string { return `${a}+${b}`; }
+export function main(): void uses io.out { print(§joinPath‹¦s›("a", "b")); print(joinPat("a", "b")); }
+--- a+b,a+b
+=== T0201 none um tipo de std não é um valor
+‹import¦import› { FileFailed } from "std/fs";
+export function main(): void uses io.out { ‹print(§FileInfo)¦print("1")›; }
+--- 1
+=== T0201 none o que só std usa
+export function main(): void uses io.out { ‹print(§addressOf(1))¦print("1")›; }
+--- 1
+=== T0201 none nome que não existe em lugar nenhum
+export function main(): void uses io.out { ‹print(§openSomething(1))¦print("1")›; }
+--- 1

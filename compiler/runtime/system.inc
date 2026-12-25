@@ -83,6 +83,8 @@ system_import:
         xor     ecx, ecx
         cmp     rax, I_KERNEL
         setae   cl                      ; the zero after a library
+        cmp     rax, I_SECURITY
+        sbb     rcx, -1
         add     rax, rcx
         lea     rcx, [C(IAT_AT)]
         mov     rax, [rcx+rax*8]
@@ -104,3 +106,112 @@ place_of:
 word_at:
         mov     rax, [rax]
         ret
+
+; #plain(text, from): usize, the first byte from this one on that a string of JSON cannot have as it
+; is, or that is not ASCII: a quote, a backslash or a control character. The length if there is none.
+text_plain:
+        mov     rdx, [rsp+8]
+        lea     r8, [rdx+rax+OBJ_DATA]  ; the first byte
+        mov     r9, [rdx]
+        lea     r9, [rdx+r9+OBJ_DATA]   ; and after the last one
+        cmp     r8, r9
+        jae     .r
+        mov     r10, r8                 ; 16 bytes at a time, from places that are multiples of 16, so
+        and     r10, -16                ; that what is read is never past the page of the last byte
+        mov     ecx, r8d
+        and     ecx, 15
+        mov     rax, 0x2222222222222222 ; xmm6 and those after it are variables of who called
+        movq    xmm4, rax
+        mov     rax, 0x5c5c5c5c5c5c5c5c
+        movq    xmm3, rax
+        mov     rax, 0x2020202020202020
+        movq    xmm5, rax
+        punpcklqdq xmm4, xmm4           ; 16 quotes
+        punpcklqdq xmm3, xmm3           ; 16 backslashes
+        punpcklqdq xmm5, xmm5           ; 16 spaces
+.next:  movdqa  xmm0, [r10]
+        movdqa  xmm1, xmm0
+        pcmpeqb xmm1, xmm4
+        movdqa  xmm2, xmm0
+        pcmpeqb xmm2, xmm3
+        por     xmm1, xmm2
+        movdqa  xmm2, xmm5
+        pcmpgtb xmm2, xmm0              ; with a sign, so from 128 on they are negative
+        por     xmm1, xmm2
+        pmovmskb eax, xmm1
+        shr     eax, cl
+        test    eax, eax
+        jnz     .found
+        add     r10, 16
+        mov     r8, r10
+        xor     ecx, ecx
+        cmp     r8, r9
+        jb      .next
+.end:   mov     rax, [rdx]
+.r:     ret
+.found: bsf     eax, eax
+        add     rax, r8
+        cmp     rax, r9
+        jae     .end
+        sub     rax, rdx
+        sub     rax, OBJ_DATA
+        ret
+
+; #report(kind, text): void, the same, with a text after it. Kind 0 is an error that left a test, and
+; 255 is nothing wrong: a test starts, so what it prints goes out at once, for who will end it if it
+; takes too long.
+report:
+        cmp     qword [rsp+8], 255
+        jne     .said
+        mov     byte [D(D_EAGER)], 1
+        ret
+.said:  mov     [D(D_DETAIL)], rax
+        mov     rax, [rsp+8]
+; #misuse(kind): void, the defect of this kind, at the last call of std in the program
+misuse:
+        mov     rdx, [D(D_SITE)]
+        mov     rcx, rdx
+        mov     rdi, rdx
+        shr     rdi, 46
+        shl     edi, 8
+        or      eax, edi
+        shr     rdx, 23
+        and     edx, 0x7fffff
+        and     ecx, 0x7fffff
+        jmp     defect
+
+; #environment(): u64, on Linux, the address of the list of the environment variables
+environment:
+%if WINDOWS
+        ud2
+%else
+        mov     rax, [D(D_ENV)]
+        ret
+%endif
+
+; close_resource: rax = what std keeps a file or connection in, or 0 for nothing to do. Closes it, once.
+close_resource:
+        test    rax, rax
+        jz      .r
+        mov     rcx, [rax+RESOURCE_HANDLE]
+        cmp     rcx, -1
+        je      .r
+        mov     qword [rax+RESOURCE_HANDLE], -1
+        push    rbp
+        mov     rbp, rsp
+        push    rsi
+        push    rdi
+        and     rsp, -16
+%if WINDOWS
+        sub     rsp, 32
+        SYSTEM  CloseHandle
+%else
+        mov     rdi, rcx
+        mov     eax, 3                  ; close
+        syscall
+%endif
+        lea     rsp, [rbp-16]
+        pop     rdi
+        pop     rsi
+        pop     rbp
+.r:     ret

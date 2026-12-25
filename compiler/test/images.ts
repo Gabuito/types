@@ -24,11 +24,14 @@ const memory = ["VirtualAlloc", "VirtualFree"];
 const managed = [...memory, "TlsAlloc", "TlsSetValue"];
 const files = ["CloseHandle", "CreateFileW", "GetFileSizeEx", "GetFileType", "MultiByteToWideChar", "ReadFile"];
 const args = [...memory, "GetCommandLineW", "WideCharToMultiByte"];
-const everything = [...always, ...managed, ...files, ...args, "AssignProcessToJobObject", "BCryptGenRandom", "CreateFileMappingW",
+// Nenhuma função que execute código que não veio de um arquivo, como VirtualProtect e MapViewOfFile.
+const everything = [...always, ...managed, ...files, ...args, "AssignProcessToJobObject", "BCryptGenRandom",
   "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "FindClose", "FindFirstFileW", "FindNextFileW", "GetEnvironmentVariableA",
-  "GetExitCodeProcess", "GetFileInformationByHandle", "GetFinalPathNameByHandleW", "GetModuleFileNameW",
-  "GetStartupInfoW", "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "MapViewOfFile", "SetInformationJobObject",
-  "UnmapViewOfFile", "UpdateProcThreadAttribute", "VirtualProtect", "WaitForSingleObject"];
+  "GetExitCodeProcess", "GetFileInformationByHandle", "GetFinalPathNameByHandleW", "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "SetInformationJobObject", "UpdateProcThreadAttribute", "WaitForSingleObject",
+  // as que só std chama, nos programas que ele executa
+  "CreateDirectoryW", "CreatePipe", "FlushFileBuffers", "GetEnvironmentVariableW", "GetFileAttributesW", "GetSystemTimePreciseAsFileTime",
+  "MoveFileExW", "PeekNamedPipe", "QueryPerformanceCounter", "QueryPerformanceFrequency", "RemoveDirectoryW", "ResumeThread",
+  "GetFullPathNameW", "GetKernelObjectSecurity", "SetFileInformationByHandle", "SetKernelObjectSecurity", "SetNamedPipeHandleState", "Sleep", "TerminateJobObject"];
 
 const main = (uses: string, body: string) => `export function main(): void uses ${uses} { ${body} }\n`;
 const caught = (body: string, ...errors: string[]) => `try { ${body} } catch (e) { switch (e.kind) { ${errors.map((e) => `case "${e}": break;`).join(" ")} } }`;
@@ -49,6 +52,15 @@ const programs: [string, string, string[], ...string[]][] = [
   ["números com vírgula", main("io.out", "print(`${1.5 + f64(1)}`);"), [...always, ...managed]],
   ["Map", main("io.out", "const a = new Map<string, u32>(); a.set(\"x\", 7); print(a.get(\"x\") ?? 0);"), [...always, ...managed, "BCryptGenRandom"]],
   ["Map sem uso", main("io.out", "const a = new Map<string, u32>(); print(a.size);"), [...always, ...managed]],
+  ["hora", `import { now } from "std/time"; ${main("io.out, time.read", "print(now());")}`, [...always, ...managed, "CloseHandle", "GetSystemTimePreciseAsFileTime"]],
+  ["módulo de std sem uso", `import { sleep } from "std/time"; import { run } from "std/process"; ${main("io.out", `print("${phrase}");`)}`, always],
+  ["criar pasta", `import { makeDirectory } from "std/fs"; ${main("fs.write", caught('try makeDirectory("a");', "FileFailed"))}`,
+    [...always, ...managed, "CloseHandle", "CreateDirectoryW", "CreateFileW", "GetFileInformationByHandle", "GetFileType", "GetFullPathNameW", "MultiByteToWideChar",
+      "WideCharToMultiByte"]],
+  ["trocar um arquivo", `import { replaceText } from "std/fs"; ${main("fs.write", caught('try replaceText("a", "b");', "FileFailed"))}`,
+    [...always, ...managed, "BCryptGenRandom", "CloseHandle", "CreateFileW", "DeleteFileW", "FlushFileBuffers", "GetFileAttributesW", "GetFileInformationByHandle",
+      "GetFileType", "GetFinalPathNameByHandleW", "GetFullPathNameW", "GetKernelObjectSecurity", "MultiByteToWideChar", "RemoveDirectoryW",
+      "SetFileInformationByHandle", "SetKernelObjectSecurity", "WideCharToMultiByte"]],
   ["erros com e sem campos", `class A extends Error { readonly n: u32; }
 class B extends Error { }
 function f(n: u32): void throws A | B { if (n === 1) { throw new A({ n }); } throw new B(); }
@@ -98,18 +110,23 @@ function checkPe(name: string, bytes: Buffer, imports: string[], itself = false)
   const found = pe.imports();
   const names = [...found.values()].map((value) => value.split(" ")[1]!);
   say("funções importadas", names.toSorted(), sorted(imports));
-  say("bibliotecas", sorted([...found.values()].map((value) => value.split(" ")[0]!)), imports.includes("BCryptGenRandom") ? ["bcrypt.dll", "kernel32.dll"] : ["kernel32.dll"]);
+  say("bibliotecas", sorted([...found.values()].map((value) => value.split(" ")[0]!)), ["kernel32.dll", ...(imports.includes("BCryptGenRandom") ? ["bcrypt.dll"] : []), ...(imports.includes("SetKernelObjectSecurity") ? ["advapi32.dll"] : [])].toSorted());
   const [iat, iatSize] = pe.directory(12);
   say("endereços onde o cabeçalho diz, sem escrita", [[...found.keys()].every((at) => at >= iat && at < iat + iatSize), pe.sectionAt(iat).access], [true, "r"]);
   // Cada chamada por .idata chega a uma função, e cada função é chamada. Quem executa outros
-  // programas importa também o que eles podem precisar.
+  // programas importa também as que o próprio compilador chama pelo número. std lê o endereço (48 8b 05) e o entrega a
+  // quem faz a chamada.
   const text = pe.sections[2]!;
   const code = bytes.subarray(text.offset, text.offset + text.size);
   const called: string[] = [];
-  for (let at = code.indexOf("\xff\x15", 0, "latin1"); at >= 0; at = code.indexOf("\xff\x15", at + 1, "latin1")) {
-    if (at + 6 > code.length) break;
-    const target = text.address + at + 6 + code.readInt32LE(at + 2);
-    if (target >= 0x1000 && target < 0x2000) called.push(found.get(target)?.split(" ")[1] ?? `0x${target.toString(16)}`);
+  for (const [form, whole] of [["\xff\x15", false], ["\x48\x8b\x05", true]] as const) {
+    for (let at = code.indexOf(form, 0, "latin1"); at >= 0; at = code.indexOf(form, at + 1, "latin1")) {
+      const next = at + form.length + 4;
+      if (next > code.length) break;
+      const target = text.address + next + code.readInt32LE(next - 4);
+      // Pela segunda forma, o runtime também lê as constantes dele, que vêm depois da tabela de endereços.
+      if (target >= 0x1000 && target < 0x2000 && (!whole || found.has(target))) called.push(found.get(target)?.split(" ")[1] ?? `0x${target.toString(16)}`);
+    }
   }
   if (imports !== everything) say("funções chamadas", sorted(called), sorted(imports));
   else say("chama só o que importa", sorted(called).filter((name) => !everything.includes(name)), []);
@@ -144,6 +161,33 @@ for (const [name, source, imports, ...options] of programs) {
     if (target === "windows-x64") checkPe(name, readFileSync(output), imports);
     else checkElf(name, readFileSync(output));
   }
+}
+
+// Uma constante vai uma vez só para o executável, em quantos lugares for usada, e a mesma
+// compilação dá sempre os mesmos bytes.
+const mark = "uma constante que aparece em muitos lugares";
+const uses = 60;
+const sizeWith = (count: number, target: string) => {
+  const file = join(folder, "constante.ty");
+  writeFileSync(file, `const TEXT: string = "${mark}${"-".repeat(2000)}";
+const LIST: readonly string[] = ["${mark} em um vetor"];
+function at(i: usize): u32 { ${Array.from({ length: count }, (_, i) => `if (i === ${i}) { return u32(TEXT[i + ${i}]) + u32(LIST[0].length); }`).join(" ")} return 0; }
+${main("io.out", "let sum: u32 = 0; for (let i: usize = 0; i < 90; i++) { sum += at(i); } print(sum);")}`);
+  const build = () => {
+    const output = join(folder, "constante");
+    const built = run([compiler, "build", file, "-o", output, "--target", target]);
+    expect(`constante, ${target}: compilar`, [built.exit, built.stderr], [0, ""]);
+    return readFileSync(output);
+  };
+  const bytes = build();
+  expect(`constante usada ${count} vezes, ${target}: cópias dos dois textos`, bytes.toString("latin1").split(mark).length - 1, 2);
+  expect(`constante usada ${count} vezes, ${target}: os mesmos bytes de novo`, build().equals(bytes), true);
+  return bytes.length;
+};
+for (const target of ["windows-x64", "linux-x64"]) {
+  // O que cresce é só o código de cada uso, uns 215 bytes, e não mais uma cópia dos 2.000 do texto.
+  const growth = (sizeWith(uses, target) - sizeWith(1, target)) / (uses - 1);
+  expect(`constante, ${target}: até 400 bytes por uso, e não ${growth}`, growth < 400, true);
 }
 
 const itself = readFileSync(join(root, "build/windows-x64/types.exe"));

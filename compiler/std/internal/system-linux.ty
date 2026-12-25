@@ -1,0 +1,388 @@
+// What the other modules of std ask to Linux. system-windows.ty has the same functions.
+import {
+  addressOf, addressOfText, blankFacts, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER,
+  NOT_DIRECTORY, NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, textAt, textFrom, TO_APPEND, TO_CREATE, TO_CREATE_NEW,
+  TO_CREATE_PRIVATE, TO_READ, word16, word32, word64, zeros,
+} from "std/internal/bytes";
+
+const CALL_PAUSE: u64 = 230; // clock_nanosleep
+const CALL_CLOCK: u64 = 228; // clock_gettime
+const CALL_RANDOM: u64 = 318; // getrandom
+const CLOCK_REAL: u64 = 0;
+const CLOCK_STEADY: u64 = 1;
+const INTERRUPTED: u64 = 0xfffffffffffffffc; // -EINTR
+
+function clock(which: u64): u8[] {
+  const time = zeros(16); // seconds and nanoseconds
+  #call(CALL_CLOCK, which, addressOf(time), 0, 0, 0, 0);
+  return time;
+}
+
+// Milliseconds since 1970.
+export function today(): i64 {
+  const time = clock(CLOCK_REAL);
+  return wrap<i64>(word64(time, 0)) * 1000 + i64(word64(time, 8) / 1_000_000);
+}
+
+// Nanoseconds since some moment.
+export function steady(): u64 {
+  const time = clock(CLOCK_STEADY);
+  return word64(time, 0) * 1_000_000_000 + word64(time, 8);
+}
+
+export function pause(ms: u32): void {
+  const end = steady() + u64(ms) * 1_000_000;
+  const time = zeros(16);
+  const seconds = end / 1_000_000_000;
+  const rest = end % 1_000_000_000;
+  for (let i: usize = 0; i < 8; i++) {
+    time[i] = u8(seconds >> u64(i * 8) & 255);
+    time[i + 8] = u8(rest >> u64(i * 8) & 255);
+  }
+  while (#call(CALL_PAUSE, CLOCK_STEADY, 1, addressOf(time), 0, 0, 0) === INTERRUPTED) { // until the end
+  }
+}
+
+// Fills in the text with bytes that nobody can guess. False if the system has none to give.
+export function drawBytes(text: string): boolean {
+  let done: u64 = 0;
+  while (done < u64(text.length)) {
+    const count: u64 = #call(CALL_RANDOM, addressOfText(text) + done, u64(text.length) - done, 0, 0, 0, 0);
+    if (count === INTERRUPTED) {
+      continue;
+    }
+    if (count > NOTHING - 4096) {
+      return false;
+    }
+    done += count;
+  }
+  return true;
+}
+
+export function variable(name: string): string | null {
+  if (name === "" || hasZero(name) || name.includes("=")) {
+    return null;
+  }
+  for (let at: u64 = #environment(); #word(at) !== 0; at += 8) {
+    const start: u64 = #word(at);
+    let i: usize = 0;
+    while (i < name.length && byteAt(start + u64(i)) === name[i]) {
+      i++;
+    }
+    if (i === name.length && byteAt(start + u64(i)) === 61) { // =
+      return textFrom(start + u64(i) + 1);
+    }
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------- files
+
+const CALL_READ: u64 = 0;
+const CALL_WRITE: u64 = 1;
+const CALL_OPEN: u64 = 2;
+const CALL_CLOSE: u64 = 3;
+const CALL_STATUS: u64 = 4; // stat
+const CALL_STATUS_OF: u64 = 5; // fstat
+const CALL_LINK_STATUS: u64 = 6; // lstat
+const CALL_PROCESS: u64 = 39; // getpid
+const CALL_SYNC: u64 = 74; // fsync
+const CALL_RENAME: u64 = 82;
+const CALL_RENAME_NEW: u64 = 316; // renameat2
+const HERE: u64 = 0xffffffffffffff9c; // AT_FDCWD
+const CALL_MAKE_FOLDER: u64 = 83;
+const CALL_REMOVE_FOLDER: u64 = 84;
+const CALL_REMOVE: u64 = 87;
+const CALL_MODE: u64 = 90; // chmod
+const CALL_READ_LINK: u64 = 89;
+const CALL_SET_MODE: u64 = 91; // fchmod
+const CALL_SET_OWNER: u64 = 93; // fchown
+const CALL_LIST: u64 = 217; // getdents64
+
+const CREATE: u64 = 0x40;
+const NEW: u64 = 0x80;
+const EMPTY: u64 = 0x200;
+const APPEND: u64 = 0x400;
+const NO_WAIT: u64 = 0x800;
+const FOLDER: u64 = 0x10000;
+const NOT_INHERITED: u64 = 0x80000;
+const MOST_LINKS: u64 = 40; // in one path, as in Linux
+const LINK_SIZE: usize = 4096;
+
+// A result of the system, with one of the failures of bytes.ty in the place of its errors.
+export function outcome(result: u64): u64 {
+  if (result <= NOTHING - 4095) {
+    return result;
+  }
+  switch (NOTHING - result + 1) {
+    case 2:
+      return NOT_FOUND;
+    case 1: case 13: case 26: case 30:
+      return DENIED;
+    case 17:
+      return EXISTS;
+    case 20:
+      return NOT_DIRECTORY;
+    case 21:
+      return NOT_FILE;
+    case 27: case 28: case 122:
+      return FULL;
+    case 36: case 84:
+      return INVALID_PATH;
+    case 39:
+      return NOT_EMPTY;
+    default:
+      return OTHER;
+  }
+}
+
+// The same call again if a signal interrupted it.
+export function ask(call: u64, a: u64, b: u64, c: u64): u64 {
+  while (true) {
+    const result: u64 = #call(call, a, b, c, 0, 0, 0);
+    if (result !== INTERRUPTED) {
+      return outcome(result);
+    }
+  }
+}
+
+export function askPath(call: u64, path: string, b: u64, c: u64): u64 {
+  const ended = `${path}\0`;
+  return ask(call, addressOfText(ended), b, c);
+}
+
+// How is one of TO_.... Returns the number of the open file.
+export function openFile(path: string, how: u64): u64 {
+  const flags: u64 = how === TO_READ ? NO_WAIT // a pipe without a writer would never open
+    : how === TO_CREATE ? 1 | CREATE | EMPTY : how === TO_APPEND ? 1 | CREATE | APPEND : 1 | CREATE | NEW;
+  const file = askPath(CALL_OPEN, path, flags | NOT_INHERITED, how === TO_CREATE_PRIVATE ? 0x180 : 0x1b6);
+  if (failed(file) || how !== TO_READ) {
+    return file;
+  }
+  const status = zeros(144);
+  const found = ask(CALL_STATUS_OF, file, addressOf(status), 0);
+  if (failed(found) || word32(status, 24) >> 12 !== 8) {
+    #call(CALL_CLOSE, file, 0, 0, 0, 0, 0);
+    return failed(found) ? found : NOT_FILE;
+  }
+  return file;
+}
+
+// How many bytes came to this address, or 0 at the end.
+export function readFrom(file: u64, address: u64, size: u64): u64 {
+  return ask(CALL_READ, file, address, size);
+}
+
+// How many bytes went, at least one.
+export function writeTo(file: u64, address: u64, size: u64): u64 {
+  return ask(CALL_WRITE, file, address, size);
+}
+
+export function syncFile(file: u64): u64 {
+  const result = ask(CALL_SYNC, file, 0, 0);
+  return result === OTHER && notOnDisk(file) ? 0 : result; // a pipe or terminal has nothing to wait for
+}
+
+function notOnDisk(file: u64): boolean {
+  const status = zeros(144);
+  const type = failed(ask(CALL_STATUS_OF, file, addressOf(status), 0)) ? 8 : word32(status, 24) >> 12;
+  return type !== 8 && type !== 4;
+}
+
+// The number is free after this, even if the last part of the file could not be saved.
+export function closeHandle(file: u64): u64 {
+  const result: u64 = #call(CALL_CLOSE, file, 0, 0, 0, 0, 0);
+  return result === INTERRUPTED ? 0 : outcome(result);
+}
+
+// What is at the end of a path, or of the links that it leads to.
+export function lookAt(path: string, ref facts: Facts, follows: boolean): u64 {
+  const status = zeros(144);
+  const result = askPath(follows ? CALL_STATUS : CALL_LINK_STATUS, path, addressOf(status), 0);
+  if (failed(result)) {
+    return result;
+  }
+  const type = word32(status, 24) >> 12;
+  facts.type = type === 8 ? IS_FILE : type === 4 ? IS_DIRECTORY : IS_OTHER;
+  facts.size = facts.type === IS_FILE ? word64(status, 48) : 0;
+  facts.modified = wrap<i64>(word64(status, 88)) * 1000 + i64(word64(status, 96) / 1_000_000);
+  facts.mode = word32(status, 24) & 0xfff;
+  facts.user = word32(status, 28);
+  facts.group = word32(status, 32);
+  facts.disk = word64(status, 0);
+  facts.number = word64(status, 8);
+  return 0;
+}
+
+// Adds the names in a folder, in any order.
+export function listNames(path: string, ref names: string[]): u64 {
+  const folder = askPath(CALL_OPEN, path, FOLDER | NOT_INHERITED, 0);
+  if (failed(folder)) {
+    return folder;
+  }
+  const entries = zeros(32768);
+  while (true) {
+    const size = ask(CALL_LIST, folder, addressOf(entries), 32768);
+    if (size === 0 || failed(size)) {
+      #call(CALL_CLOSE, folder, 0, 0, 0, 0, 0);
+      return size;
+    }
+    let at: usize = 0;
+    while (at < usize(size)) {
+      let end = at + 19;
+      while (entries[end] !== 0) {
+        end++;
+      }
+      const name = textAt(entries, at + 19, end);
+      if (name !== "." && name !== "..") {
+        names.push(name);
+      }
+      at += usize(word16(entries, at + 16));
+    }
+  }
+}
+
+export function makeFolder(path: string): u64 {
+  return askPath(CALL_MAKE_FOLDER, path, 0x1ff, 0);
+}
+
+export function removeFile(path: string): u64 {
+  return askPath(CALL_REMOVE, path, 0, 0);
+}
+
+export function removeFolder(path: string): u64 {
+  return askPath(CALL_REMOVE_FOLDER, path, 0, 0);
+}
+
+// A folder never takes the place of anything, but the system would let it replace an empty one.
+export function moveFile(from: string, to: string): u64 {
+  const facts = blankFacts();
+  const found = lookAt(from, ref facts, false);
+  if (failed(found) || facts.type !== IS_DIRECTORY) {
+    return failed(found) ? found : renameFile(from, to);
+  }
+  const first = `${from}\0`;
+  const second = `${to}\0`;
+  if (!failed(outcome(#call(CALL_RENAME_NEW, HERE, addressOfText(first), HERE, addressOfText(second), 1, 0)))) { // RENAME_NOREPLACE
+    return 0;
+  }
+  // something is there, or the disk does not know how to do it, or the usual call will say what is wrong
+  const place = blankFacts();
+  const there = lookAt(to, ref place, false);
+  if (there === NOT_FOUND || (there === 0 && place.disk === facts.disk && place.number === facts.number)) {
+    return renameFile(from, to);
+  }
+  return there !== 0 ? there : place.type === IS_DIRECTORY ? EXISTS : NOT_DIRECTORY;
+}
+
+function renameFile(from: string, to: string): u64 {
+  const ended = `${to}\0`;
+  return askPath(CALL_RENAME, from, addressOfText(ended), 0);
+}
+
+// The open file at the path from, which was just written, becomes the one at to. Closes it. If this
+// fails, it goes away, unless there was another one and nothing has its name any more.
+export function exchange(handle: u64, from: string, to: string, exists: boolean): u64 {
+  const closed = closeHandle(handle);
+  const result = failed(closed) ? closed : renameFile(from, to);
+  const facts = blankFacts();
+  if (failed(result) && (!exists || lookAt(to, ref facts, false) !== NOT_FOUND)) {
+    removeFile(from);
+  }
+  return result;
+}
+
+// Closes and removes a file that was just created.
+export function discard(handle: u64, path: string): void {
+  closeHandle(handle);
+  removeFile(path);
+}
+
+// The new file is as protected as the one whose place it takes. On Linux, the disk does it.
+export function protects(handle: u64, facts: Facts): u64 {
+  return 0;
+}
+
+// Gives to a new file the permissions of another one. Who does not own the other one keeps being the
+// owner of this one.
+export function shareAs(file: u64, path: string, facts: Facts): u64 {
+  ask(CALL_SET_OWNER, file, facts.user, facts.group);
+  return ask(CALL_SET_MODE, file, facts.mode, 0);
+}
+
+// Where a path leads if its last part is a link, even if there is nothing there. Null if it goes in
+// circles or cannot be read.
+export function linkEnd(path: string): string | null {
+  let here = path;
+  for (let i: u64 = 0; i < MOST_LINKS; i++) {
+    const bytes = zeros(LINK_SIZE);
+    const ended = `${here}\0`;
+    const size: u64 = #call(CALL_READ_LINK, addressOfText(ended), addressOf(bytes), u64(LINK_SIZE), 0, 0, 0);
+    if (size > u64(LINK_SIZE)) {
+      return here; // not a link, or whatever is wrong with it will be told by who opens it
+    }
+    const target = textAt(bytes, 0, usize(size));
+    const slash = lastSlash(here);
+    here = target.startsWith("/") ? target : `${here.slice(0, slash)}${target}`;
+  }
+  return null;
+}
+
+// The place after the last / of a path, or 0.
+function lastSlash(path: string): usize {
+  let at = path.length;
+  while (at > 0 && path[at - 1] !== 47) {
+    at--;
+  }
+  return at;
+}
+
+// ---------------------------------------------------------------- this program
+
+// The name that who started this program gave to it, or "".
+export function ownName(): string {
+  const first = #environment() - 8; // the zero that ends the arguments
+  let count: u64 = 0;
+  while (#word(first - (count + 1) * 8) !== count) { // how many there are comes before them
+    count++;
+  }
+  return count === 0 ? "" : textFrom(#word(first - count * 8));
+}
+
+// A path that runs this same program, also if its file has no name.
+export function ownProgram(): string {
+  return `/proc/${ask(CALL_PROCESS, 0, 0, 0)}/exe`;
+}
+
+export function temporaryFolder(): string {
+  const folder = variable("TMPDIR") ?? "";
+  return folder.startsWith("/") ? folder : "/tmp";
+}
+
+// Lets this user empty a folder of their own.
+function openFolder(path: string): void {
+  askPath(CALL_MODE, path, 0x1c0, 0);
+}
+
+function removeStubborn(path: string): u64 {
+  return OTHER;
+}
+
+// Removes a file or a folder with all that is in it. A link is not followed. False if something is left.
+export function removeAll(path: string): boolean {
+  const facts = blankFacts();
+  const found = lookAt(path, ref facts, false);
+  if (failed(found)) {
+    return found === NOT_FOUND;
+  }
+  if (facts.type === IS_DIRECTORY) {
+    openFolder(path);
+    const names: string[] = [];
+    listNames(path, ref names);
+    for (const name of names) {
+      removeAll(`${path}/${name}`);
+    }
+    return !failed(removeFolder(path)) || !failed(removeStubborn(path));
+  }
+  return !failed(removeFile(path)) || !failed(removeStubborn(path));
+}

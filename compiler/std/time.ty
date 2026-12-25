@@ -1,0 +1,145 @@
+// The clock and dates. A moment is how many milliseconds passed since 1970, in UTC.
+import { pause, steady, today } from "std/internal/system";
+
+const DAY: i64 = 86_400_000;
+const DAYS_BEFORE: i64 = 719_468; // from March 1st of the year 0 to 1970
+const DAYS_OF_ERA: i64 = 146_097; // 400 years
+
+// The moment it is now. The clock of the system can be set, so this can go back.
+export function now(): i64 uses time.read {
+  return today();
+}
+
+// Nanoseconds of a clock that never goes back. Only the difference between two calls means something.
+export function elapsed(): u64 uses time.read {
+  return steady();
+}
+
+// Waits for so many milliseconds, or a little more.
+export function sleep(ms: u32): void uses time.sleep {
+  pause(ms);
+}
+
+// The moment as in 2026-12-24T09:30:00.000Z. A year that does not have four digits has a sign and
+// at least six, as in -000001 and +012026.
+export function formatTime(ms: i64): string {
+  const rest = ms % DAY;
+  const time = rest < 0 ? rest + DAY : rest;
+  const days = ms / DAY - (rest < 0 ? 1 : 0) + DAYS_BEFORE;
+  const era = (days < 0 ? days - DAYS_OF_ERA + 1 : days) / DAYS_OF_ERA;
+  const day = days - era * DAYS_OF_ERA; // of the era, whose years start in March
+  const year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
+  const dayOfYear = day - (365 * year + year / 4 - year / 100);
+  const month = (5 * dayOfYear + 2) / 153;
+  const date = `${yearText(year + era * 400 + (month < 10 ? 0 : 1))}-${digits(month < 10 ? month + 3 : month - 9, 2)}-${digits(dayOfYear - (153 * month + 2) / 5 + 1, 2)}`;
+  return `${date}T${digits(time / 3_600_000, 2)}:${digits(time / 60_000 % 60, 2)}:${digits(time / 1000 % 60, 2)}.${digits(time % 1000, 3)}Z`;
+}
+
+function yearText(year: i64): string {
+  return year >= 0 && year <= 9999 ? digits(year, 4) : `${year < 0 ? "-" : "+"}${digits(Math.abs(year), 6)}`;
+}
+
+function digits(value: i64, count: usize): string {
+  return `${value}`.padStart(count, "0");
+}
+
+// The moment that a text in the format of formatTime says, or null. It can have no milliseconds,
+// and a difference to UTC, such as -03:00, in the place of Z.
+export function parseTime(text: string): i64 | null {
+  const signed = text.startsWith("-") || text.startsWith("+");
+  const end = signed ? text.indexOf("-", 1) ?? 0 : 4;
+  const first: usize = signed ? 1 : 0;
+  if (signed && (end < 7 || end > 10)) { // from six digits to nine
+    return null;
+  }
+  const before = numberAt(text, first, end);
+  const month = numberAt(text, end + 1, end + 3);
+  const day = numberAt(text, end + 4, end + 6);
+  const hour = numberAt(text, end + 7, end + 9);
+  const minute = numberAt(text, end + 10, end + 12);
+  const second = numberAt(text, end + 13, end + 15);
+  if (before === null || month === null || day === null || hour === null || minute === null || second === null) {
+    return null;
+  }
+  const negative = text.startsWith("-");
+  const marks = `${text[end]} ${text[end + 3]} ${text[end + 6]} ${text[end + 9]} ${text[end + 12]}`;
+  if (marks !== "45 45 84 58 58" || hour > 23 || minute > 59 || second > 59 || (signed && before <= 9999 && !(negative && before !== 0))) {
+    return null;
+  }
+  const year = negative ? -before : before;
+  if (month < 1 || month > 12 || day < 1 || day > daysIn(year, month)) {
+    return null;
+  }
+  let at = end + 15;
+  let part: i64 = 0;
+  if (text.startsWith(".", at)) {
+    const ms = numberAt(text, at + 1, at + 4);
+    if (ms === null) {
+      return null;
+    }
+    part = ms;
+    at += 4;
+  }
+  const zone = zoneAt(text, at);
+  if (zone === null) {
+    return null;
+  }
+  const time = ((hour * 60 + minute - zone) * 60 + second) * 1000 + part;
+  const days = daysUntil(year, month, day);
+  try { // the smallest ones are only reached with the part that is less than a day
+    return days < 0 ? try checked((days + 1) * DAY + (time - DAY)) : try checked(days * DAY + time);
+  } catch (e) {
+    switch (e.kind) {
+      case "Overflow":
+        return null;
+    }
+  }
+}
+
+// Minutes from UTC, of a Z or +03:00 that ends the text here.
+function zoneAt(text: string, at: usize): i64 | null {
+  if (text.length === at + 1 && text[at] === 90) {
+    return 0;
+  }
+  if (text.length !== at + 6 || (text[at] !== 43 && text[at] !== 45) || text[at + 3] !== 58) {
+    return null;
+  }
+  const hours = numberAt(text, at + 1, at + 3);
+  const minutes = numberAt(text, at + 4, at + 6);
+  if (hours === null || minutes === null || hours > 23 || minutes > 59) {
+    return null;
+  }
+  return text[at] === 45 ? -(hours * 60 + minutes) : hours * 60 + minutes;
+}
+
+// The number that all the digits from start to end are, or null.
+function numberAt(text: string, start: usize, end: usize): i64 | null {
+  if (end > text.length) {
+    return null;
+  }
+  let value: i64 = 0;
+  for (let i = start; i < end; i++) {
+    const c = text[i];
+    if (c < 48 || c > 57) {
+      return null;
+    }
+    value = value * 10 + i64(c - 48);
+  }
+  return value;
+}
+
+function daysIn(year: i64, month: i64): i64 {
+  if (month === 2) {
+    return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
+  }
+  return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+
+// Since 1970.
+function daysUntil(year: i64, month: i64, day: i64): i64 {
+  const y = month <= 2 ? year - 1 : year;
+  const era = (y < 0 ? y - 399 : y) / 400;
+  const ofEra = y - era * 400;
+  const dayOfYear = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + day - 1;
+  return era * DAYS_OF_ERA + ofEra * 365 + ofEra / 4 - ofEra / 100 + dayOfYear - DAYS_BEFORE;
+}

@@ -848,7 +848,7 @@ import { type as alias } from "./b.ty";
 export function main(): void { alias(); }
 //// b.ty
 export function type(): void { }
---- T0102 found `alias`, expected `import`, a function, `const`, `class`, `interface` or `type`
+--- T0102 found `alias`, expected `import`, a function, `const`, `class`, `interface`, `type` or `test`
 === T0102 of com outro nome não é a palavra of
 //// main.ty
 import { of as inside } from "./b.ty";
@@ -883,7 +883,7 @@ function f<T extends §K>(a: T): void { }
 export function main(): void { f(1); }
 //// b.ty
 export interface Key { a: u32; }
---- T0302 `K` is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Error`, `Effect` or fields, as in `{ id: u32 }`
+--- T0302 `K` is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Json`, `Error`, `Effect` or fields, as in `{ id: u32 }`
 === constantes chamadas Map e Set
 //// main.ty
 import { x, Set } from "./b.ty";
@@ -1211,7 +1211,7 @@ export function main(): void { a(); }
 export function a(): void { }
 //// b.ty
 isto não é um programa
---- T0102 found `from`, expected `import`, a function, `const`, `class`, `interface` or `type`
+--- T0102 found `from`, expected `import`, a function, `const`, `class`, `interface`, `type` or `test`
 === T0205 exportado de um arquivo que só o importa
 //// main.ty
 import { a } from "./b.ty";
@@ -1457,6 +1457,7 @@ types check [file.ty] [--fix] [--json]
 types build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]
 types run   [file.ty] [--debug-alloc]
 types signatures [file.ty] [--json]
+types test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]
 Without a file, they use the project of the current folder, which has a types.json.
 === textos, comentários e modelos com cara de import
 //// main.ty

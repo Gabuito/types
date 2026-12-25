@@ -233,19 +233,24 @@ if (process.platform === "win32") { // quem pode abrir, os atributos e a data de
   check("trocar um que não se pode apagar", "replace::pouco/a::novo", "falhou: denied");
   expect("só o antigo, inteiro", [readdirSync(at("pouco")), text("pouco/a")], [["a"], "velho"]);
   run(["icacls", at("pouco"), "/reset", "/T"]);
-  // Um arquivo cifrado não vira um sem cifra. Nem toda edição do Windows sabe cifrar.
-  mkdirSync(at("cifra"));
-  writeFileSync(at("cifra/a"), "velho");
-  const isSecret = () => run(["cipher", at("cifra/a")]).stdout.split("\n").some((line) => /^E a\s*$/.test(line));
-  run(["cipher", "/e", "/a", at("cifra/a")]);
-  if (isSecret()) {
-    check("trocar um cifrado", "replace::cifra/a::novo", "falhou: other");
-    expect("continua o antigo, cifrado", [readdirSync(at("cifra")), text("cifra/a"), isSecret()], [["a"], "velho", true]);
-    run(["cipher", "/e", at("cifra")]);
-    check("trocar um cifrado, em uma pasta cifrada", "replace::cifra/a::novo", "ok");
-    expect("o novo também é cifrado", [readdirSync(at("cifra")), text("cifra/a"), isSecret()], [["a"], "novo", true]);
+  // Um arquivo cifrado não vira um sem cifra. Cifrar pode criar um certificado e uma chave na
+  // conta de quem roda o teste, fora desta pasta. Por isso, só com --encrypt, que ninguém passa sem a pessoa saber disso.
+  if (process.argv.includes("--encrypt")) {
+    mkdirSync(at("cifra"));
+    writeFileSync(at("cifra/a"), "velho");
+    const isSecret = () => run(["cipher", at("cifra/a")]).stdout.split("\n").some((line) => /^E a\s*$/.test(line));
+    run(["cipher", "/e", "/a", at("cifra/a")]);
+    if (isSecret()) {
+      check("trocar um cifrado", "replace::cifra/a::novo", "falhou: other");
+      expect("continua o antigo, cifrado", [readdirSync(at("cifra")), text("cifra/a"), isSecret()], [["a"], "velho", true]);
+      run(["cipher", "/e", at("cifra")]);
+      check("trocar um cifrado, em uma pasta cifrada", "replace::cifra/a::novo", "ok");
+      expect("o novo também é cifrado", [readdirSync(at("cifra")), text("cifra/a"), isSecret()], [["a"], "novo", true]);
+    } else {
+      console.log("NÃO RODOU a troca de um arquivo cifrado: este Windows não cifra");
+    }
   } else {
-    console.log("NÃO RODOU a troca de um arquivo cifrado: este Windows não cifra");
+    console.log("NÃO RODOU a troca de um arquivo cifrado: só com --encrypt");
   }
   // Em rename, o arquivo leva o que é seu.
   writeFileSync(at("levado"), "levado");

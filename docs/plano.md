@@ -99,12 +99,17 @@ function transaction<T, E extends Error, F extends Effect>(ref db: Db, work: (re
 `[a[i], a[j]] = [a[j], a[i]];` é como TypeScript troca dois elementos, e agentes a escrevem em quase toda ordenação. Hoje é `T0102`. Passa a ser aceita, só nesta forma:
 
 - Dois lugares do mesmo tipo à esquerda, e os mesmos dois, cruzados, à direita. Qualquer outra desestruturação em uma atribuição continua recusada, com uma mensagem que mostra as duas atribuições.
-- Os lugares não contêm chamada, porque a mesma parte está escrita duas vezes. Cada um é avaliado uma só vez, e nada é alocado.
+- Cada lugar é avaliado uma só vez, antes da troca, e nada é alocado. TypeScript acha o segundo depois de o primeiro mudar. Para as duas leituras darem o mesmo, são recusados:
+  - uma chamada em um dos lugares;
+  - um lugar escrito dentro do outro, no índice ou antes do ponto, como em `[i, a[i]] = [a[i], i]` e `[p.next, p.next.next] = [p.next.next, p.next]`;
+  - um índice que lê um elemento de vetor, como em `a[n[0]]`, porque por outro nome ele pode ser o lugar trocado. A mensagem manda pôr o índice em uma `const` antes.
+- Um campo no índice é aceito, como em `[h.items[0], h.items[h.count - 1]] = ...`. Sobra uma diferença de TypeScript: se um campo lido para achar um lugar é o próprio lugar trocado, visto por outro nome, vale o valor de antes da troca.
+- Se falta o `;` na linha de cima, `let x = y` seguido de `[a, b] = [b, a];` seria lido como `y[a, b]`. É recusado, e a mensagem sugere o `;`.
 - Não há uma função `swap`: esta forma já diz tudo. Uma variável no meio continua possível.
 
 ### Ler ao lado de um `ref`
 
-`fill(ref line, line.length)` é `T0415` desde Types-0, embora o valor seja copiado antes da chamada. Passa a ser aceito ler um escalar, `string` ou parte gerenciada do que foi passado por `ref`. Passar o próprio vetor duas vezes continua recusado.
+`fill(ref line, line.length)` é `T0415` desde Types-0, embora o valor seja copiado antes da chamada. Ao lado de um valor passado por `ref`, só continua recusado passar o mesmo valor à mesma chamada, consumi-lo, ou dar `ref` a ele em um operando avaliado depois. Assim, `resize(ref t, size(t))` também é aceito: a chamada de dentro só lê e termina antes. A mudança passa pelo modelo de `own` e pela revisão antes de virar regra.
 
 ### Copiar um objeto
 

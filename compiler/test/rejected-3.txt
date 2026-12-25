@@ -315,3 +315,212 @@ import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
 class E extends Error {} interface Handler { id: u32; run: () => void; } interface Deep { list: Handler[]; } interface Loop { next: Loop | null; bad: Set<string>; }
 function f(t: string): void { try { const x: u32 = try §parseJsonExact(t); print(x); } catch (e) { switch (e.kind) { case "InvalidJson": break; } } }
 --- the type to read must be written, as in `parseJsonExact<Order>(...)`: the place of the result does not tell it
+=== T0420 own: arquivo, uma divisão em checked falha antes de fechar
+import { closeFile, createFile, FileFailed, FileWriter } from "std/fs";
+
+function closeAndOne(w: own FileWriter): u8 throws FileFailed uses fs.write {
+  try closeFile(w);
+  return 1;
+}
+
+function f(): void throws FileFailed uses fs.write {
+  const w = try createFile("out.txt");
+  try w.write("hello");
+  const z: u8 = 0;
+  try {
+    const x: u8 = try checked((u8(1) / z) | try closeAndOne(w));
+    if (x === 2) {
+      return;
+    }
+  } catch (e) {
+    switch (e.kind) {
+      §case "DivisionByZero":
+        break;
+      case "FileFailed":
+        break;
+    }
+  }
+}
+
+export function main(): void uses fs.write {
+  try {
+    try f();
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        break;
+    }
+  }
+}
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 9:9 `w` is declared here
+=== ok own: checked falha antes de consumir
+function eat(a: own u8[]): u8 {
+  free(a);
+  return 1;
+}
+
+export function main(): void uses io.out {
+  try {
+    const a = try alloc<u8>(4);
+    const z: u8 = 0;
+    try {
+      const x: u8 = try checked((u8(1) / z) | eat(a));
+      print(x);
+    } catch (e) {
+      switch (e.kind) {
+        case "DivisionByZero":
+          print(a.length);
+          break;
+      }
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        break;
+    }
+  }
+}
+=== ok own: arquivo, volta de um catch a que nada chega
+import { closeFile, createFile, FileFailed } from "std/fs";
+
+class A extends Error {}
+class B extends Error {}
+class C extends Error {}
+
+function failA(): void throws A {
+  throw new A();
+}
+
+function failB(): void throws B {
+  throw new B();
+}
+
+function f(): void throws FileFailed | C uses fs.write {
+  const w = try createFile("out.txt");
+  try w.write("hello");
+  try {
+    try failA();
+    try closeFile(w);
+  } catch (e) {
+    switch (e.kind) {
+      case "A":
+        while (true) {
+          try {
+            break;
+            try failB();
+          } catch (e2) {
+            switch (e2.kind) {
+              case "B":
+                return;
+            }
+          }
+        }
+        throw new C();
+      case "FileFailed":
+        break;
+    }
+  }
+}
+
+export function main(): void uses fs.write {
+  try {
+    try f();
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+      case "C":
+        break;
+    }
+  }
+}
+=== ok own: arquivo, passo a que nada chega
+import { createFile, FileFailed, FileWriter } from "std/fs";
+
+class A extends Error {}
+
+function discard(w: own FileWriter): u32 {
+  free(w);
+  return 1;
+}
+
+function f(c: boolean): void throws FileFailed | A uses fs.write {
+  const w = try createFile("out.txt");
+  try w.write("hello");
+  throw new A();
+  for (let i: u32 = 0; i < 1; i += c ? discard(w) : 0) {
+  }
+}
+
+export function main(): void uses fs.write {
+  try {
+    try f(true);
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+      case "A":
+        break;
+    }
+  }
+}
+=== T0302 own: outro nome de um vetor
+type Bytes = u8[];
+
+function f(x: own §Bytes): void {
+}
+
+export function main(): void {
+}
+--- `Bytes` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0302 own: o vetor de outro nome não fica estragado
+type Bytes = u8[];
+
+function f(x: own Bytes): void {
+}
+
+export function main(): void { const a: u8[] = §"x"; }
+--- found `string`, expected `u8[]`
+=== T0302 own: uma coleção
+function g(x: own §Map<string, u32>): void { }
+export function main(): void { }
+--- `Map` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0420 own: arquivo, falta fechar no for of vazio
+import { closeFile, createFile, FileFailed } from "std/fs";
+
+function f(xs: readonly u32[]): void throws FileFailed uses fs.write {
+  const w = try createFile("out.txt");
+  §for (const x of xs) {
+    try closeFile(w);
+    break;
+  }
+}
+
+export function main(): void uses fs.write {
+  try {
+    try f([]);
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        break;
+    }
+  }
+}
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 4:9 `w` is declared here
+=== T0420 own: arquivo sem variável, com uma divisão que falha antes da chamada
+import { closeFile, createFile, FileFailed, FileWriter } from "std/fs";
+function finish(w: own FileWriter, n: u8): u8 throws FileFailed uses fs.write { try closeFile(w); return n; }
+export function main(): void uses fs.write {
+  const z: u8 = 0;
+  try {
+    const x: u8 = try checked(try finish(try createFile("a"), u8(1) / z));
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        break;
+      §case "DivisionByZero":
+        break;
+    }
+  }
+}
+--- this error can come while a file that was not in a variable yet was open, and what was written to it could be lost: put it in a `const` first

@@ -138,7 +138,8 @@ const unconvertBoth = (text: string, found: RegExpMatchArray) => `${text.slice(0
 const drop = (text: string): string => {
   const found = [...text.matchAll(/"(?:\\.|[^"\\\n])*"|`(?:\\[^]|[^`\\])*`|\/\/[^\n]*|\w+(?:\.\d\w*)?|[-+*/%&|^<>=!?.]+|\S/g)].filter(([word]) => !/^["`]|^\/\//.test(word));
   const [word, at] = ((one) => [one[0], one.index] as const)(pick(found));
-  return text.slice(0, at) + text.slice(at + word.length);
+  // Um operador que some junto de uma quebra de linha deixa duas instruções que parecem inteiras.
+  return text.slice(0, at) + (/^[-+*/%&|^<>=!?.]+$/.test(word) && below(2) ? "\n" : "") + text.slice(at + word.length);
 };
 const spoil = (text: string): string => {
   if (below(3) === 0) return drop(text);

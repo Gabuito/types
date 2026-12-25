@@ -568,6 +568,16 @@ function sayArgument(ref m: Compiler, r: ref u8[], s: ref readonly u8[], kind: u
       say(ref m, ref r, " of ");
       sayPath(ref m, ref r, s, fileOf(value), true);
     }
+  } else if (kind === 106) { // j
+    say(ref m, ref r, "`");
+    for (let i: usize = 0; i < m.path.length; i++) {
+      const name: u64 = m.path[i];
+      say(ref m, ref r, name === 0 ? "[]" : i === 0 ? "" : ".");
+      if (name !== 0) {
+        sayPlain(ref m, ref r, s, name, false);
+      }
+    }
+    say(ref m, ref r, "`");
   } else if (kind === 101) { // e
     sayErrors(ref m, ref r, s, value);
   } else if (kind === 117) { // u

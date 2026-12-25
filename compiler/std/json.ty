@@ -1,0 +1,1323 @@
+// JSON to and from the types of the program. #read and #write have one part for each form that a
+// type can have, and the compiler takes the part of the type that they were called for, repeating
+// what is inside #each for every field, case or text of the type: see src/05-json.ty.
+
+export class InvalidJson extends Error {
+  readonly path: string; // as in $.items[2].price
+  readonly offset: usize; // the byte of the text
+  readonly reason: string;
+}
+
+export class JsonFailed extends Error {
+  readonly path: string;
+  readonly reason: string;
+}
+
+export type JsonValue =
+  | { readonly kind: "null" }
+  | { readonly kind: "boolean"; readonly value: boolean }
+  | { readonly kind: "number"; readonly text: string }
+  | { readonly kind: "string"; readonly value: string }
+  | { readonly kind: "array"; readonly items: JsonValue[] }
+  | { readonly kind: "object"; readonly fields: Map<string, JsonValue> };
+
+const LEVELS: usize = 1000;
+const LARGEST_TEXT: usize = 0x10000000;
+const LONGEST_PATH: usize = 200;
+// What a problem is with: a value, or what should be there; a key; or the whole object that ends.
+const HERE: u32 = 0;
+const KEY: u32 = 1;
+const OBJECT: u32 = 2;
+const NOT_UTF8: string = "this byte is not part of valid UTF-8";
+
+// The value that the text has. A field that T does not have is ignored.
+export function parseJson<T extends Json>(text: string): T throws InvalidJson {
+  const source = open(text, false);
+  const value = try #read<T>(ref source);
+  try finish(ref source);
+  return value;
+}
+
+// The same, but a field that T does not have is refused.
+export function parseJsonExact<T extends Json>(text: string): T throws InvalidJson {
+  const source = open(text, true);
+  const value = try #read<T>(ref source);
+  try finish(ref source);
+  return value;
+}
+
+export function stringifyJson<T extends Json>(value: T): string throws JsonFailed {
+  const target: Target = { text: #text(ROOM), used: 0, depth: 0, first: true };
+  try #write<T>(ref target, value);
+  return target.text.slice(0, target.used);
+}
+
+// ---------------------------------------------------------------- reading
+
+interface Source {
+  readonly text: string;
+  readonly exact: boolean;
+  at: usize;
+  depth: usize;
+  first: boolean; // nothing was read yet in the object or array that was just opened
+  negative: boolean; // the last whole number had a -
+  bad: boolean; // some string is not valid UTF-8, which is told when the reading ends
+  quote: usize; // where the last key of an object starts
+  key: string; // where the last string is, from start to end: the text, or a copy without escapes
+  start: usize;
+  end: usize;
+  // Looking for the tag of a union goes over values that will be read later. For each { and [ on
+  // the way, in order, this keeps where it ends and the place here of what comes after it, so that
+  // no byte is passed more than once to look for tags, however deep the unions are.
+  marks: usize[];
+  marked: usize; // the marks are of what comes before this byte
+  mark: usize; // the place of the next one
+}
+
+function open(text: string, exact: boolean): Source {
+  return { text, exact, at: 0, depth: 0, first: true, negative: false, bad: false, quote: 0, key: "", start: 0, end: 0, marks: [], marked: 0, mark: 0 };
+}
+
+// Only spaces may come after the value.
+function finish(ref r: Source): void throws InvalidJson {
+  if (peek(ref r) !== 0 || r.at < r.text.length) {
+    try expected(r, "the end of the text");
+  }
+  if (r.bad) {
+    try refuse(r, r.at, NOT_UTF8, HERE);
+  }
+}
+
+// The first problem of the text is at this byte, unless one before it is not UTF-8.
+function refuse(r: Source, at: usize, reason: string, where: u32): void throws InvalidJson {
+  const bad = badByte(r.text, 0, r.text.length);
+  if (bad <= at && bad < r.text.length) {
+    throw new InvalidJson({ path: pathAt(r.text, bad, HERE), offset: bad, reason: NOT_UTF8 });
+  }
+  throw new InvalidJson({ path: pathAt(r.text, at, where), offset: at, reason });
+}
+
+function expected(r: Source, what: string): void throws InvalidJson {
+  try refuse(r, r.at, `expected ${what}, found ${whatIs(r.text, r.at)}`, HERE);
+}
+
+// What starts at this byte, without its value.
+function whatIs(text: string, at: usize): string {
+  if (at >= text.length) {
+    return "the end of the text";
+  }
+  const c = text[at];
+  return c === "\"" ? "a string" : c === "{" ? "an object" : c === "[" ? "an array" : c === "t" || c === "f" ? "a boolean"
+    : c === "n" ? "`null`" : c === "-" || isDigit(c) ? "a number" : c === "," ? "`,`" : c === ":" ? "`:`" : c === "}" ? "`}`" : c === "]" ? "`]`"
+    : "a character that cannot be there";
+}
+
+function isDigit(c: u8): boolean {
+  return c >= "0" && c <= "9";
+}
+
+// The next byte that is not a space, or 0 at the end.
+function peek(ref r: Source): u8 {
+  const text = r.text;
+  let at = r.at;
+  while (at < text.length) {
+    const c = text[at];
+    if (c > 32 || (c !== 32 && c !== 10 && c !== 13 && c !== 9)) {
+      r.at = at;
+      return c;
+    }
+    at++;
+  }
+  r.at = at;
+  return 0;
+}
+
+// Goes into an object or array.
+function enter(ref r: Source, opening: u8, what: string): void throws InvalidJson {
+  if (peek(ref r) !== opening) {
+    try expected(r, what);
+  }
+  if (r.depth === LEVELS) {
+    try refuse(r, r.at, "there are more than 1000 levels", HERE);
+  }
+  r.depth++;
+  if (r.at < r.marked) {
+    r.mark += 2;
+  }
+  r.at++;
+  r.first = true;
+}
+
+// Goes to the next element, or out of the array if there is none.
+function hasElement(ref r: Source): boolean throws InvalidJson {
+  const c = peek(ref r);
+  if (c === "]") {
+    r.at++;
+    r.depth--;
+    r.first = false;
+    return false;
+  }
+  if (!r.first) {
+    if (c !== ",") {
+      try expected(r, "`,` or `]`");
+    }
+    r.at++;
+    if (peek(ref r) === "]") {
+      try expected(r, "a value");
+    }
+  }
+  r.first = false;
+  return true;
+}
+
+// Reads the next key and what separates it from its value. False, still before the }, if there is none.
+function hasKey(ref r: Source): boolean throws InvalidJson {
+  const text = r.text;
+  const at = r.at;
+  if (!r.first && at + 1 < text.length && text[at] === "," && text[at + 1] === "\"") {
+    r.at = at + 1;
+  } else {
+    const c = peek(ref r);
+    if (c === "}") {
+      return false;
+    }
+    if (!r.first) {
+      if (c !== ",") {
+        try expected(r, "`,` or `}`");
+      }
+      r.at++;
+    }
+    r.first = false;
+    if (peek(ref r) !== "\"") {
+      try expected(r, "a key between quotes");
+    }
+  }
+  r.quote = r.at;
+  try readString(ref r);
+  return true;
+}
+
+// Goes over the : after a key.
+function colon(ref r: Source): void throws InvalidJson {
+  const text = r.text;
+  const at = r.at;
+  if (at + 1 < text.length && text[at] === ":" && text[at + 1] > 32) { // as most texts are written
+    r.at = at + 1;
+    return;
+  }
+  if (peek(ref r) !== ":") {
+    try expected(r, "`:`");
+  }
+  r.at++;
+}
+
+function leave(ref r: Source): void {
+  r.at++;
+  r.depth--;
+  r.first = false;
+}
+
+// The last string that was read is this one.
+function isKey(r: Source, name: string): boolean {
+  return r.end - r.start === name.length && #same(r.key, r.start, name);
+}
+
+// The value of a field that the type has comes next, and it must be the first.
+function value(ref r: Source, came: boolean): void throws InvalidJson {
+  if (came) {
+    try refuse(r, r.quote, "this field came before", KEY);
+  }
+  try colon(ref r);
+}
+
+// The object ended without this field.
+function missing(r: Source, name: string, required: boolean): void throws InvalidJson {
+  if (required) {
+    try refuse(r, r.at, `the field \`${name}\` is missing`, OBJECT);
+  }
+}
+
+// The last key is of no field that the type has.
+function unknown(ref r: Source): void throws InvalidJson {
+  if (r.exact) {
+    try refuse(r, r.quote, "the type has no field with this name", KEY);
+  }
+  try colon(ref r);
+  try skip(ref r, false);
+}
+
+// Reads a string and leaves where it is in key, start and end.
+function readString(ref r: Source): void throws InvalidJson {
+  const text = r.text;
+  const start = r.at + 1;
+  let at = start;
+  let wide = false; // it has bytes that are not ASCII, so they may not be UTF-8
+  let shorter: usize = 0; // how many bytes the escapes have beyond those that they stand for
+  at = #plain(text, at);
+  while (true) {
+    if (at >= text.length) {
+      r.at = at;
+      try expected(r, "the quotes that end the string");
+    }
+    const c = text[at];
+    if (c === "\"") {
+      break;
+    }
+    if (c < 32) {
+      try refuse(r, at, "a string has a control character without an escape", HERE);
+    }
+    if (c === "\\") {
+      const length = try escapeAt(r, at);
+      const bytes = length === 2 ? 1 : length === 12 ? 4 : bytesOf(unitAt(text, at + 2));
+      shorter += length - bytes;
+      at = #plain(text, at + length);
+      continue;
+    }
+    wide = true;
+    at++;
+  }
+  if (wide && badByte(text, start, at) < at) {
+    r.bad = true;
+  }
+  r.at = at + 1;
+  r.key = text;
+  r.start = start;
+  r.end = at;
+  if (shorter > 0) {
+    r.key = decode(text, start, at, shorter);
+    r.start = 0;
+    r.end = r.key.length;
+  }
+}
+
+// How long the escape at this byte is: 2, 6, or 12 for a pair.
+function escapeAt(r: Source, at: usize): usize throws InvalidJson {
+  const text = r.text;
+  const c: u8 = at + 1 < text.length ? text[at + 1] : 0;
+  if (c === "\"" || c === "\\" || c === "/" || c === "b" || c === "f" || c === "n" || c === "r" || c === "t") {
+    return 2;
+  }
+  if (c !== "u") {
+    try refuse(r, at, "a string has an escape that JSON does not have", HERE);
+  }
+  const unit = unitAt(text, at + 2);
+  if (unit === NO_UNIT) {
+    try refuse(r, at, "a string has `\\u` without 4 hexadecimal digits", HERE);
+  }
+  if (unit < 0xd800 || unit > 0xdfff) {
+    return 6;
+  }
+  const second = unit < 0xdc00 && at + 7 < text.length && text[at + 6] === "\\" && text[at + 7] === "u" ? unitAt(text, at + 8) : NO_UNIT;
+  if (second < 0xdc00 || second > 0xdfff) {
+    try refuse(r, at, "a string has a `\\u` that is only half of a pair", HERE);
+  }
+  return 12;
+}
+
+const NO_UNIT: u32 = 0xffffffff;
+
+// The number that these 4 hexadecimal digits are.
+function unitAt(text: string, at: usize): u32 {
+  if (at + 4 > text.length) {
+    return NO_UNIT;
+  }
+  let unit: u32 = 0;
+  for (let i = at; i < at + 4; i++) {
+    const c = text[i];
+    const lower = c | 32;
+    if (isDigit(c)) {
+      unit = unit << 4 | u32(c - "0");
+    } else if (lower >= "a" && lower <= "f") {
+      unit = unit << 4 | u32(lower - "a" + 10);
+    } else {
+      return NO_UNIT;
+    }
+  }
+  return unit;
+}
+
+function bytesOf(unit: u32): usize {
+  return unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3;
+}
+
+function decode(text: string, start: usize, end: usize, shorter: usize): string {
+  const result = #text(end - start - shorter);
+  let to: usize = 0;
+  let at = start;
+  while (at < end) {
+    const c = text[at];
+    if (c !== "\\") {
+      #put(result, to, c);
+      to++;
+      at++;
+      continue;
+    }
+    const escaped = text[at + 1];
+    if (escaped !== "u") {
+      #put(result, to, escaped === "b" ? 8 : escaped === "f" ? 12 : escaped === "n" ? 10 : escaped === "r" ? 13 : escaped === "t" ? 9 : escaped);
+      to++;
+      at += 2;
+      continue;
+    }
+    let point = unitAt(text, at + 2);
+    at += 6;
+    if (point >= 0xd800 && point <= 0xdfff) {
+      point = 0x10000 + ((point & 0x3ff) << 10) + (unitAt(text, at + 2) & 0x3ff);
+      at += 6;
+    }
+    to = putPoint(result, to, point);
+  }
+  return result;
+}
+
+function putPoint(result: string, at: usize, point: u32): usize {
+  if (point < 0x80) {
+    #put(result, at, u8(point));
+    return at + 1;
+  }
+  let more: usize = point < 0x800 ? 1 : point < 0x10000 ? 2 : 3;
+  #put(result, at, u8((more === 1 ? 0xc0 : more === 2 ? 0xe0 : 0xf0) | point >> u32(more * 6)));
+  let to = at + 1;
+  while (more > 0) {
+    more--;
+    #put(result, to, u8(0x80 | point >> u32(more * 6) & 63));
+    to++;
+  }
+  return to;
+}
+
+// The first byte from start on that is not part of valid UTF-8, or the end.
+function badByte(text: string, start: usize, end: usize): usize {
+  let at = start;
+  while (at < end) {
+    const c = text[at];
+    if (c < 128) {
+      at++;
+      continue;
+    }
+    const more: usize = c >= 0xc2 && c <= 0xdf ? 1 : c >= 0xe0 && c <= 0xef ? 2 : c >= 0xf0 && c <= 0xf4 ? 3 : 0;
+    if (more === 0 || at + more >= end) {
+      return at;
+    }
+    const second = text[at + 1];
+    const lowest: u8 = c === 0xe0 ? 0xa0 : c === 0xf0 ? 0x90 : 0x80;
+    const highest: u8 = c === 0xed ? 0x9f : c === 0xf4 ? 0x8f : 0xbf;
+    if (second < lowest || second > highest) {
+      return at;
+    }
+    for (let i: usize = 2; i <= more; i++) {
+      if ((text[at + i] & 0xc0) !== 0x80) {
+        return at;
+      }
+    }
+    at += more + 1;
+  }
+  return at;
+}
+
+// The byte after the number that starts here.
+function numberEnd(ref r: Source): usize throws InvalidJson {
+  const text = r.text;
+  let at = r.at;
+  if (text[at] === "-") {
+    at++;
+  }
+  const whole = digitsEnd(text, at);
+  if (whole === at) {
+    r.at = at;
+    try expected(r, "a digit");
+  }
+  at = text[at] === "0" ? at + 1 : whole; // a digit after the 0 is for who comes next to refuse
+  if (at < text.length && text[at] === ".") {
+    const end = digitsEnd(text, at + 1);
+    if (end === at + 1) {
+      r.at = end;
+      try expected(r, "a digit");
+    }
+    at = end;
+  }
+  if (at < text.length && (text[at] | 32) === "e") {
+    at++;
+    if (at < text.length && (text[at] === "+" || text[at] === "-")) {
+      at++;
+    }
+    const end = digitsEnd(text, at);
+    if (end === at) {
+      r.at = at;
+      try expected(r, "a digit");
+    }
+    at = end;
+  }
+  return at;
+}
+
+function digitsEnd(text: string, from: usize): usize {
+  let at = from;
+  while (at < text.length && isDigit(text[at])) {
+    at++;
+  }
+  return at;
+}
+
+// A whole number between -lowest and highest, without its sign, which is left in negative.
+function readWhole(ref r: Source, lowest: u64, highest: u64): u64 throws InvalidJson {
+  const first = peek(ref r);
+  const negative = first === "-";
+  if (!negative && !isDigit(first)) {
+    try expected(r, wholeNumber(lowest, highest));
+  }
+  const text = r.text;
+  const start = r.at;
+  const from = negative ? start + 1 : start;
+  let at = from;
+  let value: u64 = 0;
+  const most = negative ? lowest : highest;
+  while (at < text.length && at < from + 19 && isDigit(text[at])) { // 19 digits always fit
+    value = value * 10 + u64(text[at] - "0");
+    at++;
+  }
+  let fits = value <= most;
+  if (at === from + 19 && at < text.length && isDigit(text[at])) {
+    const digit = u64(text[at] - "0");
+    fits = fits && value <= (most - Math.min(digit, most)) / 10;
+    value = fits ? value * 10 + digit : 0;
+    at++;
+    fits = fits && !(at < text.length && isDigit(text[at]));
+  }
+  const next: u8 = at < text.length ? text[at] : 0;
+  if (!fits || at === from || next === "." || (next | 32) === "e" || (text[from] === "0" && at > from + 1)) {
+    const end = try numberEnd(ref r); // it may not even be a number
+    if (text[from] === "0" && at > from + 1) {
+      r.at = end;
+      try expected(r, "the end of the number");
+    }
+    const other = next === "." || (next | 32) === "e";
+    try refuse(r, start, `expected ${wholeNumber(lowest, highest)}, found a number ${other ? "with a fraction or an exponent" : "out of these limits"}`, HERE);
+  }
+  r.at = at;
+  r.negative = negative;
+  return value;
+}
+
+function readSigned(ref r: Source, highest: u64): i64 throws InvalidJson {
+  const value = try readWhole(ref r, highest + 1, highest);
+  return !r.negative || value === 0 ? i64(value) : -i64(value - 1) - 1;
+}
+
+function wholeNumber(lowest: u64, highest: u64): string {
+  return `a whole number from ${lowest === 0 ? "" : "-"}${lowest} to ${highest}`;
+}
+
+function readFloat(ref r: Source): f64 throws InvalidJson {
+  const first = peek(ref r);
+  if (first !== "-" && !isDigit(first)) {
+    try expected(r, "a number");
+  }
+  const start = r.at;
+  const short = readShort(ref r);
+  if (short !== null) {
+    return short;
+  }
+  const end = try numberEnd(ref r);
+  const value = parse<f64>(r.text.slice(start, end));
+  if (value === null) {
+    try refuse(r, start, "this number is beyond the largest `f64`", HERE);
+    return 0;
+  }
+  r.at = end;
+  return value;
+}
+
+const TENS: readonly f64[] = [
+  1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
+];
+
+// A number with up to 15 digits and no exponent, which one division gives rounded only once. Any other
+// is left where it is, as are those that are not written as JSON asks.
+function readShort(ref r: Source): f64 | null {
+  const text = r.text;
+  const negative = text[r.at] === "-";
+  const from = negative ? r.at + 1 : r.at;
+  let at = from;
+  let value: u64 = 0;
+  let digits: usize = 0;
+  let point = NOWHERE;
+  while (at < text.length) {
+    const c = text[at];
+    if (c >= "0" && c <= "9") {
+      value = value * 10 + u64(c - "0");
+      digits++;
+      if (digits > 15) {
+        return null;
+      }
+    } else if (c === "." && point === NOWHERE) {
+      point = at;
+    } else {
+      if ((c | 32) === "e" || c === ".") {
+        return null;
+      }
+      break;
+    }
+    at++;
+  }
+  if (digits === 0 || point === from || point === at - 1 || (text[from] === "0" && digits > 1 && point !== from + 1)) {
+    return null;
+  }
+  r.at = at;
+  const exact = f64(value);
+  const result = point === NOWHERE ? exact : exact / TENS[at - point - 1];
+  return negative ? -result : result;
+}
+
+// One of the words null, true and false.
+function readWord(ref r: Source, word: string, what: string): void throws InvalidJson {
+  const text = r.text;
+  if (word.length > text.length - r.at || !#same(text, r.at, word)) {
+    try refuse(r, r.at, `expected ${what}, found a word that JSON does not have`, HERE);
+  }
+  r.at += word.length;
+}
+
+function readBoolean(ref r: Source): boolean throws InvalidJson {
+  const c = peek(ref r);
+  if (c !== "t" && c !== "f") {
+    try expected(r, "a boolean");
+  }
+  try readWord(ref r, c === "t" ? "true" : "false", "a boolean");
+  return c === "t";
+}
+
+function readText(ref r: Source): string throws InvalidJson {
+  if (peek(ref r) !== "\"") {
+    try expected(r, "a string");
+  }
+  try readString(ref r);
+  return lastText(r);
+}
+
+// The last string that was read.
+function lastText(r: Source): string {
+  return r.key.slice(r.start, r.end);
+}
+
+// The value is null, which was read.
+function isNull(ref r: Source): boolean throws InvalidJson {
+  if (peek(ref r) !== "n") {
+    return false;
+  }
+  try readWord(ref r, "null", "a value");
+  return true;
+}
+
+// Goes over one value of any type. If asked to, keeps the marks of what is in it.
+function skip(ref r: Source, keep: boolean): void throws InvalidJson {
+  const first = peek(ref r);
+  if (first !== "{" && first !== "[") {
+    try skipSimple(ref r, first);
+    return;
+  }
+  const marks = r.marks;
+  if (r.at < r.marked) { // it was seen before, with nothing wrong
+    const mark = r.mark;
+    r.at = marks[mark];
+    r.mark = marks[mark + 1];
+    return;
+  }
+  let inner = NOWHERE; // the mark of the innermost one that is open: where it starts, and the mark of the one around it
+  while (true) {
+    const c = peek(ref r);
+    let empty = false;
+    if (c === "{" || c === "[") {
+      if (r.depth === LEVELS) {
+        try refuse(r, r.at, "there are more than 1000 levels", HERE);
+      }
+      r.depth++;
+      marks.push(r.at);
+      marks.push(inner);
+      inner = marks.length - 2;
+      r.at++;
+      empty = peek(ref r) === c + 2;
+      if (!empty) {
+        if (c === "{") {
+          try skipKey(ref r);
+        }
+        continue;
+      }
+    } else {
+      try skipSimple(ref r, c);
+    }
+    let more = false;
+    while (inner !== NOWHERE && !more) { // what ends after this value
+      const opening = r.text[marks[inner]];
+      const next = peek(ref r);
+      if (next === "," && !empty) {
+        more = true;
+        r.at++;
+        if (opening === "{") {
+          try skipKey(ref r);
+        }
+      } else if (next === opening + 2) {
+        r.at++;
+        r.depth--;
+        const outer = marks[inner + 1];
+        if (keep) {
+          marks[inner] = r.at;
+          marks[inner + 1] = marks.length;
+        } else {
+          marks.pop();
+          marks.pop();
+        }
+        inner = outer;
+        empty = false;
+      } else {
+        try expected(r, opening === "{" ? "`,` or `}`" : "`,` or `]`");
+      }
+    }
+    if (!more) {
+      return;
+    }
+  }
+}
+
+const NOWHERE: usize = 0xffffffffffffffff;
+
+function skipKey(ref r: Source): void throws InvalidJson {
+  if (peek(ref r) !== "\"") {
+    try expected(r, "a key between quotes");
+  }
+  try readString(ref r);
+  try colon(ref r);
+}
+
+// Goes over a value that is not an object or array.
+function skipSimple(ref r: Source, first: u8): void throws InvalidJson {
+  if (first === "\"") {
+    try readString(ref r);
+  } else if (first === "-" || isDigit(first)) {
+    r.at = try numberEnd(ref r);
+  } else if (first === "t" || first === "f" || first === "n") {
+    try readWord(ref r, first === "t" ? "true" : first === "f" ? "false" : "null", "a value");
+  } else {
+    try expected(r, "a value");
+  }
+}
+
+// Finds the tag of the object that comes next, without going into it, and leaves its text as the
+// last string. Returns where it is.
+function findTag(ref r: Source, tag: string): usize throws InvalidJson {
+  if (peek(ref r) !== "{") {
+    try expected(r, "an object");
+  }
+  const start = r.at;
+  const seen = start < r.marked;
+  if (!seen) {
+    r.marks = [0, 0]; // of this object, which only counts for the places of the others
+    r.mark = 0;
+  }
+  const mark = r.mark;
+  try enter(ref r, "{", "an object");
+  r.mark = mark + 2;
+  while (try hasKey(ref r)) {
+    const isTag = isKey(r, tag);
+    try colon(ref r);
+    if (isTag) {
+      if (peek(ref r) !== "\"") {
+        try expected(r, "a string");
+      }
+      const at = r.at;
+      try readString(ref r);
+      r.marked = seen ? r.marked : at;
+      r.mark = mark;
+      r.at = start;
+      r.depth--;
+      return at;
+    }
+    try skip(ref r, !seen);
+  }
+  try missing(r, tag, true);
+  return 0;
+}
+
+function readList<T extends Json>(ref r: Source): T[] throws InvalidJson {
+  const items: T[] = [];
+  try enter(ref r, "[", "an array");
+  while (try hasElement(ref r)) {
+    items.push(try #read<T>(ref r));
+  }
+  return items;
+}
+
+function readListOrNull<T extends Json>(ref r: Source): (T | null)[] throws InvalidJson {
+  const items: (T | null)[] = [];
+  try enter(ref r, "[", "an array");
+  while (try hasElement(ref r)) {
+    items.push(try readOrNull<T>(ref r));
+  }
+  return items;
+}
+
+function readMap<T extends Json>(ref r: Source): Map<string, T> throws InvalidJson {
+  const fields = new Map<string, T>();
+  try enter(ref r, "{", "an object");
+  while (try hasKey(ref r)) {
+    const key = lastText(r);
+    try colon(ref r);
+    fields.set(key, try #read<T>(ref r));
+  }
+  leave(ref r);
+  return fields;
+}
+
+function readOrNull<T extends Json>(ref r: Source): T | null throws InvalidJson {
+  if (try isNull(ref r)) {
+    return null;
+  }
+  return try #read<T>(ref r);
+}
+
+function readAny(ref r: Source): JsonValue throws InvalidJson {
+  const first = peek(ref r);
+  if (first === "{") {
+    return { kind: "object", fields: try readMap<JsonValue>(ref r) };
+  }
+  if (first === "[") {
+    return { kind: "array", items: try readList<JsonValue>(ref r) };
+  }
+  const start = r.at;
+  try skipSimple(ref r, first);
+  if (first === "\"") {
+    return { kind: "string", value: lastText(r) };
+  }
+  if (first === "n") {
+    return { kind: "null" };
+  }
+  if (first === "t" || first === "f") {
+    return { kind: "boolean", value: first === "t" };
+  }
+  return { kind: "number", text: r.text.slice(start, r.at) };
+}
+
+function #read<T extends Json>(ref r: Source): T throws InvalidJson {
+  #unsigned {
+    return #convert(try readWhole(ref r, 0, #highest));
+  }
+  #signed {
+    return #convert(try readSigned(ref r, #highest));
+  }
+  #float {
+    return try readFloat(ref r);
+  }
+  #boolean {
+    return try readBoolean(ref r);
+  }
+  #string {
+    return try readText(ref r);
+  }
+  #any {
+    return try readAny(ref r);
+  }
+  #list {
+    return try #choose(readList, readListOrNull)<#element>(ref r);
+  }
+  #map {
+    return try readMap<#element>(ref r);
+  }
+  #literals {
+    const start = try textStart(ref r);
+    const size = r.end - r.start;
+    #each {
+      if (size === #size && isKey(r, #name)) {
+        return #name;
+      }
+    }
+    try refuse(r, start, "the type does not have this text", HERE);
+    return #first;
+  }
+  #object {
+    try enter(ref r, "{", "an object");
+    #each {
+      let #came: boolean = false;
+      let #variable: #declared = #choose(#nothing(), null, null);
+    }
+    while (try hasKey(ref r)) {
+      const size = r.end - r.start;
+      #each {
+        if (size === #size && isKey(r, #name)) {
+          try value(ref r, #came);
+          #came = true;
+          #variable = try #choose(#read, readOrNull, readOrNull)<#type>(ref r);
+          continue;
+        }
+      }
+      try unknown(ref r);
+    }
+    #each {
+      if (!#came) {
+        try missing(r, #name, #required);
+      }
+    }
+    leave(ref r);
+    return { #each { #field: #variable, } };
+  }
+  #union {
+    const start = try findTag(ref r, #tagText);
+    const size = r.end - r.start;
+    #each {
+      if (size === #size && isKey(r, #name)) {
+        return try #read<#type>(ref r);
+      }
+    }
+    try refuse(r, start, "no case of the type has this tag", HERE);
+    return #nothing();
+  }
+}
+
+// Reads a string and returns where it starts.
+function textStart(ref r: Source): usize throws InvalidJson {
+  if (peek(ref r) !== "\"") {
+    try expected(r, "a string");
+  }
+  const start = r.at;
+  try readString(ref r);
+  return start;
+}
+
+// ---------------------------------------------------------------- writing
+
+const ROOM: usize = 256;
+
+interface Target {
+  text: string; // with room for more than what is used
+  used: usize;
+  depth: usize;
+  first: boolean; // nothing was written yet in the object or array that was just opened
+}
+
+function fail(t: Target, reason: string): void throws JsonFailed {
+  throw new JsonFailed({ path: pathAt(t.text, t.used, HERE), reason });
+}
+
+// Makes room for so many bytes more.
+function reserve(ref t: Target, more: usize): void throws JsonFailed {
+  if (more <= t.text.length - t.used) {
+    return;
+  }
+  if (more > LARGEST_TEXT - t.used) {
+    try fail(t, "the text would have more than 256 MiB");
+  }
+  const text = #text(Math.min(LARGEST_TEXT, Math.max(t.text.length * 2, t.used + more)));
+  #copy(text, 0, t.text, 0, t.used);
+  t.text = text;
+}
+
+function writeByte(ref t: Target, c: u8): void throws JsonFailed {
+  try reserve(ref t, 1);
+  #put(t.text, t.used, c);
+  t.used++;
+}
+
+function writePart(ref t: Target, part: string): void throws JsonFailed {
+  try reserve(ref t, part.length);
+  #copy(t.text, t.used, part, 0, part.length);
+  t.used += part.length;
+}
+
+function begin(ref t: Target, opening: u8): void throws JsonFailed {
+  if (t.depth === LEVELS) {
+    try fail(t, "there are more than 1000 levels, or an object is inside itself");
+  }
+  t.depth++;
+  t.first = true;
+  try writeByte(ref t, opening);
+}
+
+function end(ref t: Target, closing: u8): void throws JsonFailed {
+  t.depth--;
+  t.first = false;
+  try writeByte(ref t, closing);
+}
+
+function comma(ref t: Target): void throws JsonFailed {
+  if (!t.first) {
+    try writeByte(ref t, ",");
+  }
+  t.first = false;
+}
+
+// The name of a field, which needs no escapes.
+function writeName(ref t: Target, name: string): void throws JsonFailed {
+  try reserve(ref t, name.length + 4);
+  if (!t.first) {
+    #put(t.text, t.used, ",");
+    t.used++;
+  }
+  t.first = false;
+  #put(t.text, t.used, "\"");
+  #copy(t.text, t.used + 1, name, 0, name.length);
+  t.used += name.length + 1;
+  #put(t.text, t.used, "\"");
+  #put(t.text, t.used + 1, ":");
+  t.used += 2;
+}
+
+function writeText(ref t: Target, text: string): void throws JsonFailed {
+  let longer: usize = 0;
+  let wide = false;
+  for (let i = #plain(text, 0); i < text.length; i++) {
+    const c = text[i];
+    if (c < 32) {
+      longer += c === 8 || c === 9 || c === 10 || c === 12 || c === 13 ? 1 : 5;
+    } else if (c === "\"" || c === "\\") {
+      longer++;
+    } else {
+      wide = wide || c >= 128;
+    }
+  }
+  if (wide && badByte(text, 0, text.length) < text.length) {
+    try writeText(ref t, repaired(text)); // so that the path has it, if it is a key
+    try fail(t, "a string is not valid UTF-8");
+  }
+  if (text.length > LARGEST_TEXT) { // so that the sum below fits
+    try reserve(ref t, text.length);
+  }
+  try reserve(ref t, text.length + longer + 2);
+  const to = t.text;
+  let at = t.used;
+  #put(to, at, "\"");
+  at++;
+  if (longer === 0) {
+    #copy(to, at, text, 0, text.length);
+    at += text.length;
+  } else {
+    for (let i: usize = 0; i < text.length; i++) {
+      const c = text[i];
+      if (c >= 32 && c !== "\"" && c !== "\\") {
+        #put(to, at, c);
+        at++;
+        continue;
+      }
+      const letter: u8 = c === 8 ? "b" : c === 9 ? "t" : c === 10 ? "n" : c === 12 ? "f" : c === 13 ? "r" : c < 32 ? "u" : c;
+      #put(to, at, "\\");
+      #put(to, at + 1, letter);
+      at += 2;
+      if (letter === "u") {
+        #put(to, at, "0");
+        #put(to, at + 1, "0");
+        #put(to, at + 2, c < 16 ? "0" : "1");
+        const low: u8 = c & 15;
+        #put(to, at + 3, low < 10 ? low + 48 : low + 87);
+        at += 4;
+      }
+    }
+  }
+  #put(to, at, "\"");
+  t.used = at + 1;
+}
+
+// As much of a text as a path can show, with U+FFFD in place of each byte that is not UTF-8.
+function repaired(text: string): string {
+  const size = Math.min(text.length, LONGEST_PATH + 4);
+  let result = "";
+  let at: usize = 0;
+  while (at < size) {
+    const bad = badByte(text, at, size);
+    result += text.slice(at, bad);
+    if (bad < size) {
+      result += "\xef\xbf\xbd";
+    }
+    at = bad + 1;
+  }
+  return result;
+}
+
+// A whole number, given without its sign.
+function writeWhole(ref t: Target, value: u64, negative: boolean): void throws JsonFailed {
+  try reserve(ref t, 21);
+  if (negative) {
+    #put(t.text, t.used, "-");
+    t.used++;
+  }
+  let rest = value;
+  let digits: usize = 1;
+  for (let left = rest / 10; left !== 0; left /= 10) {
+    digits++;
+  }
+  t.used += digits;
+  for (let i: usize = 1; i <= digits; i++) {
+    #put(t.text, t.used - i, u8(rest % 10) + 48);
+    rest /= 10;
+  }
+}
+
+function writeFloat(ref t: Target, value: f64): void throws JsonFailed {
+  if (!(value - value === 0)) {
+    try fail(t, "JSON has no `NaN` or infinity");
+  }
+  if (!(try writeShort(ref t, value))) {
+    try writePart(ref t, `${value}`);
+  }
+}
+
+// Writes a number with up to 15 digits, of which up to 8 after the point, as `${}` would. Two decimals
+// like that never have the same f64, so the first one found that has this value is its shortest text.
+function writeShort(ref t: Target, value: f64): boolean throws JsonFailed {
+  const size = Math.abs(value);
+  if (size >= 1e14 || size < 0.001) {
+    return false;
+  }
+  let places: usize = 0;
+  let digits = u64(size);
+  while (f64(digits) / TENS[places] !== size) {
+    places++;
+    if (places > 8 || size * TENS[places] >= 1e15) {
+      return false;
+    }
+    digits = u64(size * TENS[places] + 0.5);
+  }
+  if (digits >= 1000000000000000) {
+    return false;
+  }
+  if (places === 0) {
+    try writeWhole(ref t, digits, value < 0.0);
+    return true;
+  }
+  const scale = u64(TENS[places]);
+  try writeWhole(ref t, digits / scale, value < 0.0);
+  try reserve(ref t, places + 1);
+  #put(t.text, t.used, ".");
+  let rest = digits % scale;
+  for (let i = places; i > 0; i--) {
+    #put(t.text, t.used + i, u8(rest % 10) + 48);
+    rest /= 10;
+  }
+  t.used += places + 1;
+  return true;
+}
+
+function writeList<T extends Json>(ref t: Target, items: readonly T[]): void throws JsonFailed {
+  try begin(ref t, "[");
+  for (const item of items) {
+    try comma(ref t);
+    try #write<T>(ref t, item);
+  }
+  try end(ref t, "]");
+}
+
+function writeListOrNull<T extends Json>(ref t: Target, items: readonly (T | null)[]): void throws JsonFailed {
+  try begin(ref t, "[");
+  for (const item of items) {
+    try comma(ref t);
+    try writeOrNull<T>(ref t, item);
+  }
+  try end(ref t, "]");
+}
+
+function writeKey(ref t: Target, key: string): void throws JsonFailed {
+  try comma(ref t);
+  try writeText(ref t, key);
+  try writeByte(ref t, ":");
+}
+
+function writeMap<T extends Json>(ref t: Target, fields: readonly Map<string, T>): void throws JsonFailed {
+  try begin(ref t, "{");
+  for (const [key, value] of fields) {
+    try writeKey(ref t, key);
+    try #write<T>(ref t, value);
+  }
+  try end(ref t, "}");
+}
+
+function writeOrNull<T extends Json>(ref t: Target, value: T | null): void throws JsonFailed {
+  if (value === null) {
+    try writePart(ref t, "null");
+  } else {
+    try #write<T>(ref t, value);
+  }
+}
+
+// These three write a field with its name.
+function putField<T extends Json>(ref t: Target, name: string, value: T): void throws JsonFailed {
+  try writeName(ref t, name);
+  try #write<T>(ref t, value);
+}
+
+function putOrNull<T extends Json>(ref t: Target, name: string, value: T | null): void throws JsonFailed {
+  try writeName(ref t, name);
+  try writeOrNull<T>(ref t, value);
+}
+
+function putOptional<T extends Json>(ref t: Target, name: string, value: T | null): void throws JsonFailed {
+  if (value !== null) {
+    try writeName(ref t, name);
+    try #write<T>(ref t, value);
+  }
+}
+
+function writeAny(ref t: Target, value: JsonValue): void throws JsonFailed {
+  switch (value.kind) {
+    case "null":
+      try writePart(ref t, "null");
+      break;
+    case "boolean":
+      try writePart(ref t, value.value ? "true" : "false");
+      break;
+    case "number":
+      if (!isNumber(value.text)) {
+        try fail(t, "the `text` of a number is not one of JSON");
+      }
+      try writePart(ref t, value.text);
+      break;
+    case "string":
+      try writeText(ref t, value.value);
+      break;
+    case "array":
+      try writeList<JsonValue>(ref t, value.items);
+      break;
+    case "object":
+      try writeMap<JsonValue>(ref t, value.fields);
+      break;
+  }
+}
+
+// The whole text is one number of JSON.
+function isNumber(text: string): boolean {
+  if (text === "" || (text[0] !== "-" && !isDigit(text[0]))) {
+    return false;
+  }
+  const source = open(text, false);
+  try {
+    return try numberEnd(ref source) === text.length;
+  } catch (e) {
+    switch (e.kind) {
+      case "InvalidJson":
+        return false;
+    }
+  }
+}
+
+function #write<T extends Json>(ref t: Target, value: T): void throws JsonFailed {
+  #unsigned {
+    try writeWhole(ref t, u64(value), false);
+  }
+  #signed {
+    try writeWhole(ref t, value < 0 ? u64(-(i64(value) + 1)) + 1 : u64(value), value < 0);
+  }
+  #float {
+    try writeFloat(ref t, value);
+  }
+  #boolean {
+    try writePart(ref t, value ? "true" : "false");
+  }
+  #string {
+    try writeText(ref t, value);
+  }
+  #any {
+    try writeAny(ref t, value);
+  }
+  #list {
+    try #choose(writeList, writeListOrNull)<#element>(ref t, value);
+  }
+  #map {
+    try writeMap<#element>(ref t, value);
+  }
+  #literals {
+    try writeText(ref t, value);
+  }
+  #object {
+    try begin(ref t, "{");
+    #each {
+      try #choose(putField, putOrNull, putOptional)<#type>(ref t, #name, value.#field);
+    }
+    try end(ref t, "}");
+  }
+  #union {
+    switch (value.#tag) {
+      #each {
+        case #name:
+          try #write<#type>(ref t, value);
+          break;
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- where a problem is
+
+// The path of what is at this byte of a text with nothing wrong before it: what was being read or
+// written there, with the key that starts there, or the object that ends there.
+function pathAt(text: string, at: usize, where: u32): string {
+  const places: usize[] = []; // for each one that is open: where it starts, and its last key or index
+  const keys: usize[] = [];
+  let i: usize = 0;
+  let after = false; // the last thing was a :
+  while (i < at || (i === at && where === KEY)) {
+    const c = text[i];
+    if (c === "\"") {
+      const start = i;
+      i++;
+      while (i < text.length && text[i] !== "\"") {
+        i += text[i] === "\\" ? 2 : 1;
+      }
+      i++;
+      const last = keys.length;
+      if (!after && last > 0 && text[places[last - 1]] === "{" && (i <= at || start === at)) {
+        keys[last - 1] = start;
+      }
+      after = false;
+      continue;
+    }
+    if (c === "{" || c === "[") {
+      places.push(i);
+      keys.push(c === "{" ? NOWHERE : 0);
+      after = false;
+    } else if (c === "}" || c === "]") {
+      places.pop();
+      keys.pop();
+      after = false;
+    } else if (c === ":") {
+      after = true;
+    } else if (c === ",") {
+      after = false;
+      const last = keys.length - 1;
+      keys[last] = text[places[last]] === "{" ? NOWHERE : keys[last] + 1;
+    } else if (c > 32) {
+      after = false;
+    }
+    i++;
+  }
+  if (where === OBJECT) {
+    keys[keys.length - 1] = NOWHERE;
+  }
+  let path = "$";
+  for (let level: usize = 0; level < keys.length && path.length <= LONGEST_PATH; level++) {
+    const key = keys[level];
+    path += text[places[level]] === "[" ? `[${key}]` : key === NOWHERE ? "" : nameAt(text, key);
+  }
+  return cut(path);
+}
+
+// The key whose first quote is at this byte, as the path shows it.
+function nameAt(text: string, quote: usize): string {
+  let end = quote + 1;
+  let simple = !isDigit(text[end]);
+  while (text[end] !== "\"" && end - quote <= LONGEST_PATH + 1) {
+    const c = text[end];
+    simple = simple && (isDigit(c) || c === "_" || c === "$" || ((c | 32) >= "a" && (c | 32) <= "z"));
+    end += c === "\\" ? 2 : 1;
+  }
+  end = Math.min(end, text.length);
+  const name = text.slice(quote + 1, end);
+  return simple && name !== "" ? `.${name}` : `["${name}"]`;
+}
+
+// At most 200 bytes, without half of a character.
+function cut(path: string): string {
+  if (path.length <= LONGEST_PATH) {
+    return path;
+  }
+  let end = LONGEST_PATH;
+  while (end > 0 && (path[end] & 0xc0) === 0x80) {
+    end--;
+  }
+  return path.slice(0, end);
+}

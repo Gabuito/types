@@ -1,6 +1,6 @@
 # Compilador da Types
 
-Um compilador completo de [Types-2](../docs/types-2.md), escrito na própria Types, com interfaces, uniões, `null`, `Map` e vetores que crescem. De [Types-3](../docs/types-3.md), já tem módulos, `types.json`, constantes globais com vetores, arquivos e conexões com dono (`own`) e, de `std`, `fs`, `path`, `time`, `random`, `env` e `process`. Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
+Um compilador completo de [Types-2](../docs/types-2.md), escrito na própria Types, com interfaces, uniões, `null`, `Map` e vetores que crescem. De [Types-3](../docs/types-3.md), já tem módulos, `types.json`, constantes globais com vetores, arquivos e conexões com dono (`own`) e, de `std`, `fs`, `path`, `time`, `random`, `env`, `process` e `json`. Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
 
 ```
 bash compiler/build.sh      # precisa do NASM e do histórico do Git; gera build/linux-x64/types e build/windows-x64/types.exe
@@ -71,6 +71,8 @@ O compilador ainda não é dividido em módulos: `build.sh` junta os arquivos de
 | `seed/` | A semente, com as mesmas partes de `src/`. `names.inc` descreve as funções do sistema |
 
 Um `FileReader` ou `FileWriter` é um objeto comum, declarado em `std/fs.ty`, e a variável `own` guarda o endereço dele. `free` chama `close_resource`, no runtime, que o fecha: por isso toda interface dessas começa com duas referências e depois o número do arquivo (`RESOURCE_HANDLE`). `#inside` e `#owned` passam de um para o outro e só existem em `std`. Os métodos, como `write`, são funções de `std/fs.ty` com nomes reservados (`#writerWrite`).
+
+`std/json` lê e escreve por funções que o compilador faz para cada tipo. `#read` e `#write`, em `std/json.ty`, têm uma parte para cada forma de um tipo, com marcas como `#each` e `#field` no lugar do que depende dele. `05-json.ty` copia a parte certa, troca as marcas, e o resultado segue o caminho de qualquer função: não há tabela de tipos no programa. Para achar a marca de uma união no fim do objeto sem ler nada mais de uma vez, a primeira busca anota onde termina cada objeto e vetor por que passa, e as buscas de dentro usam essas notas.
 
 `std/process`, no Linux, põe um processo intermediário entre o programa que chama e o que é executado. Ele adota os descendentes que perdem o pai (`PR_SET_CHILD_SUBREAPER`) e, se o tempo acaba, os para e os encerra. No Windows, um objeto de trabalho (job) faz o mesmo.
 
@@ -177,6 +179,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `split.ts` | Mil programas, também os que usam `std`, divididos ao acaso em até oito módulos: a mesma saída, os mesmos defeitos e as mesmas assinaturas que o arquivo único. Mil programas errados: o mesmo erro no mesmo lugar |
 | `own.ts` | O modelo da regra de `own` em desvios, laços e `try`, e de `T0420`, escrito a partir do documento: 100 mil programas sorteados, que o compilador aceita e recusa como o modelo. O modelo executa os aceitos por todos os caminhos curtos, e uma parte deles roda de verdade. `--broken` confere que ele acusa cada regra estragada de propósito |
 | `std.ts` | `std/fs`, `std/time`, `std/random` e `std/env` contra o que o Node vê no disco. No Linux, com o `strace`, cada chamada ao sistema falha, uma por vez: nenhum arquivo fica aberto, e nenhuma falha de gravação se perde |
+| `json.ts` | `std/json`: os 318 textos da JSONTestSuite contra o Node, limites, níveis, onde e por que cada texto é recusado, e tipos e textos sorteados, também estragados, contra um leitor de conferência escrito a partir do documento. Textos feitos para custar caro, com o tempo e a memória. `json-speed.ts`, à parte, mede o tempo contra o Node |
 | `process.ts` | `std/process`: argumentos, entrada, limites, e o fim de todos os descendentes, também dos que saíram do grupo e da sessão. A mesma conferência com o `strace` |
 | `alone.ts` | Cada função de `std` chamada em um programa que não faz mais nada: o runtime vai para o executável em partes, e aqui uma que falte aparece |
 | `errors.ts` | Programas estragados ao acaso, com enganos comuns ou qualquer troca, contra o último elo de `chain.txt`, que só acusa o primeiro erro: os dois aceitam os mesmos programas, e o erro do antigo está na lista. Dois enganos em funções diferentes aparecem os dois. Cada correção, sozinha, elimina o seu erro, e `check --fix` deixa menos erros e nenhuma correção, ou não toca no arquivo. Só no Linux |

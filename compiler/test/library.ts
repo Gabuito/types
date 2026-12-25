@@ -96,8 +96,11 @@ export function main(): void uses io.in, io.out, os.args, fs.read, fs.write {
   if (got.exit !== 0 || got.stdout !== output) fail(`${name}: ${body}\n${got.failure ?? got.exit} ${got.stdout}${got.stderr}`);
 });
 
-// As que o compilador chama têm um nome conhecido, em WORDS; as outras só servem às da biblioteca.
-const known = new Set(readFileSync(join(root, "compiler/src/01-defs.ty"), "utf8").match(/^const WORDS: string = "(.*)";/m)![1]!.split(" "));
+// As que o compilador chama têm um número em 01-defs.ty (L_...), que é o lugar do nome em WORDS; as outras só servem às
+// da biblioteca. std/json também tem partes chamadas #signed e #unsigned.
+const defs = readFileSync(join(root, "compiler/src/01-defs.ty"), "utf8");
+const numbered = defs.match(/^const WORDS: string = "(.*)";/m)![1]!.split(" ");
+const known = new Set([...defs.matchAll(/^const L_\w+: u64 = (\d+);/gm)].map((found) => numbered[Number(found[1]) - 1]!));
 const lib = join(root, "compiler/lib");
 const declared = readdirSync(lib).flatMap((file) => [...readFileSync(join(lib, file), "utf8").matchAll(/^(?:function|interface|const) (#\w+)/gm)].map((found) => found[1]!));
 const tested = new Set(cases.map(([name]) => name));

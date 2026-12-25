@@ -889,6 +889,9 @@ function rejectLimit(ref m: Compiler, entry: LimitCheck): void throws Rejected {
     try reject(ref m, 319, at, fixed ? "%1t has no field %2n of type %3t, which the limit requires"
       : "%1t has no field %2n of type %3t that can be written, which the limit requires", type, name, wanted);
   }
+  if (limited === LIMITED_JSON) {
+    try rejectJson(ref m, type, at);
+  }
   try reject(ref m, 319, at, limited === LIMITED_EQUAL ? "%1t does not meet the limit `Equal`: its values cannot be compared with `===`"
     : limited === LIMITED_KEY ? "%1t does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys"
     : limited === LIMITED_ORDERED ? "%1t does not meet the limit `Ordered`: only numbers and `string` have an order"
@@ -934,6 +937,9 @@ function meets(m: Compiler, type: u64, record: TypeRecord): boolean {
   }
   if (limited === LIMITED_ERROR || limited === LIMITED_EFFECT) { // no type is a list of them
     return false;
+  }
+  if (limited === LIMITED_JSON) {
+    return hasJson(m, type);
   }
   const has: u64 = limitOf(m, type);
   if (has !== NONE) {

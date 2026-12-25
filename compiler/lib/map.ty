@@ -1,4 +1,8 @@
-// Map and Set. A Set is a map whose array of values stays empty.
+// Map and Set. A Set is a map that never has an array of values.
+//
+// Up to 8 keys, they are only in the order in which they came, and looking for one goes over all:
+// there may be millions of small maps, as in a JSON text, and an empty one is a single object.
+// With more, or when one is deleted, it has the rest of what follows.
 //
 // The keys, their tags and the values are in the order in which the keys came. The slots say
 // where each key is: a table whose size is a power of two, at most three quarters full, where a
@@ -12,36 +16,32 @@
 // chooses what `#hash(k)` calls for the type of k.
 
 interface #Map<K extends Key, V> {
-  slots: u64[];
-  keys: K[];
-  tags: u32[];
-  values: V[];
-  epoch: #Epoch;
+  slots: u64[] | null; // null while it is small
+  keys: K[] | null; // null if nothing came since it was made or cleared
+  tags: u32[] | null; // null while it is small, and then no key was deleted
+  values: V[] | null;
+  epoch: #Epoch | null; // null until the first key
   size: usize;
 }
 
-// The places of the keys only change when the map is packed, which starts another epoch. What
-// was going through the map finds its way from what the old epoch says that left.
+// The places of the keys only change when the map is packed or cleared, which starts another epoch.
+// What was going through the map finds its way from what the old epoch says that left.
 interface #Epoch {
-  gone: u32[];
-  cleared: boolean;
+  gone: u32[] | null; // null if all did
   next: #Epoch | null;
 }
 
 interface #Walk<K extends Key, V> {
   readonly map: #Map<K, V>;
-  epoch: #Epoch;
+  epoch: #Epoch | null; // null if the map had none, and then no key was seen
   at: usize; // the next place
 }
 
-const #SLOTS: usize = 8;
-
-function #newEpoch(): #Epoch {
-  return { gone: [], cleared: false, next: null };
-}
+const #SLOTS: usize = 16;
+const #SMALL: usize = 8; // the most keys without slots
 
 function #newMap<K extends Key, V>(): #Map<K, V> {
-  return { slots: new Array<u64>(#SLOTS).fill(0), keys: [], tags: [], values: [], epoch: #newEpoch(), size: 0 };
+  return { slots: null, keys: null, tags: null, values: null, epoch: null, size: 0 };
 }
 
 function #tagOf<K extends Key>(k: K): u64 {
@@ -50,66 +50,117 @@ function #tagOf<K extends Key>(k: K): u64 {
 }
 
 // The slot with this key, or the free one where it would go.
-function #slotOf<K extends Key, V>(map: #Map<K, V>, k: K, tag: u64): usize {
-  const slots = map.slots;
+function #slotOf<K extends Key>(slots: u64[], keys: K[], k: K, tag: u64): usize {
   const last = slots.length - 1;
   let at = usize(tag) & last;
   while (true) {
     const slot = slots[at];
-    if (slot === 0 || (slot >> 32 === tag && map.keys[usize(slot & 0xffffffff) - 1] === k)) {
+    if (slot === 0 || (slot >> 32 === tag && keys[usize(slot & 0xffffffff) - 1] === k)) {
       return at;
     }
     at = (at + 1) & last;
   }
 }
 
+// The place of the key, or #NOWHERE.
+function #placeOf<K extends Key, V>(map: #Map<K, V>, k: K): usize {
+  const keys = map.keys;
+  if (keys === null) {
+    return #NOWHERE;
+  }
+  const slots = map.slots;
+  if (slots === null) {
+    for (let i: usize = 0; i < keys.length; i++) {
+      if (keys[i] === k) {
+        return i;
+      }
+    }
+    return #NOWHERE;
+  }
+  const slot = slots[#slotOf(slots, keys, k, #tagOf(k))];
+  return slot === 0 ? #NOWHERE : usize(slot & 0xffffffff) - 1;
+}
+
 function #mapGet<K extends Key, V>(map: #Map<K, V>, k: K): V | null {
-  const slot = map.slots[#slotOf(map, k, #tagOf(k))];
-  return slot === 0 ? null : map.values[usize(slot & 0xffffffff) - 1];
+  const place = #placeOf(map, k);
+  return place === #NOWHERE ? null : map.values![place];
 }
 
 function #mapHas<K extends Key, V>(map: #Map<K, V>, k: K): boolean {
-  return map.slots[#slotOf(map, k, #tagOf(k))] !== 0;
+  return #placeOf(map, k) !== #NOWHERE;
 }
 
 function #mapSet<K extends Key, V>(ref map: #Map<K, V>, k: K, v: V): #Map<K, V> {
-  const tag = #tagOf(k);
-  const at = #slotOf(map, k, tag);
-  const slot = map.slots[at];
-  if (slot !== 0) {
-    map.values[usize(slot & 0xffffffff) - 1] = v;
-    return map;
+  const place = #addKey(ref map, k);
+  if (map.values === null) {
+    map.values = [v];
+  } else if (place === map.values!.length) {
+    map.values!.push(v);
+  } else {
+    map.values![place] = v;
   }
-  map.values.push(v);
-  #addKey(ref map, k, tag, at);
   return map;
 }
 
 function #setAdd<K extends Key, V>(ref map: #Map<K, V>, k: K): #Map<K, V> {
-  const tag = #tagOf(k);
-  const at = #slotOf(map, k, tag);
-  if (map.slots[at] === 0) {
-    #addKey(ref map, k, tag, at);
-  }
+  #addKey(ref map, k);
   return map;
 }
 
-function #addKey<K extends Key, V>(ref map: #Map<K, V>, k: K, tag: u64, at: usize): void {
-  map.keys.push(k);
-  map.tags.push(u32(tag));
-  map.size++;
-  if (map.size * 4 > map.slots.length * 3) {
-    #placeKeys(ref map, map.slots.length * 2);
-  } else {
-    map.slots[at] = tag << 32 | u64(u32(map.keys.length));
+// The place of the key, which is added if it is not there.
+function #addKey<K extends Key, V>(ref map: #Map<K, V>, k: K): usize {
+  const keys = map.keys;
+  if (keys === null) {
+    map.keys = [k];
+    map.epoch = map.epoch ?? { gone: null, next: null };
+    map.size = 1;
+    return 0;
   }
+  const slots = map.slots;
+  if (slots === null) {
+    const place = #placeOf(map, k);
+    if (place !== #NOWHERE) {
+      return place;
+    }
+    keys.push(k);
+    map.size++;
+    if (keys.length > #SMALL) {
+      #grow(ref map);
+    }
+    return keys.length - 1;
+  }
+  const tag = #tagOf(k);
+  const at = #slotOf(slots, keys, k, tag);
+  const slot = slots[at];
+  if (slot !== 0) {
+    return usize(slot & 0xffffffff) - 1;
+  }
+  keys.push(k);
+  map.tags!.push(u32(tag));
+  map.size++;
+  if (map.size * 4 > slots.length * 3) {
+    #placeKeys(ref map, slots.length * 2);
+  } else {
+    slots[at] = tag << 32 | u64(u32(keys.length));
+  }
+  return keys.length - 1;
+}
+
+// A small map gets its tags and slots.
+function #grow<K extends Key, V>(ref map: #Map<K, V>): void {
+  const tags: u32[] = [];
+  for (const k of map.keys!) {
+    tags.push(u32(#tagOf(k)));
+  }
+  map.tags = tags;
+  #placeKeys(ref map, #SLOTS);
 }
 
 // Makes the slots again, this many.
 function #placeKeys<K extends Key, V>(ref map: #Map<K, V>, count: usize): void {
   const slots = new Array<u64>(count).fill(0);
   const last = count - 1;
-  const tags = map.tags;
+  const tags = map.tags!;
   for (let i: usize = 0; i < tags.length; i++) {
     const tag = u64(tags[i]);
     if (tag !== 0) {
@@ -124,8 +175,18 @@ function #placeKeys<K extends Key, V>(ref map: #Map<K, V>, count: usize): void {
 }
 
 function #mapDelete<K extends Key, V>(ref map: #Map<K, V>, k: K): boolean {
-  let hole = #slotOf(map, k, #tagOf(k));
-  const slots = map.slots;
+  if (map.keys === null) {
+    return false;
+  }
+  if (map.slots === null) {
+    if (#placeOf(map, k) === #NOWHERE) {
+      return false;
+    }
+    #grow(ref map);
+  }
+  const slots = map.slots!;
+  const keys = map.keys!;
+  let hole = #slotOf(slots, keys, k, #tagOf(k));
   const slot = slots[hole];
   if (slot === 0) {
     return false;
@@ -144,13 +205,13 @@ function #mapDelete<K extends Key, V>(ref map: #Map<K, V>, k: K): boolean {
   }
   slots[hole] = 0;
   const place = usize(slot & 0xffffffff) - 1;
-  map.keys[place] = #nothing();
-  map.tags[place] = 0;
-  if (map.values.length > 0) {
-    map.values[place] = #nothing();
+  keys[place] = #nothing();
+  map.tags![place] = 0;
+  if (map.values !== null) {
+    map.values![place] = #nothing();
   }
   map.size--;
-  const gone = map.keys.length - map.size;
+  const gone = keys.length - map.size;
   if (gone > 16 && gone > map.size) {
     #pack(ref map);
   }
@@ -159,7 +220,9 @@ function #mapDelete<K extends Key, V>(ref map: #Map<K, V>, k: K): boolean {
 
 // Takes the deleted keys out.
 function #pack<K extends Key, V>(ref map: #Map<K, V>): void {
-  const old = map.tags;
+  const old = map.tags!;
+  const before = map.keys!;
+  const kept = map.values;
   const gone: u32[] = [];
   const keys: K[] = [];
   const tags: u32[] = [];
@@ -168,17 +231,17 @@ function #pack<K extends Key, V>(ref map: #Map<K, V>): void {
     if (old[i] === 0) {
       gone.push(u32(i));
     } else {
-      keys.push(map.keys[i]);
+      keys.push(before[i]);
       tags.push(old[i]);
-      if (map.values.length > 0) {
-        values.push(map.values[i]);
+      if (kept !== null) {
+        values.push(kept[i]);
       }
     }
   }
-  #newPlaces(ref map, gone, false);
+  #newPlaces(ref map, gone);
   map.keys = keys;
   map.tags = tags;
-  map.values = values;
+  map.values = kept === null ? null : values;
   let count = #SLOTS;
   while (map.size * 2 > count) {
     count *= 2;
@@ -186,45 +249,45 @@ function #pack<K extends Key, V>(ref map: #Map<K, V>): void {
   #placeKeys(ref map, count);
 }
 
-function #newPlaces<K extends Key, V>(ref map: #Map<K, V>, gone: u32[], cleared: boolean): void {
-  const epoch = map.epoch;
-  const next = #newEpoch();
-  epoch.gone = gone;
-  epoch.cleared = cleared;
-  epoch.next = next;
+function #newPlaces<K extends Key, V>(ref map: #Map<K, V>, gone: u32[] | null): void {
+  const next: #Epoch = { gone: null, next: null };
+  map.epoch!.gone = gone;
+  map.epoch!.next = next;
   map.epoch = next;
 }
 
 function #mapClear<K extends Key, V>(ref map: #Map<K, V>): void {
-  if (map.keys.length === 0) {
+  if (map.keys === null) {
     return;
   }
-  #newPlaces(ref map, [], true);
-  map.slots = new Array<u64>(#SLOTS).fill(0);
-  map.keys = [];
-  map.tags = [];
-  map.values = [];
+  #newPlaces(ref map, null);
+  map.slots = null;
+  map.keys = null;
+  map.tags = null;
+  map.values = null;
   map.size = 0;
 }
 
 function #mapKeys<K extends Key, V>(map: #Map<K, V>): K[] {
-  const keys: K[] = [];
-  for (let i: usize = 0; i < map.keys.length; i++) {
-    if (map.tags[i] !== 0) {
-      keys.push(map.keys[i]);
-    }
-  }
-  return keys;
+  return #present(map, map.keys);
 }
 
 function #mapValues<K extends Key, V>(map: #Map<K, V>): V[] {
-  const values: V[] = [];
-  for (let i: usize = 0; i < map.keys.length; i++) {
-    if (map.tags[i] !== 0) {
-      values.push(map.values[i]);
+  return #present(map, map.values);
+}
+
+// The keys or values of the map, without what was in the places of those that were deleted.
+function #present<K extends Key, V, T>(map: #Map<K, V>, all: T[] | null): T[] {
+  const found: T[] = [];
+  if (all !== null) {
+    const tags = map.tags;
+    for (let i: usize = 0; i < all.length; i++) {
+      if (tags === null || tags[i] !== 0) {
+        found.push(all[i]);
+      }
     }
   }
-  return values;
+  return found;
 }
 
 function #setOf<K extends Key>(list: readonly K[]): #Map<K, boolean> {
@@ -260,13 +323,17 @@ function #advance<K extends Key, V>(ref walk: #Walk<K, V>): boolean {
   while (walk.epoch !== map.epoch) {
     #follow(ref walk);
   }
+  const keys = map.keys;
+  if (keys === null) {
+    return false;
+  }
   const tags = map.tags;
   let at = walk.at;
-  while (at < tags.length && tags[at] === 0) {
+  while (tags !== null && at < tags.length && tags[at] === 0) {
     at++;
   }
   walk.at = at + 1;
-  if (at >= tags.length) {
+  if (at >= keys.length) {
     walk.at = at; // more may come
     return false;
   }
@@ -275,18 +342,19 @@ function #advance<K extends Key, V>(ref walk: #Walk<K, V>): boolean {
 
 function #follow<K extends Key, V>(ref walk: #Walk<K, V>): void {
   const epoch = walk.epoch;
-  const next = epoch.next;
-  if (next === null) {
+  if (epoch === null) {
+    walk.epoch = walk.map.epoch;
     return;
   }
-  if (epoch.cleared) {
+  const gone = epoch.gone;
+  if (gone === null) {
     walk.at = 0;
   } else {
     let low: usize = 0; // how many of those that left were before
-    let high = epoch.gone.length;
+    let high = gone.length;
     while (low < high) {
       const middle = (low + high) / 2;
-      if (usize(epoch.gone[middle]) < walk.at) {
+      if (usize(gone[middle]) < walk.at) {
         low = middle + 1;
       } else {
         high = middle;
@@ -294,13 +362,13 @@ function #follow<K extends Key, V>(ref walk: #Walk<K, V>): void {
     }
     walk.at -= low;
   }
-  walk.epoch = next;
+  walk.epoch = epoch.next;
 }
 
 function #keyAt<K extends Key, V>(walk: #Walk<K, V>): K {
-  return walk.map.keys[walk.at - 1];
+  return walk.map.keys![walk.at - 1];
 }
 
 function #valueAt<K extends Key, V>(walk: #Walk<K, V>): V {
-  return walk.map.values[walk.at - 1];
+  return walk.map.values![walk.at - 1];
 }

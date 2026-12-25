@@ -1075,6 +1075,8 @@ interface Compiler {
   blamed: u64; // a name whose declaration, if it has an error, explains the one being told
   vague: boolean; // some function throws an error that nobody knows, and others may receive it
   suspects: Set<u64>; // names that something with an error may declare
+  spares: u64[]; // names of what is declared in the functions made for std/json: see 05-json.ty
+  path: u64[]; // of a message: names of fields, from the outermost, and 0 for what is in an array or map
   told: Set<u64>; // positions of declarations whose use was already told to be wrong
   presumed: Symbol | null; // variable that was told not to be compared with null
   receiver: u64; // name of the function that the argument being checked is for
@@ -1252,6 +1254,8 @@ function blankCompiler(): Compiler {
     blamed: 0,
     vague: false,
     suspects: new Set<u64>(),
+    spares: [],
+    path: [],
     told: new Set<u64>(),
     presumed: null,
     receiver: 0,

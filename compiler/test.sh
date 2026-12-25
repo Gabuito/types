@@ -27,8 +27,10 @@ start 4-passagem fuzz-passing.ts --seed "$seed" --count 1500
 wait
 start 5-sistema host.ts
 start 5-colecoes collections.ts --seed "$seed"
+start 5-colecoes-coleta collections.ts --seed "$((seed + 100))" --thousands 200 --collect
 start 5-hash hash.ts
 start 5-std std.ts
+start 5-json json.ts --seed "$seed"
 start 5-processos process.ts
 start 5-sozinhas alone.ts
 start 5-biblioteca library.ts
@@ -83,6 +85,7 @@ start 8-numeros-wine numbers.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-gerenciados-wine fuzz-managed.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-passagem-wine fuzz-passing.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-colecoes-wine collections.ts --wine --seed "$((seed + 1000))" --thousands 20
+start 8-colecoes-coleta-wine collections.ts --wine --seed "$((seed + 1100))" --thousands 20 --collect
 wait
 start 8-posse-wine own.ts --wine --seed "$((seed + 1000))" --count 3000
 start 8-enganos-wine mistakes.ts --wine

@@ -1257,7 +1257,7 @@ function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejecte
     const module = m.modules[i];
     if (i < m.files) {
       module.first = next;
-      module.last = try lex(ref m, ref s, module.start, module.end, next, i);
+      module.last = try lex(ref m, ref s, module.start, module.end, next, i, 1);
       m.last = module.last;
       next = module.last + 1;
       linked = linked || module.links.length > 0;
@@ -1290,23 +1290,43 @@ function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejecte
   try generateProgram(ref m, ref c, s);
 }
 
-// The functions of lib/, after those of the program. Their text goes to the end of s, and their
-// tokens after the others.
+// The declarations of lib/ that the program can use, after its own. Their text goes to the end of
+// s, and their tokens after the others. Each one can ask for more.
 function loadLibrary(ref m: Compiler, s: ref u8[]): void throws Limit {
-  const start: u64 = m.textEnd + 1;
-  const end: u64 = start + u64(LIBRARY.length);
-  putText(ref s, start, LIBRARY);
-  m.textEnd = end + 64;
-  m.loaded = true;
-  m.inLibrary = true;
-  try managedFunctions(ref m);
-  const tokens: u64 = countTokens(s, start, end);
   const first: u64 = m.first;
   const last: u64 = m.last;
+  let end: u64 = m.textEnd + 1;
+  const needs: Needs = { places: new Map(), asked: [], floats: false, texts: false, parses: false, collections: false, loops: false };
+  const starts: u64[] = [0];
+  for (let i: usize = 0; i < LIBRARY_SIZES.length; i += 2) {
+    const start: u64 = starts[starts.length - 1];
+    starts.push(start + u64(LIBRARY_SIZES[i]) + u64(LIBRARY_SIZES[i + 1]) * 128);
+    end = try placeName(ref m, ref s, ref needs, start, end);
+  }
+  m.textEnd = end;
+  m.loaded = true;
+  try managedFunctions(ref m);
+  askTokens(ref m, ref needs, first, last);
+  m.inLibrary = true;
   const place: u64 = u64(m.tokens.length);
-  addTokens(ref m, tokens);
   m.first = place;
-  m.last = try lex(ref m, ref s, start, end, place, 0);
+  m.last = place;
+  addTokens(ref m, 0);
+  let line: u64 = 1;
+  for (let i: usize = 0; i < needs.asked.length; i++) {
+    const which: usize = usize(needs.asked[i]);
+    const from: u64 = m.textEnd + 1;
+    end = from + starts[which + 1] - starts[which];
+    for (let at: u64 = from; at < end; at++) {
+      s[at] = LIBRARY[starts[which] + at - from];
+    }
+    m.textEnd = end + 64; // the strings go after it
+    addTokens(ref m, countTokens(s, from, end));
+    const next: u64 = m.last;
+    m.last = try lex(ref m, ref s, from, end, next, 0, line);
+    line = (m.tokens[m.last].at >> LINE_SHIFT) + 1;
+    askTokens(ref m, ref needs, next, m.last);
+  }
   m.complete = 0;
   try survey(ref m, s);
   m.token = place;
@@ -1316,6 +1336,24 @@ function loadLibrary(ref m: Compiler, s: ref u8[]): void throws Limit {
   m.first = first;
   m.last = last;
   m.inLibrary = false;
+}
+
+// The name of the declaration of lib/ that starts here, at the end of s. Returns the new end.
+function placeName(ref m: Compiler, s: ref u8[], ref needs: Needs, start: u64, end: u64): u64 throws Limit {
+  let from: u64 = start;
+  while (LIBRARY[from] !== 35) {
+    from++;
+  }
+  let to: u64 = end;
+  s[to] = 35;
+  while (continuesName(LIBRARY[from + to - end + 1])) {
+    to++;
+    s[to] = LIBRARY[from + to - end];
+  }
+  to++;
+  const name: u64 = try intern(ref m, s, end, to - end);
+  needs.places.set(name, u64(needs.places.size));
+  return to;
 }
 
 // The files of the project, or null after telling what is wrong in types.json.

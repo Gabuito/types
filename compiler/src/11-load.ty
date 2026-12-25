@@ -204,7 +204,7 @@ function linksIn(source: string): string[] throws Limit {
     m.modules.push(blankModule(0, 0, start, end, []));
     try internWords(ref m, s);
     try {
-      m.last = try lex(ref m, ref s, start, end, m.first, 0);
+      m.last = try lex(ref m, ref s, start, end, m.first, 0, 1);
     } catch (e) {
       switch (e.kind) {
         case "Limit": // only what comes before the error

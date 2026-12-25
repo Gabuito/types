@@ -40,11 +40,13 @@ const below = (n: number) => {
   return ((t ^ (t >>> 14)) >>> 0) % n;
 };
 
-const cases = (name: string) => readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== .*\n/m).slice(1).map((text) => {
+const cases = (name: string, only = /^/) => readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== /m).slice(1).filter((text) => only.test(text)).map((whole) => {
+  const text = whole.slice(whole.indexOf("\n") + 1);
   const clean = text.replace(/^--- [^]*/m, "").replace("\xc2\xa7", "").replace("#nomain\n", "");
   return clean.includes("function main") ? clean : `${clean}export function main(): void { }\n`;
 });
-const written = [...readdirSync(join(root, "tests/programs")).map((name) => readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1")), ...["programs-1.txt", "programs-2.txt"].flatMap(cases)];
+const refusals = ["rejected.txt", "rejected-1.txt", "rejected-2.txt"];
+const written = [...readdirSync(join(root, "tests/programs")).map((name) => readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1")), ...["programs-1.txt", "programs-2.txt"].flatMap((name) => cases(name)), ...refusals.flatMap((name) => cases(name, /^ok /))];
 // Um programa certo que o antigo recusa, por um defeito já consertado, não tem com que comparar.
 const sources = written.filter((text) => {
   writeFileSync(join(folder, "source.ty"), text, "latin1");
@@ -62,7 +64,7 @@ for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
 }
 // Os enganos em pares partem de um programa sem nenhum.
 const accepted = sources.length;
-for (const name of ["rejected.txt", "rejected-1.txt", "rejected-2.txt"]) sources.push(...cases(name));
+for (const name of refusals) sources.push(...cases(name, /^(?!ok )/));
 
 type Piece = { text: string; at: number };
 const pieces = (text: string): Piece[] => [...text.matchAll(/"(?:\\.|[^"\\\n])*"|[A-Za-z_]\w*|\d[\w.]*|=>|===|!==|&&|\|\||\?\?|[^\s\w]/g)].map((m) => ({ text: m[0], at: m.index }));
@@ -315,7 +317,9 @@ const plans = Array.from({ length: Number(options.count) }, (_, number) => {
     const sameLine = !base.slice(list[first]![0], list[second]![1]).includes("\n");
     // Uma crase a mais ou a menos junta as duas funções em um texto só.
     const quotes = (text: string) => text.split("`").length;
-    if (a !== base && b !== base && quotes(a) === quotes(base) && quotes(b) === quotes(base) && !(sameLine && gap !== 0) && a.split("\n").length === base.split("\n").length) return { base, whole: both, alone: [a, b], names: [...base.matchAll(/function\s+(\w+)/g)].map((m) => m[1]!) };
+    // E uma chave a mais ou a menos dentro de um texto o deixa aberto.
+    const held = (text: string) => text.split("\n").filter((line) => line.includes("`")).join("").replace(/[^{}]/g, "");
+    if (a !== base && b !== base && quotes(a) === quotes(base) && quotes(b) === quotes(base) && held(a) === held(base) && held(b) === held(base) && !(sameLine && gap !== 0) && a.split("\n").length === base.split("\n").length) return { base, whole: both, alone: [a, b], names: [...base.matchAll(/function\s+(\w+)/g)].map((m) => m[1]!) };
   }
   let whole = base;
   for (let n = 1 + (below(3) ? 0 : below(3)); n > 0; n--) whole = spoil(whole, 0, whole.length);

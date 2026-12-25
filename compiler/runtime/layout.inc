@@ -197,7 +197,7 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 ; but a failure returns any nonzero edx.
 %define HOST_ENTRIES  5
 ; the entries of managed.inc
-%define MANAGED_CODE       16
+%define MANAGED_CODE       17
 %define MANAGED_FUNCTIONS  41
 
 ; what std keeps a file or connection in, which close_resource reads: two references, and then

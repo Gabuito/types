@@ -1,6 +1,7 @@
 // O que o gerador de código faz mais rápido precisa dar o mesmo que antes. Sorteia programas com escolhas entre
-// valores simples, valores que esperam em registradores e acessos que só a condição permite, compila cada um
-// com este compilador e com a 0.3.0, que não faz nada disso, e exige a mesma saída, o mesmo defeito e a mesma posição.
+// valores simples, valores que esperam em registradores, acessos que só a condição permite e textos que crescem
+// enquanto outros nomes guardam o que eles eram, compila cada um com este compilador e com a 0.3.0, que não faz
+// nada disso, e exige a mesma saída, o mesmo defeito e a mesma posição.
 // Uso: node compiler/test/optimized.ts [--seed N] [--count N] [--old ARQUIVO] [--compiler ARQUIVO] [--work PASTA]
 import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
@@ -149,12 +150,100 @@ function statement(depth: number): string {
   return `for (let i: u32 = 0; i < ${1 + below(5)}; i++) {\n    ${Array.from({ length: 1 + below(4) }, () => statement(depth - 1)).join("\n    ")}\n    at = (at + 1) % 7;\n  }`;
 }
 
+const TEXTS = ["t_0", "t_1", "t_2", "given"]; // given é um parâmetro
+const text = () => pick(TEXTS);
+
+// O que entra no fim de um texto, às vezes ele mesmo.
+function piece(): string {
+  const t = text();
+  return pick([
+    () => pick(['"a"', '"bc"', '"def, "', '""', '"0123456789abcdef"', '"a longer piece of text than the others "']),
+    () => pick(['"x"', '"yz"']),
+    () => t,
+    () => `kept[${t}.length % kept.length]`,
+    () => `same_text(${t})`,
+    () => `${t}.slice(0, ${t}.length / 2)`,
+    () => `\`\${${t}.length}\``,
+    () => `(${t}.length > ${below(40)} ? ${text()} : "-")`,
+    () => "card.text",
+    () => "shared",
+    () => "`<${count}>`",
+  ])();
+}
+
+function textStatement(depth: number): string {
+  const t = text();
+  const roll = below(100);
+  if (roll < 26) return `${t} += ${piece()};`;
+  if (roll < 31) return `${t} = ${t} + ${piece()} + ${piece()};`;
+  if (roll < 36) return `${t} = \`\${${t}}${pick(["", ",", "--"])}\${${piece()}}\`;`;
+  if (roll < 40) return `${t} = ${piece()};`;
+  if (roll < 43) return `${t} = ${piece()} + ${t};`;
+  if (roll < 48) return `kept.push(${t});`;
+  if (roll < 51) return `kept[${t}.length % kept.length] = ${t};`;
+  if (roll < 54) return `card.text ${pick(["=", "+="])} ${t};`;
+  if (roll < 57) return `cards.push({ text: ${t}, count });`;
+  if (roll < 60) return `{ const text = ${t}; cards.push({ text, count: ${t}.length }); ${t} += "!"; }`;
+  if (roll < 63) return `readers.push(() => ${chance(50) ? "shared" : "card.text"});`;
+  if (roll < 66) return `{ const before = ${t}; ${t} += ${piece()}; readers.push(() => before); }`;
+  if (roll < 69) return `shared += ${t};`;
+  if (roll < 71) return `last = ${chance(80) ? t : "null"};`;
+  if (roll < 73) return `named.set("${pick(["a", "b", "c"])}", ${t});`;
+  if (roll < 75) return `try { try refuse(${t}, count % 2 === 0); ${t} += "."; } catch (e) { switch (e.kind) { case "Refused": { ${text()} += "caught"; kept.push(e.text); break; } } }`;
+  if (roll < 77) return `switch (${t}) { case "a": { ${t} += "1"; break; } case "bc": { ${text()} += "2"; break; } default: { count++; break; } }`;
+  if (roll < 80) return `${t} = ${chance(50) ? `either(last, ${text()})` : `count % 3 === 0 ? ${t} : ${text()}`};`;
+  if (roll < 83) return `if (${t} ${pick(["===", "<", ">=", "!=="])} ${text()}) { ${text()} += "="; }`;
+  if (roll < 86) return `if (${t}.length > 0 && ${t}[${t}.length - 1] !== 44) { ${t} += ","; }`;
+  if (roll < 88) return `count += twice(${t}).length;`;
+  if (roll < 90) return `for (const part of ${t}.split(",")) { ${t} += part; if (${t}.length > 500) { break; } }`;
+  if (depth === 0) return "count++;";
+  const body = Array.from({ length: 1 + below(3) }, () => textStatement(depth - 1)).join("\n      ");
+  return `for (let i: u32 = 0; i < ${pick([2, 5, 30, 200])}; i++) {\n      ${body}\n      ${TEXTS.map((name) => `if (${name}.length > most) { ${name} = ${name}.slice(1, 9); }`).join(" ")}
+      if (shared.length > most) { shared = ""; } if (card.text.length > most) { card.text = ""; } if (kept.length > 300) { kept.splice(3, 290); } if (cards.length > 300) { cards.splice(3, 290); } if (readers.length > 300) { readers.splice(3, 290); }
+    }`;
+}
+
+// Mostra também um número que depende de cada byte de todos os textos guardados.
+function texts(): string {
+  return `interface Card { text: string; count: usize; }
+class Refused extends Error { readonly text: string; }
+function same_text(x: string): string { return x; }
+function either(x: string | null, y: string): string { return x ?? y; }
+function twice(x: string): string { let y = x; y += x; x += "?"; return x.length % 2 === 0 ? y : x; }
+function refuse(x: string, yes: boolean): void throws Refused { if (yes) { throw new Refused({ text: x }); } }
+function sum(x: string): u32 { let all: u32 = 7; for (let i: usize = 0; i < x.length; i++) { all = wrap<u32>(all * 31 + u32(x[i])); } return all; }
+function grow(first: string): string uses io.out {
+  let given = first;
+  let t_0 = "";
+  let t_1 = "a";
+  let t_2 = first;
+  let shared = "s";
+  let last: string | null = null;
+  let count: usize = 0;
+  const most: usize = ${pick([60, 60, 400, 5000, 60000])};
+  const card: Card = { text: "", count: 0 };
+  const kept: string[] = [first];
+  const cards: Card[] = [];
+  const readers: (() => string)[] = [];
+  const named = new Map<string, string>();
+  ${Array.from({ length: 12 }, () => textStatement(2)).join("\n  ")}
+  let all: u32 = sum(shared) ^ sum(card.text) ^ sum(either(last, ""));
+  for (const one of kept) { all = wrap<u32>(all * 33 + sum(one)); }
+  for (const one of cards) { all = wrap<u32>(all * 33 + sum(one.text)); }
+  for (const one of readers) { all = wrap<u32>(all * 33 + sum(one())); }
+  for (const [name, one] of named) { all = wrap<u32>(all * 33 + sum(one) + u32(name.length)); }
+  write(\`\${all} ${TEXTS.map((name) => `\${sum(${name})} \${${name}.length}`).join(" ")} \${t_0.slice(0, 200)}\\n\`);
+  return ${text()};
+}
+`;
+}
+
 function program(): string {
   const numbers = (type: Int) => Array.from({ length: LENGTH }, () => (chance(20) ? String(2n ** BigInt(bits(type) - 1) - 1n - BigInt(below(3))) : small(type)));
   const floats = () => Array.from({ length: LENGTH }, () => pick(["0.0", "1.5", "2.25", "1e300", "0.1", "3.0", "1e-310"])).join(", ");
   const box = () => `{ ${ints.map((type) => `${type}_field: ${numbers(type)[0]}`).join(", ")}, f_field: ${below(50)}.5 }`;
   const all = ints.flatMap((type) => Array.from({ length: VARIABLES }, (_, i) => `${type}_${i}`));
-  return `interface Box { ${ints.map((type) => `${type}_field: ${type}`).join("; ")}; f_field: f64; }
+  return `${texts()}interface Box { ${ints.map((type) => `${type}_field: ${type}`).join("; ")}; f_field: f64; }
 ${ints.map((type) => `function same_${type}(x: ${type}): ${type} { return x; }`).join("\n")}
 function perhaps(x: Box | null): Box | null { return x; }
 function same_f(x: f64): f64 { return x; }
@@ -178,6 +267,8 @@ function work(): void throws OutOfMemory uses io.out {
   }
 }
 export function main(): 0 | 1 uses io.out {
+  const grown = grow("start");
+  write(\`\${sum(grow(grown))} \${sum(grown)}\\n\`);
   try { try work(); } catch (e) { switch (e.kind) { case "OutOfMemory": return 1; } }
   return 0;
 }

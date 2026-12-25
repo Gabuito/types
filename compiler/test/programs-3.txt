@@ -806,3 +806,70 @@ export function main(): void uses io.out {
 --- 0
 0 256 true 256 1
 true ba
+=== += não muda o texto que outro nome guarda
+interface Card { text: string; }
+function kept(x: string): string { return x; }
+function longer(x: string): string { let y = x; y += "!"; x += "?"; return `${y} ${x}`; }
+export function main(): void uses io.out {
+  let t = "";
+  const list: string[] = [];
+  const readers: (() => string)[] = [];
+  const named = new Map<string, string>();
+  let last: string | null = null;
+  for (let i: u32 = 0; i < 6; i++) {
+    t += `${i}`;
+    const before = t;
+    t += "a";
+    list.push(t);
+    t += "b";
+    const card: Card = { text: t };
+    t += "c";
+    named.set("t", t);
+    t += "d";
+    readers.push(() => before);
+    last = t;
+    t += "e";
+    const same = kept(t);
+    t += "f";
+    if (i > 3) { print(`${before} ${card.text} ${same} ${last} ${named.get("t") ?? "-"}`); }
+  }
+  print(list.join(" "));
+  print(`${readers[0]()} ${readers[5]()}`);
+  let double = "x";
+  double += "y";
+  double += double;
+  double += double + double.slice(0, 1);
+  double = `${double}${double.length}`;
+  print(double);
+  let start = "long enough";
+  start += "";
+  start += ".";
+  print(`${longer(start)} ${start}`);
+  let other = start;
+  start += "1";
+  other += "2";
+  const add = (n: string): void => { other += n; };
+  add("0");
+  other += "3";
+  print(`${start} ${other}`);
+}
+--- 0
+0abcdef1abcdef2abcdef3abcdef4 0abcdef1abcdef2abcdef3abcdef4ab 0abcdef1abcdef2abcdef3abcdef4abcde 0abcdef1abcdef2abcdef3abcdef4abcd 0abcdef1abcdef2abcdef3abcdef4abc
+0abcdef1abcdef2abcdef3abcdef4abcdef5 0abcdef1abcdef2abcdef3abcdef4abcdef5ab 0abcdef1abcdef2abcdef3abcdef4abcdef5abcde 0abcdef1abcdef2abcdef3abcdef4abcdef5abcd 0abcdef1abcdef2abcdef3abcdef4abcdef5abc
+0a 0abcdef1a 0abcdef1abcdef2a 0abcdef1abcdef2abcdef3a 0abcdef1abcdef2abcdef3abcdef4a 0abcdef1abcdef2abcdef3abcdef4abcdef5a
+0 0abcdef1abcdef2abcdef3abcdef4abcdef5
+xyxyxyxyx9
+long enough.! long enough.? long enough.
+long enough.1 long enough.203
+=== += custa o que acrescenta, e não o texto inteiro
+export function main(): void uses io.out {
+  let text = "";
+  let spelled = "";
+  for (let i: u32 = 0; i < 3000000; i++) {
+    text += "ab";
+    spelled = `${spelled}${text[i]},`;
+  }
+  print(`${text.length} ${spelled.length} ${spelled.slice(0, 9)}`);
+}
+--- 0
+6000000 9000000 97,98,97,

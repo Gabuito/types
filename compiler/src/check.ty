@@ -1886,6 +1886,13 @@ function assignVariable(ref m: Compiler, ref n: Node): void throws Rejected | Li
   }
   const value = n.second!;
   const found: u64 = try checkAs(ref m, ref value, type);
+  if (type === TY_STRING && value.kind === E_CONCAT) { // it may add to the end of its own text
+    const start = value.first!.first!;
+    if (start.kind === E_NAME && symbolOf(start) === symbol) {
+      symbol!.grows = true;
+      m.func!.grows = true;
+    }
+  }
   try setFact(ref m, symbol!, value, found);
   try flows(ref m, FLOW_ASSIGN, value, symbol);
 }

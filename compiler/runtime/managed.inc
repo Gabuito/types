@@ -18,6 +18,7 @@ managed:
         ENTRY   f64_max
         ENTRY   heap_new
         ENTRY   close_resource
+        ENTRY   text_append
         ; called like functions of the program
         ENTRY   text_slice
         ENTRY   text_find

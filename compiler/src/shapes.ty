@@ -178,6 +178,7 @@ export interface Func {
   closure: u64; // literal: type of the object with its captured variables
   self: Symbol | null; // literal: symbol that holds that object
   node: Node | null; // literal: its node
+  grows: boolean; // so does one of its variables
   nest: Func | null; // next literal inside the same function, for the rule of ref parameters
   literals: boolean; // there are literals of function in it
   ready: boolean; // throws was already turned into a mask
@@ -251,6 +252,7 @@ export function blankFunc(): Func {
     closure: 0,
     self: null,
     node: null,
+    grows: false,
     nest: null,
     literals: false,
     ready: false,
@@ -300,6 +302,7 @@ export interface Symbol {
   marks: u64; // 1 = some literal uses it, 2 = it is assigned after its declaration
   box: Symbol | null; // with both: the variable that holds its box
   caught: boolean; // the name of a catch
+  grows: boolean; // something is added to the end of the text that it holds
   broken: boolean; // an error hides what it is, so nothing is told about its uses
 }
 
@@ -332,6 +335,7 @@ export function blankSymbol(): Symbol {
     marks: 0,
     box: null,
     caught: false,
+    grows: false,
     broken: false,
   };
 }

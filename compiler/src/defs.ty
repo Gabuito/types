@@ -640,6 +640,9 @@ export const S_GROUP: u64 = 55;
 export const E_LET: u64 = 56;
 //   E_KNOWN    a, already checked to find the types of a call, until it is checked again
 export const E_KNOWN: u64 = 57;
+//   E_KEPT     a, a variable that `+=` makes longer: its text gets another name, so from now on
+//              it stays as it is
+export const E_KEPT: u64 = 59;
 // after an error in it
 //   S_BROKEN  flag 1 = some path in it ends the function
 export const S_BROKEN: u64 = 58;
@@ -737,7 +740,8 @@ export const RM_ROUND: u64 = 11;
 export const RM_F64_MIN: u64 = 12;
 export const RM_F64_MAX: u64 = 13;
 export const RM_CLOSE: u64 = 15;
-export const RM_FUNCTIONS: u64 = 16; // the first of those called like functions of the program
+export const RM_APPEND: u64 = 16;
+export const RM_FUNCTIONS: u64 = 17; // the first of those called like functions of the program
 export const ARRAY_STORAGE: u64 = 16;
 export const ARRAY_CAPACITY: u64 = 24;
 export const ARRAY_SIZE: u64 = 32;

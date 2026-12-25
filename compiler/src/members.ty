@@ -872,6 +872,7 @@ function flatten(ref m: Compiler, ref n: Node): void throws Limit {
   last!.next = null;
   n.second = last;
   n.extra = count;
+  n.flag = 0;
   m.managed = true;
 }
 

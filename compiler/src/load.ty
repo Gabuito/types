@@ -254,8 +254,8 @@ function linksAhead(source: string): string[] | null {
   return found;
 }
 
-// This { is after import, import type or export, without comments between them: a from after
-// anything else is an error, and leads nowhere.
+// This { is after import or export, maybe with the type that is an error there, without comments
+// between them: a from after anything else is an error, and leads nowhere.
 function startsList(source: string, at: usize): boolean {
   let end: usize = at;
   while (end > 0 && source[end - 1] <= 32) {

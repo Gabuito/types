@@ -598,7 +598,7 @@ function troublesOf(
 // ---------------------------------------------------------------- imports
 
 export interface Imported {
-  readonly head: string; // import, import type or export
+  readonly head: string; // import or export
   readonly names: string[]; // each one as it is written, as in `a` or `a as b`
   readonly path: string;
   readonly from: usize; // in the text

@@ -10,7 +10,7 @@ types test [file.ty ...] [--only text]     runs the test(...) blocks
 types signatures [file.ty]                 every function with the errors and effects it has
 types format [file.ty ...] [--check]       the only style
 types guide [std/fs]                       this guide, or the signatures of one module
-types pack file.ty                         the same code in fewer tokens; view writes it in the style
+types pack file.ty                         the same code in fewer tokens; format undoes it
 types query name [file.ty]                 one declaration: signature, who calls it, what it calls, text
 types edit name --expect hash [file.ty]    puts the text of the input in its place, or refuses
 ```

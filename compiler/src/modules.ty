@@ -222,14 +222,14 @@ export function wordAt(m: Compiler, token: u64): u64 {
 
 // f(ref(a).x): ref is the mark, but the file has a function with that name. Its result, in a
 // variable, says which of the two was meant.
-export function rejectMarkOfCall(ref m: Compiler, mark: u64): void throws Rejected {
-  if (m.tokens[mark + 1].kind !== P_LPAREN || !callsRef(m, fileOf(m.tokens[mark].at))) {
+export function rejectMarkOfCall(ref m: Compiler, code: u64, mark: u64): void throws Rejected {
+  if (m.tokens[mark + 1].kind !== P_LPAREN || !declares(m, fileOf(m.tokens[mark].at), W_RAW + 2)) {
     return;
   }
   const at: u64 = m.tokens[mark].at;
   try reject(
     ref m,
-    102,
+    code,
     at,
     "`ref` here is the mark of an argument, not the function: keep the result of the call in a variable first",
     0,
@@ -238,10 +238,12 @@ export function rejectMarkOfCall(ref m: Compiler, mark: u64): void throws Reject
   );
 }
 
-function callsRef(m: Compiler, file: u64): boolean {
+// The file has a function with this name, or imports something with it. Tokens are enough to say so,
+// also where nothing else is known, as in format.
+export function declares(m: Compiler, file: u64, word: u64): boolean {
   const module = m.modules[file];
   for (let token: u64 = module.first + 1; token < module.last; token++) {
-    if (wordAt(m, token) !== W_RAW + 2) {
+    if (wordAt(m, token) !== word) {
       continue;
     }
     const before: u64 = m.tokens[token - 1].kind;

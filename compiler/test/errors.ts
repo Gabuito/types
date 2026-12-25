@@ -290,7 +290,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       const [line, column] = place(first.errors[0]!);
       const before = /\bvar\s+$/.exec(text.split("\n")[line - 1]!.slice(0, column - 1));
       const reserved = RESERVED.has(first.text.match(/found `([^`]+)`/)![1]!); // aí `var` é só um nome antes dela, como antes
-      if (before && !reserved) {
+      if (before && !reserved && /found `(?:[A-Za-z_$]|\{)/.test(first.text)) { // antes de outra coisa, os dois acusam o mesmo lugar
         first.errors[0] = `${line}:${before.index + 1} T0102`;
         totals["var, um nome antes"]++;
       }

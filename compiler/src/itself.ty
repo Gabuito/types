@@ -28,7 +28,6 @@ import {
 } from "./defs.ty";
 import { isPredefined } from "./check.ty";
 import { plain, yieldsName } from "./modules.ty";
-
 import { Compiler, Func, Node, calleeOf } from "./shapes.ty";
 
 // ================================================================ a function that only calls itself
@@ -167,7 +166,7 @@ function wayOfSwitch(ref search: Search, n: Node): Way {
   if (n.third !== null) { // else the cases are all there are
     ways.push(wayOfClause(ref search, n.third!));
   }
-  return ways.reduce((all, way) => joined(all, way), ways[0]);
+  return ways.length === 0 ? "goesOn" : ways.reduce((all, way) => joined(all, way), ways[0]);
 }
 
 // Without the break that ends it.

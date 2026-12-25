@@ -919,7 +919,7 @@ function checkValues(
 export function checkUnmarked(ref m: Compiler, argument: Node, callee: u64): void throws Rejected {
   if (argument.flag !== 0) {
     const mark: u64 = argument.mark;
-    try rejectMarkOfCall(ref m, mark);
+    try rejectMarkOfCall(ref m, 418, mark);
     m.repair = REPAIR_WORD;
     m.repairRemove = m.tokens[mark].len;
     try rejectArgument(

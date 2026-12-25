@@ -414,10 +414,14 @@ function isInPlace(m: Compiler, token: u64, first: u64): boolean {
     const link: u64 = before === K_NAME ? m.tokens[token - 1].value : 0;
     return !isBroken
       && endsType(before)
-      && before !== P_GT
       && link !== W_OF
       && link !== W_AS
-      && (before !== P_RPAREN || next > KEYWORD || next === P_LBRACE || next === K_STRING);
+      && (
+        (before !== P_RPAREN && before !== P_GT) // if (a > uses) uses = 1;
+        || next > KEYWORD
+        || next === P_LBRACE
+        || next === K_STRING
+      );
   }
   const canBeType: boolean =
     before === P_COLON

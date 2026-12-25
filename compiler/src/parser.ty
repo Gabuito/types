@@ -237,6 +237,7 @@ import {
   EXPORT_FORM,
   coveredName,
   declaredKind,
+  declares,
   fileOf,
   isFixedName,
   lineOf,
@@ -2575,7 +2576,9 @@ function parseCall(ref m: Compiler): Node throws Rejected | Limit {
   call.note = type; // T(n), if no variable hides T
   const parses: boolean = isParse(m, name) && !m.names[name].generic;
   advance(ref m);
-  if (name === W_ALLOC || name === W_WRAP) {
+  const isTyped: boolean = (name === W_ALLOC || name === W_WRAP)
+    && !(m.styling && declares(m, m.module, name)); // format has no outline to rename that of the program
+  if (isTyped) {
     try expect(ref m, P_LT);
     const type: u64 = try parseScalar(ref m);
     call.note = type;
@@ -2629,7 +2632,7 @@ function parseValues(ref m: Compiler): Node | null throws Rejected | Limit {
       const enclosed: boolean = peek(m) === P_LPAREN;
       const opening: u64 = m.token;
       if (enclosed && holdsList(m, opening)) { // ref(a, b).x
-        try rejectMarkOfCall(ref m, opening - 1);
+        try rejectMarkOfCall(ref m, 102, opening - 1);
       }
       const place = (try parsePostfix(ref m))!;
       const kind: u64 = place.kind;

@@ -143,7 +143,7 @@ for (let i = 0; i < Number(options.count); i++) {
   const free = [...functions.filter((word) => !present.has(word) && !templates.includes(word)), ...placed].sort(() => below(3) - 1);
   const declared = [...new Set([...text.matchAll(/\b(?:function|const|let) (\w+)|[(,] ?(\w+): /g)].map((one) => one[1] ?? one[2]!))]
     .filter((one) => !["main", "parse", "compare", "args", "checked"].includes(one) && !functions.includes(one) && !new RegExp(`\\.${one}\\b`).test(text) && !new RegExp(`\\b${one}\\b`).test(templates));
-  if (declared.length === 0 || declared.some((one) => placed.includes(one)) || /\braw x64|^import .* from/m.test(text)) continue;
+  if (declared.length === 0 || /\b(?:function|const|let) (?:raw|own|ref|throws|uses)\b/.test(text) || /\braw x64|^import .* from/m.test(text)) continue;
   const swap = new Map<string, string>();
   for (let n = 1 + below(3); n > 0 && declared.length > 0; n--) swap.set(declared.splice(below(declared.length), 1)[0]!, free.pop()!);
   if ([...swap.values()].some((word) => placed.includes(word) && new RegExp(`"${word}"`).test(text))) continue;

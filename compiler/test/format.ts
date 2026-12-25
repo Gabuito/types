@@ -228,7 +228,8 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
     return stderr + readFileSync(file("other"), "latin1");
   };
   const checked = await run("check", "original", "--json");
-  const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line));
+  // f(ref (a)) é a chamada de uma função ref, e só falta quem a declare: para format, está certo.
+  const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line) && !/"found `\(`, expected the name of a variable"/.test(line));
   const formatted = await run("format", "format");
   const now = readFileSync(file("format"), "latin1");
   if (checked.exit === 3) {

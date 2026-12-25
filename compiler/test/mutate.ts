@@ -53,6 +53,8 @@ function reserved(text: string): boolean {
   const code = text.replace(/"(?:\\.|[^"\\\n])*"?|\/\/.*|\/\*[^]*?(?:\*\/|$)/g, " ");
   return /\b(interface|null|default)\b/.test(code);
 }
+// Desde a 0.3.1, o nome de uma função predefinida cede ao do programa, e a semente o recusa.
+const YIELDS = /: T0202 duplicate_name: (alloc|wrap|free|print|write|readInput|readInputPart|bitsOf|readArguments|writeOutput|writeError|runProgram|sendOutput)\n/;
 // Um programa estragado pode não terminar ou guardar cada vez mais: há limites de tempo e memória.
 // Devolve o que há de errado.
 function execute(): string {
@@ -79,7 +81,7 @@ const isSame = (found: string, wanted: string) => found === wanted || found.spli
 const reason = (text: string) => text.match(/^.*?:\d+:\d+: T\d{4} \w+/)?.[0] ?? text;
 const seen: Record<string, number> = {};
 let failures = 0;
-const excused = { T0102: 0, "palavra reservada": 0 };
+const excused = { T0102: 0, "palavra reservada": 0, "nome predefinido": 0 };
 let ran = 0;
 let renamed = 0; // entradas com uma função usada como valor
 let slow = 0;
@@ -189,7 +191,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   const wanted = spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 });
   const code = result.status === 1 ? result.stderr.match(/T\d{4}/)?.[0] : result.status;
   seen[String(code)] = (seen[String(code)] ?? 0) + 1;
-  const excuse = !isOld ? null : wanted.stderr.includes(": T0102 ") ? "T0102" : reserved(text) ? "palavra reservada" : null;
+  const excuse = !isOld ? null : wanted.stderr.includes(": T0102 ") ? "T0102" : reserved(text) ? "palavra reservada" : YIELDS.test(wanted.stderr) ? "nome predefinido" : null;
   if (excuse && (result.status !== wanted.status || !isSame(result.stderr, wanted.stderr))) excused[excuse]++;
   let broken = "";
   if (!isOld && result.status === 0) broken = execute();

@@ -1199,7 +1199,7 @@ class §throws extends Error {}
 === T0102 um parâmetro de tipo chamado ref
 function g<§ref>(a: ref): void { }
 --- `ref` means something in a type, so no type can have this name
-=== T0102 o resultado de uma função ref, com um campo, em um argumento
+=== T0418 o resultado de uma função ref, com um campo, em um argumento
 interface P { x: u32; }
 function ref(a: u32): P { return { x: a }; }
 function g(a: u32): void { }

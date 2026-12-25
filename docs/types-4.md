@@ -79,10 +79,12 @@ body.x += dx;            // T0203: `body` is a copy: write `bodies[i].x += dx`
 ```
 
 - A field of a `struct` can only be changed through a **place**: a `let` variable, a `ref` parameter, a field or an element, as in `bodies[i].x`, `ship.position.x` and `t.matrix[3]`.
-- In a `const`, in the variable of a `for...of` and in a parameter without `ref`, it is `T0203`, also deeper, as in `body.pos[0] = 1`, and when passing it with `ref`, as in `move(ref body)`. If the value came from a place, the message shows that place.
+- In a `const`, in the variable of a `for...of` and in a parameter without `ref`, it is `T0203`, also deeper, as in `body.pos[0] = 1`, and when passing it with `ref`, as in `move(ref body)`. If the value came from a place, the message shows a form that compiles: `bodies[i].x += dx`; for the call, `move(ref bodies[i])` if that place [can be passed](#3-ref-to-a-scalar-or-a-struct) and, if not, `let body = bodies[i];`, the call, and `bodies[i] = body;`.
 - In the result of a call, as in `at(i).x = 1` and `points.pop()!.x = 1`, it is `T0203`. A `Map` gives a copy: change it and call `set`.
 - With `let`, it is accepted, because `let` asks for a working copy. There the mistake is still possible.
 - To change an element of an array inside an interface that the function received, the interface needs `ref`, as today. A `struct` read from a parameter without `ref` is a copy, so it has no [levels](types-1.md#quem-pode-alterar-um-parâmetro).
+
+- **A new value is complete before it is stored.** `p = { x: p.y, y: p.x };` and `a[i] = { ...a[i], x: a[i].y };` read the old fields, as with an interface.
 
 ### A parameter without `ref` is a value
 
@@ -93,7 +95,7 @@ The function sees a copy made when the argument is evaluated, always. The compil
 - `[f64; 3]` holds exactly three `f64`, by value. `T` is a number, `boolean`, a `struct` or another `[T; N]`. `N` is an integer literal or a global constant, from 1 up. It follows every rule of `struct` above, and is the same type wherever `T` and `N` are the same.
 - It is made with `[a, b, c]`, where the type is known, with exactly `N` elements, or with `new Array<f64>(16).fill(0)`, where the type is known and the size is the same constant. Neither allocates. Another number of elements is `T0302`.
 - `a[i]` follows the rules of an array, with `D0001`. `a.length` is `N`. `for...of` works, and gives copies.
-- Its methods are `fill` and `set`, [below](#fill-set-and-copywithin). To grow, sort or search, use `T[]`.
+- Its methods are `fill` and `set`, [below](#fill-and-set). To grow, sort or search, use `T[]`.
 
 ### Similar forms
 
@@ -106,31 +108,36 @@ The function sees a copy made when the argument is evaluated, always. The compil
 ## 3. `ref` to a scalar or a `struct`
 
 ```ts
-function bump(count: ref u32): void {
+function bump(ref count: u32): void {
   count += 1;
 }
 ```
 
-- `name: ref T`, with `T` a number, `boolean`, a `struct` or `[T; N]`, receives the place itself. `ref name: T` is still for managed objects and arrays, and with a `struct` it is `T0302`, with the right form in the message. `ref readonly T` does not exist for them: a parameter without `ref` is enough.
+- `ref name: T` now also accepts a number, `boolean`, a `struct` and `[T; N]`. The parameter is the place itself, so `count = 5` changes the variable of who called. In an object, `name = other` only changes the name inside the function, as today. Changing an `interface` to a `struct` keeps the declaration and the calls.
 - `own T[]`, `ref T[]` and `ref readonly T[]` accept a `struct` and `f32` as elements.
 - **What can be passed:** a `let` variable, a `ref` parameter, a field of one of them if it is not `readonly`, and an element of an `own T[]`, `ref T[]` or `[T; N]` that can be changed. The call has the mark: `bump(ref counts[i])`.
-- **Never an element of a managed array or a field of a managed object:** `T0302`. In `f(ref a[0], ref a)`, a `push` would move the array and leave the first `ref` pointing to old memory. Write `a[0] = next(a[0]);`.
-- **Never a variable that a function literal uses:** `T0419`. So a `ref` parameter has no other name while the function runs.
-- It can be lent on, but not kept, returned or captured, as every `ref`.
-- **Only to answer is not allowed.** If every path writes the whole scalar before reading it, the parameter is `T0302`: return the value. Two answers are a `struct`.
-- Two arguments of the same call can be `ref p.x` and `ref p.y`. An index does not separate two places: `f(ref a[i], ref a[j])` is `T0415`, also when `i` and `j` are different.
+- **Never an element of a managed array or a field of a managed object:** `T0302`. A `push` would move the array and leave the parameter pointing to old memory. Write `a[0] = next(a[0]);`.
+- **Never a variable that a function literal uses:** `T0419`. So a parameter of these has no other name while the function runs. It can be lent on, but not captured.
+- It can be in the type of a function, as in `(ref body: Body) => void`. With a type parameter, as in `ref x: T`, what can be passed is what can be passed today: a `struct` or a scalar is `T0302`.
+- **Only to answer is not allowed.** In a declared function, if every path to the end writes the whole value before reading any part of it, the parameter is `T0302`: return the value. A path in which a loop may not run, or an `if` without `else` may not write, is a path that does not write, so the function is accepted. A function literal is not checked, because its type can come from outside. Two answers are a `struct`.
 
-### Reading beside a `ref`
+### Two places in the same call
 
-`fill(ref line, line.length)` was `T0415` from Types-0 on, although the number is copied before the call. From now on, beside a value passed with `ref`, only this is refused, with `T0415`:
+This is a rule about memory. It is for what is lent: an `own` value, or a place passed as above. **While a place is lent with `ref`, no other argument of the call can lend with `ref` or `ref readonly`, or consume, a place that is the same, contains it or is inside it.** It is `T0415`. The same goes for a `ref` or a consumption inside an argument evaluated later. What is lent with `ref readonly` can be lent again in the same way, and nothing else.
 
-- passing the same `own` or borrowed array to the same call again, with `ref` or `ref readonly`;
-- consuming it in another argument;
-- giving `ref` to it inside an argument that is evaluated later.
+Two places are apart only if they start at different variables or if, on the way from the same variable, they take two different fields. An index never separates them.
 
-So `f(ref line, line[0])` and `resize(ref t, size(t))` are accepted: the inner call only reads, and ends before the outer one starts. The arguments are still evaluated from left to right, so what is read is what was there before the call. What is read this way is a scalar, a `struct`, a text or something managed, so no address of the lent memory is left.
+| Call | Answer |
+| --- | --- |
+| `f(ref p.x, ref p.y)`; `f(ref a[i].x, ref a[i].y)`; `f(ref x, ref y)` | Accepted |
+| `f(ref x, ref x)`; `f(ref p, ref p.x)`; `f(ref a[0], ref a)`; `f(ref a[i], ref a[j])`; `f(ref a[i].x, ref a[j].y)` | `T0415` |
+| `f(ref a[0], a)`, with a second parameter `own u32[]`; `f(ref a[0], eat(a))` | `T0415`: the first would point to memory already freed |
+| `f(eat(a), ref a[0])` | `T0411`, as today |
+| `f(ref box, ref box.inner)`, with objects of an `interface` | Accepted, as today: the collector keeps both |
 
-### `fill`, `set` and `copyWithin`
+**Reading is always accepted.** `fill(ref line, line.length)` was `T0415` from Types-0 on, although the number is copied before the call. So `f(ref line, line[0])`, `f(ref p, p)` and `resize(ref t, size(t))` are accepted: the inner call only reads, and ends before the outer one starts. The arguments are still evaluated from left to right, so what is read is what was there before the call. What is read this way is a scalar, a `struct`, a text or something managed, so no address of the lent memory is left.
+
+### `fill` and `set`
 
 For `own T[]`, `ref T[]` and `[T; N]`:
 
@@ -138,10 +145,17 @@ For `own T[]`, `ref T[]` and `[T; N]`:
 | --- | --- |
 | `a.fill(v)` | Every element becomes `v` |
 | `a.set(source, at?, start?, end?)` | Copies the elements of `source` from `start` up to before `end` to `a`, from `at` on. The defaults are 0, 0 and the length of `source` |
-| `a.copyWithin(at, start, end?)` | The same, inside one array, also when the two parts overlap |
 
-- They return nothing. If a part does not fit, `D0001`, and nothing was written.
-- `source` is an `own T[]`, `ref T[]`, `ref readonly T[]`, `[T; N]` or managed array with the same `T`; with `u8`, also a `string`. `a.set(a)` is `T0415`: use `copyWithin`.
+- They return nothing. If `start > end`, or if a part does not fit in `source` or in `a`, it is `D0001`, and nothing was written.
+- `source` is an `own T[]`, `ref T[]`, `ref readonly T[]`, `[T; N]` or managed array with the same `T`; with `u8`, also a `string`.
+- **The result is as if `source` had been read before anything was written,** also when the two are the same memory, as in `a.set(a, 1, 0, n - 1)` and in `rows[i].set(rows[j], 1)` with `i === j`. So `a.set(a, ...)` is accepted, and there is no `copyWithin`.
+
+| Similar | Decision | Reason |
+| --- | --- | --- |
+| `ref name: T` and `name: ref T` | Both stay, and never for the same type. The first is for everything that `=` copies or shares: objects, `T[]`, numbers and `struct`. The second is only for what is `own`: arrays and resources | They cannot be one: `ref a: u8[]` receives a managed array, which can grow, and `a: ref u8[]`, a lent `own u8[]`, which cannot. With one form, the type would no longer say who frees the memory. With the wrong one, `T0302` shows the right one |
+| `fill` of `T[]`, which returns the array, and this one, which returns nothing | Both stay | `new Array<T>(n).fill(0)` is how an array is made. A lent array cannot be returned |
+| `set` and `copyWithin` of TypeScript | Only `set` | `a.set(a, at, start, end)` does the same |
+| `ref count: u32` and returning a value | Returning is the common one. `ref` changes what already exists | The function that only answers is refused |
 
 ## 4. `f32`
 
@@ -162,15 +176,17 @@ For `own T[]`, `ref T[]` and `[T; N]`:
 - **Only the order is different.** The two places are found once, from left to right, and their indexes are checked, before anything is written. If an index is out of bounds, the defect is that of its `[` on the left, and both places are untouched. Nothing is allocated.
 - **A place cannot depend on the other.** TypeScript finds the second place after the first one changed. So that both languages give the same result, it is `T0321` if a place contains a call, or if finding it reads something that writing the other can change. This is decided by the type, because two names can be the same object:
   - the same variable;
-  - a field with the same name in the same `interface` or `struct`. In a generic `interface`, the declaration counts, not its arguments;
-  - an element of an array, `T[]`, `own T[]` or `[T; N]`, with the same type of element. A type parameter counts as equal to any type;
+  - a field with the same name in the same `interface` or `struct`. In a generic `interface`, the declaration counts, not its arguments. A field of a union is that field in each of its cases. A field of a type parameter with a limit is the field with that name in every `interface`;
+  - an element of an array, `T[]`, `own T[]` or `[T; N]`, with the same type of element. A type parameter counts as equal to any type, also inside another type;
   - writing a `struct` or a `[T; N]` counts as writing everything in it.
+- **`readonly` does not separate two types,** at any depth: `readonly usize[]` and `usize[]`, or `readonly (readonly Box)[]` and `Box[]`, can be the same array.
 - An `own` variable cannot be exchanged, because it is a `const`.
 - If the `;` is missing in the line above, `let x = y` followed by `[a, b] = [b, a];` reads as `y[a, b]`. It is refused, and the message suggests the `;`.
 
 | Line | Answer |
 | --- | --- |
 | `[a[i], a[j]]`, also when `i === j`; `[n.left, n.right]`; `[grid[y][i], grid[y][j]]`; `[h.items[0], h.items[h.count - 1]]`; `[x, y]` | Accepted |
+| `[a[0], a[r[0]]]`, with `r: readonly usize[]`; `[x.i, a[u.i]]`, with `x: A` and `u: A \| B`; `[b.i, a[t.i]]`, with `t: T` and `T extends { i: usize }` | `T0321` |
 | `[i, a[i]]`; `[p.next, p.next.next]`; `[p.next, q.next.next]`; `[a[0], b[b[0]]]`; `[h.i, a[k.i]]` | `T0321` |
 | `[a[idx[i]], a[idx[j]]]`, with `a` and `idx` of the same type | `T0321`, because they can be the same array. The message shows `const at = idx[i];` before it |
 
@@ -207,7 +223,7 @@ const d = copy b;            // nothing in common with b
 | Similar | Decision | Reason |
 | --- | --- | --- |
 | `copy b`, `{ ...b }` and a function by hand | All stay. `...` to change something, `copy` for the duplicate | When objects point to each other, the short function with `...` compiles and leaves the old links. The right one, with 40,000 objects, took 284 ms, and `copy`, 2.2 ms |
-| `copy a` and `[...a]`, for an array of numbers | Both stay, with the same result there | Refusing one only when the elements are simple would make a line change when their type does |
+| `copy a` and `[...a]`, for an array of numbers | Both stay, with the same result there. `a.slice(0)` left in 0.3.0 | Refusing one only when the elements are simple would make a line change when their type does |
 
 ## 7. `readonly` objects
 
@@ -233,10 +249,15 @@ function first(boxes: readonly (readonly Box)[]): readonly Box {
 - A `Box` can be used where `readonly Box` is expected, never the opposite. The same goes for each type of the table and what it is read as, so a `Box[]` can be used as `readonly (readonly Box)[]`, but not as `(readonly Box)[]`, through which someone could store a protected box in it.
 - `readonly Box | null` is `(readonly Box) | null`. `readonly Box[]` is still a `readonly` array of boxes that can change: to protect them, write `readonly (readonly Box)[]`.
 - Tests of `null` and of the cases of a union keep the `readonly`. `===` compares a `readonly Box` with a `Box`.
-- It can be an argument of type: `id<readonly Box>`. With `T extends { size: u32 }`, a `readonly Box` is accepted if the fields of the limit are `readonly`.
+- It can be an argument of type: `id<readonly Box>`. It meets a limit only if each field of the limit is `readonly` and accepts what the table gives: `{ readonly size: u32 }` and `{ readonly inner: readonly Item }`, but not `{ readonly inner: Item }`, through which the function could change the `Item`.
+- **What is made from it takes the types of the table.** In `{ ...r, size: 1 }`, `const { inner } = r;` and `[...list]`, each part copied from a `readonly` value has the type it is read as. So `{ ...r, size: 1 }` is a `Box` only if every field that was not replaced can be used in a `Box`, and otherwise a `readonly Box`. `{ ...r, inner: copy r.inner }` and `copy r` are always a `Box`.
 - `ref x: readonly Box` is `T0302`, as with `readonly T[]`. So is `readonly` before a scalar, a `string`, a `struct`, a function, `own` or a type parameter. In a generic function, `readonly Pair<T>` needs a `T` with the limit `Key`, `Ordered` or `Numeric`, whose values cannot be changed; with another `T`, it is `T0302`, because reading a field would have no type to give.
 - A parameter without `ref` does not become `readonly` by itself: `adults(people: Person[]): Person[]` returns elements of what it received, and is still right.
 - **What stays open:** the same object can be changed through another name, as in `sneak(ana, ref ana)`. And calling a function stored in a field can change what that function captured. Between threads, `Shared` protects, in Types-5.
+
+| Similar | Decision | Reason |
+| --- | --- | --- |
+| `f(box: Box)` and `f(box: readonly Box)` | Both stay. The first is the common one. The second is for a function that returns or stores what it received, when nobody should change it from there, and to receive a value that is already `readonly` | Neither changes the object inside the function. Only the second goes on protecting after it |
 
 ## 8. Undoing and letting the error go on
 
@@ -277,7 +298,7 @@ defect D0001 index_out_of_bounds at trace.ty:1:47
 - **The first line does not change.** After it, there is a line for each call that had not returned, from the last to the first, with the function where the call is written and the position of the name called.
 - A function literal is `a function in b`. A test is `test "name"`. A function of another module has only its name, because the position already shows the file.
 - Calls written inside `std` are not listed. A function of the program that `std` called, such as the one given to `sort`, is followed by the line of the program that called `std`.
-- **The lines are always true,** also for a function that the optimizer expanded or a call that it turned into a jump.
+- **The lines are always true,** also for a function that the optimizer expanded. The optimizer never turns a call into a jump that takes its line away.
 - **At most 32 lines:** with more calls, the first 24, a line `  ... 1000 more calls`, and the last 7. The number is exact.
 - The same lines follow `memory exhausted`, of code 105. For `D0007`, they come from the reserved stack.
 - `types test --json` puts them in `calls`, a list of `{ "function", "at" }`, in the same order.
@@ -305,12 +326,15 @@ Each time a file of the program is saved, the whole program is checked again:
 | There is an error | It is shown, and the program goes on as it was |
 | A signature, with the errors and effects found by the compiler; a type; what a function literal captures; a file that joins or leaves the program | Nothing is replaced. The message names what changed and says to start again |
 
-- **All at once:** no call sees only a part of the change. A call that had started ends with the old code. What it calls from then on is the new.
+- **All at once:** each call runs one text from start to end. A call that had started ends with the old one, and every call that starts after the change, also the ones it makes, runs the new one. So during one change, an old `f` can call a new `h`. Waiting for a moment in which no changed function is running could wait forever.
 - A `while (true)` in `main` never ends its call. If a function that is running changed, the message says so: its new code is only used in the next call.
+- **It does not wait for the program,** which can be reading the input or in a loop without calls: the new code is loaded beside it.
+- A function of the program stored by its name, as in `const f = load;`, follows the new code.
+- After a file is saved, the command waits 20 ms without another being saved. If two files are saved with more time than that between them, and the program is right with only the first, there are two changes.
 - A changed constant counts as a change in each function that uses it. A function literal stored before keeps the old code.
 - Each change writes one line to the error output: `replaced 2 functions in 41 ms: load, parse`.
 - The state of the program does not change. The position of a defect is that of the text the code came from.
-- **Where the code is:** the program itself loads the new code, in its own process. The compiler never writes into the memory of the program, and the program never has memory that can be written and executed at the same time. The old code stays loaded until the end.
+- **Where the code is:** the program itself loads the new code, in its own process. The compiler never writes into the memory of the program. What can be executed can never be written at the same time: not at that address, not by a second view of the same memory, and not through the file it came from. On Linux, the code comes from a sealed memory file; on Windows, from a file that only this user can open, and that nobody can open to write while it is in use. The old code stays loaded until the end.
 - `types build` has none of this, and neither has `types run` without `--watch`.
 
 ## 12. `types build --costs` and `types audit`
@@ -336,7 +360,7 @@ src/world.ty:31:1 frees: line
 - **It never changes a result, a defect, its position, the calls it shows, or the order of the effects.** Operations with `f32` and `f64` are not reordered or fused.
 - It can remove an allocation, a check that never fails, or work whose result is not used, so the amount of memory and of stack used is not fixed. A program near a limit can pass it, or stop before it, in another version.
 - A check can leave a loop only if the defect is still the first thing to go wrong, at the same point of the output.
-- There is one level, for `run` and `build`, with no option. `types run --watch` can use less, with the same results.
+- There is one level, for `run` and `build`, with no option. `types run --watch` never expands a function of the program, because a replaced one would go on in who called it. The results are the same.
 - `readText` no longer reads to an array and copies it to the managed memory.
 
 ## 14. Version 0.4.0
@@ -459,9 +483,9 @@ function readNote(folder: string, name: string, limit: usize): string throws Fil
 | `T0321` | `dependent_places` | An exchange in which finding a place reads what the other can change |
 | `T0322` | `not_copyable` | `copy` of something that cannot, or need not, be copied |
 
-The positions are: in `T0321`, the place, on the left, that depends on the other; in `T0322`, the `copy`; in the `T0203` of a copy of a `struct`, the variable; in the `T0302` of a `ref` that only answers, the name of the parameter.
+The positions are: in `T0321`, the place, on the left, that depends on the other; in `T0322`, the `copy`; in the `T0203` of a copy of a `struct`, the variable; in the `T0302` of a `ref` that only answers, the name of the parameter; in `T0415`, the second of the two places.
 
-`T0321` has a suggestion, that puts the index in a `const` before. `T0302` in `ref name: T` with a `struct` has a fix.
+`T0321` has a suggestion, that puts the index in a `const` before. `T0302` in `name: ref T` with a scalar or a `struct`, and in `ref name: own T[]`, has a fix.
 
 ### Refused examples
 
@@ -476,10 +500,13 @@ The positions are: in `T0321`, the place, on the left, that depends on the other
 | `for (const body of bodies) { body.x = 0; }` | `T0203` |
 | `function stop(body: Body): void { body.speed = 0; }` | `T0203` |
 | `const p: [f64; 3] = [1, 2];` | `T0302` |
-| `function zero(n: ref u32): void { n = 0; }` | `T0302` |
+| `function zero(ref n: u32): void { n = 0; }` | `T0302` |
+| `function bump(n: ref u32): void { n += 1; }` | `T0302` |
 | `bump(ref counts[0]);`, with `counts: u32[]` | `T0302` |
 | `bump(count);`, with `let count: u32 = 0;` | `T0417` |
-| `f(ref a, a);`, with `a: own u8[]` | `T0415` |
+| `f(ref a[0], a);`, with `a: own u32[]` consumed by the second parameter | `T0415` |
+| `f(ref x, ref x);`, with `let x: u32 = 0;` | `T0415` |
+| `f(ref p, ref p.x);`, with `let p: Point = { x: 0, y: 0 };` | `T0415` |
 | `const x: f64 = f32(1);` | `T0302` |
 | `[i, a[i]] = [a[i], i];` | `T0321` |
 | `[a, b, c] = [c, a, b];` | `T0102` |
@@ -488,6 +515,9 @@ The positions are: in `T0321`, the place, on the left, that depends on the other
 | `function id<T>(x: T): T { return copy x; }` | `T0322` |
 | `function grow(box: readonly Box): void { box.inner.count++; }` | `T0203` |
 | `const b: Box = r;`, with `r: readonly Box` | `T0302` |
+| `leak(r)`, with `function leak<T extends { readonly inner: Item }>(x: T): Item` and `r: readonly Box` | `T0319` |
+| `const b: Box = { ...r, size: 1 };`, with `r: readonly Box` | `T0302` |
+| `[a[0], a[r[0]]] = [a[r[0]], a[0]];`, with `r: readonly usize[]` | `T0321` |
 | `const list: (readonly Box)[] = boxes;`, with `boxes: Box[]` | `T0302` |
 | `catch (e) { return null; }`, when the `try` can throw an `E` | `T0504` |
 | `ptr<u8>`, in a program | `T0302` |
@@ -512,19 +542,19 @@ These goals were set before the implementation, and from then on can only become
 2. **Coverage:** each rule, each line of the tables and each refused example has a test that accepts or refuses it, with the position. The examples of this document are compiled in each validation.
 3. **Speed.** In the collection below, the geometric mean of the time is at most **1.2 times** that of `clang -O2`, and no program takes more than 3 times. This has to be true twice: for the 20 programs that exist today, and for all 24. If the stage cannot get there, using LLVM for the final executables is decided by the coordinator of the project, with its cost: two generators, and a part outside of the rebuild from the seed.
    - **The 20 of today** are the programs of `tests/programs` with `"benchmark": true` in commit `b5c6c5b`, without `exit-zero`, which only measures how a process starts. They do not change, and neither do their references in C, except to correct an error or to make the reference faster.
-   - **The four new ones** use this stage: `bodies-struct`, `matmul-f32`, `particles` (an array of 100,000 `struct` with `f32`) and `binary-heap` (a priority queue of `struct`, with exchanges). They are written, with their references, in a commit before the first optimization.
+   - **The four new ones** use this stage: `bodies-struct`, `matmul-f32`, `particles` (an array of 100,000 `struct` with `f32`) and `binary-heap` (a priority queue of `struct`, with exchanges). They are written, with their references, in a commit before the first optimization. Someone who does not work on the optimizer reviews the references in C before the first measurement.
    - The measure is that of `node tools/compare.ts`, on an idle machine, with the processor written down. Fibonacci stays at most equal to `clang -O0` on a real Windows and on WSL, when a run there is possible.
-4. **The optimizer changes nothing:** one million random programs give the same output, the same defect, the same position and the same calls, with and without it. At least 100,000 of them have a defect. Each validation draws at least 1,000 more.
+4. **The optimizer changes nothing:** one million random programs give the same output, the same defect, the same position and the same calls, with and without it. At least 100,000 of them have a defect. Each optimization happens in at least 10,000 of them, and each kind of check removed, in at least 1,000: the compiler writes what it did, and the test counts it. A program that ends in `D0007` or 105 on one of the sides is not compared, and the number of these is published. Each validation draws at least 1,000 more.
 5. **Time to compile:** the compiler compiles itself in at most 1.5 times the time of 0.3.1, on the same machine.
 6. **`struct`:** the layout of 1,000 random types is that of `clang`, on both systems, with the size, the alignment and the place of each field. In 100,000 random programs, passing the address instead of a copy never changes the result: the same program, with every copy made, is the reference.
 7. **`f32`:** each operation, conversion, and reading and writing as text, in one million random values by their bits, gives what `clang` gives with `float`.
-8. **Exchange:** in at least 200,000 random exchanges, with arrays, nodes, fields and `struct` that can have two names, each accepted one gives the result of the same line in JavaScript, where values can be represented there. No test that already exists is refused.
+8. **Exchange:** in at least 200,000 random exchanges, with arrays, nodes, fields and `struct` that can have two names, each accepted one gives the result of the same line in JavaScript, where values can be represented there. At least 10,000 of them have each of these: a `readonly` array, a `readonly` array of `readonly` objects, a union, and a type parameter with a limit. Without the rule for one of them, the test finds a difference. No test that already exists is refused.
 9. **`copy`:** in 100,000 random graphs, with cycles, links, and collections forced in the middle, the copy has the same form, no object in common with the old one, and the old one does not change. Copying a linked list of 3 million objects does not overflow the stack. `copy` of a tree of one million nodes takes at most 2 times a function written by hand.
-10. **Memory:** the model of `own` covers reading beside a `ref`, `ref` to a scalar and to a `struct`, and the `catch` that undoes. With at least 100,000 random programs, no accepted one uses memory after it was freed, frees it twice or leaks, and the compiler and the model accept the same ones. Each rule broken on purpose in the model is noticed.
-11. **`readonly` objects:** in 100,000 random programs without a second name of the object and without a function in a field, an object that was only given as `readonly` never changes.
-12. **Who called:** in 10,000 random programs with a defect, also in recursion, function literals, `sort` and expanded functions, the lines are those of a stack kept by the test itself. No instruction is added to a call: the time of Fibonacci does not change by more than 1%.
-13. **Executables:** `gdb` on Linux shows the names of the functions of a stopped program and who called them. On Windows, `RtlVirtualUnwind` walks the stack from inside any function to `main`. Ten runs of the same program on a real or virtual Windows use at least two different addresses.
-14. **Replacing functions:** in a project of 100,000 lines, saving a file with one changed function puts it to use in at most 100 ms, in the median of 100 changes, on Linux. In 1,000 random changes, during calls, the output is always the one of the old or of the new text, and never of a mixture inside one change. No memory of the program can be written and executed at the same time, checked on both systems.
+10. **Memory:** the model of `own` covers reading beside a `ref`, two places in the same call, `ref` to a scalar and to a `struct`, and the `catch` that undoes. With at least 100,000 random programs, no accepted one uses memory after it was freed, frees it twice or leaks, and the compiler and the model accept the same ones. Each rule broken on purpose in the model is noticed. `set` gives the result of copying `source` first, in 100,000 random cases, at least half of them with the two parts overlapping.
+11. **`readonly` objects:** in 100,000 random programs without a second name of the object and without a function in a field, an object that was only given as `readonly` never changes. Each line of the table of section 7, `...`, destructuring, `copy`, and a generic with a limit appear in at least 5,000 accepted programs that then try to change what they got. Each rule broken on purpose is noticed.
+12. **Who called:** in 10,000 random programs with a defect, also in recursion, function literals, `sort` and expanded functions, the lines are those of a stack kept by the test itself. No instruction is added to a call: with and without the table, the instructions of the program are the same, byte by byte, except the addresses.
+13. **Executables:** `gdb` on Linux shows the names of the functions of a stopped program and who called them. On Windows, `RtlVirtualUnwind` walks the stack from inside any function to `main`. On Windows, the file has the marks of a random address with 64 bits and the relocations, and ten copies of it with different names, on a real or virtual Windows, all work and use at least two addresses.
+14. **Replacing functions:** in a project of 100,000 lines, saving a file with one changed function puts it to use in at most 100 ms, with the wait included, in the median of 100 changes, on Linux. In 1,000 random changes of several functions, during calls, each function writes the version of its text: each call has only one version from start to end, and every call that starts after the first one with the new version has the new one, whatever the function. It also works with the program waiting for input and in a loop without calls. On both systems, the test looks at every view of the memory with the code, and tries to write through each one and through the file.
 15. **`readText`:** reading a file of 100 MB uses at most 1.1 times its size of memory, on Linux.
 16. **Version 0.4.0** has its own [criteria](#040-is-ready-when).
 17. **Tokens,** counted with `o200k_base`:
@@ -532,16 +562,18 @@ These goals were set before the implementation, and from then on can only become
     - Five small programs, each with its version in TypeScript, are written in a commit before the implementation: moving an array of points, a sort by exchange, a state that can be undone, a transaction, and reading a file inside a folder. The five in Types have, together, at most 1.1 times the tokens of those in TypeScript. If one of them has more than 1.3 times, the reason is published.
     - The number for the whole collection of item 3 is published with each version. For the 23 programs of today it is 1.30, as the ratio of the totals.
     - The 1.1 is the goal of this stage only. It does not replace that of the final [test with agents](teste-de-agentes.md), which stays 1.00 with the guide counted.
-    - If a goal of this item is not met, this document says so, and it is not changed.
+    - Who reviews the five in TypeScript is not who works on the compiler, and does it before the first count.
+
+**If a goal is not met,** it is not changed, and the stage is not ready. Only the coordinator of the project can end the stage without it, and this document then says which one, the number and the reason, before the version is published.
 
 ### Order
 
 Each part is a pull request that passes the whole validation alone:
 
 1. [Version 0.4.0](#14-version-040): what leaves, the name `f32`, the order of the cases of a union, the calls to itself and `openInside`.
-2. Reading beside a `ref`, the exchange, and the `catch` that undoes.
-3. The new programs of item 3, the five of item 17, and then the optimizer, with who called and the symbols, which need the same description of the stack.
-4. `f32`, `struct`, `[T; N]`, `ref` to them, `fill`, `set` and `copyWithin`.
+2. Reading beside a `ref`, the exchange, and the `catch` that undoes. The five programs of item 17 are written before it.
+3. `f32`, `struct`, `[T; N]`, `ref` to them, `fill` and `set`. They come before the optimizer because the form of the data in the memory decides a large part of the time: in three programs written in C with the arrays and the checks of Types, `clang -O2` itself took from 1.09 to 2.5 times the reference.
+4. The new programs of item 3, and then the optimizer, with who called and the symbols, which need the same description of the stack. How arrays are allocated and grow is part of it.
 5. `copy`.
 6. `readonly` objects.
 7. `raw` with pointers in `std`, `--costs`, `audit`, ASLR, name and version, and `readText`.

@@ -130,7 +130,7 @@ function isMarked(text: string): boolean {
       depth += "([{".includes(text[at]!) ? 1 : ")]}".includes(text[at]!) ? -1 : 0;
       at++;
     } while (depth > 0 && at < text.length);
-    if (/^(?:\.\w+|\[\w+\])+\s*[,)]/.test(text.slice(at))) return true;
+    if (/^(?:\(\)|!|\??\.\w+|\[\w+\])*(?:\.\w+|\[\w+\])\s*[,)]/.test(text.slice(at))) return true;
   }
   return false;
 }
@@ -156,7 +156,7 @@ for (let i = 0; i < Number(options.count); i++) {
   if ([...swap.values()].includes("ref") && isMarked(after)) {
     checks++;
     const told = outcome({ "main.ty": after });
-    if (told !== before && !told.includes("`ref` here is the mark")) {
+    if (told !== before && !told.includes("this can be read in two ways")) {
       failures++;
       console.log(`FALHOU ${title}, com a marca antes de ( \n${told}\n${after.slice(0, 2000)}`);
     }

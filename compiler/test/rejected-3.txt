@@ -1199,18 +1199,37 @@ class §throws extends Error {}
 === T0102 um parâmetro de tipo chamado ref
 function g<§ref>(a: ref): void { }
 --- `ref` means something in a type, so no type can have this name
-=== T0418 o resultado de uma função ref, com um campo, em um argumento
+=== T0102 uma função ref antes de parênteses e de um campo
 interface P { x: u32; }
 function ref(a: u32): P { return { x: a }; }
 function g(a: u32): void { }
 function body(): void { g(§ref(1).x); }
---- `ref` here is the mark of an argument, not the function: keep the result of the call in a variable first
-=== T0102 o mesmo, com dois argumentos
+--- this can be read in two ways: write `let item = ref(1).x;` before and pass `item`, or give your `ref` another name to mark `(1).x`
+=== T0102 a marca com o mesmo texto, e uma função ref
+interface Item { n: u32; }
+function ref(a: Item[]): Item[] { return [{ n: 100 }]; }
+function bump(ref x: Item): void { x.n += 1; }
+function body(a: Item[]): void { bump(§ref (a)[0]); }
+--- this can be read in two ways: write `let item = ref(a)[0];` before and pass `item`, or give your `ref` another name to mark `(a)[0]`
+=== T0102 uma função ref com dois argumentos
 interface P { x: u32; }
 function ref(a: u32, b: u32): P { return { x: a + b }; }
 function g(a: u32): void { }
 function body(): void { g(§ref(1, 2).x); }
---- `ref` here is the mark of an argument, not the function: keep the result of the call in a variable first
+--- this can be read in two ways: write `let item = ref(1, 2).x;` before and pass `item`, or give your `ref` another name to mark `(1, 2).x`
+=== T0102 uma variável ref à vista
+function grow(ref l: u32[]): void { l.push(1); }
+function body(ref a: u32[][]): void { grow(ref (a)[0]); { const ref: u32 = 1; grow(§ref (a)[0]); } }
+--- this can be read in two ways: write `let item = ref(a)[0];` before and pass `item`, or give your `ref` another name to mark `(a)[0]`
+=== ok parse que se chama sempre, como na 0.3.0
+function parse(n: u32): void { parse(n); }
+=== T0202 free que se chama antes de soltar o que recebe
+function free(a: own u8[]): void { §free(a); }
+--- `free` here is this function, not the predefined one: give the function another name
+=== T0412 free predefinido, com um free local em outro bloco
+function body(a: own u8[]): u8 { { const free: u32 = 1; } free(a); return §a[0]; }
+--- `a` was freed on line 1
+--- 1:64 `a` is freed here
 === T0202 embrulhar print com o mesmo nome
 function print(x: string): void { §print(x); }
 --- `print` here is this function, not the predefined one: give the function another name

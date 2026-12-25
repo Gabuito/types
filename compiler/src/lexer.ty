@@ -396,7 +396,10 @@ function isInPlace(m: Compiler, token: u64, first: u64): boolean {
   }
   const isStart: boolean = before === P_SEMICOLON || before === P_LBRACE || before === P_RBRACE;
   if (kind === KW_RAW) {
-    return word === W_X64 || (next === P_LBRACE && isStart) || next === KW_FUNCTION || startsType(next);
+    return word === W_X64
+      || (next === P_LBRACE && isStart)
+      || next === KW_FUNCTION
+      || startsType(next);
   }
   if (
     (word === W_OF && (before === KW_CONST || before === KW_LET))
@@ -448,6 +451,7 @@ function startsType(kind: u64): boolean {
 function endsType(kind: u64): boolean {
   return kind === K_NAME
     || kind === K_STRING
+    || kind === K_INT // an exit code of main
     || kind === P_RBRACKET
     || kind === P_GT
     || kind === P_RPAREN
@@ -456,21 +460,27 @@ function endsType(kind: u64): boolean {
     || startsType(kind);
 }
 
-// (a ?? b)[0] or (a).b, up to the end of an argument: a place, and not the arguments of a call.
+// (a ?? b)[0] or (a)!.b, up to the end of an argument: a place, if it ends in a field or an element.
+// Otherwise the parentheses have the arguments of a call.
 function marksPlace(m: Compiler, open: u64): boolean {
   let depth: u64 = 0;
-  let last: u64 = open; // the token that closes the parentheses, and then each part
   for (let token: u64 = open; m.tokens[token].kind !== K_END; token++) {
     const kind: u64 = m.tokens[token].kind;
+    const before: u64 = m.tokens[token - 1].kind;
     if (depth === 0 && token > open) {
       if (kind === P_COMMA || kind === P_RPAREN) {
-        return m.tokens[last].kind !== P_RPAREN;
+        return before === P_RBRACKET || before === K_NAME || before > KEYWORD; // .length, .type
       }
-      if (kind !== P_LBRACKET && kind !== P_DOT && kind !== K_NAME && kind <= KEYWORD) {
-        return false;
-      }
-      if (kind === K_NAME && m.tokens[last].kind !== P_DOT) {
-        return false;
+      const isField: boolean = before === P_DOT || before === P_CHAIN;
+      if (
+        !isField
+        && kind !== P_DOT
+        && kind !== P_CHAIN
+        && kind !== P_NOT
+        && kind !== P_LBRACKET
+        && kind !== P_LPAREN
+      ) {
+        return false; // an operator
       }
     }
     if (kind === P_LPAREN || kind === P_LBRACKET || kind === P_LBRACE) {
@@ -478,7 +488,6 @@ function marksPlace(m: Compiler, open: u64): boolean {
     } else if (kind === P_RPAREN || kind === P_RBRACKET || kind === P_RBRACE) {
       depth--;
     }
-    last = token;
   }
   return false;
 }

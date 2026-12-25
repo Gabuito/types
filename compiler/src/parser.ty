@@ -246,7 +246,6 @@ import {
   parseLink,
   plain,
   rejectImported,
-  rejectMarkOfCall,
   startsImport,
   startsLink,
   tellMark,
@@ -377,7 +376,9 @@ function rejectPlaced(ref m: Compiler): void throws Rejected {
     const callee: u64 = m.token - 2;
     const name: u64 = m.tokens[next].value;
     const isAlone: boolean =
-      before === P_LPAREN && m.tokens[next + 1].kind === P_RPAREN && m.tokens[callee].kind === K_NAME;
+      before === P_LPAREN
+      && m.tokens[next + 1].kind === P_RPAREN
+      && m.tokens[callee].kind === K_NAME;
     const of: u64 = isAlone ? m.tokens[callee].value : 0;
     const at: u64 = m.tokens[m.token].at;
     try reject(
@@ -2576,8 +2577,8 @@ function parseCall(ref m: Compiler): Node throws Rejected | Limit {
   call.note = type; // T(n), if no variable hides T
   const parses: boolean = isParse(m, name) && !m.names[name].generic;
   advance(ref m);
-  const isTyped: boolean = (name === W_ALLOC || name === W_WRAP)
-    && !(m.styling && declares(m, m.module, name)); // format has no outline to rename that of the program
+  const isTyped: boolean =
+    (name === W_ALLOC || name === W_WRAP) && !(m.styling && declares(m, m.module, name)); // format has no outline to rename that of the program
   if (isTyped) {
     try expect(ref m, P_LT);
     const type: u64 = try parseScalar(ref m);
@@ -2631,8 +2632,8 @@ function parseValues(ref m: Compiler): Node | null throws Rejected | Limit {
       }
       const enclosed: boolean = peek(m) === P_LPAREN;
       const opening: u64 = m.token;
-      if (enclosed && holdsList(m, opening)) { // ref(a, b).x
-        try rejectMarkOfCall(ref m, 102, opening - 1);
+      if (enclosed) {
+        try refuseTwoWays(ref m);
       }
       const place = (try parsePostfix(ref m))!;
       const kind: u64 = place.kind;
@@ -2664,27 +2665,35 @@ function parseValues(ref m: Compiler): Node | null throws Rejected | Limit {
   return first;
 }
 
-// The parentheses that start here have nothing in them, or more than one value.
-function holdsList(m: Compiler, open: u64): boolean {
-  if (m.tokens[open + 1].kind === P_RPAREN) {
-    return true;
+// f(ref (a)[0]), at the parenthesis: where the program has something called ref, the mark and a call
+// are written with the same tokens.
+function refuseTwoWays(ref m: Compiler): void throws Rejected {
+  const name: u64 = W_RAW + 2;
+  if (!declaresLocal(m, name) && !declares(m, m.module, name)) {
+    return;
   }
+  const open: u64 = m.token;
   let depth: u64 = 0;
-  for (let token: u64 = open; m.tokens[token].kind !== K_END; token++) {
-    const kind: u64 = m.tokens[token].kind;
+  let last: u64 = open;
+  while (depth > 0 || (m.tokens[last].kind !== P_COMMA && m.tokens[last].kind !== P_RPAREN)) {
+    const kind: u64 = m.tokens[last].kind;
     if (kind === P_LPAREN || kind === P_LBRACKET || kind === P_LBRACE) {
       depth++;
     } else if (kind === P_RPAREN || kind === P_RBRACKET || kind === P_RBRACE) {
       depth--;
     }
-    if (depth === 0) {
-      return false;
-    }
-    if (depth === 1 && kind === P_COMMA) {
-      return true;
-    }
+    last++;
   }
-  return false;
+  const from: u64 = m.tokens[open].pos;
+  try reject(
+    ref m,
+    102,
+    m.tokens[open - 1].at,
+    "this can be read in two ways: write `let item = ref%1w;` before and pass `item`, or give your `ref` another name to mark `%1w`",
+    from,
+    m.tokens[last - 1].pos + m.tokens[last - 1].len - from,
+    0,
+  );
 }
 
 // A register accepted in raw x64: its number, plus its size in bytes << 8.

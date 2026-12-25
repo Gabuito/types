@@ -316,17 +316,24 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     if (taken && (plan.alone.length > 1 || / T0201 /.test(first.text))) continue;
     if (taken && first.errors.length > 0 && !ordered([first.errors[0]!, taken])) continue;
     // Desde a 0.3.1, o nome de uma função predefinida cede ao do programa, e raw, own, ref, throws e uses são
-    // nomes fora do seu lugar: o que o antigo acusava neles, ou logo depois dos três primeiros, pode ser outra
+    // nomes fora do seu lugar: o que o antigo acusava neles, ou logo depois dos três primeiros e dos parênteses de ref, pode ser outra
     // coisa. Os casos escritos à mão dizem o que cada um é agora.
     if (first.errors.length > 0) {
       const [line, column] = place(first.errors[0]!);
-      const row = text.split("\n")[line - 1]!;
+      const rows = text.split("\n");
+      const row = rows[line - 1]!;
+      const earlier = [...rows.slice(0, line - 1), row.slice(0, column - 1)].join("\n").replace(/\/\/.*|\/\*[^]*?\*\//g, " ");
       const yields = /T0202 \w+: `(alloc|wrap|free|print|write|readInput|readInputPart|bitsOf|readArguments|writeOutput|writeError|runProgram|sendOutput)` is predefined/.test(first.text);
-      const placed = / T0102 /.test(first.text) && (/^(?:raw|own|ref|throws|uses)\b/.test(row.slice(column - 1)) || /\b(?:raw|own|ref)\s*$/.test(row.slice(0, column - 1)));
+      const placed = / T0102 /.test(first.text) && (/^(?:raw|own|ref|throws|uses)\b/.test(row.slice(column - 1)) || /\b(?:raw|own|ref)\s*$|\bref\s*\([^;]*$/.test(earlier));
       if ((yields || placed) && !found.errors.includes(first.errors[0]!)) {
         totals["nomes que agora valem"]++;
         continue;
       }
+    }
+    // Uma união de textos sem nome é acusada ao ser lida, antes de se saber que o campo precisava de `readonly`.
+    if (/ T0314 \w+: `\w+` has a text as its type/.test(first.text) && found.text.includes(`:${place(first.errors[0]!)[0]}:`) && /T0102 syntax_error: a union of texts needs a name/.test(found.text)) {
+      totals["escondidos por outro erro"]++;
+      continue;
     }
     // Uma chave a mais esconde do antigo as declarações que vêm depois dela, e ele acusa o uso de uma
     // delas. É consequência do outro erro, que está na lista.

@@ -1560,3 +1560,25 @@ export function reserve(n: usize): own u8[] throws OutOfMemory { return try allo
 [5]
 notFound
 [300]
+=== free, alloc e wrap de outro módulo, com os nomes predefinidos
+//// main.ty
+import { alloc, free, wrap } from "./own.ty";
+export function main(): void uses io.out {
+  const a = alloc(4);
+  print(free(ref a));
+  print(free(ref a) + wrap(1));
+}
+//// own.ty
+export function alloc(n: u32): u32[] { return [3, n]; }
+export function free(ref a: u32[]): u32 { a[0] += 1; return a[0]; }
+export function wrap(n: u32): u32 { return n * 100; }
+--- 0
+4
+105
+=== T0102 um tipo importado com o nome own
+//// main.ty
+import { Box as §own } from "./box.ty";
+export function main(): void { }
+//// box.ty
+export interface Box { x: u32; }
+--- T0102 `own` means something in a type, so no type can have this name

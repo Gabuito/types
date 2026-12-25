@@ -26,7 +26,6 @@ import {
   S_THROW,
   S_TRY,
 } from "./defs.ty";
-import { isPredefined } from "./check.ty";
 import { plain, yieldsName } from "./modules.ty";
 import { Compiler, Func, Node, calleeOf } from "./shapes.ty";
 
@@ -44,7 +43,7 @@ interface Search {
 
 export function checkItself(ref m: Compiler, f: Func): void {
   const word: u64 = plain(m, f.name);
-  if (f.library || (!yieldsName(word) && !isPredefined(word))) {
+  if (f.library || !yieldsName(word)) { // from 0.4.0, also parse and the others that already yield
     return;
   }
   const search: Search = { func: f, first: null };

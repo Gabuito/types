@@ -520,9 +520,8 @@ function grow(ref l: u32[]): void { l.push(1); }
 function same(p: P): u32 { return p.x; }
 function fill(b: ref u8[]): void { b[0] = 8; }
 export function main(): void uses io.out {
-  const a: u32[][] | null = null;
   const b: u32[][] = [[]];
-  grow(ref (a ?? b)[0]);
+  grow(ref b[0]);
   grow(ref b[0]);
   print(b[0].length);
   print(same(ref(4)));
@@ -613,3 +612,72 @@ export function main(): void uses io.out {
 }
 --- 0
 <3>
+=== ref antes de parênteses, onde nada se chama ref
+interface Inner { value: u32; }
+interface Box { inner: Inner; all: Inner[]; }
+function inc(ref x: Inner): void { x.value++; }
+function both(ref a: Box | null, ref b: Box | null): void uses io.out {
+  inc(ref (a ?? b)!.inner);
+  inc(ref (a ?? b)!.all[0]);
+  { const ref: u32 = 2; print(ref); }
+}
+export function main(): void uses io.out {
+  const b: Box = { inner: { value: 1 }, all: [{ value: 5 }] };
+  let none: Box | null = null;
+  let some: Box | null = b;
+  both(ref none, ref some);
+  print(b.inner.value + b.all[0].value * 10);
+}
+--- 0
+2
+62
+=== wrap e alloc como variáveis, antes de <
+function pick(alloc: u32): u32 { return alloc; }
+export function main(): void uses io.out {
+  const wrap: u32 = 1;
+  if (wrap < 2 && wrap > 0) { print(pick(wrap)); }
+  { const alloc: u32 = 5; if (alloc < 6) { print(alloc); } }
+  try { const a = try alloc<u8>(2); print(a.length); } catch (e) { switch (e.kind) { case "OutOfMemory": break; } }
+}
+--- 0
+1
+5
+2
+=== free como parâmetro, que não solta nada
+function use(a: own u8[], free: u32): u32 { a[0] = 3; return free + u32(a[0]); }
+function apply(a: own u8[], free: (n: u32) => u32): u32 { return free(u32(a.length)); }
+export function main(): void uses io.out {
+  try {
+    print(use(try alloc<u8>(2), 4));
+    print(apply(try alloc<u8>(6), (n) => n * 2));
+  } catch (e) { switch (e.kind) { case "OutOfMemory": break; } }
+}
+--- 0
+7
+12
+=== free que recebe ref, e o own continua vivo até o fim do bloco
+function free(a: ref u8[]): void { a[0] = 9; }
+function done(a: own u8[]): u32 { return u32(a[0]); }
+export function main(): void uses io.out {
+  try {
+    const a = try alloc<u8>(2);
+    free(ref a);
+    free(ref a);
+    print(a[0]);
+    const b = try alloc<u8>(3);
+    free(ref b);
+    print(done(b));
+  } catch (e) { switch (e.kind) { case "OutOfMemory": break; } }
+}
+--- 0
+9
+9
+=== uses sozinho em uma linha, depois de um código de saída
+export function main(): 0 | 3
+  uses
+  io.out {
+  print("a");
+  return 3;
+}
+--- 3
+a

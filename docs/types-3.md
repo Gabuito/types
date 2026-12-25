@@ -191,7 +191,7 @@ Cada uma tem sentido próprio só aqui, e fora daqui é um nome:
 
 - **Um `;` que falta não muda o sentido.** Em `let f: () => void` seguido, na linha de baixo, de `uses = 1;`, o que vem depois de `uses` é `=`, então é um nome, e o erro é o `;`. Em `const y = raw` seguido de `{ ... }`, também: `raw` não começa a instrução.
 - **`raw {` no começo de uma instrução nunca é uma variável,** nem com a `{` na linha de baixo, porque uma variável sozinha não é uma instrução. Até existir o bloco, é `T0102`.
-- **`f(ref x)` é sempre a marca,** mesmo que exista uma variável `ref`. Se faltou uma vírgula, `x` é conferido como argumento com a marca.
+- **`f(ref x)` é sempre a marca,** mesmo que exista uma variável `ref`. Se faltou uma vírgula, `x` é conferido como argumento com a marca. Vale também para um operador escrito com letras, como o `is` do Types-7: `f(ref is User)`, com uma variável `ref`, é `T0102`, e a mensagem pede outro nome para ela.
 - **Um uso errado continua recusado,** e a mensagem diz o lugar da palavra, em vez de só dizer o que se esperava:
 
 | Trecho | Mensagem (`T0102`) |
@@ -211,9 +211,10 @@ Cada uma tem sentido próprio só aqui, e fora daqui é um nome:
 - **Erros e tipos predefinidos não cedem:** declarar `OutOfMemory` ou `u32` continua recusado. No `catch`, `case "OutOfMemory"` não diria qual dos dois é.
 - **O que o compilador faz não muda.** Ele solta um `own` no fim do bloco, e `std` usa os predefinidos, tenha o programa um `free` ou um `print` próprio ou não. As regras de `wrap`, `checked`, `free` e `alloc` só valem para os predefinidos, reconhecidos pela declaração, e nunca pelo texto.
 - **Dentro de `raw`,** no bloco do Types-6, chamar pelo nome `alloc` ou `free` algo que é do programa é `T0202`, com `related` na declaração. Ali, quem lê precisa ter certeza de qual memória é solta. Basta dar outro nome à função.
-- **Embrulhar a predefinida com o mesmo nome é recusado.** `function print(x: string): void { print(x); }` chama a si mesma sem fim. Em uma função com o nome de uma predefinida, é `T0202`, na primeira chamada, se todo caminho chama a própria função antes de poder sair dela. Contam os caminhos como em [`own`](#consumir-dentro-de-try-e-de-laços): um `return`, um `throw` ou um `try` antes da chamada é uma saída, e as condições não são avaliadas.
+- **Embrulhar a predefinida com o mesmo nome é recusado.** `function print(x: string): void { print(x); }` chama a si mesma sem fim. Em uma função com o nome de uma predefinida, é `T0202`, na primeira chamada, se todo caminho chama a própria função antes de poder sair dela. Contam os caminhos como em [`own`](#consumir-dentro-de-try-e-de-laços): um `return`, um `throw` ou um `try` antes da chamada é uma saída, e as condições não são avaliadas. Uma chamada dentro de um literal de função não conta, porque pode nunca rodar.
   - A mensagem: `` `print` here is this function, not the predefined one: give the function another name ``.
   - A recursão comum, como `print(node.left)` dentro de um `if`, é aceita.
+  - Embrulhar com `const` funciona: em `const compare = (a: u32, b: u32) => compare(b, a);`, o nome só passa a existir depois do valor, então o de dentro é o predefinido. Em TypeScript seria recursão.
   - Alguns enganos passam: em `if (isDebug) { print(x); }`, a função ainda chama a si mesma. O compilador não os distingue de uma nova tentativa correta. O programa para com `D0007`, que diz a função.
   - Vale também para `parse` e os outros nomes que já podiam ser cobertos. Só é recusado o programa cuja função nunca poderia voltar.
 - `types query` e `types signatures` mostram a declaração do programa. Uma mensagem que mandaria escrever um nome coberto diz também que ele está coberto, e onde, e a correção não é oferecida.

@@ -1,0 +1,2141 @@
+import { hostFunctions } from "./check.ty";
+import {
+  ERROR_READ,
+  KEYWORD,
+  KW_BREAK,
+  KW_CASE,
+  KW_CATCH,
+  KW_CLASS,
+  KW_CONST,
+  KW_CONTINUE,
+  KW_DEFAULT,
+  KW_ELSE,
+  KW_EXPORT,
+  KW_EXTENDS,
+  KW_FALSE,
+  KW_FOR,
+  KW_FUNCTION,
+  KW_IF,
+  KW_IN,
+  KW_INTERFACE,
+  KW_LET,
+  KW_NEW,
+  KW_NULL,
+  KW_OWN,
+  KW_RAW,
+  KW_READONLY,
+  KW_REF,
+  KW_RETURN,
+  KW_SWITCH,
+  KW_THROW,
+  KW_THROWS,
+  KW_TRUE,
+  KW_TRY,
+  KW_USES,
+  KW_VOID,
+  KW_WHILE,
+  K_END,
+  K_FLOAT,
+  K_HEAD,
+  K_INT,
+  K_MIDDLE,
+  K_NAME,
+  K_STRING,
+  K_TAIL,
+  K_TEXT,
+  LAST_ERROR,
+  MAX_PATH,
+  P_ARROW,
+  P_ASSIGN,
+  P_ASSIGN_SHR,
+  P_BAR,
+  P_CHAIN,
+  P_COALESCE,
+  P_COLON,
+  P_COMMA,
+  P_DEC,
+  P_DOT,
+  P_GT,
+  P_INC,
+  P_LBRACE,
+  P_LBRACKET,
+  P_LPAREN,
+  P_LT,
+  P_MINUS,
+  P_NOT,
+  P_QUESTION,
+  P_RBRACE,
+  P_RBRACKET,
+  P_RPAREN,
+  P_SEMICOLON,
+  P_SHR,
+  P_SPREAD,
+  P_TILDE,
+  W_ARRAY_TYPE,
+  W_AS,
+  W_FILL,
+  W_IMPORT,
+  W_OF,
+  W_TYPE,
+} from "./defs.ty";
+import { continuesName, internWords, lex } from "./lexer.ty";
+import { Loaded, blankLoading, byteOf, loadRest, readProgram } from "./load.ty";
+import {
+  argumentIs,
+  fileError,
+  layText,
+  reportAll,
+  reportLimit,
+  roomFor,
+  saves,
+  wordsAfter,
+} from "./main.ty";
+import { LIMIT_STYLE, Limit, Rejected } from "./memory.ty";
+import { isModuleWord, lineOf, wordAt } from "./modules.ty";
+import { parseModules, precedence, startsLambda } from "./parser.ty";
+import { keepRejection } from "./recover.ty";
+import { Compiler, blankCompiler } from "./shapes.ty";
+import { MISSING, onWindows, pieceOf, realFolder } from "./system.ty";
+import { startsTest } from "./test.ty";
+import { isScalar, opensParameters, startsArguments, survey } from "./types.ty";
+
+// ================================================================ the only style
+// types format and pack. The tokens of a file become a tree of pieces of text and of places
+// where a line may end, which is then written in one of two ways: with lines of up to COLUMNS and
+// the spaces that people expect, or without any space that is not needed. Nothing else may change,
+// but for the comma at the end of a list. The parser accepted the file before, so here there is
+// almost nothing to refuse.
+
+const COLUMNS: usize = 100;
+const TAB: usize = 2;
+
+export interface Doc {
+  readonly kind: u64;
+  readonly text: string;
+  readonly parts: Doc[];
+  readonly hard: boolean; // some line ends in it, whatever its size
+  readonly told: boolean; // it ends in a comment that ends the line, so the line ends if anything comes after
+}
+
+const D_TEXT: u64 = 0;
+const D_LIST: u64 = 1; // its parts, one after the other
+const D_GROUP: u64 = 2; // the same: if they do not fit in the line, every LINE and SOFT in it ends one
+const D_INDENT: u64 = 3; // the lines that start in it are further to the right
+const D_CHOICE: u64 = 4; // the first of the parts whose first line fitsLine, or the last. Only the first can be flat
+const D_SPACE: u64 = 5;
+const D_LINE: u64 = 6; // a space or the end of a line
+const D_SOFT: u64 = 7; // nothing or the end of a line
+const D_HARD: u64 = 8; // the end of a line
+const D_BLANK: u64 = 9; // the same, and a line with nothing
+const D_COMMA: u64 = 10; // a comma, if the line ends after it
+const D_REMARK: u64 = 11; // a comment that ends the line where it is
+const D_ASIDE: u64 = 12; // one in the middle of a line
+const D_ALONE: u64 = 13; // one in its own lines, and the end of the last
+const D_OPEN: u64 = 14; // nothing, but the group with it does not fit
+const D_START: u64 = 15; // the first of the two parts, if it can start in this line, or the other
+
+function pieceWith(kind: u64, text: string, parts: Doc[]): Doc {
+  const some = kind === D_CHOICE || kind === D_START ? parts.slice(0, 1) : parts;
+  const hard: boolean =
+    kind === D_HARD
+    || kind === D_BLANK
+    || kind === D_ALONE
+    || kind === D_OPEN
+    || some.some((one, i) => one.hard || (one.told && i + 1 < some.length));
+  return {
+    kind,
+    text,
+    parts,
+    hard,
+    told: kind === D_REMARK || (some.length > 0 && some[some.length - 1].told),
+  };
+}
+
+function hasRemark(piece: Doc): boolean {
+  return piece.hard || piece.told;
+}
+
+function wordPiece(text: string): Doc {
+  return pieceWith(D_TEXT, text, []);
+}
+
+function breakPiece(kind: u64): Doc {
+  return pieceWith(kind, "", []);
+}
+
+function listPiece(parts: Doc[]): Doc {
+  return parts.length === 1 ? parts[0] : pieceWith(D_LIST, "", parts);
+}
+
+function groupPiece(parts: Doc[]): Doc {
+  return pieceWith(D_GROUP, "", parts);
+}
+
+function indentPiece(parts: Doc[]): Doc {
+  return pieceWith(D_INDENT, "", parts);
+}
+
+// ---------------------------------------------------------------- tokens
+
+export interface Styling {
+  m: Compiler; // m.token is where the reader is
+  readonly source: string;
+  readonly offset: u64; // of the source in the text of the compiler
+  told: u64; // the comments before this token are already in some piece
+  kept: Doc[]; // comments that go before those of the next token
+  half: boolean; // only the first half of this >> was read
+}
+
+// A comment, or nothing, between two tokens.
+export interface Remark {
+  text: string; // with those after it in the same line
+  readonly starts: boolean; // a line
+  ends: boolean; // the line
+  readonly beside: boolean; // in the line of the token before it
+  readonly blank: boolean; // there is a line with nothing before it
+}
+
+function kindHere(f: Styling): u64 {
+  return f.m.tokens[f.m.token].kind;
+}
+
+function kindAfter(f: Styling, count: u64): u64 {
+  return f.m.tokens[f.m.token + count].kind;
+}
+
+function startIn(f: Styling, token: u64): usize {
+  return usize(f.m.tokens[token].pos - f.offset);
+}
+
+function endIn(f: Styling, token: u64): usize {
+  return usize(f.m.tokens[token].pos + f.m.tokens[token].len - f.offset);
+}
+
+// What is written before this token, after the one before it. The last one has no text, and tells
+// what is right before the token.
+function remarksBefore(f: Styling, token: u64): Remark[] {
+  const found: Remark[] = [];
+  const end = f.m.tokens[token].kind === K_END ? f.source.length : startIn(f, token);
+  let at: usize = token === f.m.first ? 0 : endIn(f, token - 1);
+  let lines: usize = token === f.m.first ? 1 : 0;
+  let apart: boolean = lines > 0; // from the line of the token before
+  while (at < end) {
+    const c: u8 = f.source[at];
+    if (c === 47) {
+      const isLine = byteOf(f.source, at + 1) === 47;
+      const close = f.source.indexOf(isLine ? "\n" : "*/", at + 2) ?? end;
+      const after = isLine ? close : Math.min(close + 2, end);
+      const next = skipBlanks(f.source, after, end);
+      const text = isLine
+        ? withoutEnd(f.source.slice(at, after))
+        : unixLines(f.source.slice(at, after));
+      const ends = next === f.source.length || f.source[next] === 10;
+      if (lines === 0 && found.length > 0) {
+        const last = found[found.length - 1];
+        last.text = `${last.text} ${text}`;
+        last.ends = ends;
+      } else {
+        found.push({ text, starts: lines > 0, ends, beside: !apart, blank: lines > 1 });
+      }
+      apart = apart || text.includes("\n");
+      at = after;
+      lines = 0;
+      continue;
+    }
+    lines += c === 10 ? 1 : 0;
+    apart = apart || c === 10;
+    at++;
+  }
+  found.push({ text: "", starts: lines > 0, ends: false, beside: !apart, blank: lines > 1 });
+  return found;
+}
+
+function skipBlanks(source: string, from: usize, end: usize): usize {
+  let at = from;
+  while (at < end && (source[at] === 32 || source[at] === 9 || source[at] === 13)) {
+    at++;
+  }
+  return at;
+}
+
+function withoutEnd(text: string): string {
+  let end: usize = text.length;
+  while (text[end - 1] <= 32) {
+    end--;
+  }
+  return text.slice(0, end);
+}
+
+// Only a template can have more than one line, and there the two ends of a line are the same too.
+function unixLines(text: string): string {
+  return text.includes("\r") ? text.replaceAll("\r\n", "\n") : text;
+}
+
+// This comment is right before what closes a list, which may be in its line or in another.
+function staysInside(f: Styling, remarks: Remark[], i: usize): boolean {
+  const kind = kindHere(f);
+  return i + 2 === remarks.length
+    && (
+      kind === P_RPAREN
+      || kind === P_RBRACKET
+      || kind === P_RBRACE
+      || kind === P_GT
+      || kind === P_SHR
+    )
+    && !remarks[i].text.includes("//");
+}
+
+// The comments before the current token that are not at the end of the line of the one before it.
+export function leading(ref f: Styling, closes: boolean): Doc[] {
+  if (f.told === f.m.token) {
+    return [];
+  }
+  const parts = f.kept;
+  f.kept = [];
+  f.told = f.m.token;
+  const remarks = remarksBefore(f, f.m.token);
+  for (let i: usize = 0; i + 1 < remarks.length; i++) {
+    const one = remarks[i];
+    if (!one.ends || (staysInside(f, remarks, i) && (kindHere(f) !== P_RBRACE || !one.beside))) {
+      parts.push(pieceWith(D_ASIDE, one.text, []));
+    } else if (!one.beside) {
+      parts.push(pieceWith(D_ALONE, one.text, []));
+      if (remarks[i + 1].blank && !(closes && i + 2 === remarks.length)) {
+        parts.push(breakPiece(D_BLANK));
+      }
+    }
+  }
+  return parts;
+}
+
+// Adds the comments at the end of the line of the token before the current one.
+function trailing(f: Styling, ref parts: Doc[]): void {
+  const remarks = remarksBefore(f, f.m.token);
+  for (let i: usize = 0; i + 1 < remarks.length; i++) {
+    const one = remarks[i];
+    if (one.beside && one.ends && (kindHere(f) === P_RBRACE || !staysInside(f, remarks, i))) {
+      parts.push(pieceWith(D_REMARK, one.text, []));
+    }
+  }
+}
+
+// There is a line with nothing before the current token, or before the comments before it.
+function hasGap(f: Styling): boolean {
+  for (const one of remarksBefore(f, f.m.token)) {
+    if (one.starts) {
+      return one.blank;
+    }
+    if (one.text !== "" && !one.ends) {
+      return false;
+    }
+  }
+  return false;
+}
+
+// What ends the line before the current token.
+export function between(f: Styling): Doc {
+  return breakPiece(hasGap(f) ? D_BLANK : D_HARD);
+}
+
+// The current token, and goes to the next one.
+function take(ref f: Styling): Doc {
+  const parts = leading(ref f, false);
+  const token = f.m.token;
+  const text = f.source.slice(startIn(f, token), endIn(f, token));
+  parts.push(wordPiece(unixLines(text)));
+  f.m.token += 1;
+  trailing(f, ref parts);
+  return listPiece(parts);
+}
+
+function takeAs(ref f: Styling, kind: u64): Doc throws Rejected {
+  if (kindHere(f) !== kind) {
+    throw new Rejected();
+  }
+  return take(ref f);
+}
+
+function takeWord(ref f: Styling, word: u64): Doc throws Rejected {
+  if (wordAt(f.m, f.m.token) !== word) {
+    throw new Rejected();
+  }
+  return take(ref f);
+}
+
+// Adds the tokens up to the next of this kind, without it, with spaces between them.
+function takeUntil(ref f: Styling, ref parts: Doc[], kind: u64): void throws Rejected {
+  while (kindHere(f) !== kind) {
+    if (kindHere(f) === K_END) {
+      throw new Rejected();
+    }
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+  }
+}
+
+// What closes a list or a block, after a line that ends. The comments before it are inside.
+function closeInside(ref f: Styling, ref inside: Doc[]): void {
+  for (const one of leading(ref f, true)) {
+    inside.push(one);
+  }
+}
+
+// ---------------------------------------------------------------- lists
+
+// What the parts of a list are.
+const ITEM_VALUE: u64 = 0;
+const ITEM_FIELD: u64 = 1;
+const ITEM_TYPE: u64 = 2;
+const ITEM_PARAMETER: u64 = 3;
+const ITEM_TYPE_PARAMETER: u64 = 4;
+const ITEM_NAME: u64 = 5;
+
+// The comma after a part, unless the list ends there. True if there is another part.
+export function comma(ref f: Styling, ref parts: Doc[], close: u64): boolean throws Rejected {
+  if (kindHere(f) !== P_COMMA) {
+    if (kindHere(f) !== close && !(close === P_GT && kindHere(f) === P_SHR)) {
+      throw new Rejected();
+    }
+    return false;
+  }
+  const next: u64 = kindAfter(f, 1);
+  if (next !== close && !(close === P_GT && next === P_SHR)) {
+    parts.push(take(ref f));
+    return true;
+  }
+  f.kept = leading(ref f, false); // the comma goes, but not what is said of it
+  f.m.token += 1;
+  const later: Doc[] = [];
+  trailing(f, ref later);
+  for (const one of later) {
+    if (f.kept.length > 0) {
+      f.kept.push(pieceWith(D_ALONE, one.text, []));
+    } else {
+      parts.push(one);
+    }
+  }
+  return false;
+}
+
+// The comments before a statement, a declaration or a part of a list are not part of it: they end
+// lines, and that would end the others inside.
+function after(comments: Doc[], piece: Doc): Doc {
+  return comments.length === 0 ? piece : listPiece([listPiece(comments), piece]);
+}
+
+function item(ref f: Styling, what: u64): Doc throws Rejected {
+  const comments = leading(ref f, false);
+  return after(comments, try bareItem(ref f, what));
+}
+
+function bareItem(ref f: Styling, what: u64): Doc throws Rejected {
+  if (what === ITEM_VALUE) {
+    if (kindHere(f) === P_SPREAD) {
+      const dots = take(ref f);
+      return listPiece([dots, try valuePiece(ref f)]);
+    }
+    if (kindHere(f) === KW_REF) {
+      const word = take(ref f);
+      return listPiece([word, breakPiece(D_SPACE), try valuePiece(ref f)]);
+    }
+    return try valuePiece(ref f);
+  }
+  if (what === ITEM_TYPE) {
+    return try typePiece(ref f);
+  }
+  if (what === ITEM_PARAMETER) {
+    return try parameterPiece(ref f);
+  }
+  const parts: Doc[] = [];
+  if (what === ITEM_FIELD && kindHere(f) === P_SPREAD) {
+    parts.push(take(ref f));
+    parts.push(try valuePiece(ref f));
+    return listPiece(parts);
+  }
+  parts.push(take(ref f));
+  if (what === ITEM_TYPE_PARAMETER) {
+    if (kindHere(f) === KW_EXTENDS) {
+      parts.push(breakPiece(D_SPACE));
+      parts.push(take(ref f));
+      parts.push(breakPiece(D_SPACE));
+      parts.push(kindHere(f) === P_LBRACE ? try membersPiece(ref f, false) : take(ref f));
+    }
+  } else if (what === ITEM_NAME) {
+    if (isModuleWord(f.m, f.m.token, W_AS)) {
+      parts.push(breakPiece(D_SPACE));
+      parts.push(take(ref f));
+      parts.push(breakPiece(D_SPACE));
+      parts.push(take(ref f));
+    } else if (kindHere(f) === P_COLON) {
+      parts.push(take(ref f));
+      parts.push(breakPiece(D_SPACE));
+      parts.push(take(ref f));
+    }
+  } else if (kindHere(f) === P_COLON) {
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(try valuePiece(ref f));
+  }
+  return listPiece(parts);
+}
+
+// The parts of a list from the current token to the one that closes it, with what is between them.
+export interface Items {
+  readonly parts: Doc[]; // each with its comma
+  readonly gaps: boolean[]; // before each one
+  readonly closing: Doc[]; // comments before the end
+}
+
+function itemsUntil(ref f: Styling, close: u64, what: u64): Items throws Rejected {
+  const items: Items = { parts: [], gaps: [], closing: [] };
+  let more: boolean = kindHere(f) !== close;
+  while (more) {
+    items.gaps.push(hasGap(f) && items.parts.length > 0);
+    const one: Doc[] = [try item(ref f, what)];
+    more = try comma(ref f, ref one, close);
+    items.parts.push(listPiece(one));
+  }
+  const inside = items.closing;
+  closeInside(ref f, ref inside);
+  return items;
+}
+
+// Everything between what opens and closes a list. Wide: with spaces next to them, if in one line.
+function insideList(items: Items, wide: boolean, ending: boolean, open: boolean): Doc[] {
+  const edge: u64 = wide ? D_LINE : D_SOFT;
+  const inside: Doc[] = [];
+  if (items.parts.length === 0 && items.closing.length === 0) {
+    return inside;
+  }
+  if (open) {
+    inside.push(breakPiece(D_OPEN));
+  }
+  inside.push(breakPiece(edge));
+  for (let i: usize = 0; i < items.parts.length; i++) {
+    if (i > 0) {
+      inside.push(breakPiece(items.gaps[i] ? D_BLANK : D_LINE));
+    }
+    inside.push(items.parts[i]);
+  }
+  if (ending && items.parts.length > 0) {
+    inside.push(breakPiece(D_COMMA));
+  }
+  if (items.closing.length > 0 && items.parts.length > 0) {
+    inside.push(breakPiece(D_HARD));
+  }
+  for (const one of items.closing) {
+    inside.push(one);
+  }
+  return [indentPiece(inside), breakPiece(edge)];
+}
+
+export function enclosed(
+  ref f: Styling,
+  close: u64,
+  what: u64,
+  wide: boolean,
+  ending: boolean,
+): Doc throws Rejected {
+  const opening = take(ref f);
+  const items = try itemsUntil(ref f, close, what);
+  const parts: Doc[] = [opening];
+  for (const one of insideList(items, wide, ending, false)) {
+    parts.push(one);
+  }
+  parts.push(close === P_GT ? try closeTypes(ref f) : try takeAs(ref f, close));
+  return groupPiece(parts);
+}
+
+// One >, which may be half of a token.
+function closeTypes(ref f: Styling): Doc throws Rejected {
+  if (kindHere(f) !== P_SHR) {
+    return try takeAs(ref f, P_GT);
+  }
+  const parts = leading(ref f, false);
+  parts.push(wordPiece(">"));
+  f.half = !f.half;
+  if (!f.half) {
+    f.m.token += 1;
+    trailing(f, ref parts);
+  }
+  return listPiece(parts);
+}
+
+// ---------------------------------------------------------------- types
+
+function typePiece(ref f: Styling): Doc throws Rejected {
+  const parts: Doc[] = [];
+  while (kindHere(f) === KW_OWN || kindHere(f) === KW_REF || kindHere(f) === KW_READONLY) {
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+  }
+  if (kindHere(f) === P_LPAREN && opensParameters(f.m, f.m.token)) {
+    parts.push(try enclosed(ref f, P_RPAREN, ITEM_PARAMETER, false, true));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(try takeAs(ref f, P_ARROW));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(try typePiece(ref f));
+    const effects: Doc[] = [];
+    try effectsPiece(ref f, ref effects, D_LINE);
+    if (effects.length > 0) {
+      parts.push(groupPiece([indentPiece(effects)]));
+    }
+    return listPiece(parts);
+  }
+  if (kindHere(f) === P_LPAREN) {
+    parts.push(take(ref f));
+    parts.push(try typePiece(ref f));
+    parts.push(try takeAs(ref f, P_RPAREN));
+  } else if (kindHere(f) === P_LBRACE) {
+    parts.push(try membersPiece(ref f, false));
+  } else {
+    if (
+      kindHere(f) !== K_NAME
+      && kindHere(f) !== K_STRING
+      && kindHere(f) !== K_INT
+      && kindHere(f) <= KEYWORD
+    ) {
+      throw new Rejected();
+    }
+    parts.push(take(ref f));
+    if (kindHere(f) === P_LT) {
+      parts.push(try enclosed(ref f, P_GT, ITEM_TYPE, false, true));
+    }
+  }
+  while (kindHere(f) === P_LBRACKET && kindAfter(f, 1) === P_RBRACKET && !f.half) {
+    parts.push(take(ref f));
+    parts.push(take(ref f));
+  }
+  if (kindHere(f) === P_BAR && kindAfter(f, 1) === KW_NULL && !f.half) {
+    parts.push(breakPiece(D_SPACE));
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(take(ref f));
+  }
+  return listPiece(parts);
+}
+
+// throws A | B uses c.d, e.f, each after a space or, in the head of a function, a line.
+function effectsPiece(ref f: Styling, ref parts: Doc[], before: u64): void throws Rejected {
+  if (kindHere(f) === KW_THROWS) {
+    parts.push(breakPiece(before));
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(take(ref f));
+    while (kindHere(f) === P_BAR) {
+      parts.push(breakPiece(D_SPACE));
+      parts.push(take(ref f));
+      parts.push(breakPiece(D_SPACE));
+      parts.push(take(ref f));
+    }
+  }
+  if (kindHere(f) === KW_USES) {
+    parts.push(breakPiece(before));
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(try effectPiece(ref f));
+    while (kindHere(f) === P_COMMA && isEffect(f)) {
+      parts.push(take(ref f));
+      parts.push(breakPiece(D_SPACE));
+      parts.push(try effectPiece(ref f));
+    }
+  }
+}
+
+// After the comma there is another effect, and not another parameter: in (a: () => void uses F, b: u8)
+// the comma ends the type.
+function isEffect(f: Styling): boolean {
+  return kindAfter(f, 2) !== P_COLON
+    && kindAfter(f, 1) !== KW_REF
+    && kindAfter(f, 1) !== P_RPAREN
+    && kindAfter(f, 1) !== P_GT;
+}
+
+function effectPiece(ref f: Styling): Doc throws Rejected {
+  const parts: Doc[] = [take(ref f)];
+  while (kindHere(f) === P_DOT) {
+    parts.push(take(ref f));
+    parts.push(take(ref f));
+  }
+  return listPiece(parts);
+}
+
+function parameterPiece(ref f: Styling): Doc throws Rejected {
+  const parts: Doc[] = [];
+  if (kindHere(f) === KW_REF) {
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+  }
+  parts.push(take(ref f));
+  if (kindHere(f) === P_COLON) {
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(try typePiece(ref f));
+  }
+  if (kindHere(f) === KW_IN) { // the register of a raw function
+    parts.push(breakPiece(D_SPACE));
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(take(ref f));
+  }
+  return listPiece(parts);
+}
+
+// { readonly name?: type; ... }. Those of a declaration always have a line each.
+function membersPiece(ref f: Styling, declared: boolean): Doc throws Rejected {
+  const parts: Doc[] = [try takeAs(ref f, P_LBRACE)];
+  const inside: Doc[] = [];
+  while (kindHere(f) !== P_RBRACE) {
+    const gap = hasGap(f) && inside.length > 0;
+    inside.push(breakPiece(gap ? D_BLANK : declared ? D_HARD : D_LINE));
+    if (kindHere(f) === KW_READONLY) {
+      inside.push(take(ref f));
+      inside.push(breakPiece(D_SPACE));
+    }
+    inside.push(take(ref f));
+    if (kindHere(f) === P_QUESTION) {
+      inside.push(take(ref f));
+    }
+    inside.push(try takeAs(ref f, P_COLON));
+    inside.push(breakPiece(D_SPACE));
+    inside.push(try typePiece(ref f));
+    while (kindHere(f) === P_BAR) { // a union written there, which the checker refuses
+      inside.push(breakPiece(D_SPACE));
+      inside.push(take(ref f));
+      inside.push(breakPiece(D_SPACE));
+      inside.push(try typePiece(ref f));
+    }
+    if (kindHere(f) !== P_SEMICOLON) {
+      break;
+    }
+    inside.push(take(ref f));
+  }
+  const last = leading(ref f, true);
+  if (last.length > 0) {
+    inside.push(breakPiece(D_HARD));
+    for (const one of last) {
+      inside.push(one);
+    }
+  }
+  if (inside.length > 0) {
+    parts.push(indentPiece(inside));
+    parts.push(breakPiece(declared ? D_HARD : D_LINE));
+  }
+  parts.push(try takeAs(ref f, P_RBRACE));
+  return groupPiece(parts);
+}
+
+// ---------------------------------------------------------------- expressions
+
+const SHAPE_PLAIN: u64 = 0; // no line can end in it, or only inside a template
+const SHAPE_CHAIN: u64 = 1; // a + b + c
+const SHAPE_CHOICE: u64 = 2; // a ? b : c
+const SHAPE_ENCLOSED: u64 = 3; // it ends in something between ( and ), [ and ] or { and }
+const SHAPE_LAMBDA: u64 = 4;
+
+export interface Value {
+  piece: Doc;
+  shape: u64;
+  open: Doc | null; // a list or function, with its lines already ended, for the end of a call
+}
+
+function valueOf(piece: Doc, shape: u64): Value {
+  return { piece, shape, open: null };
+}
+
+// An expression, where its other lines are further to the right than the first.
+function valuePiece(ref f: Styling): Doc throws Rejected {
+  const comments = leading(ref f, false);
+  const value = try readValue(ref f, false);
+  return after(comments, value.shape === SHAPE_CHAIN ? indentPiece([value.piece]) : value.piece);
+}
+
+// The same, where every line starts at the same place.
+function levelPiece(ref f: Styling): Doc throws Rejected {
+  const comments = leading(ref f, false);
+  const value = try readValue(ref f, false);
+  return after(comments, value.piece);
+}
+
+// Chosen: see parseValue in parser.ty.
+function readValue(ref f: Styling, chosen: boolean): Value throws Rejected {
+  const m = f.m;
+  if (startsLambda(ref m, chosen)) {
+    return try readLambda(ref f, chosen);
+  }
+  const value = try readCoalesce(ref f);
+  if (kindHere(f) !== P_QUESTION) {
+    return value;
+  }
+  const heads: Doc[] = []; // a ? b
+  const marks: Doc[] = []; // the : after each
+  let last: Value = value;
+  while (kindHere(f) === P_QUESTION) {
+    const condition = last.shape === SHAPE_CHAIN ? indentPiece([last.piece]) : last.piece;
+    const mark = take(ref f);
+    const yes = try readValue(ref f, true);
+    const answer = yes.shape === SHAPE_CHAIN ? indentPiece([yes.piece]) : yes.piece;
+    heads.push(condition);
+    heads.push(listPiece([mark, breakPiece(D_SPACE), answer]));
+    marks.push(try takeAs(ref f, P_COLON));
+    if (startsLambda(ref m, chosen)) {
+      last = try readLambda(ref f, chosen);
+      break;
+    }
+    last = try readCoalesce(ref f);
+  }
+  const end = last.shape === SHAPE_CHAIN ? indentPiece([last.piece]) : last.piece;
+  if (marks.length === 1) {
+    return valueOf(
+      groupPiece([
+        heads[0],
+        indentPiece([
+          breakPiece(D_LINE),
+          heads[1],
+          breakPiece(D_LINE),
+          marks[0],
+          breakPiece(D_SPACE),
+          end,
+        ]),
+      ]),
+      SHAPE_CHOICE,
+    );
+  }
+  // a ? b, and under it : c ? d for each of the others
+  const others: Doc[] = [];
+  for (let i: usize = 0; i < marks.length; i++) {
+    const answer = i + 1 === marks.length
+      ? end
+      : groupPiece([heads[i * 2 + 2], indentPiece([breakPiece(D_LINE), heads[i * 2 + 3]])]);
+    others.push(breakPiece(D_LINE));
+    others.push(marks[i]);
+    others.push(breakPiece(D_SPACE));
+    others.push(answer);
+  }
+  return valueOf(
+    groupPiece([
+      groupPiece([heads[0], indentPiece([breakPiece(D_LINE), heads[1]])]),
+      indentPiece(others),
+    ]),
+    SHAPE_CHOICE,
+  );
+}
+
+// a ?? b ?? c, or what is there without them.
+function readCoalesce(ref f: Styling): Value throws Rejected {
+  const first = try readBinary(ref f, 1);
+  if (kindHere(f) !== P_COALESCE) {
+    return first;
+  }
+  const parts: Doc[] = [first.piece];
+  while (kindHere(f) === P_COALESCE) {
+    parts.push(breakPiece(D_LINE));
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+    const other = try readBinary(ref f, 3);
+    parts.push(other.piece);
+  }
+  return valueOf(groupPiece(parts), SHAPE_CHAIN);
+}
+
+// Operators of at least this precedence. Those with the same one are together, one in each line.
+function readBinary(ref f: Styling, lowest: u64): Value throws Rejected {
+  let left = try readUnary(ref f);
+  while (precedence(kindHere(f)) >= lowest && !f.half) {
+    const level: u64 = precedence(kindHere(f));
+    const parts: Doc[] = [left.shape === SHAPE_CHAIN ? indentPiece([left.piece]) : left.piece];
+    while (precedence(kindHere(f)) === level) {
+      parts.push(breakPiece(D_LINE));
+      parts.push(take(ref f));
+      parts.push(breakPiece(D_SPACE));
+      const right = try readBinary(ref f, level + 1);
+      parts.push(right.shape === SHAPE_CHAIN ? indentPiece([right.piece]) : right.piece);
+    }
+    left = valueOf(groupPiece(parts), SHAPE_CHAIN);
+  }
+  return left;
+}
+
+function readUnary(ref f: Styling): Value throws Rejected {
+  const kind = kindHere(f);
+  if (kind === KW_TRY) {
+    const word = take(ref f);
+    const call = try readPostfix(ref f);
+    return valueOf(listPiece([word, breakPiece(D_SPACE), call.piece]), call.shape);
+  }
+  if (kind === P_MINUS || kind === P_NOT || kind === P_TILDE) {
+    const sign = take(ref f);
+    const operand = try readUnary(ref f);
+    return valueOf(listPiece([sign, operand.piece]), operand.shape);
+  }
+  return try readPostfix(ref f);
+}
+
+// A value and what comes after it. With three or more calls of methods, each has a line if they do
+// not fit in one.
+function readPostfix(ref f: Styling): Value throws Rejected {
+  const first = try readPrimary(ref f);
+  let shape = first.shape;
+  const links: Doc[] = [first.piece];
+  const calls: usize[] = []; // the links that start in a dot and have a call
+  let dot: usize = 0; // the first link after the last call
+  while (true) {
+    const kind = kindHere(f);
+    if (kind === P_DOT || kind === P_CHAIN) {
+      dot = dot === 0 ? links.length : dot;
+      const isIndex = kindAfter(f, 1) === P_LBRACKET;
+      const mark = take(ref f);
+      links.push(isIndex ? mark : listPiece([mark, take(ref f)]));
+      shape = links.length === 2 ? SHAPE_PLAIN : shape;
+    } else if (kind === P_LBRACKET) {
+      const opening = take(ref f);
+      const index = try levelPiece(ref f);
+      const closing = try takeAs(ref f, P_RBRACKET);
+      links.push(
+        groupPiece([
+          opening,
+          indentPiece([breakPiece(D_SOFT), index]),
+          breakPiece(D_SOFT),
+          closing,
+        ]),
+      );
+      shape = SHAPE_ENCLOSED;
+    } else if (kind === P_LPAREN || (kind === P_LT && startsTypes(ref f))) {
+      const types = kind === P_LT ? try enclosed(ref f, P_GT, ITEM_TYPE, false, true) : null;
+      const list = try argumentsPiece(ref f);
+      if (dot !== 0) {
+        calls.push(dot);
+        dot = 0;
+      }
+      links.push(types === null ? list : listPiece([types, list]));
+      shape = SHAPE_ENCLOSED;
+    } else if (kind === P_NOT && kindAfter(f, 1) !== P_ASSIGN) {
+      links.push(take(ref f));
+    } else {
+      break;
+    }
+  }
+  if (links.length === 1) {
+    return first;
+  }
+  const line = listPiece(links);
+  if (calls.length < 3) {
+    return valueOf(line, shape);
+  }
+  const parts: Doc[] = links.slice(0, calls[0]);
+  const inside: Doc[] = [];
+  for (let i: usize = calls[0]; i < links.length; i++) {
+    if (calls.includes(i)) {
+      inside.push(breakPiece(D_HARD));
+    }
+    inside.push(links[i]);
+  }
+  parts.push(indentPiece(inside));
+  return valueOf(pieceWith(D_CHOICE, "", [line, listPiece(parts)]), SHAPE_ENCLOSED);
+}
+
+function startsTypes(ref f: Styling): boolean {
+  const m = f.m;
+  return startsArguments(ref m, 0);
+}
+
+// (a, b). If the last one is a function, an object or an array, only it may have more lines.
+function argumentsPiece(ref f: Styling): Doc throws Rejected {
+  const opening = try takeAs(ref f, P_LPAREN);
+  const items: Items = { parts: [], gaps: [], closing: [] };
+  let last: Value | null = null;
+  let more: boolean = kindHere(f) !== P_RPAREN;
+  let alone: boolean = !hasRemark(opening); // no comment is between the parts
+  while (more) {
+    const gap = hasGap(f) && items.parts.length > 0;
+    items.gaps.push(gap);
+    alone = alone && !gap && remarksBefore(f, f.m.token).length === 1;
+    const comments = leading(ref f, false);
+    if (kindHere(f) === KW_REF || kindHere(f) === P_SPREAD) {
+      last = valueOf(try item(ref f, ITEM_VALUE), SHAPE_PLAIN);
+    } else {
+      last = try readValue(ref f, false);
+    }
+    const one: Doc[] = [after(comments, last.piece)];
+    more = try comma(ref f, ref one, P_RPAREN);
+    alone = alone && (more || one.length === 1) && !(more && hasRemark(one[one.length - 1]));
+    items.parts.push(listPiece(one));
+  }
+  const inside = items.closing;
+  closeInside(ref f, ref inside);
+  const closing = try takeAs(ref f, P_RPAREN);
+  const count = items.parts.length;
+  const flat: Doc[] = [opening];
+  for (const one of insideList(items, false, true, false)) {
+    flat.push(one);
+  }
+  flat.push(closing);
+  const open: Doc | null = last === null ? null : last.open;
+  if (open === null || !alone || items.closing.length > 0) {
+    return groupPiece(flat);
+  }
+  const before: Doc[] = [opening];
+  for (let i: usize = 0; i + 1 < count; i++) {
+    if (hasRemark(items.parts[i])) {
+      return groupPiece(flat);
+    }
+    before.push(items.parts[i]);
+    before.push(breakPiece(D_SPACE));
+  }
+  const hugged: Doc[] = before.slice(0);
+  hugged.push(open);
+  hugged.push(closing);
+  before.push(last!.piece);
+  before.push(closing);
+  const wide: Doc[] = [opening];
+  for (const one of insideList(items, false, true, true)) {
+    wide.push(one);
+  }
+  wide.push(closing);
+  return pieceWith(D_CHOICE, "", [listPiece(before), listPiece(hugged), groupPiece(wide)]);
+}
+
+function readPrimary(ref f: Styling): Value throws Rejected {
+  const kind = kindHere(f);
+  if (kind === P_LPAREN) {
+    const opening = take(ref f);
+    const inner = try levelPiece(ref f);
+    const inside: Doc[] = [breakPiece(D_SOFT), inner];
+    closeInside(ref f, ref inside);
+    const closing = try takeAs(ref f, P_RPAREN);
+    return valueOf(
+      groupPiece([opening, indentPiece(inside), breakPiece(D_SOFT), closing]),
+      SHAPE_ENCLOSED,
+    );
+  }
+  if (kind === P_LBRACKET || kind === P_LBRACE) {
+    const wide = kind === P_LBRACE;
+    const opening = take(ref f);
+    const items = try itemsUntil(
+      ref f,
+      wide ? P_RBRACE : P_RBRACKET,
+      wide ? ITEM_FIELD : ITEM_VALUE,
+    );
+    const closing = take(ref f);
+    const flat: Doc[] = [opening];
+    for (const one of insideList(items, wide, true, false)) {
+      flat.push(one);
+    }
+    flat.push(closing);
+    const value = valueOf(groupPiece(flat), SHAPE_ENCLOSED);
+    if (flat.length > 2) {
+      const open: Doc[] = [opening];
+      for (const one of insideList(items, wide, true, true)) {
+        open.push(one);
+      }
+      open.push(closing);
+      value.open = groupPiece(open);
+    }
+    return value;
+  }
+  if (kind === K_HEAD) {
+    const parts: Doc[] = [take(ref f)];
+    while (true) {
+      const inner = try readValue(ref f, false);
+      parts.push(flatPiece(inner.piece));
+      const ends = kindHere(f) === K_TAIL;
+      if (!ends && kindHere(f) !== K_MIDDLE) {
+        throw new Rejected();
+      }
+      parts.push(take(ref f));
+      if (ends) {
+        return valueOf(listPiece(parts), SHAPE_PLAIN);
+      }
+    }
+  }
+  if (kind === KW_NEW) {
+    return try readNew(ref f);
+  }
+  if (
+    kind !== K_NAME
+    && kind !== K_INT
+    && kind !== K_FLOAT
+    && kind !== K_STRING
+    && kind !== K_TEXT
+    && kind !== KW_TRUE
+    && kind !== KW_FALSE
+    && kind !== KW_NULL
+    && !isScalar(kind)
+  ) {
+    throw new Rejected();
+  }
+  const token = f.m.token;
+  const word = take(ref f);
+  if (
+    kind === K_INT
+    && kindHere(f) === P_DOT
+    && !f.source.slice(startIn(f, token), endIn(f, token)).startsWith("0x")
+  ) {
+    return valueOf(listPiece([word, pieceWith(D_TEXT, " ", [])]), SHAPE_PLAIN); // 1 .a is not 1.a
+  }
+  return valueOf(word, SHAPE_PLAIN);
+}
+
+function readNew(ref f: Styling): Value throws Rejected {
+  const isArray = wordAt(f.m, f.m.token + 1) === W_ARRAY_TYPE;
+  const word = take(ref f);
+  const parts: Doc[] = [word, breakPiece(D_SPACE), take(ref f)];
+  if (kindHere(f) === P_LT) {
+    parts.push(try enclosed(ref f, P_GT, ITEM_TYPE, false, true));
+  }
+  if (!isArray) {
+    parts.push(try argumentsPiece(ref f));
+    return valueOf(listPiece(parts), SHAPE_ENCLOSED);
+  }
+  parts.push(try enclosed(ref f, P_RPAREN, ITEM_VALUE, false, true));
+  parts.push(try takeAs(ref f, P_DOT));
+  parts.push(try takeWord(ref f, W_FILL));
+  parts.push(try enclosed(ref f, P_RPAREN, ITEM_VALUE, false, true));
+  return valueOf(listPiece(parts), SHAPE_ENCLOSED);
+}
+
+function readLambda(ref f: Styling, chosen: boolean): Value throws Rejected {
+  const head: Doc[] = [];
+  if (kindHere(f) === K_NAME) {
+    head.push(take(ref f));
+  } else {
+    head.push(try enclosed(ref f, P_RPAREN, ITEM_PARAMETER, false, true));
+    if (kindHere(f) === P_COLON) {
+      head.push(take(ref f));
+      head.push(breakPiece(D_SPACE));
+      head.push(try typePiece(ref f));
+    }
+  }
+  head.push(breakPiece(D_SPACE));
+  head.push(try takeAs(ref f, P_ARROW));
+  if (kindHere(f) === P_LBRACE) {
+    head.push(breakPiece(D_SPACE));
+    head.push(try blockPiece(ref f));
+    const whole = listPiece(head);
+    return { piece: whole, shape: SHAPE_LAMBDA, open: whole };
+  }
+  const body = try readValue(ref f, chosen);
+  const under: Doc[] = head.slice(0);
+  if (body.shape === SHAPE_ENCLOSED || body.shape === SHAPE_LAMBDA) {
+    head.push(breakPiece(D_SPACE));
+    head.push(body.piece);
+    under.push(indentPiece([breakPiece(D_HARD), body.piece]));
+    const same = listPiece(head);
+    return {
+      piece: pieceWith(D_START, "", [same, listPiece(under)]),
+      shape: SHAPE_LAMBDA,
+      open: body.shape === SHAPE_ENCLOSED ? same : null,
+    };
+  }
+  head.push(indentPiece([breakPiece(D_LINE), body.piece]));
+  under.push(indentPiece([breakPiece(D_OPEN), breakPiece(D_LINE), body.piece]));
+  under.push(breakPiece(D_SOFT));
+  return { piece: groupPiece(head), shape: SHAPE_LAMBDA, open: groupPiece(under) };
+}
+
+// The same in one line, where a line could end. Only comments and the code of functions have others.
+function flatPiece(piece: Doc): Doc {
+  if (piece.hard) {
+    return piece;
+  }
+  const kind = piece.kind;
+  if (kind === D_CHOICE || kind === D_START) {
+    return flatPiece(piece.parts[0]);
+  }
+  return kind === D_LINE ? breakPiece(D_SPACE)
+    : kind === D_SOFT || kind === D_COMMA ? listPiece([wordPiece("")])
+    : piece.parts.length === 0 ? piece
+    : pieceWith(D_LIST, "", piece.parts.map((one) => flatPiece(one)));
+}
+
+// ---------------------------------------------------------------- statements
+
+function blockPiece(ref f: Styling): Doc throws Rejected {
+  const opening = try takeAs(ref f, P_LBRACE);
+  const inside: Doc[] = [];
+  while (kindHere(f) !== P_RBRACE) {
+    inside.push(inside.length === 0 ? breakPiece(D_HARD) : between(f));
+    inside.push(try statementPiece(ref f));
+  }
+  return try closeBlock(ref f, opening, inside);
+}
+
+function closeBlock(ref f: Styling, opening: Doc, inside: Doc[]): Doc throws Rejected {
+  const last = leading(ref f, true);
+  const all: Doc[] = inside.slice(0);
+  if (last.length > 0) {
+    all.push(inside.length === 0 ? breakPiece(D_HARD) : between(f));
+  }
+  for (const one of last) {
+    all.push(one);
+  }
+  const closing = try takeAs(ref f, P_RBRACE);
+  return listPiece(
+    all.length === 0
+      ? [opening, closing]
+      : [opening, indentPiece(all), breakPiece(D_HARD), closing],
+  );
+}
+
+function statementPiece(ref f: Styling): Doc throws Rejected {
+  const comments = leading(ref f, false);
+  return after(comments, try bareStatement(ref f));
+}
+
+function bareStatement(ref f: Styling): Doc throws Rejected {
+  const kind = kindHere(f);
+  if (kind === P_LBRACE) {
+    return try blockPiece(ref f);
+  }
+  if (kind === KW_IF) {
+    return try ifPiece(ref f);
+  }
+  if (kind === KW_WHILE) {
+    const word = take(ref f);
+    const condition = try conditionPiece(ref f);
+    return listPiece([
+      word,
+      breakPiece(D_SPACE),
+      condition,
+      breakPiece(D_SPACE),
+      try blockPiece(ref f),
+    ]);
+  }
+  if (kind === KW_FOR) {
+    return try forPiece(ref f);
+  }
+  if (kind === KW_SWITCH) {
+    return try switchPiece(ref f);
+  }
+  if (kind === KW_TRY && kindAfter(f, 1) === P_LBRACE) {
+    const parts: Doc[] = [take(ref f), breakPiece(D_SPACE)];
+    parts.push(try blockPiece(ref f));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(try takeAs(ref f, KW_CATCH));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(try takeAs(ref f, P_LPAREN));
+    parts.push(take(ref f));
+    parts.push(try takeAs(ref f, P_RPAREN));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(try blockPiece(ref f));
+    return listPiece(parts);
+  }
+  const simple = try simplePiece(ref f);
+  return listPiece([simple, try takeAs(ref f, P_SEMICOLON)]);
+}
+
+// ( a ), as after if.
+function conditionPiece(ref f: Styling): Doc throws Rejected {
+  const opening = try takeAs(ref f, P_LPAREN);
+  const inside: Doc[] = [breakPiece(D_SOFT), try levelPiece(ref f)];
+  closeInside(ref f, ref inside);
+  const closing = try takeAs(ref f, P_RPAREN);
+  return groupPiece([opening, indentPiece(inside), breakPiece(D_SOFT), closing]);
+}
+
+function ifPiece(ref f: Styling): Doc throws Rejected {
+  const parts: Doc[] = [take(ref f), breakPiece(D_SPACE)];
+  parts.push(try conditionPiece(ref f));
+  const isBlock = kindHere(f) === P_LBRACE;
+  parts.push(try bodyPiece(ref f));
+  if (kindHere(f) === KW_ELSE) {
+    parts.push(breakPiece(isBlock ? D_SPACE : D_HARD));
+    parts.push(take(ref f));
+    if (kindHere(f) === KW_IF) {
+      parts.push(breakPiece(D_SPACE));
+      parts.push(try ifPiece(ref f));
+    } else {
+      parts.push(try bodyPiece(ref f));
+    }
+  }
+  return listPiece(parts);
+}
+
+// A block, or a statement without one.
+function bodyPiece(ref f: Styling): Doc throws Rejected {
+  if (kindHere(f) === P_LBRACE) {
+    return listPiece([breakPiece(D_SPACE), try blockPiece(ref f)]);
+  }
+  return groupPiece([indentPiece([breakPiece(D_LINE), try statementPiece(ref f)])]);
+}
+
+function forPiece(ref f: Styling): Doc throws Rejected {
+  const word = take(ref f);
+  const opening = try takeAs(ref f, P_LPAREN);
+  const pair: boolean = kindAfter(f, 1) === P_LBRACKET; // const [a, b] of, const [a, b,] of, const a of
+  const eachAt: u64 = !pair ? 2 : kindAfter(f, 5) === P_COMMA ? 7 : 6;
+  if (
+    kindHere(f) === KW_CONST
+    && wordAt(f.m, f.m.token + eachAt) === W_OF
+    && kindAfter(f, eachAt) === K_NAME
+  ) {
+    const parts: Doc[] = [word, breakPiece(D_SPACE), opening, take(ref f), breakPiece(D_SPACE)];
+    parts.push(pair ? try enclosed(ref f, P_RBRACKET, ITEM_NAME, false, true) : take(ref f));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(try valuePiece(ref f));
+    parts.push(try takeAs(ref f, P_RPAREN));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(try blockPiece(ref f));
+    return listPiece(parts);
+  }
+  const inside: Doc[] = [breakPiece(D_SOFT)];
+  if (kindHere(f) !== P_SEMICOLON) {
+    inside.push(try simplePiece(ref f));
+  }
+  inside.push(try takeAs(ref f, P_SEMICOLON));
+  if (kindHere(f) !== P_SEMICOLON) {
+    inside.push(breakPiece(D_LINE));
+    inside.push(try valuePiece(ref f));
+  }
+  inside.push(try takeAs(ref f, P_SEMICOLON));
+  if (kindHere(f) !== P_RPAREN) {
+    inside.push(breakPiece(D_LINE));
+    inside.push(try simplePiece(ref f));
+  }
+  const closing = try takeAs(ref f, P_RPAREN);
+  const head = groupPiece([opening, indentPiece(inside), breakPiece(D_SOFT), closing]);
+  return listPiece([word, breakPiece(D_SPACE), head, breakPiece(D_SPACE), try blockPiece(ref f)]);
+}
+
+function switchPiece(ref f: Styling): Doc throws Rejected {
+  const parts: Doc[] = [take(ref f), breakPiece(D_SPACE)];
+  parts.push(try conditionPiece(ref f));
+  parts.push(breakPiece(D_SPACE));
+  const opening = try takeAs(ref f, P_LBRACE);
+  const cases: Doc[] = [];
+  while (kindHere(f) !== P_RBRACE) {
+    cases.push(cases.length === 0 ? breakPiece(D_HARD) : between(f));
+    if (kindHere(f) === KW_DEFAULT) {
+      cases.push(take(ref f));
+    } else {
+      cases.push(try takeAs(ref f, KW_CASE));
+      cases.push(breakPiece(D_SPACE));
+      cases.push(try levelPiece(ref f));
+    }
+    cases.push(try takeAs(ref f, P_COLON));
+    const body: Doc[] = [];
+    while (kindHere(f) !== KW_CASE && kindHere(f) !== KW_DEFAULT && kindHere(f) !== P_RBRACE) {
+      body.push(body.length === 0 ? breakPiece(D_HARD) : between(f));
+      body.push(try statementPiece(ref f));
+    }
+    if (body.length > 0) {
+      cases.push(indentPiece(body));
+    }
+  }
+  parts.push(try closeBlock(ref f, opening, cases));
+  return listPiece(parts);
+}
+
+// A declaration, assignment, call or jump, without the semicolon.
+function simplePiece(ref f: Styling): Doc throws Rejected {
+  const comments = leading(ref f, false);
+  return after(comments, try bareSimple(ref f));
+}
+
+function bareSimple(ref f: Styling): Doc throws Rejected {
+  const kind = kindHere(f);
+  const parts: Doc[] = [];
+  if (kind === KW_BREAK || kind === KW_CONTINUE) {
+    return take(ref f);
+  }
+  if (kind === KW_RETURN) {
+    parts.push(take(ref f));
+    if (kindHere(f) !== P_SEMICOLON) {
+      parts.push(breakPiece(D_SPACE));
+      parts.push(try valuePiece(ref f));
+    }
+    return listPiece(parts);
+  }
+  if (kind === KW_THROW) {
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+    if (kindHere(f) === KW_NEW) {
+      parts.push(take(ref f));
+      parts.push(breakPiece(D_SPACE));
+      parts.push(take(ref f));
+      parts.push(try argumentsPiece(ref f));
+    } else {
+      parts.push(take(ref f));
+    }
+    return listPiece(parts);
+  }
+  if (kind === KW_CONST || kind === KW_LET) {
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+    if (kindHere(f) === P_LBRACE) {
+      parts.push(try enclosed(ref f, P_RBRACE, ITEM_NAME, true, true));
+    } else {
+      parts.push(take(ref f));
+      if (kindHere(f) === P_COLON) {
+        parts.push(take(ref f));
+        parts.push(breakPiece(D_SPACE));
+        parts.push(try typePiece(ref f));
+      }
+    }
+    parts.push(breakPiece(D_SPACE));
+    parts.push(try takeAs(ref f, P_ASSIGN));
+    return try assignedPiece(ref f, parts);
+  }
+  const place = try readUnary(ref f);
+  if (kindHere(f) === P_INC || kindHere(f) === P_DEC) {
+    return listPiece([place.piece, take(ref f)]);
+  }
+  if (kindHere(f) < P_ASSIGN || kindHere(f) > P_ASSIGN_SHR) {
+    return place.piece;
+  }
+  parts.push(place.piece);
+  parts.push(breakPiece(D_SPACE));
+  parts.push(take(ref f));
+  return try assignedPiece(ref f, parts);
+}
+
+// What comes after =, in the same line if it can start there.
+function assignedPiece(ref f: Styling, left: Doc[]): Doc throws Rejected {
+  const value = try readValue(ref f, false);
+  const parts = left.slice(0);
+  if (value.shape === SHAPE_CHAIN || value.shape === SHAPE_PLAIN) {
+    parts.push(indentPiece([breakPiece(D_LINE), value.piece]));
+    return groupPiece(parts);
+  }
+  parts.push(breakPiece(D_SPACE));
+  parts.push(value.piece);
+  const under = left.slice(0);
+  under.push(indentPiece([breakPiece(D_HARD), value.piece]));
+  return pieceWith(D_START, "", [listPiece(parts), listPiece(under)]);
+}
+
+// ---------------------------------------------------------------- declarations
+
+function declarationPiece(ref f: Styling): Doc throws Rejected {
+  const comments = leading(ref f, false);
+  return after(comments, try bareDeclaration(ref f));
+}
+
+function bareDeclaration(ref f: Styling): Doc throws Rejected {
+  const parts: Doc[] = [];
+  if (kindHere(f) === KW_EXPORT) {
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+  }
+  const kind = kindHere(f);
+  if (kind === P_LBRACE || isLinkWord(f)) {
+    if (kind !== P_LBRACE) {
+      parts.push(take(ref f));
+      parts.push(breakPiece(D_SPACE));
+      if (kindHere(f) !== P_LBRACE) { // type
+        parts.push(take(ref f));
+        parts.push(breakPiece(D_SPACE));
+      }
+    }
+    parts.push(try enclosed(ref f, P_RBRACE, ITEM_NAME, true, true));
+    parts.push(breakPiece(D_SPACE));
+    try takeUntil(ref f, ref parts, P_SEMICOLON); // from "path"
+    return listPiece([listPiece(parts.slice(0, parts.length - 1)), take(ref f)]);
+  }
+  if (kind === KW_CLASS) {
+    try takeUntil(ref f, ref parts, P_LBRACE);
+    parts.push(try membersPiece(ref f, true));
+    return listPiece(parts);
+  }
+  if (kind === KW_INTERFACE || startsTypeHere(f)) {
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(take(ref f));
+    if (kindHere(f) === P_LT) {
+      parts.push(try enclosed(ref f, P_GT, ITEM_TYPE_PARAMETER, false, true));
+    }
+    parts.push(breakPiece(D_SPACE));
+    if (kind === KW_INTERFACE) {
+      parts.push(try membersPiece(ref f, true));
+      return listPiece(parts);
+    }
+    parts.push(try takeAs(ref f, P_ASSIGN));
+    return try alternatives(ref f, parts);
+  }
+  if (kind === KW_CONST) {
+    const simple = try simplePiece(ref f);
+    parts.push(simple);
+    parts.push(try takeAs(ref f, P_SEMICOLON));
+    return listPiece(parts);
+  }
+  if (kind === KW_FUNCTION || kind === KW_RAW) {
+    return try functionPiece(ref f, parts);
+  }
+  if (!startsTest(f.m)) {
+    throw new Rejected();
+  }
+  parts.push(take(ref f));
+  parts.push(take(ref f));
+  parts.push(take(ref f));
+  parts.push(try takeAs(ref f, P_COMMA));
+  parts.push(breakPiece(D_SPACE));
+  parts.push(try takeAs(ref f, P_LPAREN));
+  parts.push(try takeAs(ref f, P_RPAREN));
+  parts.push(breakPiece(D_SPACE));
+  parts.push(try takeAs(ref f, P_ARROW));
+  parts.push(breakPiece(D_SPACE));
+  parts.push(try blockPiece(ref f));
+  parts.push(try takeAs(ref f, P_RPAREN));
+  try effectsPiece(ref f, ref parts, D_SPACE);
+  parts.push(try takeAs(ref f, P_SEMICOLON));
+  return listPiece(parts);
+}
+
+function isLinkWord(f: Styling): boolean {
+  return wordAt(f.m, f.m.token) === W_IMPORT
+    && (kindAfter(f, 1) === P_LBRACE || kindAfter(f, 2) === P_LBRACE);
+}
+
+function startsTypeHere(f: Styling): boolean {
+  return wordAt(f.m, f.m.token) === W_TYPE && kindAfter(f, 1) === K_NAME;
+}
+
+// type X = after which there are types or texts with | between them. One written with | before the
+// first has a line for each.
+function alternatives(ref f: Styling, left: Doc[]): Doc throws Rejected {
+  const inside: Doc[] = [];
+  if (kindHere(f) === P_BAR) {
+    inside.push(breakPiece(D_OPEN));
+  }
+  inside.push(breakPiece(D_LINE));
+  let count: usize = 0;
+  while (count === 0 || kindHere(f) === P_BAR) {
+    if (count > 0) {
+      inside.push(breakPiece(D_LINE));
+    }
+    if (kindHere(f) === P_BAR) {
+      inside.push(take(ref f));
+      inside.push(breakPiece(D_SPACE));
+    }
+    inside.push(try typePiece(ref f));
+    count++;
+  }
+  const parts = left.slice(0);
+  if (count === 1 && !hasRemark(inside[0])) { // it has its own lines
+    parts.push(breakPiece(D_SPACE));
+    parts.push(inside[1]);
+  } else {
+    parts.push(indentPiece(inside));
+  }
+  parts.push(try takeAs(ref f, P_SEMICOLON));
+  return groupPiece(parts);
+}
+
+function functionPiece(ref f: Styling, before: Doc[]): Doc throws Rejected {
+  const parts = before.slice(0);
+  const isRaw = kindHere(f) === KW_RAW;
+  while (kindHere(f) !== KW_FUNCTION) {
+    if (kindHere(f) === K_END) {
+      throw new Rejected();
+    }
+    parts.push(take(ref f));
+    parts.push(breakPiece(D_SPACE));
+  }
+  parts.push(take(ref f));
+  parts.push(breakPiece(D_SPACE));
+  parts.push(take(ref f));
+  if (kindHere(f) === P_LT) {
+    parts.push(try enclosed(ref f, P_GT, ITEM_TYPE_PARAMETER, false, true));
+  }
+  const opening = try takeAs(ref f, P_LPAREN);
+  const items = try itemsUntil(ref f, P_RPAREN, ITEM_PARAMETER);
+  const tail: Doc[] = [
+    try takeAs(ref f, P_RPAREN),
+    try takeAs(ref f, P_COLON),
+    breakPiece(D_SPACE),
+  ];
+  while (true) { // void, a type, or the codes of main
+    tail.push(
+      kindHere(f) === K_INT || kindHere(f) === KW_VOID ? take(ref f) : try typePiece(ref f),
+    );
+    if (kindHere(f) !== P_BAR) {
+      break;
+    }
+    tail.push(breakPiece(D_SPACE));
+    tail.push(take(ref f));
+    tail.push(breakPiece(D_SPACE));
+  }
+  if (kindHere(f) === KW_IN) {
+    tail.push(breakPiece(D_SPACE));
+    tail.push(take(ref f));
+    tail.push(breakPiece(D_SPACE));
+    tail.push(take(ref f));
+  }
+  const effects: Doc[] = [];
+  try effectsPiece(ref f, ref effects, D_LINE);
+  tail.push(indentPiece(effects));
+  tail.push(breakPiece(D_SPACE));
+  const rest = groupPiece([listPiece(tail), try takeAs(ref f, P_LBRACE)]);
+  const flat: Doc[] = [opening];
+  for (const one of insideList(items, false, true, false)) {
+    flat.push(one);
+  }
+  flat.push(rest);
+  const wide: Doc[] = [opening];
+  for (const one of insideList(items, false, true, true)) {
+    wide.push(one);
+  }
+  parts.push(
+    pieceWith(
+      D_CHOICE,
+      "",
+      items.parts.length === 0
+        ? [listPiece(flat)]
+        : [groupPiece(flat), listPiece([groupPiece(wide), rest])],
+    ),
+  );
+  const body: Doc[] = [];
+  while (kindHere(f) !== P_RBRACE) {
+    body.push(body.length === 0 ? breakPiece(D_HARD) : between(f));
+    body.push(isRaw ? try rawPiece(ref f) : try statementPiece(ref f));
+  }
+  parts.push(try closeBlock(ref f, wordPiece(""), body));
+  return listPiece(parts);
+}
+
+// label: or an instruction with its operands, which are in one line.
+function rawPiece(ref f: Styling): Doc throws Rejected {
+  const line = lineOf(f.m.tokens[f.m.token].at);
+  const parts: Doc[] = [take(ref f)];
+  if (kindHere(f) === P_COLON) {
+    parts.push(take(ref f));
+    return listPiece(parts);
+  }
+  parts.push(breakPiece(D_SPACE));
+  while (
+    kindHere(f) !== P_RBRACE && kindHere(f) !== K_END && lineOf(f.m.tokens[f.m.token].at) === line
+  ) {
+    const isComma = kindHere(f) === P_COMMA;
+    parts.push(take(ref f));
+    if (isComma) {
+      parts.push(breakPiece(D_SPACE));
+    }
+  }
+  return listPiece(parts);
+}
+
+function filePiece(ref f: Styling): Doc throws Rejected {
+  const parts: Doc[] = [];
+  while (kindHere(f) !== K_END) {
+    if (parts.length > 0) {
+      parts.push(between(f));
+    }
+    parts.push(try declarationPiece(ref f));
+  }
+  const gap = between(f);
+  const last = leading(ref f, true);
+  if (parts.length > 0 && last.length > 0) {
+    parts.push(gap);
+  }
+  for (const one of last) {
+    parts.push(one);
+  }
+  return listPiece(parts);
+}
+
+// ---------------------------------------------------------------- writing
+
+export interface Step {
+  readonly piece: Doc;
+  readonly indent: usize;
+  readonly flat: boolean; // no LINE in it ends a line
+}
+
+export interface Page {
+  readonly parts: string[];
+  readonly packed: boolean;
+  column: usize;
+  last: u8; // the last byte of the line, or 0
+  gap: boolean; // a space comes before the next text
+  remarks: string[]; // comments for the end of this line
+  blank: boolean; // the line before this one has nothing
+}
+
+function endLine(ref page: Page, indent: usize): void {
+  for (const remark of page.remarks) {
+    page.parts.push(
+      (page.packed && page.last !== 32 && page.last !== 47) || page.last === 0
+        ? remark
+        : ` ${remark}`,
+    );
+    page.last = 32;
+  }
+  page.remarks = [];
+  page.gap = false;
+  if (page.last === 0) {
+    return; // it is already a new one
+  }
+  page.parts.push("\n");
+  page.last = 0;
+  page.column = page.packed ? 0 : indent;
+  page.blank = false;
+}
+
+// Without a space between them, these would be read as something else.
+export function joins(before: u8, after: u8): boolean {
+  return (continuesName(before) && continuesName(after))
+    || (before === after && (before === 43 || before === 45 || before === 47 || before === 38))
+    || (before === 47 && after === 42)
+    || ((before === 62 || before === 33 || before === 61) && after === 61)
+    || (before === 60 && after === 60);
+}
+
+function writePiece(ref page: Page, text: string, indent: usize): void {
+  if (text === "") {
+    return;
+  }
+  if (page.remarks.length > 0 && text !== "," && text !== ";") {
+    endLine(ref page, indent);
+  }
+  if (page.last === 0) {
+    if (!page.packed && page.column > 0) {
+      page.parts.push(" ".repeat(page.column));
+    }
+  } else if ((page.gap && !page.packed) || joins(page.last, text[0])) {
+    page.parts.push(" ");
+    page.column++;
+  }
+  page.gap = false;
+  page.parts.push(text);
+  let line: usize = text.length; // the start of its last line
+  while (line > 0 && text[line - 1] !== 10) {
+    line--;
+  }
+  page.column = (line === 0 ? page.column : 0) + widthOf(text.slice(line));
+  page.last = text[text.length - 1];
+  page.blank = false;
+}
+
+// How many characters there are in a text.
+function widthOf(text: string): usize {
+  let count: usize = 0;
+  for (let i: usize = 0; i < text.length; i++) {
+    count += (text[i] & 0xc0) === 0x80 ? 0 : 1;
+  }
+  return count;
+}
+
+// What comes next, up to the end of the line, fits in what is left of it. The first step is the
+// one in question, and the others come after it.
+// Least: its groups may have more lines, so only what cannot end one before that matters.
+function fitsLine(first: Step, steps: Step[], room: usize, least: boolean): boolean {
+  let left = room;
+  const next: Step[] = [first];
+  let later: usize = steps.length;
+  let gap: boolean = false;
+  while (true) {
+    const mine = next.length > 0;
+    if (!mine && later === 0) {
+      return true;
+    }
+    if (!mine) {
+      later--;
+    }
+    const step = mine ? next.pop()! : steps[later];
+    const piece = step.piece;
+    const kind = piece.kind;
+    if (kind === D_TEXT || kind === D_ASIDE) {
+      const line = piece.text.indexOf("\n");
+      const width =
+        widthOf(line === null ? piece.text : piece.text.slice(0, line))
+        + (gap && piece.text !== "" ? 1 : 0);
+      if (width > left) {
+        return false;
+      }
+      gap = gap && piece.text === "";
+      left -= width;
+      if (line !== null) {
+        return true;
+      }
+    } else if (kind === D_SPACE || (kind === D_LINE && step.flat)) {
+      gap = true;
+    } else if (kind === D_LINE || kind === D_SOFT) {
+      if (!step.flat) {
+        return true;
+      }
+    } else if (kind === D_HARD || kind === D_BLANK || kind === D_ALONE) {
+      return true;
+    } else if (kind === D_COMMA) {
+      if (!step.flat) {
+        if (left === 0) {
+          return false;
+        }
+        left--;
+      }
+    } else if (kind === D_CHOICE || kind === D_START) {
+      next.push({
+        piece: piece.parts[
+          (least || !mine) && !step.flat && kind === D_CHOICE ? piece.parts.length - 1 : 0
+        ],
+        indent: 0,
+        flat: step.flat,
+      });
+    } else if (kind === D_LIST || kind === D_INDENT || kind === D_GROUP) {
+      const flat = kind === D_GROUP ? !piece.hard && ((mine && !least) || step.flat) : step.flat;
+      for (let i: usize = piece.parts.length; i > 0; i--) {
+        next.push({ piece: piece.parts[i - 1], indent: 0, flat });
+      }
+    }
+  }
+}
+
+function writeAllPieces(whole: Doc, packed: boolean): string {
+  const page: Page = {
+    parts: [],
+    packed,
+    column: 0,
+    last: 0,
+    gap: false,
+    remarks: [],
+    blank: true,
+  };
+  const steps: Step[] = [{ piece: whole, indent: 0, flat: packed }];
+  while (steps.length > 0) {
+    const { piece, indent, flat } = steps.pop()!;
+    const kind = piece.kind;
+    const room = COLUMNS - Math.min(COLUMNS, page.column + (page.gap ? 1 : 0));
+    if (kind === D_TEXT) {
+      writePiece(ref page, piece.text, indent);
+    } else if (kind === D_SPACE || (kind === D_LINE && flat)) {
+      page.gap = page.last !== 0;
+    } else if (kind === D_LINE || kind === D_HARD || (kind === D_SOFT && !flat)) {
+      endLine(ref page, indent);
+      page.column = packed ? 0 : indent;
+    } else if (kind === D_BLANK) {
+      endLine(ref page, indent);
+      page.column = packed ? 0 : indent;
+      if (!page.blank) {
+        page.parts.push("\n");
+        page.blank = true;
+      }
+    } else if (kind === D_COMMA) {
+      if (!flat) {
+        writePiece(ref page, ",", indent);
+      }
+    } else if (
+      kind === D_REMARK && !page.remarks.some((one) => (one.split("\n").pop() ?? "").includes("//"))
+    ) {
+      page.remarks.push(piece.text);
+    } else if (kind === D_ALONE || kind === D_REMARK) { // two that end the line do not fit in one
+      endLine(ref page, indent);
+      page.column = packed ? 0 : indent;
+      writePiece(ref page, piece.text, indent);
+      endLine(ref page, indent);
+      page.column = packed ? 0 : indent;
+    } else if (kind === D_ASIDE) {
+      page.gap = page.gap || (page.last !== 0 && page.last !== 40 && page.last !== 91);
+      writePiece(ref page, piece.text, indent);
+      page.gap = true;
+    } else if (kind === D_CHOICE || kind === D_START) {
+      const line =
+        flat
+        || (
+          !piece.hard && fitsLine({ piece: piece.parts[0], indent, flat: true }, steps, room, false)
+        );
+      let which: usize = 0;
+      while (
+        !line
+        && which + 1 < piece.parts.length
+        && !fitsLine(
+          { piece: piece.parts[which], indent, flat: false },
+          steps,
+          room,
+          kind === D_START,
+        )
+      ) {
+        which++;
+      }
+      steps.push({ piece: piece.parts[which], indent, flat: line });
+    } else if (kind === D_LIST || kind === D_INDENT || kind === D_GROUP) {
+      const inside = kind === D_GROUP
+        ? packed || (!piece.hard && fitsLine({ piece, indent, flat: true }, steps, room, false))
+        : flat;
+      const to = kind === D_INDENT ? indent + TAB : indent;
+      for (let i: usize = piece.parts.length; i > 0; i--) {
+        steps.push({ piece: piece.parts[i - 1], indent: to, flat: inside });
+      }
+    }
+  }
+  endLine(ref page, 0);
+  return page.parts.join("");
+}
+
+// ---------------------------------------------------------------- format and pack
+
+export interface StyleCommand {
+  paths: string[];
+  readonly packs: boolean;
+  checks: boolean;
+  internal: boolean;
+  isWrong: boolean;
+}
+
+export function readStyleCommand(a: ref readonly u8[]): StyleCommand {
+  const packs: boolean = argumentIs(a, 0, "pack");
+  const command: StyleCommand = {
+    paths: [],
+    packs,
+    checks: false,
+    internal: false,
+    isWrong: false,
+  };
+  for (const word of wordsAfter(a)) {
+    if (word === "--check" && !packs) {
+      command.checks = true;
+    } else if (word === "--internal") {
+      command.internal = true;
+    } else if (word === "" || word.startsWith("-") || word.length > MAX_PATH) {
+      command.isWrong = true;
+    } else {
+      command.paths.push(word);
+    }
+  }
+  command.isWrong = command.isWrong || (packs && command.paths.length !== 1);
+  return command;
+}
+
+// The files that the command is about: those that it names, or all of the project.
+function filesToStyle(
+  command: StyleCommand,
+): Loaded[] throws ReadFailed | Limit uses fs.read, io.err {
+  const files: Loaded[] = [];
+  for (const path of command.paths) {
+    try {
+      const source = try readProgram(path);
+      files.push({ path, place: MISSING, source, links: [], isStandard: false });
+    } catch (e) {
+      switch (e.kind) {
+        case "ReadFailed":
+          fileError("read", path);
+          throw e;
+        case "Limit":
+          throw e;
+      }
+    }
+  }
+  if (command.paths.length > 0) {
+    return files;
+  }
+  const loading = blankLoading(realFolder("."), new Map<string, string>(), onWindows());
+  try loadRest(ref loading, loading.base);
+  const unread = loading.unread;
+  if (unread !== null) {
+    fileError("read", unread);
+    throw new ReadFailed();
+  }
+  return loading.files.filter((file) => !file.isStandard);
+}
+
+// The tokens of the only file of m.
+function readTokens(ref m: Compiler, s: ref u8[]): void throws Limit {
+  m.errorCount = ERROR_READ;
+  try internWords(ref m, s);
+  const module = m.modules[0];
+  module.first = m.first;
+  module.last = try lex(ref m, ref s, module.start, module.end, m.first, 0, 1);
+  m.last = module.last;
+}
+
+// The new text has the same tokens and the same comments, but for commas at the end of a list.
+function isSameProgram(
+  m: Compiler,
+  s: ref readonly u8[],
+  file: Loaded,
+  text: string,
+): boolean throws OutOfMemory | Limit {
+  const other = blankCompiler();
+  other.files = 1;
+  other.internal = m.internal;
+  const t: own u8[] = try layText(ref other, [withText(file, text)]);
+  roomFor(ref other, t);
+  try readTokens(ref other, ref t);
+  let a: u64 = m.first;
+  let b: u64 = other.first;
+  let halfA: boolean = false; // of a >>, which can be the ends of two lists of types
+  let halfB: boolean = false;
+  while (m.tokens[a].kind !== K_END || other.tokens[b].kind !== K_END) {
+    const one: u64 = m.tokens[a].kind;
+    const two: u64 = other.tokens[b].kind;
+    if ((one === P_SHR || one === P_GT) && (two === P_SHR || two === P_GT)) {
+      halfA = one === P_SHR && !halfA;
+      halfB = two === P_SHR && !halfB;
+      a += halfA ? 0 : 1;
+      b += halfB ? 0 : 1;
+    } else if (
+      one === two
+      && unixLines(pieceOf(s, m.tokens[a].pos, m.tokens[a].len))
+        === unixLines(pieceOf(t, other.tokens[b].pos, other.tokens[b].len))
+    ) {
+      a++;
+      b++;
+    } else if (one !== two && isLastComma(m, a)) {
+      a++;
+    } else if (one !== two && isLastComma(other, b)) {
+      b++;
+    } else {
+      return false;
+    }
+  }
+  return remarksOf(m, file.source) === remarksOf(other, text);
+}
+
+// What the parser finds in the file, with only the errors of syntax.
+function readSyntax(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
+  m.styling = true;
+  try hostFunctions(ref m);
+  m.literalCount = LAST_ERROR;
+  try survey(ref m, s);
+  try parseModules(ref m, s);
+  m.rejections = m.rejections.filter((one) => one.code < 200);
+}
+
+// Every comment of the file, without its spaces.
+function remarksOf(m: Compiler, source: string): string {
+  const f: Styling = { m, source, offset: m.modules[0].start, told: 0, kept: [], half: false };
+  const parts: string[] = [];
+  for (let token: u64 = m.first; token <= m.last; token++) {
+    for (const one of remarksBefore(f, token)) {
+      parts.push(withoutSpace(one.text));
+    }
+  }
+  return parts.join("");
+}
+
+function isLastComma(m: Compiler, token: u64): boolean {
+  const next: u64 = m.tokens[token].kind === P_COMMA ? m.tokens[token + 1].kind : 0;
+  return next === P_RPAREN || next === P_RBRACKET || next === P_RBRACE || next === P_GT;
+}
+
+function withoutSpace(text: string): string {
+  const parts: string[] = [];
+  let from: usize = 0;
+  for (let i: usize = 0; i < text.length; i++) {
+    if (text[i] <= 32) {
+      if (i > from) {
+        parts.push(text.slice(from, i));
+      }
+      from = i + 1;
+    }
+  }
+  parts.push(text.slice(from, text.length));
+  return parts.join("");
+}
+
+// The text of a file in the style, or null after telling the errors of syntax that it has. A comment
+// in an odd place can move, and then go to a better one: the style is what does not change any more.
+function styled(
+  file: Loaded,
+  internal: boolean,
+  packed: boolean,
+): string | null throws OutOfMemory | Limit uses io.out, io.err {
+  const first = try rewritten(file, internal, false);
+  if (first === null) {
+    return null;
+  }
+  let text: string = first;
+  for (let i: usize = 0; i < MOST_STYLES; i++) {
+    const next = try rewritten(withText(file, text), internal, false);
+    if (next === text) {
+      const small = packed ? try rewritten(withText(file, text), internal, true) : text;
+      if (
+        small !== null
+        && (!packed || try rewritten(withText(file, small), internal, false) === text)
+      ) {
+        return small;
+      }
+      break;
+    }
+    text = next ?? "";
+  }
+  reportLimit(LIMIT_STYLE); // should not happen: a file is never damaged in silence
+  throw new Limit();
+}
+
+const MOST_STYLES: usize = 8;
+
+function withText(file: Loaded, source: string): Loaded {
+  return { path: file.path, place: MISSING, source, links: [], isStandard: false };
+}
+
+function rewritten(
+  file: Loaded,
+  internal: boolean,
+  packed: boolean,
+): string | null throws OutOfMemory | Limit uses io.out, io.err {
+  const m = blankCompiler();
+  m.files = 1;
+  m.internal = internal;
+  const s: own u8[] = try layText(ref m, [file]);
+  roomFor(ref m, s);
+  try {
+    try readTokens(ref m, ref s);
+    try readSyntax(ref m, s);
+    if (m.rejections.length === 0) {
+      m.token = m.first;
+      m.failed = false;
+      const f: Styling = {
+        m,
+        source: file.source,
+        offset: m.modules[0].start,
+        told: 0,
+        kept: [],
+        half: false,
+      };
+      const text = writeAllPieces(try filePiece(ref f), packed);
+      if (!try isSameProgram(m, s, file, text)) {
+        m.limit = LIMIT_STYLE;
+        throw new Limit();
+      }
+      return text;
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        keepRejection(ref m);
+        break;
+      case "Limit":
+        reportLimit(m.limit);
+        throw e;
+      case "OutOfMemory":
+        throw e;
+    }
+  }
+  try reportAll(ref m, s, false);
+  return null;
+}
+
+// Returns the exit code: 1 if a file has errors or, with --check, another style.
+export function style(
+  command: StyleCommand,
+): u64 throws OutOfMemory uses io.out, io.err, fs.read, fs.write {
+  let code: u64 = 0;
+  try {
+    for (const file of try filesToStyle(command)) {
+      const text = try styled(file, command.internal, command.packs);
+      if (text === null) {
+        code = 1;
+      } else if (command.packs) {
+        writeOutput(text);
+      } else if (text !== file.source) {
+        if (command.checks) {
+          code = 1;
+        } else if (!saves(file.path, text, file.source)) {
+          return 2;
+        }
+        writeOutput(`${file.path}\n`);
+      }
+    }
+    return code;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return 2;
+      case "Limit":
+        return 3;
+      case "OutOfMemory":
+        throw e;
+    }
+  }
+}

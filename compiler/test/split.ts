@@ -428,6 +428,10 @@ async function declared(text: string, at: string): Promise<Declaration[] | null>
   write(at, [{ path: "main.ty", text }]);
   const result = await start([compiler, "signatures", "main.ty"], at);
   if (result.exit !== 0) return null;
+  // Sem isto, uma saída perdida pelo sistema apareceria depois, como um erro da divisão.
+  const told = new Set(Array.from(result.stdout.matchAll(/^main\.ty:(\d+):1: /gm), (one) => Number(one[1])));
+  const missing = declarationsOf(text)!.filter((one) => one.kind === "function" && one.column === 0 && !told.has(one.line));
+  if (missing.length > 0 || !result.stdout.endsWith("\n")) throw new Error(`signatures não listou ${missing.map((one) => one.name).join(", ")}: ${JSON.stringify(result)}\n${text}`);
   const lines = text.split("\n");
   for (const [, line, signature] of result.stdout.matchAll(/^main\.ty:(\d+):1: ((?!\().*)$/gm)) {
     const first = Number(line) - 1;

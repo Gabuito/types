@@ -22,7 +22,16 @@ const SET_PIPE: u64 = 48; // SetNamedPipeHandleState
 const END_JOB: u64 = 49; // TerminateJobObject
 const RESUME: u64 = 50; // ResumeThread
 
-const LONGEST: usize = 32767; // units of UTF-16 in the line of a process
+const LONGEST: usize = 32767; // units of UTF-16 in the line of a process, with the 0 that ends it
+
+// How many there are before the 0 that ends a text.
+function unitsIn(wide: u8[]): usize {
+  let units: usize = 0;
+  while (wide[units * 2] !== 0 || wide[units * 2 + 1] !== 0) {
+    units++;
+  }
+  return units;
+}
 
 // Only the ends of the pipes that the program uses go to it: 0 is what it reads, 3 and 5 are what
 // it writes.
@@ -256,7 +265,7 @@ export function begin(order: Order): Running {
   }
   const line = wideOf(words.join(" "));
   const folder = wideOf(order.directory ?? "");
-  if (line === null || folder === null || wideOf(order.program) === null || line.length / 2 > LONGEST) {
+  if (line === null || folder === null || wideOf(order.program) === null || unitsIn(line) >= LONGEST) {
     running.result = INVALID_PATH;
     return running;
   }

@@ -96,13 +96,19 @@ function currentFolder(): string {
   return failed(size) || size === 0 ? "" : textAt(bytes, 0, usize(size) - 1);
 }
 
-// The path of the program, which no longer depends on the current folder, or "" with a failure.
-function find(program: string, ref failure: u64[]): string {
+// The path of the program, or "" with a failure. It does not depend on the current folder if the
+// program starts in another.
+function find(program: string, isMoving: boolean, ref failure: u64[]): string {
   if (program.startsWith("/")) {
     return program;
   }
   if (program.includes("/")) {
-    return `${currentFolder()}/${program}`;
+    const here = currentFolder();
+    if (here.startsWith("/")) {
+      return `${here}/${program}`;
+    }
+    failure[0] = NOT_FOUND; // the folder was removed, or its path is too long for the system
+    return isMoving ? "" : program;
   }
   failure[0] = NOT_FOUND;
   for (const folder of (variable("PATH") ?? "/usr/local/bin:/usr/bin:/bin").split(":")) {
@@ -137,22 +143,23 @@ function defaultFor(signal: u64): void {
   #call(CALL_SIGNAL_ACTION, signal, addressOf(action), 0, 8, 0, 0);
 }
 
-// Becomes the program. If that fails, tells why.
+// Becomes the program. If that fails, tells why. Its ends of the pipes are out of the way of 0, 1
+// and 2, so this needs no more files than those.
 function become(pipes: u8[], path: string, args: Arguments, directory: string | null, mask: u8[]): void {
   defaultFor(SIGNAL_PIPE); // this program ignores it
   #call(CALL_SIGNAL_MASK, 2, addressOf(mask), 0, 8, 0, 0);
-  const files: u64[] = [];
-  for (const file of [readEnd(pipes, 0), writeEnd(pipes, 1), writeEnd(pipes, 2), writeEnd(pipes, 3)]) {
-    files.push(#call(CALL_FILE_CONTROL, file, 1030, 3, 0, 0, 0)); // F_DUPFD_CLOEXEC: out of the way of 0, 1 and 2
-  }
+  let result: u64 = 0;
   for (let i: usize = 0; i < 3; i++) {
-    #call(CALL_COPY_TO, files[i], u64(i), 0, 0, 0, 0);
+    const copied = ask(CALL_COPY_TO, i === 0 ? readEnd(pipes, 0) : writeEnd(pipes, i), u64(i), 0);
+    result = failed(copied) ? copied : result;
   }
-  let result: u64 = directory === null ? 0 : askPath(CALL_ENTER, directory, 0, 0);
+  if (!failed(result) && directory !== null) {
+    result = askPath(CALL_ENTER, directory, 0, 0);
+  }
   if (!failed(result)) {
     result = askPath(CALL_EXECUTE, path, addressOf(args.list), #environment());
   }
-  tell(files[3], NOT_STARTED, result);
+  tell(writeEnd(pipes, 3), NOT_STARTED, result);
   leave();
 }
 
@@ -366,7 +373,7 @@ export function step(ref r: Running, wait: u64): boolean {
 export function begin(order: Order): Running {
   const running = newRunning(order);
   const failure: u64[] = [0];
-  const path = find(order.program, ref failure);
+  const path = find(order.program, order.directory !== null, ref failure);
   if (path === "") {
     running.result = failure[0];
     return running;
@@ -379,6 +386,19 @@ export function begin(order: Order): Running {
     if (failed(result)) {
       running.result = result;
       return running;
+    }
+  }
+  const theirs: usize[] = [0, 3, 5, 7]; // the ends of the program
+  for (const place of theirs) {
+    const file = word32(pipes, place * 4);
+    if (file < 3) { // this program closed its own input or outputs
+      const other = ask(CALL_FILE_CONTROL, file, 1030, 3); // F_DUPFD_CLOEXEC
+      if (failed(other)) {
+        running.result = other;
+        return running;
+      }
+      closeHandle(file);
+      put32(ref pipes, place * 4, other);
     }
   }
   const self: u64 = #call(CALL_PROCESS, 0, 0, 0, 0, 0, 0);
@@ -399,7 +419,6 @@ export function begin(order: Order): Running {
     return running;
   }
   running.handles.push(helper);
-  const theirs: usize[] = [0, 3, 5, 7]; // the ends of the program
   for (const place of theirs) {
     closeEnd(ref pipes, place);
   }

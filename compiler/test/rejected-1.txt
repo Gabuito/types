@@ -128,7 +128,7 @@ function f(): void { const s: string = §null; }
 --- found `null`, expected `string`
 === T0302 texto mais número
 function f(): void { const s: string = "a" §+ 1; }
---- found `string` and a number, expected the same type on both sides
+--- found `string` and a number, expected the same type on both sides: write the number in a text, as in `${x}`
 === T0302 texto de dois bytes em u8
 function f(): void { const c: u8 = §"ab"; }
 --- found `string`, expected `u8`
@@ -184,10 +184,10 @@ function f(a: u8 | null): void { if (a !== null) { if (a §=== null) { } } }
 --- this is `u8` here, so comparing it with `null` does nothing
 === T0302 comparar tipos diferentes
 function f(a: u8): boolean { return a §=== "ab"; }
---- found `u8` and `string`, expected the same type on both sides
+--- found `u8` and `string`, expected the same type on both sides: nothing converts by itself, so write the number in a text, as in `${x}`
 === T0302 número com texto
 function f(): boolean { return 1 §=== "1"; }
---- found `string` and a number, expected the same type on both sides
+--- found `string` and a number, expected the same type on both sides: write the number in a text, as in `${x}`
 === T0302 comparar vetores diferentes
 function f(a: u8[], b: u16[]): boolean { return a §=== b; }
 --- found `u8[]` and `u16[]`, expected the same type on both sides
@@ -223,7 +223,7 @@ function f(): void { const s: string = §[]; }
 --- found an array, expected `string`
 === T0302 elemento de outro tipo
 function f(a: u8, b: u16): void { const v = [a, §b]; }
---- found `u16`, expected `u8`
+--- found `u16`, expected `u8`: nothing converts by itself, so call `u8` with the value
 === T0102 parse de string
 function f(s: string): void { const v = parse<§string>(s); }
 --- found `string`, expected a type of number or `boolean`
@@ -232,7 +232,7 @@ function f(s: string): void { const v = §parse<boolean>(s); }
 --- `parse` gives numbers, not `boolean`
 === T0302 Math.sqrt de inteiro
 function f(a: u32): void { const v = Math.sqrt(§a); }
---- found `u32`, expected `f64`
+--- found `u32`, expected `f64`: nothing converts by itself, so call `f64` with the value
 === T0302 Math.min de tipos diferentes, com correção
 function f(a: u32, b: u8): void { const v = Math.§min(a, b); }
 --- found `u32` and `u8`, expected the same type on both sides
@@ -562,7 +562,7 @@ function f(a: u32): u32 throws Overflow { return try checked(a + §try g(a)); }
 --- `g` does not throw, so it needs no `try`
 === T0302 tipo de checked
 function f(a: u32): u8 throws Overflow { return §try checked(a + 1); }
---- found `u32`, expected `u8`
+--- found `u32`, expected `u8`: nothing converts by itself, so call `u8` with the value
 === ok checked
 class DivisionByZero extends Error {}
 function f(a: u32, b: i32): u32 throws DivisionByZero { return try checked(a / a); }

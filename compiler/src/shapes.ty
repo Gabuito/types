@@ -1,0 +1,1166 @@
+import {
+  LAST_ERROR,
+  MAX_DIGITS,
+  MAX_FIXES,
+  MAX_LABELS,
+  MAX_TEMPLATE,
+  MAX_TEMPS,
+  NONE,
+} from "./defs.ty";
+import { BIG_SIZE } from "./lexer.ty";
+import { Module, Pending } from "./modules.ty";
+import { Rejection } from "./recover.ty";
+import { Mend } from "./repair.ty";
+import { Test } from "./test.ty";
+
+// ================================================================ shapes of the data
+// Each interface has a function that makes an empty one, whose fields are filled in later.
+
+// What the symbol, function or field of a node is.
+export type Target = Symbol | Func | Field;
+
+// What else the node needs, by its kind.
+export type Detail = Call | Walk | Place | TypeList;
+
+// The variables of S_EACH.
+export interface Walk {
+  readonly is: "walk";
+  array: Symbol;
+  index: Symbol;
+  value: Symbol;
+}
+
+export function symbolOf(n: Node): Symbol | null {
+  const target = n.target;
+  return target !== null && target.is === "symbol" ? target : null;
+}
+
+export function calleeOf(n: Node): Func | null {
+  const target = n.target;
+  return target !== null && target.is === "function" ? target : null;
+}
+
+export function fieldOf(n: Node): Field | null {
+  const target = n.target;
+  return target !== null && target.is === "field" ? target : null;
+}
+
+export function callOf(n: Node): Call | null {
+  const detail = n.detail;
+  return detail !== null && detail.is === "call" ? detail : null;
+}
+
+export function walkOf(n: Node): Walk | null {
+  const detail = n.detail;
+  return detail !== null && detail.is === "walk" ? detail : null;
+}
+
+export function placesOf(n: Node): Place | null {
+  const detail = n.detail;
+  return detail !== null && detail.is === "place" ? detail : null;
+}
+
+export function typesOf(n: Node): TypeList | null {
+  const detail = n.detail;
+  return detail !== null && detail.is === "types" ? detail : null;
+}
+
+// A token.
+export interface Token {
+  kind: u64;
+  at: u64; // file, line and column: see modules.ty
+  pos: u64; // offset in s
+  len: u64;
+  flag: u64; // integer: 1 = does not fit in 64 bits; string: its first byte
+  value: u64; // integer, f64 bits, name number, or offset of the text of a string
+  f64: u64; // integer read as f64; string: length; name: the number of the word that is written there
+}
+
+export function blankToken(): Token {
+  return { kind: 0, at: 0, pos: 0, len: 0, flag: 0, value: 0, f64: 0 };
+}
+
+// A node of the syntax tree. What each field holds depends on the kind: see defs.ty. The checker
+// may turn a node into another one, in its place.
+export interface Node {
+  kind: u64; // one of E_... or S_...
+  type: u64; // of an expression, once it is checked
+  at: u64; // position, like that of a token
+  first: Node | null;
+  second: Node | null;
+  mark: u64;
+  third: Node | null;
+  note: u64;
+  body: Node | null;
+  extra: u64;
+  target: Target | null; // symbol, function or field that it uses
+  next: Node | null; // in a list
+  value: u64; // name, number, or offset of a text
+  op: u64;
+  detail: Detail | null;
+  flag: u64;
+  mask: u64; // own variables to release where paths meet; of a call, the position of its `try`
+}
+
+export function blankNode(): Node {
+  return {
+    kind: 0,
+    type: 0,
+    at: 0,
+    first: null,
+    second: null,
+    mark: 0,
+    third: null,
+    note: 0,
+    body: null,
+    extra: 0,
+    target: null,
+    next: null,
+    value: 0,
+    op: 0,
+    detail: null,
+    flag: 0,
+    mask: 0,
+  };
+}
+
+// A function.
+export interface Func {
+  readonly is: "function";
+  name: u64;
+  next: Func | null;
+  at: u64;
+  isExport: boolean;
+  isRaw: boolean;
+  result: u64;
+  count: u64; // number of parameters
+  params: Symbol | null; // first parameter symbol, linked by next
+  hasThrows: boolean;
+  hasUses: boolean;
+  throwsDeclared: u64; // masks of errors
+  throwsMask: u64;
+  usesDeclared: u64; // masks of effects
+  usesMask: u64;
+  exits: u64; // main: accepted exit codes, one bit each, in two words
+  exits2: u64;
+  body: Node | null;
+  scope: Symbol | null; // last parameter symbol, for lookups
+  calls: Call | null; // list of calls
+  symbols: Symbol | null; // every symbol, linked by next
+  address: u64; // offset of its code
+  frame: u64; // bytes of the stack that it takes, besides its return address
+  constant: u64; // and of the object that is its value, when it captures nothing
+  length: u64; // raw: size of its code
+  token: u64; // raw: first token of the body
+  resultReg: u64;
+  hostError: u64; // host function: the error it throws, or 0
+  extended: boolean; // raw: the result is known to be zero-extended
+  library: boolean; // part of the library
+  wanted: boolean; // library: the program reaches it
+  misuses: boolean; // library: it can say that its arguments are wrong
+  imports: u64; // library: the functions of Windows that it calls by itself, one bit each
+  first: u64; // first token, and the one after the type of the result
+  last: u64;
+  managed: boolean; // its body needs managed memory
+  kind: u64; // 0 = declared in the program
+  parent: Func | null; // literal: the function where it is written
+  parameters: TypeList | null; // generic: its type parameters
+  arguments: TypeList | null; // made from a generic function: that one, and the types
+  template: Func | null;
+  instances: Func | null; // generic: list of those made from it, linked by this same field
+  isAbstract: boolean; // with type parameters, so there is no code for it
+  errors: TypeList | null; // type parameters after throws and after uses
+  effects: TypeList | null;
+  passes: u64; // the bits (TypeRecord.bit) of the type parameters whose errors and effects are also its own
+  captures: Capture | null; // literal: variables from outside
+  short: boolean; // literal: its body is an expression
+  closure: u64; // literal: type of the object with its captured variables
+  self: Symbol | null; // literal: symbol that holds that object
+  node: Node | null; // literal: its node
+  nest: Func | null; // next literal inside the same function, for the rule of ref parameters
+  literals: boolean; // there are literals of function in it
+  ready: boolean; // throws was already turned into a mask
+  value: boolean; // kept as a value somewhere
+  type: u64; // type of those values, or 0
+  isDefault: boolean; // literal: its result is i32 if it only returns numbers without a type
+  thrown: Node | null; // names after throws
+  checked: boolean; // its body was checked, or is being checked
+  sound: boolean; // the checker reached the end of its body
+  failed: boolean; // something in it has an error, so it may do more than what is known
+  vague: boolean; // its throws or uses have an error, so nobody knows what they declare
+  unsure: boolean; // the same as failed, because of what it calls
+  finished: boolean; // it was, to the end
+  followed: boolean; // checkLater went through what it calls
+  test: u64; // test: its first token, or 0
+  after: u64; // and the one after its effects
+  listsUses: boolean; // it has uses
+}
+
+export function blankFunc(): Func {
+  return {
+    is: "function",
+    name: 0,
+    next: null,
+    at: 0,
+    isExport: false,
+    isRaw: false,
+    result: 0,
+    count: 0,
+    params: null,
+    hasThrows: false,
+    hasUses: false,
+    throwsDeclared: 0,
+    throwsMask: 0,
+    usesDeclared: 0,
+    usesMask: 0,
+    exits: 0,
+    exits2: 0,
+    body: null,
+    scope: null,
+    calls: null,
+    symbols: null,
+    address: 0,
+    frame: 0,
+    constant: 0,
+    length: 0,
+    token: 0,
+    resultReg: 0,
+    hostError: 0,
+    extended: false,
+    library: false,
+    wanted: false,
+    misuses: false,
+    imports: 0,
+    first: 0,
+    last: 0,
+    managed: false,
+    kind: 0,
+    parent: null,
+    parameters: null,
+    arguments: null,
+    template: null,
+    instances: null,
+    isAbstract: false,
+    errors: null,
+    effects: null,
+    passes: 0,
+    captures: null,
+    short: false,
+    closure: 0,
+    self: null,
+    node: null,
+    nest: null,
+    literals: false,
+    ready: false,
+    value: false,
+    type: 0,
+    isDefault: false,
+    thrown: null,
+    checked: false,
+    sound: false,
+    failed: false,
+    vague: false,
+    unsure: false,
+    finished: false,
+    followed: false,
+    test: 0,
+    after: 0,
+    listsUses: false,
+  };
+}
+
+// A symbol.
+export interface Symbol {
+  readonly is: "symbol";
+  name: u64;
+  kind: u64;
+  type: u64;
+  constant: u64; // 1 = cannot be assigned, and CONST_PARAMETER because it is an array parameter
+  weight: u64; // estimated uses, for register allocation
+  previous: Symbol | null; // previous symbol in scope
+  next: Symbol | null; // next symbol of the same function
+  bit: u64; // own variables: number inside the function
+  reg: u64; // register, or NONE when in the frame
+  slot: u64; // displacement from the top of the frame
+  node: Node | null; // constant: its literal
+  func: Func | null; // function: its record
+  token: u64; // parameter: its first token
+  error: u64; // error: its number
+  fact: u64; // variable that may be null: its number in the sets of facts, or 0
+  shield: u64; // how many levels can be changed through it, plus 1; 0 = all
+  marked: boolean; // parameter declared with ref before its name
+  at: u64; // where it is declared, or 0 if it is predefined
+  outer: Symbol | null; // variable with the same name that this one hides, or null
+  order: u64; // how many variables are in scope, with this one
+  source: Node | null; // the read-only value stored in it that gave this limit, or null
+  value: Node | null; // hidden variable: the expression it stands for, or null
+  owner: Func | null; // function that has it
+  marks: u64; // 1 = some literal uses it, 2 = it is assigned after its declaration
+  box: Symbol | null; // with both: the variable that holds its box
+  caught: boolean; // the name of a catch
+  broken: boolean; // an error hides what it is, so nothing is told about its uses
+}
+
+export function blankSymbol(): Symbol {
+  return {
+    is: "symbol",
+    name: 0,
+    kind: 0,
+    type: 0,
+    constant: 0,
+    weight: 0,
+    previous: null,
+    next: null,
+    bit: NONE,
+    reg: 0,
+    slot: 0,
+    node: null,
+    func: null,
+    token: 0,
+    error: 0,
+    fact: 0,
+    shield: 0,
+    marked: false,
+    at: 0,
+    outer: null,
+    order: 0,
+    source: null,
+    value: null,
+    owner: null,
+    marks: 0,
+    box: null,
+    caught: false,
+    broken: false,
+  };
+}
+
+// A name.
+export interface Name {
+  pos: u64;
+  len: u64;
+  same: u64; // another name with the same hash, or 0
+  symbol: Symbol | null; // global with this name: function, constant or error
+  type: u64; // interface with this name, declared or not
+  local: Symbol | null; // variable with this name in the current scope, or null
+  literal: u64; // value of this text in the types of literals, or 0
+  base: u64; // name of a module: the number of its text. 0 = this is it
+  module: u64; // where it is declared, if so
+  declared: u64; // token of its declaration as a type, until the parser reads it
+  generic: boolean; // the file declares a generic function with this name
+}
+
+export function blankName(): Name {
+  return {
+    pos: 0,
+    len: 0,
+    same: 0,
+    symbol: null,
+    type: 0,
+    local: null,
+    literal: 0,
+    base: 0,
+    module: 0,
+    declared: 0,
+    generic: false,
+  };
+}
+
+// A type that is a multiple of TY_MANAGED.
+export interface TypeRecord {
+  kind: u64;
+  fields: Field | null; // interface: its fields, in the order of the source
+  element: u64; // array
+  isReadonly: boolean;
+  name: u64;
+  at: u64; // where its name first appears
+  declared: boolean;
+  traced: u64; // how many fields may be references, which come first in memory
+  count: u64;
+  reached: u64; // the last value of m.reach when it was reached
+  first: u64; // case written inside a union: its first token, and the one after it
+  last: u64;
+  cases: Case | null; // union or literals: list of cases, and count of them
+  tag: u64; // union: name of the field that tells the cases apart
+  unions: TypeList | null; // interface: list of the unions that have it as a case
+  func: Func | null; // function: its record, with parameters, result, errors and effects
+  template: u64; // made from a generic type: that type, and the arguments
+  arguments: TypeList | null;
+  parameters: TypeList | null; // generic: list of its parameters, and how many
+  arity: u64;
+  bit: u64; // parameter that stands for errors or effects: its bit in Func.passes
+  limit: u64; // parameter: one of LIMITED_...
+  depth: u64; // levels of types inside
+  waits: u64; // made before the generic type was read: next in the list of those
+  values: u64; // collection: type of the values, or 0 in a Set
+  inner: u64; // literals with a name or union: the type without a name with all of its texts
+  alias: u64; // generic type that is only another name: what it stands for
+  open: u64; // 1 = it has type parameters inside, HOLE and CITES: see generic.ty
+  closure: boolean; // a function with what it captured
+  broken: boolean; // its declaration has an error, so nothing is told about its uses
+}
+
+export function blankTypeRecord(): TypeRecord {
+  return {
+    kind: 0,
+    fields: null,
+    element: 0,
+    isReadonly: false,
+    name: 0,
+    at: 0,
+    declared: false,
+    traced: 0,
+    count: 0,
+    reached: 0,
+    first: 0,
+    last: 0,
+    cases: null,
+    tag: 0,
+    unions: null,
+    func: null,
+    template: 0,
+    arguments: null,
+    parameters: null,
+    arity: 0,
+    bit: 0,
+    limit: 0,
+    depth: 0,
+    waits: 0,
+    values: 0,
+    inner: 0,
+    alias: 0,
+    open: 0,
+    closure: false,
+    broken: false,
+  };
+}
+
+// A list of types being made.
+export interface TypeListEnds {
+  first: TypeList | null;
+  last: TypeList | null;
+}
+
+export function blankTypeListEnds(): TypeListEnds {
+  return { first: null, last: null };
+}
+
+// A name that the parser can see from where it is.
+export interface Visible {
+  next: Visible | null;
+  name: u64;
+}
+
+export function blankVisible(): Visible {
+  return { next: null, name: 0 };
+}
+
+// A list of types.
+export interface TypeList {
+  readonly is: "types";
+  next: TypeList | null;
+  type: u64;
+  at: u64;
+}
+
+export function blankTypeList(): TypeList {
+  return { is: "types", next: null, type: 0, at: 0 };
+}
+
+// A name that stands for a type for some time.
+export interface Binding {
+  next: Binding | null;
+  name: u64;
+  type: u64;
+  before: u64; // the entry of the name before that
+  declared: u64;
+}
+
+export function blankBinding(): Binding {
+  return { next: null, name: 0, type: 0, before: 0, declared: 0 };
+}
+
+// A field of an interface.
+export interface Field {
+  readonly is: "field";
+  name: u64;
+  type: u64;
+  isReadonly: boolean;
+  next: Field | null;
+  offset: u64;
+  at: u64;
+  optional: boolean; // declared with ?
+}
+
+export function blankField(): Field {
+  return {
+    is: "field",
+    name: 0,
+    type: 0,
+    isReadonly: false,
+    next: null,
+    offset: 0,
+    at: 0,
+    optional: false,
+  };
+}
+
+// A case.
+export interface Case {
+  next: Case | null;
+  name: u64; // its text, as a name
+  type: u64; // union: the interface
+  at: u64;
+}
+
+export function blankCase(): Case {
+  return { next: null, name: 0, type: 0, at: 0 };
+}
+
+// Where a field is in a case, when cases have it in different places.
+export interface Place {
+  readonly is: "place";
+  next: Place | null;
+  name: u64;
+  offset: u64;
+}
+
+export function blankPlace(): Place {
+  return { is: "place", next: null, name: 0, offset: 0 };
+}
+
+// One call, for the deduction of throws and uses.
+export interface Call {
+  readonly is: "call";
+  next: Call | null;
+  func: Func | null;
+  caught: u64;
+  holds: boolean; // only makes a value of it
+  block: u64; // number of the innermost try around it, or 0
+  at: u64; // where a function is given to a type, or 0
+  given: Given | null; // functions given to a parameter that passes on errors and effects
+  maps: boolean; // what the function passes on is of the functions given, and not of the caller
+}
+
+export function blankCall(): Call {
+  return {
+    is: "call",
+    next: null,
+    func: null,
+    caught: 0,
+    holds: false,
+    block: 0,
+    at: 0,
+    given: null,
+    maps: false,
+  };
+}
+
+// A function given to a parameter whose type passes on its errors or effects.
+export interface Given {
+  next: Given | null;
+  func: Func | null;
+  promised: Func | null; // the function type in the parameter, which says what passes
+}
+
+export function blankGiven(): Given {
+  return { next: null, func: null, promised: null };
+}
+
+// Part of a set of facts: two halves, or 64 facts.
+export interface Facts {
+  first: Facts | null;
+  second: Facts | null;
+  bits: u64;
+}
+
+export function blankFacts(): Facts {
+  return { first: null, second: null, bits: 0 };
+}
+
+// Facts of the paths that meet at one point.
+export interface FactJoin {
+  any: boolean;
+  facts: Facts | null;
+}
+
+export function blankFactJoin(): FactJoin {
+  return { any: false, facts: null };
+}
+
+// A value that goes to a variable, or a place that is changed, for the rule of ref parameters.
+export interface Flow {
+  next: Flow | null;
+  kind: u64;
+  node: Node | null; // the value, or what is changed
+  symbol: Symbol | null; // the variable
+  func: Func | null;
+  place: Node | null; // or the object or array where the value is stored
+  types: TypeList | null; // of a change: the types that the object may have there
+}
+
+export function blankFlow(): Flow {
+  return { next: null, kind: 0, node: null, symbol: null, func: null, place: null, types: null };
+}
+
+// A variable from outside that a literal uses.
+export interface Capture {
+  next: Capture | null;
+  symbol: Symbol | null;
+  field: Field | null;
+  altered: boolean; // the literal changes it, or something reached from it
+}
+
+export function blankCapture(): Capture {
+  return { next: null, symbol: null, field: null, altered: false };
+}
+
+// A type argument whose limit is still to be compared.
+export interface LimitCheck {
+  next: LimitCheck | null;
+  parameter: TypeRecord | null;
+  type: u64;
+  at: u64;
+  parameters: TypeList | null; // all of them, and their types, when a limit may cite others
+  list: TypeList | null;
+}
+
+export function blankLimitCheck(): LimitCheck {
+  return { next: null, parameter: null, type: 0, at: 0, parameters: null, list: null };
+}
+
+export interface ScanName {
+  outer: ScanName | null;
+  name: u64;
+  depth: u64;
+  symbol: Symbol | null;
+  node: Node | null;
+}
+
+export function blankScanName(): ScanName {
+  return { outer: null, name: 0, depth: 0, symbol: null, node: null };
+}
+
+// A function used where a type promises its errors and effects.
+export interface Demand {
+  next: Demand | null;
+  found: u64;
+  wanted: u64;
+  at: u64;
+  part: boolean; // only of what the type does not pass on
+  func: Func | null; // where it is
+}
+
+export function blankDemand(): Demand {
+  return { next: null, found: 0, wanted: 0, at: 0, part: false, func: null };
+}
+
+// States that meet at one point.
+export interface Join {
+  any: u64;
+  used: u64; // consumed on some path
+  freed: u64;
+  all: u64; // consumed on every path
+  trail: Trail | null;
+  hit: u64; // 1 when some `break` comes here
+  open: Open[]; // the paths that come here with files open for writing
+  order: u64; // joins and scopes are numbered as they are made
+  bits: u64; // own variables with this number or a higher one end before it
+}
+
+// A path that comes to a join, or an error that goes to a catch, with files open for writing: if
+// it is the compiler that closes them there, what they still had to write could be lost in silence.
+export interface Open {
+  readonly files: u64; // one bit for each variable, as in Join.used
+  readonly at: u64; // what leads there
+  readonly errors: u64;
+  readonly loose: boolean; // there is one that is not in a variable yet
+}
+
+export function blankJoin(): Join {
+  return { any: 0, used: 0, freed: 0, all: 0, trail: null, hit: 0, open: [], order: 0, bits: 0 };
+}
+
+// Where an own variable was consumed, or where two paths meet.
+export interface Trail {
+  previous: Trail | null;
+  other: Trail | null; // the other path, or null
+  symbol: Symbol | null;
+  at: u64;
+  freed: boolean;
+  seen: u64; // the last search that came here
+  pending: Trail | null; // links the paths still to search
+}
+
+export function blankTrail(): Trail {
+  return { previous: null, other: null, symbol: null, at: 0, freed: false, seen: 0, pending: null };
+}
+
+// What the calls of a try block can throw.
+export interface ErrorScope {
+  errors: u64;
+  untried: u64; // those of something without `try`, which was told
+  thrown: Join; // the paths that go to the `catch`
+  order: u64;
+}
+
+export function blankErrorScope(): ErrorScope {
+  return { errors: 0, untried: 0, thrown: blankJoin(), order: 0 };
+}
+
+// Address to fill in after all code exists.
+export interface Patch {
+  next: Patch | null;
+  site: u64;
+  func: Func | null; // what is there: a function, an E_STRING or E_ARRAY node, the numbers of the
+  node: Node | null; // errors, or none of them: the table of texts
+  tags: boolean;
+}
+
+export function blankPatch(): Patch {
+  return { next: null, site: 0, func: null, node: null, tags: false };
+}
+
+// Own variables to release, innermost first.
+export interface Owned {
+  previous: Owned | null;
+  symbol: Symbol | null;
+}
+
+export function blankOwned(): Owned {
+  return { previous: null, symbol: null };
+}
+
+// Stub that propagates an error, emitted after the function.
+export interface ThrowStub {
+  next: ThrowStub | null;
+  label: u64;
+  error: u64; // 0 = already in edx
+  chain: Owned | null;
+  inTry: TryBlock | null;
+  at: u64; // what throws, in the code of a test
+}
+
+export function blankThrowStub(): ThrowStub {
+  return { next: null, label: 0, error: 0, chain: null, inTry: null, at: 0 };
+}
+
+// Try block being generated.
+export interface TryBlock {
+  label: u64;
+  chain: Owned | null;
+}
+
+export function blankTryBlock(): TryBlock {
+  return { label: 0, chain: null };
+}
+
+// Stub that reports a defect.
+export interface DefectStub {
+  next: DefectStub | null;
+  label: u64;
+  kind: u64;
+  at: u64;
+}
+
+export function blankDefectStub(): DefectStub {
+  return { next: null, label: 0, kind: 0, at: 0 };
+}
+
+// Target of break and continue.
+export interface Loop {
+  previous: Loop | null;
+  breaks: u64;
+  continues: u64; // 0 for the switch of a catch
+  chain: Owned | null;
+}
+
+export function blankLoop(): Loop {
+  return { previous: null, breaks: 0, continues: 0, chain: null };
+}
+
+// Label of a raw function.
+export interface RawLabel {
+  next: RawLabel | null;
+  name: u64;
+  label: u64;
+  token: u64; // where it first appears
+}
+
+export function blankRawLabel(): RawLabel {
+  return { next: null, name: 0, label: 0, token: 0 };
+}
+
+// What the compiler knows.
+export interface Compiler {
+  token: u64; // the current one
+  tokens: Token[]; // of the program, and then of the library. The one at 0 is not used
+  first: u64; // the first of those being read
+  last: u64; // and the one that ends the last file
+  modules: Module[]; // the files of the program, the main one first
+  files: u64; // how many of them are files: then comes types.json, if there is one
+  module: u64; // the one that the parser is reading
+  allowedEffects: u64; // effects that types.json allows
+  allowedAt: u64; // where it says so, or 0
+  numbers: Map<u64, u64>; // of the names, by the hash of the text
+  names: Name[]; // by their number. There is no name 0
+  textEnd: u64; // end of the decoded strings, in s
+  debug: u64; // 1 = --debug-alloc
+  windows: u64; // 1 = the target
+  rejectCode: u64; // error of the program: its code and position
+  rejectAt: u64;
+  messageLength: u64; // of the text in m.message
+  relatedAt: u64; // another position that explains the error, or 0
+  relatedToo: u64; // and one more, or 0
+  relatedName: u64;
+  limit: u64; // one of LIMIT_...
+  depth: u64;
+  functions: Func | null;
+  lastFunction: Func | null;
+  constants: Symbol | null;
+  errorCount: u64;
+  main: Func | null;
+  func: Func | null; // being checked or generated
+  scope: Symbol | null;
+  scopeMark: Symbol | null;
+  weight: u64;
+  inTry: u64;
+  inLoop: u64;
+  inSwitch: u64;
+  used: u64; // flow: own variables already consumed, one bit each
+  freed: u64; // those consumed by free, to tell the errors apart
+  reached: u64; // 1 if the path can be reached
+  searches: u64; // of where a variable was consumed
+  tryErrors: ErrorScope | null; // where to collect the errors of the try block
+  breaks: Join | null;
+  continues: Join | null;
+  bits: u64;
+  owners: (Symbol | null)[]; // the variable of each bit
+  writing: u64; // the bits of the files open for writing that did not reach the end of their block
+  lent: u64; // those already given to a call that did not start yet, because of its other arguments
+  loose: boolean; // the same, without a variable
+  inside: Node | null; // the checked around what is being followed
+  insideTried: boolean; // there is a `try` before it
+  joins: u64; // how many were made
+  least: u64; // the order of the first of those where some path went, or 0 if it left the function without an error
+  throwsMask: u64; // what may leave the function
+  usesMask: u64;
+  pos: u64; // end of the code
+  file: u64; // offset of the file name object
+  labelCount: u64;
+  fixCount: u64;
+  callFixes: Patch | null;
+  stringFixes: Patch | null;
+  framesAt: u64; // the list of the functions and the size of their frames
+  texts: Map<u64, u64>; // where each literal is in the image: from its place in s and length
+  rawLabels: RawLabel | null;
+  chain: Owned | null; // own variables of the current scopes
+  loop: Loop | null;
+  genTry: TryBlock | null;
+  throwStubs: ThrowStub | null;
+  defectStubs: DefectStub | null;
+  slots: u64;
+  frame: u64; // size in bytes
+  outgoing: u64;
+  tempsUsed: u64;
+  tempsMade: u64;
+  returns: u64;
+  intRegs: u64;
+  floatRegs: u64;
+  operand: u64; // operand of the next instruction: its kind, below
+  base: u64; // its register
+  offset: u64; // displacement, 32 bits
+  index: u64;
+  scale: u64;
+  immediate: u64;
+  held: Symbol | null; // the variable that rax or xmm0 also holds,
+  heldAt: u64; // if the code ends here
+  inLibrary: boolean; // reading it
+  internal: boolean; // --internal: the program is this compiler, which uses functions of the library
+  loaded: boolean; // it was read
+  factTop: u64; // half of the leaves of a set of facts
+  managed: boolean; // the program needs managed memory
+  facts: Facts | null; // variables known not to be null here
+  factCount: u64;
+  alive: boolean; // the path can be reached, for the checker
+  yes: Facts | null; // facts after the last expression checked, when it is true
+  no: Facts | null; // and when it is false
+  breakFacts: FactJoin | null;
+  continueFacts: FactJoin | null;
+  shields: Flow | null; // list of values and changes, for the rule of ref parameters
+  templates: u64; // how many are open
+  managedAt: u64; // offset of the managed part of the runtime
+  checked: boolean; // generating the inside of checked
+  codeEnd: u64; // size of the text. The constants of the program start in the next page
+  readOnlyAt: u64;
+  powersAt: u64; // offset of the powers of ten, or 0
+  imports: u64; // the functions of Windows that the program uses, one bit each
+  repair: u64; // how to correct the error, one of REPAIR_...
+  repairRemove: u64; // how many bytes the correction takes away
+  repairAt: u64; // where it is, or 0 = at the error
+  related: u64; // what happened at the other position
+  trail: Trail | null; // flow: where the own variables of this path were consumed
+  height: u64; // of the expression that the parser is reading
+  limiting: Node | null; // name that gave the last result of levels
+  reach: u64; // how many times the types that others reach were marked
+  literalCount: u64; // the last value given to a text in types of literals
+  skipped: boolean; // after half of a >>, when looking ahead
+  half: boolean; // the same for the parser
+  bindings: Binding | null; // names that stand for type parameters
+  waiting: u64; // types made from generic ones, still without fields
+  limits: LimitCheck | null; // type arguments to compare with their limits
+  complete: u64; // 1 = every declaration was read
+  placed: u64; // how many types already have their fields in place
+  parsing: Func | null; // function whose body is being read
+  start: u64; // first token of the expression being read
+  mostCases: u64; // of a union or type of literals
+  scan: ScanName | null; // variables in scope, while looking for those that literals use
+  demands: Demand | null; // functions whose errors and effects a type limits
+  boxes: TypeList | null; // types of the boxes
+  said: u64[] | null; // names written in the text being made, if they are to be kept
+  alike: Set<u64>; // those of the message that tell their files, because two have the same text
+  sayEnd: u64; // where the text of a type is cut
+  styling: boolean; // only the syntax of one file matters
+  signatures: boolean; // find what literals change
+  tracing: boolean; // keep where each function is named
+  mentions: Map<u64, boolean>; // those positions, and if it is there as a value
+  repairName: u64; // of the function to call in the correction
+  mend: Mend | null; // the correction, if repair is REPAIR_MEND
+  hole: u64; // type of what a call still has to find
+  instances: u64; // how many functions were made from generic ones
+  sameErrors: boolean; // two errors have the same name, in different files
+  errorNames: u64[]; // by the number of the error
+  block: u64; // number of the innermost try around what is being checked, or 0
+  blockCount: u64;
+  passed: u64; // exports of names from other modules, in all of them
+  blockThrown: u64; // what it throws, without what its calls do
+  thrownHere: u64; // flow: all that leaves the function until here
+  tests: Test[]; // of the program
+  testing: boolean; // the program is what runs them
+  needsMain: boolean;
+  throwsAt: u64; // what is being generated, if it can throw
+  catches: u64; // name of a catch that some case uses, or 0
+  caughtType: u64; // union of all the errors, if so
+  allowed: Node | null; // the use of that name that is being checked, which is a correct one
+  thrown: Symbol | null; // hidden variable for what the try around throws, for the rule of ref parameters
+  inChecked: boolean; // inside checked, and not in a literal there
+  relax: u64; // how functions that cite errors or effects are made from those of generic ones, or 0
+  relaxEntry: Call | null; // the entry of the call
+  statement: Node | null; // expression that is a whole statement, so it may have no value
+  locals: Visible | null; // names of the variables that the parser can see
+  listed: Case | null; // list of cases that the message shows
+  repairFunction: Func | null; // type of the function to write in the correction
+  over: u64[]; // the two integers that turn decimals into f64
+  under: u64[];
+  message: u64[]; // text of the error, one byte in each number
+  arguments: u64[]; // of the message
+  braces: u64[]; // open braces in each open template
+  digits: u64[]; // decimal digits of a number being read
+  checkedErrors: u64[]; // numbers of Overflow, DivisionByZero and OutOfRange, or 0
+  labels: u64[]; // where each one is in the code, or 0
+  fixes: u64[]; // pairs: place in the code of a distance to fill in, and the label
+  temps: u64[]; // slot of each temporary value
+  arrayTypes: Map<u64, u64>; // by the type of the elements and whether it is only read
+  types: TypeRecord[]; // by type / TY_MANAGED. There is no type 0
+  rejections: Rejection[]; // errors that wait to be told: see recover.ty
+  failed: boolean; // there was some error
+  silent: boolean; // Rejected comes from an error that was already told
+  silenced: u64; // how many errors were not told because of others
+  blamed: u64; // a name whose declaration, if it has an error, explains the one being told
+  vague: boolean; // some function throws an error that nobody knows, and others may receive it
+  suspects: Set<u64>; // names that something with an error may declare
+  spares: u64[]; // names of what is declared in the functions made for std/json: see json.ty
+  path: u64[]; // of a message: names of fields, from the outermost, and 0 for what is in an array or map
+  told: Set<u64>; // positions of declarations whose use was already told to be wrong
+  weak: Set<u64>; // positions of == and != whose sides were not found to be right for === and !==
+  presumed: Symbol | null; // variable that was told not to be compared with null
+  receiver: u64; // name of the function that the argument being checked is for
+  pending: Pending[]; // names to look for in other files, once all are read
+}
+
+export function blankCompiler(): Compiler {
+  return {
+    token: 0,
+    tokens: [blankToken()],
+    first: 1,
+    last: 0,
+    modules: [],
+    files: 1,
+    module: 0,
+    allowedEffects: 0,
+    allowedAt: 0,
+    numbers: new Map<u64, u64>(),
+    names: [blankName()],
+    textEnd: 0,
+    debug: 0,
+    windows: 0,
+    rejectCode: 0,
+    rejectAt: 0,
+    messageLength: 0,
+    relatedAt: 0,
+    relatedToo: 0,
+    relatedName: 0,
+    limit: 0,
+    depth: 0,
+    functions: null,
+    lastFunction: null,
+    constants: null,
+    errorCount: 0,
+    main: null,
+    func: null,
+    scope: null,
+    scopeMark: null,
+    weight: 0,
+    inTry: 0,
+    inLoop: 0,
+    inSwitch: 0,
+    used: 0,
+    freed: 0,
+    reached: 0,
+    searches: 0,
+    tryErrors: null,
+    breaks: null,
+    owners: [],
+    writing: 0,
+    lent: 0,
+    loose: false,
+    inside: null,
+    insideTried: false,
+    joins: 0,
+    least: 0,
+    continues: null,
+    bits: 0,
+    throwsMask: 0,
+    usesMask: 0,
+    pos: 0,
+    file: 0,
+    labelCount: 0,
+    fixCount: 0,
+    callFixes: null,
+    stringFixes: null,
+    framesAt: 0,
+    texts: new Map(),
+    rawLabels: null,
+    chain: null,
+    loop: null,
+    genTry: null,
+    throwStubs: null,
+    defectStubs: null,
+    slots: 0,
+    frame: 0,
+    outgoing: 0,
+    tempsUsed: 0,
+    tempsMade: 0,
+    returns: 0,
+    intRegs: 0,
+    floatRegs: 0,
+    operand: 0,
+    base: 0,
+    offset: 0,
+    index: 0,
+    scale: 0,
+    immediate: 0,
+    held: null,
+    heldAt: 0,
+    inLibrary: false,
+    internal: false,
+    loaded: false,
+    factTop: 0,
+    managed: false,
+    facts: null,
+    factCount: 0,
+    alive: false,
+    yes: null,
+    no: null,
+    breakFacts: null,
+    continueFacts: null,
+    shields: null,
+    templates: 0,
+    managedAt: 0,
+    checked: false,
+    codeEnd: 0,
+    readOnlyAt: 0,
+    powersAt: 0,
+    imports: 0,
+    repair: 0,
+    repairRemove: 0,
+    repairAt: 0,
+    related: 0,
+    trail: null,
+    height: 0,
+    limiting: null,
+    reach: 0,
+    literalCount: 0,
+    skipped: false,
+    half: false,
+    bindings: null,
+    waiting: 0,
+    limits: null,
+    complete: 0,
+    placed: 0,
+    parsing: null,
+    start: 0,
+    mostCases: 0,
+    scan: null,
+    demands: null,
+    boxes: null,
+    said: null,
+    alike: new Set<u64>(),
+    sayEnd: 0,
+    styling: false,
+    signatures: false,
+    tracing: false,
+    mentions: new Map<u64, boolean>(),
+    repairName: 0,
+    mend: null,
+    hole: 0,
+    instances: 0,
+    sameErrors: false,
+    errorNames: new Array<u64>(usize(LAST_ERROR + 1)).fill(0),
+    block: 0,
+    blockCount: 0,
+    passed: 0,
+    blockThrown: 0,
+    thrownHere: 0,
+    tests: [],
+    testing: false,
+    needsMain: true,
+    throwsAt: 0,
+    catches: 0,
+    caughtType: 0,
+    allowed: null,
+    thrown: null,
+    inChecked: false,
+    relax: 0,
+    relaxEntry: null,
+    statement: null,
+    locals: null,
+    listed: null,
+    repairFunction: null,
+    over: new Array<u64>(usize(BIG_SIZE)).fill(0),
+    under: new Array<u64>(usize(BIG_SIZE)).fill(0),
+    message: new Array<u64>(usize(MAX_TEMPLATE)).fill(0),
+    arguments: new Array<u64>(usize(4)).fill(0),
+    braces: new Array<u64>(usize(64)).fill(0),
+    digits: new Array<u64>(usize(MAX_DIGITS)).fill(0),
+    checkedErrors: new Array<u64>(usize(3)).fill(0),
+    labels: new Array<u64>(usize(MAX_LABELS)).fill(0),
+    fixes: new Array<u64>(usize(MAX_FIXES * 2)).fill(0),
+    temps: new Array<u64>(usize(MAX_TEMPS)).fill(0),
+    arrayTypes: new Map<u64, u64>(),
+    types: [blankTypeRecord()],
+    rejections: [],
+    failed: false,
+    silent: false,
+    silenced: 0,
+    blamed: 0,
+    vague: false,
+    suspects: new Set<u64>(),
+    spares: [],
+    path: [],
+    told: new Set<u64>(),
+    weak: new Set<u64>(),
+    presumed: null,
+    receiver: 0,
+    pending: [],
+  };
+}

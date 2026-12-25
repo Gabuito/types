@@ -5,7 +5,7 @@
 // a test writes when it ends: without it, something ended its process before.
 //
 // The compiler repeats what is inside #tests for every test, and what is inside #errors for every
-// error of the program: see src/05-test.ty.
+// error of the program: see src/test.ty.
 import { begin, finish, step } from "std/internal/launch";
 import { failed, NOTHING, oneLine, repaired, Running, textIn, TIMED_OUT, TOO_LONG } from "std/internal/bytes";
 import { drawBytes, ownName, ownProgram, removeAll, steady, temporaryFolder } from "std/internal/system";
@@ -148,6 +148,10 @@ function runAll(): u32 {
       const running = begin({
         program, ends: true, name: `${OWN_NAME}${chosen[place]} ${mark} ${itsOwn}`, args: [], input: "", directory: null, timeout: TIMEOUT, limit: LARGEST_OUTPUT, more: mark.length,
       });
+      if (running.result !== 0 && jobs.length !== 0) { // no room for so many: when another one ends
+        finish(ref running);
+        break;
+      }
       jobs.push({ place, running, start: steady(), folder: itsOwn });
       next++;
     }

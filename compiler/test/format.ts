@@ -1,6 +1,6 @@
-// `types format`, `pack` e `view`, com os textos dos outros testes, os dos sorteios, os arquivos do compilador e
+// `types format` e `types pack`, com os textos dos outros testes, os dos sorteios, os arquivos do compilador e
 // da biblioteca, e todos eles outra vez com comentários e espaços sorteados entre as palavras. Em cada um: só mudam
-// espaços, quebras de linha e a vírgula final; formatar de novo não muda nada; view de pack é igual a format; as
+// espaços, quebras de linha e a vírgula final; formatar de novo não muda nada; format de pack é igual a format; as
 // três formas dão o mesmo binário, a não ser pelas posições; e o estilo é o da seção 13 da especificação. Quem lê
 // as palavras aqui é outro leitor, escrito para este teste.
 // --every 5 só usa um de cada cinco textos.
@@ -214,18 +214,27 @@ function sameBinary(name: string, what: string, a: Buffer, b: Buffer, from: stri
 
 let built3 = 0;
 let refused = 0;
+let limited = 0;
 async function check({ name, text }: Source, index: number, builds: boolean): Promise<void> {
   const at = join(folder, `${index}`);
-  const names = ["original", "format", "pack"];
+  const names = ["original", "format", "pack", "other"];
   for (const one of names) mkdirSync(join(at, one), { recursive: true });
   const file = (one: string) => join(at, one, "x.ty");
   for (const one of names) writeFileSync(file(one), text, "latin1");
   const run = (command: string, one: string, ...more: string[]) => start([compiler, command, "x.ty", "--internal", ...more], join(at, one));
+  const styled = async (text: string) => { // outro texto, em outra pasta
+    writeFileSync(file("other"), text, "latin1");
+    const { stderr } = await run("format", "other");
+    return stderr + readFileSync(file("other"), "latin1");
+  };
   const checked = await run("check", "original", "--json");
   const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line));
   const formatted = await run("format", "format");
   const now = readFileSync(file("format"), "latin1");
-  if (checked.exit === 3) return void rmSync(at, { recursive: true });
+  if (checked.exit === 3) {
+    limited++;
+    return void rmSync(at, { recursive: true });
+  }
   checks++;
   if (syntax) {
     refused++;
@@ -235,14 +244,19 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
   if (formatted.exit !== 0 || formatted.stderr !== "" || formatted.stdout !== (now === text ? "" : "x.ty\n")) {
     return fail(name, "format recusou", `${formatted.exit} ${formatted.stdout}${formatted.stderr}\n${text}`);
   }
-  const [viewed, packed] = [await run("view", "original"), await run("pack", "original")];
-  differ(name, "view é igual a format", now, viewed.stdout);
+  const packed = await run("pack", "original");
   writeFileSync(file("pack"), packed.stdout, "latin1");
-  differ(name, "view de pack", now, (await run("view", "pack")).stdout);
+  differ(name, "format de pack", now, await styled(packed.stdout));
   differ(name, "pack de format", packed.stdout, (await run("pack", "format")).stdout);
   differ(name, "pack de pack", packed.stdout, (await run("pack", "pack")).stdout);
   const again = await run("format", "format", "--check");
-  if (again.exit !== 0) differ(name, "formatar de novo", now, (await run("view", "format")).stdout);
+  if (again.exit !== 0) differ(name, "formatar de novo", now, await styled(now));
+  // Um comentário acima de uma declaração ou de um comando não muda onde as linhas dele acabam.
+  const lines = now.split("\n");
+  const said = lines.flatMap((line, i) => i > 0 && /;$/.test(lines[i - 1]!) && /^ *[^ })\]]/.test(line) ? [`${/^ */.exec(line)![0]}// ${"what it does ".repeat(i % 2 * 12)}`.trimEnd(), line] : [line]).join("\n");
+  if (said !== now) {
+    differ(name, "com comentários acima dos comandos", said, await styled(said));
+  }
   const tokens = [text, now, packed.stdout].map((one) => read(one)!);
   const words = tokens.map((one) => plain(one).map((token) => token.text).join("\n"));
   differ(name, "palavras de format", words[0]!, words[1]!);
@@ -327,17 +341,22 @@ await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, as
   expect("só os arquivos pedidos", await run("format", "src/dentro/a.ty", "src/pronto.ty"), 0, "src/dentro/a.ty\n", /^$/);
   differ("comando", "o que não foi pedido não muda", before[0]!, get("src/main.ty"));
   put("tipos.ty", 'import { g } from "./nada.ty";\nfunction f(a: string): u32 { return a + g(1, 2); }\n');
-  expect("erro que não é de sintaxe", await run("view", "tipos.ty"), 0, 'import { g } from "./nada.ty";\nfunction f(a: string): u32 {\n  return a + g(1, 2);\n}\n', /^$/);
+  expect("erro que não é de sintaxe", await run("format", "tipos.ty"), 0, "tipos.ty\n", /^$/);
+  differ("comando", "erro que não é de sintaxe", 'import { g } from "./nada.ty";\nfunction f(a: string): u32 {\n  return a + g(1, 2);\n}\n', get("tipos.ty"));
+  const remarks = "// a\nconst A: u64 = 0;\nfunction g(a: u32, b: u32): u32 {\n  const r = g(\n    // b\n    a + b,\n    b,\n  );\n  // c\n  return r > 1 ? g(a + b, r) : b;\n}\n";
+  put("comentarios.ty", remarks);
+  expect("um comentário acima não quebra a linha de baixo", await run("format", "comentarios.ty"), 0, "", /^$/);
+  differ("comando", "um comentário acima não quebra a linha de baixo", remarks, get("comentarios.ty"));
   expect("pack", await run("pack", "src/dentro/a.ty"), 0, "export function f():u32{\nreturn 1;\n}\n", /^$/);
   expect("arquivo que não existe", await run("format", "src/pronto.ty", "nada.ty"), 2, "", /^types: cannot read nada\.ty\n$/);
-  for (const args of [["pack"], ["view", "a.ty", "b.ty"], ["view", "a.ty", "--check"], ["format", "--json"]]) expect(args.join(" "), await run(...args), 2, "", /^types check /);
+  for (const args of [["pack"], ["pack", "a.ty", "b.ty"], ["pack", "a.ty", "--check"], ["view", "a.ty"], ["format", "--json"]]) expect(args.join(" "), await run(...args), 2, "", /^types check /);
   for (const [name, body] of [["parênteses", `print(${"(".repeat(3000)}1${")".repeat(3000)});`], ["blocos", `${"{ if (true) ".repeat(3000)}{ }${"}".repeat(3000)}`], ["vetores", `const a = ${"[".repeat(3000)}${"]".repeat(3000)};`]]) {
     put("fundo.ty", `export function main(): void { ${body} }\n`);
-    const got = await run("view", "fundo.ty");
+    const got = await run("format", "fundo.ty");
     checks++;
     if (got.exit !== 0 && got.exit !== 1 && !(got.exit === 3 && /nested too deeply|too complex/.test(got.stderr))) fail("comando", `muito fundo: ${name}`, JSON.stringify(got).slice(0, 500));
   }
 }
 rmSync(folder, { recursive: true, force: true });
-console.log(`${all.length} textos, ${refused} com erro de sintaxe, ${built3} binários em três formas, ${checks} conferências, ${failures} falhas`);
+console.log(`${all.length} textos, ${limited} que passam de um limite do compilador, ${refused} com erro de sintaxe, ${built3} binários em três formas, ${checks} conferências, ${failures} falhas`);
 process.exit(failures === 0 ? 0 : 1);

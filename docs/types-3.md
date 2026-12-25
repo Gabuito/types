@@ -397,7 +397,7 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 | `createFile(path: string): own FileWriter` | `fs.write` | Cria, ou esvazia o que existe |
 | `createNew(path: string): own FileWriter` | `fs.write` | Cria. Se já existe algo com o nome, `exists`, em uma só operação |
 | `openAppend(path: string): own FileWriter` | `fs.write` | Cria, ou escreve depois do fim |
-| `replaceText(path: string, text: string): void` | `fs.write` | Escreve em um arquivo temporário da mesma pasta, chama `sync` e o troca pelo antigo. Se falha, o antigo continua inteiro, e o temporário é apagado. Ele só fica se já tinha o texto inteiro, havia um arquivo antigo e, na hora da falha, não há mais nada com aquele nome. O nome dele começa com o do arquivo. Se `path` é um atalho, troca o arquivo a que ele leva. O novo tem as permissões do antigo, e o temporário nasce aberto só para o dono |
+| `replaceText(path: string, text: string): void` | `fs.write` | Escreve em um arquivo temporário da mesma pasta, chama `sync` e o troca pelo antigo. Se falha, o antigo continua inteiro, e o temporário é apagado. Ele só fica se já tinha o texto inteiro, havia um arquivo antigo e, na hora da falha, não há mais nada com aquele nome. O nome dele começa com o do arquivo. Se `path` é um atalho, troca o arquivo a que ele leva. O novo tem as permissões do antigo, e o temporário nasce aberto só para o dono. No Linux, quem não pode dar ao novo o dono do antigo passa a ser o dono, e mantém o grupo se puder; se não, o novo não dá permissão nenhuma a grupo, para que ninguém a mais o leia |
 | `closeFile(file: own FileWriter): void` | `fs.write` | Grava o que falta e fecha |
 | `stat(path: string): FileInfo \| null` | `fs.read` | `null` se não existe. Segue atalhos. `FileInfo` tem `type`, que é `"file"`, `"directory"` ou `"other"`, `size: u64` e `modified: i64`, em milissegundos desde 1970 |
 | `readDirectory(path: string): string[]` | `fs.read` | Só os nomes, sem `.` e `..`, em ordem de bytes, igual nos dois sistemas |
@@ -405,7 +405,7 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 | `remove(path: string): void` | `fs.write` | Um arquivo, um atalho ou uma pasta vazia. Nunca segue um atalho |
 | `rename(from: string, to: string): void` | `fs.write` | Se `to` é um arquivo, ele é trocado de uma vez: quem lê vê o antigo ou o novo inteiro. Uma pasta nunca toma o lugar de outra, vazia ou não: `exists`. Sobre um arquivo, `notDirectory`; um arquivo sobre uma pasta, `notFile`. Em cada falha, nada muda. O que foi movido mantém as suas permissões, os seus atributos e a sua data de criação (no NTFS, um nome livre há menos de 15 segundos traz de volta a data antiga, e a certa só é regravada se as permissões do arquivo deixam) |
 
-- Todas, exceto `readText` e `writeText`, lançam `FileFailed`. `reader.read(limit)` devolve até `limit` bytes, e `""` só no fim; `limit` zero é `D0008`. `reader.readLine()` segue `readLine`.
+- Todas, exceto `readText` e `writeText`, lançam `FileFailed`. `reader.read(limit)` devolve até `limit` bytes, e `""` só no fim; `limit` zero é `D0008`. `reader.readLine()` segue `readLine`. Se a leitura falha no meio de uma linha, a chamada seguinte continua do começo dela.
 - `reader.read` e `reader.readLine` têm `uses fs.read`; `writer.write` e `writer.flush`, `uses fs.write`.
 - `flush` e `closeFile` entregam tudo ao sistema: outro programa já lê o conteúdo, mas uma queda de energia ainda pode perdê-lo. `writer.sync()`, com `uses fs.write`, só volta quando o disco confirma.
 - No Windows, `replaceText` e `rename` trocam o arquivo mesmo aberto, e quem o abriu continua no antigo. Isso exige um disco NTFS, o Windows 10 ou mais novo, e que os outros programas o tenham aberto permitindo que seja apagado, como `std/fs` faz. Em outro volume, como exFAT ou uma pasta de rede, a troca é a comum do sistema, que recusa com `denied` um arquivo aberto. Em cada falha, nada muda.
@@ -421,6 +421,8 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 ### `std/path`
 
 Funções puras sobre texto, com `/`, iguais nos dois sistemas: `joinPath(a: string, b: string)`, `parentPath(p)`, `fileName(p)`, `extensionOf(p)` e `normalizePath(p)`, todas `string`. `joinPath` com `b` que começa com `/` devolve `b`. `normalizePath` resolve `.` e `..` só no texto e não conhece atalhos, então não serve para decidir se um caminho está dentro de uma pasta.
+
+Duas `/` no começo são mantidas, e três ou mais viram uma: no Windows, `//servidor/pasta` é a raiz de uma pasta de rede. Depois de `//`, `normalizePath` mantém os dois primeiros nomes como estão, e um `..` que tiraria um deles também fica escrito: `//s/p/../x` não muda, e `//s/p/a/../x` dá `//s/p/x`. Assim o texto leva ao mesmo lugar nos dois sistemas.
 
 Um caminho que começa com uma letra e `:/`, como `C:/data`, também conta como completo, nos dois sistemas. `args()` e `environment()` devolvem o texto como o sistema o dá. `fromSystemPath(text: string): string` é a única função de caminho que depende do sistema: troca `\` por `/` no Windows e não muda nada no Linux.
 
@@ -511,7 +513,7 @@ export class JsonFailed extends Error {
 - Mais de 1.000 níveis é recusado, sem usar pilha proporcional ao texto.
 - O tempo é proporcional ao tamanho do texto, também com a marca de cada união no fim do objeto. Além do valor devolvido, a leitura usa memória de até 64 vezes o tamanho do texto, mais 1 KiB. Com `JsonValue`, o limite inclui o valor. Com um tipo do programa, não pode incluir: `{}` cria um objeto com todos os campos opcionais.
 - O valor criado é novo: tem níveis "sem limite" e nada dele aponta para outro objeto do programa.
-- `InvalidJson` traz o primeiro problema, na ordem do texto. Um campo ausente é acusado no `}` do objeto. `reason` diz o que era esperado e o tipo do que veio, nunca o valor. `path` traz nomes de campos e pode trazer chaves do texto. Os dois podem ser devolvidos a quem enviou o texto.
+- `InvalidJson` traz o primeiro problema, na ordem do texto, com uma exceção: no objeto de uma união, o tipo dos campos só se conhece pela marca. Até achá-la, só a sintaxe é conferida, então um erro de sintaxe antes da marca, ou um erro na própria marca, inclusive a falta dela, é acusado antes de um campo de tipo errado que veio primeiro. Achada a marca, volta a valer a ordem do texto. Um campo ausente é acusado no `}` do objeto. `reason` diz o que era esperado e o tipo do que veio, nunca o valor. `path` traz nomes de campos e pode trazer chaves do texto. Os dois podem ser devolvidos a quem enviou o texto.
 - `path` vai até o campo ou elemento que estava sendo lido ou escrito, inclusive quando falta a vírgula depois dele. Para um campo ausente ou uma marca ausente, é o caminho do objeto, com o nome em `reason`; para um campo repetido ou desconhecido, o caminho com ele. Uma chave que não é um nome simples aparece como está no texto, com escapes, em `["a b"]`. O corte em 200 bytes nunca parte um caractere, e `path` é sempre UTF-8 válido: em `JsonFailed`, cada byte inválido de uma chave de `Map` aparece como U+FFFD.
 
 ### Escrita
@@ -764,6 +766,8 @@ Uma única correção possível vem em `fix`, no formato de Types-0. O arquivo e
 | --- | --- |
 | `T0102` | O `;` que falta no fim de uma linha ou antes de uma `}`, com as [condições abaixo](#quando-a-correção-é-só-sugestão). Entre dois elementos da mesma linha não há correção, porque pode faltar outra coisa |
 | `T0102` | Tirar a `}` que sobra no fim do arquivo, se é uma só, não há outro erro e a última declaração não tem `if`, `else`, `for`, `while`, `switch` nem bloco solto. Senão, o engano pode ser uma `{` que falta |
+| `T0102` | `===` no lugar de `==`, e `!==` no lugar de `!=`, se os dois lados podem ser comparados. Senão, é uma sugestão |
+| `T0102`, `T0201` | `let` no lugar de `var` (`const` fora de uma função), e `null` no lugar de `undefined`. São sugestões |
 | `T0201`, `T0311`, `T0205` | O nome, se só um dos possíveis difere dele por uma letra ou pela ordem de duas |
 | `T0201` | O `import`, se nenhum nome é parecido e um só módulo de `std` exporta aquele. É uma sugestão |
 | `T0204` | A extensão, ou as maiúsculas |
@@ -791,6 +795,10 @@ Uma **sugestão** traz `"review": true`: elimina o erro, mas pode não ser o que
   - Quando o valor convertido é o resultado de um operador, unário ou binário, ou quando entra em outra conta do mesmo tipo: em `return a + b;`, com `u8` e retorno `u32`, `u32(a + b)` e `u32(a) + u32(b)` diferem se a soma não cabe em `u8`.
   - Pelo mesmo motivo, o resultado de `?:`, de `checked`, de uma função de `Math` e de uma chamada genérica cujo tipo foi deduzido dos argumentos, porque ali também o tipo de dentro decide a conta.
   - O lado esquerdo de `<<` e `>>`, cujo tipo decide os bits que saem e a maior contagem aceita: `u64(a) << n` guarda bits que `u64(a << n)` perde. Converter só a contagem de um deslocamento continua sendo uma correção, a não ser que ela mesma venha de uma dessas contas.
+
+Uma correção que apaga texto também é sugestão quando o que ela apaga pode ser o resto de outro engano. É o caso de tirar `try` antes de um `(`, porque em `try (f(1))` pode ter sumido o nome de uma função antes do parêntese, e de tirar os parênteses de `f((a))` para escrever `f(ref a)`.
+
+O que existe em TypeScript e não em Types tem uma mensagem própria, que diz o que escrever no lugar: `var`, `==`, `!=`, `undefined`, `eval`, `arguments`, `prototype`, uma variável sem valor inicial e as conversões implícitas, como a de um número usado como condição ou somado a um texto. Um nome desses que o programa declara é um nome como os outros.
 
 Quando a correção de `T0501` ou `T0502` faz o erro sair da função ou chegar a um `catch`, `fix` traz também `note`, que diz o que falta: ``"the error now leaves the function: each caller must handle it or pass it on, and `main` must handle it"``.
 
@@ -823,7 +831,7 @@ types edit  --batch [arquivo.ty] [--json] < mudanças
 ### `query`
 
 ```
-src/orders.ty:19:1 #9f2c61d04be8a7f3
+src/orders.ty:19:1 9f2c61d04be8a7f3
 export function totalOf(order: Order): u32 throws EmptyOrder | Overflow
 called by: answer (src/main.ty:16:69), test "soma os itens" (src/orders.ty:30:19)
 calls: none
@@ -834,18 +842,21 @@ export function totalOf(order: Order): u32 throws EmptyOrder | Overflow {
 
 - A assinatura é a de `signatures`, com os erros e efeitos deduzidos. Um uso como valor aparece em `called by` como `(value)`, porque quem o recebe pode chamá-la.
 - O texto vem como está no arquivo, com os comentários logo acima da declaração. O **hash** são os primeiros 16 dígitos hexadecimais do SHA-256 desses bytes.
+- `calls` lista cada função uma vez, com o lugar da declaração dela, e não cita as que já vêm com a linguagem, como `print`: os efeitos as mostram. Um tipo, um erro ou uma constante não tem `called by` nem `calls`, e um teste não tem `called by`. Com `--json`, os campos `calledBy` e `calls` também faltam nesses casos.
+- Os nomes do programa vêm antes dos de `std`. Uma declaração repetida no mesmo arquivo, que é um erro, é dita com a linha: `src/a.ty:12#load`.
+- Um uso que um erro não deixou conferir aparece com `(unknown)`.
 - Um projeto com erros também pode ser consultado. O que não pôde ser deduzido aparece como `unknown`, nunca é omitido. Se um arquivo não pôde ser lido por inteiro, a resposta diz `incomplete` e qual foi.
 
 ### `edit`
 
-O texto novo vem da entrada padrão e substitui a declaração inteira, com os comentários acima dela, até a primeira linha em branco. As quebras de linha seguem as do arquivo. Ele pode ter mais de uma declaração, e linhas de `import` no início, que são juntadas às do arquivo. Um texto vazio apaga a declaração.
+O texto novo vem da entrada padrão e substitui a declaração inteira, com os comentários acima dela, até a primeira linha em branco. As quebras de linha seguem as do arquivo. Ele pode ter mais de uma declaração, e linhas de `import` no início, que são juntadas às do arquivo. Um texto vazio apaga a declaração, com o fim da linha dela e, se ela está entre duas linhas vazias, a segunda. Um comentário no fim da última linha da declaração é parte dela.
 
 1. Se o hash não é o atual, nada é gravado, e a resposta traz a versão atual, como em `query`.
-2. O projeto inteiro é conferido com a mudança. Se aparece um erro que antes não existia, nada é gravado, e os erros são mostrados. Os que já existiam não impedem a mudança. Um erro é o mesmo de antes se tem o mesmo código e está na mesma declaração, com a mesma mensagem, sem comparar os números de linha que ela cita. As repetições contam: dois iguais onde havia um são um erro novo.
+2. O projeto inteiro é conferido com a mudança. Se aparece um erro que antes não existia, nada é gravado, e os erros são mostrados. Os que já existiam não impedem a mudança, a não ser que possam esconder um novo. É o caso se, com a mudança, o compilador deixa de contar mais um erro por causa de outro, ou se a declaração muda para os outros (some, ou muda a assinatura, os erros, os efeitos ou os campos dela) e é usada onde um erro impediu a conferência inteira. Aí nada é gravado, e a resposta diz que é preciso consertar antes, ou no mesmo `--batch`. Um erro é o mesmo de antes se tem o mesmo código e está na mesma declaração, com a mesma mensagem, sem comparar os números de linha que ela cita. As repetições contam: dois iguais onde havia um são um erro novo. Um erro que outro escondia conta como novo: a resposta o mostra, e `--batch` permite consertar os dois juntos. Se algum dos erros novos está fora das declarações mudadas, a resposta diz isso e cita `--batch`. Também nada é gravado se o texto novo alcança outra declaração, como em um comentário que não termina.
 3. O arquivo é gravado de uma vez, com um temporário e `rename`. Fora da declaração e dos `import`, nenhum byte muda. O conteúdo é conferido de novo logo antes da troca. Resta um instante em que outro programa pode gravar sem ser visto, porque os sistemas não têm uma operação que confira e troque. No Windows, se o arquivo está aberto em outro programa, a troca pode falhar, e nada muda.
-4. A resposta traz o hash novo e a assinatura, e avisa se os erros ou efeitos mudaram.
+4. A resposta traz o hash novo e a assinatura de cada declaração do texto, e avisa se os erros ou efeitos mudaram.
 
-Mudar uma assinatura costuma exigir mudar quem a chama. `--batch` recebe um objeto JSON por linha, com `name`, `expect` e `text`, e confere todas as mudanças juntas: se uma é recusada, nenhuma é gravada. Dois itens com o mesmo nome são recusados. Os arquivos são trocados um a um no fim. Se uma troca falha, os já trocados voltam à versão anterior. Se nem isso é possível, ou se o processo é encerrado nesse instante, parte deles pode ficar trocada. No primeiro caso, a resposta lista cada arquivo e o estado dele. O código de saída é 0 se gravou, 1 se recusou e 2 em erro de uso.
+Mudar uma assinatura costuma exigir mudar quem a chama. `--batch` recebe um objeto JSON por linha, com `name`, `expect` e `text`, e confere todas as mudanças juntas: se uma é recusada, nenhuma é gravada. Dois itens com o mesmo nome são recusados. Os arquivos são trocados um a um no fim. Se uma troca falha, os já trocados voltam à versão anterior. Se nem isso é possível, ou se o processo é encerrado nesse instante, parte deles pode ficar trocada. No primeiro caso, a resposta lista cada arquivo e o estado dele. O código de saída é 0 se gravou, 1 se recusou, 2 em erro de uso e 3 se o programa passa de um limite do compilador.
 
 ## 15. Códigos
 

@@ -280,7 +280,7 @@ export function openAccount(owner: string): Account {
   return { owner, balance: 0 };
 }
 
-export function deposit(account: ref Account, amount: u64): void {
+export function deposit(ref account: Account, amount: u64): void {
   account.balance += amount;
 }
 ```

@@ -5,8 +5,8 @@ import {
   TO_APPEND, TO_CREATE, TO_CREATE_BESIDE, TO_CREATE_NEW, TO_CREATE_PRIVATE, TO_READ,
 } from "std/internal/bytes";
 import {
-  closeHandle, discard, drawBytes, exchange, linkEnd, listNames, lookAt, makeFolder, moveFile, openFile, protects, readFrom, removeFile, removeFolder,
-  shareAs, syncFile, writeTo,
+  closeHandle, discard, drawBytes, exchange, letRun, linkEnd, listNames, lookAt, makeFolder, moveFile, openFile, openOver, protects, readFrom, removeFile, removeFolder,
+  shareAs, sizeOfFile, syncFile, writeTo,
 } from "std/internal/system";
 import { fileName, fromSystemPath, parentPath } from "std/path";
 
@@ -66,6 +66,89 @@ function checkPath(path: string): void throws FileFailed {
   if (path === "" || hasZero(path)) {
     throw new FileFailed({ path, reason: "invalidPath", systemCode: 0 });
   }
+}
+
+// ---------------------------------------------------------------- whole files
+
+// Fills this memory, or less if the file ends. Returns how many bytes came.
+function fillFrom(handle: u64, address: u64, size: usize, ref failure: u64[]): usize {
+  let read: usize = 0;
+  while (read < size) {
+    const result = readFrom(handle, address + u64(read), u64(size - read));
+    if (failed(result)) {
+      failure[0] = result;
+      return read;
+    }
+    if (result === 0) {
+      return read;
+    }
+    read += usize(result);
+  }
+  return read;
+}
+
+// All that a regular file has.
+export function readText(path: string): string throws FileFailed uses fs.read {
+  try checkPath(path);
+  const handle = try made(openFile(path, TO_READ), path);
+  const size = sizeOfFile(handle);
+  const failure: u64[] = [failed(size) ? size : 0];
+  let text = #text(failed(size) ? 0 : usize(size));
+  let read = fillFrom(handle, addressOfText(text), text.length, ref failure);
+  const rest = #text(ROOM);
+  while (read === text.length && failure[0] === 0) { // the size of a file of the system can be 0, and others grow
+    const more = fillFrom(handle, addressOfText(rest), ROOM, ref failure);
+    if (more === 0) {
+      break;
+    }
+    const longer = #text(Math.max(read * 2, read + more));
+    #copy(longer, 0, text, 0, read);
+    #copy(longer, read, rest, 0, more);
+    text = longer;
+    read += more;
+    read += fillFrom(handle, addressOfText(text) + u64(read), text.length - read, ref failure);
+  }
+  closeHandle(handle);
+  try made(failure[0], path);
+  return text.slice(0, read);
+}
+
+// Fills an array with the start of a file. Returns the size of the file, which can be more.
+export function readFile(path: ref readonly u8[], into: ref u8[]): usize throws FileFailed uses fs.read {
+  const name = #textOf(path);
+  try checkPath(name);
+  const handle = try made(openFile(name, TO_READ), name);
+  const size = sizeOfFile(handle);
+  const failure: u64[] = [failed(size) ? size : 0];
+  if (failure[0] === 0) {
+    const wanted = Math.min(usize(size), into.length);
+    if (fillFrom(handle, #place(into) + 16, wanted, ref failure) < wanted && failure[0] === 0) {
+      failure[0] = OTHER; // it shrank
+    }
+  }
+  closeHandle(handle);
+  try made(failure[0], name);
+  return usize(size);
+}
+
+// Creates a file, or takes the place of what is in the one that is there. If this fails in the
+// middle, only a part is there: see replaceText.
+export function writeText(path: string, text: string): void throws FileFailed uses fs.write {
+  try store(path, addressOfText(text), text.length, false);
+}
+
+// The same with the bytes of an array, or of a program that can then run.
+export function writeFile(path: ref readonly u8[], data: ref readonly u8[], executable: boolean): void throws FileFailed uses fs.write {
+  try store(#textOf(path), #place(data) + 16, data.length, executable);
+}
+
+function store(path: string, address: u64, size: usize, executable: boolean): void throws FileFailed {
+  try checkPath(path);
+  const handle = try made(openOver(path, executable), path);
+  const sent = deliver(handle, address, size);
+  const result = !failed(sent) && executable ? letRun(handle) : sent;
+  const closed = closeHandle(handle);
+  try made(failed(result) ? result : closed, path);
 }
 
 // ---------------------------------------------------------------- reading

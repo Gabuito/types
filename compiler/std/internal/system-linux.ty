@@ -204,6 +204,40 @@ function placeOfHandle(handle: u64): string | null {
   return failed(size) || size === u64(LINK_SIZE) ? null : textAt(bytes, 0, usize(size));
 }
 
+const IN_USE: u64 = 0xffffffffffffffe6; // -ETXTBSY
+
+// Creates a file or empties the one that is there, which can be a program that is running: that one
+// goes on, without a name.
+export function openOver(path: string, isProgram: boolean): u64 {
+  const ended = `${path}\0`;
+  while (true) {
+    const result: u64 = #call(CALL_OPEN, addressOfText(ended), 1 | CREATE | EMPTY | NOT_INHERITED, isProgram ? 0x1ff : 0x1b6, 0, 0, 0);
+    if (result === IN_USE) {
+      const gone = removeFile(path);
+      if (failed(gone)) {
+        return gone;
+      }
+    } else if (result !== INTERRUPTED) {
+      return outcome(result);
+    }
+  }
+}
+
+// Who can read the file can also run it.
+export function letRun(file: u64): u64 {
+  const status = zeros(144);
+  const found = ask(CALL_STATUS_OF, file, addressOf(status), 0);
+  const mode = word32(status, 24) & 0xfff;
+  const wanted = mode | (mode & 0x124) >> 2;
+  return failed(found) || wanted === mode ? found : ask(CALL_SET_MODE, file, wanted, 0);
+}
+
+export function sizeOfFile(file: u64): u64 {
+  const status = zeros(144);
+  const found = ask(CALL_STATUS_OF, file, addressOf(status), 0);
+  return failed(found) ? found : word64(status, 48);
+}
+
 // How many bytes came to this address, or 0 at the end.
 export function readFrom(file: u64, address: u64, size: u64): u64 {
   return ask(CALL_READ, file, address, size);

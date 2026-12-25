@@ -295,6 +295,21 @@ function placeOfHandle(handle: u64): string | null {
   return length === 0 || length >= LONGEST ? null : narrowOf(addressOf(real), length);
 }
 
+// Creates a file or empties the one that is there. Here the name says what is a program.
+export function openOver(path: string, isProgram: boolean): u64 {
+  return openFile(path, TO_CREATE);
+}
+
+export function letRun(file: u64): u64 {
+  return 0;
+}
+
+export function sizeOfFile(file: u64): u64 {
+  const found = zeros(56);
+  const result = done(#call(#imported(GET_FACTS), file, addressOf(found), 0, 0, 0, 0));
+  return failed(result) ? result : word32(found, 32) << 32 | word32(found, 36);
+}
+
 // How many bytes came to this address, or 0 at the end.
 export function readFrom(file: u64, address: u64, size: u64): u64 {
   const count = zeros(8);

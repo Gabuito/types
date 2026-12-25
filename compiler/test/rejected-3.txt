@@ -882,3 +882,34 @@ function body(): void throws OutOfMemory | Overflow uses io.out {
 }
 --- `a` was moved to another owner on line 5
 --- 5:20 `a` is moved here
+=== T0302 entries fora do for
+function f(a: u32[]): void { const p = a.§entries(); }
+--- `entries` makes no value: it only comes after `of`, as in `for (const [i, x] of a.entries())`
+=== T0302 entries sem o par
+function f(a: u32[]): void { for (const x of a.§entries()) { } }
+--- `entries` makes no value: it only comes after `of`, as in `for (const [i, x] of a.entries())`
+=== T0305 entries com argumento
+function f(a: u32[]): void { for (const [i, x] of a.§entries(1)) { } }
+--- `entries` takes no arguments, found 1
+=== T0203 o índice é const
+function f(a: u32[]): void { for (const [i, x] of a.entries()) { §i = 2; } }
+--- `i` is `const`, so it cannot be assigned
+--- 1:42 `i` is declared here
+=== T0203 o elemento de entries de um parâmetro
+interface P { n: u32; }
+function f(a: P[]): void { for (const [i, x] of a.entries()) { §x.n = 2; } }
+--- `x` comes from a parameter without `ref`, so it can only be read
+--- 2:43 `x` is declared here
+=== T0311 entries em Map, com correção
+function f(m: Map<string, u32>): void { for (const [k, v] of m.§entries()) { } }
+--- `Map<string, u32>` has no method `entries`: write `for (const [key, value] of map)`
+=== T0311 entries em Map, sem correção fora do for
+function f(m: Map<string, u32>): void { const p = m.§entries(); }
+--- `Map<string, u32>` has no method `entries`: write `for (const [key, value] of map)`
+=== T0311 entries em string
+function f(m: string): void { for (const [i, c] of m.§entries()) { } }
+--- `string` has no method `entries`
+=== T0202 nomes repetidos com entries
+function f(a: u32[]): void { for (const [i, §i] of a.entries()) { } }
+--- `i` is already declared on line 1
+--- 1:42 `i` is declared here

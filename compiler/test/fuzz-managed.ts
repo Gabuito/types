@@ -1176,8 +1176,15 @@ class Generator {
       if (lists.length && this.chance(60)) {
         const v = this.pick(lists);
         const name = this.name("e");
-        this.put(`for (const ${name} of ${v.name}) {`, `for (const ${name} of ${v.name}) { H.step();`);
-        this.block(4, depth - 1, [{ name, type: (v.type as { of: Type }).of, frozen: v.frozen, writable: false }]);
+        const element: Variable = { name, type: (v.type as { of: Type }).of, frozen: v.frozen, writable: false };
+        if (this.chance(40)) {
+          const index = this.name("n");
+          this.put(`for (const [${index}, ${name}] of ${v.name}.entries()) {`, `for (const [${index}Raw, ${name}] of ${v.name}.entries()) { const ${index} = BigInt(${index}Raw); H.step();`);
+          this.block(4, depth - 1, [{ name: index, type: USIZE, frozen: false, writable: false }, element]);
+        } else {
+          this.put(`for (const ${name} of ${v.name}) {`, `for (const ${name} of ${v.name}) { H.step();`);
+          this.block(4, depth - 1, [element]);
+        }
       } else {
         const name = this.name("n");
         const limit = 1 + this.below(this.chance(90) ? 5 : 60);

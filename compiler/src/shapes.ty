@@ -828,6 +828,7 @@ export interface Compiler {
   inTry: u64;
   inLoop: u64;
   inSwitch: u64;
+  walked: Node | null; // the last a.entries() after of that became a
   used: u64; // flow: own variables already consumed, one bit each
   freed: u64; // those consumed by free, to tell the errors apart
   reached: u64; // 1 if the path can be reached
@@ -1016,6 +1017,7 @@ export function blankCompiler(): Compiler {
     inTry: 0,
     inLoop: 0,
     inSwitch: 0,
+    walked: null,
     used: 0,
     freed: 0,
     reached: 0,

@@ -78,11 +78,16 @@ import {
   L_CALL_LONG,
   L_COMPARE,
   L_COMPARE_FLOAT,
+  L_CONNECTION_FINISH,
+  L_CONNECTION_PEER,
+  L_CONNECTION_READ,
+  L_CONNECTION_WRITE,
   L_COPY,
   L_ENVIRONMENT,
   L_EXHAUSTED,
   L_FAILURE,
   L_FIND,
+  L_FLUSH,
   L_FROM_BITS,
   L_HASH_NUMBER,
   L_HASH_TEXT,
@@ -98,6 +103,8 @@ import {
   L_JOIN,
   L_KEYS,
   L_KEY_BITS,
+  L_LISTENER_ACCEPT,
+  L_LISTENER_PORT,
   L_MAP,
   L_MAP_GET,
   L_MAP_KEYS,
@@ -105,6 +112,7 @@ import {
   L_MULTIPLY,
   L_MULTIPLY_HIGH,
   L_NO_RANDOM,
+  L_ON_STOP,
   L_PAD_START,
   L_PARSE_F64,
   L_PARSE_I8,
@@ -133,6 +141,7 @@ import {
   L_SORT_TEXTS,
   L_SPLIT,
   L_STARTS_WITH,
+  L_STOPS,
   L_TABLE,
   L_TEXT,
   L_TEXT_FLOAT,
@@ -163,6 +172,7 @@ import {
   S_FIELD,
   TY_ANYTHING,
   TY_BOOLEAN,
+  TY_CONNECTION,
   TY_ELEMENT,
   TY_EXIT,
   TY_F64,
@@ -170,6 +180,7 @@ import {
   TY_FILE_WRITER,
   TY_I64,
   TY_I8,
+  TY_LISTENER,
   TY_READONLY,
   TY_STRING,
   TY_U64,
@@ -178,13 +189,16 @@ import {
   TY_VOID,
   USES_IN,
   W_ABS,
+  W_ACCEPT,
   W_ADD,
   W_ARGS,
   W_BITS_OF,
   W_COMPARE,
   W_ENDS_WITH,
+  W_ENTRIES,
   W_FILL,
   W_FIND,
+  W_FINISH,
   W_FLUSH,
   W_GET,
   W_INCLUDES,
@@ -201,7 +215,9 @@ import {
   W_PAD_END,
   W_PAD_START,
   W_PARSE,
+  W_PEER,
   W_POP,
+  W_PORT,
   W_PRINT,
   W_PROTOTYPE,
   W_PUSH,
@@ -231,21 +247,6 @@ import {
   W_WRITE,
   W_WRITE_ERROR,
   W_WRITE_TEXT,
-  TY_LISTENER,
-  TY_CONNECTION,
-  W_ACCEPT,
-  W_PORT,
-  W_FINISH,
-  W_PEER,
-  L_LISTENER_ACCEPT,
-  L_LISTENER_PORT,
-  L_CONNECTION_READ,
-  L_CONNECTION_WRITE,
-  L_CONNECTION_FINISH,
-  L_CONNECTION_PEER,
-  L_FLUSH,
-  L_ON_STOP,
-  L_STOPS,
 } from "./defs.ty";
 import { checkHidden, isError } from "./errors.ty";
 import { changes, stores } from "./facts.ty";
@@ -716,7 +717,8 @@ function spreadElement(ref m: Compiler, value: Node | null, type: u64): u64 thro
   return elementOf(m, type);
 }
 
-// [...a, x, ...b] becomes #append(#append([...], a), [x]) and so on, in the order of the source.
+// [...a, x, ...b] becomes #append(#append(a.slice(0), [x]), b) and so on, in the order of the
+// source: a copy with the right size is one allocation, and what comes before a starts with [].
 function joinArrays(
   ref m: Compiler,
   ref n: Node,
@@ -724,8 +726,15 @@ function joinArrays(
   type: u64,
 ): void throws Rejected | Limit {
   let part: Node | null = n.first;
-  let whole: Node | null = try madeArray(ref m, n, type);
-  part = takeValues(ref m, ref whole, ref part);
+  let whole: Node | null = null;
+  if (part !== null && part.flag !== 0) {
+    const source = part.first!;
+    whole = try copyArray(ref m, n, source, element, type);
+    part = part.next;
+  } else {
+    whole = try madeArray(ref m, n, type);
+    part = takeValues(ref m, ref whole, ref part);
+  }
   while (part !== null) {
     let more: Node | null = null;
     if (part.flag !== 0) {
@@ -756,6 +765,27 @@ function joinArrays(
   }
   const whole2 = whole!;
   become(ref m, ref n, ref whole2);
+}
+
+// source.slice(0)
+function copyArray(
+  ref m: Compiler,
+  n: Node,
+  source: Node,
+  element: u64,
+  type: u64,
+): Node throws Limit {
+  const call = try made(ref m, n, E_CALL, type);
+  const first = try made(ref m, n, S_EXPRESSION, 0);
+  first.first = source;
+  call.first = first;
+  call.flag = 1;
+  try becomeCall(ref m, ref call, L_SLICE_ARRAY);
+  for (const value of [0, 0xffffffffffffffff, sizeShift(element)]) {
+    const argument = try madeNumber(ref m, n, value, TY_USIZE);
+    try addArgument(ref m, ref call, ref argument);
+  }
+  return call;
 }
 
 function madeArray(ref m: Compiler, n: Node, type: u64): Node throws Limit {
@@ -1205,6 +1235,23 @@ function checkArrayMethod(
   const element: u64 = elementOf(m, type);
   const shift: u64 = sizeShift(element);
   const sorts: boolean = name === W_SORT && n.second === null;
+  if (name === W_ENTRIES) {
+    if (n.mark === 0) {
+      try rejectNode(
+        ref m,
+        302,
+        n,
+        "%1n makes no value: it only comes after `of`, as in `for (const [i, x] of a.entries())`",
+        0,
+        0,
+      );
+    }
+    try checkValues(ref m, ref n, 0, 0, 0, 0);
+    const array = a!;
+    become(ref m, ref n, ref array);
+    m.walked = n;
+    return type;
+  }
   if (
     (name === W_POP || name === W_SHIFT || name === W_FIND)
     && !isLinear(element)

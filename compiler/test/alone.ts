@@ -18,6 +18,10 @@ const calls: Record<string, Call[]> = {
   "fs.createNew": [[`try closeFile(try createNew("a.txt"))`, "fs.write"]],
   "fs.openAppend": [[`try closeFile(try openAppend("b.txt"))`, "fs.write"]],
   "fs.closeFile": [[`const f = try createFile("b.txt"); try f.write("x"); try closeFile(f)`, "fs.write"]],
+  "fs.readText": [[`try readText("a.txt")`, "fs.read"]],
+  "fs.writeText": [[`try writeText("b.txt", "y")`, "fs.write"]],
+  "fs.readFile": [[`const some: own u8[] = try alloc<u8>(2); try readFile("a.txt", ref some)`, "fs.read"]],
+  "fs.writeFile": [[`try writeFile("b.txt", "y", false)`, "fs.write"]],
   "fs.replaceText": [[`try replaceText("b.txt", "y")`, "fs.write"]],
   "fs.stat": [[`try stat("a.txt")`, "fs.read"]],
   "fs.readDirectory": [[`try readDirectory(".")`, "fs.read"]],
@@ -61,7 +65,7 @@ const calls: Record<string, Call[]> = {
   "time.parseTime": [[`parseTime("x")`, ""]],
 };
 const errors: Record<string, string> = {
-  "http.serve": "NetFailed", "http.sendRequest": "NetFailed\": case \"InvalidResponse", "http.header": "InvalidHeader", "http.jsonResponse": "JsonFailed", "http.fileResponse": "FileFailed", net: "NetFailed", fs: "FileFailed", json: "InvalidJson", "json.stringifyJson": "JsonFailed", process: "ProcessFailed", test: "FileFailed",
+  "http.serve": "NetFailed", "http.sendRequest": "NetFailed\": case \"InvalidResponse", "http.header": "InvalidHeader", "http.jsonResponse": "JsonFailed", "http.fileResponse": "FileFailed", net: "NetFailed", fs: "FileFailed", "fs.readFile": "FileFailed\": case \"OutOfMemory", json: "InvalidJson", "json.stringifyJson": "JsonFailed", process: "ProcessFailed", test: "FileFailed",
 };
 
 const folder = workFolder("alone");

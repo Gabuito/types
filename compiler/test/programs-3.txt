@@ -403,3 +403,86 @@ export function main(): void uses io.out {
 }
 --- 0
 2
+=== for…of com o índice
+interface Part { name: string; entries: () => Part[]; }
+function show(list: readonly string[]): void uses io.out {
+  for (const [i, name] of list.entries()) {
+    if (i === 1) { continue; }
+    print(`${i + 1}: ${name}`);
+  }
+}
+function place(list: u32[], wanted: u32): usize | null {
+  for (const [i, x] of list.entries()) { if (x === wanted) { return i; } }
+  return null;
+}
+export function main(): void uses io.out {
+  const a: string[] = ["a", "b", "c"];
+  show(a);
+  show([]);
+  print(`${place([4, 5, 6], 6) ?? 9} ${place([4], 6) ?? 9}`);
+  const calls: (() => usize)[] = [];
+  for (const [i, x] of a.entries()) { // o tamanho é o de cada volta, e cada volta tem o seu i
+    calls.push(() => i * 10 + x.length);
+    if (a.length < 5) { a.push("novo"); }
+    for (const [j, y,] of [...a, "z"].entries()) { if (y === "z") { print(i * j); break; } }
+  }
+  print(calls.map((f) => `${f()}`).join(" "));
+  const part: Part = { name: "p", entries: () => [{ name: "q", entries: () => [] }] };
+  for (const [k, q] of part.entries().entries()) { print(`${k}${q.name}`); }
+  for (const q of part.entries()) { print(q.name); }
+  const entries: u32 = 3;
+  print(entries);
+}
+--- 0
+1: a
+3: c
+2 9
+0
+5
+10
+15
+20
+1 11 21 34 44
+0q
+q
+3
+=== cópia de um vetor com ...
+interface Box { n: u32; }
+function row(list: readonly u32[]): string { return list.map((x) => `${x}`).join(" "); }
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2, 3];
+  const b = [...a];
+  b[0] = 9;
+  b.push(4);
+  a.push(7);
+  print(`${row(a)} | ${row(b)}`);
+  const none: u32[] = [];
+  const more = [...none];
+  more.push(1);
+  print(`${none.length} ${more.length} ${row([...none, ...more, ...a, 5])}`);
+  const bytes: u8[] = [1, 2]; const small = [...bytes, 3]; print(`${small.length} ${small[1]} ${small[2]}`);
+  const halves: f64[] = [1.5, 2.5]; const real = [...halves]; print(real[1]);
+  const boxes: Box[] = [{ n: 1 }]; const same = [...boxes]; same[0].n = 5; print(boxes[0].n);
+  const maybe: (string | null)[] = ["x", null]; const both = [...maybe]; print(both[1] ?? "nada");
+  const kept: string[][] = [];
+  for (let i: u32 = 0; i < 1000; i++) { kept.push([...["a", `${i}`]]); }
+  print(kept[999][1]);
+}
+--- 0
+1 2 3 7 | 9 2 3 4
+0 1 1 1 2 3 7 5
+3 2 3
+2.5
+5
+nada
+999
+=== arquivos inteiros de std/fs, no lugar das funções predefinidas
+import { FileFailed, readFile as load, readText, writeText } from "std/fs";
+function f(): void throws FileFailed uses fs.read, io.out {
+  print((try ["nada", "outro"].map(readText)).length);
+}
+export function main(): void uses fs.read, io.out {
+  try { try f(); } catch (e) { switch (e.kind) { case "FileFailed": print(`${e.path} ${e.reason}`); break; } }
+}
+--- 0
+nada notFound

@@ -878,9 +878,9 @@ function f(m: Map<string, u32>): void { const g = m.§get; }
 === T0302 par em Set
 function f(m: Set<string>): void { for (const [§k, v] of m) { } }
 --- only a `Map` has a key and a value for each step, and this is `Set<string>`
-=== T0302 par em vetor
+=== T0302 par em vetor, com correção
 function f(m: string[]): void { for (const [§k, v] of m) { } }
---- only a `Map` has a key and a value for each step, and this is `string[]`
+--- only a `Map` has a key and a value for each step, and this is `string[]`: for the index too, write `a.entries()`
 === T0302 Map sem par
 function f(m: Map<string, u32>): void { for (const §k of m) { } }
 --- each step of `Map<string, u32>` has a key and a value: write `[key, value]`

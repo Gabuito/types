@@ -126,6 +126,7 @@ import {
   P_RPAREN,
   P_SEMICOLON,
   RELATED_EFFECTS,
+  REPAIR_MEND,
   REPAIR_NONE,
   REPAIR_WRAP,
   SY_CONST,
@@ -183,6 +184,7 @@ import {
   W_BITS_OF,
   W_CHECKED,
   W_COMPARE,
+  W_ENTRIES,
   W_EVAL,
   W_FREE,
   W_IMPORT,
@@ -327,9 +329,11 @@ import {
 import {
   NO_PROTOTYPE,
   errorsHere,
+  lastOfValue,
   mendInteger,
   mendSides,
   mendWord,
+  piece,
   suggest,
   suggestDeclared,
   valuesHere,
@@ -1236,8 +1240,12 @@ function checkLoop(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
 // What comes after of.
 export function checkWalked(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const array = n.first!;
-  const type: u64 = try checkExpression(ref m, ref array, 0);
   const pair: boolean = n.flag !== 0;
+  if (pair && array.kind === E_METHOD && array.value === W_ENTRIES) {
+    array.mark = 1;
+  }
+  const type: u64 = try checkExpression(ref m, ref array, 0);
+  const indexed: boolean = m.walked === array;
   if (!isLinear(type) && isCollection(m, type)) {
     const isSet: boolean = typeRecord(m, type).values === 0;
     if (pair === isSet) {
@@ -1265,20 +1273,36 @@ export function checkWalked(ref m: Compiler, ref n: Node): void throws Rejected 
       "found %1t, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`",
     );
   }
-  if (pair) {
+  if (pair && !indexed) {
+    const token: u64 = tokenAt(m, n.op) + 1; // the ], or a comma before it
+    const first: u64 = m.tokens[token].kind === P_COMMA ? token + 3 : token + 2;
+    const end: u64 = lastOfValue(ref m, first);
     n.at = n.flag;
+    if (end !== 0 && m.tokens[end + 1].kind === P_RPAREN) {
+      m.repair = REPAIR_MEND; // in TypeScript, this takes each element apart
+      m.mend = {
+        pieces: [piece(".entries()", 0)],
+        after: end,
+        near: null,
+        wanted: "",
+        review: true,
+        called: 0,
+        note: "",
+      };
+    }
     try rejectNode(
       ref m,
       302,
       n,
-      "only a `Map` has a key and a value for each step, and this is %2t",
+      "only a `Map` has a key and a value for each step, and this is %2t: for the index too, write `a.entries()`",
       type,
       0,
     );
   }
 }
 
-// for (const x of array), with hidden variables for the array and for the index.
+// for (const x of array), with hidden variables for the array and for the index. In
+// for (const [i, x] of array.entries()), the index is the first name, and nothing else changes.
 function checkEach(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const array = n.first!;
   if (!try attempt(ref m, ref n, ATTEMPT_WALKED, 0)) {
@@ -1305,16 +1329,21 @@ function checkEach(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
     m.weight = weight * 8;
   }
   const hidden = try newLocal(ref m, 0, type);
-  const index = try newLocal(ref m, 0, TY_USIZE);
-  const name: u64 = n.value;
+  const pair: boolean = n.flag !== 0;
+  const counted: u64 = pair ? n.value : 0;
+  const name: u64 = pair ? n.mark : n.value;
   const element: u64 = elementOf(m, type);
+  try hide(ref m, counted);
   try hide(ref m, name);
   try forget(ref m, body);
   try joinFacts(ref m, ref exit); // the end of the array
+  const index = try newLocal(ref m, counted, TY_USIZE);
+  index.constant = 1;
+  index.at = n.flag;
   const value = try newLocal(ref m, name, element);
   try setFact(ref m, value, null, element);
   value.constant = 1;
-  value.at = n.at;
+  value.at = pair ? n.op : n.at;
   index.weight = m.weight * 4;
   hidden.weight = m.weight * 3;
   n.detail = { is: "walk", array: hidden, index, value };

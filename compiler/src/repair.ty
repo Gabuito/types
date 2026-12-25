@@ -485,7 +485,7 @@ function isAlmost(s: ref readonly u8[], a: u64, aLength: u64, b: u64, bLength: u
 // ---------------------------------------------------------------- tokens
 
 // The last token of the value that starts here, with its .field, [index] and (arguments), or 0.
-function lastOfValue(ref m: Compiler, first: u64): u64 {
+export function lastOfValue(ref m: Compiler, first: u64): u64 {
   const kind: u64 = m.tokens[first].kind;
   let token: u64 = kind === P_LPAREN || kind === P_LBRACKET || kind === K_HEAD ? closing(m, first)
     : kind === K_NAME

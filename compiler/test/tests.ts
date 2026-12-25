@@ -151,6 +151,15 @@ write("relatos.ty", source);
   expect("o texto para uma pessoa", [exit, stdout.replace(/\(\d+ ms\)/, "(N ms)")], [1, `FAILED ${at.at} fail (N ms)\n  ${at.reason} at ${at.failedAt}\n  output:\n    antes\n    erros\n0 passed, 1 failed, seed 3\n`]);
 }
 
+{ // O mesmo limite com muitas escritas pequenas, que no Wine, com o computador ocupado, passam dos 3000 ms.
+  write("pequenas.ty", `test("escritas pequenas", () => { const line = "x".repeat(1000); while (line !== "") { print(line); } });\n`);
+  const { exit, tests, end } = told(["pequenas.ty", "--timeout", "60000", "--seed", "9"]);
+  const got = tests[0] ?? { test: "", at: "", result: "" };
+  expect("escritas pequenas: a saída foi guardada", (got.output ?? "").length > 0x1000000 - 0x20000, true);
+  got.output = "muita";
+  expect("relato de escritas pequenas", [exit, tests, end], [1, [{ test: "escritas pequenas", at: "pequenas.ty:1:1", ...failed("it wrote more than 16 MiB", undefined, "muita") }], { passed: 0, failed: 1, seed: 9 }]);
+}
+
 // ---------------------------------------------------------------- opções
 
 write("dois.ty", `import { assert } from "std/test";\nexport function main(): void {}\ntest("um", () => {});\ntest("dois", () => { assert(true); });\n`);

@@ -734,6 +734,15 @@ export function main(): void uses io.out {
   print(b);
 }
 --- main.ty:4:3 T0102
+=== 1 um // no lugar de /, depois de outros comentários
+//// main.ty
+export function main(): void uses io.out {
+  const cents: u32 = 8;
+  const rate: u32 = 2;
+  const b: u32 = cents /* total */ /**/ // rate;
+  print(b);
+}
+--- main.ty:5:3 T0102
 === 0 um comentário depois da instrução em que falta o ;
 //// main.ty
 export function main(): void uses io.out {

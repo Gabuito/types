@@ -51,6 +51,7 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `errors.ty` | Erros com campos e o nome do `catch` |
 | `facts.ty` | O que se sabe de um valor que pode ser `null` em cada ponto do programa |
 | `generic.ty` | Funções genéricas e a dedução dos tipos delas |
+| `itself.ty` | A função com o nome de uma predefinida que chama a si mesma em todo caminho |
 | `leaving.ty` | As mensagens e correções das formas que saíram na 0.3.0, como `forEach` e `number` |
 | `lambda.ty` | Funções como valores e as variáveis de fora que elas usam |
 | `members.ty` | Campos, métodos, `switch`, chamadas e a marca `ref` |
@@ -208,6 +209,8 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `overflow.ts` | O estouro de pilha: a mensagem, a função e a posição, em cada forma de chamar |
 | `passages.ts` | Cada forma de passar por uma função, cruzada com erros, efeitos e parâmetros só de leitura, em um arquivo e em dois: o que trata é aceito, e o que esquece, recusado |
 | `docs.ts` | Os exemplos de `docs/types-2.md` e `docs/types-3.md`, tirados dos próprios documentos: os programas são compilados e executados, e as declarações de `std` são comparadas com as de `types guide` |
+| `examples.ts` | Os projetos de `examples/`: os testes de cada um, e uma conversa com o programa pronto |
+| `names.ts` | Programas com nomes trocados por `raw`, `own`, `ref`, `throws`, `uses` e pelos predefinidos, como `print`, em um arquivo e em dois: a mesma saída e a mesma memória |
 | `pages.ts` | O [README](../README.md) e [Getting started with Types](../docs/getting-started.md): cada arquivo que mostram, no estilo de `types format`, cada comando com a saída que a página diz, e os links |
 | `guide.ts` | Cada exemplo de `guide.md`: o que ele escreve, cada recusa que ele cita, o projeto de dois arquivos, as assinaturas que `types guide std/...` mostra contra o que o módulo exporta, e o tamanho do texto em tokens |
 | `collections.ts` | Um milhão de sequências sorteadas de operações em `Map` e `Set`, também durante o `for`, com o mesmo resultado que no Node |

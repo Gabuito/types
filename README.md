@@ -109,6 +109,7 @@ In 21 comparison programs, on Linux, 0.3.0 took on average 0.47 times the time o
 | To | Read |
 | --- | --- |
 | Learn | [Getting started with Types](docs/getting-started.md) and the [manual](compiler/guide.md) |
+| See a whole project | [An MCP server](examples/mcp-notes/README.md) that lets an agent read the notes of a folder |
 | Move from one version to another | The notes of [0.3.0](docs/versoes/0.3.0.md), [0.2.1](docs/versoes/0.2.1.md), [0.2.0](docs/versoes/0.2.0.md) and [0.1.0](docs/versoes/0.1.0.md) *(in Portuguese)* |
 | Check an exact rule | [Types-0](docs/types-0.md), [Types-1](docs/types-1.md), [Types-2](docs/types-2.md) and [Types-3](docs/types-3.md) *(in Portuguese)*: each one adds to the one before, and the four together are the language of today |
 | See where the language is going | The [specification](docs/especificacao.md) of the whole language and the [plan](docs/plano.md) in stages *(in Portuguese)* |

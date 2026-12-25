@@ -1,0 +1,31 @@
+// Lets an agent list, read and search the notes of a folder, through the Model Context Protocol.
+// Usage: mcp-notes folder
+import { fromSystemPath } from "std/path";
+import { handle, Session } from "./protocol.ty";
+
+export function main(): 0 | 1 | 2 uses io.in, io.out, io.err, os.args, fs.read {
+  const given = args();
+  if (given.length !== 1) {
+    writeError("usage: mcp-notes folder\n");
+    return 2;
+  }
+  const folder = fromSystemPath(given[0]);
+  const session: Session = { initialized: false };
+  try {
+    while (true) {
+      const line = try readLine(); // it also sends what was printed
+      if (line === null) return 0;
+      const reply = try handle(ref session, folder, line);
+      if (reply !== null) print(reply);
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        writeError("cannot read the input\n");
+        return 1;
+      case "JsonFailed":
+        writeError(`cannot write an answer: ${e.reason}\n`);
+        return 1;
+    }
+  }
+}

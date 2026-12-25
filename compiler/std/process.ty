@@ -35,7 +35,7 @@ export function run(program: string, args: readonly string[], options: RunOption
   }
   const directory = options.directory;
   const order: Order = {
-    program, ends: false, name: null, args, input: options.input ?? "", directory, timeout: u64(timeout), limit: options.outputLimit ?? 16_777_216,
+    program, ends: false, name: null, args, input: options.input ?? "", directory, timeout: u64(timeout), limit: options.outputLimit ?? 16_777_216, more: 0,
   };
   const isWrong = program === "" || hasZero(program) || args.some((arg) => hasZero(arg)) || (directory !== null && (directory === "" || hasZero(directory)));
   if (isWrong) {

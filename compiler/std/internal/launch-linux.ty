@@ -339,7 +339,7 @@ export function step(ref r: Running, wait: u64): boolean {
   }
   const limit = r.order.limit;
   if ((events[1] !== 0 && !receive(ref r.pipes, 1, ref r.output, limit, NOTHING))
-    || (events[2] !== 0 && !receive(ref r.pipes, 2, ref r.errors, limit, NOTHING))) {
+    || (events[2] !== 0 && !receive(ref r.pipes, 2, ref r.errors, limit + r.order.more, NOTHING))) {
     r.result = TOO_LONG;
     return true;
   }
@@ -354,7 +354,7 @@ export function step(ref r: Running, wait: u64): boolean {
   const value = word64(message, 8);
   if (word64(message, 0) === NOT_STARTED) {
     r.result = value;
-  } else if (!receiveRest(ref r.pipes, 1, ref r.output, limit) || !receiveRest(ref r.pipes, 2, ref r.errors, limit)) {
+  } else if (!receiveRest(ref r.pipes, 1, ref r.output, limit) || !receiveRest(ref r.pipes, 2, ref r.errors, limit + r.order.more)) {
     r.result = TOO_LONG;
   } else {
     r.code = (value & 127) === 0 ? value >> 8 & 255 : NOTHING;

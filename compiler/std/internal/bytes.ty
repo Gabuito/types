@@ -197,6 +197,7 @@ export interface Order {
   directory: string | null;
   timeout: u64; // milliseconds
   limit: usize; // of each output
+  more: usize; // that the errors can have, because not all of them are of the program
 }
 
 // One that started and was not finished yet.

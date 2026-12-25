@@ -146,7 +146,7 @@ function runAll(): u32 {
       const place = order[next];
       const itsOwn = `${folder}-${place}`;
       const running = begin({
-        program, ends: true, name: `${OWN_NAME}${chosen[place]} ${mark} ${itsOwn}`, args: [], input: "", directory: null, timeout: TIMEOUT, limit: LARGEST_OUTPUT,
+        program, ends: true, name: `${OWN_NAME}${chosen[place]} ${mark} ${itsOwn}`, args: [], input: "", directory: null, timeout: TIMEOUT, limit: LARGEST_OUTPUT, more: mark.length,
       });
       jobs.push({ place, running, start: steady(), folder: itsOwn });
       next++;
@@ -226,7 +226,8 @@ function reportOf(test: Test, running: Running, mark: string, ms: u64): Report {
   if (ended !== null) {
     errors = `${errors.slice(0, ended)}${errors.slice(ended + mark.length)}`;
   }
-  const passed = running.result === 0 && running.code === 0 && ended !== null;
+  const tooLong = running.result === TOO_LONG || running.errors.total - (ended === null ? 0 : mark.length) > LARGEST_OUTPUT;
+  const passed = running.result === 0 && running.code === 0 && ended !== null && !tooLong;
   const report: Report = { test: test.name, at: test.at, result: passed ? "passed" : running.result === TIMED_OUT ? "timed_out" : "failed", ms };
   if (passed) {
     return report;
@@ -234,7 +235,7 @@ function reportOf(test: Test, running: Running, mark: string, ms: u64): Report {
   let shown = errors;
   if (running.result === TIMED_OUT) {
     report.reason = `it did not end in ${TIMEOUT} ms`;
-  } else if (running.result === TOO_LONG) {
+  } else if (tooLong) {
     report.reason = "it wrote more than 16 MiB";
   } else if (failed(running.result)) {
     report.reason = "its process did not start, or was ended from outside";

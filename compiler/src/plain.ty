@@ -1,0 +1,93 @@
+import {
+  E_BINARY,
+  E_BOOLEAN,
+  E_CALL,
+  E_FIELD,
+  E_INDEX,
+  E_INT,
+  E_LENGTH,
+  E_NAME,
+  OP_AND,
+  OP_EQ,
+  OP_MOD,
+  OP_SHL,
+  OP_SHR,
+  OP_XOR,
+  TY_BOOLEAN,
+  TY_F64,
+  W_STRING,
+} from "./defs.ty";
+import { sizeShift } from "./generate.ty";
+import { Node, placesOf } from "./shapes.ty";
+
+// ================================================================ expressions without calls
+// What the generator can keep in registers that a call would change, and what it can compute
+// without knowing if the program needs it.
+
+const DEEPEST: u64 = 6; // looks no further into an expression, so that a long one costs little
+const SMALL: u64 = 3; // operations that cost less than a jump that the processor did not expect
+
+function isScalar(type: u64): boolean {
+  return type >= 1 && type < TY_F64 || type === TY_BOOLEAN;
+}
+
+// The code of n calls nothing, neither the program nor the runtime. It can stop with a defect.
+export function isPlain(n: Node): boolean {
+  return isPlainTo(n, DEEPEST);
+}
+
+function isPlainTo(n: Node, depth: u64): boolean {
+  const kind: u64 = n.kind;
+  if (kind <= E_BOOLEAN || kind === E_NAME) {
+    return true;
+  }
+  if (depth === 0) {
+    return false;
+  }
+  const rest: u64 = depth - 1;
+  if (kind === E_BINARY) {
+    return n.flag === 0 && n.op < OP_EQ && (n.type !== TY_F64 || n.op !== OP_MOD)
+      && isPlainTo(n.first!, rest) && isPlainTo(n.second!, rest);
+  }
+  if (kind === E_INDEX) {
+    return isPlainTo(n.first!, rest) && isPlainTo(n.second!, rest);
+  }
+  if (kind === E_LENGTH) {
+    return isPlainTo(n.first!, rest);
+  }
+  if (kind === E_FIELD) {
+    return placesOf(n) === null && isPlainTo(n.first!, rest);
+  }
+  if (kind === E_CALL && n.value < W_STRING) { // u32(x)
+    const argument = n.first!.first!;
+    return isScalar(n.value) && isScalar(argument.type) && isPlainTo(argument, rest);
+  }
+  return false;
+}
+
+// An integer or boolean that costs little, never stops the program and does not read what the
+// program has in memory: a field or an element may only be there when the condition says so.
+export function isHarmless(n: Node): boolean {
+  return isScalar(n.type) && operations(n) <= SMALL;
+}
+
+// How many operations n has, or more than SMALL if it has another kind of thing.
+function operations(n: Node): u64 {
+  const kind: u64 = n.kind;
+  if (kind === E_INT || kind === E_BOOLEAN || kind === E_NAME) {
+    return 0;
+  }
+  if (kind !== E_BINARY || n.flag !== 0) {
+    return SMALL + 1;
+  }
+  const b = n.second!;
+  const operator: u64 = n.op;
+  if (operator >= OP_AND && operator <= OP_XOR) {
+    const left: u64 = operations(n.first!);
+    return left > SMALL ? left : 1 + left + operations(b);
+  }
+  if ((operator === OP_SHL || operator === OP_SHR) && b.kind === E_INT && b.value < 8 << sizeShift(n.type)) {
+    return 1 + operations(n.first!);
+  }
+  return SMALL + 1;
+}

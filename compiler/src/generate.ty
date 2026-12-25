@@ -243,6 +243,7 @@ import {
 } from "./managed.ty";
 import { LIMIT_EXPRESSION, LIMIT_PROGRAM, Limit, Rejected, globalSymbol, limit } from "./memory.ty";
 import { columnOf, fileOf, lineOf } from "./modules.ty";
+import { isHarmless, isPlain } from "./plain.ty";
 import { generateRaw } from "./raw.ty";
 import {
   Compiler,
@@ -279,6 +280,11 @@ import { generateRun, isKept } from "./test.ty";
 // Calling convention of Types functions: the last argument goes in rax or xmm0 and the others
 // at [rsp], [rsp+8] and so on, in order. A function that can throw returns the error number in
 // edx, 0 for none.
+
+// The two values of a choice made without a jump. No other code of an expression without calls
+// uses these registers.
+const CHOICE_YES: u64 = 8;
+const CHOICE_NO: u64 = 9;
 
 const CLOSURE_SIZE: u64 = 16; // the value of a function that captures nothing: a constant
 const VAR_REGS: u64 = 8; // registers for variables, preserved by every function
@@ -1330,7 +1336,44 @@ function leaveScope(ref m: Compiler, c: ref u8[], chain: Owned | null): void {
   freeChain(ref m, ref c, from, chain);
 }
 
+// if (condition) { x = yes; } else { x = no; }, which is x = condition ? yes : no.
+function assignChoice(ref m: Compiler, c: ref u8[], ref n: Node): boolean throws Limit {
+  const yes = onlyAssignment(m, n.second!);
+  const no = onlyAssignment(m, n.third);
+  if (yes === null || no === null || n.mask !== 0) {
+    return false;
+  }
+  const symbol = symbolOf(yes.first!)!;
+  const condition = n.first!;
+  const a = yes.second!;
+  const b = no.second!;
+  if (symbolOf(no.first!) !== symbol || !choosesPlainly(condition, a, b)) {
+    return false;
+  }
+  try choosePlainly(ref m, ref c, ref condition, ref a, ref b);
+  storeSymbol(ref m, ref c, symbol);
+  return true;
+}
+
+// The assignment to a variable that is all that a statement does, or null.
+function onlyAssignment(m: Compiler, n: Node | null): Node | null {
+  let only = n;
+  if (only !== null && only.kind === S_BLOCK) {
+    only = only.first;
+  }
+  if (
+    only === null || only.next !== null || only.kind !== S_ASSIGN || only.op !== NONE
+    || only.first!.kind !== E_NAME || isManagedPlace(m, only.first!)
+  ) {
+    return null;
+  }
+  return only;
+}
+
 function generateIf(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  if (try assignChoice(ref m, ref c, ref n)) {
+    return;
+  }
   let end: u64 = try newLabel(ref m);
   const condition = n.first!;
   try generateCondition(ref m, ref c, ref condition, end, false);
@@ -2039,6 +2082,13 @@ export function negateRax(ref m: Compiler, c: ref u8[], type: u64, at: u64): voi
 }
 
 function generateChoose(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  if (n.mask === 0 && choosesPlainly(n.first!, n.second!, n.third!)) {
+    const condition = n.first!;
+    const yes = n.second!;
+    const no = n.third!;
+    try choosePlainly(ref m, ref c, ref condition, ref yes, ref no);
+    return;
+  }
   const end: u64 = try newLabel(ref m);
   const no: u64 = try newLabel(ref m);
   const condition = n.first!;
@@ -2050,6 +2100,38 @@ function generateChoose(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
   const other = n.third!;
   try generateExpression(ref m, ref c, ref other);
   try meet(ref m, ref c, n, end);
+}
+
+// A jump that the processor does not expect costs more than both values, when they are simple.
+function choosesPlainly(condition: Node, yes: Node, no: Node): boolean {
+  if (condition.kind !== E_BINARY || condition.flag !== 0 || condition.op < OP_EQ) {
+    return false;
+  }
+  const a = condition.first!;
+  return a.type < TY_F64 && isPlain(a) && isPlain(condition.second!) && isHarmless(yes) && isHarmless(no);
+}
+
+// Rax = condition ? yes : no. The condition comes last, and is the only one that can stop.
+function choosePlainly(
+  ref m: Compiler,
+  c: ref u8[],
+  ref condition: Node,
+  ref yes: Node,
+  ref no: Node,
+): void throws Limit {
+  try generateExpression(ref m, ref c, ref yes);
+  operandRegister(ref m, CHOICE_YES);
+  encode(ref m, ref c, 0x89, RAX, X_W);
+  try generateExpression(ref m, ref c, ref no);
+  operandRegister(ref m, CHOICE_NO);
+  encode(ref m, ref c, 0x89, RAX, X_W);
+  const register: u64 = try compareIntegers(ref m, ref c, ref condition);
+  compareOperand(ref m, ref c, register);
+  operandRegister(ref m, CHOICE_NO);
+  load(ref m, ref c, TY_U64, RAX); // the flags stay
+  operandRegister(ref m, CHOICE_YES);
+  const code: u64 = comparisonCode(condition.op, condition.first!.type >= TY_U8);
+  encode(ref m, ref c, 0x0f40 | code, RAX, X_W); // cmovcc
 }
 
 // Where two paths of an expression meet, with its value in rax or xmm0.
@@ -2382,16 +2464,23 @@ function generateComparison(
     try compareFloats(ref m, ref c, ref n, label, when);
     return;
   }
-  let register: u64 = RAX;
-  if (inRegister(m, a) && isOperand(m, b)) { // compared in place
-    try rightOperand(ref m, ref c, b);
-    register = symbolOf(a)!.reg;
-  } else {
-    try generateOperands(ref m, ref c, ref a, ref b);
-  }
+  const register: u64 = try compareIntegers(ref m, ref c, ref n);
   compareOperand(ref m, ref c, register);
   const condition: u64 = comparisonCode(operator, type >= TY_U8);
   try jumpIf(ref m, ref c, when ? condition : condition ^ 1, label);
+}
+
+// Prepares a comparison of integers: returns the register of the first, and the second is the
+// operand.
+function compareIntegers(ref m: Compiler, c: ref u8[], ref n: Node): u64 throws Limit {
+  const a = n.first!;
+  const b = n.second!;
+  if (inRegister(m, a) && isOperand(m, b)) { // in place
+    try rightOperand(ref m, ref c, b);
+    return symbolOf(a)!.reg;
+  }
+  try generateOperands(ref m, ref c, ref a, ref b);
+  return RAX;
 }
 
 export function compareOperand(ref m: Compiler, c: ref u8[], register: u64): void {

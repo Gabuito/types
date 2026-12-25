@@ -1,0 +1,51 @@
+// As versões publicadas, que os testes refazem para comparar com a de agora.
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { root } from "./system.ts";
+
+export const versions: Record<string, { commit: string; sha256: string; cases: string[]; documents: string[] }> = {
+  "0.1.0": {
+    commit: "cbce443",
+    sha256: "9b64e049badf365fe5d50e882145929337be411b9c5af21eeb33b8480874955b", // de types-0.1.0-linux-x64
+    cases: ["rejected.txt", "rejected-1.txt", "programs.txt", "programs-1.txt"],
+    documents: ["types-0.md", "types-1.md"],
+  },
+  "0.2.1": {
+    commit: "6210ce2",
+    sha256: "a4b0d239b5faca1ee4f43cf6f03bde6f90128d9a43cf04b2037574cb7e9f48c4", // de types-0.2.1-linux-x64
+    cases: ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "programs.txt", "programs-1.txt", "programs-2.txt", "generics.txt"],
+    documents: ["types-0.md", "types-1.md", "types-2.md"],
+  },
+  "0.3.0": {
+    commit: "f2d55df",
+    sha256: "741db04c52de98cf42cf993a38b32c07613772b08277716d66ddb20aa32bfa26", // de types-0.3.0-linux-x64
+    cases: ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt", "programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "generics.txt"],
+    documents: ["types-0.md", "types-1.md", "types-2.md", "types-3.md"],
+  },
+};
+
+// Refaz uma versão a partir do commit dela, em uma pasta vazia, e confere os bytes com os publicados. Devolve o
+// compilador e uma função que roda um comando na pasta.
+export function rebuild(version: string, old: string): { before: string; sh: (command: string) => void } {
+  const { commit, sha256 } = versions[version]!;
+  const sh = (command: string) => {
+    const result = spawnSync("bash", ["-c", `set -o pipefail; ${command}`], { cwd: old, encoding: "utf8" });
+    if (result.status !== 0) {
+      console.error(`${command}\n${result.stdout}${result.stderr}`);
+      process.exit(1);
+    }
+  };
+  sh(`git -C '${root}' archive ${commit} compiler docs tests tools version.json | tar x`);
+  // O elo da corrente que a compilou, que compiler/build.sh já refez.
+  const link = spawnSync("bash", ["-c", "tail -n 1 compiler/chain.txt 2>/dev/null | cut -d' ' -f1"], { cwd: old, encoding: "utf8" }).stdout.trim();
+  sh(`${link === "" ? "" : `TYPES_PREVIOUS='${join(root, "build/chain", link)}' `}bash compiler/build.sh`);
+  const before = join(old, "build/linux-x64/types");
+  const hash = createHash("sha256").update(readFileSync(before)).digest("hex");
+  if (hash !== sha256) {
+    console.error(`o compilador refeito de ${commit} não é o da ${version}: ${hash}`);
+    process.exit(1);
+  }
+  return { before, sh };
+}

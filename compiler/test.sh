@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Testes próprios do compilador. Leva cerca de vinte minutos e usa quatro processos.
+# Testes próprios do compilador. Leva cerca de vinte e cinco minutos e usa quatro processos.
 # Uso: compiler/test.sh [primeira semente], para sortear outros programas.
 set -uo pipefail
 cd "$(dirname "$0")/test"
@@ -73,6 +73,7 @@ start 5-compatibilidade-0.1.0 compatible.ts --old 0.1.0 --seed "$seed"
 start 5-compatibilidade-0.2.1 compatible.ts --old 0.2.1 --seed "$seed"
 start 5-compatibilidade-0.3.0 compatible.ts --old 0.3.0 --seed "$seed"
 start 5-wrap wrap.ts --seed "$seed"
+start 5-otimizado optimized.ts --seed "$seed" --count 3000
 start 5-metodos methods.ts
 start 5-sem-uso unused.ts --seed "$seed"
 wait

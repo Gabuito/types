@@ -380,7 +380,7 @@ export function main(): 0 | 1 uses io.out {
 ```
 
 - `std/json`: `parseJson<T>` checks the text against the type; `parseJsonExact<T>` also refuses unknown fields; `JsonValue` is a union for JSON of any form.
-- `std/fs`: `openRead createFile createNew openAppend closeFile replaceText stat readDirectory makeDirectory remove rename`. All throw `FileFailed`, with `path`, `reason` and `systemCode`, the number of the system or 0. After a `write`, `flush` or `sync` fails, all calls on that writer fail: write the file again from the start.
+- `std/fs`: `readText writeText readFile writeFile openRead createFile createNew openAppend closeFile replaceText stat readDirectory makeDirectory remove rename`. All throw `FileFailed`, with `path`, `reason` and `systemCode`, the number of the system or 0. After a `write`, `flush` or `sync` fails, all calls on that writer fail: write the file again from the start.
 - `std/path`: `joinPath parentPath fileName extensionOf normalizePath fromSystemPath`.
 - `std/process`: `run(program, args, options)`, with no shell.
 - `std/time`: `now elapsed sleep formatTime parseTime`. `std/random`: `randomU64 randomBytes randomBelow seededRandom`. `std/env`: `environment`.

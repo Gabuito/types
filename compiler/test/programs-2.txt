@@ -1562,3 +1562,43 @@ export function main(): void uses io.out {
 }
 --- 0
 false false 3 7 a x
+=== a biblioteca usa o Math predefinido, mesmo que o programa declare uma função com esse nome
+function Math(a: u32): u32 { return a + 1; }
+export function main(): void uses io.out {
+  const a: string[] = ["b", "a", "c"];
+  a.sort();
+  a.sort((x, y) => compare(y, x));
+  const x: f64 = 1.5;
+  print(`${a.join("")} ${x} ${"ab".padStart(5, "xy")}`);
+  print(Math(1));
+}
+--- 0
+cba 1.5 xyxab
+2
+=== a biblioteca usa o Math predefinido, mesmo que o programa declare uma constante com esse nome
+const Math: u32 = 3;
+export function main(): void uses io.out {
+  const a: string[] = ["b", "a", "c"];
+  a.sort();
+  a.sort((x, y) => compare(y, x));
+  const x: f64 = 1.5;
+  print(`${a.join("")} ${x} ${"ab".padStart(5, "xy")}`);
+  print(Math);
+}
+--- 0
+cba 1.5 xyxab
+3
+=== a biblioteca usa o Math predefinido, mesmo que o programa declare uma interface com esse nome
+interface Math { min: u32; }
+export function main(): void uses io.out {
+  const a: string[] = ["b", "a", "c"];
+  a.sort();
+  a.sort((x, y) => compare(y, x));
+  const x: f64 = 1.5;
+  print(`${a.join("")} ${x} ${"ab".padStart(5, "xy")}`);
+  const m: Math = { min: 4 };
+  print(m.min);
+}
+--- 0
+cba 1.5 xyxab
+4

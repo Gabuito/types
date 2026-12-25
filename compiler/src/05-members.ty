@@ -821,9 +821,11 @@ function checkArrayMethod(ref m: Compiler, ref n: Node, type: u64, wanted: u64):
 
 // ---------------------------------------------------------------- Math
 
-// The object before the dot is the predefined Math.
+// The object before the dot is the predefined Math. In the library it always is, even if the program
+// declares something with this name.
 function isMath(m: Compiler, n: Node): boolean {
-  return n.kind === E_NAME && n.value === W_MATH && find(m, W_MATH) === null;
+  const f = m.func;
+  return n.kind === E_NAME && n.value === W_MATH && ((f !== null && f.library) || find(m, W_MATH) === null);
 }
 
 function checkMath(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {

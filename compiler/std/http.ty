@@ -827,7 +827,11 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
 
 function openHall(door: u64, address: string, limits: Limits): Hall throws NetFailed {
   const poller = openPoller();
-  if (poller === null || failed(watch(ref poller, door, 0, TO_READ, 0))) {
+  if (poller === null) {
+    throw new NetFailed({ address, reason: "other" });
+  }
+  if (failed(watch(ref poller, door, 0, TO_READ, 0))) {
+    closePoller(ref poller);
     throw new NetFailed({ address, reason: "other" });
   }
   hangBell(ref poller);

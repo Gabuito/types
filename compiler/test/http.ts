@@ -133,8 +133,8 @@ for (const limits of [DEFAULTS, SMALL]) {
 
 type Serving = { port: number; stderr: () => string; stdout: () => string; stop: () => Promise<{ exit: number | null; stdout: string; stderr: string }>; pid: number; ended: Promise<unknown> };
 const files = join(folder, "arquivos");
-async function serving(options: (number | "")[] = [], host = "127.0.0.1"): Promise<Serving> {
-  const command = commandOf(["serve", native(files), host, ...options.map(String)]);
+async function serving(options: (number | "")[] = [], host = "127.0.0.1", before: string[] = []): Promise<Serving> {
+  const command = [...before, ...commandOf(["serve", native(files), host, ...options.map(String)])];
   const child = spawn(command[0]!, command.slice(1), { cwd: folder, stdio: ["ignore", "pipe", "pipe"] });
   let [stdout, stderr] = ["", ""];
   child.stdout.setEncoding("latin1").on("data", (text) => stdout += text);
@@ -211,7 +211,7 @@ const timed = async (body: () => Promise<string>): Promise<[string, number]> => 
   const text = await body().catch((error) => String(error));
   return [text, Date.now() - start];
 };
-const line = (text: string) => text.split("\r\n", 1)[0];
+const line = (text: string) => text.split("\r\n", 1)[0]!;
 
 async function deadlines() {
   const server = await serving([500, 700, 900, 600, 1000]);
@@ -528,7 +528,68 @@ async function client() {
   await server.stop();
 }
 
+// Cada chamada ao sistema do servidor falha, uma por vez. Ele continua atendendo, ou `serve` lança NetFailed, e nada
+// fica aberto. Só no Linux. `close` fica fora: o sistema fecha mesmo quando falha, e o strace não deixa fechar.
+async function broken() {
+  if (windows) return;
+  if (run(["strace", "-V"], "").exit !== 0) {
+    console.log("NÃO RODOU a falha de cada chamada ao sistema do servidor: precisa do strace");
+    checks++;
+    failures += process.argv.includes("--partial") ? 0 : 1;
+    return;
+  }
+  const CALLS = ["socket", "setsockopt", "bind", "listen", "getsockname", "epoll_create1", "eventfd2", "epoll_ctl", "epoll_wait", "accept4", "recvfrom", "sendto", "shutdown", "openat", "read", "fstat"];
+  const log = join(folder, "strace-serve");
+  writeFileSync(join(files, "grande.bin"), "x".repeat(3_000_000));
+  const load = async (port: number) => {
+    const quiet = (parts: string[], how = {}) => talk(port, parts, how).catch(() => "");
+    await quiet([get("GET / HTTP/1.1"), get("GET /2 HTTP/1.1")], { pause: 5 });
+    await Promise.all([
+      quiet([post("Content-Length: 200000\r\n", "x".repeat(200_000))]), quiet([chunked("3\r\nabc\r\n0\r\n\r\n")]), quiet(["GET / HT"]), quiet(["x\r\n\r\n"]),
+      quiet([get("GET /file/grande.bin HTTP/1.1")]),
+    ]);
+  };
+  // A chamada `call` de número `count`, as que passaram e o que ficou aberto.
+  const read = (file: string) => {
+    const seen: Record<string, number> = {};
+    const open = new Set<string>();
+    for (const line of readFileSync(file, "latin1").split("\n")) {
+      const [, call, args, result] = /^(\w+)\((.*)\) += (-?\w+)/.exec(line) ?? [];
+      if (call === undefined) continue;
+      seen[call] = (seen[call] ?? 0) + 1;
+      if (["socket", "accept4", "epoll_create1", "eventfd2", "openat"].includes(call) && Number(result) >= 0) open.add(result!);
+      if (call === "close") open.delete(args!);
+    }
+    return { seen, open: [...open] };
+  };
+  const plain = await serving([], "127.0.0.1", ["strace", "-o", log]);
+  await load(plain.port);
+  expect("serve com o strace", (await plain.stop()).exit, 0);
+  const { seen, open } = read(log);
+  expect("o que serve deixa aberto", open, []);
+  // A segunda getsockname é a de `port`, que sem ela dá 0, e o teste não teria a quem ligar.
+  const all = CALLS.flatMap((call) => Array.from({ length: Math.min(seen[call] ?? 0, call === "getsockname" ? 1 : 5) }, (_, i) => [call, i + 1, "EIO"] as const));
+  for (const [call, error] of [["accept4", "EMFILE"], ["accept4", "ECONNABORTED"], ["epoll_wait", "EINTR"], ["accept4", "EINTR"], ["recvfrom", "EINTR"], ["sendto", "EINTR"], ["sendto", "EAGAIN"], ["recvfrom", "EAGAIN"]] as const) all.push([call as string, 1, error] as never);
+  await each(all, 4, async ([call, count, error]) => {
+    const name = `${call} número ${count} com ${error}`;
+    const file = `${log}-${call}-${count}-${error}`;
+    const before = ["strace", "-o", file, "-e", `inject=${call}:error=${error}:when=${count}`];
+    const server = await serving([], "127.0.0.1", before).catch((reason) => String(reason.message));
+    if (typeof server === "string") { // nem começou: listen lança
+      holds(`${name}: não começa`, /^serve não começou: 0 null NetFailed \w+ 127\.0\.0\.1:0\n alloc live=0 /.test(server), server);
+    } else {
+      await load(server.port);
+      const text = await talk(server.port, [get("GET / HTTP/1.1")]).catch((reason) => String(reason.code));
+      const { exit, stdout, stderr } = await server.stop();
+      const right = stdout.startsWith("NetFailed ") ? !line(text).includes("200") : line(text) === "HTTP/1.1 200 OK" && stdout === "fim\n";
+      holds(`${name}: continua ou lança`, exit === 0 && right && LIVE.test(stderr), `${exit} ${line(text)} ${stdout} ${stderr}`);
+    }
+    expect(`${name}: fecha tudo`, read(file).open, []);
+  });
+  console.log(`${all.length} falhas forçadas no servidor`);
+}
+
 parts();
-for (const body of [folders, same, deadlines, memory, control, client]) await body().catch((error) => expect(`${body.name} chegou ao fim`, String(error.stack), ""));
+for (const body of [folders, same, deadlines, memory, control, broken, client]) await body().catch((error) => expect(`${body.name} chegou ao fim`, String(error.stack), ""));
 console.log(`${checks} verificações com a semente ${seed}, ${failures} falhas`);
 process.exit(failures === 0 ? 0 : 1);

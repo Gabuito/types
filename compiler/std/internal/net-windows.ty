@@ -315,7 +315,9 @@ export function hasRung(p: Poller): boolean {
 }
 
 export function closePoller(ref p: Poller): void {
-  #call(#imported(SET_STOP_HANDLER), p.handler, 0, 0, 0, 0, 0);
+  if (p.handler !== 0) {
+    #call(#imported(SET_STOP_HANDLER), p.handler, 0, 0, 0, 0, 0);
+  }
 }
 
 // ---------------------------------------------------------------- names

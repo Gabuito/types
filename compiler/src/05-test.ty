@@ -62,10 +62,10 @@ function parseTest(ref m: Compiler, s: ref readonly u8[]): void throws Rejected 
   m.parsing = f;
   m.locals = null;
   const body = try parseBlock(ref m);
-  if (peek(m) === P_COMMA) {
-    advance(ref m);
-  }
   try expect(ref m, P_RPAREN);
+  if (peek(m) === KW_THROWS) {
+    try syntaxError(ref m, "`uses` or `;`: a test can throw any error");
+  }
   if (peek(m) === KW_USES) {
     f.listsUses = true;
     try parseUses(ref m, ref f);

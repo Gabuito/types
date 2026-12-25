@@ -173,7 +173,7 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
     }
     if (peek(m) !== KW_FUNCTION && peek(m) !== KW_EXPORT && peek(m) !== KW_RAW) {
       mendBrace(ref m);
-      try syntaxError(ref m, "`import`, a function, `const`, `class`, `interface` or `type`");
+      try syntaxError(ref m, "`import`, a function, `const`, `class`, `interface`, `type` or `test`");
     }
     try parseFunction(ref m);
     return;

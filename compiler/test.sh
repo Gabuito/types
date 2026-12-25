@@ -31,6 +31,7 @@ start 5-hash hash.ts
 start 5-std std.ts
 start 5-json json.ts --seed "$seed"
 start 5-processos process.ts
+start 5-testes tests.ts
 start 5-exemplos docs.ts
 start 5-gramaticas grammars.ts --seed "$seed"
 start 5-formato images.ts
@@ -68,6 +69,7 @@ start 8-coletor-wine heap.ts --wine
 start 8-hash-wine hash.ts --wine
 start 8-std-wine std.ts --wine
 start 8-processos-wine process.ts --wine
+start 8-testes-wine tests.ts --wine
 start 8-exemplos-wine docs.ts --wine
 start 8-gramaticas-wine grammars.ts --wine --seed "$((seed + 1000))"
 wait

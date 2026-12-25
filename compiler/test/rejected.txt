@@ -37,7 +37,7 @@ function f(): void { let a: u8 = 1 §}
 --- found `}`, expected `;`
 === T0102 instrução solta no arquivo
 §let a: u8 = 1;
---- found `let`, expected `import`, a function, `const`, `class`, `interface` or `type`
+--- found `let`, expected `import`, a function, `const`, `class`, `interface`, `type` or `test`
 === T0102 nome igual a palavra da gramática
 function f(): void { let §while: u8 = 1; }
 --- found `while`, expected a name
@@ -709,7 +709,7 @@ function f(): boolean { return 1 §!= 2; }
 --- found `!=`, expected `!==`
 === T0102 instrução solta: chamada
 §print("a");
---- found `print`, expected `import`, a function, `const`, `class`, `interface` or `type`
+--- found `print`, expected `import`, a function, `const`, `class`, `interface`, `type` or `test`
 === T0203 parâmetro de vetor
 function f(a: ref u8[], b: ref u8[]): void { §a = b; }
 --- `a` is a parameter of type `ref u8[]`, so only its elements can be assigned

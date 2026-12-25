@@ -315,3 +315,70 @@ import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
 class E extends Error {} interface Handler { id: u32; run: () => void; } interface Deep { list: Handler[]; } interface Loop { next: Loop | null; bad: Set<string>; }
 function f(t: string): void { try { const x: u32 = try §parseJsonExact(t); print(x); } catch (e) { switch (e.kind) { case "InvalidJson": break; } } }
 --- the type to read must be written, as in `parseJsonExact<Order>(...)`: the place of the result does not tell it
+=== T0601 teste que lê um arquivo, com correção
+test("a", () => { print(try §readText("a")); });
+--- `readText` uses `fs.read`, which `test` does not declare
+=== T0601 teste que já declara outro efeito, com correção
+test("a", () => { print(try §readText("a")); }) uses fs.write;
+--- `readText` uses `fs.read`, which `test` does not declare
+=== T0601 teste com um efeito que vem de outra função, com correção
+function f(): string throws ReadFailed uses fs.read { return try readText("a"); }
+test("a", () => { print(try §f()); });
+--- `f` uses `fs.read`, which `test` does not declare
+=== T0202 dois testes com o mesmo nome
+test("a\x62", () => { });
+test("b", () => { });
+test(§"ab", () => { });
+--- there is already a test with this name on line 1
+--- 1:1 `test` is declared here
+=== T0501 teste que esquece o try, com correção
+class Bad extends Error {}
+function f(): void throws Bad { throw new Bad(); }
+test("a", () => { §f(); });
+--- `f` can throw `Bad`, so the call needs `try`
+=== T0102 teste sem nome
+test(§() => { });
+--- found `(`, expected the name of the test, in quotes
+=== T0102 teste sem código
+test("a"§);
+--- found `)`, expected `,`
+=== T0102 teste com parâmetro
+test("a", §(n: u32) => { });
+--- found `(`, expected the code of the test, as in `test("name", () => { ... });`
+=== T0102 teste com uma expressão
+test("a", () §=> 1);
+--- found `=>`, expected the code of the test, as in `test("name", () => { ... });`
+=== T0102 teste sem ponto e vírgula, com correção
+test("a", () => { })
+§function f(): void { }
+--- found `function`, expected `;`
+=== T0102 teste que declara o que lança
+test("a", () => { }) §throws ReadFailed;
+--- found `throws`, expected `uses` or `;`: a test can throw any error
+=== T0201 teste com um efeito que não existe
+test("a", () => { }) uses §fs.nada;
+--- there is no effect `fs.nada`
+=== T0201 teste que chama outro como função
+test("a", () => { });
+function f(): void { §test(1); }
+--- `test` is not declared
+=== T0302 return com valor em um teste
+test("a", () => { return §1; });
+--- `test` returns `void`, so this `return` cannot have a value
+=== T0102 teste dentro de uma função
+function f(): void { test("a", () => { }) §uses fs.read; }
+--- found `uses`, expected `;`
+=== T0302 assertEqual de tipos diferentes
+import { assertEqual } from "std/test";
+test("a", () => { const a: u32 = 1; const b: string = "1"; assertEqual(a, §b); });
+--- found `string`, expected `u32 | null`
+=== T0319 assertEqual sem forma em JSON
+import { assertEqual } from "std/test";
+interface A { run: () => void; }
+test("a", () => { const a: A = { run: () => {} }; §assertEqual(a, a); });
+--- `A` does not meet the limit `Json`: `run` has no form in JSON
+=== ok um programa pode ter o nome test
+interface Box { test: u32; }
+function test(name: string, n: u32): u32 { return n; }
+test("a", () => { const test: Box = { test: 2 }; print(`${test.test}`); });
+function g(): u32 { return test("a", 1); }

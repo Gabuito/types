@@ -974,6 +974,7 @@ function writeText(ref t: Target, text: string): void throws JsonFailed {
     }
   }
   if (wide && badByte(text, 0, text.length) < text.length) {
+    try writeText(ref t, repaired(text)); // so that the path has it, if it is a key
     try fail(t, "a string is not valid UTF-8");
   }
   if (text.length > LARGEST_TEXT) { // so that the sum below fits
@@ -1011,6 +1012,22 @@ function writeText(ref t: Target, text: string): void throws JsonFailed {
   }
   #put(to, at, "\"");
   t.used = at + 1;
+}
+
+// As much of a text as a path can show, with U+FFFD in place of each byte that is not UTF-8.
+function repaired(text: string): string {
+  const size = Math.min(text.length, LONGEST_PATH + 4);
+  let result = "";
+  let at: usize = 0;
+  while (at < size) {
+    const bad = badByte(text, at, size);
+    result += text.slice(at, bad);
+    if (bad < size) {
+      result += "\xef\xbf\xbd";
+    }
+    at = bad + 1;
+  }
+  return result;
 }
 
 // A whole number, given without its sign.

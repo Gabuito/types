@@ -158,7 +158,8 @@ expect("níveis", levels.join("|"), ["ok", "1000 [0][0][0][0][0 there are more t
 
 expect("o que não se escreve", said(program, []).map((line) => line.replace(/^\$(\.[ab]){29,30} /, "$.. ")).join("\n"), [
   "ok 13", `${`$${".next".repeat(1000)}`.slice(0, 200)} there are more than 1000 levels, or an object is inside itself`,
-  "$.. the text would have more than 256 MiB", "$ JSON has no `NaN` or infinity", "$[1] JSON has no `NaN` or infinity", `$["a b"] a string is not valid UTF-8`, "$ a string is not valid UTF-8",
+  "$.. the text would have more than 256 MiB", "$ JSON has no `NaN` or infinity", "$[1] JSON has no `NaN` or infinity", `$["a b"] a string is not valid UTF-8`,
+  `$["\ufffd"] a string is not valid UTF-8`, `$["é\ufffd\\n\ufffd\ufffd"] a string is not valid UTF-8`, `$.a["${"\ufffd".repeat(65)} a string is not valid UTF-8`, "$ a string is not valid UTF-8",
   "$[1] the `text` of a number is not one of JSON", ...Array<string>(9).fill("$ the `text` of a number is not one of JSON"), "ok 2004",
   `${`$${"[0]".repeat(1000)}`.slice(0, 200)} there are more than 1000 levels, or an object is inside itself`,
 ].join("\n"));

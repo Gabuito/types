@@ -156,6 +156,15 @@ function refusals(): void {
   map.clear();
   map.set("\xc0", "x");
   print(failure(map));
+  map.clear();
+  map.set("é\xe9\n\xe2\x82", "x");
+  print(failure(map));
+  const inside = new Map<string, Map<string, string>>();
+  inside.set("a", map);
+  map.clear();
+  map.set("\xff".repeat(300), "x");
+  print(failure(inside));
+  print(failure("\xff"));
   const bad: JsonValue = { kind: "number", text: "01" };
   const list: JsonValue[] = [{ kind: "number", text: "-0.5E+3" }, bad];
   const value: JsonValue = { kind: "array", items: list };

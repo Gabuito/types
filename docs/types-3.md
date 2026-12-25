@@ -484,7 +484,7 @@ export class JsonFailed extends Error {
 
 | Tipo | Em JSON |
 | --- | --- |
-| Inteiros | Número só com `-` opcional e dígitos, que cabe no tipo. `1.0`, `1e3` e um valor grande demais são `InvalidJson`. Todos os 64 bits são preservados |
+| Inteiros | Número só com `-` opcional e dígitos, que cabe no tipo. `1.0`, `1e3` e um valor grande demais são `InvalidJson`. Todos os 64 bits são preservados. `-0` vale 0, também sem sinal |
 | `f64` | Número, arredondado como em `parse<f64>` |
 | `boolean`, `string` | O mesmo |
 | Tipo de literais | Texto da lista |
@@ -496,21 +496,22 @@ export class JsonFailed extends Error {
 
 - Todos os campos, elementos e casos também precisam cumpri-lo. `Set`, funções, recursos e `Map` com outra chave não cumprem: `T0319`, e a mensagem diz o caminho do campo.
 - Um argumento com `| null`, como em `parseJson<u32 | null>`, é `T0319`, como nos outros limites. Assim, uma função genérica com `T extends Json` pode devolver `T | null`. Um `null` no lugar do valor inteiro é lido com `JsonValue`.
-- No corpo de uma função genérica, `Json` só permite chamar as funções de `std` que o pedem.
+- Um parâmetro de tipo só cumpre `Json` se é declarado com `extends Json`. No corpo da função, ele só permite chamar funções genéricas que o pedem, de `std` ou do programa.
 - `parseJson` e `parseJsonExact` exigem o tipo escrito: sem `<T>`, `T0317`. Deduzido do destino, `const x: u32 | null = try parseJson(text)` leria um `u32` e recusaria `null` sem que isso se visse.
 - Uma interface de outro módulo pode ser lida e escrita, exportada ou não.
 
 ### Leitura
 
 - O texto inteiro precisa ser um valor JSON da RFC 8259, em UTF-8 válido e sem BOM. Um `\u` que forma metade de um par é recusado, porque não há como guardá-lo em UTF-8.
-- **Campo ausente** é `InvalidJson`, exceto se for opcional (`note?: T`), que vira `null`. Um campo `T | null` sem `?` precisa estar no texto.
+- **Campo ausente** é `InvalidJson`, exceto se for opcional (`note?: T`), que vira `null`. Um campo `T | null` sem `?` precisa estar no texto. Um campo opcional também aceita `null` no texto, em `parseJson` e `parseJsonExact`, e fica como se não estivesse lá. Quem precisa distinguir os dois lê como `Map<string, JsonValue>`.
 - **Campo desconhecido** é ignorado por `parseJson` e recusado por `parseJsonExact`.
 - **Campo repetido** em uma interface ou união é recusado, se o tipo o conhece. Em um `Map`, vale o último, como no JavaScript.
 - Em um `f64`, um número que passa do maior finito é recusado.
 - Mais de 1.000 níveis é recusado, sem usar pilha proporcional ao texto.
 - O tempo é proporcional ao tamanho do texto, também com a marca de cada união no fim do objeto. Além do valor devolvido, a leitura usa memória de até 64 vezes o tamanho do texto, mais 1 KiB. Com `JsonValue`, o limite inclui o valor. Com um tipo do programa, não pode incluir: `{}` cria um objeto com todos os campos opcionais.
 - O valor criado é novo: tem níveis "sem limite" e nada dele aponta para outro objeto do programa.
-- `InvalidJson` traz o primeiro problema, na ordem do texto. Um campo ausente é acusado no `}` do objeto. `reason` diz o que era esperado e o tipo do que veio, nunca o valor. `path` traz nomes de campos e pode trazer chaves do texto; é cortado em 200 bytes. Os dois podem ser devolvidos a quem enviou o texto.
+- `InvalidJson` traz o primeiro problema, na ordem do texto. Um campo ausente é acusado no `}` do objeto. `reason` diz o que era esperado e o tipo do que veio, nunca o valor. `path` traz nomes de campos e pode trazer chaves do texto. Os dois podem ser devolvidos a quem enviou o texto.
+- `path` vai até o campo ou elemento que estava sendo lido ou escrito, inclusive quando falta a vírgula depois dele. Para um campo ausente ou uma marca ausente, é o caminho do objeto, com o nome em `reason`; para um campo repetido ou desconhecido, o caminho com ele. Uma chave que não é um nome simples aparece como está no texto, com escapes, em `["a b"]`. O corte em 200 bytes nunca parte um caractere, e `path` é sempre UTF-8 válido: em `JsonFailed`, cada byte inválido de uma chave de `Map` aparece como U+FFFD.
 
 ### Escrita
 
@@ -531,6 +532,8 @@ export type JsonValue =
 ```
 
 `JsonValue` cumpre `Json` com uma forma própria: `parseJson<JsonValue>` aceita qualquer JSON, e `stringifyJson` o escreve de volta. Também pode ser o tipo de um campo. `text` guarda o número como foi escrito, de qualquer tamanho, sem perder dígitos: `parse<f64>(n.text)` ou `parse<u64>(n.text)` o convertem. Na escrita, um `text` que não é um número JSON é `JsonFailed`.
+
+Cada caso de `JsonValue` tem a forma do próprio `JsonValue`, também onde só um é possível: `const v: JsonValue = { kind: "number", text: "1" }` é escrito `1`. Um caso com `| null` também é `T0319`.
 
 `JsonValue | null` e um campo opcional desse tipo são `T0319`, porque `null` e `{ kind: "null" }` seriam escritos do mesmo modo. Para saber se um campo veio, leia o objeto como `Map<string, JsonValue>`.
 

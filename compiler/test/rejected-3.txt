@@ -1248,3 +1248,9 @@ function §OutOfMemory(): void { }
 === T0302 um texto em writeOutput, com um write do programa
 function body(): void uses io.out { const write = (x: u32) => x; writeOutput(§"a"); }
 --- a `string` goes to the predefined `write`, and the one declared on line 1 has its name: give that one another name
+=== T0102 um ponto sem campo depois de ref(a), antes de um ]
+function body(a: u32[]): void { body([1, ref(a).§]); }
+--- found `]`, expected a name
+=== T0102 um campo que falta depois de ref(a), antes de uma chave
+function body(a: u32[]): void { body({ b: 1, ref§(a).}); }
+--- found `(`, expected `}`

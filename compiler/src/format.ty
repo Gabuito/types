@@ -1976,7 +1976,7 @@ function isSameProgram(
       a += halfA ? 0 : 1;
       b += halfB ? 0 : 1;
     } else if (
-      one === two
+      (one === two || (one === KW_REF && two === K_NAME)) // the parser marked ref, in f(ref (a).b)
       && unixLines(pieceOf(s, m.tokens[a].pos, m.tokens[a].len))
         === unixLines(pieceOf(t, other.tokens[b].pos, other.tokens[b].len))
     ) {

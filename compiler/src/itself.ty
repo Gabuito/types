@@ -98,8 +98,8 @@ function wayOf(ref search: Search, n: Node): Way {
     return wayOf(ref search, n.first!); // what may go to the catch has a try
   }
   if (kind === S_ASSIGN) {
-    const value: Way = wayOf(ref search, n.second!);
-    return value !== "goesOn" ? value : wayOf(ref search, n.first!);
+    const place: Way = wayOf(ref search, n.first!); // a[i] is found before the value
+    return place !== "goesOn" ? place : wayOf(ref search, n.second!);
   }
   if (kind <= E_STRING || kind === E_LAMBDA || kind === E_TABLE) {
     return "goesOn";
@@ -168,10 +168,10 @@ function wayOfSwitch(ref search: Search, n: Node): Way {
   return ways.length === 0 ? "goesOn" : ways.reduce((all, way) => joined(all, way), ways[0]);
 }
 
-// Without the break that ends it.
+// Up to the break that ends it.
 function wayOfClause(ref search: Search, block: Node): Way {
-  for (let n: Node | null = block.first; n !== null; n = n.next) {
-    const way: Way = n.kind === S_BREAK ? "goesOn" : wayOf(ref search, n);
+  for (let n: Node | null = block.first; n !== null && n.kind !== S_BREAK; n = n.next) {
+    const way: Way = wayOf(ref search, n);
     if (way !== "goesOn") {
       return way;
     }

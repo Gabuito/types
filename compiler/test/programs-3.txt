@@ -681,3 +681,103 @@ export function main(): 0 | 3
 }
 --- 3
 a
+=== uses no fim da linha, depois de um tipo que acaba em >>
+function f(): Map<string, Map<string, u32>> uses
+  io.out {
+  print("a");
+  return new Map<string, Map<string, u32>>();
+}
+function g(): Map<string, Map<string, Map<string, u32>>> uses
+  io.out { print("b"); return new Map<string, Map<string, Map<string, u32>>>(); }
+export function main(): void uses io.out { print(f().size); print(g().size); }
+--- 0
+a
+0
+b
+0
+=== uses como nome depois de um deslocamento
+export function main(): void uses io.out {
+  let uses: u32 = 4;
+  if (800 >> uses > 1) { print(uses); }
+  if (uses < 800 >> uses) { uses = 1; }
+  if (1 < 8 >> (uses)) { print(uses >> uses); }
+}
+--- 0
+4
+0
+=== uma função ref, com um campo ou um elemento depois, onde não é um argumento
+type Kind = "a" | "b";
+interface R { ok: boolean; size: u32; kind: Kind; }
+function ref(a: u32): R { return { ok: a > 0, size: a, kind: "b" }; }
+function show(a: u32): void uses io.out { print(a); }
+export function main(): void uses io.out {
+  const a: u32 = 3;
+  if (ref(a).ok) { print("sim"); }
+  while (ref(a).size > 9) { }
+  switch (ref(a).kind) { case "a": print("a"); break; case "b": print("b"); break; }
+  const l: u32[] = [1, ref(a).size, 2];
+  print(l[1]);
+  const n = (ref(a).size) + 1;
+  print(n);
+  show((ref(a).size));
+  const f = (x: u32): u32 => (ref(x).size);
+  print(f(6));
+  const twice = ref(ref(8).size + 1).size;
+  print(twice);
+  for (const x of [5, ref(7).size]) { print(x); }
+}
+--- 0
+sim
+b
+3
+4
+3
+6
+9
+5
+7
+=== a marca antes de parênteses, com ref em outra função
+function three(a: u32, b: u32, c: u32): u32 { return a + b + c; }
+function add(ref: u32): u32 { return three(1, ref, 2); }
+function grow(ref a: u32[]): void { a.push(1); }
+function both(ref a: u32[][], ref b: u32[][] | null): void { grow(ref (b ?? a)[0]); }
+export function main(): void uses io.out {
+  const a: u32[][] = [[1]];
+  let b: u32[][] | null = null;
+  both(ref a, ref b);
+  print(a[0].length);
+  print(add(4));
+}
+--- 0
+2
+7
+=== print que lança no índice, antes de se chamar
+class Stop extends Error {}
+function stop(): usize throws Stop { throw new Stop(); }
+function print(ref a: u32[]): u32 throws Stop { a[try stop()] = try print(ref a); return 1; }
+export function main(): void uses io.out {
+  const a: u32[] = [1];
+  try { const n = try print(ref a); write(`${n}`); } catch (e) { switch (e.kind) { case "Stop": write("Stop\n"); break; } }
+}
+--- 0
+Stop
+=== print que só se chama depois de um break
+function print(x: u32): void uses io.out {
+  switch (x) { case 1: write("um\n"); break; print(x); default: write("outro\n"); break; print(x); }
+}
+export function main(): void uses io.out { print(1); print(2); }
+--- 0
+um
+outro
+=== o print predefinido, depois do bloco que o cobre
+function f(print: u32): u32 { return print + 1; }
+export function main(): void uses io.out {
+  { const print: u32 = 1; write(`${f(print)}\n`); }
+  print(u32(2));
+  for (const print of ["a"]) { write(print); }
+  print("b");
+}
+--- 0
+2
+2
+ab

@@ -420,7 +420,7 @@ function isInPlace(m: Compiler, token: u64, first: u64): boolean {
       && link !== W_OF
       && link !== W_AS
       && (
-        (before !== P_RPAREN && before !== P_GT) // if (a > uses) uses = 1;
+        (before !== P_RPAREN && before !== P_GT && before !== P_SHR) // if (a > uses) uses = 1;
         || next > KEYWORD
         || next === P_LBRACE
         || next === K_STRING
@@ -436,7 +436,7 @@ function isInPlace(m: Compiler, token: u64, first: u64): boolean {
     return false; // const y = own, without a ;
   }
   if (kind === KW_REF && next === P_LPAREN) {
-    return (before === P_LPAREN || before === P_COMMA) && marksPlace(m, token + 1);
+    return false; // the parser knows if this starts an argument
   }
   return word !== 0
     || startsType(next)
@@ -454,15 +454,16 @@ function endsType(kind: u64): boolean {
     || kind === K_INT // an exit code of main
     || kind === P_RBRACKET
     || kind === P_GT
+    || kind === P_SHR // the end of Map<string, Map<string, u32>>
     || kind === P_RPAREN
     || kind === KW_NULL
     || kind === KW_VOID
     || startsType(kind);
 }
 
-// (a ?? b)[0] or (a)!.b, up to the end of an argument: a place, if it ends in a field or an element.
-// Otherwise the parentheses have the arguments of a call.
-function marksPlace(m: Compiler, open: u64): boolean {
+// After ref, (a ?? b)[0] or (a)!.b, up to the end of an argument: a place, if it ends in a field or an
+// element. Otherwise the parentheses have the arguments of a call.
+export function marksPlace(m: Compiler, open: u64): boolean {
   let depth: u64 = 0;
   for (let token: u64 = open; m.tokens[token].kind !== K_END; token++) {
     const kind: u64 = m.tokens[token].kind;
@@ -486,6 +487,9 @@ function marksPlace(m: Compiler, open: u64): boolean {
     if (kind === P_LPAREN || kind === P_LBRACKET || kind === P_LBRACE) {
       depth++;
     } else if (kind === P_RPAREN || kind === P_RBRACKET || kind === P_RBRACE) {
+      if (depth === 0) {
+        return false; // f(ref (a).]
+      }
       depth--;
     }
   }

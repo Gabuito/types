@@ -10,6 +10,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { FUNCTIONS, covering, uncovered } from "./covered.ts";
 import { applyFix, reportsOf } from "./system.ts";
 
 const { values: options } = parseArgs({
@@ -53,8 +54,6 @@ function reserved(text: string): boolean {
   const code = text.replace(/"(?:\\.|[^"\\\n])*"?|\/\/.*|\/\*[^]*?(?:\*\/|$)/g, " ");
   return /\b(interface|null|default)\b/.test(code);
 }
-// Desde a 0.3.1, o nome de uma função predefinida cede ao do programa, e a semente o recusa.
-const YIELDS = /: T0202 duplicate_name: (alloc|wrap|free|print|write|readInput|readInputPart|bitsOf|readArguments|writeOutput|writeError|runProgram|sendOutput)\n/;
 // Um programa estragado pode não terminar ou guardar cada vez mais: há limites de tempo e memória.
 // Devolve o que há de errado.
 function execute(): string {
@@ -81,12 +80,13 @@ const isSame = (found: string, wanted: string) => found === wanted || found.spli
 const reason = (text: string) => text.match(/^.*?:\d+:\d+: T\d{4} \w+/)?.[0] ?? text;
 const seen: Record<string, number> = {};
 let failures = 0;
-const excused = { T0102: 0, "palavra reservada": 0, "nome predefinido": 0 };
+const excused = { T0102: 0, "palavra reservada": 0 };
 let ran = 0;
 let renamed = 0; // entradas com uma função usada como valor
 let slow = 0;
 let compared = 0; // operadores de textos trocados
 let printed = 0; // `print` de f64 trocados
+let named = 0; // nomes de funções predefinidas trocados
 let generic = 0; // comparações que parecem uma chamada genérica
 // Onde começa a linha e a coluna de um erro.
 function placeOf(text: string, [, line, column]: RegExpExecArray): number {
@@ -102,6 +102,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   const isOld = i % 3 === 0;
   const [from, some] = isOld ? [sources, words] : i % 3 === 1 ? [sources1, words1] : [sources2, words2];
   let text = from[below(from.length)]!;
+  if (i % 6 === 0) text = covering(text, FUNCTIONS, below);
   for (let n = below(3) ? 1 : 1 + below(4); n > 0; n--) {
     const at = below(text.length + 1);
     const size = below(below(4) === 0 ? 200 : 6);
@@ -167,6 +168,21 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
     writeFileSync(file, text, "latin1");
     printed++;
   }
+  // Desde a 0.3.1, o nome de uma função predefinida pode ser do programa. Onde é, um nome comum toma o lugar
+  // dele, e a resposta continua tendo de ser a mesma. Sem a troca, o programa só pode ser aceito se também é com ela.
+  let covered = ""; // o que foi aceito só antes da troca
+  while (isOld) {
+    const word = /: T0202 duplicate_name: (\w+)\n/.exec(spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 }).stderr)?.[1];
+    const next = word && FUNCTIONS.includes(word) ? uncovered(text, word) : text;
+    if (next === text) break;
+    const [before, after] = [text, next].map((one) => {
+      writeFileSync(file, one, "latin1");
+      return spawnSync(compiler, ["check", file], { encoding: "latin1", timeout: 5000 });
+    });
+    if (before!.status === 0 && after!.status !== 0) covered = `aceito só com ${word}: ${after!.stderr}`;
+    text = next;
+    named++;
+  }
   // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções. As
   // outras sugestões ficam de fora, porque podem trazer um nome que a semente não conhece, como `args`.
   for (let n = 0; n < 100; n++) {
@@ -191,9 +207,9 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   const wanted = spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 });
   const code = result.status === 1 ? result.stderr.match(/T\d{4}/)?.[0] : result.status;
   seen[String(code)] = (seen[String(code)] ?? 0) + 1;
-  const excuse = !isOld ? null : wanted.stderr.includes(": T0102 ") ? "T0102" : reserved(text) ? "palavra reservada" : YIELDS.test(wanted.stderr) ? "nome predefinido" : null;
+  const excuse = !isOld ? null : wanted.stderr.includes(": T0102 ") ? "T0102" : reserved(text) ? "palavra reservada" : null;
   if (excuse && (result.status !== wanted.status || !isSame(result.stderr, wanted.stderr))) excused[excuse]++;
-  let broken = "";
+  let broken = covered;
   if (!isOld && result.status === 0) broken = execute();
   if (broken || result.signal || ![0, 1, 3].includes(result.status!) || code === undefined || (isOld && !excuse && (result.status !== wanted.status || !isSame(result.stderr, wanted.stderr)))) {
     failures++;
@@ -203,5 +219,5 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   }
 }
 rmSync(folder, { recursive: true });
-console.log(`${tried} entradas, ${failures} falhas, ${fixes} correções aplicadas, sugestões deixadas de fora: ${JSON.stringify(left)}, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${generic} chamadas genéricas e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
+console.log(`${tried} entradas, ${failures} falhas, ${fixes} correções aplicadas, sugestões deixadas de fora: ${JSON.stringify(left)}, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${named} nomes de funções predefinidas, ${generic} chamadas genéricas e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

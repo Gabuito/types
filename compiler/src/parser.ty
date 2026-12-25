@@ -1,4 +1,4 @@
-import { placedWord } from "./lexer.ty";
+import { marksPlace, placedWord } from "./lexer.ty";
 import { tellLoop } from "./leaving.ty";
 import {
   isFunctional,
@@ -1715,7 +1715,13 @@ function startsCall(m: Compiler): boolean {
     return isConversion(peek(m));
   }
   const name: u64 = m.tokens[m.token].value;
-  return peekNext(m) === P_LPAREN || name === W_ALLOC || name === W_WRAP;
+  return peekNext(m) === P_LPAREN || takesScalar(m, name);
+}
+
+// The predefined alloc or wrap, which have a type after the name. In format, there is no outline to
+// give another number to what the file declares with that name.
+function takesScalar(m: Compiler, name: u64): boolean {
+  return (name === W_ALLOC || name === W_WRAP) && !(m.styling && declares(m, m.module, name));
 }
 
 // Assignment, ++, -- or call, without the semicolon.
@@ -2577,9 +2583,7 @@ function parseCall(ref m: Compiler): Node throws Rejected | Limit {
   call.note = type; // T(n), if no variable hides T
   const parses: boolean = isParse(m, name) && !m.names[name].generic;
   advance(ref m);
-  const isTyped: boolean =
-    (name === W_ALLOC || name === W_WRAP) && !(m.styling && declares(m, m.module, name)); // format has no outline to rename that of the program
-  if (isTyped) {
+  if (takesScalar(m, name)) {
     try expect(ref m, P_LT);
     const type: u64 = try parseScalar(ref m);
     call.note = type;
@@ -2616,6 +2620,12 @@ function parseValues(ref m: Compiler): Node | null throws Rejected | Limit {
   while (peek(m) !== P_RPAREN) {
     const argument = try newNode(ref m, S_EXPRESSION);
     argument.mark = m.token;
+    if (
+      wordAt(m, m.token) === W_RAW + 2 && peekNext(m) === P_LPAREN && marksPlace(m, m.token + 1)
+    ) {
+      m.tokens[m.token].kind = KW_REF; // only here, and not in if (ref(a).b), it is the mark
+      m.tokens[m.token].value = KW_REF - KEYWORD;
+    }
     if (peek(m) === KW_REF) {
       argument.flag = 1;
       advance(ref m);

@@ -16,6 +16,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { FUNCTIONS, PLACED, covering, declaredWord, uncovered } from "./covered.ts";
 import { applyFix, compiler, reportsOf, root, workFolder, type Report } from "./system.ts";
 
 const { values: options } = parseArgs({
@@ -173,7 +174,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "nomes que agora valem": 0, "escondidos por outro erro": 0, "f<T>(x) com um f que não existe": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "nomes trocados": 0, "palavras que agora são nomes": 0, "escondidos por outro erro": 0, "f<T>(x) com um f que não existe": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
 function fail(title: string, text: string, message: string) {
   failures++;
   if (failures <= 40) console.log(`FALHOU ${title}: ${message.slice(0, 700)}`);
@@ -272,7 +273,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   const file = join(folder, `case-${worker}.ty`);
   const title = `${options.seed}-${number}`;
   writeFileSync(file, plan.whole, "latin1");
-  const found = await check(compiler, file);
+  let found = await check(compiler, file);
   if (![0, 1, 3].includes(found.status as number)) return fail(title, plan.whole, `${found.status} ${found.text}`);
   if (/:0:0:/.test(found.text)) return fail(title, plan.whole, `um erro sem posição: ${found.text}`);
   if (/ on line 0\b/.test(found.text)) return fail(title, plan.whole, `fala da linha 0: ${found.text}`);
@@ -281,6 +282,29 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   if (found.status === 1) {
     await mends(file, title, plan.whole);
     await fixAll(file, title, plan.whole);
+  }
+  // Desde a 0.3.1, o nome de uma função predefinida, e raw, own, ref, throws e uses fora do seu lugar, podem ser do
+  // programa. Onde são, um nome comum toma o lugar deles, e os dois compiladores leem o mesmo texto. O programa sem a
+  // troca só pode ser aceito se o antigo aceita o trocado.
+  for (let round = 0; ; round++) {
+    let word: string | null = null;
+    for (const text of plan.alone) {
+      writeFileSync(file, text, "latin1");
+      const first = (await check(old, file)).text;
+      word ??= / T0202 \w+: `(\w+)` is predefined/.exec(first)?.[1] ?? null;
+      if (word && !FUNCTIONS.includes(word)) word = null;
+      if (!word && / T0102 /.test(first)) word = declaredWord(text);
+    }
+    if (!word) break;
+    if (round > 8) return fail(title, plan.whole, `${word} continua no programa: ${plan.whole}`);
+    const next = { ...plan, whole: uncovered(plan.whole, word), alone: plan.alone.map((text) => uncovered(text, word)) };
+    if (next.whole === plan.whole && next.alone.every((text, i) => text === plan.alone[i])) break;
+    plan = next;
+    totals["nomes trocados"]++;
+    writeFileSync(file, plan.whole, "latin1");
+    const again = await check(compiler, file);
+    if (found.status === 0 && again.status !== 0) return fail(title, plan.whole, `aceito só com ${word}: ${again.text}`);
+    found = again;
   }
   for (const text of plan.alone) {
     writeFileSync(file, text, "latin1");
@@ -315,18 +339,14 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     const taken = found.errors[[...found.text.matchAll(/: (T\d{4}) [^\n]*/g)].findIndex((m) => /this (template|comment) does not end/.test(m[0]))];
     if (taken && (plan.alone.length > 1 || / T0201 /.test(first.text))) continue;
     if (taken && first.errors.length > 0 && !ordered([first.errors[0]!, taken])) continue;
-    // Desde a 0.3.1, o nome de uma função predefinida cede ao do programa, e raw, own, ref, throws e uses são
-    // nomes fora do seu lugar: o que o antigo acusava neles, ou logo depois dos três primeiros e dos parênteses de ref, pode ser outra
-    // coisa. Os casos escritos à mão dizem o que cada um é agora.
-    if (first.errors.length > 0) {
+    // O que o antigo acusa em uma dessas cinco palavras, que o programa não declara, pode agora ser outro erro, mas nunca nenhum.
+    if (/ T0102 /.test(first.text) && !found.errors.includes(first.errors[0]!)) {
       const [line, column] = place(first.errors[0]!);
       const rows = text.split("\n");
-      const row = rows[line - 1]!;
-      const earlier = [...rows.slice(0, line - 1), row.slice(0, column - 1)].join("\n").replace(/\/\/.*|\/\*[^]*?\*\//g, " ");
-      const yields = /T0202 \w+: `(alloc|wrap|free|print|write|readInput|readInputPart|bitsOf|readArguments|writeOutput|writeError|runProgram|sendOutput)` is predefined/.test(first.text);
-      const placed = / T0102 /.test(first.text) && (/^(?:raw|own|ref|throws|uses)\b/.test(row.slice(column - 1)) || /\b(?:raw|own|ref)\s*$|\bref\s*\([^;]*$/.test(earlier));
-      if ((yields || placed) && !found.errors.includes(first.errors[0]!)) {
-        totals["nomes que agora valem"]++;
+      const earlier = [...rows.slice(0, line - 1), rows[line - 1]!.slice(0, column - 1)].join("\n").replace(/\/\/.*|\/\*[^]*?\*\//g, " ");
+      if (/^(?:raw|own|ref|throws|uses)\b/.test(rows[line - 1]!.slice(column - 1)) || /\b(?:raw|own|ref)\s*$|\bref\s*\([^;]*$/.test(earlier)) {
+        if (found.status !== 1) return fail(title, plan.whole, `antes ${first.text}\nagora ${found.status} ${found.text}`);
+        totals["palavras que agora são nomes"]++;
         continue;
       }
     }
@@ -436,7 +456,7 @@ const plans = Array.from({ length: Number(options.count) }, (_, number) => {
     const held = (text: string) => text.split("\n").filter((line) => line.includes("`")).join("").replace(/[^{}]/g, "");
     if (a !== base && b !== base && quotes(a) === quotes(base) && quotes(b) === quotes(base) && held(a) === held(base) && held(b) === held(base) && !(sameLine && gap !== 0) && a.split("\n").length === base.split("\n").length) return { base, whole: both, alone: [a, b], names: [...base.matchAll(/function\s+(\w+)/g)].map((m) => m[1]!) };
   }
-  let whole = base;
+  let whole = number % 4 === 1 ? covering(base, [...FUNCTIONS, ...PLACED], below) : base;
   for (let n = 1 + (below(3) ? 0 : below(3)); n > 0; n--) whole = spoil(whole, 0, whole.length);
   return { base, whole, alone: [whole], names: [] };
 });

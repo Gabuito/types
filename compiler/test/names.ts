@@ -34,7 +34,13 @@ let checks = 0;
 let failures = 0;
 function same(title: string, files: Files, wanted: string): void {
   checks++;
-  const got = outcome(files);
+  let got = outcome(files);
+  if (got === wanted) { // com o estilo de format, é o mesmo programa
+    const { status, stdout, stderr } = spawnSync(options.compiler, ["format", ...Object.keys(files)], { cwd: folder, encoding: "latin1", timeout: 60_000 });
+    files = Object.fromEntries(Object.keys(files).map((name) => [name, readFileSync(join(folder, name), "latin1")]));
+    got = status === 0 && stderr === "" ? outcome(files) : `format: ${status} ${stdout}${stderr}`;
+    title += ", depois de format";
+  }
   if (got === wanted) return;
   failures++;
   if (failures <= 5) console.log(`FALHOU ${title}\n  esperado: ${wanted.slice(0, 500)}\n  obtido:   ${got.slice(0, 500)}\n${Object.values(files).join("\n----\n").slice(0, 3000)}`);
@@ -66,9 +72,18 @@ const roles: Record<string, [lib: string, main: string]> = {
   "campo e atalho": ["export interface Has { NAME: u32; other?: u32; }", "const NAME: u32 = 7; const h: Has = { NAME }; h.NAME += 1; show(h.NAME); { const { NAME: y } = h; show(y); } const g: Has = { NAME: 2 }; { const { NAME } = g; show(NAME); } show(g.NAME);"],
   "em um texto": ["", "const NAME: u32 = 7; showText(`${NAME} ${NAME + 1}`);"],
   "no meio de contas": ["", "const NAME: u32 = 7; const l: u32[] = [NAME, NAME * 2]; show(l[1]); show(NAME > 3 ? NAME : 1); show(l[usize(NAME - 6)]); if (NAME === 7 && NAME !== 8) { show(1); }"],
+  "a predefinida, depois do bloco que a cobre": ["", "{ const NAME: u32 = 1; show(NAME); } AFTER { const f = (NAME: u32) => NAME + 1; show(f(2)); } AFTER for (const NAME of [u32(5)]) { show(NAME); } AFTER"],
   "a predefinida, onde nada a cobre": ["", "{ const NAME: u32 = 1; show(NAME); } const a = make(); a[0] = 3; show(u32(a[0])); drop(a); showText(`x`);"],
 };
-function program(name: string, [lib, main]: [string, string], divided: boolean): Files {
+// A função predefinida, chamada onde o nome do programa já não vale. O resultado não depende de qual é.
+const after: Record<string, string> = {
+  print: 'print("ok");', write: 'write("ok\\n");',
+  free: '{ const a = make(); free(a); showText("ok"); }',
+  alloc: 'try { const a = try alloc<u8>(3); showText(a.length === 3 ? "ok" : "erro"); } catch (e) { switch (e.kind) { case "OutOfMemory": break; } }',
+  wrap: 'showText(wrap<u8>(u8(255) + 1) === 0 ? "ok" : "erro");',
+  bitsOf: 'showText(bitsOf(1.0) !== 0 ? "ok" : "erro");',
+};
+function program(name: string, [lib, main]: [string, string], divided: boolean, like = name): Files {
   const covers = (word: string) => name === word;
   const line = covers("print") ? "write(`${x}\\n`);" : "print(x);";
   // Se o programa cobre alloc ou free no arquivo todo, estas funções moram em outro.
@@ -81,9 +96,9 @@ function program(name: string, [lib, main]: [string, string], divided: boolean):
     "export function twice(f: (x: u32) => u32): u32 { return f(f(1)); }",
   ].join("\n");
   const names = [...helpers.matchAll(/^export function (\w+)/gm)].map((one) => one[1]!);
-  const set = (text: string) => text.replaceAll("NAME", name);
+  const set = (text: string) => text.replaceAll("AFTER", after[like] ?? 'showText("ok");').replaceAll("NAME", name);
   const body = `export function main(): void uses io.out { ${set(main)} }\n`;
-  const uses = names.filter((one) => new RegExp(`\\b${one}\\b`).test(main));
+  const uses = names.filter((one) => new RegExp(`\\b${one}\\b`).test(set(main)));
   const head = `import { ${uses.join(", ")} } from "./helpers.ty";\n`;
   const declared = [...set(lib).matchAll(/^export (?:function|const|class|interface) (\w+)/gm)].map((one) => one[1]!);
   if (!divided) return { "main.ty": `${head}${set(lib)}\n${body}`, "helpers.ty": helpers };
@@ -98,13 +113,15 @@ function alone(name: string, [lib, main]: [string, string]): Files | null {
   return { "main.ty": files["helpers.ty"]! + "\n" + files["main.ty"]!.replace(/^import .*\n/, "") };
 }
 for (const [role, texts] of Object.entries(roles)) {
-  const wanted = outcome(program("plainName", texts, false));
-  if (!/"status":0/.test(wanted)) {
+  const common = outcome(program("plainName", texts, false));
+  if (!/"status":0/.test(common)) {
     failures++;
-    console.log(`FALHOU ${role}, com um nome comum: ${wanted}`);
+    console.log(`FALHOU ${role}, com um nome comum: ${common}`);
     continue;
   }
   for (const name of [...functions, ...placed]) {
+    const wanted = texts[1].includes("AFTER") ? outcome(program("plainName", texts, false, name)) : common;
+    if (!/"status":0/.test(wanted)) failures++;
     same(`${role}: ${name}, com ajuda em outro arquivo`, program(name, texts, false), wanted);
     if (texts[0]) same(`${role}: ${name}, importado`, program(name, texts, true), wanted);
     const one = alone(name, texts);
@@ -122,9 +139,14 @@ const sources = ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3
 );
 // Um nome que também vem depois de um ponto pode ser o de um método, e fica. Os textos e comentários ficam como estão, menos o que há em ${ }, que aqui não se troca: um programa com o nome ali é pulado.
 const pieces = /\/\/[^\n]*|\/\*[^]*?\*\/|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|[A-Za-z_$][\w$]*|[^]/g;
+// Um argumento que começa com ref (...) e acaba em um campo ou elemento. Em if (ref(a).b), [1, ref(a).b] e outros, não é um argumento.
 function isMarked(text: string): boolean {
   for (const { index } of text.matchAll(/(?<=[(,]\s*)ref ?(?=\()/g)) {
     let depth = 0;
+    let open = index - 1;
+    for (; open >= 0 && (depth > 0 || !"([{".includes(text[open]!)); open--) depth += ")]}".includes(text[open]!) ? 1 : "([{".includes(text[open]!) ? -1 : 0;
+    const before = text.slice(0, open);
+    if (text[open] !== "(" || !/(?:\w|\w<[^;(){}]*>)\s*$/.test(before) || /\b(?:if|while|for|switch|return|of|case|try|throw|new)\s*$/.test(before)) continue;
     let at = text.indexOf("(", index);
     do {
       depth += "([{".includes(text[at]!) ? 1 : ")]}".includes(text[at]!) ? -1 : 0;
@@ -142,7 +164,7 @@ for (let i = 0; i < Number(options.count); i++) {
   const present = new Set(parts);
   const free = [...functions.filter((word) => !present.has(word) && !templates.includes(word)), ...placed].sort(() => below(3) - 1);
   const declared = [...new Set([...text.matchAll(/\b(?:function|const|let) (\w+)|[(,] ?(\w+): /g)].map((one) => one[1] ?? one[2]!))]
-    .filter((one) => !["main", "parse", "compare", "args", "checked"].includes(one) && !functions.includes(one) && !new RegExp(`\\.${one}\\b`).test(text) && !new RegExp(`\\b${one}\\b`).test(templates));
+    .filter((one) => !["main", "parse", "compare", "args", "checked"].includes(one) && !functions.includes(one) && !placed.includes(one) && !new RegExp(`\\.${one}\\b`).test(text) && !new RegExp(`\\b${one}\\b`).test(templates));
   if (declared.length === 0 || /\b(?:function|const|let) (?:raw|own|ref|throws|uses)\b/.test(text) || /\braw x64|^import .* from/m.test(text)) continue;
   const swap = new Map<string, string>();
   for (let n = 1 + below(3); n > 0 && declared.length > 0; n--) swap.set(declared.splice(below(declared.length), 1)[0]!, free.pop()!);
@@ -152,11 +174,11 @@ for (let i = 0; i < Number(options.count); i++) {
   // O nome pode aparecer em uma mensagem ou no texto de uma função genérica: só contam os que rodam.
   if (!/"status":(0|101)/.test(before)) continue;
   renamed++;
-  // Com uma função chamada ref, f(ref(a).x) é a marca: aqui só se confere que a mensagem o diz.
+  // Com uma função chamada ref, f(ref(a).x) é a marca: a mensagem tem de dizer isso.
   if ([...swap.values()].includes("ref") && isMarked(after)) {
     checks++;
     const told = outcome({ "main.ty": after });
-    if (told !== before && !told.includes("this can be read in two ways")) {
+    if (!told.includes("this can be read in two ways")) {
       failures++;
       console.log(`FALHOU ${title}, com a marca antes de ( \n${told}\n${after.slice(0, 2000)}`);
     }

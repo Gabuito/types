@@ -3,7 +3,7 @@
 // testes, exemplos e documentos daquele commit, programas sorteados por ele e o próprio
 // compilador. Cada um volta com nomes trocados por palavras que a linguagem ganhou depois.
 // Um programa com uma forma que saiu na 0.3.0 é passado à nova pelas correções do compilador, e tem de dar o
-// resultado antigo. Só as recusas da lista abaixo são aceitas.
+// resultado antigo. Só as recusas da lista abaixo são aceitas. Contra a 0.3.0, nenhuma, e nada é corrigido.
 // Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1|0.3.0] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -57,7 +57,8 @@ const { values: options } = parseArgs({
   },
 });
 const { commit, sha256, cases, documents } = versions[options.old]!;
-const exceptions = options.old === "0.3.0" ? [] : excuses; // uma versão de correção não recusa nada do que ela aceita
+const isExact = options.old === "0.3.0"; // uma versão de correção aceita o mesmo texto, sem mudar nada, com o mesmo resultado
+const exceptions = isExact ? [] : excuses;
 const seed = Number(options.seed);
 const rounds = Number(options.rounds);
 const compiler = resolve(options.compiler);
@@ -108,6 +109,18 @@ for (const file of documents) {
   for (const [, text] of readFileSync(join(old, "docs", file), "utf8").matchAll(/```ts\n([\s\S]*?)```/g)) add(file, text!);
 }
 for (const path of [join(old, "tests"), join(folder, "fuzz"), join(folder, "fuzz-managed")]) folderOf(path);
+// Toda espécie de tipo antes de throws e uses, com a linha quebrada em cada lugar em que cabe.
+for (const type of ["void", "u32", "string", "u32 | null", "u32[]", "own u8[]", "Odd", "Pair<u32>", "Pair<Pair<u32>>", "Pair<Pair<Pair<u32>>>", "Pair<Pair<u32[]>[]>", "(x: u32) => Pair<Pair<u32>>"]) {
+  for (const clause of ["uses io.out", "throws Bad", "throws Bad | Other uses io.out, fs.read"]) {
+    if (options.old === "0.1.0") break; // sem tipos genéricos
+    const parts = `function f ( a : u32 ) : ${type} ${clause} { while ( true ) { } }`.split(" ");
+    const kept = `interface Odd { x: u32; }\ninterface Pair<T> { a: T; }\nclass Bad extends Error {}\nclass Other extends Error {}\n`;
+    const inside = `function g(h: (a: u32) => ${/=>/.test(type) ? `(${type})` : type} ${clause.replace(/, fs.read/, "")}): void { }`.split(" ");
+    for (const words of [parts, inside]) {
+      for (let i = 0; i < words.length; i++) add(`${type} ${clause}, quebra ${i}`, `${kept}${words.slice(0, i).join(" ")}\n${words.slice(i).join(" ")}\n`);
+    }
+  }
+}
 for (const { name, text } of [...programs]) {
   if (!name.startsWith(join(folder, "fuzz"))) continue;
   const changed = toOld(text, () => below(3) > 0);
@@ -150,7 +163,7 @@ function compare(name: string, text: string, runs: boolean): boolean {
   accepted++;
   const now = call(compiler, "check");
   let changed = false;
-  if (now.status !== 0) {
+  if (now.status !== 0 && !isExact) {
     const converted = convert([compiler], file, text);
     changed = converted.text !== text;
   }
@@ -169,7 +182,7 @@ function compare(name: string, text: string, runs: boolean): boolean {
     });
     if (JSON.stringify(now) !== JSON.stringify(then)) {
       // Dentro de um wrap, + - e * deixaram de ser conferidos.
-      if (/\bwrap\s*</.test(text) && then!.stderr.startsWith("defect D0002 ")) excused.set("conta em wrap", (excused.get("conta em wrap") ?? 0) + 1);
+      if (!isExact && /\bwrap\s*</.test(text) && then!.stderr.startsWith("defect D0002 ")) excused.set("conta em wrap", (excused.get("conta em wrap") ?? 0) + 1);
       else fail(name, `antes ${JSON.stringify(then).slice(0, 300)}, agora ${JSON.stringify(now).slice(0, 300)}`);
     }
   }
@@ -188,6 +201,13 @@ if (existsSync(whole)) {
 }
 for (const { name, text } of programs) {
   if (!compare(name, text, true) || name.endsWith(", com formas antigas")) continue;
+  // As mesmas palavras, com as linhas quebradas em outros lugares, e nunca dentro de um texto ou comentário.
+  if (!text.includes("`") && !name.includes(", quebra ")) {
+    const pieces = text.match(/\/\/[^\n]*\n?|\/\*[^]*?\*\/|"(?:\\.|[^"\\\n])*"|[^]/g) ?? [];
+    const often = 2 + below(12);
+    compare(`${name}, com outras linhas`, pieces.map((one) => (one === " " && below(often) === 0 ? "\n" : one === "\n" && below(often) === 0 ? " " : one)).join(""), true);
+  }
+  if (name.includes(", quebra ")) continue;
   const plain = text.replace(/"(\\.|[^"\\])*"/g, "").replace(/\/\/.*/g, "");
   const names = [...new Set(plain.match(/\b[A-Za-z_]\w*/g) ?? [])].filter((one) => !reserved.has(one));
   for (let round = 0; round < rounds && names.length > 0; round++) {

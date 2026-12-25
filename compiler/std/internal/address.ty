@@ -164,9 +164,11 @@ function hexOf(word: u16): string {
   return textAt(bytes, 0, bytes.length);
 }
 
-// A name that DNS can have: letters in lower case, digits, - and _ in parts of up to 63.
+// A name that DNS can have: letters in lower case, digits, - and _ in parts of up to 63. One whose
+// last part is a number is none, because some systems take 1.2.3 for the address 1.2.0.3.
 export function isName(name: string): boolean {
-  return name.length <= 253 && name.split(".").every((part) => {
+  const parts = name.split(".");
+  return name.length <= 253 && !isNumber(parts[parts.length - 1]) && parts.every((part) => {
     for (let i: usize = 0; i < part.length; i++) {
       const c = part[i];
       if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45 || c === 95)) {
@@ -175,4 +177,16 @@ export function isName(name: string): boolean {
     }
     return part !== "" && part.length <= 63;
   });
+}
+
+// Digits, or 0x and what those systems read as the digits of a number in base 16.
+function isNumber(part: string): boolean {
+  const isWide = part.startsWith("0x");
+  for (let i: usize = isWide ? 2 : 0; i < part.length; i++) {
+    const c = part[i];
+    if (!((c >= 48 && c <= 57) || (isWide && c >= 97 && c <= 102))) {
+      return false;
+    }
+  }
+  return true;
 }

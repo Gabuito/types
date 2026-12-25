@@ -203,22 +203,20 @@ export interface Poller {
   rang: boolean;
 }
 
-export function openPoller(ref poller: Poller | null): u64 {
+// null if the system has no room for it.
+export function openPoller(): Poller | null {
   const handle = ask(CALL_POLLER, 0x80000, 0, 0, 0, 0);
-  if (!failed(handle)) {
-    poller = { handle, events: zeros(MOST_EVENTS * EVENT_SIZE), bell: NOTHING, before: [], rang: false };
-  }
-  return handle;
+  return failed(handle) ? null : { handle, events: zeros(MOST_EVENTS * EVENT_SIZE), bell: NOTHING, before: [], rang: false };
 }
 
 // From now on, what is one of TO_READ, TO_WRITE or 0, and before is what it was.
-export function watch(ref p: Poller, socket: u64, number: u64, what: u64, before: u64): u64 {
+export function watch(ref p: Poller, socket: u64, id: u64, what: u64, before: u64): u64 {
   if (what === before) {
     return 0;
   }
   const event = zeros(EVENT_SIZE);
   put32(ref event, 0, what);
-  put32(ref event, 4, number);
+  put32(ref event, 4, id);
   return ask(CALL_POLLER_SET, p.handle, before === 0 ? 1 : what === 0 ? 2 : 3, socket, addressOf(event), 0);
 }
 
@@ -231,11 +229,11 @@ export function waitAny(ref p: Poller, ms: u64): usize {
   }
   let kept: usize = 0;
   for (let i: usize = 0; i < usize(count); i++) {
-    const number = word32(p.events, i * EVENT_SIZE + 4);
-    if (number === BELL) {
+    const id = word32(p.events, i * EVENT_SIZE + 4);
+    if (id === BELL) {
       p.rang = true;
     } else {
-      put32(ref p.events, kept * EVENT_SIZE + 4, number);
+      put32(ref p.events, kept * EVENT_SIZE + 4, id);
       kept++;
     }
   }
@@ -270,7 +268,7 @@ export function hangBell(ref p: Poller): void {
 }
 
 // To call before closing a socket that is watched.
-export function forget(ref p: Poller, number: u64): void {} // the system does it
+export function forget(ref p: Poller, id: u64): void {} // the system does it
 
 export function hasRung(p: Poller): boolean {
   return p.rang;

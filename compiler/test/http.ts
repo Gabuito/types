@@ -101,7 +101,8 @@ add("Content-Length: 3", post("Content-Length: 3\r\n", "abc"), 200);
 add("Content-Length: 003", post("Content-Length: 003\r\n", "abc"), 200);
 add("corpo pela metade", post("Content-Length: 3\r\n", "ab"));
 add("corpo em GET", `GET / HTTP/1.1\r\n${HOST}Content-Length: 3\r\n\r\nabc`, 200);
-for (const size of ["+3", "-3", "3,3", "3, 3", "3 3", "0x3", "3.0", "", "a", "3a", "18446744073709551616", "99999999999999999999999", "٣", "\"3\"", "3;", "1e1"]) add(`Content-Length: ${size}`, post(`Content-Length: ${size}\r\n`, "abc"), 400);
+add("HEAD e depois uma malformada", "HEAD / HTTP/1.1\r\nHost: a\r\n\r\nGET / HTTP1\r\nHost: a\r\n\r\n", 200, 400);
+for (const size of ["+3", "-3", "3,3", "3, 3", "3 3", "0x3", "3.0", "", "a", "3a", "18446744073709551616", "99999999999999999999999", "\xd9\xa3", "\"3\"", "3;", "1e1"]) add(`Content-Length: ${size}`, post(`Content-Length: ${size}\r\n`, "abc"), 400);
 for (const size of ["1048577", "18446744073709551615", "9999999999"]) add(`Content-Length: ${size}`, post(`Content-Length: ${size}\r\n`, "abc"), 413);
 add("Content-Length repetido", post("Content-Length: 3\r\nContent-Length: 3\r\n", "abc"), 400);
 add("Content-Length diferente", post("Content-Length: 3\r\ncontent-length: 4\r\n", "abc"), 400);
@@ -262,7 +263,9 @@ async function serving(options: (number | "")[] = [], host = "127.0.0.1"): Promi
       stderr += text;
       if (/^\d+\n/.test(stderr)) resolve(Number.parseInt(stderr));
     });
-    child.on("close", () => reject(new Error(`serve não começou: ${stdout} ${stderr}`)));
+    child.on("close", (exit, signal) => {
+      reject(new Error(`serve não começou: ${exit} ${signal} ${stdout} ${stderr}`));
+    });
   });
   const ended = new Promise<{ exit: number | null; stdout: string; stderr: string }>((resolve) => child.on("close", (exit) => resolve({ exit, stdout, stderr: stderr.replace(/^\d+\n/, "") })));
   return {
@@ -647,11 +650,6 @@ async function client() {
 }
 
 parts();
-await folders();
-await same();
-await deadlines();
-await memory();
-await control();
-await client();
+for (const body of [folders, same, deadlines, memory, control, client]) await body().catch((error) => expect(`${body.name} chegou ao fim`, String(error.stack), ""));
 console.log(`${checks} verificações com a semente ${seed}, ${failures} falhas`);
 process.exit(failures === 0 ? 0 : 1);

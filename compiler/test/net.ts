@@ -111,7 +111,7 @@ expect("ninguém na porta", await said(["call", "127.0.0.1", `${free}`, "5000", 
 expect("ninguém em localhost", await said(["call", "localhost", `${free}`, "5000", "x"]), failed("refused", `localhost:${free}`));
 expect("um nome que não pode existir", await said(["call", "não existe", "80", "5000", "x"]), failed("nameNotFound", "não existe:80"));
 expect("um nome vazio", await said(["call", "", "80", "5000", "x"]), failed("nameNotFound", ":80"));
-for (const host of ["1.2.3", "1.2.3.256", "01.2.3.4", "1.2.3.4.5", "::1::", ":::", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "::g", "12345::", "1.2.3.4::"]) {
+for (const host of ["1.2.3", "127.1", "2130706433", "0x7f.1", "127.0x1", "0x", "a.1", "1.2.3.256", "01.2.3.4", "1.2.3.4.5", "::1::", ":::", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "::g", "12345::", "1.2.3.4::"]) {
   const shown = host.includes(":") ? `[${host}]:80` : `${host}:80`;
   const text = await said(["call", host, "80", "300", "x"]);
   expect(`o endereço errado ${host}`, text.startsWith("falhou: ") && text.endsWith(` em ${shown}`) || text, true);

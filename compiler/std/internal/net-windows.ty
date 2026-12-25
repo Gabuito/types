@@ -226,44 +226,43 @@ export interface Poller {
   rang: boolean;
 }
 
-export function openPoller(ref poller: Poller | null): u64 {
-  poller = { entries: zeros(16 * ENTRY), count: 0, numbers: [], places: [], ready: [], handler: 0, rang: false };
-  return 0;
+export function openPoller(): Poller | null {
+  return { entries: zeros(16 * ENTRY), count: 0, numbers: [], places: [], ready: [], handler: 0, rang: false };
 }
 
 // From now on, what is one of TO_READ, TO_WRITE or 0, and before is what it was.
-export function watch(ref p: Poller, socket: u64, number: u64, what: u64, before: u64): u64 {
+export function watch(ref p: Poller, socket: u64, id: u64, what: u64, before: u64): u64 {
   if (what === before) {
     return 0;
   }
   if (what === 0) {
-    forget(ref p, number);
+    forget(ref p, id);
     return 0;
   }
   if (before === 0) {
     if ((p.count + 1) * ENTRY > p.entries.length) {
       p.entries = [...p.entries, ...zeros(p.entries.length)];
     }
-    while (p.places.length <= usize(number)) {
+    while (p.places.length <= usize(id)) {
       p.places.push(0);
     }
-    p.places[usize(number)] = p.count;
+    p.places[usize(id)] = p.count;
     if (p.numbers.length === p.count) {
-      p.numbers.push(number);
+      p.numbers.push(id);
     } else {
-      p.numbers[p.count] = number;
+      p.numbers[p.count] = id;
     }
     put64(ref p.entries, p.count * ENTRY, socket);
     p.count++;
   }
-  put32(ref p.entries, p.places[usize(number)] * ENTRY + 8, what);
+  put32(ref p.entries, p.places[usize(id)] * ENTRY + 8, what);
   return 0;
 }
 
 // To call before closing a socket that is watched. The last entry takes its place.
-export function forget(ref p: Poller, number: u64): void {
-  const place = p.places[usize(number)];
-  if (place >= p.count || p.numbers[place] !== number) {
+export function forget(ref p: Poller, id: u64): void {
+  const place = p.places[usize(id)];
+  if (place >= p.count || p.numbers[place] !== id) {
     return; // it is not watched now
   }
   p.count--;

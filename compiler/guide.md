@@ -398,7 +398,10 @@ function answer(request: Request): Response uses fs.read {
     try {
       return try fileResponse("pages", page[0]); // never leaves the folder
     } catch (e) {
-      return textResponse(e.reason === "notFound" ? 404 : 403, e.reason);
+      switch (e.kind) {
+        case "FileFailed":
+          return textResponse(e.reason === "notFound" ? 404 : 403, e.reason);
+      }
     }
   }
   return textResponse(404, "nothing here");

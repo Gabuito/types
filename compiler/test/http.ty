@@ -117,14 +117,20 @@ function answer(request: Request, server: ServerControl, root: string): Response
       try {
         return try jsonResponse(200, point);
       } catch (e) {
-        return textResponse(500, "");
+        switch (e.kind) {
+          case "JsonFailed":
+            return textResponse(500, "");
+        }
       }
     case "file":
       const path = matchPath("/file/*", request.path);
       try {
         return try fileResponse(root, path === null ? "" : path[0]);
       } catch (e) {
-        return textResponse(404, e.reason);
+        switch (e.kind) {
+          case "FileFailed":
+            return textResponse(404, e.reason);
+        }
       }
     default:
       const about = `${request.method}|${request.path}|${request.query}|${request.headers.map((one) => `${one.name}=${one.value}`).join(";")}|${findHeader(request.headers, "HOST") ?? "sem"}|`;

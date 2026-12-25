@@ -375,7 +375,7 @@ Não há coerção: os dois lados precisam ser do mesmo tipo, com as exceções 
 
 - `readInput`, `readInputPart`, `readLine` e `readAll` compartilham a mesma posição na entrada.
 - Para ler linhas de uma pessoa ou de outro programa, use `readLine`: ela devolve cada linha assim que chega, inteira, sem limite de tamanho além da memória. As demais esperam o fim da entrada ou o vetor encher.
-- Um programa pode declarar uma função, `const` ou variável com um destes nomes, e a dele prevalece. `<` depois do `parse` predefinido sempre abre o tipo. Os nomes predefinidos de Types-0 continuam reservados.
+- Um programa pode declarar uma função, `const` ou variável com um destes nomes, e a dele prevalece. `<` depois do `parse` predefinido sempre abre o tipo. Os nomes predefinidos de Types-0 continuam reservados. A partir da 0.3.1, [o nome do programa prevalece](types-3.md#nomes-predefinidos).
 - `Math` não é um valor: só pode aparecer antes de um dos nomes acima. `Math.PI` e os demais são `T0311`.
 
 ## 12. Comando, códigos e mensagens

@@ -347,7 +347,7 @@ A posição é a do uso que causou o erro:
 Outros casos:
 
 - Um literal fora do permitido no retorno de `main` é `T0307`, na posição dele. Um efeito que não existe é `T0201`.
-- Declarar um nome igual a uma palavra da gramática é `T0102`. Igual a uma função ou a um erro predefinido, é `T0202`.
+- Declarar um nome igual a uma palavra da gramática é `T0102`. Igual a uma função ou a um erro predefinido, é `T0202`. A partir da 0.3.1, [o nome do programa prevalece](types-3.md#nomes-predefinidos), e cinco palavras da gramática [podem ser nomes](types-3.md#palavras-que-só-valem-no-seu-lugar).
 - Um literal que não cabe em nenhum tipo é `T0303`.
 - Um retorno como `0 | 2` fora de `main` é `T0302`.
 

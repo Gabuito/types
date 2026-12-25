@@ -175,6 +175,49 @@ As mensagens mostram o que serve em cada caso. Fora de `main`, um resultado com 
 
 `kind: "on" | "off"` continua `T0102`: uma união de textos precisa de um nome. No tipo de um campo, parâmetro ou variável, a correção é automática. Ela cria o tipo antes da declaração e dos comentários colados a ela, com o nome do campo, como `Kind`, ou com o do tipo na frente, como `LampKind`, se o primeiro já aparece no arquivo. Se o arquivo já tem um tipo com exatamente esses textos, usa esse; se tem mais de um, não há correção.
 
+### Palavras que só valem no seu lugar
+
+**A partir da 0.3.1.** `raw`, `own`, `ref`, `throws` e `uses` deixam de ser reservadas: podem ser o nome de uma variável, um parâmetro, um campo, uma função, um módulo importado com `as` ou um teste. Agentes as escrevem assim, como em `const raw = readLine();`, e TypeScript aceita. Só não podem ser o nome de um tipo, de um erro nem de um parâmetro de tipo: `T0102`, no nome. Assim, em posição de tipo, nunca há dúvida.
+
+Cada uma tem sentido próprio só aqui, e fora daqui é um nome:
+
+| Palavra | Tem sentido próprio | Exemplo | É um nome |
+| --- | --- | --- | --- |
+| `raw` | Antes de `x64`, em uma declaração. No [Types-6](plano.md#c-e-memória-bruta), também antes de `{`, no começo de uma instrução | `raw x64 function` | `raw = 1;`, `raw(x)`, `const y = raw;` |
+| `own` | Em posição de tipo | `a: own u8[]` | `own: u32`, `own(x)`, `own[0]` |
+| `ref` | Em posição de tipo. Em um parâmetro, antes de um nome. No começo de um argumento, antes de um nome | `a: ref u8[]`, `(ref a: P)`, `f(ref a)` | `(ref: u32)`, `(ref) => ref + 1`, `f(ref)`, `f(ref(a))`, `f(ref[0])`, `f(ref + 1)` |
+| `throws` | Depois do tipo de retorno de uma função ou de um tipo de função, antes de um nome | `): u32 throws Bad` | `throws = 1;`, `throws(x)` |
+| `uses` | Depois do tipo de retorno ou da lista de `throws`, antes de um nome | `): void uses io.out` | `uses = 1;`, `uses(x)` |
+
+- **Um `;` que falta não muda o sentido.** Em `let f: () => void` seguido, na linha de baixo, de `uses = 1;`, o que vem depois de `uses` é `=`, então é um nome, e o erro é o `;`. Em `const y = raw` seguido de `{ ... }`, também: `raw` não começa a instrução.
+- **`raw {` no começo de uma instrução nunca é uma variável,** nem com a `{` na linha de baixo, porque uma variável sozinha não é uma instrução. Até existir o bloco, é `T0102`.
+- **`f(ref x)` é sempre a marca,** mesmo que exista uma variável `ref`. Se faltou uma vírgula, `x` é conferido como argumento com a marca.
+- **Um uso errado continua recusado,** e a mensagem diz o lugar da palavra, em vez de só dizer o que se esperava:
+
+| Trecho | Mensagem (`T0102`) |
+| --- | --- |
+| `own a: u8[] = ...`, `function g(own a: u8[])` | `` `own` goes in the type: write `a: own u8[]` `` |
+| `g(own a)` | ``an `own` value is passed without a mark: write `g(a)` `` |
+| `g(ref 3)` | `` `ref` marks a variable that the function may change, and `3` is not one `` |
+| `const b = ref a;` | `` `ref` only marks an argument or a parameter `` |
+| `raw function g()`, `raw u8[]` | `` `raw` comes before `x64 function` `` |
+| `function g() throws Bad: void` | `` `throws` goes after the return type: write `: void throws Bad` ``. O mesmo para `uses` |
+
+### Nomes predefinidos
+
+**A partir da 0.3.1,** há uma regra só: o nome do programa prevalece sobre o predefinido. Antes, `parse` e `Map` cediam, e `print`, `write`, `alloc`, `free`, `wrap`, `runProgram` e os outros de Types-0 eram `T0202`.
+
+- Vale para uma função, uma constante global, uma variável, um parâmetro e um nome importado, no alcance de cada um. Dois nomes do programa iguais no mesmo bloco continuam `T0202`.
+- **Erros e tipos predefinidos não cedem:** declarar `OutOfMemory` ou `u32` continua recusado. No `catch`, `case "OutOfMemory"` não diria qual dos dois é.
+- **O que o compilador faz não muda.** Ele solta um `own` no fim do bloco, e `std` usa os predefinidos, tenha o programa um `free` ou um `print` próprio ou não. As regras de `wrap`, `checked`, `free` e `alloc` só valem para os predefinidos, reconhecidos pela declaração, e nunca pelo texto.
+- **Dentro de `raw`,** no bloco do Types-6, chamar pelo nome `alloc` ou `free` algo que é do programa é `T0202`, com `related` na declaração. Ali, quem lê precisa ter certeza de qual memória é solta. Basta dar outro nome à função.
+- **Embrulhar a predefinida com o mesmo nome é recusado.** `function print(x: string): void { print(x); }` chama a si mesma sem fim. Em uma função com o nome de uma predefinida, é `T0202`, na chamada, uma chamada a ela mesma que
+  - roda sempre: não está em `if`, `switch`, laço, `?:`, `&&`, `||`, `??`, `?.`, `catch` nem em uma função escrita dentro, e nada antes dela pode terminar em `return` ou `throw`; ou
+  - passa os próprios parâmetros, sem mudança e na mesma ordem, e nenhum deles é `ref`.
+
+  A mensagem: `` `print` here is this function, not the predefined one: give the function another name ``. A recursão comum, como `print(node.left)` dentro de um `if`, é aceita. `parse`, `checked`, `Map`, `Set` e `compare`, que já podiam ser cobertos, ficam de fora, para nenhum programa aceito passar a ser recusado.
+- `types query` e `types signatures` mostram a declaração do programa. Uma mensagem que mandaria escrever um nome coberto diz também que ele está coberto, e onde, e a correção não é oferecida.
+
 ### Constantes globais
 
 Uma constante global pode ser uma tabela: `const DAYS: readonly u8[] = [31, 28, 31];`.
@@ -196,7 +239,7 @@ Cada arquivo é um **módulo**, com nomes próprios. Só o que tem `export` pode
 - Dois caminhos que levam ao mesmo arquivo, inclusive por um atalho do sistema, são o mesmo módulo. Os atalhos são resolvidos antes, no arquivo e na pasta do projeto, e é o caminho resolvido que aparece nas mensagens e no binário.
 - Em um projeto com `types.json`, um módulo não pode ficar fora da pasta dele: `T0204`.
 - Um nome que o módulo não tem, ou que não tem `export`, é `T0205`. No segundo caso, `related` aponta a declaração. O `fix` acrescenta `export` no outro arquivo, se o nome foi declarado ali e não é `main`.
-- Um nome importado conta como declarado no arquivo: repetido, ou igual a um nome predefinido de Types-0, é `T0202`. `as` dá outro nome. Um nome predefinido de Types-1 pode ser importado, e prevalece.
+- Um nome importado conta como declarado no arquivo: repetido, é `T0202`. `as` dá outro nome. Igual a um [nome predefinido](#nomes-predefinidos), prevalece.
 - `import` serve também para tipos e erros. `import type { P }`, `import { type P }` e `export type { P } from` são `T0102`, com um `fix` que apaga `type`. Não mudariam nada: um tipo importado não gera código. `import { type }` e `import { type as t }` importam algo chamado `type`, e valem.
 - `import {} from`, `export {} from` e `a as a` são `T0102`: não fazem nada. No último, o `fix` apaga `as a`.
 - `export { a } from "./b.ty"` exporta de novo e não cria o nome neste arquivo. Exportar dois nomes iguais é `T0202`. Uma volta de reexportações sem nenhuma declaração é `T0205`. `as main` é `T0307`, também em um `import`, e `export { main } from` é `T0205`.
@@ -1111,6 +1154,14 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 12. **Formas que saem:** cada linha da [tabela](#formas-que-saem) tem testes da mensagem, da posição, da correção e de cada caso em que ela não pode ser automática. Pelo menos mil programas sorteados com `forEach`, `number` e `for` sem atualização dão a mesma saída, os mesmos erros e os mesmos defeitos no compilador da 0.2.1 e, depois de `--fix` e das sugestões, no novo; só a posição de um defeito pode mudar. `for…of` com `entries()` leva até 1,1 vez o tempo de `for…of` com um contador à mão, e não aloca. Em cópias de 10 milhões de `u64`, `[...a]` leva até 1,1 vez o tempo e a memória que `slice(0)` levava na 0.2.1; senão, `slice(0)` fica, e o corte passa para a versão seguinte. Em pelo menos cem mil expressões sorteadas dentro de `wrap`, em todos os tipos, o resultado é o de uma conta com inteiros sem limite, feita à parte e que corta `<<` e `~` na largura do tipo deles, e tudo o que está atrás de uma operação que não preserva os bits baixos ainda para nos mesmos casos.
 13. **`query` e `edit`:** em 20 mudanças em um projeto próprio, fora das tarefas do teste de agentes e escritas em um commit antes da medição, os tokens lidos para achar e alterar a função são no máximo metade dos que se leem com `grep` e a leitura só do trecho. A contagem usa `o200k_base` e inclui os comandos e as respostas dos dois lados. Do lado do `grep`, entram a busca pelo nome, as linhas da função e a busca de quem a chama. O número contra a leitura do arquivo inteiro também é publicado. Se a meta não for atingida, os dois comandos saem desta etapa e voltam para o Types-6. Em mil mudanças sorteadas, inclusive com o processo encerrado no meio, um arquivo nunca fica pela metade.
 14. **Piloto:** o [piloto de agentes](teste-de-agentes.md#piloto) roda do começo ao fim, se o gasto tiver sido aprovado. Sem aprovação, a etapa termina sem ele, que fica pendente até antes do teste.
+
+**Para a 0.3.1,** com as [palavras](#palavras-que-só-valem-no-seu-lugar) e os [nomes predefinidos](#nomes-predefinidos):
+
+- Cada posição da primeira tabela tem dois casos que rodam, um com a palavra como nome e outro com o sentido próprio, e os vizinhos: `;` que falta antes de `uses = 1`, `raw` no fim de uma linha seguido de `{`, `f(ref(a))` e `f(ref a)` no mesmo programa com uma função `ref`.
+- Cada linha da tabela de usos errados é recusada com a mensagem escrita ali.
+- Para cada nome predefinido de Types-0 que é uma função, um programa que o declara e outro que o importa dão o resultado esperado, com `own` soltos no fim do bloco, com `std` chamada e com a memória conferida. Um caso acha `free`, `alloc` ou `wrap` tratados pelo texto.
+- Programas sorteados, com nomes trocados por essas palavras e por nomes predefinidos, dão o mesmo resultado que os originais.
+- Os casos que esperavam a recusa desses nomes passam a aceitos, com o resultado conferido ao rodar. Nenhum é apagado.
 
 ### Meta trocada
 

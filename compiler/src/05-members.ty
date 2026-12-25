@@ -525,8 +525,8 @@ function checkValues(ref m: Compiler, ref n: Node, least: u64, most: u64, a: u64
 function checkUnmarked(ref m: Compiler, argument: Node, callee: u64): void throws Rejected {
   if (argument.flag !== 0) {
     const mark: u64 = argument.mark;
-    m.repair = REPAIR_REMOVE;
-    m.repairRemove = m.tokens[mark + 1].pos - m.tokens[mark].pos;
+    m.repair = REPAIR_WORD;
+    m.repairRemove = m.tokens[mark].len;
     try rejectArgument(ref m, 418, argument, callee, "%2n does not change %1n, so the call must not say `ref`");
   }
 }

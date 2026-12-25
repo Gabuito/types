@@ -73,8 +73,11 @@ watch_stack:
 
 ; What the system calls: rsi = the signal, rdx = the registers. An address with nothing next to
 ; rsp is the end of the stack. Anything else is not a defect of the program: it returns, the same
-; happens again, and this time the signal ends the process.
+; happens again, and this time the signal ends the process. One that came from a process does not
+; happen again by itself, so it is sent again.
 on_fault:
+        cmp     dword [rsi+8], 0        ; SI_USER, SI_QUEUE, SI_TKILL
+        jle     .sent
         cmp     dword [rsi+8], 1        ; SEGV_MAPERR
         jne     .r
         mov     rax, [rsi+16]
@@ -89,6 +92,16 @@ on_fault:
         mov     rdx, r8
         call    overflowed
 .r:     ret
+.sent:  mov     eax, 39                 ; getpid
+        syscall
+        mov     edi, eax
+        mov     eax, 186                ; gettid
+        syscall
+        mov     esi, eax
+        mov     edx, 11
+        mov     eax, 234                ; tgkill: waits for the end of this
+        syscall
+        ret
 
 %endif
 
@@ -109,10 +122,14 @@ overflowed:
         jmp     .back
 
 .inside:
-        cmp     byte [r12], 0xe8        ; a call had no place for the return address: the one
-        jne     .probe                  ; that does not fit is the function called
+        mov     rax, r14                ; a call had no place for the return address: the one
+        cmp     word [r12], 0xd1ff      ; that does not fit is the function called. This is call
+        je      .called                 ; rcx, of a function value
+        cmp     byte [r12], 0xe8
+        jne     .probe
         movsxd  rax, dword [r12+1]
         lea     rax, [r12+rax+5]
+.called:
         mov     r15, rdi
         call    frame_of
         jz      .caller

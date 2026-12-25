@@ -2,10 +2,10 @@
 // depois de "--- ", os erros que restam. Um arquivo sem "depois" não pode ser tocado, e cada caso roda
 // com LF e com CRLF. Depois, os comandos que não aceitam a opção e o arquivo que não pode ser gravado.
 // Uso: node compiler/test/fix.ts [--wine]
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
-import { compiler, reportsOf, wine, workFolder } from "./system.ts";
+import { compiler, reportsOf, windows, wine, workFolder } from "./system.ts";
 
 const folder = workFolder("fix");
 const launch = (args: string[], cwd: string) => run([...(wine ? [...wine.prefix, wine.loader] : []), compiler, ...args], "", { cwd, timeoutMs: 60_000 });
@@ -48,6 +48,21 @@ for (const [number, text] of cases.entries()) {
     const again = launch([...command, "--json"], at);
     if (again.exit !== exit || again.stdout !== result.stdout) fail(title, `check diz outra coisa depois: ${again.stdout}`);
   }
+}
+// Um dos arquivos só pode ser lido: nenhum muda. O root poderia gravar, então o teste roda como outro.
+if (!windows) {
+  const at = join(folder, "read-only");
+  const [main, lib] = ["import { a } from \"./lib.ty\";\nexport function main(): void { a() }\n", "export function a(): void { const x: u32 = 1 }\n"];
+  mkdirSync(at);
+  writeFileSync(join(at, "main.ty"), main);
+  writeFileSync(join(at, "lib.ty"), lib);
+  chmodSync(folder, 0o755);
+  chmodSync(join(at, "main.ty"), 0o666);
+  chmodSync(join(at, "lib.ty"), 0o444);
+  const other = process.getuid!() === 0 ? ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"] : [];
+  const result = run([...other, compiler, "check", "main.ty", "--fix"], "", { cwd: at, timeoutMs: 60_000 });
+  if (result.exit !== 2 || result.stdout !== "" || !/cannot write .*lib\.ty\n.*changed no file\n$/.test(result.stderr)) fail("só de leitura", `código ${result.exit ?? result.failure}: ${result.stdout}${result.stderr}`);
+  if (readFileSync(join(at, "main.ty"), "utf8") !== main || readFileSync(join(at, "lib.ty"), "utf8") !== lib) fail("só de leitura", "um arquivo mudou");
 }
 const alone = join(folder, "main.ty");
 writeFileSync(alone, "export function main(): void { }\n");

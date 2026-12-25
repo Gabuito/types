@@ -898,8 +898,7 @@ function rejectChange(ref m: Compiler, n: Node): void throws Rejected {
   } else if (symbol.token !== 0 && isReadOnly(m, type)) {
     try rejectNode(ref m, 203, n, "%1n is %2t, a parameter that cannot have `ref`, so what it holds can only be read", type, 0);
   } else if (symbol.token !== 0) { // a parameter: declare it with ref
-    m.repair = REPAIR_MARK;
-    m.repairAt = m.tokens[symbol.token].at;
+    mendParameter(ref m, symbol.token);
     try rejectNode(ref m, 203, n, "%1n is a parameter without `ref` before its name, so it can only be read", 0, 0);
   }
   const nothing: boolean = symbol.shield === 1;

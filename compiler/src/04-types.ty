@@ -782,6 +782,7 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
     } catch (e) {
       switch (e.kind) {
         case "Rejected":
+          release(ref m, null); // those of its own parameters
           try failDeclaration(ref m, ref entry, start);
           break;
         case "Limit":

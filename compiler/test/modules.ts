@@ -238,7 +238,7 @@ for (let i = 0; i < damaged && failures < 5; i++) {
   write(at, files);
   for (const args of files.has("types.json") ? [["check"], ["check", "main.ty"]] : [["check", "main.ty"]]) {
     const result = launch(args, at);
-    const right = result.exit === 0 || (result.exit === 1 && /^\S+:\d+:\d+: T\d{4} \w+: /.test(result.stderr)) || (result.exit === 2 && !files.has("main.ty") && args.length === 2);
+    const right = result.exit === 0 || (result.exit === 1 && /^\S+:\d+:\d+: T\d{4} \w+: /.test(result.stderr) && !/:0:0:/.test(result.stderr)) || (result.exit === 2 && !files.has("main.ty") && args.length === 2);
     if (!right) {
       failures++;
       console.log(`FALHOU ${args.join(" ")}: ${result.exit ?? result.failure} ${result.stderr}\n${[...files].map(([name, text]) => `//// ${name}\n${text}`).join("\n")}`);

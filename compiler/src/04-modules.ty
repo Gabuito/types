@@ -716,7 +716,10 @@ function checkCited(ref m: Compiler, declared: Declared, place: u64, depth: u64)
     if (entry.base === 0 || cited === null || (cited.kind !== SY_TYPE && cited.kind !== SY_ERROR) || isTypeParameter(m, mine, name, m.tokens[token].at)) {
       continue;
     }
-    const other = m.modules[entry.module].declared.get(entry.base)!;
+    const other = m.modules[entry.module].declared.get(entry.base);
+    if (other === null) { // it was only found after an error
+      continue;
+    }
     const at: u64 = place === 0 ? m.tokens[token].at : place;
     if (other.isExport) {
       continue;

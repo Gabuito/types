@@ -1,10 +1,11 @@
 // Onde `check --fix` põe `try` e a conversão entre inteiros, em cada forma de expressão. Em forms.txt,
 // cada instrução é seguida de como fica, ou de "nada" se não há uma correção única. O que fica compila.
+// "sugestão: " vem antes do que só fica assim com as sugestões, que `--fix` não aplica.
 // Uso: node compiler/test/forms.ts [--show], para escrever o que o compilador fez
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
-import { compiler, workFolder } from "./system.ts";
+import { applyFix, compiler, reportsOf, workFolder } from "./system.ts";
 
 const around: Record<string, [string, string]> = {
   "try": [`class Low extends Error {}
@@ -22,17 +23,31 @@ function take(x: u64): void { }
 function pass(x: u64): u64 { return x; }
 function safe(x: u32): u32 { return x; }
 function same<T>(x: T): T { return x; }
-function go(ref p: P, ref l: u32[], a: u32, b: u32, c: u8, n: i8, big: u64, q: u32 | null, m: Map<string, u32>): void {
+function go(ref p: P, ref l: u32[], a: u32, b: u32, c: u8, n: i8, big: u64, q: u32 | null, m: Map<string, u32>, o: u32[] | null): void {
 `, "\n}\nexport function main(): void { }\n"],
 };
 const folder = workFolder("forms");
 const file = join(folder, "main.ty");
 const place = join(import.meta.dirname, "forms.txt");
 let failures = 0, count = 0;
+// Como fica com as sugestões e o que elas pedem, se o fim é aceito.
+function suggested(): string | null {
+  for (let step = 0; step < 4; step++) {
+    const reports = reportsOf(spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8" }).stdout);
+    if (reports.length === 0) return null;
+    const fix = reports[0]!.fix;
+    if (fix === undefined || (step === 0 && !fix.review)) return null;
+    writeFileSync(file, applyFix(readFileSync(file), fix, file));
+    if (spawnSync(compiler, ["check", file]).status === 0) return `sugestão: ${readFileSync(file, "utf8").slice(size[0], -size[1])}`;
+  }
+  return null;
+}
+let size: [number, number] = [0, 0];
 let shown = "";
 for (const text of readFileSync(place, "utf8").split(/^=== /m).slice(1)) {
   const [kind, ...lines] = text.trimEnd().split("\n") as [string, ...string[]];
   const [head, tail] = around[kind]!;
+  size = [head.length, tail.length];
   shown += `=== ${kind}\n`;
   for (let i = 0; i < lines.length; i += 2) {
     count++;
@@ -40,9 +55,9 @@ for (const text of readFileSync(place, "utf8").split(/^=== /m).slice(1)) {
     writeFileSync(file, `${head}${before}${tail}`);
     const result = spawnSync(compiler, ["check", file, "--fix"], { encoding: "utf8" });
     const after = readFileSync(file, "utf8").slice(head.length, -tail.length);
-    const found = after === before && result.status === 1 ? "nada" : after;
+    const found = after === before && result.status === 1 ? suggested() ?? "nada" : after;
     shown += `${before}\n    ${found}\n`;
-    if (found !== lines[i + 1]!.trim() || result.status !== (found === "nada" ? 1 : 0)) {
+    if (found !== lines[i + 1]!.trim() || result.status !== (found === "nada" || found.startsWith("sugestão: ") ? 1 : 0)) {
       failures++;
       if (!process.argv.includes("--show")) console.log(`FALHOU ${before}\n  esperado: ${lines[i + 1]!.trim()}\n  obtido:   ${found} (${result.status}) ${result.stderr}`);
     }

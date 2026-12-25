@@ -155,6 +155,7 @@ import {
   lineOf,
   outlineModules,
   plain,
+  takesPredefined,
 } from "./modules.ty";
 import { parseModules, parseProgram } from "./parser.ty";
 import { PROJECT_FILE, Project, readProject } from "./project.ty";
@@ -2123,7 +2124,7 @@ export function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws 
       linked = linked || module.links.length > 0;
     }
   }
-  if (linked || m.files > 1) {
+  if (linked || m.files > 1 || takesPredefined(m)) {
     try outlineModules(ref m, s);
   }
   m.literalCount = LAST_ERROR; // the first numbers are of errors

@@ -17,6 +17,7 @@ import {
   P_COMMA,
   P_DOT,
   P_LBRACE,
+  P_LPAREN,
   P_QUESTION,
   P_RBRACE,
   P_SEMICOLON,
@@ -30,7 +31,9 @@ import {
   SY_ERROR,
   SY_TYPE,
   TR_NAMED,
+  W_ALLOC,
   W_AS,
+  W_BITS_OF,
   W_EFFECT,
   W_EQUAL,
   W_FROM,
@@ -41,8 +44,10 @@ import {
   W_OUT_OF_RANGE,
   W_OVERFLOW,
   W_PARSE,
+  W_RAW,
   W_READ_ARGUMENTS,
   W_READ_FILE,
+  W_SEND_OUTPUT,
   W_TYPE,
   W_WRITE_FILE,
 } from "./defs.ty";
@@ -56,7 +61,15 @@ import {
   tokenAt,
   describe,
 } from "./memory.ty";
-import { advance, expect, peek, peekNext, rejectExpected, syntaxError } from "./parser.ty";
+import {
+  advance,
+  expect,
+  peek,
+  peekNext,
+  refusePlaced,
+  rejectExpected,
+  syntaxError,
+} from "./parser.ty";
 import {
   dismiss,
   isSuspect,
@@ -95,6 +108,7 @@ export interface Module {
   imported: Map<u64, u64>; // the same: where it is imported
   names: Map<u64, u64>; // what the text stands for in this file
   aliases: Map<u64, u64>; // the opposite, for what has another name here
+  covers: Map<u64, u64>; // the number that a variable with the name of a predefined function has
   exports: Export[]; // from other modules
   imports: Export[];
 }
@@ -167,6 +181,7 @@ export function blankModule(
     imported: new Map<u64, u64>(),
     names: new Map<u64, u64>(),
     aliases: new Map<u64, u64>(),
+    covers: new Map<u64, u64>(),
     exports: [],
     imports: [],
   };
@@ -203,6 +218,45 @@ export function plain(m: Compiler, name: u64): u64 {
 // The word that is written in a token, if it is a name, whatever an import makes of it.
 export function wordAt(m: Compiler, token: u64): u64 {
   return m.tokens[token].kind === K_NAME ? m.tokens[token].f64 : 0;
+}
+
+// f(ref(a).x): ref is the mark, but the file has a function with that name. Its result, in a
+// variable, says which of the two was meant.
+export function rejectMarkOfCall(ref m: Compiler, mark: u64): void throws Rejected {
+  if (m.tokens[mark + 1].kind !== P_LPAREN || !callsRef(m, fileOf(m.tokens[mark].at))) {
+    return;
+  }
+  const at: u64 = m.tokens[mark].at;
+  try reject(
+    ref m,
+    102,
+    at,
+    "`ref` here is the mark of an argument, not the function: keep the result of the call in a variable first",
+    0,
+    0,
+    0,
+  );
+}
+
+function callsRef(m: Compiler, file: u64): boolean {
+  const module = m.modules[file];
+  for (let token: u64 = module.first + 1; token < module.last; token++) {
+    if (wordAt(m, token) !== W_RAW + 2) {
+      continue;
+    }
+    const before: u64 = m.tokens[token - 1].kind;
+    const after: u64 = m.tokens[token + 1].kind;
+    if (before === KW_FUNCTION || wordAt(m, token - 1) === W_AS) {
+      return true;
+    }
+    if ((before === P_LBRACE || before === P_COMMA) && (after === P_COMMA || after === P_RBRACE)) {
+      return true; // import { ref }
+    }
+    if (before === KW_CONST && m.tokens[token + 2].kind === P_LPAREN) {
+      return true; // const ref = (x: u32) => x
+    }
+  }
+  return false;
 }
 
 // What a name in the program stands for where a value is expected. If what the file has with that
@@ -245,7 +299,41 @@ function scopedName(ref m: Compiler, base: u64, module: u64): u64 throws Limit {
   return name;
 }
 
-// Programs cannot declare these, so nothing takes their place.
+// A predefined function. What the program declares with its name takes its place, with a number of
+// its own: from there on, nothing confuses the two.
+export function yieldsName(name: u64): boolean {
+  return (name >= W_ALLOC && name <= W_BITS_OF)
+    || (name >= W_READ_ARGUMENTS && name <= W_SEND_OUTPUT);
+}
+
+// The number that a variable or parameter with the name of a predefined function has in this file.
+export function coveredName(ref m: Compiler, base: u64): u64 throws Limit {
+  const module = m.modules[m.module];
+  const known: u64 | null = module.covers.get(base);
+  if (known !== null) {
+    return known;
+  }
+  const name: u64 = try scopedName(ref m, base, m.module);
+  module.covers.set(base, name);
+  return name;
+}
+
+// Some file has a function or a constant with the name of a predefined function.
+export function takesPredefined(m: Compiler): boolean {
+  for (let token: u64 = m.first; token < m.last; token++) {
+    const kind: u64 = m.tokens[token].kind;
+    if (
+      (kind === KW_FUNCTION || kind === KW_CONST)
+      && m.tokens[token + 1].kind === K_NAME
+      && yieldsName(m.tokens[token + 1].value)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Programs cannot give these names to a type. Those of the predefined errors, to nothing.
 export function isFixedName(name: u64): boolean {
   return name < W_MAIN || (name >= W_READ_ARGUMENTS && name <= W_INPUT_TOO_LONG);
 }
@@ -394,7 +482,11 @@ function outline(
       const start: u64 = isRaw ? token - 2 : token;
       const isExport: boolean = start > module.first && m.tokens[start - 1].kind === KW_EXPORT;
       if (
-        !isFixedName(base) && !module.declared.has(base)
+        !module.declared.has(base)
+        && (
+          !isFixedName(base)
+          || (yieldsName(base) && (kind === KW_FUNCTION || kind === KW_CONST))
+        )
       ) {
         // the predefined errors are the same in every module, and main is that of the first
         const shared: boolean =
@@ -659,6 +751,13 @@ export function parseLink(
       }
       try checkExportedOnce(ref m, other, at);
     } else {
+      const found: u64 = exportedName(m, target, name);
+      if (found !== 0 && declaredKind(m, found) === KW_INTERFACE) {
+        const next: u64 = m.token;
+        m.token = local;
+        try refusePlaced(ref m);
+        m.token = next;
+      }
       try checkLocal(ref m, other, at);
     }
     if (peek(m) === P_COMMA) {
@@ -833,14 +932,17 @@ export function declaredKind(m: Compiler, name: u64): u64 {
   if (m.names[name].base === 0) { // an error with the name of a predefined one
     return base === W_MAIN ? KW_FUNCTION : KW_INTERFACE;
   }
-  const declared = m.modules[m.names[name].module].declared.get(base)!;
+  const declared = m.modules[m.names[name].module].declared.get(base);
+  if (declared === null) { // a variable with the name of a predefined function
+    return KW_CONST;
+  }
   const kind: u64 = m.tokens[declared.token - 1].kind;
   return kind === KW_FUNCTION || kind === KW_CONST ? kind : KW_INTERFACE;
 }
 
 // A name that an import gives to something in this file.
 function checkLocal(ref m: Compiler, name: u64, at: u64): void throws Rejected {
-  if (isFixedName(name)) {
+  if (isFixedName(name) && !yieldsName(name)) {
     try reject(ref m, 202, at, "%1n is predefined, so it cannot be declared", name, 0, 0);
   }
   if (name === W_MAIN) {

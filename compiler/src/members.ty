@@ -271,7 +271,12 @@ import {
   rejectNode,
   tokenAt,
 } from "./memory.ty";
-import { plain, valueName, wordAt } from "./modules.ty";
+import {
+  plain,
+  rejectMarkOfCall,
+  valueName,
+  wordAt,
+} from "./modules.ty";
 import { append, newNode } from "./parser.ty";
 import { NO_PROTOTYPE, mathHere, membersOf, suggest } from "./repair.ty";
 import {
@@ -914,6 +919,7 @@ function checkValues(
 export function checkUnmarked(ref m: Compiler, argument: Node, callee: u64): void throws Rejected {
   if (argument.flag !== 0) {
     const mark: u64 = argument.mark;
+    try rejectMarkOfCall(ref m, mark);
     m.repair = REPAIR_WORD;
     m.repairRemove = m.tokens[mark].len;
     try rejectArgument(

@@ -203,6 +203,7 @@ import {
   W_PARSE,
   W_PRINT,
   W_PROTOTYPE,
+  W_RAW,
   W_READ_ALL,
   W_READ_ARGUMENTS,
   W_READ_FAILED,
@@ -305,6 +306,7 @@ import {
   rejectFunction,
   rejectNode,
   rejectRepeated,
+  rejectToken,
   rejectWritten,
   relate,
   tokenAt,
@@ -3494,6 +3496,11 @@ export function checkUserCall(
     }
     try rejectForeign(ref m, call, name);
     try rejectFile(ref m, call, name);
+    const token: u64 = tokenAt(m, call.at);
+    if (name === W_RAW + 2 && startsArgument(m, token)) { // f(ref (a)) was meant to be the mark
+      m.token = token + 1;
+      try rejectToken(ref m, 102, "found %1k, expected the name of a variable", 0);
+    }
     try undeclared(ref m, name, call.at);
     suggestDeclared(ref m, tokenAt(m, call.at), valuesHere(m, true, fileOf(call.at)), "function");
     try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);
@@ -3639,4 +3646,9 @@ export function checkArgument(
   if (mode === TY_REF) {
     try checkMarked(ref m, argument, callee);
   }
+}
+
+function startsArgument(m: Compiler, token: u64): boolean {
+  const before: u64 = m.tokens[token - 1].kind;
+  return before === P_LPAREN || before === P_COMMA;
 }

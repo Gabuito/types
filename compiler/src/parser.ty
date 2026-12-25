@@ -1,3 +1,4 @@
+import { placedWord } from "./lexer.ty";
 import { tellLoop } from "./leaving.ty";
 import {
   isFunctional,
@@ -65,6 +66,7 @@ import {
   KW_LET,
   KW_NEW,
   KW_NULL,
+  KW_OWN,
   KW_RAW,
   KW_REF,
   KW_RETURN,
@@ -141,6 +143,7 @@ import {
   SY_CONST,
   SY_ERROR,
   SY_FUNCTION,
+  SY_TYPE,
   S_ASSIGN,
   S_BLOCK,
   S_BREAK,
@@ -200,6 +203,7 @@ import {
   W_PARSE,
   W_PROCESS,
   W_RANDOM,
+  W_RAW,
   W_READ,
   W_RUN,
   W_SET_TYPE,
@@ -231,6 +235,7 @@ import {
 } from "./memory.ty";
 import {
   EXPORT_FORM,
+  coveredName,
   declaredKind,
   fileOf,
   isFixedName,
@@ -240,10 +245,12 @@ import {
   parseLink,
   plain,
   rejectImported,
+  rejectMarkOfCall,
   startsImport,
   startsLink,
   tellMark,
   wordAt,
+  yieldsName,
 } from "./modules.ty";
 import {
   undeclared,
@@ -329,8 +336,86 @@ export function rejectExpected(ref m: Compiler, expected: string, b: u64): void 
   if (peekNext(m) === P_ASSIGN && peek(m) === P_NOT) {
     try rejectToken(ref m, 102, "found `!=`, expected `!==`", 0);
   }
+  const isLate: boolean = peek(m) === KW_THROWS || peek(m) === KW_USES;
+  if (placedWord(peek(m)) !== 0 && (!isLate || b === P_COLON)) {
+    try rejectPlaced(ref m);
+  }
   addText(ref m, "found %1k, expected ");
   try rejectToken(ref m, 102, expected, b);
+}
+
+// The current token is raw, own, ref, throws or uses, out of the place where it means something and
+// where it cannot be a name.
+function rejectPlaced(ref m: Compiler): void throws Rejected {
+  const kind: u64 = peek(m);
+  const next: u64 = m.token + 1;
+  const isName: boolean = m.tokens[next].kind === K_NAME;
+  const before: u64 = m.tokens[m.token - 1].kind;
+  if (kind === KW_RAW) {
+    try rejectToken(ref m, 102, "%1k comes before `x64 function`", 0);
+  }
+  if (kind === KW_THROWS || kind === KW_USES) {
+    try rejectAfterType(ref m, isName);
+  }
+  if (kind === KW_REF) {
+    try rejectToken(ref m, 102, "%1k only marks an argument or a parameter", 0);
+  }
+  if (isName && m.tokens[next + 1].kind === P_COLON) {
+    const type: u64 = next + 2;
+    let last: u64 = type;
+    while (m.tokens[last + 1].kind === P_LBRACKET && m.tokens[last + 2].kind === P_RBRACKET) {
+      last += 2;
+    }
+    const name: u64 = m.tokens[next].value;
+    const from: u64 = m.tokens[type].pos;
+    const length: u64 = m.tokens[last].pos + m.tokens[last].len - from;
+    const at: u64 = m.tokens[m.token].at;
+    try reject(ref m, 102, at, "`own` goes in the type: write `%3m: own %1w`", from, length, name);
+  }
+  if (isName && (before === P_LPAREN || before === P_COMMA)) {
+    const callee: u64 = m.token - 2;
+    const name: u64 = m.tokens[next].value;
+    const isAlone: boolean =
+      before === P_LPAREN && m.tokens[next + 1].kind === P_RPAREN && m.tokens[callee].kind === K_NAME;
+    const of: u64 = isAlone ? m.tokens[callee].value : 0;
+    const at: u64 = m.tokens[m.token].at;
+    try reject(
+      ref m,
+      102,
+      at,
+      isAlone
+        ? "an `own` value is passed without a mark: write `%1m(%2m)`"
+        : "an `own` value is passed without a mark: write only %2n",
+      of,
+      name,
+      0,
+    );
+  }
+  try rejectToken(ref m, 102, "%1k only goes in a type, as in `a: own u8[]`", 0);
+}
+
+// throws or uses where the type of the return is missing: it may come after them.
+function rejectAfterType(ref m: Compiler, isName: boolean): void throws Rejected {
+  const last: u64 = m.tokens[m.token + 2].kind === P_DOT ? m.token + 4 : m.token + 2; // after the first name
+  const isLate: boolean = m.tokens[last].kind === P_COLON && m.tokens[last + 2].kind === P_LBRACE;
+  const isShort: boolean = isName && (isLate || m.tokens[last].kind === P_LBRACE);
+  if (!isShort || m.tokens[m.token - 1].kind !== P_RPAREN) {
+    try rejectToken(ref m, 102, "%1k goes after the return type of a function", 0);
+  }
+  const at: u64 = m.tokens[m.token].at;
+  const type: u64 = isLate ? m.tokens[last + 1].value : KW_VOID - KEYWORD;
+  const from: u64 = m.tokens[m.token].pos;
+  const end: u64 = m.tokens[last - 1].pos + m.tokens[last - 1].len;
+  addText(ref m, peek(m) === KW_THROWS ? "`throws`" : "`uses`");
+  try reject(
+    ref m,
+    102,
+    at,
+    " goes after the return type: write `: %3m %1w`",
+    from,
+    end - from,
+    type,
+  );
 }
 
 // The current token starts a declaration with var, which is a name like any other.
@@ -487,20 +572,34 @@ export function append(
   }
 }
 
-// The current token must be a name that a program may declare.
-function declarable(ref m: Compiler): u64 throws Rejected {
-  if (peek(m) > KEYWORD && peek(m) !== KW_ANY) {
+// The current token must be a name that a program may declare: of a type, or of a function or variable.
+function declarable(ref m: Compiler, ofType: boolean): u64 throws Rejected | Limit {
+  if (peek(m) > KEYWORD && peek(m) !== KW_ANY && placedWord(peek(m)) === 0) {
     try rejectToken(ref m, 102, "%1k is a reserved word, so it cannot be a name", 0);
   }
   if (peek(m) !== K_NAME) {
     try syntaxError(ref m, "a name");
   }
-  const name: u64 = m.tokens[m.token].value;
-  if (isFixedName(name)) {
+  let name: u64 = m.tokens[m.token].value;
+  if (ofType) {
+    try refusePlaced(ref m);
+  }
+  if (yieldsName(name) && !ofType) {
+    name = try coveredName(ref m, name);
+    m.tokens[m.token].value = name;
+  } else if (isFixedName(name)) {
     try rejectToken(ref m, 202, "%1k is predefined, so it cannot be declared", 0);
   }
   advance(ref m);
   return name;
+}
+
+// raw, own, ref, throws and uses can be the name of anything but a type: there, they mean something.
+export function refusePlaced(ref m: Compiler): void throws Rejected {
+  const word: u64 = wordAt(m, m.token);
+  if (word >= W_RAW && word < W_RAW + 5) {
+    try rejectToken(ref m, 102, "%1k means something in a type, so no type can have this name", 0);
+  }
 }
 
 // Every file of the program.
@@ -699,7 +798,7 @@ export function numberError(ref m: Compiler): u64 throws Limit {
 export function declareGlobal(ref m: Compiler, kind: u64): Symbol throws Rejected | Limit {
   const symbol = blankSymbol();
   const at: u64 = m.tokens[m.token].at;
-  const name: u64 = try declarable(ref m);
+  const name: u64 = try declarable(ref m, kind === SY_TYPE || kind === SY_ERROR);
   symbol.kind = kind;
   symbol.name = name;
   symbol.at = at;
@@ -743,6 +842,10 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
   if (isRaw) {
     f.isRaw = true;
     advance(ref m);
+    if (peek(m) === KW_FUNCTION) {
+      m.token -= 1;
+      try rejectPlaced(ref m);
+    }
     try expectName(ref m, W_X64);
   }
   try expect(ref m, KW_FUNCTION);
@@ -904,7 +1007,7 @@ export function parseParameter(
   }
   const token: u64 = m.token;
   const at: u64 = m.tokens[token].at;
-  const name: u64 = try declarable(ref m);
+  const name: u64 = try declarable(ref m, false);
   const symbol = blankSymbol();
   symbol.token = token;
   symbol.name = name;
@@ -1349,7 +1452,7 @@ function parseEach(ref m: Compiler): Node throws Rejected | Limit {
   if (peek(m) === P_LBRACKET) { // [key, value]
     advance(ref m);
     loop.flag = m.tokens[m.token].at;
-    const key: u64 = try declarable(ref m);
+    const key: u64 = try declarable(ref m, false);
     loop.value = key;
     try expect(ref m, P_COMMA);
     loop.op = m.tokens[m.token].at;
@@ -1358,12 +1461,12 @@ function parseEach(ref m: Compiler): Node throws Rejected | Limit {
       const first: u64 = loop.flag;
       try rejectField(ref m, at, key, first, false);
     }
-    const value: u64 = try declarable(ref m);
+    const value: u64 = try declarable(ref m, false);
     loop.mark = value;
     skipLast(ref m, P_RBRACKET);
     try expect(ref m, P_RBRACKET);
   } else {
-    const name: u64 = try declarable(ref m);
+    const name: u64 = try declarable(ref m, false);
     loop.value = name;
   }
   try expectName(ref m, W_OF);
@@ -1430,7 +1533,7 @@ function parseTry(ref m: Compiler): Node throws Rejected | Limit {
   try expect(ref m, KW_CATCH);
   try expect(ref m, P_LPAREN);
   statement.note = m.tokens[m.token].at;
-  const name: u64 = try declarable(ref m);
+  const name: u64 = try declarable(ref m, false);
   statement.value = name;
   try expect(ref m, P_RPAREN);
   try expect(ref m, P_LBRACE);
@@ -1439,6 +1542,9 @@ function parseTry(ref m: Compiler): Node throws Rejected | Limit {
   try expect(ref m, P_LPAREN);
   if (peek(m) !== K_NAME) {
     try rejectExpected(ref m, "%2n", name);
+  }
+  if (wordAt(m, m.token) === plain(m, name)) {
+    m.tokens[m.token].value = name;
   }
   if (m.tokens[m.token].value !== name) {
     suggest(ref m, m.token, [name]);
@@ -1530,7 +1636,7 @@ function parseDeclaration(ref m: Compiler): Node throws Rejected | Limit {
   }
   const statement = try newNode(ref m, S_DECLARE);
   statement.flag = constant ? 1 : 0;
-  const name: u64 = try declarable(ref m);
+  const name: u64 = try declarable(ref m, false);
   statement.value = name;
   statement.note = NONE;
   if (peek(m) === P_COLON) {
@@ -1579,7 +1685,7 @@ function parseBindings(ref m: Compiler, constant: boolean): Node throws Rejected
     const one = try newNode(ref m, S_DECLARE);
     one.flag = constant ? 1 : 0;
     one.note = NONE;
-    one.value = try declarable(ref m);
+    one.value = try declarable(ref m, false);
     one.first = field;
     last!.next = one;
     last = one;
@@ -2110,7 +2216,20 @@ function parseName(ref m: Compiler): Node throws Limit {
   return node;
 }
 
+// In the current token, the name of a predefined function is that of a variable that can be seen here.
+function settleName(ref m: Compiler): void {
+  const name: u64 = m.tokens[m.token].value;
+  if (peek(m) !== K_NAME || !yieldsName(name)) {
+    return;
+  }
+  const covered: u64 | null = m.modules[m.module].covers.get(name);
+  if (covered !== null && declaresLocal(m, covered)) {
+    m.tokens[m.token].value = covered;
+  }
+}
+
 function parsePrimary(ref m: Compiler): Node | null throws Rejected | Limit {
+  settleName(ref m);
   const after: u64 = peekNext(m);
   if (
     isConversion(peek(m))
@@ -2276,6 +2395,7 @@ function parseObject(ref m: Compiler): Node throws Rejected | Limit {
         advance(ref m);
         try syntaxError(ref m, "`:`");
       }
+      settleName(ref m);
       const value = try parseName(ref m);
       field.first = value;
     }
@@ -2495,11 +2615,22 @@ function parseValues(ref m: Compiler): Node | null throws Rejected | Limit {
     if (peek(m) === KW_REF) {
       argument.flag = 1;
       advance(ref m);
+      if (peek(m) === K_INT || peek(m) === K_FLOAT || peek(m) === K_STRING) {
+        try rejectToken(
+          ref m,
+          102,
+          "`ref` marks a variable that the function may change, and %1k is not one",
+          0,
+        );
+      }
       if (peek(m) !== K_NAME && peek(m) !== P_LPAREN) {
         try syntaxError(ref m, "the name of a variable");
       }
       const enclosed: boolean = peek(m) === P_LPAREN;
       const opening: u64 = m.token;
+      if (enclosed && holdsList(m, opening)) { // ref(a, b).x
+        try rejectMarkOfCall(ref m, opening - 1);
+      }
       const place = (try parsePostfix(ref m))!;
       const kind: u64 = place.kind;
       if (enclosed && kind !== E_FIELD && kind !== E_INDEX) { // (a ?? b)[0] can be marked, but not (a)
@@ -2528,6 +2659,29 @@ function parseValues(ref m: Compiler): Node | null throws Rejected | Limit {
   }
   try expect(ref m, P_RPAREN);
   return first;
+}
+
+// The parentheses that start here have nothing in them, or more than one value.
+function holdsList(m: Compiler, open: u64): boolean {
+  if (m.tokens[open + 1].kind === P_RPAREN) {
+    return true;
+  }
+  let depth: u64 = 0;
+  for (let token: u64 = open; m.tokens[token].kind !== K_END; token++) {
+    const kind: u64 = m.tokens[token].kind;
+    if (kind === P_LPAREN || kind === P_LBRACKET || kind === P_LBRACE) {
+      depth++;
+    } else if (kind === P_RPAREN || kind === P_RBRACKET || kind === P_RBRACE) {
+      depth--;
+    }
+    if (depth === 0) {
+      return false;
+    }
+    if (depth === 1 && kind === P_COMMA) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // A register accepted in raw x64: its number, plus its size in bytes << 8.

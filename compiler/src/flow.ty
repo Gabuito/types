@@ -1,3 +1,4 @@
+import { checkItself } from "./itself.ty";
 import { effectsOf, errorsOf, failuresHere, isReading, passesOf } from "./check.ty";
 import { functionOf } from "./compound.ty";
 import {
@@ -300,6 +301,7 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
   for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
     try flowDeclare(ref m, ref parameter);
   }
+  checkItself(ref m, f);
   const body = f.body!;
   try flowStatement(ref m, ref body);
   leaveFiles(ref m, 0, body.value);

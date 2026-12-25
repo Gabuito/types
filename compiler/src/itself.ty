@@ -1,0 +1,187 @@
+import { keepRejection } from "./recover.ty";
+import { describe } from "./memory.ty";
+import {
+  E_AND,
+  E_BOOLEAN,
+  E_CALL,
+  E_CHAIN,
+  E_CHOOSE,
+  E_COALESCE,
+  E_LAMBDA,
+  E_OR,
+  E_STRING,
+  E_TABLE,
+  E_TRY,
+  S_ASSIGN,
+  S_BLOCK,
+  S_BREAK,
+  S_BROKEN,
+  S_CONTINUE,
+  S_EACH,
+  S_GROUP,
+  S_IF,
+  S_LOOP,
+  S_RETURN,
+  S_SWITCH,
+  S_THROW,
+  S_TRY,
+} from "./defs.ty";
+import { isPredefined } from "./check.ty";
+import { plain, yieldsName } from "./modules.ty";
+
+import { Compiler, Func, Node, calleeOf } from "./shapes.ty";
+
+// ================================================================ a function that only calls itself
+// `function print(x: string): void { print(x); }` means the predefined one and never ends. In a
+// function with a predefined name, it is an error if every path calls the function before it can
+// leave it. Conditions are not evaluated.
+
+type Way = "calls" | "leaves" | "goesOn"; // what every path does first, or some path does
+
+interface Search {
+  readonly func: Func;
+  first: Node | null; // the first call of the function by itself
+}
+
+export function checkItself(ref m: Compiler, f: Func): void {
+  const word: u64 = plain(m, f.name);
+  if (f.library || (!yieldsName(word) && !isPredefined(word))) {
+    return;
+  }
+  const search: Search = { func: f, first: null };
+  if (wayOf(ref search, f.body!) !== "calls") {
+    return;
+  }
+  const name: u64 = f.name;
+  describe(
+    ref m,
+    202,
+    search.first!.at,
+    "%1n here is this function, not the predefined one: give the function another name",
+    name,
+    0,
+    0,
+  );
+  keepRejection(ref m);
+}
+
+function wayOf(ref search: Search, n: Node): Way {
+  const kind: u64 = n.kind;
+  if (kind === S_BLOCK || kind === S_GROUP) {
+    return wayOfList(ref search, n.first);
+  }
+  if (kind === S_RETURN || kind === S_THROW) {
+    const value = n.first;
+    return value !== null && wayOf(ref search, value) === "calls" ? "calls" : "leaves";
+  }
+  if (kind === S_BREAK || kind === S_CONTINUE || kind === S_BROKEN) {
+    return "leaves"; // at least what comes next in the block
+  }
+  if (kind === S_IF || kind === E_CHOOSE) {
+    const condition: Way = wayOf(ref search, n.first!);
+    if (condition !== "goesOn") {
+      return condition;
+    }
+    const other = n.third;
+    const yes: Way = wayOf(ref search, n.second!);
+    return joined(yes, other === null ? "goesOn" : wayOf(ref search, other));
+  }
+  if (kind === S_LOOP) {
+    return wayOfLoop(ref search, n);
+  }
+  if (kind === S_EACH) {
+    const list: Way = wayOf(ref search, n.first!);
+    return list !== "goesOn" ? list : joined("goesOn", wayOf(ref search, n.body!));
+  }
+  if (kind === S_SWITCH) {
+    return wayOfSwitch(ref search, n);
+  }
+  if (kind === S_TRY) {
+    return wayOf(ref search, n.first!); // what may go to the catch has a try
+  }
+  if (kind === S_ASSIGN) {
+    const value: Way = wayOf(ref search, n.second!);
+    return value !== "goesOn" ? value : wayOf(ref search, n.first!);
+  }
+  if (kind <= E_STRING || kind === E_LAMBDA || kind === E_TABLE) {
+    return "goesOn";
+  }
+  if (kind === E_AND || kind === E_OR || kind === E_COALESCE || kind === E_CHAIN) {
+    const first: Way = wayOf(ref search, n.first!);
+    return first !== "goesOn" ? first : joined("goesOn", wayOf(ref search, n.second!));
+  }
+  if (kind === E_TRY) {
+    return wayOf(ref search, n.first!) === "calls" ? "calls" : "leaves";
+  }
+  for (const part of [n.first, n.second, n.third]) {
+    const way: Way = wayOfList(ref search, part);
+    if (way !== "goesOn") {
+      return way;
+    }
+  }
+  const callee = kind === E_CALL ? calleeOf(n) : null;
+  if (callee === null || !isSame(callee, search.func)) {
+    return "goesOn";
+  }
+  search.first = search.first === null ? n : search.first;
+  return "calls";
+}
+
+function isSame(a: Func, b: Func): boolean {
+  return a === b || (a.template !== null && a.template === b.template);
+}
+
+function wayOfList(ref search: Search, list: Node | null): Way {
+  for (let n: Node | null = list; n !== null; n = n.next) {
+    const way: Way = wayOf(ref search, n);
+    if (way !== "goesOn") {
+      return way;
+    }
+  }
+  return "goesOn";
+}
+
+function wayOfLoop(ref search: Search, n: Node): Way {
+  const condition = n.second;
+  for (const part of [n.first, condition]) {
+    const way: Way = part === null ? "goesOn" : wayOf(ref search, part);
+    if (way !== "goesOn") {
+      return way;
+    }
+  }
+  const body: Way = wayOf(ref search, n.body!);
+  const isEndless: boolean =
+    condition === null || (condition.kind === E_BOOLEAN && condition.value !== 0);
+  return isEndless ? body : joined("goesOn", body);
+}
+
+function wayOfSwitch(ref search: Search, n: Node): Way {
+  const value: Way = wayOf(ref search, n.first!);
+  if (value !== "goesOn") {
+    return value;
+  }
+  const ways: Way[] = [];
+  for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
+    ways.push(wayOfClause(ref search, clause.second!));
+  }
+  if (n.third !== null) { // else the cases are all there are
+    ways.push(wayOfClause(ref search, n.third!));
+  }
+  return ways.reduce((all, way) => joined(all, way), ways[0]);
+}
+
+// Without the break that ends it.
+function wayOfClause(ref search: Search, block: Node): Way {
+  for (let n: Node | null = block.first; n !== null; n = n.next) {
+    const way: Way = n.kind === S_BREAK ? "goesOn" : wayOf(ref search, n);
+    if (way !== "goesOn") {
+      return way;
+    }
+  }
+  return "goesOn";
+}
+
+// Where two paths meet.
+function joined(a: Way, b: Way): Way {
+  return a === "leaves" || b === "leaves" ? "leaves" : a === b ? a : "goesOn";
+}

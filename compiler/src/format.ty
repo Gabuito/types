@@ -1747,7 +1747,18 @@ function fitsLine(first: Step, steps: Step[], room: usize, least: boolean): bool
       gap = gap && piece.text === "";
       left -= width;
       if (line !== null) {
-        return true;
+        if (kind === D_TEXT || !mine) {
+          return true;
+        }
+        let last: usize = piece.text.length; // after a comment, what is left has to fit too
+        while (piece.text[last - 1] !== 10) {
+          last--;
+        }
+        const taken = widthOf(piece.text.slice(last));
+        if (taken > COLUMNS) {
+          return false;
+        }
+        left = COLUMNS - taken;
       }
     } else if (kind === D_SPACE || (kind === D_LINE && step.flat)) {
       gap = true;

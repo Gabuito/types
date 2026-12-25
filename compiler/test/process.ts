@@ -90,7 +90,7 @@ expect("caminho ausente", said(native(join(place, "nada")), []), failed("notFoun
 expect("vazio", said("", []), failed("invalidArgument"));
 expect("pasta ausente", said(self, ["args"], { directory: native(join(place, "nada")) }), failed("notFound", 2, 267));
 writeFileSync(join(place, `texto${exe}`), "isto não é um programa\n");
-expect("arquivo que não é um programa", said(native(join(place, `texto${exe}`)), []), windows ? failed("other", 0, 193) : failed("denied", 13));
+expect("arquivo que não é um programa", said(native(join(place, `texto${exe}`)), []), windows ? failed("other", 0, wine ? 193 : 216) : failed("denied", 13));
 mkdirSync(join(place, "sub"));
 copyFileSync(file, join(place, `atual${exe}`));
 chmodSync(join(place, `atual${exe}`), 0o755);

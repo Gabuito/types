@@ -813,7 +813,7 @@ types edit  --batch [arquivo.ty] [--json] < mudanças
 ### `query`
 
 ```
-src/orders.ty:19:1 #9f2c61d04be8a7f3
+src/orders.ty:19:1 9f2c61d04be8a7f3
 export function totalOf(order: Order): u32 throws EmptyOrder | Overflow
 called by: answer (src/main.ty:16:69), test "soma os itens" (src/orders.ty:30:19)
 calls: none

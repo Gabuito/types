@@ -314,7 +314,7 @@ function show(one: Known, examined: Examined, json: boolean): void throws JsonFa
     print(try stringifyJson(answer));
     return;
   }
-  print(`${declaration.at} #${hash}`);
+  print(`${declaration.at} ${hash}`);
   print(one.signature);
   if (calledBy !== null) {
     print(`called by: ${usesText(calledBy)}`);
@@ -384,7 +384,7 @@ function edit(
       try refuse(reading, item.name, "it is there twice");
       return 1;
     }
-    if (item.expect !== hashOf(one) && item.expect !== `#${hashOf(one)}`) {
+    if (item.expect !== hashOf(one)) {
       try refuse(reading, item.name, "it is not the one expected. Now it is:");
       try show(known, start, reading.json);
       code = 1;
@@ -718,7 +718,7 @@ function tell(one: Edited, known: Known[], json: boolean): void throws JsonFaile
     print(`${old.declaration.name}: removed`);
   }
   for (const now of list) {
-    print(`${now.at} #${now.hash}`);
+    print(`${now.at} ${now.hash}`);
     print(now.signature);
     const before = now.before;
     if (before !== null) {

@@ -17,7 +17,7 @@ types edit name --expect hash [file.ty]    puts the text of the input in its pla
 
 Without a file, they use the project of the current folder (`types.json`). An error is `main.ty:12:3: T0302 type_mismatch: message`, and the message says what was found and what was expected.
 
-`query` gives `src/a.ty:19:1 #hash`, and `edit` needs that hash. The new text can start with the imports that it needs, and an empty one removes the declaration. `edit` refuses if the hash is old, or if the project would have an error that it did not have. To change a function and its callers at once: `types edit --batch`, with one `{"name": "", "expect": "", "text": ""}` in each line of the input.
+`query` gives `src/a.ty:19:1 hash`, and `edit` needs that hash. The new text can start with the imports that it needs, and an empty one removes the declaration. `edit` refuses if the hash is old, or if the project would have an error that it did not have. To change a function and its callers at once: `types edit --batch`, with one `{"name": "", "expect": "", "text": ""}` in each line of the input.
 
 ## A program
 

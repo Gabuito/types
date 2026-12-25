@@ -58,7 +58,7 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `flow.ty` | Posse de memória, empréstimos, caminhos sem `return`, `try` e `catch` |
 | `encode.ty`, `generate.ty`, `managed.ty`, `raw.ty` | Geração das instruções; `managed.ty` cuida de texto, objetos e vetores |
 | `image.ty` | Formatos ELF e PE |
-| `format.ty` | `types format`, `pack` e `view`: o único estilo |
+| `format.ty` | `types format` e `types pack`: o único estilo |
 | `declared.ty` | As declarações de um programa, também com erros: onde cada uma está, quem a usa e quais são os erros, para `edit.ty` |
 | `edit.ty` | `types query` e `types edit` |
 | `digest.ty` | SHA-256 |

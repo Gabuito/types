@@ -269,7 +269,7 @@ function generate(): string {
 
 let corpus = 0;
 if (!wine) {
-  for (const name of ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "programs.txt", "programs-1.txt", "programs-2.txt"]) {
+  for (const name of ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt", "programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt"]) {
     for (const text of readFileSync(join(import.meta.dirname, name), "utf8").replaceAll("\r\n", "\n").split(/^=== /m).slice(1)) {
       const end = text.indexOf("\n");
       let source = text.slice(end + 1).split(/^--- /m)[0]!.replace("§", "");

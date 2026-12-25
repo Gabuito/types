@@ -271,6 +271,12 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       if ([...found.text.matchAll(/T0201 unknown_name: `(\w+)` is not declared/g)].some((m) => new RegExp(`\\b${m[1]}\\b`).test(instruction))) continue;
       if (/T0503|T0505/.test(first.errors[0] ?? "")) continue;
     }
+    // Types-3 lê o nome depois de `own` e de `ref`, que pode ser de um arquivo de std, e diz o que ele
+    // tem de errado; o antigo só diz que ali vai um número ou um boolean.
+    if (/T0102 \w+: found `[A-Za-z_]\w*`, expected a type of number or `boolean`/.test(first.text)) {
+      const at = first.errors[0]!.slice(0, -5);
+      if (["T0201", "T0302"].some((code) => found.errors.includes(at + code))) continue;
+    }
     if (first.errors.length > 0 && !found.errors.includes(first.errors[0]!)) return fail(title, plan.whole, `falta ${first.text}obtido ${found.text}`);
   }
 }

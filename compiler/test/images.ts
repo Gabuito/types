@@ -53,6 +53,10 @@ const programs: [string, string, string[], ...string[]][] = [
   ["números com vírgula", main("io.out", "print(`${1.5 + f64(1)}`);"), [...always, ...managed]],
   ["Map", main("io.out", "const a = new Map<string, u32>(); a.set(\"x\", 7); print(a.get(\"x\") ?? 0);"), [...always, ...managed, "BCryptGenRandom"]],
   ["Map sem uso", main("io.out", "const a = new Map<string, u32>(); print(a.size);"), [...always, ...managed]],
+  ["hora", `import { now } from "std/time"; ${main("io.out, time.read", "print(now());")}`, [...always, ...managed, "CloseHandle", "GetSystemTimePreciseAsFileTime"]],
+  ["módulo de std sem uso", `import { sleep } from "std/time"; import { run } from "std/process"; ${main("io.out", `print("${phrase}");`)}`, always],
+  ["criar pasta", `import { makeDirectory } from "std/fs"; ${main("fs.write", caught('try makeDirectory("a");', "FileFailed"))}`,
+    [...always, ...managed, "CloseHandle", "CreateDirectoryW", "CreateFileW", "GetFileInformationByHandle", "GetFileType", "MultiByteToWideChar"]],
   ["executar programa", main("process.run", caught("const a: own u8[] = try alloc<u8>(9); try runProgram(a);", "OutOfMemory", "RunFailed")), everything],
 ];
 
@@ -98,15 +102,20 @@ function checkPe(name: string, bytes: Buffer, imports: string[], itself = false)
   say("bibliotecas", sorted([...found.values()].map((value) => value.split(" ")[0]!)), imports.includes("BCryptGenRandom") ? ["bcrypt.dll", "kernel32.dll"] : ["kernel32.dll"]);
   const [iat, iatSize] = pe.directory(12);
   say("endereços onde o cabeçalho diz, sem escrita", [[...found.keys()].every((at) => at >= iat && at < iat + iatSize), pe.sectionAt(iat).access], [true, "r"]);
-  // Cada chamada por .idata chega a uma função, e cada função é chamada. Quem executa outros
+  // Cada chamada por .idata chega a uma função, e cada função é chamada. std lê o endereço (48 8b 05) e o entrega a
+  // quem faz a chamada. Quem executa outros
   // programas importa também o que eles podem precisar.
   const text = pe.sections[2]!;
   const code = bytes.subarray(text.offset, text.offset + text.size);
   const called: string[] = [];
-  for (let at = code.indexOf("\xff\x15", 0, "latin1"); at >= 0; at = code.indexOf("\xff\x15", at + 1, "latin1")) {
-    if (at + 6 > code.length) break;
-    const target = text.address + at + 6 + code.readInt32LE(at + 2);
-    if (target >= 0x1000 && target < 0x2000) called.push(found.get(target)?.split(" ")[1] ?? `0x${target.toString(16)}`);
+  for (const [form, whole] of [["\xff\x15", false], ["\x48\x8b\x05", true]] as const) {
+    for (let at = code.indexOf(form, 0, "latin1"); at >= 0; at = code.indexOf(form, at + 1, "latin1")) {
+      const next = at + form.length + 4;
+      if (next > code.length) break;
+      const target = text.address + next + code.readInt32LE(next - 4);
+      // Pela segunda forma, o runtime também lê as constantes dele, que vêm depois da tabela de endereços.
+      if (target >= 0x1000 && target < 0x2000 && (!whole || found.has(target))) called.push(found.get(target)?.split(" ")[1] ?? `0x${target.toString(16)}`);
+    }
   }
   if (imports !== everything) say("funções chamadas", sorted(called), sorted(imports));
   else say("chama só o que importa", sorted(called).filter((name) => !everything.includes(name)), []);

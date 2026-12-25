@@ -26,9 +26,11 @@ O teste de agentes vem depois do Types-5 porque suas tarefas usam módulos, thre
    - **Aceito por defeito do compilador:** só se uma regra explícita, escrita no documento da etapa no commit da tag da versão que aceitou o programa, já pedia a recusa. Uma omissão não basta. O caso entra também em `breaking`, no `version.json`, com o acordo do coordenador, e só em uma versão 0.x nova, nunca em uma correção como a 0.2.1.
 3. **Nenhuma garantia diminui.** Memória, tipos e erros nunca ficam mais fracos para uma etapa passar.
 4. **Sem atalhos silenciosos.** O que não está pronto é recusado com 3 ou 104. A etapa só termina sem nenhuma dessas respostas para recursos dela.
+   - **Forma que repete outra:** só pelo [caminho único](especificacao.md#um-caminho-único), com a decisão do dono do projeto, a troca escrita no documento da etapa e a quebra em `breaking`. Só em uma versão 0.x nova. As primeiras estão no [Types-3](types-3.md#formas-que-saem).
 5. **Critério comum.** Além do critério próprio, valem em toda etapa: todos os testes anteriores passam no Linux e no Wine; o compilador compila a si mesmo com bytes idênticos; cada regra e cada código de erro novos têm teste de aceite e de recusa; e o gerador de programas sorteados cobre os recursos novos.
 6. **Windows real e WSL.** São testados ao fim de cada etapa.
-7. **Reconstrução a partir da semente.** Cada versão do compilador só usa recursos que uma versão anterior da corrente já compila. O repositório registra cada elo dessa corrente, com o commit e o SHA-256 do binário, e um comando a refaz desde a semente até os mesmos bytes. Esse comando é testado ao fechar cada etapa. Sem isso, a confiança na autocompilação se perderia no primeiro recurso novo usado pelo compilador.
+7. **Formas parecidas.** O documento de cada etapa traz uma tabela com cada recurso novo, as formas que já existem e fazem algo parecido, e a decisão: uma sai, ou as duas ficam, com um programa que só uma delas resolve. A etapa não termina sem essa tabela, e cada linha com uma recusa tem um teste. A primeira é a das [formas que saem](types-3.md#formas-que-saem).
+8. **Reconstrução a partir da semente.** Cada versão do compilador só usa recursos que uma versão anterior da corrente já compila. O repositório registra cada elo dessa corrente, com o commit e o SHA-256 do binário, e um comando a refaz desde a semente até os mesmos bytes. Esse comando é testado ao fechar cada etapa. Sem isso, a confiança na autocompilação se perderia no primeiro recurso novo usado pelo compilador.
 
 ## Types-2: dados e abstração
 
@@ -52,7 +54,7 @@ A [ordem](types-3.md#ordem) põe antes tudo de que o piloto de agentes precisa: 
 - **Otimizador:** alocação de registradores, expansão de funções, remoção de checagens provadas, movimento de código para fora de laços. Nunca muda um resultado, um defeito ou a posição dele.
 - **`raw` com ponteiros, só para a biblioteca padrão:** as threads e a rede do Types-5 dependem dele. `ptr<T>` e `uses raw` passam a existir, mas só nos arquivos de `std`; no programa, o compilador os recusa até o Types-7.
 - **`types audit`:** lista cada trecho `raw`, com o motivo escrito ao lado, e o número de linhas de Assembly do runtime.
-- **`types view --costs`:** mostra as alocações, checagens e liberações que o compilador inseriu.
+- **`types build --costs`:** mostra as alocações, checagens e liberações que o compilador inseriu.
 - **Executável do Windows:** endereço sorteado a cada execução (ASLR, com as relocações) e a tabela `.pdata`, com que o sistema e os depuradores desenrolam a pilha. Um programa passa a poder declarar o próprio nome e a própria versão, que o Windows mostra; sem isso, não traz nenhum.
 - **Leitura de arquivos:** `readText` deixa de ler para um vetor `own` e copiar tudo para a memória gerenciada.
 - **Runner:** `types run --watch` verifica o arquivo inteiro a cada gravação e troca só as funções alteradas, todas de uma vez. Uma chamada em andamento termina com o código antigo. Se mudar uma assinatura, incluindo erros e efeitos, ou um tipo, nada é trocado e o comando avisa que é preciso reiniciar. O programa segue em outro processo, sem memória gravável e executável ao mesmo tempo.

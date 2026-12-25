@@ -4,6 +4,8 @@ Types-0 é o subconjunto da linguagem que o primeiro compilador entende. Este do
 
 Todo programa Types-0 é um programa Types. O que não aparece aqui não existe em Types-0 e deve ser recusado, nunca aceito com outro significado.
 
+> **A partir da 0.3.0,** algumas formas deste documento saem da linguagem, como `number`, `forEach`, `slice(0)` e `readText` sem `import`. A lista e a forma que fica estão em [Types-3](types-3.md#formas-que-saem), que prevalece.
+
 ## 1. Texto do programa
 
 - Um programa é um único arquivo `.ty` em UTF-8, sem BOM. Fora de strings e comentários, só ASCII.

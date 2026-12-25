@@ -2,7 +2,7 @@
 
 Types-3 acrescenta ao [Types-2](types-2.md) o que falta para escrever um programa de verdade: vários arquivos, testes, JSON, arquivos, processos, rede e um servidor HTTP de uma thread. Acrescenta também as ferramentas com que um agente lê e altera um projeto. Este documento é normativo e só diz o que muda. O que ele não menciona continua como em Types-2, [Types-1](types-1.md) e [Types-0](types-0.md).
 
-- Todo programa Types-2 válido é um programa Types-3 válido, com o mesmo resultado. As mudanças que os testes antigos percebem estão em [Compatibilidade](#16-compatibilidade). Nenhuma palavra nova é reservada.
+- Um programa Types-2 válido é um programa Types-3 válido, com o mesmo resultado, a não ser que use uma das [formas que saem](#formas-que-saem). Nesse caso, é recusado, e a mensagem mostra a forma que ficou. As mudanças que os testes antigos percebem estão em [Compatibilidade](#16-compatibilidade). Nenhuma palavra nova é reservada.
 - O que não está em nenhum dos quatro documentos é recusado, nunca aceito com outro significado.
 - **Os exemplos ainda não foram compilados**, porque não há compilador de Types-3. A implementação compila todos eles como testes, e este aviso sai quando passarem.
 
@@ -105,10 +105,11 @@ Substitui ou acrescenta estas regras. As não listadas são as de Types-2.
 
 ```ebnf
 module       = { import } { reExport | declaration | testDecl } ;
-import       = "import" [ "type" ] "{" [ name { "," name } [ "," ] ] "}" "from" STRING ";" ;
+import       = "import" "{" name { "," name } [ "," ] "}" "from" STRING ";" ;
 reExport     = "export" "{" name { "," name } [ "," ] "}" "from" STRING ";" ;
 name         = IDENT [ "as" IDENT ] ;
 declaration  = errorDecl | constDecl | interface | typeDecl | function | rawFunction ;
+for          = "for" "(" [ localDecl | simple ] ";" [ expr ] ";" simple ")" block ;   (* a atualização é obrigatória *)
 errorDecl    = [ "export" ] "class" IDENT "extends" "Error" "{" { "readonly" IDENT ":" type ";" } "}" ;
 constDecl    = [ "export" ] "const" IDENT ":" type "=" constValue ";" ;
 constValue   = [ "-" ] literal | "[" [ constValue { "," constValue } [ "," ] ] "]" ;
@@ -126,6 +127,47 @@ type         = (* as de Types-2 *) | ( "own" | "ref" ) IDENT ;      (* IDENT é 
 - `import * as x`, `import x from`, `export default`, `export *`, `import()` e `require` não existem. São `T0102`, e a mensagem mostra a forma aceita.
 - Um tipo ou erro com o nome de uma função predefinida, declarado ou importado, não a esconde: onde se espera um valor, o nome é o da função, e depois de `new`, o da classe.
 - Uma vírgula final passa a ser aceita em parâmetros, argumentos e listas de tipos, como no TypeScript.
+
+### `for…of` com o índice
+
+```ts
+for (const [i, name] of names.entries()) {
+  print(`${i + 1}: ${name}`);
+}
+```
+
+- `a.entries()` só existe logo depois de `of`, com `[i, x]`. Em outro lugar é `T0302`: não cria um valor nem um vetor de pares.
+- `a` é `T[]` ou `readonly T[]`. `i` é `usize`, `x` é o elemento, e os dois são `const`. `x` tem um nível a menos que `a`, e no mínimo 0, como em `for (const x of a)`.
+- `a` é avaliado uma vez, e o índice é comparado com o tamanho atual antes de cada volta, como em `for…of`. `break`, `continue` e `return` funcionam.
+- Não aloca nada, e custa o mesmo que `for…of` com um contador escrito à mão.
+- `for (const [i, x] of a)`, sobre um vetor, continua `T0302`, e a mensagem mostra `a.entries()`. No TypeScript, aquela forma abre cada elemento como um par, então a troca é uma sugestão.
+- Um `Map` já é percorrido com `[k, v]`. `map.entries()` é `T0311`. Logo depois de `of`, o `fix` apaga `.entries()`. Em outro lugar, como `const pairs = ages.entries();`, não há correção: apagar o fim guardaria o próprio `Map`.
+
+**Qual laço usar:** `for…of` para cada elemento; com `entries()`, se o índice faz falta; `for` com contador para pular, voltar, percorrer um `own` ou contar sem um vetor; `while` para o resto. `map`, `filter`, `reduce` e os outros métodos que devolvem um valor continuam.
+
+### `wrap` com conta modular
+
+`wrap<T>(x)` passa a fazer a conta de dentro sem parar por estouro, para hashes, geradores de números e formatos binários:
+
+```ts
+function fnv1a(data: readonly u8[]): u64 {
+  let hash: u64 = 0xcbf29ce484222325;
+  for (const byte of data) {
+    hash = wrap<u64>((hash ^ u64(byte)) * 0x100000001b3);
+  }
+  return hash;
+}
+```
+
+- **Por estas operações, o resultado é o dos bits baixos do valor exato dos operandos.** Uma conta é modular quando é `+`, `-`, `*` ou `-` unário de inteiros, em um tipo com pelo menos os bits de `T`, e o resultado dela chega ao `wrap` passando só por essas contas, por `&`, `|`, `^`, `~`, parênteses e pelo lado esquerdo de `<<`.
+- **Tudo o mais continua conferido.** Atrás de `/`, `%`, `>>`, uma comparação, uma conversão, um índice ou uma chamada, os bits altos importam, e vale o que valeria fora do `wrap`: em `wrap<u8>((a + b) / 2)`, a soma ainda para com `D0002`, e em `wrap<u8>((a << 1) >> 1)`, o `<<` descarta bits como sempre. `?:` também fica de fora, para a regra ser curta: escreva um `wrap` em cada lado. A quantidade de um deslocamento também é conferida, com `D0005`, inclusive a conta que a calcula.
+- **Um tipo com menos bits que `T`** continua conferido: em `wrap<u32>(x + y)`, com `u8`, a soma para com `D0002`. Converta antes: `wrap<u32>(u32(x) + u32(y))`.
+- **Dentro de `checked`,** um `wrap` com uma conta modular é `T0508`, no `wrap`: ``this `wrap` drops the high bits, so `checked` cannot see it overflow: compute it outside``. Vale para tudo o que está escrito nos parênteses do `checked`, menos dentro de uma função literal, cujas contas não são dele. Ali o `wrap` modular é aceito e não pede um `checked` próprio (`T0510`), porque não pode falhar. Um `checked` dentro de `wrap` continua como é: confere as próprias contas.
+- Fora de `wrap`, nada muda: um estouro é sempre um defeito.
+
+### Código de saída com `?:`
+
+Em `main`, `return ok ? 0 : 1;` passa a ser aceito. Cada lado é um dos literais que `main` declara, ou outro `?:` com a mesma regra, com ou sem parênteses. Senão, é `T0302`, no lado errado.
 
 ### Constantes globais
 
@@ -149,7 +191,8 @@ Cada arquivo é um **módulo**, com nomes próprios. Só o que tem `export` pode
 - Em um projeto com `types.json`, um módulo não pode ficar fora da pasta dele: `T0204`.
 - Um nome que o módulo não tem, ou que não tem `export`, é `T0205`. No segundo caso, `related` aponta a declaração. O `fix` acrescenta `export` no outro arquivo, se o nome foi declarado ali e não é `main`.
 - Um nome importado conta como declarado no arquivo: repetido, ou igual a um nome predefinido de Types-0, é `T0202`. `as` dá outro nome. Um nome predefinido de Types-1 pode ser importado, e prevalece.
-- Com `import type`, todo nome precisa ser um tipo ou erro; senão, `T0302`. Fora isso, é igual a `import`.
+- `import` serve também para tipos e erros. `import type { P }`, `import { type P }` e `export type { P } from` são `T0102`, com um `fix` que apaga `type`. Não mudariam nada: um tipo importado não gera código. `import { type }` e `import { type as t }` importam algo chamado `type`, e valem.
+- `import {} from`, `export {} from` e `a as a` são `T0102`: não fazem nada. No último, o `fix` apaga `as a`.
 - `export { a } from "./b.ty"` exporta de novo e não cria o nome neste arquivo. Exportar dois nomes iguais é `T0202`. Uma volta de reexportações sem nenhuma declaração é `T0205`. `as main` é `T0307`, também em um `import`, e `export { main } from` é `T0205`.
 - **Ciclos** são aceitos. Importar não executa nada, então não há ordem de execução nem valor ainda não criado.
 - Um arquivo que não é o principal também pode ter `main`, com as regras de sempre, para rodar sozinho. Ela não pode ser importada: `T0205`.
@@ -392,7 +435,10 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 
 | Função | Efeito | Significado |
 | --- | --- | --- |
-| `readText`, `writeText` | | As predefinidas de Types-1, sem mudança |
+| `readText(path: string): string` | `fs.read` | O arquivo inteiro |
+| `writeText(path: string, text: string): void` | `fs.write` | Cria ou substitui o arquivo, sem permissão de execução. Uma falha no meio pode deixá-lo pela metade; `replaceText`, não |
+| `readFile(path: ref readonly u8[], into: ref u8[]): usize` | `fs.read` | A de [Types-0](types-0.md#argumentos-arquivos-e-processos): lê para um vetor que já existe, sem criar um `string` |
+| `writeFile(path: ref readonly u8[], data: ref readonly u8[], executable: boolean): void` | `fs.write` | A de Types-0: grava bytes de um vetor, e pode dar permissão de execução |
 | `openRead(path: string): own FileReader` | `fs.read` | Abre um arquivo comum |
 | `createFile(path: string): own FileWriter` | `fs.write` | Cria, ou esvazia o que existe |
 | `createNew(path: string): own FileWriter` | `fs.write` | Cria. Se já existe algo com o nome, `exists`, em uma só operação |
@@ -405,7 +451,7 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 | `remove(path: string): void` | `fs.write` | Um arquivo, um atalho ou uma pasta vazia. Nunca segue um atalho |
 | `rename(from: string, to: string): void` | `fs.write` | Se `to` é um arquivo, ele é trocado de uma vez: quem lê vê o antigo ou o novo inteiro. Uma pasta nunca toma o lugar de outra, vazia ou não: `exists`. Sobre um arquivo, `notDirectory`; um arquivo sobre uma pasta, `notFile`. Em cada falha, nada muda. O que foi movido mantém as suas permissões, os seus atributos e a sua data de criação (no NTFS, um nome livre há menos de 15 segundos traz de volta a data antiga, e a certa só é regravada se as permissões do arquivo deixam) |
 
-- Todas, exceto `readText` e `writeText`, lançam `FileFailed`. `reader.read(limit)` devolve até `limit` bytes, e `""` só no fim; `limit` zero é `D0008`. `reader.readLine()` segue `readLine`. Se a leitura falha no meio de uma linha, a chamada seguinte continua do começo dela.
+- Todas lançam `FileFailed`. As quatro primeiras eram predefinidas e lançavam `ReadFailed` ou `WriteFailed`, sem dizer o arquivo nem o motivo. Agora só existem em `std/fs`. `ReadFailed` fica para a entrada do programa (`readInput`, `readInputPart`, `readAll` e `readLine`), e `WriteFailed`, para a saída (`sendOutput`). `readText` e `writeText` importadas podem ser usadas como valor, como em `paths.map(readText)`. `reader.read(limit)` devolve até `limit` bytes, e `""` só no fim; `limit` zero é `D0008`. `reader.readLine()` segue `readLine`. Se a leitura falha no meio de uma linha, a chamada seguinte continua do começo dela.
 - `reader.read` e `reader.readLine` têm `uses fs.read`; `writer.write` e `writer.flush`, `uses fs.write`.
 - `flush` e `closeFile` entregam tudo ao sistema: outro programa já lê o conteúdo, mas uma queda de energia ainda pode perdê-lo. `writer.sync()`, com `uses fs.write`, só volta quando o disco confirma.
 - No Windows, `replaceText` e `rename` trocam o arquivo mesmo aberto, e quem o abriu continua no antigo. Isso exige um disco NTFS, o Windows 10 ou mais novo, e que os outros programas o tenham aberto permitindo que seja apagado, como `std/fs` faz. Em outro volume, como exFAT ou uma pasta de rede, a troca é a comum do sistema, que recusa com `denied` um arquivo aberto. Em cada falha, nada muda.
@@ -645,7 +691,7 @@ A forma acima é a final. Um nome não pode ter duas assinaturas em Types, entã
 | `serveAsync`, no Types-5 | `async`, com `Promise<Response>` no lugar de `Response` | Uma |
 | `serveThreads`, no Types-5 | A mesma de `serveAsync`, que só captura o que atravessa threads | Várias, com a quantidade e os núcleos escolhidos |
 
-`Request`, `Response`, `ServeOptions` e os outros parâmetros são os mesmos nas três. Uma função de resposta já escrita passa às novas como `async (request) => answer(request)`, sem ser alterada. Três decisões desta etapa permitem isso:
+`Request`, `Response`, `ServeOptions` e os outros parâmetros são os mesmos nas duas. Uma função de resposta já escrita serve em `serveThreads` sem ser alterada, se só captura o que atravessa threads. Três decisões desta etapa permitem isso:
 
 - `request` traz o corpo completo e nunca é reaproveitada. Uma resposta que ainda espera não a vê mudar.
 - A resposta é um valor devolvido, não um objeto em que se escreve. Não há resposta pela metade nem enviada duas vezes.
@@ -810,11 +856,11 @@ Quando a correção de `T0501` ou `T0502` faz o erro sair da função ou chegar 
 
 Senão, é desfeita, e as outras seguem. Os arquivos só são gravados depois que o resultado inteiro foi conferido, se todos podem ser gravados e se o número de erros caiu. Os erros que uma correção mostrou também contam: um `;` que mostra dois pode levar a não gravar nada. Quando havia erros e nada foi gravado, a saída de erro diz `types: --fix changed no file`. O código de saída é o de `check`, ou 2 se um arquivo não pode ser gravado.
 
-## 13. `guide`, `format`, `pack` e `view`
+## 13. `guide`, `format` e `pack`
 
 - **`types guide`** imprime o manual da versão, com no máximo 8 mil tokens em `o200k_base`. `types guide std/fs` imprime as assinaturas daquele módulo, com uma linha sobre cada uma. Os dois são gerados dos arquivos do repositório, e todo exemplo deles é compilado e executado na validação.
 - **`types format [arquivo.ty ...] [--check]`** reescreve no único estilo, sem opções: dois espaços por nível, `LF`, até 100 colunas, um elemento por linha quando a lista não cabe, com vírgula no fim, e no máximo uma linha em branco seguida. Só mudam espaços, quebras de linha e a vírgula final. `--check` não grava, e sai com 1 se algo mudaria. Um arquivo com erro de sintaxe não é tocado.
-- **`types pack`** e **`types view`** escrevem na saída padrão a forma sem formatação e a formatada. Comentários e linhas em branco são mantidos. Para todo arquivo válido, `view` de `pack` é igual a `format`, e as três formas geram binários iguais, a não ser pelas posições dos defeitos.
+- **`types pack`** escreve na saída padrão a forma sem formatação. Comentários e linhas em branco são mantidos. Para todo arquivo válido, `format` do resultado de `pack` é igual a `format` do original, e as três formas geram binários iguais, a não ser pelas posições dos defeitos.
 
 ## 14. `types query` e `types edit`
 
@@ -906,11 +952,24 @@ Mudar uma assinatura costuma exigir mudar quem a chama. `--batch` recebe um obje
 | `both(fa, fb);`, com `both` que lança `E1 \| E2` e dois `Bad` diferentes | `T0511`, no `fb` |
 | `serve(listener, {}, answer)`, com `answer` que lança | `T0302` |
 | `function answer(request: Request): Response { request.headers.push(h); ... }` | `T0203` |
-| `test("a", () => { print(try readText("a")); });` | `T0601` |
+| `test("a", () => { print(try readText("a")); });`, com `readText` importada | `T0601` |
+| `const pairs = names.entries();` | `T0302` |
+| `for (const x of names.entries()) { ... }` | `T0302` |
+| `for (const [i, x] of names) { ... }`, com `names: string[]` | `T0302` |
+| `for (const [k, v] of ages.entries()) { ... }`, com `ages` um `Map` | `T0311` |
+| `names.forEach((x) => { print(x); });` | `T0311` |
+| `const x: number = 1;` e `interface number { }` | `T0102`, em `number` |
+| `for (;;) { ... }`, `for (; ok;) { ... }` e `for (let i = 0; i < n;) { ... }` | `T0102`, no `)` |
+| `try readText("a")`, sem o `import` | `T0201` |
+| `import type { P } from "./p.ty";` | `T0102`, em `type` |
+| `import { a as a } from "./a.ty";` | `T0102`, no `as` |
+| `writeOutput("done");` | `T0302` |
+| `try checked(wrap<u32>(a + b))` | `T0508`, no `wrap` |
+| `return ok ? 0 : 3;`, em `main(): 0 \| 1` | `T0302`, no `3` |
 
 ## 16. Compatibilidade
 
-Estas são todas as mudanças que um programa ou teste de Types-2 percebe. Se a implementação achar outra, ela entra nesta lista, com o acordo do coordenador, **antes** de o teste ser mudado.
+Estas são todas as mudanças que um programa ou teste de Types-2 percebe, com as [formas que saem](#formas-que-saem). Se a implementação achar outra, ela entra nesta lista, com o acordo do coordenador, **antes** de o teste ser mudado.
 
 1. **Texto de mensagem:** cinco recusas mantêm código e posição. Nas duas de "instrução solta no arquivo", a lista do que é esperado passa a incluir `import` e `test`. Nas duas de `is not a limit`, a lista passa a incluir `Json`. Em "T0414 free em laço", a mensagem passa a dizer que o laço pode repetir com a variável já consumida.
 2. **Estouro de pilha:** termina com 101 e uma linha na saída de erro. Antes, terminava por sinal, e o código não era definido.
@@ -929,6 +988,73 @@ Estas são todas as mudanças que um programa ou teste de Types-2 percebe. Se a 
 | **O tipo declarado diz o parâmetro, e o resultado não serve:** `const r = g(m); const z: Maybe<i32> = r;`, com `const m: Maybe<u32> = empty` | `T0302`: `r` é `Maybe<u32>`. Escreva `g<i32>(m)` |
 
 O programa afetado é sempre recusado, nunca muda de sentido. A quebra entra em `breaking`, no `version.json` da 0.3.0.
+
+### Formas que saem
+
+Cada uma repetia outra, contra o [caminho único](especificacao.md#um-caminho-único). O dono do projeto decidiu tirá-las na 0.3.0. O programa afetado é sempre recusado, nunca muda de sentido. A única mudança de resultado desta versão é a de [`wrap`](#wrap-com-conta-modular), e só em um programa que parava com um defeito.
+
+| Sai | Fica | Código e mensagem | `--fix` |
+| --- | --- | --- | --- |
+| `a.forEach((x) => { ... })` | `for (const x of a) { ... }` | `T0311`: ``arrays have no `forEach`: write `for (const x of a)` ``, ou ``… `for (const [i, x] of a.entries())` `` se a função usa o índice | Troca, com as condições abaixo |
+| `number` | `f64` | `T0102`: ``there is no type `number`: write `f64`, or `u32` or `usize` to count`` | Só sugestão, por `f64`, que é o mesmo tipo. Quem acabou de escrever `let count: number = 0` quase sempre quer `u32`, e o compilador não sabe qual. Vale também para a conversão `number(x)` |
+| `for (;;)` | `while (true)` | `T0102`: ``this `for` has no update: write `while (true)` `` | Troca |
+| `for (; c;)` | `while (c)` | A mesma, com a condição | Troca |
+| `for (i = 0; c;)`, com ou sem a condição | `i = 0;` e `while (c)` | A mesma | Troca, a não ser que o `for` seja o corpo de um `if` ou `else` sem chaves: ali não cabem duas instruções, e o `while` ficaria fora dele |
+| `for (let i = 0; c;)`, com ou sem a condição | `let i = 0;` e `while (c)` | A mesma | Só sugestão, porque o nome passa a valer depois do laço. Nenhuma se `i` aparece no corpo de uma função escrita dentro do laço, mesmo que seja outro `i`: no `for`, cada volta tem a sua variável, e com `while` todas veriam a mesma. Nenhuma também se o `for` é o corpo de um `if` ou `else` sem chaves. Se `i` já existe no mesmo bloco, a mensagem pede outro nome |
+| `writeOutput(text)`, com `text: string` | `write(text)` | `T0302`: ``write a `string` with `write` `` | Troca. `writeOutput` fica para os bytes de um vetor. É uma exceção à regra de Types-0 que aceita um texto onde se espera `ref readonly u8[]`; `writeError` e `sendOutput` continuam a segui-la |
+| `a.slice(0)`, com `a` um vetor | `[...a]` | `T0305`: ``for a new array with the same elements, write `[...a]` `` | Troca. Só o `0` escrito, sem segundo argumento. Em `a?.slice(0)`, sem correção, e a mensagem mostra `a === null ? null : [...a]`. Em um `string`, `slice(0)` continua aceito. **Só sai se `[...a]` igualar o tempo e a memória dele**, com até 1,1 vez como margem de medida |
+| `readText`, `writeText`, `readFile` e `writeFile` sem `import` | As mesmas, de `std/fs`, que lançam `FileFailed` | `T0201`: ``` `readText` is now in `std/fs`, and throws `FileFailed` ``` | Só sugestões, abaixo |
+
+`number` deixa de ser reservada e pode ser o nome de uma variável, um parâmetro, um campo ou uma função: agentes a escreveram assim, como em `const number = 7;`. Como tipo, é sempre a recusa acima, inclusive em `type number = ...` e `interface number`. `number(x)` também é, se o programa não tem uma função com esse nome. `entries`, `readText`, `writeText`, `readFile` e `writeFile` são nomes livres, e uma função do programa com um deles continua valendo.
+
+**`forEach`.** A correção é automática se:
+
+- a chamada é uma instrução inteira, com ou sem `try`. O corpo de `() => a.forEach(f)` e a atualização de um `for` não são. O `try` de fora some, porque cada chamada que lança já tem o seu dentro da função;
+- a função está escrita ali, com um ou dois parâmetros, e `(x, i)` vira `[i, x]`, na ordem trocada. O tipo escrito em um parâmetro some;
+- o corpo não tem um `return` da própria função. Com ele, é uma sugestão, em que `return;` vira `continue;`. Dentro de um laço interno, `continue` seria o do laço errado, e não há sugestão;
+- o corpo é um bloco ou uma expressão que pode ser uma instrução.
+
+Nos outros casos, como `a?.forEach(f)` e `a.forEach(show)`, só a mensagem. A regra de sempre também vale: a correção que traz um erro novo é desfeita.
+
+**Erros de arquivo.** Trocar o erro muda o que o `catch` recebe, então nada é automático. O compilador sugere, em ordem:
+
+1. Em `T0201`, o `import` da função e, se o arquivo cita `ReadFailed` ou `WriteFailed`, também o de `FileFailed`.
+2. Em `T0502`, `FileFailed` no `throws`.
+3. Em `T0505`, no `case "ReadFailed"` ou `case "WriteFailed"` a que já nada chega, `case "FileFailed"`, se o `switch` ainda não o tem.
+
+| Antes | Agora |
+| --- | --- |
+| `case "ReadFailed": print("cannot read"); break;` | `case "FileFailed": print(e.path); break;` |
+| `case "ReadFailed":` para um arquivo e para a entrada | Os dois `case`, um para cada |
+| `case "ReadFailed":` ao ler e `case "WriteFailed":` ao gravar, no mesmo `try` | Um só `case "FileFailed"`. `path` diz qual arquivo, e dois `try` separam os casos |
+
+**Em `breaking`, no `version.json` da 0.3.0,** com `compatibleSince` igual a `0.3.0`, uma linha para cada:
+
+- "`forEach` saiu: use `for (const x of a)` ou, com o índice, `for (const [i, x] of a.entries())`. `types check --fix` troca a maioria."
+- "`number` saiu: use `f64`, que é o mesmo tipo, ou `u32` ou `usize` para contar. O compilador sugere `f64`, e `--fix` não o aplica."
+- "`for` sem atualização saiu: use `while`. `types check --fix` troca, se o `for` não declara uma variável."
+- "`writeOutput` só recebe bytes: use `write` para um `string`. `types check --fix` troca."
+- "`wrap<T>(a * b)`, com `+`, `-`, `*` ou `-` unário, dá os bits baixos do resultado onde antes parava com `D0002`."
+- "`wrap` com uma dessas contas é recusado dentro de `checked`, que antes lançava `Overflow`: faça a conta fora."
+- "`a.slice(0)` saiu para vetores: use `[...a]`. `types check --fix` troca." Só se a condição da tabela for cumprida nesta versão.
+- "`readText`, `writeText`, `readFile` e `writeFile` agora vêm de `std/fs` e lançam `FileFailed`, com `path` e `reason`, no lugar de `ReadFailed` e `WriteFailed`."
+
+**Testes que mudam:** um teste que usa uma forma que sai e prova outra coisa passa à forma que ficou, com o mesmo resultado esperado. O original vai para os recusados, com o código novo. Nenhum é apagado. Dos programas aceitos pela 0.1.0 e pela 0.2.x, guardados como teste fixo, os que usam uma dessas formas ficam como estão, com o resultado trocado para a recusa, e ganham uma cópia convertida que dá a saída antiga. No [critério 7](#18-pronto-quando), o programa "f64 onde se espera u32" troca `number` por `f64`, e nada mais.
+
+**Nunca lançado:** `import type`, `import { type P }`, `export type { P } from` e `types view` saíram antes de qualquer versão. Não entram em `breaking`.
+
+### `class` à moda do TypeScript
+
+Types não tem classes: uma ação é uma função, e `class X extends Error` só declara um erro. O código continua `T0102`, e a mensagem passa a mostrar a forma da linguagem, em vez de só pedir `extends`:
+
+| Trecho | Mensagem |
+| --- | --- |
+| `class Account { balance: u64; }` | ``Types has no classes: write `interface Account { balance: u64; }` and functions like `function deposit(account: ref Account, amount: u64): void` `` |
+| `class Car extends Vehicle { }` | ``Types has no inheritance: write an `interface`, or a union of the cases`` |
+
+O nome e os primeiros campos vêm do programa. Sem campos, a mensagem mostra só `interface Account { ... }`. Não há `fix`.
+
+### O que não muda
 
 Fora isso, nenhum programa aceito passa a ser recusado. Em especial, `import`, `from`, `as`, `test`, `Json` e os nomes de `std` continuam livres como nomes do programa. Todo efeito novo tem um ponto, então um tipo do programa chamado `random` ou `thread` continua valendo. O teste fixo com os programas aceitos pela 0.1.0 continua valendo, e a versão que fechar o Types-2 entra nele.
 
@@ -955,8 +1081,9 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 9. **Sorteio:** módulos, recursos, constantes globais e JSON entram no gerador, com pelo menos mil programas por validação e nenhum resultado diferente do esperado.
 10. **O compilador é um projeto:** com módulos e `types.json`, e `build.sh` não junta mais arquivos. O tempo para compilar a si mesmo não passa de 1,2 vez o anterior.
 11. **Formatação:** `format` aplicado duas vezes dá o mesmo que uma, e as regras da seção 13 valem em todos os arquivos do repositório e do sorteio.
-12. **`query` e `edit`:** em 20 mudanças em um projeto próprio, fora das tarefas do teste de agentes e escritas em um commit antes da medição, os tokens lidos para achar e alterar a função são no máximo metade dos que se leem com `grep` e a leitura só do trecho. A contagem usa `o200k_base` e inclui os comandos e as respostas dos dois lados. Do lado do `grep`, entram a busca pelo nome, as linhas da função e a busca de quem a chama. O número contra a leitura do arquivo inteiro também é publicado. Se a meta não for atingida, os dois comandos saem desta etapa e voltam para o Types-6. Em mil mudanças sorteadas, inclusive com o processo encerrado no meio, um arquivo nunca fica pela metade.
-13. **Piloto:** o [piloto de agentes](teste-de-agentes.md#piloto) roda do começo ao fim, se o gasto tiver sido aprovado. Sem aprovação, a etapa termina sem ele, que fica pendente até antes do teste.
+12. **Formas que saem:** cada linha da [tabela](#formas-que-saem) tem testes da mensagem, da posição, da correção e de cada caso em que ela não pode ser automática. Pelo menos mil programas sorteados com `forEach`, `number` e `for` sem atualização dão a mesma saída, os mesmos erros e os mesmos defeitos no compilador da 0.2.1 e, depois de `--fix` e das sugestões, no novo; só a posição de um defeito pode mudar. `for…of` com `entries()` leva até 1,1 vez o tempo de `for…of` com um contador à mão, e não aloca. Em cópias de 10 milhões de `u64`, `[...a]` leva até 1,1 vez o tempo e a memória que `slice(0)` levava na 0.2.1; senão, `slice(0)` fica, e o corte passa para a versão seguinte. Em pelo menos cem mil expressões sorteadas dentro de `wrap`, em todos os tipos, o resultado é o de uma conta com inteiros sem limite, feita à parte e que corta `<<` e `~` na largura do tipo deles, e tudo o que está atrás de uma operação que não preserva os bits baixos ainda para nos mesmos casos.
+13. **`query` e `edit`:** em 20 mudanças em um projeto próprio, fora das tarefas do teste de agentes e escritas em um commit antes da medição, os tokens lidos para achar e alterar a função são no máximo metade dos que se leem com `grep` e a leitura só do trecho. A contagem usa `o200k_base` e inclui os comandos e as respostas dos dois lados. Do lado do `grep`, entram a busca pelo nome, as linhas da função e a busca de quem a chama. O número contra a leitura do arquivo inteiro também é publicado. Se a meta não for atingida, os dois comandos saem desta etapa e voltam para o Types-6. Em mil mudanças sorteadas, inclusive com o processo encerrado no meio, um arquivo nunca fica pela metade.
+14. **Piloto:** o [piloto de agentes](teste-de-agentes.md#piloto) roda do começo ao fim, se o gasto tiver sido aprovado. Sem aprovação, a etapa termina sem ele, que fica pendente até antes do teste.
 
 ### Meta trocada
 
@@ -970,7 +1097,8 @@ O item 7 dizia: "Há correção em pelo menos 60." **Essa meta não foi cumprida
 
 - **Motivo:** chegar a 60 exigiria aplicar sozinho correções que podem mudar a intenção de quem escreveu, como trocar um nome por outro parecido ou converter o resultado de uma conta que pode não caber.
 - **O erro foi da meta:** os 100 programas, escritos antes das correções, já esperavam 44 com correção automática, 19 com sugestão e 37 sem nenhuma. Com eles, 60 só era possível contando as sugestões, e o texto não dizia se elas contavam.
-- **Resultados esperados que mudam:** dois programas marcados sem correção, "chave a mais no fim" e "falta o ponto do começo", passam a ter uma, com as condições da [seção 12](#12-mensagens-de-erro). O de `a + b` em `u16`, marcado com correção, passa a ter só sugestão. Nenhum programa é acrescentado, tirado ou reescrito.
+- **Resultados esperados que mudam:** dois programas marcados sem correção, "chave a mais no fim" e "falta o ponto do começo", passam a ter uma, com as condições da [seção 12](#12-mensagens-de-erro). O de `a + b` em `u16`, marcado com correção, passa a ter só sugestão. Nenhum programa é acrescentado, tirado ou reescrito, com uma exceção, abaixo.
+- **Uma palavra trocada:** no programa "f64 onde se espera u32", `const x: number = 2.5;` passa a `const x: f64 = 2.5;`, porque `number` [saiu da linguagem](#formas-que-saem) depois que os programas foram escritos. Os dois nomes eram o mesmo tipo. O engano do programa, o erro esperado e a falta de correção automática não mudam, então nenhum dos números acima muda.
 
 ### Ordem
 
@@ -981,7 +1109,8 @@ Cada parte é um PR que passa sozinho em toda a validação:
 3. Recursos, arquivos, caminhos, tempo, acaso, ambiente e processos.
 4. JSON.
 5. `types test` e `std/test`, que usam processos e JSON.
-6. `guide`, `format`, `pack` e `view`. **A partir daqui, o piloto de agentes já pode rodar,** porque nenhuma das tarefas dele usa rede. O relatório diz que `query` e `edit` ainda não existiam.
+6. `guide`, `format` e `pack`. **A partir daqui, o piloto de agentes já pode rodar,** porque nenhuma das tarefas dele usa rede. O relatório diz que `query` e `edit` ainda não existiam.
 7. O compilador como projeto, compilado por uma versão que tem os itens acima.
 8. Rede e HTTP.
 9. `query` e `edit`.
+10. As [formas que saem](#formas-que-saem). Podem entrar antes, em qualquer ponto depois da parte 6. O índice no `for…of` e as funções de arquivo em `std/fs` vêm primeiro, enquanto as formas antigas ainda valem, para que uma versão da corrente compile a seguinte.

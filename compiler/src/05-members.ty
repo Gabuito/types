@@ -1019,6 +1019,113 @@ function managedFunction(ref m: Compiler, name: u64, result: u64, parameters: u6
   }
 }
 
+// ---------------------------------------------------------------- what the library is read for
+
+// What the program can ask of the library, found in its tokens before any type is known. It may be
+// more than what the program uses, but never less: the checker expects each function to be there.
+interface Needs {
+  places: Map<u64, u64>; // the declarations not asked for yet: from the name to the number
+  asked: u64[]; // the numbers of the others, in the order in which they are read
+  floats: boolean; // there can be an f64
+  texts: boolean; // something can become text
+  parses: boolean; // some text is read as a number
+  collections: boolean; // there can be a Map or a Set
+  loops: boolean; // something can be walked
+}
+
+function ask(ref needs: Needs, name: u64): void {
+  const place = needs.places.get(name);
+  if (place !== null) {
+    needs.places.delete(name);
+    needs.asked.push(place);
+  }
+}
+
+function askAll(ref needs: Needs, first: u64, last: u64): void {
+  for (let name: u64 = first; name <= last; name++) {
+    ask(ref needs, name);
+  }
+}
+
+// What these tokens ask for: of the program, or of a declaration of the library. It has everything
+// that the checker can call by itself, even what another declaration would bring.
+function askTokens(ref m: Compiler, ref needs: Needs, first: u64, last: u64): void {
+  let before: u64 = 0;
+  for (let token: u64 = first; token < last; token++) {
+    const kind: u64 = m.tokens[token].kind;
+    if (kind === K_NAME) {
+      const name: u64 = wordAt(m, token);
+      if (m.inLibrary || m.internal) { // where #name can be written
+        ask(ref needs, name);
+      }
+      if (name === W_ARGS) {
+        ask(ref needs, L_ARGS);
+      } else if (name === W_OF) {
+        needs.loops = true;
+      } else if (name === W_PRINT || name === W_WRITE || name === W_WRITE_ERROR) {
+        needs.texts = true;
+      } else if (name >= W_READ_ALL && name <= W_WRITE_TEXT) {
+        ask(ref needs, name - W_READ_ALL + L_READ_ALL);
+      } else if (name === W_PARSE) {
+        askAll(ref needs, L_PARSE_I8, L_PARSE_USIZE);
+        needs.parses = true;
+      } else if (name === W_MATH) {
+        needs.floats = true;
+      } else if (name === W_COMPARE) {
+        askAll(ref needs, L_COMPARE, L_COMPARE_FLOAT);
+      } else if (name === W_MAP_TYPE || name === W_SET_TYPE) {
+        needs.collections = true;
+        askAll(ref needs, L_TABLE, L_SET_OF);
+      } else if (before === P_DOT || before === P_CHAIN) {
+        askMethod(ref needs, name);
+      }
+    } else if (kind === K_HEAD) {
+      needs.texts = true;
+    } else if (kind === K_FLOAT || kind === KEYWORD + TY_F64 || kind === KW_NUMBER) {
+      needs.floats = true;
+    } else if (kind === P_SPREAD) {
+      ask(ref needs, L_APPEND);
+    }
+    before = kind;
+  }
+  if (needs.floats && needs.texts) {
+    ask(ref needs, L_TEXT_FLOAT);
+  }
+  if (needs.floats && needs.parses) {
+    ask(ref needs, L_PARSE_F64);
+  }
+  if (needs.floats && needs.collections) {
+    ask(ref needs, L_SET_OF_FLOATS);
+    ask(ref needs, L_KEY_BITS);
+  }
+  if (needs.loops && needs.collections) {
+    askAll(ref needs, L_WALK, L_VALUE_AT);
+  }
+}
+
+// A method with this name can be of more than one type.
+function askMethod(ref needs: Needs, name: u64): void {
+  if (name >= W_INDEX_OF && name <= W_REPLACE_ALL) {
+    ask(ref needs, name - W_INDEX_OF + L_INDEX_OF);
+  } else if (name === W_SORT) {
+    askAll(ref needs, L_SORT_NUMBERS, L_SORT_TEXTS);
+    ask(ref needs, L_SORT_BY);
+  } else if (name === W_JOIN) {
+    ask(ref needs, L_JOIN);
+  } else if (name === W_TO_FIXED) {
+    ask(ref needs, L_TO_FIXED);
+  } else if (name >= W_MAP && name <= W_REDUCE) {
+    ask(ref needs, name - W_MAP + L_MAP);
+  } else if (name === W_SHIFT || name === W_SPLICE) {
+    ask(ref needs, name - W_SHIFT + L_SHIFT);
+  } else if (name >= W_GET && name <= W_VALUES) {
+    ask(ref needs, name - W_GET + L_MAP_GET);
+    ask(ref needs, L_MAP_KEYS); // which is also values() of a Set
+  } else if (name === W_ADD) {
+    ask(ref needs, L_SET_ADD);
+  }
+}
+
 // The program may need the library: it has a function or, after a dot, a method of Types-1, a
 // template, or an f64 to print.
 function needsLibrary(m: Compiler): boolean {

@@ -206,7 +206,7 @@ function linksIn(source: string): string[] throws Limit {
     m.modules.push(blankModule(0, 0, start, end, [], false));
     try internWords(ref m, s);
     try {
-      m.last = try lex(ref m, ref s, start, end, m.first, 0);
+      m.last = try lex(ref m, ref s, start, end, m.first, 0, 1);
     } catch (e) {
       switch (e.kind) {
         case "Limit": // only what comes before the error
@@ -253,7 +253,7 @@ function linksIn(source: string): string[] throws Limit {
 }
 
 function broken(text: string, reason: u64, fix: string | null): Link {
-  return { text, module: NO_MODULE, reason, fix };
+  return { text, module: NO_MODULE, reason, fix, review: false };
 }
 
 // The same for a module of the standard library.
@@ -267,11 +267,11 @@ function standardLink(ref loading: Loading, text: string, inside: boolean): Link
   }
   for (let i: usize = 0; i < loading.files.length; i++) {
     if (loading.files[i].isStandard && loading.files[i].path === path) {
-      return { text, module: u64(i), reason: LINK_FOUND, fix: null };
+      return { text, module: u64(i), reason: LINK_FOUND, fix: null, review: false };
     }
   }
   loading.files.push({ path, place: MISSING, source: standardTexts()[which], links: [], isStandard: true });
-  return { text, module: u64(loading.files.length) - 1, reason: LINK_FOUND, fix: null };
+  return { text, module: u64(loading.files.length) - 1, reason: LINK_FOUND, fix: null, review: false };
 }
 
 // Where a path written in a file of this folder leads.
@@ -280,7 +280,8 @@ function findLink(ref loading: Loading, folder: string, text: string): Link thro
     return standardLink(ref loading, text, false);
   }
   if (!text.startsWith("./") && !text.startsWith("../")) {
-    return broken(text, LINK_PACKAGE, besidePath(ref loading, folder, text));
+    const fix = besidePath(ref loading, folder, text);
+    return { text, module: NO_MODULE, reason: LINK_PACKAGE, fix, review: fix !== null && hasOther(ref loading, folder, text) };
   }
   const place = realAs(ref loading, folder, text);
   if (place === MISSING || !text.endsWith(".ty")) {
@@ -298,7 +299,7 @@ function findLink(ref loading: Loading, folder: string, text: string): Link thro
   for (let i: usize = 0; i < loading.files.length; i++) {
     const file = loading.files[i];
     if (file.place === place) {
-      return { text, module: u64(i), reason: LINK_FOUND, fix: null };
+      return { text, module: u64(i), reason: LINK_FOUND, fix: null, review: false };
     }
   }
   if (listed(ref loading, place) !== null) { // a folder
@@ -316,7 +317,7 @@ function findLink(ref loading: Loading, folder: string, text: string): Link thro
     }
   }
   loading.files.push({ path: pathFrom(loading.base, place), place, source, links: [], isStandard: false });
-  return { text, module: u64(loading.files.length) - 1, reason: LINK_FOUND, fix: null };
+  return { text, module: u64(loading.files.length) - 1, reason: LINK_FOUND, fix: null, review: false };
 }
 
 // The path with ./ before it, if that is a file and the same path from the folder of the project is
@@ -329,6 +330,32 @@ function besidePath(ref loading: Loading, folder: string, text: string): string 
   }
   const other = realAs(ref loading, root ?? above(loading.files[0].place), text);
   return other === MISSING || other === place ? `./${text}` : null;
+}
+
+// Another file, besides the one that this path leads to from here, can be the one that was meant:
+// its path ends in the same way.
+function hasOther(ref loading: Loading, folder: string, text: string): boolean {
+  const place = realAs(ref loading, folder, text);
+  return hasInside(ref loading, loading.root ?? above(loading.files[0].place), `/${text}`, place);
+}
+
+const MOST_FOLDERS: usize = 1000; // without types.json, nobody knows where a project ends
+
+// The same in this folder and in those inside it. If there are too many, there can be one.
+function hasInside(ref loading: Loading, folder: string, end: string, place: string): boolean {
+  if (loading.folders.size > MOST_FOLDERS) {
+    return true;
+  }
+  for (const name of listed(ref loading, folder) ?? []) {
+    const path = `${folder}/${name}`;
+    if (name.startsWith(".") || name === "node_modules" || path === place || realPath(path) !== path) {
+      continue;
+    }
+    if (listed(ref loading, path) !== null ? hasInside(ref loading, path, end, place) : path.endsWith(end)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // The names in a folder, or null if it is not one.

@@ -402,7 +402,7 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 | `readDirectory(path: string): string[]` | `fs.read` | Só os nomes, sem `.` e `..`, em ordem de bytes, igual nos dois sistemas |
 | `makeDirectory(path: string): void` | `fs.write` | Cria também as pastas acima. Se já é uma pasta, não faz nada |
 | `remove(path: string): void` | `fs.write` | Um arquivo, um atalho ou uma pasta vazia. Nunca segue um atalho |
-| `rename(from: string, to: string): void` | `fs.write` | Se `to` é um arquivo, ele é trocado de uma vez: quem lê vê o antigo ou o novo inteiro. Uma pasta nunca toma o lugar de outra, vazia ou não: `exists`. Sobre um arquivo, `notDirectory`; um arquivo sobre uma pasta, `notFile`. Em cada falha, nada muda. O que foi movido mantém as suas permissões, os seus atributos e a sua data de criação |
+| `rename(from: string, to: string): void` | `fs.write` | Se `to` é um arquivo, ele é trocado de uma vez: quem lê vê o antigo ou o novo inteiro. Uma pasta nunca toma o lugar de outra, vazia ou não: `exists`. Sobre um arquivo, `notDirectory`; um arquivo sobre uma pasta, `notFile`. Em cada falha, nada muda. O que foi movido mantém as suas permissões, os seus atributos e a sua data de criação (no NTFS, um nome livre há menos de 15 segundos traz de volta a data antiga, e a certa só é regravada se as permissões do arquivo deixam) |
 
 - Todas, exceto `readText` e `writeText`, lançam `FileFailed`. `reader.read(limit)` devolve até `limit` bytes, e `""` só no fim; `limit` zero é `D0008`. `reader.readLine()` segue `readLine`.
 - `reader.read` e `reader.readLine` têm `uses fs.read`; `writer.write` e `writer.flush`, `uses fs.write`.

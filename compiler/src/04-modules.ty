@@ -465,6 +465,9 @@ function parseLink(ref m: Compiler, s: ref readonly u8[], isExport: boolean, typ
   const path: u64 = m.token;
   advance(ref m);
   try expect(ref m, P_SEMICOLON);
+  if (m.styling) {
+    return;
+  }
   const after: u64 = m.token;
   const here = m.modules[m.module];
   const link = linkAt(m, s, here, path);

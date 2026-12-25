@@ -1,0 +1,152 @@
+// Confere types guide: compila e roda cada exemplo de guide.md, com o que a linha diz que escreve
+// (`// -> x`) e cada recusa que ele cita (`// error T0302`), compara as assinaturas de std com o
+// que o módulo exporta e confere o tamanho do texto.
+// Uso: node compiler/test/guide.ts [--wine] [--work PASTA] [--tokens N]
+// O número de tokens vem de o200k_base, que não faz parte do repositório: depois de mudar o texto,
+// quem o contou passa --tokens N, e o arquivo guide.tokens guarda o número com o hash do texto.
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { parseArgs } from "node:util";
+import { run } from "../../tools/lib/process.ts";
+import { compiler, root, wine, workFolder } from "./system.ts";
+
+const { values: options } = parseArgs({ options: { wine: { type: "boolean" }, work: { type: "string" }, tokens: { type: "string" } } });
+const MOST_TOKENS = 8000;
+const folder = workFolder("guide");
+const text = readFileSync(join(root, "compiler/guide.md"), "utf8").replaceAll("\r\n", "\n");
+let failures = 0;
+let checks = 0;
+const expect = (ok: boolean, title: string, detail = "") => {
+  checks++;
+  if (ok) return;
+  failures++;
+  console.log(`FALHOU ${title}${detail && `\n${detail}`}`);
+};
+const types = (args: string[], cwd = folder, stdin = "") => {
+  const command = [compiler, ...args];
+  return run(wine ? [...wine.prefix, wine.loader, ...command] : command, stdin, { cwd });
+};
+const said = (one: { stdout: string; stderr: string }) => `${one.stdout}${one.stderr}`.replaceAll("\r\n", "\n");
+
+// ------------------------------------------------------------------ exemplos
+
+// O que um exemplo escreve quando não o diz, com a entrada que recebe.
+const inputs: Record<string, [stdin: string, stdout: string]> = {
+  "interface Reading {": ["porto 11.5\n\nfaro 19\nporto 12.25\n", "porto: 12.3\nfaro: 19.0\n"],
+};
+const isError = /\/\/ error (T\d{4})$/;
+const blocks = [...text.matchAll(/(?:^`(src\/\w+\.ty)`:\n\n)?^```(\w*)\n([^]*?)^```$/gm)].map((m) => ({ path: m[1], language: m[2]!, code: m[3]!, line: text.slice(0, m.index).split("\n").length }));
+const project = JSON.parse(blocks.find((one) => one.language === "json")!.code) as { main: string };
+const several = blocks.filter((one) => one.path !== undefined);
+
+for (const block of blocks.filter((one) => one.language === "ts" && one.path === undefined)) {
+  const title = `linha ${block.line}: ${block.code.split("\n")[0]}`;
+  const lines = block.code.trimEnd().split("\n");
+  // Um exemplo é um programa, só declarações ou o corpo de uma função.
+  const [before, after] = /^export function main\(/m.test(block.code) ? ["", ""] : /^(function|interface|import|type|class) /.test(block.code)
+    ? ["", "\nexport function main(): void {}\n"] : ["export function main(): void uses io.out {\n", "\n}\n"];
+  const shift = before.split("\n").length;
+  const file = join(folder, "main.ty");
+  const kept = lines.map((line) => (isError.test(line) ? "" : line));
+  writeFileSync(file, before + kept.join("\n") + after);
+  const checked = types(["check", "main.ty"]);
+  expect(checked.exit === 0, title, said(checked));
+  if (checked.exit === 0) {
+    const [stdin, stdout] = inputs[lines[0]!] ?? ["", kept.flatMap((line) => /\/\/ -> (.*)$/.exec(line)?.[1] ?? []).map((line) => `${line}\n`).join("")];
+    const ran = types(["run", "main.ty"], folder, stdin);
+    expect(said(ran) === stdout && ran.exit === 0, `${title} (saída)`, `esperado:\n${stdout}obtido (${ran.exit}):\n${said(ran)}`);
+  }
+  for (const [i, line] of lines.entries()) {
+    const code = isError.exec(line)?.[1];
+    if (code === undefined) continue;
+    writeFileSync(file, before + kept.with(i, line).join("\n") + after);
+    const refused = types(["check", "main.ty"]);
+    const errors = [...said(refused).matchAll(/main\.ty:(\d+):\d+: (T\d{4}) /g)].map((m) => `${m[1]} ${m[2]}`);
+    expect(refused.exit === 1 && errors.join() === `${i + shift} ${code}`, `${title} (recusa da linha ${i + 1})`, `esperado ${i + shift} ${code}, obtido:\n${said(refused)}`);
+  }
+}
+
+// O projeto, que tem um arquivo por exemplo.
+const place = join(folder, "project");
+for (const block of several) {
+  mkdirSync(dirname(join(place, block.path!)), { recursive: true });
+  writeFileSync(join(place, block.path!), block.code);
+}
+writeFileSync(join(place, "types.json"), JSON.stringify(project));
+const output = several.flatMap((one) => [...one.code.matchAll(/\/\/ -> (.*)$/gm)].map((m) => `${m[1]}\n`)).join("");
+const ran = types(["run"], place);
+expect(ran.exit === 0 && said(ran) === output, "o projeto de exemplo", said(ran));
+const tested = types(["test"], place);
+expect(tested.exit === 0 && /\b1 passed/.test(said(tested)), "os testes do projeto de exemplo", said(tested));
+
+// ------------------------------------------------------------------ o que o texto cita
+
+// Todo código de erro e de defeito que o texto cita existe, com o nome que ele dá.
+const names = new Map([...["types-0", "types-1", "types-2", "types-3"].map((name) => readFileSync(join(root, `docs/${name}.md`), "utf8")).join("\n").matchAll(/`([TD]\d{4})` \| `(\w+)`/g)].map((m) => [m[1]!, m[2]!]));
+for (const [, code, name] of text.matchAll(/`([TD]\d{4})`(?: (\w+_\w+))?/g)) {
+  expect(names.has(code!) && (name === undefined || names.get(code!) === name), `${code} ${name ?? ""}`, `na norma: ${names.get(code!) ?? "não existe"}`);
+}
+
+// ------------------------------------------------------------------ os comandos
+
+const version = (JSON.parse(readFileSync(join(root, "version.json"), "utf8")) as { version: string }).version;
+const whole = types(["guide"]);
+expect(whole.exit === 0 && said(whole) === `# Types ${version}\n\n${text.trim()}\n`, "types guide imprime guide.md com a versão", said(whole).slice(0, 200));
+const modules = readdirSync(join(root, "compiler/std")).filter((name) => name.endsWith(".ty")).map((name) => name.slice(0, -3)).sort();
+for (const name of modules) {
+  const source = readFileSync(join(root, `compiler/std/${name}.ty`), "utf8").replaceAll("\r\n", "\n");
+  const shown = types(["guide", `std/${name}`]);
+  const page = said(shown);
+  expect(shown.exit === 0 && page.startsWith(`# std/${name}\n\n`), `types guide std/${name}`, page.slice(0, 200));
+  expect(text.includes(`\`std/${name}\``), `guide.md não cita std/${name}`);
+  const exported = [...source.matchAll(/^export (function|class|interface|type|const) (\w+)/gm)];
+  const listed = [...page.matchAll(/^(function|class|interface|type|const) (\w+)/gm)];
+  expect(exported.map((m) => m[2]).join() === listed.map((m) => m[2]).join(), `types guide std/${name}: as declarações`, listed.map((m) => m[2]).join());
+  for (const [, kind, word] of listed) {
+    if (kind !== "type") expect(new RegExp(`^// .+\\n${kind} ${word}\\b`, "m").test(page), `std/${name}: ${word} não tem a linha que o explica`);
+    if (kind === "function") {
+      expect(source.includes(`export ${new RegExp(`^function ${word}\\b.*(?=;$)`, "m").exec(page)?.[0]} {\n`), `std/${name}: a assinatura de ${word}`);
+      expect(new RegExp(`\\b${word}\\b`).test(text), `guide.md não cita ${word}, de std/${name}`);
+    }
+  }
+}
+// Os métodos dos arquivos, cada um chamado como a assinatura diz.
+const files = said(types(["guide", "std/fs"]));
+const methods = [...files.matchAll(/^  (\w+)\(([^)]*)\): (.*) throws FileFailed uses fs\.\w+;$/gm)].map((m) => ({ name: m[1]!, types: m[2]!.split(", ").filter(Boolean).map((one) => one.split(": ")[1]!), result: m[3]! }));
+expect(methods.map((one) => one.name).join() === "read,readLine,write,flush,sync", "os métodos dos arquivos", files);
+const calls = methods.map((one, i) => {
+  const call = `try ${one.name.startsWith("read") ? "input" : "output"}.${one.name}(${one.types.map((type) => (type === "string" ? `"x"` : "1")).join(", ")})`;
+  return one.result === "void" ? `${call};` : `const v${i}: ${one.result} = ${call}; print(v${i} ?? "-");`;
+});
+writeFileSync(join(folder, "main.ty"), `import { closeFile, createFile, openRead } from "std/fs";
+export function main(): void uses io.out, fs.read, fs.write {
+  try {
+    const output = try createFile("a.txt");
+    ${calls.filter((one) => one.includes("output")).join("\n    ")}
+    try closeFile(output);
+    const input = try openRead("a.txt");
+    ${calls.filter((one) => one.includes("input")).join("\n    ").replaceAll(/print\((v\d+) \?\? "-"\)/g, (all, name: string) => (methods[Number(name.slice(1))]!.result.includes("null") ? all : `print(${name})`))}
+  } catch (e) { switch (e.kind) { case "FileFailed": print(e.reason); break; } }
+}
+`);
+const used = types(["run", "main.ty"]);
+expect(said(used) === "x\n-\n", "os métodos como o guide os mostra", said(used));
+
+for (const args of [["std/none"], ["std/internal/bytes"], ["fs"], ["--all"], ["std/fs", "std/json"]]) {
+  const wrong = types(["guide", ...args]);
+  expect(wrong.exit === 2 && wrong.stdout === "" && wrong.stderr !== "", `types guide ${args.join(" ")}`, said(wrong));
+}
+
+// ------------------------------------------------------------------ o tamanho
+
+const record = join(import.meta.dirname, "guide.tokens");
+const hash = createHash("sha256").update(text).digest("hex");
+if (options.tokens !== undefined) writeFileSync(record, `${options.tokens} ${hash}\n`);
+const [tokens, of] = readFileSync(record, "utf8").trim().split(" ");
+expect(of === hash, "guide.md mudou: conte os tokens de novo e passe --tokens N");
+expect(Number(tokens) <= MOST_TOKENS, `guide.md tem ${tokens} tokens, e o limite é ${MOST_TOKENS}`);
+
+rmSync(folder, { recursive: true, force: true });
+console.log(`${checks} conferências, ${failures} falhas; ${tokens} tokens`);
+process.exit(failures ? 1 : 0);

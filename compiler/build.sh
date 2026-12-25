@@ -63,6 +63,8 @@ for system in linux windows; do
     [ $system = windows ] && echo 'const HOST_WINDOWS: boolean = true;' || echo 'const HOST_WINDOWS: boolean = false;'
     # The version of the linker in a Windows header has one byte for each number.
     echo "const COMPILER_VERSION: u64 = $((major % 100 | minor << 8));"
+    printf 'const COMPILER_NAME: string = "%s";\n' "$version"
+    literal GUIDE guide.md
     literal LIBRARY "$out/seed/library.ty"
     standard
     literal LIBRARY_SIZES "$out/seed/library.sizes"

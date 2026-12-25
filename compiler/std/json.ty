@@ -1,19 +1,25 @@
-// JSON to and from the types of the program. #read and #write have one part for each form that a
-// type can have, and the compiler takes the part of the type that they were called for, repeating
-// what is inside #each for every field, case or text of the type: see src/05-json.ty.
+// JSON to and from the types of the program. T is any type that JSON can have: numbers, boolean,
+// string, arrays, Map with string keys, interfaces, and unions as those of the language.
+
+// #read and #write have one part for each form that a type can have, and the compiler takes the
+// part of the type that they were called for, repeating what is inside #each for every field, case
+// or text of the type: see src/05-json.ty.
 import { badByte, repaired } from "std/internal/bytes";
 
+// The text is not JSON, or does not have the type.
 export class InvalidJson extends Error {
   readonly path: string; // as in $.items[2].price
   readonly offset: usize; // the byte of the text
   readonly reason: string;
 }
 
+// The value cannot be JSON: it has NaN, an infinity or text that is not UTF-8, or goes too deep.
 export class JsonFailed extends Error {
   readonly path: string;
   readonly reason: string;
 }
 
+// JSON of any form. A number is kept as it is written.
 export type JsonValue =
   | { readonly kind: "null" }
   | { readonly kind: "boolean"; readonly value: boolean }
@@ -47,6 +53,7 @@ export function parseJsonExact<T extends Json>(text: string): T throws InvalidJs
   return value;
 }
 
+// The shortest JSON of the value, without spaces, with the fields in the order of the type.
 export function stringifyJson<T extends Json>(value: T): string throws JsonFailed {
   const target: Target = { text: #text(ROOM), used: 0, depth: 0, first: true };
   try #write<T>(ref target, value);

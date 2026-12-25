@@ -147,6 +147,7 @@ write("relatos.ty", source);
     ["16777216 bytes de erros", `const text = "x".repeat(16_777_216); writeError(text);`, { result: "passed" }],
     ["16777217 bytes de erros", `const text = "x".repeat(16_777_217); writeError(text);`, much],
     ["saída sem fim", `const line = "x".repeat(100_000); while (line !== "") { print(line); }`, much],
+    ["escritas pequenas sem fim", `const line = "x".repeat(1000); while (line !== "") { print(line); }`, much],
   ];
   write("muito.ty", outputs.map(([name, body]) => `test("${name}", () => { ${body} });\n`).join(""));
   const { exit, tests, end } = told(["muito.ty", "--timeout", "60000", "--seed", "9"]);
@@ -154,7 +155,7 @@ write("relatos.ty", source);
     expect(`${got.test}: a saída foi guardada`, (got.output ?? "").length > 0x1000000 - 0x20000, true);
     got.output = "muita";
   }
-  expect("relatos do limite de bytes", [exit, tests, end], [1, outputs.map(([name, , want], i) => ({ test: name, at: `muito.ty:${i + 1}:1`, ...want })), { passed: 1, failed: 2, seed: 9 }]);
+  expect("relatos do limite de bytes", [exit, tests, end], [1, outputs.map(([name, , want], i) => ({ test: name, at: `muito.ty:${i + 1}:1`, ...want })), { passed: 1, failed: 3, seed: 9 }]);
 }
 
 // ---------------------------------------------------------------- opções

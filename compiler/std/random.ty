@@ -2,6 +2,7 @@
 import { word64 } from "std/internal/bytes";
 import { drawBytes } from "std/internal/system";
 
+// Any of the 2^64 values, all with the same chance.
 export function randomU64(): u64 uses random.read {
   const bytes = draw(8);
   let value: u64 = 0;

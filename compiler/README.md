@@ -58,6 +58,8 @@ O compilador ainda não é dividido em módulos: `build.sh` junta os arquivos de
 | `06-flow.ty` | Posse de memória, empréstimos, caminhos sem `return`, `try` e `catch` |
 | `07-encode.ty`, `08-generate.ty`, `08-managed.ty`, `09-raw.ty` | Geração das instruções; `08-managed.ty` cuida de texto, objetos e vetores |
 | `10-image.ty` | Formatos ELF e PE |
+| `11-format.ty` | `types format`, `pack` e `view`: o único estilo |
+| `11-guide.ty` | `types guide`: `guide.md` e o que cada módulo de `std` exporta, tirado do próprio texto dele |
 | `11-load.ty` | Os arquivos do programa, a partir do principal |
 | `11-main.ty` | Comando, arquivos e mensagens de erro |
 | `11-project.ty` | `types.json` |
@@ -67,7 +69,8 @@ O compilador ainda não é dividido em módulos: `build.sh` junta os arquivos de
 | --- | --- |
 | `runtime/` | O que acompanha cada programa, em Assembly: memória, entrada, saída, defeitos e, só para quem usa, argumentos, arquivos e execução |
 | `lib/` | A parte dos métodos de texto e da escrita e leitura de números que é escrita na própria Types. O compilador a leva junto, lê só as declarações que o programa pode usar (`askTokens`, em `05-members.ty`) e compila só as que ele usa |
-| `std/` | Os módulos que um programa importa, como `std/fs`. Estão dentro do compilador, e só vai para o programa o que ele usa. Os de `std/internal/` só servem aos outros: `system-` e `launch-` têm um arquivo para cada sistema, com as mesmas funções |
+| `guide.md` | O manual que `types guide` imprime, para quem escreve em Types. Todo exemplo dele é testado |
+| `std/` | Os módulos que um programa importa, como `std/fs`. Estão dentro do compilador, com os comentários, que `types guide std/fs` mostra, e só vai para o programa o que ele usa. Os de `std/internal/` só servem aos outros: `system-` e `launch-` têm um arquivo para cada sistema, com as mesmas funções |
 | `seed/` | A semente, com as mesmas partes de `src/`. `names.inc` descreve as funções do sistema |
 
 Um `FileReader` ou `FileWriter` é um objeto comum, declarado em `std/fs.ty`, e a variável `own` guarda o endereço dele. `free` chama `close_resource`, no runtime, que o fecha: por isso toda interface dessas começa com duas referências e depois o número do arquivo (`RESOURCE_HANDLE`). `#inside` e `#owned` passam de um para o outro e só existem em `std`. Os métodos, como `write`, são funções de `std/fs.ty` com nomes reservados (`#writerWrite`).
@@ -195,6 +198,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `overflow.ts` | O estouro de pilha: a mensagem, a função e a posição, em cada forma de chamar |
 | `passages.ts` | Cada forma de passar por uma função, cruzada com erros, efeitos e parâmetros só de leitura, em um arquivo e em dois: o que trata é aceito, e o que esquece, recusado |
 | `docs.ts` | Os exemplos de `docs/types-2.md`, tirados do próprio documento |
+| `guide.ts` | Cada exemplo de `guide.md`: o que ele escreve, cada recusa que ele cita, o projeto de dois arquivos, as assinaturas que `types guide std/...` mostra contra o que o módulo exporta, e o tamanho do texto em tokens |
 | `collections.ts` | Um milhão de sequências sorteadas de operações em `Map` e `Set`, também durante o `for`, com o mesmo resultado que no Node |
 | `library.ts` | Cada função de `lib/` que o compilador chama por conta própria, sozinha em um programa: se o compilador deixar de lê-la, a compilação quebra. Uma função nova sem caso é uma falha. Depois, um programa declara cada nome que a biblioteca usa, e nada muda |
 | `hash.ts` | A função de hash com os 64 vetores publicados pelos autores da SipHash, e o segredo sorteado uma vez por processo |

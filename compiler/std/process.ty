@@ -2,6 +2,7 @@
 import { failed, FAILURES, hasZero, INVALID_PATH, NOTHING, Order, textIn } from "std/internal/bytes";
 import { begin, finish, step } from "std/internal/launch";
 
+// The program did not run to its end.
 export class ProcessFailed extends Error {
   readonly program: string;
   readonly reason: ProcessReason;
@@ -9,6 +10,7 @@ export class ProcessFailed extends Error {
 
 export type ProcessReason = "notFound" | "denied" | "invalidArgument" | "timedOut" | "outputTooLong" | "other";
 
+// { } is enough. Each comment ends in what an option is if it is left out.
 export interface RunOptions {
   readonly input?: string; // what the program reads, or nothing
   readonly directory?: string; // where it starts, or where this one is
@@ -16,6 +18,7 @@ export interface RunOptions {
   readonly outputLimit?: usize; // bytes of each output: 16 MiB
 }
 
+// What the program did. Any code is a result, not an error.
 export interface RunResult {
   readonly code: u32 | null; // null if a signal ended it
   readonly output: string;

@@ -362,6 +362,7 @@ function errorTitle(code: u64): string {
 }
 
 function limitTitle(what: u64): string {
+  if (what === LIMIT_STYLE) { return "the style of this file"; }
   if (what === LIMIT_MEMORY) { return "not enough memory for this program"; }
   if (what === LIMIT_NAMES) { return "too many distinct names"; }
   if (what === LIMIT_DIGITS) { return "number with too many digits"; }
@@ -649,12 +650,17 @@ interface Correction {
   readonly note: string; // what else has to change, or ""
 }
 
-// The // after this position, on the same line, can be a / that was written twice: what follows it
-// has a ;, or is no sentence, which has two words with only spaces between them.
+// The // after this position, on the same line or after comments that end, can be a / that was
+// written twice: what follows it has a ;, or is no sentence, which has two words with only spaces
+// between them.
 function dividesAfter(s: ref readonly u8[], from: u64): boolean {
   const end: u64 = u64(s.length);
   let pos: u64 = from;
-  while (pos < end && (s[pos] === 32 || s[pos] === 9)) {
+  while (pos + 1 < end && (s[pos] === 32 || s[pos] === 9 || (s[pos] === 47 && s[pos + 1] === 42))) {
+    if (s[pos] === 47) { // it ends, or the lexer would have refused it
+      for (pos += 2; pos + 2 < end && (s[pos] !== 42 || s[pos + 1] !== 47); pos++) {}
+      pos++;
+    }
     pos++;
   }
   if (pos + 1 >= end || s[pos] !== 47 || s[pos + 1] !== 47) {
@@ -731,8 +737,11 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
     insert = `${names} => ${writtenAs(m, s, m.repairName)}${names}`;
   } else if (repair === REPAIR_NAME) {
     insert = `ref ${writtenAs(m, s, m.arguments[0])}`;
+    review = true; // the name of a function can be missing before the parentheses
   } else if (repair === REPAIR_WORD) { // a comment after it stays
-    const from: u64 = m.tokens[tokenAt(m, at)].pos;
+    const token: u64 = tokenAt(m, at);
+    const from: u64 = m.tokens[token].pos;
+    review = m.tokens[token + 1].kind === P_LPAREN; // the name of a function can be missing there
     while (s[from + remove] <= 32) {
       remove++;
     }
@@ -1263,7 +1272,7 @@ function existsProject(): boolean {
 }
 
 function usage(): void uses io.err {
-  writeError("types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\nWithout a file, they use the project of the current folder, which has a types.json.\n");
+  writeError("types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes view  file.ty\ntypes guide [module]\nWithout a file, they use the project of the current folder, which has a types.json.\n");
 }
 
 function fileError(what: string, path: ref readonly u8[]): void uses io.err {
@@ -2049,14 +2058,20 @@ interface TestCommand {
   isWrong: boolean;
 }
 
-function readTestCommand(a: ref readonly u8[]): TestCommand {
-  const command: TestCommand = { paths: [], only: "", seed: null, jobs: 1, timeout: 60000, json: false, isWrong: false };
+// The arguments after the name of the command.
+function wordsAfter(a: ref readonly u8[]): string[] {
   const words: string[] = [];
   let at: u64 = argumentLength(a, 0) + 1;
   while (at < u64(a.length)) {
     words.push(pieceOf(a, at, argumentLength(a, at)));
     at += argumentLength(a, at) + 1;
   }
+  return words;
+}
+
+function readTestCommand(a: ref readonly u8[]): TestCommand {
+  const command: TestCommand = { paths: [], only: "", seed: null, jobs: 1, timeout: 60000, json: false, isWrong: false };
+  const words = wordsAfter(a);
   let i: usize = 0;
   while (i < words.length) {
     const word = words[i];
@@ -2223,6 +2238,17 @@ function start(): u64 throws OutOfMemory uses os.args, io.out, io.err, fs.read, 
       return 2;
     }
     return try test(command);
+  }
+  if (a.length > 0 && (argumentIs(a, 0, "format") || argumentIs(a, 0, "pack") || argumentIs(a, 0, "view"))) {
+    const command = readStyleCommand(a);
+    if (command.isWrong || (command.paths.length === 0 && !existsProject())) {
+      usage();
+      return 2;
+    }
+    return try style(command);
+  }
+  if (a.length > 0 && argumentIs(a, 0, "guide")) {
+    return guide(a);
   }
   const o: own u64[] = try alloc<u64>(A_SIZE);
   if (!parseArguments(a, ref o)) {

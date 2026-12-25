@@ -1041,6 +1041,7 @@ interface Compiler {
   said: u64[] | null; // names written in the text being made, if they are to be kept
   alike: Set<u64>; // those of the message that tell their files, because two have the same text
   sayEnd: u64; // where the text of a type is cut
+  styling: boolean; // only the syntax of one file matters
   signatures: boolean; // find what literals change
   repairName: u64; // of the function to call in the correction
   mend: Mend | null; // the correction, if repair is REPAIR_MEND
@@ -1224,6 +1225,7 @@ function blankCompiler(): Compiler {
     said: null,
     alike: new Set<u64>(),
     sayEnd: 0,
+    styling: false,
     signatures: false,
     repairName: 0,
     mend: null,

@@ -259,6 +259,18 @@ if (process.platform === "win32") { // quem pode abrir, os atributos e a data de
   const own = facts("levado");
   check("outro nome, sobre um com permissões", "rename::levado::novo", "ok");
   expect("permissões e data do que foi levado", [text("novo"), facts("novo")], ["levado", own]);
+  // O NTFS guarda por 15 segundos a data de criação de um nome que ficou livre, e a dá a quem o recebe.
+  for (const again of [false, true]) {
+    writeFileSync(at("livre"), "velho");
+    await new Promise((done) => setTimeout(done, 50));
+    writeFileSync(at("levado"), "levado");
+    const date = statSync(at("levado")).birthtimeMs;
+    rmSync(at("livre"));
+    if (again) writeFileSync(at("livre"), "outro");
+    check(`outro nome, livre há pouco${again ? " e usado de novo" : ""}`, "rename::levado::livre", "ok");
+    expect("a data é a do que foi levado", [text("livre"), statSync(at("livre")).birthtimeMs], ["levado", date]);
+    rmSync(at("livre"));
+  }
 }
 if (!windows) {
   chmodSync(at("novo"), 0o640);

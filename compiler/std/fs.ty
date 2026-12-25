@@ -10,6 +10,7 @@ import {
 } from "std/internal/system";
 import { fileName, parentPath } from "std/path";
 
+// What every function here throws.
 export class FileFailed extends Error {
   readonly path: string;
   readonly reason: FileReason;
@@ -17,6 +18,7 @@ export class FileFailed extends Error {
 
 export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDirectory" | "notEmpty" | "full" | "invalidPath" | "outside" | "other";
 
+// What stat finds.
 export interface FileInfo {
   readonly type: FileType;
   readonly size: u64;
@@ -28,9 +30,9 @@ export type FileType = "file" | "directory" | "other";
 const ROOM: usize = 65536; // what waits in memory
 const CLOSED: u64 = 0xffffffffffffffff;
 
-// A file open for reading. runtime/system.inc closes it, and finds the handle after two references.
+// A file open for reading.
 export interface FileReader {
-  readonly path: string;
+  readonly path: string; // runtime/system.inc closes the file, and finds the handle after two references
   readonly waiting: string; // what was read before it was asked for, from start to end
   handle: u64;
   start: usize;

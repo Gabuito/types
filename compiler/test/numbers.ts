@@ -142,6 +142,26 @@ function halfWay(x: number): string[] {
 const texts: string[] = [];
 for (let i = 0; i < 1000; i++) texts.push(...halfWay(fromBits(random(0x7ff00000), random32())));
 for (let i = 0; i < 300; i++) texts.push(...halfWay(fromBits(random(0x00200000), random32())));
+// Com até 19 algarismos, o mais perto possível desse ponto: a leitura rápida precisa saber de que lado está.
+for (let i = 0; i < 20_000; i++) {
+  const [text] = halfWay(fromBits(random(0x7ff00000), random32()));
+  const [digits, power = "0"] = text!.split("e");
+  const kept = 17 + random(3);
+  const cut = BigInt(digits!.slice(0, kept));
+  const exponent = Number(power) + Math.max(digits!.length - kept, 0);
+  texts.push(`${cut}e${exponent}`, `${cut + 1n}e${exponent}`);
+}
+// Com o valor em volta de cada potência de dois.
+for (let bit = 0n; bit <= 64n; bit++)
+  for (let d = -3n; d <= 3n; d++) for (const power of [-292, -100, -23, 0, 1, 23, 55, 56, 200]) if ((1n << bit) + d > 0n) texts.push(`${(1n << bit) + d}e${power}`);
+// Exatamente nesse ponto, com uma potência de dez que cabe inteira na tabela: vence o par.
+for (let power = 1; power <= 23; power++) {
+  const five = 5n ** BigInt(power);
+  for (let i = 0; i < 200; i++) {
+    const odd = ((1n << 53n) + (BigInt(random32()) << 21n) + BigInt(random32() >>> 11)) / five | 1n; // vezes five, tem 54 bits
+    for (let value = odd; value < 10n ** 19n; value *= 2n) texts.push(`${value}e${power}`);
+  }
+}
 for (let i = 0; i < 100_000; i++) {
   const digits = Array.from({ length: 1 + random(30) }, () => random(10)).join("");
   const point = random(digits.length);

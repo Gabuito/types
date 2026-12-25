@@ -36,7 +36,10 @@ const FAILED: u64 = 0xffffffff; // SOCKET_ERROR, in 32 bits
 const FAMILY_6: u8 = 23;
 const ANY_LEVEL: u64 = 0xffff; // SOL_SOCKET
 const WAITING_LINE: u64 = 0x7fffffff; // SOMAXCONN
-const MOST_SENT: u64 = 0x40000000;
+const MOST_READ: u64 = 0x40000000;
+// Windows takes a whole send that does not wait, of any size, and keeps it in the memory of the system
+// even if nobody reads it. In parts like this one, it stops at about 128 KiB.
+const MOST_SENT: u64 = 65536;
 const PENDING: u64 = 997;
 
 export const TO_READ: u64 = 0x100; // POLLRDNORM
@@ -189,7 +192,7 @@ export function boundTo(socket: u64): u8[] {
 }
 
 export function receive(socket: u64, address: u64, size: u64): u64 {
-  return answerOf(#call(#imported(RECEIVE), socket, address, Math.min(size, MOST_SENT), 0, 0, 0));
+  return answerOf(#call(#imported(RECEIVE), socket, address, Math.min(size, MOST_READ), 0, 0, 0));
 }
 
 // more: what follows comes right after, which only Linux can use.

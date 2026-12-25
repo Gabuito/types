@@ -1,0 +1,39 @@
+{
+  "commit": "12820f10fa0e82961bf3eabf1c364b8a4cfa7262",
+  "tree": "6c7495a721f4c0388cb1a807a6b8f313e7b042da",
+  "date": "2026-12-25T14:07:52.174Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "2 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "50 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 1212943: 0-repairs-1212943: FALHOU 1212943-1435: /tmp/types-repairs-BGlgT6/case-1.ty:50:5: T0601 undeclared_effect: `print` uses `io.out`, which `main` does not declare\n  esperado: 0 \"3808858755\\n1904924310\\n\" \n  obtido:   SIGTERM \"\" \n3000 programas, 1 falhas: {\"sem erro\":132,\"consertados\":252,\"comparados\":216,\"já com outro erro antes\":34,\"em parte\":241,\"iguais\":1095,\"com outro erro\":51,\"cita a função corrigida\":0,\"escondidos por um erro à vista\":0}, erros eliminados: {\"0102\":86,\"0203\":5,\"0302\":112,\"0417\":5,\"0418\":18,\"0501\":71,\"0502\":6,\"0503\":78,\"0509\":2,\"0601\":57}\n0-split-1212943: 1000 divisões de 520 programas (de 0 outros, as assinaturas não puderam ser escritas), em média 4.7 módulos, 8801 nomes com `as` (6870 iguais a campos ou variáveis do arquivo), 547 defeitos; 1068 programas errados, e 89 em que a função exportada precisava declarar mais, ou 1 com um nome que não se importa; 0 falhas"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

@@ -109,7 +109,7 @@ interface Point { x: u32; }
   const p = new Project({ "src/main.ty": main, "src/orders.ty": orders });
   const total = orders.slice(orders.indexOf("// Adds"), orders.indexOf("\n\nexport function load"));
   const got = await types(p.at, ["query", "totalOf"]);
-  expect("query", got, { exit: 0, out: `src/orders.ty:7:1 #${hashOf(total)}\nexport function totalOf(list: u32[]): u32 throws Empty\ncalled by: answer (src/main.ty:11:16), test "soma os itens" (src/orders.ty:16:41)\ncalls: none\n---\n${total}\n`, err: "" });
+  expect("query", got, { exit: 0, out: `src/orders.ty:7:1 ${hashOf(total)}\nexport function totalOf(list: u32[]): u32 throws Empty\ncalled by: answer (src/main.ty:11:16), test "soma os itens" (src/orders.ty:16:41)\ncalls: none\n---\n${total}\n`, err: "" });
   const asked = async (name: string) => JSON.parse((await types(p.at, ["query", name, "--json"])).out);
   expect("um valor", (await asked("double")).calledBy, [{ name: "answer", test: false, at: "src/main.ty:9:28", how: "value" }]);
   expect("com o arquivo", (await asked("src/main.ty#answer")).calls, [
@@ -134,10 +134,12 @@ interface Point { x: u32; }
   // edit
   const doubled = "function double(x: u32): u32 { return x * 3; }";
   let next = main.replace("function double(x: u32): u32 { return x * 2; } // twice", doubled);
-  expect("edit", await p.edit("double", `${doubled}\n`), { exit: 0, out: `src/main.ty:21:1 #${hashOf(doubled)}\nfunction double(x: u32): u32\n`, err: "" });
+  expect("edit", await p.edit("double", `${doubled}\n`), { exit: 0, out: `src/main.ty:21:1 ${hashOf(doubled)}\nfunction double(x: u32): u32\n`, err: "" });
   p.same("edit", { "src/main.ty": next });
-  expect("hash antigo", await types(p.at, ["edit", "double", "--expect", hashOf("x")], "nada"), { exit: 1, out: `src/main.ty:21:1 #${hashOf(doubled)}\nfunction double(x: u32): u32\ncalled by: answer (src/main.ty:9:28) (value)\ncalls: none\n---\n${doubled}\n`, err: "types: nothing changed: double: it is not the one expected. Now it is:\n" });
+  expect("hash antigo", await types(p.at, ["edit", "double", "--expect", hashOf("x")], "nada"), { exit: 1, out: `src/main.ty:21:1 ${hashOf(doubled)}\nfunction double(x: u32): u32\ncalled by: answer (src/main.ty:9:28) (value)\ncalls: none\n---\n${doubled}\n`, err: "types: nothing changed: double: it is not the one expected. Now it is:\n" });
   p.same("hash antigo");
+  expect("hash com #", (await types(p.at, ["edit", "double", "--expect", `#${hashOf(doubled)}`], "nada")).exit, 1);
+  p.same("hash com #");
   const wrong = await p.edit("double", "function double(x: u32): u64 { return u64(x); }");
   expect("erro novo", [wrong.exit, wrong.out, wrong.err.split("\n").slice(0, 1), /T0302/.test(wrong.err)], [1, "", ["types: nothing changed: this error would appear, which is outside what changes. `--batch` changes several declarations together:"], true]);
   p.same("erro novo");

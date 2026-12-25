@@ -679,6 +679,8 @@ function answer(request: Request): Response uses fs.read {
 | `jsonResponse<T extends Json>(status: u16, value: T): Response throws JsonFailed` | `application/json` |
 | `fileResponse(root: string, path: string): Response throws FileFailed uses fs.read` | Um arquivo dentro de `root`, com o tipo dado pela extensão. Se o caminho, depois de resolver `..` e atalhos, sai de `root`, é `outside`. A conferência e a abertura são uma só operação, então um atalho trocado no meio não engana |
 
+**Qual usar para responder:** `jsonResponse` quando o corpo é um valor do programa, `fileResponse` quando é um arquivo e `textResponse` quando é um texto para ser lido, como o motivo de um erro. O objeto `Response` escrito à mão é para o que nenhuma das três diz: outro tipo de conteúdo, como `text/html`, outro cabeçalho, como `Location`, ou uma resposta sem corpo, como a 204.
+
 ### Limites
 
 `ServeOptions` só tem campos opcionais. Todo limite vem ligado, e zero é `D0008`:
@@ -821,7 +823,7 @@ types edit  --batch [arquivo.ty] [--json] < mudanças
 ### `query`
 
 ```
-src/orders.ty:19:1 #9f2c61d04be8a7f3
+src/orders.ty:19:1 9f2c61d04be8a7f3
 export function totalOf(order: Order): u32 throws EmptyOrder | Overflow
 called by: answer (src/main.ty:16:69), test "soma os itens" (src/orders.ty:30:19)
 calls: none

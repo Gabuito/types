@@ -167,7 +167,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0, "f<T>(x) com um f que não existe": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
 function fail(title: string, text: string, message: string) {
   failures++;
   if (failures <= 40) console.log(`FALHOU ${title}: ${message.slice(0, 700)}`);
@@ -370,6 +370,11 @@ async function test(number: number, worker: number, plan: { base: string; whole:
         totals["own ou ref antes de outro nome"]++;
         continue;
       }
+    }
+    // f<T>(x) com um f que não existe era T0302, e é T0201, no mesmo lugar.
+    if (/T0302 \w+: `\w+` is not a generic function, so it takes no types\s*$/.test(first.text) && found.errors.includes(`${first.errors[0]!.slice(0, -5)}T0201`)) {
+      totals["f<T>(x) com um f que não existe"]++;
+      continue;
     }
     if (first.errors.length > 0 && !found.errors.includes(first.errors[0]!)) return fail(title, plan.whole, `falta ${first.text}obtido ${found.text}`);
   }

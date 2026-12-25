@@ -27,7 +27,9 @@ const args = [...memory, "GetCommandLineW", "WideCharToMultiByte"];
 // Nenhuma função que execute código que não veio de um arquivo, como VirtualProtect e MapViewOfFile.
 const running = [...always, ...memory, ...files, "AssignProcessToJobObject", "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "GetExitCodeProcess",
   "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "SetInformationJobObject", "UpdateProcThreadAttribute", "WaitForSingleObject"];
-const ours = [...running, ...managed, ...args, "BCryptGenRandom", "FindClose", "FindFirstFileW", "FindNextFileW", "GetFileInformationByHandle", "GetFinalPathNameByHandleW"];
+const ours = [...running, ...managed, ...args, "BCryptGenRandom", "FindClose", "FindFirstFileW", "FindNextFileW", "GetFileInformationByHandle", "GetFinalPathNameByHandleW",
+  // as de replaceText, com que types format, fix e edit gravam
+  "FlushFileBuffers", "GetFileAttributesW", "GetFullPathNameW", "GetKernelObjectSecurity", "RemoveDirectoryW", "SetFileInformationByHandle", "SetKernelObjectSecurity"];
 
 const sockets = [...always, ...managed, "CloseHandle", "MultiByteToWideChar", "QueryPerformanceCounter", "QueryPerformanceFrequency", "WaitForSingleObject",
   "FreeAddrInfoExW", "GetAddrInfoExCancel", "GetAddrInfoExOverlappedResult", "GetAddrInfoExW", "WSACloseEvent", "WSACreateEvent", "WSASocketW", "WSAStartup", "closesocket", "ioctlsocket", "setsockopt"];

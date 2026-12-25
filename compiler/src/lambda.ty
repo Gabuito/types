@@ -1,0 +1,1430 @@
+import {
+  checkArguments,
+  checkExpression,
+  checkList,
+  checkOne,
+  checkReturn,
+  closeNames,
+  failuresHere,
+  find,
+  firstToken,
+  mention,
+  openName,
+  rejectNull,
+  unexpected,
+  unlike,
+  untyped,
+} from "./check.ty";
+import {
+  caseLike,
+  caseOfType,
+  doesLess,
+  functionOf,
+  isFunctional,
+  isInterface,
+  isLent,
+  isLinear,
+  isManaged,
+  isSameType,
+  isUnion,
+  newType,
+  placeRecord,
+  typeOfFunction,
+  typeRecord,
+  unionLike,
+  withoutNull,
+} from "./compound.ty";
+import {
+  CALL_MADE,
+  E_APPLY,
+  E_ARRAY,
+  E_CALL,
+  E_CHECKED,
+  E_CHOOSE,
+  E_CODE,
+  E_COLLECTION,
+  E_CONCAT,
+  E_FIELD,
+  E_FILLED,
+  E_HOLE,
+  E_LAMBDA,
+  E_METHOD,
+  E_NAME,
+  E_NULL,
+  E_OBJECT,
+  E_STRING,
+  E_TABLE,
+  E_TRY,
+  FUNCTION_JOINED,
+  FUNCTION_LITERAL,
+  FUNCTION_TYPE,
+  L_ARGS,
+  L_READ_ALL,
+  NONE,
+  PASSES_EFFECTS,
+  PASSES_ERRORS,
+  S_ASSIGN,
+  S_BLOCK,
+  S_BREAK,
+  S_CONTINUE,
+  S_DECLARE,
+  S_EACH,
+  S_EXPRESSION,
+  S_FIELD,
+  S_GROUP,
+  S_IF,
+  S_LOOP,
+  S_RETURN,
+  S_SWITCH,
+  S_TRY,
+  TR_ARRAY,
+  TR_COLLECTION,
+  TR_FUNCTIONAL,
+  TR_INTERFACE,
+  TR_UNION,
+  TY_EXIT,
+  TY_I32,
+  TY_STRING,
+  TY_U64,
+  TY_VOID,
+  W_ARGS,
+  W_MAP_TYPE,
+  W_READ_ALL,
+  W_READ_LINE,
+  W_READ_TEXT,
+  W_SET_TYPE,
+} from "./defs.ty";
+import { assigned, giveFact } from "./facts.ty";
+import { from } from "./flow.ty";
+import { appendFunction, inInstance, isUndecided } from "./generic.ty";
+import { broken } from "./load.ty";
+import { library, made, noteCall } from "./members.ty";
+import { Limit, Rejected, become, describe, reject, rejectNode, relate } from "./memory.ty";
+import { append, isCall } from "./parser.ty";
+import { dismiss, keepRejection } from "./recover.ty";
+import { checkBrought } from "./same.ty";
+import {
+  Call,
+  Capture,
+  Compiler,
+  Demand,
+  Field,
+  Func,
+  Node,
+  ScanName,
+  Symbol,
+  TypeList,
+  blankCall,
+  blankCapture,
+  blankDemand,
+  blankField,
+  blankFunc,
+  blankScanName,
+  blankSymbol,
+  blankTypeList,
+  calleeOf,
+  symbolOf,
+} from "./shapes.ty";
+
+// ================================================================ functions as values
+// A function kept as a value is an object whose first word is the distance of its code from the
+// start of the program. The variables from outside that it uses come after it. One that uses
+// none is a constant. A variable that some literal uses and that is assigned after its
+// declaration lives in an object of its own, a box, which everyone shares.
+
+// ---------------------------------------------------------------- variables of literals
+
+const MARK_CAPTURED: u64 = 1;
+const MARK_ASSIGNED: u64 = 2;
+export const MARK_BOXED: u64 = 3;
+
+export function scanFunction(ref m: Compiler, f: Func, depth: u64): void throws Limit {
+  const scope = m.scan;
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    const name: u64 = parameter.name;
+    try scanName(ref m, name, parameter, null, depth);
+  }
+  const body = f.body;
+  try scan(ref m, body, depth);
+  m.scan = scope;
+}
+
+function scanName(
+  ref m: Compiler,
+  name: u64,
+  symbol: Symbol | null,
+  declaration: Node | null,
+  depth: u64,
+): void throws Limit {
+  const added = blankScanName();
+  added.outer = m.scan;
+  added.name = name;
+  added.depth = depth;
+  added.symbol = symbol;
+  added.node = declaration;
+  m.scan = added;
+}
+
+function scanUse(ref m: Compiler, name: u64, depth: u64, mark: u64): void {
+  let entry: ScanName | null = m.scan;
+  while (entry !== null && entry.name !== name) {
+    entry = entry.outer;
+  }
+  if (entry !== null) {
+    const found: u64 = mark | (entry.depth < depth ? MARK_CAPTURED : 0);
+    const symbol = entry.symbol;
+    const declaration = entry.node;
+    if (symbol !== null) {
+      symbol.marks = symbol.marks | found;
+    } else if (declaration !== null) {
+      declaration.mark = declaration.mark | found;
+    }
+  }
+}
+
+function scanList(ref m: Compiler, first: Node | null, depth: u64): void throws Limit {
+  for (let part: Node | null = first; part !== null; part = part.next) {
+    const kind: u64 = part.kind;
+    const value = kind === S_EXPRESSION || kind === S_FIELD ? part.first : part;
+    try scan(ref m, value, depth);
+  }
+}
+
+// Marks the variables used and assigned from this node on, before the checker sees it.
+export function scan(ref m: Compiler, n: Node | null, depth: u64): void throws Limit {
+  if (n === null) {
+    return;
+  }
+  const kind: u64 = n.kind;
+  const a = n.first;
+  const b = n.second;
+  const c = n.third;
+  const name: u64 = n.value;
+  if (
+    kind <= E_STRING
+    || kind === E_NULL
+    || kind === E_HOLE
+    || kind === S_BREAK
+    || kind === S_CONTINUE
+  ) {
+    return;
+  }
+  if (kind === E_NAME) {
+    scanUse(ref m, name, depth, 0);
+  } else if (kind === E_LAMBDA) {
+    const f = calleeOf(n)!;
+    try scanFunction(ref m, f, depth + 1);
+  } else if (kind === E_CALL || kind === E_ARRAY || kind === E_CONCAT) {
+    if (kind === E_CALL) {
+      scanUse(ref m, name, depth, 0);
+    }
+    try scanList(ref m, a, depth);
+  } else if (kind === E_APPLY || kind === E_METHOD || kind === E_COLLECTION) {
+    try scan(ref m, a, depth);
+    try scanList(ref m, b, depth);
+  } else if (kind === E_OBJECT) {
+    try scan(ref m, b, depth);
+    try scanList(ref m, a, depth);
+  } else if (kind === S_BLOCK || kind === S_GROUP) {
+    const scope = m.scan;
+    for (let statement: Node | null = a; statement !== null; statement = statement.next) {
+      try scan(ref m, statement, depth);
+    }
+    if (kind === S_BLOCK) {
+      m.scan = scope;
+    }
+  } else if (kind === S_DECLARE) {
+    try scan(ref m, a, depth);
+    try scanName(ref m, name, null, n, depth);
+  } else if (kind === S_ASSIGN) {
+    if (a!.kind === E_NAME) {
+      const assigned: u64 = a!.value;
+      scanUse(ref m, assigned, depth, MARK_ASSIGNED);
+    } else {
+      try scan(ref m, a, depth);
+    }
+    try scan(ref m, b, depth);
+  } else if (kind === S_LOOP) {
+    const scope = m.scan;
+    try scan(ref m, a, depth);
+    try scan(ref m, b, depth);
+    try scan(ref m, c, depth);
+    const body = n.body;
+    try scan(ref m, body, depth);
+    m.scan = scope;
+  } else if (kind === S_EACH) {
+    try scan(ref m, a, depth);
+    const scope = m.scan;
+    try scanName(ref m, name, null, null, depth);
+    const other: u64 = n.mark;
+    try scanName(ref m, other, null, null, depth);
+    const body = n.body;
+    try scan(ref m, body, depth);
+    m.scan = scope;
+  } else if (kind === S_TRY || kind === S_SWITCH) {
+    try scan(ref m, a, depth);
+    const scope = m.scan;
+    if (kind === S_TRY) {
+      try scanName(ref m, name, null, null, depth);
+    }
+    for (let clause: Node | null = b; clause !== null; clause = clause.next) {
+      const body = clause.second;
+      try scan(ref m, body, depth);
+    }
+    m.scan = scope;
+    if (kind === S_SWITCH) {
+      try scan(ref m, c, depth);
+    }
+  } else if (kind === E_FILLED || (kind !== E_CHOOSE && kind !== S_IF)) {
+    try scan(ref m, a, depth);
+    try scan(ref m, b, depth);
+  } else {
+    try scan(ref m, a, depth);
+    try scan(ref m, b, depth);
+    try scan(ref m, c, depth);
+  }
+}
+
+// ---------------------------------------------------------------- captured variables
+
+// The current function uses this variable. If it is of a function around, this one and those in
+// between keep it.
+export function capture(
+  ref m: Compiler,
+  n: Node,
+  ref symbol: Symbol,
+  altered: boolean,
+): void throws Rejected | Limit {
+  const owner = symbol.owner;
+  let f: Func | null = m.func;
+  if (owner === f) {
+    return;
+  }
+  const type: u64 = symbol.type;
+  if (isLinear(type)) {
+    relate(ref m, symbol);
+    try rejectNode(
+      ref m,
+      419,
+      n,
+      isLent(type)
+        ? "%1n is lent by `ref`, so a function kept as a value cannot use it"
+        : "%1n is %2t, and this function could be called after it is freed, so it cannot use it",
+      type,
+      0,
+    );
+  }
+  while (f !== owner) {
+    let entry: Capture | null = captureOf(m, f!, symbol);
+    if (entry === null) {
+      entry = blankCapture();
+      entry.next = f!.captures;
+      entry.symbol = symbol;
+      f!.captures = entry;
+    }
+    entry.altered = entry.altered || altered;
+    if (f!.self === null) {
+      const self = blankSymbol();
+      self.reg = NONE;
+      self.type = TY_STRING; // any type of reference
+      self.owner = f;
+      self.next = f!.symbols;
+      f!.symbols = self;
+      f!.self = self;
+    }
+    f!.self!.weight += m.weight;
+    f = f!.parent;
+  }
+}
+
+function captureOf(m: Compiler, f: Func, symbol: Symbol | null): Capture | null {
+  let entry: Capture | null = f.captures;
+  while (entry !== null && entry.symbol !== symbol) {
+    entry = entry.next;
+  }
+  return entry;
+}
+
+// ---------------------------------------------------------------- literals
+
+// (parameters) => body. The parameters take their types from the context, and may be fewer.
+export function checkLambda(ref m: Compiler, n: Node, wanted: u64): u64 throws Rejected | Limit {
+  const f = calleeOf(n)!;
+  const context: u64 = isLinear(wanted) ? 0 : withoutNull(wanted);
+  const expected = isFunctional(m, context) ? functionOf(m, context) : null;
+  if (wanted !== 0 && expected === null && !isUndecided(m, context)) {
+    try unlike(ref m, n, wanted, "found a function, expected %1t");
+  }
+  try takeParameters(ref m, n, expected);
+  const written: u64 = n.note;
+  const result: u64 = expected === null ? NONE : expected.result;
+  const asked: boolean = expected !== null && !isUndecided(m, result);
+  if (written !== NONE && asked && !isSameType(m, written, result)) {
+    const at: u64 = n.at;
+    try reject(ref m, 302, at, "this function returns %1t, expected %2t", written, result, 0);
+  }
+  f.result = written !== NONE ? written : asked ? result : NONE;
+  try checkNested(ref m, ref f);
+  return try typeOfValue(ref m, ref f);
+}
+
+// The types and the missing parameters come from the function that the context expects, or 0.
+function takeParameters(
+  ref m: Compiler,
+  n: Node,
+  expected: Func | null,
+): void throws Rejected | Limit {
+  const f = calleeOf(n)!;
+  let given: Symbol | null = expected === null ? null : expected.params;
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    const at: u64 = parameter.at;
+    const name: u64 = parameter.name;
+    if (expected !== null && given === null) {
+      const count: u64 = expected.count;
+      try reject(
+        ref m,
+        302,
+        at,
+        "%1n is one parameter too many: the function expected here takes %2d",
+        name,
+        count,
+        0,
+      );
+    }
+    const type: u64 = given === null ? 0 : given.type;
+    if (parameter.type === 0) {
+      if (type === 0 || isUndecided(m, type)) {
+        try reject(
+          ref m,
+          304,
+          at,
+          "nothing here tells the type of %1n: write it, as in `(%1m: u32) => ...`",
+          name,
+          0,
+          0,
+        );
+      }
+      parameter.type = type;
+    } else if (given !== null && !isUndecided(m, type) && !isSameType(m, parameter.type, type)) {
+      const written: u64 = parameter.type;
+      try reject(
+        ref m,
+        302,
+        at,
+        "%1n is %2t, but the function expected here receives %3t",
+        name,
+        written,
+        type,
+      );
+    } else if (given !== null && !isUndecided(m, type)) {
+      const written: u64 = parameter.type;
+      try demandSame(ref m, type, written, at);
+    }
+    if (given !== null && given.marked !== parameter.marked) {
+      const marked: boolean = parameter.marked;
+      try reject(
+        ref m,
+        302,
+        at,
+        marked
+          ? "the function expected here does not change this argument, so %1n cannot be `ref`"
+          : "the function expected here has `ref` before this parameter, so %1n needs it too",
+        name,
+        0,
+        0,
+      );
+    }
+    given = given === null ? null : given.next;
+  }
+  while (given !== null) { // the caller gives them, and nobody reads them
+    const type: u64 = given.type;
+    const marked: boolean = given.marked;
+    try addParameter(ref m, ref f, 0, type, marked);
+    given = given.next;
+  }
+}
+
+function addParameter(
+  ref m: Compiler,
+  ref f: Func,
+  name: u64,
+  type: u64,
+  marked: boolean,
+): Symbol throws Limit {
+  const symbol = blankSymbol();
+  symbol.name = name;
+  symbol.type = type;
+  symbol.marked = marked;
+  symbol.reg = NONE;
+  const last = f.scope;
+  if (last === null) {
+    f.params = symbol;
+  } else {
+    last.next = symbol;
+  }
+  symbol.previous = last;
+  f.scope = symbol;
+  f.count += 1;
+  return symbol;
+}
+
+// The body of a literal, in the middle of the function where it is written.
+function checkNested(ref m: Compiler, ref f: Func): void throws Rejected | Limit {
+  const outer = m.func;
+  const weight: u64 = m.weight;
+  const inTry: u64 = m.inTry;
+  const outerBlock: u64 = m.block;
+  const inChecked: boolean = m.inChecked;
+  const inLoop: u64 = m.inLoop;
+  const inSwitch: u64 = m.inSwitch;
+  const breaks = m.breakFacts;
+  const continues = m.continueFacts;
+  const alive: boolean = m.alive;
+  const mark = m.scopeMark;
+  const scope = m.scope;
+  const facts = m.facts;
+  const count: u64 = m.factCount;
+  const thrown: u64 = m.blockThrown; // what f throws, it only throws when it is called
+  try nest(ref m, ref f);
+  f.sound = false;
+  m.func = f;
+  m.weight = 8;
+  m.block = 0;
+  m.inTry = 0;
+  m.inChecked = false;
+  m.inLoop = 0;
+  m.inSwitch = 0;
+  m.alive = true;
+  m.scopeMark = scope;
+  f.symbols = f.params;
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    parameter.owner = f;
+    openName(ref m, ref parameter);
+    try giveFact(ref m, ref parameter);
+  }
+  if (f.short) {
+    try checkShort(ref m, ref f);
+  } else {
+    const body = f.body!;
+    try checkList(ref m, ref body);
+    if (f.result === NONE && f.failed) { // what it returns may be in what failed
+      try dismiss(ref m);
+    }
+    if (f.result === NONE) { // no return with a value
+      f.result = TY_VOID;
+    }
+  }
+  closeNames(ref m, scope);
+  const whole = f.body;
+  const unsafe = inChecked && !inInstance(m) ? unguarded(m, whole) : null;
+  if (unsafe !== null) {
+    const at: u64 = unsafe.at;
+    try reject(
+      ref m,
+      510,
+      at,
+      "this can fail, and the `checked` around the function does not reach what it calculates: use `try checked(...)` here too",
+      0,
+      0,
+      0,
+    );
+  }
+  m.inChecked = inChecked;
+  m.func = outer;
+  m.weight = weight;
+  m.inTry = inTry;
+  m.block = outerBlock;
+  m.blockThrown = thrown;
+  m.inLoop = inLoop;
+  m.inSwitch = inSwitch;
+  m.breakFacts = breaks;
+  m.continueFacts = continues;
+  m.alive = alive;
+  m.scopeMark = mark;
+  m.facts = facts;
+  m.factCount = count;
+  m.managed = true;
+  f.sound = true;
+}
+
+// The function f, which is a value made in the current one, follows it in the program.
+export function nest(ref m: Compiler, ref f: Func): void throws Limit {
+  const outer = m.func;
+  let root: Func | null = outer; // the function of the program around all
+  while (root!.parent !== null) {
+    root = root!.parent;
+  }
+  let last: Func | null = root;
+  while (last!.nest !== null) {
+    last = last!.nest;
+  }
+  last!.nest = f;
+  f.next = last!.next;
+  last!.next = f;
+  if (m.lastFunction === last) {
+    m.lastFunction = f;
+  }
+  f.parent = outer;
+  f.library = root!.library;
+  f.isAbstract = root!.isAbstract;
+  f.managed = true;
+  f.name = root!.name;
+  try useFunction(ref m, ref f);
+}
+
+// The current function makes a value of f, without a call.
+function useFunction(ref m: Compiler, ref f: Func): void throws Limit {
+  f.value = true;
+  const entry = try noteCall(ref m, f);
+  entry.holds = true;
+}
+
+// x => expression. Where the context expects nothing, it must be a call, whose result is lost.
+function checkShort(ref m: Compiler, ref f: Func): void throws Rejected | Limit {
+  const value = f.body!;
+  const block = try made(ref m, value, S_BLOCK, 0);
+  const statement = try made(ref m, value, S_RETURN, 0);
+  statement.first = value;
+  block.first = statement;
+  if (f.result === TY_VOID) {
+    const called = value.kind === E_TRY ? value.first : value;
+    if (!isCall(m, called!)) {
+      const first = firstToken(m, value)!;
+      const at: u64 = first.at;
+      try reject(
+        ref m,
+        302,
+        at,
+        "the function expected here returns nothing, so this must be a call",
+        0,
+        0,
+        0,
+      );
+    }
+    statement.kind = S_EXPRESSION;
+    try checkOne(ref m, ref statement);
+  } else if (f.result === NONE) {
+    const context: u64 = defaultType(m, f, value);
+    m.statement = value;
+    const type: u64 = try checkExpression(ref m, ref value, context);
+    try deduceResult(ref m, value, type);
+    if (type === TY_VOID) {
+      statement.kind = S_EXPRESSION;
+    }
+  } else {
+    try checkReturn(ref m, ref statement);
+  }
+  f.body = block;
+}
+
+// The type of a number that the literal returns when nothing else says it, or 0.
+export function defaultType(m: Compiler, f: Func, value: Node): u64 {
+  return f.isDefault && untyped(m, value, false) ? TY_I32 : 0;
+}
+
+// The type of the first value that a literal returns is that of its result.
+export function deduceResult(ref m: Compiler, value: Node | null, type: u64): void throws Rejected {
+  if (isLinear(type) || type === TY_EXIT) {
+    try unexpected(ref m, value, type, "a function kept as a value cannot return %1t");
+  }
+  m.func!.result = type;
+}
+
+// The type of the values made of this function.
+export function typeOfValue(ref m: Compiler, ref f: Func): u64 throws Limit {
+  if (f.type === 0) {
+    f.type = try typeOfFunction(ref m, f);
+  }
+  return f.type;
+}
+
+// ---------------------------------------------------------------- functions with names
+
+// The predefined functions that can be values.
+export function valueNamed(name: u64): u64 {
+  return name === W_READ_ALL || name === W_READ_LINE || name === W_READ_TEXT
+    ? name - W_READ_ALL + L_READ_ALL
+    : name === W_ARGS ? L_ARGS
+    : 0;
+}
+
+// The name of a function, used as a value.
+export function checkFunctionName(
+  ref m: Compiler,
+  ref n: Node,
+  wanted: u64,
+): u64 throws Rejected | Limit {
+  const name: u64 = n.value;
+  const symbol = find(m, name);
+  let f: Func | null = symbol === null ? null : symbol.func;
+  if (symbol === null) {
+    const known: u64 = valueNamed(name);
+    if (known === 0) {
+      try rejectNode(
+        ref m,
+        302,
+        n,
+        name === W_MAP_TYPE || name === W_SET_TYPE
+          ? "%1n is a type, not a value"
+          : "%1n is not a function that can be kept as a value: write `(x) => %1m(x)`",
+        0,
+        0,
+      );
+    }
+    f = library(m, known);
+  }
+  mention(ref m, n.at, true);
+  if (f!.parameters !== null) {
+    try rejectNode(
+      ref m,
+      317,
+      n,
+      "%1n is generic, so it cannot be kept as a value: write `(x) => %1m(x)`",
+      0,
+      0,
+    );
+  }
+  const lowLevel: boolean = f!.isRaw;
+  if (lowLevel || f!.result === TY_EXIT) {
+    try rejectNode(
+      ref m,
+      302,
+      n,
+      lowLevel
+        ? "%1n is `raw`, so it cannot be kept as a value: write a literal that calls it"
+        : "%1n returns exit codes, so it cannot be kept as a value",
+      0,
+      0,
+    );
+  }
+  let linear: u64 = isLinear(f!.result) ? f!.result : 0;
+  for (let parameter: Symbol | null = f!.params; parameter !== null; parameter = parameter.next) {
+    if (isLinear(parameter.type)) {
+      linear = parameter.type;
+    }
+  }
+  if (linear !== 0) {
+    try rejectNode(
+      ref m,
+      302,
+      n,
+      "%1n receives or returns %2t, so it cannot be kept as a value",
+      linear,
+      0,
+    );
+  }
+  const context: u64 = isLinear(wanted) ? 0 : withoutNull(wanted);
+  const expected = isFunctional(m, context) ? functionOf(m, context) : null;
+  n.kind = E_LAMBDA;
+  m.managed = true;
+  if (expected !== null && expected.count > f!.count) {
+    f = try wrapFunction(ref m, n, f!, expected);
+  } else {
+    const f2 = f!;
+    try useFunction(ref m, ref f2);
+  }
+  n.target = f;
+  const f3 = f!;
+  return try typeOfValue(ref m, ref f3);
+}
+
+// A literal that calls the function without the last arguments that it receives.
+function wrapFunction(
+  ref m: Compiler,
+  n: Node,
+  callee: Func,
+  expected: Func,
+): Func throws Rejected | Limit {
+  const f = blankFunc();
+  f.kind = FUNCTION_LITERAL;
+  f.at = n.at;
+  f.result = callee.result;
+  try nest(ref m, ref f);
+  const result: u64 = callee.result;
+  const call = try made(ref m, n, E_CALL, result);
+  call.value = callee.name;
+  call.target = callee;
+  call.flag = CALL_MADE;
+  let last: Node | null = null;
+  let given: Symbol | null = expected.params;
+  for (
+    let parameter: Symbol | null = callee.params;
+    parameter !== null;
+    parameter = parameter.next
+  ) {
+    const type: u64 = parameter.type;
+    const marked: boolean = parameter.marked;
+    const symbol = try addParameter(ref m, ref f, 0, type, marked);
+    symbol.owner = f;
+    const argument = try made(ref m, n, S_EXPRESSION, 0);
+    const read = try made(ref m, n, E_NAME, type);
+    read.target = symbol;
+    argument.first = read;
+    append(ref m, ref call, ref last, argument);
+    last = argument;
+    given = given!.next;
+  }
+  while (given !== null) {
+    const type: u64 = given.type;
+    const marked: boolean = given.marked;
+    const symbol = try addParameter(ref m, ref f, 0, type, marked);
+    symbol.owner = f;
+    given = given.next;
+  }
+  f.symbols = f.params;
+  const statement = try made(ref m, n, result === TY_VOID ? S_EXPRESSION : S_RETURN, 0);
+  statement.first = call;
+  const block = try made(ref m, n, S_BLOCK, 0);
+  block.first = statement;
+  f.body = block;
+  f.sound = true;
+  const outer = m.func;
+  const inTry: u64 = m.inTry;
+  const outerBlock: u64 = m.block;
+  m.func = f;
+  m.block = 0;
+  m.inTry = 0; // the literal only passes the errors on
+  call.detail = try noteCall(ref m, callee);
+  m.func = outer;
+  m.inTry = inTry;
+  m.block = outerBlock;
+  return f;
+}
+
+// ---------------------------------------------------------------- calls
+
+// a(b), where a is a value of this type.
+export function checkApply(
+  ref m: Compiler,
+  ref n: Node,
+  type: u64,
+  name: u64,
+): u64 throws Rejected | Limit {
+  const a = n.first;
+  if (!isLinear(type)) {
+    try rejectNull(ref m, a!, type);
+  }
+  if (isLinear(type) || !isFunctional(m, type)) {
+    try unexpected(ref m, a, type, "found %1t, which is not a function");
+  }
+  const f = functionOf(m, type)!;
+  n.kind = E_APPLY;
+  n.target = f;
+  n.detail = try noteCall(ref m, f);
+  m.managed = true;
+  const list = n.second;
+  try checkArguments(ref m, n, f, ref list, name);
+  return f.result;
+}
+
+// ---------------------------------------------------------------- promises about errors and effects
+
+// The value will be used as one of a type that promises its errors and effects, which are only
+// known at the end. A function may do less than what the type says. What is inside the types must
+// be the same, as others may see it with the other type.
+export function demand(ref m: Compiler, found: u64, wanted: u64, at: u64): void throws Limit {
+  const from: u64 = withoutNull(found);
+  const to: u64 = withoutNull(wanted);
+  if (from === to || !isManaged(from) || !isManaged(to)) {
+    return;
+  }
+  if (isFunctional(m, from)) {
+    try demandLess(ref m, from, to, at);
+    try demandInside(ref m, from, to, at);
+  } else if (isUnion(m, to) && isInterface(m, from)) {
+    const union: u64 = caseOfType(m, to, from) === null ? unionLike(m, to, from) : 0;
+    const entry = union === 0 ? caseLike(m, to, from) : null;
+    const type: u64 = entry === null ? from : entry.type;
+    try demandSame(ref m, union === 0 ? from : union, union === 0 ? type : to, at);
+  } else {
+    try demandSame(ref m, from, to, at);
+  }
+}
+
+// The function of the first type does no more than what the second says.
+function demandLess(ref m: Compiler, from: u64, to: u64, at: u64): void throws Limit {
+  const f = functionOf(m, from);
+  const g = functionOf(m, to)!;
+  if (g.kind === FUNCTION_JOINED) { // it does what this one does
+    const use = try noteUse(ref m, ref g, f);
+    use.at = at;
+  } else if (!isSettled(m, f!) || !isSettled(m, g)) {
+    try addDemand(ref m, from, to, at, false);
+  }
+}
+
+function demandSame(ref m: Compiler, a: u64, b: u64, at: u64): void throws Limit {
+  const from: u64 = withoutNull(a);
+  const to: u64 = withoutNull(b);
+  if (from === to || !isManaged(from) || !isManaged(to)) {
+    return;
+  }
+  const x = typeRecord(m, from);
+  const y = typeRecord(m, to);
+  const kind: u64 = x.kind;
+  if (kind === TR_FUNCTIONAL) {
+    try demandLess(ref m, from, to, at);
+    try demandLess(ref m, to, from, at);
+    try demandInside(ref m, from, to, at);
+  } else if (kind === TR_ARRAY) {
+    const inner: u64 = x.element;
+    const other: u64 = y.element;
+    try demandSame(ref m, inner, other, at);
+  } else if (kind === TR_COLLECTION) {
+    const inner: u64 = x.values;
+    const other: u64 = y.kind === TR_COLLECTION ? y.values : y.arguments!.next!.type;
+    if (inner !== 0) {
+      try demandSame(ref m, inner, other, at);
+    }
+  } else if (kind === TR_INTERFACE || kind === TR_UNION) {
+    let other: TypeList | null = y.arguments;
+    for (
+      let link: TypeList | null = x.arguments;
+      link !== null && other !== null;
+      link = link.next
+    ) {
+      const inner: u64 = link.type;
+      const second: u64 = other.type;
+      try demandSame(ref m, inner, second, at);
+      other = other.next;
+    }
+  }
+}
+
+// The parameters and the results of two types of function.
+function demandInside(ref m: Compiler, from: u64, to: u64, at: u64): void throws Limit {
+  const f = functionOf(m, from);
+  const g = functionOf(m, to)!;
+  let other: Symbol | null = g.params;
+  for (
+    let parameter: Symbol | null = f!.params;
+    parameter !== null && other !== null;
+    parameter = parameter.next
+  ) {
+    const inner: u64 = parameter.type;
+    const second: u64 = other.type;
+    try demandSame(ref m, inner, second, at);
+    other = other.next;
+  }
+  const inner: u64 = f!.result;
+  const second: u64 = g.result;
+  try demandSame(ref m, inner, second, at);
+}
+
+export function addDemand(
+  ref m: Compiler,
+  found: u64,
+  wanted: u64,
+  at: u64,
+  part: boolean,
+): void throws Limit {
+  const added = blankDemand();
+  added.next = m.demands;
+  added.found = found;
+  added.wanted = wanted;
+  added.at = at;
+  added.part = part;
+  added.func = m.func;
+  m.demands = added;
+}
+
+// The joined function may do what f does. Returns the entry that says so.
+export function noteUse(ref m: Compiler, ref joined: Func, f: Func | null): Call throws Limit {
+  const entry = blankCall();
+  entry.func = f;
+  entry.next = joined.calls;
+  joined.calls = entry;
+  return entry;
+}
+
+// The function f does no more than what the type of the other says.
+export function keepsPromise(m: Compiler, f: Func, wanted: Func, part: boolean): boolean {
+  if (!part) {
+    return doesLess(m, f, wanted);
+  }
+  const beyond: u64 = f.passes & ~wanted.passes;
+  return (
+      wanted.errors !== null
+      || ((f.throwsMask & ~wanted.throwsMask) === 0 && (beyond & PASSES_ERRORS) === 0)
+    )
+    && (
+      wanted.effects !== null
+      || ((f.usesMask & ~wanted.usesMask) === 0 && (beyond & PASSES_EFFECTS) === 0)
+    );
+}
+
+// The same was demanded before, in the same function.
+function isDemanded(entry: Demand): boolean {
+  for (
+    let other: Demand | null = entry.next;
+    other !== null && other.func === entry.func;
+    other = other.next
+  ) {
+    if (other.found === entry.found && other.wanted === entry.wanted) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function checkDemands(ref m: Compiler): void {
+  const broken: Demand[] = [];
+  for (let entry: Demand | null = m.demands; entry !== null; entry = entry.next) {
+    if (
+      !keepsPromise(m, functionOf(m, entry.found)!, functionOf(m, entry.wanted)!, entry.part)
+      && !isDemanded(entry)
+    ) {
+      broken.push(entry);
+    }
+  }
+  for (const entry of broken.reverse()) { // in the order of the program
+    m.func = entry.func;
+    describe(ref m, 302, entry.at, "found %1t, expected %2t", entry.found, entry.wanted, 0);
+    keepRejection(ref m);
+  }
+  checkBrought(ref m);
+}
+
+// Its errors and effects are those written in its type, not to be deduced from a body.
+export function isSettled(m: Compiler, f: Func): boolean {
+  return f.kind === FUNCTION_TYPE;
+}
+
+// A function that may do what either of these does.
+export function joinedType(ref m: Compiler, a: u64, b: u64, at: u64): u64 throws Limit {
+  const f = functionOf(m, a)!;
+  const g = functionOf(m, b);
+  const joined = try joinedFunction(ref m, f);
+  const first = try noteUse(ref m, ref joined, f);
+  const second = try noteUse(ref m, ref joined, g);
+  first.at = 1; // before any other
+  second.at = at;
+  return try typeOfValue(ref m, ref joined);
+}
+
+// A function like f that does nothing by itself.
+export function joinedFunction(ref m: Compiler, f: Func): Func throws Limit {
+  const joined = blankFunc();
+  joined.kind = FUNCTION_JOINED;
+  joined.params = f.params;
+  joined.count = f.count;
+  joined.result = f.result;
+  joined.isAbstract = true;
+  appendFunction(ref m, ref joined);
+  return joined;
+}
+
+// ---------------------------------------------------------------- after the checks
+
+// Puts captured variables and boxes in place in every function that will have code.
+export function settleProgram(ref m: Compiler): void throws Limit {
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (!f.isRaw && !f.isAbstract && f.body !== null && (f.parent !== null || f.nest !== null)) {
+      m.func = f;
+      const body = f.body;
+      try settle(ref m, ref body);
+      let first: Node | null = body!.first;
+      for (
+        let parameter: Symbol | null = f.params;
+        parameter !== null;
+        parameter = parameter.next
+      ) {
+        if (parameter.marks === MARK_BOXED) {
+          const type: u64 = parameter.type;
+          const read = try made(ref m, body!, E_NAME, type);
+          read.target = parameter;
+          const declared = try made(ref m, body!, S_DECLARE, 0);
+          declared.target = try boxOf(ref m, ref parameter);
+          declared.first = try inBox(ref m, ref parameter, read);
+          declared.next = first;
+          first = declared;
+        }
+      }
+      body!.first = first;
+    }
+  }
+}
+
+// The variable that holds the box of another.
+function boxOf(ref m: Compiler, ref symbol: Symbol): Symbol | null throws Limit {
+  if (symbol.box === null) {
+    const owner = symbol.owner!;
+    const box = blankSymbol();
+    const type: u64 = symbol.type;
+    box.type = try boxType(ref m, type);
+    box.reg = NONE;
+    box.weight = symbol.weight;
+    box.owner = owner;
+    box.next = owner.symbols;
+    owner.symbols = box;
+    symbol.box = box;
+    symbol.weight = 0;
+  }
+  return symbol.box;
+}
+
+// The type of an object with one field of this type.
+function boxType(ref m: Compiler, type: u64): u64 throws Limit {
+  for (let entry: TypeList | null = m.boxes; entry !== null; entry = entry.next) {
+    if (entry.at === type) {
+      return entry.type;
+    }
+  }
+  const box: u64 = try objectType(ref m, type, 0);
+  const entry = blankTypeList();
+  entry.next = m.boxes;
+  entry.type = box;
+  entry.at = type;
+  m.boxes = entry;
+  return box;
+}
+
+// An object that no program can write, with a field of this type.
+function objectType(ref m: Compiler, type: u64, name: u64): u64 throws Limit {
+  const made: u64 = try newType(ref m, TR_INTERFACE);
+  const field = blankField();
+  field.type = type;
+  field.name = name;
+  const record = typeRecord(m, made);
+  record.fields = field;
+  record.declared = true;
+  placeRecord(ref m, ref record);
+  return made;
+}
+
+// { value }, a new box for the variable.
+function inBox(ref m: Compiler, ref symbol: Symbol, value: Node): Node throws Limit {
+  const box = (try boxOf(ref m, ref symbol))!;
+  const type: u64 = box.type;
+  const object = try made(ref m, value, E_OBJECT, type);
+  const part = try made(ref m, value, S_FIELD, 0);
+  part.first = value;
+  part.target = typeRecord(m, type).fields;
+  object.first = part;
+  return object;
+}
+
+// The type of the object with what this literal captured: the place of its code comes first.
+function closureType(ref m: Compiler, ref f: Func): u64 throws Limit {
+  if (f.closure === 0) {
+    const type: u64 = try newType(ref m, TR_INTERFACE);
+    const record = typeRecord(m, type);
+    const code = blankField();
+    code.type = TY_U64;
+    record.fields = code;
+    record.closure = true;
+    record.declared = true;
+    let last: Field | null = code;
+    for (let entry: Capture | null = f.captures; entry !== null; entry = entry.next) {
+      const symbol = entry.symbol!;
+      const field = blankField();
+      if (symbol.marks === MARK_BOXED) {
+        const box = (try boxOf(ref m, ref symbol))!;
+        field.type = box.type;
+      } else {
+        field.type = symbol.type;
+      }
+      entry.field = field;
+      last!.next = field;
+      last = field;
+    }
+    placeRecord(ref m, ref record);
+    f.closure = type;
+  }
+  return f.closure;
+}
+
+// n, whose symbol is of a function around or lives in a box, becomes the field that holds it.
+function settleName(ref m: Compiler, ref n: Node, whole: boolean): void throws Limit {
+  const f = m.func!;
+  const symbol = symbolOf(n)!;
+  const boxed: boolean = symbol.marks === MARK_BOXED;
+  const outside: boolean = symbol.owner !== f && symbol.owner !== null;
+  if (!boxed && !outside) {
+    return;
+  }
+  let place: Node | null = null;
+  if (outside) {
+    const type: u64 = try closureType(ref m, ref f);
+    const field = captureOf(m, f, symbol)!.field!;
+    const held: u64 = field.type;
+    place = try made(ref m, n, E_FIELD, held);
+    const self = try made(ref m, n, E_NAME, type);
+    self.target = f.self;
+    place.first = self;
+    place.target = field;
+  } else {
+    const box = (try boxOf(ref m, ref symbol))!;
+    const type: u64 = box.type;
+    place = try made(ref m, n, E_NAME, type);
+    place.target = box;
+  }
+  if (boxed && !whole) {
+    const box = (try boxOf(ref m, ref symbol))!;
+    n.kind = E_FIELD;
+    n.first = place;
+    n.second = null;
+    n.detail = null;
+    n.mark = 0;
+    n.third = null;
+    n.note = 0;
+    n.target = typeRecord(m, box.type).fields;
+    return;
+  }
+  const type: u64 = n.type;
+  become(ref m, ref n, ref place);
+  if (!whole) {
+    n.type = type;
+  }
+}
+
+function settleList(ref m: Compiler, ref first: Node | null): void throws Limit {
+  for (let part: Node | null = first; part !== null; part = part.next) {
+    const kind: u64 = part.kind;
+    const value = kind === S_EXPRESSION || kind === S_FIELD ? part.first : part;
+    try settle(ref m, ref value);
+  }
+}
+
+// The first operation from this node on, or in those that follow it if they are statements, that
+// can fail and is not inside checked, or null.
+function unguarded(m: Compiler, n: Node | null): Node | null {
+  if (n === null) {
+    return null;
+  }
+  const kind: u64 = n.kind;
+  if (
+    kind <= E_NAME
+    || kind === E_CHECKED
+    || kind === E_CODE
+    || kind === E_TABLE
+    || kind === E_HOLE
+    || kind === S_BREAK
+    || kind === S_CONTINUE
+  ) {
+    return null;
+  }
+  if (kind === E_LAMBDA) { // the name of a function of the program is not written here
+    const f = calleeOf(n)!;
+    return f.kind === FUNCTION_LITERAL ? unguarded(m, f.body) : null;
+  }
+  const a = n.first;
+  const lists: boolean =
+    kind === E_CALL
+    || kind === E_ARRAY
+    || kind === E_CONCAT
+    || kind === E_OBJECT
+    || kind === S_GROUP
+    || kind === S_BLOCK;
+  let found: Node | null = lists ? unguardedList(m, a) : unguarded(m, a);
+  if (found === null && failuresHere(m, n) !== 0) {
+    return n;
+  }
+  if (found !== null || lists || kind === S_DECLARE || kind === E_FIELD) {
+    return found;
+  }
+  if (kind === S_TRY || kind === S_SWITCH) {
+    for (
+      let clause: Node | null = n.second;
+      clause !== null && found === null;
+      clause = clause.next
+    ) {
+      found = unguarded(m, clause.second);
+    }
+    return found !== null || kind === S_TRY ? found : unguarded(m, n.third);
+  }
+  if (kind === S_EACH) {
+    return unguarded(m, n.body);
+  }
+  found = kind === E_APPLY ? unguardedList(m, n.second) : unguarded(m, n.second);
+  if (found === null && (kind === E_CHOOSE || kind === S_IF || kind === S_LOOP)) {
+    found = unguarded(m, n.third);
+  }
+  return found === null && kind === S_LOOP ? unguarded(m, n.body) : found;
+}
+
+function unguardedList(m: Compiler, first: Node | null): Node | null {
+  let found: Node | null = null;
+  for (let part: Node | null = first; part !== null && found === null; part = part.next) {
+    const kind: u64 = part.kind;
+    found = unguarded(m, kind === S_EXPRESSION || kind === S_FIELD ? part.first : part);
+  }
+  return found;
+}
+
+// The same walk as scan, over what the checker made.
+function settle(ref m: Compiler, ref n: Node | null): void throws Limit {
+  if (n === null) {
+    return;
+  }
+  const kind: u64 = n.kind;
+  const a = n.first;
+  const b = n.second;
+  const c = n.third;
+  if (
+    kind <= E_STRING
+    || kind === E_CODE
+    || kind === E_TABLE
+    || kind === S_BREAK
+    || kind === S_CONTINUE
+  ) {
+    return;
+  }
+  if (kind === E_NAME) {
+    try settleName(ref m, ref n, false);
+  } else if (kind === E_LAMBDA) {
+    try settleLambda(ref m, ref n);
+  } else if (
+    kind === E_CALL
+    || kind === E_ARRAY
+    || kind === E_CONCAT
+    || kind === E_OBJECT
+    || kind === S_GROUP
+    || kind === S_BLOCK
+  ) {
+    try settleList(ref m, ref a);
+  } else if (kind === E_APPLY) {
+    try settle(ref m, ref a);
+    try settleList(ref m, ref b);
+  } else if (kind === S_DECLARE) {
+    try settle(ref m, ref a);
+    const symbol = symbolOf(n)!;
+    if (symbol.marks === MARK_BOXED) {
+      n.first = try inBox(ref m, ref symbol, a!);
+      n.target = try boxOf(ref m, ref symbol);
+    }
+  } else if (kind === S_LOOP) {
+    try settle(ref m, ref a);
+    try settle(ref m, ref b);
+    try settle(ref m, ref c);
+    const body = n.body;
+    try settle(ref m, ref body);
+    try renewBox(ref m, ref n);
+  } else if (kind === S_EACH) {
+    try settle(ref m, ref a);
+    const body = n.body;
+    try settle(ref m, ref body);
+  } else if (kind === S_TRY || kind === S_SWITCH) {
+    try settle(ref m, ref a);
+    for (let clause: Node | null = b; clause !== null; clause = clause.next) {
+      const body = clause.second;
+      try settle(ref m, ref body);
+    }
+    if (kind === S_SWITCH) {
+      try settle(ref m, ref c);
+    }
+  } else {
+    try settle(ref m, ref a);
+    try settle(ref m, ref b);
+    if (kind === E_CHOOSE || kind === S_IF) {
+      try settle(ref m, ref c);
+    }
+  }
+}
+
+// for (let i = ...): each time around has its own variable, which starts with the last value.
+function renewBox(ref m: Compiler, ref loop: Node): void throws Limit {
+  const first = loop.first;
+  if (first === null) {
+    return;
+  }
+  const several: boolean = first.kind === S_GROUP; // let { a, b } = ...
+  const group = try made(ref m, first, S_GROUP, 0);
+  let last: Node | null = null;
+  for (
+    let declared: Node | null = several ? first.first : first;
+    declared !== null;
+    declared = several ? declared.next : null
+  ) {
+    if (holdsBox(m, declared)) {
+      const renewed = try renewal(ref m, declared);
+      append(ref m, ref group, ref last, renewed);
+      last = renewed;
+    }
+  }
+  if (last !== null) {
+    last.next = loop.third;
+    loop.third = group;
+  }
+}
+
+// The node declares the variable that holds the box of another.
+function holdsBox(m: Compiler, n: Node): boolean {
+  if (n.kind !== S_DECLARE) {
+    return false;
+  }
+  const box = symbolOf(n)!;
+  const type: u64 = box.type;
+  return box.name === 0 && n.first!.kind === E_OBJECT && n.first!.type === type && isBox(m, type);
+}
+
+// Puts what is in the box in a new one, for the same variable.
+function renewal(ref m: Compiler, first: Node): Node throws Limit {
+  const box = symbolOf(first)!;
+  const type: u64 = box.type;
+  const field = typeRecord(m, type).fields!;
+  const held: u64 = field.type;
+  const read = try made(ref m, first, E_FIELD, held);
+  read.first = try made(ref m, first, E_NAME, type);
+  read.first!.target = box;
+  read.target = field;
+  const object = try made(ref m, first, E_OBJECT, type);
+  const part = try made(ref m, first, S_FIELD, 0);
+  part.first = read;
+  part.target = field;
+  object.first = part;
+  const renewed = try made(ref m, first, S_ASSIGN, 0);
+  renewed.first = try made(ref m, first, E_NAME, type);
+  renewed.first!.target = box;
+  renewed.second = object;
+  renewed.op = NONE;
+  return renewed;
+}
+
+function isBox(m: Compiler, type: u64): boolean {
+  for (let entry: TypeList | null = m.boxes; entry !== null; entry = entry.next) {
+    if (entry.type === type) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The value of a literal: a constant, or an object with what it captured.
+function settleLambda(ref m: Compiler, ref n: Node): void throws Limit {
+  const f = calleeOf(n)!;
+  if (f.captures === null) {
+    return;
+  }
+  const type: u64 = try closureType(ref m, ref f);
+  let field: Field | null = typeRecord(m, type).fields;
+  const code = try made(ref m, n, E_CODE, TY_U64);
+  code.target = f;
+  let last: Node | null = try made(ref m, n, S_FIELD, 0);
+  last.first = code;
+  last.target = field;
+  n.kind = E_OBJECT;
+  n.type = type;
+  n.first = last;
+  n.second = null;
+  n.detail = null;
+  n.mark = 0;
+  n.third = null;
+  n.note = 0;
+  n.body = null;
+  n.target = null;
+  n.extra = 0;
+  for (let entry: Capture | null = f.captures; entry !== null; entry = entry.next) {
+    const symbol = entry.symbol;
+    field = entry.field;
+    const held: u64 = field!.type;
+    const value = try made(ref m, n, E_NAME, held);
+    value.target = symbol;
+    try settleName(ref m, ref value, true);
+    const part = try made(ref m, n, S_FIELD, 0);
+    part.first = value;
+    part.target = field;
+    last!.next = part;
+    last = part;
+  }
+}

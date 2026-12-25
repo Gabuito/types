@@ -39,49 +39,50 @@ LC_ALL=C awk '
   { size += length($0) + 1 }
   END { close_one() }' "$out/seed/library.ty" >"$out/seed/library.sizes"
 literal() {
-  printf 'const %s: string = ' "$1"
+  printf 'export const %s: string = ' "$1"
   text "$2"
   printf ';\n'
 }
 # The modules of std, whole: their text is also what guide and the messages show. Those of
 # internal/ are only for the others.
 standard() {
-  printf 'function standardNames(): string[] {\n  return ['
+  printf 'export function standardNames(): string[] {\n  return ['
   for module in std/*.ty std/internal/*.ty; do printf '"%s", ' "${module%.ty}"; done
-  printf '];\n}\nfunction standardTexts(): string[] {\n  return ['
+  printf '];\n}\n\nexport function standardTexts(): string[] {\n  return ['
   for module in std/*.ty std/internal/*.ty; do text "$module"; printf ', '; done
   printf '];\n}\n'
 }
 # "version": "1.2.3" of version.json, which also goes into the executables.
 version=$(sed -n 's/^ *"version": "\([0-9.]*\)".*/\1/p' "$root/version.json")
 IFS=. read -r major minor patch <<<"$version"
-for system in linux windows; do
-  mkdir -p "$out/stages/$system"
-  {
-    cat src/*.ty
-    printf '\n// ================================================================ made by build.sh\n'
-    [ $system = windows ] && echo 'const HOST_WINDOWS: boolean = true;' || echo 'const HOST_WINDOWS: boolean = false;'
-    # The version of the linker in a Windows header has one byte for each number.
-    echo "const COMPILER_VERSION: u64 = $((major % 100 | minor << 8));"
-    printf 'const COMPILER_NAME: string = "%s";\n' "$version"
-    literal GUIDE guide.md
-    literal LIBRARY "$out/seed/library.ty"
-    standard
-    literal LIBRARY_SIZES "$out/seed/library.sizes"
-    literal RUNTIME_LINUX "$out/seed/runtime-linux.bin"
-    literal RUNTIME_WINDOWS "$out/seed/runtime-windows.bin"
-  } >"$out/stages/$system/types.ty"
-done
+# The compiler is a project, with one more module, made here. Without --internal it could not call the
+# system. Both systems have the same modules.
+project="$out/stages/compiler"
+rm -rf "$project"
+mkdir -p "$project"
+cp -r src "$project/"
+sed "s/0\.0\.0/$version/" types.json >"$project/types.json"
+{
+  printf '// Made by compiler/build.sh.\n\n'
+  # The version of the linker in a Windows header has one byte for each number.
+  echo "export const COMPILER_VERSION: u64 = $((major % 100 | minor << 8));"
+  printf 'export const COMPILER_NAME: string = "%s";\n' "$version"
+  literal GUIDE guide.md
+  literal LIBRARY "$out/seed/library.ty"
+  standard
+  literal LIBRARY_SIZES "$out/seed/library.sizes"
+  literal RUNTIME_LINUX "$out/seed/runtime-linux.bin"
+  literal RUNTIME_WINDOWS "$out/seed/runtime-windows.bin"
+} >"$project/src/made.ty"
 
-# The path of the source is part of a binary, so it must be the same everywhere.
-cd "$out/stages/linux"
-"$previous" build types.ty --internal -o ../stage1
-../stage1 build types.ty --internal -o ../stage2
-../stage2 build types.ty --internal -o ../stage3
+# Paths in a binary are written from the folder of the project, so they are the same everywhere.
+cd "$project"
+"$previous" build --internal -o ../stage1
+../stage1 build --internal -o ../stage2
+../stage2 build --internal -o ../stage3
 cmp ../stage2 ../stage3 || { echo "the compiler does not reproduce itself" >&2; exit 1; }
 cp ../stage3 "$out/linux-x64/types"
-cd ../windows
-../stage3 build types.ty --internal --target windows-x64 -o ../types.exe
+../stage3 build --internal --target windows-x64 -o ../types.exe
 
 # The name and the version of the compiler, which Windows shows. The numbers are of its header.
 cd "$out/stages"

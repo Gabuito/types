@@ -1,0 +1,110 @@
+import { close } from "./generic.ty";
+import { COMPILER_NAME, GUIDE, standardNames, standardTexts } from "./made.ty";
+import { usage, wordsAfter } from "./main.ty";
+
+// ---------------------------------------------------------------- guide
+
+// types guide prints the manual of this version, and types guide std/fs what one module exports,
+// as its source says it.
+export function guide(a: ref readonly u8[]): u64 uses io.out, io.err {
+  const words = wordsAfter(a);
+  if (words.length > 1 || (words.length === 1 && words[0].startsWith("-"))) {
+    usage();
+    return 2;
+  }
+  if (words.length === 0) {
+    print(`# Types ${COMPILER_NAME}\n\n${GUIDE.trim()}`);
+    return 0;
+  }
+  const open = standardNames().filter((name) => !name.startsWith("std/internal/"));
+  const which: usize | null = open.includes(words[0]) ? standardNames().indexOf(words[0]) : null;
+  if (which === null) {
+    writeError(`types: there is no module ${words[0]}. The modules are ${open.join(", ")}\n`);
+    return 2;
+  }
+  print(guideOf(words[0], standardTexts()[which].split("\n")));
+  return 0;
+}
+
+// The first comment of the module, and each declaration that it exports with what is written above
+// it. Of a function there is only the signature.
+function guideOf(name: string, lines: string[]): string {
+  const parts: string[] = [`# ${name}`];
+  let notes: string[] = [];
+  let isFirst: boolean = true;
+  for (let i: usize = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith("//")) {
+      notes.push(line.slice(2).trim());
+      continue;
+    }
+    if (isFirst) {
+      parts.push(notes.join(" "));
+      notes = [];
+      isFirst = false;
+    }
+    if (line.startsWith("export ")) {
+      const last: usize = line.startsWith("export function ") ? i : endOfDeclaration(lines, i);
+      const methods = line.startsWith("export interface ")
+        ? methodsOf(line.slice(17).split(" ")[0], lines)
+        : [];
+      const written = lines.slice(i, last + 1).join("\n").slice(7);
+      const code = methods.length > 0 ? `${line.slice(7)}\n${methods.join("\n")}\n}`
+        : last === i && written.endsWith(" {") ? `${written.slice(0, written.length - 2)};`
+        : written;
+      parts.push(notes.length === 0 ? code : `// ${notes.join(" ")}\n${code}`);
+      i = last;
+    }
+    notes = [];
+  }
+  return parts.join("\n\n");
+}
+
+function endOfDeclaration(lines: string[], first: usize): usize {
+  let last: usize = first;
+  if (lines[first].endsWith("{")) {
+    while (lines[last] !== "}") {
+      last++;
+    }
+    return last;
+  }
+  while (!lines[last].endsWith(";") || lines[last].startsWith("    ")) {
+    last++;
+  }
+  return last;
+}
+
+// The methods of a file, or of another thing with an owner, are functions whose first parameter it
+// is: #readerLine(file: ref FileReader) is readLine().
+function methodsOf(resource: string, lines: string[]): string[] {
+  const methods: string[] = [];
+  let notes: string[] = [];
+  for (const line of lines) {
+    if (line.startsWith("//")) {
+      notes.push(line.slice(2).trim());
+      continue;
+    }
+    const open = line.indexOf("(") ?? 0;
+    const owner = `: ref ${resource}`;
+    const at = line.startsWith("function #") ? line.indexOf(owner, open) : null;
+    const first = line.indexOf(",", open) ?? line.length;
+    const close = line.indexOf(")", open) ?? line.length;
+    if (at !== null && at < first && at < close) {
+      const word = line.slice(10, open);
+      const verb = word === "readerLine" ? "readLine" : afterCapital(word);
+      const rest = first < close ? line.slice(first + 2) : line.slice(close);
+      methods.push(`  // ${notes.join(" ")}\n  ${verb}(${rest.slice(0, rest.length - 2)};`);
+    }
+    notes = [];
+  }
+  return methods;
+}
+
+// The word from its first capital on, in lower case: "write" of "writerWrite".
+function afterCapital(word: string): string {
+  let i: usize = 0;
+  while (i < word.length && !(word[i] >= "A" && word[i] <= "Z")) {
+    i++;
+  }
+  return word.slice(i).toLowerCase();
+}

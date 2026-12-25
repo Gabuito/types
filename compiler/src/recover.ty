@@ -1,0 +1,824 @@
+import {
+  checkArgument,
+  checkAs,
+  checkBlock,
+  checkChoice,
+  checkOne,
+  checkWalked,
+  closeNames,
+  hasFields,
+  isValueName,
+  newLocal,
+} from "./check.ty";
+import { isLinear, isLiterals, isManaged, isNullable, newType, typeRecord } from "./compound.ty";
+import {
+  E_BOOLEAN,
+  E_HOLE,
+  E_INDEX,
+  E_LAMBDA,
+  E_LENGTH,
+  E_NAME,
+  FAILED,
+  KEYWORD,
+  KW_CLASS,
+  KW_CONST,
+  KW_EXPORT,
+  KW_FUNCTION,
+  KW_INTERFACE,
+  KW_RAW,
+  K_BAD,
+  K_END,
+  K_NAME,
+  NONE,
+  P_LBRACE,
+  P_RBRACE,
+  P_SEMICOLON,
+  REPAIR_NONE,
+  SY_LOCAL,
+  S_ASSIGN,
+  S_BREAK,
+  S_BROKEN,
+  S_CONTINUE,
+  S_DECLARE,
+  S_EXPRESSION,
+  S_GROUP,
+  S_RETURN,
+  S_THROW,
+  TR_ARRAY,
+  TR_COLLECTION,
+  TR_FUNCTIONAL,
+  TR_INTERFACE,
+  TY_BOOLEAN,
+  TY_MODE,
+  TY_OWN,
+  TY_U64,
+  W_IMPORT,
+  W_TYPE,
+  W_X64,
+} from "./defs.ty";
+import { endJoin, factOf, forget, joinFacts, withFact } from "./facts.ty";
+import { broken, listed } from "./load.ty";
+import { changed, start } from "./main.ty";
+import { Limit, Rejected } from "./memory.ty";
+import { columnOf, fileOf, isModuleWord, plain, wordAt } from "./modules.ty";
+import { Mend, mend } from "./repair.ty";
+import {
+  Call,
+  Case,
+  Compiler,
+  Func,
+  Given,
+  Name,
+  Node,
+  Symbol,
+  TypeList,
+  TypeRecord,
+  blankFactJoin,
+  callOf,
+} from "./shapes.ty";
+import { release } from "./types.ty";
+
+// ================================================================ more than one error
+// After an error, the compiler goes on, to tell all of those that are independent. Rejected ends
+// what is being read or checked: a declaration in the parser, a statement, a condition or an
+// argument in the checker, and a function in the flow analysis. Whoever catches it keeps the error
+// and marks as broken what the rest of the program could no longer know: variables, types,
+// functions and names. Any use of those ends in the same way, but without an error of its own.
+
+// An error that waits to be told. The fields are those of Compiler.
+export interface Rejection {
+  readonly code: u64;
+  readonly at: u64;
+  readonly message: u64[];
+  readonly arguments: u64[];
+  readonly relatedAt: u64;
+  readonly relatedToo: u64;
+  readonly relatedName: u64;
+  readonly related: u64;
+  readonly repair: u64;
+  readonly repairRemove: u64;
+  readonly repairAt: u64;
+  readonly repairName: u64;
+  readonly path: u64[];
+  readonly mend: Mend | null;
+  readonly repairFunction: Func | null;
+  readonly listed: Case | null;
+  readonly func: Func | null;
+  readonly blamed: u64;
+}
+
+export const MOST_REJECTIONS: usize = 100;
+export const CERTAIN: u64 = 1; // third argument of T0505: whatever the rest throws, this is wrong
+
+// Ends what is being done because of an error that was already told.
+export function dismiss(ref m: Compiler): void throws Rejected {
+  m.silent = true;
+  throw new Rejected();
+}
+
+// After Rejected: keeps the error, unless it only comes from another one.
+export function keepRejection(ref m: Compiler): void {
+  m.failed = true;
+  const code: u64 = m.rejectCode;
+  const at: u64 = m.rejectAt;
+  if (!m.silent) {
+    m.rejections.push({
+      code,
+      at,
+      message: m.message.slice(0, usize(m.messageLength)),
+      arguments: m.arguments.slice(0),
+      relatedAt: m.relatedAt,
+      relatedToo: m.relatedToo,
+      relatedName: m.relatedName,
+      related: m.related,
+      repair: m.repair,
+      repairRemove: m.repairRemove,
+      repairAt: m.repairAt,
+      repairName: m.repairName,
+      path: m.path,
+      mend: m.mend,
+      repairFunction: m.repairFunction,
+      listed: m.listed,
+      func: m.func,
+      blamed: m.blamed,
+    });
+  } else {
+    m.silenced += 1;
+  }
+  m.silent = false;
+  m.messageLength = 0;
+  m.relatedAt = 0;
+  m.relatedToo = 0;
+  m.relatedName = 0;
+  m.related = 0;
+  m.repair = REPAIR_NONE;
+  m.repairRemove = 0;
+  m.repairAt = 0;
+  m.repairName = 0;
+  m.path = [];
+  m.mend = null;
+  m.repairFunction = null;
+  m.listed = null;
+  m.blamed = 0;
+}
+
+// The error becomes the one that report tells.
+export function takeRejection(ref m: Compiler, ref one: Rejection): void {
+  m.rejectCode = one.code;
+  m.rejectAt = one.at;
+  m.messageLength = u64(one.message.length);
+  for (let i: usize = 0; i < one.message.length; i++) {
+    m.message[i] = one.message[i];
+  }
+  for (let i: usize = 0; i < one.arguments.length; i++) {
+    m.arguments[i] = one.arguments[i];
+  }
+  m.relatedAt = one.relatedAt;
+  m.relatedToo = one.relatedToo;
+  m.relatedName = one.relatedName;
+  m.related = one.related;
+  m.repair = one.repair;
+  m.repairRemove = one.repairRemove;
+  m.repairAt = one.repairAt;
+  m.repairName = one.repairName;
+  m.path = one.path;
+  m.mend = one.mend;
+  m.repairFunction = one.repairFunction;
+  m.listed = one.listed;
+  m.func = one.func;
+}
+
+// Those to be told: each one once, in order, without those of what was made from a generic function
+// that has errors itself.
+export function independent(m: Compiler): Rejection[] {
+  const all = m.rejections.every((one) => isEcho(m, one)); // should not happen: a program is never refused in silence
+  const list: Rejection[] = [];
+  for (const one of m.rejections.slice(0).sort((a, b) =>
+    a.at === b.at ? compare(a.code, b.code) : compare(a.at, b.at)
+  )) {
+    const before = list.length === 0 ? null : list[list.length - 1];
+    if (
+      (before === null || before.at !== one.at || before.code !== one.code)
+      && (all || !isEcho(m, one))
+    ) {
+      list.push(one);
+    }
+  }
+  return list;
+}
+
+function isEcho(m: Compiler, one: Rejection): boolean {
+  let f: Func | null = one.func;
+  while (f !== null && f.parent !== null) {
+    f = f.parent;
+  }
+  const generic = f === null ? null : f.template;
+  if (one.blamed !== 0 && isSuspect(m, one.blamed, fileOf(one.at))) {
+    return true;
+  }
+  // what seems not to be thrown may be, by a function with an error
+  return (generic !== null && generic.failed)
+    || (one.code === 505 && one.arguments[2] !== CERTAIN && (m.vague || (f !== null && f.unsure)));
+}
+
+// ---------------------------------------------------------------- names
+
+// Nothing will be told about this name in this file: something that failed may declare it.
+export function suspect(ref m: Compiler, name: u64, file: u64): void {
+  m.suspects.add(file << 32 | plain(m, name));
+}
+
+export function isSuspect(m: Compiler, name: u64, file: u64): boolean {
+  const base: u64 = plain(m, name);
+  return m.suspects.has(file << 32 | base)
+    || (base !== name && m.suspects.has(m.names[name].module << 32 | base)); // of the file that declares it
+}
+
+// The same in any file, for the name of an error in a case.
+export function isSuspectError(m: Compiler, base: u64): boolean {
+  for (let file: u64 = 0; file < u64(m.modules.length); file++) {
+    if (m.suspects.has(file << 32 | base)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The program uses, at this position, a name that nothing declares. It is told only once in each
+// file.
+export function undeclared(ref m: Compiler, name: u64, at: u64): void throws Rejected {
+  if (isSuspect(m, name, fileOf(at)) || m.modules[fileOf(at)].broken !== 0) {
+    try dismiss(ref m);
+  }
+  suspectUnknown(ref m, name, fileOf(at));
+}
+
+// Nothing declares this name, so nothing else is told about it. The predefined function with the
+// same name, as in `x: print`, is still what it is.
+export function suspectUnknown(ref m: Compiler, name: u64, file: u64): void {
+  if (!isValueName(plain(m, name))) {
+    suspect(ref m, name, file);
+  }
+}
+
+// A text or comment that does not end took the rest of the file, from before this token on.
+export function isPastBreak(m: Compiler): boolean {
+  const broken: u64 = m.modules[m.module].broken;
+  return broken !== 0 && m.tokens[m.token].at >= broken;
+}
+
+// The declaration at this position is what makes some of its uses wrong. It is told only once.
+export function tellOnce(ref m: Compiler, at: u64): void throws Rejected {
+  if (m.told.has(at)) {
+    try dismiss(ref m);
+  }
+  m.told.add(at);
+}
+
+// ---------------------------------------------------------------- parser
+
+// After an error while reading what starts at this token: keeps it, unless the lexer told one there.
+function keepParsed(ref m: Compiler, start: u64): void {
+  for (let token: u64 = start; token <= m.token && m.tokens[token].kind !== K_END; token += 1) {
+    m.silent = m.silent || m.tokens[token].kind === K_BAD;
+  }
+  m.silent = m.silent || isPastBreak(m);
+  for (
+    let token: u64 = start;
+    m.tokens[token].kind === K_NAME || m.tokens[token].kind > KEYWORD;
+    token += 1
+  ) {
+    if (m.tokens[token].value === m.blamed && !isSuspect(m, m.blamed, m.module)) { // this is the error of the declaration itself
+      m.blamed = 0;
+    }
+  }
+  keepRejection(ref m);
+}
+
+// After an error in the declaration or import that starts at this token: goes to the next.
+export function skipDeclaration(ref m: Compiler, start: u64): void {
+  keepParsed(ref m, start);
+  m.modules[m.module].isPartial = true;
+  release(ref m, null);
+  m.locals = null;
+  m.depth = 0;
+  m.height = 0;
+  m.half = false;
+  m.skipped = false;
+  const here: u64 = m.token;
+  let heading: boolean = true; // the names before its first symbol are of what it declares
+  let link: boolean = isModuleWord(m, start, W_IMPORT);
+  let depth: u64 = 0;
+  let token: u64 = start;
+  while (
+    m.tokens[token].kind !== K_END
+    && (token === start || token < here || !startsAnother(m, token, depth))
+  ) {
+    const kind: u64 = m.tokens[token].kind;
+    if (kind === P_LBRACE) {
+      depth++;
+    } else if (kind === P_RBRACE && depth > 0) {
+      depth--;
+      link = false;
+    }
+    if (kind === K_NAME) {
+      const before: u64 = m.tokens[token - 1].kind;
+      const name: u64 = m.tokens[token].value;
+      if (
+        heading
+        || link
+        || before === KW_FUNCTION
+        || before === KW_INTERFACE
+        || before === KW_CLASS
+        || wordAt(m, token - 1) === W_TYPE
+        || (before === KW_CONST && (depth === 0 || columnOf(m.tokens[token - 1].at) === 1))
+      ) {
+        suspect(ref m, name, m.module);
+      }
+    } else if (kind < KEYWORD) {
+      heading = false;
+    }
+    token += 1;
+  }
+  m.token = token;
+}
+
+// The next declaration starts here: outside of any brace or, if one is missing, at the start of a
+// line, where only declarations are.
+export function startsAnother(m: Compiler, token: u64, depth: u64): boolean {
+  const kind: u64 = m.tokens[token].kind;
+  const before: u64 = m.tokens[token - 1].kind;
+  const isType: boolean = m.tokens[token + 1].kind === K_NAME && wordAt(m, token) === W_TYPE;
+  const starts: boolean =
+    kind === KW_EXPORT
+    || kind === KW_FUNCTION
+    || kind === KW_CLASS
+    || kind === KW_INTERFACE
+    || kind === KW_RAW
+    || kind === KW_CONST
+    || isType
+    || isModuleWord(m, token, W_IMPORT);
+  if (!starts || before === KW_EXPORT) {
+    return false;
+  }
+  const alone: boolean = columnOf(m.tokens[token].at) === 1;
+  return depth === 0
+    ? alone || before === P_RBRACE || before === P_SEMICOLON
+    : alone && kind !== KW_CONST;
+}
+
+// At the start of a line, only a declaration begins like this. If some brace is still open, the
+// program has an error before it.
+export function startsAlone(m: Compiler, token: u64): boolean {
+  const kind: u64 = m.tokens[token].kind;
+  return columnOf(m.tokens[token].at) === 1
+    && (
+      kind === KW_EXPORT
+      || kind === KW_FUNCTION
+      || kind === KW_CLASS
+      || kind === KW_INTERFACE
+      || (
+        m.tokens[token + 1].kind === K_NAME && (kind === KW_RAW || isModuleWord(m, token, W_TYPE))
+      )
+      || (m.tokens[token + 1].kind === P_LBRACE && isModuleWord(m, token, W_IMPORT))
+    );
+}
+
+// The word at this token is the type of a declaration, or the x64 of a function, and not its name.
+function opensDeclaration(m: Compiler, token: u64): boolean {
+  const before: u64 = m.tokens[token - 1].kind;
+  const names: boolean =
+    before === K_NAME
+    || before === KW_CONST
+    || before === KW_FUNCTION
+    || before === KW_CLASS
+    || before === KW_INTERFACE;
+  return !names && (wordAt(m, token) === W_X64 || wordAt(m, token) === W_TYPE);
+}
+
+// What the declaration that starts at this token leaves behind. A function whose header was read
+// can still be called, and the other names mean nothing any more. Last is the function before it.
+export function breakDeclaration(ref m: Compiler, start: u64, ref last: Func | null): void {
+  const f = m.lastFunction;
+  if (f !== last && f !== null && f.token !== 0 && !f.isRaw) {
+    f.failed = true;
+    f.body = null;
+    m.suspects.delete(m.module << 32 | plain(m, f.name));
+    return;
+  }
+  if (f !== last) { // only the header, or part of it
+    if (last === null) {
+      m.functions = null;
+    } else {
+      last.next = null;
+    }
+    m.lastFunction = last;
+  }
+  let token: u64 = start;
+  while (token < m.token && (m.tokens[token].kind !== K_NAME || opensDeclaration(m, token))) {
+    token += 1;
+  }
+  if (token === m.token) {
+    return;
+  }
+  const name: u64 = m.tokens[token].value;
+  const entry = m.names[name];
+  const symbol = entry.symbol;
+  if (symbol === null || symbol.at !== m.tokens[token].at) { // another one has the name
+    return;
+  }
+  entry.symbol = null;
+  entry.declared = 0;
+  if (entry.type !== 0 && isManaged(entry.type) && !isNullable(entry.type)) {
+    const record = typeRecord(m, entry.type);
+    if (record.name === name) {
+      breakType(ref m, ref record);
+    }
+  }
+}
+
+// After an error in the declaration of a type that was read because of an earlier use: its name
+// stands for a type that nobody knows.
+export function failDeclaration(ref m: Compiler, ref entry: Name, start: u64): void throws Limit {
+  keepParsed(ref m, start);
+  if (entry.type === 0) {
+    entry.type = try newType(ref m, TR_INTERFACE);
+    const record = typeRecord(m, entry.type);
+    record.name = m.tokens[start].value;
+    record.at = m.tokens[start].at;
+  }
+  if (isManaged(entry.type) && !isNullable(entry.type)) {
+    const record = typeRecord(m, entry.type);
+    breakType(ref m, ref record);
+  }
+  entry.declared = FAILED;
+}
+
+export function breakType(ref m: Compiler, ref record: TypeRecord): void {
+  record.broken = true;
+  record.declared = true;
+  m.failed = true;
+}
+
+// The type has a part that nobody knows.
+export function isBroken(m: Compiler, type: u64): boolean {
+  if (!m.failed || isLinear(type) || !isManaged(type)) {
+    return false;
+  }
+  const record = typeRecord(m, type);
+  if (record.broken) {
+    return true;
+  }
+  if (record.kind === TR_ARRAY || record.kind === TR_COLLECTION) {
+    return isBroken(m, record.element) || (record.values !== 0 && isBroken(m, record.values));
+  }
+  for (let link: TypeList | null = record.arguments; link !== null; link = link.next) {
+    if (isBroken(m, link.type)) {
+      return true;
+    }
+  }
+  const f = record.func;
+  if (record.kind === TR_FUNCTIONAL && f !== null) {
+    for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+      if (isBroken(m, parameter.type)) {
+        return true;
+      }
+    }
+    return f.result !== NONE && isBroken(m, f.result);
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- checker
+
+// What a failure inside this function hides from the others.
+export function breakFunction(ref m: Compiler): void {
+  for (let f: Func | null = m.func; f !== null; f = f.parent) {
+    f.failed = true;
+  }
+}
+
+// The facts about these variables depend on what failed, so nothing more is told about them.
+// Without all, only those that a statement can alter or consume.
+function breakVariables(ref m: Compiler, first: Node | null, all: boolean): void {
+  for (let n: Node | null = first; n !== null; n = n.next) {
+    if (n.kind === E_HOLE) { // leads back to the statement
+      continue;
+    }
+    if (n.kind === E_NAME && n.value !== 0) {
+      const symbol = m.names[n.value].local;
+      if (
+        symbol !== null
+        && symbol.kind === SY_LOCAL
+        && ((symbol.type & TY_MODE) === TY_OWN || (all && changesFacts(m, symbol.type)))
+      ) {
+        symbol.broken = true;
+      }
+    } else if (n.kind === S_ASSIGN && n.first !== null) {
+      breakBase(ref m, n.first);
+    } else if (n.mark !== 0 && n.kind === S_EXPRESSION && n.first !== null) { // ref
+      breakBase(ref m, n.first);
+    }
+    const base = n.first;
+    const reads: boolean =
+      (n.kind === E_INDEX || n.kind === E_LENGTH) && base !== null && base.kind === E_NAME;
+    if (!reads || all) { // a[i] and a.length do not consume an own a
+      breakVariables(ref m, base, all);
+    }
+    breakVariables(ref m, n.second, all);
+    breakVariables(ref m, n.third, all);
+    breakVariables(ref m, n.body, all);
+  }
+}
+
+function breakBase(ref m: Compiler, place: Node | null): void {
+  let base: Node | null = place;
+  while (base !== null && base.kind !== E_NAME) {
+    base = base.first;
+  }
+  if (base !== null && base.value !== 0) {
+    const symbol = m.names[base.value].local;
+    if (symbol !== null && !isLinear(symbol.type) && changesFacts(m, symbol.type)) {
+      symbol.broken = true;
+    }
+  }
+}
+
+function changesFacts(m: Compiler, type: u64): boolean {
+  return isLinear(type)
+    || isNullable(type)
+    || (isManaged(type) && (hasFields(m, type) || isLiterals(m, type)));
+}
+
+export const ATTEMPT_STATEMENT: u64 = 0;
+export const ATTEMPT_VALUE: u64 = 1;
+export const ATTEMPT_WALKED: u64 = 2; // what comes after of
+export const ATTEMPT_CHOICE: u64 = 3; // and after switch
+export const ATTEMPT_ARGUMENT: u64 = 4;
+
+// Checks a statement, or a value of a type, and goes on after an error. False if there was one.
+export function attempt(ref m: Compiler, ref n: Node, what: u64, type: u64): boolean throws Limit {
+  const f = m.func;
+  const scope = m.scope;
+  const mark = m.scopeMark;
+  const count: u64 = m.factCount;
+  const facts = m.facts;
+  const alive: boolean = m.alive;
+  const weight: u64 = m.weight;
+  const inTry: u64 = m.inTry;
+  const inLoop: u64 = m.inLoop;
+  const inSwitch: u64 = m.inSwitch;
+  const inChecked: boolean = m.inChecked;
+  const block: u64 = m.block;
+  const thrown = m.thrown;
+  const breaks = m.breakFacts;
+  const continues = m.continueFacts;
+  const relax: u64 = m.relax;
+  const entry = m.relaxEntry;
+  const hole: u64 = m.hole;
+  const allowed = m.allowed;
+  const before = m.presumed; // of the statement around this one
+  if (what === ATTEMPT_STATEMENT) {
+    m.presumed = null;
+  }
+  try {
+    if (what === ATTEMPT_STATEMENT) {
+      try checkOne(ref m, ref n);
+    } else if (what === ATTEMPT_VALUE) {
+      try checkAs(ref m, ref n, type);
+    } else if (what === ATTEMPT_WALKED) {
+      try checkWalked(ref m, ref n);
+    } else if (what === ATTEMPT_CHOICE) {
+      try checkChoice(ref m, ref n);
+    } else {
+      const callee: u64 = m.receiver;
+      try checkArgument(ref m, ref n, type, callee);
+    }
+    if (what === ATTEMPT_STATEMENT) {
+      m.presumed = before;
+    }
+    return true;
+  } catch (e) {
+    switch (e.kind) {
+      case "Limit":
+        throw new Limit();
+      case "Rejected":
+        break;
+    }
+  }
+  keepRejection(ref m);
+  breakFunction(ref m);
+  m.func = f;
+  closeNames(ref m, scope);
+  m.scopeMark = mark;
+  m.factCount = count;
+  const presumed = m.presumed;
+  m.facts = presumed === null ? facts : try withFact(ref m, facts, factOf(m, presumed)); // to tell it once
+  m.yes = m.facts;
+  m.no = m.facts;
+  if (what === ATTEMPT_STATEMENT) {
+    m.presumed = before;
+  }
+  m.alive = alive;
+  m.weight = weight;
+  m.inTry = inTry;
+  m.inLoop = inLoop;
+  m.inSwitch = inSwitch;
+  m.inChecked = inChecked;
+  m.block = block;
+  m.thrown = thrown;
+  m.breakFacts = breaks;
+  m.continueFacts = continues;
+  m.relax = relax;
+  m.relaxEntry = entry;
+  m.hole = hole;
+  m.allowed = allowed;
+  if (m.complete === 2) { // in the middle of the fields of a type
+    m.complete = 1;
+    m.limits = null;
+  }
+  return false;
+}
+
+// After a statement failed: declares its variables, whose types nobody knows.
+export function breakStatement(ref m: Compiler, ref n: Node): void throws Limit {
+  if (n.kind === S_DECLARE) {
+    breakVariables(ref m, n.first, false);
+    try declareBroken(ref m, ref n);
+  } else if (n.kind === S_GROUP) {
+    for (let one: Node | null = n.first; one !== null; one = one.next) {
+      breakVariables(ref m, one.first, false);
+      try declareBroken(ref m, ref one);
+    }
+  } else {
+    const next = n.next;
+    n.next = null;
+    breakVariables(ref m, n, false);
+    n.next = next;
+    m.alive = m.alive && n.kind !== S_RETURN && n.kind !== S_THROW;
+  }
+  n.flag = n.kind === S_BREAK || n.kind === S_CONTINUE || leaves(n) ? 1 : 0;
+  n.kind = S_BROKEN;
+  dropParts(ref n);
+}
+
+// What was checked in part cannot be looked into.
+function dropParts(ref n: Node): void {
+  n.first = null;
+  n.second = null;
+  n.third = null;
+  n.body = null;
+  n.detail = null;
+}
+
+// Some path in the statement ends the function.
+function leaves(n: Node): boolean {
+  if (n.kind === S_RETURN || n.kind === S_THROW) {
+    return true;
+  }
+  const parts = [n.first, n.second, n.third, n.body];
+  return n.kind !== E_LAMBDA
+    && n.kind !== E_HOLE
+    && parts.some((part) => {
+      for (let one: Node | null = part; one !== null; one = one.next) {
+        if (leaves(one)) {
+          return true;
+        }
+      }
+      return false;
+    });
+}
+
+// After an error in a condition, or in what a switch or loop goes over: nobody knows its value,
+// nor what it tells about the variables in it.
+export function breakValue(ref m: Compiler, ref n: Node): void throws Limit {
+  const next = n.next;
+  n.next = null;
+  breakVariables(ref m, n, m.presumed === null);
+  n.next = next;
+  n.kind = E_BOOLEAN;
+  n.value = NONE;
+  n.note = NONE;
+  dropParts(ref n);
+  n.type = TY_BOOLEAN;
+}
+
+// for (const x of ...) without knowing what x is.
+export function breakEach(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  const scope = m.scope;
+  const mark = m.scopeMark;
+  const count: u64 = m.factCount;
+  const breaks = m.breakFacts;
+  const continues = m.continueFacts;
+  const inSwitch: u64 = m.inSwitch;
+  const exit = blankFactJoin();
+  const body = n.body!;
+  m.scopeMark = scope;
+  for (const name of [n.value, n.mark]) {
+    if (name !== 0) {
+      const symbol = try newLocal(ref m, name, TY_U64);
+      symbol.broken = true;
+    }
+  }
+  try forget(ref m, body);
+  try joinFacts(ref m, ref exit);
+  m.inLoop += 1;
+  m.inSwitch = 0;
+  m.breakFacts = exit;
+  m.continueFacts = blankFactJoin();
+  try checkBlock(ref m, ref body);
+  m.breakFacts = breaks;
+  m.continueFacts = continues;
+  m.inSwitch = inSwitch;
+  m.inLoop -= 1;
+  endJoin(ref m, exit);
+  m.factCount = count;
+  m.scopeMark = mark;
+  closeNames(ref m, scope);
+}
+
+// switch (...) without knowing of what: only the bodies are checked.
+export function breakSwitch(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  const breaks = m.breakFacts;
+  const join = blankFactJoin();
+  const alive: boolean = m.alive;
+  const facts = m.facts;
+  m.breakFacts = join;
+  m.inSwitch += 1;
+  for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
+    const body = clause.second!;
+    m.alive = alive;
+    m.facts = facts;
+    try checkBlock(ref m, ref body);
+    try joinFacts(ref m, ref join);
+  }
+  const otherwise = n.third;
+  if (otherwise !== null) {
+    m.alive = alive;
+    m.facts = facts;
+    try checkBlock(ref m, ref otherwise);
+    try joinFacts(ref m, ref join);
+  }
+  m.inSwitch -= 1;
+  m.breakFacts = breaks;
+  endJoin(ref m, join);
+}
+
+function declareBroken(ref m: Compiler, ref n: Node): void throws Limit {
+  const written: u64 = n.note;
+  const known: boolean =
+    written !== NONE && !isLinear(written) && !isBroken(m, written) && !changesFacts(m, written);
+  const mark = m.scopeMark;
+  const other = n.value === 0 ? null : m.names[n.value].local;
+  if (other !== null && other.order > (mark === null ? 0 : mark.order)) { // the second one with this name
+    other.broken = true;
+    return;
+  }
+  const symbol = try newLocal(ref m, n.value, known ? written : TY_U64);
+  symbol.at = n.at;
+  symbol.constant = known ? n.flag : 0;
+  symbol.marks = n.mark;
+  symbol.broken = !known;
+  symbol.bit = NONE; // the flow analysis does not see its declaration
+  n.target = symbol;
+}
+
+// ---------------------------------------------------------------- flow
+
+// Functions that call one that failed: what they throw and use may be more than what is known.
+export function spreadFailure(ref m: Compiler): void {
+  let changed: boolean = true;
+  while (changed) {
+    changed = false;
+    for (let f: Func | null = m.functions; f !== null; f = f.next) {
+      for (let call: Call | null = f.calls; call !== null && !f.unsure; call = call.next) {
+        if (mayCallDoMore(m, call)) {
+          f.unsure = true;
+          changed = true;
+        }
+      }
+    }
+  }
+}
+
+// The function may throw what is not known. One with throws only throws what it declares.
+function mayDoMore(m: Compiler, f: Func | null): boolean {
+  const source = f !== null && f.template !== null ? f.template : f;
+  return source !== null
+    && (source.vague || (!source.hasThrows && (source.failed || source.unsure)));
+}
+
+// The same for a call, which can pass on what the functions given to it do.
+function mayCallDoMore(m: Compiler, call: Call): boolean {
+  for (let given: Given | null = call.given; given !== null; given = given.next) {
+    if (mayDoMore(m, given.func)) {
+      return true;
+    }
+  }
+  return mayDoMore(m, call.func);
+}
+
+export function isUnsure(m: Compiler, call: Node): boolean {
+  const entry = callOf(call);
+  return m.failed && (m.vague || (entry !== null && mayCallDoMore(m, entry)));
+}

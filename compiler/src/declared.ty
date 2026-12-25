@@ -1,0 +1,690 @@
+import {
+  KW_CLASS,
+  KW_CONST,
+  KW_EXPORT,
+  KW_FUNCTION,
+  KW_INTERFACE,
+  KW_RAW,
+  K_END,
+  K_NAME,
+  K_STRING,
+  LAST_ERROR,
+  P_ASSIGN,
+  P_COLON,
+  P_COMMA,
+  P_DOT,
+  P_LBRACE,
+  P_LPAREN,
+  P_RBRACE,
+  P_RPAREN,
+  P_SEMICOLON,
+  USES_ERR,
+  USES_OUT,
+  WORDS,
+  W_IMPORT,
+  W_TEST,
+  W_TYPE,
+} from "./defs.ty";
+import {
+  Loaded,
+  Loading,
+  blankLoading,
+  byteOf,
+  follow,
+  loadProgram,
+  standardLink,
+} from "./load.ty";
+import { standardNames } from "./made.ty";
+import {
+  REPORT_SIZE,
+  Reading,
+  compile,
+  isDoubtful,
+  layText,
+  loadProject,
+  nextError,
+  reportLimit,
+  reserve,
+  roomFor,
+  say,
+  sayPart,
+  sayReport,
+  sayKnown,
+  saySignature,
+  spaced,
+  withoutLines,
+} from "./main.ty";
+import { Limit } from "./memory.ty";
+import { putText } from "./image.ty";
+import { countTokens, internWords, lex } from "./lexer.ty";
+import {
+  Module,
+  afterLink,
+  blankModule,
+  columnOf,
+  fileOf,
+  isModuleWord,
+  lineOf,
+  linkToken,
+  startsLink,
+  wordAt,
+} from "./modules.ty";
+import {
+  independent,
+  keepRejection,
+  startsAlone,
+  startsAnother,
+  takeRejection,
+} from "./recover.ty";
+import { Compiler, Func, blankCompiler } from "./shapes.ty";
+import { onWindows, pieceOf } from "./system.ty";
+import { startsDeclaration } from "./types.ty";
+
+// ================================================================ declarations of a program
+// What `types query` and `types edit` know about a program, even if it has errors. Each file is cut
+// into its declarations, so whatever is between two of them is part of the first one.
+
+export type Kind = "function" | "type" | "error" | "constant" | "test" | "other";
+
+export interface Declaration {
+  readonly kind: Kind;
+  readonly name: string; // "" if it could not be read
+  readonly file: string; // as the messages show it
+  readonly place: string; // the path that reads it
+  readonly isStandard: boolean;
+  readonly from: usize; // in its source, with the comments above it
+  readonly to: usize; // and those at the end of its last line
+  readonly text: string;
+  readonly at: string; // path:line:column, without the comments
+  readonly first: u64; // its tokens, and that of its name
+  readonly token: u64;
+  readonly last: u64;
+}
+
+// One that was asked for.
+export interface Known {
+  readonly declaration: Declaration;
+  readonly signature: string;
+  readonly throws: string[];
+  readonly uses: string[];
+  readonly calledBy: Use[];
+  readonly calls: Use[];
+}
+
+// unknown: an error hides whether it is one of the others.
+export type How = "call" | "value" | "unknown";
+
+export interface Use {
+  readonly name: string;
+  readonly test: boolean;
+  readonly at: string; // of the use, or of the declaration of what is called
+  readonly how: How;
+}
+
+// An error, and what tells it apart from the others, whatever moves around it.
+export interface Trouble {
+  readonly key: string;
+  readonly text: string; // the whole message, or its JSON
+  readonly owner: Declaration | null; // null if it is in none
+}
+
+export interface Examined {
+  readonly declarations: Declaration[];
+  readonly known: Known[];
+  readonly troubles: Trouble[];
+  readonly sources: Map<string, string>; // by place, without those of std
+  readonly incomplete: string[]; // files that could not be read to the end
+}
+
+// The program of the command, with these texts in place of those of its files, or only the library.
+// Null if there is nothing to know, after telling why.
+export function examine(
+  ref reading: Reading,
+  edited: Map<string, string>,
+  onlyStandard: boolean,
+  wanted: (one: Declaration) => boolean,
+): Examined | null throws OutOfMemory | ReadFailed | Limit uses io.out, io.err, fs.read {
+  const m = blankCompiler();
+  const loading = onlyStandard ? try loadStandard()
+    : reading.hasFile ? try loadProgram(reading.path, edited, onWindows())
+    : try loadProject(ref m, true, reading.json, edited, onWindows(), "");
+  if (loading === null) {
+    return null;
+  }
+  const files = loading.files;
+  m.files = onlyStandard || reading.hasFile ? u64(files.length) : m.files;
+  m.needsMain = !onlyStandard;
+  m.internal = reading.internal;
+  m.tracing = true;
+  const s: own u8[] = try layText(ref m, files);
+  const c: own u8[] = try alloc<u8>(roomFor(ref m, s));
+  try {
+    try compile(ref m, ref s, ref c);
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        keepRejection(ref m);
+        break;
+      case "Limit":
+        if (!m.failed) {
+          reportLimit(m.limit);
+          return null;
+        }
+        break;
+    }
+  }
+  free(c);
+  const declarations: Declaration[] = [];
+  const sources = new Map<string, string>();
+  const incomplete: string[] = [];
+  const unread = loading.unread;
+  if (unread !== null) {
+    incomplete.push(unread);
+  }
+  for (let i: usize = 0; i < usize(m.files); i++) {
+    const file = files[i];
+    const place = reading.hasFile && i === 0 ? reading.path : file.place;
+    const module = m.modules[i];
+    declarationsIn(ref m, s, module, file, place, ref declarations);
+    if (!file.isStandard) {
+      sources.set(place, file.source);
+    }
+    if (module.broken !== 0 || module.isPartial) {
+      incomplete.push(file.path);
+    }
+  }
+  const asked = declarations.filter((one) => wanted(one));
+  const known = asked.length === 0 ? [] : try describe(ref m, s, declarations, asked);
+  const troubles = try troublesOf(ref m, s, declarations, reading.json);
+  return { declarations, known, troubles, sources, incomplete };
+}
+
+// Every module of the library that a program can import.
+function loadStandard(): Loading throws ReadFailed | Limit uses fs.read {
+  const loading = blankLoading(null, new Map<string, string>(), onWindows());
+  for (const name of standardNames()) {
+    if (!name.startsWith("std/internal/")) {
+      standardLink(ref loading, name, false);
+    }
+  }
+  try follow(ref loading, 0);
+  return loading;
+}
+
+// ---------------------------------------------------------------- where each one is
+
+function declarationsIn(
+  ref m: Compiler,
+  s: ref readonly u8[],
+  module: Module,
+  file: Loaded,
+  place: string,
+  ref found: Declaration[],
+): void {
+  let depth: u64 = 0;
+  let before: u64 = P_SEMICOLON;
+  let first: u64 = 0; // of the declaration that is open
+  let end: usize = 0; // of what comes before it
+  let token: u64 = module.first;
+  while (true) {
+    const isLast: boolean = token >= module.last || m.tokens[token].kind === K_END;
+    if (!isLast && depth !== 0 && startsAlone(m, token)) {
+      depth = 0;
+      before = P_SEMICOLON;
+    }
+    const isLink: boolean =
+      !isLast && depth === 0 && startsDeclaration(before) && startsLink(m, token);
+    const starts: boolean =
+      isLast
+      || isLink
+      || token === module.first
+      || (before !== KW_EXPORT && startsAnother(m, token, depth))
+      || (
+        depth === 0
+        && startsDeclaration(before)
+        && wordAt(m, token) === W_TEST
+        && m.tokens[token + 1].kind === P_LPAREN
+      );
+    if (starts && first !== 0) {
+      const one = declarationAt(ref m, s, module, file, place, first, token, end);
+      found.push(one);
+      end = one.to;
+      first = 0;
+    }
+    if (isLast) {
+      return;
+    }
+    if (isLink) {
+      token = afterLink(m, token);
+      end = endOfLine(file.source, endIn(m, module, file.source, token - 1));
+      before = P_SEMICOLON;
+      continue;
+    }
+    if (starts) {
+      depth = 0;
+      first = token;
+    }
+    const kind: u64 = m.tokens[token].kind;
+    if (kind === P_LBRACE) {
+      depth++;
+    } else if (kind === P_RBRACE && depth > 0) {
+      depth--;
+    }
+    before = kind;
+    token += 1;
+  }
+}
+
+// Without the spaces at the end of a text that is not closed.
+function endIn(m: Compiler, module: Module, source: string, token: u64): usize {
+  const from = usize(m.tokens[token].pos - module.start);
+  let end = from + usize(m.tokens[token].len);
+  while (end > from && source[end - 1] <= 32) {
+    end--;
+  }
+  return end;
+}
+
+function declarationAt(
+  ref m: Compiler,
+  s: ref readonly u8[],
+  module: Module,
+  file: Loaded,
+  place: string,
+  first: u64,
+  last: u64,
+  end: usize,
+): Declaration {
+  let token: u64 = first;
+  if (m.tokens[token].kind === KW_EXPORT) {
+    token += 1;
+  }
+  if (m.tokens[token].kind === KW_RAW) {
+    token += 2;
+  }
+  const what: u64 = m.tokens[token].kind;
+  const isTest: boolean = wordAt(m, token) === W_TEST && m.tokens[token + 1].kind === P_LPAREN;
+  const named: u64 = isTest ? token + 2 : token + 1;
+  const entry = m.tokens[named];
+  const isNamed: boolean = named < last && entry.kind === (isTest ? K_STRING : K_NAME);
+  const from = commentsAbove(file.source, end, usize(m.tokens[first].pos - module.start));
+  const to = endOfLine(file.source, endIn(m, module, file.source, last - 1));
+  return {
+    kind: isTest ? "test"
+      : what === KW_FUNCTION ? "function"
+      : what === KW_INTERFACE || wordAt(m, token) === W_TYPE ? "type"
+      : what === KW_CLASS ? "error"
+      : what === KW_CONST ? "constant"
+      : "other",
+    name: !isNamed ? ""
+      : isTest ? pieceOf(s, entry.value, entry.f64)
+      : pieceOf(s, entry.pos, entry.len),
+    file: file.path,
+    place,
+    isStandard: file.isStandard,
+    from,
+    to,
+    text: file.source.slice(from, to),
+    at: placeText(m, s, m.tokens[first].at),
+    first,
+    token: named,
+    last,
+  };
+}
+
+// The place of the first comment right above the text that starts at `to`, without an empty line
+// between them, or that place.
+function commentsAbove(source: string, from: usize, to: usize): usize {
+  let first: usize = to;
+  let lines: usize = 2; // ended since the last comment
+  let at: usize = from;
+  while (at < to) {
+    if (source[at] === 47) {
+      first = lines > 1 ? at : first;
+      lines = 0;
+      at = Math.min(afterComment(source, at), to);
+    } else {
+      lines += source[at] === 10 ? 1 : 0;
+      at++;
+    }
+  }
+  return lines > 1 ? to : first;
+}
+
+function afterComment(source: string, at: usize): usize {
+  if (byteOf(source, at + 1) === 47) {
+    const end = source.indexOf("\n", at) ?? source.length;
+    return source[end - 1] === 13 ? end - 1 : end;
+  }
+  const close = source.indexOf("*/", at + 2);
+  return close === null ? source.length : close + 2;
+}
+
+// After the comments that come from this place to the end of the line, if there is nothing else.
+function endOfLine(source: string, from: usize): usize {
+  let end: usize = from;
+  let at: usize = from;
+  while (at < source.length) {
+    const c = source[at];
+    if (c === 10 || c === 13) {
+      return end;
+    }
+    if (c === 47) {
+      const after = afterComment(source, at);
+      if (source.slice(at, after).includes("\n")) {
+        return from;
+      }
+      at = after;
+      end = after;
+    } else if (c === 32 || c === 9) {
+      at++;
+    } else {
+      return from;
+    }
+  }
+  return end;
+}
+
+function placeText(m: Compiler, s: ref readonly u8[], at: u64): string {
+  const module = m.modules[fileOf(at)];
+  return `${pieceOf(s, module.path, module.pathLength)}:${lineOf(at)}:${columnOf(at)}`;
+}
+
+// ---------------------------------------------------------------- what they are and who uses them
+
+// A name of a function in the code of another.
+interface Mention {
+  readonly from: Declaration;
+  readonly to: Declaration;
+  readonly at: string;
+  readonly how: How;
+}
+
+function describe(
+  ref m: Compiler,
+  s: ref readonly u8[],
+  all: Declaration[],
+  asked: Declaration[],
+): Known[] throws OutOfMemory {
+  const functions = new Map<u64, Func>(); // by the first token
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.kind === 0 && f.template === null) {
+      functions.set(f.first, f);
+    }
+  }
+  const mentions = mentionsIn(m, s, all, functions);
+  const names: own u64[] = try alloc<u64>(LAST_ERROR + 1); // of the errors, in alphabetical order
+  let last: u64 = nextError(m, s, ~u64(0), 0);
+  for (let i: u64 = 0; last !== 0; i++) {
+    names[i] = last;
+    last = nextError(m, s, ~u64(0), last);
+  }
+  const r: own u8[] = try alloc<u8>(s.length * 2 + 262144);
+  const known: Known[] = [];
+  for (const one of asked) {
+    const f = functions.get(one.first);
+    if (f !== null && one.kind === "test") {
+      f.usesMask = f.usesMask & ~(USES_OUT | USES_ERR); // a test has them without saying so
+    }
+    m.pos = 0;
+    m.said = [];
+    m.rejectAt = m.tokens[one.first].at; // names are those of its file
+    if (f !== null && one.kind === "function") {
+      saySignature(ref m, ref r, s, names, f, false);
+    } else {
+      sayHead(ref m, ref r, s, one);
+      if (f !== null) {
+        sayKnown(ref m, ref r, s, names, f, true);
+        sayKnown(ref m, ref r, s, names, f, false);
+      } else if (one.kind === "function" || one.kind === "test") { // it could not be read
+        say(ref m, ref r, " throws unknown uses unknown");
+      }
+    }
+    const signature = pieceOf(r, 0, m.pos);
+    const lists: string[][] = [];
+    for (const errors of [true, false]) {
+      m.pos = 0;
+      if (f !== null) {
+        sayKnown(ref m, ref r, s, names, f, errors);
+      } else if (one.kind === "function" || one.kind === "test") {
+        say(ref m, ref r, errors ? " throws unknown" : " uses unknown");
+      }
+      const text = pieceOf(r, 0, m.pos).slice(errors ? 8 : 6);
+      lists.push(text === "" ? [] : text.split(errors ? " | " : ", "));
+    }
+    m.said = null;
+    known.push({
+      declaration: one,
+      signature,
+      throws: lists[0],
+      uses: lists[1],
+      calledBy: mentions.filter((use) => use.to === one && !use.from.isStandard).map(
+        (use) => useOf(use.from, use.at, use.how),
+      ),
+      calls: callsOf(mentions.filter((use) => use.from === one)),
+    });
+  }
+  return known;
+}
+
+function mentionsIn(
+  m: Compiler,
+  s: ref readonly u8[],
+  all: Declaration[],
+  functions: Map<u64, Func>,
+): Mention[] {
+  const byName = new Map<u64, Declaration>();
+  for (const one of all) {
+    if (one.kind === "function" && one.name !== "" && !byName.has(m.tokens[one.token].value)) {
+      byName.set(m.tokens[one.token].value, one);
+    }
+  }
+  const found: Mention[] = [];
+  for (const from of all) {
+    if (from.kind !== "function" && from.kind !== "test" && from.kind !== "other") {
+      continue;
+    }
+    const f = functions.get(from.first);
+    const isCertain: boolean = f !== null && !isDoubtful(m, f);
+    for (let token: u64 = from.token + 1; token < from.last; token += 1) {
+      const to = m.tokens[token].kind === K_NAME ? byName.get(m.tokens[token].value) : null;
+      if (to !== null) {
+        const isValue = m.mentions.get(m.tokens[token].at);
+        if (isValue !== null || (!isCertain && !isFieldName(m, token))) {
+          found.push({
+            from,
+            to,
+            at: placeText(m, s, m.tokens[token].at),
+            how: isValue === null ? "unknown" : isValue ? "value" : "call",
+          });
+        }
+      }
+    }
+  }
+  return found;
+}
+
+// Written after a dot, or before the : of a field or of a parameter.
+function isFieldName(m: Compiler, token: u64): boolean {
+  const before: u64 = m.tokens[token - 1].kind;
+  return before === P_DOT
+    || (
+      m.tokens[token + 1].kind === P_COLON
+      && (before === P_LBRACE || before === P_COMMA || before === P_LPAREN)
+    );
+}
+
+function useOf(one: Declaration, at: string, how: How): Use {
+  return { name: one.name, test: one.kind === "test", at, how };
+}
+
+// Each function once: as called, if it is called and also a value.
+function callsOf(mentions: Mention[]): Use[] {
+  const found: Use[] = [];
+  const done = new Set<string>();
+  const order: How[] = ["call", "value", "unknown"];
+  for (const how of order) {
+    for (const one of mentions) {
+      if (one.how === how && !done.has(one.to.at)) {
+        done.add(one.to.at);
+        found.push(useOf(one.to, one.to.at, one.how));
+      }
+    }
+  }
+  return found;
+}
+
+// What comes before the value of a constant, the fields of an error or type, or the code of a test.
+function sayHead(ref m: Compiler, r: ref u8[], s: ref readonly u8[], one: Declaration): void {
+  let before: u64 = P_LPAREN;
+  let depth: u64 = 0; // of the parameters of a function
+  for (let token: u64 = one.first; token < one.last; token += 1) {
+    const kind: u64 = m.tokens[token].kind;
+    if (
+      kind === P_ASSIGN
+      || kind === P_SEMICOLON
+      || (kind === P_LBRACE && depth === 0)
+      || (kind === P_COMMA && one.kind === "test")
+    ) {
+      break;
+    }
+    depth = kind === P_LPAREN ? depth + 1 : kind === P_RPAREN && depth > 0 ? depth - 1 : depth;
+    if (spaced(before, kind)) {
+      say(ref m, ref r, " ");
+    }
+    sayPart(ref m, ref r, s, m.tokens[token].pos, m.tokens[token].len, false);
+    before = kind;
+  }
+  say(ref m, ref r, one.kind === "test" ? ")" : "");
+}
+
+// ---------------------------------------------------------------- errors
+
+const MAINLESS: string = "the program has no function `main`"; // told at the start of the file
+
+// Two errors are the same if they have the same code and message, without the lines that it cites,
+// and are in the same declaration.
+function troublesOf(
+  ref m: Compiler,
+  s: ref readonly u8[],
+  all: Declaration[],
+  json: boolean,
+): Trouble[] throws OutOfMemory {
+  const list: Trouble[] = [];
+  const r: own u8[] = try alloc<u8>(REPORT_SIZE);
+  for (const one of independent(m)) {
+    takeRejection(ref m, ref one);
+    sayReport(ref m, ref r, s, false);
+    const told = pieceOf(r, 0, m.pos);
+    const message = withoutLines(told.slice(told.indexOf(": T0") ?? 0));
+    takeRejection(ref m, ref one);
+    if (json) {
+      sayReport(ref m, ref r, s, true);
+    }
+    const owner = message.includes(MAINLESS)
+      ? null
+      : all.find((other) => m.tokens[other.first].at <= one.at && one.at < m.tokens[other.last].at);
+    const module = m.modules[fileOf(one.at)];
+    const file = pieceOf(s, module.path, module.pathLength);
+    list.push({
+      key: `${file}#${owner === null ? "" : owner.name}${message}`,
+      text: json ? pieceOf(r, 0, m.pos) : told,
+      owner,
+    });
+  }
+  return list;
+}
+
+// ---------------------------------------------------------------- imports
+
+export interface Imported {
+  readonly head: string; // import, import type or export
+  readonly names: string[]; // each one as it is written, as in `a` or `a as b`
+  readonly path: string;
+  readonly from: usize; // in the text
+  readonly to: usize; // after the comments that end its line
+  readonly lastName: usize; // the end of the last name
+}
+
+// The imports of a text, which can have errors after them.
+export function importsOf(source: string): Imported[] throws OutOfMemory {
+  const found: Imported[] = [];
+  const s: own u8[] = try alloc<u8>(WORDS.length + source.length * 2 + 128);
+  const start: u64 = u64(WORDS.length);
+  const end: u64 = start + u64(source.length);
+  putText(ref s, 0, WORDS);
+  putText(ref s, start, source);
+  const m = reserve(countTokens(s, start, end));
+  m.textEnd = end + 64;
+  m.modules.push(blankModule(0, 0, start, end, [], false));
+  try {
+    try internWords(ref m, s);
+    m.last = try lex(ref m, ref s, start, end, m.first, 0, 1);
+  } catch (e) {
+    switch (e.kind) {
+      case "Limit": // the compiler will find the same one
+        return found;
+    }
+  }
+  const module = m.modules[0];
+  let depth: u64 = 0;
+  let before: u64 = P_SEMICOLON;
+  let token: u64 = m.first;
+  while (token < m.last) {
+    if (depth === 0 && startsDeclaration(before) && isModuleWord(m, token, W_IMPORT)) {
+      const after: u64 = afterLink(m, token);
+      const path: u64 = linkToken(m, token);
+      if (path !== 0) {
+        found.push(importAt(m, s, module, source, token, path, after));
+      }
+      token = after;
+      before = P_SEMICOLON;
+      continue;
+    }
+    before = m.tokens[token].kind;
+    depth = before === P_LBRACE ? depth + 1 : before === P_RBRACE && depth > 0 ? depth - 1 : depth;
+    token += 1;
+  }
+  return found;
+}
+
+function importAt(
+  m: Compiler,
+  s: ref readonly u8[],
+  module: Module,
+  source: string,
+  first: u64,
+  path: u64,
+  after: u64,
+): Imported {
+  const head: string[] = [];
+  const names: string[] = [];
+  let token: u64 = first;
+  while (token < path && m.tokens[token].kind !== P_LBRACE) {
+    head.push(pieceOf(s, m.tokens[token].pos, m.tokens[token].len));
+    token += 1;
+  }
+  let words: string[] = [];
+  let lastName: usize = endIn(m, module, source, first);
+  for (token += 1; token < path; token += 1) {
+    const kind: u64 = m.tokens[token].kind;
+    if (kind === K_NAME) {
+      words.push(pieceOf(s, m.tokens[token].pos, m.tokens[token].len));
+      lastName = endIn(m, module, source, token);
+    } else if (words.length > 0) { // the comma, or the end
+      names.push(words.join(" "));
+      words = [];
+    }
+    if (kind === P_RBRACE) {
+      break;
+    }
+  }
+  return {
+    head: head.join(" "),
+    names,
+    path: pieceOf(s, m.tokens[path].value, m.tokens[path].f64),
+    from: usize(m.tokens[first].pos - module.start),
+    to: endOfLine(source, endIn(m, module, source, after - 1)),
+    lastName,
+  };
+}

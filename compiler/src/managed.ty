@@ -1,0 +1,1001 @@
+import { negate } from "./check.ty";
+import {
+  elementOf,
+  isBoxed,
+  isManaged,
+  isNullable,
+  isTraced,
+  nullBits,
+  typeRecord,
+  withoutNull,
+} from "./compound.ty";
+import {
+  ARRAY_CAPACITY,
+  ARRAY_STORAGE,
+  COMPARE_MAYBE,
+  COMPARE_MAYBE_F64,
+  DEFECT_BOUNDS,
+  DEFECT_CONVERT,
+  DEFECT_NULL,
+  E_APPLY,
+  E_ARRAY,
+  E_ASSERT,
+  E_CHAIN,
+  E_COALESCE,
+  E_CODE,
+  E_CONCAT,
+  E_FIELD,
+  E_FILLED,
+  E_INDEX,
+  E_INT,
+  E_LAMBDA,
+  E_LET,
+  E_MATH,
+  E_NAME,
+  E_NARROW,
+  E_OBJECT,
+  E_POP,
+  E_PUSH,
+  E_SPELL,
+  E_STRING,
+  E_WIDEN,
+  KIND_ARRAY,
+  KIND_REFERENCES,
+  NONE,
+  OBJ_DATA,
+  OBJ_LENGTH,
+  OP_GT,
+  OP_LT,
+  OP_NE,
+  RM_ARRAY_GROW,
+  RM_BOX,
+  RM_CONCAT,
+  RM_F64_MAX,
+  RM_F64_MIN,
+  RM_FILLED,
+  RM_MAYBE_EQUAL,
+  RM_MAYBE_EQUAL_F64,
+  RM_NEW_ARRAY,
+  RM_NEW_OBJECT,
+  RM_ROUND,
+  RM_TEXT_EQUAL,
+  RM_TEXT_ORDER,
+  RT_ENTRY,
+  TY_F64,
+  TY_STRING,
+  TY_U64,
+  TY_U8,
+  W_ABS,
+  W_FLOOR,
+  W_MIN,
+  W_SQRT,
+} from "./defs.ty";
+import {
+  CC_A,
+  CC_AE,
+  CC_C,
+  CC_E,
+  CC_NE,
+  CC_S,
+  O_ELEMENT,
+  O_IMM,
+  O_REG,
+  RAX,
+  RCX,
+  RDX,
+  RSP,
+  X_66,
+  X_BYTE,
+  X_F2,
+  X_W,
+  bind,
+  callRuntime,
+  distance,
+  emit1,
+  emit2,
+  emit3,
+  emit32,
+  emit4,
+  emit5,
+  encode,
+  jump,
+  jumpIf,
+  moveImmediate,
+  newLabel,
+  operandMemory,
+  operandRegister,
+  room,
+} from "./encode.ty";
+import { from } from "./flow.ty";
+import {
+  apply,
+  applyValue,
+  clearSymbol,
+  compareOperand,
+  comparisonCode,
+  defectIf,
+  element,
+  fixConstant,
+  fixString,
+  freeMask,
+  generateExpression,
+  generateOperands,
+  generateStatement,
+  inRegister,
+  indexRegister,
+  isOperand,
+  isSimple,
+  keepSite,
+  load,
+  loadElement,
+  meet,
+  negateRax,
+  operandSymbol,
+  operandTemp,
+  operandToRcx,
+  placeCode,
+  placeSymbol,
+  popValue,
+  pushValue,
+  rightOperand,
+  secondFromFirst,
+  shift,
+  sizeShift,
+  storeElement,
+  storeSymbol,
+} from "./generate.ty";
+import { start, test } from "./main.ty";
+import { Limit } from "./memory.ty";
+import {
+  Compiler,
+  Node,
+  Place,
+  blankLoop,
+  calleeOf,
+  fieldOf,
+  placesOf,
+  symbolOf,
+  walkOf,
+} from "./shapes.ty";
+import { literalOf } from "./types.ty";
+
+// ================================================================ code for managed values
+// Strings, arrays and objects are addresses, of the layouts described in runtime/heap.inc. An
+// array is a record with its length and the address of the storage, which changes when it grows.
+// The value of an expression is always an address inside the heap when it has one, because the
+// collector looks at registers and stack.
+
+// Calls a routine of runtime/managed.inc.
+export function callManaged(ref m: Compiler, c: ref u8[], entry: u64): void {
+  const address: u64 = m.managedAt + entry * RT_ENTRY;
+  callRuntime(ref m, ref c, address);
+}
+
+function movqRaxXmm0(ref m: Compiler, c: ref u8[]): void {
+  emit5(ref m, ref c, 0x66, 0x48, 0x0f, 0x7e, 0xc0);
+}
+
+function movqXmm0Rax(ref m: Compiler, c: ref u8[]): void {
+  emit5(ref m, ref c, 0x66, 0x48, 0x0f, 0x6e, 0xc0);
+}
+
+// ---------------------------------------------------------------- null
+
+// Compares rax, a T | null, with null.
+function compareNull(ref m: Compiler, c: ref u8[], type: u64): void {
+  const nothing: u64 = nullBits(type);
+  if (nothing === 0) {
+    emit3(ref m, ref c, 0x48, 0x85, 0xc0); // test rax, rax
+  } else if (nothing >= 0xffffffff80000000) {
+    m.operand = O_IMM;
+    m.immediate = nothing;
+    compareOperand(ref m, ref c, RAX);
+  } else {
+    moveImmediate(ref m, ref c, nothing, RCX);
+    operandRegister(ref m, RCX);
+    compareOperand(ref m, ref c, RAX);
+  }
+}
+
+// A T | null in rax that is not null, as T in rax or xmm0. The type is either.
+function narrow(ref m: Compiler, c: ref u8[], type: u64): void {
+  if (!isBoxed(type)) {
+    return;
+  }
+  const base: u64 = withoutNull(type);
+  if (base === TY_F64) {
+    movqXmm0Rax(ref m, ref c);
+    return;
+  }
+  emit4(ref m, ref c, 0xa8, 1, 0x75, 5); // test al, 1; jnz +5
+  emit5(ref m, ref c, 0x48, 0x8b, 0x00, 0xeb, 3); // mov rax, [rax]; jmp +3
+  emit3(ref m, ref c, 0x48, 0xd1, base < TY_U8 ? 0xf8 : 0xe8); // sar or shr rax, 1
+}
+
+// The opposite: from T to T | null, in rax.
+function widen(ref m: Compiler, c: ref u8[], type: u64): void {
+  if (!isBoxed(type)) {
+    return;
+  }
+  const base: u64 = withoutNull(type);
+  if (base === TY_F64) {
+    movqRaxXmm0(ref m, ref c);
+    return;
+  }
+  emit3(ref m, ref c, 0x48, 0x89, 0xc1); // mov rcx, rax
+  emit3(ref m, ref c, 0x48, 0x01, 0xc9); // add rcx, rcx
+  emit2(ref m, ref c, base < TY_U8 ? 0x71 : 0x73, 7); // jno or jnc +7
+  callManaged(ref m, ref c, RM_BOX);
+  emit2(ref m, ref c, 0xeb, 3); // jmp +3
+  emit3(ref m, ref c, 0x48, 0xff, 0xc1); // inc rcx
+  emit3(ref m, ref c, 0x48, 0x89, 0xc8); // mov rax, rcx
+}
+
+function generateWiden(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const a = n.first!;
+  const type: u64 = n.type;
+  const value: u64 = a.value;
+  if (isBoxed(type) && a.kind === E_INT && value < 0x4000000000000000) {
+    moveImmediate(ref m, ref c, value * 2 + 1, RAX);
+    return;
+  }
+  try generateExpression(ref m, ref c, ref a);
+  widen(ref m, ref c, type);
+}
+
+function generateAssert(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const a = n.first!;
+  const type: u64 = a.type;
+  const at: u64 = n.at;
+  try generateExpression(ref m, ref c, ref a);
+  compareNull(ref m, ref c, type);
+  try defectIf(ref m, ref c, CC_E, DEFECT_NULL, at);
+  narrow(ref m, ref c, type);
+}
+
+function generateCoalesce(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const a = n.first!;
+  const type: u64 = a.type;
+  const other: u64 = try newLabel(ref m);
+  const end: u64 = try newLabel(ref m);
+  try generateExpression(ref m, ref c, ref a);
+  compareNull(ref m, ref c, type);
+  try jumpIf(ref m, ref c, CC_E, other);
+  if (!isNullable(n.type)) {
+    narrow(ref m, ref c, type);
+  }
+  try jump(ref m, ref c, end);
+  bind(ref m, other);
+  const b = n.second!;
+  try generateExpression(ref m, ref c, ref b);
+  try meet(ref m, ref c, n, end);
+}
+
+// a goes to the hidden variable, and b uses it. In a?.b, not if it is null.
+function generateLet(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const a = n.first!;
+  const b = n.second!;
+  const hidden = symbolOf(n)!;
+  const type: u64 = a.type;
+  try generateExpression(ref m, ref c, ref a);
+  placeSymbol(ref m, ref hidden);
+  storeSymbol(ref m, ref c, hidden);
+  if (n.kind === E_LET) {
+    try generateExpression(ref m, ref c, ref b);
+    return;
+  }
+  const nothing: u64 = try newLabel(ref m);
+  const end: u64 = try newLabel(ref m);
+  compareNull(ref m, ref c, type);
+  try jumpIf(ref m, ref c, CC_E, nothing);
+  try generateExpression(ref m, ref c, ref b);
+  try jump(ref m, ref c, end);
+  bind(ref m, nothing);
+  const result: u64 = n.type;
+  moveImmediate(ref m, ref c, nullBits(result), RAX);
+  try meet(ref m, ref c, n, end);
+}
+
+// The text of a value of a type of literals.
+function generateSpell(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const a = n.first!;
+  const end: u64 = try newLabel(ref m);
+  try generateExpression(ref m, ref c, ref a);
+  if (isNullable(a.type)) {
+    emit3(ref m, ref c, 0x48, 0x85, 0xc0); // test rax, rax
+    try jumpIf(ref m, ref c, CC_E, end);
+  }
+  emit3(ref m, ref c, 0x48, 0x8d, 0x0d); // lea rcx, [table]
+  try fixString(ref m, null);
+  emit3(ref m, ref c, 0x8b, 0x04, 0x81); // mov eax, [rcx+rax*4]
+  emit3(ref m, ref c, 0x48, 0x01, 0xc8); // add rax, rcx
+  bind(ref m, end);
+}
+
+// A comparison that needs the runtime. The two values are strings, or numbers that may be null.
+export function compareManaged(
+  ref m: Compiler,
+  c: ref u8[],
+  ref n: Node,
+  label: u64,
+  when: boolean,
+): void throws Limit {
+  const a = n.first!;
+  const b = n.second!;
+  const operator: u64 = n.op;
+  const how: u64 = n.flag;
+  try generateOperands(ref m, ref c, ref a, ref b);
+  operandToRcx(ref m, ref c);
+  callManaged(
+    ref m,
+    ref c,
+    how === COMPARE_MAYBE ? RM_MAYBE_EQUAL
+      : how === COMPARE_MAYBE_F64 ? RM_MAYBE_EQUAL_F64
+      : operator <= OP_NE ? RM_TEXT_EQUAL
+      : RM_TEXT_ORDER,
+  );
+  const condition: u64 = comparisonCode(operator, true);
+  try jumpIf(ref m, ref c, when ? condition : condition ^ 1, label);
+}
+
+// ---------------------------------------------------------------- places
+// A field or an element of a managed array. What takes work to find it is kept in temporaries,
+// whose numbers go to two fields of the node that are free by now.
+
+export function isManagedPlace(m: Compiler, place: Node): boolean {
+  const kind: u64 = place.kind;
+  return kind === E_FIELD || (kind === E_INDEX && isManaged(place.first!.type));
+}
+
+function preparePlace(ref m: Compiler, c: ref u8[], ref place: Node): void throws Limit {
+  const base = place.first!;
+  place.op = NONE;
+  place.flag = NONE;
+  if (base.kind !== E_NAME) {
+    try generateExpression(ref m, ref c, ref base);
+    place.op = m.tempsUsed;
+    try pushValue(ref m, ref c, TY_U64);
+  }
+  if (place.kind === E_INDEX) {
+    const index = place.second!;
+    if (!isSimple(m, index)) {
+      try generateExpression(ref m, ref c, ref index);
+      place.flag = m.tempsUsed;
+      try pushValue(ref m, ref c, TY_U64);
+    }
+  }
+}
+
+// Makes a prepared place the operand, using rcx and rdx.
+function operandPlace(ref m: Compiler, c: ref u8[], place: Node): void throws Limit {
+  const base = place.first!;
+  const kept: u64 = place.op;
+  let register: u64 = RCX;
+  if (kept !== NONE) {
+    operandTemp(ref m, kept);
+    load(ref m, ref c, TY_U64, RCX);
+  } else if (inRegister(m, base)) {
+    register = symbolOf(base)!.reg;
+  } else {
+    const symbol = symbolOf(base)!;
+    operandSymbol(ref m, symbol);
+    load(ref m, ref c, TY_U64, RCX);
+  }
+  if (place.kind === E_FIELD) {
+    try operandField(ref m, ref c, place, register);
+    return;
+  }
+  const index = place.second!;
+  const keptIndex: u64 = place.flag;
+  let indexed: u64 = RDX;
+  if (keptIndex !== NONE) {
+    operandTemp(ref m, keptIndex);
+    load(ref m, ref c, TY_U64, RDX);
+  } else {
+    indexed = indexRegister(ref m, ref c, index, RDX);
+  }
+  try operandElement(ref m, ref c, place, register, indexed);
+}
+
+// The field of the object in the register. If the cases of a union have it in different places,
+// the tag tells where, and rdx gets the distance.
+export function operandField(
+  ref m: Compiler,
+  c: ref u8[],
+  place: Node,
+  register: u64,
+): void throws Limit {
+  const offset: u64 = fieldOf(place)!.offset;
+  if (placesOf(place) === null) {
+    operandMemory(ref m, register, offset);
+    return;
+  }
+  const end: u64 = try newLabel(ref m);
+  operandMemory(ref m, register, 0);
+  load(ref m, ref c, TY_U64, RDX);
+  for (let other: Place | null = placesOf(place); other !== null; other = other.next) {
+    if (other.offset !== offset) {
+      try room(ref m, c);
+      const next: u64 = try newLabel(ref m);
+      m.operand = O_IMM;
+      m.immediate = literalOf(m, other.name);
+      compareOperand(ref m, ref c, RDX);
+      try jumpIf(ref m, ref c, CC_NE, next);
+      const there: u64 = other.offset;
+      moveImmediate(ref m, ref c, fromData(there), RDX);
+      try jump(ref m, ref c, end);
+      bind(ref m, next);
+    }
+  }
+  moveImmediate(ref m, ref c, fromData(offset), RDX);
+  bind(ref m, end);
+  m.operand = O_ELEMENT;
+  m.base = register;
+  m.index = RDX;
+  m.scale = 0;
+}
+
+// The operand of an element starts at OBJ_DATA.
+function fromData(offset: u64): u64 {
+  return offset >= OBJ_DATA ? offset - OBJ_DATA : negate(OBJ_DATA - offset);
+}
+
+// The element of the array in one register, with the index in another, after the check. Leaves
+// the storage in rcx.
+export function operandElement(
+  ref m: Compiler,
+  c: ref u8[],
+  place: Node,
+  array: u64,
+  index: u64,
+): void throws Limit {
+  operandMemory(ref m, array, OBJ_LENGTH);
+  encode(ref m, ref c, 0x3b, index, X_W);
+  const at: u64 = place.at;
+  try defectIf(ref m, ref c, CC_AE, DEFECT_BOUNDS, at);
+  const type: u64 = place.type;
+  operandStorage(ref m, ref c, type, array, index);
+}
+
+function operandStorage(ref m: Compiler, c: ref u8[], type: u64, array: u64, index: u64): void {
+  operandMemory(ref m, array, ARRAY_STORAGE);
+  load(ref m, ref c, TY_U64, RCX);
+  m.operand = O_ELEMENT;
+  m.base = RCX;
+  m.index = index;
+  m.scale = sizeShift(type);
+}
+
+// The operand, a field or an element of an array, to rax or xmm0, and the opposite. Fields have
+// 64 bits.
+function loadPlace(ref m: Compiler, c: ref u8[], place: Node): void {
+  const type: u64 = place.type;
+  if (place.kind === E_FIELD) {
+    load(ref m, ref c, type, RAX);
+  } else {
+    loadElement(ref m, ref c, type);
+  }
+}
+
+function storePlace(ref m: Compiler, c: ref u8[], place: Node): void {
+  if (place.kind === E_FIELD && place.type !== TY_F64) {
+    encode(ref m, ref c, 0x89, RAX, X_W);
+  } else {
+    storeElement(ref m, ref c, place);
+  }
+}
+
+function generateField(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const base = n.first!;
+  let register: u64 = RAX;
+  if (inRegister(m, base)) {
+    register = symbolOf(base)!.reg;
+  } else {
+    try generateExpression(ref m, ref c, ref base);
+  }
+  try operandField(ref m, ref c, n, register);
+  loadPlace(ref m, ref c, n);
+}
+
+// place = value or place op= value. The place is found first, but its limits are checked again
+// after the value, which can change the array.
+export function assignPlace(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const place = n.first!;
+  const value = n.second!;
+  const operator: u64 = n.op;
+  const type: u64 = place.type;
+  const temps: u64 = m.tempsUsed;
+  try preparePlace(ref m, ref c, ref place);
+  if (operator === NONE) {
+    try generateExpression(ref m, ref c, ref value);
+  } else {
+    try operandPlace(ref m, ref c, place);
+    loadPlace(ref m, ref c, place);
+    if (isOperand(m, value)) {
+      try rightOperand(ref m, ref c, value);
+    } else {
+      try pushValue(ref m, ref c, type);
+      try generateExpression(ref m, ref c, ref value);
+      secondFromFirst(ref m, ref c, type);
+      popValue(ref m, ref c, type, 0);
+      operandRegister(ref m, 1);
+    }
+    if (type === TY_STRING) {
+      operandToRcx(ref m, ref c);
+      joinTwo(ref m, ref c);
+    } else {
+      const at: u64 = n.at;
+      try apply(ref m, ref c, operator, type, at);
+    }
+  }
+  try operandPlace(ref m, ref c, place);
+  storePlace(ref m, ref c, place);
+  m.tempsUsed = temps;
+}
+
+// ---------------------------------------------------------------- text
+
+// Keeps the value in a register for a call that takes its arguments from the bottom of the
+// frame.
+function passValue(ref m: Compiler, c: ref u8[], position: u64, register: u64): void {
+  operandMemory(ref m, RSP, position * 8);
+  encode(ref m, ref c, 0x89, register, X_W);
+  if (position >= m.outgoing) {
+    m.outgoing = position + 1;
+  }
+}
+
+function callConcat(ref m: Compiler, c: ref u8[], count: u64): void {
+  moveImmediate(ref m, ref c, count, RCX);
+  callManaged(ref m, ref c, RM_CONCAT);
+}
+
+// Rax = the text in rax and then the one in rcx.
+function joinTwo(ref m: Compiler, c: ref u8[]): void {
+  passValue(ref m, ref c, 0, RAX);
+  passValue(ref m, ref c, 1, RCX);
+  callConcat(ref m, ref c, 2);
+}
+
+// Neither a call nor a later part can change it.
+function isFixedText(m: Compiler, n: Node): boolean {
+  return n.kind === E_NAME || n.kind === E_STRING;
+}
+
+function generateConcat(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const temps: u64 = m.tempsUsed;
+  if (n.extra === 1) { // a template with one value
+    const only = n.first!.first!;
+    try generateExpression(ref m, ref c, ref only);
+    return;
+  }
+  for (let part: Node | null = n.first; part !== null; part = part.next) {
+    const value = part.first!;
+    if (!isFixedText(m, value)) {
+      try generateExpression(ref m, ref c, ref value);
+      part.value = m.tempsUsed;
+      try pushValue(ref m, ref c, TY_STRING);
+    }
+  }
+  let position: u64 = 0;
+  for (let part: Node | null = n.first; part !== null; part = part.next) {
+    try room(ref m, c);
+    const value = part.first!;
+    let register: u64 = RCX;
+    if (value.kind === E_STRING) {
+      emit3(ref m, ref c, 0x48, 0x8d, 0x0d); // lea rcx, [string]
+      try fixString(ref m, value);
+    } else if (inRegister(m, value)) {
+      register = symbolOf(value)!.reg;
+    } else if (value.kind === E_NAME) {
+      const symbol = symbolOf(value)!;
+      operandSymbol(ref m, symbol);
+      load(ref m, ref c, TY_U64, RCX);
+    } else {
+      const temp: u64 = part.value;
+      operandTemp(ref m, temp);
+      load(ref m, ref c, TY_U64, RCX);
+    }
+    passValue(ref m, ref c, position, register);
+    position++;
+  }
+  callConcat(ref m, ref c, position);
+  m.tempsUsed = temps;
+}
+
+// ---------------------------------------------------------------- objects and arrays
+
+function generateObject(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const temps: u64 = m.tempsUsed;
+  const record = typeRecord(m, n.type);
+  const count: u64 = record.count;
+  const traced: u64 = record.traced;
+  for (let part: Node | null = n.first; part !== null; part = part.next) {
+    const value = part.first!;
+    if (!isSimple(m, value)) {
+      try generateExpression(ref m, ref c, ref value);
+      part.op = m.tempsUsed;
+      const type: u64 = value.type;
+      try pushValue(ref m, ref c, type);
+    }
+  }
+  moveImmediate(ref m, ref c, count < 2 ? 16 : count * 8 + 8, RCX);
+  moveImmediate(ref m, ref c, traced, RDX);
+  callManaged(ref m, ref c, RM_NEW_OBJECT);
+  for (let part: Node | null = n.first; part !== null; part = part.next) {
+    try room(ref m, c);
+    const value = part.first!;
+    let register: u64 = RCX;
+    if (inRegister(m, value)) {
+      register = symbolOf(value)!.reg;
+    } else if (value.kind === E_NAME) {
+      const symbol = symbolOf(value)!;
+      operandSymbol(ref m, symbol);
+      if (m.operand === O_REG) { // movq rcx, xmm
+        const float: u64 = m.base;
+        operandRegister(ref m, RCX);
+        encode(ref m, ref c, 0x0f7e, float, X_66 | X_W);
+      } else {
+        load(ref m, ref c, TY_U64, RCX);
+      }
+    } else if (isSimple(m, value)) {
+      const literal: u64 = value.value;
+      moveImmediate(ref m, ref c, literal, RCX);
+    } else {
+      const temp: u64 = part.op;
+      operandTemp(ref m, temp);
+      load(ref m, ref c, TY_U64, RCX);
+    }
+    const offset: u64 = fieldOf(part)!.offset;
+    operandMemory(ref m, RAX, offset);
+    encode(ref m, ref c, 0x89, register, X_W);
+  }
+  m.tempsUsed = temps;
+}
+
+export function arrayKind(element: u64): u64 {
+  return isTraced(element) ? KIND_REFERENCES : KIND_ARRAY;
+}
+
+// The elements go to the array as they are made, so that the collector finds them.
+function generateArray(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const count: u64 = n.extra;
+  const element: u64 = elementOf(m, n.type);
+  const shift: u64 = sizeShift(element);
+  moveImmediate(ref m, ref c, count, RAX);
+  moveImmediate(ref m, ref c, shift, RCX);
+  moveImmediate(ref m, ref c, arrayKind(element), RDX);
+  callManaged(ref m, ref c, RM_NEW_ARRAY);
+  if (count === 0) {
+    return;
+  }
+  const temp: u64 = m.tempsUsed;
+  try pushValue(ref m, ref c, TY_U64);
+  let i: u64 = 0;
+  for (let part: Node | null = n.first; part !== null; part = part.next) {
+    const value = part.first!;
+    try generateExpression(ref m, ref c, ref value);
+    operandTemp(ref m, temp);
+    load(ref m, ref c, TY_U64, RCX);
+    operandMemory(ref m, RCX, ARRAY_STORAGE);
+    load(ref m, ref c, TY_U64, RDX);
+    operandMemory(ref m, RDX, OBJ_DATA + (i << shift));
+    storeAs(ref m, ref c, element);
+    i++;
+    if (isTraced(element) || i === count) {
+      operandMemory(ref m, RCX, OBJ_LENGTH);
+      encode(ref m, ref c, 0xc7, 0, X_W); // mov qword [rcx], i
+      emit32(ref m, ref c, i);
+    }
+  }
+  popValue(ref m, ref c, TY_U64, RAX);
+}
+
+// Rax or xmm0 to the operand, an element of this type.
+export function storeAs(ref m: Compiler, c: ref u8[], type: u64): void {
+  const shift: u64 = sizeShift(type);
+  if (type === TY_F64) {
+    encode(ref m, ref c, 0x0f11, 0, X_F2);
+  } else if (shift === 0) {
+    encode(ref m, ref c, 0x88, RAX, X_BYTE);
+  } else {
+    encode(ref m, ref c, 0x89, RAX, shift === 1 ? X_66 : shift === 2 ? 0 : X_W);
+  }
+}
+
+function generateFilled(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const size = n.first!;
+  const value = n.second!;
+  const type: u64 = n.note;
+  try generateExpression(ref m, ref c, ref size);
+  try pushValue(ref m, ref c, TY_U64);
+  try generateExpression(ref m, ref c, ref value);
+  if (type === TY_F64) {
+    movqRaxXmm0(ref m, ref c);
+  }
+  popValue(ref m, ref c, TY_U64, RDX);
+  moveImmediate(ref m, ref c, sizeShift(type), RCX);
+  moveImmediate(ref m, ref c, arrayKind(type), 8);
+  callManaged(ref m, ref c, RM_FILLED);
+}
+
+// a.push(b), whose value is the new length.
+function generatePush(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const array = n.first!;
+  const value = n.second!;
+  const element: u64 = value.type;
+  const shift: u64 = sizeShift(element);
+  if (array.kind === E_NAME) {
+    try generateExpression(ref m, ref c, ref value);
+    const symbol = symbolOf(array)!;
+    operandSymbol(ref m, symbol);
+    load(ref m, ref c, TY_U64, RCX);
+  } else {
+    try generateExpression(ref m, ref c, ref array);
+    try pushValue(ref m, ref c, TY_U64);
+    try generateExpression(ref m, ref c, ref value);
+    popValue(ref m, ref c, TY_U64, RCX);
+  }
+  const ready: u64 = try newLabel(ref m);
+  operandMemory(ref m, RCX, OBJ_LENGTH);
+  load(ref m, ref c, TY_U64, RDX);
+  operandMemory(ref m, RCX, ARRAY_CAPACITY);
+  encode(ref m, ref c, 0x3b, RDX, X_W);
+  try jumpIf(ref m, ref c, CC_C, ready);
+  moveImmediate(ref m, ref c, shift, RDX);
+  callManaged(ref m, ref c, RM_ARRAY_GROW);
+  bind(ref m, ready);
+  operandMemory(ref m, RCX, ARRAY_STORAGE);
+  load(ref m, ref c, TY_U64, 8);
+  m.operand = O_ELEMENT;
+  m.base = 8;
+  m.index = RDX;
+  m.scale = shift;
+  storeAs(ref m, ref c, element);
+  emit4(ref m, ref c, 0x48, 0x8d, 0x42, 1); // lea rax, [rdx+1]
+  emit3(ref m, ref c, 0x48, 0x89, 0x01); // mov [rcx], rax
+}
+
+function generatePop(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const array = n.first!;
+  const element: u64 = elementOf(m, array.type);
+  const type: u64 = n.type;
+  const empty: u64 = try newLabel(ref m);
+  const end: u64 = try newLabel(ref m);
+  try generateExpression(ref m, ref c, ref array);
+  secondFromFirst(ref m, ref c, TY_U64);
+  operandMemory(ref m, RCX, OBJ_LENGTH);
+  load(ref m, ref c, TY_U64, RDX);
+  emit4(ref m, ref c, 0x48, 0x83, 0xea, 1); // sub rdx, 1
+  try jumpIf(ref m, ref c, CC_C, empty);
+  operandMemory(ref m, RCX, OBJ_LENGTH);
+  encode(ref m, ref c, 0x89, RDX, X_W);
+  operandStorage(ref m, ref c, element, RCX, RDX);
+  loadElement(ref m, ref c, element);
+  if (type !== element) {
+    widen(ref m, ref c, type);
+  }
+  try jump(ref m, ref c, end);
+  bind(ref m, empty);
+  moveImmediate(ref m, ref c, nullBits(type), RAX);
+  bind(ref m, end);
+}
+
+// for (const x of array)
+export function generateEach(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const chain = m.chain;
+  const expression = n.first!;
+  const walk = walkOf(n)!;
+  const array = walk.array;
+  const index = walk.index;
+  const value = walk.value;
+  const element: u64 = value.type;
+  try generateExpression(ref m, ref c, ref expression);
+  placeSymbol(ref m, ref array);
+  storeSymbol(ref m, ref c, array);
+  placeSymbol(ref m, ref index);
+  clearSymbol(ref m, ref c, index);
+  placeSymbol(ref m, ref value);
+  const loop = blankLoop();
+  const outer = m.loop;
+  const end: u64 = try newLabel(ref m);
+  const next: u64 = try newLabel(ref m);
+  const start: u64 = try newLabel(ref m);
+  const test: u64 = try newLabel(ref m);
+  loop.previous = outer;
+  loop.chain = chain;
+  loop.breaks = end;
+  loop.continues = next;
+  m.loop = loop;
+  try jump(ref m, ref c, test);
+  bind(ref m, start); // the test leaves the array and the index in these registers
+  const from: u64 = array.reg < 16 ? array.reg : RCX;
+  const at: u64 = index.reg < 16 ? index.reg : RDX;
+  operandStorage(ref m, ref c, element, from, at);
+  loadElement(ref m, ref c, element);
+  storeSymbol(ref m, ref c, value);
+  const body = n.body!;
+  try generateStatement(ref m, ref c, ref body);
+  bind(ref m, next);
+  operandSymbol(ref m, index);
+  encode(ref m, ref c, 0x83, 0, X_W); // add index, 1
+  emit1(ref m, ref c, 1);
+  bind(ref m, test);
+  if (from === RCX) {
+    operandSymbol(ref m, array);
+    load(ref m, ref c, TY_U64, RCX);
+  }
+  if (at === RDX) {
+    operandSymbol(ref m, index);
+    load(ref m, ref c, TY_U64, RDX);
+  }
+  operandMemory(ref m, from, OBJ_LENGTH);
+  encode(ref m, ref c, 0x3b, at, X_W);
+  try jumpIf(ref m, ref c, CC_C, start);
+  bind(ref m, end);
+  m.loop = outer;
+  const mask: u64 = n.mask;
+  freeMask(ref m, ref c, mask);
+}
+
+// ---------------------------------------------------------------- switch
+
+export function generateSwitch(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const value = n.first!;
+  const type: u64 = value.type;
+  const end: u64 = try newLabel(ref m);
+  const otherwise: u64 = try newLabel(ref m);
+  try generateExpression(ref m, ref c, ref value);
+  const complete: boolean = n.third === null; // so the last case needs no comparison
+  for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
+    const start: u64 = try newLabel(ref m);
+    clause.extra = start;
+    if (complete && clause.next === null) {
+      try jump(ref m, ref c, start);
+      break;
+    }
+    for (let label: Node | null = clause.first; label !== null; label = label.next) {
+      try room(ref m, c);
+      const literal = label.first!;
+      if (type === TY_STRING) {
+        emit3(ref m, ref c, 0x48, 0x8d, 0x0d); // lea rcx, [string]
+        try fixString(ref m, literal);
+        callManaged(ref m, ref c, RM_TEXT_EQUAL); // keeps rax
+      } else {
+        try rightOperand(ref m, ref c, literal);
+        compareOperand(ref m, ref c, RAX);
+      }
+      try jumpIf(ref m, ref c, CC_E, start);
+    }
+  }
+  if (!complete) {
+    try jump(ref m, ref c, otherwise);
+  }
+
+  const loop = blankLoop();
+  const outer = m.loop;
+  loop.previous = outer;
+  loop.breaks = end;
+  loop.chain = m.chain;
+  m.loop = loop;
+  for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
+    const start: u64 = clause.extra;
+    bind(ref m, start);
+    const body = clause.second!;
+    try generateStatement(ref m, ref c, ref body);
+  }
+  bind(ref m, otherwise);
+  const rest = n.third;
+  if (rest !== null) {
+    try generateStatement(ref m, ref c, ref rest);
+  }
+  m.loop = outer;
+  bind(ref m, end);
+  const mask: u64 = n.mask;
+  freeMask(ref m, ref c, mask);
+}
+
+// ---------------------------------------------------------------- Math
+
+function generateMath(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const name: u64 = n.value;
+  const type: u64 = n.type;
+  const a = n.first!;
+  if (name >= W_MIN) {
+    const b = n.second!;
+    try generateOperands(ref m, ref c, ref a, ref b);
+    if (type === TY_F64) {
+      if (m.operand !== O_REG || m.base !== 1) {
+        load(ref m, ref c, TY_F64, 1);
+      }
+      callManaged(ref m, ref c, name === W_MIN ? RM_F64_MIN : RM_F64_MAX);
+      return;
+    }
+    operandToRcx(ref m, ref c);
+    emit3(ref m, ref c, 0x48, 0x39, 0xc8); // cmp rax, rcx
+    const condition: u64 = comparisonCode(name === W_MIN ? OP_GT : OP_LT, type >= TY_U8);
+    emit4(ref m, ref c, 0x48, 0x0f, u8(0x40 | condition), 0xc1); // cmov rax, rcx
+    return;
+  }
+  try generateExpression(ref m, ref c, ref a);
+  if (name === W_SQRT) {
+    emit4(ref m, ref c, 0xf2, 0x0f, 0x51, 0xc0); // sqrtsd xmm0, xmm0
+  } else if (name !== W_ABS) {
+    moveImmediate(ref m, ref c, name - W_FLOOR, RAX);
+    callManaged(ref m, ref c, RM_ROUND);
+  } else if (type === TY_F64) {
+    movqRaxXmm0(ref m, ref c);
+    emit5(ref m, ref c, 0x48, 0x0f, 0xba, 0xf0, 63); // btr rax, 63
+    movqXmm0Rax(ref m, ref c);
+  } else if (type < TY_U8) {
+    const end: u64 = try newLabel(ref m);
+    const at: u64 = n.at;
+    emit3(ref m, ref c, 0x48, 0x85, 0xc0); // test rax, rax
+    try jumpIf(ref m, ref c, CC_S ^ 1, end);
+    try negateRax(ref m, ref c, type, at);
+    bind(ref m, end);
+  }
+}
+
+// Expressions of Types-1.
+export function generateManaged(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const kind: u64 = n.kind;
+  const a = n.first;
+  if (kind === E_FIELD) {
+    try generateField(ref m, ref c, ref n);
+  } else if (kind === E_ARRAY) {
+    try generateArray(ref m, ref c, ref n);
+  } else if (kind === E_OBJECT) {
+    try generateObject(ref m, ref c, ref n);
+  } else if (kind === E_FILLED) {
+    try generateFilled(ref m, ref c, ref n);
+  } else if (kind === E_CONCAT) {
+    try generateConcat(ref m, ref c, ref n);
+  } else if (kind === E_COALESCE) {
+    try generateCoalesce(ref m, ref c, ref n);
+  } else if (kind === E_ASSERT) {
+    try generateAssert(ref m, ref c, ref n);
+  } else if (kind === E_WIDEN) {
+    try generateWiden(ref m, ref c, ref n);
+  } else if (kind === E_NARROW) {
+    const type: u64 = a!.type;
+    const a2 = a!;
+    try generateExpression(ref m, ref c, ref a2);
+    narrow(ref m, ref c, type);
+  } else if (kind === E_CHAIN || kind === E_LET) {
+    try generateLet(ref m, ref c, ref n);
+  } else if (kind === E_APPLY) {
+    try applyValue(ref m, ref c, ref n);
+  } else if (kind === E_LAMBDA) {
+    const f = calleeOf(n);
+    keepSite(ref m, ref c, f!, n.at);
+    emit3(ref m, ref c, 0x48, 0x8d, 0x05); // lea rax, [its constant]
+    try fixConstant(ref m, null, f);
+  } else if (kind === E_CODE) {
+    const f = calleeOf(n);
+    try placeCode(ref m, ref c, f);
+    emit3(ref m, ref c, 0x48, 0x8d, 0x0d); // lea rcx, [start of the program]
+    const site: u64 = m.pos;
+    emit32(ref m, ref c, distance(site + 4, 0));
+    emit3(ref m, ref c, 0x48, 0x29, 0xc8); // sub rax, rcx
+  } else if (kind === E_SPELL) {
+    try generateSpell(ref m, ref c, ref n);
+  } else if (kind === E_PUSH) {
+    try generatePush(ref m, ref c, ref n);
+  } else if (kind === E_POP) {
+    try generatePop(ref m, ref c, ref n);
+  } else if (kind === E_MATH) {
+    try generateMath(ref m, ref c, ref n);
+  } else { // E_ATMOST
+    const at: u64 = n.at;
+    const a3 = a!;
+    try generateExpression(ref m, ref c, ref a3);
+    m.operand = O_IMM;
+    m.immediate = n.value;
+    compareOperand(ref m, ref c, RAX);
+    const checked: boolean = m.checked; // it is not one of the operations of checked
+    m.checked = false;
+    try defectIf(ref m, ref c, CC_A, DEFECT_CONVERT, at);
+    m.checked = checked;
+  }
+}

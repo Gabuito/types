@@ -62,6 +62,7 @@ start 5-posse-estragada own.ts --broken
 wait
 start 5-enganos mistakes.ts
 start 5-correcoes fix.ts
+start 5-edicao edit.ts --seed "$seed" --count 2000
 start 5-consertos repairs.ts --seed "$seed"
 start 5-formas forms.ts
 start 5-palavras words.ts
@@ -100,6 +101,7 @@ wait
 start 8-posse-wine own.ts --wine --seed "$((seed + 1000))" --count 3000
 start 8-enganos-wine mistakes.ts --wine
 start 8-correcoes-wine fix.ts --wine
+start 8-edicao-wine edit.ts --wine --seed "$((seed + 1000))" --count 40
 # A semente, que só precisa ser boa o bastante para começar a corrente de versões, passa pelos mesmos casos.
 start 8-modulos-wine modules.ts --wine --seed "$((seed + 1000))"
 start 8-passagens-wine passages.ts --wine

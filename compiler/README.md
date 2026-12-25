@@ -32,54 +32,57 @@ A semente só compila o primeiro elo e não recebe recursos novos. Ela também s
 
 ## Partes
 
-O compilador ainda não é dividido em módulos: `build.sh` junta os arquivos de `src/` pela ordem do nome e acrescenta o que acompanha os programas gerados, em forma de string.
+O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`. `build.sh` copia os dois para `build/stages/compiler/`, põe ali a versão de `version.json` e acrescenta `src/made.ty`, com o que acompanha os programas gerados, em forma de string: o runtime, `lib/`, `std/` e o manual. Para conferir o compilador sem construir tudo de novo: `types check --internal`, naquela pasta.
 
 | Arquivo em `src/` | Conteúdo |
 | --- | --- |
-| `01-defs.ty` | Constantes: tipos, símbolos, nós da árvore, registros e limites |
-| `01-shapes.ty` | Os dados do compilador, em interfaces e uniões |
-| `02-memory.ty` | Memória do compilador e registro do erro encontrado |
-| `02-recover.ty` | A lista de erros: o que só vem de outro erro fica de fora, e a leitura recomeça depois de cada um |
-| `02-repair.ty` | As correções e sugestões |
-| `03-lexer.ty` | Símbolos; conversão exata de decimal para `f64` |
-| `04-modules.ty` | O que cada arquivo declara, importa e exporta, e os nomes de cada um |
-| `04-parser.ty` | Árvore do programa |
-| `04-types.ty` | Tipos escritos no programa, que podem ser usados antes da declaração |
-| `05-cases.ty` | Uniões e tipos de textos |
-| `05-check.ty` | Nomes, tipos e dedução de `throws` e `uses` |
-| `05-collections.ty` | `Map` e `Set` |
-| `05-errors.ty` | Erros com campos e o nome do `catch` |
-| `05-facts.ty` | O que se sabe de um valor que pode ser `null` em cada ponto do programa |
-| `05-generic.ty` | Funções genéricas e a dedução dos tipos delas |
-| `05-lambda.ty` | Funções como valores e as variáveis de fora que elas usam |
-| `05-members.ty` | Campos, métodos, `switch`, chamadas e a marca `ref` |
-| `05-same.ty` | Erros de mesmo nome, declarados em arquivos diferentes |
-| `05-types.ty` | Tipos com partes: vetores, interfaces e `T \| null` |
-| `06-flow.ty` | Posse de memória, empréstimos, caminhos sem `return`, `try` e `catch` |
-| `07-encode.ty`, `08-generate.ty`, `08-managed.ty`, `09-raw.ty` | Geração das instruções; `08-managed.ty` cuida de texto, objetos e vetores |
-| `10-image.ty` | Formatos ELF e PE |
-| `11-format.ty` | `types format`, `pack` e `view`: o único estilo |
-| `11-guide.ty` | `types guide`: `guide.md` e o que cada módulo de `std` exporta, tirado do próprio texto dele |
-| `11-load.ty` | Os arquivos do programa, a partir do principal |
-| `11-main.ty` | Comando, arquivos e mensagens de erro |
-| `11-project.ty` | `types.json` |
-| `11-system.ty` | Caminhos reais e conteúdo de pastas, em cada sistema |
+| `defs.ty` | Constantes: tipos, símbolos, nós da árvore, registros e limites |
+| `shapes.ty` | Os dados do compilador, em interfaces e uniões |
+| `memory.ty` | Memória do compilador e registro do erro encontrado |
+| `recover.ty` | A lista de erros: o que só vem de outro erro fica de fora, e a leitura recomeça depois de cada um |
+| `repair.ty` | As correções e sugestões |
+| `lexer.ty` | Símbolos; conversão exata de decimal para `f64` |
+| `modules.ty` | O que cada arquivo declara, importa e exporta, e os nomes de cada um |
+| `parser.ty` | Árvore do programa |
+| `types.ty` | Tipos escritos no programa, que podem ser usados antes da declaração |
+| `cases.ty` | Uniões e tipos de textos |
+| `check.ty` | Nomes, tipos e dedução de `throws` e `uses` |
+| `collections.ty` | `Map` e `Set` |
+| `errors.ty` | Erros com campos e o nome do `catch` |
+| `facts.ty` | O que se sabe de um valor que pode ser `null` em cada ponto do programa |
+| `generic.ty` | Funções genéricas e a dedução dos tipos delas |
+| `lambda.ty` | Funções como valores e as variáveis de fora que elas usam |
+| `members.ty` | Campos, métodos, `switch`, chamadas e a marca `ref` |
+| `same.ty` | Erros de mesmo nome, declarados em arquivos diferentes |
+| `compound.ty` | Tipos com partes: vetores, interfaces e `T \| null` |
+| `flow.ty` | Posse de memória, empréstimos, caminhos sem `return`, `try` e `catch` |
+| `encode.ty`, `generate.ty`, `managed.ty`, `raw.ty` | Geração das instruções; `managed.ty` cuida de texto, objetos e vetores |
+| `image.ty` | Formatos ELF e PE |
+| `format.ty` | `types format`, `pack` e `view`: o único estilo |
+| `declared.ty` | As declarações de um programa, também com erros: onde cada uma está, quem a usa e quais são os erros, para `edit.ty` |
+| `edit.ty` | `types query` e `types edit` |
+| `digest.ty` | SHA-256 |
+| `guide.ty` | `types guide`: `guide.md` e o que cada módulo de `std` exporta, tirado do próprio texto dele |
+| `load.ty` | Os arquivos do programa, a partir do principal |
+| `main.ty` | Comando, arquivos e mensagens de erro |
+| `project.ty` | `types.json` |
+| `system.ty` | Caminhos reais e conteúdo de pastas, em cada sistema |
 
 | Outras pastas | Conteúdo |
 | --- | --- |
 | `runtime/` | O que acompanha cada programa, em Assembly: memória, entrada, saída, defeitos e, só para quem usa, argumentos, arquivos e execução |
-| `lib/` | A parte dos métodos de texto e da escrita e leitura de números que é escrita na própria Types. O compilador a leva junto, lê só as declarações que o programa pode usar (`askTokens`, em `05-members.ty`) e compila só as que ele usa |
+| `lib/` | A parte dos métodos de texto e da escrita e leitura de números que é escrita na própria Types. O compilador a leva junto, lê só as declarações que o programa pode usar (`askTokens`, em `members.ty`) e compila só as que ele usa |
 | `guide.md` | O manual que `types guide` imprime, para quem escreve em Types. Todo exemplo dele é testado |
 | `std/` | Os módulos que um programa importa, como `std/fs`. Estão dentro do compilador, com os comentários, que `types guide std/fs` mostra, e só vai para o programa o que ele usa. Os de `std/internal/` só servem aos outros: `system-` e `launch-` têm um arquivo para cada sistema, com as mesmas funções |
 | `seed/` | A semente, com as mesmas partes de `src/`. `names.inc` descreve as funções do sistema |
 
 Um `FileReader` ou `FileWriter` é um objeto comum, declarado em `std/fs.ty`, e a variável `own` guarda o endereço dele. `free` chama `close_resource`, no runtime, que o fecha: por isso toda interface dessas começa com duas referências e depois o número do arquivo (`RESOURCE_HANDLE`). `#inside` e `#owned` passam de um para o outro e só existem em `std`. Os métodos, como `write`, são funções de `std/fs.ty` com nomes reservados (`#writerWrite`).
 
-`std/json` lê e escreve por funções que o compilador faz para cada tipo. `#read` e `#write`, em `std/json.ty`, têm uma parte para cada forma de um tipo, com marcas como `#each` e `#field` no lugar do que depende dele. `05-json.ty` copia a parte certa, troca as marcas, e o resultado segue o caminho de qualquer função: não há tabela de tipos no programa. Para achar a marca de uma união no fim do objeto sem ler nada mais de uma vez, a primeira busca anota onde termina cada objeto e vetor por que passa, e as buscas de dentro usam essas notas.
+`std/json` lê e escreve por funções que o compilador faz para cada tipo. `#read` e `#write`, em `std/json.ty`, têm uma parte para cada forma de um tipo, com marcas como `#each` e `#field` no lugar do que depende dele. `json.ty` copia a parte certa, troca as marcas, e o resultado segue o caminho de qualquer função: não há tabela de tipos no programa. Para achar a marca de uma união no fim do objeto sem ler nada mais de uma vez, a primeira busca anota onde termina cada objeto e vetor por que passa, e as buscas de dentro usam essas notas.
 
 `std/process`, no Linux, põe um processo intermediário entre o programa que chama e o que é executado. Ele adota os descendentes que perdem o pai (`PR_SET_CHILD_SUBREAPER`) e, se o tempo acaba, os para e os encerra. No Windows, um objeto de trabalho (job) faz o mesmo.
 
-`types test` compila um programa que começa em `#start`, de `std/internal/test.ty`, e não em `main`. O compilador junta a ele um módulo com as opções do comando e copia o que está dentro de `#tests` uma vez para cada teste, e o de `#errors`, uma vez para cada erro (`05-test.ty`). O programa inicia a si mesmo para cada teste, com outro nome, que leva o número do teste e a pasta dele. O último defeito é a última linha da saída de erros, e a última coisa que um teste escreve ao terminar é uma marca sorteada pelo comando: sem ela, o processo acabou antes do teste, e isso é uma falha mesmo com o código 0. Ela está no nome do processo: protege contra um fim inesperado, não contra um teste que queira se passar por aprovado. Se o comando é encerrado à força, o sistema encerra também os testes e tudo o que eles iniciaram, mas a pasta de cada um fica na pasta temporária, e no Windows fica ainda o programa compilado, `typ*.tmp`. Em `build` e `run`, os testes são conferidos, mas nem eles nem o que só eles alcançam entra no binário.
+`types test` compila um programa que começa em `#start`, de `std/internal/test.ty`, e não em `main`. O compilador junta a ele um módulo com as opções do comando e copia o que está dentro de `#tests` uma vez para cada teste, e o de `#errors`, uma vez para cada erro (`test.ty`). O programa inicia a si mesmo para cada teste, com outro nome, que leva o número do teste e a pasta dele. O último defeito é a última linha da saída de erros, e a última coisa que um teste escreve ao terminar é uma marca sorteada pelo comando: sem ela, o processo acabou antes do teste, e isso é uma falha mesmo com o código 0. Ela está no nome do processo: protege contra um fim inesperado, não contra um teste que queira se passar por aprovado. Se o comando é encerrado à força, o sistema encerra também os testes e tudo o que eles iniciaram, mas a pasta de cada um fica na pasta temporária, e no Windows fica ainda o programa compilado, `typ*.tmp`. Em `build` e `run`, os testes são conferidos, mas nem eles nem o que só eles alcançam entra no binário.
 
 Um programa de vários arquivos é analisado como um texto só, em que nenhum nome se repete. Antes da análise, cada nome declarado ou importado em um arquivo ganha um número próprio, e os símbolos daquele arquivo passam a usá-lo. A posição de um símbolo leva o número do arquivo, a linha e a coluna. Um programa de um arquivo só não passa por isso.
 
@@ -152,7 +155,7 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 | Dígitos significativos em um número | 40 |
 | Níveis de aninhamento de blocos e expressões | 2.000 |
 | Operações ou membros em sequência na mesma expressão, como em `a + b + c` ou `a.b.c` | 6.000 |
-| Tamanho de uma função e resultados intermediários de uma expressão | proporcional às tabelas de `01-defs.ty`: 65 mil desvios e 8 mil valores |
+| Tamanho de uma função e resultados intermediários de uma expressão | proporcional às tabelas de `defs.ty`: 65 mil desvios e 8 mil valores |
 
 No Windows, o binário carrega em endereço fixo (sem ASLR) e não traz a tabela para desenrolar a pilha (`.pdata`). Os dois estão no [plano](../docs/plano.md#types-4-desempenho).
 
@@ -193,6 +196,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `errors.ts` | Programas estragados ao acaso, com enganos comuns ou qualquer troca, contra o último elo de `chain.txt`, que só acusa o primeiro erro: os dois aceitam os mesmos programas, e o erro do antigo está na lista. Dois enganos em funções diferentes aparecem os dois. Cada correção, sozinha, elimina o seu erro, e `check --fix` deixa menos erros e nenhuma correção, ou não toca no arquivo. Só no Linux |
 | `mistakes.ts` | Cem programas com um engano cada, em `mistakes.txt`, escritos antes das correções, e os de `mistakes-std.txt`, com nomes de `std`: um só erro, no lugar marcado, com a correção, a sugestão ou nenhuma, como o caso diz. Aplicada, o programa escreve o esperado |
 | `fix.ts` | `check --fix` em arquivos e projetos, de `fix.txt`: como fica cada arquivo, o que resta e o que não pode ser tocado |
+| `edit.ts` | `types query` e `types edit`: casos com a resposta inteira, em projetos com nomes repetidos, com erros, com CRLF, de várias mudanças juntas e de uma troca que falha no meio; depois, cada declaração dos programas de `programs*.txt` e `rejected*.txt`, separada por um leitor próprio, trocada por ela mesma, por ela com um comentário e por um pedaço dela: só muda o que foi pedido, ou nada |
 | `cut.ts` | Programas cortados em qualquer ponto ou sem um pedaço, como enquanto alguém os escreve: `check`, também com `--fix`, responde sem cair. Só no Linux |
 | `repairs.ts` | `check --fix` em programas certos, estragados com os enganos que têm correção: o que compila no fim dá o mesmo resultado que o original, nada some, e nenhum erro de sintaxe aparece. Nomes de campos e de funções se repetem, e um segundo erro na mesma instrução não pode esconder um que a correção traz. `--compiler ARQUIVO` confere que ele acusa uma versão antiga. Só no Linux |
 | `forms.ts` | Onde a correção, ou a sugestão, põe `try` e a conversão entre inteiros em 133 formas de expressão, de `forms.txt`. Só no Linux |

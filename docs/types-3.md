@@ -832,16 +832,19 @@ export function totalOf(order: Order): u32 throws EmptyOrder | Overflow {
 
 - A assinatura é a de `signatures`, com os erros e efeitos deduzidos. Um uso como valor aparece em `called by` como `(value)`, porque quem o recebe pode chamá-la.
 - O texto vem como está no arquivo, com os comentários logo acima da declaração. O **hash** são os primeiros 16 dígitos hexadecimais do SHA-256 desses bytes.
+- `calls` lista cada função uma vez, com o lugar da declaração dela, e não cita as que já vêm com a linguagem, como `print`: os efeitos as mostram. Um tipo, um erro ou uma constante não tem `called by` nem `calls`, e um teste não tem `called by`. Com `--json`, os campos `calledBy` e `calls` também faltam nesses casos.
+- Os nomes do programa vêm antes dos de `std`. Uma declaração repetida no mesmo arquivo, que é um erro, é dita com a linha: `src/a.ty:12#load`.
+- Um uso que um erro não deixou conferir aparece com `(unknown)`.
 - Um projeto com erros também pode ser consultado. O que não pôde ser deduzido aparece como `unknown`, nunca é omitido. Se um arquivo não pôde ser lido por inteiro, a resposta diz `incomplete` e qual foi.
 
 ### `edit`
 
-O texto novo vem da entrada padrão e substitui a declaração inteira, com os comentários acima dela, até a primeira linha em branco. As quebras de linha seguem as do arquivo. Ele pode ter mais de uma declaração, e linhas de `import` no início, que são juntadas às do arquivo. Um texto vazio apaga a declaração.
+O texto novo vem da entrada padrão e substitui a declaração inteira, com os comentários acima dela, até a primeira linha em branco. As quebras de linha seguem as do arquivo. Ele pode ter mais de uma declaração, e linhas de `import` no início, que são juntadas às do arquivo. Um texto vazio apaga a declaração, com o fim da linha dela e, se ela está entre duas linhas vazias, a segunda. Um comentário no fim da última linha da declaração é parte dela.
 
 1. Se o hash não é o atual, nada é gravado, e a resposta traz a versão atual, como em `query`.
-2. O projeto inteiro é conferido com a mudança. Se aparece um erro que antes não existia, nada é gravado, e os erros são mostrados. Os que já existiam não impedem a mudança. Um erro é o mesmo de antes se tem o mesmo código e está na mesma declaração, com a mesma mensagem, sem comparar os números de linha que ela cita. As repetições contam: dois iguais onde havia um são um erro novo.
+2. O projeto inteiro é conferido com a mudança. Se aparece um erro que antes não existia, nada é gravado, e os erros são mostrados. Os que já existiam não impedem a mudança. Um erro é o mesmo de antes se tem o mesmo código e está na mesma declaração, com a mesma mensagem, sem comparar os números de linha que ela cita. As repetições contam: dois iguais onde havia um são um erro novo. Um erro que outro escondia conta como novo: a resposta o mostra, e `--batch` permite consertar os dois juntos. Se algum dos erros novos está fora das declarações mudadas, a resposta diz isso e cita `--batch`. Também nada é gravado se o texto novo alcança outra declaração, como em um comentário que não termina.
 3. O arquivo é gravado de uma vez, com um temporário e `rename`. Fora da declaração e dos `import`, nenhum byte muda. O conteúdo é conferido de novo logo antes da troca. Resta um instante em que outro programa pode gravar sem ser visto, porque os sistemas não têm uma operação que confira e troque. No Windows, se o arquivo está aberto em outro programa, a troca pode falhar, e nada muda.
-4. A resposta traz o hash novo e a assinatura, e avisa se os erros ou efeitos mudaram.
+4. A resposta traz o hash novo e a assinatura de cada declaração do texto, e avisa se os erros ou efeitos mudaram.
 
 Mudar uma assinatura costuma exigir mudar quem a chama. `--batch` recebe um objeto JSON por linha, com `name`, `expect` e `text`, e confere todas as mudanças juntas: se uma é recusada, nenhuma é gravada. Dois itens com o mesmo nome são recusados. Os arquivos são trocados um a um no fim. Se uma troca falha, os já trocados voltam à versão anterior. Se nem isso é possível, ou se o processo é encerrado nesse instante, parte deles pode ficar trocada. No primeiro caso, a resposta lista cada arquivo e o estado dele. O código de saída é 0 se gravou, 1 se recusou e 2 em erro de uso.
 

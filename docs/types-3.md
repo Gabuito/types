@@ -452,9 +452,9 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 | `remove(path: string): void` | `fs.write` | Um arquivo, um atalho ou uma pasta vazia. Nunca segue um atalho |
 | `rename(from: string, to: string): void` | `fs.write` | Se `to` é um arquivo, ele é trocado de uma vez: quem lê vê o antigo ou o novo inteiro. Uma pasta nunca toma o lugar de outra, vazia ou não: `exists`. Sobre um arquivo, `notDirectory`; um arquivo sobre uma pasta, `notFile`. Em cada falha, nada muda. O que foi movido mantém as suas permissões, os seus atributos e a sua data de criação (no NTFS, um nome livre há menos de 15 segundos traz de volta a data antiga, e a certa só é regravada se as permissões do arquivo deixam) |
 
-- Todas lançam `FileFailed`. As quatro primeiras eram predefinidas e lançavam `ReadFailed` ou `WriteFailed`, sem dizer o arquivo nem o motivo. Agora só existem em `std/fs`. `ReadFailed` fica para a entrada do programa (`readInput`, `readInputPart`, `readAll` e `readLine`), e `WriteFailed`, para a saída (`sendOutput`). `readText` e `writeText` importadas podem ser usadas como valor, como em `paths.map(readText)`. `reader.read(limit)` devolve até `limit` bytes, e `""` só no fim; `limit` zero é `D0008`. `reader.readLine()` segue `readLine`. Se a leitura falha no meio de uma linha, a chamada seguinte continua do começo dela.
+- Todas lançam `FileFailed`. As quatro primeiras eram predefinidas e lançavam `ReadFailed` ou `WriteFailed`, sem dizer o arquivo nem o motivo. Agora só existem em `std/fs`. `ReadFailed` fica para a entrada do programa (`readInput`, `readInputPart`, `readAll` e `readLine`), e `WriteFailed`, para a saída (`sendOutput`). Os dois continuam sem campos, de propósito. `readText` e `writeText` importadas podem ser usadas como valor, como em `paths.map(readText)`. `reader.read(limit)` devolve até `limit` bytes, e `""` só no fim; `limit` zero é `D0008`. `reader.readLine()` segue `readLine`. Se a leitura falha no meio de uma linha, a chamada seguinte continua do começo dela.
 - `reader.read` e `reader.readLine` têm `uses fs.read`; `writer.write` e `writer.flush`, `uses fs.write`.
-- `flush` e `closeFile` entregam tudo ao sistema: outro programa já lê o conteúdo, mas uma queda de energia ainda pode perdê-lo. `writer.sync()`, com `uses fs.write`, só volta quando o disco confirma.
+- `flush` e `closeFile` entregam tudo ao sistema: outro programa já lê o conteúdo, mas uma queda de energia ainda pode perdê-lo. `writer.sync()`, com `uses fs.write`, só volta quando o disco confirma. Em algo que não está em um disco, como um pipe, só entrega o que falta e não falha por isso.
 - **Uma falha ao gravar é definitiva.** Depois que `write`, `flush` ou `sync` lança, toda outra chamada a eles naquele `FileWriter` lança o mesmo erro, sem tentar de novo. `closeFile` também o lança, e fecha o arquivo; `free` fecha sem erro. O sistema pode avisar da falha uma só vez e já ter descartado os dados: um segundo `sync` que desse certo seria mentira. Tentar de novo é escrever o arquivo desde o começo.
 - Depois de uma queda de energia, `replaceText` pode ter voltado ao texto antigo, inteiro: ele confirma o arquivo, mas não a pasta que guarda o nome.
 - No Windows, `replaceText` e `rename` trocam o arquivo mesmo aberto, e quem o abriu continua no antigo. Isso exige um disco NTFS, o Windows 10 ou mais novo, e que os outros programas o tenham aberto permitindo que seja apagado, como `std/fs` faz. Em outro volume, como exFAT ou uma pasta de rede, a troca é a comum do sistema, que recusa com `denied` um arquivo aberto. Em cada falha, nada muda.
@@ -615,7 +615,8 @@ export type NetReason = "nameNotFound" | "refused" | "unreachable" | "addressInU
 | `connection.peer(): string` | | Endereço e porta do outro lado |
 
 - Todas, exceto `port` e `peer`, lançam `NetFailed`. `read`, `write` e `finish` não têm efeito próprio: só quem tem uma conexão os chama, e obtê-la já exigiu um. Quem recebe uma `ref Connection` mostra isso no tipo.
-- Um nome é procurado no arquivo de nomes do sistema e depois nos servidores DNS configurados nele. São tentados todos os endereços encontrados, dentro do mesmo prazo.
+- Um nome é procurado no arquivo de nomes do sistema e depois nos servidores DNS configurados nele. São tentados todos os endereços encontrados, dentro do mesmo prazo. Se todos falham, o erro é o do primeiro que falhou por um motivo que não `unreachable` ou, se não há um, `unreachable`.
+- No Linux, a resposta de um servidor DNS não é um número do sistema, e `systemCode` é 0. No Windows, quem procura o nome é o sistema, que dá um, como 11001.
 - O programa não termina por `SIGPIPE`: escrever em uma conexão fechada é `closed`.
 - Não há TLS nesta etapa. Ele vem no Types-7.
 
@@ -689,13 +690,12 @@ Um teste com cliente e servidor de verdade precisa de dois processos, até exist
 
 ### Preparada para o Types-5
 
-A forma acima é a final. Um nome não pode ter duas assinaturas em Types, então o Types-5 acrescenta duas funções, e `serve` não muda:
+A forma acima é a final. Um nome não pode ter duas assinaturas em Types, então o Types-5 acrescenta uma função. `serve` só passa a aceitar também uma resposta `async`:
 
 | Função | `answer` | Threads |
 | --- | --- | --- |
-| `serve` | A desta etapa | Uma |
-| `serveAsync`, no Types-5 | `async`, com `Promise<Response>` no lugar de `Response` | Uma |
-| `serveThreads`, no Types-5 | A mesma de `serveAsync`, que só captura o que atravessa threads | Várias, com a quantidade e os núcleos escolhidos |
+| `serve` | A desta etapa. No Types-5, também uma `async`, com `Promise<Response>` no lugar de `Response` | Uma |
+| `serveThreads`, no Types-5 | As mesmas duas, se só capturam o que atravessa threads | Várias, com a quantidade e os núcleos escolhidos |
 
 `Request`, `Response`, `ServeOptions` e os outros parâmetros são os mesmos nas duas. Uma função de resposta já escrita serve em `serveThreads` sem ser alterada, se só captura o que atravessa threads. Três decisões desta etapa permitem isso:
 
@@ -768,7 +768,7 @@ HTTP/1.1 e HTTP/1.0, pelas RFCs 9110 e 9112. Onde elas deixam escolher, vale o m
 - São malformadas: `LF` sem `CR`, `CR` solto, `NUL`, linha dobrada, espaço antes de `:`, nome ou método com caractere inválido, `Host` ausente em HTTP/1.1 ou repetido, `%` sem dois dígitos hexadecimais e `%00` no alvo.
 - **Tamanho do corpo:** `Content-Length` com `Transfer-Encoding`, `Content-Length` repetido, mesmo igual, com sinal, com lista ou que não cabe em `u64`, `Transfer-Encoding` repetido e `Transfer-Encoding` que não seja exatamente `chunked` são malformados. Também o são em HTTP/1.0, no caso de `Transfer-Encoding`.
 - Extensões de bloco são ignoradas e contam em `headerLimit`. Campos depois do último bloco são lidos com as mesmas regras e descartados.
-- Um método bem formado chega ao programa, conhecido ou não, com as letras como vieram. São 400 um método com mais de 32 letras e `CONNECT`: uma resposta 2xx a ele abre um túnel, e um proxy leria o corpo como outra coisa. Outra versão do protocolo é 505. O alvo pode ser um caminho, `*` em `OPTIONS` ou um endereço completo. Neste, ficam o caminho e a consulta, e o servidor precisa ser igual ao de `Host`; senão, 400. A RFC mandaria ignorar `Host`, mas o programa poderia decidir por um nome que o proxy não usou.
+- Um método bem formado chega ao programa, conhecido ou não, com as letras como vieram. São 400 um método com mais de 32 bytes e `CONNECT`, com quaisquer maiúsculas e minúsculas: uma resposta 2xx a ele abre um túnel, e um proxy leria o corpo como outra coisa. Só `HEAD` e `OPTIONS` escritos exatamente assim têm tratamento próprio. Outra versão do protocolo é 505. O alvo pode ser um caminho, `*` em `OPTIONS` ou um endereço completo. Neste, ficam o caminho e a consulta, e o servidor precisa ser igual ao de `Host`; senão, 400. A RFC mandaria ignorar `Host`, mas o programa poderia decidir por um nome que o proxy não usou.
 - Requisições enviadas em sequência são respondidas na mesma ordem, uma por vez.
 - `Expect: 100-continue` recebe o 100 só depois que os cabeçalhos passam em tudo; se o tamanho declarado excede o limite, recebe logo o 413. Em HTTP/1.0, `Expect` é ignorado.
 
@@ -785,7 +785,7 @@ export function sendRequest(options: ClientOptions): Response throws NetFailed |
 ```
 
 - `ClientOptions` tem `url: string` e, opcionais, `method: string` (`"GET"`), `headers: readonly Header[]`, `body: string`, `timeout: u32` (30.000, para a troca inteira), `headerLimit: usize` (64 KiB) e `bodyLimit: usize` (16 MiB).
-- `InvalidResponse` tem `url` e `reason`: endereço inválido ou `https`, resposta malformada, acima do limite, cabeçalho recusado ou um método que o servidor recusaria, como `CONNECT`. Um tempo esgotado é `NetFailed`, com `timedOut`.
+- `InvalidResponse` tem `url` e `reason`: endereço inválido ou `https`, resposta malformada, acima do limite, cabeçalho recusado ou um método que o servidor recusaria, como `CONNECT` com quaisquer letras. Um `body` não vazio é enviado com qualquer método. Um tempo esgotado é `NetFailed`, com `timedOut`.
 - Uma resposta 1xx é lida e ignorada. A `HEAD`, 204 e 304 não têm corpo, diga o que disser `Content-Length`. O tamanho segue as mesmas regras estritas das requisições; sem tamanho, o corpo vai até a conexão fechar.
 - Usa uma conexão por chamada. Não segue redirecionamentos: a resposta 3xx é devolvida, e o programa decide.
 - O nome `fetch` fica livre para a versão `async` do Types-5.

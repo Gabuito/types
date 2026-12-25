@@ -952,6 +952,8 @@ interface Compiler {
   writing: u64; // the bits of the files open for writing that did not reach the end of their block
   lent: u64; // those already given to a call that did not start yet, because of its other arguments
   loose: boolean; // the same, without a variable
+  inside: Node | null; // the checked around what is being followed
+  insideTried: boolean; // there is a `try` before it
   joins: u64; // how many were made
   least: u64; // the order of the first of those where some path went, or 0 if it left the function without an error
   throwsMask: u64; // what may leave the function
@@ -1127,6 +1129,8 @@ function blankCompiler(): Compiler {
     writing: 0,
     lent: 0,
     loose: false,
+    inside: null,
+    insideTried: false,
     joins: 0,
     least: 0,
     continues: null,

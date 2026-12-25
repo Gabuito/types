@@ -540,7 +540,7 @@ const E_ATMOST: u64 = 42;
 const S_FIELD: u64 = 43;
 // statements of Types-1
 //   S_EACH     for (const value of a), body, detail = its variables. In a map, mark = name of the
-//              second one, and flag 1 = there are two
+//              second one, and flag 1 = there are two. extra = position of `for`, as at is that of the name
 //   S_SWITCH   a = value, b = cases (S_CASE, whose labels have a literal in a), c = default block
 const S_EACH: u64 = 44;
 const S_SWITCH: u64 = 45;

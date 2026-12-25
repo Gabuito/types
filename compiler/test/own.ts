@@ -28,20 +28,25 @@ const pick = <T>(list: readonly T[]): T => list[random(list.length)]!;
 
 // ---------------------------------------------------------------- programas
 
-// As variáveis v são own u8[], e as w, own FileWriter. Os erros são A, B e FileFailed.
-const ERRORS = ["A", "B", "FileFailed"];
+// As variáveis v são own u8[], e as w, own FileWriter. Os erros são A, B, FileFailed e DivisionByZero.
+const ERRORS = ["A", "B", "FileFailed", "DivisionByZero"];
 const FILE = 2;
+const DIVISION = 3;
 const isFile = (name: string) => name[0] === "w";
 
 // O que um caminho leva a um ponto: as variáveis que o compilador libera nele, e quais seguem vivas.
 type Live = Record<string, boolean>;
 interface Edge { release: string[]; live: Live; error?: number; pending?: string }
-type Block = Step[] & { release?: string[] };
+// dead: o que vem depois do fim do bloco, a que nenhum caminho chega.
+type Block = Step[] & { release?: string[]; dead?: Step[] };
 interface Case { k: number; body: Block }
 type Step = { edges?: Record<string, Edge> } & (
   | { t: "use" | "free" | "write" | "declare" | "returnIt" | "eatInCondition"; x: string }
   | { t: "call" | "throw"; k: number }
   | { t: "take" | "argument"; x: string; k: number } // argument: outro argumento da mesma chamada pode lançar antes dela
+  // try checked(...), com uma divisão que pode falhar antes da chamada que recebe x, depois dela ou em outro argumento, e
+  // a chamada, que também pode lançar.
+  | { t: "checked"; x: string; when: "before" | "after" | "argument"; k: number | null }
   | { t: "operator"; x: string; op: string }
   | { t: "choose"; x: string; y: string | null }
   | { t: "return" | "break" | "continue" }
@@ -68,12 +73,13 @@ function endsAt(x: Step): boolean {
 }
 // Os erros que podem sair de um bloco.
 function errorsOf(block: Block, found = new Set<number>()): Set<number> {
-  for (const x of block) {
+  for (const x of [...block, ...(block.dead ?? [])]) {
     if (x.t === "call" || x.t === "throw" || x.t === "take" || x.t === "argument") found.add(x.k);
     if (x.t === "write") found.add(FILE);
+    if (x.t === "checked") { found.add(DIVISION); if (x.k !== null) found.add(x.k); }
     if (x.t === "if") { errorsOf(x.a, found); errorsOf(x.b, found); }
     if (x.t === "switch") for (const one of x.cases) errorsOf(one, found);
-    if (x.t === "loop") errorsOf([...(x.condition ? [x.condition] : []), ...x.step, ...x.body], found);
+    if (x.t === "loop") { errorsOf([...(x.condition ? [x.condition] : []), ...x.step], found); errorsOf(x.body, found); }
     if (x.t === "try") for (const one of x.cases) errorsOf(one.body, found);
   }
   return found;
@@ -84,7 +90,8 @@ interface Place { returnsOwn: boolean; files: boolean; names: string[]; depth: n
 let next = 1;
 function simple(at: Place, consumes = true): Step {
   const x = pick(at.names);
-  const r = random(consumes ? 12 : 4);
+  const r = random(consumes ? 14 : 4);
+  if (r >= 12) return { t: "checked", x, when: pick(["before", "after", "argument"] as const), k: random(2) ? random(2) : null };
   if (r < 3) return { t: isFile(x) ? "write" : "use", x };
   if (r < 4) return { t: "call", k: random(2) };
   if (r < 8) return isFile(x) && random(3) ? { t: "take", x, k: FILE } : { t: "free", x };
@@ -101,9 +108,18 @@ function drawBlock(at: Place, most = 4): Block {
     const x = drawStep({ ...at, names });
     block.push(x);
     if (x.t === "declare") names.push(x.x);
-    if (endsAt(x)) break;
+    if (endsAt(x)) {
+      if (random(6) === 0) block.dead = [drawDead(at)];
+      break;
+    }
   }
   return block;
+}
+// Não usa variáveis: o documento não diz com que estado elas são conferidas ali.
+function drawDead(at: Place): Step {
+  const call: Step = { t: "call", k: random(2) };
+  const end: Step = pick<Step>([{ t: "throw", k: random(2) }, at.returnsOwn ? { t: "call", k: random(2) } : { t: "return" }, at.inLoop ? { t: "continue" } : call]);
+  return pick<Step>([call, { t: "try", body: [call], cases: [{ k: call.k, body: [end] }] }, { t: "loop", kind: "while", condition: null, step: [], body: [call, end] }]);
 }
 function drawStep(at: Place): Step {
   const r = random(20);
@@ -151,7 +167,7 @@ function onlyThrows(block: Block, outside: boolean): boolean {
   const exits = new Set<string>();
   const list = (steps: Block, inTry: boolean) => steps.every((x) => one(x, inTry)); // para no que não segue adiante
   const one = (x: Step, inTry: boolean): boolean => {
-    if (x.t === "call" || x.t === "throw" || x.t === "take" || x.t === "argument" || x.t === "write") exits.add(outside && !inTry ? "sai" : "é apanhado");
+    if (x.t === "call" || x.t === "throw" || x.t === "take" || x.t === "argument" || x.t === "write" || x.t === "checked") exits.add(outside && !inTry ? "sai" : "é apanhado");
     switch (x.t) {
       case "throw": return false;
       case "return": case "returnIt": case "break": case "continue": exits.add(x.t); return false;
@@ -188,7 +204,7 @@ function judge(program: Program): string | null {
   // Um caminho que vai a um ponto em que só estas variáveis existem.
   const leave = (x: Step, key: string, live: Live, names: string[]): Edge => {
     const edge = { release: Object.keys(live).filter((name) => !names.includes(name) && live[name]), live: Object.fromEntries(names.map((name) => [name, live[name]!])) };
-    if (key !== "throw") closes(edge.release);
+    if (!key.startsWith("throw")) closes(edge.release);
     (x.edges ??= {})[key] = edge;
     return edge;
   };
@@ -213,22 +229,39 @@ function judge(program: Program): string | null {
     if (!live[name]) throw new Refused(code);
     live[name] = false;
   };
+  // O que vem depois de uma instrução de que nenhum caminho sai só é conferido, com o estado em que ela começou.
+  const unreached = (block: Block, start: Live) => {
+    const live = { ...start };
+    for (const x of block) {
+      if (x.t === "declare") live[x.x] = true;
+      else if ("x" in x && !live[x.x]) throw new Refused("T0411");
+      if (x.t === "choose" && x.y !== null && !live[x.y]) throw new Refused("T0411");
+      if (x.t === "if") for (const body of [x.a, x.b]) unreached(body, live);
+      if (x.t === "switch") for (const body of x.cases) unreached(body, live);
+      if (x.t === "try") for (const body of [x.body, ...x.cases.map((handler) => handler.body)]) unreached(body, live);
+      if (x.t === "loop") for (const body of [x.condition ? [x.condition] : [], x.body, x.step]) unreached(body, live);
+    }
+  };
   const list = (block: Block, start: Live, at: Around): Live | null => {
     const outer = Object.keys(start);
     let live: Live | null = start;
-    for (const x of block) {
-      live = one(x, live, at);
-      if (!live) return null;
+    for (const [i, x] of block.entries()) {
+      const before: Live = live;
+      live = one(x, before, at);
+      if (!live) {
+        unreached(block.slice(i + 1), before);
+        return null;
+      }
     }
     const last: Live = live;
     block.release = Object.keys(last).filter((name) => !outer.includes(name) && last[name]);
     closes(block.release);
     return Object.fromEntries(outer.map((name) => [name, last[name]!]));
   };
-  const throws = (x: Step, live: Live, at: Around, error: number) => {
-    const edge = leave(x, "throw", live, at.catchNames);
+  const throws = (x: Step, live: Live, at: Around, error: number, pending: string | null = null, key = "throw") => {
+    const edge = leave(x, key, live, at.catchNames);
     edge.error = error;
-    if (x.t === "argument" && isFile(x.x)) edge.pending = x.x;
+    if (pending !== null && isFile(pending)) edge.pending = pending;
     at.throws.push(edge);
   };
   const arrive = (x: Step, key: string, live: Live): Edge => (x.edges ??= {})[key] = { release: [], live };
@@ -241,7 +274,14 @@ function judge(program: Program): string | null {
         return live;
       case "call": throws(x, live, at, x.k); return live;
       case "free": consume(live, x.x, "T0413"); return live;
-      case "take": case "argument": consume(live, x.x, "T0411"); throws(x, live, at, x.k); return live;
+      case "take": case "argument": consume(live, x.x, "T0411"); throws(x, live, at, x.k, x.t === "argument" ? x.x : null); return live;
+      case "checked":
+        if (x.when === "before") throws(x, live, at, DIVISION, null, "throw3");
+        consume(live, x.x, "T0411");
+        if (x.when === "argument") throws(x, live, at, DIVISION, x.x, "throw3");
+        if (x.k !== null) throws(x, live, at, x.k);
+        if (x.when === "after") throws(x, live, at, DIVISION, null, "throw3");
+        return live;
       case "operator": case "eatInCondition": {
         const no = arrive(x, "no", { ...live });
         consume(live, x.x, "T0411");
@@ -280,8 +320,9 @@ function judge(program: Program): string | null {
           }
         }
         for (const [i, handler] of x.cases.entries()) {
-          const end = start && list(handler.body, start, at);
-          if (end) edges.push(arrive(x, `case ${i}`, end));
+          // Um catch a que nada chega é conferido, mas não conta para o resto.
+          const end = list(handler.body, start ?? live, start ? at : { ...at, throws: [], continues: [] });
+          if (start && end) edges.push(arrive(x, `case ${i}`, end));
         }
         return join(edges);
       }
@@ -300,7 +341,8 @@ function judge(program: Program): string | null {
         // Um passo a que nada chega é conferido, mas não conta para o resto.
         const again = bottom ? list(x.step, bottom, inside) : list(x.step, live, { ...inside, throws: [] });
         if (bottom && again && broken !== "a volta do laço não confere" && Object.keys(live).some((name) => live[name] && !again[name])) throw new Refused("T0414");
-        return join(inside.breaks);
+        // Com um break escrito, o laço termina, mesmo que nenhum caminho chegue a ele.
+        return join(inside.breaks) ?? (hasBreak(x.body) ? { ...live } : null);
       }
     }
   };
@@ -345,7 +387,7 @@ function execute(program: Program, choose: () => boolean): boolean {
       dropped ||= isFile(name) && error !== FILE;
     }
   };
-  const fail = (x: Step, error: number): never => { go(x.edges!.throw, error); throw new Jump("throw", error); };
+  const fail = (x: Step, error: number, key = "throw"): never => { go(x.edges![key], error); throw new Jump("throw", error); };
   const list = (block: Block) => { block.forEach(one); go(block); };
   const one = (x: Step): void => {
     if (++steps > 200) throw new Jump("cansou");
@@ -363,6 +405,18 @@ function execute(program: Program, choose: () => boolean): boolean {
           fail(x, x.k);
         }
         release(x.x);
+        return;
+      case "checked":
+        if (x.when === "before" && choose()) fail(x, DIVISION, "throw3");
+        use(x.x);
+        if (x.when === "argument" && choose()) { // libera quem montava a chamada
+          release(x.x);
+          dropped ||= isFile(x.x);
+          fail(x, DIVISION, "throw3");
+        }
+        release(x.x);
+        if (x.k !== null && choose()) fail(x, x.k);
+        if (x.when === "after" && choose()) fail(x, DIVISION, "throw3");
         return;
       case "operator": case "eatInCondition": case "choose": {
         const yes = choose();
@@ -467,7 +521,7 @@ const thrown = (body: Block) => {
 function functionText(program: Program, name: string): string {
   const kind = (x: string) => isFile(x) ? "File" : "";
   const eat = (x: string) => `eat${kind(x)}(${x})`;
-  const list = (block: Block): string => block.map(one).join(" ");
+  const list = (block: Block): string => [...block, ...(block.dead ?? [])].map(one).join(" ");
   const closed = (block: Block) => `${list(block)}${ends(block) ? "" : " break;"}`;
   const one = (x: Step): string => {
     switch (x.t) {
@@ -477,6 +531,11 @@ function functionText(program: Program, name: string): string {
       case "write": return `try ${x.x}.write("x");`;
       case "take": return x.k === FILE ? `try closeFile(${x.x});` : `try take${x.k}${kind(x.x)}(${x.x});`;
       case "argument": return `both${kind(x.x)}(${x.x}, try number${x.k}());`;
+      case "checked": {
+        const call = (n: string) => `${x.k === null ? "" : "try "}last${x.k ?? ""}${kind(x.x)}(${x.x}, ${n})`;
+        const divide = "u8(1) / divisor()";
+        return `if (try checked(${x.when === "before" ? `(${divide}) | ${call("1")}` : x.when === "after" ? `${call("1")} | (${divide})` : call(divide)}) === 9) { }`;
+      }
       case "operator": return x.op === "??" ? `if (maybe() ?? ${eat(x.x)}) { }` : x.op === "?." ? `if (box()?.pass(${eat(x.x)}) ?? false) { }` : `if (coin() ${x.op} ${eat(x.x)}) { }`;
       case "choose": return `if (coin() ? ${eat(x.x)} : ${x.y === null ? "coin()" : eat(x.y)}) { }`;
       case "switch": return `switch (key${x.cases.length}()) { ${x.cases.map((body, i) => `case "${"abc"[i]}": ${closed(body)}`).join(" ")} }`;
@@ -501,6 +560,8 @@ function functionText(program: Program, name: string): string {
   return `function ${name}(v0: own u8[]${program.files ? ", w0: own FileWriter" : ""}): ${program.returnsOwn ? "own u8[]" : "void"}${thrown(program.body)} { ${list(program.body)}${program.returnsOwn && !ends(program.body) ? " return make();" : ""} }`;
 }
 // Cada pergunta é um byte da entrada: quem testa escolhe o caminho.
+const last = (kind: string, type: string) => [null, 0, 1].map((k) => `
+function last${k ?? ""}${kind}(x: own ${type}, n: u8): u8${k === null ? "" : ` throws ${ERRORS[k]}`} { free(x); ${k === null ? "" : `if (coin()) { throw new ${ERRORS[k]}(); } `}return n; }`).join("");
 const both = (kind: string, type: string, use: string, end: string) => [0, 1].map((k) => `
 function take${k}${kind}(x: own ${type}): void throws ${ERRORS[k]} { ${use}if (coin()) { throw new ${ERRORS[k]}(); } ${end}}
 function cost${k}${kind}(x: own ${type}): u32 throws ${ERRORS[k]} { ${use}if (coin()) { throw new ${ERRORS[k]}(); } ${end}return 1; }`).join("");
@@ -526,7 +587,8 @@ function both(x: own u8[], n: u8): void { x[0] = n; }
 function bothFile(x: own FileWriter, n: u8): void { free(x); }
 function eat(x: own u8[]): boolean { x[0] = 3; return coin(); }
 function eatFile(x: own FileWriter): boolean { free(x); return coin(); }
-function costClose(x: own FileWriter): u32 throws FileFailed { try closeFile(x); return 1; }${both("", "u8[]", "x[0] = 2; ", "")}${both("File", "FileWriter", "", "free(x); ")}
+function costClose(x: own FileWriter): u32 throws FileFailed { try closeFile(x); return 1; }${last("", "u8[]")}${last("File", "FileWriter")}
+function divisor(): u8 { return coin() ? 0 : 1; }${both("", "u8[]", "x[0] = 2; ", "")}${both("File", "FileWriter", "", "free(x); ")}
 `;
 
 // ---------------------------------------------------------------- casos fixos: a tabela do documento e os da revisão
@@ -536,6 +598,7 @@ const free = (x = "v0"): Step => ({ t: "free", x });
 const call = (k = 0): Step => ({ t: "call", k });
 const take = (): Step => ({ t: "take", x: "v0", k: 0 });
 const argument = (x = "v0"): Step => ({ t: "argument", x, k: 0 });
+const checked = (when: "before" | "after" | "argument", x = "v0", k: number | null = null): Step => ({ t: "checked", x, when, k });
 const operator = (op: string, x = "v0"): Step => ({ t: "operator", x, op });
 const choose = (y: string | null): Step => ({ t: "choose", x: "v0", y });
 const write = (): Step => ({ t: "write", x: "w0" });
@@ -549,6 +612,7 @@ const when = (a: Block, b: Block = []): Step => ({ t: "if", a, b });
 const each = (...cases: Block[]): Step => ({ t: "switch", cases });
 const loop = (body: Block, kind = "while", step: Block = [], condition: Step | null = null): Step => ({ t: "loop", kind, condition, step, body });
 const attempt = (body: Block, cases: Record<number, Block>): Step => ({ t: "try", body, cases: Object.entries(cases).map(([k, body]) => ({ k: Number(k), body })) });
+const dead = (block: Block, step: Step): Block => Object.assign(block, { dead: [step] });
 const eaten = (): Step => ({ t: "eatInCondition", x: "v0" });
 // Nome, código e corpo, e se a função devolve own u8[].
 const FIXED: [string, string | null, Block, boolean?][] = [
@@ -603,6 +667,14 @@ const FIXED: [string, string | null, Block, boolean?][] = [
   ["arquivo devolvido em return", "T0420", [when([back()]), close()]],
   ["arquivo declarado no try", "T0420", [close(), attempt([{ t: "declare", x: "w1" }, call(), free("w1")], { 0: [] })]],
   ["arquivo descartado", null, [write(), free("w0")]],
+  ["checked falha antes de consumir, e o catch lê", null, [attempt([checked("before"), back()], { 3: [use()] })]],
+  ["checked falha depois de consumir, e o catch lê", "T0412", [attempt([checked("after")], { 3: [use()] })]],
+  ["checked em outro argumento, e o catch lê", "T0412", [attempt([checked("argument")], { 3: [use()] })]],
+  ["checked falha antes, e o laço repete", null, [loop([attempt([checked("before"), back()], { 3: [again()] })], "true")]],
+  ["arquivo, checked falha antes de fechar", "T0420", [attempt([checked("before", "w0", 0)], { 0: [], 3: [] })]],
+  ["arquivo, checked em outro argumento", "T0420", [attempt([checked("argument", "w0", 0)], { 0: [], 3: [] })]],
+  ["arquivo, checked falha antes, e sai", null, [checked("before", "w0", 0)]],
+  ["arquivo, um catch a que nada chega volta", null, [attempt([call(), close()], { 0: [loop([when(dead([leave()], attempt([call(1)], { 1: [back()] })), [leave()])], "true"), raise(1)], 2: [] })]],
 ];
 
 const failures: string[] = [];

@@ -218,7 +218,7 @@ Cada uma tem sentido próprio só aqui, e fora daqui é um nome:
   - A recursão comum, como `print(node.left)` dentro de um `if`, é aceita.
   - Embrulhar com `const` funciona: em `const compare = (a: u32, b: u32) => compare(b, a);`, o nome só passa a existir depois do valor, então o de dentro é o predefinido. Em TypeScript seria recursão.
   - Alguns enganos passam: em `if (isDebug) { print(x); }`, a função ainda chama a si mesma. O compilador não os distingue de uma nova tentativa correta. O programa para com `D0007`, que diz a função.
-  - Vale também para `parse` e os outros nomes que já podiam ser cobertos. Só é recusado o programa cuja função nunca poderia voltar.
+  - Na 0.3.1, vale só para os nomes que ela libera. Para `parse`, `checked`, `Map`, `Set` e `compare`, que já podiam ser cobertos, vale [a partir da 0.4.0](#compatibilidade-das-versões-seguintes), porque uma versão de correção não recusa um programa aceito.
 - `types query` e `types signatures` mostram a declaração do programa. Uma mensagem que mandaria escrever um nome coberto diz também que ele está coberto, e onde, e a correção não é oferecida.
 
 ### Constantes globais
@@ -1057,10 +1057,14 @@ Estas são todas as mudanças que um programa ou teste de Types-2 percebe, com a
 
 O programa afetado é sempre recusado, nunca muda de sentido. A quebra entra em `breaking`, no `version.json` da 0.3.0.
 
-**Na 0.3.1,** dois tipos de programa que a 0.3.0 aceita passam a ser recusados, e entram em `breaking`:
+### Compatibilidade das versões seguintes
+
+**A 0.3.1** só aceita mais programas: [cinco palavras](#palavras-que-só-valem-no-seu-lugar) e os [nomes predefinidos](#nomes-predefinidos) passam a servir de nome. Ela não tem `breaking`, e `compatibleSince` continua em `0.3.0`.
+
+**A 0.4.0** passa a recusar dois tipos de programa, que entram em `breaking`:
 
 - a chamada genérica em que o parâmetro só vinha da ordem dos casos de uma união, como `Full<u32> | Some<i32> | Empty` com um valor que só pode ser `Empty`: `T0317`, e a saída é escrever o tipo;
-- a função chamada `parse`, `checked`, `Map`, `Set` ou `compare` que [chama a si mesma em todo caminho](#nomes-predefinidos), e por isso nunca voltaria: `T0202`.
+- a função chamada `parse`, `checked`, `Map`, `Set` ou `compare` que chama a si mesma em todo caminho, e por isso nunca voltaria: `T0202`.
 
 ### Formas que saem
 

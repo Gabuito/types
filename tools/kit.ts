@@ -5,6 +5,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, write
 import { stripTypeScriptTypes } from "node:module";
 import { join, resolve } from "node:path";
 import { git, root } from "./lib/git.ts";
+import { copyLicense } from "./lib/license.ts";
 import { type Target, compileReference, levels, names, programSource, referenceFile } from "./lib/references.ts";
 import { run } from "./lib/process.ts";
 
@@ -20,6 +21,7 @@ if (built.exit !== 0) throw new Error(built.stderr);
 
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, "COMMIT"), `${git("rev-parse", "HEAD")}\n`);
+copyLicense(root, out);
 cpSync(join(root, "package.json"), join(out, "package.json"));
 cpSync(join(root, "tests"), join(out, "tests"), { recursive: true });
 cpSync(join(root, "compiler", "test"), join(out, "compiler", "test"), { recursive: true });

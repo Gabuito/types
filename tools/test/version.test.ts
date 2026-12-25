@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 import { type VersionFile, checkVersion, compareVersions, parseVersion } from "../lib/version.ts";
 
@@ -42,5 +42,7 @@ test("a quebra de compatibilidade é sempre declarada", () => {
 
 test("version.json do repositório é válido", () => {
   const file: VersionFile = JSON.parse(readFileSync(new URL("../../version.json", import.meta.url), "utf8"));
-  checkVersion(file, [], new Date());
+  // Toda versão lançada tem as notas em docs/versoes; a que está sendo preparada também.
+  const noted = readdirSync(new URL("../../docs/versoes", import.meta.url)).map((name) => name.replace(/\.md$/, ""));
+  checkVersion(file, noted.filter((version) => version !== file.version), new Date());
 });

@@ -159,6 +159,7 @@ function uses(one: Declaration): Use[] {
     if (before === "." || before === "?.") return "field";
     if (before === ":" && after === "=>") return "free"; // o tipo que um literal devolve
     if (open.at(-1) === "{" && isColon && ["{", ",", ";", "}", "readonly"].includes(before)) return "field";
+    if (tokens[0]!.text === "interface" && open.join("") === "{" && ["{", ";", "readonly"].includes(before)) return "field"; // mesmo sem o seu :
     if (open.at(-1) === "{" && ["{", ","].includes(before) && [",", "}"].includes(after)) return "short";
     if (["const", "let", "function", "class", "interface", "type"].includes(before) || (before === "<" && i === 3)) return "bound";
     if (isColon && open.at(-1) === "(" && ["(", ",", "ref"].includes(before)) return "bound";

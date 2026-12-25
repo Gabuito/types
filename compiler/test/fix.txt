@@ -382,3 +382,56 @@ type main;
 export function go(x: main): void { }
 --- b.ty:1:27 T0102
 --- b.ty:2:10 T0102
+=== 1 um deslocamento, em que o tipo do lado esquerdo decide quais bits saem
+//// main.ty
+function a(a: u32, n: u64): u64 { return a << n; }
+function b(a: u8, n: u32): u32 { return u32(a << n); }
+function c(a: i16, n: i32): i32 { return a >> n; }
+function d(a: u32, n: u8): u32 { return a << n >> n; }
+export function main(): void uses io.out { print(d(5, 1)); }
+//// main.ty depois
+function a(a: u32, n: u64): u64 { return a << n; }
+function b(a: u8, n: u32): u32 { return u32(a << n); }
+function c(a: i16, n: i32): i32 { return a >> n; }
+function d(a: u32, n: u8): u32 { return a << u32(n) >> u32(n); }
+export function main(): void uses io.out { print(d(5, 1)); }
+--- main.ty:1:44 T0302
+--- main.ty:2:47 T0302
+--- main.ty:3:44 T0302
+=== 1 as chamadas em que o tipo de dentro decide o que cabe, e as outras
+//// main.ty
+import { sum as add } from "./b.ty";
+function a(a: u8, b: u8): u32 throws Overflow { return try checked(a + b); }
+function b(a: u8, b: u8, c: u32): u32 throws Overflow { return try checked(a * b) + c; }
+function c(a: i8): i32 { return Math.abs(a); }
+function d(a: u8, b: u8): u32 { return Math.min(a + b, a); }
+function e(a: u8, b: u8): u32 { return add(a, b); }
+function f(a: u8, b: u8, c: u32): u32 { return c + (a > b ? a + b : a); }
+function g(l: u8[], z: u8): u32 { const s: u32 = l.reduce((s, x) => s + x, z); return s; }
+function h(a: u8, b: u8, c: u32): u32 { return c << Math.max(a, b); }
+function i(a: u8, l: u8[]): u32 { return add<u8>(a, a); }
+function j(l: u8[]): u32 { return l[Math.min(1, l.length)]; }
+export function main(): void { }
+//// b.ty
+export function sum<T extends Numeric>(a: T, b: T): T { return a + b; }
+//// main.ty depois
+import { sum as add } from "./b.ty";
+function a(a: u8, b: u8): u32 throws Overflow { return try checked(a + b); }
+function b(a: u8, b: u8, c: u32): u32 throws Overflow { return try checked(a * b) + c; }
+function c(a: i8): i32 { return Math.abs(a); }
+function d(a: u8, b: u8): u32 { return Math.min(a + b, a); }
+function e(a: u8, b: u8): u32 { return add(a, b); }
+function f(a: u8, b: u8, c: u32): u32 { return c + (a > b ? a + b : a); }
+function g(l: u8[], z: u8): u32 { const s: u32 = l.reduce((s, x) => s + x, z); return s; }
+function h(a: u8, b: u8, c: u32): u32 { return c << Math.max(a, b); }
+function i(a: u8, l: u8[]): u32 { return u32(add<u8>(a, a)); }
+function j(l: u8[]): u32 { return u32(l[Math.min(1, l.length)]); }
+export function main(): void { }
+--- main.ty:2:56 T0302
+--- main.ty:3:83 T0302
+--- main.ty:4:33 T0302
+--- main.ty:5:40 T0302
+--- main.ty:6:40 T0302
+--- main.ty:7:50 T0302
+--- main.ty:8:50 T0302
+--- main.ty:9:50 T0302

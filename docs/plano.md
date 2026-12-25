@@ -99,17 +99,28 @@ function transaction<T, E extends Error, F extends Effect>(ref db: Db, work: (re
 `[a[i], a[j]] = [a[j], a[i]];` é como TypeScript troca dois elementos, e agentes a escrevem em quase toda ordenação. Hoje é `T0102`. Passa a ser aceita, só nesta forma:
 
 - Dois lugares do mesmo tipo à esquerda, e os mesmos dois, cruzados, à direita. Qualquer outra desestruturação em uma atribuição continua recusada, com uma mensagem que mostra as duas atribuições.
-- Cada lugar é avaliado uma só vez, antes da troca, e nada é alocado. TypeScript acha o segundo depois de o primeiro mudar. Para as duas leituras darem o mesmo, são recusados:
-  - uma chamada em um dos lugares;
-  - um lugar escrito dentro do outro, no índice ou antes do ponto, como em `[i, a[i]] = [a[i], i]` e `[p.next, p.next.next] = [p.next.next, p.next]`;
-  - um índice que lê um elemento de vetor, como em `a[n[0]]`, porque por outro nome ele pode ser o lugar trocado. A mensagem manda pôr o índice em uma `const` antes.
-- Um campo no índice é aceito, como em `[h.items[0], h.items[h.count - 1]] = ...`. Sobra uma diferença de TypeScript: se um campo lido para achar um lugar é o próprio lugar trocado, visto por outro nome, vale o valor de antes da troca.
+- **Conta como duas atribuições,** uma a cada lugar, para tudo: `const`, `readonly`, parâmetro sem `ref`, os níveis de Types-1, laços, `try` e literais de função. O que se sabia dos dois sobre `null` e uniões é esquecido: depois de `[x, y] = [y, x]`, um `x` que tinha sido testado pode ser `null`.
+- **Só a ordem é outra:** os dois lugares são achados uma só vez, e os índices conferidos, antes de gravar. Nada é alocado. Um índice fora do limite é um defeito com os dois lugares intactos.
+- **Um lugar não pode depender do outro.** TypeScript acha o segundo depois de o primeiro mudar. Para o resultado ser sempre o mesmo, a troca é recusada se um dos lugares contém uma chamada, ou se, para achá-lo, se lê algo que a gravação do outro pode mudar. Isso se decide pelo tipo, porque dois nomes podem ser o mesmo objeto:
+  - a mesma variável;
+  - um campo de mesmo nome na mesma `interface` ou no mesmo `struct`. Em uma `interface` genérica, vale a declaração, e não o tipo já aplicado;
+  - um elemento de um vetor, `T[]` ou `[T; N]`, com o mesmo tipo de elemento. Um tipo que é parâmetro de uma genérica conta como igual a qualquer outro;
+  - gravar um `struct` conta como gravar tudo o que há dentro dele, e um parâmetro `ref` de escalar conta como qualquer lugar daquele tipo.
+
+| Trecho | Resposta |
+| --- | --- |
+| `[a[i], a[j]]`, também com `i === j`; `[n.left, n.right]`; `[grid[y][i], grid[y][j]]`; `[h.items[0], h.items[h.count - 1]]` | Aceitos |
+| `[i, a[i]]`, `[p.next, p.next.next]`, `[p.next, q.next.next]`, `[a[0], b[b[0]]]`, `[h.i, a[k.i]]` | Recusados |
+| `[a[idx[i]], a[idx[j]]]`, com `a` e `idx` do mesmo tipo | Recusado, porque podem ser o mesmo vetor. A mensagem mostra `const x = idx[i];` antes |
+
 - Se falta o `;` na linha de cima, `let x = y` seguido de `[a, b] = [b, a];` seria lido como `y[a, b]`. É recusado, e a mensagem sugere o `;`.
 - Não há uma função `swap`: esta forma já diz tudo. Uma variável no meio continua possível.
 
 ### Ler ao lado de um `ref`
 
-`fill(ref line, line.length)` é `T0415` desde Types-0, embora o valor seja copiado antes da chamada. Ao lado de um valor passado por `ref`, só continua recusado passar o mesmo valor à mesma chamada, consumi-lo, ou dar `ref` a ele em um operando avaliado depois. Assim, `resize(ref t, size(t))` também é aceito: a chamada de dentro só lê e termina antes. A mudança passa pelo modelo de `own` e pela revisão antes de virar regra.
+`fill(ref line, line.length)` é `T0415` desde Types-0, embora o valor seja copiado antes da chamada. Ao lado de um valor passado por `ref`, só continua recusado passar o mesmo valor à mesma chamada, consumi-lo, ou dar `ref` a ele em um operando avaliado depois. Assim, `resize(ref t, size(t))` também é aceito: a chamada de dentro só lê e termina antes. Um `string` nunca muda, e o que é gerenciado continua vivo.
+
+**Um `struct` passado sem `ref` é um valor:** a função vê sempre uma cópia, feita na sua vez, mesmo em `f(ref p, p)`. O compilador só passa o endereço quando ninguém pode notar. Assim, a resposta não depende do tamanho do `struct`, e `use(o.inner.pos, grow(ref o))` não lê memória solta.
 
 ### Copiar um objeto
 
@@ -142,6 +153,7 @@ Se a etapa apertar, `copy` é o primeiro recurso a passar para o Types-5, sem mu
 | --- | --- | --- |
 | `copy b`, `{ ...b }` e uma função à mão | Ficam. `...` para trocar algo; `copy` para a duplicata | Em um jogo em que cada unidade aponta para o seu alvo, a função curta com `...` compila e deixa os alvos antigos. A certa precisa procurar cada alvo: com 40 mil unidades, levou 284 ms, contra 2,2 ms do protótipo de `copy` |
 | `copy a` e `[...a]`, em uma lista de números | Ficam as duas, com o mesmo resultado nesse caso | `=` compartilha um vetor, então `copy` faz algo que `=` não faz, ao contrário do que ocorre com um número. Recusá-lo só quando os elementos são simples obrigaria a trocar a linha quando o tipo deles mudasse |
+| `[a[i], a[j]] = [a[j], a[i]];` e uma variável no meio | Ficam as duas, e não há função `swap` | A primeira é a forma comum para trocar. Só ela troca dois campos `own`, no Types-6; a variável serve quando um lugar depende do outro |
 | `struct` e `interface` | Ficam as duas. `interface` é o comum. `struct` é para dados só de números, em vetores grandes ou trocados com C | `=` compartilha uma `interface` e copia um `struct`. Um tipo com texto, vetor ou `null` só pode ser `interface`, e o compilador recusa o resto |
 | `===` em `struct` | Não existe: `T0302`. Compare os campos | Em `interface`, `===` pergunta se é o mesmo objeto, e um `struct` não tem identidade |
 | `struct` com e sem `layout c` | Só um `struct`, sempre com os bytes de C. `layout c` não existe | Duas ordens de campos seriam dois tipos com a mesma escrita. Quem quer menos espaço ordena os campos |
@@ -353,6 +365,7 @@ Esta é a direção, não a norma. Um modelo das regras rodou com um milhão de 
 - **Nunca se consome só um campo.** `free(t.data)` e `const d = t.data;` são recusados. `const { data, shape } = t;` consome `t` e dá um dono a cada parte; a que não foi citada é solta ali. Se uma parte é um recurso de C, todas as partes `own` precisam ser citadas, porque soltar só uma pode deixar outra apontando para ela. Cada campo aparece uma vez, e `{ ...t }` é recusado.
 - **Trocar um campo** avalia o valor novo, solta o que está no campo naquele momento e guarda o novo. Se o valor novo lança, o antigo continua inteiro.
 - **Uma regra para emprestar:** um operando que é um lugar, como uma variável, um campo ou um elemento, continua em uso até a operação terminar, e nenhum outro operando pode soltar nem trocar o que está em uso. Senão, é `T0415`.
+  - **Só para o que tem dono:** vale para um lugar que começa em uma variável ou parâmetro `own`, ou emprestado dele. Objetos e vetores gerenciados não entram, porque o coletor os mantém. Nenhum programa aceito hoje passa a ser recusado.
   - **O que fica em uso** é o que contém a última parte do lugar: o vetor em `t.data[0]`, o objeto `o.inner` em `o.inner.count`, e a variável em `t.count`. O que é passado por `ref`, ou é o objeto de um método, fica em uso ele mesmo.
   - Ela se apoia em uma garantia: **quem recebe um `ref` troca o que está dentro do valor, nunca o próprio valor.** Por isso `t.count = next(ref t);` é aceito, e `t.data[0] = grow(ref t);` e `o.inner.count += grow(ref o);` são recusados: `grow` pode trocar o vetor ou o objeto que recebe a gravação.
   - Só ler nunca é recusado, como em `push(ref list, list.count)`: o valor é copiado antes.
@@ -361,8 +374,16 @@ Esta é a direção, não a norma. Um modelo das regras rodou com um milhão de 
 - **Genéricos:** `interface Buffer<T extends Numeric> { data: own T[]; }` é aceito. Um argumento de tipo continua sem poder ser `own`.
 - **Ordem:** os campos são soltos na ordem inversa da declaração. Um campo `private` só é trocado ou desmontado no módulo da `interface`. Um campo cujo tipo veio de `types bind` precisa ser `private`: em um par como um modelo e o contexto que o usa, trocar só o modelo deixaria o contexto apontando para memória solta. Dentro do módulo, o cuidado é de quem o escreve, e `types audit` o lista.
 - **O que precisa ser fechado,** como um `FileWriter`, passa a exigência para o todo. Soltá-lo sem fechar é `T0420`, também em uma troca, com as mesmas exceções de hoje quando um erro sai da função.
-- **Trocar dois campos entre si:** `[g.front, g.back] = [g.back, g.front];`, a forma do [Types-4](#trocar-dois-lugares), também por `ref`. Aqui os dois lugares são campos `own` do mesmo tipo, e nenhum contém o outro. Nada é solto. Uma variável ou um parâmetro `own` inteiro não pode ser trocado, porque quebraria a garantia acima.
-- **O que não se escreve:** em um parâmetro `ref`, `t.data = shrink(t.data)`, com `shrink` consumindo o vetor. E trocar um vetor exige os dois vivos por um instante.
+- **Trocar dois campos entre si:** `[g.front, g.back] = [g.back, g.front];`, a forma do [Types-4](#trocar-dois-lugares), também por `ref`. Aqui os dois lugares são campos `own` do mesmo tipo, e nenhum contém o outro. Nada é solto. Uma variável ou um parâmetro `own` inteiro não pode ser trocado, porque quebraria a garantia acima. Trocar só o recurso de C de um par deixa cada contexto com o modelo do outro: é cuidado do módulo, e `types audit` lista a troca quando a `interface` tem mais de uma parte `own`.
+- **Em um parâmetro:** `g: ref Grid`, `g: ref readonly Grid` ou `g: own Grid`, como nos recursos de hoje. `g: Grid` e `ref g: Grid` são `T0302`, com a forma certa na mensagem.
+- **Consumir um campo de um `ref`:** `t.data = shrink(t.data)`, com `shrink` consumindo o vetor, é recusado. O módulo que vê o campo troca antes por um vazio:
+
+```ts
+const hold: own Hold = { data: try alloc<f32>(0) };
+[hold.data, t.data] = [t.data, hold.data];
+const { data } = hold;
+t.data = try shrink(data);   // se lança, t.data é um vetor vazio, e válido
+```
 
 O compilador repete os sorteios do modelo antes de a etapa fechar.
 

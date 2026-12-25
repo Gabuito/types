@@ -43,7 +43,7 @@ const calls: Record<string, Call[]> = {
   "time.formatTime": [[`formatTime(0)`, ""]],
   "time.parseTime": [[`parseTime("x")`, ""]],
 };
-const errors: Record<string, string> = { fs: "FileFailed", json: "InvalidJson", process: "ProcessFailed" };
+const errors: Record<string, string> = { fs: "FileFailed", json: "InvalidJson", "json.stringifyJson": "JsonFailed", process: "ProcessFailed" };
 
 const folder = workFolder("alone");
 let checks = 0;

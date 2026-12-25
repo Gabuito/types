@@ -480,7 +480,8 @@ function testCompiler(): NonNullable<Results["compilerTests"]> {
   const commands = [["programs"], ["host", "--partial"], ["fuzz", "--seed", "1", "--count", "300"],
     ["fuzz-managed", "--seed", "1", "--count", "300"], ["numbers"], ["collector"],
     ["images"], ["methods"], ["collections", "--thousands", "100"], ["fuzz-passing", "--seed", "1", "--count", "300"],
-    ["docs"], ["unused", "--seed", "1", "--count", "300"]];
+    ["docs"], ["unused", "--seed", "1", "--count", "300"],
+    ["library"], ["modules"], ["passages"], ["split", "--seed", "1", "--count", "300"]];
   return commands.flatMap(([name, ...args]) => {
     console.error(`testes do compilador: ${name}`);
     const file = join(root, "compiler", "test", `${name}.js`);

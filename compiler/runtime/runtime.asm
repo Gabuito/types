@@ -41,19 +41,12 @@ consts:
         dd      section..powers.start, powers_end - powers
         dd      section..sites.start, (sites_end - sites) / 4
         dd      host - blob, managed - blob
-%if WINDOWS
-        dd      loader - blob
-%else
-        dd      0
-%endif
         dd      part_base - blob, part_memory - blob, part_input - blob, part_env - blob
         dd      part_managed - blob, part_hash - blob, part_system - blob, part_host - blob
         dd      part_args - blob, part_files - blob, part_run - blob
 %if ($ - consts) != PLAN_PARTS + PARTS*4
   %error "the plan does not match layout.inc"
 %endif
-        times   C_MARK-($-consts) db 0
-        dq      PE_MARK
         times   C_FIXED-($-consts) db 0
 
         [section .sites]

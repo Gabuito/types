@@ -65,7 +65,7 @@ for (let i = 0; i < 400; i++) {
       () => `(try checked(${wide}(${leaf()}) ${pick(["*", "+", "-"])} ${wide}(${pick(names)})))`, () => `${wide}(try checked(${leaf()} ${pick(["*", "+", "-"])} ${pick(names)}))`, () => `Math.abs(${wide}(${leaf()}))`, () => `add(${wide}(${leaf()}), ${wide}(${pick(names)}))`, () => `(${whole(depth - 1)} ${pick(["+", "-", "*", "|"])} ${whole(depth - 1)})`, () => `(${pick(["a", `p.${field}`])} ${pick(["<", ">"])} b ? ${whole(depth - 1)} : ${whole(depth - 1)})`, () => `big(${whole(depth - 1)})`])();
   };
   const bare = (text: string) => (text[0] === "(" && text.endsWith(")") && [...text.slice(0, -1)].reduce(([depth, least], c) => { const now = depth! + (c === "(" ? 1 : c === ")" ? -1 : 0); return [now, Math.min(least!, now)]; }, [0, 1])[0] === 1 && below(2) ? text.slice(1, -1) : text);
-  const body = Array.from({ length: 4 }, (_, n) => pick([`const v${n}: ${wide} = ${bare(whole(2))}; print(v${n});`, `let w${n}: ${wide} = 1; w${n} += ${bare(whole(1))}; print(w${n});`, `print(big(${whole(2)}));`, `const l${n}: ${wide}[] = [${whole(1)}, ${whole(1)}]; print(l${n}[1]);`]));
+  const body = Array.from({ length: 4 }, (_, n) => pick([`const v${n}: ${wide} = ${bare(whole(2))}; print(v${n});`, `let w${n}: ${wide} = 1; w${n} += ${bare(whole(1))}; print(w${n});`, `print(big(${whole(2)}));`, `const d${n}: ${wide} = ${whole(1)} / ${2 + below(3)}; print(d${n});`, `const l${n}: ${wide}[] = [${whole(1)}, ${whole(1)}]; print(l${n}[1]);`]));
   const most = { u8: 255, i8: 127, u16: 65535, i16: 32767 }[small]!;
   const value = () => (below(3) ? below(12) : most - below(most >> 1));
   sources.push(`interface P { ${field}: ${small}; }
@@ -133,6 +133,8 @@ const slips: [RegExp, (text: string, found: RegExpMatchArray) => string][] = [
   // Um nome antes de `(`, a `{` de um bloco solto ou de `default` e o `.` junto de uma quebra de linha.
   [/(?<![.\w]|function |new )(?!(?:if|for|while|switch|catch|checked|return|test)\b)[a-z]\w*(?=\()/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
   [/(?<=\n\s*|default: )\{(?=\s)/g, (text, { index }) => text.slice(0, index) + text.slice(index! + 1)],
+  // Uma barra a mais esconde o resto da linha.
+  [/ \/(?= )/g, (text, { index }) => `${text.slice(0, index)} //${text.slice(index! + 2)}`],
   [/(?<=\n\s*)\.(?=\w)|\.(?=\n\s*\w)/g, (text, { index }) => text.slice(0, index) + text.slice(index! + 1)],
 ];
 // Um erro a mais em uma função que declara os seus: quem a chama pode não ter um `case` para ele.
@@ -191,7 +193,7 @@ function missing(before: string, after: string): string | null {
 }
 const errorsOf = (one: Outcome) => [...one.stderr.matchAll(/: T(\d{4}) \w+: ([^\n]*)/g)].map((m) => m[1]!);
 const messagesOf = (one: Outcome) => [...one.stderr.matchAll(/: (T\d{4}) \w+: ([^\n]*)/g)].map((m) => `${m[1]} ${m[2]!.replace(/line \d+/g, "line")}`);
-const counts = { "sem erro": 0, consertados: 0, comparados: 0, "em parte": 0, iguais: 0, "com outro erro": 0 };
+const counts = { "sem erro": 0, consertados: 0, comparados: 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0 };
 const fixed = new Map<string, number>();
 let failures = 0;
 function fail(number: number, detail: string, before: string, after: string): void {
@@ -262,7 +264,14 @@ async function testHidden(number: number, worker: number, before: string): Promi
   // Só os de erros lançados: um efeito a mais em quem chama tem correção, e o resto pode estar calado
   // porque depende de uma variável da instrução errada.
   const fresh = now.find((one) => one.startsWith("T050") && !known.includes(one));
-  if (fresh !== undefined) fail(number, `apareceu ${fresh}, que o outro erro escondia; antes: ${known.join("; ")}\n${outcome.stderr}`, hidden.text, after);
+  if (fresh === undefined) return;
+  // O nome escondido pode ser o da própria função corrigida: o texto que o compilador leu não a cita ali.
+  const header = (text: string) => new RegExp(`^(?:export )?function ${hidden.was}\\b[^\\n]*?\\{`, "m").exec(text)?.[0];
+  if (header(hidden.text) !== header(after)) {
+    counts["cita a função corrigida"]++;
+    return;
+  }
+  fail(number, `apareceu ${fresh}, que o outro erro escondia; antes: ${known.join("; ")}\n${outcome.stderr}`, hidden.text, after);
 }
 const plans = Array.from({ length: Number(options.count) }, () => {
   const base = pick(sources);

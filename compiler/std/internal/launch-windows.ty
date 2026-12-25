@@ -14,13 +14,13 @@ const GET_CODE: u64 = 19; // GetExitCodeProcess
 const CREATE_JOB: u64 = 20;
 const JOIN_JOB: u64 = 22; // AssignProcessToJobObject
 const END: u64 = 24; // TerminateProcess
-const START_LIST: u64 = 31; // InitializeProcThreadAttributeList
-const ADD_TO_LIST: u64 = 32; // UpdateProcThreadAttribute
-const CREATE_PIPE: u64 = 52;
-const PEEK: u64 = 53; // PeekNamedPipe
-const SET_PIPE: u64 = 54; // SetNamedPipeHandleState
-const END_JOB: u64 = 55; // TerminateJobObject
-const RESUME: u64 = 56; // ResumeThread
+const START_LIST: u64 = 25; // InitializeProcThreadAttributeList
+const ADD_TO_LIST: u64 = 26; // UpdateProcThreadAttribute
+const CREATE_PIPE: u64 = 46;
+const PEEK: u64 = 47; // PeekNamedPipe
+const SET_PIPE: u64 = 48; // SetNamedPipeHandleState
+const END_JOB: u64 = 49; // TerminateJobObject
+const RESUME: u64 = 50; // ResumeThread
 
 const LONGEST: usize = 32767; // units of UTF-16 in the line of a process
 

@@ -69,7 +69,6 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
                                 ; the functions that the program uses, in the order below, and a 0.
                                 ; Then the same list again, for names, and the names
 %define IMPORTS_SIZE 0xc00
-%define C_MARK       0xc00      ; q: PE_MARK
 %define C_MAIN       0xc08      ; q: offset of the user's main from the start of text
 %define C_FILE       0xc10      ; q: offset of the source file name (string object) from text
 %define C_DEBUG      0xc18      ; q: 1 = built with --debug-alloc
@@ -77,11 +76,8 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define C_HEAP       0xc28      ; q: offset of the managed part of the runtime, 0 = not in use
 %define C_IMPORTS    0xc30      ; q: bit i = the function I_... = i is imported
 %define C_POWERS     0xc38      ; q: offset from text of the powers of ten, if they are there
-%define C_MOVING     0xc40      ; q: offset from text of the list of the addresses that are in the constants
-                                ; of the program, for the loader of host.inc: how many, and the
-                                ; offset of each. 0 = none
-%define C_FRAMES     0xc48      ; q: offset from text of the list of functions for overflow.inc, 0 = none
-%define C_FIXED      0xc50      ; from here on, the same in every program
+%define C_FRAMES     0xc40      ; q: offset from text of the list of functions for overflow.inc, 0 = none
+%define C_FIXED      0xc50      ; from here on, the constants of the runtime
 
 ; The plan: double words.
 %define PLAN_TEXT    0x00       ; size of the runtime
@@ -91,8 +87,7 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
                                 ; address, and I_... in the highest 8 bits
 %define PLAN_HOST    0x14       ; the table of host functions, in the text
 %define PLAN_MANAGED 0x18       ; the table of managed.inc
-%define PLAN_LOADER  0x1c       ; entry point of a Windows program that has the part RUN
-%define PLAN_PARTS   0x20       ; where each part of the text starts
+%define PLAN_PARTS   0x1c       ; where each part of the text starts
 
 ; Parts of the text, in this order. The compiler puts in a program only those that it uses, always
 ; at the same place: int3 fills in for the others, and nothing for those after the last.
@@ -135,46 +130,40 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define I_AssignJob         22
 %define I_AddHandler        23
 %define I_Terminate         24
-%define I_CreateMapping     25
-%define I_MapView           26
-%define I_UnmapView         27
-%define I_GetModuleFileName 28
-%define I_GetStartupInfo    29
-%define I_VirtualProtect    30
-%define I_InitAttributes    31
-%define I_SetAttribute      32
-%define I_TlsAlloc          33
-%define I_TlsSetValue       34
-%define I_FinalPath         35
-%define I_FindFirst         36
-%define I_FindNext          37
-%define I_FindClose         38
-%define I_FileInfo          39
-%define I_StackGuarantee    40
+%define I_InitAttributes    25
+%define I_SetAttribute      26
+%define I_TlsAlloc          27
+%define I_TlsSetValue       28
+%define I_FinalPath         29
+%define I_FindFirst         30
+%define I_FindNext          31
+%define I_FindClose         32
+%define I_FileInfo          33
+%define I_StackGuarantee    34
 ; those that only the library calls: std/internal/system-windows.ty and launch-windows.ty have these numbers too
-%define I_GetTime           41
-%define I_GetTicks          42
-%define I_GetTickRate       43
-%define I_Sleep             44
-%define I_GetEnvW           45
-%define I_FlushFile         46
-%define I_CreateFolder      47
-%define I_RemoveFolder      48
-%define I_MoveFile          49
-%define I_SetFileInfo       50
-%define I_GetAttributes     51
-%define I_CreatePipe        52
-%define I_PeekPipe          53
-%define I_SetPipe           54
-%define I_TerminateJob      55
-%define I_ResumeThread      56
-%define I_FullPath          57
-%define I_KERNEL            58      ; those before are from kernel32.dll
-%define I_GenRandom         58      ; bcrypt.dll
-%define I_SECURITY          59      ; those from here on are from advapi32.dll
-%define I_GetSecurity       59
-%define I_SetSecurity       60
-%define I_COUNT             61
+%define I_GetTime           35
+%define I_GetTicks          36
+%define I_GetTickRate       37
+%define I_Sleep             38
+%define I_GetEnvW           39
+%define I_FlushFile         40
+%define I_CreateFolder      41
+%define I_RemoveFolder      42
+%define I_MoveFile          43
+%define I_SetFileInfo       44
+%define I_GetAttributes     45
+%define I_CreatePipe        46
+%define I_PeekPipe          47
+%define I_SetPipe           48
+%define I_TerminateJob      49
+%define I_ResumeThread      50
+%define I_FullPath          51
+%define I_KERNEL            52      ; those before are from kernel32.dll
+%define I_GenRandom         52      ; bcrypt.dll
+%define I_SECURITY          53      ; those from here on are from advapi32.dll
+%define I_GetSecurity       53
+%define I_SetSecurity       54
+%define I_COUNT             55
 %define CRYPT_MASK ((1 << I_SECURITY) - (1 << I_KERNEL)) ; in C_IMPORTS
 %define SECURITY_MASK ((1 << I_COUNT) - (1 << I_SECURITY))
 ; Where the address of each is in a program that imports them all.
@@ -252,6 +241,5 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define PE_TEXT_AT  (PE_SECTIONS + 2*40)  ; header of .text
 %define PE_RDATA_AT (PE_SECTIONS + 3*40)
 %define PE_LAST_AT  (PE_SECTIONS + 4*40)  ; room for one more: the resources of the compiler
-%define PE_MARK     0x0500305345505954  ; "TYPES0", 0, 5: this layout, for the loader of host.inc
 
 %define STACK_LEFT  0x10000             ; Windows: kept to report a stack overflow

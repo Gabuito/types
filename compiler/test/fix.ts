@@ -2,7 +2,7 @@
 // depois de "--- ", os erros que restam. Um arquivo sem "depois" não pode ser tocado, e cada caso roda
 // com LF e com CRLF. Depois, os comandos que não aceitam a opção e o arquivo que não pode ser gravado.
 // Uso: node compiler/test/fix.ts [--wine]
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { compiler, reportsOf, windows, wine, workFolder } from "./system.ts";
@@ -63,6 +63,27 @@ if (!windows) {
   const result = run([...other, compiler, "check", "main.ty", "--fix"], "", { cwd: at, timeoutMs: 60_000 });
   if (result.exit !== 2 || result.stdout !== "" || !/cannot write .*lib\.ty\n.*changed no file\n$/.test(result.stderr)) fail("só de leitura", `código ${result.exit ?? result.failure}: ${result.stdout}${result.stderr}`);
   if (readFileSync(join(at, "main.ty"), "utf8") !== main || readFileSync(join(at, "lib.ty"), "utf8") !== lib) fail("só de leitura", "um arquivo mudou");
+}
+// O arquivo é trocado inteiro, com as permissões e o atalho dele. Onde nada pode ser criado, o texto vai por cima.
+if (!windows && !wine) {
+  const at = join(folder, "troca");
+  const [start, end] = ["export function main(): void { const x: u32 = 1 }\n", "export function main(): void { const x: u32 = 1; }\n"];
+  const other = process.getuid!() === 0 ? ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"] : [];
+  chmodSync(folder, 0o755);
+  for (const [name, before, mode, isNew] of [["pasta aberta", [], 0o777, true], ["pasta fechada", other, 0o555, false]] as const) {
+    mkdirSync(at);
+    writeFileSync(join(at, "b.ty"), start);
+    symlinkSync("b.ty", join(at, "a.ty"));
+    chmodSync(join(at, "b.ty"), 0o666);
+    chmodSync(at, mode);
+    const { ino } = statSync(join(at, "b.ty"));
+    const result = run([...before, compiler, "check", "a.ty", "--fix"], "", { cwd: at, timeoutMs: 60_000 });
+    const facts = statSync(join(at, "b.ty"));
+    const seen = [result.exit, result.stderr, readFileSync(join(at, "b.ty"), "utf8"), readdirSync(at).sort().join(), lstatSync(join(at, "a.ty")).isSymbolicLink(), facts.mode & 0o777, facts.ino !== ino];
+    if (JSON.stringify(seen) !== JSON.stringify([0, "", end, "a.ty,b.ty", true, 0o666, isNew])) fail(name, JSON.stringify(seen));
+    chmodSync(at, 0o777);
+    rmSync(at, { recursive: true });
+  }
 }
 // O disco acaba no meio da gravação: o texto antigo volta.
 if (!windows) {

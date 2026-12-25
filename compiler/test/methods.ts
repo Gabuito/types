@@ -69,7 +69,7 @@ const cases: [string, readonly [string, string], string, string | null, string][
 ];
 
 // Os nomes entre duas palavras da lista do compilador, com elas.
-const words = /const WORDS: string = "([^"]*)"/.exec(readFileSync(join(root, "compiler/src/01-defs.ty"), "utf8"))![1]!.split(" ");
+const words = /const WORDS: string = "([^"]*)"/.exec(readFileSync(join(root, "compiler/src/defs.ty"), "utf8"))![1]!.split(" ");
 const between = (first: string, last: string) => words.slice(words.indexOf(first), words.indexOf(last) + 1);
 const others = ["size", "add"]; // size é um campo; add é também uma instrução de x64
 const known = [...between("slice", "toFixed"), ...between("map", "values").filter((name) => !others.includes(name)), "add"];

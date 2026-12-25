@@ -1,6 +1,6 @@
 // Compila e roda os programas de programs.txt, os limites e os usos do comando.
 // Uso: node compiler/test/programs.ts [--wine | --seed] [--work PASTA], em que --seed testa a semente.
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { compiler as current, exe, root, wine, workFolder } from "./system.ts";
@@ -8,11 +8,13 @@ import { compiler as current, exe, root, wine, workFolder } from "./system.ts";
 const compiler = process.argv.includes("--seed") ? join(root, "build/seed/types0") : current;
 const folder = workFolder("programs");
 const input = "2".repeat(100);
+// O projeto do compilador, com o módulo que build.sh faz.
+const itself = join(root, "build/stages/compiler");
 // Com stress, uma coleta em cada alocação gerenciada. O Wine começa sem o ambiente de quem o chama.
-const launch = (command: string[], stress = false) => {
+const launch = (command: string[], stress = false, cwd?: string) => {
   const extra = stress ? ["TYPES_GC_STRESS=1"] : [];
   const line = wine ? [...wine.prefix, ...extra, wine.loader, ...command] : stress ? ["/usr/bin/env", ...extra, ...command] : command;
-  return run(line, input, { timeoutMs: 60_000 });
+  return run(line, input, { timeoutMs: 60_000, cwd });
 };
 
 let checks = 0;
@@ -333,7 +335,7 @@ export function main(): void { }
   expect("signatures de quem devolve uma função, copiada", [command("run", returns), (command("signatures", returns)[1] as string).split("\n")[0]], [[0, "x\n"], `${returns}:1:1: ${copy}`]);
   // As funções internas do runtime só existem com --internal, que `run` não aceita.
   const inner = join(folder, "inner.ty");
-  const names = readFileSync(join(root, "compiler/src/01-defs.ty"), "utf8").match(/^const WORDS: .*$/m)![0].match(/#\w+/g)!;
+  const names = readFileSync(join(root, "compiler/src/defs.ty"), "utf8").match(/^export const WORDS: .*$/m)![0].match(/#\w+/g)!;
   expect("há funções internas a conferir", names.includes("#windows"), true);
   for (const name of names) {
     writeFileSync(inner, `export function main(): void { ${name}(); }\n`);
@@ -346,21 +348,28 @@ export function main(): void { }
   expect("run --internal", command("run", good, "--internal")[0], 2);
 
   // Com as assinaturas no lugar dos cabeçalhos, o compilador e os programas de teste dão o mesmo binário.
-  const copied = join(folder, "copied.ty");
+  const copied = join(folder, "copied");
+  mkdirSync(copied);
   const programs = readdirSync(join(root, "tests/programs")).map((name) => join(root, "tests/programs", name, "main.ty"));
-  const itself = join(root, `build/stages/${wine ? "windows" : "linux"}/types.ty`);
   for (const program of [itself, ...programs]) {
-    const lines = readFileSync(program, "utf8").split("\n");
-    // O compilador usa funções que os programas não têm.
-    const internal = program === itself ? ["--internal"] : [];
+    // O compilador é um projeto, e usa funções que os programas não têm.
+    const names = program === itself ? readdirSync(join(itself, "src")).map((name) => `src/${name}`) : ["main.ty"];
+    const how = program === itself ? ["--internal"] : ["main.ty"];
+    if (program === itself) cpSync(itself, copied, { recursive: true });
+    const files = new Map(names.map((name) => [name, readFileSync(program === itself ? join(itself, name) : program, "utf8").split("\n")]));
+    const inside = (...args: string[]) => {
+      const { exit, stdout } = launch([compiler, ...args], false, copied);
+      return [exit, stdout];
+    };
     const build = () => {
-      writeFileSync(copied, lines.join("\n"));
-      expect(`${program} (compilar)`, command("build", copied, "-o", join(folder, "copied"), ...internal), [0, ""]);
-      return readFileSync(join(folder, "copied"));
+      for (const [name, lines] of files) writeFileSync(join(copied, name), lines.join("\n"));
+      expect(`${program} (compilar)`, inside("build", "-o", "feito", ...how), [0, ""]);
+      return readFileSync(join(copied, "feito"));
     };
     const original = build();
-    const signatures = command("signatures", copied, ...internal)[1] as string;
-    for (const [, line, signature] of signatures.matchAll(/:(\d+):1: (.*)$/gm)) {
+    const signatures = inside("signatures", ...how)[1] as string;
+    for (const [, name, line, signature] of signatures.matchAll(/^(.*?):(\d+):1: (.*)$/gm)) {
+      const lines = files.get(name!)!;
       const first = Number(line) - 1;
       let last = first;
       while (!lines[last]!.includes("{")) last++;
@@ -370,17 +379,16 @@ export function main(): void { }
       lines[first] = first === last ? `${signature} {` : signature!; // o nome fica na mesma linha: o executável a guarda
     }
     expect(`${program} (assinaturas)`, [signatures.includes("main(): "), build().equals(original)], [true, true]);
+    rmSync(copied, { recursive: true });
+    mkdirSync(copied);
   }
 }
 
 // Os dois compiladores geram os mesmos bytes para os dois sistemas, inclusive deles mesmos.
 if (wine) {
-  const itself = join(folder, "compilador.ty");
-  writeFileSync(itself, readFileSync(join(root, "build/stages/windows/types.ty")));
-  for (const [source, target] of [[good, "linux-x64"], [good, "windows-x64"], [itself, "linux-x64"], [itself, "windows-x64"]] as const) {
-    const internal = source === itself ? ["--internal"] : [];
-    const native = run([join(root, "build/linux-x64/types"), "build", source, "-o", join(folder, "a"), "--target", target, ...internal]);
-    expect(`mesmos bytes, ${target}`, [native.exit, command("build", source, "-o", join(folder, "b"), "--target", target, ...internal)[0]], [0, 0]);
+  for (const [source, target] of [[[good], "linux-x64"], [[good], "windows-x64"], [["--internal"], "linux-x64"], [["--internal"], "windows-x64"]] as const) {
+    const native = run([join(root, "build/linux-x64/types"), "build", ...source, "-o", join(folder, "a"), "--target", target], "", { cwd: itself });
+    expect(`mesmos bytes, ${target}`, [native.exit, launch([compiler, "build", ...source, "-o", join(folder, "b"), "--target", target], false, itself).exit], [0, 0]);
     expect(`mesmos bytes, ${target}`, readFileSync(join(folder, "a")).equals(readFileSync(join(folder, "b"))), true);
   }
 }

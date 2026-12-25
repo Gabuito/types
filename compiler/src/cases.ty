@@ -15,7 +15,7 @@ import { appendCase, literalOf, singleLiteral } from "./types.ty";
 // ================================================================ cases
 // A value of a type of literals is the number of its text, and a value of a union is an object
 // whose tag, a field with such a number, is always at the same place. The cases that a variable
-// may still have are facts, in 05-facts.ty.
+// may still have are facts, in facts.ty.
 
 // The first field whose type is a text, or null.
 export function tagOf(m: Compiler, record: TypeRecord): Field | null {

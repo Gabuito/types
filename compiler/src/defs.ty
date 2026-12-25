@@ -3,7 +3,7 @@
 // registered in ../chain.txt.
 //
 // What the compiler knows about a program is in one object, m, of the interface Compiler in
-// 01-shapes.ty, with those of everything that it refers to: tokens, names, types, nodes of the
+// shapes.ty, with those of everything that it refers to: tokens, names, types, nodes of the
 // syntax tree, symbols and functions. The other arrays are s, the text, and c, the code being
 // generated.
 
@@ -455,7 +455,7 @@ export const L_WRITER_WRITE: u64 = 319;
 export const L_WRITER_FLUSH: u64 = 320;
 export const L_WRITER_SYNC: u64 = 321;
 export const W_FILE_FAILED: u64 = 322;
-// of std/json, whose #read and #write have marks for what depends on the type: see 05-json.ty
+// of std/json, whose #read and #write have marks for what depends on the type: see json.ty
 export const W_JSON: u64 = 323;
 export const W_JSON_VALUE: u64 = 324;
 export const W_PARSE_JSON: u64 = 325;
@@ -488,7 +488,7 @@ export const V_ELEMENT: u64 = 351;
 export const V_READ: u64 = 352;
 export const V_WRITE: u64 = 353;
 export const V_SIZE: u64 = 354;
-// test("name", () => { ... }), and what std/internal/test.ty needs to run them: see 05-test.ty
+// test("name", () => { ... }), and what std/internal/test.ty needs to run them: see test.ty
 export const W_TEST: u64 = 355;
 
 // To say that they do not exist, and what to write.

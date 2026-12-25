@@ -69,7 +69,7 @@ export function typesOf(n: Node): TypeList | null {
 // A token.
 export interface Token {
   kind: u64;
-  at: u64; // file, line and column: see 04-modules.ty
+  at: u64; // file, line and column: see modules.ty
   pos: u64; // offset in s
   len: u64;
   flag: u64; // integer: 1 = does not fit in 64 bits; string: its first byte
@@ -89,7 +89,7 @@ export function blankToken(): Token {
   };
 }
 
-// A node of the syntax tree. What each field holds depends on the kind: see 01-defs.ty. The checker
+// A node of the syntax tree. What each field holds depends on the kind: see defs.ty. The checker
 // may turn a node into another one, in its place.
 export interface Node {
   kind: u64; // one of E_... or S_...
@@ -403,7 +403,7 @@ export interface TypeRecord {
   values: u64; // collection: type of the values, or 0 in a Set
   inner: u64; // literals with a name or union: the type without a name with all of its texts
   alias: u64; // generic type that is only another name: what it stands for
-  open: u64; // 1 = it has type parameters inside, HOLE and CITES: see 05-generic.ty
+  open: u64; // 1 = it has type parameters inside, HOLE and CITES: see generic.ty
   closure: boolean; // a function with what it captured
   broken: boolean; // its declaration has an error, so nothing is told about its uses
 }
@@ -1096,14 +1096,14 @@ export interface Compiler {
   temps: u64[]; // slot of each temporary value
   arrayTypes: Map<u64, u64>; // by the type of the elements and whether it is only read
   types: TypeRecord[]; // by type / TY_MANAGED. There is no type 0
-  rejections: Rejection[]; // errors that wait to be told: see 02-recover.ty
+  rejections: Rejection[]; // errors that wait to be told: see recover.ty
   failed: boolean; // there was some error
   silent: boolean; // Rejected comes from an error that was already told
   silenced: u64; // how many errors were not told because of others
   blamed: u64; // a name whose declaration, if it has an error, explains the one being told
   vague: boolean; // some function throws an error that nobody knows, and others may receive it
   suspects: Set<u64>; // names that something with an error may declare
-  spares: u64[]; // names of what is declared in the functions made for std/json: see 05-json.ty
+  spares: u64[]; // names of what is declared in the functions made for std/json: see json.ty
   path: u64[]; // of a message: names of fields, from the outermost, and 0 for what is in an array or map
   told: Set<u64>; // positions of declarations whose use was already told to be wrong
   weak: Set<u64>; // positions of == and != whose sides were not found to be right for === and !==

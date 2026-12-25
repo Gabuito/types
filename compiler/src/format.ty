@@ -7,7 +7,7 @@ import { close } from "./generic.ty";
 import { chosen } from "./json.ty";
 import { continuesName, internWords, lex } from "./lexer.ty";
 import { Loaded, blankLoading, byteOf, loadRest, readProgram } from "./load.ty";
-import { apart, argumentIs, fileError, layText, putBack, reportAll, reportLimit, roomFor, wordsAfter } from "./main.ty";
+import { apart, argumentIs, fileError, layText, reportAll, reportLimit, roomFor, saves, wordsAfter } from "./main.ty";
 import { LIMIT_STYLE, Limit, Rejected } from "./memory.ty";
 import { isModuleWord, lineOf, wordAt } from "./modules.ty";
 import { parseModules, precedence, startsLambda } from "./parser.ty";
@@ -630,7 +630,7 @@ function levelPiece(ref f: Styling): Doc throws Rejected {
   return value.piece;
 }
 
-// Chosen: see parseValue in 04-parser.ty.
+// Chosen: see parseValue in parser.ty.
 function readValue(ref f: Styling, chosen: boolean): Value throws Rejected {
   const m = f.m;
   if (startsLambda(ref m, chosen)) {
@@ -1818,7 +1818,7 @@ export function style(command: StyleCommand): u64 throws OutOfMemory uses io.out
       } else if (text !== file.source) {
         if (command.checks) {
           code = 1;
-        } else if (!writesStyle(file, text)) {
+        } else if (!saves(file.path, text, file.source)) {
           return 2;
         }
         writeOutput(`${file.path}\n`);
@@ -1833,22 +1833,6 @@ export function style(command: StyleCommand): u64 throws OutOfMemory uses io.out
         return 3;
       case "OutOfMemory":
         throw e;
-    }
-  }
-}
-
-function writesStyle(file: Loaded, text: string): boolean uses io.err, fs.write {
-  try {
-    try writeText(file.path, text);
-    return true;
-  } catch (e) {
-    switch (e.kind) {
-      case "WriteFailed":
-        fileError("write", file.path);
-        if (!putBack(file.path, file.source)) {
-          writeError(`types: ${file.path} may have lost its text\n`);
-        }
-        return false;
     }
   }
 }

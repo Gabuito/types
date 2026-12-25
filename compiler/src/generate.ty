@@ -246,7 +246,7 @@ function partsUsed(m: Compiler): u64 {
   return parts;
 }
 
-// The parts that host function i needs, in the order of the names in 01-defs.ty.
+// The parts that host function i needs, in the order of the names in defs.ty.
 function hostParts(i: u64): u64 {
   const name: u64 = W_READ_ARGUMENTS + i;
   if (name === W_READ_ARGUMENTS) {

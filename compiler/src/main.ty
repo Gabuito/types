@@ -25,6 +25,7 @@ import { hasValue, isLikeSome, nearest, resultInside, standardWith } from "./rep
 import { Capture, Case, Compiler, Func, Symbol, TypeList, TypeRecord, blankCompiler, blankToken } from "./shapes.ty";
 import { MISSING, canWrite, fileIdentity, isWithin, onWindows, pieceOf, realFolder, realPath, removeTemporary, temporaryFile } from "./system.ty";
 import { closing, survey } from "./types.ty";
+import { replaceText } from "std/fs";
 
 // ================================================================ messages
 
@@ -1650,28 +1651,40 @@ function correct(ref reading: Reading): u64 throws OutOfMemory | ReadFailed | Li
   }
   const done: string[] = [];
   for (const [name, text] of draft.edited) {
-    try {
-      try writeText(name, text);
-      done.push(name);
-    } catch (e) {
-      switch (e.kind) {
-        case "WriteFailed":
-          fileError("write", name);
-          if (!putBack(name, start.sources.get(name) ?? "")) {
-            writeError(`types: ${name} may have lost its text\n`);
-          }
-          for (const other of done) {
-            writeError(`types: --fix had already changed ${other}\n`);
-          }
-          return 2;
+    if (!saves(name, text, start.sources.get(name) ?? "")) {
+      for (const other of done) {
+        writeError(`types: --fix had already changed ${other}\n`);
       }
+      return 2;
     }
+    done.push(name);
   }
   return 0;
 }
 
-// After a failure, there may be only a part of the new text in the file: the old one goes back.
-export function putBack(path: string, text: string): boolean uses fs.write {
+// The file becomes the new text at once. Where the system does not let a file take the place of
+// another, as in a folder where nothing can be created, the text is written over the old one, and if
+// that fails, the old one goes back.
+export function saves(path: string, text: string, old: string): boolean uses fs.write, io.err {
+  try {
+    try replaceText(path, text);
+    return true;
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        if (e.reason !== "full" && overwrites(path, text)) {
+          return true;
+        }
+        fileError("write", path);
+        if (e.reason !== "full" && !overwrites(path, old)) {
+          writeError(`types: ${path} may have lost its text\n`);
+        }
+        return false;
+    }
+  }
+}
+
+function overwrites(path: string, text: string): boolean uses fs.write {
   try {
     try writeText(path, text);
     return true;

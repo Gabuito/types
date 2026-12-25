@@ -26,7 +26,7 @@ writeFileSync(join(out, "COMMIT"), `${git("rev-parse", "HEAD")}\n`);
 copyLicense(root, out);
 for (const file of ["package.json", "version.json"]) cpSync(join(root, file), join(out, file));
 // O que os testes do compilador leem do repositório.
-for (const file of ["compiler/src/01-defs.ty", "compiler/runtime/layout.inc", "docs/types-2.md"]) cpSync(join(root, file), join(out, file));
+for (const file of ["compiler/src/defs.ty", "compiler/runtime/layout.inc", "docs/types-2.md"]) cpSync(join(root, file), join(out, file));
 cpSync(join(root, "compiler", "lib"), join(out, "compiler", "lib"), { recursive: true });
 cpSync(join(root, "tests"), join(out, "tests"), { recursive: true });
 cpSync(join(root, "compiler", "test"), join(out, "compiler", "test"), { recursive: true });
@@ -44,15 +44,15 @@ for (const entry of readdirSync(out, { recursive: true, withFileTypes: true })) 
   rmSync(file);
 }
 
+// O projeto do compilador, que os testes dele também compilam.
+const project = join("build", "stages", "compiler");
+cpSync(join(root, project), join(out, project), { recursive: true });
 for (const [target, compiler] of [
   ["linux-x64", "types"],
   ["windows-x64", "types.exe"],
 ] satisfies [Target, string][]) {
   mkdirSync(join(out, "build", target), { recursive: true });
   cpSync(join(root, "build", target, compiler), join(out, "build", target, compiler));
-  // O código do compilador, que os testes dele também compilam.
-  const stage = join("build", "stages", target.replace("-x64", ""), "types.ty");
-  cpSync(join(root, stage), join(out, stage));
   const folder = join(out, "references", target);
   mkdirSync(folder, { recursive: true });
   for (const program of names(join(root, "tests", "programs"))) {

@@ -163,6 +163,32 @@ expect("o que não se escreve", said(program, []).map((line) => line.replace(/^\
   `${`$${"[0]".repeat(1000)}`.slice(0, 200)} there are more than 1000 levels, or an object is inside itself`,
 ].join("\n"));
 
+// ---------------------------------------------------------------- textos feitos para custar caro
+
+// Tempo: 6 MB em menos de 3 segundos. Reler cada objeto para achar a marca custaria mil vezes mais.
+// Memória, medida no Linux: até 64 vezes o texto, com o valor. É a de todo o processo, menos a de um que só lê o arquivo.
+const SIZE = 6_000_000;
+const many = (part: string) => `[${Array(Math.floor(SIZE / (part.length + 1))).fill(part).join()}]`;
+const nested = (levels: number) => deep(levels, `{"radius":1,"inside":`, "null", `,"kind":"circle"}`);
+const costly: [string, string, string][] = [
+  ...["{}", "[]", "0", "null", `""`, `{"":0}`, `{"":{}}`, "[[]]", `{"a":0,"b":0}`, `{"":"\\n"}`, deep(900, "[", "", "]"), deep(900, `{"":`, "0", "}")].map((part): [string, string, string] => ["any", part, many(part)]),
+  ["shapes", "mil níveis com a marca no fim", many(nested(999))],
+  ["shapes", "uma lista antes da marca", many(`{"shapes":[${Array(1000).fill(`{"radius":1,"inside":null,"kind":"circle"}`).join()}],"kind":"group"}`)],
+  ["shapes", "listas dentro de listas, com a marca no fim", many(deep(400, `{"shapes":[{"radius":1,"inside":null,"kind":"circle"},`, `{"shapes":[],"kind":"group"}`, `],"kind":"group"}`))],
+  ["shapes", "um campo desconhecido e enorme antes da marca", `[{"x":${many("[{}]")},"radius":1,"inside":null,"kind":"circle"}]`],
+];
+for (const [type, name, value] of costly) {
+  const path = place(value);
+  const { ms } = start(program, [`keep ${type}`, path]);
+  const [answer, peak] = said(program, [`keep ${type}`, path]);
+  expect(`custoso, ${name.slice(0, 60)}`, answer, "ok 1");
+  expect(`tempo de ${name.slice(0, 60)}: ${Math.round(ms)} ms`, ms < 3000, true);
+  if (process.platform !== "linux" || wine) continue;
+  const alone = parseInt(said(program, ["keep nothing", path])[1]!);
+  const times = (parseInt(peak!) - alone) * 1024 / value.length;
+  expect(`memória de ${name.slice(0, 60)}: ${times.toFixed(1)} vezes o texto`, times <= 64, true);
+}
+
 // ---------------------------------------------------------------- tipos e textos sorteados
 
 let state = seed >>> 0;

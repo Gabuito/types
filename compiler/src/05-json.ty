@@ -166,7 +166,7 @@ function copyMarked(ref m: Compiler, first: u64, end: u64, ref marks: Marks): vo
       continue;
     }
     const copy = copied(m, token);
-    if (word >= V_CONVERT && word <= V_ELEMENT) {
+    if ((word >= V_CONVERT && word <= V_ELEMENT) || word === V_SIZE) {
       try replaceMark(ref m, ref copy, word, marks);
     }
     m.tokens.push(copy);
@@ -222,10 +222,9 @@ function replaceMark(ref m: Compiler, ref copy: Token, word: u64, marks: Marks):
   if (word === V_CONVERT) {
     putName(ref copy, marks.type); // the numbers of these types are those of their words
   } else if (word === V_HIGHEST) {
-    copy.kind = K_INT;
-    copy.flag = 0;
-    copy.value = largest(marks.type);
-    copy.f64 = bitsOf(f64(copy.value));
+    putNumber(ref copy, largest(marks.type));
+  } else if (word === V_SIZE) {
+    putNumber(ref copy, m.names[marks.name].len);
   } else if (word === V_REQUIRED) {
     copy.kind = marks.field!.optional ? KW_FALSE : KW_TRUE;
   } else if (word === V_TEXT) {
@@ -254,6 +253,13 @@ function replaceMark(ref m: Compiler, ref copy: Token, word: u64, marks: Marks):
 // The type of the elements of an array, or of the values of a map.
 function insideOf(record: TypeRecord): u64 {
   return record.kind === TR_COLLECTION ? record.values : record.element;
+}
+
+function putNumber(ref copy: Token, value: u64): void {
+  copy.kind = K_INT;
+  copy.flag = 0;
+  copy.value = value;
+  copy.f64 = bitsOf(f64(value));
 }
 
 function putName(ref copy: Token, name: u64): void {

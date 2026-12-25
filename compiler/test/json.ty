@@ -1,4 +1,5 @@
 // Usado por json.ts: lê e escreve textos JSON e diz o que obteve.
+import { openRead } from "std/fs";
 import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
 
 type Level = "low" | "middle \"é\"" | "high";
@@ -172,6 +173,42 @@ function refusals(): void {
   print(failure(deep));
 }
 
+// Reads the text as this type and keeps it, for json.ts to see how much memory that took.
+function keep<T extends Json>(text: string): string {
+  try {
+    const value = try parseJson<T>(text);
+    const kept: T[] = [value];
+    return `ok ${kept.length}`;
+  } catch (e) {
+    switch (e.kind) {
+      case "InvalidJson":
+        return `no ${e.offset}`;
+    }
+  }
+}
+
+// The most memory that this process had, as Linux tells it.
+function memory(): void uses io.out, fs.read {
+  try {
+    const file = try openRead("/proc/self/status");
+    while (true) {
+      const line = try file.readLine();
+      if (line === null) {
+        break;
+      }
+      if (line.startsWith("VmHWM:")) {
+        print(line.slice(6, line.length).trim());
+      }
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        print("not Linux");
+        break;
+    }
+  }
+}
+
 export function main(): void uses io.out, os.args, fs.read {
   const list = args();
   if (list.length === 0) {
@@ -183,7 +220,13 @@ export function main(): void uses io.out, os.args, fs.read {
     const exact = list[i].endsWith("!");
     const type = exact ? list[i].slice(0, list[i].length - 1) : list[i];
     try {
-      print(as(type, try readText(list[i + 1]), exact));
+      const text = try readText(list[i + 1]);
+      if (type.startsWith("keep ")) {
+        print(type === "keep any" ? keep<JsonValue>(text) : type === "keep shapes" ? keep<Shape[]>(text) : `${text.length}`);
+        memory();
+      } else {
+        print(as(type, text, exact));
+      }
     } catch (e) {
       switch (e.kind) {
         case "ReadFailed":

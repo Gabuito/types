@@ -207,7 +207,7 @@ function partsUsed(m: Compiler): u64 {
   if (isPartUsed(m, L_HASH_NUMBER) || isPartUsed(m, L_HASH_TEXT)) {
     parts = parts | 1 << PART_HASH;
   }
-  if (isPartUsed(m, L_CALL) || isPartUsed(m, L_CALL_LONG) || isPartUsed(m, L_PLACE) || isPartUsed(m, L_WORD) || isPartUsed(m, L_WINDOWS) || isPartUsed(m, L_MISUSE) || isPartUsed(m, L_ENVIRONMENT) || isPartUsed(m, L_FAILURE)) {
+  if (isPartUsed(m, L_CALL) || isPartUsed(m, L_CALL_LONG) || isPartUsed(m, L_PLACE) || isPartUsed(m, L_WORD) || isPartUsed(m, L_WINDOWS) || isPartUsed(m, L_MISUSE) || isPartUsed(m, L_ENVIRONMENT) || isPartUsed(m, L_FAILURE) || isPartUsed(m, L_PLAIN)) {
     parts = parts | 1 << PART_SYSTEM;
   }
   if (isPartUsed(m, L_INPUT_FILL)) {

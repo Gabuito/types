@@ -97,7 +97,8 @@ export const TO_READ: u64 = 0;
 export const TO_CREATE: u64 = 1; // or empty the one that is there
 export const TO_CREATE_NEW: u64 = 2;
 export const TO_APPEND: u64 = 3;
-export const TO_CREATE_PRIVATE: u64 = 4; // a new one, only for its owner
+export const TO_CREATE_PRIVATE: u64 = 4; // a new one, only for its owner, that will take the place of another
+export const TO_CREATE_BESIDE: u64 = 5; // the same, for anyone
 
 export const IS_FILE: u64 = 0;
 export const IS_DIRECTORY: u64 = 1;

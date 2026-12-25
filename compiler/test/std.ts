@@ -217,14 +217,15 @@ if (process.platform === "win32") { // quem pode abrir, os atributos e a data de
     check("trocar um com permissões", "replace::novo::outro", "ok");
     expect("permissões, atributos e data do antigo", about(), before);
   }
-  run(["attrib", "+r", at("novo")]);
+  run(["attrib", "+r", "+h", at("novo")]); // de um arquivo oculto, attrib só muda os outros com o +h junto
+  expect("só de leitura", run(["attrib", at("novo")]).stdout.slice(0, 12).includes("R"), true);
   check("trocar um só de leitura", "replace::novo::mais um", "falhou: denied");
   expect("o antigo continua", [text("novo"), leftovers()], ["outro", []]);
-  run(["attrib", "-r", at("novo")]);
+  run(["attrib", "-r", "+h", at("novo")]);
+  expect("não mais", run(["attrib", at("novo")]).stdout.slice(0, 12).includes("R"), false);
   // Em rename, o arquivo leva o que é seu.
   writeFileSync(at("levado"), "levado");
   run(["icacls", at("levado"), "/grant", "*S-1-5-32-545:R"]);
-  run(["attrib", "-h", at("levado")]);
   const facts = (name: string) => [run(["icacls", at(name)]).stdout.replaceAll(at(name), "").replace(/\s+/g, " "), statSync(at(name)).birthtimeMs];
   const own = facts("levado");
   check("outro nome, sobre um com permissões", "rename::levado::novo", "ok");

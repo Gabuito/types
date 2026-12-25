@@ -1,7 +1,7 @@
 // What the other modules of std ask to Windows. system-linux.ty has the same functions.
 import {
   addressOf, addressOfText, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER, NOT_DIRECTORY,
-  NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, put32, put64, textAt, TO_APPEND, TO_CREATE, TO_CREATE_PRIVATE, TO_READ, word16,
+  NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, put32, put64, textAt, TO_APPEND, TO_CREATE, TO_CREATE_BESIDE, TO_CREATE_PRIVATE, TO_READ, word16,
   word32, word64, zeros,
 } from "std/internal/bytes";
 
@@ -238,7 +238,7 @@ export function openFile(path: string, how: u64): u64 {
   const memory = zeros(108);
   const security: u64 = how === TO_CREATE_PRIVATE ? onlyOwner(ref memory) : 0;
   const access: u64 = how === TO_READ ? 0x80000000 : how === TO_APPEND ? 0x100004 // FILE_APPEND_DATA and SYNCHRONIZE
-    : how === TO_CREATE_PRIVATE ? 0x40050000 : 0x40000000; // private: also DELETE, to change its name, and WRITE_DAC
+    : how === TO_CREATE_PRIVATE ? 0x40050000 : how === TO_CREATE_BESIDE ? 0x40010000 : 0x40000000; // DELETE, to change its name, and WRITE_DAC
   const creation: u64 = how === TO_READ ? 3 : how === TO_CREATE ? 2 : how === TO_APPEND ? 4 : 1;
   const handle: u64 = #callLong(#imported(OPEN_FILE), [addressOf(wide), access, ANYONE, security, creation, 0x80, 0]);
   if (handle === NOTHING) {

@@ -2,7 +2,7 @@
 // `/` separates the parts of a path on both systems.
 import {
   addressOfText, blankFacts, failed, FAILURES, hasZero, IS_DIRECTORY, IS_FILE, NOT_DIRECTORY, NOT_FILE, NOT_FOUND, OTHER,
-  TO_APPEND, TO_CREATE, TO_CREATE_NEW, TO_CREATE_PRIVATE, TO_READ,
+  TO_APPEND, TO_CREATE, TO_CREATE_BESIDE, TO_CREATE_NEW, TO_CREATE_PRIVATE, TO_READ,
 } from "std/internal/bytes";
 import {
   closeHandle, drawBytes, exchange, linkEnd, listNames, lookAt, makeFolder, moveFile, openFile, readFrom, removeFile, removeFolder,
@@ -237,7 +237,7 @@ export function replaceText(path: string, text: string): void throws FileFailed 
   }
   const folder = target.slice(0, target.length - old.length);
   const beside = `${folder}${name}.tmp`;
-  const handle = try made(openFile(beside, exists ? TO_CREATE_PRIVATE : TO_CREATE_NEW), path); // the old one can be secret
+  const handle = try made(openFile(beside, exists ? TO_CREATE_PRIVATE : TO_CREATE_BESIDE), path); // the old one can be secret
   const failure: u64[] = [0];
   deliver(handle, text, 0, text.length, ref failure);
   let result = failure[0];

@@ -1,0 +1,39 @@
+{
+  "commit": "b6db6111e91ba78325c16f10ff967d52a3121133",
+  "tree": "1f1da14a75d6d2248c4a239edc4efaff5eadbed7",
+  "date": "2026-12-25T22:59:54.732Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "1 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "42 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 11983713: 0-format-11983713: FALHOU rejected-1.txt T0102 ref antes de escolha sem elemento, sorteado 369: aceitou um erro de sintaxe\n{\"code\":\"T0307\",\"at\":\"x.ty:1:1\",\"error\":\"invalid_main\",\"message\":\"the program has no function `main`\"}\n{\"code\":\"T0102\",\"at\":\"x.ty:12:4\",\"error\":\"syntax_error\",\"message\":\"found `(`, expected the name of a variable\"}\n\n0 x.ty\n\n2028 textos, 0 que passam de um limite do compilador, 123 com erro de sintaxe, 351 binários em três formas, 20966 conferências, 1 falhas\n0-modules-11983713: 149 casos, 6000 programas estragados, 0 falhas\n0-mutate-11983713: 4500 entradas, 0 falhas, 210 correções aplicadas, sugestões deixadas de fora: {\"T0201\":40,\"T0102\":8,\"T0311\":10,\"T0302\":1}, respostas diferentes da semente dispensadas: {\"T0102\":179,\"palavra reservada\":0}, 64 com função usada como valor trocada, 0 operadores de textos, 465 nomes de funções predefinidas, 0 chamadas genéricas e 0 `print` de f64 trocados, 30 programas executados, 0 sem fim: {\"0\":45,\"3\":11,\"T0307\":88,\"T0317\":9,\"T02"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

@@ -231,6 +231,9 @@ function checkProgram(ref m: Compiler): void throws Rejected | Limit {
   if (m.loaded) {
     while (reach(ref m)) {
     }
+    library(m, L_MISUSE)!.misuses = true;
+    while (reachMisuse(ref m)) {
+    }
   }
   // What the library needs only counts where the program reaches it.
   m.managed = false;
@@ -271,6 +274,23 @@ function reach(ref m: Compiler): boolean {
         const callee = call.func!;
         if (!callee.wanted) {
           callee.wanted = true;
+          changed = true;
+        }
+      }
+    }
+  }
+  return changed;
+}
+
+// The same for those that can say that their arguments are wrong.
+function reachMisuse(ref m: Compiler): boolean {
+  let changed: boolean = false;
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.library && f.wanted && !f.misuses) {
+      for (let call: Call | null = f.calls; call !== null; call = call.next) {
+        const callee = call.func!;
+        if (callee.library && callee.misuses || callee.name === L_MISUSE) {
+          f.misuses = true;
           changed = true;
         }
       }
@@ -2337,6 +2357,16 @@ function settleConversion(ref m: Compiler, ref call: Node): void {
   }
 }
 
+// The number that #imported receives, which must be written there or be that of a constant.
+function importOf(call: Node): u64 {
+  const argument = call.first!.first!;
+  if (argument.kind === E_INT) {
+    return argument.value;
+  }
+  const symbol = symbolOf(argument)!;
+  return symbol.node!.value;
+}
+
 function checkConversion(ref m: Compiler, ref call: Node): u64 throws Rejected | Limit {
   if (call.value === W_NUMBER) {
     call.value = TY_F64;
@@ -2421,6 +2451,9 @@ function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws
   call.detail = try noteCall(ref m, callee);
   const list = call.first;
   try checkArguments(ref m, call, callee, ref list, name);
+  if (name === L_IMPORTED) {
+    m.func!.imports = m.func!.imports | 1 << importOf(call);
+  }
   return callee.result;
 }
 

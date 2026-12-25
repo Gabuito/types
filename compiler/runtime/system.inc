@@ -104,3 +104,25 @@ place_of:
 word_at:
         mov     rax, [rax]
         ret
+
+; #misuse(kind): void, the defect of this kind, at the last call of std in the program
+misuse:
+        mov     rdx, [D(D_SITE)]
+        mov     rcx, rdx
+        mov     rdi, rdx
+        shr     rdi, 46
+        shl     edi, 8
+        or      eax, edi
+        shr     rdx, 23
+        and     edx, 0x7fffff
+        and     ecx, 0x7fffff
+        jmp     defect
+
+; #environment(): u64, on Linux, the address of the list of the environment variables
+environment:
+%if WINDOWS
+        ud2
+%else
+        mov     rax, [D(D_ENV)]
+        ret
+%endif

@@ -1,0 +1,73 @@
+// What the other modules of std ask to Linux. windows.ty has the same functions.
+import { addressOf, addressOfText, byteAt, hasZero, NOTHING, textFrom, word64, zeros } from "std/internal/bytes";
+
+const CALL_PAUSE: u64 = 230; // clock_nanosleep
+const CALL_CLOCK: u64 = 228; // clock_gettime
+const CALL_RANDOM: u64 = 318; // getrandom
+const CLOCK_REAL: u64 = 0;
+const CLOCK_STEADY: u64 = 1;
+const INTERRUPTED: u64 = 0xfffffffffffffffc; // -EINTR
+
+function clock(which: u64): u8[] {
+  const time = zeros(16); // seconds and nanoseconds
+  #call(CALL_CLOCK, which, addressOf(time), 0, 0, 0, 0);
+  return time;
+}
+
+// Milliseconds since 1970.
+export function today(): i64 {
+  const time = clock(CLOCK_REAL);
+  return wrap<i64>(word64(time, 0)) * 1000 + i64(word64(time, 8) / 1_000_000);
+}
+
+// Nanoseconds since some moment.
+export function steady(): u64 {
+  const time = clock(CLOCK_STEADY);
+  return word64(time, 0) * 1_000_000_000 + word64(time, 8);
+}
+
+export function pause(ms: u32): void {
+  const end = steady() + u64(ms) * 1_000_000;
+  const time = zeros(16);
+  const seconds = end / 1_000_000_000;
+  const rest = end % 1_000_000_000;
+  for (let i: usize = 0; i < 8; i++) {
+    time[i] = u8(seconds >> u64(i * 8) & 255);
+    time[i + 8] = u8(rest >> u64(i * 8) & 255);
+  }
+  while (#call(CALL_PAUSE, CLOCK_STEADY, 1, addressOf(time), 0, 0, 0) === INTERRUPTED) { // until the end
+  }
+}
+
+// Fills in the text with bytes that nobody can guess. False if the system has none to give.
+export function drawBytes(text: string): boolean {
+  let done: u64 = 0;
+  while (done < u64(text.length)) {
+    const count: u64 = #call(CALL_RANDOM, addressOfText(text) + done, u64(text.length) - done, 0, 0, 0, 0);
+    if (count === INTERRUPTED) {
+      continue;
+    }
+    if (count > NOTHING - 4096) {
+      return false;
+    }
+    done += count;
+  }
+  return true;
+}
+
+export function variable(name: string): string | null {
+  if (name === "" || hasZero(name) || name.includes("=")) {
+    return null;
+  }
+  for (let at: u64 = #environment(); #word(at) !== 0; at += 8) {
+    const start: u64 = #word(at);
+    let i: usize = 0;
+    while (i < name.length && byteAt(start + u64(i)) === name[i]) {
+      i++;
+    }
+    if (i === name.length && byteAt(start + u64(i)) === 61) { // =
+      return textFrom(start + u64(i) + 1);
+    }
+  }
+  return null;
+}

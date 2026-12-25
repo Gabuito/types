@@ -14,6 +14,7 @@ interface Module {
   end: u64;
   first: u64; // its tokens: the first, and the one that ends it
   last: u64;
+  isStandard: boolean; // it is part of std
   cited: boolean; // another module imports or exports something of it
   isPartial: boolean; // some declaration could not be read
   broken: u64; // where a comment or template starts that does not end, or 0
@@ -70,7 +71,7 @@ interface Pending {
   readonly types: boolean;
 }
 
-function blankModule(path: u64, pathLength: u64, start: u64, end: u64, links: Link[]): Module {
+function blankModule(path: u64, pathLength: u64, start: u64, end: u64, links: Link[], isStandard: boolean): Module {
   return {
     path,
     pathLength,
@@ -78,6 +79,7 @@ function blankModule(path: u64, pathLength: u64, start: u64, end: u64, links: Li
     end,
     first: 0,
     last: 0,
+    isStandard,
     cited: false,
     isPartial: false,
     broken: 0,

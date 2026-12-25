@@ -1,0 +1,106 @@
+// What the other modules of std ask to Windows. linux.ty has the same functions.
+import { addressOf, addressOfText, hasZero, textAt, word64, zeros } from "std/internal/bytes";
+
+// Places in the list of runtime/layout.inc.
+const TO_BYTES: u64 = 12; // WideCharToMultiByte
+const TO_WIDE: u64 = 13; // MultiByteToWideChar
+const GET_TIME: u64 = 41; // GetSystemTimePreciseAsFileTime
+const GET_TICKS: u64 = 42; // QueryPerformanceCounter
+const GET_TICK_RATE: u64 = 43; // QueryPerformanceFrequency
+const SLEEP: u64 = 44;
+const GET_VARIABLE: u64 = 45; // GetEnvironmentVariableW
+const DRAW: u64 = 57; // BCryptGenRandom
+
+const UTF8: u64 = 65001;
+const NOT_UTF8: u64 = 8; // MB_ERR_INVALID_CHARS
+
+// ---------------------------------------------------------------- text
+
+// The text in UTF-16, ended by a zero, or null if it is not UTF-8.
+export function wideOf(text: string): u8[] | null {
+  const wide = zeros(text.length * 2 + 2);
+  if (text === "") {
+    return wide;
+  }
+  const length: u64 = #call(#imported(TO_WIDE), UTF8, NOT_UTF8, addressOfText(text), u64(text.length), addressOf(wide), u64(text.length)) & 0xffffffff;
+  return length === 0 ? null : wide;
+}
+
+// The text in UTF-8 of so many units of UTF-16 from an address on.
+export function narrowOf(address: u64, length: u64): string {
+  if (length === 0) {
+    return "";
+  }
+  const bytes = zeros(usize(length * 3));
+  const size: u64 = #callLong(#imported(TO_BYTES), [UTF8, 0, address, length, addressOf(bytes), length * 3, 0, 0]) & 0xffffffff;
+  return textAt(bytes, 0, usize(size));
+}
+
+// ---------------------------------------------------------------- time
+
+// Milliseconds since 1970. The system counts parts of 100 ns since 1601.
+export function today(): i64 {
+  const time = zeros(8);
+  #call(#imported(GET_TIME), addressOf(time), 0, 0, 0, 0, 0);
+  return i64(word64(time, 0) / 10_000) - 11_644_473_600_000;
+}
+
+// Nanoseconds since some moment.
+export function steady(): u64 {
+  const count = zeros(8);
+  const rate = zeros(8);
+  #call(#imported(GET_TICKS), addressOf(count), 0, 0, 0, 0, 0);
+  #call(#imported(GET_TICK_RATE), addressOf(rate), 0, 0, 0, 0, 0);
+  const second = word64(rate, 0);
+  const whole = word64(count, 0);
+  return whole / second * 1_000_000_000 + whole % second * 1_000_000_000 / second;
+}
+
+// Sleep can end up to one step of the system's clock too early.
+export function pause(ms: u32): void {
+  const start = steady();
+  const wanted = u64(ms) * 1_000_000;
+  let left = u64(ms);
+  while (left !== 0) {
+    #call(#imported(SLEEP), Math.min(left, 0x7fffffff), 0, 0, 0, 0, 0);
+    const spent = steady() - start;
+    left = spent >= wanted ? 0 : (wanted - spent + 999_999) / 1_000_000;
+  }
+}
+
+// ---------------------------------------------------------------- random numbers and environment
+
+// Fills in the text with bytes that nobody can guess. False if the system has none to give.
+export function drawBytes(text: string): boolean {
+  let done: u64 = 0;
+  while (done < u64(text.length)) {
+    const size = Math.min(u64(text.length) - done, 0x40000000);
+    if ((#call(#imported(DRAW), 0, addressOfText(text) + done, size, 2, 0, 0) & 0xffffffff) !== 0) {
+      return false;
+    }
+    done += size;
+  }
+  return true;
+}
+
+export function variable(name: string): string | null {
+  if (name === "" || hasZero(name) || name.includes("=")) {
+    return null;
+  }
+  const wide = wideOf(name);
+  if (wide === null) {
+    return null;
+  }
+  let room: u64 = 512;
+  while (true) {
+    const value = zeros(usize(room * 2 + 2));
+    const length: u64 = #call(#imported(GET_VARIABLE), addressOf(wide), addressOf(value), room, 0, 0, 0) & 0xffffffff;
+    if (length === 0) {
+      return #failure() === 203 ? null : ""; // ERROR_ENVVAR_NOT_FOUND
+    }
+    if (length < room) {
+      return narrowOf(addressOf(value), length);
+    }
+    room = length + 1; // with the zero, and it can change in between
+  }
+}

@@ -151,6 +151,8 @@ interface Func {
   extended: boolean; // raw: the result is known to be zero-extended
   library: boolean; // part of the library
   wanted: boolean; // library: the program reaches it
+  misuses: boolean; // library: it can say that its arguments are wrong
+  imports: u64; // library: the functions of Windows that it calls by itself, one bit each
   first: u64; // first token, and the one after the type of the result
   last: u64;
   managed: boolean; // its body needs managed memory
@@ -218,6 +220,8 @@ function blankFunc(): Func {
     extended: false,
     library: false,
     wanted: false,
+    misuses: false,
+    imports: 0,
     first: 0,
     last: 0,
     managed: false,

@@ -268,10 +268,13 @@ defect_names: db " index_out_of_bounds", 0
               db " shift_out_of_range", 0
               db " null_value", 0
               db " stack_overflow", 0
+              db " invalid_argument", 0
+              db " assertion_failed", 0
 s_at:         db " at ", 0
 s_colon:      db ":", 0
 s_nl:         db 10, 0
 s_nocpu:      db "this program needs a CPU with SSE4.2", 10, 0
+s_no_random:  db "the system gave no random numbers", 10, 0
 s_output:     db "output failed", 10, 0
 s_live:       db "alloc live=", 0
 s_peak:       db " peak=", 0
@@ -279,6 +282,15 @@ s_count:      db " count=", 0
 s_true:       db "true"
 s_false:      db "false"
 TEXT
+
+; no_random: the system gave no random numbers, which a program can do nothing about
+no_random:
+        and     rsp, -16
+        call    flush
+        lea     rsi, [s_no_random]
+        call    err_z
+        mov     ebx, EXIT_EXHAUSTED
+        jmp     quit
 
 ; err_z: write the zero-terminated text at rsi to standard error
 err_z:

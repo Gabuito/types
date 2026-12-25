@@ -944,6 +944,9 @@ function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_WINDOWS, TY_BOOLEAN, 0);
   try managedFunction(ref m, L_PLACE, word, all);
   try managedFunction(ref m, L_WORD, word, word);
+  try managedFunction(ref m, L_MISUSE, TY_VOID, word);
+  try managedFunction(ref m, L_ENVIRONMENT, word, 0);
+  try managedFunction(ref m, L_NO_RANDOM, TY_VOID, 0);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;
@@ -962,7 +965,7 @@ function managedFunction(ref m: Compiler, name: u64, result: u64, parameters: u6
 // The program may need the library: it has a function or, after a dot, a method of Types-1, a
 // template, or an f64 to print.
 function needsLibrary(m: Compiler): boolean {
-  if (m.internal) {
+  if (m.internal || m.modules.some((module) => module.isStandard)) {
     return true;
   }
   let floats: boolean = false;

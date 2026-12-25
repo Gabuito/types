@@ -54,6 +54,8 @@ field D_THROWN,    0x960, 8            ; the fields of the error on its way to a
 field D_AHEAD,     0x970, OBJ_DATA + 1 ; the array of D_INBUF when one byte is enough
 field D_CALLER,    0x990, 8            ; rsp when the program last called the runtime
 field D_FAULTED,   0x998, 8            ; Windows: 1 after an access that is not valid
+field D_SITE,      0x9a0, 8            ; where the program last called a function of std that can say that
+                                       ; it was called in the wrong way: file << 46 | line << 23 | column
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
 field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack overflow is reported
 
@@ -64,20 +66,20 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define IAT_AT       0x040      ; addresses, which the system fills in: for each library, those of
                                 ; the functions that the program uses, in the order below, and a 0.
                                 ; Then the same list again, for names, and the names
-%define IMPORTS_SIZE 0x800
-%define C_MARK       0x800      ; q: PE_MARK
-%define C_MAIN       0x808      ; q: offset of the user's main from the start of text
-%define C_FILE       0x810      ; q: offset of the source file name (string object) from text
-%define C_DEBUG      0x818      ; q: 1 = built with --debug-alloc
-%define C_NEEDSSE42  0x820      ; q: 1 = the program declares cpu.sse42
-%define C_HEAP       0x828      ; q: offset of the managed part of the runtime, 0 = not in use
-%define C_IMPORTS    0x830      ; q: bit i = the function I_... = i is imported
-%define C_POWERS     0x838      ; q: offset from text of the powers of ten, if they are there
-%define C_MOVING     0x840      ; q: offset from text of the list of the addresses that are in the constants
+%define IMPORTS_SIZE 0xc00
+%define C_MARK       0xc00      ; q: PE_MARK
+%define C_MAIN       0xc08      ; q: offset of the user's main from the start of text
+%define C_FILE       0xc10      ; q: offset of the source file name (string object) from text
+%define C_DEBUG      0xc18      ; q: 1 = built with --debug-alloc
+%define C_NEEDSSE42  0xc20      ; q: 1 = the program declares cpu.sse42
+%define C_HEAP       0xc28      ; q: offset of the managed part of the runtime, 0 = not in use
+%define C_IMPORTS    0xc30      ; q: bit i = the function I_... = i is imported
+%define C_POWERS     0xc38      ; q: offset from text of the powers of ten, if they are there
+%define C_MOVING     0xc40      ; q: offset from text of the list of the addresses that are in the constants
                                 ; of the program, for the loader of host.inc: how many, and the
                                 ; offset of each. 0 = none
-%define C_FRAMES     0x848      ; q: offset from text of the list of functions for overflow.inc, 0 = none
-%define C_FIXED      0x850      ; from here on, the same in every program
+%define C_FRAMES     0xc48      ; q: offset from text of the list of functions for overflow.inc, 0 = none
+%define C_FIXED      0xc50      ; from here on, the same in every program
 
 ; The plan: double words.
 %define PLAN_TEXT    0x00       ; size of the runtime
@@ -147,9 +149,26 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define I_FindClose         38
 %define I_FileInfo          39
 %define I_StackGuarantee    40
-%define I_KERNEL            41     ; those before are from kernel32.dll, and those from here on from
-%define I_GenRandom         41      ; bcrypt.dll
-%define I_COUNT             42
+; those that only the library calls: std/internal/windows.ty has these numbers too
+%define I_GetTime           41
+%define I_GetTicks          42
+%define I_GetTickRate       43
+%define I_Sleep             44
+%define I_GetEnvW           45
+%define I_FlushFile         46
+%define I_CreateFolder      47
+%define I_RemoveFolder      48
+%define I_MoveFile          49
+%define I_ReplaceFile       50
+%define I_GetAttributes     51
+%define I_CreatePipe        52
+%define I_PeekPipe          53
+%define I_SetPipe           54
+%define I_TerminateJob      55
+%define I_ResumeThread      56
+%define I_KERNEL            57      ; those before are from kernel32.dll, and those from here on from
+%define I_GenRandom         57      ; bcrypt.dll
+%define I_COUNT             58
 ; Where the address of each is in a program that imports them all.
 %define SLOT(i) (IAT_AT + 8*((i) + ((i) >= I_KERNEL)))
 
@@ -177,7 +196,7 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define HOST_ENTRIES  7
 ; the entries of managed.inc
 %define MANAGED_CODE       15
-%define MANAGED_FUNCTIONS  35
+%define MANAGED_FUNCTIONS  38
 
 ; --- kinds of defect: D0001 is kind 1 ---
 %define DEF_BOUNDS   1
@@ -186,6 +205,7 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define DEF_CONVERT  4
 %define DEF_SHIFT    5
 %define DEF_STACK    7
+%define DEF_ARGUMENT 8                  ; the program breaks a rule of a function of std
 
 
 %define EXIT_DEFECT  101
@@ -221,6 +241,6 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define PE_TEXT_AT  (PE_SECTIONS + 2*40)  ; header of .text
 %define PE_RDATA_AT (PE_SECTIONS + 3*40)
 %define PE_LAST_AT  (PE_SECTIONS + 4*40)  ; room for one more: the resources of the compiler
-%define PE_MARK     0x0400305345505954  ; "TYPES0", 0, 4: this layout, for the loader of host.inc
+%define PE_MARK     0x0500305345505954  ; "TYPES0", 0, 5: this layout, for the loader of host.inc
 
 %define STACK_LEFT  0x10000             ; Windows: kept to report a stack overflow

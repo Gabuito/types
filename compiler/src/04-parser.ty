@@ -91,8 +91,10 @@ function parseModules(ref m: Compiler, s: ref readonly u8[]): void throws Limit 
     if (i < m.files) {
       m.module = i;
       m.token = module.first;
+      m.inLibrary = module.isStandard;
       try parseImports(ref m, s);
       try parseProgram(ref m, s);
+      m.inLibrary = false;
     }
   }
 }
@@ -176,7 +178,7 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
 
 // What other modules see of the declaration with its name at this token ends before the other one.
 function closeDeclared(ref m: Compiler, name: u64, end: u64): void {
-  if (m.inLibrary || m.tokens[name].kind !== K_NAME) {
+  if (m.loaded || m.tokens[name].kind !== K_NAME) {
     return;
   }
   const declared = m.modules[m.module].declared.get(wordAt(m, name));
@@ -245,7 +247,7 @@ function declareGlobal(ref m: Compiler, kind: u64): Symbol throws Rejected | Lim
     try rejectRepeated(ref m, at, known);
   }
   const here = m.modules[m.module];
-  const imported: u64 | null = m.inLibrary ? null : here.imported.get(plain(m, name));
+  const imported: u64 | null = m.loaded ? null : here.imported.get(plain(m, name));
   if (imported !== null) {
     try rejectImported(ref m, at, name, imported);
   }
@@ -574,8 +576,17 @@ function effectOf(group: u64, name: u64): u64 {
   if (group === W_CPU && name === W_SSE42) {
     return USES_SSE42;
   }
-  if (group === W_OS && name === W_ARGS) {
-    return USES_ARGS;
+  if (group === W_OS) {
+    return name === W_ARGS ? USES_ARGS : name === W_ENV ? USES_ENV : 0;
+  }
+  if (group === W_TIME) {
+    return name === W_READ ? USES_TIME : name === W_SLEEP ? USES_SLEEP : 0;
+  }
+  if (group === W_RANDOM && name === W_READ) {
+    return USES_RANDOM;
+  }
+  if (group === W_NET) {
+    return name === W_CONNECT ? USES_CONNECT : name === W_LISTEN ? USES_LISTEN : 0;
   }
   return group === W_PROCESS && name === W_RUN ? USES_RUN : 0;
 }

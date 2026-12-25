@@ -53,6 +53,9 @@ managed:
         ENTRY   system_windows
         ENTRY   place_of
         ENTRY   word_at
+        ENTRY   misuse
+        ENTRY   environment
+        ENTRY   no_random
         align   ENTRY_SIZE, db 0xcc
 %if ($ - managed) != (MANAGED_CODE + MANAGED_FUNCTIONS)*ENTRY_SIZE
   %error "managed entry table does not match layout.inc"

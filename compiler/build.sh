@@ -26,10 +26,24 @@ chmod +x "$out/seed/types0"
 # The runtime and the library go into the compiler as strings. The library, without what only
 # people read.
 sed -e 's|^ *||' -e '/^\/\//d' -e '/^$/d' lib/*.ty >"$out/seed/library.ty"
+text() {
+  printf '"'
+  od -An -v -tx1 "$1" | tr -d '\n' | sed 's/ /\\x/g'
+  printf '"'
+}
 literal() {
-  printf 'const %s: string = "' "$1"
-  od -An -v -tx1 "$2" | tr -d '\n' | sed 's/ /\\x/g'
-  printf '";\n'
+  printf 'const %s: string = ' "$1"
+  text "$2"
+  printf ';\n'
+}
+# The modules of std, whole: their text is also what guide and the messages show. Those of
+# internal/ are only for the others.
+standard() {
+  printf 'function standardNames(): string[] {\n  return ['
+  for module in std/*.ty std/internal/*.ty; do printf '"%s", ' "${module%.ty}"; done
+  printf '];\n}\nfunction standardTexts(): string[] {\n  return ['
+  for module in std/*.ty std/internal/*.ty; do text "$module"; printf ', '; done
+  printf '];\n}\n'
 }
 # "version": "1.2.3" of version.json, which also goes into the executables.
 version=$(sed -n 's/^ *"version": "\([0-9.]*\)".*/\1/p' "$root/version.json")
@@ -43,6 +57,7 @@ for system in linux windows; do
     # The version of the linker in a Windows header has one byte for each number.
     echo "const COMPILER_VERSION: u64 = $((major % 100 | minor << 8));"
     literal LIBRARY "$out/seed/library.ty"
+    standard
     literal RUNTIME_LINUX "$out/seed/runtime-linux.bin"
     literal RUNTIME_WINDOWS "$out/seed/runtime-windows.bin"
   } >"$out/stages/$system/types.ty"

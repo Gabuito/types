@@ -1,0 +1,71 @@
+// What the system reads and writes in memory. An address is only good while the array or string
+// is still in a variable.
+
+export const NOTHING: u64 = 0xffffffffffffffff; // -1, in 64 bits
+
+export function zeros(size: usize): u8[] {
+  return new Array<u8>(size).fill(0);
+}
+
+export function addressOf(bytes: u8[]): u64 {
+  return #word(#place(bytes) + 16) + 16;
+}
+
+export function addressOfText(text: string): u64 {
+  return #place(text) + 16;
+}
+
+// The numbers in an array of bytes, the lowest byte first.
+export function word16(bytes: readonly u8[], at: usize): u64 {
+  return u64(bytes[at]) | u64(bytes[at + 1]) << 8;
+}
+
+export function word32(bytes: readonly u8[], at: usize): u64 {
+  return word16(bytes, at) | word16(bytes, at + 2) << 16;
+}
+
+export function word64(bytes: readonly u8[], at: usize): u64 {
+  return word32(bytes, at) | word32(bytes, at + 4) << 32;
+}
+
+export function put32(ref bytes: u8[], at: usize, value: u64): void {
+  for (let i: usize = 0; i < 4; i++) {
+    bytes[at + i] = u8(value >> u64(i * 8) & 255);
+  }
+}
+
+export function put64(ref bytes: u8[], at: usize, value: u64): void {
+  put32(ref bytes, at, value);
+  put32(ref bytes, at + 4, value >> 32);
+}
+
+// The text that these bytes are.
+export function textAt(bytes: readonly u8[], start: usize, end: usize): string {
+  const text = #text(end - start);
+  for (let i = start; i < end; i++) {
+    #put(text, i - start, bytes[i]);
+  }
+  return text;
+}
+
+// One byte of the memory of the process, read with those around it.
+export function byteAt(address: u64): u8 {
+  return u8(#word(address & 0xfffffffffffffff8) >> (address & 7) * 8 & 255);
+}
+
+// The text at an address, up to the zero that ends it.
+export function textFrom(address: u64): string {
+  let length: u64 = 0;
+  while (byteAt(address + length) !== 0) {
+    length++;
+  }
+  const text = #text(usize(length));
+  for (let i: u64 = 0; i < length; i++) {
+    #put(text, usize(i), byteAt(address + i));
+  }
+  return text;
+}
+
+export function hasZero(text: string): boolean {
+  return text.includes("\0");
+}

@@ -207,7 +207,7 @@ function partsUsed(m: Compiler): u64 {
   if (isPartUsed(m, L_HASH_NUMBER) || isPartUsed(m, L_HASH_TEXT)) {
     parts = parts | 1 << PART_HASH;
   }
-  if (isPartUsed(m, L_CALL) || isPartUsed(m, L_CALL_LONG) || isPartUsed(m, L_PLACE) || isPartUsed(m, L_WORD) || isPartUsed(m, L_WINDOWS)) {
+  if (isPartUsed(m, L_CALL) || isPartUsed(m, L_CALL_LONG) || isPartUsed(m, L_PLACE) || isPartUsed(m, L_WORD) || isPartUsed(m, L_WINDOWS) || isPartUsed(m, L_MISUSE) || isPartUsed(m, L_ENVIRONMENT) || isPartUsed(m, L_FAILURE)) {
     parts = parts | 1 << PART_SYSTEM;
   }
   if (isPartUsed(m, L_INPUT_FILL)) {
@@ -261,7 +261,13 @@ function partStart(m: Compiler, part: u64): u64 {
 function importUsed(ref m: Compiler, c: ref u8[], parts: u64): void {
   const sites: u64 = planWord(m, PLAN_SITES);
   const count: u64 = planWord(m, PLAN_SITES + 4);
-  let imports: u64 = hasPart(parts, PART_RUN) ? (1 << IMPORTS) - 1 : 0;
+  let imports: u64 = 0;
+  if (hasPart(parts, PART_RUN)) { // the loader needs those that can be asked for
+    imports = (1 << IMPORTS) - 1;
+  }
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    imports = f.isAbstract || (f.library && !f.wanted) ? imports : imports | f.imports;
+  }
   for (let i: u64 = 0; i < count; i++) {
     const site: u64 = planWord(m, sites + i * 4);
     if (hasPart(parts, partOf(m, site & 0xffffff))) {
@@ -2187,8 +2193,32 @@ function placeCode(ref m: Compiler, c: ref u8[], f: Func | null): void throws Li
   m.pos += 4;
 }
 
+// The program is about to call a function of std, or to give it to who will. What is wrong with
+// its arguments will be told at this place.
+function keepSite(ref m: Compiler, c: ref u8[], f: Func, at: u64): void {
+  if (!f.misuses || m.func!.library) {
+    return;
+  }
+  for (let half: u64 = 0; half < 2; half++) {
+    emit2(ref m, ref c, 0xc7, 0x05); // mov dword [D_SITE], a half
+    const site: u64 = m.pos;
+    emit32(ref m, ref c, distance(site + 8 + DATA_SIZE - SITE_AT - half * 4, 0));
+    emit32(ref m, ref c, at >> half * 32 & 0xffffffff);
+  }
+}
+
 function callUser(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
   const f = calleeOf(n)!;
+  if (f.name === L_IMPORTED) {
+    if (m.windows === 1) {
+      emit3(ref m, ref c, 0x48, 0x8b, 0x05); // mov rax, [its address]
+      const site: u64 = m.pos;
+      emit32(ref m, ref c, distance(site + 4 + TEXT_AT, importPlace(m.imports, importOf(n))));
+    } else {
+      emit2(ref m, ref c, 0x0f, 0x0b); // ud2: nothing calls it
+    }
+    return;
+  }
   const isRaw: boolean = f.isRaw;
   const temps: u64 = m.tempsUsed;
   const chain = m.chain;
@@ -2275,6 +2305,7 @@ function callUser(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit 
     try callRaw(ref m, ref c, f);
     return;
   }
+  keepSite(ref m, ref c, f, n.at);
   try emitCall(ref m, ref c, f);
   if ((callOf(n) === null ? f.throwsMask : errorsOf(m, callOf(n)!)) !== 0) {
     emit2(ref m, ref c, 0x85, 0xd2); // test edx, edx

@@ -185,12 +185,13 @@ Cada uma tem sentido próprio só aqui, e fora daqui é um nome:
 | --- | --- | --- | --- |
 | `raw` | Antes de `x64`, em uma declaração. No [Types-6](plano.md#c-e-memória-bruta), também antes de `{`, no começo de uma instrução | `raw x64 function` | `raw = 1;`, `raw(x)`, `const y = raw;` |
 | `own` | Em posição de tipo | `a: own u8[]` | `own: u32`, `own(x)`, `own[0]` |
-| `ref` | Em posição de tipo. Em um parâmetro, antes de um nome. No começo de um argumento, antes de um nome | `a: ref u8[]`, `(ref a: P)`, `f(ref a)` | `(ref: u32)`, `(ref) => ref + 1`, `f(ref)`, `f(ref(a))`, `f(ref[0])`, `f(ref + 1)` |
+| `ref` | Em posição de tipo. Em um parâmetro, antes de um nome. No começo de um argumento, antes de um nome ou de um lugar entre parênteses | `a: ref u8[]`, `(ref a: P)`, `f(ref a)`, `f(ref (a ?? b)[0])` | `(ref: u32)`, `(ref) => ref + 1`, `f(ref)`, `f(ref(a))`, `f(ref[0])`, `f(ref + 1)` |
 | `throws` | Depois do tipo de retorno de uma função ou de um tipo de função, antes de um nome | `): u32 throws Bad` | `throws = 1;`, `throws(x)` |
 | `uses` | Depois do tipo de retorno ou da lista de `throws`, antes de um nome | `): void uses io.out` | `uses = 1;`, `uses(x)` |
 
 - **Um `;` que falta não muda o sentido.** Em `let f: () => void` seguido, na linha de baixo, de `uses = 1;`, o que vem depois de `uses` é `=`, então é um nome, e o erro é o `;`. Em `const y = raw` seguido de `{ ... }`, também: `raw` não começa a instrução.
 - **`raw {` no começo de uma instrução nunca é uma variável,** nem com a `{` na linha de baixo, porque uma variável sozinha não é uma instrução. Até existir o bloco, é `T0102`.
+- **`f(ref (` é decidido pelo que vem depois do `)`.** É a marca se vêm só `[...]` e `.nome` até o fim do argumento, com um ao menos, como em `f(ref (a ?? b)[0])`. Senão, é a chamada de uma função `ref`: `f(ref(a))`, `f(ref(a) + 1)`, `f(ref(a).trim())`. Em `f(ref(a).x)`, com uma função `ref` do programa, é a marca, e a mensagem pede para guardar o resultado em uma variável antes.
 - **`f(ref x)` é sempre a marca,** mesmo que exista uma variável `ref`. Se faltou uma vírgula, `x` é conferido como argumento com a marca. Vale também para um operador escrito com letras, como o `is` do Types-7: `f(ref is User)`, com uma variável `ref`, é `T0102`, e a mensagem pede outro nome para ela.
 - **Um uso errado continua recusado,** e a mensagem diz o lugar da palavra, em vez de só dizer o que se esperava:
 
@@ -1158,7 +1159,7 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 
 **Para a 0.3.1,** com as [palavras](#palavras-que-só-valem-no-seu-lugar) e os [nomes predefinidos](#nomes-predefinidos):
 
-- Cada posição da primeira tabela tem dois casos que rodam, um com a palavra como nome e outro com o sentido próprio, e os vizinhos: `;` que falta antes de `uses = 1`, `raw` no fim de uma linha seguido de `{`, `f(ref(a))` e `f(ref a)` no mesmo programa com uma função `ref`.
+- Cada posição da primeira tabela tem dois casos que rodam, um com a palavra como nome e outro com o sentido próprio, e os vizinhos: `;` que falta antes de `uses = 1`, `raw` no fim de uma linha seguido de `{`, `f(ref(a))`, `f(ref a)` e `f(ref (a ?? b)[0])` no mesmo programa com uma função `ref`.
 - Cada linha da tabela de usos errados é recusada com a mensagem escrita ali.
 - Para cada nome predefinido de Types-0 que é uma função, um programa que o declara e outro que o importa dão o resultado esperado, com `own` soltos no fim do bloco, com `std` chamada e com a memória conferida. Um caso acha `free`, `alloc` ou `wrap` tratados pelo texto.
 - Programas sorteados, com nomes trocados por essas palavras e por nomes predefinidos, dão o mesmo resultado que os originais.

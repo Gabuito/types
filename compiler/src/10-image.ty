@@ -27,8 +27,7 @@ const PLAN_POWERS: u64 = 0x4;
 const PLAN_SITES: u64 = 0xc;
 const PLAN_HOST: u64 = 0x14;
 const PLAN_MANAGED: u64 = 0x18;
-const PLAN_LOADER: u64 = 0x1c;
-const PLAN_PARTS: u64 = 0x20;
+const PLAN_PARTS: u64 = 0x1c;
 const PART_BASE: u64 = 0;
 const PART_MEMORY: u64 = 1;
 const PART_INPUT: u64 = 2;
@@ -52,10 +51,10 @@ const PE_DIRECTORIES: u64 = 0x108;
 const PE_SECTIONS: u64 = 0x188;
 const PE_SUM: u64 = 0xd8;
 const FILE_ALIGN: u64 = 0x200;
-const IMPORTS: u64 = 36;
-const KERNEL_IMPORTS: u64 = 35; // the first ones are from kernel32.dll, and the last from bcrypt.dll
+const IMPORTS: u64 = 30;
+const KERNEL_IMPORTS: u64 = 29; // the first ones are from kernel32.dll, and the last from bcrypt.dll
 // In the order of layout.inc.
-const IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess CreateFileMappingW MapViewOfFile UnmapViewOfFile GetModuleFileNameW GetStartupInfoW VirtualProtect InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue BCryptGenRandom ";
+const IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue BCryptGenRandom ";
 
 function alignUp(value: u64, to: u64): u64 {
   return (value + to - 1) / to * to;
@@ -168,7 +167,7 @@ function windowsHeader(m: Compiler, image: ref u8[]): void {
   put32(ref image, PE_OPT + 4, codeStored);
   put32(ref image, PE_OPT + 8, CONST_SIZE + sizeStored);
   put32(ref image, PE_OPT + 12, DATA_SIZE);
-  put32(ref image, PE_OPT + 16, text + m.entry);
+  put32(ref image, PE_OPT + 16, text);
   put32(ref image, PE_OPT + 20, text);
   put32(ref image, PE_OPT + 24, 0x40000000); // base: 0x140000000
   put32(ref image, PE_OPT + 28, 1);

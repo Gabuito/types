@@ -139,9 +139,6 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   if (m.windows === 1) {
     importUsed(ref m, ref c, parts);
   }
-  if (hasPart(parts, PART_RUN)) {
-    m.entry = planWord(m, PLAN_LOADER);
-  }
   const managed: u64 = planWord(m, PLAN_MANAGED);
   if (m.managed) {
     m.managedAt = managed;
@@ -219,11 +216,11 @@ function partStart(m: Compiler, part: u64): u64 {
 }
 
 // The functions of Windows that the parts of the runtime in the program call, and the place of the
-// address of each in every call. Who runs other programs has them all, to give them.
+// address of each in every call.
 function importUsed(ref m: Compiler, c: ref u8[], parts: u64): void {
   const sites: u64 = planWord(m, PLAN_SITES);
   const count: u64 = planWord(m, PLAN_SITES + 4);
-  let imports: u64 = hasPart(parts, PART_RUN) ? (1 << IMPORTS) - 1 : 0;
+  let imports: u64 = 0;
   for (let i: u64 = 0; i < count; i++) {
     const site: u64 = planWord(m, sites + i * 4);
     if (hasPart(parts, partOf(m, site & 0xffffff))) {

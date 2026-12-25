@@ -936,7 +936,6 @@ interface Compiler {
   templates: u64; // how many are open
   managedAt: u64; // offset of the managed part of the runtime
   checked: boolean; // generating the inside of checked
-  entry: u64; // entry point, from the start of the text
   codeEnd: u64; // size of the text. The constants of the program start in the next page
   readOnlyAt: u64;
   powersAt: u64; // offset of the powers of ten, or 0
@@ -1076,7 +1075,6 @@ function blankCompiler(): Compiler {
     templates: 0,
     managedAt: 0,
     checked: false,
-    entry: 0,
     codeEnd: 0,
     readOnlyAt: 0,
     powersAt: 0,

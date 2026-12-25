@@ -24,10 +24,9 @@ const memory = ["VirtualAlloc", "VirtualFree"];
 const managed = [...memory, "TlsAlloc", "TlsSetValue"];
 const files = ["CloseHandle", "CreateFileW", "GetFileSizeEx", "GetFileType", "MultiByteToWideChar", "ReadFile"];
 const args = [...memory, "GetCommandLineW", "WideCharToMultiByte"];
-const everything = [...always, ...managed, ...files, ...args, "AssignProcessToJobObject", "BCryptGenRandom", "CreateFileMappingW",
-  "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "GetEnvironmentVariableA", "GetExitCodeProcess", "GetModuleFileNameW",
-  "GetStartupInfoW", "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "MapViewOfFile", "SetInformationJobObject",
-  "UnmapViewOfFile", "UpdateProcThreadAttribute", "VirtualProtect", "WaitForSingleObject"];
+// Nenhuma função que execute código que não veio de um arquivo, como VirtualProtect e MapViewOfFile.
+const running = [...memory, ...files, "AssignProcessToJobObject", "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "GetExitCodeProcess",
+  "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "SetInformationJobObject", "UpdateProcThreadAttribute", "WaitForSingleObject"];
 
 const main = (uses: string, body: string) => `export function main(): void uses ${uses} { ${body} }\n`;
 const caught = (body: string, ...errors: string[]) => `try { ${body} } catch (e) { switch (e.kind) { ${errors.map((e) => `case "${e}": break;`).join(" ")} } }`;
@@ -53,7 +52,7 @@ class B extends Error { }
 function f(n: u32): void throws A | B { if (n === 1) { throw new A({ n }); } throw new B(); }
 export function main(): void uses io.out { try { try f(1); } catch (e) { switch (e.kind) { case "A": print(e.n); break; case "B": print("${phrase}"); break; } } }`,
     [...always, ...managed]],
-  ["executar programa", main("process.run", caught("const a: own u8[] = try alloc<u8>(9); try runProgram(a);", "OutOfMemory", "RunFailed")), everything],
+  ["executar programa", main("process.run", caught("const a: own u8[] = try alloc<u8>(9); try runProgram(a);", "OutOfMemory", "RunFailed")), [...always, ...running]],
 ];
 
 const version = (JSON.parse(readFileSync(join(root, "version.json"), "utf8")) as { version: string }).version;
@@ -100,8 +99,7 @@ function checkPe(name: string, bytes: Buffer, imports: string[], itself = false)
   say("bibliotecas", sorted([...found.values()].map((value) => value.split(" ")[0]!)), imports.includes("BCryptGenRandom") ? ["bcrypt.dll", "kernel32.dll"] : ["kernel32.dll"]);
   const [iat, iatSize] = pe.directory(12);
   say("endereços onde o cabeçalho diz, sem escrita", [[...found.keys()].every((at) => at >= iat && at < iat + iatSize), pe.sectionAt(iat).access], [true, "r"]);
-  // Cada chamada por .idata chega a uma função, e cada função é chamada. Quem executa outros
-  // programas importa também o que eles podem precisar.
+  // Cada chamada por .idata chega a uma função, e cada função é chamada.
   const text = pe.sections[2]!;
   const code = bytes.subarray(text.offset, text.offset + text.size);
   const called: string[] = [];
@@ -110,8 +108,7 @@ function checkPe(name: string, bytes: Buffer, imports: string[], itself = false)
     const target = text.address + at + 6 + code.readInt32LE(at + 2);
     if (target >= 0x1000 && target < 0x2000) called.push(found.get(target)?.split(" ")[1] ?? `0x${target.toString(16)}`);
   }
-  if (imports !== everything) say("funções chamadas", sorted(called), sorted(imports));
-  else say("chama só o que importa", sorted(called).filter((name) => !everything.includes(name)), []);
+  say("funções chamadas", sorted(called), sorted(imports));
   say("constantes no código", [...texts, numbers].filter((value) => code.includes(value)), []);
 }
 
@@ -146,7 +143,7 @@ for (const [name, source, imports, ...options] of programs) {
 }
 
 const itself = readFileSync(join(root, "build/windows-x64/types.exe"));
-checkPe("types.exe", itself, everything, true);
+checkPe("types.exe", itself, [...always, ...managed, ...args, ...running, "BCryptGenRandom"], true);
 checkElf("types", readFileSync(join(root, "build/linux-x64/types")));
 // Nome e versão verdadeiros, e um manifesto que não pede permissão especial.
 const pe = new Pe(itself);

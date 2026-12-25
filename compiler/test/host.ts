@@ -113,59 +113,26 @@ if (windows) {
   expect("defeito com pasta temporária própria", host(["r", broken], "", inside)[0], 101);
   expect("arquivos temporários apagados", leftovers(), []);
 
-  // A pasta temporária só muda se o programa passou por um arquivo.
+  // O programa vai para um arquivo, que o sistema carrega como qualquer outro: a pasta muda.
   const viaFile = (name: string) => {
     const before = statSync(temporary).mtimeMs;
     const result = host(["r", name], "oi!\n", inside);
     return [statSync(temporary).mtimeMs !== before, result] as const;
   };
   const answer = [7, `${size}\nantes 4\noi!\n`, "filho"];
-  expect("programa deste compilador, sem arquivo", viaFile(child), [false, answer]);
-  expect("defeito, sem arquivo", [viaFile(broken)[0], viaFile(broken)[1][0]], [false, 101]);
-  // O processo novo só recebe por memória uma imagem igual à que este compilador faria, também nas
-  // importações e nas permissões. Qualquer outra passa pelo arquivo, e o sistema decide. A soma do
-  // cabeçalho é refeita, para que não seja ela que denuncia a mudança.
-  const image = readFileSync(child);
-  const constants = 0x400; // onde .idata começa no arquivo
-  const section = (i: number) => 0x188 + i * 40;
-  const change = (name: string, edit: (changed: Buffer) => Buffer | void, sum = true) => {
-    let changed: Buffer = Buffer.from(image);
-    changed = edit(changed) ?? changed;
-    if (sum) changed.writeUInt32LE(checksum(changed), 0xd8);
-    writeFileSync(at("mudada.exe"), changed);
-    const [file, result] = viaFile(at("mudada.exe"));
-    return [name, file, result] as const;
-  };
-  const put = (place: number, value: number) => (changed: Buffer) => { changed.writeUInt32LE(value, place); };
-  expect("a mesma imagem", change("igual", () => {}), ["igual", false, answer]);
-  const refused: [string, (changed: Buffer) => Buffer | void, boolean?][] = [
-    ["sem a marca do formato", put(constants + 0x600, 0)],
-    ["soma errada", put(0xd8, 1), false],
-    ["data no cabeçalho", put(0x88, 1)],
-    ["constante do runtime mudada", put(constants + 0xff8, 1)],
-    ["código que pode ser alterado", put(section(2) + 36, 0xe0000020)],
-    ["importações que podem ser alteradas", put(section(0) + 36, 0xc0000040)],
-    ["constantes que podem ser executadas", put(section(3) + 36, 0x60000040)],
-    ["função importada que o programa não declara", put(constants + 0x630, image.readUInt32LE(constants + 0x630) & ~(1 << 3))],
-    ["função declarada que ele não importa", put(constants + 0x630, image.readUInt32LE(constants + 0x630) | 1 << 17)],
-    ["função que não está entre as permitidas", put(constants + 0x634, 1 << 4)],
-    ["dica no nome de uma importação", (changed) => { changed.writeUInt16LE(7, changed.indexOf("\0ReadFile\0") - 1); }],
-    ["outro ponto de entrada, que também funciona", put(0xa8, image.readUInt32LE(0xa8) + 8)],
-    ["bytes a mais no fim", (changed) => Buffer.concat([changed, Buffer.alloc(0x200)])],
-  ];
-  for (const [name, edit, sum] of refused) {
-    const [, file, [exit, output, errors]] = change(name, edit, sum);
-    expect(`pelo arquivo: ${name}`, [file, exit, (output as string).split("\n").slice(1), errors], [true, 7, ["antes 4", "oi!", ""], "filho"]);
-  }
-  // Estas nem o sistema aceita: uma função que não existe, e um tamanho impossível.
+  expect("programa pelo arquivo", viaFile(child), [true, answer]);
+  // Uma imagem que o sistema não aceita: uma função que não existe, e um tamanho impossível.
   for (const [name, edit] of [
     ["outra função", (changed) => { changed.write("ReadFilE", changed.indexOf("\0ReadFile\0") + 1, "latin1"); }],
-    ["tamanho do código", put(section(2) + 8, 0x7ffffe00)],
+    ["tamanho do código", (changed) => { changed.writeUInt32LE(0x7ffffe00, 0x188 + 2 * 40 + 8); }],
   ] as [string, (changed: Buffer) => void][]) {
-    const [, file, result] = change(name, edit);
+    const changed = readFileSync(child);
+    edit(changed);
+    changed.writeUInt32LE(checksum(changed), 0xd8);
+    writeFileSync(at("mudada.exe"), changed);
+    const [file, result] = viaFile(at("mudada.exe"));
     expect(`recusada: ${name}`, [file, result[0] !== 7, result[1]], [true, true, `${size}\nantes `]);
   }
-  expect("pelo arquivo: main fora do código", change("main", put(constants + 0x608, 0x7fffffff))[1], true);
   expect("nada fica na pasta temporária", leftovers(), []);
 }
 

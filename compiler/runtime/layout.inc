@@ -61,7 +61,6 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
                                 ; the functions that the program uses, in the order below, and a 0.
                                 ; Then the same list again, for names, and the names
 %define IMPORTS_SIZE 0x600
-%define C_MARK       0x600      ; q: PE_MARK
 %define C_MAIN       0x608      ; q: offset of the user's main from the start of text
 %define C_FILE       0x610      ; q: offset of the source file name (string object) from text
 %define C_DEBUG      0x618      ; q: 1 = built with --debug-alloc
@@ -69,7 +68,7 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
 %define C_HEAP       0x628      ; q: offset of the managed part of the runtime, 0 = not in use
 %define C_IMPORTS    0x630      ; q: bit i = the function I_... = i is imported
 %define C_POWERS     0x638      ; q: offset from text of the powers of ten, if they are there
-%define C_FIXED      0x640      ; from here on, the same in every program
+%define C_FIXED      0x640      ; from here on, the constants of the runtime
 
 ; The plan: double words.
 %define PLAN_TEXT    0x00       ; size of the runtime
@@ -79,8 +78,7 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
                                 ; address, and I_... in the highest 8 bits
 %define PLAN_HOST    0x14       ; the table of host functions, in the text
 %define PLAN_MANAGED 0x18       ; the table of managed.inc
-%define PLAN_LOADER  0x1c       ; entry point of a Windows program that has the part RUN
-%define PLAN_PARTS   0x20       ; where each part of the text starts
+%define PLAN_PARTS   0x1c       ; where each part of the text starts
 
 ; Parts of the text, in this order. The compiler puts in a program only those that it uses, always
 ; at the same place: int3 fills in for the others, and nothing for those after the last.
@@ -122,19 +120,13 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
 %define I_AssignJob         22
 %define I_AddHandler        23
 %define I_Terminate         24
-%define I_CreateMapping     25
-%define I_MapView           26
-%define I_UnmapView         27
-%define I_GetModuleFileName 28
-%define I_GetStartupInfo    29
-%define I_VirtualProtect    30
-%define I_InitAttributes    31
-%define I_SetAttribute      32
-%define I_TlsAlloc          33
-%define I_TlsSetValue       34
-%define I_KERNEL           35      ; those before are from kernel32.dll, and those from here on from
-%define I_GenRandom        35      ; bcrypt.dll
-%define I_COUNT            36
+%define I_InitAttributes    25
+%define I_SetAttribute      26
+%define I_TlsAlloc          27
+%define I_TlsSetValue       28
+%define I_KERNEL           29      ; those before are from kernel32.dll, and those from here on from
+%define I_GenRandom        29      ; bcrypt.dll
+%define I_COUNT            30
 ; Where the address of each is in a program that imports them all.
 %define SLOT(i) (IAT_AT + 8*((i) + ((i) >= I_KERNEL)))
 
@@ -203,4 +195,3 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
 %define PE_TEXT_AT  (PE_SECTIONS + 2*40)  ; header of .text
 %define PE_RDATA_AT (PE_SECTIONS + 3*40)
 %define PE_LAST_AT  (PE_SECTIONS + 4*40)  ; room for one more: the resources of the compiler
-%define PE_MARK     0x0200305345505954  ; "TYPES0", 0, 2: this layout, for the loader of host.inc

@@ -129,13 +129,11 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 
 No Windows, o binário carrega em endereço fixo (sem ASLR) e não traz a tabela para desenrolar a pilha (`.pdata`). Os dois estão no [plano](../docs/plano.md#types-4-desempenho).
 
-No Windows, a primeira execução de um arquivo novo é lenta. Por isso `runProgram`, que `run` usa, não grava o programa:
+No Windows, `runProgram`, que `run` usa, grava o programa em um arquivo temporário, na pasta indicada pela variável `TMP`. O sistema o carrega como qualquer programa, e o arquivo é apagado quando o programa termina. A primeira execução de um arquivo novo é lenta no Windows, e `run` paga esse tempo toda vez; `build` só paga na primeira.
 
-1. Inicia o próprio executável atual como outro processo e lhe passa a imagem do programa por memória compartilhada, que só quem cria o processo pode indicar.
-2. Antes de qualquer código próprio, o processo novo copia a imagem para páginas suas, refaz por conta própria o cabeçalho e as importações que ela deveria ter e exige que sejam iguais, byte a byte. Só então dá a cada parte a permissão dela: o código, executável, já sem permissão de escrita.
-3. Qualquer outra imagem, mesmo que a diferença seja só uma importação ou uma permissão, e a que o processo novo não aceitar vão para um arquivo temporário, na pasta indicada pela variável `TMP`. O sistema a carrega como qualquer programa, e o arquivo é apagado quando o programa termina.
+Até a 0.2.0, o programa não passava por um arquivo: outro processo recebia a imagem por memória compartilhada, a copiava e a executava. Esse caminho saiu, junto com o uso que ele fazia de um campo de `STARTUPINFO` que a documentação do Windows manda deixar vazio. Em um computador com uma versão de testes do Windows 11, o sistema caiu três vezes enquanto um processo da Types terminava (`MEMORY_MANAGEMENT`, `0x3453`). A causa não foi provada. O runtime não executa mais nenhum código que não tenha vindo de um arquivo.
 
-Se o processo que chamou `runProgram` for encerrado à força, o programa termina junto.
+Se o processo que chamou `runProgram` for encerrado à força, o programa termina junto. Nesse caso, no Windows, o arquivo temporário pode ficar na pasta.
 
 ## Testes
 

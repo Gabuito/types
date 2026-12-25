@@ -338,10 +338,10 @@ O ganho maior para um agente não está em escrever menos letras, e sim em ler m
 | Comando | O que faz |
 | --- | --- |
 | `types check --json` | Cada erro traz código fixo, local, causa e correção proposta como edição pronta |
-| `types query` | Responde quem chama uma função, sua assinatura, erros e `uses`, sem abrir arquivos |
-| `types edit` | Altera uma função pelo nome. Recusa se ela mudou desde a última leitura |
 | `types guide` | Manual da versão instalada, com no máximo 8 mil tokens, para caber no contexto do agente |
 | `types test` | Testes reproduzíveis: relógio, acaso e rede só entram se declarados em `uses` |
+
+`types query` e `types edit`, que leem e alteram uma função pelo nome, existem só na 0.3. Eles não cumpriram a [meta de tokens](types-3.md#como-a-etapa-fecha) e saem na 0.4.0. Uma forma nova pode voltar no Types-6, se a cumprir.
 
 O editor de código usa o mesmo compilador, por meio de `types lsp`. A meta é responder em até 100 ms depois de cada tecla, em um projeto de 100 mil linhas.
 

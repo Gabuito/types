@@ -38,9 +38,9 @@ As regras exatas, os exemplos e o critério de pronto estão em [`types-2.md`](t
 
 ## Types-3: projetos e ferramentas
 
-As regras e o critério estão em [`types-3.md`](types-3.md): módulos, `types.json`, `types test`, todos os erros de uma vez com correções, recursos de dono único, a biblioteca padrão, JSON, um servidor HTTP de uma thread, `types guide`, `types format`, `types query` e `types edit`. A função de resposta do servidor já tem a [forma final](types-3.md#preparada-para-o-types-5).
+As regras e o critério estão em [`types-3.md`](types-3.md): módulos, `types.json`, `types test`, todos os erros de uma vez com correções, recursos de dono único, a biblioteca padrão, JSON, um servidor HTTP de uma thread, `types guide` e `types format`. O que ficou pendente está em [Como a etapa fecha](types-3.md#como-a-etapa-fecha). A função de resposta do servidor já tem a [forma final](types-3.md#preparada-para-o-types-5).
 
-A [ordem](types-3.md#ordem) põe antes tudo de que o piloto de agentes precisa: módulos, erros com correção, arquivos, JSON, testes e o guia. Com essas seis partes na `main`, o piloto já pode rodar, se o gasto tiver sido aprovado. Rede, HTTP, `types query` e `types edit` vêm depois.
+A [ordem](types-3.md#ordem) põe antes tudo de que o piloto de agentes precisa: módulos, erros com correção, arquivos, JSON, testes e o guia. O piloto ainda não rodou, porque não houve gasto com API aprovado: fica para antes do teste de agentes. `types query` e `types edit` não cumpriram a meta de tokens e saem na 0.4.0.
 
 **Leitura de `f64`:** até a 0.2.x, ela segue o código do Wuffs, sob a Apache 2.0, e quem distribui um programa que a usa precisa levar uma cópia da licença. A partir da 0.3.0 ela é código próprio, feito a partir do algoritmo publicado, e [nenhum programa compilado exige aviso](../THIRD-PARTY.md#nos-programas-que-você-compila). O fast_float, a escolha anterior, diz conter uma parte adaptada do Wuffs, sem indicar qual, então não havia como separar o que só tem a licença Boost.
 
@@ -261,7 +261,7 @@ async function loadAsync(url: string): Promise<string> throws NetFailed | Invali
 
 - Em uma função `async`, uma chamada que pode esperar exige `await`: é ali, e só ali, que ela para e outra tarefa anda. Fora dela, `await` é recusado. Vale também para `scope`, que espera pelas tarefas: `try await scope(...)` em uma função `async`, `try scope(...)` em uma comum.
 - **Poder esperar é uma propriedade da função, deduzida pelo compilador.** Pode esperar quem chama algo que pode. Em `std`, cada função diz se pode, como `sendRequest`, `connection.read`, `connection.write`, `listener.accept`, `sleep`, `run`, `readInput`, `task.join` e as de `Channel` e `Mutex`. Uma lista de efeitos não serviria: `connection.read` não tem nenhum, e é a espera mais longa de um servidor. A leitura de um arquivo conta como curta.
-- **Nada fica escondido.** `types signatures` e `types query` marcam as funções que podem esperar, `types build --costs`, cada chamada, e o tipo de uma função guardada em um valor também o diz. O protótipo escolhe como isso se escreve no tipo, e o que vale para um valor de etapas anteriores, sem essa marca, chamado em uma função `async`. Nenhum programa antigo pode ser recusado. O custo não é o mesmo: a primeira forma ocupa uma thread, e a segunda guarda as variáveis da função enquanto espera.
+- **Nada fica escondido.** `types signatures` marca as funções que podem esperar, `types build --costs`, cada chamada, e o tipo de uma função guardada em um valor também o diz. O protótipo escolhe como isso se escreve no tipo, e o que vale para um valor de etapas anteriores, sem essa marca, chamado em uma função `async`. Nenhum programa antigo pode ser recusado. O custo não é o mesmo: a primeira forma ocupa uma thread, e a segunda guarda as variáveis da função enquanto espera.
 - Uma função `async` não chama uma função comum do programa que pode esperar, porque ela prenderia a thread sem que isso se visse. A mensagem diz para torná-la `async`.
 - `Promise<T>` só aparece como retorno de uma função `async`. Não é um valor que se guarda, então não há `then`, `Promise.all` nem uma espera esquecida. Duas coisas ao mesmo tempo são duas tarefas de um `scope`.
 - Qual escrever: uma função comum, a não ser que muitas esperas aconteçam ao mesmo tempo.
@@ -387,6 +387,10 @@ t.data = try shrink(data);   // se lança, t.data é um vetor vazio, e válido
 
 O compilador repete os sorteios do modelo antes de a etapa fechar.
 
+### Consultar e alterar uma função
+
+`types query` e `types edit` saem na 0.4.0, porque custaram mais tokens que `grep` com a leitura do trecho ([medida](types-3.md#como-a-etapa-fecha)). Podem voltar nesta etapa, com uma forma nova, e só se ela cumprir a mesma meta, medida antes de a versão ser publicada: no máximo metade dos tokens, nas 20 mudanças. A causa indica por onde começar: `edit` pedia a declaração inteira de volta para mudar uma linha.
+
 ### C e memória bruta
 
 - `raw` com ponteiros, que `std` já usa desde o Types-4, passa a valer em qualquer programa. Dentro dele, `ptr<T>` tem leitura, escrita e aritmética. Uma função que contém `raw` declara o efeito `memory.raw`, e quem a envolve em uma interface segura diz por quê em um comentário obrigatório, listado por `types audit`.
@@ -452,7 +456,7 @@ O compilador repete os sorteios do modelo antes de a etapa fechar.
 - **`unknown`:** só recebe dados externos e precisa ser verificado com `is` na mesma função. `x is T` confere a estrutura inteira.
 - **`as` para tipos** não existe, e a mensagem diz o que escrever: `u32(x)` converte um número, e `x is T` confere um tipo.
 - **`any`:** só no runner, com checagem em cada uso. `types build` o recusa.
-- **Alteração por símbolo em todo o projeto:** renomear e mudar uma assinatura com todos os usos, sobre o `types query` e o `types edit` do Types-3.
+- **Alteração por símbolo em todo o projeto:** renomear e mudar uma assinatura com todos os usos, em um só comando. Se a [consulta e a alteração por função](#consultar-e-alterar-uma-função) voltarem no Types-6, é o mesmo comando delas.
 - **`types import`, `types build --node` e `types lsp`,** como na especificação. `types import` converte uma classe sem herança em uma `interface` e funções, e explica as outras.
 - **`simd<T, N>`:** operações portáteis, com o mesmo resultado em qualquer CPU. Passa para o Types-4 só se a coleção de 20 programas precisar dele para chegar a 1,2 vez o C.
 
@@ -463,7 +467,7 @@ O compilador repete os sorteios do modelo antes de a etapa fechar.
 | `as`, `is` e a conversão `u32(x)` | `is` e a conversão | Tudo o que um `as` conferido faz se escreve com `is`, e quem lê vê o que acontece quando falha |
 | `unknown` e `JsonValue` | `JsonValue` para JSON. `unknown` só para o que chega do JavaScript, em um módulo para o Node | `parseJson<T>` já confere a estrutura e diz onde está o erro |
 | `any` e `unknown` | Ficam | `any` só existe no runner, para rascunho |
-| `types edit` por função e por símbolo | Um só comando | Trocar um nome em todo o projeto é uma edição como as outras |
+| Alterar uma função e alterar um símbolo em todo o projeto | Um só comando, se os dois existirem | Trocar um nome em todo o projeto é uma edição como as outras |
 | `simd`, `raw x64` e o laço comum | O laço é o comum, `simd` diz os elementos juntos, e `raw x64` fica para a instrução que `simd` não tem | O laço vetorizado sozinho é um trabalho do otimizador, não outra escrita |
 
 **Aceito:** `readAge`, na especificação.

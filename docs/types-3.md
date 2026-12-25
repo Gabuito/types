@@ -175,6 +175,56 @@ As mensagens mostram o que serve em cada caso. Fora de `main`, um resultado com 
 
 `kind: "on" | "off"` continua `T0102`: uma união de textos precisa de um nome. No tipo de um campo, parâmetro ou variável, a correção é automática. Ela cria o tipo antes da declaração e dos comentários colados a ela, com o nome do campo, como `Kind`, ou com o do tipo na frente, como `LampKind`, se o primeiro já aparece no arquivo. Se o arquivo já tem um tipo com exatamente esses textos, usa esse; se tem mais de um, não há correção.
 
+### Palavras que só valem no seu lugar
+
+**A partir da 0.3.1.** `raw`, `own`, `ref`, `throws` e `uses` deixam de ser reservadas: podem ser o nome de uma variável, um parâmetro, um campo, uma função ou um valor importado com `as`. Agentes as escrevem assim, como em `const raw = readLine();`, e TypeScript aceita. Só não podem ser o nome de um tipo, de um erro nem de um parâmetro de tipo: `T0102`, no nome. Vale também para `import { Box as own }`, em que `Box` é um tipo. Assim, em posição de tipo, nunca há dúvida.
+
+Cada uma tem sentido próprio só aqui, e fora daqui é um nome:
+
+| Palavra | Tem sentido próprio | Exemplo | É um nome |
+| --- | --- | --- | --- |
+| `raw` | Antes de `x64`, em uma declaração. Quando existir o bloco `raw`, que `std` ganha no Types-4 e todo programa no [Types-6](plano.md#c-e-memória-bruta), também antes de `{`, no começo de uma instrução | `raw x64 function` | `raw = 1;`, `raw(x)`, `const y = raw;` |
+| `own` | Em posição de tipo | `a: own u8[]` | `own: u32`, `own(x)`, `own[0]` |
+| `ref` | Em posição de tipo. Em um parâmetro, antes de um nome. No começo de um argumento, antes de um nome ou de um lugar entre parênteses | `a: ref u8[]`, `(ref a: P)`, `f(ref a)`, `f(ref (a ?? b)[0])` | `(ref: u32)`, `(ref) => ref + 1`, `f(ref)`, `f(ref(a))`, `f(ref[0])`, `f(ref + 1)` |
+| `throws` | Depois do tipo de retorno de uma função ou de um tipo de função, antes de um nome | `): u32 throws Bad` | `throws = 1;`, `throws(x)` |
+| `uses` | Antes de um nome, depois do tipo de retorno, da lista de `throws`, do `)` de um [teste](#5-types-test) ou do registrador do resultado de uma função `raw x64` | `): void uses io.out`, `test("lê", () => { ... }) uses fs.read;`, `): u64 in rax uses cpu.sse42` | `uses = 1;`, `uses(x)` |
+
+- **Na mesma linha, logo depois de um tipo,** `throws` e `uses` são sempre a palavra, também antes de algo que não é um nome: em `: void uses u8`, o erro aponta o `u8`.
+- **Um `;` que falta não muda o sentido.** Em `let f: () => void` seguido, na linha de baixo, de `uses = 1;`, o que vem depois de `uses` é `=`, então é um nome, e o erro é o `;`. Em `const y = raw` seguido de `{ ... }`, também: `raw` não começa a instrução.
+- **`raw {` no começo de uma instrução nunca é uma variável,** nem com a `{` na linha de baixo, porque uma variável sozinha não é uma instrução. Até existir o bloco, é `T0102`.
+- **`f(ref (` é decidido por como o argumento termina.** Se, depois do `)`, o que vem termina em `[...]` ou `.nome`, é a marca, também com `!`, `?.` ou uma chamada no meio, como em `f(ref (a ?? b)[0])` e `f(ref (a ?? b)!.inner)`. Senão, é a chamada de uma função `ref`: `f(ref(a))`, `f(ref(a) + 1)`, `f(ref(a).trim())`. O espaço antes do `(` nunca conta.
+- **Se há algo do programa chamado `ref` à vista,** a primeira forma tem duas leituras: `f(ref(a)[0])` marcaria `a[0]`, e em TypeScript altera o que `ref(a)` devolve. É sempre `T0102`, e a mensagem mostra as duas saídas: ``this can be read in two ways: write `let item = ref(a)[0];` before and pass `item`, or give your `ref` another name to mark `(a)[0]` ``.
+- **`f(ref x)` é sempre a marca,** mesmo que exista uma variável `ref`. Se faltou uma vírgula, `x` é conferido como argumento com a marca. Vale também para um operador escrito com letras, como o `is` do Types-7: `f(ref is User)`, com uma variável `ref`, é `T0102`, e a mensagem pede outro nome para ela.
+- **Um uso errado continua recusado,** e a mensagem diz o lugar da palavra, em vez de só dizer o que se esperava:
+
+| Trecho | Mensagem (`T0102`) |
+| --- | --- |
+| `own a: u8[] = ...`, `function g(own a: u8[])` | `` `own` goes in the type: write `a: own u8[]` `` |
+| `g(own a)` | ``an `own` value is passed without a mark: write `g(a)` `` |
+| `g(ref 3)` | `` `ref` marks a variable that the function may change, and `3` is not one `` |
+| `const b = ref a;` | `` `ref` only marks an argument or a parameter `` |
+| `raw function g()`, `raw u8[]` | `` `raw` comes before `x64 function` `` |
+| `function g() throws Bad: void` | `` `throws` goes after the return type: write `: void throws Bad` ``. O mesmo para `uses` |
+
+### Nomes predefinidos
+
+**A partir da 0.3.1,** há uma regra só: o nome do programa prevalece sobre o predefinido. Antes, `parse` e `Map` cediam, e `print`, `write`, `alloc`, `free`, `wrap`, `runProgram` e os outros de Types-0 eram `T0202`.
+
+- Vale para uma função, uma constante global, uma variável, um parâmetro e um nome importado, no alcance de cada um. Dois nomes do programa iguais no mesmo bloco continuam `T0202`.
+- **Erros e tipos predefinidos não cedem:** declarar `OutOfMemory` ou `u32` continua recusado. No `catch`, `case "OutOfMemory"` não diria qual dos dois é.
+- **O que o compilador faz não muda.** Ele solta um `own` no fim do bloco, e `std` usa os predefinidos, tenha o programa um `free` ou um `print` próprio ou não. As regras de `wrap`, `checked`, `free` e `alloc` só valem para os predefinidos, reconhecidos pela declaração, e nunca pelo texto.
+- **Dentro de `raw`,** no bloco do Types-6, chamar pelo nome `alloc` ou `free` algo que é do programa é `T0202`, com `related` na declaração. Ali, quem lê precisa ter certeza de qual memória é solta. Basta dar outro nome à função.
+- **Embrulhar a predefinida com o mesmo nome é recusado.** `function print(x: string): void { print(x); }` chama a si mesma sem fim. Em uma função com o nome de uma predefinida, é `T0202`, na primeira chamada, se todo caminho chama a própria função antes de poder sair dela. Contam os caminhos como em [`own`](#consumir-dentro-de-try-e-de-laços): um `return`, um `throw` ou um `try` antes da chamada é uma saída, e as condições não são avaliadas. Uma chamada dentro de um literal de função não conta, porque pode nunca rodar.
+  - A mensagem: `` `print` here is this function, not the predefined one: give the function another name ``.
+  - A recursão comum, como `print(node.left)` dentro de um `if`, é aceita.
+  - Embrulhar com `const` funciona: em `const compare = (a: u32, b: u32) => compare(b, a);`, o nome só passa a existir depois do valor, então o de dentro é o predefinido. Em TypeScript seria recursão.
+  - `fail(x)` antes da chamada conta como uma chamada comum, não como uma saída.
+  - Alguns enganos passam, e o programa para com `D0007`, que diz a função:
+    - em `if (isDebug) { print(x); }`, a função ainda chama a si mesma, e o compilador não a distingue de uma nova tentativa correta;
+    - quem acrescenta `function print(x: string): void { show(x); }` a um arquivo em que `show` já chamava `print` faz as duas se chamarem sem fim.
+  - Na 0.3.1, vale só para os nomes que ela libera. Para `parse`, `checked`, `Map`, `Set` e `compare`, que já podiam ser cobertos, vale [a partir da 0.4.0](#compatibilidade-das-versões-seguintes), porque uma versão de correção não recusa um programa aceito.
+- `types query` e `types signatures` mostram a declaração do programa. Uma mensagem que mandaria escrever um nome coberto diz também que ele está coberto, e onde, e a correção não é oferecida.
+
 ### Constantes globais
 
 Uma constante global pode ser uma tabela: `const DAYS: readonly u8[] = [31, 28, 31];`.
@@ -190,13 +240,13 @@ Cada arquivo é um **módulo**, com nomes próprios. Só o que tem `export` pode
 | --- | --- |
 | `"./b.ty"`, `"../lib/c.ty"` | Um arquivo, a partir da pasta de quem importa. Sempre com `/` e com a extensão |
 | `"std/json"` | Um módulo da biblioteca padrão, da mesma versão do compilador |
-| Outro | `T0204`. Pacotes chegam no Types-9 |
+| Outro | `T0204`. Pacotes chegam no Types-6 |
 
 - O caminho precisa ter as mesmas letras maiúsculas e minúsculas que o nome no disco, também no Windows; senão, `T0204`, com um `fix`. Assim, um projeto que compila em um sistema compila no outro.
 - Dois caminhos que levam ao mesmo arquivo, inclusive por um atalho do sistema, são o mesmo módulo. Os atalhos são resolvidos antes, no arquivo e na pasta do projeto, e é o caminho resolvido que aparece nas mensagens e no binário.
 - Em um projeto com `types.json`, um módulo não pode ficar fora da pasta dele: `T0204`.
 - Um nome que o módulo não tem, ou que não tem `export`, é `T0205`. No segundo caso, `related` aponta a declaração. O `fix` acrescenta `export` no outro arquivo, se o nome foi declarado ali e não é `main`.
-- Um nome importado conta como declarado no arquivo: repetido, ou igual a um nome predefinido de Types-0, é `T0202`. `as` dá outro nome. Um nome predefinido de Types-1 pode ser importado, e prevalece.
+- Um nome importado conta como declarado no arquivo: repetido, é `T0202`. `as` dá outro nome. Igual a um [nome predefinido](#nomes-predefinidos), prevalece.
 - `import` serve também para tipos e erros. `import type { P }`, `import { type P }` e `export type { P } from` são `T0102`, com um `fix` que apaga `type`. Não mudariam nada: um tipo importado não gera código. `import { type }` e `import { type as t }` importam algo chamado `type`, e valem.
 - `import {} from`, `export {} from` e `a as a` são `T0102`: não fazem nada. No último, o `fix` apaga `as a`.
 - `export { a } from "./b.ty"` exporta de novo e não cria o nome neste arquivo. Exportar dois nomes iguais é `T0202`. Uma volta de reexportações sem nenhuma declaração é `T0205`. `as main` é `T0307`, também em um `import`, e `export { main } from` é `T0205`.
@@ -626,7 +676,7 @@ export type NetReason = "nameNotFound" | "refused" | "unreachable" | "addressInU
 - Um nome cuja última parte é um número, como `1.2.3` ou `0x7f.1`, não é procurado: é `nameNotFound`. Alguns sistemas o leem como outro endereço, `1.2.0.3`, e uma conferência feita antes pelo programa não veria isso. Um endereço IPv4 tem quatro números decimais, sem zeros à esquerda.
 - `host: "::"` atende também IPv4, nos dois sistemas, diga o que disser a configuração deles. Uma conexão IPv4 aceita assim aparece em `peer` como IPv4, `1.2.3.4:5`, e não como `[::ffff:1.2.3.4]:5`.
 - O programa não termina por `SIGPIPE`: escrever em uma conexão fechada é `closed`.
-- Não há TLS nesta etapa. Ele vem no Types-7.
+- Não há TLS nesta etapa. Ele vem no Types-6.
 
 ## 10. `std/http`
 
@@ -698,12 +748,12 @@ Um teste com cliente e servidor de verdade precisa de dois processos, até exist
 
 ### Preparada para o Types-5
 
-A forma acima é a final. Um nome não pode ter duas assinaturas em Types, então o Types-5 acrescenta uma função. `serve` só passa a aceitar também uma resposta `async`:
+A forma acima continua valendo no Types-5. Lá, `answer` também pode ser `async`: uma função comum serve onde se espera uma `async`, como a que não lança serve onde se espera uma que lança. Só entra uma função nova:
 
 | Função | `answer` | Threads |
 | --- | --- | --- |
-| `serve` | A desta etapa. No Types-5, também uma `async`, com `Promise<Response>` no lugar de `Response` | Uma |
-| `serveThreads`, no Types-5 | As mesmas duas, se só capturam o que atravessa threads | Várias, com a quantidade e os núcleos escolhidos |
+| `serve` | A desta etapa. No Types-5, também `async`. Captura qualquer objeto, como um `Map` com o estado do servidor | Uma |
+| `serveThreads`, no Types-5 | Comum ou `async`, que só captura o que atravessa threads | Várias, com a quantidade e os núcleos escolhidos |
 
 `Request`, `Response`, `ServeOptions` e os outros parâmetros são os mesmos nas duas. Uma função de resposta já escrita serve em `serveThreads` sem ser alterada, se só captura o que atravessa threads. Três decisões desta etapa permitem isso:
 
@@ -804,7 +854,7 @@ export function sendRequest(options: ClientOptions): Response throws NetFailed |
 - Uma resposta 1xx é lida e ignorada. A `HEAD`, 204 e 304 não têm corpo, diga o que disser `Content-Length`. O tamanho segue as mesmas regras estritas das requisições; sem tamanho, o corpo vai até a conexão fechar.
 - `Host` vem sempre de `url`. Um `Host` em `headers`, ou um dos cabeçalhos do servidor, é `InvalidResponse`: com dois nomes, quem está no caminho e quem responde poderiam escolher um cada.
 - Usa uma conexão por chamada. Não segue redirecionamentos: a resposta 3xx é devolvida, e o programa decide.
-- O nome `fetch` fica livre para a versão `async` do Types-5.
+- Não haverá uma segunda função para `async`, como `fetch`. No Types-5, [a mesma função](plano.md#uma-só-função-para-esperar) é chamada com `await`.
 
 ## 11. Estouro de pilha
 
@@ -1011,6 +1061,15 @@ Estas são todas as mudanças que um programa ou teste de Types-2 percebe, com a
 
 O programa afetado é sempre recusado, nunca muda de sentido. A quebra entra em `breaking`, no `version.json` da 0.3.0.
 
+### Compatibilidade das versões seguintes
+
+**A 0.3.1** só aceita mais programas: [cinco palavras](#palavras-que-só-valem-no-seu-lugar) e os [nomes predefinidos](#nomes-predefinidos) passam a servir de nome. Ela não tem `breaking`, e `compatibleSince` continua em `0.3.0`.
+
+**A 0.4.0** passa a recusar dois tipos de programa, que entram em `breaking`:
+
+- a chamada genérica em que o parâmetro só vinha da ordem dos casos de uma união, como `Full<u32> | Some<i32> | Empty` com um valor que só pode ser `Empty`: `T0317`, e a saída é escrever o tipo;
+- a função chamada `parse`, `checked`, `Map`, `Set` ou `compare` que chama a si mesma em todo caminho, e por isso nunca voltaria: `T0202`.
+
 ### Formas que saem
 
 Cada uma repetia outra, contra o [caminho único](especificacao.md#um-caminho-único). O dono do projeto decidiu tirá-las na 0.3.0. O programa afetado é sempre recusado, nunca muda de sentido. A única mudança de resultado desta versão é a de [`wrap`](#wrap-com-conta-modular), e só em um programa que parava com um defeito.
@@ -1111,6 +1170,14 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 12. **Formas que saem:** cada linha da [tabela](#formas-que-saem) tem testes da mensagem, da posição, da correção e de cada caso em que ela não pode ser automática. Pelo menos mil programas sorteados com `forEach`, `number` e `for` sem atualização dão a mesma saída, os mesmos erros e os mesmos defeitos no compilador da 0.2.1 e, depois de `--fix` e das sugestões, no novo; só a posição de um defeito pode mudar. `for…of` com `entries()` leva até 1,1 vez o tempo de `for…of` com um contador à mão, e não aloca. Em cópias de 10 milhões de `u64`, `[...a]` leva até 1,1 vez o tempo e a memória que `slice(0)` levava na 0.2.1; senão, `slice(0)` fica, e o corte passa para a versão seguinte. Em pelo menos cem mil expressões sorteadas dentro de `wrap`, em todos os tipos, o resultado é o de uma conta com inteiros sem limite, feita à parte e que corta `<<` e `~` na largura do tipo deles, e tudo o que está atrás de uma operação que não preserva os bits baixos ainda para nos mesmos casos.
 13. **`query` e `edit`:** em 20 mudanças em um projeto próprio, fora das tarefas do teste de agentes e escritas em um commit antes da medição, os tokens lidos para achar e alterar a função são no máximo metade dos que se leem com `grep` e a leitura só do trecho. A contagem usa `o200k_base` e inclui os comandos e as respostas dos dois lados. Do lado do `grep`, entram a busca pelo nome, as linhas da função e a busca de quem a chama. O número contra a leitura do arquivo inteiro também é publicado. Se a meta não for atingida, os dois comandos saem desta etapa e voltam para o Types-6. Em mil mudanças sorteadas, inclusive com o processo encerrado no meio, um arquivo nunca fica pela metade.
 14. **Piloto:** o [piloto de agentes](teste-de-agentes.md#piloto) roda do começo ao fim, se o gasto tiver sido aprovado. Sem aprovação, a etapa termina sem ele, que fica pendente até antes do teste.
+
+**Para a 0.3.1,** com as [palavras](#palavras-que-só-valem-no-seu-lugar) e os [nomes predefinidos](#nomes-predefinidos):
+
+- Cada posição da primeira tabela tem dois casos que rodam, um com a palavra como nome e outro com o sentido próprio, e os vizinhos: `;` que falta antes de `uses = 1`, `raw` no fim de uma linha seguido de `{`, `f(ref(a))` e `f(ref a)` no mesmo programa com uma função `ref`. Com ela, `f(ref (a ?? b)[0])` e `f(ref(a)[0])` são recusados; sem ela, `f(ref (a ?? b)[0])` e `f(ref (a ?? b)!.inner)` são aceitos, como na 0.3.0.
+- Cada linha da tabela de usos errados é recusada com a mensagem escrita ali.
+- Para cada nome predefinido de Types-0 que é uma função, um programa que o declara e outro que o importa dão o resultado esperado, com `own` soltos no fim do bloco, com `std` chamada e com a memória conferida. Um caso acha `free`, `alloc` ou `wrap` tratados pelo texto, em um arquivo só e em dois módulos, e há um com `free` como parâmetro e outro com um `free` que recebe `ref`.
+- Programas sorteados, com nomes trocados por essas palavras e por nomes predefinidos, dão o mesmo resultado que os originais.
+- Os casos que esperavam a recusa desses nomes passam a aceitos, com o resultado conferido ao rodar. Nenhum é apagado.
 
 ### Meta trocada
 

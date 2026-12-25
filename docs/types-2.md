@@ -324,7 +324,7 @@ Um `T` sem limite só pode ser atribuído, passado, guardado e devolvido. `T ext
 - Usar uma operação que o limite não permite é `T0302`; um campo, `T0311`.
 - Com `Numeric`, uma conta segue o tipo real: inteiros têm defeitos, `f64` não. Dentro de `checked`, os erros são os que algum tipo numérico causaria: as contas lançam `Overflow`, a divisão também `DivisionByZero`, e uma conversão de `T` para inteiro ou de um número para `T`, `OutOfRange`. É preciso tratá-los mesmo que, com `f64`, as contas nunca falhem. `-` unário e `%` não são permitidos.
 - Depois de `extends`, em um parâmetro de tipo, `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Error` e `Effect` são sempre os predefinidos, mesmo que o programa tenha um tipo com o mesmo nome. Fora dali, os nomes são do programa. Qualquer outro nome depois de `extends` é `T0302`.
-- Uma interface não serve como limite: `T extends Meters` aceitaria `Seconds`, com os mesmos campos, embora tipos sejam identificados pelo nome. Escreva os campos. Limites com interface ficam para o `implements`, no Types-6.
+- Uma interface não serve como limite: `T extends Meters` aceitaria `Seconds`, com os mesmos campos, embora tipos sejam identificados pelo nome. Escreva os campos.
 
 ### `null` como argumento de tipo
 
@@ -365,7 +365,7 @@ Quando o parâmetro é uma união genérica, como `Maybe<T>` em `type Maybe<T> =
 - Um argumento do tipo da união determina todos os parâmetros dela.
 - Um argumento do tipo de um caso determina só os parâmetros que esse caso cita. `Full<u32>` fixa `T` em `u32`. `Empty` não fixa nenhum, e os que faltam vêm dos outros argumentos e dos passos seguintes.
 - Um caso escrito dentro da própria união, como `{ readonly kind: "none" }` em `type Result<T> = Ok<T> | { readonly kind: "none" }`, só existe nela, então determina todos.
-- Uma variável onde só um caso é possível [tem o tipo desse caso](#casos-possíveis), também aqui. O tipo com que ela foi declarada só entra depois do passo 2, para os parâmetros que nada disse. Com `const m: Maybe<u32> = empty`, `f(m)` fixa `T` em `u32`, e `const r: Maybe<i32> = g(m)`, em `i32`. Se ela foi declarada com outra união, valem os casos que as duas têm: `Option<u32>`, onde só `Full<u32>` é possível, serve para `Maybe<T>`.
+- Uma variável onde só um caso é possível [tem o tipo desse caso](#casos-possíveis), também aqui. O tipo com que ela foi declarada só entra depois do passo 2, para os parâmetros que nada disse. Com `const m: Maybe<u32> = empty`, `f(m)` fixa `T` em `u32`, e `const r: Maybe<i32> = g(m)`, em `i32`. Se ela foi declarada com outra união, valem os casos que as duas têm: `Option<u32>`, onde só `Full<u32>` é possível, serve para `Maybe<T>`. A partir da 0.4.0, se dois desses casos dizem tipos diferentes para um parâmetro, nenhum deles conta: a ordem dos casos na declaração nunca muda a resposta.
 - Só contam a chamada e os tipos do que aparece nela. Um tipo escrito em outro lugar do programa nunca muda a resposta.
 
 Assim, `f(empty)`, com `empty: Empty` e nada mais que diga o `T`, é `T0317`. A saída é `f<u32>(empty)`. E em `const r: Shape[] = h(empty, circle)`, com `h<T>(m: Maybe<T>, d: T): T[]` e `circle: Circle`, o passo 1 fixa `T` em `Circle` antes de olhar o tipo esperado. Como `Circle[]` não serve onde se pede `Shape[]`, é `T0302`, e a saída é `h<Shape>(empty, circle)`.

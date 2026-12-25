@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { FUNCTIONS } from "./covered.ts";
 import { compiler as built, exe, root, wine, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
@@ -180,7 +181,7 @@ function uses(one: Declaration): Use[] {
   return list;
 }
 
-const RESERVED = new Set("alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong Error any unknown string boolean number u8 u16 u32 u64 usize i8 i16 i32 i64 isize f32 f64 own uses throws readonly extends break case catch class const continue default else export extends false finally for function if import in interface let new null raw ref return switch throw true try type typeof undefined void while main".split(" "));
+const RESERVED = new Set("OutOfMemory ReadFailed readFile writeFile WriteFailed RunFailed InputTooLong Error any unknown string boolean number u8 u16 u32 u64 usize i8 i16 i32 i64 isize f32 f64 own uses throws readonly extends break case catch class const continue default else export extends false finally for function if import in interface let new null raw ref return switch throw true try type typeof undefined void while main".split(" "));
 // As palavras que o arquivo pode dar a um nome importado e que já são, nele, campos, campos curtos, variáveis
 // ou parâmetros: nada disso é um uso do nome importado.
 function collisionsWith(mine: Declaration[], name: string, isTaken: (word: string) => boolean): string[] {
@@ -265,7 +266,10 @@ function divide(declarations: Declaration[], random: Random, isExact: boolean): 
         list.set(name, { from, as });
         continue;
       }
-      const others = random.chance(40) ? collisionsWith(mine, name, (word) => std.has(word) || mine.some((one) => one.name === word) || needs.has(word) || [...list.values()].some((one) => one.as === word)) : [];
+      // Um tipo não pode ter o nome de uma função predefinida. Os de std começam com maiúscula.
+      const kind = declarations.find((one) => one.name === name)?.kind ?? (/^[A-Z]/.test(name) ? "interface" : "function");
+      const isType = kind !== "function" && kind !== "const";
+      const others = random.chance(40) ? collisionsWith(mine, name, (word) => (isType && FUNCTIONS.includes(word)) || std.has(word) || mine.some((one) => one.name === word) || needs.has(word) || [...list.values()].some((one) => one.as === word)) : [];
       if (others.length) {
         as = random.pick(others);
         alias(as, name);
@@ -397,9 +401,10 @@ const cases = (name: string) => readFileSync(join(import.meta.dirname, name), "l
   return { name: `${name}: ${text.slice(0, end)}`, text: clean.includes("function main") ? clean : `${clean}\nexport function main(): void { }\n` };
 });
 for (const name of readdirSync(join(root, "tests/programs"))) sources.push({ name, text: readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1") });
-for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt"]) sources.push(...cases(name));
 // Uma função chamada `any`, que não vale, daria outro erro no `import` dela, que o arquivo único não tem.
-const divides = (text: string) => !text.startsWith("#nomain") && !/\bfunction any\(/.test(text);
+// Aqui não se distingue a marca `ref` de uma função `ref`, nem as outras quatro palavras: names.ts as importa.
+const divides = (text: string) => !text.startsWith("#nomain") && !/\bfunction (?:any|raw|own|ref|throws|uses)\(/.test(text);
+for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt"]) sources.push(...cases(name).filter((one) => divides(one.text)));
 for (const name of ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt"]) wrongs.push(...cases(name).filter((one) => divides(one.text)));
 const each = String(Math.ceil(wanted / 5));
 await Promise.all(["fuzz", "fuzz-managed", "fuzz-passing"].map(async (name) => {

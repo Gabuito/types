@@ -142,25 +142,29 @@ if (windows) {
   holds("sem esperar por ele", Date.now() - left < 1400, Date.now() - left);
   wait(2500);
   expect("e ele continua", existsSync(join(place, "ficou")), true);
+  // Os processos são os da máquina toda, então cada cópia deste teste usa um tempo e um argumento só dela.
+  const mine = `${process.pid}${Date.now() % 1_000_000}`;
+  const [late, inner, outer, kept] = [6, 7, 8, 9].map((digit) => `8639${digit}.${mine}`) as [string, string, string, string];
+  const exact = (text: string) => text.replaceAll(".", "\\.");
   // Quem sai do grupo e da sessão, e perde o pai, também termina com os outros. Os de fora, não.
-  const other = run(["/bin/sh", "-c", "setsid sleep 86399 >/dev/null 2>&1 & echo $!"]).stdout.trim();
-  const alive = (text: string) => run(["/bin/sh", "-c", `ps -eo args | grep -c "^${text}$"`]).stdout.trim();
+  const other = run(["/bin/sh", "-c", `setsid sleep ${kept} >/dev/null 2>&1 & echo $!`]).stdout.trim();
+  const alive = (text: string) => run(["/bin/sh", "-c", `ps -eo args | grep -c "^${exact(text)}$"`]).stdout.trim();
   for (const [name, script] of [
-    ["setsid", "setsid sleep 86398 & sleep 86398"],
-    ["dois fork e setsid", "(setsid sh -c '(sleep 86398 &) ; sleep 86398' &) ; sleep 86398"],
-    ["ignora os sinais", "trap '' TERM HUP INT; (setsid sh -c \"trap '' TERM HUP; while :; do sleep 86398; done\" &); while :; do sleep 86398; done"],
-    ["cria outros sem parar", "f() { while :; do (setsid sleep 86398 &); sleep 0.002; done; }; f & f & f"],
-    ["nome com parênteses", `cp /bin/sleep '${place}/a) S 1 (b'; ('${place}/a) S 1 (b' 86398 &); sleep 86398`],
+    ["setsid", `setsid sleep ${outer} & sleep ${outer}`],
+    ["dois fork e setsid", `(setsid sh -c '(sleep ${outer} &) ; sleep ${outer}' &) ; sleep ${outer}`],
+    ["ignora os sinais", `trap '' TERM HUP INT; (setsid sh -c "trap '' TERM HUP; while :; do sleep ${outer}; done" &); while :; do sleep ${outer}; done`],
+    ["cria outros sem parar", `f() { while :; do (setsid sleep ${outer} &); sleep 0.002; done; }; f & f & f`],
+    ["nome com parênteses", `cp /bin/sleep '${place}/a) S 1 (b'; ('${place}/a) S 1 (b' ${outer} &); sleep ${outer}`],
   ] as const) {
     expect(`encerrados: ${name}`, sh(script, { timeout: 700 }), failed("timedOut"));
-    expect(`nenhum vivo: ${name}`, [alive("sleep 86398"), run(["/bin/sh", "-c", 'ps -eo args | grep "[ ]86398$" | wc -l']).stdout.trim()], ["0", "0"]);
+    expect(`nenhum vivo: ${name}`, [alive(`sleep ${outer}`), run(["/bin/sh", "-c", `ps -eo args | grep "[ ]${exact(outer)}$" | wc -l`]).stdout.trim()], ["0", "0"]);
   }
-  expect("os de fora continuam", alive("sleep 86399"), "1");
+  expect("os de fora continuam", alive(`sleep ${kept}`), "1");
   run(["kill", other]);
   // Quem chama é morto: o intermediário sai, e o programa segue.
-  run(["/bin/sh", "-c", `"$0" run sleep "" "" "" "" 86397 & sleep 0.5; kill -9 $!; sleep 0.3`, file], "", { cwd: place });
+  run(["/bin/sh", "-c", `"$0" run sleep "" "" "" "" ${inner} & sleep 0.5; kill -9 $!; sleep 0.3`, file], "", { cwd: place });
   expect("nada de intermediários sem dono", run(["/bin/sh", "-c", `ps -eo args | grep -c "^${file}"`]).stdout.trim(), "0");
-  run(["pkill", "-f", "^sleep 86397$"]);
+  run(["pkill", "-f", `^sleep ${exact(inner)}$`]);
   expect("sem zumbis nem canos a mais, em 300 vezes", said("true", [], { times: 300, before: ["/bin/sh", "-c", 'ulimit -n 16; exec "$0" "$@"'] }), Array(300).fill("0|0|0||").join("\n"));
   // Com poucos arquivos livres, o programa roda inteiro, ou run diz que não rodou.
   for (let most = 3; most <= 17; most++) {
@@ -187,7 +191,7 @@ if (windows) {
     const log = join(folder, "strace.txt");
     const CALLS = ["pipe2", "fork", "poll", "read", "write", "close", "ioctl", "fcntl", "access", "stat", "wait4", "rt_sigprocmask", "getcwd"];
     let forced = 0;
-    for (const words of [["cat", "olá", "", "2000", ""], ["./atual", "", "", "2000", "", "args"], ["sleep", "", "", "50", "", "86396"], ["yes", "", "", "2000", "1000"]]) {
+    for (const words of [["cat", "olá", "", "2000", ""], ["./atual", "", "", "2000", "", "args"], ["sleep", "", "", "50", "", late], ["yes", "", "", "2000", "1000", mine]]) {
       const args = ["run", ...words];
       start(args, { before: ["strace", "-o", log] });
       const lines = readFileSync(log, "utf8").split("\n");
@@ -217,7 +221,7 @@ if (windows) {
     let left = "";
     for (let i = 0; i === 0 || (left !== "" && i < 100); i++) {
       wait(100);
-      left = run(["/bin/sh", "-c", `ps -eo stat,etimes,args | grep "^[^ ]* *[0-9]* \\(yes$\\|sleep 86396$\\|${file}\\)"`]).stdout;
+      left = run(["/bin/sh", "-c", `ps -eo stat,etimes,args | grep "^[^ ]* *[0-9]* \\(yes ${mine}$\\|sleep ${exact(late)}$\\|${file}\\)"`]).stdout;
     }
     expect("nada vivo depois das falhas", left, "");
     console.log(`${forced} falhas forçadas`);

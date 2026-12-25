@@ -1976,7 +1976,7 @@ function isSameProgram(
       a += halfA ? 0 : 1;
       b += halfB ? 0 : 1;
     } else if (
-      one === two
+      (one === two || (one === KW_REF && two === K_NAME)) // the parser marked ref, in f(ref (a).b)
       && unixLines(pieceOf(s, m.tokens[a].pos, m.tokens[a].len))
         === unixLines(pieceOf(t, other.tokens[b].pos, other.tokens[b].len))
     ) {
@@ -2017,7 +2017,11 @@ function remarksOf(m: Compiler, source: string): string {
 
 function isLastComma(m: Compiler, token: u64): boolean {
   const next: u64 = m.tokens[token].kind === P_COMMA ? m.tokens[token + 1].kind : 0;
-  return next === P_RPAREN || next === P_RBRACKET || next === P_RBRACE || next === P_GT;
+  return next === P_RPAREN
+    || next === P_RBRACKET
+    || next === P_RBRACE
+    || next === P_GT
+    || next === P_SHR; // Map<string, Map<string, u32,>>
 }
 
 function withoutSpace(text: string): string {

@@ -212,13 +212,13 @@ function adults(people: Person[]): Person[] {
 }
 ```
 
-**O que a marca garante.** Sem ela, a função não altera o argumento por nenhum caminho que comece no parâmetro e passe só por variáveis, campos, elementos, literais e métodos predefinidos. Restam três saídas, que o compilador ainda aceita. Elas são um limite conhecido, a decidir antes do Types-5:
+**O que a marca garante.** Sem ela, a função não altera o argumento por nenhum caminho que comece no parâmetro e passe só por variáveis, campos, elementos, literais e métodos predefinidos. Restam três saídas, que o compilador ainda aceita. Elas são um limite conhecido, a decidir antes do [Types-4](plano.md#types-4-desempenho):
 
 - **Outra função.** O resultado de uma chamada não tem limite, então `const q = id(p); q.age++` altera `p`. O mesmo vale para passar com `ref` um vetor que contém `p`: a outra função pode alterar os elementos.
 - **Dois nomes do mesmo objeto local.** Em `const items = box.items; items.push(p); box.items[0].age++`, o compilador não sabe que `items` e `box.items` são o mesmo vetor.
 - **O mesmo objeto por outro argumento,** marcado com `ref`, ou guardado antes em um lugar que a função pode alterar.
 
-Fechá-las exige um `readonly` no tipo dos objetos. Entre threads essas saídas não podem existir, como diz o [plano do Types-5](plano.md#types-5-concorrência-e-rede).
+Um `readonly` no tipo dos objetos fecha as duas primeiras. A terceira fica, e entre threads quem protege é o `Shared`, como diz o [plano](plano.md#types-5-concorrência-e-rede).
 
 **Métodos.** Os que alteram são só `push`, `pop`, `reverse`, `fill` e `sort`. O objeto alterado está escrito antes do ponto, então a chamada não leva marca. O argumento de um `push` ou `fill` é guardado, não alterado, e também não leva. Interfaces ainda não têm métodos próprios.
 
@@ -375,7 +375,7 @@ Não há coerção: os dois lados precisam ser do mesmo tipo, com as exceções 
 
 - `readInput`, `readInputPart`, `readLine` e `readAll` compartilham a mesma posição na entrada.
 - Para ler linhas de uma pessoa ou de outro programa, use `readLine`: ela devolve cada linha assim que chega, inteira, sem limite de tamanho além da memória. As demais esperam o fim da entrada ou o vetor encher.
-- Um programa pode declarar uma função, `const` ou variável com um destes nomes, e a dele prevalece. `<` depois do `parse` predefinido sempre abre o tipo. Os nomes predefinidos de Types-0 continuam reservados.
+- Um programa pode declarar uma função, `const` ou variável com um destes nomes, e a dele prevalece. `<` depois do `parse` predefinido sempre abre o tipo. Os nomes predefinidos de Types-0 continuam reservados. A partir da 0.3.1, [o nome do programa prevalece](types-3.md#nomes-predefinidos).
 - `Math` não é um valor: só pode aparecer antes de um dos nomes acima. `Math.PI` e os demais são `T0311`.
 
 ## 12. Comando, códigos e mensagens

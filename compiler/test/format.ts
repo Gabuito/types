@@ -228,7 +228,12 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
     return stderr + readFileSync(file("other"), "latin1");
   };
   const checked = await run("check", "original", "--json");
-  const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line));
+  const afterRef = (line: string) => {
+    const [row, column] = (JSON.parse(line) as { at: string }).at.split(":").slice(-2).map(Number) as [number, number];
+    return /\bref\s*$/.test([...text.split("\n").slice(0, row - 1), text.split("\n")[row - 1]!.slice(0, column - 1)].join("\n"));
+  };
+  // f(ref (a)) é a chamada de uma função ref, e só falta quem a declare: para format, está certo.
+  const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line) && !(/"found `\(`, expected the name of a variable"/.test(line) && afterRef(line)));
   const formatted = await run("format", "format");
   const now = readFileSync(file("format"), "latin1");
   if (checked.exit === 3) {

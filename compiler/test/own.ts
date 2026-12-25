@@ -732,6 +732,13 @@ function compare(programs: Program[], wanted: (string | null)[], first: number) 
   writeFileSync(file, `${HEAD}${programs.map((program, i) => functionText(program, `f${i}`)).join("\n")}\nexport function main(): void { }\n`);
   const lines = HEAD.split("\n").length;
   const { stdout, stderr, exit, failure } = launch([compiler, "check", file, "--json"]);
+  // Uma função pode ter mais de um erro, então 40 podem passar do limite. Cada metade é conferida por inteiro.
+  if (exit === 1 && programs.length > 1 && stdout.includes('"more":')) {
+    const half = programs.length >> 1;
+    compare(programs.slice(0, half), wanted.slice(0, half), first);
+    compare(programs.slice(half), wanted.slice(half), first + half);
+    return;
+  }
   if ((exit !== 0 && exit !== 1) || stdout.includes('"more":')) {
     failures.push(`programas a partir do ${first}: ${exit ?? failure} ${stderr} ${stdout.slice(-200)}`);
     return;

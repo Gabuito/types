@@ -150,6 +150,7 @@ import {
   S_SWITCH,
   S_THROW,
   S_TRY,
+  TR_ARRAY,
   TR_FUNCTIONAL,
   TY_ANYTHING,
   TY_BOOLEAN,
@@ -1864,6 +1865,9 @@ function assignVariable(ref m: Compiler, ref n: Node): void throws Rejected | Li
   if (kind !== SY_LOCAL) {
     try rejectNode(ref m, 302, place, "%1n is not a variable", 0, 0);
   }
+  if (symbol!.marked) { // it would only change what the name means here
+    try refuseLent(ref m, place, symbol!);
+  }
   const symbol2 = symbol!;
   try capture(ref m, place, ref symbol2, true);
   const type: u64 = symbol!.type;
@@ -1888,6 +1892,15 @@ function assignVariable(ref m: Compiler, ref n: Node): void throws Rejected | Li
   const found: u64 = try checkAs(ref m, ref value, type);
   try setFact(ref m, symbol!, value, found);
   try flows(ref m, FLOW_ASSIGN, value, symbol);
+}
+
+function refuseLent(ref m: Compiler, place: Node, symbol: Symbol): void throws Rejected | Limit {
+  try tellOnce(ref m, symbol.at);
+  relate(ref m, symbol);
+  const type: u64 = withoutNull(symbol.type);
+  addText(ref m, "%1n is lent with `ref`: `%1m = ...` would not reach who called. ");
+  addText(ref m, typeRecord(m, type).kind === TR_ARRAY || isCollection(m, type) ? "Change its elements" : "Change its fields");
+  try rejectNode(ref m, 203, place, ", or use another name: `let current = %1m;`", 0, 0);
 }
 
 // An expression that starts with this symbol, or 0, is changed, but its type is read-only.

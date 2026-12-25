@@ -47,11 +47,12 @@ const excuses = [
   { name: "sem correção", report: / T0102 \w+: this `for` has no update[:,] | T0311 \w+: arrays have no `forEach`: / },
 ];
 
-// As da 0.4.0, declaradas em version.json, contra qualquer versão.
+// As da 0.4.0, da seção 14 da norma do Types-4 e declaradas em version.json, contra qualquer versão.
 const breaking = [
   { name: "um nome f32", report: / T0102 \w+: `f32` will be a type: choose another name/ },
   { name: "os casos de uma união dizem tipos diferentes", report: / T0317 \w+: nothing here tells which type / },
   { name: "parse, checked, Map, Set ou compare que só chama a si mesma", report: / T0202 \w+: `(parse|checked|Map|Set|compare)` here is this function, not the predefined one: / },
+  { name: "atribuição a um parâmetro ref", report: / T0203 \w+: `(\w+)` is lent with `ref`: `\1 = \.\.\.` would not reach who called\. / },
 ];
 
 const { values: options } = parseArgs({

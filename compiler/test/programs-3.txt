@@ -786,3 +786,18 @@ export function main(): void uses io.out { const aNameLongEnoughForTheLine = new
  */>>>>(); print(aNameLongEnoughForTheLine.size); }
 --- 0
 0
+=== o nome novo de um parâmetro ref alcança o mesmo objeto, e trocá-lo não muda quem chamou
+interface Node { next: Node | null; value: u32; }
+function add(ref n: Node): void { n.value += 10; }
+function reset(ref p: Node): void { let current = p; add(ref current); current = { next: null, value: 1 }; add(ref current); p.value += 100; }
+function walk(ref start: Node): void { let at: Node | null = start; while (at !== null) { at.value *= 2; at = at.next; } }
+export function main(): void uses io.out {
+  const list: Node = { next: { next: null, value: 2 }, value: 1 };
+  reset(ref list);
+  walk(ref list);
+  print(list.value);
+  print(list.next!.value);
+}
+--- 0
+222
+4

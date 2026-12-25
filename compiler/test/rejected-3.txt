@@ -1372,3 +1372,70 @@ function compare(x: u32): u32 { if (x === 0) { return 0; } return compare(x - 1)
 function map(x: u32): u32 { return map(x); }
 function set(x: u32): u32 { return set(x); }
 function f(x: u32): u32 { return f(x); }
+=== T0203 atribuir a um parâmetro ref: objeto
+interface Point { x: u32; }
+function f(ref p: Point): void { §p = { x: 0 }; }
+--- `p` is lent with `ref`: `p = ...` would not reach who called. Change its fields, or use another name: `let current = p;`
+--- 2:16 `p` is declared here
+=== T0203 atribuir a um parâmetro ref: união
+interface A { kind: "a"; x: u32; }
+interface B { kind: "b"; }
+type U = A | B;
+function f(ref p: U): void { §p = { kind: "b" }; }
+--- `p` is lent with `ref`: `p = ...` would not reach who called. Change its fields, or use another name: `let current = p;`
+--- 4:16 `p` is declared here
+=== T0203 atribuir a um parâmetro ref: T | null
+interface Node { next: Node | null; }
+function f(ref p: Node | null): void { while (p !== null) { §p = p.next; } }
+--- `p` is lent with `ref`: `p = ...` would not reach who called. Change its fields, or use another name: `let current = p;`
+--- 2:16 `p` is declared here
+=== T0203 atribuir a um parâmetro ref: vetor
+function f(ref list: u32[]): void { §list = []; }
+--- `list` is lent with `ref`: `list = ...` would not reach who called. Change its elements, or use another name: `let current = list;`
+--- 1:16 `list` is declared here
+=== T0203 atribuir a um parâmetro ref: vetor | null
+function f(ref list: u32[] | null): void { §list = null; }
+--- `list` is lent with `ref`: `list = ...` would not reach who called. Change its elements, or use another name: `let current = list;`
+--- 1:16 `list` is declared here
+=== T0203 atribuir a um parâmetro ref: Map
+function f(ref m: Map<string, u32>): void { §m = new Map<string, u32>(); }
+--- `m` is lent with `ref`: `m = ...` would not reach who called. Change its elements, or use another name: `let current = m;`
+--- 1:16 `m` is declared here
+=== T0203 atribuir a um parâmetro ref: Set
+function f(ref m: Set<u32>): void { §m = new Set<u32>(); }
+--- `m` is lent with `ref`: `m = ...` would not reach who called. Change its elements, or use another name: `let current = m;`
+--- 1:16 `m` is declared here
+=== T0203 atribuir a um parâmetro ref: parâmetro de tipo com limite
+interface Point { x: u32; }
+function f<T extends { x: u32 }>(ref p: T, q: T): void { §p = q; }
+--- `p` is lent with `ref`: `p = ...` would not reach who called. Change its fields, or use another name: `let current = p;`
+--- 2:38 `p` is declared here
+=== T0203 atribuir a um parâmetro ref: ele mesmo
+interface Point { x: u32; }
+function f(ref p: Point): void { §p = p; }
+--- `p` is lent with `ref`: `p = ...` would not reach who called. Change its fields, or use another name: `let current = p;`
+--- 2:16 `p` is declared here
+=== T0203 atribuir a um parâmetro ref: função literal que altera o de fora
+interface Point { x: u32; }
+function f(ref p: Point): void { const g = (): void => { §p = { x: 0 }; }; g(); }
+--- `p` is lent with `ref`: `p = ...` would not reach who called. Change its fields, or use another name: `let current = p;`
+--- 2:16 `p` is declared here
+=== T0203 atribuir a um parâmetro ref: parâmetro de uma função literal
+interface Point { x: u32; }
+function f(): void { const g = (ref p: Point): void => { §p = { x: 0 }; }; }
+--- `p` is lent with `ref`: `p = ...` would not reach who called. Change its fields, or use another name: `let current = p;`
+--- 2:37 `p` is declared here
+=== T0203 atribuir a um parâmetro ref: parâmetro de uma função literal, com o tipo dado pelo contexto
+interface Point { x: u32; }
+function run(f: (ref p: Point) => void): void {}
+function f(): void { run((ref p) => { §p = { x: 0 }; }); }
+--- `p` is lent with `ref`: `p = ...` would not reach who called. Change its fields, or use another name: `let current = p;`
+--- 3:31 `p` is declared here
+=== ok atribuir a um parâmetro sem ref, e a outro nome de um com ref
+interface Point { x: u32; }
+interface Node { next: Node | null; value: u32; }
+function plain(p: Point): u32 { p = { x: 1 }; return p.x; }
+function change(ref p: Point): void { p.x = 0; }
+function reset(ref p: Point): void { let current = p; change(ref current); current = { x: 1 }; p.x = 2; }
+function walk(ref start: Node): void { let at: Node | null = start; while (at !== null) { at.value = 0; at = at.next; } }
+function grow(ref list: u32[], ref m: Map<string, u32>): void { list.push(1); list[0] = 2; m.set("a", 1); }

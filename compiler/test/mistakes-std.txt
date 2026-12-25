@@ -1,5 +1,5 @@
 # Enganos com a biblioteca std, no formato de mistakes.txt. Aqueles foram escritos antes de existirem as correções;
-# estes, junto com a de `import`.
+# estes, junto com a de `import` ou depois. No fim, os que não são de std e que mutate.ts encontrou.
 === T0201 review função de std sem import
 ‹¦import { joinPath } from "std/path";
 ›export function main(): void uses io.out { print(§joinPath("a", "b")); }
@@ -82,4 +82,24 @@ export function main(): void uses io.out { ‹print(§addressOf(1))¦print("1")�
 --- 1
 === T0201 none nome que não existe em lugar nenhum
 export function main(): void uses io.out { ‹print(§openSomething(1))¦print("1")›; }
+--- 1
+=== T0102 review falta ; antes de um comentário que acaba em ;
+export function main(): void uses io.out {
+  const a: u32 = 5‹¦;› // b;
+  §print(a);
+}
+--- 5
+=== T0102 review falta ; e a divisão pode ter uma / a mais
+function f(): boolean {
+  return true‹¦;›//;
+§}
+export function main(): void uses io.out { print(f()); }
+--- true
+=== T0503 review try antes de ( pode ter perdido o nome da função
+function same(a: u32): u32 { return a; }
+export function main(): void uses io.out { print(§‹try ¦›(same(2))); }
+--- 2
+=== T0417 review ( em volta de uma variável pode ter perdido o nome da função
+function add(ref list: u32[]): void { list.push(1); }
+export function main(): void uses io.out { const a: u32[] = []; add(§‹(a)¦ref a›); print(a.length); }
 --- 1

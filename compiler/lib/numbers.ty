@@ -295,8 +295,8 @@ function #parseF64(s: string): f64 | null {
       return null;
     }
     if (exponent >= -400) {
-      let close = #closest(value, exponent);
-      if (close !== null && more && #closest(value + 1, exponent) !== close) {
+      let close = #nearest(value, exponent);
+      if (close !== null && more && #nearest(value + 1, exponent) !== close) {
         close = null;
       }
       bits = close ?? #exact(s, end, value, exponent);
@@ -308,60 +308,69 @@ function #parseF64(s: string): f64 | null {
   return #fromBits(negative ? bits | 1 << 63 : bits);
 }
 
-// The bits of value * 10^exponent, or null if it is too hard to tell. When both are small, one
-// operation gives the exact result rounded once. Else, the algorithm of Eisel and Lemire
-// ("Number parsing at a gigabyte per second"): rewritten in Types, with changes, from
-// floatconv-submodule-code.c of Wuffs, Copyright 2020 The Wuffs Authors, Apache License 2.0.
-function #closest(value: u64, exponent: i64): u64 | null {
-  if (value <= #FRACTION * 2 + 1 && exponent >= -22 && exponent <= 22) {
-    let power: f64 = 1.0;
-    for (let i: i64 = exponent < 0 ? -exponent : exponent; i > 0; i--) {
-      power *= 10.0;
-    }
-    return bitsOf(exponent < 0 ? f64(value) / power : f64(value) * power);
-  }
+// The bits of the f64 nearest to value * 10^exponent, or null when that is not certain. The
+// algorithm is in the paper of Daniel Lemire, "Number parsing at a gigabyte per second".
+function #nearest(value: u64, exponent: i64): u64 | null {
   if (exponent < -292) {
     return null;
   }
-  // the table is rounded up, and here the powers that are not exact must be rounded down
-  const place = u64(exponent + 292) * 2;
-  const exact = exponent >= 0 && exponent <= 55;
-  let low = #power(place + 1);
-  let high = #power(place);
-  if (!exact) {
-    high -= low === 0 ? 1 : 0;
-    low = low === 0 ? #NOWHERE_WORD : low - 1;
+  // The exponent field of f64(value) locates the highest bit of value. The conversion
+  // may round up to the next power of two, and then the position is one too high.
+  let field: u64 = bitsOf(f64(value)) >> 52;
+  let scaled: u64 = value << (1086 - field);
+  if (scaled >> 63 === 0) {
+    scaled = scaled << 1;
+    field = field - 1;
   }
-  let zeros: u64 = 0;
-  for (let step: u64 = 32; step > 0; step = step >> 1) {
-    if (value << zeros >> 64 - step === 0) {
-      zeros += step;
+  const index: u64 = u64(exponent + 292) * 2;
+  const power: u64 = #power(index);
+  let high: u64 = #multiplyHigh(scaled, power);
+
+  // The product has its highest bit in bit 62 or 63 of high. Below the 53 bits of the
+  // mantissa, half is the bit that rounds.
+  const top: u64 = high >> 63;
+  const half: u64 = 512 << top;
+  const rest: u64 = high & (half * 2 - 1);
+  let tie: boolean = false;
+
+  // What is missing from high is more than -1 and less than 2 units, so it can only
+  // cross the midpoint from these two values.
+  if (rest === half || rest + 1 === half) {
+    // The exact product scaled * P is high:middle:low, and the real value is above
+    // that product minus scaled, and not above the product.
+    const partial: u64 = #multiply(scaled, power);
+    const next: u64 = #power(index + 1);
+    const middle: u64 = #add(partial, #multiplyHigh(scaled, next));
+    if (middle < partial) {
+      high = high + 1;
+    }
+    if (middle === 0 && (high & (half * 2 - 1)) === half) {
+      const low: u64 = #multiply(scaled, next);
+      if (low < scaled) {
+        // From 0 to 55 the product is exact. From -4 to -1 the real value is a multiple
+        // of 1 / 2500 of a unit, so one this close to the midpoint is on it. Below -4
+        // no 64-bit value reaches a midpoint.
+        if (exponent < -4 || exponent > 55) {
+          return null;
+        }
+        tie = exponent < 0 || low === 0;
+      }
     }
   }
-  const scaled = value << zeros;
-  let top = #multiplyHigh(scaled, high);
-  let rest = #multiply(scaled, high);
-  if ((top & 0x1ff) === 0x1ff && #add(rest, scaled) < scaled) {
-    const more = #multiplyHigh(scaled, low);
-    const last = #multiply(scaled, low);
-    rest = #add(rest, more);
-    top += rest < more ? 1 : 0;
-    if ((top & 0x1ff) === 0x1ff && rest === #NOWHERE_WORD && #add(last, scaled) < scaled) {
-      return null;
-    }
+
+  // 53 bits of mantissa and the rounding bit.
+  let mantissa: u64 = high >> (9 + top);
+  if (tie && (mantissa & 2) === 0) {
+    mantissa = mantissa - 1;
   }
-  const first = top >> 63;
-  let mantissa = top >> first + 9;
-  if (rest === 0 && (top & 0x1ff) === 0 && (mantissa & 3) === 1) { // half way
-    return null;
-  }
-  mantissa = mantissa + (mantissa & 1) >> 1;
-  let power = (217706 * exponent >> 16) + 1087 - i64(zeros) - i64(1 - first);
-  if (mantissa >> 53 !== 0) {
-    mantissa = mantissa >> 1;
-    power++;
-  }
-  return power < 1 || power > 0x7fe ? null : u64(power) << 52 | mantissa & #FRACTION;
+  mantissa = (mantissa + (mantissa & 1)) >> 1;
+
+  // floor(exponent * log2(10)), with log2(10) in units of 1 / 2^32.
+  const binary: i64 = exponent * 14267572527 >> 32;
+  // The highest bit of the mantissa adds the missing 1 to the exponent field, and a
+  // mantissa rounded up to 2^53 adds 2. From 10^-292 on, no result is subnormal.
+  const bits: u64 = (u64(i64(field + top) + binary - 1) << 52) + mantissa;
+  return bits >> 52 >= 2047 ? null : bits;
 }
 
 // The same with all the digits of s, whose first 19 are in value: starts close to the result and

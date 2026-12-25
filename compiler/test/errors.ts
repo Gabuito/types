@@ -332,11 +332,20 @@ async function test(number: number, worker: number, plan: { base: string; whole:
         totals["escondidos por outro erro"]++;
         continue;
       }
+      // Nem se sabe como usar uma função ou um tipo com o cabeçalho errado. Sem esse engano, o erro tem de aparecer.
+      const broken = wrong && /^(?:export )?(?:function|interface|class|type) (\w+)/.exec(plan.whole.split("\n")[place(wrong)[0] - 1] ?? "")?.[1];
+      if (broken && !found.errors.includes(first.errors[0]!) && new RegExp(`\\b${broken}\\b`).test(instruction)) {
+        writeFileSync(file, text, "latin1");
+        const alone = await check(compiler, file);
+        if (!alone.errors.includes(first.errors[0]!)) return fail(title, text, `falta, mesmo com \`${broken}\` certo, ${first.text}obtido ${alone.text}`);
+        totals["escondidos por outro erro"]++;
+        continue;
+      }
       if (/T0503|T0505/.test(first.errors[0] ?? "")) continue;
     }
     // Seção 16: logo depois de `own` ou `ref`, um nome que não serve era T0102, e é T0302, ou T0201
     // se não existe, no mesmo lugar.
-    if (/T0102 \w+: found `[A-Za-z_]\w*`, expected a type of number or `boolean`/.test(first.text)) {
+    if (/T0102 \w+: found `[A-Za-z_$][\w$]*`, expected a type of number or `boolean`/.test(first.text)) {
       const at = first.errors[0]!.slice(0, -5);
       const before = Buffer.from(text, "latin1").subarray(0, offset(Buffer.from(text, "latin1"), at.trim())).toString("latin1");
       if (/\b(own|ref)\s+$/.test(before) && ["T0201", "T0302"].some((code) => found.errors.includes(at + code))) {

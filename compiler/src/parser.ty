@@ -1000,7 +1000,7 @@ function tellExit(ref m: Compiler, ref f: Func): void {
     302,
     m.tokens[m.token].at,
     codes > 2
-      ? "only `main` returns exit codes: return a union of texts here, and choose the code of each one in `main`"
+      ? "only `main` returns exit codes: return a type like `type Result = \"good\" | \"bad\" | \"late\";` here, and choose the code of each one in `main`"
       : f.count === 0
         ? "only `main` returns exit codes: return `boolean` here, and write `return %2m() ? 0 : 1;` in `main`"
       : "only `main` returns exit codes: return `boolean` here, and write `return %2m(...) ? 0 : 1;` in `main`",

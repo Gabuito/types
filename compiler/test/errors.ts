@@ -319,6 +319,17 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       totals["escondidos por outro erro"]++;
       continue;
     }
+    // Um engano logo depois do nome de um tipo tira dele os parâmetros, e o antigo acusava antes um uso
+    // com eles. Nada que dependa dessa declaração é acusado (seção 12), só o engano.
+    const bare = / T0305 \w+: `(\w+)` takes no types/.exec(first.text)?.[1];
+    const name = bare && new RegExp(`^(?:export )?(?:interface|type) ${bare}(?=\\W)\\s*`, "m").exec(text);
+    if (name) {
+      const line = text.slice(0, name.index).split("\n").length;
+      if (found.errors.includes(`${line}:${Buffer.byteLength(name[0], "latin1") + 1} T0102`)) {
+        totals["escondidos por outro erro"]++;
+        continue;
+      }
+    }
     if (plan.alone.length === 1) {
       if (first.status !== found.status) return fail(title, plan.whole, `antes ${first.status} ${first.text}\nagora ${found.status} ${found.text}`);
       if (first.status === 0) totals.aceitos++;

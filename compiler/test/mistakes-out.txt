@@ -248,6 +248,16 @@ export function main(): void uses io.out {
   print(all.map((f) => `${f()}`).join(" "));
 }
 --- 1 3
+=== T0102 none for sem atualização, com a variável em uma função e o nome já usado no bloco
+export function main(): void uses io.out {
+  const i: u32 = 7;
+  const all: (() => u32)[] = [];
+  ‹for (let i: u32 = 0; i < 2;§) { all.push(() => i); i++; }¦let j: u32 = 0;
+  while (j < 2) { let now = j; all.push(() => now); now++; j = now; }›
+  print(all.map((f) => `${f()}`).join(" "));
+  print(i);
+}
+--- 1 2,7
 === T0102 none for sem atualização, com o nome já usado no bloco
 export function main(): void uses io.out {
   const i: u32 = 9;
@@ -278,8 +288,8 @@ function change(ref it: Case): void { it.name = "b"; }›
 export function main(): void uses io.out { ‹¦const a: Case = { name: "a" }; change(ref a); print(a.name); › }
 --- b
 === T0302 none função com três códigos de saída
-‹¦type End = "good" | "late" | "bad";
-›function run(): ‹§0 | 1 | 2¦End› { return ‹1¦"late"›; }
+‹¦type Result = "good" | "bad" | "late";
+›function run(): ‹§0 | 1 | 2¦Result› { return ‹1¦"late"›; }
 export function main(): 0 | 1 | 2 { const end = run(); return ‹0¦end === "good" ? 0 : end === "late" ? 0 : 2›; }
 --- 
 === T0302 none main que não declara o código 1
@@ -295,6 +305,16 @@ interface Vehicle { speed: u32; }
 ‹class Car extends §Vehicle { doors: u32; }¦interface Car { base: Vehicle; doors: u32; }›
 export function main(): void uses io.out { print("a"); }
 --- a
+=== T0102 fix união de textos, com uma linha em branco dentro do comentário
+/* Solto. */
+
+‹¦type Kind = "on" | "off";
+›/* Uma lâmpada.
+
+   Da sala. */
+‹interface Lamp { kind: "on" §| "off"; }¦interface Lamp { kind: Kind; }›
+export function main(): void uses io.out { const a: Lamp = { kind: "on" }; print(a.kind); }
+--- on
 === T0102 fix união de textos, com um comentário colado e outro solto
 // Solto.
 

@@ -139,8 +139,10 @@ export function tellLoop(ref m: Compiler, start: u64, middle: u64, close: u64): 
     ref m,
     102,
     close,
-    isTaken
-      ? "this `for` has no update: write a `while`, with another name for %3n, which this block already declares"
+    isTaken && keeps
+      ? "this `for` has no update: write a `while`, with another name for %3n, already declared here, and copy it in each round, as in `let now = j;` and `j = now;`, because a function keeps it"
+      : isTaken
+        ? "this `for` has no update: write a `while`, with another name for %3n, which this block already declares"
       : keeps
         ? `this \`for\` has no update, and a function keeps its %3n: write \`while (${condition})\`, start the body with \`let now = %3m;\`, use \`now\` there, and end each round${continues ? ", and precede each `continue`," : ""} with \`%3m = now;\``
       : `this \`for\` has no update: write \`while (${condition})\``,

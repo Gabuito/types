@@ -1163,23 +1163,34 @@ function commentsAbove(m: Compiler, s: ref readonly u8[], token: u64): u64 {
   if (from === 0 || s[from - 1] !== 10) {
     return 0;
   }
-  const end: u64 = isFirst ? module.start : m.tokens[token - 1].pos + m.tokens[token - 1].len;
-  let line: u64 = from; // where the line that starts the comments starts
-  while (line > end) {
-    let start: u64 = line - 1;
-    while (start > end && s[start - 1] !== 10) {
-      start--;
-    }
-    let isBlank: boolean = true;
-    for (let i: u64 = start; i < line; i++) {
-      isBlank = isBlank && s[i] <= 32;
-    }
-    if (isBlank || (start === end && !isFirst)) { // or the line of what comes before
-      break;
-    }
-    line = start;
+  let first: u64 = until;
+  let line: u64 = module.start; // where this line starts
+  let lines: u64 = 2; // ended since the last comment, or since the start of the file
+  let at: u64 = module.start;
+  if (!isFirst) { // a comment in the line of what comes before is not one of them
+    at = m.tokens[token - 1].pos + m.tokens[token - 1].len;
+    lines = 0;
   }
-  return line === from ? 0 : until - line;
+  while (at < from) {
+    if (s[at] === 47) {
+      if (lines > 1 || (lines === 1 && first === until)) {
+        first = line;
+      }
+      const isLine: boolean = s[at + 1] === 47;
+      at += isLine ? 2 : 4; // the shortest is /**/
+      while (isLine ? s[at] !== 10 : s[at - 1] !== 47 || s[at - 2] !== 42) {
+        at++;
+      }
+      lines = 0;
+    } else {
+      at++;
+      if (s[at - 1] === 10) {
+        lines++;
+        line = at;
+      }
+    }
+  }
+  return lines > 1 ? 0 : until - first;
 }
 
 const WITH_ERROR: string = "import { FileFailed, ";

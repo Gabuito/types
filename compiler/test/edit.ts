@@ -483,7 +483,8 @@ async function check({ name, text, wrong }: (typeof cases)[number], index: numbe
     return void rmSync(at, { recursive: true });
   }
   const plain = !pieces.some((one) => one.name.includes("\\")); // o nome de um teste pode ter escapes
-  const some = pieces.filter((one) => plain && pieces.filter((other) => other.name === one.name).length === 1);
+  // `any` como nome é um engano de tipo, e não de sintaxe, mas a declaração também não vale.
+  const some = pieces.filter((one) => plain && one.name !== "any" && pieces.filter((other) => other.name === one.name).length === 1);
   for (let i = 0; i < 3 && some.length > 0; i++) {
     const [one] = some.splice(random(some.length), 1) as [Piece];
     asked++;

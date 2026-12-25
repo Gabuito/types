@@ -11,7 +11,7 @@ import { parseArgs } from "node:util";
 import { git, root, withHistory } from "./lib/git.ts";
 import { copyLicense, licenseFiles } from "./lib/license.ts";
 import { run } from "./lib/process.ts";
-import type { Validation } from "./lib/report.ts";
+import { checkLine, readApproved } from "./lib/release.ts";
 import { headline, platformName } from "./lib/summary.ts";
 import { type VersionFile, checkVersion } from "./lib/version.ts";
 
@@ -36,14 +36,11 @@ if (!existsSync(written)) throw new Error(`faltam as notas em docs/versoes/${ver
 
 const commit = git("rev-parse", "HEAD");
 git("fetch", "-q", "origin", "main");
-if (commit !== git("rev-parse", "FETCH_HEAD")) throw new Error("só o último commit da main pode ser lançado");
+const newest = git("rev-parse", "FETCH_HEAD");
+git("fetch", "-q", "--tags", "origin");
+checkLine(root, commit, newest, version, released);
 
-const validation = withHistory((folder): Validation | null => {
-  const file = join(folder, "commits", commit, "validacao.json");
-  return existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
-});
-if (!validation) throw new Error("commit sem validação; rode node tools/validate.ts");
-if (!validation.approved) throw new Error("a validação deste commit foi reprovada");
+const validation = withHistory((folder) => readApproved(folder, commit));
 
 const out = join(root, "out", "release");
 rmSync(out, { recursive: true, force: true });
@@ -84,14 +81,13 @@ for (const [platform, folder, exe] of [
 }
 if (files.length === 0) throw new Error("não há nenhum compilador para lançar");
 
-for (const name of licenseFiles) {
+writeFileSync(join(out, "version.json"), `${JSON.stringify({ ...file, commit }, null, 2)}\n`);
+for (const name of [...licenseFiles, "version.json"]) {
   sums += `${createHash("sha256").update(readFileSync(join(out, name))).digest("hex")}  ${name}\n`;
   files.push(name);
 }
 writeFileSync(join(out, "SHA256SUMS"), sums);
 files.push("SHA256SUMS");
-writeFileSync(join(out, "version.json"), `${JSON.stringify({ ...file, commit }, null, 2)}\n`);
-files.push("version.json");
 notes.push("", `[Validação completa](https://github.com/${repository}/blob/historico/commits/${commit}/README.md)`);
 const body = notes.join("\n");
 writeFileSync(join(out, "notes.md"), `${body}\n`);

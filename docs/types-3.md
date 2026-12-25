@@ -762,6 +762,8 @@ Uma única correção possível vem em `fix`, no formato de Types-0. O arquivo e
 | Código | Correção |
 | --- | --- |
 | `T0102` | O `;` que falta |
+| `T0102` | `===` no lugar de `==`, e `!==` no lugar de `!=`, se os dois lados podem ser comparados. Senão, é uma sugestão |
+| `T0102`, `T0201` | `let` no lugar de `var` (`const` fora de uma função), e `null` no lugar de `undefined`. São sugestões |
 | `T0201`, `T0311`, `T0205` | O nome, se só um dos possíveis difere dele por uma letra ou pela ordem de duas |
 | `T0201` | O `import`, se nenhum nome é parecido e um só módulo de `std` exporta aquele. É uma sugestão |
 | `T0204` | A extensão, ou as maiúsculas |
@@ -773,6 +775,10 @@ Uma única correção possível vem em `fix`, no formato de Types-0. O arquivo e
 | `T0509` | Tirar o `default`, se ele está vazio |
 
 A troca de um nome, o `export` que falta e o `import` de `std` são **sugestões**: trazem `"review": true`, porque eliminam o erro, mas podem não ser o que se queria. Em `function check(a: u32): u32 { return b; }`, trocar `b` por `a` compila e pode estar errado. A conversão de `T0302` também é sugestão quando o valor convertido é o resultado de um operador, unário ou binário, mesmo entre parênteses, ou quando entra em outra conta do mesmo tipo: em `return a + b;`, com `u8` e retorno `u32`, `u32(a + b)` e `u32(a) + u32(b)` diferem se a soma não cabe em `u8`. O mesmo vale para o resultado de `?:`, de `checked`, de uma função de `Math` e de uma chamada genérica cujo tipo foi deduzido dos argumentos, porque ali também o tipo de dentro decide a conta. E vale para o lado esquerdo de `<<` e `>>`, cujo tipo decide os bits que saem e a maior contagem aceita: `u64(a) << n` guarda bits que `u64(a << n)` perde. Converter só a contagem de um deslocamento continua sendo uma correção, a não ser que ela mesma venha de uma dessas contas. Um nome com menos de quatro letras não recebe sugestão.
+
+Uma correção que apaga texto também é sugestão quando o que ela apaga pode ser o resto de outro engano. É o caso de tirar `try` antes de um `(`, porque em `try (f(1))` pode ter sumido o nome de uma função antes do parêntese, e de tirar os parênteses de `f((a))` para escrever `f(ref a)`.
+
+O que existe em TypeScript e não em Types tem uma mensagem própria, que diz o que escrever no lugar: `var`, `==`, `!=`, `undefined`, `eval`, `arguments`, `prototype`, uma variável sem valor inicial e as conversões implícitas, como a de um número usado como condição ou somado a um texto. Um nome desses que o programa declara é um nome como os outros.
 
 Quando a correção de `T0501` ou `T0502` faz o erro sair da função ou chegar a um `catch`, `fix` traz também `note`, que diz o que falta: ``"the error now leaves the function: each caller must handle it or pass it on, and `main` must handle it"``.
 

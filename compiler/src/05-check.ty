@@ -2109,7 +2109,9 @@ function checkBinary(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reje
     }
     return type;
   }
+  const at: u64 = n.at;
   try checkComparison(ref m, ref n);
+  m.weak.delete(at);
   return TY_BOOLEAN;
 }
 

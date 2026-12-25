@@ -136,3 +136,18 @@ export function main(): void uses io.out {
   print(a === null);
 }
 --- true
+=== T0503 review try antes de ( pode ter perdido o nome da função
+function same(a: u32): u32 { return a; }
+export function main(): void uses io.out { print(§‹try ¦›(same(2))); }
+--- 2
+=== T0417 review ( em volta de uma variável pode ter perdido o nome da função
+function add(ref list: u32[]): void { list.push(1); }
+export function main(): void uses io.out { const a: u32[] = []; add(§‹(a)¦ref a›); print(a.length); }
+--- 1
+=== T0102 fix duas comparações na mesma instrução
+export function main(): void uses io.out {
+  const a: u32 = 5;
+  const b = "x";
+  print(a §‹==¦===› 5 && b === "x");
+}
+--- true

@@ -61,14 +61,12 @@ function mendWord(ref m: Compiler, token: u64, word: string): void {
   m.mend = { pieces: [piece(word, 0)], after: 0, near: null, wanted: "", review: true, called: 0, note: "" };
 }
 
-// The current token and the next one are == or !=. Both sides have the same type, so there is
-// nothing that the longer one does differently.
+// The current token and the next one are == or !=. It is only a suggestion if the comparison has some
+// other error: see m.weak.
 function mendEquality(ref m: Compiler, word: string): void {
-  if (m.tokens[m.token + 1].pos === m.tokens[m.token].pos + 1) {
-    m.repairAt = m.tokens[m.token].at;
-    m.repairRemove = 2;
-    mend(ref m, [piece(word, 0)], 0);
-  }
+  m.repairAt = m.tokens[m.token].at;
+  m.repairRemove = 2;
+  mend(ref m, [piece(word, 0)], 0);
 }
 
 // The same, if there is an error because nothing has this name: std may export what it means.

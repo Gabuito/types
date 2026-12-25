@@ -60,7 +60,7 @@ function f(): void { try { } catch (e) { switch (e.kind) { §default: return; } 
 export function main(): void {
 §
 --- found the end of the file, expected a statement
-=== T0102 igualdade fraca não existe
+=== T0102 igualdade fraca não existe, com sugestão e depois T0304
 function f(): void { let a: boolean = 1 §== 2; }
 --- found `==`, expected `===`
 === T0201 nome desconhecido
@@ -704,7 +704,7 @@ function §sendOutput(): void { }
 === T0202 nome de erro predefinido: InputTooLong
 class §InputTooLong extends Error {}
 --- `InputTooLong` is predefined, so it cannot be declared
-=== T0102 diferença fraca não existe
+=== T0102 diferença fraca não existe, com sugestão e depois T0304
 function f(): boolean { return 1 §!= 2; }
 --- found `!=`, expected `!==`
 === T0102 instrução solta: chamada

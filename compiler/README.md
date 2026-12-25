@@ -1,6 +1,6 @@
 # Compilador da Types
 
-Um compilador completo de [Types-2](../docs/types-2.md), escrito na própria Types, com interfaces, uniões, `null`, `Map` e vetores que crescem. Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
+Um compilador completo de [Types-2](../docs/types-2.md), escrito na própria Types, com interfaces, uniões, `null`, `Map` e vetores que crescem. De [Types-3](../docs/types-3.md), já tem módulos, `types.json` e constantes globais com vetores. Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
 
 ```
 bash compiler/build.sh      # precisa do NASM e do histórico do Git; gera build/linux-x64/types e build/windows-x64/types.exe
@@ -25,11 +25,13 @@ Assim tudo é refeito do zero, sem depender de um binário pronto. O código de 
 
 As linhas de `chain.txt` nunca mudam nem saem.
 
+O compilador precisa de coisas do sistema que nenhum programa pode pedir, como o caminho real de um arquivo. Para isso ele usa funções internas do runtime (`runtime/system.inc`, uma parte que só o compilador leva), cujos nomes começam com `#`. Elas só existem para a biblioteca e com a opção `--internal` de `build`, que só o `build.sh` usa e que não faz parte da linguagem.
+
 A semente só compila o primeiro elo e não recebe recursos novos. Ela também serve de segunda opinião nos testes. Confere menos que o compilador em Types: aceita a marca `ref` na chamada sem verificar se ela falta ou sobra. Ela não conhece Types-1. O runtime que ela põe nos programas é dela, em `seed/runtime/`, e não muda com o outro.
 
 ## Partes
 
-Ainda não há módulos, então `build.sh` junta os de `src/` pela ordem do nome e acrescenta o que acompanha os programas gerados, em forma de string.
+O compilador ainda não é dividido em módulos: `build.sh` junta os arquivos de `src/` pela ordem do nome e acrescenta o que acompanha os programas gerados, em forma de string.
 
 | Arquivo em `src/` | Conteúdo |
 | --- | --- |
@@ -37,6 +39,7 @@ Ainda não há módulos, então `build.sh` junta os de `src/` pela ordem do nome
 | `01-shapes.ty` | Os dados do compilador, em interfaces e uniões |
 | `02-memory.ty` | Memória do compilador e registro do erro encontrado |
 | `03-lexer.ty` | Símbolos; conversão exata de decimal para `f64` |
+| `04-modules.ty` | O que cada arquivo declara, importa e exporta, e os nomes de cada um |
 | `04-parser.ty` | Árvore do programa |
 | `04-types.ty` | Tipos escritos no programa, que podem ser usados antes da declaração |
 | `05-cases.ty` | Uniões e tipos de textos |
@@ -47,17 +50,23 @@ Ainda não há módulos, então `build.sh` junta os de `src/` pela ordem do nome
 | `05-generic.ty` | Funções genéricas e a dedução dos tipos delas |
 | `05-lambda.ty` | Funções como valores e as variáveis de fora que elas usam |
 | `05-members.ty` | Campos, métodos, `switch`, chamadas e a marca `ref` |
+| `05-same.ty` | Erros de mesmo nome, declarados em arquivos diferentes |
 | `05-types.ty` | Tipos com partes: vetores, interfaces e `T \| null` |
 | `06-flow.ty` | Posse de memória, empréstimos, caminhos sem `return`, `try` e `catch` |
 | `07-encode.ty`, `08-generate.ty`, `08-managed.ty`, `09-raw.ty` | Geração das instruções; `08-managed.ty` cuida de texto, objetos e vetores |
 | `10-image.ty` | Formatos ELF e PE |
+| `11-load.ty` | Os arquivos do programa, a partir do principal |
 | `11-main.ty` | Comando, arquivos e mensagens de erro |
+| `11-project.ty` | `types.json` |
+| `11-system.ty` | Caminhos reais e conteúdo de pastas, em cada sistema |
 
 | Outras pastas | Conteúdo |
 | --- | --- |
 | `runtime/` | O que acompanha cada programa, em Assembly: memória, entrada, saída, defeitos e, só para quem usa, argumentos, arquivos e execução |
 | `lib/` | A parte dos métodos de texto e da escrita e leitura de números que é escrita na própria Types. O compilador a leva junto e compila só as funções que o programa usa |
 | `seed/` | A semente, com as mesmas partes de `src/`. `names.inc` descreve as funções do sistema |
+
+Um programa de vários arquivos é analisado como um texto só, em que nenhum nome se repete. Antes da análise, cada nome declarado ou importado em um arquivo ganha um número próprio, e os símbolos daquele arquivo passam a usá-lo. A posição de um símbolo leva o número do arquivo, a linha e a coluna. Um programa de um arquivo só não passa por isso.
 
 Tudo o que o compilador sabe do programa está em um objeto, `m`, da interface `Compiler`, com vetores de símbolos, nomes e tipos, a árvore e as funções. `m`, o texto e o código gerado passam de função em função, e a marca `ref` mostra quem os altera.
 
@@ -79,7 +88,7 @@ O compilador escreve o arquivo inteiro, sem ligador. Na memória, na ordem dos e
 | Constantes do runtime | `.idata` | leitura | Importações, textos e tabelas do runtime, e o que o programa diz a ele, como o endereço de `main` |
 | Dados | `.data` | leitura e escrita | 128 KB que começam em zero e não ocupam lugar no arquivo |
 | Código | `.text` | leitura e execução | As partes do runtime e as funções do programa |
-| Constantes do programa | `.rdata` | leitura | Literais de texto, funções usadas como valor e a tabela de potências |
+| Constantes do programa | `.rdata` | leitura | Literais de texto, constantes globais, funções usadas como valor e a tabela de potências |
 
 Nada pode ser alterado e executado. O código só tem uma constante dentro, nos programas com `catch`: a tabela de 512 bytes com os números dos erros. O runtime alcança os dados e as constantes dele por distâncias fixas, em `runtime/layout.inc`.
 
@@ -105,6 +114,7 @@ O que muda e é do processo inteiro, e não de uma área, vai precisar de trava 
 | `D_CHUNK`, `D_CHUNKEND`, `D_FREE` | Blocos livres de `alloc` e `free` |
 | `D_LIVE`, `D_PEAK`, `D_COUNT`, `D_FAILAT` | Contagem do `--debug-alloc` |
 | `D_THROWN` | Objeto do erro que está sendo lançado: passa a ser de cada thread |
+| `D_FAILURE` | No Windows, por que falhou a última chamada ao sistema: passa a ser de cada thread |
 | `D_SECRET` | Segredo da função de hash, sorteado no primeiro uso |
 
 `D_TLS`, `D_ENV` e `D_ARGS` são escritos uma vez, antes de `main`.
@@ -132,7 +142,7 @@ No Windows, o binário carrega em endereço fixo (sem ASLR) e não traz a tabela
 No Windows, a primeira execução de um arquivo novo é lenta. Por isso `runProgram`, que `run` usa, não grava o programa:
 
 1. Inicia o próprio executável atual como outro processo e lhe passa a imagem do programa por memória compartilhada, que só quem cria o processo pode indicar.
-2. Antes de qualquer código próprio, o processo novo copia a imagem para páginas suas, refaz por conta própria o cabeçalho e as importações que ela deveria ter e exige que sejam iguais, byte a byte. A exceção é o ponto de entrada, que ele copia da própria imagem, só confere que está dentro do código e não usa: o programa começa sempre no lugar normal. Só então dá a cada parte a permissão dela: o código, executável, já sem permissão de escrita.
+2. Antes de qualquer código próprio, o processo novo copia a imagem para páginas suas, refaz por conta própria o cabeçalho e as importações que ela deveria ter e exige que sejam iguais, byte a byte. A exceção é o ponto de entrada, que ele copia da própria imagem, só confere que está dentro do código e não usa: o programa começa sempre no lugar normal. Corrige os endereços que as constantes globais guardam, cuja lista vem na imagem (`C_MOVING`). Só então dá a cada parte a permissão dela: o código, executável, já sem permissão de escrita.
 3. Qualquer outra imagem, mesmo que a diferença seja só uma importação ou uma permissão, e a que o processo novo não aceitar vão para um arquivo temporário, na pasta indicada pela variável `TMP`. O sistema a carrega como qualquer programa, e o arquivo é apagado quando o programa termina.
 
 Se o processo que chamou `runProgram` for encerrado à força, o programa termina junto.
@@ -144,7 +154,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `rejected.ts` | O código, a posição exata e a mensagem de cada erro de compilação, e o lugar que `related` aponta. Da semente, só o código e a posição. Onde há `fix`, aplica-o e exige que o programa passe. `rejected.txt` tem os casos de Types-0, `rejected-1.txt`, os de Types-1, e `rejected-2.txt`, os de Types-2 |
 | `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1 e Types-2, em `programs-1.txt` e `programs-2.txt`, rodam também com uma coleta em cada alocação |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
-| `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos, `null`, uniões, funções como valores, genéricos, `Map`, `Set` e erros com campos: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
+| `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos, `null`, uniões, funções como valores, genéricos, `Map`, `Set`, constantes globais com vetores e erros com campos: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
 | `methods.ts` | Cada método que a linguagem oferece, sozinho em um programa, com `.` e com `?.`, também em um valor `null` |
 | `compatible.ts` | Refaz a 0.1.0 e confere que tudo o que ela aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md). As recusas permitidas estão no arquivo, uma a uma |
 | `unused.ts` | Acrescenta declarações sem uso, como uma união de tipos que já existem, aos programas dos outros testes e a programas sorteados: a resposta do compilador precisa ser a mesma. Os sorteados tentam alterar o que veio de um parâmetro só de leitura, por uniões, objetos e vetores. Os aceitos rodam, e o parâmetro precisa sair igual |
@@ -155,6 +165,9 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `collector.ts` | O coletor em programas da Types: mais de 10 GiB de lixo em ciclos, com pico de até 64 MiB, uma lista de 10 milhões de objetos e um vetor de 10 milhões de `f64` |
 | `heap.ts` | O coletor sozinho: quatro áreas em quatro threads do sistema, com um milhão de coletas em cada uma, primeiro sem a biblioteca C e depois junto com ela |
 | `host.ts` | Argumentos, arquivos, saída de erro e execução de outro programa |
+| `modules.ts` | Programas de vários arquivos e `types.json`, de `modules.txt`: a saída, ou o código, a posição, a mensagem, as outras posições e a correção. Também os atalhos do sistema, os mesmos bytes em outra pasta e arquivos estragados ao acaso |
+| `split.ts` | Mil programas divididos ao acaso em até oito módulos: a mesma saída, os mesmos defeitos e as mesmas assinaturas que o arquivo único. Mil programas errados: o mesmo erro no mesmo lugar |
+| `passages.ts` | Cada forma de passar por uma função, cruzada com erros, efeitos e parâmetros só de leitura, em um arquivo e em dois: o que trata é aceito, e o que esquece, recusado |
 | `docs.ts` | Os exemplos de `docs/types-2.md`, tirados do próprio documento |
 | `collections.ts` | Um milhão de sequências sorteadas de operações em `Map` e `Set`, também durante o `for`, com o mesmo resultado que no Node |
 | `hash.ts` | A função de hash com os 64 vetores publicados pelos autores da SipHash, e o segredo sorteado uma vez por processo |

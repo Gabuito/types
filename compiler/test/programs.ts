@@ -323,19 +323,43 @@ export function main(): void { }
   expect("signatures com erro", command("signatures", bad), [1, ""]);
   expect("signatures com erro, --json", command("signatures", bad, "--json"), command("check", bad, "--json"));
   expect("signatures --debug-alloc", command("signatures", good, "--debug-alloc")[0], 2);
+  // Uma função que devolve outra e tem efeito próprio: a assinatura copiada não muda o programa.
+  const returns = join(folder, "returns.ty");
+  const returning = 'function pass(): () => void { print("x"); return () => { }; }\nexport function main(): void uses io.out { pass()(); }\n';
+  writeFileSync(returns, returning);
+  const copy = (command("signatures", returns)[1] as string).split("\n")[0]!.replace(/^.*?:1:1: /, "");
+  expect("signatures de quem devolve uma função", copy, "function pass(): (() => void) uses io.out");
+  writeFileSync(returns, returning.replace("function pass(): () => void", copy));
+  expect("signatures de quem devolve uma função, copiada", [command("run", returns), (command("signatures", returns)[1] as string).split("\n")[0]], [[0, "x\n"], `${returns}:1:1: ${copy}`]);
+  // As funções internas do runtime só existem com --internal, que `run` não aceita.
+  const inner = join(folder, "inner.ty");
+  const names = readFileSync(join(root, "compiler/src/01-defs.ty"), "utf8").match(/^const WORDS: .*$/m)![0].match(/#\w+/g)!;
+  expect("há funções internas a conferir", names.includes("#windows"), true);
+  for (const name of names) {
+    writeFileSync(inner, `export function main(): void { ${name}(); }\n`);
+    expect(`${name}: run`, command("run", inner)[0], 103);
+    for (const how of [["check", inner], ["build", inner, "-o", join(folder, "inner")], ["signatures", inner]]) {
+      const report = JSON.parse((command(...how, "--json")[1] as string).split("\n")[0] || "{}");
+      expect(`${name}: ${how[0]}`, [report.code, report.at], ["T0101", `${inner}:1:32`]);
+    }
+  }
+  expect("run --internal", command("run", good, "--internal")[0], 2);
 
   // Com as assinaturas no lugar dos cabeçalhos, o compilador e os programas de teste dão o mesmo binário.
   const copied = join(folder, "copied.ty");
   const programs = readdirSync(join(root, "tests/programs")).map((name) => join(root, "tests/programs", name, "main.ty"));
-  for (const program of [join(root, `build/stages/${wine ? "windows" : "linux"}/types.ty`), ...programs]) {
+  const itself = join(root, `build/stages/${wine ? "windows" : "linux"}/types.ty`);
+  for (const program of [itself, ...programs]) {
     const lines = readFileSync(program, "utf8").split("\n");
+    // O compilador usa funções que os programas não têm.
+    const internal = program === itself ? ["--internal"] : [];
     const build = () => {
       writeFileSync(copied, lines.join("\n"));
-      expect(`${program} (compilar)`, command("build", copied, "-o", join(folder, "copied")), [0, ""]);
+      expect(`${program} (compilar)`, command("build", copied, "-o", join(folder, "copied"), ...internal), [0, ""]);
       return readFileSync(join(folder, "copied"));
     };
     const original = build();
-    const signatures = command("signatures", copied)[1] as string;
+    const signatures = command("signatures", copied, ...internal)[1] as string;
     for (const [, line, signature] of signatures.matchAll(/:(\d+):1: (.*)$/gm)) {
       const first = Number(line) - 1;
       let last = first;
@@ -353,8 +377,9 @@ if (wine) {
   const itself = join(folder, "compilador.ty");
   writeFileSync(itself, readFileSync(join(root, "build/stages/windows/types.ty")));
   for (const [source, target] of [[good, "linux-x64"], [good, "windows-x64"], [itself, "linux-x64"], [itself, "windows-x64"]] as const) {
-    const native = run([join(root, "build/linux-x64/types"), "build", source, "-o", join(folder, "a"), "--target", target]);
-    expect(`mesmos bytes, ${target}`, [native.exit, command("build", source, "-o", join(folder, "b"), "--target", target)[0]], [0, 0]);
+    const internal = source === itself ? ["--internal"] : [];
+    const native = run([join(root, "build/linux-x64/types"), "build", source, "-o", join(folder, "a"), "--target", target, ...internal]);
+    expect(`mesmos bytes, ${target}`, [native.exit, command("build", source, "-o", join(folder, "b"), "--target", target, ...internal)[0]], [0, 0]);
     expect(`mesmos bytes, ${target}`, readFileSync(join(folder, "a")).equals(readFileSync(join(folder, "b"))), true);
   }
 }

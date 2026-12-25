@@ -28,7 +28,7 @@ function generateRaw(ref m: Compiler, c: ref u8[], ref f: Func): void throws Rej
   while (peek(m) !== P_RBRACE) {
     try room(ref m, c);
     const start: u64 = m.token;
-    const line: u64 = m.tokens[start].at >> 32;
+    const line: u64 = lineOf(m.tokens[start].at);
     const labels: boolean = peekNext(m) === P_COLON;
     if (peek(m) !== K_NAME) {
       try rejectToken(ref m, 701, "found %1k, expected an instruction or a label", 0);
@@ -47,12 +47,12 @@ function generateRaw(ref m: Compiler, c: ref u8[], ref f: Func): void throws Rej
     // one per line, and in one line
     const next: u64 = m.token;
     for (let token: u64 = start; token < next; token += 1) {
-      if (m.tokens[token].at >> 32 !== line) {
+      if (lineOf(m.tokens[token].at) !== line) {
         m.token = token;
         try rejectToken(ref m, 701, "found %1k in a new line, expected it in the line of what comes before it", 0);
       }
     }
-    if (peek(m) !== P_RBRACE && m.tokens[next].at >> 32 === line) {
+    if (peek(m) !== P_RBRACE && lineOf(m.tokens[next].at) === line) {
       try rejectToken(ref m, 701, labels ? "found %1k, expected a new line: each label takes one"
         : "found %1k, expected a new line: each instruction takes one", 0);
     }
@@ -126,7 +126,7 @@ function encodeSized(ref m: Compiler, c: ref u8[], opcode: u64, field: u64, size
 }
 
 function rawInstruction(ref m: Compiler, c: ref u8[], ref f: Func): void throws Rejected | Limit {
-  const name: u64 = m.tokens[m.token].value;
+  const name: u64 = wordAt(m, m.token);
   if (name < FIRST_OPCODE || name > LAST_OPCODE) {
     try rejectToken(ref m, 701, "%1k is not an instruction that `raw x64` accepts", 0);
   }

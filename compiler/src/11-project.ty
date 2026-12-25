@@ -1,0 +1,323 @@
+
+// ================================================================ types.json
+// It is read by hand, because every error in it has a position.
+
+const PROJECT_FILE: string = "types.json";
+
+interface Project {
+  main: string;
+  effects: u64; // mask
+  effectsAt: u64; // position of the list
+  mainAt: u64;
+}
+
+const J_NAME: u64 = 1; // the fields, one bit each
+const J_VERSION: u64 = 2;
+const J_MAIN: u64 = 4;
+const J_EFFECTS: u64 = 8;
+const J_SINCE: u64 = 16;
+const J_REQUIRED: u64 = 15;
+
+interface Reader {
+  readonly text: string;
+  readonly file: u64;
+  readonly start: u64; // of the text in s
+  pos: usize;
+}
+
+function byteAt(j: Reader, pos: usize): u8 {
+  return pos < j.text.length ? j.text[pos] : 0;
+}
+
+function placeAt(j: Reader, pos: usize): u64 {
+  let line: u64 = 1;
+  let start: usize = 0;
+  for (let i: usize = 0; i < pos && i < j.text.length; i++) {
+    if (j.text[i] === 10) {
+      line++;
+      start = i + 1;
+    }
+  }
+  return j.file << FILE_SHIFT | line << LINE_SHIFT | u64(pos - start + 1);
+}
+
+function rejectProject(ref m: Compiler, j: Reader, pos: usize, text: string): void throws Rejected {
+  try reject(ref m, 801, placeAt(j, pos), text, 0, 0, 0);
+}
+
+// The value that starts at a place, in the message.
+function rejectValue(ref m: Compiler, j: Reader, pos: usize, text: string): void throws Rejected {
+  const end: usize = j.pos;
+  try reject(ref m, 801, placeAt(j, pos), text, j.start + u64(pos) + 1, u64(end - pos) - 2, 0); // a string, without the quotes
+}
+
+function skipSpace(ref j: Reader): void {
+  while (byteAt(j, j.pos) === 32 || byteAt(j, j.pos) === 10 || byteAt(j, j.pos) === 13 || byteAt(j, j.pos) === 9) {
+    j.pos += 1;
+  }
+}
+
+function expectByte(ref m: Compiler, ref j: Reader, c: u8, expected: string): void throws Rejected {
+  skipSpace(ref j);
+  if (byteAt(j, j.pos) !== c) {
+    try rejectFound(ref m, j, expected);
+  }
+  j.pos += 1;
+}
+
+// What is at the current place is not what goes there.
+function rejectFound(ref m: Compiler, j: Reader, expected: string): void throws Rejected {
+  const c: u8 = byteAt(j, j.pos);
+  const at: u64 = placeAt(j, j.pos);
+  const ends: boolean = j.pos >= j.text.length;
+  addText(ref m, ends ? "found the end of the file, expected " : c === 47 ? "a comment is not JSON: expected "
+    : c < 33 || c > 126 ? "found a character that goes only inside a string, expected " : "found %1s, expected ");
+  try reject(ref m, 801, at, expected, j.start + u64(j.pos), 1, 0);
+}
+
+// A string, decoded. The position before it is where its quote is.
+function projectText(ref m: Compiler, ref j: Reader, expected: string): string throws Rejected {
+  skipSpace(ref j);
+  const start: usize = j.pos;
+  if (byteAt(j, start) !== 34) {
+    try rejectFound(ref m, j, expected);
+  }
+  j.pos += 1;
+  const parts: string[] = [];
+  let from: usize = j.pos;
+  while (byteAt(j, j.pos) !== 34) {
+    const c: u8 = byteAt(j, j.pos);
+    if (c < 32) {
+      try rejectProject(ref m, j, start, "this string does not end on its line");
+    }
+    if (c === 92) {
+      parts.push(j.text.slice(from, j.pos));
+      const at: usize = j.pos;
+      const escape: u8 = byteAt(j, at + 1);
+      j.pos = at + 2;
+      if (escape === 34 || escape === 92 || escape === 47) {
+        parts.push(j.text.slice(at + 1, at + 2));
+      } else if (escape === 110) {
+        parts.push("\n");
+      } else if (escape === 116) {
+        parts.push("\t");
+      } else if (escape === 114) {
+        parts.push("\r");
+      } else if (escape === 98) {
+        parts.push("\x08");
+      } else if (escape === 102) {
+        parts.push("\x0c");
+      } else if (escape === 117 && at + 5 < j.text.length && unitAt(j, at + 2) < 0x10000) {
+        let code: u64 = unitAt(j, at + 2);
+        j.pos = at + 6;
+        if (code >= 0xd800 && code < 0xdc00 && byteAt(j, at + 6) === 92 && byteAt(j, at + 7) === 117) {
+          const low: u64 = unitAt(j, at + 8);
+          if (low >= 0xdc00 && low < 0xe000) {
+            code = 0x10000 + (code - 0xd800 << 10) + (low - 0xdc00);
+            j.pos = at + 12;
+          }
+        }
+        if (code >= 0xd800 && code < 0xe000) {
+          try rejectProject(ref m, j, at, "this is half of a character");
+        }
+        parts.push(characterOf(code));
+      } else {
+        try rejectProject(ref m, j, at, "this escape does not exist in JSON");
+      }
+      from = j.pos;
+    } else {
+      j.pos += 1;
+    }
+  }
+  parts.push(j.text.slice(from, j.pos));
+  j.pos += 1;
+  return parts.join("");
+}
+
+// The four hexadecimal digits here, or more than any of them.
+function unitAt(j: Reader, pos: usize): u64 {
+  let value: u64 = 0;
+  for (let i: usize = 0; i < 4; i++) {
+    const digit: u64 = hexDigit(byteAt(j, pos + i));
+    if (digit > 15) {
+      return 0x10000;
+    }
+    value = value * 16 + digit;
+  }
+  return value;
+}
+
+// In UTF-8.
+function characterOf(code: u64): string {
+  const count: u64 = code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+  const bytes = zeros(4);
+  let left: u64 = code;
+  for (let i: u64 = count - 1; i > 0; i--) {
+    bytes[i] = u8(0x80 | left & 0x3f);
+    left = left >> 6;
+  }
+  bytes[0] = u8(count === 1 ? left : (0xf00 >> count & 0xff) | left);
+  return textAt(bytes, 0, count);
+}
+
+// The file is the module after those of the program, and starts at this place of s.
+function readProject(ref m: Compiler, text: string, file: u64, start: u64): Project throws Rejected {
+  const j: Reader = { text, file, start, pos: 0 };
+  const project: Project = { main: "", effects: 0, effectsAt: 0, mainAt: 0 };
+  let seen: u64 = 0;
+  let since = "";
+  let version = "";
+  let sinceAt: usize = 0;
+  try expectByte(ref m, ref j, 123, "`{`");
+  skipSpace(ref j);
+  while (byteAt(j, j.pos) !== 125) {
+    if (seen !== 0) {
+      try expectByte(ref m, ref j, 44, "`,` or `}`");
+      skipSpace(ref j);
+    }
+    const at: usize = j.pos;
+    const name = try projectText(ref m, ref j, "the name of a field, in quotes");
+    const field: u64 = name === "name" ? J_NAME : name === "version" ? J_VERSION : name === "main" ? J_MAIN : name === "effects" ? J_EFFECTS
+      : name === "compatibleSince" ? J_SINCE : 0;
+    if (field === 0) {
+      try rejectValue(ref m, j, at, "there is no field %1s: there are `name`, `version`, `main`, `effects` and `compatibleSince`");
+    }
+    if ((seen & field) !== 0) {
+      try rejectValue(ref m, j, at, "the field %1s is repeated");
+    }
+    seen = seen | field;
+    try expectByte(ref m, ref j, 58, "`:`");
+    skipSpace(ref j);
+    const from: usize = j.pos;
+    if (field === J_EFFECTS) {
+      project.effectsAt = placeAt(j, from);
+      project.effects = try projectEffects(ref m, ref j);
+    } else {
+      const value = try projectText(ref m, ref j, "a string");
+      if (field === J_NAME && !isProjectName(value)) {
+        try rejectValue(ref m, j, from, "the name %1s must start with a lowercase letter and have only those, digits and `-`, up to 64");
+      } else if (field === J_MAIN) {
+        project.main = value;
+        project.mainAt = placeAt(j, from);
+        if (!isMainPath(value)) {
+          try rejectValue(ref m, j, from, "the main file %1s must be a path that ends in `.ty`, with `/`, inside the folder of `types.json`");
+        }
+      } else if (field === J_VERSION || field === J_SINCE) {
+        if (!isVersion(value)) {
+          try rejectValue(ref m, j, from, "%1s is not a version: it needs three numbers, as in `1.0.0`");
+        }
+        if (field === J_VERSION) {
+          version = value;
+        } else {
+          since = value;
+          sinceAt = from;
+        }
+      }
+    }
+    skipSpace(ref j);
+  }
+  const closing: usize = j.pos;
+  if ((seen & J_REQUIRED) !== J_REQUIRED) {
+    try rejectProject(ref m, j, closing, (seen & J_NAME) === 0 ? "the field `name` is missing" : (seen & J_VERSION) === 0 ? "the field `version` is missing"
+      : (seen & J_MAIN) === 0 ? "the field `main` is missing" : "the field `effects` is missing");
+  }
+  j.pos += 1;
+  skipSpace(ref j);
+  if (j.pos < j.text.length) {
+    try rejectFound(ref m, j, "the end of the file");
+  }
+  if (since !== "" && isOlder(version, since)) {
+    try rejectProject(ref m, j, sinceAt, "`compatibleSince` cannot be after `version`");
+  }
+  return project;
+}
+
+function projectEffects(ref m: Compiler, ref j: Reader): u64 throws Rejected {
+  let effects: u64 = 0;
+  try expectByte(ref m, ref j, 91, "a list of effects, as in `[\"io.out\"]`");
+  skipSpace(ref j);
+  while (byteAt(j, j.pos) !== 93) {
+    if (effects !== 0) {
+      try expectByte(ref m, ref j, 44, "`,` or `]`");
+      skipSpace(ref j);
+    }
+    const from: usize = j.pos;
+    const name = try projectText(ref m, ref j, "the name of an effect, in quotes");
+    const effect: u64 = effectNamed(name);
+    if (effect === 0) {
+      try rejectValue(ref m, j, from, "there is no effect %1s");
+    }
+    if ((effects & effect) !== 0) {
+      try rejectValue(ref m, j, from, "the effect %1s is repeated");
+    }
+    effects = effects | effect;
+    skipSpace(ref j);
+  }
+  j.pos += 1;
+  return effects;
+}
+
+function effectNamed(name: string): u64 {
+  const names = EFFECTS.split(" ");
+  const order = names.indexOf(name);
+  return name === "" || order === null ? 0 : effectAt(u64(order));
+}
+
+function isProjectName(name: string): boolean {
+  for (let i: usize = 0; i < name.length; i++) {
+    const c: u8 = name[i];
+    if (!(c >= 97 && c <= 122) && (i === 0 || !(isDigit(c) || c === 45))) {
+      return false;
+    }
+  }
+  return name.length > 0 && name.length <= 64;
+}
+
+function isMainPath(path: string): boolean {
+  if (!path.endsWith(".ty") || path.startsWith("/") || path.includes("\\") || path.includes(":") || path.includes("\0")) {
+    return false;
+  }
+  let depth: u64 = 0;
+  for (const part of path.split("/")) {
+    if (part === "") {
+      return false;
+    }
+    if (part === "..") {
+      if (depth === 0) {
+        return false;
+      }
+      depth--;
+    } else if (part !== ".") {
+      depth++;
+    }
+  }
+  return true;
+}
+
+// X.Y.Z, each one a number without zeros before it.
+function isVersion(text: string): boolean {
+  const parts = text.split(".");
+  return parts.length === 3 && parts.every((part) => part !== "" && part.length <= 9 && (part === "0" || part[0] !== 48) && isDigits(part));
+}
+
+function isDigits(text: string): boolean {
+  for (let i: usize = 0; i < text.length; i++) {
+    if (!isDigit(text[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isOlder(version: string, than: string): boolean {
+  const mine = version.split(".");
+  const other = than.split(".");
+  for (let i: usize = 0; i < 3; i++) {
+    const a: u64 = parse<u64>(mine[i]) ?? 0;
+    const b: u64 = parse<u64>(other[i]) ?? 0;
+    if (a !== b) {
+      return a < b;
+    }
+  }
+  return false;
+}

@@ -145,7 +145,7 @@ const OP_CHOOSE: u64 = 19; // only for messages
 // Every name has a number. These are known from the start: the reserved words (the kind of
 // their tokens is KEYWORD plus the number, and the scalar types come first, so that their number
 // is also their type), the predefined names, and names with a meaning only in some places.
-const WORDS: string = "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string number void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine readText writeText textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiply #multiplyHigh #add #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #readText #writeText #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values #unused Equal Key Ordered Numeric Nullable Effect #map #filter #findOne #findIndex #some #every #forEach #reduce #sortBy #shift #splice #append #compare #compareFloat #Map #newMap #setOf #setOfFloats #mapGet #mapHas #mapSet #mapDelete #mapClear #mapKeys #mapValues #setAdd #keyBits #walk #advance #keyAt #valueAt #walking #hash #nothing #hashNumber #hashText ";
+const WORDS: string = "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string number void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine readText writeText textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiply #multiplyHigh #add #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #readText #writeText #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values #unused Equal Key Ordered Numeric Nullable Effect #map #filter #findOne #findIndex #some #every #forEach #reduce #sortBy #shift #splice #append #compare #compareFloat #Map #newMap #setOf #setOfFloats #mapGet #mapHas #mapSet #mapDelete #mapClear #mapKeys #mapValues #setAdd #keyBits #walk #advance #keyAt #valueAt #walking #hash #nothing #hashNumber #hashText #call #callLong #failure #imported #windows #place #word import from as require ";
 const KEYWORD: u64 = 64;
 const KW_NUMBER: u64 = 77;
 const KW_VOID: u64 = 78;
@@ -269,7 +269,7 @@ const W_TO_FIXED: u64 = 152;
 const W_ARRAY_TYPE: u64 = 153;
 const W_OF: u64 = 154;
 const FIRST_MANAGED: u64 = 155; // in the order of runtime/managed.inc
-const MANAGED_FUNCTIONS: u64 = 28; // two of them are L_HASH_NUMBER and L_HASH_TEXT
+const MANAGED_FUNCTIONS: u64 = 35; // the last ones are those from L_HASH_NUMBER on
 const L_SLICE: u64 = 155;
 const L_FIND: u64 = 156;
 const L_TEXT: u64 = 157;
@@ -401,6 +401,20 @@ const L_HASH: u64 = 278;
 const L_NOTHING: u64 = 279;
 const L_HASH_NUMBER: u64 = 280;
 const L_HASH_TEXT: u64 = 281;
+// runtime/system.inc
+const L_CALL: u64 = 282;
+const L_CALL_LONG: u64 = 283;
+const L_FAILURE: u64 = 284;
+const L_IMPORTED: u64 = 285;
+const L_WINDOWS: u64 = 286;
+const L_PLACE: u64 = 287;
+const L_WORD: u64 = 288;
+const LAST_MANAGED: u64 = 288;
+// words of Types-3, with a meaning only at the start of a declaration
+const W_IMPORT: u64 = 289;
+const W_FROM: u64 = 290;
+const W_AS: u64 = 291;
+const W_REQUIRE: u64 = 292; // to say that it does not exist
 
 // ---------------------------------------------------------------- syntax tree
 
@@ -511,6 +525,8 @@ const E_CHAIN: u64 = 50;
 const E_HOLE: u64 = 51;
 const E_COLLECTION: u64 = 52;
 const E_CODE: u64 = 54;
+//   E_TABLE    a global constant that is an array: target = symbol
+const E_TABLE: u64 = 53;
 //   S_GROUP    a = statements in the scope around it
 //   E_LET      a goes to the hidden variable in target, and then b
 const S_GROUP: u64 = 55;
@@ -606,6 +622,7 @@ const RM_F64_MAX: u64 = 13;
 const RM_FUNCTIONS: u64 = 15; // the first of those called like functions of the program
 const ARRAY_STORAGE: u64 = 16;
 const ARRAY_CAPACITY: u64 = 24;
+const ARRAY_SIZE: u64 = 32;
 const KIND_ARRAY: u64 = 2;
 const KIND_REFERENCES: u64 = 3;
 
@@ -629,6 +646,9 @@ const RELATED_MOVED: u64 = 1;
 const RELATED_FREED: u64 = 2;
 const RELATED_GIVEN: u64 = 3;
 const RELATED_STORED: u64 = 4;
+const RELATED_IMPORTED: u64 = 5;
+const RELATED_EXPORTED: u64 = 6;
+const RELATED_EFFECTS: u64 = 7; // in types.json
 
 const REPAIR_NONE: u64 = 0;
 const REPAIR_MARK: u64 = 1; // ref
@@ -636,3 +656,5 @@ const REPAIR_NAME: u64 = 2; // ref and the name in the message
 const REPAIR_REMOVE: u64 = 3; // nothing
 const REPAIR_WRAP: u64 = 5; // a literal that calls the function of the type in the third argument
 const REPAIR_ENCLOSE: u64 = 4; // what it removes, in parentheses. Its place in s is the third argument
+const REPAIR_PATH: u64 = 6; // m.repairText, inside the quotes
+const REPAIR_EXPORT: u64 = 7; // export

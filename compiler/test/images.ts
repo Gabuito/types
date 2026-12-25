@@ -25,7 +25,8 @@ const managed = [...memory, "TlsAlloc", "TlsSetValue"];
 const files = ["CloseHandle", "CreateFileW", "GetFileSizeEx", "GetFileType", "MultiByteToWideChar", "ReadFile"];
 const args = [...memory, "GetCommandLineW", "WideCharToMultiByte"];
 const everything = [...always, ...managed, ...files, ...args, "AssignProcessToJobObject", "BCryptGenRandom", "CreateFileMappingW",
-  "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "GetEnvironmentVariableA", "GetExitCodeProcess", "GetModuleFileNameW",
+  "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "FindClose", "FindFirstFileW", "FindNextFileW", "GetEnvironmentVariableA",
+  "GetExitCodeProcess", "GetFileInformationByHandle", "GetFinalPathNameByHandleW", "GetModuleFileNameW",
   "GetStartupInfoW", "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "MapViewOfFile", "SetInformationJobObject",
   "UnmapViewOfFile", "UpdateProcThreadAttribute", "VirtualProtect", "WaitForSingleObject"];
 

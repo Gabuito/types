@@ -44,6 +44,7 @@ function noteCall(ref m: Compiler, callee: Func | null): Call throws Limit {
   const entry = blankCall();
   entry.func = callee;
   entry.caught = m.inTry;
+  entry.block = m.block;
   entry.next = f.calls;
   f.calls = entry;
   return entry;
@@ -823,7 +824,7 @@ function checkArrayMethod(ref m: Compiler, ref n: Node, type: u64, wanted: u64):
 
 // The object before the dot is the predefined Math.
 function isMath(m: Compiler, n: Node): boolean {
-  return n.kind === E_NAME && n.value === W_MATH && find(m, W_MATH) === null;
+  return n.kind === E_NAME && valueName(m, n) === W_MATH && find(m, W_MATH) === null;
 }
 
 function checkMath(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {
@@ -928,6 +929,13 @@ function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_INPUT_TAKE, text, size);
   try managedFunction(ref m, L_HASH_NUMBER, word, all);
   try managedFunction(ref m, L_HASH_TEXT, word, text);
+  try managedFunction(ref m, L_CALL, word, word * 0x01010101010101);
+  try managedFunction(ref m, L_CALL_LONG, word, word | all << 8);
+  try managedFunction(ref m, L_FAILURE, word, 0);
+  try managedFunction(ref m, L_IMPORTED, word, word);
+  try managedFunction(ref m, L_WINDOWS, TY_BOOLEAN, 0);
+  try managedFunction(ref m, L_PLACE, word, all);
+  try managedFunction(ref m, L_WORD, word, word);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;
@@ -946,12 +954,15 @@ function managedFunction(ref m: Compiler, name: u64, result: u64, parameters: u6
 // The program may need the library: it has a function or, after a dot, a method of Types-1, a
 // template, or an f64 to print.
 function needsLibrary(m: Compiler): boolean {
+  if (m.internal) {
+    return true;
+  }
   let floats: boolean = false;
   let prints: boolean = false;
   let before: u64 = 0;
-  for (let token: u64 = m.first; m.tokens[token].kind !== K_END; token += 1) {
+  for (let token: u64 = m.first; token < m.last; token += 1) {
     const kind: u64 = m.tokens[token].kind;
-    const name: u64 = m.tokens[token].value;
+    const name: u64 = wordAt(m, token);
     if (kind === K_HEAD || (kind === K_NAME && (name === W_ARGS || (name >= W_READ_ALL && name <= W_PARSE)
       || ((before === P_DOT || before === P_CHAIN) && ((name >= W_SQRT && name <= W_TO_FIXED) || (name >= W_MAP && name <= W_VALUES) || name === W_ADD)) || name === W_COMPARE || name === W_MAP_TYPE || name === W_SET_TYPE)) || (kind === P_SPREAD && before !== P_LBRACE)) {
       return true;

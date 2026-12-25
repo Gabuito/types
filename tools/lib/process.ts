@@ -13,6 +13,7 @@ export interface Outcome {
 interface Options {
   timeoutMs?: number;
   env?: Record<string, string>;
+  cwd?: string;
 }
 
 export function run(command: string[], stdin = "", options: Options = {}): Outcome {
@@ -22,6 +23,7 @@ export function run(command: string[], stdin = "", options: Options = {}): Outco
   const child = spawnSync(file!, args, {
     input: stdin,
     env: { ...process.env, ...options.env },
+    cwd: options.cwd,
     timeout: timeoutMs,
     killSignal: "SIGKILL",
     encoding: "utf8",

@@ -6,6 +6,7 @@
 
 // After the parser: gives the errors their tags, and makes the union if some catch needs it.
 function placeErrors(ref m: Compiler): void throws Limit {
+  nameErrors(ref m);
   let union: TypeRecord | null = null;
   let last: Case | null = null;
   if (m.catches !== 0) {
@@ -17,8 +18,7 @@ function placeErrors(ref m: Compiler): void throws Limit {
   }
   for (let name: u64 = 1; name < u64(m.names.length); name++) {
     const error: u64 = errorNumber(m, name);
-    if (error !== 0) {
-      m.names[name].literal = error;
+    if (error !== 0 && m.errorNames[error] === name) {
       const symbol = globalSymbol(m, name);
       let type: u64 = symbol === null || symbol.kind !== SY_ERROR ? 0 : symbol.type;
       if (type !== 0 || union !== null) {
@@ -31,7 +31,7 @@ function placeErrors(ref m: Compiler): void throws Limit {
         }
         const tag = blankField();
         tag.name = W_KIND;
-        tag.type = try singleLiteral(ref m, name);
+        tag.type = try singleLiteral(ref m, plain(m, name));
         tag.isReadonly = true;
         tag.next = typeRecord(m, type).fields;
         typeRecord(m, type).fields = tag;
@@ -187,7 +187,7 @@ function placeTags(ref m: Compiler, c: ref u8[]): void {
     m.tags = m.pos;
     for (let error: u64 = 0; error <= LAST_ERROR; error++) {
       const place: u64 = m.tags + error * 8;
-      put32(ref c, place, error);
+      put32(ref c, place, tagOfError(m, error));
       put32(ref c, place + 4, 0);
     }
     m.pos += (LAST_ERROR + 1) * 8;
@@ -215,6 +215,16 @@ function generateThrow(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
   }
   if (n.flag !== 0) {
     emit2(ref m, ref c, 0x8b, 0x10); // mov edx, [rax]
+    for (error = 1; error <= LAST_ERROR; error++) {
+      const tag: u64 = tagOfError(m, error);
+      if ((n.extra >> error & 1) !== 0 && tag !== error) { // the object has the number of another one
+        emit3(ref m, ref c, 0x83, 0xfa, u8(tag)); // cmp edx, tag
+        emit2(ref m, ref c, 0x75, 5); // jne after the next one
+        emit1(ref m, ref c, 0xba); // mov edx, error
+        emit32(ref m, ref c, error);
+      }
+    }
+    error = 0;
   } else {
     while ((n.extra >> error) !== 1) {
       error++;

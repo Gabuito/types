@@ -1,0 +1,94 @@
+// Cada forma de passar por uma função, cruzada com um erro sem campos, um com campos, um efeito e um
+// parâmetro só de leitura, com tudo em um arquivo e com a função em outro. O programa que trata do
+// que passa é aceito e dá a mesma saída nos dois; o que esquece é recusado, pelo mesmo motivo.
+// Uso: node compiler/test/passages.ts [--wine]
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { run } from "../../tools/lib/process.ts";
+import { compiler, wine, workFolder } from "./system.ts";
+
+const folder = workFolder("passages");
+const launch = (args: string[], cwd: string) => run([...(wine ? [...wine.prefix, wine.loader] : []), compiler, ...args], "", { cwd, timeoutMs: 60_000 });
+
+// O que passa: o que o outro módulo declara e, na função que o usa, a marca, o parâmetro e a forma
+// de a chamar. Em act, `ref` só existe para o último.
+type Load = { declares: string; mark: string; tried: string; output: (form: string) => string; act: string; imports: string[]; type: string; ref: string };
+const loads: Record<string, Load> = {
+  "erro sem campos": {
+    act: "export class Bad extends Error { }\nexport function act(x: Item): u32 throws Bad { if (x.n > 5) { throw new Bad(); } return x.n; }",
+    imports: ["Bad"], declares: " throws Bad", mark: "E", tried: "try ", type: "", ref: "", output: () => "2\nBad\n",
+  },
+  "erro com campos": {
+    act: "export class Bad extends Error { readonly was: u32; }\nexport function act(x: Item): u32 throws Bad { if (x.n > 5) { throw new Bad({ was: x.n }); } return x.n; }",
+    imports: ["Bad"], declares: " throws Bad", mark: "E", tried: "try ", type: "", ref: "", output: () => "2\nBad 9\n",
+  },
+  "efeito": {
+    act: 'export function act(x: Item): u32 uses io.out { print("act"); return x.n; }',
+    imports: [], declares: " uses io.out", mark: "F", tried: "", type: "", ref: "", output: () => "act\n2\nact\n9\n",
+  },
+  "só de leitura": {
+    act: "export function act(ref x: Item): u32 { x.n += 1; return x.n; }",
+    imports: [], declares: "", mark: "", tried: "", type: "", ref: "ref ", output: () => "3\n10\n",
+  },
+};
+// O corpo de use(x: Item): u32, e o que mais ele precisa.
+const forms: Record<string, (load: Load) => { body: string; top?: string; library?: string; imports?: string[]; again?: boolean }> = {
+  "chamada": ({ tried, ref }) => ({ body: `return ${tried}act(${ref}x);` }),
+  "função como valor": ({ tried, ref }) => ({ body: `const f = act; return ${tried}f(${ref}x);` }),
+  "literal": ({ tried, ref }) => ({ body: `const f = (${ref}y: Item) => ${tried}act(${ref}y); return ${tried}f(${ref}x);` }),
+  "campo com função": ({ tried, ref, declares }) => ({
+    top: `interface Box { f: (${ref}x: Item) => u32${declares}; }`,
+    body: `const box: Box = { f: act }; return ${tried}box.f(${ref}x);`,
+  }),
+  "genérica": ({ tried, ref }) => ({
+    library: `export function apply<E extends Error, F extends Effect>(f: (${ref}x: Item) => u32 throws E uses F, ${ref}x: Item): u32 throws E uses F { return try f(${ref}x); }`,
+    imports: ["apply"], body: `return ${tried}apply(act, ${ref}x);`,
+  }),
+  "reexportação": ({ tried, ref }) => ({ again: true, body: `return ${tried}act(${ref}x);` }),
+  "método de vetor": ({ tried, ref }) => ({ body: ref ? `const list = [x]; const all = list.map((y) => { const z = list[0]; return act(ref z); }); return all[0];` : `const all = ${tried}[x].map(act); return all[0];` }),
+};
+const item = "export interface Item { n: u32; }";
+
+let count = 0;
+let failures = 0;
+function check(title: string, files: Record<string, string>, accepts: string | RegExp): void {
+  const at = join(folder, String(count++));
+  mkdirSync(at);
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(at, name), text);
+  const result = launch([typeof accepts === "string" ? "run" : "check", "main.ty"], at);
+  const right = typeof accepts === "string" ? result.exit === 0 && result.stdout === accepts : result.exit === 1 && accepts.test(result.stderr);
+  if (right) return;
+  failures++;
+  console.log(`FALHOU ${title}\n  esperado: ${typeof accepts === "string" ? JSON.stringify(accepts) : accepts}\n  obtido:   ${result.exit ?? result.failure} ${JSON.stringify(result.stdout)} ${result.stderr}\n${Object.entries(files).map(([name, text]) => `//// ${name}\n${text}`).join("\n")}`);
+}
+
+for (const [what, load] of Object.entries(loads)) {
+  const { act, imports, declares, tried, ref } = load;
+  for (const [name, form] of Object.entries(forms)) {
+    const { body, top = "", library = "", imports: more = [], again = false } = form(load);
+    const caught = what === "erro com campos" ? '`${e.kind} ${e.was}`' : "e.kind";
+    const main = (n: number) => tried ? `  try { print(try use({ n: ${n} })); } catch (e) { switch (e.kind) { case "Bad": print(${caught}); break; } }`
+      : ref ? `  const x${n}: Item = { n: ${n} }; print(use(ref x${n}));` : `  print(use({ n: ${n} }));`;
+    // declared: o que use declara; kept: o corpo, com ou sem try; own: se o parâmetro de use pode ser alterado
+    const user = (declared: string, kept: string, own: string) =>
+      `${top}\nexport function use(${own}x: Item): u32${declared} { ${kept} }\nexport function main(): void uses io.out {\n${own === ref ? `${main(2)}\n${main(9)}` : "  print(use({ n: 2 }));"}\n}\n`;
+    const place = (text: string) => ({
+      "em um arquivo": { "main.ty": `${item}\n${act}\n${library}\n${text}` },
+      "em outro módulo": {
+        "main.ty": `import { act, Item${[...imports, ...more].map((one) => `, ${one}`).join("")} } from "./${again ? "again" : "lib"}.ty";\n${text}`,
+        ...(again ? { "again.ty": `export { act, Item${imports.map((one) => `, ${one}`).join("")} } from "./lib.ty";\n` } : {}),
+        "lib.ty": `${item}\n${act}\n${library}\n`,
+      },
+    });
+    for (const [where, files] of Object.entries(place(user(declares, body, ref)))) check(`${what}, ${name}, ${where}`, files, load.output(name));
+    const forgotten: [string, string, RegExp][] = [];
+    if (declares) forgotten.push(["sem declarar", user("", body, ref), tried ? /T0502/ : /T0601/]);
+    if (tried) forgotten.push(["sem try", user(declares, body.replace(/try (?!.*try )/, ""), ref), /T0501/]);
+    if (ref) forgotten.push(["sem ref", user("", body, ""), /T0203/]);
+    if (name === "campo com função" && declares) forgotten.push(["sem o tipo do campo", user(declares, body, ref).replace(`u32${declares};`, "u32;"), /T0302/]);
+    for (const [how, text, expected] of forgotten) for (const [where, files] of Object.entries(place(text))) check(`${what}, ${name}, ${where}, ${how}`, files, expected);
+  }
+}
+rmSync(folder, { recursive: true });
+console.log(`${count} programas, ${failures} falhas`);
+process.exit(failures === 0 ? 0 : 1);

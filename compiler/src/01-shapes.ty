@@ -54,12 +54,12 @@ function typesOf(n: Node): TypeList | null {
 // A token.
 interface Token {
   kind: u64;
-  at: u64; // line << 32 | column
+  at: u64; // file, line and column: see 04-modules.ty
   pos: u64; // offset in s
   len: u64;
   flag: u64; // integer: 1 = does not fit in 64 bits; string: its first byte
   value: u64; // integer, f64 bits, name number, or offset of the text of a string
-  f64: u64; // integer read as f64; string: length
+  f64: u64; // integer read as f64; string: length; name: the number of the word that is written there
 }
 
 function blankToken(): Token {
@@ -175,6 +175,9 @@ interface Func {
   type: u64; // type of those values, or 0
   isDefault: boolean; // literal: its result is i32 if it only returns numbers without a type
   thrown: Node | null; // names after throws
+  checked: boolean; // its body was checked, or is being checked
+  finished: boolean; // it was, to the end
+  followed: boolean; // checkLater went through what it calls
 }
 
 function blankFunc(): Func {
@@ -234,6 +237,9 @@ function blankFunc(): Func {
     type: 0,
     isDefault: false,
     thrown: null,
+    checked: false,
+    finished: false,
+    followed: false,
   };
 }
 
@@ -311,6 +317,8 @@ interface Name {
   type: u64; // interface with this name, declared or not
   local: Symbol | null; // variable with this name in the current scope, or null
   literal: u64; // value of this text in the types of literals, or 0
+  base: u64; // name of a module: the number of its text. 0 = this is it
+  module: u64; // where it is declared, if so
   declared: u64; // token of its declaration as a type, until the parser reads it
   generic: boolean; // the file declares a generic function with this name
 }
@@ -324,6 +332,8 @@ function blankName(): Name {
     type: 0,
     local: null,
     literal: 0,
+    base: 0,
+    module: 0,
     declared: 0,
     generic: false,
   };
@@ -524,6 +534,8 @@ interface Call {
   func: Func | null;
   caught: u64;
   holds: boolean; // only makes a value of it
+  block: u64; // number of the innermost try around it, or 0
+  at: u64; // where a function is given to a type, or 0
   given: Given | null; // functions given to a parameter that passes on errors and effects
   maps: boolean; // what the function passes on is of the functions given, and not of the caller
 }
@@ -535,6 +547,8 @@ function blankCall(): Call {
     func: null,
     caught: 0,
     holds: false,
+    block: 0,
+    at: 0,
     given: null,
     maps: false,
   };
@@ -742,7 +756,7 @@ function blankErrorScope(): ErrorScope {
 interface Patch {
   next: Patch | null;
   site: u64;
-  func: Func | null; // what is there: a function, an E_STRING node, or neither: the table of texts
+  func: Func | null; // what is there: a function, an E_STRING or E_ARRAY node, or neither: the table of texts
   node: Node | null;
 }
 
@@ -856,17 +870,22 @@ interface Compiler {
   token: u64; // the current one
   tokens: Token[]; // of the program, and then of the library. The one at 0 is not used
   first: u64; // the first of those being read
+  last: u64; // and the one that ends the last file
+  modules: Module[]; // the files of the program, the main one first
+  files: u64; // how many of them are files: then comes types.json, if there is one
+  module: u64; // the one that the parser is reading
+  allowedEffects: u64; // effects that types.json allows
+  allowedAt: u64; // where it says so, or 0
   numbers: Map<u64, u64>; // of the names, by the hash of the text
   names: Name[]; // by their number. There is no name 0
   textEnd: u64; // end of the decoded strings, in s
-  path: u64; // offset of the path of the source, in s
-  pathLength: u64;
   debug: u64; // 1 = --debug-alloc
   windows: u64; // 1 = the target
   rejectCode: u64; // error of the program: its code and position
   rejectAt: u64;
   messageLength: u64; // of the text in m.message
   relatedAt: u64; // another position that explains the error, or 0
+  relatedToo: u64; // and one more, or 0
   relatedName: u64;
   limit: u64; // one of LIMIT_...
   depth: u64;
@@ -897,6 +916,8 @@ interface Compiler {
   fixCount: u64;
   callFixes: Patch | null;
   stringFixes: Patch | null;
+  movingAt: u64; // and the list of those places, or 0
+  moving: u64[]; // where the text of the program has one of its own addresses
   rawLabels: RawLabel | null;
   chain: Owned | null; // own variables of the current scopes
   loop: Loop | null;
@@ -920,6 +941,7 @@ interface Compiler {
   held: Symbol | null; // the variable that rax or xmm0 also holds,
   heldAt: u64; // if the code ends here
   inLibrary: boolean; // reading it
+  internal: boolean; // --internal: the program is this compiler, which uses functions of the library
   loaded: boolean; // it was read
   factTop: u64; // half of the leaves of a set of facts
   managed: boolean; // the program needs managed memory
@@ -961,11 +983,21 @@ interface Compiler {
   scan: ScanName | null; // variables in scope, while looking for those that literals use
   demands: Demand | null; // functions whose errors and effects a type limits
   boxes: TypeList | null; // types of the boxes
+  said: u64[] | null; // names written in the text being made, if they are to be kept
+  alike: Set<u64>; // those of the message that tell their files, because two have the same text
   sayEnd: u64; // where the text of a type is cut
   signatures: boolean; // find what literals change
   repairName: u64; // of the function to call in the correction
+  repairText: string;
   hole: u64; // type of what a call still has to find
   instances: u64; // how many functions were made from generic ones
+  sameErrors: boolean; // two errors have the same name, in different files
+  errorNames: u64[]; // by the number of the error
+  block: u64; // number of the innermost try around what is being checked, or 0
+  blockCount: u64;
+  passed: u64; // exports of names from other modules, in all of them
+  blockThrown: u64; // what it throws, without what its calls do
+  thrownHere: u64; // flow: all that leaves the function until here
   catches: u64; // name of a catch that some case uses, or 0
   caughtType: u64; // union of all the errors, if so
   allowed: Node | null; // the use of that name that is being checked, which is a correct one
@@ -997,17 +1029,22 @@ function blankCompiler(): Compiler {
     token: 0,
     tokens: [blankToken()],
     first: 1,
+    last: 0,
+    modules: [],
+    files: 1,
+    module: 0,
+    allowedEffects: 0,
+    allowedAt: 0,
     numbers: new Map<u64, u64>(),
     names: [blankName()],
     textEnd: 0,
-    path: 0,
-    pathLength: 0,
     debug: 0,
     windows: 0,
     rejectCode: 0,
     rejectAt: 0,
     messageLength: 0,
     relatedAt: 0,
+    relatedToo: 0,
     relatedName: 0,
     limit: 0,
     depth: 0,
@@ -1038,6 +1075,8 @@ function blankCompiler(): Compiler {
     fixCount: 0,
     callFixes: null,
     stringFixes: null,
+    movingAt: 0,
+    moving: [],
     rawLabels: null,
     chain: null,
     loop: null,
@@ -1061,6 +1100,7 @@ function blankCompiler(): Compiler {
     held: null,
     heldAt: 0,
     inLibrary: false,
+    internal: false,
     loaded: false,
     factTop: 0,
     managed: false,
@@ -1102,11 +1142,21 @@ function blankCompiler(): Compiler {
     scan: null,
     demands: null,
     boxes: null,
+    said: null,
+    alike: new Set<u64>(),
     sayEnd: 0,
     signatures: false,
     repairName: 0,
+    repairText: "",
     hole: 0,
     instances: 0,
+    sameErrors: false,
+    errorNames: new Array<u64>(usize(LAST_ERROR + 1)).fill(0),
+    block: 0,
+    blockCount: 0,
+    passed: 0,
+    blockThrown: 0,
+    thrownHere: 0,
     catches: 0,
     caughtType: 0,
     allowed: null,

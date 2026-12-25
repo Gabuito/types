@@ -10,8 +10,14 @@ function survey(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
   let where: u64 = 0; // 0 = where no text is a type
   let before: u64 = P_SEMICOLON;
   const first: u64 = m.first;
-  for (let token: u64 = first; m.tokens[token].kind !== K_END; token += 1) {
+  for (let token: u64 = first; token < m.last; token += 1) {
     const kind: u64 = m.tokens[token].kind;
+    if (kind === K_END) { // the next file
+      depth = 0;
+      where = 0;
+      before = P_SEMICOLON;
+      continue;
+    }
     if (depth === 0 && m.tokens[token + 1].kind !== K_END) {
       const next: u64 = token + 1;
       const after: u64 = m.tokens[next + 1].kind;
@@ -21,7 +27,7 @@ function survey(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
         m.token = next;
         const type: u64 = try interfaceType(ref m);
         typeRecord(m, type).arity = after === P_LT ? countParameters(m, next + 1) : 0;
-      } else if (kind === K_NAME && m.tokens[token].value === W_TYPE && m.tokens[next].kind === K_NAME && startsDeclaration(before)) {
+      } else if (wordAt(m, token) === W_TYPE && m.tokens[next].kind === K_NAME && startsDeclaration(before)) {
         where = IN_ALIAS;
         if (entry.declared === 0) {
           entry.declared = next;
@@ -53,7 +59,7 @@ function survey(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
     before = kind;
   }
   m.token = first;
-  for (let token: u64 = first; m.tokens[token].kind !== K_END; token += 1) {
+  for (let token: u64 = first; token < m.last; token += 1) {
     if (m.tokens[token].kind === K_STRING && m.tokens[token - 1].kind === KW_CASE && token !== first) {
       const pos: u64 = m.tokens[token].value;
       const length: u64 = m.tokens[token].f64;
@@ -88,7 +94,7 @@ function countParameters(m: Compiler, first: u64): u64 {
     } else if (depth > 1 && kind === P_SHR) {
       depth -= 2;
     } else if (depth === 0 && kind === P_COMMA) {
-      count++;
+      count += m.tokens[token + 1].kind === P_GT ? 0 : 1;
     } else if (kind === P_GT || kind === P_SHR) {
       break;
     }
@@ -201,7 +207,11 @@ function skipType(ref m: Compiler, first: u64, depth: u64): u64 {
 function skipArguments(ref m: Compiler, first: u64, depth: u64): u64 {
   let token: u64 = first;
   while (true) {
-    token = skipType(ref m, token + 1, depth);
+    if (token === first || (m.tokens[token + 1].kind !== P_GT && m.tokens[token + 1].kind !== P_SHR)) {
+      token = skipType(ref m, token + 1, depth);
+    } else { // a comma at the end
+      token += 1;
+    }
     if (token === 0) {
       return 0;
     }
@@ -250,6 +260,9 @@ function parseTypeParameters(ref m: Compiler, ofFunction: boolean): TypeList | n
   const list = blankTypeListEnds();
   while (list.first === null || peek(m) === P_COMMA) {
     advance(ref m);
+    if (peek(m) === P_GT && list.first !== null) {
+      break;
+    }
     if (peek(m) !== K_NAME) {
       try syntaxError(ref m, "the name of a type parameter");
     }
@@ -296,7 +309,7 @@ function parseLimit(ref m: Compiler, type: u64): u64 throws Rejected | Limit {
     return LIMITED_FIELDS;
   }
   const kind: u64 = peek(m);
-  const name: u64 = m.tokens[m.token].value;
+  const name: u64 = wordAt(m, m.token);
   if (kind === KW_ERROR) {
     advance(ref m);
     return LIMITED_ERROR;
@@ -761,13 +774,14 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
     m.half = half;
     m.token = token;
   }
-  if (entry.type === 0 && (name === W_MAP_TYPE || name === W_SET_TYPE)) {
+  const word: u64 = wordAt(m, token);
+  if (entry.type === 0 && (word === W_MAP_TYPE || word === W_SET_TYPE)) { // what the file has with this name is not a type
     advance(ref m);
     const list = blankTypeListEnds();
     const count: u64 = try parseTypeArguments(ref m, ref list);
-    try countTypes(ref m, token, count, name === W_MAP_TYPE ? 2 : 1);
+    try countTypes(ref m, token, count, word === W_MAP_TYPE ? 2 : 1);
     const types = list.first!;
-    return try collectionOf(ref m, name, types);
+    return try collectionOf(ref m, word, types);
   }
   if (entry.type === 0 && peekNext(m) === P_LT) {
     try rejectToken(ref m, 201, "%1k is not declared", 0);
@@ -843,6 +857,9 @@ function parseTypeArguments(ref m: Compiler, ref list: TypeListEnds): u64 throws
   try deeper(ref m);
   while (count === 0 || peek(m) === P_COMMA) {
     advance(ref m);
+    if ((peek(m) === P_GT || peek(m) === P_SHR) && count > 0) {
+      break;
+    }
     const first: u64 = m.token;
     const at: u64 = m.tokens[first].at;
     if (peek(m) === KW_VOID) {

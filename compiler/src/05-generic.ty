@@ -459,7 +459,7 @@ function deduceFrom(ref m: Compiler, ref n: Node, type: u64, parameters: TypeLis
     return;
   }
   if (kind === E_NAME) {
-    const f = functionNamed(m, n.value);
+    const f = functionNamed(m, valueName(m, n));
     if (f !== null && f.parameters !== null) {
       try checkExpression(ref m, ref n, partial); // rejects it
     }

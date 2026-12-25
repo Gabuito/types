@@ -260,7 +260,7 @@ function isSameType(m: Compiler, a: u64, b: u64): boolean {
 // Every text of the second type is in the first.
 function hasCases(m: Compiler, type: u64, less: u64): boolean {
   for (let entry: Case | null = typeRecord(m, less).cases; entry !== null; entry = entry.next) {
-    if (caseNamed(m, type, entry.name) === null) {
+    if (caseNamed(m, type, plain(m, entry.name)) === null) {
       return false;
     }
   }

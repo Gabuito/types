@@ -111,8 +111,9 @@ function badToken(ref m: Compiler, token: u64, text: string): void throws Reject
   try reject(ref m, 101, at, text, pos, 1, 0);
 }
 
-function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64): void throws Rejected | Limit {
-  let token: u64 = m.first;
+// The tokens of a file go from this one on. Returns the one that ends it.
+function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64, first: u64, file: u64): u64 throws Rejected | Limit {
+  let token: u64 = first;
   let pos: u64 = from;
   let line: u64 = 1;
   let lineStart: u64 = from;
@@ -128,7 +129,7 @@ function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64): void throws Rej
       lineStart = pos;
       continue;
     }
-    m.tokens[token].at = (line << 32) | (pos - lineStart + 1);
+    m.tokens[token].at = file << FILE_SHIFT | line << LINE_SHIFT | (pos - lineStart + 1);
     m.tokens[token].pos = pos;
     if (pos >= end) {
       break;
@@ -154,7 +155,7 @@ function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64): void throws Rej
       pos += 2;
       continue;
     }
-    if (startsName(c) || (c === 35 && m.inLibrary)) {
+    if (startsName(c) || (c === 35 && (m.inLibrary || m.internal))) {
       const start: u64 = pos;
       pos++;
       while (continuesName(s[pos])) {
@@ -162,6 +163,7 @@ function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64): void throws Rej
       }
       const name: u64 = try intern(ref m, s, start, pos - start);
       m.tokens[token].value = name;
+      m.tokens[token].f64 = name;
       m.tokens[token].kind = name <= LAST_WORD ? KEYWORD + name : K_NAME;
     } else if (isDigit(c)) {
       pos = try lexNumber(ref m, s, token, pos);
@@ -205,6 +207,7 @@ function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64): void throws Rej
     token += 1;
   }
   m.tokens[token].kind = K_END;
+  return token;
 }
 
 // The kind of the longest token that starts with these characters, plus its length << 8.

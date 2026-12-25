@@ -1,6 +1,6 @@
 # Plano da linguagem completa
 
-Este plano divide a [especificação 0.2](especificacao.md) em etapas pequenas depois do [Types-0](types-0.md). A ordem segue uma pergunta: o que falta para um agente escrever um programa útil? O objetivo final é o [teste de agentes](teste-de-agentes.md), cujas regras já estão fechadas. Há também um [marco do servidor HTTP](marco-http.md), com critério próprio.
+Este plano divide a [especificação 0.2](especificacao.md) em etapas pequenas depois do [Types-0](types-0.md). As três primeiras já estão na versão 0.3, e a próxima é o [Types-4](#types-4-desempenho). A ordem segue uma pergunta: o que falta para um agente escrever um programa útil? O objetivo final é o [teste de agentes](teste-de-agentes.md), cujas regras já estão fechadas. Há também um [marco do servidor HTTP](marco-http.md), com critério próprio.
 
 ## Etapas
 

@@ -4,7 +4,7 @@ Types-3 acrescenta ao [Types-2](types-2.md) o que falta para escrever um program
 
 - Um programa Types-2 válido é um programa Types-3 válido, com o mesmo resultado, a não ser que use uma das [formas que saem](#formas-que-saem). Nesse caso, é recusado, e a mensagem mostra a forma que ficou. As mudanças que os testes antigos percebem estão em [Compatibilidade](#16-compatibilidade). Nenhuma palavra nova é reservada.
 - O que não está em nenhum dos quatro documentos é recusado, nunca aceito com outro significado.
-- **Os exemplos ainda não foram compilados**, porque não há compilador de Types-3. A implementação compila todos eles como testes, e este aviso sai quando passarem.
+- Types-3 é o que a versão 0.3 do compilador aceita. O que chega depois está marcado no texto, com "A partir da 0.3.1" ou "A partir da 0.4.0". Os exemplos que são programas ou funções inteiras foram compilados com a 0.3.0, menos os marcados com uma versão posterior.
 
 ## 1. Exemplo
 

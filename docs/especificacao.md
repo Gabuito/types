@@ -1,6 +1,6 @@
 # Types: especificação da linguagem, versão 0.2
 
-> Estado: visão geral da linguagem completa. O que já existe está em [`types-0.md`](types-0.md), [`types-1.md`](types-1.md) e [`types-2.md`](types-2.md). O [plano](plano.md) divide o resto em etapas, e a próxima é o [`types-3.md`](types-3.md). Os documentos de cada etapa prevalecem sobre este.
+> Estado: visão geral da linguagem completa. O que já existe está em [`types-0.md`](types-0.md), [`types-1.md`](types-1.md), [`types-2.md`](types-2.md) e [`types-3.md`](types-3.md), e a versão 0.3 do compilador o aceita. O [plano](plano.md) divide o resto em etapas, e a próxima é o [Types-4](plano.md#types-4-desempenho). Os documentos de cada etapa prevalecem sobre este.
 
 Types é uma linguagem com a sintaxe do TypeScript, compilada para binário nativo e executável ao vivo, sem máquina virtual. Agentes de IA e pessoas escrevem a mesma linguagem; muda só a formatação.
 
@@ -473,7 +473,7 @@ O que mudou na especificação por causa dele:
 | Sistemas | Linux x64 | Windows e Linux x64 |
 | Kernel, sem sistema operacional | Questão em aberto | Perfil previsto |
 | Execução ao vivo | Não mencionada nas páginas consultadas | Runner, sem troca de função por enquanto |
-| Situação | Prévia de pesquisa, sem manutenção e não recomendada para produção | Types-0 funciona; o resto está em etapas |
+| Situação | Prévia de pesquisa, sem manutenção e não recomendada para produção | Pré-1.0: até o Types-3 funciona, e o resto está em etapas |
 
 Rattle oferece garantias mais fortes que as de Types, ao custo de escrever provas. Types toma dela duas ideias: contratos na assinatura e funções que comprovadamente não falham. Ela também mostra o limite do método: um agente pode afrouxar o contrato para o código passar, então contratos precisam de revisão.
 

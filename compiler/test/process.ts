@@ -170,7 +170,7 @@ if (windows) {
     const log = join(folder, "strace.txt");
     const CALLS = ["pipe2", "fork", "poll", "read", "write", "close", "ioctl", "fcntl", "access", "stat", "wait4", "rt_sigprocmask", "getcwd"];
     let forced = 0;
-    for (const words of [["cat", "olá", "", "2000", ""], ["./atual", "", "", "2000", "", "args"], ["sleep", "", "", "50", "", "5"], ["yes", "", "", "2000", "1000"]]) {
+    for (const words of [["cat", "olá", "", "2000", ""], ["./atual", "", "", "2000", "", "args"], ["sleep", "", "", "50", "", "86396"], ["yes", "", "", "2000", "1000"]]) {
       const args = ["run", ...words];
       start(args, { before: ["strace", "-o", log] });
       const lines = readFileSync(log, "utf8").split("\n");
@@ -193,8 +193,14 @@ if (windows) {
         expect(`${name}: canos abertos no fim`, open, []);
       }
     }
-    wait(200);
-    expect("nada vivo depois das falhas", run(["/bin/sh", "-c", `ps -eo args | grep -c "^yes$\\|^sleep 5$\\|^${file}"`]).stdout.trim(), "0");
+    // Se wait4 falha, ninguém espera o intermediário, que ainda encerra os outros. Nenhum destes programas termina
+    // sozinho antes do prazo, então esperar mais não esconde um que ficou.
+    let left = "";
+    for (let i = 0; i === 0 || (left !== "" && i < 100); i++) {
+      wait(100);
+      left = run(["/bin/sh", "-c", `ps -eo stat,etimes,args | grep "^[^ ]* *[0-9]* \\(yes$\\|sleep 86396$\\|${file}\\)"`]).stdout;
+    }
+    expect("nada vivo depois das falhas", left, "");
     console.log(`${forced} falhas forçadas`);
   }
 }

@@ -82,12 +82,12 @@ function describeRegressions(regressions: Regression[], partial: boolean): strin
 
 function table(regressions: Regression[]): string {
   if (regressions.length === 0) return "Nenhuma.";
-  const rows = regressions.map(({ platform, program, metric, before, now, again }) => {
+  const rows = regressions.map(({ platform, program, metric, before, now, again, release }) => {
     const digits = before < 1000 ? 2 : 0;
     const growth = decimal((now / before - 1) * 100);
-    return `| ${system(platform)} | ${program} | ${metric} | ${decimal(before, digits)} | ${decimal(now, digits)} | ${growth}% | ${again === undefined ? "" : decimal(again, digits)} |`;
+    return `| ${system(platform)} | ${program} | ${metric} | ${release ? `versão ${release}` : "medidas anteriores"} | ${decimal(before, digits)} | ${decimal(now, digits)} | ${growth}% | ${again === undefined ? "" : decimal(again, digits)} |`;
   });
-  const header = ["| Sistema | Programa | Medida | Antes | Agora | Aumento | Segunda medição |", "| --- | --- | --- | ---: | ---: | ---: | ---: |"];
+  const header = ["| Sistema | Programa | Medida | Comparada com | Antes | Agora | Aumento | Segunda medição |", "| --- | --- | --- | --- | ---: | ---: | ---: | ---: |"];
   return [...header, ...rows].join("\n");
 }
 

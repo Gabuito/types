@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { git, root, withHistory } from "./lib/git.ts";
+import { git, root, withHistory, releases } from "./lib/git.ts";
 import { copyLicense, licenseFiles } from "./lib/license.ts";
 import { run } from "./lib/process.ts";
 import { checkLine, readApproved } from "./lib/release.ts";
@@ -27,7 +27,7 @@ function api(...args: string[]): string {
 const file: VersionFile = JSON.parse(readFileSync(join(root, "version.json"), "utf8"));
 const { version } = file;
 if (version === "0.0.0") throw new Error("a versão ainda é 0.0.0: não há o que lançar");
-const released = [...git("ls-remote", "--tags", "--refs", "origin").matchAll(/refs\/tags\/v(.+)$/gm)].map((found) => found[1]!);
+const released = releases().map((release) => release.version);
 const preview = checkVersion(file, released, new Date()).preview.length > 0;
 const tag = `v${version}`;
 

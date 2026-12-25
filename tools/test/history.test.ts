@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Entry, findRegressions } from "../lib/history.ts";
 import { timeChart } from "../lib/chart.ts";
+import type { Release } from "../lib/git.ts";
 import type { Results } from "../lib/model.ts";
 import { type Validation, regressionTable, verdict, withDevice } from "../lib/report.ts";
 
@@ -22,7 +23,7 @@ function entry(typesMs: number, instructions = 1000, cMs = 100, spreadMs = 1): E
   };
 }
 
-const metrics = (entries: Entry[]) => findRegressions(entries).regressions.map((item) => item.metric);
+const metrics = (entries: Entry[], releases: Release[] = []) => findRegressions(entries, releases).regressions.map((item) => item.metric);
 
 test("resultado estável não é regressão", () => {
   assert.deepEqual(metrics([entry(100), entry(104), entry(98), entry(110)]), []);
@@ -39,7 +40,7 @@ test("tempo 30% pior é regressão", () => {
 test("aumento dentro da dispersão é inconclusivo, e a segunda medição decide", () => {
   const earlier = [entry(100), entry(100), entry(100)];
   const noisy = entry(140, 1000, 100, 30);
-  const judge = (latest: Entry) => findRegressions([...earlier, latest]).regressions.map((item) => item.inconclusive);
+  const judge = (latest: Entry) => findRegressions([...earlier, latest], []).regressions.map((item) => item.inconclusive);
   assert.deepEqual(judge(noisy), [true]);
   assert.deepEqual(judge({ ...noisy, remeasures: entry(105).measures }), [true]);
   assert.deepEqual(judge({ ...noisy, remeasures: entry(135, 1000, 100, 30).measures }), [false]);
@@ -60,12 +61,12 @@ test("a diferença entre dois processadores não é regressão", () => {
 });
 
 test("sem medida anterior do processador, o tempo não é comparado, e o relatório diz isso", () => {
-  const first = findRegressions([by("a", entry(50)), by("b", entry(400))]);
+  const first = findRegressions([by("a", entry(50)), by("b", entry(400))], []);
   assert.deepEqual(first, { regressions: [], uncompared: ["linux-x64"] });
   const text = regressionTable(first);
   assert.match(text, /Linux:\*\* tempo não comparado: processador sem medida anterior/);
   assert.doesNotMatch(text, /Nenhuma\./);
-  assert.equal(regressionTable(findRegressions([by("a", entry(50)), by("a", entry(50))])), "Nenhuma.");
+  assert.equal(regressionTable(findRegressions([by("a", entry(50)), by("a", entry(50))], [])), "Nenhuma.");
 });
 
 test("o tamanho e as instruções são comparados com qualquer processador", () => {
@@ -74,13 +75,31 @@ test("o tamanho e as instruções são comparados com qualquer processador", () 
 
 test("Windows e WSL do mesmo computador não se misturam", () => {
   const real = (platform: string, ms: number) => by("um computador real", entry(ms), platform);
-  assert.deepEqual(findRegressions([real("windows-x64", 50), real("linux-x64-wsl", 400)]).uncompared, ["windows-x64", "linux-x64-wsl"]);
+  assert.deepEqual(findRegressions([real("windows-x64", 50), real("linux-x64-wsl", 400)], []).uncompared, ["windows-x64", "linux-x64-wsl"]);
   assert.deepEqual(metrics([real("windows-x64", 50), real("linux-x64-wsl", 400), real("windows-x64", 400), real("linux-x64-wsl", 400)]), [time]);
 });
 
 test("instruções 5% acima bastam, e o aviso continua no commit seguinte", () => {
   assert.deepEqual(metrics([entry(100), entry(100, 1050)]), ["instruções"]);
   assert.deepEqual(metrics([entry(100), entry(100, 1050), entry(100, 1050)]), ["instruções"]);
+});
+
+test("uma piora lenta, de pouco em pouco, é acusada contra a última versão lançada", () => {
+  const releases = [{ version: "0.10.0", commit: "v10" }, { version: "0.9.0", commit: "v9" }];
+  const at = (commit: string, machine: string, item: Entry) => ({ ...by(machine, item), commit });
+  const slow = [50, 53, 56, 59, 62, 66, 70, 74].map((ms, index) => at(`c${index}`, "a", entry(ms, 1000 + 6 * index)));
+  const drift = [at("v10", "a", entry(50)), ...slow];
+  assert.deepEqual(metrics(slow.slice(3)), []);
+  const found = findRegressions(drift, releases);
+  assert.deepEqual(found.regressions.filter((item) => item.release).map((item) => [item.metric, item.release]), [["instruções", "0.10.0"], [time, "0.10.0"]]);
+  assert.match(regressionTable(found), /versão 0\.10\.0/);
+
+  // Em outro processador, só o que não depende dele é comparado.
+  const elsewhere = [at("v10", "b", entry(20)), ...slow];
+  assert.deepEqual(findRegressions(elsewhere, releases).regressions.filter((item) => item.release).map((item) => item.metric), ["instruções"]);
+  // A própria versão se compara com a anterior.
+  const next = findRegressions([at("v9", "a", entry(50)), at("v10", "a", entry(100))], releases);
+  assert.deepEqual(next.regressions.map((item) => item.release), [undefined, "0.9.0"]);
 });
 
 test("sem medida da Types não há gráfico", () => {

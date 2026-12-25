@@ -12,6 +12,21 @@ export function git(...args: string[]): string {
   return outcome.stdout.trim();
 }
 
+export interface Release {
+  version: string;
+  commit: string;
+}
+
+/** As versões lançadas, pelas tags do GitHub. */
+export function releases(): Release[] {
+  const found = new Map<string, string>();
+  // Em uma tag anotada, a linha que termina em ^{} vem depois e traz o commit.
+  for (const [, commit, version] of git("ls-remote", "--tags", "origin").matchAll(/^(\S+)\s+refs\/tags\/v(.+?)(?:\^\{\})?$/gm)) {
+    found.set(version!, commit!);
+  }
+  return [...found].map(([version, commit]) => ({ version, commit }));
+}
+
 const hasBranch = () => git("ls-remote", "origin", `refs/heads/${branch}`) !== "";
 
 // Abre a branch historico em uma pasta temporária, só enquanto "use" roda.

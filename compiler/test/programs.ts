@@ -28,7 +28,7 @@ const names: Record<string, string> = {
   D0001: "index_out_of_bounds", D0002: "integer_overflow", D0003: "division_by_zero", D0004: "conversion_out_of_range", D0006: "null_value",
 };
 
-const files = process.argv.includes("--seed") ? ["programs.txt"] : ["programs.txt", "programs-1.txt", "programs-2.txt"]; // a semente só conhece Types-0
+const files = process.argv.includes("--seed") ? ["programs.txt"] : ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt"]; // a semente só conhece Types-0
 for (const text of files.flatMap((name) => readFileSync(join(import.meta.dirname, name), "utf8").split(/^=== /m).slice(1))) {
   const [, name, marked, code, output] = text.match(/^(.*)\n([^]*?)^--- (\w+)\n([^]*)$/m)!;
   // Um espaço depois de § só separa a marca do operador.

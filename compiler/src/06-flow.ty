@@ -331,7 +331,7 @@ function flowBack(ref m: Compiler, used: u64, bits: u64): void {
       const symbol = trail === null ? null : trail.symbol;
       if (symbol !== null && !symbol.broken) {
         relate(ref m, symbol);
-        describe(ref m, 414, trail!.at, "%1n is declared outside of this loop, which goes on after this and would find it consumed", symbol.name, 0, 0);
+        describe(ref m, 414, trail!.at, "%1n is declared outside of this loop, which can run again and would find it consumed", symbol.name, 0, 0);
         symbol.broken = true;
         keepRejection(ref m);
       }

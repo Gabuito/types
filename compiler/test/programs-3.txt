@@ -1,0 +1,125 @@
+# Types-3. O formato é o de programs.txt.
+=== own: o catch de uma chamada que lança antes de liberar
+class E extends Error {}
+class H extends Error {}
+function g(): void throws E { throw new E(); }
+function h(): void throws H { throw new H(); }
+function eat(a: own u8[]): boolean { return true; }
+function make(): own u8[] { try { return try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return make(); } } }
+function pick(a: own u8[], c: boolean): own u8[] { try { if (c) { return a; } try g(); } catch (e) { switch (e.kind) { case "E": break; } } a[0] = 9; return a; }
+function f(a: own u8[], c: boolean): void uses io.out { try { try g(); free(a); } catch (e) { switch (e.kind) { case "E": print("1"); break; } } }
+export function main(): void uses io.out { f(make(), true); }
+--- 0
+1
+=== own: laço que sai depois de consumir
+class E extends Error {}
+class H extends Error {}
+function g(): void throws E { throw new E(); }
+function h(): void throws H { throw new H(); }
+function eat(a: own u8[]): boolean { return true; }
+function make(): own u8[] { try { return try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return make(); } } }
+function pick(a: own u8[], c: boolean): own u8[] { try { if (c) { return a; } try g(); } catch (e) { switch (e.kind) { case "E": break; } } a[0] = 9; return a; }
+function f(a: own u8[], c: boolean): void uses io.out { while (true) { if (c) { free(a); break; } a[0] = 1; } print("1"); }
+export function main(): void uses io.out { f(make(), true); }
+--- 0
+1
+=== own: sai do laço, de dentro de um try, depois de consumir
+class E extends Error {}
+class H extends Error {}
+function g(): void throws E { throw new E(); }
+function h(): void throws H { throw new H(); }
+function eat(a: own u8[]): boolean { return true; }
+function make(): own u8[] { try { return try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return make(); } } }
+function pick(a: own u8[], c: boolean): own u8[] { try { if (c) { return a; } try g(); } catch (e) { switch (e.kind) { case "E": break; } } a[0] = 9; return a; }
+function f(a: own u8[], c: boolean): void uses io.out { while (true) { try { a[0] = 7; if (c) { print(a[0]); free(a); break; } try g(); } catch (e) { switch (e.kind) { case "E": print("3"); return; } } } }
+export function main(): void uses io.out { f(make(), true); }
+--- 0
+7
+=== own: o erro chega ao catch com a variável viva
+class E extends Error {}
+class H extends Error {}
+function g(): void throws E { throw new E(); }
+function h(): void throws H { throw new H(); }
+function eat(a: own u8[]): boolean { return true; }
+function make(): own u8[] { try { return try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return make(); } } }
+function pick(a: own u8[], c: boolean): own u8[] { try { if (c) { return a; } try g(); } catch (e) { switch (e.kind) { case "E": break; } } a[0] = 9; return a; }
+function f(a: own u8[], c: boolean): void uses io.out { while (true) { try { a[0] = 7; if (c) { free(a); break; } try g(); } catch (e) { switch (e.kind) { case "E": print(a[0]); return; } } } }
+export function main(): void uses io.out { f(make(), false); }
+--- 0
+7
+=== own: laço de dentro que sai da função
+class E extends Error {}
+class H extends Error {}
+function g(): void throws E { throw new E(); }
+function h(): void throws H { throw new H(); }
+function eat(a: own u8[]): boolean { return true; }
+function make(): own u8[] { try { return try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return make(); } } }
+function pick(a: own u8[], c: boolean): own u8[] { try { if (c) { return a; } try g(); } catch (e) { switch (e.kind) { case "E": break; } } a[0] = 9; return a; }
+function f(a: own u8[], c: boolean): void uses io.out { while (true) { a[0] = 1; while (true) { if (c) { free(a); return; } break; } print(a[0]); free(a); return; } }
+export function main(): void uses io.out { f(make(), false); }
+--- 0
+1
+=== own: return dentro do try não conta para o catch
+class E extends Error {}
+class H extends Error {}
+function g(): void throws E { throw new E(); }
+function h(): void throws H { throw new H(); }
+function eat(a: own u8[]): boolean { return true; }
+function make(): own u8[] { try { return try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return make(); } } }
+function pick(a: own u8[], c: boolean): own u8[] { try { if (c) { return a; } try g(); } catch (e) { switch (e.kind) { case "E": break; } } a[0] = 9; return a; }
+function f(a: own u8[], c: boolean): void uses io.out { const b: own u8[] = pick(a, c); print(b[0]); }
+export function main(): void uses io.out { f(make(), false); }
+--- 0
+9
+=== own: um case consome e o outro lê
+class E extends Error {}
+class H extends Error {}
+function g(): void throws E { throw new E(); }
+function h(): void throws H { throw new H(); }
+function eat(a: own u8[]): boolean { return true; }
+function make(): own u8[] { try { return try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return make(); } } }
+function pick(a: own u8[], c: boolean): own u8[] { try { if (c) { return a; } try g(); } catch (e) { switch (e.kind) { case "E": break; } } a[0] = 9; return a; }
+function f(a: own u8[], c: boolean): void uses io.out { try { try g(); } catch (e) { switch (e.kind) { case "E": print(a[0]); break; } } print(a[0]); }
+export function main(): void uses io.out { f(make(), false); }
+--- 0
+0
+0
+=== own: um case consome e sai
+class E extends Error {}
+class H extends Error {}
+function g(): void throws E { throw new E(); }
+function h(): void throws H { throw new H(); }
+function eat(a: own u8[]): boolean { return true; }
+function make(): own u8[] { try { return try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return make(); } } }
+function pick(a: own u8[], c: boolean): own u8[] { try { if (c) { return a; } try g(); } catch (e) { switch (e.kind) { case "E": break; } } a[0] = 9; return a; }
+function f(a: own u8[], c: boolean): void uses io.out { try { if (c) { try g(); } else { try h(); } } catch (e) { switch (e.kind) { case "E": free(a); return; case "H": print(a[0]); break; } } a[0] = 4; print(a[0]); }
+export function main(): void uses io.out { f(make(), false); }
+--- 0
+0
+4
+=== own: o que fecha é o caminho que não consome, em cada volta
+class E extends Error {}
+class H extends Error {}
+function g(): void throws E { throw new E(); }
+function h(): void throws H { throw new H(); }
+function eat(a: own u8[]): boolean { return true; }
+function make(): own u8[] { try { return try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return make(); } } }
+function pick(a: own u8[], c: boolean): own u8[] { try { if (c) { return a; } try g(); } catch (e) { switch (e.kind) { case "E": break; } } a[0] = 9; return a; }
+function f(a: own u8[], c: boolean): void uses io.out { for (let i: u32 = 0; i < 3; i++) { const b: own u8[] = make(); try { if (i === 1) { free(b); } try g(); } catch (e) { switch (e.kind) { case "E": print(i); break; } } } }
+export function main(): void uses io.out { f(make(), false); }
+--- 0
+0
+1
+2
+=== own: a condição do laço consome
+class E extends Error {}
+class H extends Error {}
+function g(): void throws E { throw new E(); }
+function h(): void throws H { throw new H(); }
+function eat(a: own u8[]): boolean { return true; }
+function make(): own u8[] { try { return try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return make(); } } }
+function pick(a: own u8[], c: boolean): own u8[] { try { if (c) { return a; } try g(); } catch (e) { switch (e.kind) { case "E": break; } } a[0] = 9; return a; }
+function f(a: own u8[], c: boolean): void uses io.out { while (c && eat(a)) { print("5"); return; } print("6"); }
+export function main(): void uses io.out { f(make(), true); }
+--- 0
+5

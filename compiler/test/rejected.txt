@@ -324,14 +324,83 @@ function f(a: own u8[], c: boolean): void { if (c) { free(a); } free(§a); }
 --- 1:59 `a` is freed here
 === T0414 free em laço
 function f(a: own u8[]): void { while (true) { free(§a); } }
---- `a` is declared outside of this loop or `try`, so it cannot be consumed inside
+--- `a` is declared outside of this loop, which can run again and would find it consumed
 --- 1:12 `a` is declared here
-=== T0414 free dentro de try
-class E extends Error {}
-function g(): void throws E { throw new E(); }
-function f(a: own u8[]): void { try { try g(); free(§a); } catch (e) { switch (e.kind) { case "E": return; } } }
---- `a` is declared outside of this loop or `try`, so it cannot be consumed inside
---- 3:12 `a` is declared here
+=== T0412 own: catch lê
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { try { free(a); try g(); } catch (e) { switch (e.kind) { case "E": print(§a.length); } } }
+--- `a` was freed on line 2
+--- 2:68 `a` is freed here
+=== T0413 own: catch libera de novo
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { try { free(a); try g(); } catch (e) { switch (e.kind) { case "E": free(§a); } } }
+--- `a` was already freed on line 2
+--- 2:68 `a` is freed here
+=== T0411 own: catch lê o que a chamada que lançou consumiu
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { try { try take(a); } catch (e) { switch (e.kind) { case "E": print(§a.length); } } }
+--- `a` was moved to another owner on line 2
+--- 2:72 `a` is moved here
+=== T0412 own: só o catch de fora lê
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { try { try { free(a); try g(); } catch (e) { switch (e.kind) { case "E": break; } } try g(); } catch (e) { switch (e.kind) { case "E": print(§a.length); } } }
+--- `a` was freed on line 2
+--- 2:74 `a` is freed here
+=== T0412 own: lê depois do try
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { try { free(a); try g(); } catch (e) { switch (e.kind) { case "E": break; } } print(§a.length); }
+--- `a` was freed on line 2
+--- 2:68 `a` is freed here
+=== T0413 own: libera depois do try
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { try { free(a); try g(); } catch (e) { switch (e.kind) { case "E": break; } } free(§a); }
+--- `a` was already freed on line 2
+--- 2:68 `a` is freed here
+=== T0414 own: laço com condição
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c) { free(§a); } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0411 own: condição do laço consome, e depois lê
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c && eat(a)) { return; } print(§a[0]); }
+--- `a` was moved to another owner on line 2
+--- 2:73 `a` is moved here
+=== T0414 own: laço sai de um lado só
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c) { free(§a); if (d) break; } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0414 own: um lado consome no laço
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c) { if (d) { free(§a); } } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0414 own: continue depois de consumir
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c) { if (d) { free(§a); continue; } break; } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0414 own: laço de dentro consome e sai
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c) { while (d) { free(§a); break; } } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0414 own: continue no catch
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (true) { try { try take(§a); break; } catch (e) { switch (e.kind) { case "E": continue; } } } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0414 own: passo do for
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { for (let i: u32 = 0; c; i += cost(§a)) { } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0412 own: lê depois do laço que consome e sai
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c) { free(a); break; } print(§a[0]); }
+--- `a` was freed on line 2
+--- 2:74 `a` is freed here
 === T0415 ref duas vezes
 function g(a: ref u8[], b: ref u8[]): void { }
 function f(a: ref u8[]): void { g(ref a, ref §a); }

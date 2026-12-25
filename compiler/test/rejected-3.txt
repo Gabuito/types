@@ -608,3 +608,15 @@ import { Request, Response, textResponse } from "std/http";
 function f(request: Request): Response { §request.headers.push({ name: "a", value: "b" }); return textResponse(200, ""); }
 --- this is `readonly Header[]`, so it can only be read
 --- 2:12 `request` is declared here
+=== T0201 função genérica de std sem import, com correção
+interface A { a: i32; }
+export function main(): void { try { const a = try §parseJson<A>("1"); const b = try parseJson<A>("2"); } catch (e) { switch (e.kind) { case "InvalidJson": break; } } }
+--- `parseJson` is not declared
+=== T0201 função que não existe, com tipos
+interface A { a: i32; }
+function f(): void { const x = §decodeAs<A>("1"); }
+--- `decodeAs` is not declared
+=== T0302 parâmetro chamado com tipos
+interface A { a: i32; }
+function f(decodeAs: (a: i32) => i32): void { const x = §decodeAs<A>(1); }
+--- `decodeAs` is not a generic function, so it takes no types

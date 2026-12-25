@@ -126,7 +126,7 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 ### Nomes e fluxo
 
 - Funções, erros e constantes globais são visíveis em todo o arquivo, em qualquer ordem.
-- As palavras da gramática, os tipos e as funções predefinidas não podem ser redeclarados. As exceções são `length`, `kind` e `x64`: só têm significado próprio depois de um ponto, em `e.kind` e depois de `raw`, e podem ser usadas como nomes. Instruções e registradores também só têm significado em funções `raw x64`. `<` depois de `alloc` ou `wrap` sempre abre o tipo.
+- As palavras da gramática, os tipos e as funções predefinidas não podem ser redeclarados. As exceções são `length`, `kind` e `x64`: só têm significado próprio depois de um ponto, em `e.kind` e depois de `raw`, e podem ser usadas como nomes. Instruções e registradores também só têm significado em funções `raw x64`. `<` depois de `alloc` ou `wrap` predefinidos sempre abre o tipo; a partir da 0.3.1, se o nome é do programa, `<` compara, ou abre o tipo de uma chamada genérica, como em qualquer outro nome.
 - Um `-` logo antes de um literal faz parte dele. Assim, `-128` é um `i8` válido.
 - Um nome não pode ser declarado duas vezes no mesmo bloco. Um bloco interno pode reusar um nome externo.
 - Todo caminho de uma função que não é `void` termina em `return` ou `throw`. Um `while (true)` ou um `for` sem condição, sem `break` que saia dele, conta como caminho que não continua.
@@ -347,7 +347,7 @@ A posição é a do uso que causou o erro:
 Outros casos:
 
 - Um literal fora do permitido no retorno de `main` é `T0307`, na posição dele. Um efeito que não existe é `T0201`.
-- Declarar um nome igual a uma palavra da gramática é `T0102`. Igual a uma função ou a um erro predefinido, é `T0202`.
+- Declarar um nome igual a uma palavra da gramática é `T0102`. Igual a uma função ou a um erro predefinido, é `T0202`. A partir da 0.3.1, [o nome do programa prevalece](types-3.md#nomes-predefinidos), e cinco palavras da gramática [podem ser nomes](types-3.md#palavras-que-só-valem-no-seu-lugar).
 - Um literal que não cabe em nenhum tipo é `T0303`.
 - Um retorno como `0 | 2` fora de `main` é `T0302`.
 

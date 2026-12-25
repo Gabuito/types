@@ -711,3 +711,10 @@ export function make(side: u32): Box { return { side }; }
 //// lib.ty depois
 export interface Box { side: u32; }
 export function make(side: u32): Box { return { side }; }
+=== 1 uma lista de parâmetros de tipo que não termina não conta os seguintes
+//// main.ty
+interface Box<T; { readonly value: T; }
+function keep<T>(value: T): Box<T> { return { value }; }
+function two<A, B>(a: A, b: B): void { }
+export function main(): void { }
+--- main.ty:1:16 T0102

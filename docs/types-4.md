@@ -1,0 +1,530 @@
+# Types-4: values and performance
+
+Types-4 adds to [Types-3](types-3.md) data stored by value (`struct`), an independent copy (`copy`), a way to exchange two places, a `catch` that undoes and lets the error go on, defects that show who called, functions replaced in a running program, and an optimizer. This document sets the rules and only says what changes. What it does not mention stays as in Types-3, [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
+
+- It is the first document of the rules written in English. The older ones are still in Portuguese, and will be translated without changing a rule. A summary in Portuguese is in [resumo-types-4.md](resumo-types-4.md).
+- **Nothing here is in the compiler yet.** The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
+- What is in none of the five documents is refused, never accepted with another meaning.
+- A valid Types-3 program is a valid Types-4 program with the same result, except for what [section 16](#16-compatibility) lists. Every program that is no longer accepted is refused with a message, and never changes its meaning silently.
+
+## 1. Example
+
+```ts
+struct Body {
+  x: f64;
+  speed: f64;
+  readonly mass: f64;
+}
+
+function advance(ref bodies: Body[], step: f64): void {
+  for (let i: usize = 0; i < bodies.length; i++) {
+    bodies[i].x += bodies[i].speed * step;
+  }
+}
+
+function momentum(bodies: Body[]): f64 {
+  let total: f64 = 0;
+  for (const body of bodies) {
+    total += body.speed * body.mass;
+  }
+  return total;
+}
+
+export function main(): void uses io.out {
+  const bodies: Body[] = [
+    { x: 0, speed: 1, mass: 2 },
+    { x: 10, speed: -1, mass: 4 },
+  ];
+  const before = copy bodies;
+  advance(ref bodies, 0.5);
+  [bodies[0], bodies[1]] = [bodies[1], bodies[0]];
+  print(`${before[0].x} ${bodies[0].x} ${bodies[1].x} ${momentum(bodies)}`);
+}
+```
+
+The output is `0 9.5 0.5 -2`.
+
+## 2. `struct`
+
+A `struct` is data stored by value, inside the array, object or variable that holds it. `=` copies it, as it copies a number.
+
+```ts
+struct Point {
+  x: f32;
+  y: f32;
+}
+
+struct Transform {
+  position: Point;
+  matrix: [f32; 16];
+  visible: boolean;
+}
+```
+
+- **Declaration:** at the top of a file, with `export` if other modules use it. It has at least one field, and a field can be `readonly`. `struct` is not a reserved word: it only has this meaning at the start of a declaration and before a name.
+- **What a field can be:** a number, `boolean`, another `struct` or `[T; N]`. Anything else is `T0302`: a text, an array, an interface, a union, a function, `own`, or a type with `| null`. `x?:` is refused for the same reason. A `struct` that contains itself is `T0318`.
+- **It is identified by its name,** like an interface. It has no type parameters.
+- **A literal** is written as that of an interface, `{ x: 1, y: 2 }`, with every field. `{ ...p, x: 3 }` gives a value with another `x`. `{ ...p }` with nothing after it is `T0302`, because `=` already copies. `const { x, y } = p;` works.
+- **Where it can be:** a variable, a parameter, a result, a field of an interface or of an error, an element of any array, and a value of a `Map`. `Point | null` exists in the places where `u32 | null` does, so `points.pop()` works.
+- **It has no identity.** `===` between two is `T0302`: compare the fields. It is not a key of `Map` or `Set`, not a case of a union, and has no form in JSON.
+- **In a generic,** it meets no limit but `Nullable` and [`Copyable`](#copy-in-a-generic).
+- **Size:** at most 65,536 bytes. Above that, `T0302`, with the size.
+- **Layout:** that of C on the same system. The fields are in the written order, each aligned to its size, or to that of its largest part, and the total is a multiple of the largest alignment. `boolean` takes one byte.
+
+### Changing a copy by mistake
+
+```ts
+const body = bodies[i];
+body.x += dx;            // T0203: `body` is a copy: write `bodies[i].x += dx`
+```
+
+- A field of a `struct` can only be changed through a **place**: a `let` variable, a `ref` parameter, a field or an element, as in `bodies[i].x`, `ship.position.x` and `t.matrix[3]`.
+- In a `const`, in the variable of a `for...of` and in a parameter without `ref`, it is `T0203`, also deeper, as in `body.pos[0] = 1`, and when passing it with `ref`, as in `move(ref body)`. If the value came from a place, the message shows that place.
+- In the result of a call, as in `at(i).x = 1` and `points.pop()!.x = 1`, it is `T0203`. A `Map` gives a copy: change it and call `set`.
+- With `let`, it is accepted, because `let` asks for a working copy. There the mistake is still possible.
+- To change an element of an array inside an interface that the function received, the interface needs `ref`, as today. A `struct` read from a parameter without `ref` is a copy, so it has no [levels](types-1.md#quem-pode-alterar-um-parâmetro).
+
+### A parameter without `ref` is a value
+
+The function sees a copy made when the argument is evaluated, always. The compiler passes the address instead only when nothing can tell the difference. So the result never depends on the size of the `struct`, and `add(ref p, p)` receives the old value of `p` in its second parameter.
+
+### `[T; N]`
+
+- `[f64; 3]` holds exactly three `f64`, by value. `T` is a number, `boolean`, a `struct` or another `[T; N]`. `N` is an integer literal or a global constant, from 1 up. It follows every rule of `struct` above, and is the same type wherever `T` and `N` are the same.
+- It is made with `[a, b, c]`, where the type is known, with exactly `N` elements, or with `new Array<f64>(16).fill(0)`, where the type is known and the size is the same constant. Neither allocates. Another number of elements is `T0302`.
+- `a[i]` follows the rules of an array, with `D0001`. `a.length` is `N`. `for...of` works, and gives copies.
+- Its methods are `fill` and `set`, [below](#fill-set-and-copywithin). To grow, sort or search, use `T[]`.
+
+### Similar forms
+
+| Similar | Decision | Reason |
+| --- | --- | --- |
+| `struct` and `interface` | Both stay. `interface` is the common one | `=` shares an `interface` and copies a `struct`. A type with text, arrays or `null` can only be an `interface` |
+| `[T; N]`, `T[]` and `own T[]` | All stay | One lives inside a `struct`, one grows, and one is freed by hand |
+| `struct` with and without the layout of C | One `struct` | Two orders of fields would be two types with the same text. Who wants less space orders the fields |
+
+## 3. `ref` to a scalar or a `struct`
+
+```ts
+function bump(count: ref u32): void {
+  count += 1;
+}
+```
+
+- `name: ref T`, with `T` a number, `boolean`, a `struct` or `[T; N]`, receives the place itself. `ref name: T` is still for managed objects and arrays, and with a `struct` it is `T0302`, with the right form in the message. `ref readonly T` does not exist for them: a parameter without `ref` is enough.
+- `own T[]`, `ref T[]` and `ref readonly T[]` accept a `struct` and `f32` as elements.
+- **What can be passed:** a `let` variable, a `ref` parameter, a field of one of them if it is not `readonly`, and an element of an `own T[]`, `ref T[]` or `[T; N]` that can be changed. The call has the mark: `bump(ref counts[i])`.
+- **Never an element of a managed array or a field of a managed object:** `T0302`. In `f(ref a[0], ref a)`, a `push` would move the array and leave the first `ref` pointing to old memory. Write `a[0] = next(a[0]);`.
+- **Never a variable that a function literal uses:** `T0419`. So a `ref` parameter has no other name while the function runs.
+- It can be lent on, but not kept, returned or captured, as every `ref`.
+- **Only to answer is not allowed.** If every path writes the whole scalar before reading it, the parameter is `T0302`: return the value. Two answers are a `struct`.
+- Two arguments of the same call can be `ref p.x` and `ref p.y`. An index does not separate two places: `f(ref a[i], ref a[j])` is `T0415`, also when `i` and `j` are different.
+
+### Reading beside a `ref`
+
+`fill(ref line, line.length)` was `T0415` from Types-0 on, although the number is copied before the call. From now on, beside a value passed with `ref`, only this is refused, with `T0415`:
+
+- passing the same `own` or borrowed array to the same call again, with `ref` or `ref readonly`;
+- consuming it in another argument;
+- giving `ref` to it inside an argument that is evaluated later.
+
+So `f(ref line, line[0])` and `resize(ref t, size(t))` are accepted: the inner call only reads, and ends before the outer one starts. The arguments are still evaluated from left to right, so what is read is what was there before the call. What is read this way is a scalar, a `struct`, a text or something managed, so no address of the lent memory is left.
+
+### `fill`, `set` and `copyWithin`
+
+For `own T[]`, `ref T[]` and `[T; N]`:
+
+| Method | Meaning |
+| --- | --- |
+| `a.fill(v)` | Every element becomes `v` |
+| `a.set(source, at?, start?, end?)` | Copies the elements of `source` from `start` up to before `end` to `a`, from `at` on. The defaults are 0, 0 and the length of `source` |
+| `a.copyWithin(at, start, end?)` | The same, inside one array, also when the two parts overlap |
+
+- They return nothing. If a part does not fit, `D0001`, and nothing was written.
+- `source` is an `own T[]`, `ref T[]`, `ref readonly T[]`, `[T; N]` or managed array with the same `T`; with `u8`, also a `string`. `a.set(a)` is `T0415`: use `copyWithin`.
+
+## 4. `f32`
+
+- `f32` is a number of 32 bits of IEEE 754. `f32` becomes a reserved word, like the other types of numbers.
+- Each operation is rounded to `f32`. Nothing is computed with more precision and rounded later, and nothing converts by itself: `f32 + f64` is `T0302`.
+- `f32(x)` rounds to the nearest, ties to even. A finite `f64` beyond the largest `f32` becomes an infinity, and is not a defect. `f64(x)` of an `f32` is exact. To an integer, the rules are those of `f64`.
+- It has everything that `f64` has: the operators, `Math`, `toFixed`, `sort`, the limits it meets, and JSON. As text, it has the fewest digits that give the same `f32` when read back. `parse<f32>` and JSON round once, from the text. `bitsOf` of an `f32` is a `u32`.
+- A literal takes the type `f32` from its place, rounded once from the text. `print(1.5)` is still `T0304`.
+
+## 5. Exchanging two places
+
+```ts
+[a[i], a[j]] = [a[j], a[i]];
+```
+
+- It is the only destructuring in an assignment: two places of the same type on the left, and the same two, written the same way, crossed on the right. Any other is `T0102`, and the message shows the two assignments. There is no `swap` function.
+- **It counts as two assignments,** one to each place, for every rule: `const`, `readonly`, a parameter without `ref`, levels, loops, `try` and function literals. What was known of both about `null` and unions is forgotten: after `[x, y] = [y, x]`, an `x` that had been tested can be `null`.
+- **Only the order is different.** The two places are found once, from left to right, and their indexes are checked, before anything is written. If an index is out of bounds, the defect is that of its `[` on the left, and both places are untouched. Nothing is allocated.
+- **A place cannot depend on the other.** TypeScript finds the second place after the first one changed. So that both languages give the same result, it is `T0321` if a place contains a call, or if finding it reads something that writing the other can change. This is decided by the type, because two names can be the same object:
+  - the same variable;
+  - a field with the same name in the same `interface` or `struct`. In a generic `interface`, the declaration counts, not its arguments;
+  - an element of an array, `T[]`, `own T[]` or `[T; N]`, with the same type of element. A type parameter counts as equal to any type;
+  - writing a `struct` or a `[T; N]` counts as writing everything in it.
+- An `own` variable cannot be exchanged, because it is a `const`.
+- If the `;` is missing in the line above, `let x = y` followed by `[a, b] = [b, a];` reads as `y[a, b]`. It is refused, and the message suggests the `;`.
+
+| Line | Answer |
+| --- | --- |
+| `[a[i], a[j]]`, also when `i === j`; `[n.left, n.right]`; `[grid[y][i], grid[y][j]]`; `[h.items[0], h.items[h.count - 1]]`; `[x, y]` | Accepted |
+| `[i, a[i]]`; `[p.next, p.next.next]`; `[p.next, q.next.next]`; `[a[0], b[b[0]]]`; `[h.i, a[k.i]]` | `T0321` |
+| `[a[idx[i]], a[idx[j]]]`, with `a` and `idx` of the same type | `T0321`, because they can be the same array. The message shows `const at = idx[i];` before it |
+
+| Similar | Decision | Reason |
+| --- | --- | --- |
+| The exchange, and a variable in the middle | Both stay | The first is the common form. The variable is for when a place depends on the other |
+
+## 6. `copy`
+
+```ts
+const a = b;                 // the same object: changing a.age changes b.age
+const c = { ...b, age: 3 };  // a new object, but c.tags and b.tags are the same array
+const d = copy b;            // nothing in common with b
+```
+
+- **How it is written:** `copy` only has this meaning before a name, on the same line, as in `copy b`, `copy b.items` and `copy load(x)`. It is not reserved. `copy(b)` calls a function `copy` of the program and, if there is none, is `T0201`, with `copy b` in the message.
+- **Precedence:** it binds less than `.`, `[i]`, `()` and `!`, and more than the operators with two sides. `copy a!` copies `a!`, and `copy a ?? b` is `(copy a) ?? b`. For `a ?? b`, use a `const` before.
+- **Type of the result:** that of `b`, where a `readonly` at the outer level is taken away, because nobody else has the copy: `readonly T[]` gives `T[]`, and [`readonly Box`](#7-readonly-objects) gives `Box`. A field keeps its declared type. `null` gives `null`.
+- **It keeps the links.** If two fields lead to the same object, in the copy they lead to the same new object, and a cycle stays a cycle. This is only true inside one `copy`: `{ items: copy s.items, selected: copy s.selected }` loses the link, and `copy s` keeps it. An object that something outside the copy also points to becomes another one in it.
+- **It copies everything but text,** which never changes, and functions, which are refused. `readonly` parts are copied too, because another name can still change them. `Map` and `Set` keep the order. The result has no limit of [levels](types-1.md#quem-pode-alterar-um-parâmetro).
+- **`T0203` can suggest `copy`, but never fixes with it:** the change would no longer reach the original.
+- **Refused, with `T0322`** and the path of the field: a function, `own` values and resources. A scalar, a `string`, a `struct` and `[T; N]` are refused too, because `=` is enough.
+- **Size:** it uses no stack in proportion to the data. If memory ends, the code is 105, as in any allocation.
+
+### `copy` in a generic
+
+`copy item` needs `T extends Copyable`. It accepts everything that can be copied, and also scalars, `string` and `struct`, so that `clone<T>` works for all of them. An interface with a function in it does not meet it: `T0319`, with the path. As a parameter has one limit, `T extends { id: u32 }` does not allow `copy item`.
+
+### What it costs
+
+- `copy` can take more than it seems: if each item points to its order, `copy order.items[0]` copies the whole order. [`types build --costs`](#12-types-build---costs-and-types-audit) lists the types that each `copy` reaches.
+- For small objects without links, a function written by hand was 1.6 to 2.9 times faster in the prototype.
+
+| Similar | Decision | Reason |
+| --- | --- | --- |
+| `copy b`, `{ ...b }` and a function by hand | All stay. `...` to change something, `copy` for the duplicate | When objects point to each other, the short function with `...` compiles and leaves the old links. The right one, with 40,000 objects, took 284 ms, and `copy`, 2.2 ms |
+| `copy a` and `[...a]`, for an array of numbers | Both stay, with the same result there | Refusing one only when the elements are simple would make a line change when their type does |
+
+## 7. `readonly` objects
+
+A parameter without `ref` protects the object only inside that function. Its result, or an array filled by another function, can still change it ([issue 61](https://github.com/Gabuito/types/issues/61)). `readonly Box` is a type, so it goes along:
+
+```ts
+function first(boxes: readonly (readonly Box)[]): readonly Box {
+  return boxes[0];
+}
+```
+
+- `readonly` comes before the name of an interface or of a union of objects. **It goes to the bottom:** through that name, neither the object nor anything that it reaches can be changed. TypeScript only protects the first level, and the message of `T0203` says so.
+- Reading through it gives:
+
+| Declared type of the field, element or value | Read as |
+| --- | --- |
+| A scalar, `string`, `struct`, `[T; N]`, a type of literals or a function | The same |
+| `Item`, an interface or union | `readonly Item` |
+| `T[]` or `readonly T[]` | `readonly U[]`, with `U` what `T` is read as |
+| `Map<K, V>` and `Set<K>`, also `readonly` | `readonly Map<K, U>` and `readonly Set<K>` |
+| `T \| null` | `U \| null` |
+
+- A `Box` can be used where `readonly Box` is expected, never the opposite. The same goes for each type of the table and what it is read as, so a `Box[]` can be used as `readonly (readonly Box)[]`, but not as `(readonly Box)[]`, through which someone could store a protected box in it.
+- `readonly Box | null` is `(readonly Box) | null`. `readonly Box[]` is still a `readonly` array of boxes that can change: to protect them, write `readonly (readonly Box)[]`.
+- Tests of `null` and of the cases of a union keep the `readonly`. `===` compares a `readonly Box` with a `Box`.
+- It can be an argument of type: `id<readonly Box>`. With `T extends { size: u32 }`, a `readonly Box` is accepted if the fields of the limit are `readonly`.
+- `ref x: readonly Box` is `T0302`, as with `readonly T[]`. So is `readonly` before a scalar, a `string`, a `struct`, a function, `own` or a type parameter. In a generic function, `readonly Pair<T>` needs a `T` with the limit `Key`, `Ordered` or `Numeric`, whose values cannot be changed; with another `T`, it is `T0302`, because reading a field would have no type to give.
+- A parameter without `ref` does not become `readonly` by itself: `adults(people: Person[]): Person[]` returns elements of what it received, and is still right.
+- **What stays open:** the same object can be changed through another name, as in `sneak(ana, ref ana)`. And calling a function stored in a field can change what that function captured. Between threads, `Shared` protects, in Types-5.
+
+## 8. Undoing and letting the error go on
+
+A generic function that calls another with `throws E` could not have it inside a `try` (`T0504`), because the `catch` cannot list the errors. It is now accepted if the `catch` does not look at the error:
+
+```ts
+function transaction<T, E extends Error, F extends Effect>(ref db: Db, work: (ref db: Db) => T throws E uses F): T throws E uses F {
+  const before = db.rows.length;
+  try {
+    return try work(ref db);
+  } catch (e) {
+    while (db.rows.length > before) { db.rows.pop(); }
+    throw e;
+  }
+}
+```
+
+- If the `try` can throw an `E`, the `catch` has no `switch (e.kind)`. `e` can only appear in `throw e;`, and every path of the `catch` ends in one. So no unknown error is swallowed. Otherwise it is `T0504`.
+- If no error of the `try` is an `E`, the rules do not change: the `switch` is required.
+- What the `catch` calls and can throw needs its own `try`, handled there: only one error goes up.
+- `throw e;` throws the same error, with its fields, and counts as every error that the `try` can throw.
+- A defect does not go through `catch`.
+
+## 9. A defect shows who called
+
+```ts
+function c(a: u32[], i: usize): u32 { return a[i]; }
+function b(a: u32[]): u32 { return c(a, 5); }
+export function main(): void uses io.out { print(b([1])); }
+```
+
+```
+defect D0001 index_out_of_bounds at trace.ty:1:47
+  called by b at trace.ty:2:36
+  called by main at trace.ty:3:50
+```
+
+- **The first line does not change.** After it, there is a line for each call that had not returned, from the last to the first, with the function where the call is written and the position of the name called.
+- A function literal is `a function in b`. A test is `test "name"`. A function of another module has only its name, because the position already shows the file.
+- Calls written inside `std` are not listed. A function of the program that `std` called, such as the one given to `sort`, is followed by the line of the program that called `std`.
+- **The lines are always true,** also for a function that the optimizer expanded or a call that it turned into a jump.
+- **At most 32 lines:** with more calls, the first 24, a line `  ... 1000 more calls`, and the last 7. The number is exact.
+- The same lines follow `memory exhausted`, of code 105. For `D0007`, they come from the reserved stack.
+- `types test --json` puts them in `calls`, a list of `{ "function", "at" }`, in the same order.
+- A program pays for it in the size of its file, with a table. No instruction is added to a call.
+
+## 10. The executable
+
+- **Symbols, on both systems:** each function has its name and size in the file, in the form that the debuggers of the system read: `.symtab` and `.eh_frame` in ELF; in PE, the COFF table, `.pdata` and `.xdata`. There is no PDB file.
+- **Windows places the program at a random address** (ASLR, with 64 bits of address and relocations).
+- **Name and version:** in a project, Windows shows the `name` and `version` of `types.json`. Without a project, the file has none.
+- The same program and the same options still give the same bytes.
+
+## 11. Replacing functions in a running program
+
+```
+types run [file.ty] --watch
+```
+
+Each time a file of the program is saved, the whole program is checked again:
+
+| What changed | What happens |
+| --- | --- |
+| Nothing but the bodies of functions | The functions that changed are replaced, all at once |
+| A new function, or one that nobody calls any more | The same |
+| There is an error | It is shown, and the program goes on as it was |
+| A signature, with the errors and effects found by the compiler; a type; what a function literal captures; a file that joins or leaves the program | Nothing is replaced. The message names what changed and says to start again |
+
+- **All at once:** no call sees only a part of the change. A call that had started ends with the old code. What it calls from then on is the new.
+- A `while (true)` in `main` never ends its call. If a function that is running changed, the message says so: its new code is only used in the next call.
+- A changed constant counts as a change in each function that uses it. A function literal stored before keeps the old code.
+- Each change writes one line to the error output: `replaced 2 functions in 41 ms: load, parse`.
+- The state of the program does not change. The position of a defect is that of the text the code came from.
+- **Where the code is:** the program itself loads the new code, in its own process. The compiler never writes into the memory of the program, and the program never has memory that can be written and executed at the same time. The old code stays loaded until the end.
+- `types build` has none of this, and neither has `types run` without `--watch`.
+
+## 12. `types build --costs` and `types audit`
+
+- **`types build --costs [file.ty] [--json]`** builds nothing. It writes one line for each cost that is left after the optimizer, in the order of the file:
+
+```
+src/world.ty:12:9 allocates 48 bytes: World
+src/world.ty:14:17 copies 96 bytes: Transform
+src/world.ty:20:16 copy reaches: World, Unit, Item
+src/world.ty:23:20 checks an index
+src/world.ty:23:27 checks an overflow
+src/world.ty:31:1 frees: line
+```
+
+  A copy of a `struct` is listed above 64 bytes. An allocation whose size is not known says `allocates an array`, or what it is.
+
+- **`types audit [file.ty] [--json]`** lists each function with `raw`, of the program and of the modules of `std` that it uses, with the comment written above it, or `no reason`, and the number of lines of Assembly of the runtime.
+- **`raw` with pointers, only in `std`:** `ptr<T>` and the effect `memory.raw` exist only in the files of `std`, where each use needs a comment with the reason. In a program they are refused until Types-6: `T0302`, with that reason.
+
+## 13. The optimizer
+
+- **It never changes a result, a defect, its position, the calls it shows, or the order of the effects.** Operations with `f32` and `f64` are not reordered or fused.
+- It can remove an allocation, a check that never fails, or work whose result is not used, so the amount of memory and of stack used is not fixed. A program near a limit can pass it, or stop before it, in another version.
+- A check can leave a loop only if the defect is still the first thing to go wrong, at the same point of the output.
+- There is one level, for `run` and `build`, with no option. `types run --watch` can use less, with the same results.
+- `readText` no longer reads to an array and copies it to the managed memory.
+
+## 14. `openInside`, in `std/fs`
+
+When a path comes from outside of the program, from a request or an agent, `readText(joinPath(folder, path))` also reads what is outside of the folder, through a `..` or a link. There is one right form, and `fileResponse` uses it too:
+
+```ts
+function openInside(folder: string, path: string): own FileReader throws FileFailed uses fs.read;
+```
+
+```ts
+function readNote(folder: string, name: string, limit: usize): string throws FileFailed | TooLarge uses fs.read {
+  const input = try openInside(folder, name);
+  const parts: string[] = [];
+  let left = limit + 1;
+  while (left > 0) {
+    const part = try input.read(left);
+    if (part === "") {
+      return parts.join("");
+    }
+    parts.push(part);
+    left -= part.length;
+  }
+  throw new TooLarge({ name });
+}
+```
+
+**The limit is checked by reading,** as above. Asking `stat` first is not enough: the file can grow, and some say that they have 0 bytes and give more than 1 MiB, such as `/proc/kallsyms`, on Linux.
+
+**Nothing touches the disk before it.** A `stat(joinPath(folder, path))` before `openInside` already tells if something exists outside of the folder. A program that receives only names, and not paths, first checks that the name is in `readDirectory(folder)`.
+
+**What it guarantees:** the file is a regular file that was inside `folder` when it was checked. What was checked is what was opened, even if someone replaces a folder by a link in between. Nothing outside of the folder, and nothing that is not a regular file, is opened for reading. A pipe or a device is `notFile`, without waiting for it. Where the system only reopens a file by its name, the type and the place are checked again in the file that will be returned. That is the case of Wine: there, with a replacement at that instant, something from outside can still be opened, but is never returned or read.
+
+**First, only by the text,** without touching the disk and in this order:
+
+| `path` | Reason |
+| --- | --- |
+| Has a zero byte. The same goes for `folder`, which also cannot be `""` | `invalidPath` |
+| Starts with `/`, as in `/etc/x` and `//server/folder` | `outside` |
+| On Windows, has `\` or `:`, as in `C:/x`, `C:x` and `a.txt:x` | `outside` |
+| Leaves the folder after `.` and `..` are resolved, as in `../x` and `a/../../x` | `outside` |
+| Is the folder itself, as in `""`, `.` and `a/..`, or ends in `/`, `/.` or `/..` | `notFile` |
+| On Windows, a part ends in a dot or a space, or is a reserved name: `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, and `COM` and `LPT` with one digit, also `¹`, `²` and `³`. Also in other capitals, with an extension, counted from the first dot, as in `NUL.txt` and `NUL.a.txt`, and with spaces before it | `invalidPath` |
+
+- **`..` is resolved in the text,** as in `normalizePath`, on both systems. So the file opened is the one that the program sees when it looks at the text: `link/../a.txt` is `a.txt`, and not the neighbor of the place where `link` leads, which is what `openRead` opens on Linux.
+- **On Linux, `\` and `:` are common letters of a name,** and `10:30.md` is a file like any other. On Windows, one separates folders and the other chooses a disk or a stream. Refusing them on both systems would hide files that exist.
+- **The names refused on Windows** are those that the system replaces: `note.txt.` would open `note.txt`, and `CON`, the console. The list is fixed, and does not depend on the version of Windows. `COM0` and `LPT0` are in it so that there is one rule, although the system does not reserve them.
+
+**Then, on the disk:**
+
+- If `folder` is replaced in between, the result is a file inside the one that was found first, or an error. It can be a link, because the program chooses it. If it does not exist, `notFound`; if it is not a folder, `notDirectory`. In these cases, the `path` of the error is the text of `folder`. In all others, it is the text of `path`, as received.
+- Links and, on Windows, junctions are followed. If they end inside the folder, they are accepted, even if they pass outside; if not, `outside`.
+- A folder is `notFile`. What does not exist is `notFound`, and what the system does not allow, `denied`. Links in a circle are `other`.
+- Two cases depend on the system: a file in the middle of the path, as in `a.txt/b`, is `notDirectory` on Linux and can be `notFound` on Windows; a name that is too long is `invalidPath` on Linux and can be `notFound` on Windows.
+- "Inside" compares the places that the system gives for the two, already without links, and by whole folders: `notes-2` is not inside `notes`. On Linux, `/proc` answers this; without it, the reason is always `other`. On Windows, it is also `other` in a volume without a letter, which has no such place.
+
+**What it does not guarantee**
+
+- **A name hides nothing.** The same file can have other names: a link and, on Windows, other capitals or the short name, such as `SECRET~1.TXT`. A program that refuses `secret.txt` by the text can still give it away. What is secret stays out of the folder.
+- A second name of the same file (hard link) and, on Linux, a disk mounted inside the folder count as inside: the system does not tell them apart.
+- The reason can reveal if something exists on the other side of a link, with `notFound` or `outside`, but never what it contains. For who is on the other side of the network, always answer the same, such as 404.
+- On Windows, following a link that leads to a network folder, a pipe or a device already contacts it, before the check. Only who can create links in the folder can do that, not who gives the path.
+
+| Similar | Decision | Reason |
+| --- | --- | --- |
+| `openInside(folder, path)` and `openRead(joinPath(folder, path))` | Both stay. `openRead` is for a path chosen by the program | Only the first checks links. An option in `openRead` would be easy to forget |
+| `openInside` and a function that returns the text | Only the first | Who reads what came from outside needs to limit the size, and of the same file that was checked |
+| The loop of `readNote` and a function that reads up to a limit | Only the loop, for now | A limit as a parameter would force a choice between cutting and throwing. If the loop repeats in many programs, this is decided again |
+| `openInside` and a function that only says if it is inside | Only the first | The answer can be old when the file is opened |
+
+## 15. Codes
+
+| Code | Name | When |
+| --- | --- | --- |
+| `T0321` | `dependent_places` | An exchange in which finding a place reads what the other can change |
+| `T0322` | `not_copyable` | `copy` of something that cannot, or need not, be copied |
+
+The positions are: in `T0321`, the place, on the left, that depends on the other; in `T0322`, the `copy`; in the `T0203` of a copy of a `struct`, the variable; in the `T0302` of a `ref` that only answers, the name of the parameter.
+
+`T0321` has a suggestion, that puts the index in a `const` before. `T0302` in `ref name: T` with a `struct` has a fix.
+
+### Refused examples
+
+`Body` is the `struct` of section 1, `Box` is `interface Box { size: u32; inner: Item; }`, and `Item`, `interface Item { count: u32; }`.
+
+| Line | Code |
+| --- | --- |
+| `struct A { next: A; }` | `T0318` |
+| `struct A { name: string; }` | `T0302` |
+| `a === b`, with `a` and `b` of type `Body` | `T0302` |
+| `const body = bodies[i]; body.x += dx;` | `T0203` |
+| `for (const body of bodies) { body.x = 0; }` | `T0203` |
+| `function stop(body: Body): void { body.speed = 0; }` | `T0203` |
+| `const p: [f64; 3] = [1, 2];` | `T0302` |
+| `function zero(n: ref u32): void { n = 0; }` | `T0302` |
+| `bump(ref counts[0]);`, with `counts: u32[]` | `T0302` |
+| `bump(count);`, with `let count: u32 = 0;` | `T0417` |
+| `f(ref a, a);`, with `a: own u8[]` | `T0415` |
+| `const x: f64 = f32(1);` | `T0302` |
+| `[i, a[i]] = [a[i], i];` | `T0321` |
+| `[a, b, c] = [c, a, b];` | `T0102` |
+| `copy handler`, with a function among the fields | `T0322` |
+| `copy total`, with `total: u32` | `T0322` |
+| `function id<T>(x: T): T { return copy x; }` | `T0322` |
+| `function grow(box: readonly Box): void { box.inner.count++; }` | `T0203` |
+| `const b: Box = r;`, with `r: readonly Box` | `T0302` |
+| `const list: (readonly Box)[] = boxes;`, with `boxes: Box[]` | `T0302` |
+| `catch (e) { return null; }`, when the `try` can throw an `E` | `T0504` |
+| `ptr<u8>`, in a program | `T0302` |
+
+## 16. Compatibility
+
+Everything that leaves or refuses is in 0.4.0, in `breaking`, and `compatibleSince` becomes `0.4.0`. What the stage adds later comes in versions that only accept more.
+
+**Leaves, or is refused:**
+
+| Accepted by 0.3 | In 0.4.0 |
+| --- | --- |
+| [`types query` and `types edit`](types-3.md#14-types-query-e-types-edit) | They leave, because they did not meet their goal of tokens. `types signatures` and `types check` stay |
+| A name `f32` | `T0102`: it is a type. `struct`, `copy` and `Copyable` are not reserved |
+| A generic call in which only the order of the cases of a union gave the type, as in `Full<u32> \| Some<i32> \| Empty` with a value that can only be `Empty` | `T0317`: write the type |
+| A function called `parse`, `checked`, `Map`, `Set` or `compare` that calls itself in every path, and so would never return | `T0202` |
+
+**Changes an answer:**
+
+| Case | Until 0.3 | From 0.4.0 on |
+| --- | --- | --- |
+| `fileResponse` of `link/../a.txt` and `missing/../a.txt`, on Linux | The neighbor of the place where `link` leads; `notFound` | `a.txt`, as on Windows |
+| `fileResponse` of `a.txt/` and `missing/`, on Linux | `notDirectory` and `notFound` | `notFile` |
+| `fileResponse` of `note.txt.` and `NUL`, on Windows | `note.txt`; `notFile`, after opening it | `invalidPath` |
+| `fileResponse`, when the folder does not exist or is not one | The `path` of the error is that of the request | It is that of the folder |
+| A defect, in the error output | One line | The same line, and then those of who called |
+
+`fileResponse` takes the `/` from the start of the path, because it comes from a URL, and calls `openInside`.
+
+The tests that expected `T0415` in `fill(ref line, line.length)`, and `T0504` or `T0102` in a `catch` that only undoes, become accepted, with the result checked. None is deleted. The tests that compare the whole error output of a defect receive the new lines.
+
+## 17. Not in Types-4
+
+Methods and type parameters in a `struct`, `struct` in JSON and as a key, `null` inside a `struct`, `ptr<T>` in a program, `own` in a field, `simd`, threads, a PDB file, replacing a function whose signature changed, and options of optimization.
+
+Two costs of the managed memory have their own [issue](https://github.com/Gabuito/types/issues/63), and are decided after a measurement: `text +=` in a loop, and collections that visit all live objects.
+
+## 18. Ready when
+
+These goals were set before the implementation, and from then on can only become stricter. Everything on Linux and on Windows (Wine), with the validation of the repository. What only one of them can do says so.
+
+1. **Compatibility:** all previous tests pass, with the changes of section 16 and no other, and the compiler compiles itself with identical bytes.
+2. **Coverage:** each rule, each line of the tables and each refused example has a test that accepts or refuses it, with the position. The examples of this document are compiled in each validation.
+3. **Speed.** In the collection below, the geometric mean of the time is at most **1.2 times** that of `clang -O2`, and no program takes more than 3 times. This has to be true twice: for the 20 programs that exist today, and for all 24. If the stage cannot get there, using LLVM for the final executables is decided by the coordinator of the project, with its cost: two generators, and a part outside of the rebuild from the seed.
+   - **The 20 of today** are the programs of `tests/programs` with `"benchmark": true` in commit `b5c6c5b`, without `exit-zero`, which only measures how a process starts. They do not change, and neither do their references in C, except to correct an error or to make the reference faster.
+   - **The four new ones** use this stage: `bodies-struct`, `matmul-f32`, `particles` (an array of 100,000 `struct` with `f32`) and `binary-heap` (a priority queue of `struct`, with exchanges). They are written, with their references, in a commit before the first optimization.
+   - The measure is that of `node tools/compare.ts`, on an idle machine, with the processor written down. Fibonacci stays at most equal to `clang -O0` on a real Windows and on WSL, when a run there is possible.
+4. **The optimizer changes nothing:** one million random programs give the same output, the same defect, the same position and the same calls, with and without it. At least 100,000 of them have a defect. Each validation draws at least 1,000 more.
+5. **Time to compile:** the compiler compiles itself in at most 1.5 times the time of 0.3.1, on the same machine.
+6. **`struct`:** the layout of 1,000 random types is that of `clang`, on both systems, with the size, the alignment and the place of each field. In 100,000 random programs, passing the address instead of a copy never changes the result: the same program, with every copy made, is the reference.
+7. **`f32`:** each operation, conversion, and reading and writing as text, in one million random values by their bits, gives what `clang` gives with `float`.
+8. **Exchange:** in at least 200,000 random exchanges, with arrays, nodes, fields and `struct` that can have two names, each accepted one gives the result of the same line in JavaScript, where values can be represented there. No test that already exists is refused.
+9. **`copy`:** in 100,000 random graphs, with cycles, links, and collections forced in the middle, the copy has the same form, no object in common with the old one, and the old one does not change. Copying a linked list of 3 million objects does not overflow the stack. `copy` of a tree of one million nodes takes at most 2 times a function written by hand.
+10. **Memory:** the model of `own` covers reading beside a `ref`, `ref` to a scalar and to a `struct`, and the `catch` that undoes. With at least 100,000 random programs, no accepted one uses memory after it was freed, frees it twice or leaks, and the compiler and the model accept the same ones. Each rule broken on purpose in the model is noticed.
+11. **`readonly` objects:** in 100,000 random programs without a second name of the object and without a function in a field, an object that was only given as `readonly` never changes.
+12. **Who called:** in 10,000 random programs with a defect, also in recursion, function literals, `sort` and expanded functions, the lines are those of a stack kept by the test itself. No instruction is added to a call: the time of Fibonacci does not change by more than 1%.
+13. **Executables:** `gdb` on Linux shows the names of the functions of a stopped program and who called them. On Windows, `RtlVirtualUnwind` walks the stack from inside any function to `main`. Ten runs of the same program on a real or virtual Windows use at least two different addresses.
+14. **Replacing functions:** in a project of 100,000 lines, saving a file with one changed function puts it to use in at most 100 ms, in the median of 100 changes, on Linux. In 1,000 random changes, during calls, the output is always the one of the old or of the new text, and never of a mixture inside one change. No memory of the program can be written and executed at the same time, checked on both systems.
+15. **`readText`:** reading a file of 100 MB uses at most 1.1 times its size of memory, on Linux.
+16. **`openInside`:**
+    - Each line of the table of texts has a case for each example, on both systems, with the reason and the `path` of the error. Those that Linux does not refuse open there the file with that name.
+    - Links to files and to folders, relative and whole, that end inside, end outside, leave and come back, lead to nothing, and go in a circle; on Windows, also junctions, short names and other capitals. What Wine does not do is tested on Windows.
+    - A pipe with nobody at the other end and a device give `notFile` without waiting. On Linux, a test sees in the calls to the system that neither they nor what is outside were opened for reading.
+    - A process keeps replacing a folder by a link that leads outside, and another replaces the file itself, while a third opens files one million times. What is outside is never read, and no file stays open.
+    - `fileResponse` gives the answers of 0.3, except in the cases of section 16.
+17. **Tokens,** counted with `o200k_base`:
+    - `types guide` covers this stage and still has at most 8,000 tokens.
+    - Five small programs, each with its version in TypeScript, are written in a commit before the implementation: moving an array of points, a sort by exchange, a state that can be undone, a transaction, and reading a file inside a folder. The five in Types have, together, at most 1.1 times the tokens of those in TypeScript. If one of them has more than 1.3 times, the reason is published.
+    - The number for the whole collection of item 3 is published with it. For the 23 programs of today it is 1.30, as the ratio of the totals.
+    - If a goal of this item is not met, this document says so, and it is not changed.
+
+### Order
+
+Each part is a pull request that passes the whole validation alone:
+
+1. What leaves, `openInside`, the order of the cases of a union and the calls to itself. This is 0.4.0.
+2. Reading beside a `ref`, the exchange, and the `catch` that undoes.
+3. The new programs of item 3, the five of item 17, and then the optimizer, with who called and the symbols, which need the same description of the stack.
+4. `f32`, `struct`, `[T; N]`, `ref` to them, `fill`, `set` and `copyWithin`.
+5. `copy`.
+6. `readonly` objects.
+7. `raw` with pointers in `std`, `--costs`, `audit`, ASLR, name and version, and `readText`.
+8. Replacing functions.
+
+If the stage becomes too long, `copy` is the first to go to Types-5, without changing its design.

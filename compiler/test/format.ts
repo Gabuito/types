@@ -243,6 +243,14 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
   differ(name, "pack de pack", packed.stdout, (await run("pack", "pack")).stdout);
   const again = await run("format", "format", "--check");
   if (again.exit !== 0) differ(name, "formatar de novo", now, (await run("view", "format")).stdout);
+  // Um comentário acima de uma declaração ou de um comando não muda onde as linhas dele acabam.
+  const lines = now.split("\n");
+  const said = lines.flatMap((line, i) => i > 0 && /;$/.test(lines[i - 1]!) && /^ *[^ })\]]/.test(line) ? [`${/^ */.exec(line)![0]}// ${"what it does ".repeat(i % 2 * 12)}`.trimEnd(), line] : [line]).join("\n");
+  if (said !== now) {
+    writeFileSync(file("original"), said, "latin1");
+    differ(name, "com comentários acima dos comandos", said, (await run("view", "original")).stdout);
+    writeFileSync(file("original"), text, "latin1");
+  }
   const tokens = [text, now, packed.stdout].map((one) => read(one)!);
   const words = tokens.map((one) => plain(one).map((token) => token.text).join("\n"));
   differ(name, "palavras de format", words[0]!, words[1]!);
@@ -328,6 +336,9 @@ await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, as
   differ("comando", "o que não foi pedido não muda", before[0]!, get("src/main.ty"));
   put("tipos.ty", 'import { g } from "./nada.ty";\nfunction f(a: string): u32 { return a + g(1, 2); }\n');
   expect("erro que não é de sintaxe", await run("view", "tipos.ty"), 0, 'import { g } from "./nada.ty";\nfunction f(a: string): u32 {\n  return a + g(1, 2);\n}\n', /^$/);
+  const remarks = "// a\nconst A: u64 = 0;\nfunction g(a: u32, b: u32): u32 {\n  const r = g(\n    // b\n    a + b,\n    b,\n  );\n  // c\n  return r > 1 ? g(a + b, r) : b;\n}\n";
+  put("comentarios.ty", remarks);
+  expect("um comentário acima não quebra a linha de baixo", await run("view", "comentarios.ty"), 0, remarks, /^$/);
   expect("pack", await run("pack", "src/dentro/a.ty"), 0, "export function f():u32{\nreturn 1;\n}\n", /^$/);
   expect("arquivo que não existe", await run("format", "src/pronto.ty", "nada.ty"), 2, "", /^types: cannot read nada\.ty\n$/);
   for (const args of [["pack"], ["view", "a.ty", "b.ty"], ["view", "a.ty", "--check"], ["format", "--json"]]) expect(args.join(" "), await run(...args), 2, "", /^types check /);

@@ -414,9 +414,9 @@ export function comma(ref f: Styling, ref parts: Doc[], close: u64): boolean thr
   }
   f.kept = leading(ref f, false); // the comma goes, but not what is said of it
   f.m.token += 1;
-  const after: Doc[] = [];
-  trailing(f, ref after);
-  for (const one of after) {
+  const later: Doc[] = [];
+  trailing(f, ref later);
+  for (const one of later) {
     if (f.kept.length > 0) {
       f.kept.push(pieceWith(D_ALONE, one.text, []));
     } else {
@@ -426,7 +426,18 @@ export function comma(ref f: Styling, ref parts: Doc[], close: u64): boolean thr
   return false;
 }
 
+// The comments before a statement, a declaration or a part of a list are not part of it: they end
+// lines, and that would end the others inside.
+function after(comments: Doc[], piece: Doc): Doc {
+  return comments.length === 0 ? piece : listPiece([listPiece(comments), piece]);
+}
+
 function item(ref f: Styling, what: u64): Doc throws Rejected {
+  const comments = leading(ref f, false);
+  return after(comments, try bareItem(ref f, what));
+}
+
+function bareItem(ref f: Styling, what: u64): Doc throws Rejected {
   if (what === ITEM_VALUE) {
     if (kindHere(f) === P_SPREAD) {
       const dots = take(ref f);
@@ -744,14 +755,16 @@ function valueOf(piece: Doc, shape: u64): Value {
 
 // An expression, where its other lines are further to the right than the first.
 function valuePiece(ref f: Styling): Doc throws Rejected {
+  const comments = leading(ref f, false);
   const value = try readValue(ref f, false);
-  return value.shape === SHAPE_CHAIN ? indentPiece([value.piece]) : value.piece;
+  return after(comments, value.shape === SHAPE_CHAIN ? indentPiece([value.piece]) : value.piece);
 }
 
 // The same, where every line starts at the same place.
 function levelPiece(ref f: Styling): Doc throws Rejected {
+  const comments = leading(ref f, false);
   const value = try readValue(ref f, false);
-  return value.piece;
+  return after(comments, value.piece);
 }
 
 // Chosen: see parseValue in parser.ty.
@@ -947,12 +960,13 @@ function argumentsPiece(ref f: Styling): Doc throws Rejected {
     const gap = hasGap(f) && items.parts.length > 0;
     items.gaps.push(gap);
     alone = alone && !gap && remarksBefore(f, f.m.token).length === 1;
+    const comments = leading(ref f, false);
     if (kindHere(f) === KW_REF || kindHere(f) === P_SPREAD) {
       last = valueOf(try item(ref f, ITEM_VALUE), SHAPE_PLAIN);
     } else {
       last = try readValue(ref f, false);
     }
-    const one: Doc[] = [last.piece];
+    const one: Doc[] = [after(comments, last.piece)];
     more = try comma(ref f, ref one, P_RPAREN);
     alone = alone && (more || one.length === 1) && !(more && hasRemark(one[one.length - 1]));
     items.parts.push(listPiece(one));
@@ -1174,6 +1188,11 @@ function closeBlock(ref f: Styling, opening: Doc, inside: Doc[]): Doc throws Rej
 }
 
 function statementPiece(ref f: Styling): Doc throws Rejected {
+  const comments = leading(ref f, false);
+  return after(comments, try bareStatement(ref f));
+}
+
+function bareStatement(ref f: Styling): Doc throws Rejected {
   const kind = kindHere(f);
   if (kind === P_LBRACE) {
     return try blockPiece(ref f);
@@ -1321,6 +1340,11 @@ function switchPiece(ref f: Styling): Doc throws Rejected {
 
 // A declaration, assignment, call or jump, without the semicolon.
 function simplePiece(ref f: Styling): Doc throws Rejected {
+  const comments = leading(ref f, false);
+  return after(comments, try bareSimple(ref f));
+}
+
+function bareSimple(ref f: Styling): Doc throws Rejected {
   const kind = kindHere(f);
   const parts: Doc[] = [];
   if (kind === KW_BREAK || kind === KW_CONTINUE) {
@@ -1395,6 +1419,11 @@ function assignedPiece(ref f: Styling, left: Doc[]): Doc throws Rejected {
 // ---------------------------------------------------------------- declarations
 
 function declarationPiece(ref f: Styling): Doc throws Rejected {
+  const comments = leading(ref f, false);
+  return after(comments, try bareDeclaration(ref f));
+}
+
+function bareDeclaration(ref f: Styling): Doc throws Rejected {
   const parts: Doc[] = [];
   if (kindHere(f) === KW_EXPORT) {
     parts.push(take(ref f));

@@ -195,6 +195,7 @@ expect("nenhum temporário", leftovers(), []);
   expect("os temporários da pasta longa", [beside.size, text(`${deep}/alvo`), readdirSync(at(deep))], [2, "dois", ["alvo"]]);
   rmSync(at("0".repeat(40)), { recursive: true });
 }
+if (!windows) check("trocar um com nome sem começo de letra", "odd::.::três", "5");
 for (const name of ["n".repeat(250), "é".repeat(windows && !wine ? 250 : 125), `${"n".repeat(199)}éé`]) {
   check("trocar um de nome longo", `replace::${name}::um`, "ok");
   check("trocar de novo", `replace::${name}::dois`, "ok");

@@ -53,6 +53,7 @@ const output = (text: string) => text.split("|")[3];
 for (const args of [[], [""], ["a", "", "b"], ["com espaço", "\taba", "linha\nnova"], ['as"pas', '"', '""'], ["fim\\", "\\\\", "a b\\", "a b\\\\"], ['\\"', '\\\\"x y\\\\', 'a\\\\\\"b'], ["*", "%PATH%", "$HOME", "`ls`", "a&b", "a>b", "^", "'x'", "!x!"], ["é", "日本", "𝄞"], ["x".repeat(20_000)]]) {
   expect(`argumentos ${JSON.stringify(args).slice(0, 60)}`, [output(said(self, ["args", ...args])), code(said(self, ["args", ...args]))], [args.map((arg) => `<${arg}>`).join("").slice(0, 5000), "0"]);
 }
+expect("20 mil letras de dois bytes", code(said(self, ["args", "é".repeat(20_000)])), "0");
 expect("entrada", output(said(self, ["cat"], { input: "um\ndois é" })), "um\ndois é");
 expect("sem entrada", said(self, ["cat"]).slice(0, 4), "0|0|");
 for (const size of [65_536, 1_000_000, 10_000_000]) {

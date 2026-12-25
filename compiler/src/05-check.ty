@@ -1460,7 +1460,7 @@ function isWrappable(m: Compiler, n: Node, found: u64, expected: u64): boolean {
   for (let parameter: Symbol | null = f!.params; parameter !== null; parameter = parameter.next) {
     const name: u64 = parameter.name;
     if (parameter.type !== given!.type || parameter.marked || given!.marked
-      || name === 0 || name === n.value) {
+      || name === 0 || plain(m, name) === wordAt(m, tokenAt(m, n.at))) { // as this file writes it
       return false;
     }
     size += m.names[name].len;

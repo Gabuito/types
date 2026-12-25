@@ -348,9 +348,12 @@ await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, as
   expect("um comentário acima não quebra a linha de baixo", await run("format", "comentarios.ty"), 0, "", /^$/);
   differ("comando", "um comentário acima não quebra a linha de baixo", remarks, get("comentarios.ty"));
   // O que vem depois de um comentário de várias linhas também precisa caber, com ou sem outro comentário mais adiante.
-  const last = (extra: string) => `type A =\n  { readonly kind: "ok"; /* a\n */ readonly value: u32 }\n  | {\n    readonly kind: "failed";\n${extra}    readonly explanation: string;\n    readonly more: string\n  };\n`;
-  for (const [name, text] of [["sem", last("")], ["com", last("    // b\n")]] as const) {
-    put("uniao.ty", text.replaceAll(/\n +(?=[|{])/g, " ").replace(/;\n {4}readonly explanation/, "; readonly explanation"));
+  const first = 'type A =\n  { readonly kind: "ok"; /* a\n */ readonly value: u32 }\n';
+  for (const [name, text] of [
+    ["sem", `${first}  | { readonly kind: "failed"; readonly explanation: string; readonly more: string };\n`],
+    ["com", `${first}  | {\n    readonly kind: "failed";\n    // b\n    readonly explanation: string;\n    readonly more: string\n  };\n`],
+  ] as const) {
+    put("uniao.ty", text.replaceAll(/\n +(?=[|{])/g, " "));
     expect(`união ${name} outro comentário`, await run("format", "uniao.ty"), 0, "uniao.ty\n", /^$/);
     differ("comando", `união ${name} outro comentário`, text, get("uniao.ty"));
   }

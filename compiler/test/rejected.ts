@@ -3,6 +3,7 @@
 // T0417 e T0418, menos nos casos "sem correção", e nos que terminam em "com correção". Se ela faz o compilador
 // acusar outro erro em quem chama, o caso diz qual: "com correção e depois T0601", que a segunda correção resolve,
 // ou "com correção e depois T0501 6:7 sem correção", com a posição do segundo, quando a norma não dá correção para o segundo.
+// Um caso que termina em "com sugestão e depois T0304" traz uma correção que só pode ser sugestão, e o erro que ela deixa.
 // A semente aceita a marca ref na chamada sem conferir: para ela, esses casos são válidos.
 // O erro precisa estar entre os que o compilador acusa, que podem ser mais de um: fix.txt confere listas inteiras.
 // Linhas "--- " no fim de um caso: a mensagem e a posição relacionada. A semente tem as próprias.
@@ -43,7 +44,9 @@ for (const text of cases) {
   let expected = "";
   const marked = title.match(/, com correção(?: e depois (T\d{4})(?: (\d+:\d+) sem correção)?)?$/);
   const isMark = (code === "T0417" || code === "T0418") && !title.endsWith(", sem correção");
-  const hasFix = !isSeed && (marked !== null || isMark);
+  // Uma sugestão que deixa outro erro: o título diz qual.
+  const left = title.match(/, com sugestão e depois (T\d{4})$/)?.[1];
+  const hasFix = !isSeed && (marked !== null || isMark || left !== undefined);
   const [, second, stays] = marked ?? [];
   if (stays !== undefined) {
     const name = title.slice(0, marked!.index);
@@ -87,7 +90,10 @@ for (const text of cases) {
             again = spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8", timeout: 10_000 });
           }
         } else if (second !== undefined) actual += "; sem o segundo erro";
-        if (again.status !== 0 && !stays) actual += `; corrigido: ${again.stdout}${fixed}`;
+        if (left !== undefined) {
+          const codes = again.status === 1 ? reportsOf(again.stdout).map((one) => one.code) : [];
+          if (!report.fix.review || codes.join() !== left) actual += `; sugestão: ${report.fix.review === true}, e depois: ${again.stdout}`;
+        } else if (again.status !== 0 && !stays) actual += `; corrigido: ${again.stdout}${fixed}`;
       }
     }
     if (actual !== expected) {

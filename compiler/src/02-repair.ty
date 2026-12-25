@@ -23,6 +23,8 @@ interface Mend {
 const NOTE_CALLERS: string = "the error now leaves the function: each caller must handle it or pass it on, and `main` must handle it";
 const NOTE_CATCH: string = "the `catch` around it must have a `case` for the error";
 
+const NO_PROTOTYPE: string = "%1n does not exist in Types: write a function that receives the value";
+
 const SHORTEST_NAME: u64 = 4; // a shorter one is like too many others
 
 function piece(text: string, name: u64): Piece {
@@ -49,6 +51,22 @@ function suggest(ref m: Compiler, token: u64, near: u64[]): void {
     m.repairRemove = m.tokens[token].len;
     m.mend = { pieces: [], after: 0, near, wanted: "", review: true, called: 0, note: "" };
   }
+}
+
+// The token is a word of another language, and this is the one that does it here.
+function mendWord(ref m: Compiler, token: u64, word: string): void {
+  m.repair = REPAIR_MEND;
+  m.repairAt = m.tokens[token].at;
+  m.repairRemove = m.tokens[token].len;
+  m.mend = { pieces: [piece(word, 0)], after: 0, near: null, wanted: "", review: true, called: 0, note: "" };
+}
+
+// The current token and the next one are == or !=. It is only a suggestion if the comparison has some
+// other error: see m.weak.
+function mendEquality(ref m: Compiler, word: string): void {
+  m.repairAt = m.tokens[m.token].at;
+  m.repairRemove = 2;
+  mend(ref m, [piece(word, 0)], 0);
 }
 
 // The same, if there is an error because nothing has this name: std may export what it means.
@@ -698,7 +716,8 @@ function isMember(m: Compiler, name: u64): boolean {
   }
   for (let token: u64 = m.first; token < m.last; token++) {
     const before: u64 = m.tokens[token - 1].kind;
-    if (m.tokens[token].kind === K_NAME && m.tokens[token + 1].kind === P_COLON && plain(m, m.tokens[token].value) === word && (before === P_LBRACE || before === P_SEMICOLON || before === KW_READONLY)) {
+    const after: u64 = m.tokens[token + 1].kind === P_QUESTION ? token + 2 : token + 1;
+    if (m.tokens[token].kind === K_NAME && m.tokens[after].kind === P_COLON && plain(m, m.tokens[token].value) === word && (before === P_LBRACE || before === P_SEMICOLON || before === KW_READONLY)) {
       return true;
     }
   }
@@ -782,7 +801,13 @@ function mendTry(ref m: Compiler, call: Node): void {
   } else { // what comes after the call takes its value
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
     const after: u64 = m.tokens[last + 1].kind; // outside of the chain, null no longer ends it
-    const close: string = !isChained(m, first, last) ? ")" : after === P_DOT ? ")?" : after === P_LBRACKET ? ")?." : ")";
+    const chained: boolean = isChained(m, first, last);
+    if (chained && after === P_LPAREN) {
+      m.repairAt = 0;
+      m.repairRemove = 0;
+      return; // nothing calls what may be null
+    }
+    const close: string = !chained ? ")" : after === P_DOT ? ")?" : after === P_LBRACKET ? ")?." : ")";
     mend(ref m, [piece("(try ", 0), { text: "", name: 0, first, last }, piece(close, 0)], 0);
   }
   noteOn(ref m, m.tryErrors !== null ? NOTE_CATCH : f.hasThrows ? "" : NOTE_CALLERS);

@@ -1,5 +1,5 @@
 # Enganos com a biblioteca std, no formato de mistakes.txt. Aqueles foram escritos antes de existirem as correções;
-# estes, junto com a de `import` ou depois. No fim, os que não são de std e que mutate.ts encontrou.
+# estes, junto com a de `import` ou depois. No fim, os que não são de std e que mutate.ts encontrou, e o que só TypeScript tem.
 === T0201 review função de std sem import
 ‹¦import { joinPath } from "std/path";
 ›export function main(): void uses io.out { print(§joinPath("a", "b")); }
@@ -95,6 +95,47 @@ function f(): boolean {
 §}
 export function main(): void uses io.out { print(f()); }
 --- true
+=== T0102 fix == no lugar de ===
+export function main(): void uses io.out {
+  const a: u32 = 5;
+  if (a §‹==¦===› 5) { print("sim"); }
+}
+--- sim
+=== T0102 fix != no lugar de !==
+export function main(): void uses io.out {
+  const a: string | null = null;
+  print(a §‹!=¦!==› null);
+}
+--- false
+=== T0102 review var no lugar de let
+export function main(): void uses io.out {
+  §‹var¦let› a: u32 = 5;
+  a += 1;
+  print(a);
+}
+--- 6
+=== T0102 review var em um for
+export function main(): void uses io.out {
+  for (§‹var¦let› i: u32 = 0; i < 2; i++) { print(i); }
+}
+--- 0
+1
+=== T0102 review var fora de uma função
+§‹var¦const› LIMIT: u32 = 10;
+export function main(): void uses io.out { print(LIMIT); }
+--- 10
+=== T0201 review undefined no lugar de null
+export function main(): void uses io.out {
+  const a: string | null = §‹undefined¦null›;
+  print(a === null);
+}
+--- true
+=== T0102 review undefined em um tipo
+export function main(): void uses io.out {
+  const a: string | §‹undefined¦null› = null;
+  print(a === null);
+}
+--- true
 === T0503 review try antes de ( pode ter perdido o nome da função
 function same(a: u32): u32 { return a; }
 export function main(): void uses io.out { print(§‹try ¦›(same(2))); }
@@ -103,3 +144,32 @@ export function main(): void uses io.out { print(§‹try ¦›(same(2))); }
 function add(ref list: u32[]): void { list.push(1); }
 export function main(): void uses io.out { const a: u32[] = []; add(§‹(a)¦ref a›); print(a.length); }
 --- 1
+=== T0102 fix duas comparações na mesma instrução
+export function main(): void uses io.out {
+  const a: u32 = 5;
+  const b = "x";
+  print(a §‹==¦===› 5 && b === "x");
+}
+--- true
+=== T0102 review ; onde pode faltar um . antes de um campo que pode faltar
+interface Item { size: u32; note?: u32; }
+function pick(list: Item[]): Item { return list[0]; }
+export function main(): void uses io.out {
+  let note: u32 = 1;
+  const list: Item[] = [{ size: 1 }];
+  pick(list)‹¦;›
+    §note = 5;
+  print(`${note} ${list[0].note ?? 0}`);
+}
+--- 5 0
+=== T0509 review default vazio com um comentário dentro
+type Side = "left" | "right";
+function name(side: Side): string {
+  switch (side) {
+    case "left": return "l";
+    case "right": return "r";
+    ‹§default: { /* não acontece */ break; }¦›
+  }
+}
+export function main(): void uses io.out { print(name("right")); }
+--- r

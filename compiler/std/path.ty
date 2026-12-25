@@ -45,19 +45,21 @@ export function extensionOf(p: string): string {
 }
 
 // The same path without ".", without repeated / and with each ".." applied to the part before it,
-// as text. A link in the disk can make them lead to different places.
+// as text. A link in the disk can make them lead to different places. After //, the first two names stay
+// as they are, and so does a ".." right after them: on Windows, they are the root, as in //server/folder.
 export function normalizePath(p: string): string {
   const root = rootOf(p);
+  const fixed: usize = root === 2 ? 2 : 0;
   const parts: string[] = [];
   for (const part of p.slice(root).split("/")) {
-    if (part === "" || part === ".") {
+    if (part === "" || (part === "." && parts.length >= fixed)) {
       continue;
     }
-    if (part !== "..") {
+    if (part !== ".." || parts.length < fixed) {
       parts.push(part);
-    } else if (parts.length !== 0 && parts[parts.length - 1] !== "..") {
+    } else if (parts.length > fixed && parts[parts.length - 1] !== "..") {
       parts.pop();
-    } else if (root === 0) {
+    } else if (root === 0 || root === 2) {
       parts.push(part);
     }
   }
@@ -70,10 +72,11 @@ export function fromSystemPath(text: string): string {
   return #windows() ? text.replaceAll("\\", "/") : text;
 }
 
-// The length of the / or C:/ that starts a whole path, or 0.
+// The length of the /, C:/ or // that starts a whole path, or 0. //server/folder is in another computer
+// on Windows, and on Linux it is /server/folder.
 function rootOf(p: string): usize {
   if (p.length !== 0 && p[0] === SLASH) {
-    return 1;
+    return p.startsWith("//") && !p.startsWith("///") ? 2 : 1;
   }
   if (p.length < 3 || p[1] !== 58 || p[2] !== SLASH) {
     return 0;

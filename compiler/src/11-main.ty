@@ -694,7 +694,7 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
     insert = `(${pieceOf(s, m.arguments[2], remove)})`;
   } else if (repair === REPAIR_MEND) {
     const mended = m.mend!;
-    review = mended.review || (mended.called !== 0 && hasValue(m, mended.called));
+    review = mended.review || m.weak.has(at) || (mended.called !== 0 && hasValue(m, mended.called));
     note = mended.note;
     const near = mended.near;
     if (near !== null) {
@@ -735,6 +735,7 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
   } else if (repair === REPAIR_WRAP) {
     const names = namesOf(m, s, m.repairFunction!);
     insert = `${names} => ${writtenAs(m, s, m.repairName)}${names}`;
+    insert = m.tokens[tokenAt(m, at) - 1].kind === P_COALESCE ? `(${insert})` : insert;
   } else if (repair === REPAIR_NAME) {
     insert = `ref ${writtenAs(m, s, m.arguments[0])}`;
     review = true; // the name of a function can be missing before the parentheses
@@ -745,7 +746,12 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
     while (s[from + remove] <= 32) {
       remove++;
     }
-  } else if (repair !== REPAIR_REMOVE) {
+  } else if (repair === REPAIR_REMOVE) { // only a comment can have a / there
+    const from: u64 = m.tokens[tokenAt(m, at)].pos;
+    for (let i: u64 = 0; i < remove; i++) {
+      review = review || s[from + i] === 47;
+    }
+  } else {
     insert = "ref ";
   }
   return insert.length > usize(MAX_MESSAGE) * 2 ? null : { at, remove, insert, review, note };
@@ -1272,7 +1278,7 @@ function existsProject(): boolean {
 }
 
 function usage(): void uses io.err {
-  writeError("types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes view  file.ty\ntypes guide [module]\nWithout a file, they use the project of the current folder, which has a types.json.\n");
+  writeError("types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes guide [module]\nWithout a file, they use the project of the current folder, which has a types.json.\n");
 }
 
 function fileError(what: string, path: ref readonly u8[]): void uses io.err {
@@ -2239,7 +2245,7 @@ function start(): u64 throws OutOfMemory uses os.args, io.out, io.err, fs.read, 
     }
     return try test(command);
   }
-  if (a.length > 0 && (argumentIs(a, 0, "format") || argumentIs(a, 0, "pack") || argumentIs(a, 0, "view"))) {
+  if (a.length > 0 && (argumentIs(a, 0, "format") || argumentIs(a, 0, "pack"))) {
     const command = readStyleCommand(a);
     if (command.isWrong || (command.paths.length === 0 && !existsProject())) {
       usage();

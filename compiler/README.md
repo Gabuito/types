@@ -58,7 +58,7 @@ O compilador ainda não é dividido em módulos: `build.sh` junta os arquivos de
 | `06-flow.ty` | Posse de memória, empréstimos, caminhos sem `return`, `try` e `catch` |
 | `07-encode.ty`, `08-generate.ty`, `08-managed.ty`, `09-raw.ty` | Geração das instruções; `08-managed.ty` cuida de texto, objetos e vetores |
 | `10-image.ty` | Formatos ELF e PE |
-| `11-format.ty` | `types format`, `pack` e `view`: o único estilo |
+| `11-format.ty` | `types format` e `types pack`: o único estilo |
 | `11-guide.ty` | `types guide`: `guide.md` e o que cada módulo de `std` exporta, tirado do próprio texto dele |
 | `11-load.ty` | Os arquivos do programa, a partir do principal |
 | `11-main.ty` | Comando, arquivos e mensagens de erro |

@@ -339,6 +339,7 @@ class Generator {
   unions: (Type & { k: "union" })[] = [];
   boxes = new Map<string, Record>();
   errors: Record[] = [];
+  tables: { name: string; type: Type & { k: "array" } }[] = []; // constantes globais
   literals = 0; // literais de função em volta
   size = 0; // instruções
 
@@ -621,7 +622,42 @@ class Generator {
     const inner = this.make(type, depth, typed, mutable);
     return /^[\w.]*$/.test(inner.ty) || /^[\w]+\([^()]*\)$/.test(inner.ty) || typed ? inner : { ...inner, ty: `(${inner.ty})` };
   }
+  // Um elemento de uma constante global, ou uma cópia dela.
+  table(type: Type): Expr | null {
+    const { name, type: whole } = this.pick(this.tables);
+    let base: Expr = { ty: name, js: name, fails: "" };
+    let at: Type & { k: "array" } = whole;
+    if (at.of.k === "array" && !same(at, type)) {
+      base = this.member(base, at, at.of);
+      at = at.of;
+    }
+    if (same(at.of, type)) return this.member(base, at, type);
+    if (!same(at, type) || at.of.k === "array") return null; // as linhas de uma tabela não podem mudar
+    const [a, b] = [this.below(4), this.below(9)];
+    return { ty: this.method(base.ty, `slice(${a}, ${b})`), js: `H.slice(${base.js}, ${a}n, ${b}n)`, fails: base.fails };
+  }
+  addTable() {
+    const of = this.chance(20) ? this.pick(this.texts) : this.chance(30) ? STRING : this.scalar();
+    const line = () => Array.from({ length: this.below(6) }, () => this.literal(of, true));
+    const name = this.name("K");
+    const list = (items: Expr[], part: "ty" | "js") => `[${items.map((e) => e[part]).join(", ")}${part === "ty" && items.length && this.chance(20) ? "," : ""}]`;
+    if (this.chance(70)) {
+      const items = line();
+      this.ty.push(`const ${name}: readonly ${named(of)}[] = ${list(items, "ty")};`);
+      this.js.push(`const ${name} = ${list(items, "js")};`);
+      this.tables.push({ name, type: { k: "array", of } });
+    } else {
+      const rows = Array.from({ length: this.below(4) }, line);
+      this.ty.push(`const ${name}: readonly (readonly ${named(of)}[])[] = [${rows.map((row) => list(row, "ty")).join(", ")}];`);
+      this.js.push(`const ${name} = [${rows.map((row) => list(row, "js")).join(", ")}];`);
+      this.tables.push({ name, type: { k: "array", of: { k: "array", of } } });
+    }
+  }
   make(type: Type, depth: number, typed: boolean, mutable: boolean): Expr {
+    if (depth > 0 && this.tables.length && this.chance(8)) {
+      const found = this.table(type);
+      if (found) return found;
+    }
     if (this.chance(depth <= 0 ? 70 : 25)) {
       const found = this.place(type, mutable, depth);
       if (found) return found;
@@ -855,7 +891,10 @@ class Generator {
     const type = this.chance(35) ? STRING : this.chance(75) ? int(this.pick(ints)) : F64;
     const op = this.pick(["===", "!==", "<", "<=", ">", ">="]);
     const [a, b] = [this.expr(type, depth - 1, false), this.expr(type, depth - 1, false)];
-    return { ty: `${a.ty} ${op} ${b.ty}`, js: `(${a.js} ${op} ${b.js})`, fails: join2(a, b) };
+    // Antes de outro argumento, a < b, c > (d) seria a chamada a<b, c>(d), que a linguagem recusa.
+    const isType = op === "<" && /^("(\\.|[^"\\])*"|[\w.]+)$/.test(b.ty);
+    const ty = `${a.ty} ${op} ${b.ty}`;
+    return { ty: isType ? `(${ty})` : ty, js: `(${a.js} ${op} ${b.js})`, fails: join2(a, b) };
   }
   string(depth: number): Expr {
     const roll = this.below(100);
@@ -1380,6 +1419,13 @@ class Generator {
     this.indent = 1;
     for (let n = (main ? 10 : 3) + this.below(main ? 15 : 9); n > 0; n--) this.statement(2);
     for (const v of this.scope) if (this.chance(main ? 70 : 20)) this.put(`print(${this.shower(v.type)}(${v.name}, 4));`, `H.print(show(${v.name}, 4), true);`);
+    if (main) for (const { name, type } of this.tables) {
+      const [row, item] = [this.name("v"), this.name("v")];
+      const nested = type.of.k === "array";
+      const shown = this.shower(nested ? (type.of as { of: Type }).of : type.of);
+      this.put(`for (const ${row} of ${name}) { ${nested ? `for (const ${item} of ${row}) { write(${shown}(${item}, 2)); }` : `write(${shown}(${row}, 2));`} }`,
+        `for (const ${row} of ${name}) { ${nested ? `for (const ${item} of ${row}) { H.print(show(${item}, 2), false); }` : `H.print(show(${row}, 2), false);`} }`);
+    }
     if (f.result) {
       const value = this.expr(f.result, 3, true);
       this.put(`return ${value.ty};`, `return ${value.js};`);
@@ -1412,6 +1458,7 @@ class Generator {
     }
     for (const texts of this.texts) this.ty.push(`type ${texts.name} = ${texts.texts.map((t) => `"${t}"`).join(" | ")};`);
     for (const union of this.unions) this.ty.push(`type ${union.name} = ${union.cases.map((c) => c.name).join(" | ")};`);
+    for (let n = this.below(4); n > 0; n--) this.addTable();
     this.ty.push("interface Box<T> { value: T; more: T[]; }");
     this.ty.push("function same<T extends Nullable>(x: T): T { return x; }");
     this.ty.push("function maybe<T>(x: T): T | null { return x; }");

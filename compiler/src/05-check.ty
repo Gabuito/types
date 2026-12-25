@@ -74,9 +74,9 @@ function hostError(ref m: Compiler, name: u64): void throws Limit {
 
 // After the parser: numbers the errors that this program can meet.
 function numberHostErrors(ref m: Compiler): void throws Limit {
-  for (let token: u64 = m.first; m.tokens[token].kind !== K_END; token += 1) {
-    if (m.tokens[token].kind === K_NAME) {
-      const name: u64 = m.tokens[token].value;
+  for (let token: u64 = m.first; token < m.last; token += 1) {
+    if (m.tokens[token].kind === K_NAME && !isFieldName(m, token)) {
+      const name: u64 = wordAt(m, token);
       if (name === W_WRITE_FILE || name === W_SEND_OUTPUT || name === W_WRITE_FAILED || name === W_WRITE_TEXT) {
         try numberHostError(ref m, W_WRITE_FAILED);
       } else if (name === W_RUN_PROGRAM || name === W_RUN_FAILED) {
@@ -94,6 +94,13 @@ function numberHostErrors(ref m: Compiler): void throws Limit {
   hostThrows(ref m, W_SEND_OUTPUT, written);
   const run: u64 = globalSymbol(m, W_RUN_FAILED)!.error;
   hostThrows(ref m, W_RUN_PROGRAM, run);
+}
+
+// a.name, or the name: before a type or a value, which means nothing outside of what declares it.
+function isFieldName(m: Compiler, token: u64): boolean {
+  const before: u64 = token === m.first ? 0 : m.tokens[token - 1].kind;
+  return before === P_DOT || (m.tokens[token + 1].kind === P_COLON
+    && (before === P_LBRACE || before === P_LPAREN || before === P_COMMA || before === P_SEMICOLON || before === KW_READONLY));
 }
 
 // The errors of checked, which are those that the program declares with the same names.
@@ -133,15 +140,39 @@ function hostThrows(ref m: Compiler, name: u64, error: u64): void {
 
 // ---------------------------------------------------------------- program
 
+// Numbers, texts and arrays of them that nothing can alter.
+function isConstantType(m: Compiler, type: u64): boolean {
+  if (isLinear(type) || isNullable(type)) {
+    return false;
+  }
+  return !isManaged(type) || isLiterals(m, type)
+    || (isArray(m, type) && typeRecord(m, type).isReadonly && isConstantType(m, elementOf(m, type)));
+}
+
+function checkConstant(ref m: Compiler, ref n: Node, type: u64): void throws Rejected | Limit {
+  if (n.kind !== E_ARRAY || !isArray(m, type)) {
+    try checkAs(ref m, ref n, type);
+    return;
+  }
+  n.type = type;
+  const element: u64 = elementOf(m, type);
+  for (let part: Node | null = n.first; part !== null; part = part.next) {
+    const value = part.first!;
+    try checkConstant(ref m, ref value, element);
+  }
+}
+
 function checkProgram(ref m: Compiler): void throws Rejected | Limit {
   for (let constant: Symbol | null = m.constants; constant !== null; constant = constant.next) {
     const literal = constant.node!;
     const type: u64 = constant.type;
-    if (type >= TY_OWN || isNullable(type)) {
+    if (!isConstantType(m, type)) {
       const at: u64 = literal.at;
-      try reject(ref m, 302, at, "a global constant cannot be %1t", type, 0, 0);
+      const changes: boolean = !isLinear(type) && isArray(m, type) && !typeRecord(m, type).isReadonly;
+      try reject(ref m, 302, at, changes ? "a global constant cannot be %1t, which can be altered: write `readonly` before it"
+        : "a global constant cannot be %1t", type, 0, 0);
     }
-    try checkAs(ref m, ref literal, type);
+    try checkConstant(ref m, ref literal, type);
   }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     try numberPassing(ref m, f);
@@ -157,13 +188,13 @@ function checkProgram(ref m: Compiler): void throws Rejected | Limit {
   m.complete = 1;
   try checkMain(ref m);
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    if (f.template !== null) {
-      try readInstance(ref m, ref f);
+    if (!namesSame(m, f)) {
+      try checkBody(ref m, ref f);
     }
-    if (!f.isRaw && f.kind === 0 && f.body !== null) {
-      m.managed = false;
-      try checkFunction(ref m, ref f);
-      f.managed = m.managed;
+  }
+  if (m.sameErrors) {
+    for (let f: Func | null = m.functions; f !== null; f = f.next) {
+      try checkLater(ref m, ref f);
     }
   }
   while (raiseEffects(ref m)) {
@@ -190,6 +221,22 @@ function checkProgram(ref m: Compiler): void throws Rejected | Limit {
   }
 }
 
+function checkBody(ref m: Compiler, ref f: Func): void throws Rejected | Limit {
+  if (f.checked) {
+    return;
+  }
+  f.checked = true;
+  if (f.template !== null) {
+    try readInstance(ref m, ref f);
+  }
+  if (!f.isRaw && f.kind === 0 && f.body !== null) {
+    m.managed = false;
+    try checkFunction(ref m, ref f);
+    f.managed = m.managed;
+  }
+  f.finished = true;
+}
+
 // One step of finding the functions of the library that the program reaches. False when nothing
 // changed.
 function reach(ref m: Compiler): boolean {
@@ -209,16 +256,47 @@ function reach(ref m: Compiler): boolean {
 }
 
 function checkMain(ref m: Compiler): void throws Rejected {
+  if (m.modules.length > 1) {
+    for (let f: Func | null = m.functions; f !== null; f = f.next) { // of the other files, to run by themselves
+      if (f.name !== W_MAIN && plain(m, f.name) === W_MAIN) {
+        try checkStart(ref m, f);
+      }
+    }
+  }
   const symbol = globalSymbol(m, W_MAIN);
   if (symbol === null || symbol.kind !== SY_FUNCTION) {
-    try reject(ref m, 307, (1 << 32) | 1, "the program has no function `main`", 0, 0, 0);
+    try reject(ref m, 307, FILE_START, "the program has no function `main`", 0, 0, 0);
   }
   const f = symbol!.func!;
   m.main = f;
+  try checkStart(ref m, f);
+  if (m.allowedAt !== 0) {
+    try checkAllowed(ref m, f);
+  }
+}
+
+// The rules of a function main.
+function checkStart(ref m: Compiler, f: Func): void throws Rejected {
   const result: u64 = f.result;
   if (!f.isExport || f.isRaw || f.count !== 0 || f.hasThrows
     || (result !== TY_VOID && result !== TY_EXIT)) {
     try rejectFunction(ref m, 307, f, "%1n must be `export function`, without parameters or `throws`, and return `void` or exit codes");
+  }
+}
+
+// What main uses must be in types.json. It declares all that the program does.
+function checkAllowed(ref m: Compiler, f: Func): void throws Rejected {
+  let listed: boolean = false;
+  for (let token: u64 = f.last; token < f.token; token += 1) {
+    if (listed && m.tokens[token].kind === P_DOT) {
+      const effect: u64 = effectOf(wordAt(m, token - 1), m.tokens[token + 1].value);
+      if ((effect & m.allowedEffects) === 0) {
+        m.relatedAt = m.allowedAt;
+        m.related = RELATED_EFFECTS;
+        try reject(ref m, 602, m.tokens[token - 1].at, "`effects` in `types.json` does not have %1u", effect, 0, 0);
+      }
+    }
+    listed = listed || m.tokens[token].kind === KW_USES;
   }
 }
 
@@ -342,11 +420,29 @@ function checkSignature(ref m: Compiler, ref f: Func): void throws Rejected {
   for (let name: Node | null = f.thrown; name !== null; name = name.next) {
     errors = errors | 1 << try errorOf(ref m, name);
   }
+  if (sameName(m, errors, errors) !== 0) {
+    try checkListed(ref m, f);
+  }
   f.throwsDeclared = errors;
   f.throwsMask = errors;
   f.usesDeclared = f.usesDeclared | (f.effects !== null ? USES_PASSED : 0);
   f.usesMask = f.usesDeclared;
   f.passes = passingBits(m, f.errors) | passingBits(m, f.effects);
+}
+
+// Two of the names after throws are of different errors with the same name. The list is from the
+// last to the first.
+function checkListed(ref m: Compiler, f: Func): void throws Rejected {
+  const names: Node[] = [];
+  for (let name: Node | null = f.thrown; name !== null; name = name.next) {
+    names.push(name);
+  }
+  let errors: u64 = 0;
+  for (const name of names.reverse()) {
+    const error: u64 = 1 << try errorOf(ref m, name);
+    try checkSame(ref m, errors, error, name.at);
+    errors = errors | error;
+  }
 }
 
 // The number of the error with this name, or 0.
@@ -367,8 +463,8 @@ function errorNumber(m: Compiler, name: u64): u64 {
 
 // The number of the error named by a node.
 function errorOf(ref m: Compiler, node: Node): u64 throws Rejected {
-  const name: u64 = node.value;
-  const error: u64 = errorNumber(m, name);
+  const known: u64 = errorNumber(m, node.value);
+  const error: u64 = known !== 0 ? known : errorNumber(m, wordAt(m, tokenAt(m, node.at)));
   if (error === 0) {
     try rejectNode(ref m, 201, node, "there is no error %1n", 0, 0);
   }
@@ -382,6 +478,7 @@ function checkFunction(ref m: Compiler, ref f: Func): void throws Rejected | Lim
   f.symbols = f.params;
   m.weight = 1;
   m.inTry = 0;
+  m.block = 0;
   m.inChecked = false;
   m.inLoop = 0;
   m.inSwitch = 0;
@@ -439,6 +536,7 @@ function throwsHere(ref m: Compiler, errors: u64): void {
   if (m.inTry === 0 && !f.hasThrows) {
     f.throwsMask = f.throwsMask | errors;
   }
+  m.blockThrown = m.blockThrown | errors;
 }
 
 function usesHere(ref m: Compiler, effect: u64): void {
@@ -862,6 +960,11 @@ function checkTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const outer = m.thrown;
   const thrown = try newLocal(ref m, 0, TY_VOID);
   m.thrown = thrown;
+  const outerBlock: u64 = m.block;
+  const outerThrown: u64 = m.blockThrown;
+  m.blockCount += 1;
+  m.block = m.blockCount;
+  m.blockThrown = 0;
   const block = n.first!;
   const alive: boolean = m.alive;
   let facts: Facts | null = m.facts;
@@ -876,18 +979,23 @@ function checkTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   m.breakFacts = join;
   m.inTry -= 1;
   m.thrown = outer;
+  const inside: u64 = m.block;
+  const thrownInside: u64 = m.blockThrown;
+  m.block = outerBlock;
+  m.blockThrown = outerThrown;
   m.inSwitch += 1;
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
     for (let label: Node | null = clause.first; label !== null; label = label.next) {
       // the text of the label is the name of an error
       const pos: u64 = label.value;
       const length: u64 = label.extra;
-      const name: u64 = label.note;
-      const error: u64 = errorNumber(m, name);
+      const text: u64 = label.note;
+      const error: u64 = errorOfBlock(ref m, text, inside, thrownInside);
+      const name: u64 = error === 0 ? text : m.errorNames[error];
       if (error === 0) {
         const at: u64 = label.at;
         const known = globalSymbol(m, name); // a predefined error that this program never meets
-        const isError: boolean = known !== null && known.kind === SY_ERROR;
+        const isError: boolean = known !== null ? known.kind === SY_ERROR : name >= W_OVERFLOW && name <= W_OUT_OF_RANGE;
         try reject(ref m, 505, at, isError ? "nothing in this `try` throws %1s"
           : "there is no error %1s", pos, length, 0);
       }
@@ -1157,10 +1265,23 @@ function isWrappable(m: Compiler, n: Node, found: u64, expected: u64): boolean {
   return true;
 }
 
-// Some token after the declaration of this parameter seems to assign to it.
+// Some token after the declaration of this parameter, until the end of its function, seems to
+// assign to it.
 function isAssigned(m: Compiler, parameter: Symbol): boolean {
+  let depth: u64 = 2; // in the list of parameters. Outside of it, 1
   for (let token: u64 = parameter.token + 1; m.tokens[token].kind !== K_END; token += 1) {
     const before: u64 = m.tokens[token - 1].kind;
+    const kind: u64 = m.tokens[token].kind;
+    if (kind === P_LPAREN || kind === P_LBRACE || kind === P_LBRACKET) {
+      depth++;
+    } else if (kind === P_RPAREN || kind === P_RBRACE || kind === P_RBRACKET) {
+      depth--;
+      if (depth === 0 || (depth === 1 && kind === P_RBRACE)) {
+        return false;
+      }
+    } else if (kind === P_SEMICOLON && depth === 1) {
+      return false;
+    }
     if (m.tokens[token].kind === K_NAME && m.tokens[token].value === parameter.name && before !== KW_LET && before !== KW_CONST
       && before !== P_DOT) {
       let after: u64 = token + 1;
@@ -1309,6 +1430,9 @@ function typeOf(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected 
   const kind: u64 = n.kind;
   const a = n.first;
   const b = n.second;
+  if (kind === E_NAME || kind === E_CALL) {
+    n.value = valueName(m, n);
+  }
   if (kind === E_NAME) {
     const symbol = n.value === 0 ? null : find(m, n.value);
     if ((symbol !== null && symbol.kind === SY_FUNCTION) || (symbol === null && isValueName(n.value))) {
@@ -1539,7 +1663,7 @@ function commonType(ref m: Compiler, n: Node, a: u64, b: u64): u64 throws Reject
     const x: u64 = withoutNull(a);
     const y: u64 = withoutNull(b);
     if (isFunctional(m, x) && isFunctional(m, y) && sameShape(m, functionOf(m, x)!, functionOf(m, y)!)) {
-      return try joinedType(ref m, x, y) | (a | b) & TY_NULL;
+      return try joinedType(ref m, x, y, n.kind === E_CHOOSE ? firstToken(m, n.third!)!.at : n.at) | (a | b) & TY_NULL;
     }
   }
   const at: u64 = n.at;
@@ -1702,6 +1826,12 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
   }
   if (kind === SY_CONST) { // replaced by its literal
     const literal = symbol!.node!;
+    if (literal.kind === E_ARRAY) {
+      n.kind = E_TABLE;
+      n.target = symbol;
+      m.managed = true;
+      return literal.type;
+    }
     n.kind = literal.kind;
     n.value = literal.value;
     n.extra = literal.extra;
@@ -2037,7 +2167,7 @@ function mayNotFit(from: u64, to: u64): boolean {
 function settleConversion(ref m: Compiler, ref call: Node): void {
   const name: u64 = call.value;
   const type: u64 = call.note;
-  if (type === 0 || name < W_MAIN || name === W_PARSE) {
+  if (type === 0 || name < W_MAIN || callsParse(m, call)) {
     return;
   }
   const symbol = find(m, name);
@@ -2071,7 +2201,7 @@ function checkConversion(ref m: Compiler, ref call: Node): u64 throws Rejected |
 function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rejected | Limit {
   const name: u64 = call.value; // before it is replaced
   const asked: u64 = call.note;
-  if (asked !== 0 && name !== W_PARSE && !isLinear(asked)) { // a type parameter: only the parser fills this in
+  if (asked !== 0 && !callsParse(m, call) && !isLinear(asked)) { // a type parameter: only the parser fills this in
     return try checkGenericConversion(ref m, call, asked);
   }
   if (name === L_HASH) {
@@ -2093,6 +2223,9 @@ function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws
   }
   const symbol = known !== 0 ? globalSymbol(m, known) : find(m, name); // a variable can hide a function
   if (symbol === null) {
+    if (name === W_IMPORT || name === W_REQUIRE) {
+      try reject(ref m, 102, call.at, "there is no `%1m(...)`: write `import { a } from \"./b.ty\";` before the declarations", name, 0, 0);
+    }
     try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);
   }
   if (symbol!.caught) {

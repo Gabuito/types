@@ -1038,3 +1038,6 @@ function gl(ref p: P[]): void { p.pop(); }
 function f(p: P, l: P[], t: N): void { const q: P[] = []; (l.length > 1 ? q : q).push(p); §q[0].age = 1; }
 --- `q` holds what comes from a parameter without `ref`, which can only be read
 --- 9:87 `p` is stored here
+=== T0302 print de f64 usado como número
+function f(x: f64): void { const v: f64 = print(x) §/ 3.0; }
+--- found `void` and a number, expected the same type on both sides

@@ -48,6 +48,7 @@ field D_INBUF,     0x908, 8            ; input read before it was asked for: a u
 field D_INPOS,     0x910, 8            ; what was used of it,
 field D_INEND,     0x918, 8            ; and what there is
 field D_PIPE,      0x920, 8            ; Linux: what SIGPIPE did when the program started
+field D_FAILURE,   0x928, 8            ; Windows: GetLastError after the last #call
 field D_SECRET,    0x940, 4*8          ; 4 q: see hash.inc
 field D_THROWN,    0x960, 8            ; the fields of the error on its way to a catch: see 05-errors.ty
 field D_AHEAD,     0x970, OBJ_DATA + 1 ; the array of D_INBUF when one byte is enough
@@ -60,16 +61,19 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
 %define IAT_AT       0x040      ; addresses, which the system fills in: for each library, those of
                                 ; the functions that the program uses, in the order below, and a 0.
                                 ; Then the same list again, for names, and the names
-%define IMPORTS_SIZE 0x600
-%define C_MARK       0x600      ; q: PE_MARK
-%define C_MAIN       0x608      ; q: offset of the user's main from the start of text
-%define C_FILE       0x610      ; q: offset of the source file name (string object) from text
-%define C_DEBUG      0x618      ; q: 1 = built with --debug-alloc
-%define C_NEEDSSE42  0x620      ; q: 1 = the program declares cpu.sse42
-%define C_HEAP       0x628      ; q: offset of the managed part of the runtime, 0 = not in use
-%define C_IMPORTS    0x630      ; q: bit i = the function I_... = i is imported
-%define C_POWERS     0x638      ; q: offset from text of the powers of ten, if they are there
-%define C_FIXED      0x640      ; from here on, the same in every program
+%define IMPORTS_SIZE 0x800
+%define C_MARK       0x800      ; q: PE_MARK
+%define C_MAIN       0x808      ; q: offset of the user's main from the start of text
+%define C_FILE       0x810      ; q: offset of the source file name (string object) from text
+%define C_DEBUG      0x818      ; q: 1 = built with --debug-alloc
+%define C_NEEDSSE42  0x820      ; q: 1 = the program declares cpu.sse42
+%define C_HEAP       0x828      ; q: offset of the managed part of the runtime, 0 = not in use
+%define C_IMPORTS    0x830      ; q: bit i = the function I_... = i is imported
+%define C_POWERS     0x838      ; q: offset from text of the powers of ten, if they are there
+%define C_MOVING     0x840      ; q: offset from text of the list of the addresses that are in the constants
+                                ; of the program, for the loader of host.inc: how many, and the
+                                ; offset of each. 0 = none
+%define C_FIXED      0x848      ; from here on, the same in every program
 
 ; The plan: double words.
 %define PLAN_TEXT    0x00       ; size of the runtime
@@ -90,11 +94,12 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
 %define PART_ENV     3          ; environment variables, for --debug-alloc
 %define PART_MANAGED 4
 %define PART_HASH    5          ; keys of Map and Set
-%define PART_HOST    6          ; table of the host functions, and those that write
-%define PART_ARGS    7
-%define PART_FILES   8
-%define PART_RUN     9          ; needs FILES and MEMORY
-%define PARTS        10
+%define PART_SYSTEM  6          ; what the library and the compiler use to ask the system for something
+%define PART_HOST    7          ; table of the host functions, and those that write
+%define PART_ARGS    8
+%define PART_FILES   9
+%define PART_RUN     10         ; needs FILES and MEMORY
+%define PARTS        11
 
 ; --- functions of Windows, by number ---
 %define I_ExitProcess       0
@@ -132,9 +137,14 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
 %define I_SetAttribute      32
 %define I_TlsAlloc          33
 %define I_TlsSetValue       34
-%define I_KERNEL           35      ; those before are from kernel32.dll, and those from here on from
-%define I_GenRandom        35      ; bcrypt.dll
-%define I_COUNT            36
+%define I_FinalPath         35
+%define I_FindFirst         36
+%define I_FindNext          37
+%define I_FindClose         38
+%define I_FileInfo          39
+%define I_KERNEL            40     ; those before are from kernel32.dll, and those from here on from
+%define I_GenRandom         40      ; bcrypt.dll
+%define I_COUNT             41
 ; Where the address of each is in a program that imports them all.
 %define SLOT(i) (IAT_AT + 8*((i) + ((i) >= I_KERNEL)))
 
@@ -161,7 +171,7 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
 %define HOST_ENTRIES  7
 ; the entries of managed.inc
 %define MANAGED_CODE       15
-%define MANAGED_FUNCTIONS  28
+%define MANAGED_FUNCTIONS  35
 
 ; --- kinds of defect: D0001 is kind 1 ---
 %define DEF_BOUNDS   1
@@ -203,4 +213,4 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
 %define PE_TEXT_AT  (PE_SECTIONS + 2*40)  ; header of .text
 %define PE_RDATA_AT (PE_SECTIONS + 3*40)
 %define PE_LAST_AT  (PE_SECTIONS + 4*40)  ; room for one more: the resources of the compiler
-%define PE_MARK     0x0200305345505954  ; "TYPES0", 0, 2: this layout, for the loader of host.inc
+%define PE_MARK     0x0300305345505954  ; "TYPES0", 0, 3: this layout, for the loader of host.inc

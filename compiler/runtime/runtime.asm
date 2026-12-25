@@ -47,8 +47,8 @@ consts:
         dd      0
 %endif
         dd      part_base - blob, part_memory - blob, part_input - blob, part_env - blob
-        dd      part_managed - blob, part_hash - blob, part_host - blob, part_args - blob
-        dd      part_files - blob, part_run - blob
+        dd      part_managed - blob, part_hash - blob, part_system - blob, part_host - blob
+        dd      part_args - blob, part_files - blob, part_run - blob
 %if ($ - consts) != PLAN_PARTS + PARTS*4
   %error "the plan does not match layout.inc"
 %endif
@@ -219,10 +219,13 @@ output_failed:
 .quit:  mov     ebx, EXIT_OUTPUT
         jmp     quit
 
-; defect: the program has a bug. Reports it and ends the process.
+; defect: the program has a bug. Reports it and ends the process. al = its kind, the rest of eax =
+; the number of the file, whose names come one after the other, edx = line, ecx = column
 defect:
         and     rsp, -16
-        mov     ebx, eax
+        movzx   ebx, al
+        shr     eax, 8
+        mov     r14d, eax
         mov     r12d, edx
         mov     r13d, ecx
         call    send                    ; a failure here does not hide the defect
@@ -242,7 +245,13 @@ defect:
         call    err_z
         lea     rsi, [blob]
         add     rsi, [C(C_FILE)]
-        mov     rdx, [rsi+OBJ_LEN]
+.file:  mov     rdx, [rsi+OBJ_LEN]
+        dec     r14d
+        js      .path
+        lea     rsi, [rsi+rdx+OBJ_DATA+15]
+        and     rsi, -16
+        jmp     .file
+.path:
         add     rsi, OBJ_DATA
         mov     edi, 2
         call    os_write
@@ -481,6 +490,8 @@ u64_digits:
 %include "managed.inc"
         PART    hash
 %include "hash.inc"
+        PART    system
+%include "system.inc"
         PART    host
 %include "host.inc"
 text_end:

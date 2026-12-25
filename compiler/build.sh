@@ -50,13 +50,13 @@ done
 
 # The path of the source is part of a binary, so it must be the same everywhere.
 cd "$out/stages/linux"
-"$previous" build types.ty -o ../stage1
-../stage1 build types.ty -o ../stage2
-../stage2 build types.ty -o ../stage3
+"$previous" build types.ty --internal -o ../stage1
+../stage1 build types.ty --internal -o ../stage2
+../stage2 build types.ty --internal -o ../stage3
 cmp ../stage2 ../stage3 || { echo "the compiler does not reproduce itself" >&2; exit 1; }
 cp ../stage3 "$out/linux-x64/types"
 cd ../windows
-../stage3 build types.ty --target windows-x64 -o ../types.exe
+../stage3 build types.ty --internal --target windows-x64 -o ../types.exe
 
 # The name and the version of the compiler, which Windows shows. The numbers are of its header.
 cd "$out/stages"

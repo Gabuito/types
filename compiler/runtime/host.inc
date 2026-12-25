@@ -683,11 +683,6 @@ types_image:
         lea     eax, [rax+r14+0xfff]
         and     eax, -0x1000
         mov     [rsp+PE_IMAGE_AT], eax
-        mov     eax, [rbx+PE_ENTRY_AT]
-        mov     [rsp+PE_ENTRY_AT], eax
-        sub     eax, PE_TEXT
-        cmp     eax, r13d
-        jae     .bad
         call    .sum
         mov     [rsp+PE_SUM_AT], eax
 
@@ -695,6 +690,10 @@ types_image:
         mov     rax, r8
         shr     rax, I_COUNT
         jnz     .bad
+        bt      r8, I_CreateProcessW    ; this process starts at the loader, as every program that
+        jc      .starts                 ; has the part RUN, and the others at the start of the text
+        mov     dword [rsp+PE_ENTRY_AT], PE_TEXT
+.starts:
         lea     rdi, [rsp+TI_IMPORTS]
         call    imports_of
         mov     [rsp+PE_DIR_AT+4], eax
@@ -721,7 +720,35 @@ types_image:
         jae     .bad
         cmp     [rsi+C_POWERS], r15
         jae     .bad
-        clc
+        mov     rax, [rsi+C_MOVING]     ; the list of addresses to correct, and each of them, must be
+        test    rax, rax                ; whole and in the constants of the program
+        jz      .good
+        lea     rdx, [r15-4]
+        cmp     rax, rdx
+        ja      .bad
+        sub     r15, r14                ; where the constants are, from the text
+        cmp     rax, r15
+        jb      .bad
+        mov     edi, [rbx+PE_RDATA_AT+20]
+        add     rdi, rbx
+        sub     rdi, r15                ; and in the file, from here
+        mov     ecx, [rdi+rax]
+        test    ecx, ecx
+        jz      .bad
+        lea     rdx, [rax+rcx*4+4]
+        lea     r8, [r15+r14]
+        cmp     rdx, r8
+        ja      .bad
+        add     rax, rdi
+        lea     r9, [r14-8]             ; the last place for an address
+.each:  mov     edx, [rax+rcx*4]
+        sub     rdx, r15
+        jb      .bad
+        cmp     rdx, r9
+        ja      .bad
+        dec     ecx
+        jnz     .each
+.good:  clc
         jmp     .r
 .bad:   stc
 .r:     lea     rsp, [rsp+TI_SIZE]      ; keeps the carry
@@ -907,6 +934,20 @@ loader:
         add     rsi, r13
         mov     ecx, [r13+PE_RDATA_AT+8]
         rep     movsb
+
+        mov     r8d, [r13+PE_HEADER+C_MOVING]
+        test    r8d, r8d
+        jz      .placed
+        add     r8, rbp                 ; its addresses are those of an executable
+        mov     rdi, PE_BASE + PE_TEXT
+        neg     rdi
+        add     rdi, rbp
+        mov     ecx, [r8]
+.move:  mov     eax, [r8+rcx*4]
+        add     [rbp+rax], rdi
+        dec     ecx
+        jnz     .move
+.placed:
 
         mov     r8, [r13+PE_HEADER+C_IMPORTS]
         lea     rdi, [rbp-TEXT_AT+IAT_AT]

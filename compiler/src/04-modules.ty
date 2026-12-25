@@ -1,0 +1,672 @@
+
+// ================================================================ modules
+// Each file is a module, with its own names. When a program has more than one, every name declared
+// or imported in a file gets a number of its own before the parser starts, and the tokens of the
+// file change to it. So the rest of the compiler sees one program where no two declarations have
+// the same name. The number of the text, which is the name of a field or a word that means something
+// only in some places, stays in the token too: wordAt. Name.base is the text of the declaration,
+// which is not that of the file if an import gives another name to it.
+
+interface Module {
+  path: u64; // offset in s of the path that messages show, and its length
+  pathLength: u64;
+  start: u64; // its text in s
+  end: u64;
+  first: u64; // its tokens: the first, and the one that ends it
+  last: u64;
+  cited: boolean; // another module imports or exports something of it
+  links: Link[]; // the paths that it names
+  declared: Map<u64, Declared>; // by the text of the name
+  imported: Map<u64, u64>; // the same: where it is imported
+  names: Map<u64, u64>; // what the text stands for in this file
+  aliases: Map<u64, u64>; // the opposite, for what has another name here
+  exports: Export[]; // from other modules
+  imports: Export[];
+}
+
+// Where a path of an import leads.
+interface Link {
+  readonly text: string;
+  readonly module: u64; // NO_MODULE if it leads nowhere
+  readonly reason: u64; // one of LINK_...
+  readonly fix: string | null; // the path that was meant
+}
+
+const NO_MODULE: u64 = 0xffffffff;
+const LINK_FOUND: u64 = 0;
+const LINK_MISSING: u64 = 1; // there is no such file
+const LINK_EXTENSION: u64 = 2;
+const LINK_CASE: u64 = 3;
+const LINK_OUTSIDE: u64 = 4; // of the folder of types.json
+const LINK_PACKAGE: u64 = 5;
+const LINK_STD: u64 = 6;
+const LINK_UNREADABLE: u64 = 7;
+
+interface Declared {
+  readonly name: u64;
+  readonly first: u64; // token where it starts, and that of its name
+  readonly token: u64;
+  readonly isExport: boolean;
+  end: u64; // the token after what others can see
+}
+
+// name as local, in an import or export from another module.
+interface Export {
+  readonly name: u64;
+  readonly local: u64;
+  readonly at: u64; // of the name, and of the local one
+  readonly localAt: u64;
+  readonly module: u64;
+}
+
+function blankModule(path: u64, pathLength: u64, start: u64, end: u64, links: Link[]): Module {
+  return {
+    path,
+    pathLength,
+    start,
+    end,
+    first: 0,
+    last: 0,
+    cited: false,
+    links,
+    declared: new Map<u64, Declared>(),
+    imported: new Map<u64, u64>(),
+    names: new Map<u64, u64>(),
+    aliases: new Map<u64, u64>(),
+    exports: [],
+    imports: [],
+  };
+}
+
+// ---------------------------------------------------------------- positions
+// file << 46 | line << 23 | column. The files are in the order in which the program names them.
+
+const FILE_SHIFT: u64 = 46;
+const LINE_SHIFT: u64 = 23;
+const PLACE_MASK: u64 = 0x7fffff;
+const FILE_START: u64 = 0x800001; // the first line and column
+
+function fileOf(at: u64): u64 {
+  return at >> FILE_SHIFT;
+}
+
+function lineOf(at: u64): u64 {
+  return at >> LINE_SHIFT & PLACE_MASK;
+}
+
+function columnOf(at: u64): u64 {
+  return at & PLACE_MASK;
+}
+
+// ---------------------------------------------------------------- names
+
+// The number of the text of a name, where it is declared.
+function plain(m: Compiler, name: u64): u64 {
+  const base: u64 = m.names[name].base;
+  return base === 0 ? name : base;
+}
+
+// The word that is written in a token, if it is a name, whatever an import makes of it.
+function wordAt(m: Compiler, token: u64): u64 {
+  return m.tokens[token].kind === K_NAME ? m.tokens[token].f64 : 0;
+}
+
+// What a name in the program stands for where a value is expected. If what the file has with that
+// name is a type, it is the predefined function with the same text, as in a program of one file.
+function valueName(m: Compiler, n: Node): u64 {
+  const name: u64 = n.value;
+  if (name === 0 || m.names[name].base === 0 || m.names[name].local !== null || m.names[name].symbol !== null && m.names[name].symbol!.kind !== SY_TYPE) {
+    return name;
+  }
+  const word: u64 = wordAt(m, tokenAt(m, n.at));
+  return isValueName(word) || word === W_MATH ? word : name;
+}
+
+// A call of parse, the predefined one or what the program declares with that name.
+function callsParse(m: Compiler, call: Node): boolean {
+  const name: u64 = call.value;
+  return name === W_PARSE || plain(m, name) === W_PARSE && wordAt(m, tokenAt(m, call.at)) === W_PARSE;
+}
+
+// A new name with the text of another.
+function scopedName(ref m: Compiler, base: u64, module: u64): u64 throws Limit {
+  const name: u64 = u64(m.names.length);
+  if (name >= MAX_NAMES) {
+    try limit(ref m, LIMIT_NAMES);
+  }
+  const source = m.names[base];
+  const added = blankName();
+  added.pos = source.pos;
+  added.len = source.len;
+  added.base = base;
+  added.module = module;
+  m.names.push(added);
+  return name;
+}
+
+// Programs cannot declare these, so nothing takes their place.
+function isFixedName(name: u64): boolean {
+  return name < W_MAIN || (name >= W_READ_ARGUMENTS && name <= W_INPUT_TOO_LONG);
+}
+
+function isModuleWord(m: Compiler, token: u64, word: u64): boolean {
+  return wordAt(m, token) === word;
+}
+
+// The token after the import or export from another module that starts here, and its semicolon.
+function afterLink(m: Compiler, first: u64): u64 {
+  let token: u64 = first;
+  while (m.tokens[token].kind !== K_END && m.tokens[token].kind !== P_SEMICOLON && m.tokens[token].kind !== K_STRING) {
+    token += 1;
+  }
+  if (m.tokens[token].kind === K_STRING) {
+    token += 1;
+  }
+  return m.tokens[token].kind === P_SEMICOLON ? token + 1 : token;
+}
+
+// import ... from or export { ... } from, at the start of a declaration.
+function startsLink(m: Compiler, token: u64): boolean {
+  return isModuleWord(m, token, W_IMPORT) || (m.tokens[token].kind === KW_EXPORT && m.tokens[token + 1].kind === P_LBRACE);
+}
+
+// The string that ends an import or export from another module, or 0.
+function linkToken(m: Compiler, first: u64): u64 {
+  const last: u64 = afterLink(m, first) - 1;
+  const path: u64 = m.tokens[last].kind === P_SEMICOLON ? last - 1 : last;
+  return m.tokens[path].kind === K_STRING ? path : 0;
+}
+
+// The path in a token, which the loader has already looked for.
+function linkAt(m: Compiler, s: ref readonly u8[], module: Module, token: u64): Link | null {
+  const pos: u64 = m.tokens[token].value;
+  const length: u64 = m.tokens[token].f64;
+  for (const link of module.links) {
+    if (u64(link.text.length) === length) {
+      let i: u64 = 0;
+      while (i < length && link.text[i] === s[pos + i]) {
+        i++;
+      }
+      if (i === length) {
+        return link;
+      }
+    }
+  }
+  return null;
+}
+
+// Finds what each module declares, imports and exports. What is wrong with it waits for the parser.
+function outlineModules(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
+  for (let index: u64 = 0; index < u64(m.modules.length); index++) {
+    const module = m.modules[index];
+    if (index < m.files) {
+      try outline(ref m, s, ref module, index);
+    }
+  }
+  for (let index: u64 = 0; index < u64(m.modules.length); index++) {
+    const module = m.modules[index];
+    if (index >= m.files) {
+      break;
+    }
+    for (const entry of module.imports) {
+      const found: u64 = exportedName(m, entry.module, entry.name);
+      if (found !== 0 && !module.names.has(entry.local)) {
+        module.names.set(entry.local, found);
+        if (plain(m, found) !== entry.local) {
+          module.aliases.set(found, entry.local);
+        }
+      }
+    }
+    if (index !== 0 && !module.names.has(W_MAIN)) { // that of the program is not of this file
+      const name: u64 = try scopedName(ref m, W_MAIN, index);
+      module.names.set(W_MAIN, name);
+    }
+    renameTokens(ref m, module);
+  }
+}
+
+function outline(ref m: Compiler, s: ref readonly u8[], ref module: Module, index: u64): void throws Limit {
+  let depth: u64 = 0;
+  let before: u64 = P_SEMICOLON;
+  let token: u64 = module.first;
+  while (token < module.last) {
+    const kind: u64 = m.tokens[token].kind;
+    const next: u64 = token + 1;
+    if (depth === 0 && startsDeclaration(before) && startsLink(m, token)) {
+      try outlineLink(ref m, s, ref module, token);
+      token = afterLink(m, token);
+      before = P_SEMICOLON;
+      continue;
+    }
+    if (depth === 0 && m.tokens[next].kind === K_NAME && (kind === KW_FUNCTION || kind === KW_INTERFACE || kind === KW_CLASS || kind === KW_CONST
+      || (isModuleWord(m, token, W_TYPE) && startsDeclaration(before)))) {
+      const base: u64 = m.tokens[next].value;
+      const isRaw: boolean = kind === KW_FUNCTION && token > module.first + 1 && m.tokens[token - 2].kind === KW_RAW;
+      const start: u64 = isRaw ? token - 2 : token;
+      const isExport: boolean = start > module.first && m.tokens[start - 1].kind === KW_EXPORT;
+      if (!isFixedName(base) && !module.declared.has(base)) {
+        // the predefined errors are the same in every module, and main is that of the first
+        const shared: boolean = (base === W_MAIN && index === 0) || (kind === KW_CLASS && base >= W_OVERFLOW && base <= W_OUT_OF_RANGE);
+        const name: u64 = shared ? base : try scopedName(ref m, base, index);
+        module.declared.set(base, { name, first: isExport ? start - 1 : start, token: next, isExport, end: 0 });
+        module.names.set(base, name);
+      }
+    }
+    if (kind === P_LBRACE) {
+      depth++;
+    } else if (kind === P_RBRACE && depth > 0) {
+      depth--;
+    }
+    before = kind;
+    token = next;
+  }
+}
+
+function outlineLink(ref m: Compiler, s: ref readonly u8[], ref module: Module, first: u64): void throws Limit {
+  const path: u64 = linkToken(m, first);
+  const link = path === 0 ? null : linkAt(m, s, module, path);
+  if (link === null || link.module === NO_MODULE) {
+    return;
+  }
+  const target = m.modules[link.module];
+  target.cited = true;
+  const isExport: boolean = m.tokens[first].kind === KW_EXPORT;
+  let token: u64 = first + 1;
+  while (token < path && m.tokens[token].kind !== P_LBRACE) {
+    token += 1;
+  }
+  token += 1;
+  while (token < path && m.tokens[token].kind === K_NAME) {
+    const renamed: boolean = isModuleWord(m, token + 1, W_AS) && m.tokens[token + 2].kind === K_NAME;
+    const local: u64 = renamed ? token + 2 : token;
+    const entry: Export = {
+      name: m.tokens[token].value,
+      local: m.tokens[local].value,
+      at: m.tokens[token].at,
+      localAt: m.tokens[local].at,
+      module: link.module,
+    };
+    if (isExport) {
+      module.exports.push(entry);
+      m.passed += 1;
+    } else {
+      module.imports.push(entry);
+    }
+    token = local + 1;
+    if (m.tokens[token].kind !== P_COMMA) {
+      break;
+    }
+    token += 1;
+  }
+}
+
+// The export that a module takes from another one with this text, or null.
+function passedExport(m: Compiler, module: u64, base: u64): Export | null {
+  for (const entry of m.modules[module].exports) {
+    if (entry.local === base) {
+      return entry;
+    }
+  }
+  return null;
+}
+
+// The name that a module exports with this text, or 0.
+function exportedName(m: Compiler, first: u64, text: u64): u64 {
+  let module: u64 = first;
+  let base: u64 = text;
+  for (let steps: u64 = 0; steps <= m.passed && base !== W_MAIN; steps++) { // more would be to turn around
+    const declared = m.modules[module].declared.get(base);
+    if (declared !== null && declared.isExport) {
+      return declared.name;
+    }
+    const entry = passedExport(m, module, base);
+    if (entry === null) {
+      return 0;
+    }
+    module = entry.module;
+    base = entry.name;
+  }
+  return 0;
+}
+
+// Where the exports from other modules end that start with this text in this module, or null if
+// they turn around.
+function passedFrom(m: Compiler, first: u64, text: u64): Passed | null {
+  let module: u64 = first;
+  let base: u64 = text;
+  for (let steps: u64 = 0; steps <= m.passed; steps++) {
+    const entry = passedExport(m, module, base);
+    if (entry === null) {
+      return { module, base, steps };
+    }
+    module = entry.module;
+    base = entry.name;
+  }
+  return null;
+}
+
+interface Passed {
+  readonly module: u64;
+  readonly base: u64;
+  readonly steps: u64;
+}
+
+// What has this text and could be exported, following the exports from other modules, or null.
+function hiddenName(m: Compiler, module: u64, base: u64): Declared | null {
+  const end = passedFrom(m, module, base);
+  return end === null ? null : m.modules[end.module].declared.get(end.base);
+}
+
+function renameTokens(ref m: Compiler, module: Module): void {
+  let before: u64 = P_SEMICOLON;
+  let depth: u64 = 0;
+  let token: u64 = module.first;
+  while (token < module.last) {
+    const kind: u64 = m.tokens[token].kind;
+    if (depth === 0 && startsDeclaration(before) && startsLink(m, token)) {
+      token = afterLink(m, token);
+      before = P_SEMICOLON;
+      continue;
+    }
+    if (kind === K_NAME && before !== P_DOT && before !== P_CHAIN) {
+      const name: u64 | null = module.names.get(m.tokens[token].value);
+      if (name !== null) {
+        m.tokens[token].value = name;
+      }
+    }
+    if (kind === P_LBRACE) {
+      depth++;
+    } else if (kind === P_RBRACE && depth > 0) {
+      depth--;
+    }
+    before = kind;
+    token += 1;
+  }
+}
+
+// ---------------------------------------------------------------- import and export
+
+const IMPORT_FORM: string = "names between braces, as in `import { a } from \"./b.ty\"`";
+const EXPORT_FORM: string = "a declaration, or names between braces, as in `export { a } from \"./b.ty\"`";
+
+function startsImport(m: Compiler): boolean {
+  return isModuleWord(m, m.token, W_IMPORT);
+}
+
+// Every import of the file, whose tokens the parser is in.
+function parseImports(ref m: Compiler, s: ref readonly u8[]): void throws Rejected | Limit {
+  while (startsImport(m)) {
+    advance(ref m);
+    const types: boolean = isModuleWord(m, m.token, W_TYPE) && peekNext(m) === P_LBRACE;
+    if (types) {
+      advance(ref m);
+    }
+    if (peek(m) !== P_LBRACE) {
+      try syntaxError(ref m, IMPORT_FORM);
+    }
+    try parseLink(ref m, s, false, types);
+  }
+}
+
+// { names } from "path";
+function parseLink(ref m: Compiler, s: ref readonly u8[], isExport: boolean, types: boolean): void throws Rejected | Limit {
+  const opening: u64 = m.token;
+  try skipNames(ref m);
+  if (!isModuleWord(m, m.token, W_FROM)) {
+    try rejectExpected(ref m, isExport ? "%2n: a name is exported where it is declared, or from another module" : "%2n", W_FROM);
+  }
+  advance(ref m);
+  if (peek(m) !== K_STRING) {
+    try syntaxError(ref m, "the path of a module, in quotes");
+  }
+  const path: u64 = m.token;
+  advance(ref m);
+  try expect(ref m, P_SEMICOLON);
+  const after: u64 = m.token;
+  const here = m.modules[m.module];
+  const link = linkAt(m, s, here, path);
+  if (link === null || link.module === NO_MODULE) {
+    try rejectLink(ref m, path, link);
+  }
+  const target: u64 = link!.module;
+  m.token = opening + 1;
+  while (peek(m) !== P_RBRACE) {
+    const token: u64 = m.token;
+    const name: u64 = m.tokens[token].value;
+    advance(ref m);
+    let local: u64 = token;
+    if (isModuleWord(m, m.token, W_AS) && peekNext(m) === K_NAME) {
+      local = m.token + 1;
+      m.token = local + 1;
+    }
+    try checkLinked(ref m, target, token, name, types);
+    const other: u64 = m.tokens[local].value;
+    const at: u64 = m.tokens[local].at;
+    if (isExport) {
+      if (other === W_MAIN) {
+        try reject(ref m, 307, at, "%1n is only what a program starts with, so it cannot be the name of something exported from another module", other, 0, 0);
+      }
+      try checkExportedOnce(ref m, other, at);
+    } else {
+      try checkLocal(ref m, other, at);
+    }
+    if (peek(m) === P_COMMA) {
+      advance(ref m);
+    }
+  }
+  m.token = after;
+}
+
+function skipNames(ref m: Compiler): void throws Rejected {
+  advance(ref m);
+  while (peek(m) !== P_RBRACE) {
+    if (peek(m) !== K_NAME) {
+      try syntaxError(ref m, "a name");
+    }
+    advance(ref m);
+    if (isModuleWord(m, m.token, W_AS)) {
+      advance(ref m);
+      if (peek(m) !== K_NAME) {
+        try syntaxError(ref m, "a name");
+      }
+      advance(ref m);
+    }
+    if (peek(m) !== P_COMMA && peek(m) !== P_RBRACE) {
+      try syntaxError(ref m, "`,` or `}`");
+    }
+    if (peek(m) === P_COMMA) {
+      advance(ref m);
+    }
+  }
+  advance(ref m);
+}
+
+// The path in this token leads nowhere.
+function rejectLink(ref m: Compiler, path: u64, link: Link | null): void throws Rejected {
+  const at: u64 = m.tokens[path].at;
+  const pos: u64 = m.tokens[path].pos;
+  const length: u64 = m.tokens[path].len;
+  const reason: u64 = link === null ? LINK_MISSING : link.reason;
+  const fix = link === null ? null : link.fix;
+  if (fix !== null) {
+    m.repair = REPAIR_PATH;
+    m.repairText = `"${fix}"`;
+    m.repairRemove = length;
+  }
+  try reject(ref m, 204, at, reason === LINK_EXTENSION ? "%1s needs the extension of the file: `.ty`"
+    : reason === LINK_CASE ? "%1s does not have the same capital letters as the name of the file"
+    : reason === LINK_OUTSIDE ? "%1s is outside of the folder of `types.json`"
+    : reason === LINK_PACKAGE ? "%1s is not the path of a module: it starts with `./`, `../` or `std/`"
+    : reason === LINK_STD ? "%1s is not a module of the standard library"
+    : reason === LINK_UNREADABLE ? "%1s cannot be read" : "there is no file %1s", pos + 1, length - 2, 0); // without the quotes
+}
+
+// The name in this token must be something that the other module exports.
+function checkLinked(ref m: Compiler, module: u64, token: u64, name: u64, types: boolean): void throws Rejected {
+  const at: u64 = m.tokens[token].at;
+  const found: u64 = exportedName(m, module, name);
+  if (found === 0) {
+    if (name !== W_MAIN && endsElsewhere(m, module, name)) {
+      return;
+    }
+    const hidden = hiddenName(m, module, name);
+    if (name === W_MAIN && hidden !== null) {
+      relateHidden(ref m, hidden);
+      m.repair = REPAIR_NONE;
+      try reject(ref m, 205, at, "%1n is where its file starts when it runs, so other modules cannot use it", name, 0, 0);
+    }
+    if (hidden !== null) {
+      relateHidden(ref m, hidden);
+      try reject(ref m, 205, at, "%1n is declared there without `export`", name, 0, 0);
+    }
+    m.arguments[3] = m.modules[module].pathLength;
+    const path: u64 = m.modules[module].path;
+    try reject(ref m, 205, at, "there is no %1n in %3s", name, 0, path);
+  }
+  if (types && declaredKind(m, found) !== KW_INTERFACE) {
+    try reject(ref m, 302, at, "%1n is not a type or an error, so it cannot come in `import type`", name, 0, 0);
+  }
+}
+
+// The module exports this name from another one, so what is wrong is there, and not where the name
+// is used. If the exports turn around, no place is better than another.
+function endsElsewhere(m: Compiler, module: u64, base: u64): boolean {
+  const end = passedFrom(m, module, base);
+  return end !== null && end.steps > 0;
+}
+
+// Points to a declaration without `export`, and says how to correct it.
+function relateHidden(ref m: Compiler, hidden: Declared): void {
+  m.relatedAt = m.tokens[hidden.token].at;
+  m.relatedName = plain(m, hidden.name);
+  m.related = RELATED_DECLARED;
+  m.repair = REPAIR_EXPORT;
+  m.repairAt = m.tokens[hidden.first].at;
+  m.repairRemove = 0;
+}
+
+// KW_FUNCTION, KW_CONST or, for types and errors, KW_INTERFACE.
+function declaredKind(m: Compiler, name: u64): u64 {
+  const base: u64 = plain(m, name);
+  if (m.names[name].base === 0) { // an error with the name of a predefined one
+    return base === W_MAIN ? KW_FUNCTION : KW_INTERFACE;
+  }
+  const declared = m.modules[m.names[name].module].declared.get(base)!;
+  const kind: u64 = m.tokens[declared.token - 1].kind;
+  return kind === KW_FUNCTION || kind === KW_CONST ? kind : KW_INTERFACE;
+}
+
+// A name that an import gives to something in this file.
+function checkLocal(ref m: Compiler, name: u64, at: u64): void throws Rejected {
+  if (isFixedName(name)) {
+    try reject(ref m, 202, at, "%1n is predefined, so it cannot be declared", name, 0, 0);
+  }
+  if (name === W_MAIN) {
+    try reject(ref m, 307, at, "%1n is only what a program starts with, so it cannot be the name of something imported", name, 0, 0);
+  }
+  const imported = m.modules[m.module].imported;
+  const known: u64 | null = imported.get(name);
+  if (known !== null) {
+    try rejectImported(ref m, at, name, known);
+  }
+  imported.set(name, at);
+}
+
+function rejectImported(ref m: Compiler, at: u64, name: u64, first: u64): void throws Rejected {
+  m.relatedAt = first;
+  m.relatedName = name;
+  m.related = RELATED_IMPORTED;
+  try reject(ref m, 202, at, "%1n is already imported on line %2l", name, first, 0);
+}
+
+// This module exports nothing else with this name.
+function checkExportedOnce(ref m: Compiler, name: u64, at: u64): void throws Rejected {
+  const here = m.modules[m.module];
+  const declared = here.declared.get(name);
+  let first: u64 = declared !== null && declared.isExport ? m.tokens[declared.token].at : 0;
+  for (const entry of here.exports) {
+    if (entry.local === name && first === 0 && entry.localAt < at) {
+      first = entry.localAt;
+    }
+  }
+  if (first !== 0) {
+    m.relatedAt = first;
+    m.relatedName = name;
+    m.related = RELATED_EXPORTED;
+    try reject(ref m, 202, at, "%1n is already exported on line %2l", name, first, 0);
+  }
+}
+
+// ---------------------------------------------------------------- what an export cites
+
+// Others must be able to write every type and error that something exported mentions.
+function checkCitations(ref m: Compiler): void throws Rejected {
+  for (const module of m.modules) {
+    if (module.cited) {
+      const list: Declared[] = module.declared.values();
+      for (const declared of list) {
+        if (declared.isExport) {
+          try checkCited(ref m, declared, 0, 0);
+        }
+      }
+    }
+  }
+}
+
+// Place is where the name being looked into is cited, or 0 for the export itself.
+function checkCited(ref m: Compiler, declared: Declared, place: u64, depth: u64): void throws Rejected {
+  const symbol = globalSymbol(m, declared.name);
+  if (symbol === null || depth > 100) {
+    return;
+  }
+  const mine = symbol.func !== null ? symbol.func!.parameters
+    : symbol.kind === SY_TYPE && isManaged(symbol.type) && !isNullable(symbol.type) && typeRecord(m, symbol.type).name === declared.name
+      ? typeRecord(m, symbol.type).parameters : null;
+  for (let token: u64 = declared.token + 1; token < declared.end; token += 1) {
+    const next: u64 = m.tokens[token + 1].kind;
+    if (m.tokens[token].kind !== K_NAME || next === P_COLON || next === P_DOT || m.tokens[token - 1].kind === P_DOT
+      || (next === P_QUESTION && m.tokens[token + 2].kind === P_COLON) || isLimitAt(m, token)) {
+      continue;
+    }
+    const name: u64 = m.tokens[token].value;
+    const entry = m.names[name];
+    const cited = entry.symbol;
+    if (entry.base === 0 || cited === null || (cited.kind !== SY_TYPE && cited.kind !== SY_ERROR) || isTypeParameter(m, mine, name, m.tokens[token].at)) {
+      continue;
+    }
+    const other = m.modules[entry.module].declared.get(entry.base)!;
+    const at: u64 = place === 0 ? m.tokens[token].at : place;
+    if (other.isExport) {
+      continue;
+    }
+    if (cited.kind === SY_TYPE && isAlias(m, cited)) {
+      try checkCited(ref m, other, at, depth + 1);
+      continue;
+    }
+    relateHidden(ref m, other);
+    const base: u64 = entry.base;
+    try reject(ref m, 205, at, "this is exported, so %1n, which it mentions, needs `export` too", base, 0, 0);
+  }
+}
+
+// The word after extends that is a limit, whatever the file declares with that name.
+function isLimitAt(m: Compiler, token: u64): boolean {
+  const word: u64 = wordAt(m, token);
+  return m.tokens[token - 1].kind === KW_EXTENDS && word >= W_EQUAL && word <= W_EFFECT;
+}
+
+// At this position. A limit before the parameter can still mention what it hides after.
+function isTypeParameter(m: Compiler, list: TypeList | null, name: u64, at: u64): boolean {
+  for (let link: TypeList | null = list; link !== null; link = link.next) {
+    if (typeRecord(m, link.type).name === name && at >= typeRecord(m, link.type).at) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Only another name for a type.
+function isAlias(m: Compiler, symbol: Symbol): boolean {
+  const type: u64 = symbol.type;
+  return !isManaged(type) || isNullable(type) || typeRecord(m, type).name !== symbol.name || typeRecord(m, type).kind === TR_NAMED;
+}

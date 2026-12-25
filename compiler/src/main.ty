@@ -1348,12 +1348,7 @@ function report(
 }
 
 // The line with the error, at the start of r.
-export function sayReport(
-  ref m: Compiler,
-  r: ref u8[],
-  s: ref readonly u8[],
-  json: boolean,
-): void {
+export function sayReport(ref m: Compiler, r: ref u8[], s: ref readonly u8[], json: boolean): void {
   const code: u64 = m.rejectCode;
   const at: u64 = m.rejectAt;
   m.pos = 0;

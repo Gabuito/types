@@ -158,7 +158,10 @@ function addFile(ref loading: Loading, place: string): void throws Limit uses fs
 }
 
 // Reads what the files from this one on import. The list grows on the way.
-export function follow(ref loading: Loading, first: usize): void throws ReadFailed | Limit uses fs.read {
+export function follow(
+  ref loading: Loading,
+  first: usize,
+): void throws ReadFailed | Limit uses fs.read {
   for (let i: usize = first; i < loading.files.length; i++) {
     const file = loading.files[i];
     if (file.source.includes("from")) {

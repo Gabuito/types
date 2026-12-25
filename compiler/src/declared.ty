@@ -57,8 +57,25 @@ import {
 import { Limit } from "./memory.ty";
 import { putText } from "./image.ty";
 import { countTokens, internWords, lex } from "./lexer.ty";
-import { Module, afterLink, blankModule, columnOf, fileOf, isModuleWord, lineOf, linkToken, startsLink, wordAt } from "./modules.ty";
-import { independent, keepRejection, startsAlone, startsAnother, takeRejection } from "./recover.ty";
+import {
+  Module,
+  afterLink,
+  blankModule,
+  columnOf,
+  fileOf,
+  isModuleWord,
+  lineOf,
+  linkToken,
+  startsLink,
+  wordAt,
+} from "./modules.ty";
+import {
+  independent,
+  keepRejection,
+  startsAlone,
+  startsAnother,
+  takeRejection,
+} from "./recover.ty";
 import { Compiler, Func, blankCompiler } from "./shapes.ty";
 import { onWindows, pieceOf } from "./system.ty";
 import { startsDeclaration } from "./types.ty";
@@ -238,7 +255,7 @@ function declarationsIn(
     }
     if (isLink) {
       token = afterLink(m, token);
-      end = endOfLine(file.source, endIn(m, module, token - 1));
+      end = endOfLine(file.source, endIn(m, module, file.source, token - 1));
       before = P_SEMICOLON;
       continue;
     }
@@ -257,8 +274,14 @@ function declarationsIn(
   }
 }
 
-function endIn(m: Compiler, module: Module, token: u64): usize {
-  return usize(m.tokens[token].pos + m.tokens[token].len - module.start);
+// Without the spaces at the end of a text that is not closed.
+function endIn(m: Compiler, module: Module, source: string, token: u64): usize {
+  const from = usize(m.tokens[token].pos - module.start);
+  let end = from + usize(m.tokens[token].len);
+  while (end > from && source[end - 1] <= 32) {
+    end--;
+  }
+  return end;
 }
 
 function declarationAt(
@@ -283,12 +306,8 @@ function declarationAt(
   const named: u64 = isTest ? token + 2 : token + 1;
   const entry = m.tokens[named];
   const isNamed: boolean = named < last && entry.kind === (isTest ? K_STRING : K_NAME);
-  const from = commentsAbove(
-    file.source,
-    end,
-    usize(m.tokens[first].pos - module.start),
-  );
-  const to = endOfLine(file.source, endIn(m, module, last - 1));
+  const from = commentsAbove(file.source, end, usize(m.tokens[first].pos - module.start));
+  const to = endOfLine(file.source, endIn(m, module, file.source, last - 1));
   return {
     kind: isTest ? "test"
       : what === KW_FUNCTION ? "function"
@@ -296,7 +315,9 @@ function declarationAt(
       : what === KW_CLASS ? "error"
       : what === KW_CONST ? "constant"
       : "other",
-    name: !isNamed ? "" : isTest ? pieceOf(s, entry.value, entry.f64) : pieceOf(s, entry.pos, entry.len),
+    name: !isNamed ? ""
+      : isTest ? pieceOf(s, entry.value, entry.f64)
+      : pieceOf(s, entry.pos, entry.len),
     file: file.path,
     place,
     isStandard: file.isStandard,
@@ -436,8 +457,8 @@ function describe(
       signature,
       throws: lists[0],
       uses: lists[1],
-      calledBy: mentions.filter((use) => use.to === one && !use.from.isStandard).map((use) =>
-        useOf(use.from, use.at, use.how)
+      calledBy: mentions.filter((use) => use.to === one && !use.from.isStandard).map(
+        (use) => useOf(use.from, use.at, use.how),
       ),
       calls: callsOf(mentions.filter((use) => use.from === one)),
     });
@@ -561,9 +582,7 @@ function troublesOf(
     }
     const owner = message.includes(MAINLESS)
       ? null
-      : all.find((other) =>
-        m.tokens[other.first].at <= one.at && one.at < m.tokens[other.last].at
-      );
+      : all.find((other) => m.tokens[other.first].at <= one.at && one.at < m.tokens[other.last].at);
     const module = m.modules[fileOf(one.at)];
     const file = pieceOf(s, module.path, module.pathLength);
     list.push({
@@ -644,12 +663,12 @@ function importAt(
     token += 1;
   }
   let words: string[] = [];
-  let lastName: usize = endIn(m, module, first);
+  let lastName: usize = endIn(m, module, source, first);
   for (token += 1; token < path; token += 1) {
     const kind: u64 = m.tokens[token].kind;
     if (kind === K_NAME) {
       words.push(pieceOf(s, m.tokens[token].pos, m.tokens[token].len));
-      lastName = endIn(m, module, token);
+      lastName = endIn(m, module, source, token);
     } else if (words.length > 0) { // the comma, or the end
       names.push(words.join(" "));
       words = [];
@@ -663,7 +682,7 @@ function importAt(
     names,
     path: pieceOf(s, m.tokens[path].value, m.tokens[path].f64),
     from: usize(m.tokens[first].pos - module.start),
-    to: endOfLine(source, endIn(m, module, after - 1)),
+    to: endOfLine(source, endIn(m, module, source, after - 1)),
     lastName,
   };
 }

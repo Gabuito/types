@@ -293,11 +293,7 @@ function hashOf(one: Declaration): string {
   return digestOf(one.text, HASH_DIGITS);
 }
 
-function show(
-  one: Known,
-  examined: Examined,
-  json: boolean,
-): void throws JsonFailed uses io.out {
+function show(one: Known, examined: Examined, json: boolean): void throws JsonFailed uses io.out {
   const declaration = one.declaration;
   const hash = hashOf(declaration);
   if (json) {
@@ -420,7 +416,11 @@ function edit(
   }
   const fresh = freshIn(start.troubles, next.troubles);
   if (fresh.length > 0) {
-    try refuse(reading, null, `${fresh.length === 1 ? "this error" : "these errors"} would appear:`);
+    try refuse(
+      reading,
+      null,
+      `${fresh.length === 1 ? "this error" : "these errors"} would appear:`,
+    );
     for (const one of fresh) {
       if (reading.json) {
         write(one.text);
@@ -431,10 +431,12 @@ function edit(
     return 1;
   }
   const others = chosen.map((one) => one.known.declaration);
-  if (!isSame(
-    start.declarations.filter((one) => !others.includes(one)),
-    next.declarations.filter((one) => itemAt(one, spans) === null),
-  )) {
+  if (
+    !isSame(
+      start.declarations.filter((one) => !others.includes(one)),
+      next.declarations.filter((one) => itemAt(one, spans) === null),
+    )
+  ) {
     try refuse(reading, null, "the new text would change other declarations too");
     return 1;
   }
@@ -443,7 +445,11 @@ function edit(
     return failed;
   }
   for (const one of chosen) {
-    try tell(one, next.known.filter((other) => itemAt(other.declaration, spans) === one.item), reading.json);
+    try tell(
+      one,
+      next.known.filter((other) => itemAt(other.declaration, spans) === one.item),
+      reading.json,
+    );
   }
   return 0;
 }
@@ -495,16 +501,13 @@ interface Placed {
 
 // The new text of a declaration, without its imports. Without text, the line where it ended and an
 // empty line after it go away too.
-function changeOf(
-  item: Item,
-  one: Declaration,
-  source: string,
-): Change throws OutOfMemory {
+function changeOf(item: Item, one: Declaration, source: string): Change throws OutOfMemory {
   const text = withoutImports(item.text, try importsOf(item.text)).trim();
   let to = one.to;
   if (text === "") {
     to = afterEnd(source, to);
-    const isAlone: boolean = one.from < 2 || source.slice(0, one.from).replaceAll("\r", "").endsWith("\n\n");
+    const isAlone: boolean =
+      one.from < 2 || source.slice(0, one.from).replaceAll("\r", "").endsWith("\n\n");
     to = isAlone ? afterEnd(source, to) : to;
   }
   return { file: one.place, from: one.from, to, insert: withEnds(text, source) };
@@ -522,7 +525,9 @@ function afterEnd(source: string, from: usize): usize {
 function withEnds(text: string, source: string): string {
   const lines = text.replaceAll("\r\n", "\n");
   const first = source.indexOf("\n");
-  return first !== null && first > 0 && source[first - 1] === 13 ? lines.replaceAll("\n", "\r\n") : lines;
+  return first !== null && first > 0 && source[first - 1] === 13
+    ? lines.replaceAll("\n", "\r\n")
+    : lines;
 }
 
 function withoutImports(text: string, imports: Imported[]): string {
@@ -552,8 +557,8 @@ function changesIn(
   const added = new Map<usize, string[]>(); // to those that the file has
   for (const one of mine) {
     for (const wanted of try importsOf(one.item.text)) {
-      const names = wanted.names.filter((name) =>
-        !known.some((other) => other.path === wanted.path && other.names.includes(name))
+      const names = wanted.names.filter(
+        (name) => !known.some((other) => other.path === wanted.path && other.names.includes(name)),
       );
       const at = known.findIndex((other) =>
         other.path === wanted.path && other.head === wanted.head && other.names.length > 0
@@ -581,7 +586,12 @@ function changesIn(
       const isOnly: boolean = start.trim() === known[at].names[known[at].names.length - 1];
       const gap = isOnly ? `,\n${start.slice(0, start.length - start.trim().length)}` : ", ";
       changes.push({
-        change: { file: place, from: last, to: last, insert: withEnds(`${gap}${names.join(gap)}`, source) },
+        change: {
+          file: place,
+          from: last,
+          to: last,
+          insert: withEnds(`${gap}${names.join(gap)}`, source),
+        },
         item: null,
       });
     }
@@ -591,10 +601,15 @@ function changesIn(
     const first = all.find((one) => one.place === place);
     const from = after ?? (first === null ? 0 : first.from);
     const text = after === null ? `${lines.join("\n")}\n\n` : `\n${lines.join("\n")}`;
-    changes.push({ change: { file: place, from, to: from, insert: withEnds(text, source) }, item: null });
+    changes.push({
+      change: { file: place, from, to: from, insert: withEnds(text, source) },
+      item: null,
+    });
   }
   return changes.sort((x, y) =>
-    x.change.from === y.change.from ? compare(x.change.to, y.change.to) : compare(x.change.from, y.change.from)
+    x.change.from === y.change.from
+      ? compare(x.change.to, y.change.to)
+      : compare(x.change.from, y.change.from)
   );
 }
 
@@ -627,7 +642,10 @@ function save(
       }
       for (const other of edited.keys()) {
         if (!done.includes(other)) {
-          states.push({ file: other, state: other !== place || isNow(other, old) ? "unchanged" : "unknown" });
+          states.push({
+            file: other,
+            state: other !== place || isNow(other, old) ? "unchanged" : "unknown",
+          });
         }
       }
       for (const one of states) {
@@ -668,11 +686,7 @@ function replaces(place: string, text: string): string | null uses fs.write {
   }
 }
 
-function tell(
-  one: Edited,
-  known: Known[],
-  json: boolean,
-): void throws JsonFailed uses io.out {
+function tell(one: Edited, known: Known[], json: boolean): void throws JsonFailed uses io.out {
   const old = one.known;
   const list = known.map((now): Changed => {
     const isOther: boolean =

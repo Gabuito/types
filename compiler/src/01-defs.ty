@@ -30,6 +30,11 @@ const TY_REF: u64 = 0x40;
 const TY_READONLY: u64 = 0x60; // ref readonly
 const TY_MODE: u64 = 0x60;
 const TY_ELEMENT: u64 = 0x1f;
+// In the place of an element, with own or ref: what the system closes. The others are arrays.
+const TY_FILE_READER: u64 = 12;
+const TY_FILE_WRITER: u64 = 13;
+const TY_CONNECTION: u64 = 14;
+const TY_LISTENER: u64 = 15;
 const TY_NULL: u64 = 0x10; // added to a type other than own and ref: | null
 const TY_ANYTHING: u64 = 14; // parameter of the library that takes any value, as 64 bits
 // Arrays that grow and interfaces are multiples of this one, by which they are numbered.
@@ -147,7 +152,7 @@ const OP_CHOOSE: u64 = 19; // only for messages
 // Every name has a number. These are known from the start: the reserved words (the kind of
 // their tokens is KEYWORD plus the number, and the scalar types come first, so that their number
 // is also their type), the predefined names, and names with a meaning only in some places.
-const WORDS: string = "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string number void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine readText writeText textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiply #multiplyHigh #add #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #readText #writeText #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values #unused Equal Key Ordered Numeric Nullable Effect #map #filter #findOne #findIndex #some #every #forEach #reduce #sortBy #shift #splice #append #compare #compareFloat #Map #newMap #setOf #setOfFloats #mapGet #mapHas #mapSet #mapDelete #mapClear #mapKeys #mapValues #setAdd #keyBits #walk #advance #keyAt #valueAt #walking #hash #nothing #hashNumber #hashText #call #callLong #failure #imported #windows #place #word #misuse #environment #noRandom import from as require time sleep random env net connect listen ";
+const WORDS: string = "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string number void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments readFile writeFile writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine readText writeText textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiply #multiplyHigh #add #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #readText #writeText #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values #unused Equal Key Ordered Numeric Nullable Effect #map #filter #findOne #findIndex #some #every #forEach #reduce #sortBy #shift #splice #append #compare #compareFloat #Map #newMap #setOf #setOfFloats #mapGet #mapHas #mapSet #mapDelete #mapClear #mapKeys #mapValues #setAdd #keyBits #walk #advance #keyAt #valueAt #walking #hash #nothing #hashNumber #hashText #call #callLong #failure #imported #windows #place #word #misuse #environment #noRandom import from as require time sleep random env net connect listen FileReader FileWriter Connection Listener flush sync finish peer port accept #inside #owned #readerRead #readerLine #writerWrite #writerFlush #writerSync FileFailed ";
 const KEYWORD: u64 = 64;
 const KW_NUMBER: u64 = 77;
 const KW_VOID: u64 = 78;
@@ -428,6 +433,25 @@ const W_ENV: u64 = 299;
 const W_NET: u64 = 300;
 const W_CONNECT: u64 = 301;
 const W_LISTEN: u64 = 302;
+// and the types with a single owner, with their methods
+const W_FILE_READER: u64 = 303;
+const W_FILE_WRITER: u64 = 304;
+const W_CONNECTION: u64 = 305;
+const W_LISTENER: u64 = 306;
+const W_FLUSH: u64 = 307;
+const W_SYNC: u64 = 308;
+const W_FINISH: u64 = 309;
+const W_PEER: u64 = 310;
+const W_PORT: u64 = 311;
+const W_ACCEPT: u64 = 312;
+const L_INSIDE: u64 = 313; // the object of a resource, for the library to work with
+const L_OWNED: u64 = 314; // the opposite
+const L_READER_READ: u64 = 315; // methods, in std/fs.ty
+const L_READER_LINE: u64 = 316;
+const L_WRITER_WRITE: u64 = 317;
+const L_WRITER_FLUSH: u64 = 318;
+const L_WRITER_SYNC: u64 = 319;
+const W_FILE_FAILED: u64 = 320;
 
 // ---------------------------------------------------------------- syntax tree
 
@@ -642,7 +666,8 @@ const RM_FILLED: u64 = 10;
 const RM_ROUND: u64 = 11;
 const RM_F64_MIN: u64 = 12;
 const RM_F64_MAX: u64 = 13;
-const RM_FUNCTIONS: u64 = 15; // the first of those called like functions of the program
+const RM_CLOSE: u64 = 15;
+const RM_FUNCTIONS: u64 = 16; // the first of those called like functions of the program
 const ARRAY_STORAGE: u64 = 16;
 const ARRAY_CAPACITY: u64 = 24;
 const ARRAY_SIZE: u64 = 32;

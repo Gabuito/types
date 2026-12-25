@@ -627,6 +627,7 @@ function parseBlock(ref m: Compiler): Node throws Rejected | Limit {
     append(ref m, ref block, ref last, statement);
     last = statement;
   }
+  block.value = m.tokens[m.token].at;
   advance(ref m);
   m.locals = locals;
   m.depth -= 1;
@@ -737,6 +738,7 @@ function parseBody(ref m: Compiler): Node throws Rejected | Limit {
   const block = try newNode(ref m, S_BLOCK);
   const statement = try parseStatement(ref m);
   block.first = statement;
+  block.value = block.at;
   m.depth -= 1;
   return block;
 }
@@ -851,6 +853,7 @@ function parseSwitch(ref m: Compiler): Node throws Rejected | Limit {
       append(ref m, ref block, ref last, inner);
       last = inner;
     }
+    block.value = m.tokens[m.token].at;
     m.locals = locals;
   }
   try expect(ref m, P_RBRACE);
@@ -953,6 +956,7 @@ function parseCase(ref m: Compiler, values: boolean): Node throws Rejected | Lim
     last = statement;
     clause.flag = 1;
   }
+  block.value = m.tokens[m.token].at;
   m.locals = locals;
   return clause;
 }

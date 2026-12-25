@@ -2129,7 +2129,7 @@ function checkBase(ref m: Compiler, ref base: Node): u64 throws Rejected | Limit
     return elementOf(m, type);
   }
   // a temporary own would never be released
-  if (!isLinear(type) || base.kind !== E_NAME) {
+  if (!isLinear(type) || base.kind !== E_NAME || isResource(type)) {
     try unexpected(ref m, base, type, "found %1t, expected `string` or the name of an array");
   }
   const symbol = symbolOf(base)!; // used twice: length and address
@@ -2226,7 +2226,7 @@ function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rej
       try rejectNode(ref m, 416, argument, "%1n is lent by `ref`, so only its owner can free it", 0, 0);
     }
     if (!isLinear(type)) {
-      try unexpected(ref m, argument, type, "found %1t, expected an `own` array");
+      try unexpected(ref m, argument, type, "found %1t, expected something that is `own`");
     }
     return TY_VOID;
   }
@@ -2357,6 +2357,23 @@ function settleConversion(ref m: Compiler, ref call: Node): void {
   }
 }
 
+// #inside(file), the object that std works with, and #owned(object), the opposite. Nothing else can
+// see that they are the same.
+function checkInside(ref m: Compiler, ref call: Node): u64 throws Rejected | Limit {
+  const argument = (try oneArgument(ref m, call))!;
+  const type: u64 = try checkExpression(ref m, ref argument, 0);
+  m.managed = true;
+  if (call.value === L_OWNED) {
+    return TY_OWN | resourceNamed(m, typeRecord(m, type).name);
+  }
+  for (let name: u64 = 1; name < u64(m.names.length); name++) {
+    if (m.names[name].type !== 0 && resourceNamed(m, name) === (type & TY_ELEMENT)) {
+      return m.names[name].type;
+    }
+  }
+  return type;
+}
+
 // The number that #imported receives, which must be written there or be that of a constant.
 function importOf(call: Node): u64 {
   const argument = call.first!.first!;
@@ -2392,6 +2409,9 @@ function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws
   }
   if (name === L_HASH) {
     return try checkHash(ref m, ref call);
+  }
+  if (name === L_INSIDE || name === L_OWNED) {
+    return try checkInside(ref m, ref call);
   }
   if (name === L_NOTHING) {
     return checkNothing(ref m, ref call, wanted);

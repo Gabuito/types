@@ -577,6 +577,9 @@ function checkMethod(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reje
   if (type === TY_STRING) {
     return try checkTextMethod(ref m, ref n);
   }
+  if (isResource(type)) {
+    return try checkResourceMethod(ref m, ref n, type);
+  }
   if (!isLinear(type) && isArray(m, type)) {
     return try checkArrayMethod(ref m, ref n, type, wanted);
   }
@@ -611,7 +614,60 @@ function checkMethod(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reje
   return TY_STRING;
 }
 
+// The function of std that does what a method of a file or connection does, or 0.
+function resourceMethod(type: u64, name: u64): u64 {
+  const resource: u64 = type & TY_ELEMENT;
+  if (resource === TY_FILE_READER) {
+    return name === W_READ ? L_READER_READ : name === W_READ_LINE ? L_READER_LINE : 0;
+  }
+  if (resource === TY_FILE_WRITER) {
+    return name === W_WRITE ? L_WRITER_WRITE : name === W_FLUSH ? L_WRITER_FLUSH : name === W_SYNC ? L_WRITER_SYNC : 0;
+  }
+  return 0;
+}
+
+// The object goes to the function as its first argument, by ref. Nobody writes the mark, because
+// what comes before the dot already says what changes.
+function checkResourceMethod(ref m: Compiler, ref n: Node, type: u64): u64 throws Rejected | Limit {
+  const a = n.first!;
+  const name: u64 = n.value;
+  const method: u64 = resourceMethod(type, name);
+  if (method === 0) {
+    suggest(ref m, tokenAt(m, n.at), membersOf(m, type, true));
+    try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
+  }
+  if (a.kind !== E_NAME) {
+    try rejectNode(ref m, 302, a, "this has no owner that would close it: put it in a `const` before calling its methods", 0, 0);
+  }
+  const link = try made(ref m, n, S_EXPRESSION, 0);
+  link.first = a;
+  link.flag = 1;
+  link.next = n.second;
+  let callee: Func | null = null;
+  for (const module of m.modules) {
+    const found: u64 | null = module.isStandard ? module.names.get(method) : null;
+    callee = found === null ? callee : globalSymbol(m, found)!.func;
+  }
+  const count: u64 = countList(m, n.second);
+  if (count !== callee!.count - 1) {
+    try rejectCount(ref m, n, n.second, callee!.count - 1, callee!.count - 1);
+  }
+  n.first = link;
+  n.second = null;
+  n.kind = E_CALL;
+  n.target = callee;
+  m.managed = true;
+  n.detail = try noteCall(ref m, callee);
+  const list = n.first;
+  try checkArguments(ref m, n, callee!, ref list, name);
+  n.value = method;
+  return callee!.result;
+}
+
 function isMethodOf(m: Compiler, type: u64, name: u64): boolean {
+  if (isLinear(type)) {
+    return resourceMethod(type, name) !== 0;
+  }
   if (type === TY_STRING) {
     return name >= W_SLICE && name <= W_REPLACE_ALL;
   }

@@ -721,6 +721,18 @@ interface Join {
   all: u64; // consumed on every path
   trail: Trail | null;
   hit: u64; // 1 when some `break` comes here
+  open: Open[]; // the paths that come here with files open for writing
+  order: u64; // joins and scopes are numbered as they are made
+  bits: u64; // own variables with this number or a higher one end before it
+}
+
+// A path that comes to a join, or an error that goes to a catch, with files open for writing: if
+// it is the compiler that closes them there, what they still had to write could be lost in silence.
+interface Open {
+  readonly files: u64; // one bit for each variable, as in Join.used
+  readonly at: u64; // what leads there
+  readonly errors: u64;
+  readonly loose: boolean; // there is one that is not in a variable yet
 }
 
 function blankJoin(): Join {
@@ -731,6 +743,9 @@ function blankJoin(): Join {
     all: 0,
     trail: null,
     hit: 0,
+    open: [],
+    order: 0,
+    bits: 0,
   };
 }
 
@@ -762,6 +777,7 @@ interface ErrorScope {
   errors: u64;
   untried: u64; // those of something without `try`, which was told
   thrown: Join; // the paths that go to the `catch`
+  order: u64;
 }
 
 function blankErrorScope(): ErrorScope {
@@ -769,6 +785,7 @@ function blankErrorScope(): ErrorScope {
     errors: 0,
     untried: 0,
     thrown: blankJoin(),
+    order: 0,
   };
 }
 
@@ -929,6 +946,12 @@ interface Compiler {
   breaks: Join | null;
   continues: Join | null;
   bits: u64;
+  owners: (Symbol | null)[]; // the variable of each bit
+  writing: u64; // the bits of the files open for writing that did not reach the end of their block
+  lent: u64; // those already given to a call that did not start yet, because of its other arguments
+  loose: boolean; // the same, without a variable
+  joins: u64; // how many were made
+  least: u64; // the order of the first of those where some path went, or 0 if it left the function without an error
   throwsMask: u64; // what may leave the function
   usesMask: u64;
   pos: u64; // end of the code
@@ -1099,6 +1122,12 @@ function blankCompiler(): Compiler {
     searches: 0,
     tryErrors: null,
     breaks: null,
+    owners: [],
+    writing: 0,
+    lent: 0,
+    loose: false,
+    joins: 0,
+    least: 0,
     continues: null,
     bits: 0,
     throwsMask: 0,

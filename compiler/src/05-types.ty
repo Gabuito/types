@@ -8,6 +8,11 @@ function isLinear(type: u64): boolean {
   return (type & TY_MODE) !== 0;
 }
 
+// A file or connection, with own or ref.
+function isResource(type: u64): boolean {
+  return isLinear(type) && (type & TY_ELEMENT) >= TY_FILE_READER;
+}
+
 function isLent(type: u64): boolean {
   return (type & TY_REF) !== 0;
 }

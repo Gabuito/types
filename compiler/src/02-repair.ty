@@ -143,7 +143,7 @@ function errorsHere(m: Compiler, file: u64): u64[] {
 function membersOf(m: Compiler, type: u64, called: boolean): u64[] {
   const list: u64[] = [];
   if (called) {
-    for (let name: u64 = W_ADD; name <= W_VALUES; name++) {
+    for (let name: u64 = W_ADD; name <= (isResource(type) ? W_ACCEPT : W_VALUES); name++) {
       if (isMethodOf(m, type, name)) {
         list.push(name);
       }

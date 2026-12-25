@@ -69,3 +69,47 @@ export function textFrom(address: u64): string {
 export function hasZero(text: string): boolean {
   return text.includes("\0");
 }
+
+// ---------------------------------------------------------------- failures
+// What the system functions return when they fail: one of these, which no size or handle can be.
+
+export const FAILURES: u64 = 0xfffffffffffffff0; // the lowest one
+export const NOT_FOUND: u64 = 0xfffffffffffffff0;
+export const DENIED: u64 = 0xfffffffffffffff1;
+export const EXISTS: u64 = 0xfffffffffffffff2;
+export const NOT_FILE: u64 = 0xfffffffffffffff3;
+export const NOT_DIRECTORY: u64 = 0xfffffffffffffff4;
+export const NOT_EMPTY: u64 = 0xfffffffffffffff5;
+export const FULL: u64 = 0xfffffffffffffff6;
+export const INVALID_PATH: u64 = 0xfffffffffffffff7;
+export const OTHER: u64 = 0xfffffffffffffff8;
+
+export function failed(result: u64): boolean {
+  return result >= FAILURES;
+}
+
+// ---------------------------------------------------------------- files
+
+// How to open one.
+export const TO_READ: u64 = 0;
+export const TO_CREATE: u64 = 1; // or empty the one that is there
+export const TO_CREATE_NEW: u64 = 2;
+export const TO_APPEND: u64 = 3;
+export const TO_CREATE_PRIVATE: u64 = 4; // a new one, only for its owner
+
+export const IS_FILE: u64 = 0;
+export const IS_DIRECTORY: u64 = 1;
+export const IS_OTHER: u64 = 2;
+
+export interface Facts {
+  type: u64; // one of IS_...
+  size: u64;
+  modified: i64;
+  mode: u64; // on Linux, the permissions, the owner and the group
+  user: u64;
+  group: u64;
+}
+
+export function blankFacts(): Facts {
+  return { type: IS_OTHER, size: 0, modified: 0, mode: 0, user: 0, group: 0 };
+}

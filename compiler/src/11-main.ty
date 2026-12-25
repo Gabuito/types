@@ -34,6 +34,7 @@ function sayNumber(ref m: Compiler, r: ref u8[], value: u64): void {
   emit1(ref m, ref r, u8(48 + value % 10));
 }
 
+const RESOURCE_NAMES: string = "FileReader FileWriter Connection Listener ";
 const TYPE_NAMES: string = "void i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string exit-code ";
 
 // True after enough text of a type. One that repeats others can be longer than any program.
@@ -85,6 +86,10 @@ function sayType(ref m: Compiler, r: ref u8[], s: ref readonly u8[], type: u64, 
   }
   if (mode !== 0) {
     say(ref m, ref r, mode === TY_OWN ? "own " : mode === TY_REF ? "ref " : "ref readonly ");
+  }
+  if (isResource(type)) {
+    sayWord(ref m, ref r, RESOURCE_NAMES, (type & TY_ELEMENT) - TY_FILE_READER);
+    return;
   }
   sayWord(ref m, ref r, TYPE_NAMES, type & TY_ELEMENT);
   if (mode !== 0) {
@@ -325,6 +330,7 @@ function errorTitle(code: u64): string {
   if (code === 318) { return "infinite_type"; }
   if (code === 319) { return "limit_not_met"; }
   if (code === 320) { return "field_not_in_all_cases"; }
+  if (code === 420) { return "unclosed_file"; }
   if (code === 419) { return "invalid_capture"; }
   if (code === 509) { return "unneeded_default"; }
   if (code === 510) { return "unchecked_in_literal"; }

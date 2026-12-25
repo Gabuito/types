@@ -802,8 +802,12 @@ function freeSymbol(ref m: Compiler, c: ref u8[], symbol: Symbol): void {
   callFree(ref m, ref c, type);
 }
 
-// The array is in rax.
+// The array or resource is in rax.
 function callFree(ref m: Compiler, c: ref u8[], type: u64): void {
+  if (isResource(type)) {
+    callManaged(ref m, ref c, RM_CLOSE);
+    return;
+  }
   emit1(ref m, ref c, 0xb9); // mov ecx, shift
   emit32(ref m, ref c, sizeShift(type));
   callRuntime(ref m, ref c, RT_FREE);
@@ -2033,12 +2037,15 @@ function compareFloats(ref m: Compiler, c: ref u8[], ref n: Node, label: u64, wh
 
 function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
   const name: u64 = n.value;
-  if (name >= W_MAIN) {
+  if (name >= W_MAIN && name !== L_INSIDE && name !== L_OWNED) {
     try callUser(ref m, ref c, ref n);
     return;
   }
   const argument = n.first!.first!;
   try generateExpression(ref m, ref c, ref argument);
+  if (name >= W_MAIN) {
+    return; // the same object
+  }
   const from: u64 = argument.type;
   if (name <= W_NUMBER) {
     const at: u64 = n.at;

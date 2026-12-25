@@ -1,14 +1,35 @@
 // What the other modules of std ask to Windows. linux.ty has the same functions.
-import { addressOf, addressOfText, hasZero, textAt, word64, zeros } from "std/internal/bytes";
+import {
+  addressOf, addressOfText, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER, NOT_DIRECTORY,
+  NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, put32, put64, textAt, TO_APPEND, TO_CREATE, TO_CREATE_PRIVATE, TO_READ, word16,
+  word32, word64, zeros,
+} from "std/internal/bytes";
 
 // Places in the list of runtime/layout.inc.
+const WRITE_FILE: u64 = 2;
+const READ_FILE: u64 = 3;
+const CLOSE: u64 = 6; // CloseHandle
+const OPEN_FILE: u64 = 9; // CreateFileW
+const GET_TYPE: u64 = 10; // GetFileType
 const TO_BYTES: u64 = 12; // WideCharToMultiByte
 const TO_WIDE: u64 = 13; // MultiByteToWideChar
+const REMOVE_FILE: u64 = 16; // DeleteFileW
+const GET_PATH: u64 = 35; // GetFinalPathNameByHandleW
+const FIND_FIRST: u64 = 36;
+const FIND_NEXT: u64 = 37;
+const FIND_END: u64 = 38;
+const GET_FACTS: u64 = 39; // GetFileInformationByHandle
 const GET_TIME: u64 = 41; // GetSystemTimePreciseAsFileTime
 const GET_TICKS: u64 = 42; // QueryPerformanceCounter
 const GET_TICK_RATE: u64 = 43; // QueryPerformanceFrequency
 const SLEEP: u64 = 44;
 const GET_VARIABLE: u64 = 45; // GetEnvironmentVariableW
+const SYNC_FILE: u64 = 46; // FlushFileBuffers
+const MAKE_FOLDER: u64 = 47; // CreateDirectoryW
+const REMOVE_FOLDER: u64 = 48; // RemoveDirectoryW
+const MOVE_FILE: u64 = 49; // MoveFileExW
+const REPLACE_FILE: u64 = 50; // ReplaceFileW
+const GET_ATTRIBUTES: u64 = 51; // GetFileAttributesW
 const DRAW: u64 = 57; // BCryptGenRandom
 
 const UTF8: u64 = 65001;
@@ -103,4 +124,236 @@ export function variable(name: string): string | null {
     }
     room = length + 1; // with the zero, and it can change in between
   }
+}
+
+// ---------------------------------------------------------------- files
+
+const IS_FOLDER: u64 = 0x10; // an attribute
+const ANYONE: u64 = 7; // others can read, write and remove it at the same time
+const ANY_KIND: u64 = 0x2000000; // FILE_FLAG_BACKUP_SEMANTICS opens folders too
+const LONGEST: u64 = 32768;
+
+// The failure of bytes.ty for the last error of the system.
+function failure(): u64 {
+  switch (#failure()) {
+    case 2: case 3: case 53: case 67:
+      return NOT_FOUND;
+    case 5: case 19: case 32: case 33:
+      return DENIED;
+    case 80: case 183:
+      return EXISTS;
+    case 267:
+      return NOT_DIRECTORY;
+    case 145:
+      return NOT_EMPTY;
+    case 39: case 112: case 1295:
+      return FULL;
+    case 87: case 123: case 161: case 206: case 1113:
+      return INVALID_PATH;
+    default:
+      return OTHER;
+  }
+}
+
+// What a function that returns a BOOL did.
+function done(result: u64): u64 {
+  return (result & 0xffffffff) === 0 ? failure() : 0;
+}
+
+function attributes(wide: u8[]): u64 {
+  return #call(#imported(GET_ATTRIBUTES), addressOf(wide), 0, 0, 0, 0, 0) & 0xffffffff;
+}
+
+function isFolder(wide: u8[]): boolean {
+  const found = attributes(wide);
+  return found !== 0xffffffff && (found & IS_FOLDER) !== 0;
+}
+
+// SECURITY_ATTRIBUTES for a file that only its owner can open: the list of who can has only the
+// owner, whoever that is (S-1-3-4), and takes nothing from the folder. Wine does not know that name:
+// for it there is a second one, S-1-5-21-0-0-0-1000, its only user and nobody on Windows.
+function onlyOwner(ref memory: u8[]): u64 {
+  const start = addressOf(memory);
+  put32(ref memory, 0, 24);
+  put64(ref memory, 8, start + 24);
+  put32(ref memory, 24, 0x90040001); // SECURITY_DESCRIPTOR: self-relative, with a protected list
+  put32(ref memory, 40, 20);
+  put32(ref memory, 44, 0x00400002); // ACL: 64 bytes, 2 entries
+  put32(ref memory, 48, 2);
+  put32(ref memory, 52, 0x00140000); // it allows
+  put32(ref memory, 56, 0x1f01ff); // everything
+  put32(ref memory, 60, 0x101); // S-1-3-4
+  put32(ref memory, 64, 0x03000000);
+  put32(ref memory, 68, 4);
+  put32(ref memory, 72, 0x00240000);
+  put32(ref memory, 76, 0x1f01ff);
+  put32(ref memory, 80, 0x501);
+  put32(ref memory, 84, 0x05000000);
+  put32(ref memory, 88, 21);
+  put32(ref memory, 104, 1000);
+  return start;
+}
+
+// How is one of TO_.... Returns the handle of the open file.
+export function openFile(path: string, how: u64): u64 {
+  const wide = wideOf(path);
+  if (wide === null) {
+    return INVALID_PATH;
+  }
+  const memory = zeros(108);
+  const security: u64 = how === TO_CREATE_PRIVATE ? onlyOwner(ref memory) : 0;
+  const access: u64 = how === TO_READ ? 0x80000000 : how === TO_APPEND ? 0x100004 : 0x40000000; // to append: FILE_APPEND_DATA and SYNCHRONIZE
+  const creation: u64 = how === TO_READ ? 3 : how === TO_CREATE ? 2 : how === TO_APPEND ? 4 : 1;
+  const handle: u64 = #callLong(#imported(OPEN_FILE), [addressOf(wide), access, ANYONE, security, creation, 0x80, 0]);
+  if (handle === NOTHING) {
+    const reason = failure();
+    return reason === DENIED && isFolder(wide) ? NOT_FILE : reason;
+  }
+  if (how === TO_READ && (#call(#imported(GET_TYPE), handle, 0, 0, 0, 0, 0) & 0xffffffff) !== 1) {
+    closeHandle(handle);
+    return NOT_FILE;
+  }
+  return handle;
+}
+
+// How many bytes came to this address, or 0 at the end.
+export function readFrom(file: u64, address: u64, size: u64): u64 {
+  const count = zeros(8);
+  const result: u64 = #call(#imported(READ_FILE), file, address, Math.min(size, 0x40000000), addressOf(count), 0, 0);
+  const reason = done(result);
+  return failed(reason) ? reason : word32(count, 0);
+}
+
+// How many bytes went, at least one.
+export function writeTo(file: u64, address: u64, size: u64): u64 {
+  const count = zeros(8);
+  const result: u64 = #call(#imported(WRITE_FILE), file, address, Math.min(size, 0x40000000), addressOf(count), 0, 0);
+  const reason = done(result);
+  return failed(reason) ? reason : word32(count, 0) === 0 ? OTHER : word32(count, 0);
+}
+
+export function syncFile(file: u64): u64 {
+  const disk: boolean = (#call(#imported(GET_TYPE), file, 0, 0, 0, 0, 0) & 0xffffffff) === 1;
+  return disk ? done(#call(#imported(SYNC_FILE), file, 0, 0, 0, 0, 0)) : 0; // a console has nothing to wait for
+}
+
+export function closeHandle(file: u64): u64 {
+  return done(#call(#imported(CLOSE), file, 0, 0, 0, 0, 0));
+}
+
+// What is at the end of a path, or of the links that it leads to.
+export function lookAt(path: string, ref facts: Facts, follows: boolean): u64 {
+  const wide = wideOf(path);
+  if (wide === null) {
+    return INVALID_PATH;
+  }
+  // FILE_FLAG_OPEN_REPARSE_POINT opens the link
+  const handle: u64 = #callLong(#imported(OPEN_FILE), [addressOf(wide), 0x80, ANYONE, 0, 3, follows ? ANY_KIND : ANY_KIND | 0x200000, 0]);
+  if (handle === NOTHING) {
+    return failure();
+  }
+  const found = zeros(56);
+  const disk: boolean = (#call(#imported(GET_TYPE), handle, 0, 0, 0, 0, 0) & 0xffffffff) === 1;
+  const result = disk ? done(#call(#imported(GET_FACTS), handle, addressOf(found), 0, 0, 0, 0)) : 0;
+  closeHandle(handle);
+  if (failed(result)) {
+    return result;
+  }
+  const bits = word32(found, 0);
+  facts.type = !disk || (!follows && (bits & 0x400) !== 0) ? IS_OTHER : (bits & IS_FOLDER) !== 0 ? IS_DIRECTORY : IS_FILE;
+  facts.size = facts.type === IS_FILE ? word32(found, 32) << 32 | word32(found, 36) : 0;
+  facts.modified = disk ? i64((word32(found, 24) << 32 | word32(found, 20)) / 10_000) - 11_644_473_600_000 : 0;
+  return 0;
+}
+
+// Adds the names in a folder, in any order.
+export function listNames(path: string, ref names: string[]): u64 {
+  const pattern = wideOf(`${path}/*`);
+  const wide = wideOf(path);
+  if (pattern === null || wide === null) {
+    return INVALID_PATH;
+  }
+  const kind = attributes(wide);
+  if (kind === 0xffffffff) {
+    return failure();
+  }
+  if ((kind & IS_FOLDER) === 0) {
+    return NOT_DIRECTORY;
+  }
+  const found = zeros(592); // WIN32_FIND_DATAW
+  const search: u64 = #call(#imported(FIND_FIRST), addressOf(pattern), addressOf(found), 0, 0, 0, 0);
+  if (search === NOTHING) {
+    return #failure() === 2 ? 0 : failure(); // the root of an empty disk has not even . and ..
+  }
+  let more = true;
+  while (more) {
+    let end: usize = 44;
+    while (word16(found, end) !== 0) {
+      end += 2;
+    }
+    const name = narrowOf(addressOf(found) + 44, u64(end - 44) / 2);
+    if (name !== "." && name !== "..") {
+      names.push(name);
+    }
+    more = (#call(#imported(FIND_NEXT), search, addressOf(found), 0, 0, 0, 0) & 0xffffffff) !== 0;
+  }
+  const last: u64 = #failure();
+  #call(#imported(FIND_END), search, 0, 0, 0, 0, 0);
+  return last === 18 ? 0 : OTHER; // ERROR_NO_MORE_FILES
+}
+
+export function makeFolder(path: string): u64 {
+  const wide = wideOf(path);
+  return wide === null ? INVALID_PATH : done(#call(#imported(MAKE_FOLDER), addressOf(wide), 0, 0, 0, 0, 0));
+}
+
+export function removeFile(path: string): u64 {
+  const wide = wideOf(path);
+  if (wide !== null && isFolder(wide)) { // a link to a folder
+    return removeFolder(path);
+  }
+  return wide === null ? INVALID_PATH : done(#call(#imported(REMOVE_FILE), addressOf(wide), 0, 0, 0, 0, 0));
+}
+
+export function removeFolder(path: string): u64 {
+  const wide = wideOf(path);
+  return wide === null ? INVALID_PATH : done(#call(#imported(REMOVE_FOLDER), addressOf(wide), 0, 0, 0, 0, 0));
+}
+
+export function moveFile(from: string, to: string): u64 {
+  const first = wideOf(from);
+  const second = wideOf(to);
+  return first === null || second === null ? INVALID_PATH
+    : done(#call(#imported(MOVE_FILE), addressOf(first), addressOf(second), 1, 0, 0, 0)); // MOVEFILE_REPLACE_EXISTING
+}
+
+// The file at the path to becomes the one at from. ReplaceFile gives it the permissions of the old one.
+export function replaceFile(from: string, to: string, exists: boolean): u64 {
+  const first = wideOf(from);
+  const second = wideOf(to);
+  if (first === null || second === null) {
+    return INVALID_PATH;
+  }
+  return exists ? done(#call(#imported(REPLACE_FILE), addressOf(second), addressOf(first), 0, 0, 0, 0)) : moveFile(from, to);
+}
+
+// ReplaceFile does this.
+export function shareAs(file: u64, facts: Facts): u64 {
+  return 0;
+}
+
+// Where a path leads if it goes through links. If there is nothing there, the path itself.
+export function linkEnd(path: string): string | null {
+  const wide = wideOf(path);
+  if (wide === null) {
+    return path;
+  }
+  const handle: u64 = #callLong(#imported(OPEN_FILE), [addressOf(wide), 0, ANYONE, 0, 3, ANY_KIND, 0]);
+  if (handle === NOTHING) {
+    return path;
+  }
+  const real = zeros(usize(LONGEST * 2 + 2));
+  const length: u64 = #call(#imported(GET_PATH), handle, addressOf(real), LONGEST, 0, 0, 0) & 0xffffffff;
+  closeHandle(handle);
+  return length === 0 || length >= LONGEST ? path : narrowOf(addressOf(real), length);
 }

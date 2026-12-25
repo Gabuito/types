@@ -126,3 +126,30 @@ environment:
         mov     rax, [D(D_ENV)]
         ret
 %endif
+
+; close_resource: rax = what std keeps a file or connection in, or 0 for nothing to do. Closes it, once.
+close_resource:
+        test    rax, rax
+        jz      .r
+        mov     rcx, [rax+RESOURCE_HANDLE]
+        cmp     rcx, -1
+        je      .r
+        mov     qword [rax+RESOURCE_HANDLE], -1
+        push    rbp
+        mov     rbp, rsp
+        push    rsi
+        push    rdi
+        and     rsp, -16
+%if WINDOWS
+        sub     rsp, 32
+        SYSTEM  CloseHandle
+%else
+        mov     rdi, rcx
+        mov     eax, 3                  ; close
+        syscall
+%endif
+        lea     rsp, [rbp-16]
+        pop     rdi
+        pop     rsi
+        pop     rbp
+.r:     ret

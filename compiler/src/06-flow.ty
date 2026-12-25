@@ -18,10 +18,24 @@ function flowProgram(ref m: Compiler): void throws Limit {
   }
 }
 
-// Adds the current path to a join, if it can be reached.
-function joinAdd(ref m: Compiler, ref join: Join): void {
+// A join where paths will meet.
+function newJoin(ref m: Compiler): Join {
+  const join = blankJoin();
+  m.joins++;
+  join.order = m.joins;
+  join.bits = m.bits;
+  return join;
+}
+
+// Adds the current path to a join, if it can be reached. At is what leads there.
+function joinAdd(ref m: Compiler, ref join: Join, at: u64): void {
   if (m.reached === 0) {
     return;
+  }
+  m.least = Math.min(m.least, join.order);
+  const open: u64 = m.writing & ~m.used;
+  if (open !== 0) {
+    join.open.push({ files: open, at, errors: 0, loose: false });
   }
   if (join.any === 0) {
     join.trail = m.trail;
@@ -48,7 +62,78 @@ function joinEnd(ref m: Compiler, join: Join): u64 {
   m.freed = join.freed;
   m.used = join.used;
   m.trail = join.trail;
-  return join.used & ~join.all;
+  const release: u64 = join.used & ~join.all;
+  for (const path of join.open) {
+    loseFiles(ref m, path.files & release, path.at);
+  }
+  return release;
+}
+
+// ---------------------------------------------------------------- files open for writing
+// What a program writes to a file waits in memory, and the last part of it can fail to reach the
+// disk when the file is closed. Where the compiler would be the one to close it, nobody would know.
+
+// Rejects each of these files, which would be closed by the compiler here.
+function loseFiles(ref m: Compiler, files: u64, at: u64): void {
+  for (let bit: u64 = 0; bit < 64 && files >> bit !== 0; bit++) {
+    const symbol = (files >> bit & 1) === 0 ? null : m.owners[bit];
+    if (symbol !== null && !symbol.broken) {
+      relate(ref m, symbol);
+      describe(ref m, 420, at, "%1n is still open here, and what was written to it could be lost: end it with `try closeFile(%1n)`, or with `free(%1n)` to give up what was not saved", symbol.name, 0, 0);
+      symbol.broken = true;
+      keepRejection(ref m);
+    }
+  }
+}
+
+// A path leaves the block, or the loop, where the variables from this bit on were declared.
+function leaveFiles(ref m: Compiler, bits: u64, at: u64): void {
+  if (m.reached !== 0 && m.writing !== 0) {
+    loseFiles(ref m, m.writing & ~m.used & from(bits), at);
+  }
+}
+
+// All the bits from this one on.
+function from(bits: u64): u64 {
+  return bits < 64 ? ~((1 << bits) - 1) : 0;
+}
+
+// This error goes to the catch of target.
+function noteOpen(ref m: Compiler, ref target: ErrorScope, errors: u64, at: u64): void {
+  m.least = Math.min(m.least, target.order);
+  const open: u64 = m.writing & (~m.used | m.lent);
+  if (open !== 0 || m.loose) {
+    target.thrown.open.push({ files: open, at, errors, loose: m.loose });
+  }
+}
+
+// The case of a catch that these errors go to, with files that were open when they were thrown.
+// Files that end there, or that another path to the catch consumed, were closed on the way. That is
+// right for an error of a file, which this case deals with, or if every path of the case ends in an
+// error that leaves the function.
+function checkOpen(ref m: Compiler, clause: Node, thrown: Join, used: u64, errors: u64, bits: u64): void {
+  for (const path of thrown.open) {
+    if ((path.errors & errors) !== 0) {
+      const closed: u64 = path.files & (from(bits) | (thrown.used & ~used));
+      loseFiles(ref m, closed, clause.at);
+      if (closed === 0 && path.loose) {
+        describe(ref m, 420, clause.at, "this error can come while a file that was not in a variable yet was open, and what was written to it could be lost: put it in a `const` first", 0, 0, 0);
+        keepRejection(ref m);
+        return;
+      }
+    }
+  }
+}
+
+// The error of std that says that something about a file failed.
+function fileErrors(m: Compiler): u64 {
+  let errors: u64 = 0;
+  for (const module of m.modules) {
+    const name: u64 | null = module.isStandard ? module.names.get(W_FILE_FAILED) : null;
+    const symbol = name === null ? null : globalSymbol(m, name);
+    errors = symbol === null || symbol.kind !== SY_ERROR ? errors : errors | 1 << symbol.error;
+  }
+  return errors;
 }
 
 function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
@@ -62,6 +147,12 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
   m.breaks = null;
   m.continues = null;
   m.bits = 0;
+  m.owners = [];
+  m.writing = 0;
+  m.lent = 0;
+  m.loose = false;
+  m.joins = 0;
+  m.least = 0;
   // what may leave the function: a contract, or anything if there is none
   const anything: u64 = 0xffffffffffffffff;
   const exported: boolean = f.isExport;
@@ -72,6 +163,7 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
   }
   const body = f.body!;
   try flowStatement(ref m, ref body);
+  leaveFiles(ref m, 0, body.value);
   if (f.result !== TY_VOID && m.reached !== 0) {
     const literal: boolean = f.kind === FUNCTION_LITERAL;
     describe(ref m, 306, f.at, literal ? "this function can reach its end without a `return`" : "%1n can reach its end without a `return`", f.name, 0, 0);
@@ -87,6 +179,10 @@ function flowDeclare(ref m: Compiler, ref symbol: Symbol): void throws Limit {
       try limit(ref m, LIMIT_OWN);
     }
     symbol.bit = m.bits;
+    m.owners.push(symbol);
+    if (symbol.type === (TY_OWN | TY_FILE_WRITER) && !m.func!.library) {
+      m.writing = m.writing | 1 << m.bits;
+    }
     m.bits += 1;
   }
 }
@@ -144,6 +240,7 @@ function flowStatement(ref m: Compiler, ref n: Node): void throws Limit {
     for (let statement: Node | null = a; statement !== null; statement = statement.next) {
       try flowStatement(ref m, ref statement);
     }
+    leaveFiles(ref m, bits, n.value);
     forgetFrom(ref m, bits);
   } else if (kind === S_BROKEN) {
     m.reached = n.flag === 0 ? m.reached : 0; // or else the end could seem to be reached without a return
@@ -163,10 +260,16 @@ function flowStatement(ref m: Compiler, ref n: Node): void throws Limit {
     } else if (kind === S_BREAK) {
       const target = m.breaks!;
       target.hit = 1; // counts even where it is never reached
-      joinAdd(ref m, ref target);
+      leaveFiles(ref m, target.bits, n.at);
+      joinAdd(ref m, ref target, n.at);
     } else if (kind === S_CONTINUE) {
       const target = m.continues!;
-      joinAdd(ref m, ref target);
+      leaveFiles(ref m, target.bits, n.at);
+      joinAdd(ref m, ref target, n.at);
+    }
+    if (kind === S_RETURN && m.reached !== 0) {
+      leaveFiles(ref m, 0, n.at);
+      m.least = 0;
     }
     m.reached = 0;
   }
@@ -177,11 +280,12 @@ function forgetFrom(ref m: Compiler, bits: u64): void {
   if (bits < 64) {
     m.used = m.used & (1 << bits) - 1;
     m.freed = m.freed & (1 << bits) - 1;
+    m.writing = m.writing & (1 << bits) - 1;
   }
 }
 
 function flowIf(ref m: Compiler, ref n: Node): void throws Limit {
-  const join = blankJoin();
+  const join = newJoin(ref m);
   const condition = n.first!;
   try flowExpression(ref m, ref condition);
   const reached: u64 = m.reached;
@@ -190,7 +294,7 @@ function flowIf(ref m: Compiler, ref n: Node): void throws Limit {
   const trail = m.trail;
   const yes = n.second!;
   try flowStatement(ref m, ref yes);
-  joinAdd(ref m, ref join);
+  joinAdd(ref m, ref join, yes.value);
   m.reached = reached;
   m.used = used;
   m.freed = freed;
@@ -199,7 +303,7 @@ function flowIf(ref m: Compiler, ref n: Node): void throws Limit {
   if (no !== null) {
     try flowStatement(ref m, ref no);
   }
-  joinAdd(ref m, ref join);
+  joinAdd(ref m, ref join, no === null || no.kind !== S_BLOCK ? n.at : no.value);
   const release: u64 = joinEnd(ref m, join);
   n.mask = release;
 }
@@ -211,7 +315,7 @@ function keepUntried(ref m: Compiler, errors: u64): void {
   if (target !== null) {
     target.untried = target.untried | errors;
     const thrown = target.thrown;
-    joinAdd(ref m, ref thrown);
+    joinThrown(ref m, ref thrown);
   } else if ((errors & ~m.throwsMask) !== 0) {
     f.vague = true;
   }
@@ -230,6 +334,14 @@ function breaksPromise(m: Compiler, f: Func, errors: u64): boolean {
   return false;
 }
 
+// The same as joinAdd, for an error. What happens to the open files depends on each case of the catch.
+function joinThrown(ref m: Compiler, ref join: Join): void {
+  const files: u64 = m.writing;
+  m.writing = 0;
+  joinAdd(ref m, ref join, 0);
+  m.writing = files;
+}
+
 // Errors that must be caught here or be allowed to leave the function.
 function mayThrow(ref m: Compiler, errors: u64, n: Node): void {
   const target = m.tryErrors;
@@ -237,7 +349,8 @@ function mayThrow(ref m: Compiler, errors: u64, n: Node): void {
     checkSameHere(ref m, target.errors, errors, n.at);
     target.errors = target.errors | errors;
     const thrown = target.thrown;
-    joinAdd(ref m, ref thrown);
+    joinThrown(ref m, ref thrown);
+    noteOpen(ref m, ref target, errors, n.at);
   } else if ((errors & ~m.throwsMask) !== 0) {
     const undeclared: u64 = errors & ~m.throwsMask;
     const name: u64 = m.func!.name;
@@ -268,8 +381,8 @@ function flowLoop(ref m: Compiler, ref n: Node): void throws Limit {
   const trail = m.trail;
   const outer = m.breaks;
   const around = m.continues;
-  const exits = blankJoin();
-  const rounds = blankJoin();
+  const exits = newJoin(ref m);
+  const rounds = newJoin(ref m);
   m.breaks = exits;
   m.continues = rounds;
   // without an end condition, only a break leaves the loop
@@ -279,12 +392,11 @@ function flowLoop(ref m: Compiler, ref n: Node): void throws Limit {
     try flowExpression(ref m, ref condition);
   }
   if (!endless) {
-    joinAdd(ref m, ref exits);
+    joinAdd(ref m, ref exits, n.at);
   }
   const body = n.body!;
   try flowStatement(ref m, ref body);
-  joinAdd(ref m, ref rounds);
-  joinEnd(ref m, rounds);
+  joinRound(ref m, ref rounds);
   const step = n.third;
   if (step !== null && rounds.any !== 0) {
     try flowStatement(ref m, ref step);
@@ -296,7 +408,7 @@ function flowLoop(ref m: Compiler, ref n: Node): void throws Limit {
     const errors = m.tryErrors;
     const kept = errors === null ? null : errors.thrown;
     if (errors !== null) {
-      errors.thrown = blankJoin();
+      errors.thrown = newJoin(ref m);
     }
     try flowStatement(ref m, ref step);
     if (errors !== null) {
@@ -314,7 +426,16 @@ function flowLoop(ref m: Compiler, ref n: Node): void throws Limit {
     m.freed = freed;
     m.trail = trail;
   }
+  leaveFiles(ref m, bits, n.at);
   forgetFrom(ref m, bits);
+}
+
+// The end of the body of a loop meets the paths that `continue`. What some of them consumed is
+// wrong in any case, which flowBack tells.
+function joinRound(ref m: Compiler, ref rounds: Join): void {
+  joinAdd(ref m, ref rounds, 0);
+  rounds.open = [];
+  joinEnd(ref m, rounds);
 }
 
 // The variables that this path consumed since the start of the loop, where they were not. The loop
@@ -351,15 +472,14 @@ function flowEach(ref m: Compiler, ref n: Node): void throws Limit {
   const used: u64 = m.used;
   const outer = m.breaks;
   const around = m.continues;
-  const exits = blankJoin();
-  const rounds = blankJoin();
-  joinAdd(ref m, ref exits);
+  const exits = newJoin(ref m);
+  const rounds = newJoin(ref m);
+  joinAdd(ref m, ref exits, n.at);
   m.breaks = exits;
   m.continues = rounds;
   const body = n.body!;
   try flowStatement(ref m, ref body);
-  joinAdd(ref m, ref rounds);
-  joinEnd(ref m, rounds);
+  joinRound(ref m, ref rounds);
   flowBack(ref m, used, bits);
   m.breaks = outer;
   m.continues = around;
@@ -370,7 +490,7 @@ function flowEach(ref m: Compiler, ref n: Node): void throws Limit {
 function flowSwitch(ref m: Compiler, ref n: Node): void throws Limit {
   const value = n.first!;
   try flowExpression(ref m, ref value);
-  const join = blankJoin();
+  const join = newJoin(ref m);
   const outer = m.breaks;
   const reached: u64 = m.reached;
   const used: u64 = m.used;
@@ -392,7 +512,7 @@ function flowSwitch(ref m: Compiler, ref n: Node): void throws Limit {
   const otherwise = n.third;
   if (otherwise !== null) { // else the cases are all there are
     try flowStatement(ref m, ref otherwise);
-    joinAdd(ref m, ref join);
+    joinAdd(ref m, ref join, otherwise.value);
   }
   m.breaks = outer;
   const release: u64 = joinEnd(ref m, join);
@@ -400,8 +520,12 @@ function flowSwitch(ref m: Compiler, ref n: Node): void throws Limit {
 }
 
 function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
-  const join = blankJoin();
+  const join = newJoin(ref m);
   const errors = blankErrorScope();
+  const files: u64 = m.writing;
+  const bits: u64 = m.bits;
+  m.joins++;
+  errors.order = m.joins;
   const outerBreak = m.breaks;
   const outerTry = m.tryErrors;
   const reached: u64 = m.reached;
@@ -412,12 +536,12 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
   const block = n.first!;
   try flowStatement(ref m, ref block);
   m.tryErrors = outerTry;
-  joinAdd(ref m, ref join);
+  joinAdd(ref m, ref join, block.value);
   // the paths that come to the `catch` meet there. If none does, it is only checked, as if the
   // `try` started there.
   const thrown = errors.thrown;
   const arrives: boolean = thrown.any !== 0;
-  const nowhere = blankJoin();
+  const nowhere = newJoin(ref m);
   const around = m.continues;
   const kept = outerTry === null ? null : outerTry.thrown;
   if (!arrives) {
@@ -426,12 +550,13 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
     thrown.trail = trail;
     m.continues = nowhere;
     if (outerTry !== null) {
-      outerTry.thrown = blankJoin();
+      outerTry.thrown = newJoin(ref m);
     }
   }
   const cases = arrives ? join : nowhere;
   m.breaks = cases; // break leaves the switch
 
+  const harmless: u64 = files === 0 && thrown.open.length === 0 ? 0 : fileErrors(m);
   let left: u64 = errors.errors; // errors still without a case
   let unknown: boolean = false; // some label is of no error
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
@@ -439,6 +564,7 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
     m.used = thrown.used;
     m.freed = thrown.freed;
     m.trail = thrown.trail;
+    let mine: u64 = 0;
     for (let label: Node | null = clause.first; label !== null; label = label.next) {
       if (label.extra === 0) {
         unknown = true;
@@ -458,14 +584,23 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
         continue;
       }
       left = left ^ error;
+      mine = mine | error;
     }
+    const least: u64 = m.least;
+    m.least = 0xffffffffffffffff;
+    m.joins++;
+    const start: u64 = m.joins;
     const body = clause.second!;
     try flowStatement(ref m, ref body);
+    if (m.reached !== 0 || m.least < start) { // some path does not leave the function with an error
+      checkOpen(ref m, clause, thrown, used, mine & ~harmless, bits);
+    }
+    m.least = Math.min(least, m.least);
     if (clause.flag !== 0 && m.reached !== 0) {
       describe(ref m, 506, clause.at, "this `case` must end with `break`, `return`, `throw` or `continue`: it cannot go on to the next", 0, 0, 0);
       keepRejection(ref m);
     }
-    joinAdd(ref m, ref cases); // an empty last case just ends the switch
+    joinAdd(ref m, ref cases, body.value); // an empty last case just ends the switch
   }
   if (left !== 0 && !unknown) {
     describe(ref m, 504, n.op, "this `switch` needs a `case` for %1e", left, 0, 0);
@@ -644,28 +779,28 @@ function flowExpression(ref m: Compiler, ref n: Node): void throws Limit {
   } else if (kind === E_AND || kind === E_OR || kind === E_COALESCE || kind === E_CHAIN) {
     const a7 = a!;
     try flowExpression(ref m, ref a7);
-    const join = blankJoin();
-    joinAdd(ref m, ref join);
+    const join = newJoin(ref m);
+    joinAdd(ref m, ref join, n.at);
     const b5 = b!;
     try flowExpression(ref m, ref b5);
-    joinAdd(ref m, ref join);
+    joinAdd(ref m, ref join, n.at);
     flowMeet(ref m, ref n, join);
   } else if (kind === E_CHOOSE) {
     const a8 = a!;
     try flowExpression(ref m, ref a8);
-    const join = blankJoin();
+    const join = newJoin(ref m);
     const used: u64 = m.used;
     const freed: u64 = m.freed;
     const trail = m.trail;
     const b6 = b!;
     try flowExpression(ref m, ref b6);
-    joinAdd(ref m, ref join);
+    joinAdd(ref m, ref join, n.at);
     m.used = used;
     m.freed = freed;
     m.trail = trail;
     const c = n.third!;
     try flowExpression(ref m, ref c);
-    joinAdd(ref m, ref join);
+    joinAdd(ref m, ref join, n.at);
     flowMeet(ref m, ref n, join);
   } else { // one part
     const a9 = a!;
@@ -751,17 +886,24 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
   } else {
     const f = calleeOf(call)!;
     let parameter: Symbol | null = f.params;
+    const lent: u64 = m.lent;
+    const loose: boolean = m.loose;
     for (let argument: Node | null = call.first; argument !== null; argument = argument.next) {
       const value = argument.first;
       if ((parameter!.type & TY_MODE) === TY_OWN && value!.kind === E_NAME) {
         const moved = value!;
         try consume(ref m, ref moved, false);
+        const bit: u64 = ownBit(m, moved);
+        m.lent = m.lent | (bit === NONE ? 0 : m.writing & 1 << bit);
       } else {
         const value2 = value!;
         try flowExpression(ref m, ref value2);
+        m.loose = m.loose || (parameter!.type === (TY_OWN | TY_FILE_WRITER) && !m.func!.library);
       }
       parameter = parameter!.next;
     }
+    m.lent = lent; // from here on, they belong to the function
+    m.loose = loose;
     checkBorrows(ref m, call);
     errors = errorsOf(m, callOf(call)!);
     effects = effectsOf(m, callOf(call)!);
@@ -901,7 +1043,8 @@ function findUse(m: Compiler, n: Node, symbol: Symbol | null, mode: u64): Node |
     return findUse(m, n.third!, symbol, inner);
   }
   const name: u64 = n.value;
-  let parameter: Symbol | null = name < W_MAIN ? null : calleeOf(n)!.params;
+  const callee = name < W_MAIN ? null : calleeOf(n);
+  let parameter: Symbol | null = callee === null ? null : callee.params;
   for (let argument: Node | null = n.first; argument !== null; argument = argument.next) {
     let passed: u64 = mode;
     if (mode !== 0) {

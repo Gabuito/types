@@ -133,7 +133,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0, "own ou ref antes de outro nome": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0 };
 function fail(title: string, text: string, message: string) {
   failures++;
   if (failures <= 40) console.log(`FALHOU ${title}: ${message.slice(0, 700)}`);
@@ -271,11 +271,15 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       if ([...found.text.matchAll(/T0201 unknown_name: `(\w+)` is not declared/g)].some((m) => new RegExp(`\\b${m[1]}\\b`).test(instruction))) continue;
       if (/T0503|T0505/.test(first.errors[0] ?? "")) continue;
     }
-    // Types-3 lê o nome depois de `own` e de `ref`, que pode ser de um arquivo de std, e diz o que ele
-    // tem de errado; o antigo só diz que ali vai um número ou um boolean.
+    // Seção 16: logo depois de `own` ou `ref`, um nome que não serve era T0102, e é T0302, ou T0201
+    // se não existe, no mesmo lugar.
     if (/T0102 \w+: found `[A-Za-z_]\w*`, expected a type of number or `boolean`/.test(first.text)) {
       const at = first.errors[0]!.slice(0, -5);
-      if (["T0201", "T0302"].some((code) => found.errors.includes(at + code))) continue;
+      const before = Buffer.from(text, "latin1").subarray(0, offset(Buffer.from(text, "latin1"), at.trim())).toString("latin1");
+      if (/\b(own|ref)\s+$/.test(before) && ["T0201", "T0302"].some((code) => found.errors.includes(at + code))) {
+        totals["own ou ref antes de outro nome"]++;
+        continue;
+      }
     }
     if (first.errors.length > 0 && !found.errors.includes(first.errors[0]!)) return fail(title, plan.whole, `falta ${first.text}obtido ${found.text}`);
   }

@@ -167,6 +167,34 @@ interface P { x: u32; }
 === T0201 own de um nome que não existe
 function f(p: own §Pessoa): void { }
 --- `Pessoa` is not declared
+=== T0302 ref de um objeto
+interface P { x: u32; }
+function f(p: ref §P): void { }
+--- `P` cannot come after `ref` here: `ref` goes before the name of the parameter, as in `ref x: P`
+=== T0201 ref de um nome que não existe
+function f(p: ref §Pessoa): void { }
+--- `Pessoa` is not declared
+=== T0201 own da função cujo parâmetro é, com colchetes
+function make(a: own §make[]): u8[] { return [0]; }
+--- `make` is not declared
+=== T0302 own de um objeto, com colchetes
+interface P { x: u32; }
+function f(p: own §P[]): void { }
+--- `P` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0102 own de um número
+function f(p: own u32§): void { }
+--- found `)`, expected `[`
+=== T0102 own de um texto
+function f(p: own §string): void { }
+--- found `string`, expected a type of number or `boolean`
+=== T0302 ref readonly de um arquivo
+import { FileReader } from "std/fs";
+function f(p: ref readonly §FileReader): void { }
+--- `FileReader` cannot be `ref readonly`, because to read from it already changes it: use `ref`
+=== T0102 ref readonly de um objeto
+interface P { x: u32; }
+function f(p: ref readonly §P[]): void { }
+--- found `P`, expected a type of number or `boolean`
 === T0412 own: catch lê
 class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
 function f(a: own u8[], c: boolean, d: boolean): void { try { free(a); try g(); } catch (e) { switch (e.kind) { case "E": print(§a.length); } } }

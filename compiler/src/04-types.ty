@@ -698,7 +698,7 @@ function parseType(ref m: Compiler): u64 throws Rejected | Limit {
     return try parseMaybeNull(ref m);
   }
   advance(ref m);
-  if (peek(m) === K_NAME) {
+  if (peek(m) === K_NAME && (mode !== TY_READONLY || resourceNamed(m, m.tokens[m.token].value) !== 0)) {
     return try parseResource(ref m, mode);
   }
   const element: u64 = try parseScalar(ref m);
@@ -722,6 +722,19 @@ function isDeclaredLater(m: Compiler, token: u64): boolean {
   return false;
 }
 
+// The name at this token is of a type that nothing declares.
+function tellUnknown(ref m: Compiler, token: u64, type: u64): void {
+  const name: u64 = m.tokens[token].value;
+  if (!isSuspect(m, name, m.module)) {
+    suspectUnknown(ref m, name, m.module);
+    suggestDeclared(ref m, token, typesHere(m, m.module), "interface type");
+    describe(ref m, 201, m.tokens[token].at, "%1k is not declared", token, 0, 0);
+    keepRejection(ref m);
+  }
+  const record = typeRecord(m, type);
+  breakType(ref m, ref record);
+}
+
 // The name after own or ref.
 function parseResource(ref m: Compiler, mode: u64): u64 throws Rejected | Limit {
   const token: u64 = m.token;
@@ -731,12 +744,15 @@ function parseResource(ref m: Compiler, mode: u64): u64 throws Rejected | Limit 
     const type: u64 = try parseNamed(ref m); // it may not exist at all
     m.token = token;
     const isNew: boolean = isManaged(type) && !isNullable(type) && !typeRecord(m, type).declared;
-    if (isBroken(m, type) || (isNew && !isDeclaredLater(m, token))) {
-      try dismiss(ref m); // that there is no such type will be told
+    if (isNew && !isBroken(m, type) && !isDeclaredLater(m, token)) {
+      tellUnknown(ref m, token, type);
+    }
+    if (isBroken(m, type)) {
+      try dismiss(ref m); // that there is no such type was told
     }
     try rejectToken(ref m, 302, mode === TY_OWN
       ? "%1k cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can"
-      : "%1k cannot come after `ref` here: `ref` goes before the name of the parameter, as in `ref x: %1k`", 0);
+      : "%1k cannot come after `ref` here: `ref` goes before the name of the parameter, as in `ref x: %2m`", name);
   }
   if (mode === TY_READONLY) {
     try rejectToken(ref m, 302, "%1k cannot be `ref readonly`, because to read from it already changes it: use `ref`", 0);
@@ -858,15 +874,8 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
     return try collectionOf(ref m, word, types);
   }
   if (entry.type === 0 && peekNext(m) === P_LT) {
-    if (!isSuspect(m, name, m.module)) {
-      suspectUnknown(ref m, name, m.module);
-      suggestDeclared(ref m, token, typesHere(m, m.module), "interface type");
-      describe(ref m, 201, at, "%1k is not declared", token, 0, 0);
-      keepRejection(ref m);
-    }
     const unknown: u64 = try interfaceType(ref m);
-    const record = typeRecord(m, unknown);
-    breakType(ref m, ref record);
+    tellUnknown(ref m, token, unknown);
   }
   const type: u64 = try interfaceType(ref m);
   advance(ref m);

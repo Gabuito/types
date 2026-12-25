@@ -127,6 +127,10 @@ if (windows) {
   // cabeçalho é refeita, para que não seja ela que denuncia a mudança.
   const image = readFileSync(child);
   const constants = 0x400; // onde .idata começa no arquivo
+  const layout = readFileSync(join(root, "compiler/runtime/layout.inc"), "utf8");
+  const value = (name: string) => Number(layout.match(new RegExp(`^%define ${name}\\s+(0x[0-9a-f]+|\\d+)`, "m"))![1]);
+  const [mark, main, imports, movingAt] = ["C_MARK", "C_MAIN", "C_IMPORTS", "C_MOVING"].map((name) => constants + value(name)) as [number, number, number, number];
+  const outside = value("I_COUNT"); // o primeiro número que não é de nenhuma função
   const section = (i: number) => 0x188 + i * 40;
   const change = (name: string, edit: (changed: Buffer) => Buffer | void, sum = true, from = image) => {
     let changed: Buffer = Buffer.from(from);
@@ -139,16 +143,16 @@ if (windows) {
   const put = (place: number, value: number) => (changed: Buffer) => { changed.writeUInt32LE(value, place); };
   expect("a mesma imagem", change("igual", () => {}), ["igual", false, answer]);
   const refused: [string, (changed: Buffer) => Buffer | void, boolean?][] = [
-    ["sem a marca do formato", put(constants + 0x800, 0)],
+    ["sem a marca do formato", put(mark, 0)],
     ["soma errada", put(0xd8, 1), false],
     ["data no cabeçalho", put(0x88, 1)],
     ["constante do runtime mudada", put(constants + 0xff8, 1)],
     ["código que pode ser alterado", put(section(2) + 36, 0xe0000020)],
     ["importações que podem ser alteradas", put(section(0) + 36, 0xc0000040)],
     ["constantes que podem ser executadas", put(section(3) + 36, 0x60000040)],
-    ["função importada que o programa não declara", put(constants + 0x830, image.readUInt32LE(constants + 0x830) & ~(1 << 3))],
-    ["função declarada que ele não importa", put(constants + 0x830, image.readUInt32LE(constants + 0x830) | 1 << 17)],
-    ["função que não está entre as permitidas", put(constants + 0x834, 1 << 10)],
+    ["função importada que o programa não declara", put(imports, image.readUInt32LE(imports) & ~(1 << 3))],
+    ["função declarada que ele não importa", put(imports, image.readUInt32LE(imports) | 1 << 17)],
+    ["função que não está entre as permitidas", put(imports + 4, image.readUInt32LE(imports + 4) | 1 << outside - 32)],
     ["dica no nome de uma importação", (changed) => { changed.writeUInt16LE(7, changed.indexOf("\0ReadFile\0") - 1); }],
     ["bytes a mais no fim", (changed) => Buffer.concat([changed, Buffer.alloc(0x200)])],
   ];
@@ -164,7 +168,7 @@ if (windows) {
     const [, file, result] = change(name, edit);
     expect(`recusada: ${name}`, [file, result[0] !== 7, result[1]], [true, true, `${size}\nantes `]);
   }
-  expect("pelo arquivo: main fora do código", change("main", put(constants + 0x808, 0x7fffffff))[1], true);
+  expect("pelo arquivo: main fora do código", change("main", put(main, 0x7fffffff))[1], true);
   // As constantes globais guardam endereços, que o processo novo corrige pela lista que vem na imagem.
   // Toda a lista, e tudo o que ela manda mudar, precisa estar nas constantes do programa. O sistema
   // não usa a lista, e por isso o programa também funciona pelo arquivo.
@@ -179,15 +183,15 @@ export function main(): 0 | 7 uses io.out {
   const shown = [7, `${lists.length}\nantes um\ndois\ntrês\n2\n1\n0\n`, ""];
   expect("constantes globais, sem arquivo", viaFile(global), [false, shown]);
   const word = (place: number) => lists.readUInt32LE(place);
-  const [moving, readOnly, size4] = [word(constants + 0x840), word(section(3) + 12) - 0x22000, word(section(3) + 8)];
+  const [moving, readOnly, size4] = [word(movingAt), word(section(3) + 12) - 0x22000, word(section(3) + 8)];
   const list = word(section(3) + 20) + moving - readOnly; // no arquivo
   const count = word(list);
   const end = readOnly + size4;
   expect("lista de endereços", [moving >= readOnly, count, moving + 4 + 4 * count <= end], [true, 11, true]);
   for (const [name, place, value, moved] of [
-    ["lista antes das constantes", constants + 0x840, readOnly - 4, true],
-    ["lista depois do fim", constants + 0x840, end - 3, true],
-    ["lista muito longe", constants + 0x844, 1, true],
+    ["lista antes das constantes", movingAt, readOnly - 4, true],
+    ["lista depois do fim", movingAt, end - 3, true],
+    ["lista muito longe", movingAt + 4, 1, true],
     ["lista vazia", list, 0, true],
     ["lista que passa do fim", list, (end - moving) >> 2, true],
     ["lista enorme", list, 0xffffffff, true],

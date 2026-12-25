@@ -881,6 +881,8 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
     } else if (name === W_PRINT || name === W_WRITE) {
       effects = USES_OUT;
     }
+  } else if (name === L_RUN || name === L_THROWN) {
+    return;
   } else if (calleeOf(call) === null) { // a conversion to a type parameter
     const argument = call.first!.first!;
     try flowExpression(ref m, ref argument);

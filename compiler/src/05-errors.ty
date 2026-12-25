@@ -233,6 +233,7 @@ function generateThrow(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
       error++;
     }
   }
+  m.throwsAt = n.at;
   const label: u64 = try throwLabel(ref m, error);
   try jump(ref m, ref c, label);
 }

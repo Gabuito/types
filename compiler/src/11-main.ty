@@ -1104,7 +1104,7 @@ function writeSignatures(ref m: Compiler, s: ref readonly u8[], json: boolean): 
   // byte, and the names of the errors twice.
   const r: own u8[] = try alloc<u8>(s.length * 6 + MAX_PATH * 6 + 262144);
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    if (!f.library && f.kind === 0 && f.template === null) {
+    if (!f.library && f.kind === 0 && f.template === null && f.test === 0) {
       m.pos = 0;
       sayFunction(ref m, ref r, s, names, f, json);
       const line: own u8[] = try copyPart(r, 0, m.pos);
@@ -1241,7 +1241,7 @@ function existsProject(): boolean {
 }
 
 function usage(): void uses io.err {
-  writeError("types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\nWithout a file, they use the project of the current folder, which has a types.json.\n");
+  writeError("types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\nWithout a file, they use the project of the current folder, which has a types.json.\n");
 }
 
 function fileError(what: string, path: ref readonly u8[]): void uses io.err {
@@ -1363,7 +1363,7 @@ function loadLibrary(ref m: Compiler, s: ref u8[]): void throws Limit {
 }
 
 // The files of the project, or null after telling what is wrong in types.json.
-function loadProject(ref m: Compiler, everything: boolean, json: boolean, edited: Map<string, string>, windows: boolean): Loading | null
+function loadProject(ref m: Compiler, everything: boolean, json: boolean, edited: Map<string, string>, windows: boolean, options: string): Loading | null
   throws OutOfMemory | ReadFailed | Limit uses io.out, io.err, fs.read {
   const root = realFolder(".");
   if (root === null) {
@@ -1380,6 +1380,9 @@ function loadProject(ref m: Compiler, everything: boolean, json: boolean, edited
     m.allowedAt = project.effectsAt;
     if (everything) {
       try loadRest(ref loading, root);
+    }
+    if (options !== "") {
+      try loadRunner(ref loading, options);
     }
     m.files = u64(loading.files.length);
     m.allowedAt = m.allowedAt | m.files << FILE_SHIFT;
@@ -1586,7 +1589,7 @@ function waiting(faults: Fault[], refused: Fault[]): Fault[] {
 // Null if there is something wrong that is not in the program.
 function draftOf(ref reading: Reading, edited: Map<string, string>): Draft | null throws OutOfMemory | ReadFailed | Limit uses io.out, io.err, fs.read {
   const m = blankCompiler();
-  const loading = reading.hasFile ? try loadProgram(reading.path, edited, HOST_WINDOWS) : try loadProject(ref m, true, reading.json, edited, HOST_WINDOWS);
+  const loading = reading.hasFile ? try loadProgram(reading.path, edited, HOST_WINDOWS) : try loadProject(ref m, true, reading.json, edited, HOST_WINDOWS, "");
   if (loading === null || loading.unread !== null) {
     reading.told = loading === null;
     return null;
@@ -1804,7 +1807,7 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
       }
     }
     const edited = new Map<string, string>();
-    const loading = hasFile ? try loadProgram(path, edited, windows) : try loadProject(ref m, command === COMMAND_CHECK, json, edited, windows);
+    const loading = hasFile ? try loadProgram(path, edited, windows) : try loadProject(ref m, command === COMMAND_CHECK, json, edited, windows, "");
     if (loading === null) {
       return running ? 103 : 1;
     }
@@ -1884,10 +1887,173 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
   }
 }
 
+// ---------------------------------------------------------------- types test
+
+interface TestCommand {
+  paths: string[];
+  only: string;
+  seed: u32 | null;
+  jobs: u32;
+  timeout: u32; // milliseconds
+  json: boolean;
+  isWrong: boolean;
+}
+
+function readTestCommand(a: ref readonly u8[]): TestCommand {
+  const command: TestCommand = { paths: [], only: "", seed: null, jobs: 1, timeout: 60000, json: false, isWrong: false };
+  const words: string[] = [];
+  let at: u64 = argumentLength(a, 0) + 1;
+  while (at < u64(a.length)) {
+    words.push(pieceOf(a, at, argumentLength(a, at)));
+    at += argumentLength(a, at) + 1;
+  }
+  let i: usize = 0;
+  while (i < words.length) {
+    const word = words[i];
+    const value: string | null = i + 1 < words.length ? words[i + 1] : null;
+    const amount: u32 | null = value === null ? null : parse<u32>(value);
+    i++;
+    if (word === "--json") {
+      command.json = true;
+    } else if (word === "--only" && value !== null) {
+      command.only = value;
+      i++;
+    } else if (word === "--seed" && amount !== null) {
+      command.seed = amount;
+      i++;
+    } else if ((word === "--jobs" || word === "--timeout") && amount !== null && amount !== 0) {
+      command.jobs = word === "--jobs" ? amount : command.jobs;
+      command.timeout = word === "--timeout" ? amount : command.timeout;
+      i++;
+    } else if (word === "" || word.startsWith("-") || word.length > MAX_PATH) {
+      command.isWrong = true;
+    } else {
+      command.paths.push(word);
+    }
+  }
+  return command;
+}
+
+// The text of a string of the program, between quotes.
+function escaped(text: string): string {
+  const parts: string[] = ["\""];
+  for (let i: usize = 0; i < text.length; i++) {
+    const c: u8 = text[i];
+    parts.push("\\x");
+    parts.push("0123456789abcdef".slice(usize(c / 16), usize(c / 16) + 1));
+    parts.push("0123456789abcdef".slice(usize(c % 16), usize(c % 16) + 1));
+  }
+  parts.push("\"");
+  return parts.join("");
+}
+
+// The module of the options, for std/internal/test.ty. The executable is the file that each test
+// runs, or "" if the program can run itself.
+function optionsText(command: TestCommand, executable: string): string {
+  return [
+    `export const ONLY: string = ${escaped(command.only)};`,
+    `export const HAS_SEED: boolean = ${command.seed !== null};`,
+    `export const SEED: u32 = ${command.seed ?? 0};`,
+    `export const JOBS: usize = ${command.jobs};`,
+    `export const TIMEOUT: u64 = ${command.timeout};`,
+    `export const JSON: boolean = ${command.json};`,
+    `export const EXECUTABLE: string = ${escaped(executable)};`,
+  ].join("\n");
+}
+
+function runTests(command: TestCommand): u64 throws OutOfMemory uses io.out, io.err, fs.read, fs.write, process.run {
+  const m = blankCompiler();
+  const hasFiles: boolean = command.paths.length > 0;
+  const executable = HOST_WINDOWS ? temporaryFile() : "";
+  let named: string = PROJECT_FILE;
+  try {
+    const options = optionsText(command, executable);
+    const edited = new Map<string, string>();
+    let loading: Loading | null = null;
+    if (hasFiles) {
+      for (const path of command.paths) {
+        named = path;
+        try readProgram(path);
+      }
+      loading = try loadSeveral(command.paths, HOST_WINDOWS);
+      const some = loading;
+      try loadRunner(ref some, options);
+    } else {
+      loading = try loadProject(ref m, true, command.json, edited, HOST_WINDOWS, options);
+    }
+    if (loading === null) {
+      return 1;
+    }
+    const unread = loading.unread;
+    if (unread !== null) {
+      fileError("read", unread);
+      return 2;
+    }
+    m.files = hasFiles ? u64(loading.files.length) : m.files;
+    const s: own u8[] = try layText(ref m, loading.files);
+    const c: own u8[] = try alloc<u8>(roomFor(ref m, s));
+    m.windows = HOST_WINDOWS ? 1 : 0;
+    m.testing = true;
+    m.needsMain = !hasFiles;
+    try {
+      try compile(ref m, ref s, ref c);
+    } catch (e) {
+      switch (e.kind) {
+        case "Rejected":
+          keepRejection(ref m);
+          try reportAll(ref m, s, command.json);
+          return 1;
+        case "Limit":
+          if (m.failed) {
+            try reportAll(ref m, s, command.json);
+            return 1;
+          }
+          reportLimit(m.limit);
+          return 3;
+      }
+    }
+    const image: own u8[] = try alloc<u8>(imageSize(m));
+    buildImage(m, c, ref image);
+    named = executable === "" ? named : executable;
+    if (executable !== "") {
+      try writeText(executable, "");
+      try writeFile(executable, image, true);
+    }
+    try runProgram(image);
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        fileError("read", named);
+        return 2;
+      case "WriteFailed":
+        fileError("write", named);
+        return 2;
+      case "RunFailed":
+        fileError("run", named);
+        return 2;
+      case "Limit":
+        reportLimit(NONE);
+        return 3;
+      case "OutOfMemory":
+        reportLimit(LIMIT_MEMORY);
+        return 3;
+    }
+  }
+}
+
 function start(): u64 throws OutOfMemory uses os.args, io.out, io.err, fs.read, fs.write, process.run {
   const none: own u8[] = try alloc<u8>(0);
   const a: own u8[] = try alloc<u8>(readArguments(ref none));
   readArguments(ref a);
+  if (a.length > 0 && argumentIs(a, 0, "test")) {
+    const command = readTestCommand(a);
+    if (command.isWrong || (command.paths.length === 0 && !existsProject())) {
+      usage();
+      return 2;
+    }
+    return try runTests(command);
+  }
   const o: own u64[] = try alloc<u64>(A_SIZE);
   if (!parseArguments(a, ref o)) {
     usage();

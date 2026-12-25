@@ -1,0 +1,270 @@
+// What a test says about the program. #matches has one part for each form that a type can have:
+// see src/05-json.ty.
+import { oneLine, repaired } from "std/internal/bytes";
+import { FileFailed, makeDirectory } from "std/fs";
+import { JsonFailed, JsonValue, stringifyJson } from "std/json";
+import { ownName } from "std/internal/system";
+
+const FALSE: u64 = 9; // the kind of the defect
+const LEVELS: usize = 1000;
+const LONGEST_VALUE: usize = 200; // bytes of each value in the message
+const LONGEST_PLACE: usize = 1000;
+
+export function assert(ok: boolean): void {
+  if (!ok) {
+    #misuse(FALSE);
+  }
+}
+
+export function fail(message: string): void {
+  #report(FALSE, oneLine(message));
+}
+
+// The two must have the same content, at any depth, even if they are different objects.
+export function assertEqual<T extends Json>(actual: T | null, expected: T | null): void {
+  const c: Comparison = { depth: 0, place: "", found: "" };
+  if (!sameOrNull<T>(ref c, actual, expected)) {
+    #report(FALSE, oneLine(`$${c.place}: ${c.found}`));
+  }
+}
+
+// The folder of the test that is running, which is empty when it starts and is removed after it.
+export function testDirectory(): string throws FileFailed uses fs.write {
+  const name = ownName();
+  if (!name.startsWith("types test ")) { // see std/internal/test.ty
+    #misuse(8);
+  }
+  const path = name.slice((name.indexOf(" ", 11) ?? 11) + 1);
+  try {
+    try makeDirectory(path);
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        if (e.reason !== "exists") { // the test asked before
+          throw e;
+        }
+        break;
+    }
+  }
+  return path;
+}
+
+// ---------------------------------------------------------------- where two values differ
+
+interface Comparison {
+  depth: usize;
+  place: string; // from the value where the comparison is, once something is different
+  found: string;
+}
+
+function differ(ref c: Comparison, actual: string, expected: string): boolean {
+  c.found = `${shortened(actual)}, expected ${shortened(expected)}`;
+  return false;
+}
+
+function shortened(text: string): string {
+  return text.length <= LONGEST_VALUE ? text : `${repaired(text, LONGEST_VALUE)}...`;
+}
+
+// What is different is in this part of the value.
+function inside(ref c: Comparison, part: string): boolean {
+  if (c.place.length < LONGEST_PLACE) {
+    c.place = `${part}${c.place}`;
+  }
+  return false;
+}
+
+function enter(ref c: Comparison): boolean {
+  if (c.depth === LEVELS) {
+    c.found = "there are more than 1000 levels";
+    return false;
+  }
+  c.depth++;
+  return true;
+}
+
+function leave(ref c: Comparison): boolean {
+  c.depth--;
+  return true;
+}
+
+function quoted(text: string): string {
+  try {
+    return try stringifyJson(repaired(text, LONGEST_VALUE + 4));
+  } catch (e) {
+    switch (e.kind) {
+      case "JsonFailed":
+        return "";
+    }
+  }
+}
+
+function shown<T extends Json>(value: T | null): string {
+  if (value === null) {
+    return "null";
+  }
+  try {
+    return try stringifyJson(value);
+  } catch (e) {
+    switch (e.kind) {
+      case "JsonFailed":
+        return "a value without a form in JSON";
+    }
+  }
+}
+
+function sameOrNull<T extends Json>(ref c: Comparison, actual: T | null, expected: T | null): boolean {
+  if (actual === null || expected === null) {
+    return actual === null && expected === null || differ(ref c, shown<T>(actual), shown<T>(expected));
+  }
+  return #matches<T>(ref c, actual, expected);
+}
+
+function sameText(ref c: Comparison, actual: string, expected: string): boolean {
+  return actual === expected || differ(ref c, quoted(actual), quoted(expected));
+}
+
+function sameLists<T extends Json>(ref c: Comparison, actual: readonly T[], expected: readonly T[]): boolean {
+  if (!enter(ref c)) {
+    return false;
+  }
+  for (let i: usize = 0; i < actual.length && i < expected.length; i++) {
+    if (!#matches<T>(ref c, actual[i], expected[i])) {
+      return inside(ref c, `[${i}]`);
+    }
+  }
+  return sameCount(ref c, actual.length, expected.length) && leave(ref c);
+}
+
+function sameListsOrNull<T extends Json>(ref c: Comparison, actual: readonly (T | null)[], expected: readonly (T | null)[]): boolean {
+  if (!enter(ref c)) {
+    return false;
+  }
+  for (let i: usize = 0; i < actual.length && i < expected.length; i++) {
+    if (!sameOrNull<T>(ref c, actual[i], expected[i])) {
+      return inside(ref c, `[${i}]`);
+    }
+  }
+  return sameCount(ref c, actual.length, expected.length) && leave(ref c);
+}
+
+function sameCount(ref c: Comparison, actual: usize, expected: usize): boolean {
+  if (actual === expected) {
+    return true;
+  }
+  c.place = ".length";
+  return differ(ref c, `${actual}`, `${expected}`);
+}
+
+function sameMaps<T extends Json>(ref c: Comparison, actual: readonly Map<string, T>, expected: readonly Map<string, T>): boolean {
+  if (!enter(ref c)) {
+    return false;
+  }
+  for (const [key, value] of actual) {
+    const other = expected.get(key);
+    if (other === null) {
+      c.found = `${shortened(shown<T>(value))}, but no such key was expected`;
+    }
+    if (other === null || !#matches<T>(ref c, value, other)) {
+      return inside(ref c, `[${quoted(key)}]`);
+    }
+  }
+  for (const [key, value] of expected) {
+    if (!actual.has(key)) {
+      c.found = `there is no such key, expected ${shortened(shown<T>(value))}`;
+      return inside(ref c, `[${quoted(key)}]`);
+    }
+  }
+  return leave(ref c);
+}
+
+function sameAny(ref c: Comparison, actual: JsonValue, expected: JsonValue): boolean {
+  switch (actual.kind) {
+    case "null":
+      if (expected.kind === "null") {
+        return true;
+      }
+      break;
+    case "boolean":
+      if (expected.kind === "boolean" && actual.value === expected.value) {
+        return true;
+      }
+      break;
+    case "number":
+      if (expected.kind === "number" && actual.text === expected.text) {
+        return true;
+      }
+      break;
+    case "string":
+      if (expected.kind === "string") {
+        return sameText(ref c, actual.value, expected.value);
+      }
+      break;
+    case "array":
+      if (expected.kind === "array") {
+        return sameLists<JsonValue>(ref c, actual.items, expected.items);
+      }
+      break;
+    case "object":
+      if (expected.kind === "object") {
+        return sameMaps<JsonValue>(ref c, actual.fields, expected.fields);
+      }
+      break;
+  }
+  return differ(ref c, shown<JsonValue>(actual), shown<JsonValue>(expected));
+}
+
+function #matches<T extends Json>(ref c: Comparison, actual: T, expected: T): boolean {
+  #unsigned {
+    return actual === expected || differ(ref c, `${actual}`, `${expected}`);
+  }
+  #signed {
+    return actual === expected || differ(ref c, `${actual}`, `${expected}`);
+  }
+  #float {
+    return actual === expected || (actual !== actual && expected !== expected) || differ(ref c, `${actual}`, `${expected}`);
+  }
+  #boolean {
+    return actual === expected || differ(ref c, `${actual}`, `${expected}`);
+  }
+  #string {
+    return sameText(ref c, actual, expected);
+  }
+  #any {
+    return sameAny(ref c, actual, expected);
+  }
+  #list {
+    return #choose(sameLists, sameListsOrNull)<#element>(ref c, actual, expected);
+  }
+  #map {
+    return sameMaps<#element>(ref c, actual, expected);
+  }
+  #literals {
+    return sameText(ref c, actual, expected);
+  }
+  #object {
+    if (!enter(ref c)) {
+      return false;
+    }
+    #each {
+      if (!#choose(#matches, sameOrNull, sameOrNull)<#type>(ref c, actual.#field, expected.#field)) {
+        return inside(ref c, `.${#name}`);
+      }
+    }
+    return leave(ref c);
+  }
+  #union {
+    const tag: string = actual.#tag;
+    const other: string = expected.#tag;
+    if (tag !== other) {
+      c.place = `.${#tagText}`;
+      return differ(ref c, quoted(tag), quoted(other));
+    }
+    #each {
+      if (actual.#tag === #name && expected.#tag === #name) {
+        return #matches<#type>(ref c, actual, expected);
+      }
+    }
+    return true;
+  }
+}

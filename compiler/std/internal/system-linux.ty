@@ -85,6 +85,7 @@ const CALL_CLOSE: u64 = 3;
 const CALL_STATUS: u64 = 4; // stat
 const CALL_STATUS_OF: u64 = 5; // fstat
 const CALL_LINK_STATUS: u64 = 6; // lstat
+const CALL_PROCESS: u64 = 39; // getpid
 const CALL_SYNC: u64 = 74; // fsync
 const CALL_RENAME: u64 = 82;
 const CALL_RENAME_NEW: u64 = 316; // renameat2
@@ -333,4 +334,43 @@ function lastSlash(path: string): usize {
     at--;
   }
   return at;
+}
+
+// ---------------------------------------------------------------- this program
+
+// The name that who started this program gave to it, or "".
+export function ownName(): string {
+  const first = #environment() - 8; // the zero that ends the arguments
+  let count: u64 = 0;
+  while (#word(first - (count + 1) * 8) !== count) { // how many there are comes before them
+    count++;
+  }
+  return count === 0 ? "" : textFrom(#word(first - count * 8));
+}
+
+// A path that runs this same program, also if its file has no name.
+export function ownProgram(): string {
+  return `/proc/${ask(CALL_PROCESS, 0, 0, 0)}/exe`;
+}
+
+export function temporaryFolder(): string {
+  const folder = variable("TMPDIR") ?? "";
+  return folder.startsWith("/") ? folder : "/tmp";
+}
+
+// Removes a file or a folder with all that is in it, as far as it can. A link is not followed.
+export function removeAll(path: string): void {
+  if (!failed(removeFile(path))) {
+    return;
+  }
+  const facts = blankFacts();
+  if (lookAt(path, ref facts, false) !== 0 || facts.type !== IS_DIRECTORY) {
+    return;
+  }
+  const names: string[] = [];
+  listNames(path, ref names);
+  for (const name of names) {
+    removeAll(`${path}/${name}`);
+  }
+  removeFolder(path);
 }

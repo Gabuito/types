@@ -1,6 +1,6 @@
 // What the other modules of std ask to Windows. system-linux.ty has the same functions.
 import {
-  addressOf, addressOfText, blankFacts, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER, NOT_DIRECTORY,
+  addressOf, addressOfText, blankFacts, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER, NOT_DIRECTORY,
   NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, put32, put64, textAt, TO_APPEND, TO_CREATE, TO_CREATE_BESIDE, TO_CREATE_PRIVATE, TO_READ, word16,
   word32, word64, zeros,
 } from "std/internal/bytes";
@@ -11,6 +11,7 @@ const READ_FILE: u64 = 3;
 const CLOSE: u64 = 6; // CloseHandle
 const OPEN_FILE: u64 = 9; // CreateFileW
 const GET_TYPE: u64 = 10; // GetFileType
+const GET_LINE: u64 = 11; // GetCommandLineW
 const TO_BYTES: u64 = 12; // WideCharToMultiByte
 const TO_WIDE: u64 = 13; // MultiByteToWideChar
 const REMOVE_FILE: u64 = 16; // DeleteFileW
@@ -484,4 +485,48 @@ export function linkEnd(path: string): string | null {
   const length: u64 = #call(#imported(GET_PATH), handle, addressOf(real), LONGEST, 0, 0, 0) & 0xffffffff;
   closeHandle(handle);
   return length === 0 || length >= LONGEST ? path : narrowOf(addressOf(real), length);
+}
+
+// ---------------------------------------------------------------- this program
+
+// The name that who started this program gave to it, or "".
+export function ownName(): string {
+  const line: u64 = #call(#imported(GET_LINE), 0, 0, 0, 0, 0, 0);
+  if (byteAt(line) !== 34 || byteAt(line + 1) !== 0) { // the name can only have spaces between quotes
+    return "";
+  }
+  let length: u64 = 0;
+  while (true) {
+    const unit = byteAt(line + 2 + length * 2) === 34 || byteAt(line + 2 + length * 2) === 0;
+    if (unit && byteAt(line + 3 + length * 2) === 0) {
+      return narrowOf(line + 2, length);
+    }
+    length++;
+  }
+}
+
+// Here the command says which file it is.
+export function ownProgram(): string {
+  return "";
+}
+
+export function temporaryFolder(): string {
+  return (variable("TMP") ?? variable("TEMP") ?? ".").replaceAll("\\", "/");
+}
+
+// Removes a file or a folder with all that is in it, as far as it can. A link is not followed.
+export function removeAll(path: string): void {
+  if (!failed(removeFile(path))) {
+    return;
+  }
+  const facts = blankFacts();
+  if (lookAt(path, ref facts, false) !== 0 || facts.type !== IS_DIRECTORY) {
+    return;
+  }
+  const names: string[] = [];
+  listNames(path, ref names);
+  for (const name of names) {
+    removeAll(`${path}/${name}`);
+  }
+  removeFolder(path);
 }

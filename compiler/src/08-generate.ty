@@ -52,7 +52,7 @@ function generateProgram(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): vo
     }
   }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    if (!f.isRaw && !f.isAbstract && (!f.library || f.wanted)) {
+    if (!f.isRaw && !f.isAbstract && isKept(m, f)) {
       try generateFunction(ref m, ref c, ref f);
     }
   }
@@ -134,7 +134,7 @@ function placeFrames(ref m: Compiler, c: ref u8[]): void throws Limit {
   let isRaw: boolean = true;
   while (true) {
     for (let f: Func | null = m.functions; f !== null; f = f.next) {
-      if (f.isRaw !== isRaw || (!isRaw && (f.isAbstract || (f.library && !f.wanted)))) {
+      if (f.isRaw !== isRaw || (!isRaw && (f.isAbstract || !isKept(m, f)))) {
         continue;
       }
       try room(ref m, c);
@@ -207,7 +207,7 @@ function partsUsed(m: Compiler): u64 {
   if (isPartUsed(m, L_HASH_NUMBER) || isPartUsed(m, L_HASH_TEXT)) {
     parts = parts | 1 << PART_HASH;
   }
-  if (isPartUsed(m, L_CALL) || isPartUsed(m, L_CALL_LONG) || isPartUsed(m, L_PLACE) || isPartUsed(m, L_WORD) || isPartUsed(m, L_WINDOWS) || isPartUsed(m, L_MISUSE) || isPartUsed(m, L_ENVIRONMENT) || isPartUsed(m, L_FAILURE) || isPartUsed(m, L_PLAIN)) {
+  if (isPartUsed(m, L_CALL) || isPartUsed(m, L_CALL_LONG) || isPartUsed(m, L_PLACE) || isPartUsed(m, L_WORD) || isPartUsed(m, L_WINDOWS) || isPartUsed(m, L_MISUSE) || isPartUsed(m, L_ENVIRONMENT) || isPartUsed(m, L_FAILURE) || isPartUsed(m, L_PLAIN) || isPartUsed(m, L_REPORT)) {
     parts = parts | 1 << PART_SYSTEM;
   }
   if (isPartUsed(m, L_INPUT_FILL)) {
@@ -266,7 +266,7 @@ function importUsed(ref m: Compiler, c: ref u8[], parts: u64): void {
     imports = (1 << IMPORTS) - 1;
   }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    imports = f.isAbstract || (f.library && !f.wanted) ? imports : imports | f.imports;
+    imports = f.isAbstract || !isKept(m, f) ? imports : imports | f.imports;
   }
   for (let i: u64 = 0; i < count; i++) {
     const site: u64 = planWord(m, sites + i * 4);
@@ -879,6 +879,7 @@ function throwLabel(ref m: Compiler, error: u64): u64 throws Limit {
   stub.error = error;
   stub.chain = m.chain;
   stub.inTry = m.genTry;
+  stub.at = m.throwsAt;
   stub.next = m.throwStubs;
   m.throwStubs = stub;
   const label: u64 = try newLabel(ref m);
@@ -898,6 +899,9 @@ function throwStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
       emit32(ref m, ref c, error);
     }
     const target = stub.inTry;
+    if (target === null && m.func!.test !== 0) { // for std/internal/test.ty to tell
+      emitSite(ref m, ref c, stub.at);
+    }
     const from = stub.chain;
     const to = target === null ? null : target.chain;
     if (from !== to) {
@@ -919,6 +923,7 @@ function throwStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
 function defectIf(ref m: Compiler, c: ref u8[], condition: u64, kind: u64, at: u64): void throws Limit {
   if (m.checked && kind >= DEFECT_OVERFLOW && kind <= DEFECT_SHIFT) {
     const error: u64 = m.checkedErrors[kind === DEFECT_OVERFLOW ? 0 : kind === DEFECT_ZERO ? 1 : 2];
+    m.throwsAt = at;
     const thrown: u64 = try throwLabel(ref m, error);
     try jumpIf(ref m, ref c, condition, thrown);
     return;
@@ -2037,12 +2042,21 @@ function compareFloats(ref m: Compiler, c: ref u8[], ref n: Node, label: u64, wh
 
 function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
   const name: u64 = n.value;
+  if (name === L_RUN) {
+    try generateRun(ref m, ref c, n);
+    return;
+  }
+  if (name === L_THROWN) {
+    moveThrown(ref m, ref c, 0x8b);
+    return;
+  }
   if (name >= W_MAIN && name !== L_INSIDE && name !== L_OWNED) {
     try callUser(ref m, ref c, ref n);
     return;
   }
   const argument = n.first!.first!;
   try generateExpression(ref m, ref c, ref argument);
+  m.throwsAt = n.at;
   if (name >= W_MAIN) {
     return; // the same object
   }
@@ -2182,6 +2196,7 @@ function applyValue(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limi
   emit32(ref m, ref c, distance(site + 4, 0));
   emit3(ref m, ref c, 0x49, 0x03, 0x0a); // add rcx, [r10]
   emit2(ref m, ref c, 0xff, 0xd1); // call rcx
+  m.throwsAt = n.at;
   if (calleeOf(n)!.throwsMask !== 0) {
     emit2(ref m, ref c, 0x85, 0xd2); // test edx, edx
     const label: u64 = try throwLabel(ref m, 0);
@@ -2203,9 +2218,12 @@ function placeCode(ref m: Compiler, c: ref u8[], f: Func | null): void throws Li
 // The program is about to call a function of std, or to give it to who will. What is wrong with
 // its arguments will be told at this place.
 function keepSite(ref m: Compiler, c: ref u8[], f: Func, at: u64): void {
-  if (!f.misuses || m.func!.library) {
-    return;
+  if (f.misuses && !m.func!.library) {
+    emitSite(ref m, ref c, at);
   }
+}
+
+function emitSite(ref m: Compiler, c: ref u8[], at: u64): void {
   for (let half: u64 = 0; half < 2; half++) {
     emit2(ref m, ref c, 0xc7, 0x05); // mov dword [D_SITE], a half
     const site: u64 = m.pos;
@@ -2314,6 +2332,7 @@ function callUser(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit 
   }
   keepSite(ref m, ref c, f, n.at);
   try emitCall(ref m, ref c, f);
+  m.throwsAt = n.at;
   if ((callOf(n) === null ? f.throwsMask : errorsOf(m, callOf(n)!)) !== 0) {
     emit2(ref m, ref c, 0x85, 0xd2); // test edx, edx
     const error: u64 = f.hostError;

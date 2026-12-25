@@ -22,6 +22,8 @@ const WINDOWS_CLOSE: u64 = 6; // places in IMPORT_NAMES
 const WINDOWS_CREATE: u64 = 9;
 const WINDOWS_TO_BYTES: u64 = 12;
 const WINDOWS_TO_WIDE: u64 = 13;
+const WINDOWS_TEMPORARY: u64 = 14; // GetTempPathW
+const WINDOWS_NEW_FILE: u64 = 15; // GetTempFileNameW
 const WINDOWS_REAL_PATH: u64 = 35;
 const WINDOWS_FIRST: u64 = 36;
 const WINDOWS_NEXT: u64 = 37;
@@ -118,6 +120,18 @@ function listWindowsFolder(path: string): string[] | null {
   }
   #call(#imported(WINDOWS_END), handle, 0, 0, 0, 0, 0);
   return names;
+}
+
+// The path of a new file, empty, or MISSING.
+function temporaryFile(): string {
+  const folder = zeros(1024);
+  const path = zeros(1024);
+  const prefix = wideOf("typ");
+  if ((#call(#imported(WINDOWS_TEMPORARY), 400, addressOf(folder), 0, 0, 0, 0) & 0xffffffff) - 1 >= 400
+    || (#call(#imported(WINDOWS_NEW_FILE), addressOf(folder), addressOf(prefix), 0, addressOf(path), 0, 0) & 0xffffffff) === 0) {
+    return MISSING;
+  }
+  return narrowOf(path, 0);
 }
 
 // ---------------------------------------------------------------- Linux

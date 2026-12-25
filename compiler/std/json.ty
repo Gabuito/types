@@ -1,6 +1,7 @@
 // JSON to and from the types of the program. #read and #write have one part for each form that a
 // type can have, and the compiler takes the part of the type that they were called for, repeating
 // what is inside #each for every field, case or text of the type: see src/05-json.ty.
+import { badByte, repaired } from "std/internal/bytes";
 
 export class InvalidJson extends Error {
   readonly path: string; // as in $.items[2].price
@@ -384,35 +385,6 @@ function putPoint(result: string, at: usize, point: u32): usize {
     to++;
   }
   return to;
-}
-
-// The first byte from start on that is not part of valid UTF-8, or the end.
-function badByte(text: string, start: usize, end: usize): usize {
-  let at = start;
-  while (at < end) {
-    const c = text[at];
-    if (c < 128) {
-      at++;
-      continue;
-    }
-    const more: usize = c >= 0xc2 && c <= 0xdf ? 1 : c >= 0xe0 && c <= 0xef ? 2 : c >= 0xf0 && c <= 0xf4 ? 3 : 0;
-    if (more === 0 || at + more >= end) {
-      return at;
-    }
-    const second = text[at + 1];
-    const lowest: u8 = c === 0xe0 ? 0xa0 : c === 0xf0 ? 0x90 : 0x80;
-    const highest: u8 = c === 0xed ? 0x9f : c === 0xf4 ? 0x8f : 0xbf;
-    if (second < lowest || second > highest) {
-      return at;
-    }
-    for (let i: usize = 2; i <= more; i++) {
-      if ((text[at + i] & 0xc0) !== 0x80) {
-        return at;
-      }
-    }
-    at += more + 1;
-  }
-  return at;
 }
 
 // The byte after the number that starts here.
@@ -974,7 +946,7 @@ function writeText(ref t: Target, text: string): void throws JsonFailed {
     }
   }
   if (wide && badByte(text, 0, text.length) < text.length) {
-    try writeText(ref t, repaired(text)); // so that the path has it, if it is a key
+    try writeText(ref t, repaired(text, LONGEST_PATH + 4)); // so that the path has it, if it is a key
     try fail(t, "a string is not valid UTF-8");
   }
   if (text.length > LARGEST_TEXT) { // so that the sum below fits
@@ -1012,22 +984,6 @@ function writeText(ref t: Target, text: string): void throws JsonFailed {
   }
   #put(to, at, "\"");
   t.used = at + 1;
-}
-
-// As much of a text as a path can show, with U+FFFD in place of each byte that is not UTF-8.
-function repaired(text: string): string {
-  const size = Math.min(text.length, LONGEST_PATH + 4);
-  let result = "";
-  let at: usize = 0;
-  while (at < size) {
-    const bad = badByte(text, at, size);
-    result += text.slice(at, bad);
-    if (bad < size) {
-      result += "\xef\xbf\xbd";
-    }
-    at = bad + 1;
-  }
-  return result;
 }
 
 // A whole number, given without its sign.

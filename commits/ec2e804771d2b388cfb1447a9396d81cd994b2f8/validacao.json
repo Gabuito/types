@@ -1,0 +1,39 @@
+{
+  "commit": "ec2e804771d2b388cfb1447a9396d81cd994b2f8",
+  "tree": "95a75521669137367e91fd991e5cc1e67f05da5e",
+  "date": "2026-12-25T15:34:57.432Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "2 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "49 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 15478400: 0-errors-15479409: FALHOU 15479409-460: falta /tmp/types-errors-yqeVzP/case-3.ty:1:10: T0301 any_not_allowed: `any` does not exist in Types: declare the exact type\nobtido /tmp/types-errors-yqeVzP/case-3.ty:1:10: T0102 syntax_error: `any` is a reserved word, so it cannot be a name\n\n4000 programas, 1 falhas (7 programas certos que o antigo recusa ficaram de fora): {\"iguais\":3170,\"aceitos\":302,\"com mais de um erro\":777,\"pares\":812,\"não suportados\":0,\"quedas do antigo\":2,\"escondidos por outro erro\":38,\"f<T>(x) com um f que não existe\":6,\"own ou ref antes de outro nome\":7,\"var, um nome antes\":129,\"--fix de tudo\":250,\"--fix de uma parte\":197,\"--fix sem efeito\":3249,\"correções que --fix não aceita\":1}, {\"T0101\":42,\"T0102\":2360,\"T0201\":250,\"T0202\":68,\"T0203\":138,\"T0301\":4,\"T0302\":475,\"T0303\":20,\"T0304\":31,\"T0305\":31,\"T0306\":19,\"T0307\":66,\"T0308\":3,\"T0310\":47,\"T0311\":75,\"T0312\":10,\"T0313\":2,\"T0314\":14,\"T0315\":3,\"T0316\":4,\"T0317\":9,\"T0318\":6,\"T0319\":38,\"T0320\":5,\"T0411\":17,\"T0412\":4,\"T0413\":6,\"T"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

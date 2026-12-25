@@ -498,6 +498,24 @@ export function main(): void uses io.out { print(h()); }
 --- main.ty:11:3 T0102
 --- main.ty:13:3 T0102
 --- main.ty:15:3 T0102
+=== 1 o mesmo, com uma conversão na linha de baixo
+//// main.ty
+function a(word: u32, table: u32[]): u32 { const place = word
+  u32(table.length); return place; }
+function b<T extends Numeric>(r: u32, x: T): u32 { return r
+  u32(1); }
+function c(x: i32, y: i32): i64 { return i64(x)
+  i64(y); }
+function d(x: i32): void { let y: f64 = 0; y = f64(x)
+  Math.sqrt(y); }
+function e(x: i32): void { let y: string = ""; y = `${x}`
+  `${x}`.trim(); }
+export function main(): void { }
+--- main.ty:2:3 T0102
+--- main.ty:4:3 T0102
+--- main.ty:6:3 T0102
+--- main.ty:8:3 T0102
+--- main.ty:10:3 T0102
 === 1 uma chave a mais no fim, que pode ser a que falta em um if
 //// main.ty
 export function main(): void uses io.out { const a: u32 = 1; if (a > 1)

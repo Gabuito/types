@@ -151,11 +151,11 @@ Depois do congelamento, uma tarefa só é anulada se um teste oculto contradiz o
 
 ## Custo
 
-O teste e o piloto usam APIs pagas, e cada orçamento precisa ser aprovado antes. A [estimativa](plano.md#custo-do-teste-de-agentes) está no plano, e o piloto mede o custo real por tentativa. Se o valor não couber, o número de tentativas cai de três para duas ou uma, para todas as linguagens e antes do congelamento. Tarefas, linguagens e modelos não são reduzidos.
+O teste e o piloto usam APIs pagas, e cada orçamento precisa ser aprovado antes. A [estimativa](plano.md#cost-of-the-test-with-agents) está no plano, e o piloto mede o custo real por tentativa. Se o valor não couber, o número de tentativas cai de três para duas ou uma, para todas as linguagens e antes do congelamento. Tarefas, linguagens e modelos não são reduzidos.
 
 ## Piloto
 
-No [Types-3](plano.md#types-3-projetos-e-ferramentas), a partir do ponto que o plano indica, 20 tarefas são feitas nas quatro linguagens, com uma tentativa por combinação e as mesmas regras: 240 tentativas. São duas de cada categoria de A a D e três de cada uma de E, F, G e J, sem threads nem rede.
+No [Types-3](plano.md#types-3-projects-and-tools), a partir do ponto que o plano indica, 20 tarefas são feitas nas quatro linguagens, com uma tentativa por combinação e as mesmas regras: 240 tentativas. São duas de cada categoria de A a D e três de cada uma de E, F, G e J, sem threads nem rede.
 
 As tarefas do piloto não estão entre as 100 e nunca entram no teste final. Elas têm a mesma dificuldade esperada: em cada categoria, a mediana de linhas da solução de referência em TypeScript fica a até 20% da mediana na lista final.
 
@@ -163,7 +163,7 @@ O piloto serve para aplicar a regra de dificuldade, achar defeitos no programa q
 
 ### Segundo piloto
 
-O primeiro piloto não tem threads nem rede. Por isso, depois do [Types-5](plano.md#types-5-concorrência-e-rede), um segundo cobre só as categorias H e I: cinco tarefas de cada uma, nas quatro linguagens, com uma tentativa por combinação, 120 no total. As regras são as mesmas do primeiro.
+O primeiro piloto não tem threads nem rede. Por isso, depois do [Types-5](plano.md#types-5-concurrency-and-network), um segundo cobre só as categorias H e I: cinco tarefas de cada uma, nas quatro linguagens, com uma tentativa por combinação, 120 no total. As regras são as mesmas do primeiro.
 
 ### Regra de dificuldade
 

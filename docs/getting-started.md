@@ -297,4 +297,4 @@ The answer is `{"total":1400}`. The server of 0.3.0 answers one request at a tim
 
 - The [manual](../compiler/guide.md) goes through the whole language in a single text. `types guide` prints it, and `types guide std/http` shows one module of the library.
 - The [notes of 0.3.0](versoes/0.3.0.md#limites-conhecidos) *(in Portuguese)* say the limits of this version.
-- The exact rules are in [Types-0](types-0.md), [Types-1](types-1.md), [Types-2](types-2.md) and [Types-3](types-3.md) *(in Portuguese)*.
+- The exact rules are in [Types-0](types-0.md), [Types-1](types-1.md), [Types-2](types-2.md) and [Types-3](types-3.md).

@@ -2,7 +2,7 @@
 
 Types-4 adds to [Types-3](types-3.md) data stored by value (`struct`), an independent copy (`copy`), a way to exchange two places, a `catch` that undoes and lets the error go on, defects that show who called, functions replaced in a running program, and an optimizer. This document sets the rules and only says what changes. What it does not mention stays as in Types-3, [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
 
-- It is the first document of the rules written in English. The older ones are still in Portuguese, and will be translated without changing a rule. A summary in Portuguese is in [resumo-types-4.md](resumo-types-4.md).
+- A summary in Portuguese is in [resumo-types-4.md](resumo-types-4.md).
 - **Nothing here is in the compiler yet.** The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the five documents is refused, never accepted with another meaning.
 - A valid Types-3 program is a valid Types-4 program with the same result, except for what [version 0.4.0](#14-version-040) changes and [section 16](#16-compatibility) lists. Every program that is no longer accepted is refused with a message, and never changes its meaning silently.
@@ -84,7 +84,7 @@ body.x += dx;            // T0203: `body` is a copy: write `bodies[i].x += dx`
 - **`!` gives a value, not a place:** with `at: Point | null`, `box.at!.x = 5` is `T0203`, also with `ref`, and the message shows `const at = box.at!;` and `box.at = { ...at, x: 5 };`. After a test, as in `if (p !== null) { p.x = 5; }`, with `let p: Point | null`, `p` is a place.
 - **A `readonly` field, a `readonly T[]` and a `ref readonly T[]` protect everything stored by value inside them.** With `ro: readonly Body[]`, `ro[0].x = 5`, `ro[0].pos.fill(0)` and `[ro[0].x, ro[1].x] = [ro[1].x, ro[0].x]` are `T0203`, and the same goes for `a: ref readonly Body[]`, also for `bump(ref a[0].x)`. With `struct Ship { readonly pos: Point; }`, `s.pos.x = 5`, `s.pos = p` and `bump(ref s.pos.x)` are `T0203`, because `pos` is that memory. It counts in every part of the way since the last managed object or array, in assignments, `ref`, `fill`, `set` and exchanges. If `pos` were an `interface`, `s.pos.x = 5` would be accepted, as today, because `pos` would still be the same object. So would `ro[0].x = 5`, if `Body` were an `interface`: to protect the objects too, there is [`readonly Body`](#7-readonly-objects).
 - With `let`, it is accepted, because `let` asks for a working copy. There the mistake is still possible.
-- To change an element of an array inside an interface that the function received, the interface needs `ref`, as today. A `struct` read from a parameter without `ref` is a copy, so it has no [levels](types-1.md#quem-pode-alterar-um-parâmetro).
+- To change an element of an array inside an interface that the function received, the interface needs `ref`, as today. A `struct` read from a parameter without `ref` is a copy, so it has no [levels](types-1.md#who-can-change-a-parameter).
 
 - **A new value is complete before it is stored.** `p = { x: p.y, y: p.x };` and `a[i] = { ...a[i], x: a[i].y };` read the old fields, as with an interface.
 
@@ -109,7 +109,7 @@ rows[0].fill(grow());    // changes the row that is in `rows[0]` after the push
 
 A `push` can move the elements of a managed array. So **a place inside a managed array or object is found, and its indexes are checked, only after everything else in the statement or call was evaluated:**
 
-- The array or object that the place is in, and each index, are evaluated in the written order, as in `a[i] = v` of [Types-1](types-1.md#6-vetores). If `grow` puts another array in `rows`, the one changed is the one that `rows` was at the start. What waits for the end is where the element is, and the check of each index, from left to right. If the array became too short, it is `D0001`, and nothing was written.
+- The array or object that the place is in, and each index, are evaluated in the written order, as in `a[i] = v` of [Types-1](types-1.md#6-arrays). If `grow` puts another array in `rows`, the one changed is the one that `rows` was at the start. What waits for the end is where the element is, and the check of each index, from left to right. If the array became too short, it is `D0001`, and nothing was written.
 - It goes for `bodies[0].x = grow()`, `rows[0][next()] = 1`, and `a.fill(v)` and `a.set(source, ...)`, where both `a` and `source` are found at the end, and the elements of `source` are read then.
 - In `bodies[0].x += grow()`, the field is read before `grow` is called, and the place is found again, and checked again, to write.
 - **To read, it is the same:** in `f(rows[0][next()])`, the place ends in the last index, so `next` is called, then the element is found. If `next` changed `rows[0][1]` or put another row in `rows[0]`, the new value is read. With `rows: f64[][]`, where each row is an object, nothing changes from 0.3: `rows[0]` is that object before `next` is called, and it is the one read or changed, even if it is no longer in `rows`. A row that is a value has no life outside of `rows`, so this is the only case in which the two types differ here, besides a row that was taken away, which gives `D0001`.
@@ -253,7 +253,7 @@ const d = copy b;            // nothing in common with b
 - **Precedence:** it binds less than `.`, `[i]`, `()` and `!`, and more than the operators with two sides. `copy a!` copies `a!`, and `copy a ?? b` is `(copy a) ?? b`. For `a ?? b`, use a `const` before.
 - **Type of the result:** that of `b`, where a `readonly` at the outer level is taken away, because nobody else has the copy: `readonly T[]` gives `T[]`, and [`readonly Box`](#7-readonly-objects) gives `Box`. A field keeps its declared type. `null` gives `null`.
 - **It keeps the links.** If two fields lead to the same object, in the copy they lead to the same new object, and a cycle stays a cycle. This is only true inside one `copy`: `{ items: copy s.items, selected: copy s.selected }` loses the link, and `copy s` keeps it. An object that something outside the copy also points to becomes another one in it.
-- **It copies everything but text,** which never changes, and functions, which are refused. `readonly` parts are copied too, because another name can still change them. `Map` and `Set` keep the order. The result has no limit of [levels](types-1.md#quem-pode-alterar-um-parâmetro).
+- **It copies everything but text,** which never changes, and functions, which are refused. `readonly` parts are copied too, because another name can still change them. `Map` and `Set` keep the order. The result has no limit of [levels](types-1.md#who-can-change-a-parameter).
 - **`T0203` can suggest `copy`, but never fixes with it:** the change would no longer reach the original.
 - **Refused, with `T0322`** and the path of the field: a function, `own` values and resources. A scalar, a `string`, a `struct` and `[T; N]` are refused too, because `=` is enough.
 - **Size:** it uses no stack in proportion to the data. If memory ends, the code is 105, as in any allocation.
@@ -418,10 +418,10 @@ This section is complete by itself, and is the first part of the stage. Version 
 
 | Accepted by 0.3 | In 0.4.0 |
 | --- | --- |
-| [`types query` and `types edit`](types-3.md#14-types-query-e-types-edit) | They leave, because they did not meet their [goal of tokens](types-3.md#como-a-etapa-fecha). `types signatures` and `types check` stay. Who still writes one of them gets one line in the error output, and the code 2 of a wrong command: `` types: `types query` left in 0.4.0: use `types signatures` and read the file ``, or `` types: `types edit` left in 0.4.0: change the file and run `types check` `` |
+| [`types query` and `types edit`](types-3.md#14-types-query-and-types-edit) | They leave, because they did not meet their [goal of tokens](types-3.md#how-the-stage-closes). `types signatures` and `types check` stay. Who still writes one of them gets one line in the error output, and the code 2 of a wrong command: `` types: `types query` left in 0.4.0: use `types signatures` and read the file ``, or `` types: `types edit` left in 0.4.0: change the file and run `types check` `` |
 | A name `f32` | `T0102`, at the name: `` `f32` will be a type: choose another name ``. The type itself comes later in the stage. As a field, it is accepted, like `f64`. `struct`, `copy` and `Copyable` are not reserved |
 | A generic call in which only the order of the cases of a union gave the type, as in `Full<u32> \| Some<i32> \| Empty` with a value that can only be `Empty` | `T0317`: write the type |
-| A function called `parse`, `checked`, `Map`, `Set` or `compare` that calls itself in every path before it can leave | `T0202`, by the [rule](types-3.md#nomes-predefinidos) that 0.3.1 has for the other predefined names. Such a program compiled, and only ended by overflowing the stack or by another defect: `breaking` says that it is refused |
+| A function called `parse`, `checked`, `Map`, `Set` or `compare` that calls itself in every path before it can leave | `T0202`, by the [rule](types-3.md#predefined-names) that 0.3.1 has for the other predefined names. Such a program compiled, and only ended by overflowing the stack or by another defect: `breaking` says that it is refused |
 | `name = other;`, where `name` is a parameter with `ref` before it | `T0203`, at the name. [Below](#assigning-to-a-ref-parameter) |
 
 #### Assigning to a `ref` parameter

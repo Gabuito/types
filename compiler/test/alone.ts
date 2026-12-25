@@ -23,6 +23,9 @@ const calls: Record<string, Call[]> = {
   "fs.makeDirectory": [[`try makeDirectory("p/q")`, "fs.write"]],
   "fs.remove": [[`try remove("nada")`, "fs.write"]],
   "fs.rename": [[`try rename("nada", "nada2")`, "fs.write"]],
+  "json.parseJson": [[`try parseJson<u32>("1")`, ""], [`try parseJson<string>("1")`, ""]],
+  "json.parseJsonExact": [[`try parseJsonExact<boolean>("true")`, ""]],
+  "json.stringifyJson": [[`try stringifyJson<u32>(1)`, ""]],
   "path.joinPath": [[`joinPath("a", "b")`, ""]],
   "path.parentPath": [[`parentPath("a/b")`, ""]],
   "path.fileName": [[`fileName("a/b")`, ""]],
@@ -40,7 +43,7 @@ const calls: Record<string, Call[]> = {
   "time.formatTime": [[`formatTime(0)`, ""]],
   "time.parseTime": [[`parseTime("x")`, ""]],
 };
-const errors: Record<string, string> = { fs: "FileFailed", process: "ProcessFailed" };
+const errors: Record<string, string> = { fs: "FileFailed", json: "InvalidJson", process: "ProcessFailed" };
 
 const folder = workFolder("alone");
 let checks = 0;

@@ -4,6 +4,7 @@
 // No Linux, também força a falhar cada chamada ao sistema, uma por vez, com o strace. Sem ele, ou no Windows, essa
 // parte é declarada como não feita. Sem --partial, isso no Linux é uma falha.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { exe, root, windows, wine, workFolder } from "./system.ts";
@@ -114,6 +115,52 @@ expect("listar 1500", said(["list::p"])[0]!.split("|").length, 1501);
 for (const name of ["maior", "nome"]) check("trocar o nome", `rename::p/${"n".repeat(60)}1::${name}`, name === "maior" ? "ok" : "falhou: notFound");
 check("trocar o nome sobre outro", "rename::b::c", "ok");
 expect("um só", [existsSync(at("b")), text("c")], [false, "yzz"]);
+// ---------------------------------------------------------------- uma pasta e um arquivo
+
+mkdirSync(at("cheia/dentro"), { recursive: true });
+mkdirSync(at("vaga"));
+check("pasta com o nome de um arquivo", "rename::cheia::c", "falhou: notDirectory");
+expect("os dois continuam", [text("c"), existsSync(at("cheia/dentro"))], ["yzz", true]);
+check("arquivo com o nome de uma pasta", "rename::c::vaga", "falhou: notFile");
+check("arquivo com o nome de uma pasta cheia", "rename::c::cheia", "falhou: notFile");
+check("pasta com o nome de uma cheia", "rename::vaga::cheia", "falhou: exists");
+check("pasta com o nome de uma vazia", "rename::cheia::vaga", "falhou: exists");
+expect("nada mudou", [text("c"), existsSync(at("vaga")), existsSync(at("cheia/dentro"))], ["yzz", true, true]);
+check("pasta com o próprio nome", "rename::vaga::vaga", "ok");
+check("arquivo com o próprio nome", "rename::c::c", "ok");
+check("pasta com o próprio nome, de outro modo", "rename::vaga::p/../vaga", "ok");
+check("pasta ausente", "rename::sumida::outra", "falhou: notFound");
+check("pasta para uma ausente", "rename::vaga::sumida/vaga", "falhou: notFound");
+check("só as maiúsculas de uma pasta", "rename::vaga::Vaga", "ok");
+check("só as maiúsculas de um arquivo", "rename::c::C", "ok");
+expect("com os nomes novos", readdirSync(place).filter((name) => /^(vaga|c)$/i.test(name)).sort(), ["C", "Vaga"]);
+check("de volta", "rename::Vaga::vaga", "ok");
+check("o arquivo de volta", "rename::C::c", "ok");
+check("outro nome para uma pasta", "rename::cheia::vaga/cheia", "ok");
+expect("com o que havia nela", [text("c"), existsSync(at("vaga/cheia/dentro")), existsSync(at("cheia"))], ["yzz", true, false]);
+rmSync(at("vaga"), { recursive: true });
+
+// ---------------------------------------------------------------- caminhos com mais de 260 letras
+
+const deep = Array.from({ length: 6 }, (_, i) => `${i}`.repeat(60)).join("/");
+check("pastas longas", `make::${deep}`, "ok");
+for (const [name, base] of [["relativo", deep], ["inteiro", at(deep).replaceAll("\\", "/")], ["com ..", `${deep}/../${"5".repeat(60)}/.`]]) {
+  if (wine && name === "inteiro") continue; // o caminho é do Linux
+  check(`${name}: criar`, `new::${base}/a::um`, "ok");
+  check(`${name}: criar de novo`, `new::${base}/a::um`, "falhou: exists");
+  check(`${name}: ler`, `get::${base}/a`, "um");
+  check(`${name}: continuar`, `append::${base}/a:: dois`, "ok");
+  holds(`${name}: estado`, said([`stat::${base}/a`])[0]!.startsWith("file 7 "), said([`stat::${base}/a`]));
+  check(`${name}: trocar`, `replace::${base}/a::outro`, "ok");
+  check(`${name}: outro nome`, `rename::${base}/a::${base}/b`, "ok");
+  check(`${name}: listar`, `list::${base}`, "b");
+  expect(`${name}: no disco`, text(`${deep}/b`), "outro");
+  check(`${name}: apagar`, `remove::${base}/b`, "ok");
+  check(`${name}: ausente`, `stat::${base}/b`, "null");
+}
+check("apagar uma pasta longa", `remove::${deep}`, "ok");
+rmSync(at("0".repeat(60)), { recursive: true });
+
 check("estado de um arquivo", "stat::c", `file 3 ${Math.floor(statSync(at("c")).mtimeMs)}`);
 utimesSync(at("c"), 1_000_000_000.123, 1_000_000_000.123);
 check("data de um arquivo", "stat::c", "file 3 1000000000123");
@@ -124,7 +171,7 @@ check("caminho do sistema", "system::a\\b/c", windows ? "a/b/c" : "a\\b/c");
 
 // ---------------------------------------------------------------- replaceText
 
-const leftovers = () => readdirSync(place).filter((name) => name.startsWith(".types-"));
+const leftovers = () => readdirSync(place).filter((name) => name.includes(".types-"));
 check("trocar um que não existe", "replace::novo::#5000", "ok");
 expect("texto novo", text("novo"), lines(5000));
 check("trocar um que existe", "replace::novo::fim", "ok");
@@ -132,6 +179,56 @@ expect("texto trocado", text("novo"), "fim");
 check("trocar uma pasta", "replace::p::fim", "falhou: notFile");
 check("trocar em uma pasta ausente", "replace::nada/x::fim", "falhou: notFound");
 expect("nenhum temporário", leftovers(), []);
+for (const name of ["n".repeat(250), "é".repeat(windows ? 250 : 125), `${"n".repeat(199)}éé`]) {
+  check("trocar um de nome longo", `replace::${name}::um`, "ok");
+  check("trocar de novo", `replace::${name}::dois`, "ok");
+  expect("trocado", [text(name), leftovers()], ["dois", []]);
+  unlinkSync(at(name));
+}
+// Com o antigo aberto, e enquanto outros programas leem e tentam criar o arquivo. Um disco do Windows que não troca um
+// arquivo aberto pode recusar, com denied, e então nada muda. O NTFS precisa trocar.
+writeFileSync(at("novo"), "velho");
+const held = said(["held::novo::troca"]);
+expect("trocar com o antigo aberto", held, wine && held[0]?.startsWith("denied") ? ["denied|velho|velho"] : ["ok|velho|troca"]);
+{
+  const rounds = wine ? 200 : 3000;
+  writeFileSync(at("novo"), "curto");
+  const command = (one: string) => wine ? [...wine.prefix, wine.loader, program, one] : [program, one];
+  const all = ["watch::novo", "watch::novo", `swap::novo::${rounds}`].map((one) => new Promise<string>((done) => {
+    const [file, ...args] = command(one) as [string, ...string[]];
+    const child = spawn(file, args, { cwd: place, stdio: ["ignore", "pipe", "ignore"] });
+    let said = "";
+    child.stdout.on("data", (part) => (said += part));
+    child.on("close", () => done(said.trim()));
+  }));
+  const [first, second, swaps] = await Promise.all(all) as [string, string, string];
+  expect("quem lê vê um dos dois textos, inteiro", [first, second], ["exists, inteiro", "exists, inteiro"]);
+  holds("trocas", swaps === `ok ${rounds}` || (wine !== null && /^denied \d+(, ok \d+)?$/.test(swaps)), swaps);
+  expect("nenhum temporário depois das trocas", leftovers(), []);
+  rmSync(at("novo.fim"));
+}
+if (process.platform === "win32") { // quem pode abrir, os atributos e a data de criação são os do antigo
+  const about = () => [run(["icacls", at("novo")]).stdout, run(["attrib", at("novo")]).stdout, statSync(at("novo")).birthtimeMs];
+  for (const change of [["/grant", "*S-1-1-0:R"], ["/inheritance:r", "/grant", "*S-1-3-4:F", "*S-1-5-11:M"]]) {
+    run(["icacls", at("novo"), ...change]);
+    run(["attrib", "+h", at("novo")]);
+    const before = about();
+    check("trocar um com permissões", "replace::novo::outro", "ok");
+    expect("permissões, atributos e data do antigo", about(), before);
+  }
+  run(["attrib", "+r", at("novo")]);
+  check("trocar um só de leitura", "replace::novo::mais um", "falhou: denied");
+  expect("o antigo continua", [text("novo"), leftovers()], ["outro", []]);
+  run(["attrib", "-r", at("novo")]);
+  // Em rename, o arquivo leva o que é seu.
+  writeFileSync(at("levado"), "levado");
+  run(["icacls", at("levado"), "/grant", "*S-1-5-32-545:R"]);
+  run(["attrib", "-h", at("levado")]);
+  const facts = (name: string) => [run(["icacls", at(name)]).stdout.replaceAll(at(name), "").replace(/\s+/g, " "), statSync(at(name)).birthtimeMs];
+  const own = facts("levado");
+  check("outro nome, sobre um com permissões", "rename::levado::novo", "ok");
+  expect("permissões e data do que foi levado", [text("novo"), facts("novo")], ["levado", own]);
+}
 if (!windows) {
   chmodSync(at("novo"), 0o640);
   check("trocar um com permissões", "replace::novo::outro", "ok");
@@ -165,6 +262,16 @@ if (!windows) {
   // Um limite do sistema no meio da gravação.
   expect("arquivo grande demais", said(["put::d::#20000", "replace::novo::#20000"], { before: ["/bin/sh", "-c", 'trap "" XFSZ; ulimit -f 100; exec "$0" "$@"'] }), ["falhou: full", "falhou: full"]);
   expect("o antigo continua inteiro", [text("novo"), leftovers()], ["pelo atalho", []]);
+  expect("um novo que não cabe", said(["replace::primeiro::#20000"], { before: ["/bin/sh", "-c", 'trap "" XFSZ; ulimit -f 100; exec "$0" "$@"'] }), ["falhou: full"]);
+  expect("não fica nada dele", [existsSync(at("primeiro")), leftovers()], [false, []]);
+  // Em rename, o arquivo leva as suas permissões, e não as de quem estava lá.
+  writeFileSync(at("levado"), "levado");
+  chmodSync(at("levado"), 0o604);
+  check("outro nome, sobre um com permissões", "rename::levado::novo", "ok");
+  expect("permissões do que foi levado", [text("novo"), (statSync(at("novo")).mode & 0o7777).toString(8)], ["levado", "604"]);
+  chmodSync(at("novo"), 0o400);
+  check("trocar um só de leitura", "replace::novo::pode", "ok");
+  expect("quem decide é a pasta", [text("novo"), (statSync(at("novo")).mode & 0o7777).toString(8)], ["pode", "400"]);
 }
 
 // ---------------------------------------------------------------- um arquivo por volta
@@ -192,7 +299,7 @@ expect("nenhum valor", start(["below::0"]).exit, 101);
 
 // ---------------------------------------------------------------- cada chamada ao sistema falha, uma por vez
 
-const CALLS = ["open", "openat", "read", "write", "close", "fstat", "stat", "lstat", "fsync", "rename", "mkdir", "rmdir", "unlink", "readlink", "getdents64", "fchmod", "getrandom"];
+const CALLS = ["open", "openat", "read", "write", "close", "fstat", "stat", "lstat", "fsync", "rename", "renameat2", "mkdir", "rmdir", "unlink", "readlink", "getdents64", "fchmod", "getrandom"];
 const log = join(folder, "strace.txt");
 const traced = (commands: string[], ...options: string[]) => start(commands, { before: ["strace", "-o", log, ...options] });
 if (windows || run(["strace", "-V"], "").exit !== 0) {
@@ -240,6 +347,20 @@ if (windows || run(["strace", "-V"], "").exit !== 0) {
       }
     }
   }
+  // Se o antigo some e a troca falha, o temporário é o único que resta, e fica.
+  fresh();
+  writeFileSync(at("x"), "velho");
+  const gone = traced(["replace::x::novo"], "-e", "inject=rename:error=EIO", "-e", "inject=lstat:error=ENOENT");
+  const [rest = ""] = leftovers();
+  expect("o único que resta fica", [gone.stdout, rest.startsWith("x.types-"), rest && text(rest)], ["falhou: other\n", true, "novo"]);
+  // Um disco que não sabe trocar só se não houver nada: confere antes.
+  fresh();
+  mkdirSync(at("de"));
+  mkdirSync(at("vazia"));
+  writeFileSync(at("arquivo"), "a");
+  const simple = (command: string) => traced([command], "-e", "inject=renameat2:error=EINVAL").stdout.trim();
+  expect("pasta em um disco simples", ["rename::de::vazia", "rename::de::arquivo", "rename::de::de", "rename::de::nova"].map(simple), ["falhou: exists", "falhou: notDirectory", "ok", "ok"]);
+  expect("com o nome novo", readdirSync(place).sort(), ["arquivo", "nova", "vazia"]);
   console.log(`${forced} falhas forçadas`);
 }
 

@@ -5,7 +5,7 @@ import {
   TO_APPEND, TO_CREATE, TO_CREATE_NEW, TO_CREATE_PRIVATE, TO_READ,
 } from "std/internal/bytes";
 import {
-  closeHandle, drawBytes, linkEnd, listNames, lookAt, makeFolder, moveFile, openFile, readFrom, removeFile, removeFolder, replaceFile,
+  closeHandle, drawBytes, exchange, linkEnd, listNames, lookAt, makeFolder, moveFile, openFile, readFrom, removeFile, removeFolder,
   shareAs, syncFile, writeTo,
 } from "std/internal/system";
 import { fileName, parentPath } from "std/path";
@@ -208,6 +208,8 @@ export function closeFile(file: own FileWriter): void throws FileFailed uses fs.
   try made(closeHandle(handle), f.path);
 }
 
+const LONGEST_START: usize = 200; // a name has at most 255 bytes, and the rest of this one has up to 43
+
 // The whole file becomes this text at once: who reads it sees the old text or the new one. If this
 // fails, the old file is still there as it was.
 export function replaceText(path: string, text: string): void throws FileFailed uses fs.write {
@@ -224,22 +226,30 @@ export function replaceText(path: string, text: string): void throws FileFailed 
   if (!drawBytes(bytes)) {
     #noRandom();
   }
-  let name = ".types-";
+  const old = fileName(target);
+  let kept: usize = Math.min(old.length, LONGEST_START);
+  while (kept < old.length && old[kept] >> 6 === 2) { // not in the middle of a letter
+    kept--;
+  }
+  let name = `${old.slice(0, kept)}.types-`;
   for (let i: usize = 0; i < 8; i++) {
     name = `${name}${bytes[i]}-`;
   }
-  const folder = target.slice(0, target.length - fileName(target).length);
+  const folder = target.slice(0, target.length - old.length);
   const beside = `${folder}${name}.tmp`;
   const handle = try made(openFile(beside, exists ? TO_CREATE_PRIVATE : TO_CREATE_NEW), path); // the old one can be secret
   const failure: u64[] = [0];
   deliver(handle, text, 0, text.length, ref failure);
   let result = failure[0];
-  result = failed(result) ? result : exists ? shareAs(handle, facts) : 0;
+  result = failed(result) ? result : exists ? shareAs(handle, target, facts) : 0;
   result = failed(result) ? result : syncFile(handle);
-  const closed = closeHandle(handle);
-  result = failed(result) ? result : closed;
-  result = failed(result) ? result : replaceFile(beside, target, exists);
   if (failed(result)) {
+    closeHandle(handle);
+    removeFile(beside);
+    try made(result, path);
+  }
+  result = exchange(handle, beside, target);
+  if (failed(result) && (!exists || lookAt(target, ref facts, false) !== NOT_FOUND)) { // never the only one left
     removeFile(beside);
   }
   try made(result, path);

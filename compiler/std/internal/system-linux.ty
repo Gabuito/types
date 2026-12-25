@@ -1,6 +1,6 @@
 // What the other modules of std ask to Linux. system-windows.ty has the same functions.
 import {
-  addressOf, addressOfText, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER,
+  addressOf, addressOfText, blankFacts, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER,
   NOT_DIRECTORY, NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, textAt, textFrom, TO_APPEND, TO_CREATE, TO_CREATE_NEW,
   TO_CREATE_PRIVATE, TO_READ, word16, word32, word64, zeros,
 } from "std/internal/bytes";
@@ -87,6 +87,8 @@ const CALL_STATUS_OF: u64 = 5; // fstat
 const CALL_LINK_STATUS: u64 = 6; // lstat
 const CALL_SYNC: u64 = 74; // fsync
 const CALL_RENAME: u64 = 82;
+const CALL_RENAME_NEW: u64 = 316; // renameat2
+const HERE: u64 = 0xffffffffffffff9c; // AT_FDCWD
 const CALL_MAKE_FOLDER: u64 = 83;
 const CALL_REMOVE_FOLDER: u64 = 84;
 const CALL_REMOVE: u64 = 87;
@@ -205,6 +207,8 @@ export function lookAt(path: string, ref facts: Facts, follows: boolean): u64 {
   facts.mode = word32(status, 24) & 0xfff;
   facts.user = word32(status, 28);
   facts.group = word32(status, 32);
+  facts.disk = word64(status, 0);
+  facts.number = word64(status, 8);
   return 0;
 }
 
@@ -248,19 +252,41 @@ export function removeFolder(path: string): u64 {
   return askPath(CALL_REMOVE_FOLDER, path, 0, 0);
 }
 
+// A folder never takes the place of anything, but the system would let it replace an empty one.
 export function moveFile(from: string, to: string): u64 {
+  const facts = blankFacts();
+  const found = lookAt(from, ref facts, false);
+  if (failed(found) || facts.type !== IS_DIRECTORY) {
+    return failed(found) ? found : renameFile(from, to);
+  }
+  const first = `${from}\0`;
+  const second = `${to}\0`;
+  if (!failed(outcome(#call(CALL_RENAME_NEW, HERE, addressOfText(first), HERE, addressOfText(second), 1, 0)))) { // RENAME_NOREPLACE
+    return 0;
+  }
+  // something is there, or the disk does not know how to do it, or the usual call will say what is wrong
+  const place = blankFacts();
+  const there = lookAt(to, ref place, false);
+  if (there === NOT_FOUND || (there === 0 && place.disk === facts.disk && place.number === facts.number)) {
+    return renameFile(from, to);
+  }
+  return there !== 0 ? there : place.type === IS_DIRECTORY ? EXISTS : NOT_DIRECTORY;
+}
+
+function renameFile(from: string, to: string): u64 {
   const ended = `${to}\0`;
   return askPath(CALL_RENAME, from, addressOfText(ended), 0);
 }
 
-// The file at the path to becomes the one at from, which already has its permissions.
-export function replaceFile(from: string, to: string, exists: boolean): u64 {
-  return moveFile(from, to);
+// The open file at the path from, which was just written, becomes the one at to. Closes it.
+export function exchange(handle: u64, from: string, to: string): u64 {
+  const closed = closeHandle(handle);
+  return failed(closed) ? closed : renameFile(from, to);
 }
 
 // Gives to a new file the permissions of another one. Who does not own the other one keeps being the
 // owner of this one.
-export function shareAs(file: u64, facts: Facts): u64 {
+export function shareAs(file: u64, path: string, facts: Facts): u64 {
   ask(CALL_SET_OWNER, file, facts.user, facts.group);
   return ask(CALL_SET_MODE, file, facts.mode, 0);
 }

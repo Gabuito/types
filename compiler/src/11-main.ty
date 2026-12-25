@@ -1540,6 +1540,9 @@ function correct(ref reading: Reading): u64 throws OutOfMemory | ReadFailed | Li
       switch (e.kind) {
         case "WriteFailed":
           fileError("write", name);
+          if (!putBack(name, start.sources.get(name) ?? "")) {
+            writeError(`types: ${name} may have lost its text\n`);
+          }
           for (const other of done) {
             writeError(`types: --fix had already changed ${other}\n`);
           }
@@ -1548,6 +1551,19 @@ function correct(ref reading: Reading): u64 throws OutOfMemory | ReadFailed | Li
     }
   }
   return 0;
+}
+
+// After a failure, there may be only a part of the new text in the file: the old one goes back.
+function putBack(path: string, text: string): boolean uses fs.write {
+  try {
+    try writeText(path, text);
+    return true;
+  } catch (e) {
+    switch (e.kind) {
+      case "WriteFailed":
+        return false;
+    }
+  }
 }
 
 // Null if there is something wrong that is not in the program.

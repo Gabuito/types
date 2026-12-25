@@ -31,8 +31,8 @@ const everything = [...always, ...managed, ...files, ...args, "AssignProcessToJo
   "UnmapViewOfFile", "UpdateProcThreadAttribute", "VirtualProtect", "WaitForSingleObject",
   // as que só std chama, nos programas que ele executa
   "CreateDirectoryW", "CreatePipe", "FlushFileBuffers", "GetEnvironmentVariableW", "GetFileAttributesW", "GetSystemTimePreciseAsFileTime",
-  "MoveFileExW", "PeekNamedPipe", "QueryPerformanceCounter", "QueryPerformanceFrequency", "RemoveDirectoryW", "ReplaceFileW", "ResumeThread",
-  "SetNamedPipeHandleState", "Sleep", "TerminateJobObject"];
+  "MoveFileExW", "PeekNamedPipe", "QueryPerformanceCounter", "QueryPerformanceFrequency", "RemoveDirectoryW", "ResumeThread",
+  "GetFullPathNameW", "GetKernelObjectSecurity", "SetFileInformationByHandle", "SetKernelObjectSecurity", "SetNamedPipeHandleState", "Sleep", "TerminateJobObject"];
 
 const main = (uses: string, body: string) => `export function main(): void uses ${uses} { ${body} }\n`;
 const caught = (body: string, ...errors: string[]) => `try { ${body} } catch (e) { switch (e.kind) { ${errors.map((e) => `case "${e}": break;`).join(" ")} } }`;
@@ -56,7 +56,12 @@ const programs: [string, string, string[], ...string[]][] = [
   ["hora", `import { now } from "std/time"; ${main("io.out, time.read", "print(now());")}`, [...always, ...managed, "CloseHandle", "GetSystemTimePreciseAsFileTime"]],
   ["módulo de std sem uso", `import { sleep } from "std/time"; import { run } from "std/process"; ${main("io.out", `print("${phrase}");`)}`, always],
   ["criar pasta", `import { makeDirectory } from "std/fs"; ${main("fs.write", caught('try makeDirectory("a");', "FileFailed"))}`,
-    [...always, ...managed, "CloseHandle", "CreateDirectoryW", "CreateFileW", "GetFileInformationByHandle", "GetFileType", "MultiByteToWideChar"]],
+    [...always, ...managed, "CloseHandle", "CreateDirectoryW", "CreateFileW", "GetFileInformationByHandle", "GetFileType", "GetFullPathNameW", "MultiByteToWideChar",
+      "WideCharToMultiByte"]],
+  ["trocar um arquivo", `import { replaceText } from "std/fs"; ${main("fs.write", caught('try replaceText("a", "b");', "FileFailed"))}`,
+    [...always, ...managed, "BCryptGenRandom", "CloseHandle", "CreateFileW", "DeleteFileW", "FlushFileBuffers", "GetFileAttributesW", "GetFileInformationByHandle",
+      "GetFileType", "GetFinalPathNameByHandleW", "GetFullPathNameW", "GetKernelObjectSecurity", "MultiByteToWideChar", "RemoveDirectoryW",
+      "SetFileInformationByHandle", "SetKernelObjectSecurity", "WideCharToMultiByte"]],
   ["executar programa", main("process.run", caught("const a: own u8[] = try alloc<u8>(9); try runProgram(a);", "OutOfMemory", "RunFailed")), everything],
 ];
 
@@ -99,7 +104,7 @@ function checkPe(name: string, bytes: Buffer, imports: string[], itself = false)
   const found = pe.imports();
   const names = [...found.values()].map((value) => value.split(" ")[1]!);
   say("funções importadas", names.toSorted(), sorted(imports));
-  say("bibliotecas", sorted([...found.values()].map((value) => value.split(" ")[0]!)), imports.includes("BCryptGenRandom") ? ["bcrypt.dll", "kernel32.dll"] : ["kernel32.dll"]);
+  say("bibliotecas", sorted([...found.values()].map((value) => value.split(" ")[0]!)), ["kernel32.dll", ...(imports.includes("BCryptGenRandom") ? ["bcrypt.dll"] : []), ...(imports.includes("SetKernelObjectSecurity") ? ["advapi32.dll"] : [])].toSorted());
   const [iat, iatSize] = pe.directory(12);
   say("endereços onde o cabeçalho diz, sem escrita", [[...found.keys()].every((at) => at >= iat && at < iat + iatSize), pe.sectionAt(iat).access], [true, "r"]);
   // Cada chamada por .idata chega a uma função, e cada função é chamada. std lê o endereço (48 8b 05) e o entrega a

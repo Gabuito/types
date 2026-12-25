@@ -396,17 +396,22 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 | `createFile(path: string): own FileWriter` | `fs.write` | Cria, ou esvazia o que existe |
 | `createNew(path: string): own FileWriter` | `fs.write` | Cria. Se já existe algo com o nome, `exists`, em uma só operação |
 | `openAppend(path: string): own FileWriter` | `fs.write` | Cria, ou escreve depois do fim |
-| `replaceText(path: string, text: string): void` | `fs.write` | Escreve em um arquivo temporário da mesma pasta, chama `sync` e o troca pelo antigo. Se falha, o antigo continua inteiro, e o temporário é apagado. Se `path` é um atalho, troca o arquivo a que ele leva. O novo tem as permissões do antigo, e o temporário nasce aberto só para o dono |
+| `replaceText(path: string, text: string): void` | `fs.write` | Escreve em um arquivo temporário da mesma pasta, chama `sync` e o troca pelo antigo. Se falha, o antigo continua inteiro, e o temporário é apagado. Ele só fica se já tinha o texto inteiro, havia um arquivo antigo e, na hora da falha, não há mais nada com aquele nome. O nome dele começa com o do arquivo. Se `path` é um atalho, troca o arquivo a que ele leva. O novo tem as permissões do antigo, e o temporário nasce aberto só para o dono |
 | `closeFile(file: own FileWriter): void` | `fs.write` | Grava o que falta e fecha |
 | `stat(path: string): FileInfo \| null` | `fs.read` | `null` se não existe. Segue atalhos. `FileInfo` tem `type`, que é `"file"`, `"directory"` ou `"other"`, `size: u64` e `modified: i64`, em milissegundos desde 1970 |
 | `readDirectory(path: string): string[]` | `fs.read` | Só os nomes, sem `.` e `..`, em ordem de bytes, igual nos dois sistemas |
 | `makeDirectory(path: string): void` | `fs.write` | Cria também as pastas acima. Se já é uma pasta, não faz nada |
 | `remove(path: string): void` | `fs.write` | Um arquivo, um atalho ou uma pasta vazia. Nunca segue um atalho |
-| `rename(from: string, to: string): void` | `fs.write` | Se `to` é um arquivo, ele é trocado de uma vez: quem lê vê o antigo ou o novo inteiro. No Windows, se outro programa tem `to` aberto, pode falhar com `denied`, e nada muda |
+| `rename(from: string, to: string): void` | `fs.write` | Se `to` é um arquivo, ele é trocado de uma vez: quem lê vê o antigo ou o novo inteiro. Uma pasta nunca toma o lugar de outra, vazia ou não: `exists`. Sobre um arquivo, `notDirectory`; um arquivo sobre uma pasta, `notFile`. Em cada falha, nada muda. O que foi movido mantém as suas permissões, os seus atributos e a sua data de criação |
 
 - Todas, exceto `readText` e `writeText`, lançam `FileFailed`. `reader.read(limit)` devolve até `limit` bytes, e `""` só no fim; `limit` zero é `D0008`. `reader.readLine()` segue `readLine`.
 - `reader.read` e `reader.readLine` têm `uses fs.read`; `writer.write` e `writer.flush`, `uses fs.write`.
 - `flush` e `closeFile` entregam tudo ao sistema: outro programa já lê o conteúdo, mas uma queda de energia ainda pode perdê-lo. `writer.sync()`, com `uses fs.write`, só volta quando o disco confirma.
+- No Windows, `replaceText` e `rename` trocam o arquivo mesmo aberto, e quem o abriu continua no antigo. Isso exige um disco NTFS, o Windows 10 ou mais novo, e que os outros programas o tenham aberto permitindo que seja apagado, como `std/fs` faz. Em outro volume, como exFAT ou uma pasta de rede, a troca é a comum do sistema, que recusa com `denied` um arquivo aberto. Em cada falha, nada muda.
+- No Windows, `replaceText` dá ao novo também os atributos e a data de criação do antigo, mas não os fluxos alternativos.
+- Um arquivo só de leitura não é trocado no Windows: `denied`. No Linux, quem decide é a permissão da pasta.
+- No Linux, onde o disco não sabe trocar o nome só se não houver nada com o novo, a conferência é feita antes. O pior caso é tomar o lugar de uma pasta vazia, criada naquele instante.
+- Um caminho pode passar de 260 letras no Windows, sem configurar o sistema.
 - Nos dois sistemas, `/` separa pastas. Um byte zero no caminho é `invalidPath`.
 - Um motivo do sistema que não está na lista é `other`. A lista não cresce, para que um `switch` exaustivo continue válido.
 

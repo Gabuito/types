@@ -83,6 +83,8 @@ system_import:
         xor     ecx, ecx
         cmp     rax, I_KERNEL
         setae   cl                      ; the zero after a library
+        cmp     rax, I_SECURITY
+        sbb     rcx, -1
         add     rax, rcx
         lea     rcx, [C(IAT_AT)]
         mov     rax, [rcx+rax*8]

@@ -107,13 +107,15 @@ export interface Facts {
   type: u64; // one of IS_...
   size: u64;
   modified: i64;
-  mode: u64; // on Linux, the permissions, the owner and the group
+  mode: u64; // on Linux, the permissions, the owner, the group, and which one this is
   user: u64;
   group: u64;
+  disk: u64;
+  number: u64;
 }
 
 export function blankFacts(): Facts {
-  return { type: IS_OTHER, size: 0, modified: 0, mode: 0, user: 0, group: 0 };
+  return { type: IS_OTHER, size: 0, modified: 0, mode: 0, user: 0, group: 0, disk: 0, number: 0 };
 }
 
 // ---------------------------------------------------------------- other programs

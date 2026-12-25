@@ -111,6 +111,37 @@ function act(what: string, path: string, text: string): string throws FileFailed
     case "replace":
       try replaceText(path, content(text));
       return "ok";
+    case "held": { // quem já tinha aberto o antigo continua nele
+      const reader = try openRead(path);
+      const first = try reader.read(1);
+      const failed = replaces(path, text);
+      const rest = try reader.read(1000);
+      try closeFile(try openAppend(path));
+      const now = try openRead(path);
+      return `${failed}|${first}${rest}|${try now.read(1000)}`;
+    }
+    case "swap": { // troca muitas vezes entre dois textos
+      const counts = new Map<string, u32>();
+      const texts = [content("#3000"), "curto"];
+      for (let i: u32 = 0; i < (parse<u32>(text) ?? 0); i++) {
+        const failed = replaces(path, texts[i % 2]);
+        counts.set(failed, (counts.get(failed) ?? 0) + 1);
+      }
+      const names = counts.keys().map((name) => `${name} ${counts.get(name) ?? 0}`);
+      try fill(try createFile(`${path}.fim`), "");
+      return names.sort().join(", ");
+    }
+    case "watch": { // até lá, cada leitura encontra um dos dois, inteiro, e o nome nunca fica livre
+      const long = content("#3000");
+      const counts = new Map<string, u32>();
+      while (try stat(`${path}.fim`) === null) {
+        const seen = looks(path, long);
+        counts.set(seen, (counts.get(seen) ?? 0) + 1);
+        const made = creates(path);
+        counts.set(made, (counts.get(made) ?? 0) + 1);
+      }
+      return counts.keys().sort().join(", ");
+    }
     case "stat": {
       const info = try stat(path);
       return info === null ? "null" : `${info.type} ${info.size} ${info.modified}`;
@@ -157,6 +188,44 @@ function act(what: string, path: string, text: string): string throws FileFailed
       return `${randomU64()}`;
     default:
       return "?";
+  }
+}
+
+function replaces(path: string, text: string): string uses fs.write {
+  try {
+    try replaceText(path, text);
+    return "ok";
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return e.reason;
+    }
+  }
+}
+
+function looks(path: string, long: string): string uses fs.read {
+  try {
+    const reader = try openRead(path);
+    const found = try reader.read(1_000_000);
+    const more = found.length < 65536 ? "" : try reader.read(1_000_000);
+    return found === "curto" || `${found}${more}` === long ? "inteiro" : `${found.length} bytes`;
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return e.reason;
+    }
+  }
+}
+
+function creates(path: string): string uses fs.write {
+  try {
+    try closeFile(try createNew(path));
+    return "criado";
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return e.reason;
+    }
   }
 }
 

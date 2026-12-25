@@ -63,7 +63,7 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 ; In the file that build.sh makes, the first IMPORTS_SIZE bytes are the plan: what the compiler
 ; needs to know about the runtime. In a program the imports are there.
 %define IMPORTS_AT   0x000      ; import directory, one entry for each library and a blank one
-%define IAT_AT       0x040      ; addresses, which the system fills in: for each library, those of
+%define IAT_AT       0x050      ; addresses, which the system fills in: for each library, those of
                                 ; the functions that the program uses, in the order below, and a 0.
                                 ; Then the same list again, for names, and the names
 %define IMPORTS_SIZE 0xc00
@@ -159,18 +159,24 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define I_CreateFolder      47
 %define I_RemoveFolder      48
 %define I_MoveFile          49
-%define I_ReplaceFile       50
+%define I_SetFileInfo       50
 %define I_GetAttributes     51
 %define I_CreatePipe        52
 %define I_PeekPipe          53
 %define I_SetPipe           54
 %define I_TerminateJob      55
 %define I_ResumeThread      56
-%define I_KERNEL            57      ; those before are from kernel32.dll, and those from here on from
-%define I_GenRandom         57      ; bcrypt.dll
-%define I_COUNT             58
+%define I_FullPath          57
+%define I_KERNEL            58      ; those before are from kernel32.dll
+%define I_GenRandom         58      ; bcrypt.dll
+%define I_SECURITY          59      ; those from here on are from advapi32.dll
+%define I_GetSecurity       59
+%define I_SetSecurity       60
+%define I_COUNT             61
+%define CRYPT_MASK ((1 << I_SECURITY) - (1 << I_KERNEL)) ; in C_IMPORTS
+%define SECURITY_MASK ((1 << I_COUNT) - (1 << I_SECURITY))
 ; Where the address of each is in a program that imports them all.
-%define SLOT(i) (IAT_AT + 8*((i) + ((i) >= I_KERNEL)))
+%define SLOT(i) (IAT_AT + 8*((i) + ((i) >= I_KERNEL) + ((i) >= I_SECURITY)))
 
 ; --- runtime entry points: offsets inside the text, ENTRY_SIZE bytes apart ---
 %define ENTRY_SIZE    16

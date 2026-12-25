@@ -787,11 +787,14 @@ types_image:
 ; imports_of: r8 = bits of functions, as in C_IMPORTS, rdi = where to put the imports of a program
 ; that uses these, IMPORTS_SIZE bytes. It copies the names from the imports of this process, which
 ; has them all. Returns eax and ecx = sizes of the directory and of the addresses.
-%define SLOTS (I_COUNT + 2)              ; with the zero after each library
+%define SLOTS (I_COUNT + 3)              ; with the zero after each library
 imports_of:
         push    rbx
         push    rsi
         push    rbp
+        push    r12
+        push    r13
+        push    r14
         mov     rbx, rdi
         xor     eax, eax
         mov     ecx, IMPORTS_SIZE / 8
@@ -805,18 +808,35 @@ imports_of:
         inc     ecx
         cmp     ecx, I_COUNT
         jb      .count
-        bt      r8, I_KERNEL
-        adc     r9d, 0
-        shl     r9d, 3
+        mov     rax, CRYPT_MASK
+        test    r8, rax
+        jz      .far
+        inc     r9d
+.far:   mov     rax, SECURITY_MASK
+        test    r8, rax
+        jz      .sized
+        inc     r9d
+.sized: shl     r9d, 3
         lea     edx, [IAT_AT+r9*2]      ; the names come after the two lists
         mov     r11d, IAT_AT
         xor     ecx, ecx
-.next:  xor     eax, eax
-        cmp     ecx, I_KERNEL
-        jne     .same
+.next:  cmp     ecx, I_KERNEL
+        jne     .crypt
         add     r11d, 8
-.same:  setae   al
-        add     eax, ecx                ; its place in the list of this process
+        mov     r12d, r11d              ; the addresses of the second library
+.crypt: cmp     ecx, I_SECURITY
+        jne     .same
+        mov     r13d, r11d              ; and of the third
+        mov     rax, CRYPT_MASK
+        test    r8, rax
+        jz      .same
+        add     r11d, 8
+        add     r13d, 8
+.same:  mov     eax, ecx                ; its place in the list of this process
+        cmp     ecx, I_KERNEL
+        sbb     eax, -1
+        cmp     ecx, I_SECURITY
+        sbb     eax, -1
         bt      r8, rcx
         jnc     .skip
         inc     edx
@@ -838,32 +858,42 @@ imports_of:
         cmp     ecx, I_COUNT
         jb      .next
 
-        lea     eax, [r9+PE_CONST+IAT_AT] ; the directory
-        mov     [rbx], eax
-        mov     dword [rbx+16], PE_CONST + IAT_AT
-        lea     eax, [rdx+PE_CONST]
-        mov     [rbx+12], eax
-        mov     esi, [C(12)]
-        add     rsi, r10
-        call    .name
-        mov     eax, 2*20
-        bt      r8, I_KERNEL
-        jnc     .r
-        lea     eax, [r9*2+PE_CONST+IAT_AT-16]
-        mov     [rbx+20], eax
-        sub     eax, r9d
-        mov     [rbx+20+16], eax
-        lea     eax, [rdx+PE_CONST]
-        mov     [rbx+20+12], eax
-        mov     esi, [C(20+12)]
-        add     rsi, r10
-        call    .name
-        mov     eax, 3*20
-.r:     mov     ecx, r9d
+        xor     r14d, r14d              ; the directory
+        xor     edi, edi
+        mov     ecx, IAT_AT
+        call    .library
+        mov     rax, CRYPT_MASK
+        test    r8, rax
+        jz      .third
+        mov     edi, 20
+        mov     ecx, r12d
+        call    .library
+.third: mov     rax, SECURITY_MASK
+        test    r8, rax
+        jz      .r
+        mov     edi, 2*20
+        mov     ecx, r13d
+        call    .library
+.r:     lea     eax, [r14+20]
+        mov     ecx, r9d
+        pop     r14
+        pop     r13
+        pop     r12
         pop     rbp
         pop     rsi
         pop     rbx
         ret
+.library:                               ; edi = its entry in this process, ecx = its addresses
+        lea     rsi, [C(12)]
+        mov     esi, [rsi+rdi]
+        add     rsi, r10
+        lea     eax, [rcx+PE_CONST]
+        mov     [rbx+r14+16], eax
+        add     eax, r9d
+        mov     [rbx+r14], eax
+        lea     eax, [rdx+PE_CONST]
+        mov     [rbx+r14+12], eax
+        add     r14d, 20
 .name:  mov     al, [rsi]
         mov     [rbx+rdx], al
         inc     rsi
@@ -957,8 +987,16 @@ loader:
         lea     rsi, [C(IAT_AT)]
         xor     ecx, ecx
 .next:  cmp     ecx, I_KERNEL
+        je      .after
+        cmp     ecx, I_SECURITY
         jne     .same
-        add     rsi, 8                  ; the zero after a library
+        add     rsi, 8
+        mov     rax, CRYPT_MASK
+        test    r8, rax
+        jz      .same
+        add     rdi, 8
+        jmp     .same
+.after: add     rsi, 8                  ; the zero after a library
         add     rdi, 8
 .same:  lodsq
         bt      r8, rcx

@@ -239,12 +239,18 @@ function checkProgram(ref m: Compiler): void throws Rejected | Limit {
   if (m.loaded) {
     while (reach(ref m)) {
     }
+    library(m, L_MISUSE)!.misuses = true;
+    while (reachMisuse(ref m)) {
+    }
   }
   // What the library needs only counts where the program reaches it.
   m.managed = false;
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     if (!f.isAbstract && (!f.library || f.wanted)) {
       m.managed = m.managed || f.managed;
+      for (let call: Call | null = f.calls; call !== null; call = call.next) { // the runtime is not in m.functions
+        m.managed = m.managed || call.func!.managed;
+      }
     }
   }
 }
@@ -279,6 +285,23 @@ function reach(ref m: Compiler): boolean {
         const callee = call.func!;
         if (!callee.wanted) {
           callee.wanted = true;
+          changed = true;
+        }
+      }
+    }
+  }
+  return changed;
+}
+
+// The same for those that can say that their arguments are wrong.
+function reachMisuse(ref m: Compiler): boolean {
+  let changed: boolean = false;
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.library && f.wanted && !f.misuses) {
+      for (let call: Call | null = f.calls; call !== null; call = call.next) {
+        const callee = call.func!;
+        if (callee.library && callee.misuses || callee.name === L_MISUSE) {
+          f.misuses = true;
           changed = true;
         }
       }
@@ -473,7 +496,7 @@ function settleSignature(ref m: Compiler, ref f: Func): void throws Rejected {
       if (!isSuspect(m, name.value, fileOf(at))) {
         const unknown: u64 = name.value;
         suspectUnknown(ref m, unknown, fileOf(at));
-        suggest(ref m, tokenAt(m, at), errorsHere(m, fileOf(at)));
+        suggestDeclared(ref m, tokenAt(m, at), errorsHere(m, fileOf(at)), "class");
         describe(ref m, 201, at, "there is no error %1n", unknown, 0, 0);
         keepRejection(ref m);
       }
@@ -534,7 +557,7 @@ function errorOf(ref m: Compiler, node: Node): u64 throws Rejected {
   const error: u64 = errorAt(m, node);
   if (error === 0) {
     try undeclared(ref m, node.value, node.at);
-    suggest(ref m, tokenAt(m, node.at), errorsHere(m, fileOf(node.at)));
+    suggestDeclared(ref m, tokenAt(m, node.at), errorsHere(m, fileOf(node.at)), "class");
     try rejectNode(ref m, 201, node, "there is no error %1n", 0, 0);
   }
   return error;
@@ -1964,7 +1987,7 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
       try rejectNode(ref m, 302, n, "%1n is not a variable", 0, 0);
     }
     try undeclared(ref m, name, n.at);
-    suggest(ref m, tokenAt(m, n.at), valuesHere(m, false, fileOf(n.at)));
+    suggestDeclared(ref m, tokenAt(m, n.at), valuesHere(m, false, fileOf(n.at)), "function");
     try rejectNode(ref m, 201, n, "%1n is not declared", 0, 0);
   }
   if (symbol!.broken) {
@@ -2130,7 +2153,7 @@ function checkBase(ref m: Compiler, ref base: Node): u64 throws Rejected | Limit
     return elementOf(m, type);
   }
   // a temporary own would never be released
-  if (!isLinear(type) || base.kind !== E_NAME) {
+  if (!isLinear(type) || base.kind !== E_NAME || isResource(type)) {
     try unexpected(ref m, base, type, "found %1t, expected `string` or the name of an array");
   }
   const symbol = symbolOf(base)!; // used twice: length and address
@@ -2358,6 +2381,33 @@ function settleConversion(ref m: Compiler, ref call: Node): void {
   }
 }
 
+// #inside(file), the object that std works with, and #owned(object), the opposite. Nothing else can
+// see that they are the same.
+function checkInside(ref m: Compiler, ref call: Node): u64 throws Rejected | Limit {
+  const argument = (try oneArgument(ref m, call))!;
+  const type: u64 = try checkExpression(ref m, ref argument, 0);
+  m.managed = true;
+  if (call.value === L_OWNED) {
+    return TY_OWN | resourceNamed(m, typeRecord(m, type).name);
+  }
+  for (let name: u64 = 1; name < u64(m.names.length); name++) {
+    if (m.names[name].type !== 0 && resourceNamed(m, name) === (type & TY_ELEMENT)) {
+      return m.names[name].type;
+    }
+  }
+  return type;
+}
+
+// The number that #imported receives, which must be written there or be that of a constant.
+function importOf(call: Node): u64 {
+  const argument = call.first!.first!;
+  if (argument.kind === E_INT) {
+    return argument.value;
+  }
+  const symbol = symbolOf(argument)!;
+  return symbol.node!.value;
+}
+
 function checkConversion(ref m: Compiler, ref call: Node): u64 throws Rejected | Limit {
   if (call.value === W_NUMBER) {
     call.value = TY_F64;
@@ -2384,6 +2434,9 @@ function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws
   if (name === L_HASH) {
     return try checkHash(ref m, ref call);
   }
+  if (name === L_INSIDE || name === L_OWNED) {
+    return try checkInside(ref m, ref call);
+  }
   if (name === L_NOTHING) {
     return checkNothing(ref m, ref call, wanted);
   }
@@ -2407,7 +2460,7 @@ function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws
       try reject(ref m, 102, call.at, "there is no `%1m(...)`: write `import { a } from \"./b.ty\";` before the declarations", name, 0, 0);
     }
     try undeclared(ref m, name, call.at);
-    suggest(ref m, tokenAt(m, call.at), valuesHere(m, true, fileOf(call.at)));
+    suggestDeclared(ref m, tokenAt(m, call.at), valuesHere(m, true, fileOf(call.at)), "function");
     try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);
   }
   if (symbol!.caught) {
@@ -2442,6 +2495,9 @@ function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws
   call.detail = try noteCall(ref m, callee);
   const list = call.first;
   try checkArguments(ref m, call, callee, ref list, name);
+  if (name === L_IMPORTED) {
+    m.func!.imports = m.func!.imports | 1 << importOf(call);
+  }
   return callee.result;
 }
 

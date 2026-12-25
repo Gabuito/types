@@ -324,14 +324,8 @@ function f(a: own u8[], c: boolean): void { if (c) { free(a); } free(§a); }
 --- 1:59 `a` is freed here
 === T0414 free em laço
 function f(a: own u8[]): void { while (true) { free(§a); } }
---- `a` is declared outside of this loop or `try`, so it cannot be consumed inside
+--- `a` is declared outside of this loop, which can run again and would find it consumed
 --- 1:12 `a` is declared here
-=== T0414 free dentro de try
-class E extends Error {}
-function g(): void throws E { throw new E(); }
-function f(a: own u8[]): void { try { try g(); free(§a); } catch (e) { switch (e.kind) { case "E": return; } } }
---- `a` is declared outside of this loop or `try`, so it cannot be consumed inside
---- 3:12 `a` is declared here
 === T0415 ref duas vezes
 function g(a: ref u8[], b: ref u8[]): void { }
 function f(a: ref u8[]): void { g(ref a, ref §a); }

@@ -1,0 +1,406 @@
+// How std/process runs a program on Linux. launch-windows.ty has the same function.
+//
+// Between this process and the program there is another one, the guard, which is a copy of this one
+// that never runs another program. Whatever comes from the program and loses its parent goes to the
+// guard, not to the first process of the system, even if it left the group and the session. So the
+// guard can find and end all of them, and only them, and nothing changes for this process.
+import {
+  addressOf, addressOfText, blankFacts, collect, Collected, DENIED, Ending, failed, IS_FILE, NOT_FOUND, newCollected, NOTHING, Order, OTHER, placeOf, put32,
+  put64, roomOf, textAt, textIn, TIMED_OUT, TOO_LONG, word32, word64, zeros,
+} from "std/internal/bytes";
+import { ask, askPath, closeHandle, listNames, lookAt, openFile, outcome, readFrom, steady, variable } from "std/internal/system";
+
+const CALL_WRITE: u64 = 1;
+const CALL_POLL: u64 = 7;
+const CALL_SIGNAL_ACTION: u64 = 13; // rt_sigaction
+const CALL_SIGNAL_MASK: u64 = 14; // rt_sigprocmask
+const CALL_CONTROL: u64 = 16; // ioctl
+const CALL_ACCESS: u64 = 21;
+const CALL_COPY_TO: u64 = 33; // dup2
+const CALL_PROCESS: u64 = 39; // getpid
+const CALL_FORK: u64 = 57;
+const CALL_EXECUTE: u64 = 59;
+const CALL_WAIT: u64 = 61; // wait4
+const CALL_KILL: u64 = 62;
+const CALL_FILE_CONTROL: u64 = 72; // fcntl
+const CALL_FOLDER: u64 = 79; // getcwd
+const CALL_ENTER: u64 = 80; // chdir
+const CALL_READ_LINK: u64 = 89;
+const CALL_PARENT: u64 = 110; // getppid
+const CALL_SIGNAL_WAIT: u64 = 128; // rt_sigtimedwait
+const CALL_PROCESS_CONTROL: u64 = 157; // prctl
+const CALL_END: u64 = 231; // exit_group
+const CALL_PIPE: u64 = 293; // pipe2
+
+const TRY_AGAIN: u64 = 0xfffffffffffffff5; // -EAGAIN
+const SIGNAL_KILL: u64 = 9;
+const SIGNAL_PIPE: u64 = 13;
+const SIGNAL_CHILD: u64 = 17;
+const SIGNAL_STOP: u64 = 19;
+// What this process asks of the guard: signals that nothing else uses.
+const END_ALL: u64 = 40;
+const LEAVE: u64 = 41;
+
+const NOT_INHERITED: u64 = 0x80000; // O_CLOEXEC
+
+// Messages from the other side: what it is and a number.
+const ENDED: u64 = 0; // the status of the program, as wait4 gives it
+const NOT_STARTED: u64 = 1; // the failure
+
+// The two ends of each pipe: 0 to 2 are those of the program, and 3 is that of the messages.
+function readEnd(pipes: u8[], which: usize): u64 {
+  return word32(pipes, which * 8);
+}
+
+function writeEnd(pipes: u8[], which: usize): u64 {
+  return word32(pipes, which * 8 + 4);
+}
+
+function closeEnd(ref pipes: u8[], place: usize): void {
+  const file = word32(pipes, place * 4);
+  if (file !== 0xffffffff) {
+    closeHandle(file);
+    put32(ref pipes, place * 4, 0xffffffff);
+  }
+}
+
+function closeAll(ref pipes: u8[]): void {
+  for (let i: usize = 0; i < 8; i++) {
+    closeEnd(ref pipes, i);
+  }
+}
+
+// ---------------------------------------------------------------- what runs
+
+// The arguments, as the system wants them.
+interface Arguments {
+  list: u8[]; // their addresses, up to a zero
+  texts: string[]; // each one, ended by a zero
+}
+
+function argumentsOf(order: Order): Arguments {
+  const list = zeros((order.args.length + 2) * 8);
+  const texts: string[] = [];
+  for (let i: usize = 0; i <= order.args.length; i++) {
+    const text = `${i === 0 ? order.program : order.args[i - 1]}\0`;
+    texts.push(text);
+    put64(ref list, i * 8, addressOfText(text));
+  }
+  return { list, texts };
+}
+
+function currentFolder(): string {
+  const bytes = zeros(4096);
+  const size = ask(CALL_FOLDER, addressOf(bytes), 4096, 0);
+  return failed(size) || size === 0 ? "" : textAt(bytes, 0, usize(size) - 1);
+}
+
+// The path of the program, which no longer depends on the current folder, or "" with a failure.
+function find(program: string, ref failure: u64[]): string {
+  if (program.startsWith("/")) {
+    return program;
+  }
+  if (program.includes("/")) {
+    return `${currentFolder()}/${program}`;
+  }
+  failure[0] = NOT_FOUND;
+  for (const folder of (variable("PATH") ?? "/usr/local/bin:/usr/bin:/bin").split(":")) {
+    if (folder.startsWith("/")) { // the others start from the current one
+      const path = `${folder}/${program}`;
+      const result = askPath(CALL_ACCESS, path, 1, 0);
+      const facts = blankFacts();
+      if (!failed(result) && lookAt(path, ref facts, true) === 0 && facts.type === IS_FILE) {
+        return path;
+      }
+      failure[0] = result === DENIED ? DENIED : failure[0];
+    }
+  }
+  return "";
+}
+
+// ---------------------------------------------------------------- on the other side
+
+function tell(pipe: u64, what: u64, value: u64): void {
+  const message = zeros(16);
+  put64(ref message, 0, what);
+  put64(ref message, 8, value);
+  ask(CALL_WRITE, pipe, addressOf(message), 16);
+}
+
+function leave(): void {
+  #call(CALL_END, 0, 0, 0, 0, 0, 0);
+}
+
+function defaultFor(signal: u64): void {
+  const action = zeros(32);
+  #call(CALL_SIGNAL_ACTION, signal, addressOf(action), 0, 8, 0, 0);
+}
+
+// Becomes the program. If that fails, tells why.
+function become(pipes: u8[], path: string, args: Arguments, directory: string | null, mask: u8[]): void {
+  defaultFor(SIGNAL_PIPE); // this program ignores it
+  #call(CALL_SIGNAL_MASK, 2, addressOf(mask), 0, 8, 0, 0);
+  const files: u64[] = [];
+  for (const file of [readEnd(pipes, 0), writeEnd(pipes, 1), writeEnd(pipes, 2), writeEnd(pipes, 3)]) {
+    files.push(#call(CALL_FILE_CONTROL, file, 1030, 3, 0, 0, 0)); // F_DUPFD_CLOEXEC: out of the way of 0, 1 and 2
+  }
+  for (let i: usize = 0; i < 3; i++) {
+    #call(CALL_COPY_TO, files[i], u64(i), 0, 0, 0, 0);
+  }
+  let result: u64 = directory === null ? 0 : askPath(CALL_ENTER, directory, 0, 0);
+  if (!failed(result)) {
+    result = askPath(CALL_EXECUTE, path, addressOf(args.list), #environment());
+  }
+  tell(files[3], NOT_STARTED, result);
+  leave();
+}
+
+// Of each process, its number and that of its parent. False if /proc is not that of these processes.
+function processes(self: u64, ref found: u64[], ref parents: u64[]): boolean {
+  const link = zeros(32);
+  const path = "/proc/self\0";
+  const size: u64 = #call(CALL_READ_LINK, addressOfText(path), addressOf(link), 32, 0, 0, 0);
+  if (size > 32 || textAt(link, 0, usize(size)) !== `${self}`) {
+    return false;
+  }
+  const names: string[] = [];
+  listNames("/proc", ref names);
+  for (const name of names) {
+    const process = parse<u32>(name);
+    if (process !== null) {
+      const file = openFile(`/proc/${name}/stat`, 0);
+      if (!failed(file)) {
+        const bytes = zeros(1024); // the number, the name of the program between ( ), the state and the parent
+        const count = readFrom(file, addressOf(bytes), 1024);
+        closeHandle(file);
+        const parts = failed(count) ? [] : textAt(bytes, 0, usize(count)).split(") ");
+        const fields = parts.length < 2 ? [] : parts[parts.length - 1].split(" ");
+        const parent = fields.length < 2 ? null : parse<u32>(fields[1]);
+        if (parent !== null && fields[0] !== "Z") {
+          found.push(u64(process));
+          parents.push(u64(parent));
+        }
+      }
+    }
+  }
+  return true;
+}
+
+// Ends all that came from the program. First stops them, until there is no new one: from then on,
+// none can start another.
+function endAll(child: u64): void {
+  const self: u64 = #call(CALL_PROCESS, 0, 0, 0, 0, 0, 0);
+  const ours = new Set<u64>();
+  ours.add(self);
+  let stopped: u64[] = [];
+  let isDenied = false;
+  let more = true;
+  while (more) {
+    more = false;
+    const found: u64[] = [];
+    const parents: u64[] = [];
+    if (!processes(self, ref found, ref parents)) {
+      stopped = [child]; // only the program itself is known
+      break;
+    }
+    let grew = true;
+    while (grew) { // a parent can come after its children
+      grew = false;
+      for (let i: usize = 0; i < found.length; i++) {
+        if (ours.has(parents[i]) && !ours.has(found[i])) {
+          ours.add(found[i]);
+          const result = ask(CALL_KILL, found[i], SIGNAL_STOP, 0);
+          isDenied = isDenied || result === DENIED;
+          stopped.push(found[i]);
+          grew = true;
+          more = true;
+        }
+      }
+    }
+  }
+  for (const process of stopped) {
+    ask(CALL_KILL, process, SIGNAL_KILL, 0);
+  }
+  if (!isDenied) { // one that became of another user can be left
+    while (!failed(ask(CALL_WAIT, NOTHING, 0, 0))) {
+    }
+  }
+}
+
+function guard(ref pipes: u8[], parent: u64, path: string, args: Arguments, directory: string | null, mask: u8[]): void {
+  #call(CALL_PROCESS_CONTROL, 1, LEAVE, 0, 0, 0, 0); // PR_SET_PDEATHSIG
+  if (#call(CALL_PARENT, 0, 0, 0, 0, 0, 0) !== parent) {
+    leave();
+  }
+  #call(CALL_PROCESS_CONTROL, 36, 1, 0, 0, 0, 0); // PR_SET_CHILD_SUBREAPER
+  defaultFor(SIGNAL_CHILD); // whoever ignores it never knows how a process ended
+  const child: u64 = #call(CALL_FORK, 0, 0, 0, 0, 0, 0);
+  if (child === 0) {
+    become(pipes, path, args, directory, mask);
+  }
+  const messages = writeEnd(pipes, 3);
+  if (failed(outcome(child))) {
+    tell(messages, NOT_STARTED, OTHER);
+    leave();
+  }
+  for (let i: usize = 0; i < 7; i++) {
+    closeEnd(ref pipes, i);
+  }
+  const all = zeros(8).fill(255);
+  const status = zeros(8);
+  while (true) {
+    const signal: u64 = #call(CALL_SIGNAL_WAIT, addressOf(all), 0, 0, 8, 0, 0);
+    if (signal === LEAVE) {
+      leave();
+    }
+    if (signal === END_ALL) {
+      endAll(child);
+      leave();
+    }
+    let ended: u64 = 1;
+    while (signal === SIGNAL_CHILD && ended !== 0 && !failed(ended)) {
+      ended = ask(CALL_WAIT, NOTHING, addressOf(status), 1); // WNOHANG
+      if (ended === child) {
+        tell(messages, ENDED, word32(status, 0));
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- on this side
+
+// Reads what there is in a pipe, but no more than this. Closes it at the end.
+function receive(ref pipes: u8[], which: usize, ref c: Collected, limit: usize, most: u64): boolean {
+  const count = readFrom(readEnd(pipes, which), placeOf(c), Math.min(roomOf(c), most));
+  if (count === 0 || failed(count)) {
+    closeEnd(ref pipes, which * 2);
+    return true;
+  }
+  return collect(ref c, count, limit);
+}
+
+// The program ended, and these are the bytes that were still there. What came from it can go on
+// writing, but nobody waits for it.
+function receiveRest(ref pipes: u8[], which: usize, ref c: Collected, limit: usize): boolean {
+  const size = zeros(8);
+  const file = readEnd(pipes, which);
+  if (file === 0xffffffff || failed(ask(CALL_CONTROL, file, 0x541b, addressOf(size)))) { // FIONREAD
+    return true;
+  }
+  const end = c.total + usize(word32(size, 0));
+  while (c.total < end && readEnd(pipes, which) !== 0xffffffff) {
+    if (!receive(ref pipes, which, ref c, limit, u64(end - c.total))) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Exchanges bytes with the program until it ends. Returns what it told, or a failure.
+function talk(order: Order, ref pipes: u8[], ref output: Collected, ref errors: Collected, ref ending: Ending): u64 {
+  const input = writeEnd(pipes, 0);
+  const deadline = steady() + order.timeout * 1_000_000;
+  #call(CALL_FILE_CONTROL, input, 4, 0x801, 0, 0, 0); // F_SETFL: writes only what fits
+  let sent: usize = 0;
+  if (order.input === "") {
+    closeEnd(ref pipes, 1);
+  }
+  const list = zeros(32);
+  while (true) {
+    const now = steady();
+    if (now >= deadline) {
+      return TIMED_OUT;
+    }
+    for (let i: usize = 0; i < 4; i++) {
+      put32(ref list, i * 8, i === 0 ? writeEnd(pipes, 0) : readEnd(pipes, i));
+      put32(ref list, i * 8 + 4, i === 0 ? 4 : 1); // to write or to read
+    }
+    const ready = ask(CALL_POLL, addressOf(list), 4, Math.min((deadline - now) / 1_000_000 + 1, 0x7fffffff));
+    if (failed(ready)) {
+      return ready;
+    }
+    const events: u64[] = [];
+    for (let i: usize = 0; i < 4; i++) {
+      events.push(word32(list, i * 8 + 4) >> 16);
+    }
+    if (events[0] !== 0) {
+      const count: u64 = #call(CALL_WRITE, input, addressOfText(order.input) + u64(sent), u64(order.input.length - sent), 0, 0, 0);
+      if (failed(outcome(count))) {
+        if (count !== TRY_AGAIN && count !== 0xfffffffffffffffc) { // it does not want to read more
+          closeEnd(ref pipes, 1);
+        }
+      } else {
+        sent += usize(count);
+        if (sent === order.input.length) {
+          closeEnd(ref pipes, 1);
+        }
+      }
+    }
+    if ((events[1] !== 0 && !receive(ref pipes, 1, ref output, order.limit, NOTHING))
+      || (events[2] !== 0 && !receive(ref pipes, 2, ref errors, order.limit, NOTHING))) {
+      return TOO_LONG;
+    }
+    if (events[3] !== 0) {
+      const message = zeros(16);
+      if (readFrom(readEnd(pipes, 3), addressOf(message), 16) !== 16) {
+        return OTHER; // someone ended the guard
+      }
+      const value = word64(message, 8);
+      if (word64(message, 0) === NOT_STARTED) {
+        return value;
+      }
+      if (!receiveRest(ref pipes, 1, ref output, order.limit) || !receiveRest(ref pipes, 2, ref errors, order.limit)) {
+        return TOO_LONG;
+      }
+      ending.code = (value & 127) === 0 ? value >> 8 & 255 : NOTHING;
+      return 0;
+    }
+  }
+}
+
+export function launch(order: Order, ref ending: Ending): u64 {
+  const failure: u64[] = [0];
+  const path = find(order.program, ref failure);
+  if (path === "") {
+    return failure[0];
+  }
+  const args = argumentsOf(order);
+  const pipes = zeros(32).fill(255);
+  for (let i: usize = 0; i < 4; i++) {
+    const result = ask(CALL_PIPE, addressOf(pipes) + u64(i * 8), NOT_INHERITED, 0);
+    if (failed(result)) {
+      closeAll(ref pipes);
+      return result;
+    }
+  }
+  const self: u64 = #call(CALL_PROCESS, 0, 0, 0, 0, 0, 0);
+  const all = zeros(8).fill(255);
+  const mask = zeros(8);
+  // The guard starts with all the signals blocked, or else the first one would end it.
+  if (failed(outcome(#call(CALL_SIGNAL_MASK, 2, addressOf(all), addressOf(mask), 8, 0, 0)))) {
+    closeAll(ref pipes);
+    return OTHER;
+  }
+  const helper: u64 = #call(CALL_FORK, 0, 0, 0, 0, 0, 0);
+  if (helper === 0) {
+    guard(ref pipes, self, path, args, order.directory, mask);
+  }
+  #call(CALL_SIGNAL_MASK, 2, addressOf(mask), 0, 8, 0, 0);
+  if (failed(outcome(helper))) {
+    closeAll(ref pipes);
+    return OTHER;
+  }
+  const theirs: usize[] = [0, 3, 5, 7]; // the ends of the program
+  for (const place of theirs) {
+    closeEnd(ref pipes, place);
+  }
+  const output = newCollected();
+  const errors = newCollected();
+  const result = talk(order, ref pipes, ref output, ref errors, ref ending);
+  ask(CALL_KILL, helper, result === TIMED_OUT || result === TOO_LONG || result === OTHER ? END_ALL : LEAVE, 0);
+  ask(CALL_WAIT, helper, 0, 0);
+  closeAll(ref pipes);
+  ending.output = textIn(output);
+  ending.errors = textIn(errors);
+  return result;
+}

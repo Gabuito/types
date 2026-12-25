@@ -1,0 +1,100 @@
+// Paths as text: nothing here looks at the disk. / separates the parts on both systems, and a path
+// that starts with / or with a letter and :/, as in C:/data, is a whole one.
+
+const SLASH: u8 = 47;
+
+// The path b, seen from the folder a. If b is a whole path, a does not matter.
+export function joinPath(a: string, b: string): string {
+  if (a === "" || rootOf(b) !== 0) {
+    return b;
+  }
+  if (b === "") {
+    return a;
+  }
+  return a[a.length - 1] === SLASH ? `${a}${b}` : `${a}/${b}`;
+}
+
+// The folder of what is at the end of a path: "." if there is no other, and the root for itself.
+export function parentPath(p: string): string {
+  const root = rootOf(p);
+  let end = lastPart(p, root);
+  while (end > root && p[end - 1] === SLASH) {
+    end--;
+  }
+  return end === 0 ? "." : p.slice(0, end);
+}
+
+// What is at the end of a path, without the / after it. It is empty for a root.
+export function fileName(p: string): string {
+  const root = rootOf(p);
+  const end = withoutSlashes(p, root);
+  return p.slice(lastPart(p, root), end);
+}
+
+// From the last dot in the name to its end, as in ".ty", or "" if the only dot starts the name.
+export function extensionOf(p: string): string {
+  const name = fileName(p);
+  let i = name.length;
+  while (i > 1) {
+    i--;
+    if (name[i] === 46) {
+      return name === ".." ? "" : name.slice(i);
+    }
+  }
+  return "";
+}
+
+// The same path without ".", without repeated / and with each ".." applied to the part before it,
+// as text. A link in the disk can make them lead to different places.
+export function normalizePath(p: string): string {
+  const root = rootOf(p);
+  const parts: string[] = [];
+  for (const part of p.slice(root).split("/")) {
+    if (part === "" || part === ".") {
+      continue;
+    }
+    if (part !== "..") {
+      parts.push(part);
+    } else if (parts.length !== 0 && parts[parts.length - 1] !== "..") {
+      parts.pop();
+    } else if (root === 0) {
+      parts.push(part);
+    }
+  }
+  const rest = parts.join("/");
+  return root === 0 && rest === "" ? "." : `${p.slice(0, root)}${rest}`;
+}
+
+// A path that the system gave, such as an argument of the program: on Windows, its \ become /.
+export function fromSystemPath(text: string): string {
+  return #windows() ? text.replaceAll("\\", "/") : text;
+}
+
+// The length of the / or C:/ that starts a whole path, or 0.
+function rootOf(p: string): usize {
+  if (p.length !== 0 && p[0] === SLASH) {
+    return 1;
+  }
+  if (p.length < 3 || p[1] !== 58 || p[2] !== SLASH) {
+    return 0;
+  }
+  const letter = p[0] | 32;
+  return letter >= 97 && letter <= 122 ? 3 : 0;
+}
+
+function withoutSlashes(p: string, root: usize): usize {
+  let end = p.length;
+  while (end > root && p[end - 1] === SLASH) {
+    end--;
+  }
+  return end;
+}
+
+// Where the name at the end starts.
+function lastPart(p: string, root: usize): usize {
+  let start = withoutSlashes(p, root);
+  while (start > root && p[start - 1] !== SLASH) {
+    start--;
+  }
+  return start;
+}

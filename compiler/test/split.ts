@@ -103,12 +103,22 @@ function tokensOf(text: string): Token[] {
   return tokens;
 }
 
-type Declaration = { name: string; kind: string; exported: boolean; text: string; line: number; column: number; tokens: Token[] };
+type Declaration = { name: string; kind: string; exported: boolean; text: string; line: number; column: number; tokens: Token[]; std: Map<string, string> };
+// std: os nomes que o arquivo importa da biblioteca padrão, e de onde.
 function declarationsOf(text: string): Declaration[] | null {
   const tokens = tokensOf(text);
   const found: Declaration[] = [];
+  const std = new Map<string, string>();
+  for (const [, names, from] of text.matchAll(/^import \{ ([\w, ]+) \} from ("std\/\w+");/gm)) {
+    for (const name of names!.split(", ")) std.set(name, from!);
+  }
   let i = 0;
   while (i < tokens.length) {
+    if (tokens[i]!.text === "import" && std.has(tokens[i + 2]?.text ?? "")) {
+      while (tokens[i]!.text !== ";") i++;
+      i++;
+      continue;
+    }
     const first = i;
     while (["export", "raw"].includes(tokens[i]?.text ?? "")) i++;
     const kind = tokens[i]?.text ?? "";
@@ -129,7 +139,7 @@ function declarationsOf(text: string): Declaration[] | null {
     const start = text.lastIndexOf("\n", at - 1) + 1;
     found.push({
       name, kind, exported: tokens[first]!.text === "export", text: text.slice(at, tokens[i - 1]!.at + 1),
-      line: text.slice(0, at).split("\n").length, column: at - start, tokens: tokens.slice(first, i).map((token) => ({ text: token.text, at: token.at - at })),
+      line: text.slice(0, at).split("\n").length, column: at - start, tokens: tokens.slice(first, i).map((token) => ({ text: token.text, at: token.at - at })), std,
     });
   }
   return new Set(found.map((one) => one.name)).size === found.length ? found : null;
@@ -204,7 +214,8 @@ function divide(declarations: Declaration[], random: Random, isExact: boolean): 
   const paths = ["main.ty", ...Array.from({ length: count - 1 }, (_, i) => random.pick([`m${i}.ty`, `lib/m${i}.ty`, `lib/deep/m${i}.ty`]))];
   const home = new Map(declarations.map((one) => [one.name, one.name === "main" ? 0 : random.below(count)]));
   const all = new Set(declarations.map((one) => one.name));
-  const taken = new Set(declarations.flatMap((one) => one.tokens.map((token) => token.text)));
+  const std = declarations[0]!.std;
+  const taken = new Set([...declarations.flatMap((one) => one.tokens.map((token) => token.text)), ...std.keys()]);
   const aliases = new Map<string, string>();
   // Dois arquivos podem dar o mesmo nome a coisas diferentes: todos os nomes ligados assim contam como um.
   const alias = (as: string, name: string) => {
@@ -234,7 +245,7 @@ function divide(declarations: Declaration[], random: Random, isExact: boolean): 
         list.set(name, { from, as });
         continue;
       }
-      const others = random.chance(40) ? collisionsWith(mine, name, (word) => mine.some((one) => one.name === word) || needs.has(word) || [...list.values()].some((one) => one.as === word)) : [];
+      const others = random.chance(40) ? collisionsWith(mine, name, (word) => std.has(word) || mine.some((one) => one.name === word) || needs.has(word) || [...list.values()].some((one) => one.as === word)) : [];
       const fitting = isExact ? others.filter((word) => word.length === name.length) : others;
       const isShort = mine.some((one) => one.tokens.some((token, i) => token.text === name && uses(one)[i] === "short"));
       if (fitting.length && !(isExact && isShort)) {
@@ -270,6 +281,9 @@ function divide(declarations: Declaration[], random: Random, isExact: boolean): 
       return JSON.stringify(`${up || "./"}${paths[other]}`);
     };
     for (const [name, { from, as }] of imports[here]!) add(`import { ${name}${as === name ? "" : ` as ${as}`} } from ${to(from)};`);
+    for (const [name, from] of std) {
+      if (declarations.some((one) => home.get(one.name) === here && one.tokens.some((token) => token.text === name))) add(`import { ${name} } from ${from};`);
+    }
     if (here === 0) { // um módulo que ninguém nomeia é importado pelo principal
       const reached = new Set([0]);
       const reach = (from: number) => [...imports[from]!.values()].map((one) => one.from).concat([...exported[from]!.values()]).forEach((other) => {
@@ -305,7 +319,7 @@ function divide(declarations: Declaration[], random: Random, isExact: boolean): 
   const order = [0];
   for (const here of order) for (const other of links[here]!) if (!order.includes(other)) order.push(other);
   const places = new Map<Declaration, number>();
-  let line = 1;
+  let line = std.size ? 2 : 1;
   const ordered = order.flatMap((here) => declarations.filter((one) => home.get(one.name) === here)).map((one) => {
     places.set(one, line);
     line += one.text.split("\n").length;
@@ -365,8 +379,8 @@ const cases = (name: string) => readFileSync(join(import.meta.dirname, name), "l
   return { name: `${name}: ${text.slice(0, end)}`, text: clean.includes("function main") ? clean : `${clean}\nexport function main(): void { }\n` };
 });
 for (const name of readdirSync(join(root, "tests/programs"))) sources.push({ name, text: readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1") });
-for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt"]) sources.push(...cases(name));
-for (const name of ["rejected.txt", "rejected-1.txt", "rejected-2.txt"]) wrongs.push(...cases(name).filter((one) => !one.text.startsWith("#nomain")));
+for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt"]) sources.push(...cases(name));
+for (const name of ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt"]) wrongs.push(...cases(name).filter((one) => !one.text.startsWith("#nomain")));
 const each = String(Math.ceil(wanted / 5));
 await Promise.all(["fuzz", "fuzz-managed", "fuzz-passing"].map(async (name) => {
   const at = join(folder, name);
@@ -415,7 +429,7 @@ async function declared(text: string, at: string): Promise<Declaration[] | null>
 
 // O arquivo único com as declarações nos mesmos lugares.
 function joined(declarations: Declaration[]): string {
-  let text = "";
+  let text = Array.from(declarations[0]?.std ?? [], ([name, from]) => `import { ${name} } from ${from};`).join(" "); // só na primeira linha
   let line = 1;
   let column = 0;
   for (const one of declarations) {

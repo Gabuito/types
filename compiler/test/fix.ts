@@ -64,6 +64,16 @@ if (!windows) {
   if (result.exit !== 2 || result.stdout !== "" || !/cannot write .*lib\.ty\n.*changed no file\n$/.test(result.stderr)) fail("só de leitura", `código ${result.exit ?? result.failure}: ${result.stdout}${result.stderr}`);
   if (readFileSync(join(at, "main.ty"), "utf8") !== main || readFileSync(join(at, "lib.ty"), "utf8") !== lib) fail("só de leitura", "um arquivo mudou");
 }
+// O disco acaba no meio da gravação: o texto antigo volta.
+if (!windows) {
+  const file = join(folder, "full.ty");
+  const start = "export function main(): void { const x: u32 = 1 }\n";
+  const text = `${start}//${" ".repeat(1021 - start.length)}\n`; // 1024 bytes, e um ; não cabe mais
+  writeFileSync(file, text);
+  const result = run(["bash", "-c", 'trap "" XFSZ; ulimit -f 1; exec "$0" "$@"', compiler, "check", file, "--fix"], "", { cwd: folder, timeoutMs: 60_000 });
+  if (result.exit !== 2 || result.stderr !== `types: cannot write ${file}\n`) fail("disco cheio", `código ${result.exit ?? result.failure}: ${result.stderr}`);
+  if (readFileSync(file, "utf8") !== text) fail("disco cheio", "o arquivo mudou");
+}
 const alone = join(folder, "main.ty");
 writeFileSync(alone, "export function main(): void { }\n");
 for (const args of [["build", "main.ty", "-o", "a.bin", "--fix"], ["run", "main.ty", "--fix"], ["signatures", "main.ty", "--fix"], ["check", "none.ty", "--fix"]]) {

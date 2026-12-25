@@ -34,6 +34,7 @@ function sayNumber(ref m: Compiler, r: ref u8[], value: u64): void {
   emit1(ref m, ref r, u8(48 + value % 10));
 }
 
+const RESOURCE_NAMES: string = "FileReader FileWriter Connection Listener ";
 const TYPE_NAMES: string = "void i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string exit-code ";
 
 // True after enough text of a type. One that repeats others can be longer than any program.
@@ -85,6 +86,10 @@ function sayType(ref m: Compiler, r: ref u8[], s: ref readonly u8[], type: u64, 
   }
   if (mode !== 0) {
     say(ref m, ref r, mode === TY_OWN ? "own " : mode === TY_REF ? "ref " : "ref readonly ");
+  }
+  if (isResource(type)) {
+    sayWord(ref m, ref r, RESOURCE_NAMES, (type & TY_ELEMENT) - TY_FILE_READER);
+    return;
   }
   sayWord(ref m, ref r, TYPE_NAMES, type & TY_ELEMENT);
   if (mode !== 0) {
@@ -325,6 +330,7 @@ function errorTitle(code: u64): string {
   if (code === 318) { return "infinite_type"; }
   if (code === 319) { return "limit_not_met"; }
   if (code === 320) { return "field_not_in_all_cases"; }
+  if (code === 420) { return "unclosed_file"; }
   if (code === 419) { return "invalid_capture"; }
   if (code === 509) { return "unneeded_default"; }
   if (code === 510) { return "unchecked_in_literal"; }
@@ -490,8 +496,8 @@ function sayErrors(ref m: Compiler, r: ref u8[], s: ref readonly u8[], errors: u
 }
 
 // In alphabetical order.
-const EFFECTS: string = "cpu.sse42 fs.read fs.write io.err io.in io.out os.args process.run ";
-const EFFECT_COUNT: u64 = 8;
+const EFFECTS: string = "cpu.sse42 fs.read fs.write io.err io.in io.out net.connect net.listen os.args os.env process.run random.read time.read time.sleep ";
+const EFFECT_COUNT: u64 = 14;
 
 function effectAt(order: u64): u64 {
   if (order === 0) { return USES_SSE42; }
@@ -500,7 +506,13 @@ function effectAt(order: u64): u64 {
   if (order === 3) { return USES_ERR; }
   if (order === 4) { return USES_IN; }
   if (order === 5) { return USES_OUT; }
-  return order === 6 ? USES_ARGS : USES_RUN;
+  if (order === 6) { return USES_CONNECT; }
+  if (order === 7) { return USES_LISTEN; }
+  if (order === 8) { return USES_ARGS; }
+  if (order === 9) { return USES_ENV; }
+  if (order === 10) { return USES_RUN; }
+  if (order === 11) { return USES_RANDOM; }
+  return order === 12 ? USES_TIME : USES_SLEEP;
 }
 
 function sayEffects(ref m: Compiler, r: ref u8[], effects: u64): void {
@@ -671,10 +683,19 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
     const near = mended.near;
     if (near !== null) {
       const meant: u64 = nearest(m, s, tokenAt(m, at), near);
-      if (meant === 0) {
-        return null;
+      if (meant !== 0) {
+        insert = writtenAs(m, s, meant);
+      } else {
+        const token: u64 = tokenAt(m, at);
+        const name = pieceOf(s, m.tokens[token].pos, m.tokens[token].len);
+        const module = mended.wanted === "" || isLikeSome(m, s, token, near) ? "" : standardWith(name, mended.wanted);
+        if (module === "") {
+          return null;
+        }
+        at = startOfFile(m, fileOf(at));
+        remove = 0;
+        insert = `import { ${name} } from "${module}";\n`;
       }
-      insert = writtenAs(m, s, meant);
     }
     const texts: string[] = [insert];
     for (const one of mended.pieces) {
@@ -709,6 +730,15 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
     insert = "ref ";
   }
   return insert.length > usize(MAX_MESSAGE) * 2 ? null : { at, remove, insert, review, note };
+}
+
+// Where its first token is.
+function startOfFile(m: Compiler, file: u64): u64 {
+  let token: u64 = m.first;
+  while (fileOf(m.tokens[token].at) !== file) {
+    token++;
+  }
+  return m.tokens[token].at;
 }
 
 function sayRepair(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
@@ -1249,7 +1279,7 @@ function layText(ref m: Compiler, files: Loaded[]): own u8[] throws OutOfMemory 
     const end: usize = start + file.source.length;
     putText(ref s, u64(to), file.path);
     putText(ref s, u64(start), file.source);
-    m.modules.push(blankModule(u64(to), u64(file.path.length), u64(start), u64(end), file.links));
+    m.modules.push(blankModule(u64(to), u64(file.path.length), u64(start), u64(end), file.links, file.isStandard));
     to = end + 64;
   }
   m.textEnd = u64(to);
@@ -1281,7 +1311,9 @@ function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejecte
     const module = m.modules[i];
     if (i < m.files) {
       module.first = next;
+      m.inLibrary = module.isStandard;
       module.last = try lex(ref m, ref s, module.start, module.end, next, i, 1);
+      m.inLibrary = false;
       m.last = module.last;
       next = module.last + 1;
       linked = linked || module.links.length > 0;
@@ -1381,19 +1413,19 @@ function placeName(ref m: Compiler, s: ref u8[], ref needs: Needs, start: u64, e
 }
 
 // The files of the project, or null after telling what is wrong in types.json.
-function loadProject(ref m: Compiler, everything: boolean, json: boolean, edited: Map<string, string>): Loading | null
+function loadProject(ref m: Compiler, everything: boolean, json: boolean, edited: Map<string, string>, windows: boolean): Loading | null
   throws OutOfMemory | ReadFailed | Limit uses io.out, io.err, fs.read {
   const root = realFolder(".");
   if (root === null) {
     throw new ReadFailed();
   }
   const text = try readProgram(PROJECT_FILE);
-  const alone: Loaded = { path: PROJECT_FILE, place: MISSING, source: text, links: [] };
+  const alone: Loaded = { path: PROJECT_FILE, place: MISSING, source: text, links: [], isStandard: false };
   m.files = 0;
   const s: own u8[] = try layText(ref m, [alone]);
   try {
     const project = try readProject(ref m, text, 0, m.modules[0].start);
-    const loading = try findMain(ref m, project, root, edited);
+    const loading = try findMain(ref m, project, root, edited, windows);
     m.allowedEffects = project.effects;
     m.allowedAt = project.effectsAt;
     if (everything) {
@@ -1418,8 +1450,8 @@ function loadProject(ref m: Compiler, everything: boolean, json: boolean, edited
 }
 
 // The main file must be there, with the same capital letters.
-function findMain(ref m: Compiler, project: Project, root: string, edited: Map<string, string>): Loading throws Rejected | ReadFailed | Limit uses fs.read {
-  const loading = blankLoading(root, edited);
+function findMain(ref m: Compiler, project: Project, root: string, edited: Map<string, string>, windows: boolean): Loading throws Rejected | ReadFailed | Limit uses fs.read {
+  const loading = blankLoading(root, edited, windows);
   const place = realAs(ref loading, root, project.main);
   if (place === MISSING || listed(ref loading, place) !== null) {
     try reject(ref m, 801, project.mainAt, "the main file does not exist, or its name has other capital letters", 0, 0, 0);
@@ -1436,6 +1468,9 @@ function writesOver(output: string, files: Loaded[]): boolean {
   const place = realPath(output);
   const identity = fileIdentity(output); // a file can have two names in the same disk
   return files.some((file) => {
+    if (file.isStandard) {
+      return false;
+    }
     const path = file.place === MISSING ? file.path : file.place; // from the current folder
     return (place !== MISSING && realPath(path) === place) || (identity !== MISSING && fileIdentity(path) === identity);
   });
@@ -1568,6 +1603,9 @@ function correct(ref reading: Reading): u64 throws OutOfMemory | ReadFailed | Li
       switch (e.kind) {
         case "WriteFailed":
           fileError("write", name);
+          if (!putBack(name, start.sources.get(name) ?? "")) {
+            writeError(`types: ${name} may have lost its text\n`);
+          }
           for (const other of done) {
             writeError(`types: --fix had already changed ${other}\n`);
           }
@@ -1578,6 +1616,19 @@ function correct(ref reading: Reading): u64 throws OutOfMemory | ReadFailed | Li
   return 0;
 }
 
+// After a failure, there may be only a part of the new text in the file: the old one goes back.
+function putBack(path: string, text: string): boolean uses fs.write {
+  try {
+    try writeText(path, text);
+    return true;
+  } catch (e) {
+    switch (e.kind) {
+      case "WriteFailed":
+        return false;
+    }
+  }
+}
+
 // Those that have a correction to try.
 function waiting(faults: Fault[], refused: Fault[]): Fault[] {
   return faults.filter((one) => one.change !== null && !refused.some((other) => isSameFault(one, other)));
@@ -1586,7 +1637,7 @@ function waiting(faults: Fault[], refused: Fault[]): Fault[] {
 // Null if there is something wrong that is not in the program.
 function draftOf(ref reading: Reading, edited: Map<string, string>): Draft | null throws OutOfMemory | ReadFailed | Limit uses io.out, io.err, fs.read {
   const m = blankCompiler();
-  const loading = reading.hasFile ? try loadProgram(reading.path, edited) : try loadProject(ref m, true, reading.json, edited);
+  const loading = reading.hasFile ? try loadProgram(reading.path, edited, HOST_WINDOWS) : try loadProject(ref m, true, reading.json, edited, HOST_WINDOWS);
   if (loading === null || loading.unread !== null) {
     reading.told = loading === null;
     return null;
@@ -1875,6 +1926,7 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
   const command: u64 = o[A_COMMAND];
   const running: boolean = command === COMMAND_RUN;
   const json: boolean = o[A_JSON] === 1;
+  const windows: boolean = o[A_WINDOWS] === 1;
   const hasFile: boolean = o[A_PATH] !== NO_ARGUMENT;
   const path = hasFile ? pieceOf(a, o[A_PATH], argumentLength(a, o[A_PATH])) : PROJECT_FILE;
   const target = command === COMMAND_BUILD ? pieceOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT])) : "";
@@ -1892,7 +1944,7 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
       }
     }
     const edited = new Map<string, string>();
-    const loading = hasFile ? try loadProgram(path, edited) : try loadProject(ref m, command === COMMAND_CHECK, json, edited);
+    const loading = hasFile ? try loadProgram(path, edited, windows) : try loadProject(ref m, command === COMMAND_CHECK, json, edited, windows);
     if (loading === null) {
       return running ? 103 : 1;
     }

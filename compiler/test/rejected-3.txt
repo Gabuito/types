@@ -1,0 +1,481 @@
+# Types-3: a biblioteca std. O formato é o de rejected.txt.
+# E a regra de `own` em desvios, laços e `try`, que a semente não conhece.
+=== T0420 own: arquivo nunca fechado
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(): void throws FileFailed uses fs.write { const w = try createFile("a"); try w.write("x"); §}
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 3:60 `w` is declared here
+=== T0420 own: arquivo não fechado no return
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(c: boolean): void throws FileFailed uses fs.write { const w = try createFile("a"); if (c) { §return; } try closeFile(w); }
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 3:70 `w` is declared here
+=== T0420 own: arquivo, falta o else
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: own FileWriter, c: boolean): void throws FileFailed uses fs.write { §if (c) { try closeFile(w); } }
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 3:12 `w` is declared here
+=== T0420 own: arquivo, um else que não fecha
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: own FileWriter, c: boolean): void throws FileFailed uses fs.write { if (c) { try closeFile(w); } else { try w.write("x"); §} }
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 3:12 `w` is declared here
+=== T0420 own: arquivo, um case não fecha
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: own FileWriter, c: Key): void { switch (c) { case "a": free(w); break; case "b": §break; } }
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 3:12 `w` is declared here
+=== T0420 own: arquivo, o operador
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: own FileWriter, c: boolean): boolean { return c §&& k(w); }
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 3:12 `w` is declared here
+=== T0420 own: arquivo, só um lado do ?:
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: own FileWriter, c: boolean): boolean { return c §? k(w) : c; }
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 3:12 `w` is declared here
+=== T0420 own: arquivo, o ??
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: own FileWriter, c: boolean | null): boolean { return c §?? k(w); }
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 3:12 `w` is declared here
+=== T0420 own: arquivo, laço que consome e sai
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: own FileWriter, c: boolean): void { §while (c) { free(w); break; } }
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 3:12 `w` is declared here
+=== T0420 own: arquivo, break deixa o de dentro aberto
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(c: boolean): void throws FileFailed uses fs.write { while (c) { const w = try createFile("a"); if (c) { §break; } free(w); } }
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 3:82 `w` is declared here
+=== T0420 own: arquivo, outro erro tratado
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: own FileWriter): void uses fs.write { try { try g(); try closeFile(w); } catch (e) { switch (e.kind) { §case "E": break; case "FileFailed": break; } } }
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 3:12 `w` is declared here
+=== T0420 own: arquivo do try, outro erro tratado
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(): void uses fs.write { try { const w = try createFile("a"); try g(); try closeFile(w); } catch (e) { switch (e.kind) { case "FileFailed": break; §case "E": break; } } }
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 3:48 `w` is declared here
+=== T0420 own: arquivo, erro lançado de novo e apanhado
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: own FileWriter): void uses fs.write { try { try { try g(); try closeFile(w); } catch (e) { switch (e.kind) { §case "E": throw new E(); case "FileFailed": break; } } } catch (x) { switch (x.kind) { case "E": break; } } }
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 3:12 `w` is declared here
+=== T0419 own: arquivo de leitura capturado
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(): void throws FileFailed uses fs.read { const f = try openRead("a"); const g = (): void => { print(try §f.read(1)); }; }
+--- `f` is `own FileReader`, and this function could be called after it is freed, so it cannot use it
+--- 3:59 `f` is declared here
+=== T0412 own: arquivo de leitura lido depois de fechar
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(): void throws FileFailed uses fs.read, io.out { const f = try openRead("a"); free(f); print(try §f.read(1)); }
+--- `f` was freed on line 3
+--- 3:95 `f` is freed here
+=== T0411 own: arquivo escrito depois de closeFile
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(): void throws FileFailed uses fs.write { const w = try createFile("a"); try closeFile(w); try §w.write("x"); }
+--- `w` was moved to another owner on line 3
+--- 3:99 `w` is moved here
+=== T0412 own: closeFile depois de free
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(): void throws FileFailed uses fs.write { const w = try createFile("a"); free(w); try closeFile(§w); }
+--- `w` was freed on line 3
+--- 3:90 `w` is freed here
+=== T0415 own: arquivo usado no próprio argumento
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function name(w: own FileWriter): string { free(w); return "a"; }
+function f(w: own FileWriter): void throws FileFailed uses fs.write { try w.write(name(§w)); }
+--- `write` receives `w` by `ref`, so no other argument can use it
+=== T0302 recurso sem own nem ref
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: §FileWriter): void { }
+--- `FileWriter` has a single owner: it must come after `own` or `ref`, in a `const` or a parameter
+=== T0302 recurso em um vetor
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(): void { const list: §FileReader[] = []; }
+--- `FileReader` has a single owner: it must come after `own` or `ref`, in a `const` or a parameter
+=== T0302 ref readonly de um recurso
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: ref readonly §FileReader): void { }
+--- `FileReader` cannot be `ref readonly`, because to read from it already changes it: use `ref`
+=== T0302 own de um objeto
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+interface P { x: u32; }
+function f(p: own §P): void { }
+--- `P` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0417 recurso sem a marca ref
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function use(w: ref FileWriter): void { }
+function f(w: own FileWriter): void { use(§w); free(w); }
+--- `use` may change `w`, so the call must say `ref`
+=== T0601 recurso: ler sem declarar o efeito, com correção
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+export function f(r: ref FileReader): string throws FileFailed { return try r.§read(1); }
+--- `read` uses `fs.read`, which `f` does not declare
+=== T0501 recurso: escrever sem try, com correção
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: ref FileWriter): void throws FileFailed uses fs.write { w.§write("x"); }
+--- `write` can throw `FileFailed`, so the call needs `try`
+=== T0501 recurso: createFile sem try, com correção
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(): void throws FileFailed uses fs.write { const w = §createFile("a"); free(w); }
+--- `createFile` can throw `FileFailed`, so the call needs `try`
+=== T0311 recurso: método desconhecido
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: ref FileWriter): void throws FileFailed uses fs.write { try w.§save("x"); }
+--- `ref FileWriter` has no method `save`
+=== T0302 recurso: o campo de dentro
+import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
+class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
+function f(w: ref FileWriter): u64 { return §w.handle; }
+--- found `ref FileWriter`, which only has methods
+=== T0302 own de um objeto declarado depois
+function f(p: own §P): void { }
+interface P { x: u32; }
+--- `P` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0201 own de um nome que não existe
+function f(p: own §Pessoa): void { }
+--- `Pessoa` is not declared
+=== T0302 ref de um objeto
+interface P { x: u32; }
+function f(p: ref §P): void { }
+--- `P` cannot come after `ref` here: `ref` goes before the name of the parameter, as in `ref x: P`
+=== T0201 ref de um nome que não existe
+function f(p: ref §Pessoa): void { }
+--- `Pessoa` is not declared
+=== T0201 own da função cujo parâmetro é, com colchetes
+function make(a: own §make[]): u8[] { return [0]; }
+--- `make` is not declared
+=== T0302 own de um objeto, com colchetes
+interface P { x: u32; }
+function f(p: own §P[]): void { }
+--- `P` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0102 own de um número
+function f(p: own u32§): void { }
+--- found `)`, expected `[`
+=== T0102 own de um texto
+function f(p: own §string): void { }
+--- found `string`, expected a type of number or `boolean`
+=== T0302 ref readonly de um arquivo
+import { FileReader } from "std/fs";
+function f(p: ref readonly §FileReader): void { }
+--- `FileReader` cannot be `ref readonly`, because to read from it already changes it: use `ref`
+=== T0102 ref readonly de um objeto
+interface P { x: u32; }
+function f(p: ref readonly §P[]): void { }
+--- found `P`, expected a type of number or `boolean`
+=== T0412 own: catch lê
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { try { free(a); try g(); } catch (e) { switch (e.kind) { case "E": print(§a.length); } } }
+--- `a` was freed on line 2
+--- 2:68 `a` is freed here
+=== T0413 own: catch libera de novo
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { try { free(a); try g(); } catch (e) { switch (e.kind) { case "E": free(§a); } } }
+--- `a` was already freed on line 2
+--- 2:68 `a` is freed here
+=== T0411 own: catch lê o que a chamada que lançou consumiu
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { try { try take(a); } catch (e) { switch (e.kind) { case "E": print(§a.length); } } }
+--- `a` was moved to another owner on line 2
+--- 2:72 `a` is moved here
+=== T0412 own: só o catch de fora lê
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { try { try { free(a); try g(); } catch (e) { switch (e.kind) { case "E": break; } } try g(); } catch (e) { switch (e.kind) { case "E": print(§a.length); } } }
+--- `a` was freed on line 2
+--- 2:74 `a` is freed here
+=== T0412 own: lê depois do try
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { try { free(a); try g(); } catch (e) { switch (e.kind) { case "E": break; } } print(§a.length); }
+--- `a` was freed on line 2
+--- 2:68 `a` is freed here
+=== T0413 own: libera depois do try
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { try { free(a); try g(); } catch (e) { switch (e.kind) { case "E": break; } } free(§a); }
+--- `a` was already freed on line 2
+--- 2:68 `a` is freed here
+=== T0414 own: laço com condição
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c) { free(§a); } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0411 own: condição do laço consome, e depois lê
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c && eat(a)) { return; } print(§a[0]); }
+--- `a` was moved to another owner on line 2
+--- 2:73 `a` is moved here
+=== T0414 own: laço sai de um lado só
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c) { free(§a); if (d) break; } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0414 own: um lado consome no laço
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c) { if (d) { free(§a); } } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0414 own: continue depois de consumir
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c) { if (d) { free(§a); continue; } break; } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0414 own: laço de dentro consome e sai
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c) { while (d) { free(§a); break; } } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0414 own: continue no catch
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (true) { try { try take(§a); break; } catch (e) { switch (e.kind) { case "E": continue; } } } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0414 own: passo do for
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { for (let i: u32 = 0; c; i += cost(§a)) { } }
+--- `a` is declared outside of this loop, which can run again and would find it consumed
+--- 2:12 `a` is declared here
+=== T0412 own: lê depois do laço que consome e sai
+class E extends Error {} function g(): void throws E { throw new E(); } function take(a: own u8[]): void throws E { throw new E(); } function eat(a: own u8[]): boolean { return true; } function cost(a: own u8[]): u32 { return 1; }
+function f(a: own u8[], c: boolean, d: boolean): void { while (c) { free(a); break; } print(§a[0]); }
+--- `a` was freed on line 2
+--- 2:74 `a` is freed here
+=== T0420 own: arquivo, uma divisão em checked falha antes de fechar
+import { closeFile, createFile, FileFailed, FileWriter } from "std/fs";
+
+function closeAndOne(w: own FileWriter): u8 throws FileFailed uses fs.write {
+  try closeFile(w);
+  return 1;
+}
+
+function f(): void throws FileFailed uses fs.write {
+  const w = try createFile("out.txt");
+  try w.write("hello");
+  const z: u8 = 0;
+  try {
+    const x: u8 = try checked((u8(1) / z) | try closeAndOne(w));
+    if (x === 2) {
+      return;
+    }
+  } catch (e) {
+    switch (e.kind) {
+      §case "DivisionByZero":
+        break;
+      case "FileFailed":
+        break;
+    }
+  }
+}
+
+export function main(): void uses fs.write {
+  try {
+    try f();
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        break;
+    }
+  }
+}
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 9:9 `w` is declared here
+=== ok own: checked falha antes de consumir
+function eat(a: own u8[]): u8 {
+  free(a);
+  return 1;
+}
+
+export function main(): void uses io.out {
+  try {
+    const a = try alloc<u8>(4);
+    const z: u8 = 0;
+    try {
+      const x: u8 = try checked((u8(1) / z) | eat(a));
+      print(x);
+    } catch (e) {
+      switch (e.kind) {
+        case "DivisionByZero":
+          print(a.length);
+          break;
+      }
+    }
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        break;
+    }
+  }
+}
+=== ok own: arquivo, volta de um catch a que nada chega
+import { closeFile, createFile, FileFailed } from "std/fs";
+
+class A extends Error {}
+class B extends Error {}
+class C extends Error {}
+
+function failA(): void throws A {
+  throw new A();
+}
+
+function failB(): void throws B {
+  throw new B();
+}
+
+function f(): void throws FileFailed | C uses fs.write {
+  const w = try createFile("out.txt");
+  try w.write("hello");
+  try {
+    try failA();
+    try closeFile(w);
+  } catch (e) {
+    switch (e.kind) {
+      case "A":
+        while (true) {
+          try {
+            break;
+            try failB();
+          } catch (e2) {
+            switch (e2.kind) {
+              case "B":
+                return;
+            }
+          }
+        }
+        throw new C();
+      case "FileFailed":
+        break;
+    }
+  }
+}
+
+export function main(): void uses fs.write {
+  try {
+    try f();
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+      case "C":
+        break;
+    }
+  }
+}
+=== ok own: arquivo, passo a que nada chega
+import { createFile, FileFailed, FileWriter } from "std/fs";
+
+class A extends Error {}
+
+function discard(w: own FileWriter): u32 {
+  free(w);
+  return 1;
+}
+
+function f(c: boolean): void throws FileFailed | A uses fs.write {
+  const w = try createFile("out.txt");
+  try w.write("hello");
+  throw new A();
+  for (let i: u32 = 0; i < 1; i += c ? discard(w) : 0) {
+  }
+}
+
+export function main(): void uses fs.write {
+  try {
+    try f(true);
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+      case "A":
+        break;
+    }
+  }
+}
+=== T0302 own: outro nome de um vetor
+type Bytes = u8[];
+
+function f(x: own §Bytes): void {
+}
+
+export function main(): void {
+}
+--- `Bytes` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0302 own: o vetor de outro nome não fica estragado
+type Bytes = u8[];
+
+function f(x: own Bytes): void {
+}
+
+export function main(): void { const a: u8[] = §"x"; }
+--- found `string`, expected `u8[]`
+=== T0302 own: uma coleção
+function g(x: own §Map<string, u32>): void { }
+export function main(): void { }
+--- `Map` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0420 own: arquivo, falta fechar no for of vazio
+import { closeFile, createFile, FileFailed } from "std/fs";
+
+function f(xs: readonly u32[]): void throws FileFailed uses fs.write {
+  const w = try createFile("out.txt");
+  §for (const x of xs) {
+    try closeFile(w);
+    break;
+  }
+}
+
+export function main(): void uses fs.write {
+  try {
+    try f([]);
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        break;
+    }
+  }
+}
+--- `w` is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`
+--- 4:9 `w` is declared here
+=== T0420 own: arquivo sem variável, com uma divisão que falha antes da chamada
+import { closeFile, createFile, FileFailed, FileWriter } from "std/fs";
+function finish(w: own FileWriter, n: u8): u8 throws FileFailed uses fs.write { try closeFile(w); return n; }
+export function main(): void uses fs.write {
+  const z: u8 = 0;
+  try {
+    const x: u8 = try checked(try finish(try createFile("a"), u8(1) / z));
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        break;
+      §case "DivisionByZero":
+        break;
+    }
+  }
+}
+--- this error can come while a file that was not in a variable yet was open, and what was written to it could be lost: put it in a `const` first

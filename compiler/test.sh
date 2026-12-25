@@ -28,6 +28,9 @@ wait
 start 5-sistema host.ts
 start 5-colecoes collections.ts --seed "$seed"
 start 5-hash hash.ts
+start 5-std std.ts
+start 5-processos process.ts
+start 5-sozinhas alone.ts
 start 5-biblioteca library.ts
 start 5-exemplos docs.ts
 start 5-gramaticas grammars.ts --seed "$seed"
@@ -47,6 +50,9 @@ start 5-pilha overflow.ts --seed "$seed"
 wait
 start 5-divisao split.ts --seed "$seed"
 wait
+start 5-posse own.ts --seed "$seed"
+start 5-posse-estragada own.ts --broken
+wait
 start 5-enganos mistakes.ts
 start 5-correcoes fix.ts
 start 5-consertos repairs.ts --seed "$seed"
@@ -61,6 +67,9 @@ start 8-sistema-wine host.ts --wine
 wait
 start 8-coletor-wine heap.ts --wine
 start 8-hash-wine hash.ts --wine
+start 8-std-wine std.ts --wine
+start 8-processos-wine process.ts --wine
+start 8-sozinhas-wine alone.ts --wine
 start 8-biblioteca-wine library.ts --wine
 start 8-exemplos-wine docs.ts --wine
 start 8-gramaticas-wine grammars.ts --wine --seed "$((seed + 1000))"
@@ -75,6 +84,7 @@ start 8-gerenciados-wine fuzz-managed.ts --wine --seed "$((seed + 1000))" --coun
 start 8-passagem-wine fuzz-passing.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-colecoes-wine collections.ts --wine --seed "$((seed + 1000))" --thousands 20
 wait
+start 8-posse-wine own.ts --wine --seed "$((seed + 1000))" --count 3000
 start 8-enganos-wine mistakes.ts --wine
 start 8-correcoes-wine fix.ts --wine
 # A semente, que só precisa ser boa o bastante para começar a corrente de versões, passa pelos mesmos casos.

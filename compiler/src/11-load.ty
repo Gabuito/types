@@ -8,6 +8,7 @@ interface Loaded {
   readonly place: string; // the whole one, without links, or MISSING if it was not needed
   readonly source: string;
   links: Link[];
+  readonly isStandard: boolean; // it is part of std, which is inside the compiler
 }
 
 interface Loading {
@@ -16,6 +17,7 @@ interface Loading {
   base: string; // the folder from which paths are shown
   folders: Map<string, Folder>; // those already listed
   readonly edited: Map<string, string>; // what stands for the text of some files, by the path that reads them
+  readonly windows: boolean; // the system that the program is for
   unread: string | null; // the first file of the project that exists and cannot be read
 }
 
@@ -23,17 +25,17 @@ interface Folder {
   names: string[] | null; // null if it is not one
 }
 
-function blankLoading(root: string | null, edited: Map<string, string>): Loading {
-  return { files: [], root, base: root ?? "", folders: new Map<string, Folder>(), edited, unread: null };
+function blankLoading(root: string | null, edited: Map<string, string>, windows: boolean): Loading {
+  return { files: [], root, base: root ?? "", folders: new Map<string, Folder>(), edited, windows, unread: null };
 }
 
 // Reads the main file, given as it was written in the command, and all those that it needs.
-function loadProgram(path: string, edited: Map<string, string>): Loading throws ReadFailed | Limit uses fs.read {
+function loadProgram(path: string, edited: Map<string, string>, windows: boolean): Loading throws ReadFailed | Limit uses fs.read {
   const source = try readSource(edited, path);
-  const loading = blankLoading(null, edited);
+  const loading = blankLoading(null, edited, windows);
   const place = source.includes("from") ? realPath(path) : MISSING;
   loading.base = parentOf(place);
-  loading.files.push({ path, place, source, links: [] });
+  loading.files.push({ path, place, source, links: [], isStandard: false });
   try follow(ref loading, 0);
   return loading;
 }
@@ -49,7 +51,7 @@ function addFile(ref loading: Loading, place: string): void throws Limit uses fs
   const path = pathFrom(loading.base, place);
   try {
     const source = try readSource(loading.edited, place);
-    loading.files.push({ path, place, source, links: [] });
+    loading.files.push({ path, place, source, links: [], isStandard: false });
   } catch (e) {
     switch (e.kind) {
       case "ReadFailed":
@@ -67,7 +69,7 @@ function follow(ref loading: Loading, first: usize): void throws ReadFailed | Li
     const file = loading.files[i];
     if (file.source.includes("from")) {
       for (const text of linksAhead(file.source) ?? try linksIn(file.source)) {
-        const link = try findLink(ref loading, parentOf(file.place), text);
+        const link = file.isStandard ? standardLink(ref loading, text, true) : try findLink(ref loading, parentOf(file.place), text);
         file.links.push(link);
       }
     }
@@ -201,7 +203,7 @@ function linksIn(source: string): string[] throws Limit {
     putText(ref s, start, source);
     const m = reserve(countTokens(s, start, end));
     m.textEnd = end + 64;
-    m.modules.push(blankModule(0, 0, start, end, []));
+    m.modules.push(blankModule(0, 0, start, end, [], false));
     try internWords(ref m, s);
     try {
       m.last = try lex(ref m, ref s, start, end, m.first, 0, 1);
@@ -254,10 +256,28 @@ function broken(text: string, reason: u64, fix: string | null): Link {
   return { text, module: NO_MODULE, reason, fix, review: false };
 }
 
+// The same for a module of the standard library.
+// Only another one can name those of std/internal. One of them has a text for each system.
+function standardLink(ref loading: Loading, text: string, inside: boolean): Link {
+  const isForSystem: boolean = text === "std/internal/system" || text === "std/internal/launch";
+  const path = isForSystem ? `${text}-${loading.windows ? "windows" : "linux"}` : text;
+  const which: usize | null = standardNames().indexOf(path);
+  if (which === null || (!inside && path.startsWith("std/internal/"))) {
+    return broken(text, LINK_STD, null);
+  }
+  for (let i: usize = 0; i < loading.files.length; i++) {
+    if (loading.files[i].isStandard && loading.files[i].path === path) {
+      return { text, module: u64(i), reason: LINK_FOUND, fix: null, review: false };
+    }
+  }
+  loading.files.push({ path, place: MISSING, source: standardTexts()[which], links: [], isStandard: true });
+  return { text, module: u64(loading.files.length) - 1, reason: LINK_FOUND, fix: null, review: false };
+}
+
 // Where a path written in a file of this folder leads.
 function findLink(ref loading: Loading, folder: string, text: string): Link throws ReadFailed | Limit uses fs.read {
   if (text.startsWith("std/")) {
-    return broken(text, LINK_STD, null);
+    return standardLink(ref loading, text, false);
   }
   if (!text.startsWith("./") && !text.startsWith("../")) {
     const fix = besidePath(ref loading, folder, text);
@@ -296,7 +316,7 @@ function findLink(ref loading: Loading, folder: string, text: string): Link thro
         throw new Limit();
     }
   }
-  loading.files.push({ path: pathFrom(loading.base, place), place, source, links: [] });
+  loading.files.push({ path: pathFrom(loading.base, place), place, source, links: [], isStandard: false });
   return { text, module: u64(loading.files.length) - 1, reason: LINK_FOUND, fix: null, review: false };
 }
 

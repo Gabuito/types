@@ -83,6 +83,8 @@ system_import:
         xor     ecx, ecx
         cmp     rax, I_KERNEL
         setae   cl                      ; the zero after a library
+        cmp     rax, I_SECURITY
+        sbb     rcx, -1
         add     rax, rcx
         lea     rcx, [C(IAT_AT)]
         mov     rax, [rcx+rax*8]
@@ -104,3 +106,52 @@ place_of:
 word_at:
         mov     rax, [rax]
         ret
+
+; #misuse(kind): void, the defect of this kind, at the last call of std in the program
+misuse:
+        mov     rdx, [D(D_SITE)]
+        mov     rcx, rdx
+        mov     rdi, rdx
+        shr     rdi, 46
+        shl     edi, 8
+        or      eax, edi
+        shr     rdx, 23
+        and     edx, 0x7fffff
+        and     ecx, 0x7fffff
+        jmp     defect
+
+; #environment(): u64, on Linux, the address of the list of the environment variables
+environment:
+%if WINDOWS
+        ud2
+%else
+        mov     rax, [D(D_ENV)]
+        ret
+%endif
+
+; close_resource: rax = what std keeps a file or connection in, or 0 for nothing to do. Closes it, once.
+close_resource:
+        test    rax, rax
+        jz      .r
+        mov     rcx, [rax+RESOURCE_HANDLE]
+        cmp     rcx, -1
+        je      .r
+        mov     qword [rax+RESOURCE_HANDLE], -1
+        push    rbp
+        mov     rbp, rsp
+        push    rsi
+        push    rdi
+        and     rsp, -16
+%if WINDOWS
+        sub     rsp, 32
+        SYSTEM  CloseHandle
+%else
+        mov     rdi, rcx
+        mov     eax, 3                  ; close
+        syscall
+%endif
+        lea     rsp, [rbp-16]
+        pop     rdi
+        pop     rsi
+        pop     rbp
+.r:     ret

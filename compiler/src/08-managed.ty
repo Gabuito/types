@@ -651,6 +651,8 @@ function generateEach(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
   try jumpIf(ref m, ref c, CC_C, start);
   bind(ref m, end);
   m.loop = outer;
+  const mask: u64 = n.mask;
+  freeMask(ref m, ref c, mask);
 }
 
 // ---------------------------------------------------------------- switch
@@ -783,6 +785,7 @@ function generateManaged(ref m: Compiler, c: ref u8[], ref n: Node): void throws
     try applyValue(ref m, ref c, ref n);
   } else if (kind === E_LAMBDA) {
     const f = calleeOf(n);
+    keepSite(ref m, ref c, f!, n.at);
     emit3(ref m, ref c, 0x48, 0x8d, 0x05); // lea rax, [its constant]
     try fixConstant(ref m, null, f);
   } else if (kind === E_CODE) {

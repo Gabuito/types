@@ -294,7 +294,7 @@ function writeNumbered(output: ref FileWriter, count: u32, line: string): void t
 | `Connection` | `connect`, `listener.accept()` | `read(limit)`, `write(text)`, `finish()`, `peer()` |
 | `Listener` | `listen` | `accept()`, `port()` |
 
-- Só existem os quatro tipos acima. `own Nome` e `ref Nome` com outro tipo são `T0302`, e um recurso sem `own` nem `ref`, também. `ref readonly` não é aceito, porque ler muda a posição.
+- Só existem os quatro tipos acima. Depois de `own` ou `ref`, o nome de outro tipo é `T0302`, e um nome que não existe é `T0201`, os dois na posição do nome, também quando `[]` vem depois. Um recurso sem `own` nem `ref` é `T0302`. `ref readonly` antes de um recurso também é `T0302`, porque ler muda a posição. Tipos escalares e `string` não entram aqui: `own u32`, `ref i32` e `own string` continuam `T0102`, como em Types-0, e `ref readonly` antes de outro nome, também.
 - Valem todas as regras de `own` e `ref` de Types-0: só em `const` e parâmetros, consumido uma vez, sem `| null`, sem ser campo, elemento ou argumento de tipo, com a marca `ref` na chamada. Os códigos são os mesmos, de `T0411` a `T0419`. Um literal de função não pode capturá-lo: `T0419`.
 - Os métodos são chamados em uma variável `own` ou em um parâmetro `ref`. O objeto alterado está escrito antes do ponto, então não há marca. A chamada o empresta como `ref`: usá-lo também nos argumentos, como em `w.write(closeAndName(w))`, é `T0415`.
 - `free(x)` fecha na hora. Sem `free`, o compilador fecha no fim do bloco, também quando um erro sobe.
@@ -396,17 +396,23 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 | `createFile(path: string): own FileWriter` | `fs.write` | Cria, ou esvazia o que existe |
 | `createNew(path: string): own FileWriter` | `fs.write` | Cria. Se já existe algo com o nome, `exists`, em uma só operação |
 | `openAppend(path: string): own FileWriter` | `fs.write` | Cria, ou escreve depois do fim |
-| `replaceText(path: string, text: string): void` | `fs.write` | Escreve em um arquivo temporário da mesma pasta, chama `sync` e o troca pelo antigo. Se falha, o antigo continua inteiro, e o temporário é apagado. Se `path` é um atalho, troca o arquivo a que ele leva. O novo tem as permissões do antigo, e o temporário nasce aberto só para o dono |
+| `replaceText(path: string, text: string): void` | `fs.write` | Escreve em um arquivo temporário da mesma pasta, chama `sync` e o troca pelo antigo. Se falha, o antigo continua inteiro, e o temporário é apagado. Ele só fica se já tinha o texto inteiro, havia um arquivo antigo e, na hora da falha, não há mais nada com aquele nome. O nome dele começa com o do arquivo. Se `path` é um atalho, troca o arquivo a que ele leva. O novo tem as permissões do antigo, e o temporário nasce aberto só para o dono |
 | `closeFile(file: own FileWriter): void` | `fs.write` | Grava o que falta e fecha |
 | `stat(path: string): FileInfo \| null` | `fs.read` | `null` se não existe. Segue atalhos. `FileInfo` tem `type`, que é `"file"`, `"directory"` ou `"other"`, `size: u64` e `modified: i64`, em milissegundos desde 1970 |
 | `readDirectory(path: string): string[]` | `fs.read` | Só os nomes, sem `.` e `..`, em ordem de bytes, igual nos dois sistemas |
 | `makeDirectory(path: string): void` | `fs.write` | Cria também as pastas acima. Se já é uma pasta, não faz nada |
 | `remove(path: string): void` | `fs.write` | Um arquivo, um atalho ou uma pasta vazia. Nunca segue um atalho |
-| `rename(from: string, to: string): void` | `fs.write` | Se `to` é um arquivo, ele é trocado de uma vez: quem lê vê o antigo ou o novo inteiro. No Windows, se outro programa tem `to` aberto, pode falhar com `denied`, e nada muda |
+| `rename(from: string, to: string): void` | `fs.write` | Se `to` é um arquivo, ele é trocado de uma vez: quem lê vê o antigo ou o novo inteiro. Uma pasta nunca toma o lugar de outra, vazia ou não: `exists`. Sobre um arquivo, `notDirectory`; um arquivo sobre uma pasta, `notFile`. Em cada falha, nada muda. O que foi movido mantém as suas permissões, os seus atributos e a sua data de criação |
 
 - Todas, exceto `readText` e `writeText`, lançam `FileFailed`. `reader.read(limit)` devolve até `limit` bytes, e `""` só no fim; `limit` zero é `D0008`. `reader.readLine()` segue `readLine`.
 - `reader.read` e `reader.readLine` têm `uses fs.read`; `writer.write` e `writer.flush`, `uses fs.write`.
 - `flush` e `closeFile` entregam tudo ao sistema: outro programa já lê o conteúdo, mas uma queda de energia ainda pode perdê-lo. `writer.sync()`, com `uses fs.write`, só volta quando o disco confirma.
+- No Windows, `replaceText` e `rename` trocam o arquivo mesmo aberto, e quem o abriu continua no antigo. Isso exige um disco NTFS, o Windows 10 ou mais novo, e que os outros programas o tenham aberto permitindo que seja apagado, como `std/fs` faz. Em outro volume, como exFAT ou uma pasta de rede, a troca é a comum do sistema, que recusa com `denied` um arquivo aberto. Em cada falha, nada muda.
+- No Windows, `replaceText` dá ao novo também os atributos e a data de criação do antigo, mas não os fluxos alternativos (`arquivo:nome`) nem a compressão do NTFS. Um arquivo cifrado pelo sistema (EFS) só é trocado se o temporário também nasce cifrado, como em uma pasta cifrada. Isso é conferido antes de escrever o texto, que nunca fica no disco sem cifra. Senão, o motivo é `other`, e nada muda.
+- Em um caminho do WSL visto do Windows, como `//wsl.localhost/...`, `replaceText` sobre um arquivo que já existe dá `other`, e nada muda. Ainda não foram testadas em Windows real a troca em exFAT, a troca em outras pastas de rede e a troca de um arquivo cifrado.
+- Um arquivo só de leitura não é trocado no Windows: `denied`. No Linux, quem decide é a permissão da pasta.
+- No Linux, onde o disco não sabe trocar o nome só se não houver nada com o novo, a conferência é feita antes. O pior caso é tomar o lugar de uma pasta vazia, criada naquele instante.
+- Um caminho pode passar de 260 letras no Windows, sem configurar o sistema.
 - Nos dois sistemas, `/` separa pastas. Um byte zero no caminho é `invalidPath`.
 - Um motivo do sistema que não está na lista é `other`. A lista não cresce, para que um `switch` exaustivo continue válido.
 
@@ -879,6 +885,7 @@ Estas são todas as mudanças que um programa ou teste de Types-2 percebe. Se a 
 4. **Correções novas:** `rejected.ts` exige que só quatro códigos tragam `fix`. Os casos dos códigos da seção 12 passam a trazê-lo, com código, posição e mensagem iguais. Cada um é conferido aplicando a correção: aquele erro some, e o programa compila. Uma correção nova que faz o compilador pedir outra em seguida é marcada no próprio caso, que diz qual é a segunda. São no máximo duas, e o programa final compila. As quatro que já existem continuam tendo de compilar sozinhas. Em quatro casos, listados pelo nome em `rejected.ts`, a correção leva o erro à `main`, onde ele precisa ser tratado e não há correção automática. O caso diz o código e a posição do único erro que resta, e um caso irmão, em que quem chama pode declarar o erro, chega a um programa que compila.
 5. **Recusas que passam a ser aceitas:** o caso "T0414 free dentro de try", em que nada usa a variável depois, e a vírgula final onde ela era `T0102`. Cada um ganha um teste que confere o resultado ao rodar. No lugar da recusa que sai, entra um teste para cada linha da tabela da [seção 6](#consumir-dentro-de-try-e-de-laços).
 6. **Linha de comando:** `build -o` recusa, com código 2, uma saída que termine em `.ty` ou se chame `types.json`, e a que seja um dos arquivos lidos, por qualquer caminho. Antes, só recusava o caminho escrito igual ao do programa.
+7. **Código de duas recusas:** `own Nome` e `ref Nome`, com o nome de um tipo que não é escalar, `string` nem recurso, eram `T0102` e passam a `T0302`, ou a `T0201` se o nome não existe, na mesma posição.
 
 Nenhum programa aceito passa a ser recusado. Em especial, `import`, `from`, `as`, `test`, `Json` e os nomes de `std` continuam livres como nomes do programa. Todo efeito novo tem um ponto, então um tipo do programa chamado `random` ou `thread` continua valendo. O teste fixo com os programas aceitos pela 0.1.0 continua valendo, e a versão que fechar o Types-2 entra nele.
 

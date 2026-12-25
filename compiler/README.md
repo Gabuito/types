@@ -1,6 +1,6 @@
 # Compilador da Types
 
-Um compilador completo de [Types-2](../docs/types-2.md), escrito na própria Types, com interfaces, uniões, `null`, `Map` e vetores que crescem. De [Types-3](../docs/types-3.md), já tem módulos, `types.json` e constantes globais com vetores. Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
+Um compilador completo de [Types-2](../docs/types-2.md), escrito na própria Types, com interfaces, uniões, `null`, `Map` e vetores que crescem. De [Types-3](../docs/types-3.md), já tem módulos, `types.json`, constantes globais com vetores, arquivos e conexões com dono (`own`) e, de `std`, `fs`, `path`, `time`, `random`, `env` e `process`. Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
 
 ```
 bash compiler/build.sh      # precisa do NASM e do histórico do Git; gera build/linux-x64/types e build/windows-x64/types.exe
@@ -67,7 +67,12 @@ O compilador ainda não é dividido em módulos: `build.sh` junta os arquivos de
 | --- | --- |
 | `runtime/` | O que acompanha cada programa, em Assembly: memória, entrada, saída, defeitos e, só para quem usa, argumentos, arquivos e execução |
 | `lib/` | A parte dos métodos de texto e da escrita e leitura de números que é escrita na própria Types. O compilador a leva junto, lê só as declarações que o programa pode usar (`askTokens`, em `05-members.ty`) e compila só as que ele usa |
+| `std/` | Os módulos que um programa importa, como `std/fs`. Estão dentro do compilador, e só vai para o programa o que ele usa. Os de `std/internal/` só servem aos outros: `system-` e `launch-` têm um arquivo para cada sistema, com as mesmas funções |
 | `seed/` | A semente, com as mesmas partes de `src/`. `names.inc` descreve as funções do sistema |
+
+Um `FileReader` ou `FileWriter` é um objeto comum, declarado em `std/fs.ty`, e a variável `own` guarda o endereço dele. `free` chama `close_resource`, no runtime, que o fecha: por isso toda interface dessas começa com duas referências e depois o número do arquivo (`RESOURCE_HANDLE`). `#inside` e `#owned` passam de um para o outro e só existem em `std`. Os métodos, como `write`, são funções de `std/fs.ty` com nomes reservados (`#writerWrite`).
+
+`std/process`, no Linux, põe um processo intermediário entre o programa que chama e o que é executado. Ele adota os descendentes que perdem o pai (`PR_SET_CHILD_SUBREAPER`) e, se o tempo acaba, os para e os encerra. No Windows, um objeto de trabalho (job) faz o mesmo.
 
 Um programa de vários arquivos é analisado como um texto só, em que nenhum nome se repete. Antes da análise, cada nome declarado ou importado em um arquivo ganha um número próprio, e os símbolos daquele arquivo passam a usá-lo. A posição de um símbolo leva o número do arquivo, a linha e a coluna. Um programa de um arquivo só não passa por isso.
 
@@ -169,9 +174,13 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `heap.ts` | O coletor sozinho: quatro áreas em quatro threads do sistema, com um milhão de coletas em cada uma, primeiro sem a biblioteca C e depois junto com ela |
 | `host.ts` | Argumentos, arquivos, saída de erro e execução de outro programa |
 | `modules.ts` | Programas de vários arquivos e `types.json`, de `modules.txt`: a saída, ou o código, a posição, a mensagem, as outras posições e a correção. Também os atalhos do sistema, os mesmos bytes em outra pasta e arquivos estragados ao acaso |
-| `split.ts` | Mil programas divididos ao acaso em até oito módulos: a mesma saída, os mesmos defeitos e as mesmas assinaturas que o arquivo único. Mil programas errados: o mesmo erro no mesmo lugar |
+| `split.ts` | Mil programas, também os que usam `std`, divididos ao acaso em até oito módulos: a mesma saída, os mesmos defeitos e as mesmas assinaturas que o arquivo único. Mil programas errados: o mesmo erro no mesmo lugar |
+| `own.ts` | O modelo da regra de `own` em desvios, laços e `try`, e de `T0420`, escrito a partir do documento: 100 mil programas sorteados, que o compilador aceita e recusa como o modelo. O modelo executa os aceitos por todos os caminhos curtos, e uma parte deles roda de verdade. `--broken` confere que ele acusa cada regra estragada de propósito |
+| `std.ts` | `std/fs`, `std/time`, `std/random` e `std/env` contra o que o Node vê no disco. No Linux, com o `strace`, cada chamada ao sistema falha, uma por vez: nenhum arquivo fica aberto, e nenhuma falha de gravação se perde |
+| `process.ts` | `std/process`: argumentos, entrada, limites, e o fim de todos os descendentes, também dos que saíram do grupo e da sessão. A mesma conferência com o `strace` |
+| `alone.ts` | Cada função de `std` chamada em um programa que não faz mais nada: o runtime vai para o executável em partes, e aqui uma que falte aparece |
 | `errors.ts` | Programas estragados ao acaso, com enganos comuns ou qualquer troca, contra o último elo de `chain.txt`, que só acusa o primeiro erro: os dois aceitam os mesmos programas, e o erro do antigo está na lista. Dois enganos em funções diferentes aparecem os dois. Cada correção, sozinha, elimina o seu erro, e `check --fix` deixa menos erros e nenhuma correção, ou não toca no arquivo. Só no Linux |
-| `mistakes.ts` | Cem programas com um engano cada, em `mistakes.txt`, escritos antes das correções: um só erro, no lugar marcado, com a correção, a sugestão ou nenhuma, como o caso diz. Aplicada, o programa escreve o esperado |
+| `mistakes.ts` | Cem programas com um engano cada, em `mistakes.txt`, escritos antes das correções, e os de `mistakes-std.txt`, com nomes de `std`: um só erro, no lugar marcado, com a correção, a sugestão ou nenhuma, como o caso diz. Aplicada, o programa escreve o esperado |
 | `fix.ts` | `check --fix` em arquivos e projetos, de `fix.txt`: como fica cada arquivo, o que resta e o que não pode ser tocado |
 | `cut.ts` | Programas cortados em qualquer ponto ou sem um pedaço, como enquanto alguém os escreve: `check`, também com `--fix`, responde sem cair. Só no Linux |
 | `repairs.ts` | `check --fix` em programas certos, estragados com os enganos que têm correção: o que compila no fim dá o mesmo resultado que o original, nada some, e nenhum erro de sintaxe aparece. Nomes de campos e de funções se repetem, e um segundo erro na mesma instrução não pode esconder um que a correção traz. `--compiler ARQUIVO` confere que ele acusa uma versão antiga. Só no Linux |

@@ -1,0 +1,90 @@
+// O programa de process.ts, que executa outros e é um dos executados. O primeiro argumento diz o que fazer.
+import { createFile, closeFile, FileFailed } from "std/fs";
+import { ProcessFailed, run, RunOptions } from "std/process";
+import { elapsed, sleep } from "std/time";
+
+// run::programa::entrada::pasta::tempo::limite::argumentos...
+function start(a: string[]): void uses io.out, process.run {
+  const size = parse<usize>(a[2]);
+  const options: RunOptions = {
+    input: size === null ? a[2] : "0123456789abcdef".repeat(size / 16),
+    timeout: parse<u32>(a[4]) ?? 60_000,
+    outputLimit: parse<usize>(a[5]) ?? 100_000_000,
+  };
+  try {
+    const r = try run(a[1], a.slice(6), a[3] === "" ? options : { input: options.input, timeout: options.timeout, outputLimit: options.outputLimit, directory: a[3] });
+    print(`${r.code ?? 999}|${r.output.length}|${r.errors.length}|${r.output.slice(0, 5000)}|${r.errors.slice(0, 5000)}`);
+  } catch (e) {
+    switch (e.kind) {
+      case "ProcessFailed":
+        print(`falhou: ${e.reason}${e.program === a[1] ? "" : " em outro programa"}`);
+        break;
+    }
+  }
+}
+
+function late(path: string, ms: u32): void uses fs.write, time.sleep {
+  sleep(ms);
+  try {
+    try closeFile(try createFile(path));
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        break;
+    }
+  }
+}
+
+export function main(): void uses io.in, io.out, io.err, os.args, fs.write, time.sleep, time.read, process.run {
+  const a = args();
+  switch (a[0]) {
+    case "run":
+      start(a);
+      break;
+    case "timed": { // quanto run demorou, em milissegundos
+      const before = elapsed();
+      start(a);
+      print((elapsed() - before) / 1_000_000);
+      break;
+    }
+    case "many": // muitos, um depois do outro
+      for (let i: u32 = 0; i < (parse<u32>(a[1]) ?? 0); i++) {
+        start(a.slice(2));
+      }
+      break;
+    case "args":
+      write(a.slice(1).map((arg) => `<${arg}>`).join(""));
+      break;
+    case "cat":
+      try {
+        write(try readAll());
+      } catch (e) {
+        switch (e.kind) {
+          case "ReadFailed":
+            write("não leu");
+            break;
+        }
+      }
+      break;
+    case "deaf": // não lê o que recebe
+      write("surdo");
+      break;
+    case "defect":
+      write(`${a[9]}`);
+      break;
+    case "both": { // muito nas duas saídas, aos poucos
+      const text = "x".repeat(1000);
+      for (let i: u32 = 0; i < (parse<u32>(a[1]) ?? 0); i++) {
+        write(text);
+        writeError(text);
+      }
+      break;
+    }
+    case "late":
+      late(a[1], parse<u32>(a[2]) ?? 0);
+      break;
+    default:
+      print("?");
+      break;
+  }
+}

@@ -14,6 +14,7 @@ interface Module {
   end: u64;
   first: u64; // its tokens: the first, and the one that ends it
   last: u64;
+  isStandard: boolean; // it is part of std
   cited: boolean; // another module imports or exports something of it
   isPartial: boolean; // some declaration could not be read
   broken: u64; // where a comment or template starts that does not end, or 0
@@ -71,7 +72,7 @@ interface Pending {
   readonly types: boolean;
 }
 
-function blankModule(path: u64, pathLength: u64, start: u64, end: u64, links: Link[]): Module {
+function blankModule(path: u64, pathLength: u64, start: u64, end: u64, links: Link[], isStandard: boolean): Module {
   return {
     path,
     pathLength,
@@ -79,6 +80,7 @@ function blankModule(path: u64, pathLength: u64, start: u64, end: u64, links: Li
     end,
     first: 0,
     last: 0,
+    isStandard,
     cited: false,
     isPartial: false,
     broken: 0,
@@ -535,7 +537,7 @@ function rejectLink(ref m: Compiler, path: u64, link: Link | null): void throws 
   if (fix !== null) {
     m.repair = REPAIR_MEND;
     m.repairRemove = length;
-    m.mend = { pieces: [piece(`"${fix}"`, 0)], after: 0, near: null, review: link!.review, called: 0, note: "" };
+    m.mend = { pieces: [piece(`"${fix}"`, 0)], after: 0, near: null, wanted: "", review: link!.review, called: 0, note: "" };
   }
   try reject(ref m, 204, at, reason === LINK_EXTENSION ? "%1s needs the extension of the file: `.ty`"
     : reason === LINK_CASE ? "%1s does not have the same capital letters as the name of the file"
@@ -734,7 +736,7 @@ function checkCited(ref m: Compiler, declared: Declared, place: u64, depth: u64)
     }
     relateHidden(ref m, other);
     m.repair = REPAIR_MEND; // whoever uses the module already has it in what it exports
-    m.mend = { pieces: [piece("export ", 0)], after: 0, near: null, review: false, called: 0, note: "" };
+    m.mend = { pieces: [piece("export ", 0)], after: 0, near: null, wanted: "", review: false, called: 0, note: "" };
     const base: u64 = entry.base;
     m.told.add(m.tokens[other.first].at);
     try reject(ref m, 205, at, "this is exported, so %1n, which it mentions, needs `export` too", base, 0, 0);

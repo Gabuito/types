@@ -25,10 +25,13 @@ const managed = [...memory, "TlsAlloc", "TlsSetValue"];
 const files = ["CloseHandle", "CreateFileW", "GetFileSizeEx", "GetFileType", "MultiByteToWideChar", "ReadFile"];
 const args = [...memory, "GetCommandLineW", "WideCharToMultiByte"];
 // Nenhuma função que execute código que não veio de um arquivo, como VirtualProtect e MapViewOfFile.
-const everything = [...always, ...managed, ...files, ...args, "AssignProcessToJobObject", "BCryptGenRandom", "CreateJobObjectW",
-  "CreateProcessW", "DeleteFileW", "FindClose", "FindFirstFileW", "FindNextFileW", "GetEnvironmentVariableA", "GetExitCodeProcess",
-  "GetFileInformationByHandle", "GetFinalPathNameByHandleW", "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList",
-  "SetInformationJobObject", "UpdateProcThreadAttribute", "WaitForSingleObject"];
+const everything = [...always, ...managed, ...files, ...args, "AssignProcessToJobObject", "BCryptGenRandom",
+  "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "FindClose", "FindFirstFileW", "FindNextFileW", "GetEnvironmentVariableA",
+  "GetExitCodeProcess", "GetFileInformationByHandle", "GetFinalPathNameByHandleW", "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "SetInformationJobObject", "UpdateProcThreadAttribute", "WaitForSingleObject",
+  // as que só std chama, nos programas que ele executa
+  "CreateDirectoryW", "CreatePipe", "FlushFileBuffers", "GetEnvironmentVariableW", "GetFileAttributesW", "GetSystemTimePreciseAsFileTime",
+  "MoveFileExW", "PeekNamedPipe", "QueryPerformanceCounter", "QueryPerformanceFrequency", "RemoveDirectoryW", "ResumeThread",
+  "GetFullPathNameW", "GetKernelObjectSecurity", "SetFileInformationByHandle", "SetKernelObjectSecurity", "SetNamedPipeHandleState", "Sleep", "TerminateJobObject"];
 
 const main = (uses: string, body: string) => `export function main(): void uses ${uses} { ${body} }\n`;
 const caught = (body: string, ...errors: string[]) => `try { ${body} } catch (e) { switch (e.kind) { ${errors.map((e) => `case "${e}": break;`).join(" ")} } }`;
@@ -49,6 +52,15 @@ const programs: [string, string, string[], ...string[]][] = [
   ["números com vírgula", main("io.out", "print(`${1.5 + f64(1)}`);"), [...always, ...managed]],
   ["Map", main("io.out", "const a = new Map<string, u32>(); a.set(\"x\", 7); print(a.get(\"x\") ?? 0);"), [...always, ...managed, "BCryptGenRandom"]],
   ["Map sem uso", main("io.out", "const a = new Map<string, u32>(); print(a.size);"), [...always, ...managed]],
+  ["hora", `import { now } from "std/time"; ${main("io.out, time.read", "print(now());")}`, [...always, ...managed, "CloseHandle", "GetSystemTimePreciseAsFileTime"]],
+  ["módulo de std sem uso", `import { sleep } from "std/time"; import { run } from "std/process"; ${main("io.out", `print("${phrase}");`)}`, always],
+  ["criar pasta", `import { makeDirectory } from "std/fs"; ${main("fs.write", caught('try makeDirectory("a");', "FileFailed"))}`,
+    [...always, ...managed, "CloseHandle", "CreateDirectoryW", "CreateFileW", "GetFileInformationByHandle", "GetFileType", "GetFullPathNameW", "MultiByteToWideChar",
+      "WideCharToMultiByte"]],
+  ["trocar um arquivo", `import { replaceText } from "std/fs"; ${main("fs.write", caught('try replaceText("a", "b");', "FileFailed"))}`,
+    [...always, ...managed, "BCryptGenRandom", "CloseHandle", "CreateFileW", "DeleteFileW", "FlushFileBuffers", "GetFileAttributesW", "GetFileInformationByHandle",
+      "GetFileType", "GetFinalPathNameByHandleW", "GetFullPathNameW", "GetKernelObjectSecurity", "MultiByteToWideChar", "RemoveDirectoryW",
+      "SetFileInformationByHandle", "SetKernelObjectSecurity", "WideCharToMultiByte"]],
   ["erros com e sem campos", `class A extends Error { readonly n: u32; }
 class B extends Error { }
 function f(n: u32): void throws A | B { if (n === 1) { throw new A({ n }); } throw new B(); }
@@ -98,18 +110,23 @@ function checkPe(name: string, bytes: Buffer, imports: string[], itself = false)
   const found = pe.imports();
   const names = [...found.values()].map((value) => value.split(" ")[1]!);
   say("funções importadas", names.toSorted(), sorted(imports));
-  say("bibliotecas", sorted([...found.values()].map((value) => value.split(" ")[0]!)), imports.includes("BCryptGenRandom") ? ["bcrypt.dll", "kernel32.dll"] : ["kernel32.dll"]);
+  say("bibliotecas", sorted([...found.values()].map((value) => value.split(" ")[0]!)), ["kernel32.dll", ...(imports.includes("BCryptGenRandom") ? ["bcrypt.dll"] : []), ...(imports.includes("SetKernelObjectSecurity") ? ["advapi32.dll"] : [])].toSorted());
   const [iat, iatSize] = pe.directory(12);
   say("endereços onde o cabeçalho diz, sem escrita", [[...found.keys()].every((at) => at >= iat && at < iat + iatSize), pe.sectionAt(iat).access], [true, "r"]);
   // Cada chamada por .idata chega a uma função, e cada função é chamada. Quem executa outros
-  // programas importa também as que o próprio compilador chama pelo número.
+  // programas importa também as que o próprio compilador chama pelo número. std lê o endereço (48 8b 05) e o entrega a
+  // quem faz a chamada.
   const text = pe.sections[2]!;
   const code = bytes.subarray(text.offset, text.offset + text.size);
   const called: string[] = [];
-  for (let at = code.indexOf("\xff\x15", 0, "latin1"); at >= 0; at = code.indexOf("\xff\x15", at + 1, "latin1")) {
-    if (at + 6 > code.length) break;
-    const target = text.address + at + 6 + code.readInt32LE(at + 2);
-    if (target >= 0x1000 && target < 0x2000) called.push(found.get(target)?.split(" ")[1] ?? `0x${target.toString(16)}`);
+  for (const [form, whole] of [["\xff\x15", false], ["\x48\x8b\x05", true]] as const) {
+    for (let at = code.indexOf(form, 0, "latin1"); at >= 0; at = code.indexOf(form, at + 1, "latin1")) {
+      const next = at + form.length + 4;
+      if (next > code.length) break;
+      const target = text.address + next + code.readInt32LE(next - 4);
+      // Pela segunda forma, o runtime também lê as constantes dele, que vêm depois da tabela de endereços.
+      if (target >= 0x1000 && target < 0x2000 && (!whole || found.has(target))) called.push(found.get(target)?.split(" ")[1] ?? `0x${target.toString(16)}`);
+    }
   }
   if (imports !== everything) say("funções chamadas", sorted(called), sorted(imports));
   else say("chama só o que importa", sorted(called).filter((name) => !everything.includes(name)), []);

@@ -8,19 +8,20 @@ const PAGE: u64 = 0x1000;
 const CONST_SIZE: u64 = 0x1000;
 const DATA_SIZE: u64 = 0x20000;
 const TEXT_AT: u64 = 0x21000; // of the text, from the constants of the runtime
+const SITE_AT: u64 = 0x9a0; // D_SITE: where the program last called a function of std
 const THROWN_AT: u64 = 0x960; // D_THROWN: the fields of the error on its way to a catch
 
 // The constants of the runtime.
-const IAT_AT: u64 = 0x40;
-const IMPORTS_SIZE: u64 = 0x800;
-const C_MAIN: u64 = 0x808;
-const C_FILE: u64 = 0x810;
-const C_DEBUG: u64 = 0x818;
-const C_SSE42: u64 = 0x820;
-const C_HEAP: u64 = 0x828;
-const C_IMPORTS: u64 = 0x830;
-const C_POWERS: u64 = 0x838;
-const C_FRAMES: u64 = 0x840;
+const IAT_AT: u64 = 0x50;
+const IMPORTS_SIZE: u64 = 0xc00;
+const C_MAIN: u64 = 0xc08;
+const C_FILE: u64 = 0xc10;
+const C_DEBUG: u64 = 0xc18;
+const C_SSE42: u64 = 0xc20;
+const C_HEAP: u64 = 0xc28;
+const C_IMPORTS: u64 = 0xc30;
+const C_POWERS: u64 = 0xc38;
+const C_FRAMES: u64 = 0xc40;
 
 // What the runtime says of itself, in the place of the imports.
 const PLAN_TEXT: u64 = 0;
@@ -54,10 +55,12 @@ const PE_DIRECTORIES: u64 = 0x108;
 const PE_SECTIONS: u64 = 0x188;
 const PE_SUM: u64 = 0xd8;
 const FILE_ALIGN: u64 = 0x200;
-const IMPORTS: u64 = 36;
-const KERNEL_IMPORTS: u64 = 35; // the first ones are from kernel32.dll, and the last from bcrypt.dll
+const IMPORTS: u64 = 55;
+const LIBRARIES: u64 = 3;
+const KERNEL_IMPORTS: u64 = 52; // the first ones are from kernel32.dll,
+const CRYPT_IMPORTS: u64 = 53; // one is from bcrypt.dll, and the last from advapi32.dll
 // In the order of layout.inc.
-const IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue GetFinalPathNameByHandleW FindFirstFileW FindNextFileW FindClose GetFileInformationByHandle SetThreadStackGuarantee BCryptGenRandom ";
+const IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue GetFinalPathNameByHandleW FindFirstFileW FindNextFileW FindClose GetFileInformationByHandle SetThreadStackGuarantee GetSystemTimePreciseAsFileTime QueryPerformanceCounter QueryPerformanceFrequency Sleep GetEnvironmentVariableW FlushFileBuffers CreateDirectoryW RemoveDirectoryW MoveFileExW SetFileInformationByHandle GetFileAttributesW CreatePipe PeekNamedPipe SetNamedPipeHandleState TerminateJobObject ResumeThread GetFullPathNameW BCryptGenRandom GetKernelObjectSecurity SetKernelObjectSecurity ";
 
 function alignUp(value: u64, to: u64): u64 {
   return (value + to - 1) / to * to;
@@ -154,7 +157,6 @@ function windowsHeader(m: Compiler, image: ref u8[]): void {
   const sizeStored: u64 = alignUp(size, FILE_ALIGN);
   const text: u64 = PE_CONST + TEXT_AT;
   const readOnly: u64 = text + m.readOnlyAt;
-  const far: boolean = hasFar(m.imports);
 
   // For DOS, a program that only says that it does not run there.
   putText(ref image, 0, "MZ\x80\0\x01\0\0\0\x04\0\0\0\xff\xff"); // 128 bytes, 64 of them header
@@ -188,7 +190,7 @@ function windowsHeader(m: Compiler, image: ref u8[]): void {
   put32(ref image, PE_OPT + 96, 0x1000);
   put32(ref image, PE_OPT + 108, 16);
   put32(ref image, PE_DIRECTORIES + 8, PE_CONST);
-  put32(ref image, PE_DIRECTORIES + 12, far ? 60 : 40);
+  put32(ref image, PE_DIRECTORIES + 12, (1 + librariesBefore(m.imports, LIBRARIES)) * 20);
   put32(ref image, PE_DIRECTORIES + 96, PE_CONST + IAT_AT);
   put32(ref image, PE_DIRECTORIES + 100, importWords(m.imports) * 8);
 
@@ -230,25 +232,40 @@ function isImported(imports: u64, i: u64): boolean {
   return (imports >> i & 1) !== 0;
 }
 
-// Whether there is a library besides the kernel.
-function hasFar(imports: u64): boolean {
-  return isImported(imports, KERNEL_IMPORTS);
+// Where the functions of a library start in the list, and where the last ones end.
+function firstImport(library: u64): u64 {
+  return library === 0 ? 0 : library === 1 ? KERNEL_IMPORTS : library === 2 ? CRYPT_IMPORTS : IMPORTS;
 }
 
-// The words of the list of addresses: one for each function, and a zero after each library.
-function importWords(imports: u64): u64 {
-  let count: u64 = hasFar(imports) ? 2 : 1;
-  for (let i: u64 = 0; i < IMPORTS; i++) {
-    if (isImported(imports, i)) {
+// Every program uses the kernel, and only those that need them, the others.
+function hasLibrary(imports: u64, library: u64): boolean {
+  const first: u64 = firstImport(library);
+  return library === 0 || (imports >> first & ((1 << (firstImport(library + 1) - first)) - 1)) !== 0;
+}
+
+function librariesBefore(imports: u64, end: u64): u64 {
+  let count: u64 = 0;
+  for (let library: u64 = 0; library < end; library++) {
+    if (hasLibrary(imports, library)) {
       count++;
     }
   }
   return count;
 }
 
+// The words of the list of addresses: one for each function, and a zero after each library.
+function importWords(imports: u64): u64 {
+  return (importPlace(imports, IMPORTS) - IAT_AT) / 8;
+}
+
 // Where the address of function i is, from the constants of the runtime.
 function importPlace(imports: u64, i: u64): u64 {
-  let place: u64 = i >= KERNEL_IMPORTS ? 1 : 0;
+  let place: u64 = 0;
+  for (let library: u64 = 0; library < LIBRARIES; library++) {
+    if (firstImport(library + 1) <= i && hasLibrary(imports, library)) {
+      place++;
+    }
+  }
   for (let before: u64 = 0; before < i; before++) {
     if (isImported(imports, before)) {
       place++;
@@ -284,9 +301,12 @@ function windowsImports(m: Compiler, image: ref u8[]): void {
       at++;
     }
   }
-  at = windowsLibrary(ref image, 0, IAT_AT, size, at, "kernel32.dll");
-  if (hasFar(imports)) {
-    windowsLibrary(ref image, 20, IAT_AT + size - 16, size, at, "bcrypt.dll");
+  for (let library: u64 = 0; library < LIBRARIES; library++) {
+    if (hasLibrary(imports, library)) {
+      const list: u64 = importPlace(imports, firstImport(library));
+      const name: string = library === 0 ? "kernel32.dll" : library === 1 ? "bcrypt.dll" : "advapi32.dll";
+      at = windowsLibrary(ref image, librariesBefore(imports, library) * 20, list, size, at, name);
+    }
   }
 }
 

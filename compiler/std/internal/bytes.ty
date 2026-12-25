@@ -1,0 +1,175 @@
+// What the system reads and writes in memory. An address is only good while the array or string
+// is still in a variable.
+
+export const NOTHING: u64 = 0xffffffffffffffff; // -1, in 64 bits
+
+export function zeros(size: usize): u8[] {
+  return new Array<u8>(size).fill(0);
+}
+
+export function addressOf(bytes: u8[]): u64 {
+  return #word(#place(bytes) + 16) + 16;
+}
+
+export function addressOfText(text: string): u64 {
+  return #place(text) + 16;
+}
+
+// The numbers in an array of bytes, the lowest byte first.
+export function word16(bytes: readonly u8[], at: usize): u64 {
+  return u64(bytes[at]) | u64(bytes[at + 1]) << 8;
+}
+
+export function word32(bytes: readonly u8[], at: usize): u64 {
+  return word16(bytes, at) | word16(bytes, at + 2) << 16;
+}
+
+export function word64(bytes: readonly u8[], at: usize): u64 {
+  return word32(bytes, at) | word32(bytes, at + 4) << 32;
+}
+
+export function put32(ref bytes: u8[], at: usize, value: u64): void {
+  for (let i: usize = 0; i < 4; i++) {
+    bytes[at + i] = u8(value >> u64(i * 8) & 255);
+  }
+}
+
+export function put64(ref bytes: u8[], at: usize, value: u64): void {
+  put32(ref bytes, at, value);
+  put32(ref bytes, at + 4, value >> 32);
+}
+
+// The text that these bytes are.
+export function textAt(bytes: readonly u8[], start: usize, end: usize): string {
+  const text = #text(end - start);
+  for (let i = start; i < end; i++) {
+    #put(text, i - start, bytes[i]);
+  }
+  return text;
+}
+
+// One byte of the memory of the process, read with those around it.
+export function byteAt(address: u64): u8 {
+  return u8(#word(address & 0xfffffffffffffff8) >> (address & 7) * 8 & 255);
+}
+
+// The text at an address, up to the zero that ends it.
+export function textFrom(address: u64): string {
+  let length: u64 = 0;
+  while (byteAt(address + length) !== 0) {
+    length++;
+  }
+  const text = #text(usize(length));
+  for (let i: u64 = 0; i < length; i++) {
+    #put(text, usize(i), byteAt(address + i));
+  }
+  return text;
+}
+
+export function hasZero(text: string): boolean {
+  return text.includes("\0");
+}
+
+// ---------------------------------------------------------------- failures
+// What the system functions return when they fail: one of these, which no size or handle can be.
+
+export const FAILURES: u64 = 0xfffffffffffffff0; // the lowest one
+export const NOT_FOUND: u64 = 0xfffffffffffffff0;
+export const DENIED: u64 = 0xfffffffffffffff1;
+export const EXISTS: u64 = 0xfffffffffffffff2;
+export const NOT_FILE: u64 = 0xfffffffffffffff3;
+export const NOT_DIRECTORY: u64 = 0xfffffffffffffff4;
+export const NOT_EMPTY: u64 = 0xfffffffffffffff5;
+export const FULL: u64 = 0xfffffffffffffff6;
+export const INVALID_PATH: u64 = 0xfffffffffffffff7;
+export const OTHER: u64 = 0xfffffffffffffff8;
+export const TIMED_OUT: u64 = 0xfffffffffffffff9; // these two, only when another program runs
+export const TOO_LONG: u64 = 0xfffffffffffffffa;
+
+export function failed(result: u64): boolean {
+  return result >= FAILURES;
+}
+
+// ---------------------------------------------------------------- files
+
+// How to open one.
+export const TO_READ: u64 = 0;
+export const TO_CREATE: u64 = 1; // or empty the one that is there
+export const TO_CREATE_NEW: u64 = 2;
+export const TO_APPEND: u64 = 3;
+export const TO_CREATE_PRIVATE: u64 = 4; // a new one, only for its owner, that will take the place of another
+export const TO_CREATE_BESIDE: u64 = 5; // the same, for anyone
+
+export const IS_FILE: u64 = 0;
+export const IS_DIRECTORY: u64 = 1;
+export const IS_OTHER: u64 = 2;
+
+export interface Facts {
+  type: u64; // one of IS_...
+  size: u64;
+  modified: i64;
+  mode: u64; // on Windows, the attributes. On Linux, the permissions, the owner, the group, and which one this is
+  user: u64;
+  group: u64;
+  disk: u64;
+  number: u64;
+}
+
+export function blankFacts(): Facts {
+  return { type: IS_OTHER, size: 0, modified: 0, mode: 0, user: 0, group: 0, disk: 0, number: 0 };
+}
+
+// ---------------------------------------------------------------- other programs
+
+export interface Order {
+  program: string;
+  args: readonly string[];
+  input: string;
+  directory: string | null;
+  timeout: u64; // milliseconds
+  limit: usize; // of each output
+}
+
+export interface Ending {
+  code: u64; // or NOTHING, if a signal ended it
+  output: string;
+  errors: string;
+}
+
+const PART: usize = 65536;
+
+// What comes from a pipe.
+export interface Collected {
+  part: string; // of PART bytes and one more, so that no slice is the part itself
+  used: usize;
+  parts: string[];
+  total: usize;
+}
+
+export function newCollected(): Collected {
+  return { part: #text(PART + 1), used: 0, parts: [], total: 0 };
+}
+
+// Where the next bytes go, and how many fit.
+export function placeOf(c: Collected): u64 {
+  return addressOfText(c.part) + u64(c.used);
+}
+
+export function roomOf(c: Collected): u64 {
+  return u64(PART - c.used);
+}
+
+// So many bytes came. False if with them there are more than the limit.
+export function collect(ref c: Collected, count: u64, limit: usize): boolean {
+  c.used += usize(count);
+  c.total += usize(count);
+  if (c.used === PART) {
+    c.parts.push(c.part.slice(0, PART));
+    c.used = 0;
+  }
+  return c.total <= limit;
+}
+
+export function textIn(c: Collected): string {
+  return `${c.parts.join("")}${c.part.slice(0, c.used)}`;
+}

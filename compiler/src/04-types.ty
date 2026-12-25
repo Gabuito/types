@@ -701,10 +701,76 @@ function parseType(ref m: Compiler): u64 throws Rejected | Limit {
     return try parseMaybeNull(ref m);
   }
   advance(ref m);
+  if (peek(m) === K_NAME && (mode !== TY_READONLY || resourceNamed(m, m.tokens[m.token].value) !== 0)) {
+    return try parseResource(ref m, mode);
+  }
   const element: u64 = try parseScalar(ref m);
   try expect(ref m, P_LBRACKET);
   try expect(ref m, P_RBRACKET);
   return mode | element;
+}
+
+// This name, of a type that is not declared yet, will be: another file has it, or this one after here.
+function isDeclaredLater(m: Compiler, token: u64): boolean {
+  const word: u64 = wordAt(m, token);
+  if (m.modules[m.module].imported.has(word)) {
+    return true;
+  }
+  for (let i: u64 = token; m.tokens[i].kind !== K_END; i++) {
+    const before: u64 = m.tokens[i].kind;
+    if (m.tokens[i + 1].kind === K_NAME && wordAt(m, i + 1) === word && (before === KW_INTERFACE || (before === K_NAME && wordAt(m, i) === W_TYPE))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The name at this token is of a type that nothing declares.
+function tellUnknown(ref m: Compiler, token: u64, type: u64): void {
+  const name: u64 = m.tokens[token].value;
+  if (!isSuspect(m, name, m.module)) {
+    suspectUnknown(ref m, name, m.module);
+    suggestDeclared(ref m, token, typesHere(m, m.module), "interface type");
+    describe(ref m, 201, m.tokens[token].at, "%1k is not declared", token, 0, 0);
+    keepRejection(ref m);
+  }
+  const record = typeRecord(m, type);
+  breakType(ref m, ref record);
+}
+
+// The name after own or ref.
+function parseResource(ref m: Compiler, mode: u64): u64 throws Rejected | Limit {
+  const token: u64 = m.token;
+  const name: u64 = m.tokens[token].value;
+  const resource: u64 = resourceNamed(m, name);
+  if (resource === 0) {
+    const type: u64 = try parseNamed(ref m); // it may not exist at all
+    m.token = token;
+    const isNew: boolean = isManaged(type) && !isNullable(type) && typeRecord(m, type).kind === TR_INTERFACE && !typeRecord(m, type).declared;
+    if (isNew && !isBroken(m, type) && !isDeclaredLater(m, token)) {
+      tellUnknown(ref m, token, type);
+    }
+    if (isBroken(m, type)) {
+      try dismiss(ref m); // that there is no such type was told
+    }
+    try rejectToken(ref m, 302, mode === TY_OWN
+      ? "%1k cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can"
+      : "%1k cannot come after `ref` here: `ref` goes before the name of the parameter, as in `ref x: %2m`", name);
+  }
+  if (mode === TY_READONLY) {
+    try rejectToken(ref m, 302, "%1k cannot be `ref readonly`, because to read from it already changes it: use `ref`", 0);
+  }
+  advance(ref m);
+  return mode | resource;
+}
+
+// What this name is if it is one of the types that std has with a single owner, or 0.
+function resourceNamed(m: Compiler, name: u64): u64 {
+  const base: u64 = plain(m, name);
+  if (base < W_FILE_READER || base > W_LISTENER || base === name || !m.modules[m.names[name].module].isStandard) {
+    return 0;
+  }
+  return base - W_FILE_READER + TY_FILE_READER;
 }
 
 // [readonly] base [] ... [| null]
@@ -767,6 +833,9 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
   const name: u64 = m.tokens[token].value;
   const at: u64 = m.tokens[token].at;
   const entry = m.names[name];
+  if (!m.inLibrary && resourceNamed(m, name) !== 0) {
+    try rejectToken(ref m, 302, "%1k has a single owner: it must come after `own` or `ref`, in a `const` or a parameter", 0);
+  }
   if (entry.declared === READING && entry.type === 0) {
     try rejectToken(ref m, 318, "%1k is another name for a type that contains %1k itself", 0);
   }
@@ -809,15 +878,8 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
     return try collectionOf(ref m, word, types);
   }
   if (entry.type === 0 && peekNext(m) === P_LT) {
-    if (!isSuspect(m, name, m.module)) {
-      suspectUnknown(ref m, name, m.module);
-      suggest(ref m, token, typesHere(m, m.module));
-      describe(ref m, 201, at, "%1k is not declared", token, 0, 0);
-      keepRejection(ref m);
-    }
     const unknown: u64 = try interfaceType(ref m);
-    const record = typeRecord(m, unknown);
-    breakType(ref m, ref record);
+    tellUnknown(ref m, token, unknown);
   }
   const type: u64 = try interfaceType(ref m);
   advance(ref m);

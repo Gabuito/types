@@ -1550,3 +1550,15 @@ sobrou
 100
 100
 97
+=== own: ?. depois de soltar a primeira variável da função
+interface Box { pass: (x: boolean) => boolean; value: u32 | null; }
+function make(): own u8[] { try { return try alloc<u8>(1); } catch (e) { switch (e.kind) { case "OutOfMemory": return make(); } } }
+function pass(a: own u8[], b: Box | null): boolean { free(a); return b?.pass(true) ?? false; }
+function value(a: own u8[], b: Box | null): u32 { free(a); return b?.value ?? 7; }
+function text(a: own u8[], b: string | null): string { free(a); return b?.trim() ?? "x"; }
+export function main(): void uses io.out {
+  const box: Box = { pass: (x) => !x, value: 3 };
+  print(`${pass(make(), null)} ${pass(make(), box)} ${value(make(), box)} ${value(make(), null)} ${text(make(), " a ")} ${text(make(), null)}`);
+}
+--- 0
+false false 3 7 a x

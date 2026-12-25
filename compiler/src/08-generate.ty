@@ -45,7 +45,6 @@ function isWide(type: u64): boolean {
 
 function generateProgram(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): void throws Rejected | Limit {
   placeRuntime(ref m, ref c);
-  placeTags(ref m, ref c);
   for (let f: Func | null = m.functions; f !== null; f = f.next) { // calls need the size of raw functions
     if (f.isRaw) {
       try generateRaw(ref m, ref c, ref f);
@@ -94,8 +93,11 @@ function placeConstants(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): voi
     }
   }
   let texts: u64 = 0;
-  for (let fix: Patch | null = m.stringFixes; fix !== null && texts === 0; fix = fix.next) {
-    if (fix.node === null && fix.func === null) {
+  let tags: u64 = 0;
+  for (let fix: Patch | null = m.stringFixes; fix !== null; fix = fix.next) {
+    if (fix.tags && tags === 0) {
+      tags = try placeTags(ref m, ref c);
+    } else if (!fix.tags && fix.node === null && fix.func === null && texts === 0) {
       texts = try placeTexts(ref m, ref c, s);
     }
   }
@@ -104,7 +106,7 @@ function placeConstants(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): voi
     const text = fix.node;
     if (text === null) {
       const f = fix.func;
-      put32(ref c, site, distance(site + 4, f === null ? texts : f.constant));
+      put32(ref c, site, distance(site + 4, fix.tags ? tags : f === null ? texts : f.constant));
       continue;
     }
     const address: u64 = try placeConstant(ref m, ref c, s, ref text);

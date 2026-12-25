@@ -793,8 +793,9 @@ function blankErrorScope(): ErrorScope {
 interface Patch {
   next: Patch | null;
   site: u64;
-  func: Func | null; // what is there: a function, an E_STRING or E_ARRAY node, or neither: the table of texts
-  node: Node | null;
+  func: Func | null; // what is there: a function, an E_STRING or E_ARRAY node, the numbers of the
+  node: Node | null; // errors, or none of them: the table of texts
+  tags: boolean;
 }
 
 function blankPatch(): Patch {
@@ -803,6 +804,7 @@ function blankPatch(): Patch {
     site: 0,
     func: null,
     node: null,
+    tags: false,
   };
 }
 
@@ -1048,7 +1050,6 @@ interface Compiler {
   caughtType: u64; // union of all the errors, if so
   allowed: Node | null; // the use of that name that is being checked, which is a correct one
   thrown: Symbol | null; // hidden variable for what the try around throws, for the rule of ref parameters
-  tags: u64; // address of the constants of the errors without fields
   inChecked: boolean; // inside checked, and not in a literal there
   relax: u64; // how functions that cite errors or effects are made from those of generic ones, or 0
   relaxEntry: Call | null; // the entry of the call
@@ -1229,7 +1230,6 @@ function blankCompiler(): Compiler {
     caughtType: 0,
     allowed: null,
     thrown: null,
-    tags: 0,
     inChecked: false,
     relax: 0,
     relaxEntry: null,

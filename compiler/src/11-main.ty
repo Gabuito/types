@@ -650,12 +650,17 @@ interface Correction {
   readonly note: string; // what else has to change, or ""
 }
 
-// The // after this position, on the same line, can be a / that was written twice: what follows it
-// has a ;, or is no sentence, which has two words with only spaces between them.
+// The // after this position, on the same line or after comments that end, can be a / that was
+// written twice: what follows it has a ;, or is no sentence, which has two words with only spaces
+// between them.
 function dividesAfter(s: ref readonly u8[], from: u64): boolean {
   const end: u64 = u64(s.length);
   let pos: u64 = from;
-  while (pos < end && (s[pos] === 32 || s[pos] === 9)) {
+  while (pos + 1 < end && (s[pos] === 32 || s[pos] === 9 || (s[pos] === 47 && s[pos + 1] === 42))) {
+    if (s[pos] === 47) { // it ends, or the lexer would have refused it
+      for (pos += 2; pos + 2 < end && (s[pos] !== 42 || s[pos + 1] !== 47); pos++) {}
+      pos++;
+    }
     pos++;
   }
   if (pos + 1 >= end || s[pos] !== 47 || s[pos + 1] !== 47) {

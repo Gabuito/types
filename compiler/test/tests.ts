@@ -100,7 +100,8 @@ for (const [size, exact] of [[16_777_216, true], [16_777_217, false]] as const) 
   const name = `${size} bytes de erros`;
   add(name, `const text = "x".repeat(${size}); writeError(text);`, exact ? { result: "passed" } : failed("it wrote more than 16 MiB", undefined, "muita"));
 }
-add("saída sem fim", `const line = "x".repeat(1000); while (line !== "") { print(line); }`, failed("it wrote more than 16 MiB", undefined, "muita"));
+// Linhas grandes, para o limite de bytes chegar bem antes dos 3000 ms, mesmo com o computador ocupado.
+add("saída sem fim", `const line = "x".repeat(100_000); while (line !== "") { print(line); }`, failed("it wrote more than 16 MiB", undefined, "muita"));
 add("pasta própria", `const d = try testDirectory(); assertEqual(try readDirectory(d), []); assertEqual(try testDirectory(), d); const f = try createFile(\`\${d}/a\`); try closeFile(f);`, { result: "passed" }, "fs.read, fs.write");
 add("a pasta atual", `assert((try stat("relatos.ty")) !== null);`, { result: "passed" }, "fs.read");
 add("defeito depois de uma linha sem fim", `try part("meia"); §fail("x");`, failed("D0009 assertion_failed: x", HERE, "meia"));
@@ -148,6 +149,15 @@ write("relatos.ty", source);
   const { exit, stdout } = types(["test", "relatos.ty", "--only", "fail", "--seed", "3"]);
   const at = wanted.find((one) => one.test === "fail")!;
   expect("o texto para uma pessoa", [exit, stdout.replace(/\(\d+ ms\)/, "(N ms)")], [1, `FAILED ${at.at} fail (N ms)\n  ${at.reason} at ${at.failedAt}\n  output:\n    antes\n    erros\n0 passed, 1 failed, seed 3\n`]);
+}
+
+{ // O mesmo limite com muitas escritas pequenas, que no Wine, com o computador ocupado, passam dos 3000 ms.
+  write("pequenas.ty", `test("escritas pequenas", () => { const line = "x".repeat(1000); while (line !== "") { print(line); } });\n`);
+  const { exit, tests, end } = told(["pequenas.ty", "--timeout", "60000", "--seed", "9"]);
+  const got = tests[0] ?? { test: "", at: "", result: "" };
+  expect("escritas pequenas: a saída foi guardada", (got.output ?? "").length > 0x1000000 - 0x20000, true);
+  got.output = "muita";
+  expect("relato de escritas pequenas", [exit, tests, end], [1, [{ test: "escritas pequenas", at: "pequenas.ty:1:1", ...failed("it wrote more than 16 MiB", undefined, "muita") }], { passed: 0, failed: 1, seed: 9 }]);
 }
 
 // ---------------------------------------------------------------- opções

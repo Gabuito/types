@@ -51,12 +51,12 @@ const item = "export interface Item { n: u32; }";
 
 let count = 0;
 let failures = 0;
-function check(title: string, files: Record<string, string>, accepts: string | RegExp): void {
+function check(title: string, files: Record<string, string>, accepts: string | RegExp, command = typeof accepts === "string" ? "run" : "check"): void {
   const at = join(folder, String(count++));
   mkdirSync(at);
   for (const [name, text] of Object.entries(files)) writeFileSync(join(at, name), text);
-  const result = launch([typeof accepts === "string" ? "run" : "check", "main.ty"], at);
-  const right = typeof accepts === "string" ? result.exit === 0 && result.stdout === accepts : result.exit === 1 && accepts.test(result.stderr);
+  const result = launch([command, "main.ty"], at);
+  const right = command === "test" ? (typeof accepts === "string" ? result.exit === 0 : result.exit === 1 && accepts.test(result.stdout)) : typeof accepts === "string" ? result.exit === 0 && result.stdout === accepts : result.exit === 1 && accepts.test(result.stderr);
   if (right) return;
   failures++;
   console.log(`FALHOU ${title}\n  esperado: ${typeof accepts === "string" ? JSON.stringify(accepts) : accepts}\n  obtido:   ${result.exit ?? result.failure} ${JSON.stringify(result.stdout)} ${result.stderr}\n${Object.entries(files).map(([name, text]) => `//// ${name}\n${text}`).join("\n")}`);
@@ -88,6 +88,29 @@ for (const [what, load] of Object.entries(loads)) {
     if (name === "campo com função" && declares) forgotten.push(["sem o tipo do campo", user(declares, body, ref).replace(`u32${declares};`, "u32;"), /T0302/]);
     for (const [how, text, expected] of forgotten) for (const [where, files] of Object.entries(place(text))) check(`${what}, ${name}, ${where}, ${how}`, files, expected);
   }
+}
+// O corpo de um teste. O que ele escreve não precisa ser declarado, então o efeito aqui é outro.
+for (const [what, load] of Object.entries(loads)) {
+  const { imports, tried, ref } = load;
+  const act = load.act.replace("uses io.out", "uses fs.read").replace('print("act"); ', "");
+  const uses = act.includes("fs.read") ? " uses fs.read" : "";
+  const got = ref ? 'const x: Item = { n: 2 }; assertEqual(act(ref x), u32(3)); assertEqual(x.n, u32(3));' : `assertEqual(${tried}act({ n: 2 }), u32(2));`;
+  const fields = what === "erro com campos" ? " assertEqual(e.was, u32(9));" : "";
+  const caught = tried ? ` try { ${tried}act({ n: 9 }); fail("aceitou"); } catch (e) { switch (e.kind) { case "Bad":${fields} break; } }` : "";
+  const test = (body: string, end = uses) => `test("a", () => { ${body} })${end};\n`;
+  const wrong: [string, string, RegExp, string?][] = [];
+  if (tried) wrong.push(["sem try", test(got.replace("try ", "")), /T0501/], ["que sai do teste", test("print(try act({ n: 9 }));"), what === "erro com campos" ? /Bad \{ was: 9 \} at main\.ty/ : /Bad at main\.ty/, "test"]);
+  if (uses) wrong.push(["sem declarar", test(got, ""), /T0601/]);
+  if (ref) wrong.push(["sem ref", `function f(x: Item): void { act(ref x); }\n${test(got)}`, /T0203/]);
+  const place = (text: string) => ({
+    "em um arquivo": { "main.ty": `import { assertEqual, fail } from "std/test";\n${item}\n${act}\n${text}export function main(): void {}\n` },
+    "em outro módulo": {
+      "main.ty": `import { assertEqual, fail } from "std/test";\nimport { act, Item${imports.map((one) => `, ${one}`).join("")} } from "./lib.ty";\n${text}export function main(): void {}\n`,
+      "lib.ty": `${item}\n${act}\n`,
+    },
+  });
+  for (const [where, files] of Object.entries(place(test(got + caught)))) check(`${what}, teste, ${where}`, files, "", "test");
+  for (const [how, text, expected, command] of wrong) for (const [where, files] of Object.entries(place(text))) check(`${what}, teste, ${where}, ${how}`, files, expected, command);
 }
 rmSync(folder, { recursive: true });
 console.log(`${count} programas, ${failures} falhas`);

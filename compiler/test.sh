@@ -20,6 +20,7 @@ wait
 start 4-coletor heap.ts
 wait
 start 4-coletor-esforco collector.ts
+start 4-cortados cut.ts --seed "$seed"
 start 4-numeros numbers.ts --seed "$seed" --count 300
 start 4-gerenciados fuzz-managed.ts --seed "$seed" --count 1500
 start 4-passagem fuzz-passing.ts --seed "$seed" --count 1500

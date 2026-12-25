@@ -643,8 +643,6 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
       return null;
     }
     insert = `(${pieceOf(s, m.arguments[2], remove)})`;
-  } else if (repair === REPAIR_PATH) {
-    insert = m.repairText;
   } else if (repair === REPAIR_MEND) {
     const mended = m.mend!;
     review = mended.review || (mended.called !== 0 && hasValue(m, mended.called));
@@ -1428,7 +1426,7 @@ interface Fault {
   readonly code: u64;
   readonly text: string;
   readonly change: Change | null; // the correction, if it is not a suggestion
-  readonly leaves: boolean; // the correction makes the error leave the function
+  readonly owner: string; // the function that throws more after the correction, or ""
 }
 
 // The program with some texts in place of those of the files, and its errors.
@@ -1437,6 +1435,7 @@ interface Draft {
   readonly sources: Map<string, string>; // of every file
   readonly faults: Fault[];
   readonly silenced: u64; // the errors that are not told, because of others
+  readonly doubtful: Set<string> | null; // functions that others with errors may call; null = any
 }
 
 interface Amended {
@@ -1552,12 +1551,82 @@ function draftOf(ref reading: Reading, edited: Map<string, string>): Draft | nul
   free(c);
   const places = files.map((one, i) => reading.hasFile && i === 0 ? reading.path : one.place);
   const faults = try faultsOf(ref m, s, places);
+  const doubtful = calledInDoubt(m, s);
   free(s);
   const sources = new Map<string, string>();
   for (let i: usize = 0; i < files.length; i++) {
     sources.set(places[i], files[i].source);
   }
-  return { edited, sources, faults, silenced: m.silenced + u64(m.rejections.length - faults.length) };
+  return { edited, sources, faults, silenced: m.silenced + u64(m.rejections.length - faults.length), doubtful };
+}
+
+// What tells a function of the program apart from the others.
+function keyOf(m: Compiler, s: ref readonly u8[], f: Func): string {
+  let whole: Func = f;
+  for (let next: Func | null = f; next !== null; next = next.parent ?? next.template) {
+    whole = next;
+  }
+  const module: u64 = fileOf(whole.at);
+  return `${module}:${writtenAs(m, s, whole.name)}`;
+}
+
+// The functions named in what has an error, and in turn in these ones. In a function with an error,
+// or in what is not a declaration, not everything was checked: what it calls can throw more, and
+// that is not told. Null if it can be any function.
+function calledInDoubt(m: Compiler, s: ref readonly u8[]): Set<string> | null {
+  if (m.modules.some((module) => module.broken !== 0)) {
+    return null;
+  }
+  const told = new Set<u64>(); // calls without try: this says that they throw
+  for (const one of m.rejections) {
+    if (one.code === 501) {
+      told.add(one.at);
+    }
+  }
+  const right = new Map<u64, u64>(); // from the first token of each function without errors to the last one
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (!f.failed && !f.library && f.parent === null) {
+      right.set(f.first, endOfBody(m, f));
+    }
+  }
+  const waiting: Func[] = [];
+  const found = new Set<string>();
+  for (let token: u64 = m.first; token < m.last; token++) {
+    const end = right.get(token);
+    if (end !== null) {
+      token = end;
+    } else if (!told.has(m.tokens[token].at)) {
+      nameFunction(m, s, token, ref found, ref waiting);
+    }
+  }
+  while (true) {
+    const f = waiting.pop();
+    if (f === null) {
+      return found;
+    }
+    for (let token: u64 = f.first; token < endOfBody(m, f); token++) {
+      nameFunction(m, s, token, ref found, ref waiting);
+    }
+  }
+}
+
+function endOfBody(m: Compiler, f: Func): u64 {
+  let token: u64 = f.last > f.first ? f.last : f.first;
+  while (m.tokens[token].kind !== P_LBRACE && m.tokens[token].kind !== K_END) {
+    token++;
+  }
+  const after: u64 = closing(m, token);
+  return after === 0 ? token : after - 1;
+}
+
+// If the name at this token is of a function that was not found yet, adds it to both lists.
+function nameFunction(m: Compiler, s: ref readonly u8[], token: u64, ref found: Set<string>, ref waiting: Func[]): void {
+  const symbol = m.tokens[token].kind === K_NAME && m.tokens[token - 1].kind !== KW_FUNCTION ? globalSymbol(m, m.tokens[token].value) : null;
+  const f = symbol === null || symbol.kind !== SY_FUNCTION ? null : symbol.func;
+  if (f !== null && !f.library && !found.has(keyOf(m, s, f))) {
+    found.add(keyOf(m, s, f));
+    waiting.push(f);
+  }
 }
 
 function faultsOf(ref m: Compiler, s: ref readonly u8[], places: string[]): Fault[] throws OutOfMemory {
@@ -1568,17 +1637,30 @@ function faultsOf(ref m: Compiler, s: ref readonly u8[], places: string[]): Faul
     takeRejection(ref m, ref one);
     m.pos = 0;
     sayMessage(ref m, ref r, s, false);
-    const text = pieceOf(r, 0, m.pos);
+    const text = withoutLines(pieceOf(r, 0, m.pos));
     const fix = correctionOf(m, s);
+    const f = one.func;
     let change: Change | null = null;
     if (fix !== null && !fix.review) {
       const from: usize = placeIn(linesIn(m, s, ref lines, fileOf(fix.at)), fix.at);
       change = { file: places[fileOf(fix.at)], from, to: from + usize(fix.remove), insert: fix.insert };
     }
     const at: usize = placeIn(linesIn(m, s, ref lines, fileOf(one.at)), one.at);
-    list.push({ file: places[fileOf(one.at)], from: at, to: at, code: one.code, text, change, leaves: fix !== null && fix.note !== "" });
+    list.push({ file: places[fileOf(one.at)], from: at, to: at, code: one.code, text, change, owner: f !== null && fix !== null && (one.code === 502 || fix.note !== "") ? keyOf(m, s, f) : "" });
   }
   return list;
+}
+
+// The message without the numbers of the lines, which other corrections change.
+function withoutLines(message: string): string {
+  const parts = message.split("line ");
+  return parts.map((part, i) => {
+    let digits: usize = 0;
+    while (i > 0 && digits < part.length && part[digits] >= "0" && part[digits] <= "9") {
+      digits++;
+    }
+    return part.slice(digits);
+  }).join("line ");
 }
 
 // The program with the corrections of these errors and with those that they ask for. Null if one of
@@ -1592,7 +1674,7 @@ function amend(ref reading: Reading, start: Draft, first: Fault[], others: Fault
   let known: Fault[] = start.faults.filter((one) => !first.some((other) => isSameFault(one, other)));
   let gone: Fault[] = [];
   let hides: boolean = true;
-  let leaves: boolean = false;
+  const owners = new Set<string>(); // the functions that now throw more
   for (let step: u64 = 0; step < MOST_STEPS; step++) {
     const changes = changesOf(some);
     const edited = new Map<string, string>();
@@ -1609,7 +1691,11 @@ function amend(ref reading: Reading, start: Draft, first: Fault[], others: Fault
     if (next === null) {
       return null;
     }
-    leaves = leaves || some.some((one) => one.leaves);
+    for (const one of some) {
+      if (one.owner !== "") {
+        owners.add(one.owner);
+      }
+    }
     hides = hides && some.every((one) => isSyntax(one.code));
     const before = known.map((one) => movedFault(one, changes));
     const away = [...gone, ...some].map((one) => movedFault(one, changes));
@@ -1620,7 +1706,9 @@ function amend(ref reading: Reading, start: Draft, first: Fault[], others: Fault
     const hidden: boolean = hides;
     const fresh = next.faults.filter((one) => (!hidden || isSyntax(one.code)) && !before.some((other) => isSameFault(one, other)));
     if (fresh.length === 0) { // whoever calls the function may have an error now, and not be able to tell it
-      return leaves && next.silenced > start.silenced ? null : { draft: next, refused };
+      const doubtful = next.doubtful;
+      const isHidden: boolean = owners.size > 0 && (next.silenced > start.silenced || doubtful === null || owners.values().some((one) => doubtful.has(one)));
+      return isHidden ? null : { draft: next, refused };
     }
     if (fresh.some((one) => one.change === null)) {
       return null;
@@ -1664,7 +1752,7 @@ function changesOf(faults: Fault[]): Change[] {
 }
 
 function movedFault(one: Fault, changes: Change[]): Fault {
-  return { file: one.file, from: movedPlace(one.file, one.from, changes, false), to: movedPlace(one.file, one.to, changes, true), code: one.code, text: one.text, change: null, leaves: one.leaves };
+  return { file: one.file, from: movedPlace(one.file, one.from, changes, false), to: movedPlace(one.file, one.to, changes, true), code: one.code, text: one.text, change: null, owner: one.owner };
 }
 
 // Where a place is after these changes, which are in order. In what a change took out, or where it

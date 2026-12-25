@@ -25,7 +25,7 @@ function expect(name: string, actual: unknown, wanted: unknown) {
   console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 400)}\n  obtido:   ${a?.slice(0, 400)}`);
 }
 const names: Record<string, string> = {
-  D0001: "index_out_of_bounds", D0002: "integer_overflow", D0003: "division_by_zero", D0004: "conversion_out_of_range", D0006: "null_value",
+  D0001: "index_out_of_bounds", D0002: "integer_overflow", D0003: "division_by_zero", D0004: "conversion_out_of_range", D0006: "null_value", D0008: "invalid_argument",
 };
 
 const files = process.argv.includes("--seed") ? ["programs.txt"] : ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt"]; // a semente só conhece Types-0

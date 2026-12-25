@@ -17,7 +17,7 @@ const root = resolve(import.meta.dirname, "../..");
 const compiler = resolve(process.argv[2] ?? join(root, "build/linux-x64/types"));
 const folder = mkdtempSync(join(tmpdir(), "types-rejected-"));
 // A semente só conhece Types-0.
-const files = process.argv[2] ? ["rejected.txt"] : ["rejected.txt", "rejected-1.txt", "rejected-2.txt"];
+const files = process.argv[2] ? ["rejected.txt"] : ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt"];
 const cases = files.flatMap((name) => readFileSync(join(import.meta.dirname, name), "utf8").split(/^=== /m).slice(1));
 const isSeed = compiler === join(root, "build/seed/types0");
 let failures = 0;

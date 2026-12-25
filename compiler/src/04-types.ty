@@ -799,7 +799,7 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
   const at: u64 = m.tokens[token].at;
   const entry = m.names[name];
   if (!m.inLibrary && resourceNamed(m, name) !== 0) {
-    try rejectToken(ref m, 302, "%1k has a single owner, so it is always `own %1k` or `ref %1k`, and only a `const` or a parameter can have it", 0);
+    try rejectToken(ref m, 302, "%1k has a single owner: it must come after `own` or `ref`, in a `const` or a parameter", 0);
   }
   if (entry.declared === READING && entry.type === 0) {
     try rejectToken(ref m, 318, "%1k is another name for a type that contains %1k itself", 0);

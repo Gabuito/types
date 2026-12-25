@@ -165,7 +165,7 @@ function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
     return TY_USIZE;
   }
   if (isLinear(type)) {
-    try unexpected(ref m, a, type, "found %1t, whose only field is `length`");
+    try unexpected(ref m, a, type, isResource(type) ? "found %1t, which only has methods" : "found %1t, whose only field is `length`");
   }
   if (isUnion(m, type)) {
     return try checkCaseField(ref m, ref n, type);
@@ -655,6 +655,7 @@ function checkResourceMethod(ref m: Compiler, ref n: Node, type: u64): u64 throw
   n.first = link;
   n.second = null;
   n.kind = E_CALL;
+  n.flag = 1;
   n.target = callee;
   m.managed = true;
   n.detail = try noteCall(ref m, callee);

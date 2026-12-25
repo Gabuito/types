@@ -2226,7 +2226,7 @@ function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rej
       try rejectNode(ref m, 416, argument, "%1n is lent by `ref`, so only its owner can free it", 0, 0);
     }
     if (!isLinear(type)) {
-      try unexpected(ref m, argument, type, "found %1t, expected something that is `own`");
+      try unexpected(ref m, argument, type, "found %1t, expected an `own` array");
     }
     return TY_VOID;
   }

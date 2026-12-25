@@ -69,7 +69,8 @@ function checkPath(path: string): void throws FileFailed {
 export function openRead(path: string): own FileReader throws FileFailed uses fs.read {
   try checkPath(path);
   const handle = try made(openFile(path, TO_READ), path);
-  const file: FileReader = { path, waiting: #text(ROOM), handle, start: 0, end: 0 };
+  // One more byte than it will ever hold: a slice of a whole text is that same text, which changes.
+  const file: FileReader = { path, waiting: #text(ROOM + 1), handle, start: 0, end: 0 };
   return #owned(file);
 }
 

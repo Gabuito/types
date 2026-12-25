@@ -79,7 +79,7 @@ function loseFiles(ref m: Compiler, files: u64, at: u64): void {
     const symbol = (files >> bit & 1) === 0 ? null : m.owners[bit];
     if (symbol !== null && !symbol.broken) {
       relate(ref m, symbol);
-      describe(ref m, 420, at, "%1n is still open here, and what was written to it could be lost: end it with `try closeFile(%1n)`, or with `free(%1n)` to give up what was not saved", symbol.name, 0, 0);
+      describe(ref m, 420, at, "%1n is still open here, and what was written to it could be lost: save it with `closeFile`, or give it up with `free`", symbol.name, 0, 0);
       symbol.broken = true;
       keepRejection(ref m);
     }

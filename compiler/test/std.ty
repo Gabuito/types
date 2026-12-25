@@ -1,0 +1,202 @@
+// O programa de std.ts. Faz o que cada argumento pede, como "put:arquivo:texto", e diz o que houve.
+import { environment } from "std/env";
+import {
+  closeFile, createFile, createNew, FileFailed, FileWriter, makeDirectory, openAppend, openRead, readDirectory, remove, rename,
+  replaceText, stat,
+} from "std/fs";
+import { fromSystemPath } from "std/path";
+import { randomBelow, randomBytes, randomU64 } from "std/random";
+import { elapsed, now, sleep } from "std/time";
+
+// O texto, ou tantas linhas numeradas quanto o número depois de #.
+function content(text: string): string {
+  if (!text.startsWith("#")) {
+    return text;
+  }
+  const lines: string[] = [];
+  const count = parse<u32>(text.slice(1)) ?? 0;
+  for (let i: u32 = 0; i < count; i++) {
+    lines.push(`linha ${i}\n`);
+  }
+  return lines.join("");
+}
+
+function fill(writer: own FileWriter, text: string): void throws FileFailed uses fs.write {
+  try writer.write(text);
+  try closeFile(writer);
+}
+
+function act(what: string, path: string, text: string): string throws FileFailed uses fs.read, fs.write, time.read, time.sleep, random.read, os.env {
+  switch (what) {
+    case "put":
+      try fill(try createFile(path), content(text));
+      return "ok";
+    case "new":
+      try fill(try createNew(path), content(text));
+      return "ok";
+    case "append":
+      try fill(try openAppend(path), content(text));
+      return "ok";
+    case "pieces": { // aos poucos, com flush e sync
+      const writer = try createFile(path);
+      for (const part of content(text).split("\n")) {
+        try writer.write(part);
+        try writer.write("\n");
+      }
+      try writer.flush();
+      const size = (try stat(path))?.size ?? 0;
+      try writer.sync();
+      try closeFile(writer);
+      return `${size}`;
+    }
+    case "giveup": { // só o que passou do que cabe na memória chega ao arquivo
+      const writer = try createFile(path);
+      try writer.write(content(text));
+      free(writer);
+      return `${(try stat(path))?.size ?? 0}`;
+    }
+    case "again": { // tentar de novo depois de uma falha
+      const writer = try createFile(path);
+      let failures: u32 = 0;
+      for (let i: u32 = 0; i < 3; i++) {
+        failures += pushes(ref writer, content(text)) ? 0 : 1;
+      }
+      free(writer);
+      return `${failures}`;
+    }
+    case "finish": {
+      const writer = try createFile(path);
+      try writer.write(text);
+      return `${finish(writer)}`;
+    }
+    case "get": {
+      const reader = try openRead(path);
+      const parts: string[] = [];
+      const limit = parse<usize>(text) ?? 100;
+      while (true) {
+        const part = try reader.read(limit);
+        if (part === "" || part.length > limit) {
+          return parts.join("");
+        }
+        parts.push(part);
+      }
+    }
+    case "lines": {
+      const reader = try openRead(path);
+      const parts: string[] = [];
+      while (true) {
+        const line = try reader.readLine();
+        if (line === null) {
+          return parts.join("|");
+        }
+        parts.push(line);
+      }
+    }
+    case "both": { // uma linha e depois bytes, do mesmo lugar
+      const reader = try openRead(path);
+      return `${try reader.readLine() ?? "null"}|${try reader.read(3)}|${try reader.readLine() ?? "null"}`;
+    }
+    case "zero": {
+      const reader = try openRead(path);
+      return try reader.read(0);
+    }
+    case "many": { // um por volta, sem free
+      let total: usize = 0;
+      for (let i: u32 = 0; i < (parse<u32>(text) ?? 0); i++) {
+        const reader = try openRead(path);
+        total += (try reader.read(10)).length;
+      }
+      return `${total}`;
+    }
+    case "replace":
+      try replaceText(path, content(text));
+      return "ok";
+    case "stat": {
+      const info = try stat(path);
+      return info === null ? "null" : `${info.type} ${info.size} ${info.modified}`;
+    }
+    case "list":
+      return (try readDirectory(path)).join("|");
+    case "make":
+      try makeDirectory(path);
+      return "ok";
+    case "remove":
+      try remove(path);
+      return "ok";
+    case "rename":
+      try rename(path, text);
+      return "ok";
+    case "nul":
+      try fill(try createFile(`${path}\0a`), text);
+      return "ok";
+    case "env":
+      return environment(path) ?? "null";
+    case "system":
+      return fromSystemPath(path);
+    case "sleep": {
+      const start = elapsed();
+      sleep(parse<u32>(path) ?? 0);
+      return `${(elapsed() - start) / 1000}`;
+    }
+    case "now":
+      return `${now()}`;
+    case "bytes":
+      return randomBytes(parse<usize>(path) ?? 0);
+    case "below": { // quantas vezes saiu cada valor
+      const limit = parse<u64>(path) ?? 0;
+      const found: u32[] = [];
+      for (let i: u64 = 0; i < limit; i++) {
+        found.push(0);
+      }
+      for (let i: u32 = 0; i < 10000; i++) {
+        found[usize(randomBelow(limit))]++;
+      }
+      return found.map((count) => `${count}`).join(" ");
+    }
+    case "u64":
+      return `${randomU64()}`;
+    default:
+      return "?";
+  }
+}
+
+// O exemplo de types-3.md.
+function finish(output: own FileWriter): boolean uses fs.write {
+  try {
+    try closeFile(output);
+    return true;
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return false;
+    }
+  }
+}
+
+function pushes(writer: ref FileWriter, text: string): boolean uses fs.write {
+  try {
+    try writer.write(text);
+    try writer.flush();
+    return true;
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return false;
+    }
+  }
+}
+
+export function main(): void uses io.out, os.args, fs.read, fs.write, time.read, time.sleep, random.read, os.env {
+  for (const command of args()) {
+    const parts = command.split("::");
+    try {
+      print(try act(parts[0], parts[1], parts.length > 2 ? parts[2] : ""));
+    } catch (e) {
+      switch (e.kind) {
+        case "FileFailed":
+          print(e.path === parts[1] ? `falhou: ${e.reason}` : `falhou: ${e.reason} em ${e.path}`);
+          break;
+      }
+    }
+  }
+}

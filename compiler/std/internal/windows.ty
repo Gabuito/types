@@ -117,7 +117,9 @@ export function variable(name: string): string | null {
     const value = zeros(usize(room * 2 + 2));
     const length: u64 = #call(#imported(GET_VARIABLE), addressOf(wide), addressOf(value), room, 0, 0, 0) & 0xffffffff;
     if (length === 0) {
-      return #failure() === 203 ? null : ""; // ERROR_ENVVAR_NOT_FOUND
+      // Without room, the answer is the room that it needs: an empty one still needs that of its zero.
+      const needed: u64 = #call(#imported(GET_VARIABLE), addressOf(wide), 0, 0, 0, 0, 0) & 0xffffffff;
+      return needed === 0 ? null : "";
     }
     if (length < room) {
       return narrowOf(addressOf(value), length);

@@ -248,6 +248,10 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       totals["quedas do antigo"]++;
       continue;
     }
+    if (first.text.includes("`` was freed on line 0")) { // o antigo confunde, em `?.`, o que ainda não tem nome com a primeira variável
+      totals["quedas do antigo"]++;
+      continue;
+    }
     // Types-3 aceita uma vírgula no fim, export antes de outras declarações.
     if (/T0102 syntax_error: found (`(\)|>|>>)`, expected (another argument|another parameter|an expression|a type|a name|the name of a type parameter)|`(const|{|class|interface|\w+)`, expected `function`)/.test(first.text) || /,\s*>\s*\(/.test(text)) continue;
     // Tudo o que vem depois de um texto que não termina faz parte dele.

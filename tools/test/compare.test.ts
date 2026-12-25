@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { type Results, findProblems } from "../lib/model.ts";
+import { type Results, findProblems, machineName } from "../lib/model.ts";
 import { run } from "../lib/process.ts";
 
 const here = import.meta.dirname;
@@ -114,4 +114,11 @@ test("um teste obrigatório que não rodou bloqueia", () => {
   assert.equal(findProblems([check], []).length, 0);
   assert.equal(findProblems([check], ["a/build"]).length, 1);
   assert.equal(findProblems([], ["a/build"]).length, 1);
+});
+
+test("o relatório separa um computador real de uma máquina virtual, sem o modelo", () => {
+  assert.equal(machineName("windows-x64", "Processador de Alguém 9000"), "um computador real");
+  assert.equal(machineName("windows-x64", "QEMU Virtual CPU version 2.5+"), "uma máquina virtual");
+  assert.equal(machineName("linux-x64-wsl", "Processador de Alguém 9000", true), "uma máquina virtual");
+  assert.equal(machineName("linux-x64", "Processador da nuvem"), "Processador da nuvem");
 });

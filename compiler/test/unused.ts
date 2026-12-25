@@ -23,7 +23,7 @@ const { values: options } = parseArgs({
 const folder = workFolder("unused");
 const file = join(folder, "case.ty");
 const program = join(folder, `case${exe}`);
-const launch = (...command: string[]) => run(wine ? [...wine.prefix, wine.loader, ...command] : command, "", { timeoutMs: 60_000 });
+const launch = (...command: string[]) => run(wine ? [...wine.prefix, wine.loader, ...command] : command, "", { timeoutMs: 60_000, cwd: folder });
 
 let state = Number(options.seed) * 7919 + 1;
 function below(n: number): number {

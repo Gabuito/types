@@ -153,7 +153,7 @@ Há três modos, e o tipo de cada valor diz em qual ele está.
 
 Números e `boolean` são copiados por `=`, textos nunca mudam, e objetos, vetores e `Map` são compartilhados, então `=` custa quase nada. A exceção é o `struct`, dado simples do Types-4: `=` o copia por inteiro, e um `struct` grande custa o seu tamanho. `const` fixa o nome, não o conteúdo, também com uma exceção: um `const` de `struct` não muda, porque a mudança ficaria só na cópia.
 
-Monte o valor novo com `...` quando sabe o que muda. Use `copy` quando os objetos apontam uns para os outros ou a profundidade não é conhecida. As regras estão no [plano](plano.md#copiar-um-objeto).
+Monte o valor novo com `...` quando sabe o que muda. Use `copy` quando os objetos apontam uns para os outros ou a profundidade não é conhecida. As regras estão no [Types-4](types-4.md#6-copy).
 
 ## Erros e saídas
 

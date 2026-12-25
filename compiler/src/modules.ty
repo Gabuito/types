@@ -252,8 +252,9 @@ function callsRef(m: Compiler, file: u64): boolean {
     if ((before === P_LBRACE || before === P_COMMA) && (after === P_COMMA || after === P_RBRACE)) {
       return true; // import { ref }
     }
-    if (before === KW_CONST && m.tokens[token + 2].kind === P_LPAREN) {
-      return true; // const ref = (x: u32) => x
+    const isTyped: boolean = after === P_COLON;
+    if (isTyped ? m.tokens[token + 2].kind === P_LPAREN : before === KW_CONST) {
+      return true; // const ref = (x: u32) => x, or (ref: (x: u32) => u32)
     }
   }
   return false;
@@ -316,6 +317,23 @@ export function coveredName(ref m: Compiler, base: u64): u64 throws Limit {
   const name: u64 = try scopedName(ref m, base, m.module);
   module.covers.set(base, name);
   return name;
+}
+
+// Where the program declares what takes the place of this predefined function, at the point being
+// checked, or 0.
+export function coverOf(m: Compiler, name: u64, file: u64): u64 {
+  for (let symbol: Symbol | null = m.scope; symbol !== null; symbol = symbol.previous) {
+    if (symbol.name !== name && plain(m, symbol.name) === name) {
+      return symbol.at;
+    }
+  }
+  const module = m.modules[file];
+  const declared = module.declared.get(name);
+  if (declared !== null) {
+    return m.tokens[declared.token].at;
+  }
+  const imported: u64 | null = module.imported.get(name);
+  return imported ?? 0;
 }
 
 // Some file has a function or a constant with the name of a predefined function.

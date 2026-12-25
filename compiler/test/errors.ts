@@ -173,7 +173,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0, "f<T>(x) com um f que não existe": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "nomes que agora valem": 0, "escondidos por outro erro": 0, "f<T>(x) com um f que não existe": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
 function fail(title: string, text: string, message: string) {
   failures++;
   if (failures <= 40) console.log(`FALHOU ${title}: ${message.slice(0, 700)}`);
@@ -315,6 +315,19 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     const taken = found.errors[[...found.text.matchAll(/: (T\d{4}) [^\n]*/g)].findIndex((m) => /this (template|comment) does not end/.test(m[0]))];
     if (taken && (plan.alone.length > 1 || / T0201 /.test(first.text))) continue;
     if (taken && first.errors.length > 0 && !ordered([first.errors[0]!, taken])) continue;
+    // Desde a 0.3.1, o nome de uma função predefinida cede ao do programa, e raw, own, ref, throws e uses são
+    // nomes fora do seu lugar: o que o antigo acusava neles, ou logo depois dos três primeiros, pode ser outra
+    // coisa. Os casos escritos à mão dizem o que cada um é agora.
+    if (first.errors.length > 0) {
+      const [line, column] = place(first.errors[0]!);
+      const row = text.split("\n")[line - 1]!;
+      const yields = /T0202 \w+: `(alloc|wrap|free|print|write|readInput|readInputPart|bitsOf|readArguments|writeOutput|writeError|runProgram|sendOutput)` is predefined/.test(first.text);
+      const placed = / T0102 /.test(first.text) && (/^(?:raw|own|ref|throws|uses)\b/.test(row.slice(column - 1)) || /\b(?:raw|own|ref)\s*$/.test(row.slice(0, column - 1)));
+      if ((yields || placed) && !found.errors.includes(first.errors[0]!)) {
+        totals["nomes que agora valem"]++;
+        continue;
+      }
+    }
     // Uma chave a mais esconde do antigo as declarações que vêm depois dela, e ele acusa o uso de uma
     // delas. É consequência do outro erro, que está na lista.
     const hidden = / T0201 \w+: `(\w+)` is not declared/.exec(first.text);

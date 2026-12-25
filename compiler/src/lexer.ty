@@ -407,7 +407,17 @@ function isInPlace(m: Compiler, token: u64, first: u64): boolean {
   const isBroken: boolean =
     m.tokens[token].at >> LINE_SHIFT !== m.tokens[token + 1].at >> LINE_SHIFT; // a line ends here
   if (kind === KW_THROWS || kind === KW_USES) {
-    return word !== 0 && !isStart && (!isBroken || endsType(before));
+    if (word !== 0) {
+      return !isStart && (!isBroken || endsType(before));
+    }
+    // Where no name could come, it is still the word: the error is what follows it.
+    const link: u64 = before === K_NAME ? m.tokens[token - 1].value : 0;
+    return !isBroken
+      && endsType(before)
+      && before !== P_GT
+      && link !== W_OF
+      && link !== W_AS
+      && (before !== P_RPAREN || next > KEYWORD || next === P_LBRACE || next === K_STRING);
   }
   const canBeType: boolean =
     before === P_COLON

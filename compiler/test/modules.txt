@@ -415,13 +415,21 @@ export function main(): void { }
 export const a: u8 = 1;
 --- T0202 `a` is already imported on line 1
 related main.ty:1:10 `a` is imported here
-=== T0202 predefinido
+=== importar com o nome de uma função predefinida
 //// main.ty
-import { a as §print } from "./b.ty";
+import { a as print } from "./b.ty";
+export function main(): void uses io.out { write(`${print}\n`); }
+//// b.ty
+export const a: u8 = 1;
+--- 0
+1
+=== T0202 erro predefinido
+//// main.ty
+import { a as §OutOfMemory } from "./b.ty";
 export function main(): void { }
 //// b.ty
 export const a: u8 = 1;
---- T0202 `print` is predefined, so it cannot be declared
+--- T0202 `OutOfMemory` is predefined, so it cannot be declared
 === T0202 exportar dois nomes iguais
 //// main.ty
 import { a } from "./b.ty";
@@ -1528,3 +1536,27 @@ function use(f: One): void {
 export type One = (f: u32) => u32;
 export function add(x: u32): u32 { return x + 1; }
 --- T0302 found `(f: u32) => u32`, expected `(x: u32, y: u32) => u32`
+=== funções com o nome de predefinidas, importadas, com um own solto no fim do bloco
+//// main.ty
+import { free, print as alloc, raw, wrap } from "./lib.ty";
+import { print } from "./lib.ty";
+import { reserve } from "./own.ty";
+import { readText } from "std/fs";
+export function main(): void uses fs.read, io.out {
+  try { const a = try make(); print(u32(a.length)); alloc(free(raw(2))); } catch (e) { switch (e.kind) { case "OutOfMemory": break; } }
+  try { print(u32((try readText("nada")).length)); } catch (e) { switch (e.kind) { case "FileFailed": write(e.reason + "\n"); break; } }
+  print(wrap(300));
+}
+function make(): own u8[] throws OutOfMemory { return try reserve(3); }
+//// lib.ty
+export function free(n: u32): u32 { return n + 1; }
+export function print(n: u32): void uses io.out { write(`[${n}]\n`); }
+export function raw(own: u32): u32 { return own * 2; }
+export function wrap(n: u32): u32 { return n; }
+//// own.ty
+export function reserve(n: usize): own u8[] throws OutOfMemory { return try alloc<u8>(n); }
+--- 0
+[3]
+[5]
+notFound
+[300]

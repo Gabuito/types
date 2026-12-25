@@ -486,3 +486,130 @@ export function main(): void uses fs.read, io.out {
 }
 --- 0
 nada notFound
+=== raw como nome e como começo de uma função em instruções
+raw x64 function one(): u64 in rax { mov rax, 1 }
+function twice(raw: u64): u64 { return raw * 2; }
+export function main(): void uses io.out {
+  let raw: u64 = one();
+  raw = raw + 1;
+  const y = raw
+    + twice(raw);
+  print(`${raw} ${y}`);
+}
+--- 0
+2 6
+=== own como nome e em um tipo
+interface Own { own: u32; }
+function first(own: u32[]): u32 { return own[0]; }
+function own(x: own u8[]): own u8[] { x[0] = 7; return x; }
+export function main(): void uses io.out {
+  { const own: u32[] = [3, 4]; print(first(own) + own[1]); }
+  const n: Own = { own: 5 };
+  print(n.own);
+  try { const a = own(try alloc<u8>(2)); print(a[0]); } catch (e) { switch (e.kind) { case "OutOfMemory": break; } }
+}
+--- 0
+7
+5
+7
+=== ref como nome e como marca, no mesmo programa
+interface P { x: u32; }
+function ref(a: u32): P { return { x: a }; }
+function text(a: u32): string { return ` ${a} `; }
+function grow(ref l: u32[]): void { l.push(1); }
+function same(p: P): u32 { return p.x; }
+function fill(b: ref u8[]): void { b[0] = 8; }
+export function main(): void uses io.out {
+  const a: u32[][] | null = null;
+  const b: u32[][] = [[]];
+  grow(ref (a ?? b)[0]);
+  grow(ref b[0]);
+  print(b[0].length);
+  print(same(ref(4)));
+  print(same(ref (5)));
+  const p = ref(6);
+  print(p.x);
+  { const ref: u32[] = [2]; grow(ref ref); print(ref[0] + 1); print(ref.length); }
+  { const ref = (x: u32) => text(x); print(ref(1).trim()); print(ref(1).length + 1); }
+  const few: u32[] = [1, 2]; print(few.map((ref) => ref + 1).length);
+  try { const c = try alloc<u8>(1); fill(ref c); print(c[0]); } catch (e) { switch (e.kind) { case "OutOfMemory": break; } }
+}
+--- 0
+2
+4
+5
+6
+3
+2
+1
+4
+2
+8
+=== throws como nome e depois do tipo
+class Bad extends Error {}
+function throws(throws: u32): u32 throws Bad { if (throws > 1) { throw new Bad(); } return throws; }
+export function main(): void uses io.out {
+  let f: () => void = () => {};
+  { let throws: u32 = 3; f = () => { throws = 4; }; f(); print(throws); }
+  const g: (x: u32) => u32 throws Bad = throws;
+  try { print(try g(1)); print(try throws(2)); } catch (e) { switch (e.kind) { case "Bad": print("bad"); break; } }
+}
+--- 0
+4
+1
+bad
+=== uses como nome e depois do tipo
+function uses(uses: u32): void uses io.out { print(uses); }
+function run(f: (x: u32) => void uses io.out): void uses io.out { f(2); }
+export function main(): void uses io.out {
+  uses(1);
+  run(uses);
+  let count: u32 = 0;
+  { let uses: u32 = 3; uses = 5; count = uses; }
+  print(count);
+}
+--- 0
+1
+2
+5
+=== as cinco palavras como nomes de testes, campos e variáveis de um laço
+interface All { raw: u32; own: u32; ref: u32; throws: u32; uses: u32; }
+export function main(): void uses io.out {
+  const all: All = { raw: 1, own: 2, ref: 3, throws: 4, uses: 5 };
+  const { raw, own, ref, throws, uses } = all;
+  print(raw + own * 10 + ref * 100 + throws * 1000 + uses * 10000);
+  let sum: u32 = 0;
+  const small: u32[] = [1, 2]; const big: u32[] = [5, 6];
+  for (const own of small) { sum += own; }
+  for (const [ref, throws] of big.entries()) { sum += u32(ref) + throws; }
+  print(sum);
+}
+--- 0
+54321
+15
+=== uma função com o nome de uma predefinida, que se chama em parte dos caminhos
+interface Tree { value: u32; left: Tree | null; }
+function print(t: Tree | null): u32 { if (t === null) { return 0; } return t.value + print(t.left); }
+function write(n: u32): u32 { return n === 0 ? 0 : 1 + write(n - 1); }
+export function main(): 0 | 1 { return print({ value: 2, left: { value: 3, left: null } }) + write(2) === 7 ? 0 : 1; }
+--- 0
+=== free, alloc e wrap do programa não soltam nem reservam nada
+function free(a: ref u8[]): void { a[0] = 1; }
+function alloc(n: usize): usize { return n + 1; }
+function wrap(n: u8): u8 { return n; }
+export function main(): void uses io.out {
+  print(alloc(2));
+  print(wrap(255));
+  const buffer: u8[] = [0]; print(buffer.length);
+}
+--- 0
+3
+255
+1
+=== const com o nome da predefinida que ela embrulha
+export function main(): void uses io.out {
+  const print = (x: u32) => write(`<${x}>\n`);
+  print(3);
+}
+--- 0
+<3>

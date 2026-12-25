@@ -34,6 +34,7 @@ done
 start 1-recusas rejected.ts
 start 2-programas programs.ts
 start 3-aleatorios fuzz.ts --seed "$seed" --count 1000
+start 3-nomes names.ts --seed "$seed"
 start 4-corrompidos mutate.ts --seed "$seed" --count 9000
 wait
 start 4-coletor heap.ts

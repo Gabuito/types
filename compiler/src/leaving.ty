@@ -22,10 +22,16 @@ import {
   P_SEMICOLON,
   REPAIR_MEND,
   TY_F64,
+  W_WRITE,
 } from "./defs.ty";
 import { firstToken } from "./check.ty";
 import { describe, globalSymbol, tokenAt } from "./memory.ty";
-import { columnOf, lineOf } from "./modules.ty";
+import {
+  columnOf,
+  coverOf,
+  fileOf,
+  lineOf,
+} from "./modules.ty";
 import { keepRejection, isPastBreak } from "./recover.ty";
 import {
   Piece,
@@ -363,6 +369,21 @@ function bodyOf(ref m: Compiler, f: Func): Piece[] {
 // The first argument of this call of writeOutput, which was checked, can be a text.
 export function tellOutput(ref m: Compiler, call: Node): void {
   const token: u64 = tokenAt(m, call.at);
+  const cover: u64 = coverOf(m, W_WRITE, fileOf(call.at));
+  if (cover !== 0) {
+    const at: u64 = firstToken(m, call.first!.first)!.at;
+    describe(
+      ref m,
+      302,
+      at,
+      "a `string` goes to the predefined %1n, and the one declared on line %2l has its name: give that one another name",
+      W_WRITE,
+      cover,
+      0,
+    );
+    keepRejection(ref m);
+    return;
+  }
   tell(
     ref m,
     302,

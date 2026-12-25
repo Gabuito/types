@@ -57,19 +57,22 @@ for (let i = 0; i < 400; i++) {
   const narrow = (depth: number): string => (depth === 0 || below(3) === 0 ? leaf() : `(${narrow(depth - 1)} ${pick(["+", "-", "*", "|", "&", "^"])} ${narrow(depth - 1)})`);
   const whole = (depth: number): string => {
     if (depth === 0 || below(4) === 0) return `${wide}(${narrow(below(3))})`;
-    return pick([() => `(${wide}(${leaf()}) ${pick(["*", "+", "<<"])} ${1 + below(4)})`, () => `(${whole(depth - 1)} ${pick(["+", "-", "*", "|"])} ${whole(depth - 1)})`, () => `(a > b ? ${whole(depth - 1)} : ${whole(depth - 1)})`, () => `big(${whole(depth - 1)})`])();
+    return pick([() => `(${wide}(${leaf()}) ${pick(["*", "+", "<<"])} ${1 + below(4)})`, () => `(${wide}(${leaf()}) ${pick(["*", "-", "<<", ">>"])} ${wide}(${pick(names)}))`,
+      () => `${wide}(${leaf()} ${pick(["<<", ">>"])} ${small}(n))`, () => `(${wide}(${leaf()}) << m)`, () => `(${whole(depth - 1)} ${pick(["<<", ">>"])} ${wide}(m))`,
+      () => `(try checked(${wide}(${leaf()}) ${pick(["*", "+", "-"])} ${wide}(${pick(names)})))`, () => `${wide}(try checked(${leaf()} ${pick(["*", "+", "-"])} ${pick(names)}))`, () => `Math.abs(${wide}(${leaf()}))`, () => `add(${wide}(${leaf()}), ${wide}(${pick(names)}))`, () => `(${whole(depth - 1)} ${pick(["+", "-", "*", "|"])} ${whole(depth - 1)})`, () => `(a > b ? ${whole(depth - 1)} : ${whole(depth - 1)})`, () => `big(${whole(depth - 1)})`])();
   };
   const bare = (text: string) => (text[0] === "(" && text.endsWith(")") && [...text.slice(0, -1)].reduce(([depth, least], c) => { const now = depth! + (c === "(" ? 1 : c === ")" ? -1 : 0); return [now, Math.min(least!, now)]; }, [0, 1])[0] === 1 && below(2) ? text.slice(1, -1) : text);
   const body = Array.from({ length: 4 }, (_, n) => pick([`const v${n}: ${wide} = ${bare(whole(2))}; print(v${n});`, `let w${n}: ${wide} = 1; w${n} += ${bare(whole(1))}; print(w${n});`, `print(big(${whole(2)}));`, `const l${n}: ${wide}[] = [${whole(1)}, ${whole(1)}]; print(l${n}[1]);`]));
   const most = { u8: 255, i8: 127, u16: 65535, i16: 32767 }[small]!;
   const value = () => (below(3) ? below(12) : most - below(most >> 1));
   sources.push(`interface P { x: ${small}; }
+function add<T extends Numeric>(a: T, b: T): T { return a + b; }
 function same(x: ${small}): ${small} { return x; }
 function big(x: ${wide}): ${wide} { return x; }
-function run(a: ${small}, b: ${small}, c: ${small}, p: P, q: P, l: ${small}[], o: ${small}[] | null): void uses io.out {
+function run(a: ${small}, b: ${small}, c: ${small}, p: P, q: P, l: ${small}[], o: ${small}[] | null, n: ${wide}, m: ${small}): void throws Overflow uses io.out {
   ${body.join("\n  ")}
 }
-export function main(): void uses io.out { run(${value()}, ${value()}, ${value()}, { x: ${value()} }, { x: ${value()} }, [1, ${value()}], [${value()}]); }
+export function main(): void uses io.out { try { try run(${value()}, ${value()}, ${value()}, { x: ${value()} }, { x: ${value()} }, [1, ${value()}], [${value()}], ${below(4)}, ${below(4)}); } catch (e) { switch (e.kind) { case "Overflow": print("não cabe"); break; } } }
 `);
 }
 
@@ -100,9 +103,12 @@ const unconvert = (text: string, found: RegExpMatchArray) => {
   const inside = text.slice(open + 1, end);
   return text.slice(0, found.index) + (/^[\w.[\]()]+$/.test(inside) || below(4) === 0 ? inside : `(${inside})`) + text.slice(end + 1);
 };
+// Tira as conversões dos dois lados de uma conta: ninguém sabe se faltam nos lados ou no resultado.
+const both = /\b([iu](?:16|32|64))\(([^()]*(?:\([^()]*\))?[^()]*)\) (\*|\+|-|<<|>>|,) \1\((\w+)\)/g;
 const conversion = /\b(?:[iu](?:8|16|32|64)|usize)\((?=[^)])/g;
+const unconvertBoth = (text: string, found: RegExpMatchArray) => `${text.slice(0, found.index)}${found[2]} ${found[3]} ${found[4]}${text.slice(found.index! + found[0].length)}`;
 const spoil = (text: string): string => {
-  const [pattern, change] = below(3) === 0 ? [conversion, unconvert] as const : pick(slips);
+  const [pattern, change] = pick([() => [conversion, unconvert] as const, () => pick(slips), () => pick(slips), () => [both, unconvertBoth] as const])();
   const texts = [...text.matchAll(/"(?:\\.|[^"\\\n])*"|`(?:\\[^]|[^`\\])*`|\/\/[^\n]*/g)].map((m) => [m.index, m.index + m[0].length] as const);
   const found = [...text.matchAll(pattern)].filter(({ index }) => !texts.some(([from, to]) => index > from && index < to));
   return found.length ? change(text, pick(found)) : text;

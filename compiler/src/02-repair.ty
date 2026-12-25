@@ -544,12 +544,10 @@ function opening(m: Compiler, last: u64): u64 {
   return 0;
 }
 
-// Some operator between these tokens makes the value: one inside an argument, an index or the
-// condition of a choice does not.
+// What decides the value between these tokens is the type in them: an operator, a choice or a call
+// that is as one. What is inside an argument or an index does not.
 function computes(m: Compiler, first: u64, last: u64): boolean {
   let token: u64 = first;
-  let found: boolean = false;
-  let kept: boolean = false; // on a side of a choice that already ended
   while (token <= last) {
     const kind: u64 = m.tokens[token].kind;
     if (kind === P_LBRACKET || kind === P_LBRACE || kind === K_HEAD || kind === P_LPAREN) {
@@ -559,23 +557,42 @@ function computes(m: Compiler, first: u64, last: u64): boolean {
       }
       const next: u64 = m.tokens[after].kind;
       const isGroup: boolean = kind === P_LPAREN && (token === first || !opensArguments(m, token));
-      if (isGroup && (after > last || (next !== P_DOT && next !== P_CHAIN && next !== P_LBRACKET && next !== P_LPAREN))) {
-        found = found || computes(m, token + 1, after - 2);
+      if (isGroup && (after > last || (next !== P_DOT && next !== P_CHAIN && next !== P_LBRACKET && next !== P_LPAREN)) && computes(m, token + 1, after - 2)) {
+        return true;
       }
       token = after;
       continue;
     }
-    if (kind === P_QUESTION) {
-      found = false;
-    } else if (kind === P_COLON) {
-      kept = kept || found;
-      found = false;
-    } else {
-      found = found || precedence(kind) !== 0 || kind === P_TILDE;
+    if (kind === K_NAME && m.tokens[token + 1].kind === P_LT && isGeneric(m, token)) { // f<u8>(...)
+      while (m.tokens[token].kind !== P_LPAREN) {
+        token++;
+      }
+      continue;
+    }
+    if (precedence(kind) !== 0 || kind === P_TILDE || kind === P_QUESTION || operates(m, token)) {
+      return true;
     }
     token++;
   }
-  return kept || found;
+  return false;
+}
+
+// The type of what is in the call at this token decides what it does: checked, those of Math,
+// reduce, and the generic functions without the types between < and >.
+function operates(m: Compiler, token: u64): boolean {
+  if (m.tokens[token].kind !== K_NAME || m.tokens[token + 1].kind !== P_LPAREN) {
+    return false;
+  }
+  const word: u64 = wordAt(m, token);
+  if (m.tokens[token - 1].kind === P_DOT || m.tokens[token - 1].kind === P_CHAIN) {
+    return word === W_REDUCE || wordAt(m, token - 2) === W_MATH;
+  }
+  return word === W_CHECKED || isGeneric(m, token);
+}
+
+function isGeneric(m: Compiler, token: u64): boolean {
+  const f = functionNamed(m, m.tokens[token].value);
+  return f !== null && f.parameters !== null;
 }
 
 // One side of the operation n, or of a choice, is of a type of integers, and the other of another.
@@ -597,9 +614,10 @@ function mendSides(ref m: Compiler, n: Node, left: Node, right: Node, a: u64, b:
       return;
     }
   }
-  if (isWider(a, b)) {
+  if (isWider(a, b)) { // what a shift takes out depends on the type of its left side
+    const kind: u64 = m.tokens[sign].kind;
     const first: u64 = chooses ? sign + 1 : firstOfOperand(m, tokenAt(m, firstToken(m, left)!.at), sign - 1);
-    mendTokens(ref m, first, middle - 1, b, computes(m, first, middle - 1));
+    mendTokens(ref m, first, middle - 1, b, kind === P_SHL || kind === P_SHR || computes(m, first, middle - 1));
   } else if (isWider(b, a)) {
     const last: u64 = chooses ? lastBefore(m, middle + 1) : lastOfOperand(ref m, sign + 1, precedence(m.tokens[sign].kind) + 1);
     mendTokens(ref m, middle + 1, last, a, last !== 0 && computes(m, middle + 1, last));

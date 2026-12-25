@@ -1,6 +1,9 @@
 {
-  "version": "0.1.0",
-  "compatibleSince": "0.1.0",
-  "breaking": [],
+  "version": "0.2.0",
+  "compatibleSince": "0.2.0",
+  "breaking": [
+    "Uma comparação como `both(a < b, c > (d))` agora é lida como a chamada genérica `a<b, c>(d)` e recusada com T0302. Ponha a comparação entre parênteses: `both((a < b), c > (d))`.",
+    "Dentro de um `case` de `catch (e)`, `e` agora é o erro e esconde uma variável de fora com o mesmo nome. Usá-la ali é recusado com T0302, ou T0202 em `e.kind`. Dê outro nome ao `catch` ou à variável."
+  ],
   "name": null
 }

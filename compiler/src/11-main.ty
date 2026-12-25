@@ -1500,9 +1500,8 @@ function correct(ref reading: Reading): u64 throws OutOfMemory | ReadFailed | Li
   let draft: Draft = start;
   let refused: Fault[] = []; // their corrections do not serve
   let together: boolean = true;
+  let left: Fault[] = waiting(draft.faults, refused);
   for (let round: u64 = 0; round < MOST_ROUNDS; round++) {
-    const known = refused;
-    const left = draft.faults.filter((one) => one.change !== null && !known.some((other) => isSameFault(one, other)));
     if (left.length === 0) {
       break;
     }
@@ -1512,10 +1511,13 @@ function correct(ref reading: Reading): u64 throws OutOfMemory | ReadFailed | Li
     if (amended !== null) {
       draft = amended.draft;
       refused = amended.refused;
+      left = waiting(draft.faults, refused);
     } else if (together) {
       together = false; // one by one, to find out which ones serve
     } else {
-      refused.push(some[0]);
+      const one = some[0];
+      refused.push(one);
+      left = left.filter((other) => !isSameFault(other, one));
     }
   }
   if (draft.faults.length >= start.faults.length) {
@@ -1566,6 +1568,11 @@ function putBack(path: string, text: string): boolean uses fs.write {
   }
 }
 
+// Those that have a correction to try.
+function waiting(faults: Fault[], refused: Fault[]): Fault[] {
+  return faults.filter((one) => one.change !== null && !refused.some((other) => isSameFault(one, other)));
+}
+
 // Null if there is something wrong that is not in the program.
 function draftOf(ref reading: Reading, edited: Map<string, string>): Draft | null throws OutOfMemory | ReadFailed | Limit uses io.out, io.err, fs.read {
   const m = blankCompiler();
@@ -1606,6 +1613,7 @@ function draftOf(ref reading: Reading, edited: Map<string, string>): Draft | nul
 
 function faultsOf(ref m: Compiler, s: ref readonly u8[], places: string[]): Fault[] throws OutOfMemory {
   const list: Fault[] = [];
+  const lines = new Map<u64, usize[]>(); // of the files with errors
   const r: own u8[] = try alloc<u8>(REPORT_SIZE);
   for (const one of independent(m)) {
     takeRejection(ref m, ref one);
@@ -1615,10 +1623,10 @@ function faultsOf(ref m: Compiler, s: ref readonly u8[], places: string[]): Faul
     const fix = correctionOf(m, s);
     let change: Change | null = null;
     if (fix !== null && !fix.review) {
-      const from: usize = placeIn(m, s, fix.at);
+      const from: usize = placeIn(linesIn(m, s, ref lines, fileOf(fix.at)), fix.at);
       change = { file: places[fileOf(fix.at)], from, to: from + usize(fix.remove), insert: fix.insert };
     }
-    const at: usize = placeIn(m, s, one.at);
+    const at: usize = placeIn(linesIn(m, s, ref lines, fileOf(one.at)), one.at);
     list.push({ file: places[fileOf(one.at)], from: at, to: at, code: one.code, text, change, leaves: fix !== null && fix.note !== "" });
   }
   return list;
@@ -1681,7 +1689,7 @@ function isSyntax(code: u64): boolean {
 }
 
 function isSameFault(one: Fault, other: Fault): boolean {
-  return one.code === other.code && one.text === other.text && one.from >= other.from && one.to <= other.to && one.file === other.file;
+  return one.from >= other.from && one.to <= other.to && one.code === other.code && one.file === other.file && one.text === other.text;
 }
 
 // Those whose corrections do not touch, in the order of their places.
@@ -1727,17 +1735,27 @@ function movedPlace(file: string, place: usize, changes: Change[], isEnd: boolea
   return place + added - removed;
 }
 
-// The bytes of the source before a position.
-function placeIn(m: Compiler, s: ref readonly u8[], at: u64): usize {
-  const start: u64 = m.modules[fileOf(at)].start;
-  let pos: u64 = start;
-  for (let line: u64 = lineOf(at); line > 1; line--) {
-    while (s[pos] !== 10) {
-      pos++;
+// Where each line of a module starts, in its source.
+function linesOf(m: Compiler, s: ref readonly u8[], file: u64): usize[] {
+  const start: u64 = m.modules[file].start;
+  const lines: usize[] = [0];
+  for (let pos: u64 = start; pos < m.modules[file].end; pos++) {
+    if (s[pos] === 10) {
+      lines.push(usize(pos - start + 1));
     }
-    pos++;
   }
-  return usize(pos - start + columnOf(at) - 1);
+  return lines;
+}
+
+function linesIn(m: Compiler, s: ref readonly u8[], ref known: Map<u64, usize[]>, file: u64): usize[] {
+  const lines = known.get(file) ?? linesOf(m, s, file);
+  known.set(file, lines);
+  return lines;
+}
+
+// The bytes of the source before a position.
+function placeIn(lines: usize[], at: u64): usize {
+  return lines[lineOf(at) - 1] + usize(columnOf(at)) - 1;
 }
 
 function changed(source: string, changes: Change[]): string {

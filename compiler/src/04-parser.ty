@@ -167,9 +167,13 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
     if (startsImport(m)) {
       try rejectToken(ref m, 102, "%1k must come before the declarations of the file", 0);
     }
+    if (startsTest(m)) {
+      try parseTest(ref m, s);
+      return;
+    }
     if (peek(m) !== KW_FUNCTION && peek(m) !== KW_EXPORT && peek(m) !== KW_RAW) {
       mendBrace(ref m);
-      try syntaxError(ref m, "`import`, a function, `const`, `class`, `interface` or `type`");
+      try syntaxError(ref m, "`import`, a function, `const`, `class`, `interface`, `type` or `test`");
     }
     try parseFunction(ref m);
     return;
@@ -372,7 +376,13 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
     f.token = m.token;
     closeDeclared(ref m, named, m.token);
     if (f.library && f.isAbstract && peek(m) === P_LBRACE) { // only what is made from it matters
-      m.token = closing(m, m.token);
+      const end: u64 = closing(m, m.token);
+      for (let token: u64 = m.token; token < end; token++) {
+        if (m.tokens[token].kind === KW_CATCH) { // which may need the union of the errors
+          m.catches = m.tokens[token + 2].value;
+        }
+      }
+      m.token = end;
     } else {
       m.parsing = f;
       m.locals = null;

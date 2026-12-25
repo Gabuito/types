@@ -1,0 +1,256 @@
+// ================================================================ tests
+// test("name", () => { ... }) uses fs.read; at the top of a file. Each one is a function that no
+// program can call. Every command checks them, but only `types test` puts them in a program, which
+// starts in std/internal/test.ty instead of in main.
+
+interface Test {
+  readonly func: Func;
+  readonly name: u64; // the token with its text
+  readonly module: u64;
+}
+
+function startsTest(m: Compiler): boolean {
+  return wordAt(m, m.token) === W_TEST && peekNext(m) === P_LPAREN;
+}
+
+function parseTest(ref m: Compiler, s: ref readonly u8[]): void throws Rejected | Limit {
+  const f = blankFunc();
+  const word: u64 = m.token;
+  f.library = m.inLibrary;
+  f.first = word;
+  f.at = m.tokens[word].at;
+  const base = m.names[W_TEST];
+  const symbol = blankSymbol();
+  symbol.kind = SY_FUNCTION;
+  symbol.at = f.at;
+  symbol.func = f;
+  f.name = u64(m.names.length); // no program can write it
+  if (f.name >= MAX_NAMES) {
+    try limit(ref m, LIMIT_NAMES);
+  }
+  symbol.name = f.name;
+  const entry = blankName();
+  entry.pos = base.pos;
+  entry.len = base.len;
+  entry.symbol = symbol;
+  m.names.push(entry);
+  m.token = word + 2;
+  const name: u64 = m.token;
+  if (peek(m) !== K_STRING) {
+    try syntaxError(ref m, "the name of the test, in quotes");
+  }
+  advance(ref m);
+  try expect(ref m, P_COMMA);
+  if (peek(m) !== P_LPAREN || peekNext(m) !== P_RPAREN) {
+    try syntaxError(ref m, TEST_FORM);
+  }
+  m.token = m.token + 2;
+  if (peek(m) !== P_ARROW || peekNext(m) !== P_LBRACE) {
+    try syntaxError(ref m, TEST_FORM);
+  }
+  advance(ref m);
+  f.last = m.token;
+  f.token = m.token;
+  f.test = word;
+  f.hasUses = true;
+  if (m.functions === null) {
+    m.functions = f;
+  } else {
+    m.lastFunction!.next = f;
+  }
+  m.lastFunction = f;
+  m.parsing = f;
+  m.locals = null;
+  const body = try parseBlock(ref m);
+  try expect(ref m, P_RPAREN);
+  if (peek(m) === KW_THROWS) {
+    try syntaxError(ref m, "`uses` or `;`: a test can throw any error");
+  }
+  if (peek(m) === KW_USES) {
+    f.listsUses = true;
+    try parseUses(ref m, ref f);
+  }
+  f.usesDeclared = f.usesDeclared | USES_OUT | USES_ERR; // what it writes is only shown if it fails
+  f.after = m.token;
+  try expectEnd(ref m, null);
+  f.body = body;
+  for (const other of m.tests) {
+    if (other.module === m.module && sameText(m, s, other.name, name)) {
+      relate(ref m, globalSymbol(m, other.func.name)!);
+      const first: u64 = other.func.at;
+      try reject(ref m, 202, m.tokens[name].at, "there is already a test with this name on line %1l", first, 0, 0);
+    }
+  }
+  m.tests.push({ func: f, name, module: m.module });
+}
+
+const TEST_FORM: string = "the code of the test, as in `test(\"name\", () => { ... });`";
+
+// Two strings with the same bytes.
+function sameText(m: Compiler, s: ref readonly u8[], a: u64, b: u64): boolean {
+  const length: u64 = m.tokens[a].f64;
+  if (m.tokens[b].f64 !== length) {
+    return false;
+  }
+  for (let i: u64 = 0; i < length; i++) {
+    if (s[m.tokens[a].value + i] !== s[m.tokens[b].value + i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// The function of the program where this one is written, or itself.
+function rootOf(f: Func): Func {
+  let root: Func = f;
+  let parent = f.parent;
+  while (parent !== null) {
+    root = parent;
+    parent = root.parent;
+  }
+  return root;
+}
+
+// The program has the code of this function. That of the library is there if something calls it, and
+// so is what was made from a generic function, because it can be that only a test calls it.
+function isKept(m: Compiler, f: Func): boolean {
+  return f.wanted || isStart(m, f);
+}
+
+// It is there even if nothing calls it.
+function isStart(m: Compiler, f: Func): boolean {
+  if (f.library) {
+    return false;
+  }
+  if (m.testing || m.tests.length === 0) {
+    return true;
+  }
+  const root = rootOf(f);
+  return root.test === 0 && root.template === null;
+}
+
+// ---------------------------------------------------------------- the program that runs them
+
+// The function of std/internal/test.ty where it starts.
+function findStart(ref m: Compiler): void {
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.library && plain(m, f.name) === V_START) {
+      f.wanted = true;
+      m.main = f;
+    }
+  }
+}
+
+// What the marks of std/internal/test.ty stand for.
+interface About {
+  test: usize;
+  error: u64;
+}
+
+// Copies the whole body of a function, with what is inside #tests or #errors once for each one.
+function writeAll(ref m: Compiler, f: Func): void throws Limit {
+  const start: u64 = u64(m.tokens.length);
+  const first: u64 = f.template!.token;
+  const end: u64 = closing(m, first);
+  const about: About = { test: 0, error: 0 };
+  try copyAbout(ref m, first, end, ref about);
+  m.tokens.push(blankToken());
+  m.token = start;
+}
+
+function copyAbout(ref m: Compiler, first: u64, end: u64, ref about: About): void throws Limit {
+  let token: u64 = first;
+  while (token < end) {
+    const word: u64 = wordAt(m, token);
+    if (word === V_TESTS) {
+      const last: u64 = closing(m, token + 1);
+      for (let i: usize = 0; i < m.tests.length; i++) {
+        about.test = i;
+        try copyAbout(ref m, token + 2, last - 1, ref about);
+      }
+      token = last;
+      continue;
+    }
+    if (word === V_ERRORS) {
+      const last: u64 = closing(m, token + 1);
+      for (let error: u64 = 1; error <= LAST_ERROR; error++) {
+        if (m.errorNames[error] !== 0) {
+          about.error = error;
+          try copyAbout(ref m, token + 2, last - 1, ref about);
+        }
+      }
+      token = last;
+      continue;
+    }
+    if (word === V_KNOWN) { // (if the error has fields, if it does not)
+      const last: u64 = closing(m, token + 1);
+      const second: u64 = choiceEnd(m, token + 2);
+      const known: boolean = hasObject(m, about.error, m.errorNames[about.error]);
+      try copyAbout(ref m, known ? token + 2 : second + 1, known ? second : last - 1, ref about);
+      token = last;
+      continue;
+    }
+    const copy = copied(m, token);
+    if (word === V_NUMBER) {
+      putNumber(ref copy, about.error);
+    } else if (word === V_TYPE) {
+      const type: u64 = globalSymbol(m, m.errorNames[about.error])!.type;
+      try putType(ref m, ref copy, type, usize(about.error));
+    } else if (word === V_TEXT && about.error !== 0) {
+      putString(m, ref copy, m.errorNames[about.error]);
+    } else if (word >= V_TEST && word <= V_COLUMN || word === V_TEXT || word === V_SIZE) {
+      replaceAbout(m, ref copy, word, about.test);
+    }
+    m.tokens.push(copy);
+    token++;
+  }
+}
+
+function replaceAbout(m: Compiler, ref copy: Token, word: u64, which: usize): void {
+  const test = m.tests[which];
+  const at: u64 = test.func.at;
+  if (word === V_TEST) {
+    putName(ref copy, test.func.name);
+  } else if (word === V_SIZE) { // its place among the others
+    putNumber(ref copy, u64(which));
+  } else if (word === V_LINE) {
+    putNumber(ref copy, lineOf(at));
+  } else if (word === V_COLUMN) {
+    putNumber(ref copy, columnOf(at));
+  } else {
+    copy.kind = K_STRING;
+    copy.flag = 0;
+    if (word === V_PATH) {
+      copy.value = m.modules[test.module].path;
+      copy.f64 = m.modules[test.module].pathLength;
+    } else {
+      copy.value = m.tokens[test.name].value;
+      copy.f64 = m.tokens[test.name].f64;
+    }
+  }
+}
+
+// #run(test()): the number of the error that leaves the test, or 0.
+function checkRun(ref m: Compiler, ref call: Node): u64 throws Rejected | Limit {
+  const inner = call.first!.first!;
+  try checkUserCall(ref m, ref inner, 0);
+  const entry = callOf(inner)!;
+  entry.holds = true; // what it throws and uses ends here
+  return TY_U64;
+}
+
+// #thrown(): the object of the error that #run returned, before anything else runs.
+function checkThrown(ref m: Compiler, call: Node, wanted: u64): u64 {
+  m.managed = true;
+  return wanted;
+}
+
+function generateRun(ref m: Compiler, c: ref u8[], call: Node): void throws Limit {
+  const f = calleeOf(call.first!.first!)!;
+  try emitCall(ref m, ref c, f);
+  if (reports(m, f)) {
+    emit2(ref m, ref c, 0x89, 0xd0); // mov eax, edx
+  } else {
+    emit2(ref m, ref c, 0x31, 0xc0); // xor eax, eax
+  }
+}

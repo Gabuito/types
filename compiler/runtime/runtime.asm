@@ -212,8 +212,18 @@ defect:
         mov     r12d, edx
         mov     r13d, ecx
         call    send                    ; a failure here does not hide the defect
-        lea     rsi, [s_defect]
+        cmp     byte [D(D_EAGER)], 0
+        je      .told
+        lea     rsi, [s_nl]             ; in a test, always the start of a line
         call    err_z
+.told:
+        lea     rsi, [s_defect]
+        test    ebx, ebx
+        jnz     .named
+        lea     rsi, [s_error]
+        call    err_z
+        jmp     .place
+.named: call    err_z
         mov     eax, ebx
         call    err_u64
         lea     rsi, [defect_names]
@@ -224,7 +234,7 @@ defect:
         jnz     .skip
         jmp     .find
 .found: call    err_z
-        lea     rsi, [s_at]
+.place: lea     rsi, [s_at]
         call    err_z
         lea     rsi, [blob]
         add     rsi, [C(C_FILE)]
@@ -246,7 +256,16 @@ defect:
         call    err_z
         mov     eax, r13d
         call    err_u64
-        lea     rsi, [s_nl]
+        mov     r12, [D(D_DETAIL)]
+        test    r12, r12
+        jz      .end
+        lea     rsi, [s_then]
+        call    err_z
+        lea     rsi, [r12+OBJ_DATA]
+        mov     rdx, [r12+OBJ_LEN]
+        mov     edi, 2
+        call    os_write
+.end:   lea     rsi, [s_nl]
         call    err_z
         mov     ebx, EXIT_DEFECT
         jmp     quit
@@ -263,7 +282,9 @@ defect_names: db " index_out_of_bounds", 0
               db " stack_overflow", 0
               db " invalid_argument", 0
               db " assertion_failed", 0
+s_error:      db "error", 0
 s_at:         db " at ", 0
+s_then:       db ": ", 0
 s_colon:      db ":", 0
 s_nl:         db 10, 0
 s_nocpu:      db "this program needs a CPU with SSE4.2", 10, 0
@@ -408,7 +429,10 @@ putc:
 
 newline:
         mov     al, 10
-        jmp     putc
+        call    putc
+        cmp     byte [D(D_EAGER)], 0
+        jne     flush
+        ret
 
 ; flush: sends what waits in the buffer, or ends the process
 flush:

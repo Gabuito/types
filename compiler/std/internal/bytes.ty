@@ -66,6 +66,73 @@ export function textFrom(address: u64): string {
   return text;
 }
 
+// The first byte from start on that is not part of valid UTF-8, or the end.
+export function badByte(text: string, start: usize, end: usize): usize {
+  let at = start;
+  while (at < end) {
+    const c = text[at];
+    if (c < 128) {
+      at++;
+      continue;
+    }
+    const more: usize = c >= 0xc2 && c <= 0xdf ? 1 : c >= 0xe0 && c <= 0xef ? 2 : c >= 0xf0 && c <= 0xf4 ? 3 : 0;
+    if (more === 0 || at + more >= end) {
+      return at;
+    }
+    const second = text[at + 1];
+    const lowest: u8 = c === 0xe0 ? 0xa0 : c === 0xf0 ? 0x90 : 0x80;
+    const highest: u8 = c === 0xed ? 0x9f : c === 0xf4 ? 0x8f : 0xbf;
+    if (second < lowest || second > highest) {
+      return at;
+    }
+    for (let i: usize = 2; i <= more; i++) {
+      if ((text[at + i] & 0xc0) !== 0x80) {
+        return at;
+      }
+    }
+    at += more + 1;
+  }
+  return at;
+}
+
+// The first bytes of a text, up to so many, with U+FFFD in place of each one that is not UTF-8.
+export function repaired(text: string, most: usize): string {
+  const size = Math.min(text.length, most);
+  if (badByte(text, 0, size) === size) {
+    return text.slice(0, size);
+  }
+  const parts: string[] = [];
+  let at: usize = 0;
+  while (at < size) {
+    const bad = badByte(text, at, size);
+    parts.push(text.slice(at, bad));
+    if (bad < size) {
+      parts.push("\xef\xbf\xbd");
+    }
+    at = bad + 1;
+  }
+  return parts.join("");
+}
+
+// The text with \ and a letter or number in place of what would change the line, or the terminal.
+export function oneLine(text: string): string {
+  let start: usize = 0;
+  const parts: string[] = [];
+  for (let i: usize = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c < 32 || c === 127) {
+      parts.push(text.slice(start, i));
+      parts.push(c === 10 ? "\\n" : c === 13 ? "\\r" : c === 9 ? "\\t" : `\\x${"0123456789abcdef".slice(usize(c / 16), usize(c / 16) + 1)}${"0123456789abcdef".slice(usize(c % 16), usize(c % 16) + 1)}`);
+      start = i + 1;
+    }
+  }
+  if (start === 0) {
+    return text;
+  }
+  parts.push(text.slice(start));
+  return parts.join("");
+}
+
 export function hasZero(text: string): boolean {
   return text.includes("\0");
 }
@@ -123,17 +190,31 @@ export function blankFacts(): Facts {
 
 export interface Order {
   program: string;
+  ends: boolean; // all that comes from it ends when it does, or when this one does
+  name: string | null; // what the program receives as its own name, if not the same
   args: readonly string[];
   input: string;
   directory: string | null;
   timeout: u64; // milliseconds
   limit: usize; // of each output
+  more: usize; // that the errors can have, because not all of them are of the program
 }
 
-export interface Ending {
-  code: u64; // or NOTHING, if a signal ended it
-  output: string;
-  errors: string;
+// One that started and was not finished yet.
+export interface Running {
+  order: Order;
+  pipes: u8[];
+  handles: u64[]; // of its process and of what ends it with all that came from it
+  output: Collected;
+  errors: Collected;
+  deadline: u64; // in nanoseconds
+  sent: usize; // how much of the input
+  code: u64;
+  result: u64; // 0, or a failure
+}
+
+export function newRunning(order: Order): Running {
+  return { order, pipes: [], handles: [], output: newCollected(), errors: newCollected(), deadline: 0, sent: 0, code: NOTHING, result: 0 };
 }
 
 const PART: usize = 65536;

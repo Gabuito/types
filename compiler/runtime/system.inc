@@ -157,6 +157,16 @@ text_plain:
         sub     rax, OBJ_DATA
         ret
 
+; #report(kind, text): void, the same, with a text after it. Kind 0 is an error that left a test, and
+; 255 is nothing wrong: a test starts, so what it prints goes out at once, for who will end it if it
+; takes too long.
+report:
+        cmp     qword [rsp+8], 255
+        jne     .said
+        mov     byte [D(D_EAGER)], 1
+        ret
+.said:  mov     [D(D_DETAIL)], rax
+        mov     rax, [rsp+8]
 ; #misuse(kind): void, the defect of this kind, at the last call of std in the program
 misuse:
         mov     rdx, [D(D_SITE)]

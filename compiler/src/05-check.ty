@@ -236,17 +236,21 @@ function checkProgram(ref m: Compiler): void throws Rejected | Limit {
     }
   }
   checkDemands(ref m);
+  if (m.testing) {
+    findStart(ref m);
+  }
+  while ((m.loaded || m.tests.length > 0) && reach(ref m)) {
+  }
   if (m.loaded) {
-    while (reach(ref m)) {
-    }
     library(m, L_MISUSE)!.misuses = true;
+    library(m, L_REPORT)!.misuses = true;
     while (reachMisuse(ref m)) {
     }
   }
   // What the library needs only counts where the program reaches it.
   m.managed = false;
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    if (!f.isAbstract && (!f.library || f.wanted)) {
+    if (!f.isAbstract && isKept(m, f)) {
       m.managed = m.managed || f.managed;
       for (let call: Call | null = f.calls; call !== null; call = call.next) { // the runtime is not in m.functions
         m.managed = m.managed || call.func!.managed;
@@ -280,7 +284,7 @@ function checkBody(ref m: Compiler, ref f: Func): void throws Rejected | Limit {
 function reach(ref m: Compiler): boolean {
   let changed: boolean = false;
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    if (!f.isAbstract && (!f.library || f.wanted)) {
+    if (!f.isAbstract && isKept(m, f)) {
       for (let call: Call | null = f.calls; call !== null; call = call.next) {
         const callee = call.func!;
         if (!callee.wanted) {
@@ -300,7 +304,7 @@ function reachMisuse(ref m: Compiler): boolean {
     if (f.library && f.wanted && !f.misuses) {
       for (let call: Call | null = f.calls; call !== null; call = call.next) {
         const callee = call.func!;
-        if (callee.library && callee.misuses || callee.name === L_MISUSE) {
+        if (callee.misuses) {
           f.misuses = true;
           changed = true;
         }
@@ -319,6 +323,9 @@ function checkMain(ref m: Compiler): void throws Rejected {
     }
   }
   const symbol = globalSymbol(m, W_MAIN);
+  if (symbol === null && !m.needsMain) {
+    return;
+  }
   if (symbol === null || symbol.kind !== SY_FUNCTION) {
     m.silent = isSuspect(m, W_MAIN, 0) || m.modules[0].isPartial || m.modules[0].broken !== 0;
     try reject(ref m, 307, FILE_START, "the program has no function `main`", 0, 0, 0);
@@ -2199,10 +2206,19 @@ function oneArgument(ref m: Compiler, call: Node): Node | null throws Rejected {
   return argument!.first;
 }
 
+// The same name, which in this file can be of something that failed in another one.
+function isSuspectCall(m: Compiler, name: u64, at: u64): boolean {
+  if (isSuspect(m, name, fileOf(at))) {
+    return true;
+  }
+  const token = m.tokens[tokenAt(m, at)];
+  return token.kind === K_NAME && plain(m, token.value) === name && isSuspect(m, token.value, fileOf(at));
+}
+
 function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rejected | Limit {
   settleConversion(ref m, ref call);
   const name: u64 = call.value;
-  if (m.failed && globalSymbol(m, name) === null && isSuspect(m, name, fileOf(call.at))) { // it may not be the predefined one
+  if (m.failed && globalSymbol(m, name) === null && isSuspectCall(m, name, call.at)) { // it may not be the predefined one
     try dismiss(ref m);
   }
   if (name >= W_MAIN) {
@@ -2439,6 +2455,12 @@ function checkUserCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws
   }
   if (name === L_NOTHING) {
     return checkNothing(ref m, ref call, wanted);
+  }
+  if (name === L_RUN) {
+    return try checkRun(ref m, ref call);
+  }
+  if (name === L_THROWN) {
+    return checkThrown(ref m, call, wanted);
   }
   if (name === W_COMPARE && find(m, name) === null) {
     return try checkCompare(ref m, ref call);

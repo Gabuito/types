@@ -56,6 +56,8 @@ field D_CALLER,    0x990, 8            ; rsp when the program last called the ru
 field D_FAULTED,   0x998, 8            ; Windows: 1 after an access that is not valid
 field D_SITE,      0x9a0, 8            ; where the program last called a function of std that can say that
                                        ; it was called in the wrong way: file << 46 | line << 23 | column
+field D_DETAIL,    0x9a8, 8            ; what the defect also says: a string, or 0
+field D_EAGER,     0x9b0, 8            ; 1 = each line that the program writes goes out at once
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
 field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack overflow is reported
 
@@ -191,7 +193,7 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define HOST_ENTRIES  7
 ; the entries of managed.inc
 %define MANAGED_CODE       16
-%define MANAGED_FUNCTIONS  39
+%define MANAGED_FUNCTIONS  40
 
 ; what std keeps a file or connection in, which close_resource reads: two references, and then
 %define RESOURCE_HANDLE    24

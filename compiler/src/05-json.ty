@@ -107,7 +107,7 @@ interface Marks {
   part: usize; // its place among the others
 }
 
-// Writes the body of #read or #write for the type that it was made for, and goes to its start.
+// Writes the body of one of these functions, such as #read, for the type that it was made for, and goes to its start.
 function writeJson(ref m: Compiler, f: Func): void throws Limit {
   const type: u64 = f.arguments!.type;
   const form: u64 = formOf(m, type);
@@ -151,6 +151,14 @@ function copyMarked(ref m: Compiler, first: u64, end: u64, ref marks: Marks): vo
     if (word === V_EACH) {
       const last: u64 = closing(m, token + 1);
       try copyEach(ref m, token + 2, last - 1, ref marks);
+      token = last;
+      continue;
+    }
+    if (word === V_KNOWN) { // (if the field has a form in JSON, if it does not)
+      const last: u64 = closing(m, token + 1);
+      const second: u64 = choiceEnd(m, token + 2);
+      const known: boolean = hasJson(m, marks.inner);
+      try copyMarked(ref m, known ? token + 2 : second + 1, known ? second : last - 1, ref marks);
       token = last;
       continue;
     }
@@ -199,7 +207,8 @@ function copyEach(ref m: Compiler, first: u64, end: u64, ref marks: Marks): void
   const record = typeRecord(m, marks.type);
   marks.part = 0;
   if (record.kind === TR_INTERFACE) {
-    for (let field: Field | null = record.fields; field !== null; field = field.next) {
+    const skipped: boolean = record.limit === LIMITED_ERROR; // the first field of an error is its name
+    for (let field: Field | null = skipped ? record.fields!.next : record.fields; field !== null; field = field.next) {
       marks.field = field;
       marks.name = field.name;
       marks.inner = withoutNull(field.type);

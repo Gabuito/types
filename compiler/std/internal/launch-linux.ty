@@ -1,12 +1,13 @@
-// How std/process runs a program on Linux. launch-windows.ty has the same function.
+// How std/process runs a program on Linux. launch-windows.ty has the same functions: begin,
+// step and finish.
 //
 // Between this process and the program there is another one, the guard, which is a copy of this one
 // that never runs another program. Whatever comes from the program and loses its parent goes to the
 // guard, not to the first process of the system, even if it left the group and the session. So the
 // guard can find and end all of them, and only them, and nothing changes for this process.
 import {
-  addressOf, addressOfText, blankFacts, collect, Collected, DENIED, Ending, failed, IS_FILE, NOT_FOUND, newCollected, NOTHING, Order, OTHER, placeOf, put32,
-  put64, roomOf, textAt, textIn, TIMED_OUT, TOO_LONG, word32, word64, zeros,
+  addressOf, addressOfText, blankFacts, collect, Collected, DENIED, failed, IS_FILE, NOT_FOUND, newRunning, NOTHING, Order, OTHER, placeOf, put32, put64,
+  roomOf, Running, textAt, TIMED_OUT, TOO_LONG, word32, word64, zeros,
 } from "std/internal/bytes";
 import { ask, askPath, closeHandle, listNames, lookAt, openFile, outcome, readFrom, steady, variable } from "std/internal/system";
 
@@ -82,7 +83,7 @@ function argumentsOf(order: Order): Arguments {
   const list = zeros((order.args.length + 2) * 8);
   const texts: string[] = [];
   for (let i: usize = 0; i <= order.args.length; i++) {
-    const text = `${i === 0 ? order.program : order.args[i - 1]}\0`;
+    const text = `${i === 0 ? order.name ?? order.program : order.args[i - 1]}\0`;
     texts.push(text);
     put64(ref list, i * 8, addressOfText(text));
   }
@@ -227,8 +228,8 @@ function endAll(child: u64): void {
   }
 }
 
-function guard(ref pipes: u8[], parent: u64, path: string, args: Arguments, directory: string | null, mask: u8[]): void {
-  #call(CALL_PROCESS_CONTROL, 1, LEAVE, 0, 0, 0, 0); // PR_SET_PDEATHSIG
+function guard(ref pipes: u8[], parent: u64, path: string, args: Arguments, directory: string | null, mask: u8[], ends: boolean): void {
+  #call(CALL_PROCESS_CONTROL, 1, ends ? END_ALL : LEAVE, 0, 0, 0, 0); // PR_SET_PDEATHSIG
   if (#call(CALL_PARENT, 0, 0, 0, 0, 0, 0) !== parent) {
     leave();
   }
@@ -296,81 +297,88 @@ function receiveRest(ref pipes: u8[], which: usize, ref c: Collected, limit: usi
   return true;
 }
 
-// Exchanges bytes with the program until it ends. Returns what it told, or a failure.
-function talk(order: Order, ref pipes: u8[], ref output: Collected, ref errors: Collected, ref ending: Ending): u64 {
-  const input = writeEnd(pipes, 0);
-  const deadline = steady() + order.timeout * 1_000_000;
-  #call(CALL_FILE_CONTROL, input, 4, 0x801, 0, 0, 0); // F_SETFL: writes only what fits
-  let sent: usize = 0;
-  if (order.input === "") {
-    closeEnd(ref pipes, 1);
+// Exchanges bytes with the program, after waiting for so many milliseconds at most if there are
+// none. True if it ended, or if there is no more to do with it: then finish must come.
+export function step(ref r: Running, wait: u64): boolean {
+  if (r.result !== 0) {
+    return true;
   }
+  const input = writeEnd(r.pipes, 0);
   const list = zeros(32);
-  while (true) {
-    const now = steady();
-    if (now >= deadline) {
-      return TIMED_OUT;
-    }
-    for (let i: usize = 0; i < 4; i++) {
-      put32(ref list, i * 8, i === 0 ? writeEnd(pipes, 0) : readEnd(pipes, i));
-      put32(ref list, i * 8 + 4, i === 0 ? 4 : 1); // to write or to read
-    }
-    const ready = ask(CALL_POLL, addressOf(list), 4, Math.min((deadline - now) / 1_000_000 + 1, 0x7fffffff));
-    if (failed(ready)) {
-      return ready;
-    }
-    const events: u64[] = [];
-    for (let i: usize = 0; i < 4; i++) {
-      events.push(word32(list, i * 8 + 4) >> 16);
-    }
-    if (events[0] !== 0) {
-      const count: u64 = #call(CALL_WRITE, input, addressOfText(order.input) + u64(sent), u64(order.input.length - sent), 0, 0, 0);
-      if (failed(outcome(count))) {
-        if (count !== TRY_AGAIN && count !== 0xfffffffffffffffc) { // it does not want to read more
-          closeEnd(ref pipes, 1);
-        }
-      } else {
-        sent += usize(count);
-        if (sent === order.input.length) {
-          closeEnd(ref pipes, 1);
-        }
+  const now = steady();
+  if (now >= r.deadline) {
+    r.result = TIMED_OUT;
+    return true;
+  }
+  for (let i: usize = 0; i < 4; i++) {
+    put32(ref list, i * 8, i === 0 ? input : readEnd(r.pipes, i));
+    put32(ref list, i * 8 + 4, i === 0 ? 4 : 1); // to write or to read
+  }
+  const ready = ask(CALL_POLL, addressOf(list), 4, Math.min((r.deadline - now) / 1_000_000 + 1, Math.min(wait, 0x7fffffff)));
+  if (failed(ready)) {
+    r.result = ready;
+    return true;
+  }
+  const events: u64[] = [];
+  for (let i: usize = 0; i < 4; i++) {
+    events.push(word32(list, i * 8 + 4) >> 16);
+  }
+  if (events[0] !== 0) {
+    const text = r.order.input;
+    const count: u64 = #call(CALL_WRITE, input, addressOfText(text) + u64(r.sent), u64(text.length - r.sent), 0, 0, 0);
+    if (failed(outcome(count))) {
+      if (count !== TRY_AGAIN && count !== 0xfffffffffffffffc) { // it does not want to read more
+        closeEnd(ref r.pipes, 1);
       }
-    }
-    if ((events[1] !== 0 && !receive(ref pipes, 1, ref output, order.limit, NOTHING))
-      || (events[2] !== 0 && !receive(ref pipes, 2, ref errors, order.limit, NOTHING))) {
-      return TOO_LONG;
-    }
-    if (events[3] !== 0) {
-      const message = zeros(16);
-      if (readFrom(readEnd(pipes, 3), addressOf(message), 16) !== 16) {
-        return OTHER; // someone ended the guard
+    } else {
+      r.sent += usize(count);
+      if (r.sent === text.length) {
+        closeEnd(ref r.pipes, 1);
       }
-      const value = word64(message, 8);
-      if (word64(message, 0) === NOT_STARTED) {
-        return value;
-      }
-      if (!receiveRest(ref pipes, 1, ref output, order.limit) || !receiveRest(ref pipes, 2, ref errors, order.limit)) {
-        return TOO_LONG;
-      }
-      ending.code = (value & 127) === 0 ? value >> 8 & 255 : NOTHING;
-      return 0;
     }
   }
+  const limit = r.order.limit;
+  if ((events[1] !== 0 && !receive(ref r.pipes, 1, ref r.output, limit, NOTHING))
+    || (events[2] !== 0 && !receive(ref r.pipes, 2, ref r.errors, limit + r.order.more, NOTHING))) {
+    r.result = TOO_LONG;
+    return true;
+  }
+  if (events[3] === 0) {
+    return false;
+  }
+  const message = zeros(16);
+  if (readFrom(readEnd(r.pipes, 3), addressOf(message), 16) !== 16) {
+    r.result = OTHER; // someone ended the guard
+    return true;
+  }
+  const value = word64(message, 8);
+  if (word64(message, 0) === NOT_STARTED) {
+    r.result = value;
+  } else if (!receiveRest(ref r.pipes, 1, ref r.output, limit) || !receiveRest(ref r.pipes, 2, ref r.errors, limit + r.order.more)) {
+    r.result = TOO_LONG;
+  } else {
+    r.code = (value & 127) === 0 ? value >> 8 & 255 : NOTHING;
+  }
+  return true;
 }
 
-export function launch(order: Order, ref ending: Ending): u64 {
+// Starts a program. If it fails, that is in the result.
+export function begin(order: Order): Running {
+  const running = newRunning(order);
   const failure: u64[] = [0];
   const path = find(order.program, ref failure);
   if (path === "") {
-    return failure[0];
+    running.result = failure[0];
+    return running;
   }
   const args = argumentsOf(order);
   const pipes = zeros(32).fill(255);
+  running.pipes = pipes;
   for (let i: usize = 0; i < 4; i++) {
     const result = ask(CALL_PIPE, addressOf(pipes) + u64(i * 8), NOT_INHERITED, 0);
     if (failed(result)) {
-      closeAll(ref pipes);
-      return result;
+      running.result = result;
+      return running;
     }
   }
   const self: u64 = #call(CALL_PROCESS, 0, 0, 0, 0, 0, 0);
@@ -378,29 +386,39 @@ export function launch(order: Order, ref ending: Ending): u64 {
   const mask = zeros(8);
   // The guard starts with all the signals blocked, or else the first one would end it.
   if (failed(outcome(#call(CALL_SIGNAL_MASK, 2, addressOf(all), addressOf(mask), 8, 0, 0)))) {
-    closeAll(ref pipes);
-    return OTHER;
+    running.result = OTHER;
+    return running;
   }
   const helper: u64 = #call(CALL_FORK, 0, 0, 0, 0, 0, 0);
   if (helper === 0) {
-    guard(ref pipes, self, path, args, order.directory, mask);
+    guard(ref pipes, self, path, args, order.directory, mask, order.ends);
   }
   #call(CALL_SIGNAL_MASK, 2, addressOf(mask), 0, 8, 0, 0);
   if (failed(outcome(helper))) {
-    closeAll(ref pipes);
-    return OTHER;
+    running.result = OTHER;
+    return running;
   }
+  running.handles.push(helper);
   const theirs: usize[] = [0, 3, 5, 7]; // the ends of the program
   for (const place of theirs) {
     closeEnd(ref pipes, place);
   }
-  const output = newCollected();
-  const errors = newCollected();
-  const result = talk(order, ref pipes, ref output, ref errors, ref ending);
-  ask(CALL_KILL, helper, result === TIMED_OUT || result === TOO_LONG || result === OTHER ? END_ALL : LEAVE, 0);
-  ask(CALL_WAIT, helper, 0, 0);
-  closeAll(ref pipes);
-  ending.output = textIn(output);
-  ending.errors = textIn(errors);
-  return result;
+  running.deadline = steady() + order.timeout * 1_000_000;
+  #call(CALL_FILE_CONTROL, writeEnd(pipes, 0), 4, 0x801, 0, 0, 0); // F_SETFL: writes only what fits
+  if (order.input === "") {
+    closeEnd(ref pipes, 1); // before another one starts, whose guard would keep it open
+  }
+  return running;
+}
+
+// Ends what is left of the program, if it did not end by itself.
+export function finish(ref r: Running): void {
+  const result = r.result;
+  for (const helper of r.handles) {
+    ask(CALL_KILL, helper, r.order.ends || result === TIMED_OUT || result === TOO_LONG || result === OTHER ? END_ALL : LEAVE, 0);
+    ask(CALL_WAIT, helper, 0, 0);
+  }
+  if (r.pipes.length !== 0) {
+    closeAll(ref r.pipes);
+  }
 }

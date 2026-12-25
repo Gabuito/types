@@ -40,6 +40,32 @@ function loadProgram(path: string, edited: Map<string, string>, windows: boolean
   return loading;
 }
 
+// The same for the files that a command names, each one once, whose tests are to run.
+function loadSeveral(paths: string[], windows: boolean): Loading throws ReadFailed | Limit uses fs.read {
+  const edited = new Map<string, string>();
+  const loading = blankLoading(null, edited, windows);
+  for (const path of paths) {
+    loading.unread = path; // if it fails, this is the one
+    const source = try readProgram(path);
+    const place = realPath(path);
+    if (loading.files.every((file) => file.place !== place)) {
+      loading.files.push({ path, place, source, links: [], isStandard: false });
+    }
+  }
+  loading.unread = null;
+  loading.base = parentOf(loading.files[0].place);
+  try follow(ref loading, 0);
+  return loading;
+}
+
+// Adds what runs the tests, with the options of the command, which are a module too.
+function loadRunner(ref loading: Loading, options: string): void throws ReadFailed | Limit uses fs.read {
+  const first: usize = loading.files.length;
+  loading.files.push({ path: "std/internal/options", place: MISSING, source: options, links: [], isStandard: true });
+  standardLink(ref loading, "std/internal/test", true);
+  try follow(ref loading, first);
+}
+
 // The same for a project, whose main file is at this place.
 function loadMain(ref loading: Loading, place: string): void throws ReadFailed | Limit uses fs.read {
   try addFile(ref loading, place);
@@ -262,13 +288,16 @@ function standardLink(ref loading: Loading, text: string, inside: boolean): Link
   const isForSystem: boolean = text === "std/internal/system" || text === "std/internal/launch";
   const path = isForSystem ? `${text}-${loading.windows ? "windows" : "linux"}` : text;
   const which: usize | null = standardNames().indexOf(path);
-  if (which === null || (!inside && path.startsWith("std/internal/"))) {
+  if (!inside && path.startsWith("std/internal/")) {
     return broken(text, LINK_STD, null);
   }
   for (let i: usize = 0; i < loading.files.length; i++) {
     if (loading.files[i].isStandard && loading.files[i].path === path) {
       return { text, module: u64(i), reason: LINK_FOUND, fix: null, review: false };
     }
+  }
+  if (which === null) {
+    return broken(text, LINK_STD, null);
   }
   loading.files.push({ path, place: MISSING, source: standardTexts()[which], links: [], isStandard: true });
   return { text, module: u64(loading.files.length) - 1, reason: LINK_FOUND, fix: null, review: false };

@@ -10,6 +10,7 @@ import { compiler, root, wine, workFolder } from "./system.ts";
 // A chamada, os efeitos e o que o programa responde: "" é terminar sem escrever nada.
 type Call = [call: string, uses: string, answer?: string];
 const misused = "D0008 invalid_argument";
+const failed = "D0009 assertion_failed";
 const calls: Record<string, Call[]> = {
   "env.environment": [[`environment("NADA")`, "os.env"]],
   "fs.openRead": [[`const f = try openRead("nada"); free(f)`, "fs.read"], [`const f = try openRead("a.txt"); try f.read(0)`, "fs.read", misused], [`const f = try openRead("a.txt"); try f.readLine()`, "fs.read"]],
@@ -37,13 +38,17 @@ const calls: Record<string, Call[]> = {
   "random.randomBytes": [[`randomBytes(3)`, "random.read"]],
   "random.randomBelow": [[`randomBelow(9)`, "random.read"], [`randomBelow(0)`, "random.read", misused]],
   "random.seededRandom": [[`seededRandom(1)`, ""]],
+  "test.assert": [[`assert(true)`, ""], [`assert(false)`, "", failed]],
+  "test.fail": [[`fail("x")`, "", failed]],
+  "test.assertEqual": [[`assertEqual("a", "a")`, ""], [`assertEqual("a", "b")`, "", failed]],
+  "test.testDirectory": [[`try testDirectory()`, "fs.write", misused]],
   "time.now": [[`now()`, "time.read"]],
   "time.elapsed": [[`elapsed()`, "time.read"]],
   "time.sleep": [[`sleep(1)`, "time.sleep"]],
   "time.formatTime": [[`formatTime(0)`, ""]],
   "time.parseTime": [[`parseTime("x")`, ""]],
 };
-const errors: Record<string, string> = { fs: "FileFailed", json: "InvalidJson", "json.stringifyJson": "JsonFailed", process: "ProcessFailed" };
+const errors: Record<string, string> = { fs: "FileFailed", json: "InvalidJson", "json.stringifyJson": "JsonFailed", process: "ProcessFailed", test: "FileFailed" };
 
 const folder = workFolder("alone");
 let checks = 0;

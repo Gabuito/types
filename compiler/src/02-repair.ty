@@ -845,7 +845,7 @@ function mendHeader(ref m: Compiler, f: Func, names: Piece[], effects: boolean):
   if (f.kind !== 0 || names.length === 0) {
     return;
   }
-  const end: u64 = f.isRaw ? f.token - 1 : f.token; // the { of the body
+  const end: u64 = f.test !== 0 ? f.after : f.isRaw ? f.token - 1 : f.token; // the { of the body, or the ; of a test
   let before: u64 = end;
   if (!effects && f.hasUses) {
     before = f.last;
@@ -853,7 +853,7 @@ function mendHeader(ref m: Compiler, f: Func, names: Piece[], effects: boolean):
       before += 1;
     }
   }
-  const has: boolean = effects ? f.hasUses : f.hasThrows;
+  const has: boolean = effects ? f.test !== 0 ? f.listsUses : f.hasUses : f.hasThrows;
   const joins: string = effects ? ", " : " | ";
   const pieces: Piece[] = names.map((one, i) => piece(`${i > 0 || has ? joins : effects ? " uses " : " throws "}${one.text}`, one.name));
   const grouped: u64 = !f.hasThrows && !f.hasUses && !f.isRaw ? resultInside(m, f) : 0;

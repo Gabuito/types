@@ -1,7 +1,8 @@
-// How std/process runs a program on Windows. launch-linux.ty has the same function.
+// How std/process runs a program on Windows. launch-linux.ty has the same functions: begin,
+// step and finish.
 import {
-  addressOf, addressOfText, blankFacts, collect, Collected, DENIED, Ending, failed, INVALID_PATH, IS_FILE, newCollected, NOT_FOUND,
-  NOTHING, Order, OTHER, placeOf, put32, put64, roomOf, textIn, TIMED_OUT, TOO_LONG, word32, word64, zeros,
+  addressOf, addressOfText, blankFacts, collect, Collected, DENIED, failed, INVALID_PATH, IS_FILE, newRunning, NOT_FOUND,
+  Order, OTHER, placeOf, put32, put64, roomOf, Running, TIMED_OUT, TOO_LONG, word32, word64, zeros,
 } from "std/internal/bytes";
 import { closeHandle, failure, lookAt, pause, readFrom, steady, variable, wideOf } from "std/internal/system";
 
@@ -174,32 +175,41 @@ function send(ref pipes: u8[], input: string, sent: usize, ref some: boolean[]):
   return place;
 }
 
-function talk(order: Order, process: u64, ref pipes: u8[], ref output: Collected, ref errors: Collected, ref ending: Ending): u64 {
-  const deadline = steady() + order.timeout * 1_000_000;
-  const mode = zeros(4);
-  put32(ref mode, 0, 1); // PIPE_NOWAIT
-  #call(#imported(SET_PIPE), word64(pipes, 8), addressOf(mode), 0, 0, 0, 0);
-  let sent: usize = 0;
-  let wait: u64 = 0;
+// Exchanges bytes with the program, after waiting for so many milliseconds at most if there are
+// none. True if it ended, or if there is no more to do with it: then finish must come.
+export function step(ref r: Running, wait: u64): boolean {
+  if (r.result !== 0) {
+    return true;
+  }
+  const process = r.handles[0];
+  const now = steady();
+  if (now >= r.deadline) {
+    r.result = TIMED_OUT;
+    return true;
+  }
+  // The pipes cannot be waited for, only looked at.
+  const some: boolean[] = [false];
+  let left = Math.min(wait, (r.deadline - now) / 1_000_000 + 1);
+  let pause: u64 = 0;
   while (true) {
     // What the program wrote before it ended is already in the pipes when this says that it ended.
-    const hasEnded: boolean = (#call(#imported(WAIT), process, wait, 0, 0, 0, 0) & 0xffffffff) === 0;
-    const some: boolean[] = [false];
-    sent = send(ref pipes, order.input, sent, ref some);
-    if (!receive(ref pipes, 2, ref output, order.limit, ref some) || !receive(ref pipes, 4, ref errors, order.limit, ref some)) {
-      return TOO_LONG;
+    const hasEnded: boolean = (#call(#imported(WAIT), process, pause, 0, 0, 0, 0) & 0xffffffff) === 0;
+    r.sent = send(ref r.pipes, r.order.input, r.sent, ref some);
+    if (!receive(ref r.pipes, 2, ref r.output, r.order.limit, ref some) || !receive(ref r.pipes, 4, ref r.errors, r.order.limit + r.order.more, ref some)) {
+      r.result = TOO_LONG;
+      return true;
     }
     if (hasEnded) {
       const code = zeros(8);
       #call(#imported(GET_CODE), process, addressOf(code), 0, 0, 0, 0);
-      ending.code = word32(code, 0);
-      return 0;
+      r.code = word32(code, 0);
+      return true;
     }
-    const now = steady();
-    if (now >= deadline) {
-      return TIMED_OUT;
+    if (some[0] || left === 0) {
+      return false;
     }
-    wait = some[0] ? 0 : Math.min(wait + 1, Math.min(10, (deadline - now) / 1_000_000 + 1));
+    pause = Math.min(pause + 1, Math.min(10, left));
+    left -= pause;
   }
 }
 
@@ -236,25 +246,30 @@ function create(path: u8[], line: u8[], folder: u8[] | null, pipes: u8[], ref ma
   return (result & 0xffffffff) === 0 ? refusal() : 0;
 }
 
-export function launch(order: Order, ref ending: Ending): u64 {
+// Starts a program. If it fails, that is in the result.
+export function begin(order: Order): Running {
+  const running = newRunning(order);
   const reason: u64[] = [0];
-  const words: string[] = [quoted(order.program)];
+  const words: string[] = [quoted(order.name ?? order.program)];
   for (const arg of order.args) {
     words.push(quoted(arg));
   }
   const line = wideOf(words.join(" "));
   const folder = wideOf(order.directory ?? "");
   if (line === null || folder === null || wideOf(order.program) === null || line.length / 2 > LONGEST) {
-    return INVALID_PATH;
+    running.result = INVALID_PATH;
+    return running;
   }
   const path = wideOf(find(order.program, ref reason));
   if (path === null || path.length === 2) {
-    return reason[0];
+    running.result = reason[0];
+    return running;
   }
   const security = zeros(24); // SECURITY_ATTRIBUTES: handles that can be inherited
   put32(ref security, 0, 24);
   put32(ref security, 16, 1);
   const pipes = zeros(48);
+  running.pipes = pipes;
   const made = zeros(24); // PROCESS_INFORMATION
   let result: u64 = 0;
   for (let i: usize = 0; i < 3 && result === 0; i++) {
@@ -269,30 +284,43 @@ export function launch(order: Order, ref ending: Ending): u64 {
   for (const place of theirs) {
     closeEnd(ref pipes, place);
   }
-  const output = newCollected();
-  const errors = newCollected();
-  if (result === 0) {
-    const process = word64(made, 0);
-    // All that comes from it is in the same job, even if it changes the console or the group.
-    const joined: u64 = #call(#imported(JOIN_JOB), job, process, 0, 0, 0, 0) & 0xffffffff;
-    if (joined === 0) {
-      #call(#imported(END), process, 1, 0, 0, 0, 0);
-    } else {
-      #call(#imported(RESUME), word64(made, 8), 0, 0, 0, 0, 0);
-    }
-    result = joined === 0 ? OTHER : talk(order, process, ref pipes, ref output, ref errors, ref ending);
-    if (result !== 0) {
-      #call(#imported(END_JOB), job, 1, 0, 0, 0, 0);
-      #call(#imported(WAIT), process, 0xffffffff, 0, 0, 0, 0);
-    }
-    closeHandle(word64(made, 8));
-    closeHandle(process);
+  if (result !== 0) {
+    closeHandle(job);
+    running.result = result;
+    return running;
   }
-  closeHandle(job);
-  for (let i: usize = 0; i < 6; i++) {
-    closeEnd(ref pipes, i);
+  const process = word64(made, 0);
+  running.handles = [process, job];
+  // All that comes from it is in the same job, even if it changes the console or the group.
+  const joined: u64 = #call(#imported(JOIN_JOB), job, process, 0, 0, 0, 0) & 0xffffffff;
+  if (joined === 0) {
+    #call(#imported(END), process, 1, 0, 0, 0, 0);
+    running.result = OTHER;
+  } else {
+    #call(#imported(RESUME), word64(made, 8), 0, 0, 0, 0, 0);
   }
-  ending.output = textIn(output);
-  ending.errors = textIn(errors);
-  return result;
+  closeHandle(word64(made, 8));
+  running.deadline = steady() + order.timeout * 1_000_000;
+  const mode = zeros(4);
+  put32(ref mode, 0, 1); // PIPE_NOWAIT
+  #call(#imported(SET_PIPE), word64(pipes, 8), addressOf(mode), 0, 0, 0, 0);
+  if (order.input === "") {
+    closeEnd(ref pipes, 1);
+  }
+  return running;
+}
+
+// Ends what is left of the program, if it did not end by itself.
+export function finish(ref r: Running): void {
+  if (r.handles.length !== 0) {
+    if (r.result !== 0 || r.order.ends) {
+      #call(#imported(END_JOB), r.handles[1], 1, 0, 0, 0, 0);
+      #call(#imported(WAIT), r.handles[0], 0xffffffff, 0, 0, 0, 0);
+    }
+    closeHandle(r.handles[0]);
+    closeHandle(r.handles[1]);
+  }
+  for (let i: usize = 0; i < r.pipes.length / 8; i++) {
+    closeEnd(ref r.pipes, i);
+  }
 }

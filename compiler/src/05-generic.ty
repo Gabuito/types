@@ -373,8 +373,11 @@ function readInstance(ref m: Compiler, ref f: Func): void throws Rejected | Limi
   m.parsing = f;
   m.locals = null;
   try showParameters(ref m, f);
-  if (plain(m, f.name) === V_READ || plain(m, f.name) === V_WRITE) {
+  const made: u64 = f.library ? plain(m, f.name) : 0;
+  if (made === V_READ || made === V_WRITE || made === V_DESCRIBE || made === V_MATCHES) {
     try writeJson(ref m, f);
+  } else if (made === V_ALL || made === V_ATTEMPT || made === V_TELL) {
+    try writeAll(ref m, f);
   }
   m.depth = 0;
   const library: boolean = m.inLibrary;

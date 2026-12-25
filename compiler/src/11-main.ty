@@ -627,6 +627,27 @@ interface Correction {
   readonly note: string; // what else has to change, or ""
 }
 
+// The // after this position, on the same line, can be a / that was written twice: what follows it
+// has a ;, or is no sentence, which has two words with only spaces between them.
+function dividesAfter(s: ref readonly u8[], from: u64): boolean {
+  const end: u64 = u64(s.length);
+  let pos: u64 = from;
+  while (pos < end && (s[pos] === 32 || s[pos] === 9)) {
+    pos++;
+  }
+  if (pos + 1 >= end || s[pos] !== 47 || s[pos + 1] !== 47) {
+    return false;
+  }
+  let words: boolean = false;
+  for (pos += 2; pos + 1 < end && s[pos] !== 10; pos++) {
+    if (s[pos] === 59) {
+      return true;
+    }
+    words = words || (s[pos] === 32 && s[pos - 1] !== 32 && continuesName(s[pos - 1]) && startsName(s[pos + 1]));
+  }
+  return !words;
+}
+
 // The correction of the error of the program, if it has one.
 function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
   const repair: u64 = m.repair;
@@ -668,6 +689,9 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
     }
     insert = texts.join("");
     at = mended.after === 0 ? at : endOf(m, s, mended.after);
+    if (mended.after !== 0 && dividesAfter(s, m.tokens[mended.after].pos + m.tokens[mended.after].len)) {
+      review = true;
+    }
   } else if (repair === REPAIR_EXPORT) {
     insert = "export ";
     review = true;

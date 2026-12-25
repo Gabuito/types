@@ -325,6 +325,10 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       const wrong = found.errors.find((one) => one.endsWith("T0102"));
       const later = wrong ? text.split("\n").slice(place(wrong)[0]).join("\n") : "";
       if (/T0102 syntax_error: found `\{`/.test(found.text) && [...later.matchAll(/^(?:const|function|interface|class|type) (\w+)/gm)].some((m) => new RegExp(`\\b${m[1]}\\b`).test(instruction))) {
+        // Sem a chave a mais, o erro tem de aparecer.
+        writeFileSync(file, text, "latin1");
+        const alone = await check(compiler, file);
+        if (!alone.errors.includes(first.errors[0]!)) return fail(title, text, `falta, mesmo sem a chave a mais, ${first.text}obtido ${alone.text}`);
         totals["escondidos por outro erro"]++;
         continue;
       }

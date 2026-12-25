@@ -5,21 +5,21 @@ A Types é distribuída sob a [Apache License 2.0 com a exceção do LLVM](LICEN
 | Onde | O que é | Origem | Licença |
 | --- | --- | --- | --- |
 | `#textFloat` e `#roundToOdd`, em [numbers.ty](compiler/lib/numbers.ty) | Os dígitos mais curtos de um `f64`, pelo algoritmo Schubfach, de Raffaello Giulietti | [Drachennest](https://github.com/abolz/Drachennest), `src/schubfach_64.cc`. Copyright 2020 Alexander Bolz | Boost Software License 1.0 |
-| `#closest`, em [numbers.ty](compiler/lib/numbers.ty) | A leitura de um `f64`, pelo algoritmo de Michael Eisel e Daniel Lemire | [Wuffs](https://github.com/google/wuffs), `internal/cgen/base/floatconv-submodule-code.c`. Copyright 2020 The Wuffs Authors | Apache License 2.0, uma das duas que o projeto oferece |
 | `vectors`, em [hash.c](compiler/test/hash.c) | Os 64 resultados que conferem a função de hash. Só nos testes | [SipHash](https://github.com/veorq/SipHash), `vectors.h`, de Jean-Philippe Aumasson e Daniel J. Bernstein | CC0 1.0, uma das três que o projeto oferece |
 | [json-suite.json](compiler/test/json-suite.json) | Os 318 textos que conferem o leitor de JSON. Só nos testes | [JSONTestSuite](https://github.com/nst/JSONTestSuite), `test_parsing`. Copyright 2016 Nicolas Seriot | MIT |
 
-As duas primeiras foram reescritas em Types, com mudanças. A função de hash em [hash.inc](compiler/runtime/hash.inc) segue o algoritmo publicado, em Assembly próprio.
+A primeira foi reescrita em Types, com mudanças. A função de hash em [hash.inc](compiler/runtime/hash.inc) segue o algoritmo publicado, em Assembly próprio. A leitura de um `f64`, `#nearest`, segue o algoritmo de Daniel Lemire, ["Number parsing at a gigabyte per second"](https://arxiv.org/abs/2101.11408), em código próprio, escrito a partir de uma descrição em palavras, sem consultar outra implementação.
+
+Até a 0.2.x, a leitura de um `f64` era adaptada do [Wuffs](https://github.com/google/wuffs), Copyright 2020 The Wuffs Authors, sob a Apache License 2.0. Um programa compilado por essas versões segue o `THIRD-PARTY.md` delas.
 
 ## Nos programas que você compila
 
-Um programa compilado leva só as partes que usa. **Só um caso exige um aviso:** o programa que lê `f64` de um texto.
+**Nenhum programa compilado exige um aviso.** Ele leva só as partes que usa:
 
-- **Se o programa lê `f64` de um texto,** com `parse<f64>`, ele contém a parte do Wuffs. A Apache License 2.0 exige que uma cópia dela vá junto com o executável, e a exceção da Types não vale para o código do Wuffs. O modo mais simples é incluir os arquivos `LICENSE` e `THIRD-PARTY.md` deste repositório.
-- **Se o programa só escreve `f64`,** ele contém a parte do Drachennest. A licença Boost dispensa o aviso em executáveis.
+- **Se o programa escreve `f64`,** ele contém a parte do Drachennest. A licença Boost dispensa o aviso em executáveis.
 - **O runtime e a biblioteca da Types,** que vão em todo programa, não exigem nada: a exceção dispensa a cópia da licença e os avisos quando essas partes entram em um executável por meio da compilação.
 
-Repassar o próprio `types` é outra coisa: ele contém as duas partes, a do Drachennest também em forma de texto, e vai sempre com os dois arquivos.
+Repassar o próprio `types` é outra coisa: ele contém a parte do Drachennest também em forma de texto, e vai sempre com os arquivos `LICENSE` e `THIRD-PARTY.md`.
 
 ## Ferramentas
 

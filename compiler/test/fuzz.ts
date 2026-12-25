@@ -643,9 +643,16 @@ class Printer {
       if ("name" in arg) this.put(arg.name);
       else if (!("k" in arg)) this.quote(arg.text);
       else if (arg.k === "alloc" || arg.k === "make") this.create(arg);
+      else if (i + 1 < args.length && this.seemsGeneric(arg)) this.inner(arg, 14);
       else this.expr(arg);
     });
     this.put(")");
+  }
+  // Antes de outro argumento, a < b, c > (d) seria a chamada a<b, c>(d), que a linguagem recusa.
+  seemsGeneric(e: Expr): boolean {
+    if (e.k === "choose") return this.seemsGeneric(e.c);
+    if (e.k !== "binary" && e.k !== "logic") return false;
+    return e.op === "<" && e.b.k === "local" ? true : this.seemsGeneric(e.b);
   }
   create(c: Create) {
     if (c.k === "make") {

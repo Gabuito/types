@@ -891,7 +891,10 @@ class Generator {
     const type = this.chance(35) ? STRING : this.chance(75) ? int(this.pick(ints)) : F64;
     const op = this.pick(["===", "!==", "<", "<=", ">", ">="]);
     const [a, b] = [this.expr(type, depth - 1, false), this.expr(type, depth - 1, false)];
-    return { ty: `${a.ty} ${op} ${b.ty}`, js: `(${a.js} ${op} ${b.js})`, fails: join2(a, b) };
+    // Antes de outro argumento, a < b, c > (d) seria a chamada a<b, c>(d), que a linguagem recusa.
+    const isType = op === "<" && /^("(\\.|[^"\\])*"|[\w.]+)$/.test(b.ty);
+    const ty = `${a.ty} ${op} ${b.ty}`;
+    return { ty: isType ? `(${ty})` : ty, js: `(${a.js} ${op} ${b.js})`, fails: join2(a, b) };
   }
   string(depth: number): Expr {
     const roll = this.below(100);

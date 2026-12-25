@@ -335,7 +335,7 @@ export function main(): void { }
   expect("signatures de quem devolve uma função, copiada", [command("run", returns), (command("signatures", returns)[1] as string).split("\n")[0]], [[0, "x\n"], `${returns}:1:1: ${copy}`]);
   // As funções internas do runtime só existem com --internal, que `run` não aceita.
   const inner = join(folder, "inner.ty");
-  const names = readFileSync(join(root, "compiler/src/defs.ty"), "utf8").match(/^export const WORDS: .*$/m)![0].match(/#\w+/g)!;
+  const names = readFileSync(join(root, "compiler/src/defs.ty"), "utf8").match(/^export const WORDS: string =\s+".*$/m)![0].match(/#\w+/g)!;
   expect("há funções internas a conferir", names.includes("#windows"), true);
   for (const name of names) {
     writeFileSync(inner, `export function main(): void { ${name}(); }\n`);

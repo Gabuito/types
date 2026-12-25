@@ -1,0 +1,321 @@
+import { isInteger, isUnsigned, largest } from "./check.ty";
+import { isLinear, isLiterals, isManaged, isNullable, isUnknown, kindOf, typeRecord, withoutNull } from "./compound.ty";
+import { KEYWORD, KW_FALSE, KW_TRUE, K_INT, K_NAME, K_STRING, LAST_WORD, LIMITED_ERROR, LIMITED_JSON, L_MAP, MAX_NAMES, P_COMMA, P_LPAREN, P_RPAREN, TR_ARRAY, TR_COLLECTION, TR_INTERFACE, TR_LITERALS, TR_PARAMETER, TR_UNION, TY_BOOLEAN, TY_EXIT, TY_F64, TY_STRING, TY_VOID, V_ANY, V_BOOLEAN, V_CAME, V_CHOOSE, V_CONVERT, V_DECLARED, V_EACH, V_ELEMENT, V_FIELD, V_FIRST, V_FLOAT, V_HIGHEST, V_KNOWN, V_LIST, V_LITERALS, V_OBJECT, V_REQUIRED, V_SIGNED, V_SIZE, V_STRING, V_TAG, V_TAG_TEXT, V_TEXT, V_TYPE, V_UNION, V_UNSIGNED, V_VARIABLE, W_JSON_VALUE } from "./defs.ty";
+import { from } from "./flow.ty";
+import { start } from "./main.ty";
+import { LIMIT_NAMES, Limit, Rejected, limit, reject } from "./memory.ty";
+import { wordAt } from "./modules.ty";
+import { isBroken } from "./recover.ty";
+import { Case, Compiler, Field, Func, Token, TypeList, TypeRecord, blankName, blankToken, blankTypeRecord } from "./shapes.ty";
+import { bindName, closing, resourceNamed } from "./types.ty";
+
+// ---------------------------------------------------------------- types with a form in JSON
+
+// A value that a type has inside, on the way to one that has no form in JSON.
+export interface Inside {
+  readonly field: u64; // name, or 0 for the elements of an array or map
+  readonly before: Inside | null;
+}
+
+// The way from the type to a part of it that has no form in JSON, from the end, or null if every
+// part has one. The types in seen are fine, or being looked at.
+function withoutJson(m: Compiler, type: u64, way: Inside, ref seen: Set<u64>): Inside | null {
+  if (isLinear(type) || type === TY_VOID || type === TY_EXIT) {
+    return way;
+  }
+  if (!isManaged(type) || isUnknown(m, withoutNull(type)) || isBroken(m, withoutNull(type))) {
+    return null;
+  }
+  const inner: u64 = withoutNull(type);
+  if (isJsonValue(m, inner)) {
+    return isNullable(type) ? way : null;
+  }
+  if (inner === TY_STRING || isLiterals(m, inner) || seen.has(inner)) {
+    return null;
+  }
+  seen.add(inner);
+  const record = typeRecord(m, inner);
+  const kind: u64 = record.kind;
+  if (kind === TR_ARRAY) {
+    return withoutJson(m, record.element, { field: 0, before: way }, ref seen);
+  }
+  if (kind === TR_COLLECTION) {
+    return record.element !== TY_STRING || record.values === 0 ? way : withoutJson(m, record.values, { field: 0, before: way }, ref seen);
+  }
+  if (kind === TR_INTERFACE) {
+    if (resourceNamed(m, record.name) !== 0) {
+      return way;
+    }
+    for (let field: Field | null = record.fields; field !== null; field = field.next) {
+      const found = withoutJson(m, field.type, { field: field.name, before: way }, ref seen);
+      if (found !== null) {
+        return found;
+      }
+    }
+    return null;
+  }
+  if (kind === TR_UNION) {
+    for (let entry: Case | null = record.cases; entry !== null; entry = entry.next) {
+      const found = withoutJson(m, entry.type, way, ref seen);
+      if (found !== null) {
+        return found;
+      }
+    }
+    return null;
+  }
+  return kind === TR_PARAMETER && (record.limit === LIMITED_JSON || inner === m.hole) ? null : way;
+}
+
+// The union of std/json that stands for any JSON, or one of its cases: a variable of this type that is
+// known to have a number is still written as that number.
+function isJsonValue(m: Compiler, type: u64): boolean {
+  if (isLinear(type)) {
+    return false;
+  }
+  if (kindOf(m, type) === TR_INTERFACE) {
+    for (let link: TypeList | null = typeRecord(m, type).unions; link !== null; link = link.next) {
+      if (isJsonValue(m, link.type)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (kindOf(m, type) !== TR_UNION) {
+    return false;
+  }
+  const name: u64 = typeRecord(m, type).name;
+  return name !== 0 && m.names[name].base === W_JSON_VALUE && m.modules[m.names[name].module].isStandard;
+}
+
+export function hasJson(m: Compiler, type: u64): boolean {
+  const seen = new Set<u64>();
+  return withoutJson(m, type, { field: 0, before: null }, ref seen) === null;
+}
+
+// The message for a type that has no form in JSON.
+export function rejectJson(ref m: Compiler, type: u64, at: u64): void throws Rejected {
+  const seen = new Set<u64>();
+  let part: Inside | null = withoutJson(m, type, { field: 0, before: null }, ref seen);
+  const names: u64[] = [];
+  while (part !== null && part.before !== null) {
+    names.push(part.field);
+    part = part.before;
+  }
+  names.reverse();
+  m.path = names;
+  try reject(ref m, 319, at, names.length === 0 ? "%1t does not meet the limit `Json`: it has no form in JSON"
+    : "%1t does not meet the limit `Json`: %2j has no form in JSON", type, 0, 0);
+}
+
+// ---------------------------------------------------------------- the functions made for each type
+
+// What the marks in a part of #read or #write stand for.
+export interface Marks {
+  readonly type: u64; // the type that the function is made for
+  field: Field | null; // the part of the type where the function is
+  name: u64; // of the field, case or text
+  inner: u64; // its type, without null
+  part: usize; // its place among the others
+}
+
+// Writes the body of one of these functions, such as #read, for the type that it was made for, and goes to its start.
+export function writeJson(ref m: Compiler, f: Func): void throws Limit {
+  const type: u64 = f.arguments!.type;
+  const form: u64 = formOf(m, type);
+  let token: u64 = f.template!.token + 1;
+  while (wordAt(m, token) !== form) {
+    token = closing(m, token + 1);
+  }
+  const start: u64 = u64(m.tokens.length);
+  const marks: Marks = { type, field: null, name: 0, inner: 0, part: 0 };
+  try copyMarked(ref m, token + 1, closing(m, token + 1), ref marks);
+  m.tokens.push(blankToken()); // so that looking ahead always ends
+  m.token = start;
+}
+
+// The part of the function for the types with this form.
+function formOf(m: Compiler, type: u64): u64 {
+  if (type === TY_F64) {
+    return V_FLOAT;
+  }
+  if (type === TY_BOOLEAN) {
+    return V_BOOLEAN;
+  }
+  if (type === TY_STRING) {
+    return V_STRING;
+  }
+  if (isInteger(type)) {
+    return isUnsigned(type) ? V_UNSIGNED : V_SIGNED;
+  }
+  if (isJsonValue(m, type)) {
+    return V_ANY;
+  }
+  const kind: u64 = kindOf(m, type);
+  return kind === TR_ARRAY ? V_LIST : kind === TR_COLLECTION ? L_MAP : kind === TR_LITERALS ? V_LITERALS : kind === TR_UNION ? V_UNION : V_OBJECT;
+}
+
+// Copies the tokens from first up to end, with what the marks stand for in their places.
+function copyMarked(ref m: Compiler, first: u64, end: u64, ref marks: Marks): void throws Limit {
+  let token: u64 = first;
+  while (token < end) {
+    const word: u64 = wordAt(m, token);
+    if (word === V_EACH) {
+      const last: u64 = closing(m, token + 1);
+      try copyEach(ref m, token + 2, last - 1, ref marks);
+      token = last;
+      continue;
+    }
+    if (word === V_KNOWN) { // (if the field has a form in JSON, if it does not)
+      const last: u64 = closing(m, token + 1);
+      const second: u64 = choiceEnd(m, token + 2);
+      const known: boolean = hasJson(m, marks.inner);
+      try copyMarked(ref m, known ? token + 2 : second + 1, known ? second : last - 1, ref marks);
+      token = last;
+      continue;
+    }
+    if (word === V_CHOOSE) { // (one, one if the value may be null, one if the field is optional)
+      const last: u64 = closing(m, token + 1);
+      let start: u64 = token + 2;
+      for (let skipped: u64 = chosen(m, marks); skipped > 0; skipped--) {
+        start = choiceEnd(m, start) + 1;
+      }
+      const stop: u64 = choiceEnd(m, start);
+      try copyMarked(ref m, start, stop, ref marks);
+      token = last;
+      continue;
+    }
+    const copy = copied(m, token);
+    if ((word >= V_CONVERT && word <= V_ELEMENT) || word === V_SIZE) {
+      try replaceMark(ref m, ref copy, word, marks);
+    }
+    m.tokens.push(copy);
+    token++;
+  }
+}
+
+export function copied(m: Compiler, token: u64): Token {
+  const from = m.tokens[token];
+  return { kind: from.kind, at: from.at, pos: from.pos, len: from.len, flag: from.flag, value: from.value, f64: from.f64 };
+}
+
+export function chosen(m: Compiler, marks: Marks): u64 {
+  const field = marks.field;
+  const type: u64 = field === null ? insideOf(typeRecord(m, marks.type)) : field.type;
+  return !isNullable(type) ? 0 : field !== null && field.optional ? 2 : 1;
+}
+
+// The comma or parenthesis after one of the choices.
+export function choiceEnd(m: Compiler, first: u64): u64 {
+  let token: u64 = first;
+  while (m.tokens[token].kind !== P_COMMA && m.tokens[token].kind !== P_RPAREN) {
+    token = m.tokens[token].kind === P_LPAREN ? closing(m, token) : token + 1;
+  }
+  return token;
+}
+
+// The same, once for each field of an interface, case of a union or text.
+function copyEach(ref m: Compiler, first: u64, end: u64, ref marks: Marks): void throws Limit {
+  const record = typeRecord(m, marks.type);
+  marks.part = 0;
+  if (record.kind === TR_INTERFACE) {
+    const skipped: boolean = record.limit === LIMITED_ERROR; // the first field of an error is its name
+    for (let field: Field | null = skipped ? record.fields!.next : record.fields; field !== null; field = field.next) {
+      marks.field = field;
+      marks.name = field.name;
+      marks.inner = withoutNull(field.type);
+      try copyMarked(ref m, first, end, ref marks);
+      marks.part++;
+    }
+    return;
+  }
+  for (let entry: Case | null = record.cases; entry !== null; entry = entry.next) {
+    marks.name = entry.name;
+    marks.inner = entry.type;
+    try copyMarked(ref m, first, end, ref marks);
+    marks.part++;
+  }
+}
+
+// Changes the copy of a mark into what it stands for.
+function replaceMark(ref m: Compiler, ref copy: Token, word: u64, marks: Marks): void throws Limit {
+  const record = isManaged(marks.type) ? typeRecord(m, marks.type) : blankTypeRecord();
+  if (word === V_CONVERT) {
+    putName(ref copy, marks.type); // the numbers of these types are those of their words
+  } else if (word === V_HIGHEST) {
+    putNumber(ref copy, largest(marks.type));
+  } else if (word === V_SIZE) {
+    putNumber(ref copy, m.names[marks.name].len);
+  } else if (word === V_REQUIRED) {
+    copy.kind = marks.field!.optional ? KW_FALSE : KW_TRUE;
+  } else if (word === V_TEXT) {
+    putString(m, ref copy, marks.name);
+  } else if (word === V_FIRST) {
+    putString(m, ref copy, record.cases!.name);
+  } else if (word === V_TAG_TEXT) {
+    putString(m, ref copy, record.tag);
+  } else if (word === V_TAG) {
+    putName(ref copy, record.tag);
+  } else if (word === V_FIELD) {
+    putName(ref copy, marks.name);
+  } else if (word === V_CAME) {
+    putName(ref copy, try spareName(ref m, marks.part * 4));
+  } else if (word === V_VARIABLE) {
+    putName(ref copy, try spareName(ref m, marks.part * 4 + 1));
+  } else if (word === V_TYPE) {
+    try putType(ref m, ref copy, marks.inner, marks.part * 4 + 2);
+  } else if (word === V_DECLARED) {
+    try putType(ref m, ref copy, marks.field!.type, marks.part * 4 + 3);
+  } else { // V_ELEMENT
+    try putType(ref m, ref copy, withoutNull(insideOf(record)), 0);
+  }
+}
+
+// The type of the elements of an array, or of the values of a map.
+function insideOf(record: TypeRecord): u64 {
+  return record.kind === TR_COLLECTION ? record.values : record.element;
+}
+
+export function putNumber(ref copy: Token, value: u64): void {
+  copy.kind = K_INT;
+  copy.flag = 0;
+  copy.value = value;
+  copy.f64 = bitsOf(f64(value));
+}
+
+export function putName(ref copy: Token, name: u64): void {
+  copy.kind = name <= LAST_WORD ? KEYWORD + name : K_NAME;
+  copy.value = name;
+  copy.f64 = name;
+}
+
+// A string with the text of a name.
+export function putString(m: Compiler, ref copy: Token, name: u64): void {
+  const entry = m.names[name];
+  copy.kind = K_STRING;
+  copy.value = entry.pos;
+  copy.f64 = entry.len;
+  copy.flag = name << 8; // its first byte only matters where one is expected
+}
+
+// A name that stands for the type until the end of the function.
+export function putType(ref m: Compiler, ref copy: Token, type: u64, place: usize): void throws Limit {
+  const name: u64 = try spareName(ref m, place);
+  try bindName(ref m, name, type);
+  putName(ref copy, name);
+}
+
+// One of the names that no program can write. Every function made here uses the same ones.
+function spareName(ref m: Compiler, place: usize): u64 throws Limit {
+  while (m.spares.length <= place) {
+    const name: u64 = u64(m.names.length);
+    if (name >= MAX_NAMES) {
+      try limit(ref m, LIMIT_NAMES);
+    }
+    const added = blankName();
+    added.pos = m.names[V_VARIABLE].pos;
+    added.len = m.names[V_VARIABLE].len;
+    m.names.push(added);
+    m.spares.push(name);
+  }
+  return m.spares[place];
+}

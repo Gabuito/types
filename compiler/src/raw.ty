@@ -1,0 +1,262 @@
+import { FIRST_OPCODE, K_INT, K_NAME, LAST_OPCODE, P_COLON, P_COMMA, P_RBRACE, TY_U32, TY_U8, USES_SSE42 } from "./defs.ty";
+import { CC_AE, CC_C, CC_E, CC_NE, X_BYTE, X_F2, X_W, align16, bind, emit1, emit32, encode, jump, jumpIf, newLabel, operandRegister, resolveLabels, room } from "./encode.ty";
+import { sizeShift } from "./generate.ty";
+import { start } from "./main.ty";
+import { Limit, Rejected, describe, rejectFunction, rejectToken } from "./memory.ty";
+import { lineOf, wordAt } from "./modules.ty";
+import { advance, parseRegister, peek, peekNext } from "./parser.ty";
+import { keepRejection } from "./recover.ty";
+import { mendUses } from "./repair.ty";
+import { Compiler, Func, RawLabel, Symbol, blankRawLabel } from "./shapes.ty";
+
+// ================================================================ raw x64
+
+// Assembles all of them only to tell their errors, so nothing in the program changes.
+export function checkRaw(ref m: Compiler, c: ref u8[]): void throws Limit {
+  const start: u64 = m.pos;
+  m.pos = start + 16; // a label at 0 is one without a place
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.isRaw && !f.failed) {
+      m.func = f;
+      try generateRaw(ref m, ref c, ref f);
+    }
+  }
+  for (let i: u64 = start; i < m.pos; i++) {
+    c[i] = 0;
+  }
+  m.pos = start;
+}
+
+export function generateRaw(ref m: Compiler, c: ref u8[], ref f: Func): void throws Limit {
+  try {
+    try checkRegisters(ref m, ref f);
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        keepRejection(ref m);
+        break;
+    }
+  }
+  align16(ref m, ref c);
+  f.address = m.pos;
+  m.rawLabels = null;
+  m.token = f.token;
+  let whole: boolean = true; // no line has an error
+  while (peek(m) !== P_RBRACE) {
+    try room(ref m, c);
+    try {
+      try rawLine(ref m, ref c, ref f);
+    } catch (e) {
+      switch (e.kind) {
+        case "Limit":
+          throw new Limit();
+        case "Rejected":
+          const line: u64 = lineOf(m.rejectAt);
+          keepRejection(ref m);
+          whole = false;
+          while (peek(m) !== P_RBRACE && lineOf(m.tokens[m.token].at) <= line) {
+            advance(ref m);
+          }
+          break;
+      }
+    }
+  }
+  for (let label: RawLabel | null = m.rawLabels; label !== null && whole; label = label.next) {
+    if (m.labels[label.label] === 0) { // a jump to a label that does not exist
+      describe(ref m, 701, m.tokens[label.token].at, "there is no label %1k", label.token, 0, 0);
+      keepRejection(ref m);
+    }
+  }
+  resolveLabels(ref m, ref c);
+  f.length = m.pos - f.address;
+  emit1(ref m, ref c, 0xc3);
+}
+
+function checkRegisters(ref m: Compiler, ref f: Func): void throws Rejected {
+  // the registers of the signature: wide enough and not repeated
+  let seen: u64 = 0;
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    const register: u64 = parameter.reg;
+    const bit: u64 = 1 << (register & 0xff);
+    const type: u64 = parameter.type;
+    if ((seen & bit) !== 0 || !registerFits(register, type)) {
+      try rejectFunction(ref m, 701, f, (seen & bit) !== 0 ? "two parameters of %1n are in the same register"
+        : "a parameter of %1n does not fit in its register");
+    }
+    seen = seen | bit;
+    if (f.result === TY_U32 && (register & 0xff) === (f.resultReg & 0xff)
+      && type >= TY_U8 && type <= TY_U32) { // until an instruction writes less, or more, than 32 bits
+      f.extended = true;
+    }
+  }
+  if (!registerFits(f.resultReg, f.result)) {
+    try rejectFunction(ref m, 701, f, "the result of %1n does not fit in its register");
+  }
+}
+
+// An instruction or a label.
+function rawLine(ref m: Compiler, c: ref u8[], ref f: Func): void throws Rejected | Limit {
+  const start: u64 = m.token;
+  const line: u64 = lineOf(m.tokens[start].at);
+  const labels: boolean = peekNext(m) === P_COLON;
+  if (peek(m) !== K_NAME) {
+    try rejectToken(ref m, 701, "found %1k, expected an instruction or a label", 0);
+  }
+  if (labels) {
+    const label: u64 = try rawLabel(ref m);
+    if (m.labels[label] !== 0) {
+      try rejectToken(ref m, 701, "the label %1k already exists", 0);
+    }
+    bind(ref m, label);
+    advance(ref m);
+    advance(ref m);
+  } else {
+    try rawInstruction(ref m, ref c, ref f);
+  }
+  // one per line, and in one line
+  const next: u64 = m.token;
+  for (let token: u64 = start; token < next; token += 1) {
+    if (lineOf(m.tokens[token].at) !== line) {
+      m.token = token;
+      try rejectToken(ref m, 701, "found %1k in a new line, expected it in the line of what comes before it", 0);
+    }
+  }
+  if (peek(m) !== P_RBRACE && lineOf(m.tokens[next].at) === line) {
+    try rejectToken(ref m, 701, labels ? "found %1k, expected a new line: each label takes one"
+      : "found %1k, expected a new line: each instruction takes one", 0);
+  }
+}
+
+function registerFits(register: u64, type: u64): boolean {
+  return register >> 8 >= 1 << sizeShift(type);
+}
+
+// The label named by the current token.
+function rawLabel(ref m: Compiler): u64 throws Limit {
+  const token: u64 = m.token;
+  const name: u64 = m.tokens[token].value;
+  for (let known: RawLabel | null = m.rawLabels; known !== null; known = known.next) {
+    if (known.name === name) {
+      return known.label;
+    }
+  }
+  const added = blankRawLabel();
+  added.name = name;
+  added.token = token;
+  added.next = m.rawLabels;
+  m.rawLabels = added;
+  const label: u64 = try newLabel(ref m);
+  added.label = label;
+  return label;
+}
+
+function rejectPrevious(ref m: Compiler, text: string): void throws Rejected {
+  m.token -= 1;
+  try rejectToken(ref m, 701, text, 0);
+}
+
+// In the order of the names: mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae.
+const RAW_MOV: u64 = 0;
+const RAW_SHL: u64 = 7;
+const RAW_SHR: u64 = 8;
+const RAW_CRC32: u64 = 9;
+const RAW_JMP: u64 = 10;
+
+function rawOpcode(operation: u64): u64 {
+  if (operation === 0) { return 0x8b; }
+  if (operation === 1) { return 0x03; }
+  if (operation === 2) { return 0x2b; }
+  if (operation === 3) { return 0x23; }
+  if (operation === 4) { return 0x0b; }
+  return operation === 5 ? 0x33 : 0x3b;
+}
+
+// The field that selects the operation when the other operand is an immediate.
+function rawField(operation: u64): u64 {
+  if (operation <= 1) { return 0; }
+  if (operation === 2 || operation === RAW_SHR) { return 5; }
+  if (operation === 3 || operation === RAW_SHL) { return 4; }
+  return operation === 4 ? 1 : operation + 1; // xor 6, cmp 7
+}
+
+// Opcode and flags for an operand size: the byte form comes right before the others.
+function encodeSized(ref m: Compiler, c: ref u8[], opcode: u64, field: u64, size: u64): void {
+  encode(ref m, ref c, size === 1 ? opcode - 1 : opcode, field, size === 8 ? X_W : size === 1 ? X_BYTE : 0);
+}
+
+function rawInstruction(ref m: Compiler, c: ref u8[], ref f: Func): void throws Rejected | Limit {
+  const name: u64 = wordAt(m, m.token);
+  if (name < FIRST_OPCODE || name > LAST_OPCODE) {
+    try rejectToken(ref m, 701, "%1k is not an instruction that `raw x64` accepts", 0);
+  }
+  const operation: u64 = name - FIRST_OPCODE;
+  if (operation === RAW_CRC32 && (f.usesDeclared & USES_SSE42) === 0) {
+    const caller: u64 = f.name;
+    mendUses(ref m, f, USES_SSE42);
+    try rejectToken(ref m, 601, "%1k uses `cpu.sse42`, which %2n does not declare", caller);
+  }
+  advance(ref m);
+  if (operation >= RAW_JMP) {
+    if (peek(m) !== K_NAME) {
+      try rejectToken(ref m, 701, "found %1k, expected a label", 0);
+    }
+    const label: u64 = try rawLabel(ref m);
+    advance(ref m);
+    if (operation === RAW_JMP) {
+      try jump(ref m, ref c, label);
+    } else {
+      const order: u64 = operation - RAW_JMP;
+      try jumpIf(ref m, ref c, order === 1 ? CC_E : order === 2 ? CC_NE : order === 3 ? CC_C : CC_AE, label);
+    }
+    return;
+  }
+  const target: u64 = try parseRegister(ref m);
+  const size: u64 = target >> 8;
+  const register: u64 = target & 0xff;
+  if (register === (f.resultReg & 0xff) && size !== 4) {
+    f.extended = false;
+  }
+  if (peek(m) !== P_COMMA) {
+    try rejectToken(ref m, 701, "found %1k, expected `,`", 0);
+  }
+  advance(ref m);
+  if (peek(m) === K_INT) {
+    try rawImmediate(ref m, ref c, operation, register, size);
+    return;
+  }
+  const source: u64 = try parseRegister(ref m);
+  const sourceSize: u64 = source >> 8;
+  operandRegister(ref m, source & 0xff);
+  if (operation === RAW_CRC32) {
+    if (size === 1 || (sourceSize !== 1 && sourceSize !== size)) {
+      try rejectPrevious(ref m, "%1k does not have a size that `crc32` accepts here");
+    }
+    encode(ref m, ref c, sourceSize === 1 ? 0x0f38f0 : 0x0f38f1, register, size === 8 ? X_F2 | X_W : X_F2);
+    return;
+  }
+  if (operation >= RAW_SHL || size !== sourceSize) {
+    try rejectPrevious(ref m, operation >= RAW_SHL ? "found %1k, expected a number: a shift takes only a constant"
+      : "%1k does not have the size of the other register");
+  }
+  encodeSized(ref m, ref c, rawOpcode(operation), register, size);
+}
+
+function rawImmediate(ref m: Compiler, c: ref u8[], operation: u64, register: u64, size: u64): void throws Rejected {
+  const token: u64 = m.token;
+  const value: u64 = m.tokens[token].value;
+  const shifts: boolean = operation === RAW_SHL || operation === RAW_SHR;
+  // the value must mean the same as it reads: no sign extension
+  const highest: u64 = shifts ? size * 8 - 1 : size === 1 ? 0xff : size === 4 ? 0xffffffff : 0x7fffffff;
+  if (m.tokens[token].flag !== 0 || operation === RAW_CRC32 || value > highest) {
+    try rejectToken(ref m, 701, operation === RAW_CRC32 ? "found %1k, expected a register"
+      : "%1k does not fit here: the largest number is %2d", highest);
+  }
+  operandRegister(ref m, register);
+  encodeSized(ref m, ref c, shifts ? 0xc1 : operation === RAW_MOV ? 0xc7 : 0x81, rawField(operation), size);
+  if (shifts || size === 1) {
+    emit1(ref m, ref c, u8(value));
+  } else {
+    emit32(ref m, ref c, value);
+  }
+  advance(ref m);
+}

@@ -1,0 +1,252 @@
+import { checkBody, errorNumber, errorsOf, raiseEffects, sourceOf } from "./check.ty";
+import { FUNCTION_CLOSED, FUNCTION_JOINED, KW_CASE, KW_NEW, K_NAME, K_STRING, LAST_ERROR, PASSED, PASSES_ERRORS, RELATED_DECLARED, SY_ERROR, SY_FUNCTION } from "./defs.ty";
+import { Limit, Rejected, globalSymbol, reject } from "./memory.ty";
+import { lineOf, plain } from "./modules.ty";
+import { keepRejection } from "./recover.ty";
+import { Call, Compiler, Func, Given } from "./shapes.ty";
+import { closing, literalOf } from "./types.ty";
+
+// ================================================================ errors with the same name
+// Two modules may declare errors with the same name, which are not the same error. Each one has
+// its own number, but e.kind is the name of both, and no list of errors can have the two. All of
+// this is only for programs that have such errors: m.sameErrors.
+
+// The number that the object of an error has as its tag: the first one with its name.
+export function tagOfError(m: Compiler, error: u64): u64 {
+  const name: u64 = m.errorNames[error];
+  return name === 0 ? error : literalOf(m, name);
+}
+
+// After every error has its number. A tag is also the number of the text in types of literals. A
+// predefined error can have a second name, of a class without fields that declares it.
+export function nameErrors(ref m: Compiler): void {
+  for (let name: u64 = 1; name < u64(m.names.length); name++) {
+    const error: u64 = errorNumber(m, name);
+    if (error !== 0) {
+      const base = m.names[plain(m, name)];
+      if (base.literal === 0 || base.literal > LAST_ERROR) {
+        base.literal = error;
+      } else if (base.literal !== error) {
+        m.sameErrors = true;
+      }
+      m.names[name].literal = base.literal;
+      if (m.errorNames[error] === 0) {
+        m.errorNames[error] = name;
+      }
+    }
+  }
+}
+
+// The errors with this name, one bit each.
+function errorsNamed(m: Compiler, base: u64): u64 {
+  let errors: u64 = 0;
+  for (let error: u64 = 1; error <= LAST_ERROR; error++) {
+    const name: u64 = m.errorNames[error];
+    if (name !== 0 && plain(m, name) === base) {
+      errors = errors | 1 << error;
+    }
+  }
+  return errors;
+}
+
+// An error of the first list with the name of another one of the second, or 0.
+export function sameName(m: Compiler, first: u64, second: u64): u64 {
+  if (m.sameErrors) {
+    for (let a: u64 = 1; a <= LAST_ERROR; a++) {
+      const name: u64 = (first >> a & 1) !== 0 ? m.errorNames[a] : 0;
+      if (name !== 0 && (errorsNamed(m, plain(m, name)) & second & ~(1 << a)) !== 0) {
+        return name;
+      }
+    }
+  }
+  return 0;
+}
+
+function declaredAt(m: Compiler, name: u64): u64 {
+  const symbol = globalSymbol(m, name);
+  return symbol === null || symbol.kind !== SY_ERROR ? 0 : symbol.at;
+}
+
+// At this position, errors are added to those that a list already has.
+export function checkSame(ref m: Compiler, known: u64, added: u64, at: u64): void throws Rejected {
+  const old: u64 = sameName(m, known, added);
+  if (old !== 0) {
+    const others: u64 = errorsNamed(m, plain(m, old)) & added & ~(1 << errorNumber(m, old));
+    let error: u64 = 1;
+    while ((others >> error & 1) === 0) {
+      error++;
+    }
+    const name: u64 = m.errorNames[error];
+    const place: u64 = declaredAt(m, name);
+    m.relatedAt = place !== 0 ? place : declaredAt(m, old); // one of them can be predefined
+    m.relatedName = plain(m, name);
+    m.related = RELATED_DECLARED;
+    m.relatedToo = place !== 0 ? declaredAt(m, old) : 0;
+    try reject(ref m, 511, at, "this brings another error called %1n, which is not the one that is already here: catch one of them in a function that throws an error with another name", plain(m, name), 0, 0);
+  }
+}
+
+// The same, without ending what is being done. It is told once for each line.
+export function checkSameHere(ref m: Compiler, known: u64, added: u64, at: u64): void {
+  if (sameName(m, known, added) !== 0 && m.rejections.some((one) => one.code === 511 && lineOf(one.at) === lineOf(at))) {
+    return;
+  }
+  try {
+    try checkSame(ref m, known, added, at);
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        keepRejection(ref m);
+        break;
+    }
+  }
+}
+
+// ---------------------------------------------------------------- the errors of a try block
+
+// Which of the errors with this name the block that was just checked can throw. The numbers of the
+// block are those of its calls, and thrown are the errors that it throws by itself.
+export function errorOfBlock(ref m: Compiler, base: u64, block: u64, thrown: u64): u64 {
+  const named: u64 = errorsNamed(m, base);
+  if (named === 0 || (named & named - 1) === 0) {
+    return named === 0 ? 0 : onlyError(named);
+  }
+  while (raiseEffects(ref m)) {
+  }
+  let errors: u64 = thrown;
+  let guessed: u64 = 0;
+  for (let call: Call | null = m.func!.calls; call !== null; call = call.next) {
+    if (call.block === block && !call.holds) {
+      errors = errors | errorsOf(m, call);
+      const callee = sourceOf(m, call);
+      if (callee !== null && !callee.finished && !callee.hasThrows) {
+        const seen: Func[] = [];
+        guessed = guessed | errorsCited(m, callee, ref seen);
+      }
+    }
+  }
+  if ((errors & named) !== 0) {
+    return onlyError(errors & named);
+  }
+  return onlyError((guessed & named) !== 0 ? guessed & named : named);
+}
+
+function onlyError(errors: u64): u64 {
+  let error: u64 = 1;
+  while ((errors >> error & 1) === 0) {
+    error++;
+  }
+  return error;
+}
+
+// What seems to be thrown by a function that waits for this one, because each calls the other, or
+// by this one. Seen are those already looked into.
+function errorsCited(m: Compiler, f: Func, ref seen: Func[]): u64 {
+  let errors: u64 = 0;
+  seen.push(f);
+  const end: u64 = closing(m, f.token);
+  for (let token: u64 = f.token; token < end; token += 1) {
+    if (m.tokens[token].kind === K_NAME) {
+      const name: u64 = m.tokens[token].value;
+      const symbol = globalSymbol(m, name);
+      if (symbol !== null && symbol.kind === SY_FUNCTION && symbol.func !== null) {
+        const callee = symbol.func!;
+        errors = errors | callee.throwsMask & ~PASSED;
+        if (!callee.hasThrows && !callee.isRaw && callee.token !== 0 && !seen.includes(callee)) {
+          errors = errors | errorsCited(m, callee, ref seen);
+        }
+      } else if (m.tokens[token - 1].kind === KW_NEW && symbol !== null && symbol.kind === SY_ERROR) {
+        errors = errors | 1 << symbol.error;
+      }
+    }
+  }
+  return errors;
+}
+
+// Some catch in the body of this function names an error that is not the only one with that name.
+export function namesSame(m: Compiler, f: Func): boolean {
+  if (!m.sameErrors || f.library || f.body === null && f.template === null) {
+    return false;
+  }
+  const end: u64 = closing(m, f.token);
+  for (let token: u64 = f.token; token < end; token += 1) {
+    if (m.tokens[token].kind === K_STRING && m.tokens[token - 1].kind === KW_CASE) {
+      const named: u64 = errorsNamed(m, m.tokens[token].flag >> 8);
+      if (named !== 0 && (named & named - 1) !== 0) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Checks the functions that this one calls before it, because their errors tell which one a case
+// is for.
+export function checkLater(ref m: Compiler, ref f: Func): void throws Rejected | Limit {
+  if (f.followed) {
+    return;
+  }
+  f.followed = true;
+  if (!f.isRaw && f.kind === 0 && (f.body !== null || f.template !== null)) {
+    const end: u64 = closing(m, f.token);
+    for (let token: u64 = f.token; token < end; token += 1) {
+      const symbol = m.tokens[token].kind === K_NAME ? globalSymbol(m, m.tokens[token].value) : null;
+      const callee = symbol === null || symbol.kind !== SY_FUNCTION ? null : symbol.func;
+      if (callee !== null && !callee.hasThrows) {
+        try checkLater(ref m, ref callee);
+      }
+    }
+  }
+  try checkBody(ref m, ref f);
+}
+
+// ---------------------------------------------------------------- lists that functions bring
+
+// The errors that arrive together in a type or in a call, each brought by a function given there.
+export function checkBrought(ref m: Compiler): void {
+  if (!m.sameErrors) {
+    return;
+  }
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.kind === FUNCTION_JOINED || f.kind === FUNCTION_CLOSED) {
+      checkUses(ref m, usesOf(m, f, [], 0), 0);
+    }
+    for (let call: Call | null = f.calls; call !== null; call = call.next) {
+      if (call.maps && call.given !== null && call.func !== null && call.at === 0) {
+        const source = sourceOf(m, call)!;
+        let list: Brought[] = [];
+        for (let given: Given | null = call.given; given !== null; given = given.next) {
+          if ((source.passes & given.promised!.passes & PASSES_ERRORS) !== 0) {
+            list = usesOf(m, given.func!, list, given.promised!.throwsMask & ~PASSED);
+          }
+        }
+        checkUses(ref m, list, source.throwsMask & ~PASSED);
+      }
+    }
+  }
+}
+
+export interface Brought {
+  readonly errors: u64;
+  readonly at: u64;
+}
+
+// The functions that were converted to this one, with their positions. The errors in known are for
+// who receives them.
+function usesOf(m: Compiler, f: Func, before: Brought[], known: u64): Brought[] {
+  const list = before.slice(0);
+  for (let call: Call | null = f.calls; call !== null; call = call.next) {
+    if (call.at !== 0) {
+      list.push({ errors: call.func!.throwsMask & ~PASSED & ~known, at: call.at });
+    }
+  }
+  return list;
+}
+
+function checkUses(ref m: Compiler, list: Brought[], known: u64): void {
+  let errors: u64 = known;
+  for (const one of list.slice(0).sort((a, b) => compare(a.at, b.at))) {
+    checkSameHere(ref m, errors, one.errors, one.at);
+    errors = errors | one.errors;
+  }
+}

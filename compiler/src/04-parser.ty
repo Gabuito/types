@@ -808,10 +808,12 @@ function parseFor(ref m: Compiler): Node throws Rejected | Limit {
 }
 
 function parseEach(ref m: Compiler): Node throws Rejected | Limit {
+  const start: u64 = m.tokens[m.token].at;
   advance(ref m);
   advance(ref m);
   advance(ref m);
   const loop = try newNode(ref m, S_EACH);
+  loop.extra = start;
   if (peek(m) === P_LBRACKET) { // [key, value]
     advance(ref m);
     loop.flag = m.tokens[m.token].at;

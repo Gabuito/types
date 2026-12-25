@@ -1640,7 +1640,7 @@ function readTokens(ref m: Compiler, s: ref u8[]): void throws Limit {
   try internWords(ref m, s);
   const module = m.modules[0];
   module.first = m.first;
-  module.last = try lex(ref m, ref s, module.start, module.end, m.first, 0);
+  module.last = try lex(ref m, ref s, module.start, module.end, m.first, 0, 1);
   m.last = module.last;
 }
 

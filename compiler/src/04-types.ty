@@ -743,7 +743,7 @@ function parseResource(ref m: Compiler, mode: u64): u64 throws Rejected | Limit 
   if (resource === 0) {
     const type: u64 = try parseNamed(ref m); // it may not exist at all
     m.token = token;
-    const isNew: boolean = isManaged(type) && !isNullable(type) && !typeRecord(m, type).declared;
+    const isNew: boolean = isManaged(type) && !isNullable(type) && typeRecord(m, type).kind === TR_INTERFACE && !typeRecord(m, type).declared;
     if (isNew && !isBroken(m, type) && !isDeclaredLater(m, token)) {
       tellUnknown(ref m, token, type);
     }

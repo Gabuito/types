@@ -40,12 +40,19 @@ const below = (n: number) => {
   return ((t ^ (t >>> 14)) >>> 0) % n;
 };
 
-const cases = (name: string) => readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== .*\n/m).slice(1).map((text) => {
+const cases = (name: string, only = /^/) => readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== /m).slice(1).filter((text) => only.test(text)).map((whole) => {
+  const text = whole.slice(whole.indexOf("\n") + 1);
   const clean = text.replace(/^--- [^]*/m, "").replace("\xc2\xa7", "").replace("#nomain\n", "");
   return clean.includes("function main") ? clean : `${clean}export function main(): void { }\n`;
 });
-const sources = readdirSync(join(root, "tests/programs")).map((name) => readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1"));
-for (const name of ["programs-1.txt", "programs-2.txt"]) sources.push(...cases(name));
+const refusals = ["rejected.txt", "rejected-1.txt", "rejected-2.txt"];
+const written = [...readdirSync(join(root, "tests/programs")).map((name) => readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1")), ...["programs-1.txt", "programs-2.txt"].flatMap((name) => cases(name)), ...refusals.flatMap((name) => cases(name, /^ok /))];
+// Um programa certo que o antigo recusa, por um defeito já consertado, não tem com que comparar.
+const sources = written.filter((text) => {
+  writeFileSync(join(folder, "source.ty"), text, "latin1");
+  return spawnSync(old, ["check", join(folder, "source.ty")]).status === 0;
+});
+const refused = written.length - sources.length;
 // E programas sorteados, que têm mais de cada coisa.
 const drawn = join(folder, "drawn");
 for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
@@ -57,7 +64,7 @@ for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
 }
 // Os enganos em pares partem de um programa sem nenhum.
 const accepted = sources.length;
-for (const name of ["rejected.txt", "rejected-1.txt", "rejected-2.txt"]) sources.push(...cases(name));
+for (const name of refusals) sources.push(...cases(name, /^(?!ok )/));
 
 type Piece = { text: string; at: number };
 const pieces = (text: string): Piece[] => [...text.matchAll(/"(?:\\.|[^"\\\n])*"|[A-Za-z_]\w*|\d[\w.]*|=>|===|!==|&&|\|\||\?\?|[^\s\w]/g)].map((m) => ({ text: m[0], at: m.index }));
@@ -206,7 +213,9 @@ async function fixAll(file: string, title: string, whole: string): Promise<void>
   const syntax = (list: Report[]) => list.filter((one) => one.code < "T0200").length;
   if (syntax(after) > syntax(before) && syntax(before) === 0) return fail(title, whole, `--fix trouxe um erro de sintaxe: ${again.text}`);
   const left = after.find((one) => one.fix !== undefined && !("review" in one.fix));
-  if (left) { // só uma que não elimina o erro ou traz outro
+  // Uma função passaria a lançar mais, e o que resta pode esconder que quem a chama não trata o erro.
+  const hides = left !== undefined && after.length > 1 && (left.code === "T0501" || left.code === "T0502");
+  if (left && !hides) { // só uma que não elimina o erro ou traz outro
     totals["correções que --fix não aceita"]++;
     writeFileSync(file, applyFix(Buffer.from(text, "latin1"), left.fix!, file));
     const alone = await check(compiler, file, "--fix");
@@ -248,7 +257,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       totals["quedas do antigo"]++;
       continue;
     }
-    if (first.text.includes("`` was freed on line 0")) { // o antigo confunde, em `?.`, o que ainda não tem nome com a primeira variável
+    if (first.text.includes(" `` was freed on line 0\n")) { // o antigo confunde, em `?.`, o que ainda não tem nome com a primeira variável
       totals["quedas do antigo"]++;
       continue;
     }
@@ -318,7 +327,9 @@ const plans = Array.from({ length: Number(options.count) }, (_, number) => {
     const sameLine = !base.slice(list[first]![0], list[second]![1]).includes("\n");
     // Uma crase a mais ou a menos junta as duas funções em um texto só.
     const quotes = (text: string) => text.split("`").length;
-    if (a !== base && b !== base && quotes(a) === quotes(base) && quotes(b) === quotes(base) && !(sameLine && gap !== 0) && a.split("\n").length === base.split("\n").length) return { base, whole: both, alone: [a, b], names: [...base.matchAll(/function\s+(\w+)/g)].map((m) => m[1]!) };
+    // E uma chave a mais ou a menos dentro de um texto o deixa aberto.
+    const held = (text: string) => text.split("\n").filter((line) => line.includes("`")).join("").replace(/[^{}]/g, "");
+    if (a !== base && b !== base && quotes(a) === quotes(base) && quotes(b) === quotes(base) && held(a) === held(base) && held(b) === held(base) && !(sameLine && gap !== 0) && a.split("\n").length === base.split("\n").length) return { base, whole: both, alone: [a, b], names: [...base.matchAll(/function\s+(\w+)/g)].map((m) => m[1]!) };
   }
   let whole = base;
   for (let n = 1 + (below(3) ? 0 : below(3)); n > 0; n--) whole = spoil(whole, 0, whole.length);
@@ -346,5 +357,5 @@ for (const count of [1, 99, 100, 101, 250]) {
     || objects.length !== lines.length || (count > 100 && objects.at(-1).more !== count - 100)) fail(`limite ${count}`, "", `${lines.length} linhas, ${lines.at(-1)}`);
 }
 rmSync(folder, { recursive: true });
-console.log(`${options.count} programas, ${failures} falhas: ${JSON.stringify(totals)}, ${JSON.stringify(Object.fromEntries([...codes].sort()))}, correções: ${JSON.stringify(Object.fromEntries([...fixes].sort()))}`);
+console.log(`${options.count} programas, ${failures} falhas (${refused} programas certos que o antigo recusa ficaram de fora): ${JSON.stringify(totals)}, ${JSON.stringify(Object.fromEntries([...codes].sort()))}, correções: ${JSON.stringify(Object.fromEntries([...fixes].sort()))}`);
 process.exit(failures ? 1 : 0);

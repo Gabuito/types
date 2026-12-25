@@ -20,6 +20,7 @@ wait
 start 4-coletor heap.ts
 wait
 start 4-coletor-esforco collector.ts
+start 4-cortados cut.ts --seed "$seed"
 start 4-numeros numbers.ts --seed "$seed" --count 300
 start 4-gerenciados fuzz-managed.ts --seed "$seed" --count 1500
 start 4-passagem fuzz-passing.ts --seed "$seed" --count 1500
@@ -33,6 +34,7 @@ start 5-json json.ts --seed "$seed"
 start 5-processos process.ts
 start 5-testes tests.ts
 start 5-estilo format.ts --seed "$seed"
+start 5-biblioteca library.ts
 start 5-exemplos docs.ts
 start 5-gramaticas grammars.ts --seed "$seed"
 start 5-formato images.ts
@@ -72,6 +74,7 @@ start 8-std-wine std.ts --wine
 start 8-processos-wine process.ts --wine
 start 8-testes-wine tests.ts --wine
 start 8-estilo-wine format.ts --wine --seed "$seed" --every 5 --count 60
+start 8-biblioteca-wine library.ts --wine
 start 8-exemplos-wine docs.ts --wine
 start 8-gramaticas-wine grammars.ts --wine --seed "$((seed + 1000))"
 wait

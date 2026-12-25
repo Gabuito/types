@@ -332,6 +332,15 @@ async function test(number: number, worker: number, plan: { base: string; whole:
         totals["escondidos por outro erro"]++;
         continue;
       }
+      // Nem se sabe como usar uma função ou um tipo com o cabeçalho errado. Sem esse engano, o erro tem de aparecer.
+      const broken = wrong && /^(?:export )?(?:function|interface|class|type) (\w+)/.exec(plan.whole.split("\n")[place(wrong)[0] - 1] ?? "")?.[1];
+      if (broken && !found.errors.includes(first.errors[0]!) && new RegExp(`\\b${broken}\\b`).test(instruction)) {
+        writeFileSync(file, text, "latin1");
+        const alone = await check(compiler, file);
+        if (!alone.errors.includes(first.errors[0]!)) return fail(title, text, `falta, mesmo com \`${broken}\` certo, ${first.text}obtido ${alone.text}`);
+        totals["escondidos por outro erro"]++;
+        continue;
+      }
       if (/T0503|T0505/.test(first.errors[0] ?? "")) continue;
     }
     // Seção 16: logo depois de `own` ou `ref`, um nome que não serve era T0102, e é T0302, ou T0201

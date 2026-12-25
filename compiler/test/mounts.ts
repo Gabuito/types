@@ -4,7 +4,7 @@
 // espaço próprio, e não aparecem no resto da máquina.
 // Uso: node compiler/test/mounts.ts [--work PASTA] [--partial]
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, copyFileSync, mkdirSync, openSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
 import { compiler, windows, workFolder } from "./system.ts";
@@ -46,8 +46,17 @@ for (const name of ["com espaço", "x (deleted)", "linha\nnova", "aspas'\"", "�
   symlinkSync(join(place, name, name), join(place, "atalho"));
   expect(`pasta ${JSON.stringify(name)}`, ask(name, 1, `${name}/${name}`, "atalho", "../fora/a.txt"), ["ok dentro 1", "ok dentro 1", "outside 1"]);
 }
-expect("a raiz", ask("/", 1, join(pages, "a.txt").slice(1)), ["ok dentro 1"]);
+expect("a raiz", ask("/", 1, join(pages, "a.txt").slice(1), "", "."), ["ok dentro 1", "notFile 1", "notFile 1"]);
 expect("a pasta /proc", ask("/proc", 1, "self/status")[0]!.startsWith("ok Name:"), true);
+
+// Um atalho que leva, por um arquivo aberto, a ele mesmo: está dentro da pasta, mas não há o que ler.
+const next = openSync(join(pages, "a.txt"), "r");
+closeSync(next);
+symlinkSync(`/proc/${process.pid}/fd/${next}`, join(pages, "si-mesmo"));
+const itself = openSync(join(pages, "si-mesmo"), 0x220000); // O_PATH e O_NOFOLLOW: o atalho, e não o que ele diz
+expect("o atalho aberto", [itself, readlinkSync(`/proc/self/fd/${itself}`)], [next, join(pages, "si-mesmo")]);
+expect("um atalho para ele mesmo", ask("pasta", 3, "si-mesmo"), ["notFile 3"]);
+closeSync(itself);
 
 // Com poucos arquivos abertos ao mesmo tempo permitidos, um que ficasse aberto a cada erro acabaria com eles.
 expect("nenhum arquivo fica aberto", run(["bash", "-c", 'ulimit -n 16; "$0" pasta 200 sai nada sub aqui a.txt perto', program], "", { cwd: folder }).stdout, "outside 200\nnotFound 200\nnotFile 200\nnotFile 200\nok dentro 200\nok fundo 200\n");
@@ -106,18 +115,18 @@ for (const user of root ? ["administrador", "usuário"] : ["usuário"]) {
   chmodSync(folder, 0o755);
   if (root && user === "usuário") run(["chown", "-R", "65534:65534", place]);
   const who = root && user === "usuário" ? { uid: 65534, gid: 65534 } : {};
-  const done = spawnSync("unshare", ["--user", "--map-root-user", "--mount", "bash", "-c", setup, "bash", place, program], { encoding: "utf8", timeout: 60_000, ...who });
+  const done = spawnSync("unshare", ["--user", "--map-root-user", "--mount", "bash", "--norc", "-c", setup, "bash", place, program], { encoding: "utf8", timeout: 60_000, ...who });
   if (/unshare: .*(not permitted|failed)/.test(done.stderr) && done.stdout === "") {
     console.log(`NÃO RODARAM as montagens como ${user}: ${done.stderr.trim()}`);
     if (!process.argv.includes("--partial")) failures++;
     continue;
   }
   expect(`montagens, como ${user}`, [done.status, done.stdout.trimEnd().split("\n"), done.stderr], [0, [
-    "vista: outside 3;outside 3;ok fundo 3;ok dentro 3;",
+    "vista: other 3;other 3;ok fundo 3;ok dentro 3;",
     "montada: ok disco 3;ok disco 3;ok fora 3;ok dentro 3;",
     "a pasta é uma montagem: ok disco 3;",
     "sem /proc: other 3;",
-    "raiz: ok dentro 3;outside 3;",
+    "raiz: ok dentro 3;other 3;",
   ], ""]);
 }
 

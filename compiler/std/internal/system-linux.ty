@@ -211,7 +211,7 @@ export function openPart(folder: string, path: string): Inside {
       break;
     }
     closeHandle(file);
-    file = OUTSIDE;
+    file = OTHER;
   }
   if (!failed(file)) {
     closeHandle(file);

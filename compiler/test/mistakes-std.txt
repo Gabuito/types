@@ -99,3 +99,7 @@ export function main(): void uses io.out { print(f()); }
 function same(a: u32): u32 { return a; }
 export function main(): void uses io.out { print(§‹try ¦›(same(2))); }
 --- 2
+=== T0417 review ( em volta de uma variável pode ter perdido o nome da função
+function add(ref list: u32[]): void { list.push(1); }
+export function main(): void uses io.out { const a: u32[] = []; add(§‹(a)¦ref a›); print(a.length); }
+--- 1

@@ -34,6 +34,7 @@ start 5-json json.ts --seed "$seed"
 start 5-processos process.ts
 start 5-testes tests.ts
 start 5-estilo format.ts --seed "$seed"
+start 5-sozinhas alone.ts
 start 5-biblioteca library.ts
 start 5-exemplos docs.ts
 start 5-manual guide.ts
@@ -75,6 +76,7 @@ start 8-std-wine std.ts --wine
 start 8-processos-wine process.ts --wine
 start 8-testes-wine tests.ts --wine
 start 8-estilo-wine format.ts --wine --seed "$seed" --every 5 --count 60
+start 8-sozinhas-wine alone.ts --wine
 start 8-biblioteca-wine library.ts --wine
 start 8-exemplos-wine docs.ts --wine
 start 8-manual-wine guide.ts --wine

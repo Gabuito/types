@@ -216,6 +216,12 @@ async function names() {
       case "apelido.exemplo.": return [answer(question, 0, isFour ? [record(5, [1, 97, 0]), four(127, 0, 0, 1)] : [record(5, [1, 97, 0])])];
       case "segundo.exemplo.": return [answer(question, 0, isFour ? [four(127, 0, 0, 78), four(127, 0, 0, 1)] : [])];
       case "seis.exemplo.": return [answer(question, 0, isFour ? [] : [six(1)])];
+      case "surdo.exemplo.": return isFour ? [answer(question, 0, [four(127, 0, 0, 1)])] : []; // nada para IPv6
+      case "meio.dentro.exemplo.": return [answer(question, 2, [])];
+      case "meio.": return [answer(question, 0, isFour ? [four(127, 0, 0, 1)] : [])];
+      case "pior.dentro.exemplo.": return [answer(question, 2, [])];
+      case "recusado.exemplo.": return [answer(question, 0, isFour ? [four(224, 0, 0, 1), four(127, 0, 0, 78)] : [])]; // não se liga a 224.0.0.1
+      case "longe.exemplo.": return [answer(question, 0, isFour ? [four(224, 0, 0, 1)] : [])];
       case "vazio.exemplo.": return [answer(question, 0, [])];
       case "quebrado.exemplo.": return [answer(question, 2, [])];
       case "cortado.exemplo.": return [answer(question, 0, [four(127, 0, 0, 1)]).subarray(0, question.length + 14)];
@@ -258,6 +264,12 @@ async function names() {
     await of("segundo.exemplo", good, null);
     await of("falso.exemplo", good, null);
     await of("grande.exemplo", good, ["grande.exemplo.1", "tcp grande.exemplo.1", "grande.exemplo.28", "tcp grande.exemplo.28"]);
+    await of("surdo.exemplo", good, null);
+    await of("surdo.exemplo", good, null, "600");
+    await of("meio", good, null);
+    await of("pior", failed("other", `pior:${port}`), null);
+    await of("recusado.exemplo", failed("refused", `recusado.exemplo:${port}`), null);
+    await of("longe.exemplo", failed("unreachable", `longe.exemplo:${port}`), null);
     await of("vazio.exemplo", failed("nameNotFound", `vazio.exemplo:${port}`), null);
     await of("cortado.exemplo", failed("nameNotFound", `cortado.exemplo:${port}`), null);
     await of("quebrado.exemplo", failed("other", `quebrado.exemplo:${port}`), null);

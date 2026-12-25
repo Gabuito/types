@@ -7,10 +7,11 @@ export const chunked = (body: string) => post("Transfer-Encoding: chunked\r\n", 
 // O que cada um recebe: 100, 200 ou a recusa. Uma lista vazia é uma requisição que não terminou.
 export const cases: [string, string, number[]][] = [];
 const add = (name: string, input: string, ...wanted: number[]) => cases.push([name, input, wanted]);
-for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "QUERY", "get", "Get", "connect", "PROPFIND", "G", "GETS", "GE", "M-SEARCH", "!#$%&'*+-.^_`|~", "X".repeat(32)]) add(`método ${method}`, get(`${method} / HTTP/1.1`), 200);
-for (const method of ["CONNECT", "X".repeat(33), "X".repeat(9000)]) add(`método ${method}`, get(`${method} / HTTP/1.1`), 400);
+for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE", "QUERY", "get", "Get", "head", "options", "connects", "PROPFIND", "G", "GETS", "GE", "M-SEARCH", "!#$%&'*+-.^_`|~", "X".repeat(32)]) add(`método ${method}`, get(`${method} / HTTP/1.1`), 200);
+for (const method of ["CONNECT", "connect", "Connect", "X".repeat(33), "X".repeat(9000)]) add(`método ${method}`, get(`${method} / HTTP/1.1`), 400);
 add("CONNECT com servidor", get("CONNECT a:443 HTTP/1.1"), 400);
 add("* só com OPTIONS", get("QUERY * HTTP/1.1"), 400);
+add("options é outro método", get("options * HTTP/1.1"), 400);
 for (const c of "()<>@,;:\\\"/[]?={}\t\x00\x01\x0b\x0c\x7f\x80\xff\r") add(`método com ${JSON.stringify(c)}`, get(`G${c}T / HTTP/1.1`), 400);
 for (const line of ["", " GET / HTTP/1.1", "GET", "GET ", "GET /", "GET / ", "GET  / HTTP/1.1", "GET /  HTTP/1.1", "GET / HTTP/1.1 ", "GET\t/ HTTP/1.1", "GET /\tHTTP/1.1", "GET / HTTP/1.1\t", "GET / HTTP/1.1 x", "HTTP/1.1 200 OK"]) add(`linha ${JSON.stringify(line)}`, get(line), 400);
 for (const version of ["HTTP/2.0", "HTTP/1.2", "HTTP/0.9", "HTTP/3.0", "HTTP/9.9"]) add(`versão ${version}`, get(`GET / ${version}`), 505);

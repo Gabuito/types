@@ -1,6 +1,7 @@
 // Compara o leitor de std/http com o Hyper e o llhttp, em entradas sorteadas a partir dos casos de
 // compiler/test/http-cases.ts: http/tools/src/bin/differ.rs. Mostra quantas vezes, e com que exemplo, só um dos dois
-// aceitou, por motivo. Uma diferença sem motivo conhecido é uma falha.
+// aceitou, por motivo. Uma diferença sem motivo conhecido é uma falha. Cada entrada passa também pelo servidor inteiro,
+// com as leituras cortadas em qualquer ponto, e o resultado precisa ser o mesmo.
 // Uso: node http/differ.ts [--seed N] [--count N] [--jobs N]
 // N de --count é o total de entradas, 1.000.000 se for omitido; o marco pede 100.000.000. Precisa de cargo. Só Linux.
 import { spawn, spawnSync } from "node:child_process";
@@ -9,6 +10,7 @@ import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { PIECES, START } from "../compiler/test/http-cases.ts";
+import { cutProject } from "../compiler/test/http-cut.ts";
 
 const { values: options } = parseArgs({
   options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "1000000" }, jobs: { type: "string", default: String(availableParallelism()) } },
@@ -23,7 +25,8 @@ function must(command: string, args: string[], cwd = here) {
 must("sh", ["vendor.sh"], join(here, "tools"));
 must("cargo", ["build", "--release", "--quiet", "--bin", "differ"], join(here, "tools"));
 const reader = join(folder, "reader");
-must(join(here, "../build/linux-x64/types"), ["build", join(here, "tools/types/reader.ty"), "-o", reader]);
+cutProject(join(folder, "project"), join(here, "tools/types/reader.ty"), "linux-x64");
+must(join(here, "../build/linux-x64/types"), ["build", "--internal", join(folder, "project/main.ty"), "-o", reader]);
 
 const size = (value: number) => {
   const four = Buffer.alloc(4);

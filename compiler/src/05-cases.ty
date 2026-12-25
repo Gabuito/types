@@ -96,15 +96,16 @@ function hasTexts(m: Compiler, type: u64): boolean {
   return isLiterals(m, type) || isUnion(m, type);
 }
 
-// The place of a case in its type, from 0. It must be there.
+// The place of a case in its type, from 0, or NONE.
 function orderOf(m: Compiler, type: u64, name: u64): u64 {
   let order: u64 = 0;
-  let entry: Case | null = typeRecord(m, type).cases;
-  while (entry!.name !== name) {
-    entry = entry!.next;
+  for (let entry: Case | null = typeRecord(m, type).cases; entry !== null; entry = entry.next) {
+    if (entry.name === name) {
+      return order;
+    }
     order++;
   }
-  return order;
+  return NONE;
 }
 
 // The case with this text: in the errors of the program, the one still possible for the variable.
@@ -213,7 +214,11 @@ function withCase(ref m: Compiler, facts: Facts | null, symbol: Symbol, name: u6
     return facts;
   }
   const type: u64 = withoutNull(symbol.type);
-  const one: u64 = first + 1 + orderOf(m, type, name);
+  const order: u64 = orderOf(m, type, name);
+  if (order === NONE) { // an error whose class has a mistake
+    return facts;
+  }
+  const one: u64 = first + 1 + order;
   if (!only) {
     return try withFact(ref m, facts, one);
   }
@@ -292,10 +297,6 @@ function compareCases(ref m: Compiler, n: Node, first: Node, ref second: Node, t
 function checkCases(ref m: Compiler, ref n: Node, type: u64): void throws Rejected | Limit {
   const value = n.first!;
   const symbol = subjectOf(m, value);
-  if (n.third !== null) {
-    const at: u64 = n.op;
-    try reject(ref m, 509, at, "this `switch` has a `case` for every value, so it cannot have a `default`", 0, 0, 0);
-  }
   const breaks = m.breakFacts;
   const join = blankFactJoin();
   const alive: boolean = m.alive;
@@ -316,34 +317,62 @@ function checkCases(ref m: Compiler, ref n: Node, type: u64): void throws Reject
       last = missing;
     }
   }
+  const hasDefault: boolean = n.third !== null;
+  if (hasDefault) {
+    const at: u64 = n.op;
+    if (left === null) {
+      mendDefault(ref m, at);
+    }
+    describe(ref m, 509, at, "this `switch` has a `case` for every value, so it cannot have a `default`", 0, 0, 0);
+    keepRejection(ref m);
+    n.third = null; // nothing runs it, so nobody checks what it has
+    m.func!.unsure = true;
+  }
+  let wrong: boolean = false; // some label is not what was meant
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
     for (let label: Node | null = clause.first; label !== null; label = label.next) {
       const literal = label.first!;
-      if (literal.kind !== E_STRING) {
-        try unlike(ref m, literal, possible, "found a number, expected %1t");
-      }
-      label.value = literal.note;
       m.facts = facts;
-      try checkText(ref m, value, ref literal, type);
-      if (seenBefore(m, n, label)) {
-        try rejectLiteral(ref m, 313, literal, "%1s already has a `case` in this `switch`", 0);
+      try {
+        if (literal.kind !== E_STRING) {
+          try unlike(ref m, literal, possible, "found a number, expected %1t");
+        }
+        label.value = literal.note;
+        try checkText(ref m, value, ref literal, type);
+        if (seenBefore(m, n, label)) {
+          try rejectLiteral(ref m, 313, literal, "%1s already has a `case` in this `switch`", 0);
+        }
+      } catch (e) {
+        switch (e.kind) {
+          case "Limit":
+            throw new Limit();
+          case "Rejected":
+            keepRejection(ref m);
+            wrong = true;
+            literal.kind = E_BOOLEAN; // equal to no other
+            label.value = 0;
+            break;
+        }
       }
     }
   }
-  if (left !== null) {
+  if (left !== null && !wrong && !hasDefault) {
     const at: u64 = n.at;
     m.listed = left;
-    try reject(ref m, 316, at, "this `switch` needs a `case` for %1c", 0, 0, 0);
+    describe(ref m, 316, at, "this `switch` needs a `case` for %1c", 0, 0, 0);
+    keepRejection(ref m);
   }
   m.breakFacts = join;
   m.inSwitch += 1;
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
     m.alive = alive;
     m.facts = facts;
+    const broken: boolean = symbol !== null && symbol.broken;
     if (symbol !== null && symbol.fact !== 0) {
       let others: Facts | null = try rangeOf(ref m, symbol);
       for (let label: Node | null = clause.first; label !== null; label = label.next) {
         const name: u64 = caseFor(m, whole, symbol, label.value);
+        symbol.broken = symbol.broken || name === 0; // nobody knows which one it is
         const one = try withCase(ref m, null, symbol, name, false);
         others = try without(ref m, others, one);
       }
@@ -352,6 +381,9 @@ function checkCases(ref m: Compiler, ref n: Node, type: u64): void throws Reject
     const body = clause.second!;
     try checkBlock(ref m, ref body);
     try joinFacts(ref m, ref join);
+    if (symbol !== null) {
+      symbol.broken = broken;
+    }
   }
   m.inSwitch -= 1;
   m.breakFacts = breaks;
@@ -416,6 +448,7 @@ function checkCaseField(ref m: Compiler, ref n: Node, type: u64): u64 throws Rej
     order++;
   }
   if (found === null) {
+    suggest(ref m, tokenAt(m, n.at), membersOf(m, type, false));
     try rejectNode(ref m, 311, n, "%2t has no field %1n", type, 0);
   }
   if (without !== null) {

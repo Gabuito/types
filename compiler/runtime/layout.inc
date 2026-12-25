@@ -52,7 +52,10 @@ field D_FAILURE,   0x928, 8            ; Windows: GetLastError after the last #c
 field D_SECRET,    0x940, 4*8          ; 4 q: see hash.inc
 field D_THROWN,    0x960, 8            ; the fields of the error on its way to a catch: see 05-errors.ty
 field D_AHEAD,     0x970, OBJ_DATA + 1 ; the array of D_INBUF when one byte is enough
+field D_CALLER,    0x990, 8            ; rsp when the program last called the runtime
+field D_FAULTED,   0x998, 8            ; Windows: 1 after an access that is not valid
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
+field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack overflow is reported
 
 ; --- constants of the runtime ---
 ; In the file that build.sh makes, the first IMPORTS_SIZE bytes are the plan: what the compiler
@@ -69,7 +72,8 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
 %define C_HEAP       0x828      ; q: offset of the managed part of the runtime, 0 = not in use
 %define C_IMPORTS    0x830      ; q: bit i = the function I_... = i is imported
 %define C_POWERS     0x838      ; q: offset from text of the powers of ten, if they are there
-%define C_FIXED      0x840      ; from here on, the constants of the runtime
+%define C_FRAMES     0x840      ; q: offset from text of the list of functions for overflow.inc, 0 = none
+%define C_FIXED      0x850      ; from here on, the constants of the runtime
 
 ; The plan: double words.
 %define PLAN_TEXT    0x00       ; size of the runtime
@@ -131,31 +135,33 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
 %define I_FindNext          31
 %define I_FindClose         32
 %define I_FileInfo          33
-%define I_KERNEL            34     ; those before are from kernel32.dll, and those from here on from
-%define I_GenRandom         34      ; bcrypt.dll
-%define I_COUNT             35
+%define I_StackGuarantee    34
+%define I_KERNEL            35     ; those before are from kernel32.dll, and those from here on from
+%define I_GenRandom         35      ; bcrypt.dll
+%define I_COUNT             36
 ; Where the address of each is in a program that imports them all.
 %define SLOT(i) (IAT_AT + 8*((i) + ((i) >= I_KERNEL)))
 
-; --- runtime entry points: offsets inside the text, 8 bytes apart ---
+; --- runtime entry points: offsets inside the text, ENTRY_SIZE bytes apart ---
+%define ENTRY_SIZE    16
 %define RT_START      0x00      ; process entry point
-%define RT_RUN        0x08      ; runner entry: rsi = environment (Linux)
-%define RT_WRITE_I64  0x10      ; rax
-%define RT_WRITE_U64  0x18      ; rax
-%define RT_WRITE_BOOL 0x20      ; rax
-%define RT_WRITE_STR  0x28      ; rax = object
-%define RT_NEWLINE    0x30
-%define RT_ALLOC      0x38      ; rax = length, rcx = log2(element size); returns rax = object or 0
-%define RT_FREE       0x40      ; rax = object, or 0 for nothing to do; rcx = log2(element size)
-%define RT_READ       0x48      ; rax = u8 array; returns rax = bytes read, or -1
-%define RT_F2I        0x50      ; xmm0 to signed rax; carry set if out of range
-%define RT_F2U        0x58      ; xmm0 to unsigned rax; carry set if out of range
-%define RT_U2F        0x60      ; unsigned rax to xmm0
-%define RT_DEFECT     0x68      ; eax = kind, edx = line, ecx = column; does not return
-%define RT_READ_ALL   0x70      ; the same, but -2 if something was left in the input
+%define RT_RUN        0x10      ; runner entry: rsi = environment (Linux)
+%define RT_WRITE_I64  0x20      ; rax
+%define RT_WRITE_U64  0x30      ; rax
+%define RT_WRITE_BOOL 0x40      ; rax
+%define RT_WRITE_STR  0x50      ; rax = object
+%define RT_NEWLINE    0x60
+%define RT_ALLOC      0x70      ; rax = length, rcx = log2(element size); returns rax = object or 0
+%define RT_FREE       0x80      ; rax = object, or 0 for nothing to do; rcx = log2(element size)
+%define RT_READ       0x90      ; rax = u8 array; returns rax = bytes read, or -1
+%define RT_F2I        0xa0      ; xmm0 to signed rax; carry set if out of range
+%define RT_F2U        0xb0      ; xmm0 to unsigned rax; carry set if out of range
+%define RT_U2F        0xc0      ; unsigned rax to xmm0
+%define RT_DEFECT     0xd0      ; eax = kind, edx = line, ecx = column; does not return
+%define RT_READ_ALL   0xe0      ; the same, but -2 if something was left in the input
 %define RT_ENTRIES    15
 
-; host functions: 8 bytes apart. Arguments and result follow the convention of Types functions,
+; host functions: ENTRY_SIZE bytes apart. Arguments and result follow the convention of Types functions,
 ; but a failure returns any nonzero edx.
 %define HOST_ENTRIES  7
 ; the entries of managed.inc
@@ -168,6 +174,8 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
 %define DEF_DIVZERO  3
 %define DEF_CONVERT  4
 %define DEF_SHIFT    5
+%define DEF_STACK    7
+
 
 %define EXIT_DEFECT  101
 %define EXIT_NOCPU   102
@@ -202,3 +210,5 @@ field D_OUTBUF,    0x1000, OUTBUF_SIZE
 %define PE_TEXT_AT  (PE_SECTIONS + 2*40)  ; header of .text
 %define PE_RDATA_AT (PE_SECTIONS + 3*40)
 %define PE_LAST_AT  (PE_SECTIONS + 4*40)  ; room for one more: the resources of the compiler
+
+%define STACK_LEFT  0x10000             ; Windows: kept to report a stack overflow

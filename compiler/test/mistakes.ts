@@ -1,0 +1,79 @@
+// Programas com um engano cada, de mistakes.txt. O programa certo compila e escreve o esperado. O
+// errado tem exatamente um erro, no lugar marcado. Se há correção ou sugestão, aplicá-la, e as que o
+// compilador pedir em seguida, até duas, faz o programa escrever o mesmo que o certo.
+// Uso: node compiler/test/mistakes.ts [--wine] [--right], para conferir só os programas certos
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { run } from "../../tools/lib/process.ts";
+import { applyFix, compiler, wine, workFolder, type Report } from "./system.ts";
+
+const folder = workFolder("mistakes");
+const launch = (args: string[], cwd: string) => run([...(wine ? [...wine.prefix, wine.loader] : []), compiler, ...args], "", { cwd, timeoutMs: 60_000 });
+let failures = 0;
+const fail = (title: string, message: string) => {
+  failures++;
+  console.log(`FALHOU ${title}\n  ${message}`);
+};
+const counts: Record<string, number> = { fix: 0, review: 0, none: 0 };
+const codes = new Map<string, number>();
+const cases = readFileSync(join(import.meta.dirname, "mistakes.txt"), "utf8").split(/^=== /m).slice(1);
+for (const [number, text] of cases.entries()) {
+  const [, title, body, output] = text.match(/^(.*)\n([^]*?)^--- ([^]*)$/m)!;
+  const [code, kind] = title!.split(" ") as [string, string];
+  counts[kind]!++;
+  codes.set(code, (codes.get(code) ?? 0) + 1);
+  const expected = output!.trimEnd().split(",").join("\n") + "\n";
+  const parts = body!.startsWith("//// ") ? body!.split(/^\/\/\/\/ /m).slice(1) : [`main.ty\n${body}`];
+  const files = (side: 1 | 2) => new Map(parts.map((part) => {
+    const end = part.indexOf("\n");
+    return [part.slice(0, end), part.slice(end + 1).replace(/‹([^¦›]*)¦([^›]*)›/g, (...found) => found[side])] as [string, string];
+  }));
+  const write = (at: string, list: Map<string, string>) => {
+    for (const [path, content] of list) {
+      mkdirSync(dirname(join(at, path)), { recursive: true });
+      writeFileSync(join(at, path), content);
+    }
+  };
+  const right = join(folder, `${number}-right`);
+  write(right, new Map([...files(2)].map(([path, content]) => [path, content.replaceAll("§", "")])));
+  const good = launch(["run", "main.ty"], right);
+  if (good.exit !== 0 || good.stdout !== expected) fail(title!, `o programa certo: código ${good.exit ?? good.failure} ${good.stderr}${good.stdout}`);
+  if (process.argv.includes("--right")) continue;
+
+  const at = join(folder, `${number}-wrong`);
+  const wrong = files(1);
+  let place = "";
+  for (const [path, content] of wrong) {
+    const mark = content.indexOf("§");
+    if (mark < 0) continue;
+    place = `${path}:${content.slice(0, mark).split("\n").length}:${Buffer.byteLength(content.slice(content.lastIndexOf("\n", mark) + 1, mark)) + 1}`;
+    wrong.set(path, content.replace("§", ""));
+  }
+  write(at, wrong);
+  for (let round = 0; round < 4; round++) {
+    const result = launch(["check", "main.ty", "--json"], at);
+    const reports = result.stdout.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as Report & { fix?: { review?: boolean } });
+    if (round > 0 && reports.length === 0) {
+      const fixed = launch(["run", "main.ty"], at);
+      if (fixed.exit !== 0 || fixed.stdout !== expected) fail(title!, `depois da correção: código ${fixed.exit ?? fixed.failure} ${fixed.stderr}${fixed.stdout}`);
+      break;
+    }
+    if (round === 0) {
+      if (reports.length !== 1) fail(title!, `${reports.length} erros, e não um: ${result.stdout}${result.stderr}`);
+      if (reports[0]?.code !== code || reports[0].at !== place) fail(title!, `${reports[0]?.code} em ${reports[0]?.at}, e não em ${place}`);
+      const found = reports[0]?.fix === undefined ? "none" : reports[0].fix.review ? "review" : "fix";
+      if (found !== kind) fail(title!, `a correção é ${found}, e não ${kind}: ${result.stdout}`);
+      if (kind === "none") break;
+    }
+    const fix = reports.find((report) => report.fix !== undefined)?.fix;
+    if (fix === undefined || round === 3) {
+      fail(title!, `depois de ${round} correções: ${result.stdout}`);
+      break;
+    }
+    const path = fix.at.replace(/:\d+:\d+$/, "");
+    writeFileSync(join(at, path), applyFix(readFileSync(join(at, path)), fix, path));
+  }
+}
+console.log(`${cases.length} programas: ${counts.fix} com correção, ${counts.review} com sugestão e ${counts.none} sem nenhuma; ${[...codes].map(([code, n]) => `${code}: ${n}`).join(", ")}; ${failures} falhas`);
+rmSync(folder, { recursive: true, force: true });
+process.exit(failures === 0 ? 0 : 1);

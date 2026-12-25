@@ -366,7 +366,8 @@ export function main(): void { }
       while (!lines[last]!.includes("{")) last++;
       if (!lines[last]!.endsWith("{")) continue; // mudaria a coluna do que vem depois
       for (let at = first; at < last; at++) lines[at] = "";
-      lines[last] = `${signature} {`;
+      lines[last] = "{";
+      lines[first] = first === last ? `${signature} {` : signature!; // o nome fica na mesma linha: o executável a guarda
     }
     expect(`${program} (assinaturas)`, [signatures.includes("main(): "), build().equals(original)], [true, true]);
   }

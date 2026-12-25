@@ -124,6 +124,7 @@ type         = (* as de Types-2 *) | ( "own" | "ref" ) IDENT ;      (* IDENT é 
 - `import`, `from`, `as` e `test` não são reservadas. Só têm significado próprio no nível do arquivo, nas posições acima.
 - `import` vem antes de qualquer declaração; senão, `T0102`.
 - `import * as x`, `import x from`, `export default`, `export *`, `import()` e `require` não existem. São `T0102`, e a mensagem mostra a forma aceita.
+- Um tipo ou erro com o nome de uma função predefinida, declarado ou importado, não a esconde: onde se espera um valor, o nome é o da função, e depois de `new`, o da classe.
 - Uma vírgula final passa a ser aceita em parâmetros, argumentos e listas de tipos, como no TypeScript.
 
 ### Constantes globais
@@ -743,7 +744,7 @@ O compilador passa a relatar todos os erros **independentes**, até 100:
 
 - Um erro não causa outro. Uma expressão com erro tem tipo desconhecido, e nada que dependa dela é acusado. Um programa com um só engano recebe um só erro.
 - Depois de um erro de sintaxe, a leitura recomeça na próxima declaração do arquivo.
-- A ordem é a dos arquivos, como em `signatures`, e depois a da posição. O erro que o Types-2 acusaria está sempre entre eles, com o mesmo código e a mesma posição.
+- A ordem é a dos arquivos, como em `signatures`, e depois a da posição. O erro que o Types-2 acusaria está sempre entre eles, com o mesmo código e a mesma posição. A exceção é o `T0201` de um nome declarado depois de um erro de sintaxe, que o Types-2 não chegava a ver.
 - Se há mais de 100, a última linha diz quantos ficaram de fora. O código de saída não muda.
 
 Uma única correção possível vem em `fix`, no formato de Types-0. O arquivo está em `at` e pode não ser o do erro. A regra é a mesma para todos: aplicá-la elimina aquele erro e não troca o significado de nada que já compilava. A que muda uma assinatura, como a de `T0203`, `T0502` e `T0601`, pode levar o compilador a pedir um ajuste em quem chama, que é outro erro, com a sua própria correção. Além dos que já existem:
@@ -761,9 +762,17 @@ Uma única correção possível vem em `fix`, no formato de Types-0. O arquivo e
 | `T0502`, `T0601` | Acrescentar à declaração. Em `T0502`, só se o nome já está importado |
 | `T0509` | Tirar o `default`, se ele está vazio |
 
-A troca de um nome, o `export` que falta e o `import` de `std` são **sugestões**: trazem `"review": true`, porque eliminam o erro, mas podem não ser o que se queria. Em `function check(a: u32): u32 { return b; }`, trocar `b` por `a` compila e pode estar errado. Um nome com menos de quatro letras não recebe sugestão.
+A troca de um nome, o `export` que falta e o `import` de `std` são **sugestões**: trazem `"review": true`, porque eliminam o erro, mas podem não ser o que se queria. Em `function check(a: u32): u32 { return b; }`, trocar `b` por `a` compila e pode estar errado. A conversão de `T0302` também é sugestão quando o valor convertido é o resultado de um operador, unário ou binário, mesmo entre parênteses, ou quando entra em outra conta do mesmo tipo: em `return a + b;`, com `u8` e retorno `u32`, `u32(a + b)` e `u32(a) + u32(b)` diferem se a soma não cabe em `u8`. O mesmo vale para o resultado de `?:`, de `checked`, de uma função de `Math` e de uma chamada genérica cujo tipo foi deduzido dos argumentos, porque ali também o tipo de dentro decide a conta. E vale para o lado esquerdo de `<<` e `>>`, cujo tipo decide os bits que saem e a maior contagem aceita: `u64(a) << n` guarda bits que `u64(a << n)` perde. Converter só a contagem de um deslocamento continua sendo uma correção, a não ser que ela mesma venha de uma dessas contas. Um nome com menos de quatro letras não recebe sugestão.
 
-`types check --fix` aplica todas as que não se sobrepõem, exceto as sugestões, e confere de novo, até não haver mais. Só grava se o número de erros caiu, e termina com o código de `check`.
+Quando a correção de `T0501` ou `T0502` faz o erro sair da função ou chegar a um `catch`, `fix` traz também `note`, que diz o que falta: ``"the error now leaves the function: each caller must handle it or pass it on, and `main` must handle it"``.
+
+`types check --fix` aplica as correções, exceto as sugestões, até não haver mais. Uma correção, com as que ela pedir em seguida, só fica se:
+
+- elimina o erro que a gerou;
+- não traz nenhum erro de sintaxe;
+- não traz nenhum outro erro que não estava lá. Só o `;` de `T0102` e o caminho de `T0204` podem mostrar erros que escondiam. Em qualquer outra correção, um erro que não estava lá a desfaz.
+
+Senão, é desfeita, e as outras seguem. Os arquivos só são gravados depois que o resultado inteiro foi conferido, se todos podem ser gravados e se o número de erros caiu. Os erros que uma correção mostrou também contam: um `;` que mostra dois pode levar a não gravar nada. Quando havia erros e nada foi gravado, a saída de erro diz `types: --fix changed no file`. O código de saída é o de `check`, ou 2 se um arquivo não pode ser gravado.
 
 ## 13. `guide`, `format`, `pack` e `view`
 
@@ -867,8 +876,9 @@ Estas são todas as mudanças que um programa ou teste de Types-2 percebe. Se a 
 1. **Texto de mensagem:** cinco recusas mantêm código e posição. Nas duas de "instrução solta no arquivo", a lista do que é esperado passa a incluir `import` e `test`. Nas duas de `is not a limit`, a lista passa a incluir `Json`. Em "T0414 free em laço", a mensagem passa a dizer que o laço pode repetir com a variável já consumida.
 2. **Estouro de pilha:** termina com 101 e uma linha na saída de erro. Antes, terminava por sinal, e o código não era definido.
 3. **Mais de um erro:** `check`, `build` e `run` podem escrever mais linhas em um programa com mais de um erro. O que era acusado antes continua na lista, mas pode não ser o primeiro. `mutate.ts`, que lê a saída como um só objeto JSON, passa a ler um por linha.
-4. **Correções novas:** `rejected.ts` exige que só quatro códigos tragam `fix`. Os casos dos códigos da seção 12 passam a trazê-lo, com código, posição e mensagem iguais. Cada um é conferido aplicando a correção: aquele erro some, e o programa compila. Uma correção nova que faz o compilador pedir outra em seguida é marcada no próprio caso, que diz qual é a segunda. São no máximo duas, e o programa final compila. As quatro que já existem continuam tendo de compilar sozinhas.
+4. **Correções novas:** `rejected.ts` exige que só quatro códigos tragam `fix`. Os casos dos códigos da seção 12 passam a trazê-lo, com código, posição e mensagem iguais. Cada um é conferido aplicando a correção: aquele erro some, e o programa compila. Uma correção nova que faz o compilador pedir outra em seguida é marcada no próprio caso, que diz qual é a segunda. São no máximo duas, e o programa final compila. As quatro que já existem continuam tendo de compilar sozinhas. Em quatro casos, listados pelo nome em `rejected.ts`, a correção leva o erro à `main`, onde ele precisa ser tratado e não há correção automática. O caso diz o código e a posição do único erro que resta, e um caso irmão, em que quem chama pode declarar o erro, chega a um programa que compila.
 5. **Recusas que passam a ser aceitas:** o caso "T0414 free dentro de try", em que nada usa a variável depois, e a vírgula final onde ela era `T0102`. Cada um ganha um teste que confere o resultado ao rodar. No lugar da recusa que sai, entra um teste para cada linha da tabela da [seção 6](#consumir-dentro-de-try-e-de-laços).
+6. **Linha de comando:** `build -o` recusa, com código 2, uma saída que termine em `.ty` ou se chame `types.json`, e a que seja um dos arquivos lidos, por qualquer caminho. Antes, só recusava o caminho escrito igual ao do programa.
 
 Nenhum programa aceito passa a ser recusado. Em especial, `import`, `from`, `as`, `test`, `Json` e os nomes de `std` continuam livres como nomes do programa. Todo efeito novo tem um ponto, então um tipo do programa chamado `random` ou `thread` continua valendo. O teste fixo com os programas aceitos pela 0.1.0 continua valendo, e a versão que fechar o Types-2 entra nele.
 

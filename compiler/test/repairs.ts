@@ -1,0 +1,306 @@
+// `types check --fix` em programas certos, estragados ao acaso com enganos que têm correção: sem `;`,
+// sem `try` ou com um a mais, sem parte da assinatura, sem uma conversão, um `default` a mais, sem `ref`.
+//   1. Se o que fica compila, dá o mesmo resultado que o original. Só com um engano, que por si foi recusado.
+//   2. Nada some: do que estava escrito, só saem `try`, `ref`, um `default` e o que ele tem.
+//   3. Não aparece nenhum erro de sintaxe, e os outros erros são menos do que eram.
+//   4. O arquivo só muda se algum erro sumiu.
+//   5. Um segundo erro na mesma instrução não faz `--fix` trazer um que ele esconde: sem o segundo, os que
+//      ficam já estavam lá.
+// Uso: node compiler/test/repairs.ts [--seed N] [--count N] [--compiler ARQUIVO] [--keep PASTA]
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { compiler as built, root, workFolder } from "./system.ts";
+
+const { values: options } = parseArgs({
+  options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "3000" }, compiler: { type: "string", default: built }, keep: { type: "string" }, work: { type: "string" } },
+});
+const compiler = resolve(options.compiler);
+const folder = workFolder("repairs");
+if (options.keep) mkdirSync(options.keep, { recursive: true });
+let state = Number(options.seed) * 104_729;
+const below = (n: number) => {
+  // mulberry32
+  state = (state + 0x6d2b79f5) | 0;
+  let t = Math.imul(state ^ (state >>> 15), 1 | state);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) % n;
+};
+const pick = <T>(list: readonly T[]): T => list[below(list.length)]!;
+
+type Outcome = { exit: number | string; stdout: string; stderr: string };
+const start = (command: string[]) => new Promise<Outcome>((done) => {
+  const child = spawn(command[0]!, command.slice(1), { cwd: folder, timeout: 10_000, stdio: ["ignore", "pipe", "pipe"] });
+  const parts: [string, string] = ["", ""];
+  child.stdout.on("data", (part) => (parts[0] += part.toString("latin1")));
+  child.stderr.on("data", (part) => (parts[1] += part.toString("latin1")));
+  child.on("close", (code, signal) => done({ exit: code ?? signal ?? "?", stdout: parts[0], stderr: parts[1] }));
+});
+
+// ------------------------------------------------------------------ programas
+
+const sources: string[] = [];
+for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt"]) {
+  for (const text of readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== .*\n/m).slice(1)) sources.push(text.replace(/^--- [^]*/m, "").replace(/\xc2\xa7 ?/, ""));
+}
+for (const name of readdirSync(join(root, "tests/programs"))) sources.push(readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1"));
+for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
+  const at = join(folder, name);
+  const made = spawnSync(process.execPath, [join(import.meta.dirname, `${name}.ts`), "--seed", String(Number(options.seed) * 10_000), "--count", "150", "--keep", at]);
+  if (made.status !== 0) throw new Error(`${name}.ts falhou: ${made.stdout}`);
+  for (const file of readdirSync(at)) if (file.endsWith(".ty")) sources.push(readFileSync(join(at, file), "latin1"));
+}
+// Contas entre tamanhos diferentes, em que a conversão no lugar errado muda o resultado.
+for (let i = 0; i < 400; i++) {
+  const names = ["a", "b", "c"];
+  const small = pick(["u8", "u16", "i8", "i16"]), wide = pick(small[0] === "u" ? ["u32", "u64", "i32"] : ["i32", "i64"]);
+  const field = pick(["x", "add", "same", "big"]); // também o nome de uma função, e de uma genérica
+  const leaf = (): string => pick([...names, `p.${field}`, "l[1]", "o?.[0]!", `(a > b ? p : q).${field}`, "same(a)", "(b)"]);
+  const narrow = (depth: number): string => (depth === 0 || below(3) === 0 ? leaf() : `(${narrow(depth - 1)} ${pick(["+", "-", "*", "|", "&", "^"])} ${narrow(depth - 1)})`);
+  const whole = (depth: number): string => {
+    if (depth === 0 || below(4) === 0) return `${wide}(${narrow(below(3))})`;
+    return pick([() => `(${wide}(${leaf()}) ${pick(["*", "+", "<<"])} ${1 + below(4)})`, () => `(${wide}(${leaf()}) ${pick(["*", "-", "<<", ">>"])} ${wide}(${pick(names)}))`,
+      () => `${wide}(${leaf()} ${pick(["<<", ">>"])} ${small}(n))`, () => `(${wide}(${leaf()}) << m)`, () => `(${whole(depth - 1)} ${pick(["<<", ">>"])} ${wide}(m))`,
+      () => `(try checked(${wide}(${leaf()}) ${pick(["*", "+", "-"])} ${wide}(${pick(names)})))`, () => `${wide}(try checked(${leaf()} ${pick(["*", "+", "-"])} ${pick(names)}))`, () => `Math.abs(${wide}(${leaf()}))`, () => `add(${wide}(${leaf()}), ${wide}(${pick(names)}))`, () => `(${whole(depth - 1)} ${pick(["+", "-", "*", "|"])} ${whole(depth - 1)})`, () => `(${pick(["a", `p.${field}`])} ${pick(["<", ">"])} b ? ${whole(depth - 1)} : ${whole(depth - 1)})`, () => `big(${whole(depth - 1)})`])();
+  };
+  const bare = (text: string) => (text[0] === "(" && text.endsWith(")") && [...text.slice(0, -1)].reduce(([depth, least], c) => { const now = depth! + (c === "(" ? 1 : c === ")" ? -1 : 0); return [now, Math.min(least!, now)]; }, [0, 1])[0] === 1 && below(2) ? text.slice(1, -1) : text);
+  const body = Array.from({ length: 4 }, (_, n) => pick([`const v${n}: ${wide} = ${bare(whole(2))}; print(v${n});`, `let w${n}: ${wide} = 1; w${n} += ${bare(whole(1))}; print(w${n});`, `print(big(${whole(2)}));`, `const d${n}: ${wide} = ${whole(1)} / ${2 + below(3)}; print(d${n});`, `const l${n}: ${wide}[] = [${whole(1)}, ${whole(1)}]; print(l${n}[1]);`]));
+  const most = { u8: 255, i8: 127, u16: 65535, i16: 32767 }[small]!;
+  const value = () => (below(3) ? below(12) : most - below(most >> 1));
+  sources.push(`interface P { ${field}: ${small}; }
+function add<T extends Numeric>(a: T, b: T): T { return a + b; }
+function same(x: ${small}): ${small} { return x; }
+function big(x: ${wide}): ${wide} { return x; }
+function run(a: ${small}, b: ${small}, c: ${small}, p: P, q: P, l: ${small}[], o: ${small}[] | null, n: ${wide}, m: ${small}): void throws Overflow uses io.out {
+  ${body.join("\n  ")}
+}
+export function main(): void uses io.out { try { try run(${value()}, ${value()}, ${value()}, { ${field}: ${value()} }, { ${field}: ${value()} }, [1, ${value()}], [${value()}], ${below(4)}, ${below(4)}); } catch (e) { switch (e.kind) { case "Overflow": print("não cabe"); break; } } }
+`);
+}
+// Contas em mais de uma linha e blocos no fim do arquivo: sem o operador ou sem a chave, o que resta ainda parece um programa.
+for (let i = 0; i < 400; i++) {
+  const value = () => pick(["a", "next()", "x.f()", "twice(a)", "try odd(a)", "l.push(a)", "3", "g()", "(a)", "-a"]);
+  const long = () => `${pick(["a", "next()", "x.f()", "twice(a)", "l.length"])}\n    ${pick(["+", "*", "-"])} ${value()}`;
+  const step = (): string => pick([() => `a = ${long()};`, () => `const v${below(1e6)} = ${long()};`, () => `a += ${long()};`, () => "show(a);", () => "next();", () => "a++;", () => `l.push(${long()});`, () => `print(\`\${a} \${total}\`);`])();
+  const block = (depth: number): string => pick([
+    () => `if (a > ${below(9)}) {\n  ${step()}\n  ${step()} }`, () => `if (a > ${below(9)}) { ${step()} } else {\n  ${step()}\n  ${step()} }`,
+    () => `for (let i = 0; i < ${below(4)}; i++) {\n  ${step()}\n  ${step()} }`, () => `{\n  ${step()}\n  ${step()} }`, () => `if (a > ${below(9)}) {\n  {\n  ${step()} }\n  ${step()} }`,
+    () => `switch (a) { case ${below(9)}: ${step()} break;\n  default: {\n  ${step()}\n  ${step()} } }`, () => `l.sort()\n    .reverse();`, () => `l.reverse()\n    .push(a);`, () => `l.slice(0)\n    .sort();`, () => `hold(x)\n    .a = ${long()};`, () => `hold(x).\n    a = ${below(9)}; print(x.a);`, () => (depth ? `if (a < 50) { ${block(depth - 1)}\n  ${step()} }` : step()),
+  ])();
+  const body = () => `const l: i32[] = [1]; const x: P = { f: next, a: 1 }; const g = () => ${below(9)} + 1;\n  ${[step(), block(1), step(), block(1)].slice(0, 2 + below(3)).join("\n  ")}`;
+  const typed = (text: string) => text.replaceAll("l.length", "i32(l.length)").replaceAll("l.push(a)", "i32(l.push(a))").replace(/(?<=\bi = |v\d+ = |g = \(\) => )/g, "").replaceAll("let i = 0; i <", "let i: i32 = 0; i <").replaceAll("const g = () =>", "const g: () => i32 = () =>").replace(/const (v\d+) =/g, "const $1: i32 =");
+  sources.push(typed(`class Odd extends Error {}
+interface P { f: () => i32; a: i32; }
+function hold(p: P): P { return p; }
+let_total
+function next(): i32 { return 2; }
+function twice(a: i32): i32 { return a * 2; }
+function sort(): void uses io.out { print("sort"); }
+function reverse(): void uses io.out { print("reverse"); }
+function push(a: i32): void uses io.out { print(a); }
+function show(a: i32): void uses io.out { print(a); }
+function odd(a: i32): i32 throws Odd { if (a > 1000) { throw new Odd(); } return a; }
+function more(a: i32): i32 throws Odd { return ${long()}; }
+export function main(): void uses io.out {
+  try { print(try more(3)); try run(${below(9)}); } catch (e) { switch (e.kind) { case "Odd": print("odd"); break; } }
+}
+function run(first: i32): void throws Odd uses io.out {
+  let a: i32 = first; const total: i32 = 1;
+  ${body()} show(l[0]); }
+`).replace("let_total\n", "").replace(/return ([^;]*)l\.length/, "return $1a").replace(/(?<=function more[^}]*)(x\.f\(\)|g\(\)|i32\(l\.push\(a\)\)|i32\(l\.length\))/g, "next()"));
+}
+
+// ------------------------------------------------------------------ enganos
+
+const close = (text: string, open: number) => {
+  let at = open + 1;
+  for (let depth = 1; at < text.length && (depth += "([{".includes(text[at]!) ? 1 : ")]}".includes(text[at]!) ? -1 : 0) > 0;) at++;
+  return at;
+};
+const slips: [RegExp, (text: string, found: RegExpMatchArray) => string][] = [
+  [/;(?=\s*(\n|\}))/g, (text, { index }) => text.slice(0, index) + text.slice(index! + 1)],
+  [/\btry (?!\{)/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/(?<!try |function |[.\w])[a-z]\w*\((?=[^\n]*;)/g, (text, { index }) => `${text.slice(0, index)}try ${text.slice(index)}`],
+  [/ uses [\w.]+(, [\w.]+)*(?= \{)/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/(?<= uses )[\w.]+, /g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/ throws \w+( \| \w+)*(?= (\{|uses))/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/(?<= throws )\w+ \| /g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/(?<=[(,] ?)ref (?=\w+(\.\w+|\[\w+\])*[,)])/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/\bref (?=\w+: )/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/(?<![.\w])[a-z]\w*(?=[,)])/g, (text, { index }) => `${text.slice(0, index)}ref ${text.slice(index)}`],
+  [/\bswitch \([^{]*\{/g, (text, found) => { const end = close(text, found.index! + found[0].length - 1); return `${text.slice(0, end)} default: ${pick(["break;", "{ }", "{ break; }"])} ${text.slice(end)}`; }],
+  // Um nome antes de `(`, a `{` de um bloco solto ou de `default` e o `.` junto de uma quebra de linha.
+  [/(?<![.\w]|function |new )(?!(?:if|for|while|switch|catch|checked|return|test)\b)[a-z]\w*(?=\()/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/(?<=\n\s*|default: )\{(?=\s)/g, (text, { index }) => text.slice(0, index) + text.slice(index! + 1)],
+  // Uma barra a mais esconde o resto da linha.
+  [/ \/(?= )/g, (text, { index }) => `${text.slice(0, index)} //${text.slice(index! + 2)}`],
+  [/(?<=\n\s*)\.(?=\w)|\.(?=\n\s*\w)/g, (text, { index }) => text.slice(0, index) + text.slice(index! + 1)],
+];
+// Um erro a mais em uma função que declara os seus: quem a chama pode não ter um `case` para ele.
+const throwMore = (text: string): string => {
+  const found = [...text.matchAll(/^(?:export )?function \w+[^\n]*\) ?:[^\n]* throws [^\n]*\{/gm)];
+  if (!found.length) return text;
+  const at = ((one) => one.index + one[0].length)(pick(found));
+  return `${text.slice(0, at)} if (zero_ === 1) { throw new More_(); } ${text.slice(at)}class More_ extends Error {}\nconst zero_: u32 = 0;\n`;
+};
+// Um nome que não existe em uma instrução que chama algo que lança.
+const hide = (text: string): { text: string; was: string } | null => {
+  const found = [...text.matchAll(/^(?!.*["`]).*\btry (?!\{).*$/gm)].flatMap((line) => [...line[0].matchAll(/(?<=[-+*(,=] ?)(\d+|[a-z]\w*)(?=[;),]| [-+*])/g)].map((one) => [line.index + one.index, one[0]] as const));
+  if (!found.length) return null;
+  const [at, was] = pick(found);
+  return { text: `${text.slice(0, at)}missing_${text.slice(at + was.length)}`, was };
+};
+// Tira os nomes de tipo de uma conversão, com ou sem os parênteses. É o engano com mais formas.
+const unconvert = (text: string, found: RegExpMatchArray) => {
+  const open = found.index! + found[0].length - 1;
+  const end = close(text, open);
+  const inside = text.slice(open + 1, end);
+  return text.slice(0, found.index) + (/^[\w.[\]()]+$/.test(inside) || below(4) === 0 ? inside : `(${inside})`) + text.slice(end + 1);
+};
+// Tira as conversões dos dois lados de uma conta: ninguém sabe se faltam nos lados ou no resultado.
+const both = /\b([iu](?:16|32|64))\(([^()]*(?:\([^()]*\))?[^()]*)\) (\*|\+|-|<<|>>|,) \1\((\w+)\)/g;
+const conversion = /\b(?:[iu](?:8|16|32|64)|usize)\((?=[^)])/g;
+const unconvertBoth = (text: string, found: RegExpMatchArray) => `${text.slice(0, found.index)}${found[2]} ${found[3]} ${found[4]}${text.slice(found.index! + found[0].length)}`;
+// Tira um elemento qualquer, até operadores e chaves: nem todos têm correção, e a que houver não pode mudar o resultado.
+const drop = (text: string): string => {
+  const found = [...text.matchAll(/"(?:\\.|[^"\\\n])*"|`(?:\\[^]|[^`\\])*`|\/\/[^\n]*|\w+(?:\.\d\w*)?|[-+*/%&|^<>=!?.]+|\S/g)].filter(([word]) => !/^["`]|^\/\//.test(word));
+  const [word, at] = ((one) => [one[0], one.index] as const)(pick(found));
+  // Um operador que some junto de uma quebra de linha deixa duas instruções que parecem inteiras.
+  return text.slice(0, at) + (/^[-+*/%&|^<>=!?.]+$/.test(word) && below(2) ? "\n" : "") + text.slice(at + word.length);
+};
+const spoil = (text: string): string => {
+  if (below(3) === 0) return drop(text);
+  const [pattern, change] = pick([() => [conversion, unconvert] as const, () => pick(slips), () => pick(slips), () => [both, unconvertBoth] as const])();
+  const texts = [...text.matchAll(/"(?:\\.|[^"\\\n])*"|`(?:\\[^]|[^`\\])*`|\/\/[^\n]*/g)].map((m) => [m.index, m.index + m[0].length] as const);
+  const found = [...text.matchAll(pattern)].filter(({ index }) => !texts.some(([from, to]) => index > from && index < to));
+  return found.length ? change(text, pick(found)) : text;
+};
+
+// ------------------------------------------------------------------ conferência
+
+const tokens = (text: string) => text.match(/"(?:\\.|[^"\\\n])*"|\w+|\s+|[^]/g)!.filter((word) => !/^\s/.test(word));
+const loose = new Set(["try", "ref", "default", ":", "break", ";", "{", "}"]);
+function missing(before: string, after: string): string | null {
+  const now = tokens(after).filter((word) => !loose.has(word));
+  let at = 0;
+  for (const word of tokens(before).filter((one) => !loose.has(one))) {
+    const next = now.indexOf(word, at);
+    if (next < 0) return word;
+    at = next + 1;
+  }
+  return null;
+}
+const errorsOf = (one: Outcome) => [...one.stderr.matchAll(/: T(\d{4}) \w+: ([^\n]*)/g)].map((m) => m[1]!);
+const messagesOf = (one: Outcome) => [...one.stderr.matchAll(/: (T\d{4}) \w+: ([^\n]*)/g)].map((m) => `${m[1]} ${m[2]!.replace(/line \d+/g, "line")}`);
+const counts = { "sem erro": 0, consertados: 0, comparados: 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0 };
+const fixed = new Map<string, number>();
+let failures = 0;
+function fail(number: number, detail: string, before: string, after: string): void {
+  failures++;
+  if (failures <= 12) console.log(`FALHOU ${options.seed}-${number}: ${detail.slice(0, 1500)}`);
+  if (options.keep) {
+    writeFileSync(join(options.keep, `${options.seed}-${number}.ty`), before, "latin1");
+    writeFileSync(join(options.keep, `${options.seed}-${number}-depois.ty`), after, "latin1");
+  }
+}
+const lines = (text: string) => text.replace(/(\.ty:\d+):\d+/g, "$1").replace(/count=\d+/g, ""); // as colunas mudam
+const original = new Map<string, Outcome | null>();
+const behaviour = async (text: string, worker: number): Promise<Outcome | null> => {
+  const file = join(folder, `run-${worker}.ty`);
+  const program = join(folder, `run-${worker}`);
+  writeFileSync(file, text, "latin1");
+  const made = await start([compiler, "build", file, "-o", program]);
+  if (made.exit !== 0) return null;
+  const result = await start([program]);
+  return { ...result, stderr: result.stderr.replaceAll(`run-${worker}.ty`, "run.ty") };
+};
+async function test(number: number, worker: number, { base, before, isAlone }: { base: string; before: string; isAlone: boolean }): Promise<void> {
+  const file = join(folder, `case-${worker}.ty`);
+  writeFileSync(file, before, "latin1");
+  const first = await start([compiler, "check", file]);
+  if (first.exit === 0) return void counts["sem erro"]++;
+  if (first.exit !== 1) return fail(number, `check: ${first.exit} ${first.stderr}`, before, before);
+  const outcome = await start([compiler, "check", file, "--fix"]);
+  const after = readFileSync(file, "latin1");
+  if (after === before) {
+    counts.iguais++;
+    if (outcome.exit !== 1) fail(number, `--fix não mudou nada e saiu com ${outcome.exit} ${outcome.stderr}`, before, after);
+    return;
+  }
+  const [then, now] = [errorsOf(first), errorsOf(outcome)];
+  for (const code of new Set(then)) if (!now.includes(code)) fixed.set(code, (fixed.get(code) ?? 0) + 1);
+  const syntax = (list: string[]) => list.filter((code) => code < "0200").length;
+  const lost = missing(before, after);
+  if (lost !== null) return fail(number, `sumiu \`${lost}\`: ${first.stderr}`, before, after);
+  if (now.length >= then.length || syntax(now) > syntax(then)) return fail(number, `eram ${first.stderr}\nsão ${outcome.stderr}`, before, after);
+  if (outcome.exit !== 0) return void counts["em parte"]++;
+  counts.consertados++;
+  if (!isAlone) return; // um segundo engano pode ser aceito sem erro, e aí o programa já é outro
+  counts.comparados++;
+  if (!original.has(base)) original.set(base, await behaviour(base, worker));
+  const wanted = original.get(base);
+  if (!wanted || wanted.exit === "SIGTERM") return;
+  const got = await behaviour(after, worker);
+  if (got === null) return fail(number, "check aceitou, e build não", before, after);
+  if (got.exit !== wanted.exit || got.stdout !== wanted.stdout || lines(got.stderr) !== lines(wanted.stderr)) {
+    fail(number, `${first.stderr}  esperado: ${wanted.exit} ${JSON.stringify(wanted.stdout.slice(0, 200))} ${wanted.stderr}\n  obtido:   ${got.exit} ${JSON.stringify(got.stdout.slice(0, 200))} ${got.stderr}`, before, after);
+  }
+}
+async function testHidden(number: number, worker: number, before: string): Promise<void> {
+  const hidden = hide(before);
+  if (hidden === null) return;
+  const file = join(folder, `case-${worker}.ty`);
+  writeFileSync(file, before, "latin1");
+  const known = messagesOf(await start([compiler, "check", file]));
+  if (known.length === 0 || known.some((one) => one < "T0200" || one.startsWith("T0204"))) return; // a sintaxe esconde outros
+  writeFileSync(file, hidden.text, "latin1");
+  const outcome = await start([compiler, "check", file, "--fix"]);
+  const after = readFileSync(file, "latin1");
+  if (after === hidden.text) return;
+  counts["com outro erro"]++;
+  writeFileSync(file, after.replace("missing_", hidden.was), "latin1");
+  const last = await start([compiler, "check", file]);
+  const now = messagesOf(last);
+  // Só os de erros lançados: um efeito a mais em quem chama tem correção, e o resto pode estar calado
+  // porque depende de uma variável da instrução errada.
+  const isFresh = (one: string) => one.startsWith("T050") && !known.includes(one);
+  const fresh = now.find(isFresh);
+  if (fresh === undefined) return;
+  // O nome escondido pode ser o da própria função corrigida: o texto que o compilador leu não a cita ali.
+  // Então os erros novos têm de estar na instrução com esse nome ou na declaração que mudou.
+  const header = (text: string) => new RegExp(`^(?:export )?function ${hidden.was}\\b[^\\n]*?\\{`, "m").exec(text);
+  const [old, changed] = [header(hidden.text), header(after)];
+  const lineAt = (at: number) => after.slice(0, at).split("\n").length;
+  const places = [lineAt(after.indexOf("missing_")), changed === null ? 0 : lineAt(changed.index)];
+  const lines = last.stderr.split("\n").flatMap((line) => {
+    const [, at, text] = /:(\d+):\d+: (T\d{4} \w+: .*)/.exec(line) ?? [];
+    return text !== undefined && isFresh(messagesOf({ ...last, stderr: `: ${text}` })[0]!) ? [Number(at)] : [];
+  });
+  if (old?.[0] !== changed?.[0] && lines.length > 0 && lines.every((line) => places.includes(line))) {
+    counts["cita a função corrigida"]++;
+    return;
+  }
+  fail(number, `apareceu ${fresh}, que o outro erro escondia; antes: ${known.join("; ")}\n${outcome.stderr}`, hidden.text, after);
+}
+const plans = Array.from({ length: Number(options.count) }, () => {
+  const base = pick(sources);
+  let before = base;
+  const slipsHere = 1 + (below(3) ? 0 : below(4));
+  for (let n = slipsHere; n > 0; n--) before = spoil(before);
+  return { base, before, isAlone: slipsHere === 1 };
+});
+let next = 0;
+await Promise.all([0, 1, 2, 3].map(async (worker) => {
+  while (next < plans.length) {
+    const number = next++;
+    if (number % 4 === 0) {
+      await testHidden(number, worker, plans[number]!.isAlone && number % 8 === 0 ? throwMore(plans[number]!.base) : plans[number]!.before);
+      continue;
+    }
+    if (plans[number]!.before !== plans[number]!.base) await test(number, worker, plans[number]!);
+  }
+}));
+rmSync(folder, { recursive: true, force: true });
+console.log(`${plans.length} programas, ${failures} falhas: ${JSON.stringify(counts)}, erros eliminados: ${JSON.stringify(Object.fromEntries([...fixed].sort()))}`);
+process.exit(failures ? 1 : 0);

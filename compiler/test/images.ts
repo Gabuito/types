@@ -19,7 +19,7 @@ function expect(name: string, actual: unknown, wanted: unknown) {
   console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 1500)}\n  obtido:   ${a?.slice(0, 1500)}`);
 }
 
-const always = ["AddVectoredExceptionHandler", "ExitProcess", "GetStdHandle", "TerminateProcess", "WriteFile"];
+const always = ["AddVectoredExceptionHandler", "ExitProcess", "GetStdHandle", "SetThreadStackGuarantee", "TerminateProcess", "WriteFile"];
 const memory = ["VirtualAlloc", "VirtualFree"];
 const managed = [...memory, "TlsAlloc", "TlsSetValue"];
 const files = ["CloseHandle", "CreateFileW", "GetFileSizeEx", "GetFileType", "MultiByteToWideChar", "ReadFile"];

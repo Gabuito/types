@@ -79,6 +79,22 @@ function checkSame(ref m: Compiler, known: u64, added: u64, at: u64): void throw
   }
 }
 
+// The same, without ending what is being done. It is told once for each line.
+function checkSameHere(ref m: Compiler, known: u64, added: u64, at: u64): void {
+  if (sameName(m, known, added) !== 0 && m.rejections.some((one) => one.code === 511 && lineOf(one.at) === lineOf(at))) {
+    return;
+  }
+  try {
+    try checkSame(ref m, known, added, at);
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        keepRejection(ref m);
+        break;
+    }
+  }
+}
+
 // ---------------------------------------------------------------- the errors of a try block
 
 // Which of the errors with this name the block that was just checked can throw. The numbers of the
@@ -180,13 +196,13 @@ function checkLater(ref m: Compiler, ref f: Func): void throws Rejected | Limit 
 // ---------------------------------------------------------------- lists that functions bring
 
 // The errors that arrive together in a type or in a call, each brought by a function given there.
-function checkBrought(ref m: Compiler): void throws Rejected {
+function checkBrought(ref m: Compiler): void {
   if (!m.sameErrors) {
     return;
   }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     if (f.kind === FUNCTION_JOINED || f.kind === FUNCTION_CLOSED) {
-      try checkUses(ref m, usesOf(m, f, [], 0), 0);
+      checkUses(ref m, usesOf(m, f, [], 0), 0);
     }
     for (let call: Call | null = f.calls; call !== null; call = call.next) {
       if (call.maps && call.given !== null && call.func !== null && call.at === 0) {
@@ -197,7 +213,7 @@ function checkBrought(ref m: Compiler): void throws Rejected {
             list = usesOf(m, given.func!, list, given.promised!.throwsMask & ~PASSED);
           }
         }
-        try checkUses(ref m, list, source.throwsMask & ~PASSED);
+        checkUses(ref m, list, source.throwsMask & ~PASSED);
       }
     }
   }
@@ -220,10 +236,10 @@ function usesOf(m: Compiler, f: Func, before: Brought[], known: u64): Brought[] 
   return list;
 }
 
-function checkUses(ref m: Compiler, list: Brought[], known: u64): void throws Rejected {
+function checkUses(ref m: Compiler, list: Brought[], known: u64): void {
   let errors: u64 = known;
   for (const one of list.slice(0).sort((a, b) => compare(a.at, b.at))) {
-    try checkSame(ref m, errors, one.errors, one.at);
+    checkSameHere(ref m, errors, one.errors, one.at);
     errors = errors | one.errors;
   }
 }

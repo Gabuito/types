@@ -7,7 +7,7 @@
 
 // Calls a routine of runtime/managed.inc.
 function callManaged(ref m: Compiler, c: ref u8[], entry: u64): void {
-  const address: u64 = m.managedAt + entry * 8;
+  const address: u64 = m.managedAt + entry * RT_ENTRY;
   callRuntime(ref m, ref c, address);
 }
 

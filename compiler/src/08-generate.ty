@@ -112,6 +112,7 @@ function placeConstants(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): voi
     const address: u64 = try placeConstant(ref m, ref c, s, ref text);
     put32(ref c, site, distance(site + 4, address));
   }
+  try placeFrames(ref m, ref c);
   for (let i: u64 = 0; i < u64(m.modules.length); i++) {
     const module = m.modules[i]; // one after the other
     const pos: u64 = module.path;
@@ -122,6 +123,37 @@ function placeConstants(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): voi
       break;
     }
   }
+}
+
+// For runtime/overflow.inc, which says what function did not fit in the stack: how many there are
+// and, for each one, in the order of the code, its address, its frame and its place in the source.
+// The frame is odd in the library, whose functions are not the ones to be named. Then, the end.
+function placeFrames(ref m: Compiler, c: ref u8[]): void throws Limit {
+  align16(ref m, ref c);
+  const list: u64 = m.pos;
+  let count: u64 = 0;
+  let isRaw: boolean = true;
+  while (true) {
+    for (let f: Func | null = m.functions; f !== null; f = f.next) {
+      if (f.isRaw !== isRaw || (!isRaw && (f.isAbstract || (f.library && !f.wanted)))) {
+        continue;
+      }
+      try room(ref m, c);
+      put32(ref c, m.pos + 8, f.address);
+      put32(ref c, m.pos + 12, f.library ? f.frame + 1 : f.frame);
+      put64(ref c, m.pos + 16, f.at);
+      m.pos += 16;
+      count++;
+    }
+    if (!isRaw) {
+      break;
+    }
+    isRaw = false;
+  }
+  put32(ref c, list, count);
+  put32(ref c, m.pos + 8, m.codeEnd);
+  m.pos += 12;
+  m.framesAt = list;
 }
 
 // The runtime comes first, always with each part at the same place. The parts that the program does
@@ -149,13 +181,13 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   }
   for (let i: u64 = 0; i < HOST_FUNCTIONS; i++) {
     const f = globalSymbol(m, W_READ_ARGUMENTS + i)!.func!;
-    f.address = planWord(m, PLAN_HOST) + 8 * i;
+    f.address = planWord(m, PLAN_HOST) + RT_ENTRY * i;
   }
   if (m.loaded) {
     for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
       const name: u64 = FIRST_MANAGED + i <= L_INPUT_TAKE ? FIRST_MANAGED + i : LAST_MANAGED + 1 + i - MANAGED_FUNCTIONS;
       const f = globalSymbol(m, name)!.func!;
-      f.address = managed + 8 * (RM_FUNCTIONS + i);
+      f.address = managed + RT_ENTRY * (RM_FUNCTIONS + i);
     }
   }
 }
@@ -390,6 +422,7 @@ function generateFunction(ref m: Compiler, c: ref u8[], ref f: Func): void throw
   m.frame = 0;
   try generateBody(ref m, ref c, ref f);
   const frame: u64 = (m.slots + m.outgoing) * 8;
+  f.frame = frame;
   if (frame !== 0) {
     for (let i: u64 = start; i < m.pos; i++) {
       c[i] = 0;

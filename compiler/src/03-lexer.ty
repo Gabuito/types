@@ -105,14 +105,50 @@ function countTokens(s: ref readonly u8[], from: u64, end: u64): u64 {
 }
 
 // The first argument of the text is the first character of the token.
-function badToken(ref m: Compiler, token: u64, text: string): void throws Rejected {
+function badToken(ref m: Compiler, token: u64, text: string): void {
   const at: u64 = m.tokens[token].at;
   const pos: u64 = m.tokens[token].pos;
-  try reject(ref m, 101, at, text, pos, 1, 0);
+  describe(ref m, 101, at, text, pos, 1, 0);
+  keepRejection(ref m);
+}
+
+// The end of what follows a wrong number without a space.
+function afterNumber(s: ref readonly u8[], from: u64): u64 {
+  let pos: u64 = from;
+  while (continuesName(s[pos]) || (s[pos] === 46 && isDigit(s[pos + 1]))) {
+    pos++;
+  }
+  return pos;
+}
+
+// The same, for one whose value nobody knows. It counts as 1.
+function endNumber(ref m: Compiler, s: ref readonly u8[], token: u64, from: u64): u64 {
+  const one: u64 = bitsOf(1.0);
+  m.tokens[token].value = m.tokens[token].kind === K_FLOAT ? one : 1;
+  m.tokens[token].f64 = one;
+  m.tokens[token].flag = 0;
+  return afterNumber(s, from);
+}
+
+// The end of characters that mean nothing: all until the next that does. A text between single
+// quotes counts as one of them.
+function afterBad(s: ref readonly u8[], from: u64, end: u64): u64 {
+  let pos: u64 = from + 1;
+  if (s[from] === 39) {
+    while (pos < end && s[pos] !== 39 && s[pos] !== 10 && s[pos] !== 13) {
+      pos++;
+    }
+    return s[pos] === 39 ? pos + 1 : from + 1;
+  }
+  while (pos < end && (s[pos] === s[from] || s[pos] > 126 || (s[from] > 126 && continuesName(s[pos])))) {
+    pos++;
+  }
+  return pos;
 }
 
 // The tokens of a file go from this one on. Returns the one that ends it.
-function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64, first: u64, file: u64, firstLine: u64): u64 throws Rejected | Limit {
+function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64, first: u64, file: u64, firstLine: u64): u64 throws Limit {
+  m.templates = 0;
   let token: u64 = first;
   let pos: u64 = from;
   let line: u64 = firstLine;
@@ -150,7 +186,9 @@ function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64, first: u64, file
         pos++;
       }
       if (pos >= end) {
-        try badToken(ref m, token, "this comment does not end");
+        badToken(ref m, token, "this comment does not end");
+        m.modules[file].broken = m.tokens[token].at;
+        continue;
       }
       pos += 2;
       continue;
@@ -168,7 +206,7 @@ function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64, first: u64, file
     } else if (isDigit(c)) {
       pos = try lexNumber(ref m, s, token, pos);
     } else if (c === 34) {
-      pos = try lexText(ref m, ref s, token, pos + 1, end, K_STRING);
+      pos = lexText(ref m, ref s, token, pos + 1, end, K_STRING);
     } else if (c === 96 || (c === 125 && closesHole(m))) {
       if (c === 96) {
         if (m.templates >= MAX_TEMPLATES) {
@@ -178,7 +216,10 @@ function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64, first: u64, file
         m.braces[m.templates - 1] = 0;
       }
       const start: u64 = pos;
-      pos = try lexText(ref m, ref s, token, pos + 1, end, c === 96 ? K_HEAD : K_MIDDLE);
+      pos = lexText(ref m, ref s, token, pos + 1, end, c === 96 ? K_HEAD : K_MIDDLE);
+      if (m.tokens[token].kind === K_BAD) {
+        m.modules[file].broken = m.tokens[token].at;
+      }
       for (let i: u64 = start; i < pos; i++) { // a template may have many lines
         if (s[i] === 10) {
           line++;
@@ -188,10 +229,13 @@ function lex(ref m: Compiler, s: ref u8[], from: u64, end: u64, first: u64, file
     } else {
       const found: u64 = punctuation(c, s[pos + 1], s[pos + 2]);
       if (found === 0) {
-        if (c < 32 || c > 126) {
-          try badToken(ref m, token, "only strings and comments may have characters outside ASCII, or control characters");
-        }
-        try badToken(ref m, token, "%1s is not a symbol of the language");
+        badToken(ref m, token, c < 32 || c > 126 ? "only strings and comments may have characters outside ASCII, or control characters"
+          : "%1s is not a symbol of the language");
+        m.tokens[token].kind = K_BAD;
+        pos = afterBad(s, pos, end);
+        m.tokens[token].len = pos - m.tokens[token].pos;
+        token += 1;
+        continue;
       }
       m.tokens[token].kind = found & 0xff;
       if (m.templates > 0) {
@@ -252,10 +296,20 @@ function closesHole(m: Compiler): boolean {
   return m.templates > 0 && m.braces[m.templates - 1] === 0;
 }
 
+// The quote at this position ends a string that began on the line before, which was told.
+function continuesText(m: Compiler, s: ref readonly u8[], at: u64): boolean {
+  const count: usize = m.rejections.length;
+  if (count === 0) {
+    return false;
+  }
+  const last = m.rejections[count - 1];
+  return last.code === 101 && fileOf(last.at) === fileOf(at) && lineOf(last.at) + 1 === lineOf(at) && s[last.arguments[0]] === 34;
+}
+
 // Reads a string, or the part of a template up to its next expression or its end, and returns
 // the position after it. The decoded text goes to the end of s. Kind is K_STRING, K_HEAD for
 // the start of a template or K_MIDDLE for what follows an expression.
-function lexText(ref m: Compiler, s: ref u8[], token: u64, start: u64, end: u64, kind: u64): u64 throws Rejected {
+function lexText(ref m: Compiler, s: ref u8[], token: u64, start: u64, end: u64, kind: u64): u64 {
   const template: boolean = kind !== K_STRING;
   let pos: u64 = start;
   let to: u64 = m.textEnd;
@@ -264,7 +318,12 @@ function lexText(ref m: Compiler, s: ref u8[], token: u64, start: u64, end: u64,
   while (s[pos] !== (template ? 96 : 34)) {
     let c: u8 = s[pos];
     if (pos >= end || (!template && (c === 10 || c === 13))) {
-      try badToken(ref m, token, template ? "this template does not end" : "this string does not end on its line");
+      if (template || !continuesText(m, s, m.tokens[token].at)) {
+        badToken(ref m, token, template ? "this template does not end" : "this string does not end on its line");
+      }
+      m.tokens[token].kind = K_BAD;
+      m.templates = 0; // what comes after the string can close nothing
+      return pos;
     }
     if (template && c === 36 && s[pos + 1] === 123) {
       hole = true;
@@ -290,12 +349,13 @@ function lexText(ref m: Compiler, s: ref u8[], token: u64, start: u64, end: u64,
         const high: u64 = hexDigit(s[pos]);
         const low: u64 = hexDigit(s[pos + 1]);
         if (high > 15 || low > 15) {
-          try badToken(ref m, token, "`\\x` needs two hexadecimal digits");
+          badToken(ref m, token, "`\\x` needs two hexadecimal digits");
+        } else {
+          c = u8(high * 16 + low);
+          pos += 2;
         }
-        c = u8(high * 16 + low);
-        pos += 2;
       } else if (c !== 92 && c !== 34 && (!template || (c !== 96 && c !== 36))) {
-        try badToken(ref m, token, template ? "a template only accepts the escapes `\\n`, `\\r`, `\\t`, `\\0`, `\\x41`, `\\\\`, `\\\"`, `\\$` and one for the backquote"
+        badToken(ref m, token, template ? "a template only accepts the escapes `\\n`, `\\r`, `\\t`, `\\0`, `\\x41`, `\\\\`, `\\\"`, `\\$` and one for the backquote"
           : "a string only accepts the escapes `\\n`, `\\r`, `\\t`, `\\0`, `\\x41`, `\\\\` and `\\\"`");
       }
     }
@@ -313,14 +373,15 @@ function lexText(ref m: Compiler, s: ref u8[], token: u64, start: u64, end: u64,
 }
 
 // Reads the number that starts at pos and returns the position after it.
-function lexNumber(ref m: Compiler, s: ref readonly u8[], token: u64, start: u64): u64 throws Rejected | Limit {
+function lexNumber(ref m: Compiler, s: ref readonly u8[], token: u64, start: u64): u64 throws Limit {
   let pos: u64 = start;
   let value: u64 = 0;
   m.tokens[token].kind = K_INT;
   if (s[pos] === 48 && s[pos + 1] === 120) {
     pos += 2;
     if (hexDigit(s[pos]) > 15) {
-      try badToken(ref m, token, "`0x` needs a hexadecimal digit");
+      badToken(ref m, token, "`0x` needs a hexadecimal digit");
+      return endNumber(ref m, s, token, pos);
     }
     let dropped: u64 = 0; // bits after the first 61 to 64, for f64
     while (hexDigit(s[pos]) < 16) {
@@ -336,7 +397,8 @@ function lexNumber(ref m: Compiler, s: ref readonly u8[], token: u64, start: u64
       if (s[pos] === 95) {
         pos++;
         if (hexDigit(s[pos]) > 15) {
-          try badToken(ref m, token, "`_` must be between two digits");
+          badToken(ref m, token, "`_` must be between two digits");
+          return endNumber(ref m, s, token, pos);
         }
       }
     }
@@ -345,12 +407,14 @@ function lexNumber(ref m: Compiler, s: ref readonly u8[], token: u64, start: u64
     const infinity: u64 = 0x7ff0000000000000;
     m.tokens[token].f64 = dropped > 1023 || (nearest >> 52) + dropped >= 0x7ff ? infinity : nearest + (dropped << 52);
     if (continuesName(s[pos])) {
-      try badToken(ref m, token, "a number cannot end in a letter or `_`");
+      badToken(ref m, token, "a number cannot end in a letter or `_`");
+      pos = afterNumber(s, pos);
     }
     return pos;
   }
   if (s[pos] === 48 && (isDigit(s[pos + 1]) || s[pos + 1] === 95)) {
-    try badToken(ref m, token, "a number cannot start with 0, except 0 itself");
+    badToken(ref m, token, "a number cannot start with 0, except 0 itself");
+    return endNumber(ref m, s, token, pos);
   }
 
   let count: u64 = 0; // significant digits
@@ -360,14 +424,17 @@ function lexNumber(ref m: Compiler, s: ref readonly u8[], token: u64, start: u64
     const c: u8 = s[pos];
     if (c === 95) {
       if (!isDigit(s[pos - 1]) || !isDigit(s[pos + 1])) {
-        try badToken(ref m, token, "`_` must be between two digits");
+        badToken(ref m, token, "`_` must be between two digits");
+        return endNumber(ref m, s, token, pos);
       }
       pos++;
       continue;
     }
     if (c === 46 && !fraction) {
       if (!isDigit(s[pos + 1])) {
-        try badToken(ref m, token, "a digit must come after the decimal point");
+        badToken(ref m, token, "a digit must come after the decimal point");
+        m.tokens[token].kind = K_FLOAT;
+        return endNumber(ref m, s, token, pos + 1);
       }
       pos++;
       fraction = true;
@@ -404,7 +471,8 @@ function lexNumber(ref m: Compiler, s: ref readonly u8[], token: u64, start: u64
       pos++;
     }
     if (!isDigit(s[pos])) {
-      try badToken(ref m, token, "an exponent needs a digit");
+      badToken(ref m, token, "an exponent needs a digit");
+      return endNumber(ref m, s, token, pos);
     }
     let power: i64 = 0;
     while (isDigit(s[pos])) {
@@ -416,7 +484,8 @@ function lexNumber(ref m: Compiler, s: ref readonly u8[], token: u64, start: u64
     exponent += negative ? -power : power;
   }
   if (continuesName(s[pos])) {
-    try badToken(ref m, token, "a number cannot end in a letter or `_`");
+    badToken(ref m, token, "a number cannot end in a letter or `_`");
+    pos = afterNumber(s, pos);
   }
   m.tokens[token].value = value;
   if (m.tokens[token].kind === K_INT && m.tokens[token].flag === 0) {

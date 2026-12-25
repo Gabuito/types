@@ -653,11 +653,36 @@ function checkChanges(ref m: Compiler): void throws Rejected | Limit {
     }
   }
   if (first !== null) {
-    try compareLevels(ref m, ref list, root, null);
-    const changed = first.node!;
-    levels(ref m, changed);
-    const limiting = m.limiting!;
+    try tellChange(ref m, ref list, root);
+    for (let f: Func | null = m.func; f !== null; f = f.nest) { // and the first of each other type
+      for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+        const type: u64 = withoutNull(parameter.type);
+        if (type !== root && canChange(m, type) && !parameter.marked && isFirstOfType(m, parameter, type)) {
+          try tellChange(ref m, ref list, type);
+        }
+      }
+    }
+  }
+}
+
+// Tells the first change that the parameters of this type do not allow, if there is one.
+function tellChange(ref m: Compiler, ref list: Flow | null, type: u64): void throws Limit {
+  const found = try compareLevels(ref m, ref list, type, null);
+  if (found === null) {
+    return;
+  }
+  const changed = found.node!;
+  levels(ref m, changed);
+  const limiting = m.limiting!;
+  try {
     try rejectChange(ref m, limiting);
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        keepRejection(ref m);
+        breakFunction(ref m);
+        break;
+    }
   }
 }
 
@@ -873,8 +898,7 @@ function rejectChange(ref m: Compiler, n: Node): void throws Rejected {
   } else if (symbol.token !== 0 && isReadOnly(m, type)) {
     try rejectNode(ref m, 203, n, "%1n is %2t, a parameter that cannot have `ref`, so what it holds can only be read", type, 0);
   } else if (symbol.token !== 0) { // a parameter: declare it with ref
-    m.repair = REPAIR_MARK;
-    m.repairAt = m.tokens[symbol.token].at;
+    mendParameter(ref m, symbol.token);
     try rejectNode(ref m, 203, n, "%1n is a parameter without `ref` before its name, so it can only be read", 0, 0);
   }
   const nothing: boolean = symbol.shield === 1;

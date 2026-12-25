@@ -10,7 +10,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { applyFix, type Report } from "./system.ts";
+import { applyFix, reportsOf } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "4500" } },
@@ -73,7 +73,9 @@ function execute(): string {
   const good = plain!.status === 101 ? /^defect D\d{4} / : /alloc live=0 peak=\d+ count=\d+\n$/;
   return good.test(plain!.stderr) ? "" : `saída de erro ${plain!.stderr}`;
 }
-// Posição, código e nome do erro. O texto da mensagem é próprio de cada compilador.
+// Posição, código e nome do erro. O texto da mensagem é próprio de cada compilador. A semente só acusa
+// o primeiro, que precisa estar entre os do outro.
+const isSame = (found: string, wanted: string) => found === wanted || found.split("\n").some((line) => reason(line) === reason(wanted));
 const reason = (text: string) => text.match(/^.*?:\d+:\d+: T\d{4} \w+/)?.[0] ?? text;
 const seen: Record<string, number> = {};
 let failures = 0;
@@ -89,6 +91,10 @@ function placeOf(text: string, [, line, column]: RegExpExecArray): number {
   return text.split("\n").slice(0, Number(line) - 1).reduce((sum, part) => sum + part.length + 1, 0) + Number(column) - 1;
 }
 let fixes = 0;
+// Sugestões que não foram aplicadas, por código. mistakes.ts aplica uma de cada código e executa o
+// programa que resulta: aqui, um código que não esteja lá é uma falha.
+const left: Record<string, number> = {};
+const suggested = new Set([...readFileSync(join(import.meta.dirname, "mistakes.txt"), "utf8").matchAll(/^=== (T\d{4}) review /gm)].map((found) => found[1]));
 let tried = 0; // na quinta falha, o teste para
 for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   const isOld = i % 3 === 0;
@@ -159,11 +165,22 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
     writeFileSync(file, text, "latin1");
     printed++;
   }
-  // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções.
+  // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções. As
+  // sugestões ficam de fora, porque podem trazer um nome que a semente não conhece, como `args`.
   for (let n = 0; n < 100; n++) {
     const { status, stdout } = spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8", timeout: 5000 });
-    const fix = status === 1 ? (JSON.parse(stdout) as Report).fix : undefined;
-    if (!fix) break;
+    const reports = status === 1 ? reportsOf(stdout) : [];
+    const fix = reports.find((one) => one.fix && !one.fix.review)?.fix;
+    if (!fix) {
+      for (const { code } of reports.filter((one) => one.fix)) {
+        left[code] = (left[code] ?? 0) + 1;
+        if (!suggested.has(code)) {
+          failures++;
+          console.log(`FALHOU mistakes.txt não tem uma sugestão de ${code}\n${text}`);
+        }
+      }
+      break;
+    }
     fixes++;
     text = applyFix(Buffer.from(text, "latin1"), fix, file).toString("latin1");
     writeFileSync(file, text, "latin1");
@@ -173,10 +190,10 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   const code = result.status === 1 ? result.stderr.match(/T\d{4}/)?.[0] : result.status;
   seen[String(code)] = (seen[String(code)] ?? 0) + 1;
   const excuse = !isOld ? null : wanted.stderr.includes(": T0102 ") ? "T0102" : reserved(text) ? "palavra reservada" : null;
-  if (excuse && (result.status !== wanted.status || reason(result.stderr) !== reason(wanted.stderr))) excused[excuse]++;
+  if (excuse && (result.status !== wanted.status || !isSame(result.stderr, wanted.stderr))) excused[excuse]++;
   let broken = "";
   if (!isOld && result.status === 0) broken = execute();
-  if (broken || result.signal || ![0, 1, 3].includes(result.status!) || code === undefined || (isOld && !excuse && (result.status !== wanted.status || reason(result.stderr) !== reason(wanted.stderr)))) {
+  if (broken || result.signal || ![0, 1, 3].includes(result.status!) || code === undefined || (isOld && !excuse && (result.status !== wanted.status || !isSame(result.stderr, wanted.stderr)))) {
     failures++;
     const kept = join(tmpdir(), `types-mutate-${options.seed}-${i}.ty`);
     writeFileSync(kept, text, "latin1");
@@ -184,5 +201,5 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   }
 }
 rmSync(folder, { recursive: true });
-console.log(`${tried} entradas, ${failures} falhas, ${fixes} correções aplicadas, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${generic} chamadas genéricas e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
+console.log(`${tried} entradas, ${failures} falhas, ${fixes} correções aplicadas, sugestões deixadas de fora: ${JSON.stringify(left)}, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${generic} chamadas genéricas e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

@@ -178,6 +178,7 @@ function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
     if (isMethodOf(m, type, name)) {
       try rejectNode(ref m, 302, n, "%1n is a method, so it cannot be kept as a value: write a literal that calls it", 0, 0);
     }
+    suggest(ref m, tokenAt(m, n.at), membersOf(m, type, false));
     try rejectNode(ref m, 311, n, "%2t has no field %1n", type, 0);
   }
   n.target = field;
@@ -210,6 +211,7 @@ function checkObject(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reje
   for (let part: Node | null = written; part !== null; part = part.next) {
     const field = fieldNamed(m, type, part.value);
     if (field === null || (isError(m, type) && field.name === W_KIND)) {
+      suggest(ref m, tokenAt(m, part.at), membersOf(m, type, false));
       try rejectNode(ref m, 311, part, "%2t has no field %1n", type, 0);
     }
     if (spread !== null && isTag(m, field!.type)) {
@@ -523,8 +525,8 @@ function checkValues(ref m: Compiler, ref n: Node, least: u64, most: u64, a: u64
 function checkUnmarked(ref m: Compiler, argument: Node, callee: u64): void throws Rejected {
   if (argument.flag !== 0) {
     const mark: u64 = argument.mark;
-    m.repair = REPAIR_REMOVE;
-    m.repairRemove = m.tokens[mark + 1].pos - m.tokens[mark].pos;
+    m.repair = REPAIR_WORD;
+    m.repairRemove = m.tokens[mark].len;
     try rejectArgument(ref m, 418, argument, callee, "%2n does not change %1n, so the call must not say `ref`");
   }
 }
@@ -596,6 +598,7 @@ function checkMethod(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reje
     return try checkApply(ref m, ref n, found, name);
   }
   if (type !== TY_F64 || n.value !== W_TO_FIXED) {
+    suggest(ref m, tokenAt(m, n.at), membersOf(m, type, true));
     try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
   }
   try checkValues(ref m, ref n, 1, 1, TY_USIZE, 0);
@@ -696,6 +699,7 @@ function checkTextMethod(ref m: Compiler, ref n: Node): u64 throws Rejected | Li
     return TY_STRING;
   }
   if (name !== W_REPLACE_ALL) {
+    suggest(ref m, tokenAt(m, n.at), membersOf(m, TY_STRING, true));
     try rejectNode(ref m, 311, n, "`string` has no method %1n", 0, 0);
   }
   try checkValues(ref m, ref n, 2, 2, TY_STRING, TY_STRING);
@@ -794,6 +798,9 @@ function checkArrayMethod(ref m: Compiler, ref n: Node, type: u64, wanted: u64):
   } else {
     if ((name !== W_INDEX_OF && name !== W_INCLUDES) || isNullable(element) || !hasEquality(m, element)) {
       const limits: boolean = name <= W_INCLUDES && name >= W_INDEX_OF && limitOf(m, withoutNull(element)) !== NONE;
+      if (!limits) {
+        suggest(ref m, tokenAt(m, n.at), membersOf(m, type, true));
+      }
       try rejectNode(ref m, limits ? 302 : 311, n, limits ? "the limit of %3t does not allow %1n" : "%2t has no method %1n", type, element);
     }
     try checkValues(ref m, ref n, 1, 1, element, 0);
@@ -832,6 +839,7 @@ function isMath(m: Compiler, n: Node): boolean {
 function checkMath(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {
   const name: u64 = n.value;
   if (name < W_SQRT || name > W_MAX) {
+    suggest(ref m, tokenAt(m, n.at), mathHere());
     try rejectNode(ref m, 311, n, "`Math` has no function %1n", 0, 0);
   }
   const count: u64 = name >= W_MIN ? 2 : 1;

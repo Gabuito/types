@@ -15,6 +15,8 @@ interface Module {
   first: u64; // its tokens: the first, and the one that ends it
   last: u64;
   cited: boolean; // another module imports or exports something of it
+  isPartial: boolean; // some declaration could not be read
+  broken: u64; // where a comment or template starts that does not end, or 0
   links: Link[]; // the paths that it names
   declared: Map<u64, Declared>; // by the text of the name
   imported: Map<u64, u64>; // the same: where it is imported
@@ -30,6 +32,7 @@ interface Link {
   readonly module: u64; // NO_MODULE if it leads nowhere
   readonly reason: u64; // one of LINK_...
   readonly fix: string | null; // the path that was meant
+  readonly review: boolean; // or another one, that also exists
 }
 
 const NO_MODULE: u64 = 0xffffffff;
@@ -59,6 +62,15 @@ interface Export {
   readonly module: u64;
 }
 
+// A name in an import or export from another module.
+interface Pending {
+  readonly here: u64;
+  readonly module: u64;
+  readonly token: u64;
+  readonly name: u64;
+  readonly types: boolean;
+}
+
 function blankModule(path: u64, pathLength: u64, start: u64, end: u64, links: Link[]): Module {
   return {
     path,
@@ -68,6 +80,8 @@ function blankModule(path: u64, pathLength: u64, start: u64, end: u64, links: Li
     first: 0,
     last: 0,
     cited: false,
+    isPartial: false,
+    broken: 0,
     links,
     declared: new Map<u64, Declared>(),
     imported: new Map<u64, u64>(),
@@ -115,11 +129,12 @@ function wordAt(m: Compiler, token: u64): u64 {
 // name is a type, it is the predefined function with the same text, as in a program of one file.
 function valueName(m: Compiler, n: Node): u64 {
   const name: u64 = n.value;
-  if (name === 0 || m.names[name].base === 0 || m.names[name].local !== null || m.names[name].symbol !== null && m.names[name].symbol!.kind !== SY_TYPE) {
+  const symbol = m.names[name].symbol;
+  if (name === 0 || m.names[name].base === 0 || m.names[name].local !== null || (symbol !== null && symbol.kind !== SY_TYPE && symbol.kind !== SY_ERROR)) {
     return name;
   }
   const word: u64 = wordAt(m, tokenAt(m, n.at));
-  return isValueName(word) || word === W_MATH ? word : name;
+  return isPredefined(word) || isValueName(word) ? word : name;
 }
 
 // A call of parse, the predefined one or what the program declares with that name.
@@ -158,6 +173,9 @@ function afterLink(m: Compiler, first: u64): u64 {
   let token: u64 = first;
   while (m.tokens[token].kind !== K_END && m.tokens[token].kind !== P_SEMICOLON && m.tokens[token].kind !== K_STRING) {
     token += 1;
+    if (startsAlone(m, token) || (columnOf(m.tokens[token].at) === 1 && (m.tokens[token].kind === KW_CONST || isModuleWord(m, token, W_IMPORT)))) {
+      return token; // this one has no end
+    }
   }
   if (m.tokens[token].kind === K_STRING) {
     token += 1;
@@ -232,6 +250,10 @@ function outline(ref m: Compiler, s: ref readonly u8[], ref module: Module, inde
   while (token < module.last) {
     const kind: u64 = m.tokens[token].kind;
     const next: u64 = token + 1;
+    if (depth !== 0 && startsAlone(m, token)) {
+      depth = 0;
+      before = P_SEMICOLON;
+    }
     if (depth === 0 && startsDeclaration(before) && startsLink(m, token)) {
       try outlineLink(ref m, s, ref module, token);
       token = afterLink(m, token);
@@ -363,6 +385,10 @@ function renameTokens(ref m: Compiler, module: Module): void {
   let token: u64 = module.first;
   while (token < module.last) {
     const kind: u64 = m.tokens[token].kind;
+    if (depth !== 0 && startsAlone(m, token)) {
+      depth = 0;
+      before = P_SEMICOLON;
+    }
     if (depth === 0 && startsDeclaration(before) && startsLink(m, token)) {
       token = afterLink(m, token);
       before = P_SEMICOLON;
@@ -394,18 +420,33 @@ function startsImport(m: Compiler): boolean {
 }
 
 // Every import of the file, whose tokens the parser is in.
-function parseImports(ref m: Compiler, s: ref readonly u8[]): void throws Rejected | Limit {
+function parseImports(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
   while (startsImport(m)) {
-    advance(ref m);
-    const types: boolean = isModuleWord(m, m.token, W_TYPE) && peekNext(m) === P_LBRACE;
-    if (types) {
-      advance(ref m);
+    const start: u64 = m.token;
+    try {
+      try parseImport(ref m, s);
+    } catch (e) {
+      switch (e.kind) {
+        case "Rejected":
+          skipDeclaration(ref m, start);
+          break;
+        case "Limit":
+          throw e;
+      }
     }
-    if (peek(m) !== P_LBRACE) {
-      try syntaxError(ref m, IMPORT_FORM);
-    }
-    try parseLink(ref m, s, false, types);
   }
+}
+
+function parseImport(ref m: Compiler, s: ref readonly u8[]): void throws Rejected | Limit {
+  advance(ref m);
+  const types: boolean = isModuleWord(m, m.token, W_TYPE) && peekNext(m) === P_LBRACE;
+  if (types) {
+    advance(ref m);
+  }
+  if (peek(m) !== P_LBRACE) {
+    try syntaxError(ref m, IMPORT_FORM);
+  }
+  try parseLink(ref m, s, false, types);
 }
 
 // { names } from "path";
@@ -439,7 +480,10 @@ function parseLink(ref m: Compiler, s: ref readonly u8[], isExport: boolean, typ
       local = m.token + 1;
       m.token = local + 1;
     }
-    try checkLinked(ref m, target, token, name, types);
+    m.pending.push({ here: m.module, module: target, token, name, types });
+    if (!isExport && exportedName(m, target, name) === 0) {
+      suspect(ref m, m.tokens[local].value, m.module);
+    }
     const other: u64 = m.tokens[local].value;
     const at: u64 = m.tokens[local].at;
     if (isExport) {
@@ -489,9 +533,9 @@ function rejectLink(ref m: Compiler, path: u64, link: Link | null): void throws 
   const reason: u64 = link === null ? LINK_MISSING : link.reason;
   const fix = link === null ? null : link.fix;
   if (fix !== null) {
-    m.repair = REPAIR_PATH;
-    m.repairText = `"${fix}"`;
+    m.repair = REPAIR_MEND;
     m.repairRemove = length;
+    m.mend = { pieces: [piece(`"${fix}"`, 0)], after: 0, near: null, review: link!.review, called: 0, note: "" };
   }
   try reject(ref m, 204, at, reason === LINK_EXTENSION ? "%1s needs the extension of the file: `.ty`"
     : reason === LINK_CASE ? "%1s does not have the same capital letters as the name of the file"
@@ -499,6 +543,22 @@ function rejectLink(ref m: Compiler, path: u64, link: Link | null): void throws 
     : reason === LINK_PACKAGE ? "%1s is not the path of a module: it starts with `./`, `../` or `std/`"
     : reason === LINK_STD ? "%1s is not a module of the standard library"
     : reason === LINK_UNREADABLE ? "%1s cannot be read" : "there is no file %1s", pos + 1, length - 2, 0); // without the quotes
+}
+
+// After the parser: the names that some file wants from another.
+function checkPending(ref m: Compiler): void {
+  for (const entry of m.pending) {
+    m.module = entry.here;
+    try {
+      try checkLinked(ref m, entry.module, entry.token, entry.name, entry.types);
+    } catch (e) {
+      switch (e.kind) {
+        case "Rejected":
+          keepRejection(ref m);
+          break;
+      }
+    }
+  }
 }
 
 // The name in this token must be something that the other module exports.
@@ -509,6 +569,9 @@ function checkLinked(ref m: Compiler, module: u64, token: u64, name: u64, types:
     if (name !== W_MAIN && endsElsewhere(m, module, name)) {
       return;
     }
+    if (isSuspect(m, name, module) && !comesIn(m, module, name)) {
+      try dismiss(ref m);
+    }
     const hidden = hiddenName(m, module, name);
     if (name === W_MAIN && hidden !== null) {
       relateHidden(ref m, hidden);
@@ -516,16 +579,28 @@ function checkLinked(ref m: Compiler, module: u64, token: u64, name: u64, types:
       try reject(ref m, 205, at, "%1n is where its file starts when it runs, so other modules cannot use it", name, 0, 0);
     }
     if (hidden !== null) {
+      try tellOnce(ref m, m.tokens[hidden.first].at);
       relateHidden(ref m, hidden);
       try reject(ref m, 205, at, "%1n is declared there without `export`", name, 0, 0);
     }
     m.arguments[3] = m.modules[module].pathLength;
     const path: u64 = m.modules[module].path;
+    suggest(ref m, token, exportsOf(m, module));
     try reject(ref m, 205, at, "there is no %1n in %3s", name, 0, path);
   }
   if (types && declaredKind(m, found) !== KW_INTERFACE) {
     try reject(ref m, 302, at, "%1n is not a type or an error, so it cannot come in `import type`", name, 0, 0);
   }
+}
+
+// The module imports something with this name, which says nothing of what it exports.
+function comesIn(m: Compiler, module: u64, name: u64): boolean {
+  for (const entry of m.modules[module].imports) {
+    if (entry.local === name) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // The module exports this name from another one, so what is wrong is there, and not where the name
@@ -600,13 +675,21 @@ function checkExportedOnce(ref m: Compiler, name: u64, at: u64): void throws Rej
 // ---------------------------------------------------------------- what an export cites
 
 // Others must be able to write every type and error that something exported mentions.
-function checkCitations(ref m: Compiler): void throws Rejected {
+function checkCitations(ref m: Compiler): void {
   for (const module of m.modules) {
     if (module.cited) {
       const list: Declared[] = module.declared.values();
       for (const declared of list) {
         if (declared.isExport) {
-          try checkCited(ref m, declared, 0, 0);
+          try {
+            try checkCited(ref m, declared, 0, 0);
+          } catch (e) {
+            switch (e.kind) {
+              case "Rejected":
+                keepRejection(ref m);
+                break;
+            }
+          }
         }
       }
     }
@@ -634,7 +717,10 @@ function checkCited(ref m: Compiler, declared: Declared, place: u64, depth: u64)
     if (entry.base === 0 || cited === null || (cited.kind !== SY_TYPE && cited.kind !== SY_ERROR) || isTypeParameter(m, mine, name, m.tokens[token].at)) {
       continue;
     }
-    const other = m.modules[entry.module].declared.get(entry.base)!;
+    const other = m.modules[entry.module].declared.get(entry.base);
+    if (other === null) { // it was only found after an error
+      continue;
+    }
     const at: u64 = place === 0 ? m.tokens[token].at : place;
     if (other.isExport) {
       continue;
@@ -643,8 +729,14 @@ function checkCited(ref m: Compiler, declared: Declared, place: u64, depth: u64)
       try checkCited(ref m, other, at, depth + 1);
       continue;
     }
+    if (m.told.has(m.tokens[other.first].at)) {
+      continue;
+    }
     relateHidden(ref m, other);
+    m.repair = REPAIR_MEND; // whoever uses the module already has it in what it exports
+    m.mend = { pieces: [piece("export ", 0)], after: 0, near: null, review: false, called: 0, note: "" };
     const base: u64 = entry.base;
+    m.told.add(m.tokens[other.first].at);
     try reject(ref m, 205, at, "this is exported, so %1n, which it mentions, needs `export` too", base, 0, 0);
   }
 }

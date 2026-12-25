@@ -55,8 +55,10 @@ sites:
 blob:
 part_base:
 ; An entry of a part that the program does not have leads nowhere: nothing in it calls that.
+; The program calls the runtime through these, which keep where: see overflow.inc.
 %macro ENTRY 1
-        align   8, db 0xcc
+        align   ENTRY_SIZE, db 0xcc
+        mov     [D(D_CALLER)], rsp
         jmp     near %1
 %endmacro
         ENTRY   start
@@ -74,8 +76,8 @@ part_base:
         ENTRY   u2f
         ENTRY   defect
         ENTRY   read_all
-        align   8, db 0xcc
-%if ($ - blob) != RT_ENTRIES*8
+        align   ENTRY_SIZE, db 0xcc
+%if ($ - blob) != RT_ENTRIES*ENTRY_SIZE
   %error "runtime entry table does not match layout.inc"
 %endif
 
@@ -93,16 +95,20 @@ run:
         mov     eax, 1                  ; SIG_IGN: writing to a closed pipe is an error like others
         call    pipe_signal
         mov     [D(D_PIPE)], rax
+        call    watch_stack
 %endif
         cld
         and     rsp, -16
         xor     ebp, ebp
 %if WINDOWS
-        sub     rsp, 32
+        sub     rsp, 48
         mov     ecx, 1
         lea     rdx, [on_exception]
         SYSTEM  AddHandler
-        add     rsp, 32
+        mov     dword [rsp+40], STACK_LEFT ; without this, Windows ends the program with no message
+        lea     rcx, [rsp+40]           ; when what is left is less than it needs to call on_exception
+        SYSTEM  StackGuarantee
+        add     rsp, 48
 %endif
         cmp     qword [C(C_DEBUG)], 0
         je      .cpu
@@ -161,22 +167,6 @@ quit:   ; ebx = exit code
         syscall
 %endif
         ud2
-
-%if WINDOWS
-; A stack overflow ends the process here, with the code of the exception: what the system does
-; without this needs more stack than there is left, and the code can be lost.
-on_exception:
-        mov     rax, [rcx]
-        mov     edx, [rax]
-        xor     eax, eax                ; other exceptions: go on searching
-        cmp     edx, 0xc00000fd
-        jne     .r
-        sub     rsp, 40
-        mov     rcx, -1                 ; this process
-        SYSTEM  Terminate
-        ud2
-.r:     ret
-%endif
 
 %if WINDOWS == 0
 ; pipe_signal: SIGPIPE does what rax says from now on. Returns rax = what it did before.
@@ -270,6 +260,7 @@ defect_names: db " index_out_of_bounds", 0
               db " conversion_out_of_range", 0
               db " shift_out_of_range", 0
               db " null_value", 0
+              db " stack_overflow", 0
 s_at:         db " at ", 0
 s_colon:      db ":", 0
 s_nl:         db 10, 0
@@ -310,6 +301,7 @@ err_u64:
 ; ---------------------------------------------------------------- operating system
 
 %include "os.inc"
+%include "overflow.inc"
 
 ; ---------------------------------------------------------------- numbers
 

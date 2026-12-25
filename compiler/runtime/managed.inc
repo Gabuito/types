@@ -53,8 +53,8 @@ managed:
         ENTRY   system_windows
         ENTRY   place_of
         ENTRY   word_at
-        align   8, db 0xcc
-%if ($ - managed) != (MANAGED_CODE + MANAGED_FUNCTIONS)*8
+        align   ENTRY_SIZE, db 0xcc
+%if ($ - managed) != (MANAGED_CODE + MANAGED_FUNCTIONS)*ENTRY_SIZE
   %error "managed entry table does not match layout.inc"
 %endif
 

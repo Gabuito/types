@@ -321,6 +321,9 @@ function checkLimits(ref m: Compiler, parameters: TypeList | null, list: TypeLis
     if (!isPassing(m, parameter)) {
       const type: u64 = link!.type;
       const at: u64 = link!.at;
+      if (isBroken(m, type) || isUnknown(m, type)) {
+        try dismiss(ref m);
+      }
       const its = typeRecord(m, parameter.type);
       const record = try limitWith(ref m, its, parameters, list, at);
       if (!meets(m, type, record)) {

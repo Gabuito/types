@@ -45,6 +45,7 @@ const TR_PARAMETER: u64 = 5;
 const TR_COLLECTION: u64 = 6; // element = type of the keys
 const TR_NAMED: u64 = 7; // generic type that is only another name
 
+const FAILED: u64 = 0xfffffffe; // the same, after an error in it
 const READING: u64 = 0xffffffff; // in the place of the token of a declaration, while it is read
 
 // what a type parameter accepts
@@ -69,6 +70,7 @@ const K_TEXT: u64 = 5;
 const K_HEAD: u64 = 6;
 const K_MIDDLE: u64 = 7;
 const K_TAIL: u64 = 8;
+const K_BAD: u64 = 9; // what is not a token
 const P_LPAREN: u64 = 16;
 const P_RPAREN: u64 = 17;
 const P_LBRACE: u64 = 18;
@@ -533,6 +535,9 @@ const S_GROUP: u64 = 55;
 const E_LET: u64 = 56;
 //   E_KNOWN    a, already checked to find the types of a call, until it is checked again
 const E_KNOWN: u64 = 57;
+// after an error in it
+//   S_BROKEN  flag 1 = some path in it ends the function
+const S_BROKEN: u64 = 58;
 // the flag of a comparison
 const COMPARE_TEXT: u64 = 1;
 const COMPARE_MAYBE: u64 = 2; // whole numbers that may be null
@@ -583,19 +588,20 @@ const FLOW_STORE: u64 = 4;
 
 // ---------------------------------------------------------------- runtime and image
 // These values repeat those of runtime/layout.inc.
-const RT_WRITE_I64: u64 = 0x10;
-const RT_WRITE_U64: u64 = 0x18;
-const RT_WRITE_BOOLEAN: u64 = 0x20;
-const RT_WRITE_STRING: u64 = 0x28;
-const RT_NEWLINE: u64 = 0x30;
-const RT_ALLOC: u64 = 0x38;
-const RT_FREE: u64 = 0x40;
-const RT_READ: u64 = 0x48;
-const RT_F2I: u64 = 0x50;
-const RT_F2U: u64 = 0x58;
-const RT_U2F: u64 = 0x60;
-const RT_DEFECT: u64 = 0x68;
-const RT_READ_ALL: u64 = 0x70;
+const RT_ENTRY: u64 = 16; // bytes between two of them
+const RT_WRITE_I64: u64 = 0x20;
+const RT_WRITE_U64: u64 = 0x30;
+const RT_WRITE_BOOLEAN: u64 = 0x40;
+const RT_WRITE_STRING: u64 = 0x50;
+const RT_NEWLINE: u64 = 0x60;
+const RT_ALLOC: u64 = 0x70;
+const RT_FREE: u64 = 0x80;
+const RT_READ: u64 = 0x90;
+const RT_F2I: u64 = 0xa0;
+const RT_F2U: u64 = 0xb0;
+const RT_U2F: u64 = 0xc0;
+const RT_DEFECT: u64 = 0xd0;
+const RT_READ_ALL: u64 = 0xe0;
 const HOST_FUNCTIONS: u64 = 7;
 const OBJ_LENGTH: u64 = 0; // an array or string starts with its length
 const OBJ_DATA: u64 = 16;
@@ -656,5 +662,6 @@ const REPAIR_NAME: u64 = 2; // ref and the name in the message
 const REPAIR_REMOVE: u64 = 3; // nothing
 const REPAIR_WRAP: u64 = 5; // a literal that calls the function of the type in the third argument
 const REPAIR_ENCLOSE: u64 = 4; // what it removes, in parentheses. Its place in s is the third argument
-const REPAIR_PATH: u64 = 6; // m.repairText, inside the quotes
 const REPAIR_EXPORT: u64 = 7; // export
+const REPAIR_MEND: u64 = 8; // what m.mend says
+const REPAIR_WORD: u64 = 9; // nothing, also in place of the blanks after it

@@ -1,13 +1,15 @@
 // Monta uma pasta com tudo o que um computador real precisa para testar este commit:
 // só Node 20.11 ou mais novo, sem clang, NASM, npm nem suporte do Node a TypeScript.
 // node tools/kit.ts PASTA; lá, node tools/compare.js --rounds 30
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { git, root } from "./lib/git.ts";
 import { copyLicense } from "./lib/license.ts";
 import { type Target, compileReference, levels, names, programSource, referenceFile } from "./lib/references.ts";
 import { run } from "./lib/process.ts";
+import type { Results } from "./lib/model.ts";
 
 const argument = process.argv[2];
 if (!argument) throw new Error("uso: node tools/kit.ts PASTA");
@@ -22,7 +24,9 @@ if (built.exit !== 0) throw new Error(built.stderr);
 mkdirSync(out, { recursive: true });
 writeFileSync(join(out, "COMMIT"), `${git("rev-parse", "HEAD")}\n`);
 copyLicense(root, out);
-cpSync(join(root, "package.json"), join(out, "package.json"));
+for (const file of ["package.json", "version.json"]) cpSync(join(root, file), join(out, file));
+// O que os testes do compilador leem do repositório.
+for (const file of ["compiler/src/01-defs.ty", "compiler/runtime/layout.inc", "docs/types-2.md"]) cpSync(join(root, file), join(out, file));
 cpSync(join(root, "tests"), join(out, "tests"), { recursive: true });
 cpSync(join(root, "compiler", "test"), join(out, "compiler", "test"), { recursive: true });
 cpSync(join(root, "tools", "compare.ts"), join(out, "tools", "compare.ts"));
@@ -56,5 +60,23 @@ for (const [target, compiler] of [
       if (exit !== 0) throw new Error(stderr);
     }
   }
+}
+// Fora do repositório, como em um computador que só recebeu o kit: um arquivo que falte aparece aqui.
+const base = mkdtempSync(join(tmpdir(), "types-kit-"));
+try {
+  const copy = join(base, "kit");
+  cpSync(out, copy, { recursive: true });
+  const tried = run([process.execPath, join(copy, "tools", "compare.js"), "--rounds", "1"], "", { timeoutMs: 3_600_000 });
+  const file = join(copy, "out", "results.json");
+  if (tried.failure || !existsSync(file)) throw new Error(`o kit não rodou: ${tried.failure ?? ""} ${tried.stderr}`);
+  const results: Results = JSON.parse(readFileSync(file, "utf8"));
+  const failed = [
+    ...results.checks.filter((check) => check.subject === "types" && check.status !== "pass").map((check) => check.id),
+    ...(results.compilerTests ?? [{ name: "testes do compilador", ok: null, detail: "não rodaram" }])
+      .filter((test) => test.ok !== true).map((test) => `${test.name}: ${test.detail}`),
+  ];
+  if (failed.length > 0) throw new Error(`o kit falhou fora do repositório:\n${failed.join("\n")}`);
+} finally {
+  rmSync(base, { recursive: true, force: true });
 }
 console.log(`kit do commit ${git("rev-parse", "--short", "HEAD")} em ${out}`);

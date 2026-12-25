@@ -347,6 +347,13 @@ await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, as
   put("comentarios.ty", remarks);
   expect("um comentário acima não quebra a linha de baixo", await run("format", "comentarios.ty"), 0, "", /^$/);
   differ("comando", "um comentário acima não quebra a linha de baixo", remarks, get("comentarios.ty"));
+  // O que vem depois de um comentário de várias linhas também precisa caber, com ou sem outro comentário mais adiante.
+  const last = (extra: string) => `type A =\n  { readonly kind: "ok"; /* a\n */ readonly value: u32 }\n  | {\n    readonly kind: "failed";\n${extra}    readonly explanation: string;\n    readonly more: string\n  };\n`;
+  for (const [name, text] of [["sem", last("")], ["com", last("    // b\n")]] as const) {
+    put("uniao.ty", text.replaceAll(/\n +(?=[|{])/g, " ").replace(/;\n {4}readonly explanation/, "; readonly explanation"));
+    expect(`união ${name} outro comentário`, await run("format", "uniao.ty"), 0, "uniao.ty\n", /^$/);
+    differ("comando", `união ${name} outro comentário`, text, get("uniao.ty"));
+  }
   expect("pack", await run("pack", "src/dentro/a.ty"), 0, "export function f():u32{\nreturn 1;\n}\n", /^$/);
   expect("arquivo que não existe", await run("format", "src/pronto.ty", "nada.ty"), 2, "", /^types: cannot read nada\.ty\n$/);
   for (const args of [["pack"], ["pack", "a.ty", "b.ty"], ["pack", "a.ty", "--check"], ["view", "a.ty"], ["format", "--json"]]) expect(args.join(" "), await run(...args), 2, "", /^types check /);

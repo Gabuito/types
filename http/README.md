@@ -53,10 +53,10 @@ com os dois na carga de uma conexão por requisição: nesses casos, a vazão re
 
 ## Uma hora de carga
 
-Em 25/12/2026, no commit 5ca7e6d, na mesma máquina: 15,6 milhões de respostas certas aos clientes normais e nenhum erro,
-com requisições erradas, clientes lentos e respostas que ninguém lê ao mesmo tempo. O p99 foi de 2,5 ms. A memória do
-processo ficou estável em 551 MiB, com `memoryLimit` de 256 MiB: o coletor só recolhe quando a memória dobra. Esta prova
-não olha os cortes entre leituras, que ficam com `differ.ts`.
+Em 25/12/2026, com o binário da 0.3.0 (f2d55df), em uma máquina virtual com 4 núcleos: 15,8 milhões de respostas aos
+clientes normais e nenhum erro, com requisições erradas, clientes lentos e respostas que ninguém lê ao mesmo tempo. O p99
+foi de 0,7 ms. A memória do processo ficou estável em 550 MiB, com `memoryLimit` de 256 MiB: o coletor só recolhe quando a
+memória dobra. Esta prova não olha os cortes entre leituras, que ficam com `differ.ts`.
 
 ## A comparação com outros leitores
 

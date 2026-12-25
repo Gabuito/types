@@ -108,7 +108,7 @@ export interface Facts {
   type: u64; // one of IS_...
   size: u64;
   modified: i64;
-  mode: u64; // on Linux, the permissions, the owner, the group, and which one this is
+  mode: u64; // on Windows, the attributes. On Linux, the permissions, the owner, the group, and which one this is
   user: u64;
   group: u64;
   disk: u64;

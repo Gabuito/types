@@ -1,6 +1,6 @@
 // What the other modules of std ask to Windows. system-linux.ty has the same functions.
 import {
-  addressOf, addressOfText, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER, NOT_DIRECTORY,
+  addressOf, addressOfText, blankFacts, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER, NOT_DIRECTORY,
   NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, put32, put64, textAt, TO_APPEND, TO_CREATE, TO_CREATE_BESIDE, TO_CREATE_PRIVATE, TO_READ, word16,
   word32, word64, zeros,
 } from "std/internal/bytes";
@@ -296,6 +296,7 @@ export function lookAt(path: string, ref facts: Facts, follows: boolean): u64 {
     return result;
   }
   const bits = word32(found, 0);
+  facts.mode = bits;
   facts.type = !disk || (!follows && (bits & 0x400) !== 0) ? IS_OTHER : (bits & IS_FOLDER) !== 0 ? IS_DIRECTORY : IS_FILE;
   facts.size = facts.type === IS_FILE ? word32(found, 32) << 32 | word32(found, 36) : 0;
   facts.modified = disk ? i64((word32(found, 24) << 32 | word32(found, 20)) / 10_000) - 11_644_473_600_000 : 0;
@@ -403,12 +404,37 @@ export function moveFile(from: string, to: string): u64 {
   return result;
 }
 
-// The open file at the path from, which was just written, becomes the one at to. Closes it.
-export function exchange(handle: u64, from: string, to: string): u64 {
+// The open file at the path from, which was just written, becomes the one at to. Closes it. If this
+// fails, it goes away, unless there was another one and nothing has its name any more.
+export function exchange(handle: u64, from: string, to: string, exists: boolean): u64 {
   const wide = pathOf(to);
+  const facts = blankFacts();
   const result = wide === null ? INVALID_PATH : takePlace(handle, wide);
-  closeHandle(handle); // everything is on the disk already
+  if (failed(result) && (!exists || lookAt(to, ref facts, false) !== NOT_FOUND)) {
+    discard(handle, from);
+  } else {
+    closeHandle(handle); // everything is on the disk already
+  }
   return result;
+}
+
+// Closes and removes a file that was just created. It may already have the permissions of another
+// one, which can forbid opening it to remove it.
+export function discard(handle: u64, path: string): void {
+  const removes = zeros(8); // FILE_DISPOSITION_INFO
+  put32(ref removes, 0, 1);
+  const result = done(#call(#imported(SET_FACTS), handle, 4, addressOf(removes), 1, 0, 0));
+  closeHandle(handle);
+  if (failed(result)) {
+    removeFile(path);
+  }
+}
+
+// What takes the place of an encrypted file has to be encrypted too, as in an encrypted folder.
+export function protects(handle: u64, facts: Facts): u64 {
+  const found = zeros(56);
+  const result = done(#call(#imported(GET_FACTS), handle, addressOf(found), 0, 0, 0, 0));
+  return failed(result) ? result : (facts.mode & ~word32(found, 0) & 0x4000) !== 0 ? OTHER : 0;
 }
 
 // Gives to a new file who can open the one at this path, its attributes and when it was created.

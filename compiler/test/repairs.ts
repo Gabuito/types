@@ -75,6 +75,33 @@ function run(a: ${small}, b: ${small}, c: ${small}, p: P, q: P, l: ${small}[], o
 export function main(): void uses io.out { try { try run(${value()}, ${value()}, ${value()}, { x: ${value()} }, { x: ${value()} }, [1, ${value()}], [${value()}], ${below(4)}, ${below(4)}); } catch (e) { switch (e.kind) { case "Overflow": print("não cabe"); break; } } }
 `);
 }
+// Contas em mais de uma linha e blocos no fim do arquivo: sem o operador ou sem a chave, o que resta ainda parece um programa.
+for (let i = 0; i < 400; i++) {
+  const value = () => pick(["a", "next()", "x.f()", "twice(a)", "try odd(a)", "l.push(a)", "3", "g()", "(a)", "-a"]);
+  const long = () => `${pick(["a", "next()", "x.f()", "twice(a)", "l.length"])}\n    ${pick(["+", "*", "-"])} ${value()}`;
+  const step = (): string => pick([() => `a = ${long()};`, () => `const v${below(1e6)} = ${long()};`, () => `a += ${long()};`, () => "show(a);", () => "next();", () => "a++;", () => `l.push(${long()});`, () => `print(\`\${a} \${total}\`);`])();
+  const block = (depth: number): string => pick([
+    () => `if (a > ${below(9)}) {\n  ${step()}\n  ${step()} }`, () => `if (a > ${below(9)}) { ${step()} } else {\n  ${step()}\n  ${step()} }`,
+    () => `for (let i = 0; i < ${below(4)}; i++) {\n  ${step()}\n  ${step()} }`, () => (depth ? `if (a < 50) { ${block(depth - 1)}\n  ${step()} }` : step()),
+  ])();
+  const body = () => `const l: i32[] = [1]; const x: P = { f: next }; const g = () => ${below(9)} + 1;\n  ${[step(), block(1), step(), block(1)].slice(0, 2 + below(3)).join("\n  ")}`;
+  const typed = (text: string) => text.replaceAll("l.length", "i32(l.length)").replaceAll("l.push(a)", "i32(l.push(a))").replace(/(?<=\bi = |v\d+ = |g = \(\) => )/g, "").replaceAll("let i = 0; i <", "let i: i32 = 0; i <").replaceAll("const g = () =>", "const g: () => i32 = () =>").replace(/const (v\d+) =/g, "const $1: i32 =");
+  sources.push(typed(`class Odd extends Error {}
+interface P { f: () => i32; }
+let_total
+function next(): i32 { return 2; }
+function twice(a: i32): i32 { return a * 2; }
+function show(a: i32): void uses io.out { print(a); }
+function odd(a: i32): i32 throws Odd { if (a > 1000) { throw new Odd(); } return a; }
+function more(a: i32): i32 throws Odd { return ${long()}; }
+export function main(): void uses io.out {
+  try { print(try more(3)); try run(${below(9)}); } catch (e) { switch (e.kind) { case "Odd": print("odd"); break; } }
+}
+function run(first: i32): void throws Odd uses io.out {
+  let a: i32 = first; const total: i32 = 1;
+  ${body()} }
+`).replace("let_total\n", "").replace(/return ([^;]*)l\.length/, "return $1a").replace(/(?<=function more[^}]*)(x\.f\(\)|g\(\)|i32\(l\.push\(a\)\)|i32\(l\.length\))/g, "next()"));
+}
 
 // ------------------------------------------------------------------ enganos
 
@@ -107,7 +134,14 @@ const unconvert = (text: string, found: RegExpMatchArray) => {
 const both = /\b([iu](?:16|32|64))\(([^()]*(?:\([^()]*\))?[^()]*)\) (\*|\+|-|<<|>>|,) \1\((\w+)\)/g;
 const conversion = /\b(?:[iu](?:8|16|32|64)|usize)\((?=[^)])/g;
 const unconvertBoth = (text: string, found: RegExpMatchArray) => `${text.slice(0, found.index)}${found[2]} ${found[3]} ${found[4]}${text.slice(found.index! + found[0].length)}`;
+// Tira um elemento qualquer, até operadores e chaves: nem todos têm correção, e a que houver não pode mudar o resultado.
+const drop = (text: string): string => {
+  const found = [...text.matchAll(/"(?:\\.|[^"\\\n])*"|`(?:\\[^]|[^`\\])*`|\/\/[^\n]*|\w+(?:\.\d\w*)?|[-+*/%&|^<>=!?.]+|\S/g)].filter(([word]) => !/^["`]|^\/\//.test(word));
+  const [word, at] = ((one) => [one[0], one.index] as const)(pick(found));
+  return text.slice(0, at) + text.slice(at + word.length);
+};
 const spoil = (text: string): string => {
+  if (below(3) === 0) return drop(text);
   const [pattern, change] = pick([() => [conversion, unconvert] as const, () => pick(slips), () => pick(slips), () => [both, unconvertBoth] as const])();
   const texts = [...text.matchAll(/"(?:\\.|[^"\\\n])*"|`(?:\\[^]|[^`\\])*`|\/\/[^\n]*/g)].map((m) => [m.index, m.index + m[0].length] as const);
   const found = [...text.matchAll(pattern)].filter(({ index }) => !texts.some(([from, to]) => index > from && index < to));

@@ -6,6 +6,7 @@
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join } from "node:path";
+import { userInfo } from "node:os";
 import { run } from "../../tools/lib/process.ts";
 import { exe, root, windows, wine, workFolder } from "./system.ts";
 
@@ -223,6 +224,29 @@ if (process.platform === "win32") { // quem pode abrir, os atributos e a data de
   expect("o antigo continua", [text("novo"), leftovers()], ["outro", []]);
   run(["attrib", "-r", "+h", at("novo")]);
   expect("não mais", run(["attrib", at("novo")]).stdout.slice(0, 12).includes("R"), false);
+  // Quem pode escrever no antigo, mas não apagá-lo, não o troca, e o temporário, que já tem as permissões dele, some.
+  mkdirSync(at("pouco"));
+  writeFileSync(at("pouco/a"), "velho");
+  const me = userInfo().username;
+  run(["icacls", at("pouco/a"), "/inheritance:r", "/grant", `${me}:(RX,W)`]);
+  run(["icacls", at("pouco"), "/inheritance:r", "/grant", `${me}:(OI)(CI)M`]);
+  check("trocar um que não se pode apagar", "replace::pouco/a::novo", "falhou: denied");
+  expect("só o antigo, inteiro", [readdirSync(at("pouco")), text("pouco/a")], [["a"], "velho"]);
+  run(["icacls", at("pouco"), "/reset", "/T"]);
+  // Um arquivo cifrado não vira um sem cifra. Nem toda edição do Windows sabe cifrar.
+  mkdirSync(at("cifra"));
+  writeFileSync(at("cifra/a"), "velho");
+  const isSecret = () => run(["cipher", at("cifra/a")]).stdout.split("\n").some((line) => /^E a\s*$/.test(line));
+  run(["cipher", "/e", "/a", at("cifra/a")]);
+  if (isSecret()) {
+    check("trocar um cifrado", "replace::cifra/a::novo", "falhou: other");
+    expect("continua o antigo, cifrado", [readdirSync(at("cifra")), text("cifra/a"), isSecret()], [["a"], "velho", true]);
+    run(["cipher", "/e", at("cifra")]);
+    check("trocar um cifrado, em uma pasta cifrada", "replace::cifra/a::novo", "ok");
+    expect("o novo também é cifrado", [readdirSync(at("cifra")), text("cifra/a"), isSecret()], [["a"], "novo", true]);
+  } else {
+    console.log("NÃO RODOU a troca de um arquivo cifrado: este Windows não cifra");
+  }
   // Em rename, o arquivo leva o que é seu.
   writeFileSync(at("levado"), "levado");
   run(["icacls", at("levado"), "/grant", "*S-1-5-32-545:R"]);

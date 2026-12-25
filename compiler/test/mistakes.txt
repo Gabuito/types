@@ -132,7 +132,7 @@ export function main(): void uses io.out { print(ONE); }
 //// one.ty
 export const ONE: u32 = 1;
 --- 1
-=== T0204 none falta o ponto do começo
+=== T0204 fix falta o ponto do começo, e só há esse arquivo (até 001779f, sem correção)
 //// main.ty
 import { ONE } from §"‹¦./›one.ty";
 export function main(): void uses io.out { print(ONE); }
@@ -512,7 +512,7 @@ export function main(): void uses io.out {
   print(list.length);
 }
 --- 2
-=== T0102 none chave a mais no fim
+=== T0102 fix chave a mais no fim, quando tudo antes dela já está fechado (até 001779f, sem correção)
 export function main(): void uses io.out { print("a"); }
 ‹§}¦›
 --- a

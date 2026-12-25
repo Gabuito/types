@@ -280,7 +280,7 @@ function findLink(ref loading: Loading, folder: string, text: string): Link thro
     return standardLink(ref loading, text, false);
   }
   if (!text.startsWith("./") && !text.startsWith("../")) {
-    return broken(text, LINK_PACKAGE, null);
+    return broken(text, LINK_PACKAGE, besidePath(ref loading, folder, text));
   }
   const place = realAs(ref loading, folder, text);
   if (place === MISSING || !text.endsWith(".ty")) {
@@ -317,6 +317,18 @@ function findLink(ref loading: Loading, folder: string, text: string): Link thro
   }
   loading.files.push({ path: pathFrom(loading.base, place), place, source, links: [], isStandard: false });
   return { text, module: u64(loading.files.length) - 1, reason: LINK_FOUND, fix: null };
+}
+
+// The path with ./ before it, if that is a file and the same path from the folder of the project is
+// not another one.
+function besidePath(ref loading: Loading, folder: string, text: string): string | null {
+  const place = realAs(ref loading, folder, text);
+  const root = loading.root;
+  if (place === MISSING || !text.endsWith(".ty") || listed(ref loading, place) !== null || (root !== null && !isWithin(root, place))) {
+    return null;
+  }
+  const other = realAs(ref loading, root ?? above(loading.files[0].place), text);
+  return other === MISSING || other === place ? `./${text}` : null;
 }
 
 // The names in a folder, or null if it is not one.

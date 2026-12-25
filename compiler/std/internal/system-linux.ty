@@ -278,10 +278,27 @@ function renameFile(from: string, to: string): u64 {
   return askPath(CALL_RENAME, from, addressOfText(ended), 0);
 }
 
-// The open file at the path from, which was just written, becomes the one at to. Closes it.
-export function exchange(handle: u64, from: string, to: string): u64 {
+// The open file at the path from, which was just written, becomes the one at to. Closes it. If this
+// fails, it goes away, unless there was another one and nothing has its name any more.
+export function exchange(handle: u64, from: string, to: string, exists: boolean): u64 {
   const closed = closeHandle(handle);
-  return failed(closed) ? closed : renameFile(from, to);
+  const result = failed(closed) ? closed : renameFile(from, to);
+  const facts = blankFacts();
+  if (failed(result) && (!exists || lookAt(to, ref facts, false) !== NOT_FOUND)) {
+    removeFile(from);
+  }
+  return result;
+}
+
+// Closes and removes a file that was just created.
+export function discard(handle: u64, path: string): void {
+  closeHandle(handle);
+  removeFile(path);
+}
+
+// The new file is as protected as the one whose place it takes. On Linux, the disk does it.
+export function protects(handle: u64, facts: Facts): u64 {
+  return 0;
 }
 
 // Gives to a new file the permissions of another one. Who does not own the other one keeps being the

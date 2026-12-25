@@ -435,3 +435,116 @@ export function main(): void { }
 --- main.ty:7:50 T0302
 --- main.ty:8:50 T0302
 --- main.ty:9:50 T0302
+=== 1 um ; que falta, ou um operador
+//// main.ty
+import { far } from "./b.ty";
+function next(): i32 { return 2; }
+function show(a: i32): void uses io.out { print(a); }
+function a(b: i32): i32 { let a: i32 = b; a = a
+  next(); return a; }
+function b(a: i32): i32 { return a
+  next(); }
+function c(a: i32): void { const b: i32 = a
+  far(); }
+function d(a: i32, f: () => i32): void { let b: i32 = a; b += a
+  f(); }
+function e(show: () => i32): i32 { return 1
+  show(); }
+function f(l: i32[]): void { let a: i32 = 1; a = 2
+  l.push(3); }
+function g(a: i32): void uses io.out { let b: i32 = a; b = a
+  show(b); }
+function h(): i32 { const l: i32[] = [0]; l.push(1)
+  l.push(2);
+  let a: i32 = 1
+  a = 2
+  l[0] = 3
+  a++
+  print(a)
+  next(); return a }
+export function main(): void uses io.out { print(h()); }
+//// b.ty
+export function far(): i32 { return 1; }
+//// main.ty depois
+import { far } from "./b.ty";
+function next(): i32 { return 2; }
+function show(a: i32): void uses io.out { print(a); }
+function a(b: i32): i32 { let a: i32 = b; a = a
+  next(); return a; }
+function b(a: i32): i32 { return a
+  next(); }
+function c(a: i32): void { const b: i32 = a
+  far(); }
+function d(a: i32, f: () => i32): void { let b: i32 = a; b += a
+  f(); }
+function e(show: () => i32): i32 { return 1
+  show(); }
+function f(l: i32[]): void { let a: i32 = 1; a = 2
+  l.push(3); }
+function g(a: i32): void uses io.out { let b: i32 = a; b = a;
+  show(b); }
+function h(): i32 { const l: i32[] = [0]; l.push(1);
+  l.push(2);
+  let a: i32 = 1;
+  a = 2;
+  l[0] = 3;
+  a++;
+  print(a);
+  next(); return a; }
+export function main(): void uses io.out { print(h()); }
+--- main.ty:5:3 T0102
+--- main.ty:7:3 T0102
+--- main.ty:9:3 T0102
+--- main.ty:11:3 T0102
+--- main.ty:13:3 T0102
+--- main.ty:15:3 T0102
+=== 1 uma chave a mais no fim, que pode ser a que falta em um if
+//// main.ty
+export function main(): void uses io.out { const a: u32 = 1; if (a > 1)
+    print(a); print(a + 1); }
+}
+--- main.ty:3:1 T0102
+=== 1 o mesmo, com else
+//// main.ty
+export function main(): void uses io.out { const a: u32 = 1; if (a > 1) { print(a); } else
+    print(a); print(a + 1); }
+}
+--- main.ty:3:1 T0102
+=== 0 uma chave a mais no fim, com tudo fechado
+//// main.ty
+export function main(): void uses io.out {
+  for (let i: u32 = 0; i < 2; i++) { if (i > 0) { print(i); } else if (i === 0) { print("a"); } else { } }
+}
+}
+//// main.ty depois
+export function main(): void uses io.out {
+  for (let i: u32 = 0; i < 2; i++) { if (i > 0) { print(i); } else if (i === 0) { print("a"); } else { } }
+}
+
+=== 1 um caminho sem ./ que leva a outro arquivo a partir da pasta do projeto
+//// main.ty
+import { two } from "./lib/a.ty";
+export function main(): void uses io.out { print(two()); }
+//// one.ty
+export function one(): u32 { return 1; }
+//// lib/a.ty
+import { one } from "one.ty";
+export function two(): u32 { return one() * 2; }
+//// lib/one.ty
+export function one(): u32 { return 3; }
+--- lib/a.ty:1:21 T0204
+=== 0 um caminho sem ./ que só leva a um arquivo
+//// main.ty
+import { two } from "lib/a.ty";
+export function main(): void uses io.out { print(two()); }
+//// lib/a.ty
+import { one } from "one.ty";
+export function two(): u32 { return one() * 2; }
+//// lib/one.ty
+export function one(): u32 { return 3; }
+//// main.ty depois
+import { two } from "./lib/a.ty";
+export function main(): void uses io.out { print(two()); }
+//// lib/a.ty depois
+import { one } from "./one.ty";
+export function two(): u32 { return one() * 2; }

@@ -5,7 +5,7 @@ import {
   TO_APPEND, TO_CREATE, TO_CREATE_BESIDE, TO_CREATE_NEW, TO_CREATE_PRIVATE, TO_READ,
 } from "std/internal/bytes";
 import {
-  closeHandle, drawBytes, exchange, linkEnd, listNames, lookAt, makeFolder, moveFile, openFile, readFrom, removeFile, removeFolder,
+  closeHandle, discard, drawBytes, exchange, linkEnd, listNames, lookAt, makeFolder, moveFile, openFile, protects, readFrom, removeFile, removeFolder,
   shareAs, syncFile, writeTo,
 } from "std/internal/system";
 import { fileName, parentPath } from "std/path";
@@ -238,19 +238,18 @@ export function replaceText(path: string, text: string): void throws FileFailed 
   const folder = target.slice(0, target.length - old.length);
   const beside = `${folder}${name}.tmp`;
   const handle = try made(openFile(beside, exists ? TO_CREATE_PRIVATE : TO_CREATE_BESIDE), path); // the old one can be secret
-  const failure: u64[] = [0];
-  deliver(handle, text, 0, text.length, ref failure);
-  let result = failure[0];
+  let result = exists ? protects(handle, facts) : 0;
+  if (!failed(result)) {
+    const failure: u64[] = [0];
+    deliver(handle, text, 0, text.length, ref failure);
+    result = failure[0];
+  }
   result = failed(result) ? result : exists ? shareAs(handle, target, facts) : 0;
   result = failed(result) ? result : syncFile(handle);
   if (failed(result)) {
-    closeHandle(handle);
-    removeFile(beside);
-    try made(result, path);
-  }
-  result = exchange(handle, beside, target);
-  if (failed(result) && (!exists || lookAt(target, ref facts, false) !== NOT_FOUND)) { // never the only one left
-    removeFile(beside);
+    discard(handle, beside);
+  } else {
+    result = exchange(handle, beside, target, exists);
   }
   try made(result, path);
 }

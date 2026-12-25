@@ -161,6 +161,7 @@ import { PROJECT_FILE, Project, readProject } from "./project.ty";
 import { checkRaw } from "./raw.ty";
 import { MOST_REJECTIONS, dismiss, independent, keepRejection, takeRejection } from "./recover.ty";
 import {
+  LEADING,
   MADE_NAME,
   Piece,
   hasValue,
@@ -1032,7 +1033,9 @@ function sayArgument(ref m: Compiler, r: ref u8[], s: ref readonly u8[], kind: u
     sayEffects(ref m, ref r, value);
   } else if (kind === 118) { // v, the name of a type as that of a variable
     const name = writtenAs(m, s, value);
-    say(ref m, ref r, name.slice(0, 1).toLowerCase() + name.slice(1));
+    const variable = name.slice(0, 1).toLowerCase() + name.slice(1);
+    const reserved = WORDS.slice(0, WORDS.indexOf(" alloc ") ?? 0);
+    say(ref m, ref r, ` ${reserved} `.includes(` ${variable} `) ? "it" : variable);
   } else if (kind === 119) { // w
     const length: u64 = m.arguments[at + 1];
     for (let i: u64 = 0; i < length; i++) {
@@ -1147,6 +1150,40 @@ function dividesAfter(s: ref readonly u8[], from: u64): boolean {
   return !words;
 }
 
+// How many bytes there are from the first comment right above this token, which starts a line, up to
+// it, or 0. A blank line separates the comments of something else.
+function commentsAbove(m: Compiler, s: ref readonly u8[], token: u64): u64 {
+  const until: u64 = m.tokens[token].pos;
+  const module = m.modules[fileOf(m.tokens[token].at)];
+  const isFirst: boolean = token === module.first;
+  let from: u64 = until;
+  while (from > 0 && s[from - 1] === 32) {
+    from--;
+  }
+  if (from === 0 || s[from - 1] !== 10) {
+    return 0;
+  }
+  const end: u64 = isFirst ? module.start : m.tokens[token - 1].pos + m.tokens[token - 1].len;
+  let line: u64 = from; // where the line that starts the comments starts
+  while (line > end) {
+    let start: u64 = line - 1;
+    while (start > end && s[start - 1] !== 10) {
+      start--;
+    }
+    let isBlank: boolean = true;
+    for (let i: u64 = start; i < line; i++) {
+      isBlank = isBlank && s[i] <= 32;
+    }
+    if (isBlank || (start === end && !isFirst)) { // or the line of what comes before
+      break;
+    }
+    line = start;
+  }
+  return line === from ? 0 : until - line;
+}
+
+const WITH_ERROR: string = "import { FileFailed, ";
+
 // A name for a type from the last of these tokens, or from all of them if the file already has a use
 // for it. "" if it has one for both. The names of the other corrections of the file count as uses.
 function madeName(ref m: Compiler, s: ref readonly u8[], tokens: readonly u64[]): string {
@@ -1172,7 +1209,9 @@ function isTaken(m: Compiler, s: ref readonly u8[], name: string, file: u64): bo
   }
   for (let token: u64 = m.modules[file].first; m.tokens[token].kind !== K_END; token++) {
     const one = m.tokens[token];
-    if (one.kind === K_NAME && one.len === u64(name.length) && pieceOf(s, one.pos, one.len) === name) {
+    if (
+      one.kind === K_NAME && one.len === u64(name.length) && pieceOf(s, one.pos, one.len) === name
+    ) {
       return true;
     }
   }
@@ -1189,7 +1228,9 @@ function losesComment(
 ): boolean {
   const end: u64 = m.tokens[start].pos + remove;
   for (let token: u64 = start; m.tokens[token + 1].pos < end; token++) {
-    if (!pieces.some((one) => one.first <= token && token < (one.until === 0 ? one.last : one.until))) {
+    if (
+      !pieces.some((one) => one.first <= token && token < (one.until === 0 ? one.last : one.until))
+    ) {
       for (
         let pos: u64 = m.tokens[token].pos + m.tokens[token].len;
         pos < m.tokens[token + 1].pos;
@@ -1248,11 +1289,16 @@ function correctionOf(ref m: Compiler, s: ref readonly u8[]): Correction | null 
     if (isMade && made === "") {
       return null;
     }
+    const above: u64 = mended.pieces.some((one) => one.name === LEADING)
+      ? commentsAbove(m, s, tokenAt(m, at))
+      : 0;
     const texts: string[] = [insert];
     for (const one of mended.pieces) {
       texts.push(one.text);
       if (one.name === MADE_NAME) {
         texts.push(made);
+      } else if (one.name === LEADING) {
+        texts.push(pieceOf(s, m.tokens[tokenAt(m, at)].pos - above, above));
       } else if (one.name !== 0) {
         texts.push(writtenAs(m, s, one.name));
       }
@@ -1265,7 +1311,23 @@ function correctionOf(ref m: Compiler, s: ref readonly u8[]): Correction | null 
       }
     }
     insert = texts.join("");
+    if (insert.startsWith(WITH_ERROR)) { // the first of the file is enough
+      const known: string = `${fileOf(at)} ${WITH_ERROR}`;
+      if (m.madeNames.includes(known)) {
+        insert = "import { " + insert.slice(WITH_ERROR.length);
+      }
+      m.madeNames.push(known);
+    }
     review = review || (remove > 0 && losesComment(m, s, tokenAt(m, at), remove, mended.pieces));
+    if (above > 0) {
+      const from: u64 = m.tokens[tokenAt(m, at)].pos - above;
+      let lines: u64 = 0;
+      for (let i: u64 = from; i < from + above; i++) {
+        lines += s[i] === 10 ? 1 : 0;
+      }
+      at = (at - (lines << LINE_SHIFT) - columnOf(at)) + 1;
+      remove += above;
+    }
     at = mended.after === 0 ? at : endOf(m, s, mended.after);
     if (
       mended.after !== 0 && dividesAfter(s, m.tokens[mended.after].pos + m.tokens[mended.after].len)

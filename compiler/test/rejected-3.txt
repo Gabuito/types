@@ -1034,10 +1034,10 @@ function f(a: u32, b: u32): u32 throws Overflow { return try checked(g(() => wra
 function f(a: u64, b: u32): u32 throws Overflow { return try checked(wrap<u32>(a) + b); }
 === T0102 for sem atualização, com o nome já usado no bloco
 function f(n: u32): u32 { const i: u32 = 3; for (let i: u32 = 0; i < n;§) { i++; } return i; }
---- this `for` has no update: write `while (i < n)`, with another name for `i`, which this block already declares
+--- this `for` has no update: write a `while`, with another name for `i`, which this block already declares
 === T0102 for sem atualização, com o nome declarado depois
 function f(n: u32): u32 { for (let i: u32 = 0; i < n;§) { i++; } const i: u32 = 3; return i; }
---- this `for` has no update: write `while (i < n)`, with another name for `i`, which this block already declares
+--- this `for` has no update: write a `while`, with another name for `i`, which this block already declares
 === T0102 for sem atualização, com o nome em um bloco de dentro, com correção
 function f(n: u32): u32 { { const i: u32 = 1; if (i > n) { return i; } } for (let i: u32 = 0; i < n;§) { i++; } return 0; }
 --- this `for` has no update: write `while (i < n)`

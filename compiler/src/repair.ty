@@ -159,6 +159,7 @@ export interface Mend {
 }
 
 export const MADE_NAME: u64 = 0xffffffff; // in a piece, the name of a type that nothing has yet
+export const LEADING: u64 = 0xfffffffe; // in a piece, the comments right above, before which the correction goes
 export const UNION_NAME: string =
   "a union of texts needs a name: write `type Kind = \"a\" | \"b\";`, and `Kind` here";
 
@@ -1421,6 +1422,47 @@ export function mendFile(ref m: Compiler, word: u64, file: u64): void {
   m.mend!.review = true;
 }
 
+const SEVERAL: u64 = 0xffffffff;
+
+// The name of the type of this file that is the union of just these texts, 0 if there is none, or
+// SEVERAL.
+function sameUnion(m: Compiler, first: u64, last: u64): u64 {
+  let found: u64 = 0;
+  for (let token: u64 = m.modules[m.module].first; m.tokens[token].kind !== K_END; token++) {
+    const end: u64 = token + 3 + last - first;
+    if (
+      wordAt(m, token) === W_TYPE
+      && m.tokens[token + 1].kind === K_NAME
+      && m.tokens[token + 2].kind === P_ASSIGN
+      && end < m.last
+      && m.tokens[end + 1].kind === P_SEMICOLON
+      && hasTexts(m, token + 3, first, last)
+    ) {
+      found = found === 0 ? m.tokens[token + 1].value : SEVERAL;
+    }
+  }
+  return found;
+}
+
+// The union from this token on, which is as long, has all the texts of the other one.
+function hasTexts(m: Compiler, union: u64, first: u64, last: u64): boolean {
+  for (let token: u64 = first; token <= last; token += 2) {
+    let isThere: boolean = false;
+    for (let other: u64 = union; other <= union + last - first; other += 2) {
+      isThere =
+        isThere
+        || (
+          m.tokens[other].kind === K_STRING
+          && m.tokens[other].flag >> 8 === m.tokens[token].flag >> 8
+        );
+    }
+    if (!isThere) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // The texts from this token on are a union without a name. It gets one, from the field, parameter or
 // variable that it is the type of, before the declaration where it is.
 export function mendUnion(ref m: Compiler, first: u64): void {
@@ -1433,6 +1475,16 @@ export function mendUnion(ref m: Compiler, first: u64): void {
     m.tokens[first - 1].kind !== P_COLON
     || (m.tokens[named].kind !== K_NAME && m.tokens[named].kind <= KEYWORD)
   ) {
+    return;
+  }
+  const same: u64 = sameUnion(m, first, last);
+  if (same === SEVERAL) {
+    return;
+  }
+  if (same !== 0) { // the file has a name for these texts
+    m.repairAt = m.tokens[first].at;
+    m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
+    mend(ref m, [piece("", same)], 0);
     return;
   }
   let start: u64 = 0; // of the declaration
@@ -1463,6 +1515,7 @@ export function mendUnion(ref m: Compiler, first: u64): void {
       piece(" = ", 0),
       written(first, last),
       piece(";\n", 0),
+      piece("", LEADING),
       writtenUntil(start, first),
       piece("", MADE_NAME),
     ],

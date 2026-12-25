@@ -1,7 +1,4 @@
-import {
-  tellNumber,
-  tellOutput,
-} from "./leaving.ty";
+import { tellNumber, tellOutput } from "./leaving.ty";
 import { checkCases, checkGuess, checkText, compareCases, onlyCase } from "./cases.ty";
 import { checkCollection, checkHash, checkNothing, checkWalk } from "./collections.ty";
 import {
@@ -455,9 +452,7 @@ export function numberHostErrors(ref m: Compiler): void throws Limit {
   for (let token: u64 = m.first; token < m.last; token += 1) {
     if (m.tokens[token].kind === K_NAME && !isFieldName(m, token)) {
       const name: u64 = wordAt(m, token);
-      if (
-        name === W_SEND_OUTPUT || name === W_WRITE_FAILED
-      ) {
+      if (name === W_SEND_OUTPUT || name === W_WRITE_FAILED) {
         try numberHostError(ref m, W_WRITE_FAILED);
       } else if (name === W_RUN_PROGRAM || name === W_RUN_FAILED) {
         try numberHostError(ref m, W_RUN_FAILED);
@@ -1636,17 +1631,23 @@ function checkExit(ref m: Compiler, f: Func, value: Node): void throws Rejected 
   }
   const code: u64 = value.value;
   if (value.kind !== E_INT) {
+    const codes: u64[] = [];
+    for (let one: u64 = 0; one < 128 && codes.length < 2; one++) {
+      if (((one < 64 ? f.exits : f.exits2) >> (one % 64) & 1) === 1) {
+        codes.push(one);
+      }
+    }
     try unexpected(
       ref m,
       value,
       TY_EXIT,
-      "expected one of the exit codes that `main` declares, written here as a number: for one of two, write `return ok ? 0 : 1;`",
+      codes.length < 2
+        ? "expected one of the exit codes that `main` declares, written here as a number"
+        : `expected one of the exit codes that \`main\` declares, written here as a number: for one of two, write \`return ok ? ${codes[0]} : ${codes[1]};\``,
     );
   }
   if (
-    value.flag !== 0
-    || code > 127
-    || ((code < 64 ? f.exits : f.exits2) >> (code % 64) & 1) === 0
+    value.flag !== 0 || code > 127 || ((code < 64 ? f.exits : f.exits2) >> (code % 64) & 1) === 0
   ) {
     try unexpected(
       ref m,

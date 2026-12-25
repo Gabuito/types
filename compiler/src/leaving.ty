@@ -1,7 +1,9 @@
 import {
   E_INT,
   E_LAMBDA,
+  E_NAME,
   KW_CONST,
+  KW_CONTINUE,
   KW_ELSE,
   KW_FOR,
   KW_LET,
@@ -22,7 +24,7 @@ import {
   TY_F64,
 } from "./defs.ty";
 import { firstToken } from "./check.ty";
-import { describe, tokenAt } from "./memory.ty";
+import { describe, globalSymbol, tokenAt } from "./memory.ty";
 import { columnOf, lineOf } from "./modules.ty";
 import { keepRejection, isPastBreak } from "./recover.ty";
 import {
@@ -115,9 +117,15 @@ export function tellLoop(ref m: Compiler, start: u64, middle: u64, close: u64): 
     !endless
     && lineOf(m.tokens[middle + 1].at) === lineOf(m.tokens[close - 2].at)
     && m.tokens[close - 2].pos - m.tokens[middle + 1].pos < 60;
+  const keeps: boolean = declares && isKept(m, m.tokens[first + 1].value, middle);
+  const condition: string = endless ? "true" : isShort ? "%1w" : "condition";
+  let continues: boolean = false; // or a loop in the body does
+  for (let token: u64 = close; token < m.token; token++) {
+    continues = continues || m.tokens[token].kind === KW_CONTINUE;
+  }
   const pieces: Piece[] = [];
   if (first !== middle) {
-    if (!isAlone && !isTaken && !(declares && isKept(m, m.tokens[first + 1].value, middle))) {
+    if (!isAlone && !isTaken && !keeps) {
       pieces.push(written(first, middle));
       pieces.push(piece(between(m, start), 0));
     }
@@ -131,7 +139,11 @@ export function tellLoop(ref m: Compiler, start: u64, middle: u64, close: u64): 
     ref m,
     102,
     close,
-    `this \`for\` has no update: write \`while (${endless ? "true" : isShort ? "%1w" : "condition"})\`${isTaken ? ", with another name for %3n, which this block already declares" : ""}`,
+    isTaken
+      ? "this `for` has no update: write a `while`, with another name for %3n, which this block already declares"
+      : keeps
+        ? `this \`for\` has no update, and a function keeps its %3n: write \`while (${condition})\`, start the body with \`let now = %3m;\`, use \`now\` there, and end each round${continues ? ", and precede each `continue`," : ""} with \`%3m = now;\``
+      : `this \`for\` has no update: write \`while (${condition})\``,
     start,
     close,
     pieces,
@@ -282,13 +294,18 @@ export function tellForEach(ref m: Compiler, n: Node): void {
       pieces = [...start, piece(") ", 0), ...body];
     }
   }
+  const named = value !== null && value.kind === E_NAME ? globalSymbol(m, value.value) : null;
+  const called = f ?? (named === null ? null : named.func);
+  const array: string = m.tokens[token - 1].kind === P_CHAIN || isChained(m, object, token - 2)
+    ? "(a ?? [])"
+    : "a";
   tell(
     ref m,
     311,
     token,
-    f !== null && f.count > 1
-      ? "arrays have no `forEach`: write `for (const [i, x] of a.entries())`"
-      : "arrays have no `forEach`: write `for (const x of a)`",
+    called !== null && called.count > 1
+      ? `arrays have no \`forEach\`: write \`for (const [i, x] of ${array}.entries())\``
+      : `arrays have no \`forEach\`: write \`for (const x of ${array === "a" ? "a" : "a ?? []"})\``,
     first,
     end,
     pieces,

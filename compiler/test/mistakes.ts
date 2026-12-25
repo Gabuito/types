@@ -16,6 +16,20 @@ const fail = (title: string, message: string) => {
 };
 const counts: Record<string, number> = { fix: 0, review: 0, none: 0 };
 const codes = new Map<string, number>();
+// Cada forma que uma mensagem manda escrever tem de aparecer, igual, em algum programa certo de mistakes-out.txt.
+// `...` vale por qualquer texto. A chave é a mensagem com as formas trocadas por ``.
+const shown = new Map<string, { message: string; proved: boolean }>();
+const show = (message: string, right: string) => {
+  const advice = message.indexOf("write `");
+  if (advice < 0) return;
+  const forms = message.slice(advice).split("`").filter((form, i) => i % 2 === 1 && /[ ([]/.test(form));
+  if (forms.length === 0) return;
+  const key = message.replace(/`[^`]*`/g, "``");
+  const one = shown.get(key) ?? { message, proved: false };
+  const flat = right.replace(/\s+/g, " ");
+  one.proved ||= forms.every((form) => new RegExp(form.split("...").map((part) => part.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")).join(".*")).test(flat));
+  shown.set(key, one);
+};
 const cases = ["mistakes.txt", "mistakes-std.txt", "mistakes-out.txt"].flatMap((name) =>
   readFileSync(join(import.meta.dirname, name), "utf8").split(/^=== /m).slice(1).map((text) => ({ text, isExact: name === "mistakes-out.txt" })));
 for (const [number, { text, isExact }] of cases.entries()) {
@@ -68,6 +82,7 @@ for (const [number, { text, isExact }] of cases.entries()) {
       if (reports[0]?.code !== code || reports[0].at !== place) fail(title!, `${reports[0]?.code} em ${reports[0]?.at}, e não em ${place}`);
       const found = reports[0]?.fix === undefined ? "none" : reports[0].fix.review ? "review" : "fix";
       if (found !== kind) fail(title!, `a correção é ${found}, e não ${kind}: ${result.stdout}`);
+      if (isExact && reports[0]) show(reports[0].message, [...files(2).values()].join("\n").replaceAll("§", ""));
       if (kind === "none") break;
     }
     const fix = reports.find((report) => report.fix !== undefined)?.fix;
@@ -79,6 +94,7 @@ for (const [number, { text, isExact }] of cases.entries()) {
     writeFileSync(join(at, path), applyFix(readFileSync(join(at, path)), fix, path));
   }
 }
-console.log(`${cases.length} programas: ${counts.fix} com correção, ${counts.review} com sugestão e ${counts.none} sem nenhuma; ${[...codes].map(([code, n]) => `${code}: ${n}`).join(", ")}; ${failures} falhas`);
+for (const { message, proved } of process.argv.includes("--right") ? [] : shown.values()) if (!proved) fail("forma mostrada", `nenhum programa certo a tem: ${message}`);
+console.log(`${cases.length} programas: ${counts.fix} com correção, ${counts.review} com sugestão e ${counts.none} sem nenhuma; ${[...codes].map(([code, n]) => `${code}: ${n}`).join(", ")}, ${shown.size} mensagens que mostram uma forma; ${failures} falhas`);
 rmSync(folder, { recursive: true, force: true });
 process.exit(failures === 0 ? 0 : 1);

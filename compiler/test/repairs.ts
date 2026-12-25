@@ -30,8 +30,8 @@ const below = (n: number) => {
 const pick = <T>(list: readonly T[]): T => list[below(list.length)]!;
 
 type Outcome = { exit: number | string; stdout: string; stderr: string };
-const start = (command: string[]) => new Promise<Outcome>((done) => {
-  const child = spawn(command[0]!, command.slice(1), { cwd: folder, timeout: 10_000, stdio: ["ignore", "pipe", "pipe"] });
+const start = (command: string[], limit = 10_000) => new Promise<Outcome>((done) => {
+  const child = spawn(command[0]!, command.slice(1), { cwd: folder, timeout: limit, stdio: ["ignore", "pipe", "pipe"] });
   const parts: [string, string] = ["", ""];
   child.stdout.on("data", (part) => (parts[0] += part.toString("latin1")));
   child.stderr.on("data", (part) => (parts[1] += part.toString("latin1")));
@@ -208,15 +208,24 @@ function fail(number: number, detail: string, before: string, after: string): vo
 }
 const lines = (text: string) => text.replace(/(\.ty:\d+):\d+/g, "$1").replace(/count=\d+/g, ""); // as colunas mudam
 const original = new Map<string, Outcome | null>();
-const behaviour = async (text: string, worker: number): Promise<Outcome | null> => {
+const behaviour = async (text: string, worker: number, limit?: number): Promise<Outcome | null> => {
   const file = join(folder, `run-${worker}.ty`);
   const program = join(folder, `run-${worker}`);
   writeFileSync(file, text, "latin1");
   const made = await start([compiler, "build", file, "-o", program]);
   if (made.exit !== 0) return null;
-  const result = await start([program]);
+  const result = await start([program], limit);
   return { ...result, stderr: result.stderr.replaceAll(`run-${worker}.ty`, "run.ty") };
 };
+// Um programa consertado que só esgotou o tempo, com os outros rodando ao lado, roda de novo sozinho, no fim, com
+// mais tempo. Uma resposta errada nunca se repete, e mais de SLOW_LIMIT deles é uma lentidão que não se esconde.
+const SLOW_LIMIT = 5;
+const slow: { number: number; before: string; after: string; wanted: Outcome; told: string }[] = [];
+function compare(number: number, before: string, after: string, wanted: Outcome, got: Outcome, told: string): void {
+  if (got.exit !== wanted.exit || got.stdout !== wanted.stdout || lines(got.stderr) !== lines(wanted.stderr)) {
+    fail(number, `${told}  esperado: ${wanted.exit} ${JSON.stringify(wanted.stdout.slice(0, 200))} ${wanted.stderr}\n  obtido:   ${got.exit} ${JSON.stringify(got.stdout.slice(0, 200))} ${got.stderr}`, before, after);
+  }
+}
 async function test(number: number, worker: number, { base, before, isAlone }: { base: string; before: string; isAlone: boolean }): Promise<void> {
   const file = join(folder, `case-${worker}.ty`);
   writeFileSync(file, before, "latin1");
@@ -248,9 +257,8 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   }
   const got = await behaviour(after, worker);
   if (got === null) return fail(number, "check aceitou, e build não", before, after);
-  if (got.exit !== wanted.exit || got.stdout !== wanted.stdout || lines(got.stderr) !== lines(wanted.stderr)) {
-    fail(number, `${first.stderr}  esperado: ${wanted.exit} ${JSON.stringify(wanted.stdout.slice(0, 200))} ${wanted.stderr}\n  obtido:   ${got.exit} ${JSON.stringify(got.stdout.slice(0, 200))} ${got.stderr}`, before, after);
-  }
+  if (got.exit === "SIGTERM") return void slow.push({ number, before, after, wanted, told: first.stderr });
+  compare(number, before, after, wanted, got, first.stderr);
 }
 async function testHidden(number: number, worker: number, before: string): Promise<void> {
   const hidden = hide(before);
@@ -323,6 +331,16 @@ await Promise.all([0, 1, 2, 3].map(async (worker) => {
     if (plans[number]!.before !== plans[number]!.base) await test(number, worker, plans[number]!);
   }
 }));
+if (slow.length > 0) console.log(`${slow.length} programas esgotaram o tempo, e rodam de novo, um de cada vez: ${slow.map((one) => one.number).join(", ")}`);
+if (slow.length > SLOW_LIMIT) {
+  failures++;
+  console.log(`FALHOU mais de ${SLOW_LIMIT} programas esgotaram o tempo`);
+}
+for (const { number, before, after, wanted, told } of slow.slice(0, SLOW_LIMIT)) {
+  const got = await behaviour(after, 0, 60_000);
+  if (got === null) fail(number, "check aceitou, e build não", before, after);
+  else compare(number, before, after, wanted, got, told);
+}
 rmSync(folder, { recursive: true, force: true });
 console.log(`${plans.length} programas, ${failures} falhas: ${JSON.stringify(counts)}, erros eliminados: ${JSON.stringify(Object.fromEntries([...fixed].sort()))}`);
 process.exit(failures ? 1 : 0);

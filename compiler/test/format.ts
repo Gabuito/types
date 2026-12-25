@@ -359,7 +359,7 @@ await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, as
   }
   // Em pack, um comentário que acaba a linha não troca de lugar com o `;` ou o `)` que vem depois.
   for (const [name, inside, small] of [
-    ["for", "  for ( //\n    ;;\n  ) {\n    f();\n  }\n", "for(//\n;;){\nf();\n}\n"],
+    ["for", "  for ( //\n    ;;\n    f()\n  ) {\n    f();\n  }\n", "for(//\n;;f()){\nf();\n}\n"],
     ["função no fim", "  g(\n    () => 1, // c\n  );\n", "g(()=>1// c\n);\n"],
   ] as const) {
     const text = `function f(): void {\n${inside}}\n`;

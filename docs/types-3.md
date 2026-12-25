@@ -169,6 +169,12 @@ function fnv1a(data: readonly u8[]): u64 {
 
 Em `main`, `return ok ? 0 : 1;` passa a ser aceito. Cada lado é um dos literais que `main` declara, ou outro `?:` com a mesma regra, com ou sem parênteses. Senão, é `T0302`, no lado errado.
 
+As mensagens mostram o que serve em cada caso. Fora de `main`, um resultado com dois códigos pede `boolean`, e um com três ou mais, uma união de textos, com a escolha do código em `main`. Em `main`, o exemplo usa dois dos códigos que ela declara: com `0 | 2`, `return ok ? 0 : 2;`.
+
+### União de textos sem nome
+
+`kind: "on" | "off"` continua `T0102`: uma união de textos precisa de um nome. No tipo de um campo, parâmetro ou variável, a correção é automática. Ela cria o tipo antes da declaração e dos comentários colados a ela, com o nome do campo, como `Kind`, ou com o do tipo na frente, como `LampKind`, se o primeiro já aparece no arquivo. Se o arquivo já tem um tipo com exatamente esses textos, usa esse; se tem mais de um, não há correção.
+
 ### Constantes globais
 
 Uma constante global pode ser uma tabela: `const DAYS: readonly u8[] = [31, 28, 31];`.
@@ -1016,12 +1022,16 @@ Cada uma repetia outra, contra o [caminho único](especificacao.md#um-caminho-ú
 | `for (;;)` | `while (true)` | `T0102`: ``this `for` has no update: write `while (true)` `` | Troca |
 | `for (; c;)` | `while (c)` | A mesma, com a condição | Troca |
 | `for (i = 0; c;)`, com ou sem a condição | `i = 0;` e `while (c)` | A mesma | Troca, a não ser que o `for` seja o corpo de um `if` ou `else` sem chaves: ali não cabem duas instruções, e o `while` ficaria fora dele |
-| `for (let i = 0; c;)`, com ou sem a condição | `let i = 0;` e `while (c)` | A mesma | Só sugestão, porque o nome passa a valer depois do laço. Nenhuma se `i` aparece no corpo de uma função escrita dentro do laço, mesmo que seja outro `i`: no `for`, cada volta tem a sua variável, e com `while` todas veriam a mesma. Nenhuma também se o `for` é o corpo de um `if` ou `else` sem chaves. Se `i` já existe no mesmo bloco, a mensagem pede outro nome |
+| `for (let i = 0; c;)`, com ou sem a condição | `let i = 0;` e `while (c)` | A mesma | Só sugestão, porque o nome passa a valer depois do laço. Nenhuma se `i` aparece no corpo de uma função escrita dentro do laço, mesmo que seja outro `i`: no `for`, cada volta tem a sua variável, e com `while` todas veriam a mesma. Nenhuma também se o `for` é o corpo de um `if` ou `else` sem chaves. Se `i` já existe no mesmo bloco, não há sugestão, e a mensagem pede outro nome |
 | `writeOutput(text)`, com `text: string` | `write(text)` | `T0302`: ``write a `string` with `write` `` | Troca. `writeOutput` fica para os bytes de um vetor. É uma exceção à regra de Types-0 que aceita um texto onde se espera `ref readonly u8[]`; `writeError` e `sendOutput` continuam a segui-la |
 | `a.slice(0)`, com `a` um vetor | `[...a]` | `T0305`: ``for a new array with the same elements, write `[...a]` `` | Troca. Só o `0` escrito, sem segundo argumento. Em `a?.slice(0)`, sem correção, e a mensagem mostra `a === null ? null : [...a]`. Em um `string`, `slice(0)` continua aceito. **Só sai se `[...a]` igualar o tempo e a memória dele**, com até 1,1 vez como margem de medida |
 | `readText`, `writeText`, `readFile` e `writeFile` sem `import` | As mesmas, de `std/fs`, que lançam `FileFailed` | `T0201`: ``` `readText` is now in `std/fs`, and throws `FileFailed` ``` | Só sugestões, abaixo |
 
 `number` deixa de ser reservada e pode ser o nome de uma variável, um parâmetro, um campo ou uma função: agentes a escreveram assim, como em `const number = 7;`. Como tipo, é sempre a recusa acima, inclusive em `type number = ...` e `interface number`. `number(x)` também é, se o programa não tem uma função com esse nome. `entries`, `readText`, `writeText`, `readFile` e `writeFile` são nomes livres, e uma função do programa com um deles continua valendo.
+
+**`for` com a variável guardada por uma função.** Trocar só por `while` compila e muda o resultado, então a mensagem mostra a cópia de cada volta: ``this `for` has no update, and a function keeps its `i`: write `while (i < 2)`, start the body with `let now = i;`, use `now` there, and end each round with `i = now;` ``. Se o corpo tem um `continue`, ela diz ``end each round, and precede each `continue`, with``.
+
+**Toda forma que uma mensagem manda escrever compila** no lugar do erro e dá o resultado do programa certo. Um teste confere isso para as formas desta seção.
 
 **`forEach`.** A correção é automática se:
 
@@ -1030,11 +1040,11 @@ Cada uma repetia outra, contra o [caminho único](especificacao.md#um-caminho-ú
 - o corpo não tem um `return` da própria função. Com ele, é uma sugestão, em que `return;` vira `continue;`. Dentro de um laço interno, `continue` seria o do laço errado, e não há sugestão;
 - o corpo é um bloco ou uma expressão que pode ser uma instrução.
 
-Nos outros casos, como `a?.forEach(f)` e `a.forEach(show)`, só a mensagem. A regra de sempre também vale: a correção que traz um erro novo é desfeita.
+Nos outros casos, como `a?.forEach(f)` e `a.forEach(show)`, só a mensagem. Na primeira, ela mostra `for (const x of a ?? [])`, porque `a` pode ser `null`. A regra de sempre também vale: a correção que traz um erro novo é desfeita.
 
 **Erros de arquivo.** Trocar o erro muda o que o `catch` recebe, então nada é automático. O compilador sugere, em ordem:
 
-1. Em `T0201`, o `import` da função e, se o arquivo cita `ReadFailed` ou `WriteFailed`, também o de `FileFailed`.
+1. Em `T0201`, o `import` da função e, se o arquivo cita `ReadFailed` ou `WriteFailed`, também o de `FileFailed`, só na primeira sugestão do arquivo.
 2. Em `T0502`, `FileFailed` no `throws`.
 3. Em `T0505`, no `case "ReadFailed"` ou `case "WriteFailed"` a que já nada chega, `case "FileFailed"`, se o `switch` ainda não o tem.
 
@@ -1065,10 +1075,11 @@ Types não tem classes: uma ação é uma função, e `class X extends Error` s�
 
 | Trecho | Mensagem |
 | --- | --- |
-| `class Account { balance: u64; }` | ``Types has no classes: write `interface Account { balance: u64; }` and functions like `function deposit(ref account: Account, amount: u64): void` `` |
+| `class Account { balance: u64; }` | ``Types has no classes: write `interface Account { balance: u64; }` and functions like `function change(ref account: Account): void` `` |
+| `class Stack<T> { ... }` | ``Types has no classes: write `interface Stack<T> { ... }` and functions like `function change<T>(ref stack: Stack<T>): void` `` |
 | `class Car extends Vehicle { }` | ``Types has no inheritance: write an `interface`, or a union of the cases`` |
 
-O nome e os primeiros campos vêm do programa. Sem campos, a mensagem mostra só `interface Account { ... }`. Não há `fix`.
+O nome e os primeiros campos vêm do programa, e o parâmetro é o nome do tipo com a primeira letra minúscula, ou `it` se isso é uma palavra reservada. Sem campos, a mensagem mostra só `interface Account { ... }`. `class A implements B` recebe a mesma mensagem. Não há `fix`.
 
 ### O que não muda
 

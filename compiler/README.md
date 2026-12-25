@@ -1,6 +1,6 @@
 # Compilador da Types
 
-Um compilador completo de [Types-3](../docs/types-3.md), escrito na própria Types: a linguagem, os comandos e a biblioteca `std` da [0.3.0](../docs/versoes/0.3.0.md). Para usar a linguagem, sem construir nada, comece pelo [README](../README.md#instalar). Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
+Um compilador completo de [Types-3](../docs/types-3.md), escrito na própria Types: a linguagem, os comandos e a biblioteca `std` da [0.3.0](../docs/versoes/0.3.0.md). Para usar a linguagem, sem construir nada, comece pelo [README](../README.md#install). Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
 
 ```
 bash compiler/build.sh      # precisa do NASM e do histórico do Git; gera build/linux-x64/types e build/windows-x64/types.exe
@@ -207,7 +207,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `overflow.ts` | O estouro de pilha: a mensagem, a função e a posição, em cada forma de chamar |
 | `passages.ts` | Cada forma de passar por uma função, cruzada com erros, efeitos e parâmetros só de leitura, em um arquivo e em dois: o que trata é aceito, e o que esquece, recusado |
 | `docs.ts` | Os exemplos de `docs/types-2.md`, tirados do próprio documento |
-| `pages.ts` | O [README](../README.md) e [Começar com a Types](../docs/comecar.md): cada arquivo que mostram, no estilo de `types format`, cada comando com a saída que a página diz, e os links |
+| `pages.ts` | O [README](../README.md) e [Getting started with Types](../docs/getting-started.md): cada arquivo que mostram, no estilo de `types format`, cada comando com a saída que a página diz, e os links |
 | `guide.ts` | Cada exemplo de `guide.md`: o que ele escreve, cada recusa que ele cita, o projeto de dois arquivos, as assinaturas que `types guide std/...` mostra contra o que o módulo exporta, e o tamanho do texto em tokens |
 | `collections.ts` | Um milhão de sequências sorteadas de operações em `Map` e `Set`, também durante o `for`, com o mesmo resultado que no Node |
 | `library.ts` | Cada função de `lib/` que o compilador chama por conta própria, sozinha em um programa: se o compilador deixar de lê-la, a compilação quebra. Uma função nova sem caso é uma falha. Depois, um programa declara cada nome que a biblioteca usa, e nada muda |

@@ -1,4 +1,4 @@
-// Segue README.md e docs/comecar.md como quem os lê: grava cada arquivo que a página mostra e roda
+// Segue README.md e docs/getting-started.md como quem os lê: grava cada arquivo que a página mostra e roda
 // cada comando dos blocos `console`, na ordem, que precisa escrever o que ela diz. Um bloco `ts` ou `json`
 // sem o nome do arquivo na linha de cima é uma falha. Confere também os endereços e seções dos links entre documentos.
 // Uso: node compiler/test/pages.ts [--wine]
@@ -20,7 +20,7 @@ const expect = (ok: boolean, title: string, detail = "") => {
 // `types test` sorteia a ordem dos testes, e os tempos mudam.
 const steady = (output: string) => output.replaceAll(/\b\d+ ms\b/g, "N ms").replace(/seed \d+/, "seed N").split("\n").sort().join("\n");
 
-for (const page of ["README.md", "docs/comecar.md"]) {
+for (const page of ["README.md", "docs/getting-started.md"]) {
   const text = read(join(root, page));
   const top = workFolder("pages");
   let folder = top;

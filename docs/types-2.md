@@ -358,6 +358,14 @@ Em `f(...)` sem os argumentos de tipo, eles são deduzidos nesta ordem:
 2. Do tipo esperado do resultado, para os que faltam. Se o retorno é um parâmetro de tipo sozinho, sem o `| null` do contexto.
 3. Dos demais argumentos (literais numéricos, `null`, `[]`, objetos e literais de função), da esquerda para a direita, cada um com o contexto já conhecido. O corpo de um literal de função dá o tipo do retorno.
 
+Quando o parâmetro é uma união genérica, como `Maybe<T>` em `type Maybe<T> = Full<T> | Empty`:
+
+- Um argumento do tipo da união determina todos os parâmetros dela. Vale o tipo declarado da variável, mesmo onde só um caso é possível: com `const m: Maybe<u32> = empty`, `f(m)` fixa `T` em `u32`.
+- Um argumento do tipo de um caso determina só os parâmetros que esse caso cita. `Full<u32>` fixa `T` em `u32`. `Empty` não fixa nenhum, e os que faltam vêm dos passos seguintes ou dos outros argumentos.
+- Só contam a chamada e os tipos do que aparece nela. Um tipo escrito em outro lugar do programa nunca muda a resposta.
+
+Assim, `f(empty)`, com `empty: Empty` e nada mais que diga o `T`, é `T0317`. A saída é `f<u32>(empty)`.
+
 Depois disso, cada argumento é verificado normalmente. Se faltar algum parâmetro de tipo, `T0317`. Ou todos são escritos na chamada, ou nenhum, sem contar os de erro e efeito.
 
 Uma função genérica não pode ser usada como valor: `T0317`. Escreva `(x) => first(x)`.

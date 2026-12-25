@@ -1964,6 +1964,10 @@ function optionsText(command: TestCommand, executable: string): string {
 function test(command: TestCommand): u64 throws OutOfMemory uses io.out, io.err, fs.read, fs.write, process.run {
   // On Windows the tests need a file to run from, which the program that runs them removes.
   const executable: string = HOST_WINDOWS ? temporaryFile() : "";
+  if (HOST_WINDOWS && executable === "") {
+    writeError("types: cannot write a file in the folder for temporary files: see TMP and TEMP\n");
+    return 2;
+  }
   const code: u64 = try runTests(command, executable);
   if (executable !== "") { // it did not run
     removeTemporary(executable);
@@ -2019,6 +2023,13 @@ function runTests(command: TestCommand, executable: string): u64 throws OutOfMem
           }
           reportLimit(m.limit);
           return 3;
+      }
+    }
+    if (command.paths.length > 1) {
+      for (let i: usize = 0; i < loading.files.length && !loading.files[i].isStandard; i++) {
+        if (command.paths.includes(loading.files[i].path) && m.tests.every((one) => one.module !== u64(i))) {
+          writeError(`types: there are no tests in ${loading.files[i].path}\n`);
+        }
       }
     }
     const image: own u8[] = try alloc<u8>(imageSize(m));

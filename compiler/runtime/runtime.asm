@@ -219,6 +219,11 @@ defect:
         mov     r12d, edx
         mov     r13d, ecx
         call    send                    ; a failure here does not hide the defect
+        cmp     byte [D(D_EAGER)], 0
+        je      .told
+        lea     rsi, [s_nl]             ; in a test, always the start of a line
+        call    err_z
+.told:
         lea     rsi, [s_defect]
         test    ebx, ebx
         jnz     .named

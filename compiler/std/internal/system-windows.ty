@@ -514,19 +514,50 @@ export function temporaryFolder(): string {
   return (variable("TMP") ?? variable("TEMP") ?? ".").replaceAll("\\", "/");
 }
 
-// Removes a file or a folder with all that is in it, as far as it can. A link is not followed.
-export function removeAll(path: string): void {
-  if (!failed(removeFile(path))) {
-    return;
+function openFolder(path: string): void {
+}
+
+// Removes what can only be read, as the files of git are.
+function removeStubborn(path: string): u64 {
+  const wide = pathOf(path);
+  if (wide === null) {
+    return INVALID_PATH;
   }
+  // DELETE and FILE_WRITE_ATTRIBUTES, and FILE_FLAG_OPEN_REPARSE_POINT for the link itself
+  const file: u64 = #callLong(#imported(OPEN_FILE), [addressOf(wide), 0x10100, ANYONE, 0, 3, ANY_KIND | 0x200000, 0]);
+  if (file === NOTHING) {
+    return failure();
+  }
+  const how = zeros(4);
+  put32(ref how, 0, 0x13); // FILE_DISPOSITION_DELETE, _POSIX_SEMANTICS and _IGNORE_READONLY_ATTRIBUTE
+  const result = done(#call(#imported(SET_FACTS), file, 21, addressOf(how), 4, 0, 0)); // FileDispositionInfoEx
+  if (!failed(result)) {
+    closeHandle(file);
+    return result;
+  }
+  // Not every disk knows that. This also changes the other names of the same file, so it comes second.
+  const plain = zeros(40);
+  put32(ref plain, 32, 0x80); // FILE_ATTRIBUTE_NORMAL, and the times stay
+  #call(#imported(SET_FACTS), file, 0, addressOf(plain), 40, 0, 0); // FileBasicInfo
+  closeHandle(file);
+  return failed(removeFile(path)) ? removeFolder(path) : 0;
+}
+
+// Removes a file or a folder with all that is in it. A link is not followed. False if something is left.
+export function removeAll(path: string): boolean {
   const facts = blankFacts();
-  if (lookAt(path, ref facts, false) !== 0 || facts.type !== IS_DIRECTORY) {
-    return;
+  const found = lookAt(path, ref facts, false);
+  if (failed(found)) {
+    return found === NOT_FOUND;
   }
-  const names: string[] = [];
-  listNames(path, ref names);
-  for (const name of names) {
-    removeAll(`${path}/${name}`);
+  if (facts.type === IS_DIRECTORY) {
+    openFolder(path);
+    const names: string[] = [];
+    listNames(path, ref names);
+    for (const name of names) {
+      removeAll(`${path}/${name}`);
+    }
+    return !failed(removeFolder(path)) || !failed(removeStubborn(path));
   }
-  removeFolder(path);
+  return !failed(removeFile(path)) || !failed(removeStubborn(path));
 }

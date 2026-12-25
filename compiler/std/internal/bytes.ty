@@ -190,6 +190,7 @@ export function blankFacts(): Facts {
 
 export interface Order {
   program: string;
+  ends: boolean; // all that comes from it ends when it does, or when this one does
   name: string | null; // what the program receives as its own name, if not the same
   args: readonly string[];
   input: string;

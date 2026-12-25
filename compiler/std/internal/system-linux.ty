@@ -93,6 +93,7 @@ const HERE: u64 = 0xffffffffffffff9c; // AT_FDCWD
 const CALL_MAKE_FOLDER: u64 = 83;
 const CALL_REMOVE_FOLDER: u64 = 84;
 const CALL_REMOVE: u64 = 87;
+const CALL_MODE: u64 = 90; // chmod
 const CALL_READ_LINK: u64 = 89;
 const CALL_SET_MODE: u64 = 91; // fchmod
 const CALL_SET_OWNER: u64 = 93; // fchown
@@ -358,19 +359,30 @@ export function temporaryFolder(): string {
   return folder.startsWith("/") ? folder : "/tmp";
 }
 
-// Removes a file or a folder with all that is in it, as far as it can. A link is not followed.
-export function removeAll(path: string): void {
-  if (!failed(removeFile(path))) {
-    return;
-  }
+// Lets this user empty a folder of their own.
+function openFolder(path: string): void {
+  askPath(CALL_MODE, path, 0x1c0, 0);
+}
+
+function removeStubborn(path: string): u64 {
+  return OTHER;
+}
+
+// Removes a file or a folder with all that is in it. A link is not followed. False if something is left.
+export function removeAll(path: string): boolean {
   const facts = blankFacts();
-  if (lookAt(path, ref facts, false) !== 0 || facts.type !== IS_DIRECTORY) {
-    return;
+  const found = lookAt(path, ref facts, false);
+  if (failed(found)) {
+    return found === NOT_FOUND;
   }
-  const names: string[] = [];
-  listNames(path, ref names);
-  for (const name of names) {
-    removeAll(`${path}/${name}`);
+  if (facts.type === IS_DIRECTORY) {
+    openFolder(path);
+    const names: string[] = [];
+    listNames(path, ref names);
+    for (const name of names) {
+      removeAll(`${path}/${name}`);
+    }
+    return !failed(removeFolder(path)) || !failed(removeStubborn(path));
   }
-  removeFolder(path);
+  return !failed(removeFile(path)) || !failed(removeStubborn(path));
 }

@@ -228,8 +228,8 @@ function endAll(child: u64): void {
   }
 }
 
-function guard(ref pipes: u8[], parent: u64, path: string, args: Arguments, directory: string | null, mask: u8[]): void {
-  #call(CALL_PROCESS_CONTROL, 1, LEAVE, 0, 0, 0, 0); // PR_SET_PDEATHSIG
+function guard(ref pipes: u8[], parent: u64, path: string, args: Arguments, directory: string | null, mask: u8[], ends: boolean): void {
+  #call(CALL_PROCESS_CONTROL, 1, ends ? END_ALL : LEAVE, 0, 0, 0, 0); // PR_SET_PDEATHSIG
   if (#call(CALL_PARENT, 0, 0, 0, 0, 0, 0) !== parent) {
     leave();
   }
@@ -391,7 +391,7 @@ export function begin(order: Order): Running {
   }
   const helper: u64 = #call(CALL_FORK, 0, 0, 0, 0, 0, 0);
   if (helper === 0) {
-    guard(ref pipes, self, path, args, order.directory, mask);
+    guard(ref pipes, self, path, args, order.directory, mask, order.ends);
   }
   #call(CALL_SIGNAL_MASK, 2, addressOf(mask), 0, 8, 0, 0);
   if (failed(outcome(helper))) {
@@ -415,7 +415,7 @@ export function begin(order: Order): Running {
 export function finish(ref r: Running): void {
   const result = r.result;
   for (const helper of r.handles) {
-    ask(CALL_KILL, helper, result === TIMED_OUT || result === TOO_LONG || result === OTHER ? END_ALL : LEAVE, 0);
+    ask(CALL_KILL, helper, r.order.ends || result === TIMED_OUT || result === TOO_LONG || result === OTHER ? END_ALL : LEAVE, 0);
     ask(CALL_WAIT, helper, 0, 0);
   }
   if (r.pipes.length !== 0) {

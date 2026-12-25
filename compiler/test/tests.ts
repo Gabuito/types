@@ -1,9 +1,11 @@
 // Confere `types test` e std/test: o que é relatado de cada teste, a ordem, o tempo, a pasta própria, o que fica no
 // binário, e assertEqual contra um comparador escrito a partir do documento.
 // Uso: node compiler/test/tests.ts [--wine] [--work PASTA] [--count N]
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
+import { spawn, spawnSync } from "node:child_process";
+import { setTimeout as sleep } from "node:timers/promises";
 import { run } from "../../tools/lib/process.ts";
 import { compiler, exe, reportsOf, windows, wine, workFolder } from "./system.ts";
 
@@ -58,6 +60,11 @@ class Full extends Error { readonly n: i64; readonly text: string; readonly list
 class Closed extends Error { readonly n: u32; readonly set: Set<u32>; }
 interface Point { x: f64; y: f64; }
 function deep(n: u64): u64 { return n === 0 ? 0 : 1 + deep(n - 1); }
+function part(text: string): void throws OutOfMemory uses io.err {
+  const bytes: own u8[] = try alloc<u8>(text.length);
+  for (let i: usize = 0; i < text.length; i++) { bytes[i] = text[i]; }
+  writeError(bytes);
+}
 function err(text: string): void throws OutOfMemory uses io.err {
   const bytes: own u8[] = try alloc<u8>(text.length + 1);
   for (let i: usize = 0; i < text.length; i++) { bytes[i] = text[i]; }
@@ -92,6 +99,8 @@ add("tempo", "print(\"parou\"); let i: u64 = 0; while (true) { i++; if (i === 0)
 add("saída sem fim", `const line = "x".repeat(1000); while (line !== "") { print(line); }`, failed("it wrote more than 16 MiB", undefined, "muita"));
 add("pasta própria", `const d = try testDirectory(); assertEqual(try readDirectory(d), []); assertEqual(try testDirectory(), d); const f = try createFile(\`\${d}/a\`); try closeFile(f);`, { result: "passed" }, "fs.read, fs.write");
 add("a pasta atual", `assert((try stat("relatos.ty")) !== null);`, { result: "passed" }, "fs.read");
+add("defeito depois de uma linha sem fim", `try part("meia"); §fail("x");`, failed("D0009 assertion_failed: x", HERE, "meia"));
+add("defeito depois de linhas vazias", `try part("a\\n\\n"); §fail("x");`, failed("D0009 assertion_failed: x", HERE, "a\n\n"));
 add("nome \"com\" \\\\ e é", "§fail(\"\");", failed("D0009 assertion_failed: ", HERE));
 
 let source = HEAD;
@@ -212,10 +221,116 @@ ${["a", "b"].map((name) => `test("${name}", () => {
     expect("o que ela aponta fica", existsSync(join(folder, "fora/fica")), true);
   }
 }
-const homes = wine ? readdirSync(join(wine.prefix.find((one) => one.startsWith("WINEPREFIX="))!.slice(11), "drive_c/users"), { recursive: true }).map((name) => basename(`${name}`)) : readdirSync(windows ? tmpdir() : temporary);
-expect("nada fica na pasta temporária", homes.filter((name) => /^(types-test-|typ.*\.tmp$)/.test(name)), []);
+const left = () => (wine ? readdirSync(join(wine.prefix.find((one) => one.startsWith("WINEPREFIX="))!.slice(11), "drive_c/users"), { recursive: true }).map((name) => basename(`${name}`)) : readdirSync(windows ? tmpdir() : temporary)).filter((name) => /^(types-test-|typ.*\.tmp$)/.test(name));
+expect("nada fica na pasta temporária", left(), []);
 write("solta.ty", `import { testDirectory } from "std/test";\nexport function main(): void uses io.out, fs.write { try { print(try testDirectory()); } catch (e) { switch (e.kind) { case "FileFailed": break; } } }\n`);
 expect("testDirectory fora de um teste", [types(["run", "solta.ty"])].map((one) => [one.exit, one.stderr.trim()])[0], [101, "defect D0008 invalid_argument at solta.ty:2:70"]);
+
+write("espera.ty", `import { testDirectory } from "std/test";\nimport { sleep } from "std/time";\ntest("espera", () => { print(try testDirectory()); sleep(1000); }) uses fs.write, time.sleep;\n`);
+write("so-leitura.ty", `import { testDirectory } from "std/test";
+import { closeFile, createFile, makeDirectory } from "std/fs";
+import { run } from "std/process";
+test("x", () => {
+  const d = try testDirectory();
+  try makeDirectory(\`\${d}/a\`);
+  const f = try createFile(\`\${d}/a/b\`);
+  try closeFile(f);
+  print(d);
+  const r = try run(${windows ? `"attrib", ["+r", \`\${d.replaceAll("/", "\\\\")}\\\\a\\\\b\`]` : `"chmod", ["500", \`\${d}/a\`]`}, {});
+  print(\`\${r.code ?? 9}\`);
+}) uses fs.write, process.run;\n`);
+{
+  const { exit, stderr } = types(["test", "so-leitura.ty"]);
+  expect("uma pasta em que não se escreve, ou um arquivo só de leitura", [exit, stderr], [0, ""]);
+}
+expect("nada fica depois deles", left(), []);
+if (windows) {
+  write("nada2.ty", `test("a", () => {});\n`);
+  // O Wine não aceita TMP de fora: quem o define é o cmd.
+  const line = `set TMP=C:\\nada&& set TEMP=C:\\nada&& ${wine ? `Z:${compiler.replaceAll("/", "\\")}` : compiler} test nada2.ty`;
+  const { exit, stderr } = run([...(wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader] : []), "cmd", "/d", "/c", line], "", { timeoutMs: 60_000, cwd: folder });
+  expect("sem a pasta de temporários", [exit, stderr], [2, "types: cannot write a file in the folder for temporary files: see TMP and TEMP\n"]);
+}
+if (!windows && process.getuid!() === 0) {
+  // O root escreve em qualquer pasta: o caso só vale para outro usuário.
+  chmodSync(folder, 0o755);
+  const open = join(folder, "de-todos");
+  mkdirSync(open);
+  chmodSync(open, 0o1777);
+  const { status, stderr } = spawnSync(compiler, ["test", "so-leitura.ty"], { cwd: folder, uid: 65534, gid: 65534, env: { ...process.env, TMPDIR: open }, encoding: "utf8" });
+  expect("uma pasta em que o usuário não escreve", [status, stderr, readdirSync(open)], [0, "", []]);
+  // E o que não dá para apagar é avisado: uma pasta que outro usuário pôs ali.
+  const other = spawn(compiler, ["test", "espera.ty"], { cwd: folder, uid: 65534, gid: 65534, env: { ...process.env, TMPDIR: open } });
+  let said = "";
+  other.stderr.on("data", (part) => (said += part));
+  const closed = new Promise((done) => other.on("close", done));
+  let place: string | undefined;
+  for (let i = 0; i < 90 && place === undefined; i++) {
+    await sleep(10);
+    place = readdirSync(open)[0];
+  }
+  mkdirSync(join(open, place ?? "nenhuma", "alheia"));
+  writeFileSync(join(open, place ?? "nenhuma", "alheia", "a"), "");
+  expect("o que fica é avisado", [await closed, said], [0, `types: cannot remove all of ${open}/${place}\n`]);
+}
+{
+  const { exit, stdout, stderr } = types(["test", "dois.ty", "nada.ty"]);
+  expect("avisa do arquivo sem testes", [exit, stdout.endsWith("2 passed, 0 failed, seed 1\n") || /2 passed, 0 failed, seed \d+\n$/.test(stdout), stderr], [0, true, "types: there are no tests in nada.ty\n"]);
+}
+
+// ---------------------------------------------------------------- o que termina antes do fim
+
+if (!windows) {
+  // Um processo que termina com o código 0 antes do fim do teste. Enquanto ele dorme, o que viria depois é
+  // trocado na memória dele por exit_group(0).
+  write("sai.ty", `import { sleep } from "std/time";\ntest("não chega ao fim", () => { print("começou"); sleep(1000); print("acabou"); }) uses time.sleep;\n`);
+  const running = spawn(compiler, ["test", "sai.ty", "--json"], { cwd: folder, env: { ...process.env, TMPDIR: temporary } });
+  let output = "";
+  running.stdout.on("data", (part) => (output += part));
+  const ended = new Promise((done) => running.on("close", done));
+  let place: [string, number] | undefined;
+  for (let i = 0; i < 90 && place === undefined; i++) {
+    await sleep(10);
+    for (const pid of readdirSync("/proc").filter((name) => /^\d+$/.test(name))) {
+      try {
+        const now = readFileSync(`/proc/${pid}/syscall`, "utf8").trim().split(" ");
+        if (readFileSync(`/proc/${pid}/cmdline`, "utf8").startsWith("types test 0 ") && (now[0] === "35" || now[0] === "230")) place = [pid, Number(now.at(-1))];
+      } catch {
+        // de outro usuário, ou já terminou
+      }
+    }
+  }
+  if (place !== undefined) {
+    const memory = openSync(`/proc/${place[0]}/mem`, "r+");
+    writeSync(memory, Buffer.from([0xb8, 231, 0, 0, 0, 0x31, 0xff, 0x0f, 0x05]), 0, 9, place[1]); // mov eax, 231; xor edi, edi; syscall
+    closeSync(memory);
+  }
+  const code = await ended;
+  const first = JSON.parse(output.split("\n")[0]!);
+  expect("terminar com 0 antes do fim é uma falha", [place !== undefined, code, first.result, first.reason, first.output], [true, 1, "failed", "its process ended before the end of the test", "começou\n"]);
+
+  // Quem termina o comando termina os testes, e tudo o que eles iniciaram.
+  const signals = ["SIGKILL", "SIGTERM", "SIGHUP"] as const;
+  for (const signal of signals) {
+    write("preso.ty", `import { run } from "std/process";\ntest("laço", () => { let i: u64 = 0; while (true) { i++; if (i === 0) { break; } } });\ntest("neto", () => { const r = try run("sh", ["-c", "setsid sleep 987 & sleep 987"], {}); print(\`\${r.code ?? 1}\`); }) uses process.run;\n`);
+    const child = spawn(compiler, ["test", "preso.ty", "--jobs", "2"], { cwd: folder, env: { ...process.env, TMPDIR: temporary }, stdio: "ignore" });
+    const alive = () => readdirSync("/proc").filter((pid) => /^\d+$/.test(pid)).filter((pid) => {
+      try {
+        const line = readFileSync(`/proc/${pid}/cmdline`, "utf8");
+        return line.startsWith("types test ") && line.includes(temporary) || line === "sleep\x00987\x00";
+      } catch {
+        return false; // acabou de terminar
+      }
+    });
+    const until = async (done: () => boolean) => {
+      for (let i = 0; i < 100 && !done(); i++) await sleep(50);
+      return done();
+    };
+    expect(`${signal}: os testes começaram`, await until(() => alive().length >= 4), true);
+    child.kill(signal);
+    expect(`${signal}: nenhum continua`, await until(() => alive().length === 0) || alive(), true);
+  }
+}
 
 // ---------------------------------------------------------------- projeto e binário
 

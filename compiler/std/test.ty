@@ -34,7 +34,7 @@ export function testDirectory(): string throws FileFailed uses fs.write {
   if (!name.startsWith("types test ")) { // see std/internal/test.ty
     #misuse(8);
   }
-  const path = name.slice((name.indexOf(" ", 11) ?? 11) + 1);
+  const path = name.slice((name.indexOf(" ", (name.indexOf(" ", 11) ?? 11) + 1) ?? 11) + 1);
   try {
     try makeDirectory(path);
   } catch (e) {

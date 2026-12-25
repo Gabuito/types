@@ -313,7 +313,7 @@ export function begin(order: Order): Running {
 // Ends what is left of the program, if it did not end by itself.
 export function finish(ref r: Running): void {
   if (r.handles.length !== 0) {
-    if (r.result !== 0) {
+    if (r.result !== 0 || r.order.ends) {
       #call(#imported(END_JOB), r.handles[1], 1, 0, 0, 0, 0);
       #call(#imported(WAIT), r.handles[0], 0xffffffff, 0, 0, 0, 0);
     }

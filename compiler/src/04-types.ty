@@ -86,7 +86,8 @@ function startsDeclaration(before: u64): boolean {
   return before === P_SEMICOLON || before === P_RBRACE || before === KW_EXPORT;
 }
 
-// How many names there are between < and >, where each can have a limit. >> closes two.
+// How many names there are between < and >, where each can have a limit. >> closes two. 0 if the
+// list does not end.
 function countParameters(m: Compiler, first: u64): u64 {
   let count: u64 = 1;
   let depth: u64 = 0;
@@ -101,10 +102,12 @@ function countParameters(m: Compiler, first: u64): u64 {
     } else if (depth === 0 && kind === P_COMMA) {
       count += m.tokens[token + 1].kind === P_GT ? 0 : 1;
     } else if (kind === P_GT || kind === P_SHR) {
-      break;
+      return count;
+    } else if (depth === 0 && kind === P_SEMICOLON) {
+      return 0;
     }
   }
-  return count;
+  return 0;
 }
 
 // The value of a text in types of literals.

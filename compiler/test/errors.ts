@@ -40,19 +40,28 @@ const below = (n: number) => {
   return ((t ^ (t >>> 14)) >>> 0) % n;
 };
 
+const titles = new Map<string, string>();
 const cases = (name: string, only = /^/) => readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== /m).slice(1).filter((text) => only.test(text)).map((whole) => {
   const text = whole.slice(whole.indexOf("\n") + 1);
+  const title = Buffer.from(whole.slice(0, whole.indexOf("\n")), "latin1").toString().trim();
   const clean = text.replace(/^--- [^]*/m, "").replace("\xc2\xa7", "").replace("#nomain\n", "");
-  return clean.includes("function main") ? clean : `${clean}export function main(): void { }\n`;
+  const full = clean.includes("function main") ? clean : `${clean}export function main(): void { }\n`;
+  titles.set(full, title);
+  return full;
 });
 const refusals = ["rejected.txt", "rejected-1.txt", "rejected-2.txt"];
 const written = [...readdirSync(join(root, "tests/programs")).map((name) => readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1")), ...["programs-1.txt", "programs-2.txt"].flatMap((name) => cases(name)), ...refusals.flatMap((name) => cases(name, /^ok /))];
-// Um programa certo que o antigo recusa, por um defeito já consertado, não tem com que comparar.
+// Três programas certos que o antigo recusa, por defeitos já consertados ou por um limite dele, não têm com que comparar.
+// Outro que apareça é uma falha.
+const refused = ["ok 61 erros e nomes de erros e funções predefinidos em campos", "ok os tipos que a chamada genérica diz", "own: ?. depois de soltar a primeira variável da função"];
+const missing = new Set<string>();
 const sources = written.filter((text) => {
   writeFileSync(join(folder, "source.ty"), text, "latin1");
-  return spawnSync(old, ["check", join(folder, "source.ty")]).status === 0;
+  if (spawnSync(old, ["check", join(folder, "source.ty")]).status === 0) return true;
+  missing.add(titles.get(text) ?? text);
+  return false;
 });
-const refused = written.length - sources.length;
+if ([...missing].sort().join("\n") !== refused.join("\n")) throw new Error(`o antigo recusa ${[...missing].join(", ")}`);
 // E programas sorteados, que têm mais de cada coisa.
 const drawn = join(folder, "drawn");
 for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
@@ -213,8 +222,12 @@ async function fixAll(file: string, title: string, whole: string): Promise<void>
   const syntax = (list: Report[]) => list.filter((one) => one.code < "T0200").length;
   if (syntax(after) > syntax(before) && syntax(before) === 0) return fail(title, whole, `--fix trouxe um erro de sintaxe: ${again.text}`);
   const left = after.find((one) => one.fix !== undefined && !("review" in one.fix));
-  // Uma função passaria a lançar mais, e o que resta pode esconder que quem a chama não trata o erro.
-  const hides = left !== undefined && after.length > 1 && (left.code === "T0501" || left.code === "T0502");
+  // Uma função passaria a lançar mais, e o que resta pode esconder que quem a chama não trata o erro. Só vale para um erro
+  // que já estava ali: o que a correção trouxesse seria uma falha.
+  const isThrown = left !== undefined && (left.code === "T0501" || left.code === "T0502");
+  const line = (one: Report) => one.at.split(":").at(-2);
+  if (isThrown && !before.some((one) => one.code === left.code && one.message === left.message && line(one) === line(left))) return fail(title, whole, `--fix trouxe ${left.code} ${left.at} ${left.message}: ${JSON.stringify(before)}`);
+  const hides = isThrown && after.length > 1;
   if (left && !hides) { // só uma que não elimina o erro ou traz outro
     totals["correções que --fix não aceita"]++;
     writeFileSync(file, applyFix(Buffer.from(text, "latin1"), left.fix!, file));
@@ -263,6 +276,8 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     }
     // Types-3 aceita uma vírgula no fim, export antes de outras declarações.
     if (/T0102 syntax_error: found (`(\)|>|>>)`, expected (another argument|another parameter|an expression|a type|a name|the name of a type parameter)|`(const|{|class|interface|\w+)`, expected `function`)/.test(first.text) || /,\s*>\s*\(/.test(text)) continue;
+    // Também aceita um vetor em uma constante global, e lê o que há nele.
+    if (/T0102 syntax_error: found `\[`, expected an expression/.test(first.text) && /\bconst \w+: [^=;]*= $/.test(text.split("\n")[place(first.errors[0]!)[0] - 1]!.slice(0, place(first.errors[0]!)[1] - 1))) continue;
     // Tudo o que vem depois de um texto que não termina faz parte dele.
     const taken = found.errors[[...found.text.matchAll(/: (T\d{4}) [^\n]*/g)].findIndex((m) => /this (template|comment) does not end/.test(m[0]))];
     if (taken && (plan.alone.length > 1 || / T0201 /.test(first.text))) continue;
@@ -347,5 +362,5 @@ for (const count of [1, 99, 100, 101, 250]) {
     || objects.length !== lines.length || (count > 100 && objects.at(-1).more !== count - 100)) fail(`limite ${count}`, "", `${lines.length} linhas, ${lines.at(-1)}`);
 }
 rmSync(folder, { recursive: true });
-console.log(`${options.count} programas, ${failures} falhas (${refused} programas certos que o antigo recusa ficaram de fora): ${JSON.stringify(totals)}, ${JSON.stringify(Object.fromEntries([...codes].sort()))}, correções: ${JSON.stringify(Object.fromEntries([...fixes].sort()))}`);
+console.log(`${options.count} programas, ${failures} falhas (${refused.length} programas certos que o antigo recusa ficaram de fora): ${JSON.stringify(totals)}, ${JSON.stringify(Object.fromEntries([...codes].sort()))}, correções: ${JSON.stringify(Object.fromEntries([...fixes].sort()))}`);
 process.exit(failures ? 1 : 0);

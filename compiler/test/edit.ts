@@ -139,11 +139,17 @@ interface Point { x: u32; }
   expect("hash antigo", await types(p.at, ["edit", "double", "--expect", hashOf("x")], "nada"), { exit: 1, out: `src/main.ty:21:1 #${hashOf(doubled)}\nfunction double(x: u32): u32\ncalled by: answer (src/main.ty:9:28) (value)\ncalls: none\n---\n${doubled}\n`, err: "types: nothing changed: double: it is not the one expected. Now it is:\n" });
   p.same("hash antigo");
   const wrong = await p.edit("double", "function double(x: u32): u64 { return u64(x); }");
-  expect("erro novo", [wrong.exit, wrong.out, wrong.err.split("\n").slice(0, 1), /T0302/.test(wrong.err)], [1, "", ["types: nothing changed: this error would appear:"], true]);
+  expect("erro novo", [wrong.exit, wrong.out, wrong.err.split("\n").slice(0, 1), /T0302/.test(wrong.err)], [1, "", ["types: nothing changed: this error would appear, which is outside what changes. `--batch` changes several declarations together:"], true]);
   p.same("erro novo");
   const json = (await p.edit("double", "function double(x: u32): u64 { return u64(x); }", "--json")).out.trim().split("\n").map((line) => JSON.parse(line));
-  expect("erro novo, em JSON", [json.length, json[0], json[1].code], [2, { done: false, name: null, refused: "this error would appear:" }, "T0302"]);
+  expect("erro novo, em JSON", [json.length, json[0], json[1].code], [2, { done: false, name: null, refused: "this error would appear, which is outside what changes. `--batch` changes several declarations together:" }, "T0302"]);
   p.same("erro novo, em JSON");
+  const inside = await p.edit("double", "function double(x: u32): u32 { return \"a\"; }");
+  expect("erro novo no próprio texto", [inside.exit, inside.err.split("\n")[0]], [1, "types: nothing changed: this error would appear:"]);
+  p.same("erro novo no próprio texto");
+  const fields: string[][] = [];
+  for (const name of ["double", "soma os itens", "Point", "Empty", "LIMIT"]) fields.push(Object.keys(await asked(name)).filter((field) => /^call/.test(field)));
+  expect("quem chama, só onde existe", fields, [["calledBy", "calls"], ["calls"], [], [], []]);
 
   // imports, comentários e efeitos
   const thrower = `// new\nfunction check(ok: boolean): void {\n  if (!ok) {\n    writeError(\`\${u32(randomNumber())}\`);\n  }\n}`;
@@ -221,6 +227,27 @@ interface Point { x: u32; }
   expect("consertar", (await p.edit("d", "function d(x: u32): void { b(); }")).exit, 0);
   const cut = new Project({ "src/main.ty": "export function main(): void { }\nfunction a(): void { }\n/* b\nfunction c(): void { }\n" });
   expect("arquivo sem fim", (await types(cut.at, ["query", "a"])).out.includes("\nincomplete: src/main.ty\n"), true);
+}
+
+// Um import que falha esconde os erros de quem usa o nome. Consertar só ele não basta: os escondidos contam
+// como novos, e `--batch` conserta tudo junto. Um import de um arquivo que não existe não se conserta aqui.
+{
+  const text = "import { twice } from \"./b.ty\";\nexport function main(): void uses io.out { first(); second(); }\nfunction first(): void { const x: string = twice(2); print(x); }\nfunction second(): void { const y: string = twice(3); print(y); }\n";
+  const p = new Project({ "src/main.ty": text, "src/b.ty": "export function twic(x: u32): u32 { return x * 2; }\n" });
+  const codes = (out: string) => out.trim().split("\n").map((line) => { const one = JSON.parse(line); return `${one.code} ${one.at}`; });
+  expect("um só erro à vista", codes((await types(p.at, ["check", "--json"])).out), ["T0205 src/main.ty:1:10"]);
+  const fixed = "export function twice(x: u32): u32 { return x * 2; }";
+  const alone = await p.edit("twic", fixed, "--json");
+  const [said, ...errors] = alone.out.trim().split("\n");
+  expect("os escondidos", [alone.exit, JSON.parse(said!).refused, codes(errors.join("\n"))], [1, "these errors would appear, and not all are in what changes. `--batch` changes several declarations together:", ["T0302 src/main.ty:3:44", "T0302 src/main.ty:4:45"]]);
+  p.same("os escondidos");
+  const lines = [["twic", fixed], ["first", "function first(): void { const x = twice(2); print(x); }"], ["second", "function second(): void { const y = twice(3); print(y); }"]];
+  const input: string[] = [];
+  for (const [name, next] of lines) input.push(JSON.stringify({ name, expect: await p.hash(name!), text: next }));
+  const all = await types(p.at, ["edit", "--batch"], input.join("\n"));
+  expect("todos juntos", [all.exit, all.err], [0, ""]);
+  p.same("todos juntos", { "src/b.ty": `${fixed}\n`, "src/main.ty": text.replaceAll(": string", "") });
+  expect("sem erros", (await types(p.at, ["check"])).exit, 0);
 }
 
 // Várias mudanças juntas, com CRLF e sem ele.

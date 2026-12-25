@@ -57,8 +57,8 @@ interface Answer {
   readonly signature: string;
   readonly throws: string[];
   readonly uses: string[];
-  readonly calledBy: Use[];
-  readonly calls: Use[];
+  readonly calledBy?: Use[]; // only of a function
+  readonly calls?: Use[]; // and of a test
   readonly text: string;
   readonly incomplete: string[];
 }
@@ -296,6 +296,8 @@ function hashOf(one: Declaration): string {
 function show(one: Known, examined: Examined, json: boolean): void throws JsonFailed uses io.out {
   const declaration = one.declaration;
   const hash = hashOf(declaration);
+  const calledBy = declaration.kind === "function" ? one.calledBy : null;
+  const calls = declaration.kind === "function" || declaration.kind === "test" ? one.calls : null;
   if (json) {
     const answer: Answer = {
       name: declaration.name,
@@ -305,8 +307,8 @@ function show(one: Known, examined: Examined, json: boolean): void throws JsonFa
       signature: one.signature,
       throws: one.throws,
       uses: one.uses,
-      calledBy: one.calledBy,
-      calls: one.calls,
+      calledBy,
+      calls,
       text: declaration.text,
       incomplete: examined.incomplete,
     };
@@ -315,11 +317,11 @@ function show(one: Known, examined: Examined, json: boolean): void throws JsonFa
   }
   print(`${declaration.at} #${hash}`);
   print(one.signature);
-  if (declaration.kind === "function") {
-    print(`called by: ${usesText(one.calledBy)}`);
+  if (calledBy !== null) {
+    print(`called by: ${usesText(calledBy)}`);
   }
-  if (declaration.kind === "function" || declaration.kind === "test") {
-    print(`calls: ${usesText(one.calls)}`);
+  if (calls !== null) {
+    print(`calls: ${usesText(calls)}`);
   }
   if (examined.incomplete.length > 0) {
     print(`incomplete: ${examined.incomplete.join(", ")}`);
@@ -416,11 +418,16 @@ function edit(
   }
   const fresh = freshIn(start.troubles, next.troubles);
   if (fresh.length > 0) {
-    try refuse(
-      reading,
-      null,
-      `${fresh.length === 1 ? "this error" : "these errors"} would appear:`,
-    );
+    const isOutside: boolean = fresh.some((one) => {
+      const owner = one.owner;
+      return owner === null || itemAt(owner, spans) === null;
+    });
+    const what = fresh.length === 1 ? "this error" : "these errors";
+    const where = !isOutside ? ""
+      : fresh.length === 1
+        ? ", which is outside what changes. `--batch` changes several declarations together"
+      : ", and not all are in what changes. `--batch` changes several declarations together";
+    try refuse(reading, null, `${what} would appear${where}:`);
     for (const one of fresh) {
       if (reading.json) {
         write(one.text);

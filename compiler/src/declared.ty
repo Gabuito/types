@@ -125,6 +125,7 @@ export interface Use {
 export interface Trouble {
   readonly key: string;
   readonly text: string; // the whole message, or its JSON
+  readonly owner: Declaration | null; // null if it is in none
 }
 
 export interface Examined {
@@ -588,6 +589,7 @@ function troublesOf(
     list.push({
       key: `${file}#${owner === null ? "" : owner.name}${message}`,
       text: json ? pieceOf(r, 0, m.pos) : told,
+      owner,
     });
   }
   return list;

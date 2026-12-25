@@ -591,3 +591,23 @@ export function main(): void uses fs.write {
   }
 }
 --- this error can come while a file that was not in a variable yet was open, and what was written to it could be lost: put it in a `const` first
+=== T0302 own: Set, sem dizer de quê
+export function f(a: own §Set): void { }
+--- `Set` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0302 own: Map, com um tipo só
+export function f(a: own §Map<string>): void { }
+--- `Map` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0302 own: Map, com três tipos
+export function f(a: own §Map<string, u32, u32>): void { }
+--- `Map` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0302 ref: Set, sem dizer de quê
+export function f(a: ref §Set): void { }
+--- `Set` cannot come after `ref` here: `ref` goes before the name of the parameter, as in `ref x: Set`
+=== T0302 own: interface genérica, sem os tipos
+interface Box<T> { a: T; }
+export function f(a: own §Box): void { }
+--- `Box` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0302 own: interface que não é genérica, com um tipo
+interface User { a: u32; }
+export function f(a: own §User<u8>): void { }
+--- `User` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can

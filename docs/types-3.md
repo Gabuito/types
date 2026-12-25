@@ -896,14 +896,13 @@ Estas são todas as mudanças que um programa ou teste de Types-2 percebe. Se a 
 5. **Recusas que passam a ser aceitas:** o caso "T0414 free dentro de try", em que nada usa a variável depois, e a vírgula final onde ela era `T0102`. Cada um ganha um teste que confere o resultado ao rodar. No lugar da recusa que sai, entra um teste para cada linha da tabela da [seção 6](#consumir-dentro-de-try-e-de-laços).
 6. **Linha de comando:** `build -o` recusa, com código 2, uma saída que termine em `.ty` ou se chame `types.json`, e a que seja um dos arquivos lidos, por qualquer caminho. Antes, só recusava o caminho escrito igual ao do programa.
 
-**Uma quebra declarada:** o tipo de uma chamada genérica nunca mais vem de uma declaração em outro lugar do programa. A 0.2.0 fazia isso quando o argumento era um caso de união que não cita o parâmetro, e uma declaração sem uso podia mudar a resposta. O [texto de Types-2 na versão 0.2.0](https://github.com/Gabuito/types/blob/v0.2.0/docs/types-2.md#dedução-na-chamada) já pedia a recusa: o primeiro argumento que determina um parâmetro o fixa, e "se faltar algum parâmetro de tipo, `T0317`". Com `type Maybe<T> = Full<T> | Empty`, `f<T>(m: Maybe<T>)`, `g<T>(m: Maybe<T>): Maybe<T>` e `h<T>(m: Maybe<T>, d: T): T[]`:
+**Uma quebra declarada:** o tipo de uma chamada genérica nunca mais vem de uma declaração em outro lugar do programa. A 0.2.0 fazia isso quando o argumento era um caso de união que não cita o parâmetro, e uma declaração sem uso podia mudar a resposta. O [texto de Types-2 na versão 0.2.0](https://github.com/Gabuito/types/blob/v0.2.0/docs/types-2.md#dedução-na-chamada) já pedia a recusa: onde só um caso é possível, a variável tem o tipo desse caso; o primeiro argumento que determina um parâmetro o fixa; e "se faltar algum parâmetro de tipo, `T0317`". Com `type Maybe<T> = Full<T> | Empty`, `f<T>(m: Maybe<T>)`, `g<T>(m: Maybe<T>): Maybe<T>` e `h<T>(m: Maybe<T>, d: T): T[]`:
 
 | Aceito pela 0.2.0 | Agora |
 | --- | --- |
-| `f(empty)`, com `empty: Empty` | `T0317`. Escreva `f<u32>(empty)` |
-| `w(m)`, com `w<T>(m: Wide<T>)`, `type Wide<T> = Full<T> \| Empty \| Nothing` e `m: Maybe<u32>` onde só `Empty` é possível | `T0317`, pelo mesmo motivo: `m` não é da união pedida, e `Empty` não diz o `T` |
-| `const r: Shape[] = h(empty, circle)`, com um `Maybe<Shape>` em outro lugar | `T0302`: o `T` vem de `circle`. Escreva `h<Shape>(empty, circle)` |
-| `const r = g(m); const z: Maybe<i32> = r;`, com `const m: Maybe<u32> = empty` | `T0302`: `r` é `Maybe<u32>`. Escreva `g<i32>(m)` |
+| **Nada diz um parâmetro:** `f(empty)`, com `empty: Empty` | `T0317`. Escreva `f<u32>(empty)`. A 0.2.1 já o recusa quando o programa não tem nenhum `Maybe<…>` com um tipo escrito, porque o executável parava ao chegar à chamada |
+| **Outro argumento diz o parâmetro, e o resultado não serve:** `const r: Shape[] = h(m, circle)`, com `m: Empty`, ou `m: Maybe<Shape>` onde só `Empty` é possível | `T0302`: o `T` vem de `circle`. Escreva `h<Shape>(m, circle)` |
+| **O tipo declarado diz o parâmetro, e o resultado não serve:** `const r = g(m); const z: Maybe<i32> = r;`, com `const m: Maybe<u32> = empty` | `T0302`: `r` é `Maybe<u32>`. Escreva `g<i32>(m)` |
 
 O programa afetado é sempre recusado, nunca muda de sentido. A quebra entra em `breaking`, no `version.json` da 0.3.0.
 

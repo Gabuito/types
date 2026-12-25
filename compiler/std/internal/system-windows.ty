@@ -276,7 +276,9 @@ export function openPart(folder: string, path: string): Inside {
     return { result: failed(kind) ? kind : NOT_DIRECTORY, ofFolder: true };
   }
   const top = placeOfHandle(root);
-  const file = top === null ? OTHER : find(`${folder}/${path}`);
+  // The system takes a name that starts with \\?\ as it is, and there only \ separates folders.
+  const whole = folder.startsWith("\\\\?\\") ? `${folder}\\${path.replaceAll("/", "\\")}` : `${folder}/${path}`;
+  const file = top === null ? OTHER : find(whole);
   if (failed(file)) {
     closeHandle(root);
     return { result: file, ofFolder: false };

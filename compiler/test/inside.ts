@@ -131,6 +131,11 @@ expect("a pasta", answers.map((one, i) => i === 3 || i === 4 || i === 10 ? one.r
   "invalidPath pasta 0", "invalidPath pasta 0", "invalidPath pasta 0", "notFound pasta", "notDirectory pasta", outside, "ok dentro", "ok dentro", "ok dentro", "ok dentro",
   windows ? answers[10]!.replace(/ \d+$/, "") : "invalidPath caminho",
 ]);
+// Uma pasta escrita assim passa inteira ao sistema, e ali só a barra invertida separa pastas.
+if (windows) {
+  const raw = `\\\\?\\${wine ? `Z:${notes.replaceAll("/", "\\")}` : notes}`;
+  expect("uma pasta com \\\\?\\", ask([[raw, "a.txt"], [raw, "sub/b.txt"], [raw, "../x"], [raw, "nada"]]), ["ok dentro", "ok sub", outside, "notFound caminho 2"]);
+}
 if (windows) expect("um nome longo demais", /^(invalidPath|notFound) caminho /.test(answers[10]!), true);
 if (existsSync(join(notes, "aqui"))) expect("a pasta é um atalho", ask([["notas/aqui", "a.txt"], ["notas/pasta", "b.txt"], ["notas/pasta", "../a.txt"]]), ["ok dentro", "ok sub", outside]);
 
@@ -239,7 +244,7 @@ function stop(number: u64): void {
 let copy = source(system);
 if (windows) {
   copy = changed(copy,
-    ["  const file = top === null ? OTHER : find(`${folder}/${path}`);\n", "  stop(1);\n  const file = top === null ? OTHER : find(`${folder}/${path}`);\n  stop(2);\n"],
+    ["  const file = top === null ? OTHER : find(whole);\n", "  stop(1);\n  const file = top === null ? OTHER : find(whole);\n  stop(2);\n"],
     ["  let result = whyRefused(file, root, top);\n", "  let result = whyRefused(file, root, top);\n  const wasSame = isSame(file, folder, path);\n  stop(4);\n"],
     ["    result = result === NOTHING ? failure() : result;\n", "    result = result === NOTHING ? failure() : result;\n    exchanged = wasSame && !isSame(file, folder, path);\n"],
     ["  const place = placeOfHandle(file);\n  const after", "  const place = placeOfHandle(file);\n  stop(3);\n  const after"]);

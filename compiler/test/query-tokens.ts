@@ -4,7 +4,8 @@
 // PASTA tem o pacote gpt-tokenizer instalado: ele não faz parte do repositório, por isso isto fica fora de test.sh.
 // Do lado de `grep`, a troca conta só o arquivo, o trecho que sai e o que entra, e depois vem um `types check`.
 // Em 25/12/2026, com a 0.3.0 (f2d55df): achar e ler, 7.938 tokens contra 8.946 (0,89 vez); achar e alterar, 13.571
-// contra 10.079 (1,35 vez). Nenhuma das 20 ficou na metade: a meta não foi cumprida. Só o texto das funções já passa dela.
+// contra 10.079 (1,35 vez). Com a troca, nenhuma das 20 ficou na metade: a meta não foi
+// cumprida. `edit` pede a função inteira outra vez, e só o texto delas, duas vezes, já são 8.776.
 import { spawnSync } from "node:child_process";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -31,7 +32,7 @@ const shell = (command: string, file: string, args: string[], input = "") => {
 };
 
 const changes = readFileSync(join(root, "compiler/test/query-tokens.txt"), "utf8").split(/^=== /m).slice(1).map((part) => {
-  const [head, after] = part.split("\n--->\n");
+  const [head = "", after = ""] = part.split("\n--->\n");
   const cut = head.indexOf("\n");
   return { name: head.slice(0, cut), before: head.slice(cut + 1), after: after.replace(/\n$/, "") };
 });
@@ -43,7 +44,7 @@ for (const { name, before, after } of changes) {
   cpSync(join(root, "build/stages/compiler"), project, { recursive: true, force: true });
 
   const asked = shell(`types query ${name}`, tool, ["query", name, "--internal"]);
-  const [place, hash] = asked.answer.split("\n", 1)[0].split(" ");
+  const [place = "", hash = ""] = (asked.answer.split("\n", 1)[0] ?? "").split(" ");
   const text = asked.answer.slice(asked.answer.indexOf("\n---\n") + 5);
   if (text.split(before).length !== 2) {
     throw new Error(`${name}: o trecho aparece ${text.split(before).length - 1} vezes`);
@@ -53,7 +54,7 @@ for (const { name, before, after } of changes) {
 
   // made.ty é gerado por build.sh e não está no repositório: grep não o vê
   cpSync(join(root, "build/stages/compiler"), project, { recursive: true, force: true });
-  const file = place.split(":")[0];
+  const file = place.split(":")[0] ?? "";
   const found = shell(`grep -rn "function ${name}\\b" src`, "grep", ["-rn", "--exclude=made.ty", `function ${name}\\b`, "src"]);
   const first = Number(found.answer.split(":")[1]);
   const last = first + text.trimEnd().split("\n").length - 1;

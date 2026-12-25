@@ -100,7 +100,8 @@ for (const [size, exact] of [[16_777_216, true], [16_777_217, false]] as const) 
   const name = `${size} bytes de erros`;
   add(name, `const text = "x".repeat(${size}); writeError(text);`, exact ? { result: "passed" } : failed("it wrote more than 16 MiB", undefined, "muita"));
 }
-add("saída sem fim", `const line = "x".repeat(1000); while (line !== "") { print(line); }`, failed("it wrote more than 16 MiB", undefined, "muita"));
+// Linhas grandes, para o limite de bytes chegar bem antes dos 3000 ms, mesmo com o computador ocupado.
+add("saída sem fim", `const line = "x".repeat(100_000); while (line !== "") { print(line); }`, failed("it wrote more than 16 MiB", undefined, "muita"));
 add("pasta própria", `const d = try testDirectory(); assertEqual(try readDirectory(d), []); assertEqual(try testDirectory(), d); const f = try createFile(\`\${d}/a\`); try closeFile(f);`, { result: "passed" }, "fs.read, fs.write");
 add("a pasta atual", `assert((try stat("relatos.ty")) !== null);`, { result: "passed" }, "fs.read");
 add("defeito depois de uma linha sem fim", `try part("meia"); §fail("x");`, failed("D0009 assertion_failed: x", HERE, "meia"));

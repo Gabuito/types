@@ -93,30 +93,6 @@ export function main(): void uses io.out, io.err, fs.read {
     output: "200 pessoa 7\n405 use GET\n200 arquivo a/b.txt\n404 caminho desconhecido\n",
   },
 };
-// O que o documento já define e o compilador ainda não tem. Quando passar a ter, isto falha: a declaração
-// ganha `export` no documento, e o exemplo, o seu lugar em `later`.
-const NOT_YET = "function openInside(folder: string, path: string): own FileReader throws FileFailed uses fs.read;";
-const USES_IT = "function readNote(folder: string, name: string, limit: usize): string throws FileFailed | TooLarge uses fs.read {";
-later[USES_IT] = {
-  around: (code) => `import { FileFailed, openRead, writeText } from "std/fs";
-class TooLarge extends Error { readonly name: string; }
-${code.replace("openInside(folder, name)", "openRead(`${folder}/${name}`)")}
-export function main(): void uses io.out, fs.read, fs.write {
-  const limits: usize[] = [2, 3];
-  for (const limit of limits) {
-    try {
-      try writeText("docs-in.txt", "fim");
-      print(try readNote(".", "docs-in.txt", limit));
-    } catch (e) {
-      switch (e.kind) {
-        case "FileFailed": print(e.reason); break;
-        case "TooLarge": print(\`\${e.name} grande\`); break;
-      }
-    }
-  }
-}\n`,
-  output: "docs-in.txt grande\nfim\n",
-};
 const PROJECT = ['import { parseJson } from "std/json";', 'import { jsonResponse, Request, Response, serve, textResponse } from "std/http";'];
 const IN_TEST = 'test("não sai da pasta", () => {';
 
@@ -156,7 +132,7 @@ await programs(parts, examples);
 
 const code3 = blocks("ts");
 const isDeclaration = (code: string) => code.startsWith("export ");
-await programs(code3.filter((code) => !isDeclaration(code) && code.trim() !== NOT_YET && !PROJECT.includes(code.split("\n")[0]!) && !code.startsWith(IN_TEST)), later);
+await programs(code3.filter((code) => !isDeclaration(code) && !PROJECT.includes(code.split("\n")[0]!) && !code.startsWith(IN_TEST)), later);
 
 // O projeto da seção 1
 const project = join(folder, "project");
@@ -223,8 +199,6 @@ for (const module of ["fs", "process", "json", "net", "http"]) {
   if (guide.exit !== 0) fail(`types guide std/${module}`, told(guide));
   known += `\n${bare(guide.stdout)}\n`;
 }
-count++;
-if (!code3.some((code) => code.trim() === NOT_YET) || known.includes("openInside")) fail(NOT_YET, "saiu do documento, ou o compilador já a tem");
 for (const code of code3.filter(isDeclaration)) {
   for (const one of code.split(/\n(?=export )/)) {
     count++;

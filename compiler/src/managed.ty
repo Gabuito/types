@@ -106,7 +106,6 @@ import {
   operandRegister,
   room,
 } from "./encode.ty";
-import { from } from "./flow.ty";
 import {
   apply,
   applyValue,
@@ -114,7 +113,6 @@ import {
   compareOperand,
   comparisonCode,
   defectIf,
-  element,
   fixConstant,
   fixString,
   freeMask,
@@ -139,12 +137,10 @@ import {
   pushValue,
   rightOperand,
   secondFromFirst,
-  shift,
   sizeShift,
   storeElement,
   storeSymbol,
 } from "./generate.ty";
-import { start, test } from "./main.ty";
 import { Limit } from "./memory.ty";
 import {
   Compiler,

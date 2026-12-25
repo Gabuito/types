@@ -234,7 +234,7 @@ import {
 } from "./defs.ty";
 import { checkHidden, isError } from "./errors.ty";
 import { changes, stores } from "./facts.ty";
-import { element, shift, sizeShift } from "./generate.ty";
+import { sizeShift } from "./generate.ty";
 import {
   dependsOnContext,
   hasEquality,
@@ -243,11 +243,8 @@ import {
   isNumeric,
   keep,
   methodGeneric,
-  missing,
 } from "./generic.ty";
-import { copied } from "./json.ty";
 import { checkApply } from "./lambda.ty";
-import { start } from "./main.ty";
 import {
   Limit,
   Rejected,

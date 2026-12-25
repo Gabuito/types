@@ -217,7 +217,7 @@ import {
   W_WRITE_OUTPUT,
   W_WRITE_TEXT,
 } from "./defs.ty";
-import { checkThrow, isError, openCaught, rejectCaught } from "./errors.ty";
+import { checkThrow, openCaught, rejectCaught } from "./errors.ty";
 import {
   assignedInside,
   changes,
@@ -238,9 +238,7 @@ import {
   withFact,
   without,
 } from "./facts.ty";
-import { from } from "./flow.ty";
-import { leading } from "./format.ty";
-import { element, sizeShift } from "./generate.ty";
+import { sizeShift } from "./generate.ty";
 import {
   checkCompare,
   checkGeneric,
@@ -267,8 +265,7 @@ import {
   joinedType,
   scanFunction,
 } from "./lambda.ty";
-import { broken, listed } from "./load.ty";
-import { MAX_MESSAGE, changed } from "./main.ty";
+import { MAX_MESSAGE } from "./main.ty";
 import {
   asBits,
   asText,

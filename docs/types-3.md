@@ -428,6 +428,7 @@ Efeitos novos: `time.read`, `time.sleep`, `random.read`, `os.env`, `net.connect`
 export class FileFailed extends Error {
   readonly path: string;
   readonly reason: FileReason;
+  readonly systemCode: u32;             // o número que o sistema deu, ou 0 se o erro não veio dele
 }
 
 export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDirectory" | "notEmpty" | "full" | "invalidPath" | "outside" | "other";
@@ -454,6 +455,8 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 - Todas lançam `FileFailed`. As quatro primeiras eram predefinidas e lançavam `ReadFailed` ou `WriteFailed`, sem dizer o arquivo nem o motivo. Agora só existem em `std/fs`. `ReadFailed` fica para a entrada do programa (`readInput`, `readInputPart`, `readAll` e `readLine`), e `WriteFailed`, para a saída (`sendOutput`). `readText` e `writeText` importadas podem ser usadas como valor, como em `paths.map(readText)`. `reader.read(limit)` devolve até `limit` bytes, e `""` só no fim; `limit` zero é `D0008`. `reader.readLine()` segue `readLine`. Se a leitura falha no meio de uma linha, a chamada seguinte continua do começo dela.
 - `reader.read` e `reader.readLine` têm `uses fs.read`; `writer.write` e `writer.flush`, `uses fs.write`.
 - `flush` e `closeFile` entregam tudo ao sistema: outro programa já lê o conteúdo, mas uma queda de energia ainda pode perdê-lo. `writer.sync()`, com `uses fs.write`, só volta quando o disco confirma.
+- **Uma falha ao gravar é definitiva.** Depois que `write`, `flush` ou `sync` lança, toda outra chamada a eles naquele `FileWriter` lança o mesmo erro, sem tentar de novo. `closeFile` também o lança, e fecha o arquivo. O sistema pode avisar da falha uma só vez e já ter descartado os dados: um segundo `sync` que desse certo seria mentira. Tentar de novo é escrever o arquivo desde o começo.
+- Depois de uma queda de energia, `replaceText` pode ter voltado ao texto antigo, inteiro: ele confirma o arquivo, mas não a pasta que guarda o nome.
 - No Windows, `replaceText` e `rename` trocam o arquivo mesmo aberto, e quem o abriu continua no antigo. Isso exige um disco NTFS, o Windows 10 ou mais novo, e que os outros programas o tenham aberto permitindo que seja apagado, como `std/fs` faz. Em outro volume, como exFAT ou uma pasta de rede, a troca é a comum do sistema, que recusa com `denied` um arquivo aberto. Em cada falha, nada muda.
 - No Windows, a troca de um arquivo que outro programa abre ou troca naquele mesmo instante pode falhar com `denied`: em um teste com um computador real, 3 em 18.000 trocas. O antigo continua inteiro e nenhum temporário sobra. Quem chama deve contar com essa falha e pode tentar de novo.
 - No Windows, `replaceText` dá ao novo também os atributos e a data de criação do antigo, mas não os fluxos alternativos (`arquivo:nome`) nem a compressão do NTFS. Um arquivo cifrado pelo sistema (EFS) só é trocado se o temporário também nasce cifrado, como em uma pasta cifrada. Isso é conferido antes de escrever o texto, que nunca fica no disco sem cifra. Senão, o motivo é `other`, e nada muda.
@@ -462,7 +465,8 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 - No Linux, onde o disco não sabe trocar o nome só se não houver nada com o novo, a conferência é feita antes. O pior caso é tomar o lugar de uma pasta vazia, criada naquele instante.
 - Um caminho pode passar de 260 letras no Windows, sem configurar o sistema.
 - Nos dois sistemas, `/` separa pastas. Um byte zero no caminho é `invalidPath`.
-- Um motivo do sistema que não está na lista é `other`. A lista não cresce, para que um `switch` exaustivo continue válido.
+- Um motivo do sistema que não está na lista é `other`, e `systemCode` diz qual foi. Ele muda de um sistema para o outro: serve para investigar, não para decidir.
+- **As uniões de `std` são fechadas.** Até a 1.0, um caso novo em `FileReason`, `ProcessReason`, `NetReason` ou outra é uma quebra declarada. Depois dela, a lista não cresce, para que um `switch` exaustivo continue válido. O que o mundo aumenta por conta própria, como o método HTTP, é `string`.
 
 ### `std/path`
 
@@ -495,6 +499,7 @@ export function run(program: string, args: readonly string[], options: RunOption
 export class ProcessFailed extends Error {
   readonly program: string;
   readonly reason: ProcessReason;
+  readonly systemCode: u32;
 }
 
 export type ProcessReason = "notFound" | "denied" | "invalidArgument" | "timedOut" | "outputTooLong" | "other";
@@ -592,6 +597,7 @@ Cada caso de `JsonValue` tem a forma do próprio `JsonValue`, também onde só u
 export class NetFailed extends Error {
   readonly address: string;
   readonly reason: NetReason;
+  readonly systemCode: u32;
 }
 
 export type NetReason = "nameNotFound" | "refused" | "unreachable" | "addressInUse" | "denied" | "timedOut" | "closed" | "other";
@@ -618,15 +624,13 @@ export type NetReason = "nameNotFound" | "refused" | "unreachable" | "addressInU
 ### Tipos
 
 ```ts
-export type Method = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS";
-
 export interface Header {
   readonly name: string;
   readonly value: string;
 }
 
 export interface Request {
-  readonly method: Method;
+  readonly method: string;              // como veio: "GET"
   readonly path: string;                // como veio, sem a consulta: "/users/a%20b"
   readonly query: string;               // sem o "?"
   readonly headers: readonly Header[];  // na ordem em que vieram, com o nome em minúsculas
@@ -644,6 +648,8 @@ export interface ServerControl {
   readonly stop: () => void;
 }
 ```
+
+`method` é `string` porque a lista de métodos cresce fora da linguagem: `QUERY` é de 2026, e um proxy precisa repassar até um que não conhece. O `switch` sobre ele exige `default`, que é o lugar do 405. Em troca, `"GTE"` escrito errado não é recusado ao compilar.
 
 ### A função de resposta
 
@@ -741,7 +747,7 @@ function answer(request: Request): Response uses fs.read {
 | `writeTimeout: u32` | 30.000 para a resposta inteira, mais 1 segundo a cada 16 KiB. Ler aos poucos não renova o prazo | A conexão fecha |
 | `stopTimeout: u32` | 10.000 | As conexões que restam fecham |
 
-Estas respostas são do servidor, com corpo fixo, e não passam por `answer`. Depois de qualquer uma delas, e também de 400, 501 e 505, a conexão fecha: o que o cliente já enviou nunca é lido como outra requisição.
+Estas respostas são do servidor, com corpo fixo, e não passam por `answer`. Depois de qualquer uma delas, e também de 400 e 505, a conexão fecha: o que o cliente já enviou nunca é lido como outra requisição.
 
 **Falta de memória:** o servidor nunca para de atender para esperar que um cliente leia ou envie. Quando uma requisição ou resposta não cabe em `memoryLimit`, ele fecha conexões na hora, até caber:
 
@@ -762,7 +768,7 @@ HTTP/1.1 e HTTP/1.0, pelas RFCs 9110 e 9112. Onde elas deixam escolher, vale o m
 - São malformadas: `LF` sem `CR`, `CR` solto, `NUL`, linha dobrada, espaço antes de `:`, nome ou método com caractere inválido, `Host` ausente em HTTP/1.1 ou repetido, `%` sem dois dígitos hexadecimais e `%00` no alvo.
 - **Tamanho do corpo:** `Content-Length` com `Transfer-Encoding`, `Content-Length` repetido, mesmo igual, com sinal, com lista ou que não cabe em `u64`, `Transfer-Encoding` repetido e `Transfer-Encoding` que não seja exatamente `chunked` são malformados. Também o são em HTTP/1.0, no caso de `Transfer-Encoding`.
 - Extensões de bloco são ignoradas e contam em `headerLimit`. Campos depois do último bloco são lidos com as mesmas regras e descartados.
-- Um método fora da lista é 501, e outra versão do protocolo, 505. O alvo pode ser um caminho, `*` em `OPTIONS` ou um endereço completo. Neste, ficam o caminho e a consulta, e o servidor precisa ser igual ao de `Host`; senão, 400. A RFC mandaria ignorar `Host`, mas o programa poderia decidir por um nome que o proxy não usou.
+- Um método bem formado chega ao programa, conhecido ou não, com as letras como vieram. Outra versão do protocolo é 505. O alvo pode ser um caminho, `*` em `OPTIONS` ou um endereço completo. Neste, ficam o caminho e a consulta, e o servidor precisa ser igual ao de `Host`; senão, 400. A RFC mandaria ignorar `Host`, mas o programa poderia decidir por um nome que o proxy não usou.
 - Requisições enviadas em sequência são respondidas na mesma ordem, uma por vez.
 - `Expect: 100-continue` recebe o 100 só depois que os cabeçalhos passam em tudo; se o tamanho declarado excede o limite, recebe logo o 413. Em HTTP/1.0, `Expect` é ignorado.
 
@@ -778,8 +784,8 @@ HTTP/1.1 e HTTP/1.0, pelas RFCs 9110 e 9112. Onde elas deixam escolher, vale o m
 export function sendRequest(options: ClientOptions): Response throws NetFailed | InvalidResponse uses net.connect;
 ```
 
-- `ClientOptions` tem `url: string` e, opcionais, `method: Method` (`"GET"`), `headers: readonly Header[]`, `body: string`, `timeout: u32` (30.000, para a troca inteira), `headerLimit: usize` (64 KiB) e `bodyLimit: usize` (16 MiB).
-- `InvalidResponse` tem `url` e `reason`: endereço inválido ou `https`, resposta malformada, acima do limite ou cabeçalho recusado. Um tempo esgotado é `NetFailed`, com `timedOut`.
+- `ClientOptions` tem `url: string` e, opcionais, `method: string` (`"GET"`), `headers: readonly Header[]`, `body: string`, `timeout: u32` (30.000, para a troca inteira), `headerLimit: usize` (64 KiB) e `bodyLimit: usize` (16 MiB).
+- `InvalidResponse` tem `url` e `reason`: endereço inválido ou `https`, resposta malformada, acima do limite, cabeçalho recusado ou método com caractere inválido. `CONNECT` também é recusado, porque a resposta dele não é uma resposta comum. Um tempo esgotado é `NetFailed`, com `timedOut`.
 - Uma resposta 1xx é lida e ignorada. A `HEAD`, 204 e 304 não têm corpo, diga o que disser `Content-Length`. O tamanho segue as mesmas regras estritas das requisições; sem tamanho, o corpo vai até a conexão fechar.
 - Usa uma conexão por chamada. Não segue redirecionamentos: a resposta 3xx é devolvida, e o programa decide.
 - O nome `fetch` fica livre para a versão `async` do Types-5.

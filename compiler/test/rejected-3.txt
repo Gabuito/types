@@ -1131,3 +1131,29 @@ function f(): void { const x = §first([...[{ value: u32(42) }]]); }
 interface Box { value: u32; }
 function first<T>(a: T[]): T { return a[0]; }
 function f(): u32 { return first<Box>([...[{ value: 42 }]]).value + first<Box>([{ value: 42 }]).value; }
+=== T0317 o tipo declarado de uma variável não vale dentro de um objeto
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+type Maybe<T> = Full<T> | Empty;
+interface Box<T> { readonly m: Maybe<T>; }
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function k<T>(b: Box<T>): string { return b.m.kind; }
+function body(empty: Empty): void { const m: Maybe<u32> = empty; f(m); §k({ m: m }); }
+--- nothing here tells which type `T` is: write it, as in `k<u32>(...)`
+=== T0317 nem dentro de um ? :
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+type Maybe<T> = Full<T> | Empty;
+interface Box<T> { readonly m: Maybe<T>; }
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function k<T>(b: Box<T>): string { return b.m.kind; }
+function body(empty: Empty, c: boolean): void { const m: Maybe<u32> = empty; §f(c ? m : m); }
+--- nothing here tells which type `T` is: write it, as in `f<u32>(...)`
+=== ok com o tipo escrito, os dois
+interface Full<T> { readonly kind: "full"; readonly value: T; }
+interface Empty { readonly kind: "empty"; }
+type Maybe<T> = Full<T> | Empty;
+interface Box<T> { readonly m: Maybe<T>; }
+function f<T>(m: Maybe<T>): string { return m.kind; }
+function k<T>(b: Box<T>): string { return b.m.kind; }
+function body(empty: Empty, c: boolean): void { const m: Maybe<u32> = empty; k<u32>({ m: m }); f<u32>(c ? m : m); }

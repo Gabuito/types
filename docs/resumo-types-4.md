@@ -16,6 +16,6 @@ Este é um resumo. A norma é [types-4.md](types-4.md), em inglês, e vale ela o
 - **`types build --costs` e `types audit`:** mostram o que o programa aloca, copia e confere, e onde está o código sem garantias da biblioteca padrão.
 - **`openInside(folder, path)`:** abre um arquivo só se ele estiver dentro da pasta. `fileResponse` passa a usá-la.
 
-**Deixa de ser aceito na 0.4.0:** `types query` e `types edit`; o nome `f32`; uma chamada genérica em que só a ordem dos casos de uma união dava o tipo; e uma função `parse`, `checked`, `Map`, `Set` ou `compare` que só chama a si mesma. Algumas respostas de `fileResponse` mudam, e a saída de um defeito ganha linhas.
+**Deixa de ser aceito na 0.4.0:** `types query` e `types edit`; o nome `f32`; uma chamada genérica em que só a ordem dos casos de uma união dava o tipo; uma função `parse`, `checked`, `Map`, `Set` ou `compare` que só chama a si mesma; e `nome = outro;` em um parâmetro `ref`, que só mudava o nome dentro da função: use `let atual = nome;`. Algumas respostas de `fileResponse` mudam, e a saída de um defeito ganha linhas.
 
 **Metas principais:** no máximo 1,2 vez o tempo do C com `clang -O2`, na média geométrica; um milhão de programas sorteados com o mesmo resultado com e sem otimizador; troca de uma função em até 100 ms em um projeto de 100 mil linhas; e, em cinco programas pequenos, no máximo 1,1 vez os tokens do TypeScript.

@@ -113,7 +113,7 @@ function bump(ref count: u32): void {
 }
 ```
 
-- `ref name: T` now also accepts a number, `boolean`, a `struct` and `[T; N]`. The parameter is the place itself, so `count = 5` changes the variable of who called. In an object, `name = other` only changes the name inside the function, as today. Changing an `interface` to a `struct` keeps the declaration and the calls.
+- `ref name: T` now also accepts a number, `boolean`, a `struct` and `[T; N]`. The parameter is the place itself, so `count = 5` changes the variable of who called. With an object or a managed array, `name = other` is [refused](#assigning-to-a-ref-parameter), so the same line never means two things. Changing an `interface` to a `struct` keeps the declaration and the calls.
 - `own T[]`, `ref T[]` and `ref readonly T[]` accept a `struct` and `f32` as elements.
 - **What can be passed:** a `let` variable, a `ref` parameter, a field of one of them if it is not `readonly`, and an element of an `own T[]`, `ref T[]` or `[T; N]` that can be changed. The call has the mark: `bump(ref counts[i])`.
 - **Never an element of a managed array or a field of a managed object:** `T0302`. A `push` would move the array and leave the parameter pointing to old memory. Write `a[0] = next(a[0]);`.
@@ -375,6 +375,24 @@ This section is complete by itself, and is the first part of the stage. Version 
 | A name `f32` | `T0102`, at the name: `` `f32` will be a type: choose another name ``. The type itself comes later in the stage. As a field, it is accepted, like `f64`. `struct`, `copy` and `Copyable` are not reserved |
 | A generic call in which only the order of the cases of a union gave the type, as in `Full<u32> \| Some<i32> \| Empty` with a value that can only be `Empty` | `T0317`: write the type |
 | A function called `parse`, `checked`, `Map`, `Set` or `compare` that calls itself in every path before it can leave | `T0202`, by the [rule](types-3.md#nomes-predefinidos) that 0.3.1 has for the other predefined names. Such a program compiled, and only ended by overflowing the stack or by another defect: `breaking` says that it is refused |
+| `name = other;`, where `name` is a parameter with `ref` before it | `T0203`, at the name. [Below](#assigning-to-a-ref-parameter) |
+
+#### Assigning to a `ref` parameter
+
+```ts
+interface Point { x: u32; }
+
+function reset(ref p: Point): void {
+  p = { x: 0 };          // T0203
+}
+```
+
+- Until 0.3, this only changed which object the name `p` means inside `reset`, and who called kept the old one. It is almost always a mistake. With a [`struct`](#3-ref-to-a-scalar-or-a-struct), the same line will change the variable of who called, so changing an `interface` to a `struct` would change the result without any warning.
+- It is refused in every `ref name: T` of 0.4.0: an object, a union, `T | null`, `T[]`, `Map`, `Set` and a type parameter with a limit. The same goes for a function literal inside the function that assigns to it, and for a parameter of a function literal. Changing what the object has, as in `p.x = 0`, `list.push(x)` and `list[0] = x`, does not change.
+- The message is `` `p` is lent with `ref`: `p = ...` would not reach who called. Change its fields, or use another name: `let current = p;` ``. For an array, `Map` or `Set`, it says "change its elements". It has no fix, because only who wrote it knows which of the two was meant.
+- To walk through a list, `let at: Node | null = start;` is the way out. What the new name reaches can still be changed and lent with `ref`, as in 0.3.
+- A parameter without `ref` can still be assigned: it is a name of the function, and nothing suggests otherwise.
+- None of the about 1,600 `ref` parameters with a body in the compiler, in `std`, in the packages, in the tests and in the examples does this.
 
 ### Answers that change
 
@@ -466,13 +484,13 @@ function readNote(folder: string, name: string, limit: usize): string throws Fil
 ### 0.4.0 is ready when
 
 - All tests of 0.3.1 pass, except `edit.ts` and the parts of others that call `types query` and `types edit`, which leave with them, and the cases listed above, which receive the new answer.
-- Each line of the two tables above has a test. `f32` as the name of a variable, function, type, error and parameter is refused, with the message. As a field, it is accepted.
+- Each line of the two tables above has a test. `f32` as the name of a variable, function, type, error and parameter is refused, with the message. As a field, it is accepted. `name = other;` is refused for each kind of type listed, in a declared function, in a function literal and from inside one, and the same functions with `let current = name;` compile and give the result that 0.3.1 gave.
 - `types help` and `types guide` do not mention what left, and each of the two commands gives its line and the code 2.
 - **Texts:** each line of the table of `openInside` has a case for each example, on both systems, with the reason and the `path` of the error. Those that Linux does not refuse open there the file with that name. In one case, the part that `..` removes is a link to another folder, and in another, a reserved name.
 - **Links** to files and to folders, relative and whole, that end inside, end outside, leave and come back, lead to nothing, and go in a circle. A link to a device, a folder and a forbidden file, all outside, gives `outside`. On Windows, also junctions, short names and other capitals.
 - **Not a file:** a pipe with nobody at the other end and a device give `notFile` without waiting. On Linux, a test sees in the calls to the system that neither they nor what is outside were opened for reading.
 - **Exchanges in the middle:** the test can stop `openInside` between finding the file and opening it again, and between the questions about the places. With that stop, each exchange is made for certain: the file, a folder in the path and `folder` itself, each by a link that leads outside.
-- **Exchanges by chance:** a process keeps replacing a folder by a link that leads outside, and another replaces the file, while a third calls `openInside` one million times. The results are counted and published: at least 1,000 opened, 1,000 `outside`, and 1,000 in which the exchange fell between finding and opening again. What is outside is never returned or read, and no file stays open. This is required on Linux and on the virtual machine, with zero in each. If the virtual machine returns one, the guarantee is decided again before the version is published. On Wine, the number is only published. In the exchanges with a stop, nothing from outside is returned on any of the three.
+- **Exchanges by chance:** a process keeps replacing a folder by a link that leads outside, and another replaces the file, while a third calls `openInside` one million times. The results are counted and published: at least 1,000 opened, 1,000 `outside`, and 1,000 in which the exchange fell between finding and opening again. From outside, this last case looks like an earlier exchange, so it is counted in the copy with the stops, which knows when each one happened. What is outside is never returned or read, and no file stays open. This is required on Linux and on the virtual machine, with zero in each. If the virtual machine returns one, the guarantee is decided again before the version is published. On Wine, the number is only published. In the exchanges with a stop, nothing from outside is returned on any of the three.
 - `fileResponse` gives the answers of 0.3, except in the cases of its table.
 - **Windows** is Wine and the virtual machine of the project, and the result says which. What Wine does not do, such as short names and junctions, only counts as met after it passes on the virtual machine. The program with the stops runs on both.
 
@@ -482,6 +500,8 @@ function readNote(folder: string, name: string, limit: usize): string throws Fil
 | --- | --- | --- |
 | `T0321` | `dependent_places` | An exchange in which finding a place reads what the other can change |
 | `T0322` | `not_copyable` | `copy` of something that cannot, or need not, be copied |
+
+The new case of `T0203`, assigning to a `ref` parameter, is of [version 0.4.0](#assigning-to-a-ref-parameter).
 
 The positions are: in `T0321`, the place, on the left, that depends on the other; in `T0322`, the `copy`; in the `T0203` of a copy of a `struct`, the variable; in the `T0302` of a `ref` that only answers, the name of the parameter; in `T0415`, the second of the two places.
 
@@ -520,6 +540,7 @@ The positions are: in `T0321`, the place, on the left, that depends on the other
 | `[a[0], a[r[0]]] = [a[r[0]], a[0]];`, with `r: readonly usize[]` | `T0321` |
 | `const list: (readonly Box)[] = boxes;`, with `boxes: Box[]` | `T0302` |
 | `catch (e) { return null; }`, when the `try` can throw an `E` | `T0504` |
+| `function reset(ref box: Box): void { box = { size: 0, inner: { count: 0 } }; }` | `T0203` |
 | `ptr<u8>`, in a program | `T0302` |
 
 ## 16. Compatibility
@@ -570,7 +591,7 @@ These goals were set before the implementation, and from then on can only become
 
 Each part is a pull request that passes the whole validation alone:
 
-1. [Version 0.4.0](#14-version-040): what leaves, the name `f32`, the order of the cases of a union, the calls to itself and `openInside`.
+1. [Version 0.4.0](#14-version-040): what leaves, the name `f32`, assigning to a `ref` parameter, the order of the cases of a union, the calls to itself and `openInside`.
 2. Reading beside a `ref`, the exchange, and the `catch` that undoes. The five programs of item 17 are written before it.
 3. `f32`, `struct`, `[T; N]`, `ref` to them, `fill` and `set`. They come before the optimizer because the form of the data in the memory decides a large part of the time: in three programs written in C with the arrays and the checks of Types, `clang -O2` itself took from 1.09 to 2.5 times the reference.
 4. The new programs of item 3, and then the optimizer, with who called and the symbols, which need the same description of the stack. How arrays are allocated and grow is part of it.

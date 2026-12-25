@@ -1,7 +1,7 @@
 === ciclo, reexportação, as e função chamada type
 //// main.ty
 import { Point, addAll as sum, type } from "./lib/geo.ty";
-import type { Point as P } from "./lib/shapes/point.ty";
+import { Point as P } from "./lib/shapes/point.ty";
 export function start(): P { return { x: 1, y: 2 }; }
 export function main(): void uses io.out {
   const p: Point = start();
@@ -433,13 +433,43 @@ export const a: u8 = 1;
 export const a: u8 = 1;
 --- T0202 `a` is already exported on line 2
 related b.ty:2:14 `a` is exported here
-=== T0302 import type de uma função
+=== T0102 import type, com correção
 //// main.ty
-import type { §a } from "./b.ty";
-export function main(): void { }
+import §type { P } from "./b.ty";
+export function main(): void { const p: P = { x: 1 }; }
 //// b.ty
-export function a(): void { }
---- T0302 `a` is not a type or an error, so it cannot come in `import type`
+export interface P { x: u32; }
+--- T0102 `import type` does not exist in Types: write only `import`, which is also for types
+fix ok
+=== T0102 type antes de um nome importado, com correção
+//// main.ty
+import { a, §type P as Q } from "./b.ty";
+export function main(): void { const p: Q = { x: a() }; }
+//// b.ty
+export interface P { x: u32; }
+export function a(): u32 { return 1; }
+--- T0102 `type` does not come before a name here: write only the name, also of a type
+fix ok
+=== T0102 export type de outro módulo, com correção
+//// main.ty
+import { P } from "./b.ty";
+export function main(): void { const p: P = { x: 1 }; }
+//// b.ty
+export §type { P } from "./c.ty";
+//// c.ty
+export interface P { x: u32; }
+--- T0102 `export type` does not take names between braces in Types: write only `export`, which is also for types
+fix ok
+=== type como nome importado, sozinho e com as
+//// main.ty
+import { type, a } from "./b.ty";
+import { type as b } from "./b.ty";
+export function main(): void uses io.out { print(type() + a() + b()); }
+//// b.ty
+export function type(): u32 { return 1; }
+export function a(): u32 { return 2; }
+--- 0
+4
 === T0307 importar como main
 //// main.ty
 import { a as §main } from "./b.ty";
@@ -1460,7 +1490,6 @@ types signatures [file.ty] [--json]
 types test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]
 types format [file.ty ...] [--check]
 types pack  file.ty
-types view  file.ty
 types guide [module]
 Without a file, they use the project of the current folder, which has a types.json.
 === textos, comentários e modelos com cara de import

@@ -69,7 +69,6 @@ interface Pending {
   readonly module: u64;
   readonly token: u64;
   readonly name: u64;
-  readonly types: boolean;
 }
 
 function blankModule(path: u64, pathLength: u64, start: u64, end: u64, links: Link[], isStandard: boolean): Module {
@@ -187,7 +186,18 @@ function afterLink(m: Compiler, first: u64): u64 {
 
 // import ... from or export { ... } from, at the start of a declaration.
 function startsLink(m: Compiler, token: u64): boolean {
-  return isModuleWord(m, token, W_IMPORT) || (m.tokens[token].kind === KW_EXPORT && m.tokens[token + 1].kind === P_LBRACE);
+  return isModuleWord(m, token, W_IMPORT)
+    || (m.tokens[token].kind === KW_EXPORT && (m.tokens[token + 1].kind === P_LBRACE || marksList(m, token + 1)));
+}
+
+// The word type of TypeScript, which says nothing here and is an error: before the { of an import or
+// export, or before a name inside it.
+function marksList(m: Compiler, token: u64): boolean {
+  return isModuleWord(m, token, W_TYPE) && m.tokens[token + 1].kind === P_LBRACE;
+}
+
+function marksName(m: Compiler, token: u64): boolean {
+  return isModuleWord(m, token, W_TYPE) && m.tokens[token + 1].kind === K_NAME && !isModuleWord(m, token + 1, W_AS);
 }
 
 // The string that ends an import or export from another module, or 0.
@@ -301,6 +311,7 @@ function outlineLink(ref m: Compiler, s: ref readonly u8[], ref module: Module, 
   }
   token += 1;
   while (token < path && m.tokens[token].kind === K_NAME) {
+    token += marksName(m, token) ? 1 : 0;
     const renamed: boolean = isModuleWord(m, token + 1, W_AS) && m.tokens[token + 2].kind === K_NAME;
     const local: u64 = renamed ? token + 2 : token;
     const entry: Export = {
@@ -441,18 +452,17 @@ function parseImports(ref m: Compiler, s: ref readonly u8[]): void throws Limit 
 
 function parseImport(ref m: Compiler, s: ref readonly u8[]): void throws Rejected | Limit {
   advance(ref m);
-  const types: boolean = isModuleWord(m, m.token, W_TYPE) && peekNext(m) === P_LBRACE;
-  if (types) {
-    advance(ref m);
+  if (marksList(m, m.token)) {
+    tellMark(ref m, "`import type` does not exist in Types: write only `import`, which is also for types");
   }
   if (peek(m) !== P_LBRACE) {
     try syntaxError(ref m, IMPORT_FORM);
   }
-  try parseLink(ref m, s, false, types);
+  try parseLink(ref m, s, false);
 }
 
 // { names } from "path";
-function parseLink(ref m: Compiler, s: ref readonly u8[], isExport: boolean, types: boolean): void throws Rejected | Limit {
+function parseLink(ref m: Compiler, s: ref readonly u8[], isExport: boolean): void throws Rejected | Limit {
   const opening: u64 = m.token;
   try skipNames(ref m);
   if (!isModuleWord(m, m.token, W_FROM)) {
@@ -477,6 +487,7 @@ function parseLink(ref m: Compiler, s: ref readonly u8[], isExport: boolean, typ
   const target: u64 = link!.module;
   m.token = opening + 1;
   while (peek(m) !== P_RBRACE) {
+    m.token += marksName(m, m.token) ? 1 : 0;
     const token: u64 = m.token;
     const name: u64 = m.tokens[token].value;
     advance(ref m);
@@ -485,7 +496,7 @@ function parseLink(ref m: Compiler, s: ref readonly u8[], isExport: boolean, typ
       local = m.token + 1;
       m.token = local + 1;
     }
-    m.pending.push({ here: m.module, module: target, token, name, types });
+    m.pending.push({ here: m.module, module: target, token, name });
     if (!isExport && exportedName(m, target, name) === 0) {
       suspect(ref m, m.tokens[local].value, m.module);
     }
@@ -506,9 +517,22 @@ function parseLink(ref m: Compiler, s: ref readonly u8[], isExport: boolean, typ
   m.token = after;
 }
 
+// The rest of the import or export is still checked.
+function tellMark(ref m: Compiler, message: string): void {
+  m.repair = REPAIR_WORD;
+  m.repairRemove = m.tokens[m.token].len;
+  describe(ref m, 102, m.tokens[m.token].at, message, 0, 0, 0);
+  m.silent = isPastBreak(m);
+  keepRejection(ref m);
+  advance(ref m);
+}
+
 function skipNames(ref m: Compiler): void throws Rejected {
   advance(ref m);
   while (peek(m) !== P_RBRACE) {
+    if (marksName(m, m.token)) {
+      tellMark(ref m, "`type` does not come before a name here: write only the name, also of a type");
+    }
     if (peek(m) !== K_NAME) {
       try syntaxError(ref m, "a name");
     }
@@ -555,7 +579,7 @@ function checkPending(ref m: Compiler): void {
   for (const entry of m.pending) {
     m.module = entry.here;
     try {
-      try checkLinked(ref m, entry.module, entry.token, entry.name, entry.types);
+      try checkLinked(ref m, entry.module, entry.token, entry.name);
     } catch (e) {
       switch (e.kind) {
         case "Rejected":
@@ -567,7 +591,7 @@ function checkPending(ref m: Compiler): void {
 }
 
 // The name in this token must be something that the other module exports.
-function checkLinked(ref m: Compiler, module: u64, token: u64, name: u64, types: boolean): void throws Rejected {
+function checkLinked(ref m: Compiler, module: u64, token: u64, name: u64): void throws Rejected {
   const at: u64 = m.tokens[token].at;
   const found: u64 = exportedName(m, module, name);
   if (found === 0) {
@@ -592,9 +616,6 @@ function checkLinked(ref m: Compiler, module: u64, token: u64, name: u64, types:
     const path: u64 = m.modules[module].path;
     suggest(ref m, token, exportsOf(m, module));
     try reject(ref m, 205, at, "there is no %1n in %3s", name, 0, path);
-  }
-  if (types && declaredKind(m, found) !== KW_INTERFACE) {
-    try reject(ref m, 302, at, "%1n is not a type or an error, so it cannot come in `import type`", name, 0, 0);
   }
 }
 

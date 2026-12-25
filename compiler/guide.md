@@ -10,7 +10,7 @@ types test [file.ty ...] [--only text]     runs the test(...) blocks
 types signatures [file.ty]                 every function with the errors and effects it has
 types format [file.ty ...] [--check]       the only style
 types guide [std/fs]                       this guide, or the signatures of one module
-types pack file.ty                         the same code in fewer tokens; view writes it in the style
+types pack file.ty                         the same code in fewer tokens; format undoes it
 ```
 
 Without a file, they use the project of the current folder (`types.json`). An error is `main.ty:12:3: T0302 type_mismatch: message`, and the message says what was found and what was expected.

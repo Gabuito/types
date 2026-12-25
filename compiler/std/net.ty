@@ -4,7 +4,7 @@ import {
   addressOfText, CLOSED, DENIED, failed, IN_USE, NO_NAME, NOT_YET, NOTHING, REFUSED, TIMED_OUT, UNREACHABLE, zeros,
 } from "std/internal/bytes";
 import {
-  beginConnection, boundTo, closeSocket, endConnection, endSending, lookUp, openListener, receive, send, takeConnection, TO_READ, TO_WRITE, waitFor,
+  beginConnection, boundTo, closerOf, closeSocket, endConnection, endSending, lookUp, openListener, receive, send, takeConnection, TO_READ, TO_WRITE, waitFor,
 } from "std/internal/net";
 import { steady } from "std/internal/system";
 
@@ -35,7 +35,9 @@ export interface Connection {
   readonly address: string; // runtime/system.inc closes it, and finds the handle after two references
   readonly spare: string;
   handle: u64;
+  readonly closer: u64; // on Windows, the function that closes it, or 0 for the usual one
   readonly patience: u64; // nanoseconds
+  end: u64; // of everything, if not NOTHING
 }
 
 // Who waits for connections.
@@ -43,6 +45,7 @@ export interface Listener {
   readonly address: string;
   readonly spare: string;
   handle: u64;
+  readonly closer: u64;
   readonly patience: u64;
 }
 
@@ -86,7 +89,7 @@ export function connect(options: ConnectOptions): own Connection throws NetFaile
     if (!failed(handle)) { // one that does not answer leaves time for the others
       result = waitFor(handle, TO_WRITE, now + (deadline - now) / u64(places.length - i)) ? endConnection(handle) : TIMED_OUT;
       if (!failed(result)) {
-        const connection: Connection = { address: shown(places[i]), spare: "", handle, patience };
+        const connection: Connection = { address: shown(places[i]), spare: "", handle, closer: closerOf(), patience, end: NOTHING };
         return #owned(connection);
       }
       closeSocket(handle);
@@ -107,7 +110,7 @@ export function listen(options: ListenOptions): own Listener throws NetFailed us
   if (failed(handle)) {
     throw new NetFailed({ address, reason: reasonOf(handle) });
   }
-  const listener: Listener = { address: shown(boundTo(handle)), spare: "", handle, patience };
+  const listener: Listener = { address: shown(boundTo(handle)), spare: "", handle, closer: closerOf(), patience };
   return #owned(listener);
 }
 
@@ -118,7 +121,7 @@ function #listenerAccept(listener: ref Listener): own Connection throws NetFaile
     const peer = zeros(28);
     const handle = takeConnection(l.handle, ref peer);
     if (!failed(handle)) {
-      const connection: Connection = { address: shown(peer), spare: "", handle, patience: l.patience };
+      const connection: Connection = { address: shown(peer), spare: "", handle, closer: closerOf(), patience: l.patience, end: NOTHING };
       return #owned(connection);
     }
     if (handle !== NOT_YET) {
@@ -139,7 +142,7 @@ function #connectionRead(connection: ref Connection, limit: usize): string throw
     #misuse(8);
   }
   const c = #inside(connection);
-  const deadline = steady() + c.patience;
+  const deadline = Math.min(steady() + c.patience, c.end);
   const room = #text(Math.min(limit, 65536) + 1);
   while (true) {
     const count = receive(c.handle, addressOfText(room), u64(room.length - 1));
@@ -156,12 +159,12 @@ function #connectionRead(connection: ref Connection, limit: usize): string throw
 function #connectionWrite(connection: ref Connection, text: string): void throws NetFailed {
   const c = #inside(connection);
   let sent: usize = 0;
-  let deadline = steady() + c.patience;
+  let deadline = Math.min(steady() + c.patience, c.end);
   while (sent < text.length) {
-    const count = send(c.handle, addressOfText(text) + u64(sent), u64(text.length - sent));
+    const count = send(c.handle, addressOfText(text) + u64(sent), u64(text.length - sent), false);
     if (!failed(count)) {
       sent += usize(count);
-      deadline = steady() + c.patience;
+      deadline = Math.min(steady() + c.patience, c.end);
     } else if (count !== NOT_YET || !waitFor(c.handle, TO_WRITE, deadline)) {
       throw new NetFailed({ address: c.address, reason: reasonOf(count === NOT_YET ? TIMED_OUT : count) });
     }

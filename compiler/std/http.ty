@@ -1,6 +1,19 @@
 // HTTP/1.1, by RFC 9110 and RFC 9112, and by the stricter way where they leave a choice. A program
 // is only asked about whole requests with nothing wrong.
-import { oneLine } from "std/internal/bytes";
+import { hostOf, shown } from "std/internal/address";
+import {
+  addressOfText, CLOSED, DENIED, failed, INVALID_PATH, NOT_DIRECTORY, NOT_FILE, NOT_FOUND, NOT_YET, NOTHING, oneLine,
+  OUTSIDE, zeros,
+} from "std/internal/bytes";
+import {
+  closePoller, closeSocket, endSending, forget, hangBell, hasRung, numberAt, openPoller, Poller, receive, send, takeConnection, TO_READ, TO_WRITE,
+  waitAny, watch,
+} from "std/internal/net";
+import { FileFailed, FileReason } from "std/fs";
+import { closeHandle, openInside, readFrom, steady, today } from "std/internal/system";
+import { Json, JsonFailed, stringifyJson } from "std/json";
+import { connect, Connection, Listener, NetFailed } from "std/net";
+import { extensionOf, normalizePath } from "std/path";
 
 export type Method = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS";
 
@@ -119,7 +132,7 @@ function digitOf(c: u8): u8 {
 
 // ---------------------------------------------------------------- reading a request
 
-type Phase = "line" | "head" | "body" | "size" | "chunk" | "gap" | "trailers";
+type Phase = "line" | "head" | "body" | "size" | "chunk" | "gap" | "trailers" | "rest";
 
 // One connection, as far as the protocol goes. What came is in held, from start to end.
 interface Talk {
@@ -158,6 +171,7 @@ function newTalk(peer: string): Talk {
 const MORE: u16 = 0;
 const WHOLE: u16 = 1;
 const GO_ON: u16 = 100;
+const HEAD: u16 = 2; // the headers are whole, for who called readField
 
 function advance(ref t: Talk, limits: Limits): u16 {
   while (true) {
@@ -165,8 +179,9 @@ function advance(ref t: Talk, limits: Limits): u16 {
     const found: u16 | null = phase === "line" ? readFirst(ref t, limits) : phase === "head" ? readField(ref t, limits, false)
       : phase === "body" ? takeBody(ref t, WHOLE) : phase === "size" ? readSize(ref t, limits) : phase === "chunk" ? takeBody(ref t, MORE)
       : phase === "gap" ? passGap(ref t) : readField(ref t, limits, true);
-    if (found !== null) {
-      return found;
+    const result = found === HEAD ? endHead(ref t, limits) : found;
+    if (result !== null) {
+      return result;
     }
   }
 }
@@ -270,7 +285,7 @@ function readField(ref t: Talk, limits: Limits, isTrailer: boolean): u16 | null 
   t.start = line + 1;
   t.seen = t.start;
   if (line === start + 1) {
-    return isTrailer ? WHOLE : endHead(ref t, limits);
+    return isTrailer ? WHOLE : HEAD;
   }
   if (t.headers.length === MOST_FIELDS) {
     return 431;
@@ -517,6 +532,7 @@ function takeRequest(ref t: Talk): Request {
   t.headers = [];
   t.body = "";
   t.filled = 0;
+  t.used = 0;
   t.phase = "line";
   return { method: t.method, path: t.path, query: t.query, headers, body, peer: t.peer };
 }
@@ -630,17 +646,24 @@ function wrongWith(response: Response, limits: Limits): string | null {
   return size > limits.memory ? "it is larger than memoryLimit" : null;
 }
 
+// What goes to a client: a head, and what comes after it.
+interface Parcel {
+  readonly head: string;
+  readonly body: string;
+}
+
+const SMALL: usize = 16384; // up to here, it is better to copy a body than to send it by itself
+
 // The bytes of the response to the request that was just taken from t.
-function written(t: Talk, response: Response, limits: Limits, date: string): string uses io.err {
+function written(t: Talk, response: Response, limits: Limits, date: string): Parcel uses io.err {
   const wrong = wrongWith(response, limits);
   if (wrong !== null) {
     writeError(`types: the response to ${t.method} ${oneLine(t.path)} cannot be sent: ${wrong}\n`);
-    return refusal(500, date, !t.stays, t.isHead);
+    return { head: refusal(500, date, !t.stays, t.isHead), body: "" };
   }
   const status = response.status;
-  const isEmpty = status === 204 || status === 304;
   const parts: string[] = [`HTTP/1.1 ${status} ${nameOf(status)}\r\nDate: ${date}\r\nConnection: ${t.stays ? "keep-alive" : "close"}\r\n`];
-  if (!isEmpty) {
+  if (status !== 204 && status !== 304) {
     parts.push(`Content-Length: ${response.body.length}\r\n`);
   }
   for (const one of response.headers) {
@@ -650,10 +673,12 @@ function written(t: Talk, response: Response, limits: Limits, date: string): str
     parts.push("\r\n");
   }
   parts.push("\r\n");
-  if (!t.isHead) {
-    parts.push(response.body);
+  const body = t.isHead ? "" : response.body;
+  if (body.length > SMALL) {
+    return { head: parts.join(""), body };
   }
-  return parts.join("");
+  parts.push(body);
+  return { head: parts.join(""), body: "" };
 }
 
 const GO_AHEAD: string = "HTTP/1.1 100 Continue\r\n\r\n";
@@ -683,13 +708,752 @@ export function simulate<F extends Effect>(input: string, options: ServeOptions,
     } else if (what === WHOLE) {
       const response = answer(takeRequest(ref talk), server);
       talk.stays = talk.stays && !stops;
-      parts.push(written(talk, response, limits, date));
+      const parcel = written(talk, response, limits, date);
+      parts.push(parcel.head);
+      parts.push(parcel.body);
     } else {
       parts.push(refusal(what, date, true, false));
       break;
     }
   }
   return parts.join("");
+}
+
+// ---------------------------------------------------------------- serving
+
+const SECOND: u64 = 1_000_000_000;
+const PIECE: u64 = 16384; // each one that is received or sent gives a second more
+const READ_AT_ONCE: usize = 65536;
+const FAREWELL: u64 = 2_000_000_000; // how long to wait for the client to close, so that it can read the last answer
+const MOST_IN_A_ROW: u32 = 16; // requests of one client while others wait
+const MOST_CALLS: u32 = 64; // new clients while others wait
+const RETRY: u64 = 100_000_000; // after no client could be accepted
+const COARSE: u64 = 50_000_000; // a deadline can be this late, so that finding those that passed costs little
+
+type Stage = "reading" | "sending" | "leaving" | "closed";
+type Part = "idle" | "head" | "body" | "none"; // what the deadline of who is read is for
+
+// One connection of the server.
+interface Client {
+  readonly number: u64; // its place in clients
+  readonly socket: u64;
+  readonly network: string; // who shares its part of the memory
+  talk: Talk;
+  stage: Stage;
+  part: Part;
+  watched: u64; // what the system was asked to tell about it
+  mayRead: boolean; // there can be something to read right now
+  isQueued: boolean;
+  head: string; // what is being sent, and then body
+  body: string;
+  sent: usize; // of both
+  isLast: boolean; // it ends after that
+  isCut: boolean; // and what it sent was not all read
+  began: u64;
+  deadline: u64;
+  holds: u64; // bytes that count for memoryLimit
+  since: u64; // when it began to hold some
+}
+
+// The whole server. Its clock stops while answer runs.
+interface Hall {
+  readonly limits: Limits;
+  readonly poller: Poller;
+  readonly listener: Listener;
+  readonly scratch: string; // what was just read, of whoever it is
+  clients: (Client | null)[]; // the first place is for the listener
+  free: u64[];
+  count: u32;
+  queue: Client[];
+  held: u64;
+  now: u64;
+  lost: u64; // the time that answer took
+  checkAt: u64; // no deadline of a client comes before this
+  calls: boolean; // there can be a new client
+  isPaused: boolean; // new clients wait
+  retryAt: u64;
+  stops: boolean;
+  stopAt: u64;
+  second: i64;
+  date: string;
+}
+
+// Answers the requests that come to this listener, one at a time, until someone stops it: answer,
+// with server.stop(), or who runs the program, with Ctrl+C.
+export function serve<F extends Effect>(listener: own Listener, options: ServeOptions, answer: (request: Request, server: ServerControl) => Response uses F): void throws NetFailed uses io.err, net.listen, F {
+  const limits = limitsOf(options);
+  const hall = try openHall(#inside(listener), limits);
+  const wanted: boolean[] = [false];
+  const server: ServerControl = {
+    stop: () => {
+      wanted[0] = true;
+    },
+  };
+  let goes: boolean = true;
+  while (goes) {
+    for (const client of nextOnes(ref hall)) {
+      let count: u32 = 0;
+      while (step(ref hall, ref client)) {
+        const request = takeRequest(ref client.talk);
+        const before = steady();
+        const response = answer(request, server);
+        hall.lost += steady() - before;
+        hall.stops = hall.stops || wanted[0];
+        reply(ref hall, ref client, response);
+        count++;
+        if (count === MOST_IN_A_ROW) {
+          enqueue(ref hall, ref client);
+          break;
+        }
+      }
+    }
+    goes = try welcome(ref hall);
+  }
+  closePoller(ref hall.poller);
+}
+
+function openHall(listener: ref Listener, limits: Limits): Hall throws NetFailed {
+  let poller: Poller | null = null;
+  const result = openPoller(ref poller);
+  if (poller === null || failed(watch(ref poller, listener.handle, 0, TO_READ, 0))) {
+    throw new NetFailed({ address: listener.address, reason: "other" });
+  }
+  hangBell(ref poller);
+  return {
+    limits, poller, listener, scratch: #text(READ_AT_ONCE), clients: [null], free: [], count: 0, queue: [], held: 0, now: steady(), lost: 0,
+    checkAt: NOTHING, calls: false, isPaused: false, retryAt: NOTHING, stops: false, stopAt: NOTHING, second: -1, date: "",
+  };
+}
+
+// Those with something to do, after waiting for it, and after ending those that took too long.
+function nextOnes(ref h: Hall): Client[] {
+  #flush();
+  const until = Math.min(h.checkAt, Math.min(h.retryAt, h.stopAt));
+  const now = steady() - h.lost;
+  const ms: u64 = h.queue.length > 0 || until <= now ? 0 : until === NOTHING ? NOTHING : (until - now + 999_999) / 1_000_000;
+  const count = waitAny(ref h.poller, ms);
+  h.now = steady() - h.lost;
+  const time = today();
+  if (time / 1000 !== h.second) {
+    h.second = time / 1000;
+    h.date = dateOf(u64(Math.max(h.second, 0)));
+  }
+  h.stops = h.stops || hasRung(h.poller);
+  const ones = h.queue;
+  h.queue = [];
+  for (const one of ones) {
+    one.isQueued = false;
+  }
+  for (let i: usize = 0; i < count; i++) {
+    const number = numberAt(h.poller, i);
+    const one = h.clients[usize(number)];
+    if (one !== null) {
+      one.mayRead = true;
+      ones.push(one);
+    } else if (number === 0) {
+      h.calls = true;
+    }
+  }
+  if (h.now >= h.checkAt) {
+    h.checkAt = NOTHING;
+    for (const one of h.clients) {
+      if (one !== null && one.deadline <= h.now) {
+        expire(ref h, ref one);
+      }
+      if (one !== null && one.stage !== "closed") {
+        h.checkAt = Math.min(h.checkAt, one.deadline);
+      }
+    }
+    h.checkAt = Math.max(h.checkAt, h.now + COARSE);
+  }
+  return ones;
+}
+
+function enqueue(ref h: Hall, ref c: Client): void {
+  if (!c.isQueued) {
+    c.isQueued = true;
+    h.queue.push(c);
+  }
+}
+
+function setDeadline(ref h: Hall, ref c: Client, at: u64): void {
+  c.deadline = at;
+  h.checkAt = Math.min(h.checkAt, at);
+}
+
+function expire(ref h: Hall, ref c: Client): void {
+  if (c.stage === "reading" && c.part !== "idle") {
+    refuse(ref h, ref c, 408);
+    enqueue(ref h, ref c);
+  } else {
+    leave(ref h, ref c);
+  }
+}
+
+// Accepts who waits, and says if the server goes on.
+function welcome(ref h: Hall): boolean throws NetFailed {
+  if (h.stops) {
+    return goodbye(ref h);
+  }
+  if (h.isPaused && h.now >= h.retryAt && h.count < h.limits.connections) {
+    h.isPaused = false;
+    h.retryAt = NOTHING;
+    watch(ref h.poller, h.listener.handle, 0, TO_READ, 0);
+  }
+  for (let i: u32 = 0; h.calls && !h.isPaused && i < MOST_CALLS; i++) {
+    if (h.count === h.limits.connections) {
+      pauseCalls(ref h, NOTHING);
+      break;
+    }
+    const place = zeros(28);
+    const socket = takeConnection(h.listener.handle, ref place);
+    if (socket === NOT_YET) {
+      h.calls = false;
+    } else if (socket === CLOSED) {
+      throw new NetFailed({ address: h.listener.address, reason: "closed" });
+    } else if (failed(socket)) {
+      pauseCalls(ref h, h.now + RETRY);
+    } else {
+      enter(ref h, socket, place);
+    }
+  }
+  return true;
+}
+
+function pauseCalls(ref h: Hall, until: u64): void {
+  h.isPaused = true;
+  h.retryAt = until;
+  watch(ref h.poller, h.listener.handle, 0, 0, TO_READ);
+}
+
+function enter(ref h: Hall, socket: u64, place: readonly u8[]): void {
+  const number = h.free.pop() ?? u64(h.clients.length);
+  if (failed(watch(ref h.poller, socket, number, TO_READ, 0))) {
+    closeSocket(socket);
+    h.free.push(number);
+    return;
+  }
+  const client: Client = {
+    number, socket, network: networkOf(place), talk: newTalk(shown(place)), stage: "reading", part: "none", watched: TO_READ, mayRead: false,
+    isQueued: false, head: "", body: "", sent: 0, isLast: false, isCut: false, began: h.now, deadline: NOTHING, holds: 0, since: 0,
+  };
+  if (usize(number) === h.clients.length) {
+    h.clients.push(client);
+  } else {
+    h.clients[usize(number)] = client;
+  }
+  h.count++;
+  awaitMore(ref h, ref client);
+}
+
+// The address, or the first 64 bits of one of IPv6: a network has them all.
+function networkOf(place: readonly u8[]): string {
+  const host = hostOf(place);
+  return host.includes(":") ? place.slice(8, 16).map((byte) => `${byte}`).join(":") : host;
+}
+
+// Nobody else comes in, and who is not in the middle of a request leaves.
+function goodbye(ref h: Hall): boolean {
+  if (h.stopAt === NOTHING) {
+    h.stopAt = h.now + u64(h.limits.stopTime) * 1_000_000;
+    h.retryAt = NOTHING;
+    forget(ref h.poller, 0);
+    closeSocket(h.listener.handle);
+    h.listener.handle = NOTHING;
+    for (const one of h.clients) {
+      if (one !== null && one.stage === "reading" && one.part === "idle") {
+        leave(ref h, ref one);
+      }
+    }
+  }
+  if (h.now >= h.stopAt) {
+    for (const one of h.clients) {
+      if (one !== null) {
+        leave(ref h, ref one);
+      }
+    }
+  }
+  return h.count > 0;
+}
+
+function leave(ref h: Hall, ref c: Client): void {
+  if (c.stage === "closed") {
+    return;
+  }
+  c.stage = "closed";
+  forget(ref h.poller, c.number);
+  closeSocket(c.socket);
+  h.held -= c.holds;
+  c.holds = 0;
+  h.clients[usize(c.number)] = null;
+  h.free.push(c.number);
+  h.count--;
+  if (h.isPaused) {
+    h.retryAt = h.now;
+  }
+}
+
+function look(ref h: Hall, ref c: Client, what: u64): void {
+  if (c.watched !== what) {
+    watch(ref h.poller, c.socket, c.number, what, c.watched);
+    c.watched = what;
+  }
+}
+
+// Does what can be done now for this client. True if there is a request to answer.
+function step(ref h: Hall, ref c: Client): boolean {
+  while (true) {
+    switch (c.stage) {
+      case "closed":
+        return false;
+      case "leaving":
+        for (let i: u32 = 0; i < 4 && c.stage === "leaving"; i++) {
+          const count = receive(c.socket, addressOfText(h.scratch), u64(READ_AT_ONCE));
+          if (count === NOT_YET) {
+            break;
+          }
+          if (count === 0 || failed(count)) {
+            leave(ref h, ref c);
+          }
+        }
+        return false;
+      case "sending":
+        if (!sendRest(ref h, ref c)) {
+          return false;
+        }
+        break;
+      case "reading":
+        const what = advance(ref c.talk, h.limits);
+        if (what === WHOLE) {
+          return true;
+        }
+        if (what === GO_ON) {
+          prepare(ref h, ref c, { head: GO_AHEAD, body: "" });
+        } else if (what !== MORE) {
+          refuse(ref h, ref c, what);
+        } else if (!readMore(ref h, ref c)) {
+          return false;
+        }
+        break;
+    }
+  }
+}
+
+// Adds what came to what is held. False if nothing did.
+function readMore(ref h: Hall, ref c: Client): boolean {
+  if (!c.mayRead) {
+    awaitMore(ref h, ref c);
+    return false;
+  }
+  const count = receive(c.socket, addressOfText(h.scratch), u64(READ_AT_ONCE));
+  if (count === NOT_YET) {
+    c.mayRead = false;
+    awaitMore(ref h, ref c);
+    return false;
+  }
+  if (count === 0 || failed(count)) {
+    leave(ref h, ref c);
+    return false;
+  }
+  const size = usize(count);
+  c.mayRead = size === READ_AT_ONCE;
+  const t = c.talk;
+  const rest = t.end - t.start;
+  if (rest === 0) {
+    t.held = h.scratch; // until awaitMore or reply, before anyone else reads to it
+    t.start = 0;
+    t.seen = 0;
+    t.end = size;
+    return true;
+  }
+  if (t.end + size > t.held.length) {
+    const more: string = rest + size > t.held.length ? #text((rest + size) * 2) : t.held;
+    #copy(more, 0, t.held, t.start, rest);
+    t.held = more;
+    t.seen -= t.start;
+    t.start = 0;
+    t.end = rest;
+  }
+  #copy(t.held, t.end, h.scratch, 0, size);
+  t.end += size;
+  return true;
+}
+
+// Takes what was not used yet out of the scratch.
+function keepRest(ref h: Hall, ref t: Talk): void {
+  const rest = t.end - t.start;
+  if (rest === 0) {
+    t.held = "";
+  } else if (t.held.length === READ_AT_ONCE) { // no other has this size, and copying one that has is right too
+    t.held = t.held.slice(t.start, t.end);
+  } else {
+    return;
+  }
+  t.seen = t.seen > t.start ? Math.min(t.seen - t.start, rest) : 0;
+  t.start = 0;
+  t.end = rest;
+}
+
+function awaitMore(ref h: Hall, ref c: Client): void {
+  keepRest(ref h, ref c.talk);
+  if (!settle(ref h, ref c)) {
+    refuse(ref h, ref c, 503);
+    enqueue(ref h, ref c);
+    return;
+  }
+  const phase = c.talk.phase;
+  const part: Part = phase === "line" && c.talk.end === 0 ? "idle" : phase === "line" || phase === "head" ? "head" : "body";
+  if (part !== c.part) {
+    c.part = part;
+    c.began = h.now;
+  }
+  const limits = h.limits;
+  const time = part === "idle" ? limits.idleTime : part === "head" ? limits.headTime : limits.bodyTime;
+  setDeadline(ref h, ref c, c.began + u64(time) * 1_000_000 + (part === "body" ? u64(c.talk.filled) / PIECE * SECOND : 0));
+  look(ref h, ref c, TO_READ);
+}
+
+// ---------------------------------------------------------------- memory
+
+// Counts again what this client holds. False if there is no place for it.
+function settle(ref h: Hall, ref c: Client): boolean {
+  const t = c.talk;
+  const holds = u64(t.held.length + t.used + t.headers.length * 64 + t.body.length + c.head.length + c.body.length);
+  h.held = h.held - c.holds + holds;
+  if (c.holds === 0) {
+    c.since = h.now;
+  }
+  c.holds = holds;
+  return h.held <= u64(h.limits.memory) || makeRoom(ref h, ref c);
+}
+
+// Closes connections of the network that holds the most, starting with the one that holds much for
+// long. False if that network has only this client, which is who asked for more.
+function makeRoom(ref h: Hall, ref c: Client): boolean {
+  const sums = new Map<string, u64>();
+  for (const one of h.clients) {
+    if (one !== null && one.holds > 0) {
+      sums.set(one.network, (sums.get(one.network) ?? 0) + one.holds);
+    }
+  }
+  while (h.held > u64(h.limits.memory)) {
+    let network = "";
+    let most: u64 = 0;
+    for (const entry of sums) {
+      if (entry[1] > most) {
+        network = entry[0];
+        most = entry[1];
+      }
+    }
+    let chosen: Client | null = null;
+    let weight: f64 = -1.0;
+    for (const one of h.clients) {
+      if (one !== null && one.network === network && one.number !== c.number && one.holds > 0) {
+        const its = f64(one.holds) * f64(h.now - one.since);
+        if (its > weight) {
+          chosen = one;
+          weight = its;
+        }
+      }
+    }
+    if (chosen === null) {
+      return false;
+    }
+    sums.set(network, most - chosen.holds);
+    leave(ref h, ref chosen);
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- sending
+
+function reply(ref h: Hall, ref c: Client, response: Response): void uses io.err {
+  const t = c.talk;
+  t.stays = t.stays && !h.stops;
+  c.isLast = !t.stays;
+  c.isCut = h.stops;
+  prepare(ref h, ref c, written(t, response, h.limits, h.date));
+  keepRest(ref h, ref c.talk);
+  if (!settle(ref h, ref c)) {
+    refuse(ref h, ref c, 503);
+  }
+}
+
+function prepare(ref h: Hall, ref c: Client, parcel: Parcel): void {
+  c.stage = "sending";
+  c.head = parcel.head;
+  c.body = parcel.body;
+  c.sent = 0;
+  c.part = "none";
+  c.began = h.now;
+}
+
+// Nothing else that this client sent will be read as a request.
+function refuse(ref h: Hall, ref c: Client, status: u16): void {
+  const t = newTalk(c.talk.peer);
+  const isHead = c.talk.isHead && c.talk.phase === "line";
+  c.talk = t;
+  c.isLast = true;
+  c.isCut = true;
+  prepare(ref h, ref c, { head: refusal(status, h.date, true, isHead), body: "" });
+  h.held -= c.holds;
+  c.holds = 0;
+}
+
+// False if there is something left, or if the connection ended.
+function sendRest(ref h: Hall, ref c: Client): boolean {
+  const first = c.head.length;
+  const total = first + c.body.length;
+  while (c.sent < total) {
+    const isHead: boolean = c.sent < first;
+    const count = isHead ? send(c.socket, addressOfText(c.head) + u64(c.sent), u64(first - c.sent), total > first)
+      : send(c.socket, addressOfText(c.body) + u64(c.sent - first), u64(total - c.sent), false);
+    if (count === NOT_YET) {
+      keepRest(ref h, ref c.talk);
+      look(ref h, ref c, TO_WRITE);
+      setDeadline(ref h, ref c, c.began + u64(h.limits.writeTime) * 1_000_000 + u64(total) / PIECE * SECOND);
+      return false;
+    }
+    if (failed(count)) {
+      leave(ref h, ref c);
+      return false;
+    }
+    c.sent += usize(count);
+  }
+  c.head = "";
+  c.body = "";
+  if (!c.isLast) {
+    c.stage = "reading";
+    h.held -= c.holds; // awaitMore counts what is left
+    c.holds = 0;
+    return true;
+  }
+  if (!c.isCut && c.talk.end === c.talk.start && !c.mayRead) {
+    leave(ref h, ref c);
+    return false;
+  }
+  // Closing now would throw away what the client did not read yet, if it sent more.
+  endSending(c.socket);
+  c.talk = newTalk("");
+  h.held -= c.holds;
+  c.holds = 0;
+  c.stage = "leaving";
+  look(ref h, ref c, TO_READ);
+  setDeadline(ref h, ref c, h.now + FAREWELL);
+  return true;
+}
+
+// ---------------------------------------------------------------- asking
+
+// Who to ask, and what for. Each comment ends in what an option is if it is left out.
+export interface ClientOptions {
+  readonly url: string; // starts with http://
+  readonly method?: Method; // GET
+  readonly headers?: readonly Header[]; // none
+  readonly body?: string; // empty
+  readonly timeout?: u32; // milliseconds, for everything: 30,000
+  readonly headerLimit?: usize; // 64 KiB
+  readonly bodyLimit?: usize; // 16 MiB
+}
+
+// What cannot be asked, or an answer that does not follow the rules or passes a limit.
+export class InvalidResponse extends Error {
+  readonly url: string;
+  readonly reason: string;
+}
+
+// Sends one request, in a connection of its own, and gives back what was answered, whatever the
+// status is. It does not follow redirections.
+export function sendRequest(options: ClientOptions): Response throws NetFailed | InvalidResponse uses net.connect {
+  const timeout: u32 = options.timeout ?? 30_000;
+  const head: usize = options.headerLimit ?? 0x10000;
+  const body: usize = options.bodyLimit ?? 0x1000000;
+  if (timeout === 0 || head === 0 || body === 0) {
+    #misuse(8);
+  }
+  const limits = limitsOf({ headerLimit: head, bodyLimit: body });
+  const url = options.url;
+  const to = targetOf(url);
+  if (to === null) {
+    throw new InvalidResponse({ url, reason: url.toLowerCase().startsWith("https:") ? "https is not supported" : "the address is not valid" });
+  }
+  const method = options.method ?? "GET";
+  const text = options.body ?? "";
+  const parts: string[] = [`${method} ${to.target} HTTP/1.1\r\nHost: ${to.authority}\r\nConnection: close\r\n`];
+  if (text !== "" || method === "POST" || method === "PUT" || method === "PATCH") {
+    parts.push(`Content-Length: ${text.length}\r\n`);
+  }
+  for (const one of options.headers ?? []) {
+    const wrong = one.name.toLowerCase() === "host" ? "the header Host comes from the address" : wrongName(one.name) ?? wrongValue(one.value);
+    if (wrong !== null) {
+      throw new InvalidResponse({ url, reason: wrong });
+    }
+    parts.push(`${one.name}: ${one.value}\r\n`);
+  }
+  parts.push("\r\n");
+  parts.push(text);
+  const end = steady() + u64(timeout) * 1_000_000;
+  const connection = try connect({ host: to.host, port: to.port, timeout });
+  const inside = #inside(connection);
+  inside.end = end;
+  let refused: NetFailed | null = null;
+  try {
+    try connection.write(parts.join(""));
+  } catch (e) { // it can have answered before the end, and then closed
+    if (e.reason !== "closed") {
+      throw e;
+    }
+    refused = e;
+  }
+  const t = newTalk("");
+  t.isHead = method === "HEAD";
+  t.phase = "head";
+  let status: u16 = 0;
+  while (true) {
+    const what: u16 = status === 0 ? readStatus(ref t, limits, ref status) : advanceAnswer(ref t, limits, ref status);
+    if (what === WHOLE) {
+      break;
+    }
+    if (what !== MORE) {
+      throw new InvalidResponse({ url, reason: what === 431 ? "the headers of the answer pass headerLimit" : what === 413 ? "the body of the answer passes bodyLimit" : "the answer does not follow the rules of HTTP" });
+    }
+    let more = "";
+    try {
+      more = try connection.read(READ_AT_ONCE);
+    } catch (e) {
+      throw refused ?? e;
+    }
+    if (more === "") {
+      if (t.phase === "rest") {
+        break;
+      }
+      if (refused !== null) {
+        throw refused;
+      }
+      throw new InvalidResponse({ url, reason: "the connection ended before the end of the answer" });
+    }
+    t.held = t.start === t.end ? more : t.held.slice(t.start, t.end) + more;
+    t.start = 0;
+    t.seen = 0;
+    t.end = t.held.length;
+  }
+  return { status, headers: t.headers, body: t.filled === t.body.length ? t.body : t.body.slice(0, t.filled) };
+}
+
+interface Target {
+  readonly host: string; // without the brackets of IPv6
+  readonly port: u16;
+  readonly authority: string; // as in Host
+  readonly target: string;
+}
+
+function targetOf(url: string): Target | null {
+  if (!url.slice(0, 7).toLowerCase().startsWith("http://")) {
+    return null;
+  }
+  const whole = url.slice(7, url.indexOf("#") ?? url.length);
+  const end = Math.min(whole.indexOf("/") ?? whole.length, whole.indexOf("?") ?? whole.length);
+  const authority = whole.slice(0, end);
+  const target = whole.slice(end);
+  const question = target.indexOf("?") ?? target.length;
+  if (authority === "" || !isHost(authority) || !isAll(target.slice(0, question), PATH) || !isAll(target.slice(question).replaceAll("?", "/"), QUERY)) {
+    return null;
+  }
+  const after = authority.startsWith("[") ? (authority.indexOf("]") ?? 0) + 1 : authority.indexOf(":") ?? authority.length;
+  const digits = authority.slice(Math.min(after + 1, authority.length));
+  const port = digits === "" ? 80 : parse<u16>(digits);
+  if (port === null || port === 0) {
+    return null;
+  }
+  const host = authority.startsWith("[") ? authority.slice(1, after - 1) : authority.slice(0, after);
+  return { host, port, authority: port === 80 ? authority.slice(0, after) : authority, target: target.startsWith("/") ? target : `/${target}` };
+}
+
+// HTTP/1.1 200 OK
+function readStatus(ref t: Talk, limits: Limits, ref status: u16): u16 {
+  const line = endOfLine(ref t);
+  if ((line === null ? t.end : line + 1) - t.start > limits.head - t.used) {
+    return 431;
+  }
+  if (line === null) {
+    return MORE;
+  }
+  const text = t.held.slice(t.start, line);
+  const number = text.length < 13 || !isNumber(text.slice(9, 12)) ? null : parse<u16>(text.slice(9, 12));
+  if (number === null || number < 100 || number > 599 || number === 101 || !(text.startsWith("HTTP/1.1 ") || text.startsWith("HTTP/1.0 "))
+    || text[text.length - 1] !== 13 || (text.length > 13 && text[12] !== 32) || !isAll(text.slice(12, text.length - 1), VALUE)) {
+    return 400;
+  }
+  t.isOld = text[7] === 48;
+  t.used += line + 1 - t.start;
+  t.start = line + 1;
+  t.seen = t.start;
+  t.headers = [];
+  t.phase = "head";
+  status = number;
+  return advanceAnswer(ref t, limits, ref status);
+}
+
+function advanceAnswer(ref t: Talk, limits: Limits, ref status: u16): u16 {
+  while (true) {
+    const phase = t.phase;
+    const found: u16 | null = phase === "head" ? readField(ref t, limits, false) : phase === "body" ? takeBody(ref t, WHOLE)
+      : phase === "size" ? readSize(ref t, limits) : phase === "chunk" ? takeBody(ref t, MORE) : phase === "gap" ? passGap(ref t)
+      : phase === "rest" ? takeRest(ref t) : readField(ref t, limits, true);
+    if (found === HEAD) {
+      if (status < 200) { // another one comes
+        status = 0;
+        return readStatus(ref t, limits, ref status);
+      }
+      const result = endAnswerHead(ref t, limits, status);
+      if (result !== null) {
+        return result;
+      }
+    } else if (found !== null) {
+      return found;
+    }
+  }
+}
+
+function takeRest(ref t: Talk): u16 | null {
+  const found = takeBody(ref t, MORE);
+  return found === null ? 413 : found;
+}
+
+// How the body of the answer comes. Without a size, it goes on until the connection ends.
+function endAnswerHead(ref t: Talk, limits: Limits, status: u16): u16 | null {
+  let length: string | null = null;
+  let coding: string | null = null;
+  for (const one of t.headers) {
+    if (one.name === "content-length") {
+      if (length !== null) {
+        return 400;
+      }
+      length = one.value;
+    } else if (one.name === "transfer-encoding") {
+      if (coding !== null) {
+        return 400;
+      }
+      coding = one.value;
+    }
+  }
+  const size = length === null ? 0 : isNumber(length) ? parse<u64>(length) : null;
+  if (size === null || (coding !== null && (length !== null || t.isOld || coding.toLowerCase() !== "chunked"))) {
+    return 400;
+  }
+  if (t.isHead || status === 204 || status === 304) {
+    return WHOLE;
+  }
+  if (coding !== null) {
+    t.phase = "size";
+    return null;
+  }
+  if (size > u64(limits.body)) {
+    return 413;
+  }
+  t.phase = length === null ? "rest" : "body";
+  t.left = length === null ? u64(limits.body) + 1 : size;
+  return null;
 }
 
 // ---------------------------------------------------------------- for who answers
@@ -784,4 +1548,81 @@ export function header(name: string, value: string): Header throws InvalidHeader
 // A response of type text/plain, in UTF-8.
 export function textResponse(status: u16, text: string): Response {
   return { status, headers: [{ name: "Content-Type", value: "text/plain; charset=utf-8" }], body: text };
+}
+
+// A value as JSON.
+export function jsonResponse<T extends Json>(status: u16, value: T): Response throws JsonFailed {
+  return { status, headers: [{ name: "Content-Type", value: "application/json" }], body: try stringifyJson(value) };
+}
+
+// A file inside a folder, with the type that its extension says. If the path leads out of the
+// folder, by .. or by a link, the reason is outside.
+export function fileResponse(root: string, path: string): Response throws FileFailed uses fs.read {
+  if (root === "" || root.includes("\0") || path.includes("\0")) {
+    throw new FileFailed({ path, reason: "invalidPath" });
+  }
+  let place = path;
+  while (place.startsWith("/")) {
+    place = place.slice(1);
+  }
+  const plain = normalizePath(place);
+  if (plain === ".." || plain.startsWith("../")) {
+    throw new FileFailed({ path, reason: "outside" });
+  }
+  const file = openInside(root, place);
+  if (failed(file)) {
+    throw new FileFailed({ path, reason: whyNot(file) });
+  }
+  const parts: string[] = [];
+  let room: usize = READ_AT_ONCE;
+  while (true) {
+    const text = #text(room);
+    const count = readFrom(file, addressOfText(text), u64(room));
+    if (failed(count)) {
+      closeHandle(file);
+      throw new FileFailed({ path, reason: whyNot(count) });
+    }
+    if (count === 0) {
+      break;
+    }
+    parts.push(usize(count) === room ? text : text.slice(0, usize(count)));
+    room = Math.min(room * 2, 0x1000000);
+  }
+  closeHandle(file);
+  return { status: 200, headers: [{ name: "Content-Type", value: typeOf(place) }], body: parts.length === 1 ? parts[0] : parts.join("") };
+}
+
+function whyNot(result: u64): FileReason {
+  return result === OUTSIDE ? "outside" : result === NOT_FOUND ? "notFound" : result === DENIED ? "denied" : result === NOT_FILE ? "notFile"
+    : result === NOT_DIRECTORY ? "notDirectory" : result === INVALID_PATH ? "invalidPath" : "other";
+}
+
+function typeOf(path: string): string {
+  switch (extensionOf(path).toLowerCase()) {
+    case ".html": case ".htm": return "text/html; charset=utf-8";
+    case ".css": return "text/css; charset=utf-8";
+    case ".js": case ".mjs": return "text/javascript; charset=utf-8";
+    case ".txt": case ".log": return "text/plain; charset=utf-8";
+    case ".md": return "text/markdown; charset=utf-8";
+    case ".csv": return "text/csv; charset=utf-8";
+    case ".xml": return "application/xml";
+    case ".json": case ".map": return "application/json";
+    case ".wasm": return "application/wasm";
+    case ".pdf": return "application/pdf";
+    case ".zip": return "application/zip";
+    case ".gz": return "application/gzip";
+    case ".svg": return "image/svg+xml";
+    case ".png": return "image/png";
+    case ".jpg": case ".jpeg": return "image/jpeg";
+    case ".gif": return "image/gif";
+    case ".webp": return "image/webp";
+    case ".avif": return "image/avif";
+    case ".ico": return "image/x-icon";
+    case ".woff": return "font/woff";
+    case ".woff2": return "font/woff2";
+    case ".mp3": return "audio/mpeg";
+    case ".mp4": return "video/mp4";
+    case ".webm": return "video/webm";
+    default: return "application/octet-stream";
+  }
 }

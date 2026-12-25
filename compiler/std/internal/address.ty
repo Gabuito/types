@@ -163,3 +163,16 @@ function hexOf(word: u16): string {
   }
   return textAt(bytes, 0, bytes.length);
 }
+
+// A name that DNS can have: letters in lower case, digits, - and _ in parts of up to 63.
+export function isName(name: string): boolean {
+  return name.length <= 253 && name.split(".").every((part) => {
+    for (let i: usize = 0; i < part.length; i++) {
+      const c = part[i];
+      if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45 || c === 95)) {
+        return false;
+      }
+    }
+    return part !== "" && part.length <= 63;
+  });
+}

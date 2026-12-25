@@ -32,6 +32,8 @@ start 5-hash hash.ts
 start 5-std std.ts
 start 5-json json.ts --seed "$seed"
 start 5-processos process.ts
+start 5-rede net.ts
+start 5-http http.ts
 start 5-testes tests.ts
 start 5-estilo format.ts --seed "$seed"
 start 5-sozinhas alone.ts
@@ -74,6 +76,8 @@ start 8-coletor-wine heap.ts --wine
 start 8-hash-wine hash.ts --wine
 start 8-std-wine std.ts --wine
 start 8-processos-wine process.ts --wine
+start 8-rede-wine net.ts --wine
+start 8-http-wine http.ts --wine --count 3000
 start 8-testes-wine tests.ts --wine
 start 8-estilo-wine format.ts --wine --seed "$seed" --every 5 --count 60
 start 8-sozinhas-wine alone.ts --wine

@@ -1,7 +1,7 @@
 // What the other modules of std ask to Linux. system-windows.ty has the same functions.
 import {
   addressOf, addressOfText, blankFacts, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER,
-  NOT_DIRECTORY, NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, textAt, textFrom, TO_APPEND, TO_CREATE, TO_CREATE_NEW,
+  NOT_DIRECTORY, NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, OUTSIDE, textAt, textFrom, TO_APPEND, TO_CREATE, TO_CREATE_NEW,
   TO_CREATE_PRIVATE, TO_READ, word16, word32, word64, zeros,
 } from "std/internal/bytes";
 
@@ -166,6 +166,37 @@ export function openFile(path: string, how: u64): u64 {
     return failed(found) ? found : NOT_FILE;
   }
   return file;
+}
+
+const ONLY_NAME: u64 = 0x200000; // O_PATH: nothing of the file is read yet
+
+// Opens a file to read only if it is inside a folder, whatever links the path has: it says where it
+// is after it was found, so nobody can change it in between.
+export function openInside(folder: string, path: string): u64 {
+  const root = askPath(CALL_OPEN, folder, ONLY_NAME | FOLDER | NOT_INHERITED, 0);
+  if (failed(root)) {
+    return root;
+  }
+  const file = askPath(CALL_OPEN, `${folder}/${path}`, ONLY_NAME | NOT_INHERITED, 0);
+  if (failed(file)) {
+    closeHandle(root);
+    return file;
+  }
+  const top = placeOfHandle(root);
+  const place = placeOfHandle(file);
+  let result = OTHER;
+  if (top !== null && place !== null) {
+    result = place.startsWith(top.endsWith("/") ? top : `${top}/`) ? openFile(`/proc/self/fd/${file}`, TO_READ) : place === top ? NOT_FILE : OUTSIDE;
+  }
+  closeHandle(root);
+  closeHandle(file);
+  return result;
+}
+
+function placeOfHandle(handle: u64): string | null {
+  const bytes = zeros(LINK_SIZE);
+  const size = askPath(CALL_READ_LINK, `/proc/self/fd/${handle}`, addressOf(bytes), u64(LINK_SIZE));
+  return failed(size) || size === u64(LINK_SIZE) ? null : textAt(bytes, 0, usize(size));
 }
 
 // How many bytes came to this address, or 0 at the end.

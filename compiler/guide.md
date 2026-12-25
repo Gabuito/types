@@ -381,6 +381,40 @@ export function main(): 0 | 1 uses io.out {
 - `std/process`: `run(program, args, options)`, with no shell.
 - `std/time`: `now elapsed sleep formatTime parseTime`. `std/random`: `randomU64 randomBytes randomBelow seededRandom`. `std/env`: `environment`.
 - `std/test`: `assert assertEqual fail testDirectory`.
+- `std/net`: `connect listen`, for TCP. `listen` is for this machine only, unless `host` is `"0.0.0.0"` or `"::"`. They throw `NetFailed`, with `address` and `reason`. There is no TLS.
+- `std/http`: `serve simulate matchPath queryValues findHeader header textResponse jsonResponse fileResponse sendRequest`.
+
+```ts
+import { fileResponse, matchPath, Request, Response, serve, simulate, textResponse } from "std/http";
+import { listen, NetFailed } from "std/net";
+
+function answer(request: Request): Response uses fs.read {
+  const greeted = matchPath("/hello/:name", request.path);
+  if (greeted !== null) {
+    return request.method === "GET" ? textResponse(200, `hello, ${greeted[0]}`) : textResponse(405, "use GET");
+  }
+  const page = matchPath("/pages/*", request.path);
+  if (page !== null) {
+    try {
+      return try fileResponse("pages", page[0]); // never leaves the folder
+    } catch (e) {
+      return textResponse(e.reason === "notFound" ? 404 : 403, e.reason);
+    }
+  }
+  return textResponse(404, "nothing here");
+}
+
+function work(): void throws NetFailed uses net.listen, io.err, fs.read {
+  try serve(try listen({ port: 8080 }), {}, answer); // until Ctrl+C or server.stop()
+}
+
+export function main(): void uses io.out, io.err, fs.read {
+  const said = simulate("GET /hello/ana%20b HTTP/1.1\r\nHost: x\r\n\r\n", {}, answer); // no network, for tests
+  print(said.split("\r\n")[0]); // -> HTTP/1.1 200 OK
+}
+```
+
+`answer` cannot throw: each error becomes a response. It can take a second parameter, `server: ServerControl`. The options of `serve` are limits, all on by default. One request is answered at a time, and `Date`, `Content-Length` and `Connection` belong to the server. Use `header(name, value)` for a value that comes from outside.
 
 `types guide std/fs` shows the signatures of one of them.
 

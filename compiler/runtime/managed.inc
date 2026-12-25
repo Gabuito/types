@@ -59,6 +59,9 @@ managed:
         ENTRY   no_random
         ENTRY   text_plain
         ENTRY   report
+        ENTRY   flush_now
+        ENTRY   on_stop
+        ENTRY   stops
         align   ENTRY_SIZE, db 0xcc
 %if ($ - managed) != (MANAGED_CODE + MANAGED_FUNCTIONS)*ENTRY_SIZE
   %error "managed entry table does not match layout.inc"

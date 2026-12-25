@@ -1014,6 +1014,9 @@ function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_NO_RANDOM, TY_VOID, 0);
   try managedFunction(ref m, L_PLAIN, size, text | size << 8);
   try managedFunction(ref m, L_REPORT, TY_VOID, word | text << 8);
+  try managedFunction(ref m, L_FLUSH, TY_VOID, 0);
+  try managedFunction(ref m, L_ON_STOP, word, word);
+  try managedFunction(ref m, L_STOPS, word, 0);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;

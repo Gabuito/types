@@ -1,8 +1,7 @@
 // What std/net and std/http ask to Linux. net-windows.ty has the same functions.
-import { numbersOf, placeAt, sizeOf } from "std/internal/address";
+import { isName, numbersOf, placeAt, sizeOf } from "std/internal/address";
 import {
-  addressOf, addressOfText, CLOSED, DENIED, failed, IN_USE, NO_NAME, NOT_YET, NOTHING, OTHER, put32, REFUSED, textAt, TIMED_OUT, UNREACHABLE, word16,
-  word32, zeros,
+  addressOf, CLOSED, DENIED, failed, IN_USE, NO_NAME, NOT_YET, NOTHING, OTHER, put32, put64, REFUSED, textAt, TIMED_OUT, UNREACHABLE, word32, word64, zeros,
 } from "std/internal/bytes";
 import { closeHandle, drawBytes, openFile, readFrom, steady } from "std/internal/system";
 
@@ -18,6 +17,11 @@ const CALL_NAME: u64 = 51; // getsockname
 const CALL_SET: u64 = 54; // setsockopt
 const CALL_GET: u64 = 55; // getsockopt
 const CALL_ACCEPT: u64 = 288; // accept4
+const CALL_SIGNAL_ACTION: u64 = 13; // rt_sigaction
+const CALL_POLLER: u64 = 291; // epoll_create1
+const CALL_POLLER_SET: u64 = 233; // epoll_ctl
+const CALL_POLLER_WAIT: u64 = 232; // epoll_wait
+const CALL_BELL: u64 = 290; // eventfd2
 
 const INTERRUPTED: u64 = 0xfffffffffffffffc; // -EINTR
 const NO_WAIT: u64 = 0x80800; // SOCK_NONBLOCK and SOCK_CLOEXEC
@@ -41,7 +45,7 @@ function answerOf(result: u64): u64 {
       return NOT_YET;
     case 1: case 13:
       return DENIED;
-    case 32: case 103: case 104: case 107: case 108:
+    case 9: case 22: case 32: case 88: case 103: case 104: case 107: case 108:
       return CLOSED;
     case 98:
       return IN_USE;
@@ -164,16 +168,122 @@ export function receive(socket: u64, address: u64, size: u64): u64 {
   return ask(CALL_RECEIVE, socket, address, size, 0, 0);
 }
 
-export function send(socket: u64, address: u64, size: u64): u64 {
-  return ask(CALL_SEND, socket, address, size, NO_SIGNAL, 0);
+// more: what follows comes right after, and can go in the same packet.
+export function send(socket: u64, address: u64, size: u64, more: boolean): u64 {
+  return ask(CALL_SEND, socket, address, size, more ? NO_SIGNAL | 0x8000 : NO_SIGNAL, 0);
 }
 
 export function endSending(socket: u64): u64 {
   return ask(CALL_SHUTDOWN, socket, 1, 0, 0, 0);
 }
 
+// The function that closes a socket, if it is not the one for files.
+export function closerOf(): u64 {
+  return 0;
+}
+
 export function closeSocket(socket: u64): void {
   closeHandle(socket);
+}
+
+// ---------------------------------------------------------------- many at the same time
+
+const MOST_EVENTS: usize = 256;
+const EVENT_SIZE: usize = 12;
+const BELL: u64 = 0xffffffff;
+const STOPS: readonly u64[] = [2, 15]; // SIGINT and SIGTERM
+const LET_BE: u64 = 1; // SIG_IGN
+
+// Waits for many sockets, each with a number that who uses it chose.
+export interface Poller {
+  handle: u64;
+  events: u8[];
+  bell: u64; // can be read once someone asked the program to stop, or NOTHING
+  before: u8[][]; // what each of STOPS did
+  rang: boolean;
+}
+
+export function openPoller(ref poller: Poller | null): u64 {
+  const handle = ask(CALL_POLLER, 0x80000, 0, 0, 0, 0);
+  if (!failed(handle)) {
+    poller = { handle, events: zeros(MOST_EVENTS * EVENT_SIZE), bell: NOTHING, before: [], rang: false };
+  }
+  return handle;
+}
+
+// From now on, what is one of TO_READ, TO_WRITE or 0, and before is what it was.
+export function watch(ref p: Poller, socket: u64, number: u64, what: u64, before: u64): u64 {
+  if (what === before) {
+    return 0;
+  }
+  const event = zeros(EVENT_SIZE);
+  put32(ref event, 0, what);
+  put32(ref event, 4, number);
+  return ask(CALL_POLLER_SET, p.handle, before === 0 ? 1 : what === 0 ? 2 : 3, socket, addressOf(event), 0);
+}
+
+// How many of them have something to do, after waiting up to so many milliseconds, or for as long
+// as it takes if it is NOTHING. numberAt says which ones.
+export function waitAny(ref p: Poller, ms: u64): usize {
+  const count: u64 = #call(CALL_POLLER_WAIT, p.handle, addressOf(p.events), u64(MOST_EVENTS), ms === NOTHING ? ms : Math.min(ms, 0x7fffffff), 0, 0);
+  if (failed(answerOf(count))) {
+    return 0;
+  }
+  let kept: usize = 0;
+  for (let i: usize = 0; i < usize(count); i++) {
+    const number = word32(p.events, i * EVENT_SIZE + 4);
+    if (number === BELL) {
+      p.rang = true;
+    } else {
+      put32(ref p.events, kept * EVENT_SIZE + 4, number);
+      kept++;
+    }
+  }
+  return kept;
+}
+
+export function numberAt(p: Poller, i: usize): u64 {
+  return word32(p.events, i * EVENT_SIZE + 4);
+}
+
+// From now on, Ctrl+C and who asks the program to end only make hasRung say so. A second time ends it.
+export function hangBell(ref p: Poller): void {
+  const bell = ask(CALL_BELL, 0, 0x80800, 0, 0, 0);
+  if (failed(bell)) {
+    return; // it will end at the first time, as any program
+  }
+  p.bell = bell;
+  watch(ref p, bell, BELL, TO_READ, 0);
+  const handler: u64 = #onStop(bell);
+  for (const signal of STOPS) {
+    const old = zeros(32);
+    ask(CALL_SIGNAL_ACTION, signal, 0, addressOf(old), 8, 0);
+    p.before.push(old);
+    if (word64(old, 0) !== LET_BE) {
+      const action = zeros(32);
+      put64(ref action, 0, handler);
+      put64(ref action, 8, 0x8c000000); // SA_RESTORER, SA_ONSTACK and SA_RESETHAND
+      put64(ref action, 16, handler - 16);
+      ask(CALL_SIGNAL_ACTION, signal, addressOf(action), 0, 8, 0);
+    }
+  }
+}
+
+// To call before closing a socket that is watched.
+export function forget(ref p: Poller, number: u64): void {} // the system does it
+
+export function hasRung(p: Poller): boolean {
+  return p.rang;
+}
+
+export function closePoller(ref p: Poller): void {
+  for (let i: usize = 0; i < p.before.length; i++) {
+    ask(CALL_SIGNAL_ACTION, STOPS[i], addressOf(p.before[i]), 0, 8, 0);
+  }
+  if (p.bell !== NOTHING) {
+    closeHandle(p.bell);
+  }
+  closeHandle(p.handle);
 }
 
 // ---------------------------------------------------------------- names
@@ -235,19 +345,6 @@ export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]
     }
   }
   return result;
-}
-
-// Letters, digits, - and _ in parts of up to 63.
-function isName(name: string): boolean {
-  return name.length <= 253 && name.split(".").every((part) => {
-    for (let i: usize = 0; i < part.length; i++) {
-      const c = part[i];
-      if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c === 45 || c === 95)) {
-        return false;
-      }
-    }
-    return part !== "" && part.length <= 63;
-  });
 }
 
 // The words of each line of a file, without comments. None if it cannot be read.
@@ -346,7 +443,7 @@ function exchangeDatagram(question: u8[], server: u8[], deadline: u64, ref answe
     return socket;
   }
   let result = ask(CALL_CONNECT, socket, addressOf(server), sizeOf(server), 0, 0); // only this server can answer
-  result = failed(result) ? result : send(socket, addressOf(question), u64(question.length));
+  result = failed(result) ? result : send(socket, addressOf(question), u64(question.length), false);
   while (!failed(result)) {
     if (!waitFor(socket, TO_READ, deadline)) {
       result = TIMED_OUT;
@@ -371,7 +468,7 @@ function exchangeStream(question: u8[], server: u8[], deadline: u64, ref answer:
   }
   const sized: u8[] = [u8(question.length >> 8), u8(question.length & 255), ...question];
   let result: u64 = waitFor(socket, TO_WRITE, deadline) ? endConnection(socket) : TIMED_OUT;
-  result = failed(result) ? result : send(socket, addressOf(sized), u64(sized.length));
+  result = failed(result) ? result : send(socket, addressOf(sized), u64(sized.length), false);
   let came: usize = 0;
   let wanted: usize = 2;
   const first = zeros(2);

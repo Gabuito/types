@@ -205,7 +205,7 @@ function partsUsed(m: Compiler): u64 {
   if (isPartUsed(m, L_HASH_NUMBER) || isPartUsed(m, L_HASH_TEXT)) {
     parts = parts | 1 << PART_HASH;
   }
-  if (isPartUsed(m, L_CALL) || isPartUsed(m, L_CALL_LONG) || isPartUsed(m, L_PLACE) || isPartUsed(m, L_WORD) || isPartUsed(m, L_WINDOWS) || isPartUsed(m, L_MISUSE) || isPartUsed(m, L_ENVIRONMENT) || isPartUsed(m, L_FAILURE) || isPartUsed(m, L_PLAIN) || isPartUsed(m, L_REPORT)) {
+  if (isPartUsed(m, L_CALL) || isPartUsed(m, L_CALL_LONG) || isPartUsed(m, L_PLACE) || isPartUsed(m, L_WORD) || isPartUsed(m, L_WINDOWS) || isPartUsed(m, L_MISUSE) || isPartUsed(m, L_ENVIRONMENT) || isPartUsed(m, L_FAILURE) || isPartUsed(m, L_PLAIN) || isPartUsed(m, L_REPORT) || isPartUsed(m, L_FLUSH) || isPartUsed(m, L_ON_STOP) || isPartUsed(m, L_STOPS)) {
     parts = parts | 1 << PART_SYSTEM;
   }
   if (isPartUsed(m, L_INPUT_FILL)) {
@@ -260,11 +260,15 @@ function importUsed(ref m: Compiler, c: ref u8[], parts: u64): void {
   const sites: u64 = planWord(m, PLAN_SITES);
   const count: u64 = planWord(m, PLAN_SITES + 4);
   let imports: u64 = 0;
+  let network: u64 = 0;
   if (hasPart(parts, PART_RUN)) { // the loader needs those that can be asked for
-    imports = (1 << IMPORTS) - 1;
+    imports = (1 << SECURITY_IMPORTS) - 1;
   }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    imports = f.isAbstract || !isKept(m, f) ? imports : imports | f.imports;
+    if (!f.isAbstract && isKept(m, f)) {
+      imports = imports | f.imports;
+      network = network | f.network;
+    }
   }
   for (let i: u64 = 0; i < count; i++) {
     const site: u64 = planWord(m, sites + i * 4);
@@ -272,14 +276,15 @@ function importUsed(ref m: Compiler, c: ref u8[], parts: u64): void {
       imports = imports | 1 << (site >> 24);
     }
   }
+  m.imports = imports;
+  m.network = network;
   for (let i: u64 = 0; i < count; i++) {
     const site: u64 = planWord(m, sites + i * 4);
     const at: u64 = site & 0xffffff;
     if (hasPart(parts, partOf(m, at))) {
-      put32(ref c, at, distance(at + 4 + TEXT_AT, importPlace(imports, site >> 24)));
+      put32(ref c, at, distance(at + 4 + TEXT_AT, importPlace(m, site >> 24)));
     }
   }
-  m.imports = imports;
 }
 
 function partOf(m: Compiler, at: u64): u64 {
@@ -2222,7 +2227,7 @@ function callUser(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit 
     if (m.windows === 1) {
       emit3(ref m, ref c, 0x48, 0x8b, 0x05); // mov rax, [its address]
       const site: u64 = m.pos;
-      emit32(ref m, ref c, distance(site + 4 + TEXT_AT, importPlace(m.imports, importOf(n))));
+      emit32(ref m, ref c, distance(site + 4 + TEXT_AT, importPlace(m, importOf(n))));
     } else {
       emit2(ref m, ref c, 0x0f, 0x0b); // ud2: nothing calls it
     }

@@ -35,6 +35,7 @@ export interface FileReader {
   readonly path: string; // runtime/system.inc closes the file, and finds the handle after two references
   readonly waiting: string; // what was read before it was asked for, from start to end
   handle: u64;
+  readonly closer: u64; // on Windows, the function that closes it, or 0 for the usual one
   start: usize;
   end: usize;
 }
@@ -44,6 +45,7 @@ export interface FileWriter {
   readonly path: string;
   readonly waiting: string; // what was not given to the system yet, from start to end
   handle: u64;
+  readonly closer: u64;
   start: usize;
   end: usize;
 }
@@ -72,7 +74,7 @@ export function openRead(path: string): own FileReader throws FileFailed uses fs
   try checkPath(path);
   const handle = try made(openFile(path, TO_READ), path);
   // One more byte than it will ever hold: a slice of a whole text is that same text, which changes.
-  const file: FileReader = { path, waiting: #text(ROOM + 1), handle, start: 0, end: 0 };
+  const file: FileReader = { path, waiting: #text(ROOM + 1), handle, closer: 0, start: 0, end: 0 };
   return #owned(file);
 }
 
@@ -127,7 +129,7 @@ function #readerLine(file: ref FileReader): string | null throws FileFailed uses
 function openWrite(path: string, how: u64): own FileWriter throws FileFailed {
   try checkPath(path);
   const handle = try made(openFile(path, how), path);
-  const file: FileWriter = { path, waiting: #text(ROOM), handle, start: 0, end: 0 };
+  const file: FileWriter = { path, waiting: #text(ROOM), handle, closer: 0, start: 0, end: 0 };
   return #owned(file);
 }
 

@@ -1057,6 +1057,11 @@ Estas são todas as mudanças que um programa ou teste de Types-2 percebe, com a
 
 O programa afetado é sempre recusado, nunca muda de sentido. A quebra entra em `breaking`, no `version.json` da 0.3.0.
 
+**Na 0.3.1,** dois tipos de programa que a 0.3.0 aceita passam a ser recusados, e entram em `breaking`:
+
+- a chamada genérica em que o parâmetro só vinha da ordem dos casos de uma união, como `Full<u32> | Some<i32> | Empty` com um valor que só pode ser `Empty`: `T0317`, e a saída é escrever o tipo;
+- a função chamada `parse`, `checked`, `Map`, `Set` ou `compare` que [chama a si mesma em todo caminho](#nomes-predefinidos), e por isso nunca voltaria: `T0202`.
+
 ### Formas que saem
 
 Cada uma repetia outra, contra o [caminho único](especificacao.md#um-caminho-único). O dono do projeto decidiu tirá-las na 0.3.0. O programa afetado é sempre recusado, nunca muda de sentido. A única mudança de resultado desta versão é a de [`wrap`](#wrap-com-conta-modular), e só em um programa que parava com um defeito.

@@ -364,7 +364,7 @@ Quando o parâmetro é uma união genérica, como `Maybe<T>` em `type Maybe<T> =
 - Um argumento do tipo de um caso determina só os parâmetros que esse caso cita. `Full<u32>` fixa `T` em `u32`. `Empty` não fixa nenhum, e os que faltam vêm dos passos seguintes ou dos outros argumentos.
 - Só contam a chamada e os tipos do que aparece nela. Um tipo escrito em outro lugar do programa nunca muda a resposta.
 
-Assim, `f(empty)`, com `empty: Empty` e nada mais que diga o `T`, é `T0317`. A saída é `f<u32>(empty)`.
+Assim, `f(empty)`, com `empty: Empty` e nada mais que diga o `T`, é `T0317`. A saída é `f<u32>(empty)`. E em `const r: Shape[] = h(empty, circle)`, com `h<T>(m: Maybe<T>, d: T): T[]` e `circle: Circle`, o passo 1 fixa `T` em `Circle` antes de olhar o tipo esperado. Como `Circle[]` não serve onde se pede `Shape[]`, é `T0302`, e a saída é `h<Shape>(empty, circle)`.
 
 Depois disso, cada argumento é verificado normalmente. Se faltar algum parâmetro de tipo, `T0317`. Ou todos são escritos na chamada, ou nenhum, sem contar os de erro e efeito.
 

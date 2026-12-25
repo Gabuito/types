@@ -209,6 +209,15 @@ function canRename(declarations: Declaration[], name: string): boolean {
   }));
 }
 
+// Um nome do mesmo tamanho, que o programa não tem em lugar nenhum. Null se o sorteio não acha.
+function unused(name: string, random: Random, taken: Set<string>): string | null {
+  for (let i = 0; i < 20; i++) {
+    const other = `${"QZXWKJ"[random.below(6)]}${"qzxwkj"[random.below(6)]}${name.slice(2)}`.slice(0, name.length);
+    if (!taken.has(other) && !RESERVED.has(other)) return other;
+  }
+  return null;
+}
+
 function divide(declarations: Declaration[], random: Random, isExact: boolean): Division {
   const count = Math.min(declarations.length, 2 + random.below(7));
   const paths = ["main.ty", ...Array.from({ length: count - 1 }, (_, i) => random.pick([`m${i}.ty`, `lib/m${i}.ty`, `lib/deep/m${i}.ty`]))];
@@ -245,11 +254,20 @@ function divide(declarations: Declaration[], random: Random, isExact: boolean): 
         list.set(name, { from, as });
         continue;
       }
-      const others = random.chance(40) ? collisionsWith(mine, name, (word) => std.has(word) || mine.some((one) => one.name === word) || needs.has(word) || [...list.values()].some((one) => one.as === word)) : [];
-      const fitting = isExact ? others.filter((word) => word.length === name.length) : others;
       const isShort = mine.some((one) => one.tokens.some((token, i) => token.text === name && uses(one)[i] === "short"));
-      if (fitting.length && !(isExact && isShort)) {
-        as = random.pick(fitting);
+      if (isExact) { // de um tamanho só, para as colunas não mudarem, e que não esteja no programa: veja a nota em checkWrong
+        const other = isShort || !random.chance(50) ? null : unused(name, random, taken);
+        if (other !== null) {
+          as = other;
+          taken.add(other);
+          alias(other, name);
+        }
+        list.set(name, { from, as });
+        continue;
+      }
+      const others = random.chance(40) ? collisionsWith(mine, name, (word) => std.has(word) || mine.some((one) => one.name === word) || needs.has(word) || [...list.values()].some((one) => one.as === word)) : [];
+      if (others.length) {
+        as = random.pick(others);
         alias(as, name);
         collisions++;
         if (isShort || as.length !== name.length) isShifted = true;
@@ -465,7 +483,9 @@ async function checkGood(name: string, declarations: Declaration[], random: Rand
   if (!same(e, f, division)) fail(name, `  esperado: ${show(e)}\n  obtido:   ${show(f, division)}`, division);
 }
 
-// O erro fica no mesmo lugar, com o mesmo código, e, se nenhum nome mudou, a mesma mensagem.
+// O erro fica no mesmo lugar, com o mesmo código, e, se nenhum nome mudou, a mesma mensagem. Os nomes novos
+// não estão no programa: em um errado, uma variável pode ser lida como um tipo, e o arquivo dividido acharia um
+// tipo com esse nome, que o arquivo único não tem. Nomes iguais aos de campos e variáveis ficam em checkGood.
 async function checkWrong(name: string, declarations: Declaration[], random: Random, at: string, isDeclared: boolean): Promise<void> {
   const division = divide(declarations, random, true);
   write(join(at, "one"), [{ path: "main.ty", text: joined(division.declarations) }]);
@@ -495,6 +515,16 @@ function broken(declarations: Declaration[], random: Random): Declaration[] {
   const text = one.text.slice(0, token.at) + other + one.text.slice(token.at + token.text.length);
   return declarations.map((each, i) => i === which ? { ...one, text, tokens: tokensOf(text) } : each);
 }
+
+// Este dividia mal quando o nome novo de Graph era o de uma variável, que o erro faz ser lida como um tipo.
+const misread = `interface Graph { names: string[]; }
+function firstOf(colors: usize[]): usize {
+  const taken: boolean[] = [true];
+  return colors.filter((color) => usize < taken.length).length;
+}
+function sizeOf(graph: Graph): usize { return graph.names.length + firstOf([1]); }
+export function main(): void uses io.out { print(sizeOf({ names: [] })); }
+`;
 
 const ready: { name: string; declarations: Declaration[] }[] = [];
 async function worker(jobs: (() => Promise<void>)[]): Promise<void> {
@@ -527,7 +557,8 @@ if (failures === 0) {
     const declarations = declarationsOf(text);
     return declarations === null || declarations.length < 2 ? [] : [() => inPlace((at) => checkWrong(name, declarations, new Random(base + i), at, false))];
   });
-  await spread(listed);
+  const again = Array.from({ length: 100 }, (_, i) => () => inPlace((at) => checkWrong(`uma variável lida como tipo (${i})`, declarationsOf(misread)!, new Random(i), at, true)));
+  await spread([...listed, ...again]);
   for (let i = 0; counts.wrong < wanted && failures < 5; i += 100) {
     await spread(Array.from({ length: 100 }, (_, j) => () => inPlace((at) => {
       const random = new Random(-base - i - j);

@@ -94,6 +94,18 @@ function transaction<T, E extends Error, F extends Effect>(ref db: Db, work: (re
 - Repetir a transação em um erro do próprio pacote, vindo por `E`, continua sem forma. Um `case` só com esse erro, e `throw e` no resto, pode ser aceito depois sem quebrar programa.
 - O otimizador trata toda chamada a C, ou a uma função que ele não vê, como uma que pode alterar qualquer objeto gerenciado.
 
+### Trocar dois lugares
+
+`[a[i], a[j]] = [a[j], a[i]];` é como TypeScript troca dois elementos, e agentes a escrevem em quase toda ordenação. Hoje é `T0102`. Passa a ser aceita, só nesta forma:
+
+- Dois lugares do mesmo tipo à esquerda, e os mesmos dois, cruzados, à direita. Qualquer outra desestruturação em uma atribuição continua recusada, com uma mensagem que mostra as duas atribuições.
+- Os lugares não contêm chamada, porque a mesma parte está escrita duas vezes. Cada um é avaliado uma só vez, e nada é alocado.
+- Não há uma função `swap`: esta forma já diz tudo. Uma variável no meio continua possível.
+
+### Ler ao lado de um `ref`
+
+`fill(ref line, line.length)` é `T0415` desde Types-0, embora o valor seja copiado antes da chamada. Passa a ser aceito ler um escalar, `string` ou parte gerenciada do que foi passado por `ref`. Passar o próprio vetor duas vezes continua recusado.
+
 ### Copiar um objeto
 
 ```ts
@@ -330,17 +342,22 @@ export interface Tensor {
 }
 ```
 
-Esta é a direção, não a norma. Um modelo das regras abaixo rodou com um milhão de programas sorteados, sem falha, com partes gerenciadas, como `shape`, e genéricos. Elas só viram norma depois de revisadas, junto com a regra de liberação dos [valores de C](#c-e-memória-bruta).
+Esta é a direção, não a norma. Um modelo das regras rodou com um milhão de programas sorteados, sem falha, com partes gerenciadas, como `shape`, e genéricos. Elas só viram norma depois de revisadas, junto com a regra de liberação dos [valores de C](#c-e-memória-bruta).
 
 - **O todo é `own`:** só existe em uma variável `own` ou em um parâmetro `own` ou `ref`, com as regras de posse que já existem. Ele não contém a si mesmo, direta ou indiretamente.
-- **Nunca se consome só um campo.** `free(t.data)` e `const d = t.data;` são recusados. `const { data, shape } = t;` consome `t` e dá um dono a cada parte; a que não foi citada é solta ali. Cada campo aparece uma vez, e `{ ...t }` é recusado.
+- **Nunca se consome só um campo.** `free(t.data)` e `const d = t.data;` são recusados. `const { data, shape } = t;` consome `t` e dá um dono a cada parte; a que não foi citada é solta ali. Se uma parte é um recurso de C, todas as partes `own` precisam ser citadas, porque soltar só uma pode deixar outra apontando para ela. Cada campo aparece uma vez, e `{ ...t }` é recusado.
 - **Trocar um campo** avalia o valor novo, solta o que está no campo naquele momento e guarda o novo. Se o valor novo lança, o antigo continua inteiro.
-- **Uma regra para emprestar:** um operando que é um lugar, como uma variável, um campo ou um elemento, continua em uso até a operação terminar, e nenhum outro operando pode soltar nem trocar o que está em uso. Senão, é `T0415`. Dela saem os argumentos de uma chamada, os índices, o objeto antes do ponto e os dois lados de uma atribuição: em `t.data[0] = try grow(ref t);`, `grow` poderia trocar o vetor, e a gravação cairia em memória solta. Um índice não separa dois lugares: `f(ref t.data[i], ref t.data[j])` é recusado, e `f(ref t.a, ref t.b)`, aceito.
+- **Uma regra para emprestar:** um operando que é um lugar, como uma variável, um campo ou um elemento, continua em uso até a operação terminar, e nenhum outro operando pode soltar nem trocar o que está em uso. Senão, é `T0415`.
+  - **O que fica em uso** é o que contém a última parte do lugar: o vetor em `t.data[0]`, o objeto `o.inner` em `o.inner.count`, e a variável em `t.count`. O que é passado por `ref`, ou é o objeto de um método, fica em uso ele mesmo.
+  - Ela se apoia em uma garantia: **quem recebe um `ref` troca o que está dentro do valor, nunca o próprio valor.** Por isso `t.count = next(ref t);` é aceito, e `t.data[0] = grow(ref t);` e `o.inner.count += grow(ref o);` são recusados: `grow` pode trocar o vetor ou o objeto que recebe a gravação.
+  - Só ler nunca é recusado, como em `push(ref list, list.count)`: o valor é copiado antes.
+  - Um índice não separa dois lugares: `f(ref t.data[i], ref t.data[j])` é recusado, e `f(ref t.a, ref t.b)`, aceito.
 - **Partes gerenciadas** e escalares são copiados como em todo programa. `const s = t.shape;` não consome `t`.
 - **Genéricos:** `interface Buffer<T extends Numeric> { data: own T[]; }` é aceito. Um argumento de tipo continua sem poder ser `own`.
 - **Ordem:** os campos são soltos na ordem inversa da declaração. Um campo `private` só é trocado ou desmontado no módulo da `interface`. Um campo cujo tipo veio de `types bind` precisa ser `private`: em um par como um modelo e o contexto que o usa, trocar só o modelo deixaria o contexto apontando para memória solta. Dentro do módulo, o cuidado é de quem o escreve, e `types audit` o lista.
 - **O que precisa ser fechado,** como um `FileWriter`, passa a exigência para o todo. Soltá-lo sem fechar é `T0420`, também em uma troca, com as mesmas exceções de hoje quando um erro sai da função.
-- **O que não se escreve:** em um parâmetro `ref`, `t.data = shrink(t.data)`, com `shrink` consumindo o vetor, nem a troca de dois campos entre si. E trocar um vetor exige os dois vivos por um instante.
+- **Trocar dois campos entre si:** `[g.front, g.back] = [g.back, g.front];`, a forma do [Types-4](#trocar-dois-lugares), também por `ref`. Aqui os dois lugares são campos `own` do mesmo tipo, e nenhum contém o outro. Nada é solto. Uma variável ou um parâmetro `own` inteiro não pode ser trocado, porque quebraria a garantia acima.
+- **O que não se escreve:** em um parâmetro `ref`, `t.data = shrink(t.data)`, com `shrink` consumindo o vetor. E trocar um vetor exige os dois vivos por um instante.
 
 O compilador repete os sorteios do modelo antes de a etapa fechar.
 
@@ -386,6 +403,7 @@ O compilador repete os sorteios do modelo antes de a etapa fechar.
 | `interface Point { private x: f64; }`, sem `export` | Ninguém de fora o veria |
 | `t.data[0] = try grow(ref t);`, com `t` um `Tensor` | `grow` pode trocar o vetor antes da gravação |
 | `const a: Account = { owner: "Ana", balance: 5 };`, em outro módulo | O mesmo: use `openAccount` |
+| `o.inner.count += grow(ref o);`, com `inner` um campo `own` | `grow` pode trocar `o.inner` antes da gravação |
 | `free(tensor.data);` | Consumiria só uma parte |
 | `interface Node { next: own Node; }` | Tamanho infinito |
 | `p.read()` fora de `raw` | Acesso sem checagem |
@@ -443,6 +461,7 @@ O compilador repete os sorteios do modelo antes de a etapa fechar.
 **Regras**
 
 - **`core` e `mem`:** as partes da biblioteca que funcionam sem sistema operacional e sem coletor, com texto, listas e mapas sobre um alocador. As listas e os mapas são `own T[]` que cresce e `own Map<K, V>`, com os mesmos métodos dos gerenciados, e não tipos novos.
+- Um `own T[]` que cresce muda uma regra do Types-6: `push(ref a, x)` troca o bloco do próprio vetor, então `a[0] = push(ref a, x);` gravaria no antigo. Para esse tipo, dar `ref` ao vetor que contém o lugar em uso é recusado.
 - `throws never`: o compilador prova que nenhuma checagem falha, ou recusa. O `checked`, do Types-1, transforma o defeito em erro declarado.
 - Perfil `kernel`, com alocador explícito, `Mmio<T>`, os efeitos `time.sleep` e `cpu.interrupt`, `Mutex<T, nível>` e pilha limitada: recursão não compila sem profundidade máxima.
 

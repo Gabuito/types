@@ -3,7 +3,8 @@
 // espaços, quebras de linha e a vírgula final; formatar de novo não muda nada; view de pack é igual a format; as
 // três formas dão o mesmo binário, a não ser pelas posições; e o estilo é o da seção 13 da especificação. Quem lê
 // as palavras aqui é outro leitor, escrito para este teste.
-// Uso: node compiler/test/format.ts [--seed N] [--count N] [--wine] [--keep PASTA] [--compiler ARQUIVO] [--work PASTA]
+// --every 5 só usa um de cada cinco textos.
+// Uso: node compiler/test/format.ts [--seed N] [--count N] [--every N] [--wine] [--keep PASTA] [--compiler ARQUIVO] [--work PASTA]
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -13,7 +14,7 @@ import { compiler as built, root, wine, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
-    seed: { type: "string", default: "1" }, count: { type: "string", default: "400" }, wine: { type: "boolean", default: false },
+    seed: { type: "string", default: "1" }, count: { type: "string", default: "400" }, every: { type: "string", default: "1" }, wine: { type: "boolean", default: false },
     keep: { type: "string" }, compiler: { type: "string", default: built }, work: { type: "string" },
   },
 });
@@ -139,7 +140,8 @@ function mangled(source: string): string | null {
   const parts: string[] = [];
   tokens.forEach(({ text, space }, i) => {
     raw = raw ? tokens[i - 1]!.text !== "}" : text === "raw" && tokens[i + 1]!.text === "x64";
-    if (raw || below(100) >= rate) {
+    const half = text === ">" && space === "" && tokens[i - 1]?.text === ">"; // de um >>
+    if (raw || half || below(100) >= rate) {
       parts.push(space);
     } else {
       const before = parts.at(-1) ?? "";
@@ -187,6 +189,7 @@ function checkStyle(name: string, text: string) {
 function sameBinary(name: string, what: string, a: Buffer, b: Buffer, from: string, to: string) {
   checks++;
   if (a.length !== b.length) return fail(name, `binário de ${what}`, `${a.length} e ${b.length} bytes`);
+  for (const one of [a, b]) if (one.toString("latin1", 0, 2) === "MZ") one.writeUInt32LE(0, one.readUInt32LE(60) + 88); // a soma do arquivo todo
   const places = (text: string) => new Map(plain(read(text)!).map((one, i) => [one.line * 2 ** 23 + one.column, i]));
   const [first, second] = [places(from), places(to)];
   let done = 0;
@@ -267,7 +270,8 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
 for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
   for (const file of readdirSync(join(folder, name))) if (file.endsWith(".ty")) sources.push({ name: `${name} ${file}`, text: readFileSync(join(folder, name, file), "latin1") });
 }
-const all: [Source, boolean][] = sources.map((one) => [one, true]);
+const every = Number(options.every);
+const all: [Source, boolean][] = sources.filter((_, i) => i % every === 0).map((one) => [one, true]);
 for (let i = 0; i < Number(options.count); i++) {
   const { name, text } = sources[below(sources.length)]!;
   const other = mangled(text);
@@ -282,6 +286,56 @@ await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, as
     if (options.keep !== undefined && failures > before) writeFileSync(join(options.keep, `${index}.ty`), all[index]![0].text, "latin1"); // para olhar depois
   }
 }));
+
+// ---------------------------------------------------------------- o comando
+
+{
+  const at = join(folder, "projeto");
+  mkdirSync(join(at, "src", "dentro"), { recursive: true });
+  mkdirSync(join(at, ".oculta"));
+  const ugly = "export function f( ):u32{return 1;}\n";
+  const good = "export function f(): u32 {\n  return 1;\n}\n";
+  const put = (name: string, text: string) => writeFileSync(join(at, name), text, "latin1");
+  const get = (name: string) => readFileSync(join(at, name), "latin1");
+  const reset = () => {
+    put("types.json", '{ "main": "src/main.ty" }\n');
+    put("src/main.ty", 'import{f}from"./dentro/a.ty";\r\nexport function main():void uses io.out{print(`${f()}\r\n`);}');
+    put("src/dentro/a.ty", ugly);
+    put("src/pronto.ty", good);
+    put(".oculta/b.ty", ugly);
+  };
+  const main = 'import { f } from "./dentro/a.ty";\nexport function main(): void uses io.out {\n  print(`${f()}\n`);\n}\n';
+  const expect = (what: string, got: Outcome, exit: number, stdout: string, stderr: RegExp) => {
+    checks++;
+    if (got.exit !== exit || got.stdout !== stdout || !stderr.test(got.stderr)) fail("comando", what, JSON.stringify(got));
+  };
+  const run = (...args: string[]) => start([compiler, ...args], at);
+  reset();
+  const before = ["src/main.ty", "src/dentro/a.ty"].map(get);
+  expect("--check diz o que mudaria", await run("format", "--check"), 1, "src/dentro/a.ty\nsrc/main.ty\n", /^$/);
+  differ("comando", "--check não grava", before.join("\n"), ["src/main.ty", "src/dentro/a.ty"].map(get).join("\n"));
+  expect("o projeto inteiro", await run("format"), 0, "src/dentro/a.ty\nsrc/main.ty\n", /^$/);
+  differ("comando", "arquivos do projeto", main + good + good + ugly, get("src/main.ty") + get("src/dentro/a.ty") + get("src/pronto.ty") + get(".oculta/b.ty"));
+  expect("nada mais a fazer", await run("format", "--check"), 0, "", /^$/);
+  reset();
+  put("src/errado.ty", "function ( {");
+  expect("um arquivo com erro não impede os outros", await run("format"), 1, "src/dentro/a.ty\nsrc/main.ty\n", /^src\/errado\.ty:1:10: T0102 /);
+  differ("comando", "o arquivo com erro não muda", "function ( {", get("src/errado.ty"));
+  reset();
+  expect("só os arquivos pedidos", await run("format", "src/dentro/a.ty", "src/pronto.ty"), 0, "src/dentro/a.ty\n", /^$/);
+  differ("comando", "o que não foi pedido não muda", before[0]!, get("src/main.ty"));
+  put("tipos.ty", 'import { g } from "./nada.ty";\nfunction f(a: string): u32 { return a + g(1, 2); }\n');
+  expect("erro que não é de sintaxe", await run("view", "tipos.ty"), 0, 'import { g } from "./nada.ty";\nfunction f(a: string): u32 {\n  return a + g(1, 2);\n}\n', /^$/);
+  expect("pack", await run("pack", "src/dentro/a.ty"), 0, "export function f():u32{\nreturn 1;\n}\n", /^$/);
+  expect("arquivo que não existe", await run("format", "src/pronto.ty", "nada.ty"), 2, "", /^types: cannot read nada\.ty\n$/);
+  for (const args of [["pack"], ["view", "a.ty", "b.ty"], ["view", "a.ty", "--check"], ["format", "--json"]]) expect(args.join(" "), await run(...args), 2, "", /^types check /);
+  for (const [name, body] of [["parênteses", `print(${"(".repeat(3000)}1${")".repeat(3000)});`], ["blocos", `${"{ if (true) ".repeat(3000)}{ }${"}".repeat(3000)}`], ["vetores", `const a = ${"[".repeat(3000)}${"]".repeat(3000)};`]]) {
+    put("fundo.ty", `export function main(): void { ${body} }\n`);
+    const got = await run("view", "fundo.ty");
+    checks++;
+    if (got.exit !== 0 && got.exit !== 1 && !(got.exit === 3 && /nested too deeply|too complex/.test(got.stderr))) fail("comando", `muito fundo: ${name}`, JSON.stringify(got).slice(0, 500));
+  }
+}
 rmSync(folder, { recursive: true, force: true });
 console.log(`${all.length} textos, ${refused} com erro de sintaxe, ${built3} binários em três formas, ${checks} conferências, ${failures} falhas`);
 process.exit(failures === 0 ? 0 : 1);

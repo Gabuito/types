@@ -236,3 +236,23 @@ export function main(): void uses fs.write, io.out {
 }
 --- 0
 A
+=== vírgula no fim de toda lista
+class Bad extends Error { readonly n: u32; }
+function g(a: u32, b: u32,): u32 { return a + b; }
+function bad(): void throws Bad { throw new Bad({ n: 7, },); }
+export function main(): void uses io.out {
+  const xs: u32[] = new Array<u32,>(3,).fill(2,);
+  const m = new Map<string, u32,>();
+  m.set("a", g(xs[0], 1,),);
+  for (const [name, value,] of m) { print(`${name} ${value} ${wrap<u8,>(value,)} ${xs.map((x: u32,): string => `${x + 1}`,).join(",",)}`,); }
+  try {
+    const bytes: own u8[] = try alloc<u8,>(2,);
+    print(bytes.length,);
+    free(bytes,);
+    try bad();
+  } catch (e) { switch (e.kind) { case "OutOfMemory": break; case "Bad": print(e.n,); break; } }
+}
+--- 0
+a 3 3 3,3,3
+2
+7

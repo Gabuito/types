@@ -1458,6 +1458,9 @@ types build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-allo
 types run   [file.ty] [--debug-alloc]
 types signatures [file.ty] [--json]
 types test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]
+types format [file.ty ...] [--check]
+types pack  file.ty
+types view  file.ty
 Without a file, they use the project of the current folder, which has a types.json.
 === textos, comentários e modelos com cara de import
 //// main.ty

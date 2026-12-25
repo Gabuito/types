@@ -71,6 +71,7 @@ interface Styling {
   readonly source: string;
   readonly offset: u64; // of the source in the text of the compiler
   told: u64; // the comments before this token are already in some piece
+  kept: Doc[]; // comments that go before those of the next token
   half: boolean; // only the first half of this >> was read
 }
 
@@ -152,6 +153,7 @@ function withoutEnd(text: string): string {
   return text.slice(0, end);
 }
 
+// Only a template can have more than one line, and there the two ends of a line are the same too.
 function unixLines(text: string): string {
   return text.includes("\r") ? text.replaceAll("\r\n", "\n") : text;
 }
@@ -165,10 +167,11 @@ function staysInside(f: Styling, remarks: Remark[], i: usize): boolean {
 
 // The comments before the current token that are not at the end of the line of the one before it.
 function leading(ref f: Styling, closes: boolean): Doc[] {
-  const parts: Doc[] = [];
   if (f.told === f.m.token) {
-    return parts;
+    return [];
   }
+  const parts = f.kept;
+  f.kept = [];
   f.told = f.m.token;
   const remarks = remarksBefore(f, f.m.token);
   for (let i: usize = 0; i + 1 < remarks.length; i++) {
@@ -218,9 +221,8 @@ function between(f: Styling): Doc {
 function take(ref f: Styling): Doc {
   const parts = leading(ref f, false);
   const token = f.m.token;
-  const isText = f.m.tokens[token].kind >= K_HEAD && f.m.tokens[token].kind <= K_TAIL;
   const text = f.source.slice(startIn(f, token), endIn(f, token));
-  parts.push(wordPiece(isText ? unixLines(text) : text));
+  parts.push(wordPiece(unixLines(text)));
   f.m.token += 1;
   trailing(f, ref parts);
   return listPiece(parts);
@@ -281,11 +283,17 @@ function comma(ref f: Styling, ref parts: Doc[], close: u64): boolean throws Rej
     parts.push(take(ref f));
     return true;
   }
-  for (const one of leading(ref f, false)) { // the comma goes, but not what is said of it
-    parts.push(one);
-  }
+  f.kept = leading(ref f, false); // the comma goes, but not what is said of it
   f.m.token += 1;
-  trailing(f, ref parts);
+  const after: Doc[] = [];
+  trailing(f, ref after);
+  for (const one of after) {
+    if (f.kept.length > 0) {
+      f.kept.push(pieceWith(D_ALONE, one.text, []));
+    } else {
+      parts.push(one);
+    }
+  }
   return false;
 }
 
@@ -1641,7 +1649,7 @@ function isSameProgram(m: Compiler, s: ref readonly u8[], file: Loaded, text: st
   const other = blankCompiler();
   other.files = 1;
   other.internal = m.internal;
-  const t: own u8[] = try layText(ref other, [{ path: file.path, place: MISSING, source: text, links: [], isStandard: false }]);
+  const t: own u8[] = try layText(ref other, [withText(file, text)]);
   roomFor(ref other, t);
   try readTokens(ref other, ref t);
   let a: u64 = m.first;
@@ -1656,7 +1664,7 @@ function isSameProgram(m: Compiler, s: ref readonly u8[], file: Loaded, text: st
       halfB = two === P_SHR && !halfB;
       a += halfA ? 0 : 1;
       b += halfB ? 0 : 1;
-    } else if (one === two && pieceOf(s, m.tokens[a].pos, m.tokens[a].len) === pieceOf(t, other.tokens[b].pos, other.tokens[b].len)) {
+    } else if (one === two && unixLines(pieceOf(s, m.tokens[a].pos, m.tokens[a].len)) === unixLines(pieceOf(t, other.tokens[b].pos, other.tokens[b].len))) {
       a++;
       b++;
     } else if (one !== two && isLastComma(m, a)) {
@@ -1667,11 +1675,7 @@ function isSameProgram(m: Compiler, s: ref readonly u8[], file: Loaded, text: st
       return false;
     }
   }
-  if (remarksOf(m, file.source) !== remarksOf(other, text)) {
-    return false;
-  }
-  try readSyntax(ref other, t);
-  return other.rejections.length === 0;
+  return remarksOf(m, file.source) === remarksOf(other, text);
 }
 
 // What the parser finds in the file, with only the errors of syntax.
@@ -1686,7 +1690,7 @@ function readSyntax(ref m: Compiler, s: ref readonly u8[]): void throws Limit {
 
 // Every comment of the file, without its spaces.
 function remarksOf(m: Compiler, source: string): string {
-  const f: Styling = { m, source, offset: m.modules[0].start, told: 0, half: false };
+  const f: Styling = { m, source, offset: m.modules[0].start, told: 0, kept: [], half: false };
   const parts: string[] = [];
   for (let token: u64 = m.first; token <= m.last; token++) {
     for (const one of remarksBefore(f, token)) {
@@ -1716,8 +1720,36 @@ function withoutSpace(text: string): string {
   return parts.join("");
 }
 
-// The text of a file in the style, or null after telling the errors of syntax that it has.
+// The text of a file in the style, or null after telling the errors of syntax that it has. A comment
+// in an odd place can move, and then go to a better one: the style is what does not change any more.
 function styled(file: Loaded, internal: boolean, packed: boolean): string | null throws OutOfMemory | Limit uses io.out, io.err {
+  const first = try rewritten(file, internal, false);
+  if (first === null) {
+    return null;
+  }
+  let text: string = first;
+  for (let i: usize = 0; i < MOST_STYLES; i++) {
+    const next = try rewritten(withText(file, text), internal, false);
+    if (next === text) {
+      const small = packed ? try rewritten(withText(file, text), internal, true) : text;
+      if (small !== null && (!packed || try rewritten(withText(file, small), internal, false) === text)) {
+        return small;
+      }
+      break;
+    }
+    text = next ?? "";
+  }
+  reportLimit(LIMIT_STYLE); // should not happen: a file is never damaged in silence
+  throw new Limit();
+}
+
+const MOST_STYLES: usize = 8;
+
+function withText(file: Loaded, source: string): Loaded {
+  return { path: file.path, place: MISSING, source, links: [], isStandard: false };
+}
+
+function rewritten(file: Loaded, internal: boolean, packed: boolean): string | null throws OutOfMemory | Limit uses io.out, io.err {
   const m = blankCompiler();
   m.files = 1;
   m.internal = internal;
@@ -1729,9 +1761,9 @@ function styled(file: Loaded, internal: boolean, packed: boolean): string | null
     if (m.rejections.length === 0) {
       m.token = m.first;
       m.failed = false;
-      const f: Styling = { m, source: file.source, offset: m.modules[0].start, told: 0, half: false };
+      const f: Styling = { m, source: file.source, offset: m.modules[0].start, told: 0, kept: [], half: false };
       const text = writeAllPieces(try filePiece(ref f), packed);
-      if (!try isSameProgram(m, s, file, text)) { // should not happen: a file is never damaged in silence
+      if (!try isSameProgram(m, s, file, text)) {
         m.limit = LIMIT_STYLE;
         throw new Limit();
       }

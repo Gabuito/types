@@ -104,6 +104,8 @@ const slips: [RegExp, (found: string) => string][] = [
     return found.slice(0, i) + (below(2) ? found[i + 1]! + found[i]! : "q" + found[i + 1]!) + found.slice(i + 2);
   }],
   [/\b([iu](8|16|32|64)|usize)\b/g, () => ["u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64"][below(9)]!],
+  [/===|!==/g, (found) => found.slice(0, 2)],
+  [/\b(let|const|null)\b/g, (found) => (found === "null" ? "undefined" : "var")],
   [/(?<=\b(break|return[^;{}]*);\s*)\}/g, (found) => `default: ${below(2) ? "break;" : "{}"} ${found}`],
 ];
 const slip = (text: string, from: number, to: number): string => {
@@ -160,7 +162,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0, "own ou ref antes de outro nome": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
 function fail(title: string, text: string, message: string) {
   failures++;
   if (failures <= 40) console.log(`FALHOU ${title}: ${message.slice(0, 700)}`);
@@ -272,6 +274,15 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   for (const text of plan.alone) {
     writeFileSync(file, text, "latin1");
     const first = await check(old, file);
+    // `var` é acusado nele mesmo; o antigo acusava o que vem depois. O resto da comparação usa o lugar novo.
+    if (/T0102 \w+: found `[^`]+`, expected an assignment/.test(first.text)) {
+      const [line, column] = place(first.errors[0]!);
+      const before = /\bvar\s+$/.exec(text.split("\n")[line - 1]!.slice(0, column - 1));
+      if (before) {
+        first.errors[0] = `${line}:${before.index + 1} T0102`;
+        totals["var, um nome antes"]++;
+      }
+    }
     if (first.status === 3 || found.status === 3) {
       totals["não suportados"]++;
       continue;
@@ -324,11 +335,18 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       // Também se a chave a mais, antes, esconde a declaração do nome.
       const wrong = found.errors.find((one) => one.endsWith("T0102"));
       const later = wrong ? text.split("\n").slice(place(wrong)[0]).join("\n") : "";
-      if (/T0102 syntax_error: found `\{`/.test(found.text) && [...later.matchAll(/^(?:const|function|interface|class|type) (\w+)/gm)].some((m) => new RegExp(`\\b${m[1]}\\b`).test(instruction))) {
-        // Sem a chave a mais, o erro tem de aparecer.
+      const uses = (name: string | undefined) => name !== undefined && new RegExp(`\\b${name}\\b`).test(instruction);
+      // Ou se o outro erro de sintaxe está na primeira linha da declaração de um nome que a instrução
+      // usa: nada que dependa dela é acusado (seção 12). `{ function a` também parece declarar `a`.
+      const broken = found.errors.filter((one) => one.endsWith("T0102")).some((one) => {
+        const heading = plan.whole.split("\n")[place(one)[0] - 1] ?? "";
+        return [...heading.matchAll(/(?:^(?:export )?const|\b(?:function|interface|class|type)) (\w+)/g)].some((m) => uses(m[1]));
+      });
+      if (broken || /T0102 syntax_error: found `\{`/.test(found.text) && [...later.matchAll(/^(?:const|function|interface|class|type) (\w+)/gm)].some((m) => uses(m[1]))) {
+        // Sem o outro engano, o erro tem de aparecer.
         writeFileSync(file, text, "latin1");
         const alone = await check(compiler, file);
-        if (!alone.errors.includes(first.errors[0]!)) return fail(title, text, `falta, mesmo sem a chave a mais, ${first.text}obtido ${alone.text}`);
+        if (!alone.errors.includes(first.errors[0]!)) return fail(title, text, `falta, mesmo sem o outro engano, ${first.text}obtido ${alone.text}`);
         totals["escondidos por outro erro"]++;
         continue;
       }
@@ -336,7 +354,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     }
     // Seção 16: logo depois de `own` ou `ref`, um nome que não serve era T0102, e é T0302, ou T0201
     // se não existe, no mesmo lugar.
-    if (/T0102 \w+: found `[A-Za-z_]\w*`, expected a type of number or `boolean`/.test(first.text)) {
+    if (/T0102 \w+: found `[A-Za-z_$][\w$]*`, expected a type of number or `boolean`/.test(first.text)) {
       const at = first.errors[0]!.slice(0, -5);
       const before = Buffer.from(text, "latin1").subarray(0, offset(Buffer.from(text, "latin1"), at.trim())).toString("latin1");
       if (/\b(own|ref)\s+$/.test(before) && ["T0201", "T0302"].some((code) => found.errors.includes(at + code))) {

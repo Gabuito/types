@@ -395,7 +395,9 @@ export function removeFolder(path: string): u64 {
 const REPLACES: u64 = 1;
 const EVEN_OPEN: u64 = 2; // FILE_RENAME_FLAG_POSIX_SEMANTICS
 
-// Gives another name to an open file. Without REPLACES, there can be nothing with that name.
+// Gives another name to an open file. Without REPLACES, there can be nothing with that name. If the
+// name was free for only some seconds, NTFS gives the file the creation date of the one that had it
+// ("tunneling"), so its own is written again.
 function renameTo(handle: u64, to: u8[], flags: u64): u64 {
   const memory = zeros(20 + to.length); // FILE_RENAME_INFO
   put32(ref memory, 0, flags);
@@ -404,7 +406,15 @@ function renameTo(handle: u64, to: u8[], flags: u64): u64 {
     memory[20 + i] = to[i];
   }
   const kind: u64 = (flags & EVEN_OPEN) !== 0 ? 22 : 3; // FileRenameInfoEx or FileRenameInfo
-  return done(#call(#imported(SET_FACTS), handle, kind, addressOf(memory), u64(memory.length), 0, 0));
+  const found = zeros(56);
+  const known = done(#call(#imported(GET_FACTS), handle, addressOf(found), 0, 0, 0, 0));
+  const result = done(#call(#imported(SET_FACTS), handle, kind, addressOf(memory), u64(memory.length), 0, 0));
+  if (!failed(known) && !failed(result)) {
+    const basic = zeros(40); // FILE_BASIC_INFO: what is 0 does not change
+    put64(ref basic, 0, word64(found, 4));
+    #call(#imported(SET_FACTS), handle, 0, addressOf(basic), 40, 0, 0);
+  }
+  return result;
 }
 
 // The file takes the place of another, in one step of the disk: at any moment the name leads to one
@@ -422,8 +432,12 @@ export function moveFile(from: string, to: string): u64 {
   if (first === null || second === null) {
     return INVALID_PATH;
   }
-  // DELETE and SYNCHRONIZE, of the link and not of what it leads to
-  const handle: u64 = #callLong(#imported(OPEN_FILE), [addressOf(first), 0x110000, ANYONE, 0, 3, ANY_KIND | 0x200000, 0]);
+  // DELETE, SYNCHRONIZE and its dates, of the link and not of what it leads to. Who can move a file may
+  // not be allowed to change its dates.
+  let handle: u64 = #callLong(#imported(OPEN_FILE), [addressOf(first), 0x110180, ANYONE, 0, 3, ANY_KIND | 0x200000, 0]);
+  if (handle === NOTHING) {
+    handle = #callLong(#imported(OPEN_FILE), [addressOf(first), 0x110000, ANYONE, 0, 3, ANY_KIND | 0x200000, 0]);
+  }
   if (handle === NOTHING) {
     return failure();
   }

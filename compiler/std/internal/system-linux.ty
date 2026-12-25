@@ -335,10 +335,17 @@ export function protects(handle: u64, facts: Facts): u64 {
 }
 
 // Gives to a new file the permissions of another one. Who does not own the other one keeps being the
-// owner of this one.
+// owner of this one. If it cannot have the same group either, no group has a permission: another one
+// could read what was not for it.
 export function shareAs(file: u64, path: string, facts: Facts): u64 {
-  ask(CALL_SET_OWNER, file, facts.user, facts.group);
-  return ask(CALL_SET_MODE, file, facts.mode, 0);
+  let mode = facts.mode;
+  if (failed(ask(CALL_SET_OWNER, file, facts.user, facts.group))) {
+    mode = mode & ~0x800; // it would run as someone else
+    if (failed(ask(CALL_SET_OWNER, file, 0xffffffff, facts.group))) {
+      mode = mode & ~0x438;
+    }
+  }
+  return ask(CALL_SET_MODE, file, mode, 0);
 }
 
 // Where a path leads if its last part is a link, even if there is nothing there. Null if it goes in

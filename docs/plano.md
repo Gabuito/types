@@ -39,7 +39,7 @@ As regras e o critério estão em [`types-3.md`](types-3.md): módulos, `types.j
 
 A [ordem](types-3.md#ordem) põe antes tudo de que o piloto de agentes precisa: módulos, erros com correção, arquivos, JSON, testes e o guia. Com essas seis partes na `main`, o piloto já pode rodar, se o gasto tiver sido aprovado. Rede, HTTP, `types query` e `types edit` vêm depois.
 
-**Leitura de `f64`:** hoje ela segue o código do Wuffs, sob a Apache 2.0, e quem distribui um programa que a usa precisa levar [uma cópia da licença](../THIRD-PARTY.md#nos-programas-que-você-compila). Depois da 0.2.0, em um pull request próprio, ela passa a partir do [fast_float](https://github.com/fastfloat/fast_float), que também é oferecido sob a licença Boost e dispensa o aviso em executáveis. O fast_float diz conter uma parte adaptada do Wuffs, então cada função usada tem a origem conferida antes. Os testes de números continuam os mesmos.
+**Leitura de `f64`:** até a 0.2.x, ela segue o código do Wuffs, sob a Apache 2.0, e quem distribui um programa que a usa precisa levar uma cópia da licença. A partir da 0.3.0 ela é código próprio, feito a partir do algoritmo publicado, e [nenhum programa compilado exige aviso](../THIRD-PARTY.md#nos-programas-que-você-compila). O fast_float, a escolha anterior, diz conter uma parte adaptada do Wuffs, sem indicar qual, então não havia como separar o que só tem a licença Boost.
 
 ## Types-4: desempenho
 

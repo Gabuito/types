@@ -82,8 +82,13 @@ function #placeOf<K extends Key, V>(map: #Map<K, V>, k: K): usize {
 }
 
 function #mapGet<K extends Key, V>(map: #Map<K, V>, k: K): V | null {
-  const place = #placeOf(map, k);
-  return place === #NOWHERE ? null : map.values![place];
+  const slots = map.slots;
+  if (slots === null) {
+    const place = #placeOf(map, k);
+    return place === #NOWHERE ? null : map.values![place];
+  }
+  const slot = slots[#slotOf(slots, map.keys!, k, #tagOf(k))]; // as in #placeOf, without another call
+  return slot === 0 ? null : map.values![usize(slot & 0xffffffff) - 1];
 }
 
 function #mapHas<K extends Key, V>(map: #Map<K, V>, k: K): boolean {

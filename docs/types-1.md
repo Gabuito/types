@@ -470,7 +470,7 @@ O compilador pode responder "não implementado" (3 ou 104) enquanto a etapa esti
 
 - **Critério 1:** além da marca `ref`, três recusas de Types-0 mudaram, porque o que elas recusavam passou a ser válido ou a ter outro erro, e `mutate.ts` não compara com a semente o que usa sintaxe ou palavra de Types-1. A lista está no [PR 17](https://github.com/Gabuito/types/pull/17).
 - **Critério 4:** o pico de memória só é medido no Linux. No Wine e no Windows, a medida incluiria a memória do próprio sistema, então lá se confere só a saída.
-- **Critério 5:** cada validação confere cerca de 540 mil números, 400 mil deles sorteados pelos bits. A conferência completa rodou no commit `aca7d8f`: 12 milhões de `f64` sorteados pelos bits, em 20 sorteios, sem nenhuma diferença. Ela precisa rodar de novo se o código que escreve ou lê `f64` mudar: `node compiler/test/numbers.ts --seed N --count 500`, com `N` de 9001000 a 9020000, de mil em mil.
+- **Critério 5:** cada validação confere cerca de 540 mil números, 400 mil deles sorteados pelos bits. A conferência completa rodou no commit `aca7d8f`: 12 milhões de `f64` sorteados pelos bits, em 20 sorteios, sem nenhuma diferença. A leitura de `f64` da 0.3.0 passou pelos mesmos 20 sorteios. A conferência precisa rodar de novo se o código que escreve ou lê `f64` mudar: `node compiler/test/numbers.ts --seed N --count 500`, com `N` de 9001000 a 9020000, de mil em mil.
 - **Critério 6:** o sorteio com textos, vetores, objetos e `null` está em `fuzz-managed.ts`, e não em `fuzz.ts`.
 
 ### Desempenho medido

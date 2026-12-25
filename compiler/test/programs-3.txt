@@ -126,8 +126,8 @@ export function main(): void uses io.out { f(make(), true); }
 === std/path: tabela
 import { extensionOf, fileName, joinPath, normalizePath, parentPath } from "std/path";
 export function main(): void uses io.out {
-  for (const p of ["", "/", "a", "a/", "a/b", "a//b//", "/a", "//a", "C:/", "C:/a/b.txt", "../..", "a/../../b", "/../x/./y/..", ".bashrc", "x.tar.gz", "..", "a."]) {
-    print(`[${p}] parent ${parentPath(p)} name ${fileName(p)} ext ${extensionOf(p)} normal ${normalizePath(p)} join ${joinPath("base", p)} ${joinPath(p, "x")}`);
+  for (const p of ["", "/", "a", "a/", "a/b", "a//b//", "/a", "//a", "C:/", "C:/a/b.txt", "../..", "a/../../b", "/../x/./y/..", ".bashrc", "x.tar.gz", "..", "a.", "//", "//s", "//s/..", "//s/p/../x", "//s/p/a/../x", "//s/p/../../x", "//./C:/a/../b", "//?/C:/a/./b", "///s/p/../x", "//s//p//"]) {
+    print(`${normalizePath(normalizePath(p)) === normalizePath(p) ? "" : "muda "}[${p}] parent ${parentPath(p)} name ${fileName(p)} ext ${extensionOf(p)} normal ${normalizePath(p)} join ${joinPath("base", p)} ${joinPath(p, "x")}`);
   }
 }
 --- 0
@@ -138,7 +138,7 @@ export function main(): void uses io.out {
 [a/b] parent a name b ext  normal a/b join base/a/b a/b/x
 [a//b//] parent a name b ext  normal a/b join base/a//b// a//b//x
 [/a] parent / name a ext  normal /a join /a /a/x
-[//a] parent / name a ext  normal /a join //a //a/x
+[//a] parent // name a ext  normal //a join //a //a/x
 [C:/] parent C:/ name  ext  normal C:/ join C:/ C:/x
 [C:/a/b.txt] parent C:/a name b.txt ext .txt normal C:/a/b.txt join C:/a/b.txt C:/a/b.txt/x
 [../..] parent .. name .. ext  normal ../.. join base/../.. ../../x
@@ -148,6 +148,16 @@ export function main(): void uses io.out {
 [x.tar.gz] parent . name x.tar.gz ext .gz normal x.tar.gz join base/x.tar.gz x.tar.gz/x
 [..] parent . name .. ext  normal .. join base/.. ../x
 [a.] parent . name a. ext . normal a. join base/a. a./x
+[//] parent // name  ext  normal // join // //x
+[//s] parent // name s ext  normal //s join //s //s/x
+[//s/..] parent //s name .. ext  normal //s/.. join //s/.. //s/../x
+[//s/p/../x] parent //s/p/.. name x ext  normal //s/p/../x join //s/p/../x //s/p/../x/x
+[//s/p/a/../x] parent //s/p/a/.. name x ext  normal //s/p/x join //s/p/a/../x //s/p/a/../x/x
+[//s/p/../../x] parent //s/p/../.. name x ext  normal //s/p/../../x join //s/p/../../x //s/p/../../x/x
+[//./C:/a/../b] parent //./C:/a/.. name b ext  normal //./C:/b join //./C:/a/../b //./C:/a/../b/x
+[//?/C:/a/./b] parent //?/C:/a/. name b ext  normal //?/C:/a/b join //?/C:/a/./b //?/C:/a/./b/x
+[///s/p/../x] parent ///s/p/.. name x ext  normal /s/x join ///s/p/../x ///s/p/../x/x
+[//s//p//] parent //s name p ext  normal //s/p join //s//p// //s//p//x
 === std/time e seededRandom: tabela
 import { formatTime, parseTime } from "std/time";
 import { seededRandom } from "std/random";
@@ -157,7 +167,7 @@ export function main(): void uses io.out {
     const t = formatTime(x);
     print(`${x} ${t} ${parseTime(t) === x}`);
   }
-  for (const t of ["2026-12-24T09:30:00Z", "2026-12-24T09:30:00-03:00", "2025-02-29T00:00:00Z", "2026-12-24T24:00:00Z", "+002026-12-24T09:30:00Z", "-000000-01-01T00:00:00Z", "", "2026", "2026-12-24T09:30:00.1Z", "+292278994-08-17T07:12:55.807+00:00","+292278994-08-17T07:12:55.808Z", "-292275055-05-16T16:47:04.192Z", "-292275055-05-16T16:47:04.191Z"]) {
+  for (const t of ["2026-12-24T09:30:00Z", "2026-12-24T09:30:00-03:00", "2025-02-29T00:00:00Z", "2026-12-24T24:00:00Z", "+002026-12-24T09:30:00Z", "-000000-01-01T00:00:00Z", "", "2026", "2026-12-24T09:30:00.1Z", "+292278994-08-17T07:12:55.807+00:00","+292278994-08-17T07:12:55.808Z", "+292278994-08-18T06:00:00.000+23:00", "+292278994-08-18T06:12:55.807+23:00", "+292278994-08-18T06:12:55.808+23:00", "-292275055-05-16T16:47:04.192Z", "-292275055-05-16T16:47:04.191Z", "-292275055-05-15T23:00:00.000-23:00"]) {
     const v = parseTime(t);
     print(`${t} ${v === null ? "null" : `${v}`}`);
   }
@@ -186,9 +196,35 @@ export function main(): void uses io.out {
 2026-12-24T09:30:00.1Z null
 +292278994-08-17T07:12:55.807+00:00 9223372036854775807
 +292278994-08-17T07:12:55.808Z null
++292278994-08-18T06:00:00.000+23:00 9223372036854000000
++292278994-08-18T06:12:55.807+23:00 9223372036854775807
++292278994-08-18T06:12:55.808+23:00 null
 -292275055-05-16T16:47:04.192Z -9223372036854775808
 -292275055-05-16T16:47:04.191Z null
+-292275055-05-15T23:00:00.000-23:00 -9223372036836000000
 6457827717110365317 3203168211198807973 9817491932198370423
+=== std/json: antes da marca de uma união só se confere a sintaxe
+import { InvalidJson, parseJson } from "std/json";
+type U = { readonly kind: "a"; readonly n: u32; readonly m: boolean } | { readonly kind: "b" };
+export function main(): void uses io.out {
+  for (const text of ["{\"n\":\"x\",\"m\":tru,\"kind\":\"a\"}", "{\"n\":\"x\",\"kind\":\"a\",\"m\":tru}", "{\"n\":\"x\",\"m\":true,\"kind\":\"c\"}", "{\"n\":\"x\",\"m\":true}"]) {
+    try {
+      const u = try parseJson<U>(text);
+      print(u.kind);
+    } catch (e) {
+      switch (e.kind) {
+        case "InvalidJson":
+          print(`${e.offset} ${e.path}`);
+          break;
+      }
+    }
+  }
+}
+--- 0
+13 $.m
+5 $.n
+25 $.kind
+17 $
 === std: o defeito é da chamada no programa
 import { randomBelow } from "std/random";
 export function main(): void uses random.read {

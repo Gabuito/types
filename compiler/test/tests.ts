@@ -96,12 +96,6 @@ add("sem entrada", "const line = try readLine(); assert(line === null);", { resu
 add("pilha", "print(`${deep(1000)}`); print(`${forever(1)}`);", failed("stack", undefined, "1000\n"));
 add("texto que não é UTF-8", `print("a\\xffb"); §fail("\\xfe");`, failed("D0009 assertion_failed: \ufffd", HERE, "a\ufffdb\n"));
 add("tempo", "print(\"parou\"); let i: u64 = 0; while (true) { i++; if (i === 0) { break; } }", { result: "timed_out", reason: "it did not end in 3000 ms", output: "parou\n" });
-for (const [size, exact] of [[16_777_216, true], [16_777_217, false]] as const) {
-  const name = `${size} bytes de erros`;
-  add(name, `const text = "x".repeat(${size}); writeError(text);`, exact ? { result: "passed" } : failed("it wrote more than 16 MiB", undefined, "muita"));
-}
-// Linhas grandes, para o limite de bytes chegar bem antes dos 3000 ms, mesmo com o computador ocupado.
-add("saída sem fim", `const line = "x".repeat(100_000); while (line !== "") { print(line); }`, failed("it wrote more than 16 MiB", undefined, "muita"));
 add("pasta própria", `const d = try testDirectory(); assertEqual(try readDirectory(d), []); assertEqual(try testDirectory(), d); const f = try createFile(\`\${d}/a\`); try closeFile(f);`, { result: "passed" }, "fs.read, fs.write");
 add("a pasta atual", `assert((try stat("relatos.ty")) !== null);`, { result: "passed" }, "fs.read");
 add("defeito depois de uma linha sem fim", `try part("meia"); §fail("x");`, failed("D0009 assertion_failed: x", HERE, "meia"));
@@ -132,10 +126,6 @@ write("relatos.ty", source);
       expect("a pilha", /^D\d{4} stack_overflow/.test(got.reason ?? ""), true);
       got.reason = want.reason;
     }
-    if (want.output === "muita") {
-      expect("a saída foi guardada", (got.output ?? "").length > 0x1000000 - 0x20000, true);
-      got.output = want.output;
-    }
     if (want.test.startsWith("erro de std") || want.test.startsWith("erro lançado")) {
       expect(`${want.test}: os campos`, /^\w+ \{ path: ".*", .*reason: ".*" \}$/.test(got.reason ?? ""), true);
       got.reason = got.reason?.split(" ")[0];
@@ -151,13 +141,21 @@ write("relatos.ty", source);
   expect("o texto para uma pessoa", [exit, stdout.replace(/\(\d+ ms\)/, "(N ms)")], [1, `FAILED ${at.at} fail (N ms)\n  ${at.reason} at ${at.failedAt}\n  output:\n    antes\n    erros\n0 passed, 1 failed, seed 3\n`]);
 }
 
-{ // O mesmo limite com muitas escritas pequenas, que no Wine, com o computador ocupado, passam dos 3000 ms.
-  write("pequenas.ty", `test("escritas pequenas", () => { const line = "x".repeat(1000); while (line !== "") { print(line); } });\n`);
-  const { exit, tests, end } = told(["pequenas.ty", "--timeout", "60000", "--seed", "9"]);
-  const got = tests[0] ?? { test: "", at: "", result: "" };
-  expect("escritas pequenas: a saída foi guardada", (got.output ?? "").length > 0x1000000 - 0x20000, true);
-  got.output = "muita";
-  expect("relato de escritas pequenas", [exit, tests, end], [1, [{ test: "escritas pequenas", at: "pequenas.ty:1:1", ...failed("it wrote more than 16 MiB", undefined, "muita") }], { passed: 0, failed: 1, seed: 9 }]);
+{ // O limite de bytes. Escrever 16 MiB no Wine, com o computador ocupado, passa dos 3000 ms.
+  const much = failed("it wrote more than 16 MiB", undefined, "muita");
+  const outputs: [string, string, Partial<Told>][] = [
+    ["16777216 bytes de erros", `const text = "x".repeat(16_777_216); writeError(text);`, { result: "passed" }],
+    ["16777217 bytes de erros", `const text = "x".repeat(16_777_217); writeError(text);`, much],
+    ["saída sem fim", `const line = "x".repeat(100_000); while (line !== "") { print(line); }`, much],
+    ["escritas pequenas sem fim", `const line = "x".repeat(1000); while (line !== "") { print(line); }`, much],
+  ];
+  write("muito.ty", outputs.map(([name, body]) => `test("${name}", () => { ${body} });\n`).join(""));
+  const { exit, tests, end } = told(["muito.ty", "--timeout", "60000", "--seed", "9"]);
+  for (const got of tests.slice(1)) {
+    expect(`${got.test}: a saída foi guardada`, (got.output ?? "").length > 0x1000000 - 0x20000, true);
+    got.output = "muita";
+  }
+  expect("relatos do limite de bytes", [exit, tests, end], [1, outputs.map(([name, , want], i) => ({ test: name, at: `muito.ty:${i + 1}:1`, ...want })), { passed: 1, failed: 3, seed: 9 }]);
 }
 
 // ---------------------------------------------------------------- opções
@@ -206,6 +204,13 @@ for (const jobs of [1, 3]) {
   const { tests } = told(["juntos.ty", "--jobs", `${jobs}`]);
   const seen = tests.map((one) => Number(one.output));
   expect(`até ${jobs} de uma vez`, [Math.max(...seen), seen.length], [jobs, 9]);
+}
+
+// Mais testes ao mesmo tempo do que os arquivos que o sistema deixa abrir: os outros esperam.
+if (process.platform === "linux" && !wine) {
+  write("muitos.ty", `import { sleep } from "std/time";\n${Array.from({ length: 24 }, (_, i) => `test("${i}", () => { sleep(100); }) uses time.sleep;\n`).join("")}`);
+  const { stdout } = spawnSync("/bin/sh", ["-c", 'ulimit -n 32; exec "$0" test muitos.ty --jobs 24', compiler], { cwd: folder, encoding: "utf8" });
+  expect("com poucos arquivos livres", stdout.split("\n").at(-2)?.replace(/, seed.*/, ""), "24 passed, 0 failed");
 }
 
 // ---------------------------------------------------------------- pastas e o que sobra

@@ -8,7 +8,7 @@ import {
   closeHandle, discard, drawBytes, exchange, linkEnd, listNames, lookAt, makeFolder, moveFile, openFile, protects, readFrom, removeFile, removeFolder,
   shareAs, syncFile, writeTo,
 } from "std/internal/system";
-import { fileName, parentPath } from "std/path";
+import { fileName, fromSystemPath, parentPath } from "std/path";
 
 // What every function here throws.
 export class FileFailed extends Error {
@@ -33,7 +33,7 @@ const CLOSED: u64 = 0xffffffffffffffff;
 // A file open for reading.
 export interface FileReader {
   readonly path: string; // runtime/system.inc closes the file, and finds the handle after two references
-  readonly waiting: string; // what was read before it was asked for, from start to end
+  waiting: string; // what was read before it was asked for, from start to end
   handle: u64;
   readonly closer: u64; // on Windows, the function that closes it, or 0 for the usual one
   start: usize;
@@ -88,6 +88,28 @@ function fill(ref f: FileReader): boolean throws FileFailed {
   return f.end !== 0;
 }
 
+// The same in the middle of a line. If it fails, the parts that were taken wait again.
+function fillLine(ref f: FileReader, parts: string[]): boolean throws FileFailed {
+  try {
+    return try fill(ref f);
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        if (parts.length !== 0) {
+          const line = parts.join("");
+          const room = #text(Math.max(line.length, ROOM) + 1);
+          for (let i: usize = 0; i < line.length; i++) {
+            #put(room, i, line[i]);
+          }
+          f.waiting = room;
+          f.start = 0;
+          f.end = line.length;
+        }
+        throw e;
+    }
+  }
+}
+
 // Takes what waits, up to this place.
 function take(ref f: FileReader, end: usize): string {
   const text = f.waiting.slice(f.start, end);
@@ -111,7 +133,7 @@ function #readerRead(file: ref FileReader, limit: usize): string throws FileFail
 function #readerLine(file: ref FileReader): string | null throws FileFailed uses fs.read {
   const f = #inside(file);
   const parts: string[] = [];
-  while (try fill(ref f)) {
+  while (try fillLine(ref f, parts)) {
     const found = f.waiting.indexOf("\n", f.start) ?? f.end;
     const ended = found < f.end;
     parts.push(take(ref f, ended ? found : f.end));
@@ -230,9 +252,9 @@ export function replaceText(path: string, text: string): void throws FileFailed 
   if (!drawBytes(bytes)) {
     #noRandom();
   }
-  const old = fileName(target);
+  const old = fileName(fromSystemPath(target)); // on Windows, linkEnd gives what the system says
   let kept: usize = Math.min(old.length, LONGEST_START);
-  while (kept < old.length && old[kept] >> 6 === 2) { // not in the middle of a letter
+  while (kept > 0 && kept < old.length && old[kept] >> 6 === 2) { // not in the middle of a letter
     kept--;
   }
   let name = `${old.slice(0, kept)}.types-`;

@@ -1,5 +1,5 @@
 // `types check --fix` em programas certos, estragados ao acaso com enganos que têm correção: sem `;`,
-// sem `try` ou com um a mais, sem parte da assinatura, sem uma conversão, um `default` a mais, sem `ref`.
+// sem `try` ou com um a mais, sem parte da assinatura, sem uma conversão, `==`, um `default` a mais, sem `ref`.
 //   1. Se o que fica compila, dá o mesmo resultado que o original. Só com um engano, que por si foi recusado.
 //   2. Nada some: do que estava escrito, só saem `try`, `ref`, um `default` e o que ele tem.
 //   3. Não aparece nenhum erro de sintaxe, e os outros erros são menos do que eram.
@@ -11,7 +11,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { compiler as built, root, workFolder } from "./system.ts";
+import { applyFix, compiler as built, reportsOf, root, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "3000" }, compiler: { type: "string", default: built }, keep: { type: "string" }, work: { type: "string" } },
@@ -86,12 +86,12 @@ for (let i = 0; i < 400; i++) {
   const block = (depth: number): string => pick([
     () => `if (a > ${below(9)}) {\n  ${step()}\n  ${step()} }`, () => `if (a > ${below(9)}) { ${step()} } else {\n  ${step()}\n  ${step()} }`,
     () => `for (let i = 0; i < ${below(4)}; i++) {\n  ${step()}\n  ${step()} }`, () => `{\n  ${step()}\n  ${step()} }`, () => `if (a > ${below(9)}) {\n  {\n  ${step()} }\n  ${step()} }`,
-    () => `switch (a) { case ${below(9)}: ${step()} break;\n  default: {\n  ${step()}\n  ${step()} } }`, () => `l.sort()\n    .reverse();`, () => `l.reverse()\n    .push(a);`, () => `l.slice(0)\n    .sort();`, () => `hold(x)\n    .a = ${long()};`, () => `hold(x).\n    a = ${below(9)}; print(x.a);`, () => (depth ? `if (a < 50) { ${block(depth - 1)}\n  ${step()} }` : step()),
+    () => `switch (a) { case ${below(9)}: ${step()} break;\n  default: {\n  ${step()}\n  ${step()} } }`, () => `l.sort()\n    .reverse();`, () => `l.reverse()\n    .push(a);`, () => `l.slice(0)\n    .sort();`, () => `hold(x)\n    .a = ${long()};`, () => `hold(x)\n    .b = ${long()}; print(x.b ?? 0);`, () => `hold(x).\n    a = ${below(9)}; print(x.a);`, () => (depth ? `if (a < 50) { ${block(depth - 1)}\n  ${step()} }` : step()),
   ])();
   const body = () => `const l: i32[] = [1]; const x: P = { f: next, a: 1 }; const g = () => ${below(9)} + 1;\n  ${[step(), block(1), step(), block(1)].slice(0, 2 + below(3)).join("\n  ")}`;
   const typed = (text: string) => text.replaceAll("l.length", "i32(l.length)").replaceAll("l.push(a)", "i32(l.push(a))").replace(/(?<=\bi = |v\d+ = |g = \(\) => )/g, "").replaceAll("let i = 0; i <", "let i: i32 = 0; i <").replaceAll("const g = () =>", "const g: () => i32 = () =>").replace(/const (v\d+) =/g, "const $1: i32 =");
   sources.push(typed(`class Odd extends Error {}
-interface P { f: () => i32; a: i32; }
+interface P { f: () => i32; a: i32; b?: i32; }
 function hold(p: P): P { return p; }
 let_total
 function next(): i32 { return 2; }
@@ -133,6 +133,8 @@ const slips: [RegExp, (text: string, found: RegExpMatchArray) => string][] = [
   // Um nome antes de `(`, a `{` de um bloco solto ou de `default` e o `.` junto de uma quebra de linha.
   [/(?<![.\w]|function |new )(?!(?:if|for|while|switch|catch|checked|return|test)\b)[a-z]\w*(?=\()/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
   [/(?<=\n\s*|default: )\{(?=\s)/g, (text, { index }) => text.slice(0, index) + text.slice(index! + 1)],
+  // Os operadores de comparação de outra linguagem.
+  [/===|!==/g, (text, { index }) => text.slice(0, index! + 2) + text.slice(index! + 3)],
   // Uma barra a mais esconde o resto da linha.
   [/ \/(?= )/g, (text, { index }) => `${text.slice(0, index)} //${text.slice(index! + 2)}`],
   [/(?<=\n\s*)\.(?=\w)|\.(?=\n\s*\w)/g, (text, { index }) => text.slice(0, index) + text.slice(index! + 1)],
@@ -193,7 +195,7 @@ function missing(before: string, after: string): string | null {
 }
 const errorsOf = (one: Outcome) => [...one.stderr.matchAll(/: T(\d{4}) \w+: ([^\n]*)/g)].map((m) => m[1]!);
 const messagesOf = (one: Outcome) => [...one.stderr.matchAll(/: (T\d{4}) \w+: ([^\n]*)/g)].map((m) => `${m[1]} ${m[2]!.replace(/line \d+/g, "line")}`);
-const counts = { "sem erro": 0, consertados: 0, comparados: 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0 };
+const counts = { "sem erro": 0, consertados: 0, comparados: 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0, "escondidos por um erro à vista": 0 };
 const fixed = new Map<string, number>();
 let failures = 0;
 function fail(number: number, detail: string, before: string, after: string): void {
@@ -279,6 +281,23 @@ async function testHidden(number: number, worker: number, before: string): Promi
   });
   if (old?.[0] !== changed?.[0] && lines.length > 0 && lines.every((line) => places.includes(line))) {
     counts["cita a função corrigida"]++;
+    return;
+  }
+  // Um erro à vista também pode esconder outros. Se eles aparecem, com o mesmo texto e na mesma linha, ao consertar
+  // o programa sem o segundo erro, não era este que os escondia. É uma rodada de cada vez, porque `--fix` corrigiria
+  // também os que aparecem.
+  const placed = (one: Outcome) => one.stderr.split("\n").flatMap((line) => /:(\d+):\d+: (T\d{4}) \w+: (.*)/.exec(line)?.slice(1).join(" ") ?? []);
+  const left = new Set(placed(last).filter((one) => isFresh(one.slice(one.indexOf(" ") + 1).replace(/line \d+/g, "line"))));
+  let text = before;
+  for (let round = 0; round < 50 && left.size > 0; round++) {
+    writeFileSync(file, text, "latin1");
+    for (const one of placed(await start([compiler, "check", file]))) left.delete(one);
+    const fixes = reportsOf((await start([compiler, "check", file, "--json"])).stdout).flatMap(({ fix }) => (fix && !fix.review ? [fix] : []));
+    if (fixes.length === 0) break;
+    text = applyFix(Buffer.from(text, "latin1"), fixes[0]!, file).toString("latin1");
+  }
+  if (left.size === 0) {
+    counts["escondidos por um erro à vista"]++;
     return;
   }
   fail(number, `apareceu ${fresh}, que o outro erro escondia; antes: ${known.join("; ")}\n${outcome.stderr}`, hidden.text, after);

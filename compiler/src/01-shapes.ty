@@ -1094,6 +1094,7 @@ interface Compiler {
   spares: u64[]; // names of what is declared in the functions made for std/json: see 05-json.ty
   path: u64[]; // of a message: names of fields, from the outermost, and 0 for what is in an array or map
   told: Set<u64>; // positions of declarations whose use was already told to be wrong
+  weak: Set<u64>; // positions of == and != whose sides were not found to be right for === and !==
   presumed: Symbol | null; // variable that was told not to be compared with null
   receiver: u64; // name of the function that the argument being checked is for
   pending: Pending[]; // names to look for in other files, once all are read
@@ -1279,6 +1280,7 @@ function blankCompiler(): Compiler {
     spares: [],
     path: [],
     told: new Set<u64>(),
+    weak: new Set<u64>(),
     presumed: null,
     receiver: 0,
     pending: [],

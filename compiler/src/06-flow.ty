@@ -168,7 +168,7 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
   const body = f.body!;
   try flowStatement(ref m, ref body);
   leaveFiles(ref m, 0, body.value);
-  if (f.result !== TY_VOID && m.reached !== 0) {
+  if (f.result !== TY_VOID && m.reached !== 0 && !isBroken(m, f.result)) {
     const literal: boolean = f.kind === FUNCTION_LITERAL;
     describe(ref m, 306, f.at, literal ? "this function can reach its end without a `return`" : "%1n can reach its end without a `return`", f.name, 0, 0);
     keepRejection(ref m);

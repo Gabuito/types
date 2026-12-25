@@ -96,7 +96,7 @@ function countTokens(s: ref readonly u8[], from: u64, end: u64): u64 {
   let inside: boolean = false; // in a name or number
   for (let i: u64 = from; i < end; i++) {
     const part: boolean = continuesName(s[i]);
-    if (s[i] > 32 && !(part && inside)) {
+    if (s[i] !== 32 && s[i] !== 9 && s[i] !== 10 && !(part && inside)) { // each control character is a token, a wrong one
       count++;
     }
     inside = part;

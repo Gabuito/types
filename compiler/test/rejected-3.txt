@@ -371,7 +371,7 @@ function f(): void { test("a", () => { }) §uses fs.read; }
 === T0302 assertEqual de tipos diferentes
 import { assertEqual } from "std/test";
 test("a", () => { const a: u32 = 1; const b: string = "1"; assertEqual(a, §b); });
---- found `string`, expected `u32 | null`
+--- found `string`, expected `u32 | null`: nothing converts by itself, so use `parse`, which reads a number in a text
 === T0319 assertEqual sem forma em JSON
 import { assertEqual } from "std/test";
 interface A { run: () => void; }
@@ -620,3 +620,111 @@ function f(): void { const x = §decodeAs<A>("1"); }
 interface A { a: i32; }
 function f(decodeAs: (a: i32) => i32): void { const x = §decodeAs<A>(1); }
 --- `decodeAs` is not a generic function, so it takes no types
+=== T0302 own: Set, sem dizer de quê
+export function f(a: own §Set): void { }
+--- `Set` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0302 own: Map, com um tipo só
+export function f(a: own §Map<string>): void { }
+--- `Map` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0302 own: Map, com três tipos
+export function f(a: own §Map<string, u32, u32>): void { }
+--- `Map` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0302 ref: Set, sem dizer de quê
+export function f(a: ref §Set): void { }
+--- `Set` cannot come after `ref` here: `ref` goes before the name of the parameter, as in `ref x: Set`
+=== T0302 own: interface genérica, sem os tipos
+interface Box<T> { a: T; }
+export function f(a: own §Box): void { }
+--- `Box` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0302 own: interface que não é genérica, com um tipo
+interface User { a: u32; }
+export function f(a: own §User<u8>): void { }
+--- `User` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0102 var, com correção
+export function main(): void uses io.out { §var a: u32 = 1; print(a); }
+--- `var` does not exist in Types: use `let`, or `const` if the value does not change
+=== T0102 var, em um for, com correção
+export function main(): void uses io.out { for (§var a: u32 = 0; a < 2; a++) { print(a); } }
+--- `var` does not exist in Types: use `let`, or `const` if the value does not change
+=== T0102 var, com os campos de um objeto, com correção
+interface P { a: u32; }
+export function main(): void uses io.out { const p: P = { a: 1 }; §var { a } = p; print(a); }
+--- `var` does not exist in Types: use `let`, or `const` if the value does not change
+=== T0102 var, fora de uma função, com correção
+export §var LIMIT: u32 = 1;
+--- `var` does not exist in Types: a file has only `const`, and a variable is declared in a function with `let`
+=== ok var como nome
+export function main(): void uses io.out { let var: u32[] = [1]; var[0] += 1; var[0]++; print(var[0]); var = []; }
+=== T0102 let sem valor
+export function main(): void uses io.out { let a: u32§; a = 1; print(a); }
+--- found `;`, expected `=`: every `let` and `const` needs a value where it is declared
+=== T0102 let sem tipo nem valor
+export function main(): void { let a§; }
+--- found `;`, expected `=`: every `let` and `const` needs a value where it is declared
+=== T0102 constante do arquivo sem valor
+const LIMIT: u32§;
+--- found `;`, expected `=`: every `let` and `const` needs a value where it is declared
+=== T0102 dois sinais que não são ==
+export function main(): void { let a: u32 = 1; if (a §= = 1) { a = 2; } }
+--- found `==`, expected `===`
+=== T0201 undefined, com correção
+function f(a: u32 | null): boolean { return a === §undefined; }
+--- `undefined` does not exist in Types: use `null`
+=== T0102 undefined, em um tipo, com correção
+function f(a: u32 | §undefined): boolean { return a === null; }
+--- `undefined` does not exist in Types: use `null`
+=== T0201 undefined, no lugar de um tipo
+function f(): §undefined { }
+--- `undefined` does not exist in Types: write `T | null` for a value that can be missing, or `void` for a function without a result
+=== T0201 undefined, no lugar do tipo de um campo
+interface P { a: §undefined; }
+--- `undefined` does not exist in Types: write `T | null` for a value that can be missing, or `void` for a function without a result
+=== T0201 eval
+export function main(): void uses io.out { print(§eval("1 + 1")); }
+--- `eval` does not exist in Types, because no program compiles a text: write a function, or read data with `parseJson`
+=== T0201 arguments
+export function main(): void uses io.out { print(§arguments.length); }
+--- `arguments` does not exist in Types: declare each parameter, or one of type `T[]` for a list
+=== ok undefined, eval, arguments e prototype declarados pelo programa
+interface P { prototype: u32; }
+function eval(arguments: u32): u32 { return arguments; }
+export function main(): void uses io.out { const undefined: P = { prototype: 1 }; print(eval(undefined.prototype)); }
+=== T0311 prototype de um tipo
+interface P { a: u32; }
+export function main(): void { P.§prototype.a = 1; }
+--- `prototype` does not exist in Types: write a function that receives the value
+=== T0311 prototype de um tipo de JavaScript
+export function main(): void { const a = String.§prototype; }
+--- `prototype` does not exist in Types: write a function that receives the value
+=== T0311 prototype de um valor
+interface P { a: u32; }
+function f(p: P): void { p.§prototype.a = 1; }
+--- `prototype` does not exist in Types: write a function that receives the value
+=== T0302 referência que pode faltar como condição
+interface P { a: u32; }
+function f(p: P | null): u32 { if (§p) { return 1; } return 0; }
+--- found `P | null`, expected `boolean`: nothing converts by itself, so compare it, as in `x !== null`
+=== T0302 texto e número
+function f(a: string, b: u32): string { return a §+ b; }
+--- found `string` and `u32`, expected the same type on both sides: nothing converts by itself, so write the number in a text, as in `${x}`
+=== T0302 inteiro e número real
+function f(a: f64, b: u32): f64 { return a §* b; }
+--- found `f64` and `u32`, expected the same type on both sides: nothing converts by itself, so call the type you want with the other value, as in `u64(x)`
+=== T0302 variável com um texto no lugar de um número
+function f(a: string): u32 { return §a; }
+--- found `string`, expected `u32`: nothing converts by itself, so use `parse`, which reads a number in a text
+=== T0102 == entre tipos diferentes, com sugestão e depois T0302
+function f(a: u32, b: string): boolean { return a §== b; }
+--- found `==`, expected `===`
+=== T0102 == com null onde ele não cabe, com sugestão e depois T0302
+function f(a: string): boolean { return a §== null; }
+--- found `==`, expected `===`
+=== T0102 != de um valor sem ordem nem igualdade, com sugestão e depois T0302
+function f(a: () => void): boolean { return a §!= a; }
+--- found `!=`, expected `!==`
+=== T0102 == com um nome que não existe, com sugestão e depois T0201
+function f(): boolean { return a §== 1; }
+--- found `==`, expected `===`
+=== T0101 muitos caracteres de controle
+§
+--- only strings and comments may have characters outside ASCII, or control characters

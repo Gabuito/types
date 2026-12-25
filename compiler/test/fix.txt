@@ -718,3 +718,30 @@ function keep<T>(value: T): Box<T> { return { value }; }
 function two<A, B>(a: A, b: B): void { }
 export function main(): void { }
 --- main.ty:1:16 T0102
+=== 1 um // no lugar de / esconde o resto da conta
+//// main.ty
+export function main(): void uses io.out {
+  const a: u32 = 8;
+  const b: u32 = a // 2;
+  print(b);
+}
+--- main.ty:4:3 T0102
+=== 1 um // no lugar de /, sem o ; que também falta
+//// main.ty
+export function main(): void uses io.out {
+  const a: u32 = 8;
+  const b: u32 = a //2
+  print(b);
+}
+--- main.ty:4:3 T0102
+=== 0 um comentário depois da instrução em que falta o ;
+//// main.ty
+export function main(): void uses io.out {
+  const a: u32 = 8 // the first one
+  print(a)
+}
+//// main.ty depois
+export function main(): void uses io.out {
+  const a: u32 = 8; // the first one
+  print(a);
+}

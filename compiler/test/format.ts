@@ -150,7 +150,9 @@ function mangled(source: string): string | null {
       const gap = () => ["\n", "\n\n", "\n\n\n", "\t ", "\r\n"][below(5)]!;
       const kind = [[gap], [line], [block], [gap, line, block]][kinds]!;
       const extra = Array.from({ length: 1 + below(3) }, () => kind[below(kind.length)]!()).join("");
-      parts.push(before === "" ? extra : below(2) === 0 ? space + extra : extra + space);
+      const after = before !== "" && below(2) === 0;
+      // Um `/` junto de `/* */` seria `//`.
+      parts.push(before === "" ? extra : after || before === "/" ? (space || " ") + extra : extra + space);
     }
     parts.push(text);
   });

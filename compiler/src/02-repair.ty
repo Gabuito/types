@@ -716,7 +716,8 @@ function isMember(m: Compiler, name: u64): boolean {
   }
   for (let token: u64 = m.first; token < m.last; token++) {
     const before: u64 = m.tokens[token - 1].kind;
-    if (m.tokens[token].kind === K_NAME && m.tokens[token + 1].kind === P_COLON && plain(m, m.tokens[token].value) === word && (before === P_LBRACE || before === P_SEMICOLON || before === KW_READONLY)) {
+    const after: u64 = m.tokens[token + 1].kind === P_QUESTION ? token + 2 : token + 1;
+    if (m.tokens[token].kind === K_NAME && m.tokens[after].kind === P_COLON && plain(m, m.tokens[token].value) === word && (before === P_LBRACE || before === P_SEMICOLON || before === KW_READONLY)) {
       return true;
     }
   }

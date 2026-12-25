@@ -396,7 +396,7 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 | `createFile(path: string): own FileWriter` | `fs.write` | Cria, ou esvazia o que existe |
 | `createNew(path: string): own FileWriter` | `fs.write` | Cria. Se já existe algo com o nome, `exists`, em uma só operação |
 | `openAppend(path: string): own FileWriter` | `fs.write` | Cria, ou escreve depois do fim |
-| `replaceText(path: string, text: string): void` | `fs.write` | Escreve em um arquivo temporário da mesma pasta, chama `sync` e o troca pelo antigo. Se falha, o antigo continua inteiro, e o temporário é apagado. Ele só fica se já tinha o texto inteiro, havia um arquivo antigo e, na hora da falha, não há mais nada com aquele nome. O nome dele começa com o do arquivo. Se `path` é um atalho, troca o arquivo a que ele leva. O novo tem as permissões do antigo, e o temporário nasce aberto só para o dono |
+| `replaceText(path: string, text: string): void` | `fs.write` | Escreve em um arquivo temporário da mesma pasta, chama `sync` e o troca pelo antigo. Se falha, o antigo continua inteiro, e o temporário é apagado. Ele só fica se já tinha o texto inteiro, havia um arquivo antigo e, na hora da falha, não há mais nada com aquele nome. O nome dele começa com o do arquivo. Se `path` é um atalho, troca o arquivo a que ele leva. O novo tem as permissões do antigo, e o temporário nasce aberto só para o dono. No Linux, quem não pode dar ao novo o dono do antigo passa a ser o dono, e mantém o grupo se puder; se não, o novo não dá permissão nenhuma a grupo, para que ninguém a mais o leia |
 | `closeFile(file: own FileWriter): void` | `fs.write` | Grava o que falta e fecha |
 | `stat(path: string): FileInfo \| null` | `fs.read` | `null` se não existe. Segue atalhos. `FileInfo` tem `type`, que é `"file"`, `"directory"` ou `"other"`, `size: u64` e `modified: i64`, em milissegundos desde 1970 |
 | `readDirectory(path: string): string[]` | `fs.read` | Só os nomes, sem `.` e `..`, em ordem de bytes, igual nos dois sistemas |
@@ -404,7 +404,7 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 | `remove(path: string): void` | `fs.write` | Um arquivo, um atalho ou uma pasta vazia. Nunca segue um atalho |
 | `rename(from: string, to: string): void` | `fs.write` | Se `to` é um arquivo, ele é trocado de uma vez: quem lê vê o antigo ou o novo inteiro. Uma pasta nunca toma o lugar de outra, vazia ou não: `exists`. Sobre um arquivo, `notDirectory`; um arquivo sobre uma pasta, `notFile`. Em cada falha, nada muda. O que foi movido mantém as suas permissões, os seus atributos e a sua data de criação (no NTFS, um nome livre há menos de 15 segundos traz de volta a data antiga, e a certa só é regravada se as permissões do arquivo deixam) |
 
-- Todas, exceto `readText` e `writeText`, lançam `FileFailed`. `reader.read(limit)` devolve até `limit` bytes, e `""` só no fim; `limit` zero é `D0008`. `reader.readLine()` segue `readLine`.
+- Todas, exceto `readText` e `writeText`, lançam `FileFailed`. `reader.read(limit)` devolve até `limit` bytes, e `""` só no fim; `limit` zero é `D0008`. `reader.readLine()` segue `readLine`. Se a leitura falha no meio de uma linha, a chamada seguinte continua do começo dela.
 - `reader.read` e `reader.readLine` têm `uses fs.read`; `writer.write` e `writer.flush`, `uses fs.write`.
 - `flush` e `closeFile` entregam tudo ao sistema: outro programa já lê o conteúdo, mas uma queda de energia ainda pode perdê-lo. `writer.sync()`, com `uses fs.write`, só volta quando o disco confirma.
 - No Windows, `replaceText` e `rename` trocam o arquivo mesmo aberto, e quem o abriu continua no antigo. Isso exige um disco NTFS, o Windows 10 ou mais novo, e que os outros programas o tenham aberto permitindo que seja apagado, como `std/fs` faz. Em outro volume, como exFAT ou uma pasta de rede, a troca é a comum do sistema, que recusa com `denied` um arquivo aberto. Em cada falha, nada muda.
@@ -420,6 +420,8 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 ### `std/path`
 
 Funções puras sobre texto, com `/`, iguais nos dois sistemas: `joinPath(a: string, b: string)`, `parentPath(p)`, `fileName(p)`, `extensionOf(p)` e `normalizePath(p)`, todas `string`. `joinPath` com `b` que começa com `/` devolve `b`. `normalizePath` resolve `.` e `..` só no texto e não conhece atalhos, então não serve para decidir se um caminho está dentro de uma pasta.
+
+Duas `/` no começo são mantidas, e três ou mais viram uma: no Windows, `//servidor/pasta` é a raiz de uma pasta de rede. Depois de `//`, `normalizePath` mantém os dois primeiros nomes como estão, e um `..` que tiraria um deles também fica escrito: `//s/p/../x` não muda, e `//s/p/a/../x` dá `//s/p/x`. Assim o texto leva ao mesmo lugar nos dois sistemas.
 
 Um caminho que começa com uma letra e `:/`, como `C:/data`, também conta como completo, nos dois sistemas. `args()` e `environment()` devolvem o texto como o sistema o dá. `fromSystemPath(text: string): string` é a única função de caminho que depende do sistema: troca `\` por `/` no Windows e não muda nada no Linux.
 
@@ -510,7 +512,7 @@ export class JsonFailed extends Error {
 - Mais de 1.000 níveis é recusado, sem usar pilha proporcional ao texto.
 - O tempo é proporcional ao tamanho do texto, também com a marca de cada união no fim do objeto. Além do valor devolvido, a leitura usa memória de até 64 vezes o tamanho do texto, mais 1 KiB. Com `JsonValue`, o limite inclui o valor. Com um tipo do programa, não pode incluir: `{}` cria um objeto com todos os campos opcionais.
 - O valor criado é novo: tem níveis "sem limite" e nada dele aponta para outro objeto do programa.
-- `InvalidJson` traz o primeiro problema, na ordem do texto. Um campo ausente é acusado no `}` do objeto. `reason` diz o que era esperado e o tipo do que veio, nunca o valor. `path` traz nomes de campos e pode trazer chaves do texto. Os dois podem ser devolvidos a quem enviou o texto.
+- `InvalidJson` traz o primeiro problema, na ordem do texto, com uma exceção: no objeto de uma união, o tipo dos campos só se conhece pela marca. Até achá-la, só a sintaxe é conferida, então um erro de sintaxe antes da marca, ou um erro na própria marca, inclusive a falta dela, é acusado antes de um campo de tipo errado que veio primeiro. Achada a marca, volta a valer a ordem do texto. Um campo ausente é acusado no `}` do objeto. `reason` diz o que era esperado e o tipo do que veio, nunca o valor. `path` traz nomes de campos e pode trazer chaves do texto. Os dois podem ser devolvidos a quem enviou o texto.
 - `path` vai até o campo ou elemento que estava sendo lido ou escrito, inclusive quando falta a vírgula depois dele. Para um campo ausente ou uma marca ausente, é o caminho do objeto, com o nome em `reason`; para um campo repetido ou desconhecido, o caminho com ele. Uma chave que não é um nome simples aparece como está no texto, com escapes, em `["a b"]`. O corte em 200 bytes nunca parte um caractere, e `path` é sempre UTF-8 válido: em `JsonFailed`, cada byte inválido de uma chave de `Map` aparece como U+FFFD.
 
 ### Escrita

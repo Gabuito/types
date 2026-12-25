@@ -3,7 +3,7 @@
 // Uso: node compiler/test/std.ts [--wine] [--work PASTA] [--partial]
 // No Linux, também força a falhar cada chamada ao sistema, uma por vez, com o strace. Sem ele, ou no Windows, essa
 // parte é declarada como não feita. Sem --partial, isso no Linux é uma falha.
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, chownSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, watch, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { userInfo } from "node:os";
@@ -181,6 +181,20 @@ expect("texto trocado", text("novo"), "fim");
 check("trocar uma pasta", "replace::p::fim", "falhou: notFile");
 check("trocar em uma pasta ausente", "replace::nada/x::fim", "falhou: notFound");
 expect("nenhum temporário", leftovers(), []);
+// Em uma pasta de caminho longo, o temporário nasce ao lado do arquivo, com o nome dele no começo.
+{
+  const deep = Array.from({ length: 6 }, (_, i) => `${i}`.repeat(40)).join("/");
+  mkdirSync(at(deep), { recursive: true });
+  const born: string[] = [];
+  const watcher = watch(at(deep), (_, name) => born.push(`${name}`));
+  await new Promise((done) => setTimeout(done, 100));
+  for (const words of ["um", "dois"]) check("trocar em uma pasta longa", `replace::${deep}/alvo::${words}`, "ok");
+  await new Promise((done) => setTimeout(done, 300));
+  watcher.close();
+  const beside = new Set(born.filter((name) => /^alvo\.types-.*\.tmp$/.test(name)));
+  expect("os temporários da pasta longa", [beside.size, text(`${deep}/alvo`), readdirSync(at(deep))], [2, "dois", ["alvo"]]);
+  rmSync(at("0".repeat(40)), { recursive: true });
+}
 for (const name of ["n".repeat(250), "é".repeat(windows && !wine ? 250 : 125), `${"n".repeat(199)}éé`]) {
   check("trocar um de nome longo", `replace::${name}::um`, "ok");
   check("trocar de novo", `replace::${name}::dois`, "ok");
@@ -315,6 +329,25 @@ if (!windows) {
   chmodSync(at("novo"), 0o400);
   check("trocar um só de leitura", "replace::novo::pode", "ok");
   expect("quem decide é a pasta", [text("novo"), (statSync(at("novo")).mode & 0o7777).toString(8)], ["pode", "400"]);
+  // Quem não é o dono mantém o grupo, se é dele. Senão, nenhum grupo lê o novo.
+  if (process.getuid!() === 0) {
+    const doors = [dirname(program), place];
+    const modes = doors.map((door) => statSync(door).mode & 0o7777);
+    for (const door of doors) chmodSync(door, 0o755);
+    mkdirSync(at("equipe"));
+    chmodSync(at("equipe"), 0o777);
+    for (const [groups, mode, wanted] of [["--groups=4242", 0o660, "65534 4242 660"], ["--groups=4242", 0o6750, "65534 4242 2750"], ["--clear-groups", 0o664, "65534 65534 604"], ["--clear-groups", 0o6750, "65534 65534 700"]] as const) {
+      writeFileSync(at("equipe/a"), "velho");
+      chownSync(at("equipe/a"), 4241, 4242);
+      chmodSync(at("equipe/a"), mode);
+      expect(`trocar o de outro, ${groups}`, said(["replace::equipe/a::novo"], { before: ["setpriv", "--reuid=65534", "--regid=65534", groups] }), ["ok"]);
+      const { uid, gid, mode: now } = statSync(at("equipe/a"));
+      expect(`quem lê o novo, ${groups}, ${mode.toString(8)}`, [`${uid} ${gid} ${(now & 0o7777).toString(8)}`, text("equipe/a")], [wanted, "novo"]);
+      rmSync(at("equipe/a"));
+    }
+    rmSync(at("equipe"), { recursive: true });
+    doors.forEach((door, i) => chmodSync(door, modes[i]!));
+  }
   // O que o usuário não pode. O root pode tudo, então o programa roda como outro usuário.
   const root = process.getuid!() === 0;
   const other = root ? { before: ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"] } : {};
@@ -408,6 +441,12 @@ if (windows || run(["strace", "-V"], "").exit !== 0) {
       }
     }
   }
+  // Uma leitura que falha no meio de uma linha não perde o começo dela.
+  writeFileSync(at("longas"), `curta\n${"a".repeat(150_000)}\n${"b".repeat(70_000)}`);
+  for (let count = 1; count <= 6; count++) {
+    expect(`linhas, com a leitura ${count} que falha`, traced(["retry::longas"], "-e", `inject=read:error=EIO:when=${count}`).stdout, "1 5 150000 70000\n");
+  }
+  expect("linhas, com três leituras que falham", traced(["retry::longas"], "-e", "inject=read:error=EIO:when=2..4").stdout, "3 5 150000 70000\n");
   // Se o antigo some e a troca falha, o temporário é o único que resta, e fica.
   fresh();
   writeFileSync(at("x"), "velho");

@@ -372,7 +372,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       }
     }
     // f<T>(x) com um f que não existe era T0302, e é T0201, no mesmo lugar.
-    if (/T0302 \w+: `\w+` is not a generic function, so it takes no types\s*$/.test(first.text) && found.errors.includes(`${first.errors[0]!.slice(0, -5)}T0201`)) {
+    if (/T0302 \w+: `[\w$]+` is not a generic function, so it takes no types\s*$/.test(first.text) && found.errors.includes(`${first.errors[0]!.slice(0, -5)}T0201`)) {
       totals["f<T>(x) com um f que não existe"]++;
       continue;
     }

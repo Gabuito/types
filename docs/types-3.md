@@ -177,22 +177,23 @@ As mensagens mostram o que serve em cada caso. Fora de `main`, um resultado com 
 
 ### Palavras que só valem no seu lugar
 
-**A partir da 0.3.1.** `raw`, `own`, `ref`, `throws` e `uses` deixam de ser reservadas: podem ser o nome de uma variável, um parâmetro, um campo, uma função, um módulo importado com `as` ou um teste. Agentes as escrevem assim, como em `const raw = readLine();`, e TypeScript aceita. Só não podem ser o nome de um tipo, de um erro nem de um parâmetro de tipo: `T0102`, no nome. Assim, em posição de tipo, nunca há dúvida.
+**A partir da 0.3.1.** `raw`, `own`, `ref`, `throws` e `uses` deixam de ser reservadas: podem ser o nome de uma variável, um parâmetro, um campo, uma função ou um valor importado com `as`. Agentes as escrevem assim, como em `const raw = readLine();`, e TypeScript aceita. Só não podem ser o nome de um tipo, de um erro nem de um parâmetro de tipo: `T0102`, no nome. Vale também para `import { Box as own }`, em que `Box` é um tipo. Assim, em posição de tipo, nunca há dúvida.
 
 Cada uma tem sentido próprio só aqui, e fora daqui é um nome:
 
 | Palavra | Tem sentido próprio | Exemplo | É um nome |
 | --- | --- | --- | --- |
-| `raw` | Antes de `x64`, em uma declaração. No [Types-6](plano.md#c-e-memória-bruta), também antes de `{`, no começo de uma instrução | `raw x64 function` | `raw = 1;`, `raw(x)`, `const y = raw;` |
+| `raw` | Antes de `x64`, em uma declaração. Quando existir o bloco `raw`, que `std` ganha no Types-4 e todo programa no [Types-6](plano.md#c-e-memória-bruta), também antes de `{`, no começo de uma instrução | `raw x64 function` | `raw = 1;`, `raw(x)`, `const y = raw;` |
 | `own` | Em posição de tipo | `a: own u8[]` | `own: u32`, `own(x)`, `own[0]` |
 | `ref` | Em posição de tipo. Em um parâmetro, antes de um nome. No começo de um argumento, antes de um nome ou de um lugar entre parênteses | `a: ref u8[]`, `(ref a: P)`, `f(ref a)`, `f(ref (a ?? b)[0])` | `(ref: u32)`, `(ref) => ref + 1`, `f(ref)`, `f(ref(a))`, `f(ref[0])`, `f(ref + 1)` |
 | `throws` | Depois do tipo de retorno de uma função ou de um tipo de função, antes de um nome | `): u32 throws Bad` | `throws = 1;`, `throws(x)` |
-| `uses` | Depois do tipo de retorno ou da lista de `throws`, antes de um nome | `): void uses io.out` | `uses = 1;`, `uses(x)` |
+| `uses` | Antes de um nome, depois do tipo de retorno, da lista de `throws`, do `)` de um [teste](#5-types-test) ou do registrador do resultado de uma função `raw x64` | `): void uses io.out`, `test("lê", () => { ... }) uses fs.read;`, `): u64 in rax uses cpu.sse42` | `uses = 1;`, `uses(x)` |
 
 - **Na mesma linha, logo depois de um tipo,** `throws` e `uses` são sempre a palavra, também antes de algo que não é um nome: em `: void uses u8`, o erro aponta o `u8`.
 - **Um `;` que falta não muda o sentido.** Em `let f: () => void` seguido, na linha de baixo, de `uses = 1;`, o que vem depois de `uses` é `=`, então é um nome, e o erro é o `;`. Em `const y = raw` seguido de `{ ... }`, também: `raw` não começa a instrução.
 - **`raw {` no começo de uma instrução nunca é uma variável,** nem com a `{` na linha de baixo, porque uma variável sozinha não é uma instrução. Até existir o bloco, é `T0102`.
-- **`f(ref (` é decidido pelo que vem depois do `)`.** É a marca se vêm só `[...]` e `.nome` até o fim do argumento, com um ao menos, como em `f(ref (a ?? b)[0])`. Senão, é a chamada de uma função `ref`: `f(ref(a))`, `f(ref(a) + 1)`, `f(ref(a).trim())`. Em `f(ref(a).x)`, com uma função `ref` do programa, é a marca, e a mensagem pede para guardar o resultado em uma variável antes.
+- **`f(ref (` é decidido por como o argumento termina.** Se, depois do `)`, o que vem termina em `[...]` ou `.nome`, é a marca, também com `!`, `?.` ou uma chamada no meio, como em `f(ref (a ?? b)[0])` e `f(ref (a ?? b)!.inner)`. Senão, é a chamada de uma função `ref`: `f(ref(a))`, `f(ref(a) + 1)`, `f(ref(a).trim())`. O espaço antes do `(` nunca conta.
+- **Se há algo do programa chamado `ref` à vista,** a primeira forma tem duas leituras: `f(ref(a)[0])` marcaria `a[0]`, e em TypeScript altera o que `ref(a)` devolve. É sempre `T0102`, e a mensagem mostra as duas saídas: ``this can be read in two ways: write `let item = ref(a)[0];` before and pass `item`, or give your `ref` another name to mark `(a)[0]` ``.
 - **`f(ref x)` é sempre a marca,** mesmo que exista uma variável `ref`. Se faltou uma vírgula, `x` é conferido como argumento com a marca. Vale também para um operador escrito com letras, como o `is` do Types-7: `f(ref is User)`, com uma variável `ref`, é `T0102`, e a mensagem pede outro nome para ela.
 - **Um uso errado continua recusado,** e a mensagem diz o lugar da palavra, em vez de só dizer o que se esperava:
 
@@ -217,7 +218,10 @@ Cada uma tem sentido próprio só aqui, e fora daqui é um nome:
   - A mensagem: `` `print` here is this function, not the predefined one: give the function another name ``.
   - A recursão comum, como `print(node.left)` dentro de um `if`, é aceita.
   - Embrulhar com `const` funciona: em `const compare = (a: u32, b: u32) => compare(b, a);`, o nome só passa a existir depois do valor, então o de dentro é o predefinido. Em TypeScript seria recursão.
-  - Alguns enganos passam: em `if (isDebug) { print(x); }`, a função ainda chama a si mesma. O compilador não os distingue de uma nova tentativa correta. O programa para com `D0007`, que diz a função.
+  - `fail(x)` antes da chamada conta como uma chamada comum, não como uma saída.
+  - Alguns enganos passam, e o programa para com `D0007`, que diz a função:
+    - em `if (isDebug) { print(x); }`, a função ainda chama a si mesma, e o compilador não a distingue de uma nova tentativa correta;
+    - quem acrescenta `function print(x: string): void { show(x); }` a um arquivo em que `show` já chamava `print` faz as duas se chamarem sem fim.
   - Na 0.3.1, vale só para os nomes que ela libera. Para `parse`, `checked`, `Map`, `Set` e `compare`, que já podiam ser cobertos, vale [a partir da 0.4.0](#compatibilidade-das-versões-seguintes), porque uma versão de correção não recusa um programa aceito.
 - `types query` e `types signatures` mostram a declaração do programa. Uma mensagem que mandaria escrever um nome coberto diz também que ele está coberto, e onde, e a correção não é oferecida.
 
@@ -1169,9 +1173,9 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 
 **Para a 0.3.1,** com as [palavras](#palavras-que-só-valem-no-seu-lugar) e os [nomes predefinidos](#nomes-predefinidos):
 
-- Cada posição da primeira tabela tem dois casos que rodam, um com a palavra como nome e outro com o sentido próprio, e os vizinhos: `;` que falta antes de `uses = 1`, `raw` no fim de uma linha seguido de `{`, `f(ref(a))`, `f(ref a)` e `f(ref (a ?? b)[0])` no mesmo programa com uma função `ref`.
+- Cada posição da primeira tabela tem dois casos que rodam, um com a palavra como nome e outro com o sentido próprio, e os vizinhos: `;` que falta antes de `uses = 1`, `raw` no fim de uma linha seguido de `{`, `f(ref(a))` e `f(ref a)` no mesmo programa com uma função `ref`. Com ela, `f(ref (a ?? b)[0])` e `f(ref(a)[0])` são recusados; sem ela, `f(ref (a ?? b)[0])` e `f(ref (a ?? b)!.inner)` são aceitos, como na 0.3.0.
 - Cada linha da tabela de usos errados é recusada com a mensagem escrita ali.
-- Para cada nome predefinido de Types-0 que é uma função, um programa que o declara e outro que o importa dão o resultado esperado, com `own` soltos no fim do bloco, com `std` chamada e com a memória conferida. Um caso acha `free`, `alloc` ou `wrap` tratados pelo texto.
+- Para cada nome predefinido de Types-0 que é uma função, um programa que o declara e outro que o importa dão o resultado esperado, com `own` soltos no fim do bloco, com `std` chamada e com a memória conferida. Um caso acha `free`, `alloc` ou `wrap` tratados pelo texto, em um arquivo só e em dois módulos, e há um com `free` como parâmetro e outro com um `free` que recebe `ref`.
 - Programas sorteados, com nomes trocados por essas palavras e por nomes predefinidos, dão o mesmo resultado que os originais.
 - Os casos que esperavam a recusa desses nomes passam a aceitos, com o resultado conferido ao rodar. Nenhum é apagado.
 

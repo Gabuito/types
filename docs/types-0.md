@@ -126,7 +126,7 @@ A precedência é a do TypeScript. Assim, `x & 1 === 1` compara antes de aplicar
 ### Nomes e fluxo
 
 - Funções, erros e constantes globais são visíveis em todo o arquivo, em qualquer ordem.
-- As palavras da gramática, os tipos e as funções predefinidas não podem ser redeclarados. As exceções são `length`, `kind` e `x64`: só têm significado próprio depois de um ponto, em `e.kind` e depois de `raw`, e podem ser usadas como nomes. Instruções e registradores também só têm significado em funções `raw x64`. `<` depois de `alloc` ou `wrap` sempre abre o tipo.
+- As palavras da gramática, os tipos e as funções predefinidas não podem ser redeclarados. As exceções são `length`, `kind` e `x64`: só têm significado próprio depois de um ponto, em `e.kind` e depois de `raw`, e podem ser usadas como nomes. Instruções e registradores também só têm significado em funções `raw x64`. `<` depois de `alloc` ou `wrap` predefinidos sempre abre o tipo; a partir da 0.3.1, se o nome é do programa, `<` compara, ou abre o tipo de uma chamada genérica, como em qualquer outro nome.
 - Um `-` logo antes de um literal faz parte dele. Assim, `-128` é um `i8` válido.
 - Um nome não pode ser declarado duas vezes no mesmo bloco. Um bloco interno pode reusar um nome externo.
 - Todo caminho de uma função que não é `void` termina em `return` ou `throw`. Um `while (true)` ou um `for` sem condição, sem `break` que saia dele, conta como caminho que não continua.

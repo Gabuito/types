@@ -160,6 +160,21 @@ if (windows) {
   expect("nada de intermediários sem dono", run(["/bin/sh", "-c", `ps -eo args | grep -c "^${file}"`]).stdout.trim(), "0");
   run(["pkill", "-f", "^sleep 86397$"]);
   expect("sem zumbis nem canos a mais, em 300 vezes", said("true", [], { times: 300, before: ["/bin/sh", "-c", 'ulimit -n 16; exec "$0" "$@"'] }), Array(300).fill("0|0|0||").join("\n"));
+  // Com poucos arquivos livres, o programa roda inteiro, ou run diz que não rodou.
+  for (let most = 3; most <= 17; most++) {
+    const few = (...words: string[]) => start(["run", ...words], { before: ["/bin/sh", "-c", `ulimit -n ${most}; exec "$0" "$@"`] }).stdout;
+    const wanted = most < 11 ? ["falhou: other\n", "falhou: other\n"] : ["0|3|0|oi\n|\n", "falhou: notFound\n"];
+    expect(`com ${most} arquivos`, [few("/bin/echo", "", "", "", "", "oi"), few("/bin/nao-existe", "", "", "", "")], wanted);
+  }
+  // O mesmo com a entrada ou a saída de erros de quem chama fechada.
+  for (const closed of ["<&-", "2>&-"]) {
+    const words = [file, "run", "/bin/echo", "", "", "", "", "oi"];
+    expect(`com ${closed}`, run(["/bin/sh", "-c", `exec "$0" "$@" ${closed}`, ...words], "", { cwd: place }).stdout, "0|3|0|oi\n|\n");
+  }
+  // Sem a pasta atual, um caminho que começa nela não leva a outro programa.
+  const nowhere = `mkdir "${place}/sumiu"; cd "${place}/sumiu"; rmdir "${place}/sumiu"; exec "$0" "$@"`;
+  const gone = (...words: string[]) => run(["/bin/sh", "-c", nowhere, file, "run", ...words], "", { cwd: place }).stdout;
+  expect("sem a pasta atual", [gone("bin/echo", "", "", "", "", "oi"), gone("bin/echo", "", "/", "", "", "oi"), gone("/bin/echo", "", "", "", "", "oi"), gone("echo", "", "/", "", "", "oi")], ["falhou: notFound\n", "falhou: notFound\n", "0|3|0|oi\n|\n", "0|3|0|oi\n|\n"]);
   expect("coleta em cada alocação", output(said(self, ["args", "a b", "c"], { variables: { TYPES_GC_STRESS: "1" } })), "<a b><c>");
 
   if (run(["strace", "-V"]).exit !== 0) {

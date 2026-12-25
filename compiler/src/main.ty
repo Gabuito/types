@@ -772,7 +772,12 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
     while (s[from + remove] <= 32) {
       remove++;
     }
-  } else if (repair !== REPAIR_REMOVE) {
+  } else if (repair === REPAIR_REMOVE) { // only a comment can have a / there
+    const from: u64 = m.tokens[tokenAt(m, at)].pos;
+    for (let i: u64 = 0; i < remove; i++) {
+      review = review || s[from + i] === 47;
+    }
+  } else {
     insert = "ref ";
   }
   return insert.length > usize(MAX_MESSAGE) * 2 ? null : { at, remove, insert, review, note };

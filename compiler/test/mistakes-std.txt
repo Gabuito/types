@@ -151,3 +151,25 @@ export function main(): void uses io.out {
   print(a §‹==¦===› 5 && b === "x");
 }
 --- true
+=== T0102 review ; onde pode faltar um . antes de um campo que pode faltar
+interface Item { size: u32; note?: u32; }
+function pick(list: Item[]): Item { return list[0]; }
+export function main(): void uses io.out {
+  let note: u32 = 1;
+  const list: Item[] = [{ size: 1 }];
+  pick(list)‹¦;›
+    §note = 5;
+  print(`${note} ${list[0].note ?? 0}`);
+}
+--- 5 0
+=== T0509 review default vazio com um comentário dentro
+type Side = "left" | "right";
+function name(side: Side): string {
+  switch (side) {
+    case "left": return "l";
+    case "right": return "r";
+    ‹§default: { /* não acontece */ break; }¦›
+  }
+}
+export function main(): void uses io.out { print(name("right")); }
+--- r

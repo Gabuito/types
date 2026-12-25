@@ -86,8 +86,8 @@ export function parseTime(text: string): i64 | null {
   }
   const time = ((hour * 60 + minute - zone) * 60 + second) * 1000 + part;
   const days = daysUntil(year, month, day);
-  try { // the smallest ones are only reached with the part that is less than a day
-    return days < 0 ? try checked((days + 1) * DAY + (time - DAY)) : try checked(days * DAY + time);
+  try { // the first and the last ones are only reached with the part that is less than a day
+    return days < 0 ? try checked((days + 1) * DAY + (time - DAY)) : try checked((days - 1) * DAY + (time + DAY));
   } catch (e) {
     switch (e.kind) {
       case "Overflow":

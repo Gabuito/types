@@ -337,8 +337,11 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       const later = wrong ? text.split("\n").slice(place(wrong)[0]).join("\n") : "";
       const uses = (name: string | undefined) => name !== undefined && new RegExp(`\\b${name}\\b`).test(instruction);
       // Ou se o outro erro de sintaxe está na primeira linha da declaração de um nome que a instrução
-      // usa: nada que dependa dela é acusado (seção 12).
-      const broken = found.errors.filter((one) => one.endsWith("T0102")).some((one) => uses(/^(?:export )?(?:const|function|interface|class|type) (\w+)/.exec(plan.whole.split("\n")[place(one)[0] - 1] ?? "")?.[1]));
+      // usa: nada que dependa dela é acusado (seção 12). `{ function a` também parece declarar `a`.
+      const broken = found.errors.filter((one) => one.endsWith("T0102")).some((one) => {
+        const heading = plan.whole.split("\n")[place(one)[0] - 1] ?? "";
+        return [...heading.matchAll(/(?:^(?:export )?const|\b(?:function|interface|class|type)) (\w+)/g)].some((m) => uses(m[1]));
+      });
       if (broken || /T0102 syntax_error: found `\{`/.test(found.text) && [...later.matchAll(/^(?:const|function|interface|class|type) (\w+)/gm)].some((m) => uses(m[1]))) {
         // Sem o outro engano, o erro tem de aparecer.
         writeFileSync(file, text, "latin1");

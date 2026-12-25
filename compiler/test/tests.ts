@@ -206,6 +206,13 @@ for (const jobs of [1, 3]) {
   expect(`até ${jobs} de uma vez`, [Math.max(...seen), seen.length], [jobs, 9]);
 }
 
+// Mais testes ao mesmo tempo do que os arquivos que o sistema deixa abrir: os outros esperam.
+if (process.platform === "linux" && !wine) {
+  write("muitos.ty", `import { sleep } from "std/time";\n${Array.from({ length: 24 }, (_, i) => `test("${i}", () => { sleep(100); }) uses time.sleep;\n`).join("")}`);
+  const { stdout } = spawnSync("/bin/sh", ["-c", 'ulimit -n 32; exec "$0" test muitos.ty --jobs 24', compiler], { cwd: folder, encoding: "utf8" });
+  expect("com poucos arquivos livres", stdout.split("\n").at(-2)?.replace(/, seed.*/, ""), "24 passed, 0 failed");
+}
+
 // ---------------------------------------------------------------- pastas e o que sobra
 
 write("pastas.ty", `import { testDirectory } from "std/test";

@@ -148,6 +148,10 @@ function runAll(): u32 {
       const running = begin({
         program, ends: true, name: `${OWN_NAME}${chosen[place]} ${mark} ${itsOwn}`, args: [], input: "", directory: null, timeout: TIMEOUT, limit: LARGEST_OUTPUT, more: mark.length,
       });
+      if (running.result !== 0 && jobs.length !== 0) { // no room for so many: when another one ends
+        finish(ref running);
+        break;
+      }
       jobs.push({ place, running, start: steady(), folder: itsOwn });
       next++;
     }

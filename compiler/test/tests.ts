@@ -96,6 +96,10 @@ add("sem entrada", "const line = try readLine(); assert(line === null);", { resu
 add("pilha", "print(`${deep(1000)}`); print(`${forever(1)}`);", failed("stack", undefined, "1000\n"));
 add("texto que não é UTF-8", `print("a\\xffb"); §fail("\\xfe");`, failed("D0009 assertion_failed: \ufffd", HERE, "a\ufffdb\n"));
 add("tempo", "print(\"parou\"); let i: u64 = 0; while (true) { i++; if (i === 0) { break; } }", { result: "timed_out", reason: "it did not end in 3000 ms", output: "parou\n" });
+for (const [size, exact] of [[16_777_216, true], [16_777_217, false]] as const) {
+  const name = `${size} bytes de erros`;
+  add(name, `const text = "x".repeat(${size}); writeError(text);`, exact ? { result: "passed" } : failed("it wrote more than 16 MiB", undefined, "muita"));
+}
 add("saída sem fim", `const line = "x".repeat(1000); while (line !== "") { print(line); }`, failed("it wrote more than 16 MiB", undefined, "muita"));
 add("pasta própria", `const d = try testDirectory(); assertEqual(try readDirectory(d), []); assertEqual(try testDirectory(), d); const f = try createFile(\`\${d}/a\`); try closeFile(f);`, { result: "passed" }, "fs.read, fs.write");
 add("a pasta atual", `assert((try stat("relatos.ty")) !== null);`, { result: "passed" }, "fs.read");
@@ -127,7 +131,7 @@ write("relatos.ty", source);
       expect("a pilha", /^D\d{4} stack_overflow/.test(got.reason ?? ""), true);
       got.reason = want.reason;
     }
-    if (want.test === "saída sem fim") {
+    if (want.output === "muita") {
       expect("a saída foi guardada", (got.output ?? "").length > 0x1000000 - 0x20000, true);
       got.output = want.output;
     }

@@ -195,7 +195,7 @@ export function step(ref r: Running, wait: u64): boolean {
     // What the program wrote before it ended is already in the pipes when this says that it ended.
     const hasEnded: boolean = (#call(#imported(WAIT), process, pause, 0, 0, 0, 0) & 0xffffffff) === 0;
     r.sent = send(ref r.pipes, r.order.input, r.sent, ref some);
-    if (!receive(ref r.pipes, 2, ref r.output, r.order.limit, ref some) || !receive(ref r.pipes, 4, ref r.errors, r.order.limit, ref some)) {
+    if (!receive(ref r.pipes, 2, ref r.output, r.order.limit, ref some) || !receive(ref r.pipes, 4, ref r.errors, r.order.limit + r.order.more, ref some)) {
       r.result = TOO_LONG;
       return true;
     }

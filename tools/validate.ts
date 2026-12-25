@@ -6,7 +6,7 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { git, root, updateHistory, withHistory } from "./lib/git.ts";
+import { git, releases, root, updateHistory, withHistory } from "./lib/git.ts";
 import { findRegressions } from "./lib/history.ts";
 import type { Results } from "./lib/model.ts";
 import { run } from "./lib/process.ts";
@@ -36,6 +36,7 @@ if (!existsSync(join(root, "node_modules"))) throw new Error("falta instalar as 
 const commit = git("rev-parse", "HEAD");
 const tree = git("rev-parse", "HEAD^{tree}");
 git("fetch", "-q", "origin", "main");
+const released = releases();
 const onMain = run(["git", "-C", root, "merge-base", "--is-ancestor", commit, "origin/main"]).exit === 0;
 
 type Step = Validation["steps"][number];
@@ -97,8 +98,8 @@ async function testCompiler(built: Step): Promise<Step> {
 
 // Mede de novo, uma vez, os programas em que o ruído não deixou concluir.
 async function measureAgain(result: Results, results: Results[]): Promise<Step | null> {
-  const found = withHistory((folder) => findRegressions(withResults(readEntries(folder), results)));
-  const doubtful = found.filter((item) => item.inconclusive && item.platform === result.platform);
+  const found = withHistory((folder) => findRegressions(withResults(readEntries(folder), results), released));
+  const doubtful = found.regressions.filter((item) => item.inconclusive && item.platform === result.platform);
   const programs = [...new Set(doubtful.map((item) => item.program))];
   if (programs.length === 0) return null;
   const wine = result.platform === "windows-x64-wine";
@@ -166,12 +167,12 @@ function reuse(): Validation | null {
 }
 
 const validation = (record && onMain ? reuse() : null) ?? (await validate());
-const regressions = withHistory((folder) => findRegressions(withResults(readEntries(folder), validation.results)));
+const regressions = withHistory((folder) => findRegressions(withResults(readEntries(folder), validation.results), released));
 
 if (record) {
   updateHistory(`Validação de ${commit}`, (folder) => {
     const entries = withResults(readEntries(folder), validation.results);
-    const found = findRegressions(entries);
+    const found = findRegressions(entries, released);
     writeValidation(folder, validation, found);
     // O histórico de desempenho segue só a main; as branches ficam em commits/.
     if (onMain) writeHistory(folder, entries, found);

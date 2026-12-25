@@ -359,7 +359,7 @@ O compilador repete os sorteios do modelo antes de a etapa fechar.
 
 ### TLS e pacotes
 
-- **TLS:** `sendRequest` aceita `https`, e o servidor, um certificado. Usa uma biblioteca C já auditada. A verificação do certificado e do nome não pode ser desligada por uma opção.
+- **TLS:** `sendRequest` aceita `https`. O servidor escolhe o certificado pelo nome que o cliente pede, e um só certificado é o caso comum da mesma forma, não outra opção. Usa uma biblioteca C já auditada. A verificação do certificado e do nome não pode ser desligada por uma opção.
 - **Pacotes, o mínimo:** uma pasta ou um endereço com o hash do conteúdo, escritos em `types.json`. Não há servidor de registro nem scripts de instalação. Cada pacote declara os seus efeitos, e uma atualização que exige um novo precisa ser aceita por uma pessoa.
 
 **Formas parecidas**

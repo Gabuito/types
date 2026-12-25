@@ -54,6 +54,7 @@ start 5-json json.ts --seed "$seed"
 start 5-processos process.ts
 start 5-rede net.ts
 start 5-http http.ts
+start 5-montagens mounts.ts
 start 5-testes tests.ts
 start 5-sozinhas alone.ts
 start 5-biblioteca library.ts

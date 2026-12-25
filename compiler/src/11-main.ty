@@ -1264,7 +1264,7 @@ function existsProject(): boolean {
 }
 
 function usage(): void uses io.err {
-  writeError("types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes view  file.ty\nWithout a file, they use the project of the current folder, which has a types.json.\n");
+  writeError("types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes view  file.ty\ntypes guide [module]\nWithout a file, they use the project of the current folder, which has a types.json.\n");
 }
 
 function fileError(what: string, path: ref readonly u8[]): void uses io.err {
@@ -2238,6 +2238,9 @@ function start(): u64 throws OutOfMemory uses os.args, io.out, io.err, fs.read, 
       return 2;
     }
     return try style(command);
+  }
+  if (a.length > 0 && argumentIs(a, 0, "guide")) {
+    return guide(a);
   }
   const o: own u64[] = try alloc<u64>(A_SIZE);
   if (!parseArguments(a, ref o)) {

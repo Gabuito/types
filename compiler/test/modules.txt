@@ -1483,3 +1483,16 @@ export const b: u8 = 7;
 --- 0
 28 } from "./no.ty" a {  from "./no.ty"
 7
+=== função com menos parâmetros, com o nome que um deles tem
+//// main.ty
+import { add as f, One } from "./a.ty";
+export function main(): void {
+  use((x) => f(x));
+}
+function use(f: One): void {
+  const h: (x: u32, y: u32) => u32 = §f;
+}
+//// a.ty
+export type One = (f: u32) => u32;
+export function add(x: u32): u32 { return x + 1; }
+--- T0302 found `(f: u32) => u32`, expected `(x: u32, y: u32) => u32`

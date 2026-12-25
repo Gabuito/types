@@ -252,7 +252,7 @@ export function replaceText(path: string, text: string): void throws FileFailed 
   }
   const old = fileName(fromSystemPath(target)); // on Windows, linkEnd gives what the system says
   let kept: usize = Math.min(old.length, LONGEST_START);
-  while (kept < old.length && old[kept] >> 6 === 2) { // not in the middle of a letter
+  while (kept > 0 && kept < old.length && old[kept] >> 6 === 2) { // not in the middle of a letter
     kept--;
   }
   let name = `${old.slice(0, kept)}.types-`;

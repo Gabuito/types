@@ -105,6 +105,7 @@ export interface Declaration {
 export interface Known {
   readonly declaration: Declaration;
   readonly signature: string;
+  readonly shape: string; // what others can depend on, besides the two below
   readonly throws: string[];
   readonly uses: string[];
   readonly calledBy: Use[];
@@ -128,12 +129,21 @@ export interface Trouble {
   readonly owner: Declaration | null; // null if it is in none
 }
 
+// Where not everything was checked because of an error, what is named there, as nameIn says it. Each
+// thing can have an error there that is not told.
+export interface Doubt {
+  readonly named: Set<string>;
+  readonly reached: Set<string>; // those, what these name, and so on
+}
+
 export interface Examined {
   readonly declarations: Declaration[];
   readonly known: Known[];
   readonly troubles: Trouble[];
   readonly sources: Map<string, string>; // by place, without those of std
   readonly incomplete: string[]; // files that could not be read to the end
+  readonly silenced: u64; // how many errors are not told because of others
+  readonly doubt: Doubt | null; // null if it can be anything
 }
 
 // The program of the command, with these texts in place of those of its files, or only the library.
@@ -168,6 +178,7 @@ export function examine(
       case "Limit":
         if (!m.failed) {
           reportLimit(m.limit);
+          reading.limited = true;
           return null;
         }
         break;
@@ -196,7 +207,16 @@ export function examine(
   const asked = declarations.filter((one) => wanted(one));
   const known = asked.length === 0 ? [] : try describe(ref m, s, declarations, asked);
   const troubles = try troublesOf(ref m, s, declarations, reading.json);
-  return { declarations, known, troubles, sources, incomplete };
+  const silenced: u64 = m.silenced + u64(m.rejections.length - troubles.length);
+  return {
+    declarations,
+    known,
+    troubles,
+    sources,
+    incomplete,
+    silenced,
+    doubt: doubtOf(m, s, declarations),
+  };
 }
 
 // Every module of the library that a program can import.
@@ -453,9 +473,14 @@ function describe(
       lists.push(text === "" ? [] : text.split(errors ? " | " : ", "));
     }
     m.said = null;
+    const ends =
+      `${lists[0].length > 0 ? ` throws ${lists[0].join(" | ")}` : ""}${lists[1].length > 0 ? ` uses ${lists[1].join(", ")}` : ""}`;
     known.push({
       declaration: one,
       signature,
+      shape: one.kind !== "function" ? wordsOf(m, s, one)
+        : signature.endsWith(ends) ? signature.slice(0, signature.length - ends.length)
+        : signature,
       throws: lists[0],
       uses: lists[1],
       calledBy: mentions.filter((use) => use.to === one && !use.from.isStandard).map(
@@ -502,6 +527,110 @@ function mentionsIn(
     }
   }
   return found;
+}
+
+function wordsOf(m: Compiler, s: ref readonly u8[], one: Declaration): string {
+  const words: string[] = [];
+  for (let token: u64 = one.first; token < one.last; token += 1) {
+    words.push(pieceOf(s, m.tokens[token].pos, m.tokens[token].len));
+  }
+  return words.join(" ");
+}
+
+export function nameIn(place: string, name: string): string {
+  return `${place}#${name}`;
+}
+
+function doubtOf(m: Compiler, s: ref readonly u8[], all: Declaration[]): Doubt | null {
+  if (m.modules.some((module) => module.broken !== 0)) {
+    return null;
+  }
+  const named = new Set<string>();
+  const reached = new Set<string>();
+  if (!m.failed) {
+    return { named, reached };
+  }
+  const failed = new Set<u64>(); // the first token of the functions with an error
+  const read = new Set<u64>(); // and of all that could be read
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.kind === 0 && f.template === null) {
+      read.add(f.first);
+      if (f.failed) {
+        failed.add(f.first);
+      }
+    }
+  }
+  const told = new Set<u64>(); // calls without try: this says that they throw
+  for (const one of m.rejections) {
+    if (one.code === 501) {
+      told.add(one.at);
+    }
+  }
+  const byName = new Map<u64, Declaration>();
+  for (const one of all) {
+    if (one.name !== "" && one.kind !== "test") {
+      byName.set(m.tokens[one.token].value, one);
+    }
+  }
+  const waiting: Declaration[] = [];
+  for (const one of all) {
+    const isDoubtful: boolean =
+      failed.has(one.first)
+      || one.kind === "other"
+      || ((one.kind === "function" || one.kind === "test") && !read.has(one.first))
+      || (
+        !read.has(one.first)
+        && m.rejections.some((other) =>
+          m.tokens[one.first].at < other.at && other.at < m.tokens[one.last].at
+        )
+      );
+    if (isDoubtful && !one.isStandard) {
+      addNames(m, s, one, byName, told, ref named, ref waiting);
+    }
+  }
+  for (const one of waiting) {
+    reached.add(nameIn(one.place, one.name));
+  }
+  while (true) {
+    const one = waiting.pop();
+    if (one === null) {
+      return { named, reached };
+    }
+    addNames(m, s, one, byName, told, ref reached, ref waiting);
+  }
+}
+
+// Adds what this declaration names to the set, and to the list if it was not in the set. What
+// nothing declares has no place.
+function addNames(
+  m: Compiler,
+  s: ref readonly u8[],
+  one: Declaration,
+  byName: Map<u64, Declaration>,
+  told: Set<u64>,
+  ref found: Set<string>,
+  ref fresh: Declaration[],
+): void {
+  if (one.isStandard) {
+    return;
+  }
+  for (let token: u64 = one.first; token < one.last; token += 1) {
+    const entry = m.tokens[token];
+    if (
+      entry.kind === K_NAME && token !== one.token && !told.has(entry.at) && !isFieldName(m, token)
+    ) {
+      const to = byName.get(entry.value);
+      const name = to === null
+        ? nameIn("", pieceOf(s, entry.pos, entry.len))
+        : nameIn(to.place, to.name);
+      if (!found.has(name)) {
+        found.add(name);
+        if (to !== null) {
+          fresh.push(to);
+        }
+      }
+    }
+  }
 }
 
 // Written after a dot, or before the : of a field or of a parameter.
@@ -608,6 +737,16 @@ export interface Imported {
 
 // The imports of a text, which can have errors after them.
 export function importsOf(source: string): Imported[] throws OutOfMemory {
+  return (try linksOf(source)).filter((one) => one.head.startsWith("import"));
+}
+
+// Where the first export from another module starts, with the comments above it.
+export function firstExport(source: string): usize | null throws OutOfMemory {
+  const first = (try linksOf(source)).find((one) => !one.head.startsWith("import"));
+  return first === null ? null : commentsAbove(source, 0, first.from);
+}
+
+function linksOf(source: string): Imported[] throws OutOfMemory {
   const found: Imported[] = [];
   const s: own u8[] = try alloc<u8>(WORDS.length + source.length * 2 + 128);
   const start: u64 = u64(WORDS.length);
@@ -631,7 +770,7 @@ export function importsOf(source: string): Imported[] throws OutOfMemory {
   let before: u64 = P_SEMICOLON;
   let token: u64 = m.first;
   while (token < m.last) {
-    if (depth === 0 && startsDeclaration(before) && isModuleWord(m, token, W_IMPORT)) {
+    if (depth === 0 && startsDeclaration(before) && startsLink(m, token)) {
       const after: u64 = afterLink(m, token);
       const path: u64 = linkToken(m, token);
       if (path !== 0) {

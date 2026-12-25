@@ -214,6 +214,7 @@ function sameBinary(name: string, what: string, a: Buffer, b: Buffer, from: stri
 
 let built3 = 0;
 let refused = 0;
+let limited = 0;
 async function check({ name, text }: Source, index: number, builds: boolean): Promise<void> {
   const at = join(folder, `${index}`);
   const names = ["original", "format", "pack", "other"];
@@ -230,7 +231,10 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
   const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line));
   const formatted = await run("format", "format");
   const now = readFileSync(file("format"), "latin1");
-  if (checked.exit === 3) return void rmSync(at, { recursive: true });
+  if (checked.exit === 3) {
+    limited++;
+    return void rmSync(at, { recursive: true });
+  }
   checks++;
   if (syntax) {
     refused++;
@@ -354,5 +358,5 @@ await Promise.all(Array.from({ length: Math.max(2, availableParallelism()) }, as
   }
 }
 rmSync(folder, { recursive: true, force: true });
-console.log(`${all.length} textos, ${refused} com erro de sintaxe, ${built3} binários em três formas, ${checks} conferências, ${failures} falhas`);
+console.log(`${all.length} textos, ${limited} que passam de um limite do compilador, ${refused} com erro de sintaxe, ${built3} binários em três formas, ${checks} conferências, ${failures} falhas`);
 process.exit(failures === 0 ? 0 : 1);

@@ -1,12 +1,15 @@
 import {
   Declaration,
+  Doubt,
   Examined,
   Kind,
   Known,
   Trouble,
   Use,
   examine,
+  firstExport,
   importsOf,
+  nameIn,
   Imported,
 } from "./declared.ty";
 import { digestOf } from "./digest.ty";
@@ -111,6 +114,7 @@ export function queryOrEdit(
     json: command.json,
     internal: command.internal,
     told: false,
+    limited: false,
   };
   try {
     if (!editing) {
@@ -274,7 +278,7 @@ function query(
   const wanted = (one: Declaration): boolean => isNamed(one, name);
   let examined = try examine(ref reading, nothing, false, wanted);
   if (examined === null) {
-    return 1;
+    return reading.limited ? 3 : 1;
   }
   if (examined.known.length === 0) { // of a module that the program does not import
     const library = try examine(ref reading, nothing, true, wanted);
@@ -366,7 +370,7 @@ function edit(
     (one) => items.some((item) => isNamed(one, item.name)),
   );
   if (start === null) {
-    return 1;
+    return reading.limited ? 3 : 1;
   }
   const chosen: Edited[] = [];
   let code: u64 = 0;
@@ -413,7 +417,7 @@ function edit(
   }
   const next = try examine(ref reading, edited, false, (one) => itemAt(one, spans) !== null);
   if (next === null) {
-    return 1;
+    return reading.limited ? 3 : 1;
   }
   const fresh = freshIn(start.troubles, next.troubles);
   if (fresh.length > 0) {
@@ -436,28 +440,50 @@ function edit(
     }
     return 1;
   }
+  if (next.silenced > start.silenced) {
+    try refuse(
+      reading,
+      null,
+      "an error that was already there hides a new one. `types check` shows it. Fix it before, or in the same `--batch`",
+    );
+    return 1;
+  }
+  for (const one of chosen) {
+    const old = one.known.declaration;
+    const now = next.known.find((other) =>
+      itemAt(other.declaration, spans) === one.item && other.declaration.name === old.name
+    );
+    if (canHide(one.known, now, next.doubt)) {
+      try refuse(
+        reading,
+        one.item.name,
+        "it changes for others, and an error that was already there can hide a new one in them. `types check` shows it. Fix it before, or in the same `--batch`",
+      );
+      return 1;
+    }
+  }
   const others = chosen.map((one) => one.known.declaration);
   if (
     !isSame(
-      start.declarations.filter((one) => !others.includes(one)),
-      next.declarations.filter((one) => itemAt(one, spans) === null),
+      start.declarations.filter((one) => next.sources.has(one.place) && !others.includes(one)),
+      next.declarations.filter((one) =>
+        start.sources.has(one.place) && itemAt(one, spans) === null
+      ),
     )
   ) {
     try refuse(reading, null, "the new text would change other declarations too");
     return 1;
   }
-  const failed = try save(start, edited, reading.json);
-  if (failed !== 0) {
-    return failed;
-  }
+  const answers: string[] = []; // before the files change, because this can fail
   for (const one of chosen) {
-    try tell(
-      one,
-      next.known.filter((other) => itemAt(other.declaration, spans) === one.item),
-      reading.json,
-    );
+    const now = next.known.filter((other) => itemAt(other.declaration, spans) === one.item);
+    answers.push(try answerOf(one, now, reading.json));
   }
-  return 0;
+  const failed = try save(start, edited, reading.json);
+  if (failed === 0) {
+    print(answers.join("\n"));
+  }
+  return failed;
 }
 
 function refuse(
@@ -480,9 +506,53 @@ function itemAt(one: Declaration, spans: Span[]): Item | null {
   return span === null ? null : span.item;
 }
 
+// Those of each file in the same order. The files can be in another one, because of an import.
 function isSame(some: Declaration[], others: Declaration[]): boolean {
-  return some.length === others.length
-    && some.every((one, i) => one.place === others[i].place && one.text === others[i].text);
+  const left = textsIn(others);
+  const right = textsIn(some);
+  if (left.size !== right.size) {
+    return false;
+  }
+  for (const [place, texts] of right) {
+    const now = left.get(place) ?? [];
+    if (now.length !== texts.length || !texts.every((text, i) => text === now[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function textsIn(list: Declaration[]): Map<string, string[]> {
+  const found = new Map<string, string[]>();
+  for (const one of list) {
+    const texts = found.get(one.place) ?? [];
+    texts.push(one.text);
+    found.set(one.place, texts);
+  }
+  return found;
+}
+
+// What is different in this declaration, which now can be null, can make an error where not
+// everything was checked.
+function canHide(old: Known, now: Known | null, doubt: Doubt | null): boolean {
+  const one = old.declaration;
+  if (one.kind === "test") {
+    return false;
+  }
+  if (now === null) {
+    return doubt === null || doubt.named.has(nameIn("", one.name));
+  }
+  const name = nameIn(one.place, one.name);
+  const isMore: boolean = hasMore(old.throws, now.throws) || hasMore(old.uses, now.uses);
+  if (now.shape === old.shape && !isMore) {
+    return false;
+  }
+  return doubt === null
+    || (isMore || one.kind !== "function" ? doubt.reached.has(name) : doubt.named.has(name));
+}
+
+function hasMore(before: string[], after: string[]): boolean {
+  return after.some((one) => one !== "unknown" && !before.includes(one));
 }
 
 // Those of the second list that the first does not have. Each one counts once.
@@ -505,10 +575,21 @@ interface Placed {
   readonly item: Item | null;
 }
 
+// The imports of a new text. One without names in braces stays in it, where the compiler refuses it.
+function wantedIn(text: string): Imported[] throws OutOfMemory {
+  return (try importsOf(text)).filter((one) => one.names.length > 0);
+}
+
+interface Wanted {
+  readonly head: string;
+  readonly path: string;
+  readonly names: string[];
+}
+
 // The new text of a declaration, without its imports. Without text, the line where it ended and an
 // empty line after it go away too.
 function changeOf(item: Item, one: Declaration, source: string): Change throws OutOfMemory {
-  const text = withoutImports(item.text, try importsOf(item.text)).trim();
+  const text = withoutImports(item.text, try wantedIn(item.text)).trim();
   let to = one.to;
   if (text === "") {
     to = afterEnd(source, to);
@@ -559,10 +640,10 @@ function changesIn(
     return { change: one.change, item: one.item };
   });
   const known = try importsOf(source);
-  const lines: string[] = [];
+  const fresh: Wanted[] = []; // from modules that the file does not import yet
   const added = new Map<usize, string[]>(); // to those that the file has
   for (const one of mine) {
-    for (const wanted of try importsOf(one.item.text)) {
+    for (const wanted of try wantedIn(one.item.text)) {
       const names = wanted.names.filter(
         (name) => !known.some((other) => other.path === wanted.path && other.names.includes(name)),
       );
@@ -570,9 +651,17 @@ function changesIn(
         other.path === wanted.path && other.head === wanted.head && other.names.length > 0
       );
       if (at === null) {
-        const line = `${wanted.head} { ${names.join(", ")} } from "${wanted.path}";`;
-        if (names.length > 0 && !lines.includes(line)) {
-          lines.push(line);
+        const line = fresh.find((other) =>
+          other.path === wanted.path && other.head === wanted.head
+        );
+        if (line === null) {
+          fresh.push({ head: wanted.head, path: wanted.path, names });
+        } else {
+          for (const name of names) {
+            if (!line.names.includes(name)) {
+              line.names.push(name);
+            }
+          }
         }
         continue;
       }
@@ -602,10 +691,13 @@ function changesIn(
       });
     }
   }
+  const lines = fresh.filter((one) => one.names.length > 0).map((one) =>
+    `${one.head} { ${one.names.join(", ")} } from "${one.path}";`
+  );
   if (lines.length > 0) {
     const after = known.length > 0 ? known[known.length - 1].to : null;
     const first = all.find((one) => one.place === place);
-    const from = after ?? (first === null ? 0 : first.from);
+    const from = after ?? try firstExport(source) ?? (first === null ? 0 : first.from);
     const text = after === null ? `${lines.join("\n")}\n\n` : `\n${lines.join("\n")}`;
     changes.push({
       change: { file: place, from, to: from, insert: withEnds(text, source) },
@@ -692,7 +784,7 @@ function replaces(place: string, text: string): string | null uses fs.write {
   }
 }
 
-function tell(one: Edited, known: Known[], json: boolean): void throws JsonFailed uses io.out {
+function answerOf(one: Edited, known: Known[], json: boolean): string throws JsonFailed {
   const old = one.known;
   const list = known.map((now): Changed => {
     const isOther: boolean =
@@ -711,18 +803,14 @@ function tell(one: Edited, known: Known[], json: boolean): void throws JsonFaile
   });
   if (json) {
     const answer: Outcome = { done: true, name: one.item.name, declarations: list };
-    print(try stringifyJson(answer));
-    return;
+    return try stringifyJson(answer);
   }
   if (list.length === 0) {
-    print(`${old.declaration.name}: removed`);
+    return `${old.declaration.name}: removed`;
   }
-  for (const now of list) {
-    print(`${now.at} ${now.hash}`);
-    print(now.signature);
+  return list.map((now) => {
     const before = now.before;
-    if (before !== null) {
-      print(`its errors or effects changed. Before: ${before}`);
-    }
-  }
+    const more = before === null ? "" : `\nits errors or effects changed. Before: ${before}`;
+    return `${now.at} ${now.hash}\n${now.signature}${more}`;
+  }).join("\n");
 }

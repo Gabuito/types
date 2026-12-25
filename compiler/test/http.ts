@@ -514,11 +514,14 @@ async function client() {
   for (const [name, args, wanted] of [
     ["GET", { path: "/a?b=c#d" }, "GET /a?b=c HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\n\r\n"], ["sem caminho", { path: "" }, "GET / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\n\r\n"],
     ["só a consulta", { path: "?x" }, "GET /?x HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\n\r\n"], ["POST", { method: "POST", body: "corpo", headers: ["A", "b", "C", ""] }, "POST / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\nContent-Length: 5\r\nA: b\r\nC: \r\n\r\ncorpo"],
-    ["POST vazio", { method: "POST" }, "POST / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"], ["por nome", { host: "localhost" }, "GET / HTTP/1.1\r\nHost: localhost:PORTA\r\nConnection: close\r\n\r\n"],
+    ["POST vazio", { method: "POST" }, "POST / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"], ["um método que ninguém conhece", { method: "Quem-Sabe" }, "Quem-Sabe / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\n\r\n"], ["por nome", { host: "localhost" }, "GET / HTTP/1.1\r\nHost: localhost:PORTA\r\nConnection: close\r\n\r\n"],
   ] as [string, Parameters<typeof ask>[1], string][]) expect(`o que o cliente envia: ${name}`, await ask(empty, args), { got: "200\ncontent-length=0\n\n", seen: wanted });
   const refused = (url: string, ...headers: string[]) => run(commandOf(["ask", "GET", url, "", "2000", "", "", ...headers]), "", { cwd: folder }).stdout;
   expect("https", refused("https://a/"), "InvalidResponse https is not supported\n");
   for (const url of ["", "a", "/a", "http://", "http:///a", "http://a b/", "http://a/b c", "http://x@a/", "http://a:0/", "http://a:99999/", "http://a:b/", "http://a/\n", "http://a/é", "http://[::1/", "ftp://a/"]) expect(`endereço ${JSON.stringify(url)}`, refused(url), "InvalidResponse the address is not valid\n");
+  const asking = (method: string) => run(commandOf(["ask", method, "http://127.0.0.1/", "", "2000", "", ""]), "", { cwd: folder }).stdout;
+  for (const method of ["", "A B", "GET ", "A\r\nB", "é", "A:", "X".repeat(33)]) expect(`método ${JSON.stringify(method)}`, asking(method), "InvalidResponse the method is not valid\n");
+  expect("CONNECT", asking("CONNECT"), "InvalidResponse CONNECT is not supported\n");
   expect("cabeçalho com LF", refused("http://127.0.0.1/", "A", "b\r\nC: d"), "InvalidResponse the value of a header has a character that it cannot have\n");
   expect("Host", refused("http://127.0.0.1/", "host", "b"), "InvalidResponse the header Host comes from the address\n");
   // os dois juntos

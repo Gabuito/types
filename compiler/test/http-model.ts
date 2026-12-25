@@ -6,7 +6,6 @@ export type Limits = { target: number; head: number; body: number };
 export const DEFAULTS: Limits = { target: 8192, head: 16384, body: 1 << 20 };
 
 const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+/;
-const METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
 const HOST = /^(?:\[[0-9A-Fa-f:.]{2,}\]|[!$%&'()*+,;=._~0-9A-Za-z-]+|)$/;
 
 function isHost(text: string): boolean {
@@ -26,9 +25,9 @@ export function model(input: string, limits: Limits = DEFAULTS): Step[] {
     if (lf < 0 && input.length - pos <= limits.target + 64) return steps;
     const line = input.slice(pos, lf < 0 ? undefined : lf);
     const word = TOKEN.exec(line)?.[0] ?? "";
-    if (word.length > 32) return refuse(501);
+    if (word.length > 32) return refuse(400);
     if (word === "" || line[word.length] !== " ") return refuse(400);
-    if (!METHODS.includes(word)) return refuse(501);
+    if (word === "CONNECT") return refuse(400);
     const rest = line.slice(word.length + 1);
     const target = rest.split(" ", 1)[0]!;
     const question = target.indexOf("?") < 0 ? target.length : target.indexOf("?");

@@ -15,8 +15,6 @@ import { JsonFailed, stringifyJson } from "std/json";
 import { connect, Connection, Listener, NetFailed } from "std/net";
 import { extensionOf, normalizePath } from "std/path";
 
-export type Method = "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS";
-
 // One field of a request or response.
 export interface Header {
   readonly name: string;
@@ -25,7 +23,7 @@ export interface Header {
 
 // What a client asked for.
 export interface Request {
-  readonly method: Method;
+  readonly method: string; // as it came: "GET"
   readonly path: string; // as it came, without the query: "/users/a%20b"
   readonly query: string; // without the "?"
   readonly headers: readonly Header[]; // in the order in which they came, with names in lower case
@@ -142,7 +140,7 @@ interface Talk {
   end: usize;
   seen: usize; // no line ends between start and here
   phase: Phase;
-  method: Method;
+  method: string;
   isHead: boolean;
   path: string;
   query: string;
@@ -209,15 +207,15 @@ function readFirst(ref t: Talk, limits: Limits): u16 | null {
   while (at < end && isKind(text[at], TOKEN)) {
     at++;
     if (at - t.start > MOST_METHOD) {
-      return 501;
+      return 400;
     }
   }
   if (at === t.start || at === end || text[at] !== 32) {
     return 400;
   }
-  const method = parse<Method>(text.slice(t.start, at));
-  if (method === null) {
-    return 501;
+  const method = text.slice(t.start, at);
+  if (method === "CONNECT") { // it asks for a tunnel, and what comes after the answer would be read as part of it
+    return 400;
   }
   const from = at + 1;
   let question: usize | null = null;
@@ -1256,7 +1254,7 @@ function sendRest(ref h: Hall, ref c: Client): boolean {
 // Who to ask, and what for. Each comment ends in what an option is if it is left out.
 export interface ClientOptions {
   readonly url: string; // starts with http://
-  readonly method?: Method; // GET
+  readonly method?: string; // GET
   readonly headers?: readonly Header[]; // none
   readonly body?: string; // empty
   readonly timeout?: u32; // milliseconds, for everything: 30,000
@@ -1286,6 +1284,9 @@ export function sendRequest(options: ClientOptions): Response throws NetFailed |
     throw new InvalidResponse({ url, reason: url.toLowerCase().startsWith("https:") ? "https is not supported" : "the address is not valid" });
   }
   const method = options.method ?? "GET";
+  if (method === "CONNECT" || method === "" || method.length > MOST_METHOD || !isAll(method, TOKEN)) {
+    throw new InvalidResponse({ url, reason: method === "CONNECT" ? "CONNECT is not supported" : "the method is not valid" });
+  }
   const text = options.body ?? "";
   const parts: string[] = [`${method} ${to.target} HTTP/1.1\r\nHost: ${to.authority}\r\nConnection: close\r\n`];
   if (text !== "" || method === "POST" || method === "PUT" || method === "PATCH") {

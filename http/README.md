@@ -57,11 +57,14 @@ O que importa é onde cada requisição acaba e o que chega ao programa. Uma req
 mesma. Se só um aceita, `differ.rs` procura o motivo entre as regras das RFCs 9110 e 9112 e da seção 10 de
 [docs/types-3.md](../docs/types-3.md), sem saber a resposta de `std/http`. Sem motivo, é uma falha.
 
-Em 25/12/2026, com a semente 7: 100 milhões de entradas, 13,8 milhões de requisições aceitas pela Types e nenhuma falha.
+Em 25/12/2026, com a semente 7: 100 milhões de entradas, 15,8 milhões de requisições aceitas pela Types e nenhuma falha.
 Quase todas as diferenças são recusas da Types por uma dessas regras. Estas são as que vão no outro sentido:
 
 | O que a Types faz e o outro não | Por quê |
 | --- | --- |
+| Aceita um método que ela não conhece, como `T`. O llhttp recusa (erro 6) | A RFC 9110 deixa a lista aberta, e quem decide é o programa. O Hyper também aceita |
+| Aceita `PRI / HTTP/1.1`. O llhttp recusa (erro 9) | `PRI` só é o começo de HTTP/2 com `*` e `HTTP/2.0`, que recebe 505 |
+| Aceita `http://a%20` como endereço completo. O Hyper recusa | A RFC 3986 permite `%` no nome do servidor. `Host`, se vier, precisa ser igual |
 | Aceita um bloco como `1;`, sem nome de extensão. O llhttp recusa (erro 2) | A gramática pede um nome. A extensão é ignorada, e o fim do bloco não muda. O Hyper também aceita |
 | Aceita um espaço antes do `;` da extensão. O llhttp recusa (erro 12) | A RFC 9112 permite, na seção 7.1.1 |
 | Aceita `Content-Length` e `Transfer-Encoding` depois do último bloco. O llhttp recusa (erros 11 e 15) | Os campos dali são descartados: não chegam ao programa e não decidem tamanho nenhum |

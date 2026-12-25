@@ -91,7 +91,6 @@ fn read_hyper(input: &[u8], seen: &Rc<RefCell<Vec<u64>>>) -> bool {
 
 // ---------------------------------------------------------------- por que recusar
 
-const METHODS: [&[u8]; 7] = [b"GET", b"HEAD", b"POST", b"PUT", b"PATCH", b"DELETE", b"OPTIONS"];
 fn is_token(c: u8) -> bool {
     c.is_ascii_alphanumeric() || b"!#$%&'*+-.^_`|~".contains(&c)
 }
@@ -245,7 +244,7 @@ fn why(input: &[u8], at: usize, end: &mut Option<usize>) -> Option<&'static str>
 fn why_line(line: &[u8], whole: bool) -> Result<(&[u8], &[u8], bool), &'static str> {
     let size = line.iter().position(|c| !is_token(*c)).unwrap_or(line.len());
     if size == line.len() && !whole {
-        return if size > 32 { Err("método desconhecido") } else { Ok((line, b"/", true)) };
+        return if size > 32 { Err("método com mais de 32 letras") } else { Ok((line, b"/", true)) };
     }
     if size == line.len() {
         return Err("linha sem alvo ou sem versão");
@@ -254,8 +253,11 @@ fn why_line(line: &[u8], whole: bool) -> Result<(&[u8], &[u8], bool), &'static s
         return Err("método com caractere inválido");
     }
     let method = &line[..size];
-    if !METHODS.contains(&method) {
-        return Err("método desconhecido");
+    if size > 32 {
+        return Err("método com mais de 32 letras");
+    }
+    if method == b"CONNECT" {
+        return Err("CONNECT, que pede um túnel");
     }
     let rest = &line[size + 1..];
     let size = rest.iter().position(|c| *c == b' ').unwrap_or(rest.len());

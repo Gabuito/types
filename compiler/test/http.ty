@@ -1,7 +1,7 @@
 // O servidor, o cliente e simulate, para http.ts. O primeiro argumento é o que fazer.
 import { FileFailed, openRead } from "std/fs";
 import {
-  fileResponse, findHeader, Header, header, InvalidHeader, InvalidResponse, jsonResponse, matchPath, Method, queryValues, Request, Response, sendRequest,
+  fileResponse, findHeader, Header, header, InvalidHeader, InvalidResponse, jsonResponse, matchPath, queryValues, Request, Response, sendRequest,
   serve, ServeOptions, ServerControl, simulate, textResponse,
 } from "std/http";
 import { JsonFailed } from "std/json";
@@ -43,7 +43,7 @@ export function main(): void uses io.out, io.err, os.args, net.connect, net.list
           headers.push({ name: a[i], value: a[i + 1] });
         }
         const got = try sendRequest({
-          method: parse<Method>(a[1]) ?? "GET", url: a[2], body: a[3], timeout: parse<u32>(a[4]) ?? 30_000, bodyLimit: parse<usize>(a[5]) ?? 0x1000000,
+          method: a[1], url: a[2], body: a[3], timeout: parse<u32>(a[4]) ?? 30_000, bodyLimit: parse<usize>(a[5]) ?? 0x1000000,
           headerLimit: parse<usize>(a[6]) ?? 0x10000, headers,
         });
         write(`${got.status}\n${got.headers.map((one) => `${one.name}=${one.value}`).join("\n")}\n\n${got.body}`);

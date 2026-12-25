@@ -9,6 +9,8 @@ até lá, os resultados são intermediários.
 | `servers/types/main.ty` | O servidor das cargas do marco |
 | `safety.ts` | Conexões lentas, memória cheia, limites, arquivos, contrabando atrás do nginx e do HAProxy, e duração |
 | `differ.ts` | Compara o leitor de `std/http` com o Hyper e o llhttp em entradas sorteadas |
+| `speed.ts` | Vazão, latência e memória nas cargas do marco, contra o Express e o servidor mínimo em C |
+| `servers/express/`, `servers/minimal/` | Os outros servidores de `speed.ts`. O mínimo devolve bytes prontos e só dá o teto da máquina |
 | `tools/` | Os clientes de `safety.ts` e o comparador de `differ.ts`, em Rust. `vendor.sh` baixa o llhttp e confere as somas |
 
 As respostas a cada entrada estão em `compiler/test/http.ts`, que faz parte da validação.
@@ -16,7 +18,11 @@ As respostas a cada entrada estão em `compiler/test/http.ts`, que faz parte da 
 ```sh
 node http/safety.ts                      # uma hora; --only GRUPO,GRUPO e --seconds N encurtam
 node http/differ.ts --count 100000000    # cerca de dois minutos com três processos
+node http/speed.ts                       # quase oito horas; --rounds, --seconds e --warm encurtam
 ```
+
+`speed.ts` precisa do oha 1.17.0 (`cargo install oha --version 1.17.0 --locked`), do Node 26 e de uma máquina de quatro
+núcleos sem mais nada rodando. Por decisão do dono do projeto, a comparação com Axum e Actix espera a versão estável.
 
 ## A comparação com outros leitores
 

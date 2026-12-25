@@ -144,13 +144,11 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 
 No Windows, o binário carrega em endereço fixo (sem ASLR) e não traz a tabela para desenrolar a pilha (`.pdata`). Os dois estão no [plano](../docs/plano.md#types-4-desempenho).
 
-No Windows, a primeira execução de um arquivo novo é lenta. Por isso `runProgram`, que `run` usa, não grava o programa:
+No Windows, `runProgram`, que `run` usa, grava o programa em um arquivo temporário, na pasta indicada pela variável `TMP`. O sistema o carrega como qualquer programa, e o arquivo é apagado quando o programa termina. A primeira execução de um arquivo novo é lenta no Windows, e `run` paga esse tempo toda vez; `build` só paga na primeira.
 
-1. Inicia o próprio executável atual como outro processo e lhe passa a imagem do programa por memória compartilhada, que só quem cria o processo pode indicar.
-2. Antes de qualquer código próprio, o processo novo copia a imagem para páginas suas, refaz por conta própria o cabeçalho e as importações que ela deveria ter e exige que sejam iguais, byte a byte. Corrige os endereços que as constantes globais guardam, cuja lista vem na imagem (`C_MOVING`). Só então dá a cada parte a permissão dela: o código, executável, já sem permissão de escrita.
-3. Qualquer outra imagem, mesmo que a diferença seja só uma importação ou uma permissão, e a que o processo novo não aceitar vão para um arquivo temporário, na pasta indicada pela variável `TMP`. O sistema a carrega como qualquer programa, e o arquivo é apagado quando o programa termina.
+Até a 0.2.0, o programa não passava por um arquivo: outro processo recebia a imagem por memória compartilhada, a copiava e a executava. Esse caminho saiu, junto com o uso que ele fazia de um campo de `STARTUPINFO` que a documentação do Windows manda deixar vazio. Em um computador com uma versão de testes do Windows 11, o sistema caiu três vezes enquanto um processo da Types terminava (`MEMORY_MANAGEMENT`, `0x3453`). A causa não foi provada. O runtime não executa mais nenhum código que não tenha vindo de um arquivo.
 
-Se o processo que chamou `runProgram` for encerrado à força, o programa termina junto.
+Se o processo que chamou `runProgram` for encerrado à força, o programa termina junto. Nesse caso, no Windows, o arquivo temporário pode ficar na pasta.
 
 ## Testes
 
@@ -164,7 +162,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `compatible.ts` | Refaz a 0.1.0 e confere que tudo o que ela aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md). As recusas permitidas estão no arquivo, uma a uma |
 | `unused.ts` | Acrescenta declarações sem uso, como uma união de tipos que já existem, aos programas dos outros testes e a programas sorteados: a resposta do compilador precisa ser a mesma. Os sorteados tentam alterar o que veio de um parâmetro só de leitura, por uniões, objetos e vetores. Os aceitos rodam, e o parâmetro precisa sair igual |
 | `fuzz-passing.ts` | Programas aleatórios com erros e efeitos que passam de uma função para outra, também dentro de interfaces, vetores e `Map`, e com funções entregues depois a um objeto pronto: o programa precisa ser aceito com exatamente os que o teste calculou e recusado sem um deles |
-| `images.ts` | Lê os executáveis dos dois sistemas, e o `types.exe`: cada campo do cabeçalho, as permissões, a soma, a versão, as funções importadas, que precisam ser exatamente as que o código chama, e que os textos do runtime e do programa não estão no código |
+| `images.ts` | Lê os executáveis dos dois sistemas, e o `types.exe`: cada campo do cabeçalho, as permissões, a soma, a versão, as funções importadas, que precisam ser exatamente as que o código chama, e que os textos do runtime e do programa não estão no código. Uma constante usada em muitos lugares vai uma vez só para o arquivo |
 | `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, também depois de aplicado cada `fix`. Nos de Types-0, com a mesma posição, o mesmo código e o mesmo nome de erro da semente, menos onde ela recusa a sintaxe ou o código usa uma palavra que Types-1 reservou (os nomes que ele já traz prontos, como `args`, são trocados antes por um que ninguém conhece, e também o nome de uma função usado sem chamada, que é um valor desde Types-2 e que `rejected-2.txt` confere em cada posição); o teste mostra quantos foram, por motivo. Nos de Types-1 e Types-2, um programa que ainda é aceito roda e precisa terminar bem |
 | `numbers.ts` | A escrita e a leitura de mais de 500 mil números `f64`, comparadas com as do Node |
 | `collector.ts` | O coletor em programas da Types: mais de 10 GiB de lixo em ciclos, com pico de até 64 MiB, uma lista de 10 milhões de objetos e um vetor de 10 milhões de `f64` |
@@ -183,7 +181,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `passages.ts` | Cada forma de passar por uma função, cruzada com erros, efeitos e parâmetros só de leitura, em um arquivo e em dois: o que trata é aceito, e o que esquece, recusado |
 | `docs.ts` | Os exemplos de `docs/types-2.md`, tirados do próprio documento |
 | `collections.ts` | Um milhão de sequências sorteadas de operações em `Map` e `Set`, também durante o `for`, com o mesmo resultado que no Node |
-| `library.ts` | Cada função de `lib/` que o compilador chama por conta própria, sozinha em um programa: se o compilador deixar de lê-la, a compilação quebra. Uma função nova sem caso é uma falha |
+| `library.ts` | Cada função de `lib/` que o compilador chama por conta própria, sozinha em um programa: se o compilador deixar de lê-la, a compilação quebra. Uma função nova sem caso é uma falha. Depois, um programa declara cada nome que a biblioteca usa, e nada muda |
 | `hash.ts` | A função de hash com os 64 vetores publicados pelos autores da SipHash, e o segredo sorteado uma vez por processo |
 | `collisions.ts` | Um milhão de chaves feitas para colidir em uma tabela sem segredo: até 2 vezes o tempo de um milhão de chaves sorteadas |
 | `grammars.ts` | O gerador de tabelas de `tests/programs/parser-tables` em 400 gramáticas sorteadas: estados e conflitos comparados com os da tabela LR(1) canônica, e frases, com o algoritmo de Earley e com um analisador de precedência escrito à mão |

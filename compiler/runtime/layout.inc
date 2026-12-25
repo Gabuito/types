@@ -65,7 +65,6 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
                                 ; the functions that the program uses, in the order below, and a 0.
                                 ; Then the same list again, for names, and the names
 %define IMPORTS_SIZE 0x800
-%define C_MARK       0x800      ; q: PE_MARK
 %define C_MAIN       0x808      ; q: offset of the user's main from the start of text
 %define C_FILE       0x810      ; q: offset of the source file name (string object) from text
 %define C_DEBUG      0x818      ; q: 1 = built with --debug-alloc
@@ -73,11 +72,8 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define C_HEAP       0x828      ; q: offset of the managed part of the runtime, 0 = not in use
 %define C_IMPORTS    0x830      ; q: bit i = the function I_... = i is imported
 %define C_POWERS     0x838      ; q: offset from text of the powers of ten, if they are there
-%define C_MOVING     0x840      ; q: offset from text of the list of the addresses that are in the constants
-                                ; of the program, for the loader of host.inc: how many, and the
-                                ; offset of each. 0 = none
-%define C_FRAMES     0x848      ; q: offset from text of the list of functions for overflow.inc, 0 = none
-%define C_FIXED      0x850      ; from here on, the same in every program
+%define C_FRAMES     0x840      ; q: offset from text of the list of functions for overflow.inc, 0 = none
+%define C_FIXED      0x850      ; from here on, the constants of the runtime
 
 ; The plan: double words.
 %define PLAN_TEXT    0x00       ; size of the runtime
@@ -87,8 +83,7 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
                                 ; address, and I_... in the highest 8 bits
 %define PLAN_HOST    0x14       ; the table of host functions, in the text
 %define PLAN_MANAGED 0x18       ; the table of managed.inc
-%define PLAN_LOADER  0x1c       ; entry point of a Windows program that has the part RUN
-%define PLAN_PARTS   0x20       ; where each part of the text starts
+%define PLAN_PARTS   0x1c       ; where each part of the text starts
 
 ; Parts of the text, in this order. The compiler puts in a program only those that it uses, always
 ; at the same place: int3 fills in for the others, and nothing for those after the last.
@@ -131,25 +126,19 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define I_AssignJob         22
 %define I_AddHandler        23
 %define I_Terminate         24
-%define I_CreateMapping     25
-%define I_MapView           26
-%define I_UnmapView         27
-%define I_GetModuleFileName 28
-%define I_GetStartupInfo    29
-%define I_VirtualProtect    30
-%define I_InitAttributes    31
-%define I_SetAttribute      32
-%define I_TlsAlloc          33
-%define I_TlsSetValue       34
-%define I_FinalPath         35
-%define I_FindFirst         36
-%define I_FindNext          37
-%define I_FindClose         38
-%define I_FileInfo          39
-%define I_StackGuarantee    40
-%define I_KERNEL            41     ; those before are from kernel32.dll, and those from here on from
-%define I_GenRandom         41      ; bcrypt.dll
-%define I_COUNT             42
+%define I_InitAttributes    25
+%define I_SetAttribute      26
+%define I_TlsAlloc          27
+%define I_TlsSetValue       28
+%define I_FinalPath         29
+%define I_FindFirst         30
+%define I_FindNext          31
+%define I_FindClose         32
+%define I_FileInfo          33
+%define I_StackGuarantee    34
+%define I_KERNEL            35     ; those before are from kernel32.dll, and those from here on from
+%define I_GenRandom         35      ; bcrypt.dll
+%define I_COUNT             36
 ; Where the address of each is in a program that imports them all.
 %define SLOT(i) (IAT_AT + 8*((i) + ((i) >= I_KERNEL)))
 
@@ -221,6 +210,5 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define PE_TEXT_AT  (PE_SECTIONS + 2*40)  ; header of .text
 %define PE_RDATA_AT (PE_SECTIONS + 3*40)
 %define PE_LAST_AT  (PE_SECTIONS + 4*40)  ; room for one more: the resources of the compiler
-%define PE_MARK     0x0400305345505954  ; "TYPES0", 0, 4: this layout, for the loader of host.inc
 
 %define STACK_LEFT  0x10000             ; Windows: kept to report a stack overflow

@@ -51,9 +51,19 @@ const cases = (name: string, only = /^/) => readFileSync(join(import.meta.dirnam
 });
 const refusals = ["rejected.txt", "rejected-1.txt", "rejected-2.txt"];
 const written = [...readdirSync(join(root, "tests/programs")).map((name) => readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1")), ...["programs-1.txt", "programs-2.txt"].flatMap((name) => cases(name)), ...refusals.flatMap((name) => cases(name, /^ok /))];
-// Três programas certos que o antigo recusa, por defeitos já consertados ou por um limite dele, não têm com que comparar.
+// Programas certos que o antigo recusa, por defeitos já consertados ou por um limite dele, não têm com que comparar.
 // Outro que apareça é uma falha.
-const refused = ["ok 61 erros e nomes de erros e funções predefinidos em campos", "ok os tipos que a chamada genérica diz", "own: ?. depois de soltar a primeira variável da função"];
+const refused = [
+  "a biblioteca usa o Math predefinido, mesmo que o programa declare uma constante com esse nome",
+  "a biblioteca usa o Math predefinido, mesmo que o programa declare uma função com esse nome",
+  "a biblioteca usa o Math predefinido, mesmo que o programa declare uma interface com esse nome",
+  "o parâmetro de tipo de uma função não vale na chamada dela nem em outra função",
+  "ok 61 erros e nomes de erros e funções predefinidos em campos",
+  "ok os tipos que a chamada genérica diz",
+  "own: ?. depois de soltar a primeira variável da função",
+];
+// E este, que o antigo aceita, é recusado desde a 0.2.1.
+const changed = "T0317 caso sem parâmetros de uma união genérica, que nada mais no programa determina";
 const missing = new Set<string>();
 const sources = written.filter((text) => {
   writeFileSync(join(folder, "source.ty"), text, "latin1");
@@ -61,7 +71,7 @@ const sources = written.filter((text) => {
   missing.add(titles.get(text) ?? text);
   return false;
 });
-if ([...missing].sort().join("\n") !== refused.join("\n")) throw new Error(`o antigo recusa ${[...missing].join(", ")}`);
+if ([...missing].sort().join("\n") !== refused.toSorted().join("\n")) throw new Error(`o antigo recusa ${[...missing].join(", ")}`);
 // E programas sorteados, que têm mais de cada coisa.
 const drawn = join(folder, "drawn");
 for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
@@ -73,7 +83,7 @@ for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
 }
 // Os enganos em pares partem de um programa sem nenhum.
 const accepted = sources.length;
-for (const name of refusals) sources.push(...cases(name, /^(?!ok )/));
+for (const name of refusals) sources.push(...cases(name, /^(?!ok )/).filter((text) => titles.get(text) !== changed));
 
 type Piece = { text: string; at: number };
 const pieces = (text: string): Piece[] => [...text.matchAll(/"(?:\\.|[^"\\\n])*"|[A-Za-z_]\w*|\d[\w.]*|=>|===|!==|&&|\|\||\?\?|[^\s\w]/g)].map((m) => ({ text: m[0], at: m.index }));
@@ -311,6 +321,13 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       const written = text.split("\n")[line - 1] ?? "";
       const instruction = `${/[^;{}]*$/.exec(written.slice(0, column - 1))![0]}${/^[^;{}]*/.exec(written.slice(column - 1))![0]}`;
       if ([...found.text.matchAll(/T0201 unknown_name: `(\w+)` is not declared/g)].some((m) => new RegExp(`\\b${m[1]}\\b`).test(instruction))) continue;
+      // Também se a chave a mais, antes, esconde a declaração do nome.
+      const wrong = found.errors.find((one) => one.endsWith("T0102"));
+      const later = wrong ? text.split("\n").slice(place(wrong)[0]).join("\n") : "";
+      if (/T0102 syntax_error: found `\{`/.test(found.text) && [...later.matchAll(/^(?:const|function|interface|class|type) (\w+)/gm)].some((m) => new RegExp(`\\b${m[1]}\\b`).test(instruction))) {
+        totals["escondidos por outro erro"]++;
+        continue;
+      }
       if (/T0503|T0505/.test(first.errors[0] ?? "")) continue;
     }
     if (first.errors.length > 0 && !found.errors.includes(first.errors[0]!)) return fail(title, plan.whole, `falta ${first.text}obtido ${found.text}`);

@@ -226,6 +226,9 @@ int main(int argc, char **argv) {
   for (int i = 0; i < THREADS; i++) threads[i] = CreateThread(0, STACK, threadMain, (void *)(intptr_t)i, 0, 0);
   WaitForMultipleObjects(THREADS, threads, TRUE, INFINITE);
   for (int i = 0; i < THREADS; i++) if (!finished[i]) fail("uma thread não terminou");
+  MEMORY_BASIC_INFORMATION part; // nenhuma área reserva endereços muito antes de precisar
+  for (char *at = 0; VirtualQuery(at, &part, sizeof part); at = (char *)part.BaseAddress + part.RegionSize)
+    if (part.State == MEM_RESERVE && part.RegionSize > 64 << 20) fail("endereços demais reservados");
   sayNumber(THREADS); say(PLACE); sayNumber(rounds); say(" coletas em cada uma, 0 falhas\n");
   return 0;
 }

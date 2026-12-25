@@ -1562,3 +1562,69 @@ export function main(): void uses io.out {
 }
 --- 0
 false false 3 7 a x
+=== a biblioteca usa o Math predefinido, mesmo que o programa declare uma função com esse nome
+function Math(a: u32): u32 { return a + 1; }
+export function main(): void uses io.out {
+  const a: string[] = ["b", "a", "c"];
+  a.sort();
+  a.sort((x, y) => compare(y, x));
+  const x: f64 = 1.5;
+  print(`${a.join("")} ${x} ${"ab".padStart(5, "xy")}`);
+  print(Math(1));
+}
+--- 0
+cba 1.5 xyxab
+2
+=== a biblioteca usa o Math predefinido, mesmo que o programa declare uma constante com esse nome
+const Math: u32 = 3;
+export function main(): void uses io.out {
+  const a: string[] = ["b", "a", "c"];
+  a.sort();
+  a.sort((x, y) => compare(y, x));
+  const x: f64 = 1.5;
+  print(`${a.join("")} ${x} ${"ab".padStart(5, "xy")}`);
+  print(Math);
+}
+--- 0
+cba 1.5 xyxab
+3
+=== a biblioteca usa o Math predefinido, mesmo que o programa declare uma interface com esse nome
+interface Math { min: u32; }
+export function main(): void uses io.out {
+  const a: string[] = ["b", "a", "c"];
+  a.sort();
+  a.sort((x, y) => compare(y, x));
+  const x: f64 = 1.5;
+  print(`${a.join("")} ${x} ${"ab".padStart(5, "xy")}`);
+  const m: Math = { min: 4 };
+  print(m.min);
+}
+--- 0
+cba 1.5 xyxab
+4
+=== o parâmetro de tipo de uma função não vale na chamada dela nem em outra função
+interface Full<T> { readonly kind: "full"; value: T; }
+interface Empty { readonly kind: "empty"; }
+type Maybe<T> = Full<T> | Empty;
+function other<S>(m: Maybe<S[]>): boolean { return m.kind === "full"; }
+function second<T>(m: Maybe<T>, d: T): T { return d; }
+export function main(): void uses io.out {
+  const x: Empty = { kind: "empty" };
+  print(second(x, u32(5)));
+}
+--- 0
+5
+=== o T de outra função, com outro limite, no corpo de uma genérica
+interface Full<T> { readonly kind: "full"; value: T; }
+interface Empty { readonly kind: "empty"; }
+type Maybe<T> = Full<T> | Empty;
+interface Box<T> { m: Maybe<T>; }
+function other<T extends Equal>(b: Maybe<Maybe<T>>): u32 { return 1; }
+function kind<T extends Equal>(b: Box<T>): string { return b.m.kind; }
+function inside<W>(w: Maybe<W>): string { const x: Empty = { kind: "empty" }; return kind({ m: x }); }
+export function main(): void uses io.out {
+  const x: Empty = { kind: "empty" };
+  print(inside<u8>(x));
+}
+--- 0
+empty

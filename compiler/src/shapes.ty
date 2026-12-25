@@ -866,6 +866,8 @@ export interface Compiler {
   outgoing: u64;
   tempsUsed: u64;
   tempsMade: u64;
+  waitIntegers: u64; // values that wait in registers: integers
+  waitFloats: u64; // and f64
   returns: u64;
   intRegs: u64;
   floatRegs: u64;
@@ -1057,6 +1059,8 @@ export function blankCompiler(): Compiler {
     outgoing: 0,
     tempsUsed: 0,
     tempsMade: 0,
+    waitIntegers: 0,
+    waitFloats: 0,
     returns: 0,
     intRegs: 0,
     floatRegs: 0,

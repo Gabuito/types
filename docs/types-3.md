@@ -189,6 +189,7 @@ Cada uma tem sentido próprio só aqui, e fora daqui é um nome:
 | `throws` | Depois do tipo de retorno de uma função ou de um tipo de função, antes de um nome | `): u32 throws Bad` | `throws = 1;`, `throws(x)` |
 | `uses` | Depois do tipo de retorno ou da lista de `throws`, antes de um nome | `): void uses io.out` | `uses = 1;`, `uses(x)` |
 
+- **Na mesma linha, logo depois de um tipo,** `throws` e `uses` são sempre a palavra, também antes de algo que não é um nome: em `: void uses u8`, o erro aponta o `u8`.
 - **Um `;` que falta não muda o sentido.** Em `let f: () => void` seguido, na linha de baixo, de `uses = 1;`, o que vem depois de `uses` é `=`, então é um nome, e o erro é o `;`. Em `const y = raw` seguido de `{ ... }`, também: `raw` não começa a instrução.
 - **`raw {` no começo de uma instrução nunca é uma variável,** nem com a `{` na linha de baixo, porque uma variável sozinha não é uma instrução. Até existir o bloco, é `T0102`.
 - **`f(ref (` é decidido pelo que vem depois do `)`.** É a marca se vêm só `[...]` e `.nome` até o fim do argumento, com um ao menos, como em `f(ref (a ?? b)[0])`. Senão, é a chamada de uma função `ref`: `f(ref(a))`, `f(ref(a) + 1)`, `f(ref(a).trim())`. Em `f(ref(a).x)`, com uma função `ref` do programa, é a marca, e a mensagem pede para guardar o resultado em uma variável antes.

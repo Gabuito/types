@@ -248,6 +248,9 @@ function checkProgram(ref m: Compiler): void throws Rejected | Limit {
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     if (!f.isAbstract && (!f.library || f.wanted)) {
       m.managed = m.managed || f.managed;
+      for (let call: Call | null = f.calls; call !== null; call = call.next) { // the runtime is not in m.functions
+        m.managed = m.managed || call.func!.managed;
+      }
     }
   }
 }

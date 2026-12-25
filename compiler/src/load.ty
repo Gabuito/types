@@ -158,7 +158,7 @@ function addFile(ref loading: Loading, place: string): void throws Limit uses fs
 }
 
 // Reads what the files from this one on import. The list grows on the way.
-function follow(ref loading: Loading, first: usize): void throws ReadFailed | Limit uses fs.read {
+export function follow(ref loading: Loading, first: usize): void throws ReadFailed | Limit uses fs.read {
   for (let i: usize = first; i < loading.files.length; i++) {
     const file = loading.files[i];
     if (file.source.includes("from")) {
@@ -362,7 +362,7 @@ export function broken(text: string, reason: u64, fix: string | null): Link {
 
 // The same for a module of the standard library.
 // Only another one can name those of std/internal. One of them has a text for each system.
-function standardLink(ref loading: Loading, text: string, inside: boolean): Link {
+export function standardLink(ref loading: Loading, text: string, inside: boolean): Link {
   const isForSystem: boolean = text === "std/internal/system" || text === "std/internal/launch";
   const path = isForSystem ? `${text}-${loading.windows ? "windows" : "linux"}` : text;
   const which: usize | null = standardNames().indexOf(path);

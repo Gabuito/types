@@ -8,6 +8,7 @@ import {
   failuresHere,
   find,
   firstToken,
+  mention,
   openName,
   rejectNull,
   unexpected,
@@ -672,6 +673,7 @@ export function checkFunctionName(
     }
     f = library(m, known);
   }
+  mention(ref m, n.at, true);
   if (f!.parameters !== null) {
     try rejectNode(
       ref m,

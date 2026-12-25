@@ -65,7 +65,7 @@ for (let i = 0; i < 400; i++) {
       () => `(try checked(${wide}(${leaf()}) ${pick(["*", "+", "-"])} ${wide}(${pick(names)})))`, () => `${wide}(try checked(${leaf()} ${pick(["*", "+", "-"])} ${pick(names)}))`, () => `Math.abs(${wide}(${leaf()}))`, () => `add(${wide}(${leaf()}), ${wide}(${pick(names)}))`, () => `(${whole(depth - 1)} ${pick(["+", "-", "*", "|"])} ${whole(depth - 1)})`, () => `(${pick(["a", `p.${field}`])} ${pick(["<", ">"])} b ? ${whole(depth - 1)} : ${whole(depth - 1)})`, () => `big(${whole(depth - 1)})`])();
   };
   const bare = (text: string) => (text[0] === "(" && text.endsWith(")") && [...text.slice(0, -1)].reduce(([depth, least], c) => { const now = depth! + (c === "(" ? 1 : c === ")" ? -1 : 0); return [now, Math.min(least!, now)]; }, [0, 1])[0] === 1 && below(2) ? text.slice(1, -1) : text);
-  const body = Array.from({ length: 4 }, (_, n) => pick([`const v${n}: ${wide} = ${bare(whole(2))}; print(v${n});`, `let w${n}: ${wide} = 1; w${n} += ${bare(whole(1))}; print(w${n});`, `print(big(${whole(2)}));`, `const l${n}: ${wide}[] = [${whole(1)}, ${whole(1)}]; print(l${n}[1]);`]));
+  const body = Array.from({ length: 4 }, (_, n) => pick([`const v${n}: ${wide} = ${bare(whole(2))}; print(v${n});`, `let w${n}: ${wide} = 1; w${n} += ${bare(whole(1))}; print(w${n});`, `print(big(${whole(2)}));`, `const d${n}: ${wide} = ${whole(1)} / ${2 + below(3)}; print(d${n});`, `const l${n}: ${wide}[] = [${whole(1)}, ${whole(1)}]; print(l${n}[1]);`]));
   const most = { u8: 255, i8: 127, u16: 65535, i16: 32767 }[small]!;
   const value = () => (below(3) ? below(12) : most - below(most >> 1));
   sources.push(`interface P { ${field}: ${small}; }

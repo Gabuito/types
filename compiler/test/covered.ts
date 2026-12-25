@@ -36,7 +36,7 @@ function tokensOf(text: string): Token[] {
 const commonOf = (word: string) => `${word.slice(0, -1)}Q`;
 
 // O texto com o nome trocado no alcance de cada declaração dele ou, se não se acha nenhuma, em todo lugar.
-export function uncovered(text: string, word: string): string {
+export function uncovered(text: string, word: string, everywhere = false): string {
   const tokens = tokensOf(text);
   const opener: number[] = []; // o parêntese, colchete ou chave em que cada um está, ou -1
   const closing = new Map<number, number>();
@@ -57,6 +57,14 @@ export function uncovered(text: string, word: string): string {
     }
     return tokens.length - 1;
   };
+  // O fim da declaração que começa aqui: o valor dela ainda não vê o nome.
+  const declarationEnd = (from: number) => {
+    for (let i = from; i < tokens.length; i++) {
+      if (["(", "[", "{", "${"].includes(said(i))) i = end(i);
+      else if (";)]}".includes(said(i))) return i;
+    }
+    return tokens.length - 1;
+  };
   const isName = (i: number) => {
     const [before, after] = [said(i - 1), said(i + 1)];
     if (before === "." || before === "?.") return false;
@@ -73,8 +81,8 @@ export function uncovered(text: string, word: string): string {
     let first = i;
     while (at >= 0 && "[{".includes(said(at)) && !["const", "let"].includes(said(first - 1)) && ["const", "let"].includes(said(at - 1))) [first, at] = [at, opener[at]!];
     const isLocal = ["const", "let"].includes(said(first - 1)) && !(first !== i && said(first) === "{" && after === ":");
-    if (isLocal && at >= 0 && said(at) === "(") return void ranges.push([i, bodyEnd(at)]); // for (const print of all)
-    if (isLocal) return void ranges.push(at < 0 ? [0, tokens.length] : [i, end(at)]);
+    if (isLocal && at >= 0 && said(at) === "(") return void ranges.push([i, i], [declarationEnd(i), bodyEnd(at)]); // for (const print of all)
+    if (isLocal) return void ranges.push([i, i], at < 0 ? [0, tokens.length] : [declarationEnd(first === i ? i : end(first)), end(at)]);
     if (at < 0 || said(at) !== "(") {
       if (after === "=>") ranges.push([i, bodyEnd(i)]);
       return;
@@ -84,7 +92,7 @@ export function uncovered(text: string, word: string): string {
   });
   let result = text;
   for (let i = tokens.length - 1; i >= 0; i--) {
-    if (said(i) !== word || !isName(i) || (ranges.length > 0 && !ranges.some(([from, to]) => i >= from && i <= to))) continue;
+    if (said(i) !== word || !isName(i) || (!everywhere && ranges.length > 0 && !ranges.some(([from, to]) => i >= from && i <= to))) continue;
     const inside = opener[i]!;
     const isKey = inside >= 0 && said(inside) === "{" && ["{", ",", ";", "readonly"].includes(said(i - 1));
     if (isKey && [":", "?"].includes(said(i + 1))) continue; // o nome de um campo

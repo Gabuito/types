@@ -178,7 +178,9 @@ for (let i = 0; i < Number(options.count); i++) {
   if ([...swap.values()].includes("ref") && isMarked(after)) {
     checks++;
     const told = outcome({ "main.ty": after });
-    if (!told.includes("this can be read in two ways")) {
+    // Se o ref do programa é uma variável, pode não estar à vista ali, e então a marca vale.
+    const isGlobal = /^(?:export )?(?:function|const) ref\b/m.test(after);
+    if (!told.includes("this can be read in two ways") && (isGlobal || told !== before)) {
       failures++;
       console.log(`FALHOU ${title}, com a marca antes de ( \n${told}\n${after.slice(0, 2000)}`);
     }

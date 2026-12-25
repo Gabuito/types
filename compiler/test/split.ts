@@ -10,6 +10,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { FUNCTIONS } from "./covered.ts";
 import { compiler as built, exe, root, wine, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
@@ -265,7 +266,10 @@ function divide(declarations: Declaration[], random: Random, isExact: boolean): 
         list.set(name, { from, as });
         continue;
       }
-      const others = random.chance(40) ? collisionsWith(mine, name, (word) => std.has(word) || mine.some((one) => one.name === word) || needs.has(word) || [...list.values()].some((one) => one.as === word)) : [];
+      // Um tipo não pode ter o nome de uma função predefinida. Os de std começam com maiúscula.
+      const kind = declarations.find((one) => one.name === name)?.kind ?? (/^[A-Z]/.test(name) ? "interface" : "function");
+      const isType = kind !== "function" && kind !== "const";
+      const others = random.chance(40) ? collisionsWith(mine, name, (word) => (isType && FUNCTIONS.includes(word)) || std.has(word) || mine.some((one) => one.name === word) || needs.has(word) || [...list.values()].some((one) => one.as === word)) : [];
       if (others.length) {
         as = random.pick(others);
         alias(as, name);

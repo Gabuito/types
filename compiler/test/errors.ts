@@ -297,14 +297,18 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     }
     if (!word) break;
     if (round > 8) return fail(title, plan.whole, `${word} continua no programa: ${plan.whole}`);
-    const next = { ...plan, whole: uncovered(plan.whole, word), alone: plan.alone.map((text) => uncovered(text, word)) };
+    if (found.status === 0) {
+      writeFileSync(file, uncovered(plan.whole, word), "latin1");
+      const again = await check(compiler, file);
+      if (again.status !== 0) return fail(title, plan.whole, `aceito só com ${word}: ${again.text}`);
+    }
+    const everywhere = plan.alone.length > 1; // um dos enganos pode ter tirado a declaração
+    const next = { ...plan, whole: uncovered(plan.whole, word, everywhere), alone: plan.alone.map((text) => uncovered(text, word, everywhere)) };
     if (next.whole === plan.whole && next.alone.every((text, i) => text === plan.alone[i])) break;
     plan = next;
     totals["nomes trocados"]++;
     writeFileSync(file, plan.whole, "latin1");
-    const again = await check(compiler, file);
-    if (found.status === 0 && again.status !== 0) return fail(title, plan.whole, `aceito só com ${word}: ${again.text}`);
-    found = again;
+    found = await check(compiler, file);
   }
   for (const text of plan.alone) {
     writeFileSync(file, text, "latin1");
@@ -344,7 +348,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       const [line, column] = place(first.errors[0]!);
       const rows = text.split("\n");
       const earlier = [...rows.slice(0, line - 1), rows[line - 1]!.slice(0, column - 1)].join("\n").replace(/\/\/.*|\/\*[^]*?\*\//g, " ");
-      if (/^(?:raw|own|ref|throws|uses)\b/.test(rows[line - 1]!.slice(column - 1)) || /\b(?:raw|own|ref)\s*$|\bref\s*\([^;]*$/.test(earlier)) {
+      if (/^(?:raw|own|ref|throws|uses)\b/.test(rows[line - 1]!.slice(column - 1)) || /\b(?:raw|own|ref|throws|uses)\s*$|\bref\s*\([^;]*$/.test(earlier)) {
         if (found.status !== 1) return fail(title, plan.whole, `antes ${first.text}\nagora ${found.status} ${found.text}`);
         totals["palavras que agora são nomes"]++;
         continue;

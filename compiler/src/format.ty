@@ -2017,7 +2017,11 @@ function remarksOf(m: Compiler, source: string): string {
 
 function isLastComma(m: Compiler, token: u64): boolean {
   const next: u64 = m.tokens[token].kind === P_COMMA ? m.tokens[token + 1].kind : 0;
-  return next === P_RPAREN || next === P_RBRACKET || next === P_RBRACE || next === P_GT;
+  return next === P_RPAREN
+    || next === P_RBRACKET
+    || next === P_RBRACE
+    || next === P_GT
+    || next === P_SHR; // Map<string, Map<string, u32,>>
 }
 
 function withoutSpace(text: string): string {

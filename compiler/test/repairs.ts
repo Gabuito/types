@@ -11,7 +11,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { compiler as built, root, workFolder } from "./system.ts";
+import { applyFix, compiler as built, reportsOf, root, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "3000" }, compiler: { type: "string", default: built }, keep: { type: "string" }, work: { type: "string" } },
@@ -193,7 +193,7 @@ function missing(before: string, after: string): string | null {
 }
 const errorsOf = (one: Outcome) => [...one.stderr.matchAll(/: T(\d{4}) \w+: ([^\n]*)/g)].map((m) => m[1]!);
 const messagesOf = (one: Outcome) => [...one.stderr.matchAll(/: (T\d{4}) \w+: ([^\n]*)/g)].map((m) => `${m[1]} ${m[2]!.replace(/line \d+/g, "line")}`);
-const counts = { "sem erro": 0, consertados: 0, comparados: 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0 };
+const counts = { "sem erro": 0, consertados: 0, comparados: 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0, "escondidos por um erro à vista": 0 };
 const fixed = new Map<string, number>();
 let failures = 0;
 function fail(number: number, detail: string, before: string, after: string): void {
@@ -279,6 +279,23 @@ async function testHidden(number: number, worker: number, before: string): Promi
   });
   if (old?.[0] !== changed?.[0] && lines.length > 0 && lines.every((line) => places.includes(line))) {
     counts["cita a função corrigida"]++;
+    return;
+  }
+  // Um erro à vista também pode esconder outros. Se eles aparecem, com o mesmo texto e na mesma linha, ao consertar
+  // o programa sem o segundo erro, não era este que os escondia. É uma rodada de cada vez, porque `--fix` corrigiria
+  // também os que aparecem.
+  const placed = (one: Outcome) => one.stderr.split("\n").flatMap((line) => /:(\d+):\d+: (T\d{4}) \w+: (.*)/.exec(line)?.slice(1).join(" ") ?? []);
+  const left = new Set(placed(last).filter((one) => isFresh(one.slice(one.indexOf(" ") + 1).replace(/line \d+/g, "line"))));
+  let text = before;
+  for (let round = 0; round < 50 && left.size > 0; round++) {
+    writeFileSync(file, text, "latin1");
+    for (const one of placed(await start([compiler, "check", file]))) left.delete(one);
+    const fixes = reportsOf((await start([compiler, "check", file, "--json"])).stdout).flatMap(({ fix }) => (fix && !fix.review ? [fix] : []));
+    if (fixes.length === 0) break;
+    text = applyFix(Buffer.from(text, "latin1"), fixes[0]!, file).toString("latin1");
+  }
+  if (left.size === 0) {
+    counts["escondidos por um erro à vista"]++;
     return;
   }
   fail(number, `apareceu ${fresh}, que o outro erro escondia; antes: ${known.join("; ")}\n${outcome.stderr}`, hidden.text, after);

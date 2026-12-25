@@ -750,7 +750,7 @@ Uma única correção possível vem em `fix`, no formato de Types-0. O arquivo e
 
 | Código | Correção |
 | --- | --- |
-| `T0102` | O `;` que falta no fim de uma linha. É uma sugestão se a linha de baixo é só uma expressão com valor, porque ali pode faltar um operador |
+| `T0102` | O `;` que falta no fim de uma linha. É uma sugestão se a instrução sem `;` é uma declaração, uma atribuição, um `return` ou um `throw`, e a linha de baixo é uma chamada que pode ter valor, com ou sem `try`: ali pode faltar um operador. Uma chamada de método conta como tendo valor; a de uma função `void` pelo nome, como `print(a);`, não |
 | `T0102` | Tirar a `}` que sobra no fim do arquivo, se é uma só e a última declaração não tem `if`, `else`, `for` ou `while` sem chaves |
 | `T0201`, `T0311`, `T0205` | O nome, se só um dos possíveis difere dele por uma letra ou pela ordem de duas |
 | `T0201` | O `import`, se nenhum nome é parecido e um só módulo de `std` exporta aquele. É uma sugestão |

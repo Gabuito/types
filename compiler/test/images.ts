@@ -48,6 +48,11 @@ const programs: [string, string, string[], ...string[]][] = [
   ["números com vírgula", main("io.out", "print(`${1.5 + f64(1)}`);"), [...always, ...managed]],
   ["Map", main("io.out", "const a = new Map<string, u32>(); a.set(\"x\", 7); print(a.get(\"x\") ?? 0);"), [...always, ...managed, "BCryptGenRandom"]],
   ["Map sem uso", main("io.out", "const a = new Map<string, u32>(); print(a.size);"), [...always, ...managed]],
+  ["erros com e sem campos", `class A extends Error { readonly n: u32; }
+class B extends Error { }
+function f(n: u32): void throws A | B { if (n === 1) { throw new A({ n }); } throw new B(); }
+export function main(): void uses io.out { try { try f(1); } catch (e) { switch (e.kind) { case "A": print(e.n); break; case "B": print("${phrase}"); break; } } }`,
+    [...always, ...managed]],
   ["executar programa", main("process.run", caught("const a: own u8[] = try alloc<u8>(9); try runProgram(a);", "OutOfMemory", "RunFailed")), everything],
 ];
 
@@ -55,6 +60,8 @@ const version = (JSON.parse(readFileSync(join(root, "version.json"), "utf8")) as
 const [major, minor, patch] = version.split(".").map(Number) as [number, number, number];
 // Textos que o runtime tem em todo programa, e que não são código.
 const texts = ["TYPES_FAIL_ALLOC", " index_out_of_bounds", "the system gave no random numbers", phrase];
+// Os números dos primeiros erros, cada um seguido de zero, em programas com catch.
+const numbers = Buffer.from([1, 2, 3, 4].flatMap((n) => [n, 0, 0, 0, 0, 0, 0, 0]));
 const sorted = (list: Iterable<string>) => [...new Set(list)].sort();
 
 function checkPe(name: string, bytes: Buffer, imports: string[], itself = false) {
@@ -105,7 +112,7 @@ function checkPe(name: string, bytes: Buffer, imports: string[], itself = false)
   }
   if (imports !== everything) say("funções chamadas", sorted(called), sorted(imports));
   else say("chama só o que importa", sorted(called).filter((name) => !everything.includes(name)), []);
-  say("constantes no código", texts.filter((value) => code.includes(value)), []);
+  say("constantes no código", [...texts, numbers].filter((value) => code.includes(value)), []);
 }
 
 function checkElf(name: string, bytes: Buffer) {
@@ -122,7 +129,7 @@ function checkElf(name: string, bytes: Buffer) {
   const code = loaded[2]!;
   const start = Number(bytes.readBigUInt64LE(24));
   say("começo no código", start >= code.address && start < code.address + code.size, true);
-  say("constantes no código", texts.filter((value) => bytes.subarray(code.offset, code.offset + code.stored).includes(value)), []);
+  say("constantes no código", [...texts, numbers].filter((value) => bytes.subarray(code.offset, code.offset + code.stored).includes(value)), []);
 }
 
 for (const [name, source, imports, ...options] of programs) {

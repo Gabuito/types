@@ -113,9 +113,32 @@ A `push` can move the elements of a managed array. So **a place inside a managed
 - It goes for `bodies[0].x = grow()`, `rows[0][next()] = 1`, and `a.fill(v)` and `a.set(source, ...)`, where both `a` and `source` are found at the end, and the elements of `source` are read then.
 - In `bodies[0].x += grow()`, the field is read before `grow` is called, and the place is found again, and checked again, to write.
 - **To read, it is the same:** in `f(rows[0][next()])`, the place ends in the last index, so `next` is called, then the element is found. If `next` changed `rows[0][1]` or put another row in `rows[0]`, the new value is read. With `rows: f64[][]`, where each row is an object, nothing changes from 0.3: `rows[0]` is that object before `next` is called, and it is the one read or changed, even if it is no longer in `rows`. A row that is a value has no life outside of `rows`, so this is the only case in which the two types differ here, besides a row that was taken away, which gives `D0001`.
+
+  ```ts
+  function next(): usize { rows[0] = [50, 51]; return 1; }
+  print(rows[0][next()]);
+  ```
+
+  | `rows`, which starts as `[[1, 2]]` | Output | Why |
+  | --- | --- | --- |
+  | `u32[][]` | `2` | The old row is an object. It was found before `next` was called, and still exists |
+  | `[u32; 2][]` | `51` | The row is a part of `rows`, and what is there now is the new one |
+
 - **A value read is a copy made when it is read:** in `f(bodies[0], grow())`, `f` receives the body of before the push.
 - **`for...of` over a `[T; N]` goes through a copy** made at the start, so changing the original in the loop does not change what it gives. Over a `T[]`, it is as in Types-1. The compiler leaves out the copy when nothing in the loop can change the original.
 - An `own` array that the place goes through cannot be consumed by the rest of the statement: `a[0] = eat(a)` is `T0411`, as today.
+
+### Changing an `interface` to a `struct`
+
+Most of what no longer works is refused, with a message: `===`, a field with text, an array or `null`, JSON, a `const` or the variable of a `for...of` that is changed, `box.at!.x = 5`, and `ref` to an element of a managed array. These lines are still accepted, and can give another result:
+
+| Line | With an `interface` | With a `struct` |
+| --- | --- | --- |
+| `let a = b; a.x = 1;` | Also changes `b` | Only changes `a` |
+| `const a = b; b.x = 1;` | `a.x` is `1` | `a.x` is the old one |
+| `list.push(p); p.x = 1;` | Also changes the element | The element keeps the old one |
+| `rows[0].x = next();`, where `next` does `rows[0] = other` | Changes the old object, which is no longer in `rows` | Changes [what is in `rows[0]` now](#a-place-is-found-last) |
+| The same line, where `next` takes the element away | Changes the old object | `D0001` |
 
 ### Similar forms
 
@@ -133,7 +156,7 @@ function bump(ref count: u32): void {
 }
 ```
 
-- `ref name: T` now also accepts a number, `boolean`, a `struct` and `[T; N]`. The parameter is the place itself, so `count = 5` changes the variable of who called. With an object or a managed array, `name = other` is [refused](#assigning-to-a-ref-parameter), so the same line never means two things. Changing an `interface` to a `struct` keeps the declaration and the calls.
+- `ref name: T` now also accepts a number, `boolean`, a `struct` and `[T; N]`. The parameter is the place itself, so `count = 5` changes the variable of who called. With an object or a managed array, `name = other` is [refused](#assigning-to-a-ref-parameter), so the same line never means two things. [Changing an `interface` to a `struct`](#changing-an-interface-to-a-struct) keeps the declaration of the parameter.
 - `own T[]`, `ref T[]` and `ref readonly T[]` accept a `struct` and `f32` as elements.
 - **What can be passed:** a `let` variable, a `ref` parameter, a field of one of them if no part of the way is `readonly`, and an element of an `own T[]`, `ref T[]` or `[T; N]` that can be changed. The call has the mark: `bump(ref counts[i])`.
 - **Never an element of a managed array or a field of a managed object:** `T0302`. A `push` would move the array and leave the parameter pointing to old memory. Write `a[0] = next(a[0]);`.

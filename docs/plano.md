@@ -72,6 +72,26 @@ A [ordem](types-3.md#ordem) põe antes tudo de que o piloto de agentes precisa: 
 - **Leitura de arquivos:** `readText` deixa de ler para um vetor `own` e copiar tudo para a memória gerenciada.
 - **Runner:** `types run --watch` verifica o arquivo inteiro a cada gravação e troca só as funções alteradas, todas de uma vez. Uma chamada em andamento termina com o código antigo. Se mudar uma assinatura, incluindo erros e efeitos, ou um tipo, nada é trocado e o comando avisa que é preciso reiniciar. O programa segue em outro processo, sem memória gravável e executável ao mesmo tempo.
 
+### Desfazer e deixar o erro subir
+
+Hoje uma genérica que chama uma função com `throws E` não pode estar em um `try` (`T0504`), porque o `catch` não teria como listar os erros. Um pacote não consegue escrever uma transação que se desfaz. Passa a ser aceito um `catch` que não olha o erro:
+
+```ts
+function transaction<T, E extends Error, F extends Effect>(ref db: Db, work: (ref db: Db) => T throws E uses F): T throws E uses F {
+  const before = db.rows.length;
+  try {
+    return try work(ref db);
+  } catch (e) {
+    while (db.rows.length > before) { db.rows.pop(); }
+    throw e;
+  }
+}
+```
+
+- Se um dos erros possíveis é um `E`, `e` só pode aparecer em `throw e;`, e todo caminho do `catch` termina nele. Assim nenhum erro desconhecido é engolido.
+- O que o `catch` chama e pode lançar precisa do seu próprio `try`, com tratamento ali: só um erro sobe.
+- Um defeito não passa por `catch`. No Types-5, em que ele pode encerrar só uma resposta, uma conexão emprestada de um grupo é um `own` da tarefa, então é fechada, e não volta ao grupo com uma transação aberta.
+
 ### Copiar um objeto
 
 ```ts
@@ -188,6 +208,7 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 - **Nenhuma alteração por outra referência entre threads.** No Types-1, a falta da marca `ref` não promete que um objeto fique igual, porque ele pode ser alterado por outro caminho. Isso não pode valer entre threads: um objeto alcançável por duas delas é imutável por inteiro ou só é acessado com a proteção de `Mutex`, `Atomic` ou `Channel`, e o compilador recusa o resto. O que está dentro de um `Mutex` não pode sair dele por uma referência guardada.
 - Um erro em uma tarefa cancela as irmãs e sobe pelo `scope`. O cancelamento só acontece em pontos de espera.
 - **Servidor HTTP com várias threads:** `serveThreads`, com os parâmetros de [`serve`](types-3.md#a-função-de-resposta) mais `threads` e `cores`. A resposta é uma função, comum ou `async`, que só captura o que atravessa threads. `serve` continua com uma thread e passa a aceitar também uma resposta `async`. Cada thread aceita e atende as próprias conexões, com a sua área gerenciada, e o encerramento termina as respostas em andamento.
+- **Corpo em partes.** Um arquivo grande, um proxy e a resposta de um modelo de linguagem não cabem em um `string`. O documento da etapa decide como `Request` e `Response` levam um corpo que chega ou sai aos poucos, e como uma resposta fica com a conexão, para WebSocket. Tem de ser a mesma função de resposta: um segundo jeito de responder é recusado.
 - **Um defeito em uma resposta** hoje derrubaria o servidor inteiro, porque encerra o processo. O documento do Types-5 precisa resolver isso sem deixar memória em estado inválido e sem derrubar as outras conexões. Reiniciar o processo não serve, porque derruba todas e contraria as 24 horas sem queda do marco. A proposta é encerrar só a resposta: o que ela criou fica para o coletor, os `own` dela são liberados, e uma trava que ela segurava passa a recusar o uso, em vez de liberar dados pela metade.
 - TLS usa uma biblioteca C já auditada e, por isso, fica para o Types-6.
 
@@ -325,6 +346,12 @@ O compilador repete os sorteios do modelo antes de a etapa fechar.
 - `export "C"`, `types bind` e biblioteca dinâmica nos dois sistemas. Todo `struct` já tem os bytes de C desde o Types-4.
 - **Quem libera um valor de C:** o `types.json` diz, para cada tipo opaco, a função que o libera (`free`), as que entregam um dono (`returns`) e os parâmetros que o consomem (`takes`). `types bind` gera então um tipo `own`. O que não está em `returns` devolve um `ptr<T>`, e um `NULL` vira um erro. Só a função que libera não bastaria: uma biblioteca pode passar a ser dona do que recebe. Um `takes` esquecido causa soltura dupla e não pode ser descoberto, então `types audit` lista essas declarações junto com o `raw`. Se ela pode falhar, o tipo precisa ser fechado à mão, como um `FileWriter`. Sem essa linha, o valor é só um `ptr<T>`, dentro de `raw`.
 - Uma função C sempre é `raw`. Um erro de Types não atravessa C: vira código de retorno.
+- **C que chama Types,** como uma janela ou uma placa de som, é direção, sem protótipo:
+  - C guarda um número, nunca o endereço de um objeto, que o coletor não veria. `std` troca o objeto pelo número e o devolve. O número é um `own`: quem o solta diz que C não chamará mais.
+  - Um número solto, ou usado em uma thread que não é a do objeto, é um defeito. Uma thread criada por C ganha uma área gerenciada própria, e só alcança o que já atravessa threads.
+  - C pode chamar de volta enquanto Types o chama, e o Windows faz isso todo o tempo. Por isso o número leva a um objeto gerenciado comum, sem `own` dentro: dois caminhos até ele são seguros, como em qualquer programa. Marcar o objeto como em uso encerraria programas corretos.
+  - Um defeito dentro da chamada encerra o processo, também em um servidor que encerraria só uma resposta: pular o código de C deixaria travas e memória dele pela metade.
+- **Soltar um `own` não roda código do programa,** nem quando um pacote o criou. Desfazer algo, como uma transação, pode falhar e tem efeitos, e nada disso apareceria no `}`. O pacote recebe a função que faz o trabalho e o desfaz no [`catch`](#desfazer-e-deixar-o-erro-subir).
 
 ### TLS e pacotes
 

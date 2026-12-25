@@ -324,11 +324,15 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       // Também se a chave a mais, antes, esconde a declaração do nome.
       const wrong = found.errors.find((one) => one.endsWith("T0102"));
       const later = wrong ? text.split("\n").slice(place(wrong)[0]).join("\n") : "";
-      if (/T0102 syntax_error: found `\{`/.test(found.text) && [...later.matchAll(/^(?:const|function|interface|class|type) (\w+)/gm)].some((m) => new RegExp(`\\b${m[1]}\\b`).test(instruction))) {
-        // Sem a chave a mais, o erro tem de aparecer.
+      const uses = (name: string | undefined) => name !== undefined && new RegExp(`\\b${name}\\b`).test(instruction);
+      // Ou se o outro erro de sintaxe está na primeira linha da declaração de um nome que a instrução
+      // usa: nada que dependa dela é acusado (seção 12).
+      const broken = found.errors.filter((one) => one.endsWith("T0102")).some((one) => uses(/^(?:export )?(?:const|function|interface|class|type) (\w+)/.exec(plan.whole.split("\n")[place(one)[0] - 1] ?? "")?.[1]));
+      if (broken || /T0102 syntax_error: found `\{`/.test(found.text) && [...later.matchAll(/^(?:const|function|interface|class|type) (\w+)/gm)].some((m) => uses(m[1]))) {
+        // Sem o outro engano, o erro tem de aparecer.
         writeFileSync(file, text, "latin1");
         const alone = await check(compiler, file);
-        if (!alone.errors.includes(first.errors[0]!)) return fail(title, text, `falta, mesmo sem a chave a mais, ${first.text}obtido ${alone.text}`);
+        if (!alone.errors.includes(first.errors[0]!)) return fail(title, text, `falta, mesmo sem o outro engano, ${first.text}obtido ${alone.text}`);
         totals["escondidos por outro erro"]++;
         continue;
       }

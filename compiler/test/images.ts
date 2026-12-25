@@ -146,6 +146,33 @@ for (const [name, source, imports, ...options] of programs) {
   }
 }
 
+// Uma constante vai uma vez só para o executável, em quantos lugares for usada, e a mesma
+// compilação dá sempre os mesmos bytes.
+const mark = "uma constante que aparece em muitos lugares";
+const uses = 60;
+const sizeWith = (count: number, target: string) => {
+  const file = join(folder, "constante.ty");
+  writeFileSync(file, `const TEXT: string = "${mark}${"-".repeat(2000)}";
+const LIST: readonly string[] = ["${mark} em um vetor"];
+function at(i: usize): u32 { ${Array.from({ length: count }, (_, i) => `if (i === ${i}) { return u32(TEXT[i + ${i}]) + u32(LIST[0].length); }`).join(" ")} return 0; }
+${main("io.out", "let sum: u32 = 0; for (let i: usize = 0; i < 90; i++) { sum += at(i); } print(sum);")}`);
+  const build = () => {
+    const output = join(folder, "constante");
+    const built = run([compiler, "build", file, "-o", output, "--target", target]);
+    expect(`constante, ${target}: compilar`, [built.exit, built.stderr], [0, ""]);
+    return readFileSync(output);
+  };
+  const bytes = build();
+  expect(`constante usada ${count} vezes, ${target}: cópias dos dois textos`, bytes.toString("latin1").split(mark).length - 1, 2);
+  expect(`constante usada ${count} vezes, ${target}: os mesmos bytes de novo`, build().equals(bytes), true);
+  return bytes.length;
+};
+for (const target of ["windows-x64", "linux-x64"]) {
+  // O que cresce é só o código de cada uso, uns 215 bytes, e não mais uma cópia dos 2.000 do texto.
+  const growth = (sizeWith(uses, target) - sizeWith(1, target)) / (uses - 1);
+  expect(`constante, ${target}: até 400 bytes por uso, e não ${growth}`, growth < 400, true);
+}
+
 const itself = readFileSync(join(root, "build/windows-x64/types.exe"));
 checkPe("types.exe", itself, everything, true);
 checkElf("types", readFileSync(join(root, "build/linux-x64/types")));

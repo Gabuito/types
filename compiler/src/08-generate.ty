@@ -294,10 +294,17 @@ function placeTexts(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): u64 thr
 }
 
 // Returns the address of the string object.
-// A string or an array of a constant. An array in two places goes there only once.
+// A string or an array of a constant. One that is used in many places goes there only once.
 function placeConstant(ref m: Compiler, c: ref u8[], s: ref readonly u8[], ref n: Node): u64 throws Limit {
   if (n.kind === E_STRING) {
-    return try placeString(ref m, ref c, s, n.value, n.extra);
+    const key: u64 = n.value << 32 | n.extra;
+    const known = m.texts.get(key);
+    if (known !== null) {
+      return known;
+    }
+    const address: u64 = try placeString(ref m, ref c, s, n.value, n.extra);
+    m.texts.set(key, address);
+    return address;
   }
   if (n.mark !== 0) {
     return n.mark;

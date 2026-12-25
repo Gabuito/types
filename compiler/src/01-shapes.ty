@@ -918,6 +918,7 @@ interface Compiler {
   fixCount: u64;
   callFixes: Patch | null;
   stringFixes: Patch | null;
+  texts: Map<u64, u64>; // where each literal is in the image: from its place in s and length
   movingAt: u64; // and the list of those places, or 0
   moving: u64[]; // where the text of the program has one of its own addresses
   rawLabels: RawLabel | null;
@@ -1076,6 +1077,7 @@ function blankCompiler(): Compiler {
     fixCount: 0,
     callFixes: null,
     stringFixes: null,
+    texts: new Map(),
     movingAt: 0,
     moving: [],
     rawLabels: null,

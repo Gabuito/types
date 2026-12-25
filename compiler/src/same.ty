@@ -261,7 +261,7 @@ export interface Brought {
 // The functions that were converted to this one, with their positions. The errors in known are for
 // who receives them.
 function usesOf(m: Compiler, f: Func, before: Brought[], known: u64): Brought[] {
-  const list = before.slice(0);
+  const list = [...before];
   for (let call: Call | null = f.calls; call !== null; call = call.next) {
     if (call.at !== 0) {
       list.push({ errors: call.func!.throwsMask & ~PASSED & ~known, at: call.at });
@@ -272,7 +272,7 @@ function usesOf(m: Compiler, f: Func, before: Brought[], known: u64): Brought[] 
 
 function checkUses(ref m: Compiler, list: Brought[], known: u64): void {
   let errors: u64 = known;
-  for (const one of list.slice(0).sort((a, b) => compare(a.at, b.at))) {
+  for (const one of [...list].sort((a, b) => compare(a.at, b.at))) {
     checkSameHere(ref m, errors, one.errors, one.at);
     errors = errors | one.errors;
   }

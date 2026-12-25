@@ -108,7 +108,7 @@ export function beginConnection(place: readonly u8[]): u64 {
     return socket;
   }
   setOption(socket, 6, 1); // TCP_NODELAY
-  const result = ask(CALL_CONNECT, socket, addressOf(place.slice(0)), sizeOf(place), 0, 0);
+  const result = ask(CALL_CONNECT, socket, addressOf([...place]), sizeOf(place), 0, 0);
   if (failed(result) && !isFailure(result, NOT_YET)) {
     closeHandle(socket);
     return result;
@@ -135,7 +135,7 @@ export function openListener(place: readonly u8[]): u64 {
     const off = zeros(4);
     ask(CALL_SET, socket, 41, 26, addressOf(off), 4); // IPV6_V6ONLY
   }
-  let result = ask(CALL_BIND, socket, addressOf(place.slice(0)), sizeOf(place), 0, 0);
+  let result = ask(CALL_BIND, socket, addressOf([...place]), sizeOf(place), 0, 0);
   result = failed(result) ? result : ask(CALL_LISTEN, socket, WAITING_LINE, 0, 0, 0);
   if (failed(result)) {
     closeHandle(socket);

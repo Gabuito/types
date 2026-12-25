@@ -471,11 +471,13 @@ function f(s: string): void { const a = §try s.trim(); }
 function f(): void { const a = §readLine(); }
 --- `readLine` can throw `ReadFailed`, so the call needs `try`
 === T0502 readText em função exportada, com correção
+import { FileFailed, readText } from "std/fs";
 export function f(): string uses fs.read { return try §readText("a"); }
---- `readText` can throw `ReadFailed`, which `f` does not declare
+--- `readText` can throw `FileFailed`, which `f` does not declare
 === T0502 writeText em função exportada, com correção
+import { FileFailed, writeText } from "std/fs";
 export function f(): void uses fs.write { try §writeText("a", "b"); }
---- `writeText` can throw `WriteFailed`, which `f` does not declare
+--- `writeText` can throw `FileFailed`, which `f` does not declare
 === T0601 readAll sem uses, com correção
 export function f(): string throws ReadFailed { return try §readAll(); }
 --- `readAll` uses `io.in`, which `f` does not declare
@@ -483,10 +485,12 @@ export function f(): string throws ReadFailed { return try §readAll(); }
 export function f(): string[] { return §args(); }
 --- `args` uses `os.args`, which `f` does not declare
 === T0601 readText sem uses, com correção
-export function f(): string throws ReadFailed { return try §readText("a"); }
+import { FileFailed, readText } from "std/fs";
+export function f(): string throws FileFailed { return try §readText("a"); }
 --- `readText` uses `fs.read`, which `f` does not declare
 === T0601 writeText sem uses, com correção
-export function f(): void throws WriteFailed { try §writeText("a", "b"); }
+import { FileFailed, writeText } from "std/fs";
+export function f(): void throws FileFailed { try §writeText("a", "b"); }
 --- `writeText` uses `fs.write`, which `f` does not declare
 === T0306 switch que nem sempre devolve
 function §f(n: u8): u8 { switch (n) { case 1: return 1; default: } }
@@ -504,13 +508,13 @@ function f(a: readonly u8§): void { }
 --- found `)`, expected `[`, because only arrays, `Map` and `Set` can be `readonly`
 === T0102 interface como nome
 function f(§interface: u8): void { }
---- found `interface`, expected a name
+--- `interface` is a reserved word, so it cannot be a name
 === T0102 null como nome
 function f(): void { const §null: u8 = 1; }
---- found `null`, expected a name
+--- `null` is a reserved word, so it cannot be a name
 === T0102 default como nome
 function §default(): void { }
---- found `default`, expected a name
+--- `default` is a reserved word, so it cannot be a name
 === T0102 extends em interface
 interface A §extends B { }
 --- found `extends`, expected `{`
@@ -726,7 +730,7 @@ function id2(n: N): N { return n; }
 function id(p: P): P { return p; }
 function g(ref p: P): void { p.age = 1; }
 function gl(ref p: P[]): void { p.pop(); }
-function f(p: P, l: P[], t: N): void { const c = l.slice(0); §c[0].age++; }
+function f(p: P, l: P[], t: N): void { const c = [...l]; §c[0].age++; }
 --- `c` holds what comes from a parameter without `ref`, which can only be read
 --- 9:46 `c` is declared here
 === T0203 só de leitura por níveis 3
@@ -738,7 +742,7 @@ function id2(n: N): N { return n; }
 function id(p: P): P { return p; }
 function g(ref p: P): void { p.age = 1; }
 function gl(ref p: P[]): void { p.pop(); }
-function f(p: P, l: P[], t: N): void { const c = l.slice(0); §c[0].home.city = "x"; }
+function f(p: P, l: P[], t: N): void { const c = [...l]; §c[0].home.city = "x"; }
 --- `c` holds what comes from a parameter without `ref`, which can only be read
 --- 9:46 `c` is declared here
 === T0203 só de leitura por níveis 4
@@ -954,7 +958,7 @@ function id2(n: N): N { return n; }
 function id(p: P): P { return p; }
 function g(ref p: P): void { p.age = 1; }
 function gl(ref p: P[]): void { p.pop(); }
-function f(p: P, l: P[], t: N): void { §l.slice(0)[0].age = 1; }
+function f(p: P, l: P[], t: N): void { [...§l][0].age = 1; }
 --- `l` is a parameter without `ref` before its name, so it can only be read
 --- 9:18 `l` is declared here
 === T0203 só de leitura por níveis 22
@@ -978,7 +982,7 @@ function id2(n: N): N { return n; }
 function id(p: P): P { return p; }
 function g(ref p: P): void { p.age = 1; }
 function gl(ref p: P[]): void { p.pop(); }
-function f(p: P, l: P[], t: N): void { const q: P[][] = [l.slice(0)]; §q[0][0].age = 1; }
+function f(p: P, l: P[], t: N): void { const q: P[][] = [[...l]]; §q[0][0].age = 1; }
 --- `q` holds what comes from a parameter without `ref`, which can only be read
 --- 9:46 `q` is declared here
 === T0203 só de leitura por níveis 24
@@ -1002,7 +1006,7 @@ function id2(n: N): N { return n; }
 function id(p: P): P { return p; }
 function g(ref p: P): void { p.age = 1; }
 function gl(ref p: P[]): void { p.pop(); }
-function f(p: P, l: P[], t: N): void { const q: P[] = [p]; const w = q.slice(0); §w[0].age = 1; }
+function f(p: P, l: P[], t: N): void { const q: P[] = [p]; const w = [...q]; §w[0].age = 1; }
 --- `w` holds what comes from a parameter without `ref`, which can only be read
 --- 9:66 `w` is declared here
 === T0203 só de leitura por níveis 26

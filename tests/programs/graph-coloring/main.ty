@@ -14,12 +14,11 @@ const NONE: usize = 18446744073709551615;
 
 function freeColor(neighbors: readonly usize[], colors: readonly usize[]): usize {
   const taken = new Array<boolean>(neighbors.length + 1).fill(false);
-  neighbors
+  for (const color of neighbors
     .map((other) => colors[other])
-    .filter((color) => color < taken.length)
-    .forEach((color) => {
+    .filter((color) => color < taken.length)) {
       taken[color] = true;
-    });
+    }
   return taken.findIndex((used) => !used) ?? 0;
 }
 
@@ -38,9 +37,9 @@ function countColors(colors: readonly usize[]): usize {
 // Os vértices de cada cor.
 function groupsOf(colors: readonly usize[]): usize[][] {
   const groups = indexes(countColors(colors)).map((_): usize[] => []);
-  colors.forEach((color, vertex) => {
+  for (const [vertex, color] of colors.entries()) {
     groups[color].push(vertex);
-  });
+  }
   return groups;
 }
 
@@ -56,11 +55,11 @@ function improve(graph: Graph, first: usize[], rounds: u32): usize[] {
       groups.sort((a, b) => compare(a[0] * 7919 % 101, b[0] * 7919 % 101));
     }
     const order: usize[] = [];
-    groups.forEach((group) => {
-      group.forEach((vertex) => {
+    for (const group of groups) {
+      for (const vertex of group) {
         order.push(vertex);
-      });
-    });
+      }
+    }
     colors = paint(graph, order);
   }
   return colors;
@@ -90,12 +89,12 @@ function sample(exams: usize, students: u32): Graph {
         taken.push(exam);
       }
     }
-    taken.forEach((a) => {
-      taken.filter((b) => b !== a && !seen.has(a * exams + b)).forEach((b) => {
+    for (const a of taken) {
+      for (const b of taken.filter((b) => b !== a && !seen.has(a * exams + b))) {
         seen.add(a * exams + b);
         graph.neighbors[a].push(b);
-      });
-    });
+      }
+    }
   }
   return graph;
 }
@@ -139,7 +138,7 @@ export function main(): 0 | 1 | 2 uses io.in, io.out {
     const colors = color(graph, text === "" ? 120 : 6);
     const edges = graph.neighbors.reduce((sum, neighbors) => sum + neighbors.length, usize(0)) / 2;
     if (text !== "") {
-      groupsOf(colors).forEach((group, i) => print(`${i + 1}: ${group.map((vertex) => graph.names[vertex]).join(" ")}`));
+      for (const [i, group] of groupsOf(colors).entries()) { print(`${i + 1}: ${group.map((vertex) => graph.names[vertex]).join(" ")}`); }
     }
     const sum = colors.reduce((total, color) => (total * 31 + color) % 1000000007, usize(7));
     print(`${colors.length} vértices, ${edges} arestas, ${countColors(colors)} cores, soma ${sum}`);

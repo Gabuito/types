@@ -246,7 +246,7 @@ function #sortTexts(ref a: string[]): string[] {
     return a;
   }
   let from = a;
-  let to = a.slice(0);
+  let to = [...a];
   for (let width = run; width < a.length; width *= 2) {
     for (let start: usize = 0; start < a.length; start += width * 2) {
       const middle = Math.min(start + width, a.length);
@@ -305,33 +305,6 @@ function #readLine(): string | null {
     }
     line = whole;
   }
-}
-
-function #readText(path: string): string {
-  try {
-    const none = try alloc<u8>(0);
-    let size = try readFile(path, ref none);
-    while (true) {
-      const bytes = try alloc<u8>(size);
-      const found = try readFile(path, ref bytes);
-      if (found <= size) {
-        return #slice(#textOf(bytes), 0, found);
-      }
-      size = found; // it has just grown
-    }
-  } catch (e) {
-    switch (e.kind) {
-      case "OutOfMemory":
-        #exhausted();
-        return "";
-      case "ReadFailed":
-        throw new ReadFailed();
-    }
-  }
-}
-
-function #writeText(path: string, text: string): void {
-  try writeFile(path, text, false);
 }
 
 function #args(): string[] {

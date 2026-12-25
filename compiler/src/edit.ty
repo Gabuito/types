@@ -27,7 +27,7 @@ import { LIMIT_MEMORY, Limit } from "./memory.ty";
 import { NONE, MAX_PATH } from "./defs.ty";
 import { canWrite } from "./system.ty";
 import { InvalidJson, JsonFailed, parseJsonExact, stringifyJson } from "std/json";
-import { replaceText } from "std/fs";
+import { readText, replaceText } from "std/fs";
 
 // ================================================================ types query, types edit
 // They read and change one declaration, by its name, without the rest of the file.
@@ -765,7 +765,7 @@ function isNow(place: string, text: string): boolean uses fs.read {
     return try readText(place) === text;
   } catch (e) {
     switch (e.kind) {
-      case "ReadFailed":
+      case "FileFailed":
         return false;
     }
   }

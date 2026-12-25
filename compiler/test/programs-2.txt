@@ -389,7 +389,7 @@ export function main(): void uses io.out {
   const xs: u32[] = [5, 3, 8, 1];
   print(`${xs.reduce((s, x) => s + x, u32(0))} ${xs.find((x) => x > 5)!} ${xs.findIndex((x) => x === 8)!} ${xs.some((x) => x > 7)} ${xs.every((x) => x > 7)}`);
   print(xs.filter((x) => x > 2).map((x) => `${x}`).join(" "));
-  xs.forEach((x, i) => print(`${i}:${x}`));
+  for (const [i, x] of xs.entries()) { print(`${i}:${x}`); }
   print(`${xs.shift()!} ${xs.length} ${xs.splice(1, 9).length} ${xs.length}`);
   const all = [...xs, 4, ...[9, 9], 2];
   print(all.map((x) => `${x}`).join(" "));
@@ -457,7 +457,7 @@ function named<T extends { readonly name: string }>(list: readonly T[]): string 
 function grow<T extends { age: u8 }>(ref x: T, by: u8): void { x.age += by; }
 function risky(n: u32): u32 throws Stop { if (n === 3) throw new Stop(); return n * 10; }
 function pairs<T, F extends Effect>(list: readonly T[], f: (a: T, b: T) => void uses F): void uses F {
-  list.forEach((a, i) => list.forEach((b, j) => { if (i < j) f(a, b); }));
+  for (const [i, a] of list.entries()) { for (const [j, b] of list.entries()) { if (i < j) f(a, b); } }
 }
 export function main(): void uses io.out {
   print(`${lengthOf(chain(["a", "b", "c"]))} ${lengthOf(chain<u8>([]))}`);
@@ -1087,12 +1087,14 @@ export function main(): void uses io.out {
   }
 }
 --- 0
-=== for sem passo com a variável em uma função
+=== while com uma variável de cada volta em uma função
 export function main(): void uses io.out {
   const fs: (() => u32)[] = [];
-  for (let i: u32 = 0; i < 3;) {
-    fs.push(() => i);
+  let i: u32 = 0;
+  while (i < 3) {
     i++;
+    const now = i;
+    fs.push(() => now);
   }
   for (const f of fs) {
     print(f());
@@ -1319,11 +1321,13 @@ ok
 function list(): u32[] | null { return [1, 2]; }
 export function main(): void uses io.out {
   const xs = list();
-  xs?.forEach((x) => { print(x); });
+  const none = xs?.some((x) => { print(x); return false; });
+  print(none ?? true);
 }
 --- 0
 1
 2
+false
 === catch dentro de catch, com o mesmo nome
 class Boom extends Error {}
 function boom(): void throws Boom { throw new Boom(); }

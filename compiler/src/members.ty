@@ -1,3 +1,4 @@
+import { tellForEach, tellSlice } from "./leaving.ty";
 import { caseOfObject, checkCaseField, isTag } from "./cases.ty";
 import {
   checkArguments,
@@ -65,13 +66,11 @@ import {
   E_STRING,
   KEYWORD,
   KW_FALSE,
-  KW_NUMBER,
   KW_TRUE,
   K_FLOAT,
   K_HEAD,
   K_NAME,
   LIMITED_NULLABLE,
-  L_ADD,
   L_APPEND,
   L_ARGS,
   L_CALL,
@@ -109,7 +108,6 @@ import {
   L_MAP_GET,
   L_MAP_KEYS,
   L_MISUSE,
-  L_MULTIPLY,
   L_MULTIPLY_HIGH,
   L_NO_RANDOM,
   L_ON_STOP,
@@ -200,6 +198,7 @@ import {
   W_FIND,
   W_FINISH,
   W_FLUSH,
+  W_FOR_EACH,
   W_GET,
   W_INCLUDES,
   W_INDEX_OF,
@@ -211,6 +210,7 @@ import {
   W_MATH,
   W_MAX,
   W_MIN,
+  W_NUMBER,
   W_OF,
   W_PAD_END,
   W_PAD_START,
@@ -1233,6 +1233,11 @@ function checkArrayMethod(
   const name: u64 = n.value;
   const a = n.first;
   const element: u64 = elementOf(m, type);
+  if (name === W_FOR_EACH) {
+    tellForEach(ref m, n);
+  } else if (name === W_SLICE) {
+    tellSlice(ref m, n);
+  }
   const shift: u64 = sizeShift(element);
   const sorts: boolean = name === W_SORT && n.second === null;
   if (name === W_ENTRIES) {
@@ -1457,7 +1462,7 @@ export function predefined(ref m: Compiler, call: Node): u64 throws Rejected {
   if (find(m, name) !== null) {
     return 0;
   }
-  if (name >= W_READ_ALL && name <= W_WRITE_TEXT) {
+  if (name === W_READ_ALL || name === W_READ_LINE) {
     return name - W_READ_ALL + L_READ_ALL;
   }
   if (name === W_ARGS) {
@@ -1507,9 +1512,7 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_TEXT_OF, text, TY_READONLY | TY_U8);
   try managedFunction(ref m, L_TEXT_SIGNED, text, TY_I64);
   try managedFunction(ref m, L_TEXT_UNSIGNED, text, word);
-  try managedFunction(ref m, L_MULTIPLY, word, word | word << 8);
   try managedFunction(ref m, L_MULTIPLY_HIGH, word, word | word << 8);
-  try managedFunction(ref m, L_ADD, word, word | word << 8);
   try managedFunction(ref m, L_FROM_BITS, TY_F64, word);
   try managedFunction(ref m, L_POWER, word, word);
   try managedFunction(ref m, L_INDEX_OF_NUMBER, where, all | all << 8 | word << 16);
@@ -1603,11 +1606,13 @@ export function askTokens(ref m: Compiler, ref needs: Needs, first: u64, last: u
       }
       if (name === W_ARGS) {
         ask(ref needs, L_ARGS);
+      } else if (name === W_NUMBER) { // a mistake, which goes on as f64
+        needs.floats = true;
       } else if (name === W_OF) {
         needs.loops = true;
       } else if (name === W_PRINT || name === W_WRITE || name === W_WRITE_ERROR) {
         needs.texts = true;
-      } else if (name >= W_READ_ALL && name <= W_WRITE_TEXT) {
+      } else if (name === W_READ_ALL || name === W_READ_LINE) {
         ask(ref needs, name - W_READ_ALL + L_READ_ALL);
       } else if (name === W_PARSE) {
         askAll(ref needs, L_PARSE_I8, L_PARSE_USIZE);
@@ -1624,7 +1629,7 @@ export function askTokens(ref m: Compiler, ref needs: Needs, first: u64, last: u
       }
     } else if (kind === K_HEAD) {
       needs.texts = true;
-    } else if (kind === K_FLOAT || kind === KEYWORD + TY_F64 || kind === KW_NUMBER) {
+    } else if (kind === K_FLOAT || kind === KEYWORD + TY_F64) {
       needs.floats = true;
     } else if (kind === P_SPREAD) {
       ask(ref needs, L_APPEND);
@@ -1706,7 +1711,7 @@ export function needsLibrary(m: Compiler): boolean {
       return true;
     }
     before = kind;
-    floats = floats || kind === KEYWORD + TY_F64 || kind === KW_NUMBER;
+    floats = floats || kind === KEYWORD + TY_F64 || (kind === K_NAME && name === W_NUMBER);
     prints = prints || (kind === K_NAME && (name === W_PRINT || name === W_WRITE));
   }
   return floats && prints;

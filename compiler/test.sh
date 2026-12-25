@@ -65,7 +65,9 @@ start 5-genericos generics.ts
 wait
 start 5-colisoes collisions.ts
 wait
-start 5-compatibilidade compatible.ts --seed "$seed"
+start 5-compatibilidade-0.1.0 compatible.ts --old 0.1.0 --seed "$seed"
+start 5-compatibilidade-0.2.1 compatible.ts --old 0.2.1 --seed "$seed"
+start 5-wrap wrap.ts --seed "$seed"
 start 5-metodos methods.ts
 start 5-sem-uso unused.ts --seed "$seed"
 wait
@@ -102,6 +104,7 @@ wait
 start 8-metodos-wine methods.ts --wine
 start 8-sem-uso-wine unused.ts --wine --seed "$((seed + 1000))" --count 100
 wait
+start 8-wrap-wine wrap.ts --wine --seed "$((seed + 1000))" --count 10000
 start 8-numeros-wine numbers.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-gerenciados-wine fuzz-managed.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-passagem-wine fuzz-passing.ts --wine --seed "$((seed + 1000))" --count 100

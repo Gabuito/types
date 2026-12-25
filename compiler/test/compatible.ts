@@ -1,34 +1,55 @@
-// Um programa que a versão 0.1.0 aceita precisa continuar aceito, com o mesmo resultado. Refaz a
-// 0.1.0 do commit dela, confere os bytes com os publicados e passa pelos dois compiladores os
+// Um programa que uma versão publicada aceita precisa continuar aceito, com o mesmo resultado. Refaz a
+// versão do commit dela, confere os bytes com os publicados e passa pelos dois compiladores os
 // testes, exemplos e documentos daquele commit, programas sorteados por ele e o próprio
 // compilador. Cada um volta com nomes trocados por palavras que a linguagem ganhou depois.
-// Só as recusas da lista abaixo são aceitas.
-// Uso: node compiler/test/compatible.ts [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
+// Um programa com uma forma que saiu na 0.3.0 é passado à nova pelas correções do compilador, e tem de dar o
+// resultado antigo. Só as recusas da lista abaixo são aceitas.
+// Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { convert, toOld } from "./convert.ts";
 import { compiler as built, root, workFolder } from "./system.ts";
 
-const COMMIT = "cbce443";
-const SHA256 = "9b64e049badf365fe5d50e882145929337be411b9c5af21eeb33b8480874955b"; // de types-0.1.0-linux-x64
+const versions: Record<string, { commit: string; sha256: string; cases: string[]; documents: string[] }> = {
+  "0.1.0": {
+    commit: "cbce443",
+    sha256: "9b64e049badf365fe5d50e882145929337be411b9c5af21eeb33b8480874955b", // de types-0.1.0-linux-x64
+    cases: ["rejected.txt", "rejected-1.txt", "programs.txt", "programs-1.txt"],
+    documents: ["types-0.md", "types-1.md"],
+  },
+  "0.2.1": {
+    commit: "6210ce2",
+    sha256: "a4b0d239b5faca1ee4f43cf6f03bde6f90128d9a43cf04b2037574cb7e9f48c4", // de types-0.2.1-linux-x64
+    cases: ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "programs.txt", "programs-1.txt", "programs-2.txt", "generics.txt"],
+    documents: ["types-0.md", "types-1.md", "types-2.md"],
+  },
+};
 
-// As quebras declaradas em docs/types-2.md. Outra recusa reprova.
+// As quebras declaradas em docs/types-2.md e, sem correção que as resolva sozinha, em docs/types-3.md. Outra recusa
+// reprova.
 const exceptions = [
   { name: "comparações que parecem uma chamada genérica", report: / T0302 type_mismatch: `[^`]+` is not a generic function, so it takes no types/ },
   { name: "o nome de um catch esconde outro", report: / T0302 type_mismatch: in this `catch`, `(\w+)` is the error and hides the `\1` declared on line \d+: / },
   { name: "o nome de um catch esconde um objeto com kind", report: / T0202 duplicate_name: in this `catch`, `(\w+)` is the error and hides the `\1` declared on line \d+, which also has `kind`: / },
+  { name: "wrap dentro de checked", report: / T0508 \w+: / },
+  { name: "um arquivo inteiro agora lança FileFailed", report: /\bFileFailed\b/ },
+  { name: "slice(0) de um vetor que pode ser null", report: /for a new array with the same elements, write `[^`]+ === null \? null : / },
+  { name: "sem correção", report: / T0102 \w+: this `for` has no update: | T0311 \w+: arrays have no `forEach`: / },
 ];
 
 const { values: options } = parseArgs({
   options: {
+    old: { type: "string", default: "0.1.0" },
     seed: { type: "string", default: "1" },
     rounds: { type: "string", default: "1" },
     work: { type: "string" },
     compiler: { type: "string", default: built },
   },
 });
+const { commit, sha256, cases, documents } = versions[options.old]!;
 const seed = Number(options.seed);
 const rounds = Number(options.rounds);
 const compiler = resolve(options.compiler);
@@ -36,7 +57,7 @@ let state = seed;
 const below = (n: number) => ((state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff) >> 8) % n;
 
 const folder = workFolder("compatible");
-const old = join(folder, "0.1.0");
+const old = join(folder, options.old);
 mkdirSync(old);
 const sh = (command: string) => {
   const result = spawnSync("bash", ["-c", `set -o pipefail; ${command}`], { cwd: old, encoding: "utf8" });
@@ -45,12 +66,14 @@ const sh = (command: string) => {
     process.exit(1);
   }
 };
-sh(`git -C '${root}' archive ${COMMIT} compiler docs tests tools | tar x`);
-sh("bash compiler/build.sh");
+sh(`git -C '${root}' archive ${commit} compiler docs tests tools version.json | tar x`);
+// O elo da corrente que a compilou, que compiler/build.sh já refez.
+const link = spawnSync("bash", ["-c", "tail -n 1 compiler/chain.txt 2>/dev/null | cut -d' ' -f1"], { cwd: old, encoding: "utf8" }).stdout.trim();
+sh(`${link === "" ? "" : `TYPES_PREVIOUS='${join(root, "build/chain", link)}' `}bash compiler/build.sh`);
 const before = join(old, "build/linux-x64/types");
 const hash = createHash("sha256").update(readFileSync(before)).digest("hex");
-if (hash !== SHA256) {
-  console.error(`o compilador refeito de ${COMMIT} não é o da 0.1.0: ${hash}`);
+if (hash !== sha256) {
+  console.error(`o compilador refeito de ${commit} não é o da ${options.old}: ${hash}`);
   process.exit(1);
 }
 for (const [test, count] of [["fuzz", 300], ["fuzz-managed", 700]] as const) {
@@ -67,16 +90,21 @@ const folderOf = (path: string) => {
     if (file.endsWith(".ty")) add(join(path, file), readFileSync(join(path, file), "utf8"));
   }
 };
-for (const file of ["rejected.txt", "rejected-1.txt", "programs.txt", "programs-1.txt"]) { // os recusados que ela recusa saem depois
+for (const file of cases) { // os recusados que ela recusa saem depois
   for (const text of readFileSync(join(old, "compiler/test", file), "utf8").split(/^=== /m).slice(1)) {
     const end = text.indexOf("\n");
     add(`${file}: ${text.slice(0, end)}`, text.slice(end + 1).split(/^--- /m)[0]!.replace(/^#nomain\n/, "").replace("§", ""));
   }
 }
-for (const file of ["types-0.md", "types-1.md"]) {
+for (const file of documents) {
   for (const [, text] of readFileSync(join(old, "docs", file), "utf8").matchAll(/```ts\n([\s\S]*?)```/g)) add(file, text!);
 }
 for (const path of [join(old, "tests"), join(folder, "fuzz"), join(folder, "fuzz-managed")]) folderOf(path);
+for (const { name, text } of [...programs]) {
+  if (!name.startsWith(join(folder, "fuzz"))) continue;
+  const changed = toOld(text, () => below(3) > 0);
+  if (changed !== text) add(`${name}, com formas antigas`, changed);
+}
 const itself = { name: "o compilador", text: readFileSync(join(old, "build/stages/linux/types.ty"), "utf8") };
 
 // ------------------------------------------------------------------ a comparação
@@ -95,6 +123,7 @@ const call = (path: string, command: string) => spawnSync(path, [command, file],
 let tried = 0;
 let accepted = 0;
 let failures = 0;
+let conversions = 0;
 const excused = new Map<string, number>();
 const fail = (name: string, what: string) => {
   failures++;
@@ -106,30 +135,43 @@ const fail = (name: string, what: string) => {
   }
 };
 
-// Falso se a 0.1.0 o recusa.
+// Falso se a versão antiga o recusa.
 function compare(name: string, text: string, runs: boolean): boolean {
   tried++;
   writeFileSync(file, text);
   if (call(before, "check").status !== 0) return false;
   accepted++;
   const now = call(compiler, "check");
+  let changed = false;
   if (now.status !== 0) {
-    const known = exceptions.find((one) => one.report.test(now.stderr));
+    const converted = convert([compiler], file, text);
+    changed = converted.text !== text;
+  }
+  const again = changed ? call(compiler, "check") : now;
+  if (again.status !== 0) {
+    const known = exceptions.find((one) => one.report.test(again.stderr));
     if (known) excused.set(known.name, (excused.get(known.name) ?? 0) + 1);
-    else fail(name, now.stderr.trim());
+    else fail(name, again.stderr.trim());
   } else if (runs) {
-    const [one, other] = [before, compiler].map((path) => {
+    if (changed) conversions++;
+    const [now, then] = [compiler, before].map((path, i) => {
+      if (i === 1 && changed) writeFileSync(file, text);
       const { status, signal, stdout, stderr } = call(path, "run");
-      return JSON.stringify({ status, signal, stdout, stderr });
+      // Uma correção pode mudar a linha e a coluna de um defeito.
+      return { status, signal, stdout, stderr: changed ? stderr.replace(/:\d+:\d+/g, "") : stderr };
     });
-    if (one !== other) fail(name, `antes ${one!.slice(0, 300)}, agora ${other!.slice(0, 300)}`);
+    if (JSON.stringify(now) !== JSON.stringify(then)) {
+      // Dentro de um wrap, + - e * deixaram de ser conferidos.
+      if (/\bwrap\s*</.test(text) && then!.stderr.startsWith("defect D0002 ")) excused.set("conta em wrap", (excused.get("conta em wrap") ?? 0) + 1);
+      else fail(name, `antes ${JSON.stringify(then).slice(0, 300)}, agora ${JSON.stringify(now).slice(0, 300)}`);
+    }
   }
   return true;
 }
 
-if (!compare(itself.name, itself.text, false)) fail(itself.name, "a 0.1.0 não aceita a si mesma");
+if (!compare(itself.name, itself.text, false)) fail(itself.name, "ela não aceita a si mesma");
 for (const { name, text } of programs) {
-  if (!compare(name, text, true)) continue;
+  if (!compare(name, text, true) || name.endsWith(", com formas antigas")) continue;
   const plain = text.replace(/"(\\.|[^"\\])*"/g, "").replace(/\/\/.*/g, "");
   const names = [...new Set(plain.match(/\b[A-Za-z_]\w*/g) ?? [])].filter((one) => !reserved.has(one));
   for (let round = 0; round < rounds && names.length > 0; round++) {
@@ -140,7 +182,9 @@ for (const { name, text } of programs) {
     compare(`${name}, com nomes trocados`, changed, true);
   }
 }
-if (accepted < tried / 3) fail("total", `só ${accepted} programas aceitos pela 0.1.0`);
-console.log(`${tried} programas, ${accepted} aceitos pela 0.1.0, ${failures} falhas; exceções: ${JSON.stringify(Object.fromEntries(excused))}`);
+if (accepted < tried / 3) fail("total", `só ${accepted} programas aceitos por ela`);
+// Só as que o compilador não sabe trocar: um for com a variável dentro de uma função, ou um forEach em uma expressão.
+if ((excused.get("sem correção") ?? 0) > accepted / 50) fail("total", "programas demais sem correção para uma forma que saiu");
+console.log(`${tried} programas, ${accepted} aceitos pela ${options.old}, ${conversions} passados às formas novas, ${failures} falhas; exceções: ${JSON.stringify(Object.fromEntries(excused))}`);
 rmSync(folder, { recursive: true, force: true });
 process.exit(failures ? 1 : 0);

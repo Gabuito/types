@@ -316,13 +316,16 @@ class E extends Error {} interface Handler { id: u32; run: () => void; } interfa
 function f(t: string): void { try { const x: u32 = try §parseJsonExact(t); print(x); } catch (e) { switch (e.kind) { case "InvalidJson": break; } } }
 --- the type to read must be written, as in `parseJsonExact<Order>(...)`: the place of the result does not tell it
 === T0601 teste que lê um arquivo, com correção
+import { readText } from "std/fs";
 test("a", () => { print(try §readText("a")); });
 --- `readText` uses `fs.read`, which `test` does not declare
 === T0601 teste que já declara outro efeito, com correção
+import { readText } from "std/fs";
 test("a", () => { print(try §readText("a")); }) uses fs.write;
 --- `readText` uses `fs.read`, which `test` does not declare
 === T0601 teste com um efeito que vem de outra função, com correção
-function f(): string throws ReadFailed uses fs.read { return try readText("a"); }
+import { FileFailed, readText } from "std/fs";
+function f(): string throws FileFailed uses fs.read { return try readText("a"); }
 test("a", () => { print(try §f()); });
 --- `f` uses `fs.read`, which `test` does not declare
 === T0202 dois testes com o mesmo nome
@@ -592,13 +595,15 @@ export function main(): void uses fs.write {
 }
 --- this error can come while a file that was not in a variable yet was open, and what was written to it could be lost: put it in a `const` first
 === T0302 std/http: serve não aceita uma resposta que lança
+import { readText } from "std/fs";
 import { listen, NetFailed } from "std/net"; import { serve, textResponse } from "std/http";
 function f(): void throws NetFailed uses net.listen, io.err, fs.read { const l = try listen({ port: 0 }); try serve(l, {}, §(request) => textResponse(200, try readText(request.path))); }
---- found `(request: Request, server: ServerControl) => Response throws ReadFailed uses fs.read`, expected `(request: Request, server: ServerControl) => Response uses F`
+--- found `(request: Request, server: ServerControl) => Response throws FileFailed uses fs.read`, expected `(request: Request, server: ServerControl) => Response uses F`
 === T0302 std/http: simulate também não
+import { readText } from "std/fs";
 import { simulate, textResponse } from "std/http";
 function f(): string uses io.err, fs.read { return simulate("", {}, §() => textResponse(200, try readText("a"))); }
---- found `(request: Request, server: ServerControl) => Response throws ReadFailed uses fs.read`, expected `(request: Request, server: ServerControl) => Response uses F`
+--- found `(request: Request, server: ServerControl) => Response throws FileFailed uses fs.read`, expected `(request: Request, server: ServerControl) => Response uses F`
 === T0601 std/http: o efeito da resposta chega a quem chama serve, com correção
 import { listen, NetFailed } from "std/net"; import { serve, textResponse } from "std/http";
 function f(): void throws NetFailed uses net.listen, io.err { const l = try listen({ port: 0 }); try §serve(l, {}, (request) => { print(request.path); return textResponse(200, ""); }); }
@@ -913,3 +918,128 @@ function f(m: string): void { for (const [i, c] of m.§entries()) { } }
 function f(a: u32[]): void { for (const [i, §i] of a.entries()) { } }
 --- `i` is already declared on line 1
 --- 1:42 `i` is declared here
+=== ok efeito de readFile
+import { FileFailed, readFile } from "std/fs";
+export function f(b: ref u8[]): void throws FileFailed uses fs.read { try readFile("a", ref b); }
+=== T0601 efeito de readFile, com correção
+import { FileFailed, readFile } from "std/fs";
+export function f(b: ref u8[]): void throws FileFailed uses io.in { try §readFile("a", ref b); }
+--- `readFile` uses `fs.read`, which `f` does not declare
+=== ok readFile com outro significado
+function readFile(): void { }
+=== T0501 readFile sem try, com correção
+import { readFile } from "std/fs";
+function f(b: ref u8[]): void { §readFile("a", ref b); }
+--- `readFile` can throw `FileFailed`, so the call needs `try`
+=== T0502 erro de readFile, com correção
+import { FileFailed, readFile } from "std/fs";
+export function f(b: ref u8[]): void throws OutOfMemory uses fs.read { try §readFile("a", ref b); }
+--- `readFile` can throw `FileFailed`, which `f` does not declare
+=== ok efeito de writeFile
+import { FileFailed, writeFile } from "std/fs";
+export function f(b: ref u8[]): void throws FileFailed uses fs.write { try writeFile("a", b, true); }
+=== T0601 efeito de writeFile, com correção
+import { FileFailed, writeFile } from "std/fs";
+export function f(b: ref u8[]): void throws FileFailed uses io.in { try §writeFile("a", b, true); }
+--- `writeFile` uses `fs.write`, which `f` does not declare
+=== ok writeFile com outro significado
+function writeFile(): void { }
+=== T0501 writeFile sem try, com correção
+import { writeFile } from "std/fs";
+function f(b: ref u8[]): void { §writeFile("a", b, true); }
+--- `writeFile` can throw `FileFailed`, so the call needs `try`
+=== T0502 erro de writeFile, com correção
+import { FileFailed, writeFile } from "std/fs";
+export function f(b: ref u8[]): void throws OutOfMemory uses fs.write { try §writeFile("a", b, true); }
+--- `writeFile` can throw `FileFailed`, which `f` does not declare
+=== ok capturar WriteFailed e RunFailed
+import { writeFile } from "std/fs";
+function f(b: ref readonly u8[]): void {
+  try { try writeFile("a", b, false); try runProgram(b); }
+  catch (e) { switch (e.kind) { case "RunFailed": case "FileFailed": return; } }
+}
+=== T0504 falta RunFailed
+import { writeFile } from "std/fs";
+function f(b: ref readonly u8[]): void {
+  try { try writeFile("a", b, false); try runProgram(b); }
+  catch (e) { §switch (e.kind) { case "FileFailed": return; } }
+}
+--- this `switch` needs a `case` for `RunFailed`
+=== T0305 argumento a menos
+import { writeFile } from "std/fs";
+function f(b: ref u8[]): void throws WriteFailed { try §writeFile("a", b); }
+--- `writeFile` takes 3 arguments, found 2
+=== T0302 executável não é boolean
+import { writeFile } from "std/fs";
+function f(b: ref u8[]): void throws WriteFailed { try writeFile("a", b, §b[0]); }
+--- found `u8`, expected `boolean`: nothing converts by itself, so compare it, as in `x !== 0`
+=== T0302 ler em um ref readonly
+import { readFile } from "std/fs";
+function f(b: ref readonly u8[]): void throws ReadFailed { try readFile("a", §b); }
+--- found `ref readonly u8[]`, expected `ref u8[]`
+=== T0415 caminho e destino iguais
+import { FileFailed, readFile } from "std/fs";
+function f(b: ref u8[]): void throws FileFailed { try readFile(b, ref §b); }
+--- `readFile` receives `b` by `ref readonly`, so no other argument can change or consume it
+=== T0102 classe com campos
+class Account §{ balance: u64; }
+function f(ref a: Account): void { }
+--- Types has no classes: write `interface Account { balance: u64; }` and functions like `function change(ref account: Account): void`
+=== T0102 classe sem campos
+class Bare §{ }
+--- Types has no classes: write `interface Bare { ... }` and functions like `function change(ref bare: Bare): void`
+=== T0102 herança
+interface Vehicle { speed: u32; }
+class Car extends §Vehicle { }
+--- Types has no inheritance: write an `interface`, or a union of the cases
+=== T0302 a main devolve o código por uma função
+function run(): 0 | 1 { return 0; }
+export function main(): 0 | 1 { return §run(); }
+--- expected one of the exit codes that `main` declares, written here as a number: for one of two, write `return ok ? 0 : 1;`
+=== ok a main escolhe entre dois códigos
+function run(): boolean { return true; }
+export function main(): 0 | 1 { return run() ? 0 : 1; }
+=== ok a main escolhe entre três códigos
+export function main(): 0 | 1 | 2 { const ok = true; const late = false; return ok ? (late ? 2 : 0) : 1; }
+=== T0102 palavra que não pode ser nome, em um parâmetro
+function f(§string: u32): void { }
+--- `string` is a reserved word, so it cannot be a name
+=== T0102 number como tipo, com sugestão e depois T0302
+function f(): u32 { const total: §number = 1; return total; }
+--- there is no type `number`: write `f64`, or `u32` or `usize` to count
+=== T0102 number como nome de tipo
+type §number = f64;
+--- there is no type `number`: write `f64`, or `u32` or `usize` to count
+=== T0102 number como nome de interface
+interface §number { x: f64; }
+--- there is no type `number`: write `f64`, or `u32` or `usize` to count
+=== ok number como nome de outras coisas
+interface Line { number: u32; }
+function twice(number: u32): u32 { const line: Line = { number }; return line.number + number; }
+=== ok entries e readText como nomes do programa
+function readText(entries: u32[]): usize { let n: usize = 0; for (const [i, x] of entries.entries()) { n += i + usize(x); } return n; }
+=== T0305 cópia com slice(0), com correção
+function f(a: u32[]): u32[] { return a.§slice(0); }
+--- for a new array with the same elements, write `[...a]`
+=== ok slice(0) de um texto e slice com fim
+function f(s: string, a: u32[]): u32[] { const t: string = s.slice(0); return a.slice(0, t.length); }
+=== T0508 wrap modular dentro de checked
+class E extends Error {}
+function f(a: u32, b: u32): u32 throws Overflow { return try checked(§wrap<u32>(a + b) + 1); }
+--- this `wrap` drops the high bits, so `checked` cannot see it overflow: compute it outside
+=== ok wrap modular em uma função literal dentro de checked
+function g(f: () => u32): u32 { return f(); }
+function f(a: u32, b: u32): u32 throws Overflow { return try checked(g(() => wrap<u32>(a + b)) + 1); }
+=== ok wrap que só converte dentro de checked
+function f(a: u64, b: u32): u32 throws Overflow { return try checked(wrap<u32>(a) + b); }
+=== T0102 for sem atualização, com o nome já usado no bloco
+function f(n: u32): u32 { const i: u32 = 3; for (let i: u32 = 0; i < n;§) { i++; } return i; }
+--- this `for` has no update: write `while (i < n)`, with another name for `i`, which this block already declares
+=== T0102 for sem atualização, com o nome declarado depois
+function f(n: u32): u32 { for (let i: u32 = 0; i < n;§) { i++; } const i: u32 = 3; return i; }
+--- this `for` has no update: write `while (i < n)`, with another name for `i`, which this block already declares
+=== T0102 for sem atualização, com o nome em um bloco de dentro, com correção
+function f(n: u32): u32 { { const i: u32 = 1; if (i > n) { return i; } } for (let i: u32 = 0; i < n;§) { i++; } return 0; }
+--- this `for` has no update: write `while (i < n)`
+=== ok writeOutput com um texto que mudou de função
+function f(): void uses io.err, io.out { writeError("a"); write("b"); }

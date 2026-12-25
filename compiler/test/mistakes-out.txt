@@ -1,0 +1,225 @@
+# Uma forma que saiu na 0.3.0 em cada programa (seção 16 de docs/types-3.md), no formato de mistakes.txt. O que as
+# correções deixam é, letra por letra, o programa certo.
+=== T0311 fix forEach
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2];
+  ‹a.§forEach((x) => {¦for (const x of a) {›
+    print(x);
+  }‹);¦›
+}
+--- 1,2
+=== T0311 fix forEach com o índice, tipos escritos e uma expressão
+export function main(): void uses io.out {
+  const a: u32[] = [3, 4];
+  ‹a.§forEach((x: u32, i: usize): void => print(`${i} ${x}`));¦for (const [i, x] of a.entries()) { print(`${i} ${x}`); }› // o índice
+}
+--- 0 3,1 4
+=== T0311 fix forEach de uma cadeia, em um if sem chaves
+export function main(): void uses io.out {
+  const a: u32[] = [3, 4];
+  if (a.length > 1) ‹a.map((x) => x + 1).§forEach((x) => { print(x); });¦for (const x of a.map((x) => x + 1)) { print(x); }›
+}
+--- 4,5
+=== T0311 fix forEach de uma função que lança: o try de fora some
+class Bad extends Error {}
+function half(x: u32): u32 throws Bad { if (x % 2 === 1) { throw new Bad(); } return x / 2; }
+export function main(): void uses io.out {
+  const a: u32[] = [2, 3];
+  try {
+    ‹try a.§forEach((x) => print(try half(x)));¦for (const x of a) { print(try half(x)); }›
+  } catch (e) { switch (e.kind) { case "Bad": print("ímpar"); break; } }
+}
+--- 1,ímpar
+=== T0311 review forEach com return
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2, 3];
+  ‹a.§forEach((x) => {¦for (const x of a) {›
+    if (x === 2) { ‹return¦continue›; }
+    print(x);
+  }‹);¦›
+}
+--- 1,3
+=== T0311 fix forEach com o return de outra função
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2];
+  ‹a.§forEach((x) => {¦for (const x of a) {›
+    const twice = (y: u32) => { return y * 2; };
+    print(twice(x));
+  }‹);¦›
+}
+--- 2,4
+=== T0311 none forEach com return em um laço de dentro
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2];
+  ‹a.§forEach((x) => {¦for (const x of a) {›
+    while (x > 0) { print(x); ‹return¦break›; }
+  }‹);¦›
+}
+--- 1,2
+=== T0311 none forEach com ?.
+function some(yes: boolean): u32[] | null { return yes ? [1, 2] : null; }
+export function main(): void uses io.out {
+  const a = some(true);
+  ‹a?.§forEach((x) => print(x));¦for (const x of a ?? []) { print(x); }›
+}
+--- 1,2
+=== T0311 none forEach com o nome de uma função
+function show(x: u32): void uses io.out { print(x); }
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2];
+  ‹a.§forEach(show);¦for (const x of a) { show(x); }›
+}
+--- 1,2
+=== T0311 none forEach que é o corpo de outra função
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2];
+  const all = () => ‹a.§forEach((x) => print(x))¦{ for (const x of a) { print(x); } }›;
+  all();
+}
+--- 1,2
+=== T0305 fix slice(0)
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2];
+  const b = ‹a.§slice(0)¦[...a]›;
+  b.push(3);
+  print(`${a.length} ${b.length}`);
+}
+--- 2 3
+=== T0305 fix slice(0) no meio de uma cadeia
+interface P { list: u32[]; }
+export function main(): void uses io.out {
+  const p: P = { list: [2, 1] };
+  print(‹p.list.§slice(0)¦[...p.list]›.map((x) => `${x}`).join("-"));
+}
+--- 2-1
+=== T0305 none slice(0) com ?.
+function some(yes: boolean): u32[] | null { return yes ? [1, 2] : null; }
+export function main(): void uses io.out {
+  const a = some(true);
+  const b = ‹a?.§slice(0)¦a === null ? null : [...a]›;
+  print(b?.length ?? 9);
+}
+--- 2
+=== T0102 fix for (;;)
+export function main(): void uses io.out {
+  let i: u32 = 0;
+  ‹for (;;§)¦while (true)› { i++; if (i > 2) { break; } }
+  print(i);
+}
+--- 3
+=== T0102 fix for só com a condição
+export function main(): void uses io.out {
+  let i: u32 = 0;
+  ‹for (; i < 5;§)¦while (i < 5)› { i += 2; }
+  print(i);
+}
+--- 6
+=== T0102 fix for sem atualização, com um valor antes
+export function main(): void uses io.out {
+  let i: u32 = 9;
+  ‹for (i = 0; i < 5;§)¦i = 0;
+  while (i < 5)› { i += 2; }
+  print(i);
+}
+--- 6
+=== T0102 review for que declara a variável e não a atualiza
+export function main(): void uses io.out {
+  ‹for (let i: u32 = 0; i < 5;§)¦let i: u32 = 0;
+  while (i < 5)› { i += 2; print(i); }
+}
+--- 2,4,6
+=== T0102 none for sem atualização como o corpo de um else sem chaves
+export function main(): void uses io.out {
+  let i: u32 = 9;
+  if (i < 9) { print("menor"); }
+  else ‹for (i = 0; i < 5;§) { i += 2; }¦{ i = 0; while (i < 5) { i += 2; } }›
+  print(i);
+}
+--- 6
+=== T0102 fix for só com a condição como o corpo de um else sem chaves
+export function main(): void uses io.out {
+  let i: u32 = 1;
+  if (i > 9) { print("maior"); }
+  else ‹for (; i < 5;§)¦while (i < 5)› { i += 2; }
+  print(i);
+}
+--- 5
+=== T0102 none for sem atualização, com a variável em uma função
+export function main(): void uses io.out {
+  const all: (() => u32)[] = [];
+  ‹for (let i: u32 = 0; i < 2;§) { all.push(() => i); i++; }¦for (let i: u32 = 1; i <= 2; i++) { all.push(() => i); }›
+  print(all.map((f) => `${f()}`).join(" "));
+}
+--- 1 2
+=== T0302 fix writeOutput de um texto
+export function main(): void uses io.out {
+  const name = "ana";
+  ‹writeOutput(§¦write(›`${name}\n`);
+}
+--- ana
+=== T0102 review number como tipo
+export function main(): void uses io.out {
+  const x: ‹§number¦f64› = 2.5;
+  print(x);
+}
+--- 2.5
+=== T0102 review number como conversão
+export function main(): void uses io.out {
+  const n: u32 = 5;
+  print(‹§number¦f64›(n) / 2);
+}
+--- 2.5
+=== T0102 none um tipo com o nome number
+type ‹§number¦Count› = u32;
+export function main(): void uses io.out { const n: ‹u32¦Count› = 3; print(n); }
+--- 3
+=== T0102 none uma interface com o nome number
+interface ‹§number¦Count› { n: u32; }
+export function main(): void uses io.out { print("a"); }
+--- a
+=== T0201 review readText sem import
+‹¦import { readText } from "std/fs";
+›export function main(): void uses io.out, fs.read {
+  try { print(try §readText("nada")); } catch (e) { switch (e.kind) { case "FileFailed": print(e.reason); break; } }
+}
+--- notFound
+=== T0201 review uma função de arquivo entregue sem import
+‹¦import { readText } from "std/fs";
+›export function main(): void uses io.out, fs.read {
+  try { print((try ["nada"].map(§readText)).length); } catch (e) { switch (e.kind) { case "FileFailed": print(e.path); break; } }
+}
+--- nada
+=== T0508 none wrap com uma conta dentro de checked
+function low(a: u32, b: u32): u8 { return wrap<u8>(a * b); }
+export function main(): void uses io.out {
+  const n: u32 = 300;
+  ‹try { print(try checked(§wrap<u8>(n * 3) + 1)); } catch (e) { switch (e.kind) { case "Overflow": break; } }¦print(low(n, 3) + 1);›
+}
+--- 133
+=== T0102 fix união de textos no tipo de um campo
+‹interface Lamp { kind: "on" §| "off"; }¦type Kind = "on" | "off";
+interface Lamp { kind: Kind; }›
+export function main(): void uses io.out { const a: Lamp = { kind: "on" }; print(a.kind); }
+--- on
+=== T0102 none união de textos no resultado de uma função
+‹¦type Side = "left" | "right";
+›function side(n: u32): ‹§"left" | "right"¦Side› { return n > 1 ? "left" : "right"; }
+export function main(): void uses io.out { print(side(1)); }
+--- right
+=== T0302 none main devolve o que outra função devolveu
+function run(): boolean { return true; }
+export function main(): 0 | 1 { return ‹§run()¦run() ? 0 : 1›; }
+--- 
+=== T0102 fix união de textos em um campo, com o nome Kind já usado
+type Kind = "a" | "b";
+‹interface Lamp { size: u8; kind: "on" §| "off"; }¦type LampKind = "on" | "off";
+interface Lamp { size: u8; kind: LampKind; }›
+export function main(): void uses io.out { const a: Lamp = { size: 1, kind: "on" }; const b: Kind = "a"; print(`${a.kind} ${b}`); }
+--- on a
+=== T0102 none união de textos em um campo, sem um nome livre
+type Kind = "a" | "b";
+type LampKind = "c" | "d";
+‹¦type State = "on" | "off";
+›interface Lamp { kind: ‹"on" §| "off"¦State›; }
+export function main(): void uses io.out { const a: Lamp = { kind: "on" }; const b: Kind = "a"; const c: LampKind = "c"; print(`${a.kind} ${b} ${c}`); }
+--- on a c

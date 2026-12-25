@@ -1,4 +1,4 @@
-// Programas com um engano cada, de mistakes.txt e mistakes-std.txt. O programa certo compila e escreve o esperado. O
+// Programas com um engano cada, de mistakes.txt, mistakes-std.txt e mistakes-out.txt. O programa certo compila e escreve o esperado. O
 // errado tem exatamente um erro, no lugar marcado. Se há correção ou sugestão, aplicá-la, e as que o
 // compilador pedir em seguida, até duas, faz o programa escrever o mesmo que o certo.
 // Uso: node compiler/test/mistakes.ts [--wine] [--right], para conferir só os programas certos
@@ -16,13 +16,14 @@ const fail = (title: string, message: string) => {
 };
 const counts: Record<string, number> = { fix: 0, review: 0, none: 0 };
 const codes = new Map<string, number>();
-const cases = ["mistakes.txt", "mistakes-std.txt"].flatMap((name) => readFileSync(join(import.meta.dirname, name), "utf8").split(/^=== /m).slice(1));
-for (const [number, text] of cases.entries()) {
+const cases = ["mistakes.txt", "mistakes-std.txt", "mistakes-out.txt"].flatMap((name) =>
+  readFileSync(join(import.meta.dirname, name), "utf8").split(/^=== /m).slice(1).map((text) => ({ text, isExact: name === "mistakes-out.txt" })));
+for (const [number, { text, isExact }] of cases.entries()) {
   const [, title, body, output] = text.match(/^(.*)\n([^]*?)^--- ([^]*)$/m)!;
   const [code, kind] = title!.split(" ") as [string, string];
   counts[kind]!++;
   codes.set(code, (codes.get(code) ?? 0) + 1);
-  const expected = output!.trimEnd().split(",").join("\n") + "\n";
+  const expected = output!.trim() === "" ? "" : output!.trimEnd().split(",").join("\n") + "\n";
   const parts = body!.startsWith("//// ") ? body!.split(/^\/\/\/\/ /m).slice(1) : [`main.ty\n${body}`];
   const files = (side: 1 | 2) => new Map(parts.map((part) => {
     const end = part.indexOf("\n");
@@ -56,6 +57,10 @@ for (const [number, text] of cases.entries()) {
     if (round > 0 && reports.length === 0) {
       const fixed = launch(["run", "main.ty"], at);
       if (fixed.exit !== 0 || fixed.stdout !== expected) fail(title!, `depois da correção: código ${fixed.exit ?? fixed.failure} ${fixed.stderr}${fixed.stdout}`);
+      for (const [path, content] of isExact ? files(2) : []) {
+        const now = readFileSync(join(at, path), "utf8");
+        if (now !== content.replaceAll("§", "")) fail(title!, `ficou assim:\n${now}`);
+      }
       break;
     }
     if (round === 0) {

@@ -145,7 +145,7 @@ function #textFloat(x: f64): string {
 // something was lost.
 function #roundToOdd(high: u64, low: u64, value: u64): u64 {
   const carry = #multiplyHigh(low, value);
-  const middle = #add(#multiply(high, value), carry);
+  const middle = wrap<u64>(high * value + carry);
   const top = #multiplyHigh(high, value) + (middle < carry ? 1 : 0);
   return middle > 1 ? top | 1 : top;
 }
@@ -184,7 +184,7 @@ function #toFixed(x: f64, count: usize): string {
     for (let i: usize = 0; i < count; i++) {
       power *= 10;
     }
-    const low = #multiply(c, power);
+    const low = wrap<u64>(c * power);
     const high = #multiplyHigh(c, power);
     const shift = u64(-q);
     let whole: u64 = 0;
@@ -338,14 +338,14 @@ function #nearest(value: u64, exponent: i64): u64 | null {
   if (rest === half || rest + 1 === half) {
     // The exact product scaled * P is high:middle:low, and the real value is above
     // that product minus scaled, and not above the product.
-    const partial: u64 = #multiply(scaled, power);
+    const partial: u64 = wrap<u64>(scaled * power);
     const next: u64 = #power(index + 1);
-    const middle: u64 = #add(partial, #multiplyHigh(scaled, next));
+    const middle: u64 = wrap<u64>(partial + #multiplyHigh(scaled, next));
     if (middle < partial) {
       high = high + 1;
     }
     if (middle === 0 && (high & (half * 2 - 1)) === half) {
-      const low: u64 = #multiply(scaled, next);
+      const low: u64 = wrap<u64>(scaled * next);
       if (low < scaled) {
         // From 0 to 55 the product is exact. From -4 to -1 the real value is a multiple
         // of 1 / 2500 of a unit, so one this close to the midpoint is on it. Below -4
@@ -446,7 +446,7 @@ function #compareHalf(digits: readonly u64[], scale: i64, bits: u64): i64 {
   const q: i64 = (biased === 0 ? -1074 : biased - 1075) - 1;
   let half = #bigNumber(c * 2 + 1);
   #bigScale(ref half, usize(-scale));
-  let big = digits.slice(0);
+  let big = [...digits];
   if (q > 0) {
     half = #bigShift(half, u64(q));
   } else {

@@ -127,7 +127,7 @@ import {
   W_FREE,
   W_INPUT_TOO_LONG,
   W_MAIN,
-  W_NUMBER,
+  W_STRING,
   W_PRINT,
   W_READ_ARGUMENTS,
   W_READ_FILE,
@@ -526,9 +526,6 @@ function hostParts(i: u64): u64 {
   const name: u64 = W_READ_ARGUMENTS + i;
   if (name === W_READ_ARGUMENTS) {
     return 1 << PART_HOST | 1 << PART_ARGS | 1 << PART_MEMORY;
-  }
-  if (name === W_READ_FILE || name === W_WRITE_FILE) {
-    return 1 << PART_HOST | 1 << PART_FILES;
   }
   if (name === W_RUN_PROGRAM) {
     return 1 << PART_HOST | 1 << PART_FILES | 1 << PART_RUN | 1 << PART_MEMORY;
@@ -1904,7 +1901,9 @@ export function generateExpression(ref m: Compiler, c: ref u8[], ref n: Node): v
       const temp: u64 = m.tempsUsed;
       operandTemp(ref m, temp);
     }
+    m.wraps = n.mark === 1;
     try apply(ref m, ref c, operator, type, at);
+    m.wraps = false;
   } else if (kind === E_CALL) {
     try generateCall(ref m, ref c, ref n);
   } else if (kind === E_TRY) {
@@ -2016,6 +2015,7 @@ function generateUnary(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
   const operand = n.first!;
   const type: u64 = n.type;
   try generateExpression(ref m, ref c, ref operand);
+  m.wraps = n.mark === 1;
   if (n.op === OP_INV) {
     emit3(ref m, ref c, 0x48, 0xf7, 0xd0); // not rax
     normalize(ref m, ref c, type);
@@ -2027,6 +2027,7 @@ function generateUnary(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
     const at: u64 = n.at;
     try negateRax(ref m, ref c, type, at);
   }
+  m.wraps = false;
 }
 
 export function negateRax(ref m: Compiler, c: ref u8[], type: u64, at: u64): void throws Limit {
@@ -2118,6 +2119,10 @@ function checkOverflow(
   condition: u64,
   at: u64,
 ): void throws Limit {
+  if (m.wraps) {
+    normalize(ref m, ref c, type);
+    return;
+  }
   if (sizeShift(type) >= 2) {
     try defectIf(ref m, ref c, condition, DEFECT_OVERFLOW, at);
     if (type === TY_I32) {
@@ -2463,7 +2468,7 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
     return; // the same object
   }
   const from: u64 = argument.type;
-  if (name <= W_NUMBER) {
+  if (name <= W_STRING) {
     const at: u64 = n.at;
     try convert(ref m, ref c, from, name, at);
   } else if (name === W_FREE) {

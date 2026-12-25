@@ -1,5 +1,5 @@
 // Usado por json.ts: lê e escreve textos JSON e diz o que obteve.
-import { openRead } from "std/fs";
+import { openRead, readText } from "std/fs";
 import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
 
 type Level = "low" | "middle \"é\"" | "high";
@@ -238,7 +238,7 @@ export function main(): void uses io.out, os.args, fs.read {
       }
     } catch (e) {
       switch (e.kind) {
-        case "ReadFailed":
+        case "FileFailed":
           print("not read");
           break;
       }

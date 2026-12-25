@@ -86,7 +86,13 @@ import {
   tokenAt,
 } from "./memory.ty";
 import { isBroken, isUnsure, keepRejection, spreadFailure } from "./recover.ty";
-import { mendThrows, mendTried, mendTry, mendUses } from "./repair.ty";
+import {
+  mendOldFile,
+  mendThrows,
+  mendTried,
+  mendTry,
+  mendUses,
+} from "./repair.ty";
 import { checkSameHere } from "./same.ty";
 import {
   Compiler,
@@ -775,6 +781,9 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
       if ((left & error) === 0) {
         const repeated: boolean = (errors.errors & error) !== 0;
         m.silent = !repeated && (m.func!.failed || m.func!.unsure);
+        if (!repeated) {
+          mendOldFile(ref m, label.at, n.second);
+        }
         describe(
           ref m,
           505,

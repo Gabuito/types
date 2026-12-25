@@ -640,7 +640,7 @@ export function typeOfValue(ref m: Compiler, ref f: Func): u64 throws Limit {
 
 // The predefined functions that can be values.
 export function valueNamed(name: u64): u64 {
-  return name === W_READ_ALL || name === W_READ_LINE || name === W_READ_TEXT
+  return name === W_READ_ALL || name === W_READ_LINE
     ? name - W_READ_ALL + L_READ_ALL
     : name === W_ARGS ? L_ARGS
     : 0;

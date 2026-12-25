@@ -82,7 +82,7 @@ const ROUNDS: readonly u32[] = [
 
 // The first digits of the SHA-256 of a text, in hexadecimal.
 export function digestOf(text: string, digits: usize): string {
-  const state = START.slice(0);
+  const state = [...START];
   const words = new Array<u32>(64).fill(0);
   let at: usize = 0;
   for (; at + 64 <= text.length; at += 64) {
@@ -119,7 +119,7 @@ function addBlock(ref state: u32[], ref words: u32[], text: string, from: usize)
     const large = turned(y, 17) ^ turned(y, 19) ^ y >> 10;
     words[i] = wrap<u32>(u64(words[i - 16]) + u64(small) + u64(words[i - 7]) + u64(large));
   }
-  const now = state.slice(0);
+  const now = [...state];
   for (let i: usize = 0; i < 64; i++) {
     const a = now[0];
     const e = now[4];

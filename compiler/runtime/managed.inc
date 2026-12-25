@@ -28,9 +28,7 @@ managed:
         ENTRY   text_of
         ENTRY   text_signed
         ENTRY   text_unsigned
-        ENTRY   multiply_low
         ENTRY   multiply_high
-        ENTRY   add_wrap
         ENTRY   from_bits
         ENTRY   power
         ENTRY   index_number

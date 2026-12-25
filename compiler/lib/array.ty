@@ -63,6 +63,7 @@ function #every<T extends Nullable, E extends Error, F extends Effect>(list: rea
   return true;
 }
 
+// Only for the messages: a program with forEach is refused, and what is inside of its function is checked too.
 function #forEach<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => void throws E uses F): void
   throws E uses F {
   for (let i: usize = 0; i < list.length; i++) {
@@ -83,7 +84,7 @@ function #reduce<T extends Nullable, A extends Nullable, E extends Error, F exte
 // still in one of the runs.
 function #sortBy<T extends Nullable, N extends Numeric, E extends Error, F extends Effect>(ref list: T[], f: (a: T, b: T) => N throws E uses F): T[]
   throws E uses F {
-  let from = list.slice(0);
+  let from = [...list];
   const length = from.length;
   const run: usize = 6;
   for (let start: usize = 0; start < length; start += run) {
@@ -98,7 +99,7 @@ function #sortBy<T extends Nullable, N extends Numeric, E extends Error, F exten
       from[j] = x;
     }
   }
-  let to = length > run ? from.slice(0) : from;
+  let to = length > run ? [...from] : from;
   for (let width = run; width < length; width *= 2) {
     for (let start: usize = 0; start < length; start += width * 2) {
       const middle = Math.min(start + width, length);

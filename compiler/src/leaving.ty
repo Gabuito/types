@@ -1,0 +1,358 @@
+import {
+  E_INT,
+  E_LAMBDA,
+  KW_CONST,
+  KW_ELSE,
+  KW_FOR,
+  KW_LET,
+  KW_RETURN,
+  KW_TRY,
+  KW_WHILE,
+  K_END,
+  K_NAME,
+  P_ARROW,
+  P_CHAIN,
+  P_COLON,
+  P_LBRACE,
+  P_LPAREN,
+  P_RBRACE,
+  P_RPAREN,
+  P_SEMICOLON,
+  REPAIR_MEND,
+  TY_F64,
+} from "./defs.ty";
+import { firstToken } from "./check.ty";
+import { describe, tokenAt } from "./memory.ty";
+import { columnOf, lineOf } from "./modules.ty";
+import { keepRejection, isPastBreak } from "./recover.ty";
+import {
+  Piece,
+  firstBefore,
+  isChained,
+  lastBefore,
+  lastOfValue,
+  piece,
+  written,
+  writtenUntil,
+} from "./repair.ty";
+import { Compiler, Func, Node, calleeOf } from "./shapes.ty";
+import { closing } from "./types.ty";
+
+// ================================================================ forms that left the language
+// Each one said what another form says. They are still read and checked, so that all the errors of
+// the program are told at once, but each use is an error, with the other form as its correction.
+
+// What a message shows of the program: %1w is the text of these tokens, and %3n, a name.
+interface Shown {
+  readonly first: u64;
+  readonly last: u64;
+  readonly name: u64;
+}
+
+// Tells the error at this token, once, even if this part is read or checked again. The correction,
+// if there are pieces, goes in place of the tokens from the first to the last.
+function tell(
+  ref m: Compiler,
+  code: u64,
+  token: u64,
+  text: string,
+  first: u64,
+  last: u64,
+  pieces: Piece[],
+  review: boolean,
+  shown: Shown | null,
+): void {
+  const at: u64 = m.tokens[token].at;
+  if (m.told.has(at)) {
+    return;
+  }
+  m.told.add(at);
+  if (pieces.length > 0) {
+    m.repair = REPAIR_MEND;
+    m.repairAt = m.tokens[first].at;
+    m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
+    m.mend = { pieces, after: 0, near: null, wanted: "", review, called: 0, note: "", made: [] };
+  }
+  if (shown === null) {
+    describe(ref m, code, at, text, 0, 0, 0);
+  } else {
+    const from: u64 = m.tokens[shown.first].pos;
+    describe(
+      ref m,
+      code,
+      at,
+      text,
+      from,
+      m.tokens[shown.last].pos + m.tokens[shown.last].len - from,
+      shown.name,
+    );
+  }
+  m.silent = isPastBreak(m);
+  keepRejection(ref m);
+}
+
+export const NO_NUMBER: string =
+  "there is no type `number`: write `f64`, or `u32` or `usize` to count";
+
+// The token is number, as a type or as a conversion. Nobody knows what it is for: who has just
+// written `let count: number = 0` almost always wants an integer.
+export function tellNumber(ref m: Compiler, token: u64): void {
+  tell(ref m, 102, token, NO_NUMBER, token, token, [piece("", TY_F64)], true, null);
+}
+
+// ---------------------------------------------------------------- for without an update
+
+// The for at this token has no update. Middle is its first ;, and close, its ). The current token is
+// the one after its body.
+export function tellLoop(ref m: Compiler, start: u64, middle: u64, close: u64): void {
+  const first: u64 = start + 2;
+  const before: u64 = m.tokens[start - 1].kind;
+  const isAlone: boolean = before === P_RPAREN || before === KW_ELSE; // the body of an if without a block
+  const endless: boolean = middle + 2 === close; // no condition
+  const declares: boolean = m.tokens[first].kind === KW_LET || m.tokens[first].kind === KW_CONST;
+  const isTaken: boolean = declares && !isAlone && isInBlock(m, m.tokens[first + 1].value, start);
+  const isShort: boolean =
+    !endless
+    && lineOf(m.tokens[middle + 1].at) === lineOf(m.tokens[close - 2].at)
+    && m.tokens[close - 2].pos - m.tokens[middle + 1].pos < 60;
+  const pieces: Piece[] = [];
+  if (first !== middle) {
+    if (!isAlone && !isTaken && !(declares && isKept(m, m.tokens[first + 1].value, middle))) {
+      pieces.push(written(first, middle));
+      pieces.push(piece(between(m, start), 0));
+    }
+  }
+  if (first === middle || pieces.length > 0) {
+    pieces.push(piece("while (", 0));
+    pieces.push(endless ? piece("true", 0) : written(middle + 1, close - 2));
+    pieces.push(piece(")", 0));
+  }
+  tell(
+    ref m,
+    102,
+    close,
+    `this \`for\` has no update: write \`while (${endless ? "true" : isShort ? "%1w" : "condition"})\`${isTaken ? ", with another name for %3n, which this block already declares" : ""}`,
+    start,
+    close,
+    pieces,
+    declares,
+    { first: middle + 1, last: close - 2, name: declares ? m.tokens[first + 1].value : 0 },
+  );
+}
+
+// What goes between a new statement and the one at this token: a new line, if it is the first of its
+// own.
+function between(m: Compiler, token: u64): string {
+  const at: u64 = m.tokens[token].at;
+  return lineOf(m.tokens[token - 1].at) === lineOf(at)
+    ? " "
+    : `\n${" ".repeat(usize(columnOf(at)) - 1)}`;
+}
+
+// The block of the statement at this token has a let or const with this name, before or after it.
+function isInBlock(m: Compiler, name: u64, start: u64): boolean {
+  let depth: u64 = 0;
+  for (let token: u64 = start - 1; token > 0; token--) {
+    const kind: u64 = m.tokens[token].kind;
+    if (kind === P_RBRACE || kind === P_RPAREN) {
+      depth++;
+    } else if (kind === P_LBRACE || kind === P_LPAREN) {
+      if (depth === 0) {
+        break;
+      }
+      depth--;
+    } else if (depth === 0 && declaresAt(m, token, name)) {
+      return true;
+    }
+  }
+  let token: u64 = m.token;
+  while (m.tokens[token].kind !== P_RBRACE && m.tokens[token].kind !== K_END) {
+    if (declaresAt(m, token, name)) {
+      return true;
+    }
+    const isOpen: boolean = m.tokens[token].kind === P_LBRACE || m.tokens[token].kind === P_LPAREN;
+    const next: u64 = isOpen ? closing(m, token) : token + 1;
+    if (next <= token) { // it never closes
+      break;
+    }
+    token = next;
+  }
+  return false;
+}
+
+function declaresAt(m: Compiler, token: u64, name: u64): boolean {
+  const kind: u64 = m.tokens[token].kind;
+  return (kind === KW_LET || kind === KW_CONST) && m.tokens[token + 1].value === name;
+}
+
+// The name is in the body of a function written after this token and before the current one. In a
+// for, each step has its own variable.
+function isKept(m: Compiler, name: u64, from: u64): boolean {
+  let end: u64 = from; // of the functions so far
+  for (let token: u64 = from; token < m.token; token++) {
+    if (m.tokens[token].kind === P_ARROW) {
+      const body: u64 = token + 1;
+      const last: u64 = m.tokens[body].kind === P_LBRACE
+        ? closing(m, body)
+        : lastBefore(m, body) + 1;
+      end = last <= 1 ? m.token : Math.max(end, last);
+    } else if (token < end && m.tokens[token].kind === K_NAME && m.tokens[token].value === name) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- methods of arrays
+
+// The first token of what comes before the dot of a method.
+function firstOfObject(m: Compiler, n: Node, dot: u64): u64 {
+  return firstBefore(m, tokenAt(m, firstToken(m, n.first)!.at), dot);
+}
+
+// a.slice(0), a copy.
+export function tellSlice(ref m: Compiler, n: Node): void {
+  const argument = n.second;
+  if (argument === null || argument.next !== null) {
+    return;
+  }
+  const value = argument.first!;
+  if (value.kind !== E_INT || value.value !== 0) {
+    return;
+  }
+  const dot: u64 = tokenAt(m, n.at) - 1;
+  const last: u64 = closing(m, dot + 2) - 1;
+  const first: u64 = firstOfObject(m, n, dot);
+  const chained: boolean = m.tokens[dot].kind === P_CHAIN || isChained(m, first, dot - 1);
+  tell(
+    ref m,
+    305,
+    dot + 1,
+    chained
+      ? "for a new array with the same elements, write `a === null ? null : [...a]`"
+      : "for a new array with the same elements, write `[...a]`",
+    first,
+    last,
+    chained ? [] : [piece("[...", 0), written(first, dot - 1), piece("]", 0)],
+    false,
+    null,
+  );
+}
+
+// a.forEach(f)
+export function tellForEach(ref m: Compiler, n: Node): void {
+  const token: u64 = tokenAt(m, n.at);
+  const value = n.second === null ? null : n.second!.first;
+  const f = value !== null && value.kind === E_LAMBDA ? calleeOf(value) : null;
+  const object: u64 = firstOfObject(m, n, token - 1);
+  const isTried: boolean = m.tokens[object - 1].kind === KW_TRY;
+  const first: u64 = isTried ? object - 1 : object;
+  const before: u64 = m.tokens[first - 1].kind;
+  const end: u64 = closing(m, token + 1); // the ;
+  const whole: boolean =
+    m.tokens[end].kind === P_SEMICOLON
+    && m.tokens[token - 1].kind !== P_CHAIN
+    && !isChained(m, object, token - 2)
+    && (
+      before === P_SEMICOLON
+      || before === P_LBRACE
+      || before === P_RBRACE
+      || before === P_RPAREN
+      || before === P_COLON
+      || before === KW_ELSE
+    );
+  let pieces: Piece[] = [];
+  let returns: boolean = false;
+  if (whole && f !== null && f.count > 0 && !f.params!.marked) {
+    const body = bodyOf(ref m, f);
+    returns = !f.short && body.length > 1;
+    if (body.length > 0) {
+      const one = piece("", f.params!.name);
+      const start: Piece[] = f.count === 1
+        ? [piece("for (const ", 0), one, piece(" of ", 0), written(object, token - 2)]
+        : [
+          piece("for (const [", 0),
+          piece("", f.params!.next!.name),
+          piece(", ", 0),
+          one,
+          piece("] of ", 0),
+          written(object, token - 2),
+          piece(".entries()", 0),
+        ];
+      pieces = [...start, piece(") ", 0), ...body];
+    }
+  }
+  tell(
+    ref m,
+    311,
+    token,
+    f !== null && f.count > 1
+      ? "arrays have no `forEach`: write `for (const [i, x] of a.entries())`"
+      : "arrays have no `forEach`: write `for (const x of a)`",
+    first,
+    end,
+    pieces,
+    returns,
+    null,
+  );
+}
+
+// The body of the function, as that of a loop: in place of each return, a continue. Nothing, if it
+// cannot be one.
+function bodyOf(ref m: Compiler, f: Func): Piece[] {
+  let token: u64 = f.first;
+  while (m.tokens[token].kind !== P_ARROW) {
+    token = m.tokens[token].kind === P_LPAREN ? closing(m, token) : token + 1;
+  }
+  token++;
+  const last: u64 = f.last - 1;
+  if (f.short) {
+    const call: u64 = m.tokens[token].kind === KW_TRY ? token + 1 : token;
+    return m.tokens[last].kind === P_RPAREN
+      && m.tokens[call].kind === K_NAME
+      && lastOfValue(ref m, call) === last
+      ? [piece("{ ", 0), written(token, last), piece("; }", 0)]
+      : [];
+  }
+  const pieces: Piece[] = [];
+  let from: u64 = token; // of what no piece has
+  let inner: u64 = 0; // up to here, a loop inside the body
+  while (token <= last) {
+    const kind: u64 = m.tokens[token].kind;
+    if (kind === P_ARROW && m.tokens[token + 1].kind === P_LBRACE) { // it returns from another function
+      token = closing(m, token + 1);
+      continue;
+    }
+    if (kind === KW_FOR || kind === KW_WHILE) {
+      inner = Math.max(inner, closing(m, closing(m, token + 1)));
+    } else if (kind === KW_RETURN) {
+      if (token < inner || m.tokens[token + 1].kind !== P_SEMICOLON) {
+        return [];
+      }
+      pieces.push(writtenUntil(from, token));
+      pieces.push(piece("continue", 0));
+      from = token + 1;
+    }
+    token++;
+  }
+  pieces.push(written(from, last));
+  return pieces;
+}
+
+// ---------------------------------------------------------------- texts as bytes
+
+// The first argument of this call of writeOutput, which was checked, can be a text.
+export function tellOutput(ref m: Compiler, call: Node): void {
+  const token: u64 = tokenAt(m, call.at);
+  tell(
+    ref m,
+    302,
+    tokenAt(m, firstToken(m, call.first!.first)!.at),
+    "write a `string` with `write`",
+    token,
+    token,
+    [piece("write", 0)],
+    false,
+    null,
+  );
+}

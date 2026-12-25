@@ -754,3 +754,14 @@ export function main(): void uses io.out {
   const a: u32 = 8; // the first one
   print(a);
 }
+=== 0 duas uniões de textos em campos de mesmo nome
+//// main.ty
+interface Lamp { kind: "on" | "off"; }
+interface Car { kind: "big" | "small"; }
+export function main(): void uses io.out { const a: Lamp = { kind: "on" }; const b: Car = { kind: "big" }; print(a.kind); print(b.kind); }
+//// main.ty depois
+type Kind = "on" | "off";
+interface Lamp { kind: Kind; }
+type CarKind = "big" | "small";
+interface Car { kind: CarKind; }
+export function main(): void uses io.out { const a: Lamp = { kind: "on" }; const b: Car = { kind: "big" }; print(a.kind); print(b.kind); }

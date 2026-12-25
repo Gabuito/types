@@ -80,7 +80,7 @@ function §deep(n: u64): i32 {
   return i32(list[0] & 1);
 }
 export function main(): void uses io.out { print(deep(0)); }
-=== map, filter e forEach
+=== map, filter e reduce
 function §deep(n: u64): u64 {
   const list: u64[] = [3, 1, 2];
   return list.map(§(x) => x + deep(n + 1)).filter(§(x) => x > deep(n)).reduce(§(a, b) => a + b, 0);

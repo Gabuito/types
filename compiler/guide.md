@@ -69,8 +69,9 @@ export function main(): 0 | 1 uses io.in, io.out, io.err {
 }
 ```
 
-- `main` is exported, has no parameters (use `args()`), and returns `void` or a union of exit codes from 0 to 99. It cannot throw: catch everything.
-- `;` is required. Loops need braces; `if` and `else` do not.
+- `main` is exported, has no parameters (use `args()`), and returns `void` or a union of exit codes from 0 to 99, as in `return run() ? 0 : 1;`: no other function can return one. It cannot throw: catch everything.
+- `;` is required. Loops need braces; `if` and `else` do not. A `for` counts, `for (let i: usize = 0; i < n; i++)`, or goes `of` an array; every other loop is a `while`.
+- Reserved here, unlike in TypeScript: `own ref raw throws uses boolean string any readonly` and the types of numbers.
 - Order does not matter among declarations. Only constants, types, errors and functions exist at the top of a file: no global variables, no statements. A global constant has its type written and is a literal, or a `readonly` array of them:
 
 ```ts
@@ -86,7 +87,7 @@ export function main(): void uses io.out {
 
 ## Numbers
 
-`i8 i16 i32 i64 u8 u16 u32 u64 usize f64`; `number` is `f64`. **Nothing converts by itself**, and both sides of an operator have the same type. A literal takes the type that the place asks for.
+`i8 i16 i32 i64 u8 u16 u32 u64 usize f64`. There is no type `number`. **Nothing converts by itself**, and both sides of an operator have the same type. A literal takes the type that the place asks for.
 
 ```ts
 const count: u32 = 7;
@@ -105,6 +106,7 @@ print(wrap<u8>(n * 100)); // -> 176
 ```
 
 - A literal needs a type from its place: write `const x: u32 = 5;`, `let i: usize = 0;` and `print(u32(1))`. Lengths and indexes are `usize`.
+- `wrap<T>(...)` keeps the low bits, and `+ - *` inside of it do not overflow: `wrap<u64>(hash * 31)`.
 - Integer overflow, division by zero, a conversion that does not fit and an index out of range are **defects**: the process ends with code 101. No `catch` sees them. For numbers from outside, `checked` turns those of its own arithmetic into errors:
 
 ```ts
@@ -174,7 +176,7 @@ print(byLength.size); // -> 1
 ```
 
 - `[]` needs a type: `const a: u32[] = [];`. `new Array<T>(n)` exists only with `.fill(x)`. `a[a.length] = x` is a defect; use `push`.
-- Arrays: `push pop shift splice(i, n) slice reverse fill sort(f?) indexOf includes join` (of `string[]`) `map filter find findIndex some every forEach reduce(f, start)`. `sort()` puts numbers in order of value. `pop`, `shift`, `find` and `Map.get` give `T | null`; `indexOf` and `findIndex` give `usize | null`. There is no `concat`, `flat`, `unshift` or `lastIndexOf`: use `[...a, ...b]`.
+- Arrays: `push pop shift splice(i, n) slice reverse fill sort(f?) indexOf includes join` (of `string[]`) `map filter find findIndex some every reduce(f, start)`. To go through one, `for (const x of a)` or `for (const [i, x] of a.entries())`; `[...a]` is a copy. `sort()` puts numbers in order of value. `pop`, `shift`, `find` and `Map.get` give `T | null`; `indexOf` and `findIndex` give `usize | null`. There is no `concat`, `flat`, `unshift` or `lastIndexOf`: use `[...a, ...b]`.
 - In `sort`, never subtract unsigned numbers: use `compare(a, b)`, which gives -1, 0 or 1.
 - `Map`: `size get has set delete clear keys values`; `Set`: `size has add delete clear values`. The order is that of insertion. `keys()` and `values()` give arrays. A key is a number, a `boolean` or a `string`; for a pair, make a text or a number of it.
 - The total of `reduce` cannot be changed inside, so fill a `Map` or an array with a `for`.
@@ -294,7 +296,7 @@ An error is a class with `readonly` fields. The compiler knows which ones each f
 Text, arrays, objects and collections are collected by the runtime. Two kinds of value have one owner instead, and the compiler closes or frees them at the end of the block: `own T[]`, a block of numbers of fixed size from `alloc`, and open files.
 
 ```ts
-import { closeFile, createFile, FileWriter, openRead } from "std/fs";
+import { closeFile, createFile, FileWriter, openRead, writeText } from "std/fs";
 
 function writeLine(output: ref FileWriter, line: string): void {
   try output.write(`${line}\n`);
@@ -332,7 +334,6 @@ export function main(): void uses io.out, fs.read, fs.write {
       case "FileFailed":
         print(`${e.path}: ${e.reason}`);
         break;
-      case "WriteFailed":
       case "OutOfMemory":
         print(e.kind);
         break;
@@ -346,7 +347,7 @@ export function main(): void uses io.out, fs.read, fs.write {
 
 ## Built-in functions
 
-`print(x)` and `write(x)` take one number, `boolean` or `string`; `print` adds a line break. `writeError(text)` writes to the error output. `readAll()` gives the whole input, `readLine()` one line or null, `args()` the arguments without the name of the program, `readText(path)` and `writeText(path, text)` a whole file. They throw `ReadFailed` or `WriteFailed`, except `print`, `write`, `writeError` and `args`. Also `parse<T>(s)`, `compare(a, b)`, `textOf(bytes)`, `bitsOf(f64)`, `wrap<T>(n)`, `checked(...)`, `alloc<T>(n)`, `free(x)`.
+`print(x)` and `write(x)` take one number, `boolean` or `string`; `print` adds a line break. `writeError(text)` writes to the error output. `readAll()` gives the whole input, `readLine()` one line or null, `args()` the arguments without the name of the program. The two that read throw `ReadFailed`. Whole files are read and written by `readText(path)` and `writeText(path, text)` of `std/fs`, which throw `FileFailed`. Also `parse<T>(s)`, `compare(a, b)`, `textOf(bytes)`, `bitsOf(f64)`, `wrap<T>(n)`, `checked(...)`, `alloc<T>(n)`, `free(x)`.
 
 The output is held in memory and sent at the end, before a defect too, so `print` in a loop is fast.
 

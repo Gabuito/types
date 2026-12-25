@@ -1,4 +1,5 @@
 // Exercita as funções que falam com o sistema. O primeiro argumento diz o que fazer.
+import { FileFailed, readFile, writeFile } from "std/fs";
 function argument(all: ref readonly u8[], n: u64): own u8[] throws OutOfMemory {
   let start: u64 = 0;
   for (let i: u64 = 0; i < n; i++) {
@@ -11,13 +12,14 @@ function argument(all: ref readonly u8[], n: u64): own u8[] throws OutOfMemory {
   for (let i: u64 = 0; i < u64(one.length); i++) { one[i] = all[start + i]; }
   return one;
 }
-function load(path: ref readonly u8[]): own u8[] throws OutOfMemory | ReadFailed {
+function load(path: ref readonly u8[]): own u8[] throws OutOfMemory | FileFailed {
   const none: own u8[] = try alloc<u8>(0);
   const all: own u8[] = try alloc<u8>(try readFile(path, ref none));
   print(try readFile(path, ref all));
   return all;
 }
 export function main(): 0 | 1 | 2 | 3 | 4 | 5 | 103 | 104 uses os.args, io.out, io.err, io.in, fs.read, fs.write, process.run {
+  let writing: boolean = false;
   try {
     const none: own u8[] = try alloc<u8>(0);
     const size: usize = readArguments(ref none);
@@ -31,12 +33,12 @@ export function main(): 0 | 1 | 2 | 3 | 4 | 5 | 103 | 104 uses os.args, io.out, 
     const mode: u8 = all[0];
     if (mode === 97) { writeOutput(all); return 0; } // a: argumentos
     if (mode === 101) { // e: as duas saídas, na ordem de cada uma
-      print("um"); writeError("dois\n"); writeOutput("três"); writeOutput(none); writeError("\x00quatro"); print("");
+      print("um"); writeError("dois\n"); write("três"); writeOutput(none); writeError("\x00quatro"); print("");
       return 104;
     }
     if (mode === 122) { // z: byte zero no caminho
-      try { print(try readFile("host\0.ty", ref few)); } catch (e) { switch (e.kind) { case "ReadFailed": print("leitura"); break; } }
-      try { try writeFile("host\0.ty", few, false); } catch (e) { switch (e.kind) { case "WriteFailed": print("gravação"); break; } }
+      try { print(try readFile("host\0.ty", ref few)); } catch (e) { switch (e.kind) { case "FileFailed": print("leitura"); break; } }
+      try { try writeFile("host\0.ty", few, false); } catch (e) { switch (e.kind) { case "FileFailed": print("gravação"); break; } }
       return 0;
     }
     const path: own u8[] = try argument(all, 1);
@@ -45,7 +47,7 @@ export function main(): 0 | 1 | 2 | 3 | 4 | 5 | 103 | 104 uses os.args, io.out, 
       writeOutput(few);
       return 0;
     }
-    if (mode === 119) { try writeFile(path, "novo", false); return 0; } // w: grava texto
+    if (mode === 119) { writing = true; try writeFile(path, "novo", false); return 0; } // w: grava texto
     const data: own u8[] = try load(path);
     if (mode === 114) { // r: executa
       write("antes ");
@@ -54,13 +56,13 @@ export function main(): 0 | 1 | 2 | 3 | 4 | 5 | 103 | 104 uses os.args, io.out, 
       return 5;
     }
     const to: own u8[] = try argument(all, 2);
+    writing = true;
     try writeFile(to, data, mode === 120); // x: copia como executável; c: só copia
     return 0;
   } catch (e) {
     switch (e.kind) {
       case "OutOfMemory": return 1;
-      case "ReadFailed": return 2;
-      case "WriteFailed": return 3;
+      case "FileFailed": return writing ? 3 : 2;
       case "RunFailed": return 4;
     }
   }

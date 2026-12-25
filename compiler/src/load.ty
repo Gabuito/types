@@ -1,3 +1,4 @@
+import { readText } from "std/fs";
 import { K_END, MAX_SOURCE, P_LBRACE, P_RBRACE, P_SEMICOLON, WORDS } from "./defs.ty";
 import { putText } from "./image.ty";
 import { continuesName, countTokens, internWords, lex } from "./lexer.ty";
@@ -189,7 +190,15 @@ function readSource(
 }
 
 export function readProgram(path: string): string throws ReadFailed | Limit uses fs.read {
-  const source = try readText(path);
+  let source = "";
+  try {
+    source = try readText(path);
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed": // what is said of it is the same for any reason
+        throw new ReadFailed();
+    }
+  }
   if (source.length > MAX_SOURCE) {
     throw new Limit();
   }

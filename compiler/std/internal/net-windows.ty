@@ -133,7 +133,7 @@ export function beginConnection(place: readonly u8[]): u64 {
   if (failed(socket)) {
     return socket;
   }
-  const result = answerOf(#call(#imported(CONNECT), socket, addressOf(place.slice(0)), sizeOf(place), 0, 0, 0));
+  const result = answerOf(#call(#imported(CONNECT), socket, addressOf([...place]), sizeOf(place), 0, 0, 0));
   if (failed(result) && !isFailure(result, NOT_YET)) {
     closeSocket(socket);
     return result;
@@ -160,7 +160,7 @@ export function openListener(place: readonly u8[]): u64 {
     const off = zeros(4);
     #call(#imported(SET_OPTION), socket, 41, 27, addressOf(off), 4, 0); // IPV6_V6ONLY
   }
-  result = failed(result) ? result : answerOf(#call(#imported(BIND), socket, addressOf(place.slice(0)), sizeOf(place), 0, 0, 0));
+  result = failed(result) ? result : answerOf(#call(#imported(BIND), socket, addressOf([...place]), sizeOf(place), 0, 0, 0));
   result = failed(result) ? result : answerOf(#call(#imported(LISTEN), socket, WAITING_LINE, 0, 0, 0, 0));
   if (failed(result)) {
     closeSocket(socket);

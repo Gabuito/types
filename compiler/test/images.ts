@@ -22,14 +22,14 @@ function expect(name: string, actual: unknown, wanted: unknown) {
 const always = ["AddVectoredExceptionHandler", "ExitProcess", "GetStdHandle", "SetThreadStackGuarantee", "TerminateProcess", "WriteFile"];
 const memory = ["VirtualAlloc", "VirtualFree"];
 const managed = [...memory, "TlsAlloc", "TlsSetValue"];
-const files = ["CloseHandle", "CreateFileW", "GetFileSizeEx", "GetFileType", "MultiByteToWideChar", "ReadFile"];
+const files = ["CloseHandle", "CreateFileW", "GetFileAttributesW", "GetFileInformationByHandle", "GetFileType", "GetFullPathNameW", "MultiByteToWideChar", "ReadFile", "WideCharToMultiByte"];
 const args = [...memory, "GetCommandLineW", "WideCharToMultiByte"];
 // Nenhuma função que execute código que não veio de um arquivo, como VirtualProtect e MapViewOfFile.
-const running = [...always, ...memory, ...files, "AssignProcessToJobObject", "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "GetExitCodeProcess",
+const running = [...always, ...memory, "CloseHandle", "CreateFileW", "MultiByteToWideChar", "AssignProcessToJobObject", "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "GetExitCodeProcess",
   "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "SetInformationJobObject", "UpdateProcThreadAttribute", "WaitForSingleObject"];
-const ours = [...running, ...managed, ...args, "BCryptGenRandom", "FindClose", "FindFirstFileW", "FindNextFileW", "GetFileInformationByHandle", "GetFinalPathNameByHandleW",
+const ours = [...running, ...managed, ...args, ...files, "BCryptGenRandom", "FindClose", "FindFirstFileW", "FindNextFileW", "GetFinalPathNameByHandleW",
   // as de replaceText, com que types format, fix e edit gravam
-  "FlushFileBuffers", "GetFileAttributesW", "GetFullPathNameW", "GetKernelObjectSecurity", "RemoveDirectoryW", "SetFileInformationByHandle", "SetKernelObjectSecurity"];
+  "FlushFileBuffers", "GetKernelObjectSecurity", "RemoveDirectoryW", "SetFileInformationByHandle", "SetKernelObjectSecurity"];
 
 const sockets = [...always, ...managed, "CloseHandle", "MultiByteToWideChar", "QueryPerformanceCounter", "QueryPerformanceFrequency", "WaitForSingleObject",
   "FreeAddrInfoExW", "GetAddrInfoExCancel", "GetAddrInfoExOverlappedResult", "GetAddrInfoExW", "WSACloseEvent", "WSACreateEvent", "WSASocketW", "WSAStartup", "closesocket", "ioctlsocket", "setsockopt"];
@@ -47,7 +47,7 @@ const programs: [string, string, string[], ...string[]][] = [
   ["entrada", main("io.in, io.out", caught("const a: own u8[] = try alloc<u8>(9); print(try readInput(ref a));", "OutOfMemory", "ReadFailed", "InputTooLong")),
     [...always, ...memory, "ReadFile"]],
   ["argumentos", main("io.out, os.args", caught("const a: own u8[] = try alloc<u8>(9); print(readArguments(ref a));", "OutOfMemory")), [...always, ...args]],
-  ["ler arquivo", main("fs.read, io.out", caught(`const a: own u8[] = try alloc<u8>(9); print(try readFile("x", ref a));`, "OutOfMemory", "ReadFailed")), [...always, ...memory, ...files]],
+  ["ler arquivo", `import { readFile } from "std/fs"; ${main("fs.read, io.out", caught(`const a: own u8[] = try alloc<u8>(9); print(try readFile("x", ref a));`, "OutOfMemory", "FileFailed"))}`, [...always, ...managed, ...files]],
   ["gerenciado", main("io.out", `const a: string[] = ["${phrase}"]; a.push("b"); print(a[0]);`), [...always, ...managed]],
   ["linhas da entrada", main("io.in, io.out", caught(`print((try readLine()) ?? "${phrase}");`, "ReadFailed")), [...always, ...managed, "ReadFile"]],
   ["funções como valores", main("io.out", "const f = (x: u32): u32 => x + 1; print(f(1));"), [...always, ...managed]],

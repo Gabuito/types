@@ -1,3 +1,7 @@
+import {
+  tellNumber,
+  tellOutput,
+} from "./leaving.ty";
 import { checkCases, checkGuess, checkText, compareCases, onlyCase } from "./cases.ty";
 import { checkCollection, checkHash, checkNothing, checkWalk } from "./collections.ty";
 import {
@@ -99,6 +103,7 @@ import {
   L_THROWN,
   NONE,
   OP_ADD,
+  OP_AND,
   OP_CHOOSE,
   OP_DIV,
   OP_EQ,
@@ -110,6 +115,7 @@ import {
   OP_NOT,
   OP_SHL,
   OP_SHR,
+  OP_XOR,
   PASSED,
   PASSES_EFFECTS,
   PASSES_ERRORS,
@@ -186,6 +192,7 @@ import {
   W_COMPARE,
   W_ENTRIES,
   W_EVAL,
+  W_FILE_FAILED,
   W_FREE,
   W_IMPORT,
   W_INPUT_TOO_LONG,
@@ -205,11 +212,13 @@ import {
   W_READ_FILE,
   W_READ_INPUT,
   W_READ_INPUT_PART,
+  W_READ_TEXT,
   W_REQUIRE,
   W_RUN_FAILED,
   W_RUN_PROGRAM,
   W_SEND_OUTPUT,
   W_SET_TYPE,
+  W_STRING,
   W_UNDEFINED,
   W_WRAP,
   W_WRITE,
@@ -322,6 +331,7 @@ import {
   isSuspect,
   isSuspectError,
   keepRejection,
+  suspect,
   suspectUnknown,
   tellOnce,
   undeclared,
@@ -330,7 +340,9 @@ import {
   NO_PROTOTYPE,
   errorsHere,
   lastOfValue,
+  mendFile,
   mendInteger,
+  mendOldFile,
   mendSides,
   mendWord,
   piece,
@@ -383,8 +395,6 @@ export function hostFunctions(ref m: Compiler): void throws Limit {
   const input: u64 = TY_READONLY | TY_U8;
   const output: u64 = TY_REF | TY_U8;
   try hostFunction(ref m, W_READ_ARGUMENTS, USES_ARGS, TY_USIZE, output, 0, 0);
-  try hostFunction(ref m, W_READ_FILE, USES_READ, TY_USIZE, input, output, 0);
-  try hostFunction(ref m, W_WRITE_FILE, USES_WRITE, TY_VOID, input, input, TY_BOOLEAN);
   try hostFunction(ref m, W_WRITE_OUTPUT, USES_OUT, TY_VOID, input, 0, 0);
   try hostFunction(ref m, W_WRITE_ERROR, USES_ERR, TY_VOID, input, 0, 0);
   try hostFunction(ref m, W_RUN_PROGRAM, USES_RUN, TY_VOID, input, 0, 0);
@@ -446,10 +456,7 @@ export function numberHostErrors(ref m: Compiler): void throws Limit {
     if (m.tokens[token].kind === K_NAME && !isFieldName(m, token)) {
       const name: u64 = wordAt(m, token);
       if (
-        name === W_WRITE_FILE
-        || name === W_SEND_OUTPUT
-        || name === W_WRITE_FAILED
-        || name === W_WRITE_TEXT
+        name === W_SEND_OUTPUT || name === W_WRITE_FAILED
       ) {
         try numberHostError(ref m, W_WRITE_FAILED);
       } else if (name === W_RUN_PROGRAM || name === W_RUN_FAILED) {
@@ -461,9 +468,7 @@ export function numberHostErrors(ref m: Compiler): void throws Limit {
       }
     }
   }
-  hostThrows(ref m, W_READ_FILE, ERROR_READ);
   const written: u64 = globalSymbol(m, W_WRITE_FAILED)!.error;
-  hostThrows(ref m, W_WRITE_FILE, written);
   hostThrows(ref m, W_SEND_OUTPUT, written);
   const run: u64 = globalSymbol(m, W_RUN_FAILED)!.error;
   hostThrows(ref m, W_RUN_PROGRAM, run);
@@ -1288,6 +1293,7 @@ export function checkWalked(ref m: Compiler, ref n: Node): void throws Rejected 
         review: true,
         called: 0,
         note: "",
+        made: [],
       };
     }
     try rejectNode(
@@ -1603,19 +1609,9 @@ export function checkReturn(ref m: Compiler, ref n: Node): void throws Rejected 
       0,
     );
   } else if (type === TY_EXIT) {
-    const code: u64 = value.value;
-    if (
-      value.kind !== E_INT
-      || value.flag !== 0
-      || code > 127
-      || ((code < 64 ? f.exits : f.exits2) >> (code % 64) & 1) === 0
-    ) {
-      try unexpected(
-        ref m,
-        value,
-        type,
-        "expected one of the exit codes that `main` declares, written as a number",
-      );
+    try checkExit(ref m, f, value);
+    if (value.kind === E_CHOOSE) {
+      try checkAs(ref m, ref value, TY_I32);
     }
     value.type = TY_I32;
   } else if (!isLinear(type)) {
@@ -1628,6 +1624,36 @@ export function checkReturn(ref m: Compiler, ref n: Node): void throws Rejected 
       }
       try mismatch(ref m, value, type, found);
     }
+  }
+}
+
+// One of the numbers that main declares, or ?: with one on each side.
+function checkExit(ref m: Compiler, f: Func, value: Node): void throws Rejected {
+  if (value.kind === E_CHOOSE) {
+    try checkExit(ref m, f, value.second!);
+    try checkExit(ref m, f, value.third!);
+    return;
+  }
+  const code: u64 = value.value;
+  if (value.kind !== E_INT) {
+    try unexpected(
+      ref m,
+      value,
+      TY_EXIT,
+      "expected one of the exit codes that `main` declares, written here as a number: for one of two, write `return ok ? 0 : 1;`",
+    );
+  }
+  if (
+    value.flag !== 0
+    || code > 127
+    || ((code < 64 ? f.exits : f.exits2) >> (code % 64) & 1) === 0
+  ) {
+    try unexpected(
+      ref m,
+      value,
+      TY_EXIT,
+      "expected one of the exit codes that `main` declares, written as a number",
+    );
   }
 }
 
@@ -1676,6 +1702,7 @@ function checkTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
           continue;
         }
         const at: u64 = label.at;
+        mendOldFile(ref m, at, n.second);
         const known = globalSymbol(m, name); // a predefined error that this program never meets
         const isError: boolean = known !== null
           ? known.kind === SY_ERROR
@@ -2800,11 +2827,23 @@ function rejectForeign(ref m: Compiler, n: Node, name: u64): void throws Rejecte
   }
 }
 
+// Until 0.3.0, these functions needed no import.
+function rejectFile(ref m: Compiler, n: Node, name: u64): void throws Rejected {
+  const word: u64 = plain(m, name);
+  if (word >= W_READ_TEXT && word <= W_WRITE_FILE) {
+    try undeclared(ref m, name, n.at);
+    mendFile(ref m, word, fileOf(n.at));
+    suspect(ref m, W_FILE_FAILED, fileOf(n.at)); // a case of it is right after the import
+    try rejectNode(ref m, 201, n, "%1n is now in `std/fs`, and throws `FileFailed`", 0, 0);
+  }
+}
+
 function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
   const name: u64 = n.value;
   const symbol = name === 0 ? symbolOf(n) : find(m, name); // 0: a hidden variable
   if (symbol === null) { // predefined functions are not values either
     try rejectForeign(ref m, n, name);
+    try rejectFile(ref m, n, name);
     if (name < W_MAIN) {
       m.blamed = name;
       try rejectNode(ref m, 302, n, "%1n is not a variable", 0, 0);
@@ -3079,7 +3118,7 @@ function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rej
   if (name >= W_MAIN) {
     return try checkUserCall(ref m, ref call, wanted);
   }
-  if (name <= W_NUMBER) {
+  if (name <= W_STRING) {
     return try checkConversion(ref m, ref call);
   }
   if (name >= W_OUT_OF_MEMORY) {
@@ -3146,7 +3185,48 @@ function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rej
         : "found %1t, expected a number, `boolean` or `string`",
     );
   }
+  if (name === W_WRAP && markLow(m, ref argument, sizeShift(element)) && m.inChecked) {
+    try reject(
+      ref m,
+      508,
+      call.at,
+      "this `wrap` drops the high bits, so `checked` cannot see it overflow: compute it outside",
+      0,
+      0,
+      0,
+    );
+  }
   return name === W_WRAP ? call.note : TY_VOID;
+}
+
+// Marks the operations whose result goes to a wrap for integers of this size through others that
+// take only low bits from low bits: + - * & | ^ ~ and the left side of <<. True if any of them
+// could overflow outside of it.
+function markLow(m: Compiler, ref n: Node, shift: u64): boolean {
+  if ((n.kind !== E_BINARY && n.kind !== E_UNARY) || !isInteger(n.type)) {
+    return false;
+  }
+  const operator: u64 = n.op;
+  const overflows: boolean =
+    (operator <= OP_MUL || operator === OP_NEG) && sizeShift(n.type) >= shift;
+  if (
+    !overflows
+    && operator !== OP_INV
+    && operator !== OP_SHL
+    && (operator < OP_AND || operator > OP_XOR)
+  ) {
+    return false;
+  }
+  if (overflows) {
+    n.mark = 1;
+  }
+  const a = n.first!;
+  const left: boolean = markLow(m, ref a, shift);
+  if (n.kind === E_UNARY || operator === OP_SHL) {
+    return overflows || left;
+  }
+  const b = n.second!;
+  return markLow(m, ref b, shift) || overflows || left;
 }
 
 // checked(expr): the operations written in the expression throw.
@@ -3236,7 +3316,7 @@ export function failuresHere(m: Compiler, n: Node): u64 {
     const to: u64 = n.value;
     const first = n.first;
     const from: u64 = first === null ? 0 : first.first!.type;
-    const fails: boolean = to > W_NUMBER
+    const fails: boolean = to > W_STRING
       ? isParameter(m, n.note) && typeRecord(m, n.note).name === to && calleeOf(n) === null
       : isManaged(from) ? to !== TY_F64
       : mayNotFit(from, to);
@@ -3245,6 +3325,9 @@ export function failuresHere(m: Compiler, n: Node): u64 {
   const type: u64 = kind === S_ASSIGN ? n.first!.type : n.type;
   const operator: u64 = n.op;
   const signed: boolean = type < TY_U8 || isManaged(type); // or a type parameter
+  if ((kind === E_UNARY || kind === E_BINARY) && n.mark === 1) {
+    return 0;
+  }
   if (kind === E_UNARY) {
     return operator === OP_NEG && signed ? overflow : 0;
   }
@@ -3329,9 +3412,6 @@ export function importOf(call: Node): u64 {
 }
 
 function checkConversion(ref m: Compiler, ref call: Node): u64 throws Rejected | Limit {
-  if (call.value === W_NUMBER) {
-    call.value = TY_F64;
-  }
   const type: u64 = call.value;
   if (type >= TY_BOOLEAN) {
     try rejectNode(ref m, 302, call, "there is no conversion to %1n", 0, 0);
@@ -3405,7 +3485,14 @@ export function checkUserCall(
         0,
       );
     }
+    if (plain(m, name) === W_NUMBER) {
+      const token: u64 = tokenAt(m, call.at);
+      tellNumber(ref m, token);
+      call.value = TY_F64;
+      return try checkConversion(ref m, ref call);
+    }
     try rejectForeign(ref m, call, name);
+    try rejectFile(ref m, call, name);
     try undeclared(ref m, name, call.at);
     suggestDeclared(ref m, tokenAt(m, call.at), valuesHere(m, true, fileOf(call.at)), "function");
     try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);
@@ -3454,6 +3541,9 @@ export function checkUserCall(
   call.detail = try noteCall(ref m, callee);
   const list = call.first;
   try checkArguments(ref m, call, callee, ref list, name);
+  if (name === W_WRITE_OUTPUT && callee.at === 0 && list!.first!.type === TY_STRING) {
+    tellOutput(ref m, call);
+  }
   if (name === L_IMPORTED) {
     const i: u64 = importOf(call);
     const f = m.func!;

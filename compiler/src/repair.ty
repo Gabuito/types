@@ -28,6 +28,7 @@ import {
   KW_FALSE,
   KW_FOR,
   KW_IF,
+  KW_INTERFACE,
   KW_NEW,
   KW_NULL,
   KW_READONLY,
@@ -51,6 +52,7 @@ import {
   P_ARROW,
   P_ASSIGN,
   P_ASSIGN_SHR,
+  P_BAR,
   P_CHAIN,
   P_COLON,
   P_COMMA,
@@ -92,6 +94,7 @@ import {
   W_ALLOC,
   W_BITS_OF,
   W_CHECKED,
+  W_FILE_FAILED,
   W_FREE,
   W_IMPORT,
   W_LENGTH,
@@ -102,6 +105,7 @@ import {
   W_MAX,
   W_PRINT,
   W_PUSH,
+  W_READ_FAILED,
   W_REDUCE,
   W_RUN_PROGRAM,
   W_SEND_OUTPUT,
@@ -114,6 +118,7 @@ import {
   W_WRAP,
   W_WRITE,
   W_WRITE_ERROR,
+  W_WRITE_FAILED,
   W_WRITE_FILE,
   W_WRITE_OUTPUT,
   W_WRITE_TEXT,
@@ -139,6 +144,7 @@ export interface Piece {
   readonly name: u64; // 0 = none
   readonly first: u64; // tokens, from the first to the last, or 0
   readonly last: u64;
+  readonly until: u64; // up to where this one starts, with the blanks before it, in place of last, or 0
 }
 
 export interface Mend {
@@ -146,10 +152,15 @@ export interface Mend {
   readonly after: u64; // the token after which it goes, or 0 = at repairAt
   readonly near: u64[] | null; // names that could be there: the correction is the only one like what was written
   readonly wanted: string; // what std could export with this name, as in "class", or ""
-  readonly review: boolean; // the error goes away, but this may not be what the program means
+  review: boolean; // the error goes away, but this may not be what the program means
   readonly called: u64; // only if the function with the name at this token has a value, or 0
   note: string; // what else has to change, or ""
+  made: u64[]; // tokens with the parts of the name that MADE_NAME writes: the last one, or all
 }
+
+export const MADE_NAME: u64 = 0xffffffff; // in a piece, the name of a type that nothing has yet
+export const UNION_NAME: string =
+  "a union of texts needs a name: write `type Kind = \"a\" | \"b\";`, and `Kind` here";
 
 const NOTE_CALLERS: string =
   "the error now leaves the function: each caller must handle it or pass it on, and `main` must handle it";
@@ -161,12 +172,21 @@ export const NO_PROTOTYPE: string =
 const SHORTEST_NAME: u64 = 4; // a shorter one is like too many others
 
 export function piece(text: string, name: u64): Piece {
-  return { text, name, first: 0, last: 0 };
+  return { text, name, first: 0, last: 0, until: 0 };
+}
+
+// What the program has from a token to another one.
+export function written(first: u64, last: u64): Piece {
+  return { text: "", name: 0, first, last, until: 0 };
+}
+
+export function writtenUntil(first: u64, until: u64): Piece {
+  return { text: "", name: 0, first, last: until - 1, until };
 }
 
 export function mend(ref m: Compiler, pieces: Piece[], after: u64): void {
   m.repair = REPAIR_MEND;
-  m.mend = { pieces, after, near: null, wanted: "", review: false, called: 0, note: "" };
+  m.mend = { pieces, after, near: null, wanted: "", review: false, called: 0, note: "", made: [] };
 }
 
 function noteOn(ref m: Compiler, note: string): void {
@@ -186,7 +206,16 @@ export function suggest(ref m: Compiler, token: u64, near: u64[]): void {
     m.repair = REPAIR_MEND;
     m.repairAt = m.tokens[token].at;
     m.repairRemove = m.tokens[token].len;
-    m.mend = { pieces: [], after: 0, near, wanted: "", review: true, called: 0, note: "" };
+    m.mend = {
+      pieces: [],
+      after: 0,
+      near,
+      wanted: "",
+      review: true,
+      called: 0,
+      note: "",
+      made: [],
+    };
   }
 }
 
@@ -203,6 +232,7 @@ export function mendWord(ref m: Compiler, token: u64, word: string): void {
     review: true,
     called: 0,
     note: "",
+    made: [],
   };
 }
 
@@ -222,7 +252,16 @@ export function suggestDeclared(ref m: Compiler, token: u64, near: u64[], wanted
     m.repair = REPAIR_MEND;
     m.repairAt = m.tokens[token].at;
     m.repairRemove = m.tokens[token].len;
-    m.mend = { pieces: [], after: 0, near: names, wanted, review: true, called: 0, note: "" };
+    m.mend = {
+      pieces: [],
+      after: 0,
+      near: names,
+      wanted,
+      review: true,
+      called: 0,
+      note: "",
+      made: [],
+    };
   }
 }
 
@@ -536,7 +575,7 @@ function lastOfExpression(m: Compiler, first: u64): u64 {
 }
 
 // The last token before what ends an expression, or 0.
-function lastBefore(m: Compiler, first: u64): u64 {
+export function lastBefore(m: Compiler, first: u64): u64 {
   let choices: u64 = 0; // ? without its :
   let token: u64 = first;
   while (true) {
@@ -669,7 +708,7 @@ function lastOfNode(ref m: Compiler, n: Node): u64 {
 
 // The first token of the value that ends at the last one, with the parentheses that it opens
 // before this token.
-function firstBefore(m: Compiler, from: u64, last: u64): u64 {
+export function firstBefore(m: Compiler, from: u64, last: u64): u64 {
   let first: u64 = from;
   while (true) {
     const open: u64 = m.tokens[first - 1].kind === KW_TRY ? first - 2 : first - 1;
@@ -914,13 +953,14 @@ function mendTokens(ref m: Compiler, first: u64, last: u64, to: u64, review: boo
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
     m.repair = REPAIR_MEND;
     m.mend = {
-      pieces: [piece("", to), piece("(", 0), { text: "", name: 0, first, last }, piece(")", 0)],
+      pieces: [piece("", to), piece("(", 0), written(first, last), piece(")", 0)],
       after: 0,
       near: null,
       wanted: "",
       review: review || m.tokens[first].kind === P_LPAREN,
       called: 0,
       note: "",
+      made: [],
     };
   }
 }
@@ -954,11 +994,7 @@ export function mendParameter(ref m: Compiler, token: u64): void {
   m.repairAt = m.tokens[token].at;
   if (m.tokens[token + 1].kind === P_ARROW) { // x => ... has no parentheses to put it in
     m.repairRemove = m.tokens[token].len;
-    mend(
-      ref m,
-      [piece("(ref ", 0), { text: "", name: 0, first: token, last: token }, piece(")", 0)],
-      0,
-    );
+    mend(ref m, [piece("(ref ", 0), written(token, token), piece(")", 0)], 0);
   } else {
     m.repair = REPAIR_MARK;
   }
@@ -1013,6 +1049,7 @@ export function mendSemicolon(ref m: Compiler, statement: Node | null): void {
     review,
     called,
     note: "",
+    made: [],
   };
 }
 
@@ -1071,8 +1108,6 @@ export function hasValue(m: Compiler, token: u64): boolean {
         word !== W_PRINT
         && word !== W_WRITE
         && word !== W_FREE
-        && word !== W_WRITE_TEXT
-        && word !== W_WRITE_FILE
         && word !== W_WRITE_OUTPUT
         && word !== W_WRITE_ERROR
         && word !== W_RUN_PROGRAM
@@ -1126,7 +1161,7 @@ export function mendBrace(ref m: Compiler): void {
   }
   m.repair = REPAIR_MEND;
   m.repairRemove = 1;
-  m.mend = { pieces: [], after: 0, near: null, wanted: "", review, called: 0, note: "" };
+  m.mend = { pieces: [], after: 0, near: null, wanted: "", review, called: 0, note: "", made: [] };
 }
 
 // A try before the call at this token, where the error can leave.
@@ -1167,14 +1202,14 @@ export function mendTry(ref m: Compiler, call: Node): void {
       : after === P_DOT ? ")?"
       : after === P_LBRACKET ? ")?."
       : ")";
-    mend(ref m, [piece("(try ", 0), { text: "", name: 0, first, last }, piece(close, 0)], 0);
+    mend(ref m, [piece("(try ", 0), written(first, last), piece(close, 0)], 0);
   }
   noteOn(ref m, m.tryErrors !== null ? NOTE_CATCH : f.hasThrows ? "" : NOTE_CALLERS);
 }
 
 // There is a ?. here, outside of any parentheses or brackets, and no ! after it, which ends what
 // null skips.
-function isChained(m: Compiler, first: u64, last: u64): boolean {
+export function isChained(m: Compiler, first: u64, last: u64): boolean {
   let chained: boolean = false;
   for (let token: u64 = first; token <= last; token += 1) {
     const kind: u64 = m.tokens[token].kind;
@@ -1250,11 +1285,7 @@ function mendHeader(ref m: Compiler, f: Func, names: Piece[], effects: boolean):
     const last: u64 = before - 1;
     m.repairAt = m.tokens[grouped].at;
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[grouped].pos;
-    mend(
-      ref m,
-      [piece("(", 0), { text: "", name: 0, first: grouped, last }, piece(")", 0), ...pieces],
-      0,
-    );
+    mend(ref m, [piece("(", 0), written(grouped, last), piece(")", 0), ...pieces], 0);
   } else {
     mend(ref m, pieces, before - 1);
   }
@@ -1328,4 +1359,114 @@ export function mendDefault(ref m: Compiler, at: u64): void {
     m.repairAt = at;
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
   }
+}
+
+// The word that a string is, or 0.
+function textWord(m: Compiler, token: u64): u64 {
+  return m.tokens[token].flag >> 8;
+}
+
+// The label at this position is of the error that a function of std/fs threw before 0.3.0.
+export function mendOldFile(ref m: Compiler, at: u64, clauses: Node | null): void {
+  const token: u64 = tokenAt(m, at);
+  const old: u64 = textWord(m, token);
+  // the file does not need to import the error for a `case` with its name
+  if (
+    (old !== W_READ_FAILED && old !== W_WRITE_FAILED)
+    || !m.errorNames.some((name) => plain(m, name) === W_FILE_FAILED)
+  ) {
+    return;
+  }
+  for (let clause: Node | null = clauses; clause !== null; clause = clause.next) {
+    for (let label: Node | null = clause.first; label !== null; label = label.next) {
+      const word: u64 = textWord(m, tokenAt(m, label.at));
+      if (
+        word === W_FILE_FAILED
+        || (label.at < at && (word === W_READ_FAILED || word === W_WRITE_FAILED))
+      ) {
+        return;
+      }
+    }
+  }
+  m.repairAt = at;
+  m.repairRemove = m.tokens[token].len;
+  mend(ref m, [piece("\"FileFailed\"", 0)], 0);
+  m.mend!.review = true;
+}
+
+// The import of this function of std/fs, at the start of the file, with that of its error, if the
+// file has a word for what the functions with these names threw before they were there.
+export function mendFile(ref m: Compiler, word: u64, file: u64): void {
+  let first: u64 = m.first;
+  while (fileOf(m.tokens[first].at) !== file) {
+    first++;
+  }
+  let isOld: boolean = false;
+  let named: boolean = false;
+  for (let token: u64 = first; m.tokens[token].kind !== K_END; token++) {
+    const name: u64 = m.tokens[token].kind === K_NAME ? wordAt(m, token) : 0;
+    isOld = isOld || name === W_READ_FAILED || name === W_WRITE_FAILED;
+    named = named || name === W_FILE_FAILED;
+  }
+  m.repairAt = m.tokens[first].at;
+  mend(
+    ref m,
+    [
+      piece("import { ", 0),
+      piece(isOld && !named ? "FileFailed, " : "", word),
+      piece(" } from \"std/fs\";\n", 0),
+    ],
+    0,
+  );
+  m.mend!.review = true;
+}
+
+// The texts from this token on are a union without a name. It gets one, from the field, parameter or
+// variable that it is the type of, before the declaration where it is.
+export function mendUnion(ref m: Compiler, first: u64): void {
+  let last: u64 = first;
+  while (m.tokens[last + 1].kind === P_BAR && m.tokens[last + 2].kind === K_STRING) {
+    last += 2;
+  }
+  const named: u64 = m.tokens[first - 2].kind === P_QUESTION ? first - 3 : first - 2;
+  if (
+    m.tokens[first - 1].kind !== P_COLON
+    || (m.tokens[named].kind !== K_NAME && m.tokens[named].kind <= KEYWORD)
+  ) {
+    return;
+  }
+  let start: u64 = 0; // of the declaration
+  let token: u64 = named;
+  while (token > m.modules[m.module].first) {
+    token--;
+    const kind: u64 = m.tokens[token].kind;
+    if (kind === P_LBRACE || kind === P_LPAREN || kind === P_LBRACKET || kind === K_HEAD) {
+      start = 0;
+    } else if (start === 0 && (kind === P_SEMICOLON || kind === P_RBRACE)) {
+      start = token + 1;
+    }
+    if (kind === P_RBRACE || kind === P_RPAREN || kind === P_RBRACKET || kind === K_TAIL) {
+      token = opening(m, token);
+    }
+  }
+  start = start === 0 ? m.modules[m.module].first : start;
+  const word: u64 = m.tokens[start].kind === KW_EXPORT ? start + 1 : start;
+  const owner: u64 = m.tokens[word].kind === KW_INTERFACE || wordAt(m, word) === W_TYPE
+    ? word + 1
+    : 0;
+  m.repairAt = m.tokens[start].at;
+  m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[start].pos;
+  mend(
+    ref m,
+    [
+      piece("type ", MADE_NAME),
+      piece(" = ", 0),
+      written(first, last),
+      piece(";\n", 0),
+      writtenUntil(start, first),
+      piece("", MADE_NAME),
+    ],
+    0,
+  );
+  m.mend!.made = owner === 0 ? [named] : [owner, named];
 }

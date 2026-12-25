@@ -45,6 +45,8 @@ const below = (n: number) => {
 // As palavras reservadas são as primeiras de WORDS, antes dos nomes predefinidos.
 const RESERVED = new Set(readFileSync(join(root, "compiler/src/defs.ty"), "utf8").match(/WORDS: string =\s*"(.*? default) /)![1]!.split(" "));
 
+// O que ele ainda não tinha.
+const isNew = (text: string) => /\.entries\(\)|from "std\/fs"/.test(text);
 const titles = new Map<string, string>();
 const cases = (name: string, only = /^/) => readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== /m).slice(1).filter((text) => only.test(text)).map((whole) => {
   const text = whole.slice(whole.indexOf("\n") + 1);
@@ -71,6 +73,7 @@ const refused = [
 const changed = "T0317 caso sem parâmetros de uma união genérica, que nada mais no programa determina";
 const missing = new Set<string>();
 const sources = written.filter((text) => {
+  if (isNew(text)) return false;
   writeFileSync(join(folder, "source.ty"), text, "latin1");
   if (spawnSync(old, ["check", join(folder, "source.ty")]).status === 0) return true;
   missing.add(titles.get(text) ?? text);
@@ -88,7 +91,7 @@ for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
 }
 // Os enganos em pares partem de um programa sem nenhum.
 const accepted = sources.length;
-for (const name of refusals) sources.push(...cases(name, /^(?!ok )/).filter((text) => titles.get(text) !== changed));
+for (const name of refusals) sources.push(...cases(name, /^(?!ok )/).filter((text) => titles.get(text) !== changed && !isNew(text)));
 
 type Piece = { text: string; at: number };
 const pieces = (text: string): Piece[] => [...text.matchAll(/"(?:\\.|[^"\\\n])*"|[A-Za-z_]\w*|\d[\w.]*|=>|===|!==|&&|\|\||\?\?|[^\s\w]/g)].map((m) => ({ text: m[0], at: m.index }));

@@ -17,8 +17,8 @@ import { applyFix, reportsOf } from "./system.ts";
 const root = resolve(import.meta.dirname, "../..");
 const compiler = resolve(process.argv[2] ?? join(root, "build/linux-x64/types"));
 const folder = mkdtempSync(join(tmpdir(), "types-rejected-"));
-// A semente só conhece Types-0.
-const files = process.argv[2] ? ["rejected.txt"] : ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt"];
+// A semente só conhece Types-0, em que readFile e writeFile eram predefinidas.
+const files = process.argv[2] ? ["rejected.txt", "rejected-seed.txt"] : ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt"];
 const cases = files.flatMap((name) => readFileSync(join(import.meta.dirname, name), "utf8").split(/^=== /m).slice(1));
 const isSeed = compiler === join(root, "build/seed/types0");
 let failures = 0;
@@ -102,7 +102,7 @@ for (const text of cases) {
     }
   }
 }
-if (files.length > 1 && stopsAtMain.size > 0) {
+if (!isSeed && stopsAtMain.size > 0) {
   failures++;
   console.log(`FALHOU: não há mais o caso ${[...stopsAtMain].join(", ")}`);
 }

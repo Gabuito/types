@@ -605,7 +605,8 @@ for (let done = 0; done < count;) {
   types = [];
   const declared = Array.from({ length: PER_PROGRAM }, (_, i) => declare(i));
   const roots = [...types, ...Array.from({ length: 10 }, () => drawType(0))];
-  const source = `import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
+  const source = `import { FileFailed, readText } from "std/fs";
+import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
 ${declared.join("\n")}
 function pass<T extends Json>(text: string, exact: boolean): string {
   try {
@@ -631,7 +632,7 @@ export function main(): void uses io.out, os.args, fs.read {
     }
   } catch (e) {
     switch (e.kind) {
-      case "ReadFailed": break;
+      case "FileFailed": break;
     }
   }
 }

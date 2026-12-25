@@ -41,7 +41,7 @@ function newSolver(variables: usize): Solver {
   return {
     watches: new Array<usize>(variables * 2).fill(0).map((_): Clause[] => []),
     values: new Array<Value>(variables * 2).fill("unknown"),
-    levels: each.slice(0),
+    levels: [...each],
     reasons: new Array<Clause | null>(variables).fill(null),
     phases: new Array<boolean>(variables).fill(false),
     trail: [],

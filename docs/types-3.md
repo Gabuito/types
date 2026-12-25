@@ -4,7 +4,7 @@ Types-3 acrescenta ao [Types-2](types-2.md) o que falta para escrever um program
 
 - Um programa Types-2 válido é um programa Types-3 válido, com o mesmo resultado, a não ser que use uma das [formas que saem](#formas-que-saem). Nesse caso, é recusado, e a mensagem mostra a forma que ficou. As mudanças que os testes antigos percebem estão em [Compatibilidade](#16-compatibilidade). Nenhuma palavra nova é reservada.
 - O que não está em nenhum dos quatro documentos é recusado, nunca aceito com outro significado.
-- **Os exemplos ainda não foram compilados**, porque não há compilador de Types-3. A implementação compila todos eles como testes, e este aviso sai quando passarem.
+- Types-3 é o que a versão 0.3 do compilador aceita. O que chega depois está marcado no texto, com "A partir da 0.3.1" ou "A partir da 0.4.0". Os exemplos são compilados a cada validação, menos os marcados com uma versão que ainda não saiu.
 
 ## 1. Exemplo
 
@@ -524,9 +524,79 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 - Um motivo do sistema que não está na lista é `other`, e `systemCode` diz qual foi. O número é o que o sistema deu, mesmo que `reason` seja mais exato que ele, e 0 quando quem recusou foi `std`, como em um prazo que ela mediu. Ele muda de um sistema para o outro: serve para investigar, não para decidir.
 - **As uniões de `std` são fechadas.** Até a 1.0, um caso novo em `FileReason`, `ProcessReason`, `NetReason` ou outra é uma quebra declarada. Depois dela, a lista não cresce, para que um `switch` exaustivo continue válido. O que o mundo aumenta por conta própria, como o método HTTP, é `string`.
 
+#### Abrir só o que está dentro de uma pasta
+
+**A partir da 0.4.0.** Quando o caminho vem de fora do programa, como de um pedido ou de um agente, `readText(joinPath(folder, path))` lê também o que está fora da pasta, por um `..` ou por um atalho. A forma certa é uma só, e `fileResponse` usa a mesma:
+
+```ts
+function openInside(folder: string, path: string): own FileReader throws FileFailed uses fs.read;
+```
+
+```ts
+function readNote(folder: string, name: string, limit: usize): string throws FileFailed | TooLarge uses fs.read {
+  const input = try openInside(folder, name);
+  const parts: string[] = [];
+  let left = limit + 1;
+  while (left > 0) {
+    const part = try input.read(left);
+    if (part === "") {
+      return parts.join("");
+    }
+    parts.push(part);
+    left -= part.length;
+  }
+  throw new TooLarge({ name });
+}
+```
+
+**O limite se confere lendo,** como acima. Medir antes com `stat` não basta: o arquivo pode crescer, e alguns dizem ter 0 bytes e entregam mais de 1 MiB, como `/proc/kallsyms`, no Linux.
+
+**Nada toca o disco antes dela.** Um `stat(joinPath(folder, path))` antes de `openInside` já revela se algo existe fora da pasta. Um programa que recebe só nomes, e não caminhos, confere primeiro se o nome está em `readDirectory(folder)`.
+
+**O que ela garante:** o arquivo devolvido é um arquivo comum que, no momento da conferência, estava dentro de `folder`. O que foi conferido é o que foi aberto, mesmo que alguém troque uma pasta por um atalho no meio. Nada que está fora da pasta, e nada que não é um arquivo comum, chega a ser aberto para leitura. Um pipe ou um dispositivo é `notFile`, sem esperar por ele. Onde o sistema só reabre um arquivo pelo nome, o tipo e o lugar são conferidos de novo no arquivo que será devolvido. É o caso do Wine: ali, com uma troca naquele instante, algo de fora ainda pode ser aberto, mas nunca é devolvido nem lido.
+
+**Primeiro, só pelo texto,** sem tocar no disco e nesta ordem:
+
+| `path` | Motivo |
+| --- | --- |
+| Tem um byte zero. O mesmo vale para `folder`, que também não pode ser `""` | `invalidPath` |
+| Começa com `/`, como `/etc/x` e `//servidor/pasta` | `outside` |
+| No Windows, tem `\` ou `:`, como `C:/x`, `C:x` e `a.txt:x` | `outside` |
+| Sai da pasta depois de resolver `.` e `..`, como `../x` e `a/../../x` | `outside` |
+| É a própria pasta, como `""`, `.` e `a/..`, ou termina em `/`, `/.` ou `/..` | `notFile` |
+| No Windows, uma parte termina em ponto ou espaço, ou é um nome reservado: `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM` e `LPT` com um algarismo, também `¹`, `²` e `³`. Com extensão, contada do primeiro ponto, como `NUL.txt` e `NUL.a.txt`, com espaços antes dela e com outras maiúsculas, também | `invalidPath` |
+
+- **`..` é resolvido no texto,** como em `normalizePath`, nos dois sistemas. Assim, o arquivo aberto é o mesmo que o programa vê ao examinar o texto: `link/../a.txt` é `a.txt`, e não o vizinho do lugar a que `link` leva, que é o que `openRead` abre no Linux.
+- **No Linux, `\` e `:` são letras comuns de um nome,** e `10:30.md` é um arquivo como outro. No Windows, um separa pastas e o outro escolhe um disco ou um fluxo. Recusá-los nos dois sistemas esconderia arquivos que existem.
+- **Os nomes recusados no Windows** são os que o sistema troca por outro: `nota.txt.` abriria `nota.txt`, e `CON`, o console. A lista é fixa e não depende da versão do Windows. `COM0` e `LPT0` entram nela para a regra ser uma só, embora o sistema não os reserve.
+
+**Depois, no disco:**
+
+- Se `folder` for trocada no meio, o resultado é um arquivo de dentro da que foi achada primeiro, ou um erro. Ela pode ser um atalho, porque quem a escolhe é o programa. Se ela não existe, é `notFound`; se não é uma pasta, `notDirectory`. Nesses casos, `path` do erro é o texto de `folder`. Em todos os outros, é o texto de `path`, como foi recebido.
+- Atalhos e, no Windows, junções são seguidos. Se terminam dentro da pasta, são aceitos, mesmo que passem por fora; senão, são `outside`.
+- Uma pasta é `notFile`. O que não existe é `notFound`, e o que o sistema não deixa abrir, `denied`. Atalhos em círculo são `other`.
+- Dois casos dependem do sistema: um arquivo no meio do caminho, como em `a.txt/b`, é `notDirectory` no Linux e pode ser `notFound` no Windows; um nome comprido demais é `invalidPath` no Linux e pode ser `notFound` no Windows.
+- "Dentro" compara o lugar que o sistema dá para os dois, já sem atalhos, e por pastas inteiras: `notas-2` não está dentro de `notas`. No Linux, isso é perguntado a `/proc`; sem ele, o motivo é sempre `other`. No Windows, também é `other` em um volume sem letra, que não tem esse lugar.
+
+**O que ela não garante**
+
+- **O nome não esconde nada.** O mesmo arquivo pode ter outros nomes: um atalho e, no Windows, outras maiúsculas ou o nome curto, como `SEGRED~1.TXT`. Um programa que recusa `segredo.txt` pelo texto ainda pode entregá-lo. O que é secreto fica fora da pasta.
+- Um segundo nome do mesmo arquivo (`hard link`) e, no Linux, um disco montado dentro da pasta contam como dentro: o sistema não os distingue.
+- O motivo pode revelar se existe algo do outro lado de um atalho, com `notFound` ou `outside`, mas nunca o conteúdo. Para quem está do outro lado da rede, responda sempre o mesmo, como 404.
+- No Windows, seguir um atalho que leva a uma pasta de rede, a um pipe ou a um dispositivo já faz contato com ele, antes da conferência. Só quem pode criar atalhos dentro da pasta consegue isso, e não quem dá o caminho.
+
+**Formas parecidas**
+
+| Parecidas | Decisão | Motivo |
+| --- | --- | --- |
+| `openInside(folder, path)` e `openRead(joinPath(folder, path))` | Ficam as duas. `openRead` para um caminho escolhido pelo programa | Só a primeira confere atalhos. Uma opção em `openRead` seria fácil de esquecer |
+| `openInside` e uma função que devolve o texto | Só a primeira | Quem lê o que veio de fora precisa limitar o tamanho, e do mesmo arquivo que foi conferido |
+| O laço de `readNote` e uma função que lê com limite | Só o laço, por enquanto | Um limite como parâmetro obrigaria a escolher entre cortar e lançar. Se o laço se repetir em muitos programas, a decisão volta |
+| `openInside` e uma função que só diz se está dentro | Só a primeira | A resposta pode estar velha na hora de abrir |
+
 ### `std/path`
 
-Funções puras sobre texto, com `/`, iguais nos dois sistemas: `joinPath(a: string, b: string)`, `parentPath(p)`, `fileName(p)`, `extensionOf(p)` e `normalizePath(p)`, todas `string`. `joinPath` com `b` que começa com `/` devolve `b`. `normalizePath` resolve `.` e `..` só no texto e não conhece atalhos, então não serve para decidir se um caminho está dentro de uma pasta.
+Funções puras sobre texto, com `/`, iguais nos dois sistemas: `joinPath(a: string, b: string)`, `parentPath(p)`, `fileName(p)`, `extensionOf(p)` e `normalizePath(p)`, todas `string`. `joinPath` com `b` que começa com `/` devolve `b`. `normalizePath` resolve `.` e `..` só no texto e não conhece atalhos, então não serve para decidir se um caminho está dentro de uma pasta: para isso, [`openInside`](#abrir-só-o-que-está-dentro-de-uma-pasta).
 
 Duas `/` no começo são mantidas, e três ou mais viram uma: no Windows, `//servidor/pasta` é a raiz de uma pasta de rede. Depois de `//`, `normalizePath` mantém os dois primeiros nomes como estão, e um `..` que tiraria um deles também fica escrito: `//s/p/../x` não muda, e `//s/p/a/../x` dá `//s/p/x`. Assim o texto leva ao mesmo lugar nos dois sistemas.
 
@@ -936,6 +1006,8 @@ Senão, é desfeita, e as outras seguem. Os arquivos só são gravados depois qu
 
 ## 14. `types query` e `types edit`
 
+> **Só na 0.3.** Os dois comandos não cumpriram a [meta de tokens](#como-a-etapa-fecha) com que foram aceitos. Continuam na 0.3.x, fora do `types guide`, e [saem na 0.4.0](#compatibilidade-das-versões-seguintes).
+
 São os últimos itens da etapa. Servem para ler e alterar uma função sem abrir o arquivo inteiro.
 
 ```
@@ -1065,10 +1137,19 @@ O programa afetado é sempre recusado, nunca muda de sentido. A quebra entra em 
 
 **A 0.3.1** só aceita mais programas: [cinco palavras](#palavras-que-só-valem-no-seu-lugar) e os [nomes predefinidos](#nomes-predefinidos) passam a servir de nome. Ela não tem `breaking`, e `compatibleSince` continua em `0.3.0`.
 
-**A 0.4.0** passa a recusar dois tipos de programa, que entram em `breaking`:
+**A 0.4.0** deixa de ter [`types query` e `types edit`](#14-types-query-e-types-edit), que não cumpriram a [meta](#como-a-etapa-fecha). `types signatures` e `types check` continuam. Ela também passa a recusar dois tipos de programa. Tudo entra em `breaking`:
 
 - a chamada genérica em que o parâmetro só vinha da ordem dos casos de uma união, como `Full<u32> | Some<i32> | Empty` com um valor que só pode ser `Empty`: `T0317`, e a saída é escrever o tipo;
 - a função chamada `parse`, `checked`, `Map`, `Set` ou `compare` que chama a si mesma em todo caminho, e por isso nunca voltaria: `T0202`.
+
+Ela também acrescenta [`openInside`](#abrir-só-o-que-está-dentro-de-uma-pasta), de `std/fs`. `fileResponse` tira as `/` do começo do caminho, por ele ser de uma URL, e chama `openInside`. As respostas dela mudam nestes casos, também em `breaking`:
+
+| `fileResponse(root, path)` | Até a 0.3 | Na 0.4.0 |
+| --- | --- | --- |
+| `link/../a.txt` e `nada/../a.txt`, no Linux | O vizinho do lugar a que `link` leva; `notFound` | `a.txt`, como no Windows |
+| `a.txt/` e `nada/` | `notDirectory` e `notFound`, no Linux | `notFile` |
+| `nota.txt.` e `NUL`, no Windows | `nota.txt`; `notFile`, depois de abrir | `invalidPath` |
+| `root` não existe ou não é uma pasta | O `path` do erro é o do pedido | O `path` do erro é `root` |
 
 ### Formas que saem
 
@@ -1178,6 +1259,38 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 - Para cada nome predefinido de Types-0 que é uma função, um programa que o declara e outro que o importa dão o resultado esperado, com `own` soltos no fim do bloco, com `std` chamada e com a memória conferida. Um caso acha `free`, `alloc` ou `wrap` tratados pelo texto, em um arquivo só e em dois módulos, e há um com `free` como parâmetro e outro com um `free` que recebe `ref`.
 - Programas sorteados, com nomes trocados por essas palavras e por nomes predefinidos, dão o mesmo resultado que os originais.
 - Os casos que esperavam a recusa desses nomes passam a aceitos, com o resultado conferido ao rodar. Nenhum é apagado.
+
+**Para a 0.4.0,** com [`openInside`](#abrir-só-o-que-está-dentro-de-uma-pasta):
+
+- Cada linha da tabela de textos tem um caso por exemplo, nos dois sistemas, com o motivo e o `path` do erro. Os que não são recusados no Linux abrem ali o arquivo com aquele nome.
+- Atalho para arquivo e para pasta, relativo e completo, para dentro, para fora, que sai e volta, quebrado e em círculo; no Windows, também junção, nome curto e outras maiúsculas. O que o Wine não reproduz é testado em Windows.
+- Um pipe sem ninguém do outro lado e um dispositivo dão `notFile` sem esperar. Um teste confere, pelas chamadas ao sistema no Linux, que nem eles nem o que está fora da pasta foram abertos para leitura.
+- Um processo troca sem parar uma pasta por um atalho para fora, enquanto outro abre arquivos por ela um milhão de vezes. Outro troca o próprio arquivo. O conteúdo de fora nunca é lido, e nenhum arquivo fica aberto a mais.
+- `fileResponse` dá as mesmas respostas da 0.3, menos nos casos da tabela da seção 16.
+
+### Como a etapa fecha
+
+Os itens que não estão na primeira tabela foram cumpridos, alguns com uma prova menor do que o texto pede, como diz a segunda. Nenhuma meta mudou para a etapa fechar, além da que está em [Meta trocada](#meta-trocada).
+
+| Item | Estado | O que acontece |
+| --- | --- | --- |
+| 6, HTTP | A velocidade foi medida e publicada, como o item pede: 3,2 vezes a vazão do Express. **O marco não está cumprido:** ele pede 5 vezes e só conta com várias threads | As medidas estão em [`http/README.md`](../http/README.md). A decisão é no Types-5 |
+| 13, `query` e `edit` | **Não cumprida.** Achar e alterar custou 13.571 tokens, contra 10.079 com `grep`: 1,35 vez, para uma meta de 0,5. Só achar e ler, 7.938 contra 8.946: 0,89 | Os dois saem, como o item manda: na 0.4.0, porque a medida só foi feita depois de a 0.3.0 ser publicada. Podem voltar no [Types-6](plano.md#types-6-conviver-com-o-que-existe) |
+| 14, piloto | **Pendente.** Não houve gasto com API aprovado | O piloto fica para antes do teste de agentes |
+
+**O que foi conferido com menos do que o texto pede.** O texto abre com "Tudo no Linux e no Windows (Wine)", e isto não foi:
+
+| Item | O que foi feito |
+| --- | --- |
+| 3, divisão sorteada | Mil programas no Linux e cem no Wine, a cada validação |
+| 4, recursos | As falhas forçadas do sistema, só no Linux. O programa que abre arquivos em um laço abre 20 mil no Wine, no lugar de um milhão. O sorteio de `own` tem 100 mil programas no Linux e 3 mil no Wine |
+| 5, JSON | O milhão de valores rodou uma vez. Cada validação sorteia 100 mil |
+| 6, HTTP | A hora de carga e os 100 milhões de entradas contra outros leitores, só no Linux |
+| 9, sorteio | Não há um só gerador com tudo: módulos e constantes estão em `split.ts`, recursos em `own.ts` e JSON em `json.ts` |
+| 10, tempo do compilador | 1,18 vez, medido só no Linux |
+| 13, processo encerrado no meio | 2.000 mudanças, 859 delas interrompidas, e nenhum arquivo pela metade. Rodou uma vez, só no Linux |
+
+A medida do item 13 usou o binário da 0.3.0 e 20 funções sorteadas do compilador, com as mudanças em um commit anterior a ela. `edit` perde porque pede a declaração inteira de volta, mesmo para mudar uma linha. A [issue 92](https://github.com/Gabuito/types/issues/92) acompanha a saída.
 
 ### Meta trocada
 

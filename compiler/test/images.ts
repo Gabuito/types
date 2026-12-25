@@ -25,13 +25,13 @@ const managed = [...memory, "TlsAlloc", "TlsSetValue"];
 const files = ["CloseHandle", "CreateFileW", "GetFileSizeEx", "GetFileType", "MultiByteToWideChar", "ReadFile"];
 const args = [...memory, "GetCommandLineW", "WideCharToMultiByte"];
 // Nenhuma função que execute código que não veio de um arquivo, como VirtualProtect e MapViewOfFile.
-const everything = [...always, ...managed, ...files, ...args, "AssignProcessToJobObject", "BCryptGenRandom",
-  "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "FindClose", "FindFirstFileW", "FindNextFileW", "GetEnvironmentVariableA",
-  "GetExitCodeProcess", "GetFileInformationByHandle", "GetFinalPathNameByHandleW", "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "SetInformationJobObject", "UpdateProcThreadAttribute", "WaitForSingleObject",
-  // as que só std chama, nos programas que ele executa
-  "CreateDirectoryW", "CreatePipe", "FlushFileBuffers", "GetEnvironmentVariableW", "GetFileAttributesW", "GetSystemTimePreciseAsFileTime",
-  "MoveFileExW", "PeekNamedPipe", "QueryPerformanceCounter", "QueryPerformanceFrequency", "RemoveDirectoryW", "ResumeThread",
-  "GetFullPathNameW", "GetKernelObjectSecurity", "SetFileInformationByHandle", "SetKernelObjectSecurity", "SetNamedPipeHandleState", "Sleep", "TerminateJobObject"];
+const running = [...always, ...memory, ...files, "AssignProcessToJobObject", "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "GetExitCodeProcess",
+  "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "SetInformationJobObject", "UpdateProcThreadAttribute", "WaitForSingleObject"];
+const ours = [...running, ...managed, ...args, "BCryptGenRandom", "FindClose", "FindFirstFileW", "FindNextFileW", "GetFileInformationByHandle", "GetFinalPathNameByHandleW"];
+
+const sockets = [...always, ...managed, "CloseHandle", "MultiByteToWideChar", "QueryPerformanceCounter", "QueryPerformanceFrequency", "WaitForSingleObject",
+  "FreeAddrInfoExW", "GetAddrInfoExCancel", "GetAddrInfoExOverlappedResult", "GetAddrInfoExW", "WSACloseEvent", "WSACreateEvent", "WSASocketW", "WSAStartup", "closesocket", "ioctlsocket", "setsockopt"];
+const waiting = [...sockets, "bind", "getsockname", "listen"];
 
 const main = (uses: string, body: string) => `export function main(): void uses ${uses} { ${body} }\n`;
 const caught = (body: string, ...errors: string[]) => `try { ${body} } catch (e) { switch (e.kind) { ${errors.map((e) => `case "${e}": break;`).join(" ")} } }`;
@@ -66,7 +66,11 @@ class B extends Error { }
 function f(n: u32): void throws A | B { if (n === 1) { throw new A({ n }); } throw new B(); }
 export function main(): void uses io.out { try { try f(1); } catch (e) { switch (e.kind) { case "A": print(e.n); break; case "B": print("${phrase}"); break; } } }`,
     [...always, ...managed]],
-  ["executar programa", main("process.run", caught("const a: own u8[] = try alloc<u8>(9); try runProgram(a);", "OutOfMemory", "RunFailed")), everything],
+  ["esperar conexão", `import { listen } from "std/net"; ${main("net.listen", caught("const l = try listen({ port: 0 });", "NetFailed"))}`, waiting],
+  ["conectar", `import { connect } from "std/net"; ${main("net.connect", caught('const c = try connect({ host: "a", port: 1 });', "NetFailed"))}`, [...sockets, "WSAPoll", "connect", "getsockopt"]],
+  ["simular HTTP", `import { simulate, textResponse } from "std/http"; ${main("io.out, io.err", 'print(simulate("", {}, () => textResponse(200, "")));')}`, [...always, ...managed, "CloseHandle"]],
+  ["servir HTTP", `import { serve, textResponse } from "std/http"; import { listen } from "std/net"; ${main("net.listen, io.err", caught('const l = try listen({ port: 0 }); try serve(l, {}, () => textResponse(200, ""));', "NetFailed"))}`, [...waiting, "BCryptGenRandom", "GetSystemTimePreciseAsFileTime", "SetConsoleCtrlHandler", "Sleep", "WSAPoll", "accept", "recv", "send", "shutdown"]],
+  ["executar programa", main("process.run", caught("const a: own u8[] = try alloc<u8>(9); try runProgram(a);", "OutOfMemory", "RunFailed")), running],
 ];
 
 const version = (JSON.parse(readFileSync(join(root, "version.json"), "utf8")) as { version: string }).version;
@@ -110,11 +114,10 @@ function checkPe(name: string, bytes: Buffer, imports: string[], itself = false)
   const found = pe.imports();
   const names = [...found.values()].map((value) => value.split(" ")[1]!);
   say("funções importadas", names.toSorted(), sorted(imports));
-  say("bibliotecas", sorted([...found.values()].map((value) => value.split(" ")[0]!)), ["kernel32.dll", ...(imports.includes("BCryptGenRandom") ? ["bcrypt.dll"] : []), ...(imports.includes("SetKernelObjectSecurity") ? ["advapi32.dll"] : [])].toSorted());
+  say("bibliotecas", sorted([...found.values()].map((value) => value.split(" ")[0]!)), ["kernel32.dll", ...(imports.includes("BCryptGenRandom") ? ["bcrypt.dll"] : []), ...(imports.includes("SetKernelObjectSecurity") ? ["advapi32.dll"] : []), ...(imports.includes("WSAStartup") ? ["ws2_32.dll"] : [])].toSorted());
   const [iat, iatSize] = pe.directory(12);
   say("endereços onde o cabeçalho diz, sem escrita", [[...found.keys()].every((at) => at >= iat && at < iat + iatSize), pe.sectionAt(iat).access], [true, "r"]);
-  // Cada chamada por .idata chega a uma função, e cada função é chamada. Quem executa outros
-  // programas importa também as que o próprio compilador chama pelo número. std lê o endereço (48 8b 05) e o entrega a
+  // Cada chamada por .idata chega a uma função, e cada função é chamada. std lê o endereço (48 8b 05) e o entrega a
   // quem faz a chamada.
   const text = pe.sections[2]!;
   const code = bytes.subarray(text.offset, text.offset + text.size);
@@ -128,8 +131,7 @@ function checkPe(name: string, bytes: Buffer, imports: string[], itself = false)
       if (target >= 0x1000 && target < 0x2000 && (!whole || found.has(target))) called.push(found.get(target)?.split(" ")[1] ?? `0x${target.toString(16)}`);
     }
   }
-  if (imports !== everything) say("funções chamadas", sorted(called), sorted(imports));
-  else say("chama só o que importa", sorted(called).filter((name) => !everything.includes(name)), []);
+  say("funções chamadas", sorted(called), sorted(imports));
   say("constantes no código", [...texts, numbers].filter((value) => code.includes(value)), []);
 }
 
@@ -191,7 +193,7 @@ for (const target of ["windows-x64", "linux-x64"]) {
 }
 
 const itself = readFileSync(join(root, "build/windows-x64/types.exe"));
-checkPe("types.exe", itself, everything, true);
+checkPe("types.exe", itself, ours, true);
 checkElf("types", readFileSync(join(root, "build/linux-x64/types")));
 // Nome e versão verdadeiros, e um manifesto que não pede permissão especial.
 const pe = new Pe(itself);

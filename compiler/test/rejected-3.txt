@@ -591,3 +591,20 @@ export function main(): void uses fs.write {
   }
 }
 --- this error can come while a file that was not in a variable yet was open, and what was written to it could be lost: put it in a `const` first
+=== T0302 std/http: serve não aceita uma resposta que lança
+import { listen, NetFailed } from "std/net"; import { serve, textResponse } from "std/http";
+function f(): void throws NetFailed uses net.listen, io.err, fs.read { const l = try listen({ port: 0 }); try serve(l, {}, §(request) => textResponse(200, try readText(request.path))); }
+--- found `(request: Request, server: ServerControl) => Response throws ReadFailed uses fs.read`, expected `(request: Request, server: ServerControl) => Response uses F`
+=== T0302 std/http: simulate também não
+import { simulate, textResponse } from "std/http";
+function f(): string uses io.err, fs.read { return simulate("", {}, §() => textResponse(200, try readText("a"))); }
+--- found `(request: Request, server: ServerControl) => Response throws ReadFailed uses fs.read`, expected `(request: Request, server: ServerControl) => Response uses F`
+=== T0601 std/http: o efeito da resposta chega a quem chama serve, com correção
+import { listen, NetFailed } from "std/net"; import { serve, textResponse } from "std/http";
+function f(): void throws NetFailed uses net.listen, io.err { const l = try listen({ port: 0 }); try §serve(l, {}, (request) => { print(request.path); return textResponse(200, ""); }); }
+--- `serve` uses `io.out`, which `f` does not declare
+=== T0203 std/http: a requisição é só de leitura
+import { Request, Response, textResponse } from "std/http";
+function f(request: Request): Response { §request.headers.push({ name: "a", value: "b" }); return textResponse(200, ""); }
+--- this is `readonly Header[]`, so it can only be read
+--- 2:12 `request` is declared here

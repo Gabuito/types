@@ -561,6 +561,8 @@ export type NetReason = "nameNotFound" | "refused" | "unreachable" | "addressInU
 
 - Todas, exceto `port` e `peer`, lançam `NetFailed`. `read`, `write` e `finish` não têm efeito próprio: só quem tem uma conexão os chama, e obtê-la já exigiu um. Quem recebe uma `ref Connection` mostra isso no tipo.
 - Um nome é procurado no arquivo de nomes do sistema e depois nos servidores DNS configurados nele. São tentados todos os endereços encontrados, dentro do mesmo prazo.
+- Um nome cuja última parte é um número, como `1.2.3` ou `0x7f.1`, não é procurado: é `nameNotFound`. Alguns sistemas o leem como outro endereço, `1.2.0.3`, e uma conferência feita antes pelo programa não veria isso. Um endereço IPv4 tem quatro números decimais, sem zeros à esquerda.
+- `host: "::"` atende também IPv4, nos dois sistemas, diga o que disser a configuração deles. Uma conexão IPv4 aceita assim aparece em `peer` como IPv4, `1.2.3.4:5`, e não como `[::ffff:1.2.3.4]:5`.
 - O programa não termina por `SIGPIPE`: escrever em uma conexão fechada é `closed`.
 - Não há TLS nesta etapa. Ele vem no Types-7.
 
@@ -686,17 +688,20 @@ function answer(request: Request): Response uses fs.read {
 | `bodyLimit: usize` | 1 MiB | 413 |
 | `memoryLimit: usize` | 256 MiB, somando cabeçalhos, corpos e respostas ainda não enviadas de todas as conexões | Fecha conexões, como descrito abaixo |
 | `connectionLimit: u32` | 10.000 | Novas conexões esperam |
-| `headerTimeout: u32` | 10.000 | 408, e a conexão fecha |
+| `headerTimeout: u32` | 10.000 a partir do primeiro byte da requisição, até o último cabeçalho | 408, e a conexão fecha |
 | `bodyTimeout: u32` | 30.000 para o corpo inteiro, mais 1 segundo a cada 16 KiB | 408, e a conexão fecha |
-| `idleTimeout: u32` | 30.000 | A conexão fecha |
+| `idleTimeout: u32` | 30.000 sem nenhum byte de uma requisição, na conexão nova ou depois de uma resposta | A conexão fecha |
 | `writeTimeout: u32` | 30.000 para a resposta inteira, mais 1 segundo a cada 16 KiB. Ler aos poucos não renova o prazo | A conexão fecha |
 | `stopTimeout: u32` | 10.000 | As conexões que restam fecham |
 
 Estas respostas são do servidor, com corpo fixo, e não passam por `answer`. Depois de qualquer uma delas, e também de 400, 501 e 505, a conexão fecha: o que o cliente já enviou nunca é lido como outra requisição.
 
+- Se os primeiros bytes da requisição seguinte chegam enquanto `answer` roda, o prazo dela começa quando o servidor volta a ler.
+- Ao fechar depois de uma resposta, o servidor encerra o envio e descarta o que ainda chega por até 2 segundos. Fechar na hora faria o sistema do cliente jogar fora uma resposta que ele ainda não leu.
+
 **Falta de memória:** o servidor nunca para de atender para esperar que um cliente leia ou envie. Quando uma requisição ou resposta não cabe em `memoryLimit`, ele fecha conexões na hora, até caber:
 
-1. Soma o que cada endereço ocupa, incluindo o que está pedindo espaço, e escolhe o que mais ocupa. Em IPv6, os endereços com os mesmos 64 primeiros bits contam como um.
+1. Soma o que cada endereço ocupa, incluindo o que está pedindo espaço, e escolhe o que mais ocupa. Em IPv6, os endereços com os mesmos 64 primeiros bits contam como um. Um cliente IPv4 conta pelo endereço IPv4 inteiro, também quando o servidor atende em `"::"`.
 2. Dentro dele, fecha a conexão de maior produto entre os bytes que ainda segura e o tempo desde que começou a segurá-los, sem contar a que pede o espaço.
 3. Se só resta a que pede, ela recebe 503.
 
@@ -710,10 +715,11 @@ Assim, quem enche a memória a partir de um só endereço corta a si mesmo, mesm
 HTTP/1.1 e HTTP/1.0, pelas RFCs 9110 e 9112. Onde elas deixam escolher, vale o mais estrito:
 
 - Uma requisição malformada recebe 400, e a conexão fecha. Ela nunca chega a `answer`.
-- São malformadas: `LF` sem `CR`, `CR` solto, `NUL`, linha dobrada, espaço antes de `:`, nome ou método com caractere inválido, `Host` ausente em HTTP/1.1 ou repetido, `%` sem dois dígitos hexadecimais e `%00` no alvo.
+- São malformadas: `LF` sem `CR`, `CR` solto, `NUL`, linha dobrada, espaço antes de `:`, nome ou método com caractere inválido, `Host` ausente em HTTP/1.1 ou repetido, `%` sem dois dígitos hexadecimais e `%00` no alvo. Também o é uma linha vazia antes da requisição, que a RFC 9112 sugere ignorar: só clientes muito antigos a enviam.
+- **Caracteres do alvo:** no caminho valem os da RFC 3986 e também `|`, `[` e `]`. Na consulta vale todo caractere ASCII visível, exceto `"`, `<`, `>` e `#`. As exceções existem porque os navegadores enviam esses caracteres sem codificar, e recusá-los quebraria endereços comuns. Os outros são 400, e entre eles `\`, que alguns programas tratam como `/`, e todo byte acima de 127.
 - **Tamanho do corpo:** `Content-Length` com `Transfer-Encoding`, `Content-Length` repetido, mesmo igual, com sinal, com lista ou que não cabe em `u64`, `Transfer-Encoding` repetido e `Transfer-Encoding` que não seja exatamente `chunked` são malformados. Também o são em HTTP/1.0, no caso de `Transfer-Encoding`.
 - Extensões de bloco são ignoradas e contam em `headerLimit`. Campos depois do último bloco são lidos com as mesmas regras e descartados.
-- Um método fora da lista é 501, e outra versão do protocolo, 505. O alvo pode ser um caminho, `*` em `OPTIONS` ou um endereço completo. Neste, ficam o caminho e a consulta, e o servidor precisa ser igual ao de `Host`; senão, 400. A RFC mandaria ignorar `Host`, mas o programa poderia decidir por um nome que o proxy não usou.
+- Um método fora da lista é 501, e outra versão do protocolo, 505. O alvo pode ser um caminho, `*` em `OPTIONS` ou um endereço completo, que começa com `http://` e não tem usuário nem senha. Neste, ficam o caminho e a consulta, e o servidor precisa ser igual ao de `Host`, em que `:80` é o mesmo que nenhuma porta; senão, 400. A RFC mandaria ignorar `Host`, mas o programa poderia decidir por um nome que o proxy não usou.
 - Requisições enviadas em sequência são respondidas na mesma ordem, uma por vez.
 - `Expect: 100-continue` recebe o 100 só depois que os cabeçalhos passam em tudo; se o tamanho declarado excede o limite, recebe logo o 413. Em HTTP/1.0, `Expect` é ignorado.
 
@@ -721,7 +727,8 @@ HTTP/1.1 e HTTP/1.0, pelas RFCs 9110 e 9112. Onde elas deixam escolher, vale o m
 
 - O servidor acrescenta `Date`, `Content-Length` e `Connection`. O relógio usado em `Date` e nos prazos faz parte de `net.listen`.
 - A uma requisição `HEAD`, o corpo não é enviado, mas `Content-Length` diz o tamanho dele. Também não há corpo em 204 e 304, que saem sem `Content-Length`. Com um corpo não vazio, eles são inválidos.
-- Uma resposta que não pode ser escrita com segurança nunca é enviada: `status` fora de 200 a 599, nome ou valor de cabeçalho com caractere inválido, como um `LF` vindo de um dado de fora, um cabeçalho que é do servidor, como `Content-Length` e `Transfer-Encoding`, ou um tamanho maior que `memoryLimit`. O cliente recebe 500, e a saída de erro, uma linha com o motivo e o caminho pedido, sem os valores.
+- Uma resposta que não pode ser escrita com segurança nunca é enviada: `status` fora de 200 a 599, nome ou valor de cabeçalho com caractere inválido, como um `LF` vindo de um dado de fora, um cabeçalho que é do servidor, ou um tamanho maior que `memoryLimit`. O cliente recebe 500, e a saída de erro, uma linha com o motivo e o caminho pedido, sem os valores. A conexão continua, porque a requisição foi lida inteira.
+- **Cabeçalhos do servidor:** `Date`, `Content-Length`, `Connection`, `Transfer-Encoding`, `Keep-Alive`, `Upgrade`, `Trailer`, `TE` e `Proxy-Connection`. Eles descrevem a conexão ou o tamanho da mensagem, e um valor do programa poderia fazer o cliente e um proxy separarem as respostas em lugares diferentes. `header` também os recusa.
 
 ### Cliente
 
@@ -732,6 +739,7 @@ export function sendRequest(options: ClientOptions): Response throws NetFailed |
 - `ClientOptions` tem `url: string` e, opcionais, `method: Method` (`"GET"`), `headers: readonly Header[]`, `body: string`, `timeout: u32` (30.000, para a troca inteira), `headerLimit: usize` (64 KiB) e `bodyLimit: usize` (16 MiB).
 - `InvalidResponse` tem `url` e `reason`: endereço inválido ou `https`, resposta malformada, acima do limite ou cabeçalho recusado. Um tempo esgotado é `NetFailed`, com `timedOut`.
 - Uma resposta 1xx é lida e ignorada. A `HEAD`, 204 e 304 não têm corpo, diga o que disser `Content-Length`. O tamanho segue as mesmas regras estritas das requisições; sem tamanho, o corpo vai até a conexão fechar.
+- `Host` vem sempre de `url`. Um `Host` em `headers`, ou um dos cabeçalhos do servidor, é `InvalidResponse`: com dois nomes, quem está no caminho e quem responde poderiam escolher um cada.
 - Usa uma conexão por chamada. Não segue redirecionamentos: a resposta 3xx é devolvida, e o programa decide.
 - O nome `fetch` fica livre para a versão `async` do Types-5.
 

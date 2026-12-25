@@ -205,8 +205,11 @@ function partsUsed(m: Compiler): u64 {
   if (isPartUsed(m, L_HASH_NUMBER) || isPartUsed(m, L_HASH_TEXT)) {
     parts = parts | 1 << PART_HASH;
   }
-  if (isPartUsed(m, L_CALL) || isPartUsed(m, L_CALL_LONG) || isPartUsed(m, L_PLACE) || isPartUsed(m, L_WORD) || isPartUsed(m, L_WINDOWS) || isPartUsed(m, L_MISUSE) || isPartUsed(m, L_ENVIRONMENT) || isPartUsed(m, L_FAILURE) || isPartUsed(m, L_PLAIN) || isPartUsed(m, L_REPORT) || isPartUsed(m, L_FLUSH) || isPartUsed(m, L_ON_STOP) || isPartUsed(m, L_STOPS)) {
+  if (isPartUsed(m, L_CALL) || isPartUsed(m, L_CALL_LONG) || isPartUsed(m, L_PLACE) || isPartUsed(m, L_WORD) || isPartUsed(m, L_WINDOWS) || isPartUsed(m, L_MISUSE) || isPartUsed(m, L_ENVIRONMENT) || isPartUsed(m, L_FAILURE) || isPartUsed(m, L_PLAIN) || isPartUsed(m, L_REPORT) || isPartUsed(m, L_FLUSH)) {
     parts = parts | 1 << PART_SYSTEM;
+  }
+  if (isPartUsed(m, L_ON_STOP) || isPartUsed(m, L_STOPS)) {
+    parts = parts | 1 << PART_STOP;
   }
   if (isPartUsed(m, L_INPUT_FILL)) {
     parts = parts | 1 << PART_INPUT;
@@ -255,15 +258,12 @@ function partStart(m: Compiler, part: u64): u64 {
 }
 
 // The functions of Windows that the parts of the runtime in the program call, and the place of the
-// address of each in every call. Who runs other programs has them all, for `#imported`.
+// address of each in every call.
 function importUsed(ref m: Compiler, c: ref u8[], parts: u64): void {
   const sites: u64 = planWord(m, PLAN_SITES);
   const count: u64 = planWord(m, PLAN_SITES + 4);
   let imports: u64 = 0;
   let network: u64 = 0;
-  if (hasPart(parts, PART_RUN)) { // the loader needs those that can be asked for
-    imports = (1 << SECURITY_IMPORTS) - 1;
-  }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     if (!f.isAbstract && isKept(m, f)) {
       imports = imports | f.imports;

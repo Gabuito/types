@@ -35,7 +35,7 @@ const calls: Record<string, Call[]> = {
   "http.jsonResponse": [[`try jsonResponse<u32>(200, 1)`, ""]],
   "http.fileResponse": [[`try fileResponse(".", "a.txt")`, "fs.read"]],
   "net.connect": [[`const c = try connect({ host: "127.0.0.1", port: 1 }); try c.finish()`, "net.connect"]],
-  "net.listen": [[`try listen({ port: 0 })`, "net.listen"], [`try listen({ port: 0, timeout: 0 })`, "net.listen", misused]],
+  "net.listen": [[`const l = try listen({ port: 0 })`, "net.listen"], [`const l = try listen({ port: 0, timeout: 0 })`, "net.listen", misused]],
   "json.parseJson": [[`try parseJson<u32>("1")`, ""], [`try parseJson<string>("1")`, ""]],
   "json.parseJsonExact": [[`try parseJsonExact<boolean>("true")`, ""]],
   "json.stringifyJson": [[`try stringifyJson<u32>(1)`, ""]],

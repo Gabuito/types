@@ -101,11 +101,12 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 %define PART_MANAGED 4
 %define PART_HASH    5          ; keys of Map and Set
 %define PART_SYSTEM  6          ; what the library and the compiler use to ask the system for something
-%define PART_HOST    7          ; table of the host functions, and those that write
-%define PART_ARGS    8
-%define PART_FILES   9
-%define PART_RUN     10         ; needs FILES and MEMORY
-%define PARTS        11
+%define PART_STOP    7          ; asked to end, for serve
+%define PART_HOST    8          ; table of the host functions, and those that write
+%define PART_ARGS    9
+%define PART_FILES   10
+%define PART_RUN     11         ; needs FILES and MEMORY
+%define PARTS        12
 
 ; --- functions of Windows, by number ---
 %define I_ExitProcess       0

@@ -468,6 +468,10 @@ function deduceFrom(ref m: Compiler, ref n: Node, type: u64, parameters: TypeLis
       const received: u64 = try checkExpression(ref m, ref n, context);
       try keep(ref m, ref n);
       unify(ref m, type, received, parameters, ref found);
+    } else if (!isLinear(place) && isManaged(place) && typeRecord(m, place).kind === TR_PARAMETER && hasWrittenTypes(n)) {
+      const received: u64 = try checkExpression(ref m, ref n, 0);
+      try keep(ref m, ref n);
+      unify(ref m, type, received, parameters, ref found);
     }
     return;
   }
@@ -499,10 +503,15 @@ function deduceFrom(ref m: Compiler, ref n: Node, type: u64, parameters: TypeLis
     const element: u64 = elementOf(m, place);
     for (let part: Node | null = n.first; part !== null; part = part.next) {
       const value = part.first!;
-      try deduceFrom(ref m, ref value, element, parameters, ref found, at, deduced);
+      const inner: u64 = n.flag !== 0 && part.flag !== 0 ? place : element; // ...[a, b]
+      try deduceFrom(ref m, ref value, inner, parameters, ref found, at, deduced);
     }
   } else if (kind === E_OBJECT && (isInterface(m, place) || isUnion(m, place))) {
     const shape: u64 = isUnion(m, place) ? try caseOfObject(ref m, ref n, place) : place;
+    const spread = n.second;
+    if (spread !== null) {
+      try deduceFrom(ref m, ref spread, shape, parameters, ref found, at, deduced);
+    }
     for (let part: Node | null = n.first; part !== null; part = part.next) {
       const field = fieldNamed(m, shape, part.value);
       if (field !== null) {
@@ -512,6 +521,16 @@ function deduceFrom(ref m: Compiler, ref n: Node, type: u64, parameters: TypeLis
       }
     }
   }
+}
+
+// Every parameter of this literal was written with its type.
+function hasWrittenTypes(n: Node): boolean {
+  for (let written: Symbol | null = calleeOf(n)!.params; written !== null; written = written.next) {
+    if (written.type === 0) {
+      return false;
+    }
+  }
+  return true;
 }
 
 // The function of the program with this name, if it is not hidden by a variable, or one that is
@@ -565,6 +584,12 @@ function unify(ref m: Compiler, type: u64, received: u64, parameters: TypeList |
     const g = b.func!;
     unifyFunctions(ref m, f, g, parameters, ref found);
   } else if (kind === TR_UNION && same === TR_INTERFACE) { // one of its cases
+    for (let link: Case | null = a.cases; link !== null && b.template !== 0; link = link.next) {
+      if (typeRecord(m, link.type).template === b.template || link.type === b.template) {
+        const its: u64 = link.type;
+        unify(ref m, its, other, parameters, ref found);
+      }
+    }
     for (let link: TypeList | null = b.unions; link !== null; link = link.next) {
       const union: u64 = link.type;
       unify(ref m, place, union, parameters, ref found);

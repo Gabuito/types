@@ -75,7 +75,7 @@ function hostError(ref m: Compiler, name: u64): void throws Limit {
 // After the parser: numbers the errors that this program can meet.
 function numberHostErrors(ref m: Compiler): void throws Limit {
   for (let token: u64 = m.first; token < m.last; token += 1) {
-    if (m.tokens[token].kind === K_NAME) {
+    if (m.tokens[token].kind === K_NAME && !isFieldName(m, token)) {
       const name: u64 = wordAt(m, token);
       if (name === W_WRITE_FILE || name === W_SEND_OUTPUT || name === W_WRITE_FAILED || name === W_WRITE_TEXT) {
         try numberHostError(ref m, W_WRITE_FAILED);
@@ -94,6 +94,13 @@ function numberHostErrors(ref m: Compiler): void throws Limit {
   hostThrows(ref m, W_SEND_OUTPUT, written);
   const run: u64 = globalSymbol(m, W_RUN_FAILED)!.error;
   hostThrows(ref m, W_RUN_PROGRAM, run);
+}
+
+// a.name, or the name: before a type or a value, which means nothing outside of what declares it.
+function isFieldName(m: Compiler, token: u64): boolean {
+  const before: u64 = token === m.first ? 0 : m.tokens[token - 1].kind;
+  return before === P_DOT || (m.tokens[token + 1].kind === P_COLON
+    && (before === P_LBRACE || before === P_LPAREN || before === P_COMMA || before === P_SEMICOLON || before === KW_READONLY));
 }
 
 // The errors of checked, which are those that the program declares with the same names.
@@ -1153,7 +1160,7 @@ function checkTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
         }
         const at: u64 = label.at;
         const known = globalSymbol(m, name); // a predefined error that this program never meets
-        const isError: boolean = known !== null && known.kind === SY_ERROR;
+        const isError: boolean = known !== null ? known.kind === SY_ERROR : name >= W_OVERFLOW && name <= W_OUT_OF_RANGE;
         describe(ref m, 505, at, isError ? "nothing in this `try` throws %1s"
           : "there is no error %1s", pos, length, isError ? 0 : CERTAIN);
         keepRejection(ref m);
@@ -1437,10 +1444,23 @@ function isWrappable(m: Compiler, n: Node, found: u64, expected: u64): boolean {
   return true;
 }
 
-// Some token after the declaration of this parameter seems to assign to it.
+// Some token after the declaration of this parameter, until the end of its function, seems to
+// assign to it.
 function isAssigned(m: Compiler, parameter: Symbol): boolean {
+  let depth: u64 = 2; // in the list of parameters. Outside of it, 1
   for (let token: u64 = parameter.token + 1; m.tokens[token].kind !== K_END; token += 1) {
     const before: u64 = m.tokens[token - 1].kind;
+    const kind: u64 = m.tokens[token].kind;
+    if (kind === P_LPAREN || kind === P_LBRACE || kind === P_LBRACKET) {
+      depth++;
+    } else if (kind === P_RPAREN || kind === P_RBRACE || kind === P_RBRACKET) {
+      depth--;
+      if (depth === 0 || (depth === 1 && kind === P_RBRACE)) {
+        return false;
+      }
+    } else if (kind === P_SEMICOLON && depth === 1) {
+      return false;
+    }
     if (m.tokens[token].kind === K_NAME && m.tokens[token].value === parameter.name && before !== KW_LET && before !== KW_CONST
       && before !== P_DOT) {
       let after: u64 = token + 1;

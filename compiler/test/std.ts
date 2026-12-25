@@ -5,7 +5,7 @@
 // parte é declarada como não feita. Sem --partial, isso no Linux é uma falha.
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { userInfo } from "node:os";
 import { run } from "../../tools/lib/process.ts";
 import { exe, root, windows, wine, workFolder } from "./system.ts";
@@ -303,6 +303,24 @@ if (!windows) {
   chmodSync(at("novo"), 0o400);
   check("trocar um só de leitura", "replace::novo::pode", "ok");
   expect("quem decide é a pasta", [text("novo"), (statSync(at("novo")).mode & 0o7777).toString(8)], ["pode", "400"]);
+  // O que o usuário não pode. O root pode tudo, então o programa roda como outro usuário.
+  const root = process.getuid!() === 0;
+  const other = root ? { before: ["setpriv", "--reuid=65534", "--regid=65534", "--clear-groups"] } : {};
+  const doors = [dirname(program), place];
+  const modes = doors.map((door) => statSync(door).mode & 0o7777);
+  if (root) for (const door of doors) chmodSync(door, 0o755);
+  mkdirSync(at("fechada"));
+  writeFileSync(at("fechada/a"), "a");
+  writeFileSync(at("fechada/b"), "b");
+  chmodSync(at("fechada/b"), root ? 0o600 : 0);
+  chmodSync(at("fechada"), 0o555);
+  expect("em uma pasta em que não se escreve", said(["get::fechada/a", "get::fechada/b", "put::fechada/novo::x", "replace::fechada/a::x", "rename::fechada/a::fechada/c", "remove::fechada/a"], other), ["a", ...Array(5).fill("falhou: denied")]);
+  chmodSync(at("fechada"), root ? 0o700 : 0);
+  expect("em uma pasta em que não se entra", said(["get::fechada/a", "list::fechada"], other), Array(2).fill("falhou: denied"));
+  chmodSync(at("fechada"), 0o755);
+  expect("nada mudou", [readdirSync(at("fechada")).sort(), text("fechada/a")], [["a", "b"], "a"]);
+  rmSync(at("fechada"), { recursive: true });
+  doors.forEach((door, i) => chmodSync(door, modes[i]!));
 }
 
 // ---------------------------------------------------------------- um arquivo por volta

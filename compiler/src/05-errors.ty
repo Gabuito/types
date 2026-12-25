@@ -184,17 +184,17 @@ function openCaught(ref m: Compiler, n: Node, ref clause: Node, thrown: Symbol):
 // ---------------------------------------------------------------- code
 
 // The numbers of the errors, which are the constants of those without fields.
-function placeTags(ref m: Compiler, c: ref u8[]): void {
-  if (m.catches !== 0) {
-    align16(ref m, ref c);
-    m.tags = m.pos;
-    for (let error: u64 = 0; error <= LAST_ERROR; error++) {
-      const place: u64 = m.tags + error * 8;
-      put32(ref c, place, tagOfError(m, error));
-      put32(ref c, place + 4, 0);
-    }
-    m.pos += (LAST_ERROR + 1) * 8;
+function placeTags(ref m: Compiler, c: ref u8[]): u64 throws Limit {
+  try room(ref m, c);
+  align16(ref m, ref c);
+  const tags: u64 = m.pos;
+  for (let error: u64 = 0; error <= LAST_ERROR; error++) {
+    const place: u64 = tags + error * 8;
+    put32(ref c, place, tagOfError(m, error));
+    put32(ref c, place + 4, 0);
   }
+  m.pos = tags + (LAST_ERROR + 1) * 8;
+  return tags;
 }
 
 function hasObject(m: Compiler, error: u64, name: u64): boolean {
@@ -259,9 +259,8 @@ function receiveCaught(ref m: Compiler, c: ref u8[], clause: Node): void throws 
   if (bare !== 0) {
     bind(ref m, bare);
     emit3(ref m, ref c, 0x48, 0x8d, 0x05); // lea rax, [tags]
-    const site: u64 = m.pos;
-    const tags: u64 = m.tags;
-    emit32(ref m, ref c, distance(site + 4, tags));
+    try fixConstant(ref m, null, null);
+    m.stringFixes!.tags = true;
     emit4(ref m, ref c, 0x48, 0x8d, 0x04, 0xd0); // lea rax, [rax + rdx*8]
     try jump(ref m, ref c, received);
     bind(ref m, start);

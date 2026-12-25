@@ -154,6 +154,7 @@ if (windows) {
     ["função declarada que ele não importa", put(imports, image.readUInt32LE(imports) | 1 << 17)],
     ["função que não está entre as permitidas", put(imports + 4, image.readUInt32LE(imports + 4) | 1 << outside - 32)],
     ["dica no nome de uma importação", (changed) => { changed.writeUInt16LE(7, changed.indexOf("\0ReadFile\0") - 1); }],
+    ["outro ponto de entrada, que também funciona", put(0xa8, image.readUInt32LE(0xa8) + 8)],
     ["bytes a mais no fim", (changed) => Buffer.concat([changed, Buffer.alloc(0x200)])],
   ];
   for (const [name, edit, sum] of refused) {

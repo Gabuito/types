@@ -24,6 +24,33 @@ node http/speed.ts                       # quase oito horas; --rounds, --seconds
 `speed.ts` precisa do oha 1.17.0 (`cargo install oha --version 1.17.0 --locked`), do Node 26 e de uma máquina de quatro
 núcleos sem mais nada rodando. Por decisão do dono do projeto, a comparação com Axum e Actix espera a versão estável.
 
+## A velocidade, com uma thread
+
+**Este resultado é intermediário e não cumpre o marco**, que só conta com várias threads e com o Axum e o Actix.
+
+Em 25/12/2026, no commit 093b08b, em uma máquina virtual com 4 núcleos de um Intel Xeon de 2,1 GHz (kernel 6.18), com o
+Express 5.3.0, o Node 26.15.1 e o oha 1.17.0. O servidor em Types usa uma thread, e o Express, um processo. As medidas
+foram mais curtas que as do documento do marco: 3 rodadas de 8 segundos, com 3 de aquecimento, e não 10 de 30 com 10.
+Em cada carga, a mediana das rodadas. O p99 é o do ritmo em que os dois servidores aguentam a carga: 70% da vazão do mais lento.
+
+| Carga, conexões | Types, por segundo | Express, por segundo | Mínimo em C, por segundo | p99 da Types | p99 do Express | Memória da Types | Memória do Express |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Texto, 64 | 90.845 | 36.076 | 146.525 | 0,73 ms | 54,03 ms | 4,4 MiB | 101,4 MiB |
+| Texto, 1.024 | 113.137 | 23.859 | 140.852 | 0,80 ms | 34,43 ms | 5,0 MiB | 130,2 MiB |
+| JSON, 64 | 86.404 | 30.317 | 150.428 | 0,78 ms | 191,41 ms | 4,5 MiB | 101,7 MiB |
+| JSON, 1.024 | 77.386 | 24.065 | 154.614 | 0,91 ms | 213,37 ms | 5,2 MiB | 132,7 MiB |
+| Validação, 64 | 55.800 | 17.423 | 131.705 | 0,83 ms | 53,91 ms | 4,5 MiB | 110,9 MiB |
+| Validação, 1.024 | 59.699 | 18.170 | 141.381 | 0,93 ms | 32,01 ms | 5,2 MiB | 137,5 MiB |
+| Arquivo de 64 KiB, 64 | 35.457 | 8.030 | 54.181 | 0,72 ms | 114,81 ms | 4,6 MiB | 202,0 MiB |
+| Arquivo de 64 KiB, 1.024 | 26.371 | 7.333 | 52.709 | 0,83 ms | 86,97 ms | 5,9 MiB | 253,9 MiB |
+| Uma conexão por requisição, 64 | 53.827 | 19.730 | 57.490 | 1,61 ms | 150,54 ms | 4,6 MiB | 176,7 MiB |
+| Uma conexão por requisição, 1.024 | 45.642 | 21.341 | 50.624 | 2,03 ms | 67,58 ms | 5,0 MiB | 175,7 MiB |
+
+Pela média geométrica das cargas, a Types tem 3,2 vezes a vazão do Express (intervalo de 3,1 a 3,4) e 0,60 da vazão do
+servidor mínimo (0,58 a 0,63), com 3% da memória do Express. **A meta do marco contra o Express é 5 vezes a vazão, e esta
+versão não chega lá.** O gerador de carga ficou acima de 90% da CPU dele com o servidor mínimo em quase todas as cargas e
+com os dois na carga de uma conexão por requisição: nesses casos, a vazão real pode ser maior.
+
 ## A comparação com outros leitores
 
 O que importa é onde cada requisição acaba e o que chega ao programa. Uma requisição que os dois aceitam precisa ser a

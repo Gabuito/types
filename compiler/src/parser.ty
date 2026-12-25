@@ -239,6 +239,9 @@ import {
   rejectImported,
   startsImport,
   wordAt,
+  marksList,
+  startsLink,
+  tellMark,
 } from "./modules.ty";
 import {
   breakDeclaration,
@@ -496,9 +499,15 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
     try parseInterface(ref m);
   } else if (startsType(m)) {
     try parseTypeDeclaration(ref m);
-  } else if (peek(m) === KW_EXPORT && next === P_LBRACE) {
+  } else if (peek(m) === KW_EXPORT && startsLink(m, m.token)) {
     advance(ref m);
-    try parseLink(ref m, s, true, false);
+    if (marksList(m, m.token)) {
+      tellMark(
+        ref m,
+        "`export type` does not take names between braces in Types: write only `export`, which is also for types",
+      );
+    }
+    try parseLink(ref m, s, true);
   } else {
     if (peek(m) === KW_EXPORT && (next === P_STAR || next === KW_DEFAULT)) {
       advance(ref m);

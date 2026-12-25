@@ -69,7 +69,7 @@ Para cada ação há uma forma de escrevê-la, e ela é a mais clara.
 
 ## Sintaxe
 
-A referência é o TypeScript 7.1, [estável desde 18 de dezembro de 2026](https://alphasignal.ai/news/microsoft-s-typescript-7-1-cuts-type-checking-time-in-half-and-adds-framework). Funções, classes, interfaces, genéricos, uniões, `const`, `let`, `for`, `switch` e módulos são escritos da mesma forma.
+A referência é o TypeScript 7.1, [estável desde 18 de dezembro de 2026](https://alphasignal.ai/news/microsoft-s-typescript-7-1-cuts-type-checking-time-in-half-and-adds-framework). Funções, interfaces, genéricos, uniões, `const`, `let`, `for`, `switch` e módulos são escritos da mesma forma.
 
 ```ts
 export function countPrimes(limit: u32): u32 throws OutOfMemory {
@@ -90,14 +90,14 @@ export function countPrimes(limit: u32): u32 throws OutOfMemory {
 
 - **Funciona com pouca mudança:** código TS tipado que usa só funções, interfaces, uniões e controle de fluxo, sem bibliotecas do JavaScript.
 - **Igual na escrita, diferente no significado:** o tamanho e os índices de um texto contam bytes UTF-8, não unidades UTF-16. Dois tipos com os mesmos campos são diferentes se têm nomes diferentes. `sort()` ordena números como números, `!` é checado em execução, e um inteiro que não cabe no tipo é defeito.
-- **Não existe em Types:** `var`, `==`, `undefined`, `number`, `forEach`, `as` para tipos, `eval`, `prototype`, `arguments` e conversões implícitas. O compilador sugere a troca em cada caso.
+- **Não existe em Types:** `var`, `==`, `undefined`, `class`, `number`, `forEach`, `as` para tipos, `eval`, `prototype`, `arguments` e conversões implícitas. O compilador sugere a troca em cada caso.
 - **Mutação visível:** uma chamada que pode alterar um argumento o marca, como em `readInput(ref line)`. Sem a marca, a função não o altera **diretamente**. Ainda pode alterá-lo por outro caminho, como o resultado de outra função, e estas são as [saídas conhecidas](types-1.md#quem-pode-alterar-um-parâmetro). Enquanto existirem, a falta da marca não é uma garantia, e o guia diz isso.
-- **Sem coerção e sem herança comum:** `===` exige o mesmo tipo dos dois lados, e `class X extends Error` só declara um erro.
+- **Sem coerção e sem herança comum:** `===` exige o mesmo tipo dos dois lados, e `class X extends Error` só declara um erro. Um campo `private` de uma `interface`, no Types-6, só é visto no módulo dela.
 - **Novo em relação ao TS:** `own`, `ref`, `struct`, `throws`, `uses` e `raw`, além de `try` antes de uma chamada. Quem escreve provas usa também `requires`, `ensures`, `invariant` e `decreases`.
 
 ## Tipos
 
-Todo valor tem um tipo conhecido na compilação, e o tipo é verdadeiro na execução. `as` converte com checagem, nunca apenas silencia o compilador.
+Todo valor tem um tipo conhecido na compilação, e o tipo é verdadeiro na execução. `as` não converte valores: `u32(x)` converte um número, e `x is T` confere um tipo.
 
 - Os números são `i8` a `i64`, `u8` a `u64`, `usize`, `f32` e `f64`. `number`, do TypeScript, não existe: ele é o `f64`, e quase sempre é usado para contar, onde o certo é `u32` ou `usize`.
 - `null` é a única ausência de valor, e só existe onde o tipo diz `T | null`.
@@ -140,8 +140,20 @@ Há três modos, e o tipo de cada valor diz em qual ele está.
 
 - Um `own` tem um só dono. Passá-lo adiante transfere a posse, e usá-lo depois disso é erro de compilação.
 - Um parâmetro `ref T` empresta o valor durante a chamada. Ele não pode ser guardado nem devolvido, o que dispensa as anotações de tempo de vida do Rust. `ref T` é exclusivo e permite escrever; `ref readonly T` só lê e pode ser compartilhado.
-- `fill` e `copy` cumprem o papel de `memset` e `memcpy`, com checagem de tamanho.
-- Na primeira versão, um bloco `own` não guarda referências gerenciadas, nem o contrário. Isso mantém o coletor simples.
+- `fill` e `set` cumprem o papel de `memset` e `memcpy`, com checagem de tamanho. Os nomes são os dos vetores de bytes do TypeScript. `copy` tem outro sentido, [abaixo](#compartilhar-montar-e-copiar).
+- Na primeira versão, um bloco `own` não guarda referências gerenciadas, nem o contrário. Isso mantém o coletor simples. No Types-6, uma `interface` pode ter [campos `own`](plano.md#own-em-um-campo), e passa a ser `own` por inteiro.
+
+### Compartilhar, montar e copiar
+
+| O que você quer | Como se escreve |
+| --- | --- |
+| Outro nome para o mesmo objeto | `a = b` |
+| Um objeto ou lista nova, em que você troca algo e o resto é o mesmo | `{ ...b, age: 3 }`, `[...a, x]` |
+| Uma duplicata independente, com tudo o que ela alcança | `copy b`, a partir do Types-4 |
+
+Números e `boolean` são copiados por `=`, textos nunca mudam, e objetos, vetores e `Map` são compartilhados, então `=` custa quase nada. A exceção é o `struct`, dado simples do Types-4: `=` o copia por inteiro, e um `struct` grande custa o seu tamanho. `const` fixa o nome, não o conteúdo, também com uma exceção: um `const` de `struct` não muda, porque a mudança ficaria só na cópia.
+
+Monte o valor novo com `...` quando sabe o que muda. Use `copy` quando os objetos apontam uns para os outros ou a profundidade não é conhecida. As regras estão no [plano](plano.md#copiar-um-objeto).
 
 ## Erros e saídas
 
@@ -183,11 +195,12 @@ export function main(): 0 | 2 uses fs.read, io.out {
 Duas tarefas nunca alteram a mesma memória sem sincronização, porque o compilador recusa o programa. A exceção são os trechos `raw`. Nenhum destes recursos cria palavras novas: `scope`, `region`, `Shared`, `Mutex` e os demais são funções e tipos da biblioteca.
 
 ```ts
-export async function parallelSum(values: Shared<u64[]>, workers: usize): Promise<u64> {
-  const total = new Mutex<u64>(0);
-  await scope((tasks) => {
+export function parallelSum(values: Shared<u64[]>, workers: usize): u64
+  throws ThreadFailed uses thread.start {
+  const total = new Atomic<u64>(0);
+  try scope((tasks) => {
     for (const part of values.split(workers)) {
-      tasks.spawn(() => {
+      try tasks.spawn(() => {
         const partial = sum(part);
         total.update((current) => current + partial);
       });
@@ -201,17 +214,19 @@ export async function parallelSum(values: Shared<u64[]>, workers: usize): Promis
 | --- | --- |
 | `own T` | A posse muda de thread; a origem perde o acesso |
 | `Shared<T>` | Imutável por inteiro. Só nasce de uma `region` ou de uma cópia. Liberado quando a última thread o solta |
-| `Mutex<T>`, `Atomic<T>`, `Channel<T>` | Únicas formas de alterar ou trocar dados. Só levam escalares, `string` copiado, `own` e `Shared` |
+| `Atomic<T>` | Um escalar que várias threads alteram |
+| `Mutex<T>` | Qualquer outro dado que várias threads alteram: `string` copiado, `struct`, `own` e `Shared` |
+| `Channel<T>` | Uma fila de valores de uma thread para outra: escalares e o que um `Mutex` leva |
 | Objeto gerenciado comum | Não atravessa; precisa ser copiado ou criado em uma `region` |
 
 `region(() => parse(file))` cria os objetos em uma área própria e devolve um `Shared<T>`. A área inteira é congelada sem cópia, pode conter ciclos e é liberada de uma vez. É o que permite a várias threads lerem a mesma árvore de um compilador.
 
 - **Threads do sistema, geridas pelo código:** quantidade, núcleos, prioridade, espera, cancelamento e encerramento são escolhidos pelo programa. Os detalhes estão no [plano](plano.md#types-5-concorrência-e-rede).
 - **Coletor por thread:** cada thread tem sua própria área gerenciada. Uma coleta não pausa as demais.
-- **`async` e `await`:** iguais aos do TypeScript. Na mesma thread, a troca de tarefa só ocorre em um `await`.
+- **`async` e `await`:** escritos como no TypeScript. Na mesma thread, a troca de tarefa só ocorre em um `await`. Uma chamada `async` sem `await` é recusada, e duas coisas ao mesmo tempo são sempre duas tarefas de um `scope`.
 - **Tarefas com dono:** nenhuma sobrevive ao seu `scope`. Se uma falha, as outras são canceladas e o erro sobe.
 - **Atômicos:** ordens `relaxed`, `acquire`, `release` e `seqCst`, com o mesmo significado do C++20. O padrão é `seqCst`.
-- **Interrupções:** no perfil `kernel`, uma função com `uses interrupt` só acessa atômicos e travas próprias para interrupção. Ela não pode chamar nada que declare `uses sleep`, como uma alocação que espera memória.
+- **Interrupções:** no perfil `kernel`, uma função com `uses cpu.interrupt` só acessa atômicos e travas próprias para interrupção. Ela não pode chamar nada que declare `uses time.sleep`, como uma alocação que espera memória.
 - **Travamento mútuo:** `Mutex<T, nível>` obriga a adquirir travas em ordem, e é exigido no perfil `kernel`. Esperas circulares em canais continuam possíveis e só aparecem em teste.
 
 ## Provas opcionais
@@ -375,7 +390,7 @@ Types precisa conviver com o código que já existe, e o C é a língua comum en
 
 - **Chamar C:** `types bind arquivo.h` gera as declarações. Uma função C é tratada como `raw` até alguém escrever uma camada segura sobre ela.
 - **Ser chamado por C:** `export "C"` gera a função e o cabeçalho.
-- **Layout:** `struct` com `layout c` tem os mesmos bytes que em C, no Linux e no Windows.
+- **Layout:** todo `struct` tem os mesmos bytes que em C, no Linux e no Windows.
 
 | Camada | Conteúdo | Exige |
 | --- | --- | --- |

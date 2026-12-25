@@ -5,6 +5,8 @@ Types-1 acrescenta ao [Types-0](types-0.md) o que falta para escrever programas 
 - Todo programa Types-0 válido é um programa Types-1 válido, com o mesmo resultado, salvo se usar como nome uma das três palavras que passam a ser reservadas: `interface`, `null` e `default`.
 - O que não está em nenhum dos dois documentos é recusado, nunca aceito com outro significado.
 
+> **A partir da 0.3.0,** algumas formas deste documento saem da linguagem, como `number`, `forEach`, `slice(0)` e `readText` sem `import`. A lista e a forma que fica estão em [Types-3](types-3.md#formas-que-saem), que prevalece.
+
 ## 1. Exemplo
 
 ```ts
@@ -397,7 +399,7 @@ O compilador de Types-1 em diante se chama `types`, com os comandos e as opçõe
 | `T0507` | `missing_default` | `switch` sem `default` |
 | `T0508` | `unneeded_checked` | `checked` sem nenhuma conta que possa falhar |
 
-As posições são: em `T0310`, o início da expressão; em `T0311`, o nome do membro; em `T0312`, o `{`; em `T0313`, o segundo valor; em `T0507`, o `switch`; em `T0508`, o `checked`; em `D0006`, o `!`. Além delas:
+As posições são: em `T0310`, o início da expressão; em `T0311`, o nome do membro; em `T0312`, o `{`; em `T0313`, o segundo valor; em `T0507`, o `switch`; em `T0508`, o `checked`, ou o `wrap` que [não cabe nele](types-3.md#wrap-com-conta-modular); em `D0006`, o `!`. Além delas:
 
 - `T0203`: o nome do campo, se ele é `readonly`; senão, a variável que só permite ler, como o `p` de `(r ?? p).age = 1` com `ref r`; em outro caso, o início da expressão alterada.
 - `T0302` em `x!` e em `??`, se o valor não pode ser `null`.

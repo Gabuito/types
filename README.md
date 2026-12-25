@@ -11,3 +11,5 @@ O compilador é escrito na própria Types, compila a si mesmo e gera programas p
 - [Resultados e desempenho](../../tree/historico), atualizados a cada commit da `main`
 
 Licença: [Apache 2.0 com a exceção do LLVM](LICENSE) (`Apache-2.0 WITH LLVM-exception`). Um programa feito em Types não precisa levar a licença da Types junto. Copyright 2026 The Types Authors. Há partes de terceiros, com os [créditos](THIRD-PARTY.md).
+
+Para avisar de uma falha de segurança em particular, veja [SECURITY.md](SECURITY.md).

@@ -174,10 +174,12 @@ function onlyThrows(block: Block, outside: boolean): boolean {
       case "if": return [list(x.a, inTry), list(x.b, inTry)].some(Boolean);
       case "switch": return x.cases.map((body) => list(body, inTry)).some(Boolean);
       case "try": {
-        const before = exits.has("é apanhado");
+        const before = exits.delete("é apanhado");
         const goes = list(x.body, true);
-        if (!before) exits.delete("é apanhado"); // pelos próprios cases, que são conferidos aqui
-        return [goes, ...x.cases.map((handler) => list(handler.body, inTry))].some(Boolean);
+        const isReached = exits.delete("é apanhado"); // pelos próprios cases, que são conferidos aqui
+        if (before) exits.add("é apanhado");
+        // Um catch a que nada chega, como o de um try que começa por um laço sem fim, não conta.
+        return [goes, ...(isReached ? x.cases.map((handler) => list(handler.body, inTry)) : [])].some(Boolean);
       }
       case "loop": {
         const before = new Set(exits);
@@ -664,6 +666,9 @@ const FIXED: [string, string | null, Block, boolean?][] = [
   ["arquivo, o case às vezes volta", "T0420", [attempt([call(), close()], { 0: [when([back()]), raise(1)], 2: [] })]],
   ["arquivo, falha de outro argumento tratada", "T0420", [attempt([argument("w0")], { 0: [] })]],
   ["arquivo, falha de outro argumento que sai", null, [argument("w0")]],
+  ["arquivo, o case não tem fim", null, [attempt([call(), close()], { 0: [loop([again()], "true")], 2: [] })]],
+  ["arquivo, no case, um catch a que nada chega", null, [attempt([call(), close()], { 0: [attempt([loop([again()], "true"), call()], { 0: [] })], 2: [] })]],
+  ["arquivo, no case, um catch a que algo chega", "T0420", [attempt([call(), close()], { 0: [attempt([call()], { 0: [] })], 2: [] })]],
   ["arquivo devolvido em return", "T0420", [when([back()]), close()]],
   ["arquivo declarado no try", "T0420", [close(), attempt([{ t: "declare", x: "w1" }, call(), free("w1")], { 0: [] })]],
   ["arquivo descartado", null, [write(), free("w0")]],

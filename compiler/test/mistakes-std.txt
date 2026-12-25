@@ -95,3 +95,7 @@ function f(): boolean {
 §}
 export function main(): void uses io.out { print(f()); }
 --- true
+=== T0503 review try antes de ( pode ter perdido o nome da função
+function same(a: u32): u32 { return a; }
+export function main(): void uses io.out { print(§‹try ¦›(same(2))); }
+--- 2

@@ -732,7 +732,9 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
   } else if (repair === REPAIR_NAME) {
     insert = `ref ${writtenAs(m, s, m.arguments[0])}`;
   } else if (repair === REPAIR_WORD) { // a comment after it stays
-    const from: u64 = m.tokens[tokenAt(m, at)].pos;
+    const token: u64 = tokenAt(m, at);
+    const from: u64 = m.tokens[token].pos;
+    review = m.tokens[token + 1].kind === P_LPAREN; // the name of a function can be missing there
     while (s[from + remove] <= 32) {
       remove++;
     }

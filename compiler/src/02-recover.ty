@@ -263,6 +263,13 @@ function startsAlone(m: Compiler, token: u64): boolean {
   return columnOf(m.tokens[token].at) === 1 && (kind === KW_EXPORT || kind === KW_FUNCTION || kind === KW_CLASS || kind === KW_INTERFACE);
 }
 
+// The word at this token is the type of a declaration, or the x64 of a function, and not its name.
+function opensDeclaration(m: Compiler, token: u64): boolean {
+  const before: u64 = m.tokens[token - 1].kind;
+  const names: boolean = before === K_NAME || before === KW_CONST || before === KW_FUNCTION || before === KW_CLASS || before === KW_INTERFACE;
+  return !names && (wordAt(m, token) === W_X64 || wordAt(m, token) === W_TYPE);
+}
+
 // What the declaration that starts at this token leaves behind. A function whose header was read
 // can still be called, and the other names mean nothing any more. Last is the function before it.
 function breakDeclaration(ref m: Compiler, start: u64, ref last: Func | null): void {
@@ -282,7 +289,7 @@ function breakDeclaration(ref m: Compiler, start: u64, ref last: Func | null): v
     m.lastFunction = last;
   }
   let token: u64 = start;
-  while (token < m.token && (m.tokens[token].kind !== K_NAME || wordAt(m, token) === W_X64 || wordAt(m, token) === W_TYPE)) {
+  while (token < m.token && (m.tokens[token].kind !== K_NAME || opensDeclaration(m, token))) {
     token += 1;
   }
   if (token === m.token) {

@@ -16,27 +16,19 @@ Validado no host da sessão em 2026-12-25T02:05:19.580Z (UTC).
 
 ## Regressões de desempenho
 
-| Sistema | Programa | Medida | Antes | Agora | Aumento | Segunda medição |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| Linux | exit-zero | bytes do binário | 10.632 | 12.353 | 16,2% |  |
-| Linux | fibonacci | bytes do binário | 10.792 | 12.353 | 14,5% |  |
-| Linux | grep | bytes do binário | 22.732 | 25.180 | 10,8% |  |
-| Linux | primes | bytes do binário | 11.205 | 12.350 | 10,2% |  |
-| Linux | text-columns | bytes do binário | 22.996 | 25.444 | 10,6% |  |
-| Windows | crc32c-raw | bytes do binário | 7.680 | 8.704 | 13,3% |  |
-| WSL | crc32c-raw | bytes do binário | 11.113 | 12.377 | 11,4% |  |
-| WSL | exit-zero | bytes do binário | 10.200 | 12.376 | 21,3% |  |
-| WSL | exit-zero | tempo do runner, em vezes o C -O0 | 1,21 | 1,62 | 34,2% |  |
-| WSL | fibonacci | bytes do binário | 10.376 | 12.376 | 19,3% |  |
-| WSL | primes | bytes do binário | 10.773 | 12.373 | 14,9% |  |
-
-**Inconclusivo por ruído**
-
-O aumento passou do limite, mas cabe na dispersão das medidas, e não se repetiu em uma segunda medição, quando houve.
-
-| Sistema | Programa | Medida | Antes | Agora | Aumento | Segunda medição |
-| --- | --- | --- | ---: | ---: | ---: | ---: |
-| Linux | calculator | tempo do binário, em vezes o C -O0 | 1,47 | 1,84 | 25,5% | 1,45 |
+| Sistema | Programa | Medida | Comparada com | Antes | Agora | Aumento | Segunda medição |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: |
+| Linux | exit-zero | bytes do binário | medidas anteriores | 10.632 | 12.353 | 16,2% |  |
+| Linux | fibonacci | bytes do binário | medidas anteriores | 10.792 | 12.353 | 14,5% |  |
+| Linux | grep | bytes do binário | medidas anteriores | 22.732 | 25.180 | 10,8% |  |
+| Linux | primes | bytes do binário | medidas anteriores | 11.205 | 12.350 | 10,2% |  |
+| Linux | text-columns | bytes do binário | medidas anteriores | 22.996 | 25.444 | 10,6% |  |
+| Windows | crc32c-raw | bytes do binário | medidas anteriores | 7.680 | 8.704 | 13,3% |  |
+| WSL | crc32c-raw | bytes do binário | medidas anteriores | 11.113 | 12.377 | 11,4% |  |
+| WSL | exit-zero | bytes do binário | medidas anteriores | 10.200 | 12.376 | 21,3% |  |
+| WSL | exit-zero | tempo do runner, em vezes o C -O0 | medidas anteriores | 1,21 | 1,62 | 34,2% |  |
+| WSL | fibonacci | bytes do binário | medidas anteriores | 10.376 | 12.376 | 19,3% |  |
+| WSL | primes | bytes do binário | medidas anteriores | 10.773 | 12.373 | 14,9% |  |
 
 ## Linux: 79 de 79 verificações da Types passaram
 
@@ -537,3 +529,4 @@ O valor depois de ± é metade da distância entre o primeiro e o terceiro quart
 Node v22.22.1.
 Os arquivos estavam em um disco do Windows, o que pode aumentar o tempo de partida de cada programa.
 Medido com o kit do commit 20594bf. O compilador, os programas de teste e o comparador são os mesmos, byte a byte, deste commit.
+A carga do computador foi anotada durante a rodada: entre 7% e 30%.

@@ -114,6 +114,7 @@ O valor depois de ± é metade da distância entre o primeiro e o terceiro quart
 Node v22.22.1.
 Os arquivos estavam em um disco do Windows, o que pode aumentar o tempo de partida de cada programa.
 Medido com o kit do commit 20594bf. O compilador, os programas de teste e o comparador são os mesmos, byte a byte, deste commit.
+A carga do computador foi anotada durante a rodada: entre 7% e 30%.
 
 ![Tempo da Types em relação ao C -O0, por programa e commit](tempo-linux-x64-wsl.svg)
 

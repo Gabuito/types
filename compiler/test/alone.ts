@@ -64,8 +64,8 @@ for (const file of readdirSync(join(root, "compiler/std")).filter((name) => name
     }
     for (const [call, uses, answer = ""] of calls[title]!) {
       checks++;
-      const names = [...source.matchAll(/^export function (\w+)/gm)].map((m) => m[1]!).filter((one) => new RegExp(`\\b${one}\\(`).test(call));
-      const body = call.includes("try ") ? `try { ${call}; } catch (e) { switch (e.kind) { case "${errors[module]}": break; } }` : `${call};`;
+      const names = [...source.matchAll(/^export function (\w+)/gm)].map((m) => m[1]!).filter((one) => new RegExp(`\\b${one}[<(]`).test(call));
+      const body = call.includes("try ") ? `try { ${call}; } catch (e) { switch (e.kind) { case "${errors[title] ?? errors[module]}": break; } }` : `${call};`;
       writeFileSync(join(folder, "main.ty"), `import { ${names.join(", ")} } from "std/${module}";\nexport function main(): void${uses && ` uses ${uses}`} { ${body} }\n`);
       writeFileSync(join(folder, "a.txt"), "a\n");
       const command = [compiler, "run", "main.ty"];

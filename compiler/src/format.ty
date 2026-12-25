@@ -1,5 +1,4 @@
 import { hostFunctions } from "./check.ty";
-import { isArray } from "./compound.ty";
 import {
   ERROR_READ,
   KEYWORD,
@@ -79,14 +78,9 @@ import {
   W_OF,
   W_TYPE,
 } from "./defs.ty";
-import { room } from "./encode.ty";
-import { from } from "./flow.ty";
-import { close } from "./generic.ty";
-import { chosen } from "./json.ty";
 import { continuesName, internWords, lex } from "./lexer.ty";
 import { Loaded, blankLoading, byteOf, loadRest, readProgram } from "./load.ty";
 import {
-  apart,
   argumentIs,
   fileError,
   layText,
@@ -100,11 +94,10 @@ import { LIMIT_STYLE, Limit, Rejected } from "./memory.ty";
 import { isModuleWord, lineOf, wordAt } from "./modules.ty";
 import { parseModules, precedence, startsLambda } from "./parser.ty";
 import { keepRejection } from "./recover.ty";
-import { opening, piece } from "./repair.ty";
 import { Compiler, blankCompiler } from "./shapes.ty";
 import { MISSING, onWindows, pieceOf, realFolder } from "./system.ty";
 import { startsTest } from "./test.ty";
-import { closing, isScalar, opensParameters, startsArguments, survey } from "./types.ty";
+import { isScalar, opensParameters, startsArguments, survey } from "./types.ty";
 
 // ================================================================ the only style
 // types format, pack and view. The tokens of a file become a tree of pieces of text and of places

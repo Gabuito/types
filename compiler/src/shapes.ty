@@ -1,4 +1,3 @@
-import { hostError, reach } from "./check.ty";
 import {
   LAST_ERROR,
   MAX_DIGITS,
@@ -8,18 +7,10 @@ import {
   MAX_TEMPS,
   NONE,
 } from "./defs.ty";
-import { holds } from "./facts.ty";
-import { joins } from "./format.ty";
-import { defectStubs, element, throwStubs } from "./generate.ty";
-import { nest, scan } from "./lambda.ty";
 import { BIG_SIZE } from "./lexer.ty";
-import { broken, listed } from "./load.ty";
-import { start, test, waiting } from "./main.ty";
-import { library } from "./members.ty";
-import { limit } from "./memory.ty";
 import { Module, Pending } from "./modules.ty";
 import { Rejection } from "./recover.ty";
-import { Mend, mend } from "./repair.ty";
+import { Mend } from "./repair.ty";
 import { Test } from "./test.ty";
 
 // ================================================================ shapes of the data

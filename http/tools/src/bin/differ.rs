@@ -256,7 +256,7 @@ fn why_line(line: &[u8], whole: bool) -> Result<(&[u8], &[u8], bool), &'static s
     if size > 32 {
         return Err("método com mais de 32 letras");
     }
-    if method == b"CONNECT" {
+    if method.eq_ignore_ascii_case(b"CONNECT") {
         return Err("CONNECT, que pede um túnel");
     }
     let rest = &line[size + 1..];
@@ -415,7 +415,7 @@ fn main() {
     let pieces: Vec<Vec<u8>> = cases.drain(..split).collect();
     let (seed, count): (u64, usize) = (args[2].parse().unwrap(), args[3].parse().unwrap());
 
-    let mut child = Command::new(&args[1]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let mut child = Command::new(&args[1]).arg(&args[2]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     let mut to = child.stdin.take().unwrap();
     let mut from = BufReader::with_capacity(1 << 20, child.stdout.take().unwrap());
     let (pieces, cases) = (std::sync::Arc::new(pieces), std::sync::Arc::new(cases));

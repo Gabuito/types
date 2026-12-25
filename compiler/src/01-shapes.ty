@@ -960,6 +960,8 @@ interface Compiler {
   writing: u64; // the bits of the files open for writing that did not reach the end of their block
   lent: u64; // those already given to a call that did not start yet, because of its other arguments
   loose: boolean; // the same, without a variable
+  inside: Node | null; // the checked around what is being followed
+  insideTried: boolean; // there is a `try` before it
   joins: u64; // how many were made
   least: u64; // the order of the first of those where some path went, or 0 if it left the function without an error
   throwsMask: u64; // what may leave the function
@@ -1043,7 +1045,6 @@ interface Compiler {
   sayEnd: u64; // where the text of a type is cut
   signatures: boolean; // find what literals change
   repairName: u64; // of the function to call in the correction
-  repairText: string;
   mend: Mend | null; // the correction, if repair is REPAIR_MEND
   hole: u64; // type of what a call still has to find
   instances: u64; // how many functions were made from generic ones
@@ -1142,6 +1143,8 @@ function blankCompiler(): Compiler {
     writing: 0,
     lent: 0,
     loose: false,
+    inside: null,
+    insideTried: false,
     joins: 0,
     least: 0,
     continues: null,
@@ -1227,7 +1230,6 @@ function blankCompiler(): Compiler {
     sayEnd: 0,
     signatures: false,
     repairName: 0,
-    repairText: "",
     mend: null,
     hole: 0,
     instances: 0,

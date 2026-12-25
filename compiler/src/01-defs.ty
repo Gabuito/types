@@ -594,7 +594,7 @@ const E_ATMOST: u64 = 42;
 const S_FIELD: u64 = 43;
 // statements of Types-1
 //   S_EACH     for (const value of a), body, detail = its variables. In a map, mark = name of the
-//              second one, and flag 1 = there are two
+//              second one, and flag 1 = there are two. extra = position of `for`, as at is that of the name
 //   S_SWITCH   a = value, b = cases (S_CASE, whose labels have a literal in a), c = default block
 const S_EACH: u64 = 44;
 const S_SWITCH: u64 = 45;
@@ -758,7 +758,6 @@ const REPAIR_NAME: u64 = 2; // ref and the name in the message
 const REPAIR_REMOVE: u64 = 3; // nothing
 const REPAIR_WRAP: u64 = 5; // a literal that calls the function of the type in the third argument
 const REPAIR_ENCLOSE: u64 = 4; // what it removes, in parentheses. Its place in s is the third argument
-const REPAIR_PATH: u64 = 6; // m.repairText, inside the quotes
 const REPAIR_EXPORT: u64 = 7; // export
 const REPAIR_MEND: u64 = 8; // what m.mend says
 const REPAIR_WORD: u64 = 9; // nothing, also in place of the blanks after it

@@ -100,6 +100,9 @@ function from(bits: u64): u64 {
 
 // This error goes to the catch of target.
 function noteOpen(ref m: Compiler, ref target: ErrorScope, errors: u64, at: u64): void {
+  if (m.reached === 0) {
+    return;
+  }
   m.least = Math.min(m.least, target.order);
   const open: u64 = m.writing & (~m.used | m.lent);
   if (open !== 0 || m.loose) {
@@ -151,6 +154,7 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
   m.writing = 0;
   m.lent = 0;
   m.loose = false;
+  m.inside = null;
   m.joins = 0;
   m.least = 0;
   // what may leave the function: a contract, or anything if there is none
@@ -256,6 +260,7 @@ function flowStatement(ref m: Compiler, ref n: Node): void throws Limit {
         try flowExpression(ref m, ref a);
       }
       const errors: u64 = n.extra;
+      throwHere(ref m, errors, n.at, true);
       mayThrow(ref m, errors, n);
     } else if (kind === S_BREAK) {
       const target = m.breaks!;
@@ -306,6 +311,17 @@ function flowIf(ref m: Compiler, ref n: Node): void throws Limit {
   joinAdd(ref m, ref join, no === null || no.kind !== S_BLOCK ? n.at : no.value);
   const release: u64 = joinEnd(ref m, join);
   n.mask = release;
+  startAgain(ref m, used, freed, trail);
+}
+
+// If no path leaves a statement, what comes after it is only checked, with the state that the
+// statement started with.
+function startAgain(ref m: Compiler, used: u64, freed: u64, trail: Trail | null): void {
+  if (m.reached === 0) {
+    m.used = used;
+    m.freed = freed;
+    m.trail = trail;
+  }
 }
 
 // Keeps the error that something without `try` can throw these.
@@ -314,8 +330,6 @@ function keepUntried(ref m: Compiler, errors: u64): void {
   const f = m.func!;
   if (target !== null) {
     target.untried = target.untried | errors;
-    const thrown = target.thrown;
-    joinThrown(ref m, ref thrown);
   } else if ((errors & ~m.throwsMask) !== 0) {
     f.vague = true;
   }
@@ -342,15 +356,24 @@ function joinThrown(ref m: Compiler, ref join: Join): void {
   m.writing = files;
 }
 
+// These errors come here, at this point of the function, and go to the catch around it, if any.
+function throwHere(ref m: Compiler, errors: u64, at: u64, isTried: boolean): void {
+  const target = m.tryErrors;
+  if (target !== null) {
+    const thrown = target.thrown;
+    joinThrown(ref m, ref thrown);
+    if (isTried) {
+      noteOpen(ref m, ref target, errors, at);
+    }
+  }
+}
+
 // Errors that must be caught here or be allowed to leave the function.
 function mayThrow(ref m: Compiler, errors: u64, n: Node): void {
   const target = m.tryErrors;
   if (target !== null) {
     checkSameHere(ref m, target.errors, errors, n.at);
     target.errors = target.errors | errors;
-    const thrown = target.thrown;
-    joinThrown(ref m, ref thrown);
-    noteOpen(ref m, ref target, errors, n.at);
   } else if ((errors & ~m.throwsMask) !== 0) {
     const undeclared: u64 = errors & ~m.throwsMask;
     const name: u64 = m.func!.name;
@@ -401,7 +424,8 @@ function flowLoop(ref m: Compiler, ref n: Node): void throws Limit {
   if (step !== null && rounds.any !== 0) {
     try flowStatement(ref m, ref step);
   } else if (step !== null) { // no path comes here: it is only checked, as if the loop started here
-    m.reached = 1;
+    const least: u64 = m.least;
+    m.reached = reached;
     m.used = used;
     m.freed = freed;
     m.trail = trail;
@@ -414,6 +438,7 @@ function flowLoop(ref m: Compiler, ref n: Node): void throws Limit {
     if (errors !== null) {
       errors.thrown = kept!;
     }
+    m.least = least;
     m.reached = 0;
   }
   flowBack(ref m, used, inside);
@@ -474,7 +499,7 @@ function flowEach(ref m: Compiler, ref n: Node): void throws Limit {
   const around = m.continues;
   const exits = newJoin(ref m);
   const rounds = newJoin(ref m);
-  joinAdd(ref m, ref exits, n.at);
+  joinAdd(ref m, ref exits, n.extra);
   m.breaks = exits;
   m.continues = rounds;
   const body = n.body!;
@@ -517,6 +542,7 @@ function flowSwitch(ref m: Compiler, ref n: Node): void throws Limit {
   m.breaks = outer;
   const release: u64 = joinEnd(ref m, join);
   n.mask = release;
+  startAgain(ref m, used, freed, trail);
 }
 
 function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
@@ -554,6 +580,7 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
       outerTry.thrown = newJoin(ref m);
     }
   }
+  const before: u64 = m.least;
   const cases = arrives ? join : nowhere;
   m.breaks = cases; // break leaves the switch
 
@@ -609,12 +636,14 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
   }
   m.breaks = outerBreak;
   m.continues = around;
+  m.least = arrives ? m.least : before;
   if (outerTry !== null) {
     outerTry.thrown = kept!;
   }
   n.note = thrown.used & ~used; // an argument of a call not made yet still has its value there
   const release: u64 = joinEnd(ref m, join);
   n.mask = release;
+  startAgain(ref m, used, freed, trail);
 }
 
 // ---------------------------------------------------------------- ownership
@@ -807,6 +836,11 @@ function flowExpression(ref m: Compiler, ref n: Node): void throws Limit {
     const a9 = a!;
     try flowExpression(ref m, ref a9);
   }
+  const around = m.inside;
+  const errors: u64 = around === null || around.extra === 0 ? 0 : failuresHere(m, n);
+  if (errors !== 0) { // each operation in checked fails before what comes after it
+    throwHere(ref m, errors, n.at, m.insideTried);
+  }
 }
 
 // The call that a try before this expression is for, or null: the last one of a chain.
@@ -831,7 +865,13 @@ function flowMeet(ref m: Compiler, ref n: Node, join: Join): void {
 // checked and the try before it, or 0.
 function flowChecked(ref m: Compiler, ref n: Node, tried: Node | null): void throws Limit {
   const inside = n.first!;
+  const around = m.inside;
+  const isTried: boolean = m.insideTried;
+  m.inside = n;
+  m.insideTried = tried !== null;
   try flowExpression(ref m, ref inside);
+  m.inside = around;
+  m.insideTried = isTried;
   const errors: u64 = n.extra;
   if (errors === 0) { // in a function made from a generic one
     return;
@@ -927,10 +967,12 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
   }
   if (errors !== 0) {
     if (tried === 0) { // who writes the try will see what else is missing
+      throwHere(ref m, errors, call.at, false);
       mendTry(ref m, call);
       describeWritten(ref m, 501, call, "%1k can throw %2e, so the call needs `try`", errors, 0);
       keepUntried(ref m, errors);
     } else {
+      throwHere(ref m, errors, call.at, true);
       mayThrow(ref m, m.tryErrors === null ? errors : errors & ~PASSED, call);
     }
   } else if (tried !== 0 && !inInstance(m)) {

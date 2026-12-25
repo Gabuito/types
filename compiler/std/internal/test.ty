@@ -7,7 +7,7 @@
 // The compiler repeats what is inside #tests for every test, and what is inside #errors for every
 // error of the program: see src/test.ty.
 import { begin, finish, step } from "std/internal/launch";
-import { failed, NOTHING, oneLine, repaired, Running, textIn, TIMED_OUT, TOO_LONG } from "std/internal/bytes";
+import { failed, isFailure, NOTHING, oneLine, repaired, Running, textIn, TIMED_OUT, TOO_LONG } from "std/internal/bytes";
 import { drawBytes, ownName, ownProgram, removeAll, steady, temporaryFolder } from "std/internal/system";
 import { EXECUTABLE, HAS_SEED, JOBS, JSON, ONLY, SEED, TIMEOUT } from "std/internal/options";
 import { JsonFailed, stringifyJson } from "std/json";
@@ -230,14 +230,14 @@ function reportOf(test: Test, running: Running, mark: string, ms: u64): Report {
   if (ended !== null) {
     errors = `${errors.slice(0, ended)}${errors.slice(ended + mark.length)}`;
   }
-  const tooLong = running.result === TOO_LONG || running.errors.total - (ended === null ? 0 : mark.length) > LARGEST_OUTPUT;
+  const tooLong = isFailure(running.result, TOO_LONG) || running.errors.total - (ended === null ? 0 : mark.length) > LARGEST_OUTPUT;
   const passed = running.result === 0 && running.code === 0 && ended !== null && !tooLong;
-  const report: Report = { test: test.name, at: test.at, result: passed ? "passed" : running.result === TIMED_OUT ? "timed_out" : "failed", ms };
+  const report: Report = { test: test.name, at: test.at, result: passed ? "passed" : isFailure(running.result, TIMED_OUT) ? "timed_out" : "failed", ms };
   if (passed) {
     return report;
   }
   let shown = errors;
-  if (running.result === TIMED_OUT) {
+  if (isFailure(running.result, TIMED_OUT)) {
     report.reason = `it did not end in ${TIMEOUT} ms`;
   } else if (tooLong) {
     report.reason = "it wrote more than 16 MiB";

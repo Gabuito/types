@@ -91,7 +91,8 @@ await serving("127.0.0.1", (socket) => socket.on("data", (data) => taken += data
   expect("os 20 MB chegaram", taken, 20_000_000);
 });
 
-const failed = (reason: string, address: string) => `falhou: ${reason} em ${address}`;
+// Com o número que o sistema deu, ou 0 se o erro não veio dele.
+const failed = (reason: string, address: string, linux = 0, other = 0) => `falhou: ${reason}/${windows ? other : linux} em ${address}`;
 await serving("127.0.0.1", () => {}, async (port) => {
   const { stdout, ms } = await start(["wait", "127.0.0.1", `${port}`, "700"]).ended;
   expect("ninguém escreve", stdout, `${failed("timedOut", `127.0.0.1:${port}`)}\n`);
@@ -101,14 +102,14 @@ await serving("127.0.0.1", (socket) => socket.pause(), async (port) => {
   expect("ninguém lê", await said(["push", "127.0.0.1", `${port}`, "700", "100000000"]), failed("timedOut", `127.0.0.1:${port}`));
 });
 await serving("127.0.0.1", (socket) => socket.once("data", () => socket.resetAndDestroy()), async (port) => {
-  expect("interrompida", await said(["push", "127.0.0.1", `${port}`, "5000", "100000000"]), failed("closed", `127.0.0.1:${port}`));
+  expect("interrompida", await said(["push", "127.0.0.1", `${port}`, "5000", "100000000"]), failed("closed", `127.0.0.1:${port}`, 104, 10054));
 });
 await serving("127.0.0.1", (socket) => socket.end("0123456789abc"), async (port) => {
   expect("ler aos pedaços", await said(["wait", "127.0.0.1", `${port}`, "5000"]), "0123456789\nabc");
 });
 const free = await serving("127.0.0.1", () => {}, async (port) => port);
-expect("ninguém na porta", await said(["call", "127.0.0.1", `${free}`, "5000", "x"]), failed("refused", `127.0.0.1:${free}`));
-expect("ninguém em localhost", await said(["call", "localhost", `${free}`, "5000", "x"]), failed("refused", `localhost:${free}`));
+expect("ninguém na porta", await said(["call", "127.0.0.1", `${free}`, "5000", "x"]), failed("refused", `127.0.0.1:${free}`, 111, 10061));
+expect("ninguém em localhost", await said(["call", "localhost", `${free}`, "5000", "x"]), failed("refused", `localhost:${free}`, 111, 10061));
 expect("um nome que não pode existir", await said(["call", "não existe", "80", "5000", "x"]), failed("nameNotFound", "não existe:80"));
 expect("um nome vazio", await said(["call", "", "80", "5000", "x"]), failed("nameNotFound", ":80"));
 for (const host of ["1.2.3", "127.1", "2130706433", "0x7f.1", "127.0x1", "0x", "a.1", "1.2.3.256", "01.2.3.4", "1.2.3.4.5", "::1::", ":::", "1:2:3:4:5:6:7", "1:2:3:4:5:6:7:8:9", "::g", "12345::", "1.2.3.4::"]) {
@@ -157,7 +158,7 @@ for (const [host, peers] of [["127.0.0.1", ["127.0.0.1"]], ["0.0.0.0", ["127.0.0
   expect(`${host}: quem ligou`, [exit, stderr.split("\n").slice(0, -2)], [0, lines]);
 }
 await serving("127.0.0.1", () => {}, async (port) => {
-  expect("porta em uso", await said(["take", "127.0.0.1", `${port}`]), failed("addressInUse", `127.0.0.1:${port}`));
+  expect("porta em uso", await said(["take", "127.0.0.1", `${port}`]), failed("addressInUse", `127.0.0.1:${port}`, 98, 10048));
 });
 { // A porta de um servidor que acabou de atender pode ser usada de novo.
   const echo = start(["echo", "127.0.0.1", "1", "5000"]);
@@ -166,7 +167,7 @@ await serving("127.0.0.1", () => {}, async (port) => {
   await echo.ended;
   expect("porta usada há pouco", await said(["take", "127.0.0.1", `${port}`]), `${port}`);
 }
-expect("endereço de outra máquina", await said(["take", "203.0.113.7", "0"]), failed("unreachable", "203.0.113.7:0"));
+expect("endereço de outra máquina", await said(["take", "203.0.113.7", "0"]), failed("unreachable", "203.0.113.7:0", 99, 10049));
 
 // ---------------------------------------------------------------- nomes, no Linux
 
@@ -276,15 +277,15 @@ if (!windows) {
     console.log("NÃO RODOU a falha de cada chamada ao sistema: precisa do strace");
     failures += process.argv.includes("--partial") ? 0 : 1;
   } else {
-    const reasons: [string, string, string[]][] = [
-      ["socket", "EMFILE", ["other"]], ["connect", "EACCES", ["denied"]], ["connect", "ENETUNREACH", ["unreachable"]], ["connect", "ETIMEDOUT", ["timedOut"]],
-      ["sendto", "EPIPE", ["closed"]], ["sendto", "ENOBUFS", ["other"]], ["recvfrom", "ECONNRESET", ["closed"]], ["recvfrom", "EIO", ["other"]],
-      ["shutdown", "ENOTCONN", ["closed"]], ["getsockopt", "EIO", ["other"]],
+    const reasons: [string, string, string, number][] = [
+      ["socket", "EMFILE", "other", 24], ["connect", "EACCES", "denied", 13], ["connect", "ENETUNREACH", "unreachable", 101], ["connect", "ETIMEDOUT", "timedOut", 110],
+      ["sendto", "EPIPE", "closed", 32], ["sendto", "ENOBUFS", "other", 105], ["recvfrom", "ECONNRESET", "closed", 104], ["recvfrom", "EIO", "other", 5],
+      ["shutdown", "ENOTCONN", "closed", 107], ["getsockopt", "EIO", "other", 5],
     ];
-    for (const [call, error, wanted] of reasons) {
+    for (const [call, error, reason, code] of reasons) {
       await serving("127.0.0.1", upper, async (port) => {
         const text = await said(["call", "127.0.0.1", `${port}`, "3000", "a"], ["strace", "-o", log, "-e", `inject=${call}:error=${error}:when=1`]);
-        expect(`${call} com ${error}`, text, failed(wanted[0]!, `127.0.0.1:${port}`));
+        expect(`${call} com ${error}`, text, failed(reason, `127.0.0.1:${port}`, code));
         const lines = readFileSync(log, "utf8");
         const opened = [...lines.matchAll(/^socket\(.* = (\d+)$/gm)].map((one) => one[1]!);
         expect(`${call} com ${error}: fecha`, opened.every((one) => lines.includes(`close(${one})`)), true);
@@ -295,8 +296,8 @@ if (!windows) {
         expect(`${call} interrompida`, await said(["call", "127.0.0.1", `${port}`, "3000", "a"], ["strace", "-o", log, "-e", `inject=${call}:error=EINTR:when=1`]), `A|127.0.0.1:${port}`);
       });
     }
-    for (const [call, error, reason] of [["bind", "EACCES", "denied"], ["listen", "EADDRINUSE", "addressInUse"], ["socket", "EMFILE", "other"]] as const) {
-      expect(`${call} com ${error}`, await said(["take", "127.0.0.1", "0"], ["strace", "-o", log, "-e", `inject=${call}:error=${error}:when=1`]), failed(reason, "127.0.0.1:0"));
+    for (const [call, error, reason, code] of [["bind", "EACCES", "denied", 13], ["listen", "EADDRINUSE", "addressInUse", 98], ["socket", "EMFILE", "other", 24]] as const) {
+      expect(`${call} com ${error}`, await said(["take", "127.0.0.1", "0"], ["strace", "-o", log, "-e", `inject=${call}:error=${error}:when=1`]), failed(reason, "127.0.0.1:0", code));
     }
   }
 }

@@ -1,7 +1,7 @@
 // Files and folders. Every function fails with FileFailed, which says what path it was about.
 // `/` separates the parts of a path on both systems.
 import {
-  addressOfText, blankFacts, failed, FAILURES, hasZero, IS_DIRECTORY, IS_FILE, NOT_DIRECTORY, NOT_FILE, NOT_FOUND, OTHER,
+  addressOfText, blankFacts, failed, hasZero, IS_DIRECTORY, IS_FILE, isFailure, kindOf, NOT_DIRECTORY, NOT_FILE, NOT_FOUND, OTHER, systemCodeOf,
   TO_APPEND, TO_CREATE, TO_CREATE_BESIDE, TO_CREATE_NEW, TO_CREATE_PRIVATE, TO_READ,
 } from "std/internal/bytes";
 import {
@@ -14,6 +14,7 @@ import { fileName, fromSystemPath, parentPath } from "std/path";
 export class FileFailed extends Error {
   readonly path: string;
   readonly reason: FileReason;
+  readonly systemCode: u32; // the number that the system gave to the error, or 0 if it did not come from there
 }
 
 export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDirectory" | "notEmpty" | "full" | "invalidPath" | "outside" | "other";
@@ -43,11 +44,11 @@ export interface FileReader {
 // A file open for writing.
 export interface FileWriter {
   readonly path: string;
-  readonly waiting: string; // what was not given to the system yet, from start to end
+  readonly waiting: string; // what was not given to the system yet, up to end
   handle: u64;
   readonly closer: u64;
-  start: usize;
   end: usize;
+  failure: u64; // the first one, or 0: nobody knows what is in the file after it
 }
 
 // In the order of the failures of std/internal/bytes.ty.
@@ -56,14 +57,14 @@ const REASONS: readonly FileReason[] = ["notFound", "denied", "exists", "notFile
 // The result of the system, which was about this path, if it did not fail.
 function made(result: u64, path: string): u64 throws FileFailed {
   if (failed(result)) {
-    throw new FileFailed({ path, reason: REASONS[usize(result - FAILURES)] });
+    throw new FileFailed({ path, reason: REASONS[kindOf(result)], systemCode: systemCodeOf(result) });
   }
   return result;
 }
 
 function checkPath(path: string): void throws FileFailed {
   if (path === "" || hasZero(path)) {
-    throw new FileFailed({ path, reason: "invalidPath" });
+    throw new FileFailed({ path, reason: "invalidPath", systemCode: 0 });
   }
 }
 
@@ -151,7 +152,7 @@ function #readerLine(file: ref FileReader): string | null throws FileFailed uses
 function openWrite(path: string, how: u64): own FileWriter throws FileFailed {
   try checkPath(path);
   const handle = try made(openFile(path, how), path);
-  const file: FileWriter = { path, waiting: #text(ROOM), handle, closer: 0, start: 0, end: 0 };
+  const file: FileWriter = { path, waiting: #text(ROOM), handle, closer: 0, end: 0, failure: 0 };
   return #owned(file);
 }
 
@@ -170,35 +171,41 @@ export function openAppend(path: string): own FileWriter throws FileFailed uses 
   return try openWrite(path, TO_APPEND);
 }
 
-// Gives to the system so many bytes of a text, from a place on. Returns how many it took, which is
-// all of them or, if it fails, fewer: then the failure goes to the last argument.
-function deliver(handle: u64, text: string, from: usize, count: usize, ref failure: u64[]): usize {
+// Gives to the system so many bytes from an address on. Returns 0 or the failure.
+function deliver(handle: u64, address: u64, count: usize): u64 {
   let sent: usize = 0;
   while (sent < count) {
-    const result = writeTo(handle, addressOfText(text) + u64(from + sent), u64(count - sent));
+    const result = writeTo(handle, address + u64(sent), u64(count - sent));
     if (failed(result) || result === 0) {
-      failure[0] = failed(result) ? result : OTHER;
-      return sent;
+      return failed(result) ? result : OTHER;
     }
     sent += usize(result);
   }
-  return sent;
+  return 0;
 }
 
-// Gives what waits to the system. What does not go still waits, so who tries again loses nothing.
-function empty(ref f: FileWriter): void throws FileFailed {
-  const failure: u64[] = [0];
-  f.start += deliver(f.handle, f.waiting, f.start, f.end - f.start, ref failure);
-  if (f.start === f.end) {
-    f.start = 0;
-    f.end = 0;
+// Keeps the first failure and throws it now and in all that comes next. The system can say that a
+// second try went well when what the first one lost is still not on the disk, as Linux does after a
+// sync that failed.
+function keep(ref f: FileWriter, result: u64): void throws FileFailed {
+  if (f.failure === 0 && failed(result)) {
+    f.failure = result;
   }
-  try made(failure[0], f.path);
+  try made(f.failure, f.path);
 }
 
-// Writes a text, now or when there is more to write.
+// Gives what waits to the system, unless something failed before.
+function empty(ref f: FileWriter): void throws FileFailed {
+  try keep(ref f, 0);
+  try keep(ref f, deliver(f.handle, addressOfText(f.waiting), f.end));
+  f.end = 0;
+}
+
+// Writes a text, now or when there is more to write. If a write, a flush or a sync fails, all that
+// come next in this file fail in the same way, and so does closeFile.
 function #writerWrite(file: ref FileWriter, text: string): void throws FileFailed uses fs.write {
   const f = #inside(file);
+  try keep(ref f, 0);
   if (text.length > ROOM - f.end) {
     try empty(ref f);
   }
@@ -207,9 +214,7 @@ function #writerWrite(file: ref FileWriter, text: string): void throws FileFaile
     f.end += text.length;
     return;
   }
-  const failure: u64[] = [0];
-  deliver(f.handle, text, 0, text.length, ref failure);
-  try made(failure[0], f.path);
+  try keep(ref f, deliver(f.handle, addressOfText(text), text.length));
 }
 
 // Gives all that was written to the system, where other programs can already read it.
@@ -222,10 +227,11 @@ function #writerFlush(file: ref FileWriter): void throws FileFailed uses fs.writ
 function #writerSync(file: ref FileWriter): void throws FileFailed uses fs.write {
   const f = #inside(file);
   try empty(ref f);
-  try made(syncFile(f.handle), f.path);
+  try keep(ref f, syncFile(f.handle));
 }
 
-// Writes what is left and closes the file. If this fails, the file is closed anyway.
+// Writes what is left and closes the file. If this fails, or something failed before, the file is
+// closed anyway.
 export function closeFile(file: own FileWriter): void throws FileFailed uses fs.write {
   const f = #inside(file);
   try empty(ref f);
@@ -243,7 +249,7 @@ export function replaceText(path: string, text: string): void throws FileFailed 
   const target = linkEnd(path) ?? path;
   const facts = blankFacts();
   const found = lookAt(target, ref facts, true);
-  const exists = found !== NOT_FOUND;
+  const exists = !isFailure(found, NOT_FOUND);
   if (exists) {
     try made(found, path);
     try made(facts.type === IS_FILE ? 0 : NOT_FILE, path);
@@ -265,11 +271,7 @@ export function replaceText(path: string, text: string): void throws FileFailed 
   const beside = `${folder}${name}.tmp`;
   const handle = try made(openFile(beside, exists ? TO_CREATE_PRIVATE : TO_CREATE_BESIDE), path); // the old one can be secret
   let result = exists ? protects(handle, facts) : 0;
-  if (!failed(result)) {
-    const failure: u64[] = [0];
-    deliver(handle, text, 0, text.length, ref failure);
-    result = failure[0];
-  }
+  result = failed(result) ? result : deliver(handle, addressOfText(text), text.length);
   result = failed(result) ? result : exists ? shareAs(handle, target, facts) : 0;
   result = failed(result) ? result : syncFile(handle);
   if (failed(result)) {
@@ -287,7 +289,7 @@ export function stat(path: string): FileInfo | null throws FileFailed uses fs.re
   try checkPath(path);
   const facts = blankFacts();
   const result = lookAt(path, ref facts, true);
-  if (result === NOT_FOUND || result === NOT_DIRECTORY) {
+  if (isFailure(result, NOT_FOUND) || isFailure(result, NOT_DIRECTORY)) {
     return null;
   }
   try made(result, path);
@@ -306,7 +308,7 @@ export function readDirectory(path: string): string[] throws FileFailed uses fs.
 export function makeDirectory(path: string): void throws FileFailed uses fs.write {
   try checkPath(path);
   const result = makeFolder(path);
-  if (result === NOT_FOUND) {
+  if (isFailure(result, NOT_FOUND)) {
     const parent = parentPath(path);
     if (parent !== path && parent !== ".") {
       try makeDirectory(parent);

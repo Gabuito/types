@@ -1,7 +1,8 @@
 // What std/net and std/http ask to Linux. net-windows.ty has the same functions.
 import { isName, numbersOf, placeAt, sizeOf } from "std/internal/address";
 import {
-  addressOf, CLOSED, DENIED, failed, IN_USE, NO_NAME, NOT_YET, NOTHING, OTHER, put32, put64, REFUSED, textAt, TIMED_OUT, UNREACHABLE, word32, word64, zeros,
+  addressOf, CLOSED, DENIED, failed, IN_USE, isFailure, NO_NAME, NOT_YET, NOTHING, OTHER, put32, put64, REFUSED, textAt, TIMED_OUT, UNREACHABLE,
+  withCode, word32, word64, zeros,
 } from "std/internal/bytes";
 import { closeHandle, drawBytes, openFile, readFrom, steady } from "std/internal/system";
 
@@ -40,7 +41,12 @@ function answerOf(result: u64): u64 {
   if (result <= NOTHING - 4095) {
     return result;
   }
-  switch (NOTHING - result + 1) {
+  const code = NOTHING - result + 1;
+  return withCode(kindFor(code), code);
+}
+
+function kindFor(code: u64): u64 {
+  switch (code) {
     case 11: case 114: case 115:
       return NOT_YET;
     case 1: case 13:
@@ -103,7 +109,7 @@ export function beginConnection(place: readonly u8[]): u64 {
   }
   setOption(socket, 6, 1); // TCP_NODELAY
   const result = ask(CALL_CONNECT, socket, addressOf(place.slice(0)), sizeOf(place), 0, 0);
-  if (failed(result) && result !== NOT_YET) {
+  if (failed(result) && !isFailure(result, NOT_YET)) {
     closeHandle(socket);
     return result;
   }
@@ -203,9 +209,10 @@ export interface Poller {
   rang: boolean;
 }
 
-// null if the system has no room for it.
-export function openPoller(): Poller | null {
+// null if the system has no room for it. Then the failure goes to the argument.
+export function openPoller(ref failure: u64[]): Poller | null {
   const handle = ask(CALL_POLLER, 0x80000, 0, 0, 0, 0);
+  failure[0] = handle;
   return failed(handle) ? null : { handle, events: zeros(MOST_EVENTS * EVENT_SIZE), bell: NOTHING, before: [], rang: false };
 }
 
@@ -338,7 +345,7 @@ export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]
   let result = NO_NAME;
   for (const one of all) {
     result = isName(one) ? askServers(one, port, servers, deadline, ref found) : NO_NAME;
-    if (result !== NO_NAME) {
+    if (!isFailure(result, NO_NAME)) {
       return result;
     }
   }
@@ -379,11 +386,11 @@ function askServers(name: string, port: u16, servers: u8[][], deadline: u64, ref
     for (const server of servers) {
       const end = Math.min(deadline, steady() + PATIENCE);
       const first = askServer(name, TYPE_4, port, server, end, ref found);
-      const second = first === 0 || first === NO_NAME ? askServer(name, TYPE_6, port, server, end, ref found) : first;
+      const second = first === 0 || isFailure(first, NO_NAME) ? askServer(name, TYPE_6, port, server, end, ref found) : first;
       if (found.length > 0) {
         return 0;
       }
-      if (first === NO_NAME || second === NO_NAME || (first === 0 && second === 0)) {
+      if (isFailure(first, NO_NAME) || isFailure(second, NO_NAME) || (first === 0 && second === 0)) {
         return NO_NAME;
       }
       result = first === 0 ? second : first;
@@ -448,7 +455,7 @@ function exchangeDatagram(question: u8[], server: u8[], deadline: u64, ref answe
       break;
     }
     result = receive(socket, addressOf(answer), u64(MESSAGE));
-    if (result === NOT_YET) {
+    if (isFailure(result, NOT_YET)) {
       result = 0;
     } else if (!failed(result) && isAnswer(answer, usize(result), question)) {
       break;
@@ -476,7 +483,7 @@ function exchangeStream(question: u8[], server: u8[], deadline: u64, ref answer:
       break;
     }
     result = came < 2 ? receive(socket, addressOf(first) + u64(came), u64(2 - came)) : receive(socket, addressOf(answer) + u64(came - 2), u64(wanted - came));
-    if (result === NOT_YET) {
+    if (isFailure(result, NOT_YET)) {
       result = 0;
       continue;
     }

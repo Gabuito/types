@@ -1,8 +1,8 @@
 // What std/net and std/http ask to Windows. net-linux.ty has the same functions.
 import { isName, numbersOf, placeAt, sizeOf } from "std/internal/address";
 import {
-  addressOf, CLOSED, DENIED, failed, IN_USE, NO_NAME, NOT_YET, NOTHING, OTHER, put32, put64, REFUSED, TIMED_OUT, UNREACHABLE, word16,
-  word32, word64, zeros,
+  addressOf, CLOSED, DENIED, failed, IN_USE, isFailure, NO_NAME, NOT_YET, NOTHING, OTHER, put32, put64, REFUSED, TIMED_OUT, UNREACHABLE, withCode,
+  word16, word32, word64, zeros,
 } from "std/internal/bytes";
 import { steady, wideOf } from "std/internal/system";
 
@@ -44,6 +44,10 @@ export const TO_WRITE: u64 = 0x10; // POLLWRNORM
 
 // A failure of bytes.ty for an error of the system.
 function reasonFor(error: u64): u64 {
+  return withCode(kindFor(error), error);
+}
+
+function kindFor(error: u64): u64 {
   switch (error) {
     case 10035: case 10036: case 10037:
       return NOT_YET;
@@ -73,8 +77,9 @@ function answerOf(result: u64): u64 {
 // The first one starts the library of the system, and each other only counts.
 function newSocket(family: u64): u64 {
   const about = zeros(512);
-  if ((#call(#imported(START), 0x202, addressOf(about), 0, 0, 0, 0) & 0xffffffff) !== 0) {
-    return OTHER;
+  const started: u64 = #call(#imported(START), 0x202, addressOf(about), 0, 0, 0, 0) & 0xffffffff;
+  if (started !== 0) {
+    return withCode(OTHER, started);
   }
   const socket: u64 = #call(#imported(SOCKET), family, 1, 6, 0, 0, 0x81); // for overlapped use, and not inherited
   if (socket === NOTHING) {
@@ -126,7 +131,7 @@ export function beginConnection(place: readonly u8[]): u64 {
     return socket;
   }
   const result = answerOf(#call(#imported(CONNECT), socket, addressOf(place.slice(0)), sizeOf(place), 0, 0, 0));
-  if (failed(result) && result !== NOT_YET) {
+  if (failed(result) && !isFailure(result, NOT_YET)) {
     closeSocket(socket);
     return result;
   }
@@ -226,7 +231,7 @@ export interface Poller {
   rang: boolean;
 }
 
-export function openPoller(): Poller | null {
+export function openPoller(ref failure: u64[]): Poller | null {
   return { entries: zeros(16 * ENTRY), count: 0, numbers: [], places: [], ready: [], handler: 0, rang: false };
 }
 
@@ -340,8 +345,9 @@ export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]
     return 0;
   }
   const about = zeros(512);
-  if ((#call(#imported(START), 0x202, addressOf(about), 0, 0, 0, 0) & 0xffffffff) !== 0) {
-    return OTHER;
+  const started: u64 = #call(#imported(START), 0x202, addressOf(about), 0, 0, 0, 0) & 0xffffffff;
+  if (started !== 0) {
+    return withCode(OTHER, started);
   }
   const event: u64 = #call(#imported(NEW_EVENT), 0, 0, 0, 0, 0, 0);
   const overlapped = zeros(32);
@@ -382,7 +388,11 @@ export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]
   if (found.length > 0) {
     return 0;
   }
-  return isLate || result === 10060 ? TIMED_OUT : result === 0 || result === 11001 || result === 11004 ? NO_NAME : OTHER; // WSAHOST_NOT_FOUND and WSANO_DATA
+  if (isLate) {
+    return TIMED_OUT;
+  }
+  const kind: u64 = result === 10060 ? TIMED_OUT : result === 0 || result === 11001 || result === 11004 ? NO_NAME : OTHER; // WSAHOST_NOT_FOUND and WSANO_DATA
+  return withCode(kind, result);
 }
 
 function bytesOf(words: readonly u64[], count: usize): u8[] {

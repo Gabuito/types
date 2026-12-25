@@ -127,7 +127,7 @@ write("relatos.ty", source);
       got.reason = want.reason;
     }
     if (want.test.startsWith("erro de std") || want.test.startsWith("erro lançado")) {
-      expect(`${want.test}: os campos`, /^\w+ \{ path: ".*", .*reason: ".*" \}$/.test(got.reason ?? ""), true);
+      expect(`${want.test}: os campos`, /^(FileFailed \{ path: ".*", reason: "\w+", systemCode: \d+ \}|(?!FileFailed)\w+ \{ path: ".*", .*reason: ".*" \})$/.test(got.reason ?? ""), true);
       got.reason = got.reason?.split(" ")[0];
     }
     expect(`relato de ${want.test}`, got, want);

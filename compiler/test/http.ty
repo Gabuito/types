@@ -62,7 +62,7 @@ export function main(): void uses io.out, io.err, os.args, net.connect, net.list
   } catch (e) {
     switch (e.kind) {
       case "NetFailed":
-        print(`NetFailed ${e.reason} ${e.address}`);
+        print(`NetFailed ${e.reason}/${e.systemCode} ${e.address}`);
         break;
       case "InvalidResponse":
         print(`InvalidResponse ${e.reason}`);
@@ -71,7 +71,7 @@ export function main(): void uses io.out, io.err, os.args, net.connect, net.list
         print(`InvalidHeader ${e.name}: ${e.reason}`);
         break;
       case "FileFailed":
-        print(`FileFailed ${e.reason}`);
+        print(`FileFailed ${e.reason}/${e.systemCode}`);
         break;
     }
   }
@@ -129,7 +129,7 @@ function answer(request: Request, server: ServerControl, root: string): Response
       } catch (e) {
         switch (e.kind) {
           case "FileFailed":
-            return textResponse(404, e.reason);
+            return textResponse(404, `${e.reason}/${e.systemCode}`);
         }
       }
     default:

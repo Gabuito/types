@@ -64,6 +64,15 @@ function act(what: string, path: string, text: string): string throws FileFailed
       free(writer);
       return `${failures}`;
     }
+    case "broken": { // o que falhou uma vez falha sempre, e nada mais chega ao arquivo
+      const writer = try createFile(path);
+      const said: string[] = [];
+      for (const step of text.split(",")) {
+        said.push(steps(ref writer, step));
+      }
+      said.push(ends(writer));
+      return said.join(" ");
+    }
     case "odd": { // um nome só com bytes que continuam uma letra, que o Linux aceita
       const name = `${path}/${"\x80".repeat(201)}`;
       try replaceText(name, "um");
@@ -283,6 +292,40 @@ function pushes(writer: ref FileWriter, text: string): boolean uses fs.write {
   }
 }
 
+function steps(writer: ref FileWriter, step: string): string uses fs.write {
+  try {
+    switch (step) {
+      case "flush":
+        try writer.flush();
+        break;
+      case "sync":
+        try writer.sync();
+        break;
+      default:
+        try writer.write(content(step));
+        break;
+    }
+    return "ok";
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return `${e.reason}/${e.systemCode}`;
+    }
+  }
+}
+
+function ends(writer: own FileWriter): string uses fs.write {
+  try {
+    try closeFile(writer);
+    return "ok";
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return `${e.reason}/${e.systemCode}`;
+    }
+  }
+}
+
 export function main(): void uses io.out, os.args, fs.read, fs.write, time.read, time.sleep, random.read, os.env {
   for (const command of args()) {
     const parts = command.split("::");
@@ -291,7 +334,8 @@ export function main(): void uses io.out, os.args, fs.read, fs.write, time.read,
     } catch (e) {
       switch (e.kind) {
         case "FileFailed":
-          print(e.path === parts[1] ? `falhou: ${e.reason}` : `falhou: ${e.reason} em ${e.path}`);
+          const reason = environment("TYPES_CODE") === null ? e.reason : `${e.reason}/${e.systemCode}`;
+          print(e.path === parts[1] ? `falhou: ${reason}` : `falhou: ${reason} em ${e.path}`);
           break;
       }
     }

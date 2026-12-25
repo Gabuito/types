@@ -1,10 +1,10 @@
 // How std/process runs a program on Windows. launch-linux.ty has the same functions: begin,
 // step and finish.
 import {
-  addressOf, addressOfText, blankFacts, collect, Collected, DENIED, failed, INVALID_PATH, IS_FILE, newRunning, NOT_FOUND,
-  Order, OTHER, placeOf, put32, put64, roomOf, Running, TIMED_OUT, TOO_LONG, word32, word64, zeros,
+  addressOf, addressOfText, asKind, blankFacts, collect, Collected, DENIED, failed, INVALID_PATH, IS_FILE, newRunning, NOT_FOUND, Order, OTHER,
+  placeOf, put32, put64, roomOf, Running, TIMED_OUT, TOO_LONG, word32, word64, zeros,
 } from "std/internal/bytes";
-import { closeHandle, failure, lookAt, pause, readFrom, steady, variable, wideOf } from "std/internal/system";
+import { closeHandle, failure, failureFor, lookAt, pause, readFrom, steady, variable, wideOf } from "std/internal/system";
 
 // Places in the list of runtime/layout.inc.
 const WRITE_FILE: u64 = 2;
@@ -227,7 +227,8 @@ export function step(ref r: Running, wait: u64): boolean {
 // Why a process did not start.
 function refusal(): u64 {
   const code: u64 = #failure();
-  return code === 740 ? DENIED : code === 193 || code === 216 ? OTHER : failure(); // it asks for an administrator, or it is not a program
+  const usual = failureFor(code);
+  return code === 740 ? asKind(usual, DENIED) : code === 193 || code === 216 ? asKind(usual, OTHER) : usual; // it asks for an administrator, or it is not a program
 }
 
 // Creates the process, which does not run yet. Its handle and that of its thread go to `made`.
@@ -246,7 +247,7 @@ function create(path: u8[], line: u8[], folder: u8[] | null, pipes: u8[], ref ma
   put64(ref size, 0, 128);
   if ((#call(#imported(START_LIST), addressOf(list), 1, 0, addressOf(size), 0, 0) & 0xffffffff) === 0
     || (#callLong(#imported(ADD_TO_LIST), [addressOf(list), 0, 0x20002, addressOf(handles), 24, 0, 0]) & 0xffffffff) === 0) {
-    return OTHER;
+    return asKind(failure(), OTHER);
   }
   put64(ref start, 104, addressOf(list));
   const where: u64 = folder === null ? 0 : addressOf(folder);
@@ -283,11 +284,11 @@ export function begin(order: Order): Running {
   let result: u64 = 0;
   for (let i: usize = 0; i < 3 && result === 0; i++) {
     const at = addressOf(pipes) + u64(i * 16);
-    result = (#call(#imported(CREATE_PIPE), at, at + 8, addressOf(security), 65536, 0, 0) & 0xffffffff) === 0 ? OTHER : 0;
+    result = (#call(#imported(CREATE_PIPE), at, at + 8, addressOf(security), 65536, 0, 0) & 0xffffffff) === 0 ? asKind(failure(), OTHER) : 0;
   }
   const job: u64 = #call(#imported(CREATE_JOB), 0, 0, 0, 0, 0, 0);
   if (result === 0) {
-    result = job === 0 ? OTHER : create(path, line, order.directory === null ? null : folder, pipes, ref made);
+    result = job === 0 ? asKind(failure(), OTHER) : create(path, line, order.directory === null ? null : folder, pipes, ref made);
   }
   const theirs: usize[] = [0, 3, 5];
   for (const place of theirs) {
@@ -303,8 +304,8 @@ export function begin(order: Order): Running {
   // All that comes from it is in the same job, even if it changes the console or the group.
   const joined: u64 = #call(#imported(JOIN_JOB), job, process, 0, 0, 0, 0) & 0xffffffff;
   if (joined === 0) {
+    running.result = asKind(failure(), OTHER);
     #call(#imported(END), process, 1, 0, 0, 0, 0);
-    running.result = OTHER;
   } else {
     #call(#imported(RESUME), word64(made, 8), 0, 0, 0, 0, 0);
   }

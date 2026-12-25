@@ -400,12 +400,13 @@ async function folders() {
   expect("vazio", await ask("vazio.json"), [200, "application/json", ""]);
   const big = await ask("grande");
   expect("grande", [big[0], big[1], big[2] === readFileSync(join(files, "grande"), "latin1")], [200, "application/octet-stream", true]);
-  const refused = async (path: string, reason: string) => expect(`o arquivo ${path}`, await ask(path), [404, "text/plain; charset=utf-8", reason]);
-  await refused("nada", "notFound");
-  await refused("", "notFile");
-  await refused("sub", "notFile");
+  // O número é o que o sistema deu, ou 0 no que o servidor recusa sozinho.
+  const refused = async (path: string, reason: string, linux = 0, other = 0) => expect(`o arquivo ${path}`, await ask(path), [404, "text/plain; charset=utf-8", `${reason}/${windows ? other : linux}`]);
+  await refused("nada", "notFound", 2, 2);
+  await refused("", "notFile", 0, 5);
+  await refused("sub", "notFile", 0, 5);
   for (const path of ["../segredo", "..%2fsegredo", "%2e%2e/segredo", "sub/../../segredo", "../arquivos-2/x", "../arquivos/a.txt", "..", "../../../../../../etc/passwd"]) await refused(path, "outside");
-  for (const path of ["/etc/passwd", "%2fetc%2fpasswd", "//etc/passwd", "%252e%252e/segredo", "..%252fsegredo"]) await refused(path, path === "..%252fsegredo" ? "notFound" : "notFound");
+  for (const path of ["/etc/passwd", "%2fetc%2fpasswd", "//etc/passwd", "%252e%252e/segredo", "..%252fsegredo"]) await refused(path, "notFound", 2, path.includes("..%") ? 2 : 3);
   if (windows) {
     for (const path of ["..%5csegredo", "a.txt:x", "C:%5cwindows%5cwin.ini", "a.txt::$DATA", "C:/windows/win.ini"]) await refused(path, "outside");
   } else {
@@ -416,11 +417,11 @@ async function folders() {
     await refused("acima/arquivos-2/x", "outside");
     await refused("acima", "outside");
     expect("sai e volta por um atalho", await ask("acima/arquivos/a.txt"), [200, "text/plain; charset=utf-8", "texto"]);
-    await refused("quebrado", "notFound");
-    await refused("la%C3%A7o", "other");
+    await refused("quebrado", "notFound", 2);
+    await refused("la%C3%A7o", "other", 40);
     await refused("tubo", "notFile");
-    await refused("a.txt/b", "notDirectory");
-    await refused("..%5csegredo", "notFound");
+    await refused("a.txt/b", "notDirectory", 20);
+    await refused("..%5csegredo", "notFound", 2);
   }
   const { exit, stderr } = await server.stop();
   expect("arquivos: terminou", [exit, LIVE.test(stderr)], [0, true]);
@@ -507,7 +508,7 @@ async function client() {
     ["bloco errado", [`${OK}Transfer-Encoding: chunked\r\n\r\nx\r\n`], RULES],
     ["corpo acima, com tamanho", [`${OK}Content-Length: 4\r\n\r\nabcd`], BODY, { bodyLimit: 3 }], ["corpo acima, em blocos", [`${OK}Transfer-Encoding: chunked\r\n\r\n4\r\nabcd\r\n0\r\n\r\n`], BODY, { bodyLimit: 3 }], ["corpo acima, até fechar", [`${OK}\r\nabcd`], BODY, { bodyLimit: 3 }],
     ["cabeçalhos acima", [`${OK}A: ${"b".repeat(100)}\r\n\r\n`], HEADS, { headerLimit: 100 }], ["1xx sem fim", ["HTTP/1.1 100 Continue\r\n\r\n".repeat(50)], HEADS, { headerLimit: 200 }],
-    ["prazo", [OK], "NetFailed timedOut 127.0.0.1:PORTA\n", { timeout: 300, keeps: true }], ["prazo, aos poucos", [`${OK}\r\n`, ..."x".repeat(200)], "NetFailed timedOut 127.0.0.1:PORTA\n", { timeout: 400, keeps: true }],
+    ["prazo", [OK], "NetFailed timedOut/0 127.0.0.1:PORTA\n", { timeout: 300, keeps: true }], ["prazo, aos poucos", [`${OK}\r\n`, ..."x".repeat(200)], "NetFailed timedOut/0 127.0.0.1:PORTA\n", { timeout: 400, keeps: true }],
   ];
   for (const [name, answers, wanted, args] of [...good, ...bad]) expect(`cliente: ${name}`, (await ask(answers, args)).got, wanted);
   const empty = [`${OK}Content-Length: 0\r\n\r\n`];
@@ -579,12 +580,12 @@ async function broken() {
     const before = ["strace", "-o", file, "-e", `inject=${call}:error=${error}:when=${count}`];
     const server = await serving([], "127.0.0.1", before).catch((reason) => String(reason.message));
     if (typeof server === "string") { // nem começou: listen lança
-      holds(`${name}: não começa`, /^serve não começou: 0 null NetFailed \w+ 127\.0\.0\.1:0\n alloc live=0 /.test(server), server);
+      holds(`${name}: não começa`, /^serve não começou: 0 null NetFailed \w+\/5 127\.0\.0\.1:0\n alloc live=0 /.test(server), server);
     } else {
       await load(server.port);
       const text = await talk(server.port, [get("GET / HTTP/1.1")]).catch((reason) => String(reason.code));
       const { exit, stdout, stderr } = await server.stop();
-      const right = stdout.startsWith("NetFailed ") ? !line(text).includes("200") : line(text) === "HTTP/1.1 200 OK" && stdout === "fim\n";
+      const right = /^NetFailed \w+\/5 /.test(stdout) ? !line(text).includes("200") : line(text) === "HTTP/1.1 200 OK" && stdout === "fim\n";
       holds(`${name}: continua ou lança`, exit === 0 && right && LIVE.test(stderr), `${exit} ${line(text)} ${stdout} ${stderr}`);
     }
     expect(`${name}: fecha tudo`, read(file).open, []);

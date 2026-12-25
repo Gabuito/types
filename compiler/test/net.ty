@@ -45,7 +45,7 @@ export function main(): void uses io.out, io.err, os.args, net.connect, net.list
   } catch (e) {
     switch (e.kind) {
       case "NetFailed":
-        print(`falhou: ${e.reason} em ${e.address}`);
+        print(`falhou: ${e.reason}/${e.systemCode} em ${e.address}`);
         break;
     }
   }

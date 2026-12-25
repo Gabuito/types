@@ -2,8 +2,8 @@
 // is only asked about whole requests with nothing wrong.
 import { hostOf, shown } from "std/internal/address";
 import {
-  addressOfText, CLOSED, DENIED, failed, INVALID_PATH, NOT_DIRECTORY, NOT_FILE, NOT_FOUND, NOT_YET, NOTHING, oneLine,
-  OUTSIDE, zeros,
+  addressOfText, CLOSED, DENIED, failed, INVALID_PATH, isFailure, NOT_DIRECTORY, NOT_FILE, NOT_FOUND, NOT_YET, NOTHING, oneLine, OUTSIDE,
+  systemCodeOf, zeros,
 } from "std/internal/bytes";
 import {
   closePoller, closeSocket, endSending, forget, hangBell, hasRung, numberAt, openPoller, Poller, receive, send, takeConnection, TO_READ, TO_WRITE,
@@ -824,13 +824,15 @@ export function serve<F extends Effect>(listener: own Listener, options: ServeOp
 }
 
 function openHall(door: u64, address: string, limits: Limits): Hall throws NetFailed {
-  const poller = openPoller();
+  const failure: u64[] = [0];
+  const poller = openPoller(ref failure);
   if (poller === null) {
-    throw new NetFailed({ address, reason: "other" });
+    throw new NetFailed({ address, reason: "other", systemCode: systemCodeOf(failure[0]) });
   }
-  if (failed(watch(ref poller, door, 0, TO_READ, 0))) {
+  const watched = watch(ref poller, door, 0, TO_READ, 0);
+  if (failed(watched)) {
     closePoller(ref poller);
-    throw new NetFailed({ address, reason: "other" });
+    throw new NetFailed({ address, reason: "other", systemCode: systemCodeOf(watched) });
   }
   hangBell(ref poller);
   return {
@@ -921,10 +923,10 @@ function welcome(ref h: Hall): boolean throws NetFailed {
     }
     const place = zeros(28);
     const socket = takeConnection(h.door, ref place);
-    if (socket === NOT_YET) {
+    if (isFailure(socket, NOT_YET)) {
       h.calls = false;
-    } else if (socket === CLOSED) {
-      throw new NetFailed({ address: h.address, reason: "closed" });
+    } else if (isFailure(socket, CLOSED)) {
+      throw new NetFailed({ address: h.address, reason: "closed", systemCode: systemCodeOf(socket) });
     } else if (failed(socket)) {
       pauseCalls(ref h, h.now + RETRY);
     } else {
@@ -1023,7 +1025,7 @@ function step(ref h: Hall, ref c: Client): boolean {
       case "leaving":
         for (let i: u32 = 0; i < 4 && c.stage === "leaving"; i++) {
           const count = receive(c.socket, addressOfText(h.scratch), u64(READ_AT_ONCE));
-          if (count === NOT_YET) {
+          if (isFailure(count, NOT_YET)) {
             break;
           }
           if (count === 0 || failed(count)) {
@@ -1060,7 +1062,7 @@ function readMore(ref h: Hall, ref c: Client): boolean {
     return false;
   }
   const count = receive(c.socket, addressOfText(h.scratch), u64(READ_AT_ONCE));
-  if (count === NOT_YET) {
+  if (isFailure(count, NOT_YET)) {
     c.mayRead = false;
     awaitMore(ref h, ref c);
     return false;
@@ -1218,7 +1220,7 @@ function sendRest(ref h: Hall, ref c: Client): boolean {
     const isHead: boolean = c.sent < first;
     const count = isHead ? send(c.socket, addressOfText(c.head) + u64(c.sent), u64(first - c.sent), total > first)
       : send(c.socket, addressOfText(c.body) + u64(c.sent - first), u64(total - c.sent), false);
-    if (count === NOT_YET) {
+    if (isFailure(count, NOT_YET)) {
       keepRest(ref h, ref c.talk);
       look(ref h, ref c, TO_WRITE);
       setDeadline(ref h, ref c, c.began + u64(h.limits.writeTime) * 1_000_000 + u64(total) / PIECE * SECOND);
@@ -1336,7 +1338,7 @@ export function sendRequest(options: ClientOptions): Response throws NetFailed |
       switch (e.kind) {
         case "NetFailed":
           if (isRefused) {
-            throw new NetFailed({ address: e.address, reason: "closed" });
+            throw new NetFailed({ address: e.address, reason: "closed", systemCode: e.systemCode });
           }
           throw e;
       }
@@ -1346,7 +1348,7 @@ export function sendRequest(options: ClientOptions): Response throws NetFailed |
         break;
       }
       if (isRefused) {
-        throw new NetFailed({ address: inside.address, reason: "closed" });
+        throw new NetFailed({ address: inside.address, reason: "closed", systemCode: 0 });
       }
       throw new InvalidResponse({ url, reason: "the connection ended before the end of the answer" });
     }
@@ -1578,7 +1580,7 @@ export function jsonResponse<T extends Json>(status: u16, value: T): Response th
 // folder, by .. or by a link, the reason is outside.
 export function fileResponse(root: string, path: string): Response throws FileFailed uses fs.read {
   if (root === "" || root.includes("\0") || path.includes("\0")) {
-    throw new FileFailed({ path, reason: "invalidPath" });
+    throw new FileFailed({ path, reason: "invalidPath", systemCode: 0 });
   }
   let place = path;
   while (place.startsWith("/")) {
@@ -1586,11 +1588,11 @@ export function fileResponse(root: string, path: string): Response throws FileFa
   }
   const plain = normalizePath(place);
   if (plain === ".." || plain.startsWith("../")) {
-    throw new FileFailed({ path, reason: "outside" });
+    throw new FileFailed({ path, reason: "outside", systemCode: 0 });
   }
   const file = openInside(root, place);
   if (failed(file)) {
-    throw new FileFailed({ path, reason: whyNot(file) });
+    throw new FileFailed({ path, reason: whyNot(file), systemCode: systemCodeOf(file) });
   }
   const parts: string[] = [];
   let room: usize = READ_AT_ONCE;
@@ -1599,7 +1601,7 @@ export function fileResponse(root: string, path: string): Response throws FileFa
     const count = readFrom(file, addressOfText(text), u64(room));
     if (failed(count)) {
       closeHandle(file);
-      throw new FileFailed({ path, reason: whyNot(count) });
+      throw new FileFailed({ path, reason: whyNot(count), systemCode: systemCodeOf(count) });
     }
     if (count === 0) {
       break;
@@ -1612,8 +1614,8 @@ export function fileResponse(root: string, path: string): Response throws FileFa
 }
 
 function whyNot(result: u64): FileReason {
-  return result === OUTSIDE ? "outside" : result === NOT_FOUND ? "notFound" : result === DENIED ? "denied" : result === NOT_FILE ? "notFile"
-    : result === NOT_DIRECTORY ? "notDirectory" : result === INVALID_PATH ? "invalidPath" : "other";
+  return isFailure(result, OUTSIDE) ? "outside" : isFailure(result, NOT_FOUND) ? "notFound" : isFailure(result, DENIED) ? "denied" : isFailure(result, NOT_FILE) ? "notFile"
+    : isFailure(result, NOT_DIRECTORY) ? "notDirectory" : isFailure(result, INVALID_PATH) ? "invalidPath" : "other";
 }
 
 function typeOf(path: string): string {

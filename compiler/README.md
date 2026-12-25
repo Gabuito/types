@@ -66,7 +66,7 @@ O compilador ainda não é dividido em módulos: `build.sh` junta os arquivos de
 | Outras pastas | Conteúdo |
 | --- | --- |
 | `runtime/` | O que acompanha cada programa, em Assembly: memória, entrada, saída, defeitos e, só para quem usa, argumentos, arquivos e execução |
-| `lib/` | A parte dos métodos de texto e da escrita e leitura de números que é escrita na própria Types. O compilador a leva junto e compila só as funções que o programa usa |
+| `lib/` | A parte dos métodos de texto e da escrita e leitura de números que é escrita na própria Types. O compilador a leva junto, lê só as declarações que o programa pode usar (`askTokens`, em `05-members.ty`) e compila só as que ele usa |
 | `std/` | Os módulos que um programa importa, como `std/fs`. Estão dentro do compilador, e só vai para o programa o que ele usa. Os de `std/internal/` só servem aos outros: `system-` e `launch-` têm um arquivo para cada sistema, com as mesmas funções |
 | `seed/` | A semente, com as mesmas partes de `src/`. `names.inc` descreve as funções do sistema |
 
@@ -186,16 +186,18 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `errors.ts` | Programas estragados ao acaso, com enganos comuns ou qualquer troca, contra o último elo de `chain.txt`, que só acusa o primeiro erro: os dois aceitam os mesmos programas, e o erro do antigo está na lista. Dois enganos em funções diferentes aparecem os dois. Cada correção, sozinha, elimina o seu erro, e `check --fix` deixa menos erros e nenhuma correção, ou não toca no arquivo. Só no Linux |
 | `mistakes.ts` | Cem programas com um engano cada, em `mistakes.txt`, escritos antes das correções, e os de `mistakes-std.txt`, com nomes de `std`: um só erro, no lugar marcado, com a correção, a sugestão ou nenhuma, como o caso diz. Aplicada, o programa escreve o esperado |
 | `fix.ts` | `check --fix` em arquivos e projetos, de `fix.txt`: como fica cada arquivo, o que resta e o que não pode ser tocado |
-| `repairs.ts` | `check --fix` em programas certos, estragados com os enganos que têm correção: o que compila no fim dá o mesmo resultado que o original, nada some, e nenhum erro de sintaxe aparece. `--compiler ARQUIVO` confere que ele acusa uma versão antiga. Só no Linux |
+| `cut.ts` | Programas cortados em qualquer ponto ou sem um pedaço, como enquanto alguém os escreve: `check`, também com `--fix`, responde sem cair. Só no Linux |
+| `repairs.ts` | `check --fix` em programas certos, estragados com os enganos que têm correção: o que compila no fim dá o mesmo resultado que o original, nada some, e nenhum erro de sintaxe aparece. Nomes de campos e de funções se repetem, e um segundo erro na mesma instrução não pode esconder um que a correção traz. `--compiler ARQUIVO` confere que ele acusa uma versão antiga. Só no Linux |
 | `forms.ts` | Onde a correção, ou a sugestão, põe `try` e a conversão entre inteiros em 133 formas de expressão, de `forms.txt`. Só no Linux |
 | `words.ts` | Cada palavra que o compilador conhece, com argumentos que não são os dela, em 50 mil formas: aceita ou recusa, sem cair. Só no Linux |
 | `overflow.ts` | O estouro de pilha: a mensagem, a função e a posição, em cada forma de chamar |
 | `passages.ts` | Cada forma de passar por uma função, cruzada com erros, efeitos e parâmetros só de leitura, em um arquivo e em dois: o que trata é aceito, e o que esquece, recusado |
 | `docs.ts` | Os exemplos de `docs/types-2.md`, tirados do próprio documento |
 | `collections.ts` | Um milhão de sequências sorteadas de operações em `Map` e `Set`, também durante o `for`, com o mesmo resultado que no Node |
+| `library.ts` | Cada função de `lib/` que o compilador chama por conta própria, sozinha em um programa: se o compilador deixar de lê-la, a compilação quebra. Uma função nova sem caso é uma falha |
 | `hash.ts` | A função de hash com os 64 vetores publicados pelos autores da SipHash, e o segredo sorteado uma vez por processo |
 | `collisions.ts` | Um milhão de chaves feitas para colidir em uma tabela sem segredo: até 2 vezes o tempo de um milhão de chaves sorteadas |
 | `grammars.ts` | O gerador de tabelas de `tests/programs/parser-tables` em 400 gramáticas sorteadas: estados e conflitos comparados com os da tabela LR(1) canônica, e frases, com o algoritmo de Earley e com um analisador de precedência escrito à mão |
 | `generics.ts` | 100 funções genéricas, em `generics.txt`: até 3% de diferença no número de instruções da versão escrita à mão. Só no Linux |
 
-Todos menos `rejected.ts`, `mutate.ts`, `errors.ts`, `forms.ts`, `repairs.ts`, `words.ts`, `collector.ts` e `generics.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, `programs.ts`, `fuzz.ts` e `host.ts` usam `types.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.
+Todos menos `rejected.ts`, `mutate.ts`, `cut.ts`, `errors.ts`, `forms.ts`, `repairs.ts`, `words.ts`, `collector.ts` e `generics.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, `programs.ts`, `fuzz.ts` e `host.ts` usam `types.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.

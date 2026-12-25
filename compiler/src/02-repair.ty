@@ -417,7 +417,7 @@ function mendInteger(ref m: Compiler, n: Node, from: u64, to: u64): void {
   } else {
     first = firstBefore(m, first, last);
   }
-  mendTokens(ref m, first, last, to, last !== 0 && !standsAlone(m, first, last));
+  mendTokens(ref m, first, last, to, last !== 0 && !standsAlone(ref m, first, last));
 }
 
 // The last token of a value that is a name or ends with a field, an index, a call or an !. 0 for
@@ -459,8 +459,8 @@ function firstBefore(m: Compiler, from: u64, last: u64): u64 {
 
 // These tokens are the whole value that something takes, and no operation takes part in it. With
 // one, the program may have meant to convert before it: u32(a) * 2 and u32(a * 2) are not the same.
-function standsAlone(m: Compiler, from: u64, to: u64): boolean {
-  if (computes(m, from, to)) {
+function standsAlone(ref m: Compiler, from: u64, to: u64): boolean {
+  if (computes(ref m, from, to)) {
     return false;
   }
   let first: u64 = from;
@@ -468,10 +468,10 @@ function standsAlone(m: Compiler, from: u64, to: u64): boolean {
   while (true) {
     const before: u64 = m.tokens[first - 1].kind;
     const after: u64 = m.tokens[last + 1].kind;
-    if (before === P_LPAREN && after === P_RPAREN && !opensArguments(m, first - 1)) {
-      first -= 1;
-      last += 1;
-    } else if (before === P_QUESTION || (before === P_COLON && isChoice(m, first - 1))) { // one side of a choice
+    if (before === P_LPAREN && after === P_RPAREN && !opensArguments(m, first - 1)) { // the name of a function can be missing before it
+      return false;
+    }
+    if (before === P_QUESTION || (before === P_COLON && isChoice(m, first - 1))) { // one side of a choice
       first = firstAfter(m, first - 1);
       last = lastBefore(m, first);
       if (last === 0) {
@@ -547,7 +547,7 @@ function opening(m: Compiler, last: u64): u64 {
 
 // What decides the value between these tokens is the type in them: an operator, a choice or a call
 // that is as one. What is inside an argument or an index does not.
-function computes(m: Compiler, first: u64, last: u64): boolean {
+function computes(ref m: Compiler, first: u64, last: u64): boolean {
   let token: u64 = first;
   while (token <= last) {
     const kind: u64 = m.tokens[token].kind;
@@ -558,17 +558,19 @@ function computes(m: Compiler, first: u64, last: u64): boolean {
       }
       const next: u64 = m.tokens[after].kind;
       const isGroup: boolean = kind === P_LPAREN && (token === first || !opensArguments(m, token));
-      if (isGroup && (after > last || (next !== P_DOT && next !== P_CHAIN && next !== P_LBRACKET && next !== P_LPAREN)) && computes(m, token + 1, after - 2)) {
+      if (isGroup && (after > last || (next !== P_DOT && next !== P_CHAIN && next !== P_LBRACKET && next !== P_LPAREN)) && computes(ref m, token + 1, after - 2)) {
         return true;
       }
       token = after;
       continue;
     }
-    if (kind === K_NAME && m.tokens[token + 1].kind === P_LT && isGeneric(m, token)) { // f<u8>(...)
-      while (m.tokens[token].kind !== P_LPAREN) {
-        token++;
+    if (kind === K_NAME && m.tokens[token + 1].kind === P_LT) {
+      m.skipped = false;
+      const after: u64 = skipArguments(ref m, token + 1, 0);
+      if (after !== 0 && !m.skipped && m.tokens[after].kind === P_LPAREN) { // f<u8>(...)
+        token = after;
+        continue;
       }
-      continue;
     }
     if (precedence(kind) !== 0 || kind === P_TILDE || kind === P_QUESTION || operates(m, token)) {
       return true;
@@ -618,20 +620,21 @@ function mendSides(ref m: Compiler, n: Node, left: Node, right: Node, a: u64, b:
   if (isWider(a, b)) { // what a shift takes out depends on the type of its left side
     const kind: u64 = m.tokens[sign].kind;
     const first: u64 = chooses ? sign + 1 : firstOfOperand(m, tokenAt(m, firstToken(m, left)!.at), sign - 1);
-    mendTokens(ref m, first, middle - 1, b, kind === P_SHL || kind === P_SHR || computes(m, first, middle - 1));
+    mendTokens(ref m, first, middle - 1, b, kind === P_SHL || kind === P_SHR || computes(ref m, first, middle - 1));
   } else if (isWider(b, a)) {
     const last: u64 = chooses ? lastBefore(m, middle + 1) : lastOfOperand(ref m, sign + 1, precedence(m.tokens[sign].kind) + 1);
-    mendTokens(ref m, middle + 1, last, a, last !== 0 && computes(m, middle + 1, last));
+    mendTokens(ref m, middle + 1, last, a, last !== 0 && computes(ref m, middle + 1, last));
   }
 }
 
-// Puts a conversion to the type around these tokens. Last can be 0, if nobody knows it.
+// Puts a conversion to the type around these tokens. Last can be 0, if nobody knows it. Before a
+// parenthesis, the name of a function can be missing.
 function mendTokens(ref m: Compiler, first: u64, last: u64, to: u64, review: boolean): void {
   if (last !== 0 && isBalanced(m, first, last)) {
     m.repairAt = m.tokens[first].at;
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
     m.repair = REPAIR_MEND;
-    m.mend = { pieces: [piece("", to), piece("(", 0), { text: "", name: 0, first, last }, piece(")", 0)], after: 0, near: null, wanted: "", review, called: 0, note: "" };
+    m.mend = { pieces: [piece("", to), piece("(", 0), { text: "", name: 0, first, last }, piece(")", 0)], after: 0, near: null, wanted: "", review: review || m.tokens[first].kind === P_LPAREN, called: 0, note: "" };
   }
 }
 
@@ -673,14 +676,33 @@ function mendSemicolon(ref m: Compiler, statement: Node | null): void {
   const kind: u64 = statement === null ? S_BREAK : statement.kind;
   const joins: boolean = kind !== S_BREAK && kind !== S_CONTINUE && kind !== S_THROW && kind !== S_EXPRESSION;
   const first: u64 = peek(m) === KW_TRY ? m.token + 1 : m.token;
-  let review: boolean = joins && startsValue(ref m, first);
+  const isCall: boolean = m.tokens[first].kind === K_NAME && m.tokens[first + 1].kind === P_LPAREN;
+  const before: u64 = m.tokens[last].kind; // after a value, the . of a.b can also be what is missing
+  const misses: boolean = (joins || kind === S_EXPRESSION) && first === m.token && m.tokens[first].kind === K_NAME && before !== K_INT && before !== K_FLOAT
+    && before !== KW_TRUE && before !== KW_FALSE && before !== KW_NULL && isMember(m, m.tokens[first].value);
+  let review: boolean = misses || (joins && startsValue(ref m, first));
   let called: u64 = 0;
-  if (review && m.tokens[first].kind === K_NAME && m.tokens[first + 1].kind === P_LPAREN && !declaresLocal(m, m.tokens[first].value) && lastOfValue(ref m, first) === closing(m, first + 1) - 1) {
+  if (review && !misses && isCall && !declaresLocal(m, m.tokens[first].value) && closing(m, first + 1) !== 0 && lastOfValue(ref m, first) === closing(m, first + 1) - 1) {
     review = false;
     called = first;
   }
   m.repair = REPAIR_MEND;
   m.mend = { pieces: [piece(";", 0)], after: last, near: null, wanted: "", review, called, note: "" };
+}
+
+// Some type has a method with this name, or some interface a field.
+function isMember(m: Compiler, name: u64): boolean {
+  const word: u64 = plain(m, name);
+  if ((word >= W_PUSH && word <= W_TO_FIXED) || (word >= W_MAP && word <= W_VALUES) || word === W_ADD) {
+    return true;
+  }
+  for (let token: u64 = m.first; token < m.last; token++) {
+    const before: u64 = m.tokens[token - 1].kind;
+    if (m.tokens[token].kind === K_NAME && m.tokens[token + 1].kind === P_COLON && plain(m, m.tokens[token].value) === word && (before === P_LBRACE || before === P_SEMICOLON || before === KW_READONLY)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // What starts at this token has a value, and is not the place of an assignment.
@@ -708,21 +730,28 @@ function hasValue(m: Compiler, token: u64): boolean {
 }
 
 // The } at the end of the file that closes nothing. It can only go if the last declaration has a
-// block wherever it could: if not, the { that is missing can be there.
+// block wherever it could: if not, the { that is missing can be there. If there is any block in it,
+// the { of another one, that needs no word before it, can also be what is missing.
 function mendBrace(ref m: Compiler): void {
   const last: u64 = m.token;
   if (peek(m) !== P_RBRACE || peekNext(m) !== K_END || m.tokens[last - 1].kind !== P_RBRACE || m.rejections.some((one) => fileOf(one.at) === m.module)) {
     return;
   }
-  for (let token: u64 = opening(m, last - 1); token < last; token += 1) {
+  let review: boolean = false;
+  const start: u64 = opening(m, last - 1);
+  for (let token: u64 = start; token < last; token += 1) {
     const kind: u64 = m.tokens[token].kind;
+    const before: u64 = m.tokens[token - 1].kind;
+    review = review || kind === KW_IF || kind === KW_ELSE || kind === KW_FOR || kind === KW_WHILE || kind === KW_SWITCH
+      || (kind === P_LBRACE && token !== start && (before === P_SEMICOLON || before === P_LBRACE || before === P_RBRACE || before === P_COLON));
     const after: u64 = kind === KW_IF || kind === KW_FOR || kind === KW_WHILE ? closing(m, token + 1) : kind === KW_ELSE ? token + 1 : 0;
     if (after !== 0 && m.tokens[after].kind !== P_LBRACE && (kind !== KW_ELSE || m.tokens[after].kind !== KW_IF)) {
       return;
     }
   }
-  m.repair = REPAIR_REMOVE;
+  m.repair = REPAIR_MEND;
   m.repairRemove = 1;
+  m.mend = { pieces: [], after: 0, near: null, wanted: "", review, called: 0, note: "" };
 }
 
 // A try before the call at this token, where the error can leave.
@@ -759,13 +788,13 @@ function mendTry(ref m: Compiler, call: Node): void {
   noteOn(ref m, m.tryErrors !== null ? NOTE_CATCH : f.hasThrows ? "" : NOTE_CALLERS);
 }
 
-// There is a ?. here, outside of any parentheses or brackets.
+// There is a ?. here, outside of any parentheses or brackets, and no ! after it, which ends what
+// null skips.
 function isChained(m: Compiler, first: u64, last: u64): boolean {
+  let chained: boolean = false;
   for (let token: u64 = first; token <= last; token += 1) {
     const kind: u64 = m.tokens[token].kind;
-    if (kind === P_CHAIN) {
-      return true;
-    }
+    chained = kind === P_CHAIN || (chained && kind !== P_NOT);
     if (kind === P_LPAREN || kind === P_LBRACKET) {
       const after: u64 = closing(m, token);
       if (after === 0) {
@@ -774,7 +803,7 @@ function isChained(m: Compiler, first: u64, last: u64): boolean {
       token = after - 1;
     }
   }
-  return false;
+  return chained;
 }
 
 // The ) of this call, or 0.

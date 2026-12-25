@@ -167,7 +167,7 @@ export function main(): void uses io.out { print(‹parseLin¦parseLine›("a"))
 //// lib.ty
 export function parseLine(a: string): string { return a + "!"; }
 --- a!
-=== T0205 review tipo citado por uma função exportada
+=== T0205 fix tipo citado por uma função exportada (até e55de18, sugestão)
 //// main.ty
 import { make } from "./lib.ty";
 export function main(): void uses io.out { print(make(2).side); }

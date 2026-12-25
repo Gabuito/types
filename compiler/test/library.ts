@@ -1,0 +1,111 @@
+// O compilador só lê as declarações de compiler/lib que o programa pode usar, e decide isso antes
+// de conhecer os tipos. Aqui cada função que o compilador chama por conta própria é usada sozinha,
+// em um programa que não pede mais nada: se a leitura esquecer dela, ou de algo de que ela precisa,
+// a compilação quebra. Uma função nova de lib/ sem caso aqui é uma falha.
+// Uso: node compiler/test/library.ts [--wine]
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { run } from "../../tools/lib/process.ts";
+import { compiler, root, wine, workFolder } from "./system.ts";
+
+type Case = [name: string, body: string, output: string, around?: string];
+const parsed = (type: string, text: string) => `const n = parse<${type}>("${text}"); if (n !== null) { write("sim"); }`;
+const cases: Case[] = [
+  ["#map", `const a: u32[] = [1, 2]; write(a.map((x) => x > 1 ? "b" : "a")[1]);`, "b"],
+  ["#filter", `write(["a", "b"].filter((x) => x === "b")[0]);`, "b"],
+  ["#findOne", `write(["a", "b"].find((x) => x === "b") ?? "-");`, "b"],
+  ["#findIndex", `if (["a", "b"].findIndex((x) => x === "b") === 1) { write("b"); }`, "b"],
+  ["#some", `if (["a", "b"].some((x) => x === "b")) { write("b"); }`, "b"],
+  ["#every", `if (!["a", "b"].every((x) => x === "b")) { write("b"); }`, "b"],
+  ["#forEach", `["a", "b"].forEach((x) => write(x));`, "ab"],
+  ["#reduce", `write(["a", "b"].reduce((sum, x) => sum + x, ""));`, "ab"],
+  ["#sortBy", `const a = ["b", "a"]; a.sort((x, y) => i64(y[0]) - i64(x[0])); write(a[0]); write(a[1]);`, "ba"],
+  ["#shift", `const a = ["b", "a"]; write(a.shift() ?? "-");`, "b"],
+  ["#splice", `const a = ["b", "a"]; write(a.splice(1, 1)[0]);`, "a"],
+  ["#append", `const a = ["b", "a"]; const b = ["c", ...a]; write(b[2]);`, "a"],
+  ["#compare", `if (compare("a", "b") < 0) { write("sim"); }`, "sim"],
+  ["#compareFloat", `if (compare(Math.sqrt(4), Math.sqrt(9)) < 0) { write("sim"); }`, "sim"],
+  ["#Map", `const m: Map<string, u32> | null = null; if (m === null) { write("sim"); }`, "sim"],
+  ["#newMap", `const m = new Map<string, u32>(); if (m.size === 0) { write("sim"); }`, "sim"],
+  ["#setOf", `const s = new Set(["a", "a"]); if (s.size === 1) { write("sim"); }`, "sim"],
+  ["#setOfFloats", `const s = new Set<f64>([1.5, 1.5]); if (s.size === 1) { write("sim"); }`, "sim"],
+  ["#setOfFloats", `const s = new Set([Math.sqrt(4), Math.sqrt(4)]); if (s.size === 1) { write("sim"); }`, "sim"],
+  ["#mapGet", `const m = new Map<string, string>(); write(m.get("a") ?? "-");`, "-"],
+  ["#mapHas", `const m = new Map<string, string>(); if (!m.has("a")) { write("sim"); }`, "sim"],
+  ["#mapSet", `const m = new Map<string, string>(); m.set("a", "b"); if (m.size === 1) { write("sim"); }`, "sim"],
+  ["#mapDelete", `const m = new Map<string, string>(); if (!m.delete("a")) { write("sim"); }`, "sim"],
+  ["#mapClear", `const m = new Map<string, string>(); m.clear(); if (m.size === 0) { write("sim"); }`, "sim"],
+  ["#mapKeys", `const s = new Set(["a"]); write(s.values()[0]);`, "a"],
+  ["#mapKeys", `const m = new Map<string, u8>(); if (m.keys().length === 0) { write("sim"); }`, "sim"],
+  ["#mapValues", `const m = new Map<string, string>(); if (m.values().length === 0) { write("sim"); }`, "sim"],
+  ["#setAdd", `const s = new Set<string>(); s.add("a"); if (s.size === 1) { write("sim"); }`, "sim"],
+  ["#keyBits", `const s = new Set<f64>(); if (!s.has(1)) { write("sim"); }`, "sim"],
+  ["#walk", `for (const x of new Set(["a", "b"])) { write(x); }`, "ab"],
+  ["#advance", `for (const x of new Set(["a", "b"])) { if (x === "b") { write(x); } }`, "b"],
+  ["#keyAt", `const s = new Set<f64>([1.5]); for (const x of s) { if (x === 1.5) { write("sim"); } }`, "sim"],
+  ["#valueAt", `const m = new Map<string, string>(); m.set("a", "b"); for (const [k, v] of m) { write(k); write(v); }`, "ab"],
+  ["#indexOf", `if ("ab".indexOf("b") === 1) { write("sim"); }`, "sim"],
+  ["#includes", `if ("ab".includes("b")) { write("sim"); }`, "sim"],
+  ["#startsWith", `if ("ab".startsWith("a")) { write("sim"); }`, "sim"],
+  ["#endsWith", `if ("ab".endsWith("b")) { write("sim"); }`, "sim"],
+  ["#split", `write("a b".split(" ")[1]);`, "b"],
+  ["#trim", `write(" a ".trim());`, "a"],
+  ["#toUpperCase", `write("a".toUpperCase());`, "A"],
+  ["#toLowerCase", `write("A".toLowerCase());`, "a"],
+  ["#repeat", `write("a".repeat(3));`, "aaa"],
+  ["#padStart", `write("a".padStart(3, "-"));`, "--a"],
+  ["#padEnd", `write("a".padEnd(3, "-"));`, "a--"],
+  ["#replaceAll", `write("aba".replaceAll("a", "c"));`, "cbc"],
+  ["#join", `write(["a", "b"].join(", "));`, "a, b"],
+  ["#toFixed", `write(Math.sqrt(2).toFixed(2));`, "1.41"],
+  ["#textFloat", "write(`${Math.sqrt(2)}`);", "1.4142135623730951"],
+  ["#textFloat", "write(`${f64(1e300)}`);", "1e+300"],
+  ["#textFloat", "print(Math.sqrt(4));", "2\n"],
+  ["#textFloat", "write(`${half(3)}`);", "1.5", "function half(x: f64): f64 { return x / 2; }"],
+  ["#textFloat", "const t = `${Math.sqrt(4)}`; const a = [t]; if (t !== \"2\") { a[1] = t; }", ""],
+  ["#sortNumbers", `const a: u8[] = [98, 97]; a.sort(); if (a[0] === 97) { write("sim"); }`, "sim"],
+  ["#sortNumbers", `const a = [Math.sqrt(9), Math.sqrt(4)]; a.sort(); if (a[0] < 3) { write("sim"); }`, "sim"],
+  ["#sortTexts", `const a = ["b", "a"]; a.sort(); write(a[0]);`, "a"],
+  ["#readAll", `write(try readAll());`, "um\ndois"],
+  ["#readLine", `write(try readLine() ?? "-");`, "um"],
+  ["#readText", `write(try readText("texto.txt"));`, "texto"],
+  ["#writeText", `try writeText("saida.txt", "a"); write("sim");`, "sim"],
+  ["#args", `if (args().length === 0) { write("sim"); }`, "sim"],
+  ...["I8", "I16", "I32", "I64", "U8", "U16", "U32", "U64", "Usize"].map((type): Case => [`#parse${type}`, parsed(type.toLowerCase(), "7"), "sim"]),
+  ["#parseF64", parsed("f64", "1.5"), "sim"],
+  // O número é pequeno demais para a conta curta: precisa das contas com muitos algarismos.
+  ["#parseF64", parsed("f64", `0.${"0".repeat(300)}${"123456789".repeat(9)}`), "sim"],
+];
+
+const error = (body: string) => body.includes("writeText") ? "WriteFailed" : "ReadFailed";
+const folder = workFolder("library");
+writeFileSync(join(folder, "texto.txt"), "texto");
+let failures = 0;
+const fail = (text: string) => {
+  failures++;
+  console.log(`FALHOU ${text}`);
+};
+cases.forEach(([name, body, output, around = ""], i) => {
+  const [before, after] = body.includes("try ") ? ["try {", `} catch (e) { switch (e.kind) { case "${error(body)}": write("erro"); break; } }`] : ["", ""];
+  writeFileSync(join(folder, `${i}.ty`), `${around}
+export function main(): void uses io.in, io.out, os.args, fs.read, fs.write {
+  ${before} ${body} ${after}
+}
+`);
+  const got = run([...(wine ? [...wine.prefix, wine.loader] : []), compiler, "run", `${i}.ty`], "um\ndois", { cwd: folder });
+  if (got.exit !== 0 || got.stdout !== output) fail(`${name}: ${body}\n${got.failure ?? got.exit} ${got.stdout}${got.stderr}`);
+});
+
+// As que o compilador chama têm um número em 01-defs.ty (L_...), que é o lugar do nome em WORDS; as outras só servem às
+// da biblioteca. std/json também tem partes chamadas #signed e #unsigned.
+const defs = readFileSync(join(root, "compiler/src/01-defs.ty"), "utf8");
+const words = defs.match(/^const WORDS: string = "(.*)";/m)![1]!.split(" ");
+const known = new Set([...defs.matchAll(/^const L_\w+: u64 = (\d+);/gm)].map((found) => words[Number(found[1]) - 1]!));
+const lib = join(root, "compiler/lib");
+const declared = readdirSync(lib).flatMap((file) => [...readFileSync(join(lib, file), "utf8").matchAll(/^(?:function|interface|const) (#\w+)/gm)].map((found) => found[1]!));
+const tested = new Set(cases.map(([name]) => name));
+for (const name of declared) if (known.has(name) && !tested.has(name)) fail(`${name} não tem um caso`);
+for (const name of tested) if (!known.has(name) || !declared.includes(name)) fail(`${name} não é uma função de lib/ que o compilador chama`);
+rmSync(folder, { recursive: true, force: true });
+console.log(`${cases.length} programas, ${declared.length} declarações, ${failures} falhas`);
+if (failures > 0) process.exitCode = 1;

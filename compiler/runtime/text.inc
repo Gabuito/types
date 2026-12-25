@@ -437,6 +437,8 @@ text_slice:
         ret
 .some:  cmp     rax, rdx
         je      .all
+        cmp     rax, 1
+        je      .byte
         push    rax
         call    new_text
         pop     rcx
@@ -453,6 +455,17 @@ text_slice:
         pop     rsi
         ret
 .all:   mov     rax, rcx
+        ret
+; One byte: its string is always at the same place, outside the heap, so nothing is allocated. It
+; is written each time, always with the same values, and so any thread can do it.
+.byte:  mov     rdx, [rsp+16]
+        movzx   edx, byte [rcx+rdx+OBJ_DATA]
+        mov     ecx, edx
+        shl     ecx, 5
+        lea     rax, [D(D_BYTES)]
+        add     rax, rcx
+        mov     qword [rax+OBJ_LEN], 1
+        mov     [rax+OBJ_DATA], rdx     ; the kind of a string is 0, as it is there
         ret
 
         CONST

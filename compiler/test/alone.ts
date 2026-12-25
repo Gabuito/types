@@ -1,0 +1,86 @@
+// Chama cada função que std exporta em um programa que não faz mais nada. O compilador só leva ao
+// executável as partes do runtime que o programa usa, e uma que faltasse só apareceria aqui: em um
+// programa maior, outra coisa a traria.
+// Uso: node compiler/test/alone.ts [--wine] [--work PASTA]
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { run } from "../../tools/lib/process.ts";
+import { compiler, root, wine, workFolder } from "./system.ts";
+
+// A chamada, os efeitos e o que o programa responde: "" é terminar sem escrever nada.
+type Call = [call: string, uses: string, answer?: string];
+const misused = "D0008 invalid_argument";
+const failed = "D0009 assertion_failed";
+const calls: Record<string, Call[]> = {
+  "env.environment": [[`environment("NADA")`, "os.env"]],
+  "fs.openRead": [[`const f = try openRead("nada"); free(f)`, "fs.read"], [`const f = try openRead("a.txt"); try f.read(0)`, "fs.read", misused], [`const f = try openRead("a.txt"); try f.readLine()`, "fs.read"]],
+  "fs.createFile": [[`try closeFile(try createFile("b.txt"))`, "fs.write"]],
+  "fs.createNew": [[`try closeFile(try createNew("a.txt"))`, "fs.write"]],
+  "fs.openAppend": [[`try closeFile(try openAppend("b.txt"))`, "fs.write"]],
+  "fs.closeFile": [[`const f = try createFile("b.txt"); try f.write("x"); try closeFile(f)`, "fs.write"]],
+  "fs.replaceText": [[`try replaceText("b.txt", "y")`, "fs.write"]],
+  "fs.stat": [[`try stat("a.txt")`, "fs.read"]],
+  "fs.readDirectory": [[`try readDirectory(".")`, "fs.read"]],
+  "fs.makeDirectory": [[`try makeDirectory("p/q")`, "fs.write"]],
+  "fs.remove": [[`try remove("nada")`, "fs.write"]],
+  "fs.rename": [[`try rename("nada", "nada2")`, "fs.write"]],
+  "json.parseJson": [[`try parseJson<u32>("1")`, ""], [`try parseJson<string>("1")`, ""]],
+  "json.parseJsonExact": [[`try parseJsonExact<boolean>("true")`, ""]],
+  "json.stringifyJson": [[`try stringifyJson<u32>(1)`, ""]],
+  "path.joinPath": [[`joinPath("a", "b")`, ""]],
+  "path.parentPath": [[`parentPath("a/b")`, ""]],
+  "path.fileName": [[`fileName("a/b")`, ""]],
+  "path.extensionOf": [[`extensionOf("a.b")`, ""]],
+  "path.normalizePath": [[`normalizePath("a/../b")`, ""]],
+  "path.fromSystemPath": [[`fromSystemPath("a")`, ""]],
+  "process.run": [[`try run("nada", [], {})`, "process.run"], [`try run("nada", [], { timeout: 0 })`, "process.run", misused]],
+  "random.randomU64": [[`randomU64()`, "random.read"]],
+  "random.randomBytes": [[`randomBytes(3)`, "random.read"]],
+  "random.randomBelow": [[`randomBelow(9)`, "random.read"], [`randomBelow(0)`, "random.read", misused]],
+  "random.seededRandom": [[`seededRandom(1)`, ""]],
+  "test.assert": [[`assert(true)`, ""], [`assert(false)`, "", failed]],
+  "test.fail": [[`fail("x")`, "", failed]],
+  "test.assertEqual": [[`assertEqual("a", "a")`, ""], [`assertEqual("a", "b")`, "", failed]],
+  "test.testDirectory": [[`try testDirectory()`, "fs.write", misused]],
+  "time.now": [[`now()`, "time.read"]],
+  "time.elapsed": [[`elapsed()`, "time.read"]],
+  "time.sleep": [[`sleep(1)`, "time.sleep"]],
+  "time.formatTime": [[`formatTime(0)`, ""]],
+  "time.parseTime": [[`parseTime("x")`, ""]],
+};
+const errors: Record<string, string> = { fs: "FileFailed", json: "InvalidJson", "json.stringifyJson": "JsonFailed", process: "ProcessFailed", test: "FileFailed" };
+
+const folder = workFolder("alone");
+let checks = 0;
+let failures = 0;
+const fail = (title: string, detail: string) => {
+  failures++;
+  console.log(`FALHOU ${title}\n${detail}`);
+};
+const left = new Set(Object.keys(calls));
+for (const file of readdirSync(join(root, "compiler/std")).filter((name) => name.endsWith(".ty")).sort()) {
+  const module = file.slice(0, -3);
+  const source = readFileSync(join(root, "compiler/std", file), "utf8");
+  for (const [, name] of source.matchAll(/^export function (\w+)/gm)) {
+    const title = `${module}.${name}`;
+    if (!left.delete(title)) {
+      fail(title, "não tem um caso aqui");
+      continue;
+    }
+    for (const [call, uses, answer = ""] of calls[title]!) {
+      checks++;
+      const names = [...source.matchAll(/^export function (\w+)/gm)].map((m) => m[1]!).filter((one) => new RegExp(`\\b${one}[<(]`).test(call));
+      const body = call.includes("try ") ? `try { ${call}; } catch (e) { switch (e.kind) { case "${errors[title] ?? errors[module]}": break; } }` : `${call};`;
+      writeFileSync(join(folder, "main.ty"), `import { ${names.join(", ")} } from "std/${module}";\nexport function main(): void${uses && ` uses ${uses}`} { ${body} }\n`);
+      writeFileSync(join(folder, "a.txt"), "a\n");
+      const command = [compiler, "run", "main.ty"];
+      const one = run(wine ? [...wine.prefix, wine.loader, ...command] : command, "", { cwd: folder });
+      const isRight = answer === "" ? one.exit === 0 && one.stderr === "" : one.exit === 101 && one.stderr.startsWith(`defect ${answer} at main.ty:2:`);
+      if (!isRight || one.stdout !== "" || one.failure !== undefined) fail(`${title}: ${call}`, `${one.exit} ${one.failure ?? ""} ${one.stdout}${one.stderr}`);
+    }
+  }
+}
+for (const title of left) fail(title, "não existe em std");
+rmSync(folder, { recursive: true, force: true });
+console.log(`${checks} programas, ${failures} falhas`);
+process.exit(failures ? 1 : 0);

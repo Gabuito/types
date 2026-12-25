@@ -1021,6 +1021,7 @@ function managedFunction(ref m: Compiler, name: u64, result: u64, parameters: u6
     const f2 = f!;
     try hostParameter(ref m, ref f2, rest & 0xff);
   }
+  f!.managed = true; // it is called through a table of that part of the runtime
 }
 
 // ---------------------------------------------------------------- what the library is read for

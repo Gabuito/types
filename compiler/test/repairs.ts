@@ -260,14 +260,24 @@ async function testHidden(number: number, worker: number, before: string): Promi
   if (after === hidden.text) return;
   counts["com outro erro"]++;
   writeFileSync(file, after.replace("missing_", hidden.was), "latin1");
-  const now = messagesOf(await start([compiler, "check", file]));
+  const last = await start([compiler, "check", file]);
+  const now = messagesOf(last);
   // Só os de erros lançados: um efeito a mais em quem chama tem correção, e o resto pode estar calado
   // porque depende de uma variável da instrução errada.
-  const fresh = now.find((one) => one.startsWith("T050") && !known.includes(one));
+  const isFresh = (one: string) => one.startsWith("T050") && !known.includes(one);
+  const fresh = now.find(isFresh);
   if (fresh === undefined) return;
   // O nome escondido pode ser o da própria função corrigida: o texto que o compilador leu não a cita ali.
-  const header = (text: string) => new RegExp(`^(?:export )?function ${hidden.was}\\b[^\\n]*?\\{`, "m").exec(text)?.[0];
-  if (header(hidden.text) !== header(after)) {
+  // Então os erros novos têm de estar na instrução com esse nome ou na declaração que mudou.
+  const header = (text: string) => new RegExp(`^(?:export )?function ${hidden.was}\\b[^\\n]*?\\{`, "m").exec(text);
+  const [old, changed] = [header(hidden.text), header(after)];
+  const lineAt = (at: number) => after.slice(0, at).split("\n").length;
+  const places = [lineAt(after.indexOf("missing_")), changed === null ? 0 : lineAt(changed.index)];
+  const lines = last.stderr.split("\n").flatMap((line) => {
+    const [, at, text] = /:(\d+):\d+: (T\d{4} \w+: .*)/.exec(line) ?? [];
+    return text !== undefined && isFresh(messagesOf({ ...last, stderr: `: ${text}` })[0]!) ? [Number(at)] : [];
+  });
+  if (old?.[0] !== changed?.[0] && lines.length > 0 && lines.every((line) => places.includes(line))) {
     counts["cita a função corrigida"]++;
     return;
   }

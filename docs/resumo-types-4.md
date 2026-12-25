@@ -8,6 +8,7 @@ Este é um resumo. A norma é [types-4.md](types-4.md), em inglês, e vale ela o
 - **Troca:** `[a[i], a[j]] = [a[j], a[i]]` troca dois lugares, sem alocar. É recusada se achar um lugar depende do que o outro muda.
 - **Ler ao lado de um `ref`:** `fill(ref line, line.length)` passa a ser aceito.
 - **`ref` em números e `struct`:** `function bump(ref count: u32)` altera a variável de quem chamou. `ref` no tipo, como em `a: ref u8[]`, fica só para o que é `own`. Dois lugares que se contêm não podem ser emprestados na mesma chamada.
+- **Lugares em um vetor que cresce:** em `rows[0].fill(grow())`, o elemento só é achado depois de `grow` terminar, e o índice é conferido de novo. Assim, um `push` no meio nunca deixa gravar em memória antiga.
 - **`readonly Box`:** um objeto que não pode ser alterado por aquele nome, nem no que ele alcança.
 - **Desfazer:** em uma função genérica, um `catch` pode desfazer o que foi feito e deixar o erro seguir com `throw e;`.
 - **Defeitos:** depois da linha de hoje, uma linha para cada função que chamou.

@@ -347,21 +347,25 @@ This section is complete by itself, and is the first part of the stage. Version 
 
 | Accepted by 0.3 | In 0.4.0 |
 | --- | --- |
-| [`types query` and `types edit`](types-3.md#14-types-query-e-types-edit) | They leave, because they did not meet their goal of tokens. `types signatures` and `types check` stay |
-| A name `f32` | `T0102`: it will be a type, so the message suggests another name. `struct`, `copy` and `Copyable` are not reserved |
+| [`types query` and `types edit`](types-3.md#14-types-query-e-types-edit) | They leave, because they did not meet their [goal of tokens](types-3.md#como-a-etapa-fecha). `types signatures` and `types check` stay. Who still writes one of them gets one line in the error output, and the code 2 of a wrong command: `` types: `types query` left in 0.4.0: use `types signatures` and read the file ``, or `` types: `types edit` left in 0.4.0: change the file and run `types check` `` |
+| A name `f32` | `T0102`, at the name: `` `f32` will be a type: choose another name ``. The type itself comes later in the stage. As a field, it is accepted, like `f64`. `struct`, `copy` and `Copyable` are not reserved |
 | A generic call in which only the order of the cases of a union gave the type, as in `Full<u32> \| Some<i32> \| Empty` with a value that can only be `Empty` | `T0317`: write the type |
-| A function called `parse`, `checked`, `Map`, `Set` or `compare` that calls itself in every path, and so would never return | `T0202` |
+| A function called `parse`, `checked`, `Map`, `Set` or `compare` that calls itself in every path before it can leave | `T0202`, by the [rule](types-3.md#nomes-predefinidos) that 0.3.1 has for the other predefined names. Such a program compiled, and only ended by overflowing the stack or by another defect: `breaking` says that it is refused |
 
 ### Answers that change
 
-| Case | Until 0.3 | From 0.4.0 on |
-| --- | --- | --- |
-| `fileResponse` of `link/../a.txt` and `missing/../a.txt`, on Linux | The neighbor of the place where `link` leads; `notFound` | `a.txt`, as on Windows |
-| `fileResponse` of `a.txt/` and `missing/`, on Linux | `notDirectory` and `notFound` | `notFile` |
-| `fileResponse` of `note.txt.` and `NUL`, on Windows | `note.txt`; `notFile`, after opening it | `invalidPath` |
-| `fileResponse`, when the folder does not exist or is not one | The `path` of the error is that of the request | It is that of the folder |
+All are of `fileResponse`, which now calls `openInside`:
 
-`fileResponse` takes the `/` from the start of the path, because it comes from a URL, and calls `openInside`.
+| Path asked for | Until 0.3 | From 0.4.0 on |
+| --- | --- | --- |
+| `link/../a.txt` and `missing/../a.txt`, on Linux | The neighbor of the place where `link` leads; `notFound` | `a.txt`, as on Windows |
+| `a.txt/`, `a.txt/.`, `missing/` and `missing/..`, on both systems | `notDirectory`, `notFound` or another reason of the system | `notFile` |
+| `note.txt.` and `NUL`, on Windows | `note.txt`; `notFile`, after opening it | `invalidPath` |
+| A link to something outside that is not a regular file, or that cannot be opened, on Windows | `notFile` or `denied` | `outside`, as on Linux |
+| Any, when the folder does not exist or is not one | The `path` of the error is the one asked for | It is that of the folder |
+
+- `fileResponse` takes every `/` from the start of the path, because it comes from a URL: `//a.txt` is still `a.txt`.
+- The `path` of its errors is still the one asked for, as in `/missing.txt`, except when the error is of the folder.
 
 ### `openInside`, in `std/fs`
 
@@ -388,11 +392,11 @@ function readNote(folder: string, name: string, limit: usize): string throws Fil
 }
 ```
 
-**The limit is checked by reading,** as above. Asking `stat` first is not enough: the file can grow, and some say that they have 0 bytes and give more than 1 MiB, such as `/proc/kallsyms`, on Linux.
+**The limit is checked by reading,** as above. `limit + 1` is the defect `D0002` with the largest `usize`: the limit is chosen by the program, not by who sends the name. Asking `stat` first is not enough: the file can grow, and some say that they have 0 bytes and give more than 1 MiB, such as `/proc/kallsyms`, on Linux.
 
 **Nothing touches the disk before it.** A `stat(joinPath(folder, path))` before `openInside` already tells if something exists outside of the folder. A program that receives only names, and not paths, first checks that the name is in `readDirectory(folder)`.
 
-**What it guarantees:** the file is a regular file that was inside `folder` when it was checked. What was checked is what was opened, even if someone replaces a folder by a link in between. Nothing outside of the folder, and nothing that is not a regular file, is opened for reading. A pipe or a device is `notFile`, without waiting for it. Where the system only reopens a file by its name, the type and the place are checked again in the file that will be returned. That is the case of Wine: there, with a replacement at that instant, something from outside can still be opened, but is never returned or read.
+**What it guarantees:** the file is a regular file that was inside `folder` when it was checked. The place is checked before the type and the permission: what exists outside is always `outside`, whatever it is. What was checked is what was opened, even if someone replaces a folder by a link in between. Nothing outside of the folder, and nothing that is not a regular file, is opened for reading. A pipe or a device is `notFile`, without waiting for it. Where the system only reopens a file by its name, the type and the place are checked again in the file that will be returned. That is the case of Wine: there, with a replacement at that instant, something from outside can still be opened, but is never returned or read.
 
 **First, only by the text,** without touching the disk and in this order:
 
@@ -403,25 +407,29 @@ function readNote(folder: string, name: string, limit: usize): string throws Fil
 | On Windows, has `\` or `:`, as in `C:/x`, `C:x` and `a.txt:x` | `outside` |
 | Leaves the folder after `.` and `..` are resolved, as in `../x` and `a/../../x` | `outside` |
 | Is the folder itself, as in `""`, `.` and `a/..`, or ends in `/`, `/.` or `/..` | `notFile` |
-| On Windows, a part ends in a dot or a space, or is a reserved name: `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, and `COM` and `LPT` with one digit, also `¹`, `²` and `³`. Also in other capitals, with an extension, counted from the first dot, as in `NUL.txt` and `NUL.a.txt`, and with spaces before it | `invalidPath` |
+| On Windows, one of the parts left after `.` and `..` are resolved ends in a dot or a space, or is a reserved name: `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, and `COM` and `LPT` with one digit, also `¹`, `²` and `³`. Also in other capitals, with an extension, counted from the first dot, as in `NUL.txt` and `NUL.a.txt`, and with spaces before that dot, as in `NUL .txt` | `invalidPath` |
 
+- **The first three lines look at the text as received, and the others, at what is left after `.` and `..` are resolved.** So, on Windows, `NUL/../a.txt` is `a.txt`, and `C:/../a.txt` is `outside`. An ending in `/`, `/.` or `/..` is seen in the text as received.
 - **`..` is resolved in the text,** as in `normalizePath`, on both systems. So the file opened is the one that the program sees when it looks at the text: `link/../a.txt` is `a.txt`, and not the neighbor of the place where `link` leads, which is what `openRead` opens on Linux.
 - **On Linux, `\` and `:` are common letters of a name,** and `10:30.md` is a file like any other. On Windows, one separates folders and the other chooses a disk or a stream. Refusing them on both systems would hide files that exist.
 - **The names refused on Windows** are those that the system replaces: `note.txt.` would open `note.txt`, and `CON`, the console. The list is fixed, and does not depend on the version of Windows. `COM0` and `LPT0` are in it so that there is one rule, although the system does not reserve them.
 
 **Then, on the disk:**
 
-- If `folder` is replaced in between, the result is a file inside the one that was found first, or an error. It can be a link, because the program chooses it. If it does not exist, `notFound`; if it is not a folder, `notDirectory`. In these cases, the `path` of the error is the text of `folder`. In all others, it is the text of `path`, as received.
+- If `folder` is replaced in between, the result is a file inside the one that was found first, or an error. It can be a link, because the program chooses it. If it does not exist, `notFound`; if it is not a folder, `notDirectory`.
+- **The `path` of the error** is the text of `folder` when the problem is in it: `""`, a zero byte, `notFound`, `notDirectory`, or a folder that the system does not allow to open. In all other cases, it is the text of `path`, as received.
 - Links and, on Windows, junctions are followed. If they end inside the folder, they are accepted, even if they pass outside; if not, `outside`.
 - A folder is `notFile`. What does not exist is `notFound`, and what the system does not allow, `denied`. Links in a circle are `other`.
 - Two cases depend on the system: a file in the middle of the path, as in `a.txt/b`, is `notDirectory` on Linux and can be `notFound` on Windows; a name that is too long is `invalidPath` on Linux and can be `notFound` on Windows.
+- The place of the folder is asked for before and after that of the file. If it changed, the reason is `other`.
 - "Inside" compares the places that the system gives for the two, already without links, and by whole folders: `notes-2` is not inside `notes`. On Linux, `/proc` answers this; without it, the reason is always `other`. On Windows, it is also `other` in a volume without a letter, which has no such place.
 
 **What it does not guarantee**
 
 - **A name hides nothing.** The same file can have other names: a link and, on Windows, other capitals or the short name, such as `SECRET~1.TXT`. A program that refuses `secret.txt` by the text can still give it away. What is secret stays out of the folder.
 - A second name of the same file (hard link) and, on Linux, a disk mounted inside the folder count as inside: the system does not tell them apart.
-- The reason can reveal if something exists on the other side of a link, with `notFound` or `outside`, but never what it contains. For who is on the other side of the network, always answer the same, such as 404.
+- Who can rename `folder` itself, and rename it back between the two questions about its place, can make a file from outside look like one from inside. This requires permission in the folder above it.
+- The reason can reveal if something exists on the other side of a link, with `notFound` or `outside`, but nothing else about it. For who is on the other side of the network, always answer the same, such as 404.
 - On Windows, following a link that leads to a network folder, a pipe or a device already contacts it, before the check. Only who can create links in the folder can do that, not who gives the path.
 
 | Similar | Decision | Reason |
@@ -433,14 +441,16 @@ function readNote(folder: string, name: string, limit: usize): string throws Fil
 
 ### 0.4.0 is ready when
 
-- All tests of 0.3.1 pass, except those of `types query` and `types edit`, which leave with them, and those of the cases listed above, with the new answer.
-- Each line of the two tables above has a test. A program that uses `f32` as a name of each kind (variable, function, field, type, parameter) is refused, with the suggestion, or, for a field, which only has meaning after a point, accepted as today.
-- `types help` and `types guide` do not mention what left.
-- Each line of the table of `openInside` has a case for each example, on both systems, with the reason and the `path` of the error. Those that Linux does not refuse open there the file with that name.
-- Links to files and to folders, relative and whole, that end inside, end outside, leave and come back, lead to nothing, and go in a circle; on Windows, also junctions, short names and other capitals. What Wine does not do is tested on Windows.
-- A pipe with nobody at the other end and a device give `notFile` without waiting. On Linux, a test sees in the calls to the system that neither they nor what is outside were opened for reading.
-- A process keeps replacing a folder by a link that leads outside, and another replaces the file itself, while a third opens files one million times. What is outside is never read, and no file stays open.
-- `fileResponse` gives the answers of 0.3, except in the cases of the table above.
+- All tests of 0.3.1 pass, except `edit.ts` and the parts of others that call `types query` and `types edit`, which leave with them, and the cases listed above, which receive the new answer.
+- Each line of the two tables above has a test. `f32` as the name of a variable, function, type, error and parameter is refused, with the message. As a field, it is accepted.
+- `types help` and `types guide` do not mention what left, and each of the two commands gives its line and the code 2.
+- **Texts:** each line of the table of `openInside` has a case for each example, on both systems, with the reason and the `path` of the error. Those that Linux does not refuse open there the file with that name. In one case, the part that `..` removes is a link to another folder, and in another, a reserved name.
+- **Links** to files and to folders, relative and whole, that end inside, end outside, leave and come back, lead to nothing, and go in a circle. A link to a device, a folder and a forbidden file, all outside, gives `outside`. On Windows, also junctions, short names and other capitals.
+- **Not a file:** a pipe with nobody at the other end and a device give `notFile` without waiting. On Linux, a test sees in the calls to the system that neither they nor what is outside were opened for reading.
+- **Exchanges in the middle:** the test can stop `openInside` between finding the file and opening it again, and between the questions about the places. With that stop, each exchange is made for certain: the file, a folder in the path and `folder` itself, each by a link that leads outside.
+- **Exchanges by chance:** a process keeps replacing a folder by a link that leads outside, and another replaces the file, while a third calls `openInside` one million times. The results are counted and published: at least 1,000 opened, 1,000 `outside`, and 1,000 in which the exchange fell between finding and opening again. What is outside is never returned or read, and no file stays open.
+- `fileResponse` gives the answers of 0.3, except in the cases of its table.
+- **Windows** is Wine and the virtual machine of the project, and the result says which. What Wine does not do, such as short names and junctions, only counts as met after it passes on the virtual machine. The program with the stops runs on both.
 
 ## 15. Codes
 
@@ -484,7 +494,7 @@ The positions are: in `T0321`, the place, on the left, that depends on the other
 
 ## 16. Compatibility
 
-Everything that leaves or is refused is in [version 0.4.0](#14-version-040). The versions after it only accept more. One answer changes in them: in the error output, a defect has the same first line, and then those of who called.
+Everything that leaves or is refused is in [version 0.4.0](#14-version-040). The versions after it only accept more. One answer changes in them, in the part of the order that brings it: in the error output, a defect has the same first line, and then those of who called.
 
 The tests that expected `T0415` in `fill(ref line, line.length)`, and `T0504` or `T0102` in a `catch` that only undoes, become accepted, with the result checked. None is deleted. The tests that compare the whole error output of a defect receive the new lines.
 
@@ -498,7 +508,7 @@ Two costs of the managed memory have their own [issue](https://github.com/Gabuit
 
 These goals were set before the implementation, and from then on can only become stricter. Everything on Linux and on Windows (Wine), with the validation of the repository. What only one of them can do says so.
 
-1. **Compatibility:** all previous tests pass, with the changes of section 16 and no other, and the compiler compiles itself with identical bytes.
+1. **Compatibility:** all previous tests pass, with the changes of sections 14 and 16 and no other, and the compiler compiles itself with identical bytes.
 2. **Coverage:** each rule, each line of the tables and each refused example has a test that accepts or refuses it, with the position. The examples of this document are compiled in each validation.
 3. **Speed.** In the collection below, the geometric mean of the time is at most **1.2 times** that of `clang -O2`, and no program takes more than 3 times. This has to be true twice: for the 20 programs that exist today, and for all 24. If the stage cannot get there, using LLVM for the final executables is decided by the coordinator of the project, with its cost: two generators, and a part outside of the rebuild from the seed.
    - **The 20 of today** are the programs of `tests/programs` with `"benchmark": true` in commit `b5c6c5b`, without `exit-zero`, which only measures how a process starts. They do not change, and neither do their references in C, except to correct an error or to make the reference faster.
@@ -528,7 +538,7 @@ These goals were set before the implementation, and from then on can only become
 
 Each part is a pull request that passes the whole validation alone:
 
-1. [Version 0.4.0](#14-version-040).
+1. [Version 0.4.0](#14-version-040): what leaves, the name `f32`, the order of the cases of a union, the calls to itself and `openInside`.
 2. Reading beside a `ref`, the exchange, and the `catch` that undoes.
 3. The new programs of item 3, the five of item 17, and then the optimizer, with who called and the symbols, which need the same description of the stack.
 4. `f32`, `struct`, `[T; N]`, `ref` to them, `fill`, `set` and `copyWithin`.

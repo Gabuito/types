@@ -456,7 +456,7 @@ O compilador repete os sorteios do modelo antes de a etapa fechar.
 - **`unknown`:** só recebe dados externos e precisa ser verificado com `is` na mesma função. `x is T` confere a estrutura inteira.
 - **`as` para tipos** não existe, e a mensagem diz o que escrever: `u32(x)` converte um número, e `x is T` confere um tipo.
 - **`any`:** só no runner, com checagem em cada uso. `types build` o recusa.
-- **Alteração por símbolo em todo o projeto:** renomear e mudar uma assinatura com todos os usos, em um só comando. Se a [consulta e a alteração por função](#consultar-e-alterar-uma-função) voltarem no Types-6, é o mesmo comando delas.
+- **Alteração por símbolo em todo o projeto:** renomear e mudar uma assinatura com todos os usos, em um só comando. Ela não depende de [`types query` e `types edit`](#consultar-e-alterar-uma-função), que saem na 0.4.0: a base é a conferência do projeto inteiro, que já sabe onde cada nome é usado, a mesma de `types check --fix`. Se eles voltarem no Types-6, é o mesmo comando.
 - **`types import`, `types build --node` e `types lsp`,** como na especificação. `types import` converte uma classe sem herança em uma `interface` e funções, e explica as outras.
 - **`simd<T, N>`:** operações portáteis, com o mesmo resultado em qualquer CPU. Passa para o Types-4 só se a coleção de 20 programas precisar dele para chegar a 1,2 vez o C.
 

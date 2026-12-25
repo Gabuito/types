@@ -647,7 +647,7 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
     insert = m.repairText;
   } else if (repair === REPAIR_MEND) {
     const mended = m.mend!;
-    review = mended.review;
+    review = mended.review || (mended.called !== 0 && hasValue(m, mended.called));
     note = mended.note;
     const near = mended.near;
     if (near !== null) {

@@ -15,6 +15,7 @@ interface Mend {
   readonly after: u64; // the token after which it goes, or 0 = at repairAt
   readonly near: u64[] | null; // names that could be there: the correction is the only one like what was written
   readonly review: boolean; // the error goes away, but this may not be what the program means
+  readonly called: u64; // only if the function with the name at this token has a value, or 0
   note: string; // what else has to change, or ""
 }
 
@@ -29,7 +30,7 @@ function piece(text: string, name: u64): Piece {
 
 function mend(ref m: Compiler, pieces: Piece[], after: u64): void {
   m.repair = REPAIR_MEND;
-  m.mend = { pieces, after, near: null, review: false, note: "" };
+  m.mend = { pieces, after, near: null, review: false, called: 0, note: "" };
 }
 
 function noteOn(ref m: Compiler, note: string): void {
@@ -45,7 +46,7 @@ function suggest(ref m: Compiler, token: u64, near: u64[]): void {
     m.repair = REPAIR_MEND;
     m.repairAt = m.tokens[token].at;
     m.repairRemove = m.tokens[token].len;
-    m.mend = { pieces: [], after: 0, near, review: true, note: "" };
+    m.mend = { pieces: [], after: 0, near, review: true, called: 0, note: "" };
   }
 }
 
@@ -584,7 +585,7 @@ function mendTokens(ref m: Compiler, first: u64, last: u64, to: u64, review: boo
     m.repairAt = m.tokens[first].at;
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
     m.repair = REPAIR_MEND;
-    m.mend = { pieces: [piece("", to), piece("(", 0), { text: "", name: 0, first, last }, piece(")", 0)], after: 0, near: null, review, note: "" };
+    m.mend = { pieces: [piece("", to), piece("(", 0), { text: "", name: 0, first, last }, piece(")", 0)], after: 0, near: null, review, called: 0, note: "" };
   }
 }
 
@@ -616,12 +617,66 @@ function mendParameter(ref m: Compiler, token: u64): void {
   }
 }
 
-// The ; that is missing before the current token, if a line or the block ends there.
-function mendSemicolon(ref m: Compiler): void {
+// The ; that is missing before the current token, if a line or the block ends there. It can be an
+// operator that is missing, if both this statement and the next one have a value.
+function mendSemicolon(ref m: Compiler, statement: Node | null): void {
   const last: u64 = m.token - 1;
-  if (peek(m) === P_RBRACE || peek(m) === K_END || lineOf(m.tokens[m.token].at) > lineOf(m.tokens[last].at)) {
-    mend(ref m, [piece(";", 0)], last);
+  if (peek(m) !== P_RBRACE && peek(m) !== K_END && lineOf(m.tokens[m.token].at) === lineOf(m.tokens[last].at)) {
+    return;
   }
+  const kind: u64 = statement === null ? S_BREAK : statement.kind;
+  const joins: boolean = kind !== S_BREAK && kind !== S_CONTINUE && kind !== S_THROW && kind !== S_EXPRESSION;
+  const first: u64 = peek(m) === KW_TRY ? m.token + 1 : m.token;
+  let review: boolean = joins && startsValue(ref m, first);
+  let called: u64 = 0;
+  if (review && m.tokens[first].kind === K_NAME && m.tokens[first + 1].kind === P_LPAREN && !declaresLocal(m, m.tokens[first].value) && lastOfValue(ref m, first) === closing(m, first + 1) - 1) {
+    review = false;
+    called = first;
+  }
+  m.repair = REPAIR_MEND;
+  m.mend = { pieces: [piece(";", 0)], after: last, near: null, review, called, note: "" };
+}
+
+// What starts at this token has a value, and is not the place of an assignment.
+function startsValue(ref m: Compiler, first: u64): boolean {
+  const kind: u64 = m.tokens[first].kind;
+  if (kind === P_LBRACE || kind === P_RBRACE || kind === K_END || (kind > KEYWORD && !isScalar(kind) && kind !== KW_NEW)) {
+    return false;
+  }
+  const last: u64 = lastOfValue(ref m, first);
+  const after: u64 = m.tokens[last + 1].kind;
+  return last === 0 || ((after < P_ASSIGN || after > P_ASSIGN_SHR) && after !== P_INC && after !== P_DEC);
+}
+
+// A call of the function with the name at this token has a value, as far as anyone knows.
+function hasValue(m: Compiler, token: u64): boolean {
+  const name: u64 = m.tokens[token].value;
+  if (isSuspect(m, name, fileOf(m.tokens[token].at))) {
+    return true;
+  }
+  const f = globalSymbol(m, name) === null ? null : functionNamed(m, name);
+  const word: u64 = wordAt(m, token);
+  return f !== null ? f.parameters !== null || f.result !== TY_VOID
+    : globalSymbol(m, name) !== null || (word !== W_PRINT && word !== W_WRITE && word !== W_FREE && word !== W_WRITE_TEXT && word !== W_WRITE_FILE
+      && word !== W_WRITE_OUTPUT && word !== W_WRITE_ERROR && word !== W_RUN_PROGRAM && word !== W_SEND_OUTPUT);
+}
+
+// The } at the end of the file that closes nothing. It can only go if the last declaration has a
+// block wherever it could: if not, the { that is missing can be there.
+function mendBrace(ref m: Compiler): void {
+  const last: u64 = m.token;
+  if (peek(m) !== P_RBRACE || peekNext(m) !== K_END || m.tokens[last - 1].kind !== P_RBRACE || m.rejections.some((one) => fileOf(one.at) === m.module)) {
+    return;
+  }
+  for (let token: u64 = opening(m, last - 1); token < last; token += 1) {
+    const kind: u64 = m.tokens[token].kind;
+    const after: u64 = kind === KW_IF || kind === KW_FOR || kind === KW_WHILE ? closing(m, token + 1) : kind === KW_ELSE ? token + 1 : 0;
+    if (after !== 0 && m.tokens[after].kind !== P_LBRACE && (kind !== KW_ELSE || m.tokens[after].kind !== KW_IF)) {
+      return;
+    }
+  }
+  m.repair = REPAIR_REMOVE;
+  m.repairRemove = 1;
 }
 
 // A try before the call at this token, where the error can leave.

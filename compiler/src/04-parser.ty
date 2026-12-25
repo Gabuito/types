@@ -38,12 +38,17 @@ function rejectExpected(ref m: Compiler, expected: string, b: u64): void throws 
 
 function expect(ref m: Compiler, kind: u64): void throws Rejected {
   if (peek(m) !== kind) {
-    if (kind === P_SEMICOLON) {
-      mendSemicolon(ref m);
-    }
     try rejectExpected(ref m, "%2p", kind);
   }
   advance(ref m);
+}
+
+// The ; that ends this statement, or a constant of the file, if it is null.
+function expectEnd(ref m: Compiler, statement: Node | null): void throws Rejected {
+  if (peek(m) !== P_SEMICOLON) {
+    mendSemicolon(ref m, statement);
+  }
+  try expect(ref m, P_SEMICOLON);
 }
 
 // A word that is not reserved.
@@ -144,7 +149,7 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
     symbol.node = literal;
     symbol.next = m.constants;
     m.constants = symbol;
-    try expect(ref m, P_SEMICOLON);
+    try expectEnd(ref m, null);
   } else if (next === KW_INTERFACE) {
     try parseInterface(ref m);
   } else if (startsType(m)) {
@@ -161,6 +166,7 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
       try rejectToken(ref m, 102, "%1k must come before the declarations of the file", 0);
     }
     if (peek(m) !== KW_FUNCTION && peek(m) !== KW_EXPORT && peek(m) !== KW_RAW) {
+      mendBrace(ref m);
       try syntaxError(ref m, "`import`, a function, `const`, `class`, `interface` or `type`");
     }
     try parseFunction(ref m);
@@ -692,7 +698,7 @@ function parseStatement(ref m: Compiler): Node | null throws Rejected | Limit {
   } else {
     statement = try parseSimple(ref m);
   }
-  try expect(ref m, P_SEMICOLON);
+  try expectEnd(ref m, statement);
   return statement;
 }
 
@@ -753,12 +759,12 @@ function parseFor(ref m: Compiler): Node throws Rejected | Limit {
     const first = declares ? try parseDeclaration(ref m) : try parseSimple(ref m);
     loop.first = first;
   }
-  try expect(ref m, P_SEMICOLON);
+  try expectEnd(ref m, loop.first ?? loop);
   if (peek(m) !== P_SEMICOLON) {
     const condition = try parseExpression(ref m);
     loop.second = condition;
   }
-  try expect(ref m, P_SEMICOLON);
+  try expectEnd(ref m, loop);
   if (peek(m) !== P_RPAREN) {
     const step = try parseSimple(ref m);
     loop.third = step;

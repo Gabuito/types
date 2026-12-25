@@ -431,7 +431,10 @@ putc:
 
 newline:
         mov     al, 10
-        jmp     putc
+        call    putc
+        cmp     byte [D(D_EAGER)], 0
+        jne     flush
+        ret
 
 ; flush: sends what waits in the buffer, or ends the process
 flush:

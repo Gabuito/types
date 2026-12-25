@@ -166,13 +166,13 @@ function sameMaps<T extends Json>(ref c: Comparison, actual: readonly Map<string
       c.found = `${shortened(shown<T>(value))}, but no such key was expected`;
     }
     if (other === null || !#matches<T>(ref c, value, other)) {
-      return inside(ref c, `[${quoted(key)}]`);
+      return inside(ref c, `[${shortened(quoted(key))}]`);
     }
   }
   for (const [key, value] of expected) {
     if (!actual.has(key)) {
       c.found = `there is no such key, expected ${shortened(shown<T>(value))}`;
-      return inside(ref c, `[${quoted(key)}]`);
+      return inside(ref c, `[${shortened(quoted(key))}]`);
     }
   }
   return leave(ref c);

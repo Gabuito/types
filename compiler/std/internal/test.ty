@@ -14,6 +14,7 @@ import { seededRandom } from "std/random";
 
 const OWN_NAME: string = "types test ";
 const LARGEST_OUTPUT: usize = 0x1000000;
+const TEST_STARTS: u64 = 255; // see #report in runtime/system.inc
 const EXIT_DEFECT: u64 = 101;
 
 interface Test {
@@ -106,6 +107,7 @@ function #start(): u32 {
   if (name.startsWith(OWN_NAME)) {
     const end = name.indexOf(" ", OWN_NAME.length) ?? 0;
     const which = parse<usize>(name.slice(OWN_NAME.length, end)) ?? 0;
+    #report(TEST_STARTS, "");
     const error = #attempt<u8>(which);
     if (error !== 0) {
       #report(0, oneLine(#tell<u8>(error)));

@@ -1961,10 +1961,19 @@ function optionsText(command: TestCommand, executable: string): string {
   ].join("\n");
 }
 
-function runTests(command: TestCommand): u64 throws OutOfMemory uses io.out, io.err, fs.read, fs.write, process.run {
+function test(command: TestCommand): u64 throws OutOfMemory uses io.out, io.err, fs.read, fs.write, process.run {
+  // On Windows the tests need a file to run from, which the program that runs them removes.
+  const executable: string = HOST_WINDOWS ? temporaryFile() : "";
+  const code: u64 = try runTests(command, executable);
+  if (executable !== "") { // it did not run
+    removeTemporary(executable);
+  }
+  return code;
+}
+
+function runTests(command: TestCommand, executable: string): u64 throws OutOfMemory uses io.out, io.err, fs.read, fs.write, process.run {
   const m = blankCompiler();
   const hasFiles: boolean = command.paths.length > 0;
-  const executable = HOST_WINDOWS ? temporaryFile() : "";
   let named: string = PROJECT_FILE;
   try {
     const options = optionsText(command, executable);
@@ -2052,7 +2061,7 @@ function start(): u64 throws OutOfMemory uses os.args, io.out, io.err, fs.read, 
       usage();
       return 2;
     }
-    return try runTests(command);
+    return try test(command);
   }
   const o: own u64[] = try alloc<u64>(A_SIZE);
   if (!parseArguments(a, ref o)) {

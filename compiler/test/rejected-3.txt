@@ -1043,3 +1043,6 @@ function f(n: u32): u32 { { const i: u32 = 1; if (i > n) { return i; } } for (le
 --- this `for` has no update: write `while (i < n)`
 === ok writeOutput com um texto que mudou de função
 function f(): void uses io.err, io.out { writeError("a"); write("b"); }
+=== T0301 any como nome
+function §any(): void { }
+--- `any` does not exist in Types: declare the exact type

@@ -56,6 +56,28 @@ function all(cases: readonly (readonly [string, string | Uint8Array])[]): string
   return lines;
 }
 
+// Cada recusa de um tipo tem o seu caminho, também com várias no mesmo programa.
+const refused = join(folder, "recusas.ty");
+writeFileSync(refused, `import { parseJson } from "std/json";
+interface A { f: () => void; }
+interface C { m: Map<u32, u8>; }
+interface D { v: C[]; }
+export function main(): void {
+  try {
+    try parseJson<A>("{}");
+    try parseJson<D>("{}");
+    try parseJson<Set<u8>>("{}");
+  } catch (e) {
+    switch (e.kind) { case "InvalidJson": break; }
+  }
+}
+`);
+expect("um caminho em cada recusa", run([compiler, "check", refused], "", { timeoutMs: 60_000 }).stderr.split("\n").map((line) => line.replace(/^.*?\.ty:/, "")).join("\n"), [
+  "7:19: T0319 limit_not_met: `A` does not meet the limit `Json`: `f` has no form in JSON",
+  "8:19: T0319 limit_not_met: `D` does not meet the limit `Json`: `v[].m` has no form in JSON",
+  "9:19: T0319 limit_not_met: `Set<u8>` does not meet the limit `Json`: it has no form in JSON", "",
+].join("\n"));
+
 // ---------------------------------------------------------------- JSONTestSuite
 
 // Dos arquivos i_, em que a RFC deixa a escolha: números de qualquer tamanho são aceitos, porque JsonValue guarda o texto

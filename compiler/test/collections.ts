@@ -1,6 +1,7 @@
 // Compara Map e Set com os do Node: um milhão de sequências sorteadas de operações, também
 // durante o `for`. As mesmas de collections.ty, que é o programa em Types.
-// Uso: node compiler/test/collections.ts [--wine] [--thousands MILHARES] [--seed SEMENTE]
+// Com --collect, em cada alocação há uma coleta, que apaga o que ninguém alcança.
+// Uso: node compiler/test/collections.ts [--wine] [--thousands MILHARES] [--seed SEMENTE] [--collect]
 import { spawn, spawnSync } from "node:child_process";
 import { availableParallelism } from "node:os";
 import { rmSync } from "node:fs";
@@ -90,10 +91,12 @@ const option = (name: string, otherwise: number) => {
 const part = option("--part", -1);
 const seed = option("--seed", 20261224);
 const thousands = option("--thousands", 1000);
+const collect = process.argv.includes("--collect");
 if (part >= 0) { // um dos processos que dividem o trabalho
   const wanted = [...digests(seed + part, thousands)];
   const command: string[] = JSON.parse(process.argv[process.argv.indexOf("--command") + 1]!);
-  const result = spawnSync(command[0]!, [...command.slice(1), String(seed + part), String(thousands)], { encoding: "utf8", maxBuffer: 1 << 26 });
+  const result = spawnSync(command[0]!, [...command.slice(1), String(seed + part), String(thousands)], { encoding: "utf8", maxBuffer: 1 << 26,
+    env: collect && !wine ? { TYPES_GC_STRESS: "1" } : process.env });
   const found = result.stdout.split(/\r?\n/).filter(Boolean).map(Number);
   const wrong = wanted.findIndex((x, i) => x !== found[i]);
   if (result.status !== 0 || wrong >= 0 || found.length !== thousands) {
@@ -104,8 +107,8 @@ if (part >= 0) { // um dos processos que dividem o trabalho
 }
 const folder = workFolder("collections");
 const program = join(folder, `collections${exe}`);
-const command = wine ? [...wine.prefix, wine.loader] : [];
-const tool = [...command, compiler, "build", join(import.meta.dirname, "collections.ty"), "-o", program];
+const command = wine ? [...wine.prefix, ...(collect ? ["TYPES_GC_STRESS=1"] : []), wine.loader] : [];
+const tool = [...command, compiler, "build", join(import.meta.dirname, "collections.ty"), "-o", program, ...(collect ? ["--debug-alloc"] : [])];
 const built = spawnSync(tool[0]!, tool.slice(1), { encoding: "utf8" });
 if (built.status !== 0) {
   console.log(built.stderr);
@@ -115,7 +118,7 @@ const parts = Math.min(availableParallelism(), thousands);
 const codes = await Promise.all(Array.from({ length: parts }, (_, i) => new Promise<number>((done) => {
   const size = Math.floor(thousands / parts) + (i < thousands % parts ? 1 : 0);
   spawn(process.execPath, [import.meta.filename, "--part", String(i), "--command", JSON.stringify([...command, program]),
-    "--seed", String(seed), "--thousands", String(size)], { stdio: "inherit" }).on("close", (code) => done(code ?? 1));
+    "--seed", String(seed), "--thousands", String(size), ...(collect ? ["--collect"] : []), ...(wine ? ["--wine"] : [])], { stdio: "inherit" }).on("close", (code) => done(code ?? 1));
 })));
 rmSync(folder, { recursive: true });
 console.log(`${thousands * 1000} sequências, ${codes.filter((code) => code !== 0).length} falhas`);

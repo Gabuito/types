@@ -465,7 +465,7 @@ export type FileReason = "notFound" | "denied" | "exists" | "notFile" | "notDire
 - No Linux, onde o disco não sabe trocar o nome só se não houver nada com o novo, a conferência é feita antes. O pior caso é tomar o lugar de uma pasta vazia, criada naquele instante.
 - Um caminho pode passar de 260 letras no Windows, sem configurar o sistema.
 - Nos dois sistemas, `/` separa pastas. Um byte zero no caminho é `invalidPath`.
-- Um motivo do sistema que não está na lista é `other`, e `systemCode` diz qual foi. Ele muda de um sistema para o outro: serve para investigar, não para decidir.
+- Um motivo do sistema que não está na lista é `other`, e `systemCode` diz qual foi. O número é o que o sistema deu, mesmo que `reason` seja mais exato que ele, e 0 quando quem recusou foi `std`, como em um prazo que ela mediu. Ele muda de um sistema para o outro: serve para investigar, não para decidir.
 - **As uniões de `std` são fechadas.** Até a 1.0, um caso novo em `FileReason`, `ProcessReason`, `NetReason` ou outra é uma quebra declarada. Depois dela, a lista não cresce, para que um `switch` exaustivo continue válido. O que o mundo aumenta por conta própria, como o método HTTP, é `string`.
 
 ### `std/path`

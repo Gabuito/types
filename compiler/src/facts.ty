@@ -77,9 +77,7 @@ import {
   TR_UNION,
   TY_MANAGED,
 } from "./defs.ty";
-import { from } from "./flow.ty";
 import { MARK_BOXED } from "./lambda.ty";
-import { changed, start } from "./main.ty";
 import { Limit, Rejected, rejectNode, relate } from "./memory.ty";
 import { breakFunction, keepRejection } from "./recover.ty";
 import { mendParameter } from "./repair.ty";
@@ -101,7 +99,7 @@ import {
   blankTypeList,
   symbolOf,
 } from "./shapes.ty";
-import { literalOf, stands } from "./types.ty";
+import { literalOf } from "./types.ty";
 
 // ================================================================ facts about null
 // A fact says that a variable declared T | null is not null here, so its type is T. Each such

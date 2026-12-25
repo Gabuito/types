@@ -75,8 +75,6 @@ import {
 } from "./defs.ty";
 import { inInstance } from "./generic.ty";
 import { keepsPromise } from "./lambda.ty";
-import { start } from "./main.ty";
-import { moved } from "./members.ty";
 import {
   LIMIT_OWN,
   Limit,
@@ -87,7 +85,7 @@ import {
   relate,
   tokenAt,
 } from "./memory.ty";
-import { isBroken, isUnsure, keepRejection, spreadFailure, undeclared } from "./recover.ty";
+import { isBroken, isUnsure, keepRejection, spreadFailure } from "./recover.ty";
 import { mendThrows, mendTried, mendTry, mendUses } from "./repair.ty";
 import { checkSameHere } from "./same.ty";
 import {
@@ -106,7 +104,6 @@ import {
   calleeOf,
   symbolOf,
 } from "./shapes.ty";
-import { release } from "./types.ty";
 
 // ================================================================ flow analysis
 // Ownership of own variables, missing returns, try, catch, throws and uses. It walks each

@@ -118,15 +118,13 @@ import {
   W_WRITE_OUTPUT,
   W_WRITE_TEXT,
 } from "./defs.ty";
-import { from } from "./flow.ty";
-import { joins } from "./format.ty";
-import { close, functionNamed } from "./generic.ty";
+import { functionNamed } from "./generic.ty";
 import { standardNames, standardTexts } from "./made.ty";
-import { EFFECTS, EFFECT_COUNT, effectAt, start } from "./main.ty";
+import { EFFECTS, EFFECT_COUNT, effectAt } from "./main.ty";
 import { isMethodOf } from "./members.ty";
 import { globalSymbol, tokenAt } from "./memory.ty";
 import { fileOf, lineOf, plain, wordAt } from "./modules.ty";
-import { declaresLocal, isCall, peek, peekNext, precedence } from "./parser.ty";
+import { declaresLocal, peek, peekNext, precedence } from "./parser.ty";
 import { isSuspect } from "./recover.ty";
 import { Binding, Case, Compiler, Field, Func, Node, Symbol } from "./shapes.ty";
 import { closing, isScalar, skipArguments } from "./types.ty";

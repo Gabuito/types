@@ -43,8 +43,6 @@ import {
   W_READ_ARGUMENTS,
   W_TYPE,
 } from "./defs.ty";
-import { broken } from "./load.ty";
-import { start } from "./main.ty";
 import { LIMIT_NAMES, Limit, Rejected, globalSymbol, limit, reject, tokenAt } from "./memory.ty";
 import { advance, expect, peek, peekNext, rejectExpected, syntaxError } from "./parser.ty";
 import {
@@ -56,7 +54,7 @@ import {
   suspect,
   tellOnce,
 } from "./recover.ty";
-import { exportsOf, opening, piece, suggest } from "./repair.ty";
+import { exportsOf, piece, suggest } from "./repair.ty";
 import { Compiler, Node, Symbol, TypeList, blankName } from "./shapes.ty";
 import { startsDeclaration } from "./types.ty";
 

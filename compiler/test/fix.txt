@@ -1,0 +1,568 @@
+=== 0 vários enganos em um arquivo
+//// main.ty
+class Low extends Error {}
+function small(a: u32): u32 throws Low {
+  if (a > 2) { throw new Low() }
+  return a;
+}
+function wide(a: u32): u64 throws Low {
+  const x: u64 = small(a);
+  return x
+}
+export function main(): void {
+  try { print(try wide(1)); print(try small(2)); print(try same(3)); } catch (e) {
+    switch (e.kind) { case "Low": print("baixo"); break; }
+  }
+}
+function same(a: u32): u32 { return a; }
+//// main.ty depois
+class Low extends Error {}
+function small(a: u32): u32 throws Low {
+  if (a > 2) { throw new Low(); }
+  return a;
+}
+function wide(a: u32): u64 throws Low {
+  const x: u64 = u64(try small(a));
+  return x;
+}
+export function main(): void uses io.out {
+  try { print(try wide(1)); print(try small(2)); print(same(3)); } catch (e) {
+    switch (e.kind) { case "Low": print("baixo"); break; }
+  }
+}
+function same(a: u32): u32 { return a; }
+=== 0 throws e uses no mesmo lugar, um de cada vez
+//// main.ty
+class Low extends Error {}
+export function loud(a: u32): u32 { print(a); if (a > 2) { throw new Low(); } return a; }
+export function main(): void uses io.out {
+  try { print(try loud(1)); } catch (e) { switch (e.kind) { case "Low": break; } }
+}
+//// main.ty depois
+class Low extends Error {}
+export function loud(a: u32): u32 throws Low uses io.out { print(a); if (a > 2) { throw new Low(); } return a; }
+export function main(): void uses io.out {
+  try { print(try loud(1)); } catch (e) { switch (e.kind) { case "Low": break; } }
+}
+=== 1 a sugestão não é aplicada, e o resto sim
+//// main.ty
+export function main(): void uses io.out {
+  const total: u32 = 1;
+  print(totla);
+  print(total)
+}
+function other(a: u32): u32 { return a }
+//// main.ty depois
+export function main(): void uses io.out {
+  const total: u32 = 1;
+  print(totla);
+  print(total);
+}
+function other(a: u32): u32 { return a; }
+--- main.ty:3:9 T0201
+=== 1 o ponto e vírgula escondia outros erros, e o arquivo fica como estava
+//// main.ty
+export function main(): void uses io.out {
+  const a: u32 = 1
+  const b: string = a;
+  const c: boolean = a;
+}
+--- main.ty:3:3 T0102
+=== 1 nada a corrigir
+//// main.ty
+export function main(): void {
+  const a: string = false;
+}
+--- main.ty:2:21 T0302
+=== 0 programa certo
+//// main.ty
+export function main(): void   {   }
+=== 0 o caminho certo leva a outro arquivo com enganos
+//// main.ty
+import { twice } from "./lib/Twice";
+export function main(): void uses io.out { print(twice(4)); }
+//// lib/twice.ty
+export function twice(a: u32): u64 { return a }
+//// main.ty depois
+import { twice } from "./lib/twice.ty";
+export function main(): void uses io.out { print(twice(4)); }
+//// lib/twice.ty depois
+export function twice(a: u32): u64 { return u64(a); }
+=== 0 dois arquivos que importam um ao outro
+//// main.ty
+import { odd } from "./odd.ty";
+export function even(a: u32): boolean { return a === 0 || odd(a - 1) }
+export function main(): void { print(even(4)); }
+//// odd.ty
+import { even } from "./main.ty";
+export function odd(a: u32): boolean { return a !== 0 && even(a - 1) }
+//// main.ty depois
+import { odd } from "./odd.ty";
+export function even(a: u32): boolean { return a === 0 || odd(a - 1); }
+export function main(): void uses io.out { print(even(4)); }
+//// odd.ty depois
+import { even } from "./main.ty";
+export function odd(a: u32): boolean { return a !== 0 && even(a - 1); }
+=== 0 projeto, com um arquivo que nenhum outro importa
+//// types.json
+{ "name": "a", "version": "0.1.0", "main": "src/main.ty", "effects": ["io.out"] }
+//// src/main.ty
+export function main(): void { print("oi"); }
+//// src/alone.ty
+export function alone(): u32 { return 1 }
+//// src/main.ty depois
+export function main(): void uses io.out { print("oi"); }
+//// src/alone.ty depois
+export function alone(): u32 { return 1; }
+=== 1 projeto com erro em types.json, dito uma vez
+//// types.json
+{ "name": "a", "version": "0.1.0", "main": "src/none.ty", "effects": [] }
+//// src/main.ty
+export function main(): void { print("oi") }
+--- types.json:1:44 T0801
+=== 1 a exportação que falta é uma sugestão
+//// main.ty
+import { hidden } from "./a.ty";
+export function main(): void uses io.out { print(hidden()) }
+//// a.ty
+function hidden(): u32 { return 1; }
+//// main.ty depois
+import { hidden } from "./a.ty";
+export function main(): void uses io.out { print(hidden()); }
+--- main.ty:1:10 T0205
+=== 0 conta bytes, e não letras
+//// main.ty
+export function main(): void uses io.out { const a = "ação ☃"; print(a); /* é */ print("ü") }
+//// main.ty depois
+export function main(): void uses io.out { const a = "ação ☃"; print(a); /* é */ print("ü"); }
+=== 1 um erro em uma instrução não esconde os das outras sobre o mesmo vetor
+//// main.ty
+function read(list: ref i8[], mine: own u8[]): void {
+  const a = missing + list.length;
+  const b = missingToo + mine[0];
+  const c: string = list[0];
+  const d: string = mine[1];
+}
+export function main(): void { }
+--- main.ty:2:13 T0201
+--- main.ty:3:13 T0201
+--- main.ty:4:21 T0302
+--- main.ty:5:21 T0302
+=== 1 os tipos que uma interface recebe valem também se o corpo dela tem erro
+//// main.ty
+function f(): Held { return { value: 1 }; }
+interface Held<T> { value: T;; }
+export function main(): void { }
+--- main.ty:1:15 T0305
+--- main.ty:2:30 T0102
+=== 1 uma constante depois de uma chave a mais não é acusada
+//// main.ty
+function f(): u32 { return LIMIT; }
+export function main(): void {
+  const a{ u32 = 1;
+}
+const LIMIT: u32 = 3;
+--- main.ty:3:10 T0102
+=== 1 converter o resultado de uma conta é uma sugestão
+//// main.ty
+function sum(a: u8, b: u8): u32 { return (a + b) * 2; }
+function shift(a: u8): u32 { return (a | 128) << 1; }
+function fits(a: u8): u32 { return a }
+export function main(): void uses io.out { print(sum(200, 50)); print(shift(1)); print(fits(1)); }
+//// main.ty depois
+function sum(a: u8, b: u8): u32 { return (a + b) * 2; }
+function shift(a: u8): u32 { return (a | 128) << 1; }
+function fits(a: u8): u32 { return u32(a); }
+export function main(): void uses io.out { print(sum(200, 50)); print(shift(1)); print(fits(1)); }
+--- main.ty:1:43 T0302
+--- main.ty:2:38 T0302
+=== 0 um nome importado com outro nome, mais longo que o dele
+//// main.ty
+import { action as f } from "./m.ty";
+type Two = (x: u32, y: u32) => u32;
+function go(f: (x: u32) => u32, g: Two): u32 {
+  const list: Two[] = [f, g];
+  let sum: u32 = 0;
+  for (const one of list) { sum += one(1, 2); }
+  return sum;
+}
+export function main(): void uses io.out { print(go(f, (x, y) => x + y)); }
+//// m.ty
+export function action(x: u32): u32 { return x; }
+//// main.ty depois
+import { action as f } from "./m.ty";
+type Two = (x: u32, y: u32) => u32;
+function go(f: (x: u32) => u32, g: Two): u32 {
+  const list: Two[] = [(x) => f(x), g];
+  let sum: u32 = 0;
+  for (const one of list) { sum += one(1, 2); }
+  return sum;
+}
+export function main(): void uses io.out { print(go(f, (x, y) => x + y)); }
+=== 0 um valor que começa com parênteses, e um índice depois de ?.
+//// main.ty
+interface P { x: u32; }
+function a(n: u32, p: P, q: P): u64 { return (n === 1 ? p : q).x; }
+function b(list: u32[] | null): u64 { return list?.[0]!; }
+export function main(): void uses io.out { const p: P = { x: 3 }; print(a(1, p, p) + b([4])); }
+//// main.ty depois
+interface P { x: u32; }
+function a(n: u32, p: P, q: P): u64 { return u64((n === 1 ? p : q).x); }
+function b(list: u32[] | null): u64 { return u64(list?.[0]!); }
+export function main(): void uses io.out { const p: P = { x: 3 }; print(a(1, p, p) + b([4])); }
+=== 1 ref em um parâmetro sem parênteses, se a função pedida não o tem
+//// main.ty
+interface P { x: u32; }
+function run(f: (p: P) => void): u32 { const p: P = { x: 1 }; f(p); return p.x; }
+function wide(a: u32): u64 { return a }
+export function main(): void uses io.out { print(run(p => { p.x = 2; })); print(wide(1)); }
+//// main.ty depois
+interface P { x: u32; }
+function run(f: (p: P) => void): u32 { const p: P = { x: 1 }; f(p); return p.x; }
+function wide(a: u32): u64 { return u64(a); }
+export function main(): void uses io.out { print(run(p => { p.x = 2; })); print(wide(1)); }
+--- main.ty:4:61 T0203
+=== 1 o try é posto, porque o erro que chega à main já era acusado
+//// main.ty
+class Low extends Error {}
+function low(a: u32): u32 throws Low { if (a > 2) { throw new Low(); } return a; }
+export function middle(a: u32): u32 { return low(a); }
+function wide(a: u32): u64 { return a }
+export function main(): void uses io.out { print(middle(1)); print(wide(1)); }
+//// main.ty depois
+class Low extends Error {}
+function low(a: u32): u32 throws Low { if (a > 2) { throw new Low(); } return a; }
+export function middle(a: u32): u32 throws Low { return try low(a); }
+function wide(a: u32): u64 { return u64(a); }
+export function main(): void uses io.out { print(middle(1)); print(wide(1)); }
+--- main.ty:5:50 T0501
+=== 1 o mesmo, com um erro de sintaxe que não tem correção
+//// main.ty
+class Low extends Error {}
+function low(a: u32): u32 throws Low { if (a > 2) { throw new Low(); } return a; }
+export function middle(a: u32): u32 { return low(a); }
+function wide(a: u32): u64 { return ); }
+export function main(): void uses io.out { print(middle(1)); print(wide(1)); }
+//// main.ty depois
+class Low extends Error {}
+function low(a: u32): u32 throws Low { if (a > 2) { throw new Low(); } return a; }
+export function middle(a: u32): u32 throws Low { return try low(a); }
+function wide(a: u32): u64 { return ); }
+export function main(): void uses io.out { print(middle(1)); print(wide(1)); }
+--- main.ty:4:37 T0102
+--- main.ty:5:50 T0501
+=== 0 uma chamada que pode lançar, no meio de uma sequência com ?.
+//// main.ty
+class Low extends Error {}
+interface Item { name: u32; next: () => Item throws Low; list: u32[]; other: Item | null; }
+function a(x: Item | null): u32 | null throws Low { return x?.next().name; }
+function b(x: Item | null): u32 | null throws Low { return x?.next().next().name; }
+function c(x: Item): u32 throws Low { return x.next().next().name; }
+function d(x: Item | null): u32 throws Low { return x?.next().name ?? 1; }
+function e(x: Item | null): u32 throws Low { return x?.next()!.name; }
+function f(x: Item | null): u32 | null throws Low { return x?.next().list[0]; }
+function g(x: Item | null): u32 | null throws Low { return x?.next().other?.next().name; }
+export function main(): void { }
+//// main.ty depois
+class Low extends Error {}
+interface Item { name: u32; next: () => Item throws Low; list: u32[]; other: Item | null; }
+function a(x: Item | null): u32 | null throws Low { return (try x?.next())?.name; }
+function b(x: Item | null): u32 | null throws Low { return (try (try x?.next())?.next())?.name; }
+function c(x: Item): u32 throws Low { return (try (try x.next()).next()).name; }
+function d(x: Item | null): u32 throws Low { return (try x?.next())?.name ?? 1; }
+function e(x: Item | null): u32 throws Low { return (try x?.next())!.name; }
+function f(x: Item | null): u32 | null throws Low { return (try x?.next())?.list[0]; }
+function g(x: Item | null): u32 | null throws Low { return (try (try x?.next())?.other?.next())?.name; }
+export function main(): void { }
+=== 0 a conversão de um campo depois de !
+//// main.ty
+interface Box { n: u32; }
+function a(box: Box | null): u64 { return box!.n; }
+export function main(): void uses io.out { print(a({ n: 1 })); }
+//// main.ty depois
+interface Box { n: u32; }
+function a(box: Box | null): u64 { return u64(box!.n); }
+export function main(): void uses io.out { print(a({ n: 1 })); }
+=== 0 checked em outro arquivo passa a dizer o que lança, e quem o chama também
+//// main.ty
+import { more } from "./b.ty";
+export function two(a: u32): u32 { return more(more(a)); }
+export function main(): void { }
+//// b.ty
+export function more(a: u32): u32 { return checked(a + 1); }
+//// main.ty depois
+import { more } from "./b.ty";
+export function two(a: u32): u32 throws Overflow { return try more(try more(a)); }
+export function main(): void { }
+//// b.ty depois
+export function more(a: u32): u32 throws Overflow { return try checked(a + 1); }
+=== 0 um comentário depois da palavra que sai
+//// main.ty
+function one(a: u32): u32 { return a; }
+function two(): u32 { return try /* sempre 1 */ one(1); }
+export function main(): void { const x: u32 = two(); const y: u32 = one(ref // só lê
+  x); }
+//// main.ty depois
+function one(a: u32): u32 { return a; }
+function two(): u32 { return /* sempre 1 */ one(1); }
+export function main(): void { const x: u32 = two(); const y: u32 = one(// só lê
+  x); }
+=== 1 um tipo que não existe, como chave
+//// main.ty
+function f(): void { const x = new Map<Missing, u32>(); const y = new Set<u32[]>(); }
+function g<K extends Key>(): Set<K> { return new Set<K>(); }
+function h(): void { g<Other>(); }
+export function main(): void { }
+--- main.ty:1:40 T0201
+--- main.ty:1:75 T0319
+--- main.ty:3:24 T0201
+=== 1 um arquivo que termina no meio de um efeito
+//// main.ty
+import { a } from "./b.ty";
+export function main(): void { a(); }
+function f(): void uses foo.
+//// b.ty
+export function a(): void { }
+--- main.ty:3:25 T0201
+--- main.ty:4:1 T0102
+=== 1 os usos de uma constante cujo tipo não serve
+//// main.ty
+const TABLE: Map<u8, u8> = [1, 2];
+export function main(): void uses io.out { const a: u8 = TABLE[0]; print(TABLE.length); }
+--- main.ty:1:28 T0302
+=== 1 o parâmetro de um tipo com erro não vale fora dele
+//// main.ty
+type T = u32;
+function f(x: Bad<u8>): void { }
+function g(x: T): u32 { return x; }
+type Bad<T> = 123;
+export function main(): void uses io.out { const a: T = 1; print(g(a) + a); }
+--- main.ty:4:15 T0102
+=== 1 o que uma condição com erro deixou não vale em outra função
+//// main.ty
+type Kind = "a" | "b";
+function f(z: u32 | null, a: u32 | null): void { if (a > 1) { } }
+function k(): Kind { return "a"; }
+export function main(): void { const s: Kind = k(); const n: u8 = 300; if (s === "a") { } if (s === "b") { } }
+--- main.ty:2:54 T0310
+--- main.ty:4:67 T0303
+=== 1 type, no início de uma linha, depois de uma chave que não fecha
+//// main.ty
+function f(): void {
+  const x: u32 = );
+  if (true) {
+}
+type Foo = u32;
+function g(x: Foo): Foo { return x; }
+export function main(): void { g(1); }
+--- main.ty:2:18 T0102
+=== 1 export de outro arquivo, depois de uma chave que não fecha
+//// main.ty
+function f(): void { {
+export { f } from "./b.ty";
+export function main(): void { }
+//// b.ty
+export function f(): void { const x: u8 = 300; }
+--- main.ty:2:1 T0102
+--- b.ty:1:43 T0303
+=== 1 um efeito que não existe e outro que types.json não tem
+//// types.json
+{ "name": "a", "version": "0.1.0", "main": "main.ty", "effects": ["io.out"] }
+//// main.ty
+export function main(): void uses foo.bar, fs.read { }
+--- main.ty:1:35 T0201
+--- main.ty:1:44 T0602
+=== 1 um nome que só existe por causa de um erro, em uma função que sai do arquivo
+//// main.ty
+import { go } from "./b.ty";
+export function main(): void { }
+//// b.ty
+function broken(): void { ;
+type main;
+export function go(x: main): void { }
+--- b.ty:1:27 T0102
+--- b.ty:2:10 T0102
+=== 1 um deslocamento, em que o tipo do lado esquerdo decide quais bits saem
+//// main.ty
+function a(a: u32, n: u64): u64 { return a << n; }
+function b(a: u8, n: u32): u32 { return u32(a << n); }
+function c(a: i16, n: i32): i32 { return a >> n; }
+function d(a: u32, n: u8): u32 { return a << n >> n; }
+export function main(): void uses io.out { print(d(5, 1)); }
+//// main.ty depois
+function a(a: u32, n: u64): u64 { return a << n; }
+function b(a: u8, n: u32): u32 { return u32(a << n); }
+function c(a: i16, n: i32): i32 { return a >> n; }
+function d(a: u32, n: u8): u32 { return a << u32(n) >> u32(n); }
+export function main(): void uses io.out { print(d(5, 1)); }
+--- main.ty:1:44 T0302
+--- main.ty:2:47 T0302
+--- main.ty:3:44 T0302
+=== 1 as chamadas em que o tipo de dentro decide o que cabe, e as outras
+//// main.ty
+import { sum as add } from "./b.ty";
+function a(a: u8, b: u8): u32 throws Overflow { return try checked(a + b); }
+function b(a: u8, b: u8, c: u32): u32 throws Overflow { return try checked(a * b) + c; }
+function c(a: i8): i32 { return Math.abs(a); }
+function d(a: u8, b: u8): u32 { return Math.min(a + b, a); }
+function e(a: u8, b: u8): u32 { return add(a, b); }
+function f(a: u8, b: u8, c: u32): u32 { return c + (a > b ? a + b : a); }
+function g(l: u8[], z: u8): u32 { const s: u32 = l.reduce((s, x) => s + x, z); return s; }
+function h(a: u8, b: u8, c: u32): u32 { return c << Math.max(a, b); }
+function i(a: u8, l: u8[]): u32 { return add<u8>(a, a); }
+function j(l: u8[]): u32 { return l[Math.min(1, l.length)]; }
+export function main(): void { }
+//// b.ty
+export function sum<T extends Numeric>(a: T, b: T): T { return a + b; }
+//// main.ty depois
+import { sum as add } from "./b.ty";
+function a(a: u8, b: u8): u32 throws Overflow { return try checked(a + b); }
+function b(a: u8, b: u8, c: u32): u32 throws Overflow { return try checked(a * b) + c; }
+function c(a: i8): i32 { return Math.abs(a); }
+function d(a: u8, b: u8): u32 { return Math.min(a + b, a); }
+function e(a: u8, b: u8): u32 { return add(a, b); }
+function f(a: u8, b: u8, c: u32): u32 { return c + (a > b ? a + b : a); }
+function g(l: u8[], z: u8): u32 { const s: u32 = l.reduce((s, x) => s + x, z); return s; }
+function h(a: u8, b: u8, c: u32): u32 { return c << Math.max(a, b); }
+function i(a: u8, l: u8[]): u32 { return u32(add<u8>(a, a)); }
+function j(l: u8[]): u32 { return u32(l[Math.min(1, l.length)]); }
+export function main(): void { }
+--- main.ty:2:56 T0302
+--- main.ty:3:83 T0302
+--- main.ty:4:33 T0302
+--- main.ty:5:40 T0302
+--- main.ty:6:40 T0302
+--- main.ty:7:50 T0302
+--- main.ty:8:50 T0302
+--- main.ty:9:50 T0302
+=== 1 um ; que falta, ou um operador
+//// main.ty
+import { far } from "./b.ty";
+function next(): i32 { return 2; }
+function show(a: i32): void uses io.out { print(a); }
+function a(b: i32): i32 { let a: i32 = b; a = a
+  next(); return a; }
+function b(a: i32): i32 { return a
+  next(); }
+function c(a: i32): void { const b: i32 = a
+  far(); }
+function d(a: i32, f: () => i32): void { let b: i32 = a; b += a
+  f(); }
+function e(show: () => i32): i32 { return 1
+  show(); }
+function f(l: i32[]): void { let a: i32 = 1; a = 2
+  l.push(3); }
+function g(a: i32): void uses io.out { let b: i32 = a; b = a
+  show(b); }
+function h(): i32 { const l: i32[] = [0]; l.push(1)
+  l.push(2);
+  let a: i32 = 1
+  a = 2
+  l[0] = 3
+  a++
+  print(a)
+  next(); return a }
+export function main(): void uses io.out { print(h()); }
+//// b.ty
+export function far(): i32 { return 1; }
+//// main.ty depois
+import { far } from "./b.ty";
+function next(): i32 { return 2; }
+function show(a: i32): void uses io.out { print(a); }
+function a(b: i32): i32 { let a: i32 = b; a = a
+  next(); return a; }
+function b(a: i32): i32 { return a
+  next(); }
+function c(a: i32): void { const b: i32 = a
+  far(); }
+function d(a: i32, f: () => i32): void { let b: i32 = a; b += a
+  f(); }
+function e(show: () => i32): i32 { return 1
+  show(); }
+function f(l: i32[]): void { let a: i32 = 1; a = 2
+  l.push(3); }
+function g(a: i32): void uses io.out { let b: i32 = a; b = a;
+  show(b); }
+function h(): i32 { const l: i32[] = [0]; l.push(1);
+  l.push(2);
+  let a: i32 = 1;
+  a = 2;
+  l[0] = 3;
+  a++;
+  print(a);
+  next(); return a; }
+export function main(): void uses io.out { print(h()); }
+--- main.ty:5:3 T0102
+--- main.ty:7:3 T0102
+--- main.ty:9:3 T0102
+--- main.ty:11:3 T0102
+--- main.ty:13:3 T0102
+--- main.ty:15:3 T0102
+=== 1 o mesmo, com uma conversão na linha de baixo
+//// main.ty
+function a(word: u32, table: u32[]): u32 { const place = word
+  u32(table.length); return place; }
+function b<T extends Numeric>(r: u32, x: T): u32 { return r
+  u32(1); }
+function c(x: i32, y: i32): i64 { return i64(x)
+  i64(y); }
+function d(x: i32): void { let y: f64 = 0; y = f64(x)
+  Math.sqrt(y); }
+function e(x: i32): void { let y: string = ""; y = `${x}`
+  `${x}`.trim(); }
+export function main(): void { }
+--- main.ty:2:3 T0102
+--- main.ty:4:3 T0102
+--- main.ty:6:3 T0102
+--- main.ty:8:3 T0102
+--- main.ty:10:3 T0102
+=== 1 uma chave a mais no fim, que pode ser a que falta em um if
+//// main.ty
+export function main(): void uses io.out { const a: u32 = 1; if (a > 1)
+    print(a); print(a + 1); }
+}
+--- main.ty:3:1 T0102
+=== 1 o mesmo, com else
+//// main.ty
+export function main(): void uses io.out { const a: u32 = 1; if (a > 1) { print(a); } else
+    print(a); print(a + 1); }
+}
+--- main.ty:3:1 T0102
+=== 0 uma chave a mais no fim, com tudo fechado
+//// main.ty
+export function main(): void uses io.out {
+  for (let i: u32 = 0; i < 2; i++) { if (i > 0) { print(i); } else if (i === 0) { print("a"); } else { } }
+}
+}
+//// main.ty depois
+export function main(): void uses io.out {
+  for (let i: u32 = 0; i < 2; i++) { if (i > 0) { print(i); } else if (i === 0) { print("a"); } else { } }
+}
+
+=== 1 um caminho sem ./ que leva a outro arquivo a partir da pasta do projeto
+//// main.ty
+import { two } from "./lib/a.ty";
+export function main(): void uses io.out { print(two()); }
+//// one.ty
+export function one(): u32 { return 1; }
+//// lib/a.ty
+import { one } from "one.ty";
+export function two(): u32 { return one() * 2; }
+//// lib/one.ty
+export function one(): u32 { return 3; }
+--- lib/a.ty:1:21 T0204
+=== 0 um caminho sem ./ que só leva a um arquivo
+//// main.ty
+import { two } from "lib/a.ty";
+export function main(): void uses io.out { print(two()); }
+//// lib/a.ty
+import { one } from "one.ty";
+export function two(): u32 { return one() * 2; }
+//// lib/one.ty
+export function one(): u32 { return 3; }
+//// main.ty depois
+import { two } from "./lib/a.ty";
+export function main(): void uses io.out { print(two()); }
+//// lib/a.ty depois
+import { one } from "./one.ty";
+export function two(): u32 { return one() * 2; }

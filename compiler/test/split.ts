@@ -159,6 +159,7 @@ function uses(one: Declaration): Use[] {
     if (before === "." || before === "?.") return "field";
     if (before === ":" && after === "=>") return "free"; // o tipo que um literal devolve
     if (open.at(-1) === "{" && isColon && ["{", ",", ";", "}", "readonly"].includes(before)) return "field";
+    if (tokens[0]!.text === "interface" && open.join("") === "{" && ["{", ";", "readonly"].includes(before)) return "field"; // mesmo sem o seu :
     if (open.at(-1) === "{" && ["{", ","].includes(before) && [",", "}"].includes(after)) return "short";
     if (["const", "let", "function", "class", "interface", "type"].includes(before) || (before === "<" && i === 3)) return "bound";
     if (isColon && open.at(-1) === "(" && ["(", ",", "ref"].includes(before)) return "bound";
@@ -385,7 +386,8 @@ function fail(name: string, detail: string, division: Division): void {
   write(kept, division.modules);
   console.log(`FALHOU ${name}: ${kept}\n${detail}`);
 }
-const same = (a: Outcome, b: Outcome, division: Division) => a.exit === b.exit && a.stdout === b.stdout && plain(a.stderr, division) === plain(whole(b.stderr, division), division);
+const inOrder = (text: string) => text.split("\n").sort().join("\n"); // a dos arquivos muda a dos erros
+const same = (a: Outcome, b: Outcome, division: Division) => a.exit === b.exit && a.stdout === b.stdout && inOrder(plain(a.stderr, division)) === inOrder(plain(whole(b.stderr, division), division));
 const show = (one: Outcome, division?: Division) => `${one.exit} ${(division ? whole(one.stderr, division) : one.stderr).trim().slice(0, 400)} ${JSON.stringify(one.stdout.slice(0, 300))}`;
 
 // O programa com o que cada função lança e usa escrito nela, se der para escrever.

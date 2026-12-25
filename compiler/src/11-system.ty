@@ -15,6 +15,7 @@ const LINUX_CURRENT: u64 = 79; // getcwd
 const LINUX_READ_LINK: u64 = 89;
 const LINUX_LIST: u64 = 217; // getdents64
 const LINUX_FOLDER: u64 = 0x90000; // O_DIRECTORY, O_CLOEXEC
+const LINUX_TO_WRITE: u64 = 0x80001; // O_WRONLY, O_CLOEXEC
 const LINUX_NOT_LINK: u64 = 0xffffffffffffffea; // -EINVAL
 
 const WINDOWS_CLOSE: u64 = 6; // places in IMPORT_NAMES
@@ -227,6 +228,26 @@ function fileIdentity(path: string): string {
   return isFailure(#call(LINUX_STATUS, addressOfText(ended), addressOf(found), 0, 0, 0, 0)) ? MISSING : textAt(found, 0, 16);
 }
 
+// True if this file can be opened to be written. It does not change.
+function canWrite(path: string): boolean {
+  if (HOST_WINDOWS) {
+    const name = wideOf(path);
+    const handle: u64 = #callLong(#imported(WINDOWS_CREATE), [addressOf(name), 0x40000000, 7, 0, 3, 0, 0]);
+    if (handle === WINDOWS_NONE) {
+      return false;
+    }
+    #call(#imported(WINDOWS_CLOSE), handle, 0, 0, 0, 0, 0);
+    return true;
+  }
+  const ended = `${path}\0`;
+  const file: u64 = #call(LINUX_OPEN, addressOfText(ended), LINUX_TO_WRITE, 0, 0, 0, 0);
+  if (isFailure(file)) {
+    return false;
+  }
+  #call(LINUX_CLOSE, file, 0, 0, 0, 0, 0);
+  return true;
+}
+
 // The whole path of a folder, to which /name can be added, or null.
 function realFolder(path: string): string | null {
   const real = realPath(path);
@@ -255,6 +276,12 @@ function parentOf(path: string): string {
     end--;
   }
   return end === 0 ? "" : path.slice(0, end - 1);
+}
+
+// The folder where this one is. The root of a disk is in no other, so .. does not leave it.
+function above(folder: string): string {
+  const isRoot: boolean = HOST_WINDOWS && (folder.startsWith("//") ? folder.split("/").length <= 4 : !folder.includes("/"));
+  return isRoot ? folder : parentOf(folder);
 }
 
 // The folder, or a path inside it. Both are whole paths.

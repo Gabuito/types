@@ -4,11 +4,17 @@
 // function in the order of execution. The state of the current path is in m.used, m.freed and
 // m.reached, and the Join records gather the states of the paths that meet at one point.
 
-function flowProgram(ref m: Compiler): void throws Rejected | Limit {
+function flowProgram(ref m: Compiler): void throws Limit {
+  if (m.failed) {
+    spreadFailure(ref m);
+  }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    if (!f.isRaw && f.body !== null && (!f.library || f.wanted)) {
+    if (!f.isRaw && f.body !== null && (!f.library || f.wanted) && (!m.failed || f.sound)) {
       try flowFunction(ref m, ref f);
     }
+  }
+  if (m.failed) {
+    spreadFailure(ref m);
   }
 }
 
@@ -45,7 +51,7 @@ function joinEnd(ref m: Compiler, join: Join): u64 {
   return join.used & ~join.all;
 }
 
-function flowFunction(ref m: Compiler, ref f: Func): void throws Rejected | Limit {
+function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
   m.func = f;
   m.used = 0;
   m.freed = 0;
@@ -59,8 +65,8 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Rejected | Limi
   // what may leave the function: a contract, or anything if there is none
   const anything: u64 = 0xffffffffffffffff;
   const exported: boolean = f.isExport;
-  m.throwsMask = exported || f.hasThrows ? f.throwsDeclared : anything;
-  m.usesMask = exported || f.hasUses ? f.usesDeclared : anything;
+  m.throwsMask = f.vague ? anything : exported || f.hasThrows ? f.throwsDeclared : anything;
+  m.usesMask = f.vague ? anything : exported || f.hasUses ? f.usesDeclared : anything;
   for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
     try flowDeclare(ref m, ref parameter);
   }
@@ -68,7 +74,8 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Rejected | Limi
   try flowStatement(ref m, ref body);
   if (f.result !== TY_VOID && m.reached !== 0) {
     const literal: boolean = f.kind === FUNCTION_LITERAL;
-    try rejectFunction(ref m, 306, f, literal ? "this function can reach its end without a `return`" : "%1n can reach its end without a `return`");
+    describe(ref m, 306, f.at, literal ? "this function can reach its end without a `return`" : "%1n can reach its end without a `return`", f.name, 0, 0);
+    keepRejection(ref m);
   }
 }
 
@@ -87,7 +94,7 @@ function flowDeclare(ref m: Compiler, ref symbol: Symbol): void throws Limit {
 
 // ---------------------------------------------------------------- statements
 
-function flowStatement(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+function flowStatement(ref m: Compiler, ref n: Node): void throws Limit {
   const kind: u64 = n.kind;
   const a = n.first;
   if (kind === S_ASSIGN) {
@@ -139,10 +146,12 @@ function flowStatement(ref m: Compiler, ref n: Node): void throws Rejected | Lim
       try flowStatement(ref m, ref statement);
     }
     forgetFrom(ref m, bits);
+  } else if (kind === S_BROKEN) {
+    m.reached = n.flag === 0 ? m.reached : 0; // or else the end could seem to be reached without a return
   } else {
     if (kind === S_RETURN && a !== null) {
       if (a.kind === E_NAME) {
-        try consume(ref m, a, false, true);
+        try consume(ref m, ref a, false, true);
       } else {
         try flowExpression(ref m, ref a);
       }
@@ -151,7 +160,7 @@ function flowStatement(ref m: Compiler, ref n: Node): void throws Rejected | Lim
         try flowExpression(ref m, ref a);
       }
       const errors: u64 = n.extra;
-      try mayThrow(ref m, errors, n);
+      mayThrow(ref m, errors, n);
     } else if (kind === S_BREAK) {
       const target = m.breaks!;
       target.hit = 1; // counts even where it is never reached
@@ -169,7 +178,7 @@ function forgetFrom(ref m: Compiler, bits: u64): void {
   }
 }
 
-function flowIf(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+function flowIf(ref m: Compiler, ref n: Node): void throws Limit {
   const join = blankJoin();
   const condition = n.first!;
   try flowExpression(ref m, ref condition);
@@ -193,25 +202,54 @@ function flowIf(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   n.mask = release;
 }
 
+// Keeps the error that something without `try` can throw these.
+function keepUntried(ref m: Compiler, errors: u64): void {
+  const target = m.tryErrors;
+  const f = m.func!;
+  if (target !== null) {
+    target.untried = target.untried | errors;
+  } else if ((errors & ~m.throwsMask) !== 0) {
+    f.vague = true;
+  }
+  m.silent = m.silent || (target === null && f.kind === FUNCTION_LITERAL && breaksPromise(m, f, errors));
+  keepRejection(ref m);
+}
+
+// The literal f was already rejected because of these errors: no try would make it right.
+function breaksPromise(m: Compiler, f: Func, errors: u64): boolean {
+  for (let entry: Demand | null = m.demands; entry !== null; entry = entry.next) {
+    if (entry.at === f.at && (errors & ~functionOf(m, entry.wanted)!.throwsMask) !== 0
+      && !keepsPromise(m, functionOf(m, entry.found)!, functionOf(m, entry.wanted)!, entry.part)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Errors that must be caught here or be allowed to leave the function.
-function mayThrow(ref m: Compiler, errors: u64, n: Node): void throws Rejected {
+function mayThrow(ref m: Compiler, errors: u64, n: Node): void {
   const target = m.tryErrors;
   if (target !== null) {
-    try checkSame(ref m, target.errors, errors, n.at);
+    checkSameHere(ref m, target.errors, errors, n.at);
     target.errors = target.errors | errors;
   } else if ((errors & ~m.throwsMask) !== 0) {
     const undeclared: u64 = errors & ~m.throwsMask;
     const name: u64 = m.func!.name;
     const thrown: boolean = n.kind === S_THROW;
-    try rejectWritten(ref m, 502, n, thrown ? "this throws %2e, which %3n does not declare"
+    mendThrows(ref m, undeclared);
+    describeWritten(ref m, 502, n, thrown ? "this throws %2e, which %3n does not declare"
       : "%1k can throw %2e, which %3n does not declare", undeclared, name);
+    keepRejection(ref m);
+    m.throwsMask = m.throwsMask | undeclared; // each error is told once
+    const f = m.func!;
+    f.vague = true;
   } else if (m.sameErrors) {
-    try checkSame(ref m, m.thrownHere, errors, n.at);
+    checkSameHere(ref m, m.thrownHere, errors, n.at);
     m.thrownHere = m.thrownHere | errors;
   }
 }
 
-function flowLoop(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+function flowLoop(ref m: Compiler, ref n: Node): void throws Limit {
   const bits: u64 = m.bits;
   const first = n.first;
   if (first !== null) {
@@ -249,12 +287,12 @@ function flowLoop(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   m.freed = freed;
   m.trail = trail;
   // without an end condition, only a break leaves the loop
-  const endless: boolean = condition === null || (condition.kind === E_BOOLEAN && condition.value === 1);
+  const endless: boolean = condition === null || (condition.kind === E_BOOLEAN && condition.value !== 0);
   m.reached = endless ? reached & target.hit : reached;
   forgetFrom(ref m, bits);
 }
 
-function flowEach(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+function flowEach(ref m: Compiler, ref n: Node): void throws Limit {
   const array = n.first!;
   try flowExpression(ref m, ref array);
   const reached: u64 = m.reached;
@@ -275,7 +313,7 @@ function flowEach(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   m.reached = reached;
 }
 
-function flowSwitch(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+function flowSwitch(ref m: Compiler, ref n: Node): void throws Limit {
   const value = n.first!;
   try flowExpression(ref m, ref value);
   const join = blankJoin();
@@ -289,7 +327,8 @@ function flowSwitch(ref m: Compiler, ref n: Node): void throws Rejected | Limit 
     const body = clause.second!;
     try flowStatement(ref m, ref body);
     if (m.reached !== 0) {
-      try rejectNode(ref m, 506, clause, "this `case` can go on to the next one: end it with `break`, `return`, `throw` or `continue`", 0, 0);
+      describe(ref m, 506, clause.at, "this `case` can go on to the next one: end it with `break`, `return`, `throw` or `continue`", 0, 0, 0);
+      keepRejection(ref m);
     }
     m.reached = reached;
     m.used = used;
@@ -306,7 +345,7 @@ function flowSwitch(ref m: Compiler, ref n: Node): void throws Rejected | Limit 
   n.mask = release;
 }
 
-function flowTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
   const join = blankJoin();
   const errors = blankErrorScope();
   const outerBreak = m.breaks;
@@ -325,33 +364,43 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   m.breaks = join; // break leaves the switch
 
   let left: u64 = errors.errors; // errors still without a case
+  let unknown: boolean = false; // some label is of no error
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
     m.reached = reached; // a case starts as the try block did
     m.used = used;
     m.freed = freed;
     m.trail = trail;
     for (let label: Node | null = clause.first; label !== null; label = label.next) {
+      if (label.extra === 0) {
+        unknown = true;
+        continue;
+      }
       const error: u64 = 1 << label.extra;
-      if ((left & error) === 0 && inInstance(m)) {
+      if ((left & error) === 0 && (inInstance(m) || (errors.untried & ~errors.errors & error) !== 0)) {
         continue;
       }
       if ((left & error) === 0) {
         const repeated: boolean = (errors.errors & error) !== 0;
-        try rejectNode(ref m, 505, label, repeated ? "%1n already has a `case`"
-          : "nothing in this `try` throws %1n", 0, 0);
+        m.silent = !repeated && (m.func!.failed || m.func!.unsure);
+        describe(ref m, 505, label.at, repeated ? "%1n already has a `case`"
+          : "nothing in this `try` throws %1n", label.value, 0, 0);
+        keepRejection(ref m);
+        unknown = unknown || !repeated; // it may be meant for one without a case
+        continue;
       }
       left = left ^ error;
     }
     const body = clause.second!;
     try flowStatement(ref m, ref body);
     if (clause.flag !== 0 && m.reached !== 0) {
-      try rejectNode(ref m, 506, clause, "this `case` must end with `break`, `return`, `throw` or `continue`: it cannot go on to the next", 0, 0);
+      describe(ref m, 506, clause.at, "this `case` must end with `break`, `return`, `throw` or `continue`: it cannot go on to the next", 0, 0, 0);
+      keepRejection(ref m);
     }
     try joinAdd(ref m, ref join); // an empty last case just ends the switch
   }
-  if (left !== 0) {
-    const at: u64 = n.op;
-    try reject(ref m, 504, at, "this `switch` needs a `case` for %1e", left, 0, 0);
+  if (left !== 0 && !unknown) {
+    describe(ref m, 504, n.op, "this `switch` needs a `case` for %1e", left, 0, 0);
+    keepRejection(ref m);
   }
   m.breaks = outerBreak;
   const release: u64 = joinEnd(ref m, join);
@@ -363,7 +412,7 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
 // The bit of the own variable that a name refers to, or NONE.
 function ownBit(m: Compiler, n: Node): u64 {
   const symbol = symbolOf(n);
-  return symbol === null ? NONE : symbol.bit;
+  return symbol === null || symbol.broken ? NONE : symbol.bit;
 }
 
 // Where the variable was consumed on some path that leads here, which the message will show.
@@ -397,33 +446,46 @@ function consumedAt(ref m: Compiler, n: Node, freed: boolean): u64 {
 }
 
 // An own variable must still be valid.
-function useName(ref m: Compiler, n: Node): void throws Rejected {
+function useName(ref m: Compiler, ref n: Node): void {
   const bit: u64 = ownBit(m, n);
   if (bit !== NONE && (m.used >> bit & 1) !== 0) {
     const wasFreed: boolean = (m.freed >> bit & 1) !== 0;
     const at: u64 = consumedAt(ref m, n, wasFreed);
     if (wasFreed) {
-      try rejectNode(ref m, 412, n, "%1n was freed on line %2l", at, 0);
+      describe(ref m, 412, n.at, "%1n was freed on line %2l", n.value, at, 0);
+    } else {
+      describe(ref m, 411, n.at, "%1n was moved to another owner on line %2l", n.value, at, 0);
     }
-    try rejectNode(ref m, 411, n, "%1n was moved to another owner on line %2l", at, 0);
+    keepOwned(ref m, ref n);
   }
 }
 
+// Keeps an error about an own variable, and tells nothing else about it.
+function keepOwned(ref m: Compiler, ref n: Node): void {
+  const symbol = symbolOf(n)!;
+  symbol.broken = true;
+  keepRejection(ref m);
+}
+
 // The variable is moved, freed or returned.
-function consume(ref m: Compiler, n: Node, frees: boolean, returns: boolean): void throws Rejected | Limit {
+function consume(ref m: Compiler, ref n: Node, frees: boolean, returns: boolean): void throws Limit {
   const bit: u64 = ownBit(m, n);
   if (bit === NONE) {
     return;
   }
   if (frees && (m.freed >> bit & 1) !== 0) {
     const at: u64 = consumedAt(ref m, n, true);
-    try rejectNode(ref m, 413, n, "%1n was already freed on line %2l", at, 0);
+    describe(ref m, 413, n.at, "%1n was already freed on line %2l", n.value, at, 0);
+    keepOwned(ref m, ref n);
+    return;
   }
-  try useName(ref m, n);
-  if (!returns && symbolOf(n)!.region !== m.region) {
+  useName(ref m, ref n);
+  if (!returns && !symbolOf(n)!.broken && symbolOf(n)!.region !== m.region) {
     const symbol = symbolOf(n)!;
     relate(ref m, symbol);
-    try rejectNode(ref m, 414, n, "%1n is declared outside of this loop or `try`, so it cannot be consumed inside", 0, 0);
+    describe(ref m, 414, n.at, "%1n is declared outside of this loop or `try`, so it cannot be consumed inside", n.value, 0, 0);
+    keepOwned(ref m, ref n);
+    return;
   }
   if (m.reached !== 0) {
     const trail = blankTrail();
@@ -441,7 +503,7 @@ function consume(ref m: Compiler, n: Node, frees: boolean, returns: boolean): vo
 
 // ---------------------------------------------------------------- expressions
 
-function flowExpression(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+function flowExpression(ref m: Compiler, ref n: Node): void throws Limit {
   const kind: u64 = n.kind;
   const a = n.first;
   const b = n.second;
@@ -449,7 +511,7 @@ function flowExpression(ref m: Compiler, ref n: Node): void throws Rejected | Li
     return;
   }
   if (kind === E_NAME) {
-    try useName(ref m, n);
+    useName(ref m, ref n);
   } else if (kind === E_INDEX && a!.kind === E_NAME) {
     const b2 = b!;
     try flowExpression(ref m, ref b2); // an array is read after the index is known
@@ -477,9 +539,12 @@ function flowExpression(ref m: Compiler, ref n: Node): void throws Rejected | Li
       return;
     }
     if (call === null) { // a method, which never throws
-      try rejectNode(ref m, 503, n, "this does not throw, so it needs no `try`", 0, 0);
+      mendTried(ref m, n.at);
+      describe(ref m, 503, n.at, "this does not throw, so it needs no `try`", 0, 0, 0);
+      keepRejection(ref m);
+    } else {
+      call.mask = n.at;
     }
-    call!.mask = n.at;
     const a5 = a!;
     try flowExpression(ref m, ref a5);
   } else if (kind === E_ARRAY || kind === E_OBJECT || kind === E_CONCAT) {
@@ -544,7 +609,7 @@ function flowMeet(ref m: Compiler, ref n: Node, join: Join): void {
 }
 
 // checked and the try before it, or 0.
-function flowChecked(ref m: Compiler, ref n: Node, tried: Node | null): void throws Rejected | Limit {
+function flowChecked(ref m: Compiler, ref n: Node, tried: Node | null): void throws Limit {
   const inside = n.first!;
   try flowExpression(ref m, ref inside);
   const errors: u64 = n.extra;
@@ -552,13 +617,16 @@ function flowChecked(ref m: Compiler, ref n: Node, tried: Node | null): void thr
     return;
   }
   if (tried === null) {
-    try rejectNode(ref m, 501, n, "%1n can throw %2e, so it needs `try`", errors, 0);
+    mendTry(ref m, n);
+    describe(ref m, 501, n.at, "%1n can throw %2e, so it needs `try`", n.value, errors, 0);
+    keepUntried(ref m, errors);
+  } else {
+    mayThrow(ref m, errors, n);
   }
-  try mayThrow(ref m, errors, n);
 }
 
 // A call and the try before it, or 0.
-function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Rejected | Limit {
+function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limit {
   const name: u64 = call.value;
   let errors: u64 = 0;
   let effects: u64 = 0;
@@ -576,7 +644,8 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Reje
   } else if (name < W_MAIN) { // predefined function or conversion
     const argument = call.first!.first;
     if (name === W_FREE && argument!.kind === E_NAME) {
-      try consume(ref m, argument!, true, false);
+      const freed = argument!;
+      try consume(ref m, ref freed, true, false);
     } else {
       const argument2 = argument!;
       try flowExpression(ref m, ref argument2);
@@ -595,23 +664,21 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Reje
   } else if (calleeOf(call) === null) { // a conversion to a type parameter
     const argument = call.first!.first!;
     try flowExpression(ref m, ref argument);
-  } else if (calleeOf(call) === null) { // a conversion to a type parameter
-    const argument = call.first!.first!;
-    try flowExpression(ref m, ref argument);
   } else {
     const f = calleeOf(call)!;
     let parameter: Symbol | null = f.params;
     for (let argument: Node | null = call.first; argument !== null; argument = argument.next) {
       const value = argument.first;
       if ((parameter!.type & TY_MODE) === TY_OWN && value!.kind === E_NAME) {
-        try consume(ref m, value!, false, false);
+        const moved = value!;
+        try consume(ref m, ref moved, false, false);
       } else {
         const value2 = value!;
         try flowExpression(ref m, ref value2);
       }
       parameter = parameter!.next;
     }
-    try checkBorrows(ref m, call);
+    checkBorrows(ref m, call);
     errors = errorsOf(m, callOf(call)!);
     effects = effectsOf(m, callOf(call)!);
     passes = passesOf(m, callOf(call)!);
@@ -621,36 +688,47 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Reje
   }
   if ((errors & PASSED) !== 0) {
     if (m.tryErrors !== null) {
-      try rejectWritten(ref m, 504, call, "%1k can throw errors that only the caller knows, so it cannot be inside a `try` block", 0, 0);
-    }
-    if ((m.throwsMask & PASSED) !== 0 && (passes & PASSES_ERRORS & ~m.func!.passes) !== 0 && !inInstance(m)) {
+      describeWritten(ref m, 504, call, "%1k can throw errors that only the caller knows, so it cannot be inside a `try` block", 0, 0);
+      keepRejection(ref m);
+    } else if ((m.throwsMask & PASSED) !== 0 && (passes & PASSES_ERRORS & ~m.func!.passes) !== 0 && !inInstance(m)) {
       const name: u64 = m.func!.name;
-      try rejectWritten(ref m, 502, call, "%1k can throw errors that only the caller knows, which %3n does not declare", 0, name);
+      describeWritten(ref m, 502, call, "%1k can throw errors that only the caller knows, which %3n does not declare", 0, name);
+      keepRejection(ref m);
     }
   }
   if (errors !== 0) {
-    if (tried === 0) {
-      try rejectWritten(ref m, 501, call, "%1k can throw %2e, so the call needs `try`", errors, 0);
+    if (tried === 0) { // who writes the try will see what else is missing
+      mendTry(ref m, call);
+      describeWritten(ref m, 501, call, "%1k can throw %2e, so the call needs `try`", errors, 0);
+      keepUntried(ref m, errors);
+    } else {
+      mayThrow(ref m, m.tryErrors === null ? errors : errors & ~PASSED, call);
     }
-    try mayThrow(ref m, errors, call);
   } else if (tried !== 0 && !inInstance(m)) {
     const token: u64 = tokenAt(m, call.at);
-    try reject(ref m, 503, tried, "%1k does not throw, so it needs no `try`", token, 0, 0);
+    mendTried(ref m, tried);
+    describe(ref m, 503, tried, "%1k does not throw, so it needs no `try`", token, 0, 0);
+    m.silent = isUnsure(m, call);
+    keepRejection(ref m);
   }
   if ((effects & ~m.usesMask) !== 0) {
     const undeclared: u64 = effects & ~m.usesMask;
     const caller: u64 = m.func!.name;
-    try rejectWritten(ref m, 601, call, "%1k uses %2u, which %3n does not declare", undeclared, caller);
+    mendUses(ref m, m.func!, undeclared);
+    describeWritten(ref m, 601, call, "%1k uses %2u, which %3n does not declare", undeclared, caller);
+    keepRejection(ref m);
+    m.usesMask = m.usesMask | undeclared; // each effect is told once
   }
   if ((passes & PASSES_EFFECTS & ~m.func!.passes) !== 0 && !inInstance(m)) {
     const caller: u64 = m.func!.name;
-    try rejectWritten(ref m, 601, call, "%1k uses effects that only the caller knows, which %3n does not declare", 0, caller);
+    describeWritten(ref m, 601, call, "%1k uses effects that only the caller knows, which %3n does not declare", 0, caller);
+    keepRejection(ref m);
   }
 }
 
 // An array lent by ref cannot appear in any other argument of the call. One lent by ref
 // readonly can be read there, but not consumed or lent by ref.
-function checkBorrows(ref m: Compiler, call: Node): void throws Rejected {
+function checkBorrows(ref m: Compiler, call: Node): void {
   let parameter: Symbol | null = calleeOf(call)!.params;
   for (let lent: Node | null = call.first; lent !== null; lent = lent.next) {
     const mode: u64 = parameter!.type & TY_MODE;
@@ -672,9 +750,12 @@ function checkBorrows(ref m: Compiler, call: Node): void throws Rejected {
         const conflict = findUse(m, value, symbol, exclusive ? 0 : modeOf(m, otherParameter!));
         if (conflict !== null) { // blame the later of the two
           const callee: u64 = tokenAt(m, call.at);
-          try rejectNode(ref m, 415, before ? name : conflict, exclusive
+          const blamed = before ? name : conflict;
+          describe(ref m, 415, blamed.at, exclusive
             ? "%2k receives %1n by `ref`, so no other argument can use it"
-            : "%2k receives %1n by `ref readonly`, so no other argument can change or consume it", callee, 0);
+            : "%2k receives %1n by `ref readonly`, so no other argument can change or consume it", blamed.value, callee, 0);
+          keepRejection(ref m);
+          return;
         }
       }
       other = other.next;

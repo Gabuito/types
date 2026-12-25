@@ -71,6 +71,7 @@ function checkCollectionMethod(ref m: Compiler, ref n: Node, type: u64): u64 thr
   const value: u64 = record.values;
   const isSet: boolean = value === 0;
   if (!isMethodOf(m, type, name) || (isSet ? name === W_GET || name === W_SET || name === W_KEYS : name === W_ADD)) {
+    suggest(ref m, tokenAt(m, n.at), membersOf(m, type, true));
     try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
   }
   const takes: u64 = name === W_SET ? 2 : name === W_CLEAR || name === W_KEYS || name === W_VALUES ? 0 : 1;

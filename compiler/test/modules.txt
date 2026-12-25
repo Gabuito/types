@@ -563,6 +563,14 @@ export function main(): void { §TABLE.push(2); }
 const TABLE: readonly u8[] = [1, 2];
 export function main(): void { const a: u8[] = §TABLE; }
 --- T0302 found `readonly u8[]`, expected `u8[]`
+=== a pilha acaba em uma função de outro arquivo
+//// main.ty
+import { down } from "./lib/down.ty";
+export function main(): void uses io.out { print(down(["a"])); }
+//// lib/down.ty
+export function down(list: string[]): u64 { return down([list[0]]) + 1; }
+--- 101
+defect D0007 stack_overflow at lib/down.ty:1:17
 === defeito ao ler depois do fim de uma tabela
 //// main.ty
 const TABLE: readonly u8[] = [1, 2];
@@ -612,6 +620,7 @@ export function main(): void { §say(); }
 //// b.ty
 export function say(): void uses io.out { print("a"); }
 --- T0601 `say` uses `io.out`, which `main` does not declare
+fix ok
 === T0418 parâmetro de outro módulo que não é alterado
 //// main.ty
 import { rename, User } from "./b.ty";
@@ -891,26 +900,84 @@ export const x: u32 = 1;
 export const Set: u32 = 8;
 --- 0
 2 5 1 8 1
-=== tipos com o nome do que é predefinido
+=== tipos com o nome do que é predefinido, em um arquivo
 //// main.ty
-import { parse, compare } from "./b.ty";
 interface Math { a: u32; }
 interface args { b: u32; }
+interface parse { c: u32; }
+interface compare { d: u32; }
 class checked extends Error { }
+type textOf = u32;
 export function main(): void uses io.out, os.args {
   const m: Math = { a: 2 };
   const p: parse = { c: 3 };
   const q: args = { b: 4 };
   const r: compare = { d: 5 };
-  print(`${m.a} ${p.c} ${q.b} ${r.d} ${Math.max(f64(1.5), 2.5)} ${args().length} ${parse<u32>("12") ?? 0} ${compare(u32(1), 2)}`);
+  const t: textOf = 7;
+  try { print(try checked(u32(4294967295) + p.c)); } catch (e) { switch (e.kind) { case "Overflow": print("cheio"); break; } }
+  try { throw new checked(); } catch (e) { switch (e.kind) { case "checked": print("checked"); break; } }
+  print(`${m.a} ${p.c} ${q.b} ${r.d} ${t} ${Math.max(f64(1.5), 2.5)} ${args().length} ${parse<u32>("12") ?? 0} ${compare(u32(1), 2)}`);
+  const f: () => string[] uses os.args = args;
+  print(f().length);
+}
+--- 0
+cheio
+checked
+2 3 4 5 7 2.5 0 12 -1
+0
+=== tipos com o nome do que é predefinido, importados
+//// main.ty
+import { Math, args, parse, compare, checked, textOf } from "./b.ty";
+export function main(): void uses io.out, os.args {
+  const m: Math = { a: 2 };
+  const p: parse = { c: 3 };
+  const q: args = { b: 4 };
+  const r: compare = { d: 5 };
+  const t: textOf = 7;
+  try { print(try checked(u32(4294967295) + p.c)); } catch (e) { switch (e.kind) { case "Overflow": print("cheio"); break; } }
+  try { throw new checked(); } catch (e) { switch (e.kind) { case "checked": print("checked"); break; } }
+  print(`${m.a} ${p.c} ${q.b} ${r.d} ${t} ${Math.max(f64(1.5), 2.5)} ${args().length} ${parse<u32>("12") ?? 0} ${compare(u32(1), 2)}`);
   const f: () => string[] uses os.args = args;
   print(f().length);
 }
 //// b.ty
+export interface Math { a: u32; }
+export interface args { b: u32; }
 export interface parse { c: u32; }
 export interface compare { d: u32; }
+export class checked extends Error { }
+export type textOf = u32;
 --- 0
-2 3 4 5 2.5 0 12 -1
+cheio
+checked
+2 3 4 5 7 2.5 0 12 -1
+0
+=== tipos com o nome do que é predefinido, com as
+//// main.ty
+import { zq0 as Math, zq1 as args, zq2 as parse, zq3 as compare, zq4 as checked, zq5 as textOf } from "./b.ty";
+export function main(): void uses io.out, os.args {
+  const m: Math = { a: 2 };
+  const p: parse = { c: 3 };
+  const q: args = { b: 4 };
+  const r: compare = { d: 5 };
+  const t: textOf = 7;
+  try { print(try checked(u32(4294967295) + p.c)); } catch (e) { switch (e.kind) { case "Overflow": print("cheio"); break; } }
+  try { throw new checked(); } catch (e) { switch (e.kind) { case "zq4": print("checked"); break; } }
+  print(`${m.a} ${p.c} ${q.b} ${r.d} ${t} ${Math.max(f64(1.5), 2.5)} ${args().length} ${parse<u32>("12") ?? 0} ${compare(u32(1), 2)}`);
+  const f: () => string[] uses os.args = args;
+  print(f().length);
+}
+//// b.ty
+export interface zq0 { a: u32; }
+export interface zq1 { b: u32; }
+export interface zq2 { c: u32; }
+export interface zq3 { d: u32; }
+export class zq4 extends Error { }
+export type zq5 = u32;
+--- 0
+cheio
+checked
+2 3 4 5 7 2.5 0 12 -1
 0
 === saída em cima do types.json
 $ build -o types.json
@@ -919,7 +986,7 @@ $ build -o types.json
 //// main.ty
 export function main(): void { }
 --- 2
-types: the output cannot be one of the files of the program
+types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in
 === saída em cima do types.json, por outro caminho
 $ build -o lib/../types.json
 //// types.json
@@ -930,13 +997,25 @@ export function main(): void { a(); }
 //// lib/a.ty
 export function a(): void { }
 --- 2
-types: the output cannot be one of the files of the program
+types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in
 === saída em cima do programa, sem nenhum import
 $ build main.ty -o ./main.ty
 //// main.ty
 export function main(): void { }
 --- 2
-types: the output cannot be one of the files of the program
+types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in
+=== saída com o nome de um arquivo de programa que não existe
+$ build main.ty -o lib/other.TY
+//// main.ty
+export function main(): void { }
+--- 2
+types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in
+=== saída com o nome de types.json, com outras maiúsculas
+$ build main.ty -o lib/Types.JSON
+//// main.ty
+export function main(): void { }
+--- 2
+types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in
 === case "Bad" com um literal que lança outro Bad
 //// main.ty
 import { Bad as ABad } from "./a.ty";
@@ -1113,6 +1192,75 @@ export function main(): void uses io.out { print(§Point); }
 //// b.ty
 export interface Point { x: u8; }
 --- T0302 `Point` is not a variable
+=== dois tipos com o mesmo nome em dois arquivos
+//// main.ty
+import { find } from "./b.ty";
+interface User { id: u32; }
+function show(user: User): void { }
+export function main(): void { show(§find()); }
+//// b.ty
+export interface User { name: string; }
+export function find(): User { return { name: "a" }; }
+--- T0302 found `User from b.ty`, expected `User from main.ty`
+=== T0102 from solto não faz ler o arquivo
+//// main.ty
+import { a } from "./a.ty";
+export function main(): void { a(); }
+§from "./b.ty";
+//// a.ty
+export function a(): void { }
+//// b.ty
+isto não é um programa
+--- T0102 found `from`, expected `import`, a function, `const`, `class`, `interface` or `type`
+=== T0205 exportado de um arquivo que só o importa
+//// main.ty
+import { a } from "./b.ty";
+export { a as b } from "./b.ty";
+export function main(): void { }
+//// b.ty
+export { §a } from "./main.ty";
+--- T0205 there is no `a` in `main.ty`
+=== T0101 caminho sem fim não esconde o que vem depois
+//// main.ty
+import { b } from "./b.ty";
+export class Overflow extends Error { }
+export function main(): void { b(); }
+//// b.ty
+import { Overflow } from §" }
+/main.ty";
+class Overflow extends Error { }
+export function b(): void { }
+--- T0101 this string does not end on its line
+=== T0102 import sem fim não esconde o que vem depois
+//// main.ty
+import { b } from "./b.ty";
+export function main(): void { b(); }
+//// b.ty
+import { Overflow } from
+§class Overflow extends Error { }
+export function b(): void { }
+--- T0102 found `class`, expected the path of a module, in quotes
+=== T0102 classe sem nome depois de um tipo sem fim
+//// main.ty
+class Bad extends Error { }
+function run<E extends Error>(f: () => void throws Bad | E): void §}
+function  throws Bad | E {
+}
+export function main(): void { }
+--- T0102 found `}`, expected `{`
+=== assinatura com parênteses no limite e no resultado
+$ signatures main.ty
+//// main.ty
+import { on } from "./b.ty";
+interface G { g: () => void; }
+function make<T extends { g: () => void }>(x: T): () => void { print("a"); return on; }
+export function main(): void uses io.out { make<G>({ g: on }); }
+//// b.ty
+export function on(): void { }
+--- 0
+main.ty:3:1: function make<T extends { g: () => void }>(x: T): (() => void) uses io.out
+main.ty:4:1: export function main(): void uses io.out
+b.ty:1:1: export function on(): void
 === assinaturas de todos os arquivos
 $ signatures main.ty
 //// main.ty
@@ -1305,7 +1453,7 @@ $ check
 //// main.ty
 export function main(): void { }
 --- 2
-types check [file.ty] [--json]
+types check [file.ty] [--fix] [--json]
 types build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]
 types run   [file.ty] [--debug-alloc]
 types signatures [file.ty] [--json]

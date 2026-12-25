@@ -1,0 +1,731 @@
+# Programas com um engano cada, escritos antes de existirem as correções da seção 12 de
+# docs/types-3.md. ‹errado¦certo› é o engano e o programa sem ele; § é onde o erro aparece. O título
+# começa com o código e com "fix", "review" (uma sugestão) ou "none" (não há correção única, e
+# nenhuma pode aparecer). Depois de "--- ", a saída do programa certo, que é também a do programa
+# corrigido pelo compilador.
+=== T0102 fix falta ; depois de uma declaração
+export function main(): void uses io.out {
+  const a: u32 = 5‹¦;›
+  §print(a);
+}
+--- 5
+=== T0102 fix falta ; depois de uma chamada
+export function main(): void uses io.out {
+  print("a")‹¦;›
+§}
+--- a
+=== T0102 fix falta ; depois de return
+function twice(a: u32): u32 { return a * 2‹¦;› §}
+export function main(): void uses io.out { print(twice(4)); }
+--- 8
+=== T0102 fix falta ; depois de uma constante global
+const LIMIT: u32 = 10‹¦;›
+§export function main(): void uses io.out { print(LIMIT); }
+--- 10
+=== T0102 fix falta ; depois de break
+export function main(): void uses io.out {
+  for (let i: u32 = 0; i < 10; i++) {
+    if (i === 3) { break‹¦;› §}
+    print(i);
+  }
+}
+--- 0,1,2
+=== T0102 none falta fechar o parêntese
+export function main(): void uses io.out {
+  const a: u32 = (1 + 2‹¦)›§;
+  print(a);
+}
+--- 3
+=== T0102 none falta o nome da variável
+export function main(): void uses io.out {
+  const ‹§¦a›: u32 = 7;
+  const b: u32 = 7;
+  print(b);
+}
+--- 7
+=== T0102 none um operador a mais
+export function main(): void uses io.out {
+  const a: u32 = 1 + ‹§* ¦›2;
+  print(a);
+}
+--- 3
+=== T0201 review uma letra a mais
+function total(count: u32): u32 { return §‹countt¦count› + 1; }
+export function main(): void uses io.out { print(total(2)); }
+--- 3
+=== T0201 review uma letra a menos no nome da função
+function average(a: u32, b: u32): u32 { return (a + b) / 2; }
+export function main(): void uses io.out { print(§‹averge¦average›(2, 4)); }
+--- 3
+=== T0201 review duas letras trocadas
+export function main(): void uses io.out {
+  const width: u32 = 4;
+  print(§‹widht¦width› * 2);
+}
+--- 8
+=== T0201 review uma letra trocada em uma constante
+const MAXIMUM: u32 = 9;
+export function main(): void uses io.out { print(§‹MAXIMUN¦MAXIMUM›); }
+--- 9
+=== T0201 review uma letra maiúscula
+export function main(): void uses io.out {
+  const userName: string = "ana";
+  print(§‹username¦userName›);
+}
+--- ana
+=== T0201 none dois nomes a uma letra de distância
+export function main(): void uses io.out {
+  const item1: u32 = 1;
+  const item2: u32 = 2;
+  print(item1 + §‹item¦item2›);
+}
+--- 3
+=== T0201 none nome curto
+export function main(): void uses io.out {
+  const ab: u32 = 1;
+  print(§‹ac¦ab›);
+}
+--- 1
+=== T0201 none nada parecido
+function area(w: u32, h: u32): u32 { return w * §‹height¦h›; }
+export function main(): void uses io.out { print(area(2, 3)); }
+--- 6
+=== T0201 none variável fora do bloco
+export function main(): void uses io.out {
+  ‹¦let sum: u32 = 0;›
+  for (let i: u32 = 0; i < 3; i++) { ‹let sum: u32 = i¦sum += i›; }
+  print(§sum);
+}
+--- 3
+=== T0204 fix falta a extensão
+//// main.ty
+import { twice } from §"./lib‹¦.ty›";
+export function main(): void uses io.out { print(twice(2)); }
+//// lib.ty
+export function twice(a: u32): u32 { return a * 2; }
+--- 4
+=== T0204 fix falta a extensão, em uma pasta
+//// main.ty
+import { NAME } from §"./data/names‹¦.ty›";
+export function main(): void uses io.out { print(NAME); }
+//// data/names.ty
+export const NAME: string = "rio";
+--- rio
+=== T0204 fix maiúscula trocada
+//// main.ty
+import { twice } from §"./‹Lib¦lib›.ty";
+export function main(): void uses io.out { print(twice(3)); }
+//// lib.ty
+export function twice(a: u32): u32 { return a * 2; }
+--- 6
+=== T0204 fix pasta com maiúscula trocada
+//// main.ty
+import { ONE } from §"./‹data¦Data›/one.ty";
+export function main(): void uses io.out { print(ONE); }
+//// Data/one.ty
+export const ONE: u32 = 1;
+--- 1
+=== T0204 none arquivo que não existe
+//// main.ty
+import { ONE } from §"./‹numbers¦one›.ty";
+export function main(): void uses io.out { print(ONE); }
+//// one.ty
+export const ONE: u32 = 1;
+--- 1
+=== T0204 fix falta o ponto do começo, e só há esse arquivo (até 001779f, sem correção)
+//// main.ty
+import { ONE } from §"‹¦./›one.ty";
+export function main(): void uses io.out { print(ONE); }
+//// one.ty
+export const ONE: u32 = 1;
+--- 1
+=== T0205 review falta export em uma função
+//// main.ty
+import { §twice } from "./lib.ty";
+export function main(): void uses io.out { print(twice(2)); }
+//// lib.ty
+‹¦export ›function twice(a: u32): u32 { return a * 2; }
+--- 4
+=== T0205 review falta export em uma interface
+//// main.ty
+import { §Point } from "./lib.ty";
+export function main(): void uses io.out { const p: Point = { x: 3 }; print(p.x); }
+//// lib.ty
+‹¦export ›interface Point { x: u32; }
+--- 3
+=== T0205 review falta export em uma constante
+//// main.ty
+import { §LIMIT } from "./lib.ty";
+export function main(): void uses io.out { print(LIMIT); }
+//// lib.ty
+‹¦export ›const LIMIT: u32 = 12;
+--- 12
+=== T0205 review nome importado com uma letra errada
+//// main.ty
+import { §‹parseLin¦parseLine› } from "./lib.ty";
+export function main(): void uses io.out { print(‹parseLin¦parseLine›("a")); }
+//// lib.ty
+export function parseLine(a: string): string { return a + "!"; }
+--- a!
+=== T0205 review tipo citado por uma função exportada
+//// main.ty
+import { make } from "./lib.ty";
+export function main(): void uses io.out { print(make(2).side); }
+//// lib.ty
+‹¦export ›interface Box { side: u32; }
+export function make(side: u32): §Box { return { side }; }
+--- 2
+=== T0205 none nome que o módulo não tem
+//// main.ty
+import { §‹compute¦twice› } from "./lib.ty";
+export function main(): void uses io.out { print(‹compute¦twice›(2)); }
+//// lib.ty
+export function twice(a: u32): u32 { return a * 2; }
+--- 4
+=== T0302 fix u32 onde se espera u64
+function big(a: u64): u64 { return a * 2; }
+export function main(): void uses io.out {
+  const n: u32 = 21;
+  print(big(§‹n¦u64(n)›));
+}
+--- 42
+=== T0302 fix u8 em uma soma de u32
+export function main(): void uses io.out {
+  const bytes: u8[] = [1, 2, 3];
+  let sum: u32 = 0;
+  for (const b of bytes) { sum §+= ‹b¦u32(b)›; }
+  print(sum);
+}
+--- 6
+=== T0302 fix i32 devolvido como i64
+function wide(a: i32): i64 { return §‹a¦i64(a)›; }
+export function main(): void uses io.out { print(wide(-5)); }
+--- -5
+=== T0302 fix u32 em um campo i64
+interface Mark { at: i64; }
+export function main(): void uses io.out {
+  const n: u32 = 8;
+  const mark: Mark = { at: §‹n¦i64(n)› };
+  print(mark.at);
+}
+--- 8
+=== T0302 review expressão que precisa de parênteses
+export function main(): void uses io.out {
+  const a: u16 = 300;
+  const b: u16 = 5;
+  const c: u32 = §‹a + b¦u32(a + b)›;
+  print(c);
+}
+--- 305
+=== T0302 none u64 onde se espera u32
+function small(a: u32): u32 { return a + 1; }
+export function main(): void uses io.out {
+  const n: u64 = 3;
+  print(small(§‹n¦u32(n)›));
+}
+--- 4
+=== T0302 none i32 onde se espera u64
+function big(a: u64): u64 { return a; }
+export function main(): void uses io.out {
+  const n: i32 = 3;
+  print(big(§‹n¦u64(n)›));
+}
+--- 3
+=== T0302 none número no lugar de texto
+function shout(a: string): string { return a + "!"; }
+export function main(): void uses io.out {
+  const n: u32 = 3;
+  print(shout(§‹n¦`${n}`›));
+}
+--- 3!
+=== T0302 none texto como condição
+export function main(): void uses io.out {
+  const name: string = "ana";
+  if (§‹name¦name.length > 0›) { print(name); }
+}
+--- ana
+=== T0302 none resultado de outro tipo
+interface User { name: string; }
+function first(users: readonly User[]): string { return §‹users[0]¦users[0].name›; }
+export function main(): void uses io.out { print(first([{ name: "bia" }])); }
+--- bia
+=== T0310 none método de um valor que pode ser null
+function find(list: readonly string[], start: string): string | null {
+  return list.find((x) => x.startsWith(start));
+}
+export function main(): void uses io.out {
+  const found = find(["ana", "bia"], "b");
+  print(‹§found¦(found ?? "")›.length);
+}
+--- 3
+=== T0310 none campo de uma lista ligada
+interface Item { value: u32; next: Item | null; }
+export function main(): void uses io.out {
+  const list: Item = { value: 1, next: { value: 2, next: null } };
+  print(‹§list.next.value¦list.next?.value ?? 0›);
+}
+--- 2
+=== T0310 none resultado de pop
+export function main(): void uses io.out {
+  const words: string[] = ["a", "bc"];
+  print(‹§words.pop()¦(words.pop() ?? "")›.toUpperCase());
+}
+--- BC
+=== T0310 none valor de um Map
+export function main(): void uses io.out {
+  const names = new Map<u32, string>();
+  names.set(1, "um");
+  print(‹§names.get(1)¦(names.get(1) ?? "")›.length);
+}
+--- 2
+=== T0311 review campo com uma letra errada
+interface User { name: string; }
+export function main(): void uses io.out {
+  const user: User = { name: "caio" };
+  print(user.§‹nome¦name›);
+}
+--- caio
+=== T0311 review método com duas letras trocadas
+export function main(): void uses io.out {
+  const text: string = " a ";
+  print(text.§‹tirm¦trim›());
+}
+--- a
+=== T0311 review length com uma letra a menos
+export function main(): void uses io.out {
+  const list: u32[] = [1, 2, 3];
+  print(list.§‹lenght¦length›);
+}
+--- 3
+=== T0311 review método de Map
+export function main(): void uses io.out {
+  const ages = new Map<string, u32>();
+  ages.set("ana", 30);
+  ages.§‹delet¦delete›("ana");
+  print(ages.size);
+}
+--- 0
+=== T0311 none método de outra linguagem
+export function main(): void uses io.out {
+  const list: u32[] = [1, 2];
+  list.§‹append¦push›(3);
+  print(list.length);
+}
+--- 3
+=== T0311 none campo que não existe
+interface User { name: string; }
+export function main(): void uses io.out {
+  const user: User = { name: "caio" };
+  print(user.§‹title¦name›);
+}
+--- caio
+=== T0501 fix chamada sem try em uma função que lança
+class Bad extends Error {}
+function risky(a: u32): u32 throws Bad { if (a > 5) { throw new Bad(); } return a; }
+function both(a: u32): u32 throws Bad { return §‹¦try ›risky(a) + 1; }
+export function main(): void uses io.out {
+  try { print(try both(2)); } catch (e) { switch (e.kind) { case "Bad": print("ruim"); break; } }
+}
+--- 3
+=== T0501 fix chamada sem try dentro de um bloco try
+class Bad extends Error {}
+function risky(a: u32): u32 throws Bad { if (a > 5) { throw new Bad(); } return a; }
+export function main(): void uses io.out {
+  try {
+    const first = try risky(1);
+    print(first);
+    const second = §‹¦try ›risky(9);
+    print(second);
+  } catch (e) { switch (e.kind) { case "Bad": print("ruim"); break; } }
+}
+--- 1,ruim
+=== T0501 fix função sem throws declarado
+class Bad extends Error {}
+function risky(a: u32): u32 throws Bad { if (a > 5) { throw new Bad(); } return a; }
+function twice(a: u32): u32 { const b = try risky(a); const c = §‹¦try ›risky(b); return b + c; }
+export function main(): void uses io.out {
+  try { print(try twice(2)); } catch (e) { switch (e.kind) { case "Bad": print("ruim"); break; } }
+}
+--- 4
+=== T0501 none em main, onde o erro não pode sair
+class Bad extends Error {}
+function risky(a: u32): u32 throws Bad { if (a > 5) { throw new Bad(); } return a; }
+export function main(): void uses io.out {
+  ‹print(§risky(2));¦try { print(try risky(2)); } catch (e) { switch (e.kind) { case "Bad": break; } }›
+}
+--- 2
+=== T0302 none literal que lança onde não pode
+class Bad extends Error {}
+function risky(a: u32): u32 throws Bad { if (a > 5) { throw new Bad(); } return a; }
+function safe(a: u32): u32 {
+  try { return try risky(a); } catch (e) { switch (e.kind) { case "Bad": return 0; } }
+}
+function apply(f: (a: u32) => u32): u32 { return f(2); }
+export function main(): void uses io.out { print(apply(§(a) => ‹risky¦safe›(a))); }
+--- 2
+=== T0502 fix throws que falta em uma função exportada
+//// main.ty
+import { risky } from "./lib.ty";
+export function main(): void uses io.out {
+  try { print(try risky(2)); } catch (e) { switch (e.kind) { case "Bad": print("ruim"); break; } }
+}
+//// lib.ty
+export class Bad extends Error {}
+export function risky(a: u32): u32 ‹¦throws Bad ›{ if (a > 5) { throw new §Bad(); } return a; }
+--- 2
+=== T0502 fix um erro a mais que os declarados
+class Low extends Error {}
+class High extends Error {}
+function inside(a: u32): u32 throws Low‹¦ | High› {
+  if (a < 2) { throw new Low(); }
+  if (a > 9) { throw new §High(); }
+  return a;
+}
+function small(a: u32): u32 throws High {
+  if (a > 99) { throw new High(); }
+  return a;
+}
+export function main(): void uses io.out {
+  try { print(try small(try inside(5))); } catch (e) {
+    switch (e.kind) { case "Low": print("baixo"); break; case "High": print("alto"); break; }
+  }
+}
+--- 5
+=== T0502 fix erro que vem de outra função
+class Bad extends Error {}
+class Worse extends Error {}
+function risky(a: u32): u32 throws Bad { if (a > 5) { throw new Bad(); } return a; }
+function next(a: u32): u32 throws Worse‹¦ | Bad› {
+  if (a === 0) { throw new Worse(); }
+  return try §risky(a);
+}
+function start(a: u32): u32 {
+  try { return try next(a); } catch (e) { switch (e.kind) { case "Bad": case "Worse": return 0; } }
+}
+export function main(): void uses io.out { print(start(3)); }
+--- 3
+=== T0502 none em main, que não lança
+class Bad extends Error {}
+function risky(a: u32): u32 throws Bad { if (a > 5) { throw new Bad(); } return a; }
+export function main(): void uses io.out {
+  ‹print(try §risky(2));¦try { print(try risky(2)); } catch (e) { switch (e.kind) { case "Bad": break; } }›
+}
+--- 2
+=== T0503 fix try em uma função que não lança
+function twice(a: u32): u32 { return a * 2; }
+export function main(): void uses io.out { print(§‹try ¦›twice(2)); }
+--- 4
+=== T0503 fix try em um método
+export function main(): void uses io.out {
+  const word: string = "ab";
+  const text = §‹try ¦›word.toUpperCase();
+  print(text);
+}
+--- AB
+=== T0503 fix try em return
+function one(): u32 { return 1; }
+function two(): u32 { return §‹try ¦›one() + 1; }
+export function main(): void uses io.out { print(two()); }
+--- 2
+=== T0509 fix default vazio
+type Level = "low" | "middle" | "high";
+export function main(): void uses io.out {
+  const list: Level[] = ["high", "low"];
+  for (const level of list) {
+    switch (level) {
+      case "low": print("baixo"); break;
+      case "middle": case "high": print("alto"); break;
+      ‹§default: break;¦›
+    }
+  }
+}
+--- alto,baixo
+=== T0509 fix default vazio em uma união de textos
+type Color = "red" | "blue";
+function code(color: Color): u32 {
+  let result: u32 = 0;
+  switch (color) {
+    case "red": result = 1; break;
+    case "blue": result = 2; break;
+    ‹§default: break;¦›
+  }
+  return result;
+}
+export function main(): void uses io.out { print(code("blue")); }
+--- 2
+=== T0509 fix default vazio em uma união de objetos
+type Shape = { readonly kind: "dot" } | { readonly kind: "line"; size: u32 };
+function size(shape: Shape): u32 {
+  let result: u32 = 0;
+  switch (shape.kind) {
+    case "dot": break;
+    case "line": result = shape.size; break;
+    ‹§default: {}¦›
+  }
+  return result;
+}
+export function main(): void uses io.out { print(size({ kind: "line", size: 4 })); }
+--- 4
+=== T0509 none default com código
+type Color = "red" | "blue";
+function code(color: Color): u32 {
+  switch (color) {
+    case "red": return 1;
+    case "blue": return 2;
+    ‹§default: return 3;¦›
+  }
+}
+export function main(): void uses io.out { print(code("red")); }
+--- 1
+=== T0601 fix efeito que falta em main
+export function main(): void ‹¦uses io.out ›{ §print("a"); }
+--- a
+=== T0601 fix segundo efeito
+export function main(): void uses io.out‹¦, io.err› {
+  print("a");
+  §writeError("");
+}
+--- a
+=== T0601 fix efeito que vem de outra função
+function show(a: u32): void uses io.out { print(a); }
+export function main(): void ‹¦uses io.out ›{ §show(3); }
+--- 3
+=== T0601 fix função exportada
+//// main.ty
+import { show } from "./lib.ty";
+export function main(): void uses io.out { show("x"); }
+//// lib.ty
+export function show(a: string): void ‹¦uses io.out ›{ §print(a); }
+--- x
+=== T0102 fix falta ; depois de uma atribuição
+export function main(): void uses io.out {
+  let a: u32 = 1;
+  a = a + 4‹¦;›
+  §print(a);
+}
+--- 5
+=== T0102 fix falta ; depois de um método
+export function main(): void uses io.out {
+  const list: u32[] = [];
+  list.push(4)‹¦;›
+  §list.push(5);
+  print(list.length);
+}
+--- 2
+=== T0102 fix chave a mais no fim, quando tudo antes dela já está fechado (até 001779f, sem correção)
+export function main(): void uses io.out { print("a"); }
+‹§}¦›
+--- a
+=== T0201 review tipo com uma letra errada
+interface Point { x: u32; }
+function left(p: §‹Pount¦Point›): u32 { return p.x; }
+export function main(): void uses io.out { print(left({ x: 3 })); }
+--- 3
+=== T0201 review parâmetro com uma letra errada, usado depois em outras linhas
+function area(width: u32, height: u32): u32 {
+  const base = §‹widt¦width› * 2;
+  const top = base + height;
+  return top * base;
+}
+export function main(): void uses io.out { print(area(1, 3)); }
+--- 10
+=== T0201 none nome curto demais, com um só parecido
+function add(a: u32, b: u32): u32 { return a + §‹c¦b›; }
+export function main(): void uses io.out { print(add(1, 2)); }
+--- 3
+=== T0204 fix extensão de outra linguagem não é trocada, mas as maiúsculas são
+//// main.ty
+import { ONE } from §"./lib/‹one¦One›.ty";
+import { TWO } from "./lib/two.ty";
+export function main(): void uses io.out { print(ONE + TWO); }
+//// lib/One.ty
+export const ONE: u32 = 1;
+//// lib/two.ty
+export const TWO: u32 = 2;
+--- 3
+=== T0205 review falta export em um erro
+//// main.ty
+import { §Bad, risky } from "./lib.ty";
+function safe(a: u32): u32 throws Bad { return try risky(a); }
+export function main(): void uses io.out {
+  try { print(try safe(2)); } catch (e) { switch (e.kind) { case "Bad": print("ruim"); break; } }
+}
+//// lib.ty
+‹¦export ›class Bad extends Error {}
+export function risky(a: u32): u32 throws Bad { if (a > 5) { throw new Bad(); } return a; }
+--- 2
+=== T0302 fix u32 em uma lista de u64
+export function main(): void uses io.out {
+  const n: u32 = 4;
+  const list: u64[] = [];
+  list.push(§‹n¦u64(n)›);
+  print(list[0]);
+}
+--- 4
+=== T0302 fix resultado de uma chamada
+function count(): u8 { return 200; }
+export function main(): void uses io.out {
+  let sum: u32 = 100;
+  sum = §‹count()¦u32(count())›;
+  print(sum);
+}
+--- 200
+=== T0302 none f64 onde se espera u32
+export function main(): void uses io.out {
+  const x: number = 2.5;
+  const n: u32 = §‹x¦u32(Math.floor(x))›;
+  print(n);
+}
+--- 2
+=== T0302 none campo de outro tipo em um objeto
+interface User { name: string; age: u32; }
+export function main(): void uses io.out {
+  const user: User = { name: "ana", age: §‹"30"¦30› };
+  print(user.age);
+}
+--- 30
+=== T0311 review campo de um erro
+class Invalid extends Error { readonly position: u32; }
+function parse(a: u32): u32 throws Invalid { if (a > 5) { throw new Invalid({ position: a }); } return a; }
+export function main(): void uses io.out {
+  try { print(try parse(9)); } catch (e) {
+    switch (e.kind) { case "Invalid": print(e.§‹positon¦position›); break; }
+  }
+}
+--- 9
+=== T0311 review método de vetor
+export function main(): void uses io.out {
+  const list: u32[] = [1, 2, 3];
+  const big = list.§‹filtre¦filter›((x) => x > 1);
+  print(big.length);
+}
+--- 2
+=== T0311 none dois campos parecidos
+interface Pair { left1: u32; left2: u32; }
+export function main(): void uses io.out {
+  const pair: Pair = { left1: 1, left2: 2 };
+  print(pair.§‹left¦left1›);
+}
+--- 1
+=== T0501 fix dentro de um laço
+class Bad extends Error {}
+function risky(a: u32): u32 throws Bad { if (a > 5) { throw new Bad(); } return a; }
+function sum(list: readonly u32[]): u32 throws Bad {
+  let total: u32 = 0;
+  for (const a of list) { total += §‹¦try ›risky(a); }
+  return total;
+}
+export function main(): void uses io.out {
+  try { print(try sum([1, 2])); } catch (e) { switch (e.kind) { case "Bad": print("ruim"); break; } }
+}
+--- 3
+=== T0501 fix erro predefinido
+export function main(): void uses io.in, io.out {
+  try { print((§‹¦try ›readAll()).length); } catch (e) { switch (e.kind) { case "ReadFailed": print("falhou"); break; } }
+}
+--- 0
+=== T0501 none em main, dentro de um if
+class Bad extends Error {}
+function check(a: u32): void throws Bad { if (a > 5) { throw new Bad(); } }
+export function main(): void uses io.out {
+  const a: u32 = 1;
+  if (a > 0) { ‹§check(a);¦try { try check(a); } catch (e) { switch (e.kind) { case "Bad": break; } }› }
+  print(a);
+}
+--- 1
+=== T0502 fix erro com campos
+class Invalid extends Error { readonly at: u32; }
+class Empty extends Error {}
+function read(a: u32): u32 throws Empty‹¦ | Invalid› {
+  if (a === 0) { throw new Empty(); }
+  if (a > 5) { throw new §Invalid({ at: a }); }
+  return a;
+}
+function small(a: u32): u32 throws Invalid {
+  if (a > 99) { throw new Invalid({ at: a }); }
+  return a;
+}
+function start(a: u32): u32 {
+  try { return try small(try read(a)); } catch (e) { switch (e.kind) { case "Invalid": case "Empty": return 0; } }
+}
+export function main(): void uses io.out { print(start(3)); }
+--- 3
+=== T0503 fix try em uma chamada dentro de um bloco try
+class Bad extends Error {}
+function risky(a: u32): u32 throws Bad { if (a > 5) { throw new Bad(); } return a; }
+function twice(a: u32): u32 { return a * 2; }
+export function main(): void uses io.out {
+  try { print(try risky(1)); print(§‹try ¦›twice(2)); } catch (e) { switch (e.kind) { case "Bad": break; } }
+}
+--- 1,4
+=== T0601 fix terceiro efeito
+function read(): string throws ReadFailed uses io.in, io.err‹¦, io.out› { §print("lendo"); writeError(""); return try readAll(); }
+export function main(): void uses io.in, io.out, io.err {
+  try { print((try read()).length); } catch (e) { switch (e.kind) { case "ReadFailed": break; } }
+}
+--- lendo,0
+=== T0203 none atribuir a uma const
+export function main(): void uses io.out {
+  ‹const¦let› a: u32 = 1;
+  §a = 2;
+  print(a);
+}
+--- 2
+=== T0203 none alterar um vetor só de leitura
+function add(list: ‹readonly ¦›u32[]): u32 { return list.length === 0 ? 0 : list[0]; }
+export function main(): void uses io.out { const a: readonly u32[] = [1]; ‹§a.push(2); ¦›print(add([1])); }
+--- 1
+=== T0417 fix falta ref na chamada
+function add(ref list: u32[]): void { list.push(1); }
+export function main(): void uses io.out {
+  const list: u32[] = [];
+  add(§‹¦ref ›list);
+  print(list.length);
+}
+--- 1
+=== T0418 fix ref a mais na chamada
+function first(list: readonly u32[]): u32 { return list[0]; }
+export function main(): void uses io.out {
+  const list: u32[] = [4];
+  print(first(§‹ref ¦›list));
+}
+--- 4
+=== T0306 none falta o return do fim
+function §sign(a: i32): i32 {
+  if (a < 0) { return -1; }
+  if (a > 0) { return 1; }
+‹¦  return 0;
+›}
+export function main(): void uses io.out { print(sign(-3)); }
+--- -1
+=== T0316 none falta um caso
+type Color = "red" | "blue";
+function code(color: Color): u32 {
+  §switch (color) { case "red": return 1; ‹¦case "blue": return 2; ›}
+}
+export function main(): void uses io.out { print(code("red")); }
+--- 1
+=== T0312 none falta um campo
+interface User { name: string; age: u32; }
+export function main(): void uses io.out {
+  const user: User = §{ name: "ana"‹¦, age: 3› };
+  print(user.name);
+}
+--- ana
+=== T0305 none argumento a mais
+function one(a: u32): u32 { return a; }
+export function main(): void uses io.out { print(§one(1‹, 2¦›)); }
+--- 1
+=== T0302 fix índice de outro tamanho
+function at(list: readonly u32[], place: usize): u32 { return list[place]; }
+export function main(): void uses io.out {
+  const place: u8 = 1;
+  print(at([5, 6], §‹place¦usize(place)›));
+}
+--- 6
+=== T0102 fix falta ; antes de um comentário
+export function main(): void uses io.out {
+  const a: string = "x"‹¦;› // o nome
+  §print(a);
+}
+--- x

@@ -113,7 +113,7 @@ function interfaceType(ref m: Compiler): u64 throws Limit {
 
 // After the parser: every interface must exist. Places the fields, references first, and checks
 // the unions, of the types that are new since the last time.
-function placeFields(ref m: Compiler): void throws Rejected | Limit {
+function placeFields(ref m: Compiler): void throws Limit {
   const first: u64 = m.placed + 1;
   const last: u64 = u64(m.types.length) - 1;
   for (let i: u64 = first; i <= last; i++) {
@@ -122,7 +122,13 @@ function placeFields(ref m: Compiler): void throws Rejected | Limit {
       if (!record.declared) {
         const at: u64 = record.at;
         const name: u64 = record.name;
-        try reject(ref m, 201, at, "%1n is not declared", name, 0, 0);
+        if (record.template === 0 && !isSuspect(m, name, fileOf(at))) {
+          suspectUnknown(ref m, name, fileOf(at));
+          suggest(ref m, tokenAt(m, at), typesHere(m, fileOf(at)));
+          describe(ref m, 201, at, "%1n is not declared", name, 0, 0);
+          keepRejection(ref m);
+        }
+        breakType(ref m, ref record);
       }
       placeRecord(ref m, ref record);
     }
@@ -131,13 +137,38 @@ function placeFields(ref m: Compiler): void throws Rejected | Limit {
     const record = m.types[i];
     const kind: u64 = record.kind;
     if (kind === TR_UNION && record.limit !== LIMITED_ERROR) {
-      try checkUnion(ref m, i * TY_MANAGED);
+      try placeUnion(ref m, i * TY_MANAGED);
     }
     if ((kind === TR_UNION || kind === TR_LITERALS) && record.count > m.mostCases) {
       m.mostCases = record.count;
     }
   }
   m.placed = last;
+}
+
+// Checks a union, whose cases mean nothing after an error.
+function placeUnion(ref m: Compiler, type: u64): void throws Limit {
+  const record = typeRecord(m, type);
+  for (let entry: Case | null = record.cases; entry !== null && !record.broken; entry = entry.next) {
+    record.broken = entry.type === 0 || typeRecord(m, entry.type).broken;
+  }
+  const generic = record.template === 0 ? record : typeRecord(m, record.template);
+  if (record.broken || generic.broken) {
+    record.broken = true;
+    return;
+  }
+  try {
+    try checkUnion(ref m, type);
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        keepRejection(ref m);
+        breakType(ref m, ref record);
+        break;
+      case "Limit":
+        throw e;
+    }
+  }
 }
 
 function placeRecord(ref m: Compiler, ref record: TypeRecord): void {
@@ -476,7 +507,7 @@ function functionType(ref m: Compiler, ref f: Func): u64 throws Rejected | Limit
   const type: u64 = try typeOfFunction(ref m, f);
   f.type = type;
   if (m.complete !== 0) {
-    try checkSignature(ref m, ref f);
+    checkSignature(ref m, ref f);
   }
   return type;
 }
@@ -569,7 +600,7 @@ function instanceOf(ref m: Compiler, generic: u64, list: TypeList | null, at: u6
 }
 
 // Gives fields or cases to the types made from generic ones, once everything was read.
-function completeTypes(ref m: Compiler): void throws Rejected | Limit {
+function completeTypes(ref m: Compiler): void throws Limit {
   if (m.complete !== 1) {
     return;
   }
@@ -581,10 +612,31 @@ function completeTypes(ref m: Compiler): void throws Rejected | Limit {
       const type: u64 = m.waiting;
       const record = typeRecord(m, type);
       m.waiting = record.waits;
-      try completeType(ref m, ref record);
+      try {
+        try completeType(ref m, ref record);
+      } catch (e) {
+        switch (e.kind) {
+          case "Rejected":
+            keepRejection(ref m);
+            breakType(ref m, ref record);
+            break;
+          case "Limit":
+            throw e;
+        }
+      }
     }
     try placeFields(ref m);
-    try compareLimits(ref m); // which may need other types
+    try {
+      try compareLimits(ref m); // which may need other types
+    } catch (e) {
+      switch (e.kind) {
+        case "Rejected":
+          keepRejection(ref m);
+          break;
+        case "Limit":
+          throw e;
+      }
+    }
   }
   m.complete = 1;
 }
@@ -594,7 +646,8 @@ function completeType(ref m: Compiler, ref record: TypeRecord): void throws Reje
   const at: u64 = record.at;
   const parameters = generic.parameters;
   const list = record.arguments;
-  if (!generic.declared) {
+  if (!generic.declared || generic.broken) {
+    record.broken = m.complete !== 0 && generic.broken;
     return; // placeFields rejects it
   }
   record.declared = true;
@@ -773,13 +826,19 @@ function limitType(ref m: Compiler, limited: u64, type: u64, at: u64): void thro
   added.type = type;
   added.at = at;
   m.limits = added;
-  if (m.complete === 1) {
-    try compareLimits(ref m);
+  if (m.complete === 1 && try compareLimits(ref m)) {
+    try dismiss(ref m);
   }
 }
 
-function compareLimits(ref m: Compiler): void throws Rejected | Limit {
-  let first: LimitCheck | null = null; // the first of the program is the last of the list
+// The name of the type was not declared, which placeFields has not told yet.
+function isUnknown(m: Compiler, type: u64): boolean {
+  return !isLinear(type) && isManaged(type) && typeRecord(m, type).kind === TR_INTERFACE && !typeRecord(m, type).declared;
+}
+
+// True if some type does not meet its limit, which is told.
+function compareLimits(ref m: Compiler): boolean throws Rejected | Limit {
+  let found: boolean = false;
   while (m.limits !== null) {
     const entry = m.limits!;
     m.limits = entry.next;
@@ -790,13 +849,20 @@ function compareLimits(ref m: Compiler): void throws Rejected | Limit {
       const at: u64 = entry.at;
       entry.parameter = try limitWith(ref m, record, all, list, at);
     }
-    if (!meets(m, entry.type, entry.parameter!)) {
-      first = entry;
+    if (!isBroken(m, entry.type) && !isUnknown(m, entry.type) && !meets(m, entry.type, entry.parameter!)) {
+      found = true;
+      try {
+        try rejectLimit(ref m, entry);
+      } catch (e) {
+        switch (e.kind) {
+          case "Rejected":
+            keepRejection(ref m);
+            break;
+        }
+      }
     }
   }
-  if (first !== null) {
-    try rejectLimit(ref m, first);
-  }
+  return found;
 }
 
 function rejectLimit(ref m: Compiler, entry: LimitCheck): void throws Rejected {

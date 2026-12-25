@@ -239,7 +239,7 @@ defect D0001 index_out_of_bounds at primes.ty:12:5
 
 A posição é a do operador, do `[` ou do nome da conversão. O compilador pode recusar um defeito que ocorreria sempre, mas não é obrigado.
 
-O estouro de pilha encerra o processo pela página de guarda do sistema. Isso nunca parece sucesso, mas o código de saída não é definido, e a memória nunca é corrompida; por isso, uma função com quadro maior que uma página precisa tocar cada página ao entrar.
+O estouro de pilha encerra o processo pela página de guarda do sistema. Desde Types-3, ele é o defeito [`D0007`](types-3.md#11-estouro-de-pilha). Isso nunca parece sucesso, mas o código de saída não é definido, e a memória nunca é corrompida; por isso, uma função com quadro maior que uma página precisa tocar cada página ao entrar.
 
 ## 6. Funções `raw x64`
 

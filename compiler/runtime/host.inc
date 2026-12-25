@@ -12,7 +12,7 @@ host:
         ENTRY   run_program
         ENTRY   send_output
         align   8, db 0xcc
-%if ($ - host) != HOST_ENTRIES*8
+%if ($ - host) != HOST_ENTRIES*ENTRY_SIZE
   %error "host entry table does not match layout.inc"
 %endif
 
@@ -719,6 +719,8 @@ types_image:
         cmp     [rsi+C_FILE], r15
         jae     .bad
         cmp     [rsi+C_POWERS], r15
+        jae     .bad
+        cmp     [rsi+C_FRAMES], r15
         jae     .bad
         mov     rax, [rsi+C_MOVING]     ; the list of addresses to correct, and each of them, must be
         test    rax, rax                ; whole and in the constants of the program

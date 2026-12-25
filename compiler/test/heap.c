@@ -25,7 +25,7 @@
 typedef uint64_t u64;
 
 enum { THREADS = 4, SLOTS = 64, DATA_SIZE = 0x20000, STACK = 1 << 20 };
-// heap.ts lê de layout.inc PLAN_MANAGED, CONST_SIZE, TLS_FIELD, IAT e TLS_IMPORT.
+// heap.ts lê de layout.inc ENTRY_SIZE, PLAN_MANAGED, CONST_SIZE, TLS_FIELD, IAT e TLS_IMPORT.
 enum { D_TLS = CONST_SIZE + TLS_FIELD };
 enum { HEAP_START, NEW_OBJECT, NEW_ARRAY, ARRAY_GROW, HEAP_NEW = 14, TEXT_NEW = 17 };
 enum { HP_COUNT = 144 / 8, HP_STRESS = 128 / 8, HP_CAREFUL = 120 / 8, HP_LIVE = 64 / 8 };
@@ -68,7 +68,7 @@ static void fail(const char *what) { say("FALHOU: "); say(what); say("\n"); leav
 // ---------------------------------------------------------------- chamadas ao runtime
 // Argumentos em rax, rcx e rdx. O resultado vem em rax.
 static u64 enter(int entry, u64 a, u64 c, u64 d) {
-  void *target = entries + entry * 8;
+  void *target = entries + entry * ENTRY_SIZE;
   __asm__ volatile("call *%3" : "+a"(a), "+c"(c), "+d"(d) : "r"(target)
     : "r8", "r9", "r10", "r11", "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "memory", "cc");
   return a;

@@ -1,0 +1,195 @@
+; Stack overflow: the defect D0007, at the name of the function that did not fit in the stack.
+;
+; Functions of the program have frames of a fixed size, which the compiler lists at C_FRAMES:
+;       q: how many; for each one, in the order of the code, d: address, d: size of its frame,
+;       plus 1 if it is part of the library, q: its place in the source (FRAME_SIZE bytes); and
+;       d: the end of the code.
+; With that, the way back from any point of them to who called is exact. In the runtime, or in a
+; function of the system that it called, what counts is D_CALLER.
+
+%define FRAME_SIZE  16
+
+%if WINDOWS
+
+; What Windows calls at any exception: rcx = the exception and the registers.
+on_exception:
+        mov     rax, [rcx]
+        cmp     dword [rax], 0xc00000fd ; only for the guard page of the stack
+        jne     .other
+        push    rbx
+        sub     rsp, 32
+        cmp     qword [D(D_FAULTED)], 0 ; the system looks for who handles the other access, and it
+        jne     .end                    ; can be that which ends the stack
+        mov     rcx, [rcx+8]
+        mov     rax, [rcx+0xf8]
+        mov     rdx, [rcx+0x98]
+        mov     rcx, [rcx+0x80]
+        call    overflowed
+.end:   mov     rcx, -1                 ; not in the program: ends with the code of the exception.
+        mov     edx, 0xc00000fd         ; What the system does without this needs more stack
+        SYSTEM  Terminate               ; than there is left, and the code can be lost
+        ud2
+.other: cmp     dword [rax], 0xc0000005
+        jne     .next
+        mov     qword [D(D_FAULTED)], 1
+.next:  xor     eax, eax                ; go on searching
+        ret
+
+%else
+
+; watch_stack: SIGSEGV comes to on_fault, in a stack of its own.
+watch_stack:
+        push    rsi
+        push    rdi
+        sub     rsp, 32
+        lea     rax, [D(D_ALERT)]
+        mov     [rsp], rax              ; stack_t
+        mov     qword [rsp+8], 0
+        mov     qword [rsp+16], DATA_SIZE - D_ALERT
+        mov     rdi, rsp
+        xor     esi, esi
+        mov     eax, 131                ; sigaltstack
+        syscall
+        lea     rax, [on_fault]
+        mov     [rsp], rax              ; struct sigaction
+        mov     eax, 0x8c000004         ; SA_SIGINFO, SA_RESTORER, SA_ONSTACK and SA_RESETHAND
+        mov     [rsp+8], rax
+        lea     rax, [.restore]
+        mov     [rsp+16], rax
+        mov     qword [rsp+24], 0
+        mov     edi, 11
+        mov     rsi, rsp
+        xor     edx, edx
+        mov     r10d, 8
+        mov     eax, 13                 ; rt_sigaction
+        syscall
+        add     rsp, 32
+        pop     rdi
+        pop     rsi
+        ret
+.restore:
+        mov     eax, 15                 ; rt_sigreturn
+        syscall
+
+; What the system calls: rsi = the signal, rdx = the registers. An address with nothing next to
+; rsp is the end of the stack. Anything else is not a defect of the program: it returns, the same
+; happens again, and this time the signal ends the process. One that came from a process does not
+; happen again by itself, so it is sent again.
+on_fault:
+        cmp     dword [rsi+8], 0        ; SI_USER, SI_QUEUE, SI_TKILL
+        jle     .sent
+        cmp     dword [rsi+8], 1        ; SEGV_MAPERR
+        jne     .r
+        mov     rax, [rsi+16]
+        mov     rcx, [rdx+160]          ; rsp
+        sub     rax, rcx
+        add     rax, 128
+        cmp     rax, 0x10000
+        jae     .r
+        mov     rax, [rdx+168]          ; rip
+        mov     r8, rcx
+        mov     rcx, [rdx+152]
+        mov     rdx, r8
+        call    overflowed
+.r:     ret
+.sent:  mov     eax, 39                 ; getpid
+        syscall
+        mov     edi, eax
+        mov     eax, 186                ; gettid
+        syscall
+        mov     esi, eax
+        mov     edx, 11
+        mov     eax, 234                ; tgkill: waits for the end of this
+        syscall
+        ret
+
+%endif
+
+; overflowed: rax = rip, rdx = rsp and rcx = rcx when the stack ended. Returns only if it cannot
+; say where, and then may have changed any register.
+overflowed:
+        cld
+        cmp     qword [C(C_FRAMES)], 0
+        je      .r
+        mov     r12, rax
+        mov     r13, rdx
+        mov     r14, rcx
+        call    frame_of
+        jnz     .inside
+        mov     r13, [D(D_CALLER)]
+        test    r13, r13
+        jz      .r
+        jmp     .back
+
+.inside:
+        mov     rax, r14                ; a call had no place for the return address: the one
+        cmp     word [r12], 0xd1ff      ; that does not fit is the function called. This is call
+        je      .called                 ; rcx, of a function value
+        cmp     byte [r12], 0xe8
+        jne     .probe
+        movsxd  rax, dword [r12+1]
+        lea     rax, [r12+rax+5]
+.called:
+        mov     r15, rdi
+        call    frame_of
+        jz      .caller
+        test    byte [rdi+4], 1
+        jz      .found
+.caller:
+        mov     rdi, r15
+        jmp     .who
+.probe: cmp     dword [r12], 0x00240c83 ; or dword [rsp], 0: the start of a function, which takes
+        jne     .who                    ; its large frame one page at a time. Ecx says how many
+        mov     eax, [rdi+4]            ; are left, counting this one
+        shr     eax, 12
+        jz      .who
+        inc     eax
+        sub     eax, r14d
+        shl     rax, 12
+        add     r13, rax
+        mov     eax, [rdi+4]
+        and     eax, -2
+        sub     r13, rax
+
+.who:   test    byte [rdi+4], 1
+        jz      .found
+        mov     eax, [rdi+4]
+        dec     eax
+        add     r13, rax
+.back:  mov     rax, [r13]              ; r13 = place of a return address
+        add     r13, 8
+        dec     rax                     ; in the call, which may be the last thing in a function
+        call    frame_of
+        jnz     .who
+.r:     ret
+
+.found: mov     rdx, [rdi+8]
+        mov     rax, rdx
+        shr     rax, 46
+        shl     eax, 8
+        or      eax, DEF_STACK
+        mov     ecx, edx
+        and     ecx, 0x7fffff
+        shr     rdx, 23
+        and     edx, 0x7fffff
+        jmp     defect
+
+; frame_of: rdi = the function of the program with the address rax, in the list of C_FRAMES, or
+; the zero flag set if there is none.
+frame_of:
+        lea     rsi, [blob]
+        sub     rax, rsi
+        add     rsi, [C(C_FRAMES)]
+        mov     rcx, [rsi]
+        add     rsi, 8
+        xor     edi, edi
+.next:  mov     edx, [rsi]
+        cmp     rax, rdx
+        jb      .end
+        mov     rdi, rsi
+        add     rsi, FRAME_SIZE
+        dec     rcx
+        jns     .next
+        xor     edi, edi                ; after the end of the code
+.end:   test    rdi, rdi
+        ret

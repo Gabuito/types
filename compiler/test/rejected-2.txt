@@ -243,25 +243,25 @@ function g(): void { while (true) { const f = () => { §break; }; } }
 === T0308 continue dentro do literal
 function g(): void { while (true) { const f = () => { §continue; }; } }
 --- there is no loop around this `continue`
-=== T0501 sem try dentro do literal
+=== T0501 sem try dentro do literal, com correção
 function fail(): void { throw new WriteFailed(); }
 function g(): void { const f = () => { §fail(); }; }
 --- `fail` can throw `WriteFailed`, so the call needs `try`
-=== T0501 chamada de valor que lança
+=== T0501 chamada de valor que lança, com correção
 function g(f: () => void throws WriteFailed): void { §f(); }
 --- `f` can throw `WriteFailed`, so the call needs `try`
-=== T0501 erro deduzido de uma função guardada
+=== T0501 erro deduzido de uma função guardada, com correção
 function fail(): void { throw new WriteFailed(); }
 function g(): void { const f = fail; §f(); }
 --- `f` can throw `WriteFailed`, so the call needs `try`
-=== T0503 try em chamada de valor que não lança
+=== T0503 try em chamada de valor que não lança, com correção
 function g(f: () => void): void { §try f(); }
 --- `f` does not throw, so it needs no `try`
 === T0505 erro só do literal não chega ao catch
 function fail(): void { throw new WriteFailed(); }
 function g(): void { try { const f = () => { try fail(); }; } catch (e) { switch (e.kind) { case §"WriteFailed": return; } } }
 --- nothing in this `try` throws `WriteFailed`
-=== T0601 efeito de um valor de função
+=== T0601 efeito de um valor de função, com correção
 function g(f: () => void uses io.out): void uses io.in { §f(); }
 --- `f` uses `io.out`, which `g` does not declare
 === ok criar o literal não tem efeito
@@ -616,7 +616,7 @@ function f<E extends Error>(g: () => void throws E): void {
   try { try §g(); } catch (e) { switch (e.kind) { } }
 }
 --- `g` can throw errors that only the caller knows, so it cannot be inside a `try` block
-=== T0501 throws E sem try
+=== T0501 throws E sem try, com correção
 function f<E extends Error>(g: () => void throws E): void throws E { §g(); }
 --- `g` can throw errors that only the caller knows, so the call needs `try`
 === T0502 throws E não declarado
@@ -624,7 +624,7 @@ class Bad extends Error {}
 function f<E extends Error>(g: () => void throws E): void throws Bad { throw new Bad(); }
 function h<E extends Error>(g: () => void throws E): void throws Bad { try §g(); }
 --- `g` can throw errors that only the caller knows, which `h` does not declare
-=== T0503 try sem erros a repassar
+=== T0503 try sem erros a repassar, com correção
 function twice<E extends Error>(g: () => void throws E): void throws E { try g(); }
 export function main(): void { §try twice(() => { }); }
 --- `twice` does not throw, so it needs no `try`
@@ -641,10 +641,10 @@ function bad(): void throws Bad | Worse { throw new Bad(); }
 function twice<E extends Error>(g: () => void throws E): void throws E { try g(); }
 export function main(): void { try { try twice(bad); } catch (e) { §switch (e.kind) { case "Bad": break; } } }
 --- this `switch` needs a `case` for `Worse`
-=== T0501 map com função que lança
+=== T0501 map com função que lança, com correção
 function f(paths: string[]): void uses fs.read { const texts = paths.§map(readText); }
 --- `map` can throw `ReadFailed`, so the call needs `try`
-=== T0503 map que não lança
+=== T0503 map que não lança, com correção
 function f(paths: string[]): void { const texts = §try paths.map((x) => x); }
 --- `map` does not throw, so it needs no `try`
 === T0302 print como função
@@ -1002,11 +1002,11 @@ function f(): void throws Bad { throw §Bad; }
 class Bad extends Error { }
 function f(x: u32): void throws Bad { try { throw new Bad(); } catch (e) { switch (e.kind) { case "Bad": throw §x; } } }
 --- only the error that a `catch` received can be thrown again, and `x` is not that
-=== T0502 throw e não declarado
+=== T0502 throw e não declarado, com correção
 class Bad extends Error { }
 export function f(): void { try { throw new Bad(); } catch (e) { switch (e.kind) { case "Bad": throw §e; } } }
 --- this throws `Bad`, which `f` does not declare
-=== T0502 throw e lança só os erros possíveis ali
+=== T0502 throw e lança só os erros possíveis ali, com correção
 class Bad extends Error { }
 class Worse extends Error { }
 function g(): void throws Bad | Worse { }
@@ -1017,7 +1017,7 @@ class Bad extends Error { }
 class Worse extends Error { }
 function g(): void throws Bad | Worse { }
 export function f(): void throws Bad { try { try g(); } catch (e) { switch (e.kind) { case "Bad": case "Worse": if (e.kind === "Bad") { throw e; } break; } } }
-=== T0501 throw e de um literal
+=== T0501 throw e de um literal, com correção
 class Bad extends Error { readonly n: u32; }
 export function f(): void throws Bad { try { throw new Bad({ n: 1 }); } catch (e) { switch (e.kind) { case "Bad": const g = () => { throw e; }; §g(); break; } } }
 --- `g` can throw `Bad`, so the call needs `try`
@@ -1094,7 +1094,7 @@ function g(): void { const f = (n: u32): u32 => §f(n); }
 === T0302 14: print como valor
 function f(names: string[]): void { names.forEach(§print); }
 --- `print` is not a function that can be kept as a value: write `(x) => print(x)`
-=== T0501 14: map de uma função que lança, sem try
+=== T0501 14: map de uma função que lança, sem try, com correção
 function f(paths: string[]): void { const texts = paths.§map(readText); }
 --- `map` can throw `ReadFailed`, so the call needs `try`
 === T0302 14: literal que lança onde se espera quem não lança
@@ -1219,7 +1219,7 @@ function f(s: u8[]): void { const l = try §checked(s.map((x) => try checked(x +
 function f(s: u8[], y: u8): u8 { try { return try checked(y + try s.reduce((t, x) => try checked(t + x), u8(0))); } catch (e) { switch (e.kind) { case "Overflow": return 0; } } }
 === ok checked dentro do literal
 function f(s: u8[]): u8[] { try { return try s.map((x) => try checked(x + 1)); } catch (e) { switch (e.kind) { case "Overflow": return []; } } }
-=== T0501 checked com contas nos argumentos de um valor de função
+=== T0501 checked com contas nos argumentos de um valor de função, com correção
 function f(g: (x: u8) => u8, n: u8): u8 { return §checked(g(n + 1)); }
 --- `checked` can throw `Overflow`, so it needs `try`
 === T0302 função como valor: resto
@@ -1448,7 +1448,7 @@ export function main(): void uses io.out {
 const g = lazy(lazy(fail)); print(§g().name);
 }
 --- `g` can throw `Fail`, so the call needs `try`
-=== T0601 efeito que passa por um literal
+=== T0601 efeito que passa por um literal, com correção e depois T0601
 interface Item { readonly name: string; }
 function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
 function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E uses F { return () => try f(); }
@@ -1658,7 +1658,7 @@ export function main(): void uses io.out {
 print(§n1(ok, fail).name);
 }
 --- `n1` can throw `Fail`, so the call needs `try`
-=== T0502 erro que se soma ao do parâmetro de tipo
+=== T0502 erro que se soma ao do parâmetro de tipo, com correção e depois T0501 6:7 sem correção
 class Boom extends Error {}
 interface Item { readonly name: string; }
 function ok(): Item { return { name: "ok" }; }
@@ -1667,7 +1667,15 @@ export function main(): void uses io.out {
 print(run(ok).name);
 }
 --- `f` can throw `Boom`, which `run` does not declare
-=== T0501 chamar a função que outra devolveu, sem try
+=== T0502 erro que se soma ao do parâmetro de tipo, em quem pode declarar, com correção e depois T0501
+class Boom extends Error {}
+interface Item { readonly name: string; }
+function ok(): Item { return { name: "ok" }; }
+function run<E extends Error>(f: () => Item throws E | Boom): Item throws E { return try §f(); }
+function go(): string { return run(ok).name; }
+export function main(): void { }
+--- `f` can throw `Boom`, which `run` does not declare
+=== T0501 chamar a função que outra devolveu, sem try, com correção
 interface Item { readonly name: string; }
 function ok(): Item { return { name: "ok" }; }
 function lazy<E extends Error, F extends Effect>(f: () => Item throws E uses F): () => Item throws E uses F { return () => try f(); }
@@ -1771,7 +1779,7 @@ export function main(): void uses io.out {
 const m = () => loud; print(pure(§m));
 }
 --- found `() => Item uses io.out`, expected `() => Item`
-=== T0601 efeito que passa por uma interface
+=== T0601 efeito que passa por uma interface, com correção e depois T0601
 interface Item { readonly name: string; }
 interface Box<T> { readonly f: T; }
 function loud(): Item uses io.out { print("loud"); return { name: "loud" }; }
@@ -1809,7 +1817,7 @@ export function main(): void uses io.out {
 print(§b(fail).name);
 }
 --- `b` can throw `Fail`, so the call needs `try`
-=== T0501 erros da genérica de dentro, que a de fora não declara
+=== T0501 erros da genérica de dentro, que a de fora não declara, com correção e depois T0501 7:7 sem correção
 class Fail extends Error {}
 interface Item { readonly name: string; }
 function fail(): Item { throw new Fail(); }
@@ -1818,6 +1826,15 @@ function b<E extends Error>(f: () => Item throws E): Item { return §a(f, (g) =>
 export function main(): void uses io.out {
 print(b(fail).name);
 }
+--- `a` can throw errors that only the caller knows, so the call needs `try`
+=== T0501 erros da genérica de dentro, que a de fora não declara, em quem pode declarar, com correção e depois T0501
+class Fail extends Error {}
+interface Item { readonly name: string; }
+function fail(): Item { throw new Fail(); }
+function a<T, E extends Error>(x: T, f: (x: T) => Item throws E): Item throws E { return try f(x); }
+function b<E extends Error>(f: () => Item throws E): Item { return §a(f, (g) => try g()); }
+function go(): string { return b(fail).name; }
+export function main(): void { }
 --- `a` can throw errors that only the caller knows, so the call needs `try`
 === T0302 vetor em um campo com função que faz mais
 class Fail extends Error {}
@@ -1872,7 +1889,7 @@ export function main(): void uses io.out {
   print(b.name);
 }
 --- `run` can throw errors that only the caller knows, which `bad` does not declare
-=== T0501 função devolvida por uma que também lança
+=== T0501 função devolvida por uma que também lança, com correção e depois T0504 21:5 sem correção
 class Boom extends Error {}
 class Fail extends Error {}
 interface Box { name: string; }
@@ -1900,7 +1917,30 @@ export function main(): void uses io.out {
   }
 }
 --- `g` can throw `Fail`, so the call needs `try`
-=== T0502 erros de uma função guardada em interface
+=== T0501 função devolvida por uma que também lança, em quem pode declarar, com correção
+class Boom extends Error {}
+class Fail extends Error {}
+interface Box { name: string; }
+
+function fail(): Box {
+  throw new Fail();
+}
+
+function embrulha<E extends Error, F extends Effect>(
+  f: () => Box throws E uses F
+): (() => Box throws E uses F) throws Boom {
+  return f;
+}
+
+function go(): string {
+  const g = try embrulha(fail);
+  const b = §g();
+  return b.name;
+}
+
+export function main(): void { }
+--- `g` can throw `Fail`, so the call needs `try`
+=== T0502 erros de uma função guardada em interface, com correção e depois T0501 23:16 sem correção
 class Fail extends Error {}
 interface Box<T> { readonly f: T; }
 interface Item { readonly name: string; }
@@ -1926,6 +1966,35 @@ export function main(): void uses io.out {
   const item = callIt();
   print(item.name);
 }
+--- `helper` can throw `Fail`, which `callIt` does not declare
+=== T0502 erros de uma função guardada em interface, em quem pode declarar, com correção e depois T0501
+class Fail extends Error {}
+interface Box<T> { readonly f: T; }
+interface Item { readonly name: string; }
+
+function fail(): Item {
+  throw new Fail();
+}
+
+function embrulha<E extends Error>(f: () => Item throws E): Box<() => Item throws E> {
+  return { f };
+}
+
+function helper(): Item {
+  const b = embrulha(fail);
+  return try b.f();
+}
+
+function callIt<E extends Error>(): Item throws E {
+  return try §helper();
+}
+
+function go(): string {
+  const item = callIt();
+  return item.name;
+}
+
+export function main(): void { }
 --- `helper` can throw `Fail`, which `callIt` does not declare
 === T0203 valor só de leitura que passa por set e get, com correção
 interface Person {
@@ -2547,6 +2616,27 @@ function g(l: A<() => Item>, flag: boolean): void {
 }
 --- `k` comes from a parameter without `ref`, so it can only be read
 --- 10:19 `l` is stored here
+=== T0305 compare sem argumento
+function f(): void { const v = §compare(); }
+--- `compare` takes 2 arguments, found 0
+=== T0501 campo do que a chamada devolve, com correção
+class Low extends Error {}
+interface Item { readonly name: string; }
+function item(a: u32): Item throws Low { if (a > 2) { throw new Low(); } return { name: "n" }; }
+function go(): string throws Low { return §item(1).name; }
+--- `item` can throw `Low`, so the call needs `try`
+=== T0501 método do que outra chamada com try devolve, com correção
+class Low extends Error {}
+interface Item { readonly name: string; readonly f: (a: u32) => u32 throws Low; }
+function num(a: u32): u32 throws Low { if (a > 2) { throw new Low(); } return a; }
+function item(a: u32): Item throws Low { if (a > 2) { throw new Low(); } return { name: "n", f: num }; }
+function go(): u32 throws Low { return (try item(1)).§f(1); }
+--- `f` can throw `Low`, so the call needs `try`
+=== T0501 função em um elemento de vetor, com correção
+class Low extends Error {}
+function num(a: u32): u32 throws Low { if (a > 2) { throw new Low(); } return a; }
+function go(list: ((a: u32) => u32 throws Low)[]): u32 throws Low { return §list[0](1); }
+--- `list` can throw `Low`, so the call needs `try`
 === ok os tipos que a chamada genérica diz
 interface Full<T> { readonly tag: "full"; value: T; }
 interface Pair<A> { readonly tag: "pair"; both: A[]; }

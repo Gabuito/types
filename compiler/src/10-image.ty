@@ -21,6 +21,7 @@ const C_HEAP: u64 = 0x828;
 const C_IMPORTS: u64 = 0x830;
 const C_POWERS: u64 = 0x838;
 const C_MOVING: u64 = 0x840;
+const C_FRAMES: u64 = 0x848;
 
 // What the runtime says of itself, in the place of the imports.
 const PLAN_TEXT: u64 = 0;
@@ -55,10 +56,10 @@ const PE_DIRECTORIES: u64 = 0x108;
 const PE_SECTIONS: u64 = 0x188;
 const PE_SUM: u64 = 0xd8;
 const FILE_ALIGN: u64 = 0x200;
-const IMPORTS: u64 = 41;
-const KERNEL_IMPORTS: u64 = 40; // the first ones are from kernel32.dll, and the last from bcrypt.dll
+const IMPORTS: u64 = 42;
+const KERNEL_IMPORTS: u64 = 41; // the first ones are from kernel32.dll, and the last from bcrypt.dll
 // In the order of layout.inc.
-const IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess CreateFileMappingW MapViewOfFile UnmapViewOfFile GetModuleFileNameW GetStartupInfoW VirtualProtect InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue GetFinalPathNameByHandleW FindFirstFileW FindNextFileW FindClose GetFileInformationByHandle BCryptGenRandom ";
+const IMPORT_NAMES: string = "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess CreateFileMappingW MapViewOfFile UnmapViewOfFile GetModuleFileNameW GetStartupInfoW VirtualProtect InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue GetFinalPathNameByHandleW FindFirstFileW FindNextFileW FindClose GetFileInformationByHandle SetThreadStackGuarantee BCryptGenRandom ";
 
 function alignUp(value: u64, to: u64): u64 {
   return (value + to - 1) / to * to;
@@ -91,6 +92,7 @@ function buildImage(m: Compiler, c: ref readonly u8[], image: ref u8[]): void {
   put32(ref image, start + C_IMPORTS + 4, m.imports >> 32);
   put32(ref image, start + C_POWERS, m.powersAt);
   put32(ref image, start + C_MOVING, m.movingAt);
+  put32(ref image, start + C_FRAMES, m.framesAt);
   const text: u64 = start + CONST_SIZE;
   const end: u64 = m.codeEnd;
   for (let i: u64 = 0; i < end; i++) {

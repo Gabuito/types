@@ -266,7 +266,7 @@ function keepSaid(ref m: Compiler, name: u64): void {
 // Finds the names of the message that have the same text, here or where they are declared,
 // although they are of different files.
 function findAlike(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
-  if (m.names.length === 0 || m.modules.length < 3) {
+  if (m.names.length === 0 || m.modules.length < 2) {
     return;
   }
   const pos: u64 = m.pos;
@@ -609,61 +609,122 @@ function sayPlace(ref m: Compiler, r: ref u8[], s: ref readonly u8[], at: u64, j
   sayNumber(ref m, ref r, columnOf(at));
 }
 
-// (a, b): the names of the parameters.
-function sayNames(ref m: Compiler, r: ref u8[], s: ref readonly u8[], f: Func): void {
-  say(ref m, ref r, "(");
+// The names of the parameters, as they are used in a call.
+function namesOf(m: Compiler, s: ref readonly u8[], f: Func): string {
+  const names: string[] = [];
   for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
-    const name: u64 = parameter.name;
-    const first: boolean = parameter === f.params;
-    say(ref m, ref r, first ? "" : ", ");
-    sayPlain(ref m, ref r, s, name, true);
+    names.push(writtenAs(m, s, parameter.name));
   }
-  say(ref m, ref r, ")");
+  return `(${names.join(", ")})`;
 }
 
-// The correction, in JSON: at a position, take out remove bytes and write insert.
-function sayRepair(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
+// What has to change in the source: at a position, take out some bytes and write a text.
+interface Correction {
+  readonly at: u64;
+  readonly remove: u64;
+  readonly insert: string;
+  readonly review: boolean; // only a suggestion: it can be not what was meant
+  readonly note: string; // what else has to change, or ""
+}
+
+// The correction of the error of the program, if it has one.
+function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
   const repair: u64 = m.repair;
-  // the name to insert; in the others the first argument can be anything
-  const entry = m.names[(repair === REPAIR_NAME ? m.arguments[0] : 0)];
-  if (repair === REPAIR_NONE || (repair === REPAIR_ENCLOSE && m.repairRemove > MAX_MESSAGE) || (repair === REPAIR_NAME && entry.len > MAX_MESSAGE)) {
+  let remove: u64 = m.repairRemove;
+  let at: u64 = m.repairAt === 0 ? m.rejectAt : m.repairAt;
+  let insert = "";
+  let review: boolean = false;
+  let note = "";
+  if (repair === REPAIR_NONE) {
+    return null;
+  }
+  if (repair === REPAIR_ENCLOSE) {
+    if (remove > MAX_MESSAGE) {
+      return null;
+    }
+    insert = `(${pieceOf(s, m.arguments[2], remove)})`;
+  } else if (repair === REPAIR_PATH) {
+    insert = m.repairText;
+  } else if (repair === REPAIR_MEND) {
+    const mended = m.mend!;
+    review = mended.review || (mended.called !== 0 && hasValue(m, mended.called));
+    note = mended.note;
+    const near = mended.near;
+    if (near !== null) {
+      const meant: u64 = nearest(m, s, tokenAt(m, at), near);
+      if (meant === 0) {
+        return null;
+      }
+      insert = writtenAs(m, s, meant);
+    }
+    const texts: string[] = [insert];
+    for (const one of mended.pieces) {
+      texts.push(one.text);
+      if (one.name !== 0) {
+        texts.push(writtenAs(m, s, one.name));
+      }
+      if (one.first !== 0) {
+        const from: u64 = m.tokens[one.first].pos;
+        texts.push(pieceOf(s, from, m.tokens[one.last].pos + m.tokens[one.last].len - from));
+      }
+    }
+    insert = texts.join("");
+    at = mended.after === 0 ? at : endOf(m, s, mended.after);
+  } else if (repair === REPAIR_EXPORT) {
+    insert = "export ";
+    review = true;
+  } else if (repair === REPAIR_WRAP) {
+    const names = namesOf(m, s, m.repairFunction!);
+    insert = `${names} => ${writtenAs(m, s, m.repairName)}${names}`;
+  } else if (repair === REPAIR_NAME) {
+    insert = `ref ${writtenAs(m, s, m.arguments[0])}`;
+  } else if (repair === REPAIR_WORD) { // a comment after it stays
+    const from: u64 = m.tokens[tokenAt(m, at)].pos;
+    while (s[from + remove] <= 32) {
+      remove++;
+    }
+  } else if (repair !== REPAIR_REMOVE) {
+    insert = "ref ";
+  }
+  return insert.length > usize(MAX_MESSAGE) * 2 ? null : { at, remove, insert, review, note };
+}
+
+function sayRepair(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
+  const fix = correctionOf(m, s);
+  if (fix === null) {
     return;
   }
-  const at: u64 = m.repairAt === 0 ? m.rejectAt : m.repairAt;
   say(ref m, ref r, ",\"fix\":{\"at\":\"");
-  sayPlace(ref m, ref r, s, at, true);
+  sayPlace(ref m, ref r, s, fix.at, true);
   say(ref m, ref r, "\",\"remove\":");
-  const remove: u64 = m.repairRemove;
-  sayNumber(ref m, ref r, remove);
+  sayNumber(ref m, ref r, fix.remove);
   say(ref m, ref r, ",\"insert\":\"");
-  if (repair === REPAIR_ENCLOSE) {
-    const from: u64 = m.arguments[2];
-    say(ref m, ref r, "(");
-    sayText(ref m, ref r, s, from, remove, true);
-    say(ref m, ref r, ")");
-  } else if (repair === REPAIR_PATH) {
-    const text = m.repairText;
-    for (let i: usize = 0; i < text.length; i++) {
-      sayByte(ref m, ref r, text[i], true);
-    }
-  } else if (repair === REPAIR_EXPORT) {
-    say(ref m, ref r, "export ");
-  } else if (repair === REPAIR_WRAP) {
-    const f = m.repairFunction!;
-    sayNames(ref m, ref r, s, f);
-    say(ref m, ref r, " => ");
-    const called: u64 = m.repairName;
-    sayPlain(ref m, ref r, s, called, true);
-    sayNames(ref m, ref r, s, f);
-  } else if (repair !== REPAIR_REMOVE) {
-    say(ref m, ref r, "ref ");
+  for (let i: usize = 0; i < fix.insert.length; i++) {
+    sayByte(ref m, ref r, fix.insert[i], true);
   }
-  if (repair === REPAIR_NAME) {
-    const pos: u64 = entry.pos;
-    const length: u64 = entry.len;
-    sayText(ref m, ref r, s, pos, length, true);
+  say(ref m, ref r, fix.review ? "\",\"review\":true" : "\"");
+  if (fix.note !== "") {
+    say(ref m, ref r, ",\"note\":\"");
+    say(ref m, ref r, fix.note);
+    say(ref m, ref r, "\"");
   }
-  say(ref m, ref r, "\"}");
+  say(ref m, ref r, "}");
+}
+
+// A name as this file has it.
+function writtenAs(m: Compiler, s: ref readonly u8[], name: u64): string {
+  const entry = m.names[shownName(m, name)];
+  return pieceOf(s, entry.pos, entry.len);
+}
+
+// The position after a token, which can have more than one line.
+function endOf(m: Compiler, s: ref readonly u8[], token: u64): u64 {
+  let at: u64 = m.tokens[token].at;
+  const pos: u64 = m.tokens[token].pos;
+  for (let i: u64 = pos; i < pos + m.tokens[token].len; i++) {
+    at = s[i] === 10 ? (at - columnOf(at)) + (1 << LINE_SHIFT) + 1 : at + 1;
+  }
+  return at;
 }
 
 // The other error with the same name.
@@ -703,6 +764,23 @@ const MAX_TYPE: u64 = 4096;
 const MAX_MESSAGE: u64 = 1024; // bytes of each text of the source
 // Three paths, five texts and 63 names of errors, with every byte escaped.
 const REPORT_SIZE: usize = 524288;
+
+// Tells the errors of the program, in the order of the files and of the positions in each one.
+function reportAll(ref m: Compiler, s: ref readonly u8[], json: boolean): void throws OutOfMemory uses io.out, io.err {
+  const list = independent(m);
+  for (const one of list.slice(0, MOST_REJECTIONS < list.length ? MOST_REJECTIONS : list.length)) {
+    takeRejection(ref m, ref one);
+    try report(ref m, s, json);
+  }
+  if (list.length > MOST_REJECTIONS) {
+    const left: usize = list.length - MOST_REJECTIONS;
+    if (json) {
+      writeOutput(`{"more":${left}}\n`);
+    } else {
+      writeError(`types: ${left} more error${left === 1 ? "" : "s"}, not shown\n`);
+    }
+  }
+}
 
 // Tells the error of the program. JSON goes to the output, text to the error output.
 function report(ref m: Compiler, s: ref readonly u8[], json: boolean): void throws OutOfMemory uses io.out, io.err {
@@ -837,15 +915,7 @@ function sayPassed(ref m: Compiler, r: ref u8[], s: ref readonly u8[], f: Func, 
 // them, the errors and effects of the function would be of that type. Otherwise, 0.
 function bareResult(m: Compiler, f: Func): u64 {
   const effects: boolean = f.throwsMask !== 0 || f.usesMask !== 0 || f.passes !== 0;
-  if (!effects || f.hasThrows || f.hasUses || isLinear(f.result) || !isFunctional(m, f.result)) {
-    return 0;
-  }
-  let token: u64 = f.first;
-  while (m.tokens[token].kind !== P_LPAREN) {
-    token++;
-  }
-  token = closing(m, token) + 1; // after the colon
-  return m.tokens[token].kind !== P_LPAREN || closing(m, token) === f.last ? 0 : token;
+  return !effects || f.hasThrows || f.hasUses ? 0 : resultInside(m, f);
 }
 
 // The function up to its body, with every error and effect. What it declares comes from its own
@@ -1024,7 +1094,8 @@ const A_WINDOWS: u64 = 3;
 const A_PATH: u64 = 4; // offsets in the arguments, and NO_ARGUMENT if missing
 const A_OUTPUT: u64 = 5;
 const A_INTERNAL: u64 = 6; // --internal, only for the compiler itself
-const A_SIZE: usize = 7;
+const A_FIX: u64 = 7; // --fix
+const A_SIZE: usize = 8;
 const NO_ARGUMENT: u64 = 0xffffffff;
 
 function argumentLength(a: ref readonly u8[], start: u64): u64 {
@@ -1075,6 +1146,9 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
     const hasValue: boolean = next < end && command === COMMAND_BUILD;
     if (argumentIs(a, at, "--json") && command !== COMMAND_RUN) {
       o[A_JSON] = 1;
+      at = next;
+    } else if (argumentIs(a, at, "--fix") && command === COMMAND_CHECK) {
+      o[A_FIX] = 1;
       at = next;
     } else if (argumentIs(a, at, "--debug-alloc") && (command === COMMAND_BUILD || command === COMMAND_RUN)) {
       o[A_DEBUG] = 1;
@@ -1127,7 +1201,7 @@ function existsProject(): boolean {
 }
 
 function usage(): void uses io.err {
-  writeError("types check [file.ty] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\nWithout a file, they use the project of the current folder, which has a types.json.\n");
+  writeError("types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\nWithout a file, they use the project of the current folder, which has a types.json.\n");
 }
 
 function fileError(what: string, path: ref readonly u8[]): void uses io.err {
@@ -1174,6 +1248,7 @@ function addTokens(ref m: Compiler, count: u64): void {
 }
 
 // Every phase, from text to code.
+// Rejected means that m.rejections has what is wrong.
 function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejected | Limit {
   m.errorCount = ERROR_READ;
   try internWords(ref m, s);
@@ -1196,25 +1271,30 @@ function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejecte
   m.literalCount = LAST_ERROR; // the first numbers are of errors
   try survey(ref m, s);
   try parseModules(ref m, s);
+  checkPending(ref m);
   try numberHostErrors(ref m);
   try placeErrors(ref m);
   m.complete = 1;
   try completeTypes(ref m);
   if (linked) {
-    try checkCitations(ref m);
+    checkCitations(ref m);
   }
   if (needsLibrary(m)) {
     try loadLibrary(ref m, ref s);
   }
   try checkProgram(ref m);
   try flowProgram(ref m);
+  try checkRaw(ref m, ref c);
+  if (m.failed) {
+    try dismiss(ref m);
+  }
   try settleProgram(ref m);
   try generateProgram(ref m, ref c, s);
 }
 
 // The functions of lib/, after those of the program. Their text goes to the end of s, and their
 // tokens after the others.
-function loadLibrary(ref m: Compiler, s: ref u8[]): void throws Rejected | Limit {
+function loadLibrary(ref m: Compiler, s: ref u8[]): void throws Limit {
   const start: u64 = m.textEnd + 1;
   const end: u64 = start + u64(LIBRARY.length);
   putText(ref s, start, LIBRARY);
@@ -1241,7 +1321,7 @@ function loadLibrary(ref m: Compiler, s: ref u8[]): void throws Rejected | Limit
 }
 
 // The files of the project, or null after telling what is wrong in types.json.
-function loadProject(ref m: Compiler, everything: boolean, json: boolean): Loading | null
+function loadProject(ref m: Compiler, everything: boolean, json: boolean, edited: Map<string, string>): Loading | null
   throws OutOfMemory | ReadFailed | Limit uses io.out, io.err, fs.read {
   const root = realFolder(".");
   if (root === null) {
@@ -1253,7 +1333,7 @@ function loadProject(ref m: Compiler, everything: boolean, json: boolean): Loadi
   const s: own u8[] = try layText(ref m, [alone]);
   try {
     const project = try readProject(ref m, text, 0, m.modules[0].start);
-    const loading = try findMain(ref m, project, root);
+    const loading = try findMain(ref m, project, root, edited);
     m.allowedEffects = project.effects;
     m.allowedAt = project.effectsAt;
     if (everything) {
@@ -1278,8 +1358,8 @@ function loadProject(ref m: Compiler, everything: boolean, json: boolean): Loadi
 }
 
 // The main file must be there, with the same capital letters.
-function findMain(ref m: Compiler, project: Project, root: string): Loading throws Rejected | ReadFailed | Limit uses fs.read {
-  const loading = blankLoading(root);
+function findMain(ref m: Compiler, project: Project, root: string, edited: Map<string, string>): Loading throws Rejected | ReadFailed | Limit uses fs.read {
+  const loading = blankLoading(root, edited);
   const place = realAs(ref loading, root, project.main);
   if (place === MISSING || listed(ref loading, place) !== null) {
     try reject(ref m, 801, project.mainAt, "the main file does not exist, or its name has other capital letters", 0, 0, 0);
@@ -1301,6 +1381,344 @@ function writesOver(output: string, files: Loaded[]): boolean {
   });
 }
 
+// The name of a file of some program, which the output would destroy if it is there.
+function isSourceName(output: string): boolean {
+  const path = HOST_WINDOWS ? output.replaceAll("\\", "/") : output;
+  const parts = path.split("/");
+  let name = parts[parts.length - 1].toLowerCase();
+  if (HOST_WINDOWS) { // C:a.ty, a.ty::$DATA, `a.ty.` and `a.ty ` are a.ty there
+    const pieces = name.split(":");
+    name = pieces[pieces.length > 1 && pieces[0].length === 1 ? 1 : 0];
+    while (name.endsWith(".") || name.endsWith(" ")) {
+      name = name.slice(0, name.length - 1);
+    }
+  }
+  return name.endsWith(".ty") || name === PROJECT_FILE;
+}
+
+// Makes room for the tokens of the files, and returns the size of the code that they can need.
+function roomFor(ref m: Compiler, s: ref readonly u8[]): usize {
+  let size: usize = 0;
+  let tokens: u64 = 0;
+  for (const module of m.modules) {
+    size += usize(module.end - module.start);
+    tokens += countTokens(s, module.start, module.end);
+  }
+  addTokens(ref m, tokens);
+  return size * 64 + 0x40000;
+}
+
+// ================================================================ check --fix
+
+const MOST_ROUNDS: u64 = 1000;
+const MOST_STEPS: u64 = 100; // corrections that one asks for, one after the other
+
+interface Change {
+  readonly file: string; // the path that reads it
+  readonly from: usize; // in its source
+  readonly to: usize;
+  readonly insert: string;
+}
+
+// An error of the program as it is now, or one of before, which can only be between these places.
+interface Fault {
+  readonly file: string;
+  readonly from: usize;
+  readonly to: usize;
+  readonly code: u64;
+  readonly text: string;
+  readonly change: Change | null; // the correction, if it is not a suggestion
+  readonly leaves: boolean; // the correction makes the error leave the function
+}
+
+// The program with some texts in place of those of the files, and its errors.
+interface Draft {
+  readonly edited: Map<string, string>; // by the path that reads each file
+  readonly sources: Map<string, string>; // of every file
+  readonly faults: Fault[];
+  readonly silenced: u64; // the errors that are not told, because of others
+}
+
+interface Amended {
+  readonly draft: Draft;
+  readonly refused: Fault[]; // where they are now
+}
+
+// How the program is read again.
+interface Reading {
+  readonly path: string;
+  readonly hasFile: boolean;
+  readonly json: boolean;
+  readonly internal: boolean;
+  told: boolean; // it was not a program, and the error was told
+}
+
+// Applies the corrections that are not suggestions, until there are no more. Each one only stays if
+// its error goes away and no other one appears, unless the correction of that one is applied too.
+// The files only change after all this, and if there are fewer errors. Returns 0, or the exit code
+// if there is nothing else to do.
+function correct(ref reading: Reading): u64 throws OutOfMemory | ReadFailed | Limit uses io.out, io.err, fs.read, fs.write {
+  const start = try draftOf(ref reading, new Map<string, string>());
+  if (start === null) {
+    return reading.told ? 1 : 0; // if not, check will tell
+  }
+  let draft: Draft = start;
+  let refused: Fault[] = []; // their corrections do not serve
+  let together: boolean = true;
+  let left: Fault[] = waiting(draft.faults, refused);
+  for (let round: u64 = 0; round < MOST_ROUNDS; round++) {
+    if (left.length === 0) {
+      break;
+    }
+    const bare = left.filter((one) => isSyntax(one.code)); // first, because of what they hide
+    const some = bare.length > 0 ? bare : left;
+    const amended = try amend(ref reading, draft, together ? apart(some) : [some[0]], refused);
+    if (amended !== null) {
+      draft = amended.draft;
+      refused = amended.refused;
+      left = waiting(draft.faults, refused);
+    } else if (together) {
+      together = false; // one by one, to find out which ones serve
+    } else {
+      const one = some[0];
+      refused.push(one);
+      left = left.filter((other) => !isSameFault(other, one));
+    }
+  }
+  if (draft.faults.length >= start.faults.length) {
+    if (start.faults.length > 0) {
+      writeError("types: --fix changed no file\n");
+    }
+    return 0;
+  }
+  for (const name of draft.edited.keys()) {
+    if (!canWrite(name)) { // before the first one changes
+      fileError("write", name);
+      writeError("types: --fix changed no file\n");
+      return 2;
+    }
+  }
+  const done: string[] = [];
+  for (const [name, text] of draft.edited) {
+    try {
+      try writeText(name, text);
+      done.push(name);
+    } catch (e) {
+      switch (e.kind) {
+        case "WriteFailed":
+          fileError("write", name);
+          for (const other of done) {
+            writeError(`types: --fix had already changed ${other}\n`);
+          }
+          return 2;
+      }
+    }
+  }
+  return 0;
+}
+
+// Those that have a correction to try.
+function waiting(faults: Fault[], refused: Fault[]): Fault[] {
+  return faults.filter((one) => one.change !== null && !refused.some((other) => isSameFault(one, other)));
+}
+
+// Null if there is something wrong that is not in the program.
+function draftOf(ref reading: Reading, edited: Map<string, string>): Draft | null throws OutOfMemory | ReadFailed | Limit uses io.out, io.err, fs.read {
+  const m = blankCompiler();
+  const loading = reading.hasFile ? try loadProgram(reading.path, edited) : try loadProject(ref m, true, reading.json, edited);
+  if (loading === null || loading.unread !== null) {
+    reading.told = loading === null;
+    return null;
+  }
+  const files = loading.files;
+  m.files = reading.hasFile ? u64(files.length) : m.files;
+  m.internal = reading.internal;
+  const s: own u8[] = try layText(ref m, files);
+  const c: own u8[] = try alloc<u8>(roomFor(ref m, s));
+  try {
+    try compile(ref m, ref s, ref c);
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        keepRejection(ref m);
+        break;
+      case "Limit":
+        if (!m.failed) {
+          return null;
+        }
+        break;
+    }
+  }
+  free(c);
+  const places = files.map((one, i) => reading.hasFile && i === 0 ? reading.path : one.place);
+  const faults = try faultsOf(ref m, s, places);
+  free(s);
+  const sources = new Map<string, string>();
+  for (let i: usize = 0; i < files.length; i++) {
+    sources.set(places[i], files[i].source);
+  }
+  return { edited, sources, faults, silenced: m.silenced + u64(m.rejections.length - faults.length) };
+}
+
+function faultsOf(ref m: Compiler, s: ref readonly u8[], places: string[]): Fault[] throws OutOfMemory {
+  const list: Fault[] = [];
+  const lines = new Map<u64, usize[]>(); // of the files with errors
+  const r: own u8[] = try alloc<u8>(REPORT_SIZE);
+  for (const one of independent(m)) {
+    takeRejection(ref m, ref one);
+    m.pos = 0;
+    sayMessage(ref m, ref r, s, false);
+    const text = pieceOf(r, 0, m.pos);
+    const fix = correctionOf(m, s);
+    let change: Change | null = null;
+    if (fix !== null && !fix.review) {
+      const from: usize = placeIn(linesIn(m, s, ref lines, fileOf(fix.at)), fix.at);
+      change = { file: places[fileOf(fix.at)], from, to: from + usize(fix.remove), insert: fix.insert };
+    }
+    const at: usize = placeIn(linesIn(m, s, ref lines, fileOf(one.at)), one.at);
+    list.push({ file: places[fileOf(one.at)], from: at, to: at, code: one.code, text, change, leaves: fix !== null && fix.note !== "" });
+  }
+  return list;
+}
+
+// The program with the corrections of these errors and with those that they ask for. Null if one of
+// the errors stays, or if in the end there is one that was not there. Only a missing ; or a wrong
+// path hides errors that were always there.
+function amend(ref reading: Reading, start: Draft, first: Fault[], others: Fault[]): Amended | null
+  throws OutOfMemory | ReadFailed | Limit uses io.out, io.err, fs.read {
+  let draft: Draft = start;
+  let refused: Fault[] = others;
+  let some: Fault[] = first;
+  let known: Fault[] = start.faults.filter((one) => !first.some((other) => isSameFault(one, other)));
+  let gone: Fault[] = [];
+  let hides: boolean = true;
+  let leaves: boolean = false;
+  for (let step: u64 = 0; step < MOST_STEPS; step++) {
+    const changes = changesOf(some);
+    const edited = new Map<string, string>();
+    for (const [name, text] of draft.edited) {
+      edited.set(name, text);
+    }
+    for (const [name, source] of draft.sources) {
+      const mine = changes.filter((change) => change.file === name);
+      if (mine.length > 0) {
+        edited.set(name, changed(source, mine));
+      }
+    }
+    const next = try draftOf(ref reading, edited);
+    if (next === null) {
+      return null;
+    }
+    leaves = leaves || some.some((one) => one.leaves);
+    hides = hides && some.every((one) => isSyntax(one.code));
+    const before = known.map((one) => movedFault(one, changes));
+    const away = [...gone, ...some].map((one) => movedFault(one, changes));
+    refused = refused.map((one) => movedFault(one, changes));
+    if (next.faults.some((one) => away.some((other) => isSameFault(one, other)))) {
+      return null;
+    }
+    const hidden: boolean = hides;
+    const fresh = next.faults.filter((one) => (!hidden || isSyntax(one.code)) && !before.some((other) => isSameFault(one, other)));
+    if (fresh.length === 0) { // whoever calls the function may have an error now, and not be able to tell it
+      return leaves && next.silenced > start.silenced ? null : { draft: next, refused };
+    }
+    if (fresh.some((one) => one.change === null)) {
+      return null;
+    }
+    known = before;
+    gone = away;
+    some = apart(fresh);
+    draft = next;
+  }
+  return null;
+}
+
+function isSyntax(code: u64): boolean {
+  return code < 200 || code === 204;
+}
+
+function isSameFault(one: Fault, other: Fault): boolean {
+  return one.from >= other.from && one.to <= other.to && one.code === other.code && one.file === other.file && one.text === other.text;
+}
+
+// Those whose corrections do not touch, in the order of their places.
+function apart(faults: Fault[]): Fault[] {
+  const kept: Fault[] = [];
+  let before: Change | null = null;
+  for (const one of faults.slice(0).sort((a, b) => inOrder(a.change!, b.change!))) {
+    const change = one.change!;
+    if (before === null || before.file !== change.file || (change.from >= before.to && change.from > before.from)) {
+      kept.push(one);
+      before = change;
+    }
+  }
+  return kept;
+}
+
+function inOrder(a: Change, b: Change): i32 {
+  return a.file === b.file ? compare(a.from, b.from) : compare(a.file, b.file);
+}
+
+function changesOf(faults: Fault[]): Change[] {
+  return faults.map((one) => one.change!);
+}
+
+function movedFault(one: Fault, changes: Change[]): Fault {
+  return { file: one.file, from: movedPlace(one.file, one.from, changes, false), to: movedPlace(one.file, one.to, changes, true), code: one.code, text: one.text, change: null, leaves: one.leaves };
+}
+
+// Where a place is after these changes, which are in order. In what a change took out, or where it
+// wrote, it can be anywhere in the new text: this is its start or its end.
+function movedPlace(file: string, place: usize, changes: Change[], isEnd: boolean): usize {
+  let added: usize = 0;
+  let removed: usize = 0;
+  for (const change of changes) {
+    if (change.file === file && change.from <= place) {
+      if (place < change.to || place === change.from) {
+        return change.from + added - removed + (isEnd ? change.insert.length : 0);
+      }
+      added += change.insert.length;
+      removed += change.to - change.from;
+    }
+  }
+  return place + added - removed;
+}
+
+// Where each line of a module starts, in its source.
+function linesOf(m: Compiler, s: ref readonly u8[], file: u64): usize[] {
+  const start: u64 = m.modules[file].start;
+  const lines: usize[] = [0];
+  for (let pos: u64 = start; pos < m.modules[file].end; pos++) {
+    if (s[pos] === 10) {
+      lines.push(usize(pos - start + 1));
+    }
+  }
+  return lines;
+}
+
+function linesIn(m: Compiler, s: ref readonly u8[], ref known: Map<u64, usize[]>, file: u64): usize[] {
+  const lines = known.get(file) ?? linesOf(m, s, file);
+  known.set(file, lines);
+  return lines;
+}
+
+// The bytes of the source before a position.
+function placeIn(lines: usize[], at: u64): usize {
+  return lines[lineOf(at) - 1] + usize(columnOf(at)) - 1;
+}
+
+function changed(source: string, changes: Change[]): string {
+  const parts: string[] = [];
+  let from: usize = 0;
+  for (const change of changes) {
+    parts.push(source.slice(from, change.from));
+    parts.push(change.insert);
+    from = change.to;
+  }
+  parts.push(source.slice(from));
+  return parts.join("");
+}
+
 // Returns the exit code.
 function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
   throws OutOfMemory uses io.out, io.err, fs.read, fs.write, process.run {
@@ -1309,27 +1727,38 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
   const json: boolean = o[A_JSON] === 1;
   const hasFile: boolean = o[A_PATH] !== NO_ARGUMENT;
   const path = hasFile ? pieceOf(a, o[A_PATH], argumentLength(a, o[A_PATH])) : PROJECT_FILE;
+  const target = command === COMMAND_BUILD ? pieceOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT])) : "";
+  if (isSourceName(target)) {
+    writeError("types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in\n");
+    return 2;
+  }
   try {
     const m = blankCompiler();
-    const loading = hasFile ? try loadProgram(path) : try loadProject(ref m, command === COMMAND_CHECK, json);
+    if (o[A_FIX] === 1) {
+      const reading: Reading = { path, hasFile, json, internal: o[A_INTERNAL] === 1, told: false };
+      const code: u64 = try correct(ref reading);
+      if (code !== 0) {
+        return code;
+      }
+    }
+    const edited = new Map<string, string>();
+    const loading = hasFile ? try loadProgram(path, edited) : try loadProject(ref m, command === COMMAND_CHECK, json, edited);
     if (loading === null) {
       return running ? 103 : 1;
     }
+    const unread = loading.unread;
+    if (unread !== null) {
+      fileError("read", unread);
+      return 2;
+    }
     const files = loading.files;
-    if (command === COMMAND_BUILD && writesOver(pieceOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT])), files)) {
+    if (command === COMMAND_BUILD && writesOver(target, files)) {
       writeError("types: the output cannot be one of the files of the program\n");
       return 2;
     }
     m.files = hasFile ? u64(files.length) : m.files;
     const s: own u8[] = try layText(ref m, files);
-    let size: usize = 0;
-    let tokens: u64 = 0;
-    for (const module of m.modules) {
-      size += usize(module.end - module.start);
-      tokens += countTokens(s, module.start, module.end);
-    }
-    addTokens(ref m, tokens);
-    const c: own u8[] = try alloc<u8>(size * 64 + 0x40000);
+    const c: own u8[] = try alloc<u8>(roomFor(ref m, s));
     m.debug = o[A_DEBUG];
     m.windows = o[A_WINDOWS];
     m.internal = o[A_INTERNAL] === 1;
@@ -1339,9 +1768,14 @@ function execute(a: ref readonly u8[], o: ref readonly u64[]): u64
     } catch (e) {
       switch (e.kind) {
         case "Rejected":
-          try report(ref m, s, json);
+          keepRejection(ref m);
+          try reportAll(ref m, s, json);
           return running ? 103 : 1;
         case "Limit":
+          if (m.failed) {
+            try reportAll(ref m, s, json);
+            return running ? 103 : 1;
+          }
           reportLimit(m.limit);
           return running ? 104 : 3;
       }

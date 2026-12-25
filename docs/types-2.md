@@ -360,11 +360,20 @@ Em `f(...)` sem os argumentos de tipo, eles são deduzidos nesta ordem:
 
 Quando o parâmetro é uma união genérica, como `Maybe<T>` em `type Maybe<T> = Full<T> | Empty`:
 
-- Um argumento do tipo da união determina todos os parâmetros dela. Vale o tipo declarado da variável, mesmo onde só um caso é possível: com `const m: Maybe<u32> = empty`, `f(m)` fixa `T` em `u32`.
-- Um argumento do tipo de um caso determina só os parâmetros que esse caso cita. `Full<u32>` fixa `T` em `u32`. `Empty` não fixa nenhum, e os que faltam vêm dos passos seguintes ou dos outros argumentos.
+- Um argumento do tipo da união determina todos os parâmetros dela.
+- Um argumento do tipo de um caso determina só os parâmetros que esse caso cita. `Full<u32>` fixa `T` em `u32`. `Empty` não fixa nenhum, e os que faltam vêm dos outros argumentos e dos passos seguintes.
+- Um caso escrito dentro da própria união, como `{ readonly kind: "none" }` em `type Result<T> = Ok<T> | { readonly kind: "none" }`, só existe nela, então determina todos.
+- Uma variável declarada com a união pedida, onde só um caso é possível, determina primeiro o que o caso cita. Os outros parâmetros vêm do tipo esperado do resultado, se ele os diz; senão, do tipo declarado. Isso vem antes dos outros argumentos. Com `const m: Maybe<u32> = empty`, `f(m)` fixa `T` em `u32`, e `const r: Maybe<i32> = g(m)`, em `i32`. Se a variável foi declarada com outra união, vale só o caso: `Option<u32>`, onde só `Full<u32>` é possível, serve para `Maybe<T>`.
 - Só contam a chamada e os tipos do que aparece nela. Um tipo escrito em outro lugar do programa nunca muda a resposta.
 
 Assim, `f(empty)`, com `empty: Empty` e nada mais que diga o `T`, é `T0317`. A saída é `f<u32>(empty)`. E em `const r: Shape[] = h(empty, circle)`, com `h<T>(m: Maybe<T>, d: T): T[]` e `circle: Circle`, o passo 1 fixa `T` em `Circle` antes de olhar o tipo esperado. Como `Circle[]` não serve onde se pede `Shape[]`, é `T0302`, e a saída é `h<Shape>(empty, circle)`.
+
+**Limites da dedução.** Estas chamadas são recusadas, e escrever o tipo resolve as três primeiras:
+
+- `[full, empty]` para um parâmetro `readonly Maybe<T>[]`: o primeiro elemento dá o tipo do vetor;
+- um literal de função que devolve casos diferentes, para um parâmetro `() => Maybe<T>`;
+- um parâmetro citado só no limite de outro, como `U` em `T extends { readonly value: U }`;
+- `const x: u32 | null = id(null)`, com `id<T>(x: T): T`: `T` é `u32`, que não aceita `null`.
 
 Depois disso, cada argumento é verificado normalmente. Se faltar algum parâmetro de tipo, `T0317`. Ou todos são escritos na chamada, ou nenhum, sem contar os de erro e efeito.
 

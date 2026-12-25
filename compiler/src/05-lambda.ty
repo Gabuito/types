@@ -290,6 +290,7 @@ function checkNested(ref m: Compiler, ref f: Func): void throws Rejected | Limit
   const count: u64 = m.factCount;
   const thrown: u64 = m.blockThrown; // what f throws, it only throws when it is called
   try nest(ref m, ref f);
+  f.sound = false;
   m.func = f;
   m.weight = 8;
   m.block = 0;
@@ -310,6 +311,9 @@ function checkNested(ref m: Compiler, ref f: Func): void throws Rejected | Limit
   } else {
     const body = f.body!;
     try checkList(ref m, ref body);
+    if (f.result === NONE && f.failed) { // what it returns may be in what failed
+      try dismiss(ref m);
+    }
     if (f.result === NONE) { // no return with a value
       f.result = TY_VOID;
     }
@@ -336,6 +340,7 @@ function checkNested(ref m: Compiler, ref f: Func): void throws Rejected | Limit
   m.facts = facts;
   m.factCount = count;
   m.managed = true;
+  f.sound = true;
 }
 
 // The function f, which is a value made in the current one, follows it in the program.
@@ -385,7 +390,7 @@ function checkShort(ref m: Compiler, ref f: Func): void throws Rejected | Limit 
       try reject(ref m, 302, at, "the function expected here returns nothing, so this must be a call", 0, 0, 0);
     }
     statement.kind = S_EXPRESSION;
-    try checkStatement(ref m, ref statement);
+    try checkOne(ref m, ref statement);
   } else if (f.result === NONE) {
     const context: u64 = defaultType(m, f, value);
     m.statement = value;
@@ -431,7 +436,7 @@ function valueNamed(name: u64): u64 {
 // The name of a function, used as a value.
 function checkFunctionName(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {
   const name: u64 = n.value;
-  const symbol = globalSymbol(m, name);
+  const symbol = find(m, name);
   let f: Func | null = symbol === null ? null : symbol.func;
   if (symbol === null) {
     const known: u64 = valueNamed(name);
@@ -513,6 +518,7 @@ function wrapFunction(ref m: Compiler, n: Node, callee: Func, expected: Func): F
   const block = try made(ref m, n, S_BLOCK, 0);
   block.first = statement;
   f.body = block;
+  f.sound = true;
   const outer = m.func;
   const inTry: u64 = m.inTry;
   const outerBlock: u64 = m.block;
@@ -663,21 +669,29 @@ function keepsPromise(m: Compiler, f: Func, wanted: Func, part: boolean): boolea
     && (wanted.effects !== null || ((f.usesMask & ~wanted.usesMask) === 0 && (beyond & PASSES_EFFECTS) === 0));
 }
 
-function checkDemands(ref m: Compiler): void throws Rejected {
-  let first: Demand | null = null;
-  for (let entry: Demand | null = m.demands; entry !== null; entry = entry.next) {
-    if (!keepsPromise(m, functionOf(m, entry.found)!, functionOf(m, entry.wanted)!, entry.part)) {
-      first = entry; // in the order of the program
+// The same was demanded before, in the same function.
+function isDemanded(entry: Demand): boolean {
+  for (let other: Demand | null = entry.next; other !== null && other.func === entry.func; other = other.next) {
+    if (other.found === entry.found && other.wanted === entry.wanted) {
+      return true;
     }
   }
-  if (first !== null) {
-    const at: u64 = first.at;
-    const found: u64 = first.found;
-    const wanted: u64 = first.wanted;
-    m.func = first.func;
-    try reject(ref m, 302, at, "found %1t, expected %2t", found, wanted, 0);
+  return false;
+}
+
+function checkDemands(ref m: Compiler): void {
+  const broken: Demand[] = [];
+  for (let entry: Demand | null = m.demands; entry !== null; entry = entry.next) {
+    if (!keepsPromise(m, functionOf(m, entry.found)!, functionOf(m, entry.wanted)!, entry.part) && !isDemanded(entry)) {
+      broken.push(entry);
+    }
   }
-  try checkBrought(ref m);
+  for (const entry of broken.reverse()) { // in the order of the program
+    m.func = entry.func;
+    describe(ref m, 302, entry.at, "found %1t, expected %2t", entry.found, entry.wanted, 0);
+    keepRejection(ref m);
+  }
+  checkBrought(ref m);
 }
 
 // Its errors and effects are those written in its type, not to be deduced from a body.

@@ -161,7 +161,7 @@ function linksIn(source: string): string[] throws Limit {
     m.textEnd = end + 64;
     try internWords(ref m, s);
     try {
-      m.last = try lex(ref m, ref s, start, end, m.first, 0);
+      m.last = try lex(ref m, ref s, start, end, m.first, 0, 1);
     } catch (e) {
       switch (e.kind) {
         case "Rejected":

@@ -26,6 +26,13 @@ chmod +x "$out/seed/types0"
 # The runtime and the library go into the compiler as strings. The library, without what only
 # people read.
 sed -e 's|^ *||' -e '/^\/\//d' -e '/^$/d' lib/*.ty >"$out/seed/library.ty"
+# The size of each declaration of the library, in two bytes, so that the compiler finds and reads
+# only those that a program can use.
+LC_ALL=C awk '
+  function close_one() { if (size > 0) printf "%c%c", size % 128, int(size / 128) }
+  /^(function|const|interface) #/ { close_one(); size = 0 }
+  { size += length($0) + 1 }
+  END { close_one() }' "$out/seed/library.ty" >"$out/seed/library.sizes"
 literal() {
   printf 'const %s: string = "' "$1"
   od -An -v -tx1 "$2" | tr -d '\n' | sed 's/ /\\x/g'
@@ -43,6 +50,7 @@ for system in linux windows; do
     # The version of the linker in a Windows header has one byte for each number.
     echo "const COMPILER_VERSION: u64 = $((major % 100 | minor << 8));"
     literal LIBRARY "$out/seed/library.ty"
+    literal LIBRARY_SIZES "$out/seed/library.sizes"
     literal RUNTIME_LINUX "$out/seed/runtime-linux.bin"
     literal RUNTIME_WINDOWS "$out/seed/runtime-windows.bin"
   } >"$out/stages/$system/types.ty"

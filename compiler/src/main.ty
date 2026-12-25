@@ -38,6 +38,7 @@ import {
   PASSED,
   PASSES_EFFECTS,
   PASSES_ERRORS,
+  P_COALESCE,
   P_COLON,
   P_COMMA,
   P_DOT,
@@ -1193,6 +1194,7 @@ function correctionOf(m: Compiler, s: ref readonly u8[]): Correction | null {
   } else if (repair === REPAIR_WRAP) {
     const names = namesOf(m, s, m.repairFunction!);
     insert = `${names} => ${writtenAs(m, s, m.repairName)}${names}`;
+    insert = m.tokens[tokenAt(m, at) - 1].kind === P_COALESCE ? `(${insert})` : insert;
   } else if (repair === REPAIR_NAME) {
     insert = `ref ${writtenAs(m, s, m.arguments[0])}`;
     review = true; // the name of a function can be missing before the parentheses

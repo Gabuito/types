@@ -64,6 +64,14 @@ function act(what: string, path: string, text: string): string throws FileFailed
       free(writer);
       return `${failures}`;
     }
+    case "odd": { // um nome só com bytes que continuam uma letra, que o Linux aceita
+      const name = `${path}/${"\x80".repeat(201)}`;
+      try replaceText(name, "um");
+      try replaceText(name, text);
+      const found = (try stat(name))?.size ?? 0;
+      try remove(name);
+      return `${found}`;
+    }
     case "finish": {
       const writer = try createFile(path);
       try writer.write(text);

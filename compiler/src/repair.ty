@@ -1159,7 +1159,13 @@ export function mendTry(ref m: Compiler, call: Node): void {
   } else { // what comes after the call takes its value
     m.repairRemove = m.tokens[last].pos + m.tokens[last].len - m.tokens[first].pos;
     const after: u64 = m.tokens[last + 1].kind; // outside of the chain, null no longer ends it
-    const close: string = !isChained(m, first, last) ? ")"
+    const chained: boolean = isChained(m, first, last);
+    if (chained && after === P_LPAREN) {
+      m.repairAt = 0;
+      m.repairRemove = 0;
+      return; // nothing calls what may be null
+    }
+    const close: string = !chained ? ")"
       : after === P_DOT ? ")?"
       : after === P_LBRACKET ? ")?."
       : ")";

@@ -346,6 +346,14 @@ function g(f: (ref p: Person) => void): void { const p: Person = { name: "a" }; 
 === T0302 função guardada com menos parâmetros, com correção
 function g(trim: (x: string) => string): void { const f: (x: string, i: usize) => string = §trim; }
 --- found `(x: string) => string`, expected `(x: string, i: usize) => string`
+=== T0302 função guardada com menos parâmetros, depois de ??, com correção
+function g(k: ((a: u32, b: u32) => u32) | null, f: (a: u32) => u32): void { const h: (a: u32, b: u32) => u32 = k ?? §f; }
+--- found `(a: u32) => u32`, expected `(a: u32, b: u32) => u32`
+=== T0501 resultado que pode ser null e é chamado em seguida
+class E extends Error {}
+interface Box { readonly f: () => ((x: u32) => u32) throws E; }
+function g(a: Box | null): u32 | null throws E { return a?.§f()(1); }
+--- `f` can throw `E`, so the call needs `try`
 === T0302 função guardada como argumento, com correção
 function use(f: (x: string, y: string, i: usize) => string): void { }
 function g(join: (a: string, b: string) => string): void { use(§join); }

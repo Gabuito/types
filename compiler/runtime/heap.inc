@@ -4,8 +4,9 @@
 ; its thread storage. Nothing here is a global variable, so heaps in several threads need no
 ; locks. A collection looks at the stack and registers of its own thread and at its own heap.
 ;
-; The heap is one reserved range of addresses, divided in blocks of 64 KB that become usable as
-; they are needed. A block holds slots of one size, or is part of one large object. Objects
+; The heap is one range of addresses, divided in blocks of 64 KB that become usable as they are
+; needed. Linux reserves the range at the start. Windows gets each piece only when it is needed,
+; right after the last one, in a region where the system puts nothing by itself. A block holds slots of one size, or is part of one large object. Objects
 ; never move. Bit maps at the start of each block, with one bit for every 16 bytes, say where
 ; there is an object: one map for those alive after the last collection, another for marking.
 ; After marking, the maps change places, and a slot without a bit is free. Slots are given out
@@ -32,6 +33,8 @@
 %define GROW_BLOCKS  16                 ; made usable at a time
 %define MAX_BITS     38                 ; 256 GB of addresses for each heap, or fewer if refused
 %define MIN_BITS     26
+%define HEAP_PLACE   0xc000000000       ; Windows: the first heap; the others, every 256 GB after it
+%define HEAP_PLACES  256
 
 ; states of a block, one byte each in the table
 %define BS_FREE      0
@@ -45,7 +48,7 @@
 %define HP_TOP       24                 ; blocks ever used
 %define HP_LOW       32                 ; no block below this one is free
 %define HP_READY     40                 ; blocks already usable
-%define HP_BLOCKS    48                 ; blocks reserved
+%define HP_BLOCKS    48                 ; blocks that it may have
 %define HP_STACK     56                 ; end of the stack of the thread
 %define HP_LIVE      64                 ; bytes in use after the last collection
 %define HP_SINCE     72                 ; bytes given out since then
@@ -177,6 +180,24 @@ heap_new:
         test    rax, rax
         jz      .r
         mov     [rbx+HP_STACKED], rax
+%if WINDOWS
+        mov     r13, HEAP_PLACE
+.place: mov     rax, r13
+        mov     edx, GROW_BLOCKS*BLOCK
+        call    os_commit
+        test    rax, rax
+        jnz     .got
+        mov     rax, 1 << MAX_BITS
+        add     r13, rax
+        mov     rax, HEAP_PLACE + (HEAP_PLACES << MAX_BITS)
+        cmp     r13, rax
+        jb      .place
+        xor     eax, eax
+        jmp     .r
+.got:   mov     [rbx+HP_BASE], r13
+        mov     qword [rbx+HP_READY], GROW_BLOCKS
+        mov     eax, 1 << (MAX_BITS-16)
+%else
         mov     r13d, MAX_BITS
 .reserve:
         mov     ecx, r13d
@@ -193,6 +214,7 @@ heap_new:
         lea     ecx, [r13-16]
         mov     eax, 1
         shl     rax, cl
+%endif
         mov     [rbx+HP_BLOCKS], rax
         add     rax, 4095
         and     rax, -4096
@@ -210,6 +232,7 @@ heap_new:
         pop     rbx
         ret
 
+%if WINDOWS == 0
 ; os_reserve: addresses for rax bytes, aligned to a block and not usable yet. Returns 0 if refused.
 os_reserve:
         push    rbp
@@ -217,14 +240,6 @@ os_reserve:
         push    rsi
         push    rdi
         and     rsp, -16
-%if WINDOWS
-        sub     rsp, 32
-        xor     ecx, ecx
-        mov     rdx, rax
-        mov     r8d, 0x2000             ; MEM_RESERVE
-        mov     r9d, 1                  ; PAGE_NOACCESS
-        SYSTEM  VirtualAlloc
-%else
         lea     rsi, [rax+BLOCK]
         xor     edi, edi
         xor     edx, edx                ; PROT_NONE
@@ -240,14 +255,15 @@ os_reserve:
         jmp     .r
 .no:    xor     eax, eax
 .r:
-%endif
         lea     rsp, [rbp-16]
         pop     rdi
         pop     rsi
         pop     rbp
         ret
+%endif
 
-; os_commit: makes rdx bytes at rax usable, with zeros. Returns 0 if it cannot.
+; os_commit: makes rdx bytes at rax usable, with zeros. Returns 0 if it cannot. On Windows, nobody
+; may be using those addresses yet, not even to reserve them.
 os_commit:
         push    rbp
         mov     rbp, rsp
@@ -257,7 +273,7 @@ os_commit:
 %if WINDOWS
         sub     rsp, 32
         mov     rcx, rax
-        mov     r8d, 0x1000             ; MEM_COMMIT
+        mov     r8d, 0x3000             ; MEM_COMMIT | MEM_RESERVE
         mov     r9d, 4                  ; PAGE_READWRITE
         SYSTEM  VirtualAlloc
 %else

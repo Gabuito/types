@@ -319,13 +319,13 @@ function parseLimit(ref m: Compiler, type: u64): u64 throws Rejected | Limit {
     advance(ref m);
     return LIMITED_ERROR;
   }
-  const limited: u64 = kind !== K_NAME || name < W_EQUAL || name > W_EFFECT ? 0
-    : name === W_EFFECT ? LIMITED_EFFECT : name - W_EQUAL + LIMITED_EQUAL;
+  const limited: u64 = kind !== K_NAME || (name < W_EQUAL || name > W_EFFECT) && name !== W_JSON ? 0
+    : name === W_JSON ? LIMITED_JSON : name === W_EFFECT ? LIMITED_EFFECT : name - W_EQUAL + LIMITED_EQUAL;
   if (limited === 0) {
     if (kind !== K_NAME && !isScalar(kind) && kind !== KW_STRING) {
       try syntaxError(ref m, "a limit");
     }
-    try rejectToken(ref m, 302, "%1k is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Error`, `Effect` or fields, as in `{ id: u32 }`", 0);
+    try rejectToken(ref m, 302, "%1k is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Json`, `Error`, `Effect` or fields, as in `{ id: u32 }`", 0);
   }
   advance(ref m);
   return limited;

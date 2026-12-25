@@ -7,6 +7,7 @@ A Types é distribuída sob a [Apache License 2.0 com a exceção do LLVM](LICEN
 | `#textFloat` e `#roundToOdd`, em [numbers.ty](compiler/lib/numbers.ty) | Os dígitos mais curtos de um `f64`, pelo algoritmo Schubfach, de Raffaello Giulietti | [Drachennest](https://github.com/abolz/Drachennest), `src/schubfach_64.cc`. Copyright 2020 Alexander Bolz | Boost Software License 1.0 |
 | `#closest`, em [numbers.ty](compiler/lib/numbers.ty) | A leitura de um `f64`, pelo algoritmo de Michael Eisel e Daniel Lemire | [Wuffs](https://github.com/google/wuffs), `internal/cgen/base/floatconv-submodule-code.c`. Copyright 2020 The Wuffs Authors | Apache License 2.0, uma das duas que o projeto oferece |
 | `vectors`, em [hash.c](compiler/test/hash.c) | Os 64 resultados que conferem a função de hash. Só nos testes | [SipHash](https://github.com/veorq/SipHash), `vectors.h`, de Jean-Philippe Aumasson e Daniel J. Bernstein | CC0 1.0, uma das três que o projeto oferece |
+| [json-suite.json](compiler/test/json-suite.json) | Os 318 textos que conferem o leitor de JSON. Só nos testes | [JSONTestSuite](https://github.com/nst/JSONTestSuite), `test_parsing`. Copyright 2016 Nicolas Seriot | MIT |
 
 As duas primeiras foram reescritas em Types, com mudanças. A função de hash em [hash.inc](compiler/runtime/hash.inc) segue o algoritmo publicado, em Assembly próprio.
 
@@ -50,4 +51,30 @@ SHALL THE COPYRIGHT HOLDERS OR ANYONE DISTRIBUTING THE SOFTWARE BE LIABLE
 FOR ANY DAMAGES OR OTHER LIABILITY, WHETHER IN CONTRACT, TORT OR OTHERWISE,
 ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+```
+
+## MIT, da JSONTestSuite
+
+```
+MIT License
+
+Copyright (c) 2016 Nicolas Seriot
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```

@@ -28,6 +28,7 @@ start 5-sistema host.ts
 start 5-colecoes collections.ts --seed "$seed"
 start 5-hash hash.ts
 start 5-std std.ts
+start 5-json json.ts --seed "$seed"
 start 5-processos process.ts
 start 5-exemplos docs.ts
 start 5-gramaticas grammars.ts --seed "$seed"

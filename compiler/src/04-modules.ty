@@ -743,7 +743,7 @@ function checkCited(ref m: Compiler, declared: Declared, place: u64, depth: u64)
 // The word after extends that is a limit, whatever the file declares with that name.
 function isLimitAt(m: Compiler, token: u64): boolean {
   const word: u64 = wordAt(m, token);
-  return m.tokens[token - 1].kind === KW_EXTENDS && word >= W_EQUAL && word <= W_EFFECT;
+  return m.tokens[token - 1].kind === KW_EXTENDS && ((word >= W_EQUAL && word <= W_EFFECT) || word === W_JSON);
 }
 
 // At this position. A limit before the parameter can still mention what it hides after.

@@ -270,3 +270,48 @@ class E extends Error {} function g(): void throws E { throw new E(); } function
 function f(a: own u8[], c: boolean, d: boolean): void { while (c) { free(a); break; } print(§a[0]); }
 --- `a` was freed on line 2
 --- 2:74 `a` is freed here
+=== T0319 json: função entre os campos
+import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
+class E extends Error {} interface Handler { id: u32; run: () => void; } interface Deep { list: Handler[]; } interface Loop { next: Loop | null; bad: Set<string>; }
+function f(t: string): void { try { try parseJson<§Handler>(t); } catch (e) { switch (e.kind) { case "InvalidJson": break; } } }
+--- `Handler` does not meet the limit `Json`: `run` has no form in JSON
+=== T0319 json: função dentro de um vetor
+import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
+class E extends Error {} interface Handler { id: u32; run: () => void; } interface Deep { list: Handler[]; } interface Loop { next: Loop | null; bad: Set<string>; }
+function f(v: Deep): void { try { try stringifyJson<§Deep>(v); } catch (e) { switch (e.kind) { case "JsonFailed": break; } } }
+--- `Deep` does not meet the limit `Json`: `list[].run` has no form in JSON
+=== T0319 json: Set em um tipo que cita a si mesmo
+import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
+class E extends Error {} interface Handler { id: u32; run: () => void; } interface Deep { list: Handler[]; } interface Loop { next: Loop | null; bad: Set<string>; }
+function f(v: Loop): void { try { try stringifyJson<§Loop>(v); } catch (e) { switch (e.kind) { case "JsonFailed": break; } } }
+--- `Loop` does not meet the limit `Json`: `bad` has no form in JSON
+=== T0319 json: chave que não é string
+import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
+class E extends Error {} interface Handler { id: u32; run: () => void; } interface Deep { list: Handler[]; } interface Loop { next: Loop | null; bad: Set<string>; }
+function f(t: string): void { try { try parseJson<§Map<u32, string>>(t); } catch (e) { switch (e.kind) { case "InvalidJson": break; } } }
+--- `Map<u32, string>` does not meet the limit `Json`: it has no form in JSON
+=== T0319 json: null no lugar do valor inteiro
+import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
+class E extends Error {} interface Handler { id: u32; run: () => void; } interface Deep { list: Handler[]; } interface Loop { next: Loop | null; bad: Set<string>; }
+function f(t: string): void { try { try parseJson<§u32 | null>(t); } catch (e) { switch (e.kind) { case "InvalidJson": break; } } }
+--- `u32 | null` may be `null`, and only a parameter with `extends Nullable` accepts that
+=== T0319 json: JsonValue que pode ser null
+import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
+class E extends Error {} interface Handler { id: u32; run: () => void; } interface Deep { list: Handler[]; } interface Loop { next: Loop | null; bad: Set<string>; }
+function f(t: string): void { try { try parseJson<§(JsonValue | null)[]>(t); } catch (e) { switch (e.kind) { case "InvalidJson": break; } } }
+--- `(JsonValue | null)[]` does not meet the limit `Json`: `[]` has no form in JSON
+=== T0319 json: parâmetro com outro limite
+import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
+class E extends Error {} interface Handler { id: u32; run: () => void; } interface Deep { list: Handler[]; } interface Loop { next: Loop | null; bad: Set<string>; }
+function f<T extends Key>(v: T): void { try { try stringifyJson<§T>(v); } catch (e) { switch (e.kind) { case "JsonFailed": break; } } }
+--- `T` does not meet the limit `Json`: it has no form in JSON
+=== T0317 json: o tipo de quem recebe não basta
+import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
+class E extends Error {} interface Handler { id: u32; run: () => void; } interface Deep { list: Handler[]; } interface Loop { next: Loop | null; bad: Set<string>; }
+function f(t: string): void { try { const x: u32 | null = try §parseJson(t); print(x === null); } catch (e) { switch (e.kind) { case "InvalidJson": break; } } }
+--- the type to read must be written, as in `parseJson<Order>(...)`: the place of the result does not tell it
+=== T0317 json: o mesmo na leitura exata
+import { JsonValue, parseJson, parseJsonExact, stringifyJson } from "std/json";
+class E extends Error {} interface Handler { id: u32; run: () => void; } interface Deep { list: Handler[]; } interface Loop { next: Loop | null; bad: Set<string>; }
+function f(t: string): void { try { const x: u32 = try §parseJsonExact(t); print(x); } catch (e) { switch (e.kind) { case "InvalidJson": break; } } }
+--- the type to read must be written, as in `parseJsonExact<Order>(...)`: the place of the result does not tell it

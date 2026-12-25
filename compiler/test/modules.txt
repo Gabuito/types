@@ -883,7 +883,7 @@ function f<T extends §K>(a: T): void { }
 export function main(): void { f(1); }
 //// b.ty
 export interface Key { a: u32; }
---- T0302 `K` is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Error`, `Effect` or fields, as in `{ id: u32 }`
+--- T0302 `K` is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Json`, `Error`, `Effect` or fields, as in `{ id: u32 }`
 === constantes chamadas Map e Set
 //// main.ty
 import { x, Set } from "./b.ty";

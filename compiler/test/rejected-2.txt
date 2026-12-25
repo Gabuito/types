@@ -2132,6 +2132,16 @@ function a(f: (x: u32) => u32): void { const g: (x: u32, y: u32) => u32 = §f; f
 === T0302 o parâmetro que guarda a função não muda, com correção
 function a(f: (x: u32) => u32): void { const g: (x: u32, y: u32) => u32 = §f; }
 --- found `(x: u32) => u32`, expected `(x: u32, y: u32) => u32`
+=== T0302 a variável de outra função tem o nome do parâmetro, com correção
+function a(f: (x: u32) => u32): void { const g: (x: u32, y: u32) => u32 = §f; }
+function b(): void { let f: u32 = 1; f = 2; }
+--- found `(x: u32) => u32`, expected `(x: u32, y: u32) => u32`
+=== T0302 o parâmetro de um literal, e outra variável com o nome dele, com correção
+function b(): void { const h = (f: (x: u32) => u32): void => { const g: (x: u32, y: u32) => u32 = §f; }; let f: u32 = 1; f = 2; }
+--- found `(x: u32) => u32`, expected `(x: u32, y: u32) => u32`
+=== T0302 o parâmetro é trocado em um literal
+function a(f: (x: u32) => u32): void { const g: (x: u32, y: u32) => u32 = §f; const h = (): void => { if (true) { f = (x) => x; } }; }
+--- found `(x: u32) => u32`, expected `(x: u32, y: u32) => u32`
 === T0202 o erro do catch esconde um parâmetro que também tem kind
 class Boom extends Error {}
 function boom(): void throws Boom { throw new Boom(); }
@@ -2537,3 +2547,38 @@ function g(l: A<() => Item>, flag: boolean): void {
 }
 --- `k` comes from a parameter without `ref`, so it can only be read
 --- 10:19 `l` is stored here
+=== ok os tipos que a chamada genérica diz
+interface Full<T> { readonly tag: "full"; value: T; }
+interface Pair<A> { readonly tag: "pair"; both: A[]; }
+interface Empty { readonly tag: "empty"; }
+type Maybe<T> = Full<T> | Empty;
+type Two<A, B> = Full<A> | Pair<B>;
+interface Box<T> { value: T; tag: u32; }
+function f<T>(m: Maybe<T>): T | null { return null; }
+function pair<A, B>(m: Two<A, B>, b: B): B { return b; }
+function id<T>(x: T): T { return x; }
+function firstValue<T>(items: Box<T>[]): T { return items[0].value; }
+function unbox<T>(b: Box<T>): T { return b.value; }
+function g(a: Full<u32>, b: Full<string>): void {
+  const one: u32 | null = f(a);
+  const two: string | null = f(b);
+  const three: u8 = pair(a, u8(1));
+  const four: (x: u32) => u32 = id((x: u32) => x + 1);
+  const five: u32 = firstValue([...[{ value: u32(42), tag: 1 }]]);
+  const six: u32 = unbox({ ...({ value: u32(42), tag: 1 }), tag: 2 });
+}
+=== T0317 literal de função sem os tipos
+function id<T>(x: T): T { return x; }
+function g(): void { const f = §id((x) => x); }
+--- nothing here tells which type `T` is: write it, as in `id<u32>(...)`
+=== T0505 erro de checked que nada lança
+function f(): void { try { const a: own u8[] = try alloc<u8>(1); free(a); } catch (e) { switch (e.kind) { case "OutOfMemory": break; case §"Overflow": break; } } }
+--- nothing in this `try` throws `Overflow`
+=== T0505 erro de checked que nada lança, com checked em um campo
+interface Unused { checked: u32; }
+function f(): void { try { const a: own u8[] = try alloc<u8>(1); free(a); } catch (e) { switch (e.kind) { case "OutOfMemory": break; case §"Overflow": break; } } }
+--- nothing in this `try` throws `Overflow`
+=== ok 61 erros e nomes de erros e funções predefinidos em campos
+class E0 extends Error { } class E1 extends Error { } class E2 extends Error { } class E3 extends Error { } class E4 extends Error { } class E5 extends Error { } class E6 extends Error { } class E7 extends Error { } class E8 extends Error { } class E9 extends Error { } class E10 extends Error { } class E11 extends Error { } class E12 extends Error { } class E13 extends Error { } class E14 extends Error { } class E15 extends Error { } class E16 extends Error { } class E17 extends Error { } class E18 extends Error { } class E19 extends Error { } class E20 extends Error { } class E21 extends Error { } class E22 extends Error { } class E23 extends Error { } class E24 extends Error { } class E25 extends Error { } class E26 extends Error { } class E27 extends Error { } class E28 extends Error { } class E29 extends Error { } class E30 extends Error { } class E31 extends Error { } class E32 extends Error { } class E33 extends Error { } class E34 extends Error { } class E35 extends Error { } class E36 extends Error { } class E37 extends Error { } class E38 extends Error { } class E39 extends Error { } class E40 extends Error { } class E41 extends Error { } class E42 extends Error { } class E43 extends Error { } class E44 extends Error { } class E45 extends Error { } class E46 extends Error { } class E47 extends Error { } class E48 extends Error { } class E49 extends Error { } class E50 extends Error { } class E51 extends Error { } class E52 extends Error { } class E53 extends Error { } class E54 extends Error { } class E55 extends Error { } class E56 extends Error { } class E57 extends Error { } class E58 extends Error { } class E59 extends Error { } class E60 extends Error { }
+interface Unused { checked: u32; writeFile: u32; readonly runProgram: u32; }
+function f(a: Unused): Unused { return { checked: a.checked, writeFile: 1, runProgram: a.runProgram }; }

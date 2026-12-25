@@ -683,11 +683,6 @@ types_image:
         lea     eax, [rax+r14+0xfff]
         and     eax, -0x1000
         mov     [rsp+PE_IMAGE_AT], eax
-        mov     eax, [rbx+PE_ENTRY_AT]
-        mov     [rsp+PE_ENTRY_AT], eax
-        sub     eax, PE_TEXT
-        cmp     eax, r13d
-        jae     .bad
         call    .sum
         mov     [rsp+PE_SUM_AT], eax
 
@@ -695,6 +690,10 @@ types_image:
         mov     rax, r8
         shr     rax, I_COUNT
         jnz     .bad
+        bt      r8, I_CreateProcessW    ; this process starts at the loader, as every program that
+        jc      .starts                 ; has the part RUN, and the others at the start of the text
+        mov     dword [rsp+PE_ENTRY_AT], PE_TEXT
+.starts:
         lea     rdi, [rsp+TI_IMPORTS]
         call    imports_of
         mov     [rsp+PE_DIR_AT+4], eax

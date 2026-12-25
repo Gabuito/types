@@ -85,7 +85,7 @@ Cada thread junta o próprio PR quando a validação do último commit não for 
 
 ## Desempenho e limites do Wine
 
-As regressões de desempenho aparecem no resultado e no relatório, e não reprovam. Os limites são 3% em instruções, 10% no tamanho do binário e 25% no tempo relativo ao C `-O0`, que tem mais ruído. Um aumento de tempo acima do limite, mas dentro da dispersão das medidas, aparece como "inconclusivo por ruído": o programa é medido de novo uma vez e, se o aumento se repetir, vira regressão. Em um computador real, medido poucas vezes, uma medida anterior já serve de base.
+As regressões de desempenho aparecem no resultado e no relatório, e não reprovam. Os limites são 3% em instruções, 10% no tamanho do binário e 25% no tempo relativo ao C `-O0`, que tem mais ruído. Um aumento de tempo acima do limite, mas dentro da dispersão das medidas, aparece como "inconclusivo por ruído": o programa é medido de novo uma vez e, se o aumento se repetir, vira regressão. Tempos só são comparados com os do mesmo processador e sistema, mesmo que a última medida seja de outro. Se não houver nenhuma, o relatório diz "tempo não comparado: processador sem medida anterior", e nunca que não houve regressão. Tamanho e instruções são comparados com qualquer uma. Tudo é comparado também com a última versão lançada, para que uma piora lenta apareça; os tempos, só se ela foi medida no mesmo processador.
 
 **Wine não é Windows.** Ele executa o mesmo binário PE, mas com outra implementação do `kernel32.dll`. Por isso os resultados aparecem como "Windows (Wine)".
 
@@ -107,7 +107,9 @@ Um programa feito para a versão X funciona na versão Y quando X não é poster
 ## Lançar uma versão
 
 1. Em um PR, mude o arquivo `version.json` e escreva as notas em `docs/versoes/VERSÃO.md`: o que há de novo e os limites conhecidos. Valide e junte. O resultado da validação é acrescentado no fim das notas.
-2. Na `main`, rode `node tools/validate.ts` e `node tools/release.ts`. Os arquivos ficam em `out/release/`.
+2. No commit da versão, rode `node tools/validate.ts` e `node tools/release.ts`. Os arquivos ficam em `out/release/`.
 3. Publique com `node tools/release.ts --publish`, em um computador cujo `gh` possa criar versões. As sessões na nuvem não podem. A alternativa é criar a versão na página do GitHub, com os arquivos e o texto de `notes.md`.
 
-O comando recusa um commit sem validação aprovada ou um binário diferente do que foi testado, e gera as somas SHA-256. Uma versão final exige tudo aprovado nos dois sistemas; uma pré-versão, como `0.1.0-rc.1`, lista o que falta.
+Uma versão só de correções pode sair de uma linha própria, a partir da tag da versão anterior, sem levar o que a `main` já tem da próxima. As correções chegam à `main` por PR da mesma linha. O commit da versão precisa estar contido na `main`, ter a validação completa aprovada nele mesmo e descender da versão anterior.
+
+O comando recusa um commit que não cumpra isso ou um binário diferente do que foi testado, e gera as somas SHA-256. Uma versão final exige tudo aprovado nos dois sistemas; uma pré-versão, como `0.1.0-rc.1`, lista o que falta.

@@ -88,9 +88,9 @@ O compilador escreve o arquivo inteiro, sem ligador. Na memória, na ordem dos e
 | Constantes do runtime | `.idata` | leitura | Importações, textos e tabelas do runtime, e o que o programa diz a ele, como o endereço de `main` |
 | Dados | `.data` | leitura e escrita | 128 KB que começam em zero e não ocupam lugar no arquivo |
 | Código | `.text` | leitura e execução | As partes do runtime e as funções do programa |
-| Constantes do programa | `.rdata` | leitura | Literais de texto, constantes globais, funções usadas como valor e a tabela de potências |
+| Constantes do programa | `.rdata` | leitura | Literais de texto, constantes globais, funções usadas como valor os números dos erros e a tabela de potências |
 
-Nada pode ser alterado e executado. O código só tem uma constante dentro, nos programas com `catch`: a tabela de 512 bytes com os números dos erros. O runtime alcança os dados e as constantes dele por distâncias fixas, em `runtime/layout.inc`.
+Nada pode ser alterado e executado. O código não tem constantes dentro. O runtime alcança os dados e as constantes dele por distâncias fixas, em `runtime/layout.inc`.
 
 O runtime é dividido em partes (`PART_...`), e um programa só leva as que usa. Cada uma fica sempre no mesmo lugar: o espaço das que faltam no meio é preenchido com `int3`, e as que faltam no fim não ocupam nada. No Windows, a macro `SYSTEM` registra cada chamada ao sistema, e o compilador importa só as funções que as partes presentes chamam. Um programa que só escreve importa cinco. Quem usa `runProgram`, como o compilador, importa todas, porque as entrega ao programa que executa.
 
@@ -142,7 +142,7 @@ No Windows, o binário carrega em endereço fixo (sem ASLR) e não traz a tabela
 No Windows, a primeira execução de um arquivo novo é lenta. Por isso `runProgram`, que `run` usa, não grava o programa:
 
 1. Inicia o próprio executável atual como outro processo e lhe passa a imagem do programa por memória compartilhada, que só quem cria o processo pode indicar.
-2. Antes de qualquer código próprio, o processo novo copia a imagem para páginas suas, refaz por conta própria o cabeçalho e as importações que ela deveria ter e exige que sejam iguais, byte a byte. A exceção é o ponto de entrada, que ele copia da própria imagem, só confere que está dentro do código e não usa: o programa começa sempre no lugar normal. Corrige os endereços que as constantes globais guardam, cuja lista vem na imagem (`C_MOVING`). Só então dá a cada parte a permissão dela: o código, executável, já sem permissão de escrita.
+2. Antes de qualquer código próprio, o processo novo copia a imagem para páginas suas, refaz por conta própria o cabeçalho e as importações que ela deveria ter e exige que sejam iguais, byte a byte. Corrige os endereços que as constantes globais guardam, cuja lista vem na imagem (`C_MOVING`). Só então dá a cada parte a permissão dela: o código, executável, já sem permissão de escrita.
 3. Qualquer outra imagem, mesmo que a diferença seja só uma importação ou uma permissão, e a que o processo novo não aceitar vão para um arquivo temporário, na pasta indicada pela variável `TMP`. O sistema a carrega como qualquer programa, e o arquivo é apagado quando o programa termina.
 
 Se o processo que chamou `runProgram` for encerrado à força, o programa termina junto.

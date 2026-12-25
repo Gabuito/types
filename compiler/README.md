@@ -93,7 +93,7 @@ O compilador escreve o arquivo inteiro, sem ligador. Na memória, na ordem dos e
 | Código | `.text` | leitura e execução | As partes do runtime e as funções do programa |
 | Constantes do programa | `.rdata` | leitura | Literais de texto, constantes globais, funções usadas como valor e a tabela de potências |
 
-Nada pode ser alterado e executado, e o código não tem constantes dentro. O runtime alcança os dados e as constantes dele por distâncias fixas, em `runtime/layout.inc`.
+Nada pode ser alterado e executado. O código só tem uma constante dentro, nos programas com `catch`: a tabela de 512 bytes com os números dos erros. O runtime alcança os dados e as constantes dele por distâncias fixas, em `runtime/layout.inc`.
 
 O runtime é dividido em partes (`PART_...`), e um programa só leva as que usa. Cada uma fica sempre no mesmo lugar: o espaço das que faltam no meio é preenchido com `int3`, e as que faltam no fim não ocupam nada. No Windows, a macro `SYSTEM` registra cada chamada ao sistema, e o compilador importa só as funções que as partes presentes chamam. Um programa que só escreve importa seis, três delas para que um estouro de pilha seja informado. Quem usa `runProgram`, como o compilador, importa todas, porque as entrega ao programa que executa.
 
@@ -147,7 +147,7 @@ No Windows, o binário carrega em endereço fixo (sem ASLR) e não traz a tabela
 No Windows, a primeira execução de um arquivo novo é lenta. Por isso `runProgram`, que `run` usa, não grava o programa:
 
 1. Inicia o próprio executável atual como outro processo e lhe passa a imagem do programa por memória compartilhada, que só quem cria o processo pode indicar.
-2. Antes de qualquer código próprio, o processo novo copia a imagem para páginas suas, refaz por conta própria o cabeçalho e as importações que ela deveria ter e exige que sejam iguais, byte a byte. Corrige os endereços que as constantes globais guardam, cuja lista vem na imagem (`C_MOVING`). Só então dá a cada parte a permissão dela: o código, executável, já sem permissão de escrita.
+2. Antes de qualquer código próprio, o processo novo copia a imagem para páginas suas, refaz por conta própria o cabeçalho e as importações que ela deveria ter e exige que sejam iguais, byte a byte. A exceção é o ponto de entrada, que ele copia da própria imagem, só confere que está dentro do código e não usa: o programa começa sempre no lugar normal. Corrige os endereços que as constantes globais guardam, cuja lista vem na imagem (`C_MOVING`). Só então dá a cada parte a permissão dela: o código, executável, já sem permissão de escrita.
 3. Qualquer outra imagem, mesmo que a diferença seja só uma importação ou uma permissão, e a que o processo novo não aceitar vão para um arquivo temporário, na pasta indicada pela variável `TMP`. O sistema a carrega como qualquer programa, e o arquivo é apagado quando o programa termina.
 
 Se o processo que chamou `runProgram` for encerrado à força, o programa termina junto.
@@ -164,7 +164,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `compatible.ts` | Refaz a 0.1.0 e confere que tudo o que ela aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md). As recusas permitidas estão no arquivo, uma a uma |
 | `unused.ts` | Acrescenta declarações sem uso, como uma união de tipos que já existem, aos programas dos outros testes e a programas sorteados: a resposta do compilador precisa ser a mesma. Os sorteados tentam alterar o que veio de um parâmetro só de leitura, por uniões, objetos e vetores. Os aceitos rodam, e o parâmetro precisa sair igual |
 | `fuzz-passing.ts` | Programas aleatórios com erros e efeitos que passam de uma função para outra, também dentro de interfaces, vetores e `Map`, e com funções entregues depois a um objeto pronto: o programa precisa ser aceito com exatamente os que o teste calculou e recusado sem um deles |
-| `images.ts` | Lê os executáveis dos dois sistemas, e o `types.exe`: cada campo do cabeçalho, as permissões, a soma, a versão, as funções importadas, que precisam ser exatamente as que o código chama, e que não há constantes no código |
+| `images.ts` | Lê os executáveis dos dois sistemas, e o `types.exe`: cada campo do cabeçalho, as permissões, a soma, a versão, as funções importadas, que precisam ser exatamente as que o código chama, e que os textos do runtime e do programa não estão no código |
 | `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, também depois de aplicado cada `fix`. Nos de Types-0, com a mesma posição, o mesmo código e o mesmo nome de erro da semente, menos onde ela recusa a sintaxe ou o código usa uma palavra que Types-1 reservou (os nomes que ele já traz prontos, como `args`, são trocados antes por um que ninguém conhece, e também o nome de uma função usado sem chamada, que é um valor desde Types-2 e que `rejected-2.txt` confere em cada posição); o teste mostra quantos foram, por motivo. Nos de Types-1 e Types-2, um programa que ainda é aceito roda e precisa terminar bem |
 | `numbers.ts` | A escrita e a leitura de mais de 500 mil números `f64`, comparadas com as do Node |
 | `collector.ts` | O coletor em programas da Types: mais de 10 GiB de lixo em ciclos, com pico de até 64 MiB, uma lista de 10 milhões de objetos e um vetor de 10 milhões de `f64` |

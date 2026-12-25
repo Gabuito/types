@@ -1,6 +1,6 @@
 # Créditos de terceiros
 
-A Types é distribuída sob a [Apache License 2.0](LICENSE). As partes abaixo foram adaptadas de código de outros autores ou vêm dele, e mantêm a licença e o crédito de origem.
+A Types é distribuída sob a [Apache License 2.0 com a exceção do LLVM](LICENSE), `Apache-2.0 WITH LLVM-exception`. A exceção cobre só o código da própria Types. As partes abaixo foram adaptadas de código de outros autores ou vêm dele, e mantêm a licença e o crédito de origem.
 
 | Onde | O que é | Origem | Licença |
 | --- | --- | --- | --- |
@@ -12,13 +12,13 @@ As duas primeiras foram reescritas em Types, com mudanças. A função de hash e
 
 ## Nos programas que você compila
 
-Um programa compilado leva só as partes que usa. Quem distribui o executável precisa cuidar disto:
+Um programa compilado leva só as partes que usa. **Só um caso exige um aviso:** o programa que lê `f64` de um texto.
 
-- **Se o programa lê `f64` de um texto,** com `parse<f64>`, ele contém a parte do Wuffs. A Apache License 2.0 exige que uma cópia dela vá junto com o executável. O modo mais simples é incluir os arquivos `LICENSE` e `THIRD-PARTY.md` deste repositório.
+- **Se o programa lê `f64` de um texto,** com `parse<f64>`, ele contém a parte do Wuffs. A Apache License 2.0 exige que uma cópia dela vá junto com o executável, e a exceção da Types não vale para o código do Wuffs. O modo mais simples é incluir os arquivos `LICENSE` e `THIRD-PARTY.md` deste repositório.
 - **Se o programa só escreve `f64`,** ele contém a parte do Drachennest. A licença Boost dispensa o aviso em executáveis.
-- **Todo programa** leva também o runtime da Types, que está sob a mesma [Apache License 2.0](LICENSE) e, portanto, pede a mesma cópia.
+- **O runtime e a biblioteca da Types,** que vão em todo programa, não exigem nada: a exceção dispensa a cópia da licença e os avisos quando essas partes entram em um executável por meio da compilação.
 
-O executável `types` contém as duas partes, a do Drachennest também em forma de texto, e por isso é distribuído com os dois arquivos.
+Repassar o próprio `types` é outra coisa: ele contém as duas partes, a do Drachennest também em forma de texto, e vai sempre com os dois arquivos.
 
 ## Ferramentas
 

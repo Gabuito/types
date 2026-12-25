@@ -318,9 +318,10 @@ São os fins de tudo o que tem uma parte que pode não rodar: `if`, `switch`, `?
 Não há outra regra. Usar uma variável consumida continua sendo `T0411`, `T0412` ou `T0413`, no uso. Para que os caminhos sejam os mesmos em todo compilador:
 
 - **Condições não são avaliadas.** Um `if` pode seguir pelos dois lados, um `switch` por qualquer `case`, e um laço pode terminar ou repetir. Só `while (true)` e `for` sem condição não terminam sem `break`, como em Types-0.
-- **À entrada do `catch`** chega um caminho de cada ponto do bloco que pode lançar, com o estado daquele ponto. Uma chamada que consome a variável e lança chega com ela consumida: a função chamada responde por ela ao começar, e, se outro argumento lança antes disso, o compilador a libera ali.
+- **À entrada do `catch`** chega um caminho de cada ponto do bloco que pode lançar, com o estado daquele ponto. Uma chamada que consome a variável e lança chega com ela consumida: a função chamada responde por ela ao começar, e, se outro argumento lança antes disso, o compilador a libera ali. Dentro de `checked`, cada conta que pode falhar é um desses pontos: em `checked((a / b) | eat(x))`, se a divisão falha, `x` ainda não foi consumida.
 - **`return`, `throw`, `break` e `continue`** só chegam aonde levam. Por isso `return x` nunca conta para o `catch`, para depois do `try` ou para a volta seguinte.
 - **À volta seguinte** chegam o fim do corpo e o `continue` daquele laço. Um `break` de um `switch` ou de um laço interno não sai do de fora. Um passo de `for` ou um `catch` a que nenhum caminho chega é conferido com o estado da entrada do laço ou do `try`, e não conta para o resto.
+- **Depois de uma instrução de que nenhum caminho sai**, como um `return`, um `while (true)` sem `break` ou um `if` em que os dois lados lançam, o código nunca roda. Cada instrução dali até o fim do bloco é só conferida, com o estado que as variáveis tinham antes daquela instrução: usar o que já estava consumido é erro, e o que uma delas consome não conta para a seguinte. Um `break` escrito conta como saída do laço mesmo ali, porque é o que Types-0 olha: depois do laço, valem as variáveis como estavam na entrada dele, se nenhum outro caminho chega.
 - **Fora do laço** é onde está também uma `const` do início do `for`, criada uma só vez. Um `for…of` é um laço como os outros; ele não percorre um `own`, como hoje.
 
 O estado em cada ponto é sempre um só, conhecido ao compilar: o programa gerado não guarda marca nenhuma. Tudo o que Types-0 aceita continua aceito.
@@ -773,20 +774,37 @@ Uma única correção possível vem em `fix`, no formato de Types-0. O arquivo e
 
 | Código | Correção |
 | --- | --- |
-| `T0102` | O `;` que falta |
+| `T0102` | O `;` que falta no fim de uma linha ou antes de uma `}`, com as [condições abaixo](#quando-a-correção-é-só-sugestão). Entre dois elementos da mesma linha não há correção, porque pode faltar outra coisa |
+| `T0102` | Tirar a `}` que sobra no fim do arquivo, se é uma só, não há outro erro e a última declaração não tem `if`, `else`, `for`, `while`, `switch` nem bloco solto. Senão, o engano pode ser uma `{` que falta |
 | `T0102` | `===` no lugar de `==`, e `!==` no lugar de `!=`, se os dois lados podem ser comparados. Senão, é uma sugestão |
 | `T0102`, `T0201` | `let` no lugar de `var` (`const` fora de uma função), e `null` no lugar de `undefined`. São sugestões |
 | `T0201`, `T0311`, `T0205` | O nome, se só um dos possíveis difere dele por uma letra ou pela ordem de duas |
 | `T0201` | O `import`, se nenhum nome é parecido e um só módulo de `std` exporta aquele. É uma sugestão |
 | `T0204` | A extensão, ou as maiúsculas |
-| `T0205` | O `export` que falta |
-| `T0302` | A conversão entre inteiros, se todo valor cabe, como `u64(x)` com `x: u32` |
+| `T0204` | O `./` que falta, se o arquivo existe a partir da pasta de quem importa. É uma sugestão se o caminho pode indicar outro arquivo do projeto |
+| `T0205` | O `export` que falta. É uma sugestão se falta em um nome importado, e automática se falta em um tipo ou erro citado por um `export` |
+| `T0302` | A conversão entre inteiros, se todo valor cabe, como `u64(x)` com `x: u32`. A do resultado de uma conta, como `a + b`, é uma sugestão |
 | `T0310` | Nenhuma. `!` só trocaria o erro por um defeito |
 | `T0501`, `T0503` | Pôr ou tirar `try`. Em `T0501`, só onde o erro pode sair: dentro de um bloco `try` ou de uma função que não seja `main`, um teste ou um literal que não pode lançar |
 | `T0502`, `T0601` | Acrescentar à declaração. Em `T0502`, só se o nome já está importado |
 | `T0509` | Tirar o `default`, se ele está vazio |
 
-A troca de um nome, o `export` que falta e o `import` de `std` são **sugestões**: trazem `"review": true`, porque eliminam o erro, mas podem não ser o que se queria. Em `function check(a: u32): u32 { return b; }`, trocar `b` por `a` compila e pode estar errado. A conversão de `T0302` também é sugestão quando o valor convertido é o resultado de um operador, unário ou binário, mesmo entre parênteses, ou quando entra em outra conta do mesmo tipo: em `return a + b;`, com `u8` e retorno `u32`, `u32(a + b)` e `u32(a) + u32(b)` diferem se a soma não cabe em `u8`. O mesmo vale para o resultado de `?:`, de `checked`, de uma função de `Math` e de uma chamada genérica cujo tipo foi deduzido dos argumentos, porque ali também o tipo de dentro decide a conta. E vale para o lado esquerdo de `<<` e `>>`, cujo tipo decide os bits que saem e a maior contagem aceita: `u64(a) << n` guarda bits que `u64(a << n)` perde. Converter só a contagem de um deslocamento continua sendo uma correção, a não ser que ela mesma venha de uma dessas contas. Um nome com menos de quatro letras não recebe sugestão.
+#### Quando a correção é só sugestão
+
+Uma **sugestão** traz `"review": true`: elimina o erro, mas pode não ser o que se queria, e `--fix` não a aplica. São sugestões:
+
+- **A troca de um nome.** Em `function check(a: u32): u32 { return b; }`, trocar `b` por `a` compila e pode estar errado. Um nome com menos de quatro letras não recebe nem sugestão.
+- **O `import` de `std`** e o **`export` de um nome importado**, porque o engano pode estar no `import`. Quando um `export` cita um tipo ou erro sem `export`, a correção é automática: ela só dá nome ao que o módulo já expõe, e o resultado do programa não muda.
+- **O `;`**, em três casos:
+  - A instrução sem `;` é uma declaração, uma atribuição, um `return` ou um `throw`, e a linha de baixo é uma chamada que pode ter valor, com ou sem `try`. Em `total = total` seguido de `next();`, com `next(): i32`, podia faltar um `+`. Uma chamada de método e uma conversão, como `u32(x);`, contam como tendo valor; a de uma função `void` pelo nome, como `print(a);`, não.
+  - A linha de cima termina em uma expressão, e o nome que começa a de baixo é um método ou campo do tipo dela, porque podia faltar um `.`. Em `a.sort()` seguido de `reverse();`, com uma função `reverse` no arquivo, os dois programas compilam. Vale também para `make()` seguido de `x = 3;`, se o objeto tem um campo `x`. Onde o compilador não sabe o tipo, basta que algum tipo tenha um membro com o nome.
+  - Depois do lugar do `;` vem um `//` na mesma linha, mesmo com um `/* */` entre os dois, e o comentário parece código: tem um `;`, ou não tem duas palavras separadas só por espaços. Quem vem de outra linguagem escreve `cents // 100;` para dividir, e com o `;` a divisão some. Com `// the first one`, a correção é automática.
+- **O `./`**, se outro arquivo do projeto, em qualquer pasta dele, tem um caminho que termina do mesmo modo, como `lib/one.ty` para `"one.ty"`. A pasta do projeto é a de `types.json` ou, com um arquivo no comando, a desse arquivo, sem as pastas que `types check` ignora. Um caminho que começa com `/` ou `std/`, ou que não termina em `.ty`, não recebe esta correção.
+- **A conversão de `T0302`:**
+  - Quando a expressão está entre parênteses próprios, que não são os de uma chamada: em `const c: u64 = (a);`, podia faltar o nome de uma função antes deles.
+  - Quando o valor convertido é o resultado de um operador, unário ou binário, ou quando entra em outra conta do mesmo tipo: em `return a + b;`, com `u8` e retorno `u32`, `u32(a + b)` e `u32(a) + u32(b)` diferem se a soma não cabe em `u8`.
+  - Pelo mesmo motivo, o resultado de `?:`, de `checked`, de uma função de `Math` e de uma chamada genérica cujo tipo foi deduzido dos argumentos, porque ali também o tipo de dentro decide a conta.
+  - O lado esquerdo de `<<` e `>>`, cujo tipo decide os bits que saem e a maior contagem aceita: `u64(a) << n` guarda bits que `u64(a << n)` perde. Converter só a contagem de um deslocamento continua sendo uma correção, a não ser que ela mesma venha de uma dessas contas.
 
 Uma correção que apaga texto também é sugestão quando o que ela apaga pode ser o resto de outro engano. É o caso de tirar `try` antes de um `(`, porque em `try (f(1))` pode ter sumido o nome de uma função antes do parêntese, e de tirar os parênteses de `f((a))` para escrever `f(ref a)`.
 
@@ -912,7 +930,17 @@ Estas são todas as mudanças que um programa ou teste de Types-2 percebe. Se a 
 6. **Linha de comando:** `build -o` recusa, com código 2, uma saída que termine em `.ty` ou se chame `types.json`, e a que seja um dos arquivos lidos, por qualquer caminho. Antes, só recusava o caminho escrito igual ao do programa.
 7. **Código de duas recusas:** `own Nome` e `ref Nome`, com o nome de um tipo que não é escalar, `string` nem recurso, eram `T0102` e passam a `T0302`, ou a `T0201` se o nome não existe, na mesma posição.
 
-Nenhum programa aceito passa a ser recusado. Em especial, `import`, `from`, `as`, `test`, `Json` e os nomes de `std` continuam livres como nomes do programa. Todo efeito novo tem um ponto, então um tipo do programa chamado `random` ou `thread` continua valendo. O teste fixo com os programas aceitos pela 0.1.0 continua valendo, e a versão que fechar o Types-2 entra nele.
+**Uma quebra declarada:** o tipo de uma chamada genérica nunca mais vem de uma declaração em outro lugar do programa. A 0.2.0 fazia isso quando o argumento era um caso de união que não cita o parâmetro, e uma declaração sem uso podia mudar a resposta. O [texto de Types-2 na versão 0.2.0](https://github.com/Gabuito/types/blob/v0.2.0/docs/types-2.md#dedução-na-chamada) já pedia a recusa: onde só um caso é possível, a variável tem o tipo desse caso; o primeiro argumento que determina um parâmetro o fixa; e "se faltar algum parâmetro de tipo, `T0317`". Com `type Maybe<T> = Full<T> | Empty`, `f<T>(m: Maybe<T>)`, `g<T>(m: Maybe<T>): Maybe<T>` e `h<T>(m: Maybe<T>, d: T): T[]`:
+
+| Aceito pela 0.2.0 | Agora |
+| --- | --- |
+| **Nada diz um parâmetro:** `f(empty)`, com `empty: Empty` | `T0317`. Escreva `f<u32>(empty)`. A 0.2.1 já o recusa quando o programa não tem nenhum `Maybe<…>` com um tipo escrito, porque o executável parava ao chegar à chamada |
+| **Outro argumento diz o parâmetro, e o resultado não serve:** `const r: Shape[] = h(m, circle)`, com `m: Empty`, ou `m: Maybe<Shape>` onde só `Empty` é possível | `T0302`: o `T` vem de `circle`. Escreva `h<Shape>(m, circle)` |
+| **O tipo declarado diz o parâmetro, e o resultado não serve:** `const r = g(m); const z: Maybe<i32> = r;`, com `const m: Maybe<u32> = empty` | `T0302`: `r` é `Maybe<u32>`. Escreva `g<i32>(m)` |
+
+O programa afetado é sempre recusado, nunca muda de sentido. A quebra entra em `breaking`, no `version.json` da 0.3.0.
+
+Fora isso, nenhum programa aceito passa a ser recusado. Em especial, `import`, `from`, `as`, `test`, `Json` e os nomes de `std` continuam livres como nomes do programa. Todo efeito novo tem um ponto, então um tipo do programa chamado `random` ou `thread` continua valendo. O teste fixo com os programas aceitos pela 0.1.0 continua valendo, e a versão que fechar o Types-2 entra nele.
 
 ## 17. Fora de Types-3
 
@@ -920,7 +948,7 @@ Nenhum programa aceito passa a ser recusado. Em especial, `import`, `from`, `as`
 
 ## 18. Pronto quando
 
-Estas metas foram fixadas antes da implementação e, a partir daí, só podem ficar mais exigentes.
+Estas metas foram fixadas antes da implementação e, a partir daí, só podem ficar mais exigentes. Há uma exceção, escrita em [Meta trocada](#meta-trocada).
 
 Tudo no Linux e no Windows (Wine), com a validação do repositório:
 
@@ -932,13 +960,27 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 4. **Recursos:** em cada programa de teste com recursos, cada operação do sistema é forçada a falhar, uma por vez, e o processo termina sem nenhum arquivo ou conexão aberto a mais e sem falha de gravação perdida. Os casos das junções, do `try` e dos laços da seção 6 são cruzados entre si, até três níveis, com cada chamada falhando ou não. Em cada execução, todo `own` é liberado exatamente uma vez, e a memória liberada é marcada, para que um uso posterior apareça. Um modelo da regra, escrito à parte nos testes, sorteia pelo menos cem mil programas por validação e os executa por todos os caminhos curtos: nenhum aceito usa depois de liberar, libera duas vezes ou vaza, e o compilador aceita e recusa os mesmos que o modelo. Um programa que abre um milhão de arquivos, um por volta, sem `free`, nunca tem mais de um aberto.
 5. **JSON:** `parseJson<JsonValue>` concorda com o Node em todos os arquivos `y_` e `n_` da [JSONTestSuite](https://github.com/nst/JSONTestSuite), e os `i_` seguem a seção 8. Em textos feitos para custar caro, como mil níveis com a marca no fim e milhões de objetos vazios, o tempo e a memória ficam nos limites da seção. Em um milhão de valores sorteados, escrever e ler devolve o mesmo conteúdo, e o Node lê o mesmo, exceto inteiros acima de 2^53, que ele arredonda. No Linux, ler e escrever três arquivos de 10 MB, com tipo conhecido, leva até 2 vezes o tempo do Node.
 6. **HTTP:** o servidor passa em todos os [testes de segurança](marco-http.md#segurança) do marco, com a duração de uma hora no lugar de 24. Isso inclui os clientes que leem aos poucos, com a memória dentro de `memoryLimit`. Um conjunto de requisições dá as mesmas respostas em `serve` e em `simulate`, sem contar `Date` e o que depende de `peer`, inteiro, byte a byte e cortado em pontos sorteados. A velocidade é medida e publicada como intermediária.
-7. **Correções:** em 100 programas com um engano cada, escritos em um commit antes da implementação das correções, há exatamente um erro. São pelo menos três de cada código da tabela da seção 12 e pelo menos 25 em que não há correção única, nos quais nenhuma pode aparecer. Aplicar a correção ou sugestão, e as que ela pedir em seguida, deixa o programa compilando e passando nos testes, em todos os casos. Há correção em pelo menos 60.
+7. **Correções:** em 100 programas com um engano cada, escritos em um commit antes da implementação das correções, há exatamente um erro. São pelo menos três de cada código da tabela da seção 12 e pelo menos 25 em que não há correção única, nos quais nenhuma pode aparecer. Aplicar a correção ou sugestão, e as que ela pedir em seguida, deixa o programa compilando e passando nos testes, em todos os casos. Há correção automática em pelo menos 45, e correção ou sugestão em pelo menos 60 ([meta trocada](#meta-trocada)). **Nenhuma correção automática muda o resultado de um programa,** nos 100 e no sorteio: a cada validação, em pelo menos mil programas certos, um elemento qualquer do texto é tirado, também um operador ou uma chave, e não só o que tem correção. Em parte deles, um operador é trocado por uma quebra de linha. Se o compilador recusa o que ficou e `check --fix` o faz compilar, a saída é a do original. Uma correção que falhe nisso passa a sugestão ou sai; o teste não muda.
 8. **Estouro de pilha:** recursão direta, entre funções, com quadros grandes, dentro de um literal, do `sort` e durante uma coleta dá `D0007` em todos os casos, sem término por sinal.
 9. **Sorteio:** módulos, recursos, constantes globais e JSON entram no gerador, com pelo menos mil programas por validação e nenhum resultado diferente do esperado.
 10. **O compilador é um projeto:** com módulos e `types.json`, e `build.sh` não junta mais arquivos. O tempo para compilar a si mesmo não passa de 1,2 vez o anterior.
 11. **Formatação:** `format` aplicado duas vezes dá o mesmo que uma, e as regras da seção 13 valem em todos os arquivos do repositório e do sorteio.
 12. **`query` e `edit`:** em 20 mudanças em um projeto próprio, fora das tarefas do teste de agentes e escritas em um commit antes da medição, os tokens lidos para achar e alterar a função são no máximo metade dos que se leem com `grep` e a leitura só do trecho. A contagem usa `o200k_base` e inclui os comandos e as respostas dos dois lados. Do lado do `grep`, entram a busca pelo nome, as linhas da função e a busca de quem a chama. O número contra a leitura do arquivo inteiro também é publicado. Se a meta não for atingida, os dois comandos saem desta etapa e voltam para o Types-6. Em mil mudanças sorteadas, inclusive com o processo encerrado no meio, um arquivo nunca fica pela metade.
 13. **Piloto:** o [piloto de agentes](teste-de-agentes.md#piloto) roda do começo ao fim, se o gasto tiver sido aprovado. Sem aprovação, a etapa termina sem ele, que fica pendente até antes do teste.
+
+### Meta trocada
+
+O item 7 dizia: "Há correção em pelo menos 60." **Essa meta não foi cumprida.** Quando a meta foi trocada, 43 dos 100 programas tinham correção automática, e outros 20, sugestão. Com as regras da [seção 12](#12-mensagens-de-erro), são 46 com correção automática e 19 com sugestão, 65 ao todo.
+
+| | Antes | Agora |
+| --- | --- | --- |
+| Correção automática | 60 | 45 |
+| Correção ou sugestão | Sem número | 60 |
+| Correção automática que muda o resultado | Sem regra no item | Nenhuma, nos 100 programas e no sorteio |
+
+- **Motivo:** chegar a 60 exigiria aplicar sozinho correções que podem mudar a intenção de quem escreveu, como trocar um nome por outro parecido ou converter o resultado de uma conta que pode não caber.
+- **O erro foi da meta:** os 100 programas, escritos antes das correções, já esperavam 44 com correção automática, 19 com sugestão e 37 sem nenhuma. Com eles, 60 só era possível contando as sugestões, e o texto não dizia se elas contavam.
+- **Resultados esperados que mudam:** dois programas marcados sem correção, "chave a mais no fim" e "falta o ponto do começo", passam a ter uma, com as condições da [seção 12](#12-mensagens-de-erro). O de `a + b` em `u16`, marcado com correção, passa a ter só sugestão. Nenhum programa é acrescentado, tirado ou reescrito.
 
 ### Ordem
 

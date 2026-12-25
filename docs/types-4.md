@@ -5,7 +5,7 @@ Types-4 adds to [Types-3](types-3.md) data stored by value (`struct`), an indepe
 - It is the first document of the rules written in English. The older ones are still in Portuguese, and will be translated without changing a rule. A summary in Portuguese is in [resumo-types-4.md](resumo-types-4.md).
 - **Nothing here is in the compiler yet.** The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the five documents is refused, never accepted with another meaning.
-- A valid Types-3 program is a valid Types-4 program with the same result, except for what [section 16](#16-compatibility) lists. Every program that is no longer accepted is refused with a message, and never changes its meaning silently.
+- A valid Types-3 program is a valid Types-4 program with the same result, except for what [version 0.4.0](#14-version-040) changes and [section 16](#16-compatibility) lists. Every program that is no longer accepted is refused with a message, and never changes its meaning silently.
 
 ## 1. Example
 
@@ -339,7 +339,31 @@ src/world.ty:31:1 frees: line
 - There is one level, for `run` and `build`, with no option. `types run --watch` can use less, with the same results.
 - `readText` no longer reads to an array and copies it to the managed memory.
 
-## 14. `openInside`, in `std/fs`
+## 14. Version 0.4.0
+
+This section is complete by itself, and is the first part of the stage. Version 0.4.0 has what is here and nothing else of this document, and can be published when its [criteria](#040-is-ready-when) are met. Every change of the stage that refuses an accepted program is in it, listed in `breaking`, and `compatibleSince` becomes `0.4.0`.
+
+### What leaves or is refused
+
+| Accepted by 0.3 | In 0.4.0 |
+| --- | --- |
+| [`types query` and `types edit`](types-3.md#14-types-query-e-types-edit) | They leave, because they did not meet their goal of tokens. `types signatures` and `types check` stay |
+| A name `f32` | `T0102`: it will be a type, so the message suggests another name. `struct`, `copy` and `Copyable` are not reserved |
+| A generic call in which only the order of the cases of a union gave the type, as in `Full<u32> \| Some<i32> \| Empty` with a value that can only be `Empty` | `T0317`: write the type |
+| A function called `parse`, `checked`, `Map`, `Set` or `compare` that calls itself in every path, and so would never return | `T0202` |
+
+### Answers that change
+
+| Case | Until 0.3 | From 0.4.0 on |
+| --- | --- | --- |
+| `fileResponse` of `link/../a.txt` and `missing/../a.txt`, on Linux | The neighbor of the place where `link` leads; `notFound` | `a.txt`, as on Windows |
+| `fileResponse` of `a.txt/` and `missing/`, on Linux | `notDirectory` and `notFound` | `notFile` |
+| `fileResponse` of `note.txt.` and `NUL`, on Windows | `note.txt`; `notFile`, after opening it | `invalidPath` |
+| `fileResponse`, when the folder does not exist or is not one | The `path` of the error is that of the request | It is that of the folder |
+
+`fileResponse` takes the `/` from the start of the path, because it comes from a URL, and calls `openInside`.
+
+### `openInside`, in `std/fs`
 
 When a path comes from outside of the program, from a request or an agent, `readText(joinPath(folder, path))` also reads what is outside of the folder, through a `..` or a link. There is one right form, and `fileResponse` uses it too:
 
@@ -407,6 +431,17 @@ function readNote(folder: string, name: string, limit: usize): string throws Fil
 | The loop of `readNote` and a function that reads up to a limit | Only the loop, for now | A limit as a parameter would force a choice between cutting and throwing. If the loop repeats in many programs, this is decided again |
 | `openInside` and a function that only says if it is inside | Only the first | The answer can be old when the file is opened |
 
+### 0.4.0 is ready when
+
+- All tests of 0.3.1 pass, except those of `types query` and `types edit`, which leave with them, and those of the cases listed above, with the new answer.
+- Each line of the two tables above has a test. A program that uses `f32` as a name of each kind (variable, function, field, type, parameter) is refused, with the suggestion, or, for a field, which only has meaning after a point, accepted as today.
+- `types help` and `types guide` do not mention what left.
+- Each line of the table of `openInside` has a case for each example, on both systems, with the reason and the `path` of the error. Those that Linux does not refuse open there the file with that name.
+- Links to files and to folders, relative and whole, that end inside, end outside, leave and come back, lead to nothing, and go in a circle; on Windows, also junctions, short names and other capitals. What Wine does not do is tested on Windows.
+- A pipe with nobody at the other end and a device give `notFile` without waiting. On Linux, a test sees in the calls to the system that neither they nor what is outside were opened for reading.
+- A process keeps replacing a folder by a link that leads outside, and another replaces the file itself, while a third opens files one million times. What is outside is never read, and no file stays open.
+- `fileResponse` gives the answers of 0.3, except in the cases of the table above.
+
 ## 15. Codes
 
 | Code | Name | When |
@@ -449,28 +484,7 @@ The positions are: in `T0321`, the place, on the left, that depends on the other
 
 ## 16. Compatibility
 
-Everything that leaves or refuses is in 0.4.0, in `breaking`, and `compatibleSince` becomes `0.4.0`. What the stage adds later comes in versions that only accept more.
-
-**Leaves, or is refused:**
-
-| Accepted by 0.3 | In 0.4.0 |
-| --- | --- |
-| [`types query` and `types edit`](types-3.md#14-types-query-e-types-edit) | They leave, because they did not meet their goal of tokens. `types signatures` and `types check` stay |
-| A name `f32` | `T0102`: it is a type. `struct`, `copy` and `Copyable` are not reserved |
-| A generic call in which only the order of the cases of a union gave the type, as in `Full<u32> \| Some<i32> \| Empty` with a value that can only be `Empty` | `T0317`: write the type |
-| A function called `parse`, `checked`, `Map`, `Set` or `compare` that calls itself in every path, and so would never return | `T0202` |
-
-**Changes an answer:**
-
-| Case | Until 0.3 | From 0.4.0 on |
-| --- | --- | --- |
-| `fileResponse` of `link/../a.txt` and `missing/../a.txt`, on Linux | The neighbor of the place where `link` leads; `notFound` | `a.txt`, as on Windows |
-| `fileResponse` of `a.txt/` and `missing/`, on Linux | `notDirectory` and `notFound` | `notFile` |
-| `fileResponse` of `note.txt.` and `NUL`, on Windows | `note.txt`; `notFile`, after opening it | `invalidPath` |
-| `fileResponse`, when the folder does not exist or is not one | The `path` of the error is that of the request | It is that of the folder |
-| A defect, in the error output | One line | The same line, and then those of who called |
-
-`fileResponse` takes the `/` from the start of the path, because it comes from a URL, and calls `openInside`.
+Everything that leaves or is refused is in [version 0.4.0](#14-version-040). The versions after it only accept more. One answer changes in them: in the error output, a defect has the same first line, and then those of who called.
 
 The tests that expected `T0415` in `fill(ref line, line.length)`, and `T0504` or `T0102` in a `catch` that only undoes, become accepted, with the result checked. None is deleted. The tests that compare the whole error output of a defect receive the new lines.
 
@@ -502,23 +516,19 @@ These goals were set before the implementation, and from then on can only become
 13. **Executables:** `gdb` on Linux shows the names of the functions of a stopped program and who called them. On Windows, `RtlVirtualUnwind` walks the stack from inside any function to `main`. Ten runs of the same program on a real or virtual Windows use at least two different addresses.
 14. **Replacing functions:** in a project of 100,000 lines, saving a file with one changed function puts it to use in at most 100 ms, in the median of 100 changes, on Linux. In 1,000 random changes, during calls, the output is always the one of the old or of the new text, and never of a mixture inside one change. No memory of the program can be written and executed at the same time, checked on both systems.
 15. **`readText`:** reading a file of 100 MB uses at most 1.1 times its size of memory, on Linux.
-16. **`openInside`:**
-    - Each line of the table of texts has a case for each example, on both systems, with the reason and the `path` of the error. Those that Linux does not refuse open there the file with that name.
-    - Links to files and to folders, relative and whole, that end inside, end outside, leave and come back, lead to nothing, and go in a circle; on Windows, also junctions, short names and other capitals. What Wine does not do is tested on Windows.
-    - A pipe with nobody at the other end and a device give `notFile` without waiting. On Linux, a test sees in the calls to the system that neither they nor what is outside were opened for reading.
-    - A process keeps replacing a folder by a link that leads outside, and another replaces the file itself, while a third opens files one million times. What is outside is never read, and no file stays open.
-    - `fileResponse` gives the answers of 0.3, except in the cases of section 16.
+16. **Version 0.4.0** has its own [criteria](#040-is-ready-when).
 17. **Tokens,** counted with `o200k_base`:
     - `types guide` covers this stage and still has at most 8,000 tokens.
     - Five small programs, each with its version in TypeScript, are written in a commit before the implementation: moving an array of points, a sort by exchange, a state that can be undone, a transaction, and reading a file inside a folder. The five in Types have, together, at most 1.1 times the tokens of those in TypeScript. If one of them has more than 1.3 times, the reason is published.
-    - The number for the whole collection of item 3 is published with it. For the 23 programs of today it is 1.30, as the ratio of the totals.
+    - The number for the whole collection of item 3 is published with each version. For the 23 programs of today it is 1.30, as the ratio of the totals.
+    - The 1.1 is the goal of this stage only. It does not replace that of the final [test with agents](teste-de-agentes.md), which stays 1.00 with the guide counted.
     - If a goal of this item is not met, this document says so, and it is not changed.
 
 ### Order
 
 Each part is a pull request that passes the whole validation alone:
 
-1. What leaves, `openInside`, the order of the cases of a union and the calls to itself. This is 0.4.0.
+1. [Version 0.4.0](#14-version-040).
 2. Reading beside a `ref`, the exchange, and the `catch` that undoes.
 3. The new programs of item 3, the five of item 17, and then the optimizer, with who called and the symbols, which need the same description of the stack.
 4. `f32`, `struct`, `[T; N]`, `ref` to them, `fill`, `set` and `copyWithin`.

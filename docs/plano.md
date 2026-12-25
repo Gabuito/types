@@ -46,11 +46,17 @@ A [ordem](types-3.md#ordem) põe antes tudo de que o piloto de agentes precisa: 
 
 ## Types-4: desempenho
 
-**Antes de escrever o documento desta etapa:** o Types-1 deixa [três saídas](types-1.md#quem-pode-alterar-um-parâmetro) por onde uma função altera um argumento sem a marca. A forma de um `readonly` no tipo dos objetos, que as fecha, é decidida aqui, com o efeito nos programas que já existem. Decidir depois quebraria também os programas escritos com `struct` e `copy`.
+**Antes de escrever o documento desta etapa:** o `readonly` no tipo dos objetos. O Types-1 deixa [três saídas](types-1.md#quem-pode-alterar-um-parâmetro) por onde uma função altera um argumento sem a marca. A direção:
+
+- **`readonly Box` é escrito e vale até o fundo:** por aquele nome, nem o objeto nem o que ele alcança muda. O TypeScript só protege o primeiro nível, então a mensagem precisa dizer isso. Um `Box` serve onde se espera `readonly Box`, nunca o contrário.
+- **Um parâmetro sem `ref` não vira `readonly` sozinho.** Senão, `adults(people: Person[]): Person[]`, que devolve elementos do que recebeu, deixaria de compilar. Escreva `readonly` quando a função devolve ou guarda o que recebeu e isso não pode mudar depois.
+- **`readonly Person[]` continua como hoje:** o vetor não muda, e as pessoas podem mudar. Para protegê-las, `readonly (readonly Person)[]`. Mudar esse sentido quebraria programas que existem.
+- **Fecha duas das três saídas:** a de outra função, porque `id<T>` devolve o mesmo `readonly Box` que recebeu, e a de dois nomes, porque um `Box[]` não aceita um `readonly Box`. **A terceira continua aberta:** em `sneak(ana, ref ana)`, o objeto muda pelo outro nome. Entre threads, quem protege é o `Shared`.
+- **O compilador não deduz do corpo** que uma função devolve o próprio argumento. Mudar só o corpo passaria a quebrar outro arquivo, com a mesma assinatura. `function id(x: readonly Box): readonly Box` diz isso à vista.
+- **Falta definir** como fica em um genérico, em uma união estreitada e no tipo de uma função. Em `struct` e `own`, é recusado. `copy` o tira.
 
 **Regras**
 
-- **Função que devolve o próprio argumento:** o compilador passa a deduzir quais fazem isso, e recusa `const q = id(a); q.n = 9;` quando `a` só pode ser lido. É uma quebra, listada em `breaking`. Não alcança uma função guardada em um valor, então o guia continua dizendo o limite.
 
 - **`struct`:** objeto guardado por valor, dentro do vetor ou do objeto que o contém. Atribuir copia, e é o único caso em que `=` pode custar caro: `types build --costs` lista cada cópia acima de 64 bytes, e `ref` a evita. Só contém escalares, `f32`, vetores de tamanho fixo `[T; N]` e outros `struct`. Os campos ficam na ordem escrita, com o alinhamento de C.
 - **Um `const` de `struct` não tem campo alterado:** `const body = bodies[i]; body.x += dx;` é `T0203`, porque mudaria só a cópia, e a mensagem mostra `bodies[i].x += dx`. Vale também para a variável de `for…of`, para o interior, como em `body.pos[0] = 1`, e para passá-lo com `ref`, como em `move(ref body)`. Com `let` é aceito, porque pede uma cópia de trabalho; ali, o engano ainda é possível.
@@ -76,7 +82,7 @@ const d = copy b;            // nada em comum com b
 
 - **Escrita:** `copy` só tem esse sentido antes de um nome, na mesma linha, como em `copy b`, `copy b.items` ou `copy load(x)`. Não é reservada. `copy(b)` chama uma função `copy` do programa e, se não há nenhuma, é erro. Hoje dois nomes seguidos são `T0102`, então nenhum programa aceito muda. No Types-7, `copy is u8`, com `is` seguido de um tipo, é a conferência de uma variável chamada `copy`; `copy is;` copia uma variável chamada `is`.
 - **Precedência:** prende menos que `.`, `[i]`, `()` e `!`, e mais que os operadores de dois lados. `copy a!` copia `a!`, e `copy a ?? b` é `(copy a) ?? b`. `copy (a ?? b)` é uma chamada: a mensagem manda pôr `a ?? b` em uma `const` antes.
-- **Tipo do resultado:** o de `b`, com `readonly T[]` virando `T[]`, porque ninguém mais tem a cópia. `T | null` é aceito, e `null` dá `null`.
+- **Tipo do resultado:** o de `b`, com `readonly T[]` virando `T[]`, porque ninguém mais tem a cópia. Só o nível de fora muda: `readonly (readonly u32[])[]` vira `(readonly u32[])[]`, e um campo mantém o tipo declarado. `T | null` é aceito, e `null` dá `null`.
 - **Mantém os vínculos:** se dois campos levam ao mesmo objeto, na cópia levam ao mesmo objeto novo. Um ciclo vira um ciclo.
 - **Uma cópia, um grafo:** isso só vale dentro de cada `copy`. Se `selected` é um dos `items`, `copy state` mantém o vínculo, e `{ items: copy state.items, selected: copy state.selected }` o perde, sem aviso. O vínculo com quem está fora também se perde: se `world.owner` está em outra lista, o dono na cópia é outro objeto, e `===` entre os dois é `false`.
 - **Copia tudo, menos texto,** que nunca muda. Partes `readonly` também são copiadas, porque outro nome ainda pode alterá-las. `Map` e `Set` mantêm a ordem. O resultado tem níveis "sem limite", então pode ser alterado mesmo que `b` seja um parâmetro sem `ref`. Por isso, a mensagem de `T0203` só pode trazer `copy` como sugestão, nunca como correção automática: a alteração deixaria de chegar ao original.
@@ -138,7 +144,6 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 | `bump(ref a[0])`, com `a: u32[]` | O vetor gerenciado pode mudar de lugar |
 | `ptr<T>` fora de `std` | Só no Types-6 |
 | `copy (a ?? b)` | É uma chamada: ponha o valor em uma `const` antes |
-| `const q = id(a); q.n = 9;`, com `a` sem `ref` | `id` devolve o próprio argumento |
 
 **Pronto quando**
 
@@ -153,7 +158,7 @@ function totalMass(bodies: ref readonly Body[]): f64 {
 **Antes de escrever o documento desta etapa**
 
 - **Um erro lançado por thread.** Hoje, os campos de um erro a caminho do `catch` ficam em um lugar só para o processo inteiro (`D_THROWN`, no runtime). Com duas threads, uma receberia o erro da outra. Esse lugar passa a ser de cada thread. O teste: duas threads lançam e apanham, ao mesmo tempo e um milhão de vezes cada uma, erros com campos diferentes, com coletas no meio, e cada `catch` recebe exatamente o que a sua thread lançou. Tudo o mais que ainda é do processo inteiro, na lista do [README do compilador](../compiler/README.md), também precisa de uma decisão: de cada thread, trava ou operação atômica.
-- **Esperar.** Um protótipo confere a regra de [uma só função para esperar](#uma-só-função-para-esperar) em um servidor que consulta outro, antes de o texto ser escrito. Ele inclui uma função que espera guardada em um valor, duas consultas ao mesmo tempo com um `Map` local, e um grupo de threads que dura tanto quanto o servidor, em que o erro de um trabalho não derruba os outros.
+- **Esperar.** Um protótipo confere a regra de [uma só função para esperar](#uma-só-função-para-esperar) em um servidor que consulta outro, antes de o texto ser escrito. Ele inclui uma função que espera guardada em um valor, duas consultas ao mesmo tempo com um `Map` local, e um grupo de threads que dura tanto quanto o servidor, em que o erro de um trabalho não derruba os outros e a resposta de `serve` consegue entregar trabalho ao grupo.
 - **Quanto dá para ganhar.** O [servidor mínimo](marco-http.md#servidor-mínimo) do marco HTTP é medido.
 
 **Regras**
@@ -202,7 +207,7 @@ async function loadAsync(url: string): Promise<string> throws NetFailed | Invali
 
 - Em uma função `async`, uma chamada que pode esperar exige `await`: é ali, e só ali, que ela para e outra tarefa anda. Fora dela, `await` é recusado. Vale também para `scope`, que espera pelas tarefas: `try await scope(...)` em uma função `async`, `try scope(...)` em uma comum.
 - **Poder esperar é uma propriedade da função, deduzida pelo compilador.** Pode esperar quem chama algo que pode. Em `std`, cada função diz se pode, como `sendRequest`, `connection.read`, `connection.write`, `listener.accept`, `sleep`, `run`, `readInput`, `task.join` e as de `Channel` e `Mutex`. Uma lista de efeitos não serviria: `connection.read` não tem nenhum, e é a espera mais longa de um servidor. A leitura de um arquivo conta como curta.
-- **Nada fica escondido.** `types signatures` e `types query` marcam as funções que podem esperar, `types build --costs`, cada chamada, e o tipo de uma função guardada em um valor também o diz. O protótipo escolhe como isso se escreve no tipo, sem recusar um programa de etapas anteriores. O custo não é o mesmo: a primeira forma ocupa uma thread, e a segunda guarda as variáveis da função enquanto espera.
+- **Nada fica escondido.** `types signatures` e `types query` marcam as funções que podem esperar, `types build --costs`, cada chamada, e o tipo de uma função guardada em um valor também o diz. O protótipo escolhe como isso se escreve no tipo, e o que vale para um valor de etapas anteriores, sem essa marca, chamado em uma função `async`. Nenhum programa antigo pode ser recusado. O custo não é o mesmo: a primeira forma ocupa uma thread, e a segunda guarda as variáveis da função enquanto espera.
 - Uma função `async` não chama uma função comum do programa que pode esperar, porque ela prenderia a thread sem que isso se visse. A mensagem diz para torná-la `async`.
 - `Promise<T>` só aparece como retorno de uma função `async`. Não é um valor que se guarda, então não há `then`, `Promise.all` nem uma espera esquecida. Duas coisas ao mesmo tempo são duas tarefas de um `scope`.
 - Qual escrever: uma função comum, a não ser que muitas esperas aconteçam ao mesmo tempo.
@@ -282,10 +287,14 @@ export function deposit(account: ref Account, amount: u64): void {
 
 - **No módulo que declara a interface,** é um campo comum, também em uma função genérica com `T extends { balance: u64 }`.
 - **Fora dele,** é recusado tudo o que lê, escreve ou supõe o campo: `account.balance`, um literal de `Account`, `{ ...account }`, desestruturar o campo, cumprir com ele o limite de um genérico, e `parseJson` ou `stringifyJson` de um tipo que o contém. A mensagem mostra as funções exportadas daquele módulo que recebem ou devolvem `Account`.
-- **Continuam aceitos fora:** passar, guardar, `===` e `copy account`. A cópia leva todos os campos, então leva também a regra deles.
+- **`copy` também é recusado fora,** se o tipo tem ou alcança um campo `private` de outro módulo: um cupom com `private used: boolean` poderia ser usado duas vezes. Quem quer permitir exporta uma função que copia.
+- **Continuam aceitos fora:** passar, guardar, `===` e `assertEqual`, cuja mensagem não mostra o valor desses campos.
+- **Uma genérica de outro módulo** não vê o campo, mesmo chamada de dentro de `account.ty`: o limite só é cumprido por ele se a função também é do módulo.
+- **Recusado onde não faz nada ou não protege:** em uma `interface` sem `export`, e em um `struct`, que `=` copia em qualquer lugar.
+- **O que é quebra em um pacote:** acrescentar o primeiro campo `private`, porque literais, `...`, `copy` e JSON deixam de compilar fora; e passar um campo a `own`, porque o tipo inteiro muda. Trocar ou acrescentar outro campo `private` não é, a não ser que mude o que o tipo permite: uma função ou um `Mutex` impede `copy` e a passagem entre threads.
 - `private` não é reservada: só tem esse sentido antes do nome de um campo, e `private: u32;` é um campo comum. Em uma união, o campo que separa os casos não pode ser `private`.
 
-**Não há classes.** Uma ação é sempre uma função, e os métodos são só dos tipos da linguagem e de `std`. Com classes, `total(order)` e `order.total()` fariam o mesmo, e nenhuma regra que tentamos impedia os dois. Dados com regra são uma `interface` com `private`; formas conhecidas de um serviço, uma união; formas vindas de outros módulos, uma `interface` com funções nos campos. `class X extends Error` continua sendo como se declara um erro. A decisão só é reaberta com um programa que nenhuma dessas formas resolva, ou se os agentes falharem por insistir em `class` nos ensaios.
+**Não há classes.** Uma ação é sempre uma função, e os métodos são só dos tipos da linguagem e de `std`. Com classes, `total(order)` e `order.total()` fariam o mesmo, e nenhuma regra que tentamos impedia os dois. Dados com regra são uma `interface` com `private`; formas conhecidas de um serviço, uma união; formas vindas de outros módulos, uma `interface` com funções nos campos. Esta última tem um preço: `sink.write(x)` altera o que a função capturou sem marca na chamada, e o valor não aceita `copy`, JSON nem outra thread. Por isso só é o caminho quando os casos não são conhecidos. `class X extends Error` continua sendo como se declara um erro. A decisão só é reaberta com um programa que nenhuma dessas formas resolva, ou se os agentes falharem por insistir em `class` nos ensaios.
 
 ### `own` em um campo
 
@@ -299,13 +308,15 @@ export interface Tensor {
 Esta é a direção, não a norma. Um modelo das regras abaixo rodou com um milhão de programas sorteados, sem falha, com partes gerenciadas, como `shape`, e genéricos. Elas só viram norma depois de revisadas, junto com a regra de liberação dos [valores de C](#c-e-memória-bruta).
 
 - **O todo é `own`:** só existe em uma variável `own` ou em um parâmetro `own` ou `ref`, com as regras de posse que já existem. Ele não contém a si mesmo, direta ou indiretamente.
-- **Nunca se consome só um campo.** `free(t.data)` é recusado. `const { data, shape } = t;` consome `t` e dá um dono a cada parte; a que não foi citada é solta ali.
-- **Trocar um campo** avalia o valor novo, solta o antigo e guarda o novo. Se o valor novo lança, o antigo continua inteiro.
-- **Emprestar:** na mesma chamada, dois caminhos conflitam se um contém o outro e algum deles pode escrever. `f(ref t.a, ref t.b)` é aceito.
-- **Partes gerenciadas** e escalares são copiados como em todo programa, e nunca são um empréstimo: `f(ref t, t.shape)` é aceito.
+- **Nunca se consome só um campo.** `free(t.data)` e `const d = t.data;` são recusados. `const { data, shape } = t;` consome `t` e dá um dono a cada parte; a que não foi citada é solta ali.
+- **Trocar um campo** avalia o valor novo, solta o que está no campo naquele momento e guarda o novo. Se o valor novo lança, o antigo continua inteiro.
+- **Emprestar:** um caminho é uma variável seguida de campos. Em uma chamada, se um argumento é `ref` a um caminho, nenhum outro usa um que o contenha ou esteja contido nele, nem dentro de um índice ou de outra chamada. `f(ref t.a, ref t.b)` é aceito; `f(ref t, t.shape)` e `f(ref t.data[i], ref t.data[j])`, não.
+- **Um elemento mantém o vetor em uso.** Em `p[i]`, `p[i] = v` e `p[i] += v`, dentro de `i` e de `v` não se dá `ref` a algo que contém `p`: em `t.data[0] = try grow(ref t);`, `grow` poderia trocar o vetor, e a gravação cairia em memória solta. É `T0415`.
+- **Partes gerenciadas** e escalares são copiados como em todo programa. `const s = t.shape;` não consome `t`.
 - **Genéricos:** `interface Buffer<T extends Numeric> { data: own T[]; }` é aceito. Um argumento de tipo continua sem poder ser `own`.
-- **Ordem:** os campos são soltos na ordem inversa da declaração. Um campo `private` só é trocado ou desmontado no módulo da `interface`, o que protege um par como um modelo e o contexto que o usa.
-- **O que precisa ser fechado,** como um `FileWriter`, passa a exigência para o todo. Soltá-lo sem fechar é `T0420`, também em uma troca ou no meio de uma construção que falhou.
+- **Ordem:** os campos são soltos na ordem inversa da declaração. Um campo `private` só é trocado ou desmontado no módulo da `interface`. Um campo cujo tipo veio de `types bind` precisa ser `private`: em um par como um modelo e o contexto que o usa, trocar só o modelo deixaria o contexto apontando para memória solta. Dentro do módulo, o cuidado é de quem o escreve, e `types audit` o lista.
+- **O que precisa ser fechado,** como um `FileWriter`, passa a exigência para o todo. Soltá-lo sem fechar é `T0420`, também em uma troca, com as mesmas exceções de hoje quando um erro sai da função.
+- **O que não se escreve:** em um parâmetro `ref`, `t.data = shrink(t.data)`, com `shrink` consumindo o vetor, nem a troca de dois campos entre si. E trocar um vetor exige os dois vivos por um instante.
 
 O compilador repete os sorteios do modelo antes de a etapa fechar.
 
@@ -341,7 +352,9 @@ O compilador repete os sorteios do modelo antes de a etapa fechar.
 
 | Trecho | Motivo |
 | --- | --- |
-| `account.balance = 999;`, em outro módulo | O campo é `private` |
+| `account.balance = 999;` e `copy account`, em outro módulo | O campo é `private` |
+| `interface Point { private x: f64; }`, sem `export` | Ninguém de fora o veria |
+| `t.data[0] = try grow(ref t);`, com `t` um `Tensor` | `grow` pode trocar o vetor antes da gravação |
 | `const a: Account = { owner: "Ana", balance: 5 };`, em outro módulo | O mesmo: use `openAccount` |
 | `free(tensor.data);` | Consumiria só uma parte |
 | `interface Node { next: own Node; }` | Tamanho infinito |

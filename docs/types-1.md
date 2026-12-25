@@ -218,7 +218,7 @@ function adults(people: Person[]): Person[] {
 - **Dois nomes do mesmo objeto local.** Em `const items = box.items; items.push(p); box.items[0].age++`, o compilador não sabe que `items` e `box.items` são o mesmo vetor.
 - **O mesmo objeto por outro argumento,** marcado com `ref`, ou guardado antes em um lugar que a função pode alterar.
 
-Fechá-las exige um `readonly` no tipo dos objetos. Entre threads essas saídas não podem existir, como diz o [plano do Types-5](plano.md#types-5-concorrência-e-rede).
+Um `readonly` no tipo dos objetos fecha as duas primeiras. A terceira fica, e entre threads quem protege é o `Shared`, como diz o [plano](plano.md#types-5-concorrência-e-rede).
 
 **Métodos.** Os que alteram são só `push`, `pop`, `reverse`, `fill` e `sort`. O objeto alterado está escrito antes do ponto, então a chamada não leva marca. O argumento de um `push` ou `fill` é guardado, não alterado, e também não leva. Interfaces ainda não têm métodos próprios.
 

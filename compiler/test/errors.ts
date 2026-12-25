@@ -7,8 +7,9 @@
 //      do que se sabe.
 //   3. Cada correção ou sugestão, aplicada sozinha, elimina o seu erro. As de T0501 a T0601 e T0509 só
 //      podem fazer aparecer outro dos erros sobre o que uma função lança e usa.
-//   4. `check --fix` aplica até não haver mais: ou o arquivo tem menos erros e nenhuma correção que
-//      não seja sugestão, ou fica como estava. O código e o texto são os de `check` no que ficou.
+//   4. `check --fix` aplica até não haver mais: ou o arquivo tem menos erros, nenhum deles novo na
+//      sintaxe, e só restam sugestões e correções que trariam outro erro, ou fica como estava, e a saída
+//      diz isso. O código e o resto do texto são os de `check` no que ficou.
 // Depois, os limites: mais de 100 erros, em texto e em JSON.
 // Uso: node compiler/test/errors.ts [--seed N] [--count N] [--old ARQUIVO] [--keep PASTA]
 import { spawn, spawnSync } from "node:child_process";
@@ -133,7 +134,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0, "own ou ref antes de outro nome": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "escondidos por outro erro": 0, "own ou ref antes de outro nome": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
 function fail(title: string, text: string, message: string) {
   failures++;
   if (failures <= 40) console.log(`FALHOU ${title}: ${message.slice(0, 700)}`);
@@ -195,13 +196,25 @@ async function fixAll(file: string, title: string, whole: string): Promise<void>
   const text = readFileSync(file, "latin1");
   const again = await check(compiler, file);
   const after = await json(file);
-  if (outcome.status !== again.status || outcome.text !== again.text) return fail(title, whole, `--fix termina com ${outcome.status} ${outcome.text}, e check, com ${again.status} ${again.text}`);
+  const told = outcome.text.replace(/^types: --fix changed no file\r?\n/, "");
+  if ((told === outcome.text) === (text === whole)) return fail(title, whole, `--fix ${text === whole ? "não diz que nada mudou" : "diz que nada mudou"}: ${outcome.text}`);
+  if (outcome.status !== again.status || told !== again.text) return fail(title, whole, `--fix termina com ${outcome.status} ${told}, e check, com ${again.status} ${again.text}`);
   if (typeof before === "string" || typeof after === "string") return fail(title, whole, `${before} ${after}`);
   if (text === whole) return void totals["--fix sem efeito"]++;
   totals[after.length === 0 ? "--fix de tudo" : "--fix de uma parte"]++;
   if (after.length >= before.length) return fail(title, whole, `--fix gravou com ${after.length} erros, e eram ${before.length}: ${again.text}`);
+  const syntax = (list: Report[]) => list.filter((one) => one.code < "T0200").length;
+  if (syntax(after) > syntax(before) && syntax(before) === 0) return fail(title, whole, `--fix trouxe um erro de sintaxe: ${again.text}`);
   const left = after.find((one) => one.fix !== undefined && !("review" in one.fix));
-  if (left) fail(title, whole, `--fix deixou uma correção: ${JSON.stringify(left)}`);
+  if (left) { // só uma que não elimina o erro ou traz outro
+    totals["correções que --fix não aceita"]++;
+    writeFileSync(file, applyFix(Buffer.from(text, "latin1"), left.fix!, file));
+    const alone = await check(compiler, file, "--fix");
+    const known = new Set(after.map((one) => `${one.code} ${one.message}`));
+    const last = await json(file);
+    if (typeof last === "string") return fail(title, whole, `${alone.text} ${last}`);
+    if (last.length < after.length && last.every((one) => known.has(`${one.code} ${one.message}`))) fail(title, whole, `--fix deixou uma correção: ${JSON.stringify(left)}`);
+  }
 }
 const place = (error: string) => error.split(/[: ]/).slice(0, 2).map(Number) as [number, number];
 const ordered = (list: string[]) => list.every((one, i) => {
@@ -216,6 +229,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   writeFileSync(file, plan.whole, "latin1");
   const found = await check(compiler, file);
   if (![0, 1, 3].includes(found.status as number)) return fail(title, plan.whole, `${found.status} ${found.text}`);
+  if (/:0:0:/.test(found.text)) return fail(title, plan.whole, `um erro sem posição: ${found.text}`);
   if (/ on line 0\b/.test(found.text)) return fail(title, plan.whole, `fala da linha 0: ${found.text}`);
   if (found.status === 1 && found.errors.length === 0) return fail(title, plan.whole, "recusado sem nenhum erro");
   if (!ordered(found.errors)) return fail(title, plan.whole, `fora de ordem ou repetido: ${found.text}`);

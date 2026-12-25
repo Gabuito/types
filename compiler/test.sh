@@ -52,6 +52,7 @@ start 5-posse-estragada own.ts --broken
 wait
 start 5-enganos mistakes.ts
 start 5-correcoes fix.ts
+start 5-consertos repairs.ts --seed "$seed"
 start 5-formas forms.ts
 start 5-palavras words.ts
 wait

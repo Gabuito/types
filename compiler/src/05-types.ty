@@ -836,6 +836,11 @@ function limitType(ref m: Compiler, limited: u64, type: u64, at: u64): void thro
   }
 }
 
+// The name of the type was not declared, which placeFields has not told yet.
+function isUnknown(m: Compiler, type: u64): boolean {
+  return !isLinear(type) && isManaged(type) && typeRecord(m, type).kind === TR_INTERFACE && !typeRecord(m, type).declared;
+}
+
 // True if some type does not meet its limit, which is told.
 function compareLimits(ref m: Compiler): boolean throws Rejected | Limit {
   let found: boolean = false;
@@ -849,7 +854,7 @@ function compareLimits(ref m: Compiler): boolean throws Rejected | Limit {
       const at: u64 = entry.at;
       entry.parameter = try limitWith(ref m, record, all, list, at);
     }
-    if (!isBroken(m, entry.type) && !meets(m, entry.type, entry.parameter!)) {
+    if (!isBroken(m, entry.type) && !isUnknown(m, entry.type) && !meets(m, entry.type, entry.parameter!)) {
       found = true;
       try {
         try rejectLimit(ref m, entry);

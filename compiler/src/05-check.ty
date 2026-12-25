@@ -162,6 +162,7 @@ function checkGlobal(ref m: Compiler, ref constant: Symbol): void throws Rejecte
     return;
   }
   if (!isConstantType(m, type)) {
+    constant.broken = true;
     const at: u64 = literal.at;
     const changes: boolean = !isLinear(type) && isArray(m, type) && !typeRecord(m, type).isReadonly;
     try reject(ref m, 302, at, changes ? "a global constant cannot be %1t, which can be altered: write `readonly` before it"
@@ -335,7 +336,7 @@ function checkAllowed(ref m: Compiler, f: Func): void throws Rejected {
   for (let token: u64 = f.last; token < f.token; token += 1) {
     if (listed && m.tokens[token].kind === P_DOT) {
       const effect: u64 = effectOf(wordAt(m, token - 1), m.tokens[token + 1].value);
-      if ((effect & m.allowedEffects) === 0) {
+      if (effect !== 0 && (effect & m.allowedEffects) === 0) { // 0: the parser told that there is no such effect
         m.relatedAt = m.allowedAt;
         m.related = RELATED_EFFECTS;
         try reject(ref m, 602, m.tokens[token - 1].at, "`effects` in `types.json` does not have %1u", effect, 0, 0);
@@ -1390,7 +1391,7 @@ function mismatch(ref m: Compiler, n: Node, expected: u64, found: u64): void thr
     f = functionOf(m, found);
     m.repair = REPAIR_WRAP;
     m.repairName = n.value;
-    m.repairRemove = m.names[n.value].len;
+    m.repairRemove = m.tokens[tokenAt(m, n.at)].len; // an import may give it another name
   }
   m.repairFunction = f;
   mendInteger(ref m, n, found, withoutNull(expected));

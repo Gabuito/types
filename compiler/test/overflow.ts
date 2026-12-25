@@ -8,10 +8,11 @@
 // chamar o runtime, ou no meio do aviso. Só nos programas marcados com [página da guarda], isso conta
 // como não coberto, e não como falha: quem os confere é o Windows real.
 // Uso: node compiler/test/overflow.ts [--wine] [--count N] [--seed N]
+import { spawn } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
-import { compiler, exe, wine, workFolder } from "./system.ts";
+import { compiler, exe, windows, wine, workFolder } from "./system.ts";
 
 const option = (name: string, other: number) => {
   const at = process.argv.indexOf(name);
@@ -92,6 +93,30 @@ export function main(): void uses io.out { print(before(1)); }\n`;
   const result = launch([join(folder, `wild${exe}`)]);
   checks++;
   if (built.exit !== 0 || (result.failure === undefined && [0, 101].includes(result.exit!)) || result.stderr.includes("defect")) fail(`acesso inválido: ${built.stderr}código ${result.exit}, ${result.stderr}`);
+}
+
+// Um SIGSEGV que outro processo manda termina o programa, como sem o tratador.
+if (!windows) {
+  const file = join(folder, "sent.ty");
+  const binary = join(folder, "sent");
+  writeFileSync(file, 'export function main(): void uses io.in, io.out { try { print("a"); const line = try readLine() ?? ""; print(line); } catch (e) { switch (e.kind) { case "ReadFailed": break; } } }\n');
+  const built = launch([compiler, "build", file, "-o", binary]);
+  const child = spawn(binary);
+  let text = "";
+  const [exit, signal] = await new Promise<[number | null, string | null]>((done) => {
+    child.on("error", () => done([null, null]));
+    child.on("close", (exit, signal) => done([exit, signal]));
+    child.stdout.on("data", (part) => {
+      if (text === "") {
+        child.kill("SIGSEGV");
+        setTimeout(() => child.stdin.end("c\n"), 300);
+      }
+      text += part;
+    });
+    child.stdin.on("error", () => {}); // já terminou
+  });
+  checks++;
+  if (built.exit !== 0 || signal !== "SIGSEGV" || text !== "a\n") fail(`sinal de fora: ${built.stderr}código ${exit}, ${signal}, ${JSON.stringify(text)}`);
 }
 
 console.log(`${checks} conferências em ${cases.length} programas, ${failures} falhas${wine ? `, ${uncovered} não cobertas no Wine` : ""}`);

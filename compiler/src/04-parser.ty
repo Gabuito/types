@@ -556,7 +556,8 @@ function parseEffect(ref m: Compiler): u64 throws Rejected {
       return effect;
     }
   }
-  const last: u64 = peekNext(m) === P_DOT ? word : token;
+  const named: boolean = m.tokens[word].kind === K_NAME || m.tokens[word].kind > KEYWORD;
+  const last: u64 = peekNext(m) !== P_DOT ? token : named ? word : token + 1;
   const at: u64 = m.tokens[token].at;
   const pos: u64 = m.tokens[token].pos;
   const length: u64 = m.tokens[last].pos + m.tokens[last].len - pos;

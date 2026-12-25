@@ -1071,6 +1071,7 @@ interface Compiler {
   rejections: Rejection[]; // errors that wait to be told: see 02-recover.ty
   failed: boolean; // there was some error
   silent: boolean; // Rejected comes from an error that was already told
+  silenced: u64; // how many errors were not told because of others
   blamed: u64; // a name whose declaration, if it has an error, explains the one being told
   vague: boolean; // some function throws an error that nobody knows, and others may receive it
   suspects: Set<u64>; // names that something with an error may declare
@@ -1249,6 +1250,7 @@ function blankCompiler(): Compiler {
     rejections: [],
     failed: false,
     silent: false,
+    silenced: 0,
     blamed: 0,
     vague: false,
     suspects: new Set<u64>(),

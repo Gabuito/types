@@ -1,0 +1,196 @@
+// `types check --fix` em programas certos, estragados ao acaso com enganos que têm correção: sem `;`,
+// sem `try` ou com um a mais, sem parte da assinatura, sem uma conversão, um `default` a mais, sem `ref`.
+//   1. Se o que fica compila, dá o mesmo resultado que o original. Só com um engano, que por si foi recusado.
+//   2. Nada some: do que estava escrito, só saem `try`, `ref`, um `default` e o que ele tem.
+//   3. Não aparece nenhum erro de sintaxe, e os outros erros são menos do que eram.
+//   4. O arquivo só muda se algum erro sumiu.
+// Uso: node compiler/test/repairs.ts [--seed N] [--count N] [--compiler ARQUIVO] [--keep PASTA]
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { compiler as built, root, workFolder } from "./system.ts";
+
+const { values: options } = parseArgs({
+  options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "3000" }, compiler: { type: "string", default: built }, keep: { type: "string" }, work: { type: "string" } },
+});
+const compiler = resolve(options.compiler);
+const folder = workFolder("repairs");
+if (options.keep) mkdirSync(options.keep, { recursive: true });
+let state = Number(options.seed) * 104_729;
+const below = (n: number) => {
+  // mulberry32
+  state = (state + 0x6d2b79f5) | 0;
+  let t = Math.imul(state ^ (state >>> 15), 1 | state);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) % n;
+};
+const pick = <T>(list: readonly T[]): T => list[below(list.length)]!;
+
+type Outcome = { exit: number | string; stdout: string; stderr: string };
+const start = (command: string[]) => new Promise<Outcome>((done) => {
+  const child = spawn(command[0]!, command.slice(1), { cwd: folder, timeout: 10_000, stdio: ["ignore", "pipe", "pipe"] });
+  const parts: [string, string] = ["", ""];
+  child.stdout.on("data", (part) => (parts[0] += part.toString("latin1")));
+  child.stderr.on("data", (part) => (parts[1] += part.toString("latin1")));
+  child.on("close", (code, signal) => done({ exit: code ?? signal ?? "?", stdout: parts[0], stderr: parts[1] }));
+});
+
+// ------------------------------------------------------------------ programas
+
+const sources: string[] = [];
+for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt"]) {
+  for (const text of readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== .*\n/m).slice(1)) sources.push(text.replace(/^--- [^]*/m, "").replace(/\xc2\xa7 ?/, ""));
+}
+for (const name of readdirSync(join(root, "tests/programs"))) sources.push(readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1"));
+for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
+  const at = join(folder, name);
+  const made = spawnSync(process.execPath, [join(import.meta.dirname, `${name}.ts`), "--seed", String(Number(options.seed) * 10_000), "--count", "150", "--keep", at]);
+  if (made.status !== 0) throw new Error(`${name}.ts falhou: ${made.stdout}`);
+  for (const file of readdirSync(at)) if (file.endsWith(".ty")) sources.push(readFileSync(join(at, file), "latin1"));
+}
+// Contas entre tamanhos diferentes, em que a conversão no lugar errado muda o resultado.
+for (let i = 0; i < 400; i++) {
+  const names = ["a", "b", "c"];
+  const small = pick(["u8", "u16", "i8", "i16"]), wide = pick(small[0] === "u" ? ["u32", "u64", "i32"] : ["i32", "i64"]);
+  const leaf = (): string => pick([...names, "p.x", "l[1]", "o?.[0]!", "(a > b ? p : q).x", "same(a)", "(b)"]);
+  const narrow = (depth: number): string => (depth === 0 || below(3) === 0 ? leaf() : `(${narrow(depth - 1)} ${pick(["+", "-", "*", "|", "&", "^"])} ${narrow(depth - 1)})`);
+  const whole = (depth: number): string => {
+    if (depth === 0 || below(4) === 0) return `${wide}(${narrow(below(3))})`;
+    return pick([() => `(${wide}(${leaf()}) ${pick(["*", "+", "<<"])} ${1 + below(4)})`, () => `(${whole(depth - 1)} ${pick(["+", "-", "*", "|"])} ${whole(depth - 1)})`, () => `(a > b ? ${whole(depth - 1)} : ${whole(depth - 1)})`, () => `big(${whole(depth - 1)})`])();
+  };
+  const bare = (text: string) => (text[0] === "(" && text.endsWith(")") && [...text.slice(0, -1)].reduce(([depth, least], c) => { const now = depth! + (c === "(" ? 1 : c === ")" ? -1 : 0); return [now, Math.min(least!, now)]; }, [0, 1])[0] === 1 && below(2) ? text.slice(1, -1) : text);
+  const body = Array.from({ length: 4 }, (_, n) => pick([`const v${n}: ${wide} = ${bare(whole(2))}; print(v${n});`, `let w${n}: ${wide} = 1; w${n} += ${bare(whole(1))}; print(w${n});`, `print(big(${whole(2)}));`, `const l${n}: ${wide}[] = [${whole(1)}, ${whole(1)}]; print(l${n}[1]);`]));
+  const most = { u8: 255, i8: 127, u16: 65535, i16: 32767 }[small]!;
+  const value = () => (below(3) ? below(12) : most - below(most >> 1));
+  sources.push(`interface P { x: ${small}; }
+function same(x: ${small}): ${small} { return x; }
+function big(x: ${wide}): ${wide} { return x; }
+function run(a: ${small}, b: ${small}, c: ${small}, p: P, q: P, l: ${small}[], o: ${small}[] | null): void uses io.out {
+  ${body.join("\n  ")}
+}
+export function main(): void uses io.out { run(${value()}, ${value()}, ${value()}, { x: ${value()} }, { x: ${value()} }, [1, ${value()}], [${value()}]); }
+`);
+}
+
+// ------------------------------------------------------------------ enganos
+
+const close = (text: string, open: number) => {
+  let at = open + 1;
+  for (let depth = 1; at < text.length && (depth += "([{".includes(text[at]!) ? 1 : ")]}".includes(text[at]!) ? -1 : 0) > 0;) at++;
+  return at;
+};
+const slips: [RegExp, (text: string, found: RegExpMatchArray) => string][] = [
+  [/;(?=\s*(\n|\}))/g, (text, { index }) => text.slice(0, index) + text.slice(index! + 1)],
+  [/\btry (?!\{)/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/(?<!try |function |[.\w])[a-z]\w*\((?=[^\n]*;)/g, (text, { index }) => `${text.slice(0, index)}try ${text.slice(index)}`],
+  [/ uses [\w.]+(, [\w.]+)*(?= \{)/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/(?<= uses )[\w.]+, /g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/ throws \w+( \| \w+)*(?= (\{|uses))/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/(?<= throws )\w+ \| /g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/(?<=[(,] ?)ref (?=\w+(\.\w+|\[\w+\])*[,)])/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/\bref (?=\w+: )/g, (text, found) => text.slice(0, found.index) + text.slice(found.index! + found[0].length)],
+  [/(?<![.\w])[a-z]\w*(?=[,)])/g, (text, { index }) => `${text.slice(0, index)}ref ${text.slice(index)}`],
+  [/\bswitch \([^{]*\{/g, (text, found) => { const end = close(text, found.index! + found[0].length - 1); return `${text.slice(0, end)} default: ${pick(["break;", "{ }", "{ break; }"])} ${text.slice(end)}`; }],
+];
+// Tira os nomes de tipo de uma conversão, com ou sem os parênteses. É o engano com mais formas.
+const unconvert = (text: string, found: RegExpMatchArray) => {
+  const open = found.index! + found[0].length - 1;
+  const end = close(text, open);
+  const inside = text.slice(open + 1, end);
+  return text.slice(0, found.index) + (/^[\w.[\]()]+$/.test(inside) || below(4) === 0 ? inside : `(${inside})`) + text.slice(end + 1);
+};
+const conversion = /\b(?:[iu](?:8|16|32|64)|usize)\((?=[^)])/g;
+const spoil = (text: string): string => {
+  const [pattern, change] = below(3) === 0 ? [conversion, unconvert] as const : pick(slips);
+  const texts = [...text.matchAll(/"(?:\\.|[^"\\\n])*"|`(?:\\[^]|[^`\\])*`|\/\/[^\n]*/g)].map((m) => [m.index, m.index + m[0].length] as const);
+  const found = [...text.matchAll(pattern)].filter(({ index }) => !texts.some(([from, to]) => index > from && index < to));
+  return found.length ? change(text, pick(found)) : text;
+};
+
+// ------------------------------------------------------------------ conferência
+
+const tokens = (text: string) => text.match(/"(?:\\.|[^"\\\n])*"|\w+|\s+|[^]/g)!.filter((word) => !/^\s/.test(word));
+const loose = new Set(["try", "ref", "default", ":", "break", ";", "{", "}"]);
+function missing(before: string, after: string): string | null {
+  const now = tokens(after).filter((word) => !loose.has(word));
+  let at = 0;
+  for (const word of tokens(before).filter((one) => !loose.has(one))) {
+    const next = now.indexOf(word, at);
+    if (next < 0) return word;
+    at = next + 1;
+  }
+  return null;
+}
+const errorsOf = (one: Outcome) => [...one.stderr.matchAll(/: T(\d{4}) \w+: ([^\n]*)/g)].map((m) => m[1]!);
+const counts = { "sem erro": 0, consertados: 0, comparados: 0, "em parte": 0, iguais: 0 };
+const fixed = new Map<string, number>();
+let failures = 0;
+function fail(number: number, detail: string, before: string, after: string): void {
+  failures++;
+  if (failures <= 12) console.log(`FALHOU ${options.seed}-${number}: ${detail.slice(0, 1500)}`);
+  if (options.keep) {
+    writeFileSync(join(options.keep, `${options.seed}-${number}.ty`), before, "latin1");
+    writeFileSync(join(options.keep, `${options.seed}-${number}-depois.ty`), after, "latin1");
+  }
+}
+const lines = (text: string) => text.replace(/(\.ty:\d+):\d+/g, "$1").replace(/count=\d+/g, ""); // as colunas mudam
+const original = new Map<string, Outcome | null>();
+const behaviour = async (text: string, worker: number): Promise<Outcome | null> => {
+  const file = join(folder, `run-${worker}.ty`);
+  const program = join(folder, `run-${worker}`);
+  writeFileSync(file, text, "latin1");
+  const made = await start([compiler, "build", file, "-o", program]);
+  if (made.exit !== 0) return null;
+  const result = await start([program]);
+  return { ...result, stderr: result.stderr.replaceAll(`run-${worker}.ty`, "run.ty") };
+};
+async function test(number: number, worker: number, { base, before, isAlone }: { base: string; before: string; isAlone: boolean }): Promise<void> {
+  const file = join(folder, `case-${worker}.ty`);
+  writeFileSync(file, before, "latin1");
+  const first = await start([compiler, "check", file]);
+  if (first.exit === 0) return void counts["sem erro"]++;
+  if (first.exit !== 1) return fail(number, `check: ${first.exit} ${first.stderr}`, before, before);
+  const outcome = await start([compiler, "check", file, "--fix"]);
+  const after = readFileSync(file, "latin1");
+  if (after === before) {
+    counts.iguais++;
+    if (outcome.exit !== 1) fail(number, `--fix não mudou nada e saiu com ${outcome.exit} ${outcome.stderr}`, before, after);
+    return;
+  }
+  const [then, now] = [errorsOf(first), errorsOf(outcome)];
+  for (const code of new Set(then)) if (!now.includes(code)) fixed.set(code, (fixed.get(code) ?? 0) + 1);
+  const syntax = (list: string[]) => list.filter((code) => code < "0200").length;
+  const lost = missing(before, after);
+  if (lost !== null) return fail(number, `sumiu \`${lost}\`: ${first.stderr}`, before, after);
+  if (now.length >= then.length || syntax(now) > syntax(then)) return fail(number, `eram ${first.stderr}\nsão ${outcome.stderr}`, before, after);
+  if (outcome.exit !== 0) return void counts["em parte"]++;
+  counts.consertados++;
+  if (!isAlone) return; // um segundo engano pode ser aceito sem erro, e aí o programa já é outro
+  counts.comparados++;
+  if (!original.has(base)) original.set(base, await behaviour(base, worker));
+  const wanted = original.get(base);
+  if (!wanted || wanted.exit === "SIGTERM") return;
+  const got = await behaviour(after, worker);
+  if (got === null) return fail(number, "check aceitou, e build não", before, after);
+  if (got.exit !== wanted.exit || got.stdout !== wanted.stdout || lines(got.stderr) !== lines(wanted.stderr)) {
+    fail(number, `${first.stderr}  esperado: ${wanted.exit} ${JSON.stringify(wanted.stdout.slice(0, 200))} ${wanted.stderr}\n  obtido:   ${got.exit} ${JSON.stringify(got.stdout.slice(0, 200))} ${got.stderr}`, before, after);
+  }
+}
+const plans = Array.from({ length: Number(options.count) }, () => {
+  const base = pick(sources);
+  let before = base;
+  const slipsHere = 1 + (below(3) ? 0 : below(4));
+  for (let n = slipsHere; n > 0; n--) before = spoil(before);
+  return { base, before, isAlone: slipsHere === 1 };
+});
+let next = 0;
+await Promise.all([0, 1, 2, 3].map(async (worker) => {
+  while (next < plans.length) {
+    const number = next++;
+    if (plans[number]!.before !== plans[number]!.base) await test(number, worker, plans[number]!);
+  }
+}));
+rmSync(folder, { recursive: true, force: true });
+console.log(`${plans.length} programas, ${failures} falhas: ${JSON.stringify(counts)}, erros eliminados: ${JSON.stringify(Object.fromEntries([...fixed].sort()))}`);
+process.exit(failures ? 1 : 0);

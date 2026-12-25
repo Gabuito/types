@@ -762,11 +762,17 @@ Uma única correção possível vem em `fix`, no formato de Types-0. O arquivo e
 | `T0502`, `T0601` | Acrescentar à declaração. Em `T0502`, só se o nome já está importado |
 | `T0509` | Tirar o `default`, se ele está vazio |
 
-A troca de um nome, o `export` que falta e o `import` de `std` são **sugestões**: trazem `"review": true`, porque eliminam o erro, mas podem não ser o que se queria. Em `function check(a: u32): u32 { return b; }`, trocar `b` por `a` compila e pode estar errado. Um nome com menos de quatro letras não recebe sugestão.
+A troca de um nome, o `export` que falta e o `import` de `std` são **sugestões**: trazem `"review": true`, porque eliminam o erro, mas podem não ser o que se queria. Em `function check(a: u32): u32 { return b; }`, trocar `b` por `a` compila e pode estar errado. A conversão de `T0302` também é sugestão quando o valor convertido é o resultado de um operador, unário ou binário, mesmo entre parênteses, ou quando entra em outra conta do mesmo tipo: em `return a + b;`, com `u8` e retorno `u32`, `u32(a + b)` e `u32(a) + u32(b)` diferem se a soma não cabe em `u8`. Um nome com menos de quatro letras não recebe sugestão.
 
 Quando a correção de `T0501` ou `T0502` faz o erro sair da função ou chegar a um `catch`, `fix` traz também `note`, que diz o que falta: ``"the error now leaves the function: each caller must handle it or pass it on, and `main` must handle it"``.
 
-`types check --fix` aplica todas as que não se sobrepõem, exceto as sugestões, e confere de novo, até não haver mais. Só grava se o número de erros caiu, e termina com o código de `check`.
+`types check --fix` aplica as correções, exceto as sugestões, até não haver mais. Uma correção, com as que ela pedir em seguida, só fica se:
+
+- elimina o erro que a gerou;
+- não traz nenhum erro de sintaxe;
+- não traz nenhum outro erro que não estava lá. Só o `;` de `T0102` e o caminho de `T0204` podem mostrar erros que escondiam. Em qualquer outra correção, um erro que não estava lá a desfaz.
+
+Senão, é desfeita, e as outras seguem. Os arquivos só são gravados depois que o resultado inteiro foi conferido, se todos podem ser gravados e se o número de erros caiu. Os erros que uma correção mostrou também contam: um `;` que mostra dois pode levar a não gravar nada. Quando havia erros e nada foi gravado, a saída de erro diz `types: --fix changed no file`. O código de saída é o de `check`, ou 2 se um arquivo não pode ser gravado.
 
 ## 13. `guide`, `format`, `pack` e `view`
 

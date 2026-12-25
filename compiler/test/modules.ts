@@ -192,22 +192,53 @@ const below = (n: number) => {
   state = (state * 48271) % 2147483647;
   return Math.floor(state / 7) % n;
 };
+// Palavras que são nomes em um lugar e outra coisa em outro, e chaves que juntam ou separam declarações.
+const traps = ["type", " type ", "main", "\ntype main;\n", " x64 ", " as ", " from ", "import ", "export ", "const type: u32 = ;\n", "\nconst main: u32 = 1;\n", "\ntype ",
+  " type = ", " function type() ", " { ", " } ", " {\ntype main;\n", "\n{ type ", " default: main(); ", " default: const type: u32 = 1; print(type); ", "`", "${", "/*", "\""];
+for (const name of ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "programs-1.txt", "programs-2.txt"]) {
+  for (const text of readFileSync(join(import.meta.dirname, name), "utf8").split(/^=== .*\n/m).slice(1)) {
+    everyFile.push(new Map([["main.ty", `${text.replace(/^--- [^]*/m, "").replace("§", "").replace("#nomain\n", "")}export function main(): void { }\n`]]));
+  }
+}
 const damaged = show ? 0 : option("--count", wine ? 100 : 6000);
 for (let i = 0; i < damaged && failures < 5; i++) {
   const files = new Map(everyFile[below(everyFile.length)]!);
   const at = join(folder, `damaged${i}`);
-  for (let n = 1 + below(3); n > 0; n--) {
+  for (let n = 1 + (below(2) && below(3)); n > 0; n--) {
     const path = [...files.keys()][below(files.size)]!;
-    const words = files.get(path)!.match(/\w+|\s+|[^]/g) ?? [];
+    let text = files.get(path)!;
+    if (below(4) === 0) { // uma declaração com um nome desses, em todo lugar
+      const names = [...text.matchAll(/\b(?:function|const|let|interface|class|type|case) (\w+)/g)].map((m) => m[1]!);
+      const name = names[below(names.length)] ?? "main";
+      text = text.replaceAll(new RegExp(`\\b${name}\\b`, "g"), ["type", "x64", "main", "from", "as", "test"][below(6)]!);
+    }
+    if (below(3) === 0) { // um default com instruções dentro, no fim de um switch, onde pode não caber
+      const statements = [...(text.match(/(?:const|let|return|try|throw)\b[^;{}]*;|\b\w+\([^;{}]*;/g) ?? []), "const zz: u32 = 1;", "main();", "{ const zz = \"a\"; }"];
+      const starts = [...text.matchAll(/\bswitch \([^{]*\{/g)].map((m) => m.index + m[0].length);
+      let end = starts[below(starts.length)] ?? text.length;
+      for (let depth = 1; end < text.length && (depth -= text[end] === "}" ? 1 : text[end] === "{" ? -1 : 0) > 0;) end++;
+      text = `${text.slice(0, end)}default: ${statements[below(statements.length)]} ${text.slice(end)}`;
+    }
+    if (below(4) === 0) { // uma declaração sem o valor ou o corpo
+      const values = [...text.matchAll(/(?<=^(?:export )?(?:const|type|function|class|interface) [^\n]*)(= ?[^;\n]+|\{[^\n]*)/gm)];
+      const value = values[below(values.length)];
+      if (value) text = `${text.slice(0, value.index)}${["=", "{", "", "= {"][below(4)]!}${text.slice(value.index + value[0].length)}`;
+    }
+    if (text !== files.get(path) && below(4) !== 0) { // só com esse engano, o compilador vai mais longe
+      files.set(path, text);
+      continue;
+    }
+    const words = text.match(/\w+|\s+|[^]/g) ?? [];
     const [from, to] = [below(words.length + 1), below(words.length + 1)];
     if (below(4) === 0) words.splice(from, 1 + below(4));
+    else if (below(3) === 0) words.splice(to, below(2), traps[below(traps.length)]!);
     else words.splice(to, below(2), ...words.slice(from, from + 1 + below(6)));
     files.set(path, words.join(""));
   }
   write(at, files);
   for (const args of files.has("types.json") ? [["check"], ["check", "main.ty"]] : [["check", "main.ty"]]) {
     const result = launch(args, at);
-    const right = result.exit === 0 || (result.exit === 1 && /^\S+:\d+:\d+: T\d{4} \w+: /.test(result.stderr)) || (result.exit === 2 && !files.has("main.ty") && args.length === 2);
+    const right = result.exit === 0 || (result.exit === 1 && /^\S+:\d+:\d+: T\d{4} \w+: /.test(result.stderr) && !/:0:0:/.test(result.stderr)) || (result.exit === 2 && !files.has("main.ty") && args.length === 2);
     if (!right) {
       failures++;
       console.log(`FALHOU ${args.join(" ")}: ${result.exit ?? result.failure} ${result.stderr}\n${[...files].map(([name, text]) => `//// ${name}\n${text}`).join("\n")}`);

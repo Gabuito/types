@@ -63,6 +63,8 @@ function keepRejection(ref m: Compiler): void {
       func: m.func,
       blamed: m.blamed,
     });
+  } else {
+    m.silenced += 1;
   }
   m.silent = false;
   m.messageLength = 0;
@@ -260,7 +262,16 @@ function startsAnother(m: Compiler, token: u64, depth: u64): boolean {
 // program has an error before it.
 function startsAlone(m: Compiler, token: u64): boolean {
   const kind: u64 = m.tokens[token].kind;
-  return columnOf(m.tokens[token].at) === 1 && (kind === KW_EXPORT || kind === KW_FUNCTION || kind === KW_CLASS || kind === KW_INTERFACE);
+  return columnOf(m.tokens[token].at) === 1 && (kind === KW_EXPORT || kind === KW_FUNCTION || kind === KW_CLASS || kind === KW_INTERFACE
+    || (m.tokens[token + 1].kind === K_NAME && (kind === KW_RAW || isModuleWord(m, token, W_TYPE)))
+    || (m.tokens[token + 1].kind === P_LBRACE && isModuleWord(m, token, W_IMPORT)));
+}
+
+// The word at this token is the type of a declaration, or the x64 of a function, and not its name.
+function opensDeclaration(m: Compiler, token: u64): boolean {
+  const before: u64 = m.tokens[token - 1].kind;
+  const names: boolean = before === K_NAME || before === KW_CONST || before === KW_FUNCTION || before === KW_CLASS || before === KW_INTERFACE;
+  return !names && (wordAt(m, token) === W_X64 || wordAt(m, token) === W_TYPE);
 }
 
 // What the declaration that starts at this token leaves behind. A function whose header was read
@@ -282,7 +293,7 @@ function breakDeclaration(ref m: Compiler, start: u64, ref last: Func | null): v
     m.lastFunction = last;
   }
   let token: u64 = start;
-  while (token < m.token && (m.tokens[token].kind !== K_NAME || wordAt(m, token) === W_X64 || wordAt(m, token) === W_TYPE)) {
+  while (token < m.token && (m.tokens[token].kind !== K_NAME || opensDeclaration(m, token))) {
     token += 1;
   }
   if (token === m.token) {
@@ -437,6 +448,10 @@ function attempt(ref m: Compiler, ref n: Node, what: u64, type: u64): boolean th
   const entry = m.relaxEntry;
   const hole: u64 = m.hole;
   const allowed = m.allowed;
+  const before = m.presumed; // of the statement around this one
+  if (what === ATTEMPT_STATEMENT) {
+    m.presumed = null;
+  }
   try {
     if (what === ATTEMPT_STATEMENT) {
       try checkOne(ref m, ref n);
@@ -449,6 +464,9 @@ function attempt(ref m: Compiler, ref n: Node, what: u64, type: u64): boolean th
     } else {
       const callee: u64 = m.receiver;
       try checkArgument(ref m, ref n, type, callee);
+    }
+    if (what === ATTEMPT_STATEMENT) {
+      m.presumed = before;
     }
     return true;
   } catch (e) {
@@ -470,7 +488,7 @@ function attempt(ref m: Compiler, ref n: Node, what: u64, type: u64): boolean th
   m.yes = m.facts;
   m.no = m.facts;
   if (what === ATTEMPT_STATEMENT) {
-    m.presumed = null;
+    m.presumed = before;
   }
   m.alive = alive;
   m.weight = weight;

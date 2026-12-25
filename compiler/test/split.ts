@@ -384,7 +384,7 @@ for (const name of ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejecte
 const each = String(Math.ceil(wanted / 5));
 await Promise.all(["fuzz", "fuzz-managed", "fuzz-passing"].map(async (name) => {
   const at = join(folder, name);
-  const drawn = await new Promise<number | null>((resolve) => spawn(process.execPath, [join(import.meta.dirname, `${name}.ts`), "--seed", String(Number(options.seed) * 10_000), "--count", each, "--keep", at], { stdio: "ignore" }).on("close", resolve));
+  const drawn = await new Promise<number | null>((resolve) => spawn(process.execPath, [join(import.meta.dirname, name + import.meta.filename.slice(-3)), "--seed", String(Number(options.seed) * 10_000), "--count", each, "--keep", at], { stdio: "ignore" }).on("close", resolve));
   if (drawn !== 0) throw new Error(`${name}.ts falhou`);
   for (const file of readdirSync(at)) if (file.endsWith(".ty")) sources.push({ name: `${name} ${file}`, text: readFileSync(join(at, file), "latin1") });
 }));

@@ -4,10 +4,10 @@
 // compilador. Cada um volta com nomes trocados por palavras que a linguagem ganhou depois.
 // Um programa com uma forma que saiu na 0.3.0 é passado à nova pelas correções do compilador, e tem de dar o
 // resultado antigo. Só as recusas da lista abaixo são aceitas.
-// Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
+// Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1|0.3.0] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { convert, toOld } from "./convert.ts";
@@ -26,11 +26,17 @@ const versions: Record<string, { commit: string; sha256: string; cases: string[]
     cases: ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "programs.txt", "programs-1.txt", "programs-2.txt", "generics.txt"],
     documents: ["types-0.md", "types-1.md", "types-2.md"],
   },
+  "0.3.0": {
+    commit: "f2d55df",
+    sha256: "741db04c52de98cf42cf993a38b32c07613772b08277716d66ddb20aa32bfa26", // de types-0.3.0-linux-x64
+    cases: ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt", "programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "generics.txt"],
+    documents: ["types-0.md", "types-1.md", "types-2.md", "types-3.md"],
+  },
 };
 
 // As quebras declaradas em docs/types-2.md e, sem correção que as resolva sozinha, em docs/types-3.md. Outra recusa
-// reprova.
-const exceptions = [
+// reprova. Contra a 0.3.0, qualquer uma reprova.
+const excuses = [
   { name: "comparações que parecem uma chamada genérica", report: / T0302 type_mismatch: `[^`]+` is not a generic function, so it takes no types/ },
   { name: "o nome de um catch esconde outro", report: / T0302 type_mismatch: in this `catch`, `(\w+)` is the error and hides the `\1` declared on line \d+: / },
   { name: "o nome de um catch esconde um objeto com kind", report: / T0202 duplicate_name: in this `catch`, `(\w+)` is the error and hides the `\1` declared on line \d+, which also has `kind`: / },
@@ -51,6 +57,7 @@ const { values: options } = parseArgs({
   },
 });
 const { commit, sha256, cases, documents } = versions[options.old]!;
+const exceptions = options.old === "0.3.0" ? [] : excuses; // uma versão de correção não recusa nada do que ela aceita
 const seed = Number(options.seed);
 const rounds = Number(options.rounds);
 const compiler = resolve(options.compiler);
@@ -106,7 +113,6 @@ for (const { name, text } of [...programs]) {
   const changed = toOld(text, () => below(3) > 0);
   if (changed !== text) add(`${name}, com formas antigas`, changed);
 }
-const itself = { name: "o compilador", text: readFileSync(join(old, "build/stages/linux/types.ty"), "utf8") };
 
 // ------------------------------------------------------------------ a comparação
 
@@ -170,7 +176,16 @@ function compare(name: string, text: string, runs: boolean): boolean {
   return true;
 }
 
-if (!compare(itself.name, itself.text, false)) fail(itself.name, "ela não aceita a si mesma");
+const whole = join(old, "build/stages/linux/types.ty"); // desde a 0.3.0, o compilador tem vários arquivos
+if (existsSync(whole)) {
+  if (!compare("o compilador", readFileSync(whole, "utf8"), false)) fail("o compilador", "ela não aceita a si mesma");
+} else {
+  for (const path of [before, compiler]) {
+    const { status, stderr } = spawnSync(path, ["build", "--internal", "-o", join(folder, "itself")], { cwd: join(old, "build/stages/compiler"), encoding: "latin1", timeout: 60_000 });
+    writeFileSync(file, "");
+    if (status !== 0) fail("o compilador", `${path}: ${stderr.slice(0, 300)}`);
+  }
+}
 for (const { name, text } of programs) {
   if (!compare(name, text, true) || name.endsWith(", com formas antigas")) continue;
   const plain = text.replace(/"(\\.|[^"\\])*"/g, "").replace(/\/\/.*/g, "");

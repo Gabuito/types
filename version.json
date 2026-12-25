@@ -1,16 +1,6 @@
 {
-  "version": "0.3.0",
+  "version": "0.3.1",
   "compatibleSince": "0.3.0",
-  "breaking": [
-    "`forEach` saiu: use `for (const x of a)` ou, com o índice, `for (const [i, x] of a.entries())`. `types check --fix` troca a maioria.",
-    "`number` saiu: use `f64`, que é o mesmo tipo, ou `u32` ou `usize` para contar. O compilador sugere `f64`, e `--fix` não o aplica.",
-    "`for` sem atualização saiu: use `while`. `types check --fix` troca, se o `for` não declara uma variável.",
-    "`writeOutput` só recebe bytes: use `write` para um `string`. `types check --fix` troca.",
-    "`wrap<T>(a * b)`, com `+`, `-`, `*` ou `-` unário, dá os bits baixos do resultado onde antes parava com `D0002`.",
-    "`wrap` com uma dessas contas é recusado dentro de `checked`, que antes lançava `Overflow`: faça a conta fora.",
-    "`a.slice(0)` saiu para vetores: use `[...a]`. `types check --fix` troca.",
-    "`readText`, `writeText`, `readFile` e `writeFile` agora vêm de `std/fs` e lançam `FileFailed`, com `path` e `reason`, no lugar de `ReadFailed` e `WriteFailed`.",
-    "O tipo de uma chamada genérica vem só dela, e nunca de uma declaração em outro lugar: escreva-o onde o compilador pedir, como em `f<u32>(vazio)`."
-  ],
+  "breaking": [],
   "name": null
 }

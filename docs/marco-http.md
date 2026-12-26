@@ -2,7 +2,7 @@
 
 Um servidor HTTP escrito em Types precisa ser muito mais rápido e mais seguro que o Express e que os servidores mais usados em Rust. Este documento define como isso é medido. Ele foi escrito em 24 de dezembro de 2026, antes de existir servidor ou resultado.
 
-O marco é separado do [teste de agentes](teste-de-agentes.md) e só conta como cumprido na versão com **várias threads**, ao fim do [Types-5](plano.md#types-5-concorrência-e-rede).
+O marco é separado do [teste de agentes](teste-de-agentes.md) e só conta como cumprido na versão com **várias threads**, ao fim do [Types-5](plano.md#types-5-concurrency-and-network).
 
 ## Concorrentes
 
@@ -62,7 +62,7 @@ Se o intervalo da vazão contra um servidor Rust contém 1,00, o relatório diz 
 
 ### Servidor mínimo
 
-Antes do [Types-5](plano.md#types-5-concorrência-e-rede), mede-se nas dez combinações um servidor que só faz as chamadas ao sistema: aceita, lê até o fim do pedido e envia bytes prontos, sem interpretar nada. Ele é escrito em C, com uma thread por núcleo, e publicado com o código.
+Antes do [Types-5](plano.md#types-5-concurrency-and-network), mede-se nas dez combinações um servidor que só faz as chamadas ao sistema: aceita, lê até o fim do pedido e envia bytes prontos, sem interpretar nada. Ele é escrito em C, com uma thread por núcleo, e publicado com o código.
 
 Em algumas cargas, como “Conexão nova” e “Arquivo”, grande parte do tempo é do sistema operacional, e nenhuma linguagem a reduz. O servidor mínimo mostra o maior ganho possível em cada carga. A medição serve para decidir com números. Ela não muda nenhuma meta: só o dono do projeto pode reduzir o 1,5.
 
@@ -103,6 +103,6 @@ O marco está cumprido se Types atingir o nível “marco cumprido” em desempe
 
 ### Resultados intermediários
 
-Ao fim do [Types-3](plano.md#types-3-projetos-e-ferramentas) há um servidor de uma thread. Ele passa pelos mesmos testes de segurança e é medido contra o Express, com um processo, e contra o servidor mínimo, com uma thread. O resultado é publicado como intermediário e não cumpre o marco. O mesmo vale para qualquer medição antes do fim do Types-5.
+Ao fim do [Types-3](plano.md#types-3-projects-and-tools) há um servidor de uma thread. Ele passa pelos mesmos testes de segurança e é medido contra o Express, com um processo, e contra o servidor mínimo, com uma thread. O resultado é publicado como intermediário e não cumpre o marco. O mesmo vale para qualquer medição antes do fim do Types-5.
 
 A medição contra o Axum e o Actix Web fica para a versão estável, por decisão do dono do projeto em 25 de dezembro de 2026, tomada antes de qualquer medição e não por causa de um resultado. As metas contra os dois não mudam, e sem ela o marco não é cumprido.

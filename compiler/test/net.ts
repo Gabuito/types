@@ -29,9 +29,9 @@ if (built.exit !== 0) throw new Error(`não compilou: ${built.stderr}`);
 type Running = { ended: Promise<{ exit: number | null; stdout: string; stderr: string; ms: number }>; port: Promise<number> };
 function start(args: string[], before: string[] = []): Running {
   const command = wine ? [...wine.prefix, "LC_ALL=C.UTF-8", wine.loader, file, ...args] : [...before, file, ...args];
+  const begin = Date.now(); // antes de criar o processo, que pode começar a rodar antes de o spawn voltar
   const child = spawn(command[0]!, command.slice(1), { cwd: folder, stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
   let [stdout, stderr] = ["", ""];
-  const begin = Date.now();
   child.stdout.setEncoding("utf8").on("data", (text) => stdout += text);
   const port = new Promise<number>((resolve) => child.stderr.setEncoding("utf8").on("data", (text) => {
     stderr += text;

@@ -10,7 +10,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { FUNCTIONS, covering, uncovered } from "./covered.ts";
+import { FUNCTIONS, PLACED, commonOf, covering, uncovered } from "./covered.ts";
 import { applyFix, reportsOf } from "./system.ts";
 
 const { values: options } = parseArgs({
@@ -87,6 +87,7 @@ let slow = 0;
 let compared = 0; // operadores de textos trocados
 let printed = 0; // `print` de f64 trocados
 let named = 0; // nomes de funções predefinidas trocados
+let labels = 0; // palavras com lugar próprio trocadas em funções raw
 let generic = 0; // comparações que parecem uma chamada genérica
 // Onde começa a linha e a coluna de um erro.
 function placeOf(text: string, [, line, column]: RegExpExecArray): number {
@@ -173,8 +174,20 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   // Volta a cada correção aplicada: o erro que ela tira podia esconder da semente a declaração.
   let covered = ""; // o que foi aceito só antes da troca
   const uncover = () => {
+    let labelled: string | null = null; // o texto antes da primeira troca de um rótulo
     while (isOld) {
-      const word = /: T0202 duplicate_name: (\w+)\n/.exec(spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 }).stderr)?.[1];
+      const { stderr } = spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 });
+      // Em uma função raw, também raw, own, ref, throws e uses podem ser rótulos, e a semente os recusa: um por vez.
+      const label = /:(\d+):(\d+): T0701 invalid_raw: (\w+)\n/.exec(stderr);
+      if (label && PLACED.includes(label[3]!)) {
+        labelled ??= text;
+        const at = placeOf(text, label);
+        text = text.slice(0, at) + commonOf(label[3]!) + text.slice(at + label[3]!.length);
+        writeFileSync(file, text, "latin1");
+        labels++;
+        continue;
+      }
+      const word = /: T0202 duplicate_name: (\w+)\n/.exec(stderr)?.[1];
       const next = word && FUNCTIONS.includes(word) ? uncovered(text, word, true) : text;
       if (next === text) break;
       const [before, after] = [text, next].map((one) => {
@@ -184,6 +197,13 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
       if (before!.status === 0 && after!.status !== 0) covered = `aceito só com ${word}: ${after!.stderr}`;
       text = next;
       named++;
+    }
+    if (labelled !== null) {
+      const [before, after] = [labelled, text].map((one) => {
+        writeFileSync(file, one, "latin1");
+        return spawnSync(compiler, ["check", file], { encoding: "latin1", timeout: 5000 });
+      });
+      if (before!.status === 0 && after!.status !== 0) covered = `aceito só com o nome do rótulo: ${after!.stderr}`;
     }
   };
   uncover();
@@ -224,5 +244,5 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   }
 }
 rmSync(folder, { recursive: true });
-console.log(`${tried} entradas, ${failures} falhas, ${fixes} correções aplicadas, sugestões deixadas de fora: ${JSON.stringify(left)}, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${named} nomes de funções predefinidas, ${generic} chamadas genéricas e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
+console.log(`${tried} entradas, ${failures} falhas, ${fixes} correções aplicadas, sugestões deixadas de fora: ${JSON.stringify(left)}, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${named} nomes de funções predefinidas, ${labels} rótulos, ${generic} chamadas genéricas e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

@@ -603,7 +603,7 @@ The positions are: in `T0321`, the place, on the left, that depends on the other
 
 Everything that leaves or is refused is in [version 0.4.0](#14-version-040). The versions after it only accept more. One answer changes in them, in the part of the order that brings it: in the error output, a defect has the same first line, and then those of who called.
 
-The tests that expected `T0415` in `fill(ref line, line.length)`, and `T0504` or `T0102` in a `catch` that only undoes, become accepted, with the result checked. None is deleted. The tests that compare the whole error output of a defect receive the new lines.
+The tests that expected `T0415` in `fill(ref line, line.length)`, and `T0504` or `T0102` in a `catch` that only undoes, become accepted, with the result checked. None is deleted. The tests that compare the whole error output of a defect receive the new lines. A message that lists what can be written in a place also names the new forms, such as `struct` at the start of a declaration, with the same code and position. The tests that compare that list receive the new word.
 
 ## 17. Not in Types-4
 

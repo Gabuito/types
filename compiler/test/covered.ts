@@ -33,7 +33,7 @@ function tokensOf(text: string): Token[] {
   return list;
 }
 
-const commonOf = (word: string) => `${word.slice(0, -1)}Q`;
+export const commonOf = (word: string) => `${word.slice(0, -1)}Q`;
 
 // O texto com o nome trocado no alcance de cada declaração dele. Se não se acha nenhuma e um compilador antigo diz
 // que há uma, é trocado em todo lugar.

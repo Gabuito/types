@@ -90,12 +90,14 @@ Um programa de vários arquivos é analisado como um texto só, em que nenhum no
 
 Tudo o que o compilador sabe do programa está em um objeto, `m`, da interface `Compiler`, com vetores de símbolos, nomes e tipos, a árvore e as funções. `m`, o texto e o código gerado passam de função em função, e a marca `ref` mostra quem os altera.
 
-O gerador traduz a árvore direto, sem representação intermediária, com quatro cuidados que não existem na semente:
+O gerador traduz a árvore direto, sem representação intermediária, com seis cuidados que não existem na semente:
 
 - As variáveis mais usadas ficam em registradores, e as operações sobre elas são feitas no próprio registrador.
 - Condições no início de uma função que só comparam parâmetros e já retornam, como o caso base de uma recursão, rodam antes de a função reservar pilha.
 - Não há registrador de quadro. O tamanho do quadro só é conhecido no fim, então cada função que tem um é gerada duas vezes.
 - Uma função `raw` curta é copiada no lugar da chamada, e seus argumentos vão direto para os registradores.
+- O primeiro valor de uma conta espera em um registrador, e não na pilha, quando o que vem depois não chama nada (`plain.ty`).
+- Uma escolha entre dois valores que não leem a memória, não param o programa e custam pouco é feita sem desvio, com `cmov`. Vale para `c ? a : b` e para `if`/`else` que só atribuem à mesma variável.
 
 O comando `run` gera os mesmos bytes que `build` gravaria e os executa como outro processo, que herda a entrada, as saídas e o ambiente. O programa inteiro é gerado a cada vez.
 
@@ -126,6 +128,8 @@ O estouro de pilha está em `runtime/overflow.inc`. O compilador põe em cada ex
 - **Marcar e liberar, sem mover.** Blocos de 64 KB têm objetos de um só tamanho e um mapa de bits. A pilha é lida de forma conservadora: uma palavra igual ao endereço de um objeto o mantém vivo. Dentro dos objetos, as referências são conhecidas.
 - **Pilha de marcação de tamanho fixo.** Se ela encher, o coletor percorre de novo o que já marcou, até não faltar nada.
 - **Endereços de fora da área,** como os literais de texto, não são seguidos nem marcados.
+- **Textos de um byte** ficam em uma tabela fora da área (`D_BYTES`), e tirá-los de outro texto não aloca nada.
+- **`text += x`,** em uma variável local que nenhum literal usa, escreve no fim do próprio texto enquanto há lugar. O texto que está crescendo guarda, no cabeçalho, quanto cabe nele, e só essa variável o tem. Toda leitura que lhe daria outro nome vira o nó `E_KEPT` (em `settle`, `lambda.ty`), que apaga essa marca: daí em diante ele não muda, e o próximo `+=` faz outro. Um campo e uma variável capturada copiam sempre.
 
 O que muda e é do processo inteiro, e não de uma área, vai precisar de trava ou de operação atômica quando houver threads:
 
@@ -179,6 +183,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `compatible.ts` | Refaz a 0.1.0 e a 0.2.1 e confere que tudo o que cada uma aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md) e [`types-3.md`](../docs/types-3.md#16-compatibility). Antes, `convert.ts` passa cada programa às formas da 0.3.0, com as correções do próprio compilador. As recusas permitidas estão no arquivo, uma a uma |
 | `wrap.ts` | `wrap<T>` com contas dentro, sorteadas e comparadas com uma conta à parte, de inteiros sem limite. O que continua conferido dentro dele para com o defeito certo |
 | `format.ts` | `types format` e `types pack`, com os textos dos outros testes, os do compilador e os da biblioteca, também com espaços e comentários sorteados: só o espaço e a vírgula final mudam, formatar de novo não muda nada, e o binário é o mesmo |
+| `optimized.ts` | O que o gerador faz mais rápido contra a 0.3.0, que não faz: escolhas sem desvio, valores que esperam em registradores, acessos que só a condição permite e textos que crescem enquanto outros nomes guardam o que eles eram. A saída, o defeito e a posição precisam ser iguais |
 | `unused.ts` | Acrescenta declarações sem uso, como uma união de tipos que já existem, aos programas dos outros testes e a programas sorteados: a resposta do compilador precisa ser a mesma. Os sorteados tentam alterar o que veio de um parâmetro só de leitura, por uniões, objetos e vetores. Os aceitos rodam, e o parâmetro precisa sair igual |
 | `fuzz-passing.ts` | Programas aleatórios com erros e efeitos que passam de uma função para outra, também dentro de interfaces, vetores e `Map`, e com funções entregues depois a um objeto pronto: o programa precisa ser aceito com exatamente os que o teste calculou e recusado sem um deles |
 | `images.ts` | Lê os executáveis dos dois sistemas, e o `types.exe`: cada campo do cabeçalho, as permissões, a soma, a versão, as funções importadas, que precisam ser exatamente as que o código chama, e que os textos do runtime e do programa não estão no código. Uma constante usada em muitos lugares vai uma vez só para o arquivo |
@@ -221,4 +226,4 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `grammars.ts` | O gerador de tabelas de `tests/programs/parser-tables` em 400 gramáticas sorteadas: estados e conflitos comparados com os da tabela LR(1) canônica, e frases, com o algoritmo de Earley e com um analisador de precedência escrito à mão |
 | `generics.ts` | 100 funções genéricas, em `generics.txt`: até 3% de diferença no número de instruções da versão escrita à mão. Só no Linux |
 
-Todos menos `rejected.ts`, `mutate.ts`, `cut.ts`, `errors.ts`, `forms.ts`, `repairs.ts`, `words.ts`, `collector.ts` e `generics.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, `programs.ts`, `fuzz.ts` e `host.ts` usam `types.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.
+Todos menos `rejected.ts`, `mutate.ts`, `cut.ts`, `errors.ts`, `forms.ts`, `repairs.ts`, `words.ts`, `collector.ts`, `generics.ts`, `compatible.ts` e `optimized.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, `programs.ts`, `fuzz.ts` e `host.ts` usam `types.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.

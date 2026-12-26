@@ -1,286 +1,139 @@
-# Plano da linguagem completa
+# Plan of the complete language
 
-Este plano divide a [especificação 0.2](especificacao.md) em etapas pequenas depois do [Types-0](types-0.md). As três primeiras já estão na versão 0.3, e a próxima é o [Types-4](#types-4-desempenho). A ordem segue uma pergunta: o que falta para um agente escrever um programa útil? O objetivo final é o [teste de agentes](teste-de-agentes.md), cujas regras já estão fechadas. Há também um [marco do servidor HTTP](marco-http.md), com critério próprio.
+This plan divides the [specification 0.2](especificacao.md) into small stages after [Types-0](types-0.md). The first three are already in version 0.3, and the next one is [Types-4](#types-4-performance). The order follows one question: what is missing for an agent to write a useful program? The final goal is the [test with agents](teste-de-agentes.md), whose rules are already closed. There is also an [HTTP server milestone](marco-http.md), with a criterion of its own.
 
-## Etapas
+## Stages
 
-| Etapa | Entrega | Pronto quando, em resumo |
+| Stage | Delivery | Ready when, in short |
 | --- | --- | --- |
-| [Types-1](types-1.md) | Texto, vetores que crescem, objetos, `null` e coletor | Dez programas comuns rodam, com tempo médio até o do Node |
-| [Types-2](types-2.md) | Uniões, funções como valores, genéricos, `Map`, `Set` e erros com campos | O compilador é reescrito com tipos no lugar do vetor de números |
-| [Types-3](types-3.md) | Módulos, `types test`, `types guide`, erros com correção, JSON e arquivos | O compilador é um projeto com módulos, um servidor HTTP de uma thread passa nos testes de segurança, e o piloto de agentes roda |
-| [Types-4](#types-4-desempenho) | `struct`, `f32`, otimizador e troca de função ao vivo | Até 1,2 vez o tempo do `clang -O2` |
-| [Types-5](#types-5-concorrência-e-rede) | Threads do sistema geridas pelo código, `async` e servidor HTTP com várias threads | Zero corrida de dados, e o [marco HTTP](marco-http.md) medido |
-| **[Teste de agentes](teste-de-agentes.md)** | Resultado publicado | Types vence, pelas regras já fixadas |
-| [Types-6](#types-6-conviver-com-o-que-existe) | C, `raw` com ponteiros, `https`, pacotes, `private` e `own` em campos | O SQLite é usado, um programa em C usa Types, e um pacote de fora é instalado |
-| [Types-7](#types-7-fronteiras-com-o-typescript) | `unknown`, `any` no runner, `simd`, importação de TypeScript e troca de nome em todo o projeto | Um arquivo TS real é importado e um módulo roda no Node |
-| [Types-8](#types-8-kernel) | `throws never` e perfil `kernel` | Um kernel mínimo sobrevive a toda falha injetada |
-| [Types-9](#types-9-provas-e-versão-10) | Provas, até 1,1 vez o `clang -O2` e API estável | Os testes da versão 1.0 |
+| [Types-1](types-1.md) | Text, arrays that grow, objects, `null` and collector | Ten common programs run, with an average time up to that of Node |
+| [Types-2](types-2.md) | Unions, functions as values, generics, `Map`, `Set` and errors with fields | The compiler is rewritten with types in place of the array of numbers |
+| [Types-3](types-3.md) | Modules, `types test`, `types guide`, errors with a correction, JSON and files | The compiler is a project with modules, an HTTP server of one thread passes the security tests, and the pilot with agents runs |
+| [Types-4](#types-4-performance) | `struct`, `f32`, optimizer and live function replacement | Up to 1.2 times the time of `clang -O2` |
+| [Types-5](#types-5-concurrency-and-network) | System threads managed by the code, `async` and HTTP server with several threads | Zero data races, and the [HTTP milestone](marco-http.md) measured |
+| **[Test with agents](teste-de-agentes.md)** | Published result | Types wins, by the rules already fixed |
+| [Types-6](#types-6-living-with-what-exists) | C, `raw` with pointers, `https`, packages, `private` and `own` in fields | SQLite is used, a program in C uses Types, and a package from outside is installed |
+| [Types-7](#types-7-borders-with-typescript) | `unknown`, `any` in the runner, `simd`, import of TypeScript and renaming in the whole project | A real TS file is imported and a module runs in Node |
+| [Types-8](#types-8-kernel) | `throws never` and `kernel` profile | A minimal kernel survives every injected failure |
+| [Types-9](#types-9-proofs-and-version-10) | Proofs, up to 1.1 times `clang -O2` and stable API | The tests of version 1.0 |
 
-O teste de agentes vem depois do Types-5 porque suas tarefas usam módulos, threads e rede. Se Types empatar ou perder, as etapas seguintes esperam, e o trabalho volta para o que faltou.
+The test with agents comes after Types-5 because its tasks use modules, threads and network. If Types draws or loses, the next stages wait, and the work goes back to what was missing.
 
-## Regras para todas as etapas
+## Rules for all the stages
 
-1. **Texto antes do código.** Cada etapa tem um documento normativo, no nível de detalhe do `types-0.md`, escrito antes da implementação. O Types-1, o Types-2 e o Types-3 estão assim. As seções abaixo fixam o conteúdo, as decisões e o critério das demais.
-2. **Nada quebra.** Um programa válido em uma etapa continua válido e com o mesmo resultado nas seguintes. As exceções são palavras novas reservadas e, até a versão 1.0, uma forma que passa a ser lida como no TypeScript ou um programa aceito por defeito do compilador, nos limites abaixo. Cada uma é listada no documento da etapa, e o programa afetado é sempre recusado com uma mensagem clara, nunca muda de sentido em silêncio.
-   - **Aceito por defeito do compilador:** só se uma regra explícita, escrita no documento da etapa no commit da tag da versão que aceitou o programa, já pedia a recusa. Uma omissão não basta. O caso entra também em `breaking`, no `version.json`, com o acordo do coordenador, e só em uma versão 0.x nova, nunca em uma correção como a 0.2.1.
-   - **Forma que repete outra:** só pelo [caminho único](especificacao.md#um-caminho-único), com a decisão do dono do projeto, a troca escrita no documento da etapa e a quebra em `breaking`. Só em uma versão 0.x nova. As primeiras estão no [Types-3](types-3.md#formas-que-saem).
-3. **Nenhuma garantia diminui.** Memória, tipos e erros nunca ficam mais fracos para uma etapa passar.
-4. **Sem atalhos silenciosos.** O que não está pronto é recusado com 3 ou 104. A etapa só termina sem nenhuma dessas respostas para recursos dela.
-5. **Critério comum.** Além do critério próprio, valem em toda etapa: todos os testes anteriores passam no Linux e no Wine; o compilador compila a si mesmo com bytes idênticos; cada regra e cada código de erro novos têm teste de aceite e de recusa; e o gerador de programas sorteados cobre os recursos novos.
-6. **Windows real e WSL.** São testados ao fim de cada etapa.
-7. **Formas parecidas.** O documento de cada etapa traz uma tabela com cada recurso novo, as formas que já existem e fazem algo parecido, e a decisão: uma sai, ou as duas ficam, com um programa que só uma delas resolve. A etapa não termina sem essa tabela, e cada linha com uma recusa tem um teste. As tabelas abaixo já fixam as decisões do Types-4 ao Types-9. O documento da etapa pode acrescentar linhas; mudar uma decisão exige um motivo escrito.
-8. **Reconstrução a partir da semente.** Cada versão do compilador só usa recursos que uma versão anterior da corrente já compila. O repositório registra cada elo dessa corrente, com o commit e o SHA-256 do binário, e um comando a refaz desde a semente até os mesmos bytes. Esse comando é testado ao fechar cada etapa. Sem isso, a confiança na autocompilação se perderia no primeiro recurso novo usado pelo compilador.
+1. **Text before the code.** Each stage has a normative document, at the level of detail of `types-0.md`, written before the implementation. Types-1, Types-2, Types-3 and Types-4 are like this. The sections below fix the content, the decisions and the criterion of the others.
+2. **Nothing breaks.** A valid program in one stage is still valid and with the same result in the next ones. The exceptions are new reserved words and, until version 1.0, a form that starts to be read as in TypeScript or a program accepted by a defect of the compiler, within the limits below. Each one is listed in the document of the stage, and the affected program is always refused with a clear message, never changes its meaning in silence.
+   - **Accepted by a defect of the compiler:** only if an explicit rule, written in the document of the stage in the commit of the tag of the version that accepted the program, already asked for the refusal. An omission is not enough. The case also enters `breaking`, in `version.json`, with the agreement of the coordinator, and only in a new 0.x version, never in a patch such as 0.2.1.
+   - **A form that repeats another:** only by the [single way](especificacao.md#a-single-way), with the decision of the owner of the project, the replacement written in the document of the stage and the break in `breaking`. Only in a new 0.x version. The first ones are in [Types-3](types-3.md#forms-that-leave).
+3. **No guarantee gets smaller.** Memory, types and errors never get weaker so that a stage passes.
+4. **Without silent shortcuts.** What is not ready is refused with 3 or 104. The stage only ends without any of these answers for its features.
+5. **Common criterion.** Besides its own criterion, these apply in every stage: all previous tests pass on Linux and on Wine; the compiler compiles itself with identical bytes; each new rule and each new error code have a test that accepts and one that refuses; and the generator of random programs covers the new features.
+6. **Real Windows and WSL.** They are tested at the end of each stage.
+7. **Similar forms.** The document of each stage has a table with each new feature, the forms that already exist and do something similar, and the decision: one leaves, or both stay, with a program that only one of them solves. The stage does not end without this table, and each line with a refusal has a test. The tables below already fix the decisions of Types-5 to Types-9. The document of the stage can add lines; changing a decision requires a written reason.
+8. **Rebuilding from the seed.** Each version of the compiler only uses features that a previous version of the chain already compiles. The repository records each link of this chain, with the commit and the SHA-256 of the binary, and a command redoes it from the seed to the same bytes. This command is tested when closing each stage. Without it, the trust in the self-compilation would be lost at the first new feature used by the compiler.
 
-## Types-2: dados e abstração
+## Types-2: data and abstraction
 
-As regras exatas, os exemplos e o critério de pronto estão em [`types-2.md`](types-2.md).
+The exact rules, the examples and the criterion of ready are in [`types-2.md`](types-2.md).
 
-## Types-3: projetos e ferramentas
+## Types-3: projects and tools
 
-As regras e o critério estão em [`types-3.md`](types-3.md): módulos, `types.json`, `types test`, todos os erros de uma vez com correções, recursos de dono único, a biblioteca padrão, JSON, um servidor HTTP de uma thread, `types guide` e `types format`. O que ficou pendente está em [Como a etapa fecha](types-3.md#como-a-etapa-fecha). A função de resposta do servidor já tem a [forma final](types-3.md#preparada-para-o-types-5).
+The rules and the criterion are in [`types-3.md`](types-3.md): modules, `types.json`, `types test`, all the errors at once with corrections, resources with a single owner, the standard library, JSON, an HTTP server of one thread, `types guide` and `types format`. What was left pending is in [How the stage closes](types-3.md#how-the-stage-closes). The answer function of the server already has the [final form](types-3.md#ready-for-types-5).
 
-A [ordem](types-3.md#ordem) põe antes tudo de que o piloto de agentes precisa: módulos, erros com correção, arquivos, JSON, testes e o guia. O piloto ainda não rodou, porque não houve gasto com API aprovado: fica para antes do teste de agentes. `types query` e `types edit` não cumpriram a meta de tokens e saem na 0.4.0.
+The [order](types-3.md#order) puts first everything that the pilot with agents needs: modules, errors with a correction, files, JSON, tests and the guide. The pilot has not run yet, because no spending on an API was approved: it stays for before the test with agents. `types query` and `types edit` did not meet the goal of tokens and leave in 0.4.0.
 
-**Leitura de `f64`:** até a 0.2.x, ela segue o código do Wuffs, sob a Apache 2.0, e quem distribui um programa que a usa precisa levar uma cópia da licença. A partir da 0.3.0 ela é código próprio, feito a partir do algoritmo publicado, e [nenhum programa compilado exige aviso](../THIRD-PARTY.md#nos-programas-que-você-compila). O fast_float, a escolha anterior, diz conter uma parte adaptada do Wuffs, sem indicar qual, então não havia como separar o que só tem a licença Boost.
+**Reading of `f64`:** up to 0.2.x, it follows the code of Wuffs, under Apache 2.0, and who distributes a program that uses it must take a copy of the license along. From 0.3.0 on, it is code of our own, made from the published algorithm, and [no compiled program requires a notice](../THIRD-PARTY.md#nos-programas-que-você-compila). fast_float, the previous choice, says that it contains a part adapted from Wuffs, without saying which, so there was no way to separate what only has the Boost license.
 
-## Types-4: desempenho
+## Types-4: performance
 
-**Antes de escrever o documento desta etapa:** o `readonly` no tipo dos objetos. O Types-1 deixa [três saídas](types-1.md#quem-pode-alterar-um-parâmetro) por onde uma função altera um argumento sem a marca. A direção:
+The rules, the similar forms and the criterion are in [`types-4.md`](types-4.md), with a [summary in Portuguese](resumo-types-4.md): `struct`, `f32`, `ref` in numbers, `copy`, the exchange of two places, `readonly` objects, the `catch` that only undoes, who called in a defect, the optimizer, `types audit` and the live function replacement.
 
-- **`readonly Box` é escrito e vale até o fundo:** por aquele nome, nem o objeto nem o que ele alcança muda. O TypeScript só protege o primeiro nível, então a mensagem precisa dizer isso. Um `Box` serve onde se espera `readonly Box`, nunca o contrário.
-- **Um parâmetro sem `ref` não vira `readonly` sozinho.** Senão, `adults(people: Person[]): Person[]`, que devolve elementos do que recebeu, deixaria de compilar. Escreva `readonly` quando a função devolve ou guarda o que recebeu e isso não pode mudar depois.
-- **`readonly Person[]` continua como hoje:** o vetor não muda, e as pessoas podem mudar. Para protegê-las, `readonly (readonly Person)[]`. Mudar esse sentido quebraria programas que existem.
-- **Fecha duas das três saídas:** a de outra função, porque `id<T>` devolve o mesmo `readonly Box` que recebeu, e a de dois nomes, porque um `Box[]` não aceita um `readonly Box`. **A terceira continua aberta:** em `sneak(ana, ref ana)`, o objeto muda pelo outro nome. Entre threads, quem protege é o `Shared`.
-- **O compilador não deduz do corpo** que uma função devolve o próprio argumento. Mudar só o corpo passaria a quebrar outro arquivo, com a mesma assinatura. `function id(x: readonly Box): readonly Box` diz isso à vista.
-- **Falta definir** como fica em um genérico, em uma união estreitada e no tipo de uma função. Em `struct` e `own`, é recusado. `copy` o tira.
+The first part is [version 0.4.0](types-4.md#14-version-040), with everything that is no longer accepted. After it, the stage only accepts more.
 
-**Regras**
+**Notes for who implements `copy`.** The old object keeps in its header the address of the new one, and the header is restored at the end. In the prototype, a separate table took from 1.4 to 1.8 times this time in small objects. Three cares:
 
+- An object without references has today the same mark as a `string` in the header. The two must be told apart.
+- What is outside of the managed area, such as the global constants, cannot be written. For it, a table.
+- If it is necessary to collect in the middle, the headers are restored, the collection runs, and the copy starts again once. In the second attempt there is no collection: the area only grows, up to the limit of memory.
 
-- **`struct`:** objeto guardado por valor, dentro do vetor ou do objeto que o contém. Atribuir copia, e é o único caso em que `=` pode custar caro: `types build --costs` lista cada cópia acima de 64 bytes, e `ref` a evita. Só contém escalares, `f32`, vetores de tamanho fixo `[T; N]` e outros `struct`. Os campos ficam na ordem escrita, com o alinhamento de C.
-- **Um `const` de `struct` não tem campo alterado:** `const body = bodies[i]; body.x += dx;` é `T0203`, porque mudaria só a cópia, e a mensagem mostra `bodies[i].x += dx`. Vale também para a variável de `for…of`, para o interior, como em `body.pos[0] = 1`, e para passá-lo com `ref`, como em `move(ref body)`. Com `let` é aceito, porque pede uma cópia de trabalho; ali, o engano ainda é possível.
-- **`copy b`:** uma duplicata independente de um objeto, com as [regras abaixo](#copiar-um-objeto).
-- **`own` e `ref`:** passam a aceitar `struct`, e `ref` aceita um escalar, como `ref u32`. O argumento pode ser uma variável local, um campo de `struct` local ou um elemento de `own T[]`, de `ref T[]` ou de `[T; N]`. Nunca um elemento de um `T[]` gerenciado: em `bump(ref a[0], ref a)`, um `push` mudaria o vetor de lugar, e o primeiro `ref` apontaria para memória antiga. Antes disso não faz falta: um cursor é um objeto de um campo, e dois resultados são um objeto. O que resta é o custo de alocar esse objeto em código crítico e o perfil `kernel`, que não tem objetos gerenciados. As regras de posse e empréstimo não mudam.
-- **`fill` e `set` em `own T[]` e `[T; N]`:** o papel de `memset` e `memcpy`, com o tamanho conferido.
-- **Otimizador:** alocação de registradores, expansão de funções, remoção de checagens provadas, movimento de código para fora de laços. Nunca muda um resultado, um defeito ou a posição dele.
-- **`raw` com ponteiros, só para a biblioteca padrão:** as threads e a rede do Types-5 dependem dele. `ptr<T>` e o efeito `memory.raw` passam a existir, mas só nos arquivos de `std`; no programa, o compilador os recusa até o Types-6.
-- **`types audit`:** lista cada trecho `raw`, com o motivo escrito ao lado, e o número de linhas de Assembly do runtime.
-- **`types build --costs`:** mostra as alocações, checagens e liberações que o compilador inseriu.
-- **Executável do Windows:** endereço sorteado a cada execução (ASLR, com as relocações) e a tabela `.pdata`, com que o sistema e os depuradores desenrolam a pilha. Um programa passa a poder declarar o próprio nome e a própria versão, que o Windows mostra; sem isso, não traz nenhum.
-- **Um defeito mostra quem chamou,** e o executável tem símbolos nos dois sistemas. A primeira linha não muda. As seguintes trazem as chamadas, verdadeiras também para uma função que o otimizador expandiu, e com um limite de linhas para a recursão.
-- **Leitura de arquivos:** `readText` deixa de ler para um vetor `own` e copiar tudo para a memória gerenciada.
-- **Runner:** `types run --watch` verifica o arquivo inteiro a cada gravação e troca só as funções alteradas, todas de uma vez. Uma chamada em andamento termina com o código antigo. Se mudar uma assinatura, incluindo erros e efeitos, ou um tipo, nada é trocado e o comando avisa que é preciso reiniciar. O programa segue em outro processo, sem memória gravável e executável ao mesmo tempo.
+## Types-5: concurrency and network
 
-### Desfazer e deixar o erro subir
+**Before writing the document of this stage**
 
-Hoje uma genérica que chama uma função com `throws E` não pode estar em um `try` (`T0504`), porque o `catch` não teria como listar os erros. Um pacote não consegue escrever uma transação que se desfaz. Passa a ser aceito um `catch` que não olha o erro:
+- **One thrown error per thread.** Today, the fields of an error on its way to the `catch` are in a single place for the whole process (`D_THROWN`, in the runtime). With two threads, one would receive the error of the other. This place becomes one of each thread. The test: two threads throw and catch, at the same time and one million times each, errors with different fields, with collections in the middle, and each `catch` receives exactly what its thread threw. Everything else that still belongs to the whole process, in the list of the [README of the compiler](../compiler/README.md), also needs a decision: one of each thread, a lock or an atomic operation.
+- **Waiting.** A prototype checks the rule of [a single function to wait](#a-single-function-to-wait) in a server that queries another, before the text is written. It includes a function that waits stored in a value, two queries at the same time with a local `Map`, a package that receives a function that waits, such as that of a transaction, without exporting two versions, and a group of threads that lasts as long as the server, in which the error of one job does not bring down the others and the answer of `serve` can hand work to the group.
+- **How much can be gained.** The [minimal server](marco-http.md#servidor-mínimo) of the HTTP milestone is measured.
 
-```ts
-function transaction<T, E extends Error, F extends Effect>(ref db: Db, work: (ref db: Db) => T throws E uses F): T throws E uses F {
-  const before = db.rows.length;
-  try {
-    return try work(ref db);
-  } catch (e) {
-    while (db.rows.length > before) { db.rows.pop(); }
-    throw e;
-  }
-}
-```
+**Rules**
 
-- Se um dos erros possíveis é um `E`, `e` só pode aparecer em `throw e;`, e todo caminho do `catch` termina nele. Assim nenhum erro desconhecido é engolido.
-- O que o `catch` chama e pode lançar precisa do seu próprio `try`, com tratamento ali: só um erro sobe.
-- Um defeito não passa por `catch`. No Types-5, em que ele pode encerrar só uma resposta, uma conexão emprestada de um grupo é um `own` da tarefa, então é fechada, e não volta ao grupo com uma transação aberta.
-- Repetir a transação em um erro do próprio pacote, vindo por `E`, continua sem forma. Um `case` só com esse erro, e `throw e` no resto, pode ser aceito depois sem quebrar programa.
-- O otimizador trata toda chamada a C, ou a uma função que ele não vê, como uma que pode alterar qualquer objeto gerenciado.
+- Those of the section [Concurrency](especificacao.md#concurrency) of the specification: `scope`, `region`, `Shared<T>`, `Mutex<T>`, `Atomic<T>`, `Channel<T>`, collector per thread, `async` and `await`. A `string` that crosses threads is copied.
+- **`Shared<T>`** is only born from a `region` or from `new Shared(copy config)`, with the `copy` written there. This form copies the graph **and the texts** directly to the frozen area: a text created by the program belongs to the area of a thread, and the others cannot point to it. In the opposite direction, `copy` of what is in a `Shared` uses the separate table, because two threads cannot write in the same header. Freezing an object that already exists is not accepted: in `const b = a; new Shared(a); b.age = 31`, the compiler does not know that `b` is the same object. Each area keeps a list of the `Shared` that its objects use, checked at each collection. So a `Shared` stored in an object that died is also let go.
+- **`Mutex<T>`** only takes a copied `string`, `struct`, `own` and `Shared`, and **`Channel<T>`**, also scalars. A `Mutex<Map<K, V>>` would store objects created in the areas of different threads, which rule 3 of the collector forbids. The document of the stage must say how a shared cache is written, for example with an area of its own for each `Mutex`, in which everything enters and leaves by copy.
+- **Memory per request:** the lack of managed memory ends the process. A server must be able to limit the memory of each request and refuse only that one. The collector also returns to the system the memory left over after a peak.
+- **System threads:** each common task of `scope` runs in a real thread of Linux or Windows. There is no single event loop and no virtual machine. `async` exists on top of this, to wait without occupying a thread. Without `threads`, each common task has its own. With `scope({ threads: 4 }, ...)`, at most four run at the same time, and the others wait for their turn.
+- **`async` tasks:** `tasks.spawn(async () => { ... })` runs in the thread of who opened the `scope` and alternates with its siblings only at the `await`s. That is why it can capture common managed objects, such as a local `Map`, does not count in `threads` and does not require `thread.start`. What it read before an `await` can have changed after it.
+- **Management by the code:** nothing is decided in hiding. `std/thread` offers:
 
-### Trocar dois lugares
-
-`[a[i], a[j]] = [a[j], a[i]];` é como TypeScript troca dois elementos, e agentes a escrevem em quase toda ordenação. Hoje é `T0102`. Passa a ser aceita, só nesta forma:
-
-- Dois lugares do mesmo tipo à esquerda, e os mesmos dois, cruzados, à direita. Qualquer outra desestruturação em uma atribuição continua recusada, com uma mensagem que mostra as duas atribuições.
-- **Conta como duas atribuições,** uma a cada lugar, para tudo: `const`, `readonly`, parâmetro sem `ref`, os níveis de Types-1, laços, `try` e literais de função. O que se sabia dos dois sobre `null` e uniões é esquecido: depois de `[x, y] = [y, x]`, um `x` que tinha sido testado pode ser `null`.
-- **Só a ordem é outra:** os dois lugares são achados uma só vez, e os índices conferidos, antes de gravar. Nada é alocado. Um índice fora do limite é um defeito com os dois lugares intactos.
-- **Um lugar não pode depender do outro.** TypeScript acha o segundo depois de o primeiro mudar. Para o resultado ser sempre o mesmo, a troca é recusada se um dos lugares contém uma chamada, ou se, para achá-lo, se lê algo que a gravação do outro pode mudar. Isso se decide pelo tipo, porque dois nomes podem ser o mesmo objeto:
-  - a mesma variável;
-  - um campo de mesmo nome na mesma `interface` ou no mesmo `struct`. Em uma `interface` genérica, vale a declaração, e não o tipo já aplicado;
-  - um elemento de um vetor, `T[]` ou `[T; N]`, com o mesmo tipo de elemento. Um tipo que é parâmetro de uma genérica conta como igual a qualquer outro;
-  - gravar um `struct` conta como gravar tudo o que há dentro dele, e um parâmetro `ref` de escalar conta como qualquer lugar daquele tipo.
-
-| Trecho | Resposta |
+| Control | How |
 | --- | --- |
-| `[a[i], a[j]]`, também com `i === j`; `[n.left, n.right]`; `[grid[y][i], grid[y][j]]`; `[h.items[0], h.items[h.count - 1]]` | Aceitos |
-| `[i, a[i]]`, `[p.next, p.next.next]`, `[p.next, q.next.next]`, `[a[0], b[b[0]]]`, `[h.i, a[k.i]]` | Recusados |
-| `[a[idx[i]], a[idx[j]]]`, com `a` e `idx` do mesmo tipo | Recusado, porque podem ser o mesmo vetor. A mensagem mostra `const x = idx[i];` antes |
+| Creation and quantity | `scope({ threads, stackSize, cores, priority }, (tasks) => { ... })`, all optional, and `tasks.spawn(f)`. `cpuCount()` says how many cores the process can use |
+| Pinning to cores | `cores: [0, 1]`. A core that does not exist throws `InvalidCores` |
+| Priority | `"low"`, `"normal"` or `"high"`. If the system refuses, it throws `PermissionDenied`, never ignores |
+| Waiting | `task.join()` returns the result or throws the error of the task. `task.join({ timeout })` can throw `TimedOut` |
+| Cancellation | `task.cancel()` asks for the end. Every wait of the task starts to throw `Cancelled`, and a long loop consults `isCancelled()`. No thread is killed by force |
+| Ending | The end of the `scope` finishes what was already accepted. `tasks.cancel()` cancels the rest. In both cases, `scope` only returns when all the threads ended |
+| Observation | `tasks.stats()` with threads, queue and finished tasks |
 
-- Se falta o `;` na linha de cima, `let x = y` seguido de `[a, b] = [b, a];` seria lido como `y[a, b]`. É recusado, e a mensagem sugere o `;`.
-- Não há uma função `swap`: esta forma já diz tudo. Uma variável no meio continua possível.
+- Creating a thread requires the effect `thread.start` and can throw `ThreadFailed`: both belong to a `spawn` with a common function.
+- **`Atomic.update(f)`** returns the old value. Without a lock, `f` can run more than once, so it has no effects and does not change any variable from outside.
+- `spawn` and `region` only accept a function literal written there or a function of the program. A function value stored in a variable is refused, because its type does not say what it captured.
+- A common function sent to another thread, or passed to `region`, only captures `Shared`, `Mutex`, `Atomic`, `Channel`, scalars, `string` and transferred `own`. An `own` with managed parts does not cross, neither by capture nor in a `Mutex` or `Channel`: the reference would point to the area of the first thread.
+- **No change by another reference between threads.** In Types-1, the lack of the mark `ref` does not promise that an object stays the same, because it can be changed by another path. This cannot hold between threads: an object reachable by two of them is immutable as a whole or is only accessed with the protection of `Mutex`, `Atomic` or `Channel`, and the compiler refuses the rest. What is inside a `Mutex` cannot leave it by a stored reference.
+- An error in a task cancels the siblings and goes up through the `scope`. The cancellation only happens at waiting points.
+- **HTTP server with several threads:** `serveThreads`, with the parameters of [`serve`](types-3.md#the-answer-function) plus `threads` and `cores`. The answer is a function, common or `async`, that only captures what crosses threads. `serve` still has one thread and starts to also accept an `async` answer. Each thread accepts and serves its own connections, with its managed area, and the ending finishes the answers in progress.
+- **A lock that a defect left behind.** When a defect ends only one answer, the `Mutex` that it held refuses use, because the data may be half done. The document of the stage needs a written way of taking it again, fixing the data and releasing it. If not, a bad request makes a database inside the process useless until it restarts. Locking again in the same thread is a defect, never an endless wait.
+- **A defect does not go through `catch`,** also when it ends only one answer. A connection borrowed from a group is an `own` of the task, so it is closed, and does not go back to the group with an open transaction.
+- **Undoing after `task.cancel()`:** every wait keeps throwing `Cancelled`, also in the `catch`, and there is no extra time. Who has something open on the other side of the network lets the connection go, and the other side undoes it.
+- **Body in parts.** A large file, a proxy and the answer of a language model do not fit in a `string`. The document of the stage decides how `Request` and `Response` take a body that arrives or leaves little by little, and how an answer keeps the connection, for WebSocket. It has to be the same answer function: a second way of answering is refused.
+- **A defect in an answer** today would bring down the whole server, because it ends the process. The document of Types-5 must solve this without leaving memory in an invalid state and without bringing down the other connections. Restarting the process does not serve, because it brings down all of them and goes against the 24 hours without a fall of the milestone. The proposal is to end only the answer: what it created stays for the collector, its `own` values are freed, and a lock that it held starts to refuse use, instead of releasing data half done.
+- TLS uses a C library already audited and, for this reason, stays for Types-6.
 
-### Ler ao lado de um `ref`
+### A single function to wait
 
-`fill(ref line, line.length)` é `T0415` desde Types-0, embora o valor seja copiado antes da chamada. Ao lado de um valor passado por `ref`, só continua recusado passar o mesmo valor à mesma chamada, consumi-lo, ou dar `ref` a ele em um operando avaliado depois. Assim, `resize(ref t, size(t))` também é aceito: a chamada de dentro só lê e termina antes. Um `string` nunca muda, e o que é gerenciado continua vivo.
-
-**Um `struct` passado sem `ref` é um valor:** a função vê sempre uma cópia, feita na sua vez, mesmo em `f(ref p, p)`. O compilador só passa o endereço quando ninguém pode notar. Assim, a resposta não depende do tamanho do `struct`, e `use(o.inner.pos, grow(ref o))` não lê memória solta.
-
-### Copiar um objeto
-
-```ts
-const a = b;                 // o mesmo objeto: mudar a.age muda b.age
-const c = { ...b, age: 3 };  // objeto novo, mas c.tags e b.tags são o mesmo vetor
-const d = copy b;            // nada em comum com b
-```
-
-- **Escrita:** `copy` só tem esse sentido antes de um nome, na mesma linha, como em `copy b`, `copy b.items` ou `copy load(x)`. Não é reservada. `copy(b)` chama uma função `copy` do programa e, se não há nenhuma, é erro. Hoje dois nomes seguidos são `T0102`, então nenhum programa aceito muda. No Types-7, `copy is u8`, com `is` seguido de um tipo, é a conferência de uma variável chamada `copy`; `copy is;` copia uma variável chamada `is`.
-- **Precedência:** prende menos que `.`, `[i]`, `()` e `!`, e mais que os operadores de dois lados. `copy a!` copia `a!`, e `copy a ?? b` é `(copy a) ?? b`. `copy (a ?? b)` é uma chamada: a mensagem manda pôr `a ?? b` em uma `const` antes.
-- **Tipo do resultado:** o de `b`, com `readonly T[]` virando `T[]`, porque ninguém mais tem a cópia. Só o nível de fora muda: `readonly (readonly u32[])[]` vira `(readonly u32[])[]`, e um campo mantém o tipo declarado. `T | null` é aceito, e `null` dá `null`.
-- **Mantém os vínculos:** se dois campos levam ao mesmo objeto, na cópia levam ao mesmo objeto novo. Um ciclo vira um ciclo.
-- **Uma cópia, um grafo:** isso só vale dentro de cada `copy`. Se `selected` é um dos `items`, `copy state` mantém o vínculo, e `{ items: copy state.items, selected: copy state.selected }` o perde, sem aviso. O vínculo com quem está fora também se perde: se `world.owner` está em outra lista, o dono na cópia é outro objeto, e `===` entre os dois é `false`.
-- **Copia tudo, menos texto,** que nunca muda. Partes `readonly` também são copiadas, porque outro nome ainda pode alterá-las. `Map` e `Set` mantêm a ordem. O resultado tem níveis "sem limite", então pode ser alterado mesmo que `b` seja um parâmetro sem `ref`. Por isso, a mensagem de `T0203` só pode trazer `copy` como sugestão, nunca como correção automática: a alteração deixaria de chegar ao original.
-- **Recusa ao compilar**, com o caminho do campo: funções, que levam variáveis capturadas, recursos e `own`. Um escalar, um `string` e um `struct` também são recusados, porque `=` já basta. No Types-5, um campo `Shared` continua o mesmo na cópia, porque nunca muda, e `Mutex`, `Atomic` e `Channel` são recusados.
-- **Em uma genérica,** `T` precisa do limite predefinido `Copyable`, que aceita tudo o que se pode copiar e também escalares, `string` e `struct`. Como só há um limite por parâmetro, `T extends { id: u32 }` não permite `copy item`.
-- **Não usa pilha** proporcional ao tamanho. Se falta memória, o código é 105, como em qualquer alocação.
-- **Implementação:** o objeto antigo guarda no cabeçalho o endereço do novo, e o cabeçalho é restaurado no fim. No protótipo, uma tabela à parte levou de 1,4 a 1,8 vez esse tempo em objetos pequenos. Três cuidados:
-  - Um objeto sem referências tem hoje a mesma marca de um `string` no cabeçalho. Os dois precisam ser distinguidos.
-  - O que está fora da área gerenciada, como as constantes globais, não pode ser escrito. Para ele, uma tabela.
-  - Se for preciso coletar no meio, os cabeçalhos são restaurados, a coleta roda, e a cópia recomeça uma vez. Na segunda tentativa não há coleta: a área só cresce, até o limite de memória.
-- **Limites conhecidos:** se cada item aponta para o seu pedido, `copy order.items[0]` copia o pedido inteiro. O que é grande e nunca muda, como um catálogo, é duplicado a cada cópia. `types build --costs` lista os tipos que cada `copy` alcança. Em objetos pequenos sem vínculos, uma função à mão foi de 1,6 a 2,9 vezes mais rápida.
-
-Se a etapa apertar, `copy` é o primeiro recurso a passar para o Types-5, sem mudar o desenho.
-
-**Formas parecidas**
-
-| Parecidas | Decisão | Motivo |
-| --- | --- | --- |
-| `copy b`, `{ ...b }` e uma função à mão | Ficam. `...` para trocar algo; `copy` para a duplicata | Em um jogo em que cada unidade aponta para o seu alvo, a função curta com `...` compila e deixa os alvos antigos. A certa precisa procurar cada alvo: com 40 mil unidades, levou 284 ms, contra 2,2 ms do protótipo de `copy` |
-| `copy a` e `[...a]`, em uma lista de números | Ficam as duas, com o mesmo resultado nesse caso | `=` compartilha um vetor, então `copy` faz algo que `=` não faz, ao contrário do que ocorre com um número. Recusá-lo só quando os elementos são simples obrigaria a trocar a linha quando o tipo deles mudasse |
-| `[a[i], a[j]] = [a[j], a[i]];` e uma variável no meio | Ficam as duas, e não há função `swap` | A primeira é a forma comum para trocar. Só ela troca dois campos `own`, no Types-6; a variável serve quando um lugar depende do outro |
-| `struct` e `interface` | Ficam as duas. `interface` é o comum. `struct` é para dados só de números, em vetores grandes ou trocados com C | `=` compartilha uma `interface` e copia um `struct`. Um tipo com texto, vetor ou `null` só pode ser `interface`, e o compilador recusa o resto |
-| `===` em `struct` | Não existe: `T0302`. Compare os campos | Em `interface`, `===` pergunta se é o mesmo objeto, e um `struct` não tem identidade |
-| `struct` com e sem `layout c` | Só um `struct`, sempre com os bytes de C. `layout c` não existe | Duas ordens de campos seriam dois tipos com a mesma escrita. Quem quer menos espaço ordena os campos |
-| `[T; N]`, `T[]` e `own T[]` | Ficam as três | Uma mora dentro de um `struct`, uma cresce, e uma é liberada à mão |
-| `ref u32` e devolver um valor | Devolver é o comum. `ref` é para alterar o que já existe | `bump(ref counts[i])` altera um elemento no lugar. Se todo caminho escreve em um `ref` de escalar antes de o ler, a função é recusada: devolva |
-| `types build --costs` e `types audit` | Ficam os dois | Um mostra o custo de um programa; o outro, os trechos em que é preciso confiar |
-
-**Aceito**
-
-```ts
-struct Body {
-  x: f64;
-  y: f64;
-  mass: f64;
-}
-
-function totalMass(bodies: ref readonly Body[]): f64 {
-  let total: f64 = 0;
-  for (const body of bodies) {
-    total += body.mass;
-  }
-  return total;
-}
-```
-
-**Recusado**
-
-| Trecho | Motivo |
-| --- | --- |
-| `struct A { next: A; }` | Tamanho infinito |
-| `a === b`, com `a` e `b` de um `struct` | Um valor não tem identidade |
-| `function zero(n: ref u32): void { n = 0; }` | Só escreve em `n`: devolva o valor |
-| `const body = bodies[i]; body.x += dx;`, com `struct` | Mudaria só a cópia |
-| `const body = bodies[i]; body.pos[0] = 1;`, com `pos: [f64; 3]` | O mesmo, no interior |
-| `const body = bodies[i]; move(ref body);` | O mesmo, em outra função |
-| `copy handler`, com uma função entre os campos | A cópia dividiria as variáveis capturadas |
-| `struct A { name: string; }` | Referência gerenciada dentro de memória que pode ser `own` |
-| Guardar um `ref Body` em um campo | O empréstimo termina com a chamada |
-| `bump(ref a[0])`, com `a: u32[]` | O vetor gerenciado pode mudar de lugar |
-| `ptr<T>` fora de `std` | Só no Types-6 |
-| `copy (a ?? b)` | É uma chamada: ponha o valor em uma `const` antes |
-
-**Pronto quando**
-
-- Em uma coleção de 20 programas, fixada antes da otimização, a média geométrica do tempo é até 1,2 vez a do `clang -O2`, sem nenhum acima de 3 vezes. É o mesmo limite do teste de agentes, que vem logo depois do Types-5. Se a etapa terminar sem alcançar isso, a decisão sobre usar LLVM nos binários finais vai ao coordenador, com o custo: dois geradores e uma parte fora da reconstrução a partir da semente.
-- Fibonacci fica igual ou melhor que o `clang -O0` no Windows real e no WSL.
-- Alterar uma função em um projeto de 100 mil linhas a coloca em execução em até 100 ms.
-- Um milhão de programas sorteados dão o mesmo resultado com e sem otimização.
-- Em cem mil grafos sorteados, com ciclos, vínculos e coletas forçadas no meio, `copy` dá um grafo de mesma forma, sem nenhum objeto em comum com o antigo, que fica igual. A cópia de uma lista encadeada de 3 milhões de objetos não estoura a pilha.
-
-## Types-5: concorrência e rede
-
-**Antes de escrever o documento desta etapa**
-
-- **Um erro lançado por thread.** Hoje, os campos de um erro a caminho do `catch` ficam em um lugar só para o processo inteiro (`D_THROWN`, no runtime). Com duas threads, uma receberia o erro da outra. Esse lugar passa a ser de cada thread. O teste: duas threads lançam e apanham, ao mesmo tempo e um milhão de vezes cada uma, erros com campos diferentes, com coletas no meio, e cada `catch` recebe exatamente o que a sua thread lançou. Tudo o mais que ainda é do processo inteiro, na lista do [README do compilador](../compiler/README.md), também precisa de uma decisão: de cada thread, trava ou operação atômica.
-- **Esperar.** Um protótipo confere a regra de [uma só função para esperar](#uma-só-função-para-esperar) em um servidor que consulta outro, antes de o texto ser escrito. Ele inclui uma função que espera guardada em um valor, duas consultas ao mesmo tempo com um `Map` local, um pacote que recebe uma função que espera, como a de uma transação, sem exportar duas versões, e um grupo de threads que dura tanto quanto o servidor, em que o erro de um trabalho não derruba os outros e a resposta de `serve` consegue entregar trabalho ao grupo.
-- **Quanto dá para ganhar.** O [servidor mínimo](marco-http.md#servidor-mínimo) do marco HTTP é medido.
-
-**Regras**
-
-- As da seção [Concorrência](especificacao.md#concorrência) da especificação: `scope`, `region`, `Shared<T>`, `Mutex<T>`, `Atomic<T>`, `Channel<T>`, coletor por thread, `async` e `await`. Um `string` que atravessa threads é copiado.
-- **`Shared<T>`** só nasce de uma `region` ou de `new Shared(copy config)`, com o `copy` escrito ali. Essa forma copia o grafo **e os textos** direto para a área congelada: um texto criado pelo programa é da área de uma thread, e as outras não podem apontar para ele. No sentido contrário, `copy` do que está em um `Shared` usa a tabela à parte, porque duas threads não podem escrever no mesmo cabeçalho. Congelar um objeto que já existe não é aceito: em `const b = a; new Shared(a); b.age = 31`, o compilador não sabe que `b` é o mesmo objeto. Cada área mantém uma lista dos `Shared` que os seus objetos usam, conferida a cada coleta. Assim, um `Shared` guardado em um objeto que morreu também é solto.
-- **`Mutex<T>`** só leva `string` copiado, `struct`, `own` e `Shared`, e **`Channel<T>`**, também escalares. Um `Mutex<Map<K, V>>` guardaria objetos criados nas áreas de threads diferentes, o que a regra 3 do coletor proíbe. O documento da etapa precisa dizer como se escreve um cache compartilhado, por exemplo com uma área própria para cada `Mutex`, em que tudo entra e sai por cópia.
-- **Memória por pedido:** a falta de memória gerenciada encerra o processo. Um servidor precisa poder limitar a memória de cada pedido e recusar só ele. O coletor também devolve ao sistema a memória que sobrou depois de um pico.
-- **Threads do sistema:** cada tarefa comum de `scope` roda em uma thread real do Linux ou do Windows. Não há laço de eventos único nem máquina virtual. `async` existe por cima disso, para esperar sem ocupar uma thread. Sem `threads`, cada tarefa comum tem a própria. Com `scope({ threads: 4 }, ...)`, no máximo quatro rodam ao mesmo tempo, e as outras esperam a vez.
-- **Tarefas `async`:** `tasks.spawn(async () => { ... })` roda na thread de quem abriu o `scope` e alterna com as irmãs só nos `await`. Por isso pode capturar objetos gerenciados comuns, como um `Map` local, não conta em `threads` e não exige `thread.start`. O que ela leu antes de um `await` pode ter mudado depois dele.
-- **Gestão pelo código:** nada é decidido às escondidas. `std/thread` oferece:
-
-| Controle | Como |
-| --- | --- |
-| Criação e quantidade | `scope({ threads, stackSize, cores, priority }, (tasks) => { ... })`, todos opcionais, e `tasks.spawn(f)`. `cpuCount()` diz quantos núcleos o processo pode usar |
-| Fixação em núcleos | `cores: [0, 1]`. Um núcleo que não existe lança `InvalidCores` |
-| Prioridade | `"low"`, `"normal"` ou `"high"`. Se o sistema recusar, lança `PermissionDenied`, nunca ignora |
-| Espera | `task.join()` devolve o resultado ou lança o erro da tarefa. `task.join({ timeout })` pode lançar `TimedOut` |
-| Cancelamento | `task.cancel()` pede o fim. Toda espera da tarefa passa a lançar `Cancelled`, e um laço longo consulta `isCancelled()`. Nenhuma thread é morta à força |
-| Encerramento | O fim do `scope` termina o que já foi aceito. `tasks.cancel()` cancela o resto. Nos dois casos, `scope` só volta quando todas as threads acabaram |
-| Observação | `tasks.stats()` com threads, fila e tarefas concluídas |
-
-- Criar uma thread exige o efeito `thread.start` e pode lançar `ThreadFailed`: os dois são de um `spawn` com função comum.
-- **`Atomic.update(f)`** devolve o valor antigo. Sem trava, `f` pode rodar mais de uma vez, então não tem efeitos e não altera nenhuma variável de fora.
-- `spawn` e `region` só aceitam um literal de função escrito ali ou uma função do programa. Um valor de função guardado em variável é recusado, porque o tipo dele não diz o que ele capturou.
-- Uma função comum enviada a outra thread, ou passada a `region`, só captura `Shared`, `Mutex`, `Atomic`, `Channel`, escalares, `string` e `own` transferido. Um `own` com partes gerenciadas não atravessa, nem por captura nem em um `Mutex` ou `Channel`: a referência apontaria para a área da primeira thread.
-- **Nenhuma alteração por outra referência entre threads.** No Types-1, a falta da marca `ref` não promete que um objeto fique igual, porque ele pode ser alterado por outro caminho. Isso não pode valer entre threads: um objeto alcançável por duas delas é imutável por inteiro ou só é acessado com a proteção de `Mutex`, `Atomic` ou `Channel`, e o compilador recusa o resto. O que está dentro de um `Mutex` não pode sair dele por uma referência guardada.
-- Um erro em uma tarefa cancela as irmãs e sobe pelo `scope`. O cancelamento só acontece em pontos de espera.
-- **Servidor HTTP com várias threads:** `serveThreads`, com os parâmetros de [`serve`](types-3.md#a-função-de-resposta) mais `threads` e `cores`. A resposta é uma função, comum ou `async`, que só captura o que atravessa threads. `serve` continua com uma thread e passa a aceitar também uma resposta `async`. Cada thread aceita e atende as próprias conexões, com a sua área gerenciada, e o encerramento termina as respostas em andamento.
-- **Uma trava que um defeito deixou para trás.** Quando um defeito encerra só uma resposta, o `Mutex` que ela tinha recusa o uso, porque o dado pode estar pela metade. O documento da etapa precisa de um modo escrito de reassumi-lo, consertar o dado e liberá-lo. Senão, um pedido ruim inutiliza um banco dentro do processo até reiniciar. Travar de novo na mesma thread é um defeito, nunca uma espera sem fim.
-- **Desfazer depois de `task.cancel()`:** toda espera continua lançando `Cancelled`, também no `catch`, e não há prazo extra. Quem tem algo aberto do outro lado da rede solta a conexão, e o outro lado desfaz.
-- **Corpo em partes.** Um arquivo grande, um proxy e a resposta de um modelo de linguagem não cabem em um `string`. O documento da etapa decide como `Request` e `Response` levam um corpo que chega ou sai aos poucos, e como uma resposta fica com a conexão, para WebSocket. Tem de ser a mesma função de resposta: um segundo jeito de responder é recusado.
-- **Um defeito em uma resposta** hoje derrubaria o servidor inteiro, porque encerra o processo. O documento do Types-5 precisa resolver isso sem deixar memória em estado inválido e sem derrubar as outras conexões. Reiniciar o processo não serve, porque derruba todas e contraria as 24 horas sem queda do marco. A proposta é encerrar só a resposta: o que ela criou fica para o coletor, os `own` dela são liberados, e uma trava que ela segurava passa a recusar o uso, em vez de liberar dados pela metade.
-- TLS usa uma biblioteca C já auditada e, por isso, fica para o Types-6.
-
-### Uma só função para esperar
-
-`std` não tem uma versão `async` ao lado de cada função que espera. A mesma função serve nos dois lugares, e `await` marca a espera, como `try` marca o erro:
+`std` does not have an `async` version beside each function that waits. The same function serves in both places, and `await` marks the wait, as `try` marks the error:
 
 ```ts
 function load(url: string): string throws NetFailed | InvalidResponse uses net.connect {
-  return (try sendRequest({ url })).body;            // espera e ocupa a thread
+  return (try sendRequest({ url })).body;            // waits and occupies the thread
 }
 
 async function loadAsync(url: string): Promise<string> throws NetFailed | InvalidResponse uses net.connect {
-  return (try await sendRequest({ url })).body;      // espera e deixa a thread livre
+  return (try await sendRequest({ url })).body;      // waits and leaves the thread free
 }
 ```
 
-- Em uma função `async`, uma chamada que pode esperar exige `await`: é ali, e só ali, que ela para e outra tarefa anda. Fora dela, `await` é recusado. Vale também para `scope`, que espera pelas tarefas: `try await scope(...)` em uma função `async`, `try scope(...)` em uma comum.
-- **Poder esperar é uma propriedade da função, deduzida pelo compilador.** Pode esperar quem chama algo que pode. Em `std`, cada função diz se pode, como `sendRequest`, `connection.read`, `connection.write`, `listener.accept`, `sleep`, `run`, `readInput`, `task.join` e as de `Channel` e `Mutex`. Uma lista de efeitos não serviria: `connection.read` não tem nenhum, e é a espera mais longa de um servidor. A leitura de um arquivo conta como curta.
-- **Nada fica escondido.** `types signatures` marca as funções que podem esperar, `types build --costs`, cada chamada, e o tipo de uma função guardada em um valor também o diz. O protótipo escolhe como isso se escreve no tipo, e o que vale para um valor de etapas anteriores, sem essa marca, chamado em uma função `async`. Nenhum programa antigo pode ser recusado. O custo não é o mesmo: a primeira forma ocupa uma thread, e a segunda guarda as variáveis da função enquanto espera.
-- Uma função `async` não chama uma função comum do programa que pode esperar, porque ela prenderia a thread sem que isso se visse. A mensagem diz para torná-la `async`.
-- `Promise<T>` só aparece como retorno de uma função `async`. Não é um valor que se guarda, então não há `then`, `Promise.all` nem uma espera esquecida. Duas coisas ao mesmo tempo são duas tarefas de um `scope`.
-- Qual escrever: uma função comum, a não ser que muitas esperas aconteçam ao mesmo tempo.
+- In an `async` function, a call that can wait requires `await`: it is there, and only there, that it stops and another task goes on. Outside of it, `await` is refused. This also goes for `scope`, which waits for the tasks: `try await scope(...)` in an `async` function, `try scope(...)` in a common one.
+- **Being able to wait is a property of the function, deduced by the compiler.** Who calls something that can wait can wait. In `std`, each function says if it can, such as `sendRequest`, `connection.read`, `connection.write`, `listener.accept`, `sleep`, `run`, `readInput`, `task.join` and those of `Channel` and `Mutex`. A list of effects would not serve: `connection.read` has none, and it is the longest wait of a server. The reading of a file counts as short.
+- **Nothing is hidden.** `types signatures` marks the functions that can wait, `types build --costs`, each call, and the type of a function stored in a value also says it. The prototype chooses how this is written in the type, and what applies to a value of previous stages, without this mark, called in an `async` function. No old program can be refused. The cost is not the same: the first form occupies a thread, and the second keeps the variables of the function while it waits.
+- An `async` function does not call a common function of the program that can wait, because it would hold the thread without this being seen. The message says to make it `async`.
+- `Promise<T>` only appears as the return of an `async` function. It is not a value that is stored, so there is no `then`, `Promise.all` or a forgotten wait. Two things at the same time are two tasks of a `scope`.
+- Which one to write: a common function, unless many waits happen at the same time.
 
-**Formas parecidas**
+**Similar forms**
 
-| Parecidas | Decisão | Motivo |
+| Similar | Decision | Reason |
 | --- | --- | --- |
-| Função comum e `async` em `std` | Uma só, com `await` onde a função é `async` | Duas repetiriam a biblioteca inteira |
-| `Promise.all`, `then` e `scope` | Só `scope` | É a única em que nenhuma tarefa sobrevive ao dono |
-| `ThreadPool` e `scope` | Só `scope`, com `threads` | Os dois limitam threads, enfileiram e esperam o fim. `tasks` pode ser passado com `ref` a outra função |
-| Opções de thread em `spawn` e em `scope` | Só em `scope` | Com threads reaproveitadas, a opção de uma tarefa não teria a quem se aplicar. Núcleos diferentes são dois `scope`, um dentro do outro |
-| `serve`, `serveAsync` e `serveThreads` | `serve` e `serveThreads` | As duas que ficam diferem no que a resposta pode capturar. `serveAsync` é `serve` com uma resposta `async` |
-| `Mutex<u64>` e `Atomic<u64>` | Um escalar só em `Atomic`, que ganha `update(f)` para qualquer conta, com `f` sem efeitos. `Mutex` de um escalar é recusado | Sem trava, nenhuma tarefa espera por outra |
-| `Atomic`, `Mutex`, `Channel` e o resultado da tarefa | Ficam. O resultado, com `join`, é o comum; `Channel`, para uma sequência; `Mutex` e `Atomic`, para um estado que várias alteram | Cada um resolve um programa que os outros não resolvem |
-| `region` e `new Shared(copy b)` | Ficam os dois | `region` cria sem copiar; a cópia serve para o que já existe |
-| `seconds(5)` e `5000` | Só o número, em milissegundos | É a regra de [`std`](types-3.md#7-biblioteca-padrão) |
+| Common and `async` function in `std` | A single one, with `await` where the function is `async` | Two would repeat the whole library |
+| `Promise.all`, `then` and `scope` | Only `scope` | It is the only one in which no task survives its owner |
+| `ThreadPool` and `scope` | Only `scope`, with `threads` | Both limit threads, queue and wait for the end. `tasks` can be passed with `ref` to another function |
+| Thread options in `spawn` and in `scope` | Only in `scope` | With reused threads, the option of a task would have nobody to apply to. Different cores are two `scope`s, one inside the other |
+| `serve`, `serveAsync` and `serveThreads` | `serve` and `serveThreads` | The two that stay differ in what the answer can capture. `serveAsync` is `serve` with an `async` answer |
+| `Mutex<u64>` and `Atomic<u64>` | A scalar only in `Atomic`, which gets `update(f)` for any calculation, with an `f` without effects. `Mutex` of a scalar is refused | Without a lock, no task waits for another |
+| `Atomic`, `Mutex`, `Channel` and the result of the task | They stay. The result, with `join`, is the common one; `Channel`, for a sequence; `Mutex` and `Atomic`, for a state that several change | Each one solves a program that the others do not solve |
+| `region` and `new Shared(copy b)` | Both stay | `region` creates without copying; the copy serves for what already exists |
+| `seconds(5)` and `5000` | Only the number, in milliseconds | It is the rule of [`std`](types-3.md#7-standard-library) |
 
-**Aceito:** `parallelSum`, na especificação, e:
+**Accepted:** `parallelSum`, in the specification, and:
 
 ```ts
 try scope({ threads: 2, cores: [0, 1], priority: "normal" }, (tasks) => {
@@ -289,39 +142,39 @@ try scope({ threads: 2, cores: [0, 1], priority: "normal" }, (tasks) => {
 });
 ```
 
-**Recusado**
+**Refused**
 
-| Trecho | Motivo |
+| Piece | Reason |
 | --- | --- |
-| `total.update((x) => { count++; return x + 1; })` | A função pode rodar mais de uma vez |
-| `echo(ref connection)` em uma função `async`, com `echo` comum | `echo` chama `connection.read`, que pode esperar |
-| `tasks.spawn(() => { list.push(1); })`, com `list` de fora | Objeto gerenciado comum não atravessa threads |
-| `tasks.spawn(f)`, com `f` em uma variável | Ninguém sabe o que `f` capturou |
-| `new Shared(a)`, com `a` já usado por outro nome | Só `region` ou `new Shared(copy a)` criam um `Shared` |
-| `new Mutex<Map<string, u32>>(...)` | Um objeto gerenciado teria partes em áreas diferentes |
-| Guardar fora do `Mutex` uma referência ao que ele protege | O objeto seria alterado sem a trava |
-| Alterar um objeto depois de colocá-lo em um `Shared` | Outra thread pode estar lendo |
-| Usar um `own` depois de enviá-lo | A posse mudou de thread |
-| Guardar uma tarefa fora do seu `scope` | A tarefa sobreviveria ao dono |
-| `await` com um `Mutex` travado | Bloquearia as demais tarefas |
-| `new Mutex<u32>(0)` | Um escalar vai em `Atomic` |
-| `const p = loadAsync(url);`, sem `await` | A tarefa ficaria sem dono. Use `scope` |
-| `sendRequest(options)` sem `await`, em uma função `async` | Prenderia a thread |
-| `priority: "max"` | Fora dos valores aceitos |
+| `total.update((x) => { count++; return x + 1; })` | The function can run more than once |
+| `echo(ref connection)` in an `async` function, with a common `echo` | `echo` calls `connection.read`, which can wait |
+| `tasks.spawn(() => { list.push(1); })`, with a `list` from outside | A common managed object does not cross threads |
+| `tasks.spawn(f)`, with `f` in a variable | Nobody knows what `f` captured |
+| `new Shared(a)`, with `a` already used by another name | Only `region` or `new Shared(copy a)` create a `Shared` |
+| `new Mutex<Map<string, u32>>(...)` | A managed object would have parts in different areas |
+| Storing outside of the `Mutex` a reference to what it protects | The object would be changed without the lock |
+| Changing an object after putting it in a `Shared` | Another thread can be reading |
+| Using an `own` after sending it | The ownership changed thread |
+| Storing a task outside of its `scope` | The task would survive its owner |
+| `await` with a locked `Mutex` | It would block the other tasks |
+| `new Mutex<u32>(0)` | A scalar goes in `Atomic` |
+| `const p = loadAsync(url);`, without `await` | The task would have no owner. Use `scope` |
+| `sendRequest(options)` without `await`, in an `async` function | It would hold the thread |
+| `priority: "max"` | Outside of the accepted values |
 
-**Pronto quando**
+**Ready when**
 
-- Em 100 programas com corrida de dados, traduzidos de defeitos conhecidos em C, nenhum compila.
-- A biblioteca de concorrência, cuja parte interna é `raw`, passa por 24 horas de execução com trocas de thread sorteadas, sem defeito.
-- Cada linha da tabela de gestão tem teste no Linux e no Windows que confere o efeito no sistema: número de threads, núcleos permitidos, prioridade e nenhuma thread viva depois do encerramento.
-- O [marco HTTP](marco-http.md) é medido por inteiro, e o resultado, publicado. Se ele não for cumprido, a etapa continua aberta até que seja, ou até o dono do projeto decidir outra coisa.
-- A soma paralela com 4 threads é pelo menos 3 vezes mais rápida que com uma, em uma máquina com 4 núcleos livres.
+- Of 100 programs with a data race, translated from known defects in C, none compiles.
+- The concurrency library, whose internal part is `raw`, goes through 24 hours of running with random changes of thread, without a defect.
+- Each line of the management table has a test on Linux and on Windows that checks the effect in the system: number of threads, allowed cores, priority and no live thread after the ending.
+- The [HTTP milestone](marco-http.md) is measured whole, and the result, published. If it is not met, the stage stays open until it is, or until the owner of the project decides something else.
+- The parallel sum with 4 threads is at least 3 times faster than with one, on a machine with 4 free cores.
 
-## Types-6: conviver com o que existe
+## Types-6: living with what exists
 
-Um programa útil fala com uma API `https`, usa uma biblioteca C e reaproveita o código de outra pessoa. Esta etapa vem antes da importação de TypeScript por isso.
+A useful program talks to an `https` API, uses a C library and reuses the code of another person. That is why this stage comes before the import of TypeScript.
 
-### `private` em um campo
+### `private` in a field
 
 ```ts
 // account.ty
@@ -339,18 +192,18 @@ export function deposit(ref account: Account, amount: u64): void {
 }
 ```
 
-- **No módulo que declara a interface,** é um campo comum, também em uma função genérica com `T extends { balance: u64 }`.
-- **Fora dele,** é recusado tudo o que lê, escreve ou supõe o campo: `account.balance`, um literal de `Account`, `{ ...account }`, desestruturar o campo, cumprir com ele o limite de um genérico, e `parseJson` ou `stringifyJson` de um tipo que o contém. A mensagem mostra as funções exportadas daquele módulo que recebem ou devolvem `Account`.
-- **`copy` também é recusado fora,** se o tipo tem ou alcança um campo `private` de outro módulo: um cupom com `private used: boolean` poderia ser usado duas vezes. Quem quer permitir exporta uma função que copia.
-- **Continuam aceitos fora:** passar, guardar, `===` e `assertEqual`, cuja mensagem não mostra o valor desses campos.
-- **Uma genérica de outro módulo** não vê o campo, mesmo chamada de dentro de `account.ty`: o limite só é cumprido por ele se a função também é do módulo.
-- **Recusado onde não faz nada ou não protege:** em uma `interface` sem `export`, e em um `struct`, que `=` copia em qualquer lugar.
-- **O que é quebra em um pacote:** acrescentar o primeiro campo `private`, porque literais, `...`, `copy` e JSON deixam de compilar fora; e passar um campo a `own`, porque o tipo inteiro muda. Trocar ou acrescentar outro campo `private` não é, a não ser que mude o que o tipo permite: uma função ou um `Mutex` impede `copy` e a passagem entre threads.
-- `private` não é reservada: só tem esse sentido antes do nome de um campo, e `private: u32;` é um campo comum. Em uma união, o campo que separa os casos não pode ser `private`.
+- **In the module that declares the interface,** it is a common field, also in a generic function with `T extends { balance: u64 }`.
+- **Outside of it,** everything that reads, writes or supposes the field is refused: `account.balance`, a literal of `Account`, `{ ...account }`, destructuring the field, meeting with it the limit of a generic, and `parseJson` or `stringifyJson` of a type that contains it. The message shows the exported functions of that module that receive or return `Account`.
+- **`copy` is also refused outside,** if the type has or reaches a `private` field of another module: a coupon with `private used: boolean` could be used twice. Who wants to allow it exports a function that copies.
+- **Still accepted outside:** passing, storing, `===` and `assertEqual`, whose message does not show the value of these fields.
+- **A generic of another module** does not see the field, even called from inside `account.ty`: the limit is only met by it if the function also belongs to the module.
+- **Refused where it does nothing or does not protect:** in an `interface` without `export`, and in a `struct`, which `=` copies anywhere.
+- **What is a break in a package:** adding the first `private` field, because literals, `...`, `copy` and JSON stop compiling outside; and changing a field to `own`, because the whole type changes. Replacing or adding another `private` field is not one, unless it changes what the type allows: a function or a `Mutex` prevents `copy` and the passing between threads.
+- `private` is not reserved: it only has this meaning before the name of a field, and `private: u32;` is a common field. In a union, the field that separates the cases cannot be `private`.
 
-**Não há classes.** Uma ação é sempre uma função, e os métodos são só dos tipos da linguagem e de `std`. Com classes, `total(order)` e `order.total()` fariam o mesmo, e nenhuma regra que tentamos impedia os dois. Dados com regra são uma `interface` com `private`; formas conhecidas de um serviço, uma união; formas vindas de outros módulos, uma `interface` com funções nos campos. Esta última tem um preço: `sink.write(x)` altera o que a função capturou sem marca na chamada, e o valor não aceita `copy`, JSON nem outra thread. Por isso só é o caminho quando os casos não são conhecidos. `class X extends Error` continua sendo como se declara um erro. A decisão só é reaberta com um programa que nenhuma dessas formas resolva, ou se os agentes falharem por insistir em `class` nos ensaios.
+**There are no classes.** An action is always a function, and the methods only belong to the types of the language and of `std`. With classes, `total(order)` and `order.total()` would do the same, and no rule that we tried prevented both. Data with a rule are an `interface` with `private`; known forms of a service, a union; forms that come from other modules, an `interface` with functions in the fields. This last one has a price: `sink.write(x)` changes what the function captured without a mark in the call, and the value does not accept `copy`, JSON or another thread. That is why it is only the way when the cases are not known. `class X extends Error` is still how an error is declared. The decision is only opened again with a program that none of these forms solves, or if the agents fail by insisting on `class` in the rehearsals.
 
-### `own` em um campo
+### `own` in a field
 
 ```ts
 export interface Tensor {
@@ -359,203 +212,204 @@ export interface Tensor {
 }
 ```
 
-Esta é a direção, não a norma. Um modelo das regras rodou com um milhão de programas sorteados, sem falha, com partes gerenciadas, como `shape`, e genéricos. Elas só viram norma depois de revisadas, junto com a regra de liberação dos [valores de C](#c-e-memória-bruta).
+This is the direction, not the norm. A model of the rules ran with one million random programs, without a failure, with managed parts, such as `shape`, and generics. They only become a norm after being reviewed, together with the rule for freeing the [values of C](#c-and-raw-memory).
 
-- **O todo é `own`:** só existe em uma variável `own` ou em um parâmetro `own` ou `ref`, com as regras de posse que já existem. Ele não contém a si mesmo, direta ou indiretamente.
-- **Nunca se consome só um campo.** `free(t.data)` e `const d = t.data;` são recusados. `const { data, shape } = t;` consome `t` e dá um dono a cada parte; a que não foi citada é solta ali. Se uma parte é um recurso de C, todas as partes `own` precisam ser citadas, porque soltar só uma pode deixar outra apontando para ela. Cada campo aparece uma vez, e `{ ...t }` é recusado.
-- **Trocar um campo** avalia o valor novo, solta o que está no campo naquele momento e guarda o novo. Se o valor novo lança, o antigo continua inteiro.
-- **Uma regra para emprestar:** um operando que é um lugar, como uma variável, um campo ou um elemento, continua em uso até a operação terminar, e nenhum outro operando pode soltar nem trocar o que está em uso. Senão, é `T0415`.
-  - **Só para o que tem dono:** vale para um lugar que começa em uma variável ou parâmetro `own`, ou emprestado dele. Objetos e vetores gerenciados não entram, porque o coletor os mantém. Nenhum programa aceito hoje passa a ser recusado.
-  - **O que fica em uso** é o que contém a última parte do lugar: o vetor em `t.data[0]`, o objeto `o.inner` em `o.inner.count`, e a variável em `t.count`. O que é passado por `ref`, ou é o objeto de um método, fica em uso ele mesmo.
-  - Ela se apoia em uma garantia: **quem recebe um `ref` troca o que está dentro do valor, nunca o próprio valor.** Por isso `t.count = next(ref t);` é aceito, e `t.data[0] = grow(ref t);` e `o.inner.count += grow(ref o);` são recusados: `grow` pode trocar o vetor ou o objeto que recebe a gravação.
-  - Só ler nunca é recusado, como em `push(ref list, list.count)`: o valor é copiado antes.
-  - Um índice não separa dois lugares: `f(ref t.data[i], ref t.data[j])` é recusado, e `f(ref t.a, ref t.b)`, aceito.
-- **Partes gerenciadas** e escalares são copiados como em todo programa. `const s = t.shape;` não consome `t`.
-- **Genéricos:** `interface Buffer<T extends Numeric> { data: own T[]; }` é aceito. Um argumento de tipo continua sem poder ser `own`.
-- **Ordem:** os campos são soltos na ordem inversa da declaração. Um campo `private` só é trocado ou desmontado no módulo da `interface`. Um campo cujo tipo veio de `types bind` precisa ser `private`: em um par como um modelo e o contexto que o usa, trocar só o modelo deixaria o contexto apontando para memória solta. Dentro do módulo, o cuidado é de quem o escreve, e `types audit` o lista.
-- **O que precisa ser fechado,** como um `FileWriter`, passa a exigência para o todo. Soltá-lo sem fechar é `T0420`, também em uma troca, com as mesmas exceções de hoje quando um erro sai da função.
-- **Trocar dois campos entre si:** `[g.front, g.back] = [g.back, g.front];`, a forma do [Types-4](#trocar-dois-lugares), também por `ref`. Aqui os dois lugares são campos `own` do mesmo tipo, e nenhum contém o outro. Nada é solto. Uma variável ou um parâmetro `own` inteiro não pode ser trocado, porque quebraria a garantia acima. Trocar só o recurso de C de um par deixa cada contexto com o modelo do outro: é cuidado do módulo, e `types audit` lista a troca quando a `interface` tem mais de uma parte `own`.
-- **Em um parâmetro:** `g: ref Grid`, `g: ref readonly Grid` ou `g: own Grid`, como nos recursos de hoje. `g: Grid` e `ref g: Grid` são `T0302`, com a forma certa na mensagem.
-- **Consumir um campo de um `ref`:** `t.data = shrink(t.data)`, com `shrink` consumindo o vetor, é recusado. O módulo que vê o campo troca antes por um vazio:
+- **The whole is `own`:** it only exists in an `own` variable or in an `own` or `ref` parameter, with the ownership rules that already exist. It does not contain itself, directly or indirectly.
+- **Only one field is never consumed.** `free(t.data)` and `const d = t.data;` are refused. `const { data, shape } = t;` consumes `t` and gives an owner to each part; the one that was not named is freed there. If one part is a resource of C, all the `own` parts must be named, because freeing only one can leave another pointing to it. Each field appears once, and `{ ...t }` is refused.
+- **Replacing a field** evaluates the new value, frees what is in the field at that moment and stores the new one. If the new value throws, the old one stays whole.
+- **One rule for lending:** an operand that is a place, such as a variable, a field or an element, stays in use until the operation ends, and no other operand can free or replace what is in use. If not, it is `T0415`.
+  - **Only for what has an owner:** it applies to a place that starts at an `own` variable or parameter, or lent from it. Managed objects and arrays do not enter, because the collector keeps them. No program accepted today becomes refused.
+  - **What stays in use** is what contains the last part of the place: the array in `t.data[0]`, the object `o.inner` in `o.inner.count`, and the variable in `t.count`. What is passed by `ref`, or is the object of a method, stays in use itself.
+  - It rests on a guarantee: **who receives a `ref` replaces what is inside the value, never the value itself.** That is why `t.count = next(ref t);` is accepted, and `t.data[0] = grow(ref t);` and `o.inner.count += grow(ref o);` are refused: `grow` can replace the array or the object that receives the write.
+  - Only reading is never refused, as in `push(ref list, list.count)`: the value is copied before.
+  - An index does not separate two places: `f(ref t.data[i], ref t.data[j])` is refused, and `f(ref t.a, ref t.b)`, accepted.
+- **Managed parts** and scalars are copied as in every program. `const s = t.shape;` does not consume `t`.
+- **Generics:** `interface Buffer<T extends Numeric> { data: own T[]; }` is accepted. A type argument still cannot be `own`.
+- **Order:** the fields are freed in the opposite order of the declaration. A `private` field is only replaced or taken apart in the module of the `interface`. A field whose type came from `types bind` must be `private`: in a pair such as a model and the context that uses it, replacing only the model would leave the context pointing to freed memory. Inside the module, the care belongs to who writes it, and `types audit` lists it.
+- **What must be closed,** such as a `FileWriter`, passes the requirement to the whole. Freeing it without closing is `T0420`, also in a replacement, with the same exceptions as today when an error leaves the function.
+- **Exchanging two fields:** `[g.front, g.back] = [g.back, g.front];`, the form of [Types-4](types-4.md#5-exchanging-two-places), also through `ref`. Here the two places are `own` fields of the same type, and neither contains the other. Nothing is freed. A whole `own` variable or parameter cannot be exchanged, because it would break the guarantee above. Exchanging only the C resource of a pair leaves each context with the model of the other: it is a care of the module, and `types audit` lists the exchange when the `interface` has more than one `own` part.
+- **In a parameter:** `g: ref Grid`, `g: ref readonly Grid` or `g: own Grid`, as in the resources of today. `g: Grid` and `ref g: Grid` are `T0302`, with the right form in the message.
+- **Consuming a field of a `ref`:** `t.data = shrink(t.data)`, with `shrink` consuming the array, is refused. The module that sees the field first exchanges it for an empty one:
 
 ```ts
 const hold: own Hold = { data: try alloc<f32>(0) };
 [hold.data, t.data] = [t.data, hold.data];
 const { data } = hold;
-t.data = try shrink(data);   // se lança, t.data é um vetor vazio, e válido
+t.data = try shrink(data);   // if it throws, t.data is an empty array, and valid
 ```
 
-O compilador repete os sorteios do modelo antes de a etapa fechar.
+The compiler repeats the random draws of the model before the stage closes.
 
-### Consultar e alterar uma função
+### Querying and changing a function
 
-`types query` e `types edit` saem na 0.4.0, porque custaram mais tokens que `grep` com a leitura do trecho ([medida](types-3.md#como-a-etapa-fecha)). Podem voltar nesta etapa, com uma forma nova, e só se ela cumprir a mesma meta, medida antes de a versão ser publicada: no máximo metade dos tokens, nas 20 mudanças. A causa indica por onde começar: `edit` pedia a declaração inteira de volta para mudar uma linha.
+`types query` and `types edit` leave in 0.4.0, because they cost more tokens than `grep` with the reading of the piece ([measure](types-3.md#how-the-stage-closes)). They can come back in this stage, with a new form, and only if it meets the same goal, measured before the version is published: at most half of the tokens, in the 20 changes. The cause shows where to start: `edit` asked for the whole declaration back to change one line.
 
-### C e memória bruta
+### C and raw memory
 
-- `raw` com ponteiros, que `std` já usa desde o Types-4, passa a valer em qualquer programa. Dentro dele, `ptr<T>` tem leitura, escrita e aritmética. Uma função que contém `raw` declara o efeito `memory.raw`, e quem a envolve em uma interface segura diz por quê em um comentário obrigatório, listado por `types audit`.
-- `export "C"`, `types bind` e biblioteca dinâmica nos dois sistemas. Todo `struct` já tem os bytes de C desde o Types-4.
-- **Quem libera um valor de C:** o `types.json` diz, para cada tipo opaco, a função que o libera (`free`), as que entregam um dono (`returns`) e os parâmetros que o consomem (`takes`). `types bind` gera então um tipo `own`. O que não está em `returns` devolve um `ptr<T>`, e um `NULL` vira um erro. Só a função que libera não bastaria: uma biblioteca pode passar a ser dona do que recebe. Um `takes` esquecido causa soltura dupla e não pode ser descoberto, então `types audit` lista essas declarações junto com o `raw`. Se ela pode falhar, o tipo precisa ser fechado à mão, como um `FileWriter`. Sem essa linha, o valor é só um `ptr<T>`, dentro de `raw`.
-- Uma função C sempre é `raw`. Um erro de Types não atravessa C: vira código de retorno.
-- **C que chama Types,** como uma janela ou uma placa de som, é direção, sem protótipo:
-  - C guarda um número, nunca o endereço de um objeto, que o coletor não veria. `std` troca o objeto pelo número e o devolve. O número é um `own`: quem o solta diz que C não chamará mais.
-  - Um número solto, ou usado em uma thread que não é a do objeto, é um defeito. Uma thread criada por C ganha uma área gerenciada própria, e só alcança o que já atravessa threads.
-  - C pode chamar de volta enquanto Types o chama, e o Windows faz isso todo o tempo. Por isso o número leva a um objeto gerenciado comum, sem `own` dentro: dois caminhos até ele são seguros, como em qualquer programa. Marcar o objeto como em uso encerraria programas corretos. Um `own` de que a chamada precisa, como o que desenha a janela, fica em um `Mutex`.
-  - Um defeito dentro da chamada encerra o processo, também em um servidor que encerraria só uma resposta: pular o código de C deixaria travas e memória dele pela metade.
-- **Soltar um `own` não roda código do programa,** nem quando um pacote o criou. Desfazer algo, como uma transação, pode falhar e tem efeitos, e nada disso apareceria no `}`. O pacote recebe a função que faz o trabalho e o desfaz no [`catch`](#desfazer-e-deixar-o-erro-subir).
+- `raw` with pointers, which `std` already uses since Types-4, becomes valid in any program. Inside it, `ptr<T>` has reading, writing and arithmetic. A function that contains `raw` declares the effect `memory.raw`, and who wraps it in a safe interface says why in a mandatory comment, listed by `types audit`.
+- `export "C"`, `types bind` and dynamic library on both systems. Every `struct` already has the bytes of C since Types-4.
+- **Who frees a value of C:** `types.json` says, for each opaque type, the function that frees it (`free`), those that hand over an owner (`returns`) and the parameters that consume it (`takes`). `types bind` then generates an `own` type. What is not in `returns` returns a `ptr<T>`, and a `NULL` becomes an error. Only the function that frees would not be enough: a library can become the owner of what it receives. A forgotten `takes` causes a double free and cannot be discovered, so `types audit` lists these declarations together with the `raw`. If it can fail, the type must be closed by hand, like a `FileWriter`. Without this line, the value is only a `ptr<T>`, inside `raw`.
+- The optimizer treats every call to C, or to a function that it does not see, as one that can change any managed object.
+- A C function is always `raw`. An error of Types does not cross C: it becomes a return code.
+- **C that calls Types,** such as a window or a sound card, is a direction, without a prototype:
+  - C keeps a number, never the address of an object, which the collector would not see. `std` exchanges the object for the number and gives it back. The number is an `own`: who frees it says that C will not call any more.
+  - A freed number, or one used in a thread that is not that of the object, is a defect. A thread created by C gets a managed area of its own, and only reaches what already crosses threads.
+  - C can call back while Types calls it, and Windows does this all the time. That is why the number leads to a common managed object, without `own` inside: two paths to it are safe, as in any program. Marking the object as in use would end right programs. An `own` that the call needs, such as what draws the window, stays in a `Mutex`.
+  - A defect inside the call ends the process, also in a server that would end only one answer: skipping the C code would leave its locks and memory half done.
+- **Freeing an `own` does not run code of the program,** not even when a package created it. Undoing something, such as a transaction, can fail and has effects, and nothing of this would appear at the `}`. The package receives the function that does the work and undoes it in the [`catch`](types-4.md#8-undoing-and-letting-the-error-go-on).
 
-### TLS e pacotes
+### TLS and packages
 
-- **TLS:** `sendRequest` aceita `https`. O servidor escolhe o certificado pelo nome que o cliente pede, e um só certificado é o caso comum da mesma forma, não outra opção. Usa uma biblioteca C já auditada. A verificação do certificado e do nome não pode ser desligada por uma opção.
-- **Pacotes, o mínimo:** uma pasta ou um endereço com o hash do conteúdo, escritos em `types.json`. Não há servidor de registro nem scripts de instalação. Cada pacote declara os seus efeitos, e uma atualização que exige um novo precisa ser aceita por uma pessoa.
+- **TLS:** `sendRequest` accepts `https`. The server chooses the certificate by the name that the client asks for, and a single certificate is the common case of the same form, not another option. It uses a C library already audited. The check of the certificate and of the name cannot be turned off by an option.
+- **Packages, the minimum:** a folder or an address with the hash of the content, written in `types.json`. There is no registry server and no installation scripts. Each package declares its effects, and an update that requires a new one must be accepted by a person.
 
-**Formas parecidas**
+**Similar forms**
 
-| Parecidas | Decisão | Motivo |
+| Similar | Decision | Reason |
 | --- | --- | --- |
-| `class` e `interface` com `private` | Só a `interface` | A classe traria um segundo modo de escrever cada ação |
-| `private` e uma função guardada em um campo | Ficam os dois | Um esconde um dado; a outra deixa outro módulo acrescentar formas |
-| União e `interface` com funções nos campos | União quando todos os casos são conhecidos | O `switch` confere todos os casos, o que uma `interface` aberta não pode |
-| `p.read()`, `p[0]` e `*p` | Só `read`, `write` e `add` | Um acesso sem checagem nunca se parece com o de um vetor, que é conferido |
-| Bloco `raw` e função `raw x64` | Ficam os dois | Um usa ponteiros; o outro, instruções da CPU que a linguagem não tem |
-| `alloc` e `malloc` de C | `alloc` para o programa. `malloc` só para o que C vai liberar | Cada memória é liberada por quem a criou |
-| Declaração de C à mão e `types bind` | Só `types bind`, que gera o arquivo | Uma declaração à mão pode discordar do `.h` sem aviso |
-| `export` e `export "C"` | Ficam os dois | Só o segundo tem a forma de chamada de C, e recusa tipos que C não tem |
-| `types.json` e um arquivo de pacote | Só `types.json` | O projeto e o pacote são a mesma pasta |
+| `class` and `interface` with `private` | Only the `interface` | The class would bring a second way of writing each action |
+| `private` and a function stored in a field | Both stay | One hides a piece of data; the other lets another module add forms |
+| Union and `interface` with functions in the fields | Union when all the cases are known | The `switch` checks all the cases, which an open `interface` cannot |
+| `p.read()`, `p[0]` and `*p` | Only `read`, `write` and `add` | An access without a check never looks like that of an array, which is checked |
+| `raw` block and `raw x64` function | Both stay | One uses pointers; the other, CPU instructions that the language does not have |
+| `alloc` and `malloc` of C | `alloc` for the program. `malloc` only for what C will free | Each memory is freed by who created it |
+| Declaration of C by hand and `types bind` | Only `types bind`, which generates the file | A declaration by hand can disagree with the `.h` without a warning |
+| `export` and `export "C"` | Both stay | Only the second has the calling form of C, and refuses types that C does not have |
+| `types.json` and a package file | Only `types.json` | The project and the package are the same folder |
 
-**Aceito:** `Account`, acima, e `raw { const first = p.read(); }`, com `p: ptr<u32>`.
+**Accepted:** `Account`, above, and `raw { const first = p.read(); }`, with `p: ptr<u32>`.
 
-**Recusado**
+**Refused**
 
-| Trecho | Motivo |
+| Piece | Reason |
 | --- | --- |
-| `account.balance = 999;` e `copy account`, em outro módulo | O campo é `private` |
-| `interface Point { private x: f64; }`, sem `export` | Ninguém de fora o veria |
-| `t.data[0] = try grow(ref t);`, com `t` um `Tensor` | `grow` pode trocar o vetor antes da gravação |
-| `const a: Account = { owner: "Ana", balance: 5 };`, em outro módulo | O mesmo: use `openAccount` |
-| `o.inner.count += grow(ref o);`, com `inner` um campo `own` | `grow` pode trocar `o.inner` antes da gravação |
-| `free(tensor.data);` | Consumiria só uma parte |
-| `interface Node { next: own Node; }` | Tamanho infinito |
-| `p.read()` fora de `raw` | Acesso sem checagem |
-| Um `ref` gerenciado passado a C que o guarde | O coletor pode liberar o objeto |
-| `class Account { ... }` | Use uma `interface` e funções |
+| `account.balance = 999;` and `copy account`, in another module | The field is `private` |
+| `interface Point { private x: f64; }`, without `export` | Nobody from outside would see it |
+| `t.data[0] = try grow(ref t);`, with `t` a `Tensor` | `grow` can replace the array before the write |
+| `const a: Account = { owner: "Ana", balance: 5 };`, in another module | The same: use `openAccount` |
+| `o.inner.count += grow(ref o);`, with `inner` an `own` field | `grow` can replace `o.inner` before the write |
+| `free(tensor.data);` | It would consume only one part |
+| `interface Node { next: own Node; }` | Infinite size |
+| `p.read()` outside of `raw` | Access without a check |
+| A managed `ref` passed to C that stores it | The collector can free the object |
+| `class Account { ... }` | Use an `interface` and functions |
 
-**Pronto quando**
+**Ready when**
 
-- O SQLite é usado por Types, por meio de `types bind`, com a mesma saída da versão em C em mil consultas.
-- Uma biblioteca escrita em Types é chamada por um programa em C, no Linux e no Windows.
-- O layout de mil `struct` sorteados é idêntico ao do `clang` nos dois sistemas.
-- `sendRequest` lê uma página `https` nos dois sistemas e recusa um certificado vencido, de outro nome ou de uma autoridade desconhecida.
-- Um pacote mantido fora deste repositório, com dependência de outro, é instalado e atualizado sem mudar o compilador. Um conteúdo diferente do hash é recusado.
-- Cada uso recusado de um campo `private` tem um teste em dois módulos, e um programa sorteado aceito com `private` dá o mesmo resultado sem a palavra.
+- SQLite is used by Types, through `types bind`, with the same output as the C version in a thousand queries.
+- A library written in Types is called by a program in C, on Linux and on Windows.
+- The layout of a thousand random `struct`s is identical to that of `clang` on both systems.
+- `sendRequest` reads an `https` page on both systems and refuses a certificate that is expired, of another name or of an unknown authority.
+- A package kept outside of this repository, with a dependency on another, is installed and updated without changing the compiler. A content different from the hash is refused.
+- Each refused use of a `private` field has a test in two modules, and an accepted random program with `private` gives the same result without the word.
 
-## Types-7: fronteiras com o TypeScript
+## Types-7: borders with TypeScript
 
-**Regras**
+**Rules**
 
-- **`unknown`:** só recebe dados externos e precisa ser verificado com `is` na mesma função. `x is T` confere a estrutura inteira.
-- **`as` para tipos** não existe, e a mensagem diz o que escrever: `u32(x)` converte um número, e `x is T` confere um tipo.
-- **`any`:** só no runner, com checagem em cada uso. `types build` o recusa.
-- **Alteração por símbolo em todo o projeto:** renomear e mudar uma assinatura com todos os usos, em um só comando. Se a [consulta e a alteração por função](#consultar-e-alterar-uma-função) voltarem no Types-6, é o mesmo comando delas.
-- **`types import`, `types build --node` e `types lsp`,** como na especificação. `types import` converte uma classe sem herança em uma `interface` e funções, e explica as outras.
-- **`simd<T, N>`:** operações portáteis, com o mesmo resultado em qualquer CPU. Passa para o Types-4 só se a coleção de 20 programas precisar dele para chegar a 1,2 vez o C.
+- **`unknown`:** it only receives external data and must be checked with `is` in the same function. `x is T` checks the whole structure.
+- **`as` for types** does not exist, and the message says what to write: `u32(x)` converts a number, and `x is T` checks a type.
+- **`any`:** only in the runner, with a check at each use. `types build` refuses it.
+- **Change by symbol in the whole project:** renaming and changing a signature with all its uses, in a single command. It does not depend on [`types query` and `types edit`](#querying-and-changing-a-function), which leave in 0.4.0: the base is the check of the whole project, which already knows where each name is used, the same as that of `types check --fix`. If they come back in Types-6, it is the same command.
+- **`types import`, `types build --node` and `types lsp`,** as in the specification. `types import` converts a class without inheritance into an `interface` and functions, and explains the others.
+- **`simd<T, N>`:** portable operations, with the same result on any CPU. It moves to Types-4 only if the collection of 20 programs needs it to reach 1.2 times C.
 
-**Formas parecidas**
+**Similar forms**
 
-| Parecidas | Decisão | Motivo |
+| Similar | Decision | Reason |
 | --- | --- | --- |
-| `as`, `is` e a conversão `u32(x)` | `is` e a conversão | Tudo o que um `as` conferido faz se escreve com `is`, e quem lê vê o que acontece quando falha |
-| `unknown` e `JsonValue` | `JsonValue` para JSON. `unknown` só para o que chega do JavaScript, em um módulo para o Node | `parseJson<T>` já confere a estrutura e diz onde está o erro |
-| `any` e `unknown` | Ficam | `any` só existe no runner, para rascunho |
-| Alterar uma função e alterar um símbolo em todo o projeto | Um só comando, se os dois existirem | Trocar um nome em todo o projeto é uma edição como as outras |
-| `simd`, `raw x64` e o laço comum | O laço é o comum, `simd` diz os elementos juntos, e `raw x64` fica para a instrução que `simd` não tem | O laço vetorizado sozinho é um trabalho do otimizador, não outra escrita |
+| `as`, `is` and the conversion `u32(x)` | `is` and the conversion | Everything that a checked `as` does is written with `is`, and who reads sees what happens when it fails |
+| `unknown` and `JsonValue` | `JsonValue` for JSON. `unknown` only for what arrives from JavaScript, in a module for Node | `parseJson<T>` already checks the structure and says where the error is |
+| `any` and `unknown` | They stay | `any` only exists in the runner, for a draft |
+| Changing a function and changing a symbol in the whole project | A single command, if both exist | Replacing a name in the whole project is an edit like the others |
+| `simd`, `raw x64` and the common loop | The loop is the common one, `simd` says the elements together, and `raw x64` stays for the instruction that `simd` does not have | The loop vectorized by itself is a work of the optimizer, not another way of writing |
 
-**Aceito:** `readAge`, na especificação.
+**Accepted:** `readAge`, in the specification.
 
-**Recusado**
+**Refused**
 
-| Trecho | Motivo |
+| Piece | Reason |
 | --- | --- |
-| `function f(x: unknown): unknown { return x; }` | `unknown` sai sem verificação |
-| `types build` com um `any` no programa | `any` só existe no runner |
-| `value as u32` | Use `u32(value)` ou `value is u32` |
+| `function f(x: unknown): unknown { return x; }` | `unknown` leaves without a check |
+| `types build` with an `any` in the program | `any` only exists in the runner |
+| `value as u32` | Use `u32(value)` or `value is u32` |
 
-**Pronto quando**
+**Ready when**
 
-- De 50 arquivos TypeScript públicos sem dependências, escolhidos por regra escrita antes, `types import` converte pelo menos 30 com os testes originais passando, e explica cada linha dos demais que não converteu.
-- Um projeto Node existente troca um módulo pelo de Types e passa nos próprios testes.
-- `types lsp` responde em até 100 ms em um projeto de 100 mil linhas.
+- Of 50 public TypeScript files without dependencies, chosen by a rule written before, `types import` converts at least 30 with the original tests passing, and explains each line of the others that it did not convert.
+- An existing Node project replaces a module by the one of Types and passes its own tests.
+- `types lsp` answers within 100 ms in a project of 100 thousand lines.
 
 ## Types-8: kernel
 
-**Regras**
+**Rules**
 
-- **`core` e `mem`:** as partes da biblioteca que funcionam sem sistema operacional e sem coletor, com texto, listas e mapas sobre um alocador. As listas e os mapas são `own T[]` que cresce e `own Map<K, V>`, com os mesmos métodos dos gerenciados, e não tipos novos.
-- Um `own T[]` que cresce muda uma regra do Types-6: `push(ref a, x)` troca o bloco do próprio vetor, então `a[0] = push(ref a, x);` gravaria no antigo. Para esse tipo, dar `ref` ao vetor que contém o lugar em uso é recusado.
-- `throws never`: o compilador prova que nenhuma checagem falha, ou recusa. O `checked`, do Types-1, transforma o defeito em erro declarado.
-- Perfil `kernel`, com alocador explícito, `Mmio<T>`, os efeitos `time.sleep` e `cpu.interrupt`, `Mutex<T, nível>` e pilha limitada: recursão não compila sem profundidade máxima.
+- **`core` and `mem`:** the parts of the library that work without an operating system and without a collector, with text, lists and maps over an allocator. The lists and maps are `own T[]` that grows and `own Map<K, V>`, with the same methods as the managed ones, and not new types.
+- An `own T[]` that grows changes a rule of Types-6: `push(ref a, x)` replaces the block of the array itself, so `a[0] = push(ref a, x);` would write to the old one. For this type, giving `ref` to the array that contains the place in use is refused.
+- `throws never`: the compiler proves that no check fails, or refuses. `checked`, of Types-1, turns the defect into a declared error.
+- `kernel` profile, with an explicit allocator, `Mmio<T>`, the effects `time.sleep` and `cpu.interrupt`, `Mutex<T, level>` and a limited stack: recursion does not compile without a maximum depth.
 
-**Aceito:** `if (b === 0) { return 0; } return a / b;`, com `u32`, em uma função `throws never`. **Recusado:** a mesma divisão sem o teste; `[]` gerenciado no perfil `kernel`; alocação que espera em uma função com `uses cpu.interrupt`.
+**Accepted:** `if (b === 0) { return 0; } return a / b;`, with `u32`, in a `throws never` function. **Refused:** the same division without the test; managed `[]` in the `kernel` profile; an allocation that waits in a function with `uses cpu.interrupt`.
 
-**Formas parecidas**
+**Similar forms**
 
-| Parecidas | Decisão | Motivo |
+| Similar | Decision | Reason |
 | --- | --- | --- |
-| `Map` gerenciado e o de `mem` | O mesmo tipo, com `own` quando não há coletor | Quem aprendeu um sabe usar o outro, e a palavra `own` diz quem libera |
-| `alloc` com e sem alocador | Sem, no perfil `app`; com, no perfil `kernel` | Em cada perfil só uma compila |
-| `throws never` e uma função sem `throws` | Ficam as duas | A segunda ainda pode parar por um defeito |
-| `checked` e `throws never` | Ficam os dois | `checked` transforma o defeito em erro; `throws never` prova que não há nenhum |
-| `Mmio<T>` e `ptr<T>` | Dispositivo só com `Mmio<T>`, memória com `ptr<T>` | O otimizador pode juntar duas leituras de memória, nunca duas de um dispositivo |
-| `Mutex<T>` e `Mutex<T, nível>` | O mesmo tipo. O nível é obrigatório no perfil `kernel` e recusado no `app` | Em cada perfil só uma compila |
+| Managed `Map` and that of `mem` | The same type, with `own` when there is no collector | Who learned one can use the other, and the word `own` says who frees |
+| `alloc` with and without an allocator | Without, in the `app` profile; with, in the `kernel` profile | In each profile only one compiles |
+| `throws never` and a function without `throws` | Both stay | The second can still stop by a defect |
+| `checked` and `throws never` | Both stay | `checked` turns the defect into an error; `throws never` proves that there is none |
+| `Mmio<T>` and `ptr<T>` | Device only with `Mmio<T>`, memory with `ptr<T>` | The optimizer can join two reads of memory, never two of a device |
+| `Mutex<T>` and `Mutex<T, level>` | The same type. The level is mandatory in the `kernel` profile and refused in `app` | In each profile only one compiles |
 
-**Protótipo de GPU:** depois do `throws never`, porque uma GPU não tem como parar por um defeito, um protótipo gera SPIR-V a partir de uma função de Types. Nada é prometido antes do resultado dele.
+**GPU prototype:** after `throws never`, because a GPU has no way of stopping by a defect, a prototype generates SPIR-V from a function of Types. Nothing is promised before its result.
 
-**Pronto quando** um kernel mínimo inicia no QEMU, com memória, interrupções, temporizador e um driver de disco virtio, e continua funcionando com uma falha injetada em cada alocação e em cada leitura do disco.
+**Ready when** a minimal kernel starts in QEMU, with memory, interrupts, timer and a virtio disk driver, and keeps working with a failure injected in each allocation and in each read of the disk.
 
-## Types-9: provas e versão 1.0
+## Types-9: proofs and version 1.0
 
-**Regras:** `requires`, `ensures`, `invariant`, `decreases` e `types prove`; vetorização; o programa tipado em formato binário, para troca entre ferramentas, que quem recebe verifica de novo; publicação de pacotes, sobre o mínimo do Types-6; API pública estável. A partir da 1.0 as versões seguem a data, então cada uma diz, em `compatibleSince`, qual é a mais antiga cujos programas ainda aceita com o mesmo resultado. O manifesto `types.json` de um pacote usa o mesmo campo, e o gerenciador recusa a combinação incompatível; computação em GPU por uma interface de sistema já existente, se o protótipo do Types-8 mostrar que cabe. A NPU só entra se houver uma interface pública estável.
+**Rules:** `requires`, `ensures`, `invariant`, `decreases` and `types prove`; vectorization; the typed program in a binary format, for exchange between tools, which who receives it checks again; publishing of packages, on top of the minimum of Types-6; stable public API. From 1.0 on the versions follow the date, so each one says, in `compatibleSince`, which is the oldest whose programs it still accepts with the same result. The manifest `types.json` of a package uses the same field, and the manager refuses the incompatible combination; computing on the GPU through a system interface that already exists, if the prototype of Types-8 shows that it fits. The NPU only enters if there is a stable public interface.
 
-**Aceito:** `max`, na especificação. **Recusado por `types prove`:** o mesmo contrato com `return a;`, com um exemplo de entrada que o quebra.
+**Accepted:** `max`, in the specification. **Refused by `types prove`:** the same contract with `return a;`, with an example of an input that breaks it.
 
-**Formas parecidas**
+**Similar forms**
 
-| Parecidas | Decisão | Motivo |
+| Similar | Decision | Reason |
 | --- | --- | --- |
-| `requires`, `assert` e `throws` | `requires` para o que quem chama deve garantir, `throws` para o que vem de fora, `assert` para o que a própria função afirma, em um teste ou no meio do corpo | Cada um tem um culpado diferente: quem chama, o mundo ou a própria função |
-| `ensures` e um teste | Ficam os dois | A prova vale para toda entrada, e o teste mostra um caso e pode usar arquivos e rede |
-| `types pack` e o formato binário | Ficam os dois | O texto é para um modelo de linguagem, e o binário, só entre ferramentas |
-| `compatibleSince` e a comparação de assinaturas | Ficam os dois | Um é declarado, e a outra confere se a declaração é verdadeira |
-| GPU com linguagem própria e `struct` com funções de Types | Só a segunda, se o protótipo a confirmar | O mesmo laço é testado na CPU antes de ir para a GPU |
+| `requires`, `assert` and `throws` | `requires` for what the caller must guarantee, `throws` for what comes from outside, `assert` for what the function itself states, in a test or in the middle of the body | Each one has a different culprit: the caller, the world or the function itself |
+| `ensures` and a test | Both stay | The proof holds for every input, and the test shows a case and can use files and network |
+| `types pack` and the binary format | Both stay | The text is for a language model, and the binary, only between tools |
+| `compatibleSince` and the comparison of signatures | Both stay | One is declared, and the other checks if the declaration is true |
+| GPU with a language of its own and `struct` with functions of Types | Only the second, if the prototype confirms it | The same loop is tested on the CPU before going to the GPU |
 
-**Pronto quando** todos os [testes da versão 1.0](especificacao.md#testes-da-versão-10) passam, e um pacote mantido fora deste repositório, com dependência de outro, é publicado, instalado e atualizado sem mudar o compilador.
+**Ready when** all the [tests of version 1.0](especificacao.md#tests-of-version-10) pass, and a package kept outside of this repository, with a dependency on another, is published, installed and updated without changing the compiler.
 
-## Depois da versão 1.0
+## After version 1.0
 
-Com a 1.0 publicada, começa a fase de **frameworks nativos**, feitos em paralelo para ampliar o ecossistema. Eles são pacotes comuns, fora do compilador e sem acesso especial. Por isso a 1.0 precisa ter pacotes, versões e uma API estável. Quais frameworks e em que ordem fica para essa fase.
+With 1.0 published, the phase of **native frameworks** starts, made in parallel to widen the ecosystem. They are common packages, outside of the compiler and without special access. That is why 1.0 must have packages, versions and a stable API. Which frameworks and in what order is left for that phase.
 
-## Custo do teste de agentes
+## Cost of the test with agents
 
-Nada até o fim do Types-3 depende deste gasto, exceto o próprio piloto. A decisão de gastar é do dono do projeto. As contas e as chaves também são criadas por ele.
+Nothing until the end of Types-3 depends on this spending, except the pilot itself. The decision to spend belongs to the owner of the project. The accounts and the keys are also created by them.
 
-Os preços são os publicados em 24 de dezembro de 2026, em dólares por milhão de tokens, para o modelo que seria escolhido hoje:
+The prices are those published on December 24, 2026, in dollars per million tokens, for the model that would be chosen today:
 
-| Fabricante | Modelo | Entrada gravada em cache | Entrada lida do cache | Saída |
+| Maker | Model | Input written to cache | Input read from cache | Output |
 | --- | --- | --- | --- | --- |
-| [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) | Claude Fable 5.2 | 10,00 | 0,20 | 40,00 |
-| [OpenAI](https://developers.openai.com/api/docs/pricing) | GPT-6.3 Astra | 10,00 | 0,40 | 40,00 |
-| [Google](https://aistudio.google.com/docs/pricing) | Gemini 4 Carbon | 5,00 | 0,20 | 20,00 |
+| [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) | Claude Fable 5.2 | 10.00 | 0.20 | 40.00 |
+| [OpenAI](https://developers.openai.com/api/docs/pricing) | GPT-6.3 Astra | 10.00 | 0.40 | 40.00 |
+| [Google](https://aistudio.google.com/docs/pricing) | Gemini 4 Carbon | 5.00 | 0.20 | 20.00 |
 
-O valor de gravação do Google já é o anunciado para 12 de janeiro de 2027; hoje é 4,00. A OpenAI não diz por escrito qual é o modelo mais capaz; o GPT-6.3 Astra é o primeiro e o mais caro da lista principal.
+The writing price of Google is already the one announced for January 12, 2027; today it is 4.00. OpenAI does not say in writing which is its most capable model; GPT-6.3 Astra is the first and the most expensive of the main list.
 
-O que mais pesa é quanto cada agente trabalha, e isso ainda não foi medido. Por isso há três cenários, supostos por nós:
+What weighs the most is how much each agent works, and this has not been measured yet. That is why there are three scenarios, supposed by us:
 
-| Cenário | Por tentativa | Piloto, 240 tentativas | Teste completo, 3.600 tentativas |
+| Scenario | Per attempt | Pilot, 240 attempts | Complete test, 3,600 attempts |
 | --- | --- | --- | --- |
-| Baixo | 15 comandos, 10 mil tokens gerados | US$ 150 | US$ 2.200 |
-| Médio | 30 comandos, 30 mil tokens gerados | US$ 430 | US$ 6.400 |
-| Alto | 60 comandos, 150 mil tokens gerados, os limites do teste | US$ 2.100 | US$ 32.000 |
+| Low | 15 commands, 10 thousand generated tokens | US$ 150 | US$ 2,200 |
+| Medium | 30 commands, 30 thousand generated tokens | US$ 430 | US$ 6,400 |
+| High | 60 commands, 150 thousand generated tokens, the limits of the test | US$ 2,100 | US$ 32,000 |
 
-O cálculo relê toda a conversa do cache a cada comando e inclui os 8 mil tokens do guia de Types. Cada comando devolve 700, 1.000 ou 1.500 tokens, conforme o cenário. Não inclui impostos, câmbio nem tentativas repetidas por falha da API. O segundo piloto, de concorrência e rede, tem 120 tentativas e custa metade do primeiro: US$ 75, 215 ou 1.050. Cada piloto extra exigido pela regra de dificuldade custa o mesmo que o que ele repete. O teste roda em máquina própria ou da sessão, sem outro custo previsto.
+The calculation reads the whole conversation again from the cache at each command and includes the 8 thousand tokens of the guide of Types. Each command returns 700, 1,000 or 1,500 tokens, according to the scenario. It does not include taxes, exchange rates or attempts repeated because of a failure of the API. The second pilot, of concurrency and network, has 120 attempts and costs half of the first: US$ 75, 215 or 1,050. Each extra pilot required by the rule of difficulty costs the same as the one that it repeats. The test runs on a machine of our own or of the session, without another planned cost.
 
-Depois do piloto, o custo medido substitui estes cenários, antes de qualquer decisão sobre o teste completo.
+After the pilot, the measured cost replaces these scenarios, before any decision about the complete test.

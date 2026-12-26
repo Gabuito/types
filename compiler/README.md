@@ -156,7 +156,7 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 | Operações ou membros em sequência na mesma expressão, como em `a + b + c` ou `a.b.c` | 6.000 |
 | Tamanho de uma função e resultados intermediários de uma expressão | proporcional às tabelas de `defs.ty`: 65 mil desvios e 8 mil valores |
 
-No Windows, o binário carrega em endereço fixo (sem ASLR) e não traz a tabela para desenrolar a pilha (`.pdata`). Os dois estão no [plano](../docs/plano.md#types-4-desempenho).
+No Windows, o binário carrega em endereço fixo (sem ASLR) e não traz a tabela para desenrolar a pilha (`.pdata`). Os dois estão no [plano](../docs/plano.md#types-4-performance).
 
 No Windows, `runProgram`, que `run` usa, grava o programa em um arquivo temporário, na pasta indicada pela variável `TMP`. O sistema o carrega como qualquer programa, e o arquivo é apagado quando o programa termina. A primeira execução de um arquivo novo é lenta no Windows, e `run` paga esse tempo toda vez; `build` só paga na primeira.
 
@@ -173,7 +173,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
 | `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos, `null`, uniões, funções como valores, genéricos, `Map`, `Set`, constantes globais com vetores e erros com campos: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
 | `methods.ts` | Cada método que a linguagem oferece, sozinho em um programa, com `.` e com `?.`, também em um valor `null` |
-| `compatible.ts` | Refaz a 0.1.0 e a 0.2.1 e confere que tudo o que cada uma aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md) e [`types-3.md`](../docs/types-3.md#16-compatibilidade). Antes, `convert.ts` passa cada programa às formas da 0.3.0, com as correções do próprio compilador. As recusas permitidas estão no arquivo, uma a uma |
+| `compatible.ts` | Refaz a 0.1.0 e a 0.2.1 e confere que tudo o que cada uma aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md) e [`types-3.md`](../docs/types-3.md#16-compatibility). Antes, `convert.ts` passa cada programa às formas da 0.3.0, com as correções do próprio compilador. As recusas permitidas estão no arquivo, uma a uma |
 | `wrap.ts` | `wrap<T>` com contas dentro, sorteadas e comparadas com uma conta à parte, de inteiros sem limite. O que continua conferido dentro dele para com o defeito certo |
 | `format.ts` | `types format` e `types pack`, com os textos dos outros testes, os do compilador e os da biblioteca, também com espaços e comentários sorteados: só o espaço e a vírgula final mudam, formatar de novo não muda nada, e o binário é o mesmo |
 | `unused.ts` | Acrescenta declarações sem uso, como uma união de tipos que já existem, aos programas dos outros testes e a programas sorteados: a resposta do compilador precisa ser a mesma. Os sorteados tentam alterar o que veio de um parâmetro só de leitura, por uniões, objetos e vetores. Os aceitos rodam, e o parâmetro precisa sair igual |

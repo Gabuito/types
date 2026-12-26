@@ -1,0 +1,29 @@
+// O programa de mounts.ts: PASTA VEZES CAMINHO... pede cada caminho a fileResponse, e diz quantas vezes cada
+// resposta veio.
+import { FileFailed } from "std/fs";
+import { fileResponse } from "std/http";
+
+function answer(folder: string, path: string): string uses fs.read {
+  try {
+    const response = try fileResponse(folder, path);
+    return `ok ${response.body}`;
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return e.reason;
+    }
+  }
+}
+
+export function main(): void uses io.out, os.args, fs.read {
+  const a = args();
+  const times = parse<u32>(a[1]) ?? 1;
+  for (const path of a.slice(2)) {
+    const seen = new Map<string, u32>();
+    for (let i: u32 = 0; i < times; i++) {
+      const one = answer(a[0], path);
+      seen.set(one, (seen.get(one) ?? 0) + 1);
+    }
+    print([...seen.keys()].map((one) => `${one} ${seen.get(one) ?? 0}`).join(", "));
+  }
+}

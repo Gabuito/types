@@ -174,28 +174,78 @@ export function openFile(path: string, how: u64): u64 {
 }
 
 const ONLY_NAME: u64 = 0x200000; // O_PATH: nothing of the file is read yet
+const NO_LINK: u64 = 0x20000; // O_NOFOLLOW: a link is found itself, and not what it leads to
+const CALL_OPEN_FROM: u64 = 257;
 
-// Opens a file to read only if it is inside a folder, whatever links the path has: it says where it
-// is after it was found, so nobody can change it in between.
+// Opens a file to read only if it is inside a folder, whatever links the path has. First it finds
+// the file without opening it and asks where it is. Then it has to reach the same file from the
+// folder, through no link, and only opens what it reached: nobody can change it in between.
 export function openInside(folder: string, path: string): u64 {
   const root = askPath(CALL_OPEN, folder, ONLY_NAME | FOLDER | NOT_INHERITED, 0);
   if (failed(root)) {
     return root;
   }
-  const file = askPath(CALL_OPEN, `${folder}/${path}`, ONLY_NAME | NOT_INHERITED, 0);
-  if (failed(file)) {
-    closeHandle(root);
-    return file;
-  }
-  const top = placeOfHandle(root);
-  const place = placeOfHandle(file);
   let result = OTHER;
-  if (top !== null && place !== null) {
-    result = place.startsWith(top.endsWith("/") ? top : `${top}/`) ? openFile(`/proc/self/fd/${file}`, TO_READ) : place === top ? NOT_FILE : OUTSIDE;
+  for (let tries: u32 = 0; tries < 16; tries++) { // someone can replace the file in the middle of one
+    const file = askPath(CALL_OPEN, `${folder}/${path}`, ONLY_NAME | NOT_INHERITED, 0);
+    if (failed(file)) {
+      result = file;
+      break;
+    }
+    const known = reachAgain(root, file);
+    closeHandle(file);
+    if (known === null) {
+      continue;
+    }
+    result = known;
+    if (!failed(known)) {
+      result = openFile(`/proc/self/fd/${known}`, TO_READ);
+      closeHandle(known);
+    }
+    break;
   }
   closeHandle(root);
-  closeHandle(file);
   return result;
+}
+
+// The same file, reached from the folder that has it by the folders in between, one by one, and
+// through no link: the place that the system tells is only a text, and does not show that the file is
+// there. null if there is another one, or none.
+function reachAgain(root: u64, file: u64): u64 | null {
+  const top = placeOfHandle(root);
+  const place = placeOfHandle(file);
+  if (top === null || place === null) {
+    return OTHER;
+  }
+  if (place === top) {
+    return NOT_FILE;
+  }
+  const start = top.endsWith("/") ? top : `${top}/`;
+  if (!place.startsWith(start)) {
+    return OUTSIDE;
+  }
+  let at = root;
+  for (const name of place.slice(start.length).split("/")) {
+    const ended = `${name}\0`;
+    const next = ask(CALL_OPEN_FROM, at, addressOfText(ended), ONLY_NAME | NO_LINK | NOT_INHERITED);
+    if (at !== root) {
+      closeHandle(at);
+    }
+    if (failed(next)) {
+      return isFailure(next, NOT_FOUND) || isFailure(next, NOT_DIRECTORY) ? null : next;
+    }
+    at = next;
+  }
+  const one = zeros(144);
+  const two = zeros(144);
+  const first = ask(CALL_STATUS_OF, file, addressOf(one), 0);
+  const second = ask(CALL_STATUS_OF, at, addressOf(two), 0);
+  const wrong = failed(first) ? first : second;
+  if (!failed(wrong) && word64(one, 0) === word64(two, 0) && word64(one, 8) === word64(two, 8)) {
+    return at; // both are open, so no other file can have the same number
+  }
+  closeHandle(at);
+  return failed(wrong) ? wrong : null;
 }
 
 function placeOfHandle(handle: u64): string | null {

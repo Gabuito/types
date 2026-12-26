@@ -193,13 +193,26 @@ function missing(before: string, after: string): string | null {
   }
   return null;
 }
-// O texto com `[...a]` no lugar de `a.slice(0)`, só nas linhas em que a mensagem pediu essa troca.
-function copied(before: string, told: Outcome): string {
-  const lines = before.split("\n");
-  for (const [, line] of told.stderr.matchAll(/\.ty:(\d+):\d+: T0305 \w+: for a new array with the same elements/g)) {
-    lines[Number(line) - 1] = lines[Number(line) - 1]!.replace(/(\w+(?:\.\w+)*)\.slice\(\s*0\s*,?\s*\)/, "[...$1]");
+// A primeira palavra que a correção perdeu. Só na linha em que a mensagem mandou escrever `[...a]`, `a.slice(0, )` pode
+// virar `[...a]`, com o mesmo `a`: os dois contam como uma palavra só, para que ele não seja achado em outro lugar.
+function lostWord(before: string, after: string, told: string): string | null {
+  const lost = missing(before, after);
+  const at = new Set([...told.matchAll(/\.ty:(\d+):\d+: T0305 \w+: for a new array with the same elements/g)].map((m) => Number(m[1])));
+  if (lost === null || !at.size) return lost;
+  const whole = (text: string) => text.replace(/\[\.\.\.(\w+(?:\.\w+)*)\]/g, '"copy of $1"');
+  const asked = before.split("\n").map((line, i) => at.has(i + 1) ? line.replace(/(?<![\w.])(\w+(?:\.\w+)*)\.slice\(0,\s*\)/, "[...$1]") : line);
+  return missing(whole(asked.join("\n")), whole(after));
+}
+{ // a própria conferência: a troca pedida passa, e perder ou trocar o que se copia, ou trocar em outra linha, não
+  const told = (line: number) => `x.ty:${line}:9: T0305 type_mismatch: for a new array with the same elements, write \`[...a]\``;
+  const [before, rest] = ["f(a.b.slice(0, ), c);\ng(a.b, d);\n", ", c);\ng(a.b, d);\n"];
+  const cases: [string, number, boolean][] = [
+    [`f([...a.b]${rest}`, 1, true], [`f([...a.b]${rest}`, 2, false], [`f([...a]${rest}`, 1, false], [`f([...d]${rest}`, 1, false],
+    [`f([...a.b.c]${rest}`, 1, false], [`f([]${rest}`, 1, false], [`f(a.b${rest}`, 1, false], [`f(${rest}`, 1, false], ["f([...a.b]);\ng(a.b, d);\n", 1, false],
+  ];
+  for (const [after, line, wanted] of cases) {
+    if ((lostWord(before, after, told(line)) === null) !== wanted) throw new Error(`a conferência errou com a mensagem na linha ${line}: ${after}`);
   }
-  return lines.join("\n");
 }
 const errorsOf = (one: Outcome) => [...one.stderr.matchAll(/: T(\d{4}) \w+: ([^\n]*)/g)].map((m) => m[1]!);
 const messagesOf = (one: Outcome) => [...one.stderr.matchAll(/: (T\d{4}) \w+: ([^\n]*)/g)].map((m) => `${m[1]} ${m[2]!.replace(/line \d+/g, "line")}`);
@@ -250,7 +263,7 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   const [then, now] = [errorsOf(first), errorsOf(outcome)];
   for (const code of new Set(then)) if (!now.includes(code)) fixed.set(code, (fixed.get(code) ?? 0) + 1);
   const syntax = (list: string[]) => list.filter((code) => code < "0200").length;
-  const lost = missing(before, after) && missing(copied(before, first), after);
+  const lost = lostWord(before, after, first.stderr);
   if (lost !== null) return fail(number, `sumiu \`${lost}\`: ${first.stderr}`, before, after);
   if (now.length >= then.length || syntax(now) > syntax(then)) return fail(number, `eram ${first.stderr}\nsão ${outcome.stderr}`, before, after);
   if (outcome.exit !== 0) return void counts["em parte"]++;

@@ -1,0 +1,45 @@
+interface Room {
+  scene: string;
+  lights: Map<string, u32>;
+}
+
+interface Panel {
+  room: Room;
+  readonly past: Room[];
+}
+
+function dim(ref panel: Panel, light: string, level: u32): void {
+  panel.past.push(copy panel.room);
+  panel.room.scene = "custom";
+  panel.room.lights.set(light, level);
+}
+
+function undo(ref panel: Panel): boolean {
+  const last = panel.past.pop();
+  if (last === null) {
+    return false;
+  }
+  panel.room = last;
+  return true;
+}
+
+function show(room: Room): void uses io.out {
+  const parts: string[] = [];
+  for (const [light, level] of room.lights) {
+    parts.push(`${light} ${level}`);
+  }
+  print(`${room.scene}: ${parts.join(", ")}`);
+}
+
+export function main(): void uses io.out {
+  const lights = new Map<string, u32>();
+  lights.set("desk", 80);
+  lights.set("door", 20);
+  const panel: Panel = { room: { scene: "evening", lights }, past: [] };
+  dim(ref panel, "desk", 10);
+  dim(ref panel, "shelf", 50);
+  show(panel.room);
+  while (undo(ref panel)) {
+    show(panel.room);
+  }
+}

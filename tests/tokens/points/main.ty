@@ -1,0 +1,19 @@
+struct Point {
+  x: f64;
+  y: f64;
+}
+
+function move(ref points: Point[], dx: f64, dy: f64): void {
+  for (let i: usize = 0; i < points.length; i++) {
+    points[i].x += dx;
+    points[i].y += dy;
+  }
+}
+
+export function main(): void uses io.out {
+  const points: Point[] = [{ x: 0, y: 0 }, { x: 3, y: 1 }, { x: -2, y: 5 }];
+  move(ref points, 1.5, -1);
+  for (const point of points) {
+    print(`${point.x} ${point.y}`);
+  }
+}

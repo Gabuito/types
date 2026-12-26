@@ -1,0 +1,61 @@
+interface Order {
+  item: string;
+  count: u32;
+}
+
+interface Db {
+  readonly orders: Order[];
+}
+
+class OutOfStock extends Error {
+  readonly item: string;
+}
+
+function transaction<T, E extends Error, F extends Effect>(
+  ref db: Db,
+  work: (ref db: Db) => T throws E uses F,
+): T throws E uses F {
+  const before = db.orders.length;
+  try {
+    return try work(ref db);
+  } catch (e) {
+    while (db.orders.length > before) {
+      db.orders.pop();
+    }
+    throw e;
+  }
+}
+
+function order(ref db: Db, item: string, count: u32): void throws OutOfStock {
+  if (count > 10) {
+    throw new OutOfStock({ item });
+  }
+  db.orders.push({ item, count });
+}
+
+function orderAll(ref db: Db, items: string[], count: u32): usize throws OutOfStock {
+  return try transaction(ref db, (ref db: Db) => {
+    for (const item of items) {
+      try order(ref db, item, item === "lamp" ? count * 4 : count);
+    }
+    return db.orders.length;
+  });
+}
+
+export function main(): void uses io.out {
+  const db: Db = { orders: [] };
+  const counts: u32[] = [2, 3];
+  for (const items of [["pen", "lamp"], ["cup", "lamp", "pen"]]) {
+    for (const count of counts) {
+      try {
+        print(try orderAll(ref db, items, count));
+      } catch (e) {
+        switch (e.kind) {
+          case "OutOfStock":
+            print(`no ${e.item}: ${db.orders.length}`);
+            break;
+        }
+      }
+    }
+  }
+}

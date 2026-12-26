@@ -2,7 +2,9 @@
 
 A language with the syntax of TypeScript that compiles to a native program, with no virtual machine and nothing to install next to it. It is made for AI agents and people to write the same code: before anything runs, the compiler says which errors each function can throw and what it uses from the system.
 
-The current version is [0.3.0](docs/versoes/0.3.0.md), for Linux and Windows on x64. **It is still an early version:** until 1.0, a new version can break compatibility, and its notes say what to change.
+The current version is [0.3.1](docs/versoes/0.3.1.md), for Linux and Windows on x64. **It is still an early version:** until 1.0, a new version can break compatibility, and its notes say what to change.
+
+**If you use 0.3.0 on Linux with `fileResponse`, update** and compile your program again: that version could return a file from outside of its folder. The [security advisory](https://github.com/Gabuito/types/security/advisories/GHSA-7fwg-9j6h-hcqh) says when.
 
 This repository is moving to English. Links marked *(in Portuguese)* lead to a text that is not translated yet.
 
@@ -49,7 +51,7 @@ The compiler is a single file. Download the one for your system from the [latest
 On Linux and WSL:
 
 ```sh
-version=0.3.0   # the one on that page
+version=0.3.1   # the one on that page
 curl -LO "https://github.com/Gabuito/types/releases/download/v$version/types-$version-linux-x64"
 curl -LO "https://github.com/Gabuito/types/releases/download/v$version/SHA256SUMS"
 sha256sum --ignore-missing -c SHA256SUMS
@@ -73,7 +75,7 @@ The next step is [Getting started with Types](docs/getting-started.md), from the
 | `types signatures program.ty` | Shows the errors and effects of each function |
 | `types guide` | Prints the manual of the language. `types guide std/fs` shows one module of the library |
 
-`types query` and `types edit`, which show and replace a declaration by its name, are still in 0.3.0 and will be removed in 0.4.0. Do not rely on them.
+`types query` and `types edit`, which show and replace a declaration by its name, are still in 0.3.1 and will be removed in 0.4.0. Do not rely on them.
 
 Without a file, `check`, `run`, `build`, `test` and the others use the project of the current folder, described in `types.json`.
 
@@ -83,7 +85,7 @@ Without a file, `check`, `run`, `build`, `test` and the others use the project o
 
 ## What exists and what is missing
 
-| Works in 0.3.0 | Still a [plan](docs/plano.md) |
+| Works in 0.3.1 | Still a [plan](docs/plano.md) |
 | --- | --- |
 | Strong types, with no automatic conversion and no `any` | `unknown` at the border of the program, and `any` only when it runs live |
 | Errors and effects that are declared and checked | Proofs that the code follows a contract |
@@ -93,16 +95,16 @@ Without a file, `check`, `run`, `build`, `test` and the others use the project o
 | An HTTP/1.1 server with one thread | The server with many threads, of the [HTTP milestone](docs/marco-http.md) *(in Portuguese)* |
 | Linux and Windows on x64 | Kernels and drivers without an operating system, and GPU |
 
-The known limits are in the [notes of 0.3.0](docs/versoes/0.3.0.md#limites-conhecidos) *(in Portuguese)*, and what is open is in the [issues](https://github.com/Gabuito/types/issues).
+The known limits are in the [notes of 0.3.1](docs/versoes/0.3.1.md#limites-conhecidos) *(in Portuguese)*, and what is open is in the [issues](https://github.com/Gabuito/types/issues).
 
 ## Performance
 
-In 21 comparison programs, on Linux, 0.3.0 took on average 0.47 times the time of Node 22 and 1.14 times that of C without optimization (`clang -O0`). **Against optimized C (`clang -O2`), it loses:** 2.2 times the time on average, and 5.1 times in the worst program. These are geometric means, from the median of 30 rounds of each program on a cloud machine, in the [record of the commit of the release](https://github.com/Gabuito/types/blob/historico/commits/f2d55df55cb5f65be9e3463b8fe17988441b0254/README.md). The measurements of each commit of `main` are in [Results and performance](../../tree/historico). Both records are in Portuguese.
+In 21 comparison programs, on Linux, 0.3.1 took on average 0.48 times the time of Node 22 and 1.13 times that of C without optimization (`clang -O0`). **Against optimized C (`clang -O2`), it loses:** 2.1 times the time on average, and 4.8 times in the worst program. These are geometric means, from the median of 30 rounds of each program on a cloud machine, in the [record of the commit of the release](https://github.com/Gabuito/types/blob/historico/commits/af87cd441c5fa4aae73a96fb10cfdae1821d756d/README.md). The measurements of each commit of `main` are in [Results and performance](../../tree/historico). Both records are in Portuguese.
 
 ## Windows
 
-- **0.3.0 was not tested on a real computer with Windows.** It passed the 79 checks in Wine and in a virtual machine with Windows. In the virtual machine, two tests of the compiler ran out of time and only gave the right result when repeated alone, as the [page of the release](https://github.com/Gabuito/types/releases/tag/v0.3.0) *(in Portuguese)* says.
-- **Blue screens with no proven cause.** A real computer, with a test version of Windows 11, had three of them while it ran `types run` about 190 times in a row, with 0.2.0 and development versions. [What is known](docs/versoes/0.3.0.md#o-que-ainda-não-se-sabe) *(in Portuguese)*.
+- **0.3.1 was not tested on a real computer with Windows.** It passed the 79 checks in Wine and in a virtual machine with Windows, where the 16 tests of the compiler also passed. In the extra tests there, one check of `std/json` took a little longer than its limit, as the [page of the release](https://github.com/Gabuito/types/releases/tag/v0.3.1) *(in Portuguese)* says.
+- **Blue screens with no proven cause.** A real computer, with a test version of Windows 11, had three of them while it ran `types run` about 190 times in a row, with 0.2.0 and development versions. [What is known](docs/versoes/0.3.1.md#o-que-ainda-não-se-sabe) *(in Portuguese)*.
 
 ## Documentation
 
@@ -110,7 +112,7 @@ In 21 comparison programs, on Linux, 0.3.0 took on average 0.47 times the time o
 | --- | --- |
 | Learn | [Getting started with Types](docs/getting-started.md) and the [manual](compiler/guide.md) |
 | See a whole project | [An MCP server](examples/mcp-notes/README.md) that lets an agent read the notes of a folder |
-| Move from one version to another | The notes of [0.3.0](docs/versoes/0.3.0.md), [0.2.1](docs/versoes/0.2.1.md), [0.2.0](docs/versoes/0.2.0.md) and [0.1.0](docs/versoes/0.1.0.md) *(in Portuguese)* |
+| Move from one version to another | The notes of [0.3.1](docs/versoes/0.3.1.md), [0.3.0](docs/versoes/0.3.0.md), [0.2.1](docs/versoes/0.2.1.md), [0.2.0](docs/versoes/0.2.0.md) and [0.1.0](docs/versoes/0.1.0.md) *(in Portuguese)* |
 | Check an exact rule | [Types-0](docs/types-0.md), [Types-1](docs/types-1.md), [Types-2](docs/types-2.md) and [Types-3](docs/types-3.md): each one adds to the one before, and the four together are the language of today |
 | See where the language is going | The [specification](docs/especificacao.md) of the whole language and the [plan](docs/plano.md) in stages |
 | Know how it will be judged | The [test with agents](docs/teste-de-agentes.md) against TypeScript, Rust and C, and the [milestone of the HTTP server](docs/marco-http.md), with the [measurements so far](http/README.md) *(in Portuguese)* |

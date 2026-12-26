@@ -1,6 +1,6 @@
 # Getting started with Types
 
-For someone who has used TypeScript, or something like it, and wants to write a first program. It is about version 0.3.0; to install it, see the [README](../README.md#install). Everything here was compiled and run, and what comes after `$` is the command.
+For someone who has used TypeScript, or something like it, and wants to write a first program. It is about version 0.3.1; to install it, see the [README](../README.md#install). Everything here was compiled and run, and what comes after `$` is the command.
 
 ## The first program
 
@@ -275,7 +275,7 @@ types run
 curl -d '[{"name":"bread","price":700,"amount":2}]' http://127.0.0.1:8080/orders   # in another terminal
 ```
 
-The answer is `{"total":1400}`. The server of 0.3.0 answers one request at a time, in a single thread, and has no TLS.
+The answer is `{"total":1400}`. The server of 0.3.1 answers one request at a time, in a single thread, and has no TLS.
 
 ## What changes if you come from TypeScript
 
@@ -296,5 +296,5 @@ The answer is `{"total":1400}`. The server of 0.3.0 answers one request at a tim
 ## After this
 
 - The [manual](../compiler/guide.md) goes through the whole language in a single text. `types guide` prints it, and `types guide std/http` shows one module of the library.
-- The [notes of 0.3.0](versoes/0.3.0.md#limites-conhecidos) *(in Portuguese)* say the limits of this version.
+- The [notes of 0.3.1](versoes/0.3.1.md#limites-conhecidos) *(in Portuguese)* say the limits of this version.
 - The exact rules are in [Types-0](types-0.md), [Types-1](types-1.md), [Types-2](types-2.md) and [Types-3](types-3.md).

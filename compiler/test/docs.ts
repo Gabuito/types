@@ -1,5 +1,5 @@
 // Compila os exemplos em ts de docs/types-2.md e docs/types-3.md, tirados do próprio documento, com o que
-// cada um precisa em volta, e confere a saída. Um exemplo novo sem entrada aqui é uma falha.
+// cada um precisa em volta, e confere a saída. De docs/types-4.md, os da seção 14, a da 0.4.0. Um exemplo novo sem entrada aqui é uma falha.
 // O projeto da seção 1 de types-3.md é montado em uma pasta, conferido, testado e executado sem rede. As
 // declarações de std que ele mostra são comparadas com as que `types guide` tira do código de cada módulo.
 // Uso: node compiler/test/docs.ts [--wine]
@@ -149,13 +149,6 @@ const tested = await types(["test", "--json"], project);
 const still = (text: string) => text.replace(/"ms":\d+/g, '"ms":0').replace(/"seed":\d+/g, '"seed":0');
 if (tested.exit !== 0 || still(tested.stdout) !== still(results)) fail("projeto da seção 1, test --json", told(tested));
 
-// O que `query` diz de totalOf na seção 14, menos o hash, que ali só mostra a forma
-const asked = await types(["query", "totalOf"], project);
-const shown = third.match(/^```\n(src\/orders\.ty:[^]*?)^\.\.\.$/m)?.[1] ?? "";
-const plain = (text: string) => text.replace(/^(\S+) [0-9a-f]{16}$/m, "$1 HASH");
-count++;
-if (asked.exit !== 0 || shown === "" || !plain(asked.stdout).startsWith(plain(shown))) fail("query totalOf, seção 14", told(asked));
-
 // O mesmo servidor, com os pedidos dados por simulate no lugar da rede
 const served = server.slice(0, server.indexOf("export function main()"))
   .replace(PROJECT[1]!, 'import { jsonResponse, Request, Response, simulate, textResponse } from "std/http";')
@@ -205,6 +198,42 @@ for (const code of code3.filter(isDeclaration)) {
     if (!known.includes(bare(one))) fail(one.split("\n")[0]!, "o módulo de std declara outra coisa");
   }
 }
+
+// A seção 14 de types-4.md
+const fourth = readFileSync(join(root, "docs/types-4.md"), "utf8").replaceAll("\r\n", "\n").split(/^## /m).find((part) => part.startsWith("14. "))!;
+const [reset = "", signature = "", ...notes] = fourth.split(/^```ts\n/m).slice(1).map((part) => part.slice(0, part.indexOf("\n```") + 1));
+count += 2;
+writeFileSync(file, `${reset}export function main(): void {}\n`);
+const wrong = await types(["check", file]);
+const refusedAt = reset.split("\n").findIndex((line) => line.endsWith("// T0203")) + 1;
+if (wrong.exit !== 1 || refusedAt === 0 || !new RegExp(`^[^\\n]*example\\.ty:${refusedAt}:3: T0203 [^\\n]*\\n$`).test(wrong.stderr)) fail("types-4.md, atribuir a um parâmetro ref", told(wrong));
+if (!known.includes(bare(signature))) fail(signature, "std/fs declara outra coisa");
+await programs(notes, {
+  "function readNote(folder: string, name: string, limit: usize): string throws FileFailed | TooLarge uses fs.read {": {
+    around: (code) => `import { FileFailed, makeDirectory, openInside, writeText } from "std/fs";
+class TooLarge extends Error { readonly name: string; }
+${code}
+function show(name: string, limit: usize): void uses io.out, fs.read {
+  try {
+    print(try readNote("notes", name, limit));
+  } catch (e) {
+    switch (e.kind) { case "TooLarge": print(\`\${e.name} is too large\`); break; case "FileFailed": print(\`\${e.path}: \${e.reason}\`); break; }
+  }
+}
+export function main(): void uses io.out, fs.read, fs.write {
+  try {
+    try makeDirectory("notes");
+    try writeText("notes/a.txt", "three");
+  } catch (e) {
+    switch (e.kind) { case "FileFailed": print(e.reason); break; }
+  }
+  show("a.txt", 5);
+  show("a.txt", 4);
+  show("../docs.ty", 5);
+}\n`,
+    output: "three\na.txt is too large\n../docs.ty: outside\n",
+  },
+});
 rmSync(folder, { recursive: true });
 console.log(`${count} exemplos, ${failures} falhas`);
 process.exit(failures === 0 ? 0 : 1);

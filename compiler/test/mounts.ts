@@ -1,4 +1,4 @@
-// Confere no Linux que fileResponse só devolve um arquivo que se alcança a partir da pasta, pelas pastas que o
+// Confere no Linux que fileResponse e openInside só devolvem um arquivo que se alcança a partir da pasta, pelas pastas que o
 // contêm: com montagens dentro da pasta, com processos que veem outras montagens ou outra raiz, com nomes que não
 // são comuns, com um arquivo trocado durante a chamada e sem /proc. As montagens são feitas com `unshare`, em um
 // espaço próprio, e não aparecem no resto da máquina.
@@ -55,7 +55,7 @@ closeSync(next);
 symlinkSync(`/proc/${process.pid}/fd/${next}`, join(pages, "si-mesmo"));
 const itself = openSync(join(pages, "si-mesmo"), 0x220000); // O_PATH e O_NOFOLLOW: o atalho, e não o que ele diz
 expect("o atalho aberto", [itself, readlinkSync(`/proc/self/fd/${itself}`)], [next, join(pages, "si-mesmo")]);
-expect("um atalho para ele mesmo", ask("pasta", 3, "si-mesmo"), ["other 3"]);
+expect("um atalho para ele mesmo", ask("pasta", 3, "si-mesmo"), ["notFile 3"]);
 closeSync(itself);
 
 // Com poucos arquivos abertos ao mesmo tempo permitidos, um que ficasse aberto a cada erro acabaria com eles.
@@ -87,12 +87,21 @@ says vista "$P" pasta 3 visto vista/a.txt vista/sub/funda/b.txt a.txt
 kill $other
 # Montagens dentro da pasta, que este processo também vê.
 mkdir pasta/disco
+echo -n escondido > pasta/disco/sob.txt
+echo -n escondido > pasta/disco/c.txt
+unshare --mount sh -c 'touch antes; exec sleep 100' & # vê a pasta como ela era antes do disco
+other=$!
+while [ ! -e antes ]; do sleep 0.01; done
+ln -s "/proc/$other/root$PWD/pasta/disco/sob.txt" pasta/ao-sob
+ln -s "/proc/$other/root$PWD/pasta/disco/c.txt" pasta/ao-mesmo-nome
 mount -t tmpfs nada pasta/disco
 echo -n disco > pasta/disco/c.txt
 ln -s disco/c.txt pasta/ao-disco
 touch pasta/arquivo
 mount --bind fora/a.txt pasta/arquivo
 says montada "$P" pasta 3 disco/c.txt ao-disco arquivo a.txt
+says "sob o disco" "$P" pasta 3 disco/sob.txt ao-sob ao-mesmo-nome
+kill $other
 says "a pasta é uma montagem" "$P" pasta/disco 3 c.txt
 # Outra raiz: o mesmo caminho, visto de fora dela, é outro arquivo.
 mkdir -p "raiz$PWD/pasta" raiz/proc
@@ -124,11 +133,23 @@ for (const user of root ? ["administrador", "usuário"] : ["usuário"]) {
   expect(`montagens, como ${user}`, [done.status, done.stdout.trimEnd().split("\n"), done.stderr], [0, [
     "vista: other 3;other 3;ok fundo 3;ok dentro 3;",
     "montada: ok disco 3;ok disco 3;ok fora 3;ok dentro 3;",
+    "sob o disco: notFound 3;other 3;other 3;",
     "a pasta é uma montagem: ok disco 3;",
     "sem /proc: other 3;",
     "raiz: ok dentro 3;other 3;",
   ], ""]);
 }
+
+// ---------------------------------------------------------------- uma pasta que o sistema não deixa abrir
+
+// O atalho leva, por um arquivo que outro processo já abriu, para dentro de uma pasta fechada depois.
+const shut = join(folder, "fechada");
+mkdirSync(join(shut, "pasta/dentro"), { recursive: true });
+writeFileSync(join(shut, "pasta/dentro/x.txt"), "dentro");
+if (root) run(["chown", "-R", "65534:65534", shut]);
+const script = 'cd "$1"; exec 9<pasta/dentro/x.txt; ln -s "/proc/$$/fd/9" pasta/atalho; "$2" pasta 3 atalho; chmod 000 pasta/dentro; "$2" pasta 3 atalho; chmod 700 pasta/dentro';
+const closed = spawnSync("bash", ["--norc", "-c", script, "bash", shut, program], { encoding: "utf8", timeout: 60_000, ...(root ? { uid: 65534, gid: 65534 } : {}) });
+expect("uma pasta fechada no caminho", [closed.status, closed.stdout, closed.stderr], [0, "ok dentro 3\ndenied 3\n", ""]);
 
 rmSync(folder, { recursive: true });
 console.log(`${checks} conferências, ${failures} falhas`);

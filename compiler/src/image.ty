@@ -62,14 +62,14 @@ const PE_DIRECTORIES: u64 = 0x108;
 const PE_SECTIONS: u64 = 0x188;
 const PE_SUM: u64 = 0xd8;
 const FILE_ALIGN: u64 = 0x200;
-export const IMPORTS: u64 = 77;
+export const IMPORTS: u64 = 78;
 const LIBRARIES: u64 = 4;
-const KERNEL_IMPORTS: u64 = 53; // the first ones are from kernel32.dll,
-const CRYPT_IMPORTS: u64 = 54; // one is from bcrypt.dll,
-const SECURITY_IMPORTS: u64 = 56; // two from advapi32.dll, and the last ones from ws2_32.dll
+const KERNEL_IMPORTS: u64 = 54; // the first ones are from kernel32.dll,
+const CRYPT_IMPORTS: u64 = 55; // one is from bcrypt.dll,
+const SECURITY_IMPORTS: u64 = 57; // two from advapi32.dll, and the last ones from ws2_32.dll
 // In the order of layout.inc.
 const IMPORT_NAMES: string =
-  "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue GetFinalPathNameByHandleW FindFirstFileW FindNextFileW FindClose GetFileInformationByHandle SetThreadStackGuarantee GetSystemTimePreciseAsFileTime QueryPerformanceCounter QueryPerformanceFrequency Sleep GetEnvironmentVariableW FlushFileBuffers CreateDirectoryW RemoveDirectoryW MoveFileExW SetFileInformationByHandle GetFileAttributesW CreatePipe PeekNamedPipe SetNamedPipeHandleState TerminateJobObject ResumeThread GetFullPathNameW SetConsoleCtrlHandler BCryptGenRandom GetKernelObjectSecurity SetKernelObjectSecurity WSAStartup WSASocketW closesocket connect bind listen accept send recv shutdown setsockopt getsockopt getsockname ioctlsocket WSAPoll GetAddrInfoExW FreeAddrInfoExW GetAddrInfoExOverlappedResult GetAddrInfoExCancel WSACreateEvent WSACloseEvent ";
+  "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue GetFinalPathNameByHandleW FindFirstFileW FindNextFileW FindClose GetFileInformationByHandle SetThreadStackGuarantee GetSystemTimePreciseAsFileTime QueryPerformanceCounter QueryPerformanceFrequency Sleep GetEnvironmentVariableW FlushFileBuffers CreateDirectoryW RemoveDirectoryW MoveFileExW SetFileInformationByHandle GetFileAttributesW CreatePipe PeekNamedPipe SetNamedPipeHandleState TerminateJobObject ResumeThread GetFullPathNameW SetConsoleCtrlHandler ReOpenFile BCryptGenRandom GetKernelObjectSecurity SetKernelObjectSecurity WSAStartup WSASocketW closesocket connect bind listen accept send recv shutdown setsockopt getsockopt getsockname ioctlsocket WSAPoll GetAddrInfoExW FreeAddrInfoExW GetAddrInfoExOverlappedResult GetAddrInfoExCancel WSACreateEvent WSACloseEvent ";
 
 export function alignUp(value: u64, to: u64): u64 {
   return (value + to - 1) / to * to;

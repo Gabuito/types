@@ -1,7 +1,7 @@
 // O programa de std.ts. Faz o que cada argumento pede, como "put:arquivo:texto", e diz o que houve.
 import { environment } from "std/env";
 import {
-  closeFile, createFile, createNew, FileFailed, FileWriter, makeDirectory, openAppend, openRead, readDirectory, readFile,
+  closeFile, createFile, createNew, FileFailed, FileWriter, makeDirectory, openAppend, openInside, openRead, readDirectory, readFile,
   readText, remove, rename, replaceText, stat, writeFile, writeText,
 } from "std/fs";
 import { fromSystemPath } from "std/path";
@@ -113,6 +113,10 @@ function act(what: string, path: string, text: string): string throws FileFailed
         }
         parts.push(part);
       }
+    }
+    case "inside": {
+      const reader = try openInside(".", path);
+      return try reader.read(100);
     }
     case "lines": {
       const reader = try openRead(path);

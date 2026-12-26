@@ -1,0 +1,58 @@
+// A file inside a folder, for a path that comes from outside of the program: std/fs and std/http.
+import { failed, hasZero, Inside, INVALID_PATH, NOT_FILE, OUTSIDE } from "std/internal/bytes";
+import { openPart } from "std/internal/system";
+
+// Opens a file to read only if it is inside the folder. First come the reasons that the text already
+// has: with them, nothing touches the disk.
+export function findInside(folder: string, path: string): Inside {
+  if (folder === "" || hasZero(folder)) {
+    return { result: INVALID_PATH, ofFolder: true };
+  }
+  if (hasZero(path)) {
+    return { result: INVALID_PATH, ofFolder: false };
+  }
+  if (path.startsWith("/") || (#windows() && (path.includes("\\") || path.includes(":")))) { // a disk or a stream
+    return { result: OUTSIDE, ofFolder: false };
+  }
+  const parts: string[] = [];
+  for (const part of path.split("/")) {
+    if (part === "" || part === ".") {
+      continue;
+    }
+    if (part !== "..") {
+      parts.push(part);
+    } else if (parts.pop() === null) {
+      return { result: OUTSIDE, ofFolder: false };
+    }
+  }
+  if (parts.length === 0 || path.endsWith("/") || path.endsWith("/.") || path.endsWith("/..")) {
+    return { result: NOT_FILE, ofFolder: false };
+  }
+  if (#windows() && parts.some(isReplaced)) {
+    return { result: INVALID_PATH, ofFolder: false };
+  }
+  return openPart(folder, parts.join("/"));
+}
+
+const DEVICES: readonly string[] = ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"];
+
+// Windows takes another name in the place of this one, or a device.
+function isReplaced(part: string): boolean {
+  const last = part[part.length - 1];
+  if (last === 46 || last === 32) {
+    return true;
+  }
+  let end = part.indexOf(".") ?? part.length;
+  while (end > 0 && part[end - 1] === 32) {
+    end--;
+  }
+  const name = part.slice(0, end).toUpperCase();
+  if (DEVICES.includes(name)) {
+    return true;
+  }
+  if (!name.startsWith("COM") && !name.startsWith("LPT")) {
+    return false;
+  }
+  const digit = name.slice(3);
+  return (digit.length === 1 && digit[0] >= 48 && digit[0] <= 57) || digit === "\xc2\xb9" || digit === "\xc2\xb2" || digit === "\xc2\xb3"; // the small 1, 2 and 3
+}

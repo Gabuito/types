@@ -28,7 +28,7 @@ const args = [...memory, "GetCommandLineW", "WideCharToMultiByte"];
 const running = [...always, ...memory, "CloseHandle", "CreateFileW", "MultiByteToWideChar", "AssignProcessToJobObject", "CreateJobObjectW", "CreateProcessW", "DeleteFileW", "GetExitCodeProcess",
   "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "SetInformationJobObject", "UpdateProcThreadAttribute", "WaitForSingleObject"];
 const ours = [...running, ...managed, ...args, ...files, "BCryptGenRandom", "FindClose", "FindFirstFileW", "FindNextFileW", "GetFinalPathNameByHandleW",
-  // as de replaceText, com que types format, fix e edit gravam
+  // as de replaceText, com que types format e types check --fix gravam
   "FlushFileBuffers", "GetKernelObjectSecurity", "RemoveDirectoryW", "SetFileInformationByHandle", "SetKernelObjectSecurity"];
 
 const sockets = [...always, ...managed, "CloseHandle", "MultiByteToWideChar", "QueryPerformanceCounter", "QueryPerformanceFrequency", "WaitForSingleObject",

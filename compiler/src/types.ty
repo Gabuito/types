@@ -95,7 +95,7 @@ import {
 } from "./defs.ty";
 import { intern, knownText } from "./lexer.ty";
 import { Limit, Rejected, describe, reject, rejectField, rejectToken } from "./memory.ty";
-import { plain, wordAt } from "./modules.ty";
+import { plain, refuseComing, wordAt } from "./modules.ty";
 import {
   advance,
   declareGlobal,
@@ -447,6 +447,7 @@ export function parseTypeParameters(
     try refusePlaced(ref m);
     const name: u64 = m.tokens[m.token].value;
     const at: u64 = m.tokens[m.token].at;
+    try refuseComing(ref m, name, at);
     for (let other: TypeList | null = list.first; other !== null; other = other.next) {
       const record = typeRecord(m, other.type);
       if (record.name === name) {

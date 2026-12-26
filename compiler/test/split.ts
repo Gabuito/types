@@ -519,7 +519,7 @@ async function checkWrong(name: string, declarations: Declaration[], random: Ran
   write(join(at, "many"), division.modules);
   const b = await start([compiler, "check", "main.ty"], join(at, "many"));
   // O nome de main e os que nenhum programa pode declarar também não podem ser importados.
-  const alone = declarations.some((one) => one.name !== "main" && one.tokens.some((token) => token.text === "main")) || /is predefined, so it cannot be declared|cannot be a name|expected a name/.test(a.stderr);
+  const alone = declarations.some((one) => one.name !== "main" && one.tokens.some((token) => token.text === "main")) || /is predefined, so it cannot be declared|cannot be a name|will be a type|expected a name/.test(a.stderr);
   if (same(a, b, division)) counts.wrong++;
   else if (alone) counts.alone++;
   else if (!isDeclared && /T0502|T0601/.test(b.stderr)) counts.undeclared++;

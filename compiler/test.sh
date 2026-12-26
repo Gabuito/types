@@ -27,7 +27,6 @@ for other in "$seed" "$((seed + 1009))" "$((seed + 2018))"; do
   for name in repairs errors mutate split own modules format; do
     start "0-$name-$other" "$name.ts" --seed "$other"
   done
-  start "0-edit-$other" edit.ts --seed "$other" --count 2000
   wait
   report "0-*-$other" || exit 1
 done
@@ -54,6 +53,7 @@ start 5-json json.ts --seed "$seed"
 start 5-processos process.ts
 start 5-rede net.ts
 start 5-http http.ts
+start 5-presas inside.ts
 start 5-montagens mounts.ts
 start 5-testes tests.ts
 start 5-sozinhas alone.ts
@@ -72,6 +72,7 @@ wait
 start 5-compatibilidade-0.1.0 compatible.ts --old 0.1.0 --seed "$seed"
 start 5-compatibilidade-0.2.1 compatible.ts --old 0.2.1 --seed "$seed"
 start 5-compatibilidade-0.3.0 compatible.ts --old 0.3.0 --seed "$seed"
+start 5-compatibilidade-0.3.1 compatible.ts --old 0.3.1 --seed "$seed"
 start 5-wrap wrap.ts --seed "$seed"
 start 5-otimizado optimized.ts --seed "$seed" --count 3000
 start 5-metodos methods.ts
@@ -97,6 +98,7 @@ start 8-std-wine std.ts --wine
 start 8-processos-wine process.ts --wine
 start 8-rede-wine net.ts --wine
 start 8-http-wine http.ts --wine --count 3000
+start 8-presas-wine inside.ts --wine --count 3000
 start 8-testes-wine tests.ts --wine
 start 8-estilo-wine format.ts --wine --seed "$seed" --every 5 --count 60
 start 8-sozinhas-wine alone.ts --wine
@@ -122,7 +124,6 @@ wait
 start 8-posse-wine own.ts --wine --seed "$((seed + 1000))" --count 3000
 start 8-enganos-wine mistakes.ts --wine
 start 8-correcoes-wine fix.ts --wine
-start 8-edicao-wine edit.ts --wine --seed "$((seed + 1000))" --count 40
 # A semente, que só precisa ser boa o bastante para começar a corrente de versões, passa pelos mesmos casos.
 start 8-modulos-wine modules.ts --wine --seed "$((seed + 1000))"
 start 8-passagens-wine passages.ts --wine

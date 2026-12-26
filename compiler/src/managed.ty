@@ -894,8 +894,8 @@ export function generateEach(ref m: Compiler, c: ref u8[], ref n: Node): void th
   placeSymbol(ref m, ref index);
   clearSymbol(ref m, ref c, index);
   const isStored: boolean = isWhole(element);
-  const target = isStored ? placeWhole(ref m, ref value) : null;
-  if (!isStored) {
+  const target = isStored && !value.far ? placeWhole(ref m, ref value) : null;
+  if (target === null) {
     placeSymbol(ref m, ref value);
   }
   const loop = blankLoop();
@@ -917,7 +917,11 @@ export function generateEach(ref m: Compiler, c: ref u8[], ref n: Node): void th
   if (target !== null) {
     try copyOperand(ref m, ref c, target, sizeOf(m, element));
   } else {
-    loadElement(ref m, ref c, element);
+    if (isStored) {
+      placeAddress(ref m, ref c, RAX);
+    } else {
+      loadElement(ref m, ref c, element);
+    }
     storeSymbol(ref m, ref c, value);
   }
   const body = n.body!;

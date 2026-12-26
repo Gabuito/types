@@ -315,6 +315,7 @@ import {
 } from "./memory.ty";
 import { FILE_START, callsParse, fileOf, plain, valueName, wordAt } from "./modules.ty";
 import { effectOf, numberError } from "./parser.ty";
+import { isQuiet } from "./plain.ty";
 import {
   ATTEMPT_ARGUMENT,
   ATTEMPT_CHOICE,
@@ -1360,6 +1361,7 @@ function checkEach(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   m.breakFacts = exit;
   m.continueFacts = blankFactJoin(); // to be ignored
   try checkBlock(ref m, ref body);
+  value.far = isWhole(element) && isQuiet(body);
   m.breakFacts = breaks;
   m.continueFacts = continues;
   m.inSwitch = inSwitch;
@@ -1494,7 +1496,10 @@ function checkGroup(ref m: Compiler, ref n: Node): void throws Rejected | Limit 
 }
 
 export function hasFields(m: Compiler, type: u64): boolean {
-  return isInterface(m, type) || isStruct(type) || isUnion(m, type) || limitOf(m, type) === LIMITED_FIELDS;
+  return isInterface(m, type)
+    || isStruct(type)
+    || isUnion(m, type)
+    || limitOf(m, type) === LIMITED_FIELDS;
 }
 
 function checkDeclare(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
@@ -1930,7 +1935,12 @@ function refuseLent(ref m: Compiler, place: Node, symbol: Symbol): void throws R
   relate(ref m, symbol);
   const type: u64 = withoutNull(symbol.type);
   addText(ref m, "%1n is lent with `ref`: `%1m = ...` would not reach who called. ");
-  addText(ref m, typeRecord(m, type).kind === TR_ARRAY || isCollection(m, type) ? "Change its elements" : "Change its fields");
+  addText(
+    ref m,
+    typeRecord(m, type).kind === TR_ARRAY || isCollection(m, type)
+      ? "Change its elements"
+      : "Change its fields",
+  );
   try rejectNode(ref m, 203, place, ", or use another name: `let current = %1m;`", 0, 0);
 }
 

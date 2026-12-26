@@ -719,7 +719,7 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
       mendBrace(ref m);
       try syntaxError(
         ref m,
-        "`import`, a function, `const`, `class`, `interface`, `type` or `test`",
+        "`import`, a function, `const`, `class`, `interface`, `struct`, `type` or `test`",
       );
     }
     try parseFunction(ref m);

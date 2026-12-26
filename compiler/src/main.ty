@@ -3207,9 +3207,7 @@ function start(): u64
     return try style(command);
   }
   if (a.length > 0 && argumentIs(a, 0, "query")) {
-    writeError(
-      "types: `types query` left in 0.4.0: use `types signatures` and read the file\n",
-    );
+    writeError("types: `types query` left in 0.4.0: use `types signatures` and read the file\n");
     return 2;
   }
   if (a.length > 0 && argumentIs(a, 0, "edit")) {

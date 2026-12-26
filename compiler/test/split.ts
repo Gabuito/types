@@ -404,8 +404,8 @@ for (const name of readdirSync(join(root, "tests/programs"))) sources.push({ nam
 // Uma função chamada `any`, que não vale, daria outro erro no `import` dela, que o arquivo único não tem.
 // Aqui não se distingue a marca `ref` de uma função `ref`, nem as outras quatro palavras: names.ts as importa.
 const divides = (text: string) => !text.startsWith("#nomain") && !/\bfunction (?:any|raw|own|ref|throws|uses)\(/.test(text);
-for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt"]) sources.push(...cases(name).filter((one) => divides(one.text)));
-for (const name of ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt"]) wrongs.push(...cases(name).filter((one) => divides(one.text)));
+for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "programs-4.txt"]) sources.push(...cases(name).filter((one) => divides(one.text)));
+for (const name of ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt", "rejected-4.txt"]) wrongs.push(...cases(name).filter((one) => divides(one.text)));
 const each = String(Math.ceil(wanted / 5));
 await Promise.all(["fuzz", "fuzz-managed", "fuzz-passing"].map(async (name) => {
   const at = join(folder, name);

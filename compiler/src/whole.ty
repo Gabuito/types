@@ -107,7 +107,13 @@ function partOf(target: Bytes, offset: u64): Bytes {
 }
 
 // Makes a part of it the operand, through this register if its address is not known here.
-function operandTarget(ref m: Compiler, c: ref u8[], target: Bytes, offset: u64, register: u64): void {
+function operandTarget(
+  ref m: Compiler,
+  c: ref u8[],
+  target: Bytes,
+  offset: u64,
+  register: u64,
+): void {
   if (target.far) {
     operandFrame(ref m, target.slot);
     encode(ref m, ref c, 0x8b, register, X_W);
@@ -223,7 +229,12 @@ export function copyBytes(
 }
 
 // From the operand to the target.
-export function copyOperand(ref m: Compiler, c: ref u8[], target: Bytes, size: u64): void throws Limit {
+export function copyOperand(
+  ref m: Compiler,
+  c: ref u8[],
+  target: Bytes,
+  size: u64,
+): void throws Limit {
   if (m.operand === O_ELEMENT) {
     placeAddress(ref m, ref c, RAX);
     operandMemory(ref m, RAX, 0);
@@ -542,7 +553,8 @@ function mentions(n: Node, symbol: Symbol): boolean {
   }
   const first = n.first;
   const second = n.second;
-  return (first !== null && mentions(first, symbol)) || (second !== null && mentions(second, symbol));
+  return (first !== null && mentions(first, symbol))
+    || (second !== null && mentions(second, symbol));
 }
 
 // variable = value

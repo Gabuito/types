@@ -644,6 +644,17 @@ function checkSpread(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reje
   if (isLinear(found) || (!isInterface(m, found) && !isStruct(found))) {
     try unexpected(ref m, spread, found, "found %1t, but only an object can come after `...` here");
   }
+  if (isStruct(found) && n.first === null) {
+    try reject(
+      ref m,
+      302,
+      n.at,
+      "this only copies %1t, which `=` already does: write the value alone, without `{ ...` and `}`",
+      found,
+      0,
+      0,
+    );
+  }
   if (wanted !== 0 && !fits(m, found, wanted)) {
     try mismatch(ref m, spread, wanted, found);
   }
@@ -1382,7 +1393,14 @@ function checkArrayMethod(
     const list = try made(ref m, n, S_EXPRESSION, 0);
     list.first = n.first;
     list.next = n.second;
-    try libraryCall(ref m, ref n, name === W_FILL ? L_FILL_ALL : L_REVERSE_ALL, element, list, type);
+    try libraryCall(
+      ref m,
+      ref n,
+      name === W_FILL ? L_FILL_ALL : L_REVERSE_ALL,
+      element,
+      list,
+      type,
+    );
     return type;
   }
   if (name === W_REVERSE) {

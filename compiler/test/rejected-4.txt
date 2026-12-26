@@ -1,0 +1,180 @@
+# Types-4. O formato é o de rejected.txt.
+=== T0318 struct que contém a si mesmo
+struct A { §next: A; }
+--- `next` makes this `struct` contain itself, and it is stored by value, so it would have no end
+=== T0318 struct que contém a si mesmo, por outro
+struct A { b: B; }
+struct B { §a: A; }
+--- `a` makes this `struct` contain itself, and it is stored by value, so it would have no end
+=== T0302 campo de struct que é texto
+struct A { §name: string; }
+--- `name` is `string`, but a field of a `struct` can only be a number, `boolean` or another `struct`: for anything else, use an `interface`
+=== T0302 campo de struct que é vetor
+struct A { x: u8; §list: u32[]; }
+--- `list` is `u32[]`, but a field of a `struct` can only be a number, `boolean` or another `struct`: for anything else, use an `interface`
+=== T0302 campo de struct que é interface
+interface I { x: u8; }
+struct A { §one: I; }
+--- `one` is `I`, but a field of a `struct` can only be a number, `boolean` or another `struct`: for anything else, use an `interface`
+=== T0302 campo de struct que é união
+interface I { kind: "i"; }
+interface J { kind: "j"; }
+type U = I | J;
+struct A { §one: U; }
+--- `one` is `U`, but a field of a `struct` can only be a number, `boolean` or another `struct`: for anything else, use an `interface`
+=== T0302 campo de struct que é função
+struct A { §act: (x: u8) => u8; }
+--- `act` is `(x: u8) => u8`, but a field of a `struct` can only be a number, `boolean` or another `struct`: for anything else, use an `interface`
+=== T0302 campo de struct que é own
+struct A { bytes: §own u8[]; }
+--- found `own`, but a field cannot be `own` or `ref`
+=== T0302 campo de struct que pode ser null
+struct A { §x: u32 | null; }
+--- `x` is `u32 | null`, but a field of a `struct` cannot be `null`: use another value to say that there is none, or an `interface`
+=== T0302 campo de struct que é outro ou null
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+struct A { §x: Point | null; }
+--- `x` is `Point | null`, but a field of a `struct` cannot be `null`: use another value to say that there is none, or an `interface`
+=== T0302 campo opcional de struct
+struct A { x§?: u32; }
+--- a field of a `struct` cannot be optional, because it cannot be `null`
+=== T0302 struct sem campos
+struct §A { }
+--- `A` has no fields, and a `struct` needs at least one
+=== T0102 struct com parâmetro de tipo
+struct A§<T> { x: T; }
+--- found `<`, expected `{`, because a `struct` has no type parameters
+=== T0302 struct grande demais
+struct A { a: f64; b: f64; c: f64; d: f64; e: f64; f: f64; g: f64; h: f64; }
+struct B { a: A; b: A; c: A; d: A; e: A; f: A; g: A; h: A; }
+struct C { a: B; b: B; c: B; d: B; e: B; f: B; g: B; h: B; }
+struct D { a: C; b: C; c: C; d: C; e: C; f: C; g: C; h: C; }
+struct §E { a: D; b: D; c: u8; }
+--- `E` takes 65544 bytes, and a `struct` can take at most 65536: keep the largest part in an array
+=== T0302 comparar dois struct
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+function f(a: Body, b: Body): boolean { return a §=== b; }
+--- the operator `===` does not exist for `Body`
+=== T0203 mudar a cópia de um elemento, com correção
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+export function main(): void uses io.out { const bodies: Body[] = []; const i: usize = 0; const dx: f64 = 1; const body = bodies[i]; §body.x += dx; }
+--- `body` is a copy: write `bodies[i].x += dx`
+--- 3:116 `body` is declared here
+=== T0203 mudar a cópia, mais fundo, com correção
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+export function main(): void uses io.out { const bodies: Body[] = []; const i: usize = 0; const dx: f64 = 1; const body = bodies[i]; §body.pos.x = 1; }
+--- `body` is a copy: write `bodies[i].pos.x = 1`
+--- 3:116 `body` is declared here
+=== T0203 mudar a cópia de um for...of
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+export function main(): void uses io.out { const bodies: Body[] = []; const i: usize = 0; const dx: f64 = 1; for (const body of bodies) { §body.x = 0; } }
+--- `body` is a copy of each element: write `for (const [i, body] of bodies.entries())` and `bodies[i].x = 0`
+--- 3:121 `body` is declared here
+=== T0203 mudar um parâmetro
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+function stop(body: Body): void { §body.speed = 0; }
+--- `body` is a parameter, which has a copy: to work on it, write `let changed = body;`, and return it if the caller needs it
+--- 3:15 `body` is declared here
+=== T0203 mudar um const que não veio de um lugar
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+export function main(): void uses io.out { const p: Point = { x: 1, y: 2 }; §p.x = 5; }
+--- `p` is `const`, and has a copy: to work on it, declare it with `let`
+--- 3:50 `p` is declared here
+=== T0203 mudar o resultado de uma chamada
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+function at(i: u32): Point { return { x: f64(i), y: 2 }; }
+export function main(): void uses io.out { §at(1).x = 1; }
+--- this is a copy of a `Point`, and changing it would change nothing else: keep it in a variable with `let`, change it there, and store it where it is needed
+=== T0203 mudar o que pop devolve
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+export function main(): void uses io.out { const points: Point[] = []; §points.pop()!.x = 1; }
+--- `!` gives a copy of this `Point`, and changing it would change nothing else: keep it in a `const`, as in `const old = a.b!;`, and store a new value, as in `a.b = { ...old, x: 5 };`
+=== T0203 mudar um elemento com !
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+export function main(): void uses io.out { const points: (Point | null)[] = [null]; §points[0]!.x = 5; }
+--- `!` gives a copy of this `Point`, and changing it would change nothing else: keep it in a `const`, as in `const old = a.b!;`, and store a new value, as in `a.b = { ...old, x: 5 };`
+=== T0203 mudar um campo com !
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+interface Box { at: Point | null; }
+export function main(): void uses io.out { const box: Box = { at: null }; §box.at!.x = 5; }
+--- `!` gives a copy of this `Point`, and changing it would change nothing else: keep it in a `const`, as in `const old = a.b!;`, and store a new value, as in `a.b = { ...old, x: 5 };`
+=== T0203 mudar um struct dentro de um vetor readonly
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+function f(ro: readonly Body[]): void { §ro[0].x = 5; }
+--- `ro` is `readonly Body[]`, so it can only be read
+--- 3:12 `ro` is declared here
+=== T0203 campo readonly protege o que está dentro
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+struct Ship { readonly pos: Point; }
+export function main(): void uses io.out { let s: Ship = { pos: { x: 0, y: 0 } }; s.§pos.x = 5; }
+--- `pos` is a `readonly` field, which protects everything stored inside of it
+--- 3:24 `pos` is declared here
+=== T0203 trocar um campo readonly de um struct
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+struct Ship { readonly pos: Point; }
+export function main(): void uses io.out { let s: Ship = { pos: { x: 0, y: 0 } }; s.§pos = { x: 1, y: 1 }; }
+--- `pos` is a `readonly` field, so it cannot be assigned
+--- 3:24 `pos` is declared here
+=== T0302 ... que não muda nada
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+function f(p: Point): Point { return §{ ...p }; }
+--- this only copies `Point`, which `=` already does: write the value alone, without `{ ...` and `}`
+=== T0319 struct como chave de Map
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+export function main(): void uses io.out { const m = new Map<§Point, u32>(); }
+--- `Point` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0314 struct em uma união
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+type U = §Point | Body;
+--- `Point` cannot be a case of a union: only interfaces and objects written here can
+=== T0319 struct em JSON
+import { parseJson } from "std/json";
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+export function main(): void uses io.out { try { const p = try parseJson<§Point>("{}"); print(p.x); } catch (e) { switch (e.kind) { case "InvalidJson": break; } } }
+--- `Point` does not meet the limit `Json`: it has no form in JSON
+=== T0319 interface com struct em JSON
+import { stringifyJson } from "std/json";
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+interface I { p: Point; }
+function f(i: I): string { return §stringifyJson(i); }
+--- `I` does not meet the limit `Json`: `p` has no form in JSON
+=== T0319 struct em um limite com campos
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+function id<T extends { x: f64 }>(x: T): f64 { return x.x; }
+function f(p: Point): f64 { return §id(p); }
+--- `Point` is a `struct`, which has no limit with fields: write a function for this type, or use an `interface`
+=== T0302 struct em print
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+function f(p: Point): void uses io.out { print(§p); }
+--- found `Point`, expected a number, `boolean` or `string`
+=== T0311 indexOf em vetor de struct
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+function f(a: Point[], p: Point): boolean { return a.§indexOf(p) === null; }
+--- `Point[]` has no method `indexOf`
+=== T0302 vetor own de struct
+struct Point { x: f64; y: f64; }
+struct Body { x: f64; speed: f64; pos: Point; }
+function f(a: own §Point[]): void { free(a); }
+--- `Point` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can

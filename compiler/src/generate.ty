@@ -1429,8 +1429,12 @@ function onlyAssignment(m: Compiler, n: Node | null): Node | null {
     only = only.first;
   }
   if (
-    only === null || only.next !== null || only.kind !== S_ASSIGN || only.op !== NONE
-    || only.first!.kind !== E_NAME || isManagedPlace(m, only.first!)
+    only === null
+    || only.next !== null
+    || only.kind !== S_ASSIGN
+    || only.op !== NONE
+    || only.first!.kind !== E_NAME
+    || isManagedPlace(m, only.first!)
   ) {
     return null;
   }
@@ -1812,7 +1816,10 @@ export function isOperand(m: Compiler, n: Node): boolean {
     return inRegister(m, n.first!) && (kind === E_LENGTH || placesOf(n) === null);
   }
   if (kind === E_INDEX) {
-    return isWide(n.type) && !isWhole(n.type) && inRegister(m, n.second!) && inRegister(m, n.first!);
+    return isWide(n.type)
+      && !isWhole(n.type)
+      && inRegister(m, n.second!)
+      && inRegister(m, n.first!);
   }
   return isSimple(m, n);
 }
@@ -2028,7 +2035,13 @@ export function generateExpression(ref m: Compiler, c: ref u8[], ref n: Node): v
     const swaps: boolean =
       type !== TY_F64
       && (operator === OP_ADD || operator === OP_MUL || (operator >= OP_AND && operator <= OP_XOR));
-    if (type === TY_F64 && operator <= OP_DIV && !isOperand(m, b) && !isSimple(m, a!) && canWait(m, type, b)) {
+    if (
+      type === TY_F64
+      && operator <= OP_DIV
+      && !isOperand(m, b)
+      && !isSimple(m, a!)
+      && canWait(m, type, b)
+    ) {
       const first = a!;
       try generateExpression(ref m, ref c, ref first);
       wait(ref m, ref c, type);
@@ -2241,7 +2254,11 @@ function choosesPlainly(condition: Node, yes: Node, no: Node): boolean {
     return false;
   }
   const a = condition.first!;
-  return a.type < TY_F64 && isPlain(a) && isPlain(condition.second!) && isHarmless(yes) && isHarmless(no);
+  return a.type < TY_F64
+    && isPlain(a)
+    && isPlain(condition.second!)
+    && isHarmless(yes)
+    && isHarmless(no);
 }
 
 // Rax = condition ? yes : no. The condition comes last, and is the only one that can stop.

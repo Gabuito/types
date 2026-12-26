@@ -1027,7 +1027,12 @@ export function joinedFunction(ref m: Compiler, f: Func): Func throws Limit {
 // Puts captured variables and boxes in place, and marks the uses of texts that grow, in every function that will have code.
 export function settleProgram(ref m: Compiler): void throws Limit {
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    if (!f.isRaw && !f.isAbstract && f.body !== null && (f.parent !== null || f.nest !== null || f.grows)) {
+    if (
+      !f.isRaw
+      && !f.isAbstract
+      && f.body !== null
+      && (f.parent !== null || f.nest !== null || f.grows)
+    ) {
       m.func = f;
       const body = f.body;
       try settle(ref m, ref body);

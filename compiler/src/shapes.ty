@@ -323,7 +323,7 @@ export interface Symbol {
   broken: boolean; // an error hides what it is, so nothing is told about its uses
   origin: Node | null; // the value of its declaration, or the array of which it has the elements
   isElement: boolean;
-  far: boolean; // parameter of a struct: it holds the address of the value
+  far: boolean; // of a struct: it holds the address of the value, as a parameter does
   home: u64; // the same: where the value that was assigned to it is, or 0
 }
 

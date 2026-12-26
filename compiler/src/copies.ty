@@ -56,7 +56,9 @@ export function changePlace(ref m: Compiler, ref place: Node): Node | null throw
   }
   if (root.kind === E_NAME) {
     const symbol = symbolOf(root)!;
-    if (symbol.kind !== SY_LOCAL || symbol.constant !== 0 || (symbol.token !== 0 && !symbol.marked)) {
+    if (
+      symbol.kind !== SY_LOCAL || symbol.constant !== 0 || (symbol.token !== 0 && !symbol.marked)
+    ) {
       try refuseCopy(ref m, root, symbol);
     }
   }
@@ -141,7 +143,10 @@ function refuseCopy(ref m: Compiler, n: Node, symbol: Symbol): void throws Rejec
   m.arguments[3] = m.tokens[here + 1].pos;
   m.arguments[4] = m.tokens[end].pos + m.tokens[end].len - m.tokens[here + 1].pos;
   if (symbol.isElement) {
-    addText(ref m, "%1n is a copy of each element: write `for (const [i, %1m] of %2w.entries())` and `%2w[i]%4w`");
+    addText(
+      ref m,
+      "%1n is a copy of each element: write `for (const [i, %1m] of %2w.entries())` and `%2w[i]%4w`",
+    );
   } else {
     mend(ref m, [written(first, last)], 0);
     m.repairAt = n.at;

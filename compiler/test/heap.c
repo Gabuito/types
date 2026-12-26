@@ -110,7 +110,7 @@ static void work(int id, u64 stackEnd) {
   if (!heap) fail("sem memória para a área");
   heap[HP_STRESS] = heap[HP_CAREFUL] = 1; // coleta a cada alocação
   u64 seed = 88172645463325252u + id * 1000003;
-  Array *volatile slots = (Array *)enter(NEW_ARRAY, SLOTS, 3, 3);
+  Array *volatile slots = (Array *)enter(NEW_ARRAY, SLOTS, 8, 3);
   for (int i = 0; i < SLOTS; i++) slots->storage[i + 2] = 0;
   slots->length = SLOTS;
 #ifdef LIBRARY

@@ -1,0 +1,235 @@
+# Types-4. O formato é o de programs.txt.
+=== struct: = copia, e só o lugar muda
+struct Point { x: f64; y: f64; }
+export function main(): void uses io.out {
+  let p: Point = { x: 1, y: 2 };
+  const q = p;
+  p.x = 5;
+  p.y += 10;
+  print(`${p.x} ${p.y} ${q.x} ${q.y}`);
+  p = { x: p.y, y: p.x };
+  print(`${p.x} ${p.y}`);
+  const list: Point[] = [p, q];
+  list.push(p);
+  p.x = 1;
+  list[0].y = 9;
+  print(`${list[0].x} ${list[0].y} ${list[1].x} ${list[2].x} ${list[2].y}`);
+  list[1] = { ...list[1], x: list[1].y };
+  print(`${list[1].x} ${list[1].y}`);
+  const { x, y } = list[0];
+  print(x + y);
+}
+--- 0
+5 12 1 2
+12 5
+12 9 1 12 5
+2 2
+21
+=== struct: o que muda quando uma interface vira struct (types-4.md, seção 2)
+struct S { x: u32; }
+interface I { x: u32; }
+interface Rows { s: S[]; i: I[]; }
+function nextS(ref r: Rows): u32 { r.s[0] = { x: 70 }; return 5; }
+function nextI(ref r: Rows): u32 { r.i[0] = { x: 70 }; return 5; }
+export function main(): void uses io.out {
+  const bs: S = { x: 0 };
+  let as = bs; as.x = 1;
+  const bi: I = { x: 0 };
+  let ai = bi; ai.x = 1;
+  print(`${bs.x} ${bi.x}`);
+  let cs: S = { x: 0 };
+  const ds = cs; cs.x = 1;
+  let ci: I = { x: 0 };
+  const di = ci; ci.x = 1;
+  print(`${ds.x} ${di.x}`);
+  const ls: S[] = []; ls.push(cs); cs.x = 2;
+  const li: I[] = []; li.push(ci); ci.x = 2;
+  print(`${ls[0].x} ${li[0].x}`);
+  const r: Rows = { s: [{ x: 0 }], i: [{ x: 0 }] };
+  const old = r.i[0];
+  r.s[0].x = nextS(ref r);
+  r.i[0].x = nextI(ref r);
+  print(`${r.s[0].x} ${r.i[0].x} ${old.x}`);
+}
+--- 0
+0 1
+0 1
+1 2
+5 70 5
+=== struct: um lugar em vetor que cresce é achado por último
+struct Pair { a: u32; b: u32; }
+interface World { rows: Pair[]; }
+function grow(ref w: World): u32 {
+  for (let i: u32 = 0; i < 100; i++) { w.rows.push({ a: i, b: i }); }
+  w.rows[0].b = 40;
+  return 9;
+}
+function first(p: Pair, n: u32): u32 { return p.b * 1000 + n; }
+export function main(): void uses io.out {
+  const w: World = { rows: [{ a: 1, b: 2 }] };
+  print(first(w.rows[0], grow(ref w)));
+  w.rows[0].a = grow(ref w);
+  print(`${w.rows[0].a} ${w.rows[0].b} ${w.rows.length}`);
+  w.rows[0].b = 5;
+  w.rows[0].b += grow(ref w);
+  print(`${w.rows[0].b} ${w.rows.length}`);
+  w.rows = [{ a: 3, b: 4 }, ...w.rows.slice(0, 1)];
+  print(`${w.rows[1].a} ${w.rows[1].b}`);
+}
+--- 0
+2009
+9 40 201
+14 301
+9 14
+=== struct: um lugar que não existe mais é um defeito, e nada foi gravado
+struct Pair { a: u32; b: u32; }
+interface World { rows: Pair[]; }
+function shrink(ref w: World): u32 uses io.out { w.rows.pop(); print("popped"); return 9; }
+export function main(): void uses io.out {
+  const w: World = { rows: [{ a: 1, b: 2 }] };
+  w.rows§[0].b = shrink(ref w);
+}
+--- D0001
+popped
+=== struct: dentro de struct, de objetos, de erros e de Map, e com null
+struct Point { x: f64; y: u8; }
+struct Body { small: boolean; at: Point; mass: u16; }
+interface Ship { name: string; body: Body; from: Point | null; to?: Point; }
+class Lost extends Error { readonly at: Point; readonly last: Point | null; }
+function show(p: Point | null): string { return p === null ? "null" : `${p.x},${p.y}`; }
+function lose(body: Body): Body throws Lost {
+  if (body.mass > 5) { throw new Lost({ at: body.at, last: null }); }
+  return { ...body, mass: body.mass + 3 };
+}
+export function main(): void uses io.out {
+  const ship: Ship = { name: "a", body: { small: true, at: { x: 1.5, y: 200 }, mass: 4 }, from: null };
+  ship.body.at.y += 5;
+  ship.from = ship.body.at;
+  ship.body.at.x = -1;
+  print(`${show(ship.body.at)} ${show(ship.from)} ${show(ship.to ?? null)} ${ship.to?.x ?? 7} ${ship.from!.y}`);
+  ship.to = { x: 3, y: 4 };
+  print(`${ship.to?.x ?? 7} ${ship.body.small} ${ship.body.mass}`);
+  let body = ship.body;
+  for (let i: u32 = 0; i < 2; i++) {
+    try {
+      body = { ...try lose(body), small: false };
+      print(`${body.mass} ${body.small}`);
+    } catch (e) {
+      switch (e.kind) { case "Lost": print(`${show(e.at)} ${show(e.last)}`); break; }
+    }
+  }
+  const places = new Map<string, Body>();
+  places.set("one", body);
+  body.at.x = 100;
+  print(`${places.get("one")!.at.x} ${places.get("two") === null}`);
+  for (const [name, value] of places) { print(`${name} ${show(value.at)}`); }
+  let last = places.get("one");
+  if (last !== null) { last.at.x = 8; print(`${last.at.x} ${places.get("one")!.at.x}`); }
+}
+--- 0
+-1,205 1.5,205 null 7 205
+3 true 4
+7 false
+-1,205 null
+-1 true
+one -1,205
+8 -1
+=== struct: os métodos de um vetor
+struct Rgb { r: u8; g: u8; b: u8; }
+function show(c: Rgb): string { return `${c.r}.${c.g}.${c.b}`; }
+function all(list: Rgb[]): string { return list.map(show).join(" "); }
+export function main(): void uses io.out {
+  const list: Rgb[] = [];
+  for (let i: u8 = 0; i < 6; i++) { list.push({ r: i, g: i * 2, b: 255 - i }); }
+  print(all(list));
+  print(all(list.slice(1, 3)));
+  print(all([...list.slice(4), { r: 1, g: 1, b: 1 }]));
+  print(all(list.filter((c) => c.r % 2 === 1)));
+  print(`${show(list.pop()!)} ${show(list.shift()!)} ${list.length}`);
+  print(all(list.splice(1, 2)));
+  list.reverse();
+  print(all(list));
+  list.sort((a, b) => compare(a.r, b.r));
+  print(all(list));
+  print(all(list.fill({ r: 9, g: 8, b: 7 })));
+  const many = new Array<Rgb>(3).fill(list[0]);
+  many[1].g = 0;
+  print(all(many));
+  print(`${many.findIndex((c) => c.g === 0) ?? 99} ${many.reduce((sum: u32, c) => sum + u32(c.g), 0)} ${many.some((c) => c.b === 1)}`);
+  many.splice(0, 3);
+  print(many.pop() === null);
+}
+--- 0
+0.0.255 1.2.254 2.4.253 3.6.252 4.8.251 5.10.250
+1.2.254 2.4.253
+4.8.251 5.10.250 1.1.1
+1.2.254 3.6.252 5.10.250
+5.10.250 0.0.255 4
+2.4.253 3.6.252
+4.8.251 1.2.254
+1.2.254 4.8.251
+9.8.7 9.8.7
+9.8.7 9.0.7 9.8.7
+1 16 false
+true
+=== struct: como parâmetro, resultado, função guardada, recursão e genérico
+struct Big { a: f64; b: f64; c: f64; d: i32; e: boolean; }
+interface Holder { act: (b: Big, n: f64) => Big; }
+function same<T>(x: T): T { return x; }
+function last<T>(list: T[]): T | null { return list.length === 0 ? null : list[list.length - 1]; }
+function turn(b: Big, n: u32): Big {
+  if (n === 0) { return b; }
+  return turn({ a: b.b, b: b.c, c: b.a, d: b.d - 1, e: !b.e }, n - 1);
+}
+function change(b: Big): f64 { b = { ...b, a: b.b, b: b.a }; b = { ...b, c: 0 }; return b.a * 100 + b.b * 10 + b.c; }
+function text(b: Big): string { return `${b.a} ${b.b} ${b.c} ${b.d} ${b.e}`; }
+function adder(b: Big): (n: f64) => f64 { return (n) => b.a + n; }
+export function main(): void uses io.out {
+  let b: Big = { a: 1, b: 2, c: 3, d: -4, e: true };
+  print(text(turn(b, 4)));
+  print(`${change(b)} ${text(b)}`);
+  const holder: Holder = { act: (x, n) => ({ ...x, c: n, a: b.b }) };
+  print(text(holder.act(holder.act(b, 7), 8)));
+  print(text(same(same(b))));
+  print(`${last([b, turn(b, 1)])!.a} ${last<Big>([]) === null}`);
+  const add = adder(b);
+  const count = (): void => { b.a += 1; };
+  count(); count();
+  print(`${add(0.5)} ${b.a}`);
+  const c = b.a > 2 ? turn(b, 1) : b;
+  print(text(c));
+}
+--- 0
+2 3 1 -8 true
+210 1 2 3 -4 true
+2 2 8 -4 true
+1 2 3 -4 true
+2 true
+1.5 3
+2 3 3 -5 false
+=== struct: bytes que o tipo tem de verdade
+struct Small { a: i8; b: u16; c: i32; d: i64; e: usize; f: u32; }
+export function main(): void uses io.out {
+  const list: Small[] = [{ a: -128, b: 65535, c: -2147483648, d: -5, e: 18446744073709551615, f: 4294967295 }];
+  list.push({ ...list[0], a: 127, c: 2147483647 });
+  for (const s of list) { print(`${s.a} ${s.b} ${s.c} ${s.d} ${s.e} ${s.f}`); }
+  list[0].a += 127;
+  list[0].c ^= -1;
+  print(`${list[0].a} ${list[0].c}`);
+  list[1].a §+= 1;
+}
+--- D0002
+-128 65535 -2147483648 -5 18446744073709551615 4294967295
+127 65535 2147483647 -5 18446744073709551615 4294967295
+-1 2147483647
+=== struct é um nome comum fora do começo de uma declaração
+interface Kept { struct: u32; }
+function struct(struct: u32): u32 { return struct + 1; }
+export function main(): void uses io.out {
+  const kept: Kept = { struct: struct(4) };
+  let sum: u32 = 0;
+  for (const struct of [kept.struct, 2]) { sum += struct; }
+  print(sum);
+}
+--- 0
+7

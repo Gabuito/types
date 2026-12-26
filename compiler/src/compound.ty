@@ -203,8 +203,8 @@ export function interfaceType(ref m: Compiler): u64 throws Limit {
   const name: u64 = m.tokens[m.token].value;
   const entry = m.names[name];
   if (entry.type === 0) {
-    const isValue: boolean = m.tokens[m.token - 1].value === W_STRUCT
-      && m.tokens[m.token - 1].kind === KW_INTERFACE;
+    const isValue: boolean =
+      m.tokens[m.token - 1].value === W_STRUCT && m.tokens[m.token - 1].kind === KW_INTERFACE;
     const type: u64 = try newType(ref m, isValue ? TR_STRUCT : TR_INTERFACE);
     const record = typeRecord(m, type);
     record.name = name;
@@ -1073,6 +1073,17 @@ export function rejectLimit(ref m: Compiler, entry: LimitCheck): void throws Rej
   const record = entry.parameter!;
   const at: u64 = entry.at;
   const limited: u64 = record.limit;
+  if (isStruct(type) && limited === LIMITED_FIELDS) {
+    try reject(
+      ref m,
+      319,
+      at,
+      "%1t is a `struct`, which has no limit with fields: write a function for this type, or use an `interface`",
+      type,
+      0,
+      0,
+    );
+  }
   if (isNullable(type) || limitOf(m, type) === LIMITED_NULLABLE) {
     try reject(
       ref m,

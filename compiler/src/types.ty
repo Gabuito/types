@@ -637,7 +637,12 @@ export function parseMembers(ref m: Compiler, type: u64): void throws Rejected |
     }
     const optional: boolean = peek(m) === P_QUESTION;
     if (optional && record.kind === TR_STRUCT) {
-      try rejectToken(ref m, 302, "a field of a `struct` cannot be optional, because it cannot be `null`", 0);
+      try rejectToken(
+        ref m,
+        302,
+        "a field of a `struct` cannot be optional, because it cannot be `null`",
+        0,
+      );
     }
     if (optional && !isError) {
       advance(ref m);

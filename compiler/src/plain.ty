@@ -1,20 +1,37 @@
+import { rootOf } from "./copies.ty";
 import {
   E_BINARY,
   E_BOOLEAN,
   E_CALL,
   E_FIELD,
+  E_FILLED,
   E_INDEX,
   E_INT,
   E_LENGTH,
+  E_LET,
+  E_MATH,
+  E_METHOD,
   E_NAME,
+  E_NARROW,
+  E_SPELL,
+  E_TRY,
   OP_AND,
   OP_EQ,
   OP_MOD,
   OP_SHL,
   OP_SHR,
   OP_XOR,
+  S_ASSIGN,
+  S_CASE,
+  S_FIELD,
+  S_GROUP,
+  S_LABEL,
+  S_RETURN,
+  S_SWITCH,
   TY_BOOLEAN,
   TY_F64,
+  W_FREE,
+  W_MAIN,
   W_STRING,
 } from "./defs.ty";
 import { sizeShift } from "./generate.ty";
@@ -46,8 +63,11 @@ function isPlainTo(n: Node, depth: u64): boolean {
   }
   const rest: u64 = depth - 1;
   if (kind === E_BINARY) {
-    return n.flag === 0 && n.op < OP_EQ && (n.type !== TY_F64 || n.op !== OP_MOD)
-      && isPlainTo(n.first!, rest) && isPlainTo(n.second!, rest);
+    return n.flag === 0
+      && n.op < OP_EQ
+      && (n.type !== TY_F64 || n.op !== OP_MOD)
+      && isPlainTo(n.first!, rest)
+      && isPlainTo(n.second!, rest);
   }
   if (kind === E_INDEX) {
     return isPlainTo(n.first!, rest) && isPlainTo(n.second!, rest);
@@ -63,6 +83,45 @@ function isPlainTo(n: Node, depth: u64): boolean {
     return isScalar(n.value) && isScalar(argument.type) && isPlainTo(argument, rest);
   }
   return false;
+}
+
+// Nothing in the statement, or in those after it, changes what an array or object has, or takes them
+// anywhere: the elements stay where they are.
+export function isQuiet(n: Node): boolean {
+  for (let one: Node | null = n; one !== null; one = one.next) {
+    const kind: u64 = one.kind;
+    if (kind === S_ASSIGN ? rootOf(one.first!).kind !== E_NAME : !isQuietKind(kind)) {
+      return false;
+    }
+    if (kind === E_CALL && (one.value === W_FREE || one.value >= W_MAIN)) {
+      return false;
+    }
+    if (
+      !isQuietPart(one.first)
+      || !isQuietPart(one.second)
+      || !isQuietPart(one.third)
+      || !isQuietPart(one.body)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isQuietPart(n: Node | null): boolean {
+  return n === null || isQuiet(n);
+}
+
+function isQuietKind(kind: u64): boolean {
+  return kind <= S_RETURN && kind !== E_TRY
+    || kind >= E_FIELD && kind <= E_NARROW && kind !== E_METHOD && kind !== E_FILLED
+    || kind >= E_MATH && kind <= S_FIELD
+    || kind === S_CASE
+    || kind === S_LABEL
+    || kind === S_SWITCH
+    || kind === S_GROUP
+    || kind === E_SPELL
+    || kind === E_LET;
 }
 
 // An integer or boolean that costs little, never stops the program and does not read what the
@@ -86,7 +145,11 @@ function operations(n: Node): u64 {
     const left: u64 = operations(n.first!);
     return left > SMALL ? left : 1 + left + operations(b);
   }
-  if ((operator === OP_SHL || operator === OP_SHR) && b.kind === E_INT && b.value < 8 << sizeShift(n.type)) {
+  if (
+    (operator === OP_SHL || operator === OP_SHR)
+    && b.kind === E_INT
+    && b.value < 8 << sizeShift(n.type)
+  ) {
     return 1 + operations(n.first!);
   }
   return SMALL + 1;

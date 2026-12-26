@@ -1,0 +1,39 @@
+{
+  "commit": "30c10af196cb6a76367a24c9ca3964f0f3834618",
+  "tree": "f98109ea6246e5ee2333f0e43db904ae83507d17",
+  "date": "2026-12-26T20:22:45.500Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "2 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "56 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 3195146: 0-errors-3195146: FALHOU 3195146-1816: falta /tmp/types-errors-i1Ha3r/case-1.ty:2:3: T0701 invalid_raw: found `raw`, expected an instruction or a label\nobtido /tmp/types-errors-i1Ha3r/case-1.ty:3:3: T0701 invalid_raw: found `:` in a new line, expected it in the line of what comes before it\n\n4000 programas, 1 falhas (7 programas certos que o antigo recusa ficaram de fora): {\"iguais\":3130,\"aceitos\":282,\"com mais de um erro\":771,\"pares\":875,\"não suportados\":0,\"quedas do antigo\":7,\"nomes trocados\":825,\"palavras que agora são nomes\":23,\"escondidos por outro erro\":55,\"f<T>(x) com um f que não existe\":3,\"own ou ref antes de outro nome\":0,\"var, um nome antes\":91,\"--fix de tudo\":250,\"--fix de uma parte\":256,\"--fix sem efeito\":3210,\"correções que --fix não aceita\":3}, {\"T0101\":33,\"T0102\":2332,\"T0201\":273,\"T0202\":41,\"T0203\":134,\"T0301\":7,\"T0302\":495,\"T0303\":21,\"T0304\":33,\"T0305\":44,\"T0306\":11,\"T0307\":74,\"T0308\":2,\"T0310\":37,\"T0311\":84,\"T0312\":11,\"T0313\":3,\"T0314\":9,\"T0315\":7,\"T0316\":4,\"T0317\":9,\""
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

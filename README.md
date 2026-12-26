@@ -81,7 +81,7 @@ Without a file, `check`, `run`, `build`, `test` and the others use the project o
 
 ## What exists and what is missing
 
-| Works in 0.3.0 | Still a [plan](docs/plano.md) *(in Portuguese)* |
+| Works in 0.3.0 | Still a [plan](docs/plano.md) |
 | --- | --- |
 | Strong types, with no automatic conversion and no `any` | `unknown` at the border of the program, and `any` only when it runs live |
 | Errors and effects that are declared and checked | Proofs that the code follows a contract |
@@ -109,10 +109,10 @@ In 21 comparison programs, on Linux, 0.3.0 took on average 0.47 times the time o
 | Learn | [Getting started with Types](docs/getting-started.md) and the [manual](compiler/guide.md) |
 | See a whole project | [An MCP server](examples/mcp-notes/README.md) that lets an agent read the notes of a folder |
 | Move from one version to another | The notes of [0.3.0](docs/versoes/0.3.0.md), [0.2.1](docs/versoes/0.2.1.md), [0.2.0](docs/versoes/0.2.0.md) and [0.1.0](docs/versoes/0.1.0.md) *(in Portuguese)* |
-| Check an exact rule | [Types-0](docs/types-0.md), [Types-1](docs/types-1.md), [Types-2](docs/types-2.md) and [Types-3](docs/types-3.md) *(in Portuguese)*: each one adds to the one before, and the four together are the language of today |
-| See where the language is going | The [specification](docs/especificacao.md) of the whole language and the [plan](docs/plano.md) in stages *(in Portuguese)* |
+| Check an exact rule | [Types-0](docs/types-0.md), [Types-1](docs/types-1.md), [Types-2](docs/types-2.md) and [Types-3](docs/types-3.md): each one adds to the one before, and the four together are the language of today |
+| See where the language is going | The [specification](docs/especificacao.md) of the whole language and the [plan](docs/plano.md) in stages |
 | Know how it will be judged | The [test with agents](docs/teste-de-agentes.md) against TypeScript, Rust and C, and the [milestone of the HTTP server](docs/marco-http.md), with the [measurements so far](http/README.md) *(in Portuguese)* |
-| Work on the compiler | [How it is built and tested](compiler/README.md), and the [contract](docs/contrato.md) of folders, validation and versions *(in Portuguese)* |
+| Work on the compiler | [How it is built and tested](compiler/README.md) *(in Portuguese)*, and the [contract](docs/contrato.md) of folders, validation and versions |
 
 The compiler is written in Types and compiles itself. To build it from the source, with the same bytes, see [how it is built](compiler/README.md#como-é-construído) *(in Portuguese)*.
 

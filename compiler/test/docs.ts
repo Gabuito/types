@@ -1,5 +1,5 @@
 // Compila os exemplos em ts de docs/types-2.md e docs/types-3.md, tirados do próprio documento, com o que
-// cada um precisa em volta, e confere a saída. Um exemplo novo sem entrada aqui é uma falha.
+// cada um precisa em volta, e confere a saída. De docs/types-4.md, os da seção 14, a da 0.4.0. Um exemplo novo sem entrada aqui é uma falha.
 // O projeto da seção 1 de types-3.md é montado em uma pasta, conferido, testado e executado sem rede. As
 // declarações de std que ele mostra são comparadas com as que `types guide` tira do código de cada módulo.
 // Uso: node compiler/test/docs.ts [--wine]
@@ -11,7 +11,7 @@ import { compiler, root, wine, workFolder } from "./system.ts";
 const main = (body: string) => `export function main(): void uses io.out {\n${body}\n}\n`;
 const text = readFileSync(join(root, "docs/types-2.md"), "utf8").replaceAll("\r\n", "\n");
 const parts = text.split(/^```ts\n/m).slice(1).map((part) => part.slice(0, part.indexOf("\n```") + 1));
-const written = text.match(/^A saída é:\n\n```\n([^]*?)^```$/m)![1]!; // a da seção 1
+const written = text.match(/^The output is:\n\n```\n([^]*?)^```$/m)![1]!; // a da seção 1
 const examples: Record<string, { around: (code: string) => string; output: string }> = {
   "type Expr =": { around: (code) => code, output: written },
   "interface Pair<A, B> {": {
@@ -76,8 +76,8 @@ export function main(): void uses io.out, fs.read, fs.write {
   },
   "function answer(request: Request): Response uses fs.read {": {
     around: (code) => `import { matchPath, Request, Response, simulate, textResponse } from "std/http";
-function showUser(id: string): Response { return textResponse(200, \`pessoa \${id}\`); }
-function sendFile(path: string): Response { return textResponse(200, \`arquivo \${path}\`); }
+function showUser(id: string): Response { return textResponse(200, \`person \${id}\`); }
+function sendFile(path: string): Response { return textResponse(200, \`file \${path}\`); }
 ${code}
 function ask(method: string, path: string): void uses io.out, io.err, fs.read {
   const all = simulate(\`\${method} \${path} HTTP/1.1\\r\\nHost: a\\r\\n\\r\\n\`, {}, answer);
@@ -90,11 +90,11 @@ export function main(): void uses io.out, io.err, fs.read {
   ask("GET", "/files/a/b.txt");
   ask("GET", "/nada");
 }\n`,
-    output: "200 pessoa 7\n405 use GET\n200 arquivo a/b.txt\n404 caminho desconhecido\n",
+    output: "200 person 7\n405 use GET\n200 file a/b.txt\n404 unknown path\n",
   },
 };
 const PROJECT = ['import { parseJson } from "std/json";', 'import { jsonResponse, Request, Response, serve, textResponse } from "std/http";'];
-const IN_TEST = 'test("não sai da pasta", () => {';
+const IN_TEST = 'test("does not leave the folder", () => {';
 
 const folder = workFolder("docs");
 const file = join(folder, "example.ty");
@@ -172,8 +172,8 @@ const answered = await types(["run"], project);
 const answers = answered.stdout.split("\n");
 if (
   answered.exit !== 0 || answers.length !== 7 || answers[0] !== '200 {"customer":"Ana","total":1400}'
-  || answers[1] !== "422 pedido vazio de Ana" || answers[2] !== "422 total grande demais" || !answers[3]!.startsWith("400 $.customer: ")
-  || answers[4] !== "405 use POST" || answers[5] !== "404 caminho desconhecido"
+  || answers[1] !== "422 empty order of Ana" || answers[2] !== "422 total too large" || !answers[3]!.startsWith("400 $.customer: ")
+  || answers[4] !== "405 use POST" || answers[5] !== "404 unknown path"
 ) fail("projeto da seção 1, respostas", told(answered));
 
 // O teste da seção 5, em um projeto com uma pasta `public` ao lado de types.json
@@ -198,6 +198,42 @@ for (const code of code3.filter(isDeclaration)) {
     if (!known.includes(bare(one))) fail(one.split("\n")[0]!, "o módulo de std declara outra coisa");
   }
 }
+
+// A seção 14 de types-4.md
+const fourth = readFileSync(join(root, "docs/types-4.md"), "utf8").replaceAll("\r\n", "\n").split(/^## /m).find((part) => part.startsWith("14. "))!;
+const [reset = "", signature = "", ...notes] = fourth.split(/^```ts\n/m).slice(1).map((part) => part.slice(0, part.indexOf("\n```") + 1));
+count += 2;
+writeFileSync(file, `${reset}export function main(): void {}\n`);
+const wrong = await types(["check", file]);
+const refusedAt = reset.split("\n").findIndex((line) => line.endsWith("// T0203")) + 1;
+if (wrong.exit !== 1 || refusedAt === 0 || !new RegExp(`^[^\\n]*example\\.ty:${refusedAt}:3: T0203 [^\\n]*\\n$`).test(wrong.stderr)) fail("types-4.md, atribuir a um parâmetro ref", told(wrong));
+if (!known.includes(bare(signature))) fail(signature, "std/fs declara outra coisa");
+await programs(notes, {
+  "function readNote(folder: string, name: string, limit: usize): string throws FileFailed | TooLarge uses fs.read {": {
+    around: (code) => `import { FileFailed, makeDirectory, openInside, writeText } from "std/fs";
+class TooLarge extends Error { readonly name: string; }
+${code}
+function show(name: string, limit: usize): void uses io.out, fs.read {
+  try {
+    print(try readNote("notes", name, limit));
+  } catch (e) {
+    switch (e.kind) { case "TooLarge": print(\`\${e.name} is too large\`); break; case "FileFailed": print(\`\${e.path}: \${e.reason}\`); break; }
+  }
+}
+export function main(): void uses io.out, fs.read, fs.write {
+  try {
+    try makeDirectory("notes");
+    try writeText("notes/a.txt", "three");
+  } catch (e) {
+    switch (e.kind) { case "FileFailed": print(e.reason); break; }
+  }
+  show("a.txt", 5);
+  show("a.txt", 4);
+  show("../docs.ty", 5);
+}\n`,
+    output: "three\na.txt is too large\n../docs.ty: outside\n",
+  },
+});
 rmSync(folder, { recursive: true });
 console.log(`${count} exemplos, ${failures} falhas`);
 process.exit(failures === 0 ? 0 : 1);

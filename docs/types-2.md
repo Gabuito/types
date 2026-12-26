@@ -1,13 +1,15 @@
-# Types-2: dados e abstração
+# Types-2: data and abstraction
 
-Types-2 acrescenta ao [Types-1](types-1.md) o que falta para modelar dados e reaproveitar código: uniões, funções como valores, genéricos, `Map`, `Set` e erros com campos. Este documento é normativo e só diz o que muda. O que ele não menciona continua como em Types-1 e [Types-0](types-0.md).
+Types-2 adds to [Types-1](types-1.md) what is missing to model data and reuse code: unions, functions as values, generics, `Map`, `Set` and errors with fields. This document sets the rules and only says what changes. What it does not mention stays as in Types-1 and [Types-0](types-0.md).
 
-- Todo programa Types-1 válido é um programa Types-2 válido, com o mesmo resultado, com duas exceções, que passam a ser recusadas e nunca mudam de sentido em silêncio: [comparações que parecem uma chamada genérica](#comparações-que-parecem-uma-chamada-genérica) e o uso, dentro de um `case` de um `catch (e)`, de [uma variável de fora com o nome `e`](#10-erros-com-campos). Nenhuma palavra nova é reservada.
-- O que não está em nenhum dos três documentos é recusado, nunca aceito com outro significado.
+- Every valid Types-1 program is a valid Types-2 program, with the same result, with two exceptions, which are now refused and never change their meaning silently: [comparisons that look like a generic call](#comparisons-that-look-like-a-generic-call) and the use, inside a `case` of a `catch (e)`, of [an outer variable with the name `e`](#10-errors-with-fields). No new word is reserved.
+- What is in none of the three documents is refused, never accepted with another meaning.
 
-> **A partir da 0.3.0,** algumas formas deste documento saem da linguagem, como `number`, `forEach`, `slice(0)` e `readText` sem `import`. A lista e a forma que fica estão em [Types-3](types-3.md#formas-que-saem), que prevalece.
+> **From 0.3.0 on,** some forms in this document leave the language, such as `number`, `forEach`, `slice(0)` and `readText` without `import`. The list, and the form that stays, are in [Types-3](types-3.md#forms-that-leave), which prevails.
 
-## 1. Exemplo
+A summary in Portuguese is in [resumo-types-2.md](resumo-types-2.md).
+
+## 1. Example
 
 ```ts
 type Expr =
@@ -50,7 +52,7 @@ function show(expr: Expr, names: Map<string, i64>): string {
   } catch (e) {
     switch (e.kind) {
       case "UnknownName":
-        return `sem valor: ${e.name}`;
+        return `no value: ${e.name}`;
       case "Overflow":
       case "DivisionByZero":
         return e.kind;
@@ -74,17 +76,17 @@ export function main(): void uses io.out {
 }
 ```
 
-A saída é:
+The output is:
 
 ```
 42
 DivisionByZero
-sem valor: y
+no value: y
 ```
 
-## 2. Gramática
+## 2. Grammar
 
-Substitui ou acrescenta estas regras. As não listadas são as de Types-1.
+It replaces or adds these rules. Those not listed are those of Types-1.
 
 ```ebnf
 program      = { errorDecl | constDecl | interface | typeDecl | function | rawFunction } ;
@@ -98,7 +100,7 @@ union        = [ "|" ] case "|" case { "|" case } ;
 case         = IDENT [ typeArgs ] | members ;
 
 typeParams   = "<" typeParam { "," typeParam } ">" ;
-typeParam    = IDENT [ "extends" ( IDENT | members ) ] ;      (* IDENT é um limite predefinido *)
+typeParam    = IDENT [ "extends" ( IDENT | members ) ] ;      (* IDENT is a predefined limit *)
 typeArgs     = "<" type { "," type } ">" ;
 function     = [ "export" ] "function" IDENT [ typeParams ] "(" [ params ] ")" ":" returnType
                [ throws ] [ uses ] block ;
@@ -107,11 +109,11 @@ value        = [ "readonly" ] base { "[" "]" } ;
 base         = scalar | "string" | IDENT [ typeArgs ] | functionType | "(" value [ "|" "null" ] ")" ;
 functionType = "(" [ params ] ")" "=>" ( "void" | type ) [ throws ] [ uses ] ;
 
-statement    = (* as de Types-1 *) | throwNew | "throw" IDENT ";" ;
+statement    = (* those of Types-1 *) | throwNew | "throw" IDENT ";" ;
 localDecl    = ( "const" | "let" ) ( IDENT [ ":" type ] | "{" bind { "," bind } [ "," ] "}" ) "=" expr ;
 bind         = IDENT [ ":" IDENT ] ;
 if           = "if" "(" expr ")" body [ "else" body ] ;
-body         = statement ;                       (* não pode ser uma declaração *)
+body         = statement ;                       (* cannot be a declaration *)
 forOf        = "for" "(" "const" ( IDENT | "[" IDENT "," IDENT "]" ) "of" expr ")" block ;
 switch       = "switch" "(" expr ")" "{" { caseGroup } [ "default" ":" { statement } ] "}" ;
 
@@ -120,165 +122,165 @@ lambda       = ( IDENT | "(" [ lambdaParam { "," lambdaParam } ] ")" [ ":" ( "vo
 lambdaParam  = [ "ref" ] IDENT [ ":" type ] ;
 postfix      = primary { "[" expr "]" | "." IDENT | "(" [ args ] ")" | typeArgs "(" [ args ] ")" | "!"
              | "?." ( IDENT | "[" expr "]" ) } ;
-callExpr     = postfix ;                         (* o último sufixo é uma chamada *)
+callExpr     = postfix ;                         (* the last suffix is a call *)
 array        = "[" [ item { "," item } [ "," ] ] "]" ;
 item         = [ "..." ] expr ;
 object       = "{" [ [ "..." expr "," ] field { "," field } [ "," ] | "..." expr [ "," ] ] "}" ;
-primary      = (* as de Types-1 *) | newCollection ;
+primary      = (* those of Types-1 *) | newCollection ;
 newCollection = "new" ( "Map" | "Set" ) [ typeArgs ] "(" [ expr ] ")" ;
 throwNew     = "throw" "new" IDENT "(" [ object ] ")" ";" ;
 ```
 
-- Em um tipo, `>>` conta como dois `>`.
-- `f<A, B>(...)` é uma chamada genérica sempre que o texto entre `<` e `>` forma uma lista de tipos e um `(` vem logo depois, como no TypeScript.
-- `?.` seguido de um dígito é `?` e um número, como no TypeScript.
-- Um tipo de função dentro de `| null`, de um vetor ou de outra função fica entre parênteses: `((x: i32) => i32) | null`.
-- `throws` e `uses` depois de um tipo de função pertencem a ele. Para dar erros à função que o devolve, use parênteses no tipo.
-- `type`, `Map`, `Set` e `compare` não são reservadas. Se o programa declara um desses nomes, vale o dele. `type` só abre uma declaração no nível do arquivo, antes de um nome.
-- Sem chaves, o corpo de um `if` ou `else` é uma única instrução. Uma declaração ali é `T0102`. Um `else` pertence ao `if` mais próximo. Laços continuam exigindo chaves.
-- Em `c ? (a) : b => d`, o `:` é o do `?`, e `b => d` é o literal. `(a) : b => d` só é um literal com retorno escrito, depois de um `?`, se vier outro `:` em seguida, como no TypeScript.
+- In a type, `>>` counts as two `>`.
+- `f<A, B>(...)` is a generic call whenever the text between `<` and `>` forms a list of types and a `(` comes right after, as in TypeScript.
+- `?.` followed by a digit is `?` and a number, as in TypeScript.
+- A function type inside `| null`, an array or another function goes in parentheses: `((x: i32) => i32) | null`.
+- `throws` and `uses` after a function type belong to it. To give errors to the function that returns it, use parentheses in the type.
+- `type`, `Map`, `Set` and `compare` are not reserved. If the program declares one of these names, its own prevails. `type` only opens a declaration at the level of the file, before a name.
+- Without braces, the body of an `if` or `else` is a single statement. A declaration there is `T0102`. An `else` belongs to the nearest `if`. Loops still require braces.
+- In `c ? (a) : b => d`, the `:` is that of the `?`, and `b => d` is the literal. `(a) : b => d` is only a literal with a written result, after a `?`, if another `:` comes next, as in TypeScript.
 
-### Comparações que parecem uma chamada genérica
+### Comparisons that look like a generic call
 
-Em Types-1, `both(a < b, c > (d))` passa duas comparações. Em Types-2, o texto é a chamada genérica `a<b, c>(d)`, como no TypeScript. O mesmo vale para `[a < b, c > (d)]` e `both(a < b, c < d >> (e))`.
+In Types-1, `both(a < b, c > (d))` passes two comparisons. In Types-2, the text is the generic call `a<b, c>(d)`, as in TypeScript. The same goes for `[a < b, c > (d)]` and `both(a < b, c < d >> (e))`.
 
-- O programa é sempre recusado. Para a comparação ser válida em Types-1, o que vem antes do primeiro `<` é um número ou texto, e só uma função genérica pode ser chamada com argumentos de tipo. Nenhum valor é uma função genérica.
-- O erro é `T0302`, na expressão antes do primeiro `<`, e a mensagem diz que ela não é uma função genérica e mostra a comparação entre parênteses. O `fix` põe os parênteses: `both((a < b), c > (d))`.
-- Esse erro vem antes de qualquer outro na mesma expressão, como o de um nome de tipo que não existe.
+- The program is always refused. For the comparison to be valid in Types-1, what comes before the first `<` is a number or a text, and only a generic function can be called with type arguments. No value is a generic function.
+- The error is `T0302`, at the expression before the first `<`, and the message says that it is not a generic function and shows the comparison in parentheses. The `fix` adds the parentheses: `both((a < b), c > (d))`.
+- This error comes before any other in the same expression, such as that of a type name that does not exist.
 
 ## 3. `type`
 
-O que vem depois de `=` decide o que a declaração faz:
+What comes after `=` decides what the declaration does:
 
-| Forma | Efeito |
+| Form | Effect |
 | --- | --- |
-| Um tipo, como `u32` ou `(x: T) => U` | Outro nome para o mesmo tipo |
-| Textos: `"red" \| "blue"` | Um tipo novo, de [literais](#4-literais-como-tipo) |
-| Dois ou mais objetos | Um tipo novo, de [união](#5-uniões) |
+| A type, such as `u32` or `(x: T) => U` | Another name for the same type |
+| Texts: `"red" \| "blue"` | A new type, of [literals](#4-literals-as-a-type) |
+| Two or more objects | A new type, a [union](#5-unions) |
 
-- Os dois tipos novos são identificados pelo nome, como as interfaces.
-- Outro nome não pode se referir a si mesmo, nem por meio de outros: `T0318`. Uma união ou interface pode.
-- Tipos dividem o espaço de nomes de Types-1.
+- The two new types are identified by their name, like interfaces.
+- Another name cannot refer to itself, nor through others: `T0318`. A union or interface can.
+- Types share the space of names of Types-1.
 
-## 4. Literais como tipo
+## 4. Literals as a type
 
-`type Color = "red" | "blue"` é um tipo com esses valores e nenhum outro.
+`type Color = "red" | "blue"` is a type with these values and no other.
 
-- Um texto literal assume o tipo pelo contexto. Um que não é da lista é `T0302`. Um valor repetido na lista é `T0313`.
-- Um `Color` pode ser usado onde se espera `string`, e vale o texto. É a única conversão nova, e não alcança elementos: `Color[]` não serve como `string[]`. Também é aceito em `print`, `write` e `` `${}` ``.
-- `parse<Color>(s)` devolve `Color | null`. É a forma de ir de um `string` a um `Color`.
-- Tem `===` e `!==` com outro `Color` ou com um literal da lista. Comparar com um `string` que não é literal é `T0302`. Não tem `<`.
-- É guardado como um número pequeno, não como texto.
+- A text literal takes the type from its context. One that is not in the list is `T0302`. A value repeated in the list is `T0313`.
+- A `Color` can be used where `string` is expected, and is its text. It is the only new conversion, and does not reach elements: `Color[]` does not serve as `string[]`. It is also accepted in `print`, `write` and `` `${}` ``.
+- `parse<Color>(s)` returns `Color | null`. It is the way to go from a `string` to a `Color`.
+- It has `===` and `!==` with another `Color` or with a literal of the list. Comparing with a `string` that is not a literal is `T0302`. It has no `<`.
+- It is stored as a small number, not as text.
 
-## 5. Uniões
+## 5. Unions
 
-Uma união reúne objetos distinguidos por um campo, chamado **marca**. Cada caso é uma interface ou um objeto descrito ali mesmo.
+A union gathers objects told apart by a field, called the **tag**. Each case is an interface or an object described right there.
 
-- Uma interface pode ser caso de várias uniões.
-- A marca é um campo `readonly` cujo tipo é um texto literal, como `readonly kind: "circle"`. Precisa haver exatamente um campo assim, com o mesmo nome em todos os casos e texto diferente em cada um. Senão, `T0314`.
-- Um campo com texto literal como tipo só é aceito com `readonly`; senão, `T0314`. Seu único valor é aquele texto.
-- Um caso não pode ser `null`, um escalar, um `string` nem outra união: `T0314`. Um tipo `Shape | null` é escrito onde a união é usada.
-- Um valor de uma interface que é caso de `Shape` pode ser usado onde se espera `Shape`. É o mesmo objeto, sem cópia. Não alcança elementos: um `Circle[]` não serve como `Shape[]`.
-- Um objeto literal onde se espera uma união escolhe o caso pela marca, que precisa ser um texto literal. Sem ela, `T0312`. Depois valem as regras de objetos de Types-1 para aquele caso.
-- `===` compara se são o mesmo objeto.
+- An interface can be a case of several unions.
+- The tag is a `readonly` field whose type is a text literal, such as `readonly kind: "circle"`. There must be exactly one such field, with the same name in all the cases and a different text in each. If not, `T0314`.
+- A field with a text literal as its type is only accepted with `readonly`; if not, `T0314`. Its only value is that text.
+- A case cannot be `null`, a scalar, a `string` or another union: `T0314`. A type `Shape | null` is written where the union is used.
+- A value of an interface that is a case of `Shape` can be used where `Shape` is expected. It is the same object, without a copy. It does not reach elements: a `Circle[]` does not serve as `Shape[]`.
+- An object literal where a union is expected chooses the case by the tag, which must be a text literal. Without it, `T0312`. After that, the rules of objects of Types-1 apply for that case.
+- `===` compares if they are the same object.
 
-### Casos possíveis
+### Possible cases
 
-O compilador acompanha quais casos uma variável ainda pode ter. Isso amplia os **fatos** de `null` do Types-1: um fato passa a ser o conjunto de casos possíveis de uma variável local ou parâmetro, e `null` é um deles.
+The compiler follows which cases a variable can still have. This extends the **facts** about `null` of Types-1: a fact becomes the set of possible cases of a local variable or parameter, and `null` is one of them.
 
-1. `x.kind === "a"` verdadeiro deixa só o caso `a`; falso, retira o caso `a`. `!==` é o contrário. Em um tipo de literais, `x === "a"` faz o mesmo com os valores.
-2. As regras 2, 3 e 6 de Types-1 valem sem mudança. Em lugar da 4: declarar `x` com um valor inicial, ou atribuir a `x`, deixa só os casos possíveis daquele valor. Um objeto ou texto literal tem um só caso; uma variável, os que ela tem naquele ponto; um valor de uma interface, o dela; qualquer outra expressão, todos os do seu tipo.
-3. Onde caminhos se juntam, somam-se os casos possíveis de cada um. Isso inclui os dois caminhos de `A && B` falso e de `A || B` verdadeiro.
-4. Em `switch (x.kind)` ou `switch (x)`, cada grupo deixa só os casos dele.
-5. Restando um só caso, `x` tem o tipo daquele caso, e pode ser usado como a interface dele.
+1. `x.kind === "a"` true leaves only the case `a`; false, removes the case `a`. `!==` is the opposite. In a type of literals, `x === "a"` does the same with the values.
+2. Rules 2, 3 and 6 of Types-1 apply without change. Instead of 4: declaring `x` with an initial value, or assigning to `x`, leaves only the possible cases of that value. An object or text literal has a single case; a variable, those that it has at that point; a value of an interface, its own; any other expression, all those of its type.
+3. Where paths join, the possible cases of each one are added together. This includes the two paths of `A && B` false and of `A || B` true.
+4. In `switch (x.kind)` or `switch (x)`, each group leaves only its own cases.
+5. When a single case is left, `x` has the type of that case, and can be used as its interface.
 
-Como a marca nunca muda, o fato sobre `x` vale até `x` ser atribuída, mesmo que o objeto seja alterado. Campos e elementos continuam sem fatos: `switch (node.left.kind)` é aceito, mas não permite ler `node.left.value`. Guarde o valor em uma `const`.
+As the tag never changes, the fact about `x` holds until `x` is assigned, even if the object is changed. Fields and elements still have no facts: `switch (node.left.kind)` is accepted, but does not allow reading `node.left.value`. Store the value in a `const`.
 
-- `x.campo` é aceito se **todos** os casos possíveis têm o campo com o mesmo tipo. Escrever nele exige que não seja `readonly` em nenhum. Se só alguns casos o têm, ou se os tipos diferem, `T0320`; se nenhum tem, `T0311`.
-- O tipo de `x.kind` é o dos textos ainda possíveis. Ele serve como `string`, em `switch` e em comparações. Guardá-lo em uma variável não cria ligação com `x`.
-- Comparar a marca com um caso que já não é possível é `T0315`. Com um texto que não é de nenhum caso, `T0302`.
+- `x.field` is accepted if **all** the possible cases have the field with the same type. Writing to it requires that it is not `readonly` in any. If only some cases have it, or if the types differ, `T0320`; if none has it, `T0311`.
+- The type of `x.kind` is that of the texts still possible. It serves as a `string`, in `switch` and in comparisons. Storing it in a variable does not create a link with `x`.
+- Comparing the tag with a case that is no longer possible is `T0315`. With a text that is not of any case, `T0302`.
 
-### `switch` exaustivo
+### Exhaustive `switch`
 
-Quando o valor é uma marca ou um tipo de literais:
+When the value is a tag or a type of literals:
 
-- Cada caso possível aparece uma vez. Se falta um, `T0316`; se um já não é possível, `T0315`; repetido, `T0313`.
-- O último grupo precisa ter instruções; senão, `T0506`. Para não fazer nada, escreva `break;`.
-- `default` é `T0509`. Assim, um caso novo na união faz o compilador apontar cada lugar que precisa tratá-lo.
-- Se todos os grupos saem da função ou do laço, o `switch` conta como caminho que não continua.
+- Each possible case appears once. If one is missing, `T0316`; if one is no longer possible, `T0315`; repeated, `T0313`.
+- The last group must have statements; if not, `T0506`. To do nothing, write `break;`.
+- `default` is `T0509`. So a new case in the union makes the compiler point to each place that must handle it.
+- If all the groups leave the function or the loop, the `switch` counts as a path that does not go on.
 
-O `switch` sobre inteiros e `string` continua como em Types-1, com `default`.
+The `switch` on integers and `string` stays as in Types-1, with `default`.
 
-## 6. Funções como valores
+## 6. Functions as values
 
-### Tipo
+### Type
 
-`(path: string) => string throws ReadFailed uses fs.read` é o tipo de uma função. Os nomes dos parâmetros são obrigatórios e não fazem parte do tipo; `ref` faz.
+`(path: string) => string throws ReadFailed uses fs.read` is the type of a function. The names of the parameters are required and are not part of the type; `ref` is.
 
-- Sem `throws`, o tipo diz que a função não lança. Sem `uses`, que não tem efeitos. No tipo nada é deduzido: ele é o contrato.
-- Uma função com **menos** erros ou efeitos serve onde se espera uma com mais. O resto do tipo precisa ser igual.
-- Parâmetros e retorno não podem ser `own T[]`, `ref T[]` nem `ref readonly T[]`: `T0302`. `ref nome: T`, de objetos gerenciados, pode.
-- Funções não têm `===`. Um `F | null` pode ser comparado com `null`.
+- Without `throws`, the type says that the function does not throw. Without `uses`, that it has no effects. In the type nothing is deduced: it is the contract.
+- A function with **fewer** errors or effects serves where one with more is expected. The rest of the type must be equal.
+- Parameters and result cannot be `own T[]`, `ref T[]` or `ref readonly T[]`: `T0302`. `ref name: T`, of managed objects, can.
+- Functions have no `===`. An `F | null` can be compared with `null`.
 
-### De onde vêm
+### Where they come from
 
-| Origem | Regra |
+| Origin | Rule |
 | --- | --- |
-| Função do programa: `paths.map(load)` | Aceita, exceto as genéricas, as `raw` e as que têm `own T[]`, `ref T[]` ou `ref readonly T[]` |
-| Função predefinida: `paths.map(readText)` | Só `readText`, `readAll`, `readLine` e `args` |
-| Literal: `(x) => x + 1` | Aceito em qualquer expressão |
+| Function of the program: `paths.map(load)` | Accepted, except the generic ones, the `raw` ones and those that have `own T[]`, `ref T[]` or `ref readonly T[]` |
+| Predefined function: `paths.map(readText)` | Only `readText`, `readAll`, `readLine` and `args` |
+| Literal: `(x) => x + 1` | Accepted in any expression |
 
-Uma função do programa usada como valor tem no tipo os erros e efeitos que declara ou, se não declara, os deduzidos do corpo. Eles nunca somem: `paths.map(readFirst)` exige `try` se `readFirst` lança.
+A function of the program used as a value has in its type the errors and effects that it declares or, if it does not declare them, those deduced from the body. They never disappear: `paths.map(readFirst)` requires `try` if `readFirst` throws.
 
-Outros nomes, como `print`, `parse`, `u32` e os métodos, não são valores: `T0302`. Escreva `(x) => print(x)`.
+Other names, such as `print`, `parse`, `u32` and the methods, are not values: `T0302`. Write `(x) => print(x)`.
 
-Uma função do programa, predefinida ou literal pode ter **menos parâmetros** do que o contexto espera; os que sobram são ignorados. Um valor guardado em variável precisa ter o número exato; senão, é `T0302`, com um `fix` que troca `trim` por `(x) => trim(x)`.
+A function of the program, predefined or literal can have **fewer parameters** than the context expects; those left over are ignored. A value stored in a variable must have the exact number; if not, it is `T0302`, with a `fix` that replaces `trim` by `(x) => trim(x)`.
 
-### Literais de função
+### Function literals
 
-- O tipo de um parâmetro vem do contexto ou é escrito. Se faltar, `T0304`. Escrito, precisa ser igual ao do contexto.
-- O retorno é o escrito, o do contexto ou o deduzido do corpo, nesta ordem. Com bloco e sem nenhum dos dois primeiros, todos os `return` têm o mesmo tipo do primeiro. `(x) => { }` é `void`. Para devolver um objeto, use parênteses: `() => ({ x: 1 })`.
-- Se o contexto espera `void`, um corpo de expressão precisa ser uma chamada, e o resultado dela é ignorado.
-- Erros e efeitos são sempre deduzidos do corpo. Eles contam quando a função é **chamada**, não quando é criada. Por isso um `try` dentro do literal sobe para quem o chama, não para o bloco `try` em volta.
-- As contas dentro de um literal não são de um `checked` em volta dele, porque o literal pode ser chamado depois. Para ninguém supor o contrário, uma conta que pode falhar em um literal escrito dentro de `checked` precisa do seu próprio `checked` no literal; senão, `T0510`. Quem quer o defeito comum cria o literal antes, em uma `const`.
-- `return` sai do literal. `break` e `continue` não saem dele: `T0308`.
-- O nome de uma `const` não existe no próprio valor inicial, então um literal não pode chamar a si mesmo. Use uma `function`.
+- The type of a parameter comes from the context or is written. If it is missing, `T0304`. If written, it must be equal to that of the context.
+- The result is the written one, that of the context or the one deduced from the body, in this order. With a block and neither of the first two, all the `return`s have the same type as the first. `(x) => { }` is `void`. To return an object, use parentheses: `() => ({ x: 1 })`.
+- If the context expects `void`, an expression body must be a call, and its result is ignored.
+- Errors and effects are always deduced from the body. They count when the function is **called**, not when it is created. That is why a `try` inside the literal goes up to who calls it, not to the `try` block around it.
+- The calculations inside a literal do not belong to a `checked` around it, because the literal can be called later. So that nobody assumes the opposite, a calculation that can fail in a literal written inside `checked` needs its own `checked` in the literal; if not, `T0510`. Who wants the common defect creates the literal before, in a `const`.
+- `return` leaves the literal. `break` and `continue` do not leave it: `T0308`.
+- The name of a `const` does not exist in its own initial value, so a literal cannot call itself. Use a `function`.
 
-### Variáveis de fora
+### Outer variables
 
-Um literal usa as variáveis em volta, não cópias. Uma alteração feita de um lado é vista do outro, mesmo depois de a função que as declarou terminar.
+A literal uses the variables around it, not copies. A change made on one side is seen on the other, even after the function that declared them ended.
 
-- Em `for (const x of ...)`, cada volta tem a sua variável. Em `for (let i ...; ...; ...)`, também: antes da atualização, o valor passa para uma variável nova, como no JavaScript.
-- Uma variável ou parâmetro `own T[]`, `ref T[]` ou `ref readonly T[]` não pode ser usado em um literal que está dentro da função dele: `T0419`. O literal pode ser chamado depois do `free`, então nem ler é permitido. Um literal pode declarar os seus.
-- Um parâmetro só de leitura continua só de leitura dentro do literal. Um parâmetro `ref nome: T` pode ser alterado por ele, inclusive depois que a chamada terminou, se o literal foi guardado.
-- **Fatos:** se uma variável é usada em um literal e atribuída em qualquer ponto depois da declaração, ela não tem fatos, nem dentro nem fora do literal. Nas demais, os fatos do ponto em que o literal foi criado valem dentro dele.
+- In `for (const x of ...)`, each turn has its own variable. In `for (let i ...; ...; ...)`, too: before the update, the value goes to a new variable, as in JavaScript.
+- A variable or parameter `own T[]`, `ref T[]` or `ref readonly T[]` cannot be used in a literal that is inside its function: `T0419`. The literal can be called after the `free`, so not even reading is allowed. A literal can declare its own.
+- A read-only parameter stays read-only inside the literal. A parameter `ref name: T` can be changed by it, also after the call ended, if the literal was stored.
+- **Facts:** if a variable is used in a literal and assigned at any point after its declaration, it has no facts, neither inside nor outside the literal. For the others, the facts at the point where the literal was created hold inside it.
 
-### O que um literal altera
+### What a literal changes
 
-A marca `ref` mostra o que uma chamada altera pelos argumentos, mas não o que uma função altera em variáveis que capturou. `signatures` mostra isso. Cada literal que altera variáveis de fora ganha uma linha, com o tipo completo, a função em que está e as variáveis em ordem alfabética:
+The `ref` mark shows what a call changes through its arguments, but not what a function changes in variables that it captured. `signatures` shows that. Each literal that changes outer variables gets a line, with the complete type, the function where it is and the variables in alphabetical order:
 
 ```
 report.ty:12:17: (line: string) => void // in main, alters: lines, total
 ```
 
-- Uma variável entra na lista se o literal a atribui, ou se faz com ela o que, em um parâmetro, exigiria `ref`: escrever em um campo ou elemento, chamar um método que altera, ou passá-la com `ref`.
-- Um literal dentro de outro conta também para o de fora, se a variável é de fora dos dois.
-- Chamar uma função guardada em uma variável não conta. O que ela altera aparece na linha do literal que a criou.
-- Com `--json`, a linha tem `"function"` com o nome da função em que o literal está, `"literal": true` e `"alters"`, a lista de nomes. As linhas seguem a ordem do arquivo.
+- A variable enters the list if the literal assigns it, or if it does with it what, in a parameter, would require `ref`: writing to a field or element, calling a method that changes, or passing it with `ref`.
+- A literal inside another also counts for the outer one, if the variable is outside of both.
+- Calling a function stored in a variable does not count. What it changes appears in the line of the literal that created it.
+- With `--json`, the line has `"function"` with the name of the function where the literal is, `"literal": true` and `"alters"`, the list of names. The lines follow the order of the file.
 
-O tipo da função não mostra essas alterações. Seria possível, com um efeito em `uses` que `F extends Effect` repassaria. Dois motivos pesam contra:
+The type of the function does not show these changes. It would be possible, with an effect in `uses` that `F extends Effect` would pass on. Two reasons weigh against it:
 
-- Quem recebe a função não conhece os nomes capturados. O tipo só poderia dizer "altera algo", sem dizer o quê.
-- A marca apareceria em muito código comum, como todo `forEach` que soma em uma variável, e perderia o valor de aviso.
+- Who receives the function does not know the captured names. The type could only say "changes something", without saying what.
+- The mark would appear in much common code, such as every `forEach` that adds to a variable, and would lose its value as a warning.
 
-Onde não basta avisar, o compilador recusa: no Types-5, `spawn` e `region` só aceitam um literal escrito ali ou uma função do programa, porque assim ele vê tudo o que é capturado.
+Where warning is not enough, the compiler refuses: in Types-5, `spawn` and `region` only accept a literal written there or a function of the program, because then it sees everything that is captured.
 
-### Chamada
+### Call
 
-- `f(x)` e `o.f(x)`, com `f` um campo, seguem as regras de qualquer chamada: `try` se o tipo lança, e `ref` onde o tipo pede.
-- Um literal que não usa variáveis de fora não aloca memória.
+- `f(x)` and `o.f(x)`, with `f` a field, follow the rules of any call: `try` if the type throws, and `ref` where the type asks for it.
+- A literal that does not use outer variables does not allocate memory.
 
-## 7. Genéricos
+## 7. Generics
 
 ```ts
 interface Pair<A, B> {
@@ -297,48 +299,48 @@ function largest<T extends Ordered>(list: readonly T[]): T | null {
 }
 ```
 
-- Funções, interfaces e `type` podem ter parâmetros de tipo. `main`, funções `raw`, erros e literais de função, não.
-- Um argumento de tipo é um escalar, `string`, tipo de literais, interface, união, vetor, `Map`, `Set` ou tipo de função, ou um deles com `| null`, se o parâmetro [aceitar](#null-como-argumento-de-tipo). `own`, `ref` e `void` são `T0302`.
-- Em um tipo, todos os argumentos são escritos: `Pair<string, u32>`. O número errado é `T0305`.
-- `Pair<A, B>` e `Pair<C, D>` só são o mesmo tipo se os argumentos são iguais.
-- O compilador gera código próprio para cada combinação de argumentos. Não há custo de chamada indireta nem de conversão, e o preço é um binário maior.
-- O corpo é verificado uma vez, só com o que os limites garantem. Uma função genérica aceita não falha ao ser usada com argumentos que cumprem os limites, com uma exceção: a do item seguinte.
-- Se as combinações levam a um tipo com mais de 64 níveis, como em `f<T>` que chama `f<T[]>`, `T0318`.
+- Functions, interfaces and `type` can have type parameters. `main`, `raw` functions, errors and function literals cannot.
+- A type argument is a scalar, `string`, type of literals, interface, union, array, `Map`, `Set` or function type, or one of them with `| null`, if the parameter [accepts it](#null-as-a-type-argument). `own`, `ref` and `void` are `T0302`.
+- In a type, all the arguments are written: `Pair<string, u32>`. The wrong number is `T0305`.
+- `Pair<A, B>` and `Pair<C, D>` are only the same type if the arguments are equal.
+- The compiler generates its own code for each combination of arguments. There is no cost of an indirect call or of a conversion, and the price is a larger binary.
+- The body is checked once, only with what the limits guarantee. An accepted generic function does not fail when used with arguments that meet the limits, with one exception: that of the next item.
+- If the combinations lead to a type with more than 64 levels, as in an `f<T>` that calls `f<T[]>`, `T0318`.
 
-### Limites
+### Limits
 
-Um `T` sem limite só pode ser atribuído, passado, guardado e devolvido. `T extends L` permite mais:
+A `T` without a limit can only be assigned, passed, stored and returned. `T extends L` allows more:
 
-| Limite | Aceita | Permite |
+| Limit | Accepts | Allows |
 | --- | --- | --- |
-| `Equal` | Números, `boolean`, `string`, literais, objetos, uniões, vetores, `Map` e `Set` | `===`, `!==`, `indexOf`, `includes` |
-| `Key` | Números, `boolean`, `string` e literais | O mesmo de `Equal`, e ser chave de `Map` e `Set` |
-| `Ordered` | Números e `string` | O mesmo de `Key`, `<`, `<=`, `>`, `>=`, `compare` e `sort()` |
-| `Numeric` | Números | O mesmo de `Ordered`, `+`, `-`, `*`, `/`, `${}`, literais de 0 a 127 sem ponto, a conversão de `T` para qualquer tipo numérico, como `i64(x)`, e a de qualquer número para `T`, como `T(n)` |
-| `Nullable` | Qualquer argumento, com ou sem `\| null` | O mesmo que sem limite |
-| Campos escritos ali: `T extends { id: u32 }` | Interfaces, casos e uniões com **pelo menos** aqueles campos, dos mesmos tipos | Ler esses campos, e escrever nos que não são `readonly` no limite |
+| `Equal` | Numbers, `boolean`, `string`, literals, objects, unions, arrays, `Map` and `Set` | `===`, `!==`, `indexOf`, `includes` |
+| `Key` | Numbers, `boolean`, `string` and literals | The same as `Equal`, and being a key of `Map` and `Set` |
+| `Ordered` | Numbers and `string` | The same as `Key`, `<`, `<=`, `>`, `>=`, `compare` and `sort()` |
+| `Numeric` | Numbers | The same as `Ordered`, `+`, `-`, `*`, `/`, `${}`, literals from 0 to 127 without a point, the conversion of `T` to any numeric type, such as `i64(x)`, and that of any number to `T`, such as `T(n)` |
+| `Nullable` | Any argument, with or without `\| null` | The same as without a limit |
+| Fields written there: `T extends { id: u32 }` | Interfaces, cases and unions with **at least** those fields, of the same types | Reading these fields, and writing to those that are not `readonly` in the limit |
 
-- Um argumento que não cumpre o limite é `T0319`. Com `| null`, só `Nullable` é cumprido.
-- Um campo que não é `readonly` no limite também não pode ser no argumento.
-- `ref x: T` só é aceito se o limite são campos escritos ali, porque só então todo argumento é um objeto. Senão, `T0302` na declaração. `ref list: T[]` é sempre aceito.
-- Usar uma operação que o limite não permite é `T0302`; um campo, `T0311`.
-- Com `Numeric`, uma conta segue o tipo real: inteiros têm defeitos, `f64` não. Dentro de `checked`, os erros são os que algum tipo numérico causaria: as contas lançam `Overflow`, a divisão também `DivisionByZero`, e uma conversão de `T` para inteiro ou de um número para `T`, `OutOfRange`. É preciso tratá-los mesmo que, com `f64`, as contas nunca falhem. `-` unário e `%` não são permitidos.
-- Depois de `extends`, em um parâmetro de tipo, `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Error` e `Effect` são sempre os predefinidos, mesmo que o programa tenha um tipo com o mesmo nome. Fora dali, os nomes são do programa. Qualquer outro nome depois de `extends` é `T0302`.
-- Uma interface não serve como limite: `T extends Meters` aceitaria `Seconds`, com os mesmos campos, embora tipos sejam identificados pelo nome. Escreva os campos.
+- An argument that does not meet the limit is `T0319`. With `| null`, only `Nullable` is met.
+- A field that is not `readonly` in the limit cannot be so in the argument either.
+- `ref x: T` is only accepted if the limit is fields written there, because only then every argument is an object. If not, `T0302` in the declaration. `ref list: T[]` is always accepted.
+- Using an operation that the limit does not allow is `T0302`; a field, `T0311`.
+- With `Numeric`, a calculation follows the real type: integers have defects, `f64` does not. Inside `checked`, the errors are those that some numeric type would cause: the calculations throw `Overflow`, division also `DivisionByZero`, and a conversion of `T` to an integer or of a number to `T`, `OutOfRange`. They must be handled even if, with `f64`, the calculations never fail. Unary `-` and `%` are not allowed.
+- After `extends`, in a type parameter, `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Error` and `Effect` are always the predefined ones, even if the program has a type with the same name. Outside of there, the names belong to the program. Any other name after `extends` is `T0302`.
+- An interface does not serve as a limit: `T extends Meters` would accept `Seconds`, with the same fields, although types are identified by their name. Write the fields.
 
-### `null` como argumento de tipo
+### `null` as a type argument
 
-Um parâmetro de tipo não aceita um argumento que admite `null`, como `u32 | null`: é `T0319`. Se aceitasse, em uma função que devolve `T | null`, o `null` de "não há" e o `null` guardado seriam o mesmo, e `list.pop()!` poderia causar `D0006` com a lista cheia.
+A type parameter does not accept an argument that admits `null`, such as `u32 | null`: it is `T0319`. If it did, in a function that returns `T | null`, the `null` of "there is none" and the stored `null` would be the same, and `list.pop()!` could cause `D0006` with the list full.
 
-- Quem só guarda e devolve valores pode aceitar, com `T extends Nullable`, como em `interface Pair<A extends Nullable, B extends Nullable>`.
-- Com esse limite, `T | null`, `x?: T` e os métodos que devolvem `T | null`, como `pop`, `shift` e `find`, são `T0302` no corpo. Assim os dois `null` nunca se misturam.
-- Quem precisa distinguir ausência de `null` usa uma união.
-- O valor de um `Map` também não admite `null`: `Map<string, u32 | null>` é `T0319`. Vetores continuam como em Types-1, onde `(u32 | null)[]` é aceito e quem o escreve vê o `null`.
-- O tipo que `map` cria e o que `reduce` acumula podem admitir `null`.
+- Who only stores and returns values can accept it, with `T extends Nullable`, as in `interface Pair<A extends Nullable, B extends Nullable>`.
+- With this limit, `T | null`, `x?: T` and the methods that return `T | null`, such as `pop`, `shift` and `find`, are `T0302` in the body. So the two `null`s never mix.
+- Who needs to tell absence from `null` uses a union.
+- The value of a `Map` does not admit `null` either: `Map<string, u32 | null>` is `T0319`. Arrays stay as in Types-1, where `(u32 | null)[]` is accepted and who writes it sees the `null`.
+- The type that `map` creates and the one that `reduce` accumulates can admit `null`.
 
-### Erros e efeitos repassados
+### Errors and effects passed on
 
-Uma função que recebe outra pode repassar o que ela lança e usa:
+A function that receives another can pass on what it throws and uses:
 
 ```ts
 function twice<E extends Error, F extends Effect>(action: () => void throws E uses F): void throws E uses F {
@@ -347,93 +349,93 @@ function twice<E extends Error, F extends Effect>(action: () => void throws E us
 }
 ```
 
-- `E extends Error` representa uma lista de erros, talvez vazia, e só pode aparecer em `throws`. `F extends Effect` representa uma lista de efeitos e só pode aparecer em `uses`. Fora daí, `T0302`.
-- São sempre deduzidos das funções recebidas, nunca escritos na chamada. Cada um é a soma das listas de todos os argumentos cujo tipo o cita, sem repetir. Em `throws E | NotFound`, `NotFound` não entra em `E`. Se nenhum argumento traz uma lista, ela é vazia.
-- Dentro da função, uma chamada com `throws E` exige `try`. Ela não pode estar em um bloco `try`, porque o `catch` não teria como listar os erros: `T0504`. Por isso ainda não dá para escrever, como genéricas, uma função que tenta de novo ou que troca qualquer erro por `null`. É um limite conhecido, e aceitar isso depois não quebra nenhum programa.
-- Para quem chama, a lista é a real: `twice(() => print("oi"))` não lança, e pôr `try` antes dela é `T0503`.
+- `E extends Error` stands for a list of errors, perhaps empty, and can only appear in `throws`. `F extends Effect` stands for a list of effects and can only appear in `uses`. Elsewhere, `T0302`.
+- They are always deduced from the functions received, never written in the call. Each one is the sum of the lists of all the arguments whose type names it, without repetition. In `throws E | NotFound`, `NotFound` does not enter `E`. If no argument brings a list, it is empty.
+- Inside the function, a call with `throws E` requires `try`. It cannot be in a `try` block, because the `catch` would have no way to list the errors: `T0504`. That is why it is not yet possible to write, as generic, a function that tries again or that replaces any error by `null`. It is a known limit, and accepting this later breaks no program.
+- For the caller, the list is the real one: `twice(() => print("hi"))` does not throw, and putting `try` before it is `T0503`.
 
-### Dedução na chamada
+### Deduction in the call
 
-Em `f(...)` sem os argumentos de tipo, eles são deduzidos nesta ordem:
+In `f(...)` without the type arguments, they are deduced in this order:
 
-1. Dos argumentos cujo tipo não depende de contexto, da esquerda para a direita. O primeiro que determina um parâmetro de tipo o fixa.
-2. Do tipo esperado do resultado, para os que faltam. Se o retorno é um parâmetro de tipo sozinho, sem o `| null` do contexto.
-3. Dos demais argumentos (literais numéricos, `null`, `[]`, objetos e literais de função), da esquerda para a direita, cada um com o contexto já conhecido. O corpo de um literal de função dá o tipo do retorno.
+1. From the arguments whose type does not depend on the context, from left to right. The first that determines a type parameter fixes it.
+2. From the expected type of the result, for those missing. If the result is a type parameter alone, without the `| null` of the context.
+3. From the other arguments (numeric literals, `null`, `[]`, objects and function literals), from left to right, each with the context already known. The body of a function literal gives the type of the result.
 
-Quando o parâmetro é uma união genérica, como `Maybe<T>` em `type Maybe<T> = Full<T> | Empty`:
+When the parameter is a generic union, such as `Maybe<T>` in `type Maybe<T> = Full<T> | Empty`:
 
-- Um argumento do tipo da união determina todos os parâmetros dela.
-- Um argumento do tipo de um caso determina só os parâmetros que esse caso cita. `Full<u32>` fixa `T` em `u32`. `Empty` não fixa nenhum, e os que faltam vêm dos outros argumentos e dos passos seguintes.
-- Um caso escrito dentro da própria união, como `{ readonly kind: "none" }` em `type Result<T> = Ok<T> | { readonly kind: "none" }`, só existe nela, então determina todos.
-- Uma variável onde só um caso é possível [tem o tipo desse caso](#casos-possíveis), também aqui. O tipo com que ela foi declarada só entra depois do passo 2, para os parâmetros que nada disse. Com `const m: Maybe<u32> = empty`, `f(m)` fixa `T` em `u32`, e `const r: Maybe<i32> = g(m)`, em `i32`. Se ela foi declarada com outra união, valem os casos que as duas têm: `Option<u32>`, onde só `Full<u32>` é possível, serve para `Maybe<T>`. A partir da 0.4.0, se dois desses casos dizem tipos diferentes para um parâmetro, nenhum deles conta: a ordem dos casos na declaração nunca muda a resposta.
-- Só contam a chamada e os tipos do que aparece nela. Um tipo escrito em outro lugar do programa nunca muda a resposta.
+- An argument of the type of the union determines all its parameters.
+- An argument of the type of a case determines only the parameters that this case names. `Full<u32>` fixes `T` as `u32`. `Empty` fixes none, and those missing come from the other arguments and from the next steps.
+- A case written inside the union itself, such as `{ readonly kind: "none" }` in `type Result<T> = Ok<T> | { readonly kind: "none" }`, only exists in it, so it determines all of them.
+- A variable where only one case is possible [has the type of that case](#possible-cases), here too. The type with which it was declared only enters after step 2, for the parameters that nothing told. With `const m: Maybe<u32> = empty`, `f(m)` fixes `T` as `u32`, and `const r: Maybe<i32> = g(m)`, as `i32`. If it was declared with another union, the cases that both have count: `Option<u32>`, where only `Full<u32>` is possible, serves for `Maybe<T>`. From 0.4.0 on, if two of these cases tell different types for a parameter, neither of them counts: the order of the cases in the declaration never changes the answer.
+- Only the call and the types of what appears in it count. A type written elsewhere in the program never changes the answer.
 
-Assim, `f(empty)`, com `empty: Empty` e nada mais que diga o `T`, é `T0317`. A saída é `f<u32>(empty)`. E em `const r: Shape[] = h(empty, circle)`, com `h<T>(m: Maybe<T>, d: T): T[]` e `circle: Circle`, o passo 1 fixa `T` em `Circle` antes de olhar o tipo esperado. Como `Circle[]` não serve onde se pede `Shape[]`, é `T0302`, e a saída é `h<Shape>(empty, circle)`.
+So `f(empty)`, with `empty: Empty` and nothing else that tells `T`, is `T0317`. The way out is `f<u32>(empty)`. And in `const r: Shape[] = h(empty, circle)`, with `h<T>(m: Maybe<T>, d: T): T[]` and `circle: Circle`, step 1 fixes `T` as `Circle` before looking at the expected type. As `Circle[]` does not serve where `Shape[]` is asked for, it is `T0302`, and the way out is `h<Shape>(empty, circle)`.
 
-**Limites da dedução.** Estas chamadas são recusadas, e escrever o tipo resolve as cinco primeiras:
+**Limits of the deduction.** These calls are refused, and writing the type solves the first five:
 
-- `[full, empty]` para um parâmetro `readonly Maybe<T>[]`: o primeiro elemento dá o tipo do vetor;
-- um literal de função que devolve casos diferentes, para um parâmetro `() => Maybe<T>`;
-- um objeto escrito na chamada, sozinho ou em um vetor, para um parâmetro `T` ou `T[]`: ele não tem tipo próprio, então `first([{ value: 1 }])` pede `first<Box>(...)`;
-- uma variável com só um caso possível, dentro de um objeto ou de um `? :`, como em `k({ m: m })` e `f(c ? m : m)`: o tipo com que ela foi declarada só entra se ela é o argumento inteiro;
-- um parâmetro citado só no limite de outro, como `U` em `T extends { readonly value: U }`;
-- `const x: u32 | null = id(null)`, com `id<T>(x: T): T`: `T` é `u32`, que não aceita `null`.
+- `[full, empty]` for a parameter `readonly Maybe<T>[]`: the first element gives the type of the array;
+- a function literal that returns different cases, for a parameter `() => Maybe<T>`;
+- an object written in the call, alone or in an array, for a parameter `T` or `T[]`: it has no type of its own, so `first([{ value: 1 }])` asks for `first<Box>(...)`;
+- a variable with only one possible case, inside an object or a `? :`, as in `k({ m: m })` and `f(c ? m : m)`: the type with which it was declared only enters if it is the whole argument;
+- a parameter named only in the limit of another, such as `U` in `T extends { readonly value: U }`;
+- `const x: u32 | null = id(null)`, with `id<T>(x: T): T`: `T` is `u32`, which does not accept `null`.
 
-Depois disso, cada argumento é verificado normalmente. Se faltar algum parâmetro de tipo, `T0317`. Ou todos são escritos na chamada, ou nenhum, sem contar os de erro e efeito.
+After that, each argument is checked normally. If some type parameter is missing, `T0317`. Either all are written in the call, or none, not counting those of error and effect.
 
-Uma função genérica não pode ser usada como valor: `T0317`. Escreva `(x) => first(x)`.
+A generic function cannot be used as a value: `T0317`. Write `(x) => first(x)`.
 
-## 8. `Map` e `Set`
+## 8. `Map` and `Set`
 
-- `new Map<K, V>()` e `new Set<K>()` criam uma coleção vazia. `new Set<K>(list)` começa com os elementos de um `readonly K[]`. Os argumentos de tipo podem ser omitidos quando o contexto os dá; em `new Set(list)`, também a lista.
-- `K` precisa cumprir `Key`; senão, `T0319`.
-- Duas chaves são iguais se `===` diz que são, exceto `NaN`, que aqui é igual a si mesmo. `-0` é guardado como `0`.
-- `===` entre coleções compara se são a mesma.
-- `readonly Map<K, V>` e `readonly Set<K>` são a mesma coleção, vista por quem só pode ler, com as regras de `readonly T[]`.
+- `new Map<K, V>()` and `new Set<K>()` create an empty collection. `new Set<K>(list)` starts with the elements of a `readonly K[]`. The type arguments can be left out when the context gives them; in `new Set(list)`, the list does too.
+- `K` must meet `Key`; if not, `T0319`.
+- Two keys are equal if `===` says that they are, except `NaN`, which here is equal to itself. `-0` is stored as `0`.
+- `===` between collections compares if they are the same one.
+- `readonly Map<K, V>` and `readonly Set<K>` are the same collection, seen by who can only read, with the rules of `readonly T[]`.
 
-| `Map` | Resultado | Significado |
+| `Map` | Result | Meaning |
 | --- | --- | --- |
-| `size` | `usize` | Quantas chaves há. Só para ler |
-| `get(k)` | `V \| null` | O valor, ou `null` se a chave não existe |
-| `has(k)` | `boolean` | Se a chave existe |
-| `set(k, v)` | `Map<K, V>` | Cria ou troca o valor. Devolve a mesma coleção |
-| `delete(k)` | `boolean` | Retira a chave e diz se ela existia |
-| `clear()` | `void` | Retira tudo |
-| `keys()`, `values()` | `K[]`, `V[]` | Vetores novos, na ordem da coleção |
+| `size` | `usize` | How many keys there are. Only for reading |
+| `get(k)` | `V \| null` | The value, or `null` if the key does not exist |
+| `has(k)` | `boolean` | If the key exists |
+| `set(k, v)` | `Map<K, V>` | Creates or replaces the value. Returns the same collection |
+| `delete(k)` | `boolean` | Removes the key and says if it existed |
+| `clear()` | `void` | Removes everything |
+| `keys()`, `values()` | `K[]`, `V[]` | New arrays, in the order of the collection |
 
-| `Set` | Resultado | Significado |
+| `Set` | Result | Meaning |
 | --- | --- | --- |
-| `size`, `has(k)`, `delete(k)`, `clear()` | | Como em `Map` |
-| `add(k)` | `Set<K>` | Acrescenta, se ainda não existe. Devolve a mesma coleção |
-| `values()` | `K[]` | Vetor novo, na ordem da coleção |
+| `size`, `has(k)`, `delete(k)`, `clear()` | | As in `Map` |
+| `add(k)` | `Set<K>` | Adds, if it does not exist yet. Returns the same collection |
+| `values()` | `K[]` | New array, in the order of the collection |
 
-- **Ordem:** a de inserção. Trocar o valor de uma chave não muda o lugar dela. Retirar e pôr de novo a leva para o fim.
-- **Percorrer:** `for (const [k, v] of map)` e `for (const k of set)`. Se a coleção muda no meio, uma chave acrescentada ainda é visitada, e uma retirada antes da vez não é, como no JavaScript. `[k, v]` só existe nesse `for`, e só com `Map`; senão, `T0302`.
-- **Alteram a coleção:** `set`, `add`, `delete` e `clear`. Em uma coleção só de leitura, são `T0203`.
-- **Chaves escolhidas por um atacante:** a posição de uma chave depende de um segredo sorteado quando o processo começa. Assim, dados de fora não conseguem fazer todas caírem no mesmo lugar e travar o programa. O segredo não muda nenhum resultado, então não exige efeito.
+- **Order:** that of insertion. Replacing the value of a key does not change its place. Removing it and putting it back takes it to the end.
+- **Going through:** `for (const [k, v] of map)` and `for (const k of set)`. If the collection changes in the middle, a key that was added is still visited, and one removed before its turn is not, as in JavaScript. `[k, v]` only exists in this `for`, and only with `Map`; if not, `T0302`.
+- **They change the collection:** `set`, `add`, `delete` and `clear`. In a read-only collection, they are `T0203`.
+- **Keys chosen by an attacker:** the position of a key depends on a secret drawn when the process starts. So data from outside cannot make all of them fall in the same place and hang the program. The secret changes no result, so it requires no effect.
 
-## 9. Vetores
+## 9. Arrays
 
-`T` é o tipo do elemento. `i` é o índice, `usize`, e pode ser omitido na função.
+`T` is the type of the element. `i` is the index, `usize`, and can be left out in the function.
 
-| Método | Resultado | Significado |
+| Method | Result | Meaning |
 | --- | --- | --- |
-| `map(f)`, com `f: (x: T, i: usize) => U` | `U[]` | O resultado de `f` para cada elemento |
-| `filter(f)`, com `f: (x: T, i: usize) => boolean` | `T[]` | Os elementos em que `f` é verdadeiro |
-| `find(f)`, `findIndex(f)` | `T \| null`, `usize \| null` | O primeiro em que `f` é verdadeiro |
-| `some(f)`, `every(f)` | `boolean` | Se `f` é verdadeiro para algum, ou para todos. Param assim que sabem |
-| `forEach(f)`, com `f: (x: T, i: usize) => void` | `void` | Chama `f` para cada elemento |
-| `reduce(f, start)`, com `f: (total: A, x: T, i: usize) => A` | `A` | Acumula a partir de `start`, que é obrigatório |
-| `sort(f)`, com `f: (a: T, b: T) => N` | `T[]` | Ordena no lugar. `N` é um inteiro com sinal ou `f64`: negativo põe `a` antes, e zero ou `NaN` mantém a ordem. Se nada define `N`, é `i32`, como em `a.age < b.age ? -1 : 1` |
-| `shift()` | `T \| null` | Retira e devolve o primeiro, com as regras de `pop` |
-| `splice(i, n)` | `T[]` | Retira até `n` elementos a partir de `i` e os devolve. Limites grandes demais são cortados, como em `slice` |
+| `map(f)`, with `f: (x: T, i: usize) => U` | `U[]` | The result of `f` for each element |
+| `filter(f)`, with `f: (x: T, i: usize) => boolean` | `T[]` | The elements where `f` is true |
+| `find(f)`, `findIndex(f)` | `T \| null`, `usize \| null` | The first where `f` is true |
+| `some(f)`, `every(f)` | `boolean` | If `f` is true for some, or for all. They stop as soon as they know |
+| `forEach(f)`, with `f: (x: T, i: usize) => void` | `void` | Calls `f` for each element |
+| `reduce(f, start)`, with `f: (total: A, x: T, i: usize) => A` | `A` | Accumulates from `start`, which is required |
+| `sort(f)`, with `f: (a: T, b: T) => N` | `T[]` | Sorts in place. `N` is a signed integer or `f64`: negative puts `a` before, and zero or `NaN` keeps the order. If nothing defines `N`, it is `i32`, as in `a.age < b.age ? -1 : 1` |
+| `shift()` | `T \| null` | Removes and returns the first, with the rules of `pop` |
+| `splice(i, n)` | `T[]` | Removes up to `n` elements from `i` on and returns them. Limits that are too large are cut, as in `slice` |
 
-- `indexOf` e `includes` passam a aceitar qualquer elemento que cumpra `Equal`.
-- `sort()`, `shift` e `splice` alteram o vetor e seguem as regras de `push`. As duas formas de `sort` são estáveis.
-- O método lança o que `f` lança e tem os efeitos dela. `try` vai antes do método: `try paths.map(readText)`.
-- Se `f` altera o vetor percorrido, valem as regras de `for...of`: o índice é comparado com o tamanho atual antes de cada chamada.
-- `sort(f)` ordena uma cópia e, no fim, troca todo o conteúdo do vetor por ela. Se `f` lança, o vetor não muda. Se `f` se contradiz, o resultado tem os mesmos elementos em alguma ordem, sem defeito.
-- Em `reduce`, `total` é um parâmetro só de leitura, então não serve para acumular em um `Map` ou vetor. Para agrupar, use um `for`:
+- `indexOf` and `includes` now accept any element that meets `Equal`.
+- `sort()`, `shift` and `splice` change the array and follow the rules of `push`. Both forms of `sort` are stable.
+- The method throws what `f` throws and has its effects. `try` goes before the method: `try paths.map(readText)`.
+- If `f` changes the array being traversed, the rules of `for...of` apply: the index is compared with the current size before each call.
+- `sort(f)` sorts a copy and, at the end, replaces all the content of the array by it. If `f` throws, the array does not change. If `f` contradicts itself, the result has the same elements in some order, without a defect.
+- In `reduce`, `total` is a read-only parameter, so it does not serve to accumulate in a `Map` or array. To group, use a `for`:
 
 ```ts
 const byCity = new Map<string, Person[]>();
@@ -444,92 +446,92 @@ for (const person of people) {
 }
 ```
 
-- `compare(a, b)` é uma função predefinida, para dois valores do mesmo tipo `Ordered`. Devolve `-1`, `0` ou `1`, como `i32`, na ordem de `sort()`. Em inteiros sem sinal, `a - b` causaria `D0002`: use `people.sort((a, b) => compare(a.age, b.age))`.
+- `compare(a, b)` is a predefined function, for two values of the same `Ordered` type. It returns `-1`, `0` or `1`, as `i32`, in the order of `sort()`. On unsigned integers, `a - b` would cause `D0002`: use `people.sort((a, b) => compare(a.age, b.age))`.
 
-### Texto
+### Text
 
-`s.startsWith(t, i)` diz se `t` aparece exatamente na posição `i`, sem criar outro texto. `i` é opcional e vale 0. Se `t` não cabe a partir de `i`, é `false`. Serve para comparar um trecho sem usar `slice`.
+`s.startsWith(t, i)` says if `t` appears exactly at position `i`, without creating another text. `i` is optional and is 0. If `t` does not fit from `i` on, it is `false`. It serves to compare a part without using `slice`.
 
-## 10. Erros com campos
+## 10. Errors with fields
 
-- `class NotFound extends Error { readonly path: string; }` declara um erro com campos, todos `readonly`. Ele é lançado com `throw new NotFound({ path })`, pelas regras de um objeto literal. Um erro sem campos continua `new Nome()`.
-- Um campo não pode se chamar `kind`: `T0202`. Os erros predefinidos não têm campos, e declarar um deles com campos também é `T0202`.
-- No `catch`, `e` se comporta como uma união dos erros possíveis, com a marca `kind`. Dentro de um `case`, `e.path` segue as regras de campos das uniões.
-- O `switch` do `catch` mantém os códigos de Types-0: um erro que falta é `T0504`, não `T0316`.
-- `throw e;`, dentro de um `case`, lança de novo o mesmo erro, com os casos possíveis ali. Fora de um `catch`, ou com outro nome, é `T0302`.
-- `e` não pode ser usada de outra forma: `T0302`.
-- Dentro do `catch`, `e` esconde uma variável de fora com o mesmo nome, que em Types-1 continuava visível. Usá-la ali é `T0302`. Se ela tem um campo `kind`, `e.kind` dentro de um `case` é `T0202`, no `e`, com a declaração de fora em `related`: em Types-1, o valor seria o da outra variável. A saída é outro nome no `catch`. O `switch (e.kind)` do próprio `catch` não muda, e o `e` de um `catch` de fora não conta como essa variável.
+- `class NotFound extends Error { readonly path: string; }` declares an error with fields, all `readonly`. It is thrown with `throw new NotFound({ path })`, by the rules of an object literal. An error without fields is still `new Name()`.
+- A field cannot be called `kind`: `T0202`. The predefined errors have no fields, and declaring one of them with fields is also `T0202`.
+- In the `catch`, `e` behaves as a union of the possible errors, with the tag `kind`. Inside a `case`, `e.path` follows the rules of fields of unions.
+- The `switch` of the `catch` keeps the codes of Types-0: a missing error is `T0504`, not `T0316`.
+- `throw e;`, inside a `case`, throws the same error again, with the cases possible there. Outside of a `catch`, or with another name, it is `T0302`.
+- `e` cannot be used in another way: `T0302`.
+- Inside the `catch`, `e` hides an outer variable with the same name, which in Types-1 was still visible. Using it there is `T0302`. If it has a field `kind`, `e.kind` inside a `case` is `T0202`, at the `e`, with the outer declaration in `related`: in Types-1, the value would be that of the other variable. The way out is another name in the `catch`. The `switch (e.kind)` of the `catch` itself does not change, and the `e` of an outer `catch` does not count as that variable.
 
-## 11. Conveniências
+## 11. Conveniences
 
 ### `?.`
 
-`a?.b`, `a?.[i]` e `a?.f(x)` valem `null` se `a` é `null`. Nesse caso, o resto da cadeia, inclusive argumentos, não é avaliado: `a?.b.c` é `null` por inteiro. Senão, o resultado é o normal, com o tipo `T | null`.
+`a?.b`, `a?.[i]` and `a?.f(x)` are `null` if `a` is `null`. In that case, the rest of the chain, including arguments, is not evaluated: `a?.b.c` is `null` as a whole. If not, the result is the normal one, with the type `T | null`.
 
-- `a` precisa admitir `null`; senão, `T0302`. Atribuir a `a?.b` é `T0102`. `?.` não cria fatos.
-- Se a cadeia termina em `void`, ela só pode ser uma instrução.
+- `a` must admit `null`; if not, `T0302`. Assigning to `a?.b` is `T0102`. `?.` creates no facts.
+- If the chain ends in `void`, it can only be a statement.
 
-### Espalhar
+### Spread
 
-- `[...a, x, ...b]` cria um vetor com os elementos de `a`, `x` e os de `b`. Depois de `...` vem um `T[]` ou `readonly T[]`.
-- `{ ...p, age: 3 }` cria um objeto com os campos de `p`, trocando os escritos depois. Só há um `...`, no começo, e `p` tem o mesmo tipo do objeto criado. Sem contexto, vale o tipo de `p`. Em uma união, `p` precisa ter um só caso possível, e a marca não pode ser trocada: `T0203`. Um campo `readonly` pode, porque o objeto é novo.
-- As cópias não alcançam o que está dentro dos campos e elementos.
+- `[...a, x, ...b]` creates an array with the elements of `a`, `x` and those of `b`. After `...` comes a `T[]` or `readonly T[]`.
+- `{ ...p, age: 3 }` creates an object with the fields of `p`, replacing those written after. There is only one `...`, at the start, and `p` has the same type as the object created. Without context, the type is that of `p`. In a union, `p` must have a single possible case, and the tag cannot be replaced: `T0203`. A `readonly` field can, because the object is new.
+- The copies do not reach what is inside the fields and elements.
 
-### Desestruturar
+### Destructuring
 
-`const { name, age: years } = person;` declara uma variável por campo, com o tipo dele. `person` é avaliado uma vez. Vale também com `let`. Não há valores padrão, níveis internos nem `...`.
+`const { name, age: years } = person;` declares one variable per field, with its type. `person` is evaluated once. It also works with `let`. There are no default values, inner levels or `...`.
 
-### Campos opcionais
+### Optional fields
 
-`note?: T` é um campo do tipo `T | null` que pode faltar em um objeto literal; nesse caso, vale `null`. O tipo escrito não pode já admitir `null`: `T0302`. Uma marca não pode ser opcional.
+`note?: T` is a field of type `T | null` that can be missing in an object literal; in that case, it is `null`. The written type cannot already admit `null`: `T0302`. A tag cannot be optional.
 
-## 12. Só de leitura
+## 12. Read-only
 
-As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é novo:
+The rules of Types-1 on who can change a parameter reach what is new:
 
-- O parâmetro de um literal de função é só de leitura, a não ser que tenha `ref` no literal e no tipo.
-- Uma variável capturada tem os mesmos níveis dentro e fora do literal, contando o que ela recebe nos dois lugares.
-- Os [níveis](types-1.md#quem-pode-alterar-um-parâmetro) dos valores novos são:
+- The parameter of a function literal is read-only, unless it has `ref` in the literal and in the type.
+- A captured variable has the same levels inside and outside of the literal, counting what it receives in both places.
+- The [levels](types-1.md#who-can-change-a-parameter) of the new values are:
 
-| Valor | Níveis |
+| Value | Levels |
 | --- | --- |
-| `x.get(k)`, `x.find(f)`, `x.shift()`, `x?.campo`, `x?.[i]`, uma variável de `const { campo } = x`, e `k` e `v` de `for (const [k, v] of x)` | Um a menos que `x`, e no mínimo 0 |
-| `x.filter(f)`, `x.splice(i, n)`, `x.values()`, `[...x]` e `{ ...x }` | Os de `x`, e no mínimo 1. Com outros valores no literal, o menor entre isso e um a mais que cada um deles |
-| `x.sort(f)`, `x.set(k, v)` e `x.add(k)` | Os de `x` |
-| `x.map(f)`, `x.reduce(f, start)` e a chamada de um valor de função | Sem limite, como o resultado de uma função do programa |
-| `e` de um `catch` | O menor entre os objetos lançados com `throw` no bloco `try` desse `catch`, fora de literais de função e de blocos `try` internos. O que vem de uma chamada não tem limite, como o resultado de uma função do programa |
+| `x.get(k)`, `x.find(f)`, `x.shift()`, `x?.field`, `x?.[i]`, a variable of `const { field } = x`, and `k` and `v` of `for (const [k, v] of x)` | One less than `x`, and at least 0 |
+| `x.filter(f)`, `x.splice(i, n)`, `x.values()`, `[...x]` and `{ ...x }` | Those of `x`, and at least 1. With other values in the literal, the smaller of that and one more than each of them |
+| `x.sort(f)`, `x.set(k, v)` and `x.add(k)` | Those of `x` |
+| `x.map(f)`, `x.reduce(f, start)` and the call of a function value | No limit, as the result of a function of the program |
+| `e` of a `catch` | The smallest among the objects thrown with `throw` in the `try` block of that `catch`, outside of function literals and of inner `try` blocks. What comes from a call has no limit, as the result of a function of the program |
 
-- `x.set(k, v)` guarda `v` em `x`, como `push`.
-- `new Bad({ list })` tem os níveis de um objeto literal, e `throw e;` tem os de `e`. Um `throw` dentro de um `catch` interno conta para o `try` de fora.
-- Ao calcular os tipos que se alcançam a partir de um parâmetro, uma união alcança todos os seus casos, e uma coleção alcança os seus valores. Um caso **não** alcança as uniões que o contêm. Em vez disso, alterar um valor de tipo união, com ou sem `| null`, conta como alterar um objeto de qualquer um dos casos ainda possíveis ali: é `T0203` se algum deles se alcança. Assim, declarar uma união em outro lugar nunca muda o resultado.
-- Por isso `map.get("ana")` de um parâmetro só de leitura não pode ser alterado, e `people.filter(isAdult)` pode crescer, mas as pessoas dentro dele, não.
+- `x.set(k, v)` stores `v` in `x`, as `push` does.
+- `new Bad({ list })` has the levels of an object literal, and `throw e;` has those of `e`. A `throw` inside an inner `catch` counts for the outer `try`.
+- When computing the types that are reached from a parameter, a union reaches all its cases, and a collection reaches its values. A case does **not** reach the unions that contain it. Instead, changing a value of a union type, with or without `| null`, counts as changing an object of any of the cases still possible there: it is `T0203` if any of them is reached. So declaring a union elsewhere never changes the result.
+- That is why `map.get("ana")` of a read-only parameter cannot be changed, and `people.filter(isAdult)` can grow, but the people inside it cannot be changed.
 
-## 13. Códigos
+## 13. Codes
 
-| Código | Nome | Quando |
+| Code | Name | When |
 | --- | --- | --- |
-| `T0314` | `invalid_union` | União sem uma marca única, ou com um caso não aceito |
-| `T0315` | `impossible_case` | Caso que já não é possível naquele ponto |
-| `T0316` | `missing_case` | `switch` exaustivo sem um dos casos |
-| `T0317` | `cannot_infer` | Argumento de tipo que não pode ser deduzido |
-| `T0318` | `infinite_type` | Tipo que contém a si mesmo sem fim |
-| `T0319` | `limit_not_met` | Argumento de tipo que não cumpre o limite |
-| `T0320` | `field_not_in_all_cases` | Campo que falta ou difere em algum caso possível |
-| `T0419` | `invalid_capture` | `own` ou empréstimo usado em um literal de função |
-| `T0509` | `unneeded_default` | `default` em um `switch` exaustivo |
-| `T0510` | `unchecked_in_literal` | Conta que pode falhar em um literal de função dentro de `checked`, sem `checked` próprio |
+| `T0314` | `invalid_union` | Union without a single tag, or with a case that is not accepted |
+| `T0315` | `impossible_case` | Case that is no longer possible at that point |
+| `T0316` | `missing_case` | Exhaustive `switch` without one of the cases |
+| `T0317` | `cannot_infer` | Type argument that cannot be deduced |
+| `T0318` | `infinite_type` | Type that contains itself without end |
+| `T0319` | `limit_not_met` | Type argument that does not meet the limit |
+| `T0320` | `field_not_in_all_cases` | Field that is missing or differs in some possible case |
+| `T0419` | `invalid_capture` | `own` or loan used in a function literal |
+| `T0509` | `unneeded_default` | `default` in an exhaustive `switch` |
+| `T0510` | `unchecked_in_literal` | Calculation that can fail in a function literal inside `checked`, without its own `checked` |
 
-- As posições são: em `T0314`, o caso ou campo que quebra a regra, ou o nome da união, se falta a marca; em `T0315`, o texto literal; em `T0316`, o `switch`; em `T0317`, o nome da função; em `T0318`, o nome do tipo ou da função; em `T0319`, o argumento de tipo, ou o nome da função, se foi deduzido; em `T0320`, o campo; em `T0419`, a variável; em `T0509`, o `default`; em `T0510`, a mesma que a conta tem em um defeito.
-- As mensagens informam: em `T0315`, os casos ainda possíveis; em `T0316`, os que faltam; em `T0319`, o tipo, o limite e o que falta; em `T0320`, os casos sem o campo.
-- `signatures` mostra as funções genéricas uma vez, com os parâmetros de tipo. Dos literais de função, mostra os que [alteram variáveis de fora](#o-que-um-literal-altera).
+- The positions are: in `T0314`, the case or field that breaks the rule, or the name of the union, if the tag is missing; in `T0315`, the text literal; in `T0316`, the `switch`; in `T0317`, the name of the function; in `T0318`, the name of the type or of the function; in `T0319`, the type argument, or the name of the function, if it was deduced; in `T0320`, the field; in `T0419`, the variable; in `T0509`, the `default`; in `T0510`, the same that the calculation has in a defect.
+- The messages tell: in `T0315`, the cases still possible; in `T0316`, those missing; in `T0319`, the type, the limit and what is missing; in `T0320`, the cases without the field.
+- `signatures` shows generic functions once, with the type parameters. Of the function literals, it shows those that [change outer variables](#what-a-literal-changes).
 
-## 14. Exemplos recusados
+## 14. Refused examples
 
-`Token` é `{ readonly kind: "number"; value: f64 } | { readonly kind: "plus" }`, e `Color` é `"red" | "blue"`.
+`Token` is `{ readonly kind: "number"; value: f64 } | { readonly kind: "plus" }`, and `Color` is `"red" | "blue"`.
 
-| Trecho | Código |
+| Line | Code |
 | --- | --- |
-| `print(token.value);`, sem testar `kind` | `T0320` |
+| `print(token.value);`, without testing `kind` | `T0320` |
 | `switch (token.kind) { case "plus": return; }` | `T0316` |
 | `switch (token.kind) { case "plus": return; default: return; }` | `T0509` |
 | `if (token.kind === "minus") { ... }` | `T0302` |
@@ -538,7 +540,7 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `const t: Token = { kind: "plus" }; switch (t.kind) { case "plus": return; case "number": return; }` | `T0315` |
 | `type Bad = Circle \| u32;` | `T0314` |
 | `const c: Color = "green";` | `T0302` |
-| `const c: Color = readName();`, com `readName(): string` | `T0302` |
+| `const c: Color = readName();`, with `readName(): string` | `T0302` |
 | `const f = (x) => x;` | `T0304` |
 | `const f = (n: u32): u32 => f(n);` | `T0201` |
 | `names.forEach(print);` | `T0302` |
@@ -547,13 +549,13 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `const b = try alloc<u8>(1); const f = () => b.length;` | `T0419` |
 | `function first(b: ref readonly u8[]): () => u8 { return () => b[0]; }` | `T0419` |
 | `const f: (b: ref readonly u8[]) => u8 = (b) => b[0];` | `T0302` |
-| `both(a < b, c > (d))`, com números | `T0302` |
+| `both(a < b, c > (d))`, with numbers | `T0302` |
 | `function set<T>(ref x: T): void { }` | `T0302` |
 | `let x: Person \| null = ana; const f = () => { x = null; }; if (x !== null) { print(x.name); }` | `T0310` |
 | `function same<T>(a: T, b: T): boolean { return a === b; }` | `T0302` |
 | `largest([ana, bia])` | `T0319` |
-| `largest([1, null])`, com contexto `u32 \| null` | `T0302` |
-| `largest(list)`, com `list: (u32 \| null)[]` | `T0319` |
+| `largest([1, null])`, with context `u32 \| null` | `T0302` |
+| `largest(list)`, with `list: (u32 \| null)[]` | `T0319` |
 | `new Map<string, u32 \| null>()` | `T0319` |
 | `function last<T extends Nullable>(list: T[]): T \| null { ... }` | `T0302` |
 | `function show<T extends Person>(x: T): void { }` | `T0302` |
@@ -561,43 +563,43 @@ As regras de Types-1 sobre quem pode alterar um parâmetro alcançam o que é no
 | `function f(people: Person[]): void { people.filter((p) => p.age > 9)[0].age = 0; }` | `T0203` |
 | `new Map<Person, u32>()` | `T0319` |
 | `const m = new Map();` | `T0317` |
-| `function deep<T>(x: T): void { deep([x]); }`, se usada | `T0318` |
+| `function deep<T>(x: T): void { deep([x]); }`, if used | `T0318` |
 | `print(map.get("a") + 1);` | `T0310` |
 | `function f(m: Map<string, u32>): void { m.set("a", 1); }` | `T0203` |
-| `ages.sort((a, b) => a - b);`, com `ages: u8[]` | `T0302` |
-| `throw new NotFound();`, com o campo `path` | `T0312` |
+| `ages.sort((a, b) => a - b);`, with `ages: u8[]` | `T0302` |
+| `throw new NotFound();`, with the field `path` | `T0312` |
 | `const q: Person = { age: 3, ...p };` | `T0102` |
-| `person?.name`, com `person: Person` | `T0302` |
-| `try checked(s.map((x) => x + 1))`, com `s: u8[]` | `T0510` |
+| `person?.name`, with `person: Person` | `T0302` |
+| `try checked(s.map((x) => x + 1))`, with `s: u8[]` | `T0510` |
 | `try checked(s.map((x) => try checked(x + 1)))` | `T0508` |
 
-## 15. Fora de Types-2
+## 15. Not in Types-2
 
-Módulos, classes, métodos em interfaces, `unknown`, uniões sem marca, literais numéricos como tipo, tuplas, valores padrão de parâmetros, `function` dentro de função, `Map` com objetos como chave, `struct` e `async`. A etapa de cada um, quando há, está no [plano](plano.md).
+Modules, classes, methods in interfaces, `unknown`, unions without a tag, numeric literals as a type, tuples, default values of parameters, `function` inside a function, `Map` with objects as keys, `struct` and `async`. The stage of each one, when there is one, is in the [plan](plano.md).
 
-## 16. Pronto quando
+## 16. Ready when
 
-Estas metas foram fixadas antes da implementação e, a partir daí, só podem ficar mais exigentes.
+These goals were set before the implementation and, from then on, can only become stricter.
 
-Tudo no Linux e no Windows (Wine), com a validação do repositório:
+Everything on Linux and on Windows (Wine), with the validation of the repository:
 
-1. **Compatibilidade:** todos os testes de Types-0 e Types-1 passam sem alteração, e o compilador continua compilando a si mesmo com bytes idênticos. A exceção são doze recusas antigas. Cinco passam a ser aceitas, porque o Types-2 aceita o recurso: `if` sem chaves, campo opcional, `[...a]`, `?.` e `indexOf` em vetor de vetores. Sete mantêm código e posição e mudam só o texto da mensagem: `readonly` sem vetor, `switch` de `f64`, `switch` de `boolean`, as duas de instrução solta no arquivo e as duas de `for...of` sobre `string` e sobre `own`. Cada uma das cinco ganha um teste que confere o resultado ao rodar.
-2. **Cobertura:** cada linha das tabelas de métodos, limites e códigos, e cada linha da seção 14, tem ao menos um teste que a aceita ou recusa, com a posição. Todos os exemplos deste documento são compilados como testes, e o da seção 1 dá a saída escrita. `signatures` tem testes para cada forma de alterar uma variável capturada.
-3. **Coletor:** todos os programas de teste dão a mesma saída com `TYPES_GC_STRESS=1`, inclusive com funções guardadas que alteram variáveis capturadas.
-4. **Coleções:** um milhão de sequências sorteadas de operações em `Map` e `Set`, inclusive alterando durante o `for`, dão o mesmo resultado que no Node. A posição de toda chave vem de uma função de hash com segredo já conhecida e estudada, como a SipHash, que passa nos vetores de teste publicados por seus autores. Inserir um milhão de chaves `string` feitas para colidir em uma tabela sem segredo leva até 2 vezes o tempo de um milhão de chaves sorteadas do mesmo tamanho.
-5. **Genéricos:** em 100 funções genéricas de teste, o número de instruções executadas, contado no Linux, é igual ao da versão escrita à mão para um tipo, com até 3% de diferença. Instruções não têm o ruído do tempo.
-6. **Sorteio:** `fuzz.ts` passa a gerar uniões, funções, genéricos e coleções, com pelo menos mil programas por validação e nenhum resultado diferente do esperado.
-7. **Uso real:** cinco programas novos em `tests/programs/`, com referências em C e TypeScript: compressão LZW com `Map`, solucionador SAT, coloração de grafos com `map`, `filter` e `reduce`, índice espacial genérico e um gerador de tabelas para analisadores sintáticos, com até 600 linhas de Types, conferido em 200 gramáticas. Nenhum deles é tarefa do [teste de agentes](teste-de-agentes.md).
-8. **Desempenho:** nesses cinco, no Linux, a média geométrica do tempo não é maior que a do Node, com entradas em que o Node leva pelo menos 1 segundo. Assim, a partida dele não favorece Types. No Wine, o Node não é medido.
-9. **O compilador usa o Types-2:** ele deixa de guardar o programa em um vetor `u64[]` com posições fixas e passa a usar interfaces, uniões e `Map`, com os mesmos resultados. O tempo para compilar a si mesmo não passa de 1,5 vez o anterior. É a última mudança da etapa, compilada pela versão que cumpre os itens 1 a 8.
+1. **Compatibility:** all the tests of Types-0 and Types-1 pass without change, and the compiler still compiles itself with identical bytes. The exception is twelve old refusals. Five become accepted, because Types-2 accepts the feature: `if` without braces, optional field, `[...a]`, `?.` and `indexOf` on an array of arrays. Seven keep code and position and only change the text of the message: `readonly` without an array, `switch` of `f64`, `switch` of `boolean`, the two of a statement loose in the file and the two of `for...of` on `string` and on `own`. Each of the five gets a test that checks the result when run.
+2. **Coverage:** each line of the tables of methods, limits and codes, and each line of section 14, has at least one test that accepts or refuses it, with the position. All the examples of this document are compiled as tests, and that of section 1 gives the written output. `signatures` has tests for each way of changing a captured variable.
+3. **Collector:** all the test programs give the same output with `TYPES_GC_STRESS=1`, also with stored functions that change captured variables.
+4. **Collections:** a million random sequences of operations on `Map` and `Set`, also changing during the `for`, give the same result as in Node. The position of every key comes from a hash function with a secret that is already known and studied, such as SipHash, which passes the test vectors published by its authors. Inserting a million `string` keys made to collide in a table without a secret takes up to 2 times the time of a million random keys of the same size.
+5. **Generics:** in 100 generic test functions, the number of instructions executed, counted on Linux, is equal to that of the version written by hand for one type, with up to 3% of difference. Instructions do not have the noise of time.
+6. **Random programs:** `fuzz.ts` starts to generate unions, functions, generics and collections, with at least a thousand programs per validation and no result different from the expected.
+7. **Real use:** five new programs in `tests/programs/`, with references in C and TypeScript: LZW compression with `Map`, SAT solver, graph coloring with `map`, `filter` and `reduce`, generic spatial index and a generator of tables for parsers, with up to 600 lines of Types, checked on 200 grammars. None of them is a task of the [test with agents](teste-de-agentes.md).
+8. **Performance:** in these five, on Linux, the geometric mean of the time is not greater than that of Node, with inputs in which Node takes at least 1 second. So its start does not favor Types. On Wine, Node is not measured.
+9. **The compiler uses Types-2:** it no longer stores the program in a `u64[]` array with fixed positions and starts to use interfaces, unions and `Map`, with the same results. The time to compile itself does not go over 1.5 times the previous one. It is the last change of the stage, compiled by the version that meets items 1 to 8.
 
-O item 9 fica em um PR próprio, porque precisa ser compilado por uma versão já registrada com os itens 1 a 8. A etapa só fecha quando ele entrar.
+Item 9 is in a PR of its own, because it must be compiled by a version already registered with items 1 to 8. The stage only closes when it enters.
 
-### Diferenças aceitas
+### Accepted differences
 
-- **Critério 6:** o sorteio dos recursos novos está em `fuzz-managed.ts`, e não em `fuzz.ts`, como no Types-1. São 1.500 programas por validação. Mais 1.500, em `fuzz-passing.ts`, são de erros e efeitos que passam de uma função para outra.
-- **Critério 5:** nas funções que usam `Map` ou `Set`, compara-se a média de 24 execuções, porque o segredo sorteado muda o número de buscas de um processo para outro. O limite de 3% vale também para essa média, e a maior diferença encontrada foi 1,9%. Nas outras, basta uma execução, e a diferença é zero.
+- **Criterion 6:** the random programs of the new features are in `fuzz-managed.ts`, and not in `fuzz.ts`, as in Types-1. There are 1,500 programs per validation. Another 1,500, in `fuzz-passing.ts`, are of errors and effects that go from one function to another.
+- **Criterion 5:** in the functions that use `Map` or `Set`, the mean of 24 runs is compared, because the secret that is drawn changes the number of searches from one process to another. The limit of 3% is also for this mean, and the largest difference found was 1.9%. In the others, one run is enough, and the difference is zero.
 
-### Desempenho medido
+### Measured performance
 
-No Linux, a média geométrica dos cinco programas do item 7 é 0,60 vez o tempo do Node: 0,48 na coloração de grafos, 0,56 no índice espacial, 0,60 no gerador de tabelas, 0,61 no LZW e 0,75 no solucionador SAT. As chaves feitas para colidir levam 1,01 vez o tempo das sorteadas, e 1,07 no Wine.
+On Linux, the geometric mean of the five programs of item 7 is 0.60 times the time of Node: 0.48 in graph coloring, 0.56 in the spatial index, 0.60 in the table generator, 0.61 in LZW and 0.75 in the SAT solver. The keys made to collide take 1.01 times the time of the random ones, and 1.07 on Wine.

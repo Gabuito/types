@@ -126,27 +126,39 @@ function found(before: u64[], start: u64): u64 {
   return 65536;
 }
 ${tests.join("")}export function main(): void uses io.out {\n${types.map((_, i) => `  t${i}();\n`).join("")}}\n`;
-    const c = `#include <stddef.h>\n#include <stdio.h>\n${types.map((type) => `struct ${type.name} { ${type.fields.map((field) => `${typeof field.type === "string" ? C[field.type] : `struct ${field.type.name}`} ${field.name};`).join(" ")} };\n`).join("")}
-int main(void) {\n${small.map(({ type, list }) => `  { struct A { unsigned char first; struct ${type.name} then; };\n${list.map(({ path }) => `    printf("%d ", (int)offsetof(struct ${type.name}, ${path}));\n`).join("")}    printf("%d %d\\n", (int)(sizeof(struct ${type.name}) + offsetof(struct ${type.name}, ${list[0]!.path})), (int)(offsetof(struct A, then) + offsetof(struct ${type.name}, ${list[0]!.path}))); }\n`).join("")}  return 0;\n}\n`;
+    const c = `${types.map((type) => `struct ${type.name} { ${type.fields.map((field) => `${typeof field.type === "string" ? C[field.type] : `struct ${field.type.name}`} ${field.name};`).join(" ")} };\nstruct A${type.name} { unsigned char first; struct ${type.name} then; };\n`).join("")}
+const int places[] = {
+${small.map(({ type, list }) => {
+  const of = (path: string, name = type.name) => `__builtin_offsetof(struct ${name}, ${path})`;
+  return `${list.map(({ path }) => of(path)).join(", ")}, sizeof(struct ${type.name}) + ${of(list[0]!.path)}, ${of("then", `A${type.name}`)} + ${of(list[0]!.path)}`;
+}).join(",\n")} };\n`;
     const source = join(folder, "layout.ty");
     const output = join(folder, `layout${exe}`);
     writeFileSync(source, text);
     writeFileSync(join(folder, "layout.c"), c);
-    const build = spawnSync(compiler, ["build", "--internal", source, "-o", output], { encoding: "utf8" });
+    const build = launch(compiler, ["build", "--internal", source, "-o", output]);
     const reference = spawnSync("clang", [join(folder, "layout.c"), "-o", join(folder, "layout-c")], { encoding: "utf8" });
-    // estes tipos têm a mesma disposição nos dois sistemas: o clang mede no Linux, e o executável roda em cada um
-    if (build.status !== 0 || reference.status !== 0) {
-      failed(`${build.stderr || build.stdout}${reference.stderr}`.slice(0, 500), text);
+    // o clang só escreve a tabela, sem ligar nada, e assim diz a disposição dos dois sistemas
+    const tables = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"].map((target) => {
+      const result = spawnSync("clang", [`--target=${target}`, "-S", "-emit-llvm", "-o", "-", join(folder, "layout.c")], { encoding: "utf8" });
+      const table = result.stdout.match(/@places = .*?\[\d+ x i32\] \[(.*?)\]/)?.[1];
+      if (table === undefined) throw new Error(result.stderr);
+      return [...table.matchAll(/i32 (\d+)/g)].map((one) => one[1]!);
+    });
+    if (build.status !== 0) {
+      failed(`${build.stderr || build.stdout}`.slice(0, 500), text);
       continue;
     }
-    const ours = spawnSync(output, { encoding: "utf8" }).stdout.replaceAll("\r", "").trimEnd().split("\n");
-    const theirs = spawnSync(join(folder, "layout-c"), { encoding: "utf8" }).stdout.trimEnd().split("\n");
-    places += theirs.reduce((sum, line) => sum + line.split(" ").length, 0);
-    for (let i = 0; i < theirs.length; i++) {
-      if (ours[i] !== theirs[i]) failed(`${declared(types[i]!).trim()}\n  Types: ${ours[i]}\n  clang: ${theirs[i]}`, text);
-    }
+    const ours = launch(output, []).stdout.replaceAll("\r", "").trimEnd().split("\n");
+    places += tables[0]!.length;
+    let at = 0;
+    small.forEach(({ type, list }, i) => {
+      const [linux, other] = tables.map((table) => table.slice(at, at + list.length + 2).join(" "));
+      at += list.length + 2;
+      if (ours[i] !== linux || ours[i] !== other) failed(`${declared(type).trim()}\n  Types:           ${ours[i]}\n  clang, Linux:   ${linux}\n  clang, Windows: ${other}`, text);
+    });
   }
-  console.log(`disposição: ${total} tipos, ${places} lugares iguais aos do clang`);
+  console.log(`disposição: ${total} tipos, ${places} lugares iguais aos do clang para Linux e para Windows`);
 }
 
 // ---------------------------------------------------------------- programas
@@ -548,9 +560,17 @@ ${programs.map((_, i) => `    case "${i}": p${i}(); break;\n`).join("")}    defa
   return { text, expected, output: "" };
 }
 
+// No Wine, os dois executáveis são do Windows.
+const command = (path: string, given: string[]) => (wine === null ? [path, ...given] : [...wine.prefix, wine.loader, path, ...given]);
+function launch(path: string, given: string[]): { status: number | null; stdout: string; stderr: string } {
+  const [first, ...rest] = command(path, given);
+  return spawnSync(first!, rest, { encoding: "utf8" });
+}
+
 function start(path: string, given: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
   return new Promise((done) => {
-    const child = spawn(path, given, { stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
+    const [first, ...rest] = command(path, given);
+    const child = spawn(first!, rest, { stdio: ["ignore", "pipe", "pipe"], timeout: 60_000 });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (data) => (stdout += data));

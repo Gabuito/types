@@ -1,4 +1,4 @@
-import { isWhole, typeRecord } from "./compound.ty";
+import { isLinear, isManaged, isWhole, typeRecord } from "./compound.ty";
 import { rootOf } from "./copies.ty";
 import {
   DEFECT_NULL,
@@ -21,6 +21,7 @@ import {
   NONE,
   OBJ_LENGTH,
   OP_EQ,
+  TY_STRING,
 } from "./defs.ty";
 import {
   CC_C,
@@ -62,7 +63,7 @@ import {
 import { compareNull, operandField, operandStorage, storeAs } from "./managed.ty";
 import { Limit } from "./memory.ty";
 import { isPlain } from "./plain.ty";
-import { Bytes, Compiler, Node, Symbol, blankRegion, fieldOf, symbolOf } from "./shapes.ty";
+import { Bytes, Compiler, Func, Node, Symbol, blankRegion, fieldOf, symbolOf } from "./shapes.ty";
 import { nullPlace, sizeOf, wordsOf } from "./struct.ty";
 
 // ================================================================ code for structs
@@ -305,8 +306,9 @@ export function operandPart(ref m: Compiler, c: ref u8[], n: Node): void throws 
 
 // ---------------------------------------------------------------- values
 
-// Its address in rax. A place is not copied, so this is only for what reads it at once.
-function borrow(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+// Its address in rax. A place is not copied, so this is only for what reads it before anything can
+// change it.
+export function borrow(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
   if (n.kind === E_FIELD || n.kind === E_INDEX) {
     try operandPart(ref m, ref c, n);
     placeAddress(ref m, ref c, RAX);
@@ -501,6 +503,23 @@ function popInto(ref m: Compiler, c: ref u8[], ref n: Node, target: Bytes): void
   bind(ref m, end);
 }
 
+// The function cannot change what the arguments are parts of, because it gets only values, and there
+// are no variables outside of functions. So the places in arrays and objects do not need a copy:
+// what has them is alive until the end of the call.
+export function onlyLends(m: Compiler, f: Func, list: Node | null): boolean {
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    if (isLinear(parameter.type) || (isManaged(parameter.type) && parameter.type !== TY_STRING)) {
+      return false;
+    }
+  }
+  for (let argument: Node | null = list; argument !== null; argument = argument.next) {
+    if (!isPlain(argument.first!)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 // ---------------------------------------------------------------- variables
 
 // The place of a new variable of a struct, which is not a parameter.
@@ -570,7 +589,7 @@ export function assignWhole(
       try valueInto(ref m, ref c, ref value, place);
       return;
     }
-    try generateExpression(ref m, ref c, ref value);
+    try borrow(ref m, ref c, ref value);
     operandFrame(ref m, symbol.slot);
     try storeWhole(ref m, ref c, symbol.type);
     return;

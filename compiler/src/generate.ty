@@ -270,10 +270,12 @@ import { generateRun, isKept } from "./test.ty";
 import {
   addressOf,
   assignWhole,
+  borrow,
   compareWhole,
   declareValue,
   generateWhole,
   isNear,
+  onlyLends,
   operandPart,
   passTarget,
   receiveTarget,
@@ -2929,13 +2931,18 @@ export function callUser(
       last = argument;
     }
   }
+  const lends: boolean = !isRaw && onlyLends(m, f, n.first);
   let parameter: Symbol | null = f.params;
   for (let argument: Node | null = n.first; argument !== null; argument = argument.next) {
     try room(ref m, c);
     const value = argument.first!;
     const type: u64 = parameter!.type;
     if (!isSimple(m, value)) {
-      try generateExpression(ref m, ref c, ref value);
+      if (lends && isWhole(type)) {
+        try borrow(ref m, ref c, ref value);
+      } else {
+        try generateExpression(ref m, ref c, ref value);
+      }
       if ((type & TY_MODE) === TY_OWN) {
         // it has an owner until the call, in case a later argument throws
         const owner = blankSymbol();

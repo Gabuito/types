@@ -32,6 +32,7 @@ for other in "$seed" "$((seed + 1009))" "$((seed + 2018))"; do
 done
 start 1-recusas rejected.ts
 start 2-programas programs.ts
+start 3-structs structs.ts --seed "$seed" --count 6000 --layouts 200
 start 3-aleatorios fuzz.ts --seed "$seed" --count 1000
 start 3-nomes names.ts --seed "$seed"
 start 4-corrompidos mutate.ts --seed "$seed" --count 9000
@@ -91,6 +92,7 @@ start 5-palavras words.ts
 wait
 start 6-programas-wine programs.ts --wine
 start 7-aleatorios-wine fuzz.ts --wine --seed $((seed + 1000)) --count 100
+start 7-structs-wine structs.ts --wine --seed "$((seed + 1000))" --count 400 --layouts 80
 start 8-sistema-wine host.ts --wine
 wait
 start 8-coletor-wine heap.ts --wine

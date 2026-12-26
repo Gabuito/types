@@ -161,6 +161,7 @@ import { sizeOf } from "./struct.ty";
 import { literalOf } from "./types.ty";
 import {
   addressOf,
+  borrow,
   copyBytes,
   copyOperand,
   declareValue,
@@ -576,7 +577,9 @@ export function assignPlace(ref m: Compiler, c: ref u8[], ref n: Node): void thr
   const root = rootOf(place);
   const offset: u64 = insideOf(m, place, root);
   try preparePlace(ref m, ref c, ref root);
-  if (operator === NONE) {
+  if (isWhole(type)) { // even if it is the same place, it is copied to where it is
+    try borrow(ref m, ref c, ref value);
+  } else if (operator === NONE) {
     try generateExpression(ref m, ref c, ref value);
   } else {
     try operandPlace(ref m, ref c, root);

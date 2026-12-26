@@ -59,6 +59,7 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `compound.ty` | Tipos com partes: vetores, interfaces e `T \| null` |
 | `flow.ty` | Posse de memória, empréstimos, caminhos sem `return`, `try` e `catch` |
 | `encode.ty`, `generate.ty`, `managed.ty`, `raw.ty` | Geração das instruções; `managed.ty` cuida de texto, objetos e vetores |
+| `struct.ty`, `copies.ty`, `whole.ty` | `struct`: tamanho e lugar dos campos, quem mudaria uma cópia sem querer, e as instruções para os valores que ocupam mais que um registrador |
 | `image.ty` | Formatos ELF e PE |
 | `format.ty` | `types format` e `types pack`: o único estilo |
 | `guide.ty` | `types guide`: `guide.md` e o que cada módulo de `std` exporta, tirado do próprio texto dele |
@@ -95,6 +96,13 @@ O gerador traduz a árvore direto, sem representação intermediária, com seis 
 - Uma função `raw` curta é copiada no lugar da chamada, e seus argumentos vão direto para os registradores.
 - O primeiro valor de uma conta espera em um registrador, e não na pilha, quando o que vem depois não chama nada (`plain.ty`).
 - Uma escolha entre dois valores que não leem a memória, não param o programa e custam pouco é feita sem desvio, com `cmov`. Vale para `c ? a : b` e para `if`/`else` que só atribuem à mesma variável.
+
+O valor de um `struct` fica no quadro da função, dentro do vetor ou dentro do objeto, com a disposição do C, e `| null` põe depois dele uma palavra que diz se há valor. Para o gerador, o valor de uma expressão desse tipo é o endereço dos bytes, em `rax`, e esses bytes não mudam até o fim do comando: estão em uma variável ou em uma região do quadro. Por isso:
+
+- Ler um lugar de um vetor ou objeto copia na hora, e passar uma variável ou um valor já copiado a uma função passa só o endereço.
+- Quem chama diz, em `r11`, onde quer o resultado, e nunca é um lugar que alguém possa ler antes do fim da função.
+- Um valor novo é feito direto no lugar dele só se nada nele pode lançar, chamar ou ler o antigo (`isSafe`). Se não, é feito à parte e copiado.
+- `for...of` usa o próprio elemento, sem cópia, quando nada no laço pode mudar ou mover um elemento (`isQuiet`, em `plain.ty`).
 
 O comando `run` gera os mesmos bytes que `build` gravaria e os executa como outro processo, que herda a entrada, as saídas e o ambiente. O programa inteiro é gerado a cada vez.
 
@@ -172,12 +180,13 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 
 | Arquivo em `test/` | O que confere |
 | --- | --- |
-| `rejected.ts` | O código, a posição exata e a mensagem de cada erro de compilação, e o lugar que `related` aponta. Da semente, só o código e a posição. Onde há `fix`, aplica-o e exige que o programa passe; se ela leva a outro erro em quem chama, o caso diz qual. `rejected.txt` tem os casos de Types-0, `rejected-1.txt`, os de Types-1, `rejected-2.txt`, os de Types-2, e `rejected-3.txt`, os de Types-3 |
-| `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1, Types-2 e Types-3, em `programs-1.txt`, `programs-2.txt` e `programs-3.txt`, rodam também com uma coleta em cada alocação |
+| `rejected.ts` | O código, a posição exata e a mensagem de cada erro de compilação, e o lugar que `related` aponta. Da semente, só o código e a posição. Onde há `fix`, aplica-o e exige que o programa passe; se ela leva a outro erro em quem chama, o caso diz qual. `rejected.txt` tem os casos de Types-0, `rejected-1.txt`, os de Types-1, `rejected-2.txt`, os de Types-2, `rejected-3.txt`, os de Types-3, e `rejected-4.txt`, os de Types-4 |
+| `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1 a Types-4, em `programs-1.txt` a `programs-4.txt`, rodam também com uma coleta em cada alocação |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
 | `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos, `null`, uniões, funções como valores, genéricos, `Map`, `Set`, constantes globais com vetores e erros com campos: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
+| `structs.ts` | `struct`: o lugar de cada campo de tipos sorteados contra o clang, e programas sorteados que copiam, passam e devolvem valores enquanto os vetores e objetos de onde eles vieram mudam, contra os mesmos programas em JavaScript com cada cópia feita à mão |
 | `methods.ts` | Cada método que a linguagem oferece, sozinho em um programa, com `.` e com `?.`, também em um valor `null` |
-| `compatible.ts` | Refaz a 0.1.0, a 0.2.1, a 0.3.0 e a 0.3.1 e confere que tudo o que cada uma aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md) e [`types-3.md`](../docs/types-3.md#16-compatibility). Antes, `convert.ts` passa cada programa às formas da 0.3.0, com as correções do próprio compilador. As recusas permitidas estão no arquivo, uma a uma |
+| `compatible.ts` | Refaz a 0.1.0, a 0.2.1, a 0.3.0, a 0.3.1 e a 0.4.0 e confere que tudo o que cada uma aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md) e [`types-3.md`](../docs/types-3.md#16-compatibility). Antes, `convert.ts` passa cada programa às formas da 0.3.0, com as correções do próprio compilador. As recusas permitidas estão no arquivo, uma a uma |
 | `wrap.ts` | `wrap<T>` com contas dentro, sorteadas e comparadas com uma conta à parte, de inteiros sem limite. O que continua conferido dentro dele para com o defeito certo |
 | `format.ts` | `types format` e `types pack`, com os textos dos outros testes, os do compilador e os da biblioteca, também com espaços e comentários sorteados: só o espaço e a vírgula final mudam, formatar de novo não muda nada, e o binário é o mesmo |
 | `optimized.ts` | O que o gerador faz mais rápido contra a 0.3.0, que não faz: escolhas sem desvio, valores que esperam em registradores, acessos que só a condição permite e textos que crescem enquanto outros nomes guardam o que eles eram. A saída, o defeito e a posição precisam ser iguais |

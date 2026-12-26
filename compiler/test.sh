@@ -72,6 +72,7 @@ wait
 start 5-compatibilidade-0.1.0 compatible.ts --old 0.1.0 --seed "$seed"
 start 5-compatibilidade-0.2.1 compatible.ts --old 0.2.1 --seed "$seed"
 start 5-compatibilidade-0.3.0 compatible.ts --old 0.3.0 --seed "$seed"
+start 5-compatibilidade-0.3.1 compatible.ts --old 0.3.1 --seed "$seed"
 start 5-wrap wrap.ts --seed "$seed"
 start 5-metodos methods.ts
 start 5-sem-uso unused.ts --seed "$seed"

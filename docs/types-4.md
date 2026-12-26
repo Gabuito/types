@@ -485,7 +485,7 @@ function readNote(folder: string, name: string, limit: usize): string throws Fil
 
 **Nothing touches the disk before it.** A `stat(joinPath(folder, path))` before `openInside` already tells if something exists outside of the folder. A program that receives only names, and not paths, first checks that the name is in `readDirectory(folder)`.
 
-**What it guarantees:** the file is a regular file that was inside `folder` when it was checked. The place is checked before the type and the permission: what exists outside is always `outside`, whatever it is. What was checked is what was opened, even if someone replaces a folder by a link in between. Nothing outside of the folder, and nothing that is not a regular file, is opened for reading. A pipe or a device is `notFile`, without waiting for it. On Wine, this last guarantee is weaker, because it answers about the name of the file, and not about the file that was opened: if someone makes a replacement during the call and undoes it before the question, a file from outside can be returned.
+**What it guarantees:** the file is a regular file that was inside `folder` when it was checked. The place is checked before the type and the permission: what exists outside is `outside`, whatever it is, except in one case on Linux, `other`, described below. What was checked is what was opened, even if someone replaces a folder by a link in between. Nothing outside of the folder, and nothing that is not a regular file, is opened for reading. A pipe or a device is `notFile`, without waiting for it. On Wine, this last guarantee is weaker, because it answers about the name of the file, and not about the file that was opened: if someone makes a replacement during the call and undoes it before the question, a file from outside can be returned.
 
 **First, only by the text,** without touching the disk and in this order:
 
@@ -512,6 +512,7 @@ function readNote(folder: string, name: string, limit: usize): string throws Fil
 - Two cases depend on the system: a file in the middle of the path, as in `a.txt/b`, is `notDirectory` on Linux and can be `notFound` on Windows; a name that is too long is `invalidPath` on Linux and can be `notFound` on Windows.
 - The place of the folder is asked for before and after that of the file. If it changed, the reason is `other`.
 - "Inside" compares the places that the system gives for the two, already without links, and by whole folders: `notes-2` is not inside `notes`. On Linux, `/proc` answers this; without it, the reason is always `other`. On Windows, it is also `other` in a volume without a letter, which has no such place.
+- On Linux, the place that `/proc` gives is only a name, and the same name can lead to another file, as under another root or below a mounted disk. So the file is reached again from the folder that was opened, by the folders in that name and without following links, and it has to be the same file. If it is not, the reason is `other`, even if the file is outside. `fileResponse` does this since 0.3.1.
 
 **What it does not guarantee**
 

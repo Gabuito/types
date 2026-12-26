@@ -364,7 +364,7 @@ class Generator {
   }
   name(prefix: string): string {
     const name = `${prefix}${this.names++}`;
-    return name === "f64" || (ints as string[]).includes(name) ? this.name(prefix) : name;
+    return name === "f64" || name === "f32" || (ints as string[]).includes(name) ? this.name(prefix) : name;
   }
   mark(): [string, number] {
     const id = this.marks++;

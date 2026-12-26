@@ -1,6 +1,6 @@
-// O programa de mounts.ts: PASTA VEZES CAMINHO... pede cada caminho a fileResponse, e diz quantas vezes cada
-// resposta veio.
-import { FileFailed } from "std/fs";
+// O programa de mounts.ts: PASTA VEZES CAMINHO... pede cada caminho a fileResponse e a openInside, e diz quantas
+// vezes cada resposta veio. As de openInside só aparecem se não forem as mesmas.
+import { FileFailed, openInside } from "std/fs";
 import { fileResponse } from "std/http";
 
 function answer(folder: string, path: string): string uses fs.read {
@@ -15,15 +15,36 @@ function answer(folder: string, path: string): string uses fs.read {
   }
 }
 
+function opened(folder: string, path: string): string uses fs.read {
+  try {
+    const input = try openInside(folder, path);
+    return `ok ${try input.read(1000)}`;
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        return e.reason;
+    }
+  }
+}
+
+function counted(seen: Map<string, u32>): string {
+  return [...seen.keys()].map((one) => `${one} ${seen.get(one) ?? 0}`).join(", ");
+}
+
 export function main(): void uses io.out, os.args, fs.read {
   const a = args();
   const times = parse<u32>(a[1]) ?? 1;
   for (const path of a.slice(2)) {
     const seen = new Map<string, u32>();
+    const inside = new Map<string, u32>();
     for (let i: u32 = 0; i < times; i++) {
       const one = answer(a[0], path);
       seen.set(one, (seen.get(one) ?? 0) + 1);
+      const other = opened(a[0], path);
+      inside.set(other, (inside.get(other) ?? 0) + 1);
     }
-    print([...seen.keys()].map((one) => `${one} ${seen.get(one) ?? 0}`).join(", "));
+    const first = counted(seen);
+    const second = counted(inside);
+    print(first === second ? first : `${first}, openInside: ${second}`);
   }
 }

@@ -1,6 +1,7 @@
 // HTTP/1.1, by RFC 9110 and RFC 9112, and by the stricter way where they leave a choice. A program
 // is only asked about whole requests with nothing wrong.
 import { hostOf, shown } from "std/internal/address";
+import { findInside } from "std/internal/inside";
 import {
   addressOfText, CLOSED, DENIED, failed, INVALID_PATH, isFailure, NOT_DIRECTORY, NOT_FILE, NOT_FOUND, NOT_YET, NOTHING, oneLine, OUTSIDE,
   systemCodeOf, zeros,
@@ -10,10 +11,10 @@ import {
   waitAny, watch,
 } from "std/internal/net";
 import { FileFailed, FileReason } from "std/fs";
-import { closeHandle, openInside, readFrom, steady, today } from "std/internal/system";
+import { closeHandle, readFrom, steady, today } from "std/internal/system";
 import { JsonFailed, stringifyJson } from "std/json";
 import { connect, Connection, Listener, NetFailed } from "std/net";
-import { extensionOf, normalizePath } from "std/path";
+import { extensionOf } from "std/path";
 
 // One field of a request or response.
 export interface Header {
@@ -1597,20 +1598,14 @@ export function jsonResponse<T extends Json>(status: u16, value: T): Response th
 // The whole file goes to memory, even one that memoryLimit then refuses: it is not for files larger than
 // the memory that can be spared.
 export function fileResponse(root: string, path: string): Response throws FileFailed uses fs.read {
-  if (root === "" || root.includes("\0") || path.includes("\0")) {
-    throw new FileFailed({ path, reason: "invalidPath", systemCode: 0 });
-  }
   let place = path;
   while (place.startsWith("/")) {
     place = place.slice(1);
   }
-  const plain = normalizePath(place);
-  if (plain === ".." || plain.startsWith("../")) {
-    throw new FileFailed({ path, reason: "outside", systemCode: 0 });
-  }
-  const file = openInside(root, place);
+  const found = findInside(root, place);
+  const file = found.result;
   if (failed(file)) {
-    throw new FileFailed({ path, reason: whyNot(file), systemCode: systemCodeOf(file) });
+    throw new FileFailed({ path: found.ofFolder ? root : path, reason: whyNot(file), systemCode: systemCodeOf(file) });
   }
   const parts: string[] = [];
   let room: usize = READ_AT_ONCE;

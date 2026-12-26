@@ -493,7 +493,7 @@ if (windows || run(["strace", "-V"], "").exit !== 0) {
   }
   expect("sync onde não há disco", traced(["broken::/dev/null::a,sync,b"]).stdout, "ok ok ok ok\n");
   expect("free não diz nada", traced(["again::x::a"], "-e", "inject=write:error=EIO:when=1").stdout, "3\n");
-  for (const command of ["put::x::#9000", "finish::x::a", "new::y::a", "append::x::a", "pieces::x::#3", "giveup::x::#9000", "again::x::a", "get::x::100000", "lines::x", "both::x", "many::x::3", "replace::x::#9000", "replace::y::a", "stat::x", "list::.", "make::m/n/o", "remove::x", "rename::x::y", "text::x", "part::x::9999", "whole::x::#9000", "data::x::a", "program::x::a"]) {
+  for (const command of ["put::x::#9000", "finish::x::a", "new::y::a", "append::x::a", "pieces::x::#3", "giveup::x::#9000", "again::x::a", "get::x::100000", "inside::x", "lines::x", "both::x", "many::x::3", "replace::x::#9000", "replace::y::a", "stat::x", "list::.", "make::m/n/o", "remove::x", "rename::x::y", "text::x", "part::x::9999", "whole::x::#9000", "data::x::a", "program::x::a"]) {
     const prepare = () => {
       fresh();
       writeFileSync(at("x"), lines(9000));
@@ -524,9 +524,9 @@ if (windows || run(["strace", "-V"], "").exit !== 0) {
       }
       expect(`${name}: fim`, [result.exit, /^alloc live=0 /.test(result.stderr) || result.stderr], [0, true]);
       // fchmod e o resto dizem a falha; giveup e again a contam, e free fecha sem dizer nada.
-      const quiet = (command.startsWith("giveup") || command.startsWith("many") || command.startsWith("get") || command.startsWith("lines") || command.startsWith("both") || command.startsWith("text") || command.startsWith("part")) && call === "close";
+      const quiet = (command.startsWith("giveup") || command.startsWith("many") || command.startsWith("get") || command.startsWith("inside") || command.startsWith("lines") || command.startsWith("both") || command.startsWith("text") || command.startsWith("part")) && call === "close";
       const counted = command.startsWith("again") ? (call === "write" ? `${4 - count}\n` : "0\n") : command.startsWith("finish") && "false\n";
-      if (!quiet && !(command.startsWith("list") && call === "close") && !(call === "readlink")) expect(`${name}: dito`, result.stdout.replace(/ em m(\/n)?\n/, "\n"), counted && call !== "open" ? counted : "falhou: other\n");
+      if (!quiet && !(command.startsWith("list") && call === "close") && !(call === "readlink")) expect(`${name}: dito`, result.stdout.replace(/ em (m(\/n)?|\.)\n/, "\n"), counted && call !== "open" ? counted : "falhou: other\n");
       if (command.startsWith("replace") && call !== "unlink") {
         expect(`${name}: temporários`, leftovers(), []);
         if (result.stdout !== "ok\n") expect(`${name}: o antigo`, existsSync(at("x")) && text("x") === lines(9000), true);

@@ -492,14 +492,18 @@ async function folders() {
   // O número é o que o sistema deu, ou 0 no que o servidor recusa sozinho.
   const refused = async (path: string, reason: string, linux = 0, other = 0) => expect(`o arquivo ${path}`, await ask(path), [404, "text/plain; charset=utf-8", `${reason}/${windows ? other : linux}`]);
   await refused("nada", "notFound", 2, 2);
-  await refused("", "notFile", 0, 5);
-  await refused("sub", "notFile", 0, 5);
+  await refused("", "notFile");
+  await refused("sub", "notFile");
+  for (const path of ["a.txt/", "a.txt/.", "nada/", "nada/.."]) await refused(path, "notFile"); // só pelo texto, desde a 0.4.0
+  expect("o que .. tira do texto", await ask("nada/../a.txt"), [200, "text/plain; charset=utf-8", "texto"]);
   for (const path of ["../segredo", "..%2fsegredo", "%2e%2e/segredo", "sub/../../segredo", "../arquivos-2/x", "../arquivos/a.txt", "..", "../../../../../../etc/passwd"]) await refused(path, "outside");
   for (const path of ["/etc/passwd", "%2fetc%2fpasswd", "//etc/passwd", "%252e%252e/segredo", "..%252fsegredo"]) await refused(path, "notFound", 2, path.includes("..%") ? 2 : 3);
   if (windows) {
     for (const path of ["..%5csegredo", "a.txt:x", "C:%5cwindows%5cwin.ini", "a.txt::$DATA", "C:/windows/win.ini"]) await refused(path, "outside");
+    for (const path of ["a.txt.", "a.txt%20", "NUL", "nul.txt"]) await refused(path, "invalidPath");
   } else {
     expect("um atalho para dentro", await ask("dentro"), [200, "application/octet-stream", "texto"]);
+    expect("o vizinho de um atalho, pelo texto", await ask("acima/../a.txt"), [200, "text/plain; charset=utf-8", "texto"]);
     expect("um atalho completo", await ask("completo/b.HTML"), [200, "text/html; charset=utf-8", "<b>"]);
     await refused("fora", "outside");
     await refused("acima/segredo", "outside");

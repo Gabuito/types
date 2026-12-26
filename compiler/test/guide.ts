@@ -147,6 +147,17 @@ const [tokens, of] = readFileSync(record, "utf8").trim().split(" ");
 expect(of === hash, "guide.md mudou: conte os tokens de novo e passe --tokens N");
 expect(Number(tokens) <= MOST_TOKENS, `guide.md tem ${tokens} tokens, e o limite é ${MOST_TOKENS}`);
 
+// ------------------------------------------------------------------ o que saiu na 0.4.0
+
+for (const [name, line] of [["query", "use `types signatures` and read the file"], ["edit", "change the file and run `types check`"]] as const) {
+  for (const args of [[name], [name, "main", "main.ty"], [name, "--batch", "--json"]]) {
+    const { exit, stdout, stderr } = types(args);
+    const shown = [exit, stdout, stderr.replaceAll("\r\n", "\n")];
+    expect(JSON.stringify(shown) === JSON.stringify([2, "", `types: \`types ${name}\` left in 0.4.0: ${line}\n`]), `types ${args.join(" ")}`, JSON.stringify(shown));
+  }
+  for (const args of [["help"], ["guide"], []]) expect(!said(types(args)).includes(`types ${name}`), `types ${args.join(" ")} não cita ${name}`);
+}
+
 rmSync(folder, { recursive: true, force: true });
 console.log(`${checks} conferências, ${failures} falhas; ${tokens} tokens`);
 process.exit(failures ? 1 : 0);

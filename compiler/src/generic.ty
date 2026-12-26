@@ -765,11 +765,37 @@ function unifyDeclared(
   ref found: TypeList,
 ): void {
   unify(ref m, type, declared, parameters, ref found);
+  const before: u64[] = typesIn(found);
+  const said: u64[] = [...before];
+  const isDoubtful: boolean[] = before.map(() => false); // two cases say different types
   for (let link: Case | null = typeRecord(m, declared).cases; link !== null; link = link.next) {
     const one: u64 = link.type;
-    if (typeRecord(m, one).first === 0) {
-      unify(ref m, type, one, parameters, ref found);
+    if (typeRecord(m, one).first !== 0) {
+      continue;
     }
+    unify(ref m, type, one, parameters, ref found);
+    for (const [i, now] of typesIn(found).entries()) {
+      isDoubtful[i] = isDoubtful[i] || (said[i] !== 0 && now !== 0 && now !== said[i]);
+      said[i] = said[i] === 0 ? now : said[i];
+    }
+    writeTypes(ref found, before);
+  }
+  writeTypes(ref found, said.map((one, i) => isDoubtful[i] ? 0 : one));
+}
+
+function typesIn(list: TypeList): u64[] {
+  const types: u64[] = [];
+  for (let link: TypeList | null = list; link !== null; link = link.next) {
+    types.push(link.type);
+  }
+  return types;
+}
+
+function writeTypes(ref list: TypeList, types: u64[]): void {
+  let i: usize = 0;
+  for (let link: TypeList | null = list; link !== null; link = link.next) {
+    link.type = types[i];
+    i++;
   }
 }
 

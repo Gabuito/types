@@ -36,6 +36,7 @@ import {
   W_BITS_OF,
   W_EFFECT,
   W_EQUAL,
+  W_F32,
   W_FROM,
   W_IMPORT,
   W_INPUT_TOO_LONG,
@@ -806,6 +807,8 @@ function skipNames(ref m: Compiler): void throws Rejected {
       }
       advance(ref m);
     }
+    const local = m.tokens[m.token - 1];
+    try refuseComing(ref m, local.value, local.at);
     if (peek(m) !== P_COMMA && peek(m) !== P_RBRACE) {
       try syntaxError(ref m, "`,` or `}`");
     }
@@ -951,6 +954,12 @@ export function declaredKind(m: Compiler, name: u64): u64 {
 
 function rejectPredefined(ref m: Compiler, name: u64, at: u64): void throws Rejected {
   try reject(ref m, 202, at, "%1n is predefined, so it cannot be declared", name, 0, 0);
+}
+
+export function refuseComing(ref m: Compiler, name: u64, at: u64): void throws Rejected {
+  if (name === W_F32) {
+    try reject(ref m, 102, at, "%1n will be a type: choose another name", name, 0, 0);
+  }
 }
 
 // A name that an import gives to something in this file.

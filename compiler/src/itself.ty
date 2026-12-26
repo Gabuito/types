@@ -25,6 +25,11 @@ import {
   S_SWITCH,
   S_THROW,
   S_TRY,
+  W_CHECKED,
+  W_COMPARE,
+  W_MAP_TYPE,
+  W_PARSE,
+  W_SET_TYPE,
 } from "./defs.ty";
 import { plain, yieldsName } from "./modules.ty";
 import { Compiler, Func, Node, calleeOf } from "./shapes.ty";
@@ -43,7 +48,7 @@ interface Search {
 
 export function checkItself(ref m: Compiler, f: Func): void {
   const word: u64 = plain(m, f.name);
-  if (f.library || !yieldsName(word)) { // from 0.4.0, also parse and the others that already yield
+  if (f.library || (!yieldsName(word) && !yieldsAlways(word))) {
     return;
   }
   const search: Search = { func: f, first: null };
@@ -61,6 +66,15 @@ export function checkItself(ref m: Compiler, f: Func): void {
     0,
   );
   keepRejection(ref m);
+}
+
+// These gave way to the function of the program from the start.
+function yieldsAlways(name: u64): boolean {
+  return name === W_PARSE
+    || name === W_CHECKED
+    || name === W_MAP_TYPE
+    || name === W_SET_TYPE
+    || name === W_COMPARE;
 }
 
 function wayOf(ref search: Search, n: Node): Way {

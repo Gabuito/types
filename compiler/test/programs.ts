@@ -152,7 +152,7 @@ if (!process.argv.includes("--seed")) {
     const passing = (n: number) => {
       const [does, leaf] = word === "Error" ? ["throws", "throws Bad"] : ["uses", "uses io.out"];
       return `class Bad extends Error {}\nfunction quiet(): u8 { return 1; }\nfunction last(): u8 ${leaf} { return 2; }\n`
-        + `function all<${list(n, (i) => `P${i} extends ${word}`, ", ")}>(${list(n, (i) => `f${i}: () => u8 ${does} P${i}`, ", ")}): u8 ${does} P${n - 1} { return ${word === "Error" ? "try " : ""}f${n - 1}(); }\n`
+        + `function all<${list(n, (i) => `P${i} extends ${word}`, ", ")}>(${list(n, (i) => `g${i}: () => u8 ${does} P${i}`, ", ")}): u8 ${does} P${n - 1} { return ${word === "Error" ? "try " : ""}g${n - 1}(); }\n`
         + main(`print(all(${list(n - 1, () => "quiet, ")}quiet)); try { ${word === "Error" ? "" : "if (false) { throw new Bad(); } "}print(${word === "Error" ? "try " : ""}all(${list(n - 1, () => "quiet, ")}last)); } catch (e) { switch (e.kind) { case "Bad": break; } }`);
     };
     check(`32 parâmetros de tipo que são ${word}`, passing(32), 0, "1\n2\n");

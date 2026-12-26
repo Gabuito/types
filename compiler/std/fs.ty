@@ -8,6 +8,7 @@ import {
   closeHandle, discard, drawBytes, exchange, letRun, linkEnd, listNames, lookAt, makeFolder, moveFile, openFile, openOver, protects, readFrom, removeFile, removeFolder,
   shareAs, sizeOfFile, syncFile, writeTo,
 } from "std/internal/system";
+import { findInside } from "std/internal/inside";
 import { fileName, fromSystemPath, parentPath } from "std/path";
 
 // What every function here throws.
@@ -52,7 +53,7 @@ export interface FileWriter {
 }
 
 // In the order of the failures of std/internal/bytes.ty.
-const REASONS: readonly FileReason[] = ["notFound", "denied", "exists", "notFile", "notDirectory", "notEmpty", "full", "invalidPath", "other"];
+const REASONS: readonly FileReason[] = ["notFound", "denied", "exists", "notFile", "notDirectory", "notEmpty", "full", "invalidPath", "other", "other", "other", "outside"];
 
 // The result of the system, which was about this path, if it did not fail.
 function made(result: u64, path: string): u64 throws FileFailed {
@@ -156,10 +157,20 @@ function store(path: string, address: u64, size: usize, executable: boolean): vo
 // Opens a regular file.
 export function openRead(path: string): own FileReader throws FileFailed uses fs.read {
   try checkPath(path);
-  const handle = try made(openFile(path, TO_READ), path);
+  return #owned(newReader(path, try made(openFile(path, TO_READ), path)));
+}
+
+function newReader(path: string, handle: u64): FileReader {
   // One more byte than it will ever hold: a slice of a whole text is that same text, which changes.
-  const file: FileReader = { path, waiting: #text(ROOM + 1), handle, closer: 0, start: 0, end: 0 };
-  return #owned(file);
+  return { path, waiting: #text(ROOM + 1), handle, closer: 0, start: 0, end: 0 };
+}
+
+// Opens a regular file inside a folder, for a path that comes from outside of the program. If the
+// path leads out of the folder, by .. or by a link, the reason is "outside". On Linux, it asks /proc
+// where the file is, and without /proc the reason is always "other".
+export function openInside(folder: string, path: string): own FileReader throws FileFailed uses fs.read {
+  const found = findInside(folder, path);
+  return #owned(newReader(path, try made(found.result, found.ofFolder ? folder : path)));
 }
 
 // Reads more if nothing waits. False at the end of the file.

@@ -2,6 +2,7 @@ import {
   KEYWORD,
   KW_CONST,
   KW_FUNCTION,
+  KW_INTERFACE,
   KW_LET,
   KW_NULL,
   KW_OWN,
@@ -78,12 +79,14 @@ import {
   W_AS,
   W_OF,
   W_RAW,
+  W_STRUCT,
   W_X64,
 } from "./defs.ty";
 import { LIMIT_DIGITS, LIMIT_NAMES, LIMIT_TEMPLATES, Limit, describe, limit } from "./memory.ty";
 import { FILE_SHIFT, LINE_SHIFT, fileOf, lineOf } from "./modules.ty";
 import { keepRejection } from "./recover.ty";
 import { Compiler, blankName } from "./shapes.ty";
+import { startsDeclaration } from "./types.ty";
 
 // ================================================================ lexer
 // Turns the source into an array of tokens and numbers every name. The source is followed by
@@ -369,6 +372,16 @@ export function lex(
       m.tokens[i].kind = K_NAME;
       m.tokens[i].value = word;
       m.tokens[i].f64 = word;
+    }
+  }
+  for (let word: u64 = first; word < token; word++) { // struct Name declares a type, as interface does
+    if (
+      m.tokens[word].kind === K_NAME
+      && m.tokens[word].value === W_STRUCT
+      && m.tokens[word + 1].kind === K_NAME
+      && (word === first || startsDeclaration(m.tokens[word - 1].kind))
+    ) {
+      m.tokens[word].kind = KW_INTERFACE;
     }
   }
   return token;

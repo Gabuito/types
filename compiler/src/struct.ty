@@ -1,0 +1,122 @@
+import { hasRecord, isLinear, isStruct, isUnknown, isWhole, typeRecord, withoutNull } from "./compound.ty";
+import { TY_BOOLEAN, TY_I8, TY_NULL } from "./defs.ty";
+import { sizeShift } from "./generate.ty";
+import { Limit, Rejected, reject } from "./memory.ty";
+import { breakType, isBroken, keepRejection } from "./recover.ty";
+import { Compiler, Field, TypeRecord } from "./shapes.ty";
+
+// ================================================================ layout of a struct
+// A struct has the layout of C: the fields in the order of the source, each one aligned. With
+// `| null`, one more word comes after it, which is 1 when there is a value and 0 when there is none.
+
+const MAX_STRUCT: u64 = 65536;
+
+// How many bytes a value of this type takes in an array or in a struct.
+export function sizeOf(m: Compiler, type: u64): u64 {
+  if (!isWhole(type)) {
+    return 1 << sizeShift(type);
+  }
+  return isStruct(type) ? typeRecord(m, type).size : nullPlace(m, type) + 8;
+}
+
+// How many words it takes in an object or in the frame of a function.
+export function wordsOf(m: Compiler, type: u64): u64 {
+  return isWhole(type) ? (sizeOf(m, type) + 7) / 8 : 1;
+}
+
+// Where the word is that says if there is a value.
+export function nullPlace(m: Compiler, type: u64): u64 {
+  return (typeRecord(m, withoutNull(type)).size + 7) / 8 * 8;
+}
+
+function alignmentOf(m: Compiler, type: u64): u64 {
+  return isWhole(type) ? typeRecord(m, type).alignment : 1 << sizeShift(type);
+}
+
+// Finds the places of the fields, after those of the structs inside of it.
+export function placeStruct(ref m: Compiler, ref record: TypeRecord): void throws Limit {
+  if (record.size !== 0 || record.broken) {
+    return;
+  }
+  record.placing = true;
+  let size: u64 = 0;
+  record.alignment = 1;
+  record.count = 0;
+  if (record.fields === null) {
+    try refuseField(ref m, 302, ref record, record.at, "%1n has no fields, and a `struct` needs at least one", record.name, 0);
+  }
+  for (let field: Field | null = record.fields; field !== null && !record.broken; field = field.next) {
+    const type: u64 = field.type;
+    if (isStruct(type)) {
+      const inner = typeRecord(m, type);
+      if (inner.placing) {
+        try refuseField(ref m, 318, ref record, field.at, "%1n makes this `struct` contain itself, and it is stored by value, so it would have no end", field.name, 0);
+        break;
+      }
+      try placeStruct(ref m, ref inner);
+      if (inner.broken) {
+        breakType(ref m, ref record);
+        break;
+      }
+    } else if (isLinear(type) || type < TY_I8 || type > TY_BOOLEAN) {
+      if (!isLinear(type) && hasRecord(type) && (isUnknown(m, withoutNull(type)) || isBroken(m, withoutNull(type)))) {
+        breakType(ref m, ref record);
+        break;
+      }
+      try refuseField(
+        ref m,
+        302,
+        ref record,
+        field.at,
+        (type & TY_NULL) !== 0
+          ? "%1n is %2t, but a field of a `struct` cannot be `null`: use another value to say that there is none, or an `interface`"
+          : "%1n is %2t, but a field of a `struct` can only be a number, `boolean` or another `struct`: for anything else, use an `interface`",
+        field.name,
+        type,
+      );
+      break;
+    }
+    const alignment: u64 = alignmentOf(m, type);
+    size = (size + alignment - 1) / alignment * alignment;
+    field.offset = size;
+    size += sizeOf(m, type);
+    record.count += 1;
+    if (alignment > record.alignment) {
+      record.alignment = alignment;
+    }
+    if (size > MAX_STRUCT) {
+      break;
+    }
+  }
+  record.placing = false;
+  if (record.broken) {
+    return;
+  }
+  size = (size + record.alignment - 1) / record.alignment * record.alignment;
+  if (size > MAX_STRUCT) {
+    try refuseField(ref m, 302, ref record, record.at, `%1n takes more than ${MAX_STRUCT} bytes, the most that a \`struct\` can: keep the largest part in an array`, record.name, 0);
+    return;
+  }
+  record.size = size;
+}
+
+function refuseField(
+  ref m: Compiler,
+  code: u64,
+  ref record: TypeRecord,
+  at: u64,
+  text: string,
+  name: u64,
+  type: u64,
+): void throws Limit {
+  try {
+    try reject(ref m, code, at, text, name, type, 0);
+  } catch (e) {
+    switch (e.kind) {
+      case "Rejected":
+        keepRejection(ref m);
+        breakType(ref m, ref record);
+        break;
+    }
+  }
+}

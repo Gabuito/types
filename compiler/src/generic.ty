@@ -29,8 +29,10 @@ import {
   isLinear,
   isManaged,
   isOpen,
+  isStruct,
   isUnion,
   isUnknown,
+  isWhole,
   limitOf,
   meets,
   newType,
@@ -171,7 +173,7 @@ export function hasOrder(m: Compiler, type: u64): boolean {
 // Its values can be compared with ===.
 export function hasEquality(m: Compiler, type: u64): boolean {
   if (isLinear(type) || !isManaged(type)) {
-    return type !== TY_VOID && type !== TY_EXIT && !isLinear(type);
+    return type !== TY_VOID && type !== TY_EXIT && !isLinear(type) && !isWhole(type);
   }
   const limited: u64 = limitOf(m, withoutNull(type));
   return limited === NONE
@@ -877,7 +879,7 @@ function deduceFrom(
       const inner: u64 = n.flag !== 0 && part.flag !== 0 ? place : element; // ...[a, b]
       try deduceFrom(ref m, ref value, inner, parameters, ref found, at, deduced);
     }
-  } else if (kind === E_OBJECT && (isInterface(m, place) || isUnion(m, place))) {
+  } else if (kind === E_OBJECT && (isInterface(m, place) || isStruct(place) || isUnion(m, place))) {
     const shape: u64 = isUnion(m, place) ? try caseOfObject(ref m, ref n, place) : place;
     const spread = n.second;
     if (spread !== null) {

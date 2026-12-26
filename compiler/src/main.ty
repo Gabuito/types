@@ -1,4 +1,3 @@
-import { replaceText, writeFile, writeText } from "std/fs";
 import {
   checkProgram,
   errorNumber,
@@ -9,10 +8,10 @@ import {
 } from "./check.ty";
 import {
   completeTypes,
+  hasRecord,
   isArray,
   isFunctional,
   isLiterals,
-  isManaged,
   isNullable,
   isResource,
   typeRecord,
@@ -195,6 +194,8 @@ import {
 } from "./system.ty";
 import { closing, survey } from "./types.ty";
 
+import { replaceText, writeFile, writeText } from "std/fs";
+
 // ================================================================ messages
 
 // Text is gathered in r, and m.pos counts it. In JSON, special characters are escaped.
@@ -275,7 +276,7 @@ function sayType(
     say(ref m, ref r, grouped ? ") | null" : " | null");
     return;
   }
-  if (isManaged(type)) {
+  if (mode === 0 && hasRecord(type)) {
     const which = typeRecord(m, type);
     if (which.kind !== TR_ARRAY) {
       sayManaged(ref m, ref r, s, which, json);
@@ -2164,6 +2165,7 @@ function loadLibrary(ref m: Compiler, s: ref u8[]): void throws Limit {
     parses: false,
     collections: false,
     loops: false,
+    structs: false,
   };
   const starts: u64[] = [0];
   for (let i: usize = 0; i < LIBRARY_SIZES.length; i += 2) {

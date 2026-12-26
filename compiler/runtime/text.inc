@@ -84,7 +84,7 @@ new_object:
         mov     [rax+OBJ_TRACED], edx
         ret
 
-; new_array: rax = capacity, ecx = log2 of the size of an element, edx = kind. The length is 0.
+; new_array: rax = capacity, ecx = bytes of an element, edx = kind. The length is 0.
 new_array:
         push    rbx
         push    rsi
@@ -110,16 +110,18 @@ new_array:
         pop     rbx
         ret
 
-; array_bytes: rax = elements, ecx = log2 of their size. Returns rax = bytes with the header.
+; array_bytes: rax = elements, rcx = bytes of each. Returns rax = bytes with the header.
 array_bytes:
+        mul     rcx
+        test    rdx, rdx
+        jnz     exhausted
         mov     rdx, rax
         shr     rdx, 48
         jnz     exhausted
-        shl     rax, cl
         add     rax, OBJ_DATA
         ret
 
-; array_grow: rcx = array, edx = log2 of the size of an element. Room for one more. Preserves
+; array_grow: rcx = array, edx = bytes of an element. Room for one more. Preserves
 ; rax, rcx and xmm0; returns rdx = length.
 array_grow:
         push    rbx
@@ -131,7 +133,7 @@ array_grow:
         mov     rax, [rbx+ARR_CAPACITY]
         mov     ecx, edx
         lea     rax, [rax*2+4]
-        cmp     ecx, 0
+        cmp     ecx, 1
         jne     .size
         add     rax, 12                 ; bytes: at least 16
 .size:  mov     rdi, rax
@@ -142,9 +144,11 @@ array_grow:
         add     rax, B_DATA + 4095      ; whatever fits in the pages it takes
         and     rax, -4096
         sub     rax, B_DATA
-        mov     rcx, [rsp]
-        lea     rdi, [rax-OBJ_DATA]
-        shr     rdi, cl
+        mov     rdi, rax
+        sub     rax, OBJ_DATA
+        xor     edx, edx
+        div     qword [rsp]
+        xchg    rax, rdi
 .get:   sub     rsp, 8
         movsd   [rsp], xmm0
         call    gc_alloc
@@ -161,8 +165,7 @@ array_grow:
         push    rsi
         sub     rsp, 8
         movsd   [rsp], xmm0
-        shl     rdi, cl
-        mov     rcx, rdi
+        imul    rcx, rdi
         lea     rdi, [rax+OBJ_DATA]
         add     rsi, OBJ_DATA
         call    copy
@@ -426,6 +429,10 @@ filled:
         mov     esi, ecx
         mov     rax, rdx
         mov     edx, r8d
+        mov     eax, 1
+        shl     eax, cl
+        mov     ecx, eax
+        mov     rax, rbx
         call    new_array
         mov     [rax], rbx
         pop     rdx
@@ -842,7 +849,7 @@ index_text:
         pop     rbx
         ret
 
-; #sliceArray(a, from, to, shift): a new array with elements of the same kind
+; #sliceArray(a, from, to, bytes of an element): a new array with elements of the same kind
 array_slice:
         push    rbx
         push    rsi
@@ -865,11 +872,10 @@ array_slice:
         mov     [rax], rdi
         test    rdi, rdi
         jz      .r
-        shl     rsi, cl
+        imul    rsi, rcx
         add     rsi, [rbx+ARR_STORAGE]
         add     rsi, OBJ_DATA
-        shl     rdi, cl
-        mov     rcx, rdi
+        imul    rcx, rdi
         mov     rdi, [rax+ARR_STORAGE]
         add     rdi, OBJ_DATA
         push    rax
@@ -971,7 +977,7 @@ array_keys:
         mov     rbx, [rsp+24]
         mov     esi, eax
         mov     rax, [rbx]
-        mov     ecx, 3
+        mov     ecx, 8
         mov     edx, KIND_ARRAY
         call    new_array
         mov     rdx, [rbx]

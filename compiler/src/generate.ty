@@ -1,5 +1,6 @@
 import { errorsOf, importOf } from "./check.ty";
-import { elementOf, isLinear, isManaged, isNullable, isResource } from "./compound.ty";
+import { elementOf, isLinear, isManaged, isNullable, isResource, isWhole } from "./compound.ty";
+import { rootOf } from "./copies.ty";
 import {
   ARRAY_CAPACITY,
   ARRAY_SIZE,
@@ -38,6 +39,7 @@ import {
   L_CALL_LONG,
   L_ENVIRONMENT,
   L_FAILURE,
+  L_FLUSH,
   L_HASH_NUMBER,
   L_HASH_TEXT,
   L_IMPORTED,
@@ -45,12 +47,14 @@ import {
   L_INPUT_TAKE,
   L_INSIDE,
   L_MISUSE,
+  L_ON_STOP,
   L_OWNED,
   L_PLACE,
   L_PLAIN,
   L_POWER,
   L_REPORT,
   L_RUN,
+  L_STOPS,
   L_THROWN,
   L_WINDOWS,
   L_WORD,
@@ -127,18 +131,13 @@ import {
   W_FREE,
   W_INPUT_TOO_LONG,
   W_MAIN,
-  W_STRING,
   W_PRINT,
   W_READ_ARGUMENTS,
-  W_READ_FILE,
   W_READ_INPUT,
   W_READ_INPUT_PART,
   W_RUN_PROGRAM,
+  W_STRING,
   W_WRAP,
-  W_WRITE_FILE,
-  L_FLUSH,
-  L_ON_STOP,
-  L_STOPS,
 } from "./defs.ty";
 import {
   CC_A,
@@ -199,7 +198,6 @@ import {
   CONST_SIZE,
   DATA_SIZE,
   ELF_BASE,
-  IMPORTS,
   PAGE,
   PARTS,
   PART_ARGS,
@@ -212,6 +210,7 @@ import {
   PART_MANAGED,
   PART_MEMORY,
   PART_RUN,
+  PART_STOP,
   PART_SYSTEM,
   PE_BASE,
   PE_CONST,
@@ -225,7 +224,6 @@ import {
   TEXT_AT,
   alignUp,
   importPlace,
-  PART_STOP,
 } from "./image.ty";
 import { RUNTIME_LINUX, RUNTIME_WINDOWS } from "./made.ty";
 import {
@@ -246,6 +244,7 @@ import { columnOf, fileOf, lineOf } from "./modules.ty";
 import { isHarmless, isPlain } from "./plain.ty";
 import { generateRaw } from "./raw.ty";
 import {
+  Bytes,
   Compiler,
   DefectStub,
   Func,
@@ -268,6 +267,19 @@ import {
   symbolOf,
 } from "./shapes.ty";
 import { generateRun, isKept } from "./test.ty";
+import {
+  addressOf,
+  assignWhole,
+  compareWhole,
+  declareValue,
+  generateWhole,
+  isNear,
+  operandPart,
+  passTarget,
+  receiveTarget,
+  returnWhole,
+  storePart,
+} from "./whole.ty";
 
 // ================================================================ code generator
 // A direct translation of the tree, one function at a time.
@@ -730,6 +742,9 @@ function generateFunction(ref m: Compiler, c: ref u8[], ref f: Func): void throw
   f.address = m.pos;
   const end: u64 = try newLabel(ref m);
   m.returns = end;
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    parameter.far = isWhole(parameter.type);
+  }
   assignRegisters(ref m, ref f);
   try quickReturns(ref m, ref c, ref f);
 
@@ -767,6 +782,8 @@ function generateBody(ref m: Compiler, c: ref u8[], ref f: Func): void throws Li
   m.outgoing = 0;
   m.tempsUsed = 0;
   m.tempsMade = 0;
+  m.regions = [];
+  m.regionsUsed = 0;
   m.waitIntegers = 0;
   m.waitFloats = 0;
   m.slots = m.intRegs + m.floatRegs;
@@ -907,6 +924,7 @@ function isEntryOperand(m: Compiler, n: Node): boolean {
   const kind: u64 = n.kind;
   const value: u64 = n.value;
   return n.type !== TY_F64
+    && !isWhole(n.type)
     && (
       kind === E_NAME
       || (
@@ -963,6 +981,7 @@ function assignRegisters(ref m: Compiler, ref f: Func): void {
     for (let symbol: Symbol | null = f.symbols; symbol !== null; symbol = symbol.next) {
       if (
         symbol.reg === NONE
+        && (symbol.far || !isWhole(symbol.type))
         && symbol.weight > weight
         && (symbol.type === TY_F64 ? floats < VAR_XMM : integers < VAR_REGS)
       ) {
@@ -1001,6 +1020,9 @@ function moveRegisters(ref m: Compiler, c: ref u8[], integer: u64, float: u64): 
 
 // All parameters but the last are where the caller left them, above the return address.
 function receiveParameters(ref m: Compiler, c: ref u8[], ref f: Func): void throws Limit {
+  if (isWhole(f.result)) {
+    receiveTarget(ref m, ref c);
+  }
   const self = f.self;
   if (self !== null) {
     placeSymbol(ref m, ref self);
@@ -1010,6 +1032,7 @@ function receiveParameters(ref m: Compiler, c: ref u8[], ref f: Func): void thro
   let offset: u64 = 8;
   for (let symbol: Symbol | null = f.params; symbol !== null; symbol = symbol.next) {
     const register: u64 = symbol.reg;
+    symbol.home = 0;
     if (symbol.next !== null) {
       symbol.slot = offset;
       if (register !== NONE) {
@@ -1032,7 +1055,7 @@ function receiveParameters(ref m: Compiler, c: ref u8[], ref f: Func): void thro
 // ---------------------------------------------------------------- symbols
 
 // Makes a place given by its distance from the top of the frame the operand.
-function operandFrame(ref m: Compiler, offset: u64): void {
+export function operandFrame(ref m: Compiler, offset: u64): void {
   const place: u64 = m.frame + offset & 0xffffffff;
   operandMemory(ref m, RSP, place);
 }
@@ -1043,7 +1066,12 @@ function slotOffset(slot: u64): u64 {
 }
 
 function newSlot(ref m: Compiler): u64 {
-  m.slots += 1;
+  return newSlots(ref m, 1);
+}
+
+// The distance is that of the first word.
+export function newSlots(ref m: Compiler, words: u64): u64 {
+  m.slots += words;
   return slotOffset(m.slots);
 }
 
@@ -1312,6 +1340,7 @@ export function generateStatement(ref m: Compiler, c: ref u8[], ref n: Node): vo
   try room(ref m, c);
   const kind: u64 = n.kind;
   const a = n.first;
+  const regions: u64 = m.regionsUsed;
   if (kind === S_ASSIGN) {
     try generateAssign(ref m, ref c, ref n);
   } else if (kind === S_EXPRESSION) {
@@ -1319,7 +1348,10 @@ export function generateStatement(ref m: Compiler, c: ref u8[], ref n: Node): vo
     try generateExpression(ref m, ref c, ref a2);
   } else if (kind === S_DECLARE) {
     const symbol = symbolOf(n)!;
-    if (!setRegister(ref m, ref c, symbol, a!)) {
+    if (isWhole(symbol.type)) {
+      const value = a!;
+      try declareValue(ref m, ref c, ref symbol, ref value);
+    } else if (!setRegister(ref m, ref c, symbol, a!)) {
       const a3 = a!;
       try generateExpression(ref m, ref c, ref a3);
       placeSymbol(ref m, ref symbol);
@@ -1361,6 +1393,7 @@ export function generateStatement(ref m: Compiler, c: ref u8[], ref n: Node): vo
     }
     leaveScope(ref m, ref c, chain);
   }
+  m.regionsUsed = regions;
 }
 
 // Releases the variables declared since the chain was as given.
@@ -1474,6 +1507,8 @@ function generateReturn(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
   const value = n.first;
   if (value === null) {
     emit2(ref m, ref c, 0x31, 0xc0);
+  } else if (isWhole(type)) {
+    try returnWhole(ref m, ref c, ref value);
   } else {
     try generateExpression(ref m, ref c, ref value);
     if (isLinear(type) && value.kind === E_NAME) { // the caller owns it now
@@ -1561,6 +1596,16 @@ function generateAssign(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
   const place = n.first!;
   const value = n.second!;
   const operator: u64 = n.op;
+  if (place.kind === E_FIELD && rootOf(place).kind === E_NAME) {
+    if (operator === NONE) {
+      try generateExpression(ref m, ref c, ref value);
+    } else {
+      try generateOperands(ref m, ref c, ref place, ref value);
+      try apply(ref m, ref c, operator, place.type, n.at);
+    }
+    try storePart(ref m, ref c, place);
+    return;
+  }
   if (isManagedPlace(m, place)) {
     try assignPlace(ref m, ref c, ref n);
     return;
@@ -1576,6 +1621,10 @@ function generateAssign(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
   const symbol = symbolOf(place)!;
   const at: u64 = n.at;
   const type: u64 = place.type;
+  if (isWhole(type)) {
+    try assignWhole(ref m, ref c, ref symbol, ref value);
+    return;
+  }
   if (operator === NONE) {
     if (setRegister(ref m, ref c, symbol, value)) {
       return;
@@ -1744,7 +1793,7 @@ function updateElement(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
 
 // A literal or a variable, whose value can be fetched at any time without effects.
 export function isSimple(m: Compiler, n: Node): boolean {
-  return n.kind <= E_BOOLEAN || n.kind === E_NAME;
+  return (n.kind <= E_BOOLEAN && !isWhole(n.type)) || n.kind === E_NAME;
 }
 
 // A variable held in an integer register.
@@ -1756,11 +1805,14 @@ export function inRegister(m: Compiler, n: Node): boolean {
 // is in registers.
 export function isOperand(m: Compiler, n: Node): boolean {
   const kind: u64 = n.kind;
+  if (kind === E_FIELD && isWhole(n.first!.type)) {
+    return isWide(n.type) && !isWhole(n.type) && isNear(m, n);
+  }
   if (kind === E_LENGTH || kind === E_FIELD) {
     return inRegister(m, n.first!) && (kind === E_LENGTH || placesOf(n) === null);
   }
   if (kind === E_INDEX) {
-    return isWide(n.type) && inRegister(m, n.second!) && inRegister(m, n.first!);
+    return isWide(n.type) && !isWhole(n.type) && inRegister(m, n.second!) && inRegister(m, n.first!);
   }
   return isSimple(m, n);
 }
@@ -1776,6 +1828,8 @@ export function rightOperand(ref m: Compiler, c: ref u8[], n: Node): void throws
   } else if (kind === E_LENGTH) {
     const register: u64 = symbolOf(n.first!)!.reg;
     operandMemory(ref m, register, OBJ_LENGTH);
+  } else if (kind === E_FIELD && isWhole(n.first!.type)) {
+    try operandPart(ref m, ref c, n);
   } else if (kind === E_FIELD) {
     const register: u64 = symbolOf(n.first!)!.reg;
     try operandField(ref m, ref c, n, register);
@@ -1846,6 +1900,7 @@ export function element(
   m.base = base;
   m.index = index;
   m.scale = sizeShift(n.type);
+  m.offset = OBJ_DATA;
 }
 
 // The 32-bit distance to the text of an E_STRING goes here.
@@ -1943,7 +1998,9 @@ export function generateExpression(ref m: Compiler, c: ref u8[], ref n: Node): v
   const a = n.first;
   const type: u64 = n.type;
   const value: u64 = n.value;
-  if (kind === E_NAME) {
+  if (isWhole(type)) {
+    try generateWhole(ref m, ref c, ref n);
+  } else if (kind === E_NAME) {
     const symbol = symbolOf(n)!;
     if (m.held !== symbol || m.heldAt !== m.pos) {
       operandSymbol(ref m, symbol);
@@ -2069,7 +2126,7 @@ function generateIndex(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
 }
 
 // Makes a[i] the operand, whatever a and i are.
-function operandIndex(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+export function operandIndex(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
   const base = n.first!;
   const index = n.second!;
   if (isComputed(m, base)) { // it waits for the index
@@ -2101,6 +2158,7 @@ function operandIndex(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
       m.base = RCX;
       m.index = place;
       m.scale = 0;
+      m.offset = OBJ_DATA;
     }
     return;
   }
@@ -2457,7 +2515,7 @@ export function shift(
 // ---------------------------------------------------------------- conditions
 
 // Jumps to the label if the condition has the value given by when; else execution continues.
-function generateCondition(
+export function generateCondition(
   ref m: Compiler,
   c: ref u8[],
   ref n: Node,
@@ -2529,6 +2587,10 @@ function generateComparison(
   const b = n.second!;
   const operator: u64 = n.op;
   const type: u64 = a.type;
+  if (isWhole(type) || isWhole(b.type)) {
+    try compareWhole(ref m, ref c, ref n, label, when);
+    return;
+  }
   if (n.flag !== 0) {
     try compareManaged(ref m, ref c, ref n, label, when);
     return;
@@ -2620,7 +2682,7 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
     return;
   }
   if (name >= W_MAIN && name !== L_INSIDE && name !== L_OWNED) {
-    try callUser(ref m, ref c, ref n);
+    try callUser(ref m, ref c, ref n, null);
     return;
   }
   const argument = n.first!.first!;
@@ -2727,7 +2789,12 @@ function convertInteger(
 }
 
 // a(b): the object goes in r10, for the function to find what it captured.
-export function applyValue(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+export function applyValue(
+  ref m: Compiler,
+  c: ref u8[],
+  ref n: Node,
+  target: Bytes | null,
+): void throws Limit {
   const temps: u64 = m.tempsUsed;
   const value = n.first!;
   const kept: boolean = !isSimple(m, value);
@@ -2772,6 +2839,9 @@ export function applyValue(ref m: Compiler, c: ref u8[], ref n: Node): void thro
   }
   load(ref m, ref c, TY_U64, R10);
   m.tempsUsed = temps;
+  if (target !== null) {
+    passTarget(ref m, ref c, target);
+  }
   emit3(ref m, ref c, 0x48, 0x8d, 0x0d); // lea rcx, [start of the program]
   const site: u64 = m.pos;
   emit32(ref m, ref c, distance(site + 4, 0));
@@ -2813,7 +2883,13 @@ function emitSite(ref m: Compiler, c: ref u8[], at: u64): void {
   }
 }
 
-function callUser(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+// The target is for a result that is a struct.
+export function callUser(
+  ref m: Compiler,
+  c: ref u8[],
+  ref n: Node,
+  target: Bytes | null,
+): void throws Limit {
   const f = calleeOf(n)!;
   if (f.name === L_IMPORTED) {
     if (m.windows === 1) {
@@ -2912,6 +2988,9 @@ function callUser(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit 
     return;
   }
   keepSite(ref m, ref c, f, n.at);
+  if (target !== null) {
+    passTarget(ref m, ref c, target);
+  }
   try emitCall(ref m, ref c, f);
   m.throwsAt = n.at;
   if ((callOf(n) === null ? f.throwsMask : errorsOf(m, callOf(n)!)) !== 0) {
@@ -2937,6 +3016,9 @@ function placeArgument(ref m: Compiler, c: ref u8[], argument: Node, register: u
   if (symbol === null) {
     const temp: u64 = argument.value;
     operandTemp(ref m, temp);
+  } else if (isWhole(symbol.type)) {
+    addressOf(ref m, ref c, symbol, register);
+    return;
   } else {
     operandSymbol(ref m, symbol);
     if (symbol.type === TY_F64 && m.operand === O_REG) {

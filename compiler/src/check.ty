@@ -1,4 +1,3 @@
-import { tellNumber, tellOutput } from "./leaving.ty";
 import { checkCases, checkGuess, checkText, compareCases, onlyCase } from "./cases.ty";
 import { checkCollection, checkHash, checkNothing, checkWalk } from "./collections.ty";
 import {
@@ -18,7 +17,9 @@ import {
   isNullable,
   isParameter,
   isResource,
+  isStruct,
   isUnion,
+  isWhole,
   limitOf,
   nullBits,
   sameShape,
@@ -26,6 +27,7 @@ import {
   withNull,
   withoutNull,
 } from "./compound.ty";
+import { changePlace } from "./copies.ty";
 import {
   COMPARE_MAYBE,
   COMPARE_MAYBE_F64,
@@ -178,9 +180,7 @@ import {
   USES_IN,
   USES_OUT,
   USES_PASSED,
-  USES_READ,
   USES_RUN,
-  USES_WRITE,
   W_ABS,
   W_ALLOC,
   W_ARGS,
@@ -208,7 +208,6 @@ import {
   W_READ_ALL,
   W_READ_ARGUMENTS,
   W_READ_FAILED,
-  W_READ_FILE,
   W_READ_INPUT,
   W_READ_INPUT_PART,
   W_READ_TEXT,
@@ -225,7 +224,6 @@ import {
   W_WRITE_FAILED,
   W_WRITE_FILE,
   W_WRITE_OUTPUT,
-  W_WRITE_TEXT,
 } from "./defs.ty";
 import { checkThrow, openCaught, rejectCaught } from "./errors.ty";
 import {
@@ -263,7 +261,9 @@ import {
   restore,
 } from "./generic.ty";
 import {
+  MARK_ASSIGNED,
   MARK_BOXED,
+  MARK_CHANGED,
   capture,
   checkApply,
   checkDemands,
@@ -275,6 +275,7 @@ import {
   joinedType,
   scanFunction,
 } from "./lambda.ty";
+import { tellNumber, tellOutput } from "./leaving.ty";
 import { MAX_MESSAGE } from "./main.ty";
 import {
   asBits,
@@ -530,7 +531,7 @@ function isConstantType(m: Compiler, type: u64): boolean {
   if (isLinear(type) || isNullable(type)) {
     return false;
   }
-  return !isManaged(type)
+  return (!isManaged(type) && !isStruct(type))
     || isLiterals(m, type)
     || (
       isArray(m, type) && typeRecord(m, type).isReadonly && isConstantType(m, elementOf(m, type))
@@ -1348,6 +1349,8 @@ function checkEach(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   try setFact(ref m, value, null, element);
   value.constant = 1;
   value.at = pair ? n.op : n.at;
+  value.origin = pair ? null : array;
+  value.isElement = true;
   index.weight = m.weight * 4;
   hidden.weight = m.weight * 3;
   n.detail = { is: "walk", array: hidden, index, value };
@@ -1491,7 +1494,7 @@ function checkGroup(ref m: Compiler, ref n: Node): void throws Rejected | Limit 
 }
 
 export function hasFields(m: Compiler, type: u64): boolean {
-  return isInterface(m, type) || isUnion(m, type) || limitOf(m, type) === LIMITED_FIELDS;
+  return isInterface(m, type) || isStruct(type) || isUnion(m, type) || limitOf(m, type) === LIMITED_FIELDS;
 }
 
 function checkDeclare(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
@@ -1552,8 +1555,11 @@ function checkDeclare(ref m: Compiler, ref n: Node): void throws Rejected | Limi
   const symbol = try newLocal(ref m, name, type);
   symbol.at = n.at;
   symbol.constant = n.flag;
-  symbol.marks = n.mark;
-  if (n.mark === MARK_BOXED) {
+  symbol.origin = value;
+  symbol.marks = isWhole(type) && (n.mark & MARK_CHANGED) !== 0
+    ? n.mark & MARK_BOXED | MARK_ASSIGNED
+    : n.mark & MARK_BOXED;
+  if (symbol.marks === MARK_BOXED) {
     symbol.fact = 0;
   }
   try setFact(ref m, symbol, value, received);
@@ -1761,6 +1767,35 @@ function checkAssign(ref m: Compiler, ref n: Node): void throws Rejected | Limit
     place.kind = E_FIELD;
     try rejectNode(ref m, 203, place, "%1n can only be read", 0, 0);
   }
+  if (isStruct(baseType)) {
+    const root = try changePlace(ref m, ref place);
+    if (root !== null) {
+      try checkRoot(ref m, root, symbol);
+    }
+  } else {
+    try checkRoot(ref m, place, symbol);
+  }
+  if (n.op !== NONE) {
+    if (isNullable(type)) {
+      try rejectNull(ref m, place, type);
+    }
+    try checkOperator(ref m, ref n, type);
+    return;
+  }
+  try checkAs(ref m, ref value, type);
+  if (isManaged(baseType)) {
+    try stores(ref m, value, base);
+  }
+}
+
+// A field or an element is about to be changed.
+function checkRoot(
+  ref m: Compiler,
+  place: Node,
+  symbol: Symbol | null,
+): void throws Rejected | Limit {
+  const base = place.first!;
+  const baseType: u64 = base.type;
   if (place.kind === E_FIELD) {
     if (isCollection(m, baseType)) {
       try rejectNode(ref m, 203, place, "%1n can only be read", 0, 0);
@@ -1790,17 +1825,6 @@ function checkAssign(ref m: Compiler, ref n: Node): void throws Rejected | Limit
     if (isManaged(baseType)) {
       try changes(ref m, base);
     }
-  }
-  if (n.op !== NONE) {
-    if (isNullable(type)) {
-      try rejectNull(ref m, place, type);
-    }
-    try checkOperator(ref m, ref n, type);
-    return;
-  }
-  try checkAs(ref m, ref value, type);
-  if (isManaged(baseType)) {
-    try stores(ref m, value, base);
   }
 }
 
@@ -1982,11 +2006,11 @@ export function convertTo(
     n.kind = E_SPELL;
     n.type = type;
     m.managed = true;
-  } else if (withoutNull(type) < TY_STRING) { // from T to T | null
+  } else if (withoutNull(type) < TY_STRING || isWhole(type)) { // from T to T | null
     try moved(ref m, ref n);
     n.kind = E_WIDEN;
     n.type = type;
-    m.managed = true;
+    m.managed = m.managed || !isWhole(type);
   }
 }
 
@@ -2895,7 +2919,7 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
       }
     }
     if (holds(m, m.facts, factOf(m, symbol!))) {
-      if (isBoxed(type)) {
+      if (isBoxed(type) || isWhole(type)) {
         n.type = type;
         try moved(ref m, ref n);
         n.kind = E_NARROW;

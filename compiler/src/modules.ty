@@ -1,5 +1,5 @@
 import { isPredefined, isValueName } from "./check.ty";
-import { isManaged, isNullable, typeRecord } from "./compound.ty";
+import { hasRecord, isNullable, typeRecord } from "./compound.ty";
 import {
   KW_CLASS,
   KW_CONST,
@@ -17,7 +17,6 @@ import {
   P_COMMA,
   P_DOT,
   P_LBRACE,
-  P_LPAREN,
   P_QUESTION,
   P_RBRACE,
   P_SEMICOLON,
@@ -45,22 +44,19 @@ import {
   W_OUT_OF_RANGE,
   W_OVERFLOW,
   W_PARSE,
-  W_RAW,
   W_READ_ARGUMENTS,
-  W_READ_FILE,
   W_SEND_OUTPUT,
   W_TYPE,
-  W_WRITE_FILE,
 } from "./defs.ty";
 import {
   LIMIT_NAMES,
   Limit,
   Rejected,
+  describe,
   globalSymbol,
   limit,
   reject,
   tokenAt,
-  describe,
 } from "./memory.ty";
 import {
   advance,
@@ -73,13 +69,13 @@ import {
 } from "./parser.ty";
 import {
   dismiss,
+  isPastBreak,
   isSuspect,
   keepRejection,
   skipDeclaration,
   startsAlone,
   suspect,
   tellOnce,
-  isPastBreak,
 } from "./recover.ty";
 import { exportsOf, piece, suggest } from "./repair.ty";
 import { Compiler, Node, Symbol, TypeList, blankName } from "./shapes.ty";
@@ -1053,7 +1049,7 @@ function checkCited(
   }
   const mine = symbol.func !== null ? symbol.func!.parameters
     : symbol.kind === SY_TYPE
-      && isManaged(symbol.type)
+      && hasRecord(symbol.type)
       && !isNullable(symbol.type)
       && typeRecord(m, symbol.type).name === declared.name
       ? typeRecord(m, symbol.type).parameters
@@ -1142,7 +1138,7 @@ function isTypeParameter(m: Compiler, list: TypeList | null, name: u64, at: u64)
 // Only another name for a type.
 function isAlias(m: Compiler, symbol: Symbol): boolean {
   const type: u64 = symbol.type;
-  return !isManaged(type)
+  return !hasRecord(type)
     || isNullable(type)
     || typeRecord(m, type).name !== symbol.name
     || typeRecord(m, type).kind === TR_NAMED;

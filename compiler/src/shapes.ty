@@ -274,6 +274,23 @@ export function blankFunc(): Func {
 }
 
 // A symbol.
+// Bytes in the frame of the function: at slot, or where the address in slot says.
+export interface Bytes {
+  slot: u64; // distance from the top of the frame, as in Symbol
+  far: boolean;
+  offset: u64;
+}
+
+// Words of the frame for a value of a struct that has no variable, used again by later statements.
+export interface Region {
+  words: u64;
+  slot: u64;
+}
+
+export function blankRegion(): Region {
+  return { words: 0, slot: 0 };
+}
+
 export interface Symbol {
   readonly is: "symbol";
   name: u64;
@@ -304,6 +321,10 @@ export interface Symbol {
   caught: boolean; // the name of a catch
   grows: boolean; // something is added to the end of the text that it holds
   broken: boolean; // an error hides what it is, so nothing is told about its uses
+  origin: Node | null; // the value of its declaration, or the array of which it has the elements
+  isElement: boolean;
+  far: boolean; // parameter of a struct: it holds the address of the value
+  home: u64; // the same: where the value that was assigned to it is, or 0
 }
 
 export function blankSymbol(): Symbol {
@@ -337,6 +358,10 @@ export function blankSymbol(): Symbol {
     caught: false,
     grows: false,
     broken: false,
+    origin: null,
+    isElement: false,
+    far: false,
+    home: 0,
   };
 }
 
@@ -382,6 +407,9 @@ export interface TypeRecord {
   declared: boolean;
   traced: u64; // how many fields may be references, which come first in memory
   count: u64;
+  size: u64; // struct: bytes, or 0 before they are known. Interface: bytes of its objects
+  alignment: u64; // struct
+  placing: boolean; // struct: its fields are getting their places
   reached: u64; // the last value of m.reach when it was reached
   first: u64; // case written inside a union: its first token, and the one after it
   last: u64;
@@ -416,6 +444,9 @@ export function blankTypeRecord(): TypeRecord {
     declared: false,
     traced: 0,
     count: 0,
+    size: 0,
+    alignment: 1,
+    placing: false,
     reached: 0,
     first: 0,
     last: 0,
@@ -870,6 +901,9 @@ export interface Compiler {
   outgoing: u64;
   tempsUsed: u64;
   tempsMade: u64;
+  regions: Region[]; // for values of structs, with those in use first
+  regionsUsed: u64;
+  resultSlot: u64; // where the address is for a result that is a struct
   waitIntegers: u64; // values that wait in registers: integers
   waitFloats: u64; // and f64
   returns: u64;
@@ -1063,6 +1097,9 @@ export function blankCompiler(): Compiler {
     outgoing: 0,
     tempsUsed: 0,
     tempsMade: 0,
+    regions: [],
+    regionsUsed: 0,
+    resultSlot: 0,
     waitIntegers: 0,
     waitFloats: 0,
     returns: 0,
@@ -1157,7 +1194,7 @@ export function blankCompiler(): Compiler {
     over: new Array<u64>(usize(BIG_SIZE)).fill(0),
     under: new Array<u64>(usize(BIG_SIZE)).fill(0),
     message: new Array<u64>(usize(MAX_TEMPLATE)).fill(0),
-    arguments: new Array<u64>(usize(4)).fill(0),
+    arguments: new Array<u64>(usize(5)).fill(0),
     braces: new Array<u64>(usize(64)).fill(0),
     digits: new Array<u64>(usize(MAX_DIGITS)).fill(0),
     checkedErrors: new Array<u64>(usize(3)).fill(0),

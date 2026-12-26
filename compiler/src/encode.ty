@@ -8,7 +8,7 @@ import { Compiler } from "./shapes.ty";
 
 export const O_REG: u64 = 0; // register m.base
 export const O_MEM: u64 = 1; // [m.base + m.offset]
-export const O_ELEMENT: u64 = 2; // [m.base + m.index << m.scale + OBJ_DATA]
+export const O_ELEMENT: u64 = 2; // [m.base + m.index << m.scale + m.offset]
 export const O_IMM: u64 = 3; // m.immediate, a signed 32-bit value; only some callers accept it
 
 export const X_W: u64 = 1; // 64-bit operands
@@ -149,7 +149,14 @@ export function encode(ref m: Compiler, c: ref u8[], opcode: u64, register: u64,
     }
   } else {
     const element: u8 = u8(m.scale << 6 | (m.index & 7) << 3 | base & 7);
-    emit3(ref m, ref c, u8(0x44 | field), element, u8(OBJ_DATA));
+    const offset: u64 = m.offset;
+    const short: boolean = offset < 0x80 || offset >= 0xffffff80;
+    emit2(ref m, ref c, u8((short ? 0x44 : 0x84) | field), element);
+    if (short) {
+      emit1(ref m, ref c, u8(offset & 0xff));
+    } else {
+      emit32(ref m, ref c, offset);
+    }
   }
 }
 

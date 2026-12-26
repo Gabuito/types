@@ -15,6 +15,7 @@ A linguagem, os comandos, os códigos de saída e as mensagens do compilador est
 | `build/linux-x64/types`, `build/windows-x64/types.exe` | O que `build.sh` gera. A validação testa e o lançamento publica esses mesmos arquivos |
 | `tests/programs/NOME/` | Programa em Types (`main.ty`), referências (`ref.c`, `ref.ts`) e resultado esperado (`test.json`) |
 | `tests/rejected/NOME/` | Programa que o compilador precisa recusar (`bad.ty`) e a versão correta dele (`good.ty`) |
+| `examples/NOME/` | Projeto de exemplo, com os próprios testes. `compiler/test/examples.ts` os roda e conversa com o programa pronto |
 | `tests/required.json` | O que já passou em cada sistema e não pode deixar de passar |
 | `tools/` | Comparador, relatório e testes deles |
 

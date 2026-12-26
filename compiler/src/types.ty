@@ -1,4 +1,3 @@
-import { NO_NUMBER, tellNumber } from "./leaving.ty";
 import {
   arrayType,
   caseNamed,
@@ -6,6 +5,7 @@ import {
   collectionType,
   fieldNamed,
   functionType,
+  hasRecord,
   instanceOf,
   interfaceType,
   isCollection,
@@ -71,6 +71,7 @@ import {
   TR_LITERALS,
   TR_NAMED,
   TR_PARAMETER,
+  TR_STRUCT,
   TR_UNION,
   TY_ANYTHING,
   TY_BOOLEAN,
@@ -93,6 +94,7 @@ import {
   W_TYPE,
   W_UNDEFINED,
 } from "./defs.ty";
+import { NO_NUMBER, tellNumber } from "./leaving.ty";
 import { intern, knownText } from "./lexer.ty";
 import { Limit, Rejected, describe, reject, rejectField, rejectToken } from "./memory.ty";
 import { plain, refuseComing, wordAt } from "./modules.ty";
@@ -586,6 +588,9 @@ export function parseInterface(ref m: Compiler): void throws Rejected | Limit {
   symbol.type = type;
   record.declared = true;
   const bindings = m.bindings;
+  if (peek(m) === P_LT && record.kind === TR_STRUCT) {
+    try syntaxError(ref m, "`{`, because a `struct` has no type parameters");
+  }
   if (peek(m) === P_LT) {
     record.open = 1;
     record.parameters = try parseTypeParameters(ref m, false);
@@ -631,6 +636,14 @@ export function parseMembers(ref m: Compiler, type: u64): void throws Rejected |
       );
     }
     const optional: boolean = peek(m) === P_QUESTION;
+    if (optional && record.kind === TR_STRUCT) {
+      try rejectToken(
+        ref m,
+        302,
+        "a field of a `struct` cannot be optional, because it cannot be `null`",
+        0,
+      );
+    }
     if (optional && !isError) {
       advance(ref m);
       field.optional = true;
@@ -643,7 +656,7 @@ export function parseMembers(ref m: Compiler, type: u64): void throws Rejected |
       try rejectToken(ref m, 102, UNION_NAME, 0);
     }
     if (peek(m) === K_STRING && !isError) {
-      if (!field.isReadonly || optional) {
+      if (record.kind !== TR_STRUCT && (!field.isReadonly || optional)) {
         m.token = start;
         try rejectToken(
           ref m,
@@ -1200,7 +1213,7 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
   }
   const type: u64 = try interfaceType(ref m);
   advance(ref m);
-  if (m.failed && isManaged(type) && !isNullable(type) && typeRecord(m, type).broken) {
+  if (m.failed && hasRecord(type) && !isNullable(type) && typeRecord(m, type).broken) {
     let given: u64 = 0;
     if (peek(m) === P_LT) {
       const ignored = blankTypeListEnds();
@@ -1212,7 +1225,7 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
     }
     return type;
   }
-  if (!isManaged(type) || isNullable(type)) {
+  if (!hasRecord(type) || isNullable(type)) {
     if (peek(m) === P_LT) {
       try countTypes(ref m, token, 1, 0);
     }

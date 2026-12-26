@@ -1,6 +1,6 @@
 # Resumo do Types-4
 
-Este é um resumo. A norma é [types-4.md](types-4.md), em inglês, e vale ela onde os dois diferirem. Nada disto está no compilador ainda.
+Este é um resumo. A norma é [types-4.md](types-4.md), em inglês, e vale ela onde os dois diferirem. No compilador estão a 0.4.0 e o `struct`, ainda sem `[T; N]`.
 
 - **`struct`:** dados guardados por valor, dentro do vetor ou do objeto. `=` copia, como em um número. Só tem números, `boolean`, outros `struct` e vetores de tamanho fixo, `[T; N]`, com o layout de C. Mudar uma cópia por engano é recusado quando ela está em um `const`, em um `for...of` ou em um parâmetro sem `ref`.
 - **`f32`:** número de 32 bits, com as mesmas operações de `f64` e sem conversão automática.

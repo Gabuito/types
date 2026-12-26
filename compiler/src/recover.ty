@@ -10,7 +10,15 @@ import {
   isValueName,
   newLocal,
 } from "./check.ty";
-import { isLinear, isLiterals, isManaged, isNullable, newType, typeRecord } from "./compound.ty";
+import {
+  hasRecord,
+  isLinear,
+  isLiterals,
+  isManaged,
+  isNullable,
+  newType,
+  typeRecord,
+} from "./compound.ty";
 import {
   E_BOOLEAN,
   E_HOLE,
@@ -427,7 +435,7 @@ export function breakDeclaration(ref m: Compiler, start: u64, ref last: Func | n
   }
   entry.symbol = null;
   entry.declared = 0;
-  if (entry.type !== 0 && isManaged(entry.type) && !isNullable(entry.type)) {
+  if (hasRecord(entry.type) && !isNullable(entry.type)) {
     const record = typeRecord(m, entry.type);
     if (record.name === name) {
       breakType(ref m, ref record);
@@ -445,7 +453,7 @@ export function failDeclaration(ref m: Compiler, ref entry: Name, start: u64): v
     record.name = m.tokens[start].value;
     record.at = m.tokens[start].at;
   }
-  if (isManaged(entry.type) && !isNullable(entry.type)) {
+  if (hasRecord(entry.type) && !isNullable(entry.type)) {
     const record = typeRecord(m, entry.type);
     breakType(ref m, ref record);
   }
@@ -460,7 +468,7 @@ export function breakType(ref m: Compiler, ref record: TypeRecord): void {
 
 // The type has a part that nobody knows.
 export function isBroken(m: Compiler, type: u64): boolean {
-  if (!m.failed || isLinear(type) || !isManaged(type)) {
+  if (!m.failed || !hasRecord(type)) {
     return false;
   }
   const record = typeRecord(m, type);

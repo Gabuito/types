@@ -3,8 +3,9 @@
 // testes, exemplos e documentos daquele commit, programas sorteados por ele e o próprio
 // compilador. Cada um volta com nomes trocados por palavras que a linguagem ganhou depois.
 // Um programa com uma forma que saiu na 0.3.0 é passado à nova pelas correções do compilador, e tem de dar o
-// resultado antigo. Só as recusas das duas listas abaixo são aceitas. Contra a 0.3.0 e a 0.3.1, só as da 0.4.0, e nada é corrigido.
-// Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1|0.3.0|0.3.1] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
+// resultado antigo. Só as recusas das duas listas abaixo são aceitas. Contra a 0.3.0 e a 0.3.1, só as da 0.4.0, e nada é
+// corrigido. Contra a 0.4.0, nenhuma.
+// Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1|0.3.0|0.3.1|0.4.0] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -44,8 +45,8 @@ const { values: options } = parseArgs({
   },
 });
 const { cases, documents } = versions[options.old]!;
-const isExact = options.old.startsWith("0.3."); // o mesmo texto, sem mudar nada, com o mesmo resultado
-const exceptions = isExact ? breaking : [...excuses, ...breaking];
+const isExact = !["0.1.0", "0.2.1"].includes(options.old); // o mesmo texto, sem mudar nada, com o mesmo resultado
+const exceptions = options.old === "0.4.0" ? [] : isExact ? breaking : [...excuses, ...breaking];
 const seed = Number(options.seed);
 const rounds = Number(options.rounds);
 const compiler = resolve(options.compiler);
@@ -106,7 +107,7 @@ const reserved = new Set(
 );
 const words = (
   "Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values Equal Key Ordered Numeric " +
-  "Nullable Effect parse checked add trim push sort of kind Overflow DivisionByZero OutOfRange e E T io out"
+  "struct Nullable Effect parse checked add trim push sort of kind Overflow DivisionByZero OutOfRange e E T io out"
 ).split(" ");
 
 const file = join(folder, "program.ty");

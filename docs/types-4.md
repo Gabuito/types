@@ -3,7 +3,7 @@
 Types-4 adds to [Types-3](types-3.md) data stored by value (`struct`), an independent copy (`copy`), a way to exchange two places, a `catch` that undoes and lets the error go on, defects that show who called, functions replaced in a running program, and an optimizer. This document sets the rules and only says what changes. What it does not mention stays as in Types-3, [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
 
 - A summary in Portuguese is in [resumo-types-4.md](resumo-types-4.md).
-- **Nothing here is in the compiler yet.** The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
+- **What is in the compiler:** [version 0.4.0](#14-version-040), and [`struct`](#2-struct) without `[T; N]`. The rest is not there yet, and is refused. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the five documents is refused, never accepted with another meaning.
 - A valid Types-3 program is a valid Types-4 program with the same result, except for what [version 0.4.0](#14-version-040) changes and [section 16](#16-compatibility) lists. Every program that is no longer accepted is refused with a message, and never changes its meaning silently.
 
@@ -603,7 +603,7 @@ The positions are: in `T0321`, the place, on the left, that depends on the other
 
 Everything that leaves or is refused is in [version 0.4.0](#14-version-040). The versions after it only accept more. One answer changes in them, in the part of the order that brings it: in the error output, a defect has the same first line, and then those of who called.
 
-The tests that expected `T0415` in `fill(ref line, line.length)`, and `T0504` or `T0102` in a `catch` that only undoes, become accepted, with the result checked. None is deleted. The tests that compare the whole error output of a defect receive the new lines.
+The tests that expected `T0415` in `fill(ref line, line.length)`, and `T0504` or `T0102` in a `catch` that only undoes, become accepted, with the result checked. None is deleted. The tests that compare the whole error output of a defect receive the new lines. A message that lists what can be written in a place also names the new forms, such as `struct` at the start of a declaration, with the same code and position. The tests that compare that list receive the new word.
 
 ## 17. Not in Types-4
 

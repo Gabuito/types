@@ -355,6 +355,22 @@ async function test(number: number, worker: number, plan: { base: string; whole:
         continue;
       }
     }
+    // Em código `raw`, essas palavras também podem ser o nome de um lugar. A resposta tem de ser a que o antigo dá com
+    // um nome comum, do mesmo tamanho, ali.
+    if (/ T0701 /.test(first.text) && !found.errors.includes(first.errors[0]!)) {
+      const [line, column] = place(first.errors[0]!);
+      const rows = text.split("\n");
+      const word = /^(?:raw|own|ref|throws|uses)\b/.exec(rows[line - 1]!.slice(column - 1))?.[0];
+      if (word !== undefined) {
+        const now = await check(compiler, file);
+        rows[line - 1] = rows[line - 1]!.slice(0, column - 1) + "common".slice(0, word.length) + rows[line - 1]!.slice(column - 1 + word.length);
+        writeFileSync(file, rows.join("\n"), "latin1");
+        const common = await check(old, file);
+        if (common.status !== now.status || (common.status === 1 && !now.errors.includes(common.errors[0]!))) return fail(title, text, `com um nome comum, antes ${common.text}\nagora ${now.status} ${now.text}`);
+        totals["palavras que agora são nomes"]++;
+        continue;
+      }
+    }
     // Uma união de textos sem nome é acusada ao ser lida, antes de se saber que o campo precisava de `readonly`.
     if (/ T0314 \w+: `\w+` has a text as its type/.test(first.text) && found.text.includes(`:${place(first.errors[0]!)[0]}:`) && /T0102 syntax_error: a union of texts needs a name/.test(found.text)) {
       totals["escondidos por outro erro"]++;

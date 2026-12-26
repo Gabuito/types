@@ -1,0 +1,13 @@
+function sortByExchange(ref list: i32[]): void {
+  for (let i: usize = 1; i < list.length; i++) {
+    for (let j: usize = i; j > 0 && list[j - 1] > list[j]; j--) {
+      [list[j - 1], list[j]] = [list[j], list[j - 1]];
+    }
+  }
+}
+
+export function main(): void uses io.out {
+  const list: i32[] = [5, -3, 8, 0, 5, 1];
+  sortByExchange(ref list);
+  print(list.map((x) => `${x}`).join(" "));
+}

@@ -5,6 +5,7 @@ import {
   isManaged,
   isNullable,
   isUnknown,
+  isWhole,
   kindOf,
   typeRecord,
   withoutNull,
@@ -92,7 +93,7 @@ export interface Inside {
 // The way from the type to a part of it that has no form in JSON, from the end, or null if every
 // part has one. The types in seen are fine, or being looked at.
 function withoutJson(m: Compiler, type: u64, way: Inside, ref seen: Set<u64>): Inside | null {
-  if (isLinear(type) || type === TY_VOID || type === TY_EXIT) {
+  if (isLinear(type) || isWhole(type) || type === TY_VOID || type === TY_EXIT) {
     return way;
   }
   if (!isManaged(type) || isUnknown(m, withoutNull(type)) || isBroken(m, withoutNull(type))) {

@@ -1,4 +1,3 @@
-import { tellForEach, tellSlice } from "./leaving.ty";
 import { caseOfObject, checkCaseField, isTag } from "./cases.ty";
 import {
   checkArguments,
@@ -37,7 +36,9 @@ import {
   isLiterals,
   isNullable,
   isResource,
+  isStruct,
   isUnion,
+  isWhole,
   limitOf,
   nullBits,
   typeRecord,
@@ -66,6 +67,7 @@ import {
   E_STRING,
   KEYWORD,
   KW_FALSE,
+  KW_INTERFACE,
   KW_TRUE,
   K_FLOAT,
   K_HEAD,
@@ -85,6 +87,8 @@ import {
   L_ENVIRONMENT,
   L_EXHAUSTED,
   L_FAILURE,
+  L_FILLED,
+  L_FILL_ALL,
   L_FIND,
   L_FLUSH,
   L_FROM_BITS,
@@ -127,6 +131,7 @@ import {
   L_REPLACE_ALL,
   L_REPORT,
   L_REVERSE,
+  L_REVERSE_ALL,
   L_SAME,
   L_SET_ADD,
   L_SET_OF,
@@ -237,6 +242,7 @@ import {
   W_SPLIT,
   W_SQRT,
   W_STARTS_WITH,
+  W_STRUCT,
   W_SYNC,
   W_TEXT_OF,
   W_TO_FIXED,
@@ -246,7 +252,6 @@ import {
   W_VALUES,
   W_WRITE,
   W_WRITE_ERROR,
-  W_WRITE_TEXT,
 } from "./defs.ty";
 import { checkHidden, isError } from "./errors.ty";
 import { changes, stores } from "./facts.ty";
@@ -261,6 +266,7 @@ import {
   methodGeneric,
 } from "./generic.ty";
 import { checkApply } from "./lambda.ty";
+import { tellForEach, tellSlice } from "./leaving.ty";
 import {
   Limit,
   Rejected,
@@ -271,12 +277,7 @@ import {
   rejectNode,
   tokenAt,
 } from "./memory.ty";
-import {
-  plain,
-
-  valueName,
-  wordAt,
-} from "./modules.ty";
+import { plain, valueName, wordAt } from "./modules.ty";
 import { append, newNode } from "./parser.ty";
 import { NO_PROTOTYPE, mathHere, membersOf, suggest } from "./repair.ty";
 import {
@@ -294,6 +295,7 @@ import {
   fieldOf,
   symbolOf,
 } from "./shapes.ty";
+import { sizeOf } from "./struct.ty";
 import { appendType, literalOf } from "./types.ty";
 
 // ================================================================ members
@@ -526,7 +528,7 @@ export function checkObject(
         0,
       );
     }
-    if (isLinear(wanted) || (!isInterface(m, type) && !isUnion(m, type))) {
+    if (isLinear(wanted) || (!isInterface(m, type) && !isStruct(type) && !isUnion(m, type))) {
       try unlike(ref m, n, wanted, "found an object, expected %1t");
     }
     if (isUnion(m, type)) {
@@ -639,8 +641,19 @@ function checkSpread(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reje
       "this is %1t, and copying its fields needs a single case still possible: compare the tag first",
     );
   }
-  if (isLinear(found) || !isInterface(m, found)) {
+  if (isLinear(found) || (!isInterface(m, found) && !isStruct(found))) {
     try unexpected(ref m, spread, found, "found %1t, but only an object can come after `...` here");
+  }
+  if (isStruct(found) && n.first === null) {
+    try reject(
+      ref m,
+      302,
+      n.at,
+      "this only copies %1t, which `=` already does: write the value alone, without `{ ...` and `}`",
+      found,
+      0,
+      0,
+    );
   }
   if (wanted !== 0 && !fits(m, found, wanted)) {
     try mismatch(ref m, spread, wanted, found);
@@ -750,26 +763,43 @@ function joinArrays(
       part = takeValues(ref m, ref more, ref part);
     }
     const call = try made(ref m, n, E_CALL, type);
-    call.value = L_APPEND;
-    call.flag = CALL_MADE;
     const first = try made(ref m, n, S_EXPRESSION, 0);
     const second = try made(ref m, n, S_EXPRESSION, 0);
     first.first = whole;
     first.next = second;
     second.first = more;
-    call.first = first;
-    const generic = library(m, L_APPEND)!;
-    const list = blankTypeListEnds();
-    const at: u64 = n.at;
-    try appendType(ref m, ref list, element, at);
-    const types = list.first;
-    const callee = try instance(ref m, ref generic, types, at, L_APPEND);
-    call.target = callee;
-    call.detail = try noteCall(ref m, callee);
+    try libraryCall(ref m, ref call, L_APPEND, element, first, type);
     whole = call;
   }
   const whole2 = whole!;
   become(ref m, ref n, ref whole2);
+}
+
+// n becomes a call of a function of the library that has one type parameter. The arguments are
+// already checked.
+function libraryCall(
+  ref m: Compiler,
+  ref n: Node,
+  name: u64,
+  element: u64,
+  list: Node,
+  type: u64,
+): void throws Rejected | Limit {
+  const generic = library(m, name)!;
+  const given = blankTypeListEnds();
+  const at: u64 = n.at;
+  try appendType(ref m, ref given, element, at);
+  const types = given.first;
+  const callee = try instance(ref m, ref generic, types, at, name);
+  n.kind = E_CALL;
+  n.value = name;
+  n.flag = CALL_MADE;
+  n.mark = 0;
+  n.type = type;
+  n.first = list;
+  n.second = null;
+  n.target = callee;
+  n.detail = try noteCall(ref m, callee);
 }
 
 // source.slice(0)
@@ -786,7 +816,7 @@ function copyArray(
   call.first = first;
   call.flag = 1;
   try becomeCall(ref m, ref call, L_SLICE_ARRAY);
-  for (const value of [0, 0xffffffffffffffff, sizeShift(element)]) {
+  for (const value of [0, 0xffffffffffffffff, sizeOf(m, element)]) {
     const argument = try madeNumber(ref m, n, value, TY_USIZE);
     try addArgument(ref m, ref call, ref argument);
   }
@@ -819,7 +849,16 @@ export function checkFilled(ref m: Compiler, ref n: Node): u64 throws Rejected |
   try checkAs(ref m, ref size, TY_USIZE);
   try checkAs(ref m, ref value, element);
   m.managed = true;
-  return try arrayType(ref m, element, false);
+  const type: u64 = try arrayType(ref m, element, false);
+  if (isWhole(element)) {
+    const list = try made(ref m, n, S_EXPRESSION, 0);
+    const last = try made(ref m, n, S_EXPRESSION, 0);
+    list.first = size;
+    list.next = last;
+    last.first = value;
+    try libraryCall(ref m, ref n, L_FILLED, element, list, type);
+  }
+  return type;
 }
 
 // ---------------------------------------------------------------- text
@@ -1350,6 +1389,20 @@ function checkArrayMethod(
     return TY_STRING;
   }
   let result: u64 = type;
+  if (isWhole(element) && (name === W_REVERSE || name === W_FILL)) {
+    const list = try made(ref m, n, S_EXPRESSION, 0);
+    list.first = n.first;
+    list.next = n.second;
+    try libraryCall(
+      ref m,
+      ref n,
+      name === W_FILL ? L_FILL_ALL : L_REVERSE_ALL,
+      element,
+      list,
+      type,
+    );
+    return type;
+  }
   if (name === W_REVERSE) {
     try becomeMethod(ref m, ref n, L_REVERSE);
   } else if (name === W_FILL) {
@@ -1394,7 +1447,7 @@ function checkArrayMethod(
     }
   }
   if (n.value !== L_INDEX_OF_FLOAT && n.value !== L_INDEX_OF_TEXT) {
-    const size = try madeNumber(ref m, n, shift, TY_U64);
+    const size = try madeNumber(ref m, n, name === W_SLICE ? sizeOf(m, element) : shift, TY_U64);
     try addArgument(ref m, ref n, ref size);
   }
   if (name === W_INCLUDES) { // indexOf(x) !== null
@@ -1583,6 +1636,7 @@ export interface Needs {
   parses: boolean; // some text is read as a number
   collections: boolean; // there can be a Map or a Set
   loops: boolean; // something can be walked
+  structs: boolean; // it declares one
 }
 
 function ask(ref needs: Needs, name: u64): void {
@@ -1633,6 +1687,8 @@ export function askTokens(ref m: Compiler, ref needs: Needs, first: u64, last: u
       } else if (before === P_DOT || before === P_CHAIN) {
         askMethod(ref needs, name);
       }
+    } else if (kind === KW_INTERFACE && m.tokens[token].value === W_STRUCT) {
+      needs.structs = true;
     } else if (kind === K_HEAD) {
       needs.texts = true;
     } else if (kind === K_FLOAT || kind === KEYWORD + TY_F64) {
@@ -1641,6 +1697,9 @@ export function askTokens(ref m: Compiler, ref needs: Needs, first: u64, last: u
       ask(ref needs, L_APPEND);
     }
     before = kind;
+  }
+  if (needs.structs) {
+    askAll(ref needs, L_FILLED, L_FILL_ALL);
   }
   if (needs.floats && needs.texts) {
     ask(ref needs, L_TEXT_FLOAT);

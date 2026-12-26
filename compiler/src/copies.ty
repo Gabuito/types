@@ -1,0 +1,213 @@
+import { firstToken, hasFields } from "./check.ty";
+import { isArray, isManaged, isStruct, isWhole, typeRecord } from "./compound.ty";
+import {
+  E_ARRAY,
+  E_ASSERT,
+  E_COLLECTION,
+  E_FIELD,
+  E_FILLED,
+  E_INDEX,
+  E_INT,
+  E_NAME,
+  E_NARROW,
+  E_OBJECT,
+  K_END,
+  P_ASSIGN,
+  P_LBRACE,
+  P_LBRACKET,
+  P_LPAREN,
+  P_RPAREN,
+  P_SEMICOLON,
+  SY_LOCAL,
+} from "./defs.ty";
+import { capture } from "./lambda.ty";
+import { Limit, Rejected, addText, reject, rejectNode, relate, tokenAt } from "./memory.ty";
+import { find } from "./check.ty";
+import { fileOf } from "./modules.ty";
+import { mend, written } from "./repair.ty";
+import { Compiler, Node, Symbol, fieldOf, symbolOf } from "./shapes.ty";
+import { closing } from "./types.ty";
+
+// ================================================================ changing a copy by mistake
+// A field of a struct is changed in the variable, object or array that has the struct inside.
+// Everything else is a copy that nobody would see again.
+
+// The part of a place that has all of it inside, by value: a variable, or a field of an object, or
+// an element of an array.
+export function rootOf(place: Node): Node {
+  let root = place;
+  while (true) {
+    if (root.kind === E_NARROW && isWhole(root.type)) {
+      root = root.first!;
+    } else if (root.kind === E_FIELD && isWhole(root.first!.type)) {
+      root = root.first!;
+    } else {
+      return root;
+    }
+  }
+}
+
+// It is about to be changed, and it is inside a struct. Returns its root, a field or an element, or
+// null if it is a variable.
+export function changePlace(ref m: Compiler, ref place: Node): Node | null throws Rejected | Limit {
+  const root = rootOf(place);
+  if (root.kind !== E_NAME && root.kind !== E_FIELD && root.kind !== E_INDEX) {
+    try refuseValue(ref m, root);
+  }
+  if (root.kind === E_NAME) {
+    const symbol = symbolOf(root)!;
+    if (
+      symbol.kind !== SY_LOCAL || symbol.constant !== 0 || (symbol.token !== 0 && !symbol.marked)
+    ) {
+      try refuseCopy(ref m, root, symbol);
+    }
+  }
+  let part = place;
+  while (part !== root) {
+    if (part.kind === E_FIELD && fieldOf(part)!.isReadonly) {
+      m.relatedAt = fieldOf(part)!.at;
+      m.relatedName = part.value;
+      try rejectNode(
+        ref m,
+        203,
+        part,
+        part === place
+          ? "%1n is a `readonly` field, so it cannot be assigned"
+          : "%1n is a `readonly` field, which protects everything stored inside of it",
+        0,
+        0,
+      );
+    }
+    part = part.first!;
+  }
+  if (root.kind !== E_NAME) {
+    return root;
+  }
+  const symbol = symbolOf(root)!;
+  try capture(ref m, root, ref symbol, true);
+  symbol.weight += m.weight;
+  return null;
+}
+
+function refuseValue(ref m: Compiler, root: Node): void throws Rejected {
+  const at: u64 = firstToken(m, root)!.at;
+  try reject(
+    ref m,
+    203,
+    at,
+    root.kind === E_ASSERT
+      ? "`!` gives a copy of this %1t, and changing it would change nothing else: keep it in a `const`, as in `const old = a.b!;`, and store a new value, as in `a.b = { ...old, x: 5 };`"
+      : "this is a copy of a %1t, and changing it would change nothing else: keep it in a variable with `let`, change it there, and store it where it is needed",
+    root.type,
+    0,
+    0,
+  );
+}
+
+// The variable at n holds a copy that cannot be changed. If it came from a place that can, the
+// message shows how to change that one.
+function refuseCopy(ref m: Compiler, n: Node, symbol: Symbol): void throws Rejected {
+  relate(ref m, symbol);
+  const origin = symbol.origin;
+  if (symbol.token !== 0) {
+    try rejectNode(
+      ref m,
+      203,
+      n,
+      "%1n is a parameter, which has a copy: to work on it, write `let changed = %1m;`, and return it if the caller needs it",
+      0,
+      0,
+    );
+  }
+  if (symbol.kind !== SY_LOCAL || origin === null || !canBeChanged(m, origin)) {
+    try rejectNode(
+      ref m,
+      203,
+      n,
+      symbol.isElement
+        ? "%1n is a copy of each element: to work on it, write `let changed = %1m;`"
+        : "%1n is `const`, and has a copy: to work on it, declare it with `let`",
+      0,
+      0,
+    );
+  }
+  const here: u64 = tokenAt(m, n.at);
+  const end: u64 = endOf(m, here + 1);
+  let first: u64 = tokenAt(m, symbol.at) + 2; // after of
+  if (!symbol.isElement) {
+    while (m.tokens[first - 1].kind !== P_ASSIGN) {
+      first++;
+    }
+  }
+  const last: u64 = endOf(m, first);
+  m.arguments[3] = m.tokens[here + 1].pos;
+  m.arguments[4] = m.tokens[end].pos + m.tokens[end].len - m.tokens[here + 1].pos;
+  if (symbol.isElement) {
+    addText(
+      ref m,
+      "%1n is a copy of each element: write `for (const [i, %1m] of %2w.entries())` and `%2w[i]%4w`",
+    );
+  } else {
+    mend(ref m, [written(first, last)], 0);
+    m.repairAt = n.at;
+    m.repairRemove = m.tokens[here].len;
+    addText(ref m, "%1n is a copy: write `%2w%4w`");
+  }
+  const from: u64 = m.tokens[first].pos;
+  const length: u64 = m.tokens[last].pos + m.tokens[last].len - from;
+  try reject(ref m, 203, n.at, "", n.value, from, length);
+}
+
+// The last token of what starts at this one.
+function endOf(m: Compiler, start: u64): u64 {
+  let token: u64 = start;
+  while (true) {
+    const kind: u64 = m.tokens[token].kind;
+    if (kind === P_SEMICOLON || kind === P_RPAREN || kind === K_END) {
+      return token - 1;
+    }
+    token = kind === P_LPAREN || kind === P_LBRACKET || kind === P_LBRACE
+      ? closing(m, token)
+      : token + 1;
+  }
+}
+
+// The place where a copy came from can be changed, as far as it is easy to say, and its names still
+// mean the same.
+function canBeChanged(m: Compiler, n: Node): boolean {
+  if (n.kind === E_INT) {
+    return true;
+  }
+  if (n.kind === E_NAME) {
+    const symbol = symbolOf(n);
+    if (symbol === null || symbol.kind !== SY_LOCAL || find(m, symbol.name) !== symbol) {
+      return false;
+    }
+    if (isWhole(n.type)) {
+      return symbol.constant === 0 && (symbol.token === 0 || symbol.marked);
+    }
+    const origin = symbol.origin;
+    return !isManaged(n.type)
+      || symbol.marked
+      || (
+        origin !== null
+        && !symbol.isElement
+        && (
+          origin.kind === E_ARRAY
+          || origin.kind === E_OBJECT
+          || origin.kind === E_FILLED
+          || origin.kind === E_COLLECTION
+        )
+      );
+  }
+  if (n.kind === E_FIELD) {
+    const field = fieldOf(n);
+    return field !== null && !field.isReadonly && canBeChanged(m, n.first!);
+  }
+  if (n.kind !== E_INDEX || !isArray(m, n.first!.type)) {
+    return false;
+  }
+  return !typeRecord(m, n.first!.type).isReadonly
+    && canBeChanged(m, n.first!)
+    && canBeChanged(m, n.second!);
+}

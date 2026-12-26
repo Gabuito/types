@@ -131,7 +131,7 @@ for (const [role, texts] of Object.entries(roles)) {
 
 // ------------------------------------------------------------------ programas dos outros testes
 
-const sources = ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt"].flatMap((file) =>
+const sources = ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "programs-4.txt"].flatMap((file) =>
   readFileSync(join(import.meta.dirname, file), "latin1").replaceAll("\r\n", "\n").split(/^=== /m).slice(1).map((text) => {
     const end = text.indexOf("\n");
     return { name: `${file}: ${text.slice(0, end)}`, text: text.slice(end + 1).split(/^--- /m)[0]! };

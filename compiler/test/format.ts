@@ -118,7 +118,7 @@ const cases = (name: string) => readFileSync(join(import.meta.dirname, name), "l
   const [first, ...rest] = text.split(/^--- /m)[0]!.split("\n");
   return { name: `${name} ${first}`, text: rest.join("\n").replaceAll("\xc2\xa7", "") };
 });
-for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt"]) sources.push(...cases(name));
+for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "programs-4.txt", "rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt", "rejected-4.txt"]) sources.push(...cases(name));
 for (const [place, name] of ["compiler/src", "compiler/std", "compiler/std/internal", "compiler/lib", "compiler/test"].flatMap((place) => readdirSync(join(root, place)).map((name) => [place, name] as const))) {
   if (!name.endsWith(".ty") || (place.includes("std") && /^(json|test)\.ty$/.test(name))) continue; // estes dois são modelos, com partes que não são da linguagem
   sources.push({ name, text: readFileSync(join(root, place, name), "latin1") });

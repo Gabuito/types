@@ -136,7 +136,8 @@ import {
 // ---------------------------------------------------------------- variables of literals
 
 const MARK_CAPTURED: u64 = 1;
-const MARK_ASSIGNED: u64 = 2;
+export const MARK_ASSIGNED: u64 = 2;
+export const MARK_CHANGED: u64 = 4; // a field of it is assigned, which counts only for a struct
 export const MARK_BOXED: u64 = 3;
 
 export function scanFunction(ref m: Compiler, f: Func, depth: u64): void throws Limit {
@@ -176,7 +177,7 @@ function scanUse(ref m: Compiler, name: u64, depth: u64, mark: u64): void {
     const symbol = entry.symbol;
     const declaration = entry.node;
     if (symbol !== null) {
-      symbol.marks = symbol.marks | found;
+      symbol.marks = symbol.marks | found & MARK_BOXED;
     } else if (declaration !== null) {
       declaration.mark = declaration.mark | found;
     }
@@ -243,6 +244,13 @@ export function scan(ref m: Compiler, n: Node | null, depth: u64): void throws L
       scanUse(ref m, assigned, depth, MARK_ASSIGNED);
     } else {
       try scan(ref m, a, depth);
+      let base: Node | null = a;
+      while (base !== null && base.kind === E_FIELD) {
+        base = base.first;
+      }
+      if (base !== null && base.kind === E_NAME) {
+        scanUse(ref m, base.value, depth, MARK_CHANGED);
+      }
     }
     try scan(ref m, b, depth);
   } else if (kind === S_LOOP) {
@@ -1019,7 +1027,12 @@ export function joinedFunction(ref m: Compiler, f: Func): Func throws Limit {
 // Puts captured variables and boxes in place, and marks the uses of texts that grow, in every function that will have code.
 export function settleProgram(ref m: Compiler): void throws Limit {
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    if (!f.isRaw && !f.isAbstract && f.body !== null && (f.parent !== null || f.nest !== null || f.grows)) {
+    if (
+      !f.isRaw
+      && !f.isAbstract
+      && f.body !== null
+      && (f.parent !== null || f.nest !== null || f.grows)
+    ) {
       m.func = f;
       const body = f.body;
       try settle(ref m, ref body);

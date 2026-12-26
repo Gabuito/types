@@ -1,0 +1,635 @@
+import { isLinear, isManaged, isWhole, typeRecord } from "./compound.ty";
+import { rootOf } from "./copies.ty";
+import {
+  DEFECT_NULL,
+  E_APPLY,
+  E_ASSERT,
+  E_CALL,
+  E_CHECKED,
+  E_CHOOSE,
+  E_COALESCE,
+  E_FIELD,
+  E_INDEX,
+  E_INT,
+  E_LET,
+  E_NAME,
+  E_NARROW,
+  E_OBJECT,
+  E_POP,
+  E_TRY,
+  E_WIDEN,
+  NONE,
+  OBJ_LENGTH,
+  OP_EQ,
+  TY_STRING,
+} from "./defs.ty";
+import {
+  CC_C,
+  CC_E,
+  CC_NE,
+  O_ELEMENT,
+  O_MEM,
+  RAX,
+  RCX,
+  RDX,
+  X_66,
+  X_F2,
+  X_W,
+  bind,
+  emit1,
+  emit32,
+  encode,
+  jump,
+  jumpIf,
+  moveImmediate,
+  newLabel,
+  operandMemory,
+  operandRegister,
+} from "./encode.ty";
+import {
+  applyValue,
+  callUser,
+  defectIf,
+  freeMask,
+  generateCondition,
+  generateExpression,
+  newSlots,
+  operandFrame,
+  operandIndex,
+  operandSymbol,
+  placeSymbol,
+  storeSymbol,
+} from "./generate.ty";
+import { compareNull, operandField, operandStorage, storeAs } from "./managed.ty";
+import { Limit } from "./memory.ty";
+import { isPlain } from "./plain.ty";
+import { Bytes, Compiler, Func, Node, Symbol, blankRegion, fieldOf, symbolOf } from "./shapes.ty";
+import { nullPlace, sizeOf, wordsOf } from "./struct.ty";
+
+// ================================================================ code for structs
+// The value of an expression of a struct is the address of its bytes, in rax. They are in the frame
+// of a function, in a variable or in a region of a statement, so nothing that comes later in the
+// statement changes them. A place in an array or object is copied when it is read.
+//
+// A function gets the address of each argument, and gives its result in a place that the caller
+// chose, whose address is in r11: one that nothing can read before the function ends.
+
+const R9: u64 = 9;
+const R11: u64 = 11;
+const LONG: u64 = 128; // from this size on, a copy is a loop
+
+// ---------------------------------------------------------------- places in the frame
+
+// Bytes for a value until the end of the statement. The regions in use are the first ones.
+function newRegion(ref m: Compiler, type: u64): Bytes {
+  const words: u64 = wordsOf(m, type);
+  const used: u64 = m.regionsUsed;
+  m.regionsUsed = used + 1;
+  for (let i: u64 = used; i < u64(m.regions.length); i++) {
+    const found = m.regions[i];
+    if (found.words === words) {
+      m.regions[i] = m.regions[used];
+      m.regions[used] = found;
+      return { slot: found.slot, far: false, offset: 0 };
+    }
+  }
+  const region = blankRegion();
+  region.words = words;
+  region.slot = newSlots(ref m, words);
+  m.regions.push(region);
+  const last: u64 = u64(m.regions.length) - 1;
+  m.regions[last] = m.regions[used];
+  m.regions[used] = region;
+  return { slot: region.slot, far: false, offset: 0 };
+}
+
+function partOf(target: Bytes, offset: u64): Bytes {
+  return { slot: target.slot, far: target.far, offset: target.offset + offset };
+}
+
+// Makes a part of it the operand, through this register if its address is not known here.
+function operandTarget(
+  ref m: Compiler,
+  c: ref u8[],
+  target: Bytes,
+  offset: u64,
+  register: u64,
+): void {
+  if (target.far) {
+    operandFrame(ref m, target.slot);
+    encode(ref m, ref c, 0x8b, register, X_W);
+    operandMemory(ref m, register, target.offset + offset);
+  } else {
+    operandFrame(ref m, target.slot + target.offset + offset & 0xffffffff);
+  }
+}
+
+// The address of the operand to a register.
+export function placeAddress(ref m: Compiler, c: ref u8[], register: u64): void {
+  if (m.operand === O_MEM && m.offset === 0) {
+    const base: u64 = m.base;
+    if (base !== register) {
+      operandRegister(ref m, base);
+      encode(ref m, ref c, 0x8b, register, X_W);
+    }
+    return;
+  }
+  encode(ref m, ref c, 0x8d, register, X_W);
+}
+
+// Makes the variable the operand: its bytes, not its address.
+function operandWhole(
+  ref m: Compiler,
+  c: ref u8[],
+  symbol: Symbol,
+  offset: u64,
+  scratch: u64,
+): void {
+  if (!symbol.far) {
+    operandFrame(ref m, symbol.slot + offset & 0xffffffff);
+    return;
+  }
+  let register: u64 = symbol.reg;
+  if (register === NONE) {
+    operandSymbol(ref m, symbol);
+    encode(ref m, ref c, 0x8b, scratch, X_W);
+    register = scratch;
+  }
+  operandMemory(ref m, register, offset);
+}
+
+export function addressOf(ref m: Compiler, c: ref u8[], symbol: Symbol, register: u64): void {
+  if (symbol.far) {
+    operandSymbol(ref m, symbol);
+    encode(ref m, ref c, 0x8b, register, X_W);
+  } else {
+    operandFrame(ref m, symbol.slot);
+    placeAddress(ref m, ref c, register);
+  }
+}
+
+// ---------------------------------------------------------------- copies
+
+function moveBytes(ref m: Compiler, c: ref u8[], size: u64, store: boolean): void {
+  if (size === 16) {
+    encode(ref m, ref c, store ? 0x0f11 : 0x0f10, 0, 0); // movups
+  } else if (size === 8) {
+    encode(ref m, ref c, store ? 0x0f11 : 0x0f10, 0, X_F2); // movsd
+  } else if (size === 4) {
+    encode(ref m, ref c, store ? 0x0f7e : 0x0f6e, 0, X_66); // movd
+  } else if (size === 2) {
+    encode(ref m, ref c, store ? 0x89 : 0x0fb7, R9, store ? X_66 : 0);
+  } else {
+    encode(ref m, ref c, store ? 0x88 : 0x0fb6, R9, 0);
+  }
+}
+
+// Copies bytes from the address in one register to that in another, each with a distance. Uses only
+// xmm0 and r9 besides them.
+export function copyBytes(
+  ref m: Compiler,
+  c: ref u8[],
+  from: u64,
+  fromOffset: u64,
+  to: u64,
+  toOffset: u64,
+  size: u64,
+): void throws Limit {
+  let done: u64 = 0;
+  if (size >= LONG) {
+    done = size / 16 * 16;
+    moveImmediate(ref m, ref c, done, R9);
+    const again: u64 = m.pos;
+    for (let i: u64 = 0; i < 2; i++) {
+      m.operand = O_ELEMENT;
+      m.base = i === 0 ? from : to;
+      m.index = R9;
+      m.scale = 0;
+      m.offset = (i === 0 ? fromOffset : toOffset) + 0xfffffff0 & 0xffffffff;
+      moveBytes(ref m, ref c, 16, i === 1);
+    }
+    operandRegister(ref m, R9);
+    encode(ref m, ref c, 0x83, 5, X_W); // sub r9, 16
+    emit1(ref m, ref c, 16);
+    emit1(ref m, ref c, 0x75); // jnz
+    emit1(ref m, ref c, u8(again + 0x100 - (m.pos + 1)));
+  }
+  while (done < size) {
+    const left: u64 = size - done;
+    let piece: u64 = left >= 16 ? 16 : left >= 8 ? 8 : left >= 4 ? 4 : left >= 2 ? 2 : 1;
+    if (left < 16 && left !== piece && size >= piece * 2) { // the last one goes over the one before
+      piece *= 2;
+      done = size - piece;
+    }
+    operandMemory(ref m, from, fromOffset + done & 0xffffffff);
+    moveBytes(ref m, ref c, piece, false);
+    operandMemory(ref m, to, toOffset + done & 0xffffffff);
+    moveBytes(ref m, ref c, piece, true);
+    done += piece;
+  }
+}
+
+// From the operand to the target.
+export function copyOperand(
+  ref m: Compiler,
+  c: ref u8[],
+  target: Bytes,
+  size: u64,
+): void throws Limit {
+  if (m.operand === O_ELEMENT) {
+    placeAddress(ref m, ref c, RAX);
+    operandMemory(ref m, RAX, 0);
+  }
+  const from: u64 = m.base;
+  const offset: u64 = m.offset;
+  operandTarget(ref m, ref c, target, 0, from === RCX ? RDX : RCX);
+  try copyBytes(ref m, ref c, from, offset, m.base, m.offset, size);
+}
+
+// From the address in rax to the operand.
+export function storeWhole(ref m: Compiler, c: ref u8[], type: u64): void throws Limit {
+  if (m.operand === O_ELEMENT) {
+    placeAddress(ref m, ref c, RCX);
+    operandMemory(ref m, RCX, 0);
+  }
+  try copyBytes(ref m, ref c, RAX, 0, m.base, m.offset, sizeOf(m, type));
+}
+
+// ---------------------------------------------------------------- parts
+
+// How far a place is from the start of its root.
+export function insideOf(m: Compiler, place: Node, root: Node): u64 {
+  let offset: u64 = 0;
+  let part = place;
+  while (part !== root) {
+    if (part.kind === E_FIELD) {
+      offset += fieldOf(part)!.offset;
+    }
+    part = part.first!;
+  }
+  return offset;
+}
+
+// The place is in a variable, and its address needs no register besides that of the variable.
+export function isNear(m: Compiler, n: Node): boolean {
+  if (!isWhole(n.first!.type)) {
+    return false;
+  }
+  const root = rootOf(n);
+  return root.kind === E_NAME && (!symbolOf(root)!.far || symbolOf(root)!.reg !== NONE);
+}
+
+// Makes a whole value, or a part of one, the operand, to read it now.
+export function operandPart(ref m: Compiler, c: ref u8[], n: Node): void throws Limit {
+  const root = rootOf(n);
+  const offset: u64 = insideOf(m, n, root);
+  if (root.kind === E_NAME) {
+    operandWhole(ref m, ref c, symbolOf(root)!, offset, RAX);
+  } else if (root.kind === E_FIELD) {
+    const base = root.first!;
+    let register: u64 = RAX;
+    if (base.kind === E_NAME && symbolOf(base)!.reg < 16) {
+      register = symbolOf(base)!.reg;
+    } else {
+      try generateExpression(ref m, ref c, ref base);
+    }
+    try operandField(ref m, ref c, root, register);
+    m.offset = m.offset + offset & 0xffffffff;
+  } else if (root.kind === E_INDEX) {
+    try operandIndex(ref m, ref c, ref root);
+    m.offset = m.offset + offset & 0xffffffff;
+  } else {
+    try generateExpression(ref m, ref c, ref root);
+    operandMemory(ref m, RAX, offset);
+  }
+}
+
+// ---------------------------------------------------------------- values
+
+// Its address in rax. A place is not copied, so this is only for what reads it before anything can
+// change it.
+export function borrow(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  if (n.kind === E_FIELD || n.kind === E_INDEX) {
+    try operandPart(ref m, ref c, n);
+    placeAddress(ref m, ref c, RAX);
+  } else {
+    try generateExpression(ref m, ref c, ref n);
+  }
+}
+
+// The flags of the processor say if the value at the address in rax is null: equal if it is.
+function testNull(ref m: Compiler, c: ref u8[], type: u64): void {
+  operandMemory(ref m, RAX, nullPlace(m, type));
+  encode(ref m, ref c, 0x83, 7, X_W); // cmp qword [rax+offset], 0
+  emit1(ref m, ref c, 0);
+}
+
+// The same for any type, whose value is in rax.
+export function testNothing(ref m: Compiler, c: ref u8[], type: u64): void {
+  if (isWhole(type)) {
+    testNull(ref m, ref c, type);
+  } else {
+    compareNull(ref m, ref c, type);
+  }
+}
+
+// x === null
+export function compareWhole(
+  ref m: Compiler,
+  c: ref u8[],
+  ref n: Node,
+  label: u64,
+  when: boolean,
+): void throws Limit {
+  const a = n.first!;
+  const b = n.second!;
+  const value = a.kind === E_INT ? b : a;
+  try borrow(ref m, ref c, ref value);
+  testNull(ref m, ref c, value.type);
+  try jumpIf(ref m, ref c, (n.op === OP_EQ) === when ? CC_E : CC_NE, label);
+}
+
+function markNull(ref m: Compiler, c: ref u8[], type: u64, target: Bytes, value: u64): void {
+  operandTarget(ref m, ref c, target, nullPlace(m, type), RCX);
+  encode(ref m, ref c, 0xc7, 0, X_W); // mov qword [target], value
+  emit32(ref m, ref c, value);
+}
+
+export function generateWhole(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  if (rootOf(n).kind === E_NAME) {
+    try operandPart(ref m, ref c, n);
+    placeAddress(ref m, ref c, RAX);
+    return;
+  }
+  if (n.kind === E_NARROW) {
+    const inner = n.first!;
+    try generateExpression(ref m, ref c, ref inner);
+    return;
+  }
+  const region = newRegion(ref m, n.type);
+  try valueInto(ref m, ref c, ref n, region);
+  operandTarget(ref m, ref c, region, 0, RCX);
+  placeAddress(ref m, ref c, RAX);
+}
+
+// The value goes to the target, which nothing in n can read.
+export function valueInto(
+  ref m: Compiler,
+  c: ref u8[],
+  ref n: Node,
+  target: Bytes,
+): void throws Limit {
+  const kind: u64 = n.kind;
+  const type: u64 = n.type;
+  if (kind === E_NAME || kind === E_FIELD || kind === E_INDEX || kind === E_NARROW) {
+    try operandPart(ref m, ref c, n);
+    try copyOperand(ref m, ref c, target, sizeOf(m, type));
+  } else if (kind === E_INT) { // null
+    markNull(ref m, ref c, type, target, 0);
+  } else if (kind === E_OBJECT) {
+    for (let part: Node | null = n.first; part !== null; part = part.next) {
+      const value = part.first!;
+      const offset: u64 = fieldOf(part)!.offset;
+      if (isWhole(value.type)) {
+        try valueInto(ref m, ref c, ref value, partOf(target, offset));
+      } else {
+        try generateExpression(ref m, ref c, ref value);
+        operandTarget(ref m, ref c, target, offset, RCX);
+        storeAs(ref m, ref c, value.type);
+      }
+    }
+  } else if (kind === E_CALL) {
+    try callUser(ref m, ref c, ref n, target);
+  } else if (kind === E_APPLY) {
+    try applyValue(ref m, ref c, ref n, target);
+  } else if (kind === E_WIDEN) {
+    const inner = n.first!;
+    try valueInto(ref m, ref c, ref inner, target);
+    markNull(ref m, ref c, type, target, 1);
+  } else if (kind === E_TRY) {
+    const inner = n.first!;
+    try valueInto(ref m, ref c, ref inner, target);
+  } else if (kind === E_CHECKED) {
+    const outer: boolean = m.checked;
+    m.checked = true;
+    const inner = n.first!;
+    try valueInto(ref m, ref c, ref inner, target);
+    m.checked = outer;
+  } else if (kind === E_CHOOSE) {
+    const condition = n.first!;
+    const yes = n.second!;
+    const no = n.third!;
+    const other: u64 = try newLabel(ref m);
+    const end: u64 = try newLabel(ref m);
+    try generateCondition(ref m, ref c, ref condition, other, false);
+    try valueInto(ref m, ref c, ref yes, target);
+    try jump(ref m, ref c, end);
+    bind(ref m, other);
+    try valueInto(ref m, ref c, ref no, target);
+    bind(ref m, end);
+    freeMask(ref m, ref c, n.mask);
+  } else if (kind === E_COALESCE) {
+    const a = n.first!;
+    const b = n.second!;
+    const other: u64 = try newLabel(ref m);
+    const end: u64 = try newLabel(ref m);
+    try borrow(ref m, ref c, ref a);
+    testNull(ref m, ref c, a.type);
+    try jumpIf(ref m, ref c, CC_E, other);
+    operandMemory(ref m, RAX, 0);
+    try copyOperand(ref m, ref c, target, sizeOf(m, type));
+    try jump(ref m, ref c, end);
+    bind(ref m, other);
+    try valueInto(ref m, ref c, ref b, target);
+    bind(ref m, end);
+    freeMask(ref m, ref c, n.mask);
+  } else if (kind === E_ASSERT) {
+    const a = n.first!;
+    try borrow(ref m, ref c, ref a);
+    testNull(ref m, ref c, a.type);
+    try defectIf(ref m, ref c, CC_E, DEFECT_NULL, n.at);
+    operandMemory(ref m, RAX, 0);
+    try copyOperand(ref m, ref c, target, sizeOf(m, type));
+  } else if (kind === E_POP) {
+    try popInto(ref m, ref c, ref n, target);
+  } else { // E_LET, E_CHAIN
+    const a = n.first!;
+    const b = n.second!;
+    const hidden = symbolOf(n)!;
+    try declareValue(ref m, ref c, ref hidden, ref a);
+    if (kind === E_LET) {
+      try valueInto(ref m, ref c, ref b, target);
+      return;
+    }
+    const nothing: u64 = try newLabel(ref m);
+    const end: u64 = try newLabel(ref m);
+    if (isWhole(a.type)) {
+      addressOf(ref m, ref c, hidden, RAX);
+    }
+    testNothing(ref m, ref c, a.type);
+    try jumpIf(ref m, ref c, CC_E, nothing);
+    try valueInto(ref m, ref c, ref b, target);
+    try jump(ref m, ref c, end);
+    bind(ref m, nothing);
+    markNull(ref m, ref c, type, target, 0);
+    bind(ref m, end);
+    freeMask(ref m, ref c, n.mask);
+  }
+}
+
+function popInto(ref m: Compiler, c: ref u8[], ref n: Node, target: Bytes): void throws Limit {
+  const array = n.first!;
+  const type: u64 = n.type;
+  const element: u64 = typeRecord(m, array.type).element;
+  const empty: u64 = try newLabel(ref m);
+  const end: u64 = try newLabel(ref m);
+  try generateExpression(ref m, ref c, ref array);
+  operandMemory(ref m, RAX, OBJ_LENGTH);
+  encode(ref m, ref c, 0x8b, RDX, X_W);
+  operandRegister(ref m, RDX);
+  encode(ref m, ref c, 0x83, 5, X_W); // sub rdx, 1
+  emit1(ref m, ref c, 1);
+  try jumpIf(ref m, ref c, CC_C, empty);
+  operandMemory(ref m, RAX, OBJ_LENGTH);
+  encode(ref m, ref c, 0x89, RDX, X_W);
+  operandStorage(ref m, ref c, element, RAX, RDX);
+  try copyOperand(ref m, ref c, target, sizeOf(m, element));
+  if (type !== element) {
+    markNull(ref m, ref c, type, target, 1);
+  }
+  try jump(ref m, ref c, end);
+  bind(ref m, empty);
+  markNull(ref m, ref c, type, target, 0);
+  bind(ref m, end);
+}
+
+// The function cannot change what the arguments are parts of, because it gets only values, and there
+// are no variables outside of functions. So the places in arrays and objects do not need a copy:
+// what has them is alive until the end of the call.
+export function onlyLends(m: Compiler, f: Func, list: Node | null): boolean {
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    if (isLinear(parameter.type) || (isManaged(parameter.type) && parameter.type !== TY_STRING)) {
+      return false;
+    }
+  }
+  for (let argument: Node | null = list; argument !== null; argument = argument.next) {
+    if (!isPlain(argument.first!)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- variables
+
+// The place of a new variable of a struct, which is not a parameter.
+export function placeWhole(ref m: Compiler, ref symbol: Symbol): Bytes {
+  const slot: u64 = newSlots(ref m, wordsOf(m, symbol.type));
+  symbol.slot = slot;
+  symbol.far = false;
+  return { slot, far: false, offset: 0 };
+}
+
+// A new variable, of any type but those that have an owner, with its first value. A value that is
+// not of a struct stays in rax or xmm0 too.
+export function declareValue(
+  ref m: Compiler,
+  c: ref u8[],
+  ref symbol: Symbol,
+  ref value: Node,
+): void throws Limit {
+  if (isWhole(symbol.type)) {
+    const place = placeWhole(ref m, ref symbol);
+    try valueInto(ref m, ref c, ref value, place);
+  } else {
+    try generateExpression(ref m, ref c, ref value);
+    placeSymbol(ref m, ref symbol);
+    storeSymbol(ref m, ref c, symbol);
+  }
+}
+
+// The value is only made of operations that cannot leave it half done, and does not read the
+// variable. So it can be made in its place.
+function isSafe(n: Node, symbol: Symbol): boolean {
+  if (n.kind === E_OBJECT) {
+    for (let part: Node | null = n.first; part !== null; part = part.next) {
+      if (!isSafe(part.first!, symbol)) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (n.kind === E_WIDEN) {
+    return isSafe(n.first!, symbol);
+  }
+  return isPlain(n) && !mentions(n, symbol);
+}
+
+// Only for what isPlain accepts.
+function mentions(n: Node, symbol: Symbol): boolean {
+  if (n.kind === E_NAME) {
+    return symbolOf(n) === symbol;
+  }
+  const first = n.first;
+  const second = n.second;
+  return (first !== null && mentions(first, symbol))
+    || (second !== null && mentions(second, symbol));
+}
+
+// variable = value
+export function assignWhole(
+  ref m: Compiler,
+  c: ref u8[],
+  ref symbol: Symbol,
+  ref value: Node,
+): void throws Limit {
+  if (!symbol.far) {
+    const place: Bytes = { slot: symbol.slot, far: false, offset: 0 };
+    if (isSafe(value, symbol)) {
+      try valueInto(ref m, ref c, ref value, place);
+      return;
+    }
+    try borrow(ref m, ref c, ref value);
+    operandFrame(ref m, symbol.slot);
+    try storeWhole(ref m, ref c, symbol.type);
+    return;
+  }
+  // a parameter has the address of a value of the caller, which does not change
+  try generateExpression(ref m, ref c, ref value);
+  if (symbol.home === 0) {
+    symbol.home = newSlots(ref m, wordsOf(m, symbol.type));
+  }
+  operandFrame(ref m, symbol.home);
+  placeAddress(ref m, ref c, RCX);
+  try copyBytes(ref m, ref c, RAX, 0, RCX, 0, sizeOf(m, symbol.type));
+  operandSymbol(ref m, symbol);
+  encode(ref m, ref c, 0x89, RCX, X_W);
+}
+
+// Rax or xmm0, or the bytes at the address in rax, to a part of a variable.
+export function storePart(ref m: Compiler, c: ref u8[], place: Node): void throws Limit {
+  const root = rootOf(place);
+  operandWhole(ref m, ref c, symbolOf(root)!, insideOf(m, place, root), RCX);
+  if (isWhole(place.type)) {
+    try storeWhole(ref m, ref c, place.type);
+  } else {
+    storeAs(ref m, ref c, place.type);
+  }
+}
+
+// Where the function has to leave its result: r11 gets the address.
+export function passTarget(ref m: Compiler, c: ref u8[], target: Bytes): void {
+  operandTarget(ref m, ref c, target, 0, R11);
+  placeAddress(ref m, ref c, R11);
+}
+
+export function receiveTarget(ref m: Compiler, c: ref u8[]): void {
+  m.resultSlot = newSlots(ref m, 1);
+  operandFrame(ref m, m.resultSlot);
+  encode(ref m, ref c, 0x89, R11, X_W);
+}
+
+export function returnWhole(ref m: Compiler, c: ref u8[], ref value: Node): void throws Limit {
+  const target: Bytes = { slot: m.resultSlot, far: true, offset: 0 };
+  try valueInto(ref m, ref c, ref value, target);
+}

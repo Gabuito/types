@@ -3,6 +3,7 @@ import { checkSignature, isNumber } from "./check.ty";
 import { isTableOf } from "./collections.ty";
 import {
   FUNCTION_TYPE,
+  KW_INTERFACE,
   LIMITED_EFFECT,
   LIMITED_EQUAL,
   LIMITED_ERROR,
@@ -22,6 +23,7 @@ import {
   TR_LITERALS,
   TR_NAMED,
   TR_PARAMETER,
+  TR_STRUCT,
   TR_UNION,
   TY_BOOLEAN,
   TY_ELEMENT,
@@ -38,8 +40,10 @@ import {
   TY_U64,
   TY_U8,
   TY_USIZE,
+  TY_VALUE,
   USES_PASSED,
   W_MAP_TYPE,
+  W_STRUCT,
 } from "./defs.ty";
 import { CITES, cites, holeType, limitWith, openBits, relaxedFunction } from "./generic.ty";
 import { hasJson, rejectJson } from "./json.ty";
@@ -71,6 +75,7 @@ import {
   blankTypeListEnds,
   blankTypeRecord,
 } from "./shapes.ty";
+import { placeStruct, wordsOf } from "./struct.ty";
 import { appendCase, appendType, describeUnknown } from "./types.ty";
 
 // ================================================================ types of Types-1
@@ -104,11 +109,26 @@ export function withNull(type: u64): u64 {
 }
 
 export function isManaged(type: u64): boolean {
-  return type >= TY_MANAGED;
+  return type >= TY_MANAGED && type < TY_VALUE;
+}
+
+// The type has a record in m.types.
+export function hasRecord(type: u64): boolean {
+  return type >= TY_MANAGED && !isLinear(type);
 }
 
 export function typeRecord(m: Compiler, type: u64): TypeRecord {
-  return m.types[type / TY_MANAGED];
+  return m.types[(type & ~TY_VALUE) / TY_MANAGED];
+}
+
+// A struct, and not `| null`.
+export function isStruct(type: u64): boolean {
+  return type >= TY_VALUE && (type & (TY_MODE | TY_NULL)) === 0;
+}
+
+// A struct or `| null` of one: its values take as many bytes as they need, and not a register.
+export function isWhole(type: u64): boolean {
+  return type >= TY_VALUE && !isLinear(type);
 }
 
 export function isArray(m: Compiler, type: u64): boolean {
@@ -183,11 +203,13 @@ export function interfaceType(ref m: Compiler): u64 throws Limit {
   const name: u64 = m.tokens[m.token].value;
   const entry = m.names[name];
   if (entry.type === 0) {
-    const type: u64 = try newType(ref m, TR_INTERFACE);
+    const isValue: boolean =
+      m.tokens[m.token - 1].value === W_STRUCT && m.tokens[m.token - 1].kind === KW_INTERFACE;
+    const type: u64 = try newType(ref m, isValue ? TR_STRUCT : TR_INTERFACE);
     const record = typeRecord(m, type);
     record.name = name;
     record.at = m.tokens[m.token].at;
-    entry.type = type;
+    entry.type = isValue ? type + TY_VALUE : type;
   }
   return entry.type;
 }
@@ -197,6 +219,12 @@ export function interfaceType(ref m: Compiler): u64 throws Limit {
 function placeFields(ref m: Compiler): void throws Limit {
   const first: u64 = m.placed + 1;
   const last: u64 = u64(m.types.length) - 1;
+  for (let i: u64 = first; i <= last; i++) {
+    const record = m.types[i];
+    if (record.kind === TR_STRUCT) {
+      try placeStruct(ref m, ref record);
+    }
+  }
   for (let i: u64 = first; i <= last; i++) {
     const record = m.types[i];
     if (record.kind === TR_INTERFACE) {
@@ -270,12 +298,22 @@ export function placeRecord(ref m: Compiler, ref record: TypeRecord): void {
   }
   record.traced = place;
   for (let field: Field | null = record.fields; field !== null; field = field.next) {
-    if (field !== tag && !isTraced(field.type)) {
+    if (field !== tag && !isTraced(field.type) && !isWhole(field.type)) {
       field.offset = fieldOffset(place);
       place++;
     }
   }
-  record.count = place;
+  let count: u64 = place;
+  for (let field: Field | null = record.fields; field !== null; field = field.next) {
+    if (isWhole(field.type)) { // after the header, even if nothing is before it
+      place = Math.max(place, 1);
+      field.offset = fieldOffset(place);
+      place += wordsOf(m, field.type);
+      count++;
+    }
+  }
+  record.count = count;
+  record.size = place < 2 ? 16 : place * 8 + 8;
 }
 
 // The header is after the first field.
@@ -1035,6 +1073,17 @@ export function rejectLimit(ref m: Compiler, entry: LimitCheck): void throws Rej
   const record = entry.parameter!;
   const at: u64 = entry.at;
   const limited: u64 = record.limit;
+  if (isStruct(type) && limited === LIMITED_FIELDS) {
+    try reject(
+      ref m,
+      319,
+      at,
+      "%1t is a `struct`, which has no limit with fields: write a function for this type, or use an `interface`",
+      type,
+      0,
+      0,
+    );
+  }
   if (isNullable(type) || limitOf(m, type) === LIMITED_NULLABLE) {
     try reject(
       ref m,
@@ -1115,6 +1164,9 @@ export function meets(m: Compiler, type: u64, record: TypeRecord): boolean {
   }
   if (limited === LIMITED_NOT) {
     return true;
+  }
+  if (isStruct(type)) {
+    return false;
   }
   if (limited === LIMITED_FIELDS) {
     let field: Field | null = record.fields;

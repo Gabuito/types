@@ -222,6 +222,31 @@ export function main(): void uses io.out {
 - The only unions are `T | null`, unions of texts, and unions of objects that differ in one `readonly` field with a text, as above.
 - An interface is only its name: two with the same fields are different types. An object literal needs a type from its place, and all the fields. There are no methods, classes (other than errors), tuples or `extends` of interfaces: write functions.
 - `const { name, watts } = lamp;` works for objects, not for arrays.
+- A `struct` is declared as an interface but stored by value, without an allocation: `=` copies it. Its fields are numbers, `boolean` or other structs. Use it for many small values in an array:
+
+```ts
+struct Dot {
+  x: f64;
+  y: f64;
+}
+
+function moved(dot: Dot, by: f64): Dot {
+  return { ...dot, x: dot.x + by };
+}
+
+export function main(): void uses io.out {
+  const dots: Dot[] = [{ x: 1, y: 2 }];
+  dots.push(moved(dots[0], 5));
+  dots[0].x += 0.5; // change it where it is
+  let last = dots[1]; // a copy
+  last.y = 9;
+  print(`${dots[0].x} ${dots[1].y} ${last.y}`); // -> 1.5 2 9
+  const first = dots[0];
+  first.x = 3; // error T0203
+}
+```
+
+- A `struct` has no `===`, and is not a key, a case of a union or JSON.
 - A `switch` on a number or a `string` needs a `default`, the last. A `case` with statements ends in `break`, `return`, `throw` or `continue`.
 
 ## Functions

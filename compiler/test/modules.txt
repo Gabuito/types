@@ -886,7 +886,7 @@ import { type as alias } from "./b.ty";
 export function main(): void { alias(); }
 //// b.ty
 export function type(): void { }
---- T0102 found `alias`, expected `import`, a function, `const`, `class`, `interface`, `type` or `test`
+--- T0102 found `alias`, expected `import`, a function, `const`, `class`, `interface`, `struct`, `type` or `test`
 === T0102 of com outro nome não é a palavra of
 //// main.ty
 import { of as inside } from "./b.ty";
@@ -1249,7 +1249,7 @@ export function main(): void { a(); }
 export function a(): void { }
 //// b.ty
 isto não é um programa
---- T0102 found `from`, expected `import`, a function, `const`, `class`, `interface`, `type` or `test`
+--- T0102 found `from`, expected `import`, a function, `const`, `class`, `interface`, `struct`, `type` or `test`
 === T0205 exportado de um arquivo que só o importa
 //// main.ty
 import { a } from "./b.ty";

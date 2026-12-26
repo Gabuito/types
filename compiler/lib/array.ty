@@ -165,6 +165,33 @@ function #append<T extends Nullable>(ref list: T[], more: readonly T[]): T[] {
   return list;
 }
 
+// These are only for elements that take more than a register: the runtime does the others.
+function #filled<T extends Nullable>(count: usize, x: T): T[] {
+  const made: T[] = [];
+  for (let i: usize = 0; i < count; i++) {
+    made.push(x);
+  }
+  return made;
+}
+
+function #reverseAll<T extends Nullable>(ref list: T[]): T[] {
+  let right = list.length;
+  for (let left: usize = 0; left + 1 < right; left++) {
+    right--;
+    const x = list[left];
+    list[left] = list[right];
+    list[right] = x;
+  }
+  return list;
+}
+
+function #fillAll<T extends Nullable>(ref list: T[], x: T): T[] {
+  for (let i: usize = 0; i < list.length; i++) {
+    list[i] = x;
+  }
+  return list;
+}
+
 function #compare<T extends Ordered>(a: T, b: T): i32 {
   return a < b ? -1 : a > b ? 1 : 0;
 }

@@ -1,0 +1,39 @@
+import { FileFailed, openInside } from "std/fs";
+
+class TooLarge extends Error {}
+
+function readNote(
+  folder: string,
+  name: string,
+  limit: usize,
+): string throws FileFailed | TooLarge uses fs.read {
+  const input = try openInside(folder, name);
+  const parts: string[] = [];
+  let left = limit + 1;
+  while (left > 0) {
+    const part = try input.read(left);
+    if (part === "") {
+      return parts.join("");
+    }
+    parts.push(part);
+    left -= part.length;
+  }
+  throw new TooLarge();
+}
+
+export function main(): void uses io.out, fs.read {
+  for (const name of ["today.txt", "../secret.txt", "long.txt"]) {
+    try {
+      print(`${name}: ${(try readNote("notes", name, 20)).trim()}`);
+    } catch (e) {
+      switch (e.kind) {
+        case "FileFailed":
+          print(`${name}: ${e.reason}`);
+          break;
+        case "TooLarge":
+          print(`${name}: too large`);
+          break;
+      }
+    }
+  }
+}

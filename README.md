@@ -73,8 +73,6 @@ The next step is [Getting started with Types](docs/getting-started.md), from the
 | `types signatures program.ty` | Shows the errors and effects of each function |
 | `types guide` | Prints the manual of the language. `types guide std/fs` shows one module of the library |
 
-`types query` and `types edit`, which show and replace a declaration by its name, are still in 0.3.0 and will be removed in 0.4.0. Do not rely on them.
-
 Without a file, `check`, `run`, `build`, `test` and the others use the project of the current folder, described in `types.json`.
 
 ## For an AI agent

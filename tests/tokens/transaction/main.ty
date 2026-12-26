@@ -19,9 +19,7 @@ function transaction<T, E extends Error, F extends Effect>(
   try {
     return try work(ref db);
   } catch (e) {
-    while (db.orders.length > before) {
-      db.orders.pop();
-    }
+    db.orders.splice(before, db.orders.length);
     throw e;
   }
 }
@@ -34,7 +32,7 @@ function order(ref db: Db, item: string, count: u32): void throws OutOfStock {
 }
 
 function orderAll(ref db: Db, items: string[], count: u32): usize throws OutOfStock {
-  return try transaction(ref db, (ref db: Db) => {
+  return try transaction(ref db, (ref db) => {
     for (const item of items) {
       try order(ref db, item, item === "lamp" ? count * 4 : count);
     }

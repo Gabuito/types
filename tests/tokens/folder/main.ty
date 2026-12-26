@@ -1,8 +1,6 @@
 import { FileFailed, openInside } from "std/fs";
 
-class TooLarge extends Error {
-  readonly name: string;
-}
+class TooLarge extends Error {}
 
 function readNote(
   folder: string,
@@ -20,7 +18,7 @@ function readNote(
     parts.push(part);
     left -= part.length;
   }
-  throw new TooLarge({ name });
+  throw new TooLarge();
 }
 
 export function main(): void uses io.out, fs.read {
@@ -33,7 +31,7 @@ export function main(): void uses io.out, fs.read {
           print(`${name}: ${e.reason}`);
           break;
         case "TooLarge":
-          print(`${e.name}: too large`);
+          print(`${name}: too large`);
           break;
       }
     }

@@ -16,7 +16,7 @@ function dim(panel: Panel, light: string, level: number): void {
 
 function undo(panel: Panel): boolean {
   const last = panel.past.pop();
-  if (last === undefined) {
+  if (!last) {
     return false;
   }
   panel.room = last;
@@ -24,10 +24,7 @@ function undo(panel: Panel): boolean {
 }
 
 function show(room: Room): void {
-  const parts: string[] = [];
-  for (const [light, level] of room.lights) {
-    parts.push(`${light} ${level}`);
-  }
+  const parts = [...room.lights].map(([light, level]) => `${light} ${level}`);
   console.log(`${room.scene}: ${parts.join(", ")}`);
 }
 

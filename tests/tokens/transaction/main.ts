@@ -8,11 +8,8 @@ interface Db {
 }
 
 class OutOfStock extends Error {
-  readonly item: string;
-
-  constructor(item: string) {
+  constructor(readonly item: string) {
     super(item);
-    this.item = item;
   }
 }
 

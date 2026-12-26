@@ -10,7 +10,7 @@ function move(points: Point[], dx: number, dy: number): void {
   }
 }
 
-const points: Point[] = [
+const points = [
   { x: 0, y: 0 },
   { x: 3, y: 1 },
   { x: -2, y: 5 },

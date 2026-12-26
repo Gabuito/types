@@ -61,7 +61,8 @@ field D_EAGER,     0x9b0, 8            ; 1 = each line that the program writes g
 field D_BELL,      0x9b8, 8            ; Linux: what #onStop rings
 field D_STOPS,     0x9c0, 8            ; how many times someone asked the program to end, after #onStop
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
-field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack overflow is reported
+field D_BYTES,     0x11000, 256*32     ; the strings of one byte: see text_slice
+field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack overflow is reported
 
 ; --- constants of the runtime ---
 ; In the file that build.sh makes, the first IMPORTS_SIZE bytes are the plan: what the compiler
@@ -197,7 +198,7 @@ field D_ALERT,     0x12000, DATA_SIZE - 0x12000 ; Linux: the stack where a stack
 ; but a failure returns any nonzero edx.
 %define HOST_ENTRIES  5
 ; the entries of managed.inc
-%define MANAGED_CODE       16
+%define MANAGED_CODE       17
 %define MANAGED_FUNCTIONS  41
 
 ; what std keeps a file or connection in, which close_resource reads: two references, and then

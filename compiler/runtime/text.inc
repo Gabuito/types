@@ -215,6 +215,88 @@ concat:
         pop     rbx
         ret
 
+; text_append: like concat, but the first string is that of the variable that receives the result.
+; A string made here keeps, in the place of OBJ_TRACED, how many times 16 bytes it has room for,
+; until the variable gives it another name (E_KEPT). While it does, only that variable refers to
+; it, and what comes next is written after its end. The first time takes no room beyond what the
+; slot has; from the second on, half more than it had.
+text_append:
+        push    rbx
+        push    rsi
+        push    rdi
+        push    r12
+        push    r13
+        lea     rbx, [rsp+48]
+        mov     r12d, ecx
+        xor     r13d, r13d
+.sum:   dec     ecx
+        mov     rsi, [rbx+rcx*8]
+        add     r13, [rsi]
+        test    ecx, ecx
+        jnz     .sum
+        mov     edx, [rsi+OBJ_TRACED]   ; rsi = the first
+        shl     rdx, 4
+        lea     rax, [r13+OBJ_DATA]
+        cmp     rax, rdx
+        jbe     .fits
+        mov     rcx, rdx
+        shr     rcx, 1
+        add     rcx, rdx
+        cmp     rax, rcx
+        cmovb   rax, rcx
+        cmp     rax, SMALL_LIMIT
+        ja      .large
+        call    class_of
+        lea     rdx, [class_sizes]
+        mov     eax, [rdx+rcx*4]
+        jmp     .get
+.large: add     rax, B_DATA + 4095      ; whatever fits in the pages it takes
+        and     rax, -4096
+        sub     rax, B_DATA
+.get:   mov     rdi, rax
+        call    gc_alloc
+        shr     rdi, 4
+        mov     ecx, -1
+        cmp     rdi, rcx
+        cmova   rdi, rcx
+        mov     dword [rax+OBJ_KIND], KIND_LEAF
+        mov     [rax+OBJ_TRACED], edi
+        push    rax
+        lea     rdi, [rax+OBJ_DATA]
+        mov     rcx, [rsi]
+        mov     [rax], rcx
+        add     rsi, OBJ_DATA
+        call    copy
+        mov     rax, [rbx]
+        cmp     dword [rax+OBJ_TRACED], 0
+        je      .kept
+        call    gc_release              ; only the variable referred to it
+.kept:  pop     rsi
+.fits:  mov     rdi, [rsi]
+        lea     rdi, [rsi+rdi+OBJ_DATA]
+        mov     [rsi], r13
+        push    rsi
+.part:  dec     r12d
+        jz      .r
+        add     rbx, 8
+        mov     rsi, [rbx]
+        mov     rcx, [rsi]
+        add     rsi, OBJ_DATA
+        push    rdi
+        push    rcx
+        call    copy
+        pop     rcx
+        pop     rdi
+        add     rdi, rcx
+        jmp     .part
+.r:     pop     rax
+        pop     r13
+        pop     r12
+        pop     rdi
+        pop     rsi
+        pop     rbx
+        ret
+
 ; text_equal: rax and rcx = strings or null. Zero flag set if they are the same text. Preserves
 ; rax. The bytes after the end belong to the slot, or to the page, so whole words can be read.
         align   16, db 0xcc
@@ -437,6 +519,8 @@ text_slice:
         ret
 .some:  cmp     rax, rdx
         je      .all
+        cmp     rax, 1
+        je      .byte
         push    rax
         call    new_text
         pop     rcx
@@ -453,6 +537,17 @@ text_slice:
         pop     rsi
         ret
 .all:   mov     rax, rcx
+        ret
+; One byte: its string is always at the same place, outside the heap, so nothing is allocated. It
+; is written each time, always with the same values, and so any thread can do it.
+.byte:  mov     rdx, [rsp+16]
+        movzx   edx, byte [rcx+rdx+OBJ_DATA]
+        mov     ecx, edx
+        shl     ecx, 5
+        lea     rax, [D(D_BYTES)]
+        add     rax, rcx
+        mov     qword [rax+OBJ_LEN], 1
+        mov     [rax+OBJ_DATA], rdx     ; the kind of a string is 0, as it is there
         ret
 
         CONST

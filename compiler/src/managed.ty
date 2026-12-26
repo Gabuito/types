@@ -27,6 +27,7 @@ import {
   E_FIELD,
   E_FILLED,
   E_INDEX,
+  E_KEPT,
   E_INT,
   E_LAMBDA,
   E_LET,
@@ -48,6 +49,7 @@ import {
   OP_LT,
   OP_NE,
   RM_ARRAY_GROW,
+  RM_APPEND,
   RM_BOX,
   RM_CONCAT,
   RM_F64_MAX,
@@ -595,7 +597,12 @@ function generateConcat(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
     passValue(ref m, ref c, position, register);
     position++;
   }
-  callConcat(ref m, ref c, position);
+  if (n.flag === 0) {
+    callConcat(ref m, ref c, position);
+  } else { // to the end of the variable that receives it
+    moveImmediate(ref m, ref c, position, RCX);
+    callManaged(ref m, ref c, RM_APPEND);
+  }
   m.tempsUsed = temps;
 }
 
@@ -947,6 +954,15 @@ export function generateManaged(ref m: Compiler, c: ref u8[], ref n: Node): void
     try generateFilled(ref m, ref c, ref n);
   } else if (kind === E_CONCAT) {
     try generateConcat(ref m, ref c, ref n);
+  } else if (kind === E_KEPT) {
+    const read = a!;
+    try generateExpression(ref m, ref c, ref read);
+    emit4(ref m, ref c, 0x83, 0x78, 0x0c, 0); // cmp dword [rax+12], 0
+    const end: u64 = try newLabel(ref m);
+    try jumpIf(ref m, ref c, CC_E, end); // it may be a constant, that nothing can write to
+    emit3(ref m, ref c, 0xc7, 0x40, 0x0c); // mov dword [rax+12], 0
+    emit32(ref m, ref c, 0);
+    bind(ref m, end);
   } else if (kind === E_COALESCE) {
     try generateCoalesce(ref m, ref c, ref n);
   } else if (kind === E_ASSERT) {

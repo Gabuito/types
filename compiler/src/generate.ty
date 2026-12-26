@@ -243,6 +243,7 @@ import {
 } from "./managed.ty";
 import { LIMIT_EXPRESSION, LIMIT_PROGRAM, Limit, Rejected, globalSymbol, limit } from "./memory.ty";
 import { columnOf, fileOf, lineOf } from "./modules.ty";
+import { isHarmless, isPlain } from "./plain.ty";
 import { generateRaw } from "./raw.ty";
 import {
   Compiler,
@@ -279,6 +280,15 @@ import { generateRun, isKept } from "./test.ty";
 // Calling convention of Types functions: the last argument goes in rax or xmm0 and the others
 // at [rsp], [rsp+8] and so on, in order. A function that can throw returns the error number in
 // edx, 0 for none.
+
+// Registers where values wait while the generator makes an expression without calls (isPlain),
+// whose code does not use them for anything else: r8, r9 and r11, and xmm2 to xmm5.
+const WAIT_REGS: u64 = 3;
+const WAIT_XMM: u64 = 4;
+
+function waitingRegister(i: u64): u64 {
+  return i === 2 ? 11 : 8 + i;
+}
 
 const CLOSURE_SIZE: u64 = 16; // the value of a function that captures nothing: a constant
 const VAR_REGS: u64 = 8; // registers for variables, preserved by every function
@@ -757,6 +767,8 @@ function generateBody(ref m: Compiler, c: ref u8[], ref f: Func): void throws Li
   m.outgoing = 0;
   m.tempsUsed = 0;
   m.tempsMade = 0;
+  m.waitIntegers = 0;
+  m.waitFloats = 0;
   m.slots = m.intRegs + m.floatRegs;
   enterFrame(ref m, ref c);
   moveRegisters(ref m, ref c, 0x89, 0x0f11);
@@ -1171,6 +1183,34 @@ export function popValue(ref m: Compiler, c: ref u8[], type: u64, register: u64)
   load(ref m, ref c, type, register);
 }
 
+// If the value in rax or xmm0 can wait in a register while the code of next runs.
+function canWait(m: Compiler, type: u64, next: Node): boolean {
+  return (type === TY_F64 ? m.waitFloats < WAIT_XMM : m.waitIntegers < WAIT_REGS) && isPlain(next);
+}
+
+function wait(ref m: Compiler, c: ref u8[], type: u64): void {
+  if (type === TY_F64) {
+    operandRegister(ref m, 2 + m.waitFloats);
+    encode(ref m, ref c, 0x0f29, 0, 0); // movaps
+    m.waitFloats += 1;
+  } else {
+    operandRegister(ref m, waitingRegister(m.waitIntegers));
+    encode(ref m, ref c, 0x89, RAX, X_W);
+    m.waitIntegers += 1;
+  }
+}
+
+// The last value that waited is the operand, and does not wait any more.
+function operandWaiting(ref m: Compiler, type: u64): void {
+  if (type === TY_F64) {
+    m.waitFloats -= 1;
+    operandRegister(ref m, 2 + m.waitFloats);
+  } else {
+    m.waitIntegers -= 1;
+    operandRegister(ref m, waitingRegister(m.waitIntegers));
+  }
+}
+
 // ---------------------------------------------------------------- errors and defects
 
 // The label of a stub that releases what the current scopes own and goes to the catch or to the
@@ -1330,7 +1370,44 @@ function leaveScope(ref m: Compiler, c: ref u8[], chain: Owned | null): void {
   freeChain(ref m, ref c, from, chain);
 }
 
+// if (condition) { x = yes; } else { x = no; }, which is x = condition ? yes : no.
+function assignChoice(ref m: Compiler, c: ref u8[], ref n: Node): boolean throws Limit {
+  const yes = onlyAssignment(m, n.second!);
+  const no = onlyAssignment(m, n.third);
+  if (yes === null || no === null || n.mask !== 0) {
+    return false;
+  }
+  const symbol = symbolOf(yes.first!)!;
+  const condition = n.first!;
+  const a = yes.second!;
+  const b = no.second!;
+  if (symbolOf(no.first!) !== symbol || !choosesPlainly(condition, a, b)) {
+    return false;
+  }
+  try choosePlainly(ref m, ref c, ref condition, ref a, ref b);
+  storeSymbol(ref m, ref c, symbol);
+  return true;
+}
+
+// The assignment to a variable that is all that a statement does, or null.
+function onlyAssignment(m: Compiler, n: Node | null): Node | null {
+  let only = n;
+  if (only !== null && only.kind === S_BLOCK) {
+    only = only.first;
+  }
+  if (
+    only === null || only.next !== null || only.kind !== S_ASSIGN || only.op !== NONE
+    || only.first!.kind !== E_NAME || isManagedPlace(m, only.first!)
+  ) {
+    return null;
+  }
+  return only;
+}
+
 function generateIf(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  if (try assignChoice(ref m, ref c, ref n)) {
+    return;
+  }
   let end: u64 = try newLabel(ref m);
   const condition = n.first!;
   try generateCondition(ref m, ref c, ref condition, end, false);
@@ -1844,10 +1921,18 @@ export function generateOperands(
     try generateExpression(ref m, ref c, ref left); // rcx and xmm1 survive
   } else {
     try generateExpression(ref m, ref c, ref left);
-    try pushValue(ref m, ref c, type);
-    try generateExpression(ref m, ref c, ref right);
-    secondFromFirst(ref m, ref c, type);
-    popValue(ref m, ref c, type, 0);
+    if (canWait(m, type, right)) {
+      wait(ref m, ref c, type);
+      try generateExpression(ref m, ref c, ref right);
+      secondFromFirst(ref m, ref c, type);
+      operandWaiting(ref m, type);
+      load(ref m, ref c, type, 0);
+    } else {
+      try pushValue(ref m, ref c, type);
+      try generateExpression(ref m, ref c, ref right);
+      secondFromFirst(ref m, ref c, type);
+      popValue(ref m, ref c, type, 0);
+    }
   }
   operandRegister(ref m, 1);
 }
@@ -1886,6 +1971,23 @@ export function generateExpression(ref m: Compiler, c: ref u8[], ref n: Node): v
     const swaps: boolean =
       type !== TY_F64
       && (operator === OP_ADD || operator === OP_MUL || (operator >= OP_AND && operator <= OP_XOR));
+    if (type === TY_F64 && operator <= OP_DIV && !isOperand(m, b) && !isSimple(m, a!) && canWait(m, type, b)) {
+      const first = a!;
+      try generateExpression(ref m, ref c, ref first);
+      wait(ref m, ref c, type);
+      if (b.kind === E_INDEX) {
+        try operandIndex(ref m, ref c, ref b);
+      } else {
+        try generateExpression(ref m, ref c, ref b);
+        operandRegister(ref m, 0);
+      }
+      m.waitFloats -= 1;
+      const register: u64 = 2 + m.waitFloats; // of the first value, so the result goes there
+      encode(ref m, ref c, floatOpcode(operator), register, X_F2);
+      operandRegister(ref m, register);
+      load(ref m, ref c, type, 0);
+      return;
+    }
     if (!swaps || isOperand(m, b)) {
       const a2 = a!;
       try generateOperands(ref m, ref c, ref a2, ref b);
@@ -1895,11 +1997,17 @@ export function generateExpression(ref m: Compiler, c: ref u8[], ref n: Node): v
     } else {
       const a3 = a!;
       try generateExpression(ref m, ref c, ref a3);
-      try pushValue(ref m, ref c, type);
-      try generateExpression(ref m, ref c, ref b);
-      m.tempsUsed -= 1;
-      const temp: u64 = m.tempsUsed;
-      operandTemp(ref m, temp);
+      if (canWait(m, type, b)) {
+        wait(ref m, ref c, type);
+        try generateExpression(ref m, ref c, ref b);
+        operandWaiting(ref m, type);
+      } else {
+        try pushValue(ref m, ref c, type);
+        try generateExpression(ref m, ref c, ref b);
+        m.tempsUsed -= 1;
+        const temp: u64 = m.tempsUsed;
+        operandTemp(ref m, temp);
+      }
     }
     m.wraps = n.mark === 1;
     try apply(ref m, ref c, operator, type, at);
@@ -1955,6 +2063,13 @@ function isComputed(m: Compiler, n: Node): boolean {
 }
 
 function generateIndex(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  try operandIndex(ref m, ref c, ref n);
+  const type: u64 = n.type;
+  loadElement(ref m, ref c, type);
+}
+
+// Makes a[i] the operand, whatever a and i are.
+function operandIndex(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
   const base = n.first!;
   const index = n.second!;
   if (isComputed(m, base)) { // it waits for the index
@@ -1964,11 +2079,17 @@ function generateIndex(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
       secondFromFirst(ref m, ref c, TY_STRING);
       place = indexRegister(ref m, ref c, index, RAX);
     } else {
-      try pushValue(ref m, ref c, TY_STRING);
-      try generateExpression(ref m, ref c, ref index);
-      popValue(ref m, ref c, TY_STRING, RCX);
+      if (canWait(m, TY_STRING, index)) {
+        wait(ref m, ref c, TY_STRING);
+        try generateExpression(ref m, ref c, ref index);
+        operandWaiting(ref m, TY_STRING);
+        load(ref m, ref c, TY_STRING, RCX);
+      } else {
+        try pushValue(ref m, ref c, TY_STRING);
+        try generateExpression(ref m, ref c, ref index);
+        popValue(ref m, ref c, TY_STRING, RCX);
+      }
     }
-    const type: u64 = n.type;
     if (isManaged(base.type)) {
       try operandElement(ref m, ref c, n, RCX, place);
     } else {
@@ -1981,7 +2102,6 @@ function generateIndex(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
       m.index = place;
       m.scale = 0;
     }
-    loadElement(ref m, ref c, type);
     return;
   }
   let register: u64 = RAX;
@@ -1991,8 +2111,6 @@ function generateIndex(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
     try generateExpression(ref m, ref c, ref index);
   }
   try element(ref m, ref c, n, register, true);
-  const type: u64 = n.type;
-  loadElement(ref m, ref c, type);
 }
 
 function generateLength(ref m: Compiler, c: ref u8[], ref base: Node): void throws Limit {
@@ -2039,6 +2157,13 @@ export function negateRax(ref m: Compiler, c: ref u8[], type: u64, at: u64): voi
 }
 
 function generateChoose(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  if (n.mask === 0 && choosesPlainly(n.first!, n.second!, n.third!)) {
+    const condition = n.first!;
+    const yes = n.second!;
+    const no = n.third!;
+    try choosePlainly(ref m, ref c, ref condition, ref yes, ref no);
+    return;
+  }
   const end: u64 = try newLabel(ref m);
   const no: u64 = try newLabel(ref m);
   const condition = n.first!;
@@ -2050,6 +2175,36 @@ function generateChoose(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
   const other = n.third!;
   try generateExpression(ref m, ref c, ref other);
   try meet(ref m, ref c, n, end);
+}
+
+// A jump that the processor does not expect costs more than both values, when they are simple.
+function choosesPlainly(condition: Node, yes: Node, no: Node): boolean {
+  if (condition.kind !== E_BINARY || condition.flag !== 0 || condition.op < OP_EQ) {
+    return false;
+  }
+  const a = condition.first!;
+  return a.type < TY_F64 && isPlain(a) && isPlain(condition.second!) && isHarmless(yes) && isHarmless(no);
+}
+
+// Rax = condition ? yes : no. The condition comes last, and is the only one that can stop.
+function choosePlainly(
+  ref m: Compiler,
+  c: ref u8[],
+  ref condition: Node,
+  ref yes: Node,
+  ref no: Node,
+): void throws Limit {
+  try generateExpression(ref m, ref c, ref yes); // nothing waits yet: a choice is not plain
+  wait(ref m, ref c, TY_U64);
+  try generateExpression(ref m, ref c, ref no);
+  wait(ref m, ref c, TY_U64);
+  const register: u64 = try compareIntegers(ref m, ref c, ref condition);
+  compareOperand(ref m, ref c, register);
+  operandWaiting(ref m, TY_U64);
+  load(ref m, ref c, TY_U64, RAX); // the flags stay
+  operandWaiting(ref m, TY_U64);
+  const code: u64 = comparisonCode(condition.op, condition.first!.type >= TY_U8);
+  encode(ref m, ref c, 0x0f40 | code, RAX, X_W); // cmovcc
 }
 
 // Where two paths of an expression meet, with its value in rax or xmm0.
@@ -2382,16 +2537,23 @@ function generateComparison(
     try compareFloats(ref m, ref c, ref n, label, when);
     return;
   }
-  let register: u64 = RAX;
-  if (inRegister(m, a) && isOperand(m, b)) { // compared in place
-    try rightOperand(ref m, ref c, b);
-    register = symbolOf(a)!.reg;
-  } else {
-    try generateOperands(ref m, ref c, ref a, ref b);
-  }
+  const register: u64 = try compareIntegers(ref m, ref c, ref n);
   compareOperand(ref m, ref c, register);
   const condition: u64 = comparisonCode(operator, type >= TY_U8);
   try jumpIf(ref m, ref c, when ? condition : condition ^ 1, label);
+}
+
+// Prepares a comparison of integers: returns the register of the first, and the second is the
+// operand.
+function compareIntegers(ref m: Compiler, c: ref u8[], ref n: Node): u64 throws Limit {
+  const a = n.first!;
+  const b = n.second!;
+  if (inRegister(m, a) && isOperand(m, b)) { // in place
+    try rightOperand(ref m, ref c, b);
+    return symbolOf(a)!.reg;
+  }
+  try generateOperands(ref m, ref c, ref a, ref b);
+  return RAX;
 }
 
 export function compareOperand(ref m: Compiler, c: ref u8[], register: u64): void {

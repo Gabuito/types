@@ -47,7 +47,10 @@ import {
   E_FIELD,
   E_FILLED,
   E_HOLE,
+  E_INDEX,
+  E_KEPT,
   E_LAMBDA,
+  E_LENGTH,
   E_METHOD,
   E_NAME,
   E_NULL,
@@ -1013,10 +1016,10 @@ export function joinedFunction(ref m: Compiler, f: Func): Func throws Limit {
 
 // ---------------------------------------------------------------- after the checks
 
-// Puts captured variables and boxes in place in every function that will have code.
+// Puts captured variables and boxes in place, and marks the uses of texts that grow, in every function that will have code.
 export function settleProgram(ref m: Compiler): void throws Limit {
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    if (!f.isRaw && !f.isAbstract && f.body !== null && (f.parent !== null || f.nest !== null)) {
+    if (!f.isRaw && !f.isAbstract && f.body !== null && (f.parent !== null || f.nest !== null || f.grows)) {
       m.func = f;
       const body = f.body;
       try settle(ref m, ref body);
@@ -1138,6 +1141,14 @@ function settleName(ref m: Compiler, ref n: Node, whole: boolean): void throws L
   const boxed: boolean = symbol.marks === MARK_BOXED;
   const outside: boolean = symbol.owner !== f && symbol.owner !== null;
   if (!boxed && !outside) {
+    if (symbol.grows) {
+      const type: u64 = n.type;
+      const read = try made(ref m, n, E_NAME, type);
+      read.target = symbol;
+      n.kind = E_KEPT;
+      n.first = read;
+      n.target = null;
+    }
     return;
   }
   let place: Node | null = null;
@@ -1249,6 +1260,15 @@ function unguardedList(m: Compiler, first: Node | null): Node | null {
   return found;
 }
 
+// n is a variable of this function, and of no literal, whose text grows in place.
+function growsHere(m: Compiler, n: Node): boolean {
+  if (n.kind !== E_NAME) {
+    return false;
+  }
+  const symbol = symbolOf(n)!;
+  return symbol.grows && symbol.marks !== MARK_BOXED && symbol.owner === m.func;
+}
+
 // The same walk as scan, over what the checker made.
 function settle(ref m: Compiler, ref n: Node | null): void throws Limit {
   if (n === null) {
@@ -1269,6 +1289,19 @@ function settle(ref m: Compiler, ref n: Node | null): void throws Limit {
   }
   if (kind === E_NAME) {
     try settleName(ref m, ref n, false);
+  } else if (kind === E_KEPT) {
+    return; // this was made here
+  } else if ((kind === E_LENGTH || kind === E_INDEX) && growsHere(m, a!)) {
+    try settle(ref m, ref b); // nothing keeps the text
+  } else if (kind === S_ASSIGN && growsHere(m, a!)) {
+    const start = b!.kind === E_CONCAT ? b!.first : null;
+    if (start !== null && start.first!.kind === E_NAME && symbolOf(start.first!) === symbolOf(a!)) {
+      b!.flag = 1;
+      const rest = start.next;
+      try settleList(ref m, ref rest);
+    } else {
+      try settle(ref m, ref b);
+    }
   } else if (kind === E_LAMBDA) {
     try settleLambda(ref m, ref n);
   } else if (

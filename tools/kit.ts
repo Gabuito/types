@@ -29,6 +29,7 @@ for (const file of ["package.json", "version.json"]) cpSync(join(root, file), jo
 for (const file of ["compiler/src/defs.ty", "compiler/runtime/layout.inc", "docs/types-2.md"]) cpSync(join(root, file), join(out, file));
 cpSync(join(root, "compiler", "lib"), join(out, "compiler", "lib"), { recursive: true });
 cpSync(join(root, "tests"), join(out, "tests"), { recursive: true });
+cpSync(join(root, "examples"), join(out, "examples"), { recursive: true });
 cpSync(join(root, "compiler", "test"), join(out, "compiler", "test"), { recursive: true });
 // Estes precisam de clang e põem o runtime em memória executável, o que um computador real não deve rodar.
 for (const file of ["heap.c", "heap.ts", "hash.c", "hash.ts"]) rmSync(join(out, "compiler", "test", file));

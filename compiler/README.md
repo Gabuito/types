@@ -1,6 +1,6 @@
 # Compilador da Types
 
-Um compilador completo de [Types-2](../docs/types-2.md), escrito na própria Types, com interfaces, uniões, `null`, `Map` e vetores que crescem. De [Types-3](../docs/types-3.md), já tem módulos, `types.json`, constantes globais com vetores, arquivos e conexões com dono (`own`) e, de `std`, `fs`, `path`, `time`, `random`, `env`, `process` e `json`. Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
+Um compilador completo de [Types-3](../docs/types-3.md), escrito na própria Types: a linguagem, os comandos e a biblioteca `std` da [0.3.0](../docs/versoes/0.3.0.md). Para usar a linguagem, sem construir nada, comece pelo [README](../README.md#install). Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
 
 ```
 bash compiler/build.sh      # precisa do NASM e do histórico do Git; gera build/linux-x64/types e build/windows-x64/types.exe
@@ -51,6 +51,8 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `errors.ty` | Erros com campos e o nome do `catch` |
 | `facts.ty` | O que se sabe de um valor que pode ser `null` em cada ponto do programa |
 | `generic.ty` | Funções genéricas e a dedução dos tipos delas |
+| `itself.ty` | A função com o nome de uma predefinida que chama a si mesma em todo caminho |
+| `leaving.ty` | As mensagens e correções das formas que saíram na 0.3.0, como `forEach` e `number` |
 | `lambda.ty` | Funções como valores e as variáveis de fora que elas usam |
 | `members.ty` | Campos, métodos, `switch`, chamadas e a marca `ref` |
 | `same.ty` | Erros de mesmo nome, declarados em arquivos diferentes |
@@ -103,7 +105,7 @@ O compilador escreve o arquivo inteiro, sem ligador. Na memória, na ordem dos e
 | Constantes do runtime | `.idata` | leitura | Importações, textos e tabelas do runtime, e o que o programa diz a ele, como o endereço de `main` |
 | Dados | `.data` | leitura e escrita | 128 KB que começam em zero e não ocupam lugar no arquivo |
 | Código | `.text` | leitura e execução | As partes do runtime e as funções do programa |
-| Constantes do programa | `.rdata` | leitura | Literais de texto, constantes globais, funções usadas como valor os números dos erros e a tabela de potências |
+| Constantes do programa | `.rdata` | leitura | Literais de texto, constantes globais, funções usadas como valor, os números dos erros e a tabela de potências |
 
 Nada pode ser alterado e executado. O código não tem constantes dentro. O runtime alcança os dados e as constantes dele por distâncias fixas, em `runtime/layout.inc`.
 
@@ -147,7 +149,7 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 | Tipos de erro, com os dois predefinidos | 63 |
 | Parâmetros de tipo para erros em uma função, e também para efeitos | 32 |
 | Variáveis `own` por função, com os parâmetros | 64 |
-| Interfaces e tipos de vetor distintos | cerca de 4 mil |
+| Interfaces e tipos de vetor distintos | cerca de 16 mil |
 | Modelos de texto dentro de modelos de texto | 64 |
 | Dígitos significativos em um número | 40 |
 | Níveis de aninhamento de blocos e expressões | 2.000 |
@@ -166,12 +168,14 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 
 | Arquivo em `test/` | O que confere |
 | --- | --- |
-| `rejected.ts` | O código, a posição exata e a mensagem de cada erro de compilação, e o lugar que `related` aponta. Da semente, só o código e a posição. Onde há `fix`, aplica-o e exige que o programa passe; se ela leva a outro erro em quem chama, o caso diz qual. `rejected.txt` tem os casos de Types-0, `rejected-1.txt`, os de Types-1, e `rejected-2.txt`, os de Types-2 |
-| `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1 e Types-2, em `programs-1.txt` e `programs-2.txt`, rodam também com uma coleta em cada alocação |
+| `rejected.ts` | O código, a posição exata e a mensagem de cada erro de compilação, e o lugar que `related` aponta. Da semente, só o código e a posição. Onde há `fix`, aplica-o e exige que o programa passe; se ela leva a outro erro em quem chama, o caso diz qual. `rejected.txt` tem os casos de Types-0, `rejected-1.txt`, os de Types-1, `rejected-2.txt`, os de Types-2, e `rejected-3.txt`, os de Types-3 |
+| `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1, Types-2 e Types-3, em `programs-1.txt`, `programs-2.txt` e `programs-3.txt`, rodam também com uma coleta em cada alocação |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
 | `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos, `null`, uniões, funções como valores, genéricos, `Map`, `Set`, constantes globais com vetores e erros com campos: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
 | `methods.ts` | Cada método que a linguagem oferece, sozinho em um programa, com `.` e com `?.`, também em um valor `null` |
-| `compatible.ts` | Refaz a 0.1.0 e confere que tudo o que ela aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md). As recusas permitidas estão no arquivo, uma a uma |
+| `compatible.ts` | Refaz a 0.1.0 e a 0.2.1 e confere que tudo o que cada uma aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md) e [`types-3.md`](../docs/types-3.md#16-compatibilidade). Antes, `convert.ts` passa cada programa às formas da 0.3.0, com as correções do próprio compilador. As recusas permitidas estão no arquivo, uma a uma |
+| `wrap.ts` | `wrap<T>` com contas dentro, sorteadas e comparadas com uma conta à parte, de inteiros sem limite. O que continua conferido dentro dele para com o defeito certo |
+| `format.ts` | `types format` e `types pack`, com os textos dos outros testes, os do compilador e os da biblioteca, também com espaços e comentários sorteados: só o espaço e a vírgula final mudam, formatar de novo não muda nada, e o binário é o mesmo |
 | `unused.ts` | Acrescenta declarações sem uso, como uma união de tipos que já existem, aos programas dos outros testes e a programas sorteados: a resposta do compilador precisa ser a mesma. Os sorteados tentam alterar o que veio de um parâmetro só de leitura, por uniões, objetos e vetores. Os aceitos rodam, e o parâmetro precisa sair igual |
 | `fuzz-passing.ts` | Programas aleatórios com erros e efeitos que passam de uma função para outra, também dentro de interfaces, vetores e `Map`, e com funções entregues depois a um objeto pronto: o programa precisa ser aceito com exatamente os que o teste calculou e recusado sem um deles |
 | `images.ts` | Lê os executáveis dos dois sistemas, e o `types.exe`: cada campo do cabeçalho, as permissões, a soma, a versão, as funções importadas, que precisam ser exatamente as que o código chama, e que os textos do runtime e do programa não estão no código. Uma constante usada em muitos lugares vai uma vez só para o arquivo |
@@ -201,6 +205,9 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `overflow.ts` | O estouro de pilha: a mensagem, a função e a posição, em cada forma de chamar |
 | `passages.ts` | Cada forma de passar por uma função, cruzada com erros, efeitos e parâmetros só de leitura, em um arquivo e em dois: o que trata é aceito, e o que esquece, recusado |
 | `docs.ts` | Os exemplos de `docs/types-2.md` e `docs/types-3.md`, tirados dos próprios documentos: os programas são compilados e executados, e as declarações de `std` são comparadas com as de `types guide` |
+| `examples.ts` | Os projetos de `examples/`: os testes de cada um, e uma conversa com o programa pronto |
+| `names.ts` | Programas com nomes trocados por `raw`, `own`, `ref`, `throws`, `uses` e pelos predefinidos, como `print`, em um arquivo e em dois: a mesma saída e a mesma memória |
+| `pages.ts` | O [README](../README.md) e [Getting started with Types](../docs/getting-started.md): cada arquivo que mostram, no estilo de `types format`, cada comando com a saída que a página diz, e os links |
 | `guide.ts` | Cada exemplo de `guide.md`: o que ele escreve, cada recusa que ele cita, o projeto de dois arquivos, as assinaturas que `types guide std/...` mostra contra o que o módulo exporta, e o tamanho do texto em tokens |
 | `collections.ts` | Um milhão de sequências sorteadas de operações em `Map` e `Set`, também durante o `for`, com o mesmo resultado que no Node |
 | `library.ts` | Cada função de `lib/` que o compilador chama por conta própria, sozinha em um programa: se o compilador deixar de lê-la, a compilação quebra. Uma função nova sem caso é uma falha. Depois, um programa declara cada nome que a biblioteca usa, e nada muda |

@@ -1,5 +1,13 @@
-import { firstToken, hasFields } from "./check.ty";
-import { isArray, isManaged, isStruct, isWhole, typeRecord } from "./compound.ty";
+import { checkExpression, find, firstToken, mismatch, rejectReadOnly } from "./check.ty";
+import {
+  isArray,
+  isFixed,
+  isLinear,
+  isManaged,
+  isStruct,
+  isWhole,
+  typeRecord,
+} from "./compound.ty";
 import {
   E_ARRAY,
   E_ASSERT,
@@ -19,11 +27,13 @@ import {
   P_RPAREN,
   P_SEMICOLON,
   SY_LOCAL,
+  TY_MODE,
+  TY_READONLY,
+  TY_STRING,
 } from "./defs.ty";
-import { capture } from "./lambda.ty";
+import { MARK_BOXED, capture } from "./lambda.ty";
+import { checkMarked } from "./members.ty";
 import { Limit, Rejected, addText, reject, rejectNode, relate, tokenAt } from "./memory.ty";
-import { find } from "./check.ty";
-import { fileOf } from "./modules.ty";
 import { mend, written } from "./repair.ty";
 import { Compiler, Node, Symbol, fieldOf, symbolOf } from "./shapes.ty";
 import { closing } from "./types.ty";
@@ -39,7 +49,7 @@ export function rootOf(place: Node): Node {
   while (true) {
     if (root.kind === E_NARROW && isWhole(root.type)) {
       root = root.first!;
-    } else if (root.kind === E_FIELD && isWhole(root.first!.type)) {
+    } else if ((root.kind === E_FIELD || root.kind === E_INDEX) && isWhole(root.first!.type)) {
       root = root.first!;
     } else {
       return root;
@@ -49,7 +59,11 @@ export function rootOf(place: Node): Node {
 
 // It is about to be changed, and it is inside a struct. Returns its root, a field or an element, or
 // null if it is a variable.
-export function changePlace(ref m: Compiler, ref place: Node): Node | null throws Rejected | Limit {
+export function changePlace(
+  ref m: Compiler,
+  ref place: Node,
+  lends: boolean,
+): Node | null throws Rejected | Limit {
   const root = rootOf(place);
   if (root.kind !== E_NAME && root.kind !== E_FIELD && root.kind !== E_INDEX) {
     try refuseValue(ref m, root);
@@ -59,7 +73,7 @@ export function changePlace(ref m: Compiler, ref place: Node): Node | null throw
     if (
       symbol.kind !== SY_LOCAL || symbol.constant !== 0 || (symbol.token !== 0 && !symbol.marked)
     ) {
-      try refuseCopy(ref m, root, symbol);
+      try refuseCopy(ref m, root, symbol, lends);
     }
   }
   let part = place;
@@ -106,7 +120,12 @@ function refuseValue(ref m: Compiler, root: Node): void throws Rejected {
 
 // The variable at n holds a copy that cannot be changed. If it came from a place that can, the
 // message shows how to change that one.
-function refuseCopy(ref m: Compiler, n: Node, symbol: Symbol): void throws Rejected {
+function refuseCopy(
+  ref m: Compiler,
+  n: Node,
+  symbol: Symbol,
+  lends: boolean,
+): void throws Rejected {
   relate(ref m, symbol);
   const origin = symbol.origin;
   if (symbol.token !== 0) {
@@ -119,13 +138,30 @@ function refuseCopy(ref m: Compiler, n: Node, symbol: Symbol): void throws Rejec
       0,
     );
   }
-  if (symbol.kind !== SY_LOCAL || origin === null || !canBeChanged(m, origin)) {
+  if (lends && symbol.isElement) {
     try rejectNode(
       ref m,
       203,
       n,
-      symbol.isElement
-        ? "%1n is a copy of each element: to work on it, write `let changed = %1m;`"
+      "%1n is a copy of each element: to work on it, write `let changed = %1m;`",
+      0,
+      0,
+    );
+  }
+  if (
+    symbol.kind !== SY_LOCAL
+    || origin === null
+    || !canBeChanged(m, origin)
+    || (symbol.isElement && isFixed(m, origin.type))
+  ) {
+    try rejectNode(
+      ref m,
+      203,
+      n,
+      symbol.isElement && origin !== null && isFixed(m, origin.type) && canBeChanged(m, origin)
+        ? "%1n is a copy of each element: to change them, write `for (let i: usize = 0; i < a.length; i++)` and `a[i]`"
+        : symbol.isElement
+          ? "%1n is a copy of each element: to work on it, write `let changed = %1m;`"
         : "%1n is `const`, and has a copy: to work on it, declare it with `let`",
       0,
       0,
@@ -142,7 +178,14 @@ function refuseCopy(ref m: Compiler, n: Node, symbol: Symbol): void throws Rejec
   const last: u64 = endOf(m, first);
   m.arguments[3] = m.tokens[here + 1].pos;
   m.arguments[4] = m.tokens[end].pos + m.tokens[end].len - m.tokens[here + 1].pos;
-  if (symbol.isElement) {
+  if (lends) {
+    addText(
+      ref m,
+      origin !== null && canBeLent(origin)
+        ? "%1n is a copy: write `ref %2w%4w`"
+        : "%1n is a copy, which `ref` cannot change: write `let %1m = %2w;`, then the call, and then `%2w = %1m;`",
+    );
+  } else if (symbol.isElement) {
     addText(
       ref m,
       "%1n is a copy of each element: write `for (const [i, %1m] of %2w.entries())` and `%2w[i]%4w`",
@@ -156,6 +199,106 @@ function refuseCopy(ref m: Compiler, n: Node, symbol: Symbol): void throws Rejec
   const from: u64 = m.tokens[first].pos;
   const length: u64 = m.tokens[last].pos + m.tokens[last].len - from;
   try reject(ref m, 203, n.at, "", n.value, from, length);
+}
+
+// This place, or part of one, is not in an array or object that the collector can move or free.
+function canBeLent(place: Node): boolean {
+  const root = rootOf(place);
+  return root.kind === E_NAME || (root.kind === E_INDEX && isLinear(root.first!.type));
+}
+
+// An argument for a parameter `ref x: T`, where T is copied by `=`: the parameter is this place.
+export function checkPlace(
+  ref m: Compiler,
+  ref argument: Node,
+  type: u64,
+  callee: u64,
+): void throws Rejected | Limit {
+  const value = argument.first!;
+  const found: u64 = try checkExpression(ref m, ref value, isStruct(type) ? type : 0);
+  if (
+    value.kind !== E_NAME
+    && value.kind !== E_FIELD
+    && value.kind !== E_INDEX
+    && value.kind !== E_NARROW
+  ) {
+    argument.flag = 0;
+  }
+  try checkMarked(ref m, argument, callee);
+  const root = rootOf(value);
+  const whole: boolean = isWhole(value.type);
+  if (
+    (root.kind !== E_NAME && root.kind !== E_FIELD && root.kind !== E_INDEX)
+    || (root.kind === E_NAME && symbolOf(root) === null)
+  ) {
+    if (whole || root !== value) {
+      try refuseValue(ref m, root);
+    }
+    try rejectNode(
+      ref m,
+      302,
+      value,
+      "`ref` needs a place that can be changed, and this is only a value: keep it in a variable with `let`",
+      0,
+      0,
+    );
+  }
+  if (found !== type) {
+    try mismatch(ref m, value, type, found);
+  }
+  if (root.kind !== E_NAME && isManaged(root.first!.type)) {
+    if (root.kind === E_INDEX && root.first!.type === TY_STRING) {
+      try rejectReadOnly(ref m, root.first, TY_STRING, null);
+    }
+    try rejectNode(
+      ref m,
+      302,
+      value,
+      root.kind === E_INDEX
+        ? "the elements of %2t can move while the function runs, so `ref` cannot lend one, or a part of it: keep it in a variable with `let`, make the call, and store it back"
+        : "this is inside of an object, which `ref` cannot lend a part of: keep it in a variable with `let`, make the call, and store it back",
+      root.kind === E_INDEX ? root.first!.type : 0,
+      0,
+    );
+  }
+  if (root === value && root.kind === E_NAME && !whole) {
+    const symbol = symbolOf(root)!;
+    if (symbol.isElement || (symbol.token !== 0 && !symbol.marked)) {
+      try refuseCopy(ref m, root, symbol, true);
+    }
+    if (symbol.constant !== 0) {
+      relate(ref m, symbol);
+      try rejectNode(
+        ref m,
+        203,
+        value,
+        "%1n is `const`, so `ref` cannot lend it: declare it with `let`",
+        0,
+        0,
+      );
+    }
+    try capture(ref m, root, ref symbol, true);
+  } else if (root !== value || root.kind === E_NAME) {
+    try changePlace(ref m, ref value, true);
+  }
+  if (root.kind === E_NAME) {
+    const symbol = symbolOf(root)!;
+    if (symbol.marks === MARK_BOXED || symbol.owner !== m.func) {
+      relate(ref m, symbol);
+      try rejectNode(
+        ref m,
+        419,
+        value,
+        "a function kept as a value uses %1n, so `ref` cannot lend it: use another variable for one of the two",
+        0,
+        0,
+      );
+    }
+    symbol.lent = true;
+  } else if ((root.first!.type & TY_MODE) === TY_READONLY) {
+    const base = firstToken(m, root)!;
+    try rejectReadOnly(ref m, root.first, root.first!.type, symbolOf(base));
+  }
 }
 
 // The last token of what starts at this one.
@@ -204,7 +347,7 @@ function canBeChanged(m: Compiler, n: Node): boolean {
     const field = fieldOf(n);
     return field !== null && !field.isReadonly && canBeChanged(m, n.first!);
   }
-  if (n.kind !== E_INDEX || !isArray(m, n.first!.type)) {
+  if (n.kind !== E_INDEX || (!isArray(m, n.first!.type) && !isFixed(m, n.first!.type))) {
     return false;
   }
   return !typeRecord(m, n.first!.type).isReadonly

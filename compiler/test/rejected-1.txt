@@ -140,12 +140,14 @@ function f(numbers: f64[]): void { sum(§numbers); }
 function g(v: ref u8[]): void { }
 function f(ref a: u8[]): void { g(ref §a); }
 --- found `u8[]`, expected `ref u8[]`
-=== T0302 ref antes do nome de escalar
-function f(§ref n: u32): void { }
---- `ref` before the name is only for objects and for arrays that grow, such as `u32[]`
+=== T0302 ref antes do nome de escalar que pode faltar
+function f(§ref n: u32 | null): void { }
+--- `ref` before the name lends the place of a `u32`, which here may have `null`: return the new value
+=== ok ref antes do nome de escalar
+function f(ref n: u32): void { }
 === T0302 ref antes do nome de string
 function f(§ref n: string): void { }
---- `ref` before the name is only for objects and for arrays that grow, such as `u32[]`
+--- `ref` before the name is only for what a function can change: objects, arrays, numbers, `boolean` and `struct`
 === T0302 own como campo
 interface P { a: §own u8[]; }
 --- found `own`, but a field cannot be `own` or `ref`
@@ -172,10 +174,10 @@ function f(a: P): void { free(§a); }
 --- found `P`, expected an `own` array
 === T0302 for...of em string
 function f(s: string): void { for (const c of §s) { } }
---- found `string`, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`
+--- found `string`, but only arrays that grow, such as `u32[]`, or of fixed size, a `Map` or a `Set` can come after `of`
 === T0302 for...of em own
 function f(a: own u8[]): void { for (const c of §a) { } }
---- found `own u8[]`, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`
+--- found `own u8[]`, but only arrays that grow, such as `u32[]`, or of fixed size, a `Map` or a `Set` can come after `of`
 === T0302 comparar com null o que não é null
 function f(a: u8): boolean { return a §=== null; }
 --- this is `u8` here, so comparing it with `null` does nothing

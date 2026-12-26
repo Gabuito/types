@@ -1338,7 +1338,7 @@ function f(a: u32): void { switch (a) { case §g: break; default: } }
 === T0302 função como valor: for...of
 function g(): void { }
 function f(): void { for (const x of §g) { } }
---- found `() => void`, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`
+--- found `() => void`, but only arrays that grow, such as `u32[]`, or of fixed size, a `Map` or a `Set` can come after `of`
 === T0302 função como valor: um lado de ? :
 function g(): void { }
 function f(a: boolean): u32 { return a §? 1 : g; }

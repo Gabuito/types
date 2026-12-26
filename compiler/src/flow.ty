@@ -1,6 +1,6 @@
-import { checkItself } from "./itself.ty";
+import { checkAnswers } from "./answer.ty";
 import { effectsOf, errorsOf, failuresHere, isReading, passesOf } from "./check.ty";
-import { functionOf } from "./compound.ty";
+import { functionOf, isStored } from "./compound.ty";
 import {
   CALL_MADE,
   ERROR_MEMORY,
@@ -32,6 +32,7 @@ import {
   E_TABLE,
   E_TRY,
   E_WIDEN,
+  E_WRITE,
   FUNCTION_LITERAL,
   L_RUN,
   L_THROWN,
@@ -75,6 +76,7 @@ import {
   W_WRITE,
 } from "./defs.ty";
 import { inInstance } from "./generic.ty";
+import { checkItself } from "./itself.ty";
 import { keepsPromise } from "./lambda.ty";
 import {
   LIMIT_OWN,
@@ -300,6 +302,7 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
     try flowDeclare(ref m, ref parameter);
   }
   checkItself(ref m, f);
+  checkAnswers(ref m, f);
   const body = f.body!;
   try flowStatement(ref m, ref body);
   leaveFiles(ref m, 0, body.value);
@@ -990,10 +993,13 @@ function flowExpression(ref m: Compiler, ref n: Node): void throws Limit {
     }
     const a5 = a!;
     try flowExpression(ref m, ref a5);
-  } else if (kind === E_ARRAY || kind === E_OBJECT || kind === E_CONCAT) {
+  } else if (kind === E_ARRAY || kind === E_OBJECT || kind === E_CONCAT || kind === E_WRITE) {
     for (let part: Node | null = a; part !== null; part = part.next) {
       const value = part.first!;
       try flowExpression(ref m, ref value);
+    }
+    if (kind === E_WRITE) {
+      checkWritten(ref m, n);
     }
   } else if (
     kind === E_PUSH || kind === E_FILLED || kind === E_LET || (kind === E_MATH && b !== null)
@@ -1094,6 +1100,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
       const given = argument.first!;
       try flowExpression(ref m, ref given);
     }
+    checkPlaces(ref m, call);
     errors = errorsOf(m, callOf(call)!);
     effects = effectsOf(m, callOf(call)!);
     passes = passesOf(m, callOf(call)!);
@@ -1144,6 +1151,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
     m.lent = lent; // from here on, they belong to the function
     m.loose = loose;
     checkBorrows(ref m, call);
+    checkPlaces(ref m, call);
     errors = errorsOf(m, callOf(call)!);
     effects = effectsOf(m, callOf(call)!);
     passes = passesOf(m, callOf(call)!);
@@ -1271,6 +1279,184 @@ function checkBorrows(ref m: Compiler, call: Node): void {
   }
 }
 
+// The parameter receives the address of a place, as in `ref x: u32`.
+function getsPlace(parameter: Symbol): boolean {
+  return parameter.marked && isStored(parameter.type);
+}
+
+// How a parameter has what is lent to it, or 0 if it has a value of its own.
+function lendingOf(parameter: Symbol): u64 {
+  return getsPlace(parameter) ? TY_REF : parameter.type & TY_MODE;
+}
+
+// While a place is lent, no later argument lends or consumes one that is the same, contains it or
+// is inside it. A pair in which no parameter is as in getsPlace is for checkBorrows.
+function checkPlaces(ref m: Compiler, call: Node): void {
+  const f = calleeOf(call)!;
+  const list = call.kind === E_APPLY ? call.second : call.first;
+  let parameter: Symbol | null = f.params;
+  for (let lent: Node | null = list; lent !== null; lent = lent.next) {
+    const mode: u64 = lendingOf(parameter!);
+    const isPlace: boolean = getsPlace(parameter!);
+    parameter = parameter!.next;
+    if (mode < TY_REF) {
+      continue;
+    }
+    const place = lent.first!;
+    let other: Symbol | null = parameter;
+    for (let later: Node | null = lent.next; later !== null; later = later.next) {
+      const value = later.first!;
+      const second: u64 = lendingOf(other!);
+      let conflict: Node | null = null;
+      if (second !== 0) {
+        const clashes: boolean = (isPlace || getsPlace(other!)) && overlaps(m, place, value);
+        conflict = clashes ? value : null;
+      }
+      if (conflict === null) {
+        conflict = lentInside(m, value, place, isPlace);
+      }
+      other = other!.next;
+      if (conflict !== null) {
+        const first = pathStart(m, conflict);
+        const callee: u64 = tokenAt(m, call.at);
+        describe(
+          ref m,
+          415,
+          first.at,
+          mode === TY_REF
+            ? "%2k receives %1n, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place"
+            : "%2k receives %1n by `ref readonly`, so until it ends nothing else can change or consume a part of it",
+          first.value,
+          callee,
+          0,
+        );
+        keepRejection(ref m);
+        return;
+      }
+    }
+  }
+}
+
+// a.fill(v) and a.set(source, ...) lend a as if by `ref`, and source as if by `ref readonly`.
+function checkWritten(ref m: Compiler, n: Node): void {
+  const list = n.first!;
+  let lent: Node | null = list;
+  for (let i: u64 = 0; i <= n.op && lent !== null; i++) {
+    const place = lent.first!;
+    for (let later: Node | null = lent.next; later !== null; later = later.next) {
+      const conflict = lentInside(m, later.first!, place, true);
+      if (conflict !== null) {
+        const first = pathStart(m, conflict);
+        const callee: u64 = tokenAt(m, n.at);
+        describe(
+          ref m,
+          415,
+          first.at,
+          i === 0
+            ? "%2k changes %1n, or a part of it, so until it ends nothing else can lend, change or consume the same place"
+            : "%2k reads %1n, or a part of it, so until it ends nothing else can change or consume the same place",
+          first.value,
+          callee,
+          0,
+        );
+        keepRejection(ref m);
+        return;
+      }
+    }
+    lent = lent.next;
+  }
+}
+
+// The variable that a place is a part of, or the expression that gives what it is a part of.
+function pathStart(m: Compiler, place: Node): Node {
+  let start = place;
+  while (start.kind === E_FIELD || start.kind === E_INDEX || start.kind === E_NARROW) {
+    start = start.first!;
+  }
+  return start;
+}
+
+function pathLength(place: Node): u64 {
+  let length: u64 = 0;
+  for (
+    let part = place;
+    part.kind === E_FIELD || part.kind === E_INDEX || part.kind === E_NARROW;
+    part = part.first!
+  ) {
+    length += part.kind === E_NARROW ? 0 : 1;
+  }
+  return length;
+}
+
+// The field or index that is the last of the first length steps of a place.
+function pathStep(place: Node, length: u64): Node {
+  let part = place;
+  let left: u64 = pathLength(place);
+  while (left > length || part.kind === E_NARROW) {
+    left -= part.kind === E_NARROW ? 0 : 1;
+    part = part.first!;
+  }
+  return part;
+}
+
+// Two places are apart if they start at different variables or if, on the way, they take different
+// fields. An index never separates them.
+function overlaps(m: Compiler, a: Node, b: Node): boolean {
+  const first = pathStart(m, a);
+  const second = pathStart(m, b);
+  if (first.kind !== E_NAME || second.kind !== E_NAME || symbolOf(first) !== symbolOf(second)) {
+    return false;
+  }
+  const length: u64 = Math.min(pathLength(a), pathLength(b));
+  for (let i: u64 = 1; i <= length; i++) {
+    const x = pathStep(a, i);
+    const y = pathStep(b, i);
+    if (x.kind === E_FIELD && y.kind === E_FIELD && x.value !== y.value) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// An argument inside this expression that changes or consumes what overlaps the place, or null.
+function lentInside(m: Compiler, n: Node, place: Node, isPlace: boolean): Node | null {
+  const kind: u64 = n.kind;
+  if (kind <= E_STRING || kind === E_NAME || kind === E_LAMBDA || kind === E_TABLE) {
+    return null;
+  }
+  if (kind === E_APPLY || (kind === E_CALL && n.value >= W_MAIN)) {
+    const f = calleeOf(n);
+    let parameter: Symbol | null = f === null ? null : f.params;
+    const list = kind === E_APPLY ? n.second : n.first;
+    for (
+      let argument: Node | null = list;
+      argument !== null && parameter !== null;
+      argument = argument.next
+    ) {
+      const mode: u64 = lendingOf(parameter);
+      const matters: boolean = isPlace || getsPlace(parameter);
+      const value = argument.first!;
+      if (matters && (mode === TY_REF || mode === TY_OWN) && overlaps(m, place, value)) {
+        return value;
+      }
+      parameter = parameter.next;
+    }
+  }
+  return lentInParts(m, n.first, place, isPlace)
+    ?? lentInParts(m, n.second, place, isPlace)
+    ?? lentInParts(m, n.third, place, isPlace);
+}
+
+function lentInParts(m: Compiler, first: Node | null, place: Node, isPlace: boolean): Node | null {
+  for (let part: Node | null = first; part !== null; part = part.next) {
+    const found = lentInside(m, part, place, isPlace);
+    if (found !== null) {
+      return found;
+    }
+  }
+  return null;
+}
+
 function comesBefore(m: Compiler, argument: Node, other: Node | null): boolean {
   for (let next: Node | null = argument.next; next !== null; next = next.next) {
     if (next === other) {
@@ -1310,7 +1496,7 @@ function findUse(m: Compiler, n: Node, symbol: Symbol | null, mode: u64): Node |
   }
   if (kind !== E_CALL) {
     const inner: u64 = mode === 0 ? 0 : TY_READONLY;
-    if (kind === E_ARRAY || kind === E_OBJECT || kind === E_CONCAT) {
+    if (kind === E_ARRAY || kind === E_OBJECT || kind === E_CONCAT || kind === E_WRITE) {
       let found: Node | null = null;
       for (let part: Node | null = n.first; part !== null && found === null; part = part.next) {
         found = findUse(m, part.first!, symbol, inner);

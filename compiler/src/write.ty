@@ -1,0 +1,376 @@
+import {
+  checkAs,
+  checkChange,
+  checkExpression,
+  firstToken,
+  rejectCount,
+  rejectNull,
+} from "./check.ty";
+import {
+  arrayType,
+  elementOf,
+  heldBy,
+  isArray,
+  isFixed,
+  isLinear,
+  isNullable,
+  isResource,
+  isWhole,
+  typeRecord,
+} from "./compound.ty";
+import { rootOf } from "./copies.ty";
+import {
+  ARRAY_STORAGE,
+  DEFECT_BOUNDS,
+  E_ARRAY,
+  E_FIELD,
+  E_INDEX,
+  E_NAME,
+  E_WRITE,
+  OBJ_DATA,
+  OBJ_LENGTH,
+  SPREAD_AT,
+  S_EXPRESSION,
+  TY_STRING,
+  TY_U64,
+  TY_U8,
+  TY_USIZE,
+  TY_VOID,
+  W_FILL,
+} from "./defs.ty";
+import {
+  CC_A,
+  CC_C,
+  CC_E,
+  R10,
+  R11,
+  R8,
+  R9,
+  RAX,
+  RCX,
+  RDX,
+  X_W,
+  align16,
+  bind,
+  emit1,
+  emit32,
+  encode,
+  jumpIf,
+  moveImmediate,
+  newLabel,
+  operandMemory,
+  operandRegister,
+  room,
+} from "./encode.ty";
+import { defectIf, generateExpression, load, operandTemp, pushValue } from "./generate.ty";
+import { MOVE } from "./made.ty";
+import { preparePlace, storeAs } from "./managed.ty";
+import { checkUnmarked, countList, made, madeNumber } from "./members.ty";
+import { Limit, Rejected, rejectNode } from "./memory.ty";
+import { Compiler, Node, blankFunc, blankPatch, symbolOf } from "./shapes.ty";
+import { sizeOf } from "./struct.ty";
+import {
+  borrow,
+  copyBytes,
+  fillElements,
+  operandInside,
+  placeAddress,
+  prepareSteps,
+} from "./whole.ty";
+
+// ================================================================ fill and set
+// For the arrays that the collector does not have: own T[], ref T[] and [T; N]. The place is found
+// after everything else is known, and nothing is written before all is checked.
+
+// a.fill(v), which follows the rules of a[i] = v, and a.set(source, at?, start?, end?).
+export function checkWrite(ref m: Compiler, ref n: Node, type: u64): u64 throws Rejected | Limit {
+  const a = n.first!;
+  const element: u64 = isLinear(type) ? heldBy(type) : elementOf(m, type);
+  const fills: boolean = n.value === W_FILL;
+  const place = try made(ref m, a, E_INDEX, element);
+  const zero = try madeNumber(ref m, a, 0, TY_USIZE);
+  place.first = a;
+  place.second = zero;
+  place.at = n.at;
+  const leading = firstToken(m, a)!;
+  const symbol = leading.kind === E_NAME ? symbolOf(leading) : null;
+  try checkChange(ref m, ref place, symbol);
+  const count: u64 = countList(m, n.second);
+  if (count < 1 || count > (fills ? 1 : 4)) {
+    if (fills) {
+      try rejectCount(ref m, n, n.second, 1, 1);
+    }
+    try rejectNode(ref m, 305, n, "%1n takes from 1 to 4 arguments, found %2d", count, 0);
+  }
+  let position: u64 = 0;
+  for (let argument = n.second; argument !== null; argument = argument.next) {
+    const name: u64 = n.value;
+    const value = argument.first!;
+    try checkUnmarked(ref m, argument, name);
+    if (position > 0) {
+      try checkAs(ref m, ref value, TY_USIZE);
+    } else if (fills) {
+      try checkAs(ref m, ref value, element);
+    } else {
+      try checkSource(ref m, ref value, element);
+    }
+    position++;
+  }
+  const list = try made(ref m, n, S_EXPRESSION, 0);
+  list.first = a;
+  list.next = n.second;
+  n.first = list;
+  n.second = null;
+  n.kind = E_WRITE;
+  n.op = fills ? 0 : 1;
+  return TY_VOID;
+}
+
+function checkSource(
+  ref m: Compiler,
+  ref source: Node,
+  element: u64,
+): void throws Rejected | Limit {
+  const wanted: u64 = source.kind === E_ARRAY ? try arrayType(ref m, element, false) : 0;
+  const type: u64 = try checkExpression(ref m, ref source, wanted);
+  if (isNullable(type) && !isLinear(type)) {
+    try rejectNull(ref m, source, type);
+  }
+  const found: u64 = type === TY_STRING ? TY_U8
+    : isLinear(type) ? (isResource(type) ? 0 : heldBy(type))
+    : isFixed(m, type) || isArray(m, type) ? elementOf(m, type)
+    : 0;
+  if (found !== element) {
+    try rejectNode(
+      ref m,
+      302,
+      source,
+      "found %2t, expected an array of %3t, which has what goes to this one",
+      type,
+      element,
+    );
+  }
+}
+
+// ---------------------------------------------------------------- code
+
+// Keeps what the place needs, so that nothing that comes after it changes what it is a part of.
+function prepareArray(ref m: Compiler, c: ref u8[], ref array: Node): void throws Limit {
+  if (!isWhole(array.type)) { // the variable of an own or ref array
+    return;
+  }
+  const root = rootOf(array);
+  if (root.kind === E_FIELD || root.kind === E_INDEX) {
+    try preparePlace(ref m, ref c, ref root);
+  }
+  try prepareSteps(ref m, ref c, ref array, root);
+}
+
+// The address of the first element in rax, and how many there are in rcx. Uses rdx.
+function placeArray(ref m: Compiler, c: ref u8[], ref array: Node): void throws Limit {
+  if (isWhole(array.type)) {
+    try operandInside(ref m, ref c, array, rootOf(array));
+    placeAddress(ref m, ref c, RAX);
+    moveImmediate(ref m, ref c, typeRecord(m, array.type).count, RCX);
+    return;
+  }
+  try generateExpression(ref m, ref c, ref array);
+  operandMemory(ref m, RAX, OBJ_LENGTH);
+  load(ref m, ref c, TY_U64, RCX);
+  operandMemory(ref m, RAX, OBJ_DATA);
+  placeAddress(ref m, ref c, RAX);
+}
+
+// The source is a place that can be found when it is time to read it.
+function waits(array: Node): boolean {
+  if (isLinear(array.type)) {
+    return true;
+  }
+  const root = rootOf(array);
+  return isWhole(array.type)
+    && (root.kind === E_NAME || root.kind === E_FIELD || root.kind === E_INDEX);
+}
+
+export function generateWrite(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const temps: u64 = m.tempsUsed;
+  const first = n.first!;
+  const array = first.first!;
+  try prepareArray(ref m, ref c, ref array);
+  const value = first.next!.first!;
+  if (n.op === 0) {
+    try fillArray(ref m, ref c, ref array, ref value);
+  } else {
+    try setArray(ref m, ref c, ref n);
+  }
+  m.tempsUsed = temps;
+}
+
+function fillArray(
+  ref m: Compiler,
+  c: ref u8[],
+  ref array: Node,
+  ref value: Node,
+): void throws Limit {
+  const type: u64 = value.type;
+  const kept: u64 = m.tempsUsed;
+  if (isWhole(type)) {
+    try borrow(ref m, ref c, ref value);
+    try pushValue(ref m, ref c, TY_U64);
+  } else {
+    try generateExpression(ref m, ref c, ref value);
+    try pushValue(ref m, ref c, type);
+  }
+  try placeArray(ref m, ref c, ref array);
+  copyRegister(ref m, ref c, R8, RCX);
+  copyRegister(ref m, ref c, RCX, RAX);
+  operandTemp(ref m, kept);
+  if (isWhole(array.type)) {
+    load(ref m, ref c, isWhole(type) ? TY_U64 : type, 0);
+    try fillElements(ref m, ref c, type, typeRecord(m, array.type).count);
+    return;
+  }
+  const end: u64 = try newLabel(ref m);
+  operandRegister(ref m, R8);
+  encode(ref m, ref c, 0x85, R8, X_W); // test r8, r8
+  try jumpIf(ref m, ref c, CC_E, end);
+  operandTemp(ref m, kept);
+  load(ref m, ref c, isWhole(type) ? TY_U64 : type, 0);
+  const size: u64 = sizeOf(m, type);
+  operandMemory(ref m, RCX, 0);
+  if (isWhole(type)) {
+    try copyBytes(ref m, ref c, RAX, 0, RCX, 0, size);
+  } else {
+    storeAs(ref m, ref c, type);
+  }
+  multiply(ref m, ref c, R8, size);
+  moveImmediate(ref m, ref c, size, RDX);
+  callMove(ref m, ref c, SPREAD_AT);
+  bind(ref m, end);
+}
+
+function setArray(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const array = n.first!.first!;
+  const list = n.first!.next!;
+  const source = list.first!;
+  const at: u64 = n.at;
+  const isLate: boolean = waits(source);
+  const kept: u64 = m.tempsUsed;
+  if (isLate) {
+    try prepareArray(ref m, ref c, ref source);
+  } else {
+    try generateExpression(ref m, ref c, ref source);
+    try pushValue(ref m, ref c, TY_U64);
+  }
+  const numbers: u64 = m.tempsUsed;
+  let count: u64 = 0;
+  for (let argument = list.next; argument !== null; argument = argument.next) {
+    const value = argument.first!;
+    try generateExpression(ref m, ref c, ref value);
+    try pushValue(ref m, ref c, TY_U64);
+    count++;
+  }
+  if (isLate) {
+    try placeArray(ref m, ref c, ref source);
+  } else {
+    operandTemp(ref m, kept);
+    load(ref m, ref c, TY_U64, RAX);
+    if (isWhole(source.type)) {
+      moveImmediate(ref m, ref c, typeRecord(m, source.type).count, RCX);
+    } else {
+      operandMemory(ref m, RAX, OBJ_LENGTH);
+      load(ref m, ref c, TY_U64, RCX);
+      if (source.type !== TY_STRING) {
+        operandMemory(ref m, RAX, ARRAY_STORAGE);
+        load(ref m, ref c, TY_U64, RAX);
+      }
+      operandMemory(ref m, RAX, OBJ_DATA);
+      placeAddress(ref m, ref c, RAX);
+    }
+  }
+  // r9 = where the source is, r10 = where it ends, and then how many
+  const size: u64 = sizeOf(m, isLinear(array.type) ? heldBy(array.type) : elementOf(m, array.type));
+  copyRegister(ref m, ref c, R9, RAX);
+  if (count > 2) {
+    operandTemp(ref m, numbers + 2);
+    load(ref m, ref c, TY_U64, R10);
+    operandRegister(ref m, RCX);
+    encode(ref m, ref c, 0x3b, R10, X_W);
+    try defectIf(ref m, ref c, CC_A, DEFECT_BOUNDS, at);
+  } else {
+    copyRegister(ref m, ref c, R10, RCX);
+  }
+  if (count > 1) {
+    operandTemp(ref m, numbers + 1);
+    load(ref m, ref c, TY_U64, R11);
+    operandRegister(ref m, R10);
+    encode(ref m, ref c, 0x3b, R11, X_W);
+    try defectIf(ref m, ref c, CC_A, DEFECT_BOUNDS, at);
+    operandRegister(ref m, R11);
+    encode(ref m, ref c, 0x2b, R10, X_W); // sub r10, r11
+    multiply(ref m, ref c, R11, size);
+    operandRegister(ref m, R11);
+    encode(ref m, ref c, 0x03, R9, X_W); // add r9, r11
+  }
+  try placeArray(ref m, ref c, ref array);
+  if (count > 0) {
+    operandTemp(ref m, numbers);
+    load(ref m, ref c, TY_U64, R8);
+    operandRegister(ref m, R8);
+    encode(ref m, ref c, 0x2b, RCX, X_W); // sub rcx, r8
+    try defectIf(ref m, ref c, CC_C, DEFECT_BOUNDS, at);
+    multiply(ref m, ref c, R8, size);
+    operandRegister(ref m, R8);
+    encode(ref m, ref c, 0x03, RAX, X_W); // add rax, r8
+  }
+  operandRegister(ref m, R10);
+  encode(ref m, ref c, 0x3b, RCX, X_W);
+  try defectIf(ref m, ref c, CC_C, DEFECT_BOUNDS, at);
+  multiply(ref m, ref c, R10, size);
+  copyRegister(ref m, ref c, RCX, RAX);
+  copyRegister(ref m, ref c, RDX, R9);
+  copyRegister(ref m, ref c, R8, R10);
+  callMove(ref m, ref c, 0);
+}
+
+function copyRegister(ref m: Compiler, c: ref u8[], to: u64, from: u64): void {
+  operandRegister(ref m, from);
+  encode(ref m, ref c, 0x8b, to, X_W);
+}
+
+function multiply(ref m: Compiler, c: ref u8[], register: u64, size: u64): void {
+  if (size !== 1) {
+    operandRegister(ref m, register);
+    encode(ref m, ref c, 0x69, register, X_W); // imul register, register, size
+    emit32(ref m, ref c, size);
+  }
+}
+
+// Calls a routine of runtime/move.asm, which goes after the functions of the program.
+function callMove(ref m: Compiler, c: ref u8[], entry: u64): void {
+  let mover = m.mover;
+  if (mover === null) {
+    mover = blankFunc();
+    m.mover = mover;
+  }
+  emit1(ref m, ref c, 0xe8);
+  const fix = blankPatch();
+  fix.site = m.pos;
+  fix.func = mover;
+  fix.entry = entry;
+  fix.next = m.callFixes;
+  m.callFixes = fix;
+  m.pos += 4;
+}
+
+export function placeMove(ref m: Compiler, c: ref u8[]): void throws Limit {
+  const mover = m.mover;
+  if (mover === null) {
+    return;
+  }
+  try room(ref m, c);
+  align16(ref m, ref c);
+  mover.address = m.pos;
+  for (let i: usize = 0; i < MOVE.length; i++) {
+    emit1(ref m, ref c, MOVE[i]);
+  }
+}

@@ -68,6 +68,7 @@ const refused = [
   "o parâmetro de tipo de uma função não vale na chamada dela nem em outra função",
   "ok 61 erros e nomes de erros e funções predefinidos em campos",
   "ok os tipos que a chamada genérica diz",
+  "ok ref antes do nome de escalar", // aceito desde o Types-4
   "own: ?. depois de soltar a primeira variável da função",
 ];
 // E estes, que o antigo aceita, são recusados desde a 0.2.1 e desde a 0.3.0.
@@ -174,7 +175,8 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "nomes trocados": 0, "palavras que agora são nomes": 0, "escondidos por outro erro": 0, "f<T>(x) com um f que não existe": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
+const onlyNew: string[] = [];
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "nomes trocados": 0, "palavras que agora são nomes": 0, "ref que agora é aceito": 0, "sem o ref, só o novo recusa": 0, "escondidos por outro erro": 0, "f<T>(x) com um f que não existe": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
 function fail(title: string, text: string, message: string) {
   failures++;
   if (failures <= 40) console.log(`FALHOU ${title}: ${message.slice(0, 700)}`);
@@ -371,6 +373,31 @@ async function test(number: number, worker: number, plan: { base: string; whole:
         continue;
       }
     }
+    // `ref nome: u32` e `ref nome: Point` são aceitos desde o Types-4. A resposta tem de ser a que o antigo dá sem esse
+    // `ref`, com espaços no lugar dele: o primeiro erro que ele acusa ali, o novo acusa também.
+    if (/ T0302 \w+: `ref` before the name is only for objects /.test(first.text) && !found.errors.includes(first.errors[0]!)) {
+      let plain = text;
+      let common = first;
+      for (let round = 0; round < 20 && / T0302 \w+: `ref` before the name is only for objects /.test(common.text); round++) {
+        const [line, column] = place(common.errors[0]!);
+        const rows = plain.split("\n");
+        const before = /\bref(?=\s*$)/.exec(rows[line - 1]!.slice(0, column - 1)) ?? /^ref\b/.exec(rows[line - 1]!.slice(column - 1));
+        if (before === null) break;
+        const at = /^ref\b/.test(rows[line - 1]!.slice(column - 1)) ? column - 1 : before.index;
+        rows[line - 1] = `${rows[line - 1]!.slice(0, at)}   ${rows[line - 1]!.slice(at + 3)}`;
+        plain = rows.join("\n");
+        writeFileSync(file, plain, "latin1");
+        common = await check(old, file);
+      }
+      if (common.status === 1 && (found.status !== 1 || !found.errors.includes(common.errors[0]!))) return fail(title, text, `sem o ref, antes ${common.text}\nagora ${found.status} ${found.text}`);
+      if (/ T0302 \w+: `ref` before the name is only for objects /.test(common.text)) return fail(title, text, `ref que não foi achado: ${common.text}`);
+      totals["ref que agora é aceito"]++;
+      if (common.status === 0 && found.status !== 0) { // o novo recusa por outro motivo, que fica à vista
+        totals["sem o ref, só o novo recusa"]++;
+        onlyNew.push(`${title}: ${found.text.split("\n").find((line) => / T\d{4} /.test(line))?.replace(/^\S+?:(?=\d)/, "")}`);
+      }
+      continue;
+    }
     // Uma união de textos sem nome é acusada ao ser lida, antes de se saber que o campo precisava de `readonly`.
     if (/ T0314 \w+: `\w+` has a text as its type/.test(first.text) && found.text.includes(`:${place(first.errors[0]!)[0]}:`) && /T0102 syntax_error: a union of texts needs a name/.test(found.text)) {
       totals["escondidos por outro erro"]++;
@@ -515,5 +542,6 @@ for (const count of [1, 99, 100, 101, 250]) {
     || objects.length !== lines.length || (count > 100 && objects.at(-1).more !== count - 100)) fail(`limite ${count}`, "", `${lines.length} linhas, ${lines.at(-1)}`);
 }
 rmSync(folder, { recursive: true });
+if (onlyNew.length > 0) console.log(`Aceitos pelo antigo sem o ref, e recusados pelo novo:\n  ${onlyNew.join("\n  ")}`);
 console.log(`${options.count} programas, ${failures} falhas (${refused.length} programas certos que o antigo recusa ficaram de fora): ${JSON.stringify(totals)}, ${JSON.stringify(Object.fromEntries([...codes].sort()))}, correções: ${JSON.stringify(Object.fromEntries([...fixes].sort()))}`);
 process.exit(failures ? 1 : 0);

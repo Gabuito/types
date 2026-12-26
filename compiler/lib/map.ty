@@ -10,7 +10,7 @@
 // highest 32 bits and, in the others, the place of the key plus 1; 0 is a free one. The tag is
 // half of the hash, and never 0. The tag 0 marks a key that was deleted.
 //
-// Keys that are f64 are kept as their bits, after #keyBits.
+// Keys that are f64 or f32 are kept as their bits, after #keyBits or #keyBitsSingle.
 //
 // `#nothing()` is a value with all bits 0, for places that nobody reads again. The compiler
 // chooses what `#hash(k)` calls for the type of k.
@@ -309,6 +309,18 @@ function #setOfFloats(list: readonly f64[]): #Map<u64, boolean> {
     #setAdd(ref set, #keyBits(k));
   }
   return set;
+}
+
+function #setOfSingles(list: readonly f32[]): #Map<u32, boolean> {
+  const set = #newMap<u32, boolean>();
+  for (const k of list) {
+    #setAdd(ref set, #keyBitsSingle(k));
+  }
+  return set;
+}
+
+function #keyBitsSingle(x: f32): u32 {
+  return x === 0 ? 0 : x === x ? bitsOf(x) : 0x7fc00000;
 }
 
 // The same for all that are the same key: 0 and -0, and every NaN.

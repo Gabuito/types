@@ -67,7 +67,7 @@ os_unpages:
 %define SMALL_MAX 0x8000
 %define CHUNK     0x100000
 
-alloc:
+alloc:                                  ; rax = how many, rcx = the size of each
         push    rbx
         inc     qword [D(D_COUNT)]
         mov     rdx, [D(D_COUNT)]
@@ -77,7 +77,7 @@ alloc:
         shr     rdx, 47                 ; no address space holds more than this
         jnz     .fail
         mov     r10, rax                ; length
-        shl     rax, cl
+        mul     rcx
         mov     r9, rax                 ; bytes of elements
         add     rax, OBJ_DATA
         cmp     rax, SMALL_MAX
@@ -152,7 +152,7 @@ free:
         jz      .r
         mov     r8, rax
         mov     rax, [r8+OBJ_LEN]
-        shl     rax, cl
+        mul     rcx
         sub     [D(D_LIVE)], rax
         add     rax, OBJ_DATA
         cmp     rax, SMALL_MAX

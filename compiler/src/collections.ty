@@ -16,6 +16,7 @@ import {
   instanceOf,
   isArray,
   isCollection,
+  isFloat,
   isLinear,
   isSameType,
   limitType,
@@ -34,12 +35,14 @@ import {
   L_HASH_TEXT,
   L_KEY_AT,
   L_KEY_BITS,
+  L_KEY_BITS_SINGLE,
   L_MAP_GET,
   L_MAP_KEYS,
   L_NEW_MAP,
   L_SET_ADD,
   L_SET_OF,
   L_SET_OF_FLOATS,
+  L_SET_OF_SINGLES,
   L_TABLE,
   L_VALUE_AT,
   L_WALK,
@@ -51,8 +54,10 @@ import {
   S_EXPRESSION,
   S_LOOP,
   TY_BOOLEAN,
+  TY_F32,
   TY_F64,
   TY_STRING,
+  TY_U32,
   TY_U64,
   TY_USIZE,
   W_ADD,
@@ -87,13 +92,18 @@ import { appendType } from "./types.ty";
 // The library does everything: lib/map.ty has the type #Map<K, V> that every collection really
 // is, and here its methods become calls of generic functions with those types.
 
+// What #Map has for a key: a number that is not whole is there as its bits.
+function keyType(key: u64): u64 {
+  return key === TY_F64 ? TY_U64 : key === TY_F32 ? TY_U32 : key;
+}
+
 // The types of the keys and values that #Map has for this type, as a list.
 function tableTypes(ref m: Compiler, type: u64): TypeList | null throws Limit {
   const record = typeRecord(m, withoutNull(type));
   const list = blankTypeListEnds();
   const key: u64 = record.element;
   const value: u64 = record.values;
-  try appendType(ref m, ref list, key === TY_F64 ? TY_U64 : key, 0);
+  try appendType(ref m, ref list, keyType(key), 0);
   try appendType(ref m, ref list, value === 0 ? TY_BOOLEAN : value, 0);
   return list.first;
 }
@@ -113,7 +123,7 @@ export function isTableOf(m: Compiler, type: u64, table: u64): boolean {
   }
   const key: u64 = record.element;
   const value: u64 = record.values;
-  return list.type === (key === TY_F64 ? TY_U64 : key)
+  return list.type === (keyType(key))
     && isSameType(m, list.next!.type, value === 0 ? TY_BOOLEAN : value);
 }
 
@@ -129,6 +139,8 @@ function checkKey(
   try checkAs(ref m, ref value, key);
   if (key === TY_F64) {
     try convertBy(ref m, ref value, L_KEY_BITS, TY_U64);
+  } else if (key === TY_F32) {
+    try convertBy(ref m, ref value, L_KEY_BITS_SINGLE, TY_U32);
   }
   try keep(ref m, ref value);
 }
@@ -310,7 +322,7 @@ export function checkCollection(
   try checkAs(ref m, ref elements, all);
   try keep(ref m, ref elements);
   n.first = list;
-  if (key !== TY_F64) {
+  if (!isFloat(key)) {
     return try madeCollection(ref m, ref n, L_SET_OF, type);
   }
   restore(ref m, ref elements, all);
@@ -319,7 +331,7 @@ export function checkCollection(
   n.detail = null;
   n.mark = 0;
   n.detail = null;
-  try becomeCall(ref m, ref n, L_SET_OF_FLOATS);
+  try becomeCall(ref m, ref n, key === TY_F64 ? L_SET_OF_FLOATS : L_SET_OF_SINGLES);
   return type;
 }
 
@@ -398,11 +410,12 @@ function walkStep(ref m: Compiler, n: Node, name: u64, type: u64): Node throws L
   step.first = try walkCall(ref m, n, name, type, ref none);
   step.note = NONE;
   step.flag = 1;
-  if (name === L_KEY_AT && typeRecord(m, type).element === TY_F64) {
+  if (name === L_KEY_AT && isFloat(typeRecord(m, type).element)) {
     const link = try made(ref m, n, S_EXPRESSION, 0);
     link.first = step.first;
     const real = try made(ref m, n, E_CALL, 0);
     real.value = L_FROM_BITS;
+    real.note = typeRecord(m, type).element === TY_F32 ? TY_F32 : 0;
     real.flag = CALL_MADE;
     real.first = link;
     step.first = real;

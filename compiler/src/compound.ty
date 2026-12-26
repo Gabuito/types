@@ -18,6 +18,7 @@ import {
   NONE,
   TR_ARRAY,
   TR_COLLECTION,
+  TR_FIXED,
   TR_FUNCTIONAL,
   TR_INTERFACE,
   TR_LITERALS,
@@ -26,12 +27,13 @@ import {
   TR_STRUCT,
   TR_UNION,
   TY_BOOLEAN,
-  TY_ELEMENT,
   TY_EXIT,
+  TY_F32,
   TY_F64,
   TY_FILE_READER,
   TY_I32,
   TY_I64,
+  TY_I8,
   TY_MANAGED,
   TY_MODE,
   TY_NULL,
@@ -45,6 +47,7 @@ import {
   W_MAP_TYPE,
   W_STRUCT,
 } from "./defs.ty";
+import { sizeShift } from "./generate.ty";
 import { CITES, cites, holeType, limitWith, openBits, relaxedFunction } from "./generic.ty";
 import { hasJson, rejectJson } from "./json.ty";
 import { isSettled } from "./lambda.ty";
@@ -75,7 +78,7 @@ import {
   blankTypeListEnds,
   blankTypeRecord,
 } from "./shapes.ty";
-import { placeStruct, wordsOf } from "./struct.ty";
+import { MAX_STRUCT, placeStruct, wordsOf } from "./struct.ty";
 import { appendCase, appendType, describeUnknown } from "./types.ty";
 
 // ================================================================ types of Types-1
@@ -87,9 +90,14 @@ export function isLinear(type: u64): boolean {
   return (type & TY_MODE) !== 0;
 }
 
+// The type of the elements of an array that is own or ref.
+export function heldBy(type: u64): u64 {
+  return type & ~TY_MODE;
+}
+
 // A file or connection, with own or ref.
 export function isResource(type: u64): boolean {
-  return isLinear(type) && (type & TY_ELEMENT) >= TY_FILE_READER;
+  return isLinear(type) && type >= TY_FILE_READER;
 }
 
 export function isLent(type: u64): boolean {
@@ -112,6 +120,11 @@ export function isManaged(type: u64): boolean {
   return type >= TY_MANAGED && type < TY_VALUE;
 }
 
+// f64 or f32, whose values are in the registers for them.
+export function isFloat(type: u64): boolean {
+  return type === TY_F64 || type === TY_F32;
+}
+
 // The type has a record in m.types.
 export function hasRecord(type: u64): boolean {
   return type >= TY_MANAGED && !isLinear(type);
@@ -131,6 +144,16 @@ export function isWhole(type: u64): boolean {
   return type >= TY_VALUE && !isLinear(type);
 }
 
+// A number, `boolean`, a struct or [T; N]: what is copied by `=`, and `ref` lends the place of.
+export function isStored(type: u64): boolean {
+  return isStruct(type) || (type >= TY_I8 && type <= TY_BOOLEAN);
+}
+
+// [T; N]
+export function isFixed(m: Compiler, type: u64): boolean {
+  return isStruct(type) && typeRecord(m, type).kind === TR_FIXED;
+}
+
 export function isArray(m: Compiler, type: u64): boolean {
   return isManaged(type) && !isNullable(type) && typeRecord(m, type).kind === TR_ARRAY;
 }
@@ -146,14 +169,14 @@ export function elementOf(m: Compiler, type: u64): u64 {
 // T | null has other bits than T for the numbers that use all of them.
 export function isBoxed(type: u64): boolean {
   const base: u64 = withoutNull(type);
-  return base === TY_I64 || base === TY_U64 || base === TY_USIZE || base === TY_F64;
+  return base === TY_I64 || base === TY_U64 || base === TY_USIZE || isFloat(base);
 }
 
 // The collector must look at values of this type.
 export function isTraced(type: u64): boolean {
   return isManaged(type)
     || withoutNull(type) === TY_STRING
-    || (isNullable(type) && isBoxed(type) && type !== withNull(TY_F64));
+    || (isNullable(type) && isBoxed(type) && !isFloat(withoutNull(type)));
 }
 
 // The 64 bits of null.
@@ -198,6 +221,26 @@ export function arrayType(ref m: Compiler, element: u64, readable: boolean): u64
   return type;
 }
 
+export function fixedType(ref m: Compiler, element: u64, count: u64, at: u64): u64 throws Limit {
+  const key: string = `${element} ${count}`;
+  const known = m.fixedTypes.get(key);
+  if (known !== null) {
+    return known;
+  }
+  const type: u64 = try newType(ref m, TR_FIXED);
+  const record = typeRecord(m, type);
+  record.element = element;
+  record.count = count;
+  record.at = at;
+  if (!isWhole(element)) { // it may be made after the others have their places
+    record.alignment = 1 << sizeShift(element);
+    record.size = count > MAX_STRUCT ? 0 : count * record.alignment;
+    record.size = record.size > MAX_STRUCT ? 0 : record.size;
+  }
+  m.fixedTypes.set(key, type + TY_VALUE);
+  return type + TY_VALUE;
+}
+
 // The interface with the name in the current token, which may be declared later.
 export function interfaceType(ref m: Compiler): u64 throws Limit {
   const name: u64 = m.tokens[m.token].value;
@@ -221,8 +264,8 @@ function placeFields(ref m: Compiler): void throws Limit {
   const last: u64 = u64(m.types.length) - 1;
   for (let i: u64 = first; i <= last; i++) {
     const record = m.types[i];
-    if (record.kind === TR_STRUCT) {
-      try placeStruct(ref m, ref record);
+    if (record.kind === TR_STRUCT || record.kind === TR_FIXED) {
+      try placeStruct(ref m, ref record, i * TY_MANAGED + TY_VALUE);
     }
   }
   for (let i: u64 = first; i <= last; i++) {

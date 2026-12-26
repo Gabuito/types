@@ -83,7 +83,7 @@ export function main(): void uses io.out {
 
 ## Numbers
 
-`i8 i16 i32 i64 u8 u16 u32 u64 usize f64`. There is no type `number`. **Nothing converts by itself**, and both sides of an operator have the same type. A literal takes the type that the place asks for.
+`i8 i16 i32 i64 u8 u16 u32 u64 usize f32 f64`. There is no type `number`. **Nothing converts by itself**, and both sides of an operator have the same type. A literal takes the type that the place asks for.
 
 ```ts
 const count: u32 = 7;
@@ -112,9 +112,9 @@ function area(width: u32, height: u32): u32 throws Overflow {
 ```
 
 - `checked` can throw `Overflow`, `DivisionByZero` and `OutOfRange` (conversions and shifts), only those that the operations in it can cause.
-- `>>` keeps the sign of signed types. There is no `>>>`, `**`, `==` or `!=`. `%` does not exist for `f64`.
+- `>>` keeps the sign of signed types. There is no `>>>`, `**`, `==` or `!=`. `%` does not exist for `f32` and `f64`.
 - `a - b` with unsigned numbers is a defect if `b > a`. In a loop that counts down, use `for (let i: usize = n; i > 0; i--)` and `i - 1`.
-- `Math` has only `sqrt floor ceil trunc` (for `f64`), `abs`, `min(a, b)` and `max(a, b)` (any one type).
+- `Math` has only `sqrt floor ceil trunc` (for `f32` and `f64`), `abs`, `min(a, b)` and `max(a, b)` (any one type).
 
 ## Text
 
@@ -137,7 +137,7 @@ const first: string = s[0]; // error T0302
 ```
 
 - Methods: `slice(i, j?) indexOf(t, i?) includes startsWith(t, i?) endsWith split trim toUpperCase toLowerCase` (ASCII) `repeat padStart padEnd replaceAll`. There are no regular expressions, `charAt`, `charCodeAt`, `substring` or `for...of` on text.
-- `===` and `<` compare content. `+` joins only two `string`: write `` `${n}` `` for the rest. `x.toFixed(2)` is for `f64`, and there is no `toString`.
+- `===` and `<` compare content. `+` joins only two `string`: write `` `${n}` `` for the rest. `x.toFixed(2)` is for `f32` and `f64`, and there is no `toString`.
 - `parse<T>(s)` gives `T | null` and accepts no spaces: `parse<i64>("12")`. `T` is a type of number or a union of texts.
 - To build a long text, `push` the pieces into a `string[]` and `join("")`, or `print` and `write` them.
 - Bytes become text only from an `own u8[]`, with `textOf`, as under Memory.
@@ -222,7 +222,7 @@ export function main(): void uses io.out {
 - The only unions are `T | null`, unions of texts, and unions of objects that differ in one `readonly` field with a text, as above.
 - An interface is only its name: two with the same fields are different types. An object literal needs a type from its place, and all the fields. There are no methods, classes (other than errors), tuples or `extends` of interfaces: write functions.
 - `const { name, watts } = lamp;` works for objects, not for arrays.
-- A `struct` is declared as an interface but stored by value, without an allocation: `=` copies it. Its fields are numbers, `boolean` or other structs. Use it for many small values in an array:
+- A `struct` is declared as an interface but stored by value, without an allocation: `=` copies it. Its fields are numbers, `boolean`, other structs or arrays of fixed size, as `[f32; 3]`. Use it for many small values in an array:
 
 ```ts
 struct Dot {
@@ -246,6 +246,7 @@ export function main(): void uses io.out {
 }
 ```
 
+- `[f64; 3]` is also stored by value, has exactly three elements and is written `[1, 2, 3]` or `new Array<f64>(3).fill(0)`. It has `length`, `for...of`, `fill` and `set`, and nothing else: no `push`, `map` or `slice`.
 - A `struct` has no `===`, and is not a key, a case of a union or JSON.
 - A `switch` on a number or a `string` needs a `default`, the last. A `case` with statements ends in `break`, `return`, `throw` or `continue`.
 
@@ -298,7 +299,24 @@ export function main(): void uses io.out {
 ```
 
 - Assigning to a parameter changes only the variable of the function, even with `ref`: `counter = other;` does nothing outside. Every function has the type of its result written; an arrow function can leave it out. There are no default or optional parameters, and no `function` inside another: use an arrow function in a `const`. An arrow function cannot call itself.
-- A scalar or a `string` cannot be `ref`: return the new value, or put it in an object.
+- A number, `boolean`, `struct` or `[T; N]` can be `ref`, and then assigning changes the variable of the caller. What is passed is a `let` variable, or a part of one or of an `own` array, and never of a `T[]`, which can move: write `a[0] = next(a[0]);`. A function that only gives an answer returns it. A `string` cannot be `ref`: return the new one.
+
+```ts
+function count(ref total: u32, ref worst: u32, sizes: readonly u32[]): void {
+  for (const size of sizes) {
+    total += size;
+    if (size > worst) worst = size;
+  }
+}
+
+export function main(): void uses io.out {
+  let total: u32 = 0;
+  let worst: u32 = 0;
+  count(ref total, ref worst, [3, 9, 4]);
+  print(`${total} ${worst}`); // -> 16 9
+}
+```
+
 - The type of a function is `(x: u32) => string throws NotFound uses fs.read`. In a type nothing is deduced: without `throws` and `uses`, it does neither.
 - Limits of a type parameter: none (only stored and passed on), `Equal`, `Key` (for `Map`), `Ordered` (`<`, `sort`, `compare`), `Numeric`, `Json`, or fields: `T extends { id: u32 }`. What nothing tells is written in the call: `first<u32>([])`. `E extends Error` and `F extends Effect` pass on what a function received can throw and use.
 
@@ -364,7 +382,8 @@ export function main(): void uses io.out, fs.read, fs.write {
 ```
 
 - An `own` value lives in a `const`. Passing it to an `own` parameter, returning it or `free(x)` consumes it. To lend it, the parameter is `ref u8[]` (called with `ref x`), `ref readonly u8[]` (called with `x`; a `string` also fits) or `ref FileWriter`. A `T[]` cannot be lent this way.
-- Use `own` arrays only for large buffers of numbers: `u8[]` is simpler and grows.
+- Use `own` arrays only for large buffers of numbers or structs: `u8[]` is simpler and grows.
+- `own T[]`, `ref T[]` and `[T; N]` have `a.fill(0)` and `a.set(source, at, start, end)`, which copies `source` to `a` from `at` on; the last three can be left out.
 
 ## Built-in functions
 

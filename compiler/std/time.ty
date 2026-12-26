@@ -31,12 +31,15 @@ export function formatTime(ms: i64): string {
   const year = (day - day / 1460 + day / 36_524 - day / 146_096) / 365;
   const dayOfYear = day - (365 * year + year / 4 - year / 100);
   const month = (5 * dayOfYear + 2) / 153;
-  const date = `${yearText(year + era * 400 + (month < 10 ? 0 : 1))}-${digits(month < 10 ? month + 3 : month - 9, 2)}-${digits(dayOfYear - (153 * month + 2) / 5 + 1, 2)}`;
+  const date =
+    `${yearText(year + era * 400 + (month < 10 ? 0 : 1))}-${digits(month < 10 ? month + 3 : month - 9, 2)}-${digits(dayOfYear - (153 * month + 2) / 5 + 1, 2)}`;
   return `${date}T${digits(time / 3_600_000, 2)}:${digits(time / 60_000 % 60, 2)}:${digits(time / 1000 % 60, 2)}.${digits(time % 1000, 3)}Z`;
 }
 
 function yearText(year: i64): string {
-  return year >= 0 && year <= 9999 ? digits(year, 4) : `${year < 0 ? "-" : "+"}${digits(Math.abs(year), 6)}`;
+  return year >= 0 && year <= 9999
+    ? digits(year, 4)
+    : `${year < 0 ? "-" : "+"}${digits(Math.abs(year), 6)}`;
 }
 
 function digits(value: i64, count: usize): string {
@@ -58,12 +61,25 @@ export function parseTime(text: string): i64 | null {
   const hour = numberAt(text, end + 7, end + 9);
   const minute = numberAt(text, end + 10, end + 12);
   const second = numberAt(text, end + 13, end + 15);
-  if (before === null || month === null || day === null || hour === null || minute === null || second === null) {
+  if (
+    before === null
+    || month === null
+    || day === null
+    || hour === null
+    || minute === null
+    || second === null
+  ) {
     return null;
   }
   const negative = text.startsWith("-");
   const marks = `${text[end]} ${text[end + 3]} ${text[end + 6]} ${text[end + 9]} ${text[end + 12]}`;
-  if (marks !== "45 45 84 58 58" || hour > 23 || minute > 59 || second > 59 || (signed && before <= 9999 && !(negative && before !== 0))) {
+  if (
+    marks !== "45 45 84 58 58"
+    || hour > 23
+    || minute > 59
+    || second > 59
+    || (signed && before <= 9999 && !(negative && before !== 0))
+  ) {
     return null;
   }
   const year = negative ? -before : before;
@@ -87,7 +103,9 @@ export function parseTime(text: string): i64 | null {
   const time = ((hour * 60 + minute - zone) * 60 + second) * 1000 + part;
   const days = daysUntil(year, month, day);
   try { // time goes from -1 to 2 days, and only with it the first and the last ones are reached
-    return days < 0 ? try checked((days + 2) * DAY + (time - 2 * DAY)) : try checked((days - 1) * DAY + (time + DAY));
+    return days < 0
+      ? try checked((days + 2) * DAY + (time - 2 * DAY))
+      : try checked((days - 1) * DAY + (time + DAY));
   } catch (e) {
     switch (e.kind) {
       case "Overflow":

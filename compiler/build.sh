@@ -15,6 +15,7 @@ mkdir -p "$out/seed" "$out/stages" "$out/linux-x64" "$out/windows-x64"
 nasm=(nasm -w+all -f bin -I runtime/)
 "${nasm[@]}" -DWINDOWS=0 runtime/runtime.asm -o "$out/seed/runtime-linux.bin"
 "${nasm[@]}" -DWINDOWS=1 runtime/runtime.asm -o "$out/seed/runtime-windows.bin"
+"${nasm[@]}" runtime/move.asm -o "$out/seed/move.bin"
 # For the tests, which compare the two compilers. The seed has its own runtime.
 nasm=(nasm -w+all -f bin -I seed/runtime/)
 "${nasm[@]}" -DWINDOWS=0 seed/runtime/runtime.asm -o "$out/seed/seed-linux.bin"
@@ -73,6 +74,7 @@ sed "s/0\.0\.0/$version/" types.json >"$project/types.json"
   literal LIBRARY_SIZES "$out/seed/library.sizes"
   literal RUNTIME_LINUX "$out/seed/runtime-linux.bin"
   literal RUNTIME_WINDOWS "$out/seed/runtime-windows.bin"
+  literal MOVE "$out/seed/move.bin"
 } >"$project/src/made.ty"
 
 # Paths in a binary are written from the folder of the project, so they are the same everywhere.

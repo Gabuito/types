@@ -1,9 +1,9 @@
-// `struct` contra duas referências (types-4.md, seção 18, item 6).
+// `struct` e `[T; N]` contra duas referências (types-4.md, seção 18, item 6).
 // 1. A disposição de tipos sorteados: tamanho, alinhamento e lugar de cada campo iguais aos do clang.
 // 2. Programas sorteados que copiam, trocam, passam e devolvem valores enquanto os vetores e objetos de onde eles
 //    vieram crescem, encolhem ou são trocados no meio do comando. A referência é o mesmo programa em JavaScript, com
 //    cada cópia feita à mão na leitura.
-// Uso: node compiler/test/structs.ts [--seed N] [--count N] [--layouts N] [--compiler ARQUIVO] [--wine] [--work PASTA]
+// Uso: node compiler/test/structs.ts [--seed N] [--count N] [--layouts N] [--moves N] [--compiler ARQUIVO] [--wine] [--work PASTA]
 import { spawn, spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -16,6 +16,7 @@ const { values: options } = parseArgs({
     seed: { type: "string", default: "1" },
     count: { type: "string", default: "4000" },
     layouts: { type: "string", default: "200" },
+    moves: { type: "string", default: "400" },
     compiler: { type: "string", default: built },
     wine: { type: "boolean" },
     work: { type: "string" },
@@ -35,24 +36,49 @@ function below(n: number): number { // mulberry32
 const chance = (percent: number) => below(100) < percent;
 const pick = <T>(list: readonly T[]): T => list[below(list.length)]!;
 
-type Scalar = "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "f64" | "boolean";
-const SCALARS: readonly Scalar[] = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "f64", "boolean"];
+type Scalar = "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" | "usize" | "f64" | "f32" | "boolean";
+const SCALARS: readonly Scalar[] = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize", "f64", "f32", "boolean"];
+const isFloat = (type: unknown) => type === "f64" || type === "f32";
+// Um valor que muda o primeiro byte, em relação a 0.
+const lowest = (type: unknown) => (type === "f64" ? "2.0000000000000004" : "1.0000001");
+// O resultado de uma operação, em JavaScript, no tipo.
+const typed = (type: unknown, text: string) => (type === "u32" ? `((${text}) >>> 0)` : type === "f32" ? `Math.fround(${text})` : `(${text})`);
+const operatorOf = (type: unknown) => (type === "f64" ? pick(["+", "-"]) : type === "f32" ? pick(["+", "-", "*", "/"]) : "^");
 interface Struct { name: string; fields: Field[] }
-interface Field { name: string; type: Scalar | Struct }
+interface Fixed { element: Type; size: number }
+type Type = Scalar | Struct | Fixed;
+interface Field { name: string; type: Type }
+const isFixed = (type: Type): type is Fixed => typeof type !== "string" && "element" in type;
+const nameOf = (type: Type): string => (typeof type === "string" ? type : isFixed(type) ? `[${nameOf(type.element)}; ${type.size}]` : type.name);
+const fixed = new Map<string, Fixed>(); // um só objeto por tipo, como no compilador
+function fixedOf(element: Type, size: number): Fixed {
+  const made: Fixed = { element, size };
+  const name = nameOf(made);
+  if (!fixed.has(name)) fixed.set(name, made);
+  return fixed.get(name)!;
+}
 
 function structs(count: number, most: number): Struct[] {
   const made: Struct[] = [];
+  fixed.clear();
+  const one = (): Type => (made.length > 0 && chance(25) ? pick(made) : chance(30) ? pick(["f64", "f32"] as const) : pick(SCALARS));
+  const array = (depth: number): Fixed => fixedOf(depth > 0 && chance(25) ? array(depth - 1) : one(), 1 + below(depth > 1 ? 3 : 5));
   for (let i = 0; i < count; i++) {
     const fields = Array.from({ length: 1 + below(most) }, (_, at): Field => ({
       name: `f${at}`,
-      type: made.length > 0 && chance(25) ? pick(made) : chance(30) ? "f64" : pick(SCALARS),
+      type: chance(20) ? array(1) : one(),
     }));
-    made.push({ name: `S${i}`, fields });
+    const type = { name: `S${i}`, fields };
+    if (leaves(type).length > 60) { // o que se escreve de cada tipo cresce com o número de partes
+      i--;
+      continue;
+    }
+    made.push(type);
   }
   return made;
 }
 const declared = (type: Struct) =>
-  `struct ${type.name} { ${type.fields.map((field) => `${field.name}: ${typeof field.type === "string" ? field.type : field.type.name};`).join(" ")} }\n`;
+  `struct ${type.name} { ${type.fields.map((field) => `${field.name}: ${nameOf(field.type)};`).join(" ")} }\n`;
 
 let failures = 0;
 function failed(what: string, text: string): void {
@@ -66,16 +92,33 @@ function failed(what: string, text: string): void {
 
 const C: Record<Scalar, string> = {
   i8: "signed char", i16: "short", i32: "int", i64: "long long", u8: "unsigned char", u16: "unsigned short", u32: "unsigned",
-  u64: "unsigned long long", usize: "unsigned long long", f64: "double", boolean: "_Bool",
+  u64: "unsigned long long", usize: "unsigned long long", f64: "double", f32: "float", boolean: "_Bool",
 };
 type Leaf = { path: string; type: Scalar };
-const leaves = (type: Struct, path = ""): Leaf[] =>
-  type.fields.flatMap((field) => (typeof field.type === "string" ? [{ path: path + field.name, type: field.type }] : leaves(field.type, `${path}${field.name}.`)));
-const zero = (type: Struct): string =>
-  `{ ${type.fields.map((field) => `${field.name}: ${typeof field.type === "string" ? (field.type === "boolean" ? "false" : "0") : zero(field.type)}`).join(", ")} }`;
+// Cada parte de um valor, com o caminho dela a partir do struct, sem o primeiro ponto.
+const parts = (type: Type, path = ""): { path: string; type: Type }[] =>
+  typeof type === "string" ? [] : isFixed(type)
+    ? Array.from({ length: type.size }, (_, i) => `${path}[${i}]`).flatMap((here) => [{ path: here, type: type.element }, ...parts(type.element, here)])
+    : type.fields.flatMap((field) => {
+      const here = path === "" ? field.name : `${path}.${field.name}`;
+      return [{ path: here, type: field.type }, ...parts(field.type, here)];
+    });
+const leaves = (type: Type): Leaf[] => parts(type).filter((part): part is Leaf => typeof part.type === "string");
+const zero = (type: Type): string =>
+  typeof type === "string" ? (type === "boolean" ? "false" : "0") : isFixed(type) ? `[${Array.from({ length: type.size }, () => zero(type.element)).join(", ")}]`
+    : `{ ${type.fields.map((field) => `${field.name}: ${zero(field.type)}`).join(", ")} }`;
+
+function inC(type: Type, name: string): string {
+  if (isFixed(type)) return inC(type.element, `${name}[${type.size}]`);
+  return `${typeof type === "string" ? C[type] : `struct ${type.name}`} ${name}`;
+}
 
 // O bastante para saber até onde ler: tamanho e alinhamento.
-function sizeOf(type: Scalar | Struct): [number, number] {
+function sizeOf(type: Type): [number, number] {
+  if (isFixed(type)) {
+    const [bytes, alignment] = sizeOf(type.element);
+    return [bytes * type.size, alignment];
+  }
   if (typeof type === "string") {
     const size = type === "boolean" ? 1 : type === "usize" ? 8 : Number(type.slice(1)) / 8;
     return [size, size];
@@ -101,12 +144,11 @@ function layouts(): void {
     const tests = small.flatMap(({ type, list }, i) => { const size = 16 * Math.ceil(sizeOf(type)[0] / 8); return [
       `function t${i}(): void uses io.out {\n  const a: ${type.name}[] = [${zero(type)}, ${zero(type)}];\n  const start: u64 = #word(#place(a) + 16) + 16;\n  let line = "";\n  let before: u64[] = [];\n`,
       ...list.map(({ path, type: kind }) => {
-        const [on, off] = kind === "boolean" ? ["true", "false"] : kind === "f64" ? ["fromBits", "0"] : ["1", "0"];
-        const value = on === "fromBits" ? "2.0000000000000004" : on;
-        return `  before = words(start, ${size});\n  a[0].${path} = ${value};\n  line += \`\${found(before, start)} \`;\n  a[0].${path} = ${off};\n`;
+        const [on, off] = kind === "boolean" ? ["true", "false"] : isFloat(kind) ? [lowest(kind), "0"] : ["1", "0"];
+                return `  before = words(start, ${size});\n  a[0].${path} = ${on};\n  line += \`\${found(before, start)} \`;\n  a[0].${path} = ${off};\n`;
       }),
-      `  before = words(start, ${size});\n  a[1].${list[0]!.path} = ${list[0]!.type === "boolean" ? "true" : list[0]!.type === "f64" ? "2.0000000000000004" : "1"};\n  line += \`\${found(before, start)} \`;\n`,
-      `  const b: A${i}[] = [{ first: 0, then: ${zero(type)} }];\n  const other: u64 = #word(#place(b) + 16) + 16;\n  before = words(other, ${size});\n  b[0].then.${list[0]!.path} = ${list[0]!.type === "boolean" ? "true" : list[0]!.type === "f64" ? "2.0000000000000004" : "1"};\n  print(\`\${line}\${found(before, other)}\`);\n}\n`,
+      `  before = words(start, ${size});\n  a[1].${list[0]!.path} = ${list[0]!.type === "boolean" ? "true" : isFloat(list[0]!.type) ? lowest(list[0]!.type) : "1"};\n  line += \`\${found(before, start)} \`;\n`,
+      `  const b: A${i}[] = [{ first: 0, then: ${zero(type)} }];\n  const other: u64 = #word(#place(b) + 16) + 16;\n  before = words(other, ${size});\n  b[0].then.${list[0]!.path} = ${list[0]!.type === "boolean" ? "true" : isFloat(list[0]!.type) ? lowest(list[0]!.type) : "1"};\n  print(\`\${line}\${found(before, other)}\`);\n}\n`,
     ]; });
     const text = `${types.map(declared).join("")}${types.map((type, i) => `struct A${i} { first: u8; then: ${type.name}; }\n`).join("")}
 function words(start: u64, size: u64): u64[] {
@@ -126,7 +168,7 @@ function found(before: u64[], start: u64): u64 {
   return 65536;
 }
 ${tests.join("")}export function main(): void uses io.out {\n${types.map((_, i) => `  t${i}();\n`).join("")}}\n`;
-    const c = `${types.map((type) => `struct ${type.name} { ${type.fields.map((field) => `${typeof field.type === "string" ? C[field.type] : `struct ${field.type.name}`} ${field.name};`).join(" ")} };\nstruct A${type.name} { unsigned char first; struct ${type.name} then; };\n`).join("")}
+    const c = `${types.map((type) => `struct ${type.name} { ${type.fields.map((field) => `${inC(field.type, field.name)};`).join(" ")} };\nstruct A${type.name} { unsigned char first; struct ${type.name} then; };\n`).join("")}
 const int places[] = {
 ${small.map(({ type, list }) => {
   const of = (path: string, name = type.name) => `__builtin_offsetof(struct ${name}, ${path})`;
@@ -168,25 +210,94 @@ type Both = readonly [string, string];
 interface Variable { name: string; type: Struct; changes: boolean }
 let types: Struct[] = [];
 let scope: Variable[] = [];
+let numbers: { name: string; type: Scalar }[] = []; // variáveis de número. Em JavaScript, cada uma é um vetor de um elemento
+let owned = false; // há um vetor own de cada tipo, que o programa recebe com `ref`
+let lent: string[] = []; // variáveis que uma chamada ainda não feita já recebeu com `ref`
+interface Work { name: string; first: Struct; second: Scalar }
+let works: Work[] = []; // funções sorteadas que recebem lugares
 let names = 0;
 const seen: Record<string, number> = {};
 const count = (what: string) => void (seen[what] = (seen[what] ?? 0) + 1);
 
 const join2 = (parts: readonly Both[], by: string): Both => [parts.map((part) => part[0]).join(by), parts.map((part) => part[1]).join(by)];
 
+const inText = (type: unknown, value: string) => (type === "f32" ? `single(${value})` : value);
+
 function literal(type: Scalar): string {
   if (type === "boolean") return pick(["true", "false"]);
-  if (type === "f64") return `${below(100)}.${pick(["0", "5", "25"])}`;
+  if (isFloat(type)) return `${below(100)}.${pick(type === "f32" ? ["1", "5", "3"] : ["0", "5", "25"])}`;
   if (type.startsWith("i") && chance(30)) return `-${1 + below(100)}`;
   if (type === "u32" && chance(20)) return String(2 ** 32 - 1 - below(100));
   return String(below(120));
 }
 
+// Um lugar achado por índices que o programa calcula: a raiz e cada passo são avaliados em ordem, e só depois o
+// lugar é achado (types-4.md, "A place is found last"). Em JavaScript: a raiz e a lista de passos.
+function steps(root: Both, path: string): { types: string; root: string; steps: string } {
+  const list = path.match(/[A-Za-z_]\w*|\[\d+\]/g)!;
+  let text = root[0];
+  const inside = list.map((step) => {
+    if (!step.startsWith("[")) {
+      text += `.${step}`;
+      return JSON.stringify(step);
+    }
+    const i = Number(step.slice(1, -1));
+    const k = below(1000);
+    const way = below(10);
+    count(way < 3 ? "índice que muda o mundo, em [T; N]" : "índice calculado, em [T; N]");
+    const [ours, js] = way < 3 ? [`position(ref w, ${k}) % ${i + 1}`, `position(w, ${k}) % ${i + 1}`]
+      : way < 8 ? [`same<usize>(${i})`, `${i}`] : way === 8 ? [`${i}`, `${i}`]
+      : chance(20) ? [`same<usize>(${i + 5})`, `${i + 5}`] : [`three - ${3 - Math.min(i, 3)}`, `${Math.min(i, 3)}`];
+    text += `[${ours}]`;
+    return js;
+  });
+  return { types: text, root: root[1], steps: `[${inside.join(", ")}]` };
+}
+
+// Uma parte deste tipo, dentro de algum lugar do mundo ou de uma variável.
+function deep(type: Type, changes: boolean): ReturnType<typeof steps> | null {
+  const owners = types.flatMap((one) => parts(one).filter((part) => part.type === type && part.path.includes("[")).map((part) => ({ one, part })));
+  if (owners.length === 0) return null;
+  const { one, part } = pick(owners);
+  const variables = scope.filter((other) => other.type === one && (other.changes || !changes));
+  const way = below(3);
+  if (way === 0 && variables.length > 0) {
+    const { name } = pick(variables);
+    return steps([name, name], part.path);
+  }
+  if (way === 1 || (way === 0 && changes)) return steps(["w", "w"], `o_${one.name}.${part.path}`);
+  if (way === 0) {
+    const k = below(1000);
+    return steps([`make_${one.name}(${k})`, `make_${one.name}(${k})`], part.path);
+  }
+  const at = index();
+  const found = steps([`w.a_${one.name}[${at[0]}]`, `w.a_${one.name}`], part.path);
+  return { ...found, steps: `[${at[1]}, ${found.steps.slice(1)}` };
+}
+
+function deepValue(type: Type): Both | null {
+  const found = deep(type, false);
+  return found && [found.types, `copy(at(${found.root}, ${found.steps}))`];
+}
+
 function scalar(type: Scalar, depth: number): Both {
+  if (depth > 0 && chance(15)) {
+    const found = deepValue(type);
+    if (found !== null) return found;
+  }
+  if (depth > 0 && chance(15)) {
+    const found = poke(type, depth - 1);
+    if (found !== null) return found;
+  }
+  const same = numbers.filter((one) => one.type === type);
+  if (same.length > 0 && chance(30)) {
+    const { name } = pick(same);
+    return [name, `${name}[0]`];
+  }
   const way = depth === 0 ? 0 : below(10);
   if (way < 2) {
     const text = literal(type);
-    return [text, text];
+    return [text, type === "f32" ? typed(type, text) : text];
   }
   if (way < 7) return field(type, depth) ?? scalar(type, 0);
   if (type === "f64" && way === 7) {
@@ -196,12 +307,9 @@ function scalar(type: Scalar, depth: number): Both {
   }
   const a = scalar(type, depth - 1);
   const b = scalar(type, depth - 1);
-  if (type === "f64") {
-    const operator = pick(["+", "-"]);
-    return [`(${a[0]} ${operator} ${b[0]})`, `(${a[1]} ${operator} ${b[1]})`];
-  }
   if (type === "boolean") return a;
-  return [`(${a[0]} ^ ${b[0]})`, type === "u32" ? `((${a[1]} ^ ${b[1]}) >>> 0)` : `(${a[1]} ^ ${b[1]})`];
+  const operator = operatorOf(type);
+  return [`(${a[0]} ${operator} ${b[0]})`, typed(type, `${a[1]} ${operator} ${b[1]}`)];
 }
 
 // Um campo desse tipo, de algum valor que o tenha.
@@ -226,11 +334,12 @@ function index(): Both {
 }
 
 // Um lugar que tem um valor deste tipo inteiro: variável, elemento, campo de objeto ou parte de outro struct.
-function place(type: Struct, changes: boolean): { read: Both; root: "variable" | "element" | "object"; base: Both; at: Both; path: string } | null {
-  const holders: { of: Struct; path: string }[] = [{ of: type, path: "" }];
+function place(type: Struct | Fixed, changes: boolean): { read: Both; root: "variable" | "element" | "object"; base: Both; at: Both; path: string } | null {
+  const holders: { of: Struct; path: string }[] = isFixed(type) ? [] : [{ of: type, path: "" }];
   for (const other of types) {
     for (const one of other.fields) if (one.type === type) holders.push({ of: other, path: `.${one.name}` });
   }
+  if (holders.length === 0) return null;
   const { of, path } = pick(holders);
   const variables = scope.filter((one) => one.type === of && (one.changes || !changes));
   const way = below(3);
@@ -243,7 +352,9 @@ function place(type: Struct, changes: boolean): { read: Both; root: "variable" |
     const base: Both = [`w.o_${of.name}`, `w.o_${of.name}`];
     return { read: [`${base[0]}${path}`, `${base[1]}${path}`], root: "object", base, at: none, path };
   }
-  const base: Both = [`w.a_${of.name}`, `w.a_${of.name}`];
+  const own = owned && chance(40);
+  if (own) count("elemento de own");
+  const base: Both = own ? [`own_${of.name}`, `own_${of.name}`] : [`w.a_${of.name}`, `w.a_${of.name}`];
   const at = index();
   return { read: [`${base[0]}[${at[0]}]${path}`, `element(${base[1]}, ${at[1]})${path}`], root: "element", base, at, path };
 }
@@ -257,8 +368,76 @@ function object(type: Struct, depth: number): Both {
   return [`{ ${text[0]} }`, `{ ${text[1]} }`];
 }
 
+// Um lugar para `ref`: uma variável, ou uma parte de uma. Em JavaScript, o recipiente e a chave dele.
+function lend(type: Type): { given: Both; name: string } | null {
+  const owners = scope.filter((one) => one.changes && !lent.includes(one.name));
+  const inside = owners.flatMap((one) => parts(one.type).filter((part) => part.type === type).map((part) => ({ one, part })));
+  const alone = numbers.filter((one) => one.type === type && !lent.includes(one.name));
+  if (alone.length > 0 && (inside.length === 0 || chance(50))) {
+    const { name } = pick(alone);
+    return { given: [name, `[${name}, 0]`], name };
+  }
+  if (owned && chance(40)) {
+    const held = types.filter((one) => !lent.includes(`own_${one.name}`))
+      .flatMap((one) => [{ type: one as Type, path: "" }, ...parts(one)].filter((part) => part.type === type).map((part) => ({ one, part })));
+    if (held.length > 0) {
+      const { one, part } = pick(held);
+      const name = `own_${one.name}`;
+      count("ref de elemento de own");
+      const at = index();
+      if (part.path === "") return { given: [`${name}[${at[0]}]`, `reach(${name}, [${at[1]}])`], name };
+      const found = steps([`${name}[${at[0]}]`, name], part.path);
+      return { given: [found.types, `reach(${name}, [${at[1]}, ${found.steps.slice(1)})`], name };
+    }
+  }
+  if (inside.length === 0) return null;
+  const { one, part } = pick(inside);
+  const found = steps([one.name, one.name], part.path);
+  return { given: [found.types, `reach(${found.root}, ${found.steps})`], name: one.name };
+}
+
+// Chama uma função que muda o lugar e devolve o valor antigo.
+function poke(type: Type, depth: number): Both | null {
+  const place = lend(type);
+  if (place === null) return null;
+  count(typeof type === "string" ? "ref de número, no meio de uma expressão" : "ref de struct ou [T; N], no meio de uma expressão");
+  const outer = lent;
+  lent = [...lent, place.name];
+  const given = value(type, depth);
+  lent = outer;
+  const name = `poke_${types2.indexOf(type)}`;
+  if (types2.indexOf(type) < 0) return null;
+  const way = chance(25) ? "kept_" : "";
+  return [`${way}${name}(ref ${place.given[0]}, ${given[0]})`, `${name}(${place.given[1]}, ${given[1]})`];
+}
+let types2: Type[] = []; // os tipos que têm poke
+
+const value = (type: Type, depth: number): Both => (typeof type === "string" ? scalar(type, Math.max(depth, 0)) : whole(type, depth, false));
+
+function array(type: Fixed, depth: number, typed: boolean): Both {
+  const found = place(type, false);
+  if (found !== null && (typed || chance(40))) return [found.read[0], `copy(${found.read[1]})`];
+  if (typed) return deepValue(type)!;
+  if (chance(40)) {
+    count("new Array de tamanho fixo");
+    const one = value(type.element, depth - 1);
+    return [`new Array<${nameOf(type.element)}>(${type.size}).fill(${one[0]})`, `filled(${type.size}, ${one[1]})`];
+  }
+  const text = join2(Array.from({ length: type.size }, () => value(type.element, depth - 1)), ", ");
+  return [`[${text[0]}]`, `[${text[1]}]`];
+}
+
 // Um valor deste tipo. Com typed, o tipo não pode vir do lugar onde ele é usado.
-function whole(type: Struct, depth: number, typed: boolean): Both {
+function whole(type: Struct | Fixed, depth: number, typed: boolean): Both {
+  if (chance(10)) {
+    const found = deepValue(type);
+    if (found !== null) return found;
+  }
+  if (depth > 0 && chance(25)) {
+    const found = poke(type, depth - 1);
+    if (found !== null) return found;
+  }
+  if (isFixed(type)) return array(type, depth, typed);
   const name = type.name;
   const way = depth <= 0 ? below(3) : below(17);
   const k = below(1000);
@@ -292,11 +471,27 @@ function whole(type: Struct, depth: number, typed: boolean): Both {
     const other = whole(type, depth - 1, false);
     return [`(w.m_${name} ?? ${other[0]})`, `(copy(w.m_${name}) ?? ${other[1]})`];
   }
+  if (way === 13 && chance(50)) { // o valor lido antes não pode ser o que a chamada seguinte deixou
+    const own = scope.filter((one) => one.changes && one.type === type && !lent.includes(one.name));
+    if (own.length > 0) {
+      count("valor lido antes do ref");
+      const { name: one } = pick(own);
+      const outer = lent;
+      lent = [...lent, one];
+      const given = object(type, depth - 1);
+      lent = outer;
+      const k = below(100);
+      const call = `poke_${types2.indexOf(type)}`;
+      const f = chance(50) ? `w.c_${name}` : `choose_${name}`;
+      return [`${f}(${one}, ${k}, ${call}(ref ${one}, ${given[0]}))`, `(() => { const a = copy(${one}); const box$ = [${one}]; const v = ${given[1]}; const b = ${call}([box$, 0], v); ${one} = box$[0]; return ${k} < 50 ? a : b; })()`];
+    }
+  }
   if (way === 13) {
     const a = whole(type, depth - 1, false);
     const number = scalar("f64", depth - 1);
     const b = whole(type, depth - 1, false);
-    return [`choose_${name}(${a[0]}, ${number[0]}, ${b[0]})`, `choose_${name}(${a[1]}, ${number[1]}, ${b[1]})`];
+    const f = chance(50) ? `w.c_${name}` : `choose_${name}`;
+    return [`${f}(${a[0]}, ${number[0]}, ${b[0]})`, `choose_${name}(${a[1]}, ${number[1]}, ${b[1]})`];
   }
   if (way === 14) {
     const value = whole(type, depth - 1, true);
@@ -317,7 +512,8 @@ function fromItself(type: Struct, from: Both, stops: boolean): Both {
   const last = type.fields.findLastIndex((one) => typeof one.type === "string");
   const fields = type.fields.map((one, i): Both => {
     const same = list.filter((leaf) => leaf.type === one.type);
-    const value = typeof one.type !== "string" ? fromItself(one.type, [`${from[0]}.${one.name}`, `${from[1]}.${one.name}`], false)
+    const value = typeof one.type !== "string" && isFixed(one.type) ? ([`${from[0]}.${one.name}`, `copy(${from[1]}.${one.name})`] as const)
+      : typeof one.type !== "string" ? fromItself(one.type, [`${from[0]}.${one.name}`, `${from[1]}.${one.name}`], false)
       : same.length > 0 && chance(80) ? join2([from, [`.${pick(same).path}`, ""]], "") : scalar(one.type, 1);
     const right: Both = value[1] === from[1] ? [value[0], `${from[1]}${value[0].slice(from[0].length)}`] : value;
     if (!stops || i !== last) return [`${one.name}: ${right[0]}`, `${one.name}: ${right[1]}`];
@@ -337,6 +533,19 @@ function assign(depth: number): Both {
     return [`${name} = ${value[0]};`, `${name} = ${value[1]};`];
   }
   const type = pick(types);
+  if (chance(25)) {
+    const kind = pick(parts(type)).type;
+    const found = deep(kind, true);
+    if (found !== null) {
+      count("grava em lugar achado por último, em [T; N]");
+      const right = value(kind, depth);
+      const compound = isFloat(kind) && chance(50);
+      return [
+        `${found.types} ${compound ? "-" : ""}= ${right[0]};`,
+        `{ const r = ${found.root}; const s = ${found.steps}; ${compound ? "const old = at(r, s); " : ""}const v = ${right[1]}; put(r, s, ${compound ? typed(kind, "old - v") : "v"}); }`,
+      ];
+    }
+  }
   const found = place(type, true)!;
   let path = "";
   let kind: Scalar | Struct = type;
@@ -346,28 +555,147 @@ function assign(depth: number): Both {
     kind = leaf.type;
   }
   const compound = typeof kind === "string" && kind !== "boolean" && chance(45);
-  const value = typeof kind === "string" ? scalar(kind, depth) : whole(kind, depth, false);
-  const operator = !compound ? "" : kind === "f64" ? pick(["+", "-"]) : "^";
-  const types2 = `${found.read[0]}${path} ${operator}= ${value[0]};`;
+  const right = value(kind, depth);
+  const operator = !compound ? "" : operatorOf(kind);
+  const types2 = `${found.read[0]}${path} ${operator}= ${right[0]};`;
   const again = found.root === "element" ? `element(a, i)${found.path}${path}` : `${found.base[1]}${found.path}${path}`;
   const start = found.root === "element" ? `const a = ${found.base[1]}; const i = ${found.at[1]}; ` : "";
-  const result = !compound ? "v" : kind === "u32" ? "(old ^ v) >>> 0" : `old ${operator} v`;
+  const result = !compound ? "v" : typed(kind, `old ${operator} v`);
   // trocar o elemento inteiro é gravar no vetor; o resto grava dentro do que está lá agora
   const store = found.root === "element" && found.path + path === "" ? `element(a, i); a[i] = v;` : `${again} = ${result};`;
-  return [types2, `{ ${start}${compound ? `const old = ${again}; ` : ""}const v = ${value[1]}; ${store} }`];
+  return [types2, `{ ${start}${compound ? `const old = ${again}; ` : ""}const v = ${right[1]}; ${store} }`];
 }
 
 const show = (type: Struct, value: Both): Both => [`print(show_${type.name}(${value[0]}));`, `print(show_${type.name}(${value[1]}));`];
 
 function block(depth: number, size: number): Both {
   const outer = scope;
+  const before = numbers;
+  numbers = [...numbers];
   scope = [...scope];
   const inside = join2(Array.from({ length: size }, () => statement(depth)), "\n");
   scope = outer;
+  numbers = before;
   return inside;
 }
 
+// Uma chamada só pelo que ela muda, talvez de uma função sorteada, que pode lançar no fim.
+function changes(): Both | null {
+  const ready = works.filter((one) => scope.some((other) => other.changes && other.type === one.first && !lent.includes(other.name)));
+  const one = ready.length > 0 && chance(60) ? pick(ready) : null;
+  if (one === null) {
+    const variables = numbers.filter((other) => other.type !== "boolean");
+    if (variables.length === 0 || chance(50)) return poke(pick(types2), 2)?.map((text) => `${text};`) as unknown as Both ?? null;
+    count("número que muda");
+    const { name, type } = pick(variables);
+    const right = scalar(type, 2);
+    const operator = operatorOf(type);
+    return pick<Both>([
+      [`${name} ${operator}= ${right[0]};`, `{ const old = ${name}[0]; const v = ${right[1]}; ${name}[0] = ${typed(type, `old ${operator} v`)}; }`],
+      [`${name} = ${right[0]};`, `{ const v = ${right[1]}; ${name}[0] = v; }`],
+    ]);
+  }
+  const a = scope.filter((other) => other.changes && other.type === one.first && !lent.includes(other.name));
+  if (a.length === 0) return null;
+  const { name } = pick(a);
+  const outer = lent;
+  lent = [...lent, name];
+  const b = lend(one.second);
+  lent = outer;
+  if (b === null) return null;
+  count("função sorteada com ref");
+  const k = below(3);
+  const call = `${one.name}(${name}$, ${b.given[1]}, w, ${k})`;
+  // a variável inteira volta também quando a função lança
+  return [
+    `try { try ${one.name}(ref ${name}, ref ${b.given[0]}, ref w, ${k}); } catch (e) { switch (e.kind) { case "Refused": print("refused"); break; } }`,
+    `{ const box$ = [${name}]; try { ${call.replace(`${name}$`, "[box$, 0]")}; } catch (e) { if (e !== refused) throw e; ${name} = box$[0]; print("refused"); } ${name} = box$[0]; }`,
+  ];
+}
+
+// `fill` e `set` de um [T; N] em qualquer lugar. O lugar é achado depois dos argumentos, e os índices dele, antes.
+function writes(): Both | null {
+  const outer = lent;
+  const made = written();
+  lent = outer;
+  return made;
+}
+
+function written(): Both | null {
+  const every = types2.filter((one) => typeof one !== "string" && isFixed(one)) as Fixed[];
+  if (every.length === 0) return null;
+  const type = pick(every);
+  const place = deep(type, true) ?? plainPlace(type);
+  if (place === null) return null;
+  lent = [...lent, place.root];
+  const start = `const r = ${place.root}; const s = ${place.steps};`;
+  if (chance(40)) {
+    count("fill de [T; N]");
+    const given = value(type.element, 2);
+    return [`${place.types}.fill(${given[0]});`, `{ ${start} const v = ${given[1]}; const a = at(r, s); for (let i = 0; i < a.length; i++) a[i] = copy(v); }`];
+  }
+  count("set de [T; N]");
+  const same = every.filter((one) => one.element === type.element);
+  const from = pick(same);
+  const other = chance(70) ? deep(from, false) ?? plainPlace(from) : null;
+  const list = other === null ? array(from, 2, false) : null;
+  if (other === null && list![0].startsWith("new Array")) return null; // o tipo não vem do lugar
+  const size = other === null ? 0 : from.size;
+  const numbers = chance(30) ? [] : [below(type.size + 1), below(size + 1), size].slice(0, 1 + below(3)).map((n) => (chance(3) ? n + 3 : n));
+  if (numbers.length === 3) numbers[2] = Math.min(numbers[2]!, numbers[1]! + below(type.size + 1));
+  const text = numbers.map((n) => `, ${chance(50) ? n : `same<usize>(${n})`}`).join("");
+  return [
+    `${place.types}.set(${other === null ? list![0] : other.types}${text});`,
+    `{ ${start} ${other === null ? `const b = ${list![1]};` : `const q = ${other.root}; const t = ${other.steps}; const b = at(q, t);`} write(at(r, s), b${numbers.map((n) => `, ${n}`).join("")}); }`,
+  ];
+}
+
+// Um [T; N] que é um campo direto, sem índices.
+function plainPlace(type: Fixed): ReturnType<typeof steps> | null {
+  const owners = types.flatMap((one) => one.fields.filter((field) => field.type === type).map((field) => ({ one, field })));
+  if (owners.length === 0) return null;
+  const { one, field } = pick(owners);
+  const variables = scope.filter((other) => other.type === one && other.changes);
+  if (variables.length === 0 || chance(30)) return steps(["w", "w"], `o_${one.name}.${field.name}`);
+  const { name } = pick(variables);
+  return steps([name, name], field.name);
+}
+
 function statement(depth: number): Both {
+  if (chance(12)) {
+    const type = pick(SCALARS);
+    const start = scalar(type, 2);
+    const name = `n${names++}`;
+    numbers.push({ name, type });
+    return [`let ${name}: ${type} = ${start[0]};`, `let ${name} = [${start[1]}];`];
+  }
+  if (chance(8) && numbers.length > 0) {
+    const { name, type } = pick(numbers);
+    return [`print(\`\${${name}}\`);`, `print(\`\${${inText(type, `${name}[0]`)}}\`);`];
+  }
+  if (owned && chance(5)) {
+    const { name } = pick(types);
+    count("fill e set de own");
+    if (chance(40)) {
+      const outer = lent;
+      lent = [...lent, `own_${name}`];
+      const given = whole(types.find((one) => one.name === name)!, 2, false);
+      lent = outer;
+      return [`own_${name}.fill(${given[0]});`, `{ const v = ${given[1]}; for (let i = 0; i < 4; i++) own_${name}[i] = copy(v); }`];
+    }
+    const from = chance(50) ? `own_${name}` : `w.a_${name}`;
+    const numbers = [below(5), below(3), 2 + below(2)].slice(0, 1 + below(3));
+    const text = numbers.map((n) => `, ${n}`).join("");
+    return [`own_${name}.set(${from}${text});`, `write(own_${name}, ${from}${text});`];
+  }
+  if (chance(6)) {
+    const found = writes();
+    if (found !== null) return found;
+  }
+  if (chance(20)) {
+    const found = changes();
+    if (found !== null) return found;
+  }
   const way = below(20);
   const type = pick(types);
   const name = type.name;
@@ -400,6 +728,29 @@ function statement(depth: number): Both {
     return [`w.m_${name} = ${value[0]};`, `w.m_${name} = ${value[1]};`];
   }
   if (depth === 0) return show(type, whole(type, 2, false));
+  if (way === 16 && chance(30)) {
+    const every = types.flatMap((one) => parts(one)).map((part) => part.type).filter((one) => typeof one !== "string").filter(isFixed);
+    if (every.length > 0) {
+      const over = pick(every);
+      const { element } = over;
+      const from = whole(over, 2, true);
+      if (typeof element === "string") {
+        count("for...of em [T; N]");
+        const inside = block(depth - 1, 1 + below(2));
+        return [`for (const x of ${from[0]}) { print(\`\${x}\`);\n${inside[0]}\n}`, `for (const x of ${from[1]}) { print(\`\${${inText(element, "x")}}\`);\n${inside[1]}\n}`];
+      }
+      if (!isFixed(element)) {
+        count("for...of em [T; N]");
+        const variable = `v${names++}`;
+        const outer = scope;
+        scope = [...scope, { name: variable, type: element, changes: false }];
+        const inside = block(depth - 1, 1 + below(2));
+        const shown = show(element, [variable, variable]);
+        scope = outer;
+        return [`for (const ${variable} of ${from[0]}) {\n${inside[0]}\n${shown[0]}\n}`, `for (const ${variable} of ${from[1]}) {\n${inside[1]}\n${shown[1]}\n}`];
+      }
+    }
+  }
   if (way === 16) {
     count("for...of que muda o vetor");
     const variable = `v${names++}`;
@@ -451,16 +802,15 @@ function statement(depth: number): Both {
 
 // O mundo tem um vetor, um objeto e um valor que pode faltar de cada tipo, e as funções que mudam tudo isso.
 function helpers(): Both {
-  const made = (type: Struct, k: string, js: boolean): string => {
-    const text = type.fields.map((one, i) => {
-      if (typeof one.type !== "string") return `${one.name}: ${made(one.type, `(${k} + ${i + 1})`, js)}`;
-      const number = `(${k} * ${2 * i + 3} + ${i}) % 100`;
-      if (one.type === "boolean") return `${one.name}: ${number} > 50`;
-      return `${one.name}: ${js ? number : `${one.type}(${number})`}`;
-    });
-    return `{ ${text.join(", ")} }`;
+  const one = (type: Type, k: string, i: number, js: boolean): string => {
+    if (typeof type !== "string") return made(type, `(${k} + ${i + 1})`, js);
+    const number = `(${k} * ${2 * i + 3} + ${i}) % 100`;
+    return type === "boolean" ? `${number} > 50` : js ? number : `${type}(${number})`;
   };
-  const shown = (type: Struct) => `\`${leaves(type).map((leaf) => `\${p.${leaf.path}}`).join(" ")}\``;
+  const made = (type: Struct | Fixed, k: string, js: boolean): string =>
+    isFixed(type) ? `[${Array.from({ length: type.size }, (_, i) => one(type.element, k, i, js)).join(", ")}]`
+      : `{ ${type.fields.map((field, i) => `${field.name}: ${one(field.type, k, i, js)}`).join(", ")} }`;
+  const shown = (type: Struct, js = false) => `\`${leaves(type).map((leaf) => `\${${js ? inText(leaf.type, `p.${leaf.path}`) : `p.${leaf.path}`}}`).join(" ")}\``;
   const each = (text: (type: Struct) => string) => types.map(text).join("");
   const steps = types.flatMap(({ name }) => [
     `w.a_${name}.push(make_${name}(k));`,
@@ -471,9 +821,59 @@ function helpers(): Both {
     `w.m_${name} = k % 2 === 0 ? null : make_${name}(k);`,
     `w.o_${name}.${leaves(types.find((one) => one.name === name)!)[0]!.path} = make_${name}(k + 5).${leaves(types.find((one) => one.name === name)!)[0]!.path};`,
   ]);
+  types2 = [...SCALARS, ...types, ...new Set(types.flatMap((one) => parts(one)).map((part) => part.type).filter((one) => typeof one !== "string" && isFixed(one)))];
+  // muda o valor inteiro, depois uma parte, e empresta o lugar outra vez
+  const pokes = types2.map((type, i): Both => {
+    const name = nameOf(type);
+    const list = leaves(type);
+    const part = typeof type === "string" ? null : pick(list);
+    const again = part === null ? null : [`poke_${SCALARS.indexOf(part.type)}(ref p.${part.path}, x);`.replace(".[", "["), `poke_${SCALARS.indexOf(part.type)}(reach(r[0][r[1]], ${JSON.stringify(part.path.match(/[A-Za-z_]\w*|\d+/g)!.map((one) => (/^\d/.test(one) ? Number(one) : one)))}), x);`];
+    const [set, setJs] = type === "boolean" ? ["p = !p === v;", "r[0][r[1]] = !old === v;"]
+      : type === "f64" ? ["p -= v; p = p / 2 + 1;", "r[0][r[1]] = (old - v) / 2 + 1;"]
+      : type === "f32" ? ["p -= v; p = p / 3 + 1;", "r[0][r[1]] = fround(fround(fround(old - v) / 3) + 1);"]
+      : typeof type === "string" ? ["p ^= v; p ^= 1;", `r[0][r[1]] = old ^ v ^ 1${type === "u32" ? " >>> 0" : ""};`.replace(/= (.*) >>> 0/, "= ($1) >>> 0")]
+      : [`const x = p${part!.path.startsWith("[") ? "" : "."}${part!.path}; p = v; ${again![0]}`, `const x = old${part!.path.startsWith("[") ? "" : "."}${part!.path}; r[0][r[1]] = copy(v); ${again![1]}`];
+    return [
+      `function poke_${i}(ref p: ${name}, v: ${name}): ${name} { const old = p; ${set} return old; }
+function kept_poke_${i}(ref p: ${name}, v: ${name}): ${name} { const f = (ref q: ${name}, k: ${name}): ${name} => poke_${i}(ref q, k); return f(ref p, v); }
+`,
+      `function poke_${i}(r, v) { const old = copy(r[0][r[1]]); ${setJs} return old; }
+`,
+    ];
+  });
+  works = [];
+  const made2: Work[] = [];
+  const works2 = Array.from({ length: 3 }, (_, i): Both => {
+    const work: Work = { name: `work_${i}`, first: pick(types), second: pick(SCALARS) };
+    scope = [{ name: "pa", type: work.first, changes: true }];
+    numbers = [{ name: "pb", type: work.second }];
+    const inside = block(1, 2 + below(4));
+    scope = [];
+    numbers = [];
+    made2.push(work);
+    works = [...made2];
+    return [
+      `function work_${i}(ref pa: ${work.first.name}, ref pb: ${work.second}, ref w: World, k: u32): void throws Refused uses io.out {
+const three: usize = same<usize>(3);
+print(\`\${show_${work.first.name}(pa)} \${pb}\`);
+${inside[0]}
+if (k === 0) { throw new Refused(); }
+}
+`,
+      `function work_${i}(ra, rb, w, k) {
+let pa = ra[0][ra[1]]; const pb = [rb[0][rb[1]]];
+try {
+print(\`\${show_${work.first.name}(pa)} \${${inText(work.second, "pb[0]")}}\`);
+${inside[1]}
+if (k === 0) { throw refused; }
+} finally { ra[0][ra[1]] = pa; rb[0][rb[1]] = pb[0]; }
+}
+`,
+    ];
+  });
   const text = `${each(declared)}
 class Refused extends Error {}
-interface World { ${each(({ name }) => `a_${name}: ${name}[]; o_${name}: ${name}; m_${name}: ${name} | null; f_${name}: (p: ${name}) => ${name}; `)}}
+interface World { ${each(({ name }) => `a_${name}: ${name}[]; o_${name}: ${name}; m_${name}: ${name} | null; f_${name}: (p: ${name}) => ${name}; c_${name}: (a: ${name}, x: f64, b: ${name}) => ${name}; `)}}
 function same<T>(x: T): T { return x; }
 function stop<T>(x: T, k: u32): T throws Refused { if (k === 0) { throw new Refused(); } return x; }
 function number(ref w: World, k: usize): f64 { change(ref w, k); return f64(k); }
@@ -486,34 +886,45 @@ function choose_${type.name}(a: ${type.name}, x: f64, b: ${type.name}): ${type.n
 function maybe_${type.name}(w: World): ${type.name} | null { return w.m_${type.name}; }
 function refuse_${type.name}(p: ${type.name}, k: u32): ${type.name} throws Refused { if (k === 0) { throw new Refused(); } return p; }
 `)}
+${pokes.map((one) => one[0]).join("")}${works2.map((one) => one[0]).join("")}
 function change(ref w: World, k: usize): void {
   switch (k % ${steps.length}) {
 ${steps.map((step, i) => `    ${i === steps.length - 1 ? "default" : `case ${i}`}: ${step} break;\n`).join("")}  }
 }
 function world(): World {
-  return { ${each((type) => `a_${type.name}: [make_${type.name}(1), make_${type.name}(2), make_${type.name}(3), make_${type.name}(4), make_${type.name}(5)], o_${type.name}: make_${type.name}(6), m_${type.name}: null, f_${type.name}: (p) => ({ ...p, ${type.fields[0]!.name}: make_${type.name}(9).${type.fields[0]!.name} }), `)}};
+  return { ${each((type) => `a_${type.name}: [make_${type.name}(1), make_${type.name}(2), make_${type.name}(3), make_${type.name}(4), make_${type.name}(5)], o_${type.name}: make_${type.name}(6), m_${type.name}: null, c_${type.name}: choose_${type.name}, f_${type.name}: (p) => ({ ...p, ${type.fields[0]!.name}: make_${type.name}(9).${type.fields[0]!.name} }), `)}};
 }
 `;
   const js = `const refused = { refused: true }; const defect = { defect: true };
-function copy(x) { if (typeof x !== "object" || x === null) return x; const made = {}; for (const name in x) made[name] = copy(x[name]); return made; }
+function copy(x) { if (typeof x !== "object" || x === null) return x; if (Array.isArray(x)) return x.map(copy); const made = {}; for (const name in x) made[name] = copy(x[name]); return made; }
+const fround = Math.fround;
+// no meio exato de dois textos, o de algarismo par, como em String(x); toPrecision daria o maior
+function tied(x, p) { const m = /^(-?[\\d.]*)5(0*)(e.*)?$/.exec(x.toPrecision(60).replace(/\\.?0+(e|$)/, "$1")); if (m === null || m[2] !== "" || !m[1].includes(".") || m[1].replace(/^-?0*\\.?0*/, "").replace(".", "").length !== p || !/[02468]\\.?$/.test(m[1])) return null; return m[1] + (m[3] ?? ""); }
+function single(x) { for (let p = 1; p < 10; p++) { const y = Number(tied(x, p) ?? x.toPrecision(p)); if (fround(y) === x) return String(y); } return String(x); }
 function element(a, i) { if (i >= a.length) throw defect; return a[i]; }
 function same(x) { return x; }
+function filled(n, x) { return Array.from({ length: n }, () => copy(x)); }
+function at(r, s) { let x = r; for (const k of s) { if (typeof k === "number" && k >= x.length) throw defect; x = x[k]; } return x; }
+function put(r, s, v) { const x = at(r, s.slice(0, -1)); const k = s.at(-1); at(x, [k]); x[k] = v; }
+function reach(r, s) { at(r, s); return [at(r, s.slice(0, -1)), s.at(-1)]; }
+function write(a, b, at = 0, start = 0, end = b.length) { if (end > b.length || start > end || at > a.length || end - start > a.length - at) throw defect; const from = b.slice(start, end).map(copy); from.forEach((x, i) => (a[at + i] = x)); }
 function stop(x, k) { if (k === 0) throw refused; return x; }
 function number(w, k) { change(w, k); return k; }
 function position(w, k) { change(w, k); return k % 4; }
 ${each((type) => `function make_${type.name}(k) { return ${made(type, "k", true)}; }
-function show_${type.name}(p) { return ${shown(type)}; }
+function show_${type.name}(p) { return ${shown(type, true)}; }
 function later_${type.name}(p, w, k) { change(w, k); return p; }
 function before_${type.name}(w, k) { const p = copy(element(w.a_${type.name}, k % 4)); change(w, k); return p; }
 function choose_${type.name}(a, x, b) { return x < 50 ? a : b; }
 function refuse_${type.name}(p, k) { if (k === 0) throw refused; return p; }
 `)}
+${pokes.map((one) => one[1]).join("")}${works2.map((one) => one[1]).join("")}
 function change(w, k) {
   switch (k % ${steps.length}) {
 ${steps.map((step, i) => `    case ${i}: ${step.replace(/(\w+\.a_\w+)\[(k % \S+\.length)\] = (.*);/, "if ($1.length === 0) throw defect; $1[$2] = $3;")} break;\n`).join("")}  }
 }
 function world() {
-  return { ${each((type) => `a_${type.name}: [make_${type.name}(1), make_${type.name}(2), make_${type.name}(3), make_${type.name}(4), make_${type.name}(5)], o_${type.name}: make_${type.name}(6), m_${type.name}: null, f_${type.name}: (p) => ({ ...p, ${type.fields[0]!.name}: make_${type.name}(9).${type.fields[0]!.name} }), `)}};
+  return { ${each((type) => `a_${type.name}: [make_${type.name}(1), make_${type.name}(2), make_${type.name}(3), make_${type.name}(4), make_${type.name}(5)], o_${type.name}: make_${type.name}(6), m_${type.name}: null, c_${type.name}: choose_${type.name}, f_${type.name}: (p) => ({ ...p, ${type.fields[0]!.name}: make_${type.name}(9).${type.fields[0]!.name} }), `)}};
 }
 `;
   return [text, js];
@@ -521,9 +932,13 @@ function world() {
 
 function program(): Both {
   scope = [];
+  numbers = [];
+  owned = true;
   names = 0;
   const body = block(2, 6 + below(14));
+  owned = false;
   const last = join2(types.flatMap((type) => [
+    [`for (let i: usize = 0; i < own_${type.name}.length; i++) { print(show_${type.name}(own_${type.name}[i])); }`, `for (const x of own_${type.name}) print(show_${type.name}(x));`],
     [`print(w.a_${type.name}.map((x) => show_${type.name}(x)).join(","));`, `print(w.a_${type.name}.map((x) => show_${type.name}(x)).join(","));`],
     [`print(show_${type.name}(w.o_${type.name}));`, `print(show_${type.name}(w.o_${type.name}));`],
   ]), "\n");
@@ -537,12 +952,21 @@ function batch(first: number, size: number): Batch {
   types = structs(2 + below(3), pick([2, 4, 4, 9]));
   const [shared, sharedJs] = helpers();
   const programs = Array.from({ length: size }, program);
-  const text = `${shared}${programs.map((one, i) => `function p${i}(): void uses io.out {\nconst w = world();\n${one[0]}\n}\n`).join("")}export function main(): void uses io.out, os.args {
+  const text = `${shared}${programs.map((one, i) => `function p${i}(): void uses io.out {
+  try {
+${types.map(({ name }) => `    const own_${name}: own ${name}[] = try alloc<${name}>(4);
+    for (let i: usize = 0; i < 4; i++) { own_${name}[i] = make_${name}(i + 10); }
+`).join("")}    q${i}(${types.map(({ name }) => `ref own_${name}`).join(", ")});
+    print("done");
+  } catch (e) { switch (e.kind) { case "OutOfMemory": break; } }
+}
+function q${i}(${types.map(({ name }) => `own_${name}: ref ${name}[]`).join(", ")}): void uses io.out {
+const w = world();\nconst three: usize = w.a_${types[0]!.name}.length - 2;\n${one[0]}\n}\n`).join("")}export function main(): void uses io.out, os.args {
   switch (args()[0]) {
 ${programs.map((_, i) => `    case "${i}": p${i}(); break;\n`).join("")}    default: break;\n  }
 }
 `;
-  const run = new Function("print", `${sharedJs}return { defect, run: [${programs.map((one) => `() => {\nconst w = world();\n${one[1]}\n}`).join(",\n")}] };`);
+  const run = new Function("print", `${sharedJs}return { defect, run: [${programs.map((one) => `() => {\nconst w = world();\n${types.map(({ name }) => `const own_${name} = [10, 11, 12, 13].map(make_${name});\n`).join("")}${one[1]}\nprint("done");\n}`).join(",\n")}] };`);
   let lines: string[] = [];
   const { defect, run: list } = run((line: string) => void lines.push(line)) as { defect: object; run: (() => void)[] };
   const expected = list.map((one) => {
@@ -611,7 +1035,85 @@ async function programs(): Promise<void> {
   console.log(`${total} programas a partir da semente ${options.seed}: ${failures} falhas; ${JSON.stringify(seen)}`);
 }
 
+// ---------------------------------------------------------------- fill e set
+// Vetores own, de tamanho fixo e gerenciados, de todos os tipos de número, com todos os tamanhos pequenos, contra
+// vetores de JavaScript. A origem e o destino são muitas vezes o mesmo vetor.
+function movements(): void {
+  const total = Number(options.moves);
+  let made = 0;
+  for (let first = 0; first < total && failures < 5; first += EACH) {
+    state = Math.imul(Number(options.seed) + first, 0x27d4eb2d);
+    const wanted: string[] = [];
+    const tests = Array.from({ length: Math.min(EACH, total - first) }, (_, i) => {
+      const type = pick(SCALARS);
+      const sizes = [below(pick([4, 40, 5000])), below(pick([20, 300])), 1 + below(pick([4, 100])), below(60)];
+      const at = (k: number) => (type === "boolean" ? k % 2 === 0 : k % 100);
+      const lists = sizes.map((size, one) => Array.from({ length: size }, (_, k) => at(k * (one + 3) + one)));
+      const cast = type === "boolean" ? "k % 2 === 0" : `${type}(k % 100)`;
+      const lines: string[] = [];
+      const shown: string[] = [];
+      for (let k = 0; k < 12; k++) {
+        const to = below(3);
+        const from = chance(50) ? to : below(4);
+        const a = lists[to]!;
+        const b = lists[from]!;
+        if (chance(25)) {
+          const x = below(100);
+          a.fill(at(x));
+          lines.push(`a${to}.fill(${at(x)});`);
+        } else {
+          const start = below(b.length + 1);
+          const end = start + below(Math.min(b.length - start, a.length) + 1);
+          const place = below(a.length - (end - start) + 1);
+          const part = b.slice(start, end);
+          part.forEach((x, j) => (a[place + j] = x));
+          lines.push(`a${to}.set(a${from}, ${place}, ${start}${end === b.length && chance(50) ? "" : `, ${end}`});`);
+        }
+        let sum = 7;
+        a.forEach((x, j) => (sum = (sum * 31 + (x === true ? 1 : x === false ? 0 : Number(x)) + j) % 1000003));
+        shown.push(`${sum}`);
+        lines.push(`sum = 7; for (let j: usize = 0; j < a${to}.length; j++) { sum = (sum * 31 + ${type === "boolean" ? `(a${to}[j] ? 1 : 0)` : `u64(a${to}[j])`} + u64(j)) % 1000003; } line += \`\${sum} \`;`);
+        made++;
+      }
+      wanted.push(shown.join(" "));
+      const fill = (name: string, one: number) => `for (let j: usize = 0; j < ${name}.length; j++) { const k: usize = j * ${one + 3} + ${one}; ${name}[j] = ${cast}; }`;
+      return `function m${i}(): void uses io.out {
+  const guard: u64 = ${below(1000)};
+  try {
+    const a0: own ${type}[] = try alloc<${type}>(${sizes[0]});
+    const a1: own ${type}[] = try alloc<${type}>(${sizes[1]});
+    let a2: [${type}; ${sizes[2]}] = new Array<${type}>(${sizes[2]}).fill(${type === "boolean" ? "false" : "0"});
+    const a3: ${type}[] = new Array<${type}>(${sizes[3]}).fill(${type === "boolean" ? "false" : "0"});
+    let line = "";
+    let sum: u64 = guard;
+    ${[0, 1, 2, 3].map((one) => fill(`a${one}`, one)).join("\n    ")}
+    ${lines.join("\n    ")}
+    print(line.trim());
+    if (guard > 1000) { print("lost"); }
+    free(a0);
+    free(a1);
+  } catch (e) { switch (e.kind) { case "OutOfMemory": print("memory"); break; } }
+}
+`;
+    });
+    const source = join(folder, "moves.ty");
+    const output = join(folder, `moves${exe}`);
+    const text = `${tests.join("")}export function main(): void uses io.out {\n${tests.map((_, i) => `  m${i}();\n`).join("")}}\n`;
+    writeFileSync(source, text);
+    const build = launch(compiler, ["build", source, "-o", output]);
+    if (build.status !== 0) {
+      failed(`${build.stderr || build.stdout}`.slice(0, 500), text);
+      continue;
+    }
+    const ours = launch(output, []).stdout.replaceAll("\r", "").trimEnd().split("\n");
+    const wrong = wanted.findIndex((line, i) => line !== ours[i]);
+    if (wrong >= 0) failed(`semente ${options.seed}, fill e set, m${wrong}\n  Types:      ${ours[wrong]}\n  referência: ${wanted[wrong]}`, text);
+  }
+  console.log(`fill e set: ${made} chamadas iguais às de JavaScript`);
+}
+
 layouts();
+movements();
 await programs();
 if (failures === 0) rmSync(folder, { recursive: true, force: true });
 process.exit(failures === 0 ? 0 : 1);

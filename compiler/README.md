@@ -59,7 +59,9 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `compound.ty` | Tipos com partes: vetores, interfaces e `T \| null` |
 | `flow.ty` | Posse de memória, empréstimos, caminhos sem `return`, `try` e `catch` |
 | `encode.ty`, `generate.ty`, `managed.ty`, `raw.ty` | Geração das instruções; `managed.ty` cuida de texto, objetos e vetores |
-| `struct.ty`, `copies.ty`, `whole.ty` | `struct`: tamanho e lugar dos campos, quem mudaria uma cópia sem querer, e as instruções para os valores que ocupam mais que um registrador |
+| `struct.ty`, `copies.ty`, `whole.ty` | `struct` e `[T; N]`: tamanho e lugar dos campos, quem mudaria uma cópia sem querer, e as instruções para os valores que ocupam mais que um registrador |
+| `answer.ty` | A função que recebe um lugar com `ref` só para responder |
+| `write.ty` | `fill` e `set` de `own T[]`, `ref T[]` e `[T; N]` |
 | `image.ty` | Formatos ELF e PE |
 | `format.ty` | `types format` e `types pack`: o único estilo |
 | `guide.ty` | `types guide`: `guide.md` e o que cada módulo de `std` exporta, tirado do próprio texto dele |
@@ -103,6 +105,10 @@ O valor de um `struct` fica no quadro da função, dentro do vetor ou dentro do 
 - Quem chama diz, em `r11`, onde quer o resultado, e nunca é um lugar que alguém possa ler antes do fim da função.
 - Um valor novo é feito direto no lugar dele só se nada nele pode lançar, chamar ou ler o antigo (`isSafe`). Se não, é feito à parte e copiado.
 - `for...of` usa o próprio elemento, sem cópia, quando nada no laço pode mudar ou mover um elemento (`isQuiet`, em `plain.ty`).
+
+Um parâmetro `ref` de número, `boolean`, `struct` ou `[T; N]` recebe o endereço do lugar. Uma variável de número que está em um registrador vai para o quadro antes da chamada e volta depois dela (`lendPlace` e `takeBack`, em `whole.ty`). Dentro da função, um `ref x: u32` é tratado como `x[0]` de um `[u32; 1]`.
+
+`f32` usa os registradores de `f64`, com as instruções de 32 bits. O que está acima desses bits, no registrador e na variável, não tem sentido e ninguém lê. `f32 | null` tem os 32 bits do número em 64, e `null` tem todos os 64 ligados.
 
 O comando `run` gera os mesmos bytes que `build` gravaria e os executa como outro processo, que herda a entrada, as saídas e o ambiente. O programa inteiro é gerado a cada vez.
 
@@ -184,7 +190,8 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1 a Types-4, em `programs-1.txt` a `programs-4.txt`, rodam também com uma coleta em cada alocação |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
 | `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos, `null`, uniões, funções como valores, genéricos, `Map`, `Set`, constantes globais com vetores e erros com campos: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
-| `structs.ts` | `struct`: o lugar de cada campo de tipos sorteados contra o clang, e programas sorteados que copiam, passam e devolvem valores enquanto os vetores e objetos de onde eles vieram mudam, contra os mesmos programas em JavaScript com cada cópia feita à mão |
+| `structs.ts` | `struct`, `[T; N]`, `ref`, `fill`, `set` e vetores `own` deles: o lugar de cada campo de tipos sorteados contra o clang, e programas sorteados que copiam, passam e devolvem valores enquanto os vetores e objetos de onde eles vieram mudam, contra os mesmos programas em JavaScript com cada cópia feita à mão |
+| `floats.ts` | `f32` contra o `float` do clang: operações, comparações, conversões, escrita e leitura como texto, em um milhão de valores sorteados pelos bits e perto dos limites |
 | `methods.ts` | Cada método que a linguagem oferece, sozinho em um programa, com `.` e com `?.`, também em um valor `null` |
 | `compatible.ts` | Refaz a 0.1.0, a 0.2.1, a 0.3.0, a 0.3.1 e a 0.4.0 e confere que tudo o que cada uma aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md) e [`types-3.md`](../docs/types-3.md#16-compatibility). Antes, `convert.ts` passa cada programa às formas da 0.3.0, com as correções do próprio compilador. As recusas permitidas estão no arquivo, uma a uma |
 | `wrap.ts` | `wrap<T>` com contas dentro, sorteadas e comparadas com uma conta à parte, de inteiros sem limite. O que continua conferido dentro dele para com o defeito certo |

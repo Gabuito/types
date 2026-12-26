@@ -1,12 +1,12 @@
-import { marksPlace, placedWord } from "./lexer.ty";
-import { tellLoop } from "./leaving.ty";
 import {
   isFunctional,
   isLent,
   isLinear,
   isLiterals,
   isManaged,
+  isNullable,
   isParameter,
+  isStored,
   limitOf,
   newType,
   typeRecord,
@@ -66,7 +66,6 @@ import {
   KW_LET,
   KW_NEW,
   KW_NULL,
-  KW_OWN,
   KW_RAW,
   KW_REF,
   KW_RETURN,
@@ -217,6 +216,8 @@ import {
   W_X64,
 } from "./defs.ty";
 import { isReadOnly } from "./facts.ty";
+import { tellLoop } from "./leaving.ty";
+import { marksPlace, placedWord } from "./lexer.ty";
 import {
   LIMIT_DEPTH,
   LIMIT_ERRORS,
@@ -245,7 +246,6 @@ import {
   parseImports,
   parseLink,
   plain,
-  refuseComing,
   rejectImported,
   startsImport,
   startsLink,
@@ -254,12 +254,12 @@ import {
   yieldsName,
 } from "./modules.ty";
 import {
-  undeclared,
   breakDeclaration,
   dismiss,
   isPastBreak,
   keepRejection,
   skipDeclaration,
+  undeclared,
 } from "./recover.ty";
 import {
   mendBrace,
@@ -291,6 +291,7 @@ import {
   countTypes,
   expectClose,
   opensParameters,
+  parseElement,
   parseInterface,
   parseMembers,
   parseScalar,
@@ -584,7 +585,6 @@ function declarable(ref m: Compiler, ofType: boolean): u64 throws Rejected | Lim
     try syntaxError(ref m, "a name");
   }
   let name: u64 = m.tokens[m.token].value;
-  try refuseComing(ref m, name, m.tokens[m.token].at);
   if (ofType) {
     try refusePlaced(ref m);
   }
@@ -1069,14 +1069,26 @@ export function parseParameter(
           base,
         );
       }
+      if (isNullable(type) && isStored(base)) {
+        m.token = mark;
+        try rejectToken(
+          ref m,
+          302,
+          "%1k before the name lends the place of a %2t, which here may have `null`: return the new value",
+          base,
+        );
+      }
       if (
-        !isManaged(type) || isLiterals(m, withoutNull(type)) || isFunctional(m, withoutNull(type))
+        !isStored(type)
+        && (
+          !isManaged(type) || isLiterals(m, withoutNull(type)) || isFunctional(m, withoutNull(type))
+        )
       ) {
         m.token = mark;
         try rejectToken(
           ref m,
           302,
-          "%1k before the name is only for objects and for arrays that grow, such as `u32[]`",
+          "%1k before the name is only for what a function can change: objects, arrays, numbers, `boolean` and `struct`",
           0,
         );
       }
@@ -2555,10 +2567,11 @@ function parseLiteral(ref m: Compiler): Node throws Rejected | Limit {
   if (kind === K_INT) {
     node.kind = E_INT;
     node.flag = m.tokens[token].flag * 2 + (negative ? 1 : 0);
-    node.extra = m.tokens[token].f64 | sign;
+    node.extra = m.tokens[token].f64 | sign; // checkNumber looks at value when it does not fit
   } else if (kind === K_FLOAT) {
     node.kind = E_FLOAT;
-    node.value = m.tokens[token].value | sign;
+    node.value = m.tokens[token].f64 | sign;
+    node.extra = m.tokens[token].value | sign >> 32;
   } else if (kind === K_STRING) {
     node.kind = E_STRING;
     node.extra = m.tokens[token].f64;
@@ -2587,7 +2600,7 @@ function parseCall(ref m: Compiler): Node throws Rejected | Limit {
   advance(ref m);
   if (takesScalar(m, name)) {
     try expect(ref m, P_LT);
-    const type: u64 = try parseScalar(ref m);
+    const type: u64 = name === W_ALLOC ? try parseElement(ref m) : try parseScalar(ref m);
     call.note = type;
     skipLast(ref m, P_GT);
     try expect(ref m, P_GT);

@@ -102,14 +102,40 @@ function #textFloat(x: f64): string {
   if (bits << 1 === 0) {
     return "0";
   }
-  const c = biased === 0 ? fraction : fraction | #FRACTION + 1; // x = c * 2^q
-  const q: i64 = biased === 0 ? -1074 : biased - 1075;
+  return #shortest(
+    x < 0.0,
+    biased === 0 ? fraction : fraction | #FRACTION + 1,
+    biased === 0 ? -1074 : biased - 1075,
+    fraction === 0 && biased > 1,
+  );
+}
+
+// The same for f32.
+function #textSingle(x: f32): string {
+  const bits = u64(bitsOf(x));
+  const fraction = bits & 0x7fffff;
+  const biased = i64(bits >> 23 & 0xff);
+  if (biased === 0xff) {
+    return fraction !== 0 ? "NaN" : x > 0 ? "Infinity" : "-Infinity";
+  }
+  if (bits << 33 === 0) {
+    return "0";
+  }
+  return #shortest(
+    x < 0,
+    biased === 0 ? fraction : fraction | 0x800000,
+    biased === 0 ? -149 : biased - 150,
+    fraction === 0 && biased > 1,
+  );
+}
+
+// The text of c * 2^q, which is not zero. The gap below it can be half the one above: closer.
+function #shortest(negative: boolean, c: u64, q: i64, closer: boolean): string {
   let digits: u64 = 0;
   let exponent: i64 = 0;
   if (q <= 0 && q > -53 && (c & (1 << u64(-q)) - 1) === 0) { // a whole number
     digits = c >> u64(-q);
   } else {
-    const closer = fraction === 0 && biased > 1; // the gap below is half the one above
     const k = q * 1262611 - (closer ? 524031 : 0) >> 22;
     const shift = u64(q + (-k * 1741647 >> 19) + 1);
     const high = #power(u64(292 - k) * 2);
@@ -138,7 +164,7 @@ function #textFloat(x: f64): string {
     digits = digits / 10;
     exponent++;
   }
-  return #notation(x < 0.0, #textUnsigned(digits), exponent);
+  return #notation(negative, #textUnsigned(digits), exponent);
 }
 
 // The high half of the product of two numbers of 128 and 64 bits, with the lowest bit set if
@@ -228,6 +254,22 @@ function #toFixed(x: f64, count: usize): string {
 const #NOWHERE_WORD: u64 = 0xffffffffffffffff;
 
 function #parseF64(s: string): f64 | null {
+  const bits = #parseReal(s, false);
+  return bits === null ? null : #fromBits(bits);
+}
+
+function #parseSingle(s: string): f32 | null {
+  const bits = #parseReal(s, true);
+  if (bits === null) {
+    return null;
+  }
+  const value = f32(#fromBits(bits));
+  return value - value === 0 ? value : null;
+}
+
+// The bits of the f64 nearest to the number in s, or null if it is not one or is too large. To be
+// rounded again to f32, it cannot be half way between two of them unless the number is.
+function #parseReal(s: string, single: boolean): u64 | null {
   let i: usize = 0;
   const negative = s.length > 0 && s[0] === "-";
   if (negative) {
@@ -304,8 +346,31 @@ function #parseF64(s: string): f64 | null {
     if (bits >= 0x7ff0000000000000) {
       return null;
     }
+    if (single && #isHalf(bits)) {
+      const order = #compareWith(#decimalOf(s, end, exponent), #mantissaOf(bits), #exponentOf(bits));
+      bits = order > 0 ? bits + 1 : order < 0 ? bits - 1 : bits;
+    }
   }
-  return #fromBits(negative ? bits | 1 << 63 : bits);
+  return negative ? bits | 1 << 63 : bits;
+}
+
+// A positive f64 is in the middle of two f32.
+function #isHalf(bits: u64): boolean {
+  const biased = bits >> 52;
+  if (biased < 873) { // less than half of the smallest one
+    return false;
+  }
+  const dropped = biased >= 897 ? 29 : 926 - biased; // more in those that are subnormal as f32
+  return #mantissaOf(bits) << 64 - dropped === 1 << 63;
+}
+
+// A positive f64 is the first times 2 to the second.
+function #mantissaOf(bits: u64): u64 {
+  return bits >> 52 === 0 ? bits : bits & #FRACTION | #FRACTION + 1;
+}
+
+function #exponentOf(bits: u64): i64 {
+  return bits >> 52 === 0 ? -1074 : i64(bits >> 52) - 1075;
 }
 
 // The bits of the f64 nearest to value * 10^exponent, or null when that is not certain. The
@@ -373,25 +438,15 @@ function #nearest(value: u64, exponent: i64): u64 | null {
   return bits >> 52 >= 2047 ? null : bits;
 }
 
-// The same with all the digits of s, whose first 19 are in value: starts close to the result and
-// compares the number with what is half way to the next ones.
-function #exact(s: string, end: usize, value: u64, exponent: i64): u64 {
-  let guess = f64(value);
-  let left = exponent;
-  while (left > 0) {
-    guess *= 10.0;
-    left--;
-  }
-  while (left < 0) {
-    const step: i64 = left < -22 ? 22 : -left;
-    let power: f64 = 1.0;
-    for (let i: i64 = 0; i < step; i++) {
-      power *= 10.0;
-    }
-    guess = guess / power;
-    left += step;
-  }
-  // the number is digits * 10^scale; after 800 digits, only that there are others matters
+// digits * 10^scale, where scale is not positive
+interface #Decimal {
+  digits: u64[];
+  scale: i64;
+}
+
+// The number in s, whose first 19 digits are followed by 10^exponent.
+function #decimalOf(s: string, end: usize, exponent: i64): #Decimal {
+  // after 800 digits, only that there are others matters
   let digits = #bigNumber(0);
   let count: u64 = 0;
   let scale = exponent;
@@ -414,12 +469,34 @@ function #exact(s: string, end: usize, value: u64, exponent: i64): u64 {
     #bigScale(ref digits, usize(scale));
     scale = 0;
   }
+  return { digits: digits, scale: scale };
+}
+
+// The same with all the digits of s, whose first 19 are in value: starts close to the result and
+// compares the number with what is half way to the next ones.
+function #exact(s: string, end: usize, value: u64, exponent: i64): u64 {
+  let guess = f64(value);
+  let left = exponent;
+  while (left > 0) {
+    guess *= 10.0;
+    left--;
+  }
+  while (left < 0) {
+    const step: i64 = left < -22 ? 22 : -left;
+    let power: f64 = 1.0;
+    for (let i: i64 = 0; i < step; i++) {
+      power *= 10.0;
+    }
+    guess = guess / power;
+    left += step;
+  }
+  const number = #decimalOf(s, end, exponent);
   let bits = bitsOf(guess);
   if (bits >= 0x7ff0000000000000) {
     bits = 0x7fefffffffffffff;
   }
   while (true) {
-    const above = #compareHalf(digits, scale, bits);
+    const above = #compareHalf(number, bits);
     if (above > 0 || (above === 0 && (bits & 1) === 1)) {
       bits++;
       if (bits >= 0x7ff0000000000000) {
@@ -430,7 +507,7 @@ function #exact(s: string, end: usize, value: u64, exponent: i64): u64 {
     if (bits === 0) {
       return bits;
     }
-    const below = #compareHalf(digits, scale, bits - 1);
+    const below = #compareHalf(number, bits - 1);
     if (below > 0 || (below === 0 && (bits & 1) === 0)) {
       return bits;
     }
@@ -438,15 +515,16 @@ function #exact(s: string, end: usize, value: u64, exponent: i64): u64 {
   }
 }
 
-// Compares digits * 10^scale, where scale is not positive, with the middle point between the
-// number with these bits and the next: 1, 0 or -1.
-function #compareHalf(digits: readonly u64[], scale: i64, bits: u64): i64 {
-  const biased = i64(bits >> 52);
-  const c = biased === 0 ? bits : bits & #FRACTION | #FRACTION + 1;
-  const q: i64 = (biased === 0 ? -1074 : biased - 1075) - 1;
-  let half = #bigNumber(c * 2 + 1);
-  #bigScale(ref half, usize(-scale));
-  let big = [...digits];
+// Compares the number with the middle point between the f64 with these bits and the next.
+function #compareHalf(number: #Decimal, bits: u64): i64 {
+  return #compareWith(number, #mantissaOf(bits) * 2 + 1, #exponentOf(bits) - 1);
+}
+
+// Compares the number with c * 2^q: 1, 0 or -1.
+function #compareWith(number: #Decimal, c: u64, q: i64): i64 {
+  let half = #bigNumber(c);
+  #bigScale(ref half, usize(-number.scale));
+  let big = [...number.digits];
   if (q > 0) {
     half = #bigShift(half, u64(q));
   } else {

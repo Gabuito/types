@@ -1,0 +1,305 @@
+import { isStored, isWhole } from "./compound.ty";
+import {
+  E_BOOLEAN,
+  E_CHECKED,
+  E_FIELD,
+  E_INDEX,
+  E_LAMBDA,
+  E_NAME,
+  E_NARROW,
+  E_STRING,
+  E_TABLE,
+  E_TRY,
+  FUNCTION_LITERAL,
+  NONE,
+  S_ASSIGN,
+  S_BLOCK,
+  S_BREAK,
+  S_CONTINUE,
+  S_DECLARE,
+  S_EACH,
+  S_EXPRESSION,
+  S_GROUP,
+  S_IF,
+  S_LOOP,
+  S_RETURN,
+  S_SWITCH,
+  S_THROW,
+  S_TRY,
+} from "./defs.ty";
+import { describe } from "./memory.ty";
+import { isBroken, keepRejection } from "./recover.ty";
+import { Compiler, Func, Node, Symbol, symbolOf } from "./shapes.ty";
+
+// ================================================================ parameters that only answer
+// `ref x: T`, where T is copied by `=`, is for what already has a value. If every path to the end of
+// a function assigns the whole of it before reading any part, the function should return it.
+
+// What is known where paths meet.
+interface Meet {
+  any: boolean; // some path comes here
+  blank: boolean; // and on some of them, nothing was assigned yet
+}
+
+interface Walk {
+  readonly symbol: Symbol;
+  reached: boolean;
+  blank: boolean; // some path that comes here did not assign the whole of it
+  isUsed: boolean; // some path reads it, or ends, without having assigned it
+  ends: boolean; // some path comes to the end
+  breaks: Meet | null;
+  continues: Meet | null;
+  thrown: Meet | null; // the paths to the `catch` around
+}
+
+export function checkAnswers(ref m: Compiler, f: Func): void {
+  if (f.kind === FUNCTION_LITERAL) { // its type can come from outside
+    return;
+  }
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    const type: u64 = parameter.type;
+    if (!parameter.marked || !isStored(type) || isBroken(m, type)) {
+      continue;
+    }
+    const w: Walk = {
+      symbol: parameter,
+      reached: true,
+      blank: true,
+      isUsed: false,
+      ends: false,
+      breaks: null,
+      continues: null,
+      thrown: null,
+    };
+    const body = f.body!;
+    walk(ref w, body);
+    finish(ref w);
+    if (w.ends && !w.isUsed) {
+      describe(
+        ref m,
+        302,
+        parameter.at,
+        "every path assigns %1n before reading it, so it is only an answer: return the value, or a `struct` with all of them",
+        parameter.name,
+        0,
+        0,
+      );
+      keepRejection(ref m);
+    }
+  }
+}
+
+function finish(ref w: Walk): void {
+  w.ends = w.ends || w.reached;
+  w.isUsed = w.isUsed || (w.reached && w.blank);
+  w.reached = false;
+}
+
+function noPath(): Meet {
+  return { any: false, blank: false };
+}
+
+function meet(w: Walk, ref place: Meet): void {
+  if (w.reached) {
+    place.any = true;
+    place.blank = place.blank || w.blank;
+  }
+}
+
+function go(ref w: Walk, place: Meet): void {
+  w.reached = place.any;
+  w.blank = place.blank;
+}
+
+// This expression reads some part of it, or can throw.
+function look(ref w: Walk, n: Node | null): void {
+  if (n === null || !w.reached) {
+    return;
+  }
+  w.isUsed = w.isUsed || (w.blank && mentions(n, w.symbol));
+  const thrown = w.thrown;
+  if (thrown !== null && fails(n)) {
+    meet(w, ref thrown);
+  }
+}
+
+function mentions(n: Node, symbol: Symbol): boolean {
+  const kind: u64 = n.kind;
+  if (kind === E_NAME) {
+    return symbolOf(n) === symbol;
+  }
+  return kind > E_STRING
+    && kind !== E_LAMBDA
+    && kind !== E_TABLE
+    && (mentioned(n.first, symbol) || mentioned(n.second, symbol) || mentioned(n.third, symbol));
+}
+
+function mentioned(first: Node | null, symbol: Symbol): boolean {
+  for (let part: Node | null = first; part !== null; part = part.next) {
+    if (mentions(part, symbol)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function fails(n: Node): boolean {
+  const kind: u64 = n.kind;
+  return kind === E_TRY
+    || kind === E_CHECKED
+    || (
+      kind > E_STRING
+      && kind !== E_NAME
+      && kind !== E_LAMBDA
+      && kind !== E_TABLE
+      && (failsSome(n.first) || failsSome(n.second) || failsSome(n.third))
+    );
+}
+
+function failsSome(first: Node | null): boolean {
+  for (let part: Node | null = first; part !== null; part = part.next) {
+    if (fails(part)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function assign(ref w: Walk, n: Node): void {
+  const place = n.first!;
+  let root = place;
+  while (root.kind === E_FIELD || root.kind === E_INDEX || root.kind === E_NARROW) {
+    root = root.first!;
+  }
+  if (root.kind !== E_NAME || symbolOf(root) !== w.symbol || n.op !== NONE) {
+    look(ref w, place);
+    look(ref w, n.second);
+    return;
+  }
+  for (let part = place; part !== root; part = part.first!) { // to assign a part reads nothing of it
+    if (part.kind === E_INDEX) {
+      look(ref w, part.second);
+    }
+  }
+  look(ref w, n.second);
+  // a scalar is written as x[0]
+  if (place === root || (place.first === root && !isWhole(w.symbol.type))) {
+    w.blank = false;
+  }
+}
+
+function walkList(ref w: Walk, first: Node | null): void {
+  for (let statement: Node | null = first; statement !== null; statement = statement.next) {
+    walk(ref w, statement);
+  }
+}
+
+function walk(ref w: Walk, n: Node | null): void {
+  if (n === null) {
+    return;
+  }
+  const kind: u64 = n.kind;
+  if (kind === S_ASSIGN) {
+    assign(ref w, n);
+  } else if (kind === S_EXPRESSION || kind === S_DECLARE) {
+    look(ref w, n.first);
+  } else if (kind === S_BLOCK || kind === S_GROUP) {
+    walkList(ref w, n.first);
+  } else if (kind === S_IF) {
+    look(ref w, n.first);
+    const start = noPath();
+    meet(w, ref start);
+    const end = noPath();
+    walk(ref w, n.second);
+    meet(w, ref end);
+    go(ref w, start);
+    walk(ref w, n.third);
+    meet(w, ref end);
+    go(ref w, end);
+  } else if (kind === S_LOOP || kind === S_EACH) {
+    walkLoop(ref w, n);
+  } else if (kind === S_SWITCH) {
+    look(ref w, n.first);
+    const start = noPath();
+    meet(w, ref start);
+    const end = noPath();
+    walkCases(ref w, n, start, ref end);
+    go(ref w, start);
+    if (n.third !== null) { // else the cases are all there are
+      walk(ref w, n.third);
+      meet(w, ref end);
+    }
+    go(ref w, end);
+  } else if (kind === S_TRY) {
+    const around = w.thrown;
+    const thrown = noPath();
+    const end = noPath();
+    w.thrown = thrown;
+    walk(ref w, n.first);
+    w.thrown = around;
+    meet(w, ref end);
+    walkCases(ref w, n, thrown, ref end);
+    go(ref w, end);
+  } else if (kind === S_BREAK) {
+    const target = w.breaks!;
+    meet(w, ref target);
+    w.reached = false;
+  } else if (kind === S_CONTINUE) {
+    const target = w.continues!;
+    meet(w, ref target);
+    w.reached = false;
+  } else if (kind === S_RETURN) {
+    look(ref w, n.first);
+    finish(ref w);
+  } else if (kind === S_THROW) {
+    look(ref w, n.first);
+    const target = w.thrown;
+    if (target !== null) {
+      meet(w, ref target);
+    }
+    w.reached = false;
+  } else {
+    w.isUsed = true; // something with an error
+  }
+}
+
+function walkCases(ref w: Walk, n: Node, start: Meet, ref end: Meet): void {
+  const outer = w.breaks;
+  w.breaks = end;
+  for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
+    go(ref w, start);
+    walk(ref w, clause.second);
+    meet(w, ref end);
+  }
+  w.breaks = outer;
+}
+
+// The state only goes from blank to assigned, so a second round finds nothing new.
+function walkLoop(ref w: Walk, n: Node): void {
+  const outer = w.breaks;
+  const around = w.continues;
+  const exits = noPath();
+  const rounds = noPath();
+  if (n.kind === S_EACH) {
+    look(ref w, n.first);
+    meet(w, ref exits);
+  } else {
+    walk(ref w, n.first);
+    const condition = n.second;
+    look(ref w, condition);
+    if (condition !== null && (condition.kind !== E_BOOLEAN || condition.value === 0)) {
+      meet(w, ref exits);
+    }
+  }
+  w.breaks = exits;
+  w.continues = rounds;
+  walk(ref w, n.body);
+  meet(w, ref rounds);
+  if (n.kind === S_LOOP) {
+    go(ref w, rounds);
+    walk(ref w, n.third);
+  }
+  w.breaks = outer;
+  w.continues = around;
+  go(ref w, exits);
+}

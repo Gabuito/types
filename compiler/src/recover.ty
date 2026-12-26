@@ -54,6 +54,7 @@ import {
   S_THROW,
   TR_ARRAY,
   TR_COLLECTION,
+  TR_FIXED,
   TR_FUNCTIONAL,
   TR_INTERFACE,
   TY_BOOLEAN,
@@ -474,6 +475,9 @@ export function isBroken(m: Compiler, type: u64): boolean {
   const record = typeRecord(m, type);
   if (record.broken) {
     return true;
+  }
+  if (record.kind === TR_FIXED) {
+    return isBroken(m, record.element);
   }
   if (record.kind === TR_ARRAY || record.kind === TR_COLLECTION) {
     return isBroken(m, record.element) || (record.values !== 0 && isBroken(m, record.values));

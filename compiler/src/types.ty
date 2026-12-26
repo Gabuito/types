@@ -1,9 +1,11 @@
+import { mention } from "./check.ty";
 import {
   arrayType,
   caseNamed,
   collectionOf,
   collectionType,
   fieldNamed,
+  fixedType,
   functionType,
   hasRecord,
   instanceOf,
@@ -14,6 +16,7 @@ import {
   isManaged,
   isNullable,
   isParameter,
+  isStruct,
   newType,
   typeRecord,
   withNull,
@@ -24,6 +27,7 @@ import {
   KEYWORD,
   KW_ANY,
   KW_CASE,
+  KW_CONST,
   KW_ERROR,
   KW_EXPORT,
   KW_EXTENDS,
@@ -39,6 +43,7 @@ import {
   KW_VOID,
   K_END,
   K_HEAD,
+  K_INT,
   K_NAME,
   K_STRING,
   K_TAIL,
@@ -75,13 +80,16 @@ import {
   TR_UNION,
   TY_ANYTHING,
   TY_BOOLEAN,
+  TY_F32,
   TY_F64,
   TY_FILE_READER,
+  TY_I8,
   TY_MANAGED,
   TY_OWN,
   TY_READONLY,
   TY_REF,
   TY_STRING,
+  TY_VALUE,
   W_EFFECT,
   W_EQUAL,
   W_FILE_READER,
@@ -97,10 +105,11 @@ import {
 import { NO_NUMBER, tellNumber } from "./leaving.ty";
 import { intern, knownText } from "./lexer.ty";
 import { Limit, Rejected, describe, reject, rejectField, rejectToken } from "./memory.ty";
-import { plain, refuseComing, wordAt } from "./modules.ty";
+import { plain, wordAt } from "./modules.ty";
 import {
   advance,
   declareGlobal,
+  declaresLocal,
   deeper,
   expect,
   memberName,
@@ -181,6 +190,8 @@ export function survey(ref m: Compiler, s: ref readonly u8[]): void throws Limit
         if (entry.declared === 0) {
           entry.declared = next;
         }
+      } else if (kind === KW_CONST && m.tokens[next].kind === K_NAME) {
+        entry.count = countIn(m, next + 1);
       } else if (kind === KW_FUNCTION && m.tokens[next].kind === K_NAME) {
         where = 0;
         if (after === P_LT) {
@@ -223,6 +234,25 @@ export function survey(ref m: Compiler, s: ref readonly u8[]): void throws Limit
       m.tokens[token].flag = (m.tokens[token].flag & 0xff) | name << 8;
     }
   }
+}
+
+// Of a constant whose name ends before this token, if it is an integer: `: usize = 16;`.
+function countIn(m: Compiler, token: u64): u64 {
+  if (token + 4 >= u64(m.tokens.length)) {
+    return 0;
+  }
+  const value = m.tokens[token + 3];
+  const type: u64 = m.tokens[token + 1].kind;
+  return m.tokens[token].kind === P_COLON
+    && (
+      type === K_NAME || (isScalar(type) && type !== KEYWORD + TY_F64 && type !== KEYWORD + TY_F32)
+    )
+    && m.tokens[token + 2].kind === P_ASSIGN
+    && value.kind === K_INT
+    && value.value < 0xffffffff
+    && m.tokens[token + 4].kind === P_SEMICOLON
+    ? value.value + 1
+    : 0;
 }
 
 const IN_INTERFACE: u64 = 1;
@@ -352,6 +382,17 @@ export function skipType(ref m: Compiler, first: u64, depth: u64): u64 {
       }
     }
     return token;
+  } else if (kind === P_LBRACKET) { // [T; N]
+    token = skipType(ref m, token + 1, depth + 1);
+    if (
+      token === 0
+      || m.tokens[token].kind !== P_SEMICOLON
+      || (m.tokens[token + 1].kind !== K_INT && m.tokens[token + 1].kind !== K_NAME)
+      || m.tokens[token + 2].kind !== P_RBRACKET
+    ) {
+      return 0;
+    }
+    token += 3;
   } else if (kind === P_LPAREN) {
     token = skipType(ref m, token + 1, depth + 1);
     if (token === 0 || m.tokens[token].kind !== P_RPAREN) {
@@ -449,7 +490,6 @@ export function parseTypeParameters(
     try refusePlaced(ref m);
     const name: u64 = m.tokens[m.token].value;
     const at: u64 = m.tokens[m.token].at;
-    try refuseComing(ref m, name, at);
     for (let other: TypeList | null = list.first; other !== null; other = other.next) {
       const record = typeRecord(m, other.type);
       if (record.name === name) {
@@ -963,10 +1003,23 @@ export function parseType(ref m: Compiler): u64 throws Rejected | Limit {
   ) {
     return try parseResource(ref m, mode);
   }
-  const element: u64 = try parseScalar(ref m);
+  const element: u64 = try parseElement(ref m);
   try expect(ref m, P_LBRACKET);
   try expect(ref m, P_RBRACKET);
   return mode | element;
+}
+
+// The type of the elements of an array that is own or ref: a scalar or the name of a struct.
+export function parseElement(ref m: Compiler): u64 throws Rejected | Limit {
+  const token: u64 = m.token;
+  if (peek(m) === K_NAME && m.names[m.tokens[token].value].type >= TY_VALUE) {
+    const type: u64 = try parseNamed(ref m);
+    if (isStruct(type)) {
+      return type;
+    }
+    m.token = token;
+  }
+  return try parseScalar(ref m);
 }
 
 // This name, of a type that is not declared yet, will be: another file has it, or this one after here.
@@ -1032,6 +1085,11 @@ function parseResource(ref m: Compiler, mode: u64): u64 throws Rejected | Limit 
   const resource: u64 = resourceNamed(m, name);
   if (resource === 0) {
     const type: u64 = try parseNamed(ref m); // it may not exist at all
+    if (isStruct(type)) {
+      try expect(ref m, P_LBRACKET);
+      try expect(ref m, P_RBRACKET);
+      return mode | type;
+    }
     m.token = token;
     const isNew: boolean =
       isManaged(type)
@@ -1114,6 +1172,8 @@ function parseMaybeNull(ref m: Compiler): u64 throws Rejected | Limit {
     type = try parseMaybeNull(ref m);
     try expect(ref m, P_RPAREN);
     m.depth -= 1;
+  } else if (peek(m) === P_LBRACKET && startsElement(m, m.token + 1)) {
+    type = try parseFixed(ref m);
   } else if (peek(m) === K_STRING && peekNext(m) === P_BAR) {
     mendUnion(ref m, m.token);
     try rejectToken(ref m, 102, UNION_NAME, 0);
@@ -1145,6 +1205,73 @@ function parseMaybeNull(ref m: Compiler): u64 throws Rejected | Limit {
     try expect(ref m, KW_NULL);
   }
   return type;
+}
+
+// What comes after a [ is a type. Otherwise the error is the [ itself.
+function startsElement(m: Compiler, token: u64): boolean {
+  const kind: u64 = m.tokens[token].kind;
+  return kind === K_NAME
+    || kind === KW_STRING
+    || isScalar(kind)
+    || (kind === P_LBRACKET && startsElement(m, token + 1));
+}
+
+// [T; N]
+function parseFixed(ref m: Compiler): u64 throws Rejected | Limit {
+  const start: u64 = m.token;
+  try deeper(ref m);
+  advance(ref m);
+  const first: u64 = m.token;
+  const element: u64 = try parseType(ref m);
+  if (peek(m) === P_COMMA || peek(m) === P_RBRACKET) { // that of TypeScript
+    m.token = start;
+    try rejectToken(
+      ref m,
+      102,
+      "Types has no tuples: use an `interface`, with a name for each value. An array of fixed size is `[T; N]`, as in `[f64; 3]`",
+      0,
+    );
+  }
+  if (
+    isLinear(element)
+    || (hasRecord(element) ? !isStruct(element) : element < TY_I8 || element > TY_BOOLEAN)
+  ) {
+    try reject(
+      ref m,
+      302,
+      m.tokens[first].at,
+      "found %1t, but the elements of an array of fixed size can only be numbers, `boolean`, a `struct` or another array of fixed size: for anything else, use one that grows",
+      element,
+      0,
+      0,
+    );
+  }
+  try expect(ref m, P_SEMICOLON);
+  const token = m.tokens[m.token];
+  let count: u64 = 0;
+  if (token.kind === K_INT) {
+    count = token.value;
+  } else if (token.kind === K_NAME && !declaresLocal(m, token.value)) {
+    count = m.names[token.value].count;
+    if (count !== 0) {
+      count--;
+      mention(ref m, token.at, true);
+    } else if (m.names[token.value].symbol === null) {
+      try rejectToken(ref m, 201, "%1k is not a global constant with an integer", 0);
+    }
+  }
+  if (count === 0) {
+    try rejectToken(
+      ref m,
+      302,
+      "found %1k, but the size of an array of fixed size is an integer from 1 up, or a global constant with one",
+      0,
+    );
+  }
+  advance(ref m);
+  try expect(ref m, P_RBRACKET);
+  m.depth -= 1;
+  return try fixedType(ref m, element, count, m.tokens[start].at);
 }
 
 // Name or Name<types>. The current token is a name.

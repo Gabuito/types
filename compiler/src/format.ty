@@ -588,6 +588,13 @@ function typePiece(ref f: Styling): Doc throws Rejected {
     parts.push(try takeAs(ref f, P_RPAREN));
   } else if (kindHere(f) === P_LBRACE) {
     parts.push(try membersPiece(ref f, false));
+  } else if (kindHere(f) === P_LBRACKET) { // [T; N]
+    parts.push(take(ref f));
+    parts.push(try typePiece(ref f));
+    parts.push(try takeAs(ref f, P_SEMICOLON));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(take(ref f));
+    parts.push(try takeAs(ref f, P_RBRACKET));
   } else {
     if (
       kindHere(f) !== K_NAME

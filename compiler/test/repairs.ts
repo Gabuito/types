@@ -193,6 +193,14 @@ function missing(before: string, after: string): string | null {
   }
   return null;
 }
+// O texto com `[...a]` no lugar de `a.slice(0)`, só nas linhas em que a mensagem pediu essa troca.
+function copied(before: string, told: Outcome): string {
+  const lines = before.split("\n");
+  for (const [, line] of told.stderr.matchAll(/\.ty:(\d+):\d+: T0305 \w+: for a new array with the same elements/g)) {
+    lines[Number(line) - 1] = lines[Number(line) - 1]!.replace(/(\w+(?:\.\w+)*)\.slice\(\s*0\s*,?\s*\)/, "[...$1]");
+  }
+  return lines.join("\n");
+}
 const errorsOf = (one: Outcome) => [...one.stderr.matchAll(/: T(\d{4}) \w+: ([^\n]*)/g)].map((m) => m[1]!);
 const messagesOf = (one: Outcome) => [...one.stderr.matchAll(/: (T\d{4}) \w+: ([^\n]*)/g)].map((m) => `${m[1]} ${m[2]!.replace(/line \d+/g, "line")}`);
 const counts = { "sem erro": 0, consertados: 0, comparados: 0, "já com outro erro antes": 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0, "escondidos por um erro à vista": 0 };
@@ -242,7 +250,7 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   const [then, now] = [errorsOf(first), errorsOf(outcome)];
   for (const code of new Set(then)) if (!now.includes(code)) fixed.set(code, (fixed.get(code) ?? 0) + 1);
   const syntax = (list: string[]) => list.filter((code) => code < "0200").length;
-  const lost = missing(before, after);
+  const lost = missing(before, after) && missing(copied(before, first), after);
   if (lost !== null) return fail(number, `sumiu \`${lost}\`: ${first.stderr}`, before, after);
   if (now.length >= then.length || syntax(now) > syntax(then)) return fail(number, `eram ${first.stderr}\nsão ${outcome.stderr}`, before, after);
   if (outcome.exit !== 0) return void counts["em parte"]++;

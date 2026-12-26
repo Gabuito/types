@@ -170,19 +170,23 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   }
   // Desde a 0.3.1, o nome de uma função predefinida pode ser do programa. Onde é, um nome comum toma o lugar
   // dele, e a resposta continua tendo de ser a mesma. Sem a troca, o programa só pode ser aceito se também é com ela.
+  // Volta a cada correção aplicada: o erro que ela tira podia esconder da semente a declaração.
   let covered = ""; // o que foi aceito só antes da troca
-  while (isOld) {
-    const word = /: T0202 duplicate_name: (\w+)\n/.exec(spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 }).stderr)?.[1];
-    const next = word && FUNCTIONS.includes(word) ? uncovered(text, word, true) : text;
-    if (next === text) break;
-    const [before, after] = [text, next].map((one) => {
-      writeFileSync(file, one, "latin1");
-      return spawnSync(compiler, ["check", file], { encoding: "latin1", timeout: 5000 });
-    });
-    if (before!.status === 0 && after!.status !== 0) covered = `aceito só com ${word}: ${after!.stderr}`;
-    text = next;
-    named++;
-  }
+  const uncover = () => {
+    while (isOld) {
+      const word = /: T0202 duplicate_name: (\w+)\n/.exec(spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 }).stderr)?.[1];
+      const next = word && FUNCTIONS.includes(word) ? uncovered(text, word, true) : text;
+      if (next === text) break;
+      const [before, after] = [text, next].map((one) => {
+        writeFileSync(file, one, "latin1");
+        return spawnSync(compiler, ["check", file], { encoding: "latin1", timeout: 5000 });
+      });
+      if (before!.status === 0 && after!.status !== 0) covered = `aceito só com ${word}: ${after!.stderr}`;
+      text = next;
+      named++;
+    }
+  };
+  uncover();
   // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções. As
   // outras sugestões ficam de fora, porque podem trazer um nome que a semente não conhece, como `args`.
   for (let n = 0; n < 100; n++) {
@@ -202,6 +206,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
     fixes++;
     text = applyFix(Buffer.from(text, "latin1"), fix, file).toString("latin1");
     writeFileSync(file, text, "latin1");
+    uncover();
   }
   const result = spawnSync(compiler, ["build", file, "-o", join(folder, "case"), ...(isOld ? [] : ["--debug-alloc"])], { encoding: "utf8", timeout: 5000 });
   const wanted = spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 });

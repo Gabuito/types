@@ -1,6 +1,6 @@
 # Plano da linguagem completa
 
-Este plano divide a [especificação 0.2](especificacao.md) em etapas pequenas depois do [Types-0](types-0.md). A ordem segue uma pergunta: o que falta para um agente escrever um programa útil? O objetivo final é o [teste de agentes](teste-de-agentes.md), cujas regras já estão fechadas. Há também um [marco do servidor HTTP](marco-http.md), com critério próprio.
+Este plano divide a [especificação 0.2](especificacao.md) em etapas pequenas depois do [Types-0](types-0.md). As três primeiras já estão na versão 0.3, e a próxima é o [Types-4](#types-4-desempenho). A ordem segue uma pergunta: o que falta para um agente escrever um programa útil? O objetivo final é o [teste de agentes](teste-de-agentes.md), cujas regras já estão fechadas. Há também um [marco do servidor HTTP](marco-http.md), com critério próprio.
 
 ## Etapas
 
@@ -38,9 +38,9 @@ As regras exatas, os exemplos e o critério de pronto estão em [`types-2.md`](t
 
 ## Types-3: projetos e ferramentas
 
-As regras e o critério estão em [`types-3.md`](types-3.md): módulos, `types.json`, `types test`, todos os erros de uma vez com correções, recursos de dono único, a biblioteca padrão, JSON, um servidor HTTP de uma thread, `types guide`, `types format`, `types query` e `types edit`. A função de resposta do servidor já tem a [forma final](types-3.md#preparada-para-o-types-5).
+As regras e o critério estão em [`types-3.md`](types-3.md): módulos, `types.json`, `types test`, todos os erros de uma vez com correções, recursos de dono único, a biblioteca padrão, JSON, um servidor HTTP de uma thread, `types guide` e `types format`. O que ficou pendente está em [Como a etapa fecha](types-3.md#como-a-etapa-fecha). A função de resposta do servidor já tem a [forma final](types-3.md#preparada-para-o-types-5).
 
-A [ordem](types-3.md#ordem) põe antes tudo de que o piloto de agentes precisa: módulos, erros com correção, arquivos, JSON, testes e o guia. Com essas seis partes na `main`, o piloto já pode rodar, se o gasto tiver sido aprovado. Rede, HTTP, `types query` e `types edit` vêm depois.
+A [ordem](types-3.md#ordem) põe antes tudo de que o piloto de agentes precisa: módulos, erros com correção, arquivos, JSON, testes e o guia. O piloto ainda não rodou, porque não houve gasto com API aprovado: fica para antes do teste de agentes. `types query` e `types edit` não cumpriram a meta de tokens e saem na 0.4.0.
 
 **Leitura de `f64`:** até a 0.2.x, ela segue o código do Wuffs, sob a Apache 2.0, e quem distribui um programa que a usa precisa levar uma cópia da licença. A partir da 0.3.0 ela é código próprio, feito a partir do algoritmo publicado, e [nenhum programa compilado exige aviso](../THIRD-PARTY.md#nos-programas-que-você-compila). O fast_float, a escolha anterior, diz conter uma parte adaptada do Wuffs, sem indicar qual, então não havia como separar o que só tem a licença Boost.
 
@@ -94,6 +94,34 @@ function transaction<T, E extends Error, F extends Effect>(ref db: Db, work: (re
 - Repetir a transação em um erro do próprio pacote, vindo por `E`, continua sem forma. Um `case` só com esse erro, e `throw e` no resto, pode ser aceito depois sem quebrar programa.
 - O otimizador trata toda chamada a C, ou a uma função que ele não vê, como uma que pode alterar qualquer objeto gerenciado.
 
+### Trocar dois lugares
+
+`[a[i], a[j]] = [a[j], a[i]];` é como TypeScript troca dois elementos, e agentes a escrevem em quase toda ordenação. Hoje é `T0102`. Passa a ser aceita, só nesta forma:
+
+- Dois lugares do mesmo tipo à esquerda, e os mesmos dois, cruzados, à direita. Qualquer outra desestruturação em uma atribuição continua recusada, com uma mensagem que mostra as duas atribuições.
+- **Conta como duas atribuições,** uma a cada lugar, para tudo: `const`, `readonly`, parâmetro sem `ref`, os níveis de Types-1, laços, `try` e literais de função. O que se sabia dos dois sobre `null` e uniões é esquecido: depois de `[x, y] = [y, x]`, um `x` que tinha sido testado pode ser `null`.
+- **Só a ordem é outra:** os dois lugares são achados uma só vez, e os índices conferidos, antes de gravar. Nada é alocado. Um índice fora do limite é um defeito com os dois lugares intactos.
+- **Um lugar não pode depender do outro.** TypeScript acha o segundo depois de o primeiro mudar. Para o resultado ser sempre o mesmo, a troca é recusada se um dos lugares contém uma chamada, ou se, para achá-lo, se lê algo que a gravação do outro pode mudar. Isso se decide pelo tipo, porque dois nomes podem ser o mesmo objeto:
+  - a mesma variável;
+  - um campo de mesmo nome na mesma `interface` ou no mesmo `struct`. Em uma `interface` genérica, vale a declaração, e não o tipo já aplicado;
+  - um elemento de um vetor, `T[]` ou `[T; N]`, com o mesmo tipo de elemento. Um tipo que é parâmetro de uma genérica conta como igual a qualquer outro;
+  - gravar um `struct` conta como gravar tudo o que há dentro dele, e um parâmetro `ref` de escalar conta como qualquer lugar daquele tipo.
+
+| Trecho | Resposta |
+| --- | --- |
+| `[a[i], a[j]]`, também com `i === j`; `[n.left, n.right]`; `[grid[y][i], grid[y][j]]`; `[h.items[0], h.items[h.count - 1]]` | Aceitos |
+| `[i, a[i]]`, `[p.next, p.next.next]`, `[p.next, q.next.next]`, `[a[0], b[b[0]]]`, `[h.i, a[k.i]]` | Recusados |
+| `[a[idx[i]], a[idx[j]]]`, com `a` e `idx` do mesmo tipo | Recusado, porque podem ser o mesmo vetor. A mensagem mostra `const x = idx[i];` antes |
+
+- Se falta o `;` na linha de cima, `let x = y` seguido de `[a, b] = [b, a];` seria lido como `y[a, b]`. É recusado, e a mensagem sugere o `;`.
+- Não há uma função `swap`: esta forma já diz tudo. Uma variável no meio continua possível.
+
+### Ler ao lado de um `ref`
+
+`fill(ref line, line.length)` é `T0415` desde Types-0, embora o valor seja copiado antes da chamada. Ao lado de um valor passado por `ref`, só continua recusado passar o mesmo valor à mesma chamada, consumi-lo, ou dar `ref` a ele em um operando avaliado depois. Assim, `resize(ref t, size(t))` também é aceito: a chamada de dentro só lê e termina antes. Um `string` nunca muda, e o que é gerenciado continua vivo.
+
+**Um `struct` passado sem `ref` é um valor:** a função vê sempre uma cópia, feita na sua vez, mesmo em `f(ref p, p)`. O compilador só passa o endereço quando ninguém pode notar. Assim, a resposta não depende do tamanho do `struct`, e `use(o.inner.pos, grow(ref o))` não lê memória solta.
+
 ### Copiar um objeto
 
 ```ts
@@ -125,6 +153,7 @@ Se a etapa apertar, `copy` é o primeiro recurso a passar para o Types-5, sem mu
 | --- | --- | --- |
 | `copy b`, `{ ...b }` e uma função à mão | Ficam. `...` para trocar algo; `copy` para a duplicata | Em um jogo em que cada unidade aponta para o seu alvo, a função curta com `...` compila e deixa os alvos antigos. A certa precisa procurar cada alvo: com 40 mil unidades, levou 284 ms, contra 2,2 ms do protótipo de `copy` |
 | `copy a` e `[...a]`, em uma lista de números | Ficam as duas, com o mesmo resultado nesse caso | `=` compartilha um vetor, então `copy` faz algo que `=` não faz, ao contrário do que ocorre com um número. Recusá-lo só quando os elementos são simples obrigaria a trocar a linha quando o tipo deles mudasse |
+| `[a[i], a[j]] = [a[j], a[i]];` e uma variável no meio | Ficam as duas, e não há função `swap` | A primeira é a forma comum para trocar. Só ela troca dois campos `own`, no Types-6; a variável serve quando um lugar depende do outro |
 | `struct` e `interface` | Ficam as duas. `interface` é o comum. `struct` é para dados só de números, em vetores grandes ou trocados com C | `=` compartilha uma `interface` e copia um `struct`. Um tipo com texto, vetor ou `null` só pode ser `interface`, e o compilador recusa o resto |
 | `===` em `struct` | Não existe: `T0302`. Compare os campos | Em `interface`, `===` pergunta se é o mesmo objeto, e um `struct` não tem identidade |
 | `struct` com e sem `layout c` | Só um `struct`, sempre com os bytes de C. `layout c` não existe | Duas ordens de campos seriam dois tipos com a mesma escrita. Quem quer menos espaço ordena os campos |
@@ -232,7 +261,7 @@ async function loadAsync(url: string): Promise<string> throws NetFailed | Invali
 
 - Em uma função `async`, uma chamada que pode esperar exige `await`: é ali, e só ali, que ela para e outra tarefa anda. Fora dela, `await` é recusado. Vale também para `scope`, que espera pelas tarefas: `try await scope(...)` em uma função `async`, `try scope(...)` em uma comum.
 - **Poder esperar é uma propriedade da função, deduzida pelo compilador.** Pode esperar quem chama algo que pode. Em `std`, cada função diz se pode, como `sendRequest`, `connection.read`, `connection.write`, `listener.accept`, `sleep`, `run`, `readInput`, `task.join` e as de `Channel` e `Mutex`. Uma lista de efeitos não serviria: `connection.read` não tem nenhum, e é a espera mais longa de um servidor. A leitura de um arquivo conta como curta.
-- **Nada fica escondido.** `types signatures` e `types query` marcam as funções que podem esperar, `types build --costs`, cada chamada, e o tipo de uma função guardada em um valor também o diz. O protótipo escolhe como isso se escreve no tipo, e o que vale para um valor de etapas anteriores, sem essa marca, chamado em uma função `async`. Nenhum programa antigo pode ser recusado. O custo não é o mesmo: a primeira forma ocupa uma thread, e a segunda guarda as variáveis da função enquanto espera.
+- **Nada fica escondido.** `types signatures` marca as funções que podem esperar, `types build --costs`, cada chamada, e o tipo de uma função guardada em um valor também o diz. O protótipo escolhe como isso se escreve no tipo, e o que vale para um valor de etapas anteriores, sem essa marca, chamado em uma função `async`. Nenhum programa antigo pode ser recusado. O custo não é o mesmo: a primeira forma ocupa uma thread, e a segunda guarda as variáveis da função enquanto espera.
 - Uma função `async` não chama uma função comum do programa que pode esperar, porque ela prenderia a thread sem que isso se visse. A mensagem diz para torná-la `async`.
 - `Promise<T>` só aparece como retorno de uma função `async`. Não é um valor que se guarda, então não há `then`, `Promise.all` nem uma espera esquecida. Duas coisas ao mesmo tempo são duas tarefas de um `scope`.
 - Qual escrever: uma função comum, a não ser que muitas esperas aconteçam ao mesmo tempo.
@@ -330,19 +359,37 @@ export interface Tensor {
 }
 ```
 
-Esta é a direção, não a norma. Um modelo das regras abaixo rodou com um milhão de programas sorteados, sem falha, com partes gerenciadas, como `shape`, e genéricos. Elas só viram norma depois de revisadas, junto com a regra de liberação dos [valores de C](#c-e-memória-bruta).
+Esta é a direção, não a norma. Um modelo das regras rodou com um milhão de programas sorteados, sem falha, com partes gerenciadas, como `shape`, e genéricos. Elas só viram norma depois de revisadas, junto com a regra de liberação dos [valores de C](#c-e-memória-bruta).
 
 - **O todo é `own`:** só existe em uma variável `own` ou em um parâmetro `own` ou `ref`, com as regras de posse que já existem. Ele não contém a si mesmo, direta ou indiretamente.
-- **Nunca se consome só um campo.** `free(t.data)` e `const d = t.data;` são recusados. `const { data, shape } = t;` consome `t` e dá um dono a cada parte; a que não foi citada é solta ali. Cada campo aparece uma vez, e `{ ...t }` é recusado.
+- **Nunca se consome só um campo.** `free(t.data)` e `const d = t.data;` são recusados. `const { data, shape } = t;` consome `t` e dá um dono a cada parte; a que não foi citada é solta ali. Se uma parte é um recurso de C, todas as partes `own` precisam ser citadas, porque soltar só uma pode deixar outra apontando para ela. Cada campo aparece uma vez, e `{ ...t }` é recusado.
 - **Trocar um campo** avalia o valor novo, solta o que está no campo naquele momento e guarda o novo. Se o valor novo lança, o antigo continua inteiro.
-- **Uma regra para emprestar:** um operando que é um lugar, como uma variável, um campo ou um elemento, continua em uso até a operação terminar, e nenhum outro operando pode soltar nem trocar o que está em uso. Senão, é `T0415`. Dela saem os argumentos de uma chamada, os índices, o objeto antes do ponto e os dois lados de uma atribuição: em `t.data[0] = try grow(ref t);`, `grow` poderia trocar o vetor, e a gravação cairia em memória solta. Um índice não separa dois lugares: `f(ref t.data[i], ref t.data[j])` é recusado, e `f(ref t.a, ref t.b)`, aceito.
+- **Uma regra para emprestar:** um operando que é um lugar, como uma variável, um campo ou um elemento, continua em uso até a operação terminar, e nenhum outro operando pode soltar nem trocar o que está em uso. Senão, é `T0415`.
+  - **Só para o que tem dono:** vale para um lugar que começa em uma variável ou parâmetro `own`, ou emprestado dele. Objetos e vetores gerenciados não entram, porque o coletor os mantém. Nenhum programa aceito hoje passa a ser recusado.
+  - **O que fica em uso** é o que contém a última parte do lugar: o vetor em `t.data[0]`, o objeto `o.inner` em `o.inner.count`, e a variável em `t.count`. O que é passado por `ref`, ou é o objeto de um método, fica em uso ele mesmo.
+  - Ela se apoia em uma garantia: **quem recebe um `ref` troca o que está dentro do valor, nunca o próprio valor.** Por isso `t.count = next(ref t);` é aceito, e `t.data[0] = grow(ref t);` e `o.inner.count += grow(ref o);` são recusados: `grow` pode trocar o vetor ou o objeto que recebe a gravação.
+  - Só ler nunca é recusado, como em `push(ref list, list.count)`: o valor é copiado antes.
+  - Um índice não separa dois lugares: `f(ref t.data[i], ref t.data[j])` é recusado, e `f(ref t.a, ref t.b)`, aceito.
 - **Partes gerenciadas** e escalares são copiados como em todo programa. `const s = t.shape;` não consome `t`.
 - **Genéricos:** `interface Buffer<T extends Numeric> { data: own T[]; }` é aceito. Um argumento de tipo continua sem poder ser `own`.
 - **Ordem:** os campos são soltos na ordem inversa da declaração. Um campo `private` só é trocado ou desmontado no módulo da `interface`. Um campo cujo tipo veio de `types bind` precisa ser `private`: em um par como um modelo e o contexto que o usa, trocar só o modelo deixaria o contexto apontando para memória solta. Dentro do módulo, o cuidado é de quem o escreve, e `types audit` o lista.
 - **O que precisa ser fechado,** como um `FileWriter`, passa a exigência para o todo. Soltá-lo sem fechar é `T0420`, também em uma troca, com as mesmas exceções de hoje quando um erro sai da função.
-- **O que não se escreve:** em um parâmetro `ref`, `t.data = shrink(t.data)`, com `shrink` consumindo o vetor, nem a troca de dois campos entre si. E trocar um vetor exige os dois vivos por um instante.
+- **Trocar dois campos entre si:** `[g.front, g.back] = [g.back, g.front];`, a forma do [Types-4](#trocar-dois-lugares), também por `ref`. Aqui os dois lugares são campos `own` do mesmo tipo, e nenhum contém o outro. Nada é solto. Uma variável ou um parâmetro `own` inteiro não pode ser trocado, porque quebraria a garantia acima. Trocar só o recurso de C de um par deixa cada contexto com o modelo do outro: é cuidado do módulo, e `types audit` lista a troca quando a `interface` tem mais de uma parte `own`.
+- **Em um parâmetro:** `g: ref Grid`, `g: ref readonly Grid` ou `g: own Grid`, como nos recursos de hoje. `g: Grid` e `ref g: Grid` são `T0302`, com a forma certa na mensagem.
+- **Consumir um campo de um `ref`:** `t.data = shrink(t.data)`, com `shrink` consumindo o vetor, é recusado. O módulo que vê o campo troca antes por um vazio:
+
+```ts
+const hold: own Hold = { data: try alloc<f32>(0) };
+[hold.data, t.data] = [t.data, hold.data];
+const { data } = hold;
+t.data = try shrink(data);   // se lança, t.data é um vetor vazio, e válido
+```
 
 O compilador repete os sorteios do modelo antes de a etapa fechar.
+
+### Consultar e alterar uma função
+
+`types query` e `types edit` saem na 0.4.0, porque custaram mais tokens que `grep` com a leitura do trecho ([medida](types-3.md#como-a-etapa-fecha)). Podem voltar nesta etapa, com uma forma nova, e só se ela cumprir a mesma meta, medida antes de a versão ser publicada: no máximo metade dos tokens, nas 20 mudanças. A causa indica por onde começar: `edit` pedia a declaração inteira de volta para mudar uma linha.
 
 ### C e memória bruta
 
@@ -386,6 +433,7 @@ O compilador repete os sorteios do modelo antes de a etapa fechar.
 | `interface Point { private x: f64; }`, sem `export` | Ninguém de fora o veria |
 | `t.data[0] = try grow(ref t);`, com `t` um `Tensor` | `grow` pode trocar o vetor antes da gravação |
 | `const a: Account = { owner: "Ana", balance: 5 };`, em outro módulo | O mesmo: use `openAccount` |
+| `o.inner.count += grow(ref o);`, com `inner` um campo `own` | `grow` pode trocar `o.inner` antes da gravação |
 | `free(tensor.data);` | Consumiria só uma parte |
 | `interface Node { next: own Node; }` | Tamanho infinito |
 | `p.read()` fora de `raw` | Acesso sem checagem |
@@ -408,7 +456,7 @@ O compilador repete os sorteios do modelo antes de a etapa fechar.
 - **`unknown`:** só recebe dados externos e precisa ser verificado com `is` na mesma função. `x is T` confere a estrutura inteira.
 - **`as` para tipos** não existe, e a mensagem diz o que escrever: `u32(x)` converte um número, e `x is T` confere um tipo.
 - **`any`:** só no runner, com checagem em cada uso. `types build` o recusa.
-- **Alteração por símbolo em todo o projeto:** renomear e mudar uma assinatura com todos os usos, sobre o `types query` e o `types edit` do Types-3.
+- **Alteração por símbolo em todo o projeto:** renomear e mudar uma assinatura com todos os usos, em um só comando. Se a [consulta e a alteração por função](#consultar-e-alterar-uma-função) voltarem no Types-6, é o mesmo comando delas.
 - **`types import`, `types build --node` e `types lsp`,** como na especificação. `types import` converte uma classe sem herança em uma `interface` e funções, e explica as outras.
 - **`simd<T, N>`:** operações portáteis, com o mesmo resultado em qualquer CPU. Passa para o Types-4 só se a coleção de 20 programas precisar dele para chegar a 1,2 vez o C.
 
@@ -419,7 +467,7 @@ O compilador repete os sorteios do modelo antes de a etapa fechar.
 | `as`, `is` e a conversão `u32(x)` | `is` e a conversão | Tudo o que um `as` conferido faz se escreve com `is`, e quem lê vê o que acontece quando falha |
 | `unknown` e `JsonValue` | `JsonValue` para JSON. `unknown` só para o que chega do JavaScript, em um módulo para o Node | `parseJson<T>` já confere a estrutura e diz onde está o erro |
 | `any` e `unknown` | Ficam | `any` só existe no runner, para rascunho |
-| `types edit` por função e por símbolo | Um só comando | Trocar um nome em todo o projeto é uma edição como as outras |
+| Alterar uma função e alterar um símbolo em todo o projeto | Um só comando, se os dois existirem | Trocar um nome em todo o projeto é uma edição como as outras |
 | `simd`, `raw x64` e o laço comum | O laço é o comum, `simd` diz os elementos juntos, e `raw x64` fica para a instrução que `simd` não tem | O laço vetorizado sozinho é um trabalho do otimizador, não outra escrita |
 
 **Aceito:** `readAge`, na especificação.
@@ -443,6 +491,7 @@ O compilador repete os sorteios do modelo antes de a etapa fechar.
 **Regras**
 
 - **`core` e `mem`:** as partes da biblioteca que funcionam sem sistema operacional e sem coletor, com texto, listas e mapas sobre um alocador. As listas e os mapas são `own T[]` que cresce e `own Map<K, V>`, com os mesmos métodos dos gerenciados, e não tipos novos.
+- Um `own T[]` que cresce muda uma regra do Types-6: `push(ref a, x)` troca o bloco do próprio vetor, então `a[0] = push(ref a, x);` gravaria no antigo. Para esse tipo, dar `ref` ao vetor que contém o lugar em uso é recusado.
 - `throws never`: o compilador prova que nenhuma checagem falha, ou recusa. O `checked`, do Types-1, transforma o defeito em erro declarado.
 - Perfil `kernel`, com alocador explícito, `Mmio<T>`, os efeitos `time.sleep` e `cpu.interrupt`, `Mutex<T, nível>` e pilha limitada: recursão não compila sem profundidade máxima.
 

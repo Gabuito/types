@@ -4,7 +4,7 @@ Types-3 acrescenta ao [Types-2](types-2.md) o que falta para escrever um program
 
 - Um programa Types-2 válido é um programa Types-3 válido, com o mesmo resultado, a não ser que use uma das [formas que saem](#formas-que-saem). Nesse caso, é recusado, e a mensagem mostra a forma que ficou. As mudanças que os testes antigos percebem estão em [Compatibilidade](#16-compatibilidade). Nenhuma palavra nova é reservada.
 - O que não está em nenhum dos quatro documentos é recusado, nunca aceito com outro significado.
-- **Os exemplos ainda não foram compilados**, porque não há compilador de Types-3. A implementação compila todos eles como testes, e este aviso sai quando passarem.
+- Types-3 é o que a versão 0.3 do compilador aceita. O que chega depois está marcado no texto, com "A partir da 0.3.1" ou "a partir da 0.4.0". Os exemplos são compilados a cada validação.
 
 ## 1. Exemplo
 
@@ -936,6 +936,8 @@ Senão, é desfeita, e as outras seguem. Os arquivos só são gravados depois qu
 
 ## 14. `types query` e `types edit`
 
+> **Só na 0.3.** Os dois comandos não cumpriram a [meta de tokens](#como-a-etapa-fecha) com que foram aceitos. Continuam na 0.3.x, fora do `types guide`, e [saem na 0.4.0](#compatibilidade-das-versões-seguintes).
+
 São os últimos itens da etapa. Servem para ler e alterar uma função sem abrir o arquivo inteiro.
 
 ```
@@ -1065,7 +1067,7 @@ O programa afetado é sempre recusado, nunca muda de sentido. A quebra entra em 
 
 **A 0.3.1** só aceita mais programas: [cinco palavras](#palavras-que-só-valem-no-seu-lugar) e os [nomes predefinidos](#nomes-predefinidos) passam a servir de nome. Ela não tem `breaking`, e `compatibleSince` continua em `0.3.0`.
 
-**A 0.4.0** passa a recusar dois tipos de programa, que entram em `breaking`:
+**A 0.4.0** deixa de ter [`types query` e `types edit`](#14-types-query-e-types-edit), que não cumpriram a [meta](#como-a-etapa-fecha). `types signatures` e `types check` continuam. Ela também passa a recusar dois tipos de programa. Tudo entra em `breaking`:
 
 - a chamada genérica em que o parâmetro só vinha da ordem dos casos de uma união, como `Full<u32> | Some<i32> | Empty` com um valor que só pode ser `Empty`: `T0317`, e a saída é escrever o tipo;
 - a função chamada `parse`, `checked`, `Map`, `Set` ou `compare` que chama a si mesma em todo caminho, e por isso nunca voltaria: `T0202`.
@@ -1178,6 +1180,30 @@ Tudo no Linux e no Windows (Wine), com a validação do repositório:
 - Para cada nome predefinido de Types-0 que é uma função, um programa que o declara e outro que o importa dão o resultado esperado, com `own` soltos no fim do bloco, com `std` chamada e com a memória conferida. Um caso acha `free`, `alloc` ou `wrap` tratados pelo texto, em um arquivo só e em dois módulos, e há um com `free` como parâmetro e outro com um `free` que recebe `ref`.
 - Programas sorteados, com nomes trocados por essas palavras e por nomes predefinidos, dão o mesmo resultado que os originais.
 - Os casos que esperavam a recusa desses nomes passam a aceitos, com o resultado conferido ao rodar. Nenhum é apagado.
+
+### Como a etapa fecha
+
+Os itens que não estão na primeira tabela foram cumpridos, alguns com uma prova menor do que o texto pede, como diz a segunda. Nenhuma meta mudou para a etapa fechar, além da que está em [Meta trocada](#meta-trocada).
+
+| Item | Estado | O que acontece |
+| --- | --- | --- |
+| 6, HTTP | A velocidade foi medida e publicada, como o item pede: 3,2 vezes a vazão do Express. **O marco não está cumprido:** ele pede 5 vezes e só conta com várias threads | As medidas estão em [`http/README.md`](../http/README.md). A decisão é no Types-5 |
+| 13, `query` e `edit` | **Não cumprida.** Achar e alterar custou 13.571 tokens, contra 10.079 com `grep`: 1,35 vez, para uma meta de 0,5. Só achar e ler, 7.938 contra 8.946: 0,89 | Os dois saem, como o item manda: na 0.4.0, porque a medida só foi feita depois de a 0.3.0 ser publicada. Podem voltar no [Types-6](plano.md#types-6-conviver-com-o-que-existe) |
+| 14, piloto | **Pendente.** Não houve gasto com API aprovado | O piloto fica para antes do teste de agentes |
+
+**O que foi conferido com menos do que o texto pede.** O texto abre com "Tudo no Linux e no Windows (Wine)", e isto não foi:
+
+| Item | O que foi feito |
+| --- | --- |
+| 3, divisão sorteada | Mil programas no Linux e cem no Wine, a cada validação |
+| 4, recursos | As falhas forçadas do sistema, só no Linux. O programa que abre arquivos em um laço abre 20 mil no Wine, no lugar de um milhão. O sorteio de `own` tem 100 mil programas no Linux e 3 mil no Wine |
+| 5, JSON | O milhão de valores rodou uma vez. Cada validação sorteia 100 mil |
+| 6, HTTP | A hora de carga e os 100 milhões de entradas contra outros leitores, só no Linux |
+| 9, sorteio | Não há um só gerador com tudo: módulos e constantes estão em `split.ts`, recursos em `own.ts` e JSON em `json.ts` |
+| 10, tempo do compilador | 1,18 vez, medido só no Linux |
+| 13, processo encerrado no meio | 2.000 mudanças, 859 delas interrompidas, e nenhum arquivo pela metade. Rodou uma vez, só no Linux |
+
+A medida do item 13 usou o binário da 0.3.0 e 20 funções sorteadas do compilador, com as mudanças em um commit anterior a ela. `edit` perde porque pede a declaração inteira de volta, mesmo para mudar uma linha. A [issue 92](https://github.com/Gabuito/types/issues/92) acompanha a saída.
 
 ### Meta trocada
 

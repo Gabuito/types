@@ -214,9 +214,32 @@ function lostWord(before: string, after: string, told: string): string | null {
     if ((lostWord(before, after, told(line)) === null) !== wanted) throw new Error(`a conferência errou com a mensagem na linha ${line}: ${after}`);
   }
 }
+// O original acaba com D0004 em uma conversão, e o engano foi tirar essa mesma conversão: no programa estragado ela não
+// existe, nem o defeito dela. O consertado vai adiante, e só o que saiu até ali tem de ser igual.
+function isUnmade(base: string, before: string, wanted: Outcome, got: Outcome): boolean {
+  const [, line, column] = /^defect D0004 conversion_out_of_range at .*:(\d+):(\d+)\n/m.exec(wanted.stderr) ?? [];
+  if (line === undefined || wanted.exit !== 101 || !got.stdout.startsWith(wanted.stdout)) return false;
+  const at = base.split("\n").slice(0, Number(line) - 1).reduce((sum, one) => sum + one.length + 1, 0) + Number(column) - 1;
+  const conversion = /^(?:[iu](?:8|16|32|64)|usize)\(/.exec(base.slice(at))?.[0];
+  if (conversion === undefined) return false;
+  let same = 0; // o que os dois textos têm de igual no começo
+  while (same < before.length && base[same] === before[same]) same++;
+  return same >= at && same < at + conversion.length;
+}
+{ // a própria conferência: outra conversão, outro defeito, outro engano ou outra saída continuam reprovando
+  const base = "const a = u8(x) === y;\nconst b = u16(z);\n";
+  const ends = (code: string, place: string, stdout = "1\n"): Outcome => ({ exit: 101, stdout, stderr: `defect ${code} at /w/run.ty:${place}\n` });
+  const [out, fine]: Outcome[] = [ends("D0004 conversion_out_of_range", "1:11"), { exit: 0, stdout: "1\n2\n", stderr: "" }];
+  const unmade = "const a = x === y;\nconst b = u16(z);\n";
+  const cases: [string, Outcome, Outcome, boolean][] = [
+    [unmade, out!, fine!, true], [unmade, out!, { ...fine!, stdout: "2\n" }, false], [unmade, ends("D0004 conversion_out_of_range", "2:11"), fine!, false],
+    [unmade, ends("D0002 integer_overflow", "1:11"), fine!, false], ["const a = u8(x) === y;\nconst b = z;\n", out!, fine!, false], ["const a = u8(x) = y;\nconst b = u16(z);\n", out!, fine!, false],
+  ];
+  for (const [before, wanted, got, answer] of cases) if (isUnmade(base, before, wanted, got) !== answer) throw new Error(`a conferência errou: ${before}${wanted.stderr}`);
+}
 const errorsOf = (one: Outcome) => [...one.stderr.matchAll(/: T(\d{4}) \w+: ([^\n]*)/g)].map((m) => m[1]!);
 const messagesOf = (one: Outcome) => [...one.stderr.matchAll(/: (T\d{4}) \w+: ([^\n]*)/g)].map((m) => `${m[1]} ${m[2]!.replace(/line \d+/g, "line")}`);
-const counts = { "sem erro": 0, consertados: 0, comparados: 0, "já com outro erro antes": 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0, "escondidos por um erro à vista": 0 };
+const counts = { "sem erro": 0, consertados: 0, comparados: 0, "já com outro erro antes": 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0, "escondidos por um erro à vista": 0, "conversão que saía dos limites": 0 };
 const fixed = new Map<string, number>();
 let failures = 0;
 function fail(number: number, detail: string, before: string, after: string): void {
@@ -279,6 +302,7 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   const got = await behaviour(after, worker);
   if (got === null) return fail(number, "check aceitou, e build não", before, after);
   if (got.exit === "SIGTERM") return void slow.push({ number, before, after, wanted, told: first.stderr });
+  if (isUnmade(base, before, wanted, got)) return void counts["conversão que saía dos limites"]++;
   compare(number, before, after, wanted, got, first.stderr);
 }
 async function testHidden(number: number, worker: number, before: string): Promise<void> {

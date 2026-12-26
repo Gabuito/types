@@ -11,7 +11,7 @@ import { compiler, root, wine, workFolder } from "./system.ts";
 const main = (body: string) => `export function main(): void uses io.out {\n${body}\n}\n`;
 const text = readFileSync(join(root, "docs/types-2.md"), "utf8").replaceAll("\r\n", "\n");
 const parts = text.split(/^```ts\n/m).slice(1).map((part) => part.slice(0, part.indexOf("\n```") + 1));
-const written = text.match(/^A saída é:\n\n```\n([^]*?)^```$/m)![1]!; // a da seção 1
+const written = text.match(/^The output is:\n\n```\n([^]*?)^```$/m)![1]!; // a da seção 1
 const examples: Record<string, { around: (code: string) => string; output: string }> = {
   "type Expr =": { around: (code) => code, output: written },
   "interface Pair<A, B> {": {
@@ -76,8 +76,8 @@ export function main(): void uses io.out, fs.read, fs.write {
   },
   "function answer(request: Request): Response uses fs.read {": {
     around: (code) => `import { matchPath, Request, Response, simulate, textResponse } from "std/http";
-function showUser(id: string): Response { return textResponse(200, \`pessoa \${id}\`); }
-function sendFile(path: string): Response { return textResponse(200, \`arquivo \${path}\`); }
+function showUser(id: string): Response { return textResponse(200, \`person \${id}\`); }
+function sendFile(path: string): Response { return textResponse(200, \`file \${path}\`); }
 ${code}
 function ask(method: string, path: string): void uses io.out, io.err, fs.read {
   const all = simulate(\`\${method} \${path} HTTP/1.1\\r\\nHost: a\\r\\n\\r\\n\`, {}, answer);
@@ -90,11 +90,11 @@ export function main(): void uses io.out, io.err, fs.read {
   ask("GET", "/files/a/b.txt");
   ask("GET", "/nada");
 }\n`,
-    output: "200 pessoa 7\n405 use GET\n200 arquivo a/b.txt\n404 caminho desconhecido\n",
+    output: "200 person 7\n405 use GET\n200 file a/b.txt\n404 unknown path\n",
   },
 };
 const PROJECT = ['import { parseJson } from "std/json";', 'import { jsonResponse, Request, Response, serve, textResponse } from "std/http";'];
-const IN_TEST = 'test("não sai da pasta", () => {';
+const IN_TEST = 'test("does not leave the folder", () => {';
 
 const folder = workFolder("docs");
 const file = join(folder, "example.ty");
@@ -179,8 +179,8 @@ const answered = await types(["run"], project);
 const answers = answered.stdout.split("\n");
 if (
   answered.exit !== 0 || answers.length !== 7 || answers[0] !== '200 {"customer":"Ana","total":1400}'
-  || answers[1] !== "422 pedido vazio de Ana" || answers[2] !== "422 total grande demais" || !answers[3]!.startsWith("400 $.customer: ")
-  || answers[4] !== "405 use POST" || answers[5] !== "404 caminho desconhecido"
+  || answers[1] !== "422 empty order of Ana" || answers[2] !== "422 total too large" || !answers[3]!.startsWith("400 $.customer: ")
+  || answers[4] !== "405 use POST" || answers[5] !== "404 unknown path"
 ) fail("projeto da seção 1, respostas", told(answered));
 
 // O teste da seção 5, em um projeto com uma pasta `public` ao lado de types.json

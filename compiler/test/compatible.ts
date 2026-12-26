@@ -139,7 +139,7 @@ const words = (
 ).split(" ");
 
 const file = join(folder, "program.ty");
-const call = (path: string, command: string) => spawnSync(path, [command, file], { encoding: "latin1", timeout: 60_000, input: "", maxBuffer: 1 << 28 });
+const call = (path: string, command: string) => spawnSync(path, [command, file], { cwd: folder, encoding: "latin1", timeout: 60_000, input: "", maxBuffer: 1 << 28 });
 let tried = 0;
 let accepted = 0;
 let failures = 0;

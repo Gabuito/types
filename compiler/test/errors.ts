@@ -177,7 +177,7 @@ let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
 const onlyNew: string[] = [];
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "nomes trocados": 0, "palavras que agora são nomes": 0, "ref que agora é aceito": 0, "sem o ref, só o novo recusa": 0, "escondidos por outro erro": 0, "f<T>(x) com um f que não existe": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "nomes trocados": 0, "palavras que agora são nomes": 0, "ref que agora é aceito": 0, "sem o ref, só o novo recusa": 0, "escondidos por outro erro": 0, "let fora da função": 0, "[ que começa um tipo": 0, "função guardada que usa um ref": 0, "nome que não existe em um argumento": 0, "checked e outros que só chamam a si mesmos": 0, "f<T>(x) com um f que não existe": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
 function fail(title: string, text: string, message: string) {
   failures++;
   if (failures <= 40) console.log(`FALHOU ${title}: ${message.slice(0, 700)}`);
@@ -272,6 +272,21 @@ const ordered = (list: string[]) => list.every((one, i) => {
   return a[0] < b[0] || (a[0] === b[0] && (a[1] < b[1] || (a[1] === b[1] && list[i - 1]! < one)));
 });
 
+// O erro está entre o primeiro `open` a partir do lugar de `from` e o fechamento dele, ou o fim da linha, se não fecha.
+function within(text: string, from: string, open: string, error: string): boolean {
+  const [line, column] = place(from);
+  const row = text.split("\n")[line - 1]!;
+  const start = row.indexOf(open, column - 1);
+  if (start < 0 || place(error)[0] !== line) return false;
+  let depth = 0;
+  let end = start;
+  for (; end < row.length; end++) {
+    if ("([{".includes(row[end]!)) depth++;
+    if (")]}".includes(row[end]!) && --depth === 0) break;
+  }
+  return place(error)[1] - 1 > start && place(error)[1] - 1 <= end;
+}
+
 async function test(number: number, worker: number, plan: { base: string; whole: string; alone: string[]; names: string[] }) {
   const file = join(folder, `case-${worker}.ty`);
   const title = `${options.seed}-${number}`;
@@ -331,6 +346,11 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       totals["não suportados"]++;
       continue;
     }
+    // Recusado desde a 0.4.0, como em compatible.ts.
+    if (first.status === 0 && found.errors.length === 1 && / T0202 \w+: `(?:parse|checked|Map|Set|compare)` here is this function, not the predefined one: /.test(found.text)) {
+      totals["checked e outros que só chamam a si mesmos"]++;
+      continue;
+    }
     if (first.status === 101 && found.status === 1) { // o antigo quebra em `Math.abs()` e em `compare()`
       totals["quedas do antigo"]++;
       continue;
@@ -352,7 +372,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       const [line, column] = place(first.errors[0]!);
       const rows = text.split("\n");
       const earlier = [...rows.slice(0, line - 1), rows[line - 1]!.slice(0, column - 1)].join("\n").replace(/\/\/.*|\/\*[^]*?\*\//g, " ");
-      if (/^(?:(?:export )?(?:type|interface|class) )?(?:raw|own|ref|throws|uses)\b/.test(rows[line - 1]!.slice(column - 1)) || /\b(?:raw|own|ref|throws|uses)\s*$|\bref\s*\([^;]*$/.test(earlier)) {
+      if (/^(?:(?:export )?(?:type|interface|class) |<)?(?:raw|own|ref|throws|uses)\b/.test(rows[line - 1]!.slice(column - 1)) || /\b(?:raw|own|ref|throws|uses)\s*$|\bref\s*\([^;]*$/.test(earlier)) {
         if (found.status !== 1) return fail(title, plan.whole, `antes ${first.text}\nagora ${found.status} ${found.text}`);
         totals["palavras que agora são nomes"]++;
         continue;
@@ -379,16 +399,26 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     if (/ T0302 \w+: `ref` before the name is only for objects /.test(first.text) && !found.errors.includes(first.errors[0]!)) {
       let plain = text;
       let common = first;
+      const erased = new Set<string>(); // os parâmetros que ficaram sem o `ref`
       for (let round = 0; round < 20 && / T0302 \w+: `ref` before the name is only for objects /.test(common.text); round++) {
         const [line, column] = place(common.errors[0]!);
         const rows = plain.split("\n");
         const before = /\bref(?=\s*$)/.exec(rows[line - 1]!.slice(0, column - 1)) ?? /^ref\b/.exec(rows[line - 1]!.slice(column - 1));
         if (before === null) break;
         const at = /^ref\b/.test(rows[line - 1]!.slice(column - 1)) ? column - 1 : before.index;
+        const named = /^ref\s+(\w+)/.exec(rows[line - 1]!.slice(at));
+        if (named) erased.add(named[1]!);
         rows[line - 1] = `${rows[line - 1]!.slice(0, at)}   ${rows[line - 1]!.slice(at + 3)}`;
         plain = rows.join("\n");
         writeFileSync(file, plain, "latin1");
         common = await check(old, file);
+      }
+      // Uma função guardada não pode usar o que veio por `ref`: sem o `ref` desse parâmetro, esse erro não existe, e o
+      // antigo acusa o que vem depois.
+      const lent = / T0419 \w+: `(\w+)` is lent by `ref`/.exec(found.text)?.[1];
+      if (common.status === 1 && !found.errors.includes(common.errors[0]!) && lent !== undefined && erased.has(lent)) {
+        totals["função guardada que usa um ref"]++;
+        continue;
       }
       if (common.status === 1 && (found.status !== 1 || !found.errors.includes(common.errors[0]!))) return fail(title, text, `sem o ref, antes ${common.text}\nagora ${found.status} ${found.text}`);
       if (/ T0302 \w+: `ref` before the name is only for objects /.test(common.text)) return fail(title, text, `ref que não foi achado: ${common.text}`);
@@ -397,6 +427,25 @@ async function test(number: number, worker: number, plan: { base: string; whole:
         totals["sem o ref, só o novo recusa"]++;
         onlyNew.push(`${title}: ${found.text.split("\n").find((line) => / T\d{4} /.test(line))?.replace(/^\S+?:(?=\d)/, "")}`);
       }
+      continue;
+    }
+    // Um `[` agora começa um tipo, `[T; N]`: o erro passou do `[` para o que há de errado dentro dos mesmos colchetes.
+    if (/ T0102 \w+: found `\[`, expected a type/.test(first.text) && found.errors.some((one) => within(text, first.errors[0]!, "[", one))) {
+      totals["[ que começa um tipo"]++;
+      continue;
+    }
+    // Um nome que não existe, entre os argumentos da mesma chamada, é acusado, e não que falta o tipo que ele daria. O
+    // arquivo não o declara, nem a função, até a chamada.
+    if (/ T0317 /.test(first.text) && [...found.text.matchAll(/:(\d+:\d+): T0201 \w+: `(\w+)` is not declared/g)].some(([, at, name]) => {
+      const [line, column] = place(first.errors[0]!);
+      const rows = text.split("\n").slice(0, line);
+      const start = rows.findLastIndex((row) => /^(?:export )?function\b/.test(row));
+      const before = `${rows.slice(Math.max(start, 0), -1).join("\n")}\n${rows.at(-1)!.slice(0, column - 1)}`;
+      return within(text, first.errors[0]!, "(", `${at} T0201`)
+        && !new RegExp(`^(?:export )?(?:function|interface|class|struct|type|const) ${name}\\b`, "m").test(text)
+        && !new RegExp(`\\b(?:const|let) ${name}\\b|\\b${name}\\??:`).test(before);
+    })) {
+      totals["nome que não existe em um argumento"]++;
       continue;
     }
     // Uma união de textos sem nome é acusada ao ser lida, antes de se saber que o campo precisava de `readonly`.
@@ -414,7 +463,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     // Com a chave a mais, um `let` de dentro da função passa a estar fora dela. É acusado, e o seu nome também não.
     const lines = plan.whole.split("\n");
     if (hidden && [...found.text.matchAll(/:(\d+):(\d+): T0102 \w+: found `let`/g)].some(([, line, column]) => new RegExp(`^let ${hidden[1]}\\b`).test(lines[Number(line) - 1]!.slice(Number(column) - 1)))) {
-      totals["escondidos por outro erro"]++;
+      totals["let fora da função"]++;
       continue;
     }
     // Um engano logo depois do nome de um tipo tira dele os parâmetros, e o antigo acusava antes um uso
@@ -527,14 +576,25 @@ const plans = Array.from({ length: Number(options.count) }, (_, number) => {
   for (let n = 1 + (below(3) ? 0 : below(3)); n > 0; n--) whole = spoil(whole, 0, whole.length);
   return { base, whole, alone: [whole], names: [] };
 });
-// Achado na semente 23: a chave que falta deixa `let i` fora da função, e main usa outro `i`, que não existe.
-{
-  const base = "function first(values: u32[]): u32 {\n  if (values.length < 2) {\n    return 0;\n  }\n  const one: u32 = 1;\n  let i: u32 = one;\n  return i;\n}\nexport function main(): void {\n  for (let i: u32 = 0; i < 3; i++) { }\n}\n";
-  const brace = (text: string) => text.replace("2) {", "2) <");
-  const loop = (text: string) => text.replace("for (let i", "for (let j");
-  const before = totals["escondidos por outro erro"];
-  await test(-1, 0, { base, whole: brace(loop(base)), alone: [brace(base), loop(base)], names: [] });
-  if (failures === 0 && totals["escondidos por outro erro"] !== before + 1) fail("let fora da função", base, "a exceção não foi usada");
+// Um caso fixo de cada diferença aceita que os sorteios raramente mostram. Cada um precisa contar na sua linha.
+const accepts = "export function main(): void { }\n";
+const same = (whole: string) => ({ base: whole, whole, alone: [whole], names: [] });
+// A chave que falta deixa `let i` fora da função, e main usa outro `i`, que não existe.
+const base = "function first(values: u32[]): u32 {\n  if (values.length < 2) {\n    return 0;\n  }\n  const one: u32 = 1;\n  let i: u32 = one;\n  return i;\n}\nexport function main(): void {\n  for (let i: u32 = 0; i < 3; i++) { }\n}\n";
+const brace = (text: string) => text.replace("2) {", "2) <");
+const loop = (text: string) => text.replace("for (let i", "for (let j");
+const fixed: [keyof typeof totals, Parameters<typeof test>[2]][] = [
+  ["let fora da função", { base, whole: brace(loop(base)), alone: [brace(base), loop(base)], names: [] }],
+  ["[ que começa um tipo", same(`function g(names: string[]): void { const f: [x: string) => void = print; }\n${accepts}`)],
+  ["função guardada que usa um ref", same(`interface Person { name: string; }\nfunction g(ref p: u64): () => void { return () => { p.name = "a"; }; }\n${accepts}`)],
+  ["nome que não existe em um argumento", same(`function id<T>(x: T): T { return x; }\nfunction g(): void { const a = id(() => x); }\n${accepts}`)],
+  ["palavras que agora são nomes", same(`function f(a: u32): void { }\nexport function main(): void { f<throws>(1); }\n`)],
+  ["checked e outros que só chamam a si mesmos", same(`function checked(): u32 throws Overflow { return try checked(); }\n${accepts}`)],
+];
+for (const [name, plan] of fixed) {
+  const before = totals[name];
+  await test(-1, 0, plan);
+  if (totals[name] !== before + 1) fail(`caso fixo: ${name}`, plan.whole, "não contou como essa diferença");
 }
 let next = 0;
 await Promise.all([0, 1, 2, 3].map(async (worker) => {

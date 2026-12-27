@@ -1096,6 +1096,21 @@ function rejectUndefined(ref m: Compiler): void throws Rejected {
   }
 }
 
+// Says that nothing declares the name of this type, instead of what the type would have to be there.
+function refuseUnknown(ref m: Compiler, token: u64, type: u64): void throws Rejected {
+  const isNew: boolean =
+    isManaged(type)
+    && !isNullable(type)
+    && typeRecord(m, type).kind === TR_INTERFACE
+    && !typeRecord(m, type).declared;
+  if (isNew && !isBroken(m, type) && !isDeclaredLater(m, token)) {
+    tellUnknown(ref m, token, type);
+  }
+  if (isBroken(m, type)) {
+    try dismiss(ref m); // that there is no such type was told
+  }
+}
+
 // The name after own or ref.
 function parseResource(ref m: Compiler, mode: u64): u64 throws Rejected | Limit {
   const token: u64 = m.token;
@@ -1109,17 +1124,7 @@ function parseResource(ref m: Compiler, mode: u64): u64 throws Rejected | Limit 
       return mode | type;
     }
     m.token = token;
-    const isNew: boolean =
-      isManaged(type)
-      && !isNullable(type)
-      && typeRecord(m, type).kind === TR_INTERFACE
-      && !typeRecord(m, type).declared;
-    if (isNew && !isBroken(m, type) && !isDeclaredLater(m, token)) {
-      tellUnknown(ref m, token, type);
-    }
-    if (isBroken(m, type)) {
-      try dismiss(ref m); // that there is no such type was told
-    }
+    try refuseUnknown(ref m, token, type);
     try rejectOwned(ref m, token);
   }
   if (mode === TY_READONLY) {
@@ -1254,6 +1259,9 @@ function parseFixed(ref m: Compiler): u64 throws Rejected | Limit {
     isLinear(element)
     || (hasRecord(element) ? !isStruct(element) : element < TY_I8 || element > TY_BOOLEAN)
   ) {
+    if (m.tokens[first].kind === K_NAME) {
+      try refuseUnknown(ref m, first, element);
+    }
     try reject(
       ref m,
       302,

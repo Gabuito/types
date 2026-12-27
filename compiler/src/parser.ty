@@ -1616,13 +1616,25 @@ function parseTry(ref m: Compiler): Node throws Rejected | Limit {
   return statement;
 }
 
-// switch (e.kind), with the name of the catch
+// switch (e.kind), with the name of the catch. With another word there, or none, and a { after it,
+// that is what is wrong.
 function startsCases(m: Compiler, token: u64, name: u64): boolean {
-  return m.tokens[token].kind === KW_SWITCH
-    && m.tokens[token + 1].kind === P_LPAREN
-    && m.tokens[token + 2].kind === K_NAME
-    && wordAt(m, token + 2) === plain(m, name)
-    && m.tokens[token + 3].kind === P_DOT;
+  if (m.tokens[token].kind === K_END) {
+    return false;
+  }
+  const open: u64 = m.tokens[token].kind === P_LPAREN ? token : token + 1;
+  return m.tokens[open].kind === P_LPAREN
+    && m.tokens[open + 1].kind === K_NAME
+    && wordAt(m, open + 1) === plain(m, name)
+    && (
+      m.tokens[token].kind === KW_SWITCH
+      || (
+        m.tokens[open + 2].kind === P_DOT
+        && wordAt(m, open + 3) === W_KIND
+        && m.tokens[open + 4].kind === P_RPAREN
+        && m.tokens[open + 5].kind === P_LBRACE
+      )
+    );
 }
 
 // Labels are names of errors or, when values, any literal.

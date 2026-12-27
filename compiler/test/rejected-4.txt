@@ -846,3 +846,38 @@ export function main(): void uses io.out { print(`${bitsOf(§null)}`); }
 === T0302 Math.sqrt de null: o tipo esperado é f64
 export function main(): void uses io.out { print(`${Math.sqrt(§null)}`); }
 --- found `null`, expected `f64`
+=== T0201 [x; 3] de um tipo que não existe: um só erro
+function f(): void { const a: [§x; 3] = [1, 2, 3]; }
+--- `x` is not declared
+=== T0302 [T; N] de uma interface declarada depois
+function f(a: [§A; 3]): void { }
+interface A { x: u32; }
+--- found `A`, but the elements of an array of fixed size can only be numbers, `boolean`, a `struct` or another array of fixed size: for anything else, use one that grows
+=== T0319 Map com chave de objeto, usado por um método: um só erro
+interface P { a: u8; }
+function f(m: Map<§P, u8>): void { const all = m.values(); }
+--- `P` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0319 Set com chave de objeto e size: um só erro
+interface P { a: u8; }
+function f(m: Set<§P>): usize { return m.size; }
+--- `P` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0102 catch com erros de quem chama: switch escrito errado
+function f<E extends Error>(g: () => void throws E): void {
+  try { try g(); } catch (e) { §swicth (e.kind) { } }
+}
+--- found `swicth`, expected `switch`
+=== T0102 catch com erros de quem chama: if no lugar de switch
+function f<E extends Error>(g: () => void throws E): void {
+  try { try g(); } catch (e) { §if (e.kind) { } }
+}
+--- found `if`, expected `switch`
+=== T0102 catch com erros de quem chama: sem o switch
+function f<E extends Error>(g: () => void throws E): void {
+  try { try g(); } catch (e) { §(e.kind) { } }
+}
+--- found `(`, expected `switch`
+=== T0102 catch com erros de quem chama: switch sem o ponto
+function f<E extends Error>(g: () => void throws E): void {
+  try { try g(); } catch (e) { switch (e§(kind) { } }
+}
+--- found `(`, expected `.`

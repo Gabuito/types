@@ -1099,6 +1099,9 @@ function compareLimits(ref m: Compiler): boolean throws Rejected | Limit {
       && !meets(m, entry.type, entry.parameter!)
     ) {
       found = true;
+      if (entry.at === 0 && m.failed) { // in the library: it was told where the type is written
+        continue;
+      }
       try {
         try rejectLimit(ref m, entry);
       } catch (e) {

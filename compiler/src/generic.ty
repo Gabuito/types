@@ -564,6 +564,9 @@ function checkLimits(
       const its = typeRecord(m, parameter.type);
       const record = try limitWith(ref m, its, parameters, list, at);
       if (!meets(m, type, record)) {
+        if (at === 0 && m.failed) { // a function of the library: it was told where the type is written
+          try dismiss(ref m);
+        }
         const entry = blankLimitCheck();
         entry.parameter = record;
         entry.type = type;

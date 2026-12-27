@@ -1,0 +1,39 @@
+{
+  "commit": "fe59f76ad7984203e0b3a8dc58bd7a16a6ec3236",
+  "tree": "ffb3590ec421bb08d190dbf4796496a39be1f6f3",
+  "date": "2026-12-27T02:13:14.665Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "2 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "61 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 16669175: 0-errors-16669175: FALHOU 16669175-3168: falta /tmp/types-errors-JfGiT2/case-1.ty:2:38: T0201 unknown_name: `push` is not declared\nobtido /tmp/types-errors-JfGiT2/case-1.ty:2:36: T0203 assign_to_const: `l` is lent with `ref`: `l = ...` would not reach who called. Change its elements, or use another name: `let current = l;`\n/tmp/types-errors-JfGiT2/case-1.ty:10:28: T0102 syntax_error: found `=`, expected `)`\n/tmp/types-errors-JfGiT2/case-1.ty:11:16: T0102 syntax_error: found `{`, expected an expression\n\n4000 programas, 1 falhas (9 programas certos que o antigo recusa ficaram de fora): {\"iguais\":3144,\"aceitos\":286,\"com mais de um erro\":754,\"pares\":874,\"não suportados\":0,\"quedas do antigo\":3,\"nomes trocados\":832,\"palavras que agora são nomes\":20,\"ref que agora é aceito\":0,\"sem o ref, só o novo recusa\":0,\"escondidos por outro erro\":54,\"f<T>(x) com um f que não existe\":4,\"own ou ref antes de outro nome\":0,\"var, um nome antes\":121,\"--fix de tudo\":254,\"--fix de uma parte\":229,\"--fix sem efeit"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

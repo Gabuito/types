@@ -3,8 +3,9 @@
 // testes, exemplos e documentos daquele commit, programas sorteados por ele e o próprio
 // compilador. Cada um volta com nomes trocados por palavras que a linguagem ganhou depois.
 // Um programa com uma forma que saiu na 0.3.0 é passado à nova pelas correções do compilador, e tem de dar o
-// resultado antigo. Só as recusas das duas listas abaixo são aceitas. Contra a 0.3.0 e a 0.3.1, só as da 0.4.0, e nada é corrigido.
-// Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1|0.3.0|0.3.1] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
+// resultado antigo. Só as recusas das duas listas abaixo são aceitas. Contra a 0.3.0 e a 0.3.1, só as da 0.4.0, e nada é
+// corrigido. Contra a 0.4.0, nenhuma.
+// Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1|0.3.0|0.3.1|0.4.0] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -38,6 +39,12 @@ const versions: Record<string, { commit: string; sha256: string; cases: string[]
     cases: ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt", "programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "generics.txt"],
     documents: ["types-0.md", "types-1.md", "types-2.md", "types-3.md"],
   },
+  "0.4.0": {
+    commit: "54f762e",
+    sha256: "ca5ce2f8662b7780222bbcfea1b00cdfc2ab8bc13e3ab5da93b87f312f666703", // de types-0.4.0-linux-x64
+    cases: ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt", "programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "generics.txt"],
+    documents: ["types-0.md", "types-1.md", "types-2.md", "types-3.md", "types-4.md"],
+  },
 };
 
 // As quebras declaradas em docs/types-2.md e, sem correção que as resolva sozinha, em docs/types-3.md. Outra recusa
@@ -53,7 +60,7 @@ const excuses = [
   { name: "sem correção", report: / T0102 \w+: this `for` has no update[:,] | T0311 \w+: arrays have no `forEach`: / },
 ];
 
-// As da 0.4.0, da seção 14 da norma do Types-4 e declaradas em version.json, contra qualquer versão.
+// As da 0.4.0, da seção 14 da norma do Types-4 e declaradas em version.json, contra qualquer versão anterior a ela.
 const breaking = [
   { name: "um nome f32", report: / T0102 \w+: `f32` will be a type: choose another name/ },
   { name: "os casos de uma união dizem tipos diferentes", report: / T0317 \w+: nothing here tells which type / },
@@ -71,8 +78,9 @@ const { values: options } = parseArgs({
   },
 });
 const { commit, sha256, cases, documents } = versions[options.old]!;
-const isExact = options.old.startsWith("0.3."); // o mesmo texto, sem mudar nada, com o mesmo resultado
-const exceptions = isExact ? breaking : [...excuses, ...breaking];
+const isCorrection = options.old === "0.4.0"; // a mesma linha: nenhuma recusa nova
+const isExact = isCorrection || options.old.startsWith("0.3."); // o mesmo texto, sem mudar nada, com o mesmo resultado
+const exceptions = isCorrection ? [] : isExact ? breaking : [...excuses, ...breaking];
 const seed = Number(options.seed);
 const rounds = Number(options.rounds);
 const compiler = resolve(options.compiler);

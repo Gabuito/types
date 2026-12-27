@@ -1043,7 +1043,7 @@ export interface Compiler {
   fixes: u64[]; // pairs: place in the code of a distance to fill in, and the label
   temps: u64[]; // slot of each temporary value
   arrayTypes: Map<u64, u64>; // by the type of the elements and whether it is only read
-  limitReads: Map<u64, u64>; // the type that the limit of a type parameter says for a field, by the token that reads it
+  limitReads: Map<u64, u64>; // the type that the limit of a type parameter says for a field, by the place that reads it
   fixedTypes: Map<string, u64>; // [T; N], by the type of the elements and how many
   types: TypeRecord[]; // by type / TY_MANAGED. There is no type 0
   rejections: Rejection[]; // errors that wait to be told: see recover.ty

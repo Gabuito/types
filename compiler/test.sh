@@ -40,6 +40,7 @@ wait
 start 4-coletor heap.ts
 wait
 start 4-coletor-esforco collector.ts
+start 4-crescimento growth.ts
 start 4-cortados cut.ts --seed "$seed"
 start 4-numeros numbers.ts --seed "$seed" --count 300
 start 4-f32 floats.ts --seed "$seed" --count 1000

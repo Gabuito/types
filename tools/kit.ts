@@ -1,7 +1,7 @@
 // Monta uma pasta com tudo o que um computador real precisa para testar este commit:
 // só Node 20.11 ou mais novo, sem clang, NASM, npm nem suporte do Node a TypeScript.
 // node tools/kit.ts PASTA; lá, node tools/compare.js --rounds 30
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -69,6 +69,7 @@ for (const [target, compiler] of [
 }
 // Fora do repositório, como em um computador que só recebeu o kit: um arquivo que falte aparece aqui.
 const base = mkdtempSync(join(tmpdir(), "types-kit-"));
+chmodSync(base, 0o755); // modules.ts compila como outro usuário, que precisa chegar aqui
 try {
   const copy = join(base, "kit");
   cpSync(out, copy, { recursive: true });

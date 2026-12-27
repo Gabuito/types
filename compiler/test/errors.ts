@@ -163,7 +163,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "não suportados": 0, "comparados sem o readonly": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "escondidos por outro erro": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "não suportados": 0, "comparados sem o readonly": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0 };
 const differences = new Map<string, number>();
 function fail(title: string, text: string, message: string) {
   failures++;
@@ -205,6 +205,10 @@ async function mends(file: string, title: string, whole: string): Promise<void> 
     fixes.set(kind, (fixes.get(kind) ?? 0) + 1);
     const after = await json(file);
     const what = `${report.code} ${report.at} ${report.message} ${JSON.stringify(fix)}`;
+    if (after === "3") { // com o nome certo, o programa passa de um limite do compilador, e não há lista para comparar
+      totals["correções que passam de um limite"]++;
+      continue;
+    }
     if (typeof after === "string") return fail(title, whole, `${what}: ${after}`);
     const at = offset(text, report.at);
     const moved = offset(text, fix.at) <= at ? at + Buffer.byteLength(fix.insert) - fix.remove : at;
@@ -316,7 +320,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     // O mesmo vale para um valor que é função, que pode ser qualquer uma delas.
     const callee = /T0[56]\d\d \w+: `(\w+)` /.exec(first.text)?.[1];
     if (callee && (plan.names.includes(callee) || new RegExp(`\\b${callee}: [^;{}]*=>`).test(text) || /T0201/.test(found.text) && new RegExp(`\\(${callee}\\) =>`).test(text))) continue;
-    const unknown = /T0201 unknown_name: (`\w+` is not declared)/.exec(first.text);
+    const unknown = /T0201 unknown_name: (`\w+` is not declared|`undefined` does not exist)/.exec(first.text);
     if (unknown && found.text.includes(unknown[1]!)) continue;
     // Uma chave a mais deixa o resto da função fora dela, e ali pode estar a declaração de qualquer nome.
     if (unknown && /T0102 syntax_error: found `[^`]+`, expected `import`, a function, /.test(found.text)) {

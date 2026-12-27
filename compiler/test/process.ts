@@ -149,17 +149,28 @@ if (windows) {
   // Quem sai do grupo e da sessão, e perde o pai, também termina com os outros. Os de fora, não.
   const other = run(["/bin/sh", "-c", `setsid sleep ${kept} >/dev/null 2>&1 & echo $!`]).stdout.trim();
   const alive = (text: string) => run(["/bin/sh", "-c", `ps -eo args | grep -c "^${exact(text)}$"`]).stdout.trim();
-  // Uma corrente, em que cada processo cria o próximo e termina, e um processo que segue sem a sua primeira linha de
-  // execução.
+  // Uma corrente, em que cada processo cria o próximo e termina; uma árvore, em que todos criam outros sem parar, até
+  // o limite do usuário; e um processo que segue sem a sua primeira linha de execução. Se algum escapar, acaba
+  // sozinho em 30 s, para não ocupar todos os números de processo da máquina.
   const runner = join(place, "corrente");
   const c = `#include <pthread.h>
+#include <sys/resource.h>
+#include <time.h>
 #include <unistd.h>
-static void *stay(void *x) { for (;;) sleep(1); }
+static void *stay(void *x) { sleep(30); _exit(0); }
 int main(int count, char **args) {
   pthread_t other;
+  time_t end = time(0) + 30;
   if (args[1][0] == 'l') { pthread_create(&other, 0, stay, 0); pthread_exit(0); }
   if (args[1][0] == 's') setsid();
-  for (;;) if (fork() > 0) _exit(0);
+  if (args[1][0] == 'a') {
+    struct rlimit limit = { 300, 300 };
+    if (geteuid() == 0 && setreuid(65534, 65534) != 0) return 1; // o limite não vale para o administrador
+    if (setrlimit(RLIMIT_NPROC, &limit) != 0) return 1;
+    while (time(0) < end) fork();
+    return 0;
+  }
+  while (time(0) < end) if (fork() > 0) _exit(0);
 }
 `;
   const compiled = run(["clang", "-O1", "-pthread", "-x", "c", "-", "-o", runner], c);
@@ -167,6 +178,7 @@ int main(int count, char **args) {
   const escapes = compiled.exit !== 0 ? [] : [
     ["corrente", `'${runner}' c ${outer} & sleep ${outer}`],
     ["duas correntes em outras sessões", `for i in 1 2; do '${runner}' s ${outer} & done; sleep ${outer}`],
+    ["uma árvore que cresce até o limite", `'${runner}' a ${outer} & sleep ${outer}`],
     ["sem a primeira linha de execução", `'${runner}' l ${outer} & sleep ${outer}`],
   ];
   for (const [name, script] of [
@@ -179,7 +191,7 @@ int main(int count, char **args) {
   ] as [string, string][]) {
     const from = Date.now();
     expect(`encerrados: ${name}`, sh(script, { timeout: 700 }), failed("timedOut"));
-    holds(`logo: ${name}`, Date.now() - from < 5000, Date.now() - from);
+    holds(`logo: ${name}`, Date.now() - from < 9000, Date.now() - from);
     expect(`nenhum vivo: ${name}`, [alive(`sleep ${outer}`), run(["/bin/sh", "-c", `ps -eo args | grep "[ ]${exact(outer)}$" | wc -l`]).stdout.trim()], ["0", "0"]);
   }
   expect("os de fora continuam", alive(`sleep ${kept}`), "1");

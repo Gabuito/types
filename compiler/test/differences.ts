@@ -19,8 +19,9 @@ const texts: [section: string, old: RegExp, now: string][] = [
   ["6, copy in a generic", /`Json`, `Error`/, "`Json`, `Copyable`, `Error`"],
 ];
 
-// Só enquanto a referência é a 0.4.0: `plain` e `withoutRef` tiram do sorteio `f32` e `ref` de número. Quando a próxima
-// versão publicada virar a referência, as duas funções saem, e o teste volta a ver esses erros.
+// Só enquanto a referência é a 0.4.0: `plain` e `withoutRef` tiram do sorteio `f32` e `ref` de número, e `withoutReadonly`, uma
+// parte dos objetos `readonly`. Quando a próxima versão publicada virar a referência, as três funções saem, e o teste
+// volta a ver esses erros.
 //
 // `f32` era uma palavra guardada para um tipo, e agora é o tipo (seção 4). No texto, `f64` toma o lugar dela.
 export const plain = (text: string) => text.replace(/\bf32\b/g, "f64");
@@ -34,6 +35,20 @@ export function withoutRef(before: string, text: string): string | null {
   const row = rows[one.line - 1]!;
   if (row.slice(one.column - 1, one.column + 2) !== "ref") return null;
   rows[one.line - 1] = `${row.slice(0, one.column - 1)}   ${row.slice(one.column + 2)}`;
+  return rows.join("\n");
+}
+
+// `readonly` antes do nome de uma interface ou união era um erro de sintaxe, que escondia os outros, e agora é um tipo
+// (seção 7). Só quando as regras de baixo não explicam a diferença: dá o texto com espaços no lugar do primeiro
+// `readonly` que a versão publicada recusa, ou null se não há nenhum.
+export function withoutReadonly(before: string, text: string): string | null {
+  const one = linesOf(before).find(({ code, said }) => code === "T0102" && /, because only arrays, `Map` and `Set` can be `readonly`$/.test(said));
+  if (one === undefined) return null;
+  const rows = text.split("\n");
+  const row = rows[one.line - 1]!;
+  const at = row.slice(0, one.column - 1).lastIndexOf("readonly ");
+  if (at < 0) return null;
+  rows[one.line - 1] = `${row.slice(0, at)}${" ".repeat(8)}${row.slice(at + 8)}`;
   return rows.join("\n");
 }
 
@@ -94,7 +109,7 @@ export const rules: Rule[] = [
     explains: (gone, came) => {
       if (gone.code !== "T0102" || !/, because (?:only arrays, `Map` and `Set` can|a function cannot) be `readonly`$/.test(gone.said)) return null;
       const found = came.filter((one) => one.line === gone.line
-        && ((one.code === "T0302" && one.column < gone.column && /: `readonly` (?:is only for|cannot come before) /.test(one.said)) || (one.code === "T0102" && one.column === gone.column)));
+        && ((one.code === "T0302" && one.column < gone.column && /: `readonly` (?:is only for|cannot come before) |, so it cannot be `readonly`: |: `readonly` needs a | cannot come before `own` or `ref`: /.test(one.said)) || (one.code === "T0102" && one.column === gone.column)));
       return found.length > 0 ? found.slice(0, 1) : null;
     },
   },
@@ -115,6 +130,29 @@ export const examples: [name: string, text: string][] = [
   ["um erro repetido na linha 0, seção Types-0, line and column start at 1", `interface P { a: u8; }\nfunction f(m: Map<P, u8>): void { const all = m.values(); }\n${main}`],
   ["texto, seção 6, copy", `function f(a: u32): void { copy(a); }\n${main}`],
   ["texto, seção 6, copy in a generic", `function f<T extends Nada>(a: T): void { }\n${main}`],
+];
+
+// Dois programas achados pelo sorteio, que só `withoutReadonly` compara: o erro de sintaxe da 0.4.0 escondia o do tipo de
+// `u`, e no outro fazia aparecer um T0318 falso. Saem com ela.
+export const hidden: string[] = [
+  `interface Item { id: u64; }
+type Box<T extends { id: u64 }> =
+  | { readonly kind: "alpha"; readonly x: T; readonly s: string }
+  | { readonly kind: "beta"; readonly x: T; readonly n: u64 };
+function make(id: u64): readonly Box<Item> { return { kind: "beta", x: { id }, n: 42 }; }
+export function main(): void {
+  const u: Box<Item> = make(3);
+  if (u.kind === "alpha") { }
+}
+`,
+  `type Result<T> =  readonly kind: "ok"; readonly value: T } | { readonly kind: "none"; readonly why: string };
+function valueOr<T>(r: Result<T>, other: T): T { return r.kind === "ok" ? r.value : other; }
+export function main(): void uses io.out {
+  const a: u32 = 5;
+  print(valueOr({ kind: "ok", value: a }, 7));
+  print(valueOr({ kind: "none", main: "x" }, a));
+}
+`,
 ];
 
 export type Compared = { failures: string[]; used: string[] };

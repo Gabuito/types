@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { FUNCTIONS, PLACED, covering } from "./covered.ts";
-import { REFERENCE, compare, examples, plain, withoutRef } from "./differences.ts";
+import { REFERENCE, compare, examples, hidden, plain, withoutReadonly, withoutRef } from "./differences.ts";
 import { rebuild, versions } from "./released.ts";
 import { applyFix, compiler, reportsOf, root, workFolder, type Report } from "./system.ts";
 
@@ -163,7 +163,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "escondidos por outro erro": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "não suportados": 0, "comparados sem o readonly": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "escondidos por outro erro": 0 };
 const differences = new Map<string, number>();
 function fail(title: string, text: string, message: string) {
   failures++;
@@ -284,9 +284,19 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     writeFileSync(file, text, "latin1");
     first = await check(old, file);
   }
-  const now = text === plan.whole ? found : await check(compiler, file);
+  let now = text === plan.whole ? found : await check(compiler, file);
   if (first.status === 3 || now.status === 3) totals["não suportados"]++;
-  const { failures: left, used } = compare(first.text, now.text);
+  let { failures: left, used } = compare(first.text, now.text);
+  // O `readonly` que só agora é um tipo escondia outros erros: sem ele, os dois textos têm de receber a mesma resposta.
+  let less = left.length > 0 || first.status !== now.status ? withoutReadonly(first.text, text) : null;
+  if (less !== null) totals["comparados sem o readonly"]++;
+  for (; less !== null; less = withoutReadonly(first.text, text)) {
+    text = less;
+    writeFileSync(file, text, "latin1");
+    first = await check(old, file);
+    now = await check(compiler, file);
+    ({ failures: left, used } = compare(first.text, now.text));
+  }
   for (const one of used) differences.set(one, (differences.get(one) ?? 0) + 1);
   if (left.length > 0 || first.status !== now.status) return fail(title, text, `de ${first.status} para ${now.status}\n${left.join("\n")}`);
   if (used.length > 0) totals["com uma diferença da lista"]++;
@@ -371,6 +381,13 @@ for (const [name, whole] of examples) {
   await test(-1, 0, { base: whole, whole, alone: [whole], names: [] });
   if (differences.get(name) !== before + 1) fail(`caso fixo: ${name}`, whole, "não contou como essa diferença");
 }
+const skipped = () => totals["comparados sem o readonly"];
+for (const [i, whole] of hidden.entries()) {
+  const before = skipped();
+  await test(-1, 0, { base: whole, whole, alone: [whole], names: [] });
+  if (skipped() !== before + 1) fail(`caso fixo ${i + 1} sem o readonly`, whole, "não foi comparado assim");
+}
+const fixed = skipped();
 let next = 0;
 await Promise.all([0, 1, 2, 3].map(async (worker) => {
   while (next < plans.length) {
@@ -378,6 +395,8 @@ await Promise.all([0, 1, 2, 3].map(async (worker) => {
     await test(number, worker, plans[number]!);
   }
 }));
+// No máximo um em cada mil sorteados, para a exceção não crescer sem ninguém ver. O normal é cerca de um em cada dez mil.
+if (skipped() - fixed > Math.ceil(plans.length / 1000)) fail("limite", "", `${skipped() - fixed} programas comparados sem o readonly`);
 
 // Os limites.
 for (const count of [1, 99, 100, 101, 250]) {

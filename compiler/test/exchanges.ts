@@ -27,7 +27,7 @@ function random(below: number): number {
 const pick = <T>(list: readonly T[]): T => list[random(list.length)]!;
 
 // n número; V vetor de números; W vetor de V; P e Q interfaces, com campos de mesmo nome; L vetor de P.
-// rV, rW e rL são os mesmos vetores vistos como readonly. U é P | Q. X é um T extends { i } e Y é um
+// rV, rW e rL são os mesmos vetores vistos como readonly; rP e rQ, as mesmas interfaces; rM, um vetor readonly de rP. U é P | Q. X é um T extends { i } e Y é um
 // T extends { next }. E é um T sem limite, aqui um número, e G é T[], que pode ser o mesmo vetor que um V.
 // S é um struct { i: n; at: K }, K é [n; 3], Z é S[], D é um struct { s: S; m: S }, e F é ref n[].
 const FIELDS: Record<string, Record<string, string>> = {
@@ -38,11 +38,13 @@ const FIELDS: Record<string, Record<string, string>> = {
   U: { i: "n", next: "P", items: "V", s: "S" },
   X: { i: "n" },
   Y: { next: "P" },
+  rP: { i: "n", next: "rP", other: "rP", items: "rV", of: "rQ", s: "S" },
+  rQ: { i: "n", next: "rP", items: "rV", grid: "rW", s: "S" },
 };
-const ELEMENTS: Record<string, string> = { V: "n", W: "V", L: "P", G: "E", K: "n", Z: "S", F: "n", rV: "n", rW: "rV", rL: "P" };
+const ELEMENTS: Record<string, string> = { V: "n", W: "V", L: "P", G: "E", K: "n", Z: "S", F: "n", rV: "n", rW: "rV", rL: "P", rM: "rP" };
 const VARIABLES: Record<string, string> = {
   i: "n", j: "n", a: "V", b: "V", g: "W", h: "W", p: "P", q: "P", r: "P", u: "Q", v: "Q", l: "L", m: "L", ra: "rV", rg: "rW", rl: "rL",
-  w: "U", x: "X", y: "Y", e: "E", ea: "G", c: "S", c2: "S", z: "Z", z2: "Z", k: "K", d: "D", d2: "D", f: "F",
+  w: "U", x: "X", y: "Y", e: "E", ea: "G", c: "S", c2: "S", z: "Z", z2: "Z", k: "K", d: "D", d2: "D", f: "F", rm: "rM", rp: "rP",
 };
 const without = (rule: string): boolean => options.rule === rule;
 const INLINE = new Set(["S", "D", "K"]);
@@ -51,7 +53,7 @@ const isReadonly = (type: string): boolean => type.startsWith("r");
 function field(type: string, name: string): string[] {
   if (type === "U") return without("sem-uniao") ? [`field U.${name}`] : [`field P.${name}`, `field Q.${name}`];
   if (type === "X" || type === "Y") return [without("sem-limite") ? `field ${type}.${name}` : `field *.${name}`];
-  return [`field ${type}.${name}`];
+  return [without("sem-readonly") ? `field ${type}.${name}` : `field ${type.replace(/^r/, "")}.${name}`];
 }
 function element(type: string): string[] {
   if (type === "F" && without("sem-ref")) return [];
@@ -72,17 +74,18 @@ function place(want: string, depth: number, write: boolean): Place {
   if (depth > 0) {
     // Passar por um lugar é lê-lo.
     const base = (type: string): Place => {
-      const b = place(type, depth - 1, false);
-      return { text: type === "P" ? `${b.text}!` : b.text, reads: [...b.reads, ...(without("sem-caminho") && INLINE.has(type) ? [] : b.write)], write: [], used: [...b.used, type] };
+      const b = place(type, depth - 1, write && INLINE.has(type)); // o que está dentro por valor muda com quem o guarda
+      return { text: type === "P" || type === "rP" ? `${b.text}!` : b.text, reads: [...b.reads, ...(without("sem-caminho") && INLINE.has(type) ? [] : b.write)], write: [], used: [...b.used, type] };
     };
     for (const type in FIELDS) for (const name in FIELDS[type]) {
-      if (FIELDS[type]![name] !== want) continue;
-      all.push(() => { const b = base(type); return { text: `${b.text}.${name}`, reads: b.reads, write: field(type, name), used: b.used }; });
+      if (FIELDS[type]![name] !== want || (write && isReadonly(type))) continue;
+      const one = (): Place => { const b = base(type); return { text: `${b.text}.${name}`, reads: b.reads, write: field(type, name), used: b.used }; };
+      for (let k = type === "rP" ? 10 : 1; k > 0; k--) all.push(one);
     }
     for (const type in ELEMENTS) {
       if (ELEMENTS[type] !== want || (write && isReadonly(type))) continue;
       const one = (): Place => { const b = base(type), at = index(depth - 1); return { text: `${b.text}[${at.text}]`, reads: [...b.reads, ...at.reads], write: element(type), used: [...b.used, ...at.used] }; };
-      for (let k = isReadonly(type) ? 4 : 1; k > 0; k--) all.push(one);
+      for (let k = type === "rM" ? 30 : isReadonly(type) ? 4 : 1; k > 0; k--) all.push(one);
     }
   }
   return all.length > 0 ? pick(all)() : place(want, 1, write);
@@ -148,7 +151,8 @@ const LOCALS = `  let i = roll(ref o, 3); let j = roll(ref o, 3); let a = pickV(
   let p = pickP(ref o); let q = pickP(ref o); let r = pickP(ref o); let u = pickQ(ref o); let v = pickQ(ref o); let l = pickL(ref o); let m = pickL(ref o);
   let ra: readonly usize[] = pickV(ref o); const v0 = pickV(ref o); const v1 = pickV(ref o); let rg: (readonly usize[])[] = [v0, v1, v0]; let rl: readonly (P | null)[] = pickL(ref o);
   let w: U = pickQ(ref o); if (roll(ref o, 2) === 0) { w = o.ps[roll(ref o, 3)]; }
-  let c = newS(ref o); let c2 = newS(ref o); let z = pickZ(ref o); let z2 = pickZ(ref o); let k = newK(ref o); let d = newD(ref o); let d2 = newD(ref o); let e: E = e0;`;
+  let c = newS(ref o); let c2 = newS(ref o); let z = pickZ(ref o); let z2 = pickZ(ref o); let k = newK(ref o); let d = newD(ref o); let d2 = newD(ref o); let e: E = e0;
+  let rm: readonly (readonly P | null)[] = pickL(ref o); let rp: readonly P | null = pickP(ref o);`;
 const LAST = `  eo[0] = e; put(ref o, i); put(ref o, j); putV(ref o, a); putV(ref o, b); putW(ref o, g); putW(ref o, h); putP(ref o, p); putP(ref o, q); putP(ref o, r); putQ(ref o, u); putQ(ref o, v);
   putS(ref o, c); putS(ref o, c2); putK(ref o, k); putS(ref o, d.s); putS(ref o, d.m); putS(ref o, d2.s); putS(ref o, d2.m); putAll(ref o);`;
 
@@ -188,7 +192,7 @@ const WORLD = `
   let i = num(), j = num(), a = pickV(), b = pickV(), g = pickW(), h = pickW(), p = pickP(), q = pickP(), r = pickP(), u = pickQ(), v = pickQ(), l = pickL(), m = pickL();
   let ra = pickV(), v0 = pickV(), v1 = pickV(), rg = [v0, v1, v0], rl = pickL(), w = pickQ();
   if (roll(2) === 0) w = ps[roll(3)];
-  let c = newS(), c2 = newS(), z = pickZ(), z2 = pickZ(), k = newV(), d = newD(), d2 = newD();
+  let c = newS(), c2 = newS(), z = pickZ(), z2 = pickZ(), k = newV(), d = newD(), d2 = newD(), rm = pickL(), rp = pickP();
 `;
 const SHOW = `
   let hash = 0;
@@ -216,7 +220,7 @@ function inJavaScript(one: Exchange): number {
 const accepted: Exchange[] = [];
 const refused: Exchange[] = [];
 const forms: Record<string, number> = {};
-const FORMS: [string, string[]][] = [["vetor readonly", ["rV", "rW"]], ["vetor readonly de objetos", ["rL"]], ["união", ["U"]], ["parâmetro com limite", ["X", "Y"]], ["parâmetro sem limite", ["G"]], ["struct", ["S", "D"]], ["[T; N]", ["K"]], ["ref T[]", ["F"]]];
+const FORMS: [string, string[]][] = [["vetor readonly", ["rV", "rW"]], ["vetor readonly de objetos", ["rL"]], ["vetor readonly de objetos readonly", ["rM"]], ["união", ["U"]], ["parâmetro com limite", ["X", "Y"]], ["parâmetro sem limite", ["G"]], ["struct", ["S", "D"]], ["[T; N]", ["K"]], ["ref T[]", ["F"]]];
 for (let n = 0; n < count; n++) {
   const type = pick(["n", "n", "n", "V", "P", "P", "Q", "W", "E", "S", "S", "S", "K"]);
   const a = place(type, 3, true);

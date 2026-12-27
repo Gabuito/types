@@ -372,8 +372,9 @@ function protects(m: Compiler, from: u64, to: u64): boolean {
   return kind === TR_ARRAY
     ? protects(m, a.element, b.element)
     : a.element === b.element
-      && (a.values === 0 || b.values === 0 ? a.values === b.values
-      : protects(m, a.values, b.values));
+      && (
+        a.values === 0 || b.values === 0 ? a.values === b.values : protects(m, a.values, b.values)
+      );
 }
 
 // The interface with the name in the current token, which may be declared later.
@@ -656,9 +657,7 @@ export function caseOfType(m: Compiler, type: u64, inner: u64): Case | null {
   const record = typeRecord(m, type);
   let entry: Case | null = record.cases;
   while (
-    entry !== null
-    && entry.type !== inner
-    && (record.base === 0 || baseOf(m, entry.type) !== inner) // a case that can change, among `readonly` ones
+    entry !== null && entry.type !== inner && (record.base === 0 || baseOf(m, entry.type) !== inner) // a case that can change, among `readonly` ones
   ) {
     entry = entry.next;
   }
@@ -1346,8 +1345,11 @@ function hasField(m: Compiler, type: u64, wanted: Field): boolean {
   }
   const field = fieldNamed(m, type, wanted.name);
   return field !== null
-    && (field.type === wanted.type ? !field.isReadonly || wanted.isReadonly
-    : wanted.isReadonly && fits(m, field.type, wanted.type));
+    && (
+      field.type === wanted.type
+        ? !field.isReadonly || wanted.isReadonly
+        : wanted.isReadonly && fits(m, field.type, wanted.type)
+    );
 }
 
 // The type meets the limit of the parameter with this record.

@@ -2086,7 +2086,10 @@ export function rejectReadOnly(
     relate(ref m, symbol);
     name = symbol.name;
   }
-  addText(ref m, direct ? "%1n is " : view === null || view === n ? "this is " : "this is inside of ");
+  addText(
+    ref m,
+    direct ? "%1n is " : view === null || view === n ? "this is " : "this is inside of ",
+  );
   if (view !== null) {
     try reject(
       ref m,

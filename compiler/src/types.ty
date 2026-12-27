@@ -1204,7 +1204,12 @@ function parseMaybeNull(ref m: Compiler): u64 throws Rejected | Limit {
   } else if (peek(m) === P_LPAREN && opensParameters(m, first)) {
     if (readable) {
       m.token = start;
-      try rejectToken(ref m, 302, "%1k cannot come before a function, which has nothing to change", 0);
+      try rejectToken(
+        ref m,
+        302,
+        "%1k cannot come before a function, which has nothing to change",
+        0,
+      );
     }
     return try parseFunctionType(ref m);
   } else if (peek(m) === P_LPAREN) {
@@ -1221,7 +1226,12 @@ function parseMaybeNull(ref m: Compiler): u64 throws Rejected | Limit {
   } else {
     type = try parseScalar(ref m);
   }
-  if (readable && peek(m) !== P_LBRACKET && !isNullable(type) && (isInterface(m, type) || isUnion(m, type))) {
+  if (
+    readable
+    && peek(m) !== P_LBRACKET
+    && !isNullable(type)
+    && (isInterface(m, type) || isUnion(m, type))
+  ) {
     const open: u64 = openTo(m, type);
     if (open !== 0) {
       try reject(

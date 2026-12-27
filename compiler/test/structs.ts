@@ -540,9 +540,10 @@ function assign(depth: number): Both {
       count("grava em lugar achado por último, em [T; N]");
       const right = value(kind, depth);
       const compound = isFloat(kind) && chance(50);
+      // Uma variável é um lugar só: se o valor a troca inteira por um `ref`, a parte gravada é a do valor novo.
       return [
         `${found.types} ${compound ? "-" : ""}= ${right[0]};`,
-        `{ const r = ${found.root}; const s = ${found.steps}; ${compound ? "const old = at(r, s); " : ""}const v = ${right[1]}; put(r, s, ${compound ? typed(kind, "old - v") : "v"}); }`,
+        `{ const r = ${found.root}; const s = ${found.steps}; ${compound ? "const old = at(r, s); " : ""}const v = ${right[1]}; put(${found.root.startsWith("w.") ? "r" : found.root}, s, ${compound ? typed(kind, "old - v") : "v"}); }`,
       ];
     }
   }

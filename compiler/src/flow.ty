@@ -1562,6 +1562,9 @@ function lentInside(m: Compiler, n: Node, place: Node, isPlace: boolean): Node |
       parameter = parameter.next;
     }
   }
+  if (kind === E_CALL && isReading(n.value) && overlaps(m, place, n.first!.first!)) { // it writes in the array
+    return n.first!.first!;
+  }
   return lentInParts(m, n.first, place, isPlace)
     ?? lentInParts(m, n.second, place, isPlace)
     ?? lentInParts(m, n.third, place, isPlace);

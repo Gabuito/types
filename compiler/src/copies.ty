@@ -4,6 +4,7 @@ import {
   isFixed,
   isLinear,
   isManaged,
+  isNullable,
   isStruct,
   isWhole,
   typeRecord,
@@ -227,6 +228,19 @@ export function checkPlace(
   try checkMarked(ref m, argument, callee);
   const root = rootOf(value);
   const whole: boolean = isWhole(value.type);
+  const name = root.kind === E_NARROW && !whole ? root.first! : root;
+  const symbol = name.kind === E_NAME ? symbolOf(name) : null;
+  if (!whole && symbol !== null && isNullable(symbol.type)) { // the function would write a number where one or `null` is
+    relate(ref m, symbol);
+    try rejectNode(
+      ref m,
+      302,
+      name,
+      "%1n is %2t, and `ref` only lends a number or `boolean` whose type never has `null`: write `let changed = %1m;`, pass `ref changed`, and then `%1m = changed;`",
+      symbol.type,
+      0,
+    );
+  }
   if (
     (root.kind !== E_NAME && root.kind !== E_FIELD && root.kind !== E_INDEX)
     || (root.kind === E_NAME && symbolOf(root) === null)

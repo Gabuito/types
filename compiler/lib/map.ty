@@ -12,7 +12,8 @@
 //
 // Keys that are f64 or f32 are kept as their bits, after #keyBits or #keyBitsSingle.
 //
-// `#nothing()` is a value with all bits 0, for places that nobody reads again. The compiler
+// `#nothing()` is a value with all bits 0, or a struct with whatever was there, for places that nobody
+// reads again. The compiler
 // chooses what `#hash(k)` calls for the type of k.
 
 interface #Map<K extends Key, V> {

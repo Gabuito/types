@@ -881,3 +881,35 @@ function f<E extends Error>(g: () => void throws E): void {
   try { try g(); } catch (e) { switch (e§(kind) { } }
 }
 --- found `(`, expected `.`
+=== T0302 ref a um número que pode ser null, depois do teste
+function f(ref n: i32): void { n -= 6; }
+function g(a: i32): i32 | null { return a; }
+export function main(): void uses io.out {
+  let x = g(5);
+  if (x !== null) { f(ref §x); print(x); }
+}
+--- `x` is `i32 | null`, and `ref` only lends a number or `boolean` whose type never has `null`: write `let changed = x;`, pass `ref changed`, and then `x = changed;`
+--- 4:7 `x` is declared here
+=== T0302 ref a um u64 que pode ser null, depois do teste
+function f(ref n: u64): void { n += 6; }
+function g(a: u64): u64 | null { return a; }
+export function main(): void uses io.out {
+  let x = g(5);
+  if (x !== null) { f(ref §x); print(x); }
+}
+--- `x` is `u64 | null`, and `ref` only lends a number or `boolean` whose type never has `null`: write `let changed = x;`, pass `ref changed`, and then `x = changed;`
+--- 4:7 `x` is declared here
+=== T0415 readInput escreve no vetor de um elemento emprestado
+function f(ref x: u8, n: usize): void { if (n > 0) { x += 1; } }
+export function g(buf: ref u8[]): void throws ReadFailed | InputTooLong uses io.in {
+  f(ref buf[0], try readInput(ref §buf));
+}
+export function main(): void { }
+--- `f` receives `buf`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0415 readInputPart escreve no vetor de um elemento emprestado
+function f(ref x: u8, n: usize): void { if (n > 0) { x += 1; } }
+export function g(buf: ref u8[]): void throws ReadFailed uses io.in {
+  f(ref buf[0], try readInputPart(ref §buf));
+}
+export function main(): void { }
+--- `f` receives `buf`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place

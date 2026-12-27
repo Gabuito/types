@@ -995,3 +995,77 @@ export function main(): void uses io.out {
 }
 --- D0004
 3 1
+=== Map com struct e com [T; N]: delete, clear e mais de 8 chaves
+struct Point { x: u64; y: u64; }
+export function main(): void uses io.out {
+  const m = new Map<u32, Point>();
+  const b = new Map<u32, [u8; 3]>();
+  for (let i: u32 = 0; i < 40; i++) {
+    m.set(i, { x: u64(i), y: 2 });
+    b.set(i, [u8(i), 1, 2]);
+  }
+  for (let i: u32 = 0; i < 40; i++) {
+    if (i % 5 !== 0) { print(m.delete(i) !== b.delete(i)); }
+  }
+  let sum: u64 = 0;
+  for (const p of m.values()) { sum += p.x * p.y; }
+  for (const v of b.values()) { sum += u64(v[0]) * u64(v[2]); }
+  print(sum);
+  m.clear();
+  b.clear();
+  m.set(1, { x: 7, y: 8 });
+  print(m.delete(1));
+  print(`${m.size} ${b.size}`);
+}
+--- 0
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+560
+true
+0 0
+=== ref a um número testado: por outra variável
+function neg(ref x: i32): void { x = 0 - x; }
+function i(a: i32): i32 | null { return a; }
+export function main(): void uses io.out {
+  let x = i(5);
+  if (x !== null) {
+    let changed = x;
+    neg(ref changed);
+    x = changed;
+    print(x);
+    print(x < 0);
+  }
+}
+--- 0
+-5
+true

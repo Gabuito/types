@@ -1,5 +1,6 @@
 // Compara Map e Set com os do Node: um milhão de sequências sorteadas de operações, também
-// durante o `for`. As mesmas de collections.ty, que é o programa em Types.
+// durante o `for`. As mesmas de collections.ty, que é o programa em Types;
+// lá os valores são ora números, ora um `struct`, ora `[u8; 3]`.
 // Com --collect, em cada alocação há uma coleta, que apaga o que ninguém alcança.
 // Uso: node compiler/test/collections.ts [--wine] [--thousands MILHARES] [--seed SEMENTE] [--collect]
 import { spawn, spawnSync } from "node:child_process";

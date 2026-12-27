@@ -1,4 +1,12 @@
-import { elementOf, isFloat, isLinear, isManaged, isWhole, typeRecord } from "./compound.ty";
+import {
+  elementOf,
+  isFloat,
+  isLinear,
+  isManaged,
+  isNullable,
+  isWhole,
+  typeRecord,
+} from "./compound.ty";
 import { rootOf } from "./copies.ty";
 import {
   DEFECT_BOUNDS,
@@ -579,8 +587,10 @@ export function valueInto(
   if (kind === E_NAME || kind === E_FIELD || kind === E_INDEX || kind === E_NARROW) {
     try operandPart(ref m, ref c, ref n);
     try copyOperand(ref m, ref c, target, sizeOf(m, type));
-  } else if (kind === E_INT) { // null
-    markNull(ref m, ref c, type, target, 0);
+  } else if (kind === E_INT) { // null, or #nothing() for a type without it: a value that nobody reads, whatever it has
+    if (isNullable(type)) {
+      markNull(ref m, ref c, type, target, 0);
+    }
   } else if (kind === E_OBJECT) {
     for (let part: Node | null = n.first; part !== null; part = part.next) {
       const value = part.first!;

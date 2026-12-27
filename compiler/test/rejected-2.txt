@@ -625,7 +625,7 @@ function f<F extends Effect>(x: §F[]): void { }
 function f<E extends Error>(g: () => void throws E): void {
   try { try §g(); } catch (e) { switch (e.kind) { } }
 }
---- `g` can throw errors that only the caller knows, so it cannot be inside a `try` block
+--- `g` can throw errors that only the caller knows, so the `catch` cannot have a `switch`: undo what was done, and end every path in it with `throw e;`
 === T0501 throws E sem try, com correção
 function f<E extends Error>(g: () => void throws E): void throws E { §g(); }
 --- `g` can throw errors that only the caller knows, so the call needs `try`

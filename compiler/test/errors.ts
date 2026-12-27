@@ -69,6 +69,7 @@ const refused = [
   "ok 61 erros e nomes de erros e funções predefinidos em campos",
   "ok os tipos que a chamada genérica diz",
   "ok ref antes do nome de escalar", // aceito desde o Types-4
+  "ok ref e leitura", // também
   "own: ?. depois de soltar a primeira variável da função",
 ];
 // E estes, que o antigo aceita, são recusados desde a 0.2.1 e desde a 0.3.0.

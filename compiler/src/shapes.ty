@@ -319,6 +319,7 @@ export interface Symbol {
   marks: u64; // 1 = some literal uses it, 2 = it is assigned after its declaration
   box: Symbol | null; // with both: the variable that holds its box
   caught: boolean; // the name of a catch
+  undoes: boolean; // and of one without `switch`
   grows: boolean; // something is added to the end of the text that it holds
   broken: boolean; // an error hides what it is, so nothing is told about its uses
   origin: Node | null; // the value of its declaration, or the array of which it has the elements
@@ -357,6 +358,7 @@ export function blankSymbol(): Symbol {
     marks: 0,
     box: null,
     caught: false,
+    undoes: false,
     grows: false,
     broken: false,
     origin: null,
@@ -740,12 +742,34 @@ export function blankTrail(): Trail {
 export interface ErrorScope {
   errors: u64;
   untried: u64; // those of something without `try`, which was told
+  undoes: boolean; // the `catch` has no `switch`: all the errors go on
+  passes: u64; // the type parameters that stand for some of the errors
+  name: u64; // that the `catch` gives to the error
   thrown: Join; // the paths that go to the `catch`
   order: u64;
 }
 
 export function blankErrorScope(): ErrorScope {
-  return { errors: 0, untried: 0, thrown: blankJoin(), order: 0 };
+  return {
+    errors: 0,
+    untried: 0,
+    undoes: false,
+    passes: 0,
+    name: 0,
+    thrown: blankJoin(),
+    order: 0,
+  };
+}
+
+// The body of a `catch` without `switch`, which is being checked.
+export interface Undo {
+  outer: Undo | null;
+  symbol: Symbol; // its name
+  errors: u64;
+  passes: u64;
+  around: ErrorScope | null; // what is thrown there goes to it
+  breaks: Join | null; // of the loop or `switch` around it
+  continues: Join | null;
 }
 
 // Address to fill in after all code exists.
@@ -873,6 +897,7 @@ export interface Compiler {
   freed: u64; // those consumed by free, to tell the errors apart
   reached: u64; // 1 if the path can be reached
   searches: u64; // of where a variable was consumed
+  undoing: Undo | null;
   tryErrors: ErrorScope | null; // where to collect the errors of the try block
   breaks: Join | null;
   continues: Join | null;
@@ -1072,6 +1097,7 @@ export function blankCompiler(): Compiler {
     freed: 0,
     reached: 0,
     searches: 0,
+    undoing: null,
     tryErrors: null,
     breaks: null,
     owners: [],

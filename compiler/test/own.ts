@@ -1,4 +1,5 @@
-// O modelo da regra de `own` em desvios, laços e `try`, e do arquivo que não é fechado (T0420): seção 6 de types-3.md.
+// O modelo da regra de `own` em desvios, laços e `try`, e do arquivo que não é fechado (T0420): seção 6 de types-3.md. Também o que se lê
+// ao lado de um `ref` e o `catch` que desfaz, das seções 3 e 8 de types-4.md.
 // 1. Sorteia programas. 2. O modelo os aceita ou recusa, e diz onde o compilador libera. 3. Executa os aceitos, no
 // modelo, por todos os caminhos curtos e por alguns sorteados, com uma memória que acusa uso depois de liberar, liberação
 // dupla, vazamento e gravação perdida sem erro. 4. Confere que o compilador aceita e recusa os mesmos. 5. Compila uma parte
@@ -29,9 +30,11 @@ const pick = <T>(list: readonly T[]): T => list[random(list.length)]!;
 // ---------------------------------------------------------------- programas
 
 // As variáveis v são own u8[], e as w, own FileWriter. Os erros são A, B, FileFailed e DivisionByZero.
-const ERRORS = ["A", "B", "FileFailed", "DivisionByZero"];
+// E é o parâmetro de uma função genérica: os erros da função que ela recebe.
+const ERRORS = ["A", "B", "FileFailed", "DivisionByZero", "E"];
 const FILE = 2;
 const DIVISION = 3;
+const PASSED = 4;
 const isFile = (name: string) => name[0] === "w";
 
 // O que um caminho leva a um ponto: as variáveis que o compilador libera nele, e quais seguem vivas.
@@ -53,17 +56,22 @@ type Step = { edges?: Record<string, Edge> } & (
   | { t: "if"; a: Block; b: Block }
   | { t: "switch"; cases: Block[] }
   | { t: "try"; body: Block; cases: Case[] }
+  // x emprestado por ref, e no outro argumento uma leitura dele, ou o que o solta, o muda ou o empresta de novo.
+  | { t: "beside"; x: string; how: "read" | "eat" | "touch" | "twice" }
+  | { t: "undo"; body: Block; handler: Block } // um catch sem switch, que termina em throw e
+  | { t: "throwAgain" }
   | { t: "loop"; kind: string; condition: Step | null; step: Block; body: Block }
 );
-interface Program { returnsOwn: boolean; files: boolean; body: Block; end?: Edge | null }
+interface Program { returnsOwn: boolean; files: boolean; generic?: boolean; body: Block; end?: Edge | null }
 
 function hasBreak(block: Block): boolean {
-  return block.some((x) => x.t === "break" || (x.t === "if" && (hasBreak(x.a) || hasBreak(x.b))) || (x.t === "try" && hasBreak(x.body)));
+  return block.some((x) => x.t === "break" || (x.t === "if" && (hasBreak(x.a) || hasBreak(x.b))) || ((x.t === "try" || x.t === "undo") && hasBreak(x.body)));
 }
 const ends = (block: Block): boolean => block.some(endsAt);
 function endsAt(x: Step): boolean {
   switch (x.t) {
-    case "break": case "continue": case "throw": case "return": case "returnIt": return true;
+    case "break": case "continue": case "throw": case "return": case "returnIt": case "throwAgain": return true;
+    case "undo": return ends(x.body);
     case "if": return ends(x.a) && ends(x.b);
     case "loop": return x.kind === "true" && !hasBreak(x.body);
     case "switch": return x.cases.every(ends);
@@ -76,6 +84,7 @@ function errorsOf(block: Block, found = new Set<number>()): Set<number> {
   for (const x of [...block, ...(block.dead ?? [])]) {
     if (x.t === "call" || x.t === "throw" || x.t === "take" || x.t === "argument") found.add(x.k);
     if (x.t === "write") found.add(FILE);
+    if (x.t === "undo") errorsOf(x.body, found); // o que o catch lança é o que recebeu
     if (x.t === "checked") { found.add(DIVISION); if (x.k !== null) found.add(x.k); }
     if (x.t === "if") { errorsOf(x.a, found); errorsOf(x.b, found); }
     if (x.t === "switch") for (const one of x.cases) errorsOf(one, found);
@@ -86,11 +95,12 @@ function errorsOf(block: Block, found = new Set<number>()): Set<number> {
 }
 
 // Onde se está: as variáveis à vista, se há um laço em volta, e se `break` o alcança.
-interface Place { returnsOwn: boolean; files: boolean; names: string[]; depth: number; inLoop: boolean; breaks: boolean }
+interface Place { returnsOwn: boolean; files: boolean; generic: boolean; names: string[]; depth: number; inLoop: boolean; breaks: boolean }
 let next = 1;
 function simple(at: Place, consumes = true): Step {
   const x = pick(at.names);
-  const r = random(consumes ? 14 : 4);
+  const r = random(consumes ? 15 : 4);
+  if (r === 14) return isFile(x) ? { t: "write", x } : { t: "beside", x, how: pick(["read", "read", "read", "read", "read", "eat", "touch", "twice"] as const) };
   if (r >= 12) return { t: "checked", x, when: pick(["before", "after", "argument"] as const), k: random(2) ? random(2) : null };
   if (r < 3) return { t: isFile(x) ? "write" : "use", x };
   if (r < 4) return { t: "call", k: random(2) };
@@ -133,31 +143,62 @@ function drawStep(at: Place): Step {
       const condition: Step | null = kind !== "true" && kind !== "of" && random(5) === 0 ? { t: "eatInCondition", x: pick(at.names) } : null;
       return { t: "loop", kind, condition, step, body: drawBlock({ ...inside, inLoop: true, breaks: true }) };
     }
+    if (r < 10 && at.generic && random(2)) {
+      const body = drawBlock(inside);
+      const last = body.length > 0 && endsAt(body.at(-1)!) ? body.length - 1 : body.length;
+      body.splice(random(last + 1), 0, { t: "call", k: PASSED });
+      return { t: "undo", body, handler: drawHandler(at) };
+    }
     if (r < 10) {
+      inside.generic = false; // o erro que só quem chama conhece não tem case
       const body = drawBlock(inside);
       if (!errorsOf(body).size) body.unshift({ t: "call", k: random(2) });
-      return { t: "try", body, cases: [...errorsOf(body)].sort().map((k) => ({ k, body: drawBlock({ ...inside, breaks: false }, 3) })) };
+      return { t: "try", body, cases: [...errorsOf(body)].sort().map((k) => ({ k, body: drawBlock({ ...inside, breaks: false, generic: at.generic }, 3) })) };
     }
   }
   if (r === 10 && next < 4) return { t: "declare", x: (at.files && random(2) ? "w" : "v") + next++ };
   if (r === 11 && at.inLoop && at.breaks) return { t: "break" };
   if (r === 12 && at.inLoop) return { t: "continue" };
   if (r === 13) return { t: "throw", k: random(2) };
+  if (r === 16 && at.generic) return { t: "call", k: PASSED };
   if (r === 14) return at.returnsOwn ? { t: "returnIt", x: pick(at.names.filter((x) => !isFile(x))) } : { t: "return" };
   if (r === 15 && at.returnsOwn) return { t: "return" };
   return simple(at);
 }
+// O que o catch chama e pode lançar tem o próprio try. Todo caminho termina em throw e.
+function drawHandler(at: Place): Block {
+  const quiet = (): Step => {
+    for (;;) {
+      const x = simple(at);
+      if (errorsOf([x]).size === 0) return x;
+    }
+  };
+  const some = (): Block => Array.from({ length: random(3) }, quiet);
+  const maybeEnd = (): Block => [...some(), ...(random(3) === 0 ? [{ t: "throwAgain" } as const] : [])];
+  const block: Block = [];
+  for (let n = random(4); n > 0; n--) {
+    const kind = random(5);
+    if (kind === 0) block.push({ t: "if", a: maybeEnd(), b: random(2) ? some() : [] });
+    else if (kind === 1) {
+      const body: Block = [{ t: "call", k: random(2) }, simple(at)];
+      block.push({ t: "try", body, cases: [...errorsOf(body)].sort().map((k) => ({ k, body: maybeEnd() })) });
+    } else block.push(quiet());
+  }
+  block.push({ t: "throwAgain" });
+  return block;
+}
 function drawProgram(): Program {
   next = 1;
+  const generic = random(2) === 1;
   const returnsOwn = random(2) === 1;
   const files = random(3) > 0;
-  return { returnsOwn, files, body: drawBlock({ files, names: files ? ["v0", "w0"] : ["v0"], depth: 3, inLoop: false, breaks: false, returnsOwn }, 5) };
+  return { returnsOwn, files, generic, body: drawBlock({ files, generic, names: files ? ["v0", "w0"] : ["v0"], depth: 3, inLoop: false, breaks: false, returnsOwn }, 5) };
 }
 
 // ---------------------------------------------------------------- a regra
 
 // As regras estragadas de --broken. Com cada uma, a execução precisa achar uma falha.
-const BROKEN = ["sem liberar na junção", "o catch não junta", "a volta do laço não confere", "sem T0420", "um throw apanhado conta como saída"] as const;
+const BROKEN = ["sem liberar na junção", "o catch não junta", "a volta do laço não confere", "sem T0420", "um throw apanhado conta como saída", "ao lado de um ref, tudo é aceito", "o catch que desfaz não junta", "throw e não libera"] as const;
 let broken: (typeof BROKEN)[number] | "" = "";
 
 class Refused extends Error {}
@@ -170,6 +211,8 @@ function onlyThrows(block: Block, outside: boolean): boolean {
     if (x.t === "call" || x.t === "throw" || x.t === "take" || x.t === "argument" || x.t === "write" || x.t === "checked") exits.add(outside && !inTry ? "sai" : "é apanhado");
     switch (x.t) {
       case "throw": return false;
+      case "throwAgain": exits.add(outside && !inTry ? "sai" : "é apanhado"); return false;
+      case "undo": return list(x.body, true); // o que ele apanha continua
       case "return": case "returnIt": case "break": case "continue": exits.add(x.t); return false;
       case "if": return [list(x.a, inTry), list(x.b, inTry)].some(Boolean);
       case "switch": return x.cases.map((body) => list(body, inTry)).some(Boolean);
@@ -197,7 +240,8 @@ function onlyThrows(block: Block, outside: boolean): boolean {
   return [...exits].every((exit) => exit === "sai");
 }
 
-interface Around { outside: boolean; throws: Edge[]; catchNames: string[]; breaks: Edge[]; continues: Edge[]; loopNames: string[] }
+// caught: os erros que o catch em volta pode ter recebido.
+interface Around { outside: boolean; caught: number[]; throws: Edge[]; catchNames: string[]; breaks: Edge[]; continues: Edge[]; loopNames: string[] }
 
 // O código da recusa, ou null. Deixa em cada passo o que o compilador libera em cada caminho que sai dele.
 function judge(program: Program): string | null {
@@ -238,6 +282,8 @@ function judge(program: Program): string | null {
       if (x.t === "declare") live[x.x] = true;
       else if ("x" in x && !live[x.x]) throw new Refused("T0411");
       if (x.t === "choose" && x.y !== null && !live[x.y]) throw new Refused("T0411");
+      if (x.t === "beside" && x.how !== "read") throw new Refused("T0415");
+      if (x.t === "undo") for (const body of [x.body, x.handler]) unreached(body, live);
       if (x.t === "if") for (const body of [x.a, x.b]) unreached(body, live);
       if (x.t === "switch") for (const body of x.cases) unreached(body, live);
       if (x.t === "try") for (const body of [x.body, ...x.cases.map((handler) => handler.body)]) unreached(body, live);
@@ -275,6 +321,25 @@ function judge(program: Program): string | null {
         if (x.t === "write") throws(x, live, at, FILE);
         return live;
       case "call": throws(x, live, at, x.k); return live;
+      case "beside":
+        if (!live[x.x]) throw new Refused("T0412");
+        if (x.how !== "read" && broken !== "ao lado de um ref, tudo é aceito") throw new Refused("T0415");
+        if (x.how === "eat") live[x.x] = false;
+        return live;
+      case "throwAgain":
+        for (const k of at.caught) throws(x, live, at, k, null, `throw${k}`);
+        if (broken === "throw e não libera") for (const edge of Object.values(x.edges ?? {})) edge.release = [];
+        return null;
+      case "undo": {
+        const inside: Around = { ...at, outside: false, throws: [], catchNames: Object.keys(live) };
+        const end = list(x.body, live, inside);
+        const start = broken === "o catch que desfaz não junta" ? { ...live } : join(inside.throws, true);
+        for (const edge of inside.throws) {
+          if ((edge.release.some(isFile) || edge.pending) && edge.error !== FILE) lost ||= !onlyThrows(x.handler, at.outside);
+        }
+        list(x.handler, start ?? live, { ...at, caught: [...errorsOf(x.body)], ...(start ? {} : { throws: [], continues: [] }) });
+        return end ? join([arrive(x, "body", end)]) : null;
+      }
       case "free": consume(live, x.x, "T0413"); return live;
       case "take": case "argument": consume(live, x.x, "T0411"); throws(x, live, at, x.k, x.t === "argument" ? x.x : null); return live;
       case "checked":
@@ -349,7 +414,7 @@ function judge(program: Program): string | null {
     }
   };
   try {
-    const end = list(program.body, program.files ? { v0: true, w0: true } : { v0: true }, { outside: true, throws: [], catchNames: [], breaks: [], continues: [], loopNames: [] });
+    const end = list(program.body, program.files ? { v0: true, w0: true } : { v0: true }, { outside: true, caught: [], throws: [], catchNames: [], breaks: [], continues: [], loopNames: [] });
     program.end = end ? { release: Object.keys(end).filter((name) => end[name]), live: {} } : null;
     if (program.end) closes(program.end.release);
     return lost && broken !== "sem T0420" ? "T0420" : null;
@@ -377,6 +442,7 @@ function execute(program: Program, choose: () => boolean): boolean {
   const which: Record<string, number> = {};
   const declare = (name: string) => { which[name] = live.push(true) - 1; };
   let steps = 0;
+  const caught: number[] = [];
   let dropped = false; // um arquivo foi fechado sem que ninguém soubesse
   const use = (name: string) => { if (!live[which[name]!]) throw new Fault("uso depois de liberar"); };
   const release = (name: string) => {
@@ -397,6 +463,26 @@ function execute(program: Program, choose: () => boolean): boolean {
       case "use": use(x.x); return;
       case "write": use(x.x); if (choose()) fail(x, FILE); return;
       case "call": if (choose()) fail(x, x.k); return;
+      case "beside":
+        if (x.how === "eat") release(x.x);
+        use(x.x);
+        return;
+      case "throwAgain": return fail(x, caught.at(-1)!, `throw${caught.at(-1)}`);
+      case "undo":
+        try {
+          list(x.body);
+        } catch (jump) {
+          if (!(jump instanceof Jump) || jump.to !== "throw") throw jump;
+          caught.push(jump.error!);
+          try {
+            list(x.handler);
+          } finally {
+            caught.pop();
+          }
+          throw new Fault("o catch que desfaz terminou sem lançar");
+        }
+        go(x.edges?.body);
+        return;
       case "free": release(x.x); return;
       case "take": release(x.x); if (choose()) fail(x, x.k); return; // libera quem recebeu
       case "argument":
@@ -528,7 +614,10 @@ function functionText(program: Program, name: string): string {
   const one = (x: Step): string => {
     switch (x.t) {
       case "use": return `${x.x}[0] = 1;`;
-      case "call": return `try call${x.k}();`;
+      case "call": return x.k === PASSED ? "try work(1);" : `try call${x.k}();`;
+      case "beside": return x.how === "twice" ? `pair(ref ${x.x}, ref ${x.x});` : `look(ref ${x.x}, ${x.how === "read" ? pick([`${x.x}.length`, `usize(${x.x}[0])`, `sizeOf(${x.x})`]) : x.how === "eat" ? `eatSize(${x.x})` : `touch(ref ${x.x})`});`;
+      case "undo": return `try { ${list(x.body)} } catch (u) { ${list(x.handler)} }`;
+      case "throwAgain": return "throw u;";
       case "free": return `free(${x.x});`;
       case "write": return `try ${x.x}.write("x");`;
       case "take": return x.k === FILE ? `try closeFile(${x.x});` : `try take${x.k}${kind(x.x)}(${x.x});`;
@@ -559,7 +648,7 @@ function functionText(program: Program, name: string): string {
       }
     }
   };
-  return `function ${name}(v0: own u8[]${program.files ? ", w0: own FileWriter" : ""}): ${program.returnsOwn ? "own u8[]" : "void"}${thrown(program.body)} { ${list(program.body)}${program.returnsOwn && !ends(program.body) ? " return make();" : ""} }`;
+  return `function ${name}${program.generic ? "<E extends Error, F extends Effect>" : ""}(v0: own u8[]${program.files ? ", w0: own FileWriter" : ""}${program.generic ? ", work: (n: u32) => void throws E uses F" : ""}): ${program.returnsOwn ? "own u8[]" : "void"}${thrown(program.body)} { ${list(program.body)}${program.returnsOwn && !ends(program.body) ? " return make();" : ""} }`;
 }
 // Cada pergunta é um byte da entrada: quem testa escolhe o caminho.
 const last = (kind: string, type: string) => [null, 0, 1].map((k) => `
@@ -573,6 +662,11 @@ class B extends Error { }
 type Key2 = "a" | "b";
 type Key3 = "a" | "b" | "c";
 interface Box { pass: (x: boolean) => boolean; }
+function look(a: ref u8[], n: usize): void { a[0] = u8(n & 1); }
+function pair(a: ref u8[], b: ref u8[]): void { a[0] = b[0]; }
+function touch(a: ref u8[]): usize { a[0] = 2; return 1; }
+function sizeOf(a: ref readonly u8[]): usize { return a.length; }
+function eatSize(x: own u8[]): usize { free(x); return 1; }
 function coin(): boolean { const b = make(); try { return try readInputPart(ref b) === 0 ? b[7] === 0 : b[0] === 49; } catch (e) { switch (e.kind) { case "ReadFailed": return false; } } }
 function maybe(): boolean | null { return coin() ? null : coin(); }
 function box(): Box | null { return coin() ? null : { pass: (x) => x }; }
@@ -617,6 +711,9 @@ const attempt = (body: Block, cases: Record<number, Block>): Step => ({ t: "try"
 const dead = (block: Block, step: Step): Block => Object.assign(block, { dead: [step] });
 const eaten = (): Step => ({ t: "eatInCondition", x: "v0" });
 // Nome, código e corpo, e se a função devolve own u8[].
+const beside = (how: "read" | "eat" | "touch" | "twice"): Step => ({ t: "beside", x: "v0", how });
+const work = (): Step => ({ t: "call", k: PASSED });
+const undo = (body: Block, handler: Block): Step => ({ t: "undo", body, handler: [...handler, { t: "throwAgain" }] });
 const FIXED: [string, string | null, Block, boolean?][] = [
   ["try g, free; catch sem uso", null, [attempt([call(), free()], { 0: [] })]],
   ["sai do laço depois de consumir", null, [loop([when([free(), leave()]), use()], "true")]],
@@ -679,6 +776,16 @@ const FIXED: [string, string | null, Block, boolean?][] = [
   ["arquivo, checked falha antes de fechar", "T0420", [attempt([checked("before", "w0", 0)], { 0: [], 3: [] })]],
   ["arquivo, checked em outro argumento", "T0420", [attempt([checked("argument", "w0", 0)], { 0: [], 3: [] })]],
   ["arquivo, checked falha antes, e sai", null, [checked("before", "w0", 0)]],
+  ["lê ao lado de um ref", null, [beside("read"), use()]],
+  ["solta ao lado de um ref", "T0415", [beside("eat")]],
+  ["muda ao lado de um ref", "T0415", [beside("touch")]],
+  ["empresta duas vezes", "T0415", [beside("twice")]],
+  ["o catch que desfaz libera", null, [undo([work(), use()], [free()]), use()]],
+  ["o catch que desfaz lê o que o try soltou", "T0412", [undo([free(), work()], [use()])]],
+  ["o try solta às vezes, e o catch que desfaz libera", "T0413", [undo([when([free()]), work()], [free()])]],
+  ["o try solta às vezes antes do erro", null, [undo([when([free(), back()]), work()], [])]],
+  ["um catch que desfaz dentro de outro", null, [undo([undo([work()], [use()]), take()], [])]],
+  ["arquivo, o catch que desfaz deixa o erro sair", null, [undo([work(), close()], []) ]],
   ["arquivo, um catch a que nada chega volta", null, [attempt([call(), close()], { 0: [loop([when(dead([leave()], attempt([call(1)], { 1: [back()] })), [leave()])], "true"), raise(1)], 2: [] })]],
 ];
 
@@ -700,7 +807,7 @@ if (process.argv.includes("--broken")) {
     let drawn = 0;
     for (; found === null && drawn < 20_000; drawn++) { // primeiro os casos fixos
       const fixed = FIXED[drawn];
-      const program = fixed ? { returnsOwn: fixed[3] ?? false, files: fixed[0].startsWith("arquivo"), body: fixed[2] } : drawProgram();
+      const program = fixed ? { returnsOwn: fixed[3] ?? false, files: fixed[0].startsWith("arquivo"), body: fixed[2], generic: true } : drawProgram();
       found = judge(program) === null ? fault(program) : null;
     }
     if (found === null) failures.push(`${rule}: nada foi achado em ${drawn} programas`);
@@ -712,7 +819,7 @@ if (process.argv.includes("--broken")) {
 }
 
 for (const [name, code, body, returnsOwn = false] of FIXED) {
-  const program: Program = { returnsOwn, body, files: name.startsWith("arquivo") };
+  const program: Program = { returnsOwn, body, files: name.startsWith("arquivo"), generic: true };
   const found = judge(program) ?? fault(program);
   if (found !== code) failures.push(`caso fixo, ${name}: esperado ${code}, e veio ${found}: ${functionText(program, "f")}`);
 }
@@ -760,8 +867,9 @@ function compare(programs: Program[], wanted: (string | null)[], first: number) 
 // Todos em um só programa, dez vezes cada um, com um caminho sorteado por vez.
 function execution(programs: Program[]) {
   const calls = programs.map((program, i) => {
-    const errors = [...errorsOf(program.body)].sort();
-    const call = `run${i}(make()${program.files ? ", makeFile()" : ""});`;
+    const passed = i % 2; // o erro que a função recebida lança
+    const errors = [...new Set([...errorsOf(program.body)].map((k) => (k === PASSED ? passed : k)))].sort();
+    const call = `run${i}(make()${program.files ? ", makeFile()" : ""}${program.generic ? `, (n) => { try call${passed}(); }` : ""});`;
     const held = program.returnsOwn ? `const r = ${errors.length ? "try " : ""}${call} r[0] = 1;` : `${errors.length ? "try " : ""}${call}`;
     return errors.length ? `try { ${held} } catch (e) { switch (e.kind) { ${errors.map((k) => `case "${ERRORS[k]}": break;`).join(" ")} } }` : `if (true) { ${held} }`;
   });

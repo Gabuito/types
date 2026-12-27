@@ -264,10 +264,12 @@ import {
   undeclared,
 } from "./recover.ty";
 import {
+  mend,
   mendBrace,
   mendEquality,
   mendSemicolon,
   mendWord,
+  piece,
   suggest,
   suggestDeclared,
   valuesHere,
@@ -292,6 +294,7 @@ import {
   closing,
   countTypes,
   expectClose,
+  hasErrorParameter,
   opensParameters,
   parseElement,
   parseInterface,
@@ -1554,6 +1557,20 @@ function parseTry(ref m: Compiler): Node throws Rejected | Limit {
   const name: u64 = try declarable(ref m, false);
   statement.value = name;
   try expect(ref m, P_RPAREN);
+  if (hasErrorParameter(m) && peek(m) === P_LBRACE && !startsCases(m, m.token + 1, name)) {
+    statement.op = m.tokens[m.token + 1].at;
+    statement.flag = 1;
+    const only = try newNode(ref m, S_CASE);
+    const locals = m.locals;
+    try showLocal(ref m, name);
+    const body = try parseBlock(ref m);
+    m.locals = locals;
+    only.second = body;
+    only.flag = 1;
+    statement.second = only;
+    m.depth -= 1;
+    return statement;
+  }
   try expect(ref m, P_LBRACE);
   statement.op = m.tokens[m.token].at;
   try expect(ref m, KW_SWITCH);
@@ -1597,6 +1614,15 @@ function parseTry(ref m: Compiler): Node throws Rejected | Limit {
   try expect(ref m, P_RBRACE);
   m.depth -= 1;
   return statement;
+}
+
+// switch (e.kind), with the name of the catch
+function startsCases(m: Compiler, token: u64, name: u64): boolean {
+  return m.tokens[token].kind === KW_SWITCH
+    && m.tokens[token + 1].kind === P_LPAREN
+    && m.tokens[token + 2].kind === K_NAME
+    && wordAt(m, token + 2) === plain(m, name)
+    && m.tokens[token + 3].kind === P_DOT;
 }
 
 // Labels are names of errors or, when values, any literal.
@@ -1741,6 +1767,118 @@ function takesScalar(m: Compiler, name: u64): boolean {
 }
 
 // Assignment, ++, -- or call, without the semicolon.
+// [a, b] = [b, a], the only destructuring in an assignment. It becomes const t = a; a = b; b = t;
+// where nothing can name t. Each place is read again from its tokens every time that it is needed.
+function parseExchange(ref m: Compiler): Node throws Rejected | Limit {
+  const open: u64 = m.token;
+  const equals: u64 = closing(m, open); // the ] is right before it
+  const group = try newNode(ref m, S_GROUP);
+  group.flag = 1;
+  advance(ref m);
+  const first: u64 = m.token;
+  const a = try parsePlace(ref m, equals);
+  const comma: u64 = m.token;
+  if (peek(m) !== P_COMMA) {
+    try rejectExchange(ref m, equals);
+  }
+  advance(ref m);
+  const b = try parsePlace(ref m, equals);
+  const last: u64 = m.token - 1;
+  skipLast(ref m, P_RBRACKET);
+  if (m.token !== equals - 1) {
+    try rejectExchange(ref m, equals);
+  }
+  const start: u64 = equals + 2; // of the first place on the right
+  if (m.tokens[equals + 1].kind !== P_LBRACKET) {
+    try rejectExchange(ref m, equals);
+  }
+  const middle: u64 = sameTokens(m, comma + 1, last, start);
+  if (middle === 0 || m.tokens[middle].kind !== P_COMMA) {
+    try rejectExchange(ref m, equals);
+  }
+  const after: u64 = sameTokens(m, first, comma - 1, middle + 1);
+  if (after === 0) {
+    try rejectExchange(ref m, equals);
+  }
+  m.token = after;
+  skipLast(ref m, P_RBRACKET);
+  const end: u64 = m.token;
+  if (peek(m) !== P_RBRACKET) {
+    try rejectExchange(ref m, equals);
+  }
+  group.value = first;
+  group.op = comma - 1;
+  group.note = comma + 1;
+  group.extra = last;
+  m.token = first;
+  const hidden = try newNode(ref m, S_DECLARE);
+  hidden.flag = 1;
+  hidden.note = NONE;
+  hidden.first = a;
+  const one = try newNode(ref m, S_ASSIGN);
+  one.op = NONE;
+  one.first = try parsePostfix(ref m);
+  m.token = comma + 1;
+  one.second = b;
+  const two = try newNode(ref m, S_ASSIGN);
+  two.op = NONE;
+  two.first = try parsePostfix(ref m);
+  const kept = try newNode(ref m, E_HOLE);
+  kept.body = hidden;
+  two.second = kept;
+  m.token = comma + 1;
+  group.second = try parsePostfix(ref m); // to know its type before the assignments
+  group.first = hidden;
+  hidden.next = one;
+  one.next = two;
+  m.token = end + 1;
+  return group;
+}
+
+function parsePlace(ref m: Compiler, equals: u64): Node throws Rejected | Limit {
+  const place = (try parsePostfix(ref m))!;
+  if (place.kind !== E_NAME && place.kind !== E_INDEX && place.kind !== E_FIELD) {
+    try rejectExchange(ref m, equals);
+  }
+  return place;
+}
+
+function rejectExchange(ref m: Compiler, equals: u64): void throws Rejected {
+  m.token = equals;
+  try rejectToken(
+    ref m,
+    102,
+    "the only assignment to several places exchanges two of them, as in `[a, b] = [b, a];`: write one assignment for each, as in `a = c; b = d;`",
+    0,
+  );
+}
+
+// Where what is written from b ends, if it is the same as from a to last, or 0. `types format` can put
+// a comma at the end of a list in only one of them.
+export function sameTokens(m: Compiler, a: u64, last: u64, b: u64): u64 {
+  let other: u64 = b;
+  for (let token: u64 = a; token <= last; token++) {
+    if (!endsList(m, token)) {
+      if (endsList(m, other)) {
+        other++;
+      }
+      const x = m.tokens[token];
+      const y = m.tokens[other];
+      if (x.kind !== y.kind || x.value !== y.value || x.len !== y.len) {
+        return 0;
+      }
+      other++;
+    }
+  }
+  return other;
+}
+
+// This is a comma that changes nothing, as in f(a,).
+function endsList(m: Compiler, token: u64): boolean {
+  const next: u64 = m.tokens[token].kind === P_COMMA ? m.tokens[token + 1].kind : 0;
+  return next === P_RPAREN || next === P_RBRACKET || next === P_GT;
+}
+
 function parseSimple(ref m: Compiler): Node throws Rejected | Limit {
   if (startsVar(m)) {
     try rejectVar(ref m);
@@ -1756,6 +1894,9 @@ function parseSimple(ref m: Compiler): Node throws Rejected | Limit {
     || start === K_END
   ) {
     try syntaxError(ref m, "a statement");
+  }
+  if (start === P_LBRACKET && m.tokens[Math.max(closing(m, m.token), 1)].kind === P_ASSIGN) {
+    return try parseExchange(ref m);
   }
   const place = (start === KW_TRY ? try parseUnary(ref m) : try parsePostfix(ref m))!;
   const what: u64 = place.kind;
@@ -2241,10 +2382,19 @@ function isLeftOut(m: Compiler, token: u64): boolean {
 
 function parseIndex(ref m: Compiler, base: Node | null): Node throws Rejected | Limit {
   const node = try newNode(ref m, E_INDEX);
+  const open: u64 = m.token;
   node.first = base;
   advance(ref m);
   const index = try parseExpression(ref m);
   node.second = index;
+  if (
+    peek(m) === P_COMMA
+    && lineOf(m.tokens[open - 1].at) !== lineOf(m.tokens[open].at)
+    && m.tokens[Math.max(closing(m, open), 1)].kind === P_ASSIGN
+  ) { // let x = y, and in the next line [a, b] = [b, a];
+    mend(ref m, [piece(";", 0)], open - 1);
+    try rejectToken(ref m, 102, "found %1k, expected `]`: the line above has no `;` at its end", 0);
+  }
   try expect(ref m, P_RBRACKET);
   return node;
 }

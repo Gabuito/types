@@ -237,6 +237,7 @@ import {
   W_WRITE_OUTPUT,
 } from "./defs.ty";
 import { checkThrow, openCaught, rejectCaught } from "./errors.ty";
+import { checkExchange } from "./exchange.ty";
 import {
   assignedInside,
   changes,
@@ -1512,6 +1513,10 @@ export function newLocal(ref m: Compiler, name: u64, type: u64): Symbol throws L
 
 // { a, b } = value
 function checkGroup(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  if (n.flag !== 0) {
+    try checkExchange(ref m, ref n);
+    return;
+  }
   const whole = n.first!;
   try checkDeclare(ref m, ref whole);
   const value = whole.first;
@@ -1534,7 +1539,7 @@ export function hasFields(m: Compiler, type: u64): boolean {
     || limitOf(m, type) === LIMITED_FIELDS;
 }
 
-function checkDeclare(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+export function checkDeclare(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const value = n.first!;
   let type: u64 = n.note;
   let received: u64 = 0;
@@ -1705,7 +1710,43 @@ function checkExit(ref m: Compiler, f: Func, value: Node): void throws Rejected 
   }
 }
 
+// A `catch` without `switch` always lets the error go on, so for what is outside the block throws as
+// if it had no `try` around it.
+function checkUndo(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  const block = n.first!;
+  const alive: boolean = m.alive;
+  let facts: Facts | null = m.facts;
+  if (facts !== null) {
+    const mask = try assignedInside(ref m, block);
+    facts = try without(ref m, facts, mask);
+  }
+  const join = blankFactJoin();
+  try checkBlock(ref m, ref block);
+  try joinFacts(ref m, ref join);
+  m.alive = alive;
+  m.facts = facts;
+  const scope = m.scope;
+  const count: u64 = m.factCount;
+  const symbol = try newLocal(ref m, n.value, TY_VOID);
+  symbol.caught = true;
+  symbol.undoes = true;
+  symbol.constant = 1;
+  symbol.at = n.note;
+  const clause = n.second!;
+  clause.target = symbol;
+  const body = clause.second!;
+  try checkBlock(ref m, ref body);
+  try joinFacts(ref m, ref join);
+  closeNames(ref m, scope);
+  m.factCount = count;
+  endJoin(ref m, join);
+}
+
 function checkTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  if (n.flag !== 0) {
+    try checkUndo(ref m, ref n);
+    return;
+  }
   m.inTry += 1;
   const outer = m.thrown;
   const thrown = try newLocal(ref m, 0, TY_VOID);
@@ -1789,7 +1830,7 @@ function checkTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   endJoin(ref m, join);
 }
 
-function checkAssign(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+export function checkAssign(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const place = n.first!;
   const value = n.second!;
   if (place.kind === E_NAME) {

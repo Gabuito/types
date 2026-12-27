@@ -1,0 +1,285 @@
+import { checkAssign, checkDeclare, checkExpression, find } from "./check.ty";
+import {
+  elementOf,
+  hasRecord,
+  heldBy,
+  isLinear,
+  isParameter,
+  isSameType,
+  isStored,
+  isUnion,
+  isWhole,
+  typeRecord,
+  withoutNull,
+} from "./compound.ty";
+import {
+  E_AND,
+  E_ASSERT,
+  E_ATMOST,
+  E_BINARY,
+  E_CALL,
+  E_CHOOSE,
+  E_COALESCE,
+  E_FIELD,
+  E_INDEX,
+  E_LENGTH,
+  E_NAME,
+  E_NARROW,
+  E_NULL,
+  E_OR,
+  E_SPELL,
+  E_STRING,
+  E_TABLE,
+  E_UNARY,
+  E_WIDEN,
+  K_NAME,
+  TR_ARRAY,
+  TR_COLLECTION,
+  TR_FIXED,
+  TR_FUNCTIONAL,
+  TR_PARAMETER,
+  TY_STRING,
+  W_AT,
+  W_MAIN,
+} from "./defs.ty";
+import { setFact } from "./facts.ty";
+import { inInstance } from "./generic.ty";
+import { Limit, Rejected, reject, rejectNode, tokenAt } from "./memory.ty";
+import { mendExchange } from "./repair.ty";
+import { Case, Compiler, Node, TypeList, symbolOf } from "./shapes.ty";
+
+// ================================================================ [a, b] = [b, a]
+// The parser makes three statements of it: a hidden variable with the first place, and an
+// assignment to each place. Finding a place twice gives the same one, because no place contains a
+// call or depends on what the other changes, and every index is checked before anything is written.
+
+// The two sides of the exchange: tokens of the places on the left.
+interface Side {
+  readonly place: Node;
+  readonly first: u64;
+  readonly last: u64;
+}
+
+export function checkExchange(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  const hidden = n.first!;
+  const one = hidden.next!;
+  const two = one.next!;
+  try checkDeclare(ref m, ref hidden);
+  const other = n.second!;
+  n.second = null;
+  try checkExpression(ref m, ref other, 0);
+  const type: u64 = typeOfPlace(hidden.first!);
+  const otherType: u64 = typeOfPlace(other);
+  if (!isSameType(m, type, otherType)) {
+    try rejectNode(
+      ref m,
+      302,
+      other,
+      "only places of the same type can be exchanged, and these are %2t and %3t",
+      type,
+      otherType,
+    );
+  }
+  try checkAssign(ref m, ref one);
+  try checkAssign(ref m, ref two);
+  const a: Side = { place: one.first!, first: n.value, last: n.op };
+  const b: Side = { place: two.first!, first: n.note, last: n.extra };
+  if (!inInstance(m)) {
+    try checkApart(ref m, n, a, b);
+    try checkApart(ref m, n, b, a);
+  }
+  try forget(ref m, a.place);
+  try forget(ref m, b.place);
+}
+
+// The type that the place was declared with, and not what is known of its value now.
+function typeOfPlace(n: Node): u64 {
+  const name = variableOf(n.kind === E_NARROW ? n.first! : n);
+  return name === null ? n.type : symbolOf(name)!.type;
+}
+
+// What was known of a variable about null and the cases of a union.
+function forget(ref m: Compiler, place: Node): void throws Limit {
+  const name = variableOf(place);
+  if (name !== null) {
+    const symbol = symbolOf(name)!;
+    try setFact(ref m, symbol, null, symbol.type);
+  }
+}
+
+// The variable that this place is, also if it was lent by `ref`: see lower in check.ty.
+function variableOf(n: Node): Node | null {
+  if (n.kind === E_NAME) {
+    return n;
+  }
+  const base = n.first;
+  if (n.kind !== E_INDEX || base === null || base.kind !== E_NAME || symbolOf(base) === null) {
+    return null;
+  }
+  const symbol = symbolOf(base)!;
+  return symbol.marked && isStored(symbol.type) && !isWhole(symbol.type) ? base : null;
+}
+
+// Finding this place cannot call anything nor read what changing the other one can change.
+function checkApart(ref m: Compiler, n: Node, side: Side, other: Side): void throws Rejected {
+  const place = side.place;
+  if (variableOf(place) !== null) {
+    return;
+  }
+  const middle: u64 = tokenAt(m, place.at);
+  const base = place.first!;
+  if (place.kind === E_INDEX && depends(m, place.second!, other.place)) {
+    try rejectApart(ref m, n, side, middle + 1, side.last - 1, true);
+  }
+  if (depends(m, base, other.place)) {
+    const last: u64 = m.tokens[middle].kind === K_NAME ? middle - 2 : middle - 1;
+    try rejectApart(ref m, n, side, side.first, last, !isWhole(base.type));
+  }
+}
+
+function rejectApart(
+  ref m: Compiler,
+  n: Node,
+  side: Side,
+  first: u64,
+  last: u64,
+  helps: boolean,
+): void throws Rejected {
+  if (helps && find(m, W_AT) === null) {
+    mendExchange(ref m, n, first, last);
+  }
+  m.blamed = 0;
+  try reject(
+    ref m,
+    321,
+    m.tokens[side.first].at,
+    helps
+      ? "finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`"
+      : "finding this place calls a function or reads what the exchange can change: write the two assignments, with a variable in the middle",
+    0,
+    0,
+    0,
+  );
+}
+
+// This expression calls something, or reads a part of the way to it that writing the place changes.
+function depends(m: Compiler, n: Node, place: Node): boolean {
+  if (meets(m, n, place)) {
+    return true;
+  }
+  if (variableOf(n) !== null) {
+    return false;
+  }
+  const kind: u64 = n.kind;
+  if (kind === E_CALL && n.value < W_MAIN) { // a conversion
+    return depends(m, n.first!.first!, place);
+  }
+  if (
+    kind !== E_FIELD
+    && kind !== E_INDEX
+    && kind !== E_LENGTH
+    && kind !== E_BINARY
+    && kind !== E_UNARY
+    && kind !== E_AND
+    && kind !== E_OR
+    && kind !== E_CHOOSE
+    && kind !== E_COALESCE
+    && kind !== E_ASSERT
+    && kind !== E_WIDEN
+    && kind !== E_NARROW
+    && kind !== E_SPELL
+    && kind !== E_ATMOST
+  ) {
+    return kind > E_STRING && kind !== E_NAME && kind !== E_NULL && kind !== E_TABLE;
+  }
+  return depends(m, n.first!, place)
+    || (n.second !== null && depends(m, n.second!, place))
+    || (n.third !== null && depends(m, n.third!, place));
+}
+
+// Both can be the same variable, field or element.
+function meets(m: Compiler, a: Node, b: Node): boolean {
+  const x = variableOf(a);
+  const y = variableOf(b);
+  if (x !== null || y !== null) {
+    return x !== null && y !== null && symbolOf(x) === symbolOf(y);
+  }
+  if (a.kind !== b.kind) {
+    return false;
+  }
+  if (a.kind === E_FIELD) {
+    return a.value === b.value && sharesCase(m, a.first!.type, b.first!.type);
+  }
+  return a.kind === E_INDEX
+    && a.first!.type !== TY_STRING
+    && b.first!.type !== TY_STRING
+    && alike(m, inside(m, a.first!.type), inside(m, b.first!.type));
+}
+
+// The type of the elements of any array.
+function inside(m: Compiler, array: u64): u64 {
+  return isLinear(array) ? heldBy(array) : elementOf(m, array);
+}
+
+// Some interface or struct can be of both types.
+function sharesCase(m: Compiler, first: u64, second: u64): boolean {
+  const a: u64 = withoutNull(first);
+  const b: u64 = withoutNull(second);
+  if (isUnion(m, a)) {
+    for (let one: Case | null = typeRecord(m, a).cases; one !== null; one = one.next) {
+      if (sharesCase(m, one.type, b)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (isUnion(m, b)) {
+    return sharesCase(m, b, a);
+  }
+  const x = typeRecord(m, a);
+  const y = typeRecord(m, b);
+  return a === b
+    || x.kind === TR_PARAMETER
+    || y.kind === TR_PARAMETER
+    || (x.template !== 0 && x.template === y.template);
+}
+
+// The same type, or two that can be the same: `readonly` does not count, at any depth, and a type
+// parameter can be any type.
+function alike(m: Compiler, first: u64, second: u64): boolean {
+  const a: u64 = withoutNull(first);
+  const b: u64 = withoutNull(second);
+  if (a === b || isParameter(m, a) || isParameter(m, b)) {
+    return true;
+  }
+  if (!hasRecord(a) || !hasRecord(b)) {
+    return false;
+  }
+  const x = typeRecord(m, a);
+  const y = typeRecord(m, b);
+  if (x.kind !== y.kind) {
+    return false;
+  }
+  if (x.kind === TR_ARRAY || x.kind === TR_FIXED) {
+    return x.count === y.count && alike(m, x.element, y.element);
+  }
+  if (x.kind === TR_COLLECTION) {
+    return (x.values === 0) === (y.values === 0)
+      && alike(m, x.element, y.element)
+      && (x.values === 0 || alike(m, x.values, y.values));
+  }
+  if (x.kind === TR_FUNCTIONAL) {
+    return true;
+  }
+  if (x.template === 0 || x.template !== y.template) {
+    return false;
+  }
+  let other: TypeList | null = y.arguments;
+  for (let one: TypeList | null = x.arguments; one !== null; one = one.next) {
+    if (other === null || !alike(m, one.type, other.type)) {
+      return false;
+    }
+    other = other.next;
+  }
+  return true;
+}

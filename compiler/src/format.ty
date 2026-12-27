@@ -26,6 +26,7 @@ import {
   KW_READONLY,
   KW_REF,
   KW_RETURN,
+  KW_STRING,
   KW_SWITCH,
   KW_THROW,
   KW_THROWS,
@@ -1067,6 +1068,7 @@ function readPrimary(ref f: Styling): Value throws Rejected {
     && kind !== KW_TRUE
     && kind !== KW_FALSE
     && kind !== KW_NULL
+    && kind !== KW_STRING
     && !isScalar(kind)
   ) {
     throw new Rejected();
@@ -2070,7 +2072,10 @@ function styled(
       }
       break;
     }
-    text = next ?? "";
+    if (next === null) {
+      break;
+    }
+    text = next;
   }
   reportLimit(LIMIT_STYLE); // should not happen: a file is never damaged in silence
   throw new Limit();

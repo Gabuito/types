@@ -107,7 +107,7 @@ import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } f
 class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
 function name(w: own FileWriter): string { free(w); return "a"; }
 function f(w: own FileWriter): void throws FileFailed uses fs.write { try w.write(name(§w)); }
---- `write` receives `w` by `ref`, so no other argument can use it
+--- `write` receives `w` by `ref`, so no other argument can lend or consume it
 === T0302 recurso sem own nem ref
 import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
 class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
@@ -740,7 +740,7 @@ function body(): void throws OutOfMemory | Overflow uses io.out {
   const a = try alloc<u32>(4);
   pair(ref a, §a);
 }
---- `pair` receives `a` by `ref`, so no other argument can use it
+--- `pair` receives `a` by `ref`, so no other argument can lend or consume it
 === T0411 vetor em uso: a[0] = eat(a);
 function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
 function body(): void throws OutOfMemory | Overflow uses io.out {
@@ -859,7 +859,7 @@ function body(): void throws OutOfMemory | Overflow uses io.out {
   const a = try alloc<u32>(4);
   const x = two(ref a, eat(§a)); print(x);
 }
---- `two` receives `a` by `ref`, so no other argument can use it
+--- `two` receives `a` by `ref`, so no other argument can lend or consume it
 === T0415 vetor em uso: const x = one(a, eat(a)); print(x);
 function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
 function one(a: ref readonly u32[], n: u32): u32 { return a[0] + n; }

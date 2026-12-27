@@ -24,6 +24,9 @@ import {
   W_KIND,
 } from "./defs.ty";
 import {
+  RAX,
+  RDX,
+  X_W,
   align16,
   bind,
   distance,
@@ -32,6 +35,7 @@ import {
   emit3,
   emit32,
   emit4,
+  encode,
   jump,
   newLabel,
   put32,
@@ -41,6 +45,8 @@ import { either, flows, rangeOf, withFact, without } from "./facts.ty";
 import {
   fixConstant,
   generateExpression,
+  newSlots,
+  operandFrame,
   placeSymbol,
   storeSymbol,
   throwLabel,
@@ -167,6 +173,14 @@ function checkRethrow(ref m: Compiler, ref n: Node): void throws Rejected | Limi
       0,
     );
   }
+  if (symbol!.undoes) { // flow.ty knows which ones they are
+    if (symbol!.owner !== m.func) {
+      try rejectCaught(ref m, name, symbol);
+    }
+    name.target = symbol;
+    n.flag = 2;
+    return;
+  }
   m.allowed = name;
   try checkExpression(ref m, ref name, 0);
   let errors: u64 = 0;
@@ -204,6 +218,16 @@ export function rejectCaught(
   n: Node,
   caught: Symbol | null,
 ): void throws Rejected {
+  if (caught!.undoes) {
+    try rejectNode(
+      ref m,
+      504,
+      n,
+      "a `catch` without `switch (%1m.kind)` only undoes and lets the error go on, so %1n can only be used in `throw %1m;`, outside of any function inside it",
+      0,
+      0,
+    );
+  }
   const other = hiddenBy(m, caught);
   if (other !== null) {
     const line: u64 = other.at;
@@ -233,6 +257,9 @@ export function checkHidden(ref m: Compiler, n: Node, name: u64): void throws Re
   const caught = n.kind === E_NAME && n.value !== 0 ? find(m, n.value) : null;
   if (caught === null || !caught.caught) {
     return;
+  }
+  if (caught.undoes) {
+    try rejectCaught(ref m, n, caught);
   }
   const other = hiddenBy(m, caught);
   if (other === null || (other.kind !== SY_LOCAL && other.kind !== SY_CONST)) {
@@ -335,7 +362,35 @@ export function moveThrown(ref m: Compiler, c: ref u8[], operation: u64): void {
   emit32(ref m, ref c, distance(site + 4 + DATA_SIZE - THROWN_AT, 0));
 }
 
+// The error that a `catch` without `switch` received waits in the frame: its number in edx, and
+// what is in THROWN_AT, which only matters if this error has fields.
+export function keepCaught(ref m: Compiler, c: ref u8[], ref symbol: Symbol): void {
+  const slot: u64 = newSlots(ref m, 2);
+  symbol.slot = slot;
+  operandFrame(ref m, slot);
+  encode(ref m, ref c, 0x89, RDX, 0);
+  moveThrown(ref m, ref c, 0x8b);
+  operandFrame(ref m, slot + 8);
+  encode(ref m, ref c, 0x89, RAX, X_W);
+}
+
+function throwKept(ref m: Compiler, c: ref u8[], n: Node): void throws Limit {
+  const slot: u64 = symbolOf(n.first!)!.slot;
+  operandFrame(ref m, slot + 8);
+  encode(ref m, ref c, 0x8b, RAX, X_W);
+  moveThrown(ref m, ref c, 0x89);
+  operandFrame(ref m, slot);
+  encode(ref m, ref c, 0x8b, RDX, 0);
+  m.throwsAt = n.at;
+  const label: u64 = try throwLabel(ref m, 0);
+  try jump(ref m, ref c, label);
+}
+
 export function generateThrow(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  if (n.flag === 2) {
+    try throwKept(ref m, ref c, n);
+    return;
+  }
   const object = n.first;
   let error: u64 = 0;
   if (object !== null) {

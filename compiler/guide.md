@@ -173,6 +173,7 @@ print(byLength.size); // -> 1
 
 - `[]` needs a type: `const a: u32[] = [];`. `new Array<T>(n)` exists only with `.fill(x)`. `a[a.length] = x` is a defect; use `push`.
 - Arrays: `push pop shift splice(i, n) slice reverse fill sort(f?) indexOf includes join` (of `string[]`) `map filter find findIndex some every reduce(f, start)`. To go through one, `for (const x of a)` or `for (const [i, x] of a.entries())`; `[...a]` is a copy. `sort()` puts numbers in order of value. `pop`, `shift`, `find` and `Map.get` give `T | null`; `indexOf` and `findIndex` give `usize | null`. There is no `concat`, `flat`, `unshift` or `lastIndexOf`: use `[...a, ...b]`.
+- `[a[i], a[j]] = [a[j], a[i]];` exchanges two places of the same type. Neither can depend on the other or call a function: `const at = next[i];` comes before it.
 - In `sort`, never subtract unsigned numbers: use `compare(a, b)`, which gives -1, 0 or 1.
 - `Map`: `size get has set delete clear keys values`; `Set`: `size has add delete clear values`. The order is that of insertion. `keys()` and `values()` give arrays. A key is a number, a `boolean` or a `string`; for a pair, make a text or a number of it.
 - The total of `reduce` cannot be changed inside, so fill a `Map` or an array with a `for`.
@@ -319,7 +320,7 @@ export function main(): void uses io.out {
 ```
 
 - The type of a function is `(x: u32) => string throws NotFound uses fs.read`. In a type nothing is deduced: without `throws` and `uses`, it does neither.
-- Limits of a type parameter: none (only stored and passed on), `Equal`, `Key` (for `Map`), `Ordered` (`<`, `sort`, `compare`), `Numeric`, `Json`, `Copyable` (`copy item`), or fields: `T extends { id: u32 }`. What nothing tells is written in the call: `first<u32>([])`. `E extends Error` and `F extends Effect` pass on what a function received can throw and use.
+- Limits of a type parameter: none (only stored and passed on), `Equal`, `Key` (for `Map`), `Ordered` (`<`, `sort`, `compare`), `Numeric`, `Json`, `Copyable` (`copy item`), or fields: `T extends { id: u32 }`. What nothing tells is written in the call: `first<u32>([])`. `E extends Error` and `F extends Effect` pass on what a function received can throw and use. A `catch` of an `E` has no `switch`: it undoes what was done, and every path ends in `throw e;`.
 
 ## Errors
 

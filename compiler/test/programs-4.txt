@@ -774,3 +774,224 @@ export function main(): void uses io.out {
 }
 --- 0
 1 2 5
+=== ler ao lado de um ref (types-4.md, seção 3)
+struct Pair { x: u32; y: u32; }
+function add(a: ref u8[], n: usize): void { for (let i: usize = 0; i < n; i++) { a[i] += u8(i); } }
+function size(a: ref readonly u8[]): usize { return a.length; }
+function bump(a: ref u8[]): u8 { a[0]++; return a[0]; }
+function three(x: u8, a: ref u8[], y: u8): u8 { a[1] = 9; a[0] = 5; return x + y + a[0]; }
+function put(ref p: Pair, old: Pair): void { p.x = old.y; p.y = old.x; }
+function sum(p: Pair): u32 { return p.x + p.y; }
+function grow(ref n: u32, by: u32, twice: u32): void { n = n * 10 + by + twice; }
+function run(): void throws OutOfMemory uses io.out {
+  const a = try alloc<u8>(4);
+  add(ref a, a.length);
+  add(ref a, size(a));
+  add(ref a, usize(a[1] + a[1]));
+  print(`${a[0]} ${a[1]} ${a[2]} ${a[3]}`);
+  print(three(bump(ref a), ref a, a[0] + a[1])); // the argument has what was there before
+  print(`${a[0]} ${a[1]}`);
+  free(a);
+}
+export function main(): void uses io.out {
+  try { try run(); } catch (e) { switch (e.kind) { case "OutOfMemory": print("memory"); break; } }
+  let p: Pair = { x: 1, y: 2 };
+  put(ref p, p);
+  print(`${p.x} ${p.y}`);
+  put(ref p, { x: sum(p), y: p.x });
+  print(`${p.x} ${p.y}`);
+  grow(ref p.x, p.x, sum(p));
+  print(p.x);
+}
+--- 0
+0 3 6 9
+10
+5 9
+2 1
+2 3
+27
+=== catch que desfaz e deixa o erro seguir (types-4.md, seção 8)
+class Plain extends Error {}
+class Full extends Error { readonly code: u32; readonly text: string; }
+class Other extends Error { readonly n: u64; }
+interface Db { rows: u32[]; log: string[]; }
+function noise(ref db: Db): u32 {
+  let sum: u32 = 0;
+  for (let i: u32 = 0; i < 2000; i++) { const t: string[] = [`${i}`, `x${i}`]; sum += u32(t[1].length); }
+  try { throw new Other({ n: 5 }); } catch (x) { switch (x.kind) { case "Other": db.log.push(`${x.n}`); break; } }
+  return sum;
+}
+function transaction<T, E extends Error, F extends Effect>(ref db: Db, work: (ref db: Db) => T throws E uses F): T throws E uses F {
+  const before = db.rows.length;
+  try {
+    return try work(ref db);
+  } catch (e) {
+    while (db.rows.length > before) { db.rows.pop(); }
+    db.log.push(`undone ${noise(ref db)}`);
+    throw e;
+  }
+}
+function twice<E extends Error>(ref db: Db, f: (ref db: Db) => u32 throws E): void throws E | Other {
+  try {
+    try transaction(ref db, f);
+    if (db.rows.length > 4) { throw new Other({ n: 77 }); }
+    try transaction(ref db, f);
+  } catch (all) {
+    for (let i: u32 = 0; i < 3; i++) { if (i === 1) { continue; } if (i === 2) { break; } db.log.push("loop"); }
+    if (db.rows.length === 0) { throw all; }
+    db.rows.pop();
+    throw all;
+  }
+}
+function run(kind: u32, ref db: Db): void throws Plain | Full uses io.out {
+  db.rows.push(1); db.rows.push(2);
+  if (kind === 1) { throw new Plain(); }
+  if (kind === 2) { throw new Full({ code: 9, text: `t${db.rows.length}` }); }
+  print("ran");
+}
+export function main(): void uses io.out {
+  const db: Db = { rows: [], log: [] };
+  for (let k: u32 = 0; k < 5; k++) {
+    try {
+      const n = try transaction(ref db, (ref d) => { try run(k, ref d); return d.rows.length; });
+      print(`ok ${n}`);
+      try twice(ref db, (ref d) => { d.rows.push(k); if (k === 3) { throw new Full({ code: k, text: "z" }); } return 1; });
+      print("both");
+    } catch (e) {
+      switch (e.kind) {
+        case "Plain": print("plain"); break;
+        case "Full": print(`full ${e.code} ${e.text}`); break;
+        case "Other": print(`other ${e.n}`); break;
+      }
+    }
+    print(`${db.rows.length} ${db.log.join(",")}`);
+    db.log = [];
+  }
+}
+--- 0
+ran
+ok 2
+both
+4 
+plain
+4 5,undone 8890
+full 9 t6
+4 5,undone 8890
+ran
+ok 6
+full 3 z
+5 5,undone 8890,loop
+ran
+ok 7
+other 77
+7 loop
+=== troca de dois lugares
+struct P {
+  x: u32;
+  y: u32;
+}
+interface N {
+  left: N | null;
+  right: N | null;
+  id: u32;
+  ps: P[];
+  next: N;
+}
+interface H {
+  items: u32[];
+  count: usize;
+}
+function up(ref a: u32, ref b: u32, ref list: u32[]): void {
+  [a, b] = [b, a];
+  [list[0], a] = [a, list[0]];
+}
+function sw<T>(ref a: T[], i: usize, j: usize): void {
+  [a[i], a[j]] = [a[j], a[i]];
+}
+function sort(ref a: u32[]): void {
+  for (let i: usize = 0; i < a.length; i++) {
+    for (let j: usize = i; j > 0 && a[j - 1] > a[j]; j--) {
+      [a[j - 1], a[j]] = [a[j], a[j - 1]];
+    }
+  }
+}
+export function main(): void uses io.out {
+  const a: u32[] = [5, 3, 9, 1, 7];
+  sort(ref a);
+  print(a.map((x) => `${x}`).join(" "));
+  let x: u32 = 1;
+  let y: u32 = 2;
+  [x, y] = [y, x];
+  print(`${x} ${y}`);
+  up(ref x, ref y, ref a);
+  print(`${x} ${y} ${a[0]}`);
+  const s = ["a", "b"];
+  sw(ref s, 0, 1);
+  sw(ref s, 1, 1);
+  print(s.join(""));
+  const ps: P[] = [{ x: 1, y: 2 }, { x: 3, y: 4 }];
+  [ps[0], ps[1]] = [ps[1], ps[0]];
+  [ps[0].x, ps[0].y] = [ps[0].y, ps[0].x];
+  print(`${ps[0].x} ${ps[0].y} ${ps[1].x}`);
+  let m: [u32; 3] = [1, 2, 3];
+  [m[0], m[2]] = [m[2], m[0]];
+  print(`${m[0]}${m[1]}${m[2]}`);
+  const h: H = { items: a, count: 5 };
+  [h.items[0], h.items[h.count - 1]] = [h.items[h.count - 1], h.items[0]];
+  print(h.items[0]);
+  let x9: u32 = 1;
+  let y9: u32 = 2;
+  const f = (): void => {
+    [x9, y9] = [y9, x9];
+  };
+  f();
+  print(`${x9} ${y9}`);
+  const g: f64[][] = [[1, 2], [3, 4]];
+  const k: u8 = 1;
+  [g[usize(k)][0], g[0][1]] = [g[0][1], g[usize(k)][0]];
+  print(`${g[0][1]} ${g[1][0]}`);
+  let t: string | null = a.length > 2 ? "q" : null;
+  let u: string | null = a.length > 200 ? "q" : null;
+  if (t !== null) {
+    [t, u] = [u, t];
+    print(t ?? "null");
+    print(u ?? "null");
+  }
+  let s1 = "a";
+  let s2 = "b";
+  s1 += "c";
+  s2 += "x";
+  [s1, s2] = [s2, s1];
+  s1 += "1";
+  const kept = s1;
+  s1 += "3";
+  [s1, s2] = [s2, s1];
+  s1 += "4";
+  print(`${s1} ${s2} ${kept}`);
+  const z: usize = 9;
+  [a[0], a§[z]] = [a[z], a[0]];
+}
+--- D0001
+1 3 5 7 9
+2 1
+1 2 1
+ba
+4 3 1
+321
+9
+2 1
+3 2
+null
+q
+ac4 bx13 bx1
+=== troca com uma conversão que falha
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2, 3];
+  const k: i32 = 2;
+  [a[0], a[usize(k)]] = [a[usize(k)], a[0]];
+  print(`${a[0]} ${a[2]}`);
+  const n: i32 = a[1] === 2 ? -1 : 0;
+  [a[0], a[§usize(n)]] = [a[usize(n)], a[0]];
+}
+--- D0004
+3 1

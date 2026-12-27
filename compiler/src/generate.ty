@@ -205,6 +205,7 @@ import {
   generateThrow,
   hasObject,
   isReceived,
+  keepCaught,
   moveThrown,
   placeTags,
   receiveCaught,
@@ -1609,6 +1610,16 @@ function generateTry(ref m: Compiler, c: ref u8[], ref n: Node): void throws Lim
     freeMask(ref m, ref c, consumed);
     operandFrame(ref m, slot);
     encode(ref m, ref c, 0x8b, RDX, 0);
+  }
+  if (n.flag !== 0) {
+    const undo = n.second!;
+    const symbol = symbolOf(undo)!;
+    keepCaught(ref m, ref c, ref symbol);
+    const body = undo.second!;
+    try generateStatement(ref m, ref c, ref body);
+    bind(ref m, end);
+    freeMask(ref m, ref c, n.mask);
+    return;
   }
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
     const start: u64 = try newLabel(ref m);

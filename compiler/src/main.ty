@@ -718,6 +718,9 @@ function errorTitle(code: u64): string {
   if (code === 416) {
     return "ref_escapes";
   }
+  if (code === 321) {
+    return "dependent_places";
+  }
   if (code === 501) {
     return "missing_try";
   }

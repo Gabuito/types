@@ -3,7 +3,7 @@
 Types-4 adds to [Types-3](types-3.md) data stored by value (`struct`), an independent copy (`copy`), a way to exchange two places, a `catch` that undoes and lets the error go on, defects that show who called, functions replaced in a running program, and an optimizer. This document sets the rules and only says what changes. What it does not mention stays as in Types-3, [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
 
 - A summary in Portuguese is in [resumo-types-4.md](resumo-types-4.md).
-- **What is in the compiler:** [version 0.4.0](#14-version-040), [`struct`](#2-struct), [`ref` to a scalar or a `struct`](#3-ref-to-a-scalar-or-a-struct) without [reading beside it](#two-places-in-the-same-call), `fill`, `set`, [`f32`](#4-f32) and [`copy`](#6-copy). The rest is not there yet, and is refused. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
+- **What is in the compiler:** [version 0.4.0](#14-version-040), [`struct`](#2-struct), [`ref` to a scalar or a `struct`](#3-ref-to-a-scalar-or-a-struct) and [reading beside it](#two-places-in-the-same-call), `fill`, `set`, [`f32`](#4-f32), [the exchange](#5-exchanging-two-places), [`copy`](#6-copy) and [the `catch` that undoes](#8-undoing-and-letting-the-error-go-on). The rest is not there yet, and is refused. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the five documents is refused, never accepted with another meaning.
 - A valid Types-3 program is a valid Types-4 program with the same result, except for what [version 0.4.0](#14-version-040) changes and [section 16](#16-compatibility) lists. Every program that is no longer accepted is refused with a message, and never changes its meaning silently.
 
@@ -217,10 +217,10 @@ For `own T[]`, `ref T[]` and `[T; N]`:
 [a[i], a[j]] = [a[j], a[i]];
 ```
 
-- It is the only destructuring in an assignment: two places of the same type on the left, and the same two, written the same way, crossed on the right. Any other is `T0102`, and the message shows the two assignments. There is no `swap` function.
+- It is the only destructuring in an assignment: two places of the same type on the left, and the same two, written the same way, crossed on the right. Any other is `T0102`, and the message shows the two assignments. There is no `swap` function. A comma after the second place is accepted.
 - **It counts as two assignments,** one to each place, for every rule: `const`, `readonly`, a parameter without `ref`, levels, loops, `try` and function literals. What was known of both about `null` and unions is forgotten: after `[x, y] = [y, x]`, an `x` that had been tested can be `null`.
 - **Only the order is different.** The two places are found once, from left to right, and their indexes are checked, before anything is written. If an index is out of bounds, the defect is that of its `[` on the left, and both places are untouched. Nothing is allocated.
-- **A place cannot depend on the other.** TypeScript finds the second place after the first one changed. So that both languages give the same result, it is `T0321` if a place contains a call, or if finding it reads something that writing the other can change. This is decided by the type, because two names can be the same object:
+- **A place cannot depend on the other.** TypeScript finds the second place after the first one changed. So that both languages give the same result, it is `T0321` if a place contains a call (a conversion, such as `usize(k)`, is not one), or if finding it reads something that writing the other can change. This is decided by the type, because two names can be the same object:
   - the same variable;
   - a field with the same name in the same `interface` or `struct`. In a generic `interface`, the declaration counts, not its arguments. A field of a union is that field in each of its cases. A field of a type parameter with a limit is the field with that name in every `interface`;
   - an element of an array, `T[]`, `own T[]`, `ref T[]` or `[T; N]`, with the same type of element. A type parameter counts as equal to any type, also inside another type.

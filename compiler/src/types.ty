@@ -613,6 +613,16 @@ export function stands(m: Compiler, type: u64, limited: u64): boolean {
   return isParameter(m, type) && typeRecord(m, type).limit === limited;
 }
 
+// Some type parameter that is known here stands for errors.
+export function hasErrorParameter(m: Compiler): boolean {
+  for (let binding: Binding | null = m.bindings; binding !== null; binding = binding.next) {
+    if (stands(m, binding.type, LIMITED_ERROR)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // ---------------------------------------------------------------- interfaces
 
 export function parseInterface(ref m: Compiler): void throws Rejected | Limit {

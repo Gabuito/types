@@ -190,6 +190,8 @@ const json = (file: string) => new Promise<Report[] | string>((done) => {
   });
 });
 const flow = /^T0(50[1-5]|601)$/;
+// O T0420 de um arquivo que o erro lançado ali deixa aberto: vem depois da chamada, na mesma função.
+const leavesOpen = (text: Buffer, call: number, at: number) => at > call && !/^(?:export )?(?:function|class|interface|test)\b/m.test(text.subarray(call, at).toString("latin1"));
 async function mends(file: string, title: string, whole: string): Promise<void> {
   const text = Buffer.from(whole, "latin1");
   writeFileSync(file, text);
@@ -214,7 +216,7 @@ async function mends(file: string, title: string, whole: string): Promise<void> 
       for (const one of after) {
         const left = (before.get(one.code) ?? 0) - 1;
         before.set(one.code, left);
-        if (left < 0 && !flow.test(one.code) && one.code !== "T0420") return fail(title, whole, `a correção traz ${one.code} ${one.at} ${one.message}: ${what}`);
+        if (left < 0 && !flow.test(one.code) && !(report.code === "T0501" && one.code === "T0420" && leavesOpen(fixed, moved, offset(fixed, one.at)))) return fail(title, whole, `a correção traz ${one.code} ${one.at} ${one.message}: ${what}`);
       }
     }
   }

@@ -19,6 +19,9 @@ const texts: [section: string, old: RegExp, now: string][] = [
   ["6, copy in a generic", /`Json`, `Error`/, "`Json`, `Copyable`, `Error`"],
 ];
 
+// Só enquanto a referência é a 0.4.0: `plain` e `withoutRef` tiram do sorteio `f32` e `ref` de número. Quando a próxima
+// versão publicada virar a referência, as duas funções saem, e o teste volta a ver esses erros.
+//
 // `f32` era uma palavra guardada para um tipo, e agora é o tipo (seção 4). No texto, `f64` toma o lugar dela.
 export const plain = (text: string) => text.replace(/\bf32\b/g, "f64");
 

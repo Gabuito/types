@@ -88,7 +88,6 @@ let compared = 0; // operadores de textos trocados
 let printed = 0; // `print` de f64 trocados
 let named = 0; // nomes de funções predefinidas trocados
 let labels = 0; // palavras com lugar próprio trocadas em funções raw
-let borrowed = 0;
 let generic = 0; // comparações que parecem uma chamada genérica
 // Onde começa a linha e a coluna de um erro.
 function placeOf(text: string, [, line, column]: RegExpExecArray): number {
@@ -178,18 +177,6 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
     let labelled: string | null = null; // o texto antes da primeira troca de um rótulo
     while (isOld) {
       const { stderr } = spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 });
-      // Ler ao lado de um `ref` é aceito desde Types-4, e a semente recusa. O que se lê vira 0, no mesmo lugar, e a
-      // resposta também precisa ser a mesma. rejected.txt e programs-4.txt conferem a leitura.
-      const beside = /:(\d+):(\d+): T0415 borrow_conflict: \w+\n/.exec(stderr);
-      const place = beside ? placeOf(text, beside) : 0;
-      // Só um nome ou um literal no índice: um erro dentro de outro índice sumiria dos dois lados.
-      const reading = beside && !/\bref\s*$/.test(text.slice(0, place)) && /^\w+(?:\.length\b(?!\s*\()|\[\w+\])/.exec(text.slice(place))?.[0];
-      if (reading) {
-        text = text.slice(0, place) + "0".padEnd(reading.length) + text.slice(place + reading.length);
-        writeFileSync(file, text, "latin1");
-        borrowed++;
-        continue;
-      }
       // Em uma função raw, também raw, own, ref, throws e uses podem ser rótulos, e a semente os recusa: um por vez.
       const label = /:(\d+):(\d+): T0701 invalid_raw: (\w+)\n/.exec(stderr);
       if (label && PLACED.includes(label[3]!)) {
@@ -257,5 +244,5 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   }
 }
 rmSync(folder, { recursive: true });
-console.log(`${tried} entradas, ${failures} falhas, ${fixes} correções aplicadas, sugestões deixadas de fora: ${JSON.stringify(left)}, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${borrowed} leituras ao lado de um \`ref\`, ${named} nomes de funções predefinidas, ${labels} rótulos, ${generic} chamadas genéricas e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
+console.log(`${tried} entradas, ${failures} falhas, ${fixes} correções aplicadas, sugestões deixadas de fora: ${JSON.stringify(left)}, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${named} nomes de funções predefinidas, ${labels} rótulos, ${generic} chamadas genéricas e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

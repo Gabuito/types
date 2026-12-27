@@ -143,6 +143,9 @@ function f(ref a: u8[]): void { g(ref §a); }
 === T0302 ref antes do nome de escalar que pode faltar
 function f(§ref n: u32 | null): void { }
 --- `ref` before the name lends the place of a `u32`, which here may have `null`: return the new value
+=== ok ref e leitura
+function g(a: ref u8[], n: usize): void { }
+function f(a: ref u8[]): void { g(ref a, a.length); }
 === ok ref antes do nome de escalar
 function f(ref n: u32): void { }
 === T0302 ref antes do nome de string

@@ -59,7 +59,7 @@ When a check passes for the first time, the comparator asks to include it in `te
 `node tools/validate.ts` requires that everything is in a commit and, in this order:
 
 1. checks the types and the tests of the tools, and builds the compiler twice, requiring identical bytes;
-2. runs `compiler/test.sh`, with programs drawn from the hash of the commit. In the damaged programs of Types-0, the answer must be equal to that of the seed, with four exceptions, explained in [`compiler/README.md`](../compiler/README.md) and counted in the output: syntax that it does not know, words reserved after it and names of functions used as a value, which are replaced by an unknown name before the comparison, and an array read beside its own `ref`, as in `f(ref a, a.length)`, where what is read becomes `0` before the comparison;
+2. runs `compiler/test.sh`, with programs drawn from the hash of the commit. In the damaged programs of Types-0, the answer must be equal to that of the seed, with three exceptions, explained in [`compiler/README.md`](../compiler/README.md) and counted in the output: syntax that it does not know, words reserved after it and names of functions used as a value, which are replaced by an unknown name before the comparison;
 3. compares on Linux and then on Wine, with 30 rounds of measurement;
 4. writes the result in `commits/COMMIT/` in the [`historico`](../../../tree/historico) branch, approved or not.
 

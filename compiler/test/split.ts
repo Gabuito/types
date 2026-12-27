@@ -171,7 +171,7 @@ function uses(one: Declaration): Use[] {
     if (text === "copy" && /^copy +[A-Za-z_]/.test(one.text.slice(tokens[i]!.at)) && !["const", "let"].includes(before)) return "field"; // copy b, e não um nome
     if (before === ":" && after === "=>") return "free"; // o tipo que um literal devolve
     if (open.at(-1) === "{" && isColon && ["{", ",", ";", "}", "readonly"].includes(before)) return "field";
-    if (tokens[0]!.text === "interface" && open.join("") === "{" && ["{", ";", "readonly"].includes(before)) return "field"; // mesmo sem o seu :
+    if (tokens[0]!.text === "interface" && open.join("") === "{" && ["{", ";"].includes(before === "readonly" ? tokens[i - 2]!.text : before)) return "field"; // mesmo sem o seu :, e não o tipo em `a: readonly Box`
     if (open.at(-1) === "{" && ["{", ","].includes(before) && [",", "}"].includes(after)) return "short";
     if (["const", "let", "function", "class", "interface", "type"].includes(before) || (before === "<" && i === 3)) return "bound";
     if (isColon && open.at(-1) === "(" && ["(", ",", "ref"].includes(before)) return "bound";

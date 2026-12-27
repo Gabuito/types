@@ -198,7 +198,7 @@ export function step(ref r: Running, wait: u64): boolean {
   }
   // The pipes cannot be waited for, only looked at.
   const some: boolean[] = [false];
-  let left = Math.min(wait, (r.deadline - now) / 1_000_000 + 1);
+  const end = now + Math.min(wait, (r.deadline - now) / 1_000_000 + 1) * 1_000_000;
   let pause: u64 = 0;
   while (true) {
     // What the program wrote before it ended is already in the pipes when this says that it ended.
@@ -214,11 +214,11 @@ export function step(ref r: Running, wait: u64): boolean {
       r.code = word32(code, 0);
       return true;
     }
-    if (some[0] || left === 0) {
+    const time = steady(); // a pause can take longer than what was asked for
+    if (some[0] || time >= end) {
       return false;
     }
-    pause = Math.min(pause + 1, Math.min(10, left));
-    left -= pause;
+    pause = Math.min(pause + 1, Math.min(10, (end - time) / 1_000_000 + 1));
   }
 }
 

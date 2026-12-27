@@ -435,6 +435,8 @@ export interface TypeRecord {
   inner: u64; // literals with a name or union: the type without a name with all of its texts
   alias: u64; // generic type that is only another name: what it stands for
   open: u64; // 1 = it has type parameters inside, HOLE and CITES: see generic.ty
+  base: u64; // `readonly Box`: the type Box. Or 0
+  view: u64; // interface or union: its `readonly` type, or 0 if nobody wrote it
   closure: boolean; // a function with what it captured
   broken: boolean; // its declaration has an error, so nothing is told about its uses
 }
@@ -472,6 +474,8 @@ export function blankTypeRecord(): TypeRecord {
     inner: 0,
     alias: 0,
     open: 0,
+    base: 0,
+    view: 0,
     closure: false,
     broken: false,
   };
@@ -984,6 +988,7 @@ export interface Compiler {
   half: boolean; // the same for the parser
   bindings: Binding | null; // names that stand for type parameters
   waiting: u64; // types made from generic ones, still without fields
+  views: TypeList | null; // the `readonly` types of interfaces and unions, still without fields
   limits: LimitCheck | null; // type arguments to compare with their limits
   complete: u64; // 1 = every declaration was read
   placed: u64; // how many types already have their fields in place
@@ -1038,6 +1043,7 @@ export interface Compiler {
   fixes: u64[]; // pairs: place in the code of a distance to fill in, and the label
   temps: u64[]; // slot of each temporary value
   arrayTypes: Map<u64, u64>; // by the type of the elements and whether it is only read
+  limitReads: Map<u64, u64>; // the type that the limit of a type parameter says for a field, by the token that reads it
   fixedTypes: Map<string, u64>; // [T; N], by the type of the elements and how many
   types: TypeRecord[]; // by type / TY_MANAGED. There is no type 0
   rejections: Rejection[]; // errors that wait to be told: see recover.ty
@@ -1184,6 +1190,7 @@ export function blankCompiler(): Compiler {
     half: false,
     bindings: null,
     waiting: 0,
+    views: null,
     limits: null,
     complete: 0,
     placed: 0,
@@ -1238,6 +1245,7 @@ export function blankCompiler(): Compiler {
     fixes: new Array<u64>(usize(MAX_FIXES * 2)).fill(0),
     temps: new Array<u64>(usize(MAX_TEMPS)).fill(0),
     arrayTypes: new Map<u64, u64>(),
+    limitReads: new Map<u64, u64>(),
     fixedTypes: new Map<string, u64>(),
     types: [blankTypeRecord()],
     rejections: [],

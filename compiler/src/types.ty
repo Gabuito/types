@@ -15,11 +15,16 @@ import {
   isLinear,
   isManaged,
   isNullable,
+  isOpen,
   isParameter,
   isStruct,
+  isUnion,
+  isView,
   newType,
   typeRecord,
+  viewOf,
   withNull,
+  withoutNull,
 } from "./compound.ty";
 import {
   FAILED,
@@ -53,7 +58,9 @@ import {
   LIMITED_ERROR,
   LIMITED_FIELDS,
   LIMITED_JSON,
+  LIMITED_KEY,
   LIMITED_NULLABLE,
+  LIMITED_NUMERIC,
   P_ARROW,
   P_ASSIGN,
   P_BAR,
@@ -73,6 +80,8 @@ import {
   P_SHR,
   READING,
   SY_TYPE,
+  TR_ARRAY,
+  TR_COLLECTION,
   TR_INTERFACE,
   TR_LITERALS,
   TR_NAMED,
@@ -981,6 +990,15 @@ function parseUnion(ref m: Compiler, type: u64): void throws Rejected | Limit {
           0,
         );
       }
+      if (isView(m, inner)) {
+        m.token = first;
+        try rejectToken(
+          ref m,
+          314,
+          "%1k is %2t, and a case of a union cannot be `readonly`: to protect all of them, write `readonly` before the name of the union where it is used",
+          inner,
+        );
+      }
     }
     last = try appendCase(ref m, ref record, ref last, 0, inner, at);
     if (peek(m) !== P_BAR) {
@@ -1179,6 +1197,15 @@ function parseMaybeNull(ref m: Compiler): u64 throws Rejected | Limit {
   }
   const first: u64 = m.token;
   let type: u64 = 0;
+  if (readable && (peek(m) === KW_OWN || peek(m) === KW_REF)) {
+    m.token = start;
+    try rejectToken(
+      ref m,
+      302,
+      "%1k cannot come before `own` or `ref`: to only read what has an owner, write `ref readonly`, as in `x: ref readonly u8[]`",
+      0,
+    );
+  }
   if (peek(m) === KW_STRING) {
     advance(ref m);
     type = TY_STRING;
@@ -1186,7 +1213,13 @@ function parseMaybeNull(ref m: Compiler): u64 throws Rejected | Limit {
     type = try parseNamed(ref m);
   } else if (peek(m) === P_LPAREN && opensParameters(m, first)) {
     if (readable) {
-      try syntaxError(ref m, "an array, `Map` or `Set`, because a function cannot be `readonly`");
+      m.token = start;
+      try rejectToken(
+        ref m,
+        302,
+        "%1k cannot come before a function, which has nothing to change",
+        0,
+      );
     }
     return try parseFunctionType(ref m);
   } else if (peek(m) === P_LPAREN) {
@@ -1203,9 +1236,40 @@ function parseMaybeNull(ref m: Compiler): u64 throws Rejected | Limit {
   } else {
     type = try parseScalar(ref m);
   }
-  if (readable && peek(m) !== P_LBRACKET) {
+  if (
+    readable
+    && peek(m) !== P_LBRACKET
+    && !isNullable(type)
+    && (isInterface(m, type) || isUnion(m, type))
+  ) {
+    const open: u64 = openTo(m, type);
+    if (open !== 0) {
+      try reject(
+        ref m,
+        302,
+        m.tokens[start].at,
+        "%1t can be anything, so nobody knows what a field of %2t would be read as: `readonly` needs a %1t with the limit `Key`, `Ordered` or `Numeric`",
+        open,
+        type,
+        0,
+      );
+    }
+    type = try viewOf(ref m, type);
+  } else if (readable && peek(m) !== P_LBRACKET) {
     if (isNullable(type) || !isCollection(m, type)) {
-      try syntaxError(ref m, "`[`, because only arrays, `Map` and `Set` can be `readonly`");
+      try reject(
+        ref m,
+        302,
+        m.tokens[start].at,
+        isNullable(type)
+          ? "`readonly` cannot come before parentheses with `null` inside: write `readonly` before the type and `| null` after it"
+          : isParameter(m, type)
+            ? "%1t can be anything, also what is never changed, so it cannot be `readonly`: who calls can use a `readonly` type in its place"
+          : "`readonly` is only for interfaces, unions of them, arrays, `Map` and `Set`: write %1t alone",
+        type,
+        0,
+        0,
+      );
     }
     const record = typeRecord(m, type);
     const key: u64 = record.element;
@@ -1228,6 +1292,31 @@ function parseMaybeNull(ref m: Compiler): u64 throws Rejected | Limit {
     try expect(ref m, KW_NULL);
   }
   return type;
+}
+
+// A type parameter that the type depends on, whose values may have parts that can change. Or 0.
+function openTo(m: Compiler, type: u64): u64 {
+  if (!isOpen(m, type)) {
+    return 0;
+  }
+  const inner: u64 = withoutNull(type);
+  const record = typeRecord(m, inner);
+  if (record.kind === TR_PARAMETER) {
+    return record.limit >= LIMITED_KEY && record.limit <= LIMITED_NUMERIC ? 0 : inner;
+  }
+  if (record.kind === TR_ARRAY) {
+    return openTo(m, record.element);
+  }
+  if (record.kind === TR_COLLECTION) {
+    return record.values === 0 ? 0 : openTo(m, record.values);
+  }
+  let found: u64 = 0;
+  let link: TypeList | null = record.arguments !== null ? record.arguments : record.parameters;
+  while (link !== null && found === 0) {
+    found = openTo(m, link.type);
+    link = link.next;
+  }
+  return found;
 }
 
 // What comes after a [ is a type. Otherwise the error is the [ itself.

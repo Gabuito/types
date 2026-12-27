@@ -185,8 +185,8 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define RT_WRITE_BOOL 0x40      ; rax
 %define RT_WRITE_STR  0x50      ; rax = object
 %define RT_NEWLINE    0x60
-%define RT_ALLOC      0x70      ; rax = length, rcx = log2(element size); returns rax = object or 0
-%define RT_FREE       0x80      ; rax = object, or 0 for nothing to do; rcx = log2(element size)
+%define RT_ALLOC      0x70      ; rax = length, rcx = bytes of an element; returns rax = object or 0
+%define RT_FREE       0x80      ; rax = object, or 0 for nothing to do; rcx = bytes of an element
 %define RT_READ       0x90      ; rax = u8 array; returns rax = bytes read, or -1
 %define RT_F2I        0xa0      ; xmm0 to signed rax; carry set if out of range
 %define RT_F2U        0xb0      ; xmm0 to unsigned rax; carry set if out of range

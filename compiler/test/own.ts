@@ -212,17 +212,16 @@ function onlyThrows(block: Block, outside: boolean): boolean {
     switch (x.t) {
       case "throw": return false;
       case "throwAgain": exits.add(outside && !inTry ? "sai" : "é apanhado"); return false;
-      case "undo": return list(x.body, true); // o que ele apanha continua
       case "return": case "returnIt": case "break": case "continue": exits.add(x.t); return false;
       case "if": return [list(x.a, inTry), list(x.b, inTry)].some(Boolean);
       case "switch": return x.cases.map((body) => list(body, inTry)).some(Boolean);
-      case "try": {
+      case "try": case "undo": { // o que o undo apanha sai pelo throw no fim dele
         const before = exits.delete("é apanhado");
         const goes = list(x.body, true);
         const isReached = exits.delete("é apanhado"); // pelos próprios cases, que são conferidos aqui
         if (before) exits.add("é apanhado");
         // Um catch a que nada chega, como o de um try que começa por um laço sem fim, não conta.
-        return [goes, ...(isReached ? x.cases.map((handler) => list(handler.body, inTry)) : [])].some(Boolean);
+        return [goes, ...(isReached ? (x.t === "undo" ? [x.handler] : x.cases.map((handler) => handler.body)).map((body) => list(body, inTry)) : [])].some(Boolean);
       }
       case "loop": {
         const before = new Set(exits);
@@ -785,6 +784,8 @@ const FIXED: [string, string | null, Block, boolean?][] = [
   ["o try solta às vezes, e o catch que desfaz libera", "T0413", [undo([when([free()]), work()], [free()])]],
   ["o try solta às vezes antes do erro", null, [undo([when([free(), back()]), work()], [])]],
   ["um catch que desfaz dentro de outro", null, [undo([undo([work()], [use()]), take()], [])]],
+  ["arquivo, o case só sai por um catch que desfaz", null, [attempt([argument("w0"), back()], { 0: [undo([work(), raise(1)], [use()])] })]],
+  ["arquivo, o case às vezes não sai pelo catch que desfaz", "T0420", [attempt([argument("w0"), back()], { 0: [undo([work(), back()], [use()])] })]],
   ["arquivo, o catch que desfaz deixa o erro sair", null, [undo([work(), close()], []) ]],
   ["arquivo, um catch a que nada chega volta", null, [attempt([call(), close()], { 0: [loop([when(dead([leave()], attempt([call(1)], { 1: [back()] })), [leave()])], "true"), raise(1)], 2: [] })]],
 ];

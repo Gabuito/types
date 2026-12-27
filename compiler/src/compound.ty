@@ -77,6 +77,7 @@ import {
   blankFunc,
   blankLimitCheck,
   blankSymbol,
+  blankTypeList,
   blankTypeListEnds,
   blankTypeRecord,
 } from "./shapes.ty";
@@ -243,6 +244,139 @@ export function fixedType(ref m: Compiler, element: u64, count: u64, at: u64): u
   return type + TY_VALUE;
 }
 
+// ---------------------------------------------------------------- `readonly` objects
+// `readonly Box` is another type, with the fields of Box at the same places, all `readonly`, each with
+// the type that the field is read as. So the rest of the compiler needs to know nothing about it, and what
+// it does not know is refused. The same goes for a union, whose cases are the `readonly` types of the cases.
+
+// The type without the `readonly` of an object, or the same one.
+export function baseOf(m: Compiler, type: u64): u64 {
+  if (isLinear(type) || !isManaged(type)) {
+    return type;
+  }
+  const base: u64 = typeRecord(m, type).base;
+  return base === 0 ? type : base | type & TY_NULL;
+}
+
+// `readonly Box`
+export function isView(m: Compiler, type: u64): boolean {
+  return baseOf(m, type) !== type;
+}
+
+// The `readonly` type of an interface or union.
+export function viewOf(ref m: Compiler, type: u64): u64 throws Limit {
+  const record = typeRecord(m, type);
+  if (record.base !== 0) {
+    return type;
+  }
+  if (record.view !== 0) {
+    return record.view;
+  }
+  const made: u64 = try newType(ref m, record.kind);
+  const added = typeRecord(m, made);
+  added.name = record.name;
+  added.at = record.at;
+  added.declared = true;
+  added.isReadonly = true;
+  added.open = record.open;
+  added.depth = record.depth;
+  added.base = type;
+  record.view = made;
+  const link = blankTypeList();
+  link.type = made;
+  link.next = m.views;
+  m.views = link;
+  try completeTypes(ref m);
+  return made;
+}
+
+// What a field, element or value declared with this type is read as, through something `readonly`.
+export function readAs(ref m: Compiler, type: u64): u64 throws Limit {
+  if (isLinear(type) || !isManaged(type)) {
+    return type;
+  }
+  if (isNullable(type)) {
+    return withNull(try readAs(ref m, withoutNull(type)));
+  }
+  const record = typeRecord(m, type);
+  if (record.kind === TR_ARRAY) {
+    return try arrayType(ref m, try readAs(ref m, record.element), true);
+  }
+  if (record.kind === TR_COLLECTION) {
+    const value: u64 = record.values === 0 ? 0 : try readAs(ref m, record.values);
+    return try collectionType(ref m, record.element, value, true);
+  }
+  return record.kind === TR_INTERFACE || record.kind === TR_UNION ? try viewOf(ref m, type) : type;
+}
+
+// Fields or cases of a `readonly` type, once the other one has them in their places.
+function completeView(ref m: Compiler, type: u64): void throws Limit {
+  const record = typeRecord(m, type);
+  const base = typeRecord(m, record.base);
+  record.traced = base.traced;
+  record.size = base.size;
+  record.tag = base.tag;
+  record.inner = base.inner;
+  record.first = base.first;
+  record.last = base.last;
+  record.broken = base.broken;
+  let last: Field | null = null;
+  for (let field: Field | null = base.fields; field !== null; field = field.next) {
+    const copy = blankField();
+    copy.name = field.name;
+    copy.isReadonly = true;
+    copy.offset = field.offset;
+    copy.at = field.at;
+    copy.optional = field.optional;
+    copy.type = try readAs(ref m, field.type);
+    if (last === null) {
+      record.fields = copy;
+    } else {
+      last.next = copy;
+    }
+    last = copy;
+  }
+  let before: Case | null = null;
+  for (let entry: Case | null = base.cases; entry !== null && !base.broken; entry = entry.next) {
+    const inner: u64 = try viewOf(ref m, entry.type);
+    before = try appendCase(ref m, ref record, ref before, entry.name, inner, entry.at);
+    const its = typeRecord(m, inner);
+    const link = blankTypeList();
+    link.next = its.unions;
+    link.type = type;
+    its.unions = link;
+  }
+  record.count = base.count;
+}
+
+// A value of the first type can be seen as one of the second, which has more `readonly` than it.
+function protects(m: Compiler, from: u64, to: u64): boolean {
+  if (isSameType(m, from, to)) {
+    return true;
+  }
+  if (isLinear(from) || isLinear(to) || isNullable(from) !== isNullable(to)) {
+    return false;
+  }
+  const kind: u64 = kindOf(m, withoutNull(from));
+  if (kind === NONE || kindOf(m, withoutNull(to)) !== kind) {
+    return false;
+  }
+  if (kind === TR_INTERFACE || kind === TR_UNION) {
+    return isView(m, to) && isSameType(m, from, baseOf(m, to));
+  }
+  const a = typeRecord(m, from);
+  const b = typeRecord(m, to);
+  if (!b.isReadonly || (kind !== TR_ARRAY && kind !== TR_COLLECTION)) {
+    return false;
+  }
+  return kind === TR_ARRAY
+    ? protects(m, a.element, b.element)
+    : a.element === b.element
+      && (
+        a.values === 0 || b.values === 0 ? a.values === b.values : protects(m, a.values, b.values)
+      );
+}
+
 // The interface with the name in the current token, which may be declared later.
 export function interfaceType(ref m: Compiler): u64 throws Limit {
   const name: u64 = m.tokens[m.token].value;
@@ -272,7 +406,7 @@ function placeFields(ref m: Compiler): void throws Limit {
   }
   for (let i: u64 = first; i <= last; i++) {
     const record = m.types[i];
-    if (record.kind === TR_INTERFACE) {
+    if (record.kind === TR_INTERFACE && record.base === 0) {
       if (!record.declared) {
         const at: u64 = record.at;
         const name: u64 = record.name;
@@ -289,7 +423,7 @@ function placeFields(ref m: Compiler): void throws Limit {
   for (let i: u64 = first; i <= last; i++) {
     const record = m.types[i];
     const kind: u64 = record.kind;
-    if (kind === TR_UNION && record.limit !== LIMITED_ERROR) {
+    if (kind === TR_UNION && record.limit !== LIMITED_ERROR && record.base === 0) {
       try placeUnion(ref m, i * TY_MANAGED);
     }
     if ((kind === TR_UNION || kind === TR_LITERALS) && record.count > m.mostCases) {
@@ -407,16 +541,7 @@ export function fits(m: Compiler, found: u64, type: u64): boolean {
     return sameShape(m, a.func!, b.func!)
       && (!isSettled(m, a.func!) || !isSettled(m, b.func!) || doesLess(m, a.func!, b.func!));
   }
-  if (kind === TR_INTERFACE || kind === TR_UNION) {
-    return isSameType(m, from, to);
-  }
-  return (kind === TR_ARRAY || kind === TR_COLLECTION)
-    && (
-      kind === TR_ARRAY
-        ? isSameType(m, a.element, b.element)
-        : a.element === b.element && isSameType(m, a.values, b.values)
-    )
-    && (b.isReadonly || !a.isReadonly);
+  return protects(m, from, to);
 }
 
 // The same type, or one that may turn out to be when the errors and effects of a function are
@@ -439,6 +564,9 @@ export function isSameType(m: Compiler, a: u64, b: u64): boolean {
     const g = y.func!;
     return (!isSettled(m, f) || !isSettled(m, g) || (doesLess(m, f, g) && doesLess(m, g, f)))
       && sameShape(m, f, g);
+  }
+  if (x.base !== 0 || y.base !== 0) {
+    return x.base !== 0 && y.base !== 0 && isSameType(m, x.base, y.base);
   }
   if (kind === TR_INTERFACE || kind === TR_UNION) { // made from the same generic type
     let other: TypeList | null = y.arguments;
@@ -526,8 +654,11 @@ export function caseNamed(m: Compiler, type: u64, name: u64): Case | null {
 }
 
 export function caseOfType(m: Compiler, type: u64, inner: u64): Case | null {
-  let entry: Case | null = typeRecord(m, type).cases;
-  while (entry !== null && entry.type !== inner) {
+  const record = typeRecord(m, type);
+  let entry: Case | null = record.cases;
+  while (
+    entry !== null && entry.type !== inner && (record.base === 0 || baseOf(m, entry.type) !== inner) // a case that can change, among `readonly` ones
+  ) {
     entry = entry.next;
   }
   return entry;
@@ -538,7 +669,7 @@ export function caseLike(m: Compiler, type: u64, inner: u64): Case | null {
   let entry: Case | null = caseOfType(m, type, inner);
   if (entry === null) {
     entry = typeRecord(m, type).cases;
-    while (entry !== null && !isSameType(m, entry.type, inner)) {
+    while (entry !== null && !protects(m, inner, entry.type)) {
       entry = entry.next;
     }
   }
@@ -559,7 +690,8 @@ export function unionLike(m: Compiler, type: u64, inner: u64): u64 {
   let link: TypeList | null = typeRecord(m, inner).template !== 0
     ? null
     : typeRecord(m, inner).unions;
-  while (link !== null && !isSameType(m, link.type, type)) {
+  const whole: u64 = isView(m, inner) ? type : baseOf(m, type);
+  while (link !== null && !isSameType(m, link.type, whole)) {
     link = link.next;
   }
   return link === null ? 0 : link.type;
@@ -811,7 +943,7 @@ export function completeTypes(ref m: Compiler): void throws Limit {
   }
   m.complete = 2; // not again from inside
   let first: boolean = true;
-  while (first || m.waiting !== 0 || m.limits !== null) {
+  while (first || m.waiting !== 0 || m.views !== null || m.limits !== null) {
     first = false;
     while (m.waiting !== 0) {
       const type: u64 = m.waiting;
@@ -831,6 +963,11 @@ export function completeTypes(ref m: Compiler): void throws Limit {
       }
     }
     try placeFields(ref m);
+    while (m.views !== null) { // which may need others, but no more of those above
+      const view = m.views!;
+      m.views = view.next;
+      try completeView(ref m, view.type);
+    }
     try {
       try compareLimits(ref m); // which may need other types
     } catch (e) {
@@ -966,6 +1103,9 @@ export function substitute(
     copy.kind = FUNCTION_TYPE;
     copy.thrown = f.thrown;
     return try functionType(ref m, ref copy);
+  }
+  if (record.base !== 0) {
+    return try viewOf(ref m, try substitute(ref m, record.base, parameters, list, at));
   }
   const generic: u64 = record.template !== 0 ? record.template : type;
   if (typeRecord(m, generic).parameters === null) { // a case written inside a generic union
@@ -1190,10 +1330,13 @@ export function rejectLimit(ref m: Compiler, entry: LimitCheck): void throws Rej
 function hasField(m: Compiler, type: u64, wanted: Field): boolean {
   const kind: u64 = kindOf(m, type);
   if (kind === TR_UNION) {
+    let first: u64 = 0; // the same type in all of them, or reading it would have none to give
     for (let entry: Case | null = typeRecord(m, type).cases; entry !== null; entry = entry.next) {
-      if (!hasField(m, entry.type, wanted)) {
+      const its = fieldNamed(m, entry.type, wanted.name);
+      if (!hasField(m, entry.type, wanted) || (first !== 0 && its!.type !== first)) {
         return false;
       }
+      first = its!.type;
     }
     return true;
   }
@@ -1201,7 +1344,12 @@ function hasField(m: Compiler, type: u64, wanted: Field): boolean {
     return false;
   }
   const field = fieldNamed(m, type, wanted.name);
-  return field !== null && field.type === wanted.type && (!field.isReadonly || wanted.isReadonly);
+  return field !== null
+    && (
+      field.type === wanted.type
+        ? !field.isReadonly || wanted.isReadonly
+        : wanted.isReadonly && fits(m, field.type, wanted.type)
+    );
 }
 
 // The type meets the limit of the parameter with this record.

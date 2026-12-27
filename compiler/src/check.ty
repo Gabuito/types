@@ -24,11 +24,13 @@ import {
   isStored,
   isStruct,
   isUnion,
+  isView,
   isWhole,
   limitOf,
   nullBits,
   sameShape,
   typeRecord,
+  viewOf,
   withNull,
   withoutNull,
 } from "./compound.ty";
@@ -250,6 +252,8 @@ import {
   giveFact,
   hide,
   holds,
+  isSame,
+  isStep,
   joinFacts,
   measureFacts,
   outcomes,
@@ -1888,6 +1892,9 @@ function checkRoot(
     if (isCollection(m, baseType)) {
       try rejectNode(ref m, 203, place, "%1n can only be read", 0, 0);
     }
+    if (isView(m, baseType)) {
+      try rejectReadOnly(ref m, base, baseType, symbol);
+    }
     if (fieldOf(place)!.isReadonly) {
       m.relatedAt = fieldOf(place)!.at;
       m.relatedName = place.value;
@@ -2050,6 +2057,19 @@ function refuseLent(ref m: Compiler, place: Node, symbol: Symbol): void throws R
   try rejectNode(ref m, 203, place, ", or use another name: `let current = %1m;`", 0, 0);
 }
 
+// The part of a place, nearest to its start, that is a `readonly` object.
+function viewIn(m: Compiler, n: Node | null): Node | null {
+  let found: Node | null = null;
+  let part: Node | null = n;
+  while (part !== null) {
+    found = isView(m, part.type) ? part : found;
+    part = isStep(m, part) || isSame(m, part) || part.kind === E_NARROW || part.kind === E_KNOWN
+      ? part.first
+      : null;
+  }
+  return found;
+}
+
 // An expression that starts with this symbol, or 0, is changed, but its type is read-only.
 export function rejectReadOnly(
   ref m: Compiler,
@@ -2057,15 +2077,30 @@ export function rejectReadOnly(
   type: u64,
   symbol: Symbol | null,
 ): void throws Rejected {
+  const view = viewIn(m, n);
   const first = firstToken(m, n)!;
   const at: u64 = first.at;
-  const direct: boolean = symbol !== null && first === n;
+  const direct: boolean = symbol !== null && first === (view === null ? n : view);
   let name: u64 = 0;
   if (symbol !== null) {
     relate(ref m, symbol);
     name = symbol.name;
   }
-  addText(ref m, direct ? "%1n is " : "this is ");
+  addText(
+    ref m,
+    direct ? "%1n is " : view === null || view === n ? "this is " : "this is inside of ",
+  );
+  if (view !== null) {
+    try reject(
+      ref m,
+      203,
+      at,
+      "%2t, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript",
+      name,
+      withoutNull(view.type),
+      0,
+    );
+  }
   try reject(
     ref m,
     203,
@@ -2112,6 +2147,10 @@ export function convertTo(
     const first = firstToken(m, n)!;
     const at: u64 = first.at;
     try demand(ref m, found, type, at);
+    if (isView(m, type)) { // so that nobody asks what could be changed through it
+      const view: u64 = try viewOf(ref m, withoutNull(found));
+      n.type = isNullable(found) ? withNull(view) : view;
+    }
   }
   if (
     withoutNull(type) === TY_STRING

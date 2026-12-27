@@ -995,3 +995,283 @@ export function main(): void uses io.out {
 }
 --- D0004
 3 1
+=== Map com struct e com [T; N]: delete, clear e mais de 8 chaves
+struct Point { x: u64; y: u64; }
+export function main(): void uses io.out {
+  const m = new Map<u32, Point>();
+  const b = new Map<u32, [u8; 3]>();
+  for (let i: u32 = 0; i < 40; i++) {
+    m.set(i, { x: u64(i), y: 2 });
+    b.set(i, [u8(i), 1, 2]);
+  }
+  for (let i: u32 = 0; i < 40; i++) {
+    if (i % 5 !== 0) { print(m.delete(i) !== b.delete(i)); }
+  }
+  let sum: u64 = 0;
+  for (const p of m.values()) { sum += p.x * p.y; }
+  for (const v of b.values()) { sum += u64(v[0]) * u64(v[2]); }
+  print(sum);
+  m.clear();
+  b.clear();
+  m.set(1, { x: 7, y: 8 });
+  print(m.delete(1));
+  print(`${m.size} ${b.size}`);
+}
+--- 0
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+false
+560
+true
+0 0
+=== ref a um número testado: por outra variável
+function neg(ref x: i32): void { x = 0 - x; }
+function i(a: i32): i32 | null { return a; }
+export function main(): void uses io.out {
+  let x = i(5);
+  if (x !== null) {
+    let changed = x;
+    neg(ref changed);
+    x = changed;
+    print(x);
+    print(x < 0);
+  }
+}
+--- 0
+-5
+true
+=== objetos readonly: cada linha da tabela
+type Mode = "a" | "b";
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box {
+  size: u32; inner: Item; items: Item[]; grid: u32[][]; readonly seen: Item[]; next: Box | null;
+  by: Map<string, Item>; at: Point; mode: Mode; tags: Set<u32>;
+}
+interface Circle { readonly kind: "circle"; radius: f64; center: Item; }
+interface Square { readonly kind: "square"; center: Item; side: f64; }
+type Shape = Circle | Square;
+interface Pair<K extends Key> { a: K; b: K; }
+
+function item(n: u32): Item { return { count: n }; }
+function box(n: u32): Box {
+  const by = new Map<string, Item>();
+  by.set("k", item(n + 5));
+  return { size: n, inner: item(n + 1), items: [item(n + 2)], grid: [[n]], seen: [item(n + 3)], next: null, by, at: { x: 1, y: 2 }, mode: "b", tags: new Set<u32>([n]) };
+}
+function first(boxes: readonly (readonly Box)[]): readonly Box { return boxes[0]; }
+function leak<T extends { readonly inner: readonly Item }>(x: T): readonly Item { const list = [x.inner]; list.push(x.inner); return list[1]; }
+function id<T>(x: T): T { return x; }
+function area(s: readonly Shape): f64 {
+  switch (s.kind) { case "circle": return s.radius * 3; case "square": return s.side * s.side; }
+}
+function keep<K extends Key>(p: readonly Pair<K>): K { return p.a; }
+function deep(b: readonly Box): readonly Item {
+  const { inner, items } = b;
+  const all = [...items, inner, ...b.seen];
+  return all[all.length - 1];
+}
+export function main(): void uses io.out {
+  const boxes: Box[] = [box(1), box(10)];
+  const r = first(boxes);
+  print(`${r.size} ${r.inner.count} ${r.items[0].count} ${r.grid[0][0]} ${r.seen[0].count} ${r.next === null} ${r.at.x}`);
+  const g = r.by.get("k");
+  if (g !== null) { print(g.count); }
+  print(r.mode === "b");
+  print(r.tags.has(1));
+  print(leak(r).count + leak(boxes[1]).count);
+  print(id<readonly Box>(boxes[0]).size);
+  print(deep(r).count);
+  print(r === boxes[0]);
+  const c: Circle = { kind: "circle", radius: 2, center: item(3) };
+  const s: Shape = c;
+  const v: readonly Shape = s;
+  const w: readonly Shape = c;
+  print(area(v) + area(c) + area(s) + area(w) + area({ kind: "square", side: 3, center: item(1) }));
+  print(v.center.count);
+  print(keep({ a: "x", b: "y" }));
+  const own = copy r;
+  own.inner.count += 100;
+  print(own.inner.count + r.inner.count);
+  const p: readonly Item = r.inner;
+  const q: Item = { ...p, count: 9 };
+  q.count++;
+  print(q.count);
+  const z: readonly Box = { ...r, size: 77 };
+  print(z.size + z.inner.count);
+  const y: Box = { ...r, inner: copy r.inner, items: [], seen: [], grid: [], next: null, by: new Map<string, Item>(), tags: new Set<u32>() };
+  y.inner.count = 5;
+  print(y.inner.count + r.inner.count);
+  const maybe: readonly Box | null = r.size > 0 ? r : null;
+  if (maybe !== null) { print(maybe.size); }
+  const many: readonly (readonly Item)[] = r.items;
+  for (const one of many) { print(one.count); }
+  print(boxes.map((b): readonly Item => b.inner).filter((i) => i.count > 2).length);
+}
+--- 0
+1 2 3 1 4 true 1
+6
+true
+true
+13
+1
+4
+true
+33
+3
+x
+104
+10
+79
+7
+1
+3
+1
+=== objetos readonly: genéricos com limite, e a função feita para um tipo com outros campos
+interface Item { count: u32; }
+interface Box { inner: Item; label: string; size: u32; }
+type Mode = "a" | "b";
+interface Mini { inner: Item; label: Mode; size: u32 | null; }
+export function main(): void uses io.out {
+  const b: Box = { inner: { count: 1 }, label: "x", size: 3 };
+  const m: Mini = { inner: { count: 2 }, label: "b", size: 4 };
+  const r: readonly Mini = m;
+  print(read(b)); print(read(m)); print(read(r));
+  print(total([b, b]) + total([m]));
+  print(parts(r)); print(parts(b));
+}
+function read<T extends { readonly label: string; readonly size: u32 | null }>(x: T): string {
+  const list = [x.label];
+  list.push("other");
+  let s = x.size;
+  if (s === null) { return "nada"; }
+  s = null;
+  const f = (): string => x.label;
+  return x.label === "zzz" ? "?" : `${list[0]} ${list.length} ${f()} ${x.size ?? 0}`;
+}
+function total<T extends { readonly inner: readonly Item }>(xs: readonly T[]): u32 {
+  let last: readonly Item | null = null;
+  let sum: u32 = 0;
+  for (const x of xs) { const { inner } = x; last = inner; const one = [inner]; one.push(last); sum += one[1].count; }
+  return sum;
+}
+function parts<T extends { readonly inner: readonly Item }>(x: T): u32 {
+  let held = x.inner;
+  const other: readonly Item = { count: 7 };
+  held = other;
+  return held.count + x.inner.count;
+}
+--- 0
+x 2 x 3
+b 2 b 4
+b 2 b 4
+4
+9
+8
+=== objeto readonly: JSON
+import { JsonFailed, JsonValue, parseJson, stringifyJson } from "std/json";
+interface Item { n: u32; tags: string[]; }
+interface Box { a: Item; m: Map<string, Item>; o: Item | null; }
+interface Reply { id: u32; body: JsonValue; }
+type Shape = { readonly kind: "one"; item: Item } | { readonly kind: "two"; list: Item[] };
+function one(v: readonly JsonValue): string throws JsonFailed { return try stringifyJson(v); }
+function reply(r: readonly Reply): string throws JsonFailed { return try stringifyJson(r); }
+function shapes(all: readonly (readonly Shape)[]): string throws JsonFailed { return try stringifyJson(all); }
+export function main(): void uses io.out {
+  try {
+    const b = try parseJson<readonly Box>("{\"a\":{\"n\":1,\"tags\":[\"x\"]},\"m\":{\"k\":{\"n\":2,\"tags\":[]}},\"o\":null}");
+    print(b.m.get("k")!.n + b.a.n);
+    print(try stringifyJson(b));
+    const v = try parseJson<readonly JsonValue>("[1,{\"a\":[true,null,\"t\"]}]");
+    print(try one(v));
+    print(try one({ kind: "boolean", value: true }));
+    print(try reply({ id: 1, body: { kind: "null" } }));
+    const item: Item = { n: 3, tags: ["y"] };
+    print(try shapes([{ kind: "one", item }, { kind: "two", list: [item] }]));
+  } catch (e) {
+    switch (e.kind) {
+      case "JsonFailed": print(e.reason); break;
+      case "InvalidJson": print("invalid"); break;
+    }
+  }
+}
+--- 0
+3
+{"a":{"n":1,"tags":["x"]},"m":{"k":{"n":2,"tags":[]}},"o":null}
+[1,{"a":[true,null,"t"]}]
+true
+{"id":1,"body":null}
+[{"kind":"one","item":{"n":3,"tags":["y"]}},{"kind":"two","list":[{"n":3,"tags":["y"]}]}]
+=== objeto readonly: uma união em um limite com campo readonly
+interface Item { count: u32; }
+interface Circle { readonly kind: "circle"; center: Item; size: u32; }
+interface Square { readonly kind: "square"; size: u32; center: Item; }
+type Shape = Circle | Square;
+function add<T extends { readonly center: readonly Item }>(x: T, other: readonly Item): u32 {
+  const list = [x.center];
+  list.push(other);
+  const { center } = x;
+  let last = center;
+  last = other;
+  return list[1].count * 10 + list[0].count + last.count * 100;
+}
+function sized<T extends { readonly size: u32 | null }>(x: T): u32 {
+  let s = x.size;
+  if (x.size === null) { return 0; }
+  const all = [s];
+  all.push(null);
+  s = null;
+  return all[0] ?? 0;
+}
+function tagged<T extends { readonly kind: string }>(x: T): string {
+  const list = [x.kind];
+  list.push("other");
+  return `${list[0]} ${list[1]}`;
+}
+export function main(): void uses io.out {
+  const circle: Circle = { kind: "circle", center: { count: 1 }, size: 5 };
+  const square: Shape = { kind: "square", center: { count: 3 }, size: 6 };
+  const protected: readonly Shape = square;
+  print(add(circle, { count: 2 })); print(add(square, { count: 2 })); print(add(protected, { count: 2 }));
+  print(sized(circle)); print(sized(square)); print(sized(protected));
+  print(tagged(circle)); print(tagged(square)); print(tagged(protected));
+}
+--- 0
+221
+223
+223
+5
+6
+6
+circle other
+square other
+square other

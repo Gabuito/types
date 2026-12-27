@@ -16,6 +16,7 @@ import {
   untyped,
 } from "./check.ty";
 import {
+  baseOf,
   caseLike,
   caseOfType,
   doesLess,
@@ -880,8 +881,8 @@ function demandLess(ref m: Compiler, from: u64, to: u64, at: u64): void throws L
 }
 
 function demandSame(ref m: Compiler, a: u64, b: u64, at: u64): void throws Limit {
-  const from: u64 = withoutNull(a);
-  const to: u64 = withoutNull(b);
+  const from: u64 = baseOf(m, withoutNull(a));
+  const to: u64 = baseOf(m, withoutNull(b));
   if (from === to || !isManaged(from) || !isManaged(to)) {
     return;
   }

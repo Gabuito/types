@@ -1142,7 +1142,7 @@ function putOptional<T extends Json>(ref t: Target, name: string, value: T | nul
   }
 }
 
-function writeAny(ref t: Target, value: JsonValue): void throws JsonFailed {
+function writeAny(ref t: Target, value: readonly JsonValue): void throws JsonFailed {
   switch (value.kind) {
     case "null":
       try writePart(ref t, "null");
@@ -1160,10 +1160,10 @@ function writeAny(ref t: Target, value: JsonValue): void throws JsonFailed {
       try writeText(ref t, value.value);
       break;
     case "array":
-      try writeList<JsonValue>(ref t, value.items);
+      try writeList<readonly JsonValue>(ref t, value.items);
       break;
     case "object":
-      try writeMap<JsonValue>(ref t, value.fields);
+      try writeMap<readonly JsonValue>(ref t, value.fields);
       break;
   }
 }

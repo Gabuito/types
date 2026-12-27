@@ -1,5 +1,6 @@
 import { checkAssign, checkDeclare, checkExpression, find } from "./check.ty";
 import {
+  baseOf,
   elementOf,
   hasRecord,
   heldBy,
@@ -223,8 +224,8 @@ function inside(m: Compiler, array: u64): u64 {
 
 // Some interface or struct can be of both types.
 function sharesCase(m: Compiler, first: u64, second: u64): boolean {
-  const a: u64 = withoutNull(first);
-  const b: u64 = withoutNull(second);
+  const a: u64 = baseOf(m, withoutNull(first));
+  const b: u64 = baseOf(m, withoutNull(second));
   if (isUnion(m, a)) {
     for (let one: Case | null = typeRecord(m, a).cases; one !== null; one = one.next) {
       if (sharesCase(m, one.type, b)) {
@@ -247,8 +248,8 @@ function sharesCase(m: Compiler, first: u64, second: u64): boolean {
 // The same type, or two that can be the same: `readonly` does not count, at any depth, and a type
 // parameter can be any type.
 function alike(m: Compiler, first: u64, second: u64): boolean {
-  const a: u64 = withoutNull(first);
-  const b: u64 = withoutNull(second);
+  const a: u64 = baseOf(m, withoutNull(first));
+  const b: u64 = baseOf(m, withoutNull(second));
   if (a === b || isParameter(m, a) || isParameter(m, b)) {
     return true;
   }

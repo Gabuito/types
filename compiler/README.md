@@ -110,6 +110,8 @@ O valor de um `struct` fica no quadro da função, dentro do vetor ou dentro do 
 
 Um parâmetro `ref` de número, `boolean`, `struct` ou `[T; N]` recebe o endereço do lugar. Uma variável de número que está em um registrador vai para o quadro antes da chamada e volta depois dela (`lendPlace` e `takeBack`, em `whole.ty`). Dentro da função, um `ref x: u32` é tratado como `x[0]` de um `[u32; 1]`.
 
+`readonly Box` é outro tipo, com um registro próprio em `m.types`: os campos de `Box` nos mesmos lugares, todos `readonly`, cada um com o tipo com que é lido (`viewOf` e `readAs`, em `compound.ty`). O gerador não sabe que ele existe, e o que o resto do compilador não conhece é recusado em vez de aceito. Em uma genérica, um campo que o limite dá tem o tipo que o limite diz, também na função feita para um tipo em que ele é outro (`readByLimit`, em `members.ty`).
+
 `f32` usa os registradores de `f64`, com as instruções de 32 bits. O que está acima desses bits, no registrador e na variável, não tem sentido e ninguém lê. `f32 | null` tem os 32 bits do número em 64, e `null` tem todos os 64 ligados.
 
 O comando `run` gera os mesmos bytes que `build` gravaria e os executa como outro processo, que herda a entrada, as saídas e o ambiente. O programa inteiro é gerado a cada vez.
@@ -194,6 +196,8 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos, `null`, uniões, funções como valores, genéricos, `Map`, `Set`, constantes globais com vetores e erros com campos: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
 | `structs.ts` | `struct`, `[T; N]`, `ref`, `fill`, `set` e vetores `own` deles: o lugar de cada campo de tipos sorteados contra o clang, e programas sorteados que copiam, passam e devolvem valores enquanto os vetores e objetos de onde eles vieram mudam, contra os mesmos programas em JavaScript com cada cópia feita à mão |
 | `exchanges.ts` | Trocas sorteadas entre variáveis, campos e elementos que podem ter dois nomes, contra a mesma linha em JavaScript: as que o modelo da regra recusa são recusadas, na posição certa, e as outras deixam tudo igual. `--rule` tira uma parte da regra, para provar que o teste a acha |
+| `readonly.ts` | Objetos `readonly`: programas sorteados que leem, desmontam, montam, copiam e passam adiante o que veio de um `readonly Box` e alteram tudo o que os tipos deixam. O objeto nunca muda, cada valor é o mesmo que em JavaScript, e a linha que tenta o proibido é recusada. `--rule` estraga uma regra do modelo, e `--rule todas`, uma de cada vez |
+| `undo.ts` | O `catch` que desfaz: o valor de cada variável, campo e elemento depois que o erro passa por ele, em funções genéricas sorteadas, contra o mesmo programa em JavaScript |
 | `graphs.ts` | `copy` de grafos sorteados, com vínculos e ciclos: a cópia tem a mesma forma, não divide nada com o original e não o muda. Também com coleta em cada alocação, com pouca memória e com uma lista de milhões de objetos |
 | `floats.ts` | `f32` contra o `float` do clang: operações, comparações, conversões, escrita e leitura como texto, em um milhão de valores sorteados pelos bits e perto dos limites |
 | `methods.ts` | Cada método que a linguagem oferece, sozinho em um programa, com `.` e com `?.`, também em um valor `null` |

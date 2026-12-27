@@ -2165,13 +2165,13 @@ export function main(): void {
   bad(ref n);
 }
 --- `ref` before the name needs an object, and `T` can be something else: give it a limit with fields
-=== T0102 readonly em um tipo de função
-function apply(g: readonly §(x: u32) => u32): u32 {
+=== T0302 readonly em um tipo de função
+function apply(g: §readonly (x: u32) => u32): u32 {
   return g(1);
 }
 
 export function main(): void {}
---- found `(`, expected an array, `Map` or `Set`, because a function cannot be `readonly`
+--- `readonly` cannot come before a function, which has nothing to change
 === ok readonly em um vetor de funções
 function f(xs: readonly ((x: u32) => u32)[], ys: readonly (u32 | null)[]): usize { return xs.length + ys.length; }
 === T0508 só um alloc dentro de checked

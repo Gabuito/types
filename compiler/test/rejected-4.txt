@@ -881,3 +881,291 @@ function f<E extends Error>(g: () => void throws E): void {
   try { try g(); } catch (e) { switch (e§(kind) { } }
 }
 --- found `(`, expected `.`
+=== T0302 ref a um número que pode ser null, depois do teste
+function f(ref n: i32): void { n -= 6; }
+function g(a: i32): i32 | null { return a; }
+export function main(): void uses io.out {
+  let x = g(5);
+  if (x !== null) { f(ref §x); print(x); }
+}
+--- `x` is `i32 | null`, and `ref` only lends a number or `boolean` whose type never has `null`: write `let changed = x;`, pass `ref changed`, and then `x = changed;`
+--- 4:7 `x` is declared here
+=== T0302 ref a um u64 que pode ser null, depois do teste
+function f(ref n: u64): void { n += 6; }
+function g(a: u64): u64 | null { return a; }
+export function main(): void uses io.out {
+  let x = g(5);
+  if (x !== null) { f(ref §x); print(x); }
+}
+--- `x` is `u64 | null`, and `ref` only lends a number or `boolean` whose type never has `null`: write `let changed = x;`, pass `ref changed`, and then `x = changed;`
+--- 4:7 `x` is declared here
+=== T0415 readInput escreve no vetor de um elemento emprestado
+function f(ref x: u8, n: usize): void { if (n > 0) { x += 1; } }
+export function g(buf: ref u8[]): void throws ReadFailed | InputTooLong uses io.in {
+  f(ref buf[0], try readInput(ref §buf));
+}
+export function main(): void { }
+--- `f` receives `buf`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0415 readInputPart escreve no vetor de um elemento emprestado
+function f(ref x: u8, n: usize): void { if (n > 0) { x += 1; } }
+export function g(buf: ref u8[]): void throws ReadFailed uses io.in {
+  f(ref buf[0], try readInputPart(ref §buf));
+}
+export function main(): void { }
+--- `f` receives `buf`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0203 objeto readonly: muda um campo de um campo
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function f(box: readonly Box): void { §box.inner.count++; }
+export function main(): void { }
+--- `box` is `readonly Box`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 4:12 `box` is declared here
+=== T0203 objeto readonly: troca um campo
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function f(box: readonly Box): void { §box.size = 1; }
+export function main(): void { }
+--- `box` is `readonly Box`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 4:12 `box` is declared here
+=== T0203 objeto readonly: push em um vetor dele
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function f(box: readonly Box): void { §box.items.push({ count: 1 }); }
+export function main(): void { }
+--- `box` is `readonly Box`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 4:12 `box` is declared here
+=== T0203 objeto readonly: set em um Map dele
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function f(box: readonly Box): void { §box.by.set("a", { count: 1 }); }
+export function main(): void { }
+--- `box` is `readonly Box`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 4:12 `box` is declared here
+=== T0203 objeto readonly: muda um struct guardado nele
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function f(box: readonly Box): void { §box.at.x = 1; }
+export function main(): void { }
+--- `box` is `readonly Box`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 4:12 `box` is declared here
+=== T0203 objeto readonly: ref a um número dele
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function bump(ref n: u32): void { n++; }
+function f(box: readonly Box): void { bump(ref §box.size); }
+export function main(): void { }
+--- `box` is `readonly Box`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 5:12 `box` is declared here
+=== T0302 objeto readonly: ref a um objeto dele
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function touch(ref n: Item): void { n.count++; }
+function f(box: readonly Box): void { touch(ref §box.inner); }
+export function main(): void { }
+--- found `readonly Item`, expected `Item`
+=== T0203 objeto readonly: por outra variável
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function f(box: readonly Box): void { const i = box.inner; §i.count++; }
+export function main(): void { }
+--- `i` is `readonly Item`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 4:45 `i` is declared here
+=== T0203 objeto readonly: troca de dois campos
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function f(r: readonly Box): void { [§r.size, r.inner.count] = [r.inner.count, r.size]; }
+export function main(): void { }
+--- `r` is `readonly Box`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 4:12 `r` is declared here
+=== T0302 objeto readonly: em um Box
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function f(r: readonly Box): void { const b: Box = §r; }
+export function main(): void { }
+--- found `readonly Box`, expected `Box`
+=== T0302 objeto readonly: guardado em um campo que pode mudar
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+interface Shelf { top: Box; }
+function f(ref shelf: Shelf, r: readonly Box): void { shelf.top = §r; }
+export function main(): void { }
+--- found `readonly Box`, expected `Box`
+=== T0319 objeto readonly: em um limite que deixaria mudar
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function leak<T extends { readonly inner: Item }>(x: T): Item { return x.inner; }
+function f(r: readonly Box): Item { return §leak(r); }
+export function main(): void { }
+--- `readonly Box` has no field `inner` of type `Item`, which the limit requires
+=== T0302 objeto readonly: montar com ... um Box que levaria ao original
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function f(r: readonly Box): void { const b: Box = { ...§r, size: 1 }; }
+export function main(): void { }
+--- this is `readonly Box`, and in `Box` what `inner` reaches could be changed: write that field here too, with a value that nobody protects
+=== T0203 objeto readonly: mudar o que foi montado com ...
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function f(r: readonly Box): void { const b = { ...r, size: 1 }; §b.size = 2; }
+export function main(): void { }
+--- `b` is `readonly Box`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 4:43 `b` is declared here
+=== T0302 objeto readonly: vetor de Box como vetor de protegidos
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function f(boxes: Box[]): void { const list: (readonly Box)[] = §boxes; }
+export function main(): void { }
+--- found `Box[]`, expected `(readonly Box)[]`
+=== T0302 objeto readonly: Map de Item como Map de protegidos
+interface Item { count: u32; }
+function f(m: Map<string, Item>): void { const n: Map<string, readonly Item> = §m; }
+export function main(): void { }
+--- found `Map<string, Item>`, expected `Map<string, readonly Item>`
+=== T0302 objeto readonly: cópia de um vetor de protegidos
+interface Item { count: u32; }
+function f(r: readonly (readonly Item)[]): Item[] { return [...§r]; }
+export function main(): void { }
+--- found `readonly (readonly Item)[]`, expected `readonly Item[]`
+=== T0203 objeto readonly: elemento de um vetor de protegidos
+interface Item { count: u32; }
+function f(r: readonly (readonly Item)[]): void { §r[0].count = 1; }
+export function main(): void { }
+--- this is `readonly Item`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 2:12 `r` is declared here
+=== T0203 objeto readonly: for...of em um vetor de protegidos
+interface Item { count: u32; }
+function f(r: readonly (readonly Item)[]): void { for (const one of r) { §one.count = 1; } }
+export function main(): void { }
+--- `one` is `readonly Item`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 2:62 `one` is declared here
+=== T0203 objeto readonly: desmontar
+struct Point { x: f64; y: f64; }
+interface Item { count: u32; }
+interface Box { size: u32; inner: Item; items: Item[]; at: Point; readonly seen: Item[]; by: Map<string, Item>; }
+function f(r: readonly Box): void { const { inner } = r; §inner.count = 1; }
+export function main(): void { }
+--- `inner` is `readonly Item`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 4:45 `inner` is declared here
+=== T0203 objeto readonly: um caso de uma união
+interface Circle { readonly kind: "circle"; radius: f64; }
+interface Square { readonly kind: "square"; side: f64; }
+type Shape = Circle | Square;
+function f(s: readonly Shape): void { if (s.kind === "circle") { §s.radius = 1; } }
+export function main(): void { }
+--- `s` is `readonly Circle`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 4:12 `s` is declared here
+=== T0302 objeto readonly: união que volta a poder mudar
+interface Circle { readonly kind: "circle"; radius: f64; }
+interface Square { readonly kind: "square"; side: f64; }
+type Shape = Circle | Square;
+function f(s: readonly Shape): Shape { return §s; }
+export function main(): void { }
+--- found `readonly Shape`, expected `Shape`
+=== T0203 objeto readonly: depois do teste de null
+interface Item { count: u32; }
+function f(i: readonly Item | null): void { if (i !== null) { §i.count = 1; } }
+export function main(): void { }
+--- `i` is `readonly Item`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 2:12 `i` is declared here
+=== T0302 objeto readonly: ref antes do nome
+interface Item { count: u32; }
+function f(§ref x: readonly Item): void { }
+export function main(): void { }
+--- `ref` before the name is for what the function changes, and it cannot change `readonly Item`
+=== T0302 objeto readonly: campo de um genérico sem limite
+interface Pair<T> { a: T; b: T; }
+interface View<T> { pair: §readonly Pair<T>; }
+export function main(): void { }
+--- `T` can be anything, so nobody knows what a field of `Pair<T>` would be read as: `readonly` needs a `T` with the limit `Key`, `Ordered` or `Numeric`
+=== T0302 objeto readonly: genérico de vetores de um tipo sem limite
+interface Pair<T> { a: T; b: T; }
+function f<T>(p: §readonly Pair<T[]>): void { }
+export function main(): void { }
+--- `T` can be anything, so nobody knows what a field of `Pair<T[]>` would be read as: `readonly` needs a `T` with the limit `Key`, `Ordered` or `Numeric`
+=== T0302 objeto readonly: parâmetro de tipo
+function f<T>(p: §readonly T): void { }
+export function main(): void { }
+--- `T` can be anything, also what is never changed, so it cannot be `readonly`: who calls can use a `readonly` type in its place
+=== T0302 objeto readonly: string
+function f(p: §readonly string): void { }
+export function main(): void { }
+--- `readonly` is only for interfaces, unions of them, arrays, `Map` and `Set`: write `string` alone
+=== T0302 objeto readonly: struct
+struct Point { x: f64; y: f64; }
+function f(p: §readonly Point): void { }
+export function main(): void { }
+--- `readonly` is only for interfaces, unions of them, arrays, `Map` and `Set`: write `Point` alone
+=== T0302 objeto readonly: [T; N]
+function f(p: §readonly [u8; 3]): void { }
+export function main(): void { }
+--- `readonly` is only for interfaces, unions of them, arrays, `Map` and `Set`: write `[u8; 3]` alone
+=== T0302 objeto readonly: own
+function f(p: §readonly own u8[]): void { }
+export function main(): void { }
+--- `readonly` cannot come before `own` or `ref`: to only read what has an owner, write `ref readonly`, as in `x: ref readonly u8[]`
+=== T0302 objeto readonly: tipo de literais
+type Mode = "a" | "b";
+function f(p: §readonly Mode): void { }
+export function main(): void { }
+--- `readonly` is only for interfaces, unions of them, arrays, `Map` and `Set`: write `Mode` alone
+=== T0302 objeto readonly: parênteses com null
+interface Item { count: u32; }
+function f(p: §readonly (Item | null)): void { }
+export function main(): void { }
+--- `readonly` cannot come before parentheses with `null` inside: write `readonly` before the type and `| null` after it
+=== T0201 objeto readonly: nome que não existe
+function f(p: readonly §Nope): void { }
+export function main(): void { }
+--- `Nope` is not declared
+=== T0203 objeto readonly: argumento de tipo
+interface Item { count: u32; }
+function id<T>(x: T): T { return x; }
+function f(p: Item): void { §id<readonly Item>(p).count = 1; }
+export function main(): void { }
+--- this is `readonly Item`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+=== T0203 objeto readonly: genérico com limite
+interface Pair<K extends Key> { a: K; }
+function f<K extends Key>(p: readonly Pair<K>, x: K): void { §p.a = x; }
+export function main(): void { }
+--- `p` is `readonly Pair<K>`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
+--- 2:27 `p` is declared here
+=== T0314 objeto readonly: outro nome dele como caso de união
+interface Circle { readonly kind: "circle"; r: f64; }
+interface Square { readonly kind: "square"; side: f64; }
+type Fixed = readonly Circle;
+type Shape = Square | §Fixed;
+export function main(): void { }
+--- `Fixed` is `readonly Circle`, and a case of a union cannot be `readonly`: to protect all of them, write `readonly` before the name of the union where it is used
+=== T0314 objeto readonly: outro nome dele, declarado depois, como caso de união
+interface Circle { readonly kind: "circle"; r: f64; }
+interface Square { readonly kind: "square"; side: f64; }
+type Shape = §Fixed | Square;
+type Fixed = readonly Circle;
+export function main(): void { }
+--- `Fixed` is `readonly Circle`, and a case of a union cannot be `readonly`: to protect all of them, write `readonly` before the name of the union where it is used
+=== T0302 objeto readonly: o lado direito de ?? é o tipo do esquerdo
+interface Item { count: u32; }
+function a(m: Item | null, r: readonly Item): readonly Item { return m !== null ? m : r; }
+function b(m: Item | null, r: readonly Item): readonly Item { return m ?? §r; }
+export function main(): void { }
+--- found `readonly Item`, expected `Item`
+=== T0302 objeto readonly: indexOf e includes pedem o tipo do elemento
+interface Item { count: u32; }
+function has(list: Item[], r: readonly Item): boolean { return list.includes(§r); }
+export function main(): void { }
+--- found `readonly Item`, expected `Item`

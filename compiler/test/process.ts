@@ -78,6 +78,12 @@ expect("muito mais que o limite", said(self, ["both", "1000000"], { limit: 200_0
 const before = Date.now();
 expect("passa do tempo", said(self, ["late", "atrasado", "60000"], { timeout: 300 }), failed("timedOut"));
 holds("não espera mais que o tempo", Date.now() - before < 20_000, Date.now() - before);
+// Nem um pouco a mais em cada espera, que em 3 s são centenas. A máquina pode atrasar uma vez, mas não três.
+const over: number[] = [];
+while (over.length < 3 && !(over.at(-1)! < 75)) {
+  over.push(Number(start(["timed", self, "", "", "3000", "", "late", "atrasado", "60000"]).stdout.trim().split("\n").at(-1)) - 3000);
+}
+holds("volta logo depois do tempo", over.at(-1)! >= 0 && over.at(-1)! < 75, over);
 expect("tempo zero", start(["run", self, "", "", "0", ""]).exit, 101);
 holds("tempo zero, no programa", /^defect D0008 invalid_argument at .*process\.ty:\d+:\d+\n/.test(start(["run", self, "", "", "0", ""]).stderr), "outro lugar");
 // O neto, que gravaria um arquivo, termina com o filho.

@@ -149,14 +149,37 @@ if (windows) {
   // Quem sai do grupo e da sessão, e perde o pai, também termina com os outros. Os de fora, não.
   const other = run(["/bin/sh", "-c", `setsid sleep ${kept} >/dev/null 2>&1 & echo $!`]).stdout.trim();
   const alive = (text: string) => run(["/bin/sh", "-c", `ps -eo args | grep -c "^${exact(text)}$"`]).stdout.trim();
+  // Uma corrente, em que cada processo cria o próximo e termina, e um processo que segue sem a sua primeira linha de
+  // execução.
+  const runner = join(place, "corrente");
+  const c = `#include <pthread.h>
+#include <unistd.h>
+static void *stay(void *x) { for (;;) sleep(1); }
+int main(int count, char **args) {
+  pthread_t other;
+  if (args[1][0] == 'l') { pthread_create(&other, 0, stay, 0); pthread_exit(0); }
+  if (args[1][0] == 's') setsid();
+  for (;;) if (fork() > 0) _exit(0);
+}
+`;
+  const compiled = run(["clang", "-O1", "-pthread", "-x", "c", "-", "-o", runner], c);
+  if (compiled.exit !== 0 && !process.argv.includes("--partial")) expect("clang", compiled.stderr || compiled.failure, "");
+  const escapes = compiled.exit !== 0 ? [] : [
+    ["corrente", `'${runner}' c ${outer} & sleep ${outer}`],
+    ["duas correntes em outras sessões", `for i in 1 2; do '${runner}' s ${outer} & done; sleep ${outer}`],
+    ["sem a primeira linha de execução", `'${runner}' l ${outer} & sleep ${outer}`],
+  ];
   for (const [name, script] of [
+    ...escapes,
     ["setsid", `setsid sleep ${outer} & sleep ${outer}`],
     ["dois fork e setsid", `(setsid sh -c '(sleep ${outer} &) ; sleep ${outer}' &) ; sleep ${outer}`],
     ["ignora os sinais", `trap '' TERM HUP INT; (setsid sh -c "trap '' TERM HUP; while :; do sleep ${outer}; done" &); while :; do sleep ${outer}; done`],
     ["cria outros sem parar", `f() { while :; do (setsid sleep ${outer} &); sleep 0.002; done; }; f & f & f`],
     ["nome com parênteses", `cp /bin/sleep '${place}/a) S 1 (b'; ('${place}/a) S 1 (b' ${outer} &); sleep ${outer}`],
-  ] as const) {
+  ] as [string, string][]) {
+    const from = Date.now();
     expect(`encerrados: ${name}`, sh(script, { timeout: 700 }), failed("timedOut"));
+    holds(`logo: ${name}`, Date.now() - from < 5000, Date.now() - from);
     expect(`nenhum vivo: ${name}`, [alive(`sleep ${outer}`), run(["/bin/sh", "-c", `ps -eo args | grep "[ ]${exact(outer)}$" | wc -l`]).stdout.trim()], ["0", "0"]);
   }
   expect("os de fora continuam", alive(`sleep ${kept}`), "1");

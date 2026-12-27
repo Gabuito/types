@@ -187,6 +187,8 @@ int main(int count, char **args) {
     ["dois fork e setsid", `(setsid sh -c '(sleep ${outer} &) ; sleep ${outer}' &) ; sleep ${outer}`],
     ["ignora os sinais", `trap '' TERM HUP INT; (setsid sh -c "trap '' TERM HUP; while :; do sleep ${outer}; done" &); while :; do sleep ${outer}; done`],
     ["cria outros sem parar", `f() { while :; do (setsid sleep ${outer} &); sleep 0.002; done; }; f & f & f`],
+    ["para o intermediário", `kill -STOP $PPID; sleep ${outer}`],
+    ["para o intermediário, sem descanso", `(while :; do kill -STOP $PPID; done) & sleep ${outer}`],
     ["nome com parênteses", `cp /bin/sleep '${place}/a) S 1 (b'; ('${place}/a) S 1 (b' ${outer} &); sleep ${outer}`],
   ] as [string, string][]) {
     const from = Date.now();

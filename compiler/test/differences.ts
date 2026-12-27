@@ -95,12 +95,13 @@ export const rules: Rule[] = [
     explains: (gone, _, all) => gone.code === "T0203" && / is lent with `ref`: /.test(gone.said) && all.some((one) => ["T0102", "T0201", "T0314"].includes(one.code)) ? [] : null,
   },
   {
-    // `[` começa um tipo: o erro passa para o que há de errado depois dele.
+    // `[` começa um tipo: o erro passa para o que há de errado depois dele. Se é uma tupla, ela também é dita no lugar dele.
     name: "[ que começa um tipo", section: "2, `[T; N]`",
     explains: (gone, came) => {
       if (gone.code !== "T0102" || !/: found `\[`, expected a type(?: of number or `boolean`)?$/.test(gone.said)) return null;
       const found = came.filter((one) => one.line === gone.line && one.column > gone.column);
-      return found.length > 0 ? found.slice(0, 1) : null;
+      const tuple = came.filter((one) => one.line === gone.line && one.column === gone.column && one.code === "T0102" && one.said.includes(": Types has no tuples: "));
+      return found.length > 0 ? [...tuple, found[0]!] : null;
     },
   },
   {
@@ -122,6 +123,7 @@ export const examples: [name: string, text: string][] = [
   ["o erro do valor em p = valor, seção 3, `ref` to a scalar or a `struct`", `interface Point { x: u32; }\nfunction f(ref p: Point): void { p = { y: 1 }; }\n${main}`],
   ["p = ... em um ref de tipo que não se conhece, seção 3, `ref` to a scalar or a `struct`", `function f(ref p: Piont): void { p = { x: 0 }; }\n${main}`],
   ["[ que começa um tipo, seção 2, `[T; N]`", `function f(names: string[]): void { const g: [x: string) => void = print; }\n${main}`],
+  ["[ que começa um tipo, seção 2, `[T; N]`", `function f(): void { const l: [nada, nada]; }\n${main}`],
   ["readonly antes de outro tipo, seção 7, `readonly` objects", `function f(a: readonly u8): void { }\n${main}`],
   ["texto, seção 2, struct", `banana f(): void { }\n${main}`],
   ["texto, seção 2, [T; N]", `function f(): void { const n: u32 = 1; for (const x of n) { } }\n${main}`],

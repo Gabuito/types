@@ -187,13 +187,69 @@ function checkStyle(name: string, text: string) {
     if (!long) fail(name, "linha longa", `linha ${i + 1}: ${line}`);
   });
 }
+// A lista de quem chamou (runtime/calls.inc) muda de tamanho com as linhas e colunas. `place` diz a palavra que está em
+// uma posição. O que sai é o arquivo sem ela, e ela lida, com palavras no lugar das posições.
+function takeCalls(all: Buffer, place: (line: number, column: number) => number | undefined): { rest: Buffer[]; start: number; list: string } {
+  const isWindows = all.toString("latin1", 0, 2) === "MZ";
+  const constants = isWindows ? 0x400 : 0x1000;
+  const inFile = (offset: number): number => { // onde fica no arquivo o que o compilador pôs nesta distância do começo do código
+    if (!isWindows) return 0x2000 + offset;
+    const header = all.readUInt32LE(60), rva = 0x22000 + offset;
+    for (let i = 0; i < all.readUInt16LE(header + 6); i++) {
+      const section = header + 264 + i * 40, start = all.readUInt32LE(section + 12);
+      if (rva >= start && rva < start + all.readUInt32LE(section + 8)) return all.readUInt32LE(section + 20) + rva - start;
+    }
+    throw new Error(`nenhuma seção tem ${offset}`);
+  };
+  const frames = inFile(all.readUInt32LE(constants + 0xc40)), files = inFile(all.readUInt32LE(constants + 0xc10));
+  const count = all.readUInt32LE(frames), list: unknown[] = [];
+  let start = frames, end = 0;
+  for (let i = 0; i < count; i++) {
+    const at = frames + 8 + i * 24, where = Number(all.readBigUInt64LE(at + 8)), shown = all.readUInt32LE(at + 16), calls = all.readUInt32LE(at + 20);
+    const isLibrary = all.readUInt32LE(at + 4) % 2 === 1;
+    let line = Math.floor(where / 2 ** 23) % 2 ** 23, next = 0;
+    const own: unknown[] = [all.readUInt32LE(at), all.readUInt32LE(at + 4), isLibrary ? where : place(line, where % 2 ** 23)];
+    if (shown !== 0) {
+      const name = inFile(shown);
+      start = Math.min(start, name);
+      own.push(all.toString("latin1", name + 4, name + 4 + all.readUInt32LE(name)));
+      next = inFile(calls);
+      const number = (): number => { let value = 0, shift = 1, byte = 0; do { byte = all[next++]!; value += byte % 128 * shift; shift *= 128; } while (byte >= 128); return value; };
+      for (let returns = number(); returns !== 0; returns = number()) {
+        const lines = number();
+        line += lines % 2 === 0 ? lines / 2 : -(lines + 1) / 2;
+        const word = place(line, number());
+        if (word === undefined) own.push(`nada em ${line}`);
+        own.push(returns, word);
+      }
+    }
+    list.push(own);
+    end = at + 24;
+  }
+  list.push(all.readUInt32LE(end));
+  const tail = all.subarray(files);
+  let size = tail.length; // zeros até o fim da seção
+  while (size > 0 && tail[size - 1] === 0) size--;
+  return { rest: [all.subarray(0, start), tail.subarray(0, size)], start, list: JSON.stringify(list) };
+}
 // Os dois binários só diferem em posições: as da mesma palavra em cada texto.
-function sameBinary(name: string, what: string, a: Buffer, b: Buffer, from: string, to: string) {
+function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from: string, to: string) {
   checks++;
-  if (a.length !== b.length) return fail(name, `binário de ${what}`, `${a.length} e ${b.length} bytes`);
-  for (const one of [a, b]) if (one.toString("latin1", 0, 2) === "MZ") one.writeUInt32LE(0, one.readUInt32LE(60) + 88); // a soma do arquivo todo
   const places = (text: string) => new Map(plain(read(text)!).map((one, i) => [one.line * 2 ** 23 + one.column, i]));
   const [first, second] = [places(from), places(to)];
+  const [left, right] = [takeCalls(one, (line, column) => first.get(line * 2 ** 23 + column)), takeCalls(other, (line, column) => second.get(line * 2 ** 23 + column))];
+  if (left.list !== right.list || left.list.includes("nada em")) return fail(name, `binário de ${what}`, `quem chamou: ${left.list.slice(0, 300)} e ${right.list.slice(0, 300)}`);
+  if (left.start !== right.start || !left.rest[1]!.equals(right.rest[1]!)) return fail(name, `binário de ${what}`, `o que está em volta da lista de quem chamou`);
+  const [a, b] = [Buffer.from(left.rest[0]!), Buffer.from(right.rest[0]!)];
+  for (const all of [a, b]) {
+    const isWindows = all.toString("latin1", 0, 2) === "MZ", constants = isWindows ? 0x400 : 0x1000;
+    if (isWindows) all.writeUInt32LE(0, all.readUInt32LE(60) + 88); // a soma do arquivo todo
+    if (one.length === other.length && one.readUInt32LE(constants + 0xc40) === other.readUInt32LE(constants + 0xc40) && one.readUInt32LE(constants + 0xc10) === other.readUInt32LE(constants + 0xc10)) continue;
+    // Com a lista de outro tamanho, mudam também os tamanhos do cabeçalho e onde ela e os nomes dos arquivos começam.
+    all.fill(0, 0, constants);
+    all.fill(0, constants + 0xc40, constants + 0xc44);
+    all.fill(0, constants + 0xc10, constants + 0xc14);
+  }
   let done = 0;
   for (let i = 0; i < a.length; i++) {
     if (a[i] === b[i] || i < done) continue;

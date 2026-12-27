@@ -208,11 +208,12 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   };
   uncover();
   // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções. As
-  // outras sugestões ficam de fora, porque podem trazer um nome que a semente não conhece, como `args`.
+  // outras sugestões ficam de fora, porque podem trazer um nome que a semente não conhece, como `args`, menos a do `for`
+  // sem atualização, que a semente ainda aceita: ela só vira `while`.
   for (let n = 0; n < 100; n++) {
     const { status, stdout } = spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8", timeout: 5000 });
     const reports = status === 1 ? reportsOf(stdout) : [];
-    const fix = reports.find((one) => one.fix && (!one.fix.review || one.code === "T0417"))?.fix;
+    const fix = reports.find((one) => one.fix && (!one.fix.review || one.code === "T0417" || one.message.startsWith("this `for` has no update")))?.fix;
     if (!fix) {
       for (const { code } of reports.filter((one) => one.fix)) {
         left[code] = (left[code] ?? 0) + 1;

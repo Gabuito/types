@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { convert, toOld } from "./convert.ts";
 import { rebuild, versions } from "./released.ts";
-import { compiler as built, root, workFolder } from "./system.ts";
+import { compiler as built, root, withoutCalls, workFolder } from "./system.ts";
 
 // As quebras declaradas em docs/types-2.md e, sem correção que as resolva sozinha, em docs/types-3.md. Outra recusa
 // reprova.
@@ -149,8 +149,9 @@ function compare(name: string, text: string, runs: boolean): boolean {
     const [now, then] = [compiler, before].map((path, i) => {
       if (i === 1 && changed) writeFileSync(file, text);
       const { status, signal, stdout, stderr } = call(path, "run");
+      const told = i === 1 ? stderr : withoutCalls(stderr, readFileSync(file, "latin1")); // as versões até a 0.5.0 não dizem quem chamou
       // Uma correção pode mudar a linha e a coluna de um defeito.
-      return { status, signal, stdout, stderr: changed ? stderr.replace(/:\d+:\d+/g, "") : stderr };
+      return { status, signal, stdout, stderr: changed ? told.replace(/:\d+:\d+/g, "") : told };
     });
     if (JSON.stringify(now) !== JSON.stringify(then)) {
       // Dentro de um wrap, + - e * deixaram de ser conferidos.

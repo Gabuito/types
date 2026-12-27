@@ -1,13 +1,6 @@
 ; Stack overflow: the defect D0007, at the name of the function that did not fit in the stack.
 ;
-; Functions of the program have frames of a fixed size, which the compiler lists at C_FRAMES:
-;       q: how many; for each one, in the order of the code, d: address, d: size of its frame,
-;       plus 1 if it is part of the library, q: its place in the source (FRAME_SIZE bytes); and
-;       d: the end of the code.
-; With that, the way back from any point of them to who called is exact. In the runtime, or in a
-; function of the system that it called, what counts is D_CALLER.
-
-%define FRAME_SIZE  16
+; What walks the stack is in calls.inc.
 
 %if WINDOWS
 
@@ -124,13 +117,17 @@ overflowed:
 .inside:
         mov     rax, r14                ; a call had no place for the return address: the one
         cmp     word [r12], 0xd1ff      ; that does not fit is the function called. This is call
-        je      .called                 ; rcx, of a function value
+        lea     r8, [r12+2]             ; rcx, of a function value
+        je      .called
         cmp     byte [r12], 0xe8
         jne     .probe
+        lea     r8, [r12+5]
         movsxd  rax, dword [r12+1]
         lea     rax, [r12+rax+5]
 .called:
         mov     r15, rdi
+        mov     [D(D_CALLER)], r13      ; who_called starts after the call that had no place
+        mov     [D(D_RETURN)], r8
         call    frame_of
         jz      .caller
         test    byte [rdi+4], 1
@@ -139,10 +136,10 @@ overflowed:
         mov     rdi, r15
         jmp     .who
 .probe: cmp     dword [r12], 0x00240c83 ; or dword [rsp], 0: the start of a function, which takes
-        jne     .who                    ; its large frame one page at a time. Ecx says how many
+        jne     .here                   ; its large frame one page at a time. Ecx says how many
         mov     eax, [rdi+4]            ; are left, counting this one
         shr     eax, 12
-        jz      .who
+        jz      .here
         inc     eax
         sub     eax, r14d
         shl     rax, 12
@@ -150,6 +147,9 @@ overflowed:
         mov     eax, [rdi+4]
         and     eax, -2
         sub     r13, rax
+.here:  mov     [D(D_CALLER)], r13      ; it starts here, which is not after a call
+        lea     rax, [r12+1]
+        mov     [D(D_RETURN)], rax
 
 .who:   test    byte [rdi+4], 1
         jz      .found
@@ -173,23 +173,3 @@ overflowed:
         shr     rdx, 23
         and     edx, 0x7fffff
         jmp     defect
-
-; frame_of: rdi = the function of the program with the address rax, in the list of C_FRAMES, or
-; the zero flag set if there is none.
-frame_of:
-        lea     rsi, [blob]
-        sub     rax, rsi
-        add     rsi, [C(C_FRAMES)]
-        mov     rcx, [rsi]
-        add     rsi, 8
-        xor     edi, edi
-.next:  mov     edx, [rsi]
-        cmp     rax, rdx
-        jb      .end
-        mov     rdi, rsi
-        add     rsi, FRAME_SIZE
-        dec     rcx
-        jns     .next
-        xor     edi, edi                ; after the end of the code
-.end:   test    rdi, rdi
-        ret

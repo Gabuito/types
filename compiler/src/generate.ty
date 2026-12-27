@@ -241,6 +241,7 @@ import {
   TEXT_AT,
   alignUp,
   importPlace,
+  putText,
 } from "./image.ty";
 import { RUNTIME_LINUX, RUNTIME_WINDOWS } from "./made.ty";
 import {
@@ -453,7 +454,7 @@ function placeConstants(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): voi
     const address: u64 = try placeConstant(ref m, ref c, s, ref text);
     put32(ref c, site, distance(site + 4, address));
   }
-  try placeFrames(ref m, ref c);
+  try placeFrames(ref m, ref c, s);
   for (let i: u64 = 0; i < u64(m.modules.length); i++) {
     const module = m.modules[i]; // one after the other
     const pos: u64 = module.path;
@@ -466,10 +467,18 @@ function placeConstants(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): voi
   }
 }
 
-// For runtime/overflow.inc, which says what function did not fit in the stack: how many there are
-// and, for each one, in the order of the code, its address, its frame and its place in the source.
-// The frame is odd in the library, whose functions are not the ones to be named. Then, the end.
-function placeFrames(ref m: Compiler, c: ref u8[]): void throws Limit {
+// For runtime/calls.inc, which finds with it who called what: how many functions there are and, for
+// each one, in the order of the code, its address, its frame, its place in the source, its name and
+// the calls written in it. The frame is odd in the library, whose functions are not the ones to be
+// named. Then, the end of the code.
+function placeFrames(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): void throws Limit {
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.siteEnd > f.siteStart) {
+      try room(ref m, c);
+      f.shown = try placeShown(ref m, ref c, s, ref f);
+      try placeSites(ref m, ref c, ref f);
+    }
+  }
   align16(ref m, ref c);
   const list: u64 = m.pos;
   let count: u64 = 0;
@@ -483,7 +492,9 @@ function placeFrames(ref m: Compiler, c: ref u8[]): void throws Limit {
       put32(ref c, m.pos + 8, f.address);
       put32(ref c, m.pos + 12, f.library ? f.frame + 1 : f.frame);
       put64(ref c, m.pos + 16, f.at);
-      m.pos += 16;
+      put32(ref c, m.pos + 24, f.shown);
+      put32(ref c, m.pos + 28, f.sitesAt);
+      m.pos += 24;
       count++;
     }
     if (!isRaw) {
@@ -495,6 +506,88 @@ function placeFrames(ref m: Compiler, c: ref u8[]): void throws Limit {
   put32(ref c, m.pos + 8, m.codeEnd);
   m.pos += 12;
   m.framesAt = list;
+}
+
+// How a defect names a function: the length and then the text. Those made from the same one share it.
+function placeShown(
+  ref m: Compiler,
+  c: ref u8[],
+  s: ref readonly u8[],
+  ref f: Func,
+): u64 throws Limit {
+  const template = f.template;
+  if (template !== null && template.shown !== 0) {
+    return template.shown;
+  }
+  let root = f;
+  while (root.parent !== null) {
+    root = root.parent!;
+  }
+  const address: u64 = m.pos;
+  m.pos += 4;
+  if (root !== f) {
+    putText(ref c, m.pos, "a function in ");
+    m.pos += 14;
+  }
+  let from: u64 = m.names[root.name].pos;
+  let length: u64 = m.names[root.name].len;
+  if (root.test !== 0) {
+    putText(ref c, m.pos, "test ");
+    m.pos += 5;
+    const text = m.tokens[root.test + 2]; // with its quotes
+    from = text.pos;
+    length = text.len;
+  }
+  if (m.pos + length + 0x2000 > u64(c.length)) {
+    try limit(ref m, LIMIT_PROGRAM);
+  }
+  for (let i: u64 = 0; i < length; i++) {
+    c[m.pos + i] = s[from + i];
+  }
+  m.pos += length;
+  put32(ref c, address, m.pos - address - 4);
+  if (template !== null) {
+    template.shown = address;
+  }
+  return address;
+}
+
+// The calls written in a function: for each one, how much further it returns to than the one before,
+// or than the start of the function, how many lines it is after that one, and its column.
+function placeSites(ref m: Compiler, c: ref u8[], ref f: Func): void throws Limit {
+  f.sitesAt = m.pos;
+  let returns: u64 = f.address;
+  let line: u64 = lineOf(f.at);
+  for (let i: u64 = f.siteStart; i < f.siteEnd; i++) {
+    try room(ref m, c);
+    const site = m.sites[i];
+    const next: u64 = lineOf(site.at);
+    putNumber(ref m, ref c, site.returns - returns);
+    putNumber(ref m, ref c, next >= line ? (next - line) * 2 : (line - next) * 2 - 1);
+    putNumber(ref m, ref c, columnOf(site.at));
+    returns = site.returns;
+    line = next;
+  }
+  putNumber(ref m, ref c, 0);
+}
+
+// Seven bits in each byte, from the lowest, and one more that says that there are others.
+function putNumber(ref m: Compiler, c: ref u8[], value: u64): void {
+  let left: u64 = value;
+  while (left >= 0x80) {
+    c[m.pos] = u8(left & 0x7f | 0x80);
+    m.pos++;
+    left = left >> 7;
+  }
+  c[m.pos] = u8(left);
+  m.pos++;
+}
+
+// A call written in the program was just generated: a defect in it shows this place.
+export function markCall(ref m: Compiler, at: u64): void {
+  if (!m.func!.library) {
+    m.sites.push({ returns: m.pos, at });
+  }
 }
 
 // The runtime comes first, always with each part at the same place. The parts that the program does
@@ -802,6 +895,7 @@ function generateFunction(ref m: Compiler, c: ref u8[], ref f: Func): void throw
   const fixes: u64 = m.fixCount;
   const calls = m.callFixes;
   const strings = m.stringFixes;
+  f.siteStart = u64(m.sites.length);
   m.frame = 0;
   try generateBody(ref m, ref c, ref f);
   const frame: u64 = (m.slots + m.outgoing) * 8;
@@ -815,9 +909,13 @@ function generateFunction(ref m: Compiler, c: ref u8[], ref f: Func): void throw
     m.fixCount = fixes;
     m.callFixes = calls;
     m.stringFixes = strings;
+    while (u64(m.sites.length) > f.siteStart) {
+      m.sites.pop();
+    }
     m.frame = frame;
     try generateBody(ref m, ref c, ref f);
   }
+  f.siteEnd = u64(m.sites.length);
   resolveLabels(ref m, ref c);
 }
 
@@ -2826,6 +2924,7 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
     try jumpIf(ref m, ref c, CC_E, label);
   } else if (name === W_READ_INPUT) {
     callRuntime(ref m, ref c, RT_READ_ALL);
+    markCall(ref m, n.at);
     emit4(ref m, ref c, 0x48, 0x83, 0xf8, 0xfe); // cmp rax, -2
     const error: u64 = globalSymbol(m, W_INPUT_TOO_LONG)!.error;
     const long: u64 = try throwLabel(ref m, error);
@@ -2834,6 +2933,7 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
     try jumpIf(ref m, ref c, CC_A, failed);
   } else if (name === W_READ_INPUT_PART) {
     callRuntime(ref m, ref c, RT_READ);
+    markCall(ref m, n.at);
     emit3(ref m, ref c, 0x48, 0x85, 0xc0);
     const label: u64 = try throwLabel(ref m, ERROR_READ);
     try jumpIf(ref m, ref c, CC_S, label);
@@ -3003,6 +3103,7 @@ export function applyValue(
   emit32(ref m, ref c, distance(site + 4, 0));
   emit3(ref m, ref c, 0x49, 0x03, 0x0a); // add rcx, [r10]
   emit2(ref m, ref c, 0xff, 0xd1); // call rcx
+  markCall(ref m, n.at);
   takeBack(ref m, ref c, calleeOf(n)!, list);
   m.throwsAt = n.at;
   if (calleeOf(n)!.throwsMask !== 0) {
@@ -3156,7 +3257,7 @@ export function callUser(
   m.chain = chain;
   m.tempsUsed = temps;
   if (isRaw) {
-    try callRaw(ref m, ref c, f);
+    try callRaw(ref m, ref c, f, n.at);
     return;
   }
   keepSite(ref m, ref c, f, n.at);
@@ -3164,6 +3265,7 @@ export function callUser(
     passTarget(ref m, ref c, target);
   }
   try emitCall(ref m, ref c, f);
+  markCall(ref m, n.at);
   takeBack(ref m, ref c, f, n.first);
   m.throwsAt = n.at;
   if ((callOf(n) === null ? f.throwsMask : errorsOf(m, callOf(n)!)) !== 0) {
@@ -3228,11 +3330,12 @@ export function emitCall(ref m: Compiler, c: ref u8[], f: Func | null): void thr
   m.pos += 4;
 }
 
-function callRaw(ref m: Compiler, c: ref u8[], f: Func): void throws Limit {
+function callRaw(ref m: Compiler, c: ref u8[], f: Func, at: u64): void throws Limit {
   const size: u64 = f.length;
   const address: u64 = f.address;
   if (size > 64) {
     try emitCall(ref m, ref c, f);
+    markCall(ref m, at);
   } else { // a short body is copied in place
     for (let i: u64 = 0; i < size; i++) {
       const byte: u8 = c[address + i];

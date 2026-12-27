@@ -12,7 +12,7 @@ import { spawn } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
-import { compiler, exe, windows, wine, workFolder } from "./system.ts";
+import { compiler, exe, windows, wine, withoutCalls, workFolder } from "./system.ts";
 
 const option = (name: string, other: number) => {
   const at = process.argv.indexOf(name);
@@ -73,11 +73,11 @@ export function main(): void uses io.out { print(before(1)); }\n`;
       checks++;
       const result = launch(command);
       // O código 1 é do Wine, e run, que não o recebe, devolve 0.
-      if (wine && large && result.exit === (how === "run" ? 0 : 1) && places.some((place) => `defect D0007 stack_overflow at ${file}:${place}\n`.startsWith(result.stderr))) {
+      if (wine && large && result.exit === (how === "run" ? 0 : 1) && places.some((place) => `defect D0007 stack_overflow at ${file}:${place}\n`.startsWith(withoutCalls(result.stderr)))) {
         uncovered++;
         continue;
       }
-      const found = result.stderr.match(/^defect D0007 stack_overflow at (.*):(\d+:\d+)\n$/);
+      const found = withoutCalls(result.stderr, parts.join("")).match(/^defect D0007 stack_overflow at (.*):(\d+:\d+)\n$/);
       if (result.exit !== 101 || found === null || found[1] !== file || !places.includes(found[2]!) || !result.stdout.startsWith(output ?? "")) {
         fail(`${name} (${how}, ${slots}): código ${result.exit ?? result.failure}, ${JSON.stringify(result.stderr.slice(0, 200))}, esperado ${places.join(" ou ")}`);
       }

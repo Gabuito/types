@@ -60,6 +60,8 @@ field D_DETAIL,    0x9a8, 8            ; what the defect also says: a string, or
 field D_EAGER,     0x9b0, 8            ; 1 = each line that the program writes goes out at once
 field D_BELL,      0x9b8, 8            ; Linux: what #onStop rings
 field D_STOPS,     0x9c0, 8            ; how many times someone asked the program to end, after #onStop
+field D_RETURN,    0x9c8, 8            ; after a stack overflow, where the last call would return to, or 0:
+                                       ; it is at D_CALLER, as of any call of the runtime
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
 field D_BYTES,     0x11000, 256*32     ; the strings of one byte: see text_slice
 field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack overflow is reported

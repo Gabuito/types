@@ -335,6 +335,7 @@ exhausted:
         call    flush
         lea     rsi, [s_exhausted]
         call    err_z
+        call    who_called
         mov     ebx, EXIT_EXHAUSTED
         jmp     quit
 

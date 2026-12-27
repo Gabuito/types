@@ -349,7 +349,7 @@ defect D0001 index_out_of_bounds at trace.ty:1:47
 - **The lines are always true,** also for a function that the optimizer expanded. The optimizer never turns a call into a jump that takes its line away.
 - **At most 32 lines:** with more calls, the first 24, a line `  ... 1000 more calls`, and the last 7. The number is exact.
 - The same lines follow `memory exhausted`, of code 105. For `D0007`, they come from the reserved stack.
-- `types test --json` puts them in `calls`, a list of `{ "function", "at" }`, in the same order.
+- `types test --json` puts them in `calls`, a list of `{ "function", "at" }`, in the same order. With more than 32 lines, `omitted` is how many calls are missing after the first 24.
 - A program pays for it in the size of its file, with a table. No instruction is added to a call.
 
 ## 10. The executable

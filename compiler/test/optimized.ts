@@ -8,7 +8,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { rebuild } from "./released.ts";
-import { compiler as built, workFolder } from "./system.ts";
+import { compiler as built, withoutCalls, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -288,7 +288,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
     const build = spawnSync(path, ["build", source, "-o", output], { encoding: "latin1" });
     if (build.status !== 0) return { build: build.stderr.split("\n")[0], status: -1 };
     const run = spawnSync(output, { encoding: "latin1", timeout: 20_000 });
-    return { status: run.status, signal: run.signal, stdout: run.stdout, stderr: run.stderr };
+    return { status: run.status, signal: run.signal, stdout: run.stdout, stderr: at === 0 ? run.stderr : withoutCalls(run.stderr, text) };
   });
   const [first, second] = results;
   // o sorteio às vezes compara com null o que uma condição de fora já disse que não é

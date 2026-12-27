@@ -138,6 +138,7 @@ import {
   keepSite,
   load,
   loadElement,
+  markCall,
   meet,
   negateRax,
   operandSymbol,
@@ -842,6 +843,7 @@ function generateFilled(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
   moveImmediate(ref m, ref c, sizeShift(type), RCX);
   moveImmediate(ref m, ref c, arrayKind(type), 8);
   callManaged(ref m, ref c, RM_FILLED);
+  markCall(ref m, n.at);
 }
 
 // a.push(b), whose value is the new length.
@@ -868,6 +870,7 @@ function generatePush(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
   try jumpIf(ref m, ref c, CC_C, ready);
   moveImmediate(ref m, ref c, sizeOf(m, element), RDX);
   callManaged(ref m, ref c, RM_ARRAY_GROW);
+  markCall(ref m, n.at);
   bind(ref m, ready);
   operandMemory(ref m, RCX, ARRAY_STORAGE);
   load(ref m, ref c, TY_U64, 8);
@@ -1179,6 +1182,7 @@ export function generateManaged(ref m: Compiler, c: ref u8[], ref n: Node): void
     const a4 = a!;
     try generateExpression(ref m, ref c, ref a4);
     callManaged(ref m, ref c, RM_COPY);
+    markCall(ref m, n.at);
   } else if (kind === E_PUSH) {
     try generatePush(ref m, ref c, ref n);
   } else if (kind === E_POP) {

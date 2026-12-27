@@ -33,3 +33,21 @@ export function applyFix(text: Buffer, fix: NonNullable<Report["fix"]>, file: st
   at += column! - 1;
   return Buffer.concat([text.subarray(0, at), Buffer.from(fix.insert), text.subarray(at + fix.remove)]);
 }
+
+// A saída de erros sem as linhas de quem chamou, que vêm depois da linha de um defeito ou da memória esgotada. Só tira o
+// fim, e só na forma exata. O que elas dizem é conferido em called.ts, modules.ts e tests.ts. Com o texto do programa, de
+// um arquivo só, elas têm que existir se o defeito é fora de main, e a última tem que ser uma chamada escrita nela.
+export function withoutCalls(stderr: string, source?: string): string {
+  const [, before, calls] = /^((?:[^]*\n)?(?:defect D\d{4} [^\n]*|memory exhausted)\r?\n)((?: {2}(?:called by [^\n]+ at [^\n]+:\d+:\d+|\.{3} \d+ more calls)\r?\n)*)$/.exec(stderr) ?? [];
+  if (before === undefined) return stderr;
+  const place = /defect D\d{4} \w+ at [^\n]*?:(\d+):\d+(?:: [^\n]*)?\r?\n$/.exec(before);
+  if (source === undefined || place === null) return before;
+  const plain = source.replace(/"(?:\\[^]|[^"\\\n])*"|\/\/.*|\/\*[^]*?\*\//g, (one) => one.replace(/[^\n]/g, " "));
+  const start = plain.search(/\bexport\s+function\s+main\b/);
+  let end = plain.indexOf("{", start), open = 1;
+  while (open > 0 && ++end < plain.length) open += plain[end] === "{" ? 1 : plain[end] === "}" ? -1 : 0;
+  const lineOf = (at: number): number => plain.slice(0, at).split("\n").length;
+  const inMain = Number(place[1]) >= lineOf(start) && Number(place[1]) <= lineOf(end);
+  const isWhole = calls === "" ? inMain : / {2}called by (?:a function in )?main at [^\n]*\n$/.test(calls!);
+  return isWhole ? before : `${stderr}(não diz quem chamou)\n`;
+}

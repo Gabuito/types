@@ -235,28 +235,10 @@ defect:
         jnz     .skip
         jmp     .find
 .found: call    err_z
-.place: lea     rsi, [s_at]
-        call    err_z
-        lea     rsi, [blob]
-        add     rsi, [C(C_FILE)]
-.file:  mov     rdx, [rsi+OBJ_LEN]
-        dec     r14d
-        js      .path
-        lea     rsi, [rsi+rdx+OBJ_DATA+15]
-        and     rsi, -16
-        jmp     .file
-.path:
-        add     rsi, OBJ_DATA
-        mov     edi, 2
-        call    os_write
-        lea     rsi, [s_colon]
-        call    err_z
-        mov     eax, r12d
-        call    err_u64
-        lea     rsi, [s_colon]
-        call    err_z
-        mov     eax, r13d
-        call    err_u64
+.place: mov     eax, r14d
+        mov     edx, r12d
+        mov     ecx, r13d
+        call    err_place
         mov     r12, [D(D_DETAIL)]
         test    r12, r12
         jz      .end
@@ -268,8 +250,37 @@ defect:
         call    os_write
 .end:   lea     rsi, [s_nl]
         call    err_z
+        call    who_called
         mov     ebx, EXIT_DEFECT
         jmp     quit
+
+; err_place: write to standard error the place with the file eax, line edx and column ecx
+err_place:
+        push    rcx
+        push    rdx
+        push    rax
+        lea     rsi, [s_at]
+        call    err_z
+        pop     rax
+        lea     rsi, [blob]
+        add     rsi, [C(C_FILE)]
+.file:  mov     rdx, [rsi+OBJ_LEN]
+        dec     eax
+        js      .path
+        lea     rsi, [rsi+rdx+OBJ_DATA+15]
+        and     rsi, -16
+        jmp     .file
+.path:  add     rsi, OBJ_DATA
+        mov     edi, 2
+        call    os_write
+        lea     rsi, [s_colon]
+        call    err_z
+        pop     rax
+        call    err_u64
+        lea     rsi, [s_colon]
+        call    err_z
+        pop     rax
+        jmp     err_u64
 
 CONST
 s_fail_alloc: db "TYPES_FAIL_ALLOC", 0
@@ -336,6 +347,7 @@ err_u64:
 
 %include "os.inc"
 %include "overflow.inc"
+%include "calls.inc"
 
 ; ---------------------------------------------------------------- numbers
 

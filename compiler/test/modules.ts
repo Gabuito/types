@@ -65,6 +65,7 @@ for (const [number, text] of cases.entries()) {
     const command = head!.startsWith("$ ") ? head!.slice(2).trim().split(" ") : ["run", ...main];
     const result = launch(command, at);
     actual = `${result.exit ?? result.failure}\n${result.stdout}${result.stderr}`.trimEnd();
+    actual = actual.replace(/^( {2}\.\.\.) \d{4,} (more calls)$/m, "$1 MANY $2"); // depende do tamanho da pilha
   }
   if (show) console.log(`=== ${title}\n${actual}\n`);
   else if (actual !== expected) {

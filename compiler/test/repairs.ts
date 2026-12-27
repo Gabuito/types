@@ -11,7 +11,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { applyFix, compiler as built, reportsOf, root, workFolder } from "./system.ts";
+import { applyFix, compiler as built, reportsOf, root, withoutCalls, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "3000" }, compiler: { type: "string", default: built }, keep: { type: "string" }, work: { type: "string" } },
@@ -263,7 +263,7 @@ const behaviour = async (text: string, worker: number, limit?: number): Promise<
   const made = await start([compiler, "build", file, "-o", program]);
   if (made.exit !== 0) return null;
   const result = await start([program], limit);
-  return { ...result, stderr: result.stderr.replaceAll(`run-${worker}.ty`, "run.ty") };
+  return { ...result, stderr: withoutCalls(result.stderr, text).replaceAll(`run-${worker}.ty`, "run.ty") };
 };
 // Um programa consertado que só esgotou o tempo, com os outros rodando ao lado, roda de novo sozinho, no fim, com
 // mais tempo. Uma resposta errada nunca se repete, e mais de SLOW_LIMIT deles é uma lentidão que não se esconde.

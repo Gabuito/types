@@ -1995,6 +1995,10 @@ function assignVariable(ref m: Compiler, ref n: Node): void throws Rejected | Li
     try rejectNode(ref m, 302, place, "%1n is not a variable", 0, 0);
   }
   if (symbol!.marked && !isStored(symbol!.type)) { // it would only change what the name means here
+    if (n.op === NONE) { // an error in the value is told first, as in any other assignment
+      const given = n.second!;
+      try checkAs(ref m, ref given, symbol!.type);
+    }
     try refuseLent(ref m, place, symbol!);
   }
   const symbol2 = symbol!;

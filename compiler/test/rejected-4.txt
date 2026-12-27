@@ -834,3 +834,6 @@ function f(): void { §string("a"); }
 === T0302 string com um número sem tipo
 function f(): void { const a = §string(3) + "b"; }
 --- there is no conversion to `string`
+=== T0201 atribuição a um parâmetro ref com um valor errado: primeiro, o erro do valor
+function f(ref list: u32[]): void { list = §push(1); }
+--- `push` is not declared

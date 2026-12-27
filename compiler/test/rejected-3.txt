@@ -1378,8 +1378,8 @@ function f(ref p: Point): void { §p = { x: 0 }; }
 --- `p` is lent with `ref`: `p = ...` would not reach who called. Change its fields, or use another name: `let current = p;`
 --- 2:16 `p` is declared here
 === T0203 atribuir a um parâmetro ref: união
-interface A { kind: "a"; x: u32; }
-interface B { kind: "b"; }
+interface A { readonly kind: "a"; x: u32; }
+interface B { readonly kind: "b"; }
 type U = A | B;
 function f(ref p: U): void { §p = { kind: "b" }; }
 --- `p` is lent with `ref`: `p = ...` would not reach who called. Change its fields, or use another name: `let current = p;`

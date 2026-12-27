@@ -2057,7 +2057,6 @@ function refuseLent(ref m: Compiler, place: Node, symbol: Symbol): void throws R
   try rejectNode(ref m, 203, place, ", or use another name: `let current = %1m;`", 0, 0);
 }
 
-// An expression that starts with this symbol, or 0, is changed, but its type is read-only.
 // The part of a place, nearest to its start, that is a `readonly` object.
 function viewIn(m: Compiler, n: Node | null): Node | null {
   let found: Node | null = null;
@@ -2071,6 +2070,7 @@ function viewIn(m: Compiler, n: Node | null): Node | null {
   return found;
 }
 
+// An expression that starts with this symbol, or 0, is changed, but its type is read-only.
 export function rejectReadOnly(
   ref m: Compiler,
   n: Node | null,

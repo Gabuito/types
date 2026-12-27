@@ -1197,3 +1197,81 @@ b 2 b 4
 4
 9
 8
+=== objeto readonly: JSON
+import { JsonFailed, JsonValue, parseJson, stringifyJson } from "std/json";
+interface Item { n: u32; tags: string[]; }
+interface Box { a: Item; m: Map<string, Item>; o: Item | null; }
+interface Reply { id: u32; body: JsonValue; }
+type Shape = { readonly kind: "one"; item: Item } | { readonly kind: "two"; list: Item[] };
+function one(v: readonly JsonValue): string throws JsonFailed { return try stringifyJson(v); }
+function reply(r: readonly Reply): string throws JsonFailed { return try stringifyJson(r); }
+function shapes(all: readonly (readonly Shape)[]): string throws JsonFailed { return try stringifyJson(all); }
+export function main(): void uses io.out {
+  try {
+    const b = try parseJson<readonly Box>("{\"a\":{\"n\":1,\"tags\":[\"x\"]},\"m\":{\"k\":{\"n\":2,\"tags\":[]}},\"o\":null}");
+    print(b.m.get("k")!.n + b.a.n);
+    print(try stringifyJson(b));
+    const v = try parseJson<readonly JsonValue>("[1,{\"a\":[true,null,\"t\"]}]");
+    print(try one(v));
+    print(try one({ kind: "boolean", value: true }));
+    print(try reply({ id: 1, body: { kind: "null" } }));
+    const item: Item = { n: 3, tags: ["y"] };
+    print(try shapes([{ kind: "one", item }, { kind: "two", list: [item] }]));
+  } catch (e) {
+    switch (e.kind) {
+      case "JsonFailed": print(e.reason); break;
+      case "InvalidJson": print("invalid"); break;
+    }
+  }
+}
+--- 0
+3
+{"a":{"n":1,"tags":["x"]},"m":{"k":{"n":2,"tags":[]}},"o":null}
+[1,{"a":[true,null,"t"]}]
+true
+{"id":1,"body":null}
+[{"kind":"one","item":{"n":3,"tags":["y"]}},{"kind":"two","list":[{"n":3,"tags":["y"]}]}]
+=== objeto readonly: uma união em um limite com campo readonly
+interface Item { count: u32; }
+interface Circle { readonly kind: "circle"; center: Item; size: u32; }
+interface Square { readonly kind: "square"; size: u32; center: Item; }
+type Shape = Circle | Square;
+function add<T extends { readonly center: readonly Item }>(x: T, other: readonly Item): u32 {
+  const list = [x.center];
+  list.push(other);
+  const { center } = x;
+  let last = center;
+  last = other;
+  return list[1].count * 10 + list[0].count + last.count * 100;
+}
+function sized<T extends { readonly size: u32 | null }>(x: T): u32 {
+  let s = x.size;
+  if (x.size === null) { return 0; }
+  const all = [s];
+  all.push(null);
+  s = null;
+  return all[0] ?? 0;
+}
+function tagged<T extends { readonly kind: string }>(x: T): string {
+  const list = [x.kind];
+  list.push("other");
+  return `${list[0]} ${list[1]}`;
+}
+export function main(): void uses io.out {
+  const circle: Circle = { kind: "circle", center: { count: 1 }, size: 5 };
+  const square: Shape = { kind: "square", center: { count: 3 }, size: 6 };
+  const protected: readonly Shape = square;
+  print(add(circle, { count: 2 })); print(add(square, { count: 2 })); print(add(protected, { count: 2 }));
+  print(sized(circle)); print(sized(square)); print(sized(protected));
+  print(tagged(circle)); print(tagged(square)); print(tagged(protected));
+}
+--- 0
+221
+223
+223
+5
+6
+6
+circle other
+square other
+square other

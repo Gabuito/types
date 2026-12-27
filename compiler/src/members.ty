@@ -498,7 +498,7 @@ export function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | 
     );
   }
   if (isUnion(m, type)) {
-    return try checkCaseField(ref m, ref n, type);
+    return try readByLimit(ref m, ref n, type, try checkCaseField(ref m, ref n, type));
   }
   if (name === W_SIZE && isCollection(m, type)) {
     return try checkSize(ref m, ref n, type);

@@ -1144,3 +1144,28 @@ function f<K extends Key>(p: readonly Pair<K>, x: K): void { §p.a = x; }
 export function main(): void { }
 --- `p` is `readonly Pair<K>`, so nothing that it reaches can be changed: here `readonly` goes to the bottom, and not only to the first level as in TypeScript
 --- 2:27 `p` is declared here
+=== T0314 objeto readonly: outro nome dele como caso de união
+interface Circle { readonly kind: "circle"; r: f64; }
+interface Square { readonly kind: "square"; side: f64; }
+type Fixed = readonly Circle;
+type Shape = Square | §Fixed;
+export function main(): void { }
+--- `Fixed` is `readonly Circle`, and a case of a union cannot be `readonly`: to protect all of them, write `readonly` before the name of the union where it is used
+=== T0314 objeto readonly: outro nome dele, declarado depois, como caso de união
+interface Circle { readonly kind: "circle"; r: f64; }
+interface Square { readonly kind: "square"; side: f64; }
+type Shape = §Fixed | Square;
+type Fixed = readonly Circle;
+export function main(): void { }
+--- `Fixed` is `readonly Circle`, and a case of a union cannot be `readonly`: to protect all of them, write `readonly` before the name of the union where it is used
+=== T0302 objeto readonly: o lado direito de ?? é o tipo do esquerdo
+interface Item { count: u32; }
+function a(m: Item | null, r: readonly Item): readonly Item { return m !== null ? m : r; }
+function b(m: Item | null, r: readonly Item): readonly Item { return m ?? §r; }
+export function main(): void { }
+--- found `readonly Item`, expected `Item`
+=== T0302 objeto readonly: indexOf e includes pedem o tipo do elemento
+interface Item { count: u32; }
+function has(list: Item[], r: readonly Item): boolean { return list.includes(§r); }
+export function main(): void { }
+--- found `readonly Item`, expected `Item`

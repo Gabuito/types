@@ -294,6 +294,7 @@ function first(boxes: readonly (readonly Box)[]): readonly Box {
 | `T \| null` | `U \| null` |
 
 - A `Box` can be used where `readonly Box` is expected, never the opposite. The same goes for each type of the table and what it is read as, so a `Box[]` can be used as `readonly (readonly Box)[]`, but not as `(readonly Box)[]`, through which someone could store a protected box in it.
+- A case of a union cannot be `readonly`, also by another name, as in `type Fixed = readonly Circle;`: it is `T0314`, and `readonly Shape` protects all the cases.
 - `readonly Box | null` is `(readonly Box) | null`. `readonly Box[]` is still a `readonly` array of boxes that can change: to protect them, write `readonly (readonly Box)[]`.
 - Tests of `null` and of the cases of a union keep the `readonly`. `===` compares a `readonly Box` with a `Box`.
 - It can be an argument of type: `id<readonly Box>`. It meets a limit only if each field of the limit is `readonly` and accepts what the table gives: `{ readonly size: u32 }` and `{ readonly inner: readonly Item }`, but not `{ readonly inner: Item }`, through which the function could change the `Item`. A common `Box` meets `{ readonly inner: readonly Item }` too, because an `Item` can be used as `readonly Item`: a `readonly` field of a limit accepts every type that can be used as its own, and one that is not `readonly` still asks for the same type. So one generic function serves both.

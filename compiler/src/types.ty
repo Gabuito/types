@@ -19,6 +19,7 @@ import {
   isParameter,
   isStruct,
   isUnion,
+  isView,
   newType,
   typeRecord,
   viewOf,
@@ -987,6 +988,15 @@ function parseUnion(ref m: Compiler, type: u64): void throws Rejected | Limit {
           314,
           "%1k cannot be a case of a union: only interfaces and objects written here can",
           0,
+        );
+      }
+      if (isView(m, inner)) {
+        m.token = first;
+        try rejectToken(
+          ref m,
+          314,
+          "%1k is %2t, and a case of a union cannot be `readonly`: to protect all of them, write `readonly` before the name of the union where it is used",
+          inner,
         );
       }
     }

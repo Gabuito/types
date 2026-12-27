@@ -226,7 +226,10 @@ function walk(ref w: Walk, n: Node | null): void {
     walkCases(ref w, n, start, ref end);
     go(ref w, start);
     if (n.third !== null) { // else the cases are all there are
+      const outer = w.breaks;
+      w.breaks = end;
       walk(ref w, n.third);
+      w.breaks = outer;
       meet(w, ref end);
     }
     go(ref w, end);

@@ -1275,3 +1275,39 @@ export function main(): void uses io.out {
 circle other
 square other
 square other
+=== break no default, com ref em um número
+// O `break` do `default` sai do `switch`, e não do laço.
+function count(k: u32, ref n: u32): void {
+  switch (k) {
+    case 1:
+      n += 1;
+      break;
+    default:
+      break;
+  }
+}
+function next(k: u32, ref n: u32): void {
+  while (true) {
+    switch (k) {
+      case 1:
+        n = 1;
+        break;
+      default:
+        break;
+    }
+    if (n > 5) break;
+    n = 8;
+  }
+  n = 3;
+}
+export function main(): void uses io.out {
+  let n: u32 = 4;
+  count(1, ref n);
+  count(2, ref n);
+  print(n);
+  next(2, ref n);
+  print(n);
+}
+--- 0
+5
+3

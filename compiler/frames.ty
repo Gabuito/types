@@ -1,0 +1,581 @@
+// How to walk the stack from inside the runtime, for the debuggers of the systems, and the names of
+// its routines. Build.sh gives it the listing that nasm makes of it, without macros, and puts what it writes in made.ty.
+//
+// It follows each routine from its start, with every jump, and keeps what is in the stack, from the
+// return address on: registers of who called, or a number of bytes. An instruction that it reaches
+// with two different stacks stops the build. The assembly follows these rules, so that nothing has to
+// be written by hand:
+// - a routine that aligns rsp keeps in a register where it was, with `mov rbp, rsp`;
+// - those that end the process start with `mov rbp, [D(D_CALLER)]`, where the program called;
+// - what is stored in [x] with `mov [x], rsp` comes back with `mov rsp, [x]`.
+
+interface Stack {
+  readonly parts: readonly string[]; // a register that is saved there, or a number of bytes
+  readonly known: boolean; // where rsp is. If not, there is a base
+  readonly base: string; // a register that has the address of a place in the stack, or ""
+  readonly depth: usize; // of that place: bytes between it and the return address
+  readonly changed: readonly string[]; // registers that no longer have the value of who called
+  readonly last: boolean; // nobody called this routine: the process started here
+}
+
+interface Line {
+  readonly at: usize;
+  readonly op: string;
+  readonly to: string; // the two operands
+  readonly from: string;
+  readonly scope: string; // the last label that is not local
+  readonly source: string;
+}
+
+class Wrong extends Error {
+  readonly line: string;
+  readonly why: string;
+}
+
+interface Listing {
+  readonly lines: Line[];
+  readonly labels: Map<string, usize>; // from a name to the line that follows it
+  readonly routines: string[]; // the labels that are not local, in the order of the text
+  readonly starts: string[];
+}
+
+const KEPT: readonly string[] = ["rbx", "rbp", "rsi", "rdi", "r12", "r13", "r14", "r15"];
+const HEX: string = "0123456789abcdef";
+
+function hexOf(text: string): usize | null {
+  let value: usize = 0;
+  for (let i: usize = 0; i < text.length; i++) {
+    const digit = HEX.indexOf(text.slice(i, i + 1).toLowerCase());
+    if (digit === null) return null;
+    value = value * 16 + digit;
+  }
+  return text === "" ? null : value;
+}
+
+// The 64 bits of a register that is written by any of its names, or "".
+function wholeOf(name: string): string {
+  const short = ["bx", "bp", "si", "di"].find((one) =>
+    name === one || name === `e${one}` || name === `${one}l`
+  );
+  if (short !== null) return `r${short}`;
+  if (name === "bl" || name === "bh") return "rbx";
+  return KEPT.find((one) => name === one || (one.startsWith("r1") && name.startsWith(one))) ?? "";
+}
+
+function isLabel(text: string): boolean {
+  if (text === "") return false;
+  for (let i: usize = 0; i < text.length; i++) {
+    const c = text[i];
+    if (!((c >= "a" && c <= "z") || (c >= "0" && c <= "9") || c === "_" || c === ".")) return false;
+  }
+  return true;
+}
+
+function fullName(name: string, scope: string): string {
+  return name.startsWith(".") ? `${scope}${name}` : name;
+}
+
+function readListing(text: string): Listing {
+  const listing: Listing = {
+    lines: [],
+    labels: new Map<string, usize>(),
+    routines: [],
+    starts: [],
+  };
+  let inText: boolean = false;
+  let scope: string = "";
+  const waiting: string[] = []; // labels of the next instruction
+  for (const row of text.split("\n")) {
+    if (row.length < 40) continue;
+    const comment = row.indexOf(";", 40);
+    let source = row.slice(40, comment ?? row.length).trim();
+    if (source.startsWith("[section .text") || source.startsWith("section .text")) {
+      inText = true;
+      continue;
+    }
+    if (source.startsWith("[section") || source.startsWith("section ")) {
+      inText = false;
+      continue;
+    }
+    const colon = source.indexOf(":");
+    if (inText && colon !== null && isLabel(source.slice(0, colon))) {
+      const name = source.slice(0, colon);
+      scope = name.startsWith(".") ? scope : name;
+      waiting.push(fullName(name, scope));
+      source = source.slice(colon + 1).trim();
+    }
+    const at = hexOf(row.slice(7, 15));
+    if (!inText || source === "" || source[0] < "a" || source[0] > "z") continue;
+    const words = source.split(" ").filter((word) => word !== "");
+    let op = words[0];
+    let rest = source.slice(op.length).trim();
+    if (op === "rep" || op === "repe" || op === "repne" || op === "lock") {
+      op = rest.split(" ")[0];
+      rest = rest.slice(op.length).trim();
+    }
+    if (op === "align" || op === "times" || op === "db") continue;
+    if (at === null) continue;
+    for (const name of waiting) {
+      listing.labels.set(name, listing.lines.length);
+      if (name.indexOf(".") === null) listing.routines.push(name);
+    }
+    waiting.splice(0, waiting.length);
+    let operand: string = rest;
+    let other: string = "";
+    const comma = rest.indexOf(",");
+    if (comma !== null) {
+      operand = rest.slice(0, comma).trim();
+      other = rest.slice(comma + 1).trim();
+    }
+    for (const size of ["near ", "short ", "byte ", "word ", "dword ", "qword "]) {
+      if (operand.startsWith(size)) operand = operand.slice(size.length).trim();
+    }
+    listing.lines.push({ at, op, to: operand, from: other, scope, source });
+  }
+  return listing;
+}
+
+function bytesOf(part: string): usize {
+  return parse<usize>(part) ?? 8;
+}
+
+function depthOf(parts: readonly string[]): usize {
+  return parts.reduce((total, part) => total + bytesOf(part), 0);
+}
+
+// Without what is more than so many bytes from the return address.
+function cut(parts: readonly string[], depth: usize): string[] {
+  const kept: string[] = [];
+  let left: usize = depth;
+  for (const part of parts) {
+    if (left === 0) break;
+    const size = Math.min(bytesOf(part), left);
+    kept.push(size === 8 && KEPT.includes(part) ? part : `${size}`);
+    left -= size;
+  }
+  if (left > 0) kept.push(`${left}`);
+  return kept;
+}
+
+function grown(parts: readonly string[], size: usize): string[] {
+  const more = [...parts];
+  const top = parts.length === 0 ? null : parse<usize>(parts[parts.length - 1]);
+  if (top !== null) {
+    more.pop();
+    more.push(`${top + size}`);
+  } else {
+    more.push(`${size}`);
+  }
+  return more;
+}
+
+function withRegister(changed: readonly string[], name: string): string[] {
+  const more = [...changed];
+  if (name !== "" && !more.includes(name)) more.push(name);
+  more.sort();
+  return more;
+}
+
+function keyOf(stack: Stack): string {
+  const where = stack.known ? "" : `, ${stack.depth} before ${stack.base}`;
+  return `${stack.last ? "last " : ""}${stack.parts.join(" ")}${where}`;
+}
+
+// The registers that an instruction writes, of those that who calls a routine expects to keep.
+function writtenBy(line: Line): string[] {
+  const op = line.op;
+  if (["cmp", "test", "bt", "push", "call"].includes(op) || op.startsWith("j")) return [];
+  if (["movsb", "movsd", "movsq", "movsw", "cmpsb"].includes(op) && line.to === "")
+    return ["rsi", "rdi"];
+  if (["stosb", "stosd", "stosq", "stosw", "scasb"].includes(op)) return ["rdi"];
+  if (op === "cpuid") return ["rbx"];
+  const names = [wholeOf(line.to)];
+  if (op === "xchg" || op === "xadd") names.push(wholeOf(line.from));
+  return names.filter((name) => name !== "");
+}
+
+// The distance in `rbp-16`, or null if the address does not start in that register.
+function below(address: string, base: string): usize | null {
+  const inside = address.replaceAll("[", "").replaceAll("]", "").replaceAll(" ", "");
+  if (base === "" || !inside.startsWith(base)) return null;
+  if (inside === base) return 0;
+  return inside.startsWith(`${base}-`) ? parse<usize>(inside.slice(base.length + 1)) : null;
+}
+
+// Rsp can be anywhere from here on, so what matters are only the registers.
+function lost(stack: Stack): Stack {
+  const parts = [...stack.parts];
+  while (parts.length > 0 && !KEPT.includes(parts[parts.length - 1])) {
+    parts.pop();
+  }
+  return { ...stack, parts, known: false };
+}
+
+function step(
+  line: Line,
+  caller: string,
+  stack: Stack,
+  ref held: Map<string, Stack>,
+): Stack throws Wrong {
+  const { op, to, from } = line;
+  const { parts, base } = stack;
+  if (op === "push") {
+    if (!stack.known) return stack;
+    const isSaved = KEPT.includes(to) && !parts.includes(to) && !stack.changed.includes(to);
+    return { ...stack, parts: isSaved ? [...parts, to] : grown(parts, 8) };
+  }
+  if (op === "pop") {
+    if (!stack.known) return { ...stack, changed: withRegister(stack.changed, to) };
+    const depth = depthOf(parts);
+    if (depth < 8) throw new Wrong({ line: line.source, why: "takes the return address" });
+    const isBack = parts[parts.length - 1] === to;
+    const rest = cut(parts, depth - 8);
+    const changed = isBack
+      ? stack.changed.filter((name) => name !== to)
+      : withRegister(stack.changed, wholeOf(to));
+    return { ...stack, parts: rest, changed, base: to === base ? "" : base };
+  }
+  if (op === "leave") {
+    if (base !== "rbp" || stack.depth < 8)
+      throw new Wrong({ line: line.source, why: "there is no frame" });
+    return {
+      ...stack,
+      parts: cut(parts, stack.depth - 8),
+      known: true,
+      base: "",
+      changed: stack.changed.filter((name) => name !== "rbp"),
+    };
+  }
+  if (to === "rsp") {
+    const size = parse<usize>(from);
+    if (op === "lea" && from.startsWith("[rsp+")) {
+      const less = parse<usize>(from.slice(5, from.length - 1)) ?? 0;
+      return { ...stack, parts: cut(parts, depthOf(parts) - less) };
+    }
+    if (op === "sub") {
+      if (size === null && base === "")
+        throw new Wrong({ line: line.source, why: "no register keeps where the stack was" });
+      return size !== null && stack.known ? { ...stack, parts: grown(parts, size) } : lost(stack);
+    }
+    if (op === "add" && size !== null) {
+      if (!stack.known) return stack;
+      const depth = depthOf(parts);
+      if (depth < size) throw new Wrong({ line: line.source, why: "takes the return address" });
+      return { ...stack, parts: cut(parts, depth - size) };
+    }
+    if (op === "and") {
+      if (base === "" && !stack.last)
+        throw new Wrong({ line: line.source, why: "no register keeps where the stack was" });
+      return lost(stack);
+    }
+    const more = op === "lea" || (op === "mov" && !from.startsWith("[")) ? below(from, base) : null;
+    if (more !== null) return { ...stack, parts: cut(parts, stack.depth + more), known: true };
+    const kept = op === "mov" ? held.get(from) : null;
+    if (kept !== null) return kept;
+    if (op !== "test" && op !== "cmp")
+      throw new Wrong({ line: line.source, why: "no rule for this" });
+  }
+  if (op === "mov" && from === "rsp") {
+    if (to.startsWith("[")) {
+      held.set(to, stack);
+      return stack;
+    }
+    const isKept = (to === "rbx" || to === "rbp") && base === "" && stack.known;
+    return {
+      ...stack,
+      base: isKept ? to : base,
+      depth: isKept ? depthOf(parts) : stack.depth,
+      changed: withRegister(stack.changed, wholeOf(to)),
+    };
+  }
+  if (op === "mov" && to === "rbp" && from === caller) {
+    return { parts: [], known: false, base: "rbp", depth: 0, changed: [...KEPT], last: false };
+  }
+  let after: Stack = stack;
+  for (const name of writtenBy(line)) {
+    if (name === base && !stack.known)
+      throw new Wrong({ line: line.source, why: "loses where the stack was" });
+    after = {
+      ...after,
+      changed: withRegister(after.changed, name),
+      base: name === base ? "" : after.base,
+    };
+  }
+  return after;
+}
+
+// The stack at each line, or null where nothing arrives.
+function follow(listing: Listing): (Stack | null)[] throws Wrong {
+  const { lines, labels } = listing;
+  const caller = lines[0].to; // the first thing that an entry does is to keep rsp there
+  const found = new Array<Stack | null>(lines.length).fill(null);
+  const held = new Map<string, Stack>();
+  const next: usize[] = [];
+  const arrive = (place: usize, stack: Stack): void => {
+    const old = found[place];
+    const line = lines[place];
+    if (old === null) {
+      found[place] = stack;
+      next.push(place);
+      return;
+    }
+    if (keyOf(old) !== keyOf(stack)) {
+      const isEnd = line.op === "mov" && line.to === "rbp" && line.from === caller;
+      if (!isEnd)
+        throw new Wrong({
+          line: `${line.scope}: ${line.source}`,
+          why: `${keyOf(old)} and ${keyOf(stack)}`,
+        });
+      return;
+    }
+    const changed = [...old.changed];
+    for (const name of stack.changed) {
+      if (!changed.includes(name)) changed.push(name);
+    }
+    const isSame = old.base === stack.base && old.depth === stack.depth;
+    if (changed.length !== old.changed.length || (!isSame && old.base !== "")) {
+      changed.sort();
+      found[place] = { ...old, changed, base: isSame ? old.base : "" };
+      next.push(place);
+    }
+  };
+  const empty: Stack = { parts: [], known: true, base: "", depth: 0, changed: [], last: false };
+  const placeOf = (line: Line, name: string): usize => {
+    const place = labels.get(fullName(name, line.scope));
+    if (place === null || place === lines.length)
+      throw new Wrong({ line: line.source, why: `there is no ${name}` });
+    return place;
+  };
+  const isLinux = lines.some((line) => line.op === "syscall");
+  for (const [i, line] of lines.entries()) { // where it starts for who calls it, or keeps its address
+    if (line.op === "call" && isLabel(line.to) && line.to !== "rax" && line.to !== "rcx")
+      try arrive(try placeOf(line, line.to), empty);
+    const name = line.from.replaceAll("[", "").replaceAll("]", "");
+    if (
+      line.op === "lea"
+      && isLabel(name)
+      && name !== "blob"
+      && labels.has(fullName(name, line.scope))
+    ) try arrive(try placeOf(line, name), empty);
+    if (line.op === "mov" && line.from === "rsp" && line.to === caller) {
+      const last = isLinux && (lines[i + 1].to === "start" || lines[i + 1].to === "run");
+      try arrive(i, { ...empty, last });
+    }
+  }
+  const late: usize[] = []; // what takes an rsp that is not known yet
+  while (true) {
+    let place = next.pop();
+    if (place === null) {
+      place = late.pop();
+      if (place === null) return found;
+      if (held.get(lines[place].from) === null)
+        throw new Wrong({ line: lines[place].source, why: "nothing puts it there" });
+    }
+    const line = lines[place];
+    const stack = found[place]!;
+    if (
+      line.op === "mov"
+      && line.to === "rsp"
+      && line.from.startsWith("[")
+      && held.get(line.from) === null
+    ) {
+      late.push(place);
+      continue;
+    }
+    if (line.op === "ret") {
+      if (!stack.known || stack.parts.length > 0)
+        throw new Wrong({ line: `${line.scope}: ${line.source}`, why: keyOf(stack) });
+      continue;
+    }
+    if (line.op === "ud2") continue;
+    const after = try step(line, caller, stack, ref held);
+    if (line.op.startsWith("j")) {
+      try arrive(try placeOf(line, line.to), after);
+      if (line.op === "jmp") continue;
+    }
+    if (place + 1 < lines.length) try arrive(place + 1, after);
+  }
+}
+// ---------------------------------------------------------------- what the compiler receives
+
+function push16(ref out: u8[], value: usize): void {
+  out.push(u8(value & 0xff));
+  out.push(u8(value >> 8 & 0xff));
+}
+
+// What a debugger of Linux has to do for this stack, from one with only the return address: a byte
+// with the size, and instructions of DWARF (DW_CFA_...).
+function linuxShape(stack: Stack): u8[] {
+  const NUMBERS: readonly u8[] = [3, 6, 4, 5, 12, 13, 14, 15]; // of KEPT
+  const out: u8[] = [0];
+  if (stack.last) {
+    out.push(0x07); // undefined: the return address
+    out.push(16);
+  } else if (stack.known) {
+    out.push(0x0e); // def_cfa_offset
+    pushNumber(ref out, depthOf(stack.parts) + 8);
+  } else {
+    out.push(0x0c); // def_cfa
+    out.push(NUMBERS[KEPT.indexOf(stack.base) ?? 0]);
+    pushNumber(ref out, stack.depth + 8);
+    if (stack.parts.length === 0) { // the process ends, and nothing kept them
+      for (const register of NUMBERS) {
+        out.push(0x07);
+        out.push(register);
+      }
+    }
+  }
+  let depth: usize = 0;
+  for (const part of stack.parts) {
+    depth += bytesOf(part);
+    const register = KEPT.indexOf(part);
+    if (register !== null) {
+      out.push(0x80 + NUMBERS[register]); // offset, in multiples of 8, from before the return address
+      pushNumber(ref out, depth / 8 + 1);
+    }
+  }
+  out[0] = u8(out.length - 1);
+  return out;
+}
+
+function pushNumber(ref out: u8[], value: usize): void {
+  let left = value;
+  while (left >= 0x80) {
+    out.push(u8(left & 0x7f | 0x80));
+    left = left >> 7;
+  }
+  out.push(u8(left));
+}
+
+// The same for Windows: an UNWIND_INFO in which everything was done before the first instruction. It
+// is part of a bigger function, without a stack of its own, or Windows would take a jump to another
+// piece for the end of the function. The compiler fills in which one, in the last 12 bytes.
+function windowsShape(stack: Stack): u8[] {
+  const NUMBERS: readonly usize[] = [3, 5, 6, 7, 12, 13, 14, 15];
+  const codes: u8[] = [];
+  const code = (operation: usize, more: usize): void => {
+    codes.push(0);
+    codes.push(u8(operation | more << 4));
+  };
+  let under = [...stack.parts];
+  let frame: usize = 0;
+  if (!stack.known) {
+    const size = depthOf(stack.parts);
+    const rows = size > stack.depth ? (size - stack.depth + 15) / 16 : 0;
+    let depth: usize = 0;
+    for (const part of stack.parts) {
+      depth += bytesOf(part);
+      const register = KEPT.indexOf(part);
+      if (register !== null && depth > stack.depth) {
+        code(4, NUMBERS[register]); // UWOP_SAVE_NONVOL
+        push16(ref codes, (rows * 16 + stack.depth - depth) / 8);
+      }
+    }
+    code(3, 0); // UWOP_SET_FPREG
+    frame = NUMBERS[KEPT.indexOf(stack.base) ?? 0] | rows << 4;
+    under = cut(stack.parts, stack.depth);
+    if (rows > 0) under.push(`${rows * 16}`);
+  }
+  for (let i = under.length; i > 0; i--) {
+    const register = KEPT.indexOf(under[i - 1]);
+    const size = bytesOf(under[i - 1]);
+    if (register !== null) {
+      code(0, NUMBERS[register]); // UWOP_PUSH_NONVOL
+    } else if (size <= 128) {
+      code(2, size / 8 - 1); // UWOP_ALLOC_SMALL
+    } else {
+      code(1, 0); // UWOP_ALLOC_LARGE
+      push16(ref codes, size / 8);
+    }
+  }
+  const out: u8[] = [0x21, 0, u8(codes.length / 2), u8(frame)]; // UNW_FLAG_CHAININFO
+  for (const byte of codes) {
+    out.push(byte);
+  }
+  while (out.length % 4 !== 0) {
+    out.push(0);
+  }
+  for (let i: usize = 0; i < 12; i++) {
+    out.push(0);
+  }
+  return out;
+}
+
+function writeBytes(name: string, bytes: readonly u8[]): void uses io.out {
+  const digits: string[] = [];
+  for (const byte of bytes) {
+    digits.push(`\\x${HEX.slice(usize(byte / 16), usize(byte / 16) + 1)}`);
+    digits.push(HEX.slice(usize(byte % 16), usize(byte % 16) + 1));
+  }
+  print(`export const ${name}: string = "${digits.join("")}";`);
+}
+
+// STACKS_: for each piece of code with something in the stack, in 16 bits each, where it starts, where
+// it ends and the place in SHAPES_ of what is there. ROUTINES_: for each routine, where it starts, in
+// 16 bits, and its name, which ends with a zero. All places are from the start of the text.
+function describe(listing: Listing, found: readonly (Stack | null)[]): void uses io.out {
+  const { lines, labels, routines } = listing;
+  const isWindows = lines.every((line) => line.op !== "syscall");
+  const system = isWindows ? "WINDOWS" : "LINUX";
+  const stacks: u8[] = [];
+  const shapes: u8[] = isWindows ? [1, 0, 0, 0] : [];
+  const places = new Map<string, usize>();
+  let key: string = "";
+  for (const [i, line] of lines.entries()) {
+    const stack = found[i];
+    const now = stack === null ? "" : keyOf(stack);
+    if (now === key) continue;
+    const before = places.get(key);
+    if (before !== null) { // the end of the one that started above
+      push16(ref stacks, line.at);
+      push16(ref stacks, before);
+    }
+    key = now;
+    if (stack !== null && now !== "") {
+      push16(ref stacks, line.at);
+      if (!places.has(now)) {
+        places.set(now, shapes.length);
+        for (const byte of isWindows ? windowsShape(stack) : linuxShape(stack)) {
+          shapes.push(byte);
+        }
+      }
+    }
+  }
+  const before = places.get(key);
+  if (before !== null) { // the text ends with an instruction that does not return
+    push16(ref stacks, lines[lines.length - 1].at + 1);
+    push16(ref stacks, before);
+  }
+  const names: u8[] = [];
+  for (const [i, name] of routines.entries()) {
+    const at = labels.get(name) ?? 0;
+    const next = i + 1 < routines.length ? labels.get(routines[i + 1]) ?? 0 : lines.length;
+    if (at === next) continue; // two names of the same place
+    push16(ref names, lines[at].at);
+    for (let k: usize = 0; k < name.length; k++) {
+      names.push(name[k]);
+    }
+    names.push(0);
+  }
+  writeBytes(`STACKS_${system}`, stacks);
+  writeBytes(`SHAPES_${system}`, shapes);
+  writeBytes(`ROUTINES_${system}`, names);
+}
+
+export function main(): 0 | 1 uses io.in, io.out, io.err {
+  try {
+    const listing = readListing(try readAll());
+    const found = try follow(listing);
+    describe(listing, found);
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "Wrong":
+        writeError(`frames: ${e.line}: ${e.why}\n`);
+        return 1;
+      case "ReadFailed":
+        writeError("frames: cannot read the listing\n");
+        return 1;
+    }
+  }
+}

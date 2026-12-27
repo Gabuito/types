@@ -519,37 +519,50 @@ function placeShown(
   if (template !== null && template.shown !== 0) {
     return template.shown;
   }
-  let root = f;
-  while (root.parent !== null) {
-    root = root.parent!;
-  }
   const address: u64 = m.pos;
-  m.pos += 4;
-  if (root !== f) {
-    putText(ref c, m.pos, "a function in ");
-    m.pos += 14;
-  }
-  let from: u64 = m.names[root.name].pos;
-  let length: u64 = m.names[root.name].len;
-  if (root.test !== 0) {
-    putText(ref c, m.pos, "test ");
-    m.pos += 5;
-    const text = m.tokens[root.test + 2]; // with its quotes
-    from = text.pos;
-    length = text.len;
-  }
-  if (m.pos + length + 0x2000 > u64(c.length)) {
+  const name: u8[] = [];
+  addName(m, s, f, ref name);
+  const length: u64 = u64(name.length);
+  if (address + length + 0x2000 > u64(c.length)) {
     try limit(ref m, LIMIT_PROGRAM);
   }
+  put32(ref c, address, length);
   for (let i: u64 = 0; i < length; i++) {
-    c[m.pos + i] = s[from + i];
+    c[address + 4 + i] = name[i];
   }
-  m.pos += length;
-  put32(ref c, address, m.pos - address - 4);
+  m.pos = address + 4 + length;
   if (template !== null) {
     template.shown = address;
   }
   return address;
+}
+
+// Adds what a defect and a debugger call a function.
+export function addName(m: Compiler, s: ref readonly u8[], f: Func, ref out: u8[]): void {
+  let root = f;
+  while (root.parent !== null) {
+    root = root.parent!;
+  }
+  if (root !== f) {
+    addBytes(ref out, "a function in ");
+  }
+  let from: u64 = m.names[root.name].pos;
+  let length: u64 = m.names[root.name].len;
+  if (root.test !== 0) {
+    addBytes(ref out, "test ");
+    const text = m.tokens[root.test + 2]; // with its quotes
+    from = text.pos;
+    length = text.len;
+  }
+  for (let i: u64 = 0; i < length; i++) {
+    out.push(s[from + i]);
+  }
+}
+
+export function addBytes(ref out: u8[], text: string): void {
+  for (let i: usize = 0; i < text.length; i++) {
+    out.push(text[i]);
+  }
 }
 
 // The calls written in a function: for each one, how much further it returns to than the one before,
@@ -630,7 +643,7 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
 
 // The parts of the runtime that the program uses, one bit each: a function that it names, or that
 // it reaches in the library.
-function partsUsed(m: Compiler): u64 {
+export function partsUsed(m: Compiler): u64 {
   let parts: u64 = 1 << PART_BASE;
   if (m.debug === 1) {
     parts = parts | 1 << PART_ENV;
@@ -701,7 +714,7 @@ function hasPart(parts: u64, part: u64): boolean {
   return (parts >> part & 1) !== 0;
 }
 
-function partStart(m: Compiler, part: u64): u64 {
+export function partStart(m: Compiler, part: u64): u64 {
   return part === PARTS ? planWord(m, PLAN_TEXT) : planWord(m, PLAN_PARTS + part * 4);
 }
 
@@ -826,7 +839,7 @@ function placeConstant(
     const value: u64 = inside[i];
     const at: u64 = storage + OBJ_DATA + (i << shift);
     if (part.first!.kind === E_STRING || part.first!.kind === E_ARRAY) {
-      putAddress(m, ref c, at, value);
+      putAddress(ref m, ref c, at, value);
     } else {
       for (let byte: u64 = 0; byte < 1 << shift; byte++) {
         c[at + byte] = u8(value >> byte * 8 & 0xff);
@@ -836,7 +849,7 @@ function placeConstant(
   }
   put64(ref c, address, count);
   put64(ref c, address + 8, arrayKind(element));
-  putAddress(m, ref c, address + ARRAY_STORAGE, storage);
+  putAddress(ref m, ref c, address + ARRAY_STORAGE, storage);
   put64(ref c, address + ARRAY_CAPACITY, count);
   m.pos = address + ARRAY_SIZE;
   n.mark = address;
@@ -848,9 +861,10 @@ function put64(c: ref u8[], pos: u64, value: u64): void {
   put32(ref c, pos + 4, value >> 32);
 }
 
-// Executables always go to the same address.
-function putAddress(m: Compiler, c: ref u8[], pos: u64, address: u64): void {
+// Windows changes it, by .reloc, when it puts the program at another address.
+function putAddress(ref m: Compiler, c: ref u8[], pos: u64, address: u64): void {
   put64(ref c, pos, address + (m.windows === 1 ? PE_BASE + PE_CONST : ELF_BASE) + TEXT_AT);
+  m.relocations.push(pos);
 }
 
 function placeString(
@@ -891,6 +905,7 @@ function generateFunction(ref m: Compiler, c: ref u8[], ref f: Func): void throw
   try quickReturns(ref m, ref c, ref f);
 
   const start: u64 = m.pos;
+  f.start = start;
   const labels: u64 = m.labelCount;
   const fixes: u64 = m.fixCount;
   const calls = m.callFixes;
@@ -917,6 +932,7 @@ function generateFunction(ref m: Compiler, c: ref u8[], ref f: Func): void throw
   }
   f.siteEnd = u64(m.sites.length);
   resolveLabels(ref m, ref c);
+  f.end = m.pos;
 }
 
 function generateBody(ref m: Compiler, c: ref u8[], ref f: Func): void throws Limit {
@@ -935,7 +951,10 @@ function generateBody(ref m: Compiler, c: ref u8[], ref f: Func): void throws Li
   m.waitFloats = 0;
   m.slots = m.intRegs + m.floatRegs;
   enterFrame(ref m, ref c);
+  f.framed = m.pos;
+  f.kept = m.intRegs;
   moveRegisters(ref m, ref c, 0x89, 0x0f11);
+  f.saved = m.pos;
   try receiveParameters(ref m, ref c, ref f);
 
   const body = f.body!;
@@ -956,6 +975,7 @@ function generateBody(ref m: Compiler, c: ref u8[], ref f: Func): void throws Li
   if (frame !== 0) {
     moveStack(ref m, ref c, 0, frame);
   }
+  f.left = m.pos;
   emit1(ref m, ref c, 0xc3);
 
   try throwStubs(ref m, ref c);
@@ -974,6 +994,10 @@ function enterFrame(ref m: Compiler, c: ref u8[]): void {
   if (frame === 0) {
     return;
   }
+  if (frame >= 4096 && m.windows === 1) {
+    probePages(ref m, ref c, frame);
+    return;
+  }
   if (frame >= 4096) { // touches every page, so that an overflow always hits the guard page
     emit1(ref m, ref c, 0xb9); // mov ecx, pages
     emit32(ref m, ref c, frame / 4096);
@@ -984,6 +1008,19 @@ function enterFrame(ref m: Compiler, c: ref u8[]): void {
   if (frame % 4096 !== 0) {
     moveStack(ref m, ref c, 5, frame % 4096);
   }
+}
+
+// The same, but rsp only changes at the end: what Windows knows of the stack at each instruction, by
+// .xdata, cannot depend on how many pages are left.
+function probePages(ref m: Compiler, c: ref u8[], frame: u64): void {
+  emit2(ref m, ref c, 0x31, 0xc9); // xor ecx, ecx
+  emit3(ref m, ref c, 0x48, 0x81, 0xe9); // sub rcx, 4096
+  emit32(ref m, ref c, 4096);
+  emit4(ref m, ref c, 0x83, 0x0c, 0x0c, 0); // or dword [rsp+rcx], 0
+  emit2(ref m, ref c, 0x81, 0xf9); // cmp ecx, -pages
+  emit32(ref m, ref c, 0x100000000 - frame / 4096 * 4096);
+  emit2(ref m, ref c, 0x75, 0xed); // jnz
+  moveStack(ref m, ref c, 5, frame);
 }
 
 // Add (0) or sub (5) of a constant to rsp.
@@ -1484,6 +1521,9 @@ export function defectStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
     emit1(ref m, ref c, 0xb9); // mov ecx, column
     emit32(ref m, ref c, columnOf(at));
     callRuntime(ref m, ref c, RT_DEFECT);
+  }
+  if (m.defectStubs !== null) { // where that call would return is still in the function
+    emit1(ref m, ref c, 0xcc); // int3
   }
 }
 

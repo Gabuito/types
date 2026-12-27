@@ -75,6 +75,8 @@ start 5-manual guide.ts
 start 5-gramaticas grammars.ts --seed "$seed"
 start 5-formato images.ts
 wait
+start 5-depuradores walk.ts --seed "$seed"
+wait
 start 5-genericos generics.ts
 wait
 start 5-colisoes collisions.ts

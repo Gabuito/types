@@ -51,6 +51,17 @@ export class Pe {
     const start = this.at(address);
     return this.bytes.toString("latin1", start, this.bytes.indexOf(0, start));
   }
+  // As funções da tabela COFF, com o lugar delas no código. Cada uma tem mais uma entrada, com o tamanho.
+  symbols(): Symbol[] {
+    const table = this.bytes.readUInt32LE(this.header + 12);
+    const count = this.bytes.readUInt32LE(this.header + 16);
+    const names = table + count * 18;
+    return Array.from({ length: count / 2 }, (_, i) => {
+      const at = table + i * 36;
+      if (this.bytes[at + 17] !== 1 || this.bytes.readUInt16LE(at + 14) !== 0x20) throw new Error("símbolo que não é de função");
+      return { name: textAt(this.bytes, names + this.bytes.readUInt32LE(at + 4)), address: this.bytes.readUInt32LE(at + 8), size: this.bytes.readUInt32LE(at + 22) };
+    });
+  }
   // De cada endereço que o sistema preenche, a biblioteca e a função.
   imports(): Map<number, string> {
     const found = new Map<number, string>();
@@ -82,5 +93,40 @@ export function elfSegments(bytes: Buffer): (Section & { kind: number })[] {
     const word = (offset: number) => Number(bytes.readBigUInt64LE(at + offset));
     return { name: String(i), kind: bytes.readUInt32LE(at), offset: word(8), address: word(16), stored: word(32), size: word(40), flags,
       access: `${flags & 4 ? "r" : ""}${flags & 2 ? "w" : ""}${flags & 1 ? "x" : ""}` };
+  });
+}
+
+export interface Symbol { name: string; address: number; size: number }
+const textAt = (bytes: Buffer, at: number): string => bytes.toString("utf8", at, bytes.indexOf(0, at));
+
+export function elfSections(bytes: Buffer): { name: string; kind: number; address: number; offset: number; size: number; link: number }[] {
+  const start = Number(bytes.readBigUInt64LE(40));
+  const at = (i: number) => start + i * bytes.readUInt16LE(58);
+  const names = Number(bytes.readBigUInt64LE(at(bytes.readUInt16LE(62)) + 24));
+  return Array.from({ length: bytes.readUInt16LE(60) }, (_, i) => {
+    const word = (offset: number) => Number(bytes.readBigUInt64LE(at(i) + offset));
+    return { name: textAt(bytes, names + bytes.readUInt32LE(at(i))), kind: bytes.readUInt32LE(at(i) + 4), address: word(16), offset: word(24), size: word(32), link: bytes.readUInt32LE(at(i) + 40) };
+  });
+}
+
+// As funções, com o lugar delas no código.
+export function elfSymbols(bytes: Buffer): Symbol[] {
+  const sections = elfSections(bytes);
+  const table = sections.find((one) => one.kind === 2)!;
+  const names = sections[table.link]!.offset;
+  return Array.from({ length: table.size / 24 - 1 }, (_, i) => {
+    const at = table.offset + 24 + i * 24;
+    if (bytes[at + 4]! % 16 !== 2) throw new Error("símbolo que não é de função");
+    const address = Number(bytes.readBigUInt64LE(at + 8)) - sections[bytes.readUInt16LE(at + 6)]!.address;
+    return { name: textAt(bytes, names + bytes.readUInt32LE(at)), address, size: Number(bytes.readBigUInt64LE(at + 16)) };
+  });
+}
+
+// .pdata: cada pedaço de código e onde está o que diz da pilha.
+export function frameEntries(pe: Pe): { start: number; end: number; info: number }[] {
+  const [start, size] = pe.directory(3);
+  return Array.from({ length: size / 12 }, (_, i) => {
+    const at = pe.at(start + i * 12);
+    return { start: pe.bytes.readUInt32LE(at), end: pe.bytes.readUInt32LE(at + 4), info: pe.bytes.readUInt32LE(at + 8) };
   });
 }

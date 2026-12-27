@@ -135,6 +135,13 @@ overflowed:
 .caller:
         mov     rdi, r15
         jmp     .who
+%if WINDOWS
+.probe: cmp     dword [r12], 0x000c0c83 ; or dword [rsp+rcx], 0: the start of a function, which looks
+        jne     .here                   ; for the pages of its large frame before it takes them
+        mov     eax, [rdi+4]
+        and     eax, -2
+        sub     r13, rax
+%else
 .probe: cmp     dword [r12], 0x00240c83 ; or dword [rsp], 0: the start of a function, which takes
         jne     .here                   ; its large frame one page at a time. Ecx says how many
         mov     eax, [rdi+4]            ; are left, counting this one
@@ -147,6 +154,7 @@ overflowed:
         mov     eax, [rdi+4]
         and     eax, -2
         sub     r13, rax
+%endif
 .here:  mov     [D(D_CALLER)], r13      ; it starts here, which is not after a call
         lea     rax, [r12+1]
         mov     [D(D_RETURN)], rax

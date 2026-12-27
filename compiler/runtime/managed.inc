@@ -64,9 +64,7 @@ managed:
         ENTRY   on_stop
         ENTRY   stops
         align   ENTRY_SIZE, db 0xcc
-%if ($ - managed) != (MANAGED_CODE + MANAGED_FUNCTIONS)*ENTRY_SIZE
-  %error "managed entry table does not match layout.inc"
-%endif
+        SIZED   managed, (MANAGED_CODE + MANAGED_FUNCTIONS)*ENTRY_SIZE
 
 %include "heap.inc"
 %include "text.inc"

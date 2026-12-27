@@ -239,7 +239,7 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define PE_COFF     0x80
 %define PE_OPT      (PE_COFF + 24)
 %define PE_SECTIONS (PE_OPT + 240)
-%define PE_COUNT_AT (PE_COFF + 6)         ; w: number of sections
+%define PE_SYMBOLS_AT (PE_COFF + 12)      ; where the symbols are in the file
 %define PE_CODE_AT  (PE_OPT + 4)          ; size of code
 %define PE_INIT_AT  (PE_OPT + 8)          ; size of initialized data
 %define PE_ENTRY_AT (PE_OPT + 16)
@@ -250,6 +250,6 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define PE_IAT_AT   (PE_OPT + 112 + 96)   ; q: import addresses
 %define PE_TEXT_AT  (PE_SECTIONS + 2*40)  ; header of .text
 %define PE_RDATA_AT (PE_SECTIONS + 3*40)
-%define PE_LAST_AT  (PE_SECTIONS + 4*40)  ; room for one more: the resources of the compiler
+%define PE_LAST_AT  (PE_SECTIONS + 7*40)  ; the resources, in a project
 
 %define STACK_LEFT  0x10000             ; Windows: kept to report a stack overflow

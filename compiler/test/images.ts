@@ -5,7 +5,7 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
-import { Pe, checksum, elfSegments } from "./image.ts";
+import { Pe, checksum, elfSections, elfSegments } from "./image.ts";
 import { compiler, root, workFolder } from "./system.ts";
 
 const folder = workFolder("images");
@@ -83,19 +83,19 @@ const texts = ["TYPES_FAIL_ALLOC", " index_out_of_bounds", "the system gave no r
 const numbers = Buffer.from([1, 2, 3, 4].flatMap((n) => [n, 0, 0, 0, 0, 0, 0, 0]));
 const sorted = (list: Iterable<string>) => [...new Set(list)].sort();
 
-function checkPe(name: string, bytes: Buffer, imports: string[], itself = false) {
+function checkPe(name: string, bytes: Buffer, imports: string[], hasVersion = false) {
   const say = (what: string, actual: unknown, wanted: unknown) => expect(`${name}, Windows: ${what}`, actual, wanted);
   const pe = new Pe(bytes);
   const word = (at: number) => bytes.readUInt16LE(at);
   say("cabeçalho de DOS", [bytes.toString("latin1", 0, 2), (word(4) - 1) * 512 + word(2), word(8) * 16, word(0x18), pe.header], ["MZ", 128, 64, 64, 128]);
   say("programa de DOS", bytes.toString("latin1", 0x4e, 0x79), "This program cannot be run in DOS mode.\r\r\n$");
   say("assinatura", bytes.toString("latin1", pe.header, pe.header + 4), "PE\0\0");
-  say("processador, tamanho e tipo", [word(pe.header + 4), word(pe.header + 20), word(pe.header + 22), word(pe.header + 24)], [0x8664, 240, 0x23, 0x20b]);
+  say("processador, tamanho e tipo", [word(pe.header + 4), word(pe.header + 20), word(pe.header + 22), word(pe.header + 24)], [0x8664, 240, 0x22, 0x20b]);
   say("sem data", bytes.readUInt32LE(pe.header + 8), 0);
   say("versão do ligador", [bytes[pe.header + 26], bytes[pe.header + 27]], [major % 100, minor]);
 
-  const wanted: [string, string, number][] = [[".idata", "r", 0x40], [".data", "rw", 0x80], [".text", "rx", 0x20], [".rdata", "r", 0x40]];
-  if (itself) wanted.push([".rsrc", "r", 0x40]);
+  const wanted: [string, string, number][] = [[".idata", "r", 0x40], [".data", "rw", 0x80], [".text", "rx", 0x20], [".rdata", "r", 0x40], [".pdata", "r", 0x40], [".xdata", "r", 0x40], [".reloc", "r", 0x2000040]];
+  if (hasVersion) wanted.push([".rsrc", "r", 0x40]);
   say("seções, permissões e o que contêm", pe.sections.map((s) => [s.name, s.access, s.flags & 0xfffffff]), wanted);
   say("nada fora de uso depois dos cabeçalhos", bytes.subarray(pe.header + 264 + pe.sections.length * 40, 0x400).every((byte) => byte === 0), true);
   let address = 0x1000;
@@ -105,13 +105,16 @@ function checkPe(name: string, bytes: Buffer, imports: string[], itself = false)
     address = Math.ceil((s.address + s.size) / 4096) * 4096;
     offset += s.stored;
   }
-  say("tamanho do arquivo", bytes.length, offset);
+  // Depois das seções, os símbolos e os nomes deles: ver walk.ts.
+  const symbols = offset + bytes.readUInt32LE(pe.header + 16) * 18;
+  say("símbolos depois das seções", bytes.readUInt32LE(pe.header + 12), offset);
+  say("tamanho do arquivo", bytes.length, Math.ceil((symbols + bytes.readUInt32LE(symbols)) / 2) * 2);
   const sum = (kind: number, size: "stored" | "size") => pe.sections.filter((s) => s.flags & kind).reduce((total, s) => total + s[size], 0);
   say("tamanhos no cabeçalho", [4, 8, 12, 56, 60].map((at) => pe.option(at)), [sum(0x20, "stored"), sum(0x40, "stored"), sum(0x80, "size"), address, 0x400]);
   say("soma", pe.option(64), checksum(bytes));
   say("começo no código", [pe.sectionAt(pe.option(16)).name, pe.option(20)], [".text", pe.sections[2]!.address]);
-  say("dados não executáveis", (pe.option(68) >>> 16 & 0x100) !== 0, true);
-  say("tabelas", Array.from({ length: 16 }, (_, i) => i).filter((i) => pe.directory(i)[0] !== 0), itself ? [1, 2, 12] : [1, 12]);
+  say("dados não executáveis, em qualquer endereço de 64 bits, no console", pe.option(68) >>> 0, 0x81600003);
+  say("tabelas", Array.from({ length: 16 }, (_, i) => i).filter((i) => pe.directory(i)[0] !== 0), hasVersion ? [1, 2, 3, 5, 12] : [1, 3, 5, 12]);
 
   const found = pe.imports();
   const names = [...found.values()].map((value) => value.split(" ")[1]!);
@@ -148,6 +151,9 @@ function checkElf(name: string, bytes: Buffer) {
     say(`lugar de ${s.name}`, [s.address % 4096, s.offset % 4096, s.address >= end, s.stored === 0 || s.stored === s.size, s.offset + s.stored <= bytes.length], [0, 0, true, true, true]);
     end = s.address + s.size;
   }
+  const sections = elfSections(bytes);
+  say("seções", sections.map((s) => s.name), ["", ".runtime", ".bss", ".text", ".rodata", ".eh_frame", ".symtab", ".strtab", ".shstrtab"]);
+  say("as que o sistema põe na memória", sections.slice(1, 5).map((s) => [s.address, s.kind === 8 ? 0 : s.offset, s.size]), loaded.map((s) => [s.address, s.stored ? s.offset : 0, s.size]));
   const code = loaded[2]!;
   const start = Number(bytes.readBigUInt64LE(24));
   say("começo no código", start >= code.address && start < code.address + code.size, true);
@@ -198,30 +204,53 @@ const itself = readFileSync(join(root, "build/windows-x64/types.exe"));
 checkPe("types.exe", itself, ours, true);
 checkElf("types", readFileSync(join(root, "build/linux-x64/types")));
 // Nome e versão verdadeiros, e um manifesto que não pede permissão especial.
-const pe = new Pe(itself);
-const [resources, size] = pe.directory(2);
-const start = pe.at(resources);
-const found = new Map<number, Buffer>();
-for (let i = 0; i < itself.readUInt16LE(start + 14); i++) {
-  let place = start + 16 + i * 8;
-  const kind = itself.readUInt32LE(place);
-  for (let level = 0; level < 2; level++) place = start + (itself.readUInt32LE(place + 4) & 0x7fffffff) + 16;
-  const leaf = start + itself.readUInt32LE(place + 4);
-  const data = pe.at(itself.readUInt32LE(leaf));
-  found.set(kind, itself.subarray(data, data + itself.readUInt32LE(leaf + 4)));
+function readVersion(bytes: Buffer): { kinds: number[]; info: Buffer; manifest: string; shown: Record<string, string> } {
+  const pe = new Pe(bytes);
+  const [resources, size] = pe.directory(2);
+  const start = pe.at(resources);
+  const found = new Map<number, Buffer>();
+  for (let i = 0; i < bytes.readUInt16LE(start + 14); i++) {
+    let place = start + 16 + i * 8;
+    const kind = bytes.readUInt32LE(place);
+    for (let level = 0; level < 2; level++) place = start + (bytes.readUInt32LE(place + 4) & 0x7fffffff) + 16;
+    const leaf = start + bytes.readUInt32LE(place + 4);
+    const data = pe.at(bytes.readUInt32LE(leaf));
+    found.set(kind, bytes.subarray(data, data + bytes.readUInt32LE(leaf + 4)));
+  }
+  const section = pe.sections.at(-1)!;
+  expect("recursos na última seção", [section.name, resources, size], [".rsrc", section.address, section.size]);
+  const info = found.get(16)!;
+  const shown: Record<string, string> = {};
+  for (const key of ["FileDescription", "FileVersion", "OriginalFilename", "ProductName", "ProductVersion"]) {
+    let at = info.indexOf(Buffer.from(`${key}\0`, "utf16le"));
+    if (at < 0) continue;
+    at = Math.ceil((at + key.length * 2 + 2) / 4) * 4;
+    shown[key] = info.toString("utf16le", at).split("\0")[0]!;
+  }
+  return { kinds: [...found.keys()], info, manifest: found.get(24)?.toString("latin1") ?? "", shown };
 }
-expect("types.exe: recursos", [[...found.keys()], resources === pe.sections[4]!.address, size === pe.sections[4]!.size], [[16, 24], true, true]);
-const info = found.get(16)!;
-const shown: Record<string, string> = {};
-for (const key of ["FileDescription", "FileVersion", "OriginalFilename", "ProductName", "ProductVersion"]) {
-  let at = info.indexOf(Buffer.from(`${key}\0`, "utf16le"));
-  if (at < 0) continue;
-  at = Math.ceil((at + key.length * 2 + 2) / 4) * 4;
-  shown[key] = info.toString("utf16le", at).split("\0")[0]!;
+const numbersOf = (info: Buffer) => [info.readUInt16LE(0), info.readUInt32LE(40), ...[50, 48, 54].map((at) => info.readUInt16LE(at))];
+const ofTypes = readVersion(itself);
+expect("types.exe: recursos", ofTypes.kinds, [16, 24]);
+expect("types.exe: informações de versão", ofTypes.shown, { FileDescription: "Compilador da linguagem Types", FileVersion: version, OriginalFilename: "types.exe", ProductName: "Types", ProductVersion: version });
+expect("types.exe: versão em números", numbersOf(ofTypes.info), [ofTypes.info.length, 0xfeef04bd, major, minor, patch]);
+expect("types.exe: manifesto", /requestedExecutionLevel level="(\w+)" uiAccess="(\w+)"/.exec(ofTypes.manifest)?.slice(1), ["asInvoker", "false"]);
+
+// Um projeto tem o nome e a versão de types.json. Os programas de cima, sem projeto, não têm nada disso.
+for (const [name, number, words] of [["a", "1.2.3", [1, 2, 3]], [`servidor-${"x".repeat(55)}`, "10.20.65536", [10, 20, 0]]] as const) {
+  writeFileSync(join(folder, "types.json"), JSON.stringify({ name, version: number, main: "programa.ty", effects: ["io.out"] }));
+  writeFileSync(join(folder, "programa.ty"), main("io.out", `print("${phrase}");`));
+  const outputs = [0, 1].map((i) => {
+    const output = join(folder, `projeto-${i}`);
+    const built = run([compiler, "build", "-o", output, "--target", "windows-x64"], "", { cwd: folder });
+    expect(`projeto ${name}: compilar`, [built.exit, built.stderr], [0, ""]);
+    return readFileSync(output);
+  });
+  expect(`projeto ${name}: os mesmos bytes`, outputs[0]!.equals(outputs[1]!), true);
+  checkPe(`projeto ${name}`, outputs[0]!, always, true);
+  const { kinds, info, shown } = readVersion(outputs[0]!);
+  expect(`projeto ${name}: recursos`, [kinds, shown, numbersOf(info)], [[16], { FileDescription: name, FileVersion: number, ProductName: name, ProductVersion: number }, [info.length, 0xfeef04bd, ...words]]);
 }
-expect("types.exe: informações de versão", shown, { FileDescription: "Compilador da linguagem Types", FileVersion: version, OriginalFilename: "types.exe", ProductName: "Types", ProductVersion: version });
-expect("types.exe: versão em números", [info.readUInt16LE(0), info.readUInt32LE(40), ...[50, 48, 54].map((at) => info.readUInt16LE(at))], [info.length, 0xfeef04bd, major, minor, patch]);
-expect("types.exe: manifesto", /requestedExecutionLevel level="(\w+)" uiAccess="(\w+)"/.exec(found.get(24)!.toString("latin1"))?.slice(1), ["asInvoker", "false"]);
 
 rmSync(folder, { recursive: true });
 console.log(`${checks} verificações do formato dos executáveis, ${failures} falhas`);

@@ -155,6 +155,12 @@ export interface Func {
   symbols: Symbol | null; // every symbol, linked by next
   address: u64; // offset of its code
   frame: u64; // bytes of the stack that it takes, besides its return address
+  start: u64; // where it starts to take that, what follows the last instruction that does,
+  framed: u64;
+  saved: u64; // and the last that keeps a register there. Where all of it was given back,
+  left: u64;
+  end: u64; // and the end of its code
+  kept: u64; // how many registers of numbers it keeps
   siteStart: u64; // the calls written in it, among Compiler.sites
   siteEnd: u64;
   sitesAt: u64; // where runtime/calls.inc finds them, or 0
@@ -234,6 +240,12 @@ export function blankFunc(): Func {
     address: 0,
     frame: 0,
     siteStart: 0,
+    start: 0,
+    framed: 0,
+    saved: 0,
+    left: 0,
+    end: 0,
+    kept: 0,
     siteEnd: 0,
     sitesAt: 0,
     shown: 0,
@@ -938,6 +950,9 @@ export interface Compiler {
   mover: Func | null; // the routines of runtime/move.asm, if some function calls them
   stringFixes: Patch | null;
   sites: Site[]; // the calls written in the program, in the order of the code
+  relocations: u64[]; // where the constants have an address, in order
+  projectName: string; // in types.json, or ""
+  projectVersion: string;
   framesAt: u64; // the list of the functions and the size of their frames
   texts: Map<u64, u64>; // where each literal is in the image: from its place in s and length
   rawLabels: RawLabel | null;
@@ -1141,6 +1156,9 @@ export function blankCompiler(): Compiler {
     mover: null,
     stringFixes: null,
     sites: [],
+    relocations: [],
+    projectName: "",
+    projectVersion: "",
     framesAt: 0,
     texts: new Map(),
     rawLabels: null,

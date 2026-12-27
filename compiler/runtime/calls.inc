@@ -26,8 +26,9 @@ s_calls:      db " more calls", 10, 0
 
 ; who_called: writes them all. The first time through the stack only counts. Only the first return
 ; address can be of something else, that the function did without a call written in it, so only that
-; one is looked for before it counts: the stack can have millions. Changes any register.
+; one is looked for before it counts: the stack can have millions. Changes any register but rbp.
 who_called:
+        push    rbp
         cmp     qword [C(C_FRAMES)], 0
         je      .r
         xor     r14d, r14d              ; how many there are, or 0 while that is not known
@@ -64,7 +65,8 @@ who_called:
         mov     r14d, ebx
         test    ebx, ebx
         jnz     .again
-.r:     ret
+.r:     pop     rbp
+        ret
 
 ; The call in the function r15 that returns to r12, unless it is one of those left out.
 .tell:  cmp     r14d, CALLS_MOST

@@ -32,7 +32,7 @@ A semente só compila o primeiro elo e não recebe recursos novos. Ela também s
 
 ## Partes
 
-O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`. `build.sh` copia os dois para `build/stages/compiler/`, põe ali a versão de `version.json` e acrescenta `src/made.ty`, com o que acompanha os programas gerados, em forma de string: o runtime, `lib/`, `std/` e o manual. Para conferir o compilador sem construir tudo de novo: `types check --internal`, naquela pasta.
+O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`. `build.sh` copia os dois para `build/stages/compiler/`, põe ali a versão de `version.json` e acrescenta `src/made.ty`, com o que acompanha os programas gerados, em forma de string: o runtime, o que `frames.ty` tira dele, `lib/`, `std/` e o manual. Para conferir o compilador sem construir tudo de novo: `types check --internal`, naquela pasta.
 
 | Arquivo em `src/` | Conteúdo |
 | --- | --- |
@@ -65,6 +65,7 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `copy.ty` | `copy`: o que pode ser copiado, com o caminho até o que não pode, e o limite `Copyable` |
 | `write.ty` | `fill` e `set` de `own T[]`, `ref T[]` e `[T; N]` |
 | `image.ty` | Formatos ELF e PE |
+| `symbols.ty` | O que os depuradores e o Windows leem: nomes, quadros, endereços que mudam, nome e versão |
 | `format.ty` | `types format` e `types pack`: o único estilo |
 | `guide.ty` | `types guide`: `guide.md` e o que cada módulo de `std` exporta, tirado do próprio texto dele |
 | `load.ty` | Os arquivos do programa, a partir do principal |
@@ -126,12 +127,27 @@ O compilador escreve o arquivo inteiro, sem ligador. Na memória, na ordem dos e
 | Dados | `.data` | leitura e escrita | 128 KB que começam em zero e não ocupam lugar no arquivo |
 | Código | `.text` | leitura e execução | As partes do runtime e as funções do programa |
 | Constantes do programa | `.rdata` | leitura | Literais de texto, constantes globais, funções usadas como valor, os números dos erros e a tabela de potências |
+| Só no Windows | `.pdata`, `.xdata`, `.reloc` e `.rsrc` | leitura | Como voltar pela pilha, os endereços que mudam com o do programa e, em um projeto, o nome e a versão |
+
+Depois disso vêm, sem ir para a memória, os nomes e os tamanhos das funções e, no Linux, como voltar pela pilha (`.symtab` e `.eh_frame`).
 
 Nada pode ser alterado e executado. O código não tem constantes dentro. O runtime alcança os dados e as constantes dele por distâncias fixas, em `runtime/layout.inc`.
 
 O runtime é dividido em partes (`PART_...`), e um programa só leva as que usa. Cada uma fica sempre no mesmo lugar: o espaço das que faltam no meio é preenchido com `int3`, e as que faltam no fim não ocupam nada. No Windows, a macro `SYSTEM` registra cada chamada ao sistema, e o compilador importa só as funções que as partes presentes chamam. Um programa que só escreve importa seis, três delas para que um estouro de pilha seja informado. Quem usa `runProgram`, como o compilador, importa todas, porque as entrega ao programa que executa.
 
-No cabeçalho do PE, os tamanhos, a versão do ligador, que é a do compilador, e a soma de verificação são verdadeiros. A data fica em zero, que quer dizer "sem data", para que o mesmo fonte gere sempre os mesmos bytes. Só o `types.exe` traz nome e versão, porque ainda não há como um programa declarar os seus.
+No cabeçalho do PE, os tamanhos, a versão do ligador, que é a do compilador, e a soma de verificação são verdadeiros. A data fica em zero, que quer dizer "sem data", para que o mesmo fonte gere sempre os mesmos bytes. Em um projeto, o nome e a versão que o Windows mostra são os de `types.json`. `build.sh` troca os do `types.exe` por outros mais completos, com um manifesto (`version.asm`).
+
+O Windows põe o programa em um endereço sorteado, de 64 bits. O código só usa distâncias. Os únicos endereços guardados são os que as constantes têm umas das outras: `putAddress` anota cada um, e `.reloc` tem a lista deles.
+
+**Símbolos e quadros** (`symbols.ty`). Um depurador precisa do nome de cada função e de saber, em qualquer instrução dela, onde está o endereço de volta. O quadro de uma função da Types não muda depois do começo dela, então bastam poucos dados: onde o quadro é tomado, onde os registradores são guardados e onde ele é devolvido. No Windows, uma função com quadro de várias páginas olha uma por uma antes de tomar o quadro inteiro, porque `.xdata` não consegue descrever um `rsp` que depende de quantas páginas faltam.
+
+As rotinas do runtime são em Assembly e usam `push`. `frames.ty`, que o `build.sh` executa, lê a listagem do nasm, segue cada rotina por todos os desvios e tira dali o que há na pilha em cada instrução. Se dois caminhos chegam ao mesmo lugar com pilhas diferentes, ou se uma rotina não devolve a que recebeu, a construção para. Quem escreve no runtime segue três regras:
+
+- Uma rotina que alinha `rsp` guarda antes, em `rbp` ou `rbx`, onde ele estava.
+- Uma que encerra o processo começa com `ENDING`, que põe em `rbp` o lugar da última chamada do programa, e termina com `call quit`.
+- Depois de uma chamada que não volta, ainda há uma instrução da mesma rotina (`ud2` ou `int3`): o Windows procura a função pelo endereço de volta.
+
+No Windows, cada pedaço do runtime com a pilha de um jeito é uma entrada de `.pdata` ligada a uma só, sem quadro. Sem essa ligação, o sistema tomaria um salto de um pedaço para outro pelo fim da função. Os nomes das rotinas começam com `runtime.`, e o que um depurador mostra dos registradores vale para as funções do programa: dentro do runtime, o que se garante é o caminho de volta. Os `xmm` guardados não são descritos.
 
 ## Memória gerenciada
 
@@ -210,6 +226,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `optimized.ts` | O que o gerador faz mais rápido contra a 0.3.0, que não faz: escolhas sem desvio, valores que esperam em registradores, acessos que só a condição permite e textos que crescem enquanto outros nomes guardam o que eles eram. A saída, o defeito e a posição precisam ser iguais |
 | `unused.ts` | Acrescenta declarações sem uso, como uma união de tipos que já existem, aos programas dos outros testes e a programas sorteados: a resposta do compilador precisa ser a mesma. Os sorteados tentam alterar o que veio de um parâmetro só de leitura, por uniões, objetos e vetores. Os aceitos rodam, e o parâmetro precisa sair igual |
 | `fuzz-passing.ts` | Programas aleatórios com erros e efeitos que passam de uma função para outra, também dentro de interfaces, vetores e `Map`, e com funções entregues depois a um objeto pronto: o programa precisa ser aceito com exatamente os que o teste calculou e recusado sem um deles |
+| `walk.ts` | Programas executados uma instrução por vez, no gdb (`walk.py`) e no Windows, com `RtlVirtualUnwind` (`walk.c`): em cada lugar, também no runtime, o caminho de volta tem que ser o que as chamadas deixaram, e os registradores, os que quem chamou tinha. Confere os nomes, que as funções cobrem o código todo e que nenhum endereço ficou fora de `.reloc`. Um quadro errado de propósito precisa ser notado. Com `--save`, deixa os programas prontos para outro Windows |
 | `images.ts` | Lê os executáveis dos dois sistemas, e o `types.exe`: cada campo do cabeçalho, as permissões, a soma, a versão, as funções importadas, que precisam ser exatamente as que o código chama, e que os textos do runtime e do programa não estão no código. Uma constante usada em muitos lugares vai uma vez só para o arquivo |
 | `mutate.ts` | Programas estragados: o compilador precisa responder, sem cair nem travar, também depois de aplicado cada `fix`. Nos de Types-0, com a mesma posição, o mesmo código e o mesmo nome de erro da semente, menos onde ela recusa a sintaxe ou o código usa uma palavra que Types-1 reservou (os nomes que ele já traz prontos, como `args`, são trocados antes por um que ninguém conhece, e também o nome de uma função usado sem chamada, que é um valor desde Types-2 e que `rejected-2.txt` confere em cada posição); o teste mostra quantos foram, por motivo. Nos de Types-1 e Types-2, um programa que ainda é aceito roda e precisa terminar bem |
 | `numbers.ts` | A escrita e a leitura de mais de 500 mil números `f64`, comparadas com as do Node |

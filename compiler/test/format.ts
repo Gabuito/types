@@ -5,6 +5,7 @@
 // as palavras aqui é outro leitor, escrito para este teste.
 // --every 5 só usa um de cada cinco textos.
 // Uso: node compiler/test/format.ts [--seed N] [--count N] [--every N] [--wine] [--keep PASTA] [--compiler ARQUIVO] [--work PASTA]
+import { Pe, elfSections, elfSymbols, frameEntries } from "./image.ts";
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -188,7 +189,7 @@ function checkStyle(name: string, text: string) {
   });
 }
 // A lista de quem chamou (runtime/calls.inc) muda de tamanho com as linhas e colunas. `place` diz a palavra que está em
-// uma posição. O que sai é o arquivo sem ela, e ela lida, com palavras no lugar das posições.
+// uma posição. O que sai é o arquivo sem ela, até o fim das constantes, e ela lida, com palavras no lugar das posições.
 function takeCalls(all: Buffer, place: (line: number, column: number) => number | undefined): { rest: Buffer[]; start: number; list: string } {
   const isWindows = all.toString("latin1", 0, 2) === "MZ";
   const constants = isWindows ? 0x400 : 0x1000;
@@ -227,10 +228,20 @@ function takeCalls(all: Buffer, place: (line: number, column: number) => number 
     end = at + 24;
   }
   list.push(all.readUInt32LE(end));
-  const tail = all.subarray(files);
+  const constantsEnd = (isWindows ? new Pe(all).sections : elfSections(all)).find((one) => one.name === (isWindows ? ".rdata" : ".rodata"))!;
+  const tail = all.subarray(files, constantsEnd.offset + constantsEnd.size);
   let size = tail.length; // zeros até o fim da seção
   while (size > 0 && tail[size - 1] === 0) size--;
   return { rest: [all.subarray(0, start), tail.subarray(0, size)], start, list: JSON.stringify(list) };
+}
+// O que os depuradores e o Windows leem não tem posições, só lugares no arquivo, que mudam com o tamanho do que vem antes.
+function readTables(all: Buffer): string {
+  if (all.toString("latin1", 0, 2) !== "MZ") {
+    return JSON.stringify([elfSymbols(all), ...elfSections(all).filter((one) => one.name === ".eh_frame").map((one) => all.toString("latin1", one.offset, one.offset + one.size))]);
+  }
+  const pe = new Pe(all), entries = frameEntries(pe);
+  const [moved, shapes] = [".reloc", ".xdata"].map((name) => pe.sections.find((one) => one.name === name)!);
+  return JSON.stringify([pe.symbols(), entries.map((one) => [one.start, one.end, one.info - shapes!.address]), all.toString("latin1", moved!.offset, moved!.offset + moved!.size), shapes!.size]);
 }
 // Os dois binários só diferem em posições: as da mesma palavra em cada texto.
 function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from: string, to: string) {
@@ -239,6 +250,12 @@ function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from
   const [first, second] = [places(from), places(to)];
   const [left, right] = [takeCalls(one, (line, column) => first.get(line * 2 ** 23 + column)), takeCalls(other, (line, column) => second.get(line * 2 ** 23 + column))];
   if (left.list !== right.list || left.list.includes("nada em")) return fail(name, `binário de ${what}`, `quem chamou: ${left.list.slice(0, 300)} e ${right.list.slice(0, 300)}`);
+  const [tables, others] = [readTables(one), readTables(other)];
+  if (tables !== others) {
+    let at = 0;
+    while (tables[at] === others[at]) at++;
+    return fail(name, `binário de ${what}`, `os símbolos ou os quadros: ${tables.slice(Math.max(0, at - 150), at + 60)} e ${others.slice(at, at + 60)}`);
+  }
   if (left.start !== right.start || !left.rest[1]!.equals(right.rest[1]!)) return fail(name, `binário de ${what}`, `o que está em volta da lista de quem chamou`);
   const [a, b] = [Buffer.from(left.rest[0]!), Buffer.from(right.rest[0]!)];
   for (const all of [a, b]) {

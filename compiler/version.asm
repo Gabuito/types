@@ -1,9 +1,9 @@
-; Adds to the compiler for Windows what the system shows about a program: its name and version, and
-; the manifest, which says that it needs no special permission. Programs made by the compiler do not
-; have these: nothing in a source says yet what they would be.
-; build.sh assembles this with -DPROGRAM="types.exe", what the compiler wrote; -DIMAGE and -DINIT, the
-; size of the image and of the initialized data in its header; -DMAJOR, -DMINOR and -DPATCH; and
-; -DCHECKSUM, which depends on everything else.
+; Changes what the system shows about the compiler for Windows. The one that it writes for any project
+; has a name and a version; this has them all, and the manifest, which says that it needs no special
+; permission.
+; build.sh assembles this with -DPROGRAM="types.exe", what the compiler wrote; -DINIT, the size of the
+; initialized data in its header; -DADDRESS, -DSIZE_BEFORE and -DPLACE, of its .rsrc, which is the last
+; section; -DMAJOR, -DMINOR and -DPATCH; and -DCHECKSUM, which depends on everything else.
 
 %include "layout.inc"
 
@@ -16,20 +16,19 @@
 %endmacro
 
         section .text start=0 vstart=0
-        KEEP    0, PE_COUNT_AT
-        dw      5
-        KEEP    PE_COUNT_AT + 2, PE_INIT_AT
-        dd      INIT + STORED
+        KEEP    0, PE_SYMBOLS_AT
+        dd      PLACE + STORED
+        KEEP    PE_SYMBOLS_AT + 4, PE_INIT_AT
+        dd      INIT - SIZE_BEFORE + STORED
         KEEP    PE_INIT_AT + 4, PE_IMAGE_AT
-        dd      IMAGE + ALIGN_UP(SIZE, 0x1000)
+        dd      ADDRESS + ALIGN_UP(SIZE, 0x1000)
         KEEP    PE_IMAGE_AT + 4, PE_SUM_AT
         dd      CHECKSUM
         KEEP    PE_SUM_AT + 4, PE_RSRC_AT
-        dd      IMAGE, SIZE
-        KEEP    PE_RSRC_AT + 8, PE_LAST_AT
-        db      ".rsrc", 0, 0, 0
-        dd      SIZE, IMAGE, STORED, section..rsrc.start, 0, 0, 0, 0x40000040
-        incbin  PROGRAM, PE_LAST_AT + 40
+        dd      ADDRESS, SIZE
+        KEEP    PE_RSRC_AT + 8, PE_LAST_AT + 8
+        dd      SIZE, ADDRESS, STORED
+        KEEP    PE_LAST_AT + 20, PLACE
 
         section .rsrc follows=.text align=512 vstart=0
 resources:
@@ -56,9 +55,9 @@ manifest_languages:
         LEVEL   1
         dd      0, manifest_place - resources
 version_place:
-        dd      IMAGE + version - resources, version_end - version, 0, 0
+        dd      ADDRESS + version - resources, version_end - version, 0, 0
 manifest_place:
-        dd      IMAGE + manifest - resources, manifest_end - manifest, 0, 0
+        dd      ADDRESS + manifest - resources, manifest_end - manifest, 0, 0
 
 %define UTF16(x) __?utf16le?__(x)
 %defstr MAJOR_TEXT MAJOR
@@ -123,3 +122,6 @@ manifest:
 manifest_end:
 resources_end:
         align   512, db 0
+
+        section .symbols follows=.rsrc align=1
+        incbin  PROGRAM, PLACE + SIZE_BEFORE

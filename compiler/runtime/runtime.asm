@@ -30,6 +30,12 @@
         TEXT
 %endmacro
 
+; What starts at the label has this size in layout.inc. If not, one of the two is negative, an error.
+%macro SIZED 2
+        times   ($ - %1) - (%2) db 0
+        times   (%2) - ($ - %1) db 0
+%endmacro
+
 %macro PART 1
         align   16, db 0xcc
 part_%1:
@@ -45,9 +51,7 @@ consts:
         dd      part_managed - blob, part_copy - blob, part_hash - blob, part_system - blob
         dd      part_stop - blob, part_host - blob, part_args - blob, part_files - blob
         dd      part_run - blob
-%if ($ - consts) != PLAN_PARTS + PARTS*4
-  %error "the plan does not match layout.inc"
-%endif
+        SIZED   consts, PLAN_PARTS + PARTS*4
         times   C_FIXED-($-consts) db 0
 
         [section .sites]
@@ -64,6 +68,8 @@ part_base:
 %endmacro
         ENTRY   start
         ENTRY   run
+        align   ENTRY_SIZE, db 0xcc
+entries:                                ; gdb stops at the routine where the process starts
         ENTRY   write_i64
         ENTRY   write_u64
         ENTRY   write_bool
@@ -78,9 +84,14 @@ part_base:
         ENTRY   defect
         ENTRY   read_all
         align   ENTRY_SIZE, db 0xcc
-%if ($ - blob) != RT_ENTRIES*ENTRY_SIZE
-  %error "runtime entry table does not match layout.inc"
-%endif
+        SIZED   blob, RT_ENTRIES*ENTRY_SIZE
+
+; What ends the process starts with this, from any place. Who looks at the stack knows by rbp what
+; the program was doing: see frames.ty.
+%macro ENDING 0
+        mov     rbp, [D(D_CALLER)]
+        and     rsp, -16
+%endmacro
 
 ; ---------------------------------------------------------------- start and exit
 
@@ -99,10 +110,11 @@ run:
         call    watch_stack
 %endif
         cld
-        and     rsp, -16
         xor     ebp, ebp
-%if WINDOWS
-        sub     rsp, 48
+%if WINDOWS == 0
+        and     rsp, -16
+%else
+        sub     rsp, 56                 ; to a multiple of 16, as when the program calls
         mov     ecx, 1
         lea     rdx, [on_exception]
         SYSTEM  AddHandler
@@ -125,7 +137,8 @@ run:
         lea     rsi, [s_nocpu]
         call    err_z
         mov     ebx, EXIT_NOCPU
-        jmp     quit
+        call    quit
+        ud2
 .go:    mov     rcx, [C(C_HEAP)]
         test    rcx, rcx
         jz      .main
@@ -137,10 +150,11 @@ run:
         add     rax, [C(C_MAIN)]
         call    rax                     ; main returns the exit code in eax
         mov     ebx, eax
-        and     rsp, -16
+        lea     rax, [rsp-8]            ; if this fails, who called is this
+        mov     [D(D_CALLER)], rax
         call    flush
         cmp     qword [C(C_DEBUG)], 0
-        je      quit
+        je      .quit
         lea     rsi, [s_live]
         call    err_z
         mov     rax, [D(D_LIVE)]
@@ -156,10 +170,12 @@ run:
         lea     rsi, [s_nl]
         call    err_z
 
-quit:   ; ebx = exit code
+.quit:  call    quit
+        ud2
+
+quit:   ; ebx = exit code. Rsp is a multiple of 16 in who calls it
 %if WINDOWS
-        and     rsp, -16
-        sub     rsp, 32
+        sub     rsp, 40
         mov     ecx, ebx
         SYSTEM  ExitProcess
 %else
@@ -195,18 +211,19 @@ pipe_signal:
 
 ; output_failed: what the program wrote was lost. Ends the process. eax = result of os_write
 output_failed:
-        and     rsp, -16
+        ENDING
         cmp     eax, OS_CLOSED          ; who closes a pipe has read enough
         je      .quit
         lea     rsi, [s_output]
         call    err_z
 .quit:  mov     ebx, EXIT_OUTPUT
-        jmp     quit
+        call    quit
+        ud2
 
 ; defect: the program has a bug. Reports it and ends the process. al = its kind, the rest of eax =
 ; the number of the file, whose names come one after the other, edx = line, ecx = column
 defect:
-        and     rsp, -16
+        ENDING
         movzx   ebx, al
         shr     eax, 8
         mov     r14d, eax
@@ -252,7 +269,8 @@ defect:
         call    err_z
         call    who_called
         mov     ebx, EXIT_DEFECT
-        jmp     quit
+        call    quit
+        ud2
 
 ; err_place: write to standard error the place with the file eax, line edx and column ecx
 err_place:
@@ -311,12 +329,13 @@ TEXT
 
 ; no_random: the system gave no random numbers, which a program can do nothing about
 no_random:
-        and     rsp, -16
+        ENDING
         call    flush
         lea     rsi, [s_no_random]
         call    err_z
         mov     ebx, EXIT_EXHAUSTED
-        jmp     quit
+        call    quit
+        ud2
 
 ; err_z: write the zero-terminated text at rsi to standard error
 err_z:

@@ -10,9 +10,7 @@ host:
         ENTRY   run_program
         ENTRY   send_output
         align   8, db 0xcc
-%if ($ - host) != HOST_ENTRIES*ENTRY_SIZE
-  %error "host entry table does not match layout.inc"
-%endif
+        SIZED   host, HOST_ENTRIES*ENTRY_SIZE
 
 %define PATH_MAX 4096                   ; bytes of a path, with the zero that ends it
 
@@ -355,7 +353,8 @@ run_program:
         jc      .delete
         mov     rcx, rdi
         SYSTEM  DeleteFileW
-        jmp     quit
+        call    quit
+        ud2
 .delete:
         mov     rcx, rdi
         SYSTEM  DeleteFileW

@@ -2,6 +2,7 @@
 // guardadas, genéricas e de outro módulo, funções da `std` que chamam as do programa, erros pegos no meio e quadros
 // grandes. O teste executa cada um por conta própria, com a sua pilha, e a saída de erros do programa tem que ser a dela.
 // Uso: node compiler/test/called.ts [--seed N] [--count N] [--compiler ARQUIVO] [--wine] [--work PASTA]
+//      node compiler/test/called.ts --save PASTA, que só escreve os programas, para outro teste
 //      node compiler/test/called.ts --broken, em que a pilha do teste esquece um caso: ele tem que notar
 import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -10,7 +11,7 @@ import { run } from "../../tools/lib/process.ts";
 import { compiler as built, wine, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
-  options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "1000" }, compiler: { type: "string", default: built }, wine: { type: "boolean" }, broken: { type: "boolean" }, work: { type: "string" } },
+  options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "1000" }, compiler: { type: "string", default: built }, wine: { type: "boolean" }, broken: { type: "boolean" }, save: { type: "string" }, work: { type: "string" } },
 });
 const compiler = resolve(options.compiler);
 let state = Number(options.seed) >>> 0;
@@ -266,7 +267,7 @@ function lay(file: string, text: Text): string {
   return all;
 }
 
-const folder = workFolder("called");
+const folder = options.save ?? workFolder("called");
 const launch = (command: string[]) => run(wine ? [...wine.prefix, wine.loader, ...command] : command, "", { timeoutMs: 60_000 });
 const failures: string[] = [];
 const count = Number(options.count);
@@ -284,7 +285,7 @@ for (let at = 0; at < count && failures.length < 5; at++) {
   }
   const body = block({ shown: "main", names: ["v"], depth: 3 });
   const rounds = loop(1 + random(4));
-  const file = `case${at % 8}.ty`, other = `other${at % 8}.ty`;
+  const file = `case${options.save ? at : at % 8}.ty`, other = `other${options.save ? at : at % 8}.ty`;
   const otherText: Text = [COMMON, ...rounds.text, ...parts.slice(0, split).flatMap((one) => ["export ", ...one, "\n"])];
   const shared = "Lost, Pair, State, Step, Tool, endless0";
   const [otherSource, build] = [lay(other, otherText), (start: number): string => lay(file, [`import { ${[shared, ...names.slice(0, split)].join(", ")} } from "./${other}";\nimport { fail } from "std/test";\n`, ...parts.slice(split).flatMap((one) => [...one, "\n"]), `export function main(): void uses io.out {\n  const s: State = { left: ${start}, zero: 0, none: null, list: [${LIST.join(", ")}] };\n  let v: u32 = 1;\n  `, ...body.text, "\n  print(v);\n}\n"])];
@@ -302,6 +303,7 @@ for (let at = 0; at < count && failures.length < 5; at++) {
   const source = build(start);
   writeFileSync(join(folder, file), source);
   writeFileSync(join(folder, other), otherSource);
+  if (options.save) continue;
   const made = launch([compiler, "run", join(folder, file)]);
   const found = made.stderr.replaceAll("\r\n", "\n").replaceAll(`${folder}/`, "");
   let calls = stack.map((one) => `  called by ${one.shown} at ${text(one.at)}`).reverse();
@@ -326,6 +328,7 @@ for (let at = 0; at < count && failures.length < 5; at++) {
     failures.push(`${kept}.ty: saída ${made.exit}\n--- esperado\n${wanted}--- veio\n${found}`);
   }
 }
+if (options.save) process.exit(0);
 if (failures.length === 0) rmSync(folder, { recursive: true, force: true });
 for (const failure of failures.slice(0, 3)) console.log(`FALHOU ${failure.slice(0, 3000)}`);
 console.log(`semente ${options.seed}: ${count} programas com um defeito, até ${most} chamadas, ${failures.length} falhas; ${JSON.stringify(used)}`);

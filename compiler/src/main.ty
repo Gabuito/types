@@ -196,6 +196,7 @@ import {
   removeTemporary,
   temporaryFile,
 } from "./system.ty";
+import { buildTables } from "./symbols.ty";
 import { closing, survey } from "./types.ty";
 
 import { replaceText, writeFile, writeText } from "std/fs";
@@ -2288,6 +2289,8 @@ function loadProject(
     const project = try readProject(ref m, text, 0, m.modules[0].start);
     const loading = try findMain(ref m, project, root, edited, windows);
     m.allowedEffects = project.effects;
+    m.projectName = project.name;
+    m.projectVersion = project.version;
     m.allowedAt = project.effectsAt;
     if (everything) {
       try loadRest(ref loading, root);
@@ -2981,8 +2984,9 @@ function execute(
     if (command === COMMAND_CHECK) {
       return 0;
     }
-    const image: own u8[] = try alloc<u8>(imageSize(m));
-    buildImage(m, c, ref image);
+    const tables = buildTables(m, s);
+    const image: own u8[] = try alloc<u8>(imageSize(m, tables));
+    buildImage(m, c, tables, ref image);
     if (running) {
       try runProgram(image);
       return 0;
@@ -3183,8 +3187,9 @@ function runTests(
         }
       }
     }
-    const image: own u8[] = try alloc<u8>(imageSize(m));
-    buildImage(m, c, ref image);
+    const tables = buildTables(m, s);
+    const image: own u8[] = try alloc<u8>(imageSize(m, tables));
+    buildImage(m, c, tables, ref image);
     named = executable === "" ? named : executable;
     if (executable !== "") {
       try writeText(executable, "");

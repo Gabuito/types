@@ -1,6 +1,6 @@
 # Compilador da Types
 
-Um compilador completo de [Types-3](../docs/types-3.md), com [o que a 0.4.0 muda](../docs/types-4.md#14-version-040), escrito na própria Types: a linguagem, os comandos e a biblioteca `std` da [0.4.1](../docs/versoes/0.4.1.md), e partes do [Types-4](../docs/resumo-types-4.md) que ainda não saíram em nenhuma versão. Para usar a linguagem, sem construir nada, comece pelo [README](../README.md#install). Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
+Um compilador completo de [Types-3](../docs/types-3.md), com as partes do [Types-4](../docs/types-4.md) que ele lista como prontas, escrito na própria Types: a linguagem, os comandos e a biblioteca `std` da [0.5.0](../docs/versoes/0.5.0.md). Para usar a linguagem, sem construir nada, comece pelo [README](../README.md#install). Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
 
 ```
 bash compiler/build.sh      # precisa do NASM e do histórico do Git; gera build/linux-x64/types e build/windows-x64/types.exe

@@ -1,6 +1,6 @@
 # Getting started with Types
 
-For someone who has used TypeScript, or something like it, and wants to write a first program. It is about version 0.4.1; to install it, see the [README](../README.md#install). Everything here was compiled and run, and what comes after `$` is the command.
+For someone who has used TypeScript, or something like it, and wants to write a first program. It is about version 0.5.0; to install it, see the [README](../README.md#install). Everything here was compiled and run, and what comes after `$` is the command.
 
 ## The first program
 
@@ -36,7 +36,7 @@ On Windows, use `-o hello.exe`. With `--target windows-x64` or `--target linux-x
 
 ## Numbers have a size
 
-There is no `number`. There are `u8`, `u16`, `u32`, `u64` and `usize`, without a sign, `i8`, `i16`, `i32` and `i64`, with a sign, and `f64`. Nothing is converted by itself.
+There is no `number`. There are `u8`, `u16`, `u32`, `u64` and `usize`, without a sign, `i8`, `i16`, `i32` and `i64`, with a sign, and `f32` and `f64`. Nothing is converted by itself.
 
 `total.ty`:
 
@@ -156,7 +156,87 @@ $ types run account.ty
 
 There are still [four rare ways](https://github.com/Gabuito/types/issues/61) to escape this check.
 
-Texts, arrays and objects are collected by themselves when nothing uses them any more. Files, connections and blocks from `alloc` have a single owner (`own`): the compiler refuses to use them after they are closed, and closes what you only read or forgot. A file that you write needs `closeFile`, because the last write can fail. The [manual](https://github.com/Gabuito/types/blob/v0.4.1/compiler/guide.md#memory) shows how.
+Texts, arrays and objects are collected by themselves when nothing uses them any more. Files, connections and blocks from `alloc` have a single owner (`own`): the compiler refuses to use them after they are closed, and closes what you only read or forgot. A file that you write needs `closeFile`, because the last write can fail. The [manual](https://github.com/Gabuito/types/blob/v0.5.0/compiler/guide.md#memory) shows how.
+
+Without `ref`, an argument can still be read by every name that shares it. When nobody should change an object, write `readonly` before its type. It protects everything that the object reaches, and not only the first level, as in TypeScript. `=` shares an object, and `copy` duplicates it with all that it reaches, so the copy can change.
+
+`team.ty`:
+
+```ts
+interface Player {
+  readonly name: string;
+  points: u32;
+}
+
+interface Team {
+  readonly players: Player[];
+}
+
+function best(team: readonly Team): readonly Player {
+  let found = team.players[0];
+  for (const player of team.players) {
+    if (player.points > found.points) found = player;
+  }
+  return found;
+}
+
+export function main(): void uses io.out {
+  const team: Team = { players: [{ name: "Ana", points: 3 }, { name: "Rui", points: 5 }] };
+  const winner = best(team);
+  const next: Player = copy winner;
+  next.points += 1;
+  print(`${winner.name}: ${winner.points}, then ${next.points}`);
+}
+```
+
+```console
+$ types run team.ty
+Rui: 5, then 6
+```
+
+Changing `winner.points` does not compile. `readonly` does not stop a change by another name that is not `readonly`, such as `team`.
+
+## Many small values
+
+A `struct` is declared like an `interface`, but it is a value, like a number: it is stored inside the array or the object, with no allocation, and `=` copies it. Its fields are numbers, `boolean`, other structs and arrays of a fixed size, such as `[f32; 3]`.
+
+`bodies.ty`:
+
+```ts
+struct Body {
+  x: f64;
+  speed: f64;
+}
+
+function advance(ref bodies: Body[], time: f64): void {
+  for (let i: usize = 0; i < bodies.length; i++) {
+    bodies[i].x += bodies[i].speed * time;
+  }
+}
+
+export function main(): void uses io.out {
+  const bodies: Body[] = [{ x: 0, speed: 2 }, { x: 10, speed: -1 }];
+  const start = copy bodies;
+  advance(ref bodies, 3);
+  for (const [i, body] of bodies.entries()) {
+    print(`from ${start[i].x} to ${body.x}`);
+  }
+}
+```
+
+```console
+$ types run bodies.ty
+from 0 to 6
+from 10 to 7
+```
+
+Use an `interface` for the rest: a `struct` does not go in JSON, in the key of a `Map`, in a union or in `===`. It saves the allocations, but the program is not as fast as in C yet: the [notes of 0.5.0](versoes/0.5.0.md#limites-conhecidos) *(in Portuguese)* give the numbers.
+
+## Running another program
+
+`run`, of `std/process`, starts a program and waits for it: `try run("git", ["status"], { timeout: 5000 })`. **Always pass a `timeout`,** in milliseconds, that fits the program: when it ends, `run` ends the program and throws `ProcessFailed`, with the reason `timedOut`. If you leave it out, `run` can hold your program for a minute.
+
+The time limit is not isolation. A hostile program that runs as the same user can interfere with yours: run it as another user or in a container.
 
 ## A project with tests
 
@@ -275,7 +355,7 @@ types run
 curl -d '[{"name":"bread","price":700,"amount":2}]' http://127.0.0.1:8080/orders   # in another terminal
 ```
 
-The answer is `{"total":1400}`. The server of 0.4.1 answers one request at a time, in a single thread, and has no TLS.
+The answer is `{"total":1400}`. The server of 0.5.0 answers one request at a time, in a single thread, and has no TLS.
 
 ## What changes if you come from TypeScript
 
@@ -291,10 +371,11 @@ The answer is `{"total":1400}`. The server of 0.4.1 answers one request at a tim
 | `try { f(); } catch { }` | `try { try f(); } catch (e) { switch (e.kind) { ... } }` |
 | `console.log(x)` | `print(x)` |
 | `text.length` in units of UTF-16 | `text.length` in bytes of UTF-8: `"pão".length` is 4 |
+| `structuredClone(x)` | `copy x` |
 | `package.json` and npm | `types.json` and `std`. There are no packages yet |
 
 ## After this
 
-- The [manual](https://github.com/Gabuito/types/blob/v0.4.1/compiler/guide.md) goes through the whole language in a single text. `types guide` prints it, and `types guide std/http` shows one module of the library.
-- The [notes of 0.4.1](versoes/0.4.1.md#limites-conhecidos) *(in Portuguese)* say the limits of this version.
-- The exact rules are in [Types-0](types-0.md), [Types-1](types-1.md), [Types-2](types-2.md) and [Types-3](types-3.md), with [what 0.4.0 changes](types-4.md#14-version-040).
+- The [manual](https://github.com/Gabuito/types/blob/v0.5.0/compiler/guide.md) goes through the whole language in a single text. `types guide` prints it, and `types guide std/http` shows one module of the library.
+- The [notes of 0.5.0](versoes/0.5.0.md#limites-conhecidos) *(in Portuguese)* say the limits of this version.
+- The exact rules are in [Types-0](types-0.md), [Types-1](types-1.md), [Types-2](types-2.md) and [Types-3](types-3.md), with the parts of [Types-4](types-4.md) that it lists as being in the compiler.

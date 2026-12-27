@@ -1,0 +1,39 @@
+{
+  "commit": "07d9526c8c1976edf409b010b3ff3c7155e10359",
+  "tree": "c66859e59be49b02d1d4233f18ae35c41ec76cc0",
+  "date": "2026-12-27T20:11:19.338Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "2 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "57 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 514386: 0-errors-514386: FALHOU 514386-2046: falta /tmp/types-errors-JTJENR/case-1.ty:287:78: T0201 unknown_name: `undefined` does not exist in Types: use `null`\nobtido /tmp/types-errors-JTJENR/case-1.ty:209:64: T0201 unknown_name: `undefined` does not exist in Types: use `null`\n\nFALHOU 514386-3234: T0201 /tmp/types-errors-JTJENR/case-0.ty:3:51 `achecked` is not declared {\"at\":\"/tmp/types-errors-JTJENR/case-0.ty:3:51\",\"remove\":8,\"insert\":\"checked\",\"review\":true}: 3\n  [ que começa um tipo, seção 2, `[T; N]`: 1\n  o catch que desfaz, em uma função genérica, seção 8, undoing and letting the error go on: 2\n  o catch que não olha o erro, seção 8, undoing and letting the error go on: 1\n  o erro do valor em p = valor, seção 3, `ref` to a scalar or a `struct`: 1\n  p = ... em um ref de tipo que não se conhece, seção 3, `ref` to a scalar or a `struct`: 5\n  readonly antes de outro tipo, seção 7, `readonly` objects: 5"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

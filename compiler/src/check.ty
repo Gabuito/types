@@ -3348,11 +3348,7 @@ function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rej
     return TY_USIZE;
   }
   if (name === W_BITS_OF) {
-    const type: u64 = try checkExpression(
-      ref m,
-      ref argument,
-      untyped(m, argument, false) ? TY_F64 : 0,
-    );
+    const type: u64 = try checkExpression(ref m, ref argument, TY_F64);
     if (type === TY_F32) {
       return TY_U32;
     }

@@ -837,3 +837,12 @@ function f(): void { const a = §string(3) + "b"; }
 === T0201 atribuição a um parâmetro ref com um valor errado: primeiro, o erro do valor
 function f(ref list: u32[]): void { list = §push(1); }
 --- `push` is not declared
+=== ok bitsOf e Math dizem o tipo ao argumento
+function id<T>(x: T): T { return x; }
+export function main(): void uses io.out { print(`${bitsOf(id(1))} ${Math.sqrt(id(4))} ${Math.floor(id(1.5))}`); }
+=== T0302 bitsOf de null: o tipo esperado é f64
+export function main(): void uses io.out { print(`${bitsOf(§null)}`); }
+--- found `null`, expected `f64`
+=== T0302 Math.sqrt de null: o tipo esperado é f64
+export function main(): void uses io.out { print(`${Math.sqrt(§null)}`); }
+--- found `null`, expected `f64`

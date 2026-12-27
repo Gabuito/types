@@ -1594,11 +1594,7 @@ function checkMath(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reject
   } else if (name === W_ABS) {
     type = try checkExpression(ref m, ref a, wanted);
   } else {
-    const given: u64 = try checkExpression(
-      ref m,
-      ref a,
-      untyped(m, a, false) ? (wanted === TY_F32 ? wanted : TY_F64) : 0,
-    );
+    const given: u64 = try checkExpression(ref m, ref a, wanted === TY_F32 ? wanted : TY_F64);
     if (given === TY_F32) {
       type = given;
     } else {

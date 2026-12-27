@@ -25,9 +25,9 @@
 typedef uint64_t u64;
 
 enum { THREADS = 4, SLOTS = 64, DATA_SIZE = 0x20000, STACK = 1 << 20 };
-// heap.ts lê de layout.inc ENTRY_SIZE, PLAN_MANAGED, CONST_SIZE, TLS_FIELD, IAT e TLS_IMPORT.
+// heap.ts lê de layout.inc ENTRY_SIZE, MANAGED_CODE, PLAN_MANAGED, CONST_SIZE, TLS_FIELD, IAT e TLS_IMPORT.
 enum { D_TLS = CONST_SIZE + TLS_FIELD };
-enum { HEAP_START, NEW_OBJECT, NEW_ARRAY, ARRAY_GROW, HEAP_NEW = 14, TEXT_NEW = 19 };
+enum { HEAP_START, NEW_OBJECT, NEW_ARRAY, ARRAY_GROW, HEAP_NEW = 14, TEXT_NEW = MANAGED_CODE + 2 };
 enum { HP_COUNT = 144 / 8, HP_STRESS = 128 / 8, HP_CAREFUL = 120 / 8, HP_LIVE = 64 / 8 };
 
 static unsigned char *text, *entries;

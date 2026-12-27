@@ -1,12 +1,11 @@
-// Todos os erros de uma vez, em programas estragados ao acaso, contra um compilador que só acusa o
-// primeiro: o último assim de chain.txt.
-//   1. Os dois aceitam os mesmos programas, e o erro que o antigo acusa está sempre na lista, com o
-//      mesmo código e a mesma posição. A lista vem em ordem, sem repetição.
-//   2. Dois enganos em funções diferentes: cada erro que o antigo acusa com um só deles continua na
-//      lista com os dois. Não conta T0503 nem T0505, porque a função que tem erro pode lançar mais
-//      do que se sabe.
+// Todos os erros de uma vez, em programas estragados ao acaso, contra a última versão publicada.
+//   1. As duas dão a mesma resposta, com o mesmo texto inteiro. Só difere o que differences.ts lista, com a parte da
+//      norma que manda mudar. A lista vem em ordem, sem repetição.
+//   2. Dois enganos em funções diferentes: o primeiro erro que cada um dá sozinho continua na lista com os dois. Não
+//      conta T0503 nem T0505, porque a função que tem erro pode lançar mais do que se sabe.
 //   3. Cada correção ou sugestão, aplicada sozinha, elimina o seu erro. As de T0501 a T0601 e T0509 só
-//      podem fazer aparecer outro dos erros sobre o que uma função lança e usa.
+//      podem fazer aparecer outro dos erros sobre o que uma função lança e usa, ou T0420, de um arquivo que o erro lançado
+//      deixa aberto.
 //   4. `check --fix` aplica até não haver mais: ou o arquivo tem menos erros, nenhum deles novo na
 //      sintaxe, e só restam sugestões e correções que trariam outro erro, ou fica como estava, e a saída
 //      diz isso. O código e o resto do texto são os de `check` no que ficou.
@@ -14,9 +13,11 @@
 // Uso: node compiler/test/errors.ts [--seed N] [--count N] [--old ARQUIVO] [--keep PASTA]
 import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { FUNCTIONS, PLACED, covering, declaredWords, uncovered } from "./covered.ts";
+import { FUNCTIONS, PLACED, covering } from "./covered.ts";
+import { REFERENCE, compare, examples, plain, withoutRef } from "./differences.ts";
+import { rebuild, versions } from "./released.ts";
 import { applyFix, compiler, reportsOf, root, workFolder, type Report } from "./system.ts";
 
 const { values: options } = parseArgs({
@@ -28,10 +29,10 @@ const { values: options } = parseArgs({
     work: { type: "string" },
   },
 });
-const ONLY_FIRST = "36286af4420cc6768ad375ef03c60924e301deab"; // os seguintes da corrente já acusam todos
-const chained = spawnSync("bash", [join(root, "compiler/chain.sh")], { encoding: "utf8" }).stdout.trim();
-const old = resolve(options.old ?? join(dirname(chained), ONLY_FIRST));
 const folder = workFolder("errors");
+const published = join(folder, "published");
+if (!options.old) mkdirSync(published, { recursive: true });
+const old = options.old ? resolve(options.old) : rebuild(REFERENCE, published).before;
 if (options.keep) mkdirSync(options.keep, { recursive: true });
 
 let state = Number(options.seed);
@@ -43,59 +44,47 @@ const below = (n: number) => {
   return ((t ^ (t >>> 14)) >>> 0) % n;
 };
 
-// As palavras reservadas são as primeiras de WORDS, antes dos nomes predefinidos.
-const RESERVED = new Set(readFileSync(join(root, "compiler/src/defs.ty"), "utf8").match(/WORDS: string =\s*"(.*? default) /)![1]!.split(" "));
-
-// O que ele ainda não tinha.
-const isNew = (text: string) => /\.entries\(\)|from "std\/fs"/.test(text);
 const titles = new Map<string, string>();
 const cases = (name: string, only = /^/) => readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== /m).slice(1).filter((text) => only.test(text)).map((whole) => {
   const text = whole.slice(whole.indexOf("\n") + 1);
   const title = Buffer.from(whole.slice(0, whole.indexOf("\n")), "latin1").toString().trim();
   const clean = text.replace(/^--- [^]*/m, "").replace("\xc2\xa7", "").replace("#nomain\n", "");
-  const full = clean.includes("function main") ? clean : `${clean}export function main(): void { }\n`;
+  const full = plain(clean.includes("function main") ? clean : `${clean}export function main(): void { }\n`);
   titles.set(full, title);
   return full;
 });
-const refusals = ["rejected.txt", "rejected-1.txt", "rejected-2.txt"];
-const written = [...readdirSync(join(root, "tests/programs")).map((name) => readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1")), ...["programs-1.txt", "programs-2.txt"].flatMap((name) => cases(name)), ...refusals.flatMap((name) => cases(name, /^ok /))];
-// Programas certos que o antigo recusa, por defeitos já consertados ou por um limite dele, não têm com que comparar.
-// Outro que apareça é uma falha.
-const refused = [
-  "a biblioteca usa o Math predefinido, mesmo que o programa declare uma constante com esse nome",
-  "a biblioteca usa o Math predefinido, mesmo que o programa declare uma função com esse nome",
-  "a biblioteca usa o Math predefinido, mesmo que o programa declare uma interface com esse nome",
-  "o parâmetro de tipo de uma função não vale na chamada dela nem em outra função",
-  "ok 61 erros e nomes de erros e funções predefinidos em campos",
-  "ok os tipos que a chamada genérica diz",
-  "own: ?. depois de soltar a primeira variável da função",
+const known = versions[REFERENCE]!.cases;
+const refusals = known.filter((name) => name.startsWith("rejected"));
+const written = [
+  ...readdirSync(join(root, "tests/programs")).map((name) => plain(readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1"))),
+  ...known.filter((name) => name.startsWith("programs")).flatMap((name) => cases(name)),
+  ...refusals.flatMap((name) => cases(name, /^ok /)),
 ];
-// E estes, que o antigo aceita, são recusados desde a 0.2.1 e desde a 0.3.0.
-const changed = [
-  "T0317 caso sem parâmetros de uma união genérica, que nada mais no programa determina",
-  "T0317 o T de outra função, com outro limite, no corpo de uma genérica",
+// Os programas certos que a versão publicada recusa, porque só agora são aceitos. Outro que apareça é uma falha.
+const refused = [
+  "ok ref antes do nome de escalar",
+  "ok ref e leitura",
 ];
 const missing = new Set<string>();
 const sources = written.filter((text) => {
-  if (isNew(text)) return false;
   writeFileSync(join(folder, "source.ty"), text, "latin1");
   if (spawnSync(old, ["check", join(folder, "source.ty")]).status === 0) return true;
   missing.add(titles.get(text) ?? text);
   return false;
 });
-if ([...missing].sort().join("\n") !== refused.toSorted().join("\n")) throw new Error(`o antigo recusa ${[...missing].join(", ")}`);
+if ([...missing].sort().join("\n") !== refused.toSorted().join("\n")) throw new Error(`a versão publicada recusa ${[...missing].join(", ")}`);
 // E programas sorteados, que têm mais de cada coisa.
 const drawn = join(folder, "drawn");
 for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
   const made = spawnSync(process.execPath, [join(import.meta.dirname, `${name}.ts`), "--seed", String(Number(options.seed) * 10_000), "--count", "60", "--keep", join(drawn, name)]);
   if (made.status !== 0) throw new Error(`${name}.ts falhou: ${made.stdout}`);
-  // Os que usam o que Types-3 acrescentou não têm com que comparar.
+  // Os que usam o que a versão publicada não tem não servem de par.
   const files = readdirSync(join(drawn, name)).filter((file) => file.endsWith(".ty")).map((file) => join(drawn, name, file));
   sources.push(...files.filter((file) => spawnSync(old, ["check", file]).status === 0).map((file) => readFileSync(file, "latin1")));
 }
 // Os enganos em pares partem de um programa sem nenhum.
 const accepted = sources.length;
-for (const name of refusals) sources.push(...cases(name, /^(?!ok )/).filter((text) => !changed.includes(titles.get(text)!) && !isNew(text)));
+for (const name of refusals) sources.push(...cases(name, /^(?!ok )/));
 
 type Piece = { text: string; at: number };
 const pieces = (text: string): Piece[] => [...text.matchAll(/"(?:\\.|[^"\\\n])*"|[A-Za-z_]\w*|\d[\w.]*|=>|===|!==|&&|\|\||\?\?|[^\s\w]/g)].map((m) => ({ text: m[0], at: m.index }));
@@ -174,7 +163,8 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, pares: 0, "não suportados": 0, "quedas do antigo": 0, "nomes trocados": 0, "palavras que agora são nomes": 0, "escondidos por outro erro": 0, "f<T>(x) com um f que não existe": 0, "own ou ref antes de outro nome": 0, "var, um nome antes": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "--fix sem efeito": 0, "correções que --fix não aceita": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "escondidos por outro erro": 0 };
+const differences = new Map<string, number>();
 function fail(title: string, text: string, message: string) {
   failures++;
   if (failures <= 40) console.log(`FALHOU ${title}: ${message.slice(0, 700)}`);
@@ -200,6 +190,8 @@ const json = (file: string) => new Promise<Report[] | string>((done) => {
   });
 });
 const flow = /^T0(50[1-5]|601)$/;
+// O T0420 de um arquivo que o erro lançado ali deixa aberto: vem depois da chamada, na mesma função.
+const leavesOpen = (text: Buffer, call: number, at: number) => at > call && !/^(?:export )?(?:function|class|interface|test)\b/m.test(text.subarray(call, at).toString("latin1"));
 async function mends(file: string, title: string, whole: string): Promise<void> {
   const text = Buffer.from(whole, "latin1");
   writeFileSync(file, text);
@@ -224,7 +216,7 @@ async function mends(file: string, title: string, whole: string): Promise<void> 
       for (const one of after) {
         const left = (before.get(one.code) ?? 0) - 1;
         before.set(one.code, left);
-        if (left < 0 && !flow.test(one.code)) return fail(title, whole, `a correção traz ${one.code} ${one.at} ${one.message}: ${what}`);
+        if (left < 0 && !flow.test(one.code) && !(report.code === "T0501" && one.code === "T0420" && leavesOpen(fixed, moved, offset(fixed, one.at)))) return fail(title, whole, `a correção traz ${one.code} ${one.at} ${one.message}: ${what}`);
       }
     }
   }
@@ -273,7 +265,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   const file = join(folder, `case-${worker}.ty`);
   const title = `${options.seed}-${number}`;
   writeFileSync(file, plan.whole, "latin1");
-  let found = await check(compiler, file);
+  const found = await check(compiler, file);
   if (![0, 1, 3].includes(found.status as number)) return fail(title, plan.whole, `${found.status} ${found.text}`);
   if (/:0:0:/.test(found.text)) return fail(title, plan.whole, `um erro sem posição: ${found.text}`);
   if (/ on line 0\b/.test(found.text)) return fail(title, plan.whole, `fala da linha 0: ${found.text}`);
@@ -283,189 +275,67 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     await mends(file, title, plan.whole);
     await fixAll(file, title, plan.whole);
   }
-  // Desde a 0.3.1, o nome de uma função predefinida, e raw, own, ref, throws e uses fora do seu lugar, podem ser do
-  // programa. Onde são, um nome comum toma o lugar deles, e os dois compiladores leem o mesmo texto. O programa sem a
-  // troca só pode ser aceito se o antigo aceita o trocado.
-  for (let round = 0; ; round++) {
-    const words = new Map(declaredWords(plan.whole).map((one) => [one, false]));
-    for (const text of plan.alone) {
-      writeFileSync(file, text, "latin1");
-      const first = await check(old, file);
-      const named = / T0202 \w+: `(\w+)` is predefined/.exec(first.text)?.[1];
-      // Uma função `Math` do programa faz o antigo acusar a própria biblioteca, em uma linha que o arquivo não tem.
-      if (first.errors.length > 0 && place(first.errors[0]!)[0] > text.split("\n").length && /\bfunction Math\b/.test(text)) words.set("Math", true);
-      if (named !== undefined && FUNCTIONS.includes(named)) words.set(named, true);
-      for (const one of declaredWords(text)) words.set(one, words.get(one) ?? false);
-    }
-    // De um par, fica o programa com os dois enganos: um deles pode ter posto ou tirado a declaração do nome.
-    const [word, whole] = [...words].map(([one, isDeclared]) => [one, uncovered(plan.whole, one, isDeclared)]).find(([, text]) => text !== plan.whole) ?? [];
-    if (word === undefined || whole === undefined) {
-      if (words.size > 0) plan = { ...plan, alone: [plan.whole] };
-      break;
-    }
-    if (round > 20) return fail(title, plan.whole, `${word} continua no programa: ${plan.whole}`);
-    plan = { ...plan, whole, alone: [whole] };
-    writeFileSync(file, whole, "latin1");
-    const again = await check(compiler, file);
-    if (found.status === 0 && again.status !== 0) return fail(title, whole, `aceito só com ${word}: ${again.text}`);
-    found = again;
-    totals["nomes trocados"]++;
+  // O `ref` que só agora é aceito sai dos dois textos, e o resto tem de receber a mesma resposta.
+  let text = plan.whole;
+  writeFileSync(file, text, "latin1"); // --fix mudou o arquivo
+  let first = await check(old, file);
+  for (let less = withoutRef(first.text, text); less !== null; less = withoutRef(first.text, text)) {
+    text = less;
+    writeFileSync(file, text, "latin1");
+    first = await check(old, file);
   }
+  const now = text === plan.whole ? found : await check(compiler, file);
+  if (first.status === 3 || now.status === 3) totals["não suportados"]++;
+  const { failures: left, used } = compare(first.text, now.text);
+  for (const one of used) differences.set(one, (differences.get(one) ?? 0) + 1);
+  if (left.length > 0 || first.status !== now.status) return fail(title, text, `de ${first.status} para ${now.status}\n${left.join("\n")}`);
+  if (used.length > 0) totals["com uma diferença da lista"]++;
+  else if (first.status === 0) totals.aceitos++;
+  else totals.iguais++;
+  if (found.errors.length > 1) totals["com mais de um erro"]++;
+  for (const error of found.errors) codes.set(error.slice(-5), (codes.get(error.slice(-5)) ?? 0) + 1);
+  if (plan.alone.length === 1) return;
   for (const text of plan.alone) {
     writeFileSync(file, text, "latin1");
-    const first = await check(old, file);
-    // `var` é acusado nele mesmo; o antigo acusava o que vem depois. O resto da comparação usa o lugar novo.
-    if (/T0102 \w+: found `[^`]+`, expected an assignment/.test(first.text)) {
-      const [line, column] = place(first.errors[0]!);
-      const before = /\bvar\s+$/.exec(text.split("\n")[line - 1]!.slice(0, column - 1));
-      const reserved = RESERVED.has(first.text.match(/found `([^`]+)`/)![1]!); // aí `var` é só um nome antes dela, como antes
-      if (before && !reserved && /found `(?:[A-Za-z_$]|\{)/.test(first.text)) { // antes de outra coisa, os dois acusam o mesmo lugar
-        first.errors[0] = `${line}:${before.index + 1} T0102`;
-        totals["var, um nome antes"]++;
-      }
-    }
-    if (first.status === 3 || found.status === 3) {
-      totals["não suportados"]++;
-      continue;
-    }
-    if (first.status === 101 && found.status === 1) { // o antigo quebra em `Math.abs()` e em `compare()`
-      totals["quedas do antigo"]++;
-      continue;
-    }
-    if (first.text.includes(" `` was freed on line 0\n")) { // o antigo confunde, em `?.`, o que ainda não tem nome com a primeira variável
-      totals["quedas do antigo"]++;
-      continue;
-    }
-    // Types-3 aceita uma vírgula no fim, export antes de outras declarações.
-    if (/T0102 syntax_error: found (`(\)|>|>>)`, expected (another argument|another parameter|an expression|a type|a name|the name of a type parameter)|`(const|{|class|interface|\w+)`, expected `function`)/.test(first.text) || /,\s*>\s*\(/.test(text)) continue;
-    // Também aceita um vetor em uma constante global, e lê o que há nele.
-    if (/T0102 syntax_error: found `\[`, expected an expression/.test(first.text) && /\bconst \w+: [^=;]*= $/.test(text.split("\n")[place(first.errors[0]!)[0] - 1]!.slice(0, place(first.errors[0]!)[1] - 1))) continue;
-    // Tudo o que vem depois de um texto que não termina faz parte dele.
-    const taken = found.errors[[...found.text.matchAll(/: (T\d{4}) [^\n]*/g)].findIndex((m) => /this (template|comment) does not end/.test(m[0]))];
-    if (taken && (plan.alone.length > 1 || / T0201 /.test(first.text))) continue;
-    if (taken && first.errors.length > 0 && !ordered([first.errors[0]!, taken])) continue;
-    // O que o antigo acusa em uma dessas cinco palavras, que o programa não declara, pode agora ser outro erro, mas nunca nenhum.
-    if (/ T0102 /.test(first.text) && !found.errors.includes(first.errors[0]!)) {
-      const [line, column] = place(first.errors[0]!);
-      const rows = text.split("\n");
-      const earlier = [...rows.slice(0, line - 1), rows[line - 1]!.slice(0, column - 1)].join("\n").replace(/\/\/.*|\/\*[^]*?\*\//g, " ");
-      if (/^(?:(?:export )?(?:type|interface|class) )?(?:raw|own|ref|throws|uses)\b/.test(rows[line - 1]!.slice(column - 1)) || /\b(?:raw|own|ref|throws|uses)\s*$|\bref\s*\([^;]*$/.test(earlier)) {
-        if (found.status !== 1) return fail(title, plan.whole, `antes ${first.text}\nagora ${found.status} ${found.text}`);
-        totals["palavras que agora são nomes"]++;
-        continue;
-      }
-    }
-    // Em código `raw`, essas palavras também podem ser o nome de um lugar. A resposta tem de ser a que o antigo dá com
-    // um nome comum, do mesmo tamanho, ali.
-    if (/ T0701 /.test(first.text) && !found.errors.includes(first.errors[0]!)) {
-      const [line, column] = place(first.errors[0]!);
-      const rows = text.split("\n");
-      const word = /^(?:raw|own|ref|throws|uses)\b/.exec(rows[line - 1]!.slice(column - 1))?.[0];
-      if (word !== undefined) {
-        const now = await check(compiler, file);
-        rows[line - 1] = rows[line - 1]!.slice(0, column - 1) + "common".slice(0, word.length) + rows[line - 1]!.slice(column - 1 + word.length);
-        writeFileSync(file, rows.join("\n"), "latin1");
-        const common = await check(old, file);
-        if (common.status !== now.status || (common.status === 1 && !now.errors.includes(common.errors[0]!))) return fail(title, text, `com um nome comum, antes ${common.text}\nagora ${now.status} ${now.text}`);
-        totals["palavras que agora são nomes"]++;
-        continue;
-      }
-    }
-    // Uma união de textos sem nome é acusada ao ser lida, antes de se saber que o campo precisava de `readonly`.
-    if (/ T0314 \w+: `\w+` has a text as its type/.test(first.text) && found.text.includes(`:${place(first.errors[0]!)[0]}:`) && /T0102 syntax_error: a union of texts needs a name/.test(found.text)) {
+    const first = await check(compiler, file);
+    totals.pares++;
+    // Um texto que só um dos enganos deixa aberto pode terminar no outro, e um nome que nada
+    // declara é acusado uma vez.
+    if (/ does not end/.test(first.text)) continue;
+    // O que uma função lança e usa só se sabe do seu corpo, se ela não o declara.
+    // O mesmo vale para um valor que é função, que pode ser qualquer uma delas.
+    const callee = /T0[56]\d\d \w+: `(\w+)` /.exec(first.text)?.[1];
+    if (callee && (plan.names.includes(callee) || new RegExp(`\\b${callee}: [^;{}]*=>`).test(text) || /T0201/.test(found.text) && new RegExp(`\\(${callee}\\) =>`).test(text))) continue;
+    const unknown = /T0201 unknown_name: (`\w+` is not declared)/.exec(first.text);
+    if (unknown && found.text.includes(unknown[1]!)) continue;
+    // Uma chave a mais deixa o resto da função fora dela, e ali pode estar a declaração de qualquer nome.
+    if (unknown && /T0102 syntax_error: found `[^`]+`, expected `import`, a function, /.test(found.text)) {
       totals["escondidos por outro erro"]++;
       continue;
     }
-    // Uma chave a mais esconde do antigo as declarações que vêm depois dela, e ele acusa o uso de uma
-    // delas. É consequência do outro erro, que está na lista.
-    const hidden = / T0201 \w+: `(\w+)` is not declared/.exec(first.text);
-    if (hidden && found.errors.some((one) => one.endsWith("T0102")) && new RegExp(`\\b(function|interface|class|type|const) ${hidden[1]}\\b`).test(text)) {
+    // Uma instrução com esse nome não é mais lida até o fim.
+    const [line, column] = place(first.errors[0] ?? "0:0 ");
+    const written = text.split("\n")[line - 1] ?? "";
+    const instruction = `${/[^;{}]*$/.exec(written.slice(0, column - 1))![0]}${/^[^;{}]*/.exec(written.slice(column - 1))![0]}`;
+    if ([...found.text.matchAll(/T0201 unknown_name: `(\w+)` is not declared/g)].some((m) => new RegExp(`\\b${m[1]}\\b`).test(instruction))) continue;
+    // Também se a chave a mais, antes, esconde a declaração do nome.
+    const wrong = found.errors.find((one) => one.endsWith("T0102"));
+    const later = wrong ? text.split("\n").slice(place(wrong)[0]).join("\n") : "";
+    const uses = (name: string | undefined) => name !== undefined && new RegExp(`\\b${name}\\b`).test(instruction);
+    // Ou se o outro erro de sintaxe está na primeira linha da declaração de um nome que a instrução
+    // usa: nada que dependa dela é acusado (seção 12). `{ function a` também parece declarar `a`.
+    const broken = found.errors.filter((one) => one.endsWith("T0102")).some((one) => {
+      const heading = plan.whole.split("\n")[place(one)[0] - 1] ?? "";
+      return [...heading.matchAll(/(?:^(?:export )?const|\b(?:function|interface|class|type)) (\w+)/g)].some((m) => uses(m[1]));
+    });
+    // Ou se um `const` do arquivo vem logo depois do erro, sem outra declaração no meio: no começo da linha
+    // ele também pode ser de dentro da função, que com o engano não terminou, então é pulado com ela.
+    const skipped = [...later.split(/^(?=(?:export|function|class|interface|raw|type|import)\b)/m)[0]!.matchAll(/^const (\w+)/gm)].some((m) => uses(m[1]));
+    if (broken || skipped || /T0102 syntax_error: found `\{`/.test(found.text) && [...later.matchAll(/^(?:const|function|interface|class|type) (\w+)/gm)].some((m) => uses(m[1]))) {
       totals["escondidos por outro erro"]++;
       continue;
     }
-    // Um engano logo depois do nome de um tipo tira dele os parâmetros, e o antigo acusava antes um uso
-    // com eles. Nada que dependa dessa declaração é acusado (seção 12), só o engano.
-    const bare = / T0305 \w+: `(\w+)` takes no types/.exec(first.text)?.[1];
-    const name = bare && new RegExp(`^(?:export )?(?:interface|type) ${bare}(?=\\W)\\s*`, "m").exec(text);
-    if (name) {
-      const line = text.slice(0, name.index).split("\n").length;
-      if (found.errors.includes(`${line}:${Buffer.byteLength(name[0], "latin1") + 1} T0102`)) {
-        totals["escondidos por outro erro"]++;
-        continue;
-      }
-    }
-    // Um nome predefinido usado como variável é acusado uma vez, e `x++` em um `for` é lido antes da condição.
-    const used = / T0302 \w+: `(\w+)` is not a variable$/m.exec(first.text)?.[1];
-    if (used && !found.errors.includes(first.errors[0]!) && new RegExp(`:${place(first.errors[0]!)[0]}:\\d+: T0201 \\w+: \`${used}\` is not declared$`, "m").test(found.text)) {
-      totals["escondidos por outro erro"]++;
-      continue;
-    }
-    // `Set<u32>` no limite de um tipo que, por outro erro, não é usado: a mesma mensagem fica em outro uso do nome.
-    const same = / (T0305 \w+: `\w+` takes no types)$/m.exec(first.text)?.[1];
-    if (same && !found.errors.includes(first.errors[0]!) && found.errors.length > 1 && found.text.includes(same)) {
-      totals["escondidos por outro erro"]++;
-      continue;
-    }
-    if (plan.alone.length === 1) {
-      if (first.status !== found.status) return fail(title, plan.whole, `antes ${first.status} ${first.text}\nagora ${found.status} ${found.text}`);
-      if (first.status === 0) totals.aceitos++;
-      else totals.iguais++;
-      if (found.errors.length > 1) totals["com mais de um erro"]++;
-      for (const error of found.errors) codes.set(error.slice(-5), (codes.get(error.slice(-5)) ?? 0) + 1);
-    } else {
-      totals.pares++;
-      // Um texto que só um dos enganos deixa aberto pode terminar no outro, e um nome que nada
-      // declara é acusado uma vez.
-      if (/ does not end/.test(first.text)) continue;
-      // O que uma função lança e usa só se sabe do seu corpo, se ela não o declara.
-      // O mesmo vale para um valor que é função, que pode ser qualquer uma delas.
-      const callee = /T0[56]\d\d \w+: `(\w+)` /.exec(first.text)?.[1];
-      if (callee && (plan.names.includes(callee) || new RegExp(`\\b${callee}: [^;{}]*=>`).test(text) || /T0201/.test(found.text) && new RegExp(`\\(${callee}\\) =>`).test(text))) continue;
-      const unknown = /T0201 unknown_name: (`\w+` is not declared)/.exec(first.text);
-      if (unknown && found.text.includes(unknown[1]!)) continue;
-      // Uma instrução com esse nome não é mais lida até o fim.
-      const [line, column] = place(first.errors[0] ?? "0:0 ");
-      const written = text.split("\n")[line - 1] ?? "";
-      const instruction = `${/[^;{}]*$/.exec(written.slice(0, column - 1))![0]}${/^[^;{}]*/.exec(written.slice(column - 1))![0]}`;
-      if ([...found.text.matchAll(/T0201 unknown_name: `(\w+)` is not declared/g)].some((m) => new RegExp(`\\b${m[1]}\\b`).test(instruction))) continue;
-      // Também se a chave a mais, antes, esconde a declaração do nome.
-      const wrong = found.errors.find((one) => one.endsWith("T0102"));
-      const later = wrong ? text.split("\n").slice(place(wrong)[0]).join("\n") : "";
-      const uses = (name: string | undefined) => name !== undefined && new RegExp(`\\b${name}\\b`).test(instruction);
-      // Ou se o outro erro de sintaxe está na primeira linha da declaração de um nome que a instrução
-      // usa: nada que dependa dela é acusado (seção 12). `{ function a` também parece declarar `a`.
-      const broken = found.errors.filter((one) => one.endsWith("T0102")).some((one) => {
-        const heading = plan.whole.split("\n")[place(one)[0] - 1] ?? "";
-        return [...heading.matchAll(/(?:^(?:export )?const|\b(?:function|interface|class|type)) (\w+)/g)].some((m) => uses(m[1]));
-      });
-      // Ou se um `const` do arquivo vem logo depois do erro, sem outra declaração no meio: no começo da linha
-      // ele também pode ser de dentro da função, que com o engano não terminou, então é pulado com ela.
-      const skipped = [...later.split(/^(?=(?:export|function|class|interface|raw|type|import)\b)/m)[0]!.matchAll(/^const (\w+)/gm)].some((m) => uses(m[1]));
-      if (broken || skipped || /T0102 syntax_error: found `\{`/.test(found.text) && [...later.matchAll(/^(?:const|function|interface|class|type) (\w+)/gm)].some((m) => uses(m[1]))) {
-        // Sem o outro engano, o erro tem de aparecer.
-        writeFileSync(file, text, "latin1");
-        const alone = await check(compiler, file);
-        if (!alone.errors.includes(first.errors[0]!)) return fail(title, text, `falta, mesmo sem o outro engano, ${first.text}obtido ${alone.text}`);
-        totals["escondidos por outro erro"]++;
-        continue;
-      }
-      if (/T0503|T0505/.test(first.errors[0] ?? "")) continue;
-    }
-    // Seção 16: logo depois de `own` ou `ref`, um nome que não serve era T0102, e é T0302, ou T0201
-    // se não existe, no mesmo lugar.
-    if (/T0102 \w+: found `[A-Za-z_$][\w$]*`, expected a type of number or `boolean`/.test(first.text)) {
-      const at = first.errors[0]!.slice(0, -5);
-      const before = Buffer.from(text, "latin1").subarray(0, offset(Buffer.from(text, "latin1"), at.trim())).toString("latin1");
-      if (/\b(own|ref)\s+$/.test(before) && ["T0201", "T0302"].some((code) => found.errors.includes(at + code))) {
-        totals["own ou ref antes de outro nome"]++;
-        continue;
-      }
-    }
-    // f<T>(x) com um f que não existe era T0302, e é T0201, no mesmo lugar.
-    if (/T0302 \w+: `[\w$]+` is not a generic function, so it takes no types\s*$/.test(first.text) && found.errors.includes(`${first.errors[0]!.slice(0, -5)}T0201`)) {
-      totals["f<T>(x) com um f que não existe"]++;
-      continue;
-    }
+    if (/T0503|T0505/.test(first.errors[0] ?? "")) continue;
     if (first.errors.length > 0 && !found.errors.includes(first.errors[0]!)) return fail(title, plan.whole, `falta ${first.text}obtido ${found.text}`);
   }
 }
@@ -487,12 +357,20 @@ const plans = Array.from({ length: Number(options.count) }, (_, number) => {
     const quotes = (text: string) => text.split("`").length;
     // E uma chave a mais ou a menos dentro de um texto o deixa aberto.
     const held = (text: string) => text.split("\n").filter((line) => line.includes("`")).join("").replace(/[^{}]/g, "");
-    if (a !== base && b !== base && quotes(a) === quotes(base) && quotes(b) === quotes(base) && held(a) === held(base) && held(b) === held(base) && !(sameLine && gap !== 0) && a.split("\n").length === base.split("\n").length) return { base, whole: both, alone: [a, b], names: [...base.matchAll(/function\s+(\w+)/g)].map((m) => m[1]!) };
+    // Na mesma linha, uma chave a mais ou a menos junta as duas funções, porque só o começo de uma linha as separa.
+    const joined = sameLine && [a, b].some((text) => ["{", "}"].some((one) => text.split(one).length !== base.split(one).length));
+    if (!joined && a !== base && b !== base && quotes(a) === quotes(base) && quotes(b) === quotes(base) && held(a) === held(base) && held(b) === held(base) && !(sameLine && gap !== 0) && a.split("\n").length === base.split("\n").length) return { base, whole: both, alone: [a, b], names: [...base.matchAll(/function\s+(\w+)/g)].map((m) => m[1]!) };
   }
   let whole = number % 4 === 1 ? covering(base, [...FUNCTIONS, ...PLACED], below) : base;
   for (let n = 1 + (below(3) ? 0 : below(3)); n > 0; n--) whole = spoil(whole, 0, whole.length);
   return { base, whole, alone: [whole], names: [] };
 });
+// Um programa para cada diferença da lista, que os sorteios nem sempre mostram. Cada um precisa contar na sua linha.
+for (const [name, whole] of examples) {
+  const before = differences.get(name) ?? 0;
+  await test(-1, 0, { base: whole, whole, alone: [whole], names: [] });
+  if (differences.get(name) !== before + 1) fail(`caso fixo: ${name}`, whole, "não contou como essa diferença");
+}
 let next = 0;
 await Promise.all([0, 1, 2, 3].map(async (worker) => {
   while (next < plans.length) {
@@ -515,5 +393,6 @@ for (const count of [1, 99, 100, 101, 250]) {
     || objects.length !== lines.length || (count > 100 && objects.at(-1).more !== count - 100)) fail(`limite ${count}`, "", `${lines.length} linhas, ${lines.at(-1)}`);
 }
 rmSync(folder, { recursive: true });
-console.log(`${options.count} programas, ${failures} falhas (${refused.length} programas certos que o antigo recusa ficaram de fora): ${JSON.stringify(totals)}, ${JSON.stringify(Object.fromEntries([...codes].sort()))}, correções: ${JSON.stringify(Object.fromEntries([...fixes].sort()))}`);
+for (const [name, count] of [...differences].sort()) console.log(`  ${name}: ${count}`);
+console.log(`${options.count} programas, ${failures} falhas em relação à ${REFERENCE}: ${JSON.stringify(totals)}, ${JSON.stringify(Object.fromEntries([...codes].sort()))}, correções: ${JSON.stringify(Object.fromEntries([...fixes].sort()))}`);
 process.exit(failures ? 1 : 0);

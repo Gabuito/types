@@ -26,6 +26,7 @@ import {
   KW_READONLY,
   KW_REF,
   KW_RETURN,
+  KW_STRING,
   KW_SWITCH,
   KW_THROW,
   KW_THROWS,
@@ -92,7 +93,7 @@ import {
 } from "./main.ty";
 import { LIMIT_STYLE, Limit, Rejected } from "./memory.ty";
 import { isModuleWord, lineOf, wordAt } from "./modules.ty";
-import { parseModules, precedence, startsLambda } from "./parser.ty";
+import { parseModules, precedence, startsCopy, startsLambda } from "./parser.ty";
 import { keepRejection } from "./recover.ty";
 import { Compiler, blankCompiler } from "./shapes.ty";
 import { MISSING, onWindows, pieceOf, realFolder } from "./system.ty";
@@ -588,6 +589,13 @@ function typePiece(ref f: Styling): Doc throws Rejected {
     parts.push(try takeAs(ref f, P_RPAREN));
   } else if (kindHere(f) === P_LBRACE) {
     parts.push(try membersPiece(ref f, false));
+  } else if (kindHere(f) === P_LBRACKET) { // [T; N]
+    parts.push(take(ref f));
+    parts.push(try typePiece(ref f));
+    parts.push(try takeAs(ref f, P_SEMICOLON));
+    parts.push(breakPiece(D_SPACE));
+    parts.push(take(ref f));
+    parts.push(try takeAs(ref f, P_RBRACKET));
   } else {
     if (
       kindHere(f) !== K_NAME
@@ -858,7 +866,7 @@ function readBinary(ref f: Styling, lowest: u64): Value throws Rejected {
 
 function readUnary(ref f: Styling): Value throws Rejected {
   const kind = kindHere(f);
-  if (kind === KW_TRY) {
+  if (kind === KW_TRY || startsCopy(f.m, f.m.token)) {
     const word = take(ref f);
     const call = try readPostfix(ref f);
     return valueOf(listPiece([word, breakPiece(D_SPACE), call.piece]), call.shape);
@@ -1060,6 +1068,7 @@ function readPrimary(ref f: Styling): Value throws Rejected {
     && kind !== KW_TRUE
     && kind !== KW_FALSE
     && kind !== KW_NULL
+    && kind !== KW_STRING
     && !isScalar(kind)
   ) {
     throw new Rejected();
@@ -2063,7 +2072,10 @@ function styled(
       }
       break;
     }
-    text = next ?? "";
+    if (next === null) {
+      break;
+    }
+    text = next;
   }
   reportLimit(LIMIT_STYLE); // should not happen: a file is never damaged in silence
   throw new Limit();

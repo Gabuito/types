@@ -1,3 +1,4 @@
+import { isFloat } from "./compound.ty";
 import { rootOf } from "./copies.ty";
 import {
   E_BINARY,
@@ -65,7 +66,7 @@ function isPlainTo(n: Node, depth: u64): boolean {
   if (kind === E_BINARY) {
     return n.flag === 0
       && n.op < OP_EQ
-      && (n.type !== TY_F64 || n.op !== OP_MOD)
+      && (!isFloat(n.type) || n.op !== OP_MOD)
       && isPlainTo(n.first!, rest)
       && isPlainTo(n.second!, rest);
   }

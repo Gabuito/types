@@ -233,3 +233,765 @@ export function main(): void uses io.out {
 }
 --- 0
 7
+=== [T; N]: dentro de struct, de objetos e de vetores, com índices calculados
+const N: usize = 3;
+struct Point { x: f64; y: f64; }
+struct T { id: u8; pos: [f64; N]; grid: [[u16; 5]; 2]; pts: [Point; 2]; on: boolean; }
+interface Box { name: string; m: [u32; 4]; t: T; }
+function make(k: u8): T {
+  return { id: k, pos: [1, 2, 3], grid: [[1, 2, 3, 4, 5], [6, 7, 8, 9, 10]], pts: [{ x: 1, y: 2 }, { x: 3, y: 4 }], on: true };
+}
+function sum(a: [f64; 3]): f64 { let s: f64 = 0; for (const x of a) { s += x; } return s; }
+function idx(i: usize): usize uses io.out { print(`i${i}`); return i; }
+export function main(): void uses io.out {
+  let t = make(7);
+  for (let i: usize = 0; i < 2; i++) {
+    for (let j: usize = 0; j < 5; j++) { t.grid[i][j] += u16(i * 10 + j); }
+    t.pts[i].x *= 2;
+    t.pts[i] = { x: t.pts[i].y, y: t.pts[i].x };
+  }
+  t.pos[2] = 9;
+  print(`${t.grid[1][4]} ${t.grid[0][0]} ${t.pts[1].x} ${t.pts[1].y} ${sum(t.pos)} ${t.pos.length}`);
+  const rows: [u32; 4][] = [[1, 2, 3, 4], new Array<u32>(4).fill(7)];
+  rows[idx(0)][idx(1)] = 50;
+  rows[1][idx(3)] += rows[0][idx(1)];
+  for (const row of rows) { let s: string = ""; for (const x of row) { s += `${x},`; } print(s); }
+  const box: Box = { name: "b", m: [9, 8, 7, 6], t };
+  box.t.grid[1][2] = 77;
+  box.m[idx(2)] = 5;
+  print(`${box.t.grid[1][2]} ${t.grid[1][2]} ${box.m[2]} ${make(1).grid[idx(1)][idx(1)]}`);
+  let big: [Point; 100] = new Array<Point>(100).fill({ x: 1.5, y: 2.5 });
+  big[99].x = 3;
+  let total: f64 = 0;
+  for (const p of big) { total += p.x + p.y; }
+  let bytes: [u8; 37] = new Array<u8>(37).fill(3);
+  let q: u32 = 0;
+  for (const b of bytes) { q += u32(b); }
+  print(`${total} ${q}`);
+  let k: usize = 4;
+  if (rows.length > 1) { k = rows.length + 2; }
+  print(rows[0]§[k]);
+}
+--- D0001
+24 1 4 6 12 3
+i0
+i1
+i3
+i1
+1,50,3,4,
+7,7,7,57,
+i2
+i1
+i1
+77 20 5 7
+401.5 111
+=== [T; N]: um elemento é achado por último (types-4.md, seção 2)
+interface Table { rows: [u32; 2][]; }
+interface Rows { rows: u32[][]; }
+function next(ref t: Table): usize { t.rows[0] = [50, 51]; return 1; }
+function other(ref t: Rows): usize { t.rows[0] = [50, 51]; return 1; }
+function grow(ref t: Table): u32 { for (let i: u32 = 0; i < 100; i++) { t.rows.push([i, i]); } return 9; }
+function gone(ref t: Table): u32 { t.rows.pop(); return 7; }
+export function main(): void uses io.out {
+  const old: Rows = { rows: [[1, 2]] };
+  print(old.rows[0][other(ref old)]);
+  const t: Table = { rows: [[1, 2]] };
+  print(t.rows[0][next(ref t)]);
+  t.rows[0][1] = grow(ref t);
+  t.rows[0][0] += grow(ref t);
+  print(`${t.rows[0][0]} ${t.rows[0][1]} ${t.rows.length}`);
+  const one: Table = { rows: [[1, 2]] };
+  one.rows§[0][1] = gone(ref one);
+}
+--- D0001
+2
+51
+59 9 201
+=== ref de número, boolean, struct e [T; N] (types-4.md, seção 3)
+struct P { x: i32; y: f64; }
+struct Q { a: P; b: [u8; 3]; }
+
+function inc(ref n: u32): void {
+  n++;
+  n += 2;
+}
+
+function flip(ref b: boolean): void {
+  b = !b;
+}
+
+function half(ref v: f64): f64 {
+  v = v / 2;
+  return v;
+}
+
+function swap(ref a: i8, ref b: i8): void {
+  const t: i8 = a;
+  a = b;
+  b = t;
+}
+
+function move(ref p: P, dx: i32): void {
+  p.x += dx;
+  p.y *= 2;
+  p = { x: p.x + 1, y: p.y };
+}
+
+function deep(ref q: Q): void {
+  move(ref q.a, 10);
+  bump(ref q.b[1]);
+  bump(ref q.b[2]);
+}
+
+function bump(ref b: u8): void {
+  b++;
+}
+
+function fail(ref n: u32): u32 throws RangeError {
+  n += 99;
+  if (n > 5) {
+    throw new RangeError();
+  }
+  return n;
+}
+
+class RangeError extends Error {}
+
+function twice(ref n: u32): void {
+  inc(ref n);
+  inc(ref n);
+}
+
+function own2(): void uses io.out {
+  try {
+  const o: own u32[] = try alloc<u32>(3);
+  o[1] = 2;
+  inc(ref o[1]);
+  print(`${o[0]} ${o[1]} ${o[2]}`);
+  free(o);
+ } catch (e) { switch (e.kind) { case "OutOfMemory": break; } }
+}
+
+export function main(): void uses io.out {
+  let n: u32 = 1;
+  inc(ref n);
+  print(`${n}`);
+  twice(ref n);
+  print(`${n}`);
+  let b: boolean = false;
+  flip(ref b);
+  print(`${b}`);
+  let v: f64 = 5;
+  const h: f64 = half(ref v);
+  print(`${v} ${h}`);
+  let x: i8 = -5;
+  let y: i8 = 100;
+  swap(ref x, ref y);
+  print(`${x} ${y}`);
+  let p: P = { x: 1, y: 2.5 };
+  move(ref p, 3);
+  print(`${p.x} ${p.y}`);
+  let q: Q = { a: p, b: [1, 2, 255 - 1] };
+  deep(ref q);
+  print(`${q.a.x} ${q.a.y} ${q.b[0]} ${q.b[1]} ${q.b[2]} ${p.x}`);
+  own2(); 
+  const f = (ref k: u32, d: u32): void => {
+    k += d;
+  };
+  f(ref n, 5);
+  print(`${n}`);
+  try {
+    try fail(ref n);
+  } catch (e) {
+    switch (e.kind) { case "RangeError": print(`caught ${n}`); break; }
+  }
+  let total: u32 = 0;
+  for (let i: u32 = 0; i < 5; i++) {
+    inc(ref total);
+    const z: u32 = total + i;
+    total = z;
+  }
+  print(`${total}`);
+}
+--- 0
+4
+10
+true
+2.5 2.5
+100 -5
+5 5
+16 10 1 3 255 5
+0 5 0
+15
+caught 114
+25
+=== um struct lido antes de ser emprestado na mesma expressão
+struct P { x: u32; y: f64; }
+function poke(ref p: P, v: P): P { const old = p; p = v; return old; }
+function pick(a: P, x: u32, b: P): string { return `${a.x} ${x} ${b.x}`; }
+function pair(a: P, b: P): P[] { return [a, b]; }
+function text(w: P[]): string { return w.map((p) => `${p.x}`).join(","); }
+struct Q { a: P; b: P; }
+export function main(): void uses io.out {
+  let v: P = { x: 1, y: 2 };
+  const f = pick;
+  print(f(v, 7, poke(ref v, { x: 5, y: 6 })));
+  print(pick(v, 7, poke(ref v, { x: 8, y: 6 })));
+  const list: P[] = [v, poke(ref v, { x: 9, y: 6 }), v];
+  print(text(list));
+  const q: Q = { a: v, b: poke(ref v, { x: 10, y: 6 }) };
+  print(`${q.a.x} ${q.b.x} ${v.x}`);
+  const g = pair;
+  print(text(g(v, poke(ref v, { x: 11, y: 6 }))));
+  v = poke(ref v, { x: 12, y: v.y });
+  print(`${v.x}`);
+  const m = new Map<u32, P>();
+  m.set(1, v);
+  list.push(v);
+  print(text(list));
+}
+--- 0
+1 7 1
+5 7 5
+8,8,9
+9 9 10
+10,10
+11
+8,8,9,11
+=== fill e set (types-4.md, seção 3)
+struct P { x: u32; y: f64; }
+struct Q { a: [u16; 6]; b: [P; 3]; }
+interface W { q: Q[]; o: [u8; 40]; }
+function show(a: [u16; 6]): string { return `${a[0]} ${a[1]} ${a[2]} ${a[3]} ${a[4]} ${a[5]}`; }
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function sum(a: ref readonly u32[]): u32 { let s: u32 = 0; for (let i: usize = 0; i < a.length; i++) { s = (s & 0xffffff) * 3 ^ a[i]; } return s; }
+export function main(): void uses io.out {
+  let m: [u16; 6] = [1, 2, 3, 4, 5, 6];
+  m.set(m, 1, 0, 5);
+  print(show(m));
+  m.set(m, 0, 1);
+  print(show(m));
+  m.fill(m[4] + 2);
+  print(show(m));
+  const list: u16[] = [10, 20, 30];
+  m.set(list, 2);
+  m.set([7], 5);
+  print(show(m));
+  const w: W = { q: [{ a: m, b: new Array<P>(3).fill({ x: 1, y: 2 }) }], o: new Array<u8>(40).fill(1) };
+  w.q[0].a.fill(9);
+  w.q[0].b.fill({ x: 4, y: 5 });
+  w.q[0].b.set([{ x: 8, y: 8 }], 1);
+  w.o.set("hello", 3, 1, 4);
+  print(`${show(w.q[0].a)} ${w.q[0].b[0].x} ${w.q[0].b[1].y} ${w.q[0].b[2].x} ${w.o[2]} ${w.o[3]} ${w.o[5]} ${w.o[6]}`);
+  try {
+    const a: own u32[] = try alloc<u32>(1000);
+    a.fill(3);
+    print(`${a[0]} ${a[999]} ${sum(a)}`);
+    a.set([5, 6, 7], 997);
+    a.set(a, 0, 990);
+    print(`${a[9]} ${a[7]} ${a[10]} ${sum(a)}`);
+    a.fill(a[8]);
+    print(`${a[9]}`);
+    free(a);
+  } catch (e) { switch (e.kind) { case "OutOfMemory": break; } }
+  m.§set(list, 4);
+}
+--- D0001
+1 1 2 3 4 5
+1 2 3 4 5 5
+7 7 7 7 7 7
+7 7 10 20 30 7
+9 9 9 9 9 9 4 8 4 1 101 108 1
+3 3 15202632
+7 5 3 36085064
+6
+=== own e ref de struct (types-4.md, seção 3)
+struct P { x: u32; y: f64; }
+struct B { p: P; m: [u16; 5]; ok: boolean; }
+function bump(ref x: u32): void { x += 5; }
+function step(ref b: B, i: usize): usize { b.m[i] += 1; return i + 1; }
+function sum(a: ref readonly B[]): f64 { let s: f64 = 0; for (let i: usize = 0; i < a.length; i++) { s += a[i].p.y + f64(a[i].m[2]); } return s; }
+function change(a: ref B[], i: usize): void { a[i].p.y *= 2; a[i].m[same(i)] = 9; const b = a[i]; a[0] = b; a[0].ok = !b.ok; }
+function same(i: usize): usize { return i; }
+function show(b: B): string { return `${b.p.x} ${b.p.y} ${b.m[0]} ${b.m[1]} ${b.m[2]} ${b.m[3]} ${b.m[4]} ${b.ok}`; }
+function twice(ref a: u32, ref b: f64): void { a++; b += 1; }
+function pass(a: own B[]): own B[] { a[1].p.x = 77; return a; }
+export function main(): void uses io.out {
+  try {
+    const a: own B[] = try alloc<B>(4);
+    print(show(a[3]));
+    a.fill({ p: { x: 1, y: 1.5 }, m: [1, 2, 3, 4, 5], ok: true });
+    a[2] = { p: { x: 2, y: 2.5 }, m: [6, 7, 8, 9, 10], ok: false };
+    change(ref a, 2);
+    bump(ref a[1].p.x);
+    bump(ref a[same(3)].p.x);
+    const k = step(ref a[1], 2);
+    a[k].m[same(4)] += 100;
+    a[same(3)].m[same(4)] = u16(k);
+    twice(ref a[1].p.x, ref a[2].p.y);
+    a.set(a, 1, 0, 2);
+    for (let i: usize = 0; i < a.length; i++) { print(show(a[i])); }
+    print(`${sum(a)}`);
+    const b = pass(a);
+    print(show(b[1]));
+    b§[same(4)].ok = true;
+    free(b);
+  } catch (e) { switch (e.kind) { case "OutOfMemory": break; } }
+}
+--- D0001
+0 0 0 0 0 0 0 false
+2 5 6 7 9 9 10 true
+2 5 6 7 9 9 10 true
+7 1.5 1 2 4 4 5 true
+6 1.5 1 2 3 4 3 true
+38
+77 5 6 7 9 9 10 true
+=== f32: operações, Math, texto, vetores, Map, Set e JSON (types-4.md, seção 4)
+import { parseJson, stringifyJson } from "std/json";
+struct P { x: f32; n: u8; y: f32; }
+interface Report { title: string; mean: f32; lines: (f32 | null)[]; }
+interface I { a: f32; b: f32 | null; }
+function half(x: f32): f32 { return x / 2; }
+function bump(ref x: f32): void { x += 0.1; }
+function maybe(x: f32): f32 | null { return x > 0 ? x : null; }
+function bigger<T extends Numeric>(a: T, b: T): T { return a > b ? a : b; }
+export function main(): void uses io.out {
+  const a: f32 = 0.1;
+  let b: f32 = 0.2;
+  print(a + b); print(f64(a) + 0.2); print(half(3)); bump(ref b); print(b);
+  print(`${f64(a)} ${f32(f64(1e39))} ${f32(16777217)} ${f32(u64(18446744073709551615))} ${-a} ${bitsOf(a)}`);
+  const p: P = { x: 1.5, n: 7, y: a };
+  let ps: P[] = [p, { x: -2.25, n: 1, y: 3e-45 }];
+  ps[1].x *= 2; ps[0].y += 0.1;
+  for (const q of ps) { print(`${q.x} ${q.n} ${q.y}`); }
+  const i: I = { a: 3.4028235e38, b: maybe(-1) };
+  print(`${i.a} ${i.b === null} ${maybe(2) === 2} ${maybe(2) ?? 9} ${i.b ?? 9} ${maybe(3) === maybe(3)}`);
+  let v: f32[] = [3, -1, 0.5, f32(f64(0.0) / 0.0), -0.0, 1e-10, 7];
+  v.sort(); print(v.map((x) => `${x}`).join(" "));
+  print(`${v.indexOf(0.5) ?? 99} ${v.includes(8)} ${v.indexOf(0) ?? 99}`);
+  v.sort((x, y) => compare(y, x)); print(v.map((x) => `${x}`).join(" "));
+  v.fill(0.3); print(v[6]); v.push(4); print(v.pop() ?? 0); v.reverse();
+  let m = new Map<f32, string>(); m.set(0.1, "a"); m.set(0, "z");
+  print(`${m.get(a) ?? "?"} ${m.get(-0.0) ?? "?"}`);
+  for (const [k, t] of m) { print(`${k} ${t}`); }
+  const s = new Set<f32>([1.5, 1.5, 2]); for (const k of s) { print(k); }
+  print(m.keys().map((k) => `${k}`).join(","));
+  print(Math.min(a, b)); print(Math.max(a, 5)); print(Math.floor(f32(2.7))); print(Math.sqrt(f32(2))); print(Math.abs(f32(-2.5)));
+  print(a.toFixed(12)); print(parse<f32>("0.1") === a); print(parse<f32>("1e39") === null);
+  print(parse<f32>("1.00000005960464477539062500001") ?? 0); print(parse<f32>("1.000000059604644775390625") ?? 0);
+  const w: f32 = 1.00000005960464477539062500001; print(w);
+  const h: f32 = 0x1000001; const g: f32 = -36893490346175758337; print(h); print(g);
+  print(bigger<f32>(1.25, 2)); print(u8(f32(200.7))); print(i64(f32(-1e18)));
+  let z: [f32; 4] = [1, 2, 3, 4]; z[2] /= 7; print(z[2]); print(a < b); print(a === 0.1); print(a !== a);
+  try {
+    const r = try parseJson<Report>("{\"title\":\"a\",\"mean\":1.00000005960464477539062500001,\"lines\":[0.1,null,-3e-46,3.4028235e38,1e-45,-0.0,16777217]}");
+    print(try stringifyJson(r));
+    const wide = try parseJson<f32>("3.5e38");
+    print(wide);
+  } catch (e) { switch (e.kind) { case "InvalidJson": print(`${e.path} ${e.reason}`); break; case "JsonFailed": print("failed"); break; } }
+}
+--- 0
+0.3
+0.30000000149011613
+1.5
+0.3
+0.10000000149011612 Infinity 16777216 18446744000000000000 -0.1 1036831949
+1.5 7 0.2
+-4.5 1 3e-45
+3.4028235e+38 true true 2 9 true
+-1 0 1e-10 0.5 3 7 NaN
+3 false 1
+NaN 7 3 0.5 1e-10 0 -1
+0.3
+4
+a z
+0.1 a
+0 z
+1.5
+2
+0.1,0
+0.1
+5
+2
+1.4142135
+2.5
+0.100000001490
+true
+true
+1.0000001
+1
+1.0000001
+16777216
+-36893490000000000000
+2
+200
+-999999984306749440
+0.42857143
+true
+true
+false
+{"title":"a","mean":1.0000001,"lines":[0.1,null,0,3.4028235e+38,1e-45,0,16777216]}
+$ this number is beyond the largest `f32`
+=== ref: dois campos de elementos, também do mesmo (types-4.md, seção 3)
+struct Q { p: [u32; 2]; q: u32; x: u32; y: u32; }
+function f(ref a: u32, ref b: u32): void { a += 1; b = b * 10 + a; a += b; }
+function g(ref a: u32, ref b: [u32; 2]): void { b[1] += a; a += b[1]; }
+function q(k: u32): Q { return { p: [k, k + 1], q: k + 2, x: k + 3, y: k + 4 }; }
+export function main(): void uses io.out {
+  let a: [Q; 3] = [q(0), q(10), q(20)];
+  let i: usize = 1;
+  for (let j: usize = 1; j < 3; j++) { // com i === j e com i !== j
+    f(ref a[i].x, ref a[j].y);
+    f(ref a[i].p[0], ref a[j].q);
+    g(ref a[i].q, ref a[j].p);
+  }
+  i = 0;
+  g(ref a[i].x, ref a[i].p);
+  for (const one of a) { print(`${one.p[0]} ${one.p[1]} ${one.q} ${one.x} ${one.y}`); }
+}
+--- 0
+0 4 2 7 4
+506 142 567 578 154
+20 294 363 23 409
+=== copy: a forma, a precedência e o tipo do resultado (types-4.md, seção 6)
+interface Tag { text: string; }
+interface Box { name: string; tags: Tag[]; other: Box | null; }
+function load(name: string): Box { return { name, tags: [{ text: "a" }], other: null }; }
+function sorted(list: readonly u32[]): u32[] { const mine = copy list; mine.sort(); return mine; }
+function first(box: Box): Box { const mine = copy box; mine.tags[0].text = "z"; return mine; }
+function copy(n: u32): u32 { return n + 1; }
+export function main(): void uses io.out {
+  const b = load("b");
+  const c = { ...b, name: "c" };
+  const d = copy b;
+  d.tags[0].text = "d";
+  c.tags[0].text = "c";
+  print(`${b.tags[0].text} ${c.tags[0].text} ${d.tags[0].text}`);
+  b.other = b;
+  const e = copy b.other!;
+  print(e.other === e);
+  const none: Box | null = null;
+  const f = copy d.other ?? c;
+  print(f === c);
+  const g = copy none;
+  print(g === null);
+  const h = copy load("x").tags;
+  h.push({ text: "new" });
+  print(h.length);
+  const numbers: readonly u32[] = [3, 1, 2];
+  const mine2 = sorted(numbers);
+  print(`${mine2[0]} ${mine2[2]} ${numbers[0]} ${numbers[2]}`);
+  print(first(b).tags[0].text + b.tags[0].text);
+  print(copy(4));
+  const copy2 = copy(copy(1));
+  print(copy2);
+  const list = [copy b.tags, copy b.tags];
+  print(list[0] === list[1]);
+  print(u32((copy numbers).length) + copy(1));
+  const made = new Map<string, u32[]>();
+  made.set("k", [1]);
+  const copied: readonly Map<string, u32[]> = made;
+  const mine = copy copied;
+  mine.set("j", []);
+  mine.get("k")!.push(2);
+  print(`${mine.size} ${copied.size} ${copied.get("k")!.length} ${[...mine.keys()].join(",")}`);
+}
+--- 0
+c c d
+true
+true
+true
+2
+1 3 3 2
+zc
+5
+3
+false
+5
+2 1 1 k,j
+=== copy: em uma função genérica, com Copyable
+interface Node { value: u32; next: Node | null; }
+struct Point { x: i32; y: i32; }
+type Side = "left" | "right";
+type Kind = A | B;
+interface A { readonly kind: "a"; list: u8[]; }
+interface B { readonly kind: "b"; }
+interface Pair<T> { one: T; other: T; }
+function clone<T extends Copyable>(item: T): T { return copy item; }
+function twice<T extends Copyable>(item: T): Pair<T> {
+  const pair: Pair<T> = { one: item, other: item };
+  return copy pair;
+}
+function all<T extends Copyable>(items: readonly T[]): T[] { return copy items; }
+function key<K extends Key, V extends Copyable>(m: Map<K, V>): Map<K, V> { return clone(copy m); }
+export function main(): void uses io.out {
+  const n: Node = { value: 1, next: null };
+  n.next = n;
+  const m = clone(n);
+  m.value = 2;
+  print(`${n.value} ${m.next!.value}`);
+  print(`${clone<u32>(5)} ${clone("text")} ${clone<f64>(1.5)} ${clone(true)}`);
+  const side: Side = "left";
+  print(clone<Side>(side));
+  let p: Point = { x: 1, y: 2 };
+  const q = clone(p);
+  p.x = 9;
+  print(`${q.x} ${q.y}`);
+  const pair = twice(n);
+  print(`${pair.one === pair.other} ${pair.one === n}`);
+  const points = twice(p);
+  points.one.x = 3;
+  print(`${points.one.x} ${points.other.x}`);
+  const a: Kind = { kind: "a", list: [1, 2] };
+  const b = clone<Kind>(a);
+  if (b.kind === "a") { b.list.push(3); print(`${a.list.length} ${b.list.length}`); }
+  const r = all<u32[]>([[1], [2]]);
+  print(r.length);
+  const table = new Map<string, Node>();
+  table.set("x", n);
+  print(key(table).get("x")!.next === n);
+}
+--- 0
+1 2
+5 text 1.5 true
+left
+1 2
+true false
+3 9
+2 3
+2
+false
+=== copy: ao lado de nomes que também são palavras da linguagem, com uma função copy no programa
+function copy(n: u32): u32 { return n + 1; }
+function a(throws: readonly u32[]): u32[] { return copy throws; }
+function b(uses: readonly u32[]): u32[][] { return [copy uses, copy uses]; }
+export function main(): void uses io.out {
+  const own: u32[] = [1];
+  const ref = copy own;
+  const writeError = a(ref);
+  writeError.push(copy(4));
+  print(`${own.length} ${writeError.length} ${b(writeError)[1][1]}`);
+}
+--- 0
+1 2 5
+=== ler ao lado de um ref (types-4.md, seção 3)
+struct Pair { x: u32; y: u32; }
+function add(a: ref u8[], n: usize): void { for (let i: usize = 0; i < n; i++) { a[i] += u8(i); } }
+function size(a: ref readonly u8[]): usize { return a.length; }
+function bump(a: ref u8[]): u8 { a[0]++; return a[0]; }
+function three(x: u8, a: ref u8[], y: u8): u8 { a[1] = 9; a[0] = 5; return x + y + a[0]; }
+function put(ref p: Pair, old: Pair): void { p.x = old.y; p.y = old.x; }
+function sum(p: Pair): u32 { return p.x + p.y; }
+function grow(ref n: u32, by: u32, twice: u32): void { n = n * 10 + by + twice; }
+function run(): void throws OutOfMemory uses io.out {
+  const a = try alloc<u8>(4);
+  add(ref a, a.length);
+  add(ref a, size(a));
+  add(ref a, usize(a[1] + a[1]));
+  print(`${a[0]} ${a[1]} ${a[2]} ${a[3]}`);
+  print(three(bump(ref a), ref a, a[0] + a[1])); // the argument has what was there before
+  print(`${a[0]} ${a[1]}`);
+  free(a);
+}
+export function main(): void uses io.out {
+  try { try run(); } catch (e) { switch (e.kind) { case "OutOfMemory": print("memory"); break; } }
+  let p: Pair = { x: 1, y: 2 };
+  put(ref p, p);
+  print(`${p.x} ${p.y}`);
+  put(ref p, { x: sum(p), y: p.x });
+  print(`${p.x} ${p.y}`);
+  grow(ref p.x, p.x, sum(p));
+  print(p.x);
+}
+--- 0
+0 3 6 9
+10
+5 9
+2 1
+2 3
+27
+=== catch que desfaz e deixa o erro seguir (types-4.md, seção 8)
+class Plain extends Error {}
+class Full extends Error { readonly code: u32; readonly text: string; }
+class Other extends Error { readonly n: u64; }
+interface Db { rows: u32[]; log: string[]; }
+function noise(ref db: Db): u32 {
+  let sum: u32 = 0;
+  for (let i: u32 = 0; i < 2000; i++) { const t: string[] = [`${i}`, `x${i}`]; sum += u32(t[1].length); }
+  try { throw new Other({ n: 5 }); } catch (x) { switch (x.kind) { case "Other": db.log.push(`${x.n}`); break; } }
+  return sum;
+}
+function transaction<T, E extends Error, F extends Effect>(ref db: Db, work: (ref db: Db) => T throws E uses F): T throws E uses F {
+  const before = db.rows.length;
+  try {
+    return try work(ref db);
+  } catch (e) {
+    while (db.rows.length > before) { db.rows.pop(); }
+    db.log.push(`undone ${noise(ref db)}`);
+    throw e;
+  }
+}
+function twice<E extends Error>(ref db: Db, f: (ref db: Db) => u32 throws E): void throws E | Other {
+  try {
+    try transaction(ref db, f);
+    if (db.rows.length > 4) { throw new Other({ n: 77 }); }
+    try transaction(ref db, f);
+  } catch (all) {
+    for (let i: u32 = 0; i < 3; i++) { if (i === 1) { continue; } if (i === 2) { break; } db.log.push("loop"); }
+    if (db.rows.length === 0) { throw all; }
+    db.rows.pop();
+    throw all;
+  }
+}
+function run(kind: u32, ref db: Db): void throws Plain | Full uses io.out {
+  db.rows.push(1); db.rows.push(2);
+  if (kind === 1) { throw new Plain(); }
+  if (kind === 2) { throw new Full({ code: 9, text: `t${db.rows.length}` }); }
+  print("ran");
+}
+export function main(): void uses io.out {
+  const db: Db = { rows: [], log: [] };
+  for (let k: u32 = 0; k < 5; k++) {
+    try {
+      const n = try transaction(ref db, (ref d) => { try run(k, ref d); return d.rows.length; });
+      print(`ok ${n}`);
+      try twice(ref db, (ref d) => { d.rows.push(k); if (k === 3) { throw new Full({ code: k, text: "z" }); } return 1; });
+      print("both");
+    } catch (e) {
+      switch (e.kind) {
+        case "Plain": print("plain"); break;
+        case "Full": print(`full ${e.code} ${e.text}`); break;
+        case "Other": print(`other ${e.n}`); break;
+      }
+    }
+    print(`${db.rows.length} ${db.log.join(",")}`);
+    db.log = [];
+  }
+}
+--- 0
+ran
+ok 2
+both
+4 
+plain
+4 5,undone 8890
+full 9 t6
+4 5,undone 8890
+ran
+ok 6
+full 3 z
+5 5,undone 8890,loop
+ran
+ok 7
+other 77
+7 loop
+=== troca de dois lugares
+struct P {
+  x: u32;
+  y: u32;
+}
+interface N {
+  left: N | null;
+  right: N | null;
+  id: u32;
+  ps: P[];
+  next: N;
+}
+interface H {
+  items: u32[];
+  count: usize;
+}
+function up(ref a: u32, ref b: u32, ref list: u32[]): void {
+  [a, b] = [b, a];
+  [list[0], a] = [a, list[0]];
+}
+function sw<T>(ref a: T[], i: usize, j: usize): void {
+  [a[i], a[j]] = [a[j], a[i]];
+}
+function sort(ref a: u32[]): void {
+  for (let i: usize = 0; i < a.length; i++) {
+    for (let j: usize = i; j > 0 && a[j - 1] > a[j]; j--) {
+      [a[j - 1], a[j]] = [a[j], a[j - 1]];
+    }
+  }
+}
+export function main(): void uses io.out {
+  const a: u32[] = [5, 3, 9, 1, 7];
+  sort(ref a);
+  print(a.map((x) => `${x}`).join(" "));
+  let x: u32 = 1;
+  let y: u32 = 2;
+  [x, y] = [y, x];
+  print(`${x} ${y}`);
+  up(ref x, ref y, ref a);
+  print(`${x} ${y} ${a[0]}`);
+  const s = ["a", "b"];
+  sw(ref s, 0, 1);
+  sw(ref s, 1, 1);
+  print(s.join(""));
+  const ps: P[] = [{ x: 1, y: 2 }, { x: 3, y: 4 }];
+  [ps[0], ps[1]] = [ps[1], ps[0]];
+  [ps[0].x, ps[0].y] = [ps[0].y, ps[0].x];
+  print(`${ps[0].x} ${ps[0].y} ${ps[1].x}`);
+  let m: [u32; 3] = [1, 2, 3];
+  [m[0], m[2]] = [m[2], m[0]];
+  print(`${m[0]}${m[1]}${m[2]}`);
+  const h: H = { items: a, count: 5 };
+  [h.items[0], h.items[h.count - 1]] = [h.items[h.count - 1], h.items[0]];
+  print(h.items[0]);
+  let x9: u32 = 1;
+  let y9: u32 = 2;
+  const f = (): void => {
+    [x9, y9] = [y9, x9];
+  };
+  f();
+  print(`${x9} ${y9}`);
+  const g: f64[][] = [[1, 2], [3, 4]];
+  const k: u8 = 1;
+  [g[usize(k)][0], g[0][1]] = [g[0][1], g[usize(k)][0]];
+  print(`${g[0][1]} ${g[1][0]}`);
+  let t: string | null = a.length > 2 ? "q" : null;
+  let u: string | null = a.length > 200 ? "q" : null;
+  if (t !== null) {
+    [t, u] = [u, t];
+    print(t ?? "null");
+    print(u ?? "null");
+  }
+  let s1 = "a";
+  let s2 = "b";
+  s1 += "c";
+  s2 += "x";
+  [s1, s2] = [s2, s1];
+  s1 += "1";
+  const kept = s1;
+  s1 += "3";
+  [s1, s2] = [s2, s1];
+  s1 += "4";
+  print(`${s1} ${s2} ${kept}`);
+  const z: usize = 9;
+  [a[0], a§[z]] = [a[z], a[0]];
+}
+--- D0001
+1 3 5 7 9
+2 1
+1 2 1
+ba
+4 3 1
+321
+9
+2 1
+3 2
+null
+q
+ac4 bx13 bx1
+=== troca com uma conversão que falha
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2, 3];
+  const k: i32 = 2;
+  [a[0], a[usize(k)]] = [a[usize(k)], a[0]];
+  print(`${a[0]} ${a[2]}`);
+  const n: i32 = a[1] === 2 ? -1 : 0;
+  [a[0], a[§usize(n)]] = [a[usize(n)], a[0]];
+}
+--- D0004
+3 1

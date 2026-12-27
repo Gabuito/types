@@ -29,8 +29,11 @@ import {
   elementOf,
   fieldNamed,
   fits,
+  heldBy,
   isArray,
   isCollection,
+  isFixed,
+  isFloat,
   isInterface,
   isLinear,
   isLiterals,
@@ -99,6 +102,7 @@ import {
   L_INDEX_OF,
   L_INDEX_OF_FLOAT,
   L_INDEX_OF_NUMBER,
+  L_INDEX_OF_SINGLE,
   L_INDEX_OF_TEXT,
   L_INPUT_FILL,
   L_INPUT_LINE,
@@ -118,6 +122,7 @@ import {
   L_PAD_START,
   L_PARSE_F64,
   L_PARSE_I8,
+  L_PARSE_SINGLE,
   L_PARSE_USIZE,
   L_PLACE,
   L_PLAIN,
@@ -150,6 +155,7 @@ import {
   L_TEXT_FLOAT,
   L_TEXT_OF,
   L_TEXT_SIGNED,
+  L_TEXT_SINGLE,
   L_TEXT_UNSIGNED,
   L_TO_FIXED,
   L_TRIM,
@@ -176,8 +182,8 @@ import {
   TY_ANYTHING,
   TY_BOOLEAN,
   TY_CONNECTION,
-  TY_ELEMENT,
   TY_EXIT,
+  TY_F32,
   TY_F64,
   TY_FILE_READER,
   TY_FILE_WRITER,
@@ -186,6 +192,7 @@ import {
   TY_LISTENER,
   TY_READONLY,
   TY_STRING,
+  TY_U32,
   TY_U64,
   TY_U8,
   TY_USIZE,
@@ -233,6 +240,7 @@ import {
   W_REPEAT,
   W_REPLACE_ALL,
   W_REVERSE,
+  W_SET,
   W_SET_TYPE,
   W_SHIFT,
   W_SIZE,
@@ -265,7 +273,7 @@ import {
   keep,
   methodGeneric,
 } from "./generic.ty";
-import { checkApply } from "./lambda.ty";
+import { checkApply, demand } from "./lambda.ty";
 import { tellForEach, tellSlice } from "./leaving.ty";
 import {
   Limit,
@@ -297,6 +305,7 @@ import {
 } from "./shapes.ty";
 import { sizeOf } from "./struct.ty";
 import { appendType, literalOf } from "./types.ty";
+import { checkWrite } from "./write.ty";
 
 // ================================================================ members
 // Fields, methods and Math. The checker turns methods into calls of functions of the runtime
@@ -390,7 +399,7 @@ export function convertBy(ref m: Compiler, ref n: Node, name: u64, type: u64): v
   n.first = link;
   n.flag = 1;
   n.type = type;
-  if (name === W_BITS_OF) {
+  if (name === W_BITS_OF || name === TY_F64) {
     n.kind = E_CALL;
     n.value = name;
   } else {
@@ -400,8 +409,8 @@ export function convertBy(ref m: Compiler, ref n: Node, name: u64, type: u64): v
 
 // For a function that takes any value as 64 bits.
 export function asBits(ref m: Compiler, ref n: Node): void throws Limit {
-  if (n.type === TY_F64) {
-    try convertBy(ref m, ref n, W_BITS_OF, TY_U64);
+  if (isFloat(n.type)) {
+    try convertBy(ref m, ref n, W_BITS_OF, n.type === TY_F64 ? TY_U64 : TY_U32);
   }
 }
 
@@ -410,6 +419,8 @@ export function asText(ref m: Compiler, ref n: Node): void throws Rejected | Lim
   const type: u64 = n.type;
   if (type === TY_F64) {
     try convertBy(ref m, ref n, L_TEXT_FLOAT, TY_STRING);
+  } else if (type === TY_F32) {
+    try convertBy(ref m, ref n, L_TEXT_SINGLE, TY_STRING);
   } else if (isInteger(type)) {
     try convertBy(ref m, ref n, isUnsigned(type) ? L_TEXT_UNSIGNED : L_TEXT_SIGNED, TY_STRING);
   } else if (type === TY_BOOLEAN) {
@@ -460,7 +471,10 @@ export function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | 
   if (isNullable(type) && !isLinear(type)) {
     try rejectNull(ref m, a, type);
   }
-  if (name === W_LENGTH && (type === TY_STRING || isArray(m, type) || type < TY_STRING)) {
+  if (
+    name === W_LENGTH
+    && (type === TY_STRING || isArray(m, type) || isFixed(m, type) || type < TY_STRING)
+  ) {
     if (type < TY_STRING) {
       try unexpected(ref m, a, type, "found %1t, which has no `length`");
     }
@@ -666,6 +680,10 @@ export function checkArray(ref m: Compiler, ref n: Node, wanted: u64): u64 throw
   const spreads: boolean = n.flag !== 0;
   const context: u64 = withoutNull(wanted);
   m.managed = true;
+  if (isFixed(m, context)) {
+    try checkElements(ref m, ref n, context);
+    return context;
+  }
   let element: u64 = 0;
   let typed: Node | null = null;
   if (!isLinear(wanted) && isArray(m, context)) {
@@ -720,6 +738,38 @@ export function checkArray(ref m: Compiler, ref n: Node, wanted: u64): u64 throw
     try joinArrays(ref m, ref n, element, made);
   }
   return made;
+}
+
+// An array of fixed size, with exactly its elements.
+function checkElements(ref m: Compiler, ref n: Node, type: u64): void throws Rejected | Limit {
+  const element: u64 = elementOf(m, type);
+  let count: u64 = 0;
+  for (let part: Node | null = n.first; part !== null; part = part.next) {
+    const value = part.first!;
+    if (part.flag !== 0 && n.flag !== 0) {
+      try rejectNode(
+        ref m,
+        302,
+        value,
+        "`...` cannot be in an array of fixed size, here %2t: write each element",
+        type,
+        0,
+      );
+    }
+    try checkAs(ref m, ref value, element);
+    count++;
+  }
+  const wanted: u64 = typeRecord(m, type).count;
+  if (count !== wanted) {
+    try rejectNode(
+      ref m,
+      302,
+      n,
+      `found ${count} ${count === 1 ? "element" : "elements"}, expected the ${wanted} of %2t`,
+      type,
+      0,
+    );
+  }
 }
 
 // The type of the elements of what comes after ... in an array.
@@ -842,12 +892,40 @@ function takeValues(ref m: Compiler, ref array: Node, ref list: Node | null): No
   return part;
 }
 
-export function checkFilled(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
+export function checkFilled(
+  ref m: Compiler,
+  ref n: Node,
+  wanted: u64,
+): u64 throws Rejected | Limit {
   const size = n.first!;
   const value = n.second!;
   const element: u64 = n.note;
   try checkAs(ref m, ref size, TY_USIZE);
   try checkAs(ref m, ref value, element);
+  const context: u64 = withoutNull(wanted);
+  if (isFixed(m, context)) {
+    if (elementOf(m, context) !== element) {
+      try rejectNode(
+        ref m,
+        302,
+        n,
+        "this makes elements of %2t, expected those of %3t",
+        element,
+        context,
+      );
+    }
+    if (size.kind !== E_INT || size.value !== typeRecord(m, context).count) {
+      try rejectNode(
+        ref m,
+        302,
+        size,
+        `the size of %2t is always ${typeRecord(m, context).count}, and this has to be the same, or the same constant`,
+        context,
+        0,
+      );
+    }
+    return context;
+  }
   m.managed = true;
   const type: u64 = try arrayType(ref m, element, false);
   if (isWhole(element)) {
@@ -1070,11 +1148,18 @@ export function checkMethod(
     const name: u64 = n.value;
     return try checkApply(ref m, ref n, found, name);
   }
-  if (type !== TY_F64 || n.value !== W_TO_FIXED) {
+  if (isMethodOf(m, type, n.value) && (isLinear(type) || isFixed(m, type))) {
+    a.type = type;
+    return try checkWrite(ref m, ref n, type);
+  }
+  if (!isFloat(type) || n.value !== W_TO_FIXED) {
     suggest(ref m, tokenAt(m, n.at), membersOf(m, type, true));
     try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
   }
   try checkValues(ref m, ref n, 1, 1, TY_USIZE, 0);
+  if (type === TY_F32) { // the same number, which has the same digits
+    try convertBy(ref m, ref a, TY_F64, TY_F64);
+  }
   const digits = n.second!.first!;
   try moved(ref m, ref digits);
   digits.at = n.at;
@@ -1086,7 +1171,7 @@ export function checkMethod(
 
 // The function of std that does what a method of a file or connection does, or 0.
 function resourceMethod(type: u64, name: u64): u64 {
-  const resource: u64 = type & TY_ELEMENT;
+  const resource: u64 = heldBy(type);
   if (resource === TY_FILE_READER) {
     return name === W_READ ? L_READER_READ : name === W_READ_LINE ? L_READER_LINE : 0;
   }
@@ -1156,8 +1241,11 @@ function checkResourceMethod(ref m: Compiler, ref n: Node, type: u64): u64 throw
 }
 
 export function isMethodOf(m: Compiler, type: u64, name: u64): boolean {
-  if (isLinear(type)) {
+  if (isResource(type)) {
     return resourceMethod(type, name) !== 0;
+  }
+  if (isLinear(type) || isFixed(m, type)) {
+    return name === W_FILL || name === W_SET;
   }
   if (type === TY_STRING) {
     return name >= W_SLICE && name <= W_REPLACE_ALL;
@@ -1169,7 +1257,7 @@ export function isMethodOf(m: Compiler, type: u64, name: u64): boolean {
   }
   return isCollection(m, type)
     ? (name >= W_GET && name <= W_VALUES) || name === W_ADD
-    : type === TY_F64 && name === W_TO_FIXED;
+    : isFloat(type) && name === W_TO_FIXED;
 }
 
 // Some case of a union has the field, or the object itself.
@@ -1389,6 +1477,7 @@ function checkArrayMethod(
     return TY_STRING;
   }
   let result: u64 = type;
+  let single: boolean = false; // another function, which does not need the size
   if (isWhole(element) && (name === W_REVERSE || name === W_FILL)) {
     const list = try made(ref m, n, S_EXPRESSION, 0);
     list.first = n.first;
@@ -1440,13 +1529,16 @@ function checkArrayMethod(
     }
     try checkValues(ref m, ref n, 1, 1, element, 0);
     result = withNull(TY_USIZE);
+    single = element === TY_F32;
     if (element === TY_STRING || element === TY_F64) {
       try becomeMethod(ref m, ref n, element === TY_F64 ? L_INDEX_OF_FLOAT : L_INDEX_OF_TEXT);
+    } else if (single) {
+      try becomeMethod(ref m, ref n, L_INDEX_OF_SINGLE);
     } else {
       try becomeMethod(ref m, ref n, L_INDEX_OF_NUMBER);
     }
   }
-  if (n.value !== L_INDEX_OF_FLOAT && n.value !== L_INDEX_OF_TEXT) {
+  if (n.value !== L_INDEX_OF_FLOAT && n.value !== L_INDEX_OF_TEXT && !single) {
     const size = try madeNumber(ref m, n, name === W_SLICE ? sizeOf(m, element) : shift, TY_U64);
     try addArgument(ref m, ref n, ref size);
   }
@@ -1502,7 +1594,12 @@ function checkMath(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reject
   } else if (name === W_ABS) {
     type = try checkExpression(ref m, ref a, wanted);
   } else {
-    try checkAs(ref m, ref a, TY_F64);
+    const given: u64 = try checkExpression(ref m, ref a, wanted === TY_F32 ? wanted : TY_F64);
+    if (given === TY_F32) {
+      type = given;
+    } else {
+      try convertTo(ref m, ref a, given, TY_F64);
+    }
   }
   if (!isNumber(type)) {
     try unexpected(ref m, a, type, "found %1t, expected a number");
@@ -1546,7 +1643,7 @@ export function predefined(ref m: Compiler, call: Node): u64 throws Rejected {
       0,
     );
   }
-  return type - TY_I8 + L_PARSE_I8;
+  return type === TY_F32 ? L_PARSE_SINGLE : type - TY_I8 + L_PARSE_I8;
 }
 
 // The functions of the runtime. Parameters have 8 bits each, the first in the lowest.
@@ -1632,6 +1729,7 @@ export interface Needs {
   places: Map<u64, u64>; // the declarations not asked for yet: from the name to the number
   asked: u64[]; // the numbers of the others, in the order in which they are read
   floats: boolean; // there can be an f64
+  singles: boolean; // or an f32
   texts: boolean; // something can become text
   parses: boolean; // some text is read as a number
   collections: boolean; // there can be a Map or a Set
@@ -1693,6 +1791,9 @@ export function askTokens(ref m: Compiler, ref needs: Needs, first: u64, last: u
       needs.texts = true;
     } else if (kind === K_FLOAT || kind === KEYWORD + TY_F64) {
       needs.floats = true;
+    } else if (kind === KEYWORD + TY_F32) {
+      needs.floats = true;
+      needs.singles = true;
     } else if (kind === P_SPREAD) {
       ask(ref needs, L_APPEND);
     }
@@ -1710,6 +1811,9 @@ export function askTokens(ref m: Compiler, ref needs: Needs, first: u64, last: u
   if (needs.floats && needs.collections) {
     ask(ref needs, L_SET_OF_FLOATS);
     ask(ref needs, L_KEY_BITS);
+  }
+  if (needs.singles) {
+    askAll(ref needs, L_TEXT_SINGLE, L_INDEX_OF_SINGLE);
   }
   if (needs.loops && needs.collections) {
     askAll(ref needs, L_WALK, L_VALUE_AT);
@@ -1776,7 +1880,11 @@ export function needsLibrary(m: Compiler): boolean {
       return true;
     }
     before = kind;
-    floats = floats || kind === KEYWORD + TY_F64 || (kind === K_NAME && name === W_NUMBER);
+    floats =
+      floats
+      || kind === KEYWORD + TY_F64
+      || kind === KEYWORD + TY_F32
+      || (kind === K_NAME && name === W_NUMBER);
     prints = prints || (kind === K_NAME && (name === W_PRINT || name === W_WRITE));
   }
   return floats && prints;

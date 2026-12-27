@@ -1,6 +1,6 @@
-import { checkItself } from "./itself.ty";
+import { checkAnswers } from "./answer.ty";
 import { effectsOf, errorsOf, failuresHere, isReading, passesOf } from "./check.ty";
-import { functionOf } from "./compound.ty";
+import { functionOf, isStored } from "./compound.ty";
 import {
   CALL_MADE,
   ERROR_MEMORY,
@@ -32,6 +32,7 @@ import {
   E_TABLE,
   E_TRY,
   E_WIDEN,
+  E_WRITE,
   FUNCTION_LITERAL,
   L_RUN,
   L_THROWN,
@@ -75,6 +76,7 @@ import {
   W_WRITE,
 } from "./defs.ty";
 import { inInstance } from "./generic.ty";
+import { checkItself } from "./itself.ty";
 import { keepsPromise } from "./lambda.ty";
 import {
   LIMIT_OWN,
@@ -99,6 +101,7 @@ import {
   Node,
   Symbol,
   Trail,
+  Undo,
   blankErrorScope,
   blankJoin,
   blankTrail,
@@ -280,6 +283,7 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
   m.trail = null;
   m.reached = 1;
   m.tryErrors = null;
+  m.undoing = null;
   m.thrownHere = 0;
   m.breaks = null;
   m.continues = null;
@@ -300,6 +304,7 @@ function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
     try flowDeclare(ref m, ref parameter);
   }
   checkItself(ref m, f);
+  checkAnswers(ref m, f);
   const body = f.body!;
   try flowStatement(ref m, ref body);
   leaveFiles(ref m, 0, body.value);
@@ -400,6 +405,17 @@ function flowStatement(ref m: Compiler, ref n: Node): void throws Limit {
       } else {
         try flowExpression(ref m, ref a);
       }
+    } else if (kind === S_THROW && n.flag === 2) {
+      let undo = m.undoing!;
+      while (undo.symbol !== symbolOf(a!)) {
+        undo = undo.outer!;
+      }
+      const errors: u64 = undo.errors;
+      throwHere(ref m, errors, n.at, true);
+      if ((errors & PASSED) !== 0 && !breaksUndo(m, n)) {
+        passErrors(ref m, n, undo.passes);
+      }
+      mayThrow(ref m, errors & ~PASSED, n);
     } else if (kind === S_THROW) {
       if (a !== null) {
         try flowExpression(ref m, ref a);
@@ -409,13 +425,22 @@ function flowStatement(ref m: Compiler, ref n: Node): void throws Limit {
       mayThrow(ref m, errors, n);
     } else if (kind === S_BREAK) {
       const target = m.breaks!;
+      if (m.undoing !== null && m.undoing!.breaks === target && m.reached !== 0) {
+        rejectEnd(ref m, n.at);
+      }
       target.hit = 1; // counts even where it is never reached
       leaveFiles(ref m, target.bits, n.at);
       joinAdd(ref m, ref target, n.at);
     } else if (kind === S_CONTINUE) {
       const target = m.continues!;
+      if (m.undoing !== null && m.undoing!.continues === target && m.reached !== 0) {
+        rejectEnd(ref m, n.at);
+      }
       leaveFiles(ref m, target.bits, n.at);
       joinAdd(ref m, ref target, n.at);
+    }
+    if (kind === S_RETURN && m.undoing !== null && m.reached !== 0) {
+      rejectEnd(ref m, n.at);
     }
     if (kind === S_RETURN && m.reached !== 0) {
       leaveFiles(ref m, 0, n.at);
@@ -520,6 +545,20 @@ function throwHere(ref m: Compiler, errors: u64, at: u64, isTried: boolean): voi
 // Errors that must be caught here or be allowed to leave the function.
 function mayThrow(ref m: Compiler, errors: u64, n: Node): void {
   const target = m.tryErrors;
+  if (breaksUndo(m, n)) {
+    describeWritten(
+      ref m,
+      504,
+      n,
+      n.kind === S_THROW
+        ? "this `catch` lets the error that it received go on, so every path in it ends with `throw %2m;`"
+        : "%1k can throw %3e, so in this `catch`, which lets another error go on, it needs a `try` and a `catch` of its own",
+      m.undoing!.symbol.name,
+      errors,
+    );
+    keepRejection(ref m);
+    return;
+  }
   if (target !== null) {
     checkSameHere(ref m, target.errors, errors, n.at);
     target.errors = target.errors | errors;
@@ -545,6 +584,73 @@ function mayThrow(ref m: Compiler, errors: u64, n: Node): void {
   } else if (m.sameErrors) {
     checkSameHere(ref m, m.thrownHere, errors, n.at);
     m.thrownHere = m.thrownHere | errors;
+  }
+}
+
+// This throws an error out of a `catch` that only lets the error that it received go on.
+function breaksUndo(m: Compiler, n: Node): boolean {
+  const thrown = n.kind === S_THROW && n.flag === 2 ? symbolOf(n.first!) : null;
+  for (let undo: Undo | null = m.undoing; undo !== null; undo = undo.outer) {
+    if (undo.passes !== 0 && undo.around === m.tryErrors && undo.symbol !== thrown) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// This leaves such a `catch` without an error.
+function rejectEnd(ref m: Compiler, at: u64): void {
+  if (m.undoing!.passes === 0) { // no such error comes, which was told
+    return;
+  }
+  describe(
+    ref m,
+    504,
+    at,
+    "this `catch` receives errors that only the caller knows, so every path in it ends with `throw %1m;`",
+    m.undoing!.symbol.name,
+    0,
+    0,
+  );
+  keepRejection(ref m);
+}
+
+// Errors that only the caller knows go to a `catch` that undoes, or leave the function.
+function passErrors(ref m: Compiler, n: Node, passes: u64): void {
+  const target = m.tryErrors;
+  const thrown: boolean = n.kind === S_THROW;
+  if (target !== null && target.undoes) {
+    target.errors = target.errors | PASSED;
+    target.passes = target.passes | passes & PASSES_ERRORS;
+  } else if (target !== null) {
+    describeWritten(
+      ref m,
+      504,
+      n,
+      thrown
+        ? "this throws errors that only the caller knows, so it cannot be inside a `try` whose `catch` has a `switch`"
+        : "%1k can throw errors that only the caller knows, so the `catch` cannot have a `switch`: undo what was done, and end every path in it with `throw %2m;`",
+      target.name,
+      0,
+    );
+    keepRejection(ref m);
+  } else if (
+    (m.throwsMask & PASSED) !== 0
+    && (passes & PASSES_ERRORS & ~m.func!.passes) !== 0
+    && !inInstance(m)
+  ) {
+    const name: u64 = m.func!.name;
+    describeWritten(
+      ref m,
+      502,
+      n,
+      thrown
+        ? "this throws errors that only the caller knows, which %3n does not declare"
+        : "%1k can throw errors that only the caller knows, which %3n does not declare",
+      0,
+      name,
+    );
+    keepRejection(ref m);
   }
 }
 
@@ -719,6 +825,16 @@ function flowSwitch(ref m: Compiler, ref n: Node): void throws Limit {
   startAgain(ref m, used, freed, trail);
 }
 
+// Only errors that no `case` can name do without a `switch`.
+function checkUndone(ref m: Compiler, n: Node, errors: ErrorScope): void {
+  const f = m.func!;
+  if (((errors.errors | errors.untried) & PASSED) !== 0 || inInstance(m) || f.failed || f.unsure) {
+    return;
+  }
+  describe(ref m, 102, n.op, "found %1k, expected `switch`", tokenAt(m, n.op), 0, 0);
+  keepRejection(ref m);
+}
+
 function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
   const join = newJoin(ref m);
   const errors = blankErrorScope();
@@ -733,6 +849,8 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
   const used: u64 = m.used;
   const freed: u64 = m.freed;
   const trail = m.trail;
+  errors.undoes = n.flag !== 0;
+  errors.name = n.value;
   m.tryErrors = errors;
   const block = n.first!;
   try flowStatement(ref m, ref block);
@@ -756,17 +874,35 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
   }
   const before: u64 = m.least;
   const cases = arrives ? join : nowhere;
-  m.breaks = cases; // break leaves the switch
+  const undoes: boolean = errors.undoes;
+  const outerUndo = m.undoing;
+  if (undoes) {
+    if (errors.passes === 0) {
+      checkUndone(ref m, n, errors);
+      errors.errors = 0;
+    }
+    m.undoing = {
+      outer: outerUndo,
+      symbol: symbolOf(n.second!)!,
+      errors: errors.errors,
+      passes: errors.passes,
+      around: outerTry,
+      breaks: m.breaks,
+      continues: m.continues,
+    };
+  } else {
+    m.breaks = cases; // break leaves the switch
+  }
 
   const harmless: u64 = files === 0 && thrown.open.length === 0 ? 0 : fileErrors(m);
-  let left: u64 = errors.errors; // errors still without a case
+  let left: u64 = undoes ? 0 : errors.errors; // errors still without a case
   let unknown: boolean = false; // some label is of no error
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
     m.reached = reached;
     m.used = thrown.used;
     m.freed = thrown.freed;
     m.trail = thrown.trail;
-    let mine: u64 = 0;
+    let mine: u64 = undoes ? errors.errors : 0;
     for (let label: Node | null = clause.first; label !== null; label = label.next) {
       if (label.extra === 0) {
         unknown = true;
@@ -810,7 +946,9 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
       checkOpen(ref m, clause, thrown, used, mine & ~harmless, bits);
     }
     m.least = Math.min(least, m.least);
-    if (clause.flag !== 0 && m.reached !== 0) {
+    if (undoes && m.reached !== 0) {
+      rejectEnd(ref m, body.value);
+    } else if (clause.flag !== 0 && m.reached !== 0) {
       describe(
         ref m,
         506,
@@ -828,6 +966,7 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
     describe(ref m, 504, n.op, "this `switch` needs a `case` for %1e", left, 0, 0);
     keepRejection(ref m);
   }
+  m.undoing = outerUndo;
   m.breaks = outerBreak;
   m.continues = around;
   m.least = arrives ? m.least : before;
@@ -990,10 +1129,13 @@ function flowExpression(ref m: Compiler, ref n: Node): void throws Limit {
     }
     const a5 = a!;
     try flowExpression(ref m, ref a5);
-  } else if (kind === E_ARRAY || kind === E_OBJECT || kind === E_CONCAT) {
+  } else if (kind === E_ARRAY || kind === E_OBJECT || kind === E_CONCAT || kind === E_WRITE) {
     for (let part: Node | null = a; part !== null; part = part.next) {
       const value = part.first!;
       try flowExpression(ref m, ref value);
+    }
+    if (kind === E_WRITE) {
+      checkWritten(ref m, n);
     }
   } else if (
     kind === E_PUSH || kind === E_FILLED || kind === E_LET || (kind === E_MATH && b !== null)
@@ -1094,6 +1236,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
       const given = argument.first!;
       try flowExpression(ref m, ref given);
     }
+    checkPlaces(ref m, call);
     errors = errorsOf(m, callOf(call)!);
     effects = effectsOf(m, callOf(call)!);
     passes = passesOf(m, callOf(call)!);
@@ -1144,6 +1287,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
     m.lent = lent; // from here on, they belong to the function
     m.loose = loose;
     checkBorrows(ref m, call);
+    checkPlaces(ref m, call);
     errors = errorsOf(m, callOf(call)!);
     effects = effectsOf(m, callOf(call)!);
     passes = passesOf(m, callOf(call)!);
@@ -1152,32 +1296,7 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
     return;
   }
   if ((errors & PASSED) !== 0) {
-    if (m.tryErrors !== null) {
-      describeWritten(
-        ref m,
-        504,
-        call,
-        "%1k can throw errors that only the caller knows, so it cannot be inside a `try` block",
-        0,
-        0,
-      );
-      keepRejection(ref m);
-    } else if (
-      (m.throwsMask & PASSED) !== 0
-      && (passes & PASSES_ERRORS & ~m.func!.passes) !== 0
-      && !inInstance(m)
-    ) {
-      const name: u64 = m.func!.name;
-      describeWritten(
-        ref m,
-        502,
-        call,
-        "%1k can throw errors that only the caller knows, which %3n does not declare",
-        0,
-        name,
-      );
-      keepRejection(ref m);
-    }
+    passErrors(ref m, call, passes);
   }
   if (errors !== 0) {
     if (tried === 0) { // who writes the try will see what else is missing
@@ -1225,8 +1344,9 @@ function flowCall(ref m: Compiler, ref call: Node, tried: u64): void throws Limi
   }
 }
 
-// An array lent by ref cannot appear in any other argument of the call. One lent by ref
-// readonly can be read there, but not consumed or lent by ref.
+// While an array is lent, no other argument of the call lends or consumes it, and none that runs
+// after it calls something that changes or consumes it. Reading it is accepted: the value is copied
+// before the call. One lent by ref readonly can also be lent again in the same way.
 function checkBorrows(ref m: Compiler, call: Node): void {
   let parameter: Symbol | null = calleeOf(call)!.params;
   for (let lent: Node | null = call.first; lent !== null; lent = lent.next) {
@@ -1244,9 +1364,17 @@ function checkBorrows(ref m: Compiler, call: Node): void {
     while (other !== null) {
       if (other === lent) {
         before = false;
-      } else if (exclusive || !comesBefore(m, other, lent)) { // readonly: only what runs after it matters
+      } else {
         const value = other.first!;
-        const conflict = findUse(m, value, symbol, exclusive ? 0 : modeOf(m, otherParameter!));
+        const passed: u64 = modeOf(m, otherParameter!);
+        const isLent: boolean =
+          exclusive
+          && (otherParameter!.type & TY_MODE) !== 0
+          && value.kind === E_NAME
+          && symbolOf(value) === symbol;
+        const conflict = isLent ? value
+          : comesBefore(m, other, lent) ? null
+          : findUse(m, value, symbol, passed);
         if (conflict !== null) { // blame the later of the two
           const callee: u64 = tokenAt(m, call.at);
           const blamed = before ? name : conflict;
@@ -1255,7 +1383,7 @@ function checkBorrows(ref m: Compiler, call: Node): void {
             415,
             blamed.at,
             exclusive
-              ? "%2k receives %1n by `ref`, so no other argument can use it"
+              ? "%2k receives %1n by `ref`, so no other argument can lend or consume it"
               : "%2k receives %1n by `ref readonly`, so no other argument can change or consume it",
             blamed.value,
             callee,
@@ -1269,6 +1397,184 @@ function checkBorrows(ref m: Compiler, call: Node): void {
       otherParameter = otherParameter!.next;
     }
   }
+}
+
+// The parameter receives the address of a place, as in `ref x: u32`.
+function getsPlace(parameter: Symbol): boolean {
+  return parameter.marked && isStored(parameter.type);
+}
+
+// How a parameter has what is lent to it, or 0 if it has a value of its own.
+function lendingOf(parameter: Symbol): u64 {
+  return getsPlace(parameter) ? TY_REF : parameter.type & TY_MODE;
+}
+
+// While a place is lent, no later argument lends or consumes one that is the same, contains it or
+// is inside it. A pair in which no parameter is as in getsPlace is for checkBorrows.
+function checkPlaces(ref m: Compiler, call: Node): void {
+  const f = calleeOf(call)!;
+  const list = call.kind === E_APPLY ? call.second : call.first;
+  let parameter: Symbol | null = f.params;
+  for (let lent: Node | null = list; lent !== null; lent = lent.next) {
+    const mode: u64 = lendingOf(parameter!);
+    const isPlace: boolean = getsPlace(parameter!);
+    parameter = parameter!.next;
+    if (mode < TY_REF) {
+      continue;
+    }
+    const place = lent.first!;
+    let other: Symbol | null = parameter;
+    for (let later: Node | null = lent.next; later !== null; later = later.next) {
+      const value = later.first!;
+      const second: u64 = lendingOf(other!);
+      let conflict: Node | null = null;
+      if (second !== 0) {
+        const clashes: boolean = (isPlace || getsPlace(other!)) && overlaps(m, place, value);
+        conflict = clashes ? value : null;
+      }
+      if (conflict === null) {
+        conflict = lentInside(m, value, place, isPlace);
+      }
+      other = other!.next;
+      if (conflict !== null) {
+        const first = pathStart(m, conflict);
+        const callee: u64 = tokenAt(m, call.at);
+        describe(
+          ref m,
+          415,
+          first.at,
+          mode === TY_REF
+            ? "%2k receives %1n, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place"
+            : "%2k receives %1n by `ref readonly`, so until it ends nothing else can change or consume a part of it",
+          first.value,
+          callee,
+          0,
+        );
+        keepRejection(ref m);
+        return;
+      }
+    }
+  }
+}
+
+// a.fill(v) and a.set(source, ...) lend a as if by `ref`, and source as if by `ref readonly`.
+function checkWritten(ref m: Compiler, n: Node): void {
+  const list = n.first!;
+  let lent: Node | null = list;
+  for (let i: u64 = 0; i <= n.op && lent !== null; i++) {
+    const place = lent.first!;
+    for (let later: Node | null = lent.next; later !== null; later = later.next) {
+      const conflict = lentInside(m, later.first!, place, true);
+      if (conflict !== null) {
+        const first = pathStart(m, conflict);
+        const callee: u64 = tokenAt(m, n.at);
+        describe(
+          ref m,
+          415,
+          first.at,
+          i === 0
+            ? "%2k changes %1n, or a part of it, so until it ends nothing else can lend, change or consume the same place"
+            : "%2k reads %1n, or a part of it, so until it ends nothing else can change or consume the same place",
+          first.value,
+          callee,
+          0,
+        );
+        keepRejection(ref m);
+        return;
+      }
+    }
+    lent = lent.next;
+  }
+}
+
+// The variable that a place is a part of, or the expression that gives what it is a part of.
+function pathStart(m: Compiler, place: Node): Node {
+  let start = place;
+  while (start.kind === E_FIELD || start.kind === E_INDEX || start.kind === E_NARROW) {
+    start = start.first!;
+  }
+  return start;
+}
+
+function pathLength(place: Node): u64 {
+  let length: u64 = 0;
+  for (
+    let part = place;
+    part.kind === E_FIELD || part.kind === E_INDEX || part.kind === E_NARROW;
+    part = part.first!
+  ) {
+    length += part.kind === E_NARROW ? 0 : 1;
+  }
+  return length;
+}
+
+// The field or index that is the last of the first length steps of a place.
+function pathStep(place: Node, length: u64): Node {
+  let part = place;
+  let left: u64 = pathLength(place);
+  while (left > length || part.kind === E_NARROW) {
+    left -= part.kind === E_NARROW ? 0 : 1;
+    part = part.first!;
+  }
+  return part;
+}
+
+// Two places are apart if they start at different variables or if, on the way, they take different
+// fields. An index never separates them.
+function overlaps(m: Compiler, a: Node, b: Node): boolean {
+  const first = pathStart(m, a);
+  const second = pathStart(m, b);
+  if (first.kind !== E_NAME || second.kind !== E_NAME || symbolOf(first) !== symbolOf(second)) {
+    return false;
+  }
+  const length: u64 = Math.min(pathLength(a), pathLength(b));
+  for (let i: u64 = 1; i <= length; i++) {
+    const x = pathStep(a, i);
+    const y = pathStep(b, i);
+    if (x.kind === E_FIELD && y.kind === E_FIELD && x.value !== y.value) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// An argument inside this expression that changes or consumes what overlaps the place, or null.
+function lentInside(m: Compiler, n: Node, place: Node, isPlace: boolean): Node | null {
+  const kind: u64 = n.kind;
+  if (kind <= E_STRING || kind === E_NAME || kind === E_LAMBDA || kind === E_TABLE) {
+    return null;
+  }
+  if (kind === E_APPLY || (kind === E_CALL && n.value >= W_MAIN)) {
+    const f = calleeOf(n);
+    let parameter: Symbol | null = f === null ? null : f.params;
+    const list = kind === E_APPLY ? n.second : n.first;
+    for (
+      let argument: Node | null = list;
+      argument !== null && parameter !== null;
+      argument = argument.next
+    ) {
+      const mode: u64 = lendingOf(parameter);
+      const matters: boolean = isPlace || getsPlace(parameter);
+      const value = argument.first!;
+      if (matters && (mode === TY_REF || mode === TY_OWN) && overlaps(m, place, value)) {
+        return value;
+      }
+      parameter = parameter.next;
+    }
+  }
+  return lentInParts(m, n.first, place, isPlace)
+    ?? lentInParts(m, n.second, place, isPlace)
+    ?? lentInParts(m, n.third, place, isPlace);
+}
+
+function lentInParts(m: Compiler, first: Node | null, place: Node, isPlace: boolean): Node | null {
+  for (let part: Node | null = first; part !== null; part = part.next) {
+    const found = lentInside(m, part, place, isPlace);
+    if (found !== null) {
+      return found;
+    }
+  }
+  return null;
 }
 
 function comesBefore(m: Compiler, argument: Node, other: Node | null): boolean {
@@ -1286,9 +1592,8 @@ function modeOf(m: Compiler, parameter: Symbol): u64 {
   return mode === 0 ? TY_READONLY : mode;
 }
 
-// Looks for a use of the variable in an expression: any use if mode is 0, or else only those
-// that a ref readonly forbids, where mode is how the expression itself is passed. Returns the
-// node of the use, or null.
+// Looks for what changes or consumes the variable in an expression, where mode is how the
+// expression itself is passed. Returns the node of the use, or null.
 function findUse(m: Compiler, n: Node, symbol: Symbol | null, mode: u64): Node | null {
   const kind: u64 = n.kind;
   if (kind <= E_STRING || kind === E_LAMBDA || kind === E_TABLE) {
@@ -1298,47 +1603,41 @@ function findUse(m: Compiler, n: Node, symbol: Symbol | null, mode: u64): Node |
     return symbolOf(n) === symbol && mode !== TY_READONLY ? n : null;
   }
   if (kind === E_APPLY) {
-    let found: Node | null = findUse(m, n.first!, symbol, mode === 0 ? 0 : TY_READONLY);
+    let found: Node | null = findUse(m, n.first!, symbol, TY_READONLY);
     for (
       let argument: Node | null = n.second;
       argument !== null && found === null;
       argument = argument.next
     ) {
-      found = findUse(m, argument.first!, symbol, mode === 0 ? 0 : TY_READONLY);
+      found = findUse(m, argument.first!, symbol, TY_READONLY);
     }
     return found;
   }
   if (kind !== E_CALL) {
-    const inner: u64 = mode === 0 ? 0 : TY_READONLY;
-    if (kind === E_ARRAY || kind === E_OBJECT || kind === E_CONCAT) {
+    if (kind === E_ARRAY || kind === E_OBJECT || kind === E_CONCAT || kind === E_WRITE) {
       let found: Node | null = null;
       for (let part: Node | null = n.first; part !== null && found === null; part = part.next) {
-        found = findUse(m, part.first!, symbol, inner);
+        found = findUse(m, part.first!, symbol, TY_READONLY);
       }
       return found;
     }
-    const a = findUse(m, n.first!, symbol, inner);
+    const a = findUse(m, n.first!, symbol, TY_READONLY);
     if (a !== null || n.second === null) {
       return a;
     }
-    const b = findUse(m, n.second!, symbol, inner);
+    const b = findUse(m, n.second!, symbol, TY_READONLY);
     if (b !== null || kind !== E_CHOOSE) {
       return b;
     }
-    return findUse(m, n.third!, symbol, inner);
+    return findUse(m, n.third!, symbol, TY_READONLY);
   }
   const name: u64 = n.value;
   const callee = name < W_MAIN ? null : calleeOf(n);
   let parameter: Symbol | null = callee === null ? null : callee.params;
   for (let argument: Node | null = n.first; argument !== null; argument = argument.next) {
-    let passed: u64 = mode;
-    if (mode !== 0) {
-      if (parameter !== null) {
-        passed = modeOf(m, parameter);
-      } else if (name === W_FREE || isReading(name)) { // they consume or lend it
-        passed = TY_REF;
-      }
-    }
+    const passed: u64 = parameter !== null ? modeOf(m, parameter)
+      : name === W_FREE || isReading(name) ? TY_REF // they consume or lend it
+      : mode;
     const found = findUse(m, argument.first!, symbol, passed);
     if (found !== null) {
       return found;

@@ -232,8 +232,17 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
     const [row, column] = (JSON.parse(line) as { at: string }).at.split(":").slice(-2).map(Number) as [number, number];
     return /\bref(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*$/.test([...text.split("\n").slice(0, row - 1), text.split("\n")[row - 1]!.slice(0, column - 1)].join("\n"));
   };
+  // Um catch sem switch, em um texto com E extends Error. Com outra palavra antes de `(e.kind) {`, ou nenhuma, é um
+  // switch escrito errado, e format também o recusa.
+  const undoes = (line: string) => {
+    const [row, column] = (JSON.parse(line) as { at: string }).at.split(":").slice(-2).map(Number) as [number, number];
+    const plain = (part: string) => part.replace(/\/\/.*|\/\*[^]*?\*\//g, " ").replace(/\s+/g, " ");
+    const rest = plain([text.split("\n")[row - 1]!.slice(column - 1), ...text.split("\n").slice(row)].join("\n"));
+    return / extends Error\b/.test(plain(text)) && !/^(?:\w+ ?)?\( ?\w+ ?\. ?kind ?\) ?\{/.test(rest);
+  };
   // f(ref (a)) é a chamada de uma função ref, e só falta quem a declare: para format, está certo.
-  const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line) && !(/"found `\(`, expected the name of a variable"/.test(line) && afterRef(line)));
+  // E em uma função com E extends Error, um catch sem switch depende dos erros que o try pode lançar, que format não procura.
+  const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line) && !(/"found `\(`, expected the name of a variable"/.test(line) && afterRef(line)) && !(/expected `switch`"/.test(line) && undoes(line)));
   const formatted = await run("format", "format");
   const now = readFileSync(file("format"), "latin1");
   if (checked.exit === 3) {

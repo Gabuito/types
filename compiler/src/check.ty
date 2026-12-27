@@ -4,10 +4,14 @@ import {
   doesLess,
   elementOf,
   fits,
+  fixedType,
   functionOf,
+  heldBy,
   isArray,
   isBoxed,
   isCollection,
+  isFixed,
+  isFloat,
   isFunctional,
   isInterface,
   isLent,
@@ -17,6 +21,7 @@ import {
   isNullable,
   isParameter,
   isResource,
+  isStored,
   isStruct,
   isUnion,
   isWhole,
@@ -27,9 +32,11 @@ import {
   withNull,
   withoutNull,
 } from "./compound.ty";
-import { changePlace } from "./copies.ty";
+import { changePlace, checkPlace, rootOf } from "./copies.ty";
+import { checkCopy } from "./copy.ty";
 import {
   COMPARE_MAYBE,
+  COMPARE_MAYBE_F32,
   COMPARE_MAYBE_F64,
   COMPARE_TEXT,
   CONST_GLOBAL,
@@ -51,6 +58,7 @@ import {
   E_CODE,
   E_COLLECTION,
   E_CONCAT,
+  E_COPY,
   E_FIELD,
   E_FILLED,
   E_FLOAT,
@@ -76,6 +84,7 @@ import {
   E_TRY,
   E_UNARY,
   E_WIDEN,
+  E_WRITE,
   FLOW_ASSIGN,
   FLOW_DECLARE,
   FLOW_EACH,
@@ -91,6 +100,7 @@ import {
   LIMITED_FIELDS,
   LIMITED_NULLABLE,
   LIMITED_NUMERIC,
+  L_FROM_BITS,
   L_HASH,
   L_IMPORTED,
   L_INSIDE,
@@ -156,8 +166,8 @@ import {
   TR_FUNCTIONAL,
   TY_ANYTHING,
   TY_BOOLEAN,
-  TY_ELEMENT,
   TY_EXIT,
+  TY_F32,
   TY_F64,
   TY_I16,
   TY_I32,
@@ -188,6 +198,7 @@ import {
   W_BITS_OF,
   W_CHECKED,
   W_COMPARE,
+  W_COPY,
   W_ENTRIES,
   W_EVAL,
   W_FILE_FAILED,
@@ -226,6 +237,7 @@ import {
   W_WRITE_OUTPUT,
 } from "./defs.ty";
 import { checkThrow, openCaught, rejectCaught } from "./errors.ty";
+import { checkExchange } from "./exchange.ty";
 import {
   assignedInside,
   changes,
@@ -264,6 +276,7 @@ import {
   MARK_ASSIGNED,
   MARK_BOXED,
   MARK_CHANGED,
+  MARK_LENT,
   capture,
   checkApply,
   checkDemands,
@@ -276,6 +289,7 @@ import {
   scanFunction,
 } from "./lambda.ty";
 import { tellNumber, tellOutput } from "./leaving.ty";
+import { singleOf } from "./lexer.ty";
 import { MAX_MESSAGE } from "./main.ty";
 import {
   asBits,
@@ -292,6 +306,7 @@ import {
   joinTexts,
   library,
   made,
+  madeNumber,
   moved,
   noteCall,
   predefined,
@@ -315,7 +330,7 @@ import {
 } from "./memory.ty";
 import { FILE_START, callsParse, fileOf, plain, valueName, wordAt } from "./modules.ty";
 import { effectOf, numberError } from "./parser.ty";
-import { isQuiet } from "./plain.ty";
+import { isPlain, isQuiet } from "./plain.ty";
 import {
   ATTEMPT_ARGUMENT,
   ATTEMPT_CHOICE,
@@ -386,7 +401,7 @@ export function isUnsigned(type: u64): boolean {
 }
 
 export function isNumber(type: u64): boolean {
-  return type >= TY_I8 && type <= TY_F64;
+  return type >= TY_I8 && type <= TY_F32;
 }
 
 // ---------------------------------------------------------------- host functions
@@ -1270,12 +1285,23 @@ export function checkWalked(ref m: Compiler, ref n: Node): void throws Rejected 
     }
     return;
   }
-  if (isLinear(type) || !isArray(m, type)) {
+  if (isLinear(type) || (!isArray(m, type) && !(isFixed(m, type) && !pair))) {
+    if (isFixed(m, type)) {
+      n.at = n.flag;
+      try rejectNode(
+        ref m,
+        302,
+        n,
+        "%2t gives only its elements: for the index too, write `for (let i: usize = 0; i < a.length; i++)`",
+        type,
+        0,
+      );
+    }
     try unexpected(
       ref m,
       array,
       type,
-      "found %1t, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`",
+      "found %1t, but only arrays that grow, such as `u32[]`, or of fixed size, a `Map` or a `Set` can come after `of`",
     );
   }
   if (pair && !indexed) {
@@ -1362,6 +1388,7 @@ function checkEach(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   m.continueFacts = blankFactJoin(); // to be ignored
   try checkBlock(ref m, ref body);
   value.far = isWhole(element) && isQuiet(body);
+  hidden.far = isFixed(m, type) && isUnchanged(array);
   m.breakFacts = breaks;
   m.continueFacts = continues;
   m.inSwitch = inSwitch;
@@ -1371,6 +1398,12 @@ function checkEach(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   m.factCount = count;
   m.scopeMark = mark;
   closeNames(ref m, scope);
+}
+
+// Nothing changes this value before its variable ends.
+function isUnchanged(n: Node): boolean {
+  const root = rootOf(n);
+  return root.kind === E_NAME && isPlain(n) && symbolOf(root)!.constant !== 0;
 }
 
 // What comes after switch.
@@ -1480,6 +1513,10 @@ export function newLocal(ref m: Compiler, name: u64, type: u64): Symbol throws L
 
 // { a, b } = value
 function checkGroup(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  if (n.flag !== 0) {
+    try checkExchange(ref m, ref n);
+    return;
+  }
   const whole = n.first!;
   try checkDeclare(ref m, ref whole);
   const value = whole.first;
@@ -1497,12 +1534,12 @@ function checkGroup(ref m: Compiler, ref n: Node): void throws Rejected | Limit 
 
 export function hasFields(m: Compiler, type: u64): boolean {
   return isInterface(m, type)
-    || isStruct(type)
+    || (isStruct(type) && !isFixed(m, type))
     || isUnion(m, type)
     || limitOf(m, type) === LIMITED_FIELDS;
 }
 
-function checkDeclare(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+export function checkDeclare(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const value = n.first!;
   let type: u64 = n.note;
   let received: u64 = 0;
@@ -1561,7 +1598,8 @@ function checkDeclare(ref m: Compiler, ref n: Node): void throws Rejected | Limi
   symbol.at = n.at;
   symbol.constant = n.flag;
   symbol.origin = value;
-  symbol.marks = isWhole(type) && (n.mark & MARK_CHANGED) !== 0
+  symbol.marks = (isWhole(type) && (n.mark & MARK_CHANGED) !== 0)
+    || (isStored(withoutNull(type)) && (n.mark & MARK_LENT) !== 0)
     ? n.mark & MARK_BOXED | MARK_ASSIGNED
     : n.mark & MARK_BOXED;
   if (symbol.marks === MARK_BOXED) {
@@ -1672,7 +1710,43 @@ function checkExit(ref m: Compiler, f: Func, value: Node): void throws Rejected 
   }
 }
 
+// A `catch` without `switch` always lets the error go on, so for what is outside the block throws as
+// if it had no `try` around it.
+function checkUndo(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  const block = n.first!;
+  const alive: boolean = m.alive;
+  let facts: Facts | null = m.facts;
+  if (facts !== null) {
+    const mask = try assignedInside(ref m, block);
+    facts = try without(ref m, facts, mask);
+  }
+  const join = blankFactJoin();
+  try checkBlock(ref m, ref block);
+  try joinFacts(ref m, ref join);
+  m.alive = alive;
+  m.facts = facts;
+  const scope = m.scope;
+  const count: u64 = m.factCount;
+  const symbol = try newLocal(ref m, n.value, TY_VOID);
+  symbol.caught = true;
+  symbol.undoes = true;
+  symbol.constant = 1;
+  symbol.at = n.note;
+  const clause = n.second!;
+  clause.target = symbol;
+  const body = clause.second!;
+  try checkBlock(ref m, ref body);
+  try joinFacts(ref m, ref join);
+  closeNames(ref m, scope);
+  m.factCount = count;
+  endJoin(ref m, join);
+}
+
 function checkTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+  if (n.flag !== 0) {
+    try checkUndo(ref m, ref n);
+    return;
+  }
   m.inTry += 1;
   const outer = m.thrown;
   const thrown = try newLocal(ref m, 0, TY_VOID);
@@ -1756,7 +1830,7 @@ function checkTry(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   endJoin(ref m, join);
 }
 
-function checkAssign(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
+export function checkAssign(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const place = n.first!;
   const value = n.second!;
   if (place.kind === E_NAME) {
@@ -1772,14 +1846,7 @@ function checkAssign(ref m: Compiler, ref n: Node): void throws Rejected | Limit
     place.kind = E_FIELD;
     try rejectNode(ref m, 203, place, "%1n can only be read", 0, 0);
   }
-  if (isStruct(baseType)) {
-    const root = try changePlace(ref m, ref place);
-    if (root !== null) {
-      try checkRoot(ref m, root, symbol);
-    }
-  } else {
-    try checkRoot(ref m, place, symbol);
-  }
+  try checkChange(ref m, ref place, symbol);
   if (n.op !== NONE) {
     if (isNullable(type)) {
       try rejectNull(ref m, place, type);
@@ -1790,6 +1857,22 @@ function checkAssign(ref m: Compiler, ref n: Node): void throws Rejected | Limit
   try checkAs(ref m, ref value, type);
   if (isManaged(baseType)) {
     try stores(ref m, value, base);
+  }
+}
+
+// This place is about to be changed, and starts with this symbol.
+export function checkChange(
+  ref m: Compiler,
+  ref place: Node,
+  symbol: Symbol | null,
+): void throws Rejected | Limit {
+  if (!isStruct(place.first!.type)) {
+    try checkRoot(ref m, place, symbol);
+    return;
+  }
+  const root = try changePlace(ref m, ref place, false);
+  if (root !== null) {
+    try checkRoot(ref m, root, symbol);
   }
 }
 
@@ -1859,6 +1942,23 @@ function checkOperator(ref m: Compiler, ref n: Node, type: u64): void throws Rej
   }
 }
 
+// A parameter `ref x: u32` has the address of a place, and x is written as if it were x[0], with x of
+// type [u32; 1].
+function lower(ref m: Compiler, ref n: Node, symbol: Symbol): void throws Limit {
+  const type: u64 = symbol.type;
+  if (!symbol.marked || isWhole(type) || !isStored(type)) {
+    return;
+  }
+  const base = try made(ref m, n, E_NAME, try fixedType(ref m, type, 1, symbol.at));
+  base.value = n.value;
+  base.target = symbol;
+  const first = try madeNumber(ref m, n, 0, TY_USIZE);
+  n.kind = E_INDEX;
+  n.first = base;
+  n.second = first;
+  n.target = null;
+}
+
 function assignVariable(ref m: Compiler, ref n: Node): void throws Rejected | Limit {
   const place = n.first!;
   const symbol = find(m, place.value);
@@ -1894,7 +1994,11 @@ function assignVariable(ref m: Compiler, ref n: Node): void throws Rejected | Li
   if (kind !== SY_LOCAL) {
     try rejectNode(ref m, 302, place, "%1n is not a variable", 0, 0);
   }
-  if (symbol!.marked) { // it would only change what the name means here
+  if (symbol!.marked && !isStored(symbol!.type)) { // it would only change what the name means here
+    if (n.op === NONE) { // an error in the value is told first, as in any other assignment
+      const given = n.second!;
+      try checkAs(ref m, ref given, symbol!.type);
+    }
     try refuseLent(ref m, place, symbol!);
   }
   const symbol2 = symbol!;
@@ -1915,6 +2019,7 @@ function assignVariable(ref m: Compiler, ref n: Node): void throws Rejected | Li
     n.op = NONE;
   } else if (operator !== NONE) {
     try checkOperator(ref m, ref n, type);
+    try lower(ref m, ref place, symbol!);
     return;
   }
   const value = n.second!;
@@ -1928,6 +2033,7 @@ function assignVariable(ref m: Compiler, ref n: Node): void throws Rejected | Li
   }
   try setFact(ref m, symbol!, value, found);
   try flows(ref m, FLOW_ASSIGN, value, symbol);
+  try lower(ref m, ref place, symbol!);
 }
 
 function refuseLent(ref m: Compiler, place: Node, symbol: Symbol): void throws Rejected | Limit {
@@ -2497,7 +2603,7 @@ function typeOf(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected 
       try rejectNull(ref m, a!, type);
     }
     if (
-      operator === OP_INV ? !isInteger(type) : type !== TY_F64 && (type < TY_I8 || type > TY_I64)
+      operator === OP_INV ? !isInteger(type) : !isFloat(type) && (type < TY_I8 || type > TY_I64)
     ) {
       try badOperand(ref m, n, type);
     }
@@ -2564,10 +2670,13 @@ function typeOf(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected 
     return try checkObject(ref m, ref n, wanted);
   }
   if (kind === E_FILLED) {
-    return try checkFilled(ref m, ref n);
+    return try checkFilled(ref m, ref n, wanted);
   }
   if (kind === E_CONCAT) {
     return try checkTemplate(ref m, ref n);
+  }
+  if (kind === E_COPY) {
+    return try checkCopy(ref m, ref n);
   }
   return TY_BOOLEAN;
 }
@@ -2794,6 +2903,17 @@ function checkNumber(ref m: Compiler, ref n: Node, wanted: u64): void throws Rej
     }
     return;
   }
+  if (wanted === TY_F32) {
+    if (integer) { // one that does not fit in 64 bits has those of f32 already
+      n.extra = (flag > 1 ? n.value : singleOf(n.value)) | (flag & 1) << 31;
+    }
+    n.kind = E_FLOAT;
+    n.value = n.extra;
+    if ((n.value & 0x7fffffff) === 0x7f800000) { // infinity
+      try rejectNumber(ref m, n, wanted);
+    }
+    return;
+  }
   if (!isLinear(wanted) && limitOf(m, wanted) === LIMITED_NUMERIC) {
     try checkSmall(ref m, n, wanted);
     return;
@@ -2831,7 +2951,7 @@ function rejectNumber(ref m: Compiler, n: Node, type: u64): void throws Rejected
     ref m,
     303,
     n,
-    type === TY_F64 ? "%1s is too large for `f64`" : "%1s does not fit in %3t (%3r)",
+    isFloat(type) ? "%1s is too large for %3t" : "%1s does not fit in %3t (%3r)",
     type,
   );
 }
@@ -2895,6 +3015,9 @@ function rejectFile(ref m: Compiler, n: Node, name: u64): void throws Rejected {
   }
 }
 
+const COPY_FORM: string =
+  "%1n is not declared: to copy a value with everything in it, write `copy b`, with a name after it in the same line";
+
 function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
   const name: u64 = n.value;
   const symbol = name === 0 ? symbolOf(n) : find(m, name); // 0: a hidden variable
@@ -2906,6 +3029,9 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
       try rejectNode(ref m, 302, n, "%1n is not a variable", 0, 0);
     }
     try undeclared(ref m, name, n.at);
+    if (name === W_COPY) {
+      try rejectNode(ref m, 201, n, COPY_FORM, 0, 0);
+    }
     suggestDeclared(ref m, tokenAt(m, n.at), valuesHere(m, false, fileOf(n.at)), "function");
     try rejectNode(ref m, 201, n, "%1n is not declared", 0, 0);
   }
@@ -2922,6 +3048,9 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
     const symbol2 = symbol!;
     try capture(ref m, n, ref symbol2, false);
     let type: u64 = symbol!.type;
+    if (symbol!.marked) {
+      try lower(ref m, ref n, symbol!);
+    }
     if (!isLinear(type) && isUnion(m, withoutNull(type))) {
       const only = onlyCase(m, symbol!);
       if (only !== null && only.type !== 0) {
@@ -3078,7 +3207,10 @@ export function compareAs(ref m: Compiler, ref n: Node, type: u64): void throws 
   if (withoutNull(type) === TY_STRING) {
     n.flag = COMPARE_TEXT;
   } else if (isNullable(type) && isBoxed(type)) {
-    n.flag = withoutNull(type) === TY_F64 ? COMPARE_MAYBE_F64 : COMPARE_MAYBE;
+    const base: u64 = withoutNull(type);
+    n.flag = base === TY_F64 ? COMPARE_MAYBE_F64
+      : base === TY_F32 ? COMPARE_MAYBE_F32
+      : COMPARE_MAYBE;
   } else {
     return;
   }
@@ -3091,7 +3223,7 @@ export function checkBase(ref m: Compiler, ref base: Node): u64 throws Rejected 
   if (type === TY_STRING) {
     return TY_U8;
   }
-  if (!isLinear(type) && isArray(m, type)) {
+  if (!isLinear(type) && (isArray(m, type) || isFixed(m, type))) {
     return elementOf(m, type);
   }
   // a temporary own would never be released
@@ -3100,7 +3232,7 @@ export function checkBase(ref m: Compiler, ref base: Node): u64 throws Rejected 
   }
   const symbol = symbolOf(base)!; // used twice: length and address
   symbol.weight += m.weight;
-  return type & TY_ELEMENT;
+  return heldBy(type);
 }
 
 // An index or size: any unsigned type, usize for literals.
@@ -3167,6 +3299,14 @@ function isSuspectCall(m: Compiler, name: u64, at: u64): boolean {
 }
 
 function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rejected | Limit {
+  if (call.value === L_FROM_BITS && call.note === TY_F32) { // of a key: the opposite of bitsOf
+    const bits = call.first!.first!;
+    try checkAs(ref m, ref bits, TY_U32);
+    call.value = W_BITS_OF;
+    call.note = 0;
+    call.flag = 1;
+    return TY_F32;
+  }
   settleConversion(ref m, ref call);
   const name: u64 = call.value;
   if (m.failed && globalSymbol(m, name) === null && isSuspectCall(m, name, call.at)) { // it may not be the predefined one
@@ -3208,7 +3348,11 @@ function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rej
     return TY_USIZE;
   }
   if (name === W_BITS_OF) {
-    try checkAs(ref m, ref argument, TY_F64);
+    const type: u64 = try checkExpression(ref m, ref argument, TY_F64);
+    if (type === TY_F32) {
+      return TY_U32;
+    }
+    try convertTo(ref m, ref argument, type, TY_F64);
     return TY_U64;
   }
   const type: u64 = try checkExpression(ref m, ref argument, 0);
@@ -3228,7 +3372,7 @@ function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rej
     }
     return TY_VOID;
   }
-  if ((type === TY_F64 || (!isLinear(type) && isLiterals(m, type))) && name !== W_WRAP) {
+  if ((isFloat(type) || (!isLinear(type) && isLiterals(m, type))) && name !== W_WRAP) {
     try asText(ref m, ref argument);
     return TY_VOID;
   }
@@ -3339,6 +3483,7 @@ function failures(m: Compiler, n: Node | null): u64 {
     || kind === E_ARRAY
     || kind === E_OBJECT
     || kind === E_CONCAT
+    || kind === E_WRITE
     || kind === E_APPLY
   ) {
     for (let part: Node | null = kind === E_APPLY ? b : a; part !== null; part = part.next) {
@@ -3375,7 +3520,7 @@ export function failuresHere(m: Compiler, n: Node): u64 {
     const from: u64 = first === null ? 0 : first.first!.type;
     const fails: boolean = to > W_STRING
       ? isParameter(m, n.note) && typeRecord(m, n.note).name === to && calleeOf(n) === null
-      : isManaged(from) ? to !== TY_F64
+      : isManaged(from) ? !isFloat(to)
       : mayNotFit(from, to);
     return fails ? 1 << m.checkedErrors[2] : 0;
   }
@@ -3394,7 +3539,7 @@ export function failuresHere(m: Compiler, n: Node): u64 {
   if (
     (kind !== E_BINARY && kind !== S_ASSIGN)
     || operator === NONE
-    || type === TY_F64
+    || isFloat(type)
     || type === TY_STRING
     || operator >= OP_EQ
   ) {
@@ -3411,10 +3556,10 @@ export function failuresHere(m: Compiler, n: Node): u64 {
 
 // Some values of the first type are not values of the second.
 export function mayNotFit(from: u64, to: u64): boolean {
-  if (from === to || to === TY_F64) {
+  if (from === to || isFloat(to)) {
     return false;
   }
-  if (from === TY_F64) {
+  if (isFloat(from)) {
     return true;
   }
   const source: u64 = sizeShift(from);
@@ -3451,7 +3596,7 @@ function checkInside(ref m: Compiler, ref call: Node): u64 throws Rejected | Lim
     return TY_OWN | resourceNamed(m, typeRecord(m, type).name);
   }
   for (let name: u64 = 1; name < u64(m.names.length); name++) {
-    if (m.names[name].type !== 0 && resourceNamed(m, name) === (type & TY_ELEMENT)) {
+    if (m.names[name].type !== 0 && resourceNamed(m, name) === heldBy(type)) {
       return m.names[name].type;
     }
   }
@@ -3556,6 +3701,9 @@ export function checkUserCall(
       try rejectToken(ref m, 102, "found %1k, expected the name of a variable", 0);
     }
     try undeclared(ref m, name, call.at);
+    if (name === W_COPY) {
+      try rejectNode(ref m, 201, call, COPY_FORM, 0, 0);
+    }
     suggestDeclared(ref m, tokenAt(m, call.at), valuesHere(m, true, fileOf(call.at)), "function");
     try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);
   }
@@ -3628,7 +3776,9 @@ export function checkArguments(
   let parameter: Symbol | null = callee.params;
   while (parameter !== null && argument !== null) {
     const type: u64 = parameter.type;
-    if (parameter.marked) {
+    if (parameter.marked && isStored(type)) {
+      try checkPlace(ref m, ref argument, type, name);
+    } else if (parameter.marked) {
       const value = argument.first!;
       try checkAs(ref m, ref value, type);
       try checkMarked(ref m, argument, name);
@@ -3692,7 +3842,7 @@ export function checkArgument(
   if (found === TY_STRING && type === (TY_READONLY | TY_U8)) { // a readable array of bytes
     return;
   }
-  const same: boolean = isLinear(found) && ((found ^ type) & TY_ELEMENT) === 0;
+  const same: boolean = isLinear(found) && heldBy(found) === heldBy(type);
   // ref readonly cannot become ref
   if (!same || n.kind !== E_NAME || (mode === TY_REF && (found & TY_MODE) === TY_READONLY)) {
     try mismatch(ref m, n, type, found);

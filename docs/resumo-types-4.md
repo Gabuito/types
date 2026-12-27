@@ -1,8 +1,9 @@
 # Resumo do Types-4
 
-Este é um resumo. A norma é [types-4.md](types-4.md), em inglês, e vale ela onde os dois diferirem. No compilador estão a 0.4.0 e o `struct`, ainda sem `[T; N]`.
+Este é um resumo. A norma é [types-4.md](types-4.md), em inglês, e vale ela onde os dois diferirem. No compilador estão a 0.4.0, `struct`, `[T; N]`, `ref` em números e `struct`, `fill`, `set`, `f32`, a troca, `copy` e o `catch` que desfaz.
 
 - **`struct`:** dados guardados por valor, dentro do vetor ou do objeto. `=` copia, como em um número. Só tem números, `boolean`, outros `struct` e vetores de tamanho fixo, `[T; N]`, com o layout de C. Mudar uma cópia por engano é recusado quando ela está em um `const`, em um `for...of` ou em um parâmetro sem `ref`.
+- **`fill` e `set`:** em `own T[]`, `ref T[]` e `[T; N]`, `a.fill(0)` enche o vetor e `a.set(b, 4)` copia `b` para `a` a partir do elemento 4.
 - **`f32`:** número de 32 bits, com as mesmas operações de `f64` e sem conversão automática.
 - **`copy b`:** uma duplicata completa, que mantém os vínculos entre os objetos. `=` continua a compartilhar, e `{ ...b, x: 3 }`, a montar um objeto novo.
 - **Troca:** `[a[i], a[j]] = [a[j], a[i]]` troca dois lugares, sem alocar. É recusada se achar um lugar depende do que o outro muda.

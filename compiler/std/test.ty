@@ -227,6 +227,9 @@ function #matches<T extends Json>(ref c: Comparison, actual: T, expected: T): bo
   #float {
     return actual === expected || (actual !== actual && expected !== expected) || differ(ref c, `${actual}`, `${expected}`);
   }
+  #single {
+    return actual === expected || (actual !== actual && expected !== expected) || differ(ref c, `${actual}`, `${expected}`);
+  }
   #boolean {
     return actual === expected || differ(ref c, `${actual}`, `${expected}`);
   }

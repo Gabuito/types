@@ -32,6 +32,7 @@ const cases: Case[] = [
   ["#setOf", `const s = new Set(["a", "a"]); if (s.size === 1) { write("sim"); }`, "sim"],
   ["#setOfFloats", `const s = new Set<f64>([1.5, 1.5]); if (s.size === 1) { write("sim"); }`, "sim"],
   ["#setOfFloats", `const s = new Set([Math.sqrt(4), Math.sqrt(4)]); if (s.size === 1) { write("sim"); }`, "sim"],
+  ["#setOfSingles", `const s = new Set<f32>([1.5, 1.5]); if (s.size === 1) { write("sim"); }`, "sim"],
   ["#mapGet", `const m = new Map<string, string>(); write(m.get("a") ?? "-");`, "-"],
   ["#mapHas", `const m = new Map<string, string>(); if (!m.has("a")) { write("sim"); }`, "sim"],
   ["#mapSet", `const m = new Map<string, string>(); m.set("a", "b"); if (m.size === 1) { write("sim"); }`, "sim"],
@@ -42,11 +43,13 @@ const cases: Case[] = [
   ["#mapValues", `const m = new Map<string, string>(); if (m.values().length === 0) { write("sim"); }`, "sim"],
   ["#setAdd", `const s = new Set<string>(); s.add("a"); if (s.size === 1) { write("sim"); }`, "sim"],
   ["#keyBits", `const s = new Set<f64>(); if (!s.has(1)) { write("sim"); }`, "sim"],
+  ["#keyBitsSingle", `const s = new Set<f32>(); if (!s.has(1)) { write("sim"); }`, "sim"],
   ["#walk", `for (const x of new Set(["a", "b"])) { write(x); }`, "ab"],
   ["#advance", `for (const x of new Set(["a", "b"])) { if (x === "b") { write(x); } }`, "b"],
   ["#keyAt", `const s = new Set<f64>([1.5]); for (const x of s) { if (x === 1.5) { write("sim"); } }`, "sim"],
   ["#valueAt", `const m = new Map<string, string>(); m.set("a", "b"); for (const [k, v] of m) { write(k); write(v); }`, "ab"],
   ["#indexOf", `if ("ab".indexOf("b") === 1) { write("sim"); }`, "sim"],
+  ["#indexOfSingle", `const a: f32[] = [1.5, 2.5]; if (a.indexOf(2.5) === 1) { write("sim"); }`, "sim"],
   ["#includes", `if ("ab".includes("b")) { write("sim"); }`, "sim"],
   ["#startsWith", `if ("ab".startsWith("a")) { write("sim"); }`, "sim"],
   ["#endsWith", `if ("ab".endsWith("b")) { write("sim"); }`, "sim"],
@@ -65,6 +68,7 @@ const cases: Case[] = [
   ["#textFloat", "print(Math.sqrt(4));", "2\n"],
   ["#textFloat", "write(`${half(3)}`);", "1.5", "function half(x: f64): f64 { return x / 2; }"],
   ["#textFloat", "const t = `${Math.sqrt(4)}`; const a = [t]; if (t !== \"2\") { a[1] = t; }", ""],
+  ["#textSingle", "write(`${f32(0.1)}`);", "0.1"],
   ["#sortNumbers", `const a: u8[] = [98, 97]; a.sort(); if (a[0] === 97) { write("sim"); }`, "sim"],
   ["#sortNumbers", `const a = [Math.sqrt(9), Math.sqrt(4)]; a.sort(); if (a[0] < 3) { write("sim"); }`, "sim"],
   ["#sortTexts", `const a = ["b", "a"]; a.sort(); write(a[0]);`, "a"],
@@ -75,6 +79,7 @@ const cases: Case[] = [
   ["#parseF64", parsed("f64", "1.5"), "sim"],
   // O número é pequeno demais para a conta curta: precisa das contas com muitos algarismos.
   ["#parseF64", parsed("f64", `0.${"0".repeat(300)}${"123456789".repeat(9)}`), "sim"],
+  ["#parseSingle", parsed("f32", "1.5"), "sim"],
 ];
 
 const folder = workFolder("library");

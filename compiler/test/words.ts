@@ -1,13 +1,35 @@
 // Cada palavra que o compilador conhece, chamada com listas de argumentos que não são as dela, sozinha,
 // com new, com <u32> e como método e campo de vários valores. O compilador aceita ou diz o que está errado:
 // nunca para no meio. As formas vão juntas em um programa, cada uma na sua função.
+// Antes, o número de cada constante de defs.ty que é uma palavra (W_, L_, V_, KW_) ou o tipo com o nome de uma (TY_)
+// precisa ser o lugar dessa palavra na lista: uma palavra nova no meio muda o de todas as seguintes.
 // Uso: node compiler/test/words.ts
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { compiler, root, workFolder } from "./system.ts";
 
-const texts = readFileSync(join(root, "compiler/src/defs.ty"), "utf8").match(/"[^"]*"/g)!.join(" ");
+const definitions = readFileSync(join(root, "compiler/src/defs.ty"), "utf8");
+let failures = 0;
+const known = /"(i8 i16 [^"]*)"/.exec(definitions)![1]!.trim().split(" ");
+const plain = (text: string) => text.replace(/\W|_/g, "").toLowerCase();
+const KEYWORD = Number(/^export const KEYWORD: u64 = (\d+);/m.exec(definitions)![1]);
+const LAST_TYPE = known.indexOf("string") + 1;
+const OTHER: Record<string, string> = { W_ARRAY_TYPE: "Array", W_MAP_TYPE: "Map", W_SET_TYPE: "Set", L_TABLE: "#Map", V_TEXT: "#name" }; // têm outro nome
+let constants = 0;
+for (const [, kind, name, number] of definitions.matchAll(/^export const (W|L|V|KW|TY)_(\w+): u64 = (\d+);/gm)) {
+  const at = Number(number) - (kind === "KW" ? KEYWORD : 0);
+  if (kind === "TY" && (at === 0 || at > LAST_TYPE)) continue; // sem uma palavra
+  constants++;
+  const word = known[at - 1] ?? "nenhuma palavra";
+  if (OTHER[`${kind}_${name}`] === word || plain(word) === plain(name!)) continue;
+  failures++;
+  console.log(`FALHOU ${kind}_${name} em defs.ty é ${number}, que é o lugar de ${word}`);
+}
+if (constants < 300) throw new Error(`só ${constants} constantes achadas em defs.ty`);
+if (failures > 0) process.exit(1);
+
+const texts = definitions.match(/"[^"]*"/g)!.join(" ");
 const names = [...new Set(texts.match(/[A-Za-z]\w+/g))];
 const values = ["a", "t", "m", "s", "Math", "f", "o", "checked", "n"];
 const lists = ["", "1", "t", "null", "[]", "{}", "(x) => x", "f", "1, 2", "a, 1, 2", "{}, {}", "...a", "ref a", "1, 2, 3, 4", "undefinedName"];
@@ -24,7 +46,6 @@ const accepts = (list: string[]) => {
   const result = spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8", maxBuffer: 1 << 26 });
   return result.status === 0 || result.status === 1 ? "" : `${result.status ?? result.signal} ${result.stderr.slice(0, 300)}`;
 };
-let failures = 0;
 const search = (list: string[]): void => {
   const message = accepts(list);
   if (message === "") return;
@@ -38,5 +59,5 @@ const search = (list: string[]): void => {
 };
 for (let i = 0; i < forms.length; i += 90) search(forms.slice(i, i + 90)); // menos que os 100 erros que são mostrados
 rmSync(folder, { recursive: true });
-console.log(`${forms.length} formas de ${names.length} palavras, ${failures} falhas`);
+console.log(`${forms.length} formas de ${names.length} palavras, ${constants} constantes, ${failures} falhas`);
 process.exit(failures ? 1 : 0);

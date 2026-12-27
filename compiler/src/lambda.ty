@@ -26,6 +26,7 @@ import {
   isLinear,
   isManaged,
   isSameType,
+  isStored,
   isUnion,
   newType,
   placeRecord,
@@ -58,6 +59,7 @@ import {
   E_STRING,
   E_TABLE,
   E_TRY,
+  E_WRITE,
   FUNCTION_JOINED,
   FUNCTION_LITERAL,
   FUNCTION_TYPE,
@@ -91,10 +93,11 @@ import {
   TY_U64,
   TY_VOID,
   W_ARGS,
+  W_FILL,
   W_MAP_TYPE,
   W_READ_ALL,
   W_READ_LINE,
-  W_READ_TEXT,
+  W_SET,
   W_SET_TYPE,
 } from "./defs.ty";
 import { giveFact } from "./facts.ty";
@@ -139,6 +142,7 @@ const MARK_CAPTURED: u64 = 1;
 export const MARK_ASSIGNED: u64 = 2;
 export const MARK_CHANGED: u64 = 4; // a field of it is assigned, which counts only for a struct
 export const MARK_BOXED: u64 = 3;
+export const MARK_LENT: u64 = 8; // a call may change it, which counts only for what isStored accepts
 
 export function scanFunction(ref m: Compiler, f: Func, depth: u64): void throws Limit {
   const scope = m.scan;
@@ -178,9 +182,23 @@ function scanUse(ref m: Compiler, name: u64, depth: u64, mark: u64): void {
     const declaration = entry.node;
     if (symbol !== null) {
       symbol.marks = symbol.marks | found & MARK_BOXED;
+      if ((found & MARK_LENT) !== 0 && isStored(symbol.type)) {
+        symbol.marks = symbol.marks | MARK_ASSIGNED;
+      }
     } else if (declaration !== null) {
       declaration.mark = declaration.mark | found;
     }
+  }
+}
+
+// The same for the variable that this is a part of.
+function scanPart(ref m: Compiler, n: Node | null, depth: u64, mark: u64): void {
+  let base: Node | null = n;
+  while (base !== null && (base.kind === E_FIELD || base.kind === E_INDEX)) {
+    base = base.first;
+  }
+  if (base !== null && base.kind === E_NAME) {
+    scanUse(ref m, base.value, depth, mark);
   }
 }
 
@@ -189,6 +207,9 @@ function scanList(ref m: Compiler, first: Node | null, depth: u64): void throws 
     const kind: u64 = part.kind;
     const value = kind === S_EXPRESSION || kind === S_FIELD ? part.first : part;
     try scan(ref m, value, depth);
+    if (kind === S_EXPRESSION && part.flag !== 0) {
+      scanPart(ref m, value, depth, MARK_LENT);
+    }
   }
 }
 
@@ -223,6 +244,9 @@ export function scan(ref m: Compiler, n: Node | null, depth: u64): void throws L
     try scanList(ref m, a, depth);
   } else if (kind === E_APPLY || kind === E_METHOD || kind === E_COLLECTION) {
     try scan(ref m, a, depth);
+    if (kind === E_METHOD && (name === W_FILL || name === W_SET)) {
+      scanPart(ref m, a, depth, MARK_CHANGED);
+    }
     try scanList(ref m, b, depth);
   } else if (kind === E_OBJECT) {
     try scan(ref m, b, depth);
@@ -244,13 +268,7 @@ export function scan(ref m: Compiler, n: Node | null, depth: u64): void throws L
       scanUse(ref m, assigned, depth, MARK_ASSIGNED);
     } else {
       try scan(ref m, a, depth);
-      let base: Node | null = a;
-      while (base !== null && base.kind === E_FIELD) {
-        base = base.first;
-      }
-      if (base !== null && base.kind === E_NAME) {
-        scanUse(ref m, base.value, depth, MARK_CHANGED);
-      }
+      scanPart(ref m, a, depth, MARK_CHANGED);
     }
     try scan(ref m, b, depth);
   } else if (kind === S_LOOP) {
@@ -310,13 +328,13 @@ export function capture(
     return;
   }
   const type: u64 = symbol.type;
-  if (isLinear(type)) {
+  if (isLinear(type) || (symbol.marked && isStored(type))) {
     relate(ref m, symbol);
     try rejectNode(
       ref m,
       419,
       n,
-      isLent(type)
+      isLent(type) || symbol.marked
         ? "%1n is lent by `ref`, so a function kept as a value cannot use it"
         : "%1n is %2t, and this function could be called after it is freed, so it cannot use it",
       type,
@@ -1234,6 +1252,7 @@ function unguarded(m: Compiler, n: Node | null): Node | null {
     kind === E_CALL
     || kind === E_ARRAY
     || kind === E_CONCAT
+    || kind === E_WRITE
     || kind === E_OBJECT
     || kind === S_GROUP
     || kind === S_BLOCK;
@@ -1321,6 +1340,7 @@ function settle(ref m: Compiler, ref n: Node | null): void throws Limit {
     kind === E_CALL
     || kind === E_ARRAY
     || kind === E_CONCAT
+    || kind === E_WRITE
     || kind === E_OBJECT
     || kind === S_GROUP
     || kind === S_BLOCK

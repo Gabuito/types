@@ -7,9 +7,9 @@ import {
   typeRecord,
   withoutNull,
 } from "./compound.ty";
-import { TY_BOOLEAN, TY_I8, TY_NULL } from "./defs.ty";
+import { TR_FIXED, TY_BOOLEAN, TY_I8, TY_NULL } from "./defs.ty";
 import { sizeShift } from "./generate.ty";
-import { Limit, Rejected, reject } from "./memory.ty";
+import { Limit, reject } from "./memory.ty";
 import { breakType, isBroken, keepRejection } from "./recover.ty";
 import { Compiler, Field, TypeRecord } from "./shapes.ty";
 
@@ -17,7 +17,7 @@ import { Compiler, Field, TypeRecord } from "./shapes.ty";
 // A struct has the layout of C: the fields in the order of the source, each one aligned. With
 // `| null`, one more word comes after it, which is 1 when there is a value and 0 when there is none.
 
-const MAX_STRUCT: u64 = 65536;
+export const MAX_STRUCT: u64 = 65536;
 
 // How many bytes a value of this type takes in an array or in a struct.
 export function sizeOf(m: Compiler, type: u64): u64 {
@@ -42,11 +42,16 @@ function alignmentOf(m: Compiler, type: u64): u64 {
 }
 
 // Finds the places of the fields, after those of the structs inside of it.
-export function placeStruct(ref m: Compiler, ref record: TypeRecord): void throws Limit {
+export function placeStruct(ref m: Compiler, ref record: TypeRecord, type: u64): void throws Limit {
   if (record.size !== 0 || record.broken) {
     return;
   }
   record.placing = true;
+  if (record.kind === TR_FIXED) {
+    try placeElements(ref m, ref record, type);
+    record.placing = false;
+    return;
+  }
   let size: u64 = 0;
   record.alignment = 1;
   record.count = 0;
@@ -81,7 +86,7 @@ export function placeStruct(ref m: Compiler, ref record: TypeRecord): void throw
         );
         break;
       }
-      try placeStruct(ref m, ref inner);
+      try placeStruct(ref m, ref inner, type);
       if (inner.broken) {
         breakType(ref m, ref record);
         break;
@@ -102,7 +107,7 @@ export function placeStruct(ref m: Compiler, ref record: TypeRecord): void throw
         field.at,
         (type & TY_NULL) !== 0
           ? "%1n is %2t, but a field of a `struct` cannot be `null`: use another value to say that there is none, or an `interface`"
-          : "%1n is %2t, but a field of a `struct` can only be a number, `boolean` or another `struct`: for anything else, use an `interface`",
+          : "%1n is %2t, but a field of a `struct` can only be a number, `boolean`, another `struct` or an array of fixed size, `[T; N]`: for anything else, use an `interface`",
         field.name,
         type,
       );
@@ -135,6 +140,48 @@ export function placeStruct(ref m: Compiler, ref record: TypeRecord): void throw
     return;
   }
   record.size = size;
+}
+
+// The same for [T; N].
+function placeElements(ref m: Compiler, ref record: TypeRecord, type: u64): void throws Limit {
+  const element: u64 = record.element;
+  if (isStruct(element)) {
+    const inner = typeRecord(m, element);
+    if (inner.placing) {
+      try refuseField(
+        ref m,
+        318,
+        ref record,
+        record.at,
+        "%2t is inside of a `struct` that it has inside, and both are stored by value, so they would have no end",
+        0,
+        type,
+      );
+      return;
+    }
+    try placeStruct(ref m, ref inner, element);
+    if (inner.broken) {
+      breakType(ref m, ref record);
+      return;
+    }
+  }
+  const one: u64 = sizeOf(m, element);
+  if (record.count > MAX_STRUCT / one) {
+    try refuseField(
+      ref m,
+      302,
+      ref record,
+      record.at,
+      record.count > MAX_STRUCT
+        ? `%2t has more than ${MAX_STRUCT} bytes, which is the most that an array of fixed size can take: use one that grows, as in \`u32[]\``
+        : `%2t takes ${record.count * one} bytes, and an array of fixed size can take at most ${MAX_STRUCT}: use one that grows, as in \`u32[]\``,
+      0,
+      type,
+    );
+    return;
+  }
+  record.size = one * record.count;
+  record.alignment = alignmentOf(m, element);
 }
 
 function refuseField(

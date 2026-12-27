@@ -22,19 +22,20 @@ export const TY_U32: u64 = 7;
 export const TY_U64: u64 = 8;
 export const TY_USIZE: u64 = 9;
 export const TY_F64: u64 = 10;
-export const TY_BOOLEAN: u64 = 11;
-export const TY_STRING: u64 = 12;
-export const TY_EXIT: u64 = 13; // result of main: a union of exit codes
+export const TY_F32: u64 = 11;
+export const TY_BOOLEAN: u64 = 12;
+export const TY_STRING: u64 = 13;
+export const TY_EXIT: u64 = 15; // result of main: a union of exit codes
 export const TY_OWN: u64 = 0x20;
 export const TY_REF: u64 = 0x40;
 export const TY_READONLY: u64 = 0x60; // ref readonly
 export const TY_MODE: u64 = 0x60;
 export const TY_ELEMENT: u64 = 0x1f;
 // In the place of an element, with own or ref: what the system closes. The others are arrays.
-export const TY_FILE_READER: u64 = 12;
-export const TY_FILE_WRITER: u64 = 13;
-export const TY_CONNECTION: u64 = 14;
-export const TY_LISTENER: u64 = 15;
+export const TY_FILE_READER: u64 = 0x20000000000;
+export const TY_FILE_WRITER: u64 = 0x20000000001;
+export const TY_CONNECTION: u64 = 0x20000000002;
+export const TY_LISTENER: u64 = 0x20000000003;
 export const TY_NULL: u64 = 0x10; // added to a type other than own and ref: | null
 export const TY_ANYTHING: u64 = 14; // parameter of the library that takes any value, as 64 bits
 // Arrays that grow and interfaces are multiples of this one, by which they are numbered.
@@ -51,6 +52,7 @@ export const TR_PARAMETER: u64 = 5;
 export const TR_COLLECTION: u64 = 6; // element = type of the keys
 export const TR_NAMED: u64 = 7; // generic type that is only another name
 export const TR_STRUCT: u64 = 8;
+export const TR_FIXED: u64 = 9; // [element; count], which is a value, as a struct
 
 export const FAILED: u64 = 0xfffffffe; // the same, after an error in it
 export const READING: u64 = 0xffffffff; // in the place of the token of a declaration, while it is read
@@ -66,6 +68,7 @@ export const LIMITED_FIELDS: u64 = 6;
 export const LIMITED_ERROR: u64 = 7; // E extends Error
 export const LIMITED_EFFECT: u64 = 8;
 export const LIMITED_JSON: u64 = 9;
+export const LIMITED_COPYABLE: u64 = 10;
 
 // ---------------------------------------------------------------- tokens
 export const K_END: u64 = 0;
@@ -156,7 +159,7 @@ export const OP_CHOOSE: u64 = 19; // only for messages
 // their tokens is KEYWORD plus the number, and the scalar types come first, so that their number
 // is also their type), the predefined names, and names with a meaning only in some places.
 export const WORDS: string =
-  "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string #spare void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiplyHigh #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values #unused Equal Key Ordered Numeric Nullable Effect #map #filter #findOne #findIndex #some #every #forEach #reduce #sortBy #shift #splice #append #compare #compareFloat #Map #newMap #setOf #setOfFloats #mapGet #mapHas #mapSet #mapDelete #mapClear #mapKeys #mapValues #setAdd #keyBits #walk #advance #keyAt #valueAt #walking #hash #nothing #hashNumber #hashText #call #callLong #failure #imported #windows #place #word #misuse #environment #noRandom #plain #report #flush #onStop #stops import from as require time sleep random env net connect listen FileReader FileWriter Connection Listener flush sync finish peer port accept #inside #owned #readerRead #readerLine #writerWrite #writerFlush #writerSync FileFailed Json JsonValue parseJson parseJsonExact #unsigned #signed #float #boolean #string #any #list #literals #object #union #each #choose #convert #highest #required #name #first #tagText #tag #field #came #variable #type #declared #element #read #write #size test #run #thrown #tests #errors #number #test #path #line #column #known #all #attempt #tell #describe #matches #start #listenerAccept #listenerPort #connectionRead #connectionWrite #connectionFinish #connectionPeer var undefined eval prototype arguments entries readText writeText readFile writeFile number #raw #own #ref #throws #uses f32 struct #filled #reverseAll #fillAll ";
+  "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 f32 boolean string void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiplyHigh #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values #unused Equal Key Ordered Numeric Nullable Effect #map #filter #findOne #findIndex #some #every #forEach #reduce #sortBy #shift #splice #append #compare #compareFloat #Map #newMap #setOf #setOfFloats #mapGet #mapHas #mapSet #mapDelete #mapClear #mapKeys #mapValues #setAdd #keyBits #walk #advance #keyAt #valueAt #walking #hash #nothing #hashNumber #hashText #call #callLong #failure #imported #windows #place #word #misuse #environment #noRandom #plain #report #flush #onStop #stops import from as require time sleep random env net connect listen FileReader FileWriter Connection Listener flush sync finish peer port accept #inside #owned #readerRead #readerLine #writerWrite #writerFlush #writerSync FileFailed Json JsonValue parseJson parseJsonExact #unsigned #signed #float #boolean #string #any #list #literals #object #union #each #choose #convert #highest #required #name #first #tagText #tag #field #came #variable #type #declared #element #read #write #size test #run #thrown #tests #errors #number #test #path #line #column #known #all #attempt #tell #describe #matches #start #listenerAccept #listenerPort #connectionRead #connectionWrite #connectionFinish #connectionPeer var undefined eval prototype arguments entries readText writeText readFile writeFile number #raw #own #ref #throws #uses #spare struct #filled #reverseAll #fillAll #textSingle #parseSingle #keyBitsSingle #setOfSingles #indexOfSingle #single copy Copyable at ";
 export const KEYWORD: u64 = 64;
 export const KW_VOID: u64 = 78;
 export const KW_OWN: u64 = 79;
@@ -192,10 +195,10 @@ export const KW_FALSE: u64 = 108;
 export const KW_INTERFACE: u64 = 109;
 export const KW_NULL: u64 = 110;
 export const KW_DEFAULT: u64 = 111;
-export const KW_STRING: u64 = 76;
+export const KW_STRING: u64 = 77;
 export const LAST_WORD: u64 = 47;
 // predefined names, which cannot be declared again
-export const W_STRING: u64 = 12; // the last one of a conversion
+export const W_STRING: u64 = 13; // the last one of a conversion
 export const W_IN: u64 = 42;
 export const W_ALLOC: u64 = 48;
 export const W_WRAP: u64 = 49;
@@ -224,12 +227,21 @@ export const W_RUN_FAILED: u64 = 68;
 export const W_INPUT_TOO_LONG: u64 = 69;
 // raw, own, ref, throws and uses, in this order, where they are names
 export const W_RAW: u64 = 384;
-export const W_F32: u64 = 389; // a type that comes later: nothing can have its name
 export const W_STRUCT: u64 = 390; // before the name of a declaration, its token has the kind KW_INTERFACE
 // functions of lib/array.ty for arrays of structs
 export const L_FILLED: u64 = 391;
 export const L_REVERSE_ALL: u64 = 392;
 export const L_FILL_ALL: u64 = 393;
+// what the library does with f32 in another way than with f64
+export const L_TEXT_SINGLE: u64 = 394;
+export const L_PARSE_SINGLE: u64 = 395;
+export const L_KEY_BITS_SINGLE: u64 = 396;
+export const L_SET_OF_SINGLES: u64 = 397;
+export const L_INDEX_OF_SINGLE: u64 = 398;
+export const V_SINGLE: u64 = 399; // of std/json
+export const W_COPY: u64 = 400; // it only means something before a name
+export const W_COPYABLE: u64 = 401;
+export const W_AT: u64 = 402; // a name that a correction gives
 // free for the program to use
 export const FIRST_REGISTER: u64 = 70;
 export const LAST_REGISTER: u64 = 90;
@@ -535,7 +547,7 @@ export const L_CONNECTION_PEER: u64 = 372;
 // expressions
 // Here, a is the node in first, b the one in second and c the one in third.
 //   E_INT    value = magnitude, flag 1 = negative, 2 = too large, extra = value as f64
-//   E_FLOAT  value = f64 bits, sign included
+//   E_FLOAT  value = bits, sign included, and before its type is known extra = the same as f32
 //   E_STRING value = offset of its text, extra = length, op = first byte, note = its number in the
 //            types of literals
 //   E_NAME   value = name, target = symbol
@@ -564,8 +576,9 @@ export const E_CALL: u64 = 14;
 //   S_ASSIGN  a = place, b = value, op = operator or NONE
 //   S_LOOP    a = first, b = condition, c = step, body
 //   S_TRY     a = block, b = cases, value = catch name, note = its position, op = position of the
-//             switch
-//   S_THROW   value = name, a = fields, extra = errors, one bit each. Flag 1 = throw e, with e in a
+//             switch. Flag 1 = the catch has no switch: it undoes, and is one case without labels
+//   S_THROW   value = name, a = fields, extra = errors, one bit each. Flag 1 = throw e, with e in a,
+//             and 2 = the same in a catch that undoes
 //   S_CASE    a = labels (S_LABEL), b = statements, flag 1 = has statements. In a catch: target = its
 //             variable, extra and op = where errors with and without fields arrive
 //   S_EXPRESSION a = the expression. An argument also has its first token in mark and its last one
@@ -642,7 +655,8 @@ export const E_COLLECTION: u64 = 52;
 export const E_CODE: u64 = 54;
 //   E_TABLE    a global constant that is an array: target = symbol
 export const E_TABLE: u64 = 53;
-//   S_GROUP    a = statements in the scope around it
+//   S_GROUP    a = statements in the scope around it. Flag 1 = [a, b] = [b, a]: see exchange.ty.
+//              Tokens of a: from value to op. Of b: from note to extra
 //   E_LET      a goes to the hidden variable in target, and then b
 export const S_GROUP: u64 = 55;
 export const E_LET: u64 = 56;
@@ -651,6 +665,11 @@ export const E_KNOWN: u64 = 57;
 //   E_KEPT     a, a variable that `+=` makes longer: its text gets another name, so from now on
 //              it stays as it is
 export const E_KEPT: u64 = 59;
+//   E_WRITE    a = parts (S_EXPRESSION): an array and what goes to it, which is the value of fill if op
+//              is 0, or else the arguments of set
+export const E_WRITE: u64 = 60;
+//   E_COPY     a, copied with everything that it reaches
+export const E_COPY: u64 = 61;
 // after an error in it
 //   S_BROKEN  flag 1 = some path in it ends the function
 export const S_BROKEN: u64 = 58;
@@ -658,6 +677,7 @@ export const S_BROKEN: u64 = 58;
 export const COMPARE_TEXT: u64 = 1;
 export const COMPARE_MAYBE: u64 = 2; // whole numbers that may be null
 export const COMPARE_MAYBE_F64: u64 = 3;
+export const COMPARE_MAYBE_F32: u64 = 4;
 
 // ---------------------------------------------------------------- symbols and functions
 
@@ -734,6 +754,7 @@ export const DEFECT_CONVERT: u64 = 4;
 export const DEFECT_SHIFT: u64 = 5;
 export const DEFECT_NULL: u64 = 6;
 // entries of runtime/managed.inc
+export const SPREAD_AT: u64 = 0x100; // in runtime/move.asm
 export const RM_NEW_OBJECT: u64 = 1;
 export const RM_NEW_ARRAY: u64 = 2;
 export const RM_ARRAY_GROW: u64 = 3;
@@ -749,7 +770,9 @@ export const RM_F64_MIN: u64 = 12;
 export const RM_F64_MAX: u64 = 13;
 export const RM_CLOSE: u64 = 15;
 export const RM_APPEND: u64 = 16;
-export const RM_FUNCTIONS: u64 = 17; // the first of those called like functions of the program
+export const RM_MAYBE_EQUAL_F32: u64 = 17;
+export const RM_COPY: u64 = 18;
+export const RM_FUNCTIONS: u64 = 19; // the first of those called like functions of the program
 export const ARRAY_STORAGE: u64 = 16;
 export const ARRAY_CAPACITY: u64 = 24;
 export const ARRAY_SIZE: u64 = 32;

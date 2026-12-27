@@ -389,7 +389,8 @@ export function assigned(ref m: Compiler, first: Node | null): Facts | null thro
     } else if (kind === S_DECLARE) {
       try hide(ref m, name);
     } else if (kind === S_GROUP) {
-      try assigned(ref m, a);
+      const inside = try assigned(ref m, a);
+      found = try either(ref m, found, inside);
     } else if (kind === S_IF) {
       const yes = try assignedInside(ref m, b);
       found = try either(ref m, found, yes);

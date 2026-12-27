@@ -9,6 +9,7 @@ import {
 import {
   completeTypes,
   hasRecord,
+  heldBy,
   isArray,
   isFunctional,
   isLiterals,
@@ -71,6 +72,7 @@ import {
   SY_FUNCTION,
   TR_ARRAY,
   TR_COLLECTION,
+  TR_FIXED,
   TR_FUNCTIONAL,
   TR_LITERALS,
   TY_ELEMENT,
@@ -78,6 +80,7 @@ import {
   TY_MODE,
   TY_OWN,
   TY_REF,
+  TY_VALUE,
   TY_VOID,
   USES_ARGS,
   USES_CONNECT,
@@ -239,7 +242,8 @@ function sayNumber(ref m: Compiler, r: ref u8[], value: u64): void {
 }
 
 const RESOURCE_NAMES: string = "FileReader FileWriter Connection Listener ";
-const TYPE_NAMES: string = "void i8 i16 i32 i64 u8 u16 u32 u64 usize f64 boolean string exit-code ";
+const TYPE_NAMES: string =
+  "void i8 i16 i32 i64 u8 u16 u32 u64 usize f64 f32 boolean string value exit-code ";
 
 // True after enough text of a type. One that repeats others can be longer than any program.
 function isCut(ref m: Compiler, r: ref u8[]): boolean {
@@ -301,10 +305,14 @@ function sayType(
     say(ref m, ref r, mode === TY_OWN ? "own " : mode === TY_REF ? "ref " : "ref readonly ");
   }
   if (isResource(type)) {
-    sayWord(ref m, ref r, RESOURCE_NAMES, (type & TY_ELEMENT) - TY_FILE_READER);
+    sayWord(ref m, ref r, RESOURCE_NAMES, heldBy(type) - TY_FILE_READER);
     return;
   }
-  sayWord(ref m, ref r, TYPE_NAMES, type & TY_ELEMENT);
+  if (type >= TY_VALUE) {
+    sayType(ref m, ref r, s, heldBy(type), json);
+  } else {
+    sayWord(ref m, ref r, TYPE_NAMES, type & TY_ELEMENT);
+  }
   if (mode !== 0) {
     say(ref m, ref r, "[]");
   }
@@ -322,6 +330,13 @@ function sayManaged(
   if (kind === TR_FUNCTIONAL) {
     const f = which.func!;
     sayFunctionType(ref m, ref r, s, f, json);
+    return;
+  }
+  if (kind === TR_FIXED) {
+    const element: u64 = which.element;
+    say(ref m, ref r, "[");
+    sayType(ref m, ref r, s, element, json);
+    say(ref m, ref r, `; ${which.count}]`);
     return;
   }
   if (kind === TR_COLLECTION) {
@@ -646,6 +661,9 @@ function errorTitle(code: u64): string {
   if (code === 320) {
     return "field_not_in_all_cases";
   }
+  if (code === 322) {
+    return "not_copyable";
+  }
   if (code === 420) {
     return "unclosed_file";
   }
@@ -699,6 +717,9 @@ function errorTitle(code: u64): string {
   }
   if (code === 416) {
     return "ref_escapes";
+  }
+  if (code === 321) {
+    return "dependent_places";
   }
   if (code === 501) {
     return "missing_try";
@@ -2161,6 +2182,7 @@ function loadLibrary(ref m: Compiler, s: ref u8[]): void throws Limit {
     places: new Map(),
     asked: [],
     floats: false,
+    singles: false,
     texts: false,
     parses: false,
     collections: false,

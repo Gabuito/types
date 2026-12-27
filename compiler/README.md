@@ -59,7 +59,11 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `compound.ty` | Tipos com partes: vetores, interfaces e `T \| null` |
 | `flow.ty` | Posse de memória, empréstimos, caminhos sem `return`, `try` e `catch` |
 | `encode.ty`, `generate.ty`, `managed.ty`, `raw.ty` | Geração das instruções; `managed.ty` cuida de texto, objetos e vetores |
-| `struct.ty`, `copies.ty`, `whole.ty` | `struct`: tamanho e lugar dos campos, quem mudaria uma cópia sem querer, e as instruções para os valores que ocupam mais que um registrador |
+| `struct.ty`, `copies.ty`, `whole.ty` | `struct` e `[T; N]`: tamanho e lugar dos campos, quem mudaria uma cópia sem querer, e as instruções para os valores que ocupam mais que um registrador |
+| `answer.ty` | A função que recebe um lugar com `ref` só para responder |
+| `exchange.ty` | A troca `[a, b] = [b, a]`: quando um lugar depende do outro, pelos tipos |
+| `copy.ty` | `copy`: o que pode ser copiado, com o caminho até o que não pode, e o limite `Copyable` |
+| `write.ty` | `fill` e `set` de `own T[]`, `ref T[]` e `[T; N]` |
 | `image.ty` | Formatos ELF e PE |
 | `format.ty` | `types format` e `types pack`: o único estilo |
 | `guide.ty` | `types guide`: `guide.md` e o que cada módulo de `std` exporta, tirado do próprio texto dele |
@@ -104,6 +108,10 @@ O valor de um `struct` fica no quadro da função, dentro do vetor ou dentro do 
 - Um valor novo é feito direto no lugar dele só se nada nele pode lançar, chamar ou ler o antigo (`isSafe`). Se não, é feito à parte e copiado.
 - `for...of` usa o próprio elemento, sem cópia, quando nada no laço pode mudar ou mover um elemento (`isQuiet`, em `plain.ty`).
 
+Um parâmetro `ref` de número, `boolean`, `struct` ou `[T; N]` recebe o endereço do lugar. Uma variável de número que está em um registrador vai para o quadro antes da chamada e volta depois dela (`lendPlace` e `takeBack`, em `whole.ty`). Dentro da função, um `ref x: u32` é tratado como `x[0]` de um `[u32; 1]`.
+
+`f32` usa os registradores de `f64`, com as instruções de 32 bits. O que está acima desses bits, no registrador e na variável, não tem sentido e ninguém lê. `f32 | null` tem os 32 bits do número em 64, e `null` tem todos os 64 ligados.
+
 O comando `run` gera os mesmos bytes que `build` gravaria e os executa como outro processo, que herda a entrada, as saídas e o ambiente. O programa inteiro é gerado a cada vez.
 
 ## O executável
@@ -125,7 +133,7 @@ No cabeçalho do PE, os tamanhos, a versão do ligador, que é a do compilador, 
 
 ## Memória gerenciada
 
-O coletor está em `runtime/heap.inc`, e o resto do que só os programas com texto, objetos ou vetores que crescem usam, em `runtime/text.inc`. Os outros programas não levam essa parte. Há mais duas que também só vão com quem usa: a função de hash (`hash.inc`), com `Map` e `Set`, e a tabela de potências de dez (`powers.inc`), com a escrita e a leitura de `f64`.
+O coletor está em `runtime/heap.inc`, e o resto do que só os programas com texto, objetos ou vetores que crescem usam, em `runtime/text.inc`. Os outros programas não levam essa parte. Há mais três que também só vão com quem usa: a cópia de `copy` (`graph.inc`), a função de hash (`hash.inc`), com `Map` e `Set`, e a tabela de potências de dez (`powers.inc`), com a escrita e a leitura de `f64`.
 
 O estouro de pilha está em `runtime/overflow.inc`. O compilador põe em cada executável uma lista das funções, com o tamanho do quadro e a posição do nome, e com ela o caminho de volta até a função do programa é exato, sem supor nada sobre o conteúdo da pilha. Dentro do runtime ou do sistema, vale o lugar da última chamada, que cada entrada do runtime guarda em `D_CALLER`. No Linux, o sinal é tratado em uma pilha à parte; no Windows, `SetThreadStackGuarantee` reserva 64 KiB para o aviso, porque sem isso o sistema encerra o programa sem avisar quando sobra menos do que ele precisa. O Wine não cumpre essa reserva: lá, uma função com quadro grande pode terminar sem a mensagem, e `overflow.ts` conta esses casos como não cobertos. Eles são conferidos no Windows real. Com várias threads, `D_CALLER` e a pilha à parte terão de ser de cada uma.
 
@@ -184,7 +192,10 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `programs.ts` | Programas escritos para casos difíceis, os limites acima e os usos do comando. Os de Types-1 a Types-4, em `programs-1.txt` a `programs-4.txt`, rodam também com uma coleta em cada alocação |
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
 | `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos, `null`, uniões, funções como valores, genéricos, `Map`, `Set`, constantes globais com vetores e erros com campos: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
-| `structs.ts` | `struct`: o lugar de cada campo de tipos sorteados contra o clang, e programas sorteados que copiam, passam e devolvem valores enquanto os vetores e objetos de onde eles vieram mudam, contra os mesmos programas em JavaScript com cada cópia feita à mão |
+| `structs.ts` | `struct`, `[T; N]`, `ref`, `fill`, `set` e vetores `own` deles: o lugar de cada campo de tipos sorteados contra o clang, e programas sorteados que copiam, passam e devolvem valores enquanto os vetores e objetos de onde eles vieram mudam, contra os mesmos programas em JavaScript com cada cópia feita à mão |
+| `exchanges.ts` | Trocas sorteadas entre variáveis, campos e elementos que podem ter dois nomes, contra a mesma linha em JavaScript: as que o modelo da regra recusa são recusadas, na posição certa, e as outras deixam tudo igual. `--rule` tira uma parte da regra, para provar que o teste a acha |
+| `graphs.ts` | `copy` de grafos sorteados, com vínculos e ciclos: a cópia tem a mesma forma, não divide nada com o original e não o muda. Também com coleta em cada alocação, com pouca memória e com uma lista de milhões de objetos |
+| `floats.ts` | `f32` contra o `float` do clang: operações, comparações, conversões, escrita e leitura como texto, em um milhão de valores sorteados pelos bits e perto dos limites |
 | `methods.ts` | Cada método que a linguagem oferece, sozinho em um programa, com `.` e com `?.`, também em um valor `null` |
 | `compatible.ts` | Refaz a 0.1.0, a 0.2.1, a 0.3.0, a 0.3.1 e a 0.4.0 e confere que tudo o que cada uma aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md) e [`types-3.md`](../docs/types-3.md#16-compatibility). Antes, `convert.ts` passa cada programa às formas da 0.3.0, com as correções do próprio compilador. As recusas permitidas estão no arquivo, uma a uma |
 | `wrap.ts` | `wrap<T>` com contas dentro, sorteadas e comparadas com uma conta à parte, de inteiros sem limite. O que continua conferido dentro dele para com o defeito certo |
@@ -207,16 +218,16 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `net.ts` | `std/net` contra servidores e clientes do Node: ida e volta, prazos, cada motivo de falha e o que sobra aberto. No Linux, também a busca de nomes em um servidor de DNS próprio, com respostas falsas, cortadas e em falta, e cada chamada ao sistema que falha, com o `strace` |
 | `http.ts` | `std/http`: mais de 300 requisições escritas a partir das RFCs e outras sorteadas, contra um modelo escrito a partir do documento (`http-model.ts`), em `simulate` e em `serve`, inteiras, byte a byte e cortadas. Os prazos, a memória cheia, `stop`, o Ctrl+C, os arquivos e atalhos de `fileResponse`, e o cliente contra respostas certas e erradas |
 | `mounts.ts` | `fileResponse` e `openInside` no Linux: só devolvem um arquivo que se alcança a partir da pasta, pelas pastas que o contêm. Montagens, também uma que esconde o arquivo, outra raiz, uma pasta fechada, nomes que não são comuns, sem `/proc`, e um arquivo trocado por `rename` 200 mil vezes durante as chamadas |
-| `process.ts` | `std/process`: argumentos, entrada, limites, e o fim de todos os descendentes, também dos que saíram do grupo e da sessão. A mesma conferência com o `strace` |
+| `process.ts` | `std/process`: argumentos, entrada, limites, e o fim de todos os descendentes, também dos que saíram do grupo e da sessão, dos que criam o próximo e terminam sem parar, e de uma árvore que cresce até o limite de processos. A mesma conferência com o `strace` |
 | `tests.ts` | `types test` e `std/test`: o que é relatado de cada tipo de falha, também de um processo que termina antes do teste, o fim de tudo se o comando é encerrado por um sinal, a ordem de cada semente, o limite de `--jobs`, as pastas próprias, o binário igual com e sem testes, e `assertEqual` com 400 pares de valores sorteados contra um comparador escrito a partir do documento |
 | `alone.ts` | Cada função de `std` chamada em um programa que não faz mais nada: o runtime vai para o executável em partes, e aqui uma que falte aparece |
-| `errors.ts` | Programas estragados ao acaso, com enganos comuns ou qualquer troca, contra o último elo de `chain.txt`, que só acusa o primeiro erro: os dois aceitam os mesmos programas, e o erro do antigo está na lista. Dois enganos em funções diferentes aparecem os dois. Cada correção, sozinha, elimina o seu erro, e `check --fix` deixa menos erros e nenhuma correção, ou não toca no arquivo. Só no Linux |
+| `errors.ts` | Programas estragados ao acaso, com enganos comuns ou qualquer troca, contra a última versão publicada: a resposta é a mesma, com o mesmo texto inteiro, e só difere o que `differences.ts` lista, com a parte da norma que manda mudar. A lista volta a zero quando a referência passa para a versão seguinte. Dois enganos em funções diferentes aparecem os dois. Cada correção, sozinha, elimina o seu erro, e `check --fix` deixa menos erros e nenhuma correção, ou não toca no arquivo. A saída conta cada diferença. Só no Linux |
 | `mistakes.ts` | Cem programas com um engano cada, em `mistakes.txt`, escritos antes das correções, e os de `mistakes-std.txt`, com nomes de `std`: um só erro, no lugar marcado, com a correção, a sugestão ou nenhuma, como o caso diz. Aplicada, o programa escreve o esperado |
 | `fix.ts` | `check --fix` em arquivos e projetos, de `fix.txt`: como fica cada arquivo, o que resta e o que não pode ser tocado |
 | `cut.ts` | Programas cortados em qualquer ponto ou sem um pedaço, como enquanto alguém os escreve: `check`, também com `--fix`, responde sem cair. Só no Linux |
 | `repairs.ts` | `check --fix` em programas certos, estragados com os enganos que têm correção: o que compila no fim dá o mesmo resultado que o original, nada some, e nenhum erro de sintaxe aparece. Nomes de campos e de funções se repetem, e um segundo erro na mesma instrução não pode esconder um que a correção traz. `--compiler ARQUIVO` confere que ele acusa uma versão antiga. Só no Linux |
 | `forms.ts` | Onde a correção, ou a sugestão, põe `try` e a conversão entre inteiros em 133 formas de expressão, de `forms.txt`. Só no Linux |
-| `words.ts` | Cada palavra que o compilador conhece, com argumentos que não são os dela, em 50 mil formas: aceita ou recusa, sem cair. Só no Linux |
+| `words.ts` | Cada palavra que o compilador conhece, com argumentos que não são os dela, em 50 mil formas: aceita ou recusa, sem cair. E o número de cada constante que é uma palavra é o lugar dela na lista. Só no Linux |
 | `overflow.ts` | O estouro de pilha: a mensagem, a função e a posição, em cada forma de chamar |
 | `passages.ts` | Cada forma de passar por uma função, cruzada com erros, efeitos e parâmetros só de leitura, em um arquivo e em dois: o que trata é aceito, e o que esquece, recusado |
 | `docs.ts` | Os exemplos de `docs/types-2.md` e `docs/types-3.md`, tirados dos próprios documentos: os programas são compilados e executados, e as declarações de `std` são comparadas com as de `types guide` |

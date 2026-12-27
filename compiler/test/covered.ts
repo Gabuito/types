@@ -110,17 +110,6 @@ export function uncovered(text: string, word: string, isDeclared: boolean): stri
   return result;
 }
 
-// As dessas palavras e as funções predefinidas que o texto parece declarar, e não só usar.
-export function declaredWords(text: string): string[] {
-  const tokens = tokensOf(text);
-  return [...PLACED, ...FUNCTIONS].filter((word) => tokens.some((token, i) => {
-    if (token.text !== word) return false;
-    const [before, after] = [tokens[i - 1]?.text ?? "", tokens[i + 1]?.text ?? ""];
-    if (/^[A-Za-z_]/.test(after) && !["of", "in"].includes(after)) return false;
-    return ["const", "let", "function"].includes(before) || (["(", ",", "ref", "[", "{"].includes(before) && ["=>", ":", ")", ",", "]", "}"].includes(after)) || after === "=>";
-  }));
-}
-
 // O texto com um nome que ele declara trocado por um destes. below dá um número sorteado menor que o que recebe.
 export function covering(text: string, words: string[], below: (n: number) => number): string {
   const names = [...text.matchAll(/\b(?:function|const|let) (\w+)|[(,] ?(?:ref )?(\w+): /g)].map((one) => one[1] ?? one[2]!).filter((one) => one !== "main");

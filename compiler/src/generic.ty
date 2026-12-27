@@ -24,6 +24,8 @@ import {
   fieldNamed,
   functionOf,
   isArray,
+  isFixed,
+  isFloat,
   isFunctional,
   isInterface,
   isLinear,
@@ -75,6 +77,7 @@ import {
   TR_PARAMETER,
   TR_UNION,
   TY_EXIT,
+  TY_F32,
   TY_F64,
   TY_I32,
   TY_STRING,
@@ -98,6 +101,7 @@ import {
   becomeCall,
   checkMarked,
   checkUnmarked,
+  convertBy,
   countList,
   library,
   made,
@@ -317,7 +321,7 @@ export function close(ref m: Compiler, ref entry: Call): void {
 
 // What the function given to sort returns must have negative values.
 function checkOrder(ref m: Compiler, value: Node | null, type: u64): void throws Rejected {
-  if (type !== TY_F64 && (!isInteger(type) || isUnsigned(type))) {
+  if (!isFloat(type) && (!isInteger(type) || isUnsigned(type))) {
     const at: u64 = firstToken(m, value)!.at;
     try reject(
       ref m,
@@ -560,6 +564,9 @@ function checkLimits(
       const its = typeRecord(m, parameter.type);
       const record = try limitWith(ref m, its, parameters, list, at);
       if (!meets(m, type, record)) {
+        if (at === 0 && m.failed) { // a function of the library: it was told where the type is written
+          try dismiss(ref m);
+        }
         const entry = blankLimitCheck();
         entry.parameter = record;
         entry.type = type;
@@ -872,7 +879,7 @@ function deduceFrom(
     try deduceFrom(ref m, ref yes, type, parameters, ref found, at, deduced);
     const no2 = no!;
     try deduceFrom(ref m, ref no2, type, parameters, ref found, at, deduced);
-  } else if (kind === E_ARRAY && isArray(m, place)) {
+  } else if (kind === E_ARRAY && (isArray(m, place) || isFixed(m, place))) {
     const element: u64 = elementOf(m, place);
     for (let part: Node | null = n.first; part !== null; part = part.next) {
       const value = part.first!;
@@ -1150,6 +1157,12 @@ export function checkCompare(ref m: Compiler, ref call: Node): u64 throws Reject
     try unexpected(ref m, a, type, "found %1t, but only numbers and `string` have an order");
   }
   if (type === TY_F64) {
+    try becomeCall(ref m, ref call, L_COMPARE_FLOAT);
+    return TY_I32;
+  }
+  if (type === TY_F32) {
+    try convertBy(ref m, ref a, TY_F64, TY_F64);
+    try convertBy(ref m, ref b, TY_F64, TY_F64);
     try becomeCall(ref m, ref call, L_COMPARE_FLOAT);
     return TY_I32;
   }

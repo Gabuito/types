@@ -594,7 +594,7 @@ interface Box<T extends Nullable> { x?: §T; }
 === T0302 interface como limite
 interface Person { name: string; }
 function show<T extends §Person>(x: T): void { }
---- `Person` is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Json`, `Error`, `Effect` or fields, as in `{ id: u32 }`
+--- `Person` is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Json`, `Copyable`, `Error`, `Effect` or fields, as in `{ id: u32 }`
 === T0302 own como argumento de tipo
 function f<T>(x: T): void { }
 export function main(): void { f<§own u8[]>([]); }
@@ -625,7 +625,7 @@ function f<F extends Effect>(x: §F[]): void { }
 function f<E extends Error>(g: () => void throws E): void {
   try { try §g(); } catch (e) { switch (e.kind) { } }
 }
---- `g` can throw errors that only the caller knows, so it cannot be inside a `try` block
+--- `g` can throw errors that only the caller knows, so the `catch` cannot have a `switch`: undo what was done, and end every path in it with `throw e;`
 === T0501 throws E sem try, com correção
 function f<E extends Error>(g: () => void throws E): void throws E { §g(); }
 --- `g` can throw errors that only the caller knows, so the call needs `try`
@@ -1160,7 +1160,7 @@ function last<T extends Nullable>(list: T[]): §T | null { return null; }
 === T0302 14: interface como limite
 interface Person { name: string; }
 function show<T extends §Person>(x: T): void { }
---- `Person` is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Json`, `Error`, `Effect` or fields, as in `{ id: u32 }`
+--- `Person` is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Json`, `Copyable`, `Error`, `Effect` or fields, as in `{ id: u32 }`
 === T0203 14: valor de um Map que é parâmetro
 interface Person { name: string; age: u8; }
 function f(m: Map<string, Person>): void { const p = m.get("ana"); if (p !== null) §p.age = 0; }
@@ -1338,7 +1338,7 @@ function f(a: u32): void { switch (a) { case §g: break; default: } }
 === T0302 função como valor: for...of
 function g(): void { }
 function f(): void { for (const x of §g) { } }
---- found `() => void`, but only arrays that grow, such as `u32[]`, a `Map` or a `Set` can come after `of`
+--- found `() => void`, but only arrays that grow, such as `u32[]`, or of fixed size, a `Map` or a `Set` can come after `of`
 === T0302 função como valor: um lado de ? :
 function g(): void { }
 function f(a: boolean): u32 { return a §? 1 : g; }

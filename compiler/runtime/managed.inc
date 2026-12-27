@@ -19,6 +19,8 @@ managed:
         ENTRY   heap_new
         ENTRY   close_resource
         ENTRY   text_append
+        ENTRY   maybe_equal_f32
+        ENTRY   graph_copy
         ; called like functions of the program
         ENTRY   text_slice
         ENTRY   text_find

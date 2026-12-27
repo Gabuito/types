@@ -33,6 +33,7 @@ import {
   TR_UNION,
   TY_BOOLEAN,
   TY_EXIT,
+  TY_F32,
   TY_F64,
   TY_STRING,
   TY_VOID,
@@ -54,6 +55,7 @@ import {
   V_OBJECT,
   V_REQUIRED,
   V_SIGNED,
+  V_SINGLE,
   V_SIZE,
   V_STRING,
   V_TAG,
@@ -223,6 +225,9 @@ export function writeJson(ref m: Compiler, f: Func): void throws Limit {
 function formOf(m: Compiler, type: u64): u64 {
   if (type === TY_F64) {
     return V_FLOAT;
+  }
+  if (type === TY_F32) {
+    return V_SINGLE;
   }
   if (type === TY_BOOLEAN) {
     return V_BOOLEAN;

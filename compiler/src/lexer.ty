@@ -77,6 +77,7 @@ import {
   P_TILDE,
   WORDS,
   W_AS,
+  W_COPY,
   W_OF,
   W_RAW,
   W_STRUCT,
@@ -432,6 +433,7 @@ function isInPlace(m: Compiler, token: u64, first: u64): boolean {
       && endsType(before)
       && link !== W_OF
       && link !== W_AS
+      && link !== W_COPY
       && (
         (before !== P_RPAREN && before !== P_GT && before !== P_SHR) // if (a > uses) uses = 1;
         || next > KEYWORD
@@ -725,6 +727,12 @@ function lexNumber(
       }
     }
     m.tokens[token].value = value;
+    if (dropped !== 0) {
+      const single: u64 = singleOf(value);
+      m.tokens[token].value = dropped > 127 || (single >> 23) + dropped >= 0xff
+        ? 0x7f800000
+        : single + (dropped << 23);
+    }
     const nearest: u64 = bitsOf(f64(value));
     const infinity: u64 = 0x7ff0000000000000;
     m.tokens[token].f64 = dropped > 1023 || (nearest >> 52) + dropped >= 0x7ff
@@ -816,11 +824,8 @@ function lexNumber(
     m.tokens[token].f64 = bitsOf(f64(value));
     return pos;
   }
-  const result: u64 = try decimalToF64(ref m, count, exponent);
-  m.tokens[token].f64 = result;
-  if (m.tokens[token].kind === K_FLOAT) {
-    m.tokens[token].value = result;
-  }
+  m.tokens[token].f64 = try decimalToFloat(ref m, count, exponent, false);
+  m.tokens[token].value = try decimalToFloat(ref m, count, exponent, true);
   return pos;
 }
 
@@ -876,10 +881,15 @@ function bigBits(a: u64[]): u64 {
   return 0;
 }
 
-// The bits of the f64 nearest to the integer in m.digits times 10 to the exponent, ties to
-// even. Infinity if it is too large.
-function decimalToF64(ref m: Compiler, count: u64, exponent: i64): u64 throws Limit {
-  const infinity: u64 = 0x7ff0000000000000;
+// The bits of the f64, or f32, nearest to the integer in m.digits times 10 to the exponent, ties
+// to even. Infinity if it is too large.
+function decimalToFloat(
+  ref m: Compiler,
+  count: u64,
+  exponent: i64,
+  single: boolean,
+): u64 throws Limit {
+  const infinity: u64 = single ? 0x7f800000 : 0x7ff0000000000000;
   const magnitude: i64 = i64(count) + exponent;
   if (count === 0 || magnitude < -330) {
     return 0;
@@ -933,19 +943,44 @@ function decimalToF64(ref m: Compiler, count: u64, exponent: i64): u64 throws Li
   }
   const exact: boolean = bigBits(over) === 0;
 
-  // round to 53 bits, or fewer for subnormal results
-  const kept: i64 = binary >= -1022 ? 53 : binary + 1075;
+  return rounded(quotient, binary, exact, single);
+}
+
+// The bits of the f64 or f32 nearest to a number: its first 64 bits, the exponent of the first of
+// them, which is 1, and whether they are all.
+function rounded(bits: u64, binary: i64, exact: boolean, single: boolean): u64 {
+  const width: u64 = single ? 24 : 53;
+  const lowest: i64 = single ? -126 : -1022; // below it, the results are subnormal and have fewer bits
+  const infinity: u64 = single ? 0x7f800000 : 0x7ff0000000000000;
+  const kept: i64 = binary >= lowest ? i64(width) : binary - lowest + i64(width);
   if (kept < 0) {
     return 0;
   }
-  const dropped: u64 = quotient << u64(kept);
-  let result: u64 = kept === 0 ? 0 : quotient >> u64(64 - kept);
+  if (binary > 1 - lowest) {
+    return infinity;
+  }
+  const dropped: u64 = bits << u64(kept);
+  let result: u64 = kept === 0 ? 0 : bits >> u64(64 - kept);
   const half: u64 = 0x8000000000000000;
   if (dropped > half || (dropped === half && (!exact || (result & 1) === 1))) {
     result++;
   }
-  if (binary >= -1022) {
-    result += u64(binary + 1022) << 52; // a carry from rounding moves the exponent
+  if (binary >= lowest) {
+    result += u64(binary - lowest) << (width - 1); // a carry from rounding moves the exponent
   }
   return result > infinity ? infinity : result;
+}
+
+// The bits of the f32 nearest to a whole number.
+export function singleOf(value: u64): u64 {
+  if (value === 0) {
+    return 0;
+  }
+  let bits: u64 = value;
+  let binary: i64 = 63;
+  while (bits >> 63 === 0) {
+    bits = bits << 1;
+    binary--;
+  }
+  return rounded(bits, binary, true, true);
 }

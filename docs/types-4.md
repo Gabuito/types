@@ -3,7 +3,7 @@
 Types-4 adds to [Types-3](types-3.md) data stored by value (`struct`), an independent copy (`copy`), a way to exchange two places, a `catch` that undoes and lets the error go on, defects that show who called, functions replaced in a running program, and an optimizer. This document sets the rules and only says what changes. What it does not mention stays as in Types-3, [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
 
 - A summary in Portuguese is in [resumo-types-4.md](resumo-types-4.md).
-- **What is in the compiler:** [version 0.4.0](#14-version-040), and [`struct`](#2-struct) without `[T; N]`. The rest is not there yet, and is refused. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
+- **What is in the compiler:** [version 0.4.0](#14-version-040), [`struct`](#2-struct), [`ref` to a scalar or a `struct`](#3-ref-to-a-scalar-or-a-struct) and [reading beside it](#two-places-in-the-same-call), `fill`, `set`, [`f32`](#4-f32), [the exchange](#5-exchanging-two-places), [`copy`](#6-copy) and [the `catch` that undoes](#8-undoing-and-letting-the-error-go-on). The rest is not there yet, and is refused. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the five documents is refused, never accepted with another meaning.
 - A valid Types-3 program is a valid Types-4 program with the same result, except for what [version 0.4.0](#14-version-040) changes and [section 16](#16-compatibility) lists. Every program that is no longer accepted is refused with a message, and never changes its meaning silently.
 
@@ -158,7 +158,7 @@ function bump(ref count: u32): void {
 
 - `ref name: T` now also accepts a number, `boolean`, a `struct` and `[T; N]`. The parameter is the place itself, so `count = 5` changes the variable of who called. With an object or a managed array, `name = other` is [refused](#assigning-to-a-ref-parameter), so the same line never means two things. [Changing an `interface` to a `struct`](#changing-an-interface-to-a-struct) keeps the declaration of the parameter.
 - `own T[]`, `ref T[]` and `ref readonly T[]` accept a `struct` and `f32` as elements.
-- **What can be passed:** a `let` variable, a `ref` parameter, a field of one of them if no part of the way is `readonly`, and an element of an `own T[]`, `ref T[]` or `[T; N]` that can be changed. The call has the mark: `bump(ref counts[i])`.
+- **What can be passed:** a `let` variable, a `ref` parameter, a field of one of them if no part of the way is `readonly`, and an element of an `own T[]`, `ref T[]` or `[T; N]` that can be changed. A `const`, the variable of a `for...of` and a parameter without `ref` are `T0203`: write `let changed = b;` and pass that. The call has the mark: `bump(ref counts[i])`.
 - **Never an element of a managed array or a field of a managed object:** `T0302`. A `push` would move the array and leave the parameter pointing to old memory. Write `a[0] = next(a[0]);`.
 - **Never a variable that a function literal uses:** `T0419`. So a parameter of these has no other name while the function runs. It can be lent on, but not captured.
 - **`| null`:** `ref x: u32 | null` and `ref p: Point | null` are `T0302`: return the value. A variable `p: Point | null` can be passed to `ref p: Point` where a test already said that it is not `null`, and still is not after the call, because only a `Point` can be stored there.
@@ -173,8 +173,8 @@ Two places are apart only if they start at different variables or if, on the way
 
 | Call | Answer |
 | --- | --- |
-| `f(ref p.x, ref p.y)`; `f(ref a[i].x, ref a[i].y)`; `f(ref x, ref y)` | Accepted |
-| `f(ref x, ref x)`; `f(ref p, ref p.x)`; `f(ref a[0], ref a)`; `f(ref a[i], ref a[j])`; `f(ref a[i].x, ref a[j].y)` | `T0415` |
+| `f(ref p.x, ref p.y)`; `f(ref a[i].x, ref a[i].y)`; `f(ref a[i].x, ref a[j].y)`; `f(ref x, ref y)` | Accepted |
+| `f(ref x, ref x)`; `f(ref p, ref p.x)`; `f(ref a[0], ref a)`; `f(ref a[i], ref a[j])`; `f(ref a[i].x, ref a[j].x)` | `T0415` |
 | `f(ref a[0], a)`, with a second parameter `own u32[]`; `f(ref a[0], eat(a))` | `T0415`: the first would point to memory already freed |
 | `f(eat(a), ref a[0])` | `T0411`, as today |
 | `f(ref box, ref box.inner)`, with objects of an `interface` | Accepted, as today: the collector keeps both |
@@ -217,10 +217,10 @@ For `own T[]`, `ref T[]` and `[T; N]`:
 [a[i], a[j]] = [a[j], a[i]];
 ```
 
-- It is the only destructuring in an assignment: two places of the same type on the left, and the same two, written the same way, crossed on the right. Any other is `T0102`, and the message shows the two assignments. There is no `swap` function.
+- It is the only destructuring in an assignment: two places of the same type on the left, and the same two, written the same way, crossed on the right. Any other is `T0102`, and the message shows the two assignments. There is no `swap` function. A comma after the second place is accepted.
 - **It counts as two assignments,** one to each place, for every rule: `const`, `readonly`, a parameter without `ref`, levels, loops, `try` and function literals. What was known of both about `null` and unions is forgotten: after `[x, y] = [y, x]`, an `x` that had been tested can be `null`.
 - **Only the order is different.** The two places are found once, from left to right, and their indexes are checked, before anything is written. If an index is out of bounds, the defect is that of its `[` on the left, and both places are untouched. Nothing is allocated.
-- **A place cannot depend on the other.** TypeScript finds the second place after the first one changed. So that both languages give the same result, it is `T0321` if a place contains a call, or if finding it reads something that writing the other can change. This is decided by the type, because two names can be the same object:
+- **A place cannot depend on the other.** TypeScript finds the second place after the first one changed. So that both languages give the same result, it is `T0321` if a place contains a call (a conversion, such as `usize(k)`, is not one), or if finding it reads something that writing the other can change. This is decided by the type, because two names can be the same object:
   - the same variable;
   - a field with the same name in the same `interface` or `struct`. In a generic `interface`, the declaration counts, not its arguments. A field of a union is that field in each of its cases. A field of a type parameter with a limit is the field with that name in every `interface`;
   - an element of an array, `T[]`, `own T[]`, `ref T[]` or `[T; N]`, with the same type of element. A type parameter counts as equal to any type, also inside another type.
@@ -603,7 +603,7 @@ The positions are: in `T0321`, the place, on the left, that depends on the other
 
 Everything that leaves or is refused is in [version 0.4.0](#14-version-040). The versions after it only accept more. One answer changes in them, in the part of the order that brings it: in the error output, a defect has the same first line, and then those of who called.
 
-The tests that expected `T0415` in `fill(ref line, line.length)`, and `T0504` or `T0102` in a `catch` that only undoes, become accepted, with the result checked. None is deleted. The tests that compare the whole error output of a defect receive the new lines. A message that lists what can be written in a place also names the new forms, such as `struct` at the start of a declaration, with the same code and position. The tests that compare that list receive the new word.
+The tests that expected `T0415` in `fill(ref line, line.length)`, and `T0504` or `T0102` in a `catch` that only undoes, become accepted, with the result checked. None is deleted. The tests that compare the whole error output of a defect receive the new lines. A message that lists what can be written in a place also names the new forms, such as `struct` at the start of a declaration, with the same code and position. The tests that compare that list receive the new word. When `f32` becomes a type, using it as another name is still `T0102`, with the messages and positions that `f64` has. The tests that expected `T0302` in a `ref` to a number and in an `own` array of a `struct` become accepted.
 
 ## 17. Not in Types-4
 

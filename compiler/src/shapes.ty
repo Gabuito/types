@@ -319,12 +319,14 @@ export interface Symbol {
   marks: u64; // 1 = some literal uses it, 2 = it is assigned after its declaration
   box: Symbol | null; // with both: the variable that holds its box
   caught: boolean; // the name of a catch
+  undoes: boolean; // and of one without `switch`
   grows: boolean; // something is added to the end of the text that it holds
   broken: boolean; // an error hides what it is, so nothing is told about its uses
   origin: Node | null; // the value of its declaration, or the array of which it has the elements
   isElement: boolean;
   far: boolean; // of a struct: it holds the address of the value, as a parameter does
   home: u64; // the same: where the value that was assigned to it is, or 0
+  lent: boolean; // a number, `boolean` or struct that some call receives with ref
 }
 
 export function blankSymbol(): Symbol {
@@ -356,12 +358,14 @@ export function blankSymbol(): Symbol {
     marks: 0,
     box: null,
     caught: false,
+    undoes: false,
     grows: false,
     broken: false,
     origin: null,
     isElement: false,
     far: false,
     home: 0,
+    lent: false,
   };
 }
 
@@ -378,6 +382,7 @@ export interface Name {
   module: u64; // where it is declared, if so
   declared: u64; // token of its declaration as a type, until the parser reads it
   generic: boolean; // the file declares a generic function with this name
+  count: u64; // value of the global constant of an integer with this name, plus 1, or 0
 }
 
 export function blankName(): Name {
@@ -393,6 +398,7 @@ export function blankName(): Name {
     module: 0,
     declared: 0,
     generic: false,
+    count: 0,
   };
 }
 
@@ -400,7 +406,7 @@ export function blankName(): Name {
 export interface TypeRecord {
   kind: u64;
   fields: Field | null; // interface: its fields, in the order of the source
-  element: u64; // array
+  element: u64; // array, also that of fixed size, whose length is count
   isReadonly: boolean;
   name: u64;
   at: u64; // where its name first appears
@@ -736,25 +742,48 @@ export function blankTrail(): Trail {
 export interface ErrorScope {
   errors: u64;
   untried: u64; // those of something without `try`, which was told
+  undoes: boolean; // the `catch` has no `switch`: all the errors go on
+  passes: u64; // the type parameters that stand for some of the errors
+  name: u64; // that the `catch` gives to the error
   thrown: Join; // the paths that go to the `catch`
   order: u64;
 }
 
 export function blankErrorScope(): ErrorScope {
-  return { errors: 0, untried: 0, thrown: blankJoin(), order: 0 };
+  return {
+    errors: 0,
+    untried: 0,
+    undoes: false,
+    passes: 0,
+    name: 0,
+    thrown: blankJoin(),
+    order: 0,
+  };
+}
+
+// The body of a `catch` without `switch`, which is being checked.
+export interface Undo {
+  outer: Undo | null;
+  symbol: Symbol; // its name
+  errors: u64;
+  passes: u64;
+  around: ErrorScope | null; // what is thrown there goes to it
+  breaks: Join | null; // of the loop or `switch` around it
+  continues: Join | null;
 }
 
 // Address to fill in after all code exists.
 export interface Patch {
   next: Patch | null;
   site: u64;
+  entry: u64; // of the function, where to go: how far from its start
   func: Func | null; // what is there: a function, an E_STRING or E_ARRAY node, the numbers of the
   node: Node | null; // errors, or none of them: the table of texts
   tags: boolean;
 }
 
 export function blankPatch(): Patch {
-  return { next: null, site: 0, func: null, node: null, tags: false };
+  return { next: null, site: 0, entry: 0, func: null, node: null, tags: false };
 }
 
 // Own variables to release, innermost first.
@@ -868,6 +897,7 @@ export interface Compiler {
   freed: u64; // those consumed by free, to tell the errors apart
   reached: u64; // 1 if the path can be reached
   searches: u64; // of where a variable was consumed
+  undoing: Undo | null;
   tryErrors: ErrorScope | null; // where to collect the errors of the try block
   breaks: Join | null;
   continues: Join | null;
@@ -887,6 +917,7 @@ export interface Compiler {
   labelCount: u64;
   fixCount: u64;
   callFixes: Patch | null;
+  mover: Func | null; // the routines of runtime/move.asm, if some function calls them
   stringFixes: Patch | null;
   framesAt: u64; // the list of the functions and the size of their frames
   texts: Map<u64, u64>; // where each literal is in the image: from its place in s and length
@@ -922,6 +953,7 @@ export interface Compiler {
   loaded: boolean; // it was read
   factTop: u64; // half of the leaves of a set of facts
   managed: boolean; // the program needs managed memory
+  copies: boolean; // it has a copy
   facts: Facts | null; // variables known not to be null here
   factCount: u64;
   alive: boolean; // the path can be reached, for the checker
@@ -1006,6 +1038,7 @@ export interface Compiler {
   fixes: u64[]; // pairs: place in the code of a distance to fill in, and the label
   temps: u64[]; // slot of each temporary value
   arrayTypes: Map<u64, u64>; // by the type of the elements and whether it is only read
+  fixedTypes: Map<string, u64>; // [T; N], by the type of the elements and how many
   types: TypeRecord[]; // by type / TY_MANAGED. There is no type 0
   rejections: Rejection[]; // errors that wait to be told: see recover.ty
   failed: boolean; // there was some error
@@ -1064,6 +1097,7 @@ export function blankCompiler(): Compiler {
     freed: 0,
     reached: 0,
     searches: 0,
+    undoing: null,
     tryErrors: null,
     breaks: null,
     owners: [],
@@ -1083,6 +1117,7 @@ export function blankCompiler(): Compiler {
     labelCount: 0,
     fixCount: 0,
     callFixes: null,
+    mover: null,
     stringFixes: null,
     framesAt: 0,
     texts: new Map(),
@@ -1118,6 +1153,7 @@ export function blankCompiler(): Compiler {
     loaded: false,
     factTop: 0,
     managed: false,
+    copies: false,
     facts: null,
     factCount: 0,
     alive: false,
@@ -1202,6 +1238,7 @@ export function blankCompiler(): Compiler {
     fixes: new Array<u64>(usize(MAX_FIXES * 2)).fill(0),
     temps: new Array<u64>(usize(MAX_TEMPS)).fill(0),
     arrayTypes: new Map<u64, u64>(),
+    fixedTypes: new Map<string, u64>(),
     types: [blankTypeRecord()],
     rejections: [],
     failed: false,

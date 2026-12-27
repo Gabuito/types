@@ -170,7 +170,9 @@ for (let i = 0; i < Number(options.count); i++) {
   for (let n = 1 + below(3); n > 0 && declared.length > 0; n--) swap.set(declared.splice(below(declared.length), 1)[0]!, free.pop()!);
   if ([...swap.values()].some((word) => placed.includes(word) && new RegExp(`"${word}"`).test(text))) continue;
   const before = outcome({ "main.ty": text });
-  const after = parts.map((one) => swap.get(one) ?? one).join("");
+  // Em `copy b`, `copy` é a palavra da linguagem, e não o nome que o programa declarou.
+  const isWord = (at: number): boolean => parts[at] === "copy" && /^ +[A-Za-z_]/.test(parts.slice(at + 1, at + 9).join("")) && !/\b(?:const|let) +$/.test(parts.slice(Math.max(0, at - 9), at).join(""));
+  const after = parts.map((one, at) => (isWord(at) ? one : swap.get(one) ?? one)).join("");
   // O nome pode aparecer em uma mensagem ou no texto de uma função genérica: só contam os que rodam.
   if (!/"status":(0|101)/.test(before)) continue;
   renamed++;

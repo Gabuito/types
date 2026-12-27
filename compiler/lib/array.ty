@@ -196,6 +196,15 @@ function #compare<T extends Ordered>(a: T, b: T): i32 {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
+function #indexOfSingle(a: readonly f32[], x: f32): usize | null {
+  for (let i: usize = 0; i < a.length; i++) {
+    if (a[i] === x) {
+      return i;
+    }
+  }
+  return null;
+}
+
 // In the order of sort(): -0 before 0, and NaN after everything.
 function #compareFloat(a: f64, b: f64): i32 {
   if (a < b) {

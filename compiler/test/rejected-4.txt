@@ -8,23 +8,23 @@ struct B { §a: A; }
 --- `a` makes this `struct` contain itself, and it is stored by value, so it would have no end
 === T0302 campo de struct que é texto
 struct A { §name: string; }
---- `name` is `string`, but a field of a `struct` can only be a number, `boolean` or another `struct`: for anything else, use an `interface`
+--- `name` is `string`, but a field of a `struct` can only be a number, `boolean`, another `struct` or an array of fixed size, `[T; N]`: for anything else, use an `interface`
 === T0302 campo de struct que é vetor
 struct A { x: u8; §list: u32[]; }
---- `list` is `u32[]`, but a field of a `struct` can only be a number, `boolean` or another `struct`: for anything else, use an `interface`
+--- `list` is `u32[]`, but a field of a `struct` can only be a number, `boolean`, another `struct` or an array of fixed size, `[T; N]`: for anything else, use an `interface`
 === T0302 campo de struct que é interface
 interface I { x: u8; }
 struct A { §one: I; }
---- `one` is `I`, but a field of a `struct` can only be a number, `boolean` or another `struct`: for anything else, use an `interface`
+--- `one` is `I`, but a field of a `struct` can only be a number, `boolean`, another `struct` or an array of fixed size, `[T; N]`: for anything else, use an `interface`
 === T0302 campo de struct que é união
 interface I { kind: "i"; }
 interface J { kind: "j"; }
 type U = I | J;
 struct A { §one: U; }
---- `one` is `U`, but a field of a `struct` can only be a number, `boolean` or another `struct`: for anything else, use an `interface`
+--- `one` is `U`, but a field of a `struct` can only be a number, `boolean`, another `struct` or an array of fixed size, `[T; N]`: for anything else, use an `interface`
 === T0302 campo de struct que é função
 struct A { §act: (x: u8) => u8; }
---- `act` is `(x: u8) => u8`, but a field of a `struct` can only be a number, `boolean` or another `struct`: for anything else, use an `interface`
+--- `act` is `(x: u8) => u8`, but a field of a `struct` can only be a number, `boolean`, another `struct` or an array of fixed size, `[T; N]`: for anything else, use an `interface`
 === T0302 campo de struct que é own
 struct A { bytes: §own u8[]; }
 --- found `own`, but a field cannot be `own` or `ref`
@@ -173,8 +173,711 @@ struct Point { x: f64; y: f64; }
 struct Body { x: f64; speed: f64; pos: Point; }
 function f(a: Point[], p: Point): boolean { return a.§indexOf(p) === null; }
 --- `Point[]` has no method `indexOf`
-=== T0302 vetor own de struct
+=== ok vetor own de struct
 struct Point { x: f64; y: f64; }
 struct Body { x: f64; speed: f64; pos: Point; }
-function f(a: own §Point[]): void { free(a); }
---- `Point` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+function f(a: own Point[]): void { free(a); }
+=== T0302 [string; 3]
+struct P { a: [§string; 3]; }
+--- found `string`, but the elements of an array of fixed size can only be numbers, `boolean`, a `struct` or another array of fixed size: for anything else, use one that grows
+=== T0318 [P; 3] dentro de P
+struct P { a: §[P; 3]; }
+--- `[P; 3]` is inside of a `struct` that it has inside, and both are stored by value, so they would have no end
+=== T0102 tupla
+function f(a: §[string, u32]): void { }
+--- Types has no tuples: use an `interface`, with a name for each value. An array of fixed size is `[T; N]`, as in `[f64; 3]`
+=== T0302 [T; 0]
+function f(a: [u32; §0]): void { }
+--- found `0`, but the size of an array of fixed size is an integer from 1 up, or a global constant with one
+=== T0201 [T; N] sem N
+function f(a: [u32; §M]): void { }
+--- `M` is not a global constant with an integer
+=== T0302 [T; N] com N que não é inteiro
+const M: f64 = 3;
+function f(a: [u32; §M]): void { }
+--- found `M`, but the size of an array of fixed size is an integer from 1 up, or a global constant with one
+=== T0302 [T; N] com um const da função
+function f(): void { const N: u32 = 3; const a: [u32; §N] = [1, 2, 3]; }
+--- found `N`, but the size of an array of fixed size is an integer from 1 up, or a global constant with one
+=== T0302 [T; N] maior que 65.536 bytes
+function f(a: §[f64; 9000]): void { }
+--- `[f64; 9000]` takes 72000 bytes, and an array of fixed size can take at most 65536: use one that grows, as in `u32[]`
+=== T0302 [T; N] com elementos a mais
+function f(): void { const a: [u32; 2] = §[1, 2, 3]; }
+--- found 3 elements, expected the 2 of `[u32; 2]`
+=== T0302 ... em [T; N]
+function f(b: u32[]): void { const a: [u32; 2] = [...§b]; }
+--- `...` cannot be in an array of fixed size, here `[u32; 2]`: write each element
+=== T0302 new Array de outro tamanho em [T; N]
+function f(): void { const a: [u32; 2] = new Array<u32>(§3).fill(0); }
+--- the size of `[u32; 2]` is always 2, and this has to be the same, or the same constant
+=== T0302 new Array de outro tipo em [T; N]
+function f(): void { const a: [u32; 2] = §new Array<u8>(2).fill(0); }
+--- this makes elements of `u8`, expected those of `[u32; 2]`
+=== T0302 === entre [T; N]
+function f(a: [u32; 2], b: [u32; 2]): boolean { return a §=== b; }
+--- the operator `===` does not exist for `[u32; 2]`
+=== T0203 elemento de um const [T; N]
+function f(): void { const a: [u32; 2] = [1, 2]; §a[0] = 1; }
+--- `a` is `const`, and has a copy: to work on it, declare it with `let`
+--- 1:28 `a` is declared here
+=== T0203 elemento de um parâmetro [T; N]
+function f(a: [u32; 2]): void { §a[0] = 1; }
+--- `a` is a parameter, which has a copy: to work on it, write `let changed = a;`, and return it if the caller needs it
+--- 1:12 `a` is declared here
+=== T0203 for...of de [T; N]
+function f(): void { let a: [[u32; 2]; 2] = [[1, 2], [3, 4]]; for (const x of a) { §x[0] = 1; } }
+--- `x` is a copy of each element: to change them, write `for (let i: usize = 0; i < a.length; i++)` and `a[i]`
+--- 1:74 `x` is declared here
+=== T0302 for...of com índice em [T; N]
+function f(): void { let a: [u32; 2] = [1, 2]; for (const [§i, x] of a) { } }
+--- `[u32; 2]` gives only its elements: for the index too, write `for (let i: usize = 0; i < a.length; i++)`
+=== T0311 push em [T; N]
+function f(): void { let a: [u32; 2] = [1, 2]; a.§push(1); }
+--- `[u32; 2]` has no method `push`
+=== T0203 length de [T; N]
+function f(): void { let a: [u32; 2] = [1, 2]; a.§length = 1; }
+--- `length` can only be read
+=== T0203 [T; N] em um campo readonly
+struct P { readonly a: [u8; 2]; }
+function f(): void { let p: P = { a: [1, 2] }; p.§a[1] = 3; }
+--- `a` is a `readonly` field, which protects everything stored inside of it
+--- 1:21 `a` is declared here
+=== T0302 [T; N] onde se espera T[]
+function f(a: [u32; 2]): u32[] { return §a; }
+--- found `[u32; 2]`, expected `u32[]`
+=== T0701 raw sozinho em código raw, com : na linha seguinte
+raw x64 function f(x: u32 in eax): u32 in eax {
+  raw
+  §:
+  add eax, 1
+}
+--- found `:` in a new line, expected it in the line of what comes before it
+=== T0415 a mesma variável duas vezes
+function two(ref a: u32, ref b: u32): void { a++; b++; }
+function f(): void { let x: u32 = 1; two(ref x, ref §x); }
+--- `two` receives `x`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0415 um struct e um campo dele
+struct P { x: u32; y: u32; }
+function g(ref a: P, ref b: u32): void { a.x++; b++; }
+function f(): void { let p: P = { x: 1, y: 2 }; g(ref p, ref §p.x); }
+--- `g` receives `p`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0415 dois elementos
+function two(ref a: u32, ref b: u32): void { a++; b++; }
+function f(i: usize, j: usize): void { let a: [u32; 2] = [1, 2]; two(ref a[i], ref §a[j]); }
+--- `two` receives `a`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0415 o mesmo campo de dois elementos
+struct P { x: u32; y: u32; }
+function two(ref a: u32, ref b: u32): void { a++; b++; }
+function f(i: usize, j: usize): void { let a: [P; 2] = [{ x: 1, y: 2 }, { x: 1, y: 2 }]; two(ref a[i].x, ref §a[j].x); }
+--- `two` receives `a`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0415 um vetor e um elemento dele, com índice antes
+struct Q { p: [u32; 2]; q: [u32; 2]; }
+function g(ref a: u32, ref b: [u32; 2]): void { a++; b[0]++; }
+function f(i: usize, j: usize): void { let a: [Q; 2] = [{ p: [1, 2], q: [3, 4] }, { p: [1, 2], q: [3, 4] }]; g(ref a[i].p[0], ref §a[j].p); }
+--- `g` receives `a`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0415 ref em um argumento calculado depois
+function next(ref a: u32): u32 { a++; return a; }
+function g(ref a: u32, b: u32): void { a += b; }
+function f(): void { let x: u32 = 1; g(ref x, next(ref §x)); }
+--- `g` receives `x`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0415 ref em um argumento calculado depois, com função guardada
+function f(g: (ref a: u32, b: u32) => void, next: (ref a: u32) => u32): void { let x: u32 = 1; g(ref x, 1 + next(ref §x)); }
+--- `g` receives `x`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0415 elemento de own e o vetor
+function g(ref a: u32, b: ref u32[]): void { a += b[0]; }
+function f(a: own u32[]): void { g(ref a[0], ref §a); free(a); }
+--- `g` receives `a`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0415 elemento de own e o vetor consumido
+function g(ref a: u32, b: own u32[]): void { a += b[0]; free(b); }
+function f(a: own u32[]): void { g(ref a[0], §a); }
+--- `g` receives `a`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0415 ref readonly e um elemento depois
+function next(ref a: u32): u32 { a++; return a; }
+function g(a: ref readonly u32[], b: u32): u32 { return a[0] + b; }
+function f(a: own u32[]): u32 { const r = g(a, next(ref §a[0])); free(a); return r; }
+--- `g` receives `a` by `ref readonly`, so until it ends nothing else can change or consume a part of it
+=== T0419 variável de um literal, emprestada
+function inc(ref a: u32): void { a++; }
+function f(): void { let x: u32 = 1; const g = (): u32 => x; inc(ref §x); inc(ref x); }
+--- a function kept as a value uses `x`, so `ref` cannot lend it: use another variable for one of the two
+--- 2:26 `x` is declared here
+=== T0419 parâmetro ref em um literal
+function f(ref a: u32): void { const g = (): u32 => §a; a++; }
+--- `a` is lent by `ref`, so a function kept as a value cannot use it
+--- 1:16 `a` is declared here
+=== T0203 ref com const
+function inc(ref a: u32): void { a++; }
+function f(): void { const x: u32 = 1; inc(ref §x); }
+--- `x` is `const`, so `ref` cannot lend it: declare it with `let`
+--- 2:28 `x` is declared here
+=== T0203 ref com um parâmetro comum
+function inc(ref a: u32): void { a++; }
+function f(b: u32): void { inc(ref §b); }
+--- `b` is a parameter, which has a copy: to work on it, write `let changed = b;`, and return it if the caller needs it
+--- 2:12 `b` is declared here
+=== T0203 ref com um parâmetro comum que é struct
+struct P { x: u32; y: u32; }
+function g(ref p: P): void { p.x++; }
+function f(b: P): void { g(ref §b); }
+--- `b` is a parameter, which has a copy: to work on it, write `let changed = b;`, and return it if the caller needs it
+--- 3:12 `b` is declared here
+=== T0203 ref com a variável de for...of
+function inc(ref a: u32): void { a++; }
+function f(v: u32[]): void { for (const x of v) { inc(ref §x); } }
+--- `x` is a copy of each element: to work on it, write `let changed = x;`
+--- 2:41 `x` is declared here
+=== T0203 ref com campo da variável de for...of
+struct P { x: u32; y: u32; }
+function inc(ref a: u32): void { a++; }
+function f(v: P[]): void { for (const p of v) { inc(ref §p.x); } }
+--- `p` is a copy of each element: to work on it, write `let changed = p;`
+--- 3:39 `p` is declared here
+=== T0203 ref com const que copiou um elemento
+struct P { x: u32; y: u32; }
+function inc(ref a: u32): void { a++; }
+function f(v: P[]): void { const p = v[0]; inc(ref §p.x); }
+--- `p` is `const`, and has a copy: to work on it, declare it with `let`
+--- 3:34 `p` is declared here
+=== T0203 ref com const que copiou um campo
+struct Q { p: P; }
+struct P { x: u32; y: u32; }
+function inc(ref a: u32): void { a++; }
+function f(): void { let q: Q = { p: { x: 1, y: 2 } }; const p = q.p; inc(ref §p.x); q.p.x++; }
+--- `p` is a copy: write `ref q.p.x`
+--- 4:62 `p` is declared here
+=== T0203 ref com campo readonly
+struct P { readonly x: u32; }
+function inc(ref a: u32): void { a++; }
+function f(): void { let p: P = { x: 1 }; inc(ref p.§x); }
+--- `x` is a `readonly` field, so it cannot be assigned
+--- 1:21 `x` is declared here
+=== T0302 ref com elemento de vetor que cresce
+function inc(ref a: u32): void { a++; }
+function f(): void { const a: u32[] = [1]; inc(ref a§[0]); }
+--- the elements of `u32[]` can move while the function runs, so `ref` cannot lend one, or a part of it: keep it in a variable with `let`, make the call, and store it back
+=== T0302 ref com campo de struct em vetor que cresce
+struct P { x: u32; y: u32; }
+function inc(ref a: u32): void { a++; }
+function f(a: P[]): void { inc(ref a[0].§x); }
+--- the elements of `P[]` can move while the function runs, so `ref` cannot lend one, or a part of it: keep it in a variable with `let`, make the call, and store it back
+=== T0302 ref com campo de objeto
+interface B { x: u32; }
+function inc(ref a: u32): void { a++; }
+function f(ref b: B): void { inc(ref b.§x); }
+--- this is inside of an object, which `ref` cannot lend a part of: keep it in a variable with `let`, make the call, and store it back
+=== T0417 ref com um valor, sem correção
+function inc(ref a: u32): void { a++; }
+function next(ref a: u32): u32 { a++; return a; }
+function f(): void { inc(§ref next); }
+--- `inc` may change this argument, so it must be `ref` and a variable, a field or an element
+=== T0302 ref com outro tipo
+function inc(ref a: u8): void { a++; }
+function f(): void { let x: u32 = 1; inc(ref §x); }
+--- found `u32`, expected `u8`: nothing converts by itself, so call `u8` with the value
+=== T0302 ref de struct que pode faltar
+struct P { x: u32; y: u32; }
+function f(§ref p: P | null): void { }
+--- `ref` before the name lends the place of a `P`, which here may have `null`: return the new value
+=== T0302 ref que só responde
+function f(ref §a: u32, c: boolean): void { if (c) { a = 1; } else { a = 2; } }
+--- every path assigns `a` before reading it, so it is only an answer: return the value, or a `struct` with all of them
+=== T0302 ref de struct que só responde, depois de um campo
+struct P { x: u32; y: u32; }
+function f(ref §p: P): void { p.x = 1; p = { x: 1, y: 2 }; }
+--- every path assigns `p` before reading it, so it is only an answer: return the value, or a `struct` with all of them
+=== T0302 ref que só responde, com catch
+class E extends Error {}
+function g(c: boolean): void throws E { if (c) { throw new E(); } }
+function f(ref §a: u32): void { try { a = 1; try g(true); } catch (e) { switch (e.kind) { case "E": break; } } }
+--- every path assigns `a` before reading it, so it is only an answer: return the value, or a `struct` with all of them
+=== T0302 ref que só responde, com laço que sempre roda
+function f(ref §a: u32, c: boolean): void { while (true) { a = 2; if (c) { break; } a++; } }
+--- every path assigns `a` before reading it, so it is only an answer: return the value, or a `struct` with all of them
+=== T0417 falta ref em um número
+function inc(ref a: u32): void { a++; }
+function f(): void { let x: u32 = 1; inc(§x); }
+--- `inc` may change `x`, so the call must say `ref`
+=== T0415 fill com o próprio vetor consumido
+function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
+function f(a: own u32[]): void { a.fill(eat(§a)); }
+--- `fill` changes `a`, or a part of it, so until it ends nothing else can lend, change or consume the same place
+=== T0415 set com a origem consumida
+function eat(a: own u32[]): usize { free(a); return 0; }
+function f(a: own u32[], b: own u32[]): void { b.set(a, eat(§a)); free(b); }
+--- `set` reads `a`, or a part of it, so until it ends nothing else can change or consume the same place
+=== T0415 fill com ref de um elemento
+function next(ref a: u32): u32 { a++; return a; }
+function f(): void { let m: [u32; 3] = [1, 2, 3]; m.fill(next(ref §m[1])); }
+--- `fill` changes `m`, or a part of it, so until it ends nothing else can lend, change or consume the same place
+=== T0203 fill de um const [T; N]
+function f(): void { const m: [u32; 3] = [1, 2, 3]; §m.fill(1); }
+--- `m` is `const`, and has a copy: to work on it, declare it with `let`
+--- 1:28 `m` is declared here
+=== T0203 set de um parâmetro [T; N]
+function f(m: [u32; 3]): void { §m.set(m, 1, 0, 1); }
+--- `m` is a parameter, which has a copy: to work on it, write `let changed = m;`, and return it if the caller needs it
+--- 1:12 `m` is declared here
+=== T0203 fill de ref readonly
+function f(a: ref readonly u32[]): void { §a.fill(1); }
+--- `a` is `ref readonly`, so it can only be read
+--- 1:12 `a` is declared here
+=== T0203 fill em um campo readonly
+interface W { readonly m: [u32; 3]; }
+function f(ref w: W): void { w.§m.fill(1); }
+--- `m` is a `readonly` field, so it cannot be assigned
+--- 1:24 `m` is declared here
+=== T0203 fill de uma cópia, com correção
+interface W { m: [u32; 3]; }
+function f(ref w: W): void { const n = w.m; §n.fill(1); w.m.fill(2); }
+--- `n` is a copy: write `w.m.fill(1)`
+--- 2:36 `n` is declared here
+=== T0203 fill de um valor
+function make(): [u32; 3] { return [1, 2, 3]; }
+function f(): void { §make().fill(1); }
+--- this is a copy of a `[u32; 3]`, and changing it would change nothing else: keep it in a variable with `let`, change it there, and store it where it is needed
+=== T0305 set sem origem
+function f(a: ref u32[]): void { a.§set(); }
+--- `set` takes from 1 to 4 arguments, found 0
+=== T0305 fill com começo e fim
+function f(a: ref u32[]): void { a.§fill(1, 0, 2); }
+--- `fill` takes 1 argument, found 3
+=== T0302 set de outro tipo
+function f(a: ref u32[], b: u8[]): void { a.set(§b); }
+--- found `u8[]`, expected an array of `u32`, which has what goes to this one
+=== T0302 set de texto em u32
+function f(a: ref u32[], b: string): void { a.set(§b); }
+--- found `string`, expected an array of `u32`, which has what goes to this one
+=== T0302 fill como valor
+function f(a: ref u32[]): void { const x = a.§fill(3); }
+--- found `void`, expected a value
+=== T0311 método que own não tem
+function f(a: ref u32[]): void { a.§push(3); }
+--- `ref u32[]` has no method `push`
+=== T0203 campo de ref readonly de struct
+struct P { x: u32; }
+function f(a: ref readonly P[]): void { §a[0].x = 1; }
+--- `a` is `ref readonly`, so it can only be read
+--- 2:12 `a` is declared here
+=== T0302 for...of em own de struct
+struct P { x: u32; }
+function f(a: ref P[]): void { for (const x of §a) { x.x++; } }
+--- found `ref P[]`, but only arrays that grow, such as `u32[]`, or of fixed size, a `Map` or a `Set` can come after `of`
+=== T0415 elemento de own de struct e o vetor
+struct P { x: u32; }
+function g(ref x: u32, a: ref P[]): void { x++; }
+function f(a: ref P[]): void { g(ref a[0].x, ref §a); }
+--- `g` receives `a`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0302 own de interface
+interface I { x: u32; }
+function f(a: own §I[]): void { }
+--- `I` cannot be `own`: only arrays such as `u8[]` and the files and connections of `std` can
+=== T0203 cópia de um elemento de own
+struct P { x: u32; }
+function f(a: ref P[]): void { const p = a[0]; §p.x = 1; }
+--- `p` is `const`, and has a copy: to work on it, declare it with `let`
+--- 2:38 `p` is declared here
+=== T0302 f32 e f64
+function f(a: f32, b: f64): f32 { return a §+ b; }
+--- found `f32` and `f64`, expected the same type on both sides: nothing converts by itself, so call the type you want with the other value, as in `u64(x)`
+=== T0302 f32 em um lugar de f64
+function f(): f64 { const x: f64 = §f32(1); return x; }
+--- found `f32`, expected `f64`: nothing converts by itself, so call `f64` with the value
+=== T0302 inteiro em um lugar de f32
+function f(a: i32): f32 { return §a; }
+--- found `i32`, expected `f32`: nothing converts by itself, so call `f32` with the value
+=== T0303 literal além do maior f32
+function f(): f32 { return §3.5e38; }
+--- `3.5e38` is too large for `f32`
+=== T0302 resto de f32
+function f(a: f32): f32 { return a §% 2; }
+--- the operator `%` does not exist for `f32`
+=== T0302 bitsOf de inteiro
+function f(a: u32): u64 { return bitsOf(§a); }
+--- found `u32`, expected `f64`: nothing converts by itself, so call `f64` with the value
+=== T0302 bits de f32 em um u64, com correção
+function f(a: f32): u64 { return §bitsOf(a); }
+--- found `u32`, expected `u64`
+=== T0302 Math.floor de inteiro com f32 esperado
+function f(a: u32): f32 { return Math.floor(§a); }
+--- found `u32`, expected `f64`: nothing converts by itself, so call `f64` with the value
+=== T0302 Math.max de f64 e f32
+function f(a: f64, b: f32): f64 { return Math.§max(a, b); }
+--- found `f64` and `f32`, expected the same type on both sides: nothing converts by itself, so call the type you want with the other value, as in `u64(x)`
+=== T0304 print de um literal com ponto, com f32
+function f(a: f32): void uses io.out { print(a); print(§1.5); }
+--- nothing here tells the type of this number: convert it, as in `u32(1)`
+=== T0314 f32 em uma união
+type A = §f32 | f64;
+--- `f32` cannot be a case of a union: only interfaces and objects written here can
+=== T0311 método de vetor em f32
+function f(a: f32): void { a.§push(1); }
+--- `f32` has no method `push`
+=== T0415 o mesmo campo de dois elementos com vetores dentro
+struct Q { p: [u32; 2]; q: u32; x: u32; }
+function f(ref a: u32, ref b: u32): void { a += b; }
+function g(ref a: u32, ref b: [u32; 2]): void { b[1] += a; a += 1; }
+function body(ref a: [Q; 3], i: usize, j: usize): void { f(ref a[i].x, ref §a[j].x); }
+--- `f` receives `a`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0415 um elemento de um campo e o campo
+struct Q { p: [u32; 2]; q: u32; x: u32; }
+function f(ref a: u32, ref b: u32): void { a += b; }
+function g(ref a: u32, ref b: [u32; 2]): void { b[1] += a; a += 1; }
+function body(ref a: [Q; 3], i: usize, j: usize): void { g(ref a[i].p[0], ref §a[j].p); }
+--- `g` receives `a`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0322 copy de um objeto com função
+interface Handler { name: string; run: (x: u32) => u32; }
+function f(handler: Handler): Handler { return §copy handler; }
+--- `Handler` cannot be copied, because `run` is `(x: u32) => u32`
+=== T0322 copy com uma função mais fundo
+interface Job { run: () => void; }
+interface List { jobs: Map<string, Job[]>; }
+function f(list: List): List { return §copy list; }
+--- `List` cannot be copied, because `jobs[][].run` is `() => void`
+=== T0322 copy de um número, com correção
+function f(total: u32): u32 { return §copy total; }
+--- this is `u32`, which needs no `copy`: `=` already gives a value of its own
+=== T0322 copy de um texto, com correção
+function f(s: string): string { return §copy s; }
+--- this is `string`, which needs no `copy`: `=` already gives a value of its own
+=== T0322 copy de um struct, com correção
+struct P { x: u8; }
+function f(p: P): P { return §copy p; }
+--- this is `P`, which needs no `copy`: `=` already gives a value of its own
+=== T0322 copy de um vetor de tamanho fixo, com correção
+function f(): u8 { const p: [u8; 2] = [1, 2]; const q = §copy p; return q[0]; }
+--- this is `[u8; 2]`, which needs no `copy`: `=` already gives a value of its own
+=== T0322 copy de um texto que pode ser null, com correção
+function f(s: string | null): string | null { return §copy s; }
+--- this is `string | null`, which needs no `copy`: `=` already gives a value of its own
+=== T0322 copy de um vetor own
+function f(): void throws OutOfMemory { const a: own u8[] = try alloc<u8>(1); const b = §copy a; free(a); }
+--- this is `own u8[]`, which cannot be copied
+=== T0322 copy de uma função
+function f(run: () => u32): u32 { const g = §copy run; return g(); }
+--- this is `() => u32`, which cannot be copied
+=== T0322 copy de um T sem limite
+function id<T>(x: T): T { return §copy x; }
+--- `T` may be something that cannot be copied: put `extends Copyable` after its name in the declaration
+=== T0322 copy de um T com campos
+function id<T extends { id: u32 }>(x: T): T { return §copy x; }
+--- `T` may be something that cannot be copied: put `extends Copyable` after its name in the declaration
+=== T0322 copy de um campo do tipo T
+interface Box<T> { value: T; }
+function id<T>(x: Box<T>): Box<T> { return §copy x; }
+--- `Box<T>` cannot be copied, because `value` is `T`: put `extends Copyable` after its name in the declaration
+=== T0319 um objeto com função não é Copyable
+interface Handler { run: (x: u32) => u32; }
+interface Group { list: Handler[]; }
+function clone<T extends Copyable>(x: T): T { return copy x; }
+function f(g: Group): Group { return §clone(g); }
+--- `Group` does not meet the limit `Copyable`: `list[].run` is `(x: u32) => u32`, which cannot be copied
+=== T0319 uma função não é Copyable
+function clone<T extends Copyable>(x: T): T { return copy x; }
+function f(g: () => u32): u32 { return §clone(g)(); }
+--- `() => u32` does not meet the limit `Copyable`: it cannot be copied
+=== T0319 um T sem limite não é Copyable
+function clone<T extends Copyable>(x: T): T { return copy x; }
+function f<T>(x: T): T { return §clone(x); }
+--- `T` does not meet the limit `Copyable`: put `extends Copyable` after its name in the declaration
+=== T0201 copy com parênteses
+interface Box { x: u32; }
+function f(b: Box): Box { return §copy(b); }
+--- `copy` is not declared: to copy a value with everything in it, write `copy b`, with a name after it in the same line
+=== T0201 copy antes de um literal
+function f(): u32 { const a = §copy [1]; return a; }
+--- `copy` is not declared: to copy a value with everything in it, write `copy b`, with a name after it in the same line
+=== T0102 copy, que é uma variável, e um nome em outra linha, com correção
+function f(copy: u32): void uses io.out {
+  const c = copy
+  §print(c);
+}
+--- found `print`, expected `;`
+=== T0504 catch que desfaz com return
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): u32 | null throws E { try { try g(); } catch (e) { §return null; } return 1; }
+--- this `catch` receives errors that only the caller knows, so every path in it ends with `throw e;`
+=== T0504 catch que desfaz e engole o erro
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E { try { try g(); } catch (e) { §} }
+--- this `catch` receives errors that only the caller knows, so every path in it ends with `throw e;`
+=== T0504 catch que desfaz com outro erro
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E | Bad { try { try g(); } catch (e) { throw new §Bad(); } }
+--- this `catch` lets the error that it received go on, so every path in it ends with `throw e;`
+=== T0504 catch que desfaz chama o que pode falhar
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E | Bad { try { try g(); } catch (e) { try §bad(); throw e; } }
+--- `bad` can throw `Bad`, so in this `catch`, which lets another error go on, it needs a `try` and a `catch` of its own
+=== ok o que pode falhar tem o seu try no catch que desfaz
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E { try { try g(); } catch (e) { try { try bad(); } catch (x) { switch (x.kind) { case "Bad": break; } } throw e; } }
+=== T0504 catch que desfaz com break
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E { while (true) { try { try g(); } catch (e) { §break; } } }
+--- this `catch` receives errors that only the caller knows, so every path in it ends with `throw e;`
+=== T0504 catch que desfaz com continue
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E { while (true) { try { try g(); } catch (e) { §continue; } } }
+--- this `catch` receives errors that only the caller knows, so every path in it ends with `throw e;`
+=== ok break de um laço dentro do catch que desfaz
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E { try { try g(); } catch (e) { while (true) { break; } throw e; } }
+=== T0504 catch que desfaz e lê o erro
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+interface L { n: u32; }
+function f<E extends Error>(g: () => void throws E): void throws E { try { try g(); } catch (e) { const l: L = { n: §e.n }; throw e; } }
+--- a `catch` without `switch (e.kind)` only undoes and lets the error go on, so `e` can only be used in `throw e;`, outside of any function inside it
+=== T0504 erro do catch que desfaz em uma função dentro dele
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E { try { try g(); } catch (e) { const h = (): void => { throw §e; }; throw e; } }
+--- a `catch` without `switch (e.kind)` only undoes and lets the error go on, so `e` can only be used in `throw e;`, outside of any function inside it
+=== T0504 switch em catch de erros que só quem chama conhece
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E { try { try §g(); } catch (e) { switch (e.kind) { } } }
+--- `g` can throw errors that only the caller knows, so the `catch` cannot have a `switch`: undo what was done, and end every path in it with `throw e;`
+=== T0102 catch sem switch, e nenhum erro é de quem chama
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E { try { try bad(); } catch (e) { §throw e; } }
+--- found `throw`, expected `switch`
+=== T0502 o erro que segue não é declarado, com correção
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E { try { try g(); try bad(); } catch (e) { throw §e; } }
+--- this throws `Bad`, which `f` does not declare
+=== T0504 o erro segue para um try com switch
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E { try { try { try g(); } catch (e) { throw §e; } } catch (x) { switch (x.kind) { } } }
+--- this throws errors that only the caller knows, so it cannot be inside a `try` whose `catch` has a `switch`
+=== ok o erro segue para outro catch que desfaz
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E { try { try { try g(); } catch (e) { throw e; } } catch (x) { throw x; } }
+=== T0504 um catch que desfaz lança o erro do outro
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E { try { try g(); } catch (e) { try { try g(); } catch (x) { throw §e; } throw e; } }
+--- this `catch` lets the error that it received go on, so every path in it ends with `throw x;`
+=== T0501 chamada sem try em um catch que desfaz, com correção
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): void throws E { try { §g(); } catch (e) { throw e; } }
+--- `g` can throw errors that only the caller knows, so the call needs `try`
+=== T0502 os erros de outro parâmetro de tipo
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error, G extends Error>(g: () => void throws E, h: () => void throws G): void throws E { try { try h(); } catch (e) { throw §e; } }
+--- this throws errors that only the caller knows, which `f` does not declare
+=== T0504 só um caminho do catch que desfaz termina no erro
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E, c: boolean): u32 throws E { try { try g(); } catch (e) { if (c) { throw e; } §} return 1; }
+--- this `catch` receives errors that only the caller knows, so every path in it ends with `throw e;`
+=== ok catch que desfaz sem fim
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(g: () => void throws E): u32 throws E { try { try g(); return 1; } catch (e) { while (true) { } } }
+=== T0413 vetor consumido no try e no catch que desfaz
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(a: own u8[], g: () => void throws E): void throws E { try { free(a); try g(); } catch (e) { free(§a); throw e; } }
+--- `a` was already freed on line 3
+--- 3:94 `a` is freed here
+=== ok catch que desfaz e libera
+class Bad extends Error {}
+function bad(): void throws Bad { throw new Bad(); }
+function f<E extends Error>(a: own u8[], g: () => void throws E): void throws E { try { try g(); } catch (e) { free(a); throw e; } a[0] = 1; free(a); }
+=== T0321 troca: o índice é a outra variável, com correção
+function f(ref a: usize[]): void { let i: usize = 0; [i, §a[i]] = [a[i], i]; }
+--- finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`
+=== T0321 troca: o segundo lugar passa pelo primeiro, com correção
+interface A { i: usize; next: A; }
+function f(ref p: A): void { [p.next, §p.next.next] = [p.next.next, p.next]; }
+--- finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`
+=== T0321 troca: a mesma interface por outro nome, com correção
+interface A { i: usize; next: A; }
+function f(ref p: A, ref q: A): void { [p.next, §q.next.next] = [q.next.next, p.next]; }
+--- finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`
+=== T0321 troca: elemento do mesmo tipo em outro vetor, com correção
+function f(ref a: usize[], ref b: usize[]): void { [a[0], §b[b[0]]] = [b[b[0]], a[0]]; }
+--- finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`
+=== T0321 troca: campo do mesmo nome no índice, com correção
+interface A { i: usize; next: A; }
+function f(ref a: usize[], h: A, k: A, ref g: A): void { [g.i, §a[k.i + h.i]] = [a[k.i + h.i], g.i]; }
+--- finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`
+=== T0321 troca: índice em um vetor readonly, com correção
+function f(ref a: usize[], r: readonly usize[]): void { [a[0], §a[r[0]]] = [a[r[0]], a[0]]; }
+--- finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`
+=== T0321 troca: o índice chama uma função
+function at(): usize { return 1; }
+function f(ref a: u32[]): void { [§a[at()], a[0]] = [a[0], a[at()]]; }
+--- finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`
+=== T0321 troca: o vetor vem de uma chamada, com correção
+function all(ref a: u32[]): u32[] { return a; }
+function f(ref a: u32[]): void { [a[0], §all(ref a)[1]] = [all(ref a)[1], a[0]]; }
+--- finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`
+=== T0321 troca: Math.min no índice, com correção
+function f(ref a: u32[], i: usize): void { [§a[Math.min(i, 2)], a[0]] = [a[0], a[Math.min(i, 2)]]; }
+--- finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`
+=== T0321 troca: um struct e o que está dentro dele, com correção
+struct Point { x: u32; y: u32; }
+struct Cell { pos: Point; }
+function f(cells: Cell[], ref c: Cell, ref cells2: Cell[]): void { [c, §cells2[usize(c.pos.x)]] = [cells2[usize(c.pos.x)], c]; }
+--- finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`
+=== T0321 troca: um parâmetro de tipo pode ser o tipo do índice
+function f<T>(ref a: T[], ref b: T[], at: usize[]): void { [a[0], §b[at[0]]] = [b[at[0]], a[0]]; }
+--- finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`
+=== T0321 troca: campo de um parâmetro de tipo com limite, com correção
+interface B { i: usize; name: string; }
+function f<T extends { i: usize }>(ref b: B, ref a: usize[], t: T): void { [b.i, §a[t.i]] = [a[t.i], b.i]; }
+--- finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`
+=== T0302 troca: tipos diferentes
+function f(): void { let a: u32 = 1; let b: u8 = 2; [a, §b] = [b, a]; }
+--- only places of the same type can be exchanged, and these are `u32` and `u8`
+=== T0302 troca: um que pode ser null e outro que não
+function f(a: u32 | null): void { let b: u32 = 2; let c = a; [b, §c] = [c, b]; }
+--- only places of the same type can be exchanged, and these are `u32` and `u32 | null`
+=== T0203 troca: const
+function f(): void { const a: u32 = 1; let b: u32 = 2; [§a, b] = [b, a]; }
+--- `a` is `const`, so it cannot be assigned
+--- 1:28 `a` is declared here
+=== T0203 troca: vetor readonly
+function f(a: readonly u32[]): void { [§a[0], a[1]] = [a[1], a[0]]; }
+--- `a` is `readonly u32[]`, so it can only be read
+--- 1:12 `a` is declared here
+=== T0203 troca: parâmetro sem ref, com correção
+function f(a: u32[]): void { [§a[0], a[1]] = [a[1], a[0]]; }
+--- `a` is a parameter without `ref` before its name, so it can only be read
+--- 1:12 `a` is declared here
+=== T0203 troca: elemento de vetor readonly de struct
+struct Point { x: u32; y: u32; }
+function f(a: readonly Point[]): void { [§a[0].x, a[1].x] = [a[1].x, a[0].x]; }
+--- `a` is `readonly Point[]`, so it can only be read
+--- 2:12 `a` is declared here
+=== T0302 troca: variável own
+function f(a: own u32[], b: own u32[]): void { [§a, b] = [b, a]; free(a); free(b); }
+--- `a` is `own u32[]`, and copying it would make two owners
+=== T0102 troca: três lugares
+function f(): void { let a: u32 = 1; let b: u32 = 2; let c: u32 = 3; [a, b, c] §= [c, a, b]; }
+--- the only assignment to several places exchanges two of them, as in `[a, b] = [b, a];`: write one assignment for each, as in `a = c; b = d;`
+=== T0102 troca: um lugar só
+function f(): void { let a: u32 = 1; [a] §= [a]; }
+--- the only assignment to several places exchanges two of them, as in `[a, b] = [b, a];`: write one assignment for each, as in `a = c; b = d;`
+=== T0102 troca: lados que não se cruzam
+function f(): void { let a: u32 = 1; let b: u32 = 2; [a, b] §= [a, b]; }
+--- the only assignment to several places exchanges two of them, as in `[a, b] = [b, a];`: write one assignment for each, as in `a = c; b = d;`
+=== T0102 troca: o lado direito é outro
+function f(): void { let a: u32 = 1; let b: u32 = 2; [a, b] §= [b, 3]; }
+--- the only assignment to several places exchanges two of them, as in `[a, b] = [b, a];`: write one assignment for each, as in `a = c; b = d;`
+=== T0102 troca: o lado direito é um vetor
+function f(v: u32[]): void { let a: u32 = 1; let b: u32 = 2; [a, b] §= v; }
+--- the only assignment to several places exchanges two of them, as in `[a, b] = [b, a];`: write one assignment for each, as in `a = c; b = d;`
+=== T0102 troca: o mesmo lugar escrito de outra forma
+function f(ref v: u32[]): void { [v[0], v[1]] §= [v[(1)], v[0]]; }
+--- the only assignment to several places exchanges two of them, as in `[a, b] = [b, a];`: write one assignment for each, as in `a = c; b = d;`
+=== T0102 troca: falta o ponto e vírgula antes, com correção
+function f(y: u32[]): void { let a: usize = 1; let b: usize = 2; let x = y
+  [a§, b] = [b, a];
+}
+--- found `,`, expected `]`: the line above has no `;` at its end
+=== T0102 troca: não é um valor
+function f(): u32 { let a: u32 = 1; let b: u32 = 2; return [a, b] §= [b, a]; }
+--- found `=`, expected `;`
+=== T0310 troca: esquece que não é null
+interface B { i: usize; name: string; }
+function f(ref v: (B | null)[]): usize { let x = v[0]; let y = v[1]; if (x === null) { return 0; } [x, y] = [y, x]; return §x.i; }
+--- `x` may be `null`: compare it with `null` first, or use `??` or `!`
+=== T0203 troca: o campo de readonly não é um lugar
+struct Point { x: u32; y: u32; }
+struct Ship { readonly pos: Point; x: Point; }
+function f(ref s: Ship): void { [s.§pos, s.x] = [s.x, s.pos]; }
+--- `pos` is a `readonly` field, so it cannot be assigned
+--- 2:24 `pos` is declared here
+=== T0102 troca: um literal
+function f(): void { let a: u32 = 1; [a, 2] §= [2, a]; }
+--- the only assignment to several places exchanges two of them, as in `[a, b] = [b, a];`: write one assignment for each, as in `a = c; b = d;`
+=== T0302 troca: um dos dois pode ser null, já comparado
+function f(a: u32 | null): void { let b: u32 = 2; let c = a; if (c === null) { return; } [b, §c] = [c, b]; }
+--- only places of the same type can be exchanged, and these are `u32` and `u32 | null`
+=== T0321 troca: uma conversão lê a outra variável, com correção
+function f(ref a: u8[]): void { let k: u8 = 0; [k, §a[usize(k)]] = [a[usize(k)], k]; }
+--- finding this place calls a function or reads what the exchange can change: find it before, as in `const at = ...;`
+=== ok troca com uma vírgula no fim
+function f(ref a: u8[]): void { [a[0], a[1],] = [a[1], a[0]]; [a[0], a[1]] = [a[1], a[0],]; [a[0], a[1],] = [a[1], a[0],]; }
+=== ok troca de variáveis, campos e elementos, também o mesmo
+interface Node { left: Node | null; right: Node | null; items: u32[]; count: usize; }
+function f(ref n: Node, ref grid: u32[][], ref a: u32[], i: usize, j: usize, y: u8): void {
+  [n.left, n.right] = [n.right, n.left]; [a[i], a[j]] = [a[j], a[i]]; [a[i], a[i]] = [a[i], a[i]];
+  [grid[usize(y)][i], grid[usize(y)][j]] = [grid[usize(y)][j], grid[usize(y)][i]]; [grid[0], grid[1]] = [grid[1], grid[0]];
+  [n.items[0], n.items[n.count - 1]] = [n.items[n.count - 1], n.items[0]];
+}
+=== ok troca de um struct com outro que está em um objeto
+struct Point { x: u32; }
+interface Box { cell: Point; at: usize; }
+function f(ref cells: Point[], ref box: Box): void { [cells[0], cells[usize(box.cell.x)]] = [cells[usize(box.cell.x)], cells[0]]; }
+=== T0302 string não é uma conversão, nem em uma instrução
+function f(): void { §string("a"); }
+--- there is no conversion to `string`
+=== T0302 string com um número sem tipo
+function f(): void { const a = §string(3) + "b"; }
+--- there is no conversion to `string`
+=== T0201 atribuição a um parâmetro ref com um valor errado: primeiro, o erro do valor
+function f(ref list: u32[]): void { list = §push(1); }
+--- `push` is not declared
+=== ok bitsOf e Math dizem o tipo ao argumento
+function id<T>(x: T): T { return x; }
+export function main(): void uses io.out { print(`${bitsOf(id(1))} ${Math.sqrt(id(4))} ${Math.floor(id(1.5))}`); }
+=== T0302 bitsOf de null: o tipo esperado é f64
+export function main(): void uses io.out { print(`${bitsOf(§null)}`); }
+--- found `null`, expected `f64`
+=== T0302 Math.sqrt de null: o tipo esperado é f64
+export function main(): void uses io.out { print(`${Math.sqrt(§null)}`); }
+--- found `null`, expected `f64`
+=== T0201 [x; 3] de um tipo que não existe: um só erro
+function f(): void { const a: [§x; 3] = [1, 2, 3]; }
+--- `x` is not declared
+=== T0302 [T; N] de uma interface declarada depois
+function f(a: [§A; 3]): void { }
+interface A { x: u32; }
+--- found `A`, but the elements of an array of fixed size can only be numbers, `boolean`, a `struct` or another array of fixed size: for anything else, use one that grows
+=== T0319 Map com chave de objeto, usado por um método: um só erro
+interface P { a: u8; }
+function f(m: Map<§P, u8>): void { const all = m.values(); }
+--- `P` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0319 Set com chave de objeto e size: um só erro
+interface P { a: u8; }
+function f(m: Set<§P>): usize { return m.size; }
+--- `P` does not meet the limit `Key`: only numbers, `boolean`, `string` and types of literals can be keys
+=== T0102 catch com erros de quem chama: switch escrito errado
+function f<E extends Error>(g: () => void throws E): void {
+  try { try g(); } catch (e) { §swicth (e.kind) { } }
+}
+--- found `swicth`, expected `switch`
+=== T0102 catch com erros de quem chama: if no lugar de switch
+function f<E extends Error>(g: () => void throws E): void {
+  try { try g(); } catch (e) { §if (e.kind) { } }
+}
+--- found `if`, expected `switch`
+=== T0102 catch com erros de quem chama: sem o switch
+function f<E extends Error>(g: () => void throws E): void {
+  try { try g(); } catch (e) { §(e.kind) { } }
+}
+--- found `(`, expected `switch`
+=== T0102 catch com erros de quem chama: switch sem o ponto
+function f<E extends Error>(g: () => void throws E): void {
+  try { try g(); } catch (e) { switch (e§(kind) { } }
+}
+--- found `(`, expected `.`

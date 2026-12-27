@@ -323,11 +323,7 @@ function f(a: own u8[]): void { while (true) { free(§a); } }
 === T0415 ref duas vezes
 function g(a: ref u8[], b: ref u8[]): void { }
 function f(a: ref u8[]): void { g(ref a, ref §a); }
---- `g` receives `a` by `ref`, so no other argument can use it
-=== T0415 ref e leitura
-function g(a: ref u8[], n: usize): void { }
-function f(a: ref u8[]): void { g(ref a, §a.length); }
---- `g` receives `a` by `ref`, so no other argument can use it
+--- `g` receives `a` by `ref`, so no other argument can lend or consume it
 === T0415 leitura e depois ref
 function g(a: ref readonly u8[], b: ref u8[]): void { }
 function f(a: ref u8[]): void { g(a, ref §a); }

@@ -77,9 +77,11 @@ new_object:
         mov     eax, ecx
         call    gc_alloc
         pop     rdx
-        xor     ecx, ecx
+        mov     ecx, KIND_PLAIN
         test    edx, edx
-        setnz   cl                      ; KIND_OBJECT or KIND_LEAF
+        jz      .kind
+        mov     ecx, KIND_OBJECT
+.kind:
         mov     [rax+OBJ_KIND], ecx
         mov     [rax+OBJ_TRACED], edx
         ret
@@ -411,6 +413,22 @@ maybe_equal_f64:
         movq    xmm0, rax
         movq    xmm1, rcx
         ucomisd xmm0, xmm1
+        jp      .no
+        ret
+.null:  cmp     rax, rcx
+        ret
+.no:    test    rsp, rsp
+        ret
+
+; maybe_equal_f32: the same for f32, whose null has the 64 bits set.
+maybe_equal_f32:
+        cmp     rax, -1
+        je      .null
+        cmp     rcx, -1
+        je      .no
+        movd    xmm0, eax
+        movd    xmm1, ecx
+        ucomiss xmm0, xmm1
         jp      .no
         ret
 .null:  cmp     rax, rcx
@@ -969,7 +987,8 @@ array_fill:
         ret
 
 ; #keys(a, type): the elements of an array of numbers as u64 in the same order, for sorting.
-; Types are numbered as in the compiler: i8 to i64 are 1 to 4, u8 to usize 5 to 9, and f64 is 10.
+; Types are numbered as in the compiler: i8 to i64 are 1 to 4, u8 to usize 5 to 9, f64 is 10 and f32,
+; whose keys are those of the same number as f64, 11.
 ; #unkeys(a, keys, type): puts them back.
 array_keys:
         push    rbx
@@ -994,9 +1013,12 @@ array_keys:
         cmp     esi, 7
         jb      .u16
         je      .u32
+        cmp     esi, 11
+        je      .f32
         mov     rdx, [r8+rcx*8+OBJ_DATA]
         cmp     esi, 10
         jne     .put
+.f64:
         mov     r11, rdx                ; f64: NaN last, then by sign and magnitude
         add     r11, r11
         jnc     .plus
@@ -1010,6 +1032,9 @@ array_keys:
         jmp     .put
 .plus:  or      rdx, r10
         jmp     .put
+.f32:   cvtss2sd xmm0, [r8+rcx*4+OBJ_DATA]
+        movq    rdx, xmm0
+        jmp     .f64
 .u8:    movzx   edx, byte [r8+rcx+OBJ_DATA]
         jmp     .put
 .u16:   movzx   edx, word [r8+rcx*2+OBJ_DATA]
@@ -1051,13 +1076,18 @@ array_unkeys:
         jae     .r
         mov     rdx, [r9+rcx*8+OBJ_DATA]
         cmp     esi, 10
-        jne     .whole
+        jb      .whole
         test    rdx, rdx
         js      .plus                   ; NaN loses its sign here, which nothing can tell
         not     rdx
-        jmp     .q
+        jmp     .real
 .plus:  btr     rdx, 63
-        jmp     .q
+.real:  cmp     esi, 10
+        je      .q
+        movq    xmm0, rdx
+        cvtsd2ss xmm0, xmm0
+        movd    edx, xmm0
+        jmp     .d
 .whole: cmp     esi, 5
         jae     .size
         xor     rdx, r10

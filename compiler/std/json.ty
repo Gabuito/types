@@ -507,6 +507,29 @@ function readFloat(ref r: Source): f64 throws InvalidJson {
   return value;
 }
 
+// Rounds once, from the text.
+function readSingle(ref r: Source): f32 throws InvalidJson {
+  const first = peek(ref r);
+  if (first !== "-" && !isDigit(first)) {
+    try expected(r, "a number");
+  }
+  const start = r.at;
+  const short = readShort(ref r);
+  // rounded again, it is the nearest f32, unless it is half way between two or has fewer bits
+  if (short !== null && (bitsOf(short) & 0x1fffffff) !== 0x10000000 && Math.abs(short) >= 1e-37) {
+    return f32(short);
+  }
+  r.at = start;
+  const end = try numberEnd(ref r);
+  const value = parse<f32>(r.text.slice(start, end));
+  if (value === null) {
+    try refuse(r, start, "this number is beyond the largest `f32`", HERE);
+    return 0;
+  }
+  r.at = end;
+  return value;
+}
+
 const TENS: readonly f64[] = [
   1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
 ];
@@ -785,6 +808,9 @@ function #read<T extends Json>(ref r: Source): T throws InvalidJson {
   }
   #float {
     return try readFloat(ref r);
+  }
+  #single {
+    return try readSingle(ref r);
   }
   #boolean {
     return try readBoolean(ref r);
@@ -1167,6 +1193,12 @@ function #write<T extends Json>(ref t: Target, value: T): void throws JsonFailed
   }
   #float {
     try writeFloat(ref t, value);
+  }
+  #single {
+    if (!(value - value === 0)) {
+      try fail(t, "JSON has no `NaN` or infinity");
+    }
+    try writePart(ref t, `${value}`);
   }
   #boolean {
     try writePart(ref t, value ? "true" : "false");

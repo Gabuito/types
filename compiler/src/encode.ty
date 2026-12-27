@@ -15,12 +15,16 @@ export const X_W: u64 = 1; // 64-bit operands
 export const X_66: u64 = 2;
 export const X_F2: u64 = 4;
 export const X_BYTE: u64 = 8; // byte registers
+export const X_F3: u64 = 16;
 
 export const RAX: u64 = 0;
 export const RCX: u64 = 1;
 export const RDX: u64 = 2;
 export const RSP: u64 = 4;
+export const R8: u64 = 8;
+export const R9: u64 = 9;
 export const R10: u64 = 10;
+export const R11: u64 = 11;
 
 // Condition codes. The opposite of each differs in the low bit.
 export const CC_O: u64 = 0;
@@ -116,6 +120,9 @@ export function encode(ref m: Compiler, c: ref u8[], opcode: u64, register: u64,
   }
   if ((flags & X_F2) !== 0) {
     emit1(ref m, ref c, 0xf2);
+  }
+  if ((flags & X_F3) !== 0) {
+    emit1(ref m, ref c, 0xf3);
   }
   let rex: u64 = (flags & X_W) << 3 | register >> 3 << 2 | base >> 3;
   if (kind === O_ELEMENT) {

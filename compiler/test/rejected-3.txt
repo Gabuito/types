@@ -107,7 +107,7 @@ import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } f
 class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
 function name(w: own FileWriter): string { free(w); return "a"; }
 function f(w: own FileWriter): void throws FileFailed uses fs.write { try w.write(name(§w)); }
---- `write` receives `w` by `ref`, so no other argument can use it
+--- `write` receives `w` by `ref`, so no other argument can lend or consume it
 === T0302 recurso sem own nem ref
 import { closeFile, createFile, FileFailed, FileReader, FileWriter, openRead } from "std/fs";
 class E extends Error {} function g(): void throws E { throw new E(); } type Key = "a" | "b"; function k(w: own FileWriter): boolean { free(w); return true; }
@@ -740,7 +740,7 @@ function body(): void throws OutOfMemory | Overflow uses io.out {
   const a = try alloc<u32>(4);
   pair(ref a, §a);
 }
---- `pair` receives `a` by `ref`, so no other argument can use it
+--- `pair` receives `a` by `ref`, so no other argument can lend or consume it
 === T0411 vetor em uso: a[0] = eat(a);
 function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
 function body(): void throws OutOfMemory | Overflow uses io.out {
@@ -859,7 +859,7 @@ function body(): void throws OutOfMemory | Overflow uses io.out {
   const a = try alloc<u32>(4);
   const x = two(ref a, eat(§a)); print(x);
 }
---- `two` receives `a` by `ref`, so no other argument can use it
+--- `two` receives `a` by `ref`, so no other argument can lend or consume it
 === T0415 vetor em uso: const x = one(a, eat(a)); print(x);
 function eat(a: own u32[]): u32 { const n = a[0]; free(a); return n; }
 function one(a: ref readonly u32[], n: u32): u32 { return a[0] + n; }
@@ -1288,58 +1288,58 @@ type Both = Some<i32> | Full<u32> | Empty;
 function body(empty: Empty): void { const m: Both = empty; const r: Place<u8> = g(m); const z = g<u32>(m); }
 === T0102 f32 como nome: variável
 function body(): void { const §f32: u32 = 1; }
---- `f32` will be a type: choose another name
+--- `f32` is a reserved word, so it cannot be a name
 === T0102 f32 como nome: função
 function §f32(): void { }
---- `f32` will be a type: choose another name
+--- `f32` is a reserved word, so it cannot be a name
 === T0102 f32 como nome: tipo
-type §f32 = u32;
---- `f32` will be a type: choose another name
+§type f32 = u32;
+--- found `type`, expected `import`, a function, `const`, `class`, `interface`, `struct`, `type` or `test`
 === T0102 f32 como nome: interface
 interface §f32 { a: u32; }
---- `f32` will be a type: choose another name
+--- found `f32`, expected the name of the interface
 === T0102 f32 como nome: erro
 class §f32 extends Error { }
---- `f32` will be a type: choose another name
+--- `f32` is a reserved word, so it cannot be a name
 === T0102 f32 como nome: parâmetro
 function f(§f32: u32): void { }
---- `f32` will be a type: choose another name
+--- `f32` is a reserved word, so it cannot be a name
 === T0102 f32 como nome: parâmetro de um literal
-function body(): void { const add = (§f32: u32): u32 => 1; }
---- `f32` will be a type: choose another name
+function body(): void { const add = (f32§: u32): u32 => 1; }
+--- found `:`, expected `(`
 === T0102 f32 como nome: parâmetro no tipo de uma função
-function f(add: (§f32: u32) => u32): void { }
---- `f32` will be a type: choose another name
+function f(add: (f32§: u32) => u32): void { }
+--- found `:`, expected `)`
 === T0102 f32 como nome: parâmetro de tipo
 function f<§f32>(a: f32): void { }
---- `f32` will be a type: choose another name
+--- found `f32`, expected the name of a type parameter
 === T0102 f32 como nome: parâmetro de tipo de uma interface
 interface Box<§f32> { a: f32; }
---- `f32` will be a type: choose another name
+--- found `f32`, expected the name of a type parameter
 === T0102 f32 como nome: constante global
 const §f32: u32 = 1;
---- `f32` will be a type: choose another name
+--- `f32` is a reserved word, so it cannot be a name
 === T0102 f32 como nome: for…of
 function body(): void { for (const §f32 of [1]) { } }
---- `f32` will be a type: choose another name
+--- `f32` is a reserved word, so it cannot be a name
 === T0102 f32 como nome: chave de um Map
 function body(m: Map<u32, u32>): void { for (const [§f32, b] of m) { } }
---- `f32` will be a type: choose another name
+--- `f32` is a reserved word, so it cannot be a name
 === T0102 f32 como nome: valor de um Map
 function body(m: Map<u32, u32>): void { for (const [a, §f32] of m) { } }
---- `f32` will be a type: choose another name
+--- `f32` is a reserved word, so it cannot be a name
 === T0102 f32 como nome: catch
 function body(): void { try { throw new OutOfMemory(); } catch (§f32) { } }
---- `f32` will be a type: choose another name
+--- `f32` is a reserved word, so it cannot be a name
 === T0102 f32 como nome: import
 import { §f32 } from "std/fs";
---- `f32` will be a type: choose another name
+--- found `f32`, expected a name
 === T0102 f32 como nome: import com as
 import { readText as §f32 } from "std/fs";
---- `f32` will be a type: choose another name
+--- found `f32`, expected a name
 === T0102 f32 como nome: export com as
 export { readText as §f32 } from "std/fs";
---- `f32` will be a type: choose another name
+--- found `f32`, expected a name
 === ok f32 como campo
 interface Point { f32: u32; }
 function body(): u32 { const p: Point = { f32: 1 }; p.f32 = 2; return p.f32; }
@@ -1378,8 +1378,8 @@ function f(ref p: Point): void { §p = { x: 0 }; }
 --- `p` is lent with `ref`: `p = ...` would not reach who called. Change its fields, or use another name: `let current = p;`
 --- 2:16 `p` is declared here
 === T0203 atribuir a um parâmetro ref: união
-interface A { kind: "a"; x: u32; }
-interface B { kind: "b"; }
+interface A { readonly kind: "a"; x: u32; }
+interface B { readonly kind: "b"; }
 type U = A | B;
 function f(ref p: U): void { §p = { kind: "b" }; }
 --- `p` is lent with `ref`: `p = ...` would not reach who called. Change its fields, or use another name: `let current = p;`

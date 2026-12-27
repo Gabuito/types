@@ -1311,3 +1311,24 @@ export function main(): void uses io.out {
 --- 0
 5
 3
+=== break no default dentro de um laço: aceito desde a 0.5.0
+// Todo caminho troca `n` antes de ler. A norma pede T0302, mas uma correção não recusa o que a 0.5.0 aceitou.
+function last(k: u32, ref n: u32): void {
+  while (true) {
+    switch (k) {
+      case 1:
+        break;
+      default:
+        break;
+    }
+    n = 8;
+    return;
+  }
+}
+export function main(): void uses io.out {
+  let n: u32 = 4;
+  last(2, ref n);
+  print(n);
+}
+--- 0
+8

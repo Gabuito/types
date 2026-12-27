@@ -1,0 +1,39 @@
+{
+  "commit": "795159bad5c1c2c43864af1c98bb1bd06e6408fa",
+  "tree": "fc603b62fe423288a399e78ea835ae1918a79fde",
+  "date": "2026-12-27T02:56:14.794Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "1 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "44 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 7950681: 0-errors-7951690: FALHOU 7951690-317: falta /tmp/types-errors-hi33GL/case-3.ty:2:39: T0302 type_mismatch: found `null`, expected `f64`\nobtido /tmp/types-errors-hi33GL/case-3.ty:2:39: T0304 literal_without_type: nothing here tells the type of this `null`: declare it, as in `const x: T | null = null`\n\n4000 programas, 1 falhas (9 programas certos que o antigo recusa ficaram de fora): {\"iguais\":3177,\"aceitos\":279,\"com mais de um erro\":778,\"pares\":813,\"não suportados\":0,\"quedas do antigo\":0,\"nomes trocados\":808,\"palavras que agora são nomes\":18,\"ref que agora é aceito\":1,\"sem o ref, só o novo recusa\":0,\"escondidos por outro erro\":36,\"f<T>(x) com um f que não existe\":2,\"own ou ref antes de outro nome\":0,\"var, um nome antes\":113,\"--fix de tudo\":248,\"--fix de uma parte\":228,\"--fix sem efeito\":3245,\"correções que --fix não aceita\":3}, {\"T0101\":24,\"T0102\":2389,\"T0201\":249,\"T0202\":42,\"T0203\":153,\"T0301\":5,\"T0302\":521,\"T0303\":18,\"T0304\":21,\"T0305\":65,\"T0306\":17,\"T0307\":77,\"T0308\":5,\"T0310\":26,\"T03"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

@@ -411,6 +411,12 @@ async function test(number: number, worker: number, plan: { base: string; whole:
       totals["escondidos por outro erro"]++;
       continue;
     }
+    // Com a chave a mais, um `let` de dentro da função passa a estar fora dela. É acusado, e o seu nome também não.
+    const lines = plan.whole.split("\n");
+    if (hidden && [...found.text.matchAll(/:(\d+):(\d+): T0102 \w+: found `let`/g)].some(([, line, column]) => new RegExp(`^let ${hidden[1]}\\b`).test(lines[Number(line) - 1]!.slice(Number(column) - 1)))) {
+      totals["escondidos por outro erro"]++;
+      continue;
+    }
     // Um engano logo depois do nome de um tipo tira dele os parâmetros, e o antigo acusava antes um uso
     // com eles. Nada que dependa dessa declaração é acusado (seção 12), só o engano.
     const bare = / T0305 \w+: `(\w+)` takes no types/.exec(first.text)?.[1];
@@ -521,6 +527,15 @@ const plans = Array.from({ length: Number(options.count) }, (_, number) => {
   for (let n = 1 + (below(3) ? 0 : below(3)); n > 0; n--) whole = spoil(whole, 0, whole.length);
   return { base, whole, alone: [whole], names: [] };
 });
+// Achado na semente 23: a chave que falta deixa `let i` fora da função, e main usa outro `i`, que não existe.
+{
+  const base = "function first(values: u32[]): u32 {\n  if (values.length < 2) {\n    return 0;\n  }\n  const one: u32 = 1;\n  let i: u32 = one;\n  return i;\n}\nexport function main(): void {\n  for (let i: u32 = 0; i < 3; i++) { }\n}\n";
+  const brace = (text: string) => text.replace("2) {", "2) <");
+  const loop = (text: string) => text.replace("for (let i", "for (let j");
+  const before = totals["escondidos por outro erro"];
+  await test(-1, 0, { base, whole: brace(loop(base)), alone: [brace(base), loop(base)], names: [] });
+  if (failures === 0 && totals["escondidos por outro erro"] !== before + 1) fail("let fora da função", base, "a exceção não foi usada");
+}
 let next = 0;
 await Promise.all([0, 1, 2, 3].map(async (worker) => {
   while (next < plans.length) {

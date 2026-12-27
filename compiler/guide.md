@@ -222,6 +222,7 @@ export function main(): void uses io.out {
 - `null` is the only absence: there is no `undefined`. `T | null` allows only `===`, `!==`, `??`, `?.` and `!`, until a test shows that it is not null. `x!` is checked, and is a defect if `x` is null. `if (x)` needs a `boolean`.
 - The only unions are `T | null`, unions of texts, and unions of objects that differ in one `readonly` field with a text, as above.
 - `=` shares an object or array, `{ ...b, x: 3 }` makes a new object whose fields are still shared, and `copy b` duplicates everything it reaches: `const d = copy b;`. It keeps links and cycles inside the copy, and refuses functions, `own` and what `=` already copies.
+- `readonly Item`, of an interface or union, protects everything that it reaches, and not only the first level. An `Item` can be given to it, never the opposite; `copy` makes one that can change: `const mine: Item = copy item;`. An array of them is `readonly (readonly Item)[]`.
 - An interface is only its name: two with the same fields are different types. An object literal needs a type from its place, and all the fields. There are no methods, classes (other than errors), tuples or `extends` of interfaces: write functions.
 - `const { name, watts } = lamp;` works for objects, not for arrays.
 - A `struct` is declared as an interface but stored by value, without an allocation: `=` copies it. Its fields are numbers, `boolean`, other structs or arrays of fixed size, as `[f32; 3]`. Use it for many small values in an array:

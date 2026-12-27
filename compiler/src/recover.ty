@@ -473,7 +473,7 @@ export function isBroken(m: Compiler, type: u64): boolean {
     return false;
   }
   const record = typeRecord(m, type);
-  if (record.broken) {
+  if (record.broken || (record.base !== 0 && isBroken(m, record.base))) {
     return true;
   }
   if (record.kind === TR_FIXED) {

@@ -26,6 +26,7 @@ import {
 import { checkCollectionMethod, checkSize } from "./collections.ty";
 import {
   arrayType,
+  baseOf,
   elementOf,
   fieldNamed,
   fits,
@@ -38,12 +39,15 @@ import {
   isLinear,
   isLiterals,
   isNullable,
+  isParameter,
   isResource,
   isStruct,
   isUnion,
+  isView,
   isWhole,
   limitOf,
   nullBits,
+  substitute,
   typeRecord,
   withNull,
   withoutNull,
@@ -268,10 +272,12 @@ import {
   dependsOnContext,
   hasEquality,
   hasOrder,
+  inInstance,
   instance,
   isNumeric,
   keep,
   methodGeneric,
+  outerFunction,
 } from "./generic.ty";
 import { checkApply, demand } from "./lambda.ty";
 import { tellForEach, tellSlice } from "./leaving.ty";
@@ -516,7 +522,29 @@ export function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | 
     try rejectNode(ref m, 311, n, "%2t has no field %1n", type, 0);
   }
   n.target = field;
-  return field!.type;
+  return try readByLimit(ref m, ref n, type, field!.type);
+}
+
+// In a generic function, a field that the limit of a type parameter gives has the type that the limit
+// says, also in the function made for a type where it has another one that can be used as it.
+function readByLimit(ref m: Compiler, ref n: Node, from: u64, type: u64): u64 throws Rejected | Limit {
+  const token: u64 = tokenAt(m, n.at);
+  if (isParameter(m, from)) {
+    m.limitReads.set(token, type);
+    return type;
+  }
+  if (!m.limitReads.has(token) || !inInstance(m)) {
+    return type;
+  }
+  const f = outerFunction(m);
+  const said: u64 = m.limitReads.get(token)!;
+  const wanted: u64 = try substitute(ref m, said, f.template!.parameters, f.arguments, n.at);
+  if (wanted === type) {
+    return type;
+  }
+  n.type = type;
+  try convertTo(ref m, ref n, type, wanted);
+  return wanted;
 }
 
 export function checkObject(
@@ -526,10 +554,12 @@ export function checkObject(
 ): u64 throws Rejected | Limit {
   const spread = n.second;
   let type: u64 = withoutNull(wanted);
+  let source: u64 = 0;
   let hidden: Symbol | null = null;
   if (spread !== null) {
-    type = try checkSpread(ref m, ref n, wanted);
-    hidden = try newLocal(ref m, 0, type);
+    source = try checkSpread(ref m, ref n, wanted);
+    type = madeFrom(m, n, source, wanted);
+    hidden = try newLocal(ref m, 0, source);
     hidden.value = spread;
   } else {
     if (wanted === 0) {
@@ -597,7 +627,7 @@ export function checkObject(
         let value: Node | null = null;
         if (hidden !== null) { // copied
           value = try made(ref m, n, E_FIELD, missing);
-          value.first = try made(ref m, n, E_NAME, type);
+          value.first = try made(ref m, n, E_NAME, source);
           value.first!.target = hidden;
           hidden.weight += m.weight;
           value.value = name;
@@ -669,10 +699,48 @@ function checkSpread(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reje
       0,
     );
   }
-  if (wanted !== 0 && !fits(m, found, wanted)) {
+  if (wanted !== 0 && !fits(m, madeFrom(m, n, found, wanted), wanted)) {
+    const base: u64 = baseOf(m, found);
+    if (isView(m, found) && fits(m, base, wanted)) {
+      const field = stillProtected(m, n, found)!;
+      try reject(
+        ref m,
+        302,
+        spread.at,
+        "this is %1t, and in %2t what %3n reaches could be changed: write that field here too, with a value that nobody protects",
+        found,
+        base,
+        field.name,
+      );
+    }
     try mismatch(ref m, spread, wanted, found);
   }
   return found;
+}
+
+// The type of `{ ...r, size: 1 }`. If r is a `readonly Box`, a Box, whose fields can be changed: each one is
+// written here or cannot lead to what r protects. Otherwise, a `readonly Box`.
+function madeFrom(m: Compiler, n: Node, found: u64, wanted: u64): u64 {
+  if (!isView(m, found) || (!isLinear(wanted) && isView(m, wanted))) {
+    return found;
+  }
+  return stillProtected(m, n, found) === null ? baseOf(m, found) : found;
+}
+
+// The first field that `{ ...r, size: 1 }` copies from r and that leads to what r protects, or null.
+function stillProtected(m: Compiler, n: Node, found: u64): Field | null {
+  let field: Field | null = typeRecord(m, baseOf(m, found)).fields;
+  while (field !== null) {
+    let part: Node | null = n.first;
+    while (part !== null && part.value !== field.name) {
+      part = part.next;
+    }
+    if (part === null && fieldNamed(m, found, field.name)!.type !== field.type) {
+      return field;
+    }
+    field = field.next;
+  }
+  return null;
 }
 
 // The type of the elements comes from the context, or else from the first one that has a type.

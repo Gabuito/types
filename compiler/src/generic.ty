@@ -17,6 +17,7 @@ import {
 } from "./check.ty";
 import {
   MAX_TYPE_DEPTH,
+  baseOf,
   copyFields,
   copySignature,
   depthOf,
@@ -636,7 +637,7 @@ export function readInstance(ref m: Compiler, ref f: Func): void throws Rejected
 }
 
 // The function of the program where the checker is, also when it is inside a literal in it.
-function outerFunction(m: Compiler): Func {
+export function outerFunction(m: Compiler): Func {
   let f: Func | null = m.func;
   while (f!.parent !== null) {
     f = f!.parent;
@@ -941,7 +942,7 @@ function unify(
   ) {
     return;
   }
-  const place: u64 = withoutNull(type);
+  const place: u64 = baseOf(m, withoutNull(type));
   const a = typeRecord(m, place);
   const kind: u64 = a.kind;
   if (kind === TR_PARAMETER) {
@@ -958,7 +959,7 @@ function unify(
     }
     return;
   }
-  const other: u64 = withoutNull(received);
+  const other: u64 = baseOf(m, withoutNull(received));
   if (!isManaged(other)) {
     return;
   }

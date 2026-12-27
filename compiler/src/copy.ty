@@ -1,6 +1,7 @@
 import { checkExpression } from "./check.ty";
 import {
   arrayType,
+  baseOf,
   collectionType,
   isLinear,
   isLiterals,
@@ -200,6 +201,9 @@ export function checkCopy(ref m: Compiler, ref n: Node): u64 throws Rejected | L
   m.managed = true;
   m.copies = true;
   const record = typeRecord(m, inner);
+  if (record.base !== 0) {
+    return baseOf(m, type);
+  }
   if (!record.isReadonly || (record.kind !== TR_ARRAY && record.kind !== TR_COLLECTION)) {
     return type;
   }

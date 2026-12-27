@@ -6,6 +6,7 @@ import {
   isManaged,
   isNullable,
   isStruct,
+  isView,
   isWhole,
   typeRecord,
 } from "./compound.ty";
@@ -263,6 +264,11 @@ export function checkPlace(
   if (root.kind !== E_NAME && isManaged(root.first!.type)) {
     if (root.kind === E_INDEX && root.first!.type === TY_STRING) {
       try rejectReadOnly(ref m, root.first, TY_STRING, null);
+    }
+    if (isView(m, root.first!.type)) {
+      const first = firstToken(m, root)!;
+      const symbol = first.kind === E_NAME ? symbolOf(first) : null;
+      try rejectReadOnly(ref m, root.first, root.first!.type, symbol);
     }
     try rejectNode(
       ref m,

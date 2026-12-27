@@ -88,6 +88,16 @@ export const rules: Rule[] = [
       return found.length > 0 ? found.slice(0, 1) : null;
     },
   },
+  {
+    // `readonly` também vem antes do nome de uma interface ou união. Antes do que nunca muda, o erro passa a ser do tipo.
+    name: "readonly antes de outro tipo", section: "7, `readonly` objects",
+    explains: (gone, came) => {
+      if (gone.code !== "T0102" || !/, because (?:only arrays, `Map` and `Set` can|a function cannot) be `readonly`$/.test(gone.said)) return null;
+      const found = came.filter((one) => one.line === gone.line
+        && ((one.code === "T0302" && one.column < gone.column && /: `readonly` (?:is only for|cannot come before) /.test(one.said)) || (one.code === "T0102" && one.column === gone.column)));
+      return found.length > 0 ? found.slice(0, 1) : null;
+    },
+  },
 ];
 
 const main = "export function main(): void { }\n";
@@ -97,6 +107,7 @@ export const examples: [name: string, text: string][] = [
   ["o erro do valor em p = valor, seção 3, `ref` to a scalar or a `struct`", `interface Point { x: u32; }\nfunction f(ref p: Point): void { p = { y: 1 }; }\n${main}`],
   ["p = ... em um ref de tipo que não se conhece, seção 3, `ref` to a scalar or a `struct`", `function f(ref p: Piont): void { p = { x: 0 }; }\n${main}`],
   ["[ que começa um tipo, seção 2, `[T; N]`", `function f(names: string[]): void { const g: [x: string) => void = print; }\n${main}`],
+  ["readonly antes de outro tipo, seção 7, `readonly` objects", `function f(a: readonly u8): void { }\n${main}`],
   ["texto, seção 2, struct", `banana f(): void { }\n${main}`],
   ["texto, seção 2, [T; N]", `function f(): void { const n: u32 = 1; for (const x of n) { } }\n${main}`],
   ["texto, seção 3, two places in the same call", `function g(a: ref u8[], b: ref u8[]): void { a[0] = 1; b[0] = 1; }\nfunction f(a: ref u8[]): void { g(ref a, ref a); }\n${main}`],

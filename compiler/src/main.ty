@@ -15,6 +15,7 @@ import {
   isLiterals,
   isNullable,
   isResource,
+  isView,
   typeRecord,
   withNull,
   withoutNull,
@@ -292,6 +293,7 @@ function sayType(
       isNullable(element)
       || isFunctional(m, element)
       || (isLiterals(m, element) && typeRecord(m, element).name === 0)
+      || isView(m, element)
       || (isArray(m, element) && typeRecord(m, element).isReadonly);
     if (which.isReadonly) {
       say(ref m, ref r, "readonly ");
@@ -327,6 +329,11 @@ function sayManaged(
   json: boolean,
 ): void {
   const kind: u64 = which.kind;
+  if (which.base !== 0) {
+    say(ref m, ref r, "readonly ");
+    sayType(ref m, ref r, s, which.base, json);
+    return;
+  }
   if (kind === TR_FUNCTIONAL) {
     const f = which.func!;
     sayFunctionType(ref m, ref r, s, f, json);

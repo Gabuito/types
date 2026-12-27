@@ -2,6 +2,7 @@ import { hasTexts, isPossible } from "./cases.ty";
 import { closeNames, find, openName } from "./check.ty";
 import {
   arrayType,
+  baseOf,
   caseLike,
   collectionType,
   isArray,
@@ -11,6 +12,7 @@ import {
   isNullable,
   isSameType,
   isUnion,
+  isView,
   kindOf,
   limitOf,
   typeRecord,
@@ -537,7 +539,7 @@ export function changes(ref m: Compiler, n: Node | null): void throws Limit {
 // Values of this type have parts that a program can change.
 function canChange(m: Compiler, type: u64): boolean {
   const value: u64 = withoutNull(type);
-  const kind: u64 = isLinear(type) ? NONE : kindOf(m, value);
+  const kind: u64 = isLinear(type) || isView(m, type) ? NONE : kindOf(m, value);
   return kind === TR_ARRAY
     || kind === TR_INTERFACE
     || kind === TR_UNION
@@ -547,7 +549,8 @@ function canChange(m: Compiler, type: u64): boolean {
 
 export function isReadOnly(m: Compiler, type: u64): boolean {
   const value: u64 = withoutNull(type);
-  return (isArray(m, value) || isCollection(m, value)) && typeRecord(m, value).isReadonly;
+  return isView(m, value)
+    || ((isArray(m, value) || isCollection(m, value)) && typeRecord(m, value).isReadonly);
 }
 
 // The methods that return the array itself.
@@ -577,12 +580,12 @@ function returnsElement(name: u64): boolean {
 }
 
 // The value is the same as that of its first part.
-function isSame(m: Compiler, n: Node): boolean {
+export function isSame(m: Compiler, n: Node): boolean {
   const kind: u64 = n.kind;
   return kind === E_ASSERT || kind === E_TRY || kind === E_CHECKED;
 }
 
-function isStep(m: Compiler, n: Node): boolean {
+export function isStep(m: Compiler, n: Node): boolean {
   const kind: u64 = n.kind;
   return kind === E_FIELD || kind === E_INDEX || kind === E_POP;
 }
@@ -1014,7 +1017,7 @@ function holdsFunction(m: Compiler, type: u64): boolean {
   if (kind === NONE || kind === TR_FUNCTIONAL) {
     return kind === TR_FUNCTIONAL;
   }
-  const record = typeRecord(m, withoutNull(type));
+  const record = typeRecord(m, baseOf(m, withoutNull(type)));
   if (kind === TR_ARRAY || kind === TR_COLLECTION) {
     const inner: u64 = kind === TR_ARRAY ? record.element : record.values;
     return inner !== 0 && holdsFunction(m, inner);

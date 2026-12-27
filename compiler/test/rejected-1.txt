@@ -508,9 +508,9 @@ function f(a: boolean | null, b: boolean): boolean { return b || a §?? b; }
 --- found `??`, expected parentheses around the `&&` or `||` before it
 === ok ?? com parênteses
 function f(a: boolean | null, b: boolean): boolean { return (a ?? b) || b; }
-=== T0102 readonly sem vetor
-function f(a: readonly u8§): void { }
---- found `)`, expected `[`, because only arrays, `Map` and `Set` can be `readonly`
+=== T0302 readonly sem vetor
+function f(a: §readonly u8): void { }
+--- `readonly` is only for interfaces, unions of them, arrays, `Map` and `Set`: write `u8` alone
 === T0102 interface como nome
 function f(§interface: u8): void { }
 --- `interface` is a reserved word, so it cannot be a name

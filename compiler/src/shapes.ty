@@ -928,6 +928,7 @@ export interface Compiler {
   loaded: boolean; // it was read
   factTop: u64; // half of the leaves of a set of facts
   managed: boolean; // the program needs managed memory
+  copies: boolean; // it has a copy
   facts: Facts | null; // variables known not to be null here
   factCount: u64;
   alive: boolean; // the path can be reached, for the checker
@@ -1126,6 +1127,7 @@ export function blankCompiler(): Compiler {
     loaded: false,
     factTop: 0,
     managed: false,
+    copies: false,
     facts: null,
     factCount: 0,
     alive: false,

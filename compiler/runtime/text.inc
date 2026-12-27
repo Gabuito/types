@@ -77,9 +77,11 @@ new_object:
         mov     eax, ecx
         call    gc_alloc
         pop     rdx
-        xor     ecx, ecx
+        mov     ecx, KIND_PLAIN
         test    edx, edx
-        setnz   cl                      ; KIND_OBJECT or KIND_LEAF
+        jz      .kind
+        mov     ecx, KIND_OBJECT
+.kind:
         mov     [rax+OBJ_KIND], ecx
         mov     [rax+OBJ_TRACED], edx
         ret

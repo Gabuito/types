@@ -168,6 +168,7 @@ function uses(one: Declaration): Use[] {
     if (")]}".includes(text)) open.pop();
     const isColon = after === ":" || (after === "?" && tokens[i + 2]?.text === ":");
     if (before === "." || before === "?.") return "field";
+    if (text === "copy" && /^copy +[A-Za-z_]/.test(one.text.slice(tokens[i]!.at)) && !["const", "let"].includes(before)) return "field"; // copy b, e não um nome
     if (before === ":" && after === "=>") return "free"; // o tipo que um literal devolve
     if (open.at(-1) === "{" && isColon && ["{", ",", ";", "}", "readonly"].includes(before)) return "field";
     if (tokens[0]!.text === "interface" && open.join("") === "{" && ["{", ";", "readonly"].includes(before)) return "field"; // mesmo sem o seu :

@@ -661,6 +661,9 @@ function errorTitle(code: u64): string {
   if (code === 320) {
     return "field_not_in_all_cases";
   }
+  if (code === 322) {
+    return "not_copyable";
+  }
   if (code === 420) {
     return "unclosed_file";
   }

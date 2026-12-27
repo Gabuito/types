@@ -100,14 +100,15 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define PART_INPUT   2
 %define PART_ENV     3          ; environment variables, for --debug-alloc
 %define PART_MANAGED 4
-%define PART_HASH    5          ; keys of Map and Set
-%define PART_SYSTEM  6          ; what the library and the compiler use to ask the system for something
-%define PART_STOP    7          ; asked to end, for serve
-%define PART_HOST    8          ; table of the host functions, and those that write
-%define PART_ARGS    9
-%define PART_FILES   10
-%define PART_RUN     11         ; needs FILES and MEMORY
-%define PARTS        12
+%define PART_COPY    5          ; copy
+%define PART_HASH    6          ; keys of Map and Set
+%define PART_SYSTEM  7          ; what the library and the compiler use to ask the system for something
+%define PART_STOP    8          ; asked to end, for serve
+%define PART_HOST    9          ; table of the host functions, and those that write
+%define PART_ARGS    10
+%define PART_FILES   11
+%define PART_RUN     12         ; needs FILES and MEMORY
+%define PARTS        13
 
 ; --- functions of Windows, by number ---
 %define I_ExitProcess       0
@@ -198,7 +199,7 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 ; but a failure returns any nonzero edx.
 %define HOST_ENTRIES  5
 ; the entries of managed.inc
-%define MANAGED_CODE       18
+%define MANAGED_CODE       19
 %define MANAGED_FUNCTIONS  41
 
 ; what std keeps a file or connection in, which close_resource reads: two references, and then

@@ -1,9 +1,11 @@
 import { checkUnion, tagOf } from "./cases.ty";
 import { checkSignature, isNumber } from "./check.ty";
 import { isTableOf } from "./collections.ty";
+import { canCopy, rejectCopyable } from "./copy.ty";
 import {
   FUNCTION_TYPE,
   KW_INTERFACE,
+  LIMITED_COPYABLE,
   LIMITED_EFFECT,
   LIMITED_EQUAL,
   LIMITED_ERROR,
@@ -1161,6 +1163,9 @@ export function rejectLimit(ref m: Compiler, entry: LimitCheck): void throws Rej
   if (limited === LIMITED_JSON) {
     try rejectJson(ref m, type, at);
   }
+  if (limited === LIMITED_COPYABLE) {
+    try rejectCopyable(ref m, type, at);
+  }
   try reject(
     ref m,
     319,
@@ -1207,6 +1212,9 @@ export function meets(m: Compiler, type: u64, record: TypeRecord): boolean {
   }
   if (limited === LIMITED_NOT) {
     return true;
+  }
+  if (limited === LIMITED_COPYABLE) {
+    return canCopy(m, type);
   }
   if (isStruct(type)) {
     return false;

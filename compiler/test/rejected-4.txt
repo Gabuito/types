@@ -525,3 +525,71 @@ function f(ref a: u32, ref b: u32): void { a += b; }
 function g(ref a: u32, ref b: [u32; 2]): void { b[1] += a; a += 1; }
 function body(ref a: [Q; 3], i: usize, j: usize): void { g(ref a[i].p[0], ref §a[j].p); }
 --- `g` receives `a`, or a part of it, by `ref`, so until it ends nothing else can lend, change or consume the same place
+=== T0322 copy de um objeto com função
+interface Handler { name: string; run: (x: u32) => u32; }
+function f(handler: Handler): Handler { return §copy handler; }
+--- `Handler` cannot be copied, because `run` is `(x: u32) => u32`
+=== T0322 copy com uma função mais fundo
+interface Job { run: () => void; }
+interface List { jobs: Map<string, Job[]>; }
+function f(list: List): List { return §copy list; }
+--- `List` cannot be copied, because `jobs[][].run` is `() => void`
+=== T0322 copy de um número, com correção
+function f(total: u32): u32 { return §copy total; }
+--- this is `u32`, which needs no `copy`: `=` already gives a value of its own
+=== T0322 copy de um texto, com correção
+function f(s: string): string { return §copy s; }
+--- this is `string`, which needs no `copy`: `=` already gives a value of its own
+=== T0322 copy de um struct, com correção
+struct P { x: u8; }
+function f(p: P): P { return §copy p; }
+--- this is `P`, which needs no `copy`: `=` already gives a value of its own
+=== T0322 copy de um vetor de tamanho fixo, com correção
+function f(): u8 { const p: [u8; 2] = [1, 2]; const q = §copy p; return q[0]; }
+--- this is `[u8; 2]`, which needs no `copy`: `=` already gives a value of its own
+=== T0322 copy de um texto que pode ser null, com correção
+function f(s: string | null): string | null { return §copy s; }
+--- this is `string | null`, which needs no `copy`: `=` already gives a value of its own
+=== T0322 copy de um vetor own
+function f(): void throws OutOfMemory { const a: own u8[] = try alloc<u8>(1); const b = §copy a; free(a); }
+--- this is `own u8[]`, which cannot be copied
+=== T0322 copy de uma função
+function f(run: () => u32): u32 { const g = §copy run; return g(); }
+--- this is `() => u32`, which cannot be copied
+=== T0322 copy de um T sem limite
+function id<T>(x: T): T { return §copy x; }
+--- `T` may be something that cannot be copied: put `extends Copyable` after its name in the declaration
+=== T0322 copy de um T com campos
+function id<T extends { id: u32 }>(x: T): T { return §copy x; }
+--- `T` may be something that cannot be copied: put `extends Copyable` after its name in the declaration
+=== T0322 copy de um campo do tipo T
+interface Box<T> { value: T; }
+function id<T>(x: Box<T>): Box<T> { return §copy x; }
+--- `Box<T>` cannot be copied, because `value` is `T`: put `extends Copyable` after its name in the declaration
+=== T0319 um objeto com função não é Copyable
+interface Handler { run: (x: u32) => u32; }
+interface Group { list: Handler[]; }
+function clone<T extends Copyable>(x: T): T { return copy x; }
+function f(g: Group): Group { return §clone(g); }
+--- `Group` does not meet the limit `Copyable`: `list[].run` is `(x: u32) => u32`, which cannot be copied
+=== T0319 uma função não é Copyable
+function clone<T extends Copyable>(x: T): T { return copy x; }
+function f(g: () => u32): u32 { return §clone(g)(); }
+--- `() => u32` does not meet the limit `Copyable`: it cannot be copied
+=== T0319 um T sem limite não é Copyable
+function clone<T extends Copyable>(x: T): T { return copy x; }
+function f<T>(x: T): T { return §clone(x); }
+--- `T` does not meet the limit `Copyable`: put `extends Copyable` after its name in the declaration
+=== T0201 copy com parênteses
+interface Box { x: u32; }
+function f(b: Box): Box { return §copy(b); }
+--- `copy` is not declared: to copy a value with everything in it, write `copy b`, with a name after it in the same line
+=== T0201 copy antes de um literal
+function f(): u32 { const a = §copy [1]; return a; }
+--- `copy` is not declared: to copy a value with everything in it, write `copy b`, with a name after it in the same line
+=== T0102 copy, que é uma variável, e um nome em outra linha, com correção
+function f(copy: u32): void uses io.out {
+  const c = copy
+  §print(c);
+}
+--- found `print`, expected `;`

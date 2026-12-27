@@ -30,6 +30,7 @@ import {
   E_COALESCE,
   E_CODE,
   E_CONCAT,
+  E_COPY,
   E_FIELD,
   E_FILLED,
   E_INDEX,
@@ -58,6 +59,7 @@ import {
   RM_ARRAY_GROW,
   RM_BOX,
   RM_CONCAT,
+  RM_COPY,
   RM_F64_MAX,
   RM_F64_MIN,
   RM_FILLED,
@@ -1173,6 +1175,10 @@ export function generateManaged(ref m: Compiler, c: ref u8[], ref n: Node): void
     emit3(ref m, ref c, 0x48, 0x29, 0xc8); // sub rax, rcx
   } else if (kind === E_SPELL) {
     try generateSpell(ref m, ref c, ref n);
+  } else if (kind === E_COPY) {
+    const a4 = a!;
+    try generateExpression(ref m, ref c, ref a4);
+    callManaged(ref m, ref c, RM_COPY);
   } else if (kind === E_PUSH) {
     try generatePush(ref m, ref c, ref n);
   } else if (kind === E_POP) {

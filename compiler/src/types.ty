@@ -47,6 +47,7 @@ import {
   K_NAME,
   K_STRING,
   K_TAIL,
+  LIMITED_COPYABLE,
   LIMITED_EFFECT,
   LIMITED_EQUAL,
   LIMITED_ERROR,
@@ -90,6 +91,7 @@ import {
   TY_REF,
   TY_STRING,
   TY_VALUE,
+  W_COPYABLE,
   W_EFFECT,
   W_EQUAL,
   W_FILE_READER,
@@ -521,6 +523,11 @@ export function parseTypeParameters(
   return list.first;
 }
 
+// It only means a limit after extends.
+export function isLimitWord(word: u64): boolean {
+  return (word >= W_EQUAL && word <= W_EFFECT) || word === W_JSON || word === W_COPYABLE;
+}
+
 function parseLimit(ref m: Compiler, type: u64): u64 throws Rejected | Limit {
   if (peek(m) === P_LBRACE) {
     const first: u64 = m.token;
@@ -536,8 +543,9 @@ function parseLimit(ref m: Compiler, type: u64): u64 throws Rejected | Limit {
     advance(ref m);
     return LIMITED_ERROR;
   }
-  const limited: u64 = kind !== K_NAME || (name < W_EQUAL || name > W_EFFECT) && name !== W_JSON ? 0
+  const limited: u64 = kind !== K_NAME || !isLimitWord(name) ? 0
     : name === W_JSON ? LIMITED_JSON
+    : name === W_COPYABLE ? LIMITED_COPYABLE
     : name === W_EFFECT ? LIMITED_EFFECT
     : name - W_EQUAL + LIMITED_EQUAL;
   if (limited === 0) {
@@ -547,7 +555,7 @@ function parseLimit(ref m: Compiler, type: u64): u64 throws Rejected | Limit {
     try rejectToken(
       ref m,
       302,
-      "%1k is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Json`, `Error`, `Effect` or fields, as in `{ id: u32 }`",
+      "%1k is not a limit: use `Equal`, `Key`, `Ordered`, `Numeric`, `Nullable`, `Json`, `Copyable`, `Error`, `Effect` or fields, as in `{ id: u32 }`",
       0,
     );
   }

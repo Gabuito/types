@@ -3,7 +3,7 @@
 Types-4 adds to [Types-3](types-3.md) data stored by value (`struct`), an independent copy (`copy`), a way to exchange two places, a `catch` that undoes and lets the error go on, defects that show who called, functions replaced in a running program, and an optimizer. This document sets the rules and only says what changes. What it does not mention stays as in Types-3, [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
 
 - A summary in Portuguese is in [resumo-types-4.md](resumo-types-4.md).
-- **What is in the compiler:** [version 0.4.0](#14-version-040), [`struct`](#2-struct), [`ref` to a scalar or a `struct`](#3-ref-to-a-scalar-or-a-struct) without [reading beside it](#two-places-in-the-same-call), `fill`, `set` and [`f32`](#4-f32). The rest is not there yet, and is refused. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
+- **What is in the compiler:** [version 0.4.0](#14-version-040), [`struct`](#2-struct), [`ref` to a scalar or a `struct`](#3-ref-to-a-scalar-or-a-struct) without [reading beside it](#two-places-in-the-same-call), `fill`, `set`, [`f32`](#4-f32) and [`copy`](#6-copy). The rest is not there yet, and is refused. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the five documents is refused, never accepted with another meaning.
 - A valid Types-3 program is a valid Types-4 program with the same result, except for what [version 0.4.0](#14-version-040) changes and [section 16](#16-compatibility) lists. Every program that is no longer accepted is refused with a message, and never changes its meaning silently.
 

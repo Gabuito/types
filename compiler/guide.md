@@ -220,6 +220,7 @@ export function main(): void uses io.out {
 
 - `null` is the only absence: there is no `undefined`. `T | null` allows only `===`, `!==`, `??`, `?.` and `!`, until a test shows that it is not null. `x!` is checked, and is a defect if `x` is null. `if (x)` needs a `boolean`.
 - The only unions are `T | null`, unions of texts, and unions of objects that differ in one `readonly` field with a text, as above.
+- `=` shares an object or array, `{ ...b, x: 3 }` makes a new object whose fields are still shared, and `copy b` duplicates everything it reaches: `const d = copy b;`. It keeps links and cycles inside the copy, and refuses functions, `own` and what `=` already copies.
 - An interface is only its name: two with the same fields are different types. An object literal needs a type from its place, and all the fields. There are no methods, classes (other than errors), tuples or `extends` of interfaces: write functions.
 - `const { name, watts } = lamp;` works for objects, not for arrays.
 - A `struct` is declared as an interface but stored by value, without an allocation: `=` copies it. Its fields are numbers, `boolean`, other structs or arrays of fixed size, as `[f32; 3]`. Use it for many small values in an array:
@@ -318,7 +319,7 @@ export function main(): void uses io.out {
 ```
 
 - The type of a function is `(x: u32) => string throws NotFound uses fs.read`. In a type nothing is deduced: without `throws` and `uses`, it does neither.
-- Limits of a type parameter: none (only stored and passed on), `Equal`, `Key` (for `Map`), `Ordered` (`<`, `sort`, `compare`), `Numeric`, `Json`, or fields: `T extends { id: u32 }`. What nothing tells is written in the call: `first<u32>([])`. `E extends Error` and `F extends Effect` pass on what a function received can throw and use.
+- Limits of a type parameter: none (only stored and passed on), `Equal`, `Key` (for `Map`), `Ordered` (`<`, `sort`, `compare`), `Numeric`, `Json`, `Copyable` (`copy item`), or fields: `T extends { id: u32 }`. What nothing tells is written in the call: `first<u32>([])`. `E extends Error` and `F extends Effect` pass on what a function received can throw and use.
 
 ## Errors
 

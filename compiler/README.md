@@ -61,6 +61,7 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `encode.ty`, `generate.ty`, `managed.ty`, `raw.ty` | Geração das instruções; `managed.ty` cuida de texto, objetos e vetores |
 | `struct.ty`, `copies.ty`, `whole.ty` | `struct` e `[T; N]`: tamanho e lugar dos campos, quem mudaria uma cópia sem querer, e as instruções para os valores que ocupam mais que um registrador |
 | `answer.ty` | A função que recebe um lugar com `ref` só para responder |
+| `copy.ty` | `copy`: o que pode ser copiado, com o caminho até o que não pode, e o limite `Copyable` |
 | `write.ty` | `fill` e `set` de `own T[]`, `ref T[]` e `[T; N]` |
 | `image.ty` | Formatos ELF e PE |
 | `format.ty` | `types format` e `types pack`: o único estilo |
@@ -131,7 +132,7 @@ No cabeçalho do PE, os tamanhos, a versão do ligador, que é a do compilador, 
 
 ## Memória gerenciada
 
-O coletor está em `runtime/heap.inc`, e o resto do que só os programas com texto, objetos ou vetores que crescem usam, em `runtime/text.inc`. Os outros programas não levam essa parte. Há mais duas que também só vão com quem usa: a função de hash (`hash.inc`), com `Map` e `Set`, e a tabela de potências de dez (`powers.inc`), com a escrita e a leitura de `f64`.
+O coletor está em `runtime/heap.inc`, e o resto do que só os programas com texto, objetos ou vetores que crescem usam, em `runtime/text.inc`. Os outros programas não levam essa parte. Há mais três que também só vão com quem usa: a cópia de `copy` (`graph.inc`), a função de hash (`hash.inc`), com `Map` e `Set`, e a tabela de potências de dez (`powers.inc`), com a escrita e a leitura de `f64`.
 
 O estouro de pilha está em `runtime/overflow.inc`. O compilador põe em cada executável uma lista das funções, com o tamanho do quadro e a posição do nome, e com ela o caminho de volta até a função do programa é exato, sem supor nada sobre o conteúdo da pilha. Dentro do runtime ou do sistema, vale o lugar da última chamada, que cada entrada do runtime guarda em `D_CALLER`. No Linux, o sinal é tratado em uma pilha à parte; no Windows, `SetThreadStackGuarantee` reserva 64 KiB para o aviso, porque sem isso o sistema encerra o programa sem avisar quando sobra menos do que ele precisa. O Wine não cumpre essa reserva: lá, uma função com quadro grande pode terminar sem a mensagem, e `overflow.ts` conta esses casos como não cobertos. Eles são conferidos no Windows real. Com várias threads, `D_CALLER` e a pilha à parte terão de ser de cada uma.
 
@@ -191,6 +192,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `fuzz.ts` | Programas aleatórios: a saída, o código, a posição do defeito e a contagem de memória precisam ser os que o teste calculou por conta própria |
 | `fuzz-managed.ts` | Programas aleatórios com textos, vetores, objetos, `null`, uniões, funções como valores, genéricos, `Map`, `Set`, constantes globais com vetores e erros com campos: a saída precisa ser a que o teste calculou, com e sem uma coleta em cada alocação |
 | `structs.ts` | `struct`, `[T; N]`, `ref`, `fill`, `set` e vetores `own` deles: o lugar de cada campo de tipos sorteados contra o clang, e programas sorteados que copiam, passam e devolvem valores enquanto os vetores e objetos de onde eles vieram mudam, contra os mesmos programas em JavaScript com cada cópia feita à mão |
+| `graphs.ts` | `copy` de grafos sorteados, com vínculos e ciclos: a cópia tem a mesma forma, não divide nada com o original e não o muda. Também com coleta em cada alocação, com pouca memória e com uma lista de milhões de objetos |
 | `floats.ts` | `f32` contra o `float` do clang: operações, comparações, conversões, escrita e leitura como texto, em um milhão de valores sorteados pelos bits e perto dos limites |
 | `methods.ts` | Cada método que a linguagem oferece, sozinho em um programa, com `.` e com `?.`, também em um valor `null` |
 | `compatible.ts` | Refaz a 0.1.0, a 0.2.1, a 0.3.0, a 0.3.1 e a 0.4.0 e confere que tudo o que cada uma aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md) e [`types-3.md`](../docs/types-3.md#16-compatibility). Antes, `convert.ts` passa cada programa às formas da 0.3.0, com as correções do próprio compilador. As recusas permitidas estão no arquivo, uma a uma |

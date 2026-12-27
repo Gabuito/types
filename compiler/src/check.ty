@@ -33,6 +33,7 @@ import {
   withoutNull,
 } from "./compound.ty";
 import { changePlace, checkPlace, rootOf } from "./copies.ty";
+import { checkCopy } from "./copy.ty";
 import {
   COMPARE_MAYBE,
   COMPARE_MAYBE_F32,
@@ -57,6 +58,7 @@ import {
   E_CODE,
   E_COLLECTION,
   E_CONCAT,
+  E_COPY,
   E_FIELD,
   E_FILLED,
   E_FLOAT,
@@ -196,6 +198,7 @@ import {
   W_BITS_OF,
   W_CHECKED,
   W_COMPARE,
+  W_COPY,
   W_ENTRIES,
   W_EVAL,
   W_FILE_FAILED,
@@ -2627,6 +2630,9 @@ function typeOf(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected 
   if (kind === E_CONCAT) {
     return try checkTemplate(ref m, ref n);
   }
+  if (kind === E_COPY) {
+    return try checkCopy(ref m, ref n);
+  }
   return TY_BOOLEAN;
 }
 
@@ -2964,6 +2970,9 @@ function rejectFile(ref m: Compiler, n: Node, name: u64): void throws Rejected {
   }
 }
 
+const COPY_FORM: string =
+  "%1n is not declared: to copy a value with everything in it, write `copy b`, with a name after it in the same line";
+
 function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
   const name: u64 = n.value;
   const symbol = name === 0 ? symbolOf(n) : find(m, name); // 0: a hidden variable
@@ -2975,6 +2984,9 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
       try rejectNode(ref m, 302, n, "%1n is not a variable", 0, 0);
     }
     try undeclared(ref m, name, n.at);
+    if (name === W_COPY) {
+      try rejectNode(ref m, 201, n, COPY_FORM, 0, 0);
+    }
     suggestDeclared(ref m, tokenAt(m, n.at), valuesHere(m, false, fileOf(n.at)), "function");
     try rejectNode(ref m, 201, n, "%1n is not declared", 0, 0);
   }
@@ -3648,6 +3660,9 @@ export function checkUserCall(
       try rejectToken(ref m, 102, "found %1k, expected the name of a variable", 0);
     }
     try undeclared(ref m, name, call.at);
+    if (name === W_COPY) {
+      try rejectNode(ref m, 201, call, COPY_FORM, 0, 0);
+    }
     suggestDeclared(ref m, tokenAt(m, call.at), valuesHere(m, true, fileOf(call.at)), "function");
     try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);
   }

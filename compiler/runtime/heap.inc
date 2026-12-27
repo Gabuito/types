@@ -64,6 +64,8 @@
 %define HP_SELF      152                ; its own address, just below the thread block
 %define HP_THREAD    160                ; Linux: fs points here if there is no C library. The
                                         ; first word of a thread block is its own address
+%define HP_COPYING   168                ; the stack of graph_copy while it works, or 0
+%define HP_PAGE      176                ; and the last piece of its list
 %define HP_PTR       0x100              ; by class: the current run,
 %define HP_END       (HP_PTR + CLASSES*8)
 %define HP_CURRENT   (HP_END + CLASSES*8) ; its block
@@ -79,6 +81,7 @@
 %define KIND_OBJECT  1                  ; fields at 0, 16, 24, 32 and so on
 %define KIND_ARRAY   2                  ; length, storage and capacity
 %define KIND_REFS    3                  ; the same, and the elements may be references
+%define KIND_PLAIN   0x100              ; for the collector, a leaf: an object without references, which can change
 %define ARR_STORAGE  16
 %define ARR_CAPACITY 24
 %define ARR_SIZE     32
@@ -675,6 +678,8 @@ gc_careful:
 ; gc_collect: rbx = heap. Everything that this thread cannot reach becomes free.
 ; Preserves what every routine does; the registers that it saves are roots too.
 gc_collect:
+        cmp     qword [rbx+HP_COPYING], 0
+        jne     .copying
         push    rbx
         push    rbp
         push    rsi
@@ -789,6 +794,10 @@ gc_root:
         test    r8d, r8d
         jz      gc_mark
         ret
+
+gc_collect.copying:
+        mov     rsp, [rbx+HP_COPYING]
+        jmp     graph_copy.stopped
 
 ; gc_mark: rax = what may be a reference. Marks the object and leaves it on the mark stack if
 ; it has references of its own. Changes rcx, rdx, r8 and r9.

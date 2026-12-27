@@ -26,6 +26,7 @@ import {
   E_COALESCE,
   E_COLLECTION,
   E_CONCAT,
+  E_COPY,
   E_FIELD,
   E_FILLED,
   E_FLOAT,
@@ -182,6 +183,7 @@ import {
   W_ARGS,
   W_ARRAY_TYPE,
   W_CONNECT,
+  W_COPY,
   W_CPU,
   W_ENV,
   W_ERR,
@@ -2089,7 +2091,23 @@ function parseUnary(ref m: Compiler): Node | null throws Rejected | Limit {
     m.depth -= 1;
     return node;
   }
+  if (startsCopy(m, m.token)) {
+    const node = try newNode(ref m, E_COPY);
+    advance(ref m);
+    const operand = try parsePostfix(ref m);
+    node.first = operand;
+    return node;
+  }
   return try parsePostfix(ref m);
+}
+
+// copy b: the word is only this before a name in the same line.
+export function startsCopy(m: Compiler, token: u64): boolean {
+  const next: u64 = token + 1;
+  return m.tokens[token].kind === K_NAME
+    && m.tokens[token].f64 === W_COPY
+    && m.tokens[next].kind === K_NAME
+    && lineOf(m.tokens[token].at) === lineOf(m.tokens[next].at);
 }
 
 // A value followed by any number of [index], .field, .method(arguments), (arguments), ! and ?.

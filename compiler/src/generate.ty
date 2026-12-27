@@ -217,6 +217,7 @@ import {
   PARTS,
   PART_ARGS,
   PART_BASE,
+  PART_COPY,
   PART_ENV,
   PART_FILES,
   PART_HASH,
@@ -543,6 +544,9 @@ function partsUsed(m: Compiler): u64 {
   if (m.managed) {
     parts = parts | 1 << PART_MANAGED | 1 << PART_MEMORY;
   }
+  if (m.copies) {
+    parts = parts | 1 << PART_COPY;
+  }
   if (isPartUsed(m, L_HASH_NUMBER) || isPartUsed(m, L_HASH_TEXT)) {
     parts = parts | 1 << PART_HASH;
   }
@@ -722,7 +726,7 @@ function placeConstant(
     try limit(ref m, LIMIT_PROGRAM);
   }
   put64(ref c, storage, count);
-  put64(ref c, storage + 8, 0);
+  put64(ref c, storage + 8, OBJ_DATA + (count << shift) << 32); // its size, for runtime/graph.inc
   let i: u64 = 0;
   for (let part: Node | null = n.first; part !== null; part = part.next) {
     const value: u64 = inside[i];

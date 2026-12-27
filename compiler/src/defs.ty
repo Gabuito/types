@@ -68,6 +68,7 @@ export const LIMITED_FIELDS: u64 = 6;
 export const LIMITED_ERROR: u64 = 7; // E extends Error
 export const LIMITED_EFFECT: u64 = 8;
 export const LIMITED_JSON: u64 = 9;
+export const LIMITED_COPYABLE: u64 = 10;
 
 // ---------------------------------------------------------------- tokens
 export const K_END: u64 = 0;
@@ -158,7 +159,7 @@ export const OP_CHOOSE: u64 = 19; // only for messages
 // their tokens is KEYWORD plus the number, and the scalar types come first, so that their number
 // is also their type), the predefined names, and names with a meaning only in some places.
 export const WORDS: string =
-  "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 f32 boolean string void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiplyHigh #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values #unused Equal Key Ordered Numeric Nullable Effect #map #filter #findOne #findIndex #some #every #forEach #reduce #sortBy #shift #splice #append #compare #compareFloat #Map #newMap #setOf #setOfFloats #mapGet #mapHas #mapSet #mapDelete #mapClear #mapKeys #mapValues #setAdd #keyBits #walk #advance #keyAt #valueAt #walking #hash #nothing #hashNumber #hashText #call #callLong #failure #imported #windows #place #word #misuse #environment #noRandom #plain #report #flush #onStop #stops import from as require time sleep random env net connect listen FileReader FileWriter Connection Listener flush sync finish peer port accept #inside #owned #readerRead #readerLine #writerWrite #writerFlush #writerSync FileFailed Json JsonValue parseJson parseJsonExact #unsigned #signed #float #boolean #string #any #list #literals #object #union #each #choose #convert #highest #required #name #first #tagText #tag #field #came #variable #type #declared #element #read #write #size test #run #thrown #tests #errors #number #test #path #line #column #known #all #attempt #tell #describe #matches #start #listenerAccept #listenerPort #connectionRead #connectionWrite #connectionFinish #connectionPeer var undefined eval prototype arguments entries readText writeText readFile writeFile number #raw #own #ref #throws #uses #spare struct #filled #reverseAll #fillAll #textSingle #parseSingle #keyBitsSingle #setOfSingles #indexOfSingle #single ";
+  "i8 i16 i32 i64 u8 u16 u32 u64 usize f64 f32 boolean string void own ref readonly any class extends Error export const let function raw throws uses if else while for break continue return throw new try catch switch case in true false interface null default alloc wrap free print write readInput readInputPart bitsOf OutOfMemory ReadFailed main length kind x64 readArguments writeOutput writeError runProgram sendOutput WriteFailed RunFailed InputTooLong rax rcx rdx r8 r9 r10 r11 eax ecx edx r8d r9d r10d r11d al cl dl r8b r9b r10b r11b mov add sub and or xor cmp shl shr crc32 jmp je jne jb jae io out err cpu sse42 os args fs read process run readAll readLine textOf parse Math sqrt floor ceil trunc abs min max slice indexOf includes startsWith endsWith split trim toUpperCase toLowerCase repeat padStart padEnd replaceAll push pop reverse fill sort join toFixed Array of #slice #find #text #put #copy #same #textOf #textSigned #textUnsigned #multiplyHigh #fromBits #power #indexOfNumber #indexOfFloat #indexOfText #sliceArray #reverse #refill #keys #unkeys #exhausted #inputFill #inputLine #inputTake #indexOf #includes #startsWith #endsWith #split #trim #toUpperCase #toLowerCase #repeat #padStart #padEnd #replaceAll #join #toFixed #textFloat #sortNumbers #sortTexts #readAll #readLine #args #parseI8 #parseI16 #parseI32 #parseI64 #parseU8 #parseU16 #parseU32 #parseU64 #parseUsize #parseF64 checked Overflow DivisionByZero OutOfRange Map Set type compare map filter find findIndex some every forEach reduce shift splice size get has set delete clear keys values #unused Equal Key Ordered Numeric Nullable Effect #map #filter #findOne #findIndex #some #every #forEach #reduce #sortBy #shift #splice #append #compare #compareFloat #Map #newMap #setOf #setOfFloats #mapGet #mapHas #mapSet #mapDelete #mapClear #mapKeys #mapValues #setAdd #keyBits #walk #advance #keyAt #valueAt #walking #hash #nothing #hashNumber #hashText #call #callLong #failure #imported #windows #place #word #misuse #environment #noRandom #plain #report #flush #onStop #stops import from as require time sleep random env net connect listen FileReader FileWriter Connection Listener flush sync finish peer port accept #inside #owned #readerRead #readerLine #writerWrite #writerFlush #writerSync FileFailed Json JsonValue parseJson parseJsonExact #unsigned #signed #float #boolean #string #any #list #literals #object #union #each #choose #convert #highest #required #name #first #tagText #tag #field #came #variable #type #declared #element #read #write #size test #run #thrown #tests #errors #number #test #path #line #column #known #all #attempt #tell #describe #matches #start #listenerAccept #listenerPort #connectionRead #connectionWrite #connectionFinish #connectionPeer var undefined eval prototype arguments entries readText writeText readFile writeFile number #raw #own #ref #throws #uses #spare struct #filled #reverseAll #fillAll #textSingle #parseSingle #keyBitsSingle #setOfSingles #indexOfSingle #single copy Copyable ";
 export const KEYWORD: u64 = 64;
 export const KW_VOID: u64 = 78;
 export const KW_OWN: u64 = 79;
@@ -238,6 +239,8 @@ export const L_KEY_BITS_SINGLE: u64 = 396;
 export const L_SET_OF_SINGLES: u64 = 397;
 export const L_INDEX_OF_SINGLE: u64 = 398;
 export const V_SINGLE: u64 = 399; // of std/json
+export const W_COPY: u64 = 400; // it only means something before a name
+export const W_COPYABLE: u64 = 401;
 // free for the program to use
 export const FIRST_REGISTER: u64 = 70;
 export const LAST_REGISTER: u64 = 90;
@@ -662,6 +665,8 @@ export const E_KEPT: u64 = 59;
 //   E_WRITE    a = parts (S_EXPRESSION): an array and what goes to it, which is the value of fill if op
 //              is 0, or else the arguments of set
 export const E_WRITE: u64 = 60;
+//   E_COPY     a, copied with everything that it reaches
+export const E_COPY: u64 = 61;
 // after an error in it
 //   S_BROKEN  flag 1 = some path in it ends the function
 export const S_BROKEN: u64 = 58;
@@ -763,7 +768,8 @@ export const RM_F64_MAX: u64 = 13;
 export const RM_CLOSE: u64 = 15;
 export const RM_APPEND: u64 = 16;
 export const RM_MAYBE_EQUAL_F32: u64 = 17;
-export const RM_FUNCTIONS: u64 = 18; // the first of those called like functions of the program
+export const RM_COPY: u64 = 18;
+export const RM_FUNCTIONS: u64 = 19; // the first of those called like functions of the program
 export const ARRAY_STORAGE: u64 = 16;
 export const ARRAY_CAPACITY: u64 = 24;
 export const ARRAY_SIZE: u64 = 32;

@@ -42,8 +42,9 @@ consts:
         dd      section..sites.start, (sites_end - sites) / 4
         dd      host - blob, managed - blob
         dd      part_base - blob, part_memory - blob, part_input - blob, part_env - blob
-        dd      part_managed - blob, part_hash - blob, part_system - blob, part_stop - blob
-        dd      part_host - blob, part_args - blob, part_files - blob, part_run - blob
+        dd      part_managed - blob, part_copy - blob, part_hash - blob, part_system - blob
+        dd      part_stop - blob, part_host - blob, part_args - blob, part_files - blob
+        dd      part_run - blob
 %if ($ - consts) != PLAN_PARTS + PARTS*4
   %error "the plan does not match layout.inc"
 %endif
@@ -509,6 +510,8 @@ u64_digits:
 %include "env.inc"
         PART    managed
 %include "managed.inc"
+        PART    copy
+%include "graph.inc"
         PART    hash
 %include "hash.inc"
         PART    system

@@ -92,7 +92,7 @@ import {
 } from "./main.ty";
 import { LIMIT_STYLE, Limit, Rejected } from "./memory.ty";
 import { isModuleWord, lineOf, wordAt } from "./modules.ty";
-import { parseModules, precedence, startsLambda } from "./parser.ty";
+import { parseModules, precedence, startsCopy, startsLambda } from "./parser.ty";
 import { keepRejection } from "./recover.ty";
 import { Compiler, blankCompiler } from "./shapes.ty";
 import { MISSING, onWindows, pieceOf, realFolder } from "./system.ty";
@@ -865,7 +865,7 @@ function readBinary(ref f: Styling, lowest: u64): Value throws Rejected {
 
 function readUnary(ref f: Styling): Value throws Rejected {
   const kind = kindHere(f);
-  if (kind === KW_TRY) {
+  if (kind === KW_TRY || startsCopy(f.m, f.m.token)) {
     const word = take(ref f);
     const call = try readPostfix(ref f);
     return valueOf(listPiece([word, breakPiece(D_SPACE), call.piece]), call.shape);

@@ -1,0 +1,210 @@
+import { checkExpression } from "./check.ty";
+import {
+  arrayType,
+  collectionType,
+  isLinear,
+  isLiterals,
+  isManaged,
+  isNullable,
+  isParameter,
+  isUnknown,
+  isWhole,
+  typeRecord,
+  withNull,
+  withoutNull,
+} from "./compound.ty";
+import {
+  LIMITED_COPYABLE,
+  LIMITED_JSON,
+  LIMITED_KEY,
+  LIMITED_NUMERIC,
+  TR_ARRAY,
+  TR_COLLECTION,
+  TR_FUNCTIONAL,
+  TR_INTERFACE,
+  TR_PARAMETER,
+  TR_UNION,
+  TY_EXIT,
+  TY_STRING,
+  TY_VOID,
+} from "./defs.ty";
+import { inInstance } from "./generic.ty";
+import { Limit, Rejected, become, reject } from "./memory.ty";
+import { isBroken } from "./recover.ty";
+import { mendCopy } from "./repair.ty";
+import { Case, Compiler, Field, Node } from "./shapes.ty";
+import { resourceNamed } from "./types.ty";
+
+// What `copy b` accepts, and the limit `Copyable`. The copy itself is in runtime/graph.inc.
+
+// A value that a type has inside, on the way to one that cannot be copied.
+interface Way {
+  readonly field: u64; // name, or 0 for the elements of an array or map
+  readonly before: Way | null;
+}
+
+interface Obstacle {
+  readonly type: u64; // what cannot be copied: a function or a type parameter
+  readonly way: Way;
+}
+
+// The first part of the type that cannot be copied, or null. The types in seen are fine, or being
+// looked at.
+function obstacle(m: Compiler, type: u64, way: Way, ref seen: Set<u64>): Obstacle | null {
+  if (isLinear(type)) {
+    return { type, way };
+  }
+  if (!isManaged(type) || isWhole(type)) {
+    return null;
+  }
+  const inner: u64 = withoutNull(type);
+  if (
+    inner === TY_STRING
+    || inner === m.hole
+    || isUnknown(m, inner)
+    || isBroken(m, inner)
+    || seen.has(inner)
+  ) {
+    return null;
+  }
+  seen.add(inner);
+  const record = typeRecord(m, inner);
+  const kind: u64 = record.kind;
+  if (kind === TR_PARAMETER) {
+    const limited: u64 = record.limit;
+    return limited === LIMITED_COPYABLE
+      || limited === LIMITED_JSON
+      || (limited >= LIMITED_KEY && limited <= LIMITED_NUMERIC)
+      ? null
+      : { type: inner, way };
+  }
+  if (kind === TR_FUNCTIONAL || (kind === TR_INTERFACE && resourceNamed(m, record.name) !== 0)) {
+    return { type: inner, way };
+  }
+  if (kind === TR_ARRAY) {
+    return obstacle(m, record.element, { field: 0, before: way }, ref seen);
+  }
+  if (kind === TR_COLLECTION) {
+    return record.values === 0
+      ? null
+      : obstacle(m, record.values, { field: 0, before: way }, ref seen);
+  }
+  if (kind === TR_INTERFACE) {
+    for (let field: Field | null = record.fields; field !== null; field = field.next) {
+      const found = obstacle(m, field.type, { field: field.name, before: way }, ref seen);
+      if (found !== null) {
+        return found;
+      }
+    }
+  }
+  if (kind === TR_UNION) {
+    for (let entry: Case | null = record.cases; entry !== null; entry = entry.next) {
+      const found = obstacle(m, entry.type, way, ref seen);
+      if (found !== null) {
+        return found;
+      }
+    }
+  }
+  return null;
+}
+
+function obstacleOf(m: Compiler, type: u64): Obstacle | null {
+  const seen = new Set<u64>();
+  return obstacle(m, type, { field: 0, before: null }, ref seen);
+}
+
+export function canCopy(m: Compiler, type: u64): boolean {
+  return obstacleOf(m, type) === null;
+}
+
+// Keeps the names on the way for the message. Returns how many there are.
+function keepWay(ref m: Compiler, found: Obstacle): usize {
+  const names: u64[] = [];
+  let part: Way | null = found.way;
+  while (part !== null && part.before !== null) {
+    names.push(part.field);
+    part = part.before;
+  }
+  names.reverse();
+  m.path = names;
+  return names.length;
+}
+
+export function rejectCopyable(ref m: Compiler, type: u64, at: u64): void throws Rejected {
+  const found = obstacleOf(m, type)!;
+  const inside: boolean = keepWay(ref m, found) !== 0;
+  try reject(
+    ref m,
+    319,
+    at,
+    inside ? "%1t does not meet the limit `Copyable`: %2j is %3t, which cannot be copied"
+      : isParameter(m, found.type)
+        ? "%1t does not meet the limit `Copyable`: put `extends Copyable` after its name in the declaration"
+      : "%1t does not meet the limit `Copyable`: it cannot be copied",
+    type,
+    0,
+    found.type,
+  );
+}
+
+// copy b. The result belongs to nobody else, so it can be changed even if b is readonly.
+export function checkCopy(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
+  const value = n.first!;
+  const at: u64 = n.at;
+  const type: u64 = try checkExpression(ref m, ref value, 0);
+  const inner: u64 = isLinear(type) ? type : withoutNull(type);
+  if (isUnknown(m, inner) || isBroken(m, inner)) {
+    return type;
+  }
+  if (
+    !isLinear(type)
+    && (inner === TY_STRING || !isManaged(inner) || isWhole(inner) || isLiterals(m, inner))
+  ) {
+    if (inInstance(m)) { // of a function where the type is a parameter with the limit Copyable
+      become(ref m, ref n, ref value);
+      return type;
+    }
+    if (inner !== TY_VOID && inner !== TY_EXIT) {
+      mendCopy(ref m, at);
+    }
+    try reject(
+      ref m,
+      322,
+      at,
+      inner === TY_VOID || inner === TY_EXIT
+        ? "there is no value here to copy"
+        : "this is %1t, which needs no `copy`: `=` already gives a value of its own",
+      type,
+      0,
+      0,
+    );
+  }
+  const found = obstacleOf(m, type);
+  if (found !== null) {
+    const inside: boolean = keepWay(ref m, found) !== 0;
+    try reject(
+      ref m,
+      322,
+      at,
+      isParameter(m, found.type)
+        ? inside
+          ? "%1t cannot be copied, because %2j is %3t: put `extends Copyable` after its name in the declaration"
+          : "%3t may be something that cannot be copied: put `extends Copyable` after its name in the declaration"
+        : inside ? "%1t cannot be copied, because %2j is %3t"
+        : "this is %1t, which cannot be copied",
+      type,
+      0,
+      found.type,
+    );
+  }
+  m.managed = true;
+  m.copies = true;
+  const record = typeRecord(m, inner);
+  if (!record.isReadonly || (record.kind !== TR_ARRAY && record.kind !== TR_COLLECTION)) {
+    return type;
+  }
+  const changed: u64 = record.kind === TR_ARRAY
+    ? try arrayType(ref m, record.element, false)
+    : try collectionType(ref m, record.element, record.values, false);
+  return isNullable(type) ? withNull(changed) : changed;
+}

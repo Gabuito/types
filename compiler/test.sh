@@ -43,6 +43,7 @@ start 4-coletor-esforco collector.ts
 start 4-cortados cut.ts --seed "$seed"
 start 4-numeros numbers.ts --seed "$seed" --count 300
 start 4-f32 floats.ts --seed "$seed" --count 1000
+start 4-copy graphs.ts --seed "$seed" --count 20000
 start 4-gerenciados fuzz-managed.ts --seed "$seed" --count 1500
 start 4-passagem fuzz-passing.ts --seed "$seed" --count 1500
 wait
@@ -121,6 +122,7 @@ wait
 start 8-wrap-wine wrap.ts --wine --seed "$((seed + 1000))" --count 10000
 start 8-numeros-wine numbers.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-f32-wine floats.ts --wine --seed "$((seed + 1000))" --count 100
+start 8-copy-wine graphs.ts --wine --seed "$((seed + 1000))" --count 2000
 start 8-gerenciados-wine fuzz-managed.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-passagem-wine fuzz-passing.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-colecoes-wine collections.ts --wine --seed "$((seed + 1000))" --thousands 20

@@ -1260,6 +1260,11 @@ export function mendTried(ref m: Compiler, at: u64): void {
   m.repairRemove = m.tokens[tokenAt(m, at)].len;
 }
 
+// Takes out the word copy at this position.
+export function mendCopy(ref m: Compiler, at: u64): void {
+  mendTried(ref m, at);
+}
+
 // Adds to what the function declares after throws or, if effects, after uses.
 function mendHeader(ref m: Compiler, f: Func, names: Piece[], effects: boolean): void {
   if (f.kind !== 0 || names.length === 0) {

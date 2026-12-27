@@ -77,6 +77,7 @@ import {
   P_TILDE,
   WORDS,
   W_AS,
+  W_COPY,
   W_OF,
   W_RAW,
   W_STRUCT,
@@ -432,6 +433,7 @@ function isInPlace(m: Compiler, token: u64, first: u64): boolean {
       && endsType(before)
       && link !== W_OF
       && link !== W_AS
+      && link !== W_COPY
       && (
         (before !== P_RPAREN && before !== P_GT && before !== P_SHR) // if (a > uses) uses = 1;
         || next > KEYWORD

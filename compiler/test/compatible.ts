@@ -5,7 +5,7 @@
 // Um programa com uma forma que saiu na 0.3.0 é passado à nova pelas correções do compilador, e tem de dar o
 // resultado antigo. Só as recusas das duas listas abaixo são aceitas. Contra a 0.3.0 e a 0.3.1, só as da 0.4.0, e nada é
 // corrigido. Da 0.4.0 em diante, nenhuma.
-// Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1|0.3.0|0.3.1|0.4.0|0.5.0|0.5.1] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
+// Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1|0.3.0|0.3.1|0.4.0|0.5.0|0.5.1|0.5.2] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -46,7 +46,7 @@ const { values: options } = parseArgs({
 });
 const { cases, documents } = versions[options.old]!;
 const isExact = !["0.1.0", "0.2.1"].includes(options.old); // o mesmo texto, sem mudar nada, com o mesmo resultado
-const exceptions = ["0.4.0", "0.5.0", "0.5.1"].includes(options.old) ? [] : isExact ? breaking : [...excuses, ...breaking];
+const exceptions = ["0.4.0", "0.5.0", "0.5.1", "0.5.2"].includes(options.old) ? [] : isExact ? breaking : [...excuses, ...breaking];
 const seed = Number(options.seed);
 const rounds = Number(options.rounds);
 const compiler = resolve(options.compiler);

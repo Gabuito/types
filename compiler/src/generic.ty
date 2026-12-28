@@ -1,8 +1,8 @@
 import { caseOfObject, onlyCase } from "./cases.ty";
 import {
   checkArgument,
-  checkAs,
   checkExpression,
+  checkLent,
   checkPair,
   find,
   firstToken,
@@ -95,12 +95,10 @@ import {
   W_PARSE_JSON,
   W_PARSE_JSON_EXACT,
 } from "./defs.ty";
-import { changes } from "./facts.ty";
 import { writeJson } from "./json.ty";
 import { addDemand, joinedFunction, noteUse, typeOfValue, valueNamed } from "./lambda.ty";
 import {
   becomeCall,
-  checkMarked,
   checkUnmarked,
   convertBy,
   countList,
@@ -387,7 +385,8 @@ function checkPassed(
     parameter = parameter.next
   ) {
     let type: u64 = parameter.type;
-    const value = argument!.first!;
+    const passed = argument!;
+    const value = passed.first!;
     const asked: u64 = written!.type;
     if (cites(m, asked)) {
       const before = entry.given;
@@ -410,14 +409,9 @@ function checkPassed(
       }
     }
     if (parameter.marked) {
-      try checkAs(ref m, ref value, type);
-      if (call.flag === 0 || argument !== list) { // the object of a method has no mark
-        try checkMarked(ref m, argument!, name);
-      }
-      try changes(ref m, value);
+      try checkLent(ref m, ref passed, type, name, call.flag !== 0 && passed === list);
     } else {
-      const argument2 = argument!;
-      try checkArgument(ref m, ref argument2, type, name);
+      try checkArgument(ref m, ref passed, type, name);
     }
     argument = argument!.next;
     written = written!.next;

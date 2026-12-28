@@ -281,6 +281,10 @@ for (const item of failures ? [] : cases) {
   failures++;
   if (failures <= 3) console.log(`FALHOU\n${item.text}\n  ${problems.join("\n  ")}`);
 }
+if (failures === 0 && (at !== lines.length - 1 || lines[at] !== "")) {
+  failures++;
+  console.log(`FALHOU: o programa escreveu ${lines.length - 1} linhas, e o teste esperava ${at}`);
+}
 if (free < cases.length / 4) {
   failures++;
   console.log("FALHOU: poucas gramáticas sem conflitos");

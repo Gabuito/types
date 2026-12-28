@@ -75,7 +75,9 @@ const built = run([compiler, "build", join(folder, "main.ty"), "-o", join(folder
 if (built.exit !== 0) throw new Error(built.stderr);
 const median = (list: number[]) => list.sort((a, b) => a - b)[list.length >> 1]! / 1e6;
 function measure(command: string[]): Map<string, [number, number]> {
-  const lines = run(command, "", { cwd: folder }).stdout.trim().split("\n").map((line) => line.split(" "));
+  const done = run(command, "", { cwd: folder });
+  if (done.exit !== 0) throw new Error(`${command[0]}: terminou com ${done.exit ?? done.failure} ${done.stderr}`);
+  const lines = done.stdout.trim().split("\n").map((line) => line.split(" "));
   return new Map(["pessoas", "pontos", "grafo"].map((name) => {
     const mine = lines.filter((line) => line[0] === name && Number(line[3]) === readFileSync(join(folder, name)).length);
     if (mine.length !== 15) throw new Error(`${command[0]}: ${name} não voltou igual`);

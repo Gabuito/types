@@ -427,7 +427,8 @@ function fail(name: string, detail: string, division: Division): void {
   console.log(`FALHOU ${name}: ${kept}\n${detail}`);
 }
 const inOrder = (text: string) => text.split("\n").sort().join("\n"); // a dos arquivos muda a dos erros
-const same = (a: Outcome, b: Outcome, division: Division) => a.exit === b.exit && a.stdout === b.stdout && inOrder(plain(a.stderr, division)) === inOrder(plain(whole(b.stderr, division), division));
+// Um sinal ou o prazo esgotado reprovam, mesmo que os dois terminem assim.
+const same = (a: Outcome, b: Outcome, division: Division) => typeof a.exit === "number" && a.exit === b.exit && a.stdout === b.stdout && inOrder(plain(a.stderr, division)) === inOrder(plain(whole(b.stderr, division), division));
 const show = (one: Outcome, division?: Division) => `${one.exit} ${(division ? whole(one.stderr, division) : one.stderr).trim().slice(0, 400)} ${JSON.stringify(one.stdout.slice(0, 300))}`;
 
 // O programa com o que cada função lança e usa escrito nela, se der para escrever.
@@ -501,6 +502,7 @@ async function checkGood(name: string, declarations: Declaration[], random: Rand
   counts.aliases += division.renamed;
   counts.collisions += division.collisions;
   if (!same(a, b, division)) return fail(name, `  esperado: ${show(a)}\n  obtido:   ${show(b, division)}`, division);
+  if (c.exit !== 0 || d.exit !== 0) return fail(name, `  signatures terminou com ${c.exit} e ${d.exit}`, division);
   const [x, y] = [signatures(c.stdout, division), signatures(whole(d.stdout, division), division)];
   const other = x.findIndex((line, i) => line !== y[i]);
   if (other >= 0 || x.length !== y.length) return fail(name, `  assinatura: ${x[other]}\n  obtida:     ${y[other]}`, division);

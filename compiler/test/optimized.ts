@@ -8,7 +8,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { rebuild } from "./released.ts";
-import { compiler as built, workFolder } from "./system.ts";
+import { compiler as built, isEnding, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -197,9 +197,10 @@ function textStatement(depth: number): string {
   if (roll < 88) return `count += twice(${t}).length;`;
   if (roll < 90) return `for (const part of ${t}.split(",")) { ${t} += part; if (${t}.length > 500) { break; } }`;
   if (depth === 0) return "count++;";
+  // Todo texto que uma volta lê é encurtado no fim dela: o que ficasse de fora dobraria a cada volta, até acabar a memória.
   const body = Array.from({ length: 1 + below(3) }, () => textStatement(depth - 1)).join("\n      ");
   return `for (let i: u32 = 0; i < ${pick([2, 5, 30, 200])}; i++) {\n      ${body}\n      ${TEXTS.map((name) => `if (${name}.length > most) { ${name} = ${name}.slice(1, 9); }`).join(" ")}
-      if (shared.length > most) { shared = ""; } if (card.text.length > most) { card.text = ""; } if (kept.length > 300) { kept.splice(3, 290); } if (cards.length > 300) { cards.splice(3, 290); } if (readers.length > 300) { readers.splice(3, 290); }
+      if (shared.length > most) { shared = ""; } if (card.text.length > most) { card.text = ""; } if (kept.length > 300) { kept.splice(3, 290); } for (let j: usize = 0; j < kept.length; j++) { if (kept[j].length > most) { kept[j] = kept[j].slice(1, 9); } } last = shorter(last, most); if (cards.length > 300) { cards.splice(3, 290); } if (readers.length > 300) { readers.splice(3, 290); }
     }`;
 }
 
@@ -209,6 +210,7 @@ function texts(): string {
 class Refused extends Error { readonly text: string; }
 function same_text(x: string): string { return x; }
 function either(x: string | null, y: string): string { return x ?? y; }
+function shorter(x: string | null, most: usize): string | null { return x !== null && x.length > most ? x.slice(1, 9) : x; }
 function twice(x: string): string { let y = x; y += x; x += "?"; return x.length % 2 === 0 ? y : x; }
 function refuse(x: string, yes: boolean): void throws Refused { if (yes) { throw new Refused({ text: x }); } }
 function sum(x: string): u32 { let all: u32 = 7; for (let i: usize = 0; i < x.length; i++) { all = wrap<u32>(all * 31 + u32(x[i])); } return all; }
@@ -298,7 +300,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   }
   const final = first!.status === 101 ? first!.stderr!.match(/D\d{4}/)?.[0] ?? "?" : String(first!.status);
   finals[final] = (finals[final] ?? 0) + 1;
-  if (first!.status === -1 || JSON.stringify(first) !== JSON.stringify(second)) {
+  if (!isEnding(first!.status!, first!.stderr ?? "") || JSON.stringify(first) !== JSON.stringify(second)) {
     failures++;
     const kept = join(folder, `failure-${i}.ty`);
     writeFileSync(kept, text);

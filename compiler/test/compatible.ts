@@ -152,7 +152,8 @@ function compare(name: string, text: string, runs: boolean): boolean {
       // Uma correção pode mudar a linha e a coluna de um defeito.
       return { status, signal, stdout, stderr: changed ? stderr.replace(/:\d+:\d+/g, "") : stderr };
     });
-    if (JSON.stringify(now) !== JSON.stringify(then)) {
+    if (now!.signal !== null || then!.signal !== null) fail(name, `morto por ${now!.signal ?? then!.signal}`);
+    else if (JSON.stringify(now) !== JSON.stringify(then)) {
       // Dentro de um wrap, + - e * deixaram de ser conferidos.
       if (!isExact && /\bwrap\s*</.test(text) && then!.stderr.startsWith("defect D0002 ")) excused.set("conta em wrap", (excused.get("conta em wrap") ?? 0) + 1);
       else fail(name, `antes ${JSON.stringify(then).slice(0, 300)}, agora ${JSON.stringify(now).slice(0, 300)}`);

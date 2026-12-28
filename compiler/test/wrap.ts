@@ -195,9 +195,9 @@ let batch: Case[] = [];
 const flush = () => {
   const result = runs(batch);
   const lines = result.stdout.split("\n");
-  if (result.exit !== 0) {
+  if (result.exit !== 0 || lines.length !== batch.length + 1 || lines.at(-1) !== "") {
     failures++;
-    console.log(`FALHOU ${batch.length} expressões juntas: ${result.exit ?? result.failure} ${result.stderr.slice(0, 600)}`);
+    console.log(`FALHOU ${batch.length} expressões juntas: ${result.exit ?? result.failure}, ${lines.length - 1} linhas ${result.stderr.slice(0, 600)}`);
   } else {
     batch.forEach((one, i) => {
       if (lines[i] !== one.wanted) fail("valor", one, lines[i]!);

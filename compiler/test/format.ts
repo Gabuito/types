@@ -245,6 +245,7 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
   const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line) && !(/"found `\(`, expected the name of a variable"/.test(line) && afterRef(line)) && !(/expected `switch`"/.test(line) && undoes(line)));
   const formatted = await run("format", "format");
   const now = readFileSync(file("format"), "latin1");
+  if (![0, 1, 3].includes(checked.exit as number)) return fail(name, "check", `${checked.exit} ${checked.stderr}`);
   if (checked.exit === 3) {
     limited++;
     return void rmSync(at, { recursive: true });
@@ -259,6 +260,7 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
     return fail(name, "format recusou", `${formatted.exit} ${formatted.stdout}${formatted.stderr}\n${text}`);
   }
   const packed = await run("pack", "original");
+  if (packed.exit !== 0) return fail(name, "pack recusou", `${packed.exit} ${packed.stderr}`);
   writeFileSync(file("pack"), packed.stdout, "latin1");
   differ(name, "format de pack", now, await styled(packed.stdout));
   differ(name, "pack de format", packed.stdout, (await run("pack", "format")).stdout);
@@ -290,7 +292,7 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
       const [a, b, c] = names.map((one) => readFileSync(join(at, one, "x")));
       sameBinary(name, "format", a!, b!, text, now);
       sameBinary(name, "pack", a!, c!, text, packed.stdout);
-    } else if (results.some((one) => one.exit !== results[0]!.exit)) {
+    } else if (results.some((one) => one.exit !== results[0]!.exit || typeof one.exit === "string")) {
       fail(name, "build", results.map((one) => one.stderr).join("\n"));
     }
   }

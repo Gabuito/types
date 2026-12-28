@@ -160,13 +160,13 @@ for (const stress of wine ? ["0"] : ["0", "1"]) {
 const alone = run([...start, program], "");
 expect("sem a pasta", [alone.exit, alone.stderr.split("\n")[0]], [2, "usage: mcp-notes folder"]);
 const missing = run([...start, program, join(folder, "nada")], `${call(1, "list")}\n`);
-expect("a pasta não existe", missing.stdout, `${JSON.stringify(said(1, "the folder of the notes cannot be read: notFound", true))}\n`);
+expect("a pasta não existe", [missing.exit, missing.stdout], [0, `${JSON.stringify(said(1, "the folder of the notes cannot be read: notFound", true))}\n`]);
 
 // Um arquivo de /proc diz que tem 0 bytes, como um que cresce depois de medido: o limite vale também ao ler.
 const symbols = "/proc/kallsyms";
 if (!wine && existsSync(symbols) && readFileSync(symbols).length > 1048576) {
   const grown = run([program, "/proc"], `${call(1, "read", { name: "kallsyms" })}\n`);
-  expect("um arquivo que cresce", grown.stdout, `${JSON.stringify(said(1, "it has more than 1048576 bytes", true))}\n`);
+  expect("um arquivo que cresce", [grown.exit, grown.stdout], [0, `${JSON.stringify(said(1, "it has more than 1048576 bytes", true))}\n`]);
 } else if (!wine) {
   console.log("não rodou: um arquivo que cresce, porque /proc/kallsyms não serve neste sistema");
 }

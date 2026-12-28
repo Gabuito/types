@@ -874,7 +874,9 @@ function learn(ref g: Graph, ref t: Table, a: u64, b: u64, how: u64): void {
   if (how === TY_U64) {
     addFact(ref t, a, b, false);
   }
-  const fits: boolean = how === TY_U64 ? mostOf(g, b, 3) <= limitOf(type) : type === g.type[b];
+  // Compared without sign, as in `u32(a) < b`: a value with sign only goes to half of the limit.
+  const limit: u64 = limitOf(type) >> (type < TY_U8 ? 1 : 0);
+  const fits: boolean = how === TY_U64 ? mostOf(g, b, 3) <= limit : type === g.type[b];
   while (u64(t.less.length) < g.count) {
     t.less.push(false);
   }
@@ -1065,7 +1067,7 @@ function learnAt(ref g: Graph, ref t: Table, block: u64): void {
       fits =
         less !== 0
         && isEqualTo(ref g, less, g.lists[g.list[phi] + k])
-        && (bound === 0 || isEqualTo(ref g, bound, than));
+        && (bound === 0 || isEqualTo(ref g, bound, than) && how === g.scale[compare]);
       if (fits && bound === 0) {
         bound = than;
         how = g.scale[compare];

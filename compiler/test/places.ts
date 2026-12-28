@@ -133,6 +133,7 @@ function guarded(): string {
 // Contas bem no limite do que uma condição garante: algumas cabem sempre, e outras passam por um.
 function edge(): string {
   if (real) return step(0, false);
+  if (chance(isShort ? 40 : 15)) return crossed();
   const bits = type === "usize" ? 64 : Number(type.slice(1));
   const most = (1n << BigInt(type.startsWith("i") ? bits - 1 : bits)) - 1n;
   const [a, b] = [chance(50) ? pick(["n", "m"]) : place(), chance(50) ? pick(["n", "m"]) : place()];
@@ -159,6 +160,24 @@ function edge(): string {
     () => { const i = `i${made++}`; return `for (let ${i}: usize = ${list}.length; ${i} > 0; ${i}--) { ${to} = ${wrapped(`${to} * 3 + ${list}[${i}${pick([" - 1", " - 1", ""])}]`)}; }`; },
     () => { const i = `i${made++}`; return `for (let ${i}: ${type} = ${a}; ${i} ${less} ${b}; ${i}++) { turns++; if (turns > 400) { break; } ${to} = ${wrapped(`${to} + ${i}`)}; print(${i} + ${by}); }`; },
   ])();
+}
+
+// Uma comparação depois de uma conversão, perto do limite de um dos dois tipos, e uma conta no tipo de antes: o que ela
+// garante de um não garante do outro, sobretudo entre um tipo com sinal e um sem.
+const whole = ["u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64"] as const;
+const widthOf = (one: string) => (one === "usize" ? 64 : Number(one.slice(1)));
+const mostOf = (one: string) => (1n << BigInt(widthOf(one) - (one.startsWith("i") ? 1 : 0))) - 1n;
+function crossed(): string {
+  const a = chance(70) ? pick(["n", "m"]) : place();
+  const b = chance(60) ? pick(["n", "m"]) : place();
+  const other = pick(whole.filter((one) => one !== type));
+  const near = pick([mostOf(type), mostOf(type), mostOf(other), mostOf(pick(whole))]) + BigInt(below(3)) - 1n;
+  const limit = near <= mostOf(other) && chance(75) ? String(near) : `${other}(${b})`;
+  const operator = pick(["<", "<", "<=", ">", ">=", "===", "!=="]);
+  const test = chance(75) ? `${other}(${a}) ${operator} ${limit}` : `${limit} ${operator} ${other}(${a})`;
+  const by = chance(70) ? 1 : 2;
+  const sum = () => pick([`${place()} = ${a} + ${by};`, `${place()} = ${a} + ${by};`, `${place()} = ${a} + ${by};`, `${place()} = ${a} - ${by};`, `${place()} = ${b} - ${a};`, `${place()} = ${a} * 2;`, `print(${other}(${a}) + ${by});`, `print(${other}(${a}) - ${by});`, `print(list[usize(${a}) % 6]);`]);
+  return `if (${test}) { ${sum()} } else { ${sum()} }`;
 }
 
 // O mesmo valor que pode ser `null`, duas vezes: a segunda conferência só sobra se ele pode ter mudado.
@@ -408,8 +427,8 @@ export function main(): 0 | 9 uses io.out, os.args {
 function given(): string[] {
   const bits = type === "usize" ? 64 : Number(type.slice(1));
   const most = real ? 0n : (1n << BigInt(type.startsWith("i") ? bits - 1 : bits)) - 1n;
-  const narrowMost = () => (1n << BigInt(pick([8, 16, 31, 32]))) - BigInt(below(3)); // o fim de um tipo menor
-  const number = () => (real ? pick(["0.5", "3.0", "7.25", "-2.0", "1.0"]) : chance(10) ? "0" : isShort && bits > 32 && chance(25) ? String(narrowMost()) : chance(isShort ? 40 : 70) ? String(below(12)) : chance(isShort ? 20 : 50) ? String(100 + below(27)) : String(most - BigInt(below(4))));
+  const narrowMost = () => (1n << BigInt(pick([7, 8, 15, 16, 31, 32, 63].filter((one) => 1n << BigInt(one) <= most)))) - BigInt(below(3)); // o fim de um tipo menor
+  const number = () => (real ? pick(["0.5", "3.0", "7.25", "-2.0", "1.0"]) : chance(10) ? "0" : isShort && chance(10) ? String(most) : type.startsWith("i") && chance(12) ? String(pick([-1n, -2n, 1n - mostOf(type), -1n - mostOf(type)])) : isShort && bits > 8 && chance(25) ? String(narrowMost()) : chance(isShort ? 40 : 70) ? String(below(12)) : chance(isShort ? 20 : 50) ? String(100 + below(27)) : String(most - BigInt(below(4))));
   const first = number();
   // às vezes um ao lado do outro
   const second = real || !isShort || chance(50) ? number() : String([BigInt(first) + BigInt(below(3))].map((one) => (one > most ? most : one))[0]);

@@ -1,0 +1,55 @@
+// O trabalho do compilador cresce com o tamanho do programa, e não com o quadrado dele. Cada forma da linguagem é
+// escrita em 400 e em 1.600 funções. O que se compara é o número de instruções, que não depende da carga da máquina.
+// Uso: node compiler/test/growth.ts [--compiler ARQUIVO], só no Linux, com o valgrind.
+import { rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { run } from "../../tools/lib/process.ts";
+import { compiler, workFolder } from "./system.ts";
+
+const types = `interface Point { readonly name: string; x: u32; y: u32; kids: u32[]; }
+interface Holder { point: Point; }
+struct Pair { a: f64; b: f64; v: [f32; 4]; }
+class Bad extends Error { readonly code: u32; }
+type Shape = { readonly kind: "a"; readonly v: u32 } | { readonly kind: "b"; readonly w: u32 };
+`;
+const forms: Record<string, (i: number) => string> = {
+  "campos": (i) => `function go_${i}(p: Point): u32 { return p.x + p.y * p.x - p.y + p.x; }`,
+  "campos de um objeto readonly": (i) => `function go_${i}(h: readonly Holder): usize { const p = h.point; return p.kids.length + p.name.length; }`,
+  "campos de um struct": (i) => `function go_${i}(ref s: Pair): f64 { s.a = s.b; s.v[1] = s.v[0] + 1; s.v.fill(2); return s.a * s.b; }`,
+  "campos de um limite": (i) => `function go_${i}<T extends { x: u32 }>(p: T): u32 { return p.x + p.x; }`,
+  "copy": (i) => `function go_${i}(p: Point): u32 { const a = copy p; const b = copy a; return b.y; }`,
+  "troca": (i) => `function go_${i}(ref a: u32[]): void { [a[0], a[1]] = [a[1], a[0]]; [a[1], a[2]] = [a[2], a[1]]; }`,
+  "ref em um número": (i) => `function go_${i}(ref n: u32, k: u32): void { switch (k) { case 1: n += 1; break; default: break; } }`,
+  "união": (i) => `function go_${i}(s: Shape): u32 { switch (s.kind) { case "a": return s.v; case "b": return s.w; } }`,
+  "chamadas": (i) => `function go_${i}(k: u32): u32 { return ${i === 0 ? "k" : `go_${i - 1}(k) + go_${i - 1}(k)`}; }`,
+  "erros": (i) => `function at_${i}(k: u32): u32 throws Bad { if (k > 3) { throw new Bad({ code: k }); } return k; }
+function go_${i}(k: u32): u32 { try { return try at_${i}(k); } catch (e) { switch (e.kind) { case "Bad": return e.code; } } }`,
+  "Map": (i) => `function go_${i}(ref m: Map<string, u32>, k: string): u32 { m.set(k, (m.get(k) ?? 0) + 1); return m.get(k)!; }`,
+  "textos": (i) => `function go_${i}(p: Point): string { let t = \`\${p.x} \${p.name}\`; t += p.name; return t; }`,
+};
+const SMALL = 400;
+const TIMES = 4;
+const LIMIT = 6; // o normal vai até 4, e o quadrado chega a 16
+
+const { values: options } = parseArgs({ options: { compiler: { type: "string", default: compiler } } });
+const folder = workFolder("growth");
+const file = join(folder, "many.ty");
+const count = ["valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null"];
+const work = (form: (i: number) => string, functions: number): number => {
+  writeFileSync(file, `${types}${Array.from({ length: functions }, (_, i) => form(i)).join("\n")}\nexport function main(): void { }\n`);
+  const { exit, stderr } = run([...count, resolve(options.compiler), "check", file], "", { timeoutMs: 600_000 });
+  const total = /I\s+refs:\s+([\d,]+)/.exec(stderr)?.[1];
+  if (exit !== 0 || total === undefined) throw new Error(`não contou: ${exit} ${stderr.slice(0, 600)}`);
+  return Number(total.replaceAll(",", ""));
+};
+let failures = 0;
+for (const [name, form] of Object.entries(forms)) {
+  const growth = work(form, SMALL * TIMES) / work(form, SMALL);
+  const isBad = growth > LIMIT;
+  if (isBad) failures++;
+  console.log(`${isBad ? "FALHOU " : ""}${name}: ${TIMES} vezes o programa, ${growth.toFixed(1)} vezes o trabalho`);
+}
+rmSync(folder, { recursive: true });
+console.log(`${Object.keys(forms).length} formas, ${failures} falhas`);
+process.exit(failures ? 1 : 0);

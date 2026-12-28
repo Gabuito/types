@@ -1,7 +1,7 @@
 // Monta uma pasta com tudo o que um computador real precisa para testar este commit:
 // só Node 20.11 ou mais novo, sem clang, NASM, npm nem suporte do Node a TypeScript.
 // node tools/kit.ts PASTA; lá, node tools/compare.js --rounds 30
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -26,9 +26,11 @@ writeFileSync(join(out, "COMMIT"), `${git("rev-parse", "HEAD")}\n`);
 copyLicense(root, out);
 for (const file of ["package.json", "version.json"]) cpSync(join(root, file), join(out, file));
 // O que os testes do compilador leem do repositório.
-for (const file of ["compiler/src/defs.ty", "compiler/runtime/layout.inc", "docs/types-2.md"]) cpSync(join(root, file), join(out, file));
+for (const file of ["compiler/src/defs.ty", "compiler/runtime/layout.inc"]) cpSync(join(root, file), join(out, file));
 cpSync(join(root, "compiler", "lib"), join(out, "compiler", "lib"), { recursive: true });
+cpSync(join(root, "docs"), join(out, "docs"), { recursive: true });
 cpSync(join(root, "tests"), join(out, "tests"), { recursive: true });
+rmSync(join(out, "tests", "tokens"), { recursive: true }); // só se contam os tokens deles, e nenhum teste os lê
 cpSync(join(root, "examples"), join(out, "examples"), { recursive: true });
 cpSync(join(root, "compiler", "test"), join(out, "compiler", "test"), { recursive: true });
 // Estes precisam de clang e põem o runtime em memória executável, o que um computador real não deve rodar.
@@ -67,6 +69,7 @@ for (const [target, compiler] of [
 }
 // Fora do repositório, como em um computador que só recebeu o kit: um arquivo que falte aparece aqui.
 const base = mkdtempSync(join(tmpdir(), "types-kit-"));
+chmodSync(base, 0o755); // modules.ts compila como outro usuário, que precisa chegar aqui
 try {
   const copy = join(base, "kit");
   cpSync(out, copy, { recursive: true });

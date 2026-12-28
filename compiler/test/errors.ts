@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { FUNCTIONS, PLACED, covering } from "./covered.ts";
-import { LAST_CASE, REFERENCE, compare, examples, linesOf } from "./differences.ts";
+import { REFERENCE, compare, examples, linesOf } from "./differences.ts";
 import { rebuild, versions } from "./released.ts";
 import { applyFix, compiler, reportsOf, root, workFolder, type Report } from "./system.ts";
 
@@ -61,16 +61,7 @@ const written = [
   ...refusals.flatMap((name) => cases(name, /^ok /)),
 ];
 // Os programas certos que a versão publicada recusa, porque só agora são aceitos. Outro que apareça é uma falha.
-const refused = [
-  // 0.5.2
-  "último case sem break",
-  "último case sem break, em laço, com ref, struct e own",
-  "recurso liberado só no último case sem break",
-  "length de uma união de textos",
-  "ok o último case só termina",
-  "ok o último grupo só termina",
-  "ok ref que o último grupo não troca",
-];
+const refused: string[] = [];
 const missing = new Set<string>();
 const sources = written.filter((text) => {
   writeFileSync(join(folder, "source.ty"), text, "latin1");
@@ -295,9 +286,7 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   if (first.status === 3 || found.status === 3) totals["não suportados"]++;
   const { failures: left, used } = compare(first.text, found.text);
   for (const one of used) differences.set(one, (differences.get(one) ?? 0) + 1);
-  // O único erro era o do último `case`, que agora pode só terminar.
-  const isAccepted = first.status === 1 && found.status === 0 && linesOf(first.text).every((one) => one.code === LAST_CASE);
-  if (left.length > 0 || (first.status !== found.status && !isAccepted)) return fail(title, plan.whole, `de ${first.status} para ${found.status}\n${left.join("\n")}`);
+  if (left.length > 0 || first.status !== found.status) return fail(title, plan.whole, `de ${first.status} para ${found.status}\n${left.join("\n")}`);
   if (used.length > 0) totals["com uma diferença da lista"]++;
   else if (first.status === 0) totals.aceitos++;
   else totals.iguais++;

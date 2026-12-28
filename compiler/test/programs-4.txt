@@ -1796,6 +1796,11 @@ export function main(): void uses io.out {
     switch (e.kind) {
       case "Fail":
         print(x);
+    }
+  }
+}
+--- 0
+11
 === genérica: ref do que se pode emprestar (types-4.md, seção 3)
 struct P { x: u32; y: u32; }
 interface B { list: u32[]; n: u32; }
@@ -1836,7 +1841,9 @@ export function main(): void uses io.out {
   }
 }
 --- 0
-11
+a
+7 8 2 9 7 8 7 4 12 6
+12
 === função guardada que muda o lugar de onde veio o struct
 // `p` é uma cópia, esteja o original em um vetor ou em uma variável tomada.
 struct Point { x: u32; }
@@ -1855,9 +1862,6 @@ export function main(): void uses io.out {
 1
 5
 7
-a
-7 8 2 9 7 8 7 4 12 6
-12
 === ref de número em uma função guardada como uma que recebe mais
 // O que se empresta é o lugar, também quando os últimos argumentos ficam de fora.
 struct Pair { a: u8; b: f32; }

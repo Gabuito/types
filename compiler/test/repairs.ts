@@ -355,7 +355,8 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   const got = await behaviour(after, worker);
   if (got === null) return fail(number, "check aceitou, e build não", before, after);
   if (got.exit === "SIGTERM") return void slow.push({ number, before, after, wanted, told: first.stderr });
-  if (isFull(got) || isFull(wanted)) {
+  // Um caso fixo pede de propósito mais memória do que há, e termina com 105: o consertado tem de terminar igual.
+  if (got.exit !== wanted.exit && (isFull(got) || isFull(wanted))) {
     counts["no teto de memória"]++;
     return fail(number, `bateu no teto de memória; o original saiu com ${wanted.exit}`, before, after);
   }

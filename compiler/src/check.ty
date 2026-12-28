@@ -1952,7 +1952,7 @@ function checkOperator(ref m: Compiler, ref n: Node, type: u64): void throws Rej
 
 // A parameter `ref x: u32` has the address of a place, and x is written as if it were x[0], with x of
 // type [u32; 1].
-function lower(ref m: Compiler, ref n: Node, symbol: Symbol): void throws Limit {
+export function lower(ref m: Compiler, ref n: Node, symbol: Symbol): void throws Limit {
   const type: u64 = symbol.type;
   if (!symbol.marked || isWhole(type) || !isStored(type)) {
     return;

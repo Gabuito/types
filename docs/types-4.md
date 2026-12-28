@@ -755,7 +755,7 @@ const more = list.filter((n) => {
 | Accepted by 0.5 | In 0.6.0 |
 | --- | --- |
 | A method of the list above that visits elements added by `f` | Compiles, and stops with `D0010`. Use `for...of`, or add the elements after the visit |
-| A `ref` to a number or a `struct` that only answers, in a function in which a `default` inside of a loop or of another `switch` has a `break` | `T0302`, by the [rule](#3-ref-to-a-scalar-or-a-struct) that refuses the others. 0.5 accepted it by a [defect of the compiler](https://github.com/Gabuito/types/issues/111). Return the value |
+| A `ref` to a number or a `struct` that only answers, in a function in which a `default` inside of a loop or of another `switch` has a `break` | `T0302`, by the [rule](#3-ref-to-a-scalar-or-a-struct) that refuses the others. 0.5 accepted it by a [defect of the compiler](https://github.com/Gabuito/types/issues/111). The message is that of the others, and says to return the value instead |
 
 A search of the text found two programs of the tests that visit elements that `f` adds, both in `compiler/test/programs-2.txt`: the `filter` of `ns` and the test of the element added during the method. The first starts to use `for...of`, with the same output. The second is divided: the part that adds expects `D0010`, and the part that takes away stays. The random programs with managed arrays use the new rule as reference. If the implementation finds another one, it is brought here before the test changes.
 

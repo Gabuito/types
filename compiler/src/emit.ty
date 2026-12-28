@@ -937,7 +937,9 @@ function emitInteger(
   const flags: u64 = width === 64 ? X_W : width === 8 ? X_BYTE : width === 16 ? X_66 : 0;
   const isLogic: boolean = operator >= OP_AND && operator < OP_SHL;
   const isKnown: boolean = g.op[b] === I_CONSTANT;
-  if ((op === I_DIV || op === I_MOD) && isKnown && type >= TY_U8 && g.value[b] > 1) {
+  // a power of 2 only gets here if it was not known to be one while the graph was improved
+  const divides: boolean = isKnown && (g.value[b] & wrap<u64>(g.value[b] - 1)) !== 0;
+  if ((op === I_DIV || op === I_MOD) && divides && type >= TY_U8) {
     try divideByConstant(ref m, ref c, ref g, t, e, i);
     return;
   }

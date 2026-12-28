@@ -1744,3 +1744,78 @@ export function main(): 0 | 1 uses io.out {
 --- 0
 0
 1.5
+=== divisão que uma condição do laço protege
+// A condição vale para a divisão mesmo quando ela é igual em todas as voltas.
+function sum(n: usize, d: usize): usize {
+  let total: usize = 0;
+  for (let i: usize = 0; i < 4; i++) {
+    if (d !== 0) {
+      total += n / d - i;
+    }
+  }
+  return total;
+}
+
+export function main(): void uses io.out {
+  const by: usize[] = [5, 0];
+  print(sum(100, by[0]));
+  print(sum(100, by[1]));
+}
+--- 0
+74
+0
+=== comparação de um tipo e soma em outro
+// `a < b` em `u64` não diz nada da soma em `u32`.
+function next(a: u64, b: u64): u32 {
+  if (a < b) {
+    const x: u32 = u32(a);
+    return x §+ 1;
+  }
+  return 0;
+}
+
+export function main(): void uses io.out {
+  const from: u64[] = [4294967295, 5000000000];
+  print(next(from[0], from[1]));
+}
+--- D0002
+=== ref de número em uma função que termina com um erro
+// `x` muda mesmo quando a função não termina.
+class Fail extends Error {}
+
+function bump(ref x: u32): void throws Fail {
+  x += 1;
+  throw new Fail();
+}
+
+export function main(): void uses io.out {
+  let x: u32 = 10;
+  try {
+    try bump(ref x);
+  } catch (e) {
+    switch (e.kind) {
+      case "Fail":
+        print(x);
+    }
+  }
+}
+--- 0
+11
+=== função guardada que muda o lugar de onde veio o struct
+// `p` é uma cópia, esteja o original em um vetor ou em uma variável tomada.
+struct Point { x: u32; }
+export function main(): void uses io.out {
+  const points: Point[] = [{ x: 1 }];
+  let own: Point = { x: 1 };
+  for (let i: u32 = 0; i < 2; i++) {
+    const change = (p: Point): u32 => { points[0].x = 5 + i; return p.x; };
+    const other = (p: Point): u32 => { own.x = 7 + i; return p.x; };
+    print(change(points[0]));
+    print(other(own));
+  }
+}
+--- 0
+1
+1
+5
+7

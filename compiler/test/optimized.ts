@@ -22,6 +22,8 @@ const { values: options } = parseArgs({
   },
 });
 const compiler = resolve(options.compiler);
+const COUNT = Number(options.count);
+if (!Number.isInteger(COUNT) || COUNT < 1) throw new Error("--count pede um inteiro positivo");
 const folder = workFolder("optimized");
 let old = options.old ?? compiler;
 if (options.old === undefined && !options.plain) {
@@ -201,7 +203,7 @@ function textStatement(depth: number): string {
   if (depth === 0) return "count++;";
   const body = Array.from({ length: 1 + below(3) }, () => textStatement(depth - 1)).join("\n      ");
   return `for (let i: u32 = 0; i < ${pick([2, 5, 30, 200])}; i++) {\n      ${body}\n      ${TEXTS.map((name) => `if (${name}.length > most) { ${name} = ${name}.slice(1, 9); }`).join(" ")}
-      if (shared.length > most) { shared = ""; } if (card.text.length > most) { card.text = ""; } if (kept.length > 300) { kept.splice(3, 290); } if (cards.length > 300) { cards.splice(3, 290); } if (readers.length > 300) { readers.splice(3, 290); }
+      if (shared.length > most) { shared = ""; } if (card.text.length > most) { card.text = ""; } for (let j: usize = 0; j < kept.length; j++) { if (kept[j].length > most) { kept[j] = kept[j].slice(1, 9); } } if (kept.length > 300) { kept.splice(3, 290); } if (cards.length > 300) { cards.splice(3, 290); } if (readers.length > 300) { readers.splice(3, 290); }
     }`;
 }
 
@@ -282,7 +284,7 @@ const did: Record<string, number> = {}; // em quantos programas o otimizador fez
 let failures = 0;
 let refused = 0;
 const source = join(folder, "program.ty");
-for (let i = 0; i < Number(options.count) && failures < 5; i++) {
+for (let i = 0; i < COUNT && failures < 5; i++) {
   state = Math.imul(Number(options.seed) + i, 0x9e3779b1);
   const text = program();
   writeFileSync(source, text);
@@ -302,14 +304,15 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   }
   const final = first!.status === 101 ? first!.stderr!.match(/D\d{4}/)?.[0] ?? "?" : String(first!.status);
   finals[final] = (finals[final] ?? 0) + 1;
-  if (first!.status === -1 || JSON.stringify(first) !== JSON.stringify(second)) {
+  // os dois podem estar errados do mesmo jeito: só vale terminar com 0 ou com um defeito
+  if (JSON.stringify(first) !== JSON.stringify(second) || !/^(0|D\d{4})$/.test(final)) {
     failures++;
     const kept = join(folder, `failure-${i}.ty`);
     writeFileSync(kept, text);
     console.log(`FALHOU ${kept} (semente ${Number(options.seed) + i})\n  antes: ${JSON.stringify(first).slice(-300)}\n  agora: ${JSON.stringify(second).slice(-300)}`);
   }
 }
-if (refused * 10 > Number(options.count)) {
+if (refused * 10 > COUNT) {
   failures++;
   console.log("FALHOU: programas recusados demais para o sorteio valer");
 }

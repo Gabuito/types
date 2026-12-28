@@ -18,6 +18,8 @@ const { values: options } = parseArgs({
   },
 });
 const compiler = resolve(options.compiler);
+const COUNT = Number(options.count);
+if (!Number.isInteger(COUNT) || COUNT < 1) throw new Error("--count pede um inteiro positivo");
 const folder = workFolder("loops");
 const RUNS = 40; // de cada programa
 
@@ -174,7 +176,7 @@ const did: Record<string, number> = {}; // em quantos programas o otimizador fez
 let failures = 0;
 let refused = 0;
 const source = join(folder, "program.ty");
-for (let i = 0; i < Number(options.count) && failures < 5; i++) {
+for (let i = 0; i < COUNT && failures < 5; i++) {
   state = Math.imul(Number(options.seed) + i, 0x9e3779b1);
   const text = program();
   writeFileSync(source, text);
@@ -198,23 +200,26 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   }
   for (let run = 0; run < RUNS; run++) {
     const list = given();
-    const [first, second] = outputs.map((output) => {
-      const { status, signal, stdout, stderr } = spawnSync(output, list, { encoding: "latin1", timeout: 3000 });
+    const both = (timeout: number) => outputs.map((output) => {
+      const { status, signal, stdout, stderr } = spawnSync(output, list, { encoding: "latin1", timeout });
       return { status, signal, stdout: stdout.slice(0, 20_000), stderr };
     });
-    if (first!.signal === "SIGTERM" || second!.signal === "SIGTERM") { // voltas demais para esperar
+    let [first, second] = both(3000);
+    if ((first!.signal === "SIGTERM") !== (second!.signal === "SIGTERM")) [first, second] = both(30_000); // só um não terminou
+    if (first!.signal === "SIGTERM" && second!.signal === "SIGTERM") { // voltas demais para esperar
       finals["sem fim"] = (finals["sem fim"] ?? 0) + 1;
       break;
     }
     const final = first!.status === 101 ? first!.stderr.match(/D\d{4}/)?.[0] ?? "?" : String(first!.status);
     finals[final] = (finals[final] ?? 0) + 1;
-    if (JSON.stringify(first) !== JSON.stringify(second)) {
+    // os dois podem estar errados do mesmo jeito: só vale terminar com 0 ou com um defeito
+    if (JSON.stringify(first) !== JSON.stringify(second) || !/^(0|D\d{4})$/.test(final)) {
       keep(list.join(" "), first, second);
       break;
     }
   }
 }
-if (refused * 3 > Number(options.count)) {
+if (refused * 3 > COUNT) {
   failures++;
   console.log("FALHOU: programas recusados demais para o sorteio valer");
 }

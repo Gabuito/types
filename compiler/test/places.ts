@@ -21,6 +21,8 @@ const { values: options } = parseArgs({
 const compiler = resolve(options.compiler);
 const folder = workFolder("places");
 const RUNS = Number(options.runs); // de cada programa
+const COUNT = Number(options.count);
+if (![RUNS, COUNT].every((one) => Number.isInteger(one) && one > 0)) throw new Error("--count e --runs pedem um inteiro positivo");
 
 let state = 0;
 function below(n: number): number { // mulberry32
@@ -125,6 +127,7 @@ function guarded(): string {
     () => `if (${b} ${pick(["<", "<="])} ${pick([5, 7, 8])} && ${b} >= 0) { ${spare}${to} = (${a} ${pick(["<<", ">>"])} ${b}); }`,
     () => `if (${b} <= 100 && ${b} >= 0) { ${spare}${to} = ${type}(u8(${b}) >> 1); }`,
     () => `${to} = ${type}(u8(${b} & 63));`,
+    () => `if (m ${pick(["!== 0", "> 0"])}) { ${to} = ${wrapped(`${to} + n ${pick(["/", "%"])} m`)}; }`, // igual em todas as voltas
     () => { const list = pick(["list", "o", "rl", "f", "box.list"]); return `if (${b} >= 0 && usize(${b}) < ${list}.length) { ${spare}${to} = ${list}[usize(${b})]; }`; },
   ])();
 }
@@ -143,6 +146,8 @@ function edge(): string {
   return pick([
     () => `if (${a} ${less} ${b}) { ${to} = ${a} + ${by}; }`,
     () => `if (${a} ${less} ${b}) { ${to} = ${b} - ${a} - ${by}; }`,
+    () => `if (${a} ${less} ${b}) { const few = ${narrow}(${a}); print(few + ${by}); }`, // o que se sabe de um tipo não vale para o outro
+    () => `if (${a} ${less} ${b}) { const few = ${narrow}(${b}); print(few - ${by}); }`,
     () => { const limit = most - BigInt(below(100)); return `if (${a} ${less} ${limit}) { ${to} = ${a} + ${most - limit + BigInt(by)}; }`; },
     () => `if (${a} ${less === "<" ? ">" : ">="} ${by}) { ${to} = ${a} - ${by + below(2)}; }`,
     () => `if (${a} >= 0 && usize(${a}) ${less} ${list}.length) { ${to} = ${list}[usize(${a})]; }`,
@@ -173,6 +178,19 @@ function again(): string {
   return `${place()} = ${text}; ${change} ${place()} = ${wrapped(`${text} + ${place()}`)};`;
 }
 
+// Uma função que muda o que recebeu por `ref` e às vezes termina com um erro: a mudança fica nos dois casos.
+function failing(): string {
+  const to = lent();
+  return `try { try risky(ref ${to}, ${value(0)}, k); } catch (e) { switch (e.kind) { case "Fail": ${place()} = ${wrapped(`${to} + ${small()}`)}; } }`;
+}
+
+// Uma função guardada recebe um `struct` e muda o lugar de onde ele veio: o que ela recebeu não muda.
+function held(): string {
+  const from = pick(["cs", "kept[0]", "kept[k & 1]"]);
+  const change = pick([`${from}.x = ${wrapped(`${from}.x + by`)};`, `${from} = kept[1];`, `cs = kept[0]; kept[k & 1].x = by;`]);
+  return `{ const change = (one: S, by: ${type}): ${type} => { ${change} return ${wrapped("one.x * 3 + one.p.u")}; }; ${place()} = change(${pick([from, from, "cs", "kept[0]"])}, ${value(0)}); }`;
+}
+
 // Dois elementos que às vezes são o mesmo, e um vetor que muda de lugar quando cresce: ler de novo não pode dar o antigo.
 function both(): string {
   const [list, length, part] = pick([["list", 6, ""], ["o", 6, ""], ["rl", 6, ""], ["box.list", 6, ""], ["f", 5, ""], ["rf", 5, ""], ["cf", 3, ""], ["ps", 3, ".u"], ["ss", 3, ".x"], ["s.a", 4, ""]] as const);
@@ -195,6 +213,8 @@ function step(depth: number, inLoop: boolean): string {
   if (chance(8)) return again();
   if (inLoop && chance(12)) return row();
   if (chance(12)) return both();
+  if (chance(5)) return failing();
+  if (chance(5)) return held();
   if (chance(14)) return guarded();
   if (chance(5)) return twicePresent();
   if (chance(12)) return edge();
@@ -302,12 +322,18 @@ function program(): string {
   const n = (value: number) => (real ? `${value}.5` : String(value));
   const add = (a: string, b: string) => wrapped(`${a} + ${b}`);
   const body = Array.from({ length: 2 + below(4) }, () => (chance(45) ? loop(1 + below(2)) : step(2, false))).join("\n");
-  return `struct P { u: ${type}; v: ${type}; }
+  return `class Fail extends Error {}
+struct P { u: ${type}; v: ${type}; }
 struct S { x: ${type}; p: P; y: ${type}; a: [${type}; 4]; }
 interface Box { n: ${type}; s: S; a: [${type}; 3]; list: ${type}[]; next: Box | null; }
 function other(box: Box, k: usize): Box | null { return k % 3 === 2 ? box.next : k === 6 ? null : box; }
 function twice(n: ${type}): ${type} { return ${add("n", "n")}; }
 function touch(ref n: ${type}, by: ${type}): void { n = ${wrapped("n * 3 + by")}; }
+function risky(ref n: ${type}, by: ${type}, k: usize): void throws Fail {
+  n = ${wrapped("n * 3 + by")};
+  if (k % 2 === 1) { throw new Fail(); }
+  n = ${add("n", n(1))};
+}
 function sum(s: S): ${type} { return ${add(add("s.x", "s.p.v"), "s.a[2]")}; }
 function far(ref s: S, k: usize): void { // chama a si mesma, então continua uma chamada
   s.x = ${add("s.x", n(1))};
@@ -339,11 +365,12 @@ function work(ref rn: ${type}, ref rs: S, ref rf: [${type}; 5], ref rl: ${type}[
   const drop = (): void => { cb = cb === null ? box : k > 4 ? null : cb; };
   let cs: S = makeS(${n(3)});
   let cf: [${type}; 3] = [m, ${n(2)}, n];
+  const kept: S[] = [makeS(n), makeS(m)];
   const bump = (by: ${type}): void => { c = ${add("c", "by")}; cs.x = ${add("cs.x", "c")}; cf[1] = ${add("cf[1]", n(1))}; };
   const peek = (): ${type} => ${add("c", "cs.p.u")};
 ${body}
   print(q.u); print(q.v); print(z.x); print(z.p.v); print(g[0]); print(g[2]);
-  print(turns); print(v); print(w); print(p.u); print(p.v); print(c); print(sum(cs)); print(s.y); print(s.p.u); print(s.a[k & 3]);
+  print(turns); print(v); print(w); print(p.u); print(p.v); print(c); print(sum(cs)); print(sum(kept[0])); print(sum(kept[1])); print(s.y); print(s.p.u); print(s.a[k & 3]);
   let all = ${add("sum(s)", "peek()")};
   for (const one of f) { all = ${wrapped("all * 3 + one")}; }
   for (const one of ps) { all = ${wrapped("all * 3 + one.u - one.v")}; }
@@ -383,7 +410,8 @@ export function main(): 0 | 9 uses io.out, os.args {
 function given(): string[] {
   const bits = type === "usize" ? 64 : Number(type.slice(1));
   const most = real ? 0n : (1n << BigInt(type.startsWith("i") ? bits - 1 : bits)) - 1n;
-  const number = () => (real ? pick(["0.5", "3.0", "7.25", "-2.0", "1.0"]) : chance(isShort ? 40 : 70) ? String(below(12)) : chance(isShort ? 20 : 50) ? String(100 + below(27)) : String(most - BigInt(below(4))));
+  const narrowMost = () => (1n << BigInt(pick([8, 16, 31, 32]))) - BigInt(below(3)); // o fim de um tipo menor
+  const number = () => (real ? pick(["0.5", "3.0", "7.25", "-2.0", "1.0"]) : chance(10) ? "0" : isShort && bits > 32 && chance(25) ? String(narrowMost()) : chance(isShort ? 40 : 70) ? String(below(12)) : chance(isShort ? 20 : 50) ? String(100 + below(27)) : String(most - BigInt(below(4))));
   const first = number();
   // às vezes um ao lado do outro
   const second = real || !isShort || chance(50) ? number() : String([BigInt(first) + BigInt(below(3))].map((one) => (one > most ? most : one))[0]);
@@ -395,7 +423,7 @@ const did: Record<string, number> = {}; // em quantos programas o otimizador fez
 let failures = 0;
 let refused = 0;
 const source = join(folder, "program.ty");
-for (let i = 0; i < Number(options.count) && failures < 5; i++) {
+for (let i = 0; i < COUNT && failures < 5; i++) {
   state = Math.imul(Number(options.seed) + i, 0x9e3779b1);
   isShort = chance(30);
   const text = isShort ? short() : program();
@@ -426,13 +454,14 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
     });
     const final = first!.status === 101 ? first!.stderr.match(/D\d{4}/)?.[0] ?? "?" : String(first!.status);
     finals[final] = (finals[final] ?? 0) + 1;
-    if (JSON.stringify(first) !== JSON.stringify(second)) {
+    // os dois podem estar errados do mesmo jeito: só vale terminar com 0 ou com um defeito
+    if (JSON.stringify(first) !== JSON.stringify(second) || !/^(0|D\d{4})$/.test(final)) {
       keep(list.join(" "), first, second);
       break;
     }
   }
 }
-if (refused * 5 > Number(options.count)) {
+if (refused * 5 > COUNT) {
   failures++;
   console.log("FALHOU: programas recusados demais para o sorteio valer");
 }

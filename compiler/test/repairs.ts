@@ -48,8 +48,13 @@ const published = rebuild(REFERENCE, old).before;
 // ------------------------------------------------------------------ programas
 
 const sources: string[] = [];
+const exhausting = new Set<string>(); // os que pedem de propósito mais memória do que há, e terminam com 105
 for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt"]) {
-  for (const text of readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== .*\n/m).slice(1)) sources.push(text.replace(/^--- [^]*/m, "").replace(/\xc2\xa7 ?/, ""));
+  for (const text of readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== .*\n/m).slice(1)) {
+    const source = text.replace(/^--- [^]*/m, "").replace(/\xc2\xa7 ?/, "");
+    sources.push(source);
+    if (/^--- 105$/m.test(text)) exhausting.add(source);
+  }
 }
 for (const name of readdirSync(join(root, "tests/programs"))) sources.push(readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1"));
 for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
@@ -355,8 +360,8 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   const got = await behaviour(after, worker);
   if (got === null) return fail(number, "check aceitou, e build não", before, after);
   if (got.exit === "SIGTERM") return void slow.push({ number, before, after, wanted, told: first.stderr });
-  // Um caso fixo pede de propósito mais memória do que há, e termina com 105: o consertado tem de terminar igual.
-  if (got.exit !== wanted.exit && (isFull(got) || isFull(wanted))) {
+  // Só o de um caso que termina com 105 de propósito pode terminar com 105, e igual. Nos outros, é o teto.
+  if ((isFull(got) || isFull(wanted)) && !(exhausting.has(base) && got.exit === 105 && wanted.exit === 105)) {
     counts["no teto de memória"]++;
     return fail(number, `bateu no teto de memória; o original saiu com ${wanted.exit}`, before, after);
   }
@@ -440,6 +445,7 @@ const plans = Array.from({ length: Number(options.count) }, () => {
   if (counts["no teto de memória"] !== 1) throw new Error("o slice sem fim não bateu no teto de memória");
   if (counts["outra conta"] !== 2 || counts["que a versão publicada não compila"] !== 0) throw new Error("o caso fixo não foi comparado com a versão publicada");
 }
+if (exhausting.size !== 1) throw new Error(`${exhausting.size} casos terminam com 105, e devia ser um`);
 let next = 0;
 await Promise.all([0, 1, 2, 3].map(async (worker) => {
   while (next < plans.length) {

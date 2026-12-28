@@ -1970,12 +1970,10 @@ function callFunction(ref m: Compiler, ref g: Graph, ref n: Node, into: Place | 
 export const NEVER: u64 = 0xffffffff; // the size of a function that is always called
 const SMALL: u64 = 12; // sizes that become part of others: any call,
 const SMALL_IN_LOOP: u64 = 30; // one that a loop repeats,
-const SMALL_IN_LOOPS: u64 = 60; // or one inside another,
 const SMALL_ALONE: u64 = 150; // the only call of it, in a loop,
 const SMALL_WITH_FUNCTION: u64 = 300; // and one that receives a function that is known
 const MOST_INSIDE: u64 = 60; // and of all that goes to the place of one call,
-const MOST_INSIDE_LOOP: u64 = 300; // in a loop,
-const MOST_INSIDE_LOOPS: u64 = 1000; // or in one inside another
+const MOST_INSIDE_LOOP: u64 = 300; // or in a loop
 const MOST_PARTS_INSIDE: u64 = 8; // how many can be inside each other
 const MOST_GROWTH: u64 = 12000; // instructions of a function, with all of its parts
 
@@ -2061,9 +2059,7 @@ function becomesPart(ref m: Compiler, ref g: Graph, ref f: Func, list: Node | nu
     return false;
   }
   if (g.leaving === null) {
-    const most: u64 = g.loop === 0 ? MOST_INSIDE
-      : g.depth[g.loop] > 1 ? MOST_INSIDE_LOOPS
-      : MOST_INSIDE_LOOP;
+    const most: u64 = g.loop === 0 ? MOST_INSIDE : MOST_INSIDE_LOOP;
     g.budget = most > size * 4 ? most : size * 4;
   }
   g.budget = g.budget > size ? g.budget - size : 0;
@@ -2072,7 +2068,7 @@ function becomesPart(ref m: Compiler, ref g: Graph, ref f: Func, list: Node | nu
 
 function isWorth(ref g: Graph, f: Func, size: u64, list: Node | null): boolean {
   if (
-    size <= (g.loop === 0 ? SMALL : g.depth[g.loop] > 1 ? SMALL_IN_LOOPS : SMALL_IN_LOOP)
+    size <= (g.loop === 0 ? SMALL : SMALL_IN_LOOP)
     || (f.callers === 1 && g.loop !== 0 && size <= SMALL_ALONE)
   ) {
     return true;

@@ -686,6 +686,15 @@ export function isSafe(g: Graph, i: u64): boolean {
   return op === I_CONVERT && isFloat(type);
 }
 
+// It can also run before a condition that it is after: a division cannot, unless it is by a number
+// that is known, because the condition may be what says that the other is not 0.
+export function isSafeBefore(g: Graph, i: u64): boolean {
+  const op: u64 = g.op[i];
+  const by: u64 = g.b[i];
+  const divides: boolean = (op === I_DIV || op === I_MOD) && !isFloat(g.type[i]);
+  return isSafe(g, i) && (!divides || g.op[by] === I_CONSTANT && g.value[by] !== 0);
+}
+
 // How many bits an integer of the type has.
 export function widthOf(type: u64): u64 {
   return type === 1 || type === 5 || type === TY_BOOLEAN ? 8

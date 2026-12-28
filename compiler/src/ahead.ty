@@ -31,7 +31,7 @@ import {
   copyInstruction,
   insertBefore,
   isInside,
-  isSafe,
+  isSafeBefore,
   makeInstruction,
   removeInstruction,
   widthOf,
@@ -232,7 +232,7 @@ function exact(ref g: Graph, ref s: Ahead, i: u64, depth: u64): u64 {
   }
   const third: u64 = isLoad ? 0 : g.c[i];
   const c: u64 = exact(ref g, ref s, third, depth - 1);
-  if (!isLoad && !isSafe(g, i) || c === 0 && third !== 0 || g.owner[i] !== 0) {
+  if (!isLoad && !isSafeBefore(g, i) || c === 0 && third !== 0 || g.owner[i] !== 0) {
     return 0;
   }
   const copy: u64 = copyInstruction(ref g, i);

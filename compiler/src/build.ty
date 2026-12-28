@@ -1093,16 +1093,15 @@ function wholeToPiece(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
   return piece;
 }
 
-// The address of a value that nothing changes while it is used: only a place in memory that may be
-// changed is copied.
-function wholeAddress(ref m: Compiler, ref g: Graph, ref n: Node, lends: boolean): u64 {
+// Where a value is that nothing changes while it is used: only a place in memory that may be changed
+// is copied.
+function wholePlace(ref m: Compiler, ref g: Graph, ref n: Node, lends: boolean): Place {
   const root = rootOf(n);
   if (isPlace(n) && (lends || (root.kind === E_NAME && !symbolOf(root)!.lent))) {
-    const place = locate(ref m, ref g, ref n);
-    return addressOfPlace(ref g, place);
+    return locate(ref m, ref g, ref n);
   }
   const piece: u64 = wholeToPiece(ref m, ref g, ref n);
-  return pieceValue(ref g, piece);
+  return placeOfPiece(ref g, piece);
 }
 
 function markNull(ref m: Compiler, ref g: Graph, type: u64, place: Place, value: u64): void {
@@ -1282,7 +1281,8 @@ export function expression(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
   const a = n.first;
   const b = n.second;
   if (isWhole(type)) {
-    return wholeAddress(ref m, ref g, ref n, false);
+    const place = wholePlace(ref m, ref g, ref n, false);
+    return addressOfPlace(ref g, place);
   }
   if (kind === E_INT && isFloat(type)) { // what #nothing() gives: nobody reads it
     return put(ref g, I_REAL, type, 0, 0, n.value);
@@ -1367,7 +1367,7 @@ function lengthOf(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
   }
   if (isWhole(n.type)) {
     if (!isPlain(n)) {
-      wholeAddress(ref m, ref g, ref n, true);
+      wholePlace(ref m, ref g, ref n, true);
     }
     return constant(ref g, typeRecord(m, n.type).count);
   }
@@ -1866,6 +1866,76 @@ interface Lent {
   symbol: Symbol;
 }
 
+// What a call gives to the parameters. Of what is lent or whole, values has the address, and parts,
+// the piece that it is, or 0.
+interface Passed {
+  values: u64[];
+  parts: u64[];
+  lent: Lent[];
+}
+
+function passAll(
+  ref m: Compiler,
+  ref g: Graph,
+  f: Func,
+  ref list: Node | null,
+  lends: boolean,
+): Passed {
+  const passed: Passed = { values: [], parts: [], lent: [] };
+  const held = g.held;
+  let parameter: Symbol | null = f.params;
+  for (let argument: Node | null = list; argument !== null; argument = argument.next) {
+    const value = argument.first!;
+    const type: u64 = parameter!.type;
+    if (isWhole(type)) {
+      let place: Place | null = null;
+      if (!parameter!.marked) {
+        place = wholePlace(ref m, ref g, ref value, lends);
+      } else if (value.kind === E_NAME && !isWhole(value.type)) {
+        const symbol = symbolOf(value)!;
+        const piece: u64 = newPiece(ref g, 1);
+        const now: u64 = expression(ref m, ref g, ref value);
+        place = placeOfPiece(ref g, piece);
+        storeTo(ref g, place, memoryType(value.type), now);
+        passed.lent.push({ piece, symbol });
+      } else {
+        place = locate(ref m, ref g, ref value);
+      }
+      const address: u64 = addressOfPlace(ref g, place);
+      passed.values.push(address);
+      passed.parts.push(place.part);
+    } else {
+      const one: u64 = expression(ref m, ref g, ref value);
+      passed.values.push(one);
+      passed.parts.push(0);
+      if ((type & TY_MODE) === TY_OWN && value.kind !== E_NAME) { // in case a later argument fails
+        const variable: u64 = newVariable(ref g);
+        setVariable(ref g, variable, one);
+        hold(ref g, variable, type, NONE);
+      }
+    }
+    parameter = parameter!.next;
+  }
+  g.held = held;
+  parameter = f.params;
+  for (let argument: Node | null = list; argument !== null; argument = argument.next) {
+    if ((parameter!.type & TY_MODE) === TY_OWN) {
+      consume(ref g, argument.first!);
+    }
+    parameter = parameter!.next;
+  }
+  return passed;
+}
+
+// After the call, also when it throws.
+function takeAllBack(ref g: Graph, passed: Passed): void {
+  for (const one of passed.lent) {
+    const back = placeOfPiece(ref g, one.piece);
+    const value: u64 = loadFrom(ref g, back, memoryType(one.symbol.type));
+    setVariable(ref g, one.symbol.variable, value);
+  }
+}
+
 // What the runtime has may change arrays: only those that get none do not.
 function onlyReads(f: Func): boolean {
   for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
@@ -1899,66 +1969,21 @@ function callFunction(ref m: Compiler, ref g: Graph, ref n: Node, into: Place | 
   }
   const target: u64 = into === null ? 0 : addressOfPlace(ref g, into);
   const lends: boolean = onlyLends(m, f, n.first);
-  const values: u64[] = [];
-  const lent: Lent[] = [];
-  const held = g.held;
-  let parameter: Symbol | null = f.params;
-  for (let argument: Node | null = n.first; argument !== null; argument = argument.next) {
-    const value = argument.first!;
-    const type: u64 = parameter!.type;
-    if (parameter!.marked && isWhole(type)) {
-      if (value.kind === E_NAME && !isWhole(value.type)) {
-        const symbol = symbolOf(value)!;
-        const piece: u64 = newPiece(ref g, 1);
-        const now: u64 = expression(ref m, ref g, ref value);
-        const place = placeOfPiece(ref g, piece);
-        storeTo(ref g, place, memoryType(value.type), now);
-        values.push(place.base);
-        lent.push({ piece, symbol });
-      } else {
-        const place = locate(ref m, ref g, ref value);
-        const address: u64 = addressOfPlace(ref g, place);
-        values.push(address);
-      }
-    } else if (isWhole(type)) {
-      const address: u64 = wholeAddress(ref m, ref g, ref value, lends);
-      values.push(address);
-    } else {
-      const one: u64 = expression(ref m, ref g, ref value);
-      values.push(one);
-      if ((type & TY_MODE) === TY_OWN && value.kind !== E_NAME) { // in case a later argument fails
-        const variable: u64 = newVariable(ref g);
-        setVariable(ref g, variable, one);
-        hold(ref g, variable, type, NONE);
-      }
-    }
-    parameter = parameter!.next;
-  }
-  g.held = held;
-  parameter = f.params;
-  for (let argument: Node | null = n.first; argument !== null; argument = argument.next) {
-    if ((parameter!.type & TY_MODE) === TY_OWN) {
-      consume(ref g, argument.first!);
-    }
-    parameter = parameter!.next;
-  }
+  const list = n.first;
+  const passed = passAll(ref m, ref g, f, ref list, lends);
   const place: u64 = u64(g.functions.length);
   g.functions.push(f);
   const result: u64 = isWhole(f.result) ? TY_VOID : valueType(f.result);
   const i: u64 = makeInstruction(ref g, I_CALL, result, target, 0, place);
   startList(ref g, i);
-  for (const value of values) {
+  for (const value of passed.values) {
     addToList(ref g, i, value);
   }
   g.at[i] = n.at;
   g.known[i] = isObject(f.result);
   appendInstruction(ref g, g.now, i);
   changeAll(ref g, i);
-  for (const one of lent) {
-    const back = placeOfPiece(ref g, one.piece);
-    const value: u64 = loadFrom(ref g, back, memoryType(one.symbol.type));
-    setVariable(ref g, one.symbol.variable, value);
-  }
+  takeAllBack(ref g, passed);
   if ((callOf(n) === null ? f.throwsMask : errorsOf(m, callOf(n)!)) !== 0) {
     afterCall(ref g, i, f.hostError);
   }
@@ -2120,58 +2145,11 @@ function callPart(
   object: u64,
   into: Place | null,
 ): u64 {
-  const lends: boolean = onlyLends(m, f, list);
-  const values: u64[] = [];
-  const parts: u64[] = [];
-  const lent: Lent[] = [];
-  const held = g.held;
-  let parameter: Symbol | null = f.params;
-  for (let argument: Node | null = list; argument !== null; argument = argument.next) {
-    const value = argument.first!;
-    const type: u64 = parameter!.type;
-    if (isWhole(type)) {
-      let place: Place | null = null;
-      const root = rootOf(value);
-      if (parameter!.marked && value.kind === E_NAME && !isWhole(value.type)) {
-        const symbol = symbolOf(value)!;
-        const piece: u64 = newPiece(ref g, 1);
-        const now: u64 = expression(ref m, ref g, ref value);
-        place = placeOfPiece(ref g, piece);
-        storeTo(ref g, place, memoryType(value.type), now);
-        lent.push({ piece, symbol });
-      } else if (
-        parameter!.marked
-        || (isPlace(value) && (lends || (root.kind === E_NAME && !symbolOf(root)!.lent)))
-      ) {
-        place = locate(ref m, ref g, ref value);
-      } else {
-        const piece: u64 = wholeToPiece(ref m, ref g, ref value);
-        place = placeOfPiece(ref g, piece);
-      }
-      const address: u64 = addressOfPlace(ref g, place);
-      values.push(address);
-      parts.push(place.part);
-    } else {
-      const one: u64 = expression(ref m, ref g, ref value);
-      values.push(one);
-      parts.push(0);
-      if ((type & TY_MODE) === TY_OWN && value.kind !== E_NAME) { // in case a later argument fails
-        const variable: u64 = newVariable(ref g);
-        setVariable(ref g, variable, one);
-        hold(ref g, variable, type, NONE);
-      }
-    }
-    parameter = parameter!.next;
-  }
-  g.held = held;
-  parameter = f.params;
-  for (let argument: Node | null = list; argument !== null; argument = argument.next) {
-    if ((parameter!.type & TY_MODE) === TY_OWN) {
-      consume(ref g, argument.first!);
-    }
-    parameter = parameter!.next;
-  }
+  // A function kept as a value can also change what it captured, so it gets copies.
+  const lends: boolean = object === 0 && onlyLends(m, f, list);
+  const passed = passAll(ref m, ref g, f, ref list, lends);
 
+  const held = g.held;
   const outside = m.func;
   const inside: u64 = g.inside;
   const previous = g.leaving;
@@ -2209,12 +2187,12 @@ function callPart(
   let k: usize = 0;
   for (let one: Symbol | null = f.params; one !== null; one = one.next) {
     one.far = isWhole(one.type);
-    one.part = parts[k];
+    one.part = passed.parts[k];
     if (one.far || !one.assigned && !one.lent && (one.type & TY_MODE) !== TY_OWN) {
-      one.variable = fixedVariable(ref g, values[k]);
+      one.variable = fixedVariable(ref g, passed.values[k]);
     } else {
       one.variable = newVariable(ref g);
-      setVariable(ref g, one.variable, values[k]);
+      setVariable(ref g, one.variable, passed.values[k]);
       if ((one.type & TY_MODE) === TY_OWN) {
         hold(ref g, one.variable, one.type, one.bit);
       }
@@ -2240,6 +2218,7 @@ function callPart(
   startSealed(ref g, thrown);
   if (g.now !== 0) {
     const error: u64 = read(ref g, leaving.error, TY_U64);
+    takeAllBack(ref g, passed);
     throwError(ref g, error);
   }
   startSealed(ref g, end);
@@ -2248,11 +2227,7 @@ function callPart(
   }
   const type: u64 = isWhole(f.result) || f.result === TY_VOID ? TY_VOID : valueType(f.result);
   const result: u64 = type === TY_VOID ? 0 : read(ref g, leaving.result, type);
-  for (const one of lent) {
-    const back = placeOfPiece(ref g, one.piece);
-    const value: u64 = loadFrom(ref g, back, memoryType(one.symbol.type));
-    setVariable(ref g, one.symbol.variable, value);
-  }
+  takeAllBack(ref g, passed);
   return result;
 }
 

@@ -69,6 +69,7 @@ import {
   insertBefore,
   isInside,
   isSafe,
+  isSafeBefore,
   makeInstruction,
   newPhi,
   readVariable,
@@ -677,6 +678,7 @@ function simplify(ref g: Graph, ref t: Table, i: u64): u64 {
       && y === 1
       && a < u64(t.less.length)
       && t.less[a]
+      && g.type[a] === type // and not one of another type that became this one
     ) {
       countCheck(ref g, i);
       g.scale[i] = INSIDE; // it is less than another one of its type
@@ -1393,13 +1395,6 @@ function canLeave(g: Graph, known: readonly boolean[], i: u64): boolean {
   if (op === I_CONSTANT) {
     return !fitsImmediate(g.value[i]);
   }
-  if (
-    (op === I_DIV || op === I_MOD)
-    && !isFloat(g.type[i])
-    && (!isKnown(g, g.b[i]) || g.value[g.b[i]] === 0)
-  ) {
-    return false; // before the condition that says that it is not 0
-  }
   return op !== I_PHI
     && op !== I_ERROR
     && op !== I_FRAME
@@ -1407,7 +1402,7 @@ function canLeave(g: Graph, known: readonly boolean[], i: u64): boolean {
     && op !== I_LOOK
     && op !== I_PARAMETER
     && op !== I_CODE
-    && isSafe(g, i);
+    && isSafeBefore(g, i);
 }
 
 function isOutside(g: Graph, i: u64, loop: u64): boolean {

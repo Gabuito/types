@@ -140,9 +140,11 @@ const spoil = (text: string, from: number, to: number): string => {
 // O corpo de cada função declarada no arquivo, sem as chaves.
 const bodies = (text: string): [number, number][] => {
   const list: [number, number][] = [];
-  let depth = 0, start = -1, isFunction = false;
+  let depth = 0, start = -1, isFunction = false, angles = 0;
   for (const { text: word, at } of pieces(text)) {
-    if (depth === 0 && word === "function") isFunction = true;
+    if (depth === 0 && word === "function") [isFunction, angles] = [true, 0];
+    if (depth === 0 && isFunction) angles += word === "<" ? 1 : word === ">" ? -1 : 0;
+    if (depth === 0 && isFunction && angles > 0) continue;
     if (word === "{" && depth++ === 0) start = at + 1;
     if (word === "}" && --depth === 0) {
       if (isFunction && !text.slice(0, start).endsWith("limit")) list.push([start, at]);
@@ -332,7 +334,17 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     // Também se a chave a mais, antes, esconde a declaração do nome.
     const wrong = found.errors.find((one) => one.endsWith("T0102"));
     const later = wrong ? text.split("\n").slice(place(wrong)[0]).join("\n") : "";
-    const uses = (name: string | undefined) => name !== undefined && new RegExp(`\\b${name}\\b`).test(instruction);
+    // Direto ou por uma variável, que a declaração quebrada também deixa sem tipo: `const b = a(); print(b.x);`.
+    const uses = (name: string | undefined) => {
+      if (name === undefined) return false;
+      const unknown = new Set([name]);
+      const has = (part: string) => [...part.matchAll(/\w+/g)].some(([word]) => unknown.has(word));
+      for (let size = 0; size !== unknown.size;) {
+        size = unknown.size;
+        for (const [, variable, value] of text.matchAll(/\b(?:const|let) (\w+)\b([^;{}]*)/g)) if (has(value!)) unknown.add(variable!);
+      }
+      return has(instruction);
+    };
     // Ou se o outro erro de sintaxe está na primeira linha da declaração de um nome que a instrução
     // usa: nada que dependa dela é acusado (seção 12). `{ function a` também parece declarar `a`.
     const broken = found.errors.filter((one) => one.endsWith("T0102")).some((one) => {
@@ -410,6 +422,8 @@ await Promise.all([0, 1, 2, 3].map(async (worker) => {
   }
 }));
 // No máximo um em cada mil sorteados, para a exceção não crescer sem ninguém ver.
+// O normal é cerca de um em cada vinte.
+if (totals["escondidos por outro erro"] > Math.ceil(totals.pares / 10) + 5) fail("limite", "", `${totals["escondidos por outro erro"]} erros escondidos pelo outro, em ${totals.pares} pares`);
 const over = totals["correções que passam de um limite"];
 if (over > Math.ceil(plans.length / 1000)) fail("limite", "", `${over} correções levam ao limite de tipos de erro`);
 

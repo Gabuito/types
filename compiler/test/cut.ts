@@ -1,6 +1,9 @@
 // Textos cortados: o começo de um programa, até qualquer byte, ou um programa sem um pedaço do meio.
 // É o que o compilador recebe enquanto alguém escreve. `check`, também com --json e --fix, precisa
 // terminar com 0, 1 ou 3, sem defeito, e dizer algum erro se recusar.
+// Antes deles, cada programa de mistakes-ts.txt, com o engano e certo, é cortado depois de cada palavra ou sinal,
+// e de novo com o último nome declarado no fim, porque há mensagens que procuram a declaração do nome. Nenhum desses
+// cortes é sorteado, e a resposta de cada um, se não é um programa inteiro, é um erro com código.
 // Uso: node compiler/test/cut.ts [--seed N] [--count N] [--compiler ARQUIVO]
 import { spawn } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -36,7 +39,20 @@ const place = (text: string) => {
   const at = below(text.length + 1);
   return below(2) ? at : at + (text.slice(at).match(/^\w*\s*\W?/)?.[0].length ?? 0);
 };
-const plans = Array.from({ length: Number(options.count) }, () => {
+const cuts = new Set<string>();
+for (const text of readFileSync(join(import.meta.dirname, "mistakes-ts.txt"), "latin1").split(/^=== .*\n/m).slice(1)) {
+  const marked = text.replace(/^--- [^]*/m, "").replace(/^\/\/\/\/ .*\n/gm, "").replace(/\xc2\xa7/g, "");
+  for (const side of ["$1", "$2"]) {
+    const whole = marked.replace(/\xe2\x80\xb9([^]*?)\xc2\xa6([^]*?)\xe2\x80\xba/g, side);
+    for (const token of whole.matchAll(/\w+|[^\w\s]/g)) {
+      const text = whole.slice(0, token.index + token[0].length);
+      cuts.add(text);
+      const name = text.match(/[^]*\b(?:const|let|function|type|interface) (\w+)/)?.[1];
+      if (name) cuts.add(`${text} ${name}`);
+    }
+  }
+}
+const random = Array.from({ length: Number(options.count) }, () => {
   let text = sources[below(sources.length)]!;
   if (text.length > 3000) { // só uma parte dos programas grandes, para que o corte caia em mais lugares
     const from = text.indexOf("\n", below(text.length - 2000)) + 1;
@@ -46,6 +62,7 @@ const plans = Array.from({ length: Number(options.count) }, () => {
   const [from, to] = [place(text), place(text)].sort((a, b) => a - b) as [number, number];
   return text.slice(0, from) + text.slice(Math.min(to, from + below(60)));
 });
+const plans = [...cuts, ...random];
 const start = (args: string[]) => new Promise<{ exit: number | string; text: string }>((done) => {
   const child = spawn(compiler, args, { timeout: 10_000, stdio: ["ignore", "pipe", "pipe"] });
   let text = "";
@@ -58,12 +75,14 @@ const known = new Set<string>();
 let next = 0;
 await Promise.all([0, 1, 2, 3].map(async (worker) => {
   while (next < plans.length) {
+    const isCut = next < cuts.size;
     const text = plans[next++]!;
     const file = join(folder, `cut-${worker}.ty`);
     writeFileSync(file, text, "latin1");
+    const isOpen = isCut && !/[;}]$/.test(text); // falta o resto de uma declaração
     for (const args of [["check", file, "--json"], ["check", file, "--fix"]]) {
       const got = await start(args);
-      const isRight = got.exit === 0 || ((got.exit === 1 || got.exit === 3) && /T\d{4}|not supported|limit|too /.test(got.text));
+      const isRight = (got.exit === 0 && !isOpen) || ((got.exit === 1 || got.exit === 3) && /T\d{4}|not supported|limit|too /.test(got.text));
       if (!isRight) {
         failures++;
         const what = `${got.exit} ${got.text.replaceAll(file, "cut.ty").replace(/cut\.ty:\d+:\d+/, "").trim().slice(0, 200)}`;
@@ -76,5 +95,5 @@ await Promise.all([0, 1, 2, 3].map(async (worker) => {
   }
 }));
 rmSync(folder, { recursive: true, force: true });
-console.log(`${plans.length} textos, ${failures} falhas: ${JSON.stringify(counts)}`);
+console.log(`${plans.length} textos, ${cuts.size} deles cortados em cada ponto, ${failures} falhas: ${JSON.stringify(counts)}`);
 process.exit(failures ? 1 : 0);

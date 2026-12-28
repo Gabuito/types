@@ -46,6 +46,7 @@ import {
   I_PARAMETER,
   I_PHI,
   I_PRESENT,
+  I_REAL,
   I_SHL,
   I_SHR,
   I_STORE,
@@ -63,11 +64,13 @@ import {
   DID_WAY,
   countCheck,
   currentOf,
+  fillPhi,
   fitsImmediate,
   insertBefore,
   isInside,
   isSafe,
   makeInstruction,
+  newPhi,
   readVariable,
   removeInstruction,
   simplifyPhi,
@@ -343,9 +346,12 @@ export function promotePieces(ref g: Graph): void {
           g.same[i] = g.c[i];
         } else {
           g.did[DID_PIECE] += 1;
-          g.same[i] = at < here.length
-            ? here[at + 1]
-            : valueBefore(ref g, block, variable, g.type[i]);
+          if (at === here.length) {
+            const before: u64 = valueBefore(ref g, block, variable, g.type[i]);
+            here.push(variable);
+            here.push(before);
+          }
+          g.same[i] = here[at + 1];
         }
         g.replaced = true;
         removeInstruction(ref g, i);
@@ -403,15 +409,21 @@ function valueBefore(ref g: Graph, block: u64, variable: u64, type: u64): u64 {
   if (g.comes[block].length === 1) {
     return readVariable(ref g, g.comes[block][0], variable, type);
   }
-  // as if the block gave it no value
   const after: u64 = variableIn(g, block, variable);
   if (after === 0) {
     return readVariable(ref g, block, variable, type);
   }
-  writeVariable(ref g, block, variable, 0);
-  const before: u64 = readVariable(ref g, block, variable, type);
-  writeVariable(ref g, block, variable, after);
-  return before;
+  if (g.comes[block].length === 0) { // nothing gives it a value, so nothing uses it
+    const nothing: u64 = isFloat(type)
+      ? makeInstruction(ref g, I_REAL, type, 0, 0, 0)
+      : makeInstruction(ref g, I_CONSTANT, type, 0, 0, 0);
+    insertBefore(ref g, g.first[block], nothing);
+    return nothing;
+  }
+  // The block gives it another value, which is the one that comes back if the block is in a loop.
+  const phi: u64 = newPhi(ref g, block, type);
+  fillPhi(ref g, block, variable, phi);
+  return currentOf(ref g, phi);
 }
 
 // ---------------------------------------------------------------- what a value can be

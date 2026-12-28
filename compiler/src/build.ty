@@ -1223,7 +1223,13 @@ function valueType(type: u64): u64 {
 function heldField(ref g: Graph, n: Node): u64 {
   const base = n.first!;
   const symbol = symbolOf(base);
-  if (base.kind !== E_NAME || symbol === null || symbol.variable === 0 || g.closures.length === 0) {
+  if (
+    base.kind !== E_NAME
+    || symbol === null
+    || symbol.variable === 0
+    || isWhole(symbol.type) // that number is of a piece of the frame
+    || g.closures.length === 0
+  ) {
     return 0;
   }
   const closure = closureOf(ref g, read(ref g, symbol.variable, TY_U64));

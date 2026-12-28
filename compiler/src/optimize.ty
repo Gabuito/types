@@ -65,6 +65,9 @@ function countWrong(g: Graph): u64 {
 }
 
 function isLike(g: Graph, value: u64, type: u64): boolean {
+  if (value !== 0 && g.type[value] === TY_VOID) { // memory, or nothing
+    return false;
+  }
   return isFloat(type) ? g.type[value] === type : !isFloat(g.type[value]);
 }
 

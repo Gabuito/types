@@ -412,6 +412,18 @@ for (const [name, whole] of examples) {
   const whole = one.replace('"f";', '"f""f"');
   await test(-1, 0, { base, whole, alone: [whole], names: [] });
 }
+{ // da semente 15039138: as chaves do limite de um tipo não são o corpo da função
+  const text = "function pick<T extends { id: u32; }>(a: T): u32 {\n  return a.id;\n}\n";
+  const list = bodies(text);
+  if (list.length !== 1 || text.slice(...list[0]!) !== "\n  return a.id;\n") throw new Error("o corpo de uma função genérica começou no limite");
+}
+{ // da semente 31: sem saber o que `alloc` é, nada diz o que `a` tem
+  const base = "function pick(alloc: u32): u32 { return alloc; }\nexport function main(): 0 | 1 uses io.out {\n  try {\n    const a = try alloc<u8>(2);\n    print(a.length);\n  } catch (e) { switch (e.kind) { case \"OutOfMemory\": return 1; } }\n  return 0;\n}\n";
+  const one = base.replace("return alloc;", "function alloc;");
+  const two = base.replace("a.length", "a.print");
+  await test(-2, 0, { base, whole: one.replace("a.length", "a.print"), alone: [one, two], names: ["pick", "main"] });
+  if (totals["escondidos por outro erro"] !== 2) throw new Error("a conferência do caso fixo errou");
+}
 totals["sem par por um ' solto"] = unpaired;
 if (unpaired > Math.ceil(plans.length / 100)) fail("limite", "", `${unpaired} pares com um \`'\` que leva uma crase`);
 let next = 0;

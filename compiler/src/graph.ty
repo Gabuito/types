@@ -868,7 +868,7 @@ function writtenIn(g: Graph, block: u64, variable: u64): u64 {
   return g.cellKeys[cell] === 0 ? 0 : g.cellValues[cell];
 }
 
-function newPhi(ref g: Graph, block: u64, type: u64): u64 {
+export function newPhi(ref g: Graph, block: u64, type: u64): u64 {
   const phi: u64 = makeInstruction(ref g, I_PHI, type, 0, 0, 0);
   const first: u64 = g.first[block];
   if (first === 0) {
@@ -917,7 +917,7 @@ export function readVariable(ref g: Graph, block: u64, variable: u64, type: u64)
   return currentOf(ref g, value);
 }
 
-function fillPhi(ref g: Graph, block: u64, variable: u64, phi: u64): void {
+export function fillPhi(ref g: Graph, block: u64, variable: u64, phi: u64): void {
   const values: u64[] = [];
   const type: u64 = g.type[phi];
   for (let i: usize = 0; i < g.comes[block].length; i++) {

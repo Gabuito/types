@@ -162,7 +162,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "sem par por um ' solto": 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "sem par por um ' solto": 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0, "depois dos 100 mostrados": 0 };
 const differences = new Map<string, number>();
 function fail(title: string, text: string, message: string) {
   failures++;
@@ -219,7 +219,14 @@ async function mends(file: string, title: string, whole: string): Promise<void> 
     if (flow.test(report.code) || report.code === "T0509") {
       const before = new Map<string, number>();
       for (const one of reports) before.set(one.code, (before.get(one.code) ?? 0) + 1);
+      // A lista mostra os 100 primeiros, em ordem: sem um deles, entra no fim um que já estava lá e não aparecia.
+      const last = offset(text, reports.at(-1)!.at);
+      const end = reports.length < 100 ? Infinity : offset(text, fix.at) <= last ? last + Buffer.byteLength(fix.insert) - fix.remove : last;
       for (const one of after) {
+        if (offset(fixed, one.at) > end) {
+          totals["depois dos 100 mostrados"]++;
+          continue;
+        }
         const left = (before.get(one.code) ?? 0) - 1;
         before.set(one.code, left);
         if (left < 0 && !flow.test(one.code) && !(report.code === "T0501" && one.code === "T0420" && leavesOpen(fixed, moved, offset(fixed, one.at)))) return fail(title, whole, `a correção traz ${one.code} ${one.at} ${one.message}: ${what}`);

@@ -1,0 +1,2939 @@
+import { errorsOf } from "./check.ty";
+import {
+  elementOf,
+  heldBy,
+  isBoxed,
+  isFixed,
+  isFloat,
+  isLinear,
+  isManaged,
+  isNullable,
+  isTraced,
+  isWhole,
+  nullBits,
+  typeRecord,
+  withoutNull,
+} from "./compound.ty";
+import { rootOf } from "./copies.ty";
+import {
+  ARRAY_CAPACITY,
+  ARRAY_STORAGE,
+  COMPARE_TEXT,
+  E_AND,
+  E_APPLY,
+  E_ARRAY,
+  E_ASSERT,
+  E_ATMOST,
+  E_BINARY,
+  E_BOOLEAN,
+  E_CALL,
+  E_CHAIN,
+  E_CHECKED,
+  E_CHOOSE,
+  E_COALESCE,
+  E_CODE,
+  E_CONCAT,
+  E_FIELD,
+  E_FLOAT,
+  E_INDEX,
+  E_GROW,
+  E_INT,
+  E_LAMBDA,
+  E_LENGTH,
+  E_LET,
+  E_MATH,
+  E_NAME,
+  E_NARROW,
+  E_OBJECT,
+  E_OR,
+  E_POP,
+  E_PUSH,
+  E_SPELL,
+  E_STRING,
+  E_TABLE,
+  E_TRY,
+  E_UNARY,
+  E_WIDEN,
+  E_WRITE,
+  LAST_ERROR,
+  L_IMPORTED,
+  L_INSIDE,
+  L_OWNED,
+  L_RUN,
+  L_THROWN,
+  NONE,
+  OBJ_DATA,
+  OBJ_LENGTH,
+  OP_DIV,
+  OP_EQ,
+  OP_INV,
+  OP_LT,
+  OP_NE,
+  OP_NOT,
+  S_ASSIGN,
+  S_BLOCK,
+  S_BREAK,
+  S_CONTINUE,
+  S_DECLARE,
+  S_EACH,
+  S_EXPRESSION,
+  S_GROUP,
+  S_IF,
+  S_LOOP,
+  S_RETURN,
+  S_SWITCH,
+  S_THROW,
+  S_TRY,
+  TR_INTERFACE,
+  TY_BOOLEAN,
+  TY_ELEMENT,
+  TY_F32,
+  TY_F64,
+  TY_I64,
+  TY_MODE,
+  TY_OWN,
+  TY_STRING,
+  TY_U32,
+  TY_U64,
+  TY_U8,
+  TY_VOID,
+  W_ABS,
+  W_ALLOC,
+  W_BITS_OF,
+  W_FREE,
+  W_MAIN,
+  W_READ_INPUT,
+  W_READ_INPUT_PART,
+  W_SQRT,
+  W_STRING,
+  W_WRAP,
+} from "./defs.ty";
+import { hasObject, isReceived } from "./errors.ty";
+import { addLine, sizeShift } from "./generate.ty";
+import {
+  CHECKED,
+  CODE_FREE,
+  CODE_INTO,
+  CODE_SMALL,
+  CODE_THROWS,
+  Catching,
+  Closure,
+  Exit,
+  FIRST_IN_STACK,
+  Graph,
+  Held,
+  DID_EXPAND,
+  DID_PUSH,
+  INSIDE,
+  I_ABSOLUTE,
+  I_ADD,
+  I_ADDRESS,
+  I_BITS,
+  I_BOUNDS,
+  I_BRANCH,
+  I_CALL,
+  I_CAUGHT,
+  I_CHECK,
+  I_CHOOSE,
+  I_CODE,
+  I_COMPARE,
+  I_CONSTANT,
+  I_CONVERT,
+  I_COPY,
+  I_ERROR,
+  I_FITS,
+  I_FRAME,
+  I_INVERT,
+  I_GUARD,
+  I_JUMP,
+  I_LEAVE,
+  I_LOAD,
+  I_LOOK,
+  I_MOST,
+  I_MUL,
+  I_NEGATE,
+  I_PARAMETER,
+  I_PRESENT,
+  I_REAL,
+  I_RELEASE,
+  I_RETURN,
+  I_ROOT,
+  I_SHL,
+  I_STOP,
+  I_STORE,
+  I_TAG,
+  I_TEXT,
+  I_THROW,
+  I_WRAP,
+  I_XOR,
+  LAST_PARAMETER,
+  Leaving,
+  MEMORIES,
+  M_DATA,
+  M_FIELD,
+  M_FIXED,
+  M_FRAME,
+  M_HEAD,
+  M_LENT,
+  M_STRUCTS,
+  SELF_PARAMETER,
+  TARGET_PARAMETER,
+  WRAPS,
+  addToList,
+  appendInstruction,
+  makeInstruction,
+  newBlock,
+  newLoop,
+  readVariable,
+  removeInstruction,
+  sealBlock,
+  startList,
+  widthOf,
+  writeVariable,
+} from "./graph.ty";
+import { isHarmless, isPlain } from "./plain.ty";
+import { tagOfError } from "./same.ty";
+import {
+  Call,
+  Compiler,
+  Field,
+  Func,
+  Node,
+  Symbol,
+  blankNode,
+  blankSymbol,
+  callOf,
+  calleeOf,
+  fieldOf,
+  placesOf,
+  symbolOf,
+  walkOf,
+} from "./shapes.ty";
+import { nullPlace, sizeOf, wordsOf } from "./struct.ty";
+import { onlyLends } from "./whole.ty";
+
+// ================================================================ from the tree to the graph
+// Everything happens in the order that the generator without optimizer gives to it: see
+// generate.ty, managed.ty and whole.ty. What few programs use many times is left to that
+// generator, in an I_CODE, whose operands are already values.
+
+const NOTHING: u64 = 0; // where a value is not needed
+
+const MOST_PARTS: u64 = 8; // a struct with more numbers is copied as bytes
+
+// ---------------------------------------------------------------- pieces
+
+function put(ref g: Graph, op: u64, type: u64, a: u64, b: u64, value: u64): u64 {
+  const i: u64 = makeInstruction(ref g, op, type, a, b, value);
+  appendInstruction(ref g, g.now, i);
+  return i;
+}
+
+function constant(ref g: Graph, value: u64): u64 {
+  return put(ref g, I_CONSTANT, TY_U64, 0, 0, value);
+}
+
+function check(ref g: Graph, op: u64, a: u64, b: u64, value: u64, at: u64): u64 {
+  const i: u64 = put(ref g, op, TY_VOID, a, b, value);
+  g.at[i] = at;
+  return i;
+}
+
+function compared(ref g: Graph, operator: u64, type: u64, a: u64, b: u64): u64 {
+  const i: u64 = put(ref g, I_COMPARE, TY_BOOLEAN, a, b, operator);
+  g.scale[i] = isFloat(type) ? type : type < TY_U8 ? TY_I64 : TY_U64;
+  return i;
+}
+
+function comeFrom(ref g: Graph, from: u64, to: u64): void {
+  g.comes[to].push(from);
+}
+
+function goTo(ref g: Graph, block: u64): void {
+  const from: u64 = g.now;
+  if (from !== 0) {
+    put(ref g, I_JUMP, TY_VOID, 0, 0, 0);
+    g.yes[from] = block;
+    comeFrom(ref g, from, block);
+  }
+  g.now = 0;
+}
+
+function branch(ref g: Graph, condition: u64, yes: u64, no: u64): void {
+  const from: u64 = g.now;
+  if (from !== 0) {
+    put(ref g, I_BRANCH, TY_VOID, condition, 0, 0);
+    g.yes[from] = yes;
+    g.no[from] = no;
+    comeFrom(ref g, from, yes);
+    comeFrom(ref g, from, no);
+  }
+  g.now = 0;
+}
+
+function finish(ref g: Graph, op: u64, a: u64): void {
+  if (g.now !== 0) {
+    put(ref g, op, TY_VOID, a, 0, 0);
+  }
+  g.now = 0;
+}
+
+// The code goes on in the block, if something goes to it.
+function start(ref g: Graph, block: u64): void {
+  if (g.comes[block].length === 0 && g.order.length > 0) {
+    g.now = 0;
+    return;
+  }
+  g.order.push(block);
+  g.now = block;
+}
+
+function startSealed(ref g: Graph, block: u64): void {
+  sealBlock(ref g, block);
+  if (g.comes[block].length === 1) {
+    const from: u64 = g.comes[block][0];
+    const last: u64 = g.last[from];
+    if (
+      g.op[last] === I_JUMP && g.loopOf[from] === g.loopOf[block] && g.cold[from] === g.cold[block]
+    ) {
+      // only that one comes here, so the code goes on in it
+      removeInstruction(ref g, last);
+      g.yes[from] = 0;
+      g.comes[block].pop();
+      g.now = from;
+      return;
+    }
+  }
+  start(ref g, block);
+}
+
+function nextBlock(ref g: Graph): u64 {
+  return newBlock(ref g, g.loop);
+}
+
+function newVariable(ref g: Graph): u64 {
+  const variable: u64 = g.variableCount;
+  g.variableCount = variable + 1;
+  return variable;
+}
+
+function setVariable(ref g: Graph, variable: u64, value: u64): void {
+  writeVariable(ref g, g.now, variable, value);
+}
+
+function read(ref g: Graph, variable: u64, type: u64): u64 {
+  if (variable < u64(g.fixed.length) && g.fixed[variable] !== 0) {
+    return g.fixed[variable];
+  }
+  return readVariable(ref g, g.now, variable, type);
+}
+
+// A variable that always has this value.
+function fixedVariable(ref g: Graph, value: u64): u64 {
+  const variable: u64 = newVariable(ref g);
+  while (u64(g.fixed.length) <= variable) {
+    g.fixed.push(0);
+  }
+  g.fixed[variable] = value;
+  return variable;
+}
+
+function newPiece(ref g: Graph, words: u64): u64 {
+  g.words.push(words);
+  g.slots.push(0);
+  g.pieces += 1;
+  return g.pieces - 1;
+}
+
+function give(ref g: Graph): u64 {
+  g.failed = true;
+  return constant(ref g, 0);
+}
+
+// ---------------------------------------------------------------- memory
+
+function changeAll(ref g: Graph, i: u64): void {
+  g.changed[g.now] = i;
+}
+
+function change(ref g: Graph, part: u64, i: u64): void {
+  if (part === M_LENT) { // it can be any other, but not in the frame of this function
+    g.changedMost[g.now] = i;
+  } else if (part !== M_FIXED) {
+    setVariable(ref g, part, i);
+    if (part !== M_FRAME) {
+      setVariable(ref g, M_LENT, i);
+    }
+  }
+}
+
+function memoryNow(ref g: Graph, part: u64): u64 {
+  return part === M_FIXED ? 0 : read(ref g, part, TY_VOID);
+}
+
+// Which part has the elements of a type.
+function kindOf(type: u64): u64 {
+  return isWhole(type) ? M_STRUCTS
+    : type < TY_STRING ? type
+    : isNullable(type) && type < TY_OWN ? 15
+    : 0;
+}
+
+// The type of a load or store of an element, or of what is inside a struct.
+function memoryType(type: u64): u64 {
+  return isFloat(type) ? type : sizeShift(type) === 3 ? TY_U64 : type & TY_ELEMENT;
+}
+
+// A place in memory that is ready.
+interface Place {
+  base: u64;
+  index: u64;
+  scale: u64;
+  offset: u64;
+  part: u64;
+  owner: u64;
+  steady: boolean; // it is there whenever the base is
+}
+
+function placeAt(base: u64, offset: u64, part: u64): Place {
+  return { base, index: 0, scale: 0, offset, part, owner: 0, steady: false };
+}
+
+// The place that an address is of, by its parts, if it was made here.
+function addressed(g: Graph, address: u64, part: u64): Place {
+  if (g.op[address] !== I_ADDRESS) {
+    const place = placeAt(address, 0, part);
+    place.steady = true;
+    return place;
+  }
+  return {
+    base: g.a[address],
+    index: g.b[address],
+    scale: g.scale[address],
+    offset: g.value[address],
+    part,
+    owner: g.owner[address],
+    steady: false,
+  };
+}
+
+function insidePlace(place: Place, offset: u64): Place {
+  return {
+    base: place.base,
+    index: place.index,
+    scale: place.scale,
+    offset: place.offset + offset,
+    part: place.part,
+    owner: place.owner,
+    steady: place.steady,
+  };
+}
+
+function loadFrom(ref g: Graph, place: Place, type: u64): u64 {
+  const memory: u64 = memoryNow(ref g, place.part);
+  const i: u64 = put(ref g, I_LOAD, type, place.base, place.index, place.offset);
+  g.scale[i] = place.scale;
+  g.c[i] = memory;
+  g.owner[i] = place.owner;
+  g.steady[i] = place.steady;
+  return i;
+}
+
+// The same for what an array or text starts with.
+function loadHead(ref g: Graph, base: u64, offset: u64, part: u64): u64 {
+  const place = placeAt(base, offset, part);
+  place.steady = true;
+  const i: u64 = loadFrom(ref g, place, TY_U64);
+  g.isCount[i] = offset === OBJ_LENGTH;
+  return i;
+}
+
+function storeTo(ref g: Graph, place: Place, type: u64, value: u64): void {
+  const memory: u64 = memoryNow(ref g, place.part);
+  const i: u64 = put(ref g, I_STORE, type, place.base, place.index, place.offset);
+  g.scale[i] = place.scale;
+  g.c[i] = memory;
+  g.d[i] = value;
+  g.owner[i] = place.owner;
+  change(ref g, place.part, i);
+}
+
+function addressOfPlace(ref g: Graph, place: Place): u64 {
+  if (place.index === 0 && place.offset === 0) {
+    return place.base;
+  }
+  const i: u64 = put(ref g, I_ADDRESS, TY_U64, place.base, place.index, place.offset);
+  g.scale[i] = place.scale;
+  g.owner[i] = place.owner;
+  return i;
+}
+
+function pieceValue(ref g: Graph, piece: u64): u64 {
+  return put(ref g, I_FRAME, TY_U64, 0, 0, piece);
+}
+
+function placeOfPiece(ref g: Graph, piece: u64): Place {
+  return placeAt(pieceValue(ref g, piece), 0, M_FRAME);
+}
+
+// Goes to the element of a place that is an array of them.
+function atIndex(ref g: Graph, place: Place, index: u64, size: u64): Place {
+  let from = place;
+  if (g.op[index] === I_CONSTANT && g.value[index] < 0x40000000 / size) {
+    const there = insidePlace(from, g.value[index] * size);
+    there.steady = there.steady && there.part === M_FRAME;
+    return there;
+  }
+  if (from.index !== 0) {
+    const base: u64 = put(ref g, I_ADDRESS, TY_U64, from.base, from.index, 0);
+    g.scale[base] = from.scale;
+    g.owner[base] = from.owner !== 0 ? from.owner : from.base;
+    from = {
+      base,
+      index: 0,
+      scale: 0,
+      offset: from.offset,
+      part: from.part,
+      owner: g.owner[base],
+      steady: false,
+    };
+  }
+  let odd: u64 = size;
+  let shift: u64 = 0;
+  while (odd % 2 === 0 && shift < 3) {
+    odd /= 2;
+    shift++;
+  }
+  let by: u64 = index;
+  if (odd !== 1) {
+    let power: u64 = 0;
+    while (odd % 2 === 0) {
+      odd /= 2;
+      power++;
+    }
+    if (odd !== 1) {
+      const times: u64 = constant(ref g, odd << power);
+      by = put(ref g, I_MUL, TY_U64, index, times, 0);
+    } else {
+      const bits: u64 = constant(ref g, power);
+      by = put(ref g, I_SHL, TY_U64, index, bits, 0);
+    }
+    g.scale[by] = INSIDE;
+  }
+  return {
+    base: from.base,
+    index: by,
+    scale: shift,
+    offset: from.offset,
+    part: from.part,
+    owner: from.owner,
+    steady: false,
+  };
+}
+
+// ---------------------------------------------------------------- own variables
+
+function hold(ref g: Graph, variable: u64, type: u64, bit: u64): void {
+  const held: Held = { previous: g.held, variable, type, bit };
+  g.held = held;
+}
+
+function releaseOne(ref g: Graph, variable: u64, type: u64): void {
+  const value: u64 = read(ref g, variable, TY_U64);
+  if (g.op[value] !== I_CONSTANT) { // else it was given to someone
+    const i: u64 = put(ref g, I_RELEASE, TY_VOID, value, 0, 0);
+    g.scale[i] = type;
+  }
+}
+
+function releaseUntil(ref g: Graph, until: Held | null): void {
+  let held: Held | null = g.held;
+  while (held !== until && held !== null) {
+    releaseOne(ref g, held.variable, held.type);
+    held = held.previous;
+  }
+}
+
+function leaveScope(ref g: Graph, held: Held | null): void {
+  releaseUntil(ref g, held);
+  g.held = held;
+}
+
+function releaseMask(ref g: Graph, mask: u64): void {
+  if (mask === 0) {
+    return;
+  }
+  for (let held: Held | null = g.held; held !== null; held = held.previous) {
+    if (held.bit !== NONE && (mask >> held.bit & 1) !== 0) {
+      releaseOne(ref g, held.variable, held.type);
+      const none: u64 = constant(ref g, 0);
+      setVariable(ref g, held.variable, none);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- errors
+
+function throwError(ref g: Graph, error: u64): void {
+  const catching = g.catching;
+  releaseUntil(ref g, catching === null ? null : catching.held);
+  const leaving = g.leaving;
+  if (catching === null && leaving !== null) {
+    setVariable(ref g, leaving.error, error);
+    goTo(ref g, leaving.thrown);
+  } else if (catching === null) {
+    finish(ref g, I_THROW, error);
+  } else {
+    setVariable(ref g, catching.variable, error);
+    goTo(ref g, catching.block);
+  }
+}
+
+// After a call that can throw, this error or the one that it says.
+function afterCall(ref g: Graph, call: u64, error: u64): void {
+  if (g.now === 0) {
+    return;
+  }
+  const from: u64 = g.now;
+  put(ref g, I_CHECK, TY_VOID, call, 0, 0);
+  const next: u64 = nextBlock(ref g);
+  g.yes[from] = next;
+  comeFrom(ref g, from, next);
+  if (g.catching !== null || g.held !== null || g.leaving !== null || error !== 0) {
+    const arrives: u64 = nextBlock(ref g);
+    g.cold[arrives] = true;
+    g.no[from] = arrives;
+    comeFrom(ref g, from, arrives);
+    startSealed(ref g, arrives);
+    const received: u64 = put(ref g, I_ERROR, TY_U64, 0, 0, 0);
+    if (error !== 0) {
+      const known: u64 = constant(ref g, error);
+      throwError(ref g, known);
+    } else {
+      throwError(ref g, received);
+    }
+  }
+  startSealed(ref g, next);
+}
+
+// ---------------------------------------------------------------- what the other generator makes
+
+function copyNode(ref n: Node): Node {
+  return {
+    kind: n.kind,
+    type: n.type,
+    at: n.at,
+    first: n.first,
+    second: n.second,
+    mark: n.mark,
+    third: n.third,
+    note: n.note,
+    body: n.body,
+    extra: n.extra,
+    target: n.target,
+    next: n.next,
+    value: n.value,
+    op: n.op,
+    detail: n.detail,
+    flag: n.flag,
+    mask: n.mask,
+  };
+}
+
+// A node that stands for a value: a literal, or the name of a symbol that only this node has, which
+// goes to the list of symbols with its value.
+function standIn(
+  ref g: Graph,
+  value: u64,
+  type: u64,
+  ref values: u64[],
+  ref symbols: Symbol[],
+): Node {
+  const n = blankNode();
+  n.type = type;
+  if (g.op[value] === I_CONSTANT && !isManaged(type)) {
+    n.kind = E_INT;
+    n.value = g.value[value];
+    return n;
+  }
+  const symbol = blankSymbol();
+  symbol.type = type;
+  symbol.reg = NONE;
+  n.kind = E_NAME;
+  n.target = symbol;
+  symbols.push(symbol);
+  values.push(value);
+  return n;
+}
+
+function putCode(
+  ref g: Graph,
+  ref n: Node,
+  type: u64,
+  flags: u64,
+  into: u64,
+  ref values: u64[],
+  ref symbols: Symbol[],
+): u64 {
+  const place: u64 = u64(g.nodes.length);
+  g.nodes.push(n);
+  const first: u64 = u64(g.symbols.length);
+  for (const symbol of symbols) {
+    g.symbols.push(symbol);
+  }
+  const i: u64 = makeInstruction(ref g, I_CODE, type, into, first, place);
+  startList(ref g, i);
+  for (const value of values) {
+    addToList(ref g, i, value);
+  }
+  g.scale[i] = flags;
+  g.at[i] = n.at;
+  g.known[i] = type !== TY_VOID && isObject(type);
+  appendInstruction(ref g, g.now, i);
+  return i;
+}
+
+// The variables that the node names, and what is after it if it is in a list.
+function findNames(
+  ref g: Graph,
+  ref n: Node,
+  list: boolean,
+  ref values: u64[],
+  ref symbols: Symbol[],
+): void {
+  if (n.kind === E_NAME) {
+    const symbol = symbolOf(n);
+    if (symbol !== null && symbol.variable !== 0 && !symbols.includes(symbol)) {
+      if (isWhole(symbol.type) && !symbol.far) {
+        const piece: u64 = pieceValue(ref g, symbol.variable);
+        values.push(piece);
+      } else {
+        const value: u64 = read(ref g, symbol.variable, symbol.type);
+        values.push(value);
+      }
+      if ((symbol.type & TY_MODE) === TY_OWN || symbol.lent) { // it may be changed
+        g.failed = true;
+      }
+      symbols.push(symbol);
+    }
+  }
+  const first = n.first;
+  if (first !== null) {
+    findNames(ref g, ref first, true, ref values, ref symbols);
+  }
+  const second = n.second;
+  if (second !== null) {
+    findNames(ref g, ref second, true, ref values, ref symbols);
+  }
+  const third = n.third;
+  if (third !== null) {
+    findNames(ref g, ref third, true, ref values, ref symbols);
+  }
+  const body = n.body;
+  if (body !== null) {
+    findNames(ref g, ref body, true, ref values, ref symbols);
+  }
+  const next = n.next;
+  if (list && next !== null) {
+    findNames(ref g, ref next, true, ref values, ref symbols);
+  }
+}
+
+// Leaves the whole expression to the other generator.
+function codeOf(ref g: Graph, ref n: Node, flags: u64, into: u64): u64 {
+  const values: u64[] = [];
+  const symbols: Symbol[] = [];
+  findNames(ref g, ref n, false, ref values, ref symbols);
+  const type: u64 = (flags & CODE_INTO) !== 0 ? TY_VOID : n.type;
+  const i: u64 = putCode(ref g, ref n, type, flags | CODE_THROWS, into, ref values, ref symbols);
+  changeAll(ref g, i);
+  afterCall(ref g, i, 0);
+  return i;
+}
+
+// The same for one whose operands are first made into values: first, second and third, or all of the
+// list in first.
+function codeWith(ref m: Compiler, ref g: Graph, ref n: Node, flags: u64): u64 {
+  const values: u64[] = [];
+  const symbols: Symbol[] = [];
+  const copied = copyNode(ref n);
+  const kind: u64 = n.kind;
+  const isList: boolean =
+    kind === E_CALL
+    || kind === E_CONCAT
+    || kind === E_OBJECT
+    || kind === E_ARRAY
+    || kind === E_WRITE;
+  if (isList) {
+    const list = n.first;
+    copied.first = listWith(ref m, ref g, ref list, ref values, ref symbols);
+  } else {
+    const first = n.first;
+    copied.first = operandWith(ref m, ref g, ref first, ref values, ref symbols);
+    const second = n.second;
+    if (kind === E_APPLY) {
+      copied.second = listWith(ref m, ref g, ref second, ref values, ref symbols);
+    } else {
+      copied.second = operandWith(ref m, ref g, ref second, ref values, ref symbols);
+    }
+  }
+  return putCode(ref g, ref copied, n.type, flags, 0, ref values, ref symbols);
+}
+
+function operandWith(
+  ref m: Compiler,
+  ref g: Graph,
+  ref n: Node | null,
+  ref values: u64[],
+  ref symbols: Symbol[],
+): Node | null {
+  if (n === null || n.kind === E_STRING) {
+    return n;
+  }
+  const inner = n;
+  if (isWhole(inner.type)) {
+    const piece: u64 = wholeToPiece(ref m, ref g, ref inner);
+    const symbol = blankSymbol();
+    symbol.type = inner.type;
+    symbol.reg = NONE;
+    symbols.push(symbol);
+    const value: u64 = pieceValue(ref g, piece);
+    values.push(value);
+    const name = blankNode();
+    name.kind = E_NAME;
+    name.type = inner.type;
+    name.target = symbol;
+    return name;
+  }
+  const value: u64 = expression(ref m, ref g, ref inner);
+  return standIn(ref g, value, inner.type, ref values, ref symbols);
+}
+
+function listWith(
+  ref m: Compiler,
+  ref g: Graph,
+  ref list: Node | null,
+  ref values: u64[],
+  ref symbols: Symbol[],
+): Node | null {
+  let first: Node | null = null;
+  let last: Node | null = null;
+  for (let part: Node | null = list; part !== null; part = part.next) {
+    const one = part;
+    const copied = copyNode(ref one);
+    const value = one.first;
+    copied.first = operandWith(ref m, ref g, ref value, ref values, ref symbols);
+    copied.next = null;
+    if (last === null) {
+      first = copied;
+    } else {
+      last.next = copied;
+    }
+    last = copied;
+  }
+  return first;
+}
+
+// ---------------------------------------------------------------- places
+// The operands of a place are made first, and its checks come later, after the value that goes
+// there.
+
+const FROM_VARIABLE: u64 = 0;
+const FROM_FIELD: u64 = 1; // of an object
+const FROM_ARRAY: u64 = 2;
+const FROM_OWN: u64 = 3; // own or ref array
+const FROM_TEXT: u64 = 4;
+const PART_FIELD: u64 = 5; // of a struct
+const PART_ELEMENT: u64 = 6; // of [T; N]
+
+interface Step {
+  kind: u64;
+  base: u64; // value
+  index: u64;
+  part: u64;
+  offset: u64; // of a field, or how many elements
+  size: u64;
+  at: u64;
+  steady: boolean;
+  inner: Step | null;
+}
+
+function prepare(ref m: Compiler, ref g: Graph, ref n: Node): Step {
+  const kind: u64 = n.kind;
+  const step: Step = {
+    kind: FROM_VARIABLE,
+    base: 0,
+    index: 0,
+    part: M_FRAME,
+    offset: 0,
+    size: 0,
+    at: n.at,
+    steady: false,
+    inner: null,
+  };
+  if (kind === E_NARROW && isWhole(n.type)) {
+    const a = n.first!;
+    return prepare(ref m, ref g, ref a);
+  }
+  if (kind === E_NAME) {
+    const symbol = symbolOf(n)!;
+    if (symbol.variable === 0) {
+      step.base = give(ref g);
+    } else if (symbol.far) {
+      step.base = read(ref g, symbol.variable, TY_U64);
+      step.part = symbol.part;
+    } else {
+      step.base = pieceValue(ref g, symbol.variable);
+    }
+    return step;
+  }
+  if (kind === E_FIELD && placesOf(n) === null) {
+    const a = n.first!;
+    step.offset = fieldOf(n)!.offset;
+    if (isWhole(a.type)) {
+      step.kind = PART_FIELD;
+      step.inner = prepare(ref m, ref g, ref a);
+    } else {
+      step.kind = FROM_FIELD;
+      step.base = expression(ref m, ref g, ref a);
+      const record = typeRecord(m, a.type);
+      step.steady = record.kind === TR_INTERFACE && record.unions === null;
+      const word: u64 = step.offset / 8;
+      step.part = isWhole(n.type) ? M_DATA + M_STRUCTS : M_FIELD + (word < 15 ? word : 15);
+    }
+    return step;
+  }
+  if (kind === E_INDEX) {
+    const a = n.first!;
+    const b = n.second!;
+    step.size = sizeOf(m, n.type);
+    if (isWhole(a.type)) {
+      step.kind = PART_ELEMENT;
+      step.inner = prepare(ref m, ref g, ref a);
+      step.offset = typeRecord(m, a.type).count;
+    } else {
+      step.base = expression(ref m, ref g, ref a);
+      step.part = kindOf(n.type);
+      step.kind = a.type === TY_STRING ? FROM_TEXT : isManaged(a.type) ? FROM_ARRAY : FROM_OWN;
+    }
+    step.index = expression(ref m, ref g, ref b);
+    return step;
+  }
+  if (kind === E_FIELD) { // of a union whose cases have it in different places
+    g.failed = true;
+    return step;
+  }
+  const piece: u64 = wholeToPiece(ref m, ref g, ref n);
+  step.base = pieceValue(ref g, piece);
+  return step;
+}
+
+function reach(ref g: Graph, step: Step): Place {
+  const kind: u64 = step.kind;
+  if (kind === FROM_VARIABLE) {
+    return addressed(g, step.base, step.part);
+  }
+  if (kind === FROM_FIELD) {
+    const place = placeAt(step.base, step.offset, step.part);
+    place.steady = step.steady;
+    return place;
+  }
+  if (kind === PART_FIELD) {
+    const inner = reach(ref g, step.inner!);
+    return insidePlace(inner, step.offset);
+  }
+  if (kind === PART_ELEMENT) {
+    const inner = reach(ref g, step.inner!);
+    const count: u64 = constant(ref g, step.offset);
+    check(ref g, I_BOUNDS, step.index, count, 0, step.at);
+    return atIndex(ref g, inner, step.index, step.size);
+  }
+  if (kind === FROM_ARRAY) {
+    const length: u64 = loadHead(ref g, step.base, OBJ_LENGTH, M_HEAD + step.part);
+    check(ref g, I_BOUNDS, step.index, length, 0, step.at);
+    return elementOfArray(ref g, step.base, step.index, step.part, step.size);
+  }
+  const length: u64 = loadHead(ref g, step.base, OBJ_LENGTH, M_FIXED);
+  check(ref g, I_BOUNDS, step.index, length, 0, step.at);
+  const data = placeAt(step.base, OBJ_DATA, kind === FROM_TEXT ? M_FIXED : M_DATA + step.part);
+  return atIndex(ref g, data, step.index, step.size);
+}
+
+function elementOfArray(ref g: Graph, array: u64, index: u64, part: u64, size: u64): Place {
+  const storage: u64 = loadHead(ref g, array, ARRAY_STORAGE, M_HEAD + part);
+  const data = placeAt(storage, OBJ_DATA, M_DATA + part);
+  if (part === 0 || part === 15) { // the collector finds the elements from the array
+    data.owner = array;
+  }
+  return atIndex(ref g, data, index, size);
+}
+
+function locate(ref m: Compiler, ref g: Graph, ref n: Node): Place {
+  const step = prepare(ref m, ref g, ref n);
+  return reach(ref g, step);
+}
+
+// A value of this type is always the address of something.
+function isObject(type: u64): boolean {
+  return isLinear(type)
+    || type === TY_STRING
+    || (isManaged(type) && isTraced(type) && !isNullable(type));
+}
+
+// The type that a field or element has for the program, whatever is known of it here.
+function declaredIn(m: Compiler, n: Node): u64 {
+  const base: u64 = n.first!.type;
+  return n.kind === E_FIELD ? fieldOf(n)!.type
+    : base === TY_STRING ? TY_U8
+    : isLinear(base) ? heldBy(base)
+    : elementOf(m, base);
+}
+
+// How a number, or a reference, that is there is loaded or stored.
+function typeIn(n: Node): u64 {
+  return n.kind === E_FIELD && !isWhole(n.first!.type)
+    ? (isFloat(n.type) ? n.type : TY_U64)
+    : memoryType(n.type);
+}
+
+// ---------------------------------------------------------------- structs
+
+// How many numbers it has, or more than MOST_PARTS.
+function partsOf(m: Compiler, type: u64): u64 {
+  if (!isWhole(type)) {
+    return 1;
+  }
+  const record = typeRecord(m, withoutNull(type));
+  let count: u64 = isNullable(type) ? 1 : 0;
+  if (isFixed(m, withoutNull(type))) {
+    return record.count > MOST_PARTS
+      ? MOST_PARTS + 1
+      : count + record.count * partsOf(m, record.element);
+  }
+  for (let field: Field | null = record.fields; field !== null; field = field.next) {
+    count += partsOf(m, field.type);
+    if (count > MOST_PARTS) {
+      return count;
+    }
+  }
+  return count;
+}
+
+// Loads all of its numbers, or stores them.
+function moveParts(
+  ref m: Compiler,
+  ref g: Graph,
+  type: u64,
+  place: Place,
+  ref values: u64[],
+  stores: boolean,
+): void {
+  if (!isWhole(type)) {
+    if (stores) {
+      const value: u64 = values.pop()!;
+      storeTo(ref g, place, memoryType(type), value);
+    } else {
+      values.push(loadFrom(ref g, place, memoryType(type)));
+    }
+    return;
+  }
+  const base: u64 = withoutNull(type);
+  const record = typeRecord(m, base);
+  if (isFixed(m, base)) {
+    const size: u64 = sizeOf(m, record.element);
+    for (let i: u64 = 0; i < record.count; i++) {
+      const at: u64 = stores ? record.count - 1 - i : i;
+      moveParts(ref m, ref g, record.element, insidePlace(place, at * size), ref values, stores);
+    }
+  } else {
+    const fields: Field[] = [];
+    for (let field: Field | null = record.fields; field !== null; field = field.next) {
+      fields.push(field);
+    }
+    if (stores) {
+      if (isNullable(type)) {
+        moveParts(ref m, ref g, TY_U64, insidePlace(place, nullPlace(m, type)), ref values, stores);
+      }
+      fields.reverse();
+    }
+    for (const field of fields) {
+      moveParts(ref m, ref g, field.type, insidePlace(place, field.offset), ref values, stores);
+    }
+    if (stores) {
+      return;
+    }
+  }
+  if (isNullable(type)) {
+    moveParts(ref m, ref g, TY_U64, insidePlace(place, nullPlace(m, type)), ref values, stores);
+  }
+}
+
+function copyWhole(ref m: Compiler, ref g: Graph, type: u64, to: Place, from: Place): void {
+  if (partsOf(m, type) <= MOST_PARTS && !(isNullable(type) && isFixed(m, withoutNull(type)))) {
+    const values: u64[] = [];
+    moveParts(ref m, ref g, type, from, ref values, false);
+    moveParts(ref m, ref g, type, to, ref values, true);
+    return;
+  }
+  const target: u64 = addressOfPlace(ref g, to);
+  const source: u64 = addressOfPlace(ref g, from);
+  const i: u64 = put(ref g, I_COPY, TY_VOID, target, source, sizeOf(m, type));
+  change(ref g, to.part, i);
+}
+
+function isPlace(n: Node): boolean {
+  return n.kind === E_NAME || n.kind === E_FIELD || n.kind === E_INDEX;
+}
+
+// The value in a new piece of the frame.
+function wholeToPiece(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
+  const piece: u64 = newPiece(ref g, wordsOf(m, n.type));
+  const place = placeOfPiece(ref g, piece);
+  wholeInto(ref m, ref g, ref n, place, piece);
+  return piece;
+}
+
+// The address of a value that nothing changes while it is used: only a place in memory that may be
+// changed is copied.
+function wholeAddress(ref m: Compiler, ref g: Graph, ref n: Node, lends: boolean): u64 {
+  const root = rootOf(n);
+  if (isPlace(n) && (lends || (root.kind === E_NAME && !symbolOf(root)!.lent))) {
+    const place = locate(ref m, ref g, ref n);
+    return addressOfPlace(ref g, place);
+  }
+  const piece: u64 = wholeToPiece(ref m, ref g, ref n);
+  return pieceValue(ref g, piece);
+}
+
+function markNull(ref m: Compiler, ref g: Graph, type: u64, place: Place, value: u64): void {
+  const flag: u64 = constant(ref g, value);
+  storeTo(ref g, insidePlace(place, nullPlace(m, type)), TY_U64, flag);
+}
+
+// The value goes to a place that nothing in n can read. Piece is that place, if it is all of one, or
+// 0.
+function wholeInto(ref m: Compiler, ref g: Graph, ref n: Node, place: Place, piece: u64): void {
+  const kind: u64 = n.kind;
+  const type: u64 = n.type;
+  const a = n.first;
+  if (isPlace(n)) {
+    const from = locate(ref m, ref g, ref n);
+    copyWhole(ref m, ref g, type, place, from);
+  } else if (kind === E_NARROW) {
+    const inner = a!;
+    const step = prepare(ref m, ref g, ref inner);
+    const from = reach(ref g, step);
+    copyWhole(ref m, ref g, type, place, from);
+  } else if (kind === E_INT) {
+    if (isNullable(type)) {
+      markNull(ref m, ref g, type, place, 0);
+    }
+  } else if (kind === E_OBJECT || kind === E_ARRAY) {
+    let offset: u64 = 0;
+    for (let part: Node | null = a; part !== null; part = part.next) {
+      const value = part.first!;
+      if (kind === E_OBJECT) {
+        offset = fieldOf(part)!.offset;
+      }
+      const target = insidePlace(place, offset);
+      if (isWhole(value.type)) {
+        wholeInto(ref m, ref g, ref value, target, 0);
+      } else {
+        const one: u64 = expression(ref m, ref g, ref value);
+        storeTo(ref g, target, memoryType(value.type), one);
+      }
+      if (kind === E_ARRAY) {
+        offset += sizeOf(m, elementOf(m, type));
+      }
+    }
+  } else if (kind === E_CALL && !calleeOf(n)!.isRaw && calleeOf(n)!.name !== L_IMPORTED) {
+    callFunction(ref m, ref g, ref n, place);
+  } else if (kind === E_WIDEN) {
+    const inner = a!;
+    wholeInto(ref m, ref g, ref inner, place, 0);
+    markNull(ref m, ref g, type, place, 1);
+  } else if (kind === E_TRY) {
+    const inner = a!;
+    wholeInto(ref m, ref g, ref inner, place, piece);
+  } else if (kind === E_CHOOSE) {
+    const condition = a!;
+    const b = n.second!;
+    const c = n.third!;
+    const yes: u64 = nextBlock(ref g);
+    const no: u64 = nextBlock(ref g);
+    const end: u64 = nextBlock(ref g);
+    decide(ref m, ref g, ref condition, yes, no);
+    startSealed(ref g, yes);
+    wholeInto(ref m, ref g, ref b, place, piece);
+    goTo(ref g, end);
+    startSealed(ref g, no);
+    wholeInto(ref m, ref g, ref c, place, piece);
+    goTo(ref g, end);
+    startSealed(ref g, end);
+    releaseMask(ref g, n.mask);
+  } else if (kind === E_ASSERT) {
+    const inner = a!;
+    const from = locate(ref m, ref g, ref inner);
+    const flag: u64 = loadFrom(ref g, insidePlace(from, nullPlace(m, inner.type)), TY_U64);
+    check(ref g, I_PRESENT, flag, 0, 0, n.at);
+    copyWhole(ref m, ref g, type, place, from);
+  } else if (piece !== 0) {
+    const into: u64 = pieceValue(ref g, piece);
+    codeOf(ref g, ref n, CODE_INTO, into);
+  } else {
+    const apart: u64 = newPiece(ref g, wordsOf(m, type));
+    const into: u64 = pieceValue(ref g, apart);
+    codeOf(ref g, ref n, CODE_INTO, into);
+    const from = placeOfPiece(ref g, apart);
+    copyWhole(ref m, ref g, type, place, from);
+  }
+}
+
+// ---------------------------------------------------------------- variables
+
+function declare(ref m: Compiler, ref g: Graph, ref symbol: Symbol, ref value: Node): void {
+  if (isWhole(symbol.type)) {
+    symbol.far = false;
+    const piece: u64 = newPiece(ref g, wordsOf(m, symbol.type));
+    const place = placeOfPiece(ref g, piece);
+    wholeInto(ref m, ref g, ref value, place, piece);
+    symbol.variable = piece;
+    return;
+  }
+  const first: u64 = expression(ref m, ref g, ref value);
+  symbol.variable = newVariable(ref g);
+  setVariable(ref g, symbol.variable, first);
+}
+
+// ---------------------------------------------------------------- expressions
+
+function joined(ref g: Graph, variable: u64, end: u64, type: u64, mask: u64): u64 {
+  startSealed(ref g, end);
+  const value: u64 = read(ref g, variable, type);
+  releaseMask(ref g, mask);
+  return value;
+}
+
+// A value of a type of the language, as the registers have it.
+function valueType(type: u64): u64 {
+  return isFloat(type) || type <= TY_BOOLEAN ? type : TY_U64;
+}
+
+// The value of a variable that a function literal took from where it was made, if that was here, or 0.
+function heldField(ref g: Graph, n: Node): u64 {
+  const base = n.first!;
+  const symbol = symbolOf(base);
+  if (base.kind !== E_NAME || symbol === null || symbol.variable === 0 || g.closures.length === 0) {
+    return 0;
+  }
+  const closure = closureOf(ref g, read(ref g, symbol.variable, TY_U64));
+  if (closure !== null) {
+    const offset: u64 = fieldOf(n)!.offset;
+    for (let k: usize = 0; k < closure.fields.length; k += 2) {
+      if (closure.fields[k] === offset) {
+        return closure.fields[k + 1];
+      }
+    }
+  }
+  return 0;
+}
+
+function closureOf(ref g: Graph, value: u64): Closure | null {
+  for (const closure of g.closures) {
+    if (closure.value === value) {
+      return closure;
+    }
+  }
+  return null;
+}
+
+// Makes a value that is a function, or some other object, and keeps what it has if it is a function.
+function makeObject(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
+  const i: u64 = codeWith(ref m, ref g, ref n, CODE_FREE);
+  if (n.kind === E_LAMBDA) {
+    g.closures.push({ value: i, func: calleeOf(n)!, fields: [] });
+    return i;
+  }
+  const first = n.first;
+  if (n.kind === E_OBJECT && first !== null && first.first!.kind === E_CODE) {
+    const fields: u64[] = [];
+    for (let part: Node | null = n.first; part !== null; part = part.next) {
+      const value = part.first!;
+      if (!isWhole(value.type) && value.kind === E_NAME && symbolOf(value)!.variable !== 0) {
+        const held: u64 = read(ref g, symbolOf(value)!.variable, valueType(value.type));
+        fields.push(fieldOf(part)!.offset);
+        fields.push(held);
+      }
+    }
+    g.closures.push({ value: i, func: calleeOf(first.first!)!, fields });
+  }
+  return i;
+}
+
+export function expression(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
+  const kind: u64 = n.kind;
+  const type: u64 = n.type;
+  const a = n.first;
+  const b = n.second;
+  if (isWhole(type)) {
+    return wholeAddress(ref m, ref g, ref n, false);
+  }
+  if (kind === E_INT && isFloat(type)) { // what #nothing() gives: nobody reads it
+    return put(ref g, I_REAL, type, 0, 0, n.value);
+  }
+  if (kind === E_INT || kind === E_BOOLEAN) {
+    return constant(ref g, n.value);
+  }
+  if (kind === E_FLOAT) {
+    return put(ref g, I_REAL, type, 0, 0, n.value);
+  }
+  if (kind === E_NAME) {
+    const symbol = symbolOf(n)!;
+    if (symbol.variable === 0) {
+      return give(ref g);
+    }
+    return read(ref g, symbol.variable, valueType(symbol.type));
+  }
+  if (kind === E_STRING || kind === E_TABLE) {
+    const node = kind === E_STRING ? n : symbolOf(n)!.node!;
+    const place: u64 = u64(g.nodes.length);
+    g.nodes.push(node);
+    return put(ref g, I_TEXT, TY_U64, 0, 0, place);
+  }
+  if (kind === E_BINARY) {
+    if (n.op >= OP_EQ) {
+      return comparison(ref m, ref g, ref n);
+    }
+    const left = a!;
+    const right = b!;
+    const first: u64 = expression(ref m, ref g, ref left);
+    const second: u64 = expression(ref m, ref g, ref right);
+    return operation(ref g, n.op, type, first, second, n.mark === 1, n.at);
+  }
+  if (kind === E_UNARY) {
+    const inner = a!;
+    const value: u64 = expression(ref m, ref g, ref inner);
+    if (n.op === OP_NOT) {
+      const one: u64 = constant(ref g, 1);
+      return put(ref g, I_XOR, TY_BOOLEAN, value, one, 0);
+    }
+    const i: u64 = put(ref g, n.op === OP_INV ? I_INVERT : I_NEGATE, type, value, 0, 0);
+    g.at[i] = n.at;
+    g.scale[i] = n.mark === 1 ? WRAPS : CHECKED;
+    return i;
+  }
+  if (kind === E_AND || kind === E_OR) {
+    return logical(ref m, ref g, ref n);
+  }
+  if (kind === E_CHOOSE) {
+    return choice(ref m, ref g, ref n);
+  }
+  if (kind === E_TRY) {
+    const inner = a!;
+    return expression(ref m, ref g, ref inner);
+  }
+  if (kind === E_CHECKED) {
+    return codeOf(ref g, ref n, 0, 0);
+  }
+  const held: u64 = kind === E_FIELD ? heldField(ref g, n) : 0;
+  if (held !== 0) {
+    return held;
+  }
+  if (kind === E_INDEX || (kind === E_FIELD && placesOf(n) === null)) {
+    const place = locate(ref m, ref g, ref n);
+    const i: u64 = loadFrom(ref g, place, typeIn(n));
+    g.known[i] = isObject(declaredIn(m, n));
+    return i;
+  }
+  if (kind === E_LENGTH) {
+    const inner = a!;
+    return lengthOf(ref m, ref g, ref inner);
+  }
+  if (kind === E_CALL) {
+    return callExpression(ref m, ref g, ref n);
+  }
+  return managedExpression(ref m, ref g, ref n);
+}
+
+function lengthOf(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
+  if (n.kind === E_STRING) {
+    return constant(ref g, n.extra);
+  }
+  if (isWhole(n.type)) {
+    if (!isPlain(n)) {
+      wholeAddress(ref m, ref g, ref n, true);
+    }
+    return constant(ref g, typeRecord(m, n.type).count);
+  }
+  const base: u64 = expression(ref m, ref g, ref n);
+  const part: u64 = isManaged(n.type) ? M_HEAD + kindOf(elementOf(m, n.type)) : M_FIXED;
+  return loadHead(ref g, base, OBJ_LENGTH, part);
+}
+
+function operation(
+  ref g: Graph,
+  operator: u64,
+  type: u64,
+  a: u64,
+  b: u64,
+  wraps: boolean,
+  at: u64,
+): u64 {
+  if (isFloat(type) && operator > OP_DIV) {
+    return give(ref g);
+  }
+  const i: u64 = put(ref g, I_ADD + operator, type, a, b, 0);
+  g.at[i] = at;
+  g.scale[i] = wraps ? WRAPS : CHECKED;
+  return i;
+}
+
+function comparison(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
+  const a = n.first!;
+  const b = n.second!;
+  const operator: u64 = n.op;
+  if (isWhole(a.type) || isWhole(b.type)) {
+    const value = a.kind === E_INT ? b : a;
+    const place = locate(ref m, ref g, ref value);
+    const flag: u64 = loadFrom(ref g, insidePlace(place, nullPlace(m, value.type)), TY_U64);
+    const none: u64 = constant(ref g, 0);
+    return compared(ref g, operator, TY_U64, flag, none);
+  }
+  const first: u64 = expression(ref m, ref g, ref a);
+  const second: u64 = expression(ref m, ref g, ref b);
+  if (n.flag !== 0) {
+    return look(ref g, operator, n.flag, first, second);
+  }
+  return compared(ref g, operator, a.type, first, second);
+}
+
+function look(ref g: Graph, operator: u64, how: u64, a: u64, b: u64): u64 {
+  const i: u64 = put(ref g, I_LOOK, TY_BOOLEAN, a, b, operator);
+  g.scale[i] = how;
+  return i;
+}
+
+function logical(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
+  const a = n.first!;
+  const b = n.second!;
+  const variable: u64 = newVariable(ref g);
+  const other: u64 = nextBlock(ref g);
+  const early: u64 = nextBlock(ref g);
+  const end: u64 = nextBlock(ref g);
+  if (n.kind === E_AND) {
+    decide(ref m, ref g, ref a, other, early);
+  } else {
+    decide(ref m, ref g, ref a, early, other);
+  }
+  startSealed(ref g, early);
+  const known: u64 = constant(ref g, n.kind === E_AND ? 0 : 1);
+  setVariable(ref g, variable, known);
+  goTo(ref g, end);
+  startSealed(ref g, other);
+  const value: u64 = expression(ref m, ref g, ref b);
+  setVariable(ref g, variable, value);
+  goTo(ref g, end);
+  return joined(ref g, variable, end, TY_BOOLEAN, n.mask);
+}
+
+// The comparison is of integers, and the two values cost less than a jump that the processor did
+// not expect.
+function choosesPlainly(condition: Node, yes: Node, no: Node): boolean {
+  if (condition.kind !== E_BINARY || condition.flag !== 0 || condition.op < OP_EQ) {
+    return false;
+  }
+  return condition.first!.type < TY_F64
+    && isPlain(condition.first!)
+    && isPlain(condition.second!)
+    && isHarmless(yes)
+    && isHarmless(no);
+}
+
+function choice(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
+  const condition = n.first!;
+  const yes = n.second!;
+  const no = n.third!;
+  if (n.mask === 0 && choosesPlainly(condition, yes, no)) {
+    return choosePlainly(ref m, ref g, ref condition, ref yes, ref no);
+  }
+  const variable: u64 = newVariable(ref g);
+  const first: u64 = nextBlock(ref g);
+  const second: u64 = nextBlock(ref g);
+  const end: u64 = nextBlock(ref g);
+  decide(ref m, ref g, ref condition, first, second);
+  startSealed(ref g, first);
+  const one: u64 = expression(ref m, ref g, ref yes);
+  setVariable(ref g, variable, one);
+  goTo(ref g, end);
+  startSealed(ref g, second);
+  const other: u64 = expression(ref m, ref g, ref no);
+  setVariable(ref g, variable, other);
+  goTo(ref g, end);
+  return joined(ref g, variable, end, valueType(n.type), n.mask);
+}
+
+function choosePlainly(
+  ref m: Compiler,
+  ref g: Graph,
+  ref condition: Node,
+  ref yes: Node,
+  ref no: Node,
+): u64 {
+  const one: u64 = expression(ref m, ref g, ref yes);
+  const other: u64 = expression(ref m, ref g, ref no);
+  const chosen: u64 = comparison(ref m, ref g, ref condition);
+  const i: u64 = put(ref g, I_CHOOSE, valueType(yes.type), chosen, one, 0);
+  g.c[i] = other;
+  return i;
+}
+
+// Goes to one of the blocks, by the condition.
+function decide(ref m: Compiler, ref g: Graph, ref n: Node, yes: u64, no: u64): void {
+  const kind: u64 = n.kind;
+  if (kind === E_BOOLEAN) {
+    goTo(ref g, n.value === 1 ? yes : no);
+  } else if (kind === E_UNARY) {
+    const a = n.first!;
+    decide(ref m, ref g, ref a, no, yes);
+  } else if ((kind === E_AND || kind === E_OR) && n.mask === 0) {
+    const a = n.first!;
+    const b = n.second!;
+    const other: u64 = nextBlock(ref g);
+    if (kind === E_AND) {
+      decide(ref m, ref g, ref a, other, no);
+    } else {
+      decide(ref m, ref g, ref a, yes, other);
+    }
+    startSealed(ref g, other);
+    decide(ref m, ref g, ref b, yes, no);
+  } else {
+    const value: u64 = expression(ref m, ref g, ref n);
+    branch(ref g, value, yes, no);
+  }
+}
+
+// ---------------------------------------------------------------- managed values
+
+function narrowed(ref g: Graph, value: u64, type: u64, at: u64): u64 {
+  if (!isBoxed(type)) {
+    return value;
+  }
+  const base: u64 = withoutNull(type);
+  if (isFloat(base)) {
+    return put(ref g, I_BITS, base, value, 0, 0);
+  }
+  const values: u64[] = [];
+  const symbols: Symbol[] = [];
+  const n = blankNode();
+  n.kind = E_NARROW;
+  n.type = base;
+  n.at = at;
+  n.first = standIn(ref g, value, type, ref values, ref symbols);
+  return putCode(ref g, ref n, base, CODE_SMALL, 0, ref values, ref symbols);
+}
+
+function managedExpression(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
+  const kind: u64 = n.kind;
+  const type: u64 = n.type;
+  const a = n.first;
+  const b = n.second;
+  if (kind === E_NARROW) {
+    const inner = a!;
+    const value: u64 = expression(ref m, ref g, ref inner);
+    return narrowed(ref g, value, inner.type, n.at);
+  }
+  if (kind === E_ASSERT) {
+    const inner = a!;
+    const value: u64 = expression(ref m, ref g, ref inner);
+    check(ref g, I_PRESENT, value, 0, nullBits(inner.type), n.at);
+    return narrowed(ref g, value, inner.type, n.at);
+  }
+  if (kind === E_WIDEN) {
+    const inner = a!;
+    if (!isBoxed(type)) {
+      return expression(ref m, ref g, ref inner);
+    }
+    if (isFloat(withoutNull(type))) {
+      const value: u64 = expression(ref m, ref g, ref inner);
+      return put(ref g, I_BITS, TY_U64, value, 0, 0);
+    }
+    return codeWith(ref m, ref g, ref n, 0);
+  }
+  if (kind === E_COALESCE) {
+    return coalesce(ref m, ref g, ref n);
+  }
+  if (kind === E_CHAIN || kind === E_LET) {
+    return withHidden(ref m, ref g, ref n);
+  }
+  if (kind === E_ATMOST) {
+    const inner = a!;
+    const value: u64 = expression(ref m, ref g, ref inner);
+    check(ref g, I_MOST, value, 0, n.value, n.at);
+    return value;
+  }
+  if (kind === E_MATH && n.value === W_SQRT) {
+    const inner = a!;
+    const value: u64 = expression(ref m, ref g, ref inner);
+    return put(ref g, I_ROOT, type, value, 0, 0);
+  }
+  if (kind === E_MATH && n.value === W_ABS && isFloat(type)) {
+    const inner = a!;
+    const value: u64 = expression(ref m, ref g, ref inner);
+    return put(ref g, I_ABSOLUTE, type, value, 0, 0);
+  }
+  if (kind === E_OBJECT || kind === E_ARRAY || kind === E_LAMBDA || kind === E_CODE) {
+    return makeObject(ref m, ref g, ref n);
+  }
+  if (kind === E_PUSH) {
+    return pushElement(ref m, ref g, ref n);
+  }
+  if (kind === E_POP) {
+    const i: u64 = codeWith(ref m, ref g, ref n, 0);
+    change(ref g, M_HEAD + kindOf(elementOf(m, a!.type)), i);
+    return i;
+  }
+  if (kind === E_WRITE) {
+    return codeOf(ref g, ref n, 0, 0);
+  }
+  if (kind === E_APPLY) {
+    const value = a!;
+    if (value.kind === E_NAME && symbolOf(value)!.variable !== 0) {
+      const object: u64 = read(ref g, symbolOf(value)!.variable, TY_U64);
+      const closure = closureOf(ref g, object);
+      if (closure !== null && isSameKind(closure.func, calleeOf(n)!)) {
+        const f = closure.func;
+        if (becomesPart(ref m, ref g, ref f, b)) {
+          return callPart(ref m, ref g, ref f, ref b, n.at, object, null);
+        }
+      }
+    }
+    if (hasLent(calleeOf(n)!)) {
+      return codeOf(ref g, ref n, 0, 0);
+    }
+    const fails: boolean = calleeOf(n)!.throwsMask !== 0;
+    const i: u64 = codeWith(ref m, ref g, ref n, fails ? CODE_THROWS : 0);
+    changeAll(ref g, i);
+    if (fails) {
+      afterCall(ref g, i, 0);
+    }
+    return i;
+  }
+  if (kind === E_SPELL || (kind === E_MATH && !isFloat(type))) {
+    return codeWith(ref m, ref g, ref n, CODE_SMALL);
+  }
+  if (kind === E_FIELD) { // the cases of the union have it in different places
+    const i: u64 = codeWith(ref m, ref g, ref n, CODE_SMALL);
+    return i;
+  }
+  return codeWith(ref m, ref g, ref n, 0);
+}
+
+function hasLent(f: Func): boolean {
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    if (parameter.marked || (parameter.type & TY_MODE) === TY_OWN) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Only making room for it is a call.
+function pushElement(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
+  g.did[DID_PUSH] += 1;
+  const first = n.first!;
+  const second = n.second!;
+  const element: u64 = elementOf(m, first.type);
+  const part: u64 = kindOf(element);
+  const array: u64 = expression(ref m, ref g, ref first);
+  const isWide: boolean = isWhole(element);
+  const value: u64 = isWide
+    ? wholeToPiece(ref m, ref g, ref second)
+    : expression(ref m, ref g, ref second);
+  if (g.now === 0) {
+    return give(ref g);
+  }
+  const length: u64 = loadHead(ref g, array, OBJ_LENGTH, M_HEAD + part);
+  const room: u64 = loadHead(ref g, array, ARRAY_CAPACITY, M_HEAD + part);
+  const full: u64 = nextBlock(ref g);
+  const ready: u64 = nextBlock(ref g);
+  g.cold[full] = true;
+  const fits: u64 = compared(ref g, OP_LT, TY_U64, length, room);
+  branch(ref g, fits, ready, full);
+  startSealed(ref g, full);
+  const values: u64[] = [];
+  const symbols: Symbol[] = [];
+  const grown = blankNode();
+  grown.kind = E_GROW;
+  grown.at = n.at;
+  grown.first = standIn(ref g, array, first.type, ref values, ref symbols);
+  const i: u64 = putCode(ref g, ref grown, TY_VOID, 0, 0, ref values, ref symbols);
+  change(ref g, M_HEAD + part, i);
+  goTo(ref g, ready);
+  startSealed(ref g, ready);
+  const place = elementOfArray(ref g, array, length, part, sizeOf(m, element));
+  if (isWide) {
+    const from = placeOfPiece(ref g, value);
+    copyWhole(ref m, ref g, element, place, from);
+  } else {
+    storeTo(ref g, place, memoryType(element), value);
+  }
+  const longer: u64 = put(ref g, I_ADD, TY_U64, length, constant(ref g, 1), 0);
+  g.scale[longer] = WRAPS;
+  g.isCount[longer] = true;
+  storeTo(ref g, placeAt(array, OBJ_LENGTH, M_HEAD + part), TY_U64, longer);
+  return longer;
+}
+
+function coalesce(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
+  const a = n.first!;
+  const b = n.second!;
+  const value: u64 = expression(ref m, ref g, ref a);
+  const variable: u64 = newVariable(ref g);
+  const present: u64 = nextBlock(ref g);
+  const other: u64 = nextBlock(ref g);
+  const end: u64 = nextBlock(ref g);
+  const nothing: u64 = constant(ref g, nullBits(a.type));
+  const condition: u64 = compared(ref g, OP_NE, TY_U64, value, nothing);
+  branch(ref g, condition, present, other);
+  startSealed(ref g, present);
+  const known: u64 = isNullable(n.type) ? value : narrowed(ref g, value, a.type, n.at);
+  setVariable(ref g, variable, known);
+  goTo(ref g, end);
+  startSealed(ref g, other);
+  const instead: u64 = expression(ref m, ref g, ref b);
+  setVariable(ref g, variable, instead);
+  goTo(ref g, end);
+  return joined(ref g, variable, end, valueType(n.type), n.mask);
+}
+
+// a goes to the hidden variable, and b uses it. In a?.b, not if it is null.
+function withHidden(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
+  const a = n.first!;
+  const b = n.second!;
+  const hidden = symbolOf(n)!;
+  declare(ref m, ref g, ref hidden, ref a);
+  if (n.kind === E_LET) {
+    return expression(ref m, ref g, ref b);
+  }
+  let flag: u64 = 0;
+  let bits: u64 = 0;
+  if (isWhole(a.type)) {
+    const place = placeOfPiece(ref g, hidden.variable);
+    flag = loadFrom(ref g, insidePlace(place, nullPlace(m, a.type)), TY_U64);
+  } else {
+    flag = read(ref g, hidden.variable, TY_U64);
+    bits = nullBits(a.type);
+  }
+  const nothing: u64 = constant(ref g, bits);
+  const condition: u64 = compared(ref g, OP_NE, TY_U64, flag, nothing);
+  const variable: u64 = newVariable(ref g);
+  const present: u64 = nextBlock(ref g);
+  const other: u64 = nextBlock(ref g);
+  const end: u64 = nextBlock(ref g);
+  branch(ref g, condition, present, other);
+  startSealed(ref g, present);
+  const value: u64 = expression(ref m, ref g, ref b);
+  setVariable(ref g, variable, value);
+  goTo(ref g, end);
+  startSealed(ref g, other);
+  const instead: u64 = constant(ref g, nullBits(n.type));
+  setVariable(ref g, variable, instead);
+  goTo(ref g, end);
+  return joined(ref g, variable, end, valueType(n.type), n.mask);
+}
+
+// ---------------------------------------------------------------- conversions
+
+// A check that the integer of one type is one of the other.
+function convertInteger(ref g: Graph, value: u64, from: u64, to: u64, at: u64): u64 {
+  const source: u64 = sizeShift(from);
+  const target: u64 = sizeShift(to);
+  const signedFrom: boolean = from < TY_U8;
+  const signedTo: boolean = to < TY_U8;
+  if (signedFrom === signedTo ? source <= target : !signedFrom && source < target) {
+    return value;
+  }
+  if (signedFrom && signedTo) {
+    const i: u64 = check(ref g, I_FITS, value, 0, 0, at);
+    g.scale[i] = to;
+    return value;
+  }
+  const bits: u64 = widthOf(to) - (signedFrom === signedTo || (signedFrom && target < 3) ? 0 : 1);
+  check(ref g, I_MOST, value, 0, 0xffffffffffffffff >> 64 - bits, at);
+  return value;
+}
+
+function convert(ref g: Graph, value: u64, from: u64, to: u64, at: u64): u64 {
+  if (from === to) {
+    return value;
+  }
+  if (!isFloat(from) && !isFloat(to)) {
+    return convertInteger(ref g, value, from, to, at);
+  }
+  if (isFloat(to)) {
+    const i: u64 = put(ref g, I_CONVERT, to, value, 0, 0);
+    g.scale[i] = isFloat(from) ? from : from >= TY_U64 ? TY_U64 : TY_I64;
+    return i;
+  }
+  let wide: u64 = value;
+  if (from === TY_F32) {
+    wide = put(ref g, I_CONVERT, TY_F64, value, 0, 0);
+    g.scale[wide] = TY_F32;
+  }
+  const whole: u64 = put(ref g, I_CONVERT, to >= TY_U64 ? TY_U64 : TY_I64, wide, 0, 0);
+  g.scale[whole] = TY_F64;
+  g.at[whole] = at;
+  return to < TY_U64 ? convertInteger(ref g, whole, TY_I64, to, at) : whole;
+}
+
+// ---------------------------------------------------------------- calls
+
+function callExpression(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
+  const name: u64 = n.value;
+  if (name === L_RUN) {
+    return give(ref g);
+  }
+  if (name === L_THROWN) {
+    return put(ref g, I_CAUGHT, TY_U64, 0, 0, 0);
+  }
+  if (name >= W_MAIN && name !== L_INSIDE && name !== L_OWNED) {
+    return callFunction(ref m, ref g, ref n, null);
+  }
+  const argument = n.first!.first!;
+  if (name >= W_MAIN) {
+    return expression(ref m, ref g, ref argument); // the same object
+  }
+  const from: u64 = argument.type;
+  if (name <= W_STRING) {
+    const value: u64 = expression(ref m, ref g, ref argument);
+    return convert(ref g, value, from, name, n.at);
+  }
+  if (name === W_FREE) {
+    const value: u64 = expression(ref m, ref g, ref argument);
+    if (argument.kind === E_NAME) {
+      consume(ref g, argument);
+    }
+    const i: u64 = put(ref g, I_RELEASE, TY_VOID, value, 0, 0);
+    g.scale[i] = from;
+    return i;
+  }
+  if (name === W_WRAP) {
+    const value: u64 = expression(ref m, ref g, ref argument);
+    return put(ref g, I_WRAP, n.type, value, 0, 0);
+  }
+  if (name === W_BITS_OF) {
+    const value: u64 = expression(ref m, ref g, ref argument);
+    return put(ref g, I_BITS, valueType(n.type), value, 0, 0);
+  }
+  if (name === W_ALLOC || name === W_READ_INPUT || name === W_READ_INPUT_PART) {
+    if (argument.kind === E_NAME && isLinear(from)) { // the array to fill
+      const values: u64[] = [];
+      const symbols: Symbol[] = [];
+      const copied = copyNode(ref n);
+      const list = n.first;
+      copied.first = listWith(ref m, ref g, ref list, ref values, ref symbols);
+      const i: u64 = putCode(ref g, ref copied, n.type, CODE_THROWS, 0, ref values, ref symbols);
+      changeAll(ref g, i);
+      afterCall(ref g, i, 0);
+      return i;
+    }
+    const i: u64 = codeWith(ref m, ref g, ref n, CODE_THROWS);
+    changeAll(ref g, i);
+    afterCall(ref g, i, 0);
+    return i;
+  }
+  return codeWith(ref m, ref g, ref n, 0); // print, write
+}
+
+// The variable gave what it owned.
+function consume(ref g: Graph, n: Node): void {
+  const symbol = symbolOf(n);
+  if (symbol !== null && symbol.variable !== 0 && (symbol.type & TY_MODE) === TY_OWN) {
+    const none: u64 = constant(ref g, 0);
+    setVariable(ref g, symbol.variable, none);
+  }
+}
+
+// A number that goes and comes back through the frame.
+interface Lent {
+  piece: u64;
+  symbol: Symbol;
+}
+
+// What the runtime has may change arrays: only those that get none do not.
+function onlyReads(f: Func): boolean {
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    if (isManaged(parameter.type) || isLinear(parameter.type)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Into is the place for a result that is a struct.
+function callFunction(ref m: Compiler, ref g: Graph, ref n: Node, into: Place | null): u64 {
+  const f = calleeOf(n)!;
+  if (f.name === L_IMPORTED) {
+    return codeOf(ref g, ref n, 0, 0);
+  }
+  if (f.isRaw) {
+    const fails: boolean = f.hostError !== 0 || f.throwsMask !== 0;
+    const i: u64 = codeWith(ref m, ref g, ref n, fails ? CODE_THROWS : 0);
+    if (!onlyReads(f)) {
+      changeAll(ref g, i);
+    }
+    if (fails) {
+      afterCall(ref g, i, 0);
+    }
+    return i;
+  }
+  if (becomesPart(ref m, ref g, ref f, n.first)) {
+    const list = n.first;
+    return callPart(ref m, ref g, ref f, ref list, n.at, 0, into);
+  }
+  const target: u64 = into === null ? 0 : addressOfPlace(ref g, into);
+  const lends: boolean = onlyLends(m, f, n.first);
+  const values: u64[] = [];
+  const lent: Lent[] = [];
+  const held = g.held;
+  let parameter: Symbol | null = f.params;
+  for (let argument: Node | null = n.first; argument !== null; argument = argument.next) {
+    const value = argument.first!;
+    const type: u64 = parameter!.type;
+    if (parameter!.marked && isWhole(type)) {
+      if (value.kind === E_NAME && !isWhole(value.type)) {
+        const symbol = symbolOf(value)!;
+        const piece: u64 = newPiece(ref g, 1);
+        const now: u64 = expression(ref m, ref g, ref value);
+        const place = placeOfPiece(ref g, piece);
+        storeTo(ref g, place, memoryType(value.type), now);
+        values.push(place.base);
+        lent.push({ piece, symbol });
+      } else {
+        const place = locate(ref m, ref g, ref value);
+        const address: u64 = addressOfPlace(ref g, place);
+        values.push(address);
+      }
+    } else if (isWhole(type)) {
+      const address: u64 = wholeAddress(ref m, ref g, ref value, lends);
+      values.push(address);
+    } else {
+      const one: u64 = expression(ref m, ref g, ref value);
+      values.push(one);
+      if ((type & TY_MODE) === TY_OWN && value.kind !== E_NAME) { // in case a later argument fails
+        const variable: u64 = newVariable(ref g);
+        setVariable(ref g, variable, one);
+        hold(ref g, variable, type, NONE);
+      }
+    }
+    parameter = parameter!.next;
+  }
+  g.held = held;
+  parameter = f.params;
+  for (let argument: Node | null = n.first; argument !== null; argument = argument.next) {
+    if ((parameter!.type & TY_MODE) === TY_OWN) {
+      consume(ref g, argument.first!);
+    }
+    parameter = parameter!.next;
+  }
+  const place: u64 = u64(g.functions.length);
+  g.functions.push(f);
+  const result: u64 = isWhole(f.result) ? TY_VOID : valueType(f.result);
+  const i: u64 = makeInstruction(ref g, I_CALL, result, target, 0, place);
+  startList(ref g, i);
+  for (const value of values) {
+    addToList(ref g, i, value);
+  }
+  g.at[i] = n.at;
+  g.known[i] = isObject(f.result);
+  appendInstruction(ref g, g.now, i);
+  changeAll(ref g, i);
+  for (const one of lent) {
+    const back = placeOfPiece(ref g, one.piece);
+    const value: u64 = loadFrom(ref g, back, memoryType(one.symbol.type));
+    setVariable(ref g, one.symbol.variable, value);
+  }
+  if ((callOf(n) === null ? f.throwsMask : errorsOf(m, callOf(n)!)) !== 0) {
+    afterCall(ref g, i, f.hostError);
+  }
+  return i;
+}
+
+// ---------------------------------------------------------------- functions that become part
+
+export const NEVER: u64 = 0xffffffff; // the size of a function that is always called
+const SMALL: u64 = 12; // sizes that become part of others: any call,
+const SMALL_IN_LOOP: u64 = 30; // one that a loop repeats,
+const SMALL_IN_LOOPS: u64 = 60; // or one inside another,
+const SMALL_ALONE: u64 = 150; // the only call of it, in a loop,
+const SMALL_WITH_FUNCTION: u64 = 300; // and one that receives a function that is known
+const MOST_INSIDE: u64 = 60; // and of all that goes to the place of one call,
+const MOST_INSIDE_LOOP: u64 = 300; // in a loop,
+const MOST_INSIDE_LOOPS: u64 = 1000; // or in one inside another
+const MOST_PARTS_INSIDE: u64 = 8; // how many can be inside each other
+const MOST_GROWTH: u64 = 12000; // instructions of a function, with all of its parts
+
+// Counts the calls of each function.
+export function countCallers(ref first: Func | null): void {
+  for (let f: Func | null = first; f !== null; f = f.next) {
+    for (let call: Call | null = f.calls; call !== null; call = call.next) {
+      const callee = call.func;
+      if (callee !== null) {
+        callee.callers += 1;
+      }
+    }
+  }
+}
+
+function sizeOfList(ref first: Node | null): u64 {
+  let size: u64 = 0;
+  for (let part: Node | null = first; part !== null; part = part.next) {
+    size += sizeOfCode(ref part);
+  }
+  return size;
+}
+
+function sizeOfCode(ref n: Node): u64 {
+  const a = n.first;
+  const b = n.second;
+  const c = n.third;
+  const body = n.body;
+  if (n.kind === S_ASSIGN && a!.kind === E_NAME) {
+    const symbol = symbolOf(a!);
+    if (symbol !== null) {
+      symbol.assigned = true;
+    }
+  }
+  const itself: u64 = n.kind === S_GROUP
+    || n.kind === S_BLOCK
+    || n.kind === S_EXPRESSION
+    || n.kind === E_TRY
+    ? 0
+    : 1;
+  return sizeOfList(ref a) + sizeOfList(ref b) + sizeOfList(ref c) + sizeOfList(ref body) + itself;
+}
+
+function sizeOfFunction(m: Compiler, ref f: Func): u64 {
+  if (f.size === 0) {
+    const body = f.body;
+    f.size = f.isRaw || f.isAbstract || f.test !== 0 || f.misuses || f === m.main || body === null
+      ? NEVER
+      : 1 + sizeOfCode(ref body);
+    let words: u64 = 0; // of the frame
+    for (
+      let symbol: Symbol | null = f.symbols;
+      symbol !== null && f.size !== NEVER;
+      symbol = symbol.next
+    ) {
+      words += isWhole(symbol.type) ? wordsOf(m, symbol.type) : 0;
+      if (words > 64) {
+        f.size = NEVER;
+      }
+    }
+  }
+  return f.size;
+}
+
+// The code of the function goes to the place of the call. With it go functions that it calls, up to a
+// size: if each one called two others, there would be no end to them.
+function becomesPart(ref m: Compiler, ref g: Graph, ref f: Func, list: Node | null): boolean {
+  if (g.now === 0 || g.cold[g.now] || g.count > MOST_GROWTH || g.isTight || f === m.func) {
+    return false;
+  }
+  const size: u64 = sizeOfFunction(m, ref f);
+  if (size > SMALL_WITH_FUNCTION || g.leaving !== null && size > g.budget) {
+    return false;
+  }
+  let depth: u64 = 0;
+  for (let leaving = g.leaving; leaving !== null; leaving = leaving.previous) {
+    depth++;
+    if (leaving.func === f || depth === MOST_PARTS_INSIDE) {
+      return false;
+    }
+  }
+  if (g.root === f || !isWorth(ref g, f, size, list)) {
+    return false;
+  }
+  if (g.leaving === null) {
+    const most: u64 = g.loop === 0 ? MOST_INSIDE
+      : g.depth[g.loop] > 1 ? MOST_INSIDE_LOOPS
+      : MOST_INSIDE_LOOP;
+    g.budget = most > size * 4 ? most : size * 4;
+  }
+  g.budget = g.budget > size ? g.budget - size : 0;
+  return true;
+}
+
+function isWorth(ref g: Graph, f: Func, size: u64, list: Node | null): boolean {
+  if (
+    size <= (g.loop === 0 ? SMALL : g.depth[g.loop] > 1 ? SMALL_IN_LOOPS : SMALL_IN_LOOP)
+    || (f.callers === 1 && g.loop !== 0 && size <= SMALL_ALONE)
+  ) {
+    return true;
+  }
+  for (let argument: Node | null = list; argument !== null; argument = argument.next) {
+    const value = argument.first!;
+    if (isKnownFunction(ref g, value)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isKnownFunction(ref g: Graph, n: Node): boolean {
+  const first = n.first;
+  if (
+    n.kind === E_LAMBDA || (n.kind === E_OBJECT && first !== null && first.first!.kind === E_CODE)
+  ) {
+    return true;
+  }
+  return n.kind === E_NAME
+    && symbolOf(n)!.variable !== 0
+    && !isWhole(n.type)
+    && !isFloat(n.type)
+    && isManaged(n.type)
+    && closureOf(ref g, read(ref g, symbolOf(n)!.variable, TY_U64)) !== null;
+}
+
+// A function as a value is called with the parameters of its type.
+function isSameKind(f: Func, type: Func): boolean {
+  let one: Symbol | null = f.params;
+  let other: Symbol | null = type.params;
+  while (one !== null && other !== null) {
+    if (one.type !== other.type || one.marked !== other.marked) {
+      return false;
+    }
+    one = one.next;
+    other = other.next;
+  }
+  return one === null && other === null && f.result === type.result;
+}
+
+function callPart(
+  ref m: Compiler,
+  ref g: Graph,
+  ref f: Func,
+  ref list: Node | null,
+  at: u64,
+  object: u64,
+  into: Place | null,
+): u64 {
+  const lends: boolean = onlyLends(m, f, list);
+  const values: u64[] = [];
+  const parts: u64[] = [];
+  const lent: Lent[] = [];
+  const held = g.held;
+  let parameter: Symbol | null = f.params;
+  for (let argument: Node | null = list; argument !== null; argument = argument.next) {
+    const value = argument.first!;
+    const type: u64 = parameter!.type;
+    if (isWhole(type)) {
+      let place: Place | null = null;
+      const root = rootOf(value);
+      if (parameter!.marked && value.kind === E_NAME && !isWhole(value.type)) {
+        const symbol = symbolOf(value)!;
+        const piece: u64 = newPiece(ref g, 1);
+        const now: u64 = expression(ref m, ref g, ref value);
+        place = placeOfPiece(ref g, piece);
+        storeTo(ref g, place, memoryType(value.type), now);
+        lent.push({ piece, symbol });
+      } else if (
+        parameter!.marked
+        || (isPlace(value) && (lends || (root.kind === E_NAME && !symbolOf(root)!.lent)))
+      ) {
+        place = locate(ref m, ref g, ref value);
+      } else {
+        const piece: u64 = wholeToPiece(ref m, ref g, ref value);
+        place = placeOfPiece(ref g, piece);
+      }
+      const address: u64 = addressOfPlace(ref g, place);
+      values.push(address);
+      parts.push(place.part);
+    } else {
+      const one: u64 = expression(ref m, ref g, ref value);
+      values.push(one);
+      parts.push(0);
+      if ((type & TY_MODE) === TY_OWN && value.kind !== E_NAME) { // in case a later argument fails
+        const variable: u64 = newVariable(ref g);
+        setVariable(ref g, variable, one);
+        hold(ref g, variable, type, NONE);
+      }
+    }
+    parameter = parameter!.next;
+  }
+  g.held = held;
+  parameter = f.params;
+  for (let argument: Node | null = list; argument !== null; argument = argument.next) {
+    if ((parameter!.type & TY_MODE) === TY_OWN) {
+      consume(ref g, argument.first!);
+    }
+    parameter = parameter!.next;
+  }
+
+  const outside = m.func;
+  const inside: u64 = g.inside;
+  const previous = g.leaving;
+  const catching = g.catching;
+  const exits = g.exits;
+  const end: u64 = nextBlock(ref g);
+  const thrown: u64 = nextBlock(ref g);
+  g.cold[thrown] = true;
+  const leaving: Leaving = {
+    previous,
+    func: f,
+    end,
+    result: newVariable(ref g),
+    thrown,
+    error: newVariable(ref g),
+    target: into === null ? 0 : addressOfPlace(ref g, into),
+    part: into === null ? 0 : into.part,
+  };
+  const around = g.inlined[inside];
+  const caller = around === null ? outside! : around.func;
+  const lines: u64 = around === null ? 0 : around.lines;
+  g.did[DID_EXPAND] += 1;
+  g.inlined.push({ func: f, lines: caller.library ? lines : addLine(ref m, caller, at, lines) });
+  g.inside = u64(g.inlined.length) - 1;
+  g.leaving = leaving;
+  g.held = null;
+  g.catching = null;
+  g.exits = null;
+  m.func = f;
+
+  const self = f.self;
+  if (self !== null) {
+    self.variable = fixedVariable(ref g, object);
+  }
+  let k: usize = 0;
+  for (let one: Symbol | null = f.params; one !== null; one = one.next) {
+    one.far = isWhole(one.type);
+    one.part = parts[k];
+    if (one.far || !one.assigned && !one.lent && (one.type & TY_MODE) !== TY_OWN) {
+      one.variable = fixedVariable(ref g, values[k]);
+    } else {
+      one.variable = newVariable(ref g);
+      setVariable(ref g, one.variable, values[k]);
+      if ((one.type & TY_MODE) === TY_OWN) {
+        hold(ref g, one.variable, one.type, one.bit);
+      }
+    }
+    k++;
+  }
+  const body = f.body!;
+  statement(ref m, ref g, ref body);
+  if (g.now !== 0) {
+    releaseUntil(ref g, null);
+    leave(ref g, 0);
+  }
+  if (g.failed && g.culprit === null) {
+    g.culprit = f;
+  }
+
+  m.func = outside;
+  g.inside = inside;
+  g.leaving = previous;
+  g.held = held;
+  g.catching = catching;
+  g.exits = exits;
+  startSealed(ref g, thrown);
+  if (g.now !== 0) {
+    const error: u64 = read(ref g, leaving.error, TY_U64);
+    throwError(ref g, error);
+  }
+  startSealed(ref g, end);
+  if (g.now === 0) {
+    return 0;
+  }
+  const type: u64 = isWhole(f.result) || f.result === TY_VOID ? TY_VOID : valueType(f.result);
+  const result: u64 = type === TY_VOID ? 0 : read(ref g, leaving.result, type);
+  for (const one of lent) {
+    const back = placeOfPiece(ref g, one.piece);
+    const value: u64 = loadFrom(ref g, back, memoryType(one.symbol.type));
+    setVariable(ref g, one.symbol.variable, value);
+  }
+  return result;
+}
+
+// ---------------------------------------------------------------- statements
+
+function statements(ref m: Compiler, ref g: Graph, ref first: Node | null): void {
+  for (let one: Node | null = first; one !== null; one = one.next) {
+    const n = one;
+    statement(ref m, ref g, ref n);
+  }
+}
+
+export function statement(ref m: Compiler, ref g: Graph, ref n: Node): void {
+  if (g.now === 0 || g.failed) {
+    return;
+  }
+  const kind: u64 = n.kind;
+  const a = n.first;
+  if (kind === S_ASSIGN) {
+    assign(ref m, ref g, ref n);
+  } else if (kind === S_EXPRESSION) {
+    const value = a!;
+    if (isWhole(value.type)) {
+      wholeToPiece(ref m, ref g, ref value);
+    } else {
+      expression(ref m, ref g, ref value);
+    }
+  } else if (kind === S_DECLARE) {
+    const symbol = symbolOf(n)!;
+    const value = a!;
+    declare(ref m, ref g, ref symbol, ref value);
+    if ((symbol.type & TY_MODE) === TY_OWN) {
+      hold(ref g, symbol.variable, symbol.type, symbol.bit);
+    }
+  } else if (kind === S_GROUP) {
+    statements(ref m, ref g, ref a);
+  } else if (kind === S_BLOCK) {
+    const held = g.held;
+    statements(ref m, ref g, ref a);
+    leaveScope(ref g, held);
+  } else if (kind === S_IF) {
+    ifStatement(ref m, ref g, ref n);
+  } else if (kind === S_LOOP) {
+    loopStatement(ref m, ref g, ref n);
+  } else if (kind === S_RETURN) {
+    returnStatement(ref m, ref g, ref n);
+  } else if (kind === S_THROW) {
+    throwStatement(ref m, ref g, ref n);
+  } else if (kind === S_TRY) {
+    tryStatement(ref m, ref g, ref n);
+  } else if (kind === S_EACH) {
+    eachStatement(ref m, ref g, ref n);
+  } else if (kind === S_SWITCH) {
+    switchStatement(ref m, ref g, ref n);
+  } else if (kind === S_BREAK || kind === S_CONTINUE) {
+    let exit: Exit | null = g.exits;
+    while (kind === S_CONTINUE && exit!.continues === 0) {
+      exit = exit!.previous;
+    }
+    const target = exit!;
+    releaseUntil(ref g, target.held);
+    goTo(ref g, kind === S_BREAK ? target.breaks : target.continues);
+  } else {
+    g.failed = true;
+  }
+}
+
+function assign(ref m: Compiler, ref g: Graph, ref n: Node): void {
+  const place = n.first!;
+  const value = n.second!;
+  const operator: u64 = n.op;
+  const type: u64 = place.type;
+  if (place.kind === E_NAME && !isWhole(type)) {
+    const symbol = symbolOf(place)!;
+    let result: u64 = 0;
+    if (operator === NONE) {
+      result = expression(ref m, ref g, ref value);
+    } else {
+      const now: u64 = expression(ref m, ref g, ref place);
+      const by: u64 = expression(ref m, ref g, ref value);
+      result = operation(ref g, operator, type, now, by, false, n.at);
+    }
+    if (symbol.variable === 0) {
+      g.failed = true;
+      return;
+    }
+    setVariable(ref g, symbol.variable, result);
+    return;
+  }
+  const root = rootOf(place);
+  if (root.kind === E_NAME && isWhole(root.type)) {
+    const symbol = symbolOf(root)!;
+    if (symbol.far && !symbol.marked) { // it would need a copy of the value
+      g.failed = true;
+      return;
+    }
+  }
+  if (place.kind === E_FIELD && placesOf(place) !== null) {
+    unionAssign(ref m, ref g, ref n);
+    return;
+  }
+  const step = prepare(ref m, ref g, ref place);
+  if (isWhole(type)) {
+    if (isPlace(value)) {
+      const from = locate(ref m, ref g, ref value);
+      const to = reach(ref g, step);
+      copyWhole(ref m, ref g, type, to, from);
+    } else {
+      const piece: u64 = wholeToPiece(ref m, ref g, ref value);
+      const to = reach(ref g, step);
+      const from = placeOfPiece(ref g, piece);
+      copyWhole(ref m, ref g, type, to, from);
+    }
+    return;
+  }
+  let result: u64 = 0;
+  if (operator === NONE) {
+    result = expression(ref m, ref g, ref value);
+  } else {
+    const before = reach(ref g, step);
+    const now: u64 = loadFrom(ref g, before, typeIn(place));
+    const by: u64 = expression(ref m, ref g, ref value);
+    if (type === TY_STRING) {
+      result = joinTexts(ref g, now, by);
+    } else {
+      result = operation(ref g, operator, type, now, by, false, n.at);
+    }
+  }
+  const to = reach(ref g, step);
+  storeTo(ref g, to, typeIn(place), result);
+}
+
+function joinTexts(ref g: Graph, a: u64, b: u64): u64 {
+  const values: u64[] = [];
+  const symbols: Symbol[] = [];
+  const n = blankNode();
+  n.kind = E_CONCAT;
+  n.type = TY_STRING;
+  n.extra = 2;
+  const first = blankNode();
+  first.kind = S_EXPRESSION;
+  first.first = standIn(ref g, a, TY_STRING, ref values, ref symbols);
+  const second = blankNode();
+  second.kind = S_EXPRESSION;
+  second.first = standIn(ref g, b, TY_STRING, ref values, ref symbols);
+  first.next = second;
+  n.first = first;
+  return putCode(ref g, ref n, TY_STRING, 0, 0, ref values, ref symbols);
+}
+
+// A field of a union whose cases have it in different places.
+function unionAssign(ref m: Compiler, ref g: Graph, ref n: Node): void {
+  const place = n.first!;
+  const value = n.second!;
+  const base = place.first!;
+  if (isWhole(base.type) || isWhole(place.type)) {
+    g.failed = true;
+    return;
+  }
+  const values: u64[] = [];
+  const symbols: Symbol[] = [];
+  const copied = copyNode(ref n);
+  const field = copyNode(ref place);
+  const object: u64 = expression(ref m, ref g, ref base);
+  field.first = standIn(ref g, object, base.type, ref values, ref symbols);
+  copied.first = field;
+  if (n.op === NONE) {
+    const one: u64 = expression(ref m, ref g, ref value);
+    copied.second = standIn(ref g, one, value.type, ref values, ref symbols);
+  } else {
+    findNames(ref g, ref value, false, ref values, ref symbols);
+  }
+  const i: u64 = putCode(ref g, ref copied, TY_VOID, 1 | CODE_THROWS, 0, ref values, ref symbols);
+  changeAll(ref g, i);
+  afterCall(ref g, i, 0);
+}
+
+// The assignment to a variable that is all that a statement does, or null.
+function onlyAssignment(n: Node | null): Node | null {
+  let only = n;
+  if (only !== null && only.kind === S_BLOCK) {
+    only = only.first;
+  }
+  if (
+    only === null
+    || only.next !== null
+    || only.kind !== S_ASSIGN
+    || only.op !== NONE
+    || only.first!.kind !== E_NAME
+    || isWhole(only.first!.type)
+  ) {
+    return null;
+  }
+  return only;
+}
+
+function ifStatement(ref m: Compiler, ref g: Graph, ref n: Node): void {
+  const condition = n.first!;
+  const yes = n.second!;
+  const no = n.third;
+  const one = onlyAssignment(yes);
+  const other = onlyAssignment(no);
+  if (one !== null && other !== null && n.mask === 0) {
+    const symbol = symbolOf(one.first!)!;
+    const a = one.second!;
+    const b = other.second!;
+    if (symbolOf(other.first!) === symbol && choosesPlainly(condition, a, b)) {
+      const chosen: u64 = choosePlainly(ref m, ref g, ref condition, ref a, ref b);
+      setVariable(ref g, symbol.variable, chosen);
+      return;
+    }
+  }
+  const first: u64 = nextBlock(ref g);
+  const end: u64 = nextBlock(ref g);
+  const second: u64 = no === null ? end : nextBlock(ref g);
+  decide(ref m, ref g, ref condition, first, second);
+  startSealed(ref g, first);
+  statement(ref m, ref g, ref yes);
+  goTo(ref g, end);
+  if (no !== null) {
+    const rest = no;
+    startSealed(ref g, second);
+    statement(ref m, ref g, ref rest);
+    goTo(ref g, end);
+  }
+  startSealed(ref g, end);
+  releaseMask(ref g, n.mask);
+}
+
+interface Turn {
+  outer: u64; // loop
+  head: u64;
+  next: u64;
+}
+
+// The block before the loop, which is where the code is, goes to its first turn.
+function openLoop(ref g: Graph, exits: Exit | null, held: Held | null, end: u64): Turn {
+  const before: u64 = g.now;
+  const outer: u64 = g.loop;
+  const loop: u64 = newLoop(ref g, outer, before, 0);
+  g.loop = loop;
+  const head: u64 = nextBlock(ref g);
+  g.head[loop] = head;
+  const next: u64 = nextBlock(ref g);
+  goTo(ref g, head);
+  start(ref g, head);
+  const exit: Exit = { previous: exits, breaks: end, continues: next, held };
+  g.exits = exit;
+  return { outer, head, next };
+}
+
+function closeLoop(ref g: Graph, turn: Turn, exits: Exit | null): void {
+  sealBlock(ref g, turn.head);
+  g.loop = turn.outer;
+  g.exits = exits;
+}
+
+// The turns of a loop, which go to end after the last one.
+function turnsOf(
+  ref m: Compiler,
+  ref g: Graph,
+  ref n: Node,
+  end: u64,
+  order: u64,
+  guard: u64,
+): void {
+  const exits = g.exits;
+  const held = g.held;
+  const turn = openLoop(ref g, exits, held, end);
+  const loop: u64 = g.loop;
+  const body = n.body!;
+  statement(ref m, ref g, ref body);
+  goTo(ref g, turn.next);
+  startSealed(ref g, turn.next);
+  const step = n.third;
+  if (step !== null) {
+    const one = step;
+    statement(ref m, ref g, ref one);
+  }
+  const condition = n.second;
+  if (g.now !== 0) {
+    if (condition === null) {
+      goTo(ref g, turn.head);
+    } else {
+      const test = condition;
+      decide(ref m, ref g, ref test, turn.head, end);
+    }
+  }
+  if (g.turns === order || guard !== 0) { // it has no other loop inside
+    g.turn[loop] = order;
+    g.guard[loop] = guard;
+  }
+  closeLoop(ref g, turn, exits);
+  g.held = held;
+}
+
+// The condition is made twice: before the loop and at the end of each turn. So what is in the loop
+// only runs after it was true once.
+function loopStatement(ref m: Compiler, ref g: Graph, ref n: Node): void {
+  const held = g.held;
+  const exits = g.exits;
+  const first = n.first;
+  if (first !== null) {
+    const one = first;
+    statement(ref m, ref g, ref one);
+  }
+  const condition = n.second;
+  const end: u64 = nextBlock(ref g);
+  if (condition !== null) {
+    const test = condition;
+    const before: u64 = nextBlock(ref g);
+    decide(ref m, ref g, ref test, before, end);
+    startSealed(ref g, before);
+  }
+  if (g.now !== 0) {
+    g.turns += 1;
+    const order: u64 = g.turns;
+    if (order < u64(g.twice.length) && g.twice[order]) {
+      const guard: u64 = put(ref g, I_GUARD, TY_BOOLEAN, 0, 0, order);
+      const fast: u64 = nextBlock(ref g);
+      const slow: u64 = nextBlock(ref g);
+      branch(ref g, guard, fast, slow);
+      startSealed(ref g, fast);
+      turnsOf(ref m, ref g, ref n, end, order, guard);
+      startSealed(ref g, slow);
+      turnsOf(ref m, ref g, ref n, end, 0, 0);
+      g.turns = order;
+    } else {
+      turnsOf(ref m, ref g, ref n, end, order, 0);
+    }
+  }
+  startSealed(ref g, end);
+  releaseMask(ref g, n.mask);
+  leaveScope(ref g, held);
+}
+
+// for (const x of array)
+function eachStatement(ref m: Compiler, ref g: Graph, ref n: Node): void {
+  const held = g.held;
+  const exits = g.exits;
+  const expressed = n.first!;
+  const walk = walkOf(n)!;
+  const array = walk.array;
+  const index = walk.index;
+  const value = walk.value;
+  const element: u64 = value.type;
+  const size: u64 = sizeOf(m, element);
+  const fixed: u64 = isFixed(m, array.type) ? typeRecord(m, array.type).count : 0;
+  const isStored: boolean = isWhole(element);
+  const part: u64 = kindOf(element);
+  let source = placeAt(0, 0, M_FRAME);
+  if (fixed !== 0) {
+    if (array.far) {
+      source = locate(ref m, ref g, ref expressed);
+      const address: u64 = addressOfPlace(ref g, source);
+      array.variable = newVariable(ref g);
+      setVariable(ref g, array.variable, address);
+      source = placeAt(address, 0, source.part);
+    } else {
+      declare(ref m, ref g, ref array, ref expressed);
+      source = placeOfPiece(ref g, array.variable);
+    }
+  } else {
+    const from: u64 = expression(ref m, ref g, ref expressed);
+    array.variable = newVariable(ref g);
+    setVariable(ref g, array.variable, from);
+    source = placeAt(from, OBJ_LENGTH, M_HEAD + part);
+  }
+  index.variable = newVariable(ref g);
+  const zero: u64 = constant(ref g, 0);
+  setVariable(ref g, index.variable, zero);
+  const before: u64 = nextBlock(ref g);
+  const end: u64 = nextBlock(ref g);
+  const some: u64 = isThere(ref g, source, fixed, zero);
+  branch(ref g, some, before, end);
+  startSealed(ref g, before);
+  g.turns += 1;
+  const turn = openLoop(ref g, exits, held, end);
+  const at: u64 = read(ref g, index.variable, TY_U64);
+  const place = fixed !== 0
+    ? atIndex(ref g, source, at, size)
+    : elementOfArray(ref g, source.base, at, part, size);
+  if (!isStored) {
+    const one: u64 = loadFrom(ref g, place, memoryType(element));
+    g.known[one] = isObject(element);
+    value.variable = newVariable(ref g);
+    setVariable(ref g, value.variable, one);
+  } else if (value.far) {
+    const address: u64 = addressOfPlace(ref g, place);
+    value.part = place.part;
+    value.variable = newVariable(ref g);
+    setVariable(ref g, value.variable, address);
+  } else {
+    const piece: u64 = newPiece(ref g, wordsOf(m, element));
+    value.variable = piece;
+    const to = placeOfPiece(ref g, piece);
+    copyWhole(ref m, ref g, element, to, place);
+  }
+  const body = n.body!;
+  statement(ref m, ref g, ref body);
+  goTo(ref g, turn.next);
+  startSealed(ref g, turn.next);
+  if (g.now !== 0) {
+    const last: u64 = read(ref g, index.variable, TY_U64);
+    const one: u64 = constant(ref g, 1);
+    const following: u64 = put(ref g, I_ADD, TY_U64, last, one, 0);
+    g.scale[following] = INSIDE;
+    setVariable(ref g, index.variable, following);
+    const more: u64 = isThere(ref g, source, fixed, following);
+    branch(ref g, more, turn.head, end);
+  }
+  closeLoop(ref g, turn, exits);
+  startSealed(ref g, end);
+  releaseMask(ref g, n.mask);
+}
+
+function isThere(ref g: Graph, source: Place, fixed: u64, index: u64): u64 {
+  const count: u64 = fixed !== 0
+    ? constant(ref g, fixed)
+    : loadHead(ref g, source.base, OBJ_LENGTH, source.part);
+  return compared(ref g, OP_LT, TY_U64, index, count);
+}
+
+function switchStatement(ref m: Compiler, ref g: Graph, ref n: Node): void {
+  const value = n.first!;
+  const type: u64 = value.type;
+  const exits = g.exits;
+  const chosen: u64 = expression(ref m, ref g, ref value);
+  const end: u64 = nextBlock(ref g);
+  const otherwise: u64 = nextBlock(ref g);
+  const complete: boolean = n.third === null; // so the last case needs no comparison
+  const starts: u64[] = [];
+  for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
+    const block: u64 = nextBlock(ref g);
+    starts.push(block);
+    if (complete && clause.next === null) {
+      goTo(ref g, block);
+      break;
+    }
+    for (let label: Node | null = clause.first; label !== null; label = label.next) {
+      const literal = label.first!;
+      const one: u64 = expression(ref m, ref g, ref literal);
+      const same: u64 = type === TY_STRING
+        ? look(ref g, OP_EQ, COMPARE_TEXT, chosen, one)
+        : compared(ref g, OP_EQ, TY_U64, chosen, one);
+      const next: u64 = nextBlock(ref g);
+      branch(ref g, same, block, next);
+      startSealed(ref g, next);
+    }
+  }
+  goTo(ref g, otherwise);
+  const exit: Exit = { previous: exits, breaks: end, continues: 0, held: g.held };
+  g.exits = exit;
+  let i: usize = 0;
+  for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
+    goTo(ref g, starts[i]); // from the case before, if its end can be reached
+    startSealed(ref g, starts[i]);
+    const body = clause.second!;
+    statement(ref m, ref g, ref body);
+    i++;
+  }
+  goTo(ref g, otherwise);
+  startSealed(ref g, otherwise);
+  const rest = n.third;
+  if (rest !== null) {
+    const last = rest;
+    statement(ref m, ref g, ref last);
+  }
+  goTo(ref g, end);
+  g.exits = exits;
+  startSealed(ref g, end);
+  releaseMask(ref g, n.mask);
+}
+
+function returnStatement(ref m: Compiler, ref g: Graph, ref n: Node): void {
+  const value = n.first;
+  const type: u64 = m.func!.result;
+  let result: u64 = 0;
+  if (value !== null) {
+    const given = value;
+    if (isWhole(type)) {
+      const place = resultPlace(ref g);
+      wholeInto(ref m, ref g, ref given, place, 0);
+    } else {
+      result = expression(ref m, ref g, ref given);
+      if (isLinear(type) && given.kind === E_NAME) {
+        consume(ref g, given);
+      }
+    }
+  } else if (m.func === m.main && g.leaving === null) {
+    result = constant(ref g, 0); // the exit code
+  }
+  releaseUntil(ref g, null);
+  leave(ref g, result);
+}
+
+function leave(ref g: Graph, result: u64): void {
+  const leaving = g.leaving;
+  if (leaving === null) {
+    finish(ref g, I_RETURN, result);
+  } else if (g.now !== 0) {
+    if (result !== 0) {
+      setVariable(ref g, leaving.result, result);
+    }
+    goTo(ref g, leaving.end);
+  }
+}
+
+// Where the address for a result that is a struct is: the first variable of the function.
+// Where a result that is a struct goes.
+function resultPlace(ref g: Graph): Place {
+  const leaving = g.leaving;
+  if (leaving !== null) {
+    return addressed(g, leaving.target, leaving.part);
+  }
+  const target: u64 = read(ref g, MEMORIES, TY_U64);
+  return placeAt(target, 0, M_LENT);
+}
+
+function throwStatement(ref m: Compiler, ref g: Graph, ref n: Node): void {
+  if (n.flag === 2) { // what a catch without switch received
+    const kept: u64 = symbolOf(n.first!)!.variable;
+    const object: u64 = read(ref g, kept + 1, TY_U64);
+    put(ref g, I_LEAVE, TY_VOID, object, 0, 0);
+    const error: u64 = read(ref g, kept, TY_U64);
+    throwError(ref g, error);
+    return;
+  }
+  const given = n.first;
+  let object: u64 = 0;
+  if (given !== null) {
+    const value = given;
+    object = expression(ref m, ref g, ref value);
+    put(ref g, I_LEAVE, TY_VOID, object, 0, 0);
+  }
+  let error: u64 = 0;
+  if (n.flag === 0) {
+    while ((n.extra >> error) !== 1) {
+      error++;
+    }
+    const known: u64 = constant(ref g, error);
+    throwError(ref g, known);
+    return;
+  }
+  const tag: u64 = loadFrom(ref g, placeAt(object, 0, M_FIXED), TY_U32);
+  let found: u64 = tag;
+  for (error = 1; error <= LAST_ERROR; error++) {
+    const other: u64 = tagOfError(m, error);
+    if ((n.extra >> error & 1) !== 0 && other !== error) { // the object has the number of another one
+      const wanted: u64 = constant(ref g, other);
+      const known: u64 = constant(ref g, error);
+      const same: u64 = compared(ref g, OP_EQ, TY_U64, tag, wanted);
+      const i: u64 = put(ref g, I_CHOOSE, TY_U64, same, known, 0);
+      g.c[i] = found;
+      found = i;
+    }
+  }
+  throwError(ref g, found);
+}
+
+function tryStatement(ref m: Compiler, ref g: Graph, ref n: Node): void {
+  const end: u64 = nextBlock(ref g);
+  const outer = g.catching;
+  const block: u64 = nextBlock(ref g);
+  g.cold[block] = true;
+  const variable: u64 = newVariable(ref g);
+  const catching: Catching = { previous: outer, block, variable, held: g.held };
+  g.catching = catching;
+  const body = n.first!;
+  statement(ref m, ref g, ref body);
+  g.catching = outer;
+  goTo(ref g, end);
+
+  startSealed(ref g, block);
+  if (g.now === 0) {
+    startSealed(ref g, end);
+    releaseMask(ref g, n.mask);
+    return;
+  }
+  const error: u64 = read(ref g, variable, TY_U64);
+  releaseMask(ref g, n.note);
+  if (n.flag !== 0) {
+    const undo = n.second!;
+    const symbol = symbolOf(undo)!;
+    const kept: u64 = newVariable(ref g);
+    newVariable(ref g);
+    symbol.variable = kept;
+    setVariable(ref g, kept, error);
+    const object: u64 = put(ref g, I_CAUGHT, TY_U64, 0, 0, 0);
+    setVariable(ref g, kept + 1, object);
+    const rest = undo.second!;
+    statement(ref m, ref g, ref rest);
+    goTo(ref g, end);
+    startSealed(ref g, end);
+    releaseMask(ref g, n.mask);
+    return;
+  }
+  const starts: u64[] = [];
+  for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
+    const arrives: u64 = nextBlock(ref g);
+    starts.push(arrives);
+    const received: boolean = isReceived(m, clause);
+    let object: u64 = 0;
+    if (received) {
+      object = newVariable(ref g);
+      symbolOf(clause)!.variable = object;
+    }
+    for (let label: Node | null = clause.first; label !== null; label = label.next) {
+      const wanted: u64 = constant(ref g, label.extra);
+      const same: u64 = compared(ref g, OP_EQ, TY_U64, error, wanted);
+      const next: u64 = nextBlock(ref g);
+      const mine: u64 = nextBlock(ref g);
+      branch(ref g, same, mine, next);
+      startSealed(ref g, mine);
+      if (received) {
+        if (hasObject(m, label.extra, label.value)) {
+          setVariable(ref g, object, put(ref g, I_CAUGHT, TY_U64, 0, 0, 0));
+        } else {
+          setVariable(ref g, object, put(ref g, I_TAG, TY_U64, error, 0, 0));
+        }
+      }
+      goTo(ref g, arrives);
+      startSealed(ref g, next);
+    }
+  }
+  finish(ref g, I_STOP, 0); // every error has a case
+
+  const exits = g.exits;
+  const exit: Exit = { previous: exits, breaks: end, continues: 0, held: g.held };
+  g.exits = exit;
+  let i: usize = 0;
+  for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
+    startSealed(ref g, starts[i]);
+    const rest = clause.second!;
+    statement(ref m, ref g, ref rest);
+    goTo(ref g, end);
+    i++;
+  }
+  g.exits = exits;
+  startSealed(ref g, end);
+  releaseMask(ref g, n.mask);
+}
+
+// ---------------------------------------------------------------- a function
+
+export function buildGraph(ref m: Compiler, ref g: Graph, ref f: Func): void {
+  g.root = f;
+  const entry: u64 = newBlock(ref g, 0);
+  g.sealed[entry] = true;
+  start(ref g, entry);
+  const target: u64 = newVariable(ref g);
+  if (isWhole(f.result)) {
+    setVariable(ref g, target, put(ref g, I_PARAMETER, TY_U64, 0, 0, TARGET_PARAMETER));
+  }
+  const self = f.self;
+  if (self !== null) {
+    self.variable = newVariable(ref g);
+    const given: u64 = put(ref g, I_PARAMETER, TY_U64, 0, 0, SELF_PARAMETER);
+    g.known[given] = true;
+    setVariable(ref g, self.variable, given);
+  }
+  let offset: u64 = FIRST_IN_STACK;
+  for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
+    const type: u64 = isWhole(parameter.type) ? TY_U64 : valueType(parameter.type);
+    const where: u64 = parameter.next === null ? LAST_PARAMETER : offset;
+    parameter.variable = newVariable(ref g);
+    parameter.part = parameter.marked ? M_LENT : M_FIXED;
+    const given: u64 = put(ref g, I_PARAMETER, type, 0, 0, where);
+    g.known[given] = isWhole(parameter.type) || isObject(parameter.type);
+    setVariable(ref g, parameter.variable, given);
+    if ((parameter.type & TY_MODE) === TY_OWN) {
+      hold(ref g, parameter.variable, parameter.type, parameter.bit);
+    }
+    offset += 8;
+  }
+  const body = f.body!;
+  statement(ref m, ref g, ref body);
+  if (g.now !== 0) {
+    releaseUntil(ref g, null);
+    let result: u64 = 0;
+    if (f === m.main) {
+      result = constant(ref g, 0);
+    }
+    finish(ref g, I_RETURN, result);
+  }
+}

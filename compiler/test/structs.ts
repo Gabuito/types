@@ -3,18 +3,20 @@
 // 2. Programas sorteados que copiam, trocam, passam e devolvem valores enquanto os vetores e objetos de onde eles
 //    vieram crescem, encolhem ou são trocados no meio do comando. A referência é o mesmo programa em JavaScript, com
 //    cada cópia feita à mão na leitura.
-// Uso: node compiler/test/structs.ts [--seed N] [--count N] [--layouts N] [--moves N] [--compiler ARQUIVO] [--wine] [--work PASTA]
+// Uso: node compiler/test/structs.ts [--seed N] [--count N] [--each N] [--plain] [--layouts N] [--moves N] [--compiler ARQUIVO] [--wine] [--work PASTA]
 import { spawn, spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { compiler as built, exe, wine, workFolder } from "./system.ts";
+import { countDid, compiler as built, exe, wine, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
     seed: { type: "string", default: "1" },
     count: { type: "string", default: "4000" },
+    each: { type: "string", default: "40" }, // programas por arquivo
+    plain: { type: "boolean", default: false }, // compara também com o compilador sem o otimizador
     layouts: { type: "string", default: "200" },
     moves: { type: "string", default: "400" },
     compiler: { type: "string", default: built },
@@ -22,9 +24,9 @@ const { values: options } = parseArgs({
     work: { type: "string" },
   },
 });
+const EACH = Number(options.each);
 const compiler = resolve(options.compiler);
 const folder = workFolder("structs");
-const EACH = 40; // programas por arquivo
 
 let state = 0;
 function below(n: number): number { // mulberry32
@@ -1004,6 +1006,7 @@ function start(path: string, given: string[]): Promise<{ status: number | null; 
   });
 }
 
+const did: Record<string, number> = {}; // em quantos arquivos o otimizador fez cada coisa
 async function programs(): Promise<void> {
   const total = Number(options.count);
   let next = 0;
@@ -1015,14 +1018,21 @@ async function programs(): Promise<void> {
       const source = join(folder, `program${worker}.ty`);
       const output = join(folder, `program${worker}${exe}`);
       writeFileSync(source, made.text);
-      const build = await start(compiler, ["build", source, "-o", output]);
+      const build = await start(compiler, ["build", "--internal-did", source, "-o", output]);
+      countDid(did, build.stderr);
       if (build.status !== 0) {
         failed(`semente ${options.seed}, a partir do ${first}: ${build.stderr.slice(0, 600)}`, made.text);
         continue;
       }
+      const other = join(folder, `plain${worker}${exe}`);
+      if (options.plain) await start(compiler, ["build", "--internal-plain", source, "-o", other]);
       for (let i = 0; i < made.expected.length; i++) {
         const { output: wanted, stops } = made.expected[i]!;
         const got = await start(output, [String(i)]);
+        if (options.plain && JSON.stringify(got) !== JSON.stringify(await start(other, [String(i)]))) {
+          failed(`semente ${options.seed}, a partir do ${first}, programa ${i}: outro resultado sem o otimizador`, made.text);
+          break;
+        }
         const right = stops ? got.status === 101 && /D000[13]/.test(got.stderr) : got.status === 0;
         if (!right || got.stdout.replaceAll("\r", "") !== wanted) {
           const ours = got.stdout.split("\n");
@@ -1033,7 +1043,7 @@ async function programs(): Promise<void> {
       }
     }
   }));
-  console.log(`${total} programas a partir da semente ${options.seed}: ${failures} falhas; ${JSON.stringify(seen)}`);
+  console.log(`${total} programas a partir da semente ${options.seed}: ${failures} falhas; ${JSON.stringify(seen)}; otimizados, em grupos de ${EACH}: ${JSON.stringify(did)}`);
 }
 
 // ---------------------------------------------------------------- fill e set

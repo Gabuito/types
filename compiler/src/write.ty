@@ -58,6 +58,7 @@ import {
   jumpIf,
   moveImmediate,
   newLabel,
+  noteCall,
   operandMemory,
   operandRegister,
   room,
@@ -360,6 +361,7 @@ function callMove(ref m: Compiler, c: ref u8[], entry: u64): void {
   fix.next = m.callFixes;
   m.callFixes = fix;
   m.pos += 4;
+  noteCall(ref m);
 }
 
 export function placeMove(ref m: Compiler, c: ref u8[]): void throws Limit {

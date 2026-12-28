@@ -1,0 +1,192 @@
+import { checkAhead } from "./ahead.ty";
+import { allot, Allotment } from "./allot.ty";
+import { NEVER, buildGraph } from "./build.ty";
+import { isFloat } from "./compound.ty";
+import { TY_VOID } from "./defs.ty";
+import {
+  DID_FUNCTION,
+  DID_WRONG,
+  Graph,
+  I_ADD,
+  I_CHOOSE,
+  I_COMPARE,
+  I_CONSTANT,
+  I_DIV,
+  I_GUARD,
+  I_NOTHING,
+  I_PHI,
+  I_STORE,
+  clearGraph,
+} from "./graph.ty";
+import {
+  Shape,
+  countUses,
+  dropUnused,
+  dropWays,
+  joinEqual,
+  leaveLoops,
+  objectsOf,
+  promotePieces,
+  settleGraph,
+  shapeOf,
+  splitPlaces,
+} from "./improve.ty";
+import { Compiler, Func } from "./shapes.ty";
+
+// Each value has the kind of register that the instructions that use it expect. Only for the tests:
+// counts those that do not.
+function countWrong(g: Graph): u64 {
+  let wrong: u64 = 0;
+  for (let i: u64 = 1; i < g.count; i++) {
+    const op: u64 = g.op[i];
+    if (g.block[i] === 0 || op === I_NOTHING) {
+      continue;
+    }
+    const type: u64 = g.type[i];
+    if (op === I_STORE && !isLike(g, g.d[i], type)) {
+      wrong++;
+    }
+    if (op >= I_ADD && op <= I_DIV && !(isLike(g, g.a[i], type) && isLike(g, g.b[i], type))) {
+      wrong++;
+    }
+    if (op === I_COMPARE && !(isLike(g, g.a[i], g.scale[i]) && isLike(g, g.b[i], g.scale[i]))) {
+      wrong++;
+    }
+    if (op === I_CHOOSE && !(isLike(g, g.b[i], type) && isLike(g, g.c[i], type))) {
+      wrong++;
+    }
+    for (let k: u64 = 0; op === I_PHI && type !== TY_VOID && k < g.length[i]; k++) {
+      if (!isLike(g, g.lists[g.list[i] + k], type)) {
+        wrong++;
+      }
+    }
+  }
+  return wrong;
+}
+
+function isLike(g: Graph, value: u64, type: u64): boolean {
+  return isFloat(type) ? g.type[value] === type : !isFloat(g.type[value]);
+}
+
+const MOST_INSTRUCTIONS: u64 = 60000; // over this, the time to compile would grow too much
+const MOST_TRIES: u64 = 20;
+
+// Reads the function into the graph. Says if the graph can have it.
+function readFunction(ref m: Compiler, ref g: Graph, ref f: Func): boolean {
+  const lines: usize = m.lines.length;
+  let tries: u64 = 0;
+  while (true) {
+    clearGraph(ref g);
+    buildGraph(ref m, ref g, ref f);
+    if (!g.failed) {
+      return g.count <= MOST_INSTRUCTIONS;
+    }
+    while (m.lines.length > lines) {
+      m.lines.pop();
+    }
+    const culprit = g.culprit;
+    if (culprit === null || tries === MOST_TRIES) {
+      return false;
+    }
+    culprit.size = NEVER; // it is called, and not part of this one
+    tries++;
+  }
+}
+
+function improve(ref g: Graph): Shape {
+  settleGraph(ref g);
+  dropUnused(ref g);
+  promotePieces(ref g);
+  settleGraph(ref g);
+  return joinAll(ref g);
+}
+
+function joinAll(ref g: Graph): Shape {
+  let shape = shapeOf(ref g);
+  joinEqual(ref g, shape);
+  if (dropWays(ref g)) {
+    shape = shapeOf(ref g);
+    joinEqual(ref g, shape);
+  }
+  return shape;
+}
+
+// The loops with checks that can be made before them, by the order that they were read.
+function loopsWithChecks(ref g: Graph, shape: Shape): boolean[] {
+  const found: boolean[] = [];
+  if (g.loops === 1) {
+    return found;
+  }
+  const objects = objectsOf(ref g);
+  const count: u64 = g.count;
+  for (let loop: u64 = 1; loop < g.loops; loop++) {
+    const order: u64 = g.turn[loop];
+    if (order !== 0 && checkAhead(ref g, shape, loop, 0, objects, count)) {
+      while (u64(found.length) <= order) {
+        found.push(false);
+      }
+      found[order] = true;
+    }
+  }
+  return found;
+}
+
+// Makes the graph of the function and improves it. Returns null if the function has something that
+// the graph does not: then the generator makes its code alone.
+export function optimize(ref m: Compiler, ref g: Graph, ref f: Func): Allotment | null {
+  if (m.isPlain || f.test !== 0) {
+    return null;
+  }
+  const lines: usize = m.lines.length;
+  g.twice = [];
+  if (!readFunction(ref m, ref g, ref f)) {
+    return null;
+  }
+  let shape = improve(ref g);
+  const twice = loopsWithChecks(ref g, shape);
+  if (twice.length > 0 && !g.isTight) { // again, with two copies of them
+    while (m.lines.length > lines) {
+      m.lines.pop();
+    }
+    g.twice = twice;
+    if (!readFunction(ref m, ref g, ref f)) {
+      return null;
+    }
+    shape = improve(ref g);
+    const objects = objectsOf(ref g);
+    const count: u64 = g.count;
+    for (let loop: u64 = 1; loop < g.loops; loop++) {
+      const guard: u64 = g.guard[loop];
+      if (
+        guard !== 0
+        && g.op[guard] === I_GUARD
+        && !checkAhead(ref g, shape, loop, guard, objects, count)
+      ) {
+        g.op[guard] = I_CONSTANT; // 0: the loop as it was written
+        g.value[guard] = 0;
+      }
+    }
+    shape = joinAll(ref g);
+  }
+  leaveLoops(ref g, shape);
+  splitPlaces(ref g, shape);
+  dropUnused(ref g);
+  countUses(ref g);
+  const last = shapeOf(ref g);
+  const reached: boolean[] = [];
+  for (let block: u64 = 0; block < g.blocks; block++) {
+    reached.push(false);
+  }
+  for (const block of last.order) {
+    reached[block] = true;
+  }
+  if (m.counts) {
+    g.did[DID_WRONG] = countWrong(g);
+  }
+  const done = allot(ref g, reached);
+  g.did[DID_FUNCTION] = 1;
+  for (let i: usize = 0; i < g.did.length; i++) {
+    m.did[i] += g.did[i];
+  }
+  return done;
+}

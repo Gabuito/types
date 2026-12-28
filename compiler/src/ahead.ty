@@ -1,0 +1,532 @@
+// The checks of a loop, made once before it. The function gets the loop twice: a copy without the
+// checks that are made ahead, and the loop as it was written, for when one of them fails. So what
+// stops the program still stops it in the same turn, after the same effects.
+import { isFloat } from "./compound.ty";
+import { OP_LE, OP_LT, OP_NE, TY_BOOLEAN, TY_U64, TY_U8, TY_USIZE } from "./defs.ty";
+import {
+  CHECKED,
+  Graph,
+  DID_AHEAD,
+  INSIDE,
+  countCheck,
+  I_ADD,
+  I_AND,
+  I_BOUNDS,
+  I_BRANCH,
+  I_CALL,
+  I_CODE,
+  I_COMPARE,
+  I_CONSTANT,
+  I_DIV,
+  I_LOAD,
+  I_MOD,
+  I_MOST,
+  I_MUL,
+  I_PHI,
+  I_PRESENT,
+  I_SHR,
+  I_SUB,
+  I_WRAP,
+  WRAPS,
+  copyInstruction,
+  insertBefore,
+  isInside,
+  isSafe,
+  makeInstruction,
+  removeInstruction,
+  widthOf,
+} from "./graph.ty";
+import { Shape, lessBy, mostOf } from "./improve.ty";
+
+const MOST_IN_LOOP: u64 = 400; // instructions of a loop that the function has twice
+const MOST_AHEAD: usize = 24; // comparisons before it
+const DEEP: u64 = 8;
+
+interface Ahead {
+  loop: u64;
+  place: u64; // what is made ahead goes before this instruction
+  made: u64[]; // it, so that nothing is made twice
+  needs: u64[]; // comparisons that have to be true
+  objects: boolean[]; // of the first instructions, this many
+  count: u64;
+  before: usize; // how many of needs were there before the check that is being tried
+  fails: boolean;
+}
+
+// ---------------------------------------------------------------- what is made ahead
+
+function put(ref g: Graph, ref s: Ahead, op: u64, type: u64, a: u64, b: u64, value: u64): u64 {
+  for (const i of s.made) {
+    if (
+      g.op[i] === op
+      && g.type[i] === type
+      && g.a[i] === a
+      && g.b[i] === b
+      && g.value[i] === value
+      && g.op[i] !== I_LOAD
+    ) {
+      return i;
+    }
+  }
+  const i: u64 = makeInstruction(ref g, op, type, a, b, value);
+  g.scale[i] = op === I_COMPARE ? TY_U64 : WRAPS;
+  insertBefore(ref g, s.place, i);
+  s.made.push(i);
+  return i;
+}
+
+function constant(ref g: Graph, ref s: Ahead, value: u64): u64 {
+  return put(ref g, ref s, I_CONSTANT, TY_U64, 0, 0, value);
+}
+
+function isConstant(g: Graph, value: u64): boolean {
+  return g.op[value] === I_CONSTANT;
+}
+
+function calculate(ref g: Graph, ref s: Ahead, op: u64, a: u64, b: u64): u64 {
+  if (isConstant(g, a) && isConstant(g, b)) {
+    const x: u64 = g.value[a];
+    const y: u64 = g.value[b];
+    return constant(
+      ref g,
+      ref s,
+      op === I_ADD ? wrap<u64>(x + y) : op === I_SUB ? wrap<u64>(x - y) : wrap<u64>(x * y),
+    );
+  }
+  if (isConstant(g, b) && g.value[b] === (op === I_MUL ? 1 : 0)) {
+    return a;
+  }
+  if (isConstant(g, a) && op !== I_SUB && g.value[a] === (op === I_MUL ? 1 : 0)) {
+    return b;
+  }
+  return put(ref g, ref s, op, TY_U64, a, b, 0);
+}
+
+// The copy without checks can only run if a < b, or a <= b, or another comparison without sign.
+function need(ref g: Graph, ref s: Ahead, operator: u64, a: u64, b: u64): void {
+  if (isConstant(g, b)) {
+    const most: u64 = mostOf(g, a, 4);
+    const y: u64 = g.value[b];
+    if (operator === OP_LE && most <= y || operator === OP_LT && most < y) {
+      return;
+    }
+    if (isConstant(g, a)) {
+      const x: u64 = g.value[a];
+      if (
+        operator === OP_NE && x !== y || operator === OP_LE && x <= y || operator === OP_LT && x < y
+      ) {
+        return;
+      }
+      s.fails = true;
+      return;
+    }
+  }
+  if (isConstant(g, a) && g.value[a] === 0 && operator === OP_LE) {
+    return;
+  }
+  if (a === b) {
+    s.fails = s.fails || operator !== OP_LE;
+    return;
+  }
+  const i: u64 = put(ref g, ref s, I_COMPARE, TY_BOOLEAN, a, b, operator);
+  if (!s.needs.includes(i)) {
+    s.needs.push(i);
+  }
+}
+
+// ---------------------------------------------------------------- the limits of a value
+
+// It does not have to be made: the place where the checks go already has it.
+function isThere(g: Graph, s: Ahead, value: u64): boolean {
+  const block: u64 = g.block[value];
+  return block === 0
+    || !isInside(g, block, s.loop) && (block !== g.before[s.loop] || block === g.block[s.place]);
+}
+
+function isUnsigned(type: u64): boolean {
+  return type >= TY_U8 && type <= TY_USIZE;
+}
+
+function limitOf(type: u64): u64 {
+  return 0xffffffffffffffff >> 64 - widthOf(type);
+}
+
+// a op b, that has to fit in the type of the value i.
+function fitting(ref g: Graph, ref s: Ahead, i: u64, a: u64, b: u64): u64 {
+  const op: u64 = g.op[i];
+  const limit: u64 = limitOf(g.type[i]);
+  const result: u64 = calculate(ref g, ref s, op, a, b);
+  if (op === I_SUB) {
+    need(ref g, ref s, OP_LE, b, a);
+    return result;
+  }
+  if (op === I_MUL) {
+    const half: u64 = constant(ref g, ref s, 0xffffffff);
+    need(ref g, ref s, OP_LE, a, half);
+    need(ref g, ref s, OP_LE, b, half);
+  } else if (limit === 0xffffffffffffffff) {
+    const x: u64 = mostOf(g, a, 4);
+    const y: u64 = mostOf(g, b, 4);
+    if (x > 0x7fffffffffffffff || y > 0x7fffffffffffffff) {
+      if (isConstant(g, a)) {
+        need(ref g, ref s, OP_LE, a, result);
+      } else {
+        need(ref g, ref s, OP_LE, b, result);
+      }
+    }
+  }
+  if (limit !== 0xffffffffffffffff) {
+    const most: u64 = constant(ref g, ref s, limit);
+    need(ref g, ref s, OP_LE, result, most);
+  }
+  return result;
+}
+
+function isSum(g: Graph, i: u64): boolean {
+  const op: u64 = g.op[i];
+  return (op === I_ADD || op === I_SUB || op === I_MUL) && isUnsigned(g.type[i]);
+}
+
+// The value, if it is the same in every turn, or 0.
+function exact(ref g: Graph, ref s: Ahead, i: u64, depth: u64): u64 {
+  if (i === 0 || isThere(g, s, i)) {
+    return i;
+  }
+  const op: u64 = g.op[i];
+  if (op === I_CONSTANT) {
+    const value: u64 = g.value[i];
+    return constant(ref g, ref s, value);
+  }
+  if (depth === 0) {
+    return 0;
+  }
+  const isLoad: boolean = op === I_LOAD;
+  if (isLoad) {
+    if (
+      !g.steady[i]
+      || g.b[i] !== 0
+      || g.a[i] >= s.count
+      || !s.objects[g.a[i]]
+      || !isThere(g, s, g.c[i])
+      || isFloat(g.type[i])
+    ) {
+      return 0;
+    }
+    for (const other of s.made) {
+      if (g.op[other] === I_LOAD && g.same[other] === 0 && g.uses[other] === i) {
+        return other;
+      }
+    }
+  } else if (op > I_WRAP || op === I_PHI || op < I_ADD) {
+    return 0;
+  }
+  const first: u64 = g.a[i];
+  const second: u64 = g.b[i];
+  const a: u64 = exact(ref g, ref s, first, depth - 1);
+  const b: u64 = exact(ref g, ref s, second, depth - 1);
+  if (a === 0 || b === 0 && second !== 0) {
+    return 0;
+  }
+  if (isSum(g, i)) {
+    return fitting(ref g, ref s, i, a, b);
+  }
+  const third: u64 = isLoad ? 0 : g.c[i];
+  const c: u64 = exact(ref g, ref s, third, depth - 1);
+  if (!isLoad && !isSafe(g, i) || c === 0 && third !== 0 || g.owner[i] !== 0) {
+    return 0;
+  }
+  const copy: u64 = copyInstruction(ref g, i);
+  g.a[copy] = a;
+  g.b[copy] = b;
+  if (!isLoad) {
+    g.c[copy] = c;
+  }
+  g.uses[copy] = i; // to find it again
+  insertBefore(ref g, s.place, copy);
+  s.made.push(copy);
+  return copy;
+}
+
+interface Walk {
+  start: u64; // the first value
+  step: u64; // the one of the next turn
+  from: u64; // the block where that is made
+}
+
+// What a variable of the loop has at the start of each turn.
+function walkOf(g: Graph, loop: u64, i: u64): Walk | null {
+  const head: u64 = g.head[loop];
+  if (g.op[i] !== I_PHI || g.block[i] !== head || g.comes[head].length !== 2) {
+    return null;
+  }
+  const back: u64 = isInside(g, g.comes[head][0], loop) ? 0 : 1;
+  const start: u64 = g.list[i];
+  return {
+    start: g.lists[start + 1 - back],
+    step: g.lists[start + back],
+    from: g.comes[head][back],
+  };
+}
+
+// The turn after this one only comes if step is less than the result, or less than or equal to it.
+function boundOf(g: Graph, loop: u64, step: u64, from: u64, equal: boolean): u64 {
+  let to: u64 = g.head[loop];
+  let block: u64 = from;
+  for (let k: u64 = 0; k < 8; k++) {
+    const last: u64 = g.last[block];
+    if (g.op[last] === I_BRANCH && g.yes[block] !== g.no[block]) {
+      const result: boolean = g.yes[block] === to;
+      const compare: u64 = g.a[last];
+      if (lessBy(g, compare, result, false, equal) === step && isUnsigned(g.scale[compare])) {
+        return lessBy(g, compare, result, true, equal);
+      }
+    }
+    if (block === g.head[loop] || g.comes[block].length !== 1) {
+      return 0;
+    }
+    to = block;
+    block = g.comes[block][0];
+  }
+  return 0;
+}
+
+// The most that the value has in any turn, or 0 if that is not known.
+function highest(ref g: Graph, ref s: Ahead, i: u64, depth: u64): u64 {
+  if (isThere(g, s, i)) {
+    return i;
+  }
+  const op: u64 = g.op[i];
+  const type: u64 = g.type[i];
+  const a: u64 = g.a[i];
+  const b: u64 = g.b[i];
+  if (depth === 0 || op === I_CONSTANT) {
+    return exact(ref g, ref s, i, 1);
+  }
+  const walk = walkOf(g, s.loop, i);
+  if (walk !== null) {
+    const step: u64 = walk.step;
+    const first: u64 = walk.start;
+    if (!isUnsigned(type) || g.a[step] !== i || g.scale[step] === WRAPS) {
+      return 0;
+    }
+    if (g.op[step] === I_SUB) {
+      return exact(ref g, ref s, first, depth - 1);
+    }
+    if (g.op[step] !== I_ADD) {
+      return 0;
+    }
+    const strict: u64 = boundOf(g, s.loop, step, walk.from, false);
+    const bound: u64 = strict !== 0 ? strict : boundOf(g, s.loop, step, walk.from, true);
+    if (bound === 0) {
+      return 0;
+    }
+    const start: u64 = exact(ref g, ref s, first, depth - 1);
+    const end: u64 = exact(ref g, ref s, bound, depth - 1);
+    if (start === 0 || end === 0) {
+      return 0;
+    }
+    need(ref g, ref s, strict !== 0 ? OP_LT : OP_LE, start, end);
+    const one: u64 = constant(ref g, ref s, 1);
+    return strict !== 0 ? calculate(ref g, ref s, I_SUB, end, one) : end;
+  }
+  if (isSum(g, i)) {
+    if (op === I_SUB) {
+      return g.scale[i] === WRAPS ? 0 : highest(ref g, ref s, a, depth - 1);
+    }
+    const x: u64 = highest(ref g, ref s, a, depth - 1);
+    const y: u64 = x === 0 ? 0 : highest(ref g, ref s, b, depth - 1);
+    return y === 0 ? 0 : fitting(ref g, ref s, i, x, y);
+  }
+  if (isUnsigned(type)) {
+    if (op === I_WRAP && isUnsigned(g.type[a])) {
+      const x: u64 = highest(ref g, ref s, a, depth - 1);
+      if (x !== 0) {
+        const most: u64 = constant(ref g, ref s, limitOf(type));
+        need(ref g, ref s, OP_LE, x, most);
+      }
+      return x;
+    }
+    if (op === I_MOD && isConstant(g, b) && g.value[b] !== 0) {
+      return constant(ref g, ref s, g.value[b] - 1);
+    }
+    if (op === I_AND && isConstant(g, b)) {
+      return constant(ref g, ref s, g.value[b]);
+    }
+    if (op === I_DIV || op === I_MOD || op === I_SHR) {
+      return highest(ref g, ref s, a, depth - 1);
+    }
+  }
+  const same: u64 = exact(ref g, ref s, i, depth);
+  if (same !== 0) {
+    return same;
+  }
+  const most: u64 = mostOf(g, i, 4);
+  return most <= 0xffffffff ? constant(ref g, ref s, most) : 0;
+}
+
+// The least, which is 0 if nothing else is known.
+function lowest(ref g: Graph, ref s: Ahead, i: u64, depth: u64): u64 {
+  if (isThere(g, s, i)) {
+    return i;
+  }
+  const op: u64 = g.op[i];
+  if (depth > 0 && op !== I_CONSTANT) {
+    const walk = walkOf(g, s.loop, i);
+    if (walk !== null) {
+      const step: u64 = walk.step;
+      const first: u64 = walk.start;
+      if (
+        g.op[step] === I_ADD && g.a[step] === i && g.scale[step] !== WRAPS && isUnsigned(g.type[i])
+      ) {
+        return lowest(ref g, ref s, first, depth - 1);
+      }
+    } else if ((op === I_ADD || op === I_MUL) && isUnsigned(g.type[i]) && g.scale[i] !== WRAPS) {
+      const first: u64 = g.a[i];
+      const second: u64 = g.b[i];
+      const x: u64 = lowest(ref g, ref s, first, depth - 1);
+      const y: u64 = lowest(ref g, ref s, second, depth - 1);
+      return calculate(ref g, ref s, op, x, y);
+    }
+  }
+  const same: u64 = exact(ref g, ref s, i, depth);
+  return same !== 0 ? same : constant(ref g, ref s, 0);
+}
+
+// ---------------------------------------------------------------- the checks
+
+// What has to be true before the loop for the check i to pass in every turn goes to s.needs.
+function isAhead(ref g: Graph, ref s: Ahead, i: u64): boolean {
+  const op: u64 = g.op[i];
+  const a: u64 = g.a[i];
+  const b: u64 = g.b[i];
+  if (op === I_BOUNDS) {
+    const count: u64 = exact(ref g, ref s, b, DEEP);
+    const most: u64 = count === 0 ? 0 : highest(ref g, ref s, a, DEEP);
+    if (most === 0) {
+      return false;
+    }
+    need(ref g, ref s, OP_LT, most, count);
+    return true;
+  }
+  if (op === I_MOST) {
+    const most: u64 = highest(ref g, ref s, a, DEEP);
+    if (most === 0 || !isUnsigned(g.type[a])) {
+      return false;
+    }
+    const limit: u64 = constant(ref g, ref s, g.value[i]);
+    need(ref g, ref s, OP_LE, most, limit);
+    return true;
+  }
+  if (op === I_PRESENT) {
+    const value: u64 = exact(ref g, ref s, a, DEEP);
+    if (value === 0 || isFloat(g.type[a])) {
+      return false;
+    }
+    const nothing: u64 = constant(ref g, ref s, g.value[i]);
+    need(ref g, ref s, OP_NE, value, nothing);
+    return true;
+  }
+  if (isSum(g, i) && g.scale[i] === CHECKED) {
+    if (op !== I_SUB) {
+      return highest(ref g, ref s, i, DEEP) !== 0;
+    }
+    const most: u64 = highest(ref g, ref s, b, DEEP);
+    if (most === 0) {
+      return false;
+    }
+    const least: u64 = lowest(ref g, ref s, a, DEEP);
+    need(ref g, ref s, OP_LE, most, least);
+    return true;
+  }
+  return false;
+}
+
+// Looks for the checks of a loop that can be made before it. With a guard, which chooses the copy
+// without them, takes them out of that copy. Says if there is any.
+export function checkAhead(
+  ref g: Graph,
+  shape: Shape,
+  loop: u64,
+  guard: u64,
+  objects: boolean[],
+  count: u64,
+): boolean {
+  const blocks: u64[] = [];
+  let size: u64 = 0;
+  const many: u64 = shape.many[loop];
+  // from the head on, until all of them were seen
+  for (
+    let place: u64 = shape.place[g.head[loop]];
+    place !== 0 && u64(blocks.length) < many;
+    place++
+  ) {
+    const block: u64 = shape.order[place - 1];
+    if (!isInside(g, block, loop)) {
+      continue;
+    }
+    if (g.loopOf[block] !== loop) {
+      return false;
+    }
+    blocks.push(block);
+    for (let i: u64 = g.first[block]; i !== 0; i = g.next[i]) {
+      size++;
+      if (size > MOST_IN_LOOP || !g.cold[block] && (g.op[i] === I_CALL || g.op[i] === I_CODE)) {
+        return false;
+      }
+    }
+  }
+  if (blocks.length === 0 || g.cold[g.head[loop]]) {
+    return false;
+  }
+  const s: Ahead = {
+    loop,
+    place: guard !== 0 ? guard : g.last[g.before[loop]],
+    made: [],
+    needs: [],
+    objects,
+    count,
+    before: 0,
+    fails: false,
+  };
+  const passed: u64[] = [];
+  for (const block of blocks) {
+    for (let i: u64 = g.first[block]; i !== 0; i = g.next[i]) {
+      s.before = s.needs.length;
+      s.fails = false;
+      if (isAhead(ref g, ref s, i) && !s.fails && s.needs.length <= MOST_AHEAD) {
+        passed.push(i);
+      } else {
+        while (s.needs.length > s.before) {
+          s.needs.pop();
+        }
+      }
+    }
+  }
+  if (guard === 0 || passed.length === 0) {
+    return passed.length > 0;
+  }
+  g.did[DID_AHEAD] += 1;
+  for (const i of passed) {
+    countCheck(ref g, i);
+    const op: u64 = g.op[i];
+    if (op === I_BOUNDS || op === I_MOST || op === I_PRESENT) {
+      removeInstruction(ref g, i);
+    } else {
+      g.scale[i] = INSIDE;
+    }
+  }
+  let all: u64 = 0;
+  for (const one of s.needs) {
+    if (all === 0) {
+      all = one;
+    } else {
+      all = put(ref g, ref s, I_AND, TY_U64, all, one, 0);
+    }
+  }
+  if (all === 0) {
+    all = constant(ref g, ref s, 1);
+  }
+  g.a[g.last[g.block[guard]]] = all;
+  removeInstruction(ref g, guard);
+  return true;
+}

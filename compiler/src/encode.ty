@@ -196,6 +196,15 @@ export function callRuntime(ref m: Compiler, c: ref u8[], entry: u64): void {
   emit1(ref m, ref c, 0xe8);
   const pos: u64 = m.pos;
   emit32(ref m, ref c, distance(pos + 4, entry));
+  noteCall(ref m);
+}
+
+// A call in the code of a function that is part of another one: what stops there shows who called.
+export function noteCall(ref m: Compiler): void {
+  const within = m.within;
+  if (within !== null && within.lines !== 0) {
+    m.sites.push({ returns: m.pos, at: 0, lines: within.lines });
+  }
 }
 
 // ---------------------------------------------------------------- labels

@@ -1332,3 +1332,16 @@ export function main(): void uses io.out {
 }
 --- 0
 8
+=== tirar de um Map com valores f64 e f32
+export function main(): void uses io.out {
+  const m = new Map<string, f64>();
+  const single = new Map<u32, f32>();
+  m.set("a", 1.5);
+  m.set("b", 2.5);
+  single.set(1, 0.5);
+  m.delete("a");
+  single.delete(1);
+  print(`${m.size} ${single.size} ${m.get("b") ?? f64(0)}`);
+}
+--- 0
+1 0 2.5

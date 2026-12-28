@@ -1,0 +1,1487 @@
+import { isFloat } from "./compound.ty";
+import {
+  OP_EQ,
+  OP_GE,
+  OP_GT,
+  OP_LE,
+  OP_LT,
+  OP_NE,
+  TY_BOOLEAN,
+  TY_I64,
+  TY_U16,
+  TY_U32,
+  TY_U64,
+  TY_U8,
+  TY_USIZE,
+  TY_VOID,
+} from "./defs.ty";
+import {
+  CHECKED,
+  Graph,
+  INSIDE,
+  I_ADD,
+  I_ADDRESS,
+  I_AND,
+  I_BITS,
+  I_BOUNDS,
+  I_BRANCH,
+  I_CHOOSE,
+  I_CODE,
+  I_COMPARE,
+  I_CONSTANT,
+  I_DIV,
+  I_ERROR,
+  I_FITS,
+  I_FRAME,
+  I_JUMP,
+  I_LOAD,
+  I_LOOK,
+  I_MEMORY,
+  I_MOD,
+  I_MOST,
+  I_MUL,
+  I_NEGATE,
+  I_NOTHING,
+  I_OR,
+  I_PARAMETER,
+  I_PHI,
+  I_PRESENT,
+  I_SHL,
+  I_SHR,
+  I_STORE,
+  I_SUB,
+  I_TEXT,
+  I_WRAP,
+  I_XOR,
+  WRAPS,
+  DID_JOIN,
+  DID_LEFT,
+  DID_PIECE,
+  DID_SIMPLE,
+  DID_SPLIT,
+  DID_STORED,
+  DID_WAY,
+  countCheck,
+  currentOf,
+  fitsImmediate,
+  insertBefore,
+  isInside,
+  isSafe,
+  makeInstruction,
+  readVariable,
+  removeInstruction,
+  simplifyPhi,
+  takeFlags,
+  takeList,
+  takeOut,
+  takeRoom,
+  variableIn,
+  widthOf,
+  writeVariable,
+} from "./graph.ty";
+
+// ================================================================ the optimizer
+// Each step leaves a graph that does the same as the one before: the same output, and the first
+// check that fails is the same one. So a check only goes away if one like it is always made before,
+// and only what cannot stop the program changes its place.
+
+// What the steps know of the blocks.
+export interface Shape {
+  order: u64[]; // blocks, each one after all that always run before it
+  place: u64[]; // of each block in that order, or 0
+  above: u64[]; // the last block that always runs before each one, or 0
+  below: u64[]; // the opposite: the first one, and the next one with the same above
+  beside: u64[];
+  many: u64[]; // by loop: how many blocks are in it, and not in another one inside it
+}
+
+// ---------------------------------------------------------------- the values that took others' place
+
+// Every instruction names the values as they are now.
+export function settleGraph(ref g: Graph): void {
+  if (!g.replaced) {
+    return;
+  }
+  settlePhis(ref g);
+  g.replaced = false;
+  for (let i: u64 = 1; i < g.count; i++) {
+    if (g.op[i] !== I_NOTHING) {
+      settleOne(ref g, i);
+    }
+  }
+}
+
+// The same, if only what comes from the end of a loop can be old.
+function settlePhis(ref g: Graph): void {
+  if (!g.replaced) {
+    return;
+  }
+  g.replaced = false;
+  const lists: usize = g.listsUsed;
+  const phis = takeList(ref g);
+  for (let i: u64 = 1; i < g.count; i++) {
+    if (g.op[i] === I_PHI && g.block[i] !== 0) {
+      phis.push(i);
+    }
+  }
+  let changed: boolean = true;
+  let again: boolean = false; // others may name one that went away
+  while (changed) {
+    changed = false;
+    for (const i of phis) {
+      if (g.op[i] === I_PHI && simplifyPhi(ref g, i)) {
+        changed = true;
+        again = true;
+      }
+    }
+  }
+  if (!again) {
+    for (const i of phis) {
+      settleOne(ref g, i);
+    }
+  }
+  g.replaced = again;
+  g.listsUsed = lists;
+}
+
+function settleOne(ref g: Graph, i: u64): void {
+  const a: u64 = g.a[i];
+  if (g.same[a] !== 0) {
+    g.a[i] = currentOf(ref g, a);
+  }
+  const b: u64 = g.b[i];
+  if (g.op[i] !== I_CODE && g.same[b] !== 0) {
+    g.b[i] = currentOf(ref g, b);
+  }
+  const c: u64 = g.c[i];
+  if (g.same[c] !== 0) {
+    g.c[i] = currentOf(ref g, c);
+  }
+  const d: u64 = g.d[i];
+  if (g.same[d] !== 0) {
+    g.d[i] = currentOf(ref g, d);
+  }
+  const owner: u64 = g.owner[i];
+  if (g.same[owner] !== 0) {
+    g.owner[i] = currentOf(ref g, owner);
+  }
+  const start: u64 = g.list[i];
+  const length: u64 = g.length[i];
+  for (let k: u64 = start; k < start + length; k++) {
+    const value: u64 = g.lists[k];
+    if (g.same[value] !== 0) {
+      g.lists[k] = currentOf(ref g, value);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- blocks
+
+function afterAll(ref g: Graph): u64[] {
+  const lists: usize = g.listsUsed;
+  const flags: usize = g.flagsUsed;
+  const seen = takeFlags(ref g, g.blocks);
+  const found: u64[] = [];
+  const stack = takeList(ref g);
+  const step = takeList(ref g);
+  stack.push(1);
+  step.push(0);
+  seen[1] = true;
+  while (stack.length > 0) {
+    const top: usize = stack.length - 1;
+    const block: u64 = stack[top];
+    const turn: u64 = step[top];
+    step[top] = turn + 1;
+    if (turn < 2) {
+      const next: u64 = turn === 0 ? g.no[block] : g.yes[block];
+      if (next !== 0 && !seen[next]) {
+        seen[next] = true;
+        stack.push(next);
+        step.push(0);
+      }
+    } else {
+      found.push(block);
+      stack.pop();
+      step.pop();
+    }
+  }
+  found.reverse();
+  g.listsUsed = lists;
+  g.flagsUsed = flags;
+  return found;
+}
+
+export function shapeOf(ref g: Graph): Shape {
+  const order = afterAll(ref g);
+  const place = takeRoom(ref g, g.blocks); // until the next function
+  const above = takeRoom(ref g, g.blocks);
+  const below = takeRoom(ref g, g.blocks);
+  const beside = takeRoom(ref g, g.blocks);
+  const many = takeRoom(ref g, g.loops);
+  let position: u64 = 1;
+  for (const block of order) {
+    many[g.loopOf[block]] += 1;
+    place[block] = position;
+    position++;
+  }
+  above[1] = 1;
+  let changed: boolean = true;
+  while (changed) {
+    changed = false;
+    for (const block of order) {
+      if (block === 1) {
+        continue;
+      }
+      let found: u64 = 0;
+      for (const from of g.comes[block]) {
+        if (above[from] !== 0) {
+          found = found === 0 ? from : common(place, above, from, found);
+        }
+      }
+      if (above[block] !== found) {
+        above[block] = found;
+        changed = true;
+      }
+    }
+  }
+  above[1] = 0;
+  for (let i: usize = order.length; i > 0; i--) {
+    const block: u64 = order[i - 1];
+    if (block !== 1) {
+      beside[block] = below[above[block]];
+      below[above[block]] = block;
+    }
+  }
+  return { order, place, above, below, beside, many };
+}
+
+function common(place: readonly u64[], above: readonly u64[], a: u64, b: u64): u64 {
+  let one: u64 = a;
+  let other: u64 = b;
+  while (one !== other) {
+    while (place[one] > place[other]) {
+      one = above[one];
+    }
+    while (place[other] > place[one]) {
+      other = above[other];
+    }
+  }
+  return one;
+}
+
+// ---------------------------------------------------------------- pieces of the frame
+
+// The numbers inside a piece whose address goes nowhere become variables, so that they can be in
+// registers.
+export function promotePieces(ref g: Graph): void {
+  if (g.pieces === 1) {
+    return;
+  }
+  const kept: boolean[] = []; // it stays in the frame
+  const places: u64[][] = []; // by piece: distance, type and variable of each number
+  for (let piece: u64 = 0; piece < g.pieces; piece++) {
+    kept.push(false);
+    places.push([]);
+  }
+  for (let i: u64 = 1; i < g.count; i++) {
+    const op: u64 = g.op[i];
+    if (op === I_NOTHING) {
+      continue;
+    }
+    const a: u64 = g.a[i];
+    if (g.op[a] === I_FRAME) {
+      const piece: u64 = g.value[a];
+      if ((op !== I_LOAD && op !== I_STORE) || g.b[i] !== 0) {
+        kept[piece] = true;
+      } else if (!kept[piece] && !hasNumber(ref g, ref places[piece], i)) {
+        kept[piece] = true;
+      }
+    }
+    if (op !== I_CODE) {
+      keepPiece(g, ref kept, g.b[i]);
+    }
+    if (op === I_CHOOSE) {
+      keepPiece(g, ref kept, g.c[i]);
+    }
+    keepPiece(g, ref kept, g.d[i]);
+    const start: u64 = g.list[i];
+    for (let k: u64 = 0; k < g.length[i]; k++) {
+      keepPiece(g, ref kept, g.lists[start + k]);
+    }
+  }
+  // first what each block leaves, and then what comes from the blocks before
+  let found: boolean = false;
+  for (let block: u64 = 1; block < g.blocks; block++) {
+    for (let i: u64 = g.first[block]; i !== 0; i = g.next[i]) {
+      if (g.op[i] === I_STORE && isPromoted(g, kept, i)) {
+        found = true;
+        writeVariable(ref g, block, variableAt(g, places, i), g.d[i]);
+      }
+    }
+  }
+  if (!found && g.pieces === 1) {
+    return;
+  }
+  for (let block: u64 = 1; block < g.blocks; block++) {
+    const here: u64[] = []; // pairs
+    let i: u64 = g.first[block];
+    while (i !== 0) {
+      const next: u64 = g.next[i];
+      const op: u64 = g.op[i];
+      if ((op === I_LOAD || op === I_STORE) && isPromoted(g, kept, i)) {
+        const variable: u64 = variableAt(g, places, i);
+        let at: usize = 0;
+        while (at < here.length && here[at] !== variable) {
+          at += 2;
+        }
+        if (op === I_STORE) {
+          if (at === here.length) {
+            here.push(variable);
+            here.push(0);
+          }
+          here[at + 1] = g.d[i];
+          g.same[i] = g.c[i];
+        } else {
+          g.did[DID_PIECE] += 1;
+          g.same[i] = at < here.length
+            ? here[at + 1]
+            : valueBefore(ref g, block, variable, g.type[i]);
+        }
+        g.replaced = true;
+        removeInstruction(ref g, i);
+      }
+      i = next;
+    }
+  }
+  settleGraph(ref g);
+}
+
+function keepPiece(g: Graph, ref kept: boolean[], value: u64): void {
+  if (g.op[value] === I_FRAME) {
+    kept[g.value[value]] = true;
+  }
+}
+
+function isPromoted(g: Graph, kept: readonly boolean[], i: u64): boolean {
+  const base: u64 = g.a[i];
+  return g.op[base] === I_FRAME && !kept[g.value[base]];
+}
+
+// The load or store is of one of the numbers known, or of a new one that has no bytes of others.
+function hasNumber(ref g: Graph, ref places: u64[], i: u64): boolean {
+  const start: u64 = g.value[i];
+  const type: u64 = g.type[i];
+  const size: u64 = widthOf(type) / 8;
+  const bytes: u64 = type === 11 ? 4 : size;
+  for (let k: usize = 0; k < places.length; k += 3) {
+    if (places[k] === start) {
+      return places[k + 1] === type;
+    }
+    const other: u64 = places[k + 1] === 11 ? 4 : widthOf(places[k + 1]) / 8;
+    if (places[k] < start + bytes && start < places[k] + other) {
+      return false;
+    }
+  }
+  places.push(start);
+  places.push(type);
+  places.push(g.variableCount);
+  g.variableCount += 1;
+  return true;
+}
+
+function variableAt(g: Graph, places: readonly u64[][], i: u64): u64 {
+  const mine = places[g.value[g.a[i]]];
+  let k: usize = 0;
+  while (mine[k] !== g.value[i]) {
+    k += 3;
+  }
+  return mine[k + 2];
+}
+
+// What a variable has at the start of the block.
+function valueBefore(ref g: Graph, block: u64, variable: u64, type: u64): u64 {
+  if (g.comes[block].length === 1) {
+    return readVariable(ref g, g.comes[block][0], variable, type);
+  }
+  // as if the block gave it no value
+  const after: u64 = variableIn(g, block, variable);
+  if (after === 0) {
+    return readVariable(ref g, block, variable, type);
+  }
+  writeVariable(ref g, block, variable, 0);
+  const before: u64 = readVariable(ref g, block, variable, type);
+  writeVariable(ref g, block, variable, after);
+  return before;
+}
+
+// ---------------------------------------------------------------- what a value can be
+
+const MOST_ELEMENTS: u64 = 0x1000000000000; // a program has no more memory than this, in bytes
+
+// No more than this, without sign.
+export function mostOf(g: Graph, value: u64, depth: u64): u64 {
+  const op: u64 = g.op[value];
+  const type: u64 = g.type[value];
+  if (op === I_CONSTANT) {
+    return g.value[value];
+  }
+  if (op === I_COMPARE || op === I_LOOK || type === TY_BOOLEAN) {
+    return 1;
+  }
+  const all: u64 = type === TY_U8 ? 0xff
+    : type === TY_U16 ? 0xffff
+    : type === TY_U32 ? 0xffffffff
+    : 0xffffffffffffffff;
+  if (g.isCount[value]) {
+    return MOST_ELEMENTS;
+  }
+  if (depth === 0) {
+    return all;
+  }
+  const rest: u64 = depth - 1;
+  if (op === I_AND) {
+    const a: u64 = mostOf(g, g.a[value], rest);
+    const b: u64 = mostOf(g, g.b[value], rest);
+    return a < b ? a : b;
+  }
+  if (op === I_SHR && g.op[g.b[value]] === I_CONSTANT && type >= TY_U8) {
+    return mostOf(g, g.a[value], rest) >> (g.value[g.b[value]] & 63);
+  }
+  if (
+    op === I_MOD && g.op[g.b[value]] === I_CONSTANT && type >= TY_U8 && g.value[g.b[value]] !== 0
+  ) {
+    return g.value[g.b[value]] - 1;
+  }
+  if (
+    op === I_DIV && g.op[g.b[value]] === I_CONSTANT && type >= TY_U8 && g.value[g.b[value]] !== 0
+  ) {
+    return mostOf(g, g.a[value], rest) / g.value[g.b[value]];
+  }
+  if (op === I_CHOOSE) {
+    const a: u64 = mostOf(g, g.b[value], rest);
+    const b: u64 = mostOf(g, g.c[value], rest);
+    return a > b ? a : b;
+  }
+  if ((op === I_ADD || op === I_MUL) && type >= TY_U8 && !isFloat(type)) {
+    const a: u64 = mostOf(g, g.a[value], rest);
+    const b: u64 = mostOf(g, g.b[value], rest);
+    if (
+      op === I_ADD ? a <= MOST_ELEMENTS && b <= MOST_ELEMENTS : a <= 0xffffffff && b <= 0xffffffff
+    ) { // the sum of 64 bits is right
+      const sum: u64 = op === I_ADD ? a + b : a * b;
+      return sum < all ? sum : all;
+    }
+  }
+  return all;
+}
+
+// ---------------------------------------------------------------- equal values
+
+const TABLE: u64 = 4096;
+
+interface Table {
+  heads: u64[];
+  after: u64[]; // by instruction: the next one with the same hash
+  log: u64[]; // hashes, in the order that they came
+  facts: u64[]; // comparisons known to be true: a < b, or a <= b if it is in equal
+  bounds: u64[]; // b
+  equal: u64[];
+  less: boolean[]; // it is less than some value of its type
+  lessLog: u64[];
+}
+
+function hashOf(g: Graph, i: u64): u64 {
+  const sum: u64 =
+    g.op[i] * 7
+    + g.a[i] * 31
+    + g.b[i] * 1021
+    + g.c[i] * 65599
+    + (g.value[i] & 0xffffffff) * 17
+    + (g.value[i] >> 32) * 5
+    + (canOverflow(g.op[i]) ? 0 : g.scale[i]) * 3
+    + (g.type[i] & 0xff);
+  return (sum ^ sum >> 12) & TABLE - 1;
+}
+
+function canOverflow(op: u64): boolean {
+  return op >= I_ADD && op <= I_MOD || op === I_NEGATE;
+}
+
+// The second instruction, which comes later, gives the same as the first.
+function isSame(g: Graph, a: u64, b: u64): boolean {
+  return a === b
+    || g.op[a] === g.op[b]
+      && g.a[a] === g.a[b]
+      && g.b[a] === g.b[b]
+      && g.c[a] === g.c[b]
+      && g.value[a] === g.value[b]
+      && (
+        g.scale[a] === g.scale[b]
+        || canOverflow(g.op[a]) && (g.scale[a] !== WRAPS || g.scale[b] !== CHECKED)
+      )
+      && g.type[a] === g.type[b];
+}
+
+function find(g: Graph, t: Table, i: u64): u64 {
+  let entry: u64 = t.heads[hashOf(g, i)];
+  while (entry !== 0 && !isSame(g, entry, i)) {
+    entry = t.after[entry];
+  }
+  return entry;
+}
+
+function keep(g: Graph, ref t: Table, i: u64): void {
+  const hash: u64 = hashOf(g, i);
+  while (u64(t.after.length) <= i) {
+    t.after.push(0);
+  }
+  t.after[i] = t.heads[hash];
+  t.heads[hash] = i;
+  t.log.push(hash);
+}
+
+// Instructions that give the same when they have the same operands, checks included: one that comes
+// after another equal to it never fails.
+function repeats(op: u64): boolean {
+  return op !== I_NOTHING
+      && op !== I_PARAMETER
+      && op !== I_PHI
+      && op !== I_MEMORY
+      && op !== I_ERROR
+      && op <= I_PRESENT
+    || op === I_LOOK;
+}
+
+function numberOf(ref g: Graph, ref t: Table, value: u64): u64 {
+  const i: u64 = makeInstruction(ref g, I_CONSTANT, TY_U64, 0, 0, value);
+  return i;
+}
+
+function become(ref g: Graph, i: u64, op: u64, a: u64, b: u64, value: u64): void {
+  g.op[i] = op;
+  g.a[i] = a;
+  g.b[i] = b;
+  g.value[i] = value;
+}
+
+function setConstant(ref g: Graph, i: u64, value: u64): void {
+  g.type[i] = TY_U64;
+  g.scale[i] = 0;
+  become(ref g, i, I_CONSTANT, 0, 0, value);
+}
+
+function putConstant(ref g: Graph, ref t: Table, before: u64, value: u64): u64 {
+  const i: u64 = numberOf(ref g, ref t, value);
+  insertBefore(ref g, before, i);
+  return i;
+}
+
+function isPower(value: u64): boolean {
+  return value !== 0 && (value & value - 1) === 0;
+}
+
+function logOf(value: u64): u64 {
+  let bits: u64 = 0;
+  while (value >> bits !== 1) {
+    bits++;
+  }
+  return bits;
+}
+
+function isKnown(g: Graph, value: u64): boolean {
+  return g.op[value] === I_CONSTANT;
+}
+
+// The value of a comparison of constants.
+function compareConstants(operator: u64, signed: boolean, a: u64, b: u64): boolean {
+  const flip: u64 = signed ? 0x8000000000000000 : 0;
+  const x: u64 = a ^ flip;
+  const y: u64 = b ^ flip;
+  return operator === OP_EQ ? x === y
+    : operator === OP_NE ? x !== y
+    : operator === OP_LT ? x < y
+    : operator === OP_LE ? x <= y
+    : operator === OP_GT ? x > y
+    : x >= y;
+}
+
+function opposite(operator: u64): u64 {
+  return operator === OP_EQ ? OP_NE
+    : operator === OP_NE ? OP_EQ
+    : operator === OP_LT ? OP_GE
+    : operator === OP_LE ? OP_GT
+    : operator === OP_GT ? OP_LE
+    : OP_LT;
+}
+
+function limitOf(type: u64): u64 {
+  return 0xffffffffffffffff >> 64 - widthOf(type);
+}
+
+// The operation cannot pass the type.
+function addsUp(g: Graph, t: Table, a: u64, b: u64, type: u64): boolean {
+  const x: u64 = mostHere(g, t, a);
+  const y: u64 = mostHere(g, t, b);
+  const limit: u64 = limitOf(type);
+  return x <= limit && y <= limit - x;
+}
+
+function multipliesInside(g: Graph, t: Table, a: u64, b: u64, type: u64): boolean {
+  const x: u64 = mostHere(g, t, a);
+  const y: u64 = mostHere(g, t, b);
+  return x === 0 || y <= limitOf(type) / x;
+}
+
+// Makes the instruction simpler. Returns the value that takes its place, or 0.
+function simplify(ref g: Graph, ref t: Table, i: u64): u64 {
+  const op: u64 = g.op[i];
+  const type: u64 = g.type[i];
+  if (isFloat(type)) {
+    return 0;
+  }
+  if (
+    (op === I_ADD || op === I_MUL || op === I_AND || op === I_OR || op === I_XOR)
+    && isKnown(g, g.a[i])
+    && !isKnown(g, g.b[i])
+  ) {
+    const a: u64 = g.a[i];
+    g.a[i] = g.b[i];
+    g.b[i] = a;
+  }
+  const a: u64 = g.a[i];
+  const b: u64 = g.b[i];
+  const known: boolean = b !== 0 && op !== I_CODE && isKnown(g, b);
+  const x: u64 = g.value[a];
+  const y: u64 = known ? g.value[b] : 0;
+  const both: boolean = known && isKnown(g, a);
+  if (op === I_ADD || op === I_SUB) {
+    if (known && y === 0) {
+      return a;
+    }
+    if (
+      g.scale[i] === CHECKED
+      && op === I_ADD
+      && known
+      && y === 1
+      && a < u64(t.less.length)
+      && t.less[a]
+    ) {
+      countCheck(ref g, i);
+      g.scale[i] = INSIDE; // it is less than another one of its type
+    }
+    if (g.scale[i] === CHECKED && op === I_ADD && type >= TY_U8 && addsUp(g, t, a, b, type)) {
+      countCheck(ref g, i);
+      g.scale[i] = INSIDE;
+    }
+    if (g.scale[i] === CHECKED && op === I_SUB && type >= TY_U8 && isUnder(g, t, b, a, false, 4)) {
+      countCheck(ref g, i);
+      g.scale[i] = INSIDE;
+    }
+    if (both && type >= TY_U64 && (op === I_ADD ? x <= 0xffffffffffffffff - y : x >= y)) {
+      setConstant(ref g, i, op === I_ADD ? x + y : x - y);
+    }
+  } else if (op === I_MUL) {
+    if (known && y === 1) {
+      return a;
+    }
+    if (g.scale[i] === CHECKED && type >= TY_U8 && multipliesInside(g, t, a, b, type)) {
+      countCheck(ref g, i);
+      g.scale[i] = INSIDE;
+    }
+    if (both && type >= TY_U64 && x < 0x100000000 && y < 0x100000000) {
+      setConstant(ref g, i, x * y);
+    } else if (known && y === 2) {
+      become(ref g, i, I_ADD, a, a, 0);
+    } else if (known && g.scale[i] !== CHECKED && isPower(y) && type >= TY_U64) {
+      const bits: u64 = putConstant(ref g, ref t, i, logOf(y));
+      become(ref g, i, I_SHL, a, bits, 0);
+      g.scale[i] = 0;
+    }
+  } else if (op === I_DIV || op === I_MOD) {
+    if (known && type >= TY_U8 && isPower(y)) {
+      if (op === I_MOD) {
+        const mask: u64 = putConstant(ref g, ref t, i, y - 1);
+        become(ref g, i, I_AND, a, mask, 0);
+      } else if (y === 1) {
+        return a;
+      } else {
+        const bits: u64 = putConstant(ref g, ref t, i, logOf(y));
+        become(ref g, i, I_SHR, a, bits, 0);
+      }
+      g.scale[i] = 0;
+    } else if (type >= TY_U8 && isPositive(g, t, b, 3)) {
+      countCheck(ref g, i);
+      g.scale[i] = INSIDE;
+    }
+  } else if (op === I_AND) {
+    if (both) {
+      setConstant(ref g, i, x & y);
+    } else if (known && isPower(y + (y === 0xffffffffffffffff ? 0 : 1)) && mostOf(g, a, 4) <= y) {
+      return a;
+    }
+  } else if (op === I_OR || op === I_XOR) {
+    if (known && y === 0) {
+      return a;
+    }
+    if (both) {
+      setConstant(ref g, i, op === I_OR ? x | y : x ^ y);
+    } else if (op === I_XOR && known && y === 1 && g.op[a] === I_COMPARE && !isFloat(g.scale[a])) {
+      g.scale[i] = g.scale[a];
+      become(ref g, i, I_COMPARE, g.a[a], g.b[a], opposite(g.value[a]));
+    }
+  } else if (op === I_SHL || op === I_SHR) {
+    if (known && y === 0) {
+      return a;
+    }
+    if (both && type >= TY_U64 && y < 64) {
+      setConstant(ref g, i, op === I_SHL ? x << y : x >> y);
+    }
+  } else if (op === I_COMPARE) {
+    if (both) {
+      const yes: boolean = compareConstants(g.value[i], g.scale[i] === TY_I64, x, y);
+      setConstant(ref g, i, yes ? 1 : 0);
+    } else if (isKnown(g, a) && !isFloat(g.scale[i])) { // the constant goes to the right
+      const operator: u64 = g.value[i];
+      const turned: u64 = operator === OP_LT ? OP_GT
+        : operator === OP_LE ? OP_GE
+        : operator === OP_GT ? OP_LT
+        : operator === OP_GE ? OP_LE
+        : operator;
+      become(ref g, i, I_COMPARE, b, a, turned);
+    } else if (g.scale[i] === TY_U64) {
+      const operator: u64 = g.value[i];
+      const under: boolean = operator === OP_LT || operator === OP_GE;
+      const strict: boolean = under;
+      const isLeft: boolean =
+        operator === OP_LT || operator === OP_LE || operator === OP_GE || operator === OP_GT;
+      if (isLeft && isUnder(g, t, a, b, strict, 3)) { // a < b, or a <= b
+        setConstant(ref g, i, operator === OP_LT || operator === OP_LE ? 1 : 0);
+      } else if (isLeft && isUnder(g, t, b, a, !strict, 3)) { // b <= a, or b < a
+        setConstant(ref g, i, operator === OP_GE || operator === OP_GT ? 1 : 0);
+      } else if (operator <= OP_NE && known && y === 0 && isPositive(g, t, a, 3)) {
+        setConstant(ref g, i, operator === OP_NE ? 1 : 0);
+      }
+    }
+  } else if (op === I_WRAP) {
+    if (type >= TY_U8 && mostOf(g, a, 4) <= limitOf(type)) {
+      return a;
+    }
+  } else if (op === I_CHOOSE) {
+    if (isKnown(g, a)) {
+      return x === 0 ? g.c[i] : b;
+    }
+  } else if (op === I_BITS) {
+    if (g.op[a] === I_BITS && g.type[g.a[a]] === type) {
+      return g.a[a];
+    }
+  }
+  return 0;
+}
+
+// The check always passes, so it goes away.
+function neverFails(g: Graph, t: Table, i: u64): boolean {
+  const op: u64 = g.op[i];
+  const a: u64 = g.a[i];
+  if (op === I_BOUNDS) {
+    return isUnder(g, t, a, g.b[i], true, 4);
+  }
+  if (op === I_MOST) {
+    return mostOf(g, a, 4) <= g.value[i];
+  }
+  if (op === I_FITS) {
+    return mostOf(g, a, 4) < 1 << widthOf(g.scale[i]) - 1;
+  }
+  return op === I_PRESENT && isKnown(g, a) && g.value[a] !== g.value[i];
+}
+
+function sizeOfNumber(type: u64): u64 {
+  return type === 11 ? 4 : widthOf(type) / 8;
+}
+
+// The load finds the memory that matters to it: the last store that may have changed the place.
+// Returns the value that is there, if that store put it.
+function lookBack(ref g: Graph, i: u64): u64 {
+  let memory: u64 = g.c[i];
+  for (let turn: u64 = 0; turn < 32 && g.op[memory] === I_STORE; turn++) {
+    const same: boolean =
+      g.a[memory] === g.a[i] && g.b[memory] === g.b[i] && g.scale[memory] === g.scale[i];
+    const from: u64 = g.value[memory];
+    const to: u64 = g.value[i];
+    if (same && from === to && g.type[memory] === g.type[i]) {
+      g.c[i] = memory;
+      return g.d[memory];
+    }
+    const apart: boolean =
+      same && (from + sizeOfNumber(g.type[memory]) <= to || to + sizeOfNumber(g.type[i]) <= from);
+    const others: boolean =
+      g.op[g.a[memory]] === I_FRAME
+      && g.op[g.a[i]] === I_FRAME
+      && g.value[g.a[memory]] !== g.value[g.a[i]];
+    if (!apart && !others) {
+      break;
+    }
+    memory = g.c[memory];
+  }
+  g.c[i] = memory;
+  return 0;
+}
+
+// The two values are compared, and the first is less than the other if the comparison gives this
+// result: the operands in order, or 0. With equal, less than or equal.
+export function lessBy(
+  g: Graph,
+  compare: u64,
+  result: boolean,
+  second: boolean,
+  equal: boolean,
+): u64 {
+  if (g.op[compare] !== I_COMPARE || isFloat(g.scale[compare])) {
+    return 0;
+  }
+  const operator: u64 = result ? g.value[compare] : opposite(g.value[compare]);
+  if (operator === (equal ? OP_LE : OP_LT)) {
+    return second ? g.b[compare] : g.a[compare];
+  }
+  if (operator === (equal ? OP_GE : OP_GT)) {
+    return second ? g.a[compare] : g.b[compare];
+  }
+  return 0;
+}
+
+function addFact(ref t: Table, a: u64, b: u64, equal: boolean): void {
+  t.facts.push(a);
+  t.bounds.push(b);
+  t.equal.push(equal ? 1 : 0);
+}
+
+// a < b is known from here on.
+function learn(ref g: Graph, ref t: Table, a: u64, b: u64, how: u64): void {
+  const type: u64 = g.type[a];
+  if (how === TY_U64) {
+    addFact(ref t, a, b, false);
+  }
+  const fits: boolean = how === TY_U64 ? mostOf(g, b, 3) <= limitOf(type) : type === g.type[b];
+  while (u64(t.less.length) < g.count) {
+    t.less.push(false);
+  }
+  if (fits && !t.less[a]) {
+    t.less[a] = true;
+    t.lessLog.push(a);
+  }
+}
+
+function learnFrom(ref g: Graph, ref t: Table, compare: u64, result: boolean): void {
+  const a: u64 = lessBy(g, compare, result, false, false);
+  if (a !== 0) {
+    learn(ref g, ref t, a, lessBy(g, compare, result, true, false), g.scale[compare]);
+    return;
+  }
+  if (g.op[compare] !== I_COMPARE || g.scale[compare] !== TY_U64) {
+    return;
+  }
+  const x: u64 = lessBy(g, compare, result, false, true);
+  if (x !== 0) {
+    addFact(ref t, x, lessBy(g, compare, result, true, true), true);
+    return;
+  }
+  const one: u64 = g.a[compare];
+  const other: u64 = g.b[compare];
+  if (result === (g.value[compare] === OP_EQ)) {
+    addFact(ref t, one, other, true);
+    addFact(ref t, other, one, true);
+  } else if (g.op[other] === I_CONSTANT && g.value[other] === 0) { // it is not 0
+    addFact(ref t, other, one, false);
+  }
+}
+
+// What the facts say of two values without sign: a < b, or a <= b if it is not strict.
+function isUnder(g: Graph, t: Table, a: u64, b: u64, strict: boolean, depth: u64): boolean {
+  if (a === b) {
+    return !strict;
+  }
+  if (isKnown(g, b)) {
+    const most: u64 = mostOf(g, a, 4);
+    if (strict ? most < g.value[b] : most <= g.value[b]) {
+      return true;
+    }
+  }
+  if (isKnown(g, a)) {
+    if (g.value[a] === 0 && !strict) {
+      return true;
+    }
+    if (g.value[a] === (strict ? 0 : 1) && isPositive(g, t, b, depth)) {
+      return true;
+    }
+  }
+  if (depth === 0) {
+    return false;
+  }
+  const rest: u64 = depth - 1;
+  const type: u64 = g.type[a];
+  const op: u64 = g.op[a];
+  if (type >= TY_U8 && type <= TY_USIZE) {
+    const x: u64 = g.a[a];
+    const y: u64 = g.b[a];
+    if (op === I_SUB && g.scale[a] !== WRAPS) {
+      if (isUnder(g, t, x, b, strict && !isPositive(g, t, y, rest), rest)) {
+        return true;
+      }
+    } else if (op === I_SHR || op === I_DIV) {
+      if (isUnder(g, t, x, b, strict, rest)) {
+        return true;
+      }
+    } else if (op === I_AND) {
+      if (isUnder(g, t, x, b, strict, rest) || isUnder(g, t, y, b, strict, rest)) {
+        return true;
+      }
+    } else if (op === I_MOD) {
+      if (isUnder(g, t, y, b, false, rest) || isUnder(g, t, x, b, strict, rest)) {
+        return true;
+      }
+    } else if (op === I_CHOOSE) {
+      if (isUnder(g, t, y, b, strict, rest) && isUnder(g, t, g.c[a], b, strict, rest)) {
+        return true;
+      }
+    } else if (op === I_WRAP && g.type[x] >= TY_U8 && isUnder(g, t, x, b, strict, rest)) {
+      return true;
+    }
+  }
+  if (g.op[b] === I_ADD && g.type[b] >= TY_U8 && g.type[b] <= TY_USIZE && g.scale[b] !== WRAPS) {
+    const x: u64 = g.a[b];
+    const y: u64 = g.b[b];
+    if (
+      isUnder(g, t, a, x, strict && !isPositive(g, t, y, rest), rest)
+      || isUnder(g, t, a, y, strict, rest)
+    ) {
+      return true;
+    }
+  }
+  const count: u64 = u64(t.facts.length);
+  for (let k: u64 = 1; k <= count && k <= 40; k++) {
+    if (t.bounds[count - k] === b) {
+      const isEqual: boolean = t.equal[count - k] === 1;
+      const under: u64 = t.facts[count - k];
+      if (
+        under === a ? !(strict && isEqual) : isUnder(g, t, a, under, strict && isEqual, depth / 2)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// It is not 0.
+function isPositive(g: Graph, t: Table, value: u64, depth: u64): boolean {
+  if (isKnown(g, value)) {
+    return g.value[value] !== 0;
+  }
+  const count: u64 = u64(t.facts.length);
+  for (let k: u64 = 1; k <= count && k <= 40; k++) {
+    if (
+      t.bounds[count - k] === value
+      && (
+        t.equal[count - k] === 0 || depth !== 0 && isPositive(g, t, t.facts[count - k], depth / 2)
+      )
+    ) {
+      return true;
+    }
+  }
+  const type: u64 = g.type[value];
+  return depth !== 0
+    && g.op[value] === I_ADD
+    && type >= TY_U8
+    && type <= TY_USIZE
+    && g.scale[value] !== WRAPS
+    && (isPositive(g, t, g.b[value], depth - 1) || isPositive(g, t, g.a[value], depth - 1));
+}
+
+// No more than this, by the facts too.
+function mostHere(g: Graph, t: Table, value: u64): u64 {
+  let most: u64 = mostOf(g, value, 4);
+  const count: u64 = u64(t.facts.length);
+  for (let k: u64 = 1; k <= count && k <= 40; k++) {
+    if (t.facts[count - k] === value) {
+      const bound: u64 = mostOf(g, t.bounds[count - k], 4);
+      if (bound < most) {
+        most = bound;
+      }
+    }
+  }
+  return most;
+}
+
+// The block that decides that this one runs after the block from, through others that only jump.
+function decides(g: Graph, from: u64, to: u64): u64 {
+  let block: u64 = from;
+  let target: u64 = to;
+  while (g.op[g.last[block]] === I_JUMP && g.comes[block].length === 1) {
+    target = block;
+    block = g.comes[block][0];
+  }
+  return g.op[g.last[block]] === I_BRANCH && g.yes[block] !== g.no[block]
+    ? block * 2 + (g.yes[block] === target ? 1 : 0)
+    : 0;
+}
+
+function learnAt(ref g: Graph, ref t: Table, block: u64): void {
+  const comes = g.comes[block];
+  if (comes.length === 1) {
+    const from: u64 = comes[0];
+    const last: u64 = g.last[from];
+    if (g.op[last] === I_BRANCH && g.yes[from] !== g.no[from]) {
+      learnFrom(ref g, ref t, g.a[last], g.yes[from] === block);
+    }
+    return;
+  }
+  // a variable that every way here compared before
+  for (let phi: u64 = g.first[block]; phi !== 0 && g.op[phi] === I_PHI; phi = g.next[phi]) {
+    if (g.type[phi] === TY_VOID || isFloat(g.type[phi])) {
+      continue;
+    }
+    let bound: u64 = 0;
+    let how: u64 = 0;
+    let fits: boolean = true;
+    for (let k: u64 = 0; fits && k < u64(comes.length); k++) {
+      const found: u64 = decides(g, comes[k], block);
+      const compare: u64 = found === 0 ? 0 : g.a[g.last[found / 2]];
+      const result: boolean = found % 2 === 1;
+      const less: u64 = found === 0 ? 0 : lessBy(g, compare, result, false, false);
+      const than: u64 = less === 0 ? 0 : lessBy(g, compare, result, true, false);
+      fits =
+        less !== 0
+        && isEqualTo(ref g, less, g.lists[g.list[phi] + k])
+        && (bound === 0 || isEqualTo(ref g, bound, than));
+      if (fits && bound === 0) {
+        bound = than;
+        how = g.scale[compare];
+      }
+    }
+    if (fits && bound !== 0) {
+      learn(ref g, ref t, phi, currentOf(ref g, bound), how);
+    }
+  }
+}
+
+function isEqualTo(ref g: Graph, a: u64, b: u64): boolean {
+  const one: u64 = currentOf(ref g, a);
+  const other: u64 = currentOf(ref g, b);
+  if (one === other) {
+    return true;
+  }
+  if (!repeats(g.op[one])) {
+    return false;
+  }
+  settleOne(ref g, one);
+  settleOne(ref g, other);
+  return isSame(g, one, other);
+}
+
+// Each value is made only once in each path, and each check too.
+export function joinEqual(ref g: Graph, shape: Shape): void {
+  const rooms: usize = g.roomsUsed;
+  const lists: usize = g.listsUsed;
+  if (g.heads.length === 0) {
+    g.heads = new Array<u64>(usize(TABLE)).fill(0);
+  }
+  const t: Table = {
+    heads: g.heads, // the end of each block leaves them as they were
+    after: takeRoom(ref g, g.count),
+    log: takeList(ref g),
+    facts: takeList(ref g),
+    bounds: takeList(ref g),
+    equal: takeList(ref g),
+    less: g.less,
+    lessLog: takeList(ref g),
+  };
+  // the blocks as a tree: each one goes back to what was known above it
+  const stack = takeList(ref g);
+  const marks = takeList(ref g);
+  const lessMarks = takeList(ref g);
+  const factMarks = takeList(ref g);
+  stack.push(1);
+  while (stack.length > 0) {
+    const block: u64 = stack.pop()!;
+    if (block === 0) { // the end of one
+      const mark: u64 = marks.pop()!;
+      while (u64(t.log.length) > mark) {
+        const hash: u64 = t.log.pop()!;
+        t.heads[hash] = t.after[t.heads[hash]];
+      }
+      const factMark: u64 = factMarks.pop()!;
+      while (u64(t.facts.length) > factMark) {
+        t.facts.pop();
+        t.bounds.pop();
+        t.equal.pop();
+      }
+      const lessMark: u64 = lessMarks.pop()!;
+      while (u64(t.lessLog.length) > lessMark) {
+        t.less[t.lessLog.pop()!] = false;
+      }
+      continue;
+    }
+    marks.push(u64(t.log.length));
+    factMarks.push(u64(t.facts.length));
+    lessMarks.push(u64(t.lessLog.length));
+    stack.push(0);
+    joinIn(ref g, ref t, block);
+    for (let child: u64 = shape.below[block]; child !== 0; child = shape.beside[child]) {
+      stack.push(child);
+    }
+  }
+  g.roomsUsed = rooms;
+  g.listsUsed = lists;
+  settlePhis(ref g);
+  settleGraph(ref g); // only if a variable went away
+}
+
+function joinIn(ref g: Graph, ref t: Table, block: u64): void {
+  let i: u64 = g.first[block];
+  while (i !== 0 && g.op[i] === I_PHI) {
+    settleOne(ref g, i);
+    i = g.next[i];
+  }
+  learnAt(ref g, ref t, block);
+  while (i !== 0) {
+    const next: u64 = g.next[i];
+    settleOne(ref g, i);
+    let value: u64 = 0;
+    if (g.op[i] === I_LOAD) {
+      value = lookBack(ref g, i);
+      g.did[DID_STORED] += value === 0 ? 0 : 1;
+    } else if (g.op[i] <= I_ADDRESS) {
+      const op: u64 = g.op[i];
+      value = simplify(ref g, ref t, i);
+      g.did[DID_SIMPLE] += value === 0 && op === g.op[i] ? 0 : 1;
+    }
+    if (value === 0 && repeats(g.op[i])) {
+      if (neverFails(g, t, i)) {
+        countCheck(ref g, i);
+        removeInstruction(ref g, i);
+        i = next;
+        continue;
+      }
+      value = find(g, t, i);
+      if (value === 0) {
+        keep(g, ref t, i);
+        if (g.op[i] === I_BOUNDS) {
+          addFact(ref t, g.a[i], g.b[i], false);
+        }
+      } else {
+        g.did[DID_JOIN] += 1;
+        countCheck(ref g, i);
+      }
+    }
+    if (value !== 0) {
+      g.same[i] = value === i ? 0 : value;
+      g.replaced = true;
+      removeInstruction(ref g, i);
+    }
+    i = next;
+  }
+}
+
+// ---------------------------------------------------------------- ways that nothing takes
+
+function dropEdge(ref g: Graph, from: u64, to: u64): void {
+  let k: usize = 0;
+  while (g.comes[to][k] !== from) {
+    k++;
+  }
+  g.comes[to].splice(k, 1);
+  g.replaced = true; // its variables may be simpler
+  for (let phi: u64 = g.first[to]; phi !== 0 && g.op[phi] === I_PHI; phi = g.next[phi]) {
+    const start: u64 = g.list[phi];
+    g.length[phi] -= 1;
+    for (let j: u64 = u64(k); j < g.length[phi]; j++) {
+      g.lists[start + j] = g.lists[start + j + 1];
+    }
+  }
+}
+
+// Conditions that are always the same become jumps. Returns if there was one.
+export function dropWays(ref g: Graph): boolean {
+  let found: boolean = false;
+  for (let block: u64 = 1; block < g.blocks; block++) {
+    const last: u64 = g.last[block];
+    if (
+      last !== 0
+      && g.op[last] === I_BRANCH
+      && g.op[g.a[last]] === I_CONSTANT
+      && g.yes[block] !== g.no[block]
+    ) {
+      const yes: boolean = g.value[g.a[last]] !== 0;
+      const other: u64 = yes ? g.no[block] : g.yes[block];
+      if (!yes) {
+        g.yes[block] = g.no[block];
+      }
+      g.no[block] = 0;
+      g.op[last] = I_JUMP;
+      g.a[last] = 0;
+      dropEdge(ref g, block, other);
+      g.did[DID_WAY] += 1;
+      found = true;
+    }
+  }
+  if (!found) {
+    return false;
+  }
+  const reached: boolean[] = [];
+  for (let block: u64 = 0; block < g.blocks; block++) {
+    reached.push(false);
+  }
+  for (const block of afterAll(ref g)) {
+    reached[block] = true;
+  }
+  for (let block: u64 = 1; block < g.blocks; block++) {
+    if (!reached[block]) {
+      const yes: u64 = g.yes[block];
+      const no: u64 = g.no[block];
+      if (yes !== 0 && reached[yes]) {
+        dropEdge(ref g, block, yes);
+      }
+      if (no !== 0 && reached[no]) {
+        dropEdge(ref g, block, no);
+      }
+      while (g.first[block] !== 0) {
+        removeInstruction(ref g, g.first[block]);
+      }
+      g.yes[block] = 0;
+      g.no[block] = 0;
+      g.comes[block] = [];
+    }
+  }
+  settleGraph(ref g);
+  return true;
+}
+
+// ---------------------------------------------------------------- what a loop repeats
+
+// What always gives the same in a loop goes to before it.
+export function leaveLoops(ref g: Graph, shape: Shape): void {
+  if (g.loops === 1) {
+    return;
+  }
+  const known = objectsOf(ref g);
+  for (const block of shape.order) {
+    if (g.loopOf[block] === 0) {
+      continue;
+    }
+    let i: u64 = g.first[block];
+    while (i !== 0) {
+      const next: u64 = g.next[i];
+      if (canLeave(g, known, i)) {
+        let loop: u64 = g.loopOf[block];
+        let to: u64 = 0;
+        while (loop !== 0 && isOutside(g, i, loop)) {
+          to = g.before[loop];
+          loop = g.outer[loop];
+        }
+        if (to !== 0) {
+          g.did[DID_LEFT] += 1;
+          takeOut(ref g, i);
+          insertBefore(ref g, g.last[to], i);
+        }
+      }
+      i = next;
+    }
+  }
+}
+
+// In a[line + i], where only i changes in the loop, the place of a[line] is found before it.
+export function splitPlaces(ref g: Graph, shape: Shape): void {
+  const made: u64[] = [];
+  for (const block of shape.order) {
+    const loop: u64 = g.loopOf[block];
+    if (loop === 0 || g.cold[block]) {
+      continue;
+    }
+    for (let i: u64 = g.first[block]; i !== 0; i = g.next[i]) {
+      const op: u64 = g.op[i];
+      const sum: u64 = g.b[i];
+      if (
+        op !== I_LOAD && op !== I_STORE
+        || g.op[sum] !== I_ADD
+        || g.scale[sum] !== INSIDE
+        || g.type[sum] < TY_U8
+        || !isBefore(g, g.a[i], loop)
+      ) {
+        continue;
+      }
+      const first: boolean = isBefore(g, g.a[sum], loop);
+      if (first === isBefore(g, g.b[sum], loop)) {
+        continue;
+      }
+      const line: u64 = first ? g.a[sum] : g.b[sum];
+      const base: u64 = g.a[i];
+      let place: u64 = 0;
+      for (let k: usize = made.length; k > 0 && made.length - k < 64; k--) {
+        const one: u64 = made[k - 1];
+        if (
+          g.a[one] === base
+          && g.b[one] === line
+          && g.scale[one] === g.scale[i]
+          && g.block[one] === g.before[loop]
+        ) {
+          place = one;
+        }
+      }
+      if (place === 0) {
+        place = makeInstruction(ref g, I_ADDRESS, TY_U64, base, line, 0);
+        g.scale[place] = g.scale[i];
+        g.owner[place] = g.owner[i] !== 0 ? g.owner[i] : base;
+        insertBefore(ref g, g.last[g.before[loop]], place);
+        made.push(place);
+      }
+      g.did[DID_SPLIT] += 1;
+      g.owner[i] = g.owner[place];
+      g.a[i] = place;
+      g.b[i] = first ? g.b[sum] : g.a[sum];
+    }
+  }
+}
+
+// The values that are always the address of an object: a load can be before the condition that asks
+// if there is one.
+export function objectsOf(ref g: Graph): boolean[] {
+  const known = takeFlags(ref g, g.count); // until the next function
+  const lists: usize = g.listsUsed;
+  const phis = takeList(ref g);
+  for (let i: u64 = 1; i < g.count; i++) {
+    const op: u64 = g.op[i];
+    known[i] = g.known[i] || op === I_PHI || op === I_FRAME || op === I_TEXT;
+    if (op === I_PHI) {
+      phis.push(i);
+    }
+  }
+  let changed: boolean = true;
+  while (changed) {
+    changed = false;
+    for (const i of phis) {
+      if (known[i]) {
+        const start: u64 = g.list[i];
+        for (let k: u64 = 0; k < g.length[i]; k++) {
+          if (!known[g.lists[start + k]]) {
+            known[i] = false;
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+  g.listsUsed = lists;
+  return known;
+}
+
+function canLeave(g: Graph, known: readonly boolean[], i: u64): boolean {
+  const op: u64 = g.op[i];
+  if (op === I_LOAD) {
+    return g.steady[i] && g.b[i] === 0 && known[g.a[i]];
+  }
+  if (op === I_CONSTANT) {
+    return !fitsImmediate(g.value[i]);
+  }
+  if (
+    (op === I_DIV || op === I_MOD)
+    && !isFloat(g.type[i])
+    && (!isKnown(g, g.b[i]) || g.value[g.b[i]] === 0)
+  ) {
+    return false; // before the condition that says that it is not 0
+  }
+  return op !== I_PHI
+    && op !== I_ERROR
+    && op !== I_FRAME
+    && op !== I_MEMORY
+    && op !== I_LOOK
+    && op !== I_PARAMETER
+    && op !== I_CODE
+    && isSafe(g, i);
+}
+
+function isOutside(g: Graph, i: u64, loop: u64): boolean {
+  const op: u64 = g.op[i];
+  return isBefore(g, g.a[i], loop)
+    && isBefore(g, g.b[i], loop)
+    && (op !== I_CHOOSE && op !== I_LOAD || isBefore(g, g.c[i], loop))
+    && isBefore(g, g.owner[i], loop);
+}
+
+function isBefore(g: Graph, value: u64, loop: u64): boolean {
+  return value === 0 || g.block[value] === 0 || !isInside(g, g.block[value], loop);
+}
+
+// ---------------------------------------------------------------- what nothing uses
+
+export function countUses(ref g: Graph): void {
+  for (let i: u64 = 1; i < g.count; i++) {
+    g.uses[i] = 0;
+  }
+  for (let i: u64 = 1; i < g.count; i++) {
+    if (g.op[i] !== I_NOTHING && g.block[i] !== 0) {
+      useOperands(ref g, i, true);
+    }
+  }
+}
+
+function useOperands(ref g: Graph, i: u64, more: boolean): void {
+  use(ref g, g.a[i], more);
+  if (g.op[i] !== I_CODE) {
+    use(ref g, g.b[i], more);
+  }
+  use(ref g, g.c[i], more);
+  use(ref g, g.d[i], more);
+  use(ref g, g.owner[i], more);
+  const start: u64 = g.list[i];
+  for (let k: u64 = 0; k < g.length[i]; k++) {
+    use(ref g, g.lists[start + k], more);
+  }
+}
+
+function use(ref g: Graph, value: u64, more: boolean): void {
+  if (value !== 0) {
+    g.uses[value] = more ? g.uses[value] + 1 : g.uses[value] - 1;
+  }
+}
+
+export function dropUnused(ref g: Graph): void {
+  // what is needed, from what changes something back to its operands
+  const lists: usize = g.listsUsed;
+  const flags: usize = g.flagsUsed;
+  const needed = takeFlags(ref g, g.count);
+  const stack = takeList(ref g);
+  for (let i: u64 = 0; i < g.count; i++) {
+    const isNeeded: boolean = i !== 0 && g.op[i] !== I_NOTHING && g.block[i] !== 0 && !isSafe(g, i);
+    if (isNeeded) {
+      needed[i] = true;
+      stack.push(i);
+    }
+  }
+  while (stack.length > 0) {
+    const i: u64 = stack.pop()!;
+    need(g, ref needed, ref stack, g.a[i]);
+    if (g.op[i] !== I_CODE) {
+      need(g, ref needed, ref stack, g.b[i]);
+    }
+    need(g, ref needed, ref stack, g.c[i]);
+    need(g, ref needed, ref stack, g.d[i]);
+    need(g, ref needed, ref stack, g.owner[i]);
+    const start: u64 = g.list[i];
+    for (let k: u64 = 0; k < g.length[i]; k++) {
+      need(g, ref needed, ref stack, g.lists[start + k]);
+    }
+  }
+  for (let i: u64 = 1; i < g.count; i++) {
+    if (!needed[i] && g.op[i] !== I_NOTHING && g.block[i] !== 0) {
+      removeInstruction(ref g, i);
+    }
+  }
+  g.listsUsed = lists;
+  g.flagsUsed = flags;
+}
+
+function need(g: Graph, ref needed: boolean[], ref stack: u64[], value: u64): void {
+  if (value !== 0 && !needed[value]) {
+    needed[value] = true;
+    stack.push(value);
+  }
+}

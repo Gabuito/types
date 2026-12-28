@@ -139,7 +139,7 @@ overflowed:
 .probe: cmp     dword [r12], 0x000c0c83 ; or dword [rsp+rcx], 0: the start of a function, which looks
         jne     .here                   ; for the pages of its large frame before it takes them
         mov     eax, [rdi+4]
-        and     eax, -2
+        and     eax, -4
         sub     r13, rax
 %else
 .probe: cmp     dword [r12], 0x00240c83 ; or dword [rsp], 0: the start of a function, which takes
@@ -152,7 +152,7 @@ overflowed:
         shl     rax, 12
         add     r13, rax
         mov     eax, [rdi+4]
-        and     eax, -2
+        and     eax, -4
         sub     r13, rax
 %endif
 .here:  mov     [D(D_CALLER)], r13      ; it starts here, which is not after a call

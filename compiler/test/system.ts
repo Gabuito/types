@@ -51,3 +51,9 @@ export function withoutCalls(stderr: string, source?: string): string {
   const isWhole = calls === "" ? inMain : / {2}called by (?:a function in )?main at [^\n]*\n$/.test(calls!);
   return isWhole ? before : `${stderr}(não diz quem chamou)\n`;
 }
+
+// O que o otimizador diz que fez em cada programa, com --internal-did: em quantos cada coisa aconteceu.
+export function countDid(counts: Record<string, number>, stderr: string): void {
+  if (/^wrong [1-9]/m.test(stderr)) throw new Error("o grafo tem um valor do tipo errado");
+  for (const [, name, times] of stderr.matchAll(/^([a-z]+) (\d+)$/gm)) if (name !== "wrong") counts[name!] = (counts[name!] ?? 0) + (times === "0" ? 0 : 1);
+}

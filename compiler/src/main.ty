@@ -106,6 +106,7 @@ import { flowProgram } from "./flow.ty";
 import { readStyleCommand, style } from "./format.ty";
 import { generateProgram } from "./generate.ty";
 import { isPassing } from "./generic.ty";
+import { didNames } from "./graph.ty";
 import { guide } from "./guide.ty";
 import { buildImage, imageSize, putText } from "./image.ty";
 import { isSettled, settleProgram } from "./lambda.ty";
@@ -1966,9 +1967,11 @@ const A_DEBUG: u64 = 2;
 const A_WINDOWS: u64 = 3;
 const A_PATH: u64 = 4; // offsets in the arguments, and NO_ARGUMENT if missing
 const A_OUTPUT: u64 = 5;
+const A_PLAIN: u64 = 8; // --internal-plain: without the optimizer, only for the tests
+const A_DID: u64 = 9; // --internal-did: writes what the optimizer did, only for the tests
 const A_INTERNAL: u64 = 6; // --internal, only for the compiler itself
 const A_FIX: u64 = 7; // --fix
-const A_SIZE: usize = 8;
+const A_SIZE: usize = 10;
 const NO_ARGUMENT: u64 = 0xffffffff;
 
 function argumentLength(a: ref readonly u8[], start: u64): u64 {
@@ -2027,6 +2030,15 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
       argumentIs(a, at, "--debug-alloc") && (command === COMMAND_BUILD || command === COMMAND_RUN)
     ) {
       o[A_DEBUG] = 1;
+      at = next;
+    } else if (
+      argumentIs(a, at, "--internal-plain")
+      && (command === COMMAND_BUILD || command === COMMAND_RUN)
+    ) {
+      o[A_PLAIN] = 1;
+      at = next;
+    } else if (argumentIs(a, at, "--internal-did") && command === COMMAND_BUILD) {
+      o[A_DID] = 1;
       at = next;
     } else if (argumentIs(a, at, "--internal") && command !== COMMAND_RUN) {
       o[A_INTERNAL] = 1;
@@ -2166,6 +2178,11 @@ function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejecte
   try completeTypes(ref m);
   if (linked) {
     checkCitations(ref m);
+  }
+  for (const token of m.tokens) { // a quarter of what roomFor gives, or less: neither spaces nor a last comma may change it
+    if (token.kind !== 0 && token.kind !== P_COMMA) {
+      m.tightAt += 16;
+    }
   }
   if (needsLibrary(m)) {
     try loadLibrary(ref m, ref s);
@@ -2957,6 +2974,8 @@ function execute(
     const s: own u8[] = try layText(ref m, files);
     const c: own u8[] = try alloc<u8>(roomFor(ref m, s));
     m.debug = o[A_DEBUG];
+    m.isPlain = o[A_PLAIN] === 1;
+    m.counts = o[A_DID] === 1;
     m.windows = o[A_WINDOWS];
     m.internal = o[A_INTERNAL] === 1;
     m.signatures = command === COMMAND_SIGNATURES;
@@ -2983,6 +3002,12 @@ function execute(
     }
     if (command === COMMAND_CHECK) {
       return 0;
+    }
+    if (o[A_DID] === 1) {
+      const names = didNames();
+      for (let i: usize = 0; i < names.length; i++) {
+        writeError(`${names[i]} ${m.did[i]}\n`);
+      }
     }
     const tables = buildTables(m, s);
     const image: own u8[] = try alloc<u8>(imageSize(m, tables));

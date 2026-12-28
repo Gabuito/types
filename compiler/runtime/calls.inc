@@ -2,8 +2,10 @@
 ; program that had not returned, from the last to the first.
 ;
 ; Functions of the program have frames of a fixed size, which the compiler lists at C_FRAMES:
-;       q: how many; for each one, in the order of the code (FRAME_SIZE bytes),
-;           d: address, d: size of its frame, plus 1 if it is part of the library,
+;       d: how many, d: the lines of calls in the code of functions that are part of others, or 0;
+;       for each one, in the order of the code (FRAME_SIZE bytes),
+;           d: address, d: size of its frame, plus 1 if it is part of the library, plus 2 if others
+;               are part of it,
 ;           q: its place in the source, d: its name, as d: length and the text,
 ;           d: the calls written in it, or 0;
 ;       d: the end of the code.
@@ -11,9 +13,13 @@
 ; function of the system that it called, what counts is D_CALLER. The calls of a function are, in
 ; the order of the code, three numbers each: how many bytes further it returns to than the one
 ; before, or than the start of the function, how many lines it is after that one, or after the
-; function, and its column. The lines are doubled, and odd when before. A zero ends them.
+; function, and its column. The lines are doubled, and odd when before. A zero ends them. The first
+; number is doubled too. When it is odd, only one more comes: the number of a line, LINE_SIZE bytes,
+; for a call in the code of a function that is part of this one, which gives more than one line:
+;       d: the name of who called, d: the number of the next line, or 0, q: its place in the source.
 
 %define FRAME_SIZE  24
+%define LINE_SIZE   16
 %define CALLS_FIRST 24                  ; with more than CALLS_MOST, only these,
 %define CALLS_LAST  7                   ; these and a line between them
 %define CALLS_MOST  (CALLS_FIRST + 1 + CALLS_LAST)
@@ -47,19 +53,40 @@ who_called:
         mov     r15, rdi
         test    byte [rdi+4], 1
         jnz     .up
+        test    byte [rdi+4], 2
+        jnz     .look
         test    ebp, ebp
         jnz     .one
-        call    call_at
+.look:  call    call_at
         jz      .up
+        test    ecx, ecx
+        jz      .part
 .one:   inc     ebx
         test    r14d, r14d
         jz      .up
         call    .tell
 .up:    mov     ebp, 1
         mov     eax, [r15+4]
-        and     eax, -2
+        and     eax, -4
         add     r13, rax
         jmp     .next
+.part:  push    r15                     ; the lines from the number eax on
+        xor     r15d, r15d
+.each:  lea     r12, [blob]
+        mov     ecx, [C(C_FRAMES)]
+        mov     ecx, [r12+rcx+4]
+        shl     eax, 4
+        add     r12, rcx
+        add     r12, rax
+        inc     ebx
+        test    r14d, r14d
+        jz      .past
+        call    .tell
+.past:  mov     eax, [r12+4]
+        test    eax, eax
+        jnz     .each
+        pop     r15
+        jmp     .up
 .end:   test    r14d, r14d
         jnz     .r
         mov     r14d, ebx
@@ -68,7 +95,8 @@ who_called:
 .r:     pop     rbp
         ret
 
-; The call in the function r15 that returns to r12, unless it is one of those left out.
+; The call in the function r15 that returns to r12, or the line r12 if r15 = 0, unless it is one of
+; those left out.
 .tell:  cmp     r14d, CALLS_MOST
         jbe     .line
         cmp     ebx, CALLS_FIRST
@@ -85,29 +113,43 @@ who_called:
         call    err_u64
         lea     rsi, [s_calls]
         jmp     err_z
-.line:  mov     rdi, r15
+.line:  test    r15, r15
+        jz      .other
+        mov     rdi, r15
         call    call_at
+        mov     edx, [r15+16]
+        mov     r8, [r15+8]
+        jmp     .write
+.other: mov     r8, [r12+8]
+        mov     ecx, r8d
+        and     ecx, 0x7fffff
+        mov     rax, r8
+        shr     rax, 23
+        and     eax, 0x7fffff
+        mov     edx, [r12]
+.write: shr     r8, 46                  ; file r8, line eax, column ecx and the name at edx
+        push    r8
         push    rcx
         push    rax
+        push    rdx
         lea     rsi, [s_called]
         call    err_z
+        pop     rax
         lea     rsi, [blob]
-        mov     eax, [r15+16]
         add     rsi, rax
         mov     edx, [rsi]
         add     rsi, 4
         mov     edi, 2
         call    os_write
-        mov     rax, [r15+8]
-        shr     rax, 46
         pop     rdx
         pop     rcx
+        pop     rax
         call    err_place
         lea     rsi, [s_nl]
         jmp     err_z
 
 ; call_at: line eax and column ecx of the call in the function rdi that returns to r12, or the zero
-; flag set if none does.
+; flag set if none does. Column 0: eax is the number of the first of its lines.
 call_at:
         mov     eax, [rdi+20]
         test    eax, eax
@@ -123,6 +165,8 @@ call_at:
 .next:  call    .number
         test    eax, eax
         jz      .r
+        shr     eax, 1
+        jc      .part
         add     r8d, eax
         call    .number
         shr     eax, 1
@@ -136,6 +180,14 @@ call_at:
         mov     ecx, eax
         mov     eax, r10d
         test    ecx, ecx
+        ret
+.part:  add     r8d, eax
+        call    .number
+        cmp     r8, r9
+        jb      .next
+        ja      .none
+        xor     ecx, ecx
+        test    eax, eax                ; never 0
         ret
 .none:  xor     eax, eax
 .r:     ret

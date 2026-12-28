@@ -1,0 +1,1677 @@
+import { Allotment, IN_CALLER, IN_REGISTER, IN_SLOT, MADE_AGAIN, NOWHERE } from "./allot.ty";
+import { isFloat, isResource, isWhole, heldBy } from "./compound.ty";
+import {
+  DEFECT_BOUNDS,
+  DEFECT_CONVERT,
+  DEFECT_NULL,
+  DEFECT_OVERFLOW,
+  MAX_LABELS,
+  NONE,
+  OP_AND,
+  OP_EQ,
+  OP_LE,
+  OP_LT,
+  OP_NE,
+  OP_SHL,
+  OP_SUB,
+  RM_CLOSE,
+  RT_F2I,
+  RT_F2U,
+  RT_FREE,
+  RT_U2F,
+  TY_BOOLEAN,
+  TY_F32,
+  TY_F64,
+  TY_I16,
+  TY_I32,
+  TY_I64,
+  TY_I8,
+  TY_U16,
+  TY_U32,
+  TY_U64,
+  TY_U8,
+} from "./defs.ty";
+import {
+  CC_A,
+  CC_AE,
+  CC_BE,
+  CC_C,
+  CC_E,
+  CC_NE,
+  CC_O,
+  CC_P,
+  O_ELEMENT,
+  O_IMM,
+  O_REG,
+  R10,
+  R11,
+  RAX,
+  RCX,
+  RDX,
+  RSP,
+  X_66,
+  X_BYTE,
+  X_F2,
+  X_F3,
+  X_W,
+  bind,
+  callRuntime,
+  emit1,
+  emit2,
+  emit3,
+  emit32,
+  emit4,
+  encode,
+  jump,
+  jumpIf,
+  moveImmediate,
+  newLabel,
+  operandMemory,
+  operandRegister,
+  room,
+} from "./encode.ty";
+import { moveThrown } from "./errors.ty";
+import {
+  apply,
+  compareOperand,
+  comparisonCode,
+  defectIf,
+  emitCall,
+  fixConstant,
+  fixString,
+  floatFlag,
+  floatOpcode,
+  generateExpression,
+  generateStatement,
+  integerOpcode,
+  keepSite,
+  markCall,
+  negateRax,
+  newSlots,
+  normalize,
+  operandFrame,
+  operandToRcx,
+  reports,
+  wholeToSingle,
+} from "./generate.ty";
+import {
+  CHECKED,
+  CODE_INTO,
+  CODE_STATEMENT,
+  CODE_THROWS,
+  Graph,
+  INSIDE,
+  I_ABSOLUTE,
+  I_ADD,
+  I_ADDRESS,
+  I_BITS,
+  I_BOUNDS,
+  I_BRANCH,
+  I_CALL,
+  I_CAUGHT,
+  I_CHECK,
+  I_CHOOSE,
+  I_CODE,
+  I_COMPARE,
+  I_CONSTANT,
+  I_CONVERT,
+  I_COPY,
+  I_DIV,
+  I_ERROR,
+  I_FITS,
+  I_FRAME,
+  I_JUMP,
+  I_LEAVE,
+  I_LOAD,
+  I_LOOK,
+  I_MOD,
+  I_MOST,
+  I_MUL,
+  I_NEGATE,
+  I_PARAMETER,
+  I_PHI,
+  I_PRESENT,
+  I_REAL,
+  I_RELEASE,
+  I_RETURN,
+  I_ROOT,
+  I_SHL,
+  I_SHR,
+  I_STOP,
+  I_STORE,
+  I_TAG,
+  I_TEXT,
+  I_THROW,
+  I_WRAP,
+  LAST_PARAMETER,
+  SELF_PARAMETER,
+  fitsImmediate,
+  widthOf,
+} from "./graph.ty";
+import { mostOf } from "./improve.ty";
+import { callManaged, compareLooked } from "./managed.ty";
+import { Limit } from "./memory.ty";
+import { Bytes, Compiler, Func, blankTryBlock } from "./shapes.ty";
+import { sizeOf } from "./struct.ty";
+import { copyBytes, valueInto } from "./whole.ty";
+
+// ================================================================ from the graph to the code
+// An instruction works in the register of its value, or in rax or xmm0 if that is in the frame. What
+// it reads from the frame is an operand in memory, or goes through rax, rcx, rdx, xmm0 or xmm1.
+
+const XMM: u64 = 16; // the first of those registers in a place
+
+export interface Emission {
+  slots: u64[]; // where each slot of the values is in the frame
+  labels: u64[]; // of each block
+  empty: boolean[]; // those that only go to another one
+  next: u64; // the block whose code comes after this one
+}
+
+function isIn(place: u64): boolean {
+  return place >= IN_REGISTER && place < MADE_AGAIN;
+}
+
+// ---------------------------------------------------------------- operands
+
+function offsetOf(t: Allotment, e: Emission, place: u64): u64 {
+  return place >= IN_SLOT ? e.slots[place - IN_SLOT] : place - IN_CALLER;
+}
+
+// Makes a value the operand. What has no place yet is made in the scratch register.
+function operandOf(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  value: u64,
+  scratch: u64,
+): void throws Limit {
+  const place: u64 = t.place[value];
+  const op: u64 = g.op[value];
+  if (t.folded[value]) {
+    try operandAt(ref m, ref c, ref g, t, e, value, RCX, RDX);
+  } else if (isIn(place)) {
+    operandRegister(ref m, place - IN_REGISTER & 15);
+  } else if (place >= IN_CALLER) {
+    operandFrame(ref m, offsetOf(t, e, place));
+  } else if (op === I_CONSTANT) {
+    if (fitsImmediate(g.value[value])) {
+      m.operand = O_IMM;
+      m.immediate = g.value[value];
+    } else {
+      moveImmediate(ref m, ref c, g.value[value], scratch);
+      operandRegister(ref m, scratch);
+    }
+  } else if (op === I_REAL) {
+    moveReal(ref m, ref c, g.value[value], scratch);
+    operandRegister(ref m, scratch);
+  } else {
+    try moveAddress(ref m, ref c, ref g, t, e, value, scratch);
+    operandRegister(ref m, scratch);
+  }
+}
+
+// The bits of a constant to an xmm register, through rax.
+function moveReal(ref m: Compiler, c: ref u8[], bits: u64, register: u64): void {
+  if (bits === 0) {
+    operandRegister(ref m, register);
+    encode(ref m, ref c, 0x0f57, register, 0); // xorps
+    return;
+  }
+  moveImmediate(ref m, ref c, bits, RAX);
+  operandRegister(ref m, RAX);
+  encode(ref m, ref c, 0x0f6e, register, X_66 | X_W); // movq
+}
+
+// The address of a constant or of a piece of the frame.
+function moveAddress(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  value: u64,
+  register: u64,
+): void throws Limit {
+  if (g.op[value] === I_FRAME) {
+    operandFrame(ref m, g.slots[g.value[value]]);
+    encode(ref m, ref c, 0x8d, register, X_W);
+    return;
+  }
+  emit3(ref m, ref c, u8(0x48 | register >> 3 << 2), 0x8d, u8(5 | (register & 7) << 3)); // lea register, [there]
+  const node = g.nodes[g.value[value]];
+  try fixString(ref m, node);
+}
+
+// The register that has an integer, or the scratch one after bringing it there. The flags stay if
+// the value is not a constant.
+function registerOf(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  value: u64,
+  scratch: u64,
+): u64 throws Limit {
+  const place: u64 = t.place[value];
+  if (isIn(place) && !t.folded[value]) {
+    return place - IN_REGISTER & 15;
+  }
+  try operandOf(ref m, ref c, ref g, t, e, value, scratch);
+  if (m.operand === O_IMM) {
+    moveImmediate(ref m, ref c, m.immediate, scratch);
+  } else if (m.operand !== O_REG || m.base !== scratch) {
+    encode(ref m, ref c, 0x8b, scratch, X_W);
+  }
+  return scratch;
+}
+
+// The same for f64 and f32.
+function realRegisterOf(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  value: u64,
+  scratch: u64,
+): u64 throws Limit {
+  const place: u64 = t.place[value];
+  if (isIn(place) && !t.folded[value]) {
+    return place - IN_REGISTER - XMM;
+  }
+  try operandOf(ref m, ref c, ref g, t, e, value, scratch);
+  if (m.operand !== O_REG) {
+    encode(ref m, ref c, 0x0f10, scratch, floatFlag(g.type[value]));
+  }
+  return scratch;
+}
+
+// Makes the place of a load, store or address the operand.
+function operandAt(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+  first: u64,
+  second: u64,
+): void throws Limit {
+  let base: u64 = RSP;
+  let offset: u64 = g.value[i] & 0xffffffff;
+  const a: u64 = g.a[i];
+  if (g.op[a] === I_FRAME) {
+    offset = m.frame + g.slots[g.value[a]] + offset & 0xffffffff;
+  } else {
+    base = try registerOf(ref m, ref c, ref g, t, e, a, first);
+  }
+  const b: u64 = g.b[i];
+  if (b === 0) {
+    operandMemory(ref m, base, offset);
+    return;
+  }
+  const index: u64 = try registerOf(ref m, ref c, ref g, t, e, b, second);
+  m.operand = O_ELEMENT;
+  m.base = base;
+  m.index = index;
+  m.scale = g.scale[i];
+  m.offset = offset;
+}
+
+// ---------------------------------------------------------------- moves
+
+function moveRegister(ref m: Compiler, c: ref u8[], to: u64, from: u64): void {
+  if (to !== from) {
+    operandRegister(ref m, from);
+    encode(ref m, ref c, 0x8b, to, X_W);
+  }
+}
+
+function moveXmm(ref m: Compiler, c: ref u8[], to: u64, from: u64): void {
+  if (to !== from) {
+    operandRegister(ref m, from);
+    encode(ref m, ref c, 0x0f28, to, 0);
+  }
+}
+
+// Where the value i is made: its register, or the scratch one.
+function resultOf(t: Allotment, i: u64, scratch: u64): u64 {
+  const place: u64 = t.place[i];
+  return isIn(place)
+    ? (place >= IN_REGISTER + XMM ? place - IN_REGISTER - XMM : place - IN_REGISTER)
+    : scratch;
+}
+
+// The value is ready in this register: it goes to its place, if it has another one.
+function settle(
+  ref m: Compiler,
+  c: ref u8[],
+  g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+  register: u64,
+): void {
+  const place: u64 = t.place[i];
+  if (place === NOWHERE) {
+    return;
+  }
+  if (isFloat(g.type[i])) {
+    if (isIn(place)) {
+      moveXmm(ref m, ref c, place - IN_REGISTER - XMM, register);
+    } else if (place >= IN_CALLER) {
+      operandFrame(ref m, offsetOf(t, e, place));
+      encode(ref m, ref c, 0x0f11, register, X_F2);
+    }
+  } else if (isIn(place)) {
+    moveRegister(ref m, ref c, place - IN_REGISTER, register);
+  } else if (place >= IN_CALLER) {
+    operandFrame(ref m, offsetOf(t, e, place));
+    encode(ref m, ref c, 0x89, register, X_W);
+  }
+}
+
+// A constant to an integer register, keeping the flags.
+function moveQuietly(ref m: Compiler, c: ref u8[], value: u64, register: u64): void {
+  if (value === 0) {
+    if (register >= 8) {
+      emit1(ref m, ref c, 0x41);
+    }
+    emit1(ref m, ref c, u8(0xb8 | register & 7));
+    emit32(ref m, ref c, 0);
+  } else {
+    moveImmediate(ref m, ref c, value, register);
+  }
+}
+
+// One move of those that happen together at the end of a block.
+interface Move {
+  to: u64; // place
+  from: u64; // place, or 0 = the value has none
+  value: u64;
+  float: boolean;
+  type: u64;
+}
+
+function moveOne(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  move: Move,
+): void throws Limit {
+  if (move.float) {
+    const register: u64 = isIn(move.to) ? move.to - IN_REGISTER - XMM : 1;
+    if (move.from === SCRATCH) {
+      moveXmm(ref m, ref c, register, 0);
+    } else if (move.from === 0) {
+      try operandOf(ref m, ref c, ref g, t, e, move.value, register);
+    } else if (isIn(move.from)) {
+      moveXmm(ref m, ref c, register, move.from - IN_REGISTER - XMM);
+    } else {
+      operandFrame(ref m, offsetOf(t, e, move.from));
+      encode(ref m, ref c, 0x0f10, register, X_F2);
+    }
+    if (!isIn(move.to)) {
+      operandFrame(ref m, offsetOf(t, e, move.to));
+      encode(ref m, ref c, 0x0f11, register, X_F2);
+    }
+    return;
+  }
+  const register: u64 = isIn(move.to) ? move.to - IN_REGISTER : RCX;
+  if (move.from === SCRATCH) {
+    moveRegister(ref m, ref c, register, RDX);
+  } else if (move.from === 0) {
+    const found: u64 = try registerOf(ref m, ref c, ref g, t, e, move.value, register);
+    moveRegister(ref m, ref c, register, found);
+  } else if (isIn(move.from)) {
+    moveRegister(ref m, ref c, register, move.from - IN_REGISTER);
+  } else {
+    operandFrame(ref m, offsetOf(t, e, move.from));
+    encode(ref m, ref c, 0x8b, register, X_W);
+  }
+  if (!isIn(move.to)) {
+    operandFrame(ref m, offsetOf(t, e, move.to));
+    encode(ref m, ref c, 0x89, register, X_W);
+  }
+}
+
+const SCRATCH: u64 = 62; // a place: rdx or xmm0, for a while
+
+// What the variables of the next block need from this one, or [] if they are all there.
+function movesOf(ref g: Graph, t: Allotment, block: u64): Move[] {
+  const moves: Move[] = [];
+  if (g.op[g.last[block]] !== I_JUMP) {
+    return moves;
+  }
+  const to: u64 = g.yes[block];
+  let k: u64 = 0;
+  while (g.comes[to][k] !== block) {
+    k++;
+  }
+  for (let phi: u64 = g.first[to]; phi !== 0 && g.op[phi] === I_PHI; phi = g.next[phi]) {
+    const place: u64 = t.place[phi];
+    const value: u64 = g.lists[g.list[phi] + k];
+    if (place !== NOWHERE) {
+      const found: u64 = t.place[value];
+      const from: u64 = found === MADE_AGAIN ? 0 : found;
+      if (from !== place) {
+        const type: u64 = g.type[phi];
+        moves.push({ to: place, from, value, float: isFloat(type), type });
+      }
+    }
+  }
+  return moves;
+}
+
+function moveTogether(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  block: u64,
+): void throws Limit {
+  const moves = movesOf(ref g, t, block);
+  let left: usize = moves.length;
+  while (left > 0) {
+    let done: boolean = false;
+    let i: usize = 0;
+    while (i < left) {
+      const move = moves[i];
+      let waits: boolean = false;
+      for (let k: usize = 0; k < left; k++) {
+        if (k !== i && moves[k].from === move.to) {
+          waits = true;
+        }
+      }
+      if (waits) {
+        i++;
+        continue;
+      }
+      try room(ref m, c);
+      try moveOne(ref m, ref c, ref g, t, e, move);
+      left--;
+      moves[i] = moves[left];
+      done = true;
+    }
+    if (!done && left > 0) { // each one waits for another: the first value leaves its place
+      const from: u64 = moves[0].from;
+      const float: boolean = moves[0].float;
+      const register: u64 = float ? 0 : RDX;
+      if (isIn(from)) {
+        if (float) {
+          moveXmm(ref m, ref c, register, from - IN_REGISTER - XMM);
+        } else {
+          moveRegister(ref m, ref c, register, from - IN_REGISTER);
+        }
+      } else {
+        operandFrame(ref m, offsetOf(t, e, from));
+        if (float) {
+          encode(ref m, ref c, 0x0f10, register, X_F2);
+        } else {
+          encode(ref m, ref c, 0x8b, register, X_W);
+        }
+      }
+      for (let k: usize = 0; k < left; k++) {
+        if (moves[k].from === from) {
+          moves[k].from = SCRATCH;
+        }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- blocks
+
+// The size of the frame, as far as the graph says: what the other generator makes may need more.
+export function guessFrame(g: Graph, t: Allotment): u64 {
+  let words: u64 = t.integers + t.floats + t.slots;
+  let most: u64 = 0;
+  for (const block of t.order) {
+    for (let i: u64 = g.first[block]; i !== 0; i = g.next[i]) {
+      if (g.op[i] === I_CALL && g.length[i] > most + 1) {
+        most = g.length[i] - 1;
+      }
+    }
+  }
+  if (g.pieces > 1) {
+    for (const size of usedPieces(g)) {
+      words += size;
+    }
+  }
+  return (words + most) * 8;
+}
+
+// The size of each piece of the frame, or 0 if nothing uses it.
+function usedPieces(g: Graph): u64[] {
+  const found: u64[] = [];
+  for (let piece: u64 = 0; piece < g.pieces; piece++) {
+    found.push(0);
+  }
+  for (let i: u64 = 1; g.pieces > 1 && i < g.count; i++) {
+    if (g.op[i] === I_FRAME && g.uses[i] !== 0) {
+      found[g.value[i]] = g.words[g.value[i]];
+    }
+  }
+  return found;
+}
+
+// Finds places in the frame, and labels for the blocks.
+export function startEmission(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  f: Func,
+): Emission throws Limit {
+  const e: Emission = { slots: [], labels: [], empty: [], next: 0 };
+  if (f.self !== null) {
+    moveRegister(ref m, ref c, RCX, R10);
+  }
+  if (isWhole(f.result)) {
+    moveRegister(ref m, ref c, RDX, R11);
+  }
+  for (let i: u64 = 0; i < t.slots; i++) {
+    e.slots.push(newSlots(ref m, 1));
+  }
+  const pieces = usedPieces(g);
+  for (let piece: u64 = 1; piece < g.pieces; piece++) {
+    if (pieces[piece] !== 0) {
+      g.slots[piece] = newSlots(ref m, pieces[piece]);
+    }
+  }
+  const empty = e.empty;
+  for (let block: u64 = 0; block < g.blocks; block++) {
+    e.labels.push(NONE);
+    empty.push(false);
+  }
+  for (const block of t.order) {
+    e.labels[block] = try newLabel(ref m);
+    empty[block] =
+      g.op[g.first[block]] === I_JUMP
+      && movesOf(ref g, t, block).length === 0
+      && g.yes[block] !== block;
+  }
+  // a jump to a block that only jumps goes to where that one goes
+  const found: boolean[] = [];
+  for (let block: u64 = 0; block < g.blocks; block++) {
+    found.push(false);
+  }
+  for (const block of t.order) {
+    let target: u64 = block;
+    const way: u64[] = [];
+    while (empty[target] && !found[target]) {
+      found[target] = true;
+      way.push(target);
+      target = g.yes[target];
+    }
+    if (empty[target] && way.includes(target)) { // they go around: a loop that does nothing
+      empty[target] = false;
+    }
+    for (const one of way) {
+      e.labels[one] = e.labels[target];
+    }
+  }
+  return e;
+}
+
+// There is a block with code that not only errors reach.
+function hasOthers(g: Graph, t: Allotment, empty: readonly boolean[]): boolean {
+  for (const block of t.order) {
+    if (!g.cold[block] && !empty[block]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The code of the blocks that only errors reach, or of the others.
+export function emitBlocks(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  ref e: Emission,
+  f: Func,
+  cold: boolean,
+): void throws Limit {
+  const empty = e.empty;
+  let isFirst: boolean = !cold;
+  if (isFirst && empty[1] && !hasOthers(g, t, empty)) {
+    try jump(ref m, ref c, e.labels[1]);
+  }
+  for (let k: usize = 0; k < t.order.length; k++) {
+    const block: u64 = t.order[k];
+    if (g.cold[block] !== cold || empty[block]) {
+      continue;
+    }
+    if (isFirst && e.labels[1] !== e.labels[block]) { // the entry goes to another one
+      try jump(ref m, ref c, e.labels[1]);
+    }
+    isFirst = false;
+    let after: usize = k + 1;
+    while (after < t.order.length && g.cold[t.order[after]] === cold && empty[t.order[after]]) {
+      after++;
+    }
+    e.next = after < t.order.length && g.cold[t.order[after]] === cold
+      ? e.labels[t.order[after]]
+      : MAX_LABELS; // none
+    try room(ref m, c);
+    bind(ref m, e.labels[block]);
+    for (let i: u64 = g.first[block]; i !== 0; i = g.next[i]) {
+      try room(ref m, c);
+      try emitOne(ref m, ref c, ref g, t, ref e, f, block, i);
+    }
+  }
+}
+
+function emitOne(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  ref e: Emission,
+  f: Func,
+  block: u64,
+  i: u64,
+): void throws Limit {
+  const op: u64 = g.op[i];
+  const type: u64 = g.type[i];
+  const a: u64 = g.a[i];
+  const b: u64 = g.b[i];
+  if (op === I_PHI || op === I_FRAME || t.folded[i]) {
+    return;
+  }
+  m.within = g.inlined[g.within[i]];
+  const place: u64 = t.place[i];
+  if (op === I_CONSTANT || op === I_REAL || op === I_TEXT) {
+    if (isIn(place)) {
+      const register: u64 = resultOf(t, i, 0);
+      if (op === I_CONSTANT) {
+        moveImmediate(ref m, ref c, g.value[i], register);
+      } else if (op === I_REAL) {
+        moveReal(ref m, ref c, g.value[i], register);
+      } else {
+        try moveAddress(ref m, ref c, ref g, t, e, i, register);
+      }
+    } else if (place >= IN_SLOT) {
+      if (op === I_REAL) {
+        moveReal(ref m, ref c, g.value[i], 0);
+        settle(ref m, ref c, g, t, e, i, 0);
+      } else {
+        if (op === I_CONSTANT) {
+          moveImmediate(ref m, ref c, g.value[i], RAX);
+        } else {
+          try moveAddress(ref m, ref c, ref g, t, e, i, RAX);
+        }
+        settle(ref m, ref c, g, t, e, i, RAX);
+      }
+    }
+  } else if (op === I_PARAMETER) {
+    emitParameter(ref m, ref c, g, t, e, i);
+  } else if (op >= I_ADD && op <= I_NEGATE + 1) {
+    if (isFloat(type)) {
+      try emitReal(ref m, ref c, ref g, t, e, i);
+    } else {
+      try emitInteger(ref m, ref c, ref g, t, e, i);
+    }
+  } else if (op === I_COMPARE || op === I_LOOK) {
+    if (place !== NOWHERE) {
+      const next: u64 = g.next[i];
+      if (g.uses[i] === 1 && next !== 0 && g.a[next] === i && usesFlags(g, next, i)) {
+        return; // that one makes it
+      }
+      try emitTest(ref m, ref c, ref g, t, e, i);
+    }
+  } else if (op === I_CHOOSE) {
+    try emitChoice(ref m, ref c, ref g, t, e, i);
+  } else if (op === I_LOAD) {
+    if (place !== NOWHERE) {
+      try operandAt(ref m, ref c, ref g, t, e, i, RCX, RDX);
+      const register: u64 = resultOf(t, i, 0);
+      if (isFloat(type)) {
+        encode(ref m, ref c, 0x0f10, register, floatFlag(type));
+      } else {
+        extendOperand(ref m, ref c, type, register);
+      }
+      settle(ref m, ref c, g, t, e, i, register);
+    }
+  } else if (op === I_ADDRESS) {
+    try operandAt(ref m, ref c, ref g, t, e, i, RCX, RDX);
+    const register: u64 = resultOf(t, i, RAX);
+    encode(ref m, ref c, 0x8d, register, X_W);
+    settle(ref m, ref c, g, t, e, i, register);
+  } else if (op === I_STORE) {
+    try emitStore(ref m, ref c, ref g, t, e, i);
+  } else if (op >= I_BOUNDS && op <= I_PRESENT) {
+    try emitCheck(ref m, ref c, ref g, t, e, i);
+  } else if (op === I_JUMP) {
+    try moveTogether(ref m, ref c, ref g, t, e, block);
+    const to: u64 = e.labels[g.yes[block]];
+    if (to !== e.next) {
+      try jump(ref m, ref c, to);
+    }
+  } else if (op === I_BRANCH) {
+    try emitBranch(ref m, ref c, ref g, t, e, block, i);
+  } else if (op === I_CALL) {
+    try emitCallOf(ref m, ref c, ref g, t, e, i);
+  } else if (op === I_CHECK) {
+    if (g.op[a] === I_CALL) {
+      emit2(ref m, ref c, 0x85, 0xd2); // test edx, edx
+      const no: u64 = g.no[block];
+      try jumpIf(ref m, ref c, CC_NE, no === 0 ? m.returns : e.labels[no]);
+    }
+    const to: u64 = e.labels[g.yes[block]];
+    if (to !== e.next) {
+      try jump(ref m, ref c, to);
+    }
+  } else if (op === I_CODE) {
+    try emitCode(ref m, ref c, ref g, t, e, i);
+  } else if (op === I_RETURN) {
+    if (a !== 0) {
+      if (isFloat(f.result)) {
+        const register: u64 = try realRegisterOf(ref m, ref c, ref g, t, e, a, 0);
+        moveXmm(ref m, ref c, 0, register);
+      } else {
+        const register: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+        moveRegister(ref m, ref c, RAX, register);
+      }
+    }
+    if (reports(m, f)) {
+      emit2(ref m, ref c, 0x31, 0xd2);
+    }
+    try jump(ref m, ref c, m.returns);
+  } else if (op === I_THROW) {
+    const register: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RDX);
+    moveRegister(ref m, ref c, RDX, register);
+    try jump(ref m, ref c, m.returns);
+  } else if (op === I_ERROR) {
+    if (place !== NOWHERE) {
+      emit2(ref m, ref c, 0x89, 0xd0); // mov eax, edx
+      settle(ref m, ref c, g, t, e, i, RAX);
+    }
+  } else if (op === I_STOP) {
+    emit2(ref m, ref c, 0x0f, 0x0b);
+  } else if (op === I_CAUGHT) {
+    moveThrown(ref m, ref c, 0x8b);
+    settle(ref m, ref c, g, t, e, i, RAX);
+  } else if (op === I_LEAVE) {
+    const register: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+    moveRegister(ref m, ref c, RAX, register);
+    moveThrown(ref m, ref c, 0x89);
+  } else if (op === I_TAG) {
+    const register: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RDX);
+    moveRegister(ref m, ref c, RDX, register);
+    emit3(ref m, ref c, 0x48, 0x8d, 0x05); // lea rax, [tags]
+    try fixConstant(ref m, null, null);
+    m.stringFixes!.tags = true;
+    emit4(ref m, ref c, 0x48, 0x8d, 0x04, 0xd0); // lea rax, [rax + rdx*8]
+    settle(ref m, ref c, g, t, e, i, RAX);
+  } else if (op === I_RELEASE) {
+    const register: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+    moveRegister(ref m, ref c, RAX, register);
+    if (isResource(g.scale[i])) {
+      callManaged(ref m, ref c, RM_CLOSE);
+    } else {
+      emit1(ref m, ref c, 0xb9); // mov ecx, size
+      emit32(ref m, ref c, sizeOf(m, heldBy(g.scale[i])));
+      callRuntime(ref m, ref c, RT_FREE);
+    }
+  } else if (op === I_COPY) {
+    const to: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RCX);
+    const from: u64 = try registerOf(ref m, ref c, ref g, t, e, b, RAX);
+    moveRegister(ref m, ref c, RCX, to);
+    moveRegister(ref m, ref c, RAX, from);
+    try copyBytes(ref m, ref c, RAX, 0, RCX, 0, g.value[i]);
+  } else if (op === I_ROOT) {
+    try operandOf(ref m, ref c, ref g, t, e, a, 1);
+    const register: u64 = resultOf(t, i, 0);
+    encode(ref m, ref c, 0x0f51, register, floatFlag(type));
+    settle(ref m, ref c, g, t, e, i, register);
+  } else if (op === I_ABSOLUTE) {
+    try changeSign(ref m, ref c, ref g, t, e, i, false);
+  } else if (op === I_BITS) {
+    try emitBits(ref m, ref c, ref g, t, e, i);
+  } else if (op === I_WRAP) {
+    try operandOf(ref m, ref c, ref g, t, e, a, RAX);
+    if (m.operand === O_IMM) {
+      moveImmediate(ref m, ref c, m.immediate, RAX);
+      operandRegister(ref m, RAX);
+    }
+    const register: u64 = resultOf(t, i, RAX);
+    extendOperand(ref m, ref c, type, register);
+    settle(ref m, ref c, g, t, e, i, register);
+  } else if (op === I_CONVERT) {
+    try emitConversion(ref m, ref c, ref g, t, e, i);
+  }
+}
+
+// All parameters but the last are where the caller left them. R10 and r11 go to a place that no value
+// has as soon as the first one is received.
+function emitParameter(
+  ref m: Compiler,
+  c: ref u8[],
+  g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): void {
+  const from: u64 = g.value[i];
+  const place: u64 = t.place[i];
+  if (from === LAST_PARAMETER) {
+    settle(ref m, ref c, g, t, e, i, 0);
+  } else if (from <= 2) {
+    settle(ref m, ref c, g, t, e, i, from === SELF_PARAMETER ? RCX : RDX);
+  } else if (place !== NOWHERE && !(place >= IN_CALLER && place < IN_SLOT)) {
+    const register: u64 = resultOf(t, i, 1);
+    operandFrame(ref m, from);
+    if (isFloat(g.type[i])) {
+      encode(ref m, ref c, 0x0f10, register, X_F2);
+    } else {
+      encode(ref m, ref c, 0x8b, register, X_W);
+    }
+    settle(ref m, ref c, g, t, e, i, register);
+  }
+}
+
+// ---------------------------------------------------------------- numbers
+
+// The operand, with this type, to a register.
+function extendOperand(ref m: Compiler, c: ref u8[], type: u64, register: u64): void {
+  const bytes: u64 = m.operand === O_REG ? X_BYTE : 0;
+  if (type === TY_I8) {
+    encode(ref m, ref c, 0x0fbe, register, X_W);
+  } else if (type === TY_I16) {
+    encode(ref m, ref c, 0x0fbf, register, X_W);
+  } else if (type === TY_I32) {
+    encode(ref m, ref c, 0x63, register, X_W);
+  } else if (type === TY_U8 || type === TY_BOOLEAN) {
+    encode(ref m, ref c, 0x0fb6, register, bytes);
+  } else if (type === TY_U16) {
+    encode(ref m, ref c, 0x0fb7, register, 0);
+  } else if (type === TY_U32) {
+    encode(ref m, ref c, 0x8b, register, 0);
+  } else if (m.operand !== O_REG || m.base !== register) {
+    encode(ref m, ref c, 0x8b, register, X_W);
+  }
+}
+
+function emitInteger(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): void throws Limit {
+  const op: u64 = g.op[i];
+  const type: u64 = g.type[i];
+  const a: u64 = g.a[i];
+  const b: u64 = g.b[i];
+  const at: u64 = g.at[i];
+  const width: u64 = widthOf(type);
+  const wraps: boolean = g.scale[i] !== CHECKED;
+  const register: u64 = resultOf(t, i, RAX);
+  if (op === I_NEGATE || op > I_NEGATE) {
+    const from: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+    moveRegister(ref m, ref c, RAX, from);
+    m.wraps = wraps;
+    if (op === I_NEGATE) {
+      try negateRax(ref m, ref c, type, at);
+    } else {
+      emit3(ref m, ref c, 0x48, 0xf7, 0xd0); // not rax
+      normalize(ref m, ref c, type);
+    }
+    m.wraps = false;
+    settle(ref m, ref c, g, t, e, i, RAX);
+    return;
+  }
+  const operator: u64 = op - I_ADD;
+  const isNarrow: boolean = width < 32 && type >= TY_U8 && operator <= OP_SUB;
+  const flags: u64 = width === 64 ? X_W : width === 8 ? X_BYTE : width === 16 ? X_66 : 0;
+  const isLogic: boolean = operator >= OP_AND && operator < OP_SHL;
+  const isKnown: boolean = g.op[b] === I_CONSTANT;
+  if ((op === I_DIV || op === I_MOD) && isKnown && type >= TY_U8 && g.value[b] > 1) {
+    try divideByConstant(ref m, ref c, ref g, t, e, i);
+    return;
+  }
+  if ((op === I_SHL || op === I_SHR) && isKnown && g.value[b] < width) {
+    const from: u64 = try registerOf(ref m, ref c, ref g, t, e, a, register);
+    moveRegister(ref m, ref c, register, from);
+    operandRegister(ref m, register);
+    const field: u64 = op === I_SHL ? 4 : type < TY_U8 ? 7 : 5;
+    encode(ref m, ref c, 0xc1, field, op === I_SHL && width === 32 ? 0 : X_W);
+    emit1(ref m, ref c, u8(g.value[b]));
+    if (op === I_SHL && width < 64 && type !== TY_U32) {
+      operandRegister(ref m, register);
+      extendOperand(ref m, ref c, type, register);
+    }
+    settle(ref m, ref c, g, t, e, i, register);
+    return;
+  }
+  const plainly: boolean =
+    isLogic
+    || (operator <= OP_SUB && (width >= 32 || isNarrow))
+    || (op === I_MUL && width >= 32 && (wraps || type < TY_U8));
+  if (!plainly) {
+    const from: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+    moveRegister(ref m, ref c, RAX, from);
+    try operandOf(ref m, ref c, ref g, t, e, b, RCX);
+    if ((op === I_DIV || op === I_MOD) && g.scale[i] === INSIDE && type >= TY_U8) {
+      if (m.operand === O_REG && (m.base === RDX || m.base === RAX) || m.operand === O_IMM) {
+        operandToRcx(ref m, ref c);
+        operandRegister(ref m, RCX);
+      }
+      emit2(ref m, ref c, 0x31, 0xd2); // xor edx, edx
+      encode(ref m, ref c, 0xf7, 6, width === 64 ? X_W : 0); // div
+      settle(ref m, ref c, g, t, e, i, op === I_DIV ? RAX : RDX);
+      return;
+    }
+    m.wraps = wraps;
+    try apply(ref m, ref c, operator, type, at);
+    m.wraps = false;
+    settle(ref m, ref c, g, t, e, i, RAX);
+    return;
+  }
+  // in the register of the result
+  let first: u64 = a;
+  let second: u64 = b;
+  const there: u64 = t.place[i];
+  if (isIn(there) && t.place[b] === there && !t.folded[b] && a !== b) { // never for a subtraction
+    first = b;
+    second = a;
+  }
+  const whole: u64 = isLogic ? X_W : flags;
+  if (
+    op === I_ADD
+    && wraps
+    && width === 64
+    && isIn(there)
+    && isIn(t.place[a])
+    && t.place[a] !== there
+    && t.place[b] !== there
+    && !t.folded[b]
+    && (isIn(t.place[b]) || (isKnown && fitsImmediate(g.value[b])))
+  ) { // lea register, [a + b]
+    const from: u64 = t.place[a] - IN_REGISTER;
+    if (isIn(t.place[b])) {
+      m.operand = O_ELEMENT;
+      m.base = from;
+      m.index = t.place[b] - IN_REGISTER;
+      m.scale = 0;
+      m.offset = 0;
+    } else {
+      operandMemory(ref m, from, g.value[b] & 0xffffffff);
+    }
+    encode(ref m, ref c, 0x8d, register, X_W);
+    return;
+  }
+  const from: u64 = try registerOf(ref m, ref c, ref g, t, e, first, register);
+  moveRegister(ref m, ref c, register, from);
+  try operandOf(ref m, ref c, ref g, t, e, second, register === RCX ? RDX : RCX);
+  if (op === I_MUL) {
+    if (m.operand === O_IMM) {
+      const value: u64 = m.immediate;
+      operandRegister(ref m, register);
+      encode(ref m, ref c, 0x69, register, whole);
+      emit32(ref m, ref c, value & 0xffffffff);
+    } else {
+      encode(ref m, ref c, 0x0faf, register, whole);
+    }
+  } else {
+    const code: u64 = integerOpcode(operator);
+    if (m.operand === O_IMM) {
+      const value: u64 = m.immediate;
+      operandRegister(ref m, register);
+      if (!isLogic && isNarrow) {
+        encode(ref m, ref c, width === 8 ? 0x80 : 0x81, code >> 3, whole);
+        emit1(ref m, ref c, u8(value & 0xff));
+        if (width === 16) {
+          emit1(ref m, ref c, u8(value >> 8 & 0xff));
+        }
+      } else if (value < 0x80 || value >= 0xffffffffffffff80) {
+        encode(ref m, ref c, 0x83, code >> 3, whole);
+        emit1(ref m, ref c, u8(value & 0xff));
+      } else {
+        encode(ref m, ref c, 0x81, code >> 3, whole);
+        emit32(ref m, ref c, value & 0xffffffff);
+      }
+    } else {
+      encode(ref m, ref c, width === 8 && !isLogic ? code - 1 : code, register, whole);
+    }
+  }
+  if (!isLogic) {
+    if (!wraps) {
+      try defectIf(ref m, ref c, type >= TY_U8 ? CC_C : CC_O, DEFECT_OVERFLOW, at);
+    }
+    if (type === TY_I32) {
+      operandRegister(ref m, register);
+      encode(ref m, ref c, 0x63, register, X_W);
+    }
+  }
+  settle(ref m, ref c, g, t, e, i, register);
+}
+
+// x / d and x % d without a sign, by a multiplication: see Granlund and Montgomery, "Division by
+// Invariant Integers using Multiplication". d is not a power of 2.
+function divideByConstant(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): void throws Limit {
+  const a: u64 = g.a[i];
+  const d: u64 = g.value[g.b[i]];
+  const all: u64 = 0xffffffffffffffff;
+  // the quotient is the high half of x * part, if x is not so big that what part is over 2^64 / d
+  // counts
+  const part: u64 = all / d + 1;
+  const over: u64 = d - (all % d + 1);
+  const simple: boolean = mostOf(g, a, 4) <= all / over;
+  const from: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RCX);
+  if (simple) {
+    moveImmediate(ref m, ref c, part, RAX);
+    operandRegister(ref m, from);
+    encode(ref m, ref c, 0xf7, 4, X_W); // mul from
+  } else {
+    let bits: u64 = 0;
+    while (bits < 64 && d > 1 << bits) {
+      bits++;
+    }
+    const high: u64 = bits === 64 ? all - d + 1 : (1 << bits) - d;
+    moveImmediate(ref m, ref c, divideWide(high, d) + 1, RAX);
+    operandRegister(ref m, from);
+    encode(ref m, ref c, 0xf7, 4, X_W);
+    moveRegister(ref m, ref c, RAX, from);
+    operandRegister(ref m, RDX);
+    encode(ref m, ref c, 0x2b, RAX, X_W); // sub rax, rdx
+    operandRegister(ref m, RAX);
+    encode(ref m, ref c, 0xd1, 5, X_W); // shr rax, 1
+    operandRegister(ref m, RAX);
+    encode(ref m, ref c, 0x03, RDX, X_W); // add rdx, rax
+    if (bits > 1) {
+      operandRegister(ref m, RDX);
+      encode(ref m, ref c, 0xc1, 5, X_W);
+      emit1(ref m, ref c, u8(bits - 1));
+    }
+  }
+  if (g.op[i] === I_DIV) {
+    settle(ref m, ref c, g, t, e, i, RDX);
+    return;
+  }
+  // what is left: x - quotient * d
+  if (d < 0x80000000) {
+    operandRegister(ref m, RDX);
+    encode(ref m, ref c, 0x69, RDX, X_W);
+    emit32(ref m, ref c, d);
+  } else {
+    moveImmediate(ref m, ref c, d, RAX);
+    operandRegister(ref m, RAX);
+    encode(ref m, ref c, 0x0faf, RDX, X_W);
+  }
+  moveRegister(ref m, ref c, RAX, from);
+  operandRegister(ref m, RDX);
+  encode(ref m, ref c, 0x2b, RAX, X_W);
+  settle(ref m, ref c, g, t, e, i, RAX);
+}
+
+// high * 2^64 / d, for a high less than d.
+function divideWide(high: u64, d: u64): u64 {
+  let left: u64 = high;
+  let quotient: u64 = 0;
+  for (let bit: u64 = 0; bit < 64; bit++) {
+    quotient = quotient << 1;
+    if (left >= d - left) {
+      left = left - (d - left);
+      quotient = quotient | 1;
+    } else {
+      left = left * 2;
+    }
+  }
+  return quotient;
+}
+
+function emitReal(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): void throws Limit {
+  const op: u64 = g.op[i];
+  const type: u64 = g.type[i];
+  if (op === I_NEGATE) {
+    try changeSign(ref m, ref c, ref g, t, e, i, true);
+    return;
+  }
+  const register: u64 = resultOf(t, i, 0);
+  const there: u64 = t.place[i];
+  let first: u64 = g.a[i];
+  let second: u64 = g.b[i];
+  if (isIn(there) && t.place[second] === there && !t.folded[second] && first !== second) {
+    second = first; // an addition or a multiplication
+    first = g.b[i];
+  }
+  const from: u64 = try realRegisterOf(ref m, ref c, ref g, t, e, first, register);
+  moveXmm(ref m, ref c, register, from);
+  try operandOf(ref m, ref c, ref g, t, e, second, 1);
+  encode(ref m, ref c, floatOpcode(op - I_ADD), register, floatFlag(type));
+  settle(ref m, ref c, g, t, e, i, register);
+}
+
+// The opposite of a number, or without its sign.
+function changeSign(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+  turns: boolean,
+): void throws Limit {
+  const single: boolean = g.type[i] === TY_F32;
+  const register: u64 = resultOf(t, i, 0);
+  const from: u64 = try realRegisterOf(ref m, ref c, ref g, t, e, g.a[i], register);
+  moveXmm(ref m, ref c, register, from);
+  operandRegister(ref m, 1);
+  encode(ref m, ref c, 0x0f76, 1, X_66); // pcmpeqd xmm1, xmm1
+  operandRegister(ref m, 1);
+  encode(ref m, ref c, single ? 0x0f72 : 0x0f73, turns ? 6 : 2, X_66); // pslld, psllq, psrld or psrlq
+  emit1(ref m, ref c, turns ? (single ? 31 : 63) : 1);
+  operandRegister(ref m, 1);
+  encode(ref m, ref c, turns ? 0x0f57 : 0x0f54, register, 0); // xorps or andps
+  settle(ref m, ref c, g, t, e, i, register);
+}
+
+function emitBits(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): void throws Limit {
+  const a: u64 = g.a[i];
+  const type: u64 = g.type[i];
+  if (isFloat(type) === isFloat(g.type[a])) {
+    const register: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+    settle(ref m, ref c, g, t, e, i, register);
+  } else if (isFloat(type)) {
+    const from: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+    const register: u64 = resultOf(t, i, 0);
+    operandRegister(ref m, from);
+    encode(ref m, ref c, 0x0f6e, register, type === TY_F32 ? X_66 : X_66 | X_W);
+    settle(ref m, ref c, g, t, e, i, register);
+  } else {
+    const from: u64 = try realRegisterOf(ref m, ref c, ref g, t, e, a, 0);
+    const register: u64 = resultOf(t, i, RAX);
+    operandRegister(ref m, register);
+    encode(ref m, ref c, 0x0f7e, from, g.type[a] === TY_F32 ? X_66 : X_66 | X_W);
+    settle(ref m, ref c, g, t, e, i, register);
+  }
+}
+
+function emitConversion(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): void throws Limit {
+  const type: u64 = g.type[i];
+  const from: u64 = g.scale[i];
+  const a: u64 = g.a[i];
+  if (!isFloat(type)) {
+    const register: u64 = try realRegisterOf(ref m, ref c, ref g, t, e, a, 0);
+    moveXmm(ref m, ref c, 0, register);
+    callRuntime(ref m, ref c, type === TY_U64 ? RT_F2U : RT_F2I);
+    try defectIf(ref m, ref c, CC_C, DEFECT_CONVERT, g.at[i]);
+    settle(ref m, ref c, g, t, e, i, RAX);
+    return;
+  }
+  const register: u64 = resultOf(t, i, 0);
+  if (isFloat(from)) {
+    try operandOf(ref m, ref c, ref g, t, e, a, 1);
+    encode(ref m, ref c, 0x0f5a, register, type === TY_F64 ? X_F3 : X_F2);
+  } else if (from === TY_U64 && mostOf(g, a, 4) >= 0x8000000000000000) {
+    const whole: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+    moveRegister(ref m, ref c, RAX, whole);
+    if (type === TY_F32) {
+      wholeToSingle(ref m, ref c);
+    } else {
+      callRuntime(ref m, ref c, RT_U2F);
+    }
+    settle(ref m, ref c, g, t, e, i, 0);
+    return;
+  } else {
+    const whole: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+    operandRegister(ref m, register);
+    encode(ref m, ref c, 0x0f57, register, 0); // so that it does not wait for what was there
+    operandRegister(ref m, whole);
+    encode(ref m, ref c, 0x0f2a, register, floatFlag(type) | X_W);
+  }
+  settle(ref m, ref c, g, t, e, i, register);
+}
+
+// ---------------------------------------------------------------- memory
+
+function emitStore(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): void throws Limit {
+  const type: u64 = g.type[i];
+  const value: u64 = g.d[i];
+  if (isFloat(type)) {
+    const register: u64 = try realRegisterOf(ref m, ref c, ref g, t, e, value, 0);
+    try operandAt(ref m, ref c, ref g, t, e, i, RCX, RDX);
+    encode(ref m, ref c, 0x0f11, register, floatFlag(type));
+    return;
+  }
+  const width: u64 = widthOf(type);
+  const flags: u64 = width === 8 ? X_BYTE : width === 16 ? X_66 : width === 32 ? 0 : X_W;
+  if (g.op[value] === I_CONSTANT && fitsImmediate(g.value[value])) {
+    try operandAt(ref m, ref c, ref g, t, e, i, RCX, RDX);
+    encode(ref m, ref c, width === 8 ? 0xc6 : 0xc7, 0, flags);
+    const bits: u64 = g.value[value];
+    emit1(ref m, ref c, u8(bits & 0xff));
+    if (width >= 16) {
+      emit1(ref m, ref c, u8(bits >> 8 & 0xff));
+    }
+    if (width >= 32) {
+      emit2(ref m, ref c, u8(bits >> 16 & 0xff), u8(bits >> 24 & 0xff));
+    }
+    return;
+  }
+  const register: u64 = try registerOf(ref m, ref c, ref g, t, e, value, RAX);
+  try operandAt(ref m, ref c, ref g, t, e, i, RCX, RDX);
+  encode(ref m, ref c, width === 8 ? 0x88 : 0x89, register, flags);
+}
+
+// ---------------------------------------------------------------- comparisons and checks
+
+// Compares two integers. Returns 1 if they changed places.
+function compareValues(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  a: u64,
+  b: u64,
+): void throws Limit {
+  const known: boolean = g.op[b] === I_CONSTANT && fitsImmediate(g.value[b]);
+  if (known && !isIn(t.place[a]) && t.place[a] >= IN_CALLER && !t.folded[a]) { // cmp [a], b
+    const value: u64 = g.value[b];
+    operandFrame(ref m, offsetOf(t, e, t.place[a]));
+    const short: boolean = value < 0x80 || value >= 0xffffffffffffff80;
+    encode(ref m, ref c, short ? 0x83 : 0x81, 7, X_W);
+    if (short) {
+      emit1(ref m, ref c, u8(value & 0xff));
+    } else {
+      emit32(ref m, ref c, value & 0xffffffff);
+    }
+    return;
+  }
+  const register: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+  if (known && g.value[b] === 0) {
+    operandRegister(ref m, register);
+    encode(ref m, ref c, 0x85, register, X_W); // test: the same flags as cmp with 0
+    return;
+  }
+  try operandOf(ref m, ref c, ref g, t, e, b, RCX);
+  compareOperand(ref m, ref c, register);
+}
+
+// Leaves the flags of the comparison i, and returns the condition that says yes. For == and != of
+// f64 and f32 the flag of NaN also counts: then it is over 16.
+function flagsOf(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): u64 throws Limit {
+  const a: u64 = g.a[i];
+  const b: u64 = g.b[i];
+  const operator: u64 = g.value[i];
+  const type: u64 = g.scale[i];
+  if (g.op[i] === I_LOOK) {
+    const first: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+    moveRegister(ref m, ref c, RAX, first);
+    const second: u64 = try registerOf(ref m, ref c, ref g, t, e, b, RCX);
+    moveRegister(ref m, ref c, RCX, second);
+    compareLooked(ref m, ref c, operator, type);
+    return comparisonCode(operator, true);
+  }
+  if (!isFloat(type)) {
+    try compareValues(ref m, ref c, ref g, t, e, a, b);
+    return comparisonCode(operator, type !== TY_I64);
+  }
+  // swapped for < and <=, because with NaN "above" is false and "below" is true
+  const turns: boolean = operator === OP_LT || operator === OP_LE;
+  const register: u64 = try realRegisterOf(ref m, ref c, ref g, t, e, turns ? b : a, 0);
+  try operandOf(ref m, ref c, ref g, t, e, turns ? a : b, 1);
+  encode(ref m, ref c, 0x0f2e, register, type === TY_F32 ? 0 : X_66); // ucomisd or ucomiss
+  if (operator <= OP_NE) {
+    return 16 + operator - OP_EQ;
+  }
+  return operator === OP_LE || operator === OP_LT + 3 ? CC_AE : CC_A;
+}
+
+function usesFlags(g: Graph, user: u64, i: u64): boolean {
+  const op: u64 = g.op[user];
+  return op === I_BRANCH || (op === I_CHOOSE && !(g.op[i] === I_COMPARE && isFloat(g.scale[i])));
+}
+
+// The comparison as a boolean.
+function emitTest(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): void throws Limit {
+  const condition: u64 = try flagsOf(ref m, ref c, ref g, t, e, i);
+  if (condition >= 16) {
+    const equal: boolean = condition === 16;
+    operandRegister(ref m, RCX);
+    encode(ref m, ref c, equal ? 0x0f9b : 0x0f9a, 0, 0); // setnp or setp cl
+    operandRegister(ref m, RAX);
+    encode(ref m, ref c, equal ? 0x0f94 : 0x0f95, 0, 0); // sete or setne al
+    emit2(ref m, ref c, equal ? 0x20 : 0x08, 0xc8); // and or or al, cl
+  } else {
+    operandRegister(ref m, RAX);
+    encode(ref m, ref c, 0x0f90 | condition, 0, 0);
+  }
+  const register: u64 = resultOf(t, i, RAX);
+  operandRegister(ref m, RAX);
+  encode(ref m, ref c, 0x0fb6, register, 0);
+  settle(ref m, ref c, g, t, e, i, register);
+}
+
+// The flags of a value that is a condition: those of its comparison if that is right before.
+function flagsOfCondition(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): u64 throws Limit {
+  const a: u64 = g.a[i];
+  if (
+    (g.op[a] === I_COMPARE || g.op[a] === I_LOOK)
+    && g.uses[a] === 1
+    && g.next[a] === i
+    && usesFlags(g, i, a)
+  ) {
+    return try flagsOf(ref m, ref c, ref g, t, e, a);
+  }
+  const register: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+  operandRegister(ref m, register);
+  encode(ref m, ref c, 0x85, register, 0); // test
+  return CC_NE;
+}
+
+function emitBranch(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  block: u64,
+  i: u64,
+): void throws Limit {
+  const condition: u64 = try flagsOfCondition(ref m, ref c, ref g, t, e, i);
+  const yes: u64 = e.labels[g.yes[block]];
+  const no: u64 = e.labels[g.no[block]];
+  if (condition >= 16) {
+    const equal: u64 = condition === 16 ? yes : no;
+    const other: u64 = condition === 16 ? no : yes;
+    try jumpIf(ref m, ref c, CC_P, other);
+    if (equal === e.next) {
+      try jumpIf(ref m, ref c, CC_NE, other);
+      return;
+    }
+    try jumpIf(ref m, ref c, CC_E, equal);
+    if (other !== e.next) {
+      try jump(ref m, ref c, other);
+    }
+    return;
+  }
+  if (yes === e.next) {
+    if (no !== yes) {
+      try jumpIf(ref m, ref c, condition ^ 1, no);
+    }
+    return;
+  }
+  try jumpIf(ref m, ref c, condition, yes);
+  if (no !== e.next) {
+    try jump(ref m, ref c, no);
+  }
+}
+
+function emitChoice(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): void throws Limit {
+  const condition: u64 = try flagsOfCondition(ref m, ref c, ref g, t, e, i);
+  const register: u64 = resultOf(t, i, RAX);
+  const other: u64 = g.c[i];
+  if (g.op[other] === I_CONSTANT && !isIn(t.place[other])) {
+    moveQuietly(ref m, ref c, g.value[other], register);
+  } else {
+    const from: u64 = try registerOf(ref m, ref c, ref g, t, e, other, register);
+    moveRegister(ref m, ref c, register, from);
+  }
+  const chosen: u64 = g.b[i];
+  if (g.op[chosen] === I_CONSTANT && !isIn(t.place[chosen])) {
+    moveQuietly(ref m, ref c, g.value[chosen], RCX);
+    operandRegister(ref m, RCX);
+  } else {
+    try operandOf(ref m, ref c, ref g, t, e, chosen, RCX);
+  }
+  encode(ref m, ref c, 0x0f40 | condition, register, X_W); // cmovcc
+  settle(ref m, ref c, g, t, e, i, register);
+}
+
+function emitCheck(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): void throws Limit {
+  const op: u64 = g.op[i];
+  const a: u64 = g.a[i];
+  const b: u64 = g.b[i];
+  const at: u64 = g.at[i];
+  if (op === I_BOUNDS) {
+    if (g.op[a] === I_CONSTANT && g.value[a] < 0x80000000) { // the length and the index
+      const value: u64 = g.value[a];
+      try operandOf(ref m, ref c, ref g, t, e, b, RCX);
+      if (m.operand === O_IMM) {
+        moveImmediate(ref m, ref c, m.immediate, RCX);
+        operandRegister(ref m, RCX);
+      }
+      encode(ref m, ref c, value < 0x80 ? 0x83 : 0x81, 7, X_W);
+      if (value < 0x80) {
+        emit1(ref m, ref c, u8(value));
+      } else {
+        emit32(ref m, ref c, value);
+      }
+      try defectIf(ref m, ref c, CC_BE, DEFECT_BOUNDS, at);
+      return;
+    }
+    const register: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+    try operandOf(ref m, ref c, ref g, t, e, b, RCX);
+    compareOperand(ref m, ref c, register);
+    try defectIf(ref m, ref c, CC_AE, DEFECT_BOUNDS, at);
+    return;
+  }
+  const register: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
+  if (op === I_FITS) {
+    operandRegister(ref m, register);
+    extendOperand(ref m, ref c, g.scale[i], RCX);
+    operandRegister(ref m, register);
+    encode(ref m, ref c, 0x3b, RCX, X_W);
+    try defectIf(ref m, ref c, CC_NE, DEFECT_CONVERT, at);
+    return;
+  }
+  const value: u64 = g.value[i];
+  if (fitsImmediate(value)) {
+    m.operand = O_IMM;
+    m.immediate = value;
+  } else {
+    moveImmediate(ref m, ref c, value, RCX);
+    operandRegister(ref m, RCX);
+  }
+  compareOperand(ref m, ref c, register);
+  if (op === I_MOST) {
+    try defectIf(ref m, ref c, CC_A, DEFECT_CONVERT, at);
+  } else {
+    try defectIf(ref m, ref c, CC_E, DEFECT_NULL, at);
+  }
+}
+
+// ---------------------------------------------------------------- calls
+
+function emitCallOf(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): void throws Limit {
+  const f = g.functions[g.value[i]];
+  const start: u64 = g.list[i];
+  const count: u64 = g.length[i];
+  for (let k: u64 = 0; k + 1 < count; k++) {
+    try room(ref m, c);
+    const value: u64 = g.lists[start + k];
+    if (isFloat(g.type[value]) && g.op[value] !== I_REAL) {
+      const register: u64 = try realRegisterOf(ref m, ref c, ref g, t, e, value, 0);
+      operandMemory(ref m, RSP, k * 8);
+      encode(ref m, ref c, 0x0f11, register, X_F2);
+      continue;
+    }
+    if ((g.op[value] === I_CONSTANT || g.op[value] === I_REAL) && fitsImmediate(g.value[value])) {
+      operandMemory(ref m, RSP, k * 8);
+      encode(ref m, ref c, 0xc7, 0, X_W); // mov qword [rsp + place], value
+      emit32(ref m, ref c, g.value[value] & 0xffffffff);
+      continue;
+    }
+    if (isFloat(g.type[value])) {
+      const register: u64 = try realRegisterOf(ref m, ref c, ref g, t, e, value, 0);
+      operandMemory(ref m, RSP, k * 8);
+      encode(ref m, ref c, 0x0f11, register, X_F2);
+    } else {
+      const register: u64 = try registerOf(ref m, ref c, ref g, t, e, value, RAX);
+      operandMemory(ref m, RSP, k * 8);
+      encode(ref m, ref c, 0x89, register, X_W);
+    }
+  }
+  if (count > 0) {
+    if (count - 1 > m.outgoing) {
+      m.outgoing = count - 1;
+    }
+    const value: u64 = g.lists[start + count - 1];
+    if (isFloat(g.type[value])) {
+      const register: u64 = try realRegisterOf(ref m, ref c, ref g, t, e, value, 0);
+      moveXmm(ref m, ref c, 0, register);
+    } else {
+      const register: u64 = try registerOf(ref m, ref c, ref g, t, e, value, RAX);
+      moveRegister(ref m, ref c, RAX, register);
+    }
+  }
+  if (g.a[i] !== 0) {
+    const register: u64 = try registerOf(ref m, ref c, ref g, t, e, g.a[i], R11);
+    moveRegister(ref m, ref c, R11, register);
+  }
+  keepSite(ref m, ref c, f, g.at[i]);
+  try emitCall(ref m, ref c, f);
+  markCall(ref m, g.at[i]);
+  settle(ref m, ref c, g, t, e, i, 0);
+}
+
+function emitCode(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  t: Allotment,
+  e: Emission,
+  i: u64,
+): void throws Limit {
+  const flags: u64 = g.scale[i];
+  const start: u64 = g.list[i];
+  for (let k: u64 = 0; k < g.length[i]; k++) {
+    try room(ref m, c);
+    const value: u64 = g.lists[start + k];
+    const symbol = g.symbols[g.b[i] + k];
+    const place: u64 = t.place[value];
+    symbol.reg = NONE;
+    if (isWhole(symbol.type) && g.op[value] === I_FRAME && !symbol.far) {
+      symbol.slot = g.slots[g.value[value]];
+    } else if (isIn(place)) {
+      symbol.reg = place - IN_REGISTER;
+    } else if (place >= IN_CALLER) {
+      symbol.slot = offsetOf(t, e, place);
+    } else {
+      symbol.slot = newSlots(ref m, 1);
+      if (isFloat(g.type[value])) {
+        moveReal(ref m, ref c, g.value[value], 0);
+        operandFrame(ref m, symbol.slot);
+        encode(ref m, ref c, 0x0f11, 0, X_F2);
+      } else {
+        const register: u64 = try registerOf(ref m, ref c, ref g, t, e, value, RAX);
+        operandFrame(ref m, symbol.slot);
+        encode(ref m, ref c, 0x89, register, X_W);
+      }
+    }
+  }
+  m.held = null;
+  m.chain = null;
+  m.loop = null;
+  m.genTry = null;
+  m.regionsUsed = 0;
+  m.tempsUsed = 0;
+  const block: u64 = g.block[i];
+  if ((flags & CODE_THROWS) !== 0 && g.no[block] !== 0) {
+    const record = blankTryBlock();
+    record.label = e.labels[g.no[block]];
+    m.genTry = record;
+  }
+  const node = g.nodes[g.value[i]];
+  if ((flags & CODE_STATEMENT) !== 0) {
+    try generateStatement(ref m, ref c, ref node);
+  } else if ((flags & CODE_INTO) !== 0) {
+    const target: Bytes = { slot: g.slots[g.value[g.a[i]]], far: false, offset: 0 };
+    try valueInto(ref m, ref c, ref node, target);
+  } else {
+    try generateExpression(ref m, ref c, ref node);
+  }
+  m.genTry = null;
+  settle(ref m, ref c, g, t, e, i, 0);
+}

@@ -2,13 +2,14 @@
 // valores simples, valores que esperam em registradores, acessos que só a condição permite e textos que crescem
 // enquanto outros nomes guardam o que eles eram, compila cada um com este compilador e com a 0.3.0, que não faz
 // nada disso, e exige a mesma saída, o mesmo defeito e a mesma posição.
-// Uso: node compiler/test/optimized.ts [--seed N] [--count N] [--old ARQUIVO] [--compiler ARQUIVO] [--work PASTA]
+// Com --plain, compara este compilador com ele mesmo sem o otimizador, e também a lista de quem chamou.
+// Uso: node compiler/test/optimized.ts [--seed N] [--count N] [--old ARQUIVO | --plain] [--compiler ARQUIVO] [--work PASTA]
 import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { rebuild } from "./released.ts";
-import { compiler as built, withoutCalls, workFolder } from "./system.ts";
+import { compiler as built, countDid, withoutCalls, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -16,13 +17,14 @@ const { values: options } = parseArgs({
     count: { type: "string", default: "1500" },
     old: { type: "string" },
     compiler: { type: "string", default: built },
+    plain: { type: "boolean", default: false },
     work: { type: "string" },
   },
 });
 const compiler = resolve(options.compiler);
 const folder = workFolder("optimized");
-let old = options.old;
-if (old === undefined) {
+let old = options.old ?? compiler;
+if (options.old === undefined && !options.plain) {
   const place = join(folder, "0.3.0");
   mkdirSync(place);
   old = rebuild("0.3.0", place).before;
@@ -276,6 +278,7 @@ export function main(): 0 | 1 uses io.out {
 }
 
 const finals: Record<string, number> = {};
+const did: Record<string, number> = {}; // em quantos programas o otimizador fez cada coisa
 let failures = 0;
 let refused = 0;
 const source = join(folder, "program.ty");
@@ -285,10 +288,11 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   writeFileSync(source, text);
   const results = [old, compiler].map((path, at) => {
     const output = join(folder, `program${at}`);
-    const build = spawnSync(path, ["build", source, "-o", output], { encoding: "latin1" });
+    const build = spawnSync(path, ["build", ...(options.plain ? [at === 0 ? "--internal-plain" : "--internal-did"] : []), source, "-o", output], { encoding: "latin1" });
+    if (at === 1) countDid(did, build.stderr);
     if (build.status !== 0) return { build: build.stderr.split("\n")[0], status: -1 };
     const run = spawnSync(output, { encoding: "latin1", timeout: 20_000 });
-    return { status: run.status, signal: run.signal, stdout: run.stdout, stderr: at === 0 ? run.stderr : withoutCalls(run.stderr, text) };
+    return { status: run.status, signal: run.signal, stdout: run.stdout, stderr: at === 0 || options.plain ? run.stderr : withoutCalls(run.stderr, text) };
   });
   const [first, second] = results;
   // o sorteio às vezes compara com null o que uma condição de fora já disse que não é
@@ -310,5 +314,5 @@ if (refused * 10 > Number(options.count)) {
   console.log("FALHOU: programas recusados demais para o sorteio valer");
 }
 if (failures === 0) rmSync(folder, { recursive: true, force: true });
-console.log(`${options.count} programas a partir da semente ${options.seed}: ${failures} falhas; ${refused} recusados pelas duas; finais: ${JSON.stringify(finals)}`);
+console.log(`${options.count} programas a partir da semente ${options.seed}: ${failures} falhas; ${refused} recusados pelas duas; finais: ${JSON.stringify(finals)}${options.plain ? `; otimizados: ${JSON.stringify(did)}` : ""}`);
 process.exit(failures === 0 ? 0 : 1);

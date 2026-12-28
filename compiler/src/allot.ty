@@ -1,0 +1,974 @@
+import { isFloat } from "./compound.ty";
+import {
+  CODE_SMALL,
+  DID_FOLD,
+  FIRST_IN_STACK,
+  Graph,
+  I_ADD,
+  I_BOUNDS,
+  I_BRANCH,
+  I_CALL,
+  I_CHOOSE,
+  I_CODE,
+  I_COMPARE,
+  I_CONSTANT,
+  I_COPY,
+  I_DIV,
+  I_INVERT,
+  I_JUMP,
+  I_LOAD,
+  I_LOOK,
+  I_MUL,
+  I_PARAMETER,
+  I_PHI,
+  I_REAL,
+  I_RELEASE,
+  I_STOP,
+  I_STORE,
+  I_SUB,
+  I_TEXT,
+  I_THROW,
+  I_XOR,
+  appendInstruction,
+  fitsImmediate,
+  givesValue,
+  insertBefore,
+  makeInstruction,
+  newBlock,
+  takeFlags,
+  takeList,
+  takeOut,
+  takeRoom,
+  widthOf,
+} from "./graph.ty";
+
+// ================================================================ registers
+// Each value gets one place for all of its life: a register, or a slot of the frame. The values of
+// a variable that a loop changes share theirs when they can, so that nothing moves at the end of
+// each turn. Those with more uses, counting each loop around them, choose first, and take the
+// register from others that have fewer.
+//
+// Rax, rcx, rdx, xmm0 and xmm1 are never of a value: they are for what an instruction needs while it
+// works, so a value in a slot can be used by any of them.
+
+// where a value is
+export const NOWHERE: u64 = 0; // it needs no place
+export const IN_REGISTER: u64 = 1; // plus the register; those of f64 and f32 come after 16
+export const MADE_AGAIN: u64 = 40; // a constant, made where it is used
+export const IN_CALLER: u64 = 64; // plus the distance: a parameter that stays where it came
+export const IN_SLOT: u64 = 0x100000; // plus the number of the slot
+
+const INTEGERS: u64 = 12; // how many registers there are of each kind
+const FLOATS: u64 = 14;
+const FREE_INTEGERS: u64 = 4; // the first ones, which a call changes
+const FREE_FLOATS: u64 = 4;
+
+export interface Allotment {
+  order: u64[]; // blocks as they are in the code
+  place: u64[]; // of each value
+  folded: boolean[]; // loads that are an operand of the next instruction
+  slots: u64; // how many are used
+  integers: u64; // how many of the registers that calls preserve
+  floats: u64;
+}
+
+// The registers in the order that they are given: r8 to r11, and then those that the function has to
+// save.
+export function integerRegister(i: u64): u64 {
+  return i < 4 ? 8 + i : i === 4 ? 3 : i === 5 ? 6 : i === 6 ? 7 : i === 7 ? 5 : i + 4;
+}
+
+// ---------------------------------------------------------------- the last changes to the graph
+
+// Puts a block in each way from a block with two exits to one with other entries, so that there is
+// a place for what only that way does.
+function splitEdges(ref g: Graph, order: readonly u64[]): u64[] {
+  const found: u64[] = [];
+  for (const block of order) {
+    found.push(block);
+    if (g.no[block] !== 0) {
+      for (let way: u64 = 0; way < 2; way++) {
+        const to: u64 = way === 0 ? g.yes[block] : g.no[block];
+        if (g.comes[to].length > 1) {
+          const between: u64 = newBlock(ref g, g.loopOf[block]);
+          g.cold[between] = g.cold[to];
+          const jump: u64 = makeInstruction(ref g, I_JUMP, 0, 0, 0, 0);
+          appendInstruction(ref g, between, jump);
+          g.yes[between] = to;
+          g.comes[between].push(block);
+          let k: usize = 0;
+          while (g.comes[to][k] !== block) {
+            k++;
+          }
+          g.comes[to][k] = between;
+          if (way === 0) {
+            g.yes[block] = between;
+          } else {
+            g.no[block] = between;
+          }
+          found.push(between);
+        }
+      }
+    }
+  }
+  return found;
+}
+
+// The blocks that run, as they were written, with those that only errors reach at the end.
+function layOut(ref g: Graph, reached: readonly boolean[]): u64[] {
+  const found: u64[] = [];
+  const late: u64[] = [];
+  for (const block of g.order) {
+    if (reached[block]) {
+      const last: u64 = g.op[g.last[block]];
+      if (block !== 1 && (g.cold[block] || last === I_THROW || last === I_STOP)) { // 1 is the entry
+        g.cold[block] = true;
+        late.push(block);
+      } else {
+        g.cold[block] = false;
+        found.push(block);
+      }
+    }
+  }
+  for (const block of late) {
+    found.push(block);
+  }
+  return found;
+}
+
+// A comparison that only the last instruction or a choice uses goes right before it, and a load that
+// only one instruction uses becomes part of it.
+function bringTogether(ref g: Graph, ref folded: boolean[], order: readonly u64[]): void {
+  for (const block of order) {
+    let i: u64 = g.last[block];
+    while (i !== 0) {
+      const op: u64 = g.op[i];
+      const a: u64 = g.a[i];
+      if ((op === I_BRANCH || op === I_CHOOSE) && g.op[a] === I_COMPARE && g.uses[a] === 1) {
+        if (g.block[a] === block && g.next[a] !== i && !(op === I_CHOOSE && isFloat(g.scale[a]))) {
+          takeOut(ref g, a);
+          insertBefore(ref g, i, a);
+        }
+      }
+      if (takesMemory(g, i)) {
+        let load: u64 = g.b[i];
+        if (!canFold(g, i, load) && swaps(g, i) && canFold(g, i, a)) {
+          g.b[i] = a;
+          g.a[i] = load;
+          load = a;
+        }
+        if (canFold(g, i, load)) {
+          if (g.next[load] !== i) {
+            takeOut(ref g, load);
+            insertBefore(ref g, i, load);
+          }
+          folded[load] = true;
+          g.did[DID_FOLD] += 1;
+        }
+      }
+      i = g.previous[i];
+    }
+  }
+}
+
+function swaps(g: Graph, i: u64): boolean {
+  const op: u64 = g.op[i];
+  return op === I_ADD || op === I_MUL || (op > I_DIV && op <= I_XOR && op !== I_DIV + 1);
+}
+
+function takesMemory(g: Graph, i: u64): boolean {
+  const op: u64 = g.op[i];
+  if (op === I_BOUNDS) {
+    return true;
+  }
+  if (op === I_COMPARE) {
+    return !isFloat(g.scale[i]);
+  }
+  if (isFloat(g.type[i])) {
+    return op >= I_ADD && op <= I_DIV;
+  }
+  return widthOf(g.type[i]) === 64 && (op === I_ADD || op === I_SUB || swaps(g, i));
+}
+
+// The load is before the instruction, in the same block, and nothing between them writes to memory.
+function canFold(g: Graph, i: u64, load: u64): boolean {
+  if (
+    g.op[load] !== I_LOAD
+    || g.uses[load] !== 1
+    || g.block[load] !== g.block[i]
+    || g.a[i] === g.b[i]
+    || g.owner[load] !== 0
+  ) {
+    return false;
+  }
+  const type: u64 = g.op[i] === I_BOUNDS || g.op[i] === I_COMPARE ? TY_WORD : g.type[i];
+  if (
+    isFloat(type) ? g.type[load] !== type : isFloat(g.type[load]) || widthOf(g.type[load]) !== 64
+  ) {
+    return false;
+  }
+  let steps: u64 = 0;
+  for (let other: u64 = g.previous[i]; other !== load; other = g.previous[other]) {
+    const op: u64 = g.op[other];
+    steps++;
+    if (
+      steps > 40
+      || op === I_STORE
+      || op === I_COPY
+      || op === I_CALL
+      || op === I_CODE
+      || op === I_RELEASE
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+const TY_WORD: u64 = 8;
+
+// ---------------------------------------------------------------- lives
+
+// Parts of the code, from one position to before another, in order.
+interface Lives {
+  number: u64[]; // position of each instruction
+  start: u64[]; // of each block, and its end
+  end: u64[];
+  head: u64[]; // of each value: its first part
+  from: u64[];
+  to: u64[];
+  next: u64[];
+  uses: u64[]; // of each value: its first use, and then position, block and next
+  usePosition: u64[];
+  useBlock: u64[];
+  useNext: u64[];
+  weight: u64[]; // of each value
+  // while the life of one is found, by block
+  turn: u64[]; // which one it is in the code
+  high: u64[]; // the last use in it
+  lives: u64[]; // the last value that is alive at the end of it
+  stamp: u64[]; // the last value that is alive in it
+  touched: u64[]; // all of these
+  stack: u64[];
+}
+
+function addUse(ref l: Lives, value: u64, position: u64, block: u64, weight: u64): void {
+  l.usePosition.push(position);
+  l.useBlock.push(block);
+  l.useNext.push(l.uses[value]);
+  l.uses[value] = u64(l.usePosition.length) - 1;
+  l.weight[value] += weight;
+}
+
+function needsPlace(g: Graph, folded: readonly boolean[], i: u64): boolean {
+  return givesValue(g, i)
+    && !folded[i]
+    && !(g.op[i] === I_CONSTANT && fitsImmediate(g.value[i]))
+    && g.uses[i] !== 0;
+}
+
+// The operand is used at this position. What an address is inside of is used with it.
+function useAt(
+  g: Graph,
+  ref l: Lives,
+  folded: readonly boolean[],
+  value: u64,
+  position: u64,
+  block: u64,
+  weight: u64,
+): void {
+  if (value === 0) {
+    return;
+  }
+  if (folded[value]) {
+    useAt(g, ref l, folded, g.a[value], position + 1, block, weight);
+    useAt(g, ref l, folded, g.b[value], position + 1, block, weight);
+    return;
+  }
+  if (g.owner[value] !== 0) {
+    useAt(g, ref l, folded, g.owner[value], position, block, 0);
+  }
+  if (needsPlace(g, folded, value)) {
+    addUse(ref l, value, position, block, weight);
+  }
+}
+
+const COLD_WEIGHT: u64 = 1;
+
+function weightOf(g: Graph, block: u64): u64 {
+  if (g.cold[block]) {
+    return COLD_WEIGHT;
+  }
+  const depth: u64 = g.depth[g.loopOf[block]];
+  return 16 << (depth < 7 ? depth : 7) * 3;
+}
+
+function findUses(g: Graph, ref l: Lives, folded: readonly boolean[], order: readonly u64[]): void {
+  for (const block of order) {
+    const weight: u64 = weightOf(g, block);
+    for (let i: u64 = g.first[block]; i !== 0; i = g.next[i]) {
+      const op: u64 = g.op[i];
+      const p: u64 = l.number[i];
+      if (needsPlace(g, folded, i)) {
+        l.weight[i] += weight;
+      }
+      if (op === I_PHI || folded[i]) {
+        continue;
+      }
+      const late: boolean = op === I_CODE;
+      useAt(g, ref l, folded, g.a[i], late ? p + 1 : p, block, weight);
+      if (op !== I_CODE) {
+        // the result cannot be where b is, if it is written before b is read
+        const apart: boolean = op === I_SUB || op === I_DIV || op === I_CHOOSE;
+        useAt(g, ref l, folded, g.b[i], apart && g.b[i] !== g.a[i] ? p + 1 : p, block, weight);
+      }
+      if (op === I_CHOOSE) {
+        useAt(g, ref l, folded, g.c[i], p, block, weight);
+      }
+      useAt(g, ref l, folded, g.d[i], p, block, weight);
+      if (g.owner[i] !== 0) {
+        useAt(g, ref l, folded, g.owner[i], p, block, 0);
+      }
+      const start: u64 = g.list[i];
+      for (let k: u64 = 0; k < g.length[i]; k++) {
+        useAt(g, ref l, folded, g.lists[start + k], late ? p + 1 : p, block, weight);
+      }
+    }
+    if (g.op[g.last[block]] === I_JUMP) { // what goes to the variables of the next block
+      const to: u64 = g.yes[block];
+      let k: u64 = 0;
+      while (g.comes[to][k] !== block) {
+        k++;
+      }
+      for (let phi: u64 = g.first[to]; phi !== 0 && g.op[phi] === I_PHI; phi = g.next[phi]) {
+        if (needsPlace(g, folded, phi)) {
+          useAt(g, ref l, folded, g.lists[g.list[phi] + k], l.end[block], block, weight);
+        }
+      }
+    }
+  }
+}
+
+// From the uses of a value back to where it is made.
+function findLife(g: Graph, ref l: Lives, value: u64, order: readonly u64[]): void {
+  const made: u64 = g.block[value];
+  const from: u64 = l.number[value];
+  const high = l.high;
+  let last: u64 = from + 1; // in the block where it is made
+  const lives = l.lives;
+  const stamp = l.stamp;
+  const touched = l.touched;
+  const stack = l.stack;
+  while (touched.length > 0) {
+    touched.pop();
+  }
+  // a stamp says that it is alive in the block: from its start, except where it is made, to high,
+  // or to the end of the block if the stamp is in lives too
+  stamp[made] = value;
+  for (let use: u64 = l.uses[value]; use !== 0; use = l.useNext[use]) {
+    const block: u64 = l.useBlock[use];
+    const position: u64 = l.usePosition[use];
+    if (block === made) {
+      last = position > last ? position : last;
+    } else if (stamp[block] !== value) {
+      stamp[block] = value;
+      high[block] = position;
+      touched.push(block);
+      stack.push(block);
+    } else if (position > high[block]) {
+      high[block] = position;
+    }
+  }
+  if (stack.length === 0) { // only there
+    addPart(ref l, value, from, last, 0);
+    return;
+  }
+  while (stack.length > 0) {
+    for (const before of g.comes[stack.pop()!]) {
+      if (lives[before] !== value) {
+        lives[before] = value;
+        if (stamp[before] !== value) {
+          stamp[before] = value;
+          touched.push(before);
+          stack.push(before);
+        }
+      }
+    }
+  }
+  if (lives[made] === value) {
+    last = l.end[made];
+  }
+  touched.push(made);
+  let first: u64 = l.turn[made];
+  let end: u64 = first;
+  for (const block of touched) {
+    const turn: u64 = l.turn[block];
+    first = turn < first ? turn : first;
+    end = turn > end ? turn : end;
+  }
+  // in the order of the code: all from the first one to the last one, or only those, if they are few
+  if (touched.length > 12 && end - first < u64(touched.length) * 4) {
+    let part: u64 = 0;
+    let turn: u64 = first;
+    while (turn <= end) {
+      const block: u64 = order[turn];
+      if (stamp[block] !== value) {
+        turn++;
+      } else if (block === made) {
+        part = addPart(ref l, value, from, last, part);
+        turn++;
+      } else {
+        const start: u64 = l.start[block];
+        let to: u64 = block;
+        while (
+          lives[to] === value
+          && turn < end
+          && stamp[order[turn + 1]] === value
+          && order[turn + 1] !== made
+        ) {
+          turn++;
+          to = order[turn];
+        }
+        part = addPart(ref l, value, start, lives[to] === value ? l.end[to] : high[to], part);
+        turn++;
+      }
+    }
+    return;
+  }
+  for (
+    let gap: usize = touched.length > 12 ? touched.length / 3 : 1;
+    gap > 0;
+    gap = gap === 2 ? 1 : gap / 3
+  ) {
+    for (let i: usize = gap; i < touched.length; i++) {
+      const block: u64 = touched[i];
+      let k: usize = i;
+      while (k >= gap && l.turn[touched[k - gap]] > l.turn[block]) {
+        touched[k] = touched[k - gap];
+        k -= gap;
+      }
+      touched[k] = block;
+    }
+  }
+  let part: u64 = 0;
+  for (const block of touched) {
+    part = block === made
+      ? addPart(ref l, value, from, last, part)
+      : addPart(
+        ref l,
+        value,
+        l.start[block],
+        lives[block] === value ? l.end[block] : high[block],
+        part,
+      );
+  }
+}
+
+// One more part goes after the last one, or becomes one with it if they touch.
+// Returns the last part.
+function addPart(ref l: Lives, value: u64, low: u64, high: u64, last: u64): u64 {
+  if (last !== 0 && l.to[last] >= low) {
+    if (high > l.to[last]) {
+      l.to[last] = high;
+    }
+    return last;
+  }
+  const part: u64 = u64(l.from.length);
+  l.from.push(low);
+  l.to.push(high > low ? high : low + 1);
+  l.next.push(0);
+  if (last === 0) {
+    l.head[value] = part;
+  } else {
+    l.next[last] = part;
+  }
+  return part;
+}
+
+function meets(l: Lives, a: u64, b: u64): boolean {
+  let one: u64 = l.head[a];
+  let other: u64 = l.head[b];
+  while (one !== 0 && other !== 0) {
+    if (l.to[one] <= l.from[other]) {
+      one = l.next[one];
+    } else if (l.to[other] <= l.from[one]) {
+      other = l.next[other];
+    } else {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The lives of b become part of those of a.
+function unite(ref l: Lives, a: u64, b: u64): void {
+  let one: u64 = l.head[a];
+  let other: u64 = l.head[b];
+  let last: u64 = 0;
+  l.head[a] = 0;
+  while (one !== 0 || other !== 0) {
+    const isOne: boolean = other === 0 || (one !== 0 && l.from[one] < l.from[other]);
+    const part: u64 = isOne ? one : other;
+    if (isOne) {
+      one = l.next[one];
+    } else {
+      other = l.next[other];
+    }
+    if (last !== 0 && l.to[last] === l.from[part]) {
+      l.to[last] = l.to[part];
+      continue;
+    }
+    if (last === 0) {
+      l.head[a] = part;
+    } else {
+      l.next[last] = part;
+    }
+    l.next[part] = 0;
+    last = part;
+  }
+  l.head[b] = 0;
+  l.weight[a] += l.weight[b];
+}
+
+// ---------------------------------------------------------------- groups of values with one place
+
+function groupOf(ref group: u64[], value: u64): u64 {
+  let found: u64 = value;
+  while (group[found] !== found) {
+    found = group[found];
+  }
+  let step: u64 = value;
+  while (group[step] !== found) {
+    const after: u64 = group[step];
+    group[step] = found;
+    step = after;
+  }
+  return found;
+}
+
+// Pairs that would like to be in the same place: a value and what it is made from.
+function pairsOf(
+  g: Graph,
+  ref pairs: u64[],
+  order: readonly u64[],
+  folded: readonly boolean[],
+): void {
+  let most: u64 = 0;
+  for (const block of order) {
+    const depth: u64 = g.depth[g.loopOf[block]];
+    most = depth > most ? depth : most;
+  }
+  most = most > 4 ? 4 : most;
+  for (let level: u64 = 0; level <= most; level++) { // the inner loops first
+    const wanted: u64 = most - level;
+    for (const block of order) {
+      const depth: u64 = g.cold[block] ? 0 : g.depth[g.loopOf[block]];
+      if ((depth > 4 ? 4 : depth) !== wanted) {
+        continue;
+      }
+      if (g.op[g.last[block]] === I_JUMP) {
+        const to: u64 = g.yes[block];
+        let k: u64 = 0;
+        while (g.comes[to][k] !== block) {
+          k++;
+        }
+        for (let phi: u64 = g.first[to]; phi !== 0 && g.op[phi] === I_PHI; phi = g.next[phi]) {
+          const from: u64 = g.lists[g.list[phi] + k];
+          if (needsPlace(g, folded, phi) && needsPlace(g, folded, from)) {
+            pairs.push(phi);
+            pairs.push(from);
+          }
+        }
+      }
+    }
+    for (const block of order) {
+      const depth: u64 = g.cold[block] ? 0 : g.depth[g.loopOf[block]];
+      if ((depth > 4 ? 4 : depth) !== wanted) {
+        continue;
+      }
+      for (let i: u64 = g.first[block]; i !== 0; i = g.next[i]) {
+        const op: u64 = g.op[i];
+        const from: u64 = op === I_CHOOSE ? g.c[i] : g.a[i];
+        if (
+          ((op >= I_ADD && op <= I_INVERT) || op === I_CHOOSE)
+          && needsPlace(g, folded, i)
+          && needsPlace(g, folded, from)
+        ) {
+          pairs.push(i);
+          pairs.push(from);
+        }
+      }
+    }
+  }
+}
+
+// ---------------------------------------------------------------- the choice
+
+interface Choice {
+  busy: u64[][]; // by register: one bit for each position
+  users: u64[][]; // and the groups that have it
+  chosen: u64[]; // by group: the register, plus 1, or 0
+  calls: u64[]; // positions of what changes the registers that nobody saves
+  opened: boolean[]; // registers that the function already has to save
+}
+
+function crossesCall(l: Lives, calls: readonly u64[], value: u64): boolean {
+  for (let part: u64 = l.head[value]; part !== 0; part = l.next[part]) {
+    // the first call after its start
+    let low: usize = 0;
+    let high: usize = calls.length;
+    while (low < high) {
+      const middle: usize = (low + high) / 2;
+      if (calls[middle] <= l.from[part]) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    if (low < calls.length && calls[low] < l.to[part]) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isFree(l: Lives, bits: readonly u64[], value: u64): boolean {
+  for (let part: u64 = l.head[value]; part !== 0; part = l.next[part]) {
+    const last: u64 = l.to[part] - 1;
+    const first: u64 = l.from[part];
+    for (let word: u64 = first / 64; word <= last / 64; word++) {
+      let mask: u64 = 0xffffffffffffffff;
+      if (word === first / 64) {
+        mask = mask << first % 64;
+      }
+      if (word === last / 64) {
+        mask = mask & 0xffffffffffffffff >> 63 - last % 64;
+      }
+      if ((bits[word] & mask) !== 0) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function occupy(l: Lives, ref bits: u64[], value: u64, on: boolean): void {
+  for (let part: u64 = l.head[value]; part !== 0; part = l.next[part]) {
+    const last: u64 = l.to[part] - 1;
+    const first: u64 = l.from[part];
+    for (let word: u64 = first / 64; word <= last / 64; word++) {
+      let mask: u64 = 0xffffffffffffffff;
+      if (word === first / 64) {
+        mask = mask << first % 64;
+      }
+      if (word === last / 64) {
+        mask = mask & 0xffffffffffffffff >> 63 - last % 64;
+      }
+      bits[word] = on ? bits[word] | mask : bits[word] & ~mask;
+    }
+  }
+}
+
+const SAVING: u64 = 48; // what it costs to save a register and restore it, as the weight of uses
+
+// Gives a register to the group, if there is one for it. Those that it takes it from go to the list.
+function choose(
+  ref h: Choice,
+  l: Lives,
+  value: u64,
+  float: boolean,
+  wanted: readonly u64[],
+  takes: boolean,
+  ref left: u64[],
+): void {
+  const crosses: boolean = crossesCall(l, h.calls, value);
+  const base: u64 = float ? INTEGERS : 0;
+  const count: u64 = float ? FLOATS : INTEGERS;
+  const unsaved: u64 = float ? FREE_FLOATS : FREE_INTEGERS;
+  let best: u64 = 0;
+  for (const other of wanted) {
+    const register: u64 = h.chosen[other];
+    if (
+      best === 0
+      && register !== 0
+      && !(crosses && register - 1 - base < unsaved)
+      && isFree(l, h.busy[register - 1], value)
+    ) {
+      best = register;
+    }
+  }
+  let unopened: u64 = 0;
+  for (let i: u64 = crosses ? unsaved : 0; best === 0 && i < count; i++) {
+    if (isFree(l, h.busy[base + i], value)) {
+      if (i < unsaved || h.opened[base + i]) {
+        best = base + i + 1;
+      } else if (unopened === 0) {
+        unopened = base + i + 1;
+      }
+    }
+  }
+  if (best === 0 && unopened !== 0 && l.weight[value] > SAVING) {
+    best = unopened;
+  }
+  if (best === 0 && takes) {
+    let cheapest: u64 = l.weight[value];
+    for (let i: u64 = crosses ? unsaved : 0; i < count; i++) {
+      let sum: u64 = 0;
+      for (const other of h.users[base + i]) {
+        if (sum < cheapest && h.chosen[other] === base + i + 1 && meets(l, other, value)) {
+          sum += l.weight[other];
+        }
+      }
+      if (sum < cheapest) {
+        cheapest = sum;
+        best = base + i + 1;
+      }
+    }
+    if (best !== 0) {
+      for (const other of h.users[best - 1]) {
+        if (h.chosen[other] === best && meets(l, other, value)) {
+          h.chosen[other] = 0;
+          occupy(l, ref h.busy[best - 1], other, false);
+          left.push(other);
+        }
+      }
+    }
+  }
+  if (best !== 0) {
+    h.chosen[value] = best;
+    h.opened[best - 1] = true;
+    h.users[best - 1].push(value);
+    occupy(l, ref h.busy[best - 1], value, true);
+  }
+}
+
+function changesRegisters(g: Graph, i: u64): boolean {
+  const op: u64 = g.op[i];
+  return op === I_CALL
+    || op === I_LOOK
+    || op === I_RELEASE
+    || op === I_COPY
+    || (op === I_CODE && (g.scale[i] & CODE_SMALL) === 0);
+}
+
+// Nothing else can come before the parameters: some of them are in the registers that any instruction
+// can use.
+function receiveFirst(ref g: Graph): void {
+  const entry: u64 = 1;
+  let place: u64 = g.first[entry];
+  let i: u64 = place;
+  while (i !== 0) {
+    const next: u64 = g.next[i];
+    if (g.op[i] === I_PARAMETER) {
+      if (i === place) {
+        place = next;
+      } else {
+        takeOut(ref g, i);
+        insertBefore(ref g, place, i);
+      }
+    }
+    i = next;
+  }
+}
+
+// The graph is ready, with its uses counted. Changes it for the last time.
+export function allot(ref g: Graph, reached: readonly boolean[]): Allotment {
+  const order = splitEdges(ref g, layOut(ref g, reached));
+  const folded = takeFlags(ref g, g.count);
+  bringTogether(ref g, ref folded, order);
+  receiveFirst(ref g);
+
+  const l: Lives = {
+    number: takeRoom(ref g, g.count),
+    start: takeRoom(ref g, g.blocks),
+    end: takeRoom(ref g, g.blocks),
+    turn: takeRoom(ref g, g.blocks),
+    head: takeRoom(ref g, g.count),
+    from: startOfList(ref g),
+    to: startOfList(ref g),
+    next: startOfList(ref g),
+    uses: takeRoom(ref g, g.count),
+    usePosition: startOfList(ref g),
+    useBlock: startOfList(ref g),
+    useNext: startOfList(ref g),
+    weight: takeRoom(ref g, g.count),
+    high: takeRoom(ref g, g.blocks),
+    lives: takeRoom(ref g, g.blocks),
+    stamp: takeRoom(ref g, g.blocks),
+    touched: takeList(ref g),
+    stack: takeList(ref g),
+  };
+  const group = takeRoom(ref g, g.count);
+  for (let i: u64 = 0; i < g.count; i++) {
+    group[i] = i;
+  }
+  const place = takeRoom(ref g, g.count); // all NOWHERE
+  const calls = takeList(ref g);
+  let turn: u64 = 0;
+  let position: u64 = 2;
+  for (const block of order) {
+    l.start[block] = position;
+    l.turn[block] = turn;
+    turn++;
+    for (let i: u64 = g.first[block]; i !== 0; i = g.next[i]) {
+      if (g.op[i] === I_PHI) {
+        l.number[i] = position;
+        continue;
+      }
+      position += 2;
+      l.number[i] = position;
+      if (changesRegisters(g, i)) {
+        calls.push(position);
+      }
+    }
+    position += 2;
+    l.end[block] = position;
+  }
+  findUses(g, ref l, folded, order);
+  const values = takeList(ref g);
+  for (const block of order) {
+    for (let i: u64 = g.first[block]; i !== 0; i = g.next[i]) {
+      if (needsPlace(g, folded, i)) {
+        findLife(g, ref l, i, order);
+        values.push(i);
+      }
+    }
+  }
+
+  const pairs = takeList(ref g);
+  pairsOf(g, ref pairs, order, folded);
+  for (let k: usize = 0; k < pairs.length; k += 2) {
+    const a: u64 = groupOf(ref group, pairs[k]);
+    const b: u64 = groupOf(ref group, pairs[k + 1]);
+    if (a !== b && isFloat(g.type[a]) === isFloat(g.type[b]) && !meets(l, a, b)) {
+      unite(ref l, a, b);
+      group[b] = a;
+    }
+  }
+  // groups that would like to be with each one: the first entry, and then the group and the next
+  const wants = takeRoom(ref g, g.count);
+  const wanted = startOfList(ref g);
+  const wantedNext = startOfList(ref g);
+  const members = takeRoom(ref g, g.count);
+  for (const value of values) {
+    members[groupOf(ref group, value)] += 1;
+  }
+  for (let k: usize = 0; k < pairs.length; k++) {
+    const mine: u64 = groupOf(ref group, pairs[k]);
+    const other: u64 = groupOf(ref group, pairs[k ^ 1]);
+    if (mine !== other) {
+      wanted.push(other);
+      wantedNext.push(wants[mine]);
+      wants[mine] = u64(wanted.length) - 1;
+    }
+  }
+
+  const h: Choice = { busy: [], users: [], chosen: takeRoom(ref g, g.count), calls, opened: [] };
+  const words: u64 = position / 64 + 2;
+  for (let i: u64 = 0; i < INTEGERS + FLOATS; i++) {
+    h.busy.push(takeRoom(ref g, words));
+    h.users.push(takeList(ref g));
+    h.opened.push(false);
+  }
+  const groups = takeList(ref g);
+  for (const value of values) {
+    if (groupOf(ref group, value) === value) {
+      groups.push(value);
+    }
+  }
+  const weights = l.weight;
+  groups.sort((a, b) => compare(weights[b], weights[a]));
+  const left = takeList(ref g);
+  const others = takeList(ref g);
+  for (const value of groups) {
+    listFrom(ref others, wants[value], wanted, wantedNext);
+    choose(ref h, l, value, isFloat(g.type[value]), others, true, ref left);
+  }
+  const none = takeList(ref g);
+  for (const value of left) {
+    listFrom(ref others, wants[value], wanted, wantedNext);
+    choose(ref h, l, value, isFloat(g.type[value]), others, false, ref none);
+  }
+
+  // the others go to slots, which those that are not alive at the same time share
+  const slotBits: u64[][] = [];
+  let slots: u64 = 0;
+  for (const value of groups) {
+    if (h.chosen[value] !== 0) {
+      continue;
+    }
+    if (members[value] === 1 && isMadeAgain(g, value)) {
+      place[value] = MADE_AGAIN;
+      continue;
+    }
+    if (g.op[value] === I_PARAMETER && g.value[value] >= FIRST_IN_STACK && members[value] === 1) {
+      place[value] = IN_CALLER + g.value[value];
+      continue;
+    }
+    let slot: u64 = 0;
+    while (slot < u64(slotBits.length) && !isFree(l, slotBits[slot], value)) {
+      slot++;
+    }
+    if (slot === u64(slotBits.length)) {
+      if (slot < 48) {
+        slotBits.push(takeRoom(ref g, words));
+      } else {
+        slot = slots;
+      }
+    }
+    if (slot < u64(slotBits.length)) {
+      occupy(l, ref slotBits[slot], value, true);
+    }
+    if (slot >= slots) {
+      slots = slot + 1;
+    }
+    place[value] = IN_SLOT + slot;
+  }
+  let integers: u64 = 0;
+  let floats: u64 = 0;
+  for (const value of values) {
+    const mine: u64 = groupOf(ref group, value);
+    const chosen: u64 = h.chosen[mine];
+    if (chosen === 0) {
+      place[value] = place[mine];
+    } else if (chosen > INTEGERS) {
+      const i: u64 = chosen - 1 - INTEGERS;
+      place[value] = IN_REGISTER + 16 + i + 2;
+      if (i >= FREE_FLOATS && i - FREE_FLOATS + 1 > floats) {
+        floats = i - FREE_FLOATS + 1;
+      }
+    } else {
+      place[value] = IN_REGISTER + integerRegister(chosen - 1);
+      if (chosen > FREE_INTEGERS && chosen - FREE_INTEGERS > integers) {
+        integers = chosen - FREE_INTEGERS;
+      }
+    }
+  }
+  return { order, place, folded, slots, integers, floats };
+}
+
+function listFrom(
+  ref found: u64[],
+  first: u64,
+  wanted: readonly u64[],
+  next: readonly u64[],
+): void {
+  while (found.length > 0) {
+    found.pop();
+  }
+  for (let entry: u64 = first; entry !== 0; entry = next[entry]) {
+    found.push(wanted[entry]);
+  }
+}
+
+// An empty list where 0 is no entry.
+function startOfList(ref g: Graph): u64[] {
+  const list = takeList(ref g);
+  list.push(0);
+  return list;
+}
+
+function isMadeAgain(g: Graph, value: u64): boolean {
+  const op: u64 = g.op[value];
+  return op === I_CONSTANT || op === I_REAL || op === I_TEXT;
+}

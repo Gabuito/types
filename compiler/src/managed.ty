@@ -35,6 +35,7 @@ import {
   E_FILLED,
   E_INDEX,
   E_INT,
+  E_GROW,
   E_KEPT,
   E_LAMBDA,
   E_LET,
@@ -356,6 +357,13 @@ export function compareManaged(
   const how: u64 = n.flag;
   try generateOperands(ref m, ref c, ref a, ref b);
   operandToRcx(ref m, ref c);
+  compareLooked(ref m, ref c, operator, how);
+  const condition: u64 = comparisonCode(operator, true);
+  try jumpIf(ref m, ref c, when ? condition : condition ^ 1, label);
+}
+
+// The same of rax and rcx: leaves the flags.
+export function compareLooked(ref m: Compiler, c: ref u8[], operator: u64, how: u64): void {
   callManaged(
     ref m,
     ref c,
@@ -365,8 +373,6 @@ export function compareManaged(
       : operator <= OP_NE ? RM_TEXT_EQUAL
       : RM_TEXT_ORDER,
   );
-  const condition: u64 = comparisonCode(operator, true);
-  try jumpIf(ref m, ref c, when ? condition : condition ^ 1, label);
 }
 
 // ---------------------------------------------------------------- places
@@ -846,6 +852,16 @@ function generateFilled(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
   markCall(ref m, n.at);
 }
 
+// The array of n, which is full, gets room for one more element.
+function generateGrow(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const array = n.first!;
+  try generateExpression(ref m, ref c, ref array);
+  emit3(ref m, ref c, 0x48, 0x89, 0xc1); // mov rcx, rax
+  moveImmediate(ref m, ref c, sizeOf(m, elementOf(m, array.type)), RDX);
+  callManaged(ref m, ref c, RM_ARRAY_GROW);
+  markCall(ref m, n.at);
+}
+
 // a.push(b), whose value is the new length.
 function generatePush(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
   const array = n.first!;
@@ -1140,6 +1156,8 @@ export function generateManaged(ref m: Compiler, c: ref u8[], ref n: Node): void
     try generateFilled(ref m, ref c, ref n);
   } else if (kind === E_CONCAT) {
     try generateConcat(ref m, ref c, ref n);
+  } else if (kind === E_GROW) {
+    try generateGrow(ref m, ref c, ref n);
   } else if (kind === E_KEPT) {
     const read = a!;
     try generateExpression(ref m, ref c, ref read);

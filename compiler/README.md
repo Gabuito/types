@@ -59,6 +59,7 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `compound.ty` | Tipos com partes: vetores, interfaces e `T \| null` |
 | `flow.ty` | Posse de memória, empréstimos, caminhos sem `return`, `try` e `catch` |
 | `encode.ty`, `generate.ty`, `managed.ty`, `raw.ty` | Geração das instruções; `managed.ty` cuida de texto, objetos e vetores |
+| `optimize.ty`, `graph.ty`, `build.ty`, `improve.ty`, `ahead.ty`, `allot.ty`, `emit.ty` | O otimizador, [abaixo](#o-otimizador): a ordem dos passos, o grafo, da árvore para ele, o que ele simplifica, as conferências feitas antes do laço, os registradores e as instruções |
 | `struct.ty`, `copies.ty`, `whole.ty` | `struct` e `[T; N]`: tamanho e lugar dos campos, quem mudaria uma cópia sem querer, e as instruções para os valores que ocupam mais que um registrador |
 | `answer.ty` | A função que recebe um lugar com `ref` só para responder |
 | `exchange.ty` | A troca `[a, b] = [b, a]`: quando um lugar depende do outro, pelos tipos |
@@ -93,7 +94,7 @@ Um programa de vários arquivos é analisado como um texto só, em que nenhum no
 
 Tudo o que o compilador sabe do programa está em um objeto, `m`, da interface `Compiler`, com vetores de símbolos, nomes e tipos, a árvore e as funções. `m`, o texto e o código gerado passam de função em função, e a marca `ref` mostra quem os altera.
 
-O gerador traduz a árvore direto, sem representação intermediária, com seis cuidados que não existem na semente:
+O que o otimizador não sabe fazer, o gerador traduz da árvore direto, sem representação intermediária, com seis cuidados que não existem na semente:
 
 - As variáveis mais usadas ficam em registradores, e as operações sobre elas são feitas no próprio registrador.
 - Condições no início de uma função que só comparam parâmetros e já retornam, como o caso base de uma recursão, rodam antes de a função reservar pilha.
@@ -114,6 +115,20 @@ Um parâmetro `ref` de número, `boolean`, `struct` ou `[T; N]` recebe o endere�
 `readonly Box` é outro tipo, com um registro próprio em `m.types`: os campos de `Box` nos mesmos lugares, todos `readonly`, cada um com o tipo com que é lido (`viewOf` e `readAs`, em `compound.ty`). O gerador não sabe que ele existe, e o que o resto do compilador não conhece é recusado em vez de aceito. Em uma genérica, um campo que o limite dá tem o tipo que o limite diz, também na função feita para um tipo em que ele é outro (`readByLimit`, em `members.ty`).
 
 `f32` usa os registradores de `f64`, com as instruções de 32 bits. O que está acima desses bits, no registrador e na variável, não tem sentido e ninguém lê. `f32 | null` tem os 32 bits do número em 64, e `null` tem todos os 64 ligados.
+
+### O otimizador
+
+Cada função passa a um grafo em que todo valor é feito uma vez só (`graph.ty`), com blocos, laços e uma variável para cada parte da memória, que diz de qual escrita uma leitura depende. O que o grafo não tem, como um texto montado, fica nele como uma instrução só, `I_CODE`, feita pelo gerador de sempre. Uma função que ele não consegue pôr no grafo, ou com mais de 60 mil instruções, é gerada sem ele.
+
+O programa não pode notar a diferença, nem em um defeito: o primeiro que acontece, a posição e a lista de quem chamou são os mesmos.
+
+- **Funções pequenas** viram parte de quem as chama (`becomesPart`, em `build.ty`). Quanto maior o número de laços em volta, maior a função aceita. O que vai para o lugar de uma chamada tem um limite de tamanho (`MOST_INSIDE`), e um programa cujo código já passou de 64 KB mais 16 bytes por palavra do texto, sem contar vírgulas nem a biblioteca, não recebe mais nenhuma: sem isso, vinte funções que chamam duas vezes a anterior não cabiam. O grafo guarda de qual função veio cada instrução, e as linhas de quem chamou saem daí.
+- **Valores iguais** são feitos uma vez em cada caminho (`joinEqual`, em `improve.ty`). Uma conferência só sai se outra igual já passou antes ou se as comparações até ali provam que ela nunca falha.
+- **O que se repete em um laço** sai dele (`leaveLoops`) se não pode parar o programa.
+- **As conferências de um laço que conta** são feitas uma vez antes dele (`ahead.ty`). A função é lida de novo, com duas cópias do laço: a rápida, sem elas, só roda se todas passariam. Se não, roda a outra, que é a escrita, e o defeito acontece na volta certa.
+- **Os registradores** (`allot.ty`) vão primeiro para os valores mais usados, contando os laços. Um valor tem um lugar só por toda a vida.
+
+As listas do grafo servem a todas as funções, uma depois da outra: fazê-las de novo custava mais que o trabalho delas. `--internal-plain` desliga o otimizador e `--internal-did` escreve o que ele fez. Os dois são só para os testes.
 
 O comando `run` gera os mesmos bytes que `build` gravaria e os executa como outro processo, que herda a entrada, as saídas e o ambiente. O programa inteiro é gerado a cada vez.
 
@@ -224,7 +239,8 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `compatible.ts` | Refaz a 0.1.0, a 0.2.1, a 0.3.0, a 0.3.1, a 0.4.0 e a 0.5.0 e confere que tudo o que cada uma aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md) e [`types-3.md`](../docs/types-3.md#16-compatibility). Antes, `convert.ts` passa cada programa às formas da 0.3.0, com as correções do próprio compilador. As recusas permitidas estão no arquivo, uma a uma |
 | `wrap.ts` | `wrap<T>` com contas dentro, sorteadas e comparadas com uma conta à parte, de inteiros sem limite. O que continua conferido dentro dele para com o defeito certo |
 | `format.ts` | `types format` e `types pack`, com os textos dos outros testes, os do compilador e os da biblioteca, também com espaços e comentários sorteados: só o espaço e a vírgula final mudam, formatar de novo não muda nada, e o binário é o mesmo |
-| `optimized.ts` | O que o gerador faz mais rápido contra a 0.3.0, que não faz: escolhas sem desvio, valores que esperam em registradores, acessos que só a condição permite e textos que crescem enquanto outros nomes guardam o que eles eram. A saída, o defeito e a posição precisam ser iguais |
+| `optimized.ts` | O que o gerador faz mais rápido contra a 0.3.0, que não faz: escolhas sem desvio, valores que esperam em registradores, acessos que só a condição permite e textos que crescem enquanto outros nomes guardam o que eles eram. A saída, o defeito e a posição precisam ser iguais. Com `--plain`, compara o compilador com ele mesmo sem o otimizador, também a lista de quem chamou, e conta em quantos programas cada otimização aconteceu |
+| `loops.ts` | As conferências feitas antes do laço: funções sorteadas com laços que contam, com índices e contas perto dos limites, cada uma com até 40 argumentos. Com e sem o otimizador, a saída, o defeito e a lista de quem chamou precisam ser iguais |
 | `unused.ts` | Acrescenta declarações sem uso, como uma união de tipos que já existem, aos programas dos outros testes e a programas sorteados: a resposta do compilador precisa ser a mesma. Os sorteados tentam alterar o que veio de um parâmetro só de leitura, por uniões, objetos e vetores. Os aceitos rodam, e o parâmetro precisa sair igual |
 | `fuzz-passing.ts` | Programas aleatórios com erros e efeitos que passam de uma função para outra, também dentro de interfaces, vetores e `Map`, e com funções entregues depois a um objeto pronto: o programa precisa ser aceito com exatamente os que o teste calculou e recusado sem um deles |
 | `walk.ts` | Programas executados uma instrução por vez, no gdb (`walk.py`) e no Windows, com `RtlVirtualUnwind` (`walk.c`): em cada lugar, também no runtime, o caminho de volta tem que ser o que as chamadas deixaram, e os registradores, os que quem chamou tinha. Confere os nomes, que as funções cobrem o código todo e que nenhum endereço ficou fora de `.reloc`. Um quadro errado de propósito precisa ser notado. Com `--save`, deixa os programas prontos para outro Windows |
@@ -267,4 +283,4 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `grammars.ts` | O gerador de tabelas de `tests/programs/parser-tables` em 400 gramáticas sorteadas: estados e conflitos comparados com os da tabela LR(1) canônica, e frases, com o algoritmo de Earley e com um analisador de precedência escrito à mão |
 | `generics.ts` | 100 funções genéricas, em `generics.txt`: até 3% de diferença no número de instruções da versão escrita à mão. Só no Linux |
 
-Todos menos `rejected.ts`, `mutate.ts`, `cut.ts`, `errors.ts`, `forms.ts`, `repairs.ts`, `words.ts`, `collector.ts`, `generics.ts`, `compatible.ts` e `optimized.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, `programs.ts`, `fuzz.ts` e `host.ts` usam `types.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.
+Todos menos `rejected.ts`, `mutate.ts`, `cut.ts`, `errors.ts`, `forms.ts`, `repairs.ts`, `words.ts`, `collector.ts`, `generics.ts`, `compatible.ts`, `loops.ts` e `optimized.ts` aceitam `--wine` para testar o compilador e os binários de Windows. Com o Node em Windows real, `programs.ts`, `fuzz.ts` e `host.ts` usam `types.exe` sem precisar de opção. Em `host.ts`, uma verificação que o disco não permite fazer reprova, a não ser com `--partial`. `--work PASTA` escolhe onde gravam; sem ela, é a pasta temporária do sistema. `programs.ts --seed` e `rejected.ts build/seed/types0` testam a semente.

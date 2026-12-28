@@ -216,8 +216,20 @@ function takeCalls(all: Buffer, place: (line: number, column: number) => number 
       own.push(all.toString("latin1", name + 4, name + 4 + all.readUInt32LE(name)));
       next = inFile(calls);
       const number = (): number => { let value = 0, shift = 1, byte = 0; do { byte = all[next++]!; value += byte % 128 * shift; shift *= 128; } while (byte >= 128); return value; };
-      for (let returns = number(); returns !== 0; returns = number()) {
+      // Ímpar: o número da linha de uma chamada no código de uma função que faz parte desta, e as que vêm depois dela.
+      for (let returns = calls === 0 ? 0 : number(); returns !== 0; returns = number()) {
         const lines = number();
+        if (returns % 2 === 1) {
+          own.push(returns);
+          for (let one = lines; one !== 0;) {
+            const row = inFile(all.readUInt32LE(frames + 4)) + one * 16, where = Number(all.readBigUInt64LE(row + 8)), name = inFile(all.readUInt32LE(row));
+            start = Math.min(start, row, name);
+            const word = place(Math.floor(where / 2 ** 23) % 2 ** 23, where % 2 ** 23);
+            own.push(all.toString("latin1", name + 4, name + 4 + all.readUInt32LE(name)), word ?? `nada em ${Math.floor(where / 2 ** 23) % 2 ** 23}`);
+            one = all.readUInt32LE(row + 4);
+          }
+          continue;
+        }
         line += lines % 2 === 0 ? lines / 2 : -(lines + 1) / 2;
         const word = place(line, number());
         if (word === undefined) own.push(`nada em ${line}`);

@@ -372,9 +372,11 @@ flow_try:
         pop     rbx
         cmp     dword [rbx+N.flag], 0
         je      .falls
+        cmp     qword [rbx+N.next], 0
+        je      .falls
         cmp     qword [fl_reach], 0
         jne     .fall
-.falls: lea     rdi, [rsp+32]           ; an empty last case just ends the switch
+.falls: lea     rdi, [rsp+32]           ; the last case just ends the switch
         call    join_add
         mov     rbx, [rbx+N.next]
         jmp     .case

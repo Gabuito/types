@@ -893,6 +893,7 @@ A single possible correction comes in `fix`, in the format of Types-0. The file 
 | `T0204` | The extension, or the capitals |
 | `T0204` | The missing `./`, if the file exists from the folder of who imports. It is a suggestion if the path can point to another file of the project |
 | `T0205` | The missing `export`. It is a suggestion if it is missing in an imported name, and automatic if it is missing in a type or error named by an `export` |
+| `T0102`, `T0201`, `T0311` | A form of TypeScript with only one equivalent, in the table [below](#forms-of-typescript) |
 | `T0302` | The conversion between integers, if every value fits, such as `u64(x)` with `x: u32`. That of the result of a calculation, such as `a + b`, is a suggestion |
 | `T0310` | None. `!` would only exchange the error for a defect |
 | `T0501`, `T0503` | Adding or removing `try`. In `T0501`, only where the error can go out: inside a `try` block or a function that is not `main`, a test or a literal that cannot throw |
@@ -918,7 +919,25 @@ A **suggestion** has `"review": true`: it eliminates the error, but may not be w
 
 A correction that deletes text is also a suggestion when what it deletes may be the rest of another mistake. This is the case of removing `try` before a `(`, because in `try (f(1))` the name of a function may have disappeared before the parenthesis, and of removing the parentheses of `f((a))` to write `f(ref a)`.
 
+#### Forms of TypeScript
+
 What exists in TypeScript and not in Types has a message of its own, which says what to write in its place: `var`, `==`, `!=`, `undefined`, `eval`, `arguments`, `prototype`, a variable without an initial value and the implicit conversions, such as that of a number used as a condition or added to a text. One of these names that the program declares is a name like the others.
+
+Since 0.5.2, so do the forms below. They are still refused, with the same code. Where only one form does the same, it comes in `fix`:
+
+| In TypeScript | Correction |
+| --- | --- |
+| `console.log(x)`, with one value | `print(x)`, unless the program declares its own `print` |
+| `x.toString()`, of a number or a `boolean` | `` `${x}` `` |
+| `a ??= b`, `a \|\|= b`, `a &&= b`, if `a` is a name or a field of one | `a = a ?? b`, and so on, with parentheses around a `b` of more than one token |
+| `type P = { ... };`, with one object | `interface P { ... }` |
+| `area(): f64;` in an `interface` | `area: () => f64;` |
+| `async` and `await` | Removing the word |
+| `const NAME = "a";` and `const ON = true;` in the file | The type, `string` or `boolean` |
+| A function without the type of its result, and without `return value` | `: void` |
+| `interface B extends A { ... }`, with `A` in the same file | The fields of `A` in its place. It is a suggestion |
+
+The others have only the message: other uses of `console`, `JSON`, `Object`, `Array.from`, `parseInt`, `parseFloat`, `Date` and `Promise`; the types `Record`, `Partial`, `Pick`, `Omit` and `unknown`; `charAt`, `charCodeAt`, `substring`, `replace`, `concat`, `at`, `unshift`, `flat`, `Math.pow`, `Math.round` and `Math.random`; `**`, `as`, `typeof`, `do`, `for...in`, `finally`, `enum`, `++` as a value, regular expressions, `throw new Error(...)`, `new Array<T>(n)` without `fill`, `const [a, b] = ...`, a function inside another, an arrow function that calls itself, a variable of the file, a constant of the file that is not a literal, and a parameter that is optional, has a default or starts with `...`.
 
 When the correction of `T0501` or `T0502` makes the error leave the function or reach a `catch`, `fix` also has `note`, which says what is missing: ``"the error now leaves the function: each caller must handle it or pass it on, and `main` must handle it"``.
 
@@ -926,7 +945,7 @@ When the correction of `T0501` or `T0502` makes the error leave the function or 
 
 - eliminates the error that generated it;
 - brings no syntax error;
-- brings no other error that was not there. Only the `;` of `T0102` and the path of `T0204` can show errors that they hid. In any other correction, an error that was not there undoes it.
+- brings no other error that was not there. Only the corrections of syntax, such as the `;` of `T0102`, and the path of `T0204` can show errors that they hid. In any other correction, an error that was not there undoes it.
 
 If not, it is undone, and the others go on. The files are only written after the whole result was checked, if all can be written and if the number of errors fell. The errors that a correction showed also count: a `;` that shows two can lead to writing nothing. When there were errors and nothing was written, the error output says `types: --fix changed no file`. The exit code is that of `check`, or 2 if a file cannot be written.
 

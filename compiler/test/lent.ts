@@ -1,8 +1,8 @@
-// A mesma chamada, a uma função comum e à mesma função genérica: o que se empresta com `ref` é conferido do mesmo
+// A mesma chamada, a uma função comum, à mesma função genérica e a ela guardada como uma que recebe mais: o que se empresta com `ref` é conferido do mesmo
 // jeito, e o programa aceito faz o mesmo. Cada programa sorteia o que se passa (variável, parâmetro, elemento,
 // campo, o que uma função guardada usa), o tipo, os outros argumentos, o corpo da função e o lugar da chamada.
-//   1. As duas são aceitas, ou as duas são recusadas, com o mesmo primeiro erro, na mesma linha e coluna.
-//   2. Aceitas, as duas dão a mesma saída, também com `--debug-alloc`.
+//   1. Todas são aceitas, ou todas são recusadas, com o mesmo primeiro erro, na mesma linha e coluna.
+//   2. Aceitas, todas dão a mesma saída, também com `--debug-alloc`.
 // O nome da função e os tipos dela ficam sozinhos no fim de uma linha, para as colunas serem as mesmas.
 // Uso: node compiler/test/lent.ts [--seed N] [--count N] [--compiler ARQUIVO]
 import { spawn } from "node:child_process";
@@ -29,6 +29,7 @@ const below = (n: number) => {
 const pick = <T>(list: readonly T[]): T => list[below(list.length)]!;
 
 // O que a função muda, o que ela faz com aquilo e o que se pode escrever no lugar. N é o tipo dos números.
+type Form = "common" | "written" | "deduced" | "kept";
 type Lent = { type: string; change: string; places: string[] };
 const lent: Lent[] = [
   {
@@ -45,7 +46,7 @@ const lent: Lent[] = [
 // O tipo que só a genérica recebe como T, e um valor dele que o deduz.
 const others: [type: string, value: string][] = [["u8", "u8(1)"], ["f64", "half"], ["string", '"a"'], ["P", "one"], ["N[]", "l2"], ["O", "o2"], ["boolean", "true"]];
 
-function draw(): { text: (generic: "common" | "written" | "deduced") => string } {
+function draw(): { text: (generic: Form) => string } {
   const number = pick(["u32", "u32", "u8", "i64", "f64", "f32", "usize"]);
   const first = pick(lent);
   const second = below(3) === 0 ? pick(lent) : null;
@@ -85,7 +86,7 @@ function draw(): { text: (generic: "common" | "written" | "deduced") => string }
     ...(answers ? ["return N(7);"] : []),
   ];
   const mark = throws ? "try " : "";
-  const call = (name: string) => [`${answers ? "sum += " : ""}${mark}${name}(`, ...given.map((one) => `  ${one},`), ");"];
+  const call = (name: string, more: string) => [`${answers ? "sum += " : ""}${mark}${name}(`, ...given.map((one, i) => `  ${one},${i === given.length - 1 ? more : ""}`), ");"];
   const around = below(5);
   const wrap = (lines: string[]) => {
     const inside = lines.map((line) => `  ${line}`);
@@ -98,8 +99,8 @@ function draw(): { text: (generic: "common" | "written" | "deduced") => string }
   const early = below(2) === 0; // a função guardada vem antes ou depois da chamada
   const uses = ["const use = (): void => {", "  kept += N(1);", "  keptS.a += N(1);", "  keptW[0] += N(1);", "  keptL.push(N(1));", "  keptO.n += N(1);", "};", "use();"];
   const result = answers ? "N" : "void";
-  const text = (generic: "common" | "written" | "deduced") => {
-    const isCommon = generic === "common";
+  const text = (generic: Form) => {
+    const isCommon = generic === "common" || generic === "kept";
     const name = generic === "written" ? `act<${type}>` : "act";
     return `struct P { a: N; b: N; }
 interface In { n: N; s: P; w: [N; 3]; l: N[]; }
@@ -111,13 +112,13 @@ function maybeS(list: readonly P[]): P | null { return list.length > 0 ? list[0]
 function newO(): O {
   return { n: N(1), s: made(), w: [N(1), N(2), N(3)], l: [N(5)], yes: true, in: { n: N(1), s: made(), w: [N(1), N(2), N(3)], l: [N(5)] } };
 }
-function act${isCommon ? "" : "<T>"}(
+function ${generic === "kept" ? "base" : "act"}${isCommon ? "" : "<T>"}(
 ${params.map((one) => `  ${one.replace("TYPE", isCommon ? type : "T")},`).join("\n")}
 ): ${result}${throws ? " throws Fail" : ""} {
 ${body.map((line) => `  ${line}`).join("\n").replace("RESULT", answers ? "N(0)" : "").replace("return ;", "return;").replace("LIMIT", first.type === "N" ? "x > N(4)" : first.type === "P" ? "x.a > N(4)" : first.type === "boolean" ? "x" : first.type === "O" ? "x.n > N(4)" : "x[0] > N(4)")}
 }
 function host${isHostGeneric ? "<H>" : ""}(p: N, q: P, look: readonly N[], ref r: N, ref rs: P, ref rw: [N; 3]${isHostGeneric ? ", h: H" : ""}): N throws Fail | OutOfMemory uses io.out {
-  let sum: N = N(0);
+  let sum: N = N(0);${generic === "kept" ? ` const act: (${params.map((one) => one.replace("TYPE", type)).join(", ")}, more: u8) => ${result}${throws ? " throws Fail" : ""} = base;` : ""}
   let a: N = N(1);
   const c: N = N(1);
   let s: P = made();
@@ -152,7 +153,7 @@ ${inList ? `  const many: ${type}[] = [${value}];\n` : ""}  const own1 = try all
 ${early ? uses.map((line) => `  ${line}`).join("\n") : ""}
   if (some !== null && someS !== null) {
     for (const e of l2) {
-${wrap(call(name)).map((line) => `      ${line}`).join("\n")}
+${wrap(call(name, generic === "kept" ? " 1," : "")).map((line) => `      ${line}`).join("\n")}
     }
   }
 ${early ? "" : uses.map((line) => `  ${line}`).join("\n")}
@@ -198,7 +199,7 @@ const codes = new Map<string, number>();
 let failures = 0;
 async function test(number: number, text: ReturnType<typeof draw>["text"], worker: number): Promise<void> {
   const answers: string[] = [];
-  for (const kind of ["common", "written", "deduced"] as const) {
+  for (const kind of ["common", "written", "deduced", "kept"] as const) {
     const file = join(folder, `${kind}-${worker}.ty`);
     writeFileSync(file, text(kind));
     const checked = await start([compiler, "check", file, "--json"]);
@@ -208,7 +209,7 @@ async function test(number: number, text: ReturnType<typeof draw>["text"], worke
       const made = await start([compiler, "build", file, "-o", program]);
       const ran = made.exit === 0 ? await start([program]) : made;
       const watched = await start([compiler, "run", file, "--debug-alloc"]);
-      if (ran.exit !== 0 || watched.exit !== 0) { // três mortos por um sinal, ou pelo prazo, não são três iguais
+      if (ran.exit !== 0 || watched.exit !== 0) { // todos mortos por um sinal, ou pelo prazo, não são todos iguais
         failures++;
         console.log(`FALHOU ${options.seed}-${number}, ${kind}: saídas ${ran.exit} e ${watched.exit} ${ran.stderr}${watched.stderr}`);
       }
@@ -219,9 +220,11 @@ async function test(number: number, text: ReturnType<typeof draw>["text"], worke
     }
     if (kind === "common") counts[checked.exit === 0 ? "aceitos" : "recusados"]++;
   }
-  if (answers[1] === answers[0] && answers[2] === answers[0]) return;
+  // A mensagem para a guardada não diz o nome da função.
+  const code = (one: string) => one.match(/^T\d{4} \S+/)?.[0] ?? one;
+  if (answers[1] === answers[0] && answers[2] === answers[0] && code(answers[3]!) === code(answers[0]!)) return;
   failures++;
-  if (failures <= 8) console.log(`FALHOU ${options.seed}-${number}:\n  comum:    ${answers[0]}\n  escrita:  ${answers[1]}\n  deduzida: ${answers[2]}\n${failures === 1 ? text("written") : ""}`);
+  if (failures <= 8) console.log(`FALHOU ${options.seed}-${number}:\n  comum:    ${answers[0]}\n  escrita:  ${answers[1]}\n  deduzida: ${answers[2]}\n  guardada: ${answers[3]}\n${failures === 1 ? text(code(answers[3]!) === code(answers[0]!) ? "written" : "kept") : ""}`);
 }
 const drawn = Array.from({ length: count }, () => draw().text);
 let next = 0;
@@ -236,5 +239,5 @@ if (counts.aceitos < drawn.length / 10 || counts.recusados < drawn.length / 10) 
   console.log("FALHOU poucos aceitos ou poucos recusados");
 }
 rmSync(folder, { recursive: true, force: true });
-console.log(`${drawn.length} chamadas, cada uma em três formas, ${failures} falhas: ${JSON.stringify(counts)}, primeiros erros: ${JSON.stringify(Object.fromEntries([...codes].sort()))}`);
+console.log(`${drawn.length} chamadas, cada uma em quatro formas, ${failures} falhas: ${JSON.stringify(counts)}, primeiros erros: ${JSON.stringify(Object.fromEntries([...codes].sort()))}`);
 process.exit(failures === 0 ? 0 : 1);

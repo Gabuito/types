@@ -22,7 +22,7 @@ The test with agents comes after Types-5 because its tasks use modules, threads 
 ## Rules for all the stages
 
 1. **Text before the code.** Each stage has a normative document, at the level of detail of `types-0.md`, written before the implementation. Types-1, Types-2, Types-3 and Types-4 are like this. The sections below fix the content, the decisions and the criterion of the others.
-2. **Nothing breaks.** A valid program in one stage is still valid and with the same result in the next ones. The exceptions are new reserved words and, until version 1.0, a form that starts to be read as in TypeScript or a program accepted by a defect of the compiler, within the limits below. Each one is listed in the document of the stage, and the affected program is always refused with a clear message, never changes its meaning in silence.
+2. **Nothing breaks.** A valid program in one stage is still valid and with the same result in the next ones. The exceptions are new reserved words and, until version 1.0, a form that starts to be read as in TypeScript or a program accepted by a defect of the compiler, within the limits below. Each one is listed in the document of the stage, and the affected program is always refused with a clear message, never changes its meaning in silence. What the compiler cannot see is refused when the program runs, with a defect of its own.
    - **Accepted by a defect of the compiler:** only if an explicit rule, written in the document of the stage in the commit of the tag of the version that accepted the program, already asked for the refusal. An omission is not enough. The case also enters `breaking`, in `version.json`, with the agreement of the coordinator, and only in a new 0.x version, never in a patch such as 0.2.1.
    - **A form that repeats another:** only by the [single way](especificacao.md#a-single-way), with the decision of the owner of the project, the replacement written in the document of the stage and the break in `breaking`. Only in a new 0.x version. The first ones are in [Types-3](types-3.md#forms-that-leave).
 3. **No guarantee gets smaller.** Memory, types and errors never get weaker so that a stage passes.
@@ -48,7 +48,7 @@ The [order](types-3.md#order) puts first everything that the pilot with agents n
 
 The rules, the similar forms and the criterion are in [`types-4.md`](types-4.md), with a [summary in Portuguese](resumo-types-4.md): `struct`, `f32`, `ref` in numbers, `copy`, the exchange of two places, `readonly` objects, the `catch` that only undoes, who called in a defect, the optimizer, `types audit` and the live function replacement.
 
-The first part is [version 0.4.0](types-4.md#14-version-040), with everything that is no longer accepted. After it, the stage only accepts more.
+The first part is [version 0.4.0](types-4.md#14-version-040), with almost everything that is no longer accepted. The rest is in [version 0.6.0](types-4.md#19-version-060), which also brings `exp`, `log`, `pow`, `sin`, `cos` and `PI` to `Math`. The other versions of the stage only accept more.
 
 **Notes for who implements `copy`.** The old object keeps in its header the address of the new one, and the header is restored at the end. In the prototype, a separate table took from 1.4 to 1.8 times this time in small objects. Three cares:
 

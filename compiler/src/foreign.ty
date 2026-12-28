@@ -9,6 +9,7 @@ import {
   KW_RETURN,
   KW_TRUE,
   KW_TRY,
+  K_END,
   K_FLOAT,
   K_HEAD,
   K_INT,
@@ -751,7 +752,7 @@ function endOfArrow(m: Compiler, from: u64): u64 {
     isArrow = isArrow || kind === P_ARROW;
     const isOpen: boolean = kind === P_LPAREN || kind === P_LBRACE;
     const next: u64 = isOpen ? closing(m, token) : token + 1;
-    if (next === 0 || kind === P_RBRACE) {
+    if (next === 0 || kind === P_RBRACE || kind === K_END) {
       return 0;
     }
     token = next;

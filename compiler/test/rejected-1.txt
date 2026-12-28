@@ -120,6 +120,9 @@ interface §A { a: u8; }
 === T0201 tipo não declarado
 function f(a: §Person): void { }
 --- `Person` is not declared
+=== T0201 arquivo que termina no tipo de uma declaração, igual ao nome dela
+function f(): void { const s: §s
+--- `s` is not declared
 === T0201 tipo não declarado em um campo
 interface P { a: u8; b: §Q | null; }
 --- `Q` is not declared

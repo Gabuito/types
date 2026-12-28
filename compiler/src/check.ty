@@ -3819,13 +3819,8 @@ export function checkArguments(
   let parameter: Symbol | null = callee.params;
   while (parameter !== null && argument !== null) {
     const type: u64 = parameter.type;
-    if (parameter.marked && isStored(type)) {
-      try checkPlace(ref m, ref argument, type, name);
-    } else if (parameter.marked) {
-      const value = argument.first!;
-      try checkAs(ref m, ref value, type);
-      try checkMarked(ref m, argument, name);
-      try changes(ref m, value);
+    if (parameter.marked) {
+      try checkLent(ref m, ref argument, type, name, false);
     } else if (isLinear(type)) {
       try checkArgument(ref m, ref argument, type, name);
     } else {
@@ -3842,6 +3837,26 @@ export function checkArguments(
   if (!right) {
     try dismiss(ref m);
   }
+}
+
+// An argument for a parameter with `ref` before the name. The object of a method has no mark.
+export function checkLent(
+  ref m: Compiler,
+  ref argument: Node,
+  type: u64,
+  callee: u64,
+  isObject: boolean,
+): void throws Rejected | Limit {
+  if (isStored(type)) {
+    try checkPlace(ref m, ref argument, type, callee);
+    return;
+  }
+  const value = argument.first!;
+  try checkAs(ref m, ref value, type);
+  if (!isObject) {
+    try checkMarked(ref m, argument, callee);
+  }
+  try changes(ref m, value);
 }
 
 // An argument for a parameter of this type. Callee is the name of the function.

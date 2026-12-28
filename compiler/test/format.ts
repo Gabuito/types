@@ -228,15 +228,16 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
     return stderr + readFileSync(file("other"), "latin1");
   };
   const checked = await run("check", "original", "--json");
+  // Um comentário pode terminar com \r, que `.` não aceita.
   const afterRef = (line: string) => {
     const [row, column] = (JSON.parse(line) as { at: string }).at.split(":").slice(-2).map(Number) as [number, number];
-    return /\bref(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*$/.test([...text.split("\n").slice(0, row - 1), text.split("\n")[row - 1]!.slice(0, column - 1)].join("\n"));
+    return /\bref(?:\s|\/\/[^\n]*\n|\/\*[^]*?\*\/)*$/.test([...text.split("\n").slice(0, row - 1), text.split("\n")[row - 1]!.slice(0, column - 1)].join("\n"));
   };
   // Um catch sem switch, em um texto com E extends Error. Com outra palavra antes de `(e.kind) {`, ou nenhuma, é um
   // switch escrito errado, e format também o recusa.
   const undoes = (line: string) => {
     const [row, column] = (JSON.parse(line) as { at: string }).at.split(":").slice(-2).map(Number) as [number, number];
-    const plain = (part: string) => part.replace(/\/\/.*|\/\*[^]*?\*\//g, " ").replace(/\s+/g, " ");
+    const plain = (part: string) => part.replace(/\/\/[^\n]*|\/\*[^]*?\*\//g, " ").replace(/\s+/g, " ");
     const rest = plain([text.split("\n")[row - 1]!.slice(column - 1), ...text.split("\n").slice(row)].join("\n"));
     return / extends Error\b/.test(plain(text)) && !/^(?:\w+ ?)?\( ?\w+ ?\. ?kind ?\) ?\{/.test(rest);
   };

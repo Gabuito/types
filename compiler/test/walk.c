@@ -1,6 +1,7 @@
 // Anda por um programa da Types, uma instrução por vez, e em cada lugar pede ao RtlVirtualUnwind do Windows o caminho
 // de volta até o começo. O que ele responde tem de ser o que as chamadas deixaram: endereço de volta, rsp e
-// registradores. A cópia do programa e da pilha fica neste processo, em outro endereço.
+// registradores. O Windows carrega o programa também neste processo, sem o executar, e é a tabela que ele mesmo achou ali
+// que se usa: sem ela, um `jmp` entre dois pedaços de uma rotina parece o fim dela. A pilha é uma cópia.
 // Uso: walk.exe programa.exe limite-de-instruções começo-das-funções-do-programa rotinas-que-encerram; escreve uma linha com as contagens. Compilado por walk.ts.
 #include <windows.h>
 #include <stdio.h>
@@ -31,6 +32,17 @@ static void complain(const char *what, DWORD64 rip, int level) {
   if (++bad <= 8) printf("%s em %llx, nível %d\n", what, (unsigned long long)(rip - base), level);
 }
 
+static RUNTIME_FUNCTION *entryOf(DWORD at) {
+  DWORD from = 0, to = entryCount;
+  while (from < to) {
+    DWORD middle = (from + to) / 2;
+    if (at < entries[middle].BeginAddress) to = middle;
+    else if (at >= entries[middle].EndAddress) from = middle + 1;
+    else return &entries[middle];
+  }
+  return NULL;
+}
+
 static void check(const CONTEXT *now) {
   SIZE_T got = 0, want = WINDOW;
   while (want >= 4096 && !ReadProcessMemory(process, (void *)now->Rsp, stack, want, &got)) want /= 2;
@@ -47,14 +59,9 @@ static void check(const CONTEXT *now) {
     const Call *call = &calls[depth - 1 - level];
     if (call->place >= high) return;
     DWORD at = (DWORD)(c.Rip - base);
-    RUNTIME_FUNCTION *entry = NULL;
-    DWORD from = 0, to = entryCount;
-    while (from < to) {
-      DWORD middle = (from + to) / 2;
-      if (at < entries[middle].BeginAddress) to = middle;
-      else if (at >= entries[middle].EndAddress) from = middle + 1;
-      else { entry = &entries[middle]; break; }
-    }
+    DWORD64 found = 0;
+    RUNTIME_FUNCTION *entry = RtlLookupFunctionEntry((DWORD64)image + at, &found, NULL);
+    if (entry != entryOf(at) || (entry && found != (DWORD64)image)) { complain("outra entrada na tabela do Windows", now->Rip, level); return; }
     if (entry) {
       void *data; DWORD64 frame;
       RtlVirtualUnwind(UNW_FLAG_NHANDLER, (DWORD64)image, (DWORD64)image + at, entry, &c, &data, &frame, NULL);
@@ -96,9 +103,9 @@ int main(int count, char **values) {
       ReadProcessMemory(process, (void *)base, head, sizeof head, NULL);
       IMAGE_NT_HEADERS64 *nt = (void *)(head + *(DWORD *)(head + 0x3c));
       size = nt->OptionalHeader.SizeOfImage;
-      image = VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+      image = (BYTE *)LoadLibraryExA(values[1], NULL, DONT_RESOLVE_DLL_REFERENCES);
+      if (!image) return printf("não carregou: %lu\n", GetLastError()), TerminateProcess(process, 0), 1;
       seen = calloc(size, 1);
-      for (DWORD64 at = 0; at < size; at += 4096) ReadProcessMemory(process, (void *)(base + at), image + at, 4096, NULL);
       IMAGE_DATA_DIRECTORY table = nt->OptionalHeader.DataDirectory[3];
       entries = (void *)(image + table.VirtualAddress);
       entryCount = table.Size / sizeof *entries;

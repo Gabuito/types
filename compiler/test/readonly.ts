@@ -396,6 +396,7 @@ function batch(at: number, programs: Program[]): void {
   if (bad.length > 0) {
     const starts = write(bad);
     const answer = launch([compiler, "check", file, "--json"]);
+    if (answer.exit !== 1) failures.push(`${at}: check terminou com ${answer.exit ?? answer.failure}: ${answer.stderr.slice(0, 300)}`);
     const reports = reportsOf(answer.stdout);
     bad.forEach((one, i) => {
       const wanted = starts[i]! + one.lines.findLastIndex((line) => line.startsWith("if (digest")) - 1;

@@ -7,7 +7,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, closeSync, copyFileSync, mkdirSync, openSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
-import { compiler, windows, workFolder } from "./system.ts";
+import { compiler, windows, workFolder, written } from "./system.ts";
 
 if (windows) throw new Error("mounts.ts é só para o Linux");
 const folder = workFolder("mounts");
@@ -33,7 +33,7 @@ symlinkSync(join(pages, "sub"), join(pages, "inteiro"));
 symlinkSync("../pasta/a.txt", join(pages, "volta"));
 symlinkSync("../fora/a.txt", join(pages, "sai"));
 symlinkSync(".", join(pages, "aqui"));
-const ask = (where: string, times: number, ...paths: string[]) => run([program, where, String(times), ...paths], "", { cwd: folder }).stdout.trimEnd().split("\n");
+const ask = (where: string, times: number, ...paths: string[]) => written(run([program, where, String(times), ...paths], "", { cwd: folder })).trimEnd().split("\n");
 
 // ---------------------------------------------------------------- atalhos e nomes
 
@@ -59,7 +59,7 @@ expect("um atalho para ele mesmo", ask("pasta", 3, "si-mesmo"), ["notFile 3"]);
 closeSync(itself);
 
 // Com poucos arquivos abertos ao mesmo tempo permitidos, um que ficasse aberto a cada erro acabaria com eles.
-expect("nenhum arquivo fica aberto", run(["bash", "-c", 'ulimit -n 16; "$0" pasta 200 sai nada sub aqui a.txt perto', program], "", { cwd: folder }).stdout, "outside 200\nnotFound 200\nnotFile 200\nnotFile 200\nok dentro 200\nok fundo 200\n");
+expect("nenhum arquivo fica aberto", written(run(["bash", "-c", 'ulimit -n 16; "$0" pasta 200 sai nada sub aqui a.txt perto', program], "", { cwd: folder })), "outside 200\nnotFound 200\nnotFile 200\nnotFile 200\nok dentro 200\nok fundo 200\n");
 
 // ---------------------------------------------------------------- um arquivo trocado durante a chamada
 

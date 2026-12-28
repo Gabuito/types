@@ -243,7 +243,7 @@ function runAccepted(list: Exchange[], name: string): void {
   writeFileSync(file, program(list).source);
   const result = command("run", file);
   const got = result.stdout.split(/\r?\n/);
-  if (result.exit !== 0) fail(`${file}: código ${result.exit}\n${result.stderr.slice(0, 1500)}`);
+  if (result.exit !== 0 || got.length !== list.length + 1 || got.at(-1) !== "") fail(`${file}: código ${result.exit ?? result.failure}, ${got.length - 1} linhas para ${list.length} trocas\n${result.stderr.slice(0, 1500)}`);
   for (const [n, one] of list.entries()) {
     const want = String(inJavaScript(one));
     if (result.exit === 0 && got[n] !== want) fail(`${file}: ${line(one)} deu ${got[n]}, e o JavaScript, ${want}`);
@@ -254,6 +254,7 @@ function checkRefused(list: Exchange[], name: string): void {
   const made = program(list);
   writeFileSync(file, made.source);
   const result = command("check", file);
+  if (result.exit !== 1) fail(`${file}: check terminou com ${result.exit ?? result.failure}`);
   const got = [...result.stderr.matchAll(/ty:(\d+):(\d+): (T\d+)/g)].map((one) => one.slice(1).join(":"));
   const want = list.map((one, n) => `${made.lines[n]}:${one.refused === 1 ? 2 : 4 + one.a.text.length}:T0321`);
   for (const [n, one] of list.entries()) if (!got.includes(want[n]!)) fail(`${file}: ${line(one)} devia ser recusada em ${want[n]}`);

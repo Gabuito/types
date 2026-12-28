@@ -49,7 +49,7 @@ for (let round = 0; round < 5 && !failed; round++) {
     const start = performance.now();
     const result = run([program, how]);
     best[how] = Math.min(best[how] ?? Infinity, performance.now() - start);
-    if (result.stdout !== `${40 * 2 ** 20} ${size}\n`) {
+    if (result.status !== 0 || result.stdout !== `${40 * 2 ** 20} ${size}\n`) {
       failed = true;
       console.log(`FALHOU ${how}: ${result.status ?? result.signal} ${result.stdout}${result.stderr}`);
     }

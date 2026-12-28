@@ -8,7 +8,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { rebuild } from "./released.ts";
-import { compiler as built, workFolder } from "./system.ts";
+import { compiler as built, isEnding, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -298,7 +298,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   }
   const final = first!.status === 101 ? first!.stderr!.match(/D\d{4}/)?.[0] ?? "?" : String(first!.status);
   finals[final] = (finals[final] ?? 0) + 1;
-  if (first!.status === -1 || JSON.stringify(first) !== JSON.stringify(second)) {
+  if (!isEnding(first!.status!, first!.stderr ?? "") || JSON.stringify(first) !== JSON.stringify(second)) {
     failures++;
     const kept = join(folder, `failure-${i}.ty`);
     writeFileSync(kept, text);

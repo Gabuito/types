@@ -46,7 +46,7 @@ const { values: options } = parseArgs({
 });
 const { cases, documents } = versions[options.old]!;
 const isExact = !["0.1.0", "0.2.1"].includes(options.old); // o mesmo texto, sem mudar nada, com o mesmo resultado
-const exceptions = options.old === "0.4.0" ? [] : isExact ? breaking : [...excuses, ...breaking];
+const exceptions = ["0.4.0", "0.5.0"].includes(options.old) ? [] : isExact ? breaking : [...excuses, ...breaking];
 const seed = Number(options.seed);
 const rounds = Number(options.rounds);
 const compiler = resolve(options.compiler);

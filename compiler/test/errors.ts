@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { FUNCTIONS, PLACED, covering } from "./covered.ts";
-import { REFERENCE, compare, examples, hidden, plain, withoutReadonly, withoutRef } from "./differences.ts";
+import { REFERENCE, compare, examples, hidden, linesOf, plain, withoutReadonly, withoutRef } from "./differences.ts";
 import { rebuild, versions } from "./released.ts";
 import { applyFix, compiler, reportsOf, root, workFolder, type Report } from "./system.ts";
 
@@ -163,7 +163,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "não suportados": 0, "comparados sem o readonly": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "escondidos por outro erro": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "não suportados": 0, "comparados sem o readonly": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0 };
 const differences = new Map<string, number>();
 function fail(title: string, text: string, message: string) {
   failures++;
@@ -179,9 +179,11 @@ const offset = (text: Buffer, at: string) => {
 const json = (file: string) => new Promise<Report[] | string>((done) => {
   const child = spawn(compiler, ["check", file, "--json"], limits);
   const parts: Buffer[] = [];
+  let said = "";
   child.stdout.on("data", (part) => parts.push(part));
+  child.stderr.on("data", (part) => (said += part.toString("latin1")));
   child.on("close", (code, signal) => {
-    if (code !== 0 && code !== 1) return done(`${code ?? signal}`);
+    if (code !== 0 && code !== 1) return done(`${code ?? signal} ${said.trim()}`);
     try {
       done(reportsOf(Buffer.concat(parts).toString("latin1")));
     } catch (error) {
@@ -205,6 +207,11 @@ async function mends(file: string, title: string, whole: string): Promise<void> 
     fixes.set(kind, (fixes.get(kind) ?? 0) + 1);
     const after = await json(file);
     const what = `${report.code} ${report.at} ${report.message} ${JSON.stringify(fix)}`;
+    // Com o nome certo, o programa passa do limite de tipos de erro, e não há lista para comparar.
+    if (after === "3 types: not supported by this compiler: more than 63 kinds of error") {
+      totals["correções que passam de um limite"]++;
+      continue;
+    }
     if (typeof after === "string") return fail(title, whole, `${what}: ${after}`);
     const at = offset(text, report.at);
     const moved = offset(text, fix.at) <= at ? at + Buffer.byteLength(fix.insert) - fix.remove : at;
@@ -318,6 +325,10 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     if (callee && (plan.names.includes(callee) || new RegExp(`\\b${callee}: [^;{}]*=>`).test(text) || /T0201/.test(found.text) && new RegExp(`\\(${callee}\\) =>`).test(text))) continue;
     const unknown = /T0201 unknown_name: (`\w+` is not declared)/.exec(first.text);
     if (unknown && found.text.includes(unknown[1]!)) continue;
+    // `undefined` também, no primeiro lugar em que está.
+    const absent = (text: string) => linesOf(text).find((one) => one.code === "T0201" && one.said === "unknown_name: `undefined` does not exist in Types: use `null`");
+    const [here, earlier] = [absent(first.text), absent(found.text)];
+    if (here && earlier && (earlier.line < here.line || (earlier.line === here.line && earlier.column < here.column)) && first.errors[0] === `${here.line}:${here.column} T0201`) continue;
     // Uma chave a mais deixa o resto da função fora dela, e ali pode estar a declaração de qualquer nome.
     if (unknown && /T0102 syntax_error: found `[^`]+`, expected `import`, a function, /.test(found.text)) {
       totals["escondidos por outro erro"]++;
@@ -397,6 +408,8 @@ await Promise.all([0, 1, 2, 3].map(async (worker) => {
 }));
 // No máximo um em cada mil sorteados, para a exceção não crescer sem ninguém ver. O normal é cerca de um em cada dez mil.
 if (skipped() - fixed > Math.ceil(plans.length / 1000)) fail("limite", "", `${skipped() - fixed} programas comparados sem o readonly`);
+const over = totals["correções que passam de um limite"];
+if (over > Math.ceil(plans.length / 1000)) fail("limite", "", `${over} correções levam ao limite de tipos de erro`);
 
 // Os limites.
 for (const count of [1, 99, 100, 101, 250]) {

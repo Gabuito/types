@@ -127,12 +127,14 @@ function checkApart(ref m: Compiler, n: Node, side: Side, other: Side): void thr
   if (variableOf(place) !== null) {
     return;
   }
-  const middle: u64 = tokenAt(m, place.at);
   const base = place.first!;
+  // tokenAt reads from the first token, so only an error may call it.
   if (place.kind === E_INDEX && depends(m, place.second!, other.place)) {
+    const middle: u64 = tokenAt(m, place.at);
     try rejectApart(ref m, n, side, middle + 1, side.last - 1, true);
   }
   if (depends(m, base, other.place)) {
+    const middle: u64 = tokenAt(m, place.at);
     const last: u64 = m.tokens[middle].kind === K_NAME ? middle - 2 : middle - 1;
     try rejectApart(ref m, n, side, side.first, last, !isWhole(base.type));
   }

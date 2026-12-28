@@ -155,7 +155,7 @@ The precedence is that of TypeScript. So `x & 1 === 1` compares before applying 
 - The declaration is the contract: the caller must handle all the declared errors, even if the body throws fewer. What was deduced only counts for functions without a declaration.
 - Every call that can throw requires `try` before it, also inside a `try` block. `try` before a call that does not throw is an error.
 - The `switch` of the `catch` covers exactly the errors that the block can throw: a missing or an extra one is an error, and there is no `default`.
-- A `case` with statements does not go on into the next. Every such `case`, including the last, must end in `return`, `throw`, `break` or `continue`. `break` leaves the `switch`.
+- A `case` with statements does not go on into the next. Every such `case` but the last must end in `return`, `throw`, `break` or `continue`. The last one can just end, since 0.5.2. `break` leaves the `switch`.
 
 ### Effects
 

@@ -609,7 +609,8 @@ function functionText(program: Program, name: string): string {
   const kind = (x: string) => isFile(x) ? "File" : "";
   const eat = (x: string) => `eat${kind(x)}(${x})`;
   const list = (block: Block): string => [...block, ...(block.dead ?? [])].map(one).join(" ");
-  const closed = (block: Block) => `${list(block)}${ends(block) ? "" : " break;"}`;
+  // O último grupo só termina o `switch`: metade deles vai sem `break`.
+  const closed = (block: Block, i: number, all: unknown[]) => `${list(block)}${ends(block) || (i === all.length - 1 && list(block).length % 2 === 1) ? "" : " break;"}`;
   const one = (x: Step): string => {
     switch (x.t) {
       case "use": return `${x.x}[0] = 1;`;
@@ -628,14 +629,14 @@ function functionText(program: Program, name: string): string {
       }
       case "operator": return x.op === "??" ? `if (maybe() ?? ${eat(x.x)}) { }` : x.op === "?." ? `if (box()?.pass(${eat(x.x)}) ?? false) { }` : `if (coin() ${x.op} ${eat(x.x)}) { }`;
       case "choose": return `if (coin() ? ${eat(x.x)} : ${x.y === null ? "coin()" : eat(x.y)}) { }`;
-      case "switch": return `switch (key${x.cases.length}()) { ${x.cases.map((body, i) => `case "${"abc"[i]}": ${closed(body)}`).join(" ")} }`;
+      case "switch": return `switch (key${x.cases.length}()) { ${x.cases.map((body, i, all) => `case "${"abc"[i]}": ${closed(body, i, all)}`).join(" ")} }`;
       case "declare": return `const ${x.x} = make${kind(x.x)}();`;
       case "throw": return `throw new ${ERRORS[x.k]}();`;
       case "return": return program.returnsOwn ? "return make();" : "return;";
       case "returnIt": return `return ${x.x};`;
       case "break": case "continue": return `${x.t};`;
       case "if": return `if (coin()) { ${list(x.a)} }${x.b.length ? ` else { ${list(x.b)} }` : ""}`;
-      case "try": return `try { ${list(x.body)} } catch (e) { switch (e.kind) { ${x.cases.map((handler) => `case "${ERRORS[handler.k]}": ${closed(handler.body)}`).join(" ")} } }`;
+      case "try": return `try { ${list(x.body)} } catch (e) { switch (e.kind) { ${x.cases.map((handler, i, all) => `case "${ERRORS[handler.k]}": ${closed(handler.body, i, all)}`).join(" ")} } }`;
       case "eatInCondition": return `coin() && ${eat(x.x)}`;
       case "loop": {
         const condition = x.condition ? one(x.condition) : x.kind === "true" ? "true" : "coin()";

@@ -1332,6 +1332,87 @@ export function main(): void uses io.out {
 }
 --- 0
 8
+=== último case sem break, em laço, com ref, struct e own
+struct Point { x: i32; y: i32; }
+type Way = "up" | "down" | "stay";
+function way(n: usize): Way { return n % 3 === 0 ? "up" : n % 3 === 1 ? "down" : "stay"; }
+function move(ref p: Point, w: Way, by: i32): void {
+  switch (w) {
+    case "up":
+      p.y += by;
+      break;
+    case "down":
+      p.y -= by;
+      break;
+    case "stay":
+      p = { x: p.x + 1, y: p.y };
+  }
+}
+function walk(ref all: [Point; 7], ref seen: u32[]): i32 {
+  let far: i32 = 0;
+  for (let i: usize = 0; i < all.length; i++) {
+    switch (way(i)) {
+      case "up":
+        if (all[i].x === 3) continue;
+        seen[0] += 1;
+        break;
+      case "down":
+        seen[1] += 1;
+        break;
+      case "stay":
+        move(ref all[i], way(i + 1), 7);
+        seen[2] += 1;
+    }
+    move(ref all[i], way(i), 2);
+    far = Math.max(far, all[i].y);
+  }
+  return far;
+}
+function kept(w: Way): usize throws OutOfMemory {
+  let total: usize = 0;
+  for (let i: usize = 1; i < 4; i++) {
+    const room: own u32[] = try alloc<u32>(i);
+    room.fill(5);
+    switch (w) {
+      case "up":
+        free(room);
+        continue;
+      case "down":
+        total += room.length;
+        free(room);
+        break;
+      case "stay":
+        total += usize(room[i - 1]);
+        free(room);
+    }
+    total += 100;
+  }
+  return total;
+}
+export function main(): void uses io.out {
+  let all: [Point; 7] = new Array<Point>(7).fill({ x: 0, y: 0 });
+  for (let i: usize = 0; i < 7; i++) { all[i] = { x: i32(i), y: i32(i) * 2 }; }
+  let seen: u32[] = [0, 0, 0];
+  print(walk(ref all, ref seen));
+  for (const p of all) { print(`${p.x} ${p.y}`); }
+  print(`${seen[0]} ${seen[1]} ${seen[2]}`);
+  try {
+    print(`${try kept("up")} ${try kept("down")} ${try kept("stay")}`);
+  } catch (e) {
+    switch (e.kind) { case "OutOfMemory": print("memory"); }
+  }
+}
+--- 0
+17
+0 2
+1 0
+3 11
+3 6
+4 6
+6 17
+6 14
+2 2 2
+0 306 315
 === tirar de um Map com valores f64 e f32
 export function main(): void uses io.out {
   const m = new Map<string, f64>();
@@ -1345,3 +1426,225 @@ export function main(): void uses io.out {
 }
 --- 0
 1 0 2.5
+=== último case sem break
+// O último grupo escrito só termina o `switch`, como em JavaScript. A saída é a do Node com o mesmo programa.
+type Color = "red" | "green" | "blue";
+class Failed extends Error {}
+class Other extends Error { readonly code: u32; }
+function name(c: Color): string {
+  let text = "?";
+  switch (c) {
+    case "red":
+      text = "r";
+      break;
+    case "green":
+    case "blue":
+      text = c;
+  }
+  return text + "!";
+}
+function ends(c: Color): u32 {
+  switch (c) {
+    case "red":
+      return 1;
+    case "green":
+      return 2;
+    case "blue":
+      return 3;
+  }
+}
+function narrowed(c: Color, given: string | null): u32 {
+  let text = given;
+  switch (c) {
+    case "red":
+      text = "red";
+      break;
+    case "green":
+      return 0;
+    case "blue":
+      if (text === null) { text = "none"; }
+  }
+  return u32(text.length);
+}
+function nested(a: Color, b: Color): u32 {
+  let n: u32 = 0;
+  switch (a) {
+    case "red":
+      n = 1;
+      break;
+    case "green":
+      n = 2;
+      break;
+    case "blue":
+      switch (b) {
+        case "red":
+          n = 3;
+          break;
+        case "green":
+          return 40;
+        case "blue":
+          n = 5;
+      }
+      n += 10;
+  }
+  return n;
+}
+function fails(n: u32): void throws Failed | Other {
+  if (n === 1) { throw new Failed(); }
+  if (n === 2) { throw new Other({ code: 7 }); }
+}
+function handled(n: u32): u32 {
+  let result: u32 = 0;
+  try {
+    try fails(n);
+    result = 1;
+  } catch (e) {
+    switch (e.kind) {
+      case "Failed":
+        result = 2;
+        break;
+      case "Other":
+        result = e.code;
+    }
+  }
+  return result;
+}
+function again(n: u32): void throws Failed {
+  try {
+    try fails(n);
+  } catch (e) {
+    switch (e.kind) {
+      case "Other":
+        print("other");
+        break;
+      case "Failed":
+        throw new Failed();
+    }
+  }
+}
+export function main(): void uses io.out {
+  const all: Color[] = ["red", "green", "blue"];
+  for (const c of all) {
+    print(name(c));
+    print(ends(c) * 100 + narrowed(c, null) * 10 + narrowed(c, "four"));
+    for (const d of all) { print(nested(c, d)); }
+  }
+  for (let i: u32 = 0; i < 3; i++) {
+    print(handled(i));
+    try {
+      try again(i);
+    } catch (e) {
+      switch (e.kind) { case "Failed": print("failed"); }
+    }
+  }
+  let turns: u32 = 0;
+  for (let i: u32 = 0; i < 6; i++) {
+    const c = all[i % 3];
+    switch (c) {
+      case "red":
+        continue;
+      case "green":
+        if (i > 3) break;
+        turns += 1;
+        break;
+      case "blue":
+        turns += 10;
+    }
+    turns += 100;
+  }
+  print(turns);
+}
+--- 0
+r!
+133
+1
+1
+1
+green!
+200
+2
+2
+2
+blue!
+344
+13
+40
+15
+1
+2
+failed
+7
+other
+421
+=== recurso liberado só no último case sem break
+// `buffer` termina em todos os caminhos: à mão no último grupo, e pelo compilador nos outros.
+type Kind = "keep" | "drop";
+function use(kind: Kind): usize throws OutOfMemory {
+  const buffer: own u8[] = try alloc<u8>(16);
+  buffer[0] = 7;
+  let size: usize = 0;
+  switch (kind) {
+    case "keep":
+      size = buffer.length;
+      free(buffer);
+      break;
+    case "drop":
+      size = usize(buffer[0]);
+      free(buffer);
+  }
+  return size;
+}
+function fill(k: Kind, ref n: u32): void {
+  switch (k) {
+    case "keep":
+      n += 1;
+      break;
+    case "drop":
+      n += 2;
+  }
+}
+function late(kind: Kind): usize throws OutOfMemory {
+  const buffer: own u8[] = try alloc<u8>(16);
+  switch (kind) {
+    case "keep":
+      return buffer.length;
+    case "drop":
+      free(buffer);
+  }
+  return 1;
+}
+export function main(): void uses io.out {
+  let n: u32 = 1;
+  fill("keep", ref n);
+  fill("drop", ref n);
+  print(n);
+  try {
+    print(try use("keep"));
+    print(try use("drop"));
+    print(try late("keep"));
+    print(try late("drop"));
+  } catch (e) {
+    switch (e.kind) { case "OutOfMemory": print("memory"); }
+  }
+}
+--- 0
+4
+16
+7
+16
+1
+=== length de uma união de textos
+type Level = "info" | "warning";
+interface Entry { readonly level: Level; }
+function longest(all: Level[]): usize {
+  return all.reduce((most: usize, one) => Math.max(most, one.length), 0);
+}
+export function main(): void uses io.out {
+  const level: Level = "x".length > 3 ? "info" : "warning";
+  const entry: Entry = { level };
+  print(longest(["info", "warning"]));
+  print(level.length * 2 + entry.level.length);
+}
+--- 0
+7
+21

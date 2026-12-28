@@ -356,7 +356,7 @@ There is no coercion: both sides must be of the same type, with the exceptions o
 
 - The value is an integer or a `string`. Each `case` has a literal that must fit in the type. Repeating a value is `T0313`.
 - `default` is required and comes last. Without it, `T0507`.
-- A `case` with statements must end in `return`, `throw`, `break` or `continue`; if not, `T0506`. The `default` can just end.
+- A `case` with statements must end in `return`, `throw`, `break` or `continue`; if not, `T0506`. The `default` can just end. A `case` right before `default` is not the last.
 - `break` leaves the `switch`, and `continue` goes to the next turn of the loop around it.
 - The `switch` inside `catch` stays as in Types-0, without `default`.
 

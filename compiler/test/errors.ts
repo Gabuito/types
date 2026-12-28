@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { FUNCTIONS, PLACED, covering } from "./covered.ts";
-import { REFERENCE, compare, examples, linesOf } from "./differences.ts";
+import { LAST_CASE, REFERENCE, compare, examples, linesOf } from "./differences.ts";
 import { rebuild, versions } from "./released.ts";
 import { applyFix, compiler, reportsOf, root, workFolder, type Report } from "./system.ts";
 
@@ -61,7 +61,16 @@ const written = [
   ...refusals.flatMap((name) => cases(name, /^ok /)),
 ];
 // Os programas certos que a versão publicada recusa, porque só agora são aceitos. Outro que apareça é uma falha.
-const refused: string[] = [];
+const refused = [
+  // 0.5.2
+  "último case sem break",
+  "último case sem break, em laço, com ref, struct e own",
+  "recurso liberado só no último case sem break",
+  "length de uma união de textos",
+  "ok o último case só termina",
+  "ok o último grupo só termina",
+  "ok ref que o último grupo não troca",
+];
 const missing = new Set<string>();
 const sources = written.filter((text) => {
   writeFileSync(join(folder, "source.ty"), text, "latin1");
@@ -160,7 +169,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "sem par por um ' solto": 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0 };
 const differences = new Map<string, number>();
 function fail(title: string, text: string, message: string) {
   failures++;
@@ -284,7 +293,9 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   if (first.status === 3 || found.status === 3) totals["não suportados"]++;
   const { failures: left, used } = compare(first.text, found.text);
   for (const one of used) differences.set(one, (differences.get(one) ?? 0) + 1);
-  if (left.length > 0 || first.status !== found.status) return fail(title, plan.whole, `de ${first.status} para ${found.status}\n${left.join("\n")}`);
+  // O único erro era o do último `case`, que agora pode só terminar.
+  const isAccepted = first.status === 1 && found.status === 0 && linesOf(first.text).every((one) => one.code === LAST_CASE);
+  if (left.length > 0 || (first.status !== found.status && !isAccepted)) return fail(title, plan.whole, `de ${first.status} para ${found.status}\n${left.join("\n")}`);
   if (used.length > 0) totals["com uma diferença da lista"]++;
   else if (first.status === 0) totals.aceitos++;
   else totals.iguais++;
@@ -340,6 +351,11 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   }
 }
 
+// Um número ímpar de `'` a mais ou a menos na linha de uma crase pode levá-la junto, porque o que vai até o próximo `'` é
+// uma palavra só: o texto da crase fica aberto, e os erros de depois mudam.
+const marks = (text: string) => text.split("\n").filter((line) => line.includes("`")).join("").split("'").length;
+const takesQuote = (text: string, base: string) => (marks(text) - marks(base)) % 2 !== 0;
+let unpaired = 0;
 const plans = Array.from({ length: Number(options.count) }, (_, number) => {
   const isPair = number % 3 === 0;
   const base = sources[below(isPair ? accepted : sources.length)]!;
@@ -359,7 +375,13 @@ const plans = Array.from({ length: Number(options.count) }, (_, number) => {
     const held = (text: string) => text.split("\n").filter((line) => line.includes("`")).join("").replace(/[^{}]/g, "");
     // Na mesma linha, uma chave a mais ou a menos junta as duas funções, porque só o começo de uma linha as separa.
     const joined = sameLine && [a, b].some((text) => ["{", "}"].some((one) => text.split(one).length !== base.split(one).length));
-    if (!joined && a !== base && b !== base && quotes(a) === quotes(base) && quotes(b) === quotes(base) && held(a) === held(base) && held(b) === held(base) && !(sameLine && gap !== 0) && a.split("\n").length === base.split("\n").length) return { base, whole: both, alone: [a, b], names: [...base.matchAll(/function\s+(\w+)/g)].map((m) => m[1]!) };
+    if (!joined && a !== base && b !== base && quotes(a) === quotes(base) && quotes(b) === quotes(base) && held(a) === held(base) && held(b) === held(base) && !(sameLine && gap !== 0) && a.split("\n").length === base.split("\n").length) {
+      if (takesQuote(a, base) || takesQuote(b, base)) {
+        unpaired++;
+        return { base, whole: both, alone: [both], names: [] };
+      }
+      return { base, whole: both, alone: [a, b], names: [...base.matchAll(/function\s+(\w+)/g)].map((m) => m[1]!) };
+    }
   }
   let whole = number % 4 === 1 ? covering(base, [...FUNCTIONS, ...PLACED], below) : base;
   for (let n = 1 + (below(3) ? 0 : below(3)); n > 0; n--) whole = spoil(whole, 0, whole.length);
@@ -371,6 +393,15 @@ for (const [name, whole] of examples) {
   await test(-1, 0, { base: whole, whole, alone: [whole], names: [] });
   if (differences.get(name) !== before + 1) fail(`caso fixo: ${name}`, whole, "não contou como essa diferença");
 }
+{ // da semente 4: a primeira linha leva a crase, e o erro da segunda, sozinho, não aparece com os dois
+  const base = "function a(x: string): string { return `'${x}'`; }\nfunction b(): string { return \"f\"; }\n" + "export function main(): void { }\n";
+  const [one, two] = [base.replace("{ return `", "{ ' return `"), base.replace('"f";', '"f""f"')];
+  if (!takesQuote(one, base) || takesQuote(two, base)) throw new Error("a conferência do caso fixo errou");
+  const whole = one.replace('"f";', '"f""f"');
+  await test(-1, 0, { base, whole, alone: [whole], names: [] });
+}
+totals["sem par por um ' solto"] = unpaired;
+if (unpaired > Math.ceil(plans.length / 100)) fail("limite", "", `${unpaired} pares com um \`'\` que leva uma crase`);
 let next = 0;
 await Promise.all([0, 1, 2, 3].map(async (worker) => {
   while (next < plans.length) {

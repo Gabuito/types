@@ -68,7 +68,10 @@ function step(depth: number, inLoop: boolean): string {
   if (which < 79) return `print(total);`;
   if (which < 81) return `total = wrap<u32>(total + touch(ref a, ${index()}));`;
   if (which < 83) return `box.list${chance(50) ? ".push(total)" : ` = copy box.list`};`;
-  if (which < 85) return `for (const one of ${pick(["a", "box.list"])}) { total = wrap<u32>(total * 3 + one); if (total % 5 === 1) { total += ${pick(["1", "2"])}; } }`;
+  // O último grupo só termina o `switch`.
+  if (which < 84) return `turn(ref total, way(${pick(["total", "turns", "u32(a.length)"])}));`;
+  if (which < 87) return `switch (way(total)) {\ncase "one": ${block(0, inLoop, 1)} break;\ncase "two": ${block(0, inLoop, 1)} ${inLoop ? pick(["break;", "continue;"]) : "break;"}\ncase "three": ${block(0, inLoop, 2)}\n}`;
+  if (which < 89) return `for (const one of ${pick(["a", "box.list"])}) { total = wrap<u32>(total * 3 + one); if (total % 5 === 1) { total += ${pick(["1", "2"])}; } }`;
   return depth > 0 ? loop(depth - 1) : `total = wrap<u32>(total + u32(${array()}[${index()}]));`;
 }
 
@@ -104,6 +107,19 @@ function program(): string {
   const body = Array.from({ length: 1 + below(3) }, () => loop(1 + below(2))).join("\n");
   return `interface Box { list: u32[]; }
 function touch(ref a: u32[], at: usize): u32 { a[at] = wrap<u32>(a[at] + 1); return a[at]; }
+type Way = "one" | "two" | "three";
+function way(n: u32): Way { return n % 3 === 0 ? "one" : n % 3 === 1 ? "two" : "three"; }
+function turn(ref n: u32, w: Way): void {
+  switch (w) {
+    case "one":
+      return;
+    case "two":
+      n = wrap<u32>(n * 3);
+      break;
+    case "three":
+      n += 1;
+  }
+}
 function work(ref a: u32[], b: ref u32[], ref c: u32[], ref d: u8[], ref box: Box, n: ${type}, m: ${type}, k: ${type}): u32 uses io.out {
   let total: u32 = 1;
   let turns: u32 = 0;

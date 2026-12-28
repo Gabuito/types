@@ -89,6 +89,7 @@ start 5-compatibilidade-0.3.0 compatible.ts --old 0.3.0 --seed "$seed"
 start 5-compatibilidade-0.3.1 compatible.ts --old 0.3.1 --seed "$seed"
 start 5-compatibilidade-0.4.0 compatible.ts --old 0.4.0 --seed "$seed"
 start 5-compatibilidade-0.5.0 compatible.ts --old 0.5.0 --seed "$seed"
+start 5-compatibilidade-0.5.1 compatible.ts --old 0.5.1 --seed "$seed"
 start 5-wrap wrap.ts --seed "$seed"
 start 5-otimizado optimized.ts --seed "$seed" --count 3000
 start 5-otimizador optimized.ts --plain --seed "$((seed + 5000))" --count 3000

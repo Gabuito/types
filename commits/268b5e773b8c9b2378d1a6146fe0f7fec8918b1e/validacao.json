@@ -1,0 +1,39 @@
+{
+  "commit": "268b5e773b8c9b2378d1a6146fe0f7fec8918b1e",
+  "tree": "49476a1dc34c4781393ea243dd6dc7bdb1212f9e",
+  "date": "2026-12-28T01:35:29.945Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "1 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "39 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 2526046: 0-errors-2526046: FALHOU 2526046-2959: de 1 para 1\n+ 2:151: T0412 use_after_free: `b` was freed on line 2\n  [ que começa um tipo, seção 2, `[T; N]`: 1\n  formas de TypeScript, seção 12 of Types-3, what exists in TypeScript and not in Types: 53\n  o catch que desfaz, em uma função genérica, seção 8, undoing and letting the error go on: 1\n  o catch que não olha o erro, seção 8, undoing and letting the error go on: 1\n  o erro do valor em p = valor, seção 3, `ref` to a scalar or a `struct`: 1\n  o último case, seção 10 of Types-1: 17\n  p = ... em um ref de tipo que não se conhece, seção 3, `ref` to a scalar or a `struct`: 3\n  readonly antes de outro tipo, seção 7, `readonly` objects: 4"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

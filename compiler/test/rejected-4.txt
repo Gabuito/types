@@ -1169,3 +1169,51 @@ interface Item { count: u32; }
 function has(list: Item[], r: readonly Item): boolean { return list.includes(§r); }
 export function main(): void { }
 --- found `readonly Item`, expected `Item`
+=== T0302 genérica: ref com elemento de vetor que cresce
+function inc<T>(ref a: u32, b: T): void { a++; }
+function f(): void { const a: u32[] = [1]; inc<u8>(ref a§[0], 1); inc(ref a[0], "b"); }
+--- the elements of `u32[]` can move while the function runs, so `ref` cannot lend one, or a part of it: keep it in a variable with `let`, make the call, and store it back
+=== T0302 genérica: ref com campo de struct em vetor que cresce
+struct P { x: u32; y: u32; }
+function inc<T>(b: T, ref a: u32): void { a++; }
+function f(a: P[]): void { inc("b", ref a[0].§x); }
+--- the elements of `P[]` can move while the function runs, so `ref` cannot lend one, or a part of it: keep it in a variable with `let`, make the call, and store it back
+=== T0302 genérica: ref com campo de objeto
+interface B { x: u32; }
+function inc<T>(ref a: u32, b: T): void { a++; }
+function f(b: B): void { inc<u8>(ref b.§x, 1); }
+--- this is inside of an object, which `ref` cannot lend a part of: keep it in a variable with `let`, make the call, and store it back
+=== T0302 genérica: ref com struct de um objeto
+interface B { p: P; }
+struct P { x: u32; y: u32; }
+function inc<T>(ref p: P, b: T): void { p.x++; }
+function f(b: B): void { inc<u8>(ref b.§p, 1); }
+--- this is inside of an object, which `ref` cannot lend a part of: keep it in a variable with `let`, make the call, and store it back
+=== T0302 genérica: ref com [T; N] de um vetor
+function inc<T>(ref a: [u32; 2], b: T): void { a[0]++; }
+function f(a: [u32; 2][]): void { inc<u8>(ref a§[0], 1); }
+--- the elements of `[u32; 2][]` can move while the function runs, so `ref` cannot lend one, or a part of it: keep it in a variable with `let`, make the call, and store it back
+=== T0302 genérica: dentro de uma função guardada
+function inc<T>(ref a: u32, b: T): void { a++; }
+function f(a: u32[]): void { const g = (): void => { inc<u8>(ref a§[0], 1); }; g(); }
+--- the elements of `u32[]` can move while the function runs, so `ref` cannot lend one, or a part of it: keep it in a variable with `let`, make the call, and store it back
+=== T0419 genérica: variável que uma função guardada usa
+function inc<T>(ref a: u32, b: T): void { a++; }
+function f(): void { let x: u32 = 1; const g = (): u32 => x; inc<u8>(ref §x, 1); print(g()); }
+--- a function kept as a value uses `x`, so `ref` cannot lend it: use another variable for one of the two
+--- 2:26 `x` is declared here
+=== T0419 genérica: variável que uma função guardada usa depois
+function inc<T>(ref a: u32, b: T): void { a++; }
+function f(): void { let x: u32 = 1; inc<u8>(ref §x, 1); const g = (): u32 => x; print(g()); }
+--- a function kept as a value uses `x`, so `ref` cannot lend it: use another variable for one of the two
+--- 2:26 `x` is declared here
+=== T0203 genérica: ref com const
+function inc<T>(ref a: u32, b: T): void { a++; }
+function f(): void { const x: u32 = 1; inc<u8>(ref §x, 1); }
+--- `x` is `const`, so `ref` cannot lend it: declare it with `let`
+--- 2:28 `x` is declared here
+=== T0203 genérica: ref com um parâmetro comum
+function inc<T>(ref a: u32, b: T): void { a++; }
+function f(b: u32): void { inc<u8>(ref §b, 1); }
+--- `b` is a parameter, which has a copy: to work on it, write `let changed = b;`, and return it if the caller needs it
+--- 2:12 `b` is declared here

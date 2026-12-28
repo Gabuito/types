@@ -8,6 +8,8 @@ export interface VersionFile {
   compatibleSince: string;
   // O que quebrou em relação à versão anterior e o que fazer em cada caso.
   breaking: string[];
+  // Só em uma correção que quebra a anterior: o que as anteriores aceitavam e podia estragar a memória.
+  security?: string;
   // Nome comercial, como "Types 2". Só existe depois da 1.0.0.
   name: string | null;
 }
@@ -80,11 +82,16 @@ export function checkVersion(file: VersionFile, released: string[], today: Date)
   if (file.compatibleSince !== file.version && !released.includes(file.compatibleSince)) {
     throw new Error(`compatibleSince aponta para ${file.compatibleSince}, que não foi lançada`);
   }
-  const first: Version = { ...version, numbers: [major, minor, 0], preview: [] };
-  if (patch > 0 && compareVersions(since, first) > 0) throw new Error("uma correção não pode quebrar compatibilidade");
+  const isSecurity = file.security !== undefined;
+  if (isSecurity && file.security!.trim() === "") throw new Error("security não diz o que era aceito");
 
   const previous = previousVersion(file.version, released);
-  const breaks = previous !== null && compareVersions(since, parseVersion(previous)) > 0;
+  const first: Version = { ...version, numbers: [major, minor, 0], preview: [] };
+  const breaks = compareVersions(since, previous === null ? first : parseVersion(previous)) > 0;
+  if (!isSecurity && patch > 0 && breaks) throw new Error("uma correção não pode quebrar compatibilidade, a não ser por segurança");
+  if (isSecurity && (patch === 0 || !breaks || file.compatibleSince !== file.version)) {
+    throw new Error("security é só de uma correção que quebra a anterior, com compatibleSince nela mesma");
+  }
   if (breaks && file.breaking.length === 0) throw new Error("esta versão quebra a anterior, e breaking não diz o quê");
   if (!breaks && file.breaking.length > 0) throw new Error("breaking lista quebras, mas compatibleSince diz que não há");
   return version;

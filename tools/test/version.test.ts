@@ -40,6 +40,17 @@ test("a quebra de compatibilidade é sempre declarada", () => {
   assert.throws(() => check("0.2.0", ["0.1.0"], { compatibleSince: "0.1.5" }), /não foi lançada/);
 });
 
+test("uma correção só quebra compatibilidade por segurança", () => {
+  const security = "Era aceito o que podia estragar a memória.";
+  check("0.2.1", ["0.2.0"], { breaking: ["x"], security });
+  assert.throws(() => check("0.2.1", ["0.2.0"], { security }), /não diz o quê/);
+  assert.throws(() => check("0.2.1", ["0.2.0"], { breaking: ["x"], security: " " }), /não diz o que era aceito/);
+  assert.throws(() => check("0.2.1", ["0.2.0"], { compatibleSince: "0.2.0", security }), /security é só/);
+  assert.throws(() => check("0.2.2", ["0.2.0", "0.2.1"], { compatibleSince: "0.2.0", security }), /security é só/);
+  assert.throws(() => check("0.3.0", ["0.2.0"], { breaking: ["x"], security }), /security é só/);
+  check("0.2.2", ["0.2.0", "0.2.1"], { compatibleSince: "0.2.1" }); // a seguinte continua desde a que quebrou
+});
+
 test("version.json do repositório é válido", () => {
   const file: VersionFile = JSON.parse(readFileSync(new URL("../../version.json", import.meta.url), "utf8"));
   // Toda versão lançada tem as notas em docs/versoes; a que está sendo preparada também.

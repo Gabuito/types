@@ -48,7 +48,7 @@ mkdirSync(out, { recursive: true });
 copyLicense(root, out);
 const title = file.name ? `${file.name} (${version})` : `Types ${version}`;
 const notes = [title, ""];
-if (file.breaking.length > 0) notes.push("Quebra de compatibilidade:", "", ...file.breaking.map((item) => `- ${item}`), "");
+if (file.breaking.length > 0) notes.push(file.security === undefined ? "Quebra de compatibilidade:" : `Quebra de compatibilidade, por segurança. ${file.security}`, "", ...file.breaking.map((item) => `- ${item}`), "");
 else if (file.compatibleSince !== version) notes.push(`Compatível com os programas da ${file.compatibleSince} em diante.`, "");
 notes.push(readFileSync(written, "utf8").trim(), "");
 const files: string[] = [];

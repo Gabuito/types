@@ -6,7 +6,7 @@ The current version is [0.5.3](docs/versoes/0.5.3.md), for Linux and Windows on 
 
 **If you use an older version, update** and compile your programs again. The security advisories say when each one matters:
 
-- From 0.5.0 to 0.5.2, on every system, a call to a generic function could lend by `ref` the element of an array that grows, and then write to memory of another value ([notes of 0.5.3](docs/versoes/0.5.3.md) *(in Portuguese)*).
+- From 0.5.0 to 0.5.2, on every system, a call to a generic function could lend by `ref` the element of an array that grows, and then write to memory of another value; and a function kept as one that takes more arguments lost what it changed through `ref` to a number ([notes of 0.5.3](docs/versoes/0.5.3.md) *(in Portuguese)*).
 - From 0.3.0 to 0.4.1, on Linux, `run`, of `std/process`, and `types test` could wait forever after the time limit and leave processes alive ([advisory of 0.5.0](https://github.com/Gabuito/types/security/advisories/GHSA-jmmp-hchv-r8r2), [advisory of 0.4.1](https://github.com/Gabuito/types/security/advisories/GHSA-8jrv-45q7-65jm)).
 - In 0.3.0, on Linux, `fileResponse` could return a file from outside of its folder ([advisory](https://github.com/Gabuito/types/security/advisories/GHSA-7fwg-9j6h-hcqh)).
 

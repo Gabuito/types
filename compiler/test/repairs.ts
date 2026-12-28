@@ -191,12 +191,17 @@ const unconvert = (text: string, found: RegExpMatchArray) => {
 const both = /\b([iu](?:16|32|64))\(([^()]*(?:\([^()]*\))?[^()]*)\) (\*|\+|-|<<|>>|,) \1\((\w+)\)/g;
 const conversion = /\b(?:[iu](?:8|16|32|64)|usize)\((?=[^)])/g;
 const unconvertBoth = (text: string, found: RegExpMatchArray) => `${text.slice(0, found.index)}${found[2]} ${found[3]} ${found[4]}${text.slice(found.index! + found[0].length)}`;
+// `a.slice(0, end)` sem o fim é a lista toda: o consertado faz o que está escrito, e não o que o original fazia.
+const losesEnd = (before: string, after: string) => /\.slice\(0, $/.test(before) && after.startsWith(")");
+const endless = new Set<string>(); // os que perderam esse fim: só eles podem bater no teto de memória
 // Tira um elemento qualquer, até operadores e chaves: nem todos têm correção, e a que houver não pode mudar o resultado.
 const drop = (text: string): string => {
   const found = [...text.matchAll(/"(?:\\.|[^"\\\n])*"|`(?:\\[^]|[^`\\])*`|\/\/[^\n]*|\w+(?:\.\d\w*)?|[-+*/%&|^<>=!?.]+|\S/g)].filter(([word]) => !/^["`]|^\/\//.test(word));
   const [word, at] = ((one) => [one[0], one.index] as const)(pick(found));
   // Um operador que some junto de uma quebra de linha deixa duas instruções que parecem inteiras.
-  return text.slice(0, at) + (/^[-+*/%&|^<>=!?.]+$/.test(word) && below(2) ? "\n" : "") + text.slice(at + word.length);
+  const now = text.slice(0, at) + (/^[-+*/%&|^<>=!?.]+$/.test(word) && below(2) ? "\n" : "") + text.slice(at + word.length);
+  if (losesEnd(text.slice(0, at), text.slice(at + word.length))) regrouped.add(now), endless.add(now);
+  return now;
 };
 const spoil = (text: string): string => {
   if (below(3) === 0) return drop(text);
@@ -270,7 +275,7 @@ function isUnmade(base: string, before: string, wanted: Outcome, got: Outcome): 
 }
 const errorsOf = (one: Outcome) => [...one.stderr.matchAll(/: T(\d{4}) \w+: ([^\n]*)/g)].map((m) => m[1]!);
 const messagesOf = (one: Outcome) => [...one.stderr.matchAll(/: (T\d{4}) \w+: ([^\n]*)/g)].map((m) => `${m[1]} ${m[2]!.replace(/line \d+/g, "line")}`);
-const counts = { "sem erro": 0, consertados: 0, comparados: 0, "já com outro erro antes": 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0, "escondidos por um erro à vista": 0, "conversão que saía dos limites": 0, "outra conta sem os parênteses": 0, "que a versão publicada não compila": 0 };
+const counts = { "sem erro": 0, consertados: 0, comparados: 0, "já com outro erro antes": 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0, "escondidos por um erro à vista": 0, "conversão que saía dos limites": 0, "outra conta": 0, "no teto de memória": 0, "que a versão publicada não compila": 0 };
 const fixed = new Map<string, number>();
 let failures = 0;
 function fail(number: number, detail: string, before: string, after: string): void {
@@ -283,13 +288,16 @@ function fail(number: number, detail: string, before: string, after: string): vo
 }
 const lines = (text: string) => text.replace(/(\.ty:\d+):\d+/g, "$1").replace(/count=\d+/g, ""); // as colunas mudam
 const original = new Map<string, Outcome | null>();
+// Um programa que se chama sem fim, com uma lista nova a cada vez, para neste teto e não esgota a máquina.
+const MOST_KB = 2 * 1024 * 1024;
+const isFull = (one: Outcome) => one.exit === 105 || one.exit === "SIGKILL";
 const behaviour = async (text: string, worker: number, limit?: number, by = compiler): Promise<Outcome | null> => {
   const file = join(folder, `run-${worker}.ty`);
   const program = join(folder, `run-${worker}`);
   writeFileSync(file, text, "latin1");
   const made = await start([by, "build", file, "-o", program]);
   if (made.exit !== 0) return null;
-  const result = await start([program], limit);
+  const result = await start(["/bin/sh", "-c", `ulimit -v ${MOST_KB}; exec "$0"`, program], limit);
   return { ...result, stderr: withoutCalls(result.stderr, by === compiler ? text : undefined).replaceAll(`run-${worker}.ty`, "run.ty") };
 };
 // Um programa consertado que só esgotou o tempo, com os outros rodando ao lado, roda de novo sozinho, no fim, com
@@ -324,11 +332,15 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   counts.consertados++;
   if (!isAlone) return; // um segundo engano pode ser aceito sem erro, e aí o programa já é outro
   if (regrouped.has(before)) {
-    counts["outra conta sem os parênteses"]++;
+    counts["outra conta"]++;
     const [there, here] = [await behaviour(after, worker, undefined, published), await behaviour(after, worker)];
     if (here === null) return fail(number, "check aceitou, e build não", before, after);
     if (there === null) return void counts["que a versão publicada não compila"]++;
     if (here.exit === "SIGTERM" && there.exit !== "SIGTERM") return void slow.push({ number, before, after, wanted: there, told: first.stderr });
+    if (isFull(here)) {
+      counts["no teto de memória"]++;
+      if (!endless.has(before) || !isFull(there)) return fail(number, `bateu no teto de memória; a versão publicada saiu com ${there.exit}`, before, after);
+    }
     return compare(number, before, after, there, here, first.stderr);
   }
   counts.comparados++;
@@ -341,6 +353,10 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   const got = await behaviour(after, worker);
   if (got === null) return fail(number, "check aceitou, e build não", before, after);
   if (got.exit === "SIGTERM") return void slow.push({ number, before, after, wanted, told: first.stderr });
+  if (isFull(got) || isFull(wanted)) {
+    counts["no teto de memória"]++;
+    return fail(number, `bateu no teto de memória; o original saiu com ${wanted.exit}`, before, after);
+  }
   if (isUnmade(base, before, wanted, got)) return void counts["conversão que saía dos limites"]++;
   compare(number, before, after, wanted, got, first.stderr);
 }
@@ -409,7 +425,17 @@ const plans = Array.from({ length: Number(options.count) }, () => {
   const before = base.replace("sum * 31 + u64(event.time ^ event.id)", "sum * 31 + event.time ^ event.id");
   regrouped.add(before);
   await test(-1, 0, { base, before, isAlone: true });
-  if (counts["outra conta sem os parênteses"] !== 1 || counts["que a versão publicada não compila"] !== 0) throw new Error("o caso fixo não foi comparado com a versão publicada");
+  // da semente 13496998: sem o fim, a função se chama com a lista toda, até acabar a memória
+  const sorting = readFileSync(join(root, "tests/programs/merge-sort/main.ty"), "latin1");
+  const cut = sorting.replace("values.slice(0, middle)", "values.slice(0, )");
+  if (!losesEnd("  const left = sorted(values.slice(0, ", "));") || losesEnd("sorted(values.slice(", "));")) throw new Error("losesEnd errou");
+  regrouped.add(cut);
+  endless.add(cut);
+  await test(-2, 0, { base: sorting, before: cut, isAlone: true });
+  const text = readFileSync(join(folder, "case-0.ty"), "latin1");
+  if (text !== sorting.replace("values.slice(0, middle)", "[...values]")) throw new Error(`o slice sem fim foi consertado de outro jeito: ${text}`);
+  if (counts["no teto de memória"] !== 1) throw new Error("o slice sem fim não bateu no teto de memória");
+  if (counts["outra conta"] !== 2 || counts["que a versão publicada não compila"] !== 0) throw new Error("o caso fixo não foi comparado com a versão publicada");
 }
 let next = 0;
 await Promise.all([0, 1, 2, 3].map(async (worker) => {
@@ -430,11 +456,14 @@ if (slow.length > SLOW_LIMIT) {
 for (const { number, before, after, wanted, told } of slow.slice(0, SLOW_LIMIT)) {
   const got = await behaviour(after, 0, 60_000);
   if (got === null) fail(number, "check aceitou, e build não", before, after);
-  else compare(number, before, after, wanted, got, told);
+  else {
+    if (isFull(got)) counts["no teto de memória"]++;
+    compare(number, before, after, wanted, got, told);
+  }
 }
-if (counts["outra conta sem os parênteses"] - 1 > Math.ceil(plans.length / 100)) {
+if (counts["outra conta"] - 2 > Math.ceil(plans.length / 100)) {
   failures++;
-  console.log(`FALHOU ${counts["outra conta sem os parênteses"]} consertos comparados só com a versão publicada, e o limite é 1 em 100`);
+  console.log(`FALHOU ${counts["outra conta"]} consertos comparados só com a versão publicada, e o limite é 1 em 100`);
 }
 rmSync(folder, { recursive: true, force: true });
 console.log(`${plans.length} programas, ${failures} falhas: ${JSON.stringify(counts)}, erros eliminados: ${JSON.stringify(Object.fromEntries([...fixed].sort()))}`);

@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { compiler as built, countDid, workFolder } from "./system.ts";
+import { compiler as built, countDid, isEnding, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -18,8 +18,6 @@ const { values: options } = parseArgs({
   },
 });
 const compiler = resolve(options.compiler);
-const COUNT = Number(options.count);
-if (!Number.isInteger(COUNT) || COUNT < 1) throw new Error("--count pede um inteiro positivo");
 const folder = workFolder("loops");
 const RUNS = 40; // de cada programa
 
@@ -176,7 +174,7 @@ const did: Record<string, number> = {}; // em quantos programas o otimizador fez
 let failures = 0;
 let refused = 0;
 const source = join(folder, "program.ty");
-for (let i = 0; i < COUNT && failures < 5; i++) {
+for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   state = Math.imul(Number(options.seed) + i, 0x9e3779b1);
   const text = program();
   writeFileSync(source, text);
@@ -212,14 +210,13 @@ for (let i = 0; i < COUNT && failures < 5; i++) {
     }
     const final = first!.status === 101 ? first!.stderr.match(/D\d{4}/)?.[0] ?? "?" : String(first!.status);
     finals[final] = (finals[final] ?? 0) + 1;
-    // os dois podem estar errados do mesmo jeito: só vale terminar com 0 ou com um defeito
-    if (JSON.stringify(first) !== JSON.stringify(second) || !/^(0|D\d{4})$/.test(final)) {
+    if (JSON.stringify(first) !== JSON.stringify(second) || !isEnding(first!.status, first!.stderr)) {
       keep(list.join(" "), first, second);
       break;
     }
   }
 }
-if (refused * 3 > COUNT) {
+if (refused * 3 > Number(options.count)) {
   failures++;
   console.log("FALHOU: programas recusados demais para o sorteio valer");
 }

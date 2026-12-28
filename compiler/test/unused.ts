@@ -302,8 +302,8 @@ for (let i = 0; i < count; i++) {
   }
   writeFileSync(program, Buffer.from(result.text, "latin1"));
   const ran = launch(program);
-  const [before, after] = ran.stdout.split("\n");
-  if (ran.exit !== 0 || before !== after) fail(`sorteado ${i}`, `  um parâmetro só de leitura mudou: ${ran.exit} ${ran.stdout}${ran.stderr}`, text);
+  const [before, after, ...rest] = ran.stdout.split("\n");
+  if (ran.exit !== 0 || before !== after || rest.length !== 1 || rest[0] !== "") fail(`sorteado ${i}`, `  um parâmetro só de leitura mudou: ${ran.exit} ${ran.stdout}${ran.stderr}`, text);
   safe++;
 }
 // Sem os dois lados, o sorteio não mostraria nada.

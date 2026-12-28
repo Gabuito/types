@@ -193,7 +193,7 @@ ${small.map(({ type, list }) => {
       failed(`${build.stderr || build.stdout}`.slice(0, 500), text);
       continue;
     }
-    const ours = launch(output, []).stdout.replaceAll("\r", "").trimEnd().split("\n");
+    const ours = linesOf(output, small.length, text);
     places += tables[0]!.length;
     let at = 0;
     small.forEach(({ type, list }, i) => {
@@ -989,9 +989,20 @@ ${programs.map((_, i) => `    case "${i}": p${i}(); break;\n`).join("")}    defa
 
 // No Wine, os dois executáveis são do Windows.
 const command = (path: string, given: string[]) => (wine === null ? [path, ...given] : [...wine.prefix, wine.loader, path, ...given]);
-function launch(path: string, given: string[]): { status: number | null; stdout: string; stderr: string } {
+function launch(path: string, given: string[]): { status: number | null; signal: string | null; stdout: string; stderr: string } {
   const [first, ...rest] = command(path, given);
   return spawnSync(first!, rest, { encoding: "utf8" });
+}
+
+// As linhas de um programa que precisa terminar com 0 e escrever uma para cada caso, e nenhuma a mais.
+function linesOf(output: string, count: number, text: string): string[] {
+  const { status, signal, stdout, stderr } = launch(output, []);
+  const lines = stdout.replaceAll("\r", "").split("\n");
+  const last = lines.pop();
+  if (status !== 0 || lines.length !== count || last !== "") {
+    failed(`semente ${options.seed}: saída ${signal ?? status} ${stderr.trim()}, ${lines.length} linhas para ${count} casos`, text);
+  }
+  return lines;
 }
 
 function start(path: string, given: string[]): Promise<{ status: number | null; stdout: string; stderr: string }> {
@@ -1116,7 +1127,7 @@ function movements(): void {
       failed(`${build.stderr || build.stdout}`.slice(0, 500), text);
       continue;
     }
-    const ours = launch(output, []).stdout.replaceAll("\r", "").trimEnd().split("\n");
+    const ours = linesOf(output, wanted.length, text);
     const wrong = wanted.findIndex((line, i) => line !== ours[i]);
     if (wrong >= 0) failed(`semente ${options.seed}, fill e set, m${wrong}\n  Types:      ${ours[wrong]}\n  referência: ${wanted[wrong]}`, text);
   }

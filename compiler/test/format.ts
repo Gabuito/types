@@ -313,15 +313,16 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
     return stderr + readFileSync(file("other"), "latin1");
   };
   const checked = await run("check", "original", "--json");
+  // Um comentário pode terminar com \r, que `.` não aceita.
   const afterRef = (line: string) => {
     const [row, column] = (JSON.parse(line) as { at: string }).at.split(":").slice(-2).map(Number) as [number, number];
-    return /\bref(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*$/.test([...text.split("\n").slice(0, row - 1), text.split("\n")[row - 1]!.slice(0, column - 1)].join("\n"));
+    return /\bref(?:\s|\/\/[^\n]*\n|\/\*[^]*?\*\/)*$/.test([...text.split("\n").slice(0, row - 1), text.split("\n")[row - 1]!.slice(0, column - 1)].join("\n"));
   };
   // Um catch sem switch, em um texto com E extends Error. Com outra palavra antes de `(e.kind) {`, ou nenhuma, é um
   // switch escrito errado, e format também o recusa.
   const undoes = (line: string) => {
     const [row, column] = (JSON.parse(line) as { at: string }).at.split(":").slice(-2).map(Number) as [number, number];
-    const plain = (part: string) => part.replace(/\/\/.*|\/\*[^]*?\*\//g, " ").replace(/\s+/g, " ");
+    const plain = (part: string) => part.replace(/\/\/[^\n]*|\/\*[^]*?\*\//g, " ").replace(/\s+/g, " ");
     const rest = plain([text.split("\n")[row - 1]!.slice(column - 1), ...text.split("\n").slice(row)].join("\n"));
     return / extends Error\b/.test(plain(text)) && !/^(?:\w+ ?)?\( ?\w+ ?\. ?kind ?\) ?\{/.test(rest);
   };
@@ -330,6 +331,7 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
   const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line) && !(/"found `\(`, expected the name of a variable"/.test(line) && afterRef(line)) && !(/expected `switch`"/.test(line) && undoes(line)));
   const formatted = await run("format", "format");
   const now = readFileSync(file("format"), "latin1");
+  if (![0, 1, 3].includes(checked.exit as number)) return fail(name, "check", `${checked.exit} ${checked.stderr}`);
   if (checked.exit === 3) {
     limited++;
     return void rmSync(at, { recursive: true });
@@ -344,6 +346,7 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
     return fail(name, "format recusou", `${formatted.exit} ${formatted.stdout}${formatted.stderr}\n${text}`);
   }
   const packed = await run("pack", "original");
+  if (packed.exit !== 0) return fail(name, "pack recusou", `${packed.exit} ${packed.stderr}`);
   writeFileSync(file("pack"), packed.stdout, "latin1");
   differ(name, "format de pack", now, await styled(packed.stdout));
   differ(name, "pack de format", packed.stdout, (await run("pack", "format")).stdout);
@@ -375,7 +378,7 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
       const [a, b, c] = names.map((one) => readFileSync(join(at, one, "x")));
       sameBinary(name, "format", a!, b!, text, now);
       sameBinary(name, "pack", a!, c!, text, packed.stdout);
-    } else if (results.some((one) => one.exit !== results[0]!.exit)) {
+    } else if (results.some((one) => one.exit !== results[0]!.exit || typeof one.exit === "string")) {
       fail(name, "build", results.map((one) => one.stderr).join("\n"));
     }
   }

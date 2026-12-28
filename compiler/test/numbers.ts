@@ -71,9 +71,9 @@ function check(lines: string[], wanted: string[]) {
   const result = launch([program], lines.join("\n") + "\n");
   const actual = result.stdout.split("\n");
   total += lines.length;
-  if (result.exit !== 0) {
+  if (result.exit !== 0 || actual.length !== lines.length + 1 || actual.at(-1) !== "") {
     failures++;
-    console.log(`FALHOU: o programa terminou com ${result.exit ?? result.failure} ${result.stderr.slice(0, 200)}`);
+    console.log(`FALHOU: o programa terminou com ${result.exit ?? result.failure}, ${actual.length - 1} linhas para ${lines.length} números ${result.stderr.slice(0, 200)}`);
   }
   for (let i = 0; i < lines.length; i++) {
     if (actual[i] === wanted[i]) continue;

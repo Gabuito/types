@@ -42,6 +42,7 @@ wait
 start 4-coletor-esforco collector.ts
 start 4-crescimento growth.ts
 start 4-crescimento-codigo growth.ts --build
+start 4-emprestados lent.ts --seed "$seed" --count 6000
 start 4-cortados cut.ts --seed "$seed"
 start 4-numeros numbers.ts --seed "$seed" --count 300
 start 4-f32 floats.ts --seed "$seed" --count 1000
@@ -90,6 +91,7 @@ start 5-compatibilidade-0.3.1 compatible.ts --old 0.3.1 --seed "$seed"
 start 5-compatibilidade-0.4.0 compatible.ts --old 0.4.0 --seed "$seed"
 start 5-compatibilidade-0.5.0 compatible.ts --old 0.5.0 --seed "$seed"
 start 5-compatibilidade-0.5.1 compatible.ts --old 0.5.1 --seed "$seed"
+start 5-compatibilidade-0.5.2 compatible.ts --old 0.5.2 --seed "$seed"
 start 5-wrap wrap.ts --seed "$seed"
 start 5-otimizado optimized.ts --seed "$seed" --count 3000
 start 5-otimizador optimized.ts --plain --seed "$((seed + 5000))" --count 3000

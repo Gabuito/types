@@ -274,7 +274,10 @@ const checked = async () => {
     const actual = launch([binary, ...list]);
     const wanted = run([reference, ...list], "", { timeoutMs: 600_000 });
     if (actual.exit !== 0) throw new Error(`o programa terminou com ${actual.exit ?? actual.failure} ${actual.stderr.slice(0, 300)}`);
-    return [actual.stdout.trimEnd().split(/\r?\n/), wanted.stdout.trimEnd().split("\n")] as const;
+    if (wanted.exit !== 0) throw new Error(`a referência terminou com ${wanted.exit ?? wanted.failure} ${wanted.stderr.slice(0, 300)}`);
+    const lines = [actual.stdout.split(/\r?\n/), wanted.stdout.split("\n")] as const;
+    if (lines[0].length !== lines[1].length) throw new Error(`o programa escreveu ${lines[0].length - 1} linhas, e a referência, ${lines[1].length - 1}`);
+    return [lines[0].slice(0, -1), lines[1].slice(0, -1)] as const;
   };
   const failed = new Map<number, number>(); // operação e o primeiro bloco em que difere
   const step = 50;

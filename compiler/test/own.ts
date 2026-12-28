@@ -890,7 +890,7 @@ export function main(): void uses io.in, io.out, fs.read, fs.write {${count} for
   const input = Array.from({ length: 200_000 }, () => random(2)).join("");
   const result = launch([program], input);
   const lines = result.stdout.split("\n");
-  const same = windows ? lines[0] === "fim" : lines[0] === lines[1] && lines[2] === "fim";
+  const same = lines.length === (windows ? 2 : 4) && lines.at(-1) === "" && lines.at(-2) === "fim" && (windows || lines[0] === lines[1]);
   if (result.exit !== 0 || !same || !result.stderr.startsWith("alloc live=0 ")) failures.push(`ao rodar: ${result.exit ?? result.failure} ${result.stdout} ${result.stderr}, em ${file}`);
   ran += programs.length;
 }

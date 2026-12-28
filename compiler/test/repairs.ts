@@ -345,11 +345,13 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   }
   counts.comparados++;
   if (!original.has(base)) original.set(base, await behaviour(base, worker));
-  const wanted = original.get(base);
-  if (!wanted || wanted.exit === "SIGTERM") {
+  let wanted = original.get(base);
+  if (wanted?.exit === "SIGTERM") original.set(base, wanted = await behaviour(base, worker, 60_000)); // com mais tempo, porque há outros ao lado
+  if (!wanted) {
     counts["já com outro erro antes"]++;
     return;
   }
+  if (typeof wanted.exit === "string") return fail(number, `o programa de antes terminou com ${wanted.exit}`, base, base);
   const got = await behaviour(after, worker);
   if (got === null) return fail(number, "check aceitou, e build não", before, after);
   if (got.exit === "SIGTERM") return void slow.push({ number, before, after, wanted, told: first.stderr });

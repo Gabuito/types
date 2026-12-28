@@ -1,3 +1,4 @@
+import { mendToString } from "./foreign.ty";
 import { caseOfObject, checkCaseField, isTag } from "./cases.ty";
 import {
   checkArguments,
@@ -259,6 +260,7 @@ import {
   W_TEXT_OF,
   W_TO_FIXED,
   W_TO_LOWER_CASE,
+  W_TO_STRING,
   W_TO_UPPER_CASE,
   W_TRIM,
   W_VALUES,
@@ -458,7 +460,7 @@ export function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | 
   const a = n.first!;
   const name: u64 = n.value;
   if (isMath(m, a)) {
-    try rejectNode(ref m, 311, n, "`Math` has no field %1n", 0, 0);
+    try rejectNode(ref m, 311, n, "`Math` has no field %1n%1z", 0, 0);
   }
   const symbol = a.kind === E_NAME ? find(m, a.value) : null;
   if (
@@ -476,6 +478,11 @@ export function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | 
   const type: u64 = try checkExpression(ref m, ref a, 0);
   if (isNullable(type) && !isLinear(type)) {
     try rejectNull(ref m, a, type);
+  }
+  if (name === W_LENGTH && !isLinear(type) && isLiterals(m, type)) {
+    try convertTo(ref m, ref a, type, TY_STRING);
+    n.kind = E_LENGTH;
+    return TY_USIZE;
   }
   if (
     name === W_LENGTH
@@ -1227,7 +1234,10 @@ export function checkMethod(
   }
   if (!isFloat(type) || n.value !== W_TO_FIXED) {
     suggest(ref m, tokenAt(m, n.at), membersOf(m, type, true));
-    try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
+    if (n.value === W_TO_STRING && (isNumeric(m, type) || type === TY_BOOLEAN)) {
+      mendToString(ref m, n);
+    }
+    try rejectNode(ref m, 311, n, "%2t has no method %1n%1y", type, 0);
   }
   try checkValues(ref m, ref n, 1, 1, TY_USIZE, 0);
   if (type === TY_F32) { // the same number, which has the same digits
@@ -1275,7 +1285,7 @@ function checkResourceMethod(ref m: Compiler, ref n: Node, type: u64): u64 throw
   const method: u64 = resourceMethod(type, name);
   if (method === 0) {
     suggest(ref m, tokenAt(m, n.at), membersOf(m, type, true));
-    try rejectNode(ref m, 311, n, "%2t has no method %1n", type, 0);
+    try rejectNode(ref m, 311, n, "%2t has no method %1n%1y", type, 0);
   }
   if (a.kind !== E_NAME) {
     try rejectNode(
@@ -1412,7 +1422,7 @@ function checkTextMethod(ref m: Compiler, ref n: Node): u64 throws Rejected | Li
   }
   if (name !== W_REPLACE_ALL) {
     suggest(ref m, tokenAt(m, n.at), membersOf(m, TY_STRING, true));
-    try rejectNode(ref m, 311, n, "`string` has no method %1n", 0, 0);
+    try rejectNode(ref m, 311, n, "`string` has no method %1n%1y", TY_STRING, 0);
   }
   try checkValues(ref m, ref n, 2, 2, TY_STRING, TY_STRING);
   try becomeMethod(ref m, ref n, L_REPLACE_ALL);
@@ -1595,7 +1605,7 @@ function checkArrayMethod(
         ref m,
         limits ? 302 : 311,
         n,
-        limits ? "the limit of %3t does not allow %1n" : "%2t has no method %1n",
+        limits ? "the limit of %3t does not allow %1n" : "%2t has no method %1n%1y",
         type,
         element,
       );
@@ -1642,7 +1652,7 @@ function checkMath(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reject
   const name: u64 = n.value;
   if (name < W_SQRT || name > W_MAX) {
     suggest(ref m, tokenAt(m, n.at), mathHere());
-    try rejectNode(ref m, 311, n, "`Math` has no function %1n", 0, 0);
+    try rejectNode(ref m, 311, n, "`Math` has no function %1n%1z", 0, 0);
   }
   const count: u64 = name >= W_MIN ? 2 : 1;
   if (countList(m, n.second) !== count) {

@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { FUNCTIONS, PLACED, covering } from "./covered.ts";
-import { REFERENCE, compare, examples, hidden, linesOf, plain, withoutReadonly, withoutRef } from "./differences.ts";
+import { LAST_CASE, REFERENCE, compare, examples, hidden, linesOf, plain, withoutReadonly, withoutRef } from "./differences.ts";
 import { rebuild, versions } from "./released.ts";
 import { applyFix, compiler, reportsOf, root, workFolder, type Report } from "./system.ts";
 
@@ -64,6 +64,9 @@ const written = [
 const refused = [
   "ok ref antes do nome de escalar",
   "ok ref e leitura",
+  "ok o último case só termina", // 0.5.2
+  "ok o último grupo só termina",
+  "ok ref que o último grupo não troca",
 ];
 const missing = new Set<string>();
 const sources = written.filter((text) => {
@@ -305,7 +308,9 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     ({ failures: left, used } = compare(first.text, now.text));
   }
   for (const one of used) differences.set(one, (differences.get(one) ?? 0) + 1);
-  if (left.length > 0 || first.status !== now.status) return fail(title, text, `de ${first.status} para ${now.status}\n${left.join("\n")}`);
+  // O único erro era o do último `case`, que agora pode só terminar.
+  const isAccepted = first.status === 1 && now.status === 0 && linesOf(first.text).every((one) => one.code === LAST_CASE);
+  if (left.length > 0 || (first.status !== now.status && !isAccepted)) return fail(title, text, `de ${first.status} para ${now.status}\n${left.join("\n")}`);
   if (used.length > 0) totals["com uma diferença da lista"]++;
   else if (first.status === 0) totals.aceitos++;
   else totals.iguais++;

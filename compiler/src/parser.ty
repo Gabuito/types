@@ -1,4 +1,15 @@
 import {
+  rejectDeclared,
+  rejectEmptied,
+  rejectError,
+  rejectHabit,
+  rejectMade,
+  rejectNoResult,
+  rejectOpened,
+  rejectParameter,
+  rejectUntyped,
+} from "./foreign.ty";
+import {
   isFunctional,
   isLent,
   isLinear,
@@ -334,6 +345,7 @@ export function rejectExpected(ref m: Compiler, expected: string, b: u64): void 
   if (isPastBreak(m) || peek(m) === K_BAD) { // the lexer told it
     try dismiss(ref m);
   }
+  try rejectHabit(ref m);
   if (peek(m) === KW_ANY) {
     try rejectToken(ref m, 301, "%1k does not exist in Types: declare the exact type", 0);
   }
@@ -672,14 +684,19 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
     try expect(ref m, KW_ERROR);
     try parseErrorFields(ref m, ref symbol);
   } else if (next === KW_CONST) {
+    try rejectDeclared(ref m, first); // const enum
     m.token = first;
     const symbol = try declareGlobal(ref m, SY_CONST);
     symbol.constant = 1;
+    if (peek(m) === P_ASSIGN) {
+      try rejectUntyped(ref m, symbol.name);
+    }
     try expect(ref m, P_COLON);
     const type: u64 = try parseType(ref m);
     symbol.type = type;
     closeDeclared(ref m, first, m.token);
     try expectValue(ref m);
+    try rejectMade(ref m, m.token, symbol.name);
     const literal = try parseConstant(ref m);
     symbol.node = literal;
     symbol.next = m.constants;
@@ -713,6 +730,7 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
         0,
       );
     }
+    try rejectDeclared(ref m, first - 1);
     if (startsImport(m)) {
       try rejectToken(ref m, 102, "%1k must come before the declarations of the file", 0);
     }
@@ -890,6 +908,9 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
     }
   }
   try expect(ref m, P_RPAREN);
+  if (peek(m) === P_LBRACE && !isRaw) {
+    try rejectNoResult(ref m);
+  }
   try expect(ref m, P_COLON);
 
   let runs: u64 = 0; // token of an exit code reserved for programs that run others
@@ -1016,7 +1037,13 @@ export function parseParameter(
   }
   const token: u64 = m.token;
   const at: u64 = m.tokens[token].at;
+  if (peek(m) === P_SPREAD && peekNext(m) === K_NAME) {
+    try rejectParameter(ref m, 0);
+  }
   const name: u64 = try declarable(ref m, false);
+  if (peek(m) === P_QUESTION || peek(m) === P_ASSIGN) {
+    try rejectParameter(ref m, name);
+  }
   const symbol = blankSymbol();
   symbol.token = token;
   symbol.name = name;
@@ -1109,6 +1136,9 @@ export function parseParameter(
       symbol.marked = true;
     }
     symbol.shield = isManaged(type) && !marked ? 1 : 0;
+    if (peek(m) === P_ASSIGN) {
+      try rejectParameter(ref m, name);
+    }
   }
 }
 
@@ -1348,8 +1378,14 @@ function parseStatement(ref m: Compiler): Node | null throws Rejected | Limit {
   } else if (kind === KW_THROW) {
     advance(ref m);
     const again: boolean = peek(m) === K_NAME; // throw e
+    if (peek(m) === KW_ERROR) {
+      try rejectError(ref m);
+    }
     if (!again) {
       try expect(ref m, KW_NEW);
+    }
+    if (peek(m) === KW_ERROR) {
+      try rejectError(ref m);
     }
     if (peek(m) !== K_NAME) {
       try syntaxError(ref m, "the name of an error");
@@ -1689,6 +1725,9 @@ function parseDeclaration(ref m: Compiler): Node throws Rejected | Limit {
   advance(ref m);
   if (peek(m) === P_LBRACE) {
     return try parseBindings(ref m, constant);
+  }
+  if (peek(m) === P_LBRACKET) {
+    try rejectOpened(ref m);
   }
   const statement = try newNode(ref m, S_DECLARE);
   statement.flag = constant ? 1 : 0;
@@ -2697,6 +2736,9 @@ function parseFilled(ref m: Compiler): Node throws Rejected | Limit {
   node.first = size;
   skipLast(ref m, P_RPAREN);
   try expect(ref m, P_RPAREN);
+  if (peek(m) !== P_DOT) {
+    try rejectEmptied(ref m);
+  }
   try expect(ref m, P_DOT);
   try expectName(ref m, W_FILL);
   try expect(ref m, P_LPAREN);

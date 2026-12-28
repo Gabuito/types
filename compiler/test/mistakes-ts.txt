@@ -1,0 +1,575 @@
+# As 62 formas comuns de TypeScript que a revisão da 0.5.1 mediu, e mais oito. Nenhuma é da Types por descuido: cada uma
+# recusada diz o que escrever no lugar. O formato é o de mistakes.txt, e depois da saída, na linha que começa com "> ",
+# vem a mensagem inteira: uma que deixe de ensinar aparece aqui. As de título "ok" são aceitas como estão.
+=== T0201 fix console.log
+export function main(): void uses io.out {
+  ‹§console.log¦print›("a");
+  const x: u32 = 2;
+  print(x);
+}
+--- a,2
+> `console` is not declared: write `print(x)`
+=== T0201 review undefined
+export function main(): void uses io.out {
+  const a: u32 | null = ‹§undefined¦null›;
+  if (a === null) { print("none"); }
+}
+--- none
+> `undefined` does not exist in Types: use `null`
+=== T0102 fix ==
+export function main(): void uses io.out {
+  const a: u32 = 1;
+  if (a ‹§==¦===› 1) { print(a); }
+}
+--- 1
+> found `==`, expected `===`
+=== T0311 none charCodeAt
+export function main(): void uses io.out {
+  const s = "abc";
+  const i: usize = 1;
+  print(‹s.§charCodeAt(i)¦s[i]›);
+}
+--- 98
+> `string` has no method `charCodeAt`: write `s[i]`, which is a `u8`
+=== T0311 none substring
+export function main(): void uses io.out {
+  const s = "abc";
+  const start: usize = 1;
+  const end: usize = 2;
+  print(‹s.§substring(start, end)¦s.slice(start, end)›);
+}
+--- b
+> `string` has no method `substring`: write `s.slice(start, end)`
+=== T0311 fix toString
+export function main(): void uses io.out {
+  const x: u32 = 1;
+  print(‹x.§toString()¦`${x}`› + "a");
+}
+--- 1a
+> `u32` has no method `toString`: write `${x}`
+=== T0311 fix toString de uma conta
+export function main(): void uses io.out {
+  const x: u32 = 1;
+  print("a" + ‹(x + 1).§toString()¦`${(x + 1)}`›);
+}
+--- a2
+> `u32` has no method `toString`: write `${x}`
+=== T0201 none JSON.parse
+‹¦import { parseJson } from "std/json";
+›interface P { x: u32; }
+export function main(): void uses io.out {
+  const text = "{\"x\": 1}";
+  ‹const p: P = §JSON.parse(text);
+  print(p.x);¦try {
+      const p = try parseJson<P>(text);
+      print(p.x);
+    } catch (e) {
+      switch (e.kind) { case "InvalidJson": print("no"); break; }
+    }›
+}
+--- 1
+> `JSON` is not declared: use `parseJson<T>(text)` of `std/json`
+=== T0201 none parseInt
+export function main(): void uses io.out {
+  const s = "12";
+  const n = ‹§parseInt(s)¦parse<i32>(s) ?? 0›;
+  print(n + 1);
+}
+--- 13
+> `parseInt` is not declared: write `parse<i32>(s)`, which gives `null` if `s` is not a number
+=== T0311 none Math.pow
+export function main(): void uses io.out {
+  const x: f64 = 3.0;
+  print(‹Math.§pow(x, 2.0)¦x * x›);
+}
+--- 9
+> `Math` has no function `pow`: write the product, as in `x * x`
+=== T0102 none **
+export function main(): void uses io.out {
+  const x: u32 = 3;
+  print(‹x *§* 2¦x * x›);
+}
+--- 9
+> there is no `**`: write the product, as in `x * x`
+=== T0102 none as
+export function main(): void uses io.out {
+  const x: u32 = 3;
+  const y = ‹x §as u64¦u64(x)›;
+  print(y);
+}
+--- 3
+> there is no `as`: convert a number with `u64(x)`, and write a type where the name is declared
+=== T0102 none typeof
+‹¦type V = { readonly kind: "text"; s: string } | { readonly kind: "number"; n: u32 };
+›export function main(): void uses io.out {
+  ‹const x = "a";
+  if (typeof §x === "string") { print("text"); }¦const x: V = { kind: "text", s: "a" };
+    if (x.kind === "text") { print("text"); }›
+}
+--- text
+> there is no `typeof`: each value has one type, and the cases of a union have a field to test, as in `x.kind`
+=== T0102 none do
+export function main(): void uses io.out {
+  let i: u32 = 0;
+  ‹do §{ i++; } while (i < 3);¦while (true) { i++; const done = i >= 3; if (done) break; }›
+  print(i);
+}
+--- 3
+> there is no `do`: write `while (true) { ... if (done) break; }`
+=== T0302 none valor que pode ser null como condição
+export function main(): void uses io.out {
+  const x: u32 | null = parse<u32>("1");
+  if (§x‹¦ !== null›) { print("some"); }
+}
+--- some
+> found `u32 | null`, expected `boolean`: nothing converts by itself, so compare it, as in `x !== null`
+=== T0302 none ! de um valor que pode ser null
+export function main(): void uses io.out {
+  const x: u32 | null = parse<u32>("a");
+  if (‹!§x¦x === null›) { print("none"); }
+}
+--- none
+> found `u32 | null`, expected `boolean`: nothing converts by itself, so compare it, as in `x !== null`
+=== T0302 none número como condição
+export function main(): void uses io.out {
+  const x: u32 = 1;
+  if (§x‹¦ !== 0›) { print("some"); }
+}
+--- some
+> found `u32`, expected `boolean`: nothing converts by itself, so compare it, as in `x !== 0`
+=== T0102 none tupla
+‹¦interface Pair { name: string; size: u32; }
+›export function main(): void uses io.out {
+  const p: ‹§[string, u32]¦Pair› = ‹["a", 1]¦{ name: "a", size: 1 }›;
+  print(‹p[0]¦p.name›);
+}
+--- a
+> Types has no tuples: use an `interface`, with a name for each value. An array of fixed size is `[T; N]`, as in `[f64; 3]`
+=== T0102 none [a, b] de um vetor
+export function main(): void uses io.out {
+  const list: u32[] = [1, 2];
+  ‹const §[a, b] = list;¦const a = list[0];
+    const b = list[1];›
+  print(a + b);
+}
+--- 3
+> an array does not open into names: write `const a = list[0];`, and one more for each
+=== T0102 none while sem chaves
+export function main(): void uses io.out {
+  let i: u32 = 0;
+  while (i < 3) ‹§i++;¦{ i++; }›
+  print(i);
+}
+--- 3
+> found `i`, expected `{`
+=== T0102 none função dentro de outra
+export function main(): void uses io.out {
+  ‹§function g(x: u32): u32 { return x + 1; }¦const g = (x: u32) => { return x + 1; };›
+  print(g(1));
+}
+--- 2
+> a function cannot be inside another: write `const g = (...) => { ... };`, or declare it outside
+=== T0102 none let sem valor
+export function main(): void uses io.out {
+  let x: u32‹¦ = 0›§;
+  x = 2;
+  print(x);
+}
+--- 2
+> found `;`, expected `=`: every `let` and `const` needs a value where it is declared
+=== T0102 review var
+export function main(): void uses io.out {
+  ‹§var¦let› x: u32 = 1;
+  x++;
+  print(x);
+}
+--- 2
+> `var` does not exist in Types: use `let`, or `const` if the value does not change
+=== T0102 none for...in
+export function main(): void uses io.out {
+  const a: u32[] = [5, 6];
+  ‹for (const i §in a) { print(i); }¦for (const [i, x] of a.entries()) { print(i); }
+    const map = new Map<string, u32>();
+    map.set("k", 1);
+    for (const key of map.keys()) { print(key); }›
+}
+--- 0,1,k
+> there is no `for...in`: write `for (const [i, x] of a.entries())`, or `for (const key of map.keys())`
+=== T0302 none for...of de um texto
+export function main(): void uses io.out {
+  const s = "ab";
+  ‹for (const c of §s) { print(c); }¦for (let i: usize = 0; i < s.length; i++) { print(s[i]); }›
+}
+--- 97,98
+> found `string`, but only arrays that grow, such as `u32[]`, or of fixed size, a `Map` or a `Set` can come after `of`
+=== T0311 none concat
+export function main(): void uses io.out {
+  const a: u32[] = [1];
+  const b: u32[] = [2];
+  const c = ‹a.§concat(b)¦[...a, ...b]›;
+  print(c.length);
+}
+--- 2
+> `u32[]` has no method `concat`: write `[...a, ...b]`
+=== T0311 none unshift
+export function main(): void uses io.out {
+  ‹const¦let› a: u32[] = [2];
+  const x: u32 = 1;
+  ‹a.§unshift(x)¦a = [x, ...a]›;
+  print(a[0]);
+}
+--- 1
+> `u32[]` has no method `unshift`: write `[x, ...a]`, a new array
+=== T0303 none slice negativo
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2];
+  print(a.slice(‹§-1¦a.length - 1›)[0]);
+}
+--- 2
+> `-1` does not fit in `usize` (0 to 18446744073709551615)
+=== T0311 none at
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2];
+  const i: usize = 0;
+  print(a[i]);
+  print(‹a.§at(-1)¦a[a.length - 1]›);
+}
+--- 1,2
+> `u32[]` has no method `at`: write `a[i]`, or `a[a.length - 1]` for the last
+=== T0102 none expressão regular
+export function main(): void uses io.out {
+  const s = "a-b";
+  const t = ‹s.replaceAll(§/-/g, "+")¦s.replaceAll("-", "+")›;
+  print(t);
+}
+--- a+b
+> there are no regular expressions: use `indexOf`, `split`, `replaceAll` or the bytes, `s[i]`
+=== T0302 none vetor dentro de um texto
+export function main(): void uses io.out {
+  const a: string[] = ["a", "b"];
+  print(`${‹§a¦a.join("+")›}`);
+}
+--- a+b
+> found `string[]`, expected a number, `boolean` or `string`
+=== T0302 none texto mais número
+export function main(): void uses io.out {
+  const x: u32 = 1;
+  print("n" §+ ‹x¦`${x}`›);
+}
+--- n1
+> found `u32` and `string`, expected the same type on both sides: nothing converts by itself, so write the number in a text, as in `${x}`
+=== T0201 none Object.keys
+interface P { x: u32; }
+export function main(): void uses io.out {
+  const p: P = { x: 1 };
+  ‹for (const k of §Object.keys(p)) { print(k); }¦print("x");›
+  print(p.x);
+}
+--- x,1
+> `Object` is not declared: name each field of an object, or use a `Map`, which has `keys()`
+=== T0102 none new Array sem fill
+export function main(): void uses io.out {
+  const n: usize = 3;
+  const a = new Array<u32>(n)‹¦.fill(0)›§;
+  print(a.length);
+}
+--- 3
+> an array with a size says what is in it: write `new Array<T>(n).fill(0)`, or `push` to an empty one
+=== T0201 none Record
+export function main(): void uses io.out {
+  const r: ‹§Record<string, u32>¦Map<string, u32>› = ‹{}¦new Map<string, u32>()›;
+  print("a");
+}
+--- a
+> `Record` is not declared: write `Map<string, T>`
+=== T0304 none for com let i = 0
+export function main(): void uses io.out {
+  for (let i‹¦: u32› = §0; i < 2; i++) { print(i); }
+}
+--- 0,1
+> nothing here tells the type of this number: convert it, as in `u32(1)`
+=== ok none default sem break
+export function main(): void uses io.out {
+  const x: u32 = 1;
+  switch (x) {
+    case 1: print("one"); break;
+    default: print("other");
+  }
+}
+--- one
+=== T0102 fix ??=
+export function main(): void uses io.out {
+  let a: string | null = "x".length > 3 ? "long" : null;
+  a ‹§??= "none"¦= a ?? "none"›;
+  print(a.length);
+}
+--- 4
+> there is no `??=`: write `a = a ?? b;`
+=== T0102 fix ||=
+export function main(): void uses io.out {
+  let a = "x".length > 3;
+  const b = "x".length > 0;
+  a ‹§||= b && a === false¦= a || (b && a === false)›;
+  print(a);
+}
+--- true
+> there is no `||=`: write `a = a || b;`
+=== T0305 none print sem argumento
+export function main(): void uses io.out {
+  §print(‹¦"x"›);
+}
+--- x
+> `print` takes 1 argument, found 0
+=== T0201 none função em uma const que se chama
+‹¦function f(n: u32): u32 { return n === 0 ? 0 : n + f(n - 1); }
+›export function main(): void uses io.out {
+  ‹const f = (n: u32): u32 => n === 0 ? 0 : n + §f(n - 1);
+  ¦›print(f(3));
+}
+--- 6
+> `f` is not declared: an arrow function cannot call itself, so declare it as a `function` of the file
+=== T0102 none throw new Error
+class Failed extends Error {}
+function f(a: boolean): u32 throws Failed {
+  if (a) { throw new ‹§Error("bad")¦Failed()›; }
+  return 1;
+}
+export function main(): void uses io.out {
+  try {
+    print(try f(false));
+  } catch (e) {
+    switch (e.kind) { case "Failed": print("no"); }
+  }
+}
+--- 1
+> each error has a type of its own: declare `class Failed extends Error {}`, and write `throw new Failed()`
+=== T0102 none finally
+class Failed extends Error {}
+function f(): void throws Failed { throw new Failed(); }
+export function main(): void uses io.out {
+  try {
+    try f();
+  } catch (e) {
+    switch (e.kind) { case "Failed": print("no"); }
+  } ‹finally §{ print("end"); }¦
+    print("end");›
+}
+--- no,end
+> there is no `finally`: write that code after the `catch`, and before each `return` or `throw`
+=== T0102 none i++ como valor
+export function main(): void uses io.out {
+  const a: u32[] = [5, 6];
+  let i: usize = 0;
+  ‹print(a[i§++]);¦print(a[i]);
+    i++;›
+  print(a[i]);
+}
+--- 5,6
+> `++` makes no value: write `i++;` or `i--;` as a statement, before or after this one
+=== T0102 none ++i
+export function main(): void uses io.out {
+  for (let i: u32 = 0; i < 2; ‹§++i¦i++›) { print(i); }
+}
+--- 0,1
+> `++` goes after the name, as a statement: write `i++;` or `i--;`
+=== ok none const de um texto
+export function main(): void uses io.out {
+  const s = "a";
+  print(s);
+}
+--- a
+=== T0311 fix forEach
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2];
+  ‹a.§forEach((x) => { print(x); });¦for (const x of a) { print(x); }›
+}
+--- 1,2
+> arrays have no `forEach`: write `for (const x of a)`
+=== T0102 none enum
+‹§enum C { a, b }¦type C = "a" | "b";›
+export function main(): void uses io.out {
+  const c: C = ‹C.a¦"a"›;
+  print(c);
+}
+--- a
+> there is no `enum`: write `type C = "a" | "b";`
+=== T0102 review interface com extends
+interface A { x: u32; }
+interface B ‹§extends A {¦{ x: u32;› y: u32; }
+export function main(): void uses io.out {
+  const b: B = { x: 1, y: 2 };
+  print(b.x + b.y);
+}
+--- 3
+> an interface has no `extends`: write every field in `interface B { ... }`
+=== T0102 fix type de um objeto só
+‹type P = {¦interface P {› x: u32; y: u32 }‹§;¦›
+export function main(): void uses io.out {
+  const p: P = { x: 1, y: 2 };
+  print(p.x + p.y);
+}
+--- 3
+> a `type` with one object is an interface: write `interface P { ... }`
+=== T0102 none parâmetro com valor
+function f(a: u32‹ §= 1¦›): u32 { return a; }
+export function main(): void uses io.out {
+  print(f(‹¦1›));
+}
+--- 1
+> a parameter has no default: give every value in each call
+=== T0102 none parâmetro opcional
+function f(a‹§?: u32¦: u32 | null›): u32 { return a ?? 1; }
+export function main(): void uses io.out {
+  print(f(‹¦null›));
+}
+--- 1
+> a parameter is not optional: write `a: T | null`, and pass `null` in the call
+=== T0102 fix async
+‹§async ¦›function f(): void uses io.out { print("a"); }
+export function main(): void uses io.out {
+  f();
+}
+--- a
+> there is no `async`: write the function without it, and its result as `T`, not `Promise<T>`
+=== T0102 fix await
+function f(): u32 { return 1; }
+export function main(): void uses io.out {
+  const x = ‹await ¦›§f();
+  print(x);
+}
+--- 1
+> there is no `await`: write only the call, which waits
+=== T0102 fix função async em uma const
+export function main(): void uses io.out {
+  const f = ‹§async ¦›(x: u32) => x + 1;
+  print(f(1));
+}
+--- 2
+> there is no `async`: write the function without it, and its result as `T`, not `Promise<T>`
+=== T0102 none const do arquivo com um Map
+‹const known §= new Map<string, u32>();
+¦›function has(‹¦known: Map<string, u32>, ›k: string): boolean { return known.has(k); }
+export function main(): void uses io.out {
+  ‹¦const known = new Map<string, u32>();
+    ›print(has(‹¦known, ›"a"));
+}
+--- false
+> a constant of the file is a literal or an array of them: make this value in `main`, and pass it to the functions
+=== T0102 none let do arquivo
+‹§let count: u32 = 0;
+¦›function add(‹¦ref count: u32›): void { count += 1; }
+export function main(): void uses io.out {
+  ‹¦let count: u32 = 0;
+    ›add(‹¦ref count›);
+  print(count);
+}
+--- 1
+> a file has no variables: declare it in `main` with `let`, and pass it to the functions
+=== T0102 none função sem o tipo do resultado
+function f(a: u32)‹¦: u32› §{
+  return a + 1;
+}
+export function main(): void uses io.out {
+  print(f(1));
+}
+--- 2
+> a function says the type of its result: write it after the `)`, as in `(...): u32 {`
+=== T0102 fix função sem void
+function f(ref a: u32)‹¦: void› §{
+  a += 1;
+}
+export function main(): void uses io.out {
+  let a: u32 = 1;
+  f(ref a);
+  print(a);
+}
+--- 2
+> a function says the type of its result: write `: void` after the `)`
+=== T0102 fix método em interface
+interface S { area‹§()¦: () =>›‹:¦› f64; }
+export function main(): void uses io.out {
+  const s: S = { area: () => 1.5 };
+  print(s.area());
+}
+--- 1.5
+> a method is a field with a function: write `area: () => ...`
+=== T0314 none união com um número
+type V = ‹§string | u32¦{ readonly kind: "text"; s: string } | { readonly kind: "number"; n: u32 }›;
+export function main(): void uses io.out {
+  const v: V = ‹"a"¦{ kind: "text", s: "a" }›;
+  print(‹v¦v.kind›);
+}
+--- text
+> `string` cannot be a case of a union: only interfaces and objects written here can
+=== ok none tipo de função
+type F = (x: u32) => u32;
+export function main(): void uses io.out {
+  const f: F = (x) => x + 1;
+  print(f(1));
+}
+--- 2
+=== T0102 none função do arquivo em uma const
+‹const f §= (a: u32): u32 => { return a + 1; };¦function f(a: u32): u32 { return a + 1; }›
+export function main(): void uses io.out {
+  print(f(1));
+}
+--- 2
+> a function of the file is declared: write `function f(...): ... { ... }`
+=== T0102 none class
+‹class A §{ x: u32; }¦interface A { x: u32; }
+function change(ref a: A): void { a.x = 2; }›
+export function main(): void uses io.out {
+  const a: A = { x: 1 };
+  ‹¦change(ref a);
+    ›print(a.x);
+}
+--- 2
+> Types has no classes: write `interface A { x: u32; }` and functions like `function change(ref a: A): void`
+=== T0102 none export const de um número
+export const N‹¦: u32› §= 5;
+export function main(): void uses io.out {
+  print(N);
+}
+--- 5
+> a constant of the file says its type: write `const N: u32`, or another number
+=== T0102 fix const do arquivo com um texto
+const NAME‹¦: string› §= "a";
+export function main(): void uses io.out {
+  print(NAME);
+}
+--- a
+> a constant of the file says its type: write `const NAME: string`
+=== T0102 fix const do arquivo com true
+const ON‹¦: boolean› §= true;
+export function main(): void uses io.out {
+  print(ON);
+}
+--- true
+> a constant of the file says its type: write `const ON: boolean`
+=== T0102 none parâmetro com ...
+function count(‹§...¦›a: u32[]): usize { return a.length; }
+export function main(): void uses io.out {
+  print(count(‹1, 2¦[1, 2]›));
+}
+--- 2
+> there are no rest parameters: write `a: T[]`, and pass an array
+=== T0102 none import * as
+import ‹§* as fs¦{ readText }› from "std/fs";
+export function main(): void uses io.out, fs.read {
+  try {
+    print(try ‹fs.¦›readText("nothing"));
+  } catch (e) {
+    switch (e.kind) { case "FileFailed": print(e.reason); }
+  }
+}
+--- notFound
+> found `*`, expected names between braces, as in `import { a } from "./b.ty"`
+=== T0201 none Partial
+interface P { x: u32; y: u32; }
+‹¦interface Change { x?: u32; y?: u32; }
+›export function main(): void uses io.out {
+  const c: ‹§Partial<P>¦Change› = { x: 1 };
+  print(c.x ?? 0);
+}
+--- 1
+> `Partial` is not declared: write an `interface` with the fields that it has

@@ -1,3 +1,4 @@
+import { mendConsole } from "./foreign.ty";
 import { checkCases, checkGuess, checkText, compareCases, onlyCase } from "./cases.ty";
 import { checkCollection, checkHash, checkNothing, checkWalk } from "./collections.ty";
 import {
@@ -1972,7 +1973,7 @@ function assignVariable(ref m: Compiler, ref n: Node): void throws Rejected | Li
   if (symbol === null) {
     try undeclared(ref m, place.value, place.at);
     suggest(ref m, tokenAt(m, place.at), valuesHere(m, false, fileOf(place.at)));
-    try rejectNode(ref m, 201, place, "%1n is not declared", 0, 0);
+    try rejectNode(ref m, 201, place, "%1n is not declared%1x", 0, 0);
   }
   if (symbol!.broken) {
     try dismiss(ref m);
@@ -3063,6 +3064,9 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
   if (symbol === null) { // predefined functions are not values either
     try rejectForeign(ref m, n, name);
     try rejectFile(ref m, n, name);
+    if (mendConsole(ref m, n, name)) { // each one is told, because each one has its correction
+      try rejectNode(ref m, 201, n, "%1n is not declared%1x", 0, 0);
+    }
     if (name < W_MAIN) {
       m.blamed = name;
       try rejectNode(ref m, 302, n, "%1n is not a variable", 0, 0);
@@ -3072,7 +3076,7 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
       try rejectNode(ref m, 201, n, COPY_FORM, 0, 0);
     }
     suggestDeclared(ref m, tokenAt(m, n.at), valuesHere(m, false, fileOf(n.at)), "function");
-    try rejectNode(ref m, 201, n, "%1n is not declared", 0, 0);
+    try rejectNode(ref m, 201, n, "%1n is not declared%1x", 0, 0);
   }
   if (symbol!.broken) {
     try dismiss(ref m);
@@ -3744,7 +3748,7 @@ export function checkUserCall(
       try rejectNode(ref m, 201, call, COPY_FORM, 0, 0);
     }
     suggestDeclared(ref m, tokenAt(m, call.at), valuesHere(m, true, fileOf(call.at)), "function");
-    try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);
+    try rejectNode(ref m, 201, call, "%1n is not declared%1x", 0, 0);
   }
   if (symbol!.caught) {
     try rejectCaught(ref m, call, symbol);
@@ -3876,6 +3880,10 @@ export function checkArgument(
     if (found !== type) {
       try mismatch(ref m, n, type, found);
     }
+    return;
+  }
+  if (type === (TY_READONLY | TY_U8) && !isLinear(found) && isLiterals(m, found)) {
+    try convertTo(ref m, ref n, found, TY_STRING);
     return;
   }
   if (found === TY_STRING && type === (TY_READONLY | TY_U8)) { // a readable array of bytes

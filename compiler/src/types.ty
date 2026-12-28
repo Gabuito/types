@@ -1,3 +1,4 @@
+import { rejectInheriting, rejectMethod, rejectSingle } from "./foreign.ty";
 import { mention } from "./check.ty";
 import {
   arrayType,
@@ -662,6 +663,9 @@ export function parseInterface(ref m: Compiler): void throws Rejected | Limit {
     record.open = 1;
     record.parameters = try parseTypeParameters(ref m, false);
   }
+  if (peek(m) === KW_EXTENDS) {
+    try rejectInheriting(ref m, symbol.name);
+  }
   try parseMembers(ref m, type);
   release(ref m, bindings);
 }
@@ -714,6 +718,9 @@ export function parseMembers(ref m: Compiler, type: u64): void throws Rejected |
     if (optional && !isError) {
       advance(ref m);
       field.optional = true;
+    }
+    if (peek(m) === P_LPAREN && !optional && !isError && record.kind !== TR_STRUCT) {
+      try rejectMethod(ref m, name);
     }
     try expect(ref m, P_COLON);
     const first: u64 = m.token;
@@ -955,6 +962,7 @@ export function singleLiteral(ref m: Compiler, name: u64): u64 throws Limit {
 function parseUnion(ref m: Compiler, type: u64): void throws Rejected | Limit {
   const record = typeRecord(m, type);
   let last: Case | null = null;
+  const start: u64 = m.token;
   if (peek(m) === P_BAR) {
     advance(ref m);
   }
@@ -1007,6 +1015,7 @@ function parseUnion(ref m: Compiler, type: u64): void throws Rejected | Limit {
     advance(ref m);
   }
   if (record.count < 2) {
+    try rejectSingle(ref m, start);
     try syntaxError(ref m, "`|` and another case");
   }
 }
@@ -1088,7 +1097,7 @@ export function describeUnknown(ref m: Compiler, token: u64, file: u64): void {
     m.tokens[token].at,
     isAbsence
       ? "%1k does not exist in Types: write `T | null` for a value that can be missing, or `void` for a function without a result"
-      : "%1k is not declared",
+      : "%1k is not declared%1x",
     token,
     0,
     0,

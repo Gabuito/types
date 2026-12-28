@@ -53,6 +53,11 @@ export function withoutReadonly(before: string, text: string): string | null {
 }
 
 // O erro que sai e os que entram no lugar dele. Cada regra devolve os que ela explica, ou null se não é dela.
+export const LAST_CASE = "T0506";
+const FOREIGN = "12 of Types-3, what exists in TypeScript and not in Types";
+const isTaught = (gone: Line, now: Line) =>
+  now.said.startsWith(`${gone.said}: `)
+  || /: (?:there (?:is no `(?:async|await|do|typeof|finally|as|for\.\.\.in|\*\*|\?\?=|\|\|=|&&=|enum)`|are no (?:regular expressions|rest parameters))|`(?:\+\+|--)` (?:makes no value|goes after)|a function (?:cannot be inside|without a name|of the file is|says the type)|a file has no variables|a constant of the file|a `type` with one object|an interface has no `extends`|a method is a field|a parameter (?:has no default|is not optional)|each error has a type|an array (?:with a size|does not open))/.test(now.said);
 type Rule = { name: string; section: string; explains: (gone: Line, came: Line[], all: Line[]) => Line[] | null };
 const T0504 = "8, undoing and letting the error go on";
 export const rules: Rule[] = [
@@ -113,6 +118,26 @@ export const rules: Rule[] = [
       return found.length > 0 ? found.slice(0, 1) : null;
     },
   },
+  // ---------------------------------------------------------------- 0.5.2
+  {
+    // Uma forma de TypeScript que a Types não tem é recusada no mesmo lugar, ou na palavra que a começa, e agora a mensagem diz
+    // o que escrever. As mensagens são as de foreign.ty.
+    name: "formas de TypeScript", section: FOREIGN,
+    explains: (gone, came) => {
+      if (!["T0102", "T0201", "T0311"].includes(gone.code)) return null;
+      const found = came.filter((one) => one.code === gone.code && one.line === gone.line && one.column <= gone.column && isTaught(gone, one));
+      return found.length > 0 ? found.slice(0, 1) : null;
+    },
+  },
+  {
+    // O último `case` pode só terminar: não há seguinte.
+    name: "o último case", section: "10 of Types-1",
+    // O fim dele agora é uma saída do `switch`: sem `return` depois, a função chega ao fim, e o que vem depois é
+    // conferido com o que valia ali, como um vetor já liberado ou uma variável que pode ser null.
+    explains: (gone, came) => gone.code !== LAST_CASE ? null
+      : came.filter((one) => one.code === "T0306" ? one.line <= gone.line
+        : ["T0310", "T0412"].includes(one.code) && (one.line > gone.line || (one.line === gone.line && one.column > gone.column))),
+  },
 ];
 
 const main = "export function main(): void { }\n";
@@ -130,6 +155,9 @@ export const examples: [name: string, text: string][] = [
   ["um erro repetido na linha 0, seção Types-0, line and column start at 1", `interface P { a: u8; }\nfunction f(m: Map<P, u8>): void { const all = m.values(); }\n${main}`],
   ["texto, seção 6, copy", `function f(a: u32): void { copy(a); }\n${main}`],
   ["texto, seção 6, copy in a generic", `function f<T extends Nada>(a: T): void { }\n${main}`],
+  // ---------------------------------------------------------------- 0.5.2
+  ["formas de TypeScript, seção " + FOREIGN, `function f(): void { const n: u32 = 2; const m = n ** 2; }\n${main}`],
+  ["o último case, seção 10 of Types-1", `type Color = "red" | "blue";\nfunction f(c: Color): void { switch (c) { case "red": return; case "blue": print(c); } }\n${main}`],
 ];
 
 // Dois programas achados pelo sorteio, que só `withoutReadonly` compara: o erro de sintaxe da 0.4.0 escondia o do tipo de

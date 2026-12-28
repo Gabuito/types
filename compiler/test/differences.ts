@@ -132,8 +132,11 @@ export const rules: Rule[] = [
   {
     // O último `case` pode só terminar: não há seguinte.
     name: "o último case", section: "10 of Types-1",
-    // Sem `return` depois dele, a função agora chega ao fim, e é esse o erro.
-    explains: (gone, came) => gone.code === LAST_CASE ? came.filter((one) => one.code === "T0306" && one.line <= gone.line) : null,
+    // O fim dele agora é uma saída do `switch`: sem `return` depois, a função chega ao fim, e o que vem depois é
+    // conferido com o que valia ali, como um vetor já liberado ou uma variável que pode ser null.
+    explains: (gone, came) => gone.code !== LAST_CASE ? null
+      : came.filter((one) => one.code === "T0306" ? one.line <= gone.line
+        : ["T0310", "T0412"].includes(one.code) && (one.line > gone.line || (one.line === gone.line && one.column > gone.column))),
   },
 ];
 

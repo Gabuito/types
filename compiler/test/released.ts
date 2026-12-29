@@ -60,6 +60,12 @@ export const versions: Record<string, { commit: string; sha256: string; cases: s
     cases: ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt", "rejected-4.txt", "programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "programs-4.txt", "generics.txt"],
     documents: ["types-0.md", "types-1.md", "types-2.md", "types-3.md", "types-4.md"],
   },
+  "0.6.0": {
+    commit: "53cf32a",
+    sha256: "3b935c078a7421ecf2ba971d3f23def69708120dfac3b19571383474ad6daad0", // de types-0.6.0-linux-x64
+    cases: ["rejected.txt", "rejected-1.txt", "rejected-2.txt", "rejected-3.txt", "rejected-4.txt", "programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "programs-4.txt", "generics.txt"],
+    documents: ["types-0.md", "types-1.md", "types-2.md", "types-3.md", "types-4.md"],
+  },
 };
 
 // Refaz uma versão a partir do commit dela, em uma pasta vazia, e confere os bytes com os publicados. Devolve o

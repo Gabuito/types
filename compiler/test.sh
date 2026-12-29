@@ -80,6 +80,12 @@ start 5-formato images.ts
 wait
 start 5-depuradores walk.ts --seed "$seed"
 wait
+start 5-std-coleta std.ts --collect
+start 5-http-coleta http.ts --collect
+start 5-rede-coleta net.ts --collect
+start 5-json-coleta json.ts --collect --seed "$seed" --count 3000
+start 5-structs-coleta structs.ts --collect --seed "$((seed + 100))" --count 4000 --layouts 5
+wait
 start 5-genericos generics.ts
 wait
 start 5-colisoes collisions.ts

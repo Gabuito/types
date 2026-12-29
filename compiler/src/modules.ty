@@ -95,6 +95,7 @@ export interface Module {
   isStandard: boolean; // it is part of std
   cited: boolean; // another module imports or exports something of it
   isPartial: boolean; // some declaration could not be read
+  usesSystem: boolean; // it has names with #, or is part of std: some numbers can be addresses of objects
   broken: u64; // where a comment or template starts that does not end, or 0
   links: Link[]; // the paths that it names
   declared: Map<u64, Declared>; // by the text of the name
@@ -168,6 +169,7 @@ export function blankModule(
     isStandard,
     cited: false,
     isPartial: false,
+    usesSystem: isStandard,
     broken: 0,
     links,
     declared: new Map<u64, Declared>(),

@@ -191,6 +191,7 @@ import {
   widthOf,
   writeVariable,
 } from "./graph.ty";
+import { fileOf } from "./modules.ty";
 import { isHarmless, isPlain } from "./plain.ty";
 import { tagOfError } from "./same.ty";
 import {
@@ -341,8 +342,24 @@ function fixedVariable(ref g: Graph, value: u64): u64 {
 function newPiece(ref g: Graph, words: u64): u64 {
   g.words.push(words);
   g.slots.push(0);
+  g.stays.push(false);
   g.pieces += 1;
   return g.pieces - 1;
+}
+
+// Where the program can have the address of an object as a number, which the collector does not
+// follow, the object in a variable is also in the frame until the function ends. Without this, it
+// could go away after the last use of the variable, and the system would get what came after it.
+function shelter(ref m: Compiler, ref g: Graph, ref symbol: Symbol, value: u64): void {
+  if (!canBeObject(symbol.type) || !m.modules[fileOf(m.func!.at)].usesSystem) {
+    return;
+  }
+  if (symbol.shelter === 0) {
+    symbol.shelter = newPiece(ref g, 1);
+    g.stays[symbol.shelter] = true;
+  }
+  const place = placeOfPiece(ref g, symbol.shelter);
+  storeTo(ref g, place, TY_U64, value);
 }
 
 function give(ref g: Graph): u64 {
@@ -412,7 +429,7 @@ function addressed(g: Graph, address: u64, part: u64): Place {
     scale: g.scale[address],
     offset: g.value[address],
     part,
-    owner: g.owner[address],
+    owner: g.owner[address] === g.a[address] ? 0 : g.owner[address], // the base is always used with it
     steady: false,
   };
 }
@@ -464,7 +481,7 @@ function addressOfPlace(ref g: Graph, place: Place): u64 {
   }
   const i: u64 = put(ref g, I_ADDRESS, TY_U64, place.base, place.index, place.offset);
   g.scale[i] = place.scale;
-  g.owner[i] = place.owner;
+  g.owner[i] = place.owner !== 0 ? place.owner : place.base;
   return i;
 }
 
@@ -973,6 +990,10 @@ function locate(ref m: Compiler, ref g: Graph, ref n: Node): Place {
   return reach(ref g, step);
 }
 
+function canBeObject(type: u64): boolean {
+  return isObject(type) || (isManaged(type) && !isWhole(type));
+}
+
 // A value of this type is always the address of something.
 function isObject(type: u64): boolean {
   return isLinear(type)
@@ -1202,6 +1223,8 @@ function declare(ref m: Compiler, ref g: Graph, ref symbol: Symbol, ref value: N
   const first: u64 = expression(ref m, ref g, ref value);
   symbol.variable = newVariable(ref g);
   setVariable(ref g, symbol.variable, first);
+  symbol.shelter = 0;
+  shelter(ref m, ref g, ref symbol, first);
 }
 
 // ---------------------------------------------------------------- expressions
@@ -2183,6 +2206,8 @@ function callPart(
   const self = f.self;
   if (self !== null) {
     self.variable = fixedVariable(ref g, object);
+    self.shelter = 0;
+    shelter(ref m, ref g, ref self, object);
   }
   let k: usize = 0;
   for (let one: Symbol | null = f.params; one !== null; one = one.next) {
@@ -2197,6 +2222,8 @@ function callPart(
         hold(ref g, one.variable, one.type, one.bit);
       }
     }
+    one.shelter = 0;
+    shelter(ref m, ref g, ref one, passed.values[k]);
     k++;
   }
   const body = f.body!;
@@ -2315,6 +2342,7 @@ function assign(ref m: Compiler, ref g: Graph, ref n: Node): void {
       return;
     }
     setVariable(ref g, symbol.variable, result);
+    shelter(ref m, ref g, ref symbol, result);
     return;
   }
   const root = rootOf(place);
@@ -2594,6 +2622,8 @@ function eachStatement(ref m: Compiler, ref g: Graph, ref n: Node): void {
     const from: u64 = expression(ref m, ref g, ref expressed);
     array.variable = newVariable(ref g);
     setVariable(ref g, array.variable, from);
+    array.shelter = 0;
+    shelter(ref m, ref g, ref array, from);
     source = placeAt(from, OBJ_LENGTH, M_HEAD + part);
   }
   index.variable = newVariable(ref g);
@@ -2615,6 +2645,8 @@ function eachStatement(ref m: Compiler, ref g: Graph, ref n: Node): void {
     g.known[one] = isObject(element);
     value.variable = newVariable(ref g);
     setVariable(ref g, value.variable, one);
+    value.shelter = 0;
+    shelter(ref m, ref g, ref value, one);
   } else if (value.far) {
     const address: u64 = addressOfPlace(ref g, place);
     value.part = place.part;
@@ -2888,6 +2920,8 @@ export function buildGraph(ref m: Compiler, ref g: Graph, ref f: Func): void {
     const given: u64 = put(ref g, I_PARAMETER, TY_U64, 0, 0, SELF_PARAMETER);
     g.known[given] = true;
     setVariable(ref g, self.variable, given);
+    self.shelter = 0;
+    shelter(ref m, ref g, ref self, given);
   }
   let offset: u64 = FIRST_IN_STACK;
   for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
@@ -2901,6 +2935,8 @@ export function buildGraph(ref m: Compiler, ref g: Graph, ref f: Func): void {
     if ((parameter.type & TY_MODE) === TY_OWN) {
       hold(ref g, parameter.variable, parameter.type, parameter.bit);
     }
+    parameter.shelter = 0;
+    shelter(ref m, ref g, ref parameter, given);
     offset += 8;
   }
   const body = f.body!;

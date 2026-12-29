@@ -210,6 +210,7 @@ export interface Graph {
   pieces: u64; // of the frame, from 1
   words: u64[]; // size of each one
   slots: u64[]; // and where it is
+  stays: boolean[]; // it is in the frame even if nothing reads it
 
   // while the graph is made
   now: u64; // the block that gets the next instruction
@@ -344,6 +345,7 @@ export function blankGraph(): Graph {
     pieces: 1,
     words: [0],
     slots: [0],
+    stays: [false],
     now: 0,
     loop: 0,
     held: null,
@@ -399,6 +401,7 @@ export function clearGraph(ref g: Graph): void {
   g.pieces = 1;
   g.words = [0];
   g.slots = [0];
+  g.stays = [false];
   g.now = 0;
   g.loop = 0;
   g.held = null;

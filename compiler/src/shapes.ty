@@ -377,6 +377,7 @@ export interface Symbol {
   assigned: boolean; // after its declaration, known once the optimizer has measured the function
   variable: u64; // in the graph that the optimizer is making
   part: u64; // the same: the part of memory where the address in it goes, M_...
+  shelter: u64; // the same: the piece of the frame that keeps the object in it, or 0
 }
 
 export function blankSymbol(): Symbol {
@@ -419,6 +420,7 @@ export function blankSymbol(): Symbol {
     assigned: false,
     variable: 0,
     part: 0,
+    shelter: 0,
   };
 }
 

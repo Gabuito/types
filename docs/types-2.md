@@ -433,8 +433,8 @@ A generic function cannot be used as a value: `T0317`. Write `(x) => first(x)`.
 - `indexOf` and `includes` now accept any element that meets `Equal`.
 - `sort()`, `shift` and `splice` change the array and follow the rules of `push`. Both forms of `sort` are stable.
 - The method throws what `f` throws and has its effects. `try` goes before the method: `try paths.map(readText)`.
-- If `f` changes the array being traversed, the rules of `for...of` apply: the index is compared with the current size before each call.
-- `sort(f)` sorts a copy and, at the end, replaces all the content of the array by it. If `f` throws, the array does not change. If `f` contradicts itself, the result has the same elements in some order, without a defect.
+- If `f` changes the array being traversed, the rules of `for...of` apply: the index is compared with the current size before each call. From 0.6.0 on, visiting an element that `f` added [stops with a defect](types-4.md#visiting-an-array-that-changes).
+- `sort(f)` sorts a copy and, at the end, replaces all the content of the array by it. If `f` throws, the array does not change. If `f` contradicts itself, the result has the same elements in some order, without a defect. From 0.6.0 on, an array that `f` made longer [stops with a defect](types-4.md#visiting-an-array-that-changes), because what was added would be lost.
 - In `reduce`, `total` is a read-only parameter, so it does not serve to accumulate in a `Map` or array. To group, use a `for`:
 
 ```ts

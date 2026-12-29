@@ -378,7 +378,7 @@ There is no coercion: both sides must be of the same type, with the exceptions o
 - `readInput`, `readInputPart`, `readLine` and `readAll` share the same position in the input.
 - To read lines from a person or from another program, use `readLine`: it returns each line as soon as it arrives, whole, with no size limit other than memory. The others wait for the end of the input or for the array to be full.
 - A program can declare a function, `const` or variable with one of these names, and its own prevails. `<` after the predefined `parse` always opens the type. The predefined names of Types-0 stay reserved. From 0.3.1 on, [the name of the program prevails](types-3.md#predefined-names).
-- `Math` is not a value: it can only appear before one of the names above. `Math.PI` and the others are `T0311`.
+- `Math` is not a value: it can only appear before one of the names above. `Math.PI` and the others are `T0311`. [Version 0.6.0](types-4.md#math) adds `exp`, `log`, `pow`, `sin`, `cos` and `PI`.
 
 ## 12. Command, codes and messages
 

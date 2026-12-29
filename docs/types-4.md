@@ -5,7 +5,7 @@ Types-4 adds to [Types-3](types-3.md) data stored by value (`struct`), an indepe
 - A summary in Portuguese is in [resumo-types-4.md](resumo-types-4.md).
 - **What is in the compiler:** [version 0.4.0](#14-version-040), [`struct`](#2-struct), [`ref` to a scalar or a `struct`](#3-ref-to-a-scalar-or-a-struct) and [reading beside it](#two-places-in-the-same-call), `fill`, `set`, [`f32`](#4-f32), [the exchange](#5-exchanging-two-places), [`copy`](#6-copy), [`readonly` objects](#7-readonly-objects) and [the `catch` that undoes](#8-undoing-and-letting-the-error-go-on). The rest is not there yet, and is refused. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the five documents is refused, never accepted with another meaning.
-- A valid Types-3 program is a valid Types-4 program with the same result, except for what [version 0.4.0](#14-version-040) changes and [section 16](#16-compatibility) lists. Every program that is no longer accepted is refused with a message, and never changes its meaning silently.
+- A valid Types-3 program is a valid Types-4 program with the same result, except for what [version 0.4.0](#14-version-040) and [version 0.6.0](#19-version-060) change and [section 16](#16-compatibility) lists. Every program that is no longer accepted is refused with a message, or stops with a defect of its own, and never changes its meaning silently.
 
 ## 1. Example
 
@@ -420,7 +420,7 @@ src/world.ty:31:1 frees: line
 
 ## 14. Version 0.4.0
 
-This section is complete by itself, and is the first part of the stage. Version 0.4.0 has what is here and nothing else of this document, and can be published when its [criteria](#040-is-ready-when) are met. Every change of the stage that refuses an accepted program is in it, listed in `breaking`, and `compatibleSince` becomes `0.4.0`.
+This section is complete by itself, and is the first part of the stage. Version 0.4.0 has what is here and nothing else of this document, and can be published when its [criteria](#040-is-ready-when) are met. Every change of the stage that refuses an accepted program is in it, listed in `breaking`, and `compatibleSince` becomes `0.4.0`. The exceptions, decided later, are in [version 0.6.0](#19-version-060).
 
 ### What leaves or is refused
 
@@ -558,6 +558,10 @@ function readNote(folder: string, name: string, limit: usize): string throws Fil
 | `T0321` | `dependent_places` | An exchange in which finding a place reads what the other can change |
 | `T0322` | `not_copyable` | `copy` of something that cannot, or need not, be copied |
 
+| Defect | Name | When |
+| --- | --- | --- |
+| `D0010` | `array_grew` | A method that visits an array reaches the length it had at the start, or `sort(f)` ends, and the array is longer. From [version 0.6.0](#visiting-an-array-that-changes) on |
+
 The new case of `T0203`, assigning to a `ref` parameter, is of [version 0.4.0](#assigning-to-a-ref-parameter).
 
 The positions are: in `T0321`, the place, on the left, that depends on the other; in `T0322`, the `copy`; in the `T0203` of a copy of a `struct`, the variable; in the `T0302` of a `ref` that only answers, the name of the parameter; in `T0415`, the second of the two places.
@@ -609,7 +613,7 @@ The positions are: in `T0321`, the place, on the left, that depends on the other
 
 ## 16. Compatibility
 
-Everything that leaves or is refused is in [version 0.4.0](#14-version-040). The versions after it only accept more. One answer changes in them, in the part of the order that brings it: in the error output, a defect has the same first line, and then those of who called, and in a `D0001`, before them, that of the index.
+Everything that leaves or is refused is in [version 0.4.0](#14-version-040) and in [version 0.6.0](#19-version-060). The other versions only accept more. One answer changes in them, in the part of the order that brings it: in the error output, a defect has the same first line, and then those of who called, and in a `D0001`, before them, that of the index.
 
 The tests that expected `T0415` in `fill(ref line, line.length)`, and `T0504` or `T0102` in a `catch` that only undoes, become accepted, with the result checked. None is deleted. The tests that compare the whole error output of a defect receive the new lines. A message that lists what can be written in a place also names the new forms, such as `struct` at the start of a declaration, with the same code and position. The tests that compare that list receive the new word. When `f32` becomes a type, using it as another name is still `T0102`, with the messages and positions that `f64` has. The tests that expected `T0302` in a `ref` to a number and in an `own` array of a `struct` become accepted. `readonly` before a scalar or a function is still refused, now with `T0302` at the `readonly`, and not `T0102` after it. The tests that expected that receive the new code and position.
 
@@ -641,7 +645,7 @@ These goals were set before the implementation, and from then on can only become
 13. **Executables:** `gdb` on Linux shows the names of the functions of a stopped program and who called them. On Windows, `RtlVirtualUnwind` walks the stack from inside any function to `main`. On Windows, the file has the marks of a random address with 64 bits and the relocations, and ten copies of it with different names, on a real or virtual Windows, all work and use at least two addresses.
 14. **Replacing functions:** in a project of 100,000 lines, saving a file with one changed function puts it to use in at most 100 ms, with the wait included, in the median of 100 changes, on Linux. In 1,000 random changes of several functions, during calls, each function writes the version of its text: each call has only one version from start to end, and every call of a declared function that starts after the first one with the new version has the new one, whichever the function. A function literal created before keeps the old one. It also works with the program waiting for input and in a loop without calls. On both systems, the test looks at every view of the memory with the code, and tries to write through each one and through the file.
 15. **`readText`:** reading a file of 100 MB uses at most 1.1 times its size of memory, on Linux.
-16. **Version 0.4.0** has its own [criteria](#040-is-ready-when).
+16. **Version 0.4.0** has its own [criteria](#040-is-ready-when), and so does [version 0.6.0](#060-is-ready-when).
 17. **Tokens,** counted with `o200k_base`:
     - `types guide` covers this stage and still has at most 8,000 tokens.
     - Five small programs, each with its version in TypeScript, are written in a commit before the implementation: moving an array of points, a sort by exchange, a state that can be undone, a transaction, and reading a file inside a folder. The five in Types have, together, at most 1.1 times the tokens of those in TypeScript. If one of them has more than 1.3 times, the reason is published.
@@ -663,5 +667,134 @@ Each part is a pull request that passes the whole validation alone:
 6. `readonly` objects.
 7. `raw` with pointers in `std`, `--costs`, `audit`, ASLR, name and version, and `readText`.
 8. Replacing functions.
+9. [Version 0.6.0](#19-version-060): `Math` and visiting an array that changes. It comes after the optimizer.
 
 If the stage becomes too long, `copy` is the first to go to Types-5, without changing its design.
+
+## 19. Version 0.6.0
+
+This section says what version 0.6.0 adds to `Math`, and what it stops accepting. Nothing here is in the compiler yet. `compatibleSince` becomes `0.6.0`, and each line of [what it stops accepting](#what-060-stops-accepting) is in `breaking`.
+
+### `Math`
+
+| Form | Result |
+| --- | --- |
+| `Math.exp(x)` | *e* raised to `x` |
+| `Math.log(x)` | The natural logarithm of `x` |
+| `Math.pow(x, y)` | `x` raised to `y` |
+| `Math.sin(x)`, `Math.cos(x)` | The sine and the cosine of `x`, in radians |
+| `Math.PI` | The `f64` nearest to π, `3.141592653589793` |
+
+```ts
+function softmax(ref scores: f32[]): void {
+  let total: f32 = 0;
+  for (let i: usize = 0; i < scores.length; i++) {
+    scores[i] = Math.exp(scores[i]);
+    total += scores[i];
+  }
+  for (let i: usize = 0; i < scores.length; i++) {
+    scores[i] /= total;
+  }
+}
+```
+
+- The functions take `f64` or `f32`, and the result has the type of the argument. The two arguments of `pow` have the same type. An integer is `T0302`. A literal takes its type as in `Math.sqrt` and, in `pow`, as in `Math.min`. They have no effect, throw nothing, and no argument causes a defect.
+- `Math.PI` is always `f64`. `f32(Math.PI)` is the `f32` nearest to π. Assigning to it is `T0203`.
+- **The result is correctly rounded:** it is the number of the type nearest to the exact result, ties to even, rounded once. A result beyond the largest number becomes an infinity, and a very small one is rounded among the subnormals, or to zero, as in the operations of IEEE 754. In `f32`, rounding the correct `f64` a second time can give another number, and is not enough.
+- So there is only one right answer. It is the same on Linux and on Windows, with any processor, with and without the optimizer, computed by the compiler or by the program, and in every later version.
+- JavaScript does not fix the precision of these functions, so the last digits can be different from those of Node. The special values are those of JavaScript. When two lines serve, the first one wins:
+
+| Call | Result |
+| --- | --- |
+| `pow(x, 0)` and `pow(x, -0)`, with any `x`, also `NaN` | `1` |
+| Any function with `NaN` | `NaN`. In `pow(1, NaN)`, IEEE 754 gives `1` |
+| `exp(0)`, `exp(Infinity)`, `exp(-Infinity)` | `1`, `Infinity`, `0` |
+| `log(1)`, `log(0)` and `log(-0)`, `log(Infinity)` | `0`, `-Infinity`, `Infinity` |
+| `log(x)`, with `x < 0` | `NaN` |
+| `sin(0)`, `sin(-0)` | `0`, `-0` |
+| `cos(0)` and `cos(-0)` | `1` |
+| `sin` and `cos` of an infinity | `NaN` |
+| `pow(x, Infinity)` and `pow(x, -Infinity)`, with `x` equal to `1` or `-1` | `NaN`. IEEE 754 gives `1` |
+| `pow(x, Infinity)`, with `x` strictly between `-1` and `1`; beyond them | `0`; `Infinity` |
+| `pow(x, -Infinity)`, with `x` strictly between `-1` and `1`; beyond them | `Infinity`; `0` |
+| `pow(x, y)`, with a finite `x < 0` and a finite `y` that is not an integer | `NaN` |
+| `pow(x, y)`, with `x` equal to `0`, `-0` or an infinity | `0` or `Infinity`, by the sign of `y`. Negative only if `x` is negative, also `-0`, and `y` is an odd integer |
+
+- A `NaN` that comes out of one of these functions always has the same bits: `0xfff8000000000000` in `f64` and `0xffc00000` in `f32`, those of `0.0 / 0.0`.
+- **Where the code comes from:** it is our own, written in Types from the published algorithms, as the reading of `f64` is, so that [no compiled program requires a notice](../THIRD-PARTY.md#nos-programas-que-você-compila). The tables of numbers are made by a script of the repository, and the validation compares them with what it makes. Code of another project, such as CORE-MATH, is not adapted: its license, MIT, asks for a notice.
+- **How the rounding is decided:** each function computes the result with a bound of its error, written and proved beside the code, and returns only when every number inside of the bound rounds to the same one. If they do not, the next step computes again with more precision. It never returns a guess.
+- **Ties come first.** More precision never decides an exact result that falls halfway between two numbers, so it is found before the steps. In `exp`, `log`, `sin` and `cos` there is none. `pow` has many, also among the subnormals: `pow(2, -1075)` is halfway between zero and the smallest `f64`, and gives `0`. A result that is itself a number of the type, such as that of `pow(3, 2)`, can be found before too, but only to save time.
+- **The last step** either has a proof that it always decides, or doubles its precision until it does. Up to 4,096 bits, its numbers are on the stack. Beyond that they need memory, and if there is none the program ends with 105, as in any other lack of memory. No argument that gets there is known.
+- The code does not use a multiplication fused with an addition, or any instruction that only some processors have, unless the bits are the same without it.
+
+**Similar forms**
+
+| New | What does something similar | Decision |
+| --- | --- | --- |
+| `Math.pow(x, y)` | `x ** y`; `x * x` | `**` stays out, and is `T0102`. `x * x` stays: it is multiplication, also on integers |
+| `Math.exp(x)` | `Math.pow(Math.E, x)` | `Math.E` stays out: it is rounded, so raising it to `x` is less exact than `exp`. `Math.exp(1.0)` gives the same number |
+| `Math.log(x)` | `Math.log2`, `Math.log10` | They stay out until a program needs them. `Math.log(x) / Math.log(10)` rounds three times: with `1000`, it gives `2.9999999999999996` |
+| `Math.pow(x, 0.5)` | `Math.sqrt(x)` | Both stay, because `pow` takes any `y`. For a square root, `sqrt` is the way, and the guide says so. They differ only in `-0` and `-Infinity` |
+| `Math.PI` | `3.141592653589793` | Both stay: a literal cannot be refused. The guide only shows `Math.PI` |
+| `Math.sin(x)`, `Math.cos(x)` | `tan`, `atan2`, `tanh` and the others | They stay out until a program needs them |
+
+A name that `Math` does not have is still `T0311`, and the message now lists what it has: `` `Math` has no function `tan`: it has `abs`, `ceil`, `cos`, `exp`, `floor`, `log`, `max`, `min`, `pow`, `sin`, `sqrt` and `trunc` ``. For a field, such as `Math.E`, it says that it only has `PI`.
+
+### Visiting an array that changes
+
+This is about `map`, `filter`, `find`, `findIndex`, `some`, `every` and `reduce`, when `f` changes the size of the array being visited. Until 0.5, the elements that `f` adds are also visited. In JavaScript they are not, so a `filter` can return 1,000 elements here and 3 there, without a warning.
+
+- **In 0.6.0, the visit does not go past the length that the array had at the start.** If it gets there and the array is longer, it stops the program with the defect `D0010`:
+
+```ts
+const more = list.filter((n) => {
+  if (n < 3) { list.push(n + 10); }   // `list` grows during the visit
+  return n > 1;
+});                                   // D0010, at `filter`
+```
+
+- The first line in the error output has the reason at the end, after the position, which is that of the name of the method:
+
+```
+defect D0010 array_grew at main.ty:1:19: `filter` visits only the elements that were there when it started: add the others after it, or use `for...of`
+```
+
+- `types test` shows the reason after the name, as in `D0009`: `` D0010 array_grew: `filter` visits only ... ``.
+- **The start is when the method starts,** after its arguments are evaluated. In `list.filter(make(list))`, what `make` adds is already there, and is visited.
+- **This is exactly where the two rules part.** A program that does not reach the defect has the result it had in 0.5, and the one of JavaScript, except for what is said below about an array that shrinks. So these are not a defect: `f` adds elements and `some` or `find` stops before the end; or `f` adds elements, and the array is no longer than at the start when the visit gets there.
+- **If the array shrinks, the visit ends at the first index that no longer exists.** The index goes up by one before each call and is compared with the current size, as before. No element is visited twice because of its index, but taking one from the front, as in `shift`, makes the next one be skipped, as in JavaScript. An element changed before its turn is visited with the new value.
+- When it ends early, `map` and `filter` return what they have so far, `reduce` returns the total so far, `some` returns `false`, `every` returns `true`, and `find` and `findIndex` return `null`. Two answers differ from JavaScript, because an array of Types has no holes: there, `map` returns an array of the first length, with holes at the end, and `find` and `findIndex` still call `f`, with `undefined`.
+- **`sort(f)` stops with `D0010` if the array is longer at the end than at the start.** It sorts a copy, and until 0.5 it then replaced the whole content, so what `f` had added was lost without a warning. JavaScript keeps it after the sorted elements. The check is after the last call of `f`, before anything is written, and the reason is `` `sort` would lose the elements added while it sorted: add them after it ``. If the array is not longer, the result is that of JavaScript, also when `f` removed or changed elements: the sorted elements of the start. If `f` throws, there is no defect, as in [Types-2](types-2.md#9-arrays).
+- `for...of`, also with `entries()`, does not change: it visits what is added, here and in JavaScript. It is the way to go through an array that grows, such as a list of pending work.
+- **A later version 0.x takes the defect away,** and the visit then ends at the length of the start, and `sort` keeps what was added after the sorted elements, as in JavaScript. Then no result of 0.6.0 changes: what stopped starts to work. That version is listed in this document before a test changes.
+- The compiler does not refuse this case, because the array can have another name inside `f`.
+
+### What 0.6.0 stops accepting
+
+| Accepted by 0.5 | In 0.6.0 |
+| --- | --- |
+| A method of the list above that visits elements added by `f` | Compiles, and stops with `D0010`. Use `for...of`, or add the elements after the visit |
+| `sort(f)`, when `f` adds elements to the array, and it is longer at the end | Compiles, and stops with `D0010`. Add the elements after it |
+| A `ref` to a number or a `struct` that only answers, in a function in which a `default` inside of a loop or of another `switch` has a `break` | `T0302`, by the [rule](#3-ref-to-a-scalar-or-a-struct) that refuses the others. 0.5 accepted it by a [defect of the compiler](https://github.com/Gabuito/types/issues/111). The message is that of the others, and says to return the value instead |
+| A number, a `boolean`, a `struct` or a `string` lent to a `ref` parameter of type `T` or `T \| null`, with `T extends {}` | `T0302`, at the argument, by the [same rule](#3-ref-to-a-scalar-or-a-struct). 0.5 accepted it by a [defect of the compiler](https://github.com/Gabuito/types/issues/124): the function cannot change the variable of who called. Take the `ref` away from the parameter and from the call. An object or an array can still be lent |
+
+A search of the text found two programs of the tests that visit elements that `f` adds, both in `compiler/test/programs-2.txt`: the `filter` of `ns` and the test of the element added during the method. The first starts to use `for...of`, with the same output. The second is divided: the part that adds expects `D0010`, and the part that takes away stays. The random programs with managed arrays use the new rule as reference. The two tests of `compiler/test/rejected-1.txt` that expect `T0311` in `Math.PI` and in `Math.sin` become accepted, with the result checked, and `Math.E` and `Math.tan` take their places, with the new message. If the implementation finds another test, it is brought here before the test changes.
+
+### 0.6.0 is ready when
+
+1. **`f32`:** `exp`, `log`, `sin` and `cos` give the right bits for **all** the 2^32 values. `pow` gives them for the hard pairs of item 3 and for 100 million random **useful** ones: those with a finite result that is neither zero nor one. In at least 10 million of them, `x` is negative and `y` is an integer. To get them, `x` is drawn by its bits, and then `y` in the interval that keeps the result finite and not zero. One million more pairs are drawn only by their bits.
+2. **`f64`:** `exp`, `log`, `sin` and `cos` give the right bits for 10 million random arguments each, drawn by their bits, and for as many drawn where the result is useful: `exp` from -746 to 710, `log` from 0.5 to 2, and `sin` and `cos` from -1,000 to 1,000. `pow` gives them for 10 million useful pairs, drawn as in item 1, at least one million of them with a negative `x`, and for one million drawn only by their bits.
+3. **Hard cases:** the published ones, in which the exact result is nearest to the middle of two numbers, with their source; arguments of `sin` and `cos` near the multiples of π/2, also very large ones; the limits of overflow, of the subnormals and of zero; and, in `pow`, every kind of exact result and of tie, also among the subnormals. If a list comes from another project, its origin and license enter [THIRD-PARTY.md](../THIRD-PARTY.md) first. It stays in the tests, and never in a compiled program.
+4. **The reference** is a calculation with more precision, by a program that shares no code or table with ours, such as MPFR. It is used only in the tests, and is not distributed. For most of the values, a faster one can be used when its own bound of error decides the result; the others go to the slow one.
+5. **The same bits:** a fixed list of one million arguments of each function has the same digest on Linux and on Windows, with and without the optimizer, and when the compiler computes the constants.
+6. **The bound of each step is true.** On all the arguments of item 3 and on one million random ones of each function, useful as in items 1 and 2:
+   - The real error of each step, measured against the reference, is never larger than the bound that is written. The largest ratio between the two is published.
+   - Each step after the first is also run as if it were the first, going on to the next when it does not decide, and gives the right bits. The test counts how many times each step decided.
+   - With a step made to answer without looking at its bound, the test finds a wrong result.
+   - The proof of each bound, and the proof that the last step decides or goes on, are reviewed by someone who did not write them, before the code enters `main`.
+7. **Each line of the table of special values,** in `f64` and `f32`, has a test, with the bits.
+8. **What it costs:** the time of each function, in `f64` and `f32`, is measured against the C library of the system and published. There is no goal. A program that uses none of the functions has none of their code or tables.
+9. **Visiting:** in one million random programs, in which `f` adds, removes and changes elements, each of the seven methods gives the result of the rule above, and the visited elements and indexes are those of JavaScript, without the calls of `find` and `findIndex` with an index that no longer exists. In one million more, `sort(f)` gives the result of JavaScript or, if and only if the array is longer at the end, `D0010`. Of each million, at least 50,000 end in `D0010`. In every one of the visits that do, 0.5 visits an element that JavaScript does not. No other program changes its result.
+10. **Compatibility:** all previous tests pass, with the changes listed above and no other, and the compiler compiles itself with identical bytes.
+
+Items 1 and 2 take hours, so they run once for each change of the code or tables of a function, and what they gave is written down with the commit. Each validation runs items 3, 5 and 7, and at least 100,000 random arguments of each function and type: nine of every ten useful, as in items 1 and 2, and the others drawn only by their bits.

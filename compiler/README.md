@@ -69,7 +69,7 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `image.ty` | Formatos ELF e PE |
 | `symbols.ty` | O que os depuradores e o Windows leem: nomes, quadros, endereços que mudam, nome e versão |
 | `format.ty` | `types format` e `types pack`: o único estilo |
-| `guide.ty` | `types guide`: `guide.md` e o que cada módulo de `std` exporta, tirado do próprio texto dele |
+| `guide.ty` | `types guide`: `guide.md`, inteiro, por seção ou por palavras, e o que cada módulo de `std` exporta, tirado do próprio texto dele |
 | `load.ty` | Os arquivos do programa, a partir do principal |
 | `main.ty` | Comando, arquivos e mensagens de erro |
 | `project.ty` | `types.json` |

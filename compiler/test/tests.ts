@@ -319,6 +319,7 @@ if (!windows && process.getuid!() === 0) {
 }
 {
   const { exit, stdout, stderr } = types(["test", "dois.ty", "nada.ty"]);
+  expect("o que passa só conta no total", stdout.replace(/seed \d+/, "seed N"), "2 passed, 0 failed, seed N\n");
   expect("avisa do arquivo sem testes", [exit, stdout.endsWith("2 passed, 0 failed, seed 1\n") || /2 passed, 0 failed, seed \d+\n$/.test(stdout), stderr], [0, true, "types: there are no tests in nada.ty\n"]);
 }
 

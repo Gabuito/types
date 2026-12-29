@@ -74,16 +74,16 @@ The next step is [Getting started with Types](docs/getting-started.md), from the
 | `types check program.ty` | Shows all errors at once. With `--fix`, applies the safe corrections |
 | `types run program.ty` | Compiles and runs |
 | `types build program.ty -o program` | Makes the executable. With `--target windows-x64` or `linux-x64`, also the one for the other system |
-| `types test` | Runs the tests written next to the code |
+| `types test` | Runs the tests written next to the code, and shows what failed |
 | `types format` | Puts the code in the only style |
 | `types signatures program.ty` | Shows the errors and effects of each function |
-| `types guide` | Prints the manual of the language. `types guide std/fs` shows one module of the library |
+| `types guide` | Prints the manual of the language. `types guide Numbers` shows one section, and `types guide std/fs`, one module of the library |
 
 Without a file, `check`, `run`, `build`, `test` and the others use the project of the current folder, described in `types.json`.
 
 ## For an AI agent
 
-`types guide` is the [manual](https://github.com/Gabuito/types/blob/v0.6.0/compiler/guide.md) that an agent reads before it writes a program: short, with every example tested. It comes inside the compiler, so it always matches the version that is installed. With `--json`, the answers of `check`, `build`, `test` and `signatures` come in a form for machines, and an error carries its correction when there is only one.
+`types guide` is the [manual](https://github.com/Gabuito/types/blob/v0.6.0/compiler/guide.md) that an agent reads before it writes a program: short, with every example tested. It comes inside the compiler, so it always matches the version that is installed. `types help` lists its sections, and `types guide` with the title of one, an error code or other words shows only that part, which takes fewer tokens than reading it whole. With `--json`, the answers of `check`, `build`, `test` and `signatures` come in a form for machines, and an error carries its correction when there is only one.
 
 ## What exists and what is missing
 

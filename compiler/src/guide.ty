@@ -3,16 +3,28 @@ import { usage, wordsAfter } from "./main.ty";
 
 // ---------------------------------------------------------------- guide
 
-// types guide prints the manual of this version, and types guide std/fs what one module exports,
-// as its source says it.
+const LONGEST_ANSWER: usize = 4096;
+
+// types guide prints the manual of this version, types guide std/fs what one module exports, as its
+// source says it, and types guide with other words one section of the manual, or what has them.
 export function guide(a: ref readonly u8[]): u64 uses io.out, io.err {
   const words = wordsAfter(a);
-  if (words.length > 1 || (words.length === 1 && words[0].startsWith("-"))) {
+  if (words.some((word) => word.startsWith("-"))) {
     usage();
     return 2;
   }
   if (words.length === 0) {
     print(`# Types ${COMPILER_NAME}\n\n${GUIDE.trim()}`);
+    return 0;
+  }
+  if (words.length > 1 || !words[0].startsWith("std/")) {
+    const about = words.join(" ");
+    const found = passagesAbout(about);
+    if (found === "") {
+      writeError(`types: the guide has nothing about ${about}. ${sectionsLine()}\n`);
+      return 2;
+    }
+    print(found);
     return 0;
   }
   const open = standardNames().filter((name) => !name.startsWith("std/internal/"));
@@ -23,6 +35,100 @@ export function guide(a: ref readonly u8[]): u64 uses io.out, io.err {
   }
   print(guideOf(words[0], standardTexts()[which].split("\n")));
   return 0;
+}
+
+interface Section {
+  readonly title: string;
+  readonly text: string; // without the title
+}
+
+function sections(): Section[] {
+  const all: Section[] = [];
+  let title: string = "";
+  let lines: string[] = [];
+  let isCode: boolean = false;
+  for (const line of [...GUIDE.trim().split("\n"), "## "]) {
+    if (line.startsWith("```")) {
+      isCode = !isCode;
+    }
+    if (isCode || !line.startsWith("## ")) {
+      lines.push(line);
+      continue;
+    }
+    if (title !== "") {
+      all.push({ title, text: lines.join("\n").trim() });
+    }
+    title = line.slice(3);
+    lines = [];
+  }
+  return all;
+}
+
+export function sectionsLine(): string {
+  return `The sections are: ${sections().map((section) => section.title).join("; ")}`;
+}
+
+// Each paragraph, item of a list, row of a table and example of a section.
+function passagesOf(text: string): string[] {
+  const passages: string[] = [];
+  let open: string[] = [];
+  let isCode: boolean = false;
+  for (const line of [...text.split("\n"), ""]) {
+    const isFence = line.startsWith("```");
+    if (!isCode && open.length > 0 && (line === "" || isFence || line.startsWith("- ") || line.startsWith("| "))) {
+      passages.push(open.join("\n"));
+      open = [];
+    }
+    if (isFence) {
+      isCode = !isCode;
+    }
+    if (line !== "" || isCode) {
+      open.push(line);
+    }
+  }
+  return passages;
+}
+
+// The section with this title or, if there is none, the passages that have all the words, each one
+// under the title of its section. Capitals do not matter. "" if there is nothing.
+function passagesAbout(about: string): string {
+  const all = sections();
+  const wanted = about.trim().toLowerCase();
+  for (const section of all) {
+    if (section.title.toLowerCase() === wanted) {
+      return `## ${section.title}\n\n${section.text}`;
+    }
+  }
+  const words = wanted.split(" ").filter((word) => word !== "");
+  if (words.length === 0) {
+    return "";
+  }
+  const found: string[] = [];
+  let size: usize = 0;
+  let left: usize = 0;
+  for (const section of all) {
+    let isFirst: boolean = true;
+    for (const passage of passagesOf(section.text)) {
+      const text = passage.toLowerCase();
+      if (!words.every((word) => text.includes(word))) {
+        continue;
+      }
+      if (found.length > 0 && size + passage.length > LONGEST_ANSWER) {
+        left++;
+        continue;
+      }
+      if (isFirst) {
+        found.push(`## ${section.title}`);
+        isFirst = false;
+      }
+      found.push(passage);
+      size += passage.length;
+    }
+  }
+  if (left > 0) {
+    found.push(`(${left} more: use other words, or the title of a section)`);
+  }
+  return found.join("\n");
 }
 
 // The first comment of the module, and each declaration that it exports with what is written above

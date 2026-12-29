@@ -322,6 +322,7 @@ types test [file.ty ...] [--only TEXT] [--seed N] [--jobs N] [--timeout MS] [--j
 - **Effects:** what the test reaches must be declared after the parenthesis, as in `test("reads", () => { ... }) uses fs.read;`. If not, `T0601`, with a `fix`. `io.out` and `io.err` are not needed, because the output is captured and only appears if the test fails.
 - **Isolation:** each test runs in another process, without input, in the folder of `types.json` or in the current one. A failure does not prevent the others. They run one at a time, or up to N at the same time with `--jobs`. For files of its own, `testDirectory()` gives each test an empty folder, deleted at the end.
 - **Order:** random, with the seed printed. `--seed` repeats it. The report always comes in the order of the files.
+- **Report:** only the tests that failed, each one with its reason, position, calls and output, and then a line with the total and the seed, as in `7 passed, 0 failed, seed 81273`. Until 0.6.0 there was also a line for each test that passed. Now only `--json` tells of them.
 - **Time:** each test has 60 seconds, or that of `--timeout`. Going over it is a failure.
 - **Exit code:** 0 if all pass, 1 if some fails, if there is a compile error or if no test was found, 2 on an error of use and 3 as in `check`.
 
@@ -952,6 +953,9 @@ If not, it is undone, and the others go on. The files are only written after the
 ## 13. `guide`, `format` and `pack`
 
 - **`types guide`** prints the manual of the version, with at most 8 thousand tokens in `o200k_base`. `types guide std/fs` prints the signatures of that module, with a line about each one. Both are generated from the files of the repository, and every example in them is compiled and run in the validation.
+  - `types guide Numbers` prints only the section with this title. The start of the manual and `types help` list the titles.
+  - Other words, as in `types guide T0302` or `types guide sort compare`, print the paragraphs, items, rows and examples that have all of them, under the titles of their sections. After about 4 KiB, it only says how many are left.
+  - Capitals do not matter, and quotes are not needed. If nothing is found, the error output lists the titles, and the code is 2. Until 0.6.0, only the name of a module was accepted.
 - **`types format [file.ty ...] [--check]`** rewrites in the only style, without options: two spaces per level, `LF`, up to 100 columns, one element per line when the list does not fit, with a comma at the end, and at most one empty line in a row. Only spaces, line breaks and the final comma change. `--check` does not write, and exits with 1 if something would change. A file with a syntax error is not touched.
 - **`types pack`** writes to the standard output the form without formatting. Comments and empty lines are kept. For every valid file, `format` of the result of `pack` is equal to `format` of the original, and the three forms generate equal binaries, except for the positions of the defects.
 

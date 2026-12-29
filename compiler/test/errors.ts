@@ -61,7 +61,7 @@ const written = [
   ...refusals.flatMap((name) => cases(name, /^ok /)),
 ];
 // Os programas certos que a versão publicada recusa, porque só agora são aceitos. Outro que apareça é uma falha.
-const refused: string[] = ["as funções de Math, com o tipo de quem chama"];
+const refused: string[] = [];
 const missing = new Set<string>();
 const sources = written.filter((text) => {
   writeFileSync(join(folder, "source.ty"), text, "latin1");

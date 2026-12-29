@@ -96,7 +96,7 @@ function f(k: u8): void {
 function f(k: u8): void { switch (k) { case 0: print(§later); break; case 1: const later: u8 = 1; break; default: break; } }
 --- `later` is not declared
 === T0201 declarada depois, mas em outro bloco
-function f(): u8 { const x: u8 = §inner; { const inner: u8 = 1; } for (let inner: u8 = 0; inner < 1; inner++) { } return x; }
+function f(): u8 { const x: u8 = §inner; { const inner: u8 = 1; } for (let inner: u8 = 0; x < 1; g()) { } return x; }
 function g(): u8 { const inner: u8 = 1; return inner; }
 --- `inner` is not declared
 === T0201 uso na própria declaração

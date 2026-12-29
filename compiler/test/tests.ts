@@ -366,11 +366,11 @@ if (!windows) {
         return false; // acabou de terminar
       }
     });
-    const until = async (done: () => boolean) => {
-      for (let i = 0; i < 100 && !done(); i++) await sleep(50);
+    const until = async (done: () => boolean, seconds = 5) => {
+      for (let i = 0; i < seconds * 20 && !done(); i++) await sleep(50);
       return done();
     };
-    expect(`${signal}: os testes começaram`, await until(() => alive().length >= 4), true);
+    expect(`${signal}: os testes começaram`, await until(() => alive().length >= 4, 60), true); // compilar demora com a máquina cheia
     child.kill(signal);
     expect(`${signal}: nenhum continua`, await until(() => alive().length === 0) || alive(), true);
   }

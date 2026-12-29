@@ -88,6 +88,8 @@ Each thread merges its own PR when the validation of the last commit is not reje
 
 The performance regressions appear in the result and in the report, and do not reject. The limits are 3% in instructions, 10% in the size of the binary and 25% in the time relative to C `-O0`, which has more noise. An increase of time above the limit, but inside the dispersion of the measures, appears as "inconclusive by noise": the program is measured again once and, if the increase repeats, it becomes a regression. Times are only compared with those of the same processor and system, even if the last measure is of another one. If there is none, the report says "time not compared: processor without a previous measure", and never that there was no regression. Size and instructions are compared with any of them. Everything is also compared with the last released version, so that a slow worsening appears; the times, only if it was measured on the same processor.
 
+`compile-100k` is the compiler itself: it builds a generated program of 100 modules and almost 100 thousand lines. Its time, memory and instructions are those of the compiler, and it has no reference in C, so only the instructions and the size are compared.
+
 **Wine is not Windows.** It runs the same PE binary, but with another implementation of `kernel32.dll`. That is why the results appear as "Windows (Wine)".
 
 ## Versions

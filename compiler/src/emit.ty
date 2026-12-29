@@ -632,6 +632,86 @@ function hasOthers(g: Graph, t: Allotment, empty: readonly boolean[]): boolean {
   return false;
 }
 
+// The processor reads the code in lines of this many bytes, and is slower if a short loop that fits
+// in one is in two.
+const LINE: u64 = 64;
+
+// About how many bytes the loop that starts at this block of the order takes, if it has no other
+// inside and nothing of another one is in the middle. More than a line if it is not so.
+function sizeOfLoop(g: Graph, t: Allotment, e: Emission, start: usize): u64 {
+  const loop: u64 = g.loopOf[t.order[start]];
+  if (loop === 0 || g.head[loop] !== t.order[start]) {
+    return MAX_LABELS;
+  }
+  let size: u64 = 0;
+  let writes: boolean = false;
+  let k: usize = start;
+  while (k < t.order.length && g.loopOf[t.order[k]] === loop && !g.cold[t.order[k]]) {
+    for (let i: u64 = e.empty[t.order[k]] ? 0 : g.first[t.order[k]]; i !== 0; i = g.next[i]) {
+      const op: u64 = g.op[i];
+      if (op === I_CALL || op === I_CODE) {
+        return MAX_LABELS;
+      }
+      writes = writes || op === I_STORE;
+      if (op !== I_PHI && op !== I_FRAME && !t.folded[i]) {
+        size += 7;
+      }
+      if (size > LINE) {
+        return size;
+      }
+    }
+    k++;
+  }
+  return writes ? size : MAX_LABELS;
+}
+
+// Puts a short loop in a single line, with instructions that do nothing before it.
+function alignLoop(
+  ref m: Compiler,
+  c: ref u8[],
+  g: Graph,
+  t: Allotment,
+  e: Emission,
+  k: usize,
+): void {
+  const at: u64 = m.pos % LINE;
+  if (at === 0) {
+    return;
+  }
+  const size: u64 = sizeOfLoop(g, t, e, k);
+  if (size > LINE || at + size <= LINE) {
+    return;
+  }
+  let left: u64 = LINE - at;
+  while (left > 0) {
+    let step: u64 = left < 9 ? left : 9;
+    left -= step;
+    if (step === 1) {
+      emit1(ref m, ref c, 0x90);
+      continue;
+    }
+    if (step === 2 || step === 6 || step === 9) {
+      emit1(ref m, ref c, 0x66);
+      step--;
+    }
+    if (step === 1) {
+      emit1(ref m, ref c, 0x90);
+      continue;
+    }
+    // nop [rax], with 0, 1 or 4 bytes of offset, and with rax too if it takes one byte more
+    emit3(
+      ref m,
+      ref c,
+      0x0f,
+      0x1f,
+      step === 3 ? 0 : step === 4 ? 0x40 : step === 5 ? 0x44 : step === 7 ? 0x80 : 0x84,
+    );
+    for (let i: u64 = 3; i < step; i++) {
+      emit1(ref m, ref c, 0);
+    }
+  }
+}
+
 // The code of the blocks that only errors reach, or of the others.
 export function emitBlocks(
   ref m: Compiler,
@@ -664,6 +744,7 @@ export function emitBlocks(
       ? e.labels[t.order[after]]
       : MAX_LABELS; // none
     try room(ref m, c);
+    alignLoop(ref m, ref c, g, t, e, k);
     bind(ref m, e.labels[block]);
     for (let i: u64 = g.first[block]; i !== 0; i = g.next[i]) {
       try room(ref m, c);

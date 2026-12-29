@@ -23,6 +23,7 @@ const forms: Record<string, (i: number) => string> = {
   "troca": (i) => `function go_${i}(ref a: u32[]): void { [a[0], a[1]] = [a[1], a[0]]; [a[1], a[2]] = [a[2], a[1]]; }`,
   "ref em um número": (i) => `function go_${i}(ref n: u32, k: u32): void { switch (k) { case 1: n += 1; break; default: break; } }`,
   "união": (i) => `function go_${i}(s: Shape): u32 { switch (s.kind) { case "a": return s.v; case "b": return s.w; } }`,
+  "objeto de uma união": (i) => `function go_${i}(v: u32): Shape { return { kind: "a", v }; }`,
   "chamadas": (i) => `function go_${i}(k: u32): u32 { return ${i === 0 ? "k" : `go_${i - 1}(k) + go_${i - 1}(k)`}; }`,
   "erros": (i) => `function at_${i}(k: u32): u32 throws Bad { if (k > 3) { throw new Bad({ code: k }); } return k; }
 function go_${i}(k: u32): u32 { try { return try at_${i}(k); } catch (e) { switch (e.kind) { case "Bad": return e.code; } } }`,

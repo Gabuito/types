@@ -1,11 +1,11 @@
 {
-  "version": "0.5.3",
-  "compatibleSince": "0.5.3",
+  "version": "0.6.0",
+  "compatibleSince": "0.6.0",
   "breaking": [
-    "Uma função genérica com `ref` de número, `boolean`, `struct` ou `[T; N]` não recebe mais um elemento de vetor que cresce nem o que está dentro de um objeto (`T0302`): escreva `let changed = list[0];`, passe `ref changed` e depois `list[0] = changed;`.",
-    "Também não recebe uma variável que uma função guardada usa (`T0419`): use outra variável para uma das duas.",
-    "Nem uma constante, um parâmetro sem `ref` ou a variável de um `for...of` (`T0203`, ou `T0417` se a constante é global): declare com `let`, ou copie com `let changed = x;` e passe `ref changed`."
+    "`map`, `filter`, `find`, `findIndex`, `some`, `every` e `reduce` param com o defeito `D0010` se chegam ao tamanho que o vetor tinha no começo e ele está maior: use `for...of`, ou acrescente os elementos depois da visita.",
+    "`sort(f)` para com o defeito `D0010` se `f` acrescentou elementos e o vetor termina maior: acrescente-os depois.",
+    "Um número, `boolean`, `string` ou função não se empresta mais a um parâmetro `ref` de tipo `T` ou `T | null`, com `T extends {}` (`T0302`). Isto recusa programas que funcionavam, como `apply(ref n, f)`: tire o `ref`, devolva o valor novo e escreva `n = apply(n, (x) => x + 1);`.",
+    "Um `ref` de número ou de `struct` que só responde é recusado também quando um `default` com `break` está dentro de um laço ou de outro `switch` (`T0302`): devolva o valor."
   ],
-  "security": "As versões 0.5.0, 0.5.1 e 0.5.2 aceitavam, em uma chamada genérica, um `ref` que a norma recusa e que podia gravar em memória de outro valor.",
   "name": null
 }

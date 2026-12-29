@@ -170,10 +170,10 @@ const byBits = (single: boolean) => { if (!single) return fromBits(draw()); sing
 // Um arquivo com um caso por linha, em hexadecimal como no C: `0x1.8p+1,-0x1p-3`, ou só `x`. O que vem depois de # não conta.
 export function listed(text: string): Case[] {
   const read = (one: string): number => {
-    const found = /^([+-]?)0x([0-9a-f]+)\.?([0-9a-f]*)(?:p([+-]?\d+))?$/i.exec(one.trim());
+    const found = /^([+-]?)0x([0-9a-f]*)\.?([0-9a-f]*)(?:p([+-]?\d+))?$/i.exec(one.trim());
     if (found === null) {
-      if (!/^[+-]?(\d+(\.\d*)?(e[+-]?\d+)?|inf|nan)$/i.test(one.trim())) throw new Error(`não é um número: ${one}`);
-      return Number(one.replace(/inf/i, "Infinity"));
+      if (!/^[+-]?(\d+(\.\d*)?(e[+-]?\d+)?|inf|s?nan)$/i.test(one.trim())) throw new Error(`não é um número: ${one}`);
+      return Number(one.replace(/inf/i, "Infinity").replace(/s?nan/i, "NaN"));
     }
     let whole = BigInt(`0x${found[2]}${found[3]}`), e = Number(found[4] ?? 0) - 4 * found[3]!.length;
     while (whole !== 0n && (whole & 1n) === 0n) { whole >>= 1n; e++; }

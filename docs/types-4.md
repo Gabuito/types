@@ -3,7 +3,7 @@
 Types-4 adds to [Types-3](types-3.md) data stored by value (`struct`), an independent copy (`copy`), a way to exchange two places, a `catch` that undoes and lets the error go on, defects that show who called, functions replaced in a running program, and an optimizer. This document sets the rules and only says what changes. What it does not mention stays as in Types-3, [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
 
 - A summary in Portuguese is in [resumo-types-4.md](resumo-types-4.md).
-- **What is in the compiler:** [version 0.4.0](#14-version-040), [`struct`](#2-struct), [`ref` to a scalar or a `struct`](#3-ref-to-a-scalar-or-a-struct) and [reading beside it](#two-places-in-the-same-call), `fill`, `set`, [`f32`](#4-f32), [the exchange](#5-exchanging-two-places), [`copy`](#6-copy), [`readonly` objects](#7-readonly-objects) [the `catch` that undoes](#8-undoing-and-letting-the-error-go-on) and [version 0.6.0](#19-version-060). The rest is not there yet, and is refused. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
+- **What is in the compiler:** [version 0.4.0](#14-version-040), [`struct`](#2-struct), [`ref` to a scalar or a `struct`](#3-ref-to-a-scalar-or-a-struct) and [reading beside it](#two-places-in-the-same-call), `fill`, `set`, [`f32`](#4-f32), [the exchange](#5-exchanging-two-places), [`copy`](#6-copy), [`readonly` objects](#7-readonly-objects), [the `catch` that undoes](#8-undoing-and-letting-the-error-go-on), [a defect that shows who called](#9-a-defect-shows-who-called), [the executable](#10-the-executable), [the optimizer](#13-the-optimizer), without the speed that it asks for, and [version 0.6.0](#19-version-060). The rest is not there yet, and is refused. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the five documents is refused, never accepted with another meaning.
 - A valid Types-3 program is a valid Types-4 program with the same result, except for what [version 0.4.0](#14-version-040) and [version 0.6.0](#19-version-060) change and [section 16](#16-compatibility) lists. Every program that is no longer accepted is refused with a message, or stops with a defect of its own, and never changes its meaning silently.
 
@@ -673,7 +673,7 @@ If the stage becomes too long, `copy` is the first to go to Types-5, without cha
 
 ## 19. Version 0.6.0
 
-This section says what version 0.6.0 adds to `Math`, and what it stops accepting. All of it is in the compiler, and comes out in 0.6.0. `compatibleSince` becomes `0.6.0`, and each line of [what it stops accepting](#what-060-stops-accepting) is in `breaking`.
+This section says what version 0.6.0 adds to `Math`, and what it stops accepting. All of it is in the compiler. `compatibleSince` becomes `0.6.0`, and each line of [what it stops accepting](#what-060-stops-accepting) is in `breaking`.
 
 ### `Math`
 

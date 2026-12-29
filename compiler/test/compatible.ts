@@ -39,8 +39,8 @@ const latest = [
   { name: "ref que só responde, com break no default dentro de um laço ou de outro switch", report: / T0302 \w+: every path assigns `(\w+)` before reading it, so it is only an answer: / },
   { name: "ref de um valor a um parâmetro de tipo", report: / T0302 \w+: a `[^`]+` cannot be lent to a type parameter: take the `ref` away / },
 ];
-// `array_grew`, com um dos dois motivos da norma.
-const grewAt = new RegExp(`^defect D0010 array_grew at \\S+:\\d+:\\d+: (${["map", "filter", "find", "findIndex", "some", "every", "reduce", "sort"].map((name) => grew(name).replace(/[.]/g, "\\$&")).join("|")})\\n$`);
+// `array_grew`, com um dos dois motivos da norma. Depois de uma correção, vem sem a linha e a coluna.
+const grewAt = new RegExp(`^defect D0010 array_grew at \\S+?(?::\\d+:\\d+)?: (${["map", "filter", "find", "findIndex", "some", "every", "reduce", "sort"].map((name) => grew(name).replace(/[.]/g, "\\$&")).join("|")})\\n$`);
 
 const { values: options } = parseArgs({
   options: {

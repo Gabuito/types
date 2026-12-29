@@ -291,9 +291,10 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   writeFileSync(file, plan.whole, "latin1"); // --fix mudou o arquivo
   const first = await check(old, file);
   if (first.status === 3 || found.status === 3) totals["não suportados"]++;
-  const { failures: left, used } = compare(first.text, found.text);
+  const { failures: left, used } = compare(first.text, found.text, plan.whole);
+  const isRefused = first.status === 0 && found.status === 1 && used.length > 0; // só pelo que a lista diz
   for (const one of used) differences.set(one, (differences.get(one) ?? 0) + 1);
-  if (left.length > 0 || first.status !== found.status) return fail(title, plan.whole, `de ${first.status} para ${found.status}\n${left.join("\n")}`);
+  if (left.length > 0 || (first.status !== found.status && !isRefused)) return fail(title, plan.whole, `de ${first.status} para ${found.status}\n${left.join("\n")}`);
   if (used.length > 0) totals["com uma diferença da lista"]++;
   else if (first.status === 0) totals.aceitos++;
   else totals.iguais++;

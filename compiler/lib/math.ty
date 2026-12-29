@@ -481,3 +481,244 @@ function #expLast(x: f64, single: boolean): u64 {
     }
   }
 }
+
+// ---------------------------------------------------------------- log
+const #LOG_ERROR: f64 = 1.5246593050577406e-20; // 9 * 2^-69
+const #LOG_ERROR_NEAR: f64 = 2.3592239273284576e-16; // 4.25 * 2^-54, times r^2, near to 1
+
+// x = m * 2^(p-52), where m has 53 bits. It is also z * 2^k, with z from 0.6875 to 1.375, and
+// z * CLOSE[i] = 1 + r, exact.
+struct #Parts {
+  m: u64;
+  p: i64;
+  i: usize;
+  k: f64;
+  r: f64;
+}
+
+// Of a finite number larger than 0.
+function #partsOf(x: f64): #Parts {
+  const isSmall = bitsOf(x) <= #FRACTION;
+  const bits = bitsOf(isSmall ? x * #SUBNORMAL : x);
+  const from = wrap<u64>(bits - 0x3fe6000000000000);
+  const i = usize(from >> 45 & 127);
+  const z: f64 = #fromBits(wrap<u64>(bits - (from & 0xfff0000000000000)));
+  const high: f64 = #fromBits(bitsOf(z) & #UPPER);
+  const c = #CLOSE[i];
+  const less: i64 = isSmall ? 52 : 0;
+  return {
+    m: bits & #FRACTION | #FRACTION + 1,
+    p: i64(bits >> 52) - 1023 - less,
+    i,
+    k: f64(i64((from >> 52) + 1024 & 0xfff) - 1024 - less),
+    r: high * c - 1.0 + (z - high) * c,
+  };
+}
+
+function #log(x: f64): f64 {
+  const bits = bitsOf(x);
+  if (wrap<u64>(bits - 1) >= #INFINITE - 1) { // 0, infinite, NaN or negative
+    return #fromBits(bits << 1 === 0 ? #TOP | #INFINITE : bits === #INFINITE ? bits : #NOT_A_NUMBER);
+  }
+  const x1 = #partsOf(x);
+  const r = x1.r;
+  const s = x1.k * #LN2_A + #CLOSE_LOG[x1.i]; // exact
+  const near = s + r;
+  const r2 = r * r;
+  const c7 = 0.14285714285714285 - r * 0.125 + r2 * 0.1111111111111111;
+  const c3 = 0.3333333333333333 - r * 0.25 + r2 * (0.2 - r * 0.16666666666666666 + r2 * c7);
+  const q = r2 * (r * c3 - 0.5);
+  const low = s - near + r + (q + (x1.k * #LN2_B + #CLOSE_REST[x1.i]));
+  const error = s === 0.0 ? r2 * #LOG_ERROR_NEAR : #LOG_ERROR;
+  const first = near + (low - error);
+  if (first === near + (low + error)) { // also for 1, whose logarithm is the only exact one
+    return first;
+  }
+  const line = #lineOf(x1);
+  const found = #logSecond(x1.m, x1.p, line);
+  return #fromBits(found === #UNSURE ? #logLast(x1.m, x1.p, line, false) : found);
+}
+
+function #logSingle(x: f32): f32 {
+  const wide = f64(x);
+  const found = #log(wide);
+  if (!#isBetween(found)) {
+    return f32(found);
+  }
+  const x1 = #partsOf(wide);
+  return f32(#fromBits(#logLast(x1.m, x1.p, #lineOf(x1), true)));
+}
+
+// A logarithm, near + low, with less than 2^-72 of error. The sign of near is that of the exact one.
+struct #Line {
+  near: f64;
+  low: f64;
+}
+
+function #lineOf(x1: #Parts): #Line {
+  const r = x1.r;
+  const s = x1.k * #LN2_A + #CLOSE_LOG[x1.i]; // exact
+  const high: f64 = #fromBits(bitsOf(r) & #UPPER);
+  const rest = r - high;
+  const a = s + r;
+  const b = 0.5 * high * high; // exact
+  const c = a - b;
+  const lost = s - a + r + (a - c - b);
+  const r2 = r * r;
+  const c7 = 0.14285714285714285 - r * 0.125 + r2 * (0.1111111111111111 - r * 0.1);
+  const c3 = 0.3333333333333333 - r * 0.25 + r2 * (0.2 - r * 0.16666666666666666 + r2 * c7);
+  const tail = lost + (x1.k * #LN2_B + #CLOSE_REST[x1.i]) - 0.5 * rest * (r + high) + r * r2 * c3;
+  const near = c + tail;
+  return { near, low: c - near + tail };
+}
+
+// The module of near + low, which has the sign of near.
+function #fixedSum(line: #Line): #Fixed {
+  let y = #fixedOf(line.near);
+  const rest = #fixedOf(line.low);
+  if (line.near < 0.0 === line.low < 0.0) {
+    #addTo(ref y, rest.high, rest.low);
+  } else {
+    #takeFrom(ref y, rest.high, rest.low);
+  }
+  return y;
+}
+
+// The module of the logarithm of m * 2^(p-52), from the line that is near to it. The exact one is from
+// 0 to 20 units more.
+function #log128(m: u64, p: i64, line: #Line): #Fixed {
+  const down = line.near < 0.0;
+  let y = #fixedSum(line);
+  const power = #power128(y, !down);
+  // d = m * power - 1, in units of 2^-179: the logarithm is y + d
+  const t = power.value;
+  const d0 = wrap<u64>(m * t.low);
+  const d1 = wrap<u64>(#multiplyHigh(m, t.low) + m * t.high);
+  const shift: u64 = p + power.k === 0 ? 51 : 52;
+  const full: u64 = d1 >= #TOP ? #UNSURE << 64 - shift : 0;
+  const high = d1 >> shift | full;
+  const rest = d0 >> shift | d1 << 64 - shift;
+  if (down) {
+    #takeFrom(ref y, high, rest);
+    #takeFrom(ref y, 0, 19);
+  } else {
+    #addTo(ref y, high, rest);
+    #takeFrom(ref y, 0, 1);
+  }
+  if (full !== 0) { // d is negative
+    y.whole = down ? wrap<u64>(y.whole + 1) : wrap<u64>(y.whole - 1);
+  }
+  return y;
+}
+
+function #logSecond(m: u64, p: i64, line: #Line): u64 {
+  const y = #log128(m, p, line);
+  let high = y.high;
+  let rest = y.low;
+  let error: u64 = 20;
+  let k: i64 = -1;
+  if (y.whole > 0) {
+    let up: u64 = 1;
+    while (y.whole >> up > 0) {
+      up++;
+    }
+    rest = rest >> up | high << 64 - up;
+    high = high >> up | y.whole << 64 - up;
+    error = (error >> up) + 2;
+    k = i64(up) - 1;
+  } else {
+    if (high === 0) {
+      return #UNSURE;
+    }
+    while (high < #TOP) {
+      high = high << 1 | rest >> 63;
+      rest = rest << 1;
+      error = error * 2;
+      k--;
+    }
+  }
+  const found = #rounded(high, rest, error, k);
+  return found === #UNSURE || line.near > 0.0 ? found : found | #TOP;
+}
+
+// The first number of w = the logarithm of m * 2^(p-52), with its sign. It uses the nine first ones.
+// The error is less than 2^20 * 41 * size units.
+function #bigLog(
+  ref w: [u64; #ROOM],
+  ref more: u64[],
+  m: u64,
+  p: i64,
+  line: #Line,
+  size: usize,
+): void {
+  const l = size + 1;
+  const small = l;
+  const v = 2 * l;
+  const d = 4 * l;
+  const number = 5 * l;
+  const square = 6 * l;
+  const free = 7 * l;
+  const down = line.near < 0.0;
+  #setBig(ref w, ref more, square, #fixedSum(line), size);
+  #setBig(ref w, ref more, 0, { whole: 0, high: 0, low: 0 }, size);
+  #bigAdd(ref w, ref more, 0, square, down, size);
+  #setBig(ref w, ref more, number, { whole: 1, high: m << 12, low: 0 }, size);
+  // Each time, the error goes from e to less than e^3: 2^-64, 2^-192 and so on.
+  for (let reach: usize = 1; reach < size; reach *= 3) {
+    #bigModule(ref w, ref more, small, 0, size);
+    #bigHalve(ref w, ref more, small, #SQUARES, size);
+    const k = #bigPower(ref w, ref more, small, v, 3 * l, free, #SQUARES, !down, size);
+    #bigProduct(ref w, ref more, d, v, number, free, size);
+    if (p + k !== 0) {
+      #bigHalve(ref w, ref more, d, 1, size);
+    }
+    const whole = wrap<u64>(#wordAt(ref w, more, d + size) - 1);
+    #setWord(ref w, ref more, d + size, whole); // d = m * power - 1, and the logarithm is y + d - d^2 / 2
+    #bigAdd(ref w, ref more, 0, d, false, size);
+    #bigModule(ref w, ref more, square, d, size);
+    #bigProduct(ref w, ref more, square, square, square, free, size);
+    #bigHalve(ref w, ref more, square, 1, size);
+    #bigAdd(ref w, ref more, 0, square, true, size);
+  }
+}
+
+function #logLast(m: u64, p: i64, line: #Line, single: boolean): u64 {
+  for (let size = #FIRST_SIZE; ; size = #nextSize(size)) {
+    const v = 2 * (size + 1);
+    let w: [u64; #ROOM] = new Array<u64>(#ROOM).fill(0);
+    let more = #moreRoom(9 * (size + 1));
+    #bigLog(ref w, ref more, m, p, line, size);
+    #bigModule(ref w, ref more, v, 0, size);
+    const found = #bigTop(ref w, ref more, v, single, size);
+    if (found !== #UNSURE) {
+      return line.near < 0.0 ? found | #TOP : found;
+    }
+  }
+}
+
+// The nearest to a, whose error is less than one word.
+function #bigTop(
+  ref w: [u64; #ROOM],
+  ref more: u64[],
+  a: usize,
+  single: boolean,
+  size: usize,
+): u64 {
+  let k: i64 = -1;
+  while (#wordAt(ref w, more, a + size) !== 0) {
+    #bigHalve(ref w, ref more, a, 1, size);
+    k++;
+  }
+  let lost: usize = 1; // the words that the error reaches
+  while (#wordAt(ref w, more, a + size - 1) < #TOP) {
+    if (k % 64 === -1) {
+      lost++;
+      if (lost + 3 > size) {
+        return #UNSURE;
+      }
+    }
+    #bigTwice(ref w, ref more, a, size);
+    k--;
+  }
+  return #bigNearest(ref w, more, a, lost, k, single, size);
+}

@@ -938,3 +938,274 @@ function #powLast(
     }
   }
 }
+
+// ---------------------------------------------------------------- sin and cos
+const #TURN_ERROR: f64 = 7.860465750519866e-20; // 11.6 * 2^-67
+const #TURN_ERROR_CUBE: f64 = 2.7755575615628914e-16; // 2.5 * 2^-53, times |r|^3, next to a zero
+const #TURN_ERROR_LINE: f64 = 2.6469779601696886e-23; // 2^-75, times |r|
+const #TURN_ERROR_REST: f64 = 3.2311742677852644e-27; // 2^-88
+
+function #sin(x: f64): f64 {
+  return #fromBits(#turn(x, 0, false));
+}
+
+function #cos(x: f64): f64 {
+  return #fromBits(#turn(x, 1, false));
+}
+
+function #sinSingle(x: f32): f32 {
+  const wide = f64(x);
+  const found = #sin(wide);
+  return f32(#isBetween(found) ? #fromBits(#turn(wide, 0, true)) : found);
+}
+
+function #cosSingle(x: f32): f32 {
+  const wide = f64(x);
+  const found = #cos(wide);
+  return f32(#isBetween(found) ? #fromBits(#turn(wide, 1, true)) : found);
+}
+
+// The sine of x plus so many quarters of a turn: 0 or 1.
+function #turn(x: f64, quarters: u64, single: boolean): u64 {
+  const bits = bitsOf(x);
+  const e = bits >> 52 & 0x7ff;
+  if (e === 0x7ff) {
+    return #NOT_A_NUMBER;
+  }
+  if (e < 996) { // less than 2^-27
+    return quarters === 1 ? #ONE : bits;
+  }
+  let found = e < 1041 && !single ? #turnFirst(x, quarters) : #UNSURE; // less than 2^18
+  if (found !== #UNSURE) {
+    return found;
+  }
+  const m = bits & #FRACTION | #FRACTION + 1;
+  found = single ? found : #turnSecond(m, i64(e) - 1075, quarters);
+  found = found === #UNSURE ? #turnLast(m, i64(e) - 1075, quarters, single) : found;
+  return quarters === 1 ? found : found ^ bits & #TOP;
+}
+
+function #turnFirst(x: f64, quarters: u64): u64 {
+  const sum = x * #PARTS + #ROUND;
+  const n = sum - #ROUND;
+  const s = bitsOf(sum) + (quarters << 6);
+  // x - n parts = r + t, where t is less than 2^-59
+  const a = x - n * #PART_A; // exact
+  const b = n * #PART_B; // exact
+  const g = a - b;
+  const gb = a - g;
+  const c = n * #PART_C;
+  const r = g - c;
+  const rc = g - r;
+  const t = a - (g + gb) + (gb - b) + (g - (r + rc) + (rc - c));
+  const r2 = r * r;
+  const c4 = 0.041666666666666664 + r2 * (r2 * 0.0000248015873015873 - 0.001388888888888889);
+  const cosine = r2 * (r2 * c4 - 0.5) - r * t; // cos(r + t) - 1
+  const s3 = r2 * (0.008333333333333333 - r2 * 0.0001984126984126984) - 0.16666666666666666;
+  const sine = r * r2 * s3 + t; // sin(r + t) - r
+  // sin(p + r) = sin(p) cos(r) + cos(p) sin(r)
+  const isOdd = (s >> 6 & 1) === 1;
+  const j = usize(s & 63);
+  const i: usize = isOdd ? 64 - j : j;
+  const o: usize = 64 - i;
+  const sign: f64 = isOdd ? -1.0 : 1.0;
+  const p = #SINE[i];
+  const q = sign * #SINE_SHORT[o];
+  const high: f64 = #fromBits(bitsOf(r) & #UPPER);
+  const head = q * high; // exact
+  const near = p + head;
+  const rest = sign * #SINE_TAIL[o] * (r + sine) + (q * sine + p * cosine + #SINE_REST[i]);
+  const low = p - near + head + (q * (r - high) + rest);
+  const size = Math.abs(r);
+  const error: f64 = i === 0
+    ? size * (r2 * #TURN_ERROR_CUBE + #TURN_ERROR_LINE) + #TURN_ERROR_REST
+    : #TURN_ERROR;
+  const found = near + (low - error);
+  return found === near + (low + error) ? bitsOf(found) ^ (s >> 7 & 1) << 63 : #UNSURE;
+}
+
+// Of m * 2^e.
+function #turnSecond(m: u64, e: i64, quarters: u64): u64 {
+  // x * 2 / pi, without multiples of 4: only six words of 2 / pi count
+  const a = e >> 6;
+  const b = u64(e & 63);
+  let words: [u64; 7] = [0, 0, 0, 0, 0, 0, 0];
+  let carry: u64 = 0;
+  for (let i: usize = 0; i < 6; i++) { // from the least significant
+    const at = a + 4 - i64(i);
+    const word: u64 = at < 0 ? 0 : #TWO_OVER_PI[usize(at)];
+    const p = wrap<u64>(m * word);
+    const s = wrap<u64>(p + carry);
+    words[i] = s;
+    carry = #multiplyHigh(m, word) + (s < p ? 1 : 0);
+  }
+  if (b > 0) {
+    let i: usize = 5;
+    while (i > 0) {
+      words[i] = words[i] << b | words[i - 1] >> 64 - b;
+      i--;
+    }
+  }
+  let quarter = wrap<u64>(words[5] + quarters);
+  let f2 = words[4];
+  let f1 = words[3];
+  let f0 = words[2];
+  const isBack = f2 >= #TOP; // nearer to the next quarter
+  if (isBack) {
+    quarter = wrap<u64>(quarter + 1);
+    f0 = wrap<u64>(0 - f0);
+    f1 = #UNSURE ^ f1;
+    f2 = #UNSURE ^ f2;
+  }
+  if (f2 === 0 || f0 === 0) {
+    return #UNSURE;
+  }
+  let z: u64 = 0;
+  while (f2 < #TOP) {
+    f2 = f2 << 1 | f1 >> 63;
+    f1 = f1 << 1 | f0 >> 63;
+    f0 = f0 << 1;
+    z++;
+  }
+  // the angle h * 2^(-127-z), up to pi / 4, and u = its square, in units of 2^-128
+  const h = #times(#HALF_PI[0], #HALF_PI[1], { high: f2, low: f1 });
+  const square = #times(h.high, h.low, h);
+  let u = square;
+  const drop = 2 * z - 2;
+  if (drop >= 128) {
+    u = { high: 0, low: 0 };
+  } else if (drop >= 64) {
+    u = { high: 0, low: square.high >> drop - 64 };
+  } else if (drop > 0) {
+    u = { high: square.high >> drop, low: square.low >> drop | square.high << 64 - drop };
+  }
+  const isCosine = (quarter & 1) === 1;
+  let i: usize = isCosine ? 30 : 29; // 1/32! or 1/31!
+  let v: #Wide = { high: #INVERSE_HIGH[i], low: #INVERSE_LOW[i] };
+  while (i >= 2) {
+    i -= 2;
+    v = #minus({ high: #INVERSE_HIGH[i], low: #INVERSE_LOW[i] }, #times(u.high, u.low, v));
+  }
+  v = #times(u.high, u.low, v);
+  let value: #Wide = { high: #TOP, low: 0 };
+  let k: i64 = 0;
+  if (isCosine) {
+    value = #minus(value, { high: v.high >> 1, low: v.low >> 1 | v.high << 63 });
+  } else {
+    value = #minus(h, #times(h.high, h.low, v));
+    k = -i64(z);
+  }
+  value = #minus(value, { high: 0, low: 16 }); // the exact one is less than 16 units from it
+  let error: u64 = 32;
+  if (value.high < #TOP) {
+    value = #plus(value, value.high, value.low);
+    error = 64;
+    k--;
+  }
+  const found = #rounded(value.high, value.low, error, k);
+  if (found === #UNSURE) {
+    return found;
+  }
+  return (quarter >> 1 & 1) === 1 !== (isBack && !isCosine) ? found | #TOP : found;
+}
+
+// to = to + part * arctan(1/n), or less
+function #addArctan(
+  ref w: [u64; #ROOM],
+  ref more: u64[],
+  to: usize,
+  term: usize,
+  part: usize,
+  times: u64,
+  n: u64,
+  less: boolean,
+  size: usize,
+): void {
+  #setBig(ref w, ref more, term, { whole: times, high: 0, low: 0 }, size);
+  #bigDivide(ref w, ref more, term, term, n, size);
+  let isLess = less;
+  for (let k: u64 = 1; #bigDivide(ref w, ref more, part, term, k, size); k += 2) {
+    #bigAdd(ref w, ref more, to, part, isLess, size);
+    isLess = !isLess;
+    #bigDivide(ref w, ref more, term, term, n * n, size);
+  }
+}
+
+function #turnLast(m: u64, e: i64, quarters: u64, single: boolean): u64 {
+  for (let size = #FIRST_SIZE; ; size = #nextSize(size)) {
+    const found = #turnBig(m, e, quarters, single, size);
+    if (found !== #UNSURE) {
+      return found;
+    }
+  }
+}
+
+function #turnBig(m: u64, e: i64, quarters: u64, single: boolean, size: usize): u64 {
+  const all = size + 17; // first, everything is 2^1088 times smaller: 17 words for the integer part
+  const l = all + 1;
+  const x = l;
+  const n = 2 * l;
+  const term = 3 * l;
+  const free = 5 * l;
+  let w: [u64; #ROOM] = new Array<u64>(#ROOM).fill(0);
+  let more = #moreRoom(7 * l);
+  // pi / 2 = 8 arctan(1/5) - 2 arctan(1/239)
+  #addArctan(ref w, ref more, 0, term, 4 * l, 8, 5, false, all);
+  #addArctan(ref w, ref more, 0, term, 4 * l, 2, 239, true, all);
+  const at = u64(i64(size) * 64 + e);
+  const part = at % 64;
+  #setWord(ref w, ref more, x + usize(at / 64), m << part);
+  if (part > 0) {
+    #setWord(ref w, ref more, x + usize(at / 64) + 1, m >> 64 - part);
+  }
+  // n = the integer part of x * 2 / pi: the product has 1,344 bits after the point, less e
+  let product: [u64; 23] = new Array<u64>(23).fill(0);
+  let carry: u64 = 0;
+  for (let i: usize = 0; i < 21; i++) {
+    const word = #TWO_OVER_PI[20 - i];
+    const p = wrap<u64>(m * word);
+    const s = wrap<u64>(p + carry);
+    product[i] = s;
+    carry = #multiplyHigh(m, word) + (s < p ? 1 : 0);
+  }
+  product[21] = carry;
+  const cut = u64(1344 - e);
+  const from = usize(cut / 64);
+  const down = cut % 64;
+  for (let i: usize = 0; from + i < 22; i++) {
+    const above: u64 = down === 0 ? 0 : product[from + i + 1] << 64 - down;
+    #setWord(ref w, ref more, n + size + i, product[from + i] >> down | above);
+  }
+  const quarter = wrap<u64>(#wordAt(ref w, more, n + size) + quarters);
+  #bigProduct(ref w, ref more, n, n, 0, free, all);
+  #bigAdd(ref w, ref more, x, n, true, all); // the angle, from 0 to pi / 2, now with size words
+  for (let i = size + 1; i <= all; i++) {
+    if (#wordAt(ref w, more, x + i) !== 0) { // it is a little less than 0
+      return #UNSURE;
+    }
+  }
+  const isCosine = (quarter & 1) === 1;
+  const sum: usize = 0;
+  const square = n;
+  #bigProduct(ref w, ref more, square, x, x, free, size);
+  #setBig(ref w, ref more, sum, { whole: isCosine ? 1 : 0, high: 0, low: 0 }, size);
+  if (!isCosine) {
+    #bigAdd(ref w, ref more, sum, x, false, size);
+  }
+  #bigModule(ref w, ref more, term, sum, size); // a copy
+  let isLess = true;
+  for (let k: u64 = isCosine ? 1 : 2; ; k += 2) {
+    #bigProduct(ref w, ref more, term, term, square, free, size);
+    #bigDivide(ref w, ref more, term, term, k, size);
+    if (!#bigDivide(ref w, ref more, term, term, k + 1, size)) {
+      break;
+    }
+    #bigAdd(ref w, ref more, sum, term, isLess, size);
+    isLess = !isLess;
+  }
+  if (#isBigNegative(ref w, more, sum, size)) {
+    return #UNSURE;
+  }
+  const found = #bigTop(ref w, ref more, sum, single, size);
+  return found === #UNSURE || (quarter >> 1 & 1) === 0 ? found : found | #TOP;
+}

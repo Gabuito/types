@@ -43,7 +43,7 @@ text() {
 # only those that a program can use.
 LC_ALL=C awk '
   function close_one() { if (size > 0) printf "%c%c", size % 128, int(size / 128) }
-  /^(function|const|interface) #/ { close_one(); size = 0 }
+  /^(function|const|interface|struct) #/ { close_one(); size = 0 }
   { size += length($0) + 1 }
   END { close_one() }' "$out/seed/library.ty" >"$out/seed/library.sizes"
 literal() {

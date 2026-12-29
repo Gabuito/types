@@ -399,7 +399,7 @@ function f(): void { let n: u32 = 1; same(ref §n); }
 === T0302 boolean emprestado a um parâmetro de tipo, sem a marca
 function same<T extends {}>(ref x: T): boolean { return true; }
 function f(): void { let n: boolean = true; same(§n); }
---- a `boolean` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
+--- a `boolean` cannot be lent to a type parameter: take the `ref` away from the parameter, and return the new value if it changes
 === T0302 string const emprestada a T | null
 function isEmpty<T extends {}>(ref x: T | null): boolean { return x === null; }
 function f(): void { const s: string | null = "a"; isEmpty(ref §s); }
@@ -1258,3 +1258,31 @@ function inc<T>(ref a: u32, b: T): void { a++; }
 function f(b: u32): void { inc<u8>(ref §b, 1); }
 --- `b` is a parameter, which has a copy: to work on it, write `let changed = b;`, and return it if the caller needs it
 --- 2:12 `b` is declared here
+=== T0203 Math.PI recebe um valor
+function f(): void { Math.§PI = 3.0; }
+--- `PI` can only be read
+=== T0203 Math.PI em uma conta com atribuição
+function f(): void { Math.§PI += 1.0; }
+--- `PI` can only be read
+=== T0203 Math.PI em uma troca
+function f(ref a: f64): void { [Math.§PI, a] = [a, Math.PI]; }
+--- `PI` can only be read
+=== T0417 Math.PI emprestado, sem correção
+function inc(ref a: f64): void { a++; }
+function f(): void { inc(§ref Math.PI); }
+--- `inc` may change this argument, so it must be `ref` and a variable, a field or an element
+=== T0302 Math.exp de inteiro
+function f(a: u32): f64 { return Math.exp(§a); }
+--- found `u32`, expected `f64`: nothing converts by itself, so call `f64` with the value
+=== T0302 Math.pow de dois inteiros
+function f(a: u32, b: u32): f64 { return Math.pow(§a, b); }
+--- found `u32`, expected `f64`: nothing converts by itself, so call `f64` with the value
+=== T0302 Math.pow de f64 e f32
+function f(a: f64, b: f32): f64 { return Math.§pow(a, b); }
+--- found `f64` and `f32`, expected the same type on both sides: nothing converts by itself, so call the type you want with the other value, as in `u64(x)`
+=== T0305 Math.pow sem o expoente
+function f(a: f64): f64 { return Math.§pow(a); }
+--- `pow` takes 2 arguments, found 1
+=== T0304 Math.pow de dois literais, sem o tipo
+function f(): void { const a = Math.pow(§2, 3); }
+--- nothing here tells the type of this number: convert it, as in `u32(1)`

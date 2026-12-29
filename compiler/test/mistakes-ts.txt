@@ -77,20 +77,20 @@ export function main(): void uses io.out {
 }
 --- 13
 > `parseInt` is not declared: write `parse<i32>(s)`, which gives `null` if `s` is not a number
-=== T0311 none Math.pow
+=== T0311 none Math.round
 export function main(): void uses io.out {
-  const x: f64 = 3.0;
-  print(‹Math.§pow(x, 2.0)¦x * x›);
+  const x: f64 = 2.5;
+  print(‹Math.§round(x)¦Math.floor(x) + (x - Math.floor(x) >= 0.5 ? 1 : 0)›);
 }
---- 9
-> `Math` has no function `pow`: write the product, as in `x * x`
+--- 3
+> `Math` has no function `round`: write `Math.floor(x) + (x - Math.floor(x) >= 0.5 ? 1 : 0)`, with the value in a variable `x`
 === T0102 none **
 export function main(): void uses io.out {
   const x: u32 = 3;
   print(‹x *§* 2¦x * x›);
 }
 --- 9
-> there is no `**`: write the product, as in `x * x`
+> there is no `**`: write the product, as in `x * x`, or `Math.pow(x, y)`
 === T0102 none as
 export function main(): void uses io.out {
   const x: u32 = 3;

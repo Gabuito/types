@@ -61,7 +61,7 @@ const written = [
   ...refusals.flatMap((name) => cases(name, /^ok /)),
 ];
 // Os programas certos que a versão publicada recusa, porque só agora são aceitos. Outro que apareça é uma falha.
-const refused: string[] = [];
+const refused: string[] = ["as funções de Math, com o tipo de quem chama"];
 const missing = new Set<string>();
 const sources = written.filter((text) => {
   writeFileSync(join(folder, "source.ty"), text, "latin1");
@@ -292,9 +292,10 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   const first = await check(old, file);
   if (first.status === 3 || found.status === 3) totals["não suportados"]++;
   const { failures: left, used } = compare(first.text, found.text, plan.whole);
-  const isRefused = first.status === 0 && found.status === 1 && used.length > 0; // só pelo que a lista diz
+  // Um programa só passa a ser recusado, ou aceito, pelo que a lista diz.
+  const isListed = used.length > 0 && [first.status, found.status].every((status) => status === 0 || status === 1);
   for (const one of used) differences.set(one, (differences.get(one) ?? 0) + 1);
-  if (left.length > 0 || (first.status !== found.status && !isRefused)) return fail(title, plan.whole, `de ${first.status} para ${found.status}\n${left.join("\n")}`);
+  if (left.length > 0 || (first.status !== found.status && !isListed)) return fail(title, plan.whole, `de ${first.status} para ${found.status}\n${left.join("\n")}`);
   if (used.length > 0) totals["com uma diferença da lista"]++;
   else if (first.status === 0) totals.aceitos++;
   else totals.iguais++;

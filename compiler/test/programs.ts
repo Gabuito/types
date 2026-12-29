@@ -3,7 +3,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
-import { compiler as current, exe, root, wine, withoutCalls, workFolder } from "./system.ts";
+import { compiler as current, exe, grew, root, wine, withoutCalls, workFolder } from "./system.ts";
 
 const compiler = process.argv.includes("--seed") ? join(root, "build/seed/types0") : current;
 const folder = workFolder("programs");
@@ -27,7 +27,7 @@ function expect(name: string, actual: unknown, wanted: unknown) {
   console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 400)}\n  obtido:   ${a?.slice(0, 400)}`);
 }
 const names: Record<string, string> = {
-  D0001: "index_out_of_bounds", D0002: "integer_overflow", D0003: "division_by_zero", D0004: "conversion_out_of_range", D0006: "null_value", D0008: "invalid_argument",
+  D0001: "index_out_of_bounds", D0002: "integer_overflow", D0003: "division_by_zero", D0004: "conversion_out_of_range", D0006: "null_value", D0008: "invalid_argument", D0010: "array_grew",
 };
 
 const files = process.argv.includes("--seed") ? ["programs.txt"] : ["programs.txt", "programs-1.txt", "programs-2.txt", "programs-3.txt", "programs-4.txt"]; // a semente só conhece Types-0
@@ -51,7 +51,7 @@ for (const text of files.flatMap((name) => readFileSync(join(import.meta.dirname
       const stressed = launch([...command], true);
       expect(`${name} (coleta em cada alocação)`, [stressed.exit ?? stressed.failure, stressed.stdout], wanted);
     }
-    if (defect) expect(`${name} (${how}, defeito)`, withoutCalls(result.stderr, source), `defect ${code} ${names[code!]} at ${file}:${place}\n`);
+    if (defect) expect(`${name} (${how}, defeito)`, withoutCalls(result.stderr, source), `defect ${code} ${names[code!]} at ${file}:${place}${code === "D0010" ? `: ${grew(/^\w+/.exec(marked!.split("§")[1]!)![0])}` : ""}\n`);
     else if (code === "105") expect(`${name} (${how}, memória)`, [withoutCalls(result.stderr), / {2}called by main at .*\n$/.test(result.stderr)], ["memory exhausted\n", true]);
     else expect(`${name} (${how}, memória)`, /^alloc live=0 peak=\d+ count=\d+\n$/.test(result.stderr) || result.stderr, true);
   }

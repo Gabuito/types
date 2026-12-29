@@ -493,7 +493,8 @@ export function main(): void uses io.out {
   pairs(["a", "b", "c"], (a, b) => print(a + b));
   const some: (u32 | null)[] = ns.map((n): u32 | null => n % 2 === 0 ? n : null);
   print(some.map((n) => n === null ? "-" : `${n}`).join(""));
-  const more = ns.filter((n) => { if (n < 3) ns.push(n + 10); return n > 1; });
+  const more: u32[] = [];
+  for (const n of ns) { if (n < 3) { ns.push(n + 10); } if (n > 1) { more.push(n); } }
   print(`${more.length} ${ns.length}`);
   const total = ns.reduce((all, n) => all + `${n};`, "");
   print(total);
@@ -878,17 +879,26 @@ export function main(): void uses io.out {
 x
 1
 2
-=== um elemento acrescentado durante o método também é visitado
+=== um elemento acrescentado durante o método
 function text(list: readonly u32[]): string { return list.map((x) => `${x}`).join(" "); }
 export function main(): void uses io.out {
   const list: u32[] = [1, 2, 3];
-  const total = list.reduce((t, x) => { if (list.length < 5) { list.push(x * 10); } return t + x; }, u32(0));
+  print(list.some((x) => { list.push(x * 10); return x === 2; }));
+  print(text(list));
+  const total = list.§reduce((t, x) => { if (list.length < 7) { list.push(x * 10); } return t + x; }, u32(0));
   print(`${total} ${text(list)}`);
+}
+--- D0010
+true
+1 2 3 10 20
+=== um elemento tirado durante o método
+function text(list: readonly u32[]): string { return list.map((x) => `${x}`).join(" "); }
+export function main(): void uses io.out {
+  const list: u32[] = [1, 2, 3, 10, 20];
   const twice = list.map((x) => { list.pop(); return x * 2; });
   print(`${text(twice)} / ${text(list)}`);
 }
 --- 0
-36 1 2 3 10 20
 2 4 6 / 1 2
 === a união de um objeto literal também diz o argumento de tipo
 type Result<T> = { readonly kind: "ok"; readonly value: T } | { readonly kind: "none"; readonly why: string };

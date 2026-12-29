@@ -4,7 +4,7 @@
 // compilador. Cada um volta com nomes trocados por palavras que a linguagem ganhou depois.
 // Um programa com uma forma que saiu na 0.3.0 é passado à nova pelas correções do compilador, e tem de dar o
 // resultado antigo. Só as recusas das duas listas abaixo são aceitas. Contra a 0.3.0 e a 0.3.1, só as da 0.4.0, e nada é
-// corrigido. Da 0.4.0 em diante, nenhuma.
+// corrigido. Da 0.4.0 em diante, só as da 0.6.0.
 // Uso: node compiler/test/compatible.ts [--old 0.1.0|0.2.1|0.3.0|0.3.1|0.4.0|0.5.0|0.5.1|0.5.2|0.5.3] [--seed N] [--rounds N] [--work PASTA] [--compiler ARQUIVO]
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -34,6 +34,11 @@ const breaking = [
   { name: "parse, checked, Map, Set ou compare que só chama a si mesma", report: / T0202 \w+: `(parse|checked|Map|Set|compare)` here is this function, not the predefined one: / },
   { name: "atribuição a um parâmetro ref", report: / T0203 \w+: `(\w+)` is lent with `ref`: `\1 = \.\.\.` would not reach who called\. / },
 ];
+// As da 0.6.0, da seção 19 da mesma norma, contra qualquer versão.
+const latest = [
+  { name: "ref que só responde, com break no default dentro de um laço ou de outro switch", report: / T0302 \w+: every path assigns `(\w+)` before reading it, so it is only an answer: / },
+  { name: "ref de um valor a um parâmetro de tipo", report: / T0302 \w+: `\w+` cannot change a `[^`]+` that it receives as a type parameter: / },
+];
 
 const { values: options } = parseArgs({
   options: {
@@ -46,7 +51,7 @@ const { values: options } = parseArgs({
 });
 const { cases, documents } = versions[options.old]!;
 const isExact = !["0.1.0", "0.2.1"].includes(options.old); // o mesmo texto, sem mudar nada, com o mesmo resultado
-const exceptions = ["0.4.0", "0.5.0", "0.5.1", "0.5.2", "0.5.3"].includes(options.old) ? [] : isExact ? breaking : [...excuses, ...breaking];
+const exceptions = ["0.4.0", "0.5.0", "0.5.1", "0.5.2", "0.5.3"].includes(options.old) ? latest : isExact ? [...breaking, ...latest] : [...excuses, ...breaking, ...latest];
 const seed = Number(options.seed);
 const rounds = Number(options.rounds);
 const compiler = resolve(options.compiler);
@@ -157,6 +162,8 @@ function compare(name: string, text: string, runs: boolean): boolean {
     else if (JSON.stringify(now) !== JSON.stringify(then)) {
       // Dentro de um wrap, + - e * deixaram de ser conferidos.
       if (!isExact && /\bwrap\s*</.test(text) && then!.stderr.startsWith("defect D0002 ")) excused.set("conta em wrap", (excused.get("conta em wrap") ?? 0) + 1);
+      // Da 0.6.0: a função dada ao método deixou o vetor maior.
+      else if (now!.status === 101 && now!.stderr.startsWith("defect D0010 array_grew at ") && then!.stdout.startsWith(now!.stdout)) excused.set("vetor que cresce durante um método", (excused.get("vetor que cresce durante um método") ?? 0) + 1);
       else fail(name, `antes ${JSON.stringify(then).slice(0, 300)}, agora ${JSON.stringify(now).slice(0, 300)}`);
     }
   }

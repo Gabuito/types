@@ -274,6 +274,7 @@ import {
   inInstance,
   isNumeric,
   isPassing,
+  isVisit,
   readInstance,
   restore,
 } from "./generic.ty";
@@ -717,7 +718,7 @@ export function reach(ref m: Compiler): boolean {
 function reachMisuse(ref m: Compiler): boolean {
   let changed: boolean = false;
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    if (f.library && f.wanted && !f.misuses) {
+    if (f.library && f.wanted && !f.misuses && !isVisit(f.name)) { // these receive the place
       for (let call: Call | null = f.calls; call !== null; call = call.next) {
         const callee = call.func!;
         if (callee.misuses) {

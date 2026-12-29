@@ -99,6 +99,7 @@ start 5-otimizador optimized.ts --plain --seed "$((seed + 5000))" --count 3000
 start 5-lacos loops.ts --seed "$seed" --count 300
 start 5-lugares places.ts --seed "$seed" --count 1500
 start 5-indices bounds.ts
+start 5-visita visit.ts --seed "$seed"
 start 5-limites limits.ts
 start 5-metodos methods.ts
 start 5-sem-uso unused.ts --seed "$seed"

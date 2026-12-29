@@ -249,6 +249,11 @@ defect:
         call    err_z
         jmp     .place
 .named: call    err_z
+        cmp     ebx, 10
+        jae     .number
+        lea     rsi, [s_zero]
+        call    err_z
+.number:
         mov     eax, ebx
         call    err_u64
         lea     rsi, [defect_names]
@@ -321,7 +326,7 @@ err_place:
 
 CONST
 s_fail_alloc: db "TYPES_FAIL_ALLOC", 0
-s_defect:     db "defect D000", 0
+s_defect:     db "defect D00", 0
 defect_names: db " index_out_of_bounds", 0
               db " integer_overflow", 0
               db " division_by_zero", 0
@@ -331,9 +336,11 @@ defect_names: db " index_out_of_bounds", 0
               db " stack_overflow", 0
               db " invalid_argument", 0
               db " assertion_failed", 0
+              db " array_grew", 0
 s_error:      db "error", 0
 s_at:         db " at ", 0
 s_then:       db ": ", 0
+s_zero:       db "0", 0
 s_index:      db "  index ", 0
 s_length:     db ", length ", 0
 s_colon:      db ":", 0

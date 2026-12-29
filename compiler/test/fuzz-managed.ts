@@ -8,7 +8,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { run } from "../../tools/lib/process.ts";
-import { compiler, exe, wine, withoutCalls, workFolder } from "./system.ts";
+import { compiler, exe, grew, wine, withoutCalls, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -85,7 +85,9 @@ class Defect {
   code: string;
   mark: number;
   final: boolean; // checked não o transforma em erro
-  constructor(code: string, mark: number, final = false) {
+  said: string;
+  constructor(code: string, mark: number, final = false, said = "") {
+    this.said = said;
     this.code = code;
     this.mark = mark;
     this.final = final;
@@ -198,39 +200,43 @@ const H = {
     return a < b ? -1 : a > b ? 1 : 0;
   },
   compare: (a: any, b: any) => BigInt(Math.sign(H.order(a, b))),
-  sortBy(list: any[], f: (a: any, b: any) => unknown) {
+  sortBy(list: any[], mark: number, f: (a: any, b: any) => unknown) {
+    const size = list.length;
     const sorted = [...list].sort((a, b) => Number(f(a, b)));
+    if (list.length > size) throw new Defect("D0010", mark, true, `: ${grew("sort")}`);
     list.splice(0, list.length, ...sorted);
     return list;
   },
   splice: (list: unknown[], from: bigint, count: bigint) => list.splice(Number(from), Number(count)),
-  // As in the norm, and not as in JavaScript: the elements that f adds are visited too.
-  visit(list: unknown[], f: (x: any, i: bigint) => unknown) {
+  // Como na norma, com um defeito onde o JavaScript deixa de visitar os elementos que f acrescentou.
+  visit(list: unknown[], name: string, mark: number, f: (x: any, i: bigint) => unknown) {
+    const size = list.length;
     for (let i = 0; i < list.length; i++) {
+      if (i === size) throw new Defect("D0010", mark, true, `: ${grew(name)}`);
       H.step();
       if (f(list[i], BigInt(i)) === H) return;
     }
   },
-  map(list: unknown[], f: (x: any, i: bigint) => unknown) {
+  map(list: unknown[], mark: number, f: (x: any, i: bigint) => unknown) {
     const made: unknown[] = [];
-    H.visit(list, (x, i) => void made.push(f(x, i)));
+    H.visit(list, "map", mark, (x, i) => void made.push(f(x, i)));
     return made;
   },
-  filter(list: unknown[], f: (x: any) => boolean) {
+  filter(list: unknown[], mark: number, f: (x: any) => boolean) {
     const kept: unknown[] = [];
-    H.visit(list, (x) => void (f(x) && kept.push(x)));
+    H.visit(list, "filter", mark, (x) => void (f(x) && kept.push(x)));
     return kept;
   },
-  first(list: unknown[], f: (x: any, i: bigint) => boolean, other: unknown) {
+  first(list: unknown[], mark: number, f: (x: any, i: bigint) => boolean, name = "find", other: unknown = null) {
     let found = other;
-    H.visit(list, (x, i) => (f(x, i) ? ((found = x), H) : 0));
+    H.visit(list, name, mark, (x, i) => (f(x, i) ? ((found = x), H) : 0));
     return found;
   },
-  some: (list: unknown[], f: (x: any) => boolean) => H.first(list, f, H) !== H,
-  every: (list: unknown[], f: (x: any) => boolean) => H.first(list, (x) => !f(x), H) === H,
-  reduce(list: unknown[], f: (total: any, x: any) => unknown, start: unknown) {
+  some: (list: unknown[], mark: number, f: (x: any) => boolean) => H.first(list, mark, f, "some", H) !== H,
+  every: (list: unknown[], mark: number, f: (x: any) => boolean) => H.first(list, mark, (x) => !f(x), "every", H) === H,
+  reduce(list: unknown[], mark: number, f: (total: any, x: any) => unknown, start: unknown) {
     let total = start;
-    H.visit(list, (x) => void (total = f(total, x)));
+    H.visit(list, "reduce", mark, (x) => void (total = f(total, x)));
     return total;
   },
   startsWith: (text: string, wanted: string, at: bigint) => at <= BigInt(text.length) && text.startsWith(wanted, Number(at)),
@@ -567,7 +573,8 @@ class Generator {
       const list = this.place(array(of), mutable, 1);
       if (list) {
         const f = this.lambda(this.chance(70) ? [of] : [of, USIZE], BOOLEAN, 2, this.chance(50));
-        return { ty: this.method(this.receiver(list), `find(${f.ty})`, true), js: `H.first(${list.js}, ${f.js}, null)`, fails: join2(list, f) };
+        const [m, id] = this.mark();
+        return { ty: this.method(this.receiver(list), `${m}find(${f.ty})`, true), js: `H.first(${list.js}, ${id}, ${f.js})`, fails: join2(list, f) };
       }
     }
     if (roll > 5 && this.chance(60)) { // ?.
@@ -751,7 +758,8 @@ class Generator {
       if (list) {
         const start = this.expr(type, 1, false);
         const f = this.lambda([type, list[1]], type, 2, this.chance(50));
-        return { ty: this.method(list[0].ty, `reduce(${f.ty}, ${start.ty})`), js: `H.reduce(${list[0].js}, ${f.js}, ${start.js})`, fails: join2(start, f) };
+        const [m, id] = this.mark();
+        return { ty: this.method(list[0].ty, `${m}reduce(${f.ty}, ${start.ty})`), js: `H.reduce(${list[0].js}, ${id}, ${f.js}, ${start.js})`, fails: join2(start, f) };
       }
     }
     if (t === "i32" && roll < 25) {
@@ -849,7 +857,8 @@ class Generator {
       if (list) {
         const f = this.lambda([list[1]], BOOLEAN, 2, this.chance(50));
         const how = this.pick(["some", "every"]);
-        return { ty: this.method(list[0].ty, `${how}(${f.ty})`), js: `H.${how}(${list[0].js}, ${f.js})`, fails: "L" };
+        const [m, id] = this.mark();
+        return { ty: this.method(list[0].ty, `${m}${how}(${f.ty})`), js: `H.${how}(${list[0].js}, ${id}, ${f.js})`, fails: "L" };
       }
     }
     if (roll < 36) {
@@ -995,12 +1004,14 @@ class Generator {
       const source = this.someArray(false);
       if (kind === 0 && source) {
         const f = this.lambda(this.chance(70) ? [source[1]] : [source[1], USIZE], type.of, depth, true);
-        return { ty: this.method(source[0].ty, `map(${f.ty})`), js: `H.map(${source[0].js}, ${f.js})`, fails: "L" };
+        const [m, id] = this.mark();
+        return { ty: this.method(source[0].ty, `${m}map(${f.ty})`), js: `H.map(${source[0].js}, ${id}, ${f.js})`, fails: "L" };
       }
       const list = this.place(type, mutable, 1);
       if (kind === 1 && list) {
         const f = this.lambda([type.of], BOOLEAN, 2, this.chance(50));
-        return { ty: this.method(list.ty, `filter(${f.ty})`), js: `H.filter(${list.js}, ${f.js})`, fails: join2(list, f) };
+        const [m, id] = this.mark();
+        return { ty: this.method(list.ty, `${m}filter(${f.ty})`), js: `H.filter(${list.js}, ${id}, ${f.js})`, fails: join2(list, f) };
       }
       const colls = this.scope.filter((v) => !(mutable && v.frozen) && ((v.type.k === "map" && (same(v.type.key, type.of) || same(v.type.value, type.of))) || (v.type.k === "set" && same(v.type.key, type.of))));
       if (kind === 2 && colls.length) {
@@ -1270,7 +1281,8 @@ class Generator {
         if (!by.length && !sortable(of)) return false;
         const field = by.length ? `.${this.pick(by).name}` : "";
         const [a, b] = this.chance(50) ? ["a", "b"] : ["b", "a"];
-        this.put(`${v.name}.sort((a, b) => compare(${a}${field}, ${b}${field}));`, `H.sortBy(${v.name}, (a, b) => H.compare(${a}${field}, ${b}${field}));`);
+        const [m, id] = this.mark();
+        this.put(`${v.name}.${m}sort((a, b) => compare(${a}${field}, ${b}${field}));`, `H.sortBy(${v.name}, ${id}, (a, b) => H.compare(${a}${field}, ${b}${field}));`);
       }
     } else {
       const { key: type } = v.type as { key: Type };
@@ -1529,7 +1541,7 @@ function showAs(records: Record[]) {
 // ------------------------------------------------------------------ comparação
 
 const names: { [code: string]: string } = {
-  D0001: "index_out_of_bounds", D0002: "integer_overflow", D0003: "division_by_zero",
+  D0001: "index_out_of_bounds", D0002: "integer_overflow", D0003: "division_by_zero", D0010: "array_grew",
   D0004: "conversion_out_of_range", D0005: "shift_out_of_range", D0006: "null_value",
 };
 const folder = options.keep ? resolve(options.keep) : workFolder("fuzz-managed");
@@ -1568,7 +1580,7 @@ for (let seed = first; done < count && failures < 5; seed++) {
     const line = before.lastIndexOf("\n") + 1;
     exit = 101;
     ending = error.code;
-    stderr = `defect ${error.code} ${names[error.code]} at ${file}:${before.split("\n").length}:${Buffer.byteLength(before.slice(line)) + 1}\n`;
+    stderr = `defect ${error.code} ${names[error.code]} at ${file}:${before.split("\n").length}:${Buffer.byteLength(before.slice(line)) + 1}${error.said}\n`;
   }
   done++;
   seen[ending] = (seen[ending] ?? 0) + 1;

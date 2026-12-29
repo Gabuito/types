@@ -30,8 +30,11 @@ import {
   isFunctional,
   isInterface,
   isLinear,
+  isLiterals,
   isManaged,
   isOpen,
+  isParameter,
+  isStored,
   isStruct,
   isUnion,
   isUnknown,
@@ -67,6 +70,8 @@ import {
   LIMITED_ORDERED,
   L_COMPARE,
   L_COMPARE_FLOAT,
+  L_FOR_EACH,
+  L_MAP,
   L_SORT_BY,
   NONE,
   SY_FUNCTION,
@@ -82,6 +87,7 @@ import {
   TY_F64,
   TY_I32,
   TY_STRING,
+  TY_U64,
   TY_VOID,
   V_ALL,
   V_ATTEMPT,
@@ -104,6 +110,7 @@ import {
   countList,
   library,
   made,
+  madeNumber,
   moved,
   noteCall,
 } from "./members.ty";
@@ -409,6 +416,22 @@ function checkPassed(
       }
     }
     if (parameter.marked) {
+      const base: u64 = withoutNull(type);
+      if (
+        isParameter(m, withoutNull(asked))
+        && (isStored(base) || base === TY_STRING || isLiterals(m, base))
+        && !inInstance(m) // there, the call that gave this type to T was checked
+      ) {
+        try reject(
+          ref m,
+          302,
+          value.at,
+          "%1n cannot change a %2t that it receives as a type parameter: take the `ref` away from the parameter and from the call",
+          name,
+          base,
+          0,
+        );
+      }
       try checkLent(ref m, ref passed, type, name, call.flag !== 0 && passed === list);
     } else {
       try checkArgument(ref m, ref passed, type, name);
@@ -1114,6 +1137,11 @@ function callGeneric(
 }
 
 // The same for a method, whose object goes before the other arguments and was already checked.
+// These call f with the elements of an array, and receive the place of the method after f.
+export function isVisit(name: u64): boolean {
+  return name >= L_MAP && name <= L_SORT_BY && name !== L_FOR_EACH;
+}
+
 export function methodGeneric(
   ref m: Compiler,
   ref n: Node,
@@ -1123,9 +1151,19 @@ export function methodGeneric(
   const said: u64 = n.value;
   const object = n.first!;
   const list = n.second;
-  const count: u64 = library(m, name)!.count - 1;
+  const visits: boolean = isVisit(name);
+  const count: u64 = library(m, name)!.count - (visits ? 2 : 1);
   if (countList(m, list) !== count) {
     try rejectCount(ref m, n, list, count, count);
+  }
+  if (visits) {
+    const place = try made(ref m, n, S_EXPRESSION, 0);
+    place.first = try madeNumber(ref m, n, n.at, TY_U64);
+    let last = list!;
+    while (last.next !== null) {
+      last = last.next!;
+    }
+    last.next = place;
   }
   const link = try made(ref m, n, S_EXPRESSION, 0);
   link.first = object;

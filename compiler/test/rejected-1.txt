@@ -135,6 +135,12 @@ function f(k: u8): void {
 === T0201 declarada só em outro case
 function f(k: u8): void { switch (k) { case 0: print(§later); break; case 1: const later: u8 = 1; break; default: break; } }
 --- `later` is not declared
+=== T0316 o texto que falta tem aspas, barra e um tabulador
+interface A { readonly kind: "a\"\\	b"; }
+interface B { readonly kind: "c"; }
+type U = A | B;
+function f(u: U): i32 { §switch (u.kind) { case "c": return 1; } }
+--- this `switch` needs a `case` for `"a"\	b"`
 === T0201 tipo não declarado em um campo
 interface P { a: u8; b: §Q | null; }
 --- `Q` is not declared

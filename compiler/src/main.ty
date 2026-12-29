@@ -217,7 +217,7 @@ function say(ref m: Compiler, r: ref u8[], text: string): void {
 }
 
 function sayByte(ref m: Compiler, r: ref u8[], c: u8, json: boolean): void {
-  if (json && c < 32) {
+  if (c < 32) { // also in text, where a message is one line and what it cites cannot command the terminal
     say(ref m, ref r, "\\u00");
     emit1(ref m, ref r, 48 + c / 16);
     emit1(ref m, ref r, c % 16 < 10 ? 48 + c % 16 : 87 + c % 16);

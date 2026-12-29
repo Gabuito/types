@@ -23,7 +23,7 @@ Este é um resumo. A norma é [types-4.md](types-4.md), em inglês, e vale ela o
 **Na 0.6.0:**
 
 - **`Math`** ganha `exp`, `log`, `pow`, `sin`, `cos` e `PI`, em `f64` e `f32`. O resultado é sempre o número mais próximo do exato, igual em todos os sistemas e versões. Nos valores especiais, vale o do JavaScript.
-- **Visitar um vetor que cresce:** se a função dada a `map`, `filter`, `find`, `findIndex`, `some`, `every` ou `reduce` acrescenta elementos, e a visita chega ao tamanho do começo com o vetor maior, o programa para com o defeito `D0010`. Em uma versão seguinte, os elementos novos são só ignorados, como no JavaScript. Se o vetor encolhe, a visita acaba no primeiro índice que não existe mais. `for...of` não muda.
+- **Visitar um vetor que cresce:** se a função dada a `map`, `filter`, `find`, `findIndex`, `some`, `every` ou `reduce` acrescenta elementos, e a visita chega ao tamanho do começo com o vetor maior, o programa para com o defeito `D0010`. Em uma versão seguinte, os elementos novos são só ignorados, como no JavaScript. O `sort` com função também para com `D0010` se o vetor termina maior, porque hoje perde o que foi acrescentado. Se o vetor encolhe, a visita acaba no primeiro índice que não existe mais. `for...of` não muda.
 - **`ref` que só responde:** deixa de ser aceito também quando há um `break` no `default` de um `switch` aninhado (issue 111).
 
 **Metas principais:** no máximo 1,2 vez o tempo do C com `clang -O2`, na média geométrica; um milhão de programas sorteados com o mesmo resultado com e sem otimizador; troca de uma função em até 100 ms em um projeto de 100 mil linhas; e, em cinco programas pequenos, no máximo 1,1 vez os tokens do TypeScript.

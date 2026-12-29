@@ -560,7 +560,7 @@ function readNote(folder: string, name: string, limit: usize): string throws Fil
 
 | Defect | Name | When |
 | --- | --- | --- |
-| `D0010` | `array_grew` | A method that visits an array reaches the length it had at the start, and the array is longer. From [version 0.6.0](#visiting-an-array-that-changes) on |
+| `D0010` | `array_grew` | A method that visits an array reaches the length it had at the start, or `sort(f)` ends, and the array is longer. From [version 0.6.0](#visiting-an-array-that-changes) on |
 
 The new case of `T0203`, assigning to a `ref` parameter, is of [version 0.4.0](#assigning-to-a-ref-parameter).
 
@@ -749,12 +749,20 @@ const more = list.filter((n) => {
 });                                   // D0010, at `filter`
 ```
 
-- The line in the error output is that of any defect, with the text `` array_grew: `filter` visits only the elements that were there when it started: add the others after it, or use `for...of` ``. The position is the name of the method.
+- The first line in the error output has the reason at the end, after the position, which is that of the name of the method:
+
+```
+defect D0010 array_grew at main.ty:1:19: `filter` visits only the elements that were there when it started: add the others after it, or use `for...of`
+```
+
+- `types test` shows the reason after the name, as in `D0009`: `` D0010 array_grew: `filter` visits only ... ``.
+- **The start is when the method starts,** after its arguments are evaluated. In `list.filter(make(list))`, what `make` adds is already there, and is visited.
 - **This is exactly where the two rules part.** A program that does not reach the defect has the result it had in 0.5, and the one of JavaScript, except for what is said below about an array that shrinks. So these are not a defect: `f` adds elements and `some` or `find` stops before the end; or `f` adds elements, and the array is no longer than at the start when the visit gets there.
 - **If the array shrinks, the visit ends at the first index that no longer exists.** The index goes up by one before each call and is compared with the current size, as before. No element is visited twice because of its index, but taking one from the front, as in `shift`, makes the next one be skipped, as in JavaScript. An element changed before its turn is visited with the new value.
 - When it ends early, `map` and `filter` return what they have so far, `reduce` returns the total so far, `some` returns `false`, `every` returns `true`, and `find` and `findIndex` return `null`. Two answers differ from JavaScript, because an array of Types has no holes: there, `map` returns an array of the first length, with holes at the end, and `find` and `findIndex` still call `f`, with `undefined`.
-- `sort(f)` does not change: it sorts a copy. `for...of`, also with `entries()`, does not change: it visits what is added, here and in JavaScript. It is the way to go through an array that grows, such as a list of pending work.
-- **A later version 0.x takes the defect away,** and the visit then ends at the length of the start, as in JavaScript. Then no result of 0.6.0 changes: what stopped starts to work. That version is listed in this document before a test changes.
+- **`sort(f)` stops with `D0010` if the array is longer at the end than at the start.** It sorts a copy, and until 0.5 it then replaced the whole content, so what `f` had added was lost without a warning. JavaScript keeps it after the sorted elements. The check is after the last call of `f`, before anything is written, and the reason is `` `sort` would lose the elements added while it sorted: add them after it ``. If the array is not longer, the result is that of JavaScript, also when `f` removed or changed elements: the sorted elements of the start. If `f` throws, there is no defect, as in [Types-2](types-2.md#9-arrays).
+- `for...of`, also with `entries()`, does not change: it visits what is added, here and in JavaScript. It is the way to go through an array that grows, such as a list of pending work.
+- **A later version 0.x takes the defect away,** and the visit then ends at the length of the start, and `sort` keeps what was added after the sorted elements, as in JavaScript. Then no result of 0.6.0 changes: what stopped starts to work. That version is listed in this document before a test changes.
 - The compiler does not refuse this case, because the array can have another name inside `f`.
 
 ### What 0.6.0 stops accepting
@@ -762,6 +770,7 @@ const more = list.filter((n) => {
 | Accepted by 0.5 | In 0.6.0 |
 | --- | --- |
 | A method of the list above that visits elements added by `f` | Compiles, and stops with `D0010`. Use `for...of`, or add the elements after the visit |
+| `sort(f)`, when `f` adds elements to the array, and it is longer at the end | Compiles, and stops with `D0010`. Add the elements after it |
 | A `ref` to a number or a `struct` that only answers, in a function in which a `default` inside of a loop or of another `switch` has a `break` | `T0302`, by the [rule](#3-ref-to-a-scalar-or-a-struct) that refuses the others. 0.5 accepted it by a [defect of the compiler](https://github.com/Gabuito/types/issues/111). The message is that of the others, and says to return the value instead |
 | A number, a `boolean`, a `struct` or a `string` lent to a `ref` parameter of type `T` or `T \| null`, with `T extends {}` | `T0302`, at the argument, by the [same rule](#3-ref-to-a-scalar-or-a-struct). 0.5 accepted it by a [defect of the compiler](https://github.com/Gabuito/types/issues/124): the function cannot change the variable of who called. Take the `ref` away from the parameter and from the call. An object or an array can still be lent |
 
@@ -777,7 +786,7 @@ A search of the text found two programs of the tests that visit elements that `f
 6. **The steps with more precision are tested:** the test counts how many times each step decided. Each step after the first is also run alone, on all the arguments of item 3 and on one million random ones, and gives the same bits. With the first step made to answer without looking at its bound, the test finds a wrong result.
 7. **Each line of the table of special values,** in `f64` and `f32`, has a test, with the bits.
 8. **What it costs:** the time of each function, in `f64` and `f32`, is measured against the C library of the system and published. There is no goal. A program that uses none of the functions has none of their code or tables.
-9. **Visiting:** in one million random programs, in which `f` adds, removes and changes elements, each of the seven methods gives the result of the rule above, and the visited elements and indexes are those of JavaScript. At least 50,000 end in `D0010`, and in every one of them 0.5 visits an element that JavaScript does not. No other program changes its result.
+9. **Visiting:** in one million random programs, in which `f` adds, removes and changes elements, each of the seven methods gives the result of the rule above, and the visited elements and indexes are those of JavaScript, without the calls of `find` and `findIndex` with an index that no longer exists. In one million more, `sort(f)` gives the result of JavaScript or, if and only if the array is longer at the end, `D0010`. Of each million, at least 50,000 end in `D0010`. In every one of the visits that do, 0.5 visits an element that JavaScript does not. No other program changes its result.
 10. **Compatibility:** all previous tests pass, with the changes listed above and no other, and the compiler compiles itself with identical bytes.
 
 Items 1 and 2 take hours, so they run once for each change of the code or tables of a function, and what they gave is written down with the commit. Each validation runs items 3, 5 and 7, and at least 100,000 random arguments of each function.

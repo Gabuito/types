@@ -62,3 +62,42 @@ So **the relative error of `v` is less than `2^s·((34·size + 3)·U + 2.02·E)`
 - *It ends.* If `M` were 0, or the largest one, for every `size`, the exact number would be as near as one wants to a multiple of `2^-128`, so it would be one.
 
 **`#bigTop(a, lost error)`** receives an `a` with less than `2^63·U` of error. It is halved until its integer part is 0, each time with 1 `U` more and half of the error before, and then its first bit is the top one. If instead it is less than 1/2, it is doubled `j` times, and the error with it: less than `2^(64 + j)·U`. The code counts one word more in `lost` at the first doubling, and at each 64 after it, so `64·lost >= 64 + j`. If the words end first, the step does not know, and `size` doubles.
+
+## What was measured
+
+On 29 December 2026, with this code and these tables. The bits and the errors take hours, so they run once for each change of the code or the tables, and not in each validation.
+
+**The bits**, against `compiler/test/math-reference.ts`, with no wrong result:
+
+| | `f32` | `f64` |
+| --- | --- | --- |
+| `exp`, `log`, `sin`, `cos` | all the 2^32 arguments, each function | 10 million drawn by their bits and 10 million useful ones, each function |
+| `pow` | 150 million useful pairs, a third of them with a negative `x`, and 1 million drawn by their bits | 15 million useful pairs, a third of them with a negative `x`, and 1 million drawn by their bits |
+
+The 2^32 arguments were compared with the C library in `f64`, whose error is less than `10^-15` of the result, and MPFR decided those that this error leaves open. The rest runs with `math.ts --draw`.
+
+**The error of each step**, divided by its bound (`math-bounds.ts --count 250000 --slow 250000`, with the seeds 901 to 905). More than one million useful arguments of each function went through each step, one step at a time:
+
+| | First step, the largest | Second step: where the exact result is in its interval | Decided by the first, the second and the last |
+| --- | ---: | ---: | ---: |
+| `exp` | 0.61 | 0.062 to 0.47 | 1,085,706, 44,110 and 0 |
+| `log` | 0.59 | 0.002 to 0.94 | 1,186,445, 1,568 and 0 |
+| `sin` | 0.58 | 0.38 to 0.59 | 1,127,126, 67,631 and 0 |
+| `cos` | 0.53 | 0.38 to 0.59 | 1,127,252, 67,555 and 0 |
+| `pow` | 0.62 | 0.049 to 0.95 | 1,191,878, 43,311 and 10 |
+
+- The interval of the second step is from 0 to 1, and it is one-sided: the exact result only has to be inside.
+- The error of the last step is less than a millionth of its bound, which is counted in whole words.
+- These counts have the hard cases, five times, so many more than usual reach the second step. **Without the bound of the first step,** each run finds from 4 to 231 wrong results in some 300,000 arguments. Without that of the second, it finds none: no known argument is that hard for 128 bits.
+
+**The time** of a call, with useful arguments (`math-speed.ts`), against the C library of the system, glibc 2.39, on an Intel Xeon of 2.6 GHz:
+
+| | `f64` | C | | `f32` | C | |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `exp` | 16.7 ns | 7.1 ns | 2.4 times | 17.7 ns | 2.3 ns | 7.7 times |
+| `log` | 13.2 ns | 3.7 ns | 3.6 times | 17.4 ns | 2.1 ns | 8.3 times |
+| `sin` | 22.4 ns | 11.0 ns | 2.0 times | 27.6 ns | 5.1 ns | 5.4 times |
+| `cos` | 22.2 ns | 10.9 ns | 2.0 times | 25.8 ns | 5.1 ns | 5.0 times |
+| `pow` | 76.6 ns | 19.5 ns | 3.9 times | 73.2 ns | 7.4 ns | 9.9 times |
+
+The C library does not promise the nearest number. In `f32` our functions calculate in `f64` first, which costs the same and gives most of the difference.

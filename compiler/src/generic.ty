@@ -386,6 +386,7 @@ function checkPassed(
   let written: Symbol | null = generic.params;
   let kept: u64 = 0; // the type of the first argument that is lent to a type parameter and cannot be
   let keptAt: u64 = 0;
+  let keptMarked: boolean = false; // the call says ref
   for (
     let parameter: Symbol | null = callee.params;
     parameter !== null;
@@ -427,6 +428,7 @@ function checkPassed(
         if (kept === 0) {
           kept = base;
           keptAt = value.at;
+          keptMarked = passed.flag !== 0;
         }
       } else {
         try checkLent(ref m, ref passed, type, name, call.flag !== 0 && passed === list);
@@ -442,7 +444,9 @@ function checkPassed(
       ref m,
       302,
       keptAt,
-      "a %1t cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes",
+      keptMarked
+        ? "a %1t cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes"
+        : "a %1t cannot be lent to a type parameter: take the `ref` away from the parameter, and return the new value if it changes",
       kept,
       0,
       0,

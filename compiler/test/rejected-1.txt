@@ -426,12 +426,12 @@ function f(ref s: u8[][]): void { s.§sort(); }
 === T0311 indexOf de funções
 function f(s: (() => void)[]): void { s.§indexOf(() => { }); }
 --- `(() => void)[]` has no method `indexOf`
-=== T0311 Math.PI
-function f(): void { const a = Math.§PI; }
---- `Math` has no field `PI`
+=== T0311 Math.E
+function f(): void { const a = Math.§E; }
+--- `Math` has no field `E`: it only has `PI`
 === T0311 Math que não existe
-function f(a: f64): void { const b = Math.§sin(a); }
---- `Math` has no function `sin`
+function f(a: f64): void { const b = Math.§tan(a); }
+--- `Math` has no function `tan`: it has `abs`, `ceil`, `cos`, `exp`, `floor`, `log`, `max`, `min`, `pow`, `sin`, `sqrt` and `trunc`
 === T0311 toFixed de inteiro
 function f(a: u8): void { const b = a.§toFixed(1); }
 --- `u8` has no method `toFixed`

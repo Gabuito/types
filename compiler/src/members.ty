@@ -63,6 +63,7 @@ import {
   E_CHOOSE,
   E_CONCAT,
   E_FIELD,
+  E_FLOAT,
   E_INDEX,
   E_INT,
   E_LAMBDA,
@@ -92,8 +93,11 @@ import {
   L_CONNECTION_READ,
   L_CONNECTION_WRITE,
   L_COPY,
+  L_COS,
   L_ENVIRONMENT,
   L_EXHAUSTED,
+  L_EXP,
+  L_EXP_SINGLE,
   L_FAILURE,
   L_FILLED,
   L_FILL_ALL,
@@ -117,6 +121,7 @@ import {
   L_KEY_BITS,
   L_LISTENER_ACCEPT,
   L_LISTENER_PORT,
+  L_LOG,
   L_MAP,
   L_MAP_GET,
   L_MAP_KEYS,
@@ -131,6 +136,7 @@ import {
   L_PARSE_USIZE,
   L_PLACE,
   L_PLAIN,
+  L_POW,
   L_POWER,
   L_PUT,
   L_READER_LINE,
@@ -147,6 +153,7 @@ import {
   L_SET_OF,
   L_SET_OF_FLOATS,
   L_SHIFT,
+  L_SIN,
   L_SLICE,
   L_SLICE_ARRAY,
   L_SORT_BY,
@@ -209,8 +216,10 @@ import {
   W_ARGS,
   W_BITS_OF,
   W_COMPARE,
+  W_COS,
   W_ENDS_WITH,
   W_ENTRIES,
+  W_EXP,
   W_FILL,
   W_FIND,
   W_FINISH,
@@ -222,6 +231,7 @@ import {
   W_JOIN,
   W_KIND,
   W_LENGTH,
+  W_LOG,
   W_MAP,
   W_MAP_TYPE,
   W_MATH,
@@ -233,8 +243,10 @@ import {
   W_PAD_START,
   W_PARSE,
   W_PEER,
+  W_PI,
   W_POP,
   W_PORT,
+  W_POW,
   W_PRINT,
   W_PROTOTYPE,
   W_PUSH,
@@ -248,6 +260,7 @@ import {
   W_SET,
   W_SET_TYPE,
   W_SHIFT,
+  W_SIN,
   W_SIZE,
   W_SLICE,
   W_SORT,
@@ -460,7 +473,12 @@ export function checkField(ref m: Compiler, ref n: Node): u64 throws Rejected | 
   const a = n.first!;
   const name: u64 = n.value;
   if (isMath(m, a)) {
-    try rejectNode(ref m, 311, n, "`Math` has no field %1n%1z", 0, 0);
+    if (name !== W_PI) {
+      try rejectNode(ref m, 311, n, "`Math` has no field %1n: it only has `PI`", 0, 0);
+    }
+    n.kind = E_FLOAT;
+    n.value = 0x400921fb54442d18;
+    return TY_F64;
   }
   const symbol = a.kind === E_NAME ? find(m, a.value) : null;
   if (
@@ -1650,11 +1668,13 @@ function isMath(m: Compiler, n: Node): boolean {
 
 function checkMath(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Rejected | Limit {
   const name: u64 = n.value;
-  if (name < W_SQRT || name > W_MAX) {
+  const called: u64 = mathLibrary(name);
+  if (called === 0 && (name < W_SQRT || name > W_MAX)) {
     suggest(ref m, tokenAt(m, n.at), mathHere());
     try rejectNode(ref m, 311, n, "`Math` has no function %1n%1z", 0, 0);
   }
-  const count: u64 = name >= W_MIN ? 2 : 1;
+  const isPair: boolean = name === W_MIN || name === W_MAX || name === W_POW;
+  const count: u64 = isPair ? 2 : 1;
   if (countList(m, n.second) !== count) {
     try rejectCount(ref m, n, n.second, count, count);
   }
@@ -1670,7 +1690,7 @@ function checkMath(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reject
   n.detail = null;
   n.mark = 0;
   m.managed = true;
-  if (name >= W_MIN) {
+  if (isPair) {
     const b = first.next!.first!;
     type = try checkPair(ref m, n, ref a, ref b, wanted);
     n.second = b;
@@ -1687,9 +1707,35 @@ function checkMath(ref m: Compiler, ref n: Node, wanted: u64): u64 throws Reject
   if (!isNumber(type)) {
     try unexpected(ref m, a, type, "found %1t, expected a number");
   }
-  n.kind = E_MATH;
   n.at = at;
+  if (called === 0) {
+    n.kind = E_MATH;
+    return type;
+  }
+  if (type !== TY_F32) {
+    try convertTo(ref m, ref a, type, TY_F64); // an integer of pow
+  }
+  const second = n.second;
+  const link = try made(ref m, n, S_EXPRESSION, 0);
+  link.first = a;
+  n.first = link;
+  n.second = null;
+  if (second !== null) {
+    try addArgument(ref m, ref n, ref second);
+  }
+  n.flag = 1;
+  try becomeCall(ref m, ref n, type === TY_F32 ? called + L_EXP_SINGLE - L_EXP : called);
   return type;
+}
+
+// The function of lib/math.ty that does what this one of Math does in f64, or 0.
+function mathLibrary(name: u64): u64 {
+  return name === W_EXP ? L_EXP
+    : name === W_LOG ? L_LOG
+    : name === W_POW ? L_POW
+    : name === W_SIN ? L_SIN
+    : name === W_COS ? L_COS
+    : 0;
 }
 
 // ---------------------------------------------------------------- predefined functions
@@ -1860,6 +1906,11 @@ export function askTokens(ref m: Compiler, ref needs: Needs, first: u64, last: u
         needs.parses = true;
       } else if (name === W_MATH) {
         needs.floats = true;
+        const made: u64 = mathLibrary(token + 2 < last ? wordAt(m, token + 2) : 0);
+        if (made !== 0) {
+          ask(ref needs, made);
+          ask(ref needs, made + L_EXP_SINGLE - L_EXP);
+        }
       } else if (name === W_COMPARE) {
         askAll(ref needs, L_COMPARE, L_COMPARE_FLOAT);
       } else if (name === W_MAP_TYPE || name === W_SET_TYPE) {
@@ -1949,6 +2000,7 @@ export function needsLibrary(m: Compiler): boolean {
             (before === P_DOT || before === P_CHAIN)
             && (
               (name >= W_SQRT && name <= W_TO_FIXED)
+              || mathLibrary(name) !== 0
               || (name >= W_MAP && name <= W_VALUES)
               || name === W_ADD
             )

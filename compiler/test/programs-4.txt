@@ -1957,3 +1957,18 @@ export function main(): void uses io.out {
 }
 --- 0
 8 false
+=== as funções de Math, com o tipo de quem chama
+export function main(): void uses io.out {
+  const x: f64 = 3;
+  const y: f32 = 3;
+  print(`${Math.pow(x, 2.0)} ${Math.pow(2, x)} ${Math.pow(x, -1)} ${Math.exp(1)} ${Math.log(x)} ${Math.sin(x)} ${Math.cos(x)}`);
+  print(`${Math.pow(y, 2)} ${Math.pow(2, y)} ${Math.pow(y, -1)} ${Math.exp(y)} ${Math.log(y)} ${Math.sin(y)} ${Math.cos(y)}`);
+  const single: f32 = Math.pow(2, 0.5);
+  const degrees: f64[] = [30, 90, 180];
+  const angles = degrees.map((d) => Math.sin(d * Math.PI / 180).toFixed(3)).join(" ");
+  print(`${single} ${f32(Math.PI)} ${-Math.PI} ${angles} ${1 / Math.sin(-0.0)}`);
+}
+--- 0
+9 8 0.3333333333333333 2.718281828459045 1.0986122886681098 0.1411200080598672 -0.9899924966004454
+9 8 0.33333334 20.085537 1.0986123 0.14112 -0.9899925
+1.4142135 3.1415927 -3.141592653589793 0.500 1.000 0.000 -Infinity

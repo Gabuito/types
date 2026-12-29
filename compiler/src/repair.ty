@@ -94,10 +94,13 @@ import {
   W_ALLOC,
   W_BITS_OF,
   W_CHECKED,
+  W_COS,
+  W_EXP,
   W_FILE_FAILED,
   W_FREE,
   W_IMPORT,
   W_LENGTH,
+  W_LOG,
   W_MAIN,
   W_MAP,
   W_MAP_TYPE,
@@ -430,6 +433,10 @@ function addFields(m: Compiler, ref list: u64[], type: u64, called: boolean): vo
 export function mathHere(): u64[] {
   const list: u64[] = [];
   for (let name: u64 = W_SQRT; name <= W_MAX; name++) {
+    list.push(name);
+  }
+  list.push(W_LOG);
+  for (let name: u64 = W_EXP; name <= W_COS; name++) {
     list.push(name);
   }
   return list;

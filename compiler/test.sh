@@ -101,6 +101,9 @@ start 5-lugares places.ts --seed "$seed" --count 1500
 start 5-indices bounds.ts
 start 5-visita visit.ts --seed "$seed"
 start 5-limites limits.ts
+wait
+for name in exp log sin cos pow; do start "5-math-$name" math.ts --only "$name" --seed "$seed"; done
+wait
 start 5-metodos methods.ts
 start 5-sem-uso unused.ts --seed "$seed"
 wait
@@ -137,6 +140,8 @@ start 8-manual-wine guide.ts --wine
 start 8-gramaticas-wine grammars.ts --wine --seed "$((seed + 1000))"
 wait
 start 8-colisoes-wine collisions.ts --wine
+wait
+for name in exp log sin cos pow; do start "8-math-$name-wine" math.ts --wine --only "$name" --seed "$((seed + 1000))" --count 10000; done
 wait
 start 8-metodos-wine methods.ts --wine
 start 8-sem-uso-wine unused.ts --wine --seed "$((seed + 1000))" --count 100

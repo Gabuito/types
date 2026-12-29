@@ -1888,6 +1888,9 @@ function checkRoot(
   place: Node,
   symbol: Symbol | null,
 ): void throws Rejected | Limit {
+  if (place.kind === E_FLOAT) { // Math.PI
+    try rejectNode(ref m, 203, place, "`PI` can only be read", 0, 0);
+  }
   const base = place.first!;
   const baseType: u64 = base.type;
   if (place.kind === E_FIELD) {

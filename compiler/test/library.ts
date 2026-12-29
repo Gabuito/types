@@ -80,6 +80,12 @@ const cases: Case[] = [
   // O número é pequeno demais para a conta curta: precisa das contas com muitos algarismos.
   ["#parseF64", parsed("f64", `0.${"0".repeat(300)}${"123456789".repeat(9)}`), "sim"],
   ["#parseSingle", parsed("f32", "1.5"), "sim"],
+  ...["exp", "log", "sin", "cos"].flatMap((name): Case[] => [
+    [`#${name}`, `if (Math.${name}(f64(1)) < 3) { write("sim"); }`, "sim"],
+    [`#${name}Single`, `if (Math.${name}(f32(1)) < 3) { write("sim"); }`, "sim"],
+  ]),
+  ["#pow", `if (Math.pow(f64(3), 2) === 9) { write("sim"); }`, "sim"],
+  ["#powSingle", `if (Math.pow(f32(3), 2) === 9) { write("sim"); }`, "sim"],
 ];
 
 const folder = workFolder("library");
@@ -105,7 +111,7 @@ const defs = readFileSync(join(root, "compiler/src/defs.ty"), "utf8");
 const numbered = defs.match(/^export const WORDS: string =\s+"(.*)";/m)![1]!.split(" ");
 const known = new Set([...defs.matchAll(/^(?:export )?const L_\w+: u64 = (\d+);/gm)].map((found) => numbered[Number(found[1]) - 1]!));
 const lib = join(root, "compiler/lib");
-const declared = readdirSync(lib).flatMap((file) => [...readFileSync(join(lib, file), "utf8").matchAll(/^(?:function|interface|const) (#\w+)/gm)].map((found) => found[1]!));
+const declared = readdirSync(lib).flatMap((file) => [...readFileSync(join(lib, file), "utf8").matchAll(/^(?:function|interface|const|struct) (#\w+)/gm)].map((found) => found[1]!));
 const tested = new Set(cases.map(([name]) => name));
 for (const name of declared) if (known.has(name) && !tested.has(name)) fail(`${name} não tem um caso`);
 for (const name of tested) if (!known.has(name) || !declared.includes(name)) fail(`${name} não é uma função de lib/ que o compilador chama`);

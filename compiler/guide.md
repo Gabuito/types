@@ -114,7 +114,7 @@ function area(width: u32, height: u32): u32 throws Overflow {
 - `checked` can throw `Overflow`, `DivisionByZero` and `OutOfRange` (conversions and shifts), only those that the operations in it can cause.
 - `>>` keeps the sign of signed types. There is no `>>>`, `**`, `==` or `!=`. `%` does not exist for `f32` and `f64`.
 - `a - b` with unsigned numbers is a defect if `b > a`. In a loop that counts down, use `for (let i: usize = n; i > 0; i--)` and `i - 1`.
-- `Math` has only `sqrt floor ceil trunc` (for `f32` and `f64`), `abs`, `min(a, b)` and `max(a, b)` (any one type).
+- `Math` has only `PI`, `sqrt floor ceil trunc exp log sin cos pow(x, y)` (for `f32` and `f64`), `abs`, `min(a, b)` and `max(a, b)` (any one type). For a square root, write `sqrt`, not `pow(x, 0.5)`.
 
 ## Text
 

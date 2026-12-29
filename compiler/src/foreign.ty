@@ -162,7 +162,7 @@ export function rejectHabit(ref m: Compiler): void throws Rejected {
     );
   }
   if (kind === P_STAR && before === P_STAR && touches(m, token - 1)) {
-    try refuse(ref m, "there is no `**`: write the product, as in `x * x`");
+    try refuse(ref m, "there is no `**`: write the product, as in `x * x`, or `Math.pow(x, y)`");
   }
   if (kind === P_SLASH && !endsValue(m, token - 1)) {
     try refuse(
@@ -671,10 +671,9 @@ export function insteadOfType(name: string): string {
 // The same for a method of a value of this kind.
 export function insteadOfMethod(of: string, name: string): string {
   if (of === "Math") {
-    return name === "pow" ? "write the product, as in `x * x`"
-      : name === "round" ? "write `Math.floor(x + 0.5)`"
+    return name === "round" ? "write `Math.floor(x) + (x - Math.floor(x) >= 0.5 ? 1 : 0)`, with the value in a variable `x`"
       : name === "random" ? "use `randomBelow(n)` of `std/random`"
-      : "";
+      : "it has `abs`, `ceil`, `cos`, `exp`, `floor`, `log`, `max`, `min`, `pow`, `sin`, `sqrt` and `trunc`";
   }
   if (name === "toString" || name === "toLocaleString") {
     return of === "array" ? "write `a.join(s)`, of a `string[]`"

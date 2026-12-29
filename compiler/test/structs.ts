@@ -9,7 +9,7 @@ import { rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { countDid, compiler as built, exe, wine, workFolder } from "./system.ts";
+import { collect, countDid, compiler as built, exe, wine, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -22,8 +22,10 @@ const { values: options } = parseArgs({
     compiler: { type: "string", default: built },
     wine: { type: "boolean" },
     work: { type: "string" },
+    collect: { type: "boolean" }, // ver system.ts
   },
 });
+const checked = collect ? ["--debug-alloc"] : [];
 const EACH = Number(options.each);
 const compiler = resolve(options.compiler);
 const folder = workFolder("structs");
@@ -180,7 +182,7 @@ ${small.map(({ type, list }) => {
     const output = join(folder, `layout${exe}`);
     writeFileSync(source, text);
     writeFileSync(join(folder, "layout.c"), c);
-    const build = launch(compiler, ["build", "--internal", source, "-o", output]);
+    const build = launch(compiler, ["build", "--internal", source, "-o", output, ...checked]);
     const reference = spawnSync("clang", [join(folder, "layout.c"), "-o", join(folder, "layout-c")], { encoding: "utf8" });
     // o clang só escreve a tabela, sem ligar nada, e assim diz a disposição dos dois sistemas
     const tables = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"].map((target) => {
@@ -1029,14 +1031,14 @@ async function programs(): Promise<void> {
       const source = join(folder, `program${worker}.ty`);
       const output = join(folder, `program${worker}${exe}`);
       writeFileSync(source, made.text);
-      const build = await start(compiler, ["build", "--internal-did", source, "-o", output]);
+      const build = await start(compiler, ["build", "--internal-did", source, "-o", output, ...checked]);
       countDid(did, build.stderr);
       if (build.status !== 0) {
         failed(`semente ${options.seed}, a partir do ${first}: ${build.stderr.slice(0, 600)}`, made.text);
         continue;
       }
       const other = join(folder, `plain${worker}${exe}`);
-      if (options.plain) await start(compiler, ["build", "--internal-plain", source, "-o", other]);
+      if (options.plain) await start(compiler, ["build", "--internal-plain", source, "-o", other, ...checked]);
       for (let i = 0; i < made.expected.length; i++) {
         const { output: wanted, stops } = made.expected[i]!;
         const got = await start(output, [String(i)]);
@@ -1122,7 +1124,7 @@ function movements(): void {
     const output = join(folder, `moves${exe}`);
     const text = `${tests.join("")}export function main(): void uses io.out {\n${tests.map((_, i) => `  m${i}();\n`).join("")}}\n`;
     writeFileSync(source, text);
-    const build = launch(compiler, ["build", source, "-o", output]);
+    const build = launch(compiler, ["build", source, "-o", output, ...checked]);
     if (build.status !== 0) {
       failed(`${build.stderr || build.stdout}`.slice(0, 500), text);
       continue;

@@ -4,16 +4,17 @@
 // limites do primeiro passo e do segundo, para ver que sem eles há resultado errado. Leva alguns minutos: roda quando o
 // código ou as tabelas mudam, e não em cada validação.
 // Uso: node compiler/test/math-bounds.ts [--seed N] [--count N] [--only exp] [--slow N]
+//      node compiler/test/math-bounds.ts --file ARQUIVO --only pow: só os casos de uma lista.
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { drawn, hard, program, setSeed, type Case } from "./math-cases.ts";
+import { drawn, hard, listed, program, setSeed, type Case } from "./math-cases.ts";
 import { NAMES, bitsOf, fromBits, reference, unrounded, type Name } from "./math-reference.ts";
 import { compiler, root, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
-  options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "1000000" }, slow: { type: "string", default: "20000" }, only: { type: "string" } },
+  options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "1000000" }, slow: { type: "string", default: "20000" }, only: { type: "string" }, file: { type: "string" } },
 });
 const folder = workFolder("math-bounds");
 let failures = 0;
@@ -67,9 +68,10 @@ const ratio = (a: bigint, b: bigint) => (b === 0n ? (a === 0n ? 0 : Infinity) : 
 
 for (const name of NAMES.filter((one) => options.only === undefined || one === options.only)) {
   setSeed(options.seed);
-  const chosen = hard(name, false).map(([x, y]): Case => [name === "pow" ? Math.abs(x) : x, y]);
+  const given = options.file ? listed(readFileSync(options.file, "utf8")) : hard(name, false);
+  const chosen = given.map(([x, y]): Case => [name === "pow" ? Math.abs(x) : x, y]);
   const seen = { A: 0, B: 0, C: 0 }, most = { A: 0, B: 0, C: 0 }, least = { B: 1 }, decided = [0, 0, 0];
-  for (const [first, count] of [[1, Number(options.count)], [2, Number(options.count)], [3, Number(options.slow)]] as const) {
+  for (const [first, count] of [[1, options.file ? 0 : Number(options.count)], [2, options.file ? 0 : Number(options.count)], [3, options.file ? 0 : Number(options.slow)]] as const) {
     for (let from = -1; from < count; from = Math.max(from, 0) + (from < 0 ? 0 : 50000)) {
       if (from === -1 && first === 3 && chosen.length > 5000) chosen.length = 5000;
       const cases = from < 0 ? chosen : Array.from({ length: Math.min(50000, count - from) }, (_, i): Case => { const [x, y] = drawn(name, false, i); return [name === "pow" ? Math.abs(x) : x, y]; });
@@ -115,7 +117,7 @@ for (const name of NAMES.filter((one) => options.only === undefined || one === o
   const blind = build("blind", library.replace(/(const own_(?:EXP|LOG|LINE|TURN)_ERROR\w*: f64 = )[^;]+;/g, "$10.0;") + caller);
   const reckless = build("reckless", swap(library, "return first === own_nearestBits(top, last, true, k, false) ? first : own_UNSURE;", "return first;") + caller);
   setSeed(options.seed);
-  const cases = [...chosen, ...Array.from({ length: 300000 }, (_, i): Case => { const [x, y] = drawn(name, false, i); return [name === "pow" ? Math.abs(x) : x, y]; })];
+  const cases = [...given.map(([x, y]): Case => [name === "pow" ? Math.abs(x) : x, y]), ...Array.from({ length: options.file ? 0 : 300000 }, (_, i): Case => { const [x, y] = drawn(name, false, i); return [name === "pow" ? Math.abs(x) : x, y]; })];
   const right = run(build("right", library + caller), name, 1, cases);
   const wrong = [run(blind, name, 1, cases), run(reckless, name, 2, cases)].map((lines) => cases.filter((_, i) => lines[i] !== right[i]).length);
   console.log(`${name}: sem o limite do primeiro passo, ${wrong[0]} de ${cases.length} errados; sem o do segundo, ${wrong[1]}`);

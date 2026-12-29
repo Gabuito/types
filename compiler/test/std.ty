@@ -227,6 +227,24 @@ function act(what: string, path: string, text: string): string throws FileFailed
     case "rename":
       try rename(path, text);
       return "ok";
+    case "names": { // dois nomes que nascem aqui, de todos os tamanhos até este: quantas trocas não chegaram ao arquivo
+      let wrong: u32 = 0;
+      const most = parse<usize>(path) ?? 1;
+      for (let i: usize = 1; i <= most; i++) {
+        for (let j: usize = 1; j <= most; j++) {
+          const first = "a".repeat(i);
+          const second = "b".repeat(j);
+          const wanted = `${i} e ${j}`;
+          try writeText(first, wanted);
+          try rename(first, second);
+          wrong += (try readText(second)) === wanted ? 0 : 1;
+          try replaceText(second, first);
+          wrong += (try readText(second)) === first ? 0 : 1;
+          try remove(second);
+        }
+      }
+      return `${wrong}`;
+    }
     case "nul":
       try fill(try createFile(`${path}\0a`), text);
       return "ok";

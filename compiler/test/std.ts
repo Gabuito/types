@@ -166,6 +166,8 @@ expect("um só", [existsSync(at("b")), text("c")], [false, "yzz"]);
 
 mkdirSync(at("cheia/dentro"), { recursive: true });
 mkdirSync(at("vaga"));
+// Um nome não pode sumir da memória entre o pedido do endereço dele e a chamada ao sistema.
+for (const stress of ["0", "1"]) expect("dois nomes que o programa criou", said(["names::40"], { variables: { TYPES_GC_STRESS: stress } }), ["0"]);
 check("pasta com o nome de um arquivo", "rename::cheia::c", "falhou: notDirectory");
 expect("os dois continuam", [text("c"), existsSync(at("cheia/dentro"))], ["yzz", true]);
 check("arquivo com o nome de uma pasta", "rename::c::vaga", "falhou: notFile");

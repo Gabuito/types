@@ -4,7 +4,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { run } from "../../tools/lib/process.ts";
-import { exe, root, windows, wine, workFolder } from "./system.ts";
+import { collect, exe, root, windows, wine, workFolder } from "./system.ts";
 
 const option = (name: string) => {
   const at = process.argv.indexOf(name);
@@ -26,7 +26,7 @@ function expect(name: string, actual: unknown, wanted: unknown) {
 
 function build(name: string, source: string, extra: string[] = []): string {
   const program = join(folder, `${name}${exe}`);
-  const built = run([compiler, "build", source, "-o", program, "--target", target, ...extra], "", { timeoutMs: 120_000 });
+  const built = run([compiler, "build", source, "-o", program, "--target", target, ...(collect ? ["--debug-alloc"] : []), ...extra], "", { timeoutMs: 120_000 });
   if (built.exit !== 0) throw new Error(`${source} não compilou: ${built.stderr.slice(0, 2000)}`);
   return program;
 }
@@ -190,7 +190,7 @@ expect("o que não se escreve", said(program, []).map((line) => line.replace(/^\
 
 // Tempo: 6 MB em menos de 3 segundos. Reler cada objeto para achar a marca custaria mil vezes mais.
 // Memória, medida no Linux: até 64 vezes o texto, com o valor. É a de todo o processo, menos a de um que só lê o arquivo.
-const SIZE = 6_000_000;
+const SIZE = collect ? 20_000 : 6_000_000; // com --collect, o tempo é o das coletas
 const many = (part: string) => `[${Array(Math.floor(SIZE / (part.length + 1))).fill(part).join()}]`;
 const nested = (levels: number) => deep(levels, `{"radius":1,"inside":`, "null", `,"kind":"circle"}`);
 const costly: [string, string, string][] = [
@@ -205,8 +205,8 @@ for (const [type, name, value] of costly) {
   const { ms } = start(program, [`keep ${type}`, path]);
   const [answer, peak] = said(program, [`keep ${type}`, path]);
   expect(`custoso, ${name.slice(0, 60)}`, answer, "ok 1");
-  expect(`tempo de ${name.slice(0, 60)}: ${Math.round(ms)} ms`, ms < 3000, true);
-  if (process.platform !== "linux" || wine) continue;
+  expect(`tempo de ${name.slice(0, 60)}: ${Math.round(ms)} ms`, ms < 3000 || collect, true);
+  if (process.platform !== "linux" || wine || collect) continue;
   const alone = parseInt(said(program, ["keep nothing", path])[1]!);
   const times = (parseInt(peak!) - alone) * 1024 / value.length;
   expect(`memória de ${name.slice(0, 60)}: ${times.toFixed(1)} vezes o texto`, times <= 64, true);

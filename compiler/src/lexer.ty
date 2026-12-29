@@ -305,6 +305,9 @@ export function lex(
     }
     if (startsName(c) || (c === 35 && (m.inLibrary || m.internal))) {
       const start: u64 = pos;
+      if (c === 35 && !m.inLibrary) {
+        m.modules[file].usesSystem = true;
+      }
       pos++;
       while (continuesName(s[pos])) {
         pos++;

@@ -284,7 +284,7 @@ export function promotePieces(ref g: Graph): void {
   const kept: boolean[] = []; // it stays in the frame
   const places: u64[][] = []; // by piece: distance, type and variable of each number
   for (let piece: u64 = 0; piece < g.pieces; piece++) {
-    kept.push(false);
+    kept.push(g.stays[piece]);
     places.push([]);
   }
   for (let i: u64 = 1; i < g.count; i++) {

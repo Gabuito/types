@@ -1972,3 +1972,24 @@ export function main(): void uses io.out {
 9 8 0.3333333333333333 2.718281828459045 1.0986122886681098 0.1411200080598672 -0.9899924966004454
 9 8 0.33333334 20.085537 1.0986123 0.14112 -0.9899925
 1.4142135 3.1415927 -3.141592653589793 0.500 1.000 0.000 -Infinity
+=== o struct de um objeto que ninguém mais usa, durante a chamada que o lê
+struct Point { x: f64; y: f64; }
+interface Shape { at: Point; }
+function shown(p: Point, k: u32): string {
+  const text = "ab".repeat(12);
+  return k > 0 ? shown(p, k - 1) : `${text.length} ${p.x} ${p.y}`;
+}
+function last(k: f64): string {
+  const shape: Shape = { at: { x: k, y: k + 1 } };
+  const list: Point[] = [{ x: k + 2, y: k + 3 }];
+  return `${shown(shape.at, 3)}, ${shown(list[0], 3)}`;
+}
+export function main(): void uses io.out {
+  for (let k: f64 = 1; k < 4; k++) {
+    print(last(k));
+  }
+}
+--- 0
+24 1 2, 24 3 4
+24 2 3, 24 4 5
+24 3 4, 24 5 6

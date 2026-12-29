@@ -219,6 +219,7 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 
 
 %define EXIT_DEFECT  101
+%define DEFECT_GREW  10
 %define EXIT_NOCPU   102
 %define EXIT_EXHAUSTED 105
 %define EXIT_OUTPUT  106

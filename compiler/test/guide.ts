@@ -83,7 +83,7 @@ expect(tested.exit === 0 && /\b1 passed/.test(said(tested)), "os testes do proje
 // ------------------------------------------------------------------ o que o texto cita
 
 // Todo código de erro e de defeito que o texto cita existe, com o nome que ele dá.
-const names = new Map([...["types-0", "types-1", "types-2", "types-3"].map((name) => readFileSync(join(root, `docs/${name}.md`), "utf8")).join("\n").matchAll(/`([TD]\d{4})` \| `(\w+)`/g)].map((m) => [m[1]!, m[2]!]));
+const names = new Map([...["types-0", "types-1", "types-2", "types-3", "types-4"].map((name) => readFileSync(join(root, `docs/${name}.md`), "utf8")).join("\n").matchAll(/`([TD]\d{4})` \| `(\w+)`/g)].map((m) => [m[1]!, m[2]!]));
 for (const [, code, name] of text.matchAll(/`([TD]\d{4})`(?: (\w+_\w+))?/g)) {
   expect(names.has(code!) && (name === undefined || names.get(code!) === name), `${code} ${name ?? ""}`, `na norma: ${names.get(code!) ?? "não existe"}`);
 }

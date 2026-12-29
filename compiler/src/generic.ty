@@ -1,6 +1,7 @@
 import { caseOfObject, onlyCase } from "./cases.ty";
 import {
   checkArgument,
+  checkAs,
   checkExpression,
   checkLent,
   checkPair,
@@ -30,8 +31,11 @@ import {
   isFunctional,
   isInterface,
   isLinear,
+  isLiterals,
   isManaged,
   isOpen,
+  isParameter,
+  isStored,
   isStruct,
   isUnion,
   isUnknown,
@@ -67,6 +71,7 @@ import {
   LIMITED_ORDERED,
   L_COMPARE,
   L_COMPARE_FLOAT,
+  L_MAP,
   L_SORT_BY,
   NONE,
   SY_FUNCTION,
@@ -379,6 +384,8 @@ function checkPassed(
 ): void throws Rejected | Limit {
   let argument: Node | null = list;
   let written: Symbol | null = generic.params;
+  let kept: u64 = 0; // the type of the first argument that is lent to a type parameter and cannot be
+  let keptAt: u64 = 0;
   for (
     let parameter: Symbol | null = callee.params;
     parameter !== null;
@@ -409,12 +416,37 @@ function checkPassed(
       }
     }
     if (parameter.marked) {
-      try checkLent(ref m, ref passed, type, name, call.flag !== 0 && passed === list);
+      const base: u64 = withoutNull(type);
+      if (
+        isParameter(m, withoutNull(asked))
+        && (isStored(base) || base === TY_STRING || isLiterals(m, base) || isFunctional(m, base))
+        && !inInstance(m) // there, the call that gave this type to T was checked
+      ) {
+        const lent = value;
+        try checkAs(ref m, ref lent, type);
+        if (kept === 0) {
+          kept = base;
+          keptAt = value.at;
+        }
+      } else {
+        try checkLent(ref m, ref passed, type, name, call.flag !== 0 && passed === list);
+      }
     } else {
       try checkArgument(ref m, ref passed, type, name);
     }
     argument = argument!.next;
     written = written!.next;
+  }
+  if (kept !== 0) { // after what is wrong with the arguments
+    try reject(
+      ref m,
+      302,
+      keptAt,
+      "a %1t cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes",
+      kept,
+      0,
+      0,
+    );
   }
   // A type parameter is the same in every place that cites it, so all of them do what any does.
   // Where the argument may be changed, as in an array, this is compared with its type.
@@ -1111,6 +1143,12 @@ function callGeneric(
   n.note = 0;
   m.managed = true;
   return try checkGeneric(ref m, ref n, ref generic, ref list, said, wanted);
+}
+
+// These call f with the elements of an array, and can end with a defect at the place of who called them.
+// #forEach, which no accepted program has, is between them.
+export function isVisit(name: u64): boolean {
+  return name >= L_MAP && name <= L_SORT_BY;
 }
 
 // The same for a method, whose object goes before the other arguments and was already checked.

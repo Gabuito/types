@@ -386,6 +386,47 @@ function f(ref §a: u32, c: boolean): void { if (c) { a = 1; } else { a = 2; } }
 struct P { x: u32; y: u32; }
 function f(ref §p: P): void { p.x = 1; p = { x: 1, y: 2 }; }
 --- every path assigns `p` before reading it, so it is only an answer: return the value, or a `struct` with all of them
+=== T0302 ref que só responde, com break no default dentro de um laço
+function f(k: u32, ref §n: u32): void { while (true) { switch (k) { case 1: break; default: break; } n = 8; return; } }
+--- every path assigns `n` before reading it, so it is only an answer: return the value, or a `struct` with all of them
+=== T0302 ref que só responde, com break no default dentro de outro switch
+function f(k: u32, ref §n: u32): void { switch (k) { case 1: switch (k) { case 1: break; default: break; } break; default: break; } n = 8; }
+--- every path assigns `n` before reading it, so it is only an answer: return the value, or a `struct` with all of them
+=== T0302 número emprestado a um parâmetro de tipo
+function same<T extends {}>(ref x: T): boolean { return true; }
+function f(): void { let n: u32 = 1; same(ref §n); }
+--- a `u32` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
+=== T0302 boolean emprestado a um parâmetro de tipo, sem a marca
+function same<T extends {}>(ref x: T): boolean { return true; }
+function f(): void { let n: boolean = true; same(§n); }
+--- a `boolean` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
+=== T0302 string const emprestada a T | null
+function isEmpty<T extends {}>(ref x: T | null): boolean { return x === null; }
+function f(): void { const s: string | null = "a"; isEmpty(ref §s); }
+--- a `string` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
+=== T0302 união de textos emprestada a um parâmetro de tipo
+type Way = "up" | "down";
+function same<T extends {}>(ref x: T): boolean { return true; }
+function f(): void { let w: Way = "up"; same<Way>(ref §w); }
+--- a `Way` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
+=== T0201 o nome que não existe, antes de o tipo dele não poder ser emprestado
+type Way = "up" | "down";
+function same<T extends {}>(ref x: T): boolean { return true; }
+function f(): void { same<Way>(ref §w); }
+--- `w` is not declared
+=== T0302 função emprestada a um parâmetro de tipo
+function same<T extends {}>(ref x: T): boolean { return true; }
+function f(): void { let g: () => void = () => { }; same(ref §g); }
+--- a `() => void` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
+=== T0302 número que uma função dada mudava por um parâmetro de tipo
+function apply<T extends {}>(ref x: T, f: (ref x: T) => void): void { f(ref x); }
+function f(): void { let n: u32 = 7; apply(ref §n, (ref x) => { x++; }); }
+--- a `u32` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
+=== T0319 struct emprestado a um parâmetro de tipo
+struct P { x: u32; y: u32; }
+function same<T extends {}>(ref x: T): boolean { return true; }
+function f(): void { let p: P = { x: 1, y: 2 }; §same(ref p); }
+--- `P` is a `struct`, which has no limit with fields: write a function for this type, or use an `interface`
 === T0302 ref que só responde, com catch
 class E extends Error {}
 function g(c: boolean): void throws E { if (c) { throw new E(); } }

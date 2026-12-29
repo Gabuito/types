@@ -50,7 +50,6 @@ interface Walk {
   breaks: Meet | null;
   continues: Meet | null;
   thrown: Meet | null; // the paths to the `catch` around
-  isLoose: boolean; // in a `default` where 0.5.0 took a `break` to the wrong place, and refused less
 }
 
 export function checkAnswers(ref m: Compiler, f: Func): void {
@@ -71,7 +70,6 @@ export function checkAnswers(ref m: Compiler, f: Func): void {
       breaks: null,
       continues: null,
       thrown: null,
-      isLoose: false,
     };
     const body = f.body!;
     walk(ref w, body);
@@ -229,12 +227,9 @@ function walk(ref w: Walk, n: Node | null): void {
     go(ref w, start);
     if (n.third !== null) { // else the cases are all there are
       const outer = w.breaks;
-      const loose = w.isLoose;
       w.breaks = end;
-      w.isLoose = outer !== null;
       walk(ref w, n.third);
       w.breaks = outer;
-      w.isLoose = loose;
       meet(w, ref end);
     }
     go(ref w, end);
@@ -251,7 +246,6 @@ function walk(ref w: Walk, n: Node | null): void {
   } else if (kind === S_BREAK) {
     const target = w.breaks!;
     meet(w, ref target);
-    w.isUsed = w.isUsed || w.isLoose; // what 0.5.0 accepted, a correction of it accepts
     w.reached = false;
   } else if (kind === S_CONTINUE) {
     const target = w.continues!;
@@ -274,23 +268,19 @@ function walk(ref w: Walk, n: Node | null): void {
 
 function walkCases(ref w: Walk, n: Node, start: Meet, ref end: Meet): void {
   const outer = w.breaks;
-  const loose = w.isLoose;
   w.breaks = end;
-  w.isLoose = false;
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
     go(ref w, start);
     walk(ref w, clause.second);
     meet(w, ref end);
   }
   w.breaks = outer;
-  w.isLoose = loose;
 }
 
 // The state only goes from blank to assigned, so a second round finds nothing new.
 function walkLoop(ref w: Walk, n: Node): void {
   const outer = w.breaks;
   const around = w.continues;
-  const loose = w.isLoose;
   const exits = noPath();
   const rounds = noPath();
   if (n.kind === S_EACH) {
@@ -306,7 +296,6 @@ function walkLoop(ref w: Walk, n: Node): void {
   }
   w.breaks = exits;
   w.continues = rounds;
-  w.isLoose = false;
   walk(ref w, n.body);
   meet(w, ref rounds);
   if (n.kind === S_LOOP) {
@@ -315,6 +304,5 @@ function walkLoop(ref w: Walk, n: Node): void {
   }
   w.breaks = outer;
   w.continues = around;
-  w.isLoose = loose;
   go(ref w, exits);
 }

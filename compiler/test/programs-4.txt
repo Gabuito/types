@@ -1311,27 +1311,6 @@ export function main(): void uses io.out {
 --- 0
 5
 3
-=== break no default dentro de um laço: aceito desde a 0.5.0
-// Todo caminho troca `n` antes de ler. A norma pede T0302, mas uma correção não recusa o que a 0.5.0 aceitou.
-function last(k: u32, ref n: u32): void {
-  while (true) {
-    switch (k) {
-      case 1:
-        break;
-      default:
-        break;
-    }
-    n = 8;
-    return;
-  }
-}
-export function main(): void uses io.out {
-  let n: u32 = 4;
-  last(2, ref n);
-  print(n);
-}
---- 0
-8
 === último case sem break, em laço, com ref, struct e own
 struct Point { x: i32; y: i32; }
 type Way = "up" | "down" | "stay";
@@ -1925,3 +1904,56 @@ export function main(): void uses io.out {
 127
 2147483648
 127
+=== objeto, vetor, Map e Set emprestados a um parâmetro de tipo, também de uma genérica a outra
+interface Point { x: u32; }
+function isEmpty<T extends {}>(ref x: T | null): boolean { return x === null; }
+function same<T extends {}>(ref x: T): boolean { return !isEmpty(ref x); }
+function through<T extends {}>(ref x: T): boolean { return same(ref x); }
+function firstOf<T extends {}>(ref list: T[]): boolean { let one = list[0]; return same(ref one); }
+export function main(): void uses io.out {
+  let p: Point = { x: 1 };
+  let list: u32[] = [1];
+  let none: string[] | null = null;
+  let map = new Map<string, u32>();
+  let set = new Set<u32>();
+  print(`${same(ref p)} ${through(ref list)} ${isEmpty(ref none)} ${through(ref map)} ${same(ref set)}`);
+  let numbers: u32[] = [5];
+  let texts = ["a"];
+  let points = [p];
+  print(`${firstOf(ref numbers)} ${firstOf(ref texts)} ${firstOf(ref points)}`);
+}
+--- 0
+true true true true true
+true true true
+=== o tamanho do começo é o de depois de avaliar os argumentos
+function longer(ref list: u32[]): (x: u32, i: usize) => boolean { list.push(9); return (x, i) => x > 1; }
+export function main(): void uses io.out {
+  const a: u32[] = [1, 2];
+  print(a.filter(longer(ref a)).map((x) => `${x}`).join(" "));
+}
+--- 0
+2 9
+=== sort com uma função que acrescenta, tira ou lança
+class Stop extends Error {}
+export function main(): void uses io.out {
+  const a: u32[] = [3, 1, 2];
+  a.sort((x, y) => { a.pop(); return x > y ? 1 : -1; });
+  print(a.map((x) => `${x}`).join(" "));
+  try {
+    try a.sort((x, y): i32 => { a.push(7); throw new Stop(); });
+  } catch (e) { switch (e.kind) { case "Stop": print(a.length); } }
+  a.§sort((x, y) => { a.push(9); return x > y ? 1 : -1; });
+}
+--- D0010
+1 2 3
+4
+=== o que era emprestado a um parâmetro de tipo, como a mensagem ensina
+function isEmpty<T extends {}>(x: T | null): boolean { return x === null; }
+function apply<T extends {}>(x: T, f: (x: T) => T): T { return f(x); }
+export function main(): void uses io.out {
+  let n: u32 = 7;
+  n = apply(n, (x) => x + 1);
+  print(`${n} ${isEmpty(n)}`);
+}
+--- 0
+8 false

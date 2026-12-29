@@ -79,3 +79,9 @@ export function countDid(counts: Record<string, number>, stderr: string): void {
   if (/^wrong [1-9]/m.test(stderr)) throw new Error("o grafo tem um valor do tipo errado");
   for (const [, name, times] of stderr.matchAll(/^([a-z]+) (\d+)$/gm)) if (name !== "wrong") counts[name!] = (counts[name!] ?? 0) + (times === "0" ? 0 : 1);
 }
+
+// O motivo que um D0010 mostra depois da posição do nome do método.
+export const grew = (method: string): string =>
+  method === "sort"
+    ? "`sort` would lose the elements added while it sorted: add them after it"
+    : `\`${method}\` visits only the elements that were there when it started: add the others after it, or use \`for...of\``;

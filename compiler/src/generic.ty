@@ -71,7 +71,6 @@ import {
   LIMITED_ORDERED,
   L_COMPARE,
   L_COMPARE_FLOAT,
-  L_FOR_EACH,
   L_MAP,
   L_SORT_BY,
   NONE,
@@ -1146,12 +1145,13 @@ function callGeneric(
   return try checkGeneric(ref m, ref n, ref generic, ref list, said, wanted);
 }
 
-// The same for a method, whose object goes before the other arguments and was already checked.
 // These call f with the elements of an array, and can end with a defect at the place of who called them.
+// #forEach, which no accepted program has, is between them.
 export function isVisit(name: u64): boolean {
-  return name >= L_MAP && name <= L_SORT_BY && name !== L_FOR_EACH;
+  return name >= L_MAP && name <= L_SORT_BY;
 }
 
+// The same for a method, whose object goes before the other arguments and was already checked.
 export function methodGeneric(
   ref m: Compiler,
   ref n: Node,

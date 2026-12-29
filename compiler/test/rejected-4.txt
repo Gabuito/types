@@ -409,6 +409,11 @@ type Way = "up" | "down";
 function same<T extends {}>(ref x: T): boolean { return true; }
 function f(): void { let w: Way = "up"; same<Way>(ref §w); }
 --- a `Way` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
+=== T0201 o nome que não existe, antes de o tipo dele não poder ser emprestado
+type Way = "up" | "down";
+function same<T extends {}>(ref x: T): boolean { return true; }
+function f(): void { same<Way>(ref §w); }
+--- `w` is not declared
 === T0302 função emprestada a um parâmetro de tipo
 function same<T extends {}>(ref x: T): boolean { return true; }
 function f(): void { let g: () => void = () => { }; same(ref §g); }

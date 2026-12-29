@@ -18,6 +18,8 @@ export const rules: Rule[] = [];
 
 // O erro que entra sem que outro saia: um programa que a norma manda recusar agora. A mensagem é a inteira, e o que está
 // escrito antes do lugar dela precisa ter a forma que a norma lista.
+// Pode tomar o lugar de um erro da mesma instrução, porque o que depende de uma expressão com erro não é acusado (seção
+// 12 de Types-3): o do próprio argumento sem `ref` ou o do `try` antes da chamada.
 type Arrival = { name: string; section: string; code: string; said: RegExp; before: RegExp };
 const V060 = "19 of Types-4, what 0.6.0 stops accepting";
 export const arrivals: Arrival[] = [
@@ -41,6 +43,8 @@ const isNested = (text: string) => /\b(?:while|for|switch) \([^\n]*\{[^\n]*\bswi
 export const examples: [name: string, text: string][] = [
   [`ref que só responde, seção ${V060}`, "function f(k: u32, ref n: u32): void { while (true) { switch (k) { case 1: break; default: break; } n = 8; return; } }\nexport function main(): void { }\n"],
   [`ref de um valor a um parâmetro de tipo, seção ${V060}`, "function same<T extends {}>(ref x: T): boolean { return true; }\nfunction f(): void { let n: i8 = 1; same(ref n); }\nexport function main(): void { }\n"],
+  [`ref de um valor a um parâmetro de tipo, no lugar de T0417, seção ${V060}`, "function same<T extends {}>(ref x: T): boolean { return true; }\nfunction f(): void { let n: i8 = 1; same(n); }\nexport function main(): void { }\n"],
+  [`ref de um valor a um parâmetro de tipo, no lugar de T0503, seção ${V060}`, "function same<T extends {}>(ref x: T): boolean { return true; }\nfunction f(): void { let n: i8 = 1; try same(ref n); }\nexport function main(): void { }\n"],
 ];
 
 export type Compared = { failures: string[]; used: string[] };
@@ -71,10 +75,15 @@ export function compare(before: string, now: string, text: string): Compared {
     }
     return true;
   });
+  const at = (one: Line) => text.split("\n").slice(0, one.line - 1).reduce((sum, row) => sum + row.length + 1, one.column - 1);
   came = came.filter((one) => {
+    const taken = gone.find((other) => ["T0417", "T0503"].includes(other.code) && !/[;{}]/.test(text.slice(Math.min(at(one), at(other)), Math.max(at(one), at(other)))));
     const written = (text.split("\n")[one.line - 1] ?? "").slice(0, one.column - 1);
-    const known = arrivals.find((other) => other.code === one.code && other.said.test(one.said) && other.before.test(written) && (other !== arrivals[0] || isNested(text)));
-    if (known !== undefined) used.push(`${known.name}, seção ${known.section}`);
+    const known = arrivals.find((other) => other.code === one.code && other.said.test(one.said) && (other.before.test(written) || (other === arrivals[1] && taken?.code === "T0417" && at(taken) === at(one))) && (other !== arrivals[0] || isNested(text)));
+    if (known !== undefined) {
+      used.push(taken === undefined ? `${known.name}, seção ${known.section}` : `${known.name}, no lugar de ${taken.code}, seção ${known.section}`);
+      gone = gone.filter((other) => other !== taken);
+    }
     return known === undefined;
   });
   return { failures: [...gone.map((one) => `- ${show(one)}`), ...came.map((one) => `+ ${show(one)}`)], used };

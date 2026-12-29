@@ -1,6 +1,7 @@
 import { caseOfObject, onlyCase } from "./cases.ty";
 import {
   checkArgument,
+  checkAs,
   checkExpression,
   checkLent,
   checkPair,
@@ -384,6 +385,8 @@ function checkPassed(
 ): void throws Rejected | Limit {
   let argument: Node | null = list;
   let written: Symbol | null = generic.params;
+  let kept: u64 = 0; // the type of the first argument that is lent to a type parameter and cannot be
+  let keptAt: u64 = 0;
   for (
     let parameter: Symbol | null = callee.params;
     parameter !== null;
@@ -420,22 +423,31 @@ function checkPassed(
         && (isStored(base) || base === TY_STRING || isLiterals(m, base) || isFunctional(m, base))
         && !inInstance(m) // there, the call that gave this type to T was checked
       ) {
-        try reject(
-          ref m,
-          302,
-          value.at,
-          "a %1t cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes",
-          base,
-          0,
-          0,
-        );
+        const lent = value;
+        try checkAs(ref m, ref lent, type);
+        if (kept === 0) {
+          kept = base;
+          keptAt = value.at;
+        }
+      } else {
+        try checkLent(ref m, ref passed, type, name, call.flag !== 0 && passed === list);
       }
-      try checkLent(ref m, ref passed, type, name, call.flag !== 0 && passed === list);
     } else {
       try checkArgument(ref m, ref passed, type, name);
     }
     argument = argument!.next;
     written = written!.next;
+  }
+  if (kept !== 0) { // after what is wrong with the arguments
+    try reject(
+      ref m,
+      302,
+      keptAt,
+      "a %1t cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes",
+      kept,
+      0,
+      0,
+    );
   }
   // A type parameter is the same in every place that cites it, so all of them do what any does.
   // Where the argument may be changed, as in an array, this is compared with its type.

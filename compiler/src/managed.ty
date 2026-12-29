@@ -142,6 +142,7 @@ import {
   markCall,
   meet,
   negateRax,
+  noteIndex,
   operandSymbol,
   operandTemp,
   operandToRcx,
@@ -488,6 +489,7 @@ export function operandElement(
   index: u64,
 ): void throws Limit {
   operandMemory(ref m, array, OBJ_LENGTH);
+  noteIndex(ref m, index, 0);
   encode(ref m, ref c, 0x3b, index, X_W);
   const at: u64 = place.at;
   try defectIf(ref m, ref c, CC_AE, DEFECT_BOUNDS, at);

@@ -21,6 +21,8 @@ const EXIT_EXHAUSTED: u64 = 105;
 const CALLED: string = "  called by "; // see runtime/calls.inc
 const FIRST_CALLS: usize = 24;
 const MORE: string = "  ... ";
+const INDEX: string = "  index "; // see runtime/runtime.asm
+const LENGTH: string = ", length ";
 
 interface Test {
   readonly name: string;
@@ -37,6 +39,8 @@ interface Report {
   ms: u64;
   reason?: string;
   failedAt?: string;
+  index?: u64; // of a D0001, with the length that it had to be under
+  length?: u64;
   calls?: Calling[]; // who called, from the last to the first
   omitted?: u64; // how many calls are missing after the first 24 of that list
   output?: string;
@@ -265,6 +269,10 @@ function reportOf(test: Test, running: Running, mark: string, ms: u64): Report {
       errors = takeCalls(errors, ref report);
       shown = errors;
     }
+    if (running.code === EXIT_DEFECT) {
+      errors = takeIndex(errors, ref report);
+      shown = errors;
+    }
     const last = lastLine(errors);
     const place = running.code === EXIT_DEFECT ? placeIn(errors, last) : null;
     if (place !== null) { // the last line is of the runtime, and not of the test
@@ -300,6 +308,22 @@ function takeCalls(errors: string, ref report: Report): string {
     report.calls = calls;
   }
   return errors.slice(0, end);
+}
+
+// The same for the line with the index and the length, which only comes after the one of a D0001.
+function takeIndex(errors: string, ref report: Report): string {
+  const at = lastLine(errors);
+  if (at === 0 || !errors.startsWith(INDEX, at) || !errors.startsWith("defect D0001 ", lastLine(errors.slice(0, at)))) {
+    return errors;
+  }
+  const middle = afterDigits(errors, at + INDEX.length);
+  const from = middle + LENGTH.length;
+  if (!errors.startsWith(LENGTH, middle) || afterDigits(errors, from) !== errors.length - 1) {
+    return errors;
+  }
+  report.index = parse<u64>(errors.slice(at + INDEX.length, middle));
+  report.length = parse<u64>(errors.slice(from, errors.length - 1));
+  return errors.slice(0, at);
 }
 
 // Only the name of a test has quotes, and it can also have " at ".
@@ -368,7 +392,7 @@ function tell(report: Report): void {
     const calls = report.calls;
     print(line<Report>({
       test: whole(report.test), at: whole(report.at), result: report.result, ms: report.ms, reason: reason === null ? null : whole(reason),
-      failedAt: place === null ? null : whole(place), calls: calls === null ? null : calls.map(wholeCall), omitted: report.omitted, output: output === null ? null : whole(output),
+      failedAt: place === null ? null : whole(place), index: report.index, length: report.length, calls: calls === null ? null : calls.map(wholeCall), omitted: report.omitted, output: output === null ? null : whole(output),
     }));
     return;
   }
@@ -378,6 +402,11 @@ function tell(report: Report): void {
   }
   const place = report.failedAt;
   print(`  ${report.reason ?? ""}${place === null ? "" : ` at ${place}`}`);
+  const index = report.index;
+  const length = report.length;
+  if (index !== null && length !== null) {
+    print(`  ${INDEX}${index}${LENGTH}${length}`);
+  }
   const omitted = report.omitted;
   const calls = report.calls ?? [];
   for (let i: usize = 0; i < calls.length; i++) {

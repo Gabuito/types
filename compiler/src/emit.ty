@@ -88,6 +88,7 @@ import {
   markCall,
   negateRax,
   newSlots,
+  noteIndex,
   normalize,
   operandFrame,
   operandToRcx,
@@ -1517,6 +1518,7 @@ function emitCheck(
         moveImmediate(ref m, ref c, m.immediate, RCX);
         operandRegister(ref m, RCX);
       }
+      noteIndex(ref m, NONE, value);
       encode(ref m, ref c, value < 0x80 ? 0x83 : 0x81, 7, X_W);
       if (value < 0x80) {
         emit1(ref m, ref c, u8(value));
@@ -1528,6 +1530,7 @@ function emitCheck(
     }
     const register: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
     try operandOf(ref m, ref c, ref g, t, e, b, RCX);
+    noteIndex(ref m, register, 0);
     compareOperand(ref m, ref c, register);
     try defectIf(ref m, ref c, CC_AE, DEFECT_BOUNDS, at);
     return;

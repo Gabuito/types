@@ -177,6 +177,8 @@ import {
   O_MEM,
   O_REG,
   R10,
+  R8,
+  R9,
   RAX,
   RCX,
   RDX,
@@ -1604,6 +1606,61 @@ export function throwStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
   }
 }
 
+// The next instruction compares an index, in a register or, with NONE, this value, with a length, which is
+// the operand. If the index is wrong, the stub finds both where they are now. The way of a right index
+// has nothing more to do.
+export function noteIndex(ref m: Compiler, index: u64, value: u64): void {
+  const stub = blankDefectStub();
+  stub.index = index;
+  stub.value = value;
+  stub.operand = m.operand;
+  stub.base = m.base;
+  stub.scaled = m.index;
+  stub.scale = m.scale;
+  stub.offset = m.offset;
+  stub.immediate = m.immediate;
+  m.failing = stub;
+}
+
+function showsSame(stub: DefectStub, other: DefectStub | null): boolean {
+  if (other === null || !stub.shows) {
+    return other === null && !stub.shows;
+  }
+  if (stub.index !== other.index || stub.value !== other.value || stub.operand !== other.operand) {
+    return false;
+  }
+  if (stub.operand === O_IMM) {
+    return stub.immediate === other.immediate;
+  }
+  return stub.base === other.base
+    && (stub.operand === O_REG || stub.offset === other.offset)
+    && (stub.operand !== O_ELEMENT || (stub.scaled === other.scaled && stub.scale === other.scale));
+}
+
+// Puts the index in r8 and the length in r9. The length is read first, because only one register changes.
+function takeIndex(ref m: Compiler, c: ref u8[], stub: DefectStub): void {
+  const length: u64 = stub.index === R9 ? R8 : R9;
+  if (stub.operand === O_IMM) {
+    moveImmediate(ref m, ref c, stub.immediate, length);
+  } else {
+    m.operand = stub.operand;
+    m.base = stub.base;
+    m.index = stub.scaled;
+    m.scale = stub.scale;
+    m.offset = stub.offset;
+    encode(ref m, ref c, 0x8b, length, X_W);
+  }
+  if (stub.index === NONE) {
+    moveImmediate(ref m, ref c, stub.value, R8);
+  } else if (stub.index === R9) {
+    operandRegister(ref m, R8);
+    encode(ref m, ref c, 0x87, R9, X_W); // xchg
+  } else if (stub.index !== R8) {
+    operandRegister(ref m, stub.index);
+    encode(ref m, ref c, 0x8b, R8, X_W);
+  }
+}
+
 // Jumps to a stub that reports a defect at a position, or that throws, inside checked.
 export function defectIf(
   ref m: Compiler,
@@ -1619,11 +1676,21 @@ export function defectIf(
     try jumpIf(ref m, ref c, condition, thrown);
     return;
   }
+  const check = kind === DEFECT_BOUNDS ? m.failing : null;
+  const shown = check !== null && !m.modules[fileOf(at)].isStandard ? check : null;
+  m.failing = null;
   let stub: DefectStub | null = m.defectStubs;
   const within = m.within;
   const lines: u64 = within === null ? 0 : within.lines;
-  if (stub === null || stub.kind !== kind || stub.at !== at || stub.lines !== lines) { // else the last one says the same
-    stub = blankDefectStub();
+  if (
+    stub === null
+    || stub.kind !== kind
+    || stub.at !== at
+    || stub.lines !== lines
+    || !showsSame(stub, shown)
+  ) { // else the last one says the same
+    stub = shown ?? blankDefectStub();
+    stub.shows = shown !== null;
     stub.kind = kind;
     stub.at = at;
     stub.lines = lines;
@@ -1642,7 +1709,10 @@ export function defectStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
     const label: u64 = stub.label;
     bind(ref m, label);
     const at: u64 = stub.at;
-    const kind: u64 = stub.kind | fileOf(at) << 8;
+    if (stub.shows) {
+      takeIndex(ref m, ref c, stub);
+    }
+    const kind: u64 = stub.kind | (stub.shows ? 0x80 : 0) | fileOf(at) << 8;
     emit1(ref m, ref c, 0xb8); // mov eax, kind and file
     emit32(ref m, ref c, kind);
     emit1(ref m, ref c, 0xba); // mov edx, line
@@ -2243,6 +2313,7 @@ export function element(
   }
   if (checked) {
     operandMemory(ref m, base, OBJ_LENGTH);
+    noteIndex(ref m, index, 0);
     encode(ref m, ref c, 0x3b, index, X_W);
     const at: u64 = n.at;
     try defectIf(ref m, ref c, CC_AE, DEFECT_BOUNDS, at);
@@ -2520,6 +2591,7 @@ export function operandIndex(ref m: Compiler, c: ref u8[], ref n: Node): void th
       try operandElement(ref m, ref c, n, RCX, place);
     } else {
       operandMemory(ref m, RCX, OBJ_LENGTH);
+      noteIndex(ref m, place, 0);
       encode(ref m, ref c, 0x3b, place, X_W);
       const at: u64 = n.at;
       try defectIf(ref m, ref c, CC_AE, DEFECT_BOUNDS, at);

@@ -520,7 +520,7 @@ export function main(): 0 | 1 uses io.out {
 
 A defect is a mistake of the program. It cannot be caught and prints its place: `defect D0001 index_out_of_bounds at main.ty:12:5`. `D0002` is integer overflow, `D0003` division by zero, `D0004` a conversion that does not fit, `D0005` a bad shift, `D0006` `x!` with null, `D0007` stack overflow, `D0008` wrong use of the library, `D0009` a failed `assert`.
 
-The next lines say who called, from the last call to the first, as in `  called by total at main.ty:30:9`: the function where the call is written, and its place. With more than 32 lines, the ones in the middle are only counted. They also follow `memory exhausted`.
+After `D0001`, the line `  index 5, length 3` has the wrong index. The next ones say who called, from the last call to the first, as in `  called by total at main.ty:30:9`: the function where the call is written, and its place. With more than 32 lines, the ones in the middle are only counted. They also follow `memory exhausted`.
 
 Exit codes: 0 to 99 from `main`; 101 defect; 103 `types run` with a program that does not compile; 105 out of memory; 106 the output could not be written.
 

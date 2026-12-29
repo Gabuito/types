@@ -198,7 +198,7 @@ for (const [how, open, message] of bad) {
   };
   await attempt("percebida no fim", ["p"], [106, message]);
   await attempt("percebida no meio", ["m"], [106, message]);
-  await attempt("antes de um defeito", ["d"], [101, `defect D0001 index_out_of_bounds at ${at("saída.ty")}:9:32\n`]);
+  await attempt("antes de um defeito", ["d"], [101, `defect D0001 index_out_of_bounds at ${at("saída.ty")}:9:32\n  index 2, length 1\n`]);
   await attempt("antes de uma mensagem", ["e"], [106, message]);
   await attempt("antes de outro programa", ["r", child], [106, message]);
   await attempt("tratada", ["t"], [5, "tratada"]);

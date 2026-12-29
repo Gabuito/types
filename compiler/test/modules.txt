@@ -118,6 +118,7 @@ export function at(list: readonly u8[], i: usize): u8 {
 }
 --- 101
 defect D0001 index_out_of_bounds at lib/b.ty:2:14
+  index 2, length 2
   called by main at main.ty:2:50
 === o mesmo erro por dois caminhos, com campos, chega ao catch
 //// main.ty
@@ -650,6 +651,7 @@ export function main(): void uses io.out { print(at(1)); print(at(2)); }
 --- 101
 2
 defect D0001 index_out_of_bounds at main.ty:2:41
+  index 2, length 2
   called by main at main.ty:3:64
 === T0501 função importada que lança
 //// main.ty
@@ -1385,6 +1387,7 @@ export function main(): void uses io.out { print(at(4)); }
 export function at(n: usize): u8 { const a: u8[] = [1]; return a[n]; }
 --- 101
 defect D0001 index_out_of_bounds at src/a.ty:1:65
+  index 4, length 1
   called by main at src/main.ty:2:50
 === quem chamou, com literais, genéricas, sort, uma tabela de funções e um erro pego
 //// main.ty

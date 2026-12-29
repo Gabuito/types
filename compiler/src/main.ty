@@ -1049,7 +1049,7 @@ function sayInstead(ref m: Compiler, r: ref u8[], s: ref readonly u8[], isValue:
   }
   const later: u64 = isValue ? declaredAfter(m, token) : 0;
   if (later !== 0) {
-    sayAdvice(ref m, ref r, `it is only declared in line ${lineOf(m.tokens[later].at)}, so declare it before this`);
+    sayAdvice(ref m, ref r, `it is only declared on line ${lineOf(m.tokens[later].at)}, so declare it before this`);
     return;
   }
   const name = textAt(m, s, token);

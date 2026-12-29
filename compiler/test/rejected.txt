@@ -78,20 +78,20 @@ function f(): i32 {
   const later: i32 = 3;
   return x + later;
 }
---- `later` is not declared: it is only declared in line 3, so declare it before this
+--- `later` is not declared: it is only declared on line 3, so declare it before this
 === T0201 declarada só depois, em um bloco de fora, com outra de nome parecido
 function f(): void {
   let lates: u8 = 0;
   while (true) { §later = lates; }
   let later: u8 = 1;
 }
---- `later` is not declared: it is only declared in line 4, so declare it before this
+--- `later` is not declared: it is only declared on line 4, so declare it before this
 === T0201 declarada só em outro case, e a do bloco de fora
 function f(k: u8): void {
   switch (k) { case 0: print(§later); break; case 1: const later: u8 = 1; break; default: break; }
   const later: u8 = 2;
 }
---- `later` is not declared: it is only declared in line 3, so declare it before this
+--- `later` is not declared: it is only declared on line 3, so declare it before this
 === T0201 declarada só em outro case
 function f(k: u8): void { switch (k) { case 0: print(§later); break; case 1: const later: u8 = 1; break; default: break; } }
 --- `later` is not declared

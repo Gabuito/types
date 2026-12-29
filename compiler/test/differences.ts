@@ -12,7 +12,7 @@ export const show = (one: Line) => `${one.line}:${one.column}: ${one.code} ${one
 // Só o texto muda, com o mesmo código no mesmo lugar.
 // `isNow` recebe os dois textos, o programa e onde nele está o erro, e só aceita a troca exata.
 const MESSAGES = "12 de Types-3, mensagens";
-const later = /^(unknown_name: `(\w+)` is not declared): it is only declared in line (\d+), so declare it before this$/;
+const later = /^(unknown_name: `(\w+)` is not declared): it is only declared on line (\d+), so declare it before this$/;
 const texts: [name: string, isNow: (old: string, now: string, text: string, at: number) => boolean][] = [
   // O texto sem --json não escapa mais aspas nem barras.
   ["barras a mais", (old, now) => now === old.replace(/\\(["\\])/g, "$1")],

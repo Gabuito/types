@@ -7,6 +7,9 @@
 // syntax tree, symbols and functions. The other arrays are s, the text, and c, the code being
 // generated.
 
+// In the flag of a ( { or [: what comes after the one that closes it, or 0 if closing has to look for it, as in
+// what the compiler writes, where a mark can become more tokens.
+export const NEVER_CLOSED: u64 = 0xffffffffffffffff;
 export const NONE: u64 = 255; // no operator, register, type or bit
 
 // ---------------------------------------------------------------- types

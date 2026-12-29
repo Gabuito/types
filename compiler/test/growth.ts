@@ -36,6 +36,11 @@ const bodies: Record<string, (i: number) => string> = {
   "variáveis": (i) => `let v_${i}: u32 = s & ${i}; if (k === ${i}) { v_${i} += ${i > 0 ? `v_${i - 1}` : "k"}; } s ^= v_${i};`,
   "chamadas": (i) => `s = small(s, ${i});`,
 };
+// Uma expressão só, cada vez mais funda. O compilador a recusa, mas só depois de a ler inteira.
+const depths: Record<string, (times: number) => string> = {
+  "parênteses, um dentro do outro": (times) => `${"(".repeat(times)}1${`${" + 1".repeat(40)})`.repeat(times)}`,
+  "parênteses que não fecham": (times) => `${"(1 + ".repeat(times)}1`,
+};
 const SMALL = 400;
 const TIMES = 4;
 const LIMIT = 6; // o normal vai até 4, e o quadrado chega a 16
@@ -49,20 +54,31 @@ const manyOf = (form: (i: number) => string, times: number) => Array.from({ leng
 const work = (form: (i: number) => string, times: number, isBody = false): number => {
   const made = isBody ? `function small(x: u32, y: u32): u32 { return x ^ y; }\nfunction go(ref a: u32[], k: u32): u32 {\nlet s: u32 = 0;\n${manyOf(form, times)}\nreturn s;\n}` : manyOf(form, times);
   writeFileSync(file, `${types}${made}\nexport function main(): void { }\n`);
+  return measure(0);
+};
+const measure = (...wanted: (number | null)[]): number => {
   const { exit, stderr } = run([...count, resolve(options.compiler), ...output, file], "", { timeoutMs: 600_000 });
   const total = /I\s+refs:\s+([\d,]+)/.exec(stderr)?.[1];
-  if (exit !== 0 || total === undefined) throw new Error(`não contou: ${exit} ${stderr.slice(0, 600)}`);
+  if (!wanted.includes(exit) || total === undefined) throw new Error(`não contou: ${exit} ${stderr.slice(0, 600)}`);
   return Number(total.replaceAll(",", ""));
 };
+const deep = (form: (times: number) => string, times: number): number => {
+  writeFileSync(file, `export function main(): void { const sum: u32 = ${form(times)}; }\n`);
+  return measure(1, 3); // recusado, ou fundo demais
+};
 let failures = 0;
-const all = [...Object.entries(forms), ...(options.build ? Object.entries(bodies).map(([name, form]) => [`em uma função, ${name}`, form] as const) : [])];
-for (const [name, form] of all) {
-  const isBody = name.startsWith("em uma função, ");
-  const growth = work(form, SMALL * TIMES, isBody) / work(form, SMALL, isBody);
+const compare = (name: string, small: number, large: number) => {
+  const growth = large / small;
   const isBad = growth > LIMIT;
   if (isBad) failures++;
   console.log(`${isBad ? "FALHOU " : ""}${name}: ${TIMES} vezes o programa, ${growth.toFixed(1)} vezes o trabalho`);
+};
+const all = [...Object.entries(forms), ...(options.build ? Object.entries(bodies).map(([name, form]) => [`em uma função, ${name}`, form] as const) : [])];
+for (const [name, form] of all) {
+  const isBody = name.startsWith("em uma função, ");
+  compare(name, work(form, SMALL, isBody), work(form, SMALL * TIMES, isBody));
 }
+for (const [name, form] of Object.entries(depths)) compare(name, deep(form, SMALL), deep(form, SMALL * TIMES));
 rmSync(folder, { recursive: true });
-console.log(`${all.length} formas, ${failures} falhas`);
+console.log(`${all.length + Object.keys(depths).length} formas, ${failures} falhas`);
 process.exit(failures ? 1 : 0);

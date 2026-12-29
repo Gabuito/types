@@ -71,7 +71,7 @@ export interface Token {
   at: u64; // file, line and column: see modules.ty
   pos: u64; // offset in s
   len: u64;
-  flag: u64; // integer: 1 = does not fit in 64 bits; string: its first byte
+  flag: u64; // integer: 1 = does not fit in 64 bits; string: its first byte; ( { [: see NEVER_CLOSED
   value: u64; // integer, f64 bits, name number, or offset of the text of a string
   f64: u64; // integer read as f64; string: length; name: the number of the word that is written there
 }

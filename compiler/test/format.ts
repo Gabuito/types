@@ -5,6 +5,7 @@
 // as palavras aqui é outro leitor, escrito para este teste.
 // --every 5 só usa um de cada cinco textos.
 // Uso: node compiler/test/format.ts [--seed N] [--count N] [--every N] [--wine] [--keep PASTA] [--compiler ARQUIVO] [--work PASTA]
+import { Pe, elfSections, elfSymbols, frameEntries } from "./image.ts";
 import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
@@ -187,13 +188,97 @@ function checkStyle(name: string, text: string) {
     if (!long) fail(name, "linha longa", `linha ${i + 1}: ${line}`);
   });
 }
+// A lista de quem chamou (runtime/calls.inc) muda de tamanho com as linhas e colunas. `place` diz a palavra que está em
+// uma posição. O que sai é o arquivo sem ela, até o fim das constantes, e ela lida, com palavras no lugar das posições.
+function takeCalls(all: Buffer, place: (line: number, column: number) => number | undefined): { rest: Buffer[]; start: number; list: string } {
+  const isWindows = all.toString("latin1", 0, 2) === "MZ";
+  const constants = isWindows ? 0x400 : 0x1000;
+  const inFile = (offset: number): number => { // onde fica no arquivo o que o compilador pôs nesta distância do começo do código
+    if (!isWindows) return 0x2000 + offset;
+    const header = all.readUInt32LE(60), rva = 0x22000 + offset;
+    for (let i = 0; i < all.readUInt16LE(header + 6); i++) {
+      const section = header + 264 + i * 40, start = all.readUInt32LE(section + 12);
+      if (rva >= start && rva < start + all.readUInt32LE(section + 8)) return all.readUInt32LE(section + 20) + rva - start;
+    }
+    throw new Error(`nenhuma seção tem ${offset}`);
+  };
+  const frames = inFile(all.readUInt32LE(constants + 0xc40)), files = inFile(all.readUInt32LE(constants + 0xc10));
+  const count = all.readUInt32LE(frames), list: unknown[] = [];
+  let start = frames, end = 0;
+  for (let i = 0; i < count; i++) {
+    const at = frames + 8 + i * 24, where = Number(all.readBigUInt64LE(at + 8)), shown = all.readUInt32LE(at + 16), calls = all.readUInt32LE(at + 20);
+    const isLibrary = all.readUInt32LE(at + 4) % 2 === 1;
+    let line = Math.floor(where / 2 ** 23) % 2 ** 23, next = 0;
+    const own: unknown[] = [all.readUInt32LE(at), all.readUInt32LE(at + 4), isLibrary ? where : place(line, where % 2 ** 23)];
+    if (shown !== 0) {
+      const name = inFile(shown);
+      start = Math.min(start, name);
+      own.push(all.toString("latin1", name + 4, name + 4 + all.readUInt32LE(name)));
+      next = inFile(calls);
+      const number = (): number => { let value = 0, shift = 1, byte = 0; do { byte = all[next++]!; value += byte % 128 * shift; shift *= 128; } while (byte >= 128); return value; };
+      // Ímpar: o número da linha de uma chamada no código de uma função que faz parte desta, e as que vêm depois dela.
+      for (let returns = calls === 0 ? 0 : number(); returns !== 0; returns = number()) {
+        const lines = number();
+        if (returns % 2 === 1) {
+          own.push(returns);
+          for (let one = lines; one !== 0;) {
+            const row = inFile(all.readUInt32LE(frames + 4)) + one * 16, where = Number(all.readBigUInt64LE(row + 8)), name = inFile(all.readUInt32LE(row));
+            start = Math.min(start, row, name);
+            const word = place(Math.floor(where / 2 ** 23) % 2 ** 23, where % 2 ** 23);
+            own.push(all.toString("latin1", name + 4, name + 4 + all.readUInt32LE(name)), word ?? `nada em ${Math.floor(where / 2 ** 23) % 2 ** 23}`);
+            one = all.readUInt32LE(row + 4);
+          }
+          continue;
+        }
+        line += lines % 2 === 0 ? lines / 2 : -(lines + 1) / 2;
+        const word = place(line, number());
+        if (word === undefined) own.push(`nada em ${line}`);
+        own.push(returns, word);
+      }
+    }
+    list.push(own);
+    end = at + 24;
+  }
+  list.push(all.readUInt32LE(end));
+  const constantsEnd = (isWindows ? new Pe(all).sections : elfSections(all)).find((one) => one.name === (isWindows ? ".rdata" : ".rodata"))!;
+  const tail = all.subarray(files, constantsEnd.offset + constantsEnd.size);
+  let size = tail.length; // zeros até o fim da seção
+  while (size > 0 && tail[size - 1] === 0) size--;
+  return { rest: [all.subarray(0, start), tail.subarray(0, size)], start, list: JSON.stringify(list) };
+}
+// O que os depuradores e o Windows leem não tem posições, só lugares no arquivo, que mudam com o tamanho do que vem antes.
+function readTables(all: Buffer): string {
+  if (all.toString("latin1", 0, 2) !== "MZ") {
+    return JSON.stringify([elfSymbols(all), ...elfSections(all).filter((one) => one.name === ".eh_frame").map((one) => all.toString("latin1", one.offset, one.offset + one.size))]);
+  }
+  const pe = new Pe(all), entries = frameEntries(pe);
+  const [moved, shapes] = [".reloc", ".xdata"].map((name) => pe.sections.find((one) => one.name === name)!);
+  return JSON.stringify([pe.symbols(), entries.map((one) => [one.start, one.end, one.info - shapes!.address]), all.toString("latin1", moved!.offset, moved!.offset + moved!.size), shapes!.size]);
+}
 // Os dois binários só diferem em posições: as da mesma palavra em cada texto.
-function sameBinary(name: string, what: string, a: Buffer, b: Buffer, from: string, to: string) {
+function sameBinary(name: string, what: string, one: Buffer, other: Buffer, from: string, to: string) {
   checks++;
-  if (a.length !== b.length) return fail(name, `binário de ${what}`, `${a.length} e ${b.length} bytes`);
-  for (const one of [a, b]) if (one.toString("latin1", 0, 2) === "MZ") one.writeUInt32LE(0, one.readUInt32LE(60) + 88); // a soma do arquivo todo
   const places = (text: string) => new Map(plain(read(text)!).map((one, i) => [one.line * 2 ** 23 + one.column, i]));
   const [first, second] = [places(from), places(to)];
+  const [left, right] = [takeCalls(one, (line, column) => first.get(line * 2 ** 23 + column)), takeCalls(other, (line, column) => second.get(line * 2 ** 23 + column))];
+  if (left.list !== right.list || left.list.includes("nada em")) return fail(name, `binário de ${what}`, `quem chamou: ${left.list.slice(0, 300)} e ${right.list.slice(0, 300)}`);
+  const [tables, others] = [readTables(one), readTables(other)];
+  if (tables !== others) {
+    let at = 0;
+    while (tables[at] === others[at]) at++;
+    return fail(name, `binário de ${what}`, `os símbolos ou os quadros: ${tables.slice(Math.max(0, at - 150), at + 60)} e ${others.slice(at, at + 60)}`);
+  }
+  if (left.start !== right.start || !left.rest[1]!.equals(right.rest[1]!)) return fail(name, `binário de ${what}`, `o que está em volta da lista de quem chamou`);
+  const [a, b] = [Buffer.from(left.rest[0]!), Buffer.from(right.rest[0]!)];
+  for (const all of [a, b]) {
+    const isWindows = all.toString("latin1", 0, 2) === "MZ", constants = isWindows ? 0x400 : 0x1000;
+    if (isWindows) all.writeUInt32LE(0, all.readUInt32LE(60) + 88); // a soma do arquivo todo
+    if (one.length === other.length && one.readUInt32LE(constants + 0xc40) === other.readUInt32LE(constants + 0xc40) && one.readUInt32LE(constants + 0xc10) === other.readUInt32LE(constants + 0xc10)) continue;
+    // Com a lista de outro tamanho, mudam também os tamanhos do cabeçalho e onde ela e os nomes dos arquivos começam.
+    all.fill(0, 0, constants);
+    all.fill(0, constants + 0xc40, constants + 0xc44);
+    all.fill(0, constants + 0xc10, constants + 0xc14);
+  }
   let done = 0;
   for (let i = 0; i < a.length; i++) {
     if (a[i] === b[i] || i < done) continue;
@@ -228,15 +313,16 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
     return stderr + readFileSync(file("other"), "latin1");
   };
   const checked = await run("check", "original", "--json");
+  // Um comentário pode terminar com \r, que `.` não aceita.
   const afterRef = (line: string) => {
     const [row, column] = (JSON.parse(line) as { at: string }).at.split(":").slice(-2).map(Number) as [number, number];
-    return /\bref(?:\s|\/\/.*\n|\/\*[^]*?\*\/)*$/.test([...text.split("\n").slice(0, row - 1), text.split("\n")[row - 1]!.slice(0, column - 1)].join("\n"));
+    return /\bref(?:\s|\/\/[^\n]*\n|\/\*[^]*?\*\/)*$/.test([...text.split("\n").slice(0, row - 1), text.split("\n")[row - 1]!.slice(0, column - 1)].join("\n"));
   };
   // Um catch sem switch, em um texto com E extends Error. Com outra palavra antes de `(e.kind) {`, ou nenhuma, é um
   // switch escrito errado, e format também o recusa.
   const undoes = (line: string) => {
     const [row, column] = (JSON.parse(line) as { at: string }).at.split(":").slice(-2).map(Number) as [number, number];
-    const plain = (part: string) => part.replace(/\/\/.*|\/\*[^]*?\*\//g, " ").replace(/\s+/g, " ");
+    const plain = (part: string) => part.replace(/\/\/[^\n]*|\/\*[^]*?\*\//g, " ").replace(/\s+/g, " ");
     const rest = plain([text.split("\n")[row - 1]!.slice(column - 1), ...text.split("\n").slice(row)].join("\n"));
     return / extends Error\b/.test(plain(text)) && !/^(?:\w+ ?)?\( ?\w+ ?\. ?kind ?\) ?\{/.test(rest);
   };
@@ -245,6 +331,7 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
   const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line) && !(/"found `\(`, expected the name of a variable"/.test(line) && afterRef(line)) && !(/expected `switch`"/.test(line) && undoes(line)));
   const formatted = await run("format", "format");
   const now = readFileSync(file("format"), "latin1");
+  if (![0, 1, 3].includes(checked.exit as number)) return fail(name, "check", `${checked.exit} ${checked.stderr}`);
   if (checked.exit === 3) {
     limited++;
     return void rmSync(at, { recursive: true });
@@ -259,6 +346,7 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
     return fail(name, "format recusou", `${formatted.exit} ${formatted.stdout}${formatted.stderr}\n${text}`);
   }
   const packed = await run("pack", "original");
+  if (packed.exit !== 0) return fail(name, "pack recusou", `${packed.exit} ${packed.stderr}`);
   writeFileSync(file("pack"), packed.stdout, "latin1");
   differ(name, "format de pack", now, await styled(packed.stdout));
   differ(name, "pack de format", packed.stdout, (await run("pack", "format")).stdout);
@@ -290,7 +378,7 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
       const [a, b, c] = names.map((one) => readFileSync(join(at, one, "x")));
       sameBinary(name, "format", a!, b!, text, now);
       sameBinary(name, "pack", a!, c!, text, packed.stdout);
-    } else if (results.some((one) => one.exit !== results[0]!.exit)) {
+    } else if (results.some((one) => one.exit !== results[0]!.exit || typeof one.exit === "string")) {
       fail(name, "build", results.map((one) => one.stderr).join("\n"));
     }
   }

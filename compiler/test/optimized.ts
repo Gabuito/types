@@ -2,13 +2,14 @@
 // valores simples, valores que esperam em registradores, acessos que só a condição permite e textos que crescem
 // enquanto outros nomes guardam o que eles eram, compila cada um com este compilador e com a 0.3.0, que não faz
 // nada disso, e exige a mesma saída, o mesmo defeito e a mesma posição.
-// Uso: node compiler/test/optimized.ts [--seed N] [--count N] [--old ARQUIVO] [--compiler ARQUIVO] [--work PASTA]
+// Com --plain, compara este compilador com ele mesmo sem o otimizador, e também a lista de quem chamou.
+// Uso: node compiler/test/optimized.ts [--seed N] [--count N] [--old ARQUIVO | --plain] [--compiler ARQUIVO] [--work PASTA]
 import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { rebuild } from "./released.ts";
-import { compiler as built, workFolder } from "./system.ts";
+import { compiler as built, countDid, isEnding, withoutCalls, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -16,13 +17,14 @@ const { values: options } = parseArgs({
     count: { type: "string", default: "1500" },
     old: { type: "string" },
     compiler: { type: "string", default: built },
+    plain: { type: "boolean", default: false },
     work: { type: "string" },
   },
 });
 const compiler = resolve(options.compiler);
 const folder = workFolder("optimized");
-let old = options.old;
-if (old === undefined) {
+let old = options.old ?? compiler;
+if (options.old === undefined && !options.plain) {
   const place = join(folder, "0.3.0");
   mkdirSync(place);
   old = rebuild("0.3.0", place).before;
@@ -197,9 +199,10 @@ function textStatement(depth: number): string {
   if (roll < 88) return `count += twice(${t}).length;`;
   if (roll < 90) return `for (const part of ${t}.split(",")) { ${t} += part; if (${t}.length > 500) { break; } }`;
   if (depth === 0) return "count++;";
+  // Todo texto que uma volta lê é encurtado no fim dela: o que ficasse de fora dobraria a cada volta, até acabar a memória.
   const body = Array.from({ length: 1 + below(3) }, () => textStatement(depth - 1)).join("\n      ");
   return `for (let i: u32 = 0; i < ${pick([2, 5, 30, 200])}; i++) {\n      ${body}\n      ${TEXTS.map((name) => `if (${name}.length > most) { ${name} = ${name}.slice(1, 9); }`).join(" ")}
-      if (shared.length > most) { shared = ""; } if (card.text.length > most) { card.text = ""; } if (kept.length > 300) { kept.splice(3, 290); } if (cards.length > 300) { cards.splice(3, 290); } if (readers.length > 300) { readers.splice(3, 290); }
+      if (shared.length > most) { shared = ""; } if (card.text.length > most) { card.text = ""; } if (kept.length > 300) { kept.splice(3, 290); } for (let j: usize = 0; j < kept.length; j++) { if (kept[j].length > most) { kept[j] = kept[j].slice(1, 9); } } last = shorter(last, most); if (cards.length > 300) { cards.splice(3, 290); } if (readers.length > 300) { readers.splice(3, 290); }
     }`;
 }
 
@@ -209,6 +212,7 @@ function texts(): string {
 class Refused extends Error { readonly text: string; }
 function same_text(x: string): string { return x; }
 function either(x: string | null, y: string): string { return x ?? y; }
+function shorter(x: string | null, most: usize): string | null { return x !== null && x.length > most ? x.slice(1, 9) : x; }
 function twice(x: string): string { let y = x; y += x; x += "?"; return x.length % 2 === 0 ? y : x; }
 function refuse(x: string, yes: boolean): void throws Refused { if (yes) { throw new Refused({ text: x }); } }
 function sum(x: string): u32 { let all: u32 = 7; for (let i: usize = 0; i < x.length; i++) { all = wrap<u32>(all * 31 + u32(x[i])); } return all; }
@@ -276,6 +280,7 @@ export function main(): 0 | 1 uses io.out {
 }
 
 const finals: Record<string, number> = {};
+const did: Record<string, number> = {}; // em quantos programas o otimizador fez cada coisa
 let failures = 0;
 let refused = 0;
 const source = join(folder, "program.ty");
@@ -285,10 +290,11 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   writeFileSync(source, text);
   const results = [old, compiler].map((path, at) => {
     const output = join(folder, `program${at}`);
-    const build = spawnSync(path, ["build", source, "-o", output], { encoding: "latin1" });
+    const build = spawnSync(path, ["build", ...(options.plain ? [at === 0 ? "--internal-plain" : "--internal-did"] : []), source, "-o", output], { encoding: "latin1" });
+    if (at === 1) countDid(did, build.stderr);
     if (build.status !== 0) return { build: build.stderr.split("\n")[0], status: -1 };
     const run = spawnSync(output, { encoding: "latin1", timeout: 20_000 });
-    return { status: run.status, signal: run.signal, stdout: run.stdout, stderr: run.stderr };
+    return { status: run.status, signal: run.signal, stdout: run.stdout, stderr: at === 0 || options.plain ? run.stderr : withoutCalls(run.stderr, text) };
   });
   const [first, second] = results;
   // o sorteio às vezes compara com null o que uma condição de fora já disse que não é
@@ -298,7 +304,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   }
   const final = first!.status === 101 ? first!.stderr!.match(/D\d{4}/)?.[0] ?? "?" : String(first!.status);
   finals[final] = (finals[final] ?? 0) + 1;
-  if (first!.status === -1 || JSON.stringify(first) !== JSON.stringify(second)) {
+  if (!isEnding(first!.status!, first!.stderr ?? "") || JSON.stringify(first) !== JSON.stringify(second)) {
     failures++;
     const kept = join(folder, `failure-${i}.ty`);
     writeFileSync(kept, text);
@@ -310,5 +316,5 @@ if (refused * 10 > Number(options.count)) {
   console.log("FALHOU: programas recusados demais para o sorteio valer");
 }
 if (failures === 0) rmSync(folder, { recursive: true, force: true });
-console.log(`${options.count} programas a partir da semente ${options.seed}: ${failures} falhas; ${refused} recusados pelas duas; finais: ${JSON.stringify(finals)}`);
+console.log(`${options.count} programas a partir da semente ${options.seed}: ${failures} falhas; ${refused} recusados pelas duas; finais: ${JSON.stringify(finals)}${options.plain ? `; otimizados: ${JSON.stringify(did)}` : ""}`);
 process.exit(failures === 0 ? 0 : 1);

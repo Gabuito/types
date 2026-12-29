@@ -12,7 +12,12 @@ import {
   isWhole,
   typeRecord,
 } from "./compound.ty";
+import { countCallers } from "./build.ty";
+import { Allotment } from "./allot.ty";
 import { rootOf } from "./copies.ty";
+import { Emission, emitBlocks, guessFrame, startEmission } from "./emit.ty";
+import { Graph, blankGraph } from "./graph.ty";
+import { optimize } from "./optimize.ty";
 import {
   ARRAY_CAPACITY,
   ARRAY_SIZE,
@@ -172,6 +177,8 @@ import {
   O_MEM,
   O_REG,
   R10,
+  R8,
+  R9,
   RAX,
   RCX,
   RDX,
@@ -195,6 +202,7 @@ import {
   jumpIf,
   moveImmediate,
   newLabel,
+  noteCall,
   operandMemory,
   operandRegister,
   put32,
@@ -380,9 +388,12 @@ export function generateProgram(
       try generateRaw(ref m, ref c, ref f);
     }
   }
+  const g = blankGraph();
+  const all = m.functions;
+  countCallers(ref all);
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     if (!f.isRaw && !f.isAbstract && isKept(m, f)) {
-      try generateFunction(ref m, ref c, ref f);
+      try generateFunction(ref m, ref c, ref g, ref f);
     }
   }
   try placeMove(ref m, ref c);
@@ -453,7 +464,7 @@ function placeConstants(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): voi
     const address: u64 = try placeConstant(ref m, ref c, s, ref text);
     put32(ref c, site, distance(site + 4, address));
   }
-  try placeFrames(ref m, ref c);
+  try placeFrames(ref m, ref c, s);
   for (let i: u64 = 0; i < u64(m.modules.length); i++) {
     const module = m.modules[i]; // one after the other
     const pos: u64 = module.path;
@@ -466,10 +477,19 @@ function placeConstants(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): voi
   }
 }
 
-// For runtime/overflow.inc, which says what function did not fit in the stack: how many there are
-// and, for each one, in the order of the code, its address, its frame and its place in the source.
-// The frame is odd in the library, whose functions are not the ones to be named. Then, the end.
-function placeFrames(ref m: Compiler, c: ref u8[]): void throws Limit {
+// For runtime/calls.inc, which finds with it who called what: how many functions there are and, for
+// each one, in the order of the code, its address, its frame, its place in the source, its name and
+// the calls written in it. The frame is odd in the library, whose functions are not the ones to be
+// named. Then, the end of the code.
+function placeFrames(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): void throws Limit {
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.siteEnd > f.siteStart) {
+      try room(ref m, c);
+      f.shown = try placeShown(ref m, ref c, s, ref f);
+      try placeSites(ref m, ref c, ref f);
+    }
+  }
+  const lines: u64 = try placeLines(ref m, ref c, s);
   align16(ref m, ref c);
   const list: u64 = m.pos;
   let count: u64 = 0;
@@ -481,9 +501,11 @@ function placeFrames(ref m: Compiler, c: ref u8[]): void throws Limit {
       }
       try room(ref m, c);
       put32(ref c, m.pos + 8, f.address);
-      put32(ref c, m.pos + 12, f.library ? f.frame + 1 : f.frame);
+      put32(ref c, m.pos + 12, f.frame + (f.library ? 1 : 0) + (f.inlines ? 2 : 0));
       put64(ref c, m.pos + 16, f.at);
-      m.pos += 16;
+      put32(ref c, m.pos + 24, f.shown);
+      put32(ref c, m.pos + 28, f.sitesAt);
+      m.pos += 24;
       count++;
     }
     if (!isRaw) {
@@ -492,9 +514,163 @@ function placeFrames(ref m: Compiler, c: ref u8[]): void throws Limit {
     isRaw = false;
   }
   put32(ref c, list, count);
+  put32(ref c, list + 4, lines);
   put32(ref c, m.pos + 8, m.codeEnd);
   m.pos += 12;
   m.framesAt = list;
+}
+
+// The lines of who called in the code of functions that are part of others. For each one, the name of
+// the function, the number of the next line, and its place in the source.
+function placeLines(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): u64 throws Limit {
+  if (m.lines.length === 1) {
+    return 0;
+  }
+  for (const line of m.lines) {
+    if (line !== null && line.func.shown === 0) {
+      const f = line.func;
+      try room(ref m, c);
+      f.shown = try placeShown(ref m, ref c, s, ref f);
+    }
+  }
+  align16(ref m, ref c);
+  const list: u64 = m.pos;
+  if (list + u64(m.lines.length) * 16 + 0x2000 > u64(c.length)) {
+    try limit(ref m, LIMIT_PROGRAM);
+  }
+  for (const line of m.lines) {
+    if (line !== null) {
+      put32(ref c, m.pos, line.func.shown);
+      put32(ref c, m.pos + 4, line.next);
+      put64(ref c, m.pos + 8, line.at);
+    }
+    m.pos += 16;
+  }
+  return list;
+}
+
+// How a defect names a function: the length and then the text. Those made from the same one share it.
+function placeShown(
+  ref m: Compiler,
+  c: ref u8[],
+  s: ref readonly u8[],
+  ref f: Func,
+): u64 throws Limit {
+  const template = f.template;
+  if (template !== null && template.shown !== 0) {
+    return template.shown;
+  }
+  const address: u64 = m.pos;
+  const name: u8[] = [];
+  addName(m, s, f, ref name);
+  const length: u64 = u64(name.length);
+  if (address + length + 0x2000 > u64(c.length)) {
+    try limit(ref m, LIMIT_PROGRAM);
+  }
+  put32(ref c, address, length);
+  for (let i: u64 = 0; i < length; i++) {
+    c[address + 4 + i] = name[i];
+  }
+  m.pos = address + 4 + length;
+  if (template !== null) {
+    template.shown = address;
+  }
+  return address;
+}
+
+// Adds what a defect and a debugger call a function.
+export function addName(m: Compiler, s: ref readonly u8[], f: Func, ref out: u8[]): void {
+  let root = f;
+  while (root.parent !== null) {
+    root = root.parent!;
+  }
+  if (root !== f) {
+    addBytes(ref out, "a function in ");
+  }
+  let from: u64 = m.names[root.name].pos;
+  let length: u64 = m.names[root.name].len;
+  if (root.test !== 0) {
+    addBytes(ref out, "test ");
+    const text = m.tokens[root.test + 2]; // with its quotes
+    from = text.pos;
+    length = text.len;
+  }
+  for (let i: u64 = 0; i < length; i++) {
+    out.push(s[from + i]);
+  }
+}
+
+export function addBytes(ref out: u8[], text: string): void {
+  for (let i: usize = 0; i < text.length; i++) {
+    out.push(text[i]);
+  }
+}
+
+// The calls written in a function: for each one, how much further it returns to than the one before,
+// or than the start of the function, how many lines it is after that one, and its column. The first
+// number is twice that much. It is odd if the call is in the code of another function, and then
+// comes only the number of its first line.
+function placeSites(ref m: Compiler, c: ref u8[], ref f: Func): void throws Limit {
+  f.sitesAt = m.pos;
+  let returns: u64 = f.address;
+  let line: u64 = lineOf(f.at);
+  for (let i: u64 = f.siteStart; i < f.siteEnd; i++) {
+    try room(ref m, c);
+    const site = m.sites[i];
+    const further: u64 = (site.returns - returns) * 2;
+    if (site.lines !== 0) {
+      putNumber(ref m, ref c, further + 1);
+      putNumber(ref m, ref c, site.lines);
+      returns = site.returns;
+      continue;
+    }
+    const next: u64 = lineOf(site.at);
+    putNumber(ref m, ref c, further);
+    putNumber(ref m, ref c, next >= line ? (next - line) * 2 : (line - next) * 2 - 1);
+    putNumber(ref m, ref c, columnOf(site.at));
+    returns = site.returns;
+    line = next;
+  }
+  putNumber(ref m, ref c, 0);
+}
+
+// Seven bits in each byte, from the lowest, and one more that says that there are others.
+function putNumber(ref m: Compiler, c: ref u8[], value: u64): void {
+  let left: u64 = value;
+  while (left >= 0x80) {
+    c[m.pos] = u8(left & 0x7f | 0x80);
+    m.pos++;
+    left = left >> 7;
+  }
+  c[m.pos] = u8(left);
+  m.pos++;
+}
+
+// A call written in the program was just generated: a defect in it shows this place.
+export function markCall(ref m: Compiler, at: u64): void {
+  const within = m.within;
+  if (within === null) {
+    if (!m.func!.library) {
+      m.sites.push({ returns: m.pos, at, lines: 0 });
+    }
+  } else if (!within.func.library) {
+    const last: usize = m.sites.length;
+    if (last > 0 && m.sites[last - 1].returns === m.pos) {
+      m.sites.pop(); // the same call
+    }
+    m.sites.push({ returns: m.pos, at: 0, lines: addLine(ref m, within.func, at, within.lines) });
+  }
+}
+
+export function addLine(ref m: Compiler, f: Func, at: u64, next: u64): u64 {
+  m.lines.push({ func: f, at, next });
+  return u64(m.lines.length) - 1;
+}
+
+// The code being generated is of the library.
+function inLibrary(m: Compiler): boolean {
+  const within = m.within;
+  return within === null ? m.func!.library : within.func.library;
 }
 
 // The runtime comes first, always with each part at the same place. The parts that the program does
@@ -537,7 +713,7 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
 
 // The parts of the runtime that the program uses, one bit each: a function that it names, or that
 // it reaches in the library.
-function partsUsed(m: Compiler): u64 {
+export function partsUsed(m: Compiler): u64 {
   let parts: u64 = 1 << PART_BASE;
   if (m.debug === 1) {
     parts = parts | 1 << PART_ENV;
@@ -608,7 +784,7 @@ function hasPart(parts: u64, part: u64): boolean {
   return (parts >> part & 1) !== 0;
 }
 
-function partStart(m: Compiler, part: u64): u64 {
+export function partStart(m: Compiler, part: u64): u64 {
   return part === PARTS ? planWord(m, PLAN_TEXT) : planWord(m, PLAN_PARTS + part * 4);
 }
 
@@ -733,7 +909,7 @@ function placeConstant(
     const value: u64 = inside[i];
     const at: u64 = storage + OBJ_DATA + (i << shift);
     if (part.first!.kind === E_STRING || part.first!.kind === E_ARRAY) {
-      putAddress(m, ref c, at, value);
+      putAddress(ref m, ref c, at, value);
     } else {
       for (let byte: u64 = 0; byte < 1 << shift; byte++) {
         c[at + byte] = u8(value >> byte * 8 & 0xff);
@@ -743,7 +919,7 @@ function placeConstant(
   }
   put64(ref c, address, count);
   put64(ref c, address + 8, arrayKind(element));
-  putAddress(m, ref c, address + ARRAY_STORAGE, storage);
+  putAddress(ref m, ref c, address + ARRAY_STORAGE, storage);
   put64(ref c, address + ARRAY_CAPACITY, count);
   m.pos = address + ARRAY_SIZE;
   n.mark = address;
@@ -755,9 +931,10 @@ function put64(c: ref u8[], pos: u64, value: u64): void {
   put32(ref c, pos + 4, value >> 32);
 }
 
-// Executables always go to the same address.
-function putAddress(m: Compiler, c: ref u8[], pos: u64, address: u64): void {
+// Windows changes it, by .reloc, when it puts the program at another address.
+function putAddress(ref m: Compiler, c: ref u8[], pos: u64, address: u64): void {
   put64(ref c, pos, address + (m.windows === 1 ? PE_BASE + PE_CONST : ELF_BASE) + TEXT_AT);
+  m.relocations.push(pos);
 }
 
 function placeString(
@@ -783,8 +960,13 @@ function placeString(
 // ---------------------------------------------------------------- functions
 
 // The size of the frame is only known after the code that uses it, so a function with a frame is
-// generated twice, the same way both times.
-function generateFunction(ref m: Compiler, c: ref u8[], ref f: Func): void throws Limit {
+// generated again if it is not the one that was expected, the same way both times.
+function generateFunction(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  ref f: Func,
+): void throws Limit {
   try room(ref m, c);
   align16(ref m, ref c);
   m.func = f;
@@ -794,19 +976,38 @@ function generateFunction(ref m: Compiler, c: ref u8[], ref f: Func): void throw
   for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
     parameter.far = isWhole(parameter.type);
   }
+  forgetRegisters(ref f);
   assignRegisters(ref m, ref f);
+  const body = f.body!;
+  const first = body.first;
   try quickReturns(ref m, ref c, ref f);
 
+  g.isTight = m.pos > 0x10000 + m.tightAt;
+  const allotment = optimize(ref m, ref g, ref f);
+  if (allotment !== null) { // it chose others, also for the functions that are part of this one
+    for (const inlined of g.inlined) {
+      if (inlined !== null) {
+        const part = inlined.func;
+        forgetRegisters(ref part);
+      }
+    }
+    forgetRegisters(ref f);
+    m.intRegs = allotment.integers;
+    m.floatRegs = allotment.floats;
+  }
   const start: u64 = m.pos;
+  f.start = start;
   const labels: u64 = m.labelCount;
   const fixes: u64 = m.fixCount;
   const calls = m.callFixes;
   const strings = m.stringFixes;
-  m.frame = 0;
-  try generateBody(ref m, ref c, ref f);
+  f.siteStart = u64(m.sites.length);
+  const lines: usize = m.lines.length;
+  m.frame = allotment !== null ? guessFrame(g, allotment) : 0;
+  try generateBody(ref m, ref c, ref g, allotment, ref f);
   const frame: u64 = (m.slots + m.outgoing) * 8;
   f.frame = frame;
-  if (frame !== 0) {
+  if (frame !== m.frame) {
     for (let i: u64 = start; i < m.pos; i++) {
       c[i] = 0;
     }
@@ -815,13 +1016,32 @@ function generateFunction(ref m: Compiler, c: ref u8[], ref f: Func): void throw
     m.fixCount = fixes;
     m.callFixes = calls;
     m.stringFixes = strings;
+    while (u64(m.sites.length) > f.siteStart) {
+      m.sites.pop();
+    }
+    while (m.lines.length > lines) {
+      m.lines.pop();
+    }
     m.frame = frame;
-    try generateBody(ref m, ref c, ref f);
+    try generateBody(ref m, ref c, ref g, allotment, ref f);
+  }
+  f.siteEnd = u64(m.sites.length);
+  for (let i: u64 = f.siteStart; i < f.siteEnd && !f.inlines; i++) {
+    f.inlines = m.sites[i].lines !== 0;
   }
   resolveLabels(ref m, ref c);
+  f.end = m.pos;
+  body.first = first; // others may still make it part of them
 }
 
-function generateBody(ref m: Compiler, c: ref u8[], ref f: Func): void throws Limit {
+function generateBody(
+  ref m: Compiler,
+  c: ref u8[],
+  ref g: Graph,
+  allotment: Allotment | null,
+  ref f: Func,
+): void throws Limit {
+  m.within = null;
   m.held = null;
   m.chain = null;
   m.loop = null;
@@ -837,7 +1057,46 @@ function generateBody(ref m: Compiler, c: ref u8[], ref f: Func): void throws Li
   m.waitFloats = 0;
   m.slots = m.intRegs + m.floatRegs;
   enterFrame(ref m, ref c);
+  f.framed = m.pos;
+  f.kept = m.intRegs;
   moveRegisters(ref m, ref c, 0x89, 0x0f11);
+  f.saved = m.pos;
+  let emission: Emission | null = null;
+  if (allotment !== null) {
+    emission = try startEmission(ref m, ref c, ref g, allotment, f);
+    try emitBlocks(ref m, ref c, ref g, allotment, ref emission, f, false);
+    m.within = null;
+  } else {
+    try generatePlainly(ref m, ref c, ref f);
+  }
+  dropLastJump(ref m, c);
+  const end: u64 = m.returns;
+  bind(ref m, end);
+  moveRegisters(ref m, ref c, 0x8b, 0x0f10);
+  const frame: u64 = m.frame;
+  if (frame !== 0) {
+    moveStack(ref m, ref c, 0, frame);
+  }
+  f.left = m.pos;
+  emit1(ref m, ref c, 0xc3);
+
+  if (allotment !== null && emission !== null) {
+    try emitBlocks(ref m, ref c, ref g, allotment, ref emission, f, true);
+    m.within = null;
+  }
+  try throwStubs(ref m, ref c);
+  try defectStubs(ref m, ref c);
+}
+
+// It says in edx if it threw. One kept as a value always does, because whoever calls it does not
+// know if it can throw.
+export function reports(m: Compiler, f: Func): boolean {
+  return f.throwsMask !== 0 || f.value;
+}
+
+// Rax holds the last argument.
+// The parameters and the body, without the optimizer.
+function generatePlainly(ref m: Compiler, c: ref u8[], ref f: Func): void throws Limit {
   try receiveParameters(ref m, ref c, ref f);
 
   const body = f.body!;
@@ -850,30 +1109,15 @@ function generateBody(ref m: Compiler, c: ref u8[], ref f: Func): void throws Li
   if (reports(m, f)) {
     emit2(ref m, ref c, 0x31, 0xd2);
   }
-  dropLastJump(ref m, c);
-  const end: u64 = m.returns;
-  bind(ref m, end);
-  moveRegisters(ref m, ref c, 0x8b, 0x0f10);
-  const frame: u64 = m.frame;
-  if (frame !== 0) {
-    moveStack(ref m, ref c, 0, frame);
-  }
-  emit1(ref m, ref c, 0xc3);
-
-  try throwStubs(ref m, ref c);
-  try defectStubs(ref m, ref c);
 }
 
-// It says in edx if it threw. One kept as a value always does, because whoever calls it does not
-// know if it can throw.
-export function reports(m: Compiler, f: Func): boolean {
-  return f.throwsMask !== 0 || f.value;
-}
-
-// Rax holds the last argument.
 function enterFrame(ref m: Compiler, c: ref u8[]): void {
   const frame: u64 = m.frame;
   if (frame === 0) {
+    return;
+  }
+  if (frame >= 4096 && m.windows === 1) {
+    probePages(ref m, ref c, frame);
     return;
   }
   if (frame >= 4096) { // touches every page, so that an overflow always hits the guard page
@@ -886,6 +1130,19 @@ function enterFrame(ref m: Compiler, c: ref u8[]): void {
   if (frame % 4096 !== 0) {
     moveStack(ref m, ref c, 5, frame % 4096);
   }
+}
+
+// The same, but rsp only changes at the end: what Windows knows of the stack at each instruction, by
+// .xdata, cannot depend on how many pages are left.
+function probePages(ref m: Compiler, c: ref u8[], frame: u64): void {
+  emit2(ref m, ref c, 0x31, 0xc9); // xor ecx, ecx
+  emit3(ref m, ref c, 0x48, 0x81, 0xe9); // sub rcx, 4096
+  emit32(ref m, ref c, 4096);
+  emit4(ref m, ref c, 0x83, 0x0c, 0x0c, 0); // or dword [rsp+rcx], 0
+  emit2(ref m, ref c, 0x81, 0xf9); // cmp ecx, -pages
+  emit32(ref m, ref c, 0x100000000 - frame / 4096 * 4096);
+  emit2(ref m, ref c, 0x75, 0xed); // jnz
+  moveStack(ref m, ref c, 5, frame);
 }
 
 // Add (0) or sub (5) of a constant to rsp.
@@ -1018,6 +1275,12 @@ function dropLastJump(ref m: Compiler, c: ref readonly u8[]): void {
     }
   }
   m.pos = site - 1;
+}
+
+function forgetRegisters(ref f: Func): void {
+  for (let symbol: Symbol | null = f.symbols; symbol !== null; symbol = symbol.next) {
+    symbol.reg = NONE;
+  }
 }
 
 // Gives registers to the variables with the highest estimated use.
@@ -1343,6 +1606,61 @@ export function throwStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
   }
 }
 
+// The next instruction compares an index, in a register or, with NONE, this value, with a length, which is
+// the operand. If the index is wrong, the stub finds both where they are now. The way of a right index
+// has nothing more to do.
+export function noteIndex(ref m: Compiler, index: u64, value: u64): void {
+  const stub = blankDefectStub();
+  stub.index = index;
+  stub.value = value;
+  stub.operand = m.operand;
+  stub.base = m.base;
+  stub.scaled = m.index;
+  stub.scale = m.scale;
+  stub.offset = m.offset;
+  stub.immediate = m.immediate;
+  m.failing = stub;
+}
+
+function showsSame(stub: DefectStub, other: DefectStub | null): boolean {
+  if (other === null || !stub.shows) {
+    return other === null && !stub.shows;
+  }
+  if (stub.index !== other.index || stub.value !== other.value || stub.operand !== other.operand) {
+    return false;
+  }
+  if (stub.operand === O_IMM) {
+    return stub.immediate === other.immediate;
+  }
+  return stub.base === other.base
+    && (stub.operand === O_REG || stub.offset === other.offset)
+    && (stub.operand !== O_ELEMENT || (stub.scaled === other.scaled && stub.scale === other.scale));
+}
+
+// Puts the index in r8 and the length in r9. The length is read first, because only one register changes.
+function takeIndex(ref m: Compiler, c: ref u8[], stub: DefectStub): void {
+  const length: u64 = stub.index === R9 ? R8 : R9;
+  if (stub.operand === O_IMM) {
+    moveImmediate(ref m, ref c, stub.immediate, length);
+  } else {
+    m.operand = stub.operand;
+    m.base = stub.base;
+    m.index = stub.scaled;
+    m.scale = stub.scale;
+    m.offset = stub.offset;
+    encode(ref m, ref c, 0x8b, length, X_W);
+  }
+  if (stub.index === NONE) {
+    moveImmediate(ref m, ref c, stub.value, R8);
+  } else if (stub.index === R9) {
+    operandRegister(ref m, R8);
+    encode(ref m, ref c, 0x87, R9, X_W); // xchg
+  } else if (stub.index !== R8) {
+    operandRegister(ref m, stub.index);
+    encode(ref m, ref c, 0x8b, R8, X_W);
+  }
+}
+
 // Jumps to a stub that reports a defect at a position, or that throws, inside checked.
 export function defectIf(
   ref m: Compiler,
@@ -1358,11 +1676,24 @@ export function defectIf(
     try jumpIf(ref m, ref c, condition, thrown);
     return;
   }
+  const check = kind === DEFECT_BOUNDS ? m.failing : null;
+  const shown = check !== null && !m.modules[fileOf(at)].isStandard ? check : null;
+  m.failing = null;
   let stub: DefectStub | null = m.defectStubs;
-  if (stub === null || stub.kind !== kind || stub.at !== at) { // else the last one says the same
-    stub = blankDefectStub();
+  const within = m.within;
+  const lines: u64 = within === null ? 0 : within.lines;
+  if (
+    stub === null
+    || stub.kind !== kind
+    || stub.at !== at
+    || stub.lines !== lines
+    || !showsSame(stub, shown)
+  ) { // else the last one says the same
+    stub = shown ?? blankDefectStub();
+    stub.shows = shown !== null;
     stub.kind = kind;
     stub.at = at;
+    stub.lines = lines;
     stub.next = m.defectStubs;
     m.defectStubs = stub;
     const label: u64 = try newLabel(ref m);
@@ -1378,7 +1709,10 @@ export function defectStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
     const label: u64 = stub.label;
     bind(ref m, label);
     const at: u64 = stub.at;
-    const kind: u64 = stub.kind | fileOf(at) << 8;
+    if (stub.shows) {
+      takeIndex(ref m, ref c, stub);
+    }
+    const kind: u64 = stub.kind | (stub.shows ? 0x80 : 0) | fileOf(at) << 8;
     emit1(ref m, ref c, 0xb8); // mov eax, kind and file
     emit32(ref m, ref c, kind);
     emit1(ref m, ref c, 0xba); // mov edx, line
@@ -1386,6 +1720,13 @@ export function defectStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
     emit1(ref m, ref c, 0xb9); // mov ecx, column
     emit32(ref m, ref c, columnOf(at));
     callRuntime(ref m, ref c, RT_DEFECT);
+    const lines: u64 = stub.lines;
+    if (lines !== 0) {
+      m.sites.push({ returns: m.pos, at: 0, lines });
+    }
+  }
+  if (m.defectStubs !== null) { // where that call would return is still in the function
+    emit1(ref m, ref c, 0xcc); // int3
   }
 }
 
@@ -1972,6 +2313,7 @@ export function element(
   }
   if (checked) {
     operandMemory(ref m, base, OBJ_LENGTH);
+    noteIndex(ref m, index, 0);
     encode(ref m, ref c, 0x3b, index, X_W);
     const at: u64 = n.at;
     try defectIf(ref m, ref c, CC_AE, DEFECT_BOUNDS, at);
@@ -2249,6 +2591,7 @@ export function operandIndex(ref m: Compiler, c: ref u8[], ref n: Node): void th
       try operandElement(ref m, ref c, n, RCX, place);
     } else {
       operandMemory(ref m, RCX, OBJ_LENGTH);
+      noteIndex(ref m, place, 0);
       encode(ref m, ref c, 0x3b, place, X_W);
       const at: u64 = n.at;
       try defectIf(ref m, ref c, CC_AE, DEFECT_BOUNDS, at);
@@ -2392,7 +2735,7 @@ export function meet(ref m: Compiler, c: ref u8[], n: Node, label: u64): void th
 
 // ---------------------------------------------------------------- arithmetic
 
-function floatOpcode(operator: u64): u64 {
+export function floatOpcode(operator: u64): u64 {
   return operator === OP_ADD ? 0x0f58
     : operator === OP_SUB ? 0x0f5c
     : operator === OP_MUL ? 0x0f59
@@ -2400,7 +2743,7 @@ function floatOpcode(operator: u64): u64 {
 }
 
 // Register = register operator operand. The field for immediates is in bits 3 to 5.
-function integerOpcode(operator: u64): u64 {
+export function integerOpcode(operator: u64): u64 {
   return operator === OP_ADD ? 0x03
     : operator === OP_SUB ? 0x2b
     : operator === OP_AND ? 0x23
@@ -2426,7 +2769,7 @@ function extend(ref m: Compiler, c: ref u8[], type: u64, register: u64): void {
   }
 }
 
-function normalize(ref m: Compiler, c: ref u8[], type: u64): void {
+export function normalize(ref m: Compiler, c: ref u8[], type: u64): void {
   extend(ref m, ref c, type, RAX);
 }
 
@@ -2826,6 +3169,7 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
     try jumpIf(ref m, ref c, CC_E, label);
   } else if (name === W_READ_INPUT) {
     callRuntime(ref m, ref c, RT_READ_ALL);
+    markCall(ref m, n.at);
     emit4(ref m, ref c, 0x48, 0x83, 0xf8, 0xfe); // cmp rax, -2
     const error: u64 = globalSymbol(m, W_INPUT_TOO_LONG)!.error;
     const long: u64 = try throwLabel(ref m, error);
@@ -2834,6 +3178,7 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
     try jumpIf(ref m, ref c, CC_A, failed);
   } else if (name === W_READ_INPUT_PART) {
     callRuntime(ref m, ref c, RT_READ);
+    markCall(ref m, n.at);
     emit3(ref m, ref c, 0x48, 0x85, 0xc0);
     const label: u64 = try throwLabel(ref m, ERROR_READ);
     try jumpIf(ref m, ref c, CC_S, label);
@@ -2897,7 +3242,7 @@ function convert(ref m: Compiler, c: ref u8[], from: u64, to: u64, at: u64): voi
 
 // Xmm0 = rax without sign as f32, rounded once. From 2^63 on, half of it is converted, with the bit
 // that is lost kept in the last one.
-function wholeToSingle(ref m: Compiler, c: ref u8[]): void {
+export function wholeToSingle(ref m: Compiler, c: ref u8[]): void {
   emit5(ref m, ref c, 0x48, 0x85, 0xc0, 0x78, 7); // test rax, rax; js +7
   emit5(ref m, ref c, 0xf3, 0x48, 0x0f, 0x2a, 0xc0); // cvtsi2ss xmm0, rax
   emit2(ref m, ref c, 0xeb, 21); // jmp +21
@@ -3003,6 +3348,8 @@ export function applyValue(
   emit32(ref m, ref c, distance(site + 4, 0));
   emit3(ref m, ref c, 0x49, 0x03, 0x0a); // add rcx, [r10]
   emit2(ref m, ref c, 0xff, 0xd1); // call rcx
+  noteCall(ref m);
+  markCall(ref m, n.at);
   takeBack(ref m, ref c, calleeOf(n)!, list);
   m.throwsAt = n.at;
   if (calleeOf(n)!.throwsMask !== 0) {
@@ -3026,7 +3373,7 @@ export function placeCode(ref m: Compiler, c: ref u8[], f: Func | null): void th
 // The program is about to call a function of std, or to give it to who will. What is wrong with
 // its arguments will be told at this place.
 export function keepSite(ref m: Compiler, c: ref u8[], f: Func, at: u64): void {
-  if (f.misuses && !m.func!.library) {
+  if (f.misuses && !inLibrary(m)) {
     emitSite(ref m, ref c, at);
   }
 }
@@ -3156,7 +3503,7 @@ export function callUser(
   m.chain = chain;
   m.tempsUsed = temps;
   if (isRaw) {
-    try callRaw(ref m, ref c, f);
+    try callRaw(ref m, ref c, f, n.at);
     return;
   }
   keepSite(ref m, ref c, f, n.at);
@@ -3164,6 +3511,7 @@ export function callUser(
     passTarget(ref m, ref c, target);
   }
   try emitCall(ref m, ref c, f);
+  markCall(ref m, n.at);
   takeBack(ref m, ref c, f, n.first);
   m.throwsAt = n.at;
   if ((callOf(n) === null ? f.throwsMask : errorsOf(m, callOf(n)!)) !== 0) {
@@ -3226,13 +3574,15 @@ export function emitCall(ref m: Compiler, c: ref u8[], f: Func | null): void thr
   fix.next = m.callFixes;
   m.callFixes = fix;
   m.pos += 4;
+  noteCall(ref m);
 }
 
-function callRaw(ref m: Compiler, c: ref u8[], f: Func): void throws Limit {
+function callRaw(ref m: Compiler, c: ref u8[], f: Func, at: u64): void throws Limit {
   const size: u64 = f.length;
   const address: u64 = f.address;
   if (size > 64) {
     try emitCall(ref m, ref c, f);
+    markCall(ref m, at);
   } else { // a short body is copied in place
     for (let i: u64 = 0; i < size; i++) {
       const byte: u8 = c[address + i];

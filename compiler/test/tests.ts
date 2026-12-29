@@ -24,7 +24,7 @@ function expect(name: string, actual: unknown, wanted: unknown) {
   console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 600)}\n  obtido:   ${a?.slice(0, 600)}`);
 }
 
-type Told = { test: string; at: string; result: string; ms?: number; reason?: string; failedAt?: string; output?: string };
+type Told = { test: string; at: string; result: string; ms?: number; reason?: string; failedAt?: string; index?: number; length?: number; calls?: { function: string; at: string }[]; omitted?: number; output?: string };
 type End = { passed: number; failed: number; seed: number };
 function types(args: string[], cwd = folder) {
   const variables: Record<string, string> = windows ? {} : { TMPDIR: temporary };
@@ -86,7 +86,9 @@ add("fail", `print("antes"); try err("erros"); §fail("uma\\nduas\\t\\x01\\x7f �
 add("iguais", "const a: Point = { x: 1, y: 2 }; const b: Point = { x: 1, y: 2 }; assertEqual(a, b);", { result: "passed" });
 add("diferentes", "const a: Point = { x: 1, y: 2 }; const b: Point = { x: 1, y: 3 }; §assertEqual(a, b);", failed("D0009 assertion_failed: $.y: 2, expected 3", HERE));
 add("nulo", "const a: string | null = null; §assertEqual(a, \"x\");", failed("D0009 assertion_failed: $: null, expected \"x\"", HERE));
-add("defeito", "const a: u32[] = [1]; let i: usize = 0; while (i < 2) { §a[i] = 1; i++; }", failed("D0001 index_out_of_bounds", undefined));
+add("defeito", "const a: u32[] = [1]; let i: usize = 0; while (i < 2) { §a[i] = 1; i++; }", { ...failed("D0001 index_out_of_bounds", undefined), index: 1, length: 1 });
+add("defeito de set", "const a = new Array<u32>(2).fill(0); const b: [u32; 2] = [1, 2]; let c: [u32; 1] = [0]; print(`${a.length}`); c.§set(b, 0);", failed("D0001 index_out_of_bounds", HERE, "2\n"));
+add("defeito depois de uma linha igual à do índice", `try part("  index 1, length 1\\n"); §fail("x");`, failed("D0009 assertion_failed: x", HERE, "  index 1, length 1\n"));
 add("erro sem campos", "throw new §Plain();", failed("Plain", HERE));
 add("erro com campos", `throw new §Full({ n: -5, text: "a\\"\\n", list: [1, 2], none: null });`, failed(`Full { n: -5, text: "a\\"\\n", list: [1,2], none: null }`, HERE));
 add("campo sem forma em JSON", "throw new §Closed({ n: 1, set: new Set<u32>() });", failed("Closed { n: 1, set: ... }", HERE));
@@ -108,8 +110,11 @@ let line = HEAD.split("\n").length;
 for (const [name, body, uses, one] of cases) {
   const start = `test("${name.replaceAll('"', '\\"')}", () => { `;
   const place = Buffer.byteLength(start + body.split("§")[0]!) + 1;
+  const { output, ...rest } = one;
+  // O que a std diz do teste é um defeito na chamada dela, que ainda não voltou.
+  const calls = one.failedAt === HERE && one.reason?.startsWith("D0009") ? { calls: [{ function: `test ${start.slice(5, -10)}`, at: `relatos.ty:${line}:${place}` }] } : {};
   source += `${start}${body.replace("§", "")} })${uses === "" ? "" : ` uses ${uses}`};\n`;
-  wanted.push({ test: name.replaceAll("\\\\", "\\"), at: `relatos.ty:${line}:1`, ...one, ...(one.failedAt === HERE ? { failedAt: `relatos.ty:${line}:${place}` } : {}) });
+  wanted.push({ test: name.replaceAll("\\\\", "\\"), at: `relatos.ty:${line}:1`, ...rest, ...(one.failedAt === HERE ? { failedAt: `relatos.ty:${line}:${place}` } : {}), ...calls, ...(output === undefined ? {} : { output }) });
   line++;
 }
 write("relatos.ty", source);
@@ -124,6 +129,9 @@ write("relatos.ty", source);
     }
     if (want.test === "pilha") {
       expect("a pilha", /^D\d{4} stack_overflow/.test(got.reason ?? ""), true);
+      expect("quem chamou, na pilha", [got.calls?.length, got.calls?.slice(0, 30).every((one) => one.function === "forever" && one.at === got.calls![0]!.at), got.calls?.[30]?.function, (got.omitted ?? 0) > 1000], [31, true, 'test "pilha"', true]);
+      delete got.calls;
+      delete got.omitted;
       got.reason = want.reason;
     }
     if (want.test.startsWith("erro de std") || want.test.startsWith("erro lançado")) {
@@ -138,7 +146,24 @@ write("relatos.ty", source);
 {
   const { exit, stdout } = types(["test", "relatos.ty", "--only", "fail", "--seed", "3"]);
   const at = wanted.find((one) => one.test === "fail")!;
-  expect("o texto para uma pessoa", [exit, stdout.replace(/\(\d+ ms\)/, "(N ms)")], [1, `FAILED ${at.at} fail (N ms)\n  ${at.reason} at ${at.failedAt}\n  output:\n    antes\n    erros\n0 passed, 1 failed, seed 3\n`]);
+  expect("o texto para uma pessoa", [exit, stdout.replace(/\(\d+ ms\)/, "(N ms)")], [1, `FAILED ${at.at} fail (N ms)\n  ${at.reason} at ${at.failedAt}\n    called by test "fail" at ${at.failedAt}\n  output:\n    antes\n    erros\n0 passed, 1 failed, seed 3\n`]);
+}
+
+{ // Quem chamou: o nome de um teste pode ter " at " e aspas, e 105 também diz.
+  write("chamadas.ty", `function deep(n: u32, list: u32[]): u32 { return n === 0 ? list[7] : deep(n - 1, list) + 1; }
+test("a \\"b\\" at c.ty:1:1", () => { const run = (n: u32): u32 => deep(n, [1]); print(\`\${run(40)}\`); }) uses io.out;
+test("cheia", () => { print("a".repeat(1 << 62)); }) uses io.out;
+`);
+  const at = (function_: string, place: string) => ({ function: function_, at: `chamadas.ty:${place}` });
+  const name = 'test "a \\"b\\" at c.ty:1:1"', deep = at("deep", "1:70");
+  const { tests } = told(["chamadas.ty"]);
+  expect("quem chamou", tests, [
+    { test: 'a "b" at c.ty:1:1', at: "chamadas.ty:2:1", result: "failed", reason: "D0001 index_out_of_bounds", failedAt: "chamadas.ty:1:64", index: 7, length: 1, calls: [...new Array(29).fill(deep), at(`a function in ${name}`, "2:66"), at(name, "2:89")], omitted: 11, output: "" },
+    { test: "cheia", at: "chamadas.ty:3:1", result: "failed", reason: "its process ended with the code 105", calls: [at('test "cheia"', "3:33")], output: "memory exhausted\n" },
+  ]);
+  const { stdout } = types(["test", "chamadas.ty", "--only", "at c", "--seed", "3"]);
+  const line = "    called by deep at chamadas.ty:1:70\n";
+  expect("quem chamou, para uma pessoa", stdout.replace(/\(\d+ ms\)/, "(N ms)"), `FAILED chamadas.ty:2:1 a "b" at c.ty:1:1 (N ms)\n  D0001 index_out_of_bounds at chamadas.ty:1:64\n    index 7, length 1\n${line.repeat(24)}    ... 11 more calls\n${line.repeat(5)}    called by a function in ${name} at chamadas.ty:2:66\n    called by ${name} at chamadas.ty:2:89\n0 passed, 1 failed, seed 3\n`);
 }
 
 { // O limite de bytes. Escrever 16 MiB no Wine, com o computador ocupado, passa dos 3000 ms.
@@ -243,7 +268,7 @@ ${["a", "b"].map((name) => `test("${name}", () => {
 const left = () => (wine ? readdirSync(join(wine.prefix.find((one) => one.startsWith("WINEPREFIX="))!.slice(11), "drive_c/users"), { recursive: true }).map((name) => basename(`${name}`)) : readdirSync(windows ? tmpdir() : temporary)).filter((name) => /^(types-test-|typ.*\.tmp$)/.test(name));
 expect("nada fica na pasta temporária", left(), []);
 write("solta.ty", `import { testDirectory } from "std/test";\nexport function main(): void uses io.out, fs.write { try { print(try testDirectory()); } catch (e) { switch (e.kind) { case "FileFailed": break; } } }\n`);
-expect("testDirectory fora de um teste", [types(["run", "solta.ty"])].map((one) => [one.exit, one.stderr.trim()])[0], [101, "defect D0008 invalid_argument at solta.ty:2:70"]);
+expect("testDirectory fora de um teste", [types(["run", "solta.ty"])].map((one) => [one.exit, one.stderr.trim()])[0], [101, "defect D0008 invalid_argument at solta.ty:2:70\n  called by main at solta.ty:2:70"]);
 
 write("espera.ty", `import { testDirectory } from "std/test";\nimport { sleep } from "std/time";\ntest("espera", () => { print(try testDirectory()); sleep(1000); }) uses fs.write, time.sleep;\n`);
 write("so-leitura.ty", `import { testDirectory } from "std/test";

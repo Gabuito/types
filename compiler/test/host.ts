@@ -84,18 +84,21 @@ if (!windows) {
 }
 
 // O programa executado herda entrada, saídas e ambiente, e o código dele é o do processo.
-const child = build("filho", `export function main(): 0 | 7 | 9 uses io.in, io.out, io.err, os.args {
+const child = build("filho", `type Part = "fi" | "lho"; // writeError também recebe uma união de textos
+export function main(): 0 | 7 | 9 uses io.in, io.out, io.err, os.args {
   try {
     const b: own u8[] = try alloc<u8>(4);
     if (readArguments(ref b) !== 0) { return 9; }
-    print(try readInput(ref b)); writeOutput(b); writeError("filho");
+    print(try readInput(ref b)); writeOutput(b);
+    const parts: Part[] = ["fi", "lho"];
+    for (const part of parts) { writeError(part); }
   } catch (e) { switch (e.kind) { case "OutOfMemory": return 9; case "ReadFailed": return 9; case "InputTooLong": return 9; } }
   return 7;
 }`);
 const size = statSync(child).size;
 expect("executar", host(["r", child], "oi!\n"), [7, `${size}\nantes 4\noi!\n`, "filho"]);
 const broken = build("defeito", "export function main(): void { const a: u64 = 0; f(a); }\nfunction f(a: u64): void { const b: u64 = 1 / a; }");
-expect("executar defeito", host(["r", broken]), [101, `${statSync(broken).size}\nantes `, `defect D0003 division_by_zero at ${at("defeito.ty")}:2:45\n`]);
+expect("executar defeito", host(["r", broken]), [101, `${statSync(broken).size}\nantes `, `defect D0003 division_by_zero at ${at("defeito.ty")}:2:45\n  called by main at ${at("defeito.ty")}:1:50\n`]);
 expect("executar o que não é programa", host(["r", at("texto")]), [4, "4\nantes ", ""]);
 expect("executar vazio", host(["r", at("vazio")]), [4, "0\nantes ", ""]);
 if (windows) {
@@ -195,7 +198,7 @@ for (const [how, open, message] of bad) {
   };
   await attempt("percebida no fim", ["p"], [106, message]);
   await attempt("percebida no meio", ["m"], [106, message]);
-  await attempt("antes de um defeito", ["d"], [101, `defect D0001 index_out_of_bounds at ${at("saída.ty")}:9:32\n`]);
+  await attempt("antes de um defeito", ["d"], [101, `defect D0001 index_out_of_bounds at ${at("saída.ty")}:9:32\n  index 2, length 1\n`]);
   await attempt("antes de uma mensagem", ["e"], [106, message]);
   await attempt("antes de outro programa", ["r", child], [106, message]);
   await attempt("tratada", ["t"], [5, "tratada"]);

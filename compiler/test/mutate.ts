@@ -88,6 +88,7 @@ let compared = 0; // operadores de textos trocados
 let printed = 0; // `print` de f64 trocados
 let named = 0; // nomes de funções predefinidas trocados
 let labels = 0; // palavras com lugar próprio trocadas em funções raw
+let updated = 0; // `for` sem mudança, que ganhou uma
 let generic = 0; // comparações que parecem uma chamada genérica
 // Onde começa a linha e a coluna de um erro.
 function placeOf(text: string, [, line, column]: RegExpExecArray): number {
@@ -174,6 +175,16 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   // Volta a cada correção aplicada: o erro que ela tira podia esconder da semente a declaração.
   let covered = ""; // o que foi aceito só antes da troca
   const uncover = () => {
+    // Desde Types-3 o `for` pede a mudança, e a semente aceita sem ela: ele ganha uma chamada que nenhum dos dois
+    // conhece, e a resposta continua tendo de ser a mesma. rejected-3.txt confere essa recusa.
+    while (isOld) {
+      const found = /:(\d+):(\d+): T0102 syntax_error: this `for` has no update/.exec(spawnSync(compiler, ["check", file], { encoding: "latin1", timeout: 5000 }).stderr);
+      if (!found) break;
+      const at = placeOf(text, found);
+      text = `${text.slice(0, at)}unknown()${text.slice(at)}`;
+      writeFileSync(file, text, "latin1");
+      updated++;
+    }
     let labelled: string | null = null; // o texto antes da primeira troca de um rótulo
     while (isOld) {
       const { stderr } = spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 });
@@ -208,11 +219,12 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   };
   uncover();
   // A semente não confere a marca ref na chamada: a comparação é depois de aplicar as correções. As
-  // outras sugestões ficam de fora, porque podem trazer um nome que a semente não conhece, como `args`.
+  // outras sugestões ficam de fora, porque podem trazer um nome que a semente não conhece, como `args`, menos a do `for`
+  // sem atualização, que a semente ainda aceita: ela só vira `while`.
   for (let n = 0; n < 100; n++) {
     const { status, stdout } = spawnSync(compiler, ["check", file, "--json"], { encoding: "utf8", timeout: 5000 });
     const reports = status === 1 ? reportsOf(stdout) : [];
-    const fix = reports.find((one) => one.fix && (!one.fix.review || one.code === "T0417"))?.fix;
+    const fix = reports.find((one) => one.fix && (!one.fix.review || one.code === "T0417" || one.message.startsWith("this `for` has no update")))?.fix;
     if (!fix) {
       for (const { code } of reports.filter((one) => one.fix)) {
         left[code] = (left[code] ?? 0) + 1;
@@ -244,5 +256,5 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
   }
 }
 rmSync(folder, { recursive: true });
-console.log(`${tried} entradas, ${failures} falhas, ${fixes} correções aplicadas, sugestões deixadas de fora: ${JSON.stringify(left)}, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${named} nomes de funções predefinidas, ${labels} rótulos, ${generic} chamadas genéricas e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
+console.log(`${tried} entradas, ${failures} falhas, ${fixes} correções aplicadas, sugestões deixadas de fora: ${JSON.stringify(left)}, respostas diferentes da semente dispensadas: ${JSON.stringify(excused)}, ${renamed} com função usada como valor trocada, ${compared} operadores de textos, ${named} nomes de funções predefinidas, ${labels} rótulos, ${generic} chamadas genéricas, ${updated} \`for\` sem mudança e ${printed} \`print\` de f64 trocados, ${ran} programas executados, ${slow} sem fim: ${JSON.stringify(seen)}`);
 process.exit(failures ? 1 : 0);

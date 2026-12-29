@@ -120,6 +120,9 @@ interface §A { a: u8; }
 === T0201 tipo não declarado
 function f(a: §Person): void { }
 --- `Person` is not declared
+=== T0201 arquivo que termina no tipo de uma declaração, igual ao nome dela
+function f(): void { const s: §s
+--- `s` is not declared
 === T0201 tipo não declarado em um campo
 interface P { a: u8; b: §Q | null; }
 --- `Q` is not declared
@@ -466,6 +469,9 @@ function f(ref p: P): void { g(ref p); g(ref p.next[0]); g(ref p.next[0].next[1]
 === T0506 case sem fim
 function f(a: u8): void { switch (a) { §case 1: print(a); case 2: break; default: } }
 --- this `case` can go on to the next one: end it with `break`, `return`, `throw` or `continue`
+=== T0506 o case antes de default não é o último
+function f(a: u8): void { switch (a) { §case 1: print(a); default: } }
+--- this `case` can go on to the next one: end it with `break`, `return`, `throw` or `continue`
 === T0507 switch sem default
 function f(n: u8): u8 { §switch (n) { case 1: return 1; } return 0; }
 --- this `switch` has no `default` at its end
@@ -522,7 +528,7 @@ function §default(): void { }
 --- `default` is a reserved word, so it cannot be a name
 === T0102 extends em interface
 interface A §extends B { }
---- found `extends`, expected `{`
+--- an interface has no `extends`: write every field in `interface A { ... }`
 === T0101 modelo sem fim
 function f(): void { const a = §`abc; }
 --- this template does not end

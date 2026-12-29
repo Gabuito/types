@@ -41,6 +41,7 @@ import {
   CC_E,
   CC_NE,
   O_ELEMENT,
+  O_IMM,
   O_MEM,
   O_REG,
   R11,
@@ -77,6 +78,7 @@ import {
   load,
   loadTo,
   newSlots,
+  noteIndex,
   operandFrame,
   operandIndex,
   operandSymbol,
@@ -398,7 +400,11 @@ function takeSteps(ref m: Compiler, c: ref u8[], place: Node, root: Node): void 
     operandTemp(ref m, place.flag);
     load(ref m, ref c, TY_U64, RDX);
   }
-  compareCount(ref m, ref c, register, typeRecord(m, place.first!.type).count);
+  const count: u64 = typeRecord(m, place.first!.type).count;
+  m.operand = O_IMM;
+  m.immediate = count;
+  noteIndex(ref m, register, 0);
+  compareCount(ref m, ref c, register, count);
   try defectIf(ref m, ref c, CC_AE, DEFECT_BOUNDS, place.at);
   scaleIndex(ref m, ref c, place.type, register, RDX);
   m.operand = O_ELEMENT;

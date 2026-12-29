@@ -136,8 +136,8 @@ print(`${digits} of ${s.length}`); // -> 0 of 10
 const first: string = s[0]; // error T0302
 ```
 
-- Methods: `slice(i, j?) indexOf(t, i?) includes startsWith(t, i?) endsWith split trim toUpperCase toLowerCase` (ASCII) `repeat padStart padEnd replaceAll`. There are no regular expressions, `charAt`, `charCodeAt`, `substring` or `for...of` on text.
-- `===` and `<` compare content. `+` joins only two `string`: write `` `${n}` `` for the rest. `x.toFixed(2)` is for `f32` and `f64`, and there is no `toString`.
+- Methods: `slice(i, j?) indexOf(t, i?) includes startsWith(t, i?) endsWith split trim toUpperCase toLowerCase` (ASCII) `repeat padStart padEnd replaceAll`. There are no regular expressions, and no `for...of` on text.
+- `===` and `<` compare content. `+` joins only two `string`: write `` `${n}` `` for the rest. `x.toFixed(2)` is for `f32` and `f64`.
 - `parse<T>(s)` gives `T | null` and accepts no spaces: `parse<i64>("12")`. `T` is a type of number or a union of texts.
 - To build a long text, `push` the pieces into a `string[]` and `join("")`, or `print` and `write` them.
 - Bytes become text only from an `own u8[]`, with `textOf`, as under Memory.
@@ -172,7 +172,7 @@ print(byLength.size); // -> 1
 ```
 
 - `[]` needs a type: `const a: u32[] = [];`. `new Array<T>(n)` exists only with `.fill(x)`. `a[a.length] = x` is a defect; use `push`.
-- Arrays: `push pop shift splice(i, n) slice reverse fill sort(f?) indexOf includes join` (of `string[]`) `map filter find findIndex some every reduce(f, start)`. To go through one, `for (const x of a)` or `for (const [i, x] of a.entries())`; `[...a]` is a copy. `sort()` puts numbers in order of value. `pop`, `shift`, `find` and `Map.get` give `T | null`; `indexOf` and `findIndex` give `usize | null`. There is no `concat`, `flat`, `unshift` or `lastIndexOf`: use `[...a, ...b]`.
+- Arrays: `push pop shift splice(i, n) slice reverse fill sort(f?) indexOf includes join` (of `string[]`) `map filter find findIndex some every reduce(f, start)`. To go through one, `for (const x of a)` or `for (const [i, x] of a.entries())`; `[...a]` is a copy. `sort()` puts numbers in order of value. `pop`, `shift`, `find` and `Map.get` give `T | null`; `indexOf` and `findIndex` give `usize | null`. A method that takes a function also visits what the function pushes to the array. There is no `concat`, `flat`, `unshift` or `lastIndexOf`: use `[...a, ...b]`.
 - `[a[i], a[j]] = [a[j], a[i]];` exchanges two places of the same type. Neither can depend on the other or call a function: `const at = next[i];` comes before it.
 - In `sort`, never subtract unsigned numbers: use `compare(a, b)`, which gives -1, 0 or 1.
 - `Map`: `size get has set delete clear keys values`; `Set`: `size has add delete clear values`. The order is that of insertion. `keys()` and `values()` give arrays. A key is a number, a `boolean` or a `string`; for a pair, make a text or a number of it.
@@ -251,11 +251,11 @@ export function main(): void uses io.out {
 
 - `[f64; 3]` is also stored by value, has exactly three elements and is written `[1, 2, 3]` or `new Array<f64>(3).fill(0)`. It has `length`, `for...of`, `fill` and `set`, and nothing else: no `push`, `map` or `slice`.
 - A `struct` has no `===`, and is not a key, a case of a union or JSON.
-- A `switch` on a number or a `string` needs a `default`, the last. A `case` with statements ends in `break`, `return`, `throw` or `continue`.
+- A `switch` on a number or a `string` needs a `default`, the last. Every `case` with statements but the last ends in `break`, `return`, `throw` or `continue`.
 
 ## Functions
 
-**A parameter can be changed only if it is marked with `ref`, in the declaration and in the call.** Without it, everything reached through the parameter is only for reading.
+**A parameter can be changed only if it is marked with `ref`, in the declaration and in the call.** Without it, what the parameter reaches is only for reading. A call can still give a way around it: what `same(p)` or `[p].map((q) => q)` returns is not protected.
 
 ```ts
 interface Counter {
@@ -520,6 +520,8 @@ export function main(): 0 | 1 uses io.out {
 
 A defect is a mistake of the program. It cannot be caught and prints its place: `defect D0001 index_out_of_bounds at main.ty:12:5`. `D0002` is integer overflow, `D0003` division by zero, `D0004` a conversion that does not fit, `D0005` a bad shift, `D0006` `x!` with null, `D0007` stack overflow, `D0008` wrong use of the library, `D0009` a failed `assert`.
 
+After `D0001`, the line `  index 5, length 3` has the wrong index. The next ones say who called, from the last call to the first, as in `  called by total at main.ty:30:9`: the function where the call is written, and its place. With more than 32 lines, the ones in the middle are only counted. They also follow `memory exhausted`.
+
 Exit codes: 0 to 99 from `main`; 101 defect; 103 `types run` with a program that does not compile; 105 out of memory; 106 the output could not be written.
 
 ## Frequent refusals
@@ -530,8 +532,6 @@ Exit codes: 0 to 99 from `main`; 101 defect; 103 `types run` with a program that
 | `T0304` literal_without_type | Write the type: `let n: u32 = 0;` |
 | `T0310` possibly_null | Test the variable, or use `??`. Keep a field or an element in a `const` first |
 | `T0203` assign_to_const | Mark the parameter with `ref`, or the variable with `let` |
-| `T0417` missing_ref | Write `ref` in the call |
-| `T0501` missing_try | Write `try` before the call |
 | `T0502`, `T0601` | Add the error to `throws`, or the effect to `uses` |
 | `T0504` catch_not_exhaustive | Add the `case` that the message names |
 | `T0316` missing_case | The same, in the `switch` on a union |

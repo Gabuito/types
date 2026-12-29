@@ -101,9 +101,14 @@ CalVer does not say if there was a break of compatibility. That is why the versi
 | `version` | The technical version |
 | `compatibleSince` | The oldest version whose programs this one still accepts and runs equally, without change |
 | `breaking` | What broke in relation to the previous version and what to do in each case. Empty when nothing broke |
+| `security` | Only in a patch that breaks compatibility: what the previous versions accepted and could damage memory |
 | `name` | The commercial name, or `null` |
 
-A program made for version X works in version Y when X is not later than Y nor earlier than the `compatibleSince` of Y. A patch never breaks compatibility. `tools/release.ts` refuses a `version.json` that does not follow these rules.
+A program made for version X works in version Y when X is not later than Y nor earlier than the `compatibleSince` of Y.
+
+A patch never breaks compatibility, with one exception: it can refuse a program that the norm of the version it corrects already refused, if accepting it could damage memory. Then `security` says, in `version.json`, what was accepted, `compatibleSince` is the patch itself, and `breaking` says what is refused now and what to write instead. That patch brings no other change of the language, and a security advisory is published together with it.
+
+`tools/release.ts` refuses a `version.json` that does not follow these rules.
 
 ## Releasing a version
 

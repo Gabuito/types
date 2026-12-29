@@ -183,7 +183,7 @@ if (!windows) {
     chmodSync(join(notes, "fechado"), 0);
     chmodSync(closed, 0);
     const done = spawnSync(program, [], { uid: 65534, gid: 65534, cwd: folder, encoding: "utf8", input: "notas\ta.txt\nnotas\tfechado\nfechada\ta.txt\nnotas\tsai-proibido\n" });
-    expect("sem permissão", done.stdout.split("\n"), ["ok dentro", "denied caminho 13", "denied pasta 13", outside, ""]);
+    expect("sem permissão", [done.status, ...done.stdout.split("\n")], [0, "ok dentro", "denied caminho 13", "denied pasta 13", outside, ""]);
     chmodSync(closed, 0o755);
   } else {
     missing.push("a falta de permissão, que precisa do administrador para trocar de usuário");

@@ -1332,3 +1332,596 @@ export function main(): void uses io.out {
 }
 --- 0
 8
+=== último case sem break, em laço, com ref, struct e own
+struct Point { x: i32; y: i32; }
+type Way = "up" | "down" | "stay";
+function way(n: usize): Way { return n % 3 === 0 ? "up" : n % 3 === 1 ? "down" : "stay"; }
+function move(ref p: Point, w: Way, by: i32): void {
+  switch (w) {
+    case "up":
+      p.y += by;
+      break;
+    case "down":
+      p.y -= by;
+      break;
+    case "stay":
+      p = { x: p.x + 1, y: p.y };
+  }
+}
+function walk(ref all: [Point; 7], ref seen: u32[]): i32 {
+  let far: i32 = 0;
+  for (let i: usize = 0; i < all.length; i++) {
+    switch (way(i)) {
+      case "up":
+        if (all[i].x === 3) continue;
+        seen[0] += 1;
+        break;
+      case "down":
+        seen[1] += 1;
+        break;
+      case "stay":
+        move(ref all[i], way(i + 1), 7);
+        seen[2] += 1;
+    }
+    move(ref all[i], way(i), 2);
+    far = Math.max(far, all[i].y);
+  }
+  return far;
+}
+function kept(w: Way): usize throws OutOfMemory {
+  let total: usize = 0;
+  for (let i: usize = 1; i < 4; i++) {
+    const room: own u32[] = try alloc<u32>(i);
+    room.fill(5);
+    switch (w) {
+      case "up":
+        free(room);
+        continue;
+      case "down":
+        total += room.length;
+        free(room);
+        break;
+      case "stay":
+        total += usize(room[i - 1]);
+        free(room);
+    }
+    total += 100;
+  }
+  return total;
+}
+export function main(): void uses io.out {
+  let all: [Point; 7] = new Array<Point>(7).fill({ x: 0, y: 0 });
+  for (let i: usize = 0; i < 7; i++) { all[i] = { x: i32(i), y: i32(i) * 2 }; }
+  let seen: u32[] = [0, 0, 0];
+  print(walk(ref all, ref seen));
+  for (const p of all) { print(`${p.x} ${p.y}`); }
+  print(`${seen[0]} ${seen[1]} ${seen[2]}`);
+  try {
+    print(`${try kept("up")} ${try kept("down")} ${try kept("stay")}`);
+  } catch (e) {
+    switch (e.kind) { case "OutOfMemory": print("memory"); }
+  }
+}
+--- 0
+17
+0 2
+1 0
+3 11
+3 6
+4 6
+6 17
+6 14
+2 2 2
+0 306 315
+=== tirar de um Map com valores f64 e f32
+export function main(): void uses io.out {
+  const m = new Map<string, f64>();
+  const single = new Map<u32, f32>();
+  m.set("a", 1.5);
+  m.set("b", 2.5);
+  single.set(1, 0.5);
+  m.delete("a");
+  single.delete(1);
+  print(`${m.size} ${single.size} ${m.get("b") ?? f64(0)}`);
+}
+--- 0
+1 0 2.5
+=== último case sem break
+// O último grupo escrito só termina o `switch`, como em JavaScript. A saída é a do Node com o mesmo programa.
+type Color = "red" | "green" | "blue";
+class Failed extends Error {}
+class Other extends Error { readonly code: u32; }
+function name(c: Color): string {
+  let text = "?";
+  switch (c) {
+    case "red":
+      text = "r";
+      break;
+    case "green":
+    case "blue":
+      text = c;
+  }
+  return text + "!";
+}
+function ends(c: Color): u32 {
+  switch (c) {
+    case "red":
+      return 1;
+    case "green":
+      return 2;
+    case "blue":
+      return 3;
+  }
+}
+function narrowed(c: Color, given: string | null): u32 {
+  let text = given;
+  switch (c) {
+    case "red":
+      text = "red";
+      break;
+    case "green":
+      return 0;
+    case "blue":
+      if (text === null) { text = "none"; }
+  }
+  return u32(text.length);
+}
+function nested(a: Color, b: Color): u32 {
+  let n: u32 = 0;
+  switch (a) {
+    case "red":
+      n = 1;
+      break;
+    case "green":
+      n = 2;
+      break;
+    case "blue":
+      switch (b) {
+        case "red":
+          n = 3;
+          break;
+        case "green":
+          return 40;
+        case "blue":
+          n = 5;
+      }
+      n += 10;
+  }
+  return n;
+}
+function fails(n: u32): void throws Failed | Other {
+  if (n === 1) { throw new Failed(); }
+  if (n === 2) { throw new Other({ code: 7 }); }
+}
+function handled(n: u32): u32 {
+  let result: u32 = 0;
+  try {
+    try fails(n);
+    result = 1;
+  } catch (e) {
+    switch (e.kind) {
+      case "Failed":
+        result = 2;
+        break;
+      case "Other":
+        result = e.code;
+    }
+  }
+  return result;
+}
+function again(n: u32): void throws Failed {
+  try {
+    try fails(n);
+  } catch (e) {
+    switch (e.kind) {
+      case "Other":
+        print("other");
+        break;
+      case "Failed":
+        throw new Failed();
+    }
+  }
+}
+export function main(): void uses io.out {
+  const all: Color[] = ["red", "green", "blue"];
+  for (const c of all) {
+    print(name(c));
+    print(ends(c) * 100 + narrowed(c, null) * 10 + narrowed(c, "four"));
+    for (const d of all) { print(nested(c, d)); }
+  }
+  for (let i: u32 = 0; i < 3; i++) {
+    print(handled(i));
+    try {
+      try again(i);
+    } catch (e) {
+      switch (e.kind) { case "Failed": print("failed"); }
+    }
+  }
+  let turns: u32 = 0;
+  for (let i: u32 = 0; i < 6; i++) {
+    const c = all[i % 3];
+    switch (c) {
+      case "red":
+        continue;
+      case "green":
+        if (i > 3) break;
+        turns += 1;
+        break;
+      case "blue":
+        turns += 10;
+    }
+    turns += 100;
+  }
+  print(turns);
+}
+--- 0
+r!
+133
+1
+1
+1
+green!
+200
+2
+2
+2
+blue!
+344
+13
+40
+15
+1
+2
+failed
+7
+other
+421
+=== recurso liberado só no último case sem break
+// `buffer` termina em todos os caminhos: à mão no último grupo, e pelo compilador nos outros.
+type Kind = "keep" | "drop";
+function use(kind: Kind): usize throws OutOfMemory {
+  const buffer: own u8[] = try alloc<u8>(16);
+  buffer[0] = 7;
+  let size: usize = 0;
+  switch (kind) {
+    case "keep":
+      size = buffer.length;
+      free(buffer);
+      break;
+    case "drop":
+      size = usize(buffer[0]);
+      free(buffer);
+  }
+  return size;
+}
+function fill(k: Kind, ref n: u32): void {
+  switch (k) {
+    case "keep":
+      n += 1;
+      break;
+    case "drop":
+      n += 2;
+  }
+}
+function late(kind: Kind): usize throws OutOfMemory {
+  const buffer: own u8[] = try alloc<u8>(16);
+  switch (kind) {
+    case "keep":
+      return buffer.length;
+    case "drop":
+      free(buffer);
+  }
+  return 1;
+}
+export function main(): void uses io.out {
+  let n: u32 = 1;
+  fill("keep", ref n);
+  fill("drop", ref n);
+  print(n);
+  try {
+    print(try use("keep"));
+    print(try use("drop"));
+    print(try late("keep"));
+    print(try late("drop"));
+  } catch (e) {
+    switch (e.kind) { case "OutOfMemory": print("memory"); }
+  }
+}
+--- 0
+4
+16
+7
+16
+1
+=== length de uma união de textos
+type Level = "info" | "warning";
+interface Entry { readonly level: Level; }
+function longest(all: Level[]): usize {
+  return all.reduce((most: usize, one) => Math.max(most, one.length), 0);
+}
+export function main(): void uses io.out {
+  const level: Level = "x".length > 3 ? "info" : "warning";
+  const entry: Entry = { level };
+  print(longest(["info", "warning"]));
+  print(level.length * 2 + entry.level.length);
+}
+--- 0
+7
+21
+=== somas em struct e em [T; N] dentro de laços
+// A soma tem de seguir de uma volta para a outra, esteja o número onde estiver.
+struct Pair { a: u32; b: i64; }
+struct Outer { n: u32; inner: Pair; list: [u32; 3]; }
+function add(ref n: u32, by: u32): void { n += by; }
+function alone(): u32 {
+  let v: Pair = { a: 6, b: 0 };
+  for (let x: u32 = 0; x < 4; x++) { v.a += 100; }
+  return v.a;
+}
+function shown(times: u32): void uses io.out {
+  let v: Outer = { n: 1, inner: { a: 2, b: -3 }, list: [4, 5, 6] };
+  let f: [u32; 2] = [7, 8];
+  let x: u32 = 0;
+  while (x < times) {
+    v.n += 10;
+    v.inner.a = v.inner.a * 2 + 1;
+    v.inner.b -= i64(v.n);
+    v.list[1] += v.inner.a;
+    f[0] += 3;
+    f[x % 2] ^= x;
+    if (x === 1) { v.n += 1; }
+    x++;
+  }
+  print(`${v.n} ${v.inner.a} ${v.inner.b} ${v.list[1]} ${f[0]} ${f[1]}`);
+}
+function lent(): u32 {
+  let v: Pair = { a: 1, b: 1 };
+  const steps: u32[] = [3, 4, 5];
+  for (const by of steps) { add(ref v.a, by); v.b += i64(v.a); }
+  return v.a + u32(v.b);
+}
+function nested(): u32 {
+  let v: Pair = { a: 0, b: 0 };
+  for (let x: u32 = 0; x < 3; x++) {
+    v.b = 0;
+    for (let y: u32 = 0; y < 3; y++) { v.b += 1; v.a += u32(v.b); }
+  }
+  return v.a;
+}
+export function main(): void uses io.out {
+  print(alone());
+  shown(0);
+  shown(3);
+  print(lent());
+  print(nested());
+}
+--- 0
+406
+1 2 -3 5 7 8
+32 23 -67 44 18 9
+39
+18
+=== struct ao lado de uma função guardada, em um laço
+struct Pair { a: i8; b: i8; }
+function work(ref list: i8[], m: i8): i8 {
+  let p: Pair = { a: m, b: 5 };
+  let calls: i8 = 0;
+  const count = (by: i8): void => { calls += by; };
+  for (let i: usize = 1; i < 9; i++) {
+    if (i8(i) < p.b) { count(p.a); }
+  }
+  list.push(calls);
+  return p.b;
+}
+export function main(): void uses io.out {
+  let list: i8[] = [];
+  print(work(ref list, 3));
+  print(list[0]);
+}
+--- 0
+5
+12
+=== divisor que só no fim é uma potência de 2
+// O divisor só é conhecido, e é uma potência de 2, depois que um desvio desaparece.
+function work(): void throws OutOfMemory uses io.out {
+  const own_i32: own i32[] = try alloc<i32>(7);
+  const fs: f64[] = [1.5];
+  let yes: boolean = false;
+  let a: u64 = 102;
+  let b: u64 = 37;
+  let f: f64 = 10;
+  if (b / (a | 1) <= 96 && !yes) { b = a; }
+  f = fs[usize(own_i32[2] & 255)];
+  a = b > 100 ? b - 100 : b & 27;
+  b = a !== 0 ? a % a : a | a & b;
+  print(b);
+  print(f);
+}
+export function main(): 0 | 1 uses io.out {
+  try { try work(); } catch (e) { switch (e.kind) { case "OutOfMemory": return 1; } }
+  return 0;
+}
+--- 0
+0
+1.5
+=== divisão que uma condição do laço protege
+// A condição vale para a divisão mesmo quando ela é igual em todas as voltas.
+function sum(n: usize, d: usize): usize {
+  let total: usize = 0;
+  for (let i: usize = 0; i < 4; i++) {
+    if (d !== 0) {
+      total += n / d - i;
+    }
+  }
+  return total;
+}
+
+export function main(): void uses io.out {
+  const by: usize[] = [5, 0];
+  print(sum(100, by[0]));
+  print(sum(100, by[1]));
+}
+--- 0
+74
+0
+=== comparação de um tipo e soma em outro
+// `a < b` em `u64` não diz nada da soma em `u32`.
+function next(a: u64, b: u64): u32 {
+  if (a < b) {
+    const x: u32 = u32(a);
+    return x §+ 1;
+  }
+  return 0;
+}
+
+export function main(): void uses io.out {
+  const from: u64[] = [4294967295, 5000000000];
+  print(next(from[0], from[1]));
+}
+--- D0002
+=== ref de número em uma função que termina com um erro
+// `x` muda mesmo quando a função não termina.
+class Fail extends Error {}
+
+function bump(ref x: u32): void throws Fail {
+  x += 1;
+  throw new Fail();
+}
+
+export function main(): void uses io.out {
+  let x: u32 = 10;
+  try {
+    try bump(ref x);
+  } catch (e) {
+    switch (e.kind) {
+      case "Fail":
+        print(x);
+    }
+  }
+}
+--- 0
+11
+=== genérica: ref do que se pode emprestar (types-4.md, seção 3)
+struct P { x: u32; y: u32; }
+interface B { list: u32[]; n: u32; }
+function inc<T>(ref a: u32, b: T): void { a += 5; }
+function turn<T>(b: T, ref p: P): T { p.x += p.y; return b; }
+function first<T>(ref a: [u32; 3], b: T): void { a[0] += a[2]; inc(ref a[1], b); }
+function add<T>(ref a: T[], b: T): void { a.push(b); }
+function both<T>(ref a: u32, ref box: B, b: T): void { box.list.push(a); a += 1; box.n = a; }
+export function main(): void uses io.out {
+  let x: u32 = 1;
+  let p: P = { x: 1, y: 2 };
+  let w: [u32; 3] = [1, 2, 3];
+  const box: B = { list: [7], n: 0 };
+  const boxes: B[] = [box];
+  inc<u8>(ref x, 1);
+  inc(ref p.x, "b");
+  inc(ref w[2], p);
+  print(turn("a", ref p));
+  first(ref w, true);
+  add(ref box.list, u32(9));
+  add<u32>(ref boxes[0].list, 8);
+  both(ref x, ref boxes[0], box);
+  let changed = box.list[0];
+  inc(ref changed, box);
+  box.list[0] = changed;
+  print(`${x} ${p.x} ${p.y} ${w[0]} ${w[1]} ${w[2]} ${box.n} ${box.list.length} ${box.list[0]} ${box.list[3]}`);
+  try {
+    const a = try alloc<u32>(2);
+    a[0] = 3;
+    a[1] = 4;
+    inc<u8>(ref a[1], 1);
+    print(a[0] + a[1]);
+    free(a);
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory": print("memory");
+    }
+  }
+}
+--- 0
+a
+7 8 2 9 7 8 7 4 12 6
+12
+=== função guardada que muda o lugar de onde veio o struct
+// `p` é uma cópia, esteja o original em um vetor ou em uma variável tomada.
+struct Point { x: u32; }
+export function main(): void uses io.out {
+  const points: Point[] = [{ x: 1 }];
+  let own: Point = { x: 1 };
+  for (let i: u32 = 0; i < 2; i++) {
+    const change = (p: Point): u32 => { points[0].x = 5 + i; return p.x; };
+    const other = (p: Point): u32 => { own.x = 7 + i; return p.x; };
+    print(change(points[0]));
+    print(other(own));
+  }
+}
+--- 0
+1
+1
+5
+7
+=== ref de número em uma função guardada como uma que recebe mais
+// O que se empresta é o lugar, também quando os últimos argumentos ficam de fora.
+struct Pair { a: u8; b: f32; }
+class Fail extends Error {}
+function add(ref x: u32): void { x += 1; }
+function half(ref x: f64): f64 { x /= 2.0; return x; }
+function turn(ref x: boolean): void { x = !x; }
+function both(ref x: u8, ref y: f32, ref list: u32[]): void throws Fail {
+  x += 1;
+  y += 1.0;
+  list.push(u32(x));
+  if (x > 2) { throw new Fail(); }
+}
+function grow(ref p: Pair, ref w: [i64; 2]): void { p.a += 1; w[1] -= 1; }
+interface Kept { add: (ref x: u32, more: u8) => void; }
+function apply(
+  half: (ref x: f64, more: string) => f64,
+  turn: (ref x: boolean, a: u8, b: u8) => void,
+  both: (ref x: u8, ref y: f32, ref list: u32[], more: u8) => void throws Fail,
+  grow: (ref p: Pair, ref w: [i64; 2], more: u8) => void,
+): void uses io.out {
+  const kept: Kept = { add };
+  let n: u32 = 10;
+  kept.add(ref n, 1);
+  let x: f64 = 5.0;
+  const y = half(ref x, "");
+  let yes: boolean = false;
+  turn(ref yes, 1, 2);
+  let p: Pair = { a: 1, b: 0.5 };
+  let w: [i64; 2] = [1, 2];
+  const list: u32[] = [];
+  try {
+    for (let i: u32 = 0; i < 4; i++) { try both(ref p.a, ref p.b, ref list, 1); }
+  } catch (e) { switch (e.kind) { case "Fail": print("fail"); } }
+  grow(ref p, ref w, 1);
+  print(`${n} ${x} ${y} ${yes} ${p.a} ${p.b} ${w[1]} ${list.length}`);
+}
+export function main(): void uses io.out { apply(half, turn, both, grow); }
+--- 0
+fail
+11 2.5 2.5 true 4 2.5 1 2
+=== comparação sem sinal e soma com sinal
+// `u32(x) < 4294967295` não diz que `x + 1` cabe em `i32`: o maior dele é a metade.
+function a(x: i8): i8 { return u8(x) < 255 ? x + 1 : 0; }
+function b(x: i16): i16 { if (u16(x) >= 65535) { return 0; } return x + 1; }
+function c(x: i64): i64 { return u64(x) < 9223372036854775808 ? x + 1 : 0; }
+function d(x: i32): i32 {
+  if (u32(x) < 4294967295) {
+    return x §+ 1;
+  }
+  return 0;
+}
+export function main(): void uses io.out {
+  const at: i32[] = [126, 2147483647];
+  print(a(i8(at[0]))); print(b(i16(at[0]))); print(c(i64(at[1])));
+  print(d(at[0]));
+  print(d(at[1]));
+}
+--- D0002
+127
+127
+2147483648
+127

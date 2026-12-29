@@ -1,0 +1,761 @@
+import {
+  KW_CONST,
+  KW_FALSE,
+  KW_FUNCTION,
+  KW_IN,
+  KW_INTERFACE,
+  KW_LET,
+  KW_NEW,
+  KW_RETURN,
+  KW_TRUE,
+  KW_TRY,
+  K_END,
+  K_FLOAT,
+  K_HEAD,
+  K_INT,
+  K_NAME,
+  K_STRING,
+  K_TAIL,
+  K_TEXT,
+  P_ANDAND,
+  P_ARROW,
+  P_ASSIGN,
+  P_COALESCE,
+  P_COLON,
+  P_DEC,
+  P_DOT,
+  P_INC,
+  P_LBRACE,
+  P_LBRACKET,
+  P_LPAREN,
+  P_MINUS,
+  P_OROR,
+  P_RBRACE,
+  P_RBRACKET,
+  P_RPAREN,
+  P_SEMICOLON,
+  P_SLASH,
+  P_STAR,
+  REPAIR_MEND,
+  REPAIR_NONE,
+  W_AS,
+  W_ASYNC,
+  W_AWAIT,
+  W_CONSOLE,
+  W_DO,
+  W_ENUM,
+  W_FINALLY,
+  W_LOG,
+  W_PRINT,
+  W_TYPEOF,
+  W_TYPE,
+} from "./defs.ty";
+import { firstToken } from "./check.ty";
+import { Rejected, reject, rejectToken, tokenAt } from "./memory.ty";
+import { columnOf, coverOf, fileOf, lineOf, wordAt } from "./modules.ty";
+import { Piece, firstBefore, lastBefore, opening, piece, written } from "./repair.ty";
+import { Compiler, Node } from "./shapes.ty";
+import { closing } from "./types.ty";
+
+// ================================================================ forms of TypeScript
+// What a program has out of habit and the language never had. Each one is still refused, with the
+// form to write in its place. Those that left the language are in leaving.ty.
+
+const NO_ASYNC: string =
+  "there is no `async`: write the function without it, and its result as `T`, not `Promise<T>`";
+
+// The correction goes in place of these tokens. Without pieces, they just go, up to the next one.
+function replace(ref m: Compiler, first: u64, last: u64, pieces: Piece[], review: boolean): void {
+  const end: u64 = pieces.length === 0
+    ? m.tokens[last + 1].pos
+    : m.tokens[last].pos + m.tokens[last].len;
+  m.repair = REPAIR_MEND;
+  m.repairAt = m.tokens[first].at;
+  m.repairRemove = end - m.tokens[first].pos;
+  m.mend = { pieces, after: 0, near: null, wanted: "", review, called: 0, note: "", made: [] };
+}
+
+// A value can end with this token.
+function endsValue(m: Compiler, token: u64): boolean {
+  const kind: u64 = m.tokens[token].kind;
+  return kind === K_NAME
+    || kind === K_INT
+    || kind === K_FLOAT
+    || kind === K_STRING
+    || kind === K_TEXT
+    || kind === K_TAIL
+    || kind === P_RPAREN
+    || kind === P_RBRACKET;
+}
+
+// The two tokens have nothing between them.
+function touches(m: Compiler, token: u64): boolean {
+  return m.tokens[token].pos + m.tokens[token].len === m.tokens[token + 1].pos;
+}
+
+// ---------------------------------------------------------------- where something else was expected
+
+// The current token cannot be there. It is a form of TypeScript, or this returns.
+export function rejectHabit(ref m: Compiler): void throws Rejected {
+  const token: u64 = m.token;
+  const kind: u64 = m.tokens[token].kind;
+  const word: u64 = wordAt(m, token);
+  if (word === W_ASYNC && m.tokens[token + 1].kind === KW_FUNCTION) {
+    try rejectAsync(ref m, token);
+  }
+  if (token === m.modules[m.module].first) {
+    return;
+  }
+  const before: u64 = m.tokens[token - 1].kind;
+  const wordBefore: u64 = wordAt(m, token - 1);
+  if (kind === P_ARROW && before === P_RPAREN) { // async (x) =>
+    const open: u64 = opening(m, token - 1);
+    if (open > m.modules[m.module].first && wordAt(m, open - 1) === W_ASYNC) {
+      try rejectAsync(ref m, open - 1);
+    }
+  }
+  if (kind === P_COLON && before === K_NAME && token > m.modules[m.module].first + 2) { // async (x: T) =>
+    if (m.tokens[token - 2].kind === P_LPAREN && wordAt(m, token - 3) === W_ASYNC) {
+      try rejectAsync(ref m, token - 3);
+    }
+  }
+  if (wordBefore === W_AWAIT) {
+    replace(ref m, token - 1, token - 1, [], false);
+    try rejectToken(ref m, 102, "there is no `await`: write only the call, which waits", 0);
+  }
+  if (wordBefore === W_DO && kind === P_LBRACE) {
+    try refuse(ref m, "there is no `do`: write `while (true) { ... if (done) break; }`");
+  }
+  if (wordBefore === W_TYPEOF) {
+    try refuse(
+      ref m,
+      "there is no `typeof`: each value has one type, and the cases of a union have a field to test, as in `x.kind`",
+    );
+  }
+  if (word === W_FINALLY || (wordBefore === W_FINALLY && kind === P_LBRACE)) {
+    try refuse(
+      ref m,
+      "there is no `finally`: write that code after the `catch`, and before each `return` or `throw`",
+    );
+  }
+  if (word === W_AS && endsValue(m, token - 1)) {
+    try refuse(
+      ref m,
+      "there is no `as`: convert a number with `u64(x)`, and write a type where the name is declared",
+    );
+  }
+  if (kind === KW_IN && before === K_NAME) {
+    const declares: u64 = m.tokens[token - 2].kind;
+    if (declares === KW_CONST || declares === KW_LET) {
+      try refuse(
+        ref m,
+        "there is no `for...in`: write `for (const [i, x] of a.entries())`, or `for (const key of map.keys())`",
+      );
+    }
+  }
+  if (kind === P_INC || kind === P_DEC) {
+    try refuse(
+      ref m,
+      endsValue(m, token - 1)
+        ? "%1k makes no value: write `i++;` or `i--;` as a statement, before or after this one"
+        : "%1k goes after the name, as a statement: write `i++;` or `i--;`",
+    );
+  }
+  if (kind === P_STAR && before === P_STAR && touches(m, token - 1)) {
+    try refuse(ref m, "there is no `**`: write the product, as in `x * x`");
+  }
+  if (kind === P_SLASH && !endsValue(m, token - 1)) {
+    try refuse(
+      ref m,
+      "there are no regular expressions: use `indexOf`, `split`, `replaceAll` or the bytes, `s[i]`",
+    );
+  }
+  if (
+    (kind === P_COALESCE || kind === P_OROR || kind === P_ANDAND)
+    && m.tokens[token + 1].kind === P_ASSIGN
+    && touches(m, token)
+  ) {
+    try rejectCompound(ref m);
+  }
+  if (kind === KW_FUNCTION && columnOf(m.tokens[token].at) > 1) { // in the first column, a } is missing above
+    if (
+      m.tokens[token + 1].kind === K_NAME
+      && (before === P_SEMICOLON || before === P_LBRACE || before === P_RBRACE)
+    ) {
+      try reject(
+        ref m,
+        102,
+        m.tokens[token].at,
+        "a function cannot be inside another: write `const %1m = (...) => { ... };`, or declare it outside",
+        m.tokens[token + 1].value,
+        0,
+        0,
+      );
+    }
+    if (m.tokens[token + 1].kind === P_LPAREN) {
+      try refuse(ref m, "a function without a name has no `function`: write `(x) => { ... }`");
+    }
+  }
+}
+
+// async, at this token.
+function rejectAsync(ref m: Compiler, token: u64): void throws Rejected {
+  replace(ref m, token, token, [], false);
+  try reject(ref m, 102, m.tokens[token].at, NO_ASYNC, 0, 0, 0);
+}
+
+function refuse(ref m: Compiler, text: string): void throws Rejected {
+  m.repair = REPAIR_NONE;
+  try rejectToken(ref m, 102, text, 0);
+}
+
+// a ??= b, a ||= b or a &&= b, at the operator.
+function rejectCompound(ref m: Compiler): void throws Rejected {
+  const token: u64 = m.token;
+  const kind: u64 = m.tokens[token].kind;
+  const first: u64 = m.start;
+  let isPlain: boolean = first < token; // nothing in the place would be done twice
+  for (let i: u64 = first; i < token; i++) {
+    isPlain = isPlain && (m.tokens[i].kind === K_NAME || m.tokens[i].kind === P_DOT);
+  }
+  const last: u64 = isPlain ? lastBefore(m, token + 2) : 0;
+  m.repair = REPAIR_NONE;
+  if (last !== 0 && m.tokens[last + 1].kind === P_SEMICOLON) {
+    const operator: string = kind === P_COALESCE ? " ?? " : kind === P_OROR ? " || " : " && ";
+    const value = written(token + 2, last);
+    replace(
+      ref m,
+      token,
+      last,
+      last === token + 2
+        ? [piece("= ", 0), written(first, token - 1), piece(operator, 0), value]
+        : [
+          piece("= ", 0),
+          written(first, token - 1),
+          piece(`${operator}(`, 0),
+          value,
+          piece(")", 0),
+        ],
+      false,
+    );
+  }
+  try rejectToken(
+    ref m,
+    102,
+    kind === P_COALESCE ? "there is no `??=`: write `a = a ?? b;`"
+      : kind === P_OROR ? "there is no `||=`: write `a = a || b;`"
+      : "there is no `&&=`: write `a = a && b;`",
+    0,
+  );
+}
+
+// ---------------------------------------------------------------- declarations
+
+// The declaration whose first word, after export, is at this token cannot be in a file.
+export function rejectDeclared(ref m: Compiler, first: u64): void throws Rejected {
+  const next: u64 = first + 1;
+  const word: u64 = wordAt(m, first);
+  if (word === W_ASYNC && m.tokens[next].kind === KW_FUNCTION) {
+    m.token = first;
+    try rejectHabit(ref m);
+  }
+  if (m.tokens[first].kind === KW_LET && columnOf(m.tokens[m.token].at) === 1) {
+    m.token = first;
+    try refuse(
+      ref m,
+      "a file has no variables: declare it in `main` with `let`, and pass it to the functions",
+    );
+  }
+  if (word === W_ENUM && m.tokens[next].kind === K_NAME && m.tokens[next + 1].kind === P_LBRACE) {
+    try reject(
+      ref m,
+      102,
+      m.tokens[first].at,
+      "there is no `enum`: write `type %1m = \"a\" | \"b\";`",
+      m.tokens[next].value,
+      0,
+      0,
+    );
+  }
+}
+
+// const name = ..., in the file, at the =.
+export function rejectUntyped(ref m: Compiler, name: u64): void throws Rejected {
+  const token: u64 = m.token;
+  const value: u64 = token + 1;
+  const kind: u64 = m.tokens[value].kind;
+  if (kind === K_STRING || kind === KW_TRUE || kind === KW_FALSE) {
+    m.repair = REPAIR_MEND;
+    m.mend = {
+      pieces: [piece(kind === K_STRING ? ": string" : ": boolean", 0)],
+      after: token - 1,
+      near: null,
+      wanted: "",
+      review: false,
+      called: 0,
+      note: "",
+      made: [],
+    };
+    try reject(
+      ref m,
+      102,
+      m.tokens[token].at,
+      kind === K_STRING
+        ? "a constant of the file says its type: write `const %1m: string`"
+        : "a constant of the file says its type: write `const %1m: boolean`",
+      name,
+      0,
+      0,
+    );
+  }
+  if (kind === K_INT || kind === K_FLOAT || kind === P_MINUS) {
+    try reject(
+      ref m,
+      102,
+      m.tokens[token].at,
+      kind === K_FLOAT || m.tokens[value + 1].kind === K_FLOAT
+        ? "a constant of the file says its type: write `const %1m: f64`"
+        : kind === P_MINUS
+          ? "a constant of the file says its type: write `const %1m: i32`, or another number"
+        : "a constant of the file says its type: write `const %1m: u32`, or another number",
+      name,
+      0,
+      0,
+    );
+  }
+  if (kind === P_LBRACKET) {
+    try reject(
+      ref m,
+      102,
+      m.tokens[token].at,
+      "a constant of the file says its type: write `const %1m: u32[]`, or an array of something else",
+      name,
+      0,
+      0,
+    );
+  }
+  try rejectMade(ref m, value, name);
+}
+
+// The value at this token, of a constant of the file, is not a literal.
+export function rejectMade(ref m: Compiler, value: u64, name: u64): void throws Rejected {
+  const kind: u64 = m.tokens[value].kind;
+  if (kind === P_LPAREN || (kind === K_NAME && m.tokens[value + 1].kind === P_ARROW)) {
+    const after: u64 = kind === P_LPAREN ? closing(m, value) : value + 1;
+    const next: u64 = m.tokens[after].kind;
+    if (after !== 0 && (next === P_ARROW || next === P_COLON)) {
+      try reject(
+        ref m,
+        102,
+        m.tokens[m.token].at,
+        "a function of the file is declared: write `function %1m(...): ... { ... }`",
+        name,
+        0,
+        0,
+      );
+    }
+  }
+  if (
+    kind !== K_NAME && kind !== KW_NEW && kind !== P_LBRACE && kind !== K_HEAD && kind !== P_LPAREN
+  ) {
+    return;
+  }
+  try refuse(
+    ref m,
+    "a constant of the file is a literal or an array of them: make this value in `main`, and pass it to the functions",
+  );
+}
+
+// type Name = { ... }, with only one case, whose { is at this token.
+export function rejectSingle(ref m: Compiler, first: u64): void throws Rejected {
+  let start: u64 = first - 1;
+  if (m.tokens[start].kind !== P_ASSIGN) {
+    return;
+  }
+  const equals: u64 = start;
+  while (wordAt(m, start) !== W_TYPE || m.tokens[start + 1].kind !== K_NAME) {
+    start--;
+  }
+  const isWhole: boolean = m.tokens[m.token].kind === P_SEMICOLON;
+  if (!isWhole && lineOf(m.tokens[m.token].at) === lineOf(m.tokens[m.token - 1].at)) {
+    return;
+  }
+  const close: u64 = m.token - 1;
+  replace(
+    ref m,
+    start,
+    isWhole ? m.token : close,
+    [piece("interface ", 0), written(start + 1, equals - 1), piece(" ", 0), written(first, close)],
+    false,
+  );
+  try reject(
+    ref m,
+    102,
+    m.tokens[m.token].at,
+    "a `type` with one object is an interface: write `interface %1m { ... }`",
+    m.tokens[start + 1].value,
+    0,
+    0,
+  );
+}
+
+// interface B extends A { ... }, at extends. The suggestion has the fields of A, if this file
+// declares it before or after.
+export function rejectInheriting(ref m: Compiler, name: u64): void throws Rejected {
+  const token: u64 = m.token;
+  const base: u64 = token + 1;
+  m.repair = REPAIR_NONE;
+  if (m.tokens[base].kind === K_NAME && m.tokens[base + 1].kind === P_LBRACE) {
+    const open: u64 = openOf(m, wordAt(m, base));
+    const after: u64 = open === 0 ? 0 : closing(m, open);
+    if (after > open + 2) {
+      const last: u64 = after - 2;
+      const end: string = m.tokens[last].kind === P_SEMICOLON ? "" : ";";
+      replace(
+        ref m,
+        token,
+        base + 1,
+        [piece("{ ", 0), written(open + 1, last), piece(end, 0)],
+        true,
+      );
+    }
+  }
+  try reject(
+    ref m,
+    102,
+    m.tokens[token].at,
+    "an interface has no `extends`: write every field in `interface %1m { ... }`",
+    name,
+    0,
+    0,
+  );
+}
+
+// The { of the interface with this name that the current file declares, or 0.
+function openOf(m: Compiler, word: u64): u64 {
+  const end: u64 = m.modules[m.module].last;
+  for (let token: u64 = m.modules[m.module].first; token < end; token++) {
+    if (
+      m.tokens[token].kind === KW_INTERFACE
+      && wordAt(m, token + 1) === word
+      && m.tokens[token + 2].kind === P_LBRACE
+    ) {
+      return token + 2;
+    }
+  }
+  return 0;
+}
+
+// name(a: T): R; in an interface, at the parenthesis.
+export function rejectMethod(ref m: Compiler, name: u64): void throws Rejected {
+  const open: u64 = m.token;
+  const after: u64 = closing(m, open);
+  if (after === 0) {
+    return;
+  }
+  const from: u64 = m.tokens[open].pos;
+  m.arguments[3] = m.tokens[after - 1].pos + m.tokens[after - 1].len - from;
+  m.repair = REPAIR_NONE;
+  if (m.tokens[after].kind === P_COLON) {
+    replace(ref m, open, after, [piece(": ", 0), written(open, after - 1), piece(" =>", 0)], false);
+  }
+  try reject(
+    ref m,
+    102,
+    m.tokens[open].at,
+    "a method is a field with a function: write `%1m: %3w => ...`",
+    name,
+    0,
+    from,
+  );
+}
+
+// ---------------------------------------------------------------- functions
+
+// function f(...) { ... }, at the {.
+export function rejectNoResult(ref m: Compiler): void throws Rejected {
+  const open: u64 = m.token;
+  const after: u64 = closing(m, open);
+  let returns: boolean = after === 0; // or nobody knows
+  for (let token: u64 = open; token < after; token++) {
+    returns =
+      returns || (m.tokens[token].kind === KW_RETURN && m.tokens[token + 1].kind !== P_SEMICOLON);
+  }
+  m.repair = REPAIR_NONE;
+  if (!returns) {
+    m.repair = REPAIR_MEND;
+    m.mend = {
+      pieces: [piece(": void", 0)],
+      after: open - 1,
+      near: null,
+      wanted: "",
+      review: false,
+      called: 0,
+      note: "",
+      made: [],
+    };
+  }
+  try rejectToken(
+    ref m,
+    102,
+    returns
+      ? "a function says the type of its result: write it after the `)`, as in `(...): u32 {`"
+      : "a function says the type of its result: write `: void` after the `)`",
+    0,
+  );
+}
+
+// throw new Error(...), at Error.
+export function rejectError(ref m: Compiler): void throws Rejected {
+  try refuse(
+    ref m,
+    "each error has a type of its own: declare `class Failed extends Error {}`, and write `throw new Failed()`",
+  );
+}
+
+// new Array<T>(n), without what goes in it.
+export function rejectEmptied(ref m: Compiler): void throws Rejected {
+  try refuse(
+    ref m,
+    "an array with a size says what is in it: write `new Array<T>(n).fill(0)`, or `push` to an empty one",
+  );
+}
+
+// What a parameter cannot have: ..., ? or a value. The name is that of the parameter, or 0.
+export function rejectParameter(ref m: Compiler, name: u64): void throws Rejected {
+  const token: u64 = m.token;
+  const kind: u64 = m.tokens[token].kind;
+  m.repair = REPAIR_NONE;
+  if (kind === P_ASSIGN) {
+    try refuse(ref m, "a parameter has no default: give every value in each call");
+  }
+  const isRest: boolean = name === 0;
+  try reject(
+    ref m,
+    102,
+    m.tokens[token].at,
+    isRest
+      ? "there are no rest parameters: write `%1m: T[]`, and pass an array"
+      : "a parameter is not optional: write `%1m: T | null`, and pass `null` in the call",
+    isRest ? m.tokens[token + 1].value : name,
+    0,
+    0,
+  );
+}
+
+// const [a, b] = ..., at the [.
+export function rejectOpened(ref m: Compiler): void throws Rejected {
+  if (m.tokens[m.token + 1].kind !== K_NAME) {
+    try refuse(
+      ref m,
+      "an array does not open into names: write one `const` for each, as in `a[0]`",
+    );
+  }
+  try reject(
+    ref m,
+    102,
+    m.tokens[m.token].at,
+    "an array does not open into names: write `const %1m = list[0];`, and one more for each",
+    m.tokens[m.token + 1].value,
+    0,
+    0,
+  );
+}
+
+// ---------------------------------------------------------------- names
+
+// console.log(x), with one value, is print(x). Returns if it can be so.
+export function mendConsole(ref m: Compiler, n: Node, word: u64): boolean {
+  const token: u64 = tokenAt(m, n.at);
+  if (
+    word !== W_CONSOLE
+    || m.tokens[token + 1].kind !== P_DOT
+    || wordAt(m, token + 2) !== W_LOG
+    || m.tokens[token + 3].kind !== P_LPAREN
+    || coverOf(m, W_PRINT, fileOf(n.at)) !== 0
+  ) {
+    return false;
+  }
+  const last: u64 = lastBefore(m, token + 4);
+  if (last === 0 || m.tokens[last + 1].kind !== P_RPAREN) {
+    return false;
+  }
+  replace(ref m, token, token + 2, [piece("print", 0)], false);
+  return true;
+}
+
+// x.toString(), of a number or a boolean, is `${x}`.
+export function mendToString(ref m: Compiler, n: Node): void {
+  const dot: u64 = tokenAt(m, n.at) - 1;
+  const first: u64 = firstBefore(m, tokenAt(m, firstToken(m, n.first)!.at), dot);
+  if (m.tokens[dot].kind !== P_DOT || m.tokens[dot + 3].kind !== P_RPAREN) {
+    return;
+  }
+  const isTried: boolean = m.tokens[first - 1].kind === KW_TRY;
+  replace(
+    ref m,
+    first,
+    dot + 3,
+    [piece("`${", 0), written(first, dot - 1), piece("}`", 0)],
+    isTried,
+  );
+}
+
+// What to write in place of these names, after "is not declared", or "". The value of an object of
+// JavaScript comes with the name after its dot.
+export function insteadOf(name: string, member: string): string {
+  switch (name) {
+    case "console":
+      return member === "error" || member === "warn"
+        ? "write `writeError(text)`"
+        : "write `print(x)`";
+    case "JSON":
+      return member === "stringify"
+        ? "use `stringifyJson<T>(x)` of `std/json`"
+        : "use `parseJson<T>(text)` of `std/json`";
+    case "Array":
+      return member === "" ? "" : "write `[...a]` for a copy, or `new Array<T>(n).fill(x)`";
+    case "Object":
+      return "name each field of an object, or use a `Map`, which has `keys()`";
+    case "parseInt":
+      return "write `parse<i32>(s)`, which gives `null` if `s` is not a number";
+    case "parseFloat":
+      return "write `parse<f64>(s)`, which gives `null` if `s` is not a number";
+    case "String":
+      return "write the value in a text, as in `${x}`";
+    case "isNaN":
+      return "write `x !== x`";
+    case "Date":
+      return "use `now()` of `std/time`";
+    case "setTimeout":
+      return "use `sleep` of `std/time`";
+    case "fetch":
+      return "use `sendRequest` of `std/http`";
+    case "typeof":
+      return "each value has one type, and the cases of a union have a field to test, as in `x.kind`";
+    case "await":
+      return "write only the call, which waits";
+    default:
+      return "";
+  }
+}
+
+// The same for a type.
+export function insteadOfType(name: string): string {
+  switch (name) {
+    case "Record":
+      return "write `Map<string, T>`";
+    case "Partial":
+    case "Required":
+    case "Readonly":
+    case "Pick":
+    case "Omit":
+      return "write an `interface` with the fields that it has";
+    case "Array":
+    case "ReadonlyArray":
+      return "write `T[]`";
+    case "Uint8Array":
+      return "write `u8[]`";
+    case "Promise":
+      return "write only the type of the result, because a call waits for it";
+    case "unknown":
+    case "object":
+      return "write the exact type, or a union of the cases";
+    case "bigint":
+      return "write `i64` or `u64`";
+    default:
+      return "";
+  }
+}
+
+// The same for a method of a value of this kind.
+export function insteadOfMethod(of: string, name: string): string {
+  if (of === "Math") {
+    return name === "pow" ? "write the product, as in `x * x`"
+      : name === "round" ? "write `Math.floor(x + 0.5)`"
+      : name === "random" ? "use `randomBelow(n)` of `std/random`"
+      : "";
+  }
+  if (name === "toString" || name === "toLocaleString") {
+    return of === "array" ? "write `a.join(s)`, of a `string[]`"
+      : of === "text" ? "it is a text already"
+      : "write `${x}`";
+  }
+  if (of === "text") {
+    switch (name) {
+      case "charCodeAt":
+      case "codePointAt":
+      case "at":
+        return "write `s[i]`, which is a `u8`";
+      case "charAt":
+        return "write `s.slice(i, i + 1)`";
+      case "substring":
+      case "substr":
+        return "write `s.slice(start, end)`";
+      case "replace":
+        return "write `s.replaceAll(a, b)`";
+      case "concat":
+        return "write `a + b`";
+      case "match":
+      case "search":
+        return "there are no regular expressions: use `indexOf`, `split` or `s[i]`";
+      case "localeCompare":
+        return "write `compare(a, b)`";
+      default:
+        return "";
+    }
+  }
+  if (of === "array") {
+    switch (name) {
+      case "concat":
+        return "write `[...a, ...b]`";
+      case "unshift":
+        return "write `[x, ...a]`, a new array";
+      case "at":
+        return "write `a[i]`, or `a[a.length - 1]` for the last";
+      case "flat":
+      case "flatMap":
+        return "fill a new array in a `for`";
+      case "toSorted":
+        return "write `[...a].sort()`";
+      case "toReversed":
+        return "write `[...a].reverse()`";
+      default:
+        return "";
+    }
+  }
+  return "";
+}
+
+// The name at this token is that of the arrow function whose declaration it is in.
+export function isInItself(m: Compiler, token: u64): boolean {
+  const word: u64 = wordAt(m, token);
+  const first: u64 = m.modules[fileOf(m.tokens[token].at)].first;
+  for (let start: u64 = token - 1; start > first; start--) {
+    const kind: u64 = m.tokens[start].kind;
+    if ((kind === KW_CONST || kind === KW_LET) && wordAt(m, start + 1) === word) {
+      return endOfArrow(m, start + 2) > token;
+    }
+    if (kind === KW_FUNCTION) {
+      return false;
+    }
+  }
+  return false;
+}
+
+// The end of the declaration whose name is before this token, if its value has an arrow, or 0.
+function endOfArrow(m: Compiler, from: u64): u64 {
+  let token: u64 = from;
+  let isArrow: boolean = false;
+  while (m.tokens[token].kind !== P_SEMICOLON) {
+    const kind: u64 = m.tokens[token].kind;
+    isArrow = isArrow || kind === P_ARROW;
+    const isOpen: boolean = kind === P_LPAREN || kind === P_LBRACE;
+    const next: u64 = isOpen ? closing(m, token) : token + 1;
+    if (next === 0 || kind === P_RBRACE || kind === K_END) {
+      return 0;
+    }
+    token = next;
+  }
+  return isArrow ? token : 0;
+}

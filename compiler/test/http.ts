@@ -11,7 +11,7 @@ import { run } from "../../tools/lib/process.ts";
 import { again, cases, get, HOST, PIECES, post, chunked, START } from "./http-cases.ts";
 import { cutProject } from "./http-cut.ts";
 import { DEFAULTS, model, type Limits, type Step } from "./http-model.ts";
-import { exe, root, windows, wine, workFolder } from "./system.ts";
+import { exe, root, windows, wine, workFolder, written as output } from "./system.ts";
 
 const number = (name: string, usual: number) => {
   const at = process.argv.indexOf(name);
@@ -535,7 +535,7 @@ function parts() {
   for (const [query, name, wanted] of [["a=1&b=2&a=3", "a", "<1><3>"], ["a", "a", "<>"], ["a=", "a", "<>"], ["", "a", ""], ["", "", ""], ["a=b+c%2B%26", "a", "<b c+&>"], ["a%20b=1", "a b", "<1>"], ["a+b=1", "a b", "<1>"], ["a=b=c", "a", "<b=c>"], ["&&a=1&", "a", "<1>"], ["=x", "", "<x>"], ["A=1", "a", ""]] as const) {
     expect(`queryValues ${query} ${name}`, said("query", query, name), wanted);
   }
-  const head = (...args: string[]) => run(commandOf(["header", ...args]), "", { cwd: folder }).stdout;
+  const head = (...args: string[]) => output(run(commandOf(["header", ...args]), "", { cwd: folder }));
   expect("header", head("Location", "/a?b"), "Location: /a?b");
   expect("header com LF", head("Location", "/a\nB: c"), "InvalidHeader Location: the value of a header has a character that it cannot have\n");
   expect("header do servidor", head("content-length", "1"), "InvalidHeader content-length: the header content-length belongs to the server\n");
@@ -611,10 +611,10 @@ async function client() {
     ["POST", { method: "POST", body: "corpo", headers: ["A", "b", "C", ""] }, "POST / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\nContent-Length: 5\r\nA: b\r\nC: \r\n\r\ncorpo"],
     ["POST vazio", { method: "POST" }, "POST / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"], ["um método que ninguém conhece", { method: "Quem-Sabe" }, "Quem-Sabe / HTTP/1.1\r\nHost: 127.0.0.1:PORTA\r\nConnection: close\r\n\r\n"], ["por nome", { host: "localhost" }, "GET / HTTP/1.1\r\nHost: localhost:PORTA\r\nConnection: close\r\n\r\n"],
   ] as [string, Parameters<typeof ask>[1], string][]) expect(`o que o cliente envia: ${name}`, await ask(empty, args), { got: "200\ncontent-length=0\n\n", seen: wanted });
-  const refused = (url: string, ...headers: string[]) => run(commandOf(["ask", "GET", url, "", "2000", "", "", ...headers]), "", { cwd: folder }).stdout;
+  const refused = (url: string, ...headers: string[]) => output(run(commandOf(["ask", "GET", url, "", "2000", "", "", ...headers]), "", { cwd: folder }));
   expect("https", refused("https://a/"), "InvalidResponse https is not supported\n");
   for (const url of ["", "a", "/a", "http://", "http:///a", "http://a b/", "http://a/b c", "http://x@a/", "http://a:0/", "http://a:99999/", "http://a:b/", "http://a/\n", "http://a/é", "http://[::1/", "ftp://a/"]) expect(`endereço ${JSON.stringify(url)}`, refused(url), "InvalidResponse the address is not valid\n");
-  const asking = (method: string) => run(commandOf(["ask", method, "http://127.0.0.1/", "", "2000", "", ""]), "", { cwd: folder }).stdout;
+  const asking = (method: string) => output(run(commandOf(["ask", method, "http://127.0.0.1/", "", "2000", "", ""]), "", { cwd: folder }));
   for (const method of ["", "A B", "GET ", "A\r\nB", "é", "A:", "X".repeat(33)]) expect(`método ${JSON.stringify(method)}`, asking(method), "InvalidResponse the method is not valid\n");
   for (const method of ["CONNECT", "connect", "Connect"]) expect(method, asking(method), "InvalidResponse CONNECT is not supported\n");
   expect("cabeçalho com LF", refused("http://127.0.0.1/", "A", "b\r\nC: d"), "InvalidResponse the value of a header has a character that it cannot have\n");
@@ -629,14 +629,14 @@ async function client() {
     const command = commandOf(["ask", "POST", `http://127.0.0.1:${port}/`, "#50000000", "", "", ""]);
     const said = await new Promise<string>((resolve) => {
       let text = "";
-      spawn(command[0]!, command.slice(1), { cwd: folder }).on("close", () => resolve(text)).stdout.on("data", (part) => text += part);
+      spawn(command[0]!, command.slice(1), { cwd: folder }).on("close", (code, signal) => resolve(code === 0 ? text : `${signal ?? code} ${text}`)).stdout.on("data", (part) => text += part);
     });
     rude.close();
     expect("quem fecha sem ler", said.replace("\r", ""), `NetFailed closed/${windows ? 10054 : 104} 127.0.0.1:${port}\n`);
   }
   // os dois juntos
   const server = await serving();
-  const both = run(commandOf(["ask", "POST", `http://127.0.0.1:${server.port}/x?y`, "z".repeat(500), "", "", ""]), "", { cwd: folder }).stdout;
+  const both = output(run(commandOf(["ask", "POST", `http://127.0.0.1:${server.port}/x?y`, "z".repeat(500), "", "", ""]), "", { cwd: folder }));
   holds("cliente e servidor", both.startsWith("200\n") && both.endsWith(`|127.0.0.1:${server.port}|${"z".repeat(500)}`), both);
   await server.stop();
 }

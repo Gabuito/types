@@ -797,7 +797,9 @@ function flowSwitch(ref m: Compiler, ref n: Node): void throws Limit {
   for (let clause: Node | null = n.second; clause !== null; clause = clause.next) {
     const body = clause.second!;
     try flowStatement(ref m, ref body);
-    if (m.reached !== 0) {
+    if (clause.next === null && n.third === null && clause.flag !== 0) { // there is no next one
+      joinAdd(ref m, ref join, body.value);
+    } else if (m.reached !== 0) {
       describe(
         ref m,
         506,
@@ -948,7 +950,7 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
     m.least = Math.min(least, m.least);
     if (undoes && m.reached !== 0) {
       rejectEnd(ref m, body.value);
-    } else if (clause.flag !== 0 && m.reached !== 0) {
+    } else if (clause.flag !== 0 && clause.next !== null && m.reached !== 0) {
       describe(
         ref m,
         506,
@@ -960,7 +962,7 @@ function flowTry(ref m: Compiler, ref n: Node): void throws Limit {
       );
       keepRejection(ref m);
     }
-    joinAdd(ref m, ref cases, body.value); // an empty last case just ends the switch
+    joinAdd(ref m, ref cases, body.value); // the last case just ends the switch
   }
   if (left !== 0 && !unknown) {
     describe(ref m, 504, n.op, "this `switch` needs a `case` for %1e", left, 0, 0);

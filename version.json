@@ -1,6 +1,11 @@
 {
-  "version": "0.5.1",
-  "compatibleSince": "0.4.0",
-  "breaking": [],
+  "version": "0.5.3",
+  "compatibleSince": "0.5.3",
+  "breaking": [
+    "Uma função genérica com `ref` de número, `boolean`, `struct` ou `[T; N]` não recebe mais um elemento de vetor que cresce nem o que está dentro de um objeto (`T0302`): escreva `let changed = list[0];`, passe `ref changed` e depois `list[0] = changed;`.",
+    "Também não recebe uma variável que uma função guardada usa (`T0419`): use outra variável para uma das duas.",
+    "Nem uma constante, um parâmetro sem `ref` ou a variável de um `for...of` (`T0203`, ou `T0417` se a constante é global): declare com `let`, ou copie com `let changed = x;` e passe `ref changed`."
+  ],
+  "security": "As versões 0.5.0, 0.5.1 e 0.5.2 aceitavam, em uma chamada genérica, um `ref` que a norma recusa e que podia gravar em memória de outro valor.",
   "name": null
 }

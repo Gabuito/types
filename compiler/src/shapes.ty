@@ -71,7 +71,7 @@ export interface Token {
   at: u64; // file, line and column: see modules.ty
   pos: u64; // offset in s
   len: u64;
-  flag: u64; // integer: 1 = does not fit in 64 bits; string: its first byte
+  flag: u64; // integer: 1 = does not fit in 64 bits; string: its first byte; ( { [: see NEVER_CLOSED
   value: u64; // integer, f64 bits, name number, or offset of the text of a string
   f64: u64; // integer read as f64; string: length; name: the number of the word that is written there
 }
@@ -124,6 +124,27 @@ export function blankNode(): Node {
   };
 }
 
+// A call written in the program: where in the code it returns to, and its place in the source.
+export interface Site {
+  readonly returns: u64;
+  readonly at: u64;
+  readonly lines: u64; // or, in the code of another function that is part of this one, a Line
+}
+
+// A line of who called, for code that is part of the function that calls it: the call at this place
+// of func, and then those in next, a number in Compiler.lines, or 0.
+export interface Line {
+  readonly func: Func;
+  readonly at: u64;
+  readonly next: u64;
+}
+
+// A function whose code is part of the one that calls it, and the lines of who called it there.
+export interface Inlined {
+  readonly func: Func;
+  readonly lines: u64;
+}
+
 // A function.
 export interface Func {
   readonly is: "function";
@@ -149,6 +170,19 @@ export interface Func {
   symbols: Symbol | null; // every symbol, linked by next
   address: u64; // offset of its code
   frame: u64; // bytes of the stack that it takes, besides its return address
+  start: u64; // where it starts to take that, what follows the last instruction that does,
+  framed: u64;
+  saved: u64; // and the last that keeps a register there. Where all of it was given back,
+  left: u64;
+  end: u64; // and the end of its code
+  kept: u64; // how many registers of numbers it keeps
+  siteStart: u64; // the calls written in it, among Compiler.sites
+  siteEnd: u64;
+  sitesAt: u64; // where runtime/calls.inc finds them, or 0
+  inlines: boolean; // some are of functions whose code is part of this one
+  callers: u64; // how many calls of it are written
+  size: u64; // about how much code it has, or 0 while nobody asked
+  shown: u64; // and its name
   constant: u64; // and of the object that is its value, when it captures nothing
   length: u64; // raw: size of its code
   token: u64; // raw: first token of the body
@@ -223,6 +257,19 @@ export function blankFunc(): Func {
     symbols: null,
     address: 0,
     frame: 0,
+    siteStart: 0,
+    start: 0,
+    framed: 0,
+    saved: 0,
+    left: 0,
+    end: 0,
+    kept: 0,
+    siteEnd: 0,
+    sitesAt: 0,
+    inlines: false,
+    callers: 0,
+    size: 0,
+    shown: 0,
     constant: 0,
     length: 0,
     token: 0,
@@ -327,6 +374,9 @@ export interface Symbol {
   far: boolean; // of a struct: it holds the address of the value, as a parameter does
   home: u64; // the same: where the value that was assigned to it is, or 0
   lent: boolean; // a number, `boolean` or struct that some call receives with ref
+  assigned: boolean; // after its declaration, known once the optimizer has measured the function
+  variable: u64; // in the graph that the optimizer is making
+  part: u64; // the same: the part of memory where the address in it goes, M_...
 }
 
 export function blankSymbol(): Symbol {
@@ -366,6 +416,9 @@ export function blankSymbol(): Symbol {
     far: false,
     home: 0,
     lent: false,
+    assigned: false,
+    variable: 0,
+    part: 0,
   };
 }
 
@@ -830,10 +883,35 @@ export interface DefectStub {
   label: u64;
   kind: u64;
   at: u64;
+  lines: u64; // of who called, if it is in the code of another function
+  shows: boolean; // the index and the length, which are:
+  index: u64; // the register of the index, or NONE if it is value
+  value: u64;
+  operand: u64; // the operand of the length, with the fields that Compiler has for it
+  base: u64;
+  scaled: u64;
+  scale: u64;
+  offset: u64;
+  immediate: u64;
 }
 
 export function blankDefectStub(): DefectStub {
-  return { next: null, label: 0, kind: 0, at: 0 };
+  return {
+    next: null,
+    label: 0,
+    kind: 0,
+    at: 0,
+    lines: 0,
+    shows: false,
+    index: 0,
+    value: 0,
+    operand: 0,
+    base: 0,
+    scaled: 0,
+    scale: 0,
+    offset: 0,
+    immediate: 0,
+  };
 }
 
 // Target of break and continue.
@@ -875,6 +953,10 @@ export interface Compiler {
   names: Name[]; // by their number. There is no name 0
   textEnd: u64; // end of the decoded strings, in s
   debug: u64; // 1 = --debug-alloc
+  isPlain: boolean; // no optimizer
+  counts: boolean; // --internal-did
+  tightAt: u64; // from this much code on, functions stop being part of others
+  did: u64[]; // what the optimizer did: see graph.ty
   windows: u64; // 1 = the target
   rejectCode: u64; // error of the program: its code and position
   rejectAt: u64;
@@ -923,6 +1005,12 @@ export interface Compiler {
   callFixes: Patch | null;
   mover: Func | null; // the routines of runtime/move.asm, if some function calls them
   stringFixes: Patch | null;
+  lines: (Line | null)[]; // of who called, by their number. There is no 0
+  within: Inlined | null; // what the code being generated is part of, besides the function
+  sites: Site[]; // the calls written in the program, in the order of the code
+  relocations: u64[]; // where the constants have an address, in order
+  projectName: string; // in types.json, or ""
+  projectVersion: string;
   framesAt: u64; // the list of the functions and the size of their frames
   texts: Map<u64, u64>; // where each literal is in the image: from its place in s and length
   rawLabels: RawLabel | null;
@@ -931,6 +1019,7 @@ export interface Compiler {
   genTry: TryBlock | null;
   throwStubs: ThrowStub | null;
   defectStubs: DefectStub | null;
+  failing: DefectStub | null; // what the check of an index compares, for the next stub
   slots: u64;
   frame: u64; // size in bytes
   outgoing: u64;
@@ -1077,6 +1166,10 @@ export function blankCompiler(): Compiler {
     names: [blankName()],
     textEnd: 0,
     debug: 0,
+    isPlain: false,
+    counts: false,
+    tightAt: 0,
+    did: new Array<u64>(32).fill(0),
     windows: 0,
     rejectCode: 0,
     rejectAt: 0,
@@ -1125,6 +1218,12 @@ export function blankCompiler(): Compiler {
     callFixes: null,
     mover: null,
     stringFixes: null,
+    lines: [null],
+    within: null,
+    sites: [],
+    relocations: [],
+    projectName: "",
+    projectVersion: "",
     framesAt: 0,
     texts: new Map(),
     rawLabels: null,
@@ -1133,6 +1232,7 @@ export function blankCompiler(): Compiler {
     genTry: null,
     throwStubs: null,
     defectStubs: null,
+    failing: null,
     slots: 0,
     frame: 0,
     outgoing: 0,

@@ -99,6 +99,10 @@ export function generateRaw(ref m: Compiler, c: ref u8[], ref f: Func): void thr
   resolveLabels(ref m, ref c);
   f.length = m.pos - f.address;
   emit1(ref m, ref c, 0xc3);
+  f.start = f.address;
+  f.framed = f.address;
+  f.saved = f.address;
+  f.end = m.pos;
 }
 
 function checkRegisters(ref m: Compiler, ref f: Func): void throws Rejected {

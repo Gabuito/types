@@ -27,7 +27,7 @@ const record = !options["no-record"];
 if (record && git("status", "--porcelain") !== "") {
   throw new Error("há mudanças sem commit; o resultado não corresponderia ao commit (use --no-record para só testar)");
 }
-const missing = ["nasm", "clang", "valgrind", "/usr/bin/time", "/usr/lib/wine/wine64", "x86_64-w64-mingw32-gcc"].filter(
+const missing = ["nasm", "clang", "gdb", "valgrind", "/usr/bin/time", "/usr/lib/wine/wine64", "x86_64-w64-mingw32-gcc"].filter(
   (tool) => run(["which", tool]).exit !== 0,
 );
 if (missing.length > 0) throw new Error(`falta instalar ${missing.join(", ")}; rode tools/setup-host.sh`);

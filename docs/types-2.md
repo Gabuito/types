@@ -205,7 +205,7 @@ As the tag never changes, the fact about `x` holds until `x` is assigned, even i
 When the value is a tag or a type of literals:
 
 - Each possible case appears once. If one is missing, `T0316`; if one is no longer possible, `T0315`; repeated, `T0313`.
-- The last group must have statements; if not, `T0506`. To do nothing, write `break;`.
+- The last group must have statements; if not, `T0506`. To do nothing, write `break;`. Since 0.5.2, those statements can just end, without `break`: no group comes after them. That end leaves the `switch` as `break` does.
 - `default` is `T0509`. So a new case in the union makes the compiler point to each place that must handle it.
 - If all the groups leave the function or the loop, the `switch` counts as a path that does not go on.
 

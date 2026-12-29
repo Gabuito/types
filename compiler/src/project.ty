@@ -11,6 +11,8 @@ import { textAt, zeros } from "./system.ty";
 export const PROJECT_FILE: string = "types.json";
 
 export interface Project {
+  readonly name: string;
+  readonly version: string;
   main: string;
   effects: u64; // mask
   effectsAt: u64; // position of the list
@@ -186,10 +188,11 @@ export function readProject(
   start: u64,
 ): Project throws Rejected {
   const j: Reader = { text, file, start, pos: 0 };
-  const project: Project = { main: "", effects: 0, effectsAt: 0, mainAt: 0 };
+  const project: Project = { name: "", version: "", main: "", effects: 0, effectsAt: 0, mainAt: 0 };
   let seen: u64 = 0;
   let since = "";
   let version = "";
+  let projectName = "";
   let sinceAt: usize = 0;
   try expectByte(ref m, ref j, 123, "`{`");
   skipSpace(ref j);
@@ -233,6 +236,9 @@ export function readProject(
           from,
           "the name %1s must start with a lowercase letter and have only those, digits and `-`, up to 64",
         );
+      }
+      if (field === J_NAME) {
+        projectName = value;
       } else if (field === J_MAIN) {
         project.main = value;
         project.mainAt = placeAt(j, from);
@@ -283,7 +289,7 @@ export function readProject(
   if (since !== "" && isOlder(version, since)) {
     try rejectProject(ref m, j, sinceAt, "`compatibleSince` cannot be after `version`");
   }
-  return project;
+  return { ...project, name: projectName, version };
 }
 
 function projectEffects(ref m: Compiler, ref j: Reader): u64 throws Rejected {

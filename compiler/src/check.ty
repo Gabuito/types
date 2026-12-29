@@ -1,3 +1,4 @@
+import { mendConsole } from "./foreign.ty";
 import { checkCases, checkGuess, checkText, compareCases, onlyCase } from "./cases.ty";
 import { checkCollection, checkHash, checkNothing, checkWalk } from "./collections.ty";
 import {
@@ -1951,7 +1952,7 @@ function checkOperator(ref m: Compiler, ref n: Node, type: u64): void throws Rej
 
 // A parameter `ref x: u32` has the address of a place, and x is written as if it were x[0], with x of
 // type [u32; 1].
-function lower(ref m: Compiler, ref n: Node, symbol: Symbol): void throws Limit {
+export function lower(ref m: Compiler, ref n: Node, symbol: Symbol): void throws Limit {
   const type: u64 = symbol.type;
   if (!symbol.marked || isWhole(type) || !isStored(type)) {
     return;
@@ -1972,7 +1973,7 @@ function assignVariable(ref m: Compiler, ref n: Node): void throws Rejected | Li
   if (symbol === null) {
     try undeclared(ref m, place.value, place.at);
     suggest(ref m, tokenAt(m, place.at), valuesHere(m, false, fileOf(place.at)));
-    try rejectNode(ref m, 201, place, "%1n is not declared", 0, 0);
+    try rejectNode(ref m, 201, place, "%1n is not declared%1x", 0, 0);
   }
   if (symbol!.broken) {
     try dismiss(ref m);
@@ -3063,6 +3064,9 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
   if (symbol === null) { // predefined functions are not values either
     try rejectForeign(ref m, n, name);
     try rejectFile(ref m, n, name);
+    if (mendConsole(ref m, n, name)) { // each one is told, because each one has its correction
+      try rejectNode(ref m, 201, n, "%1n is not declared%1x", 0, 0);
+    }
     if (name < W_MAIN) {
       m.blamed = name;
       try rejectNode(ref m, 302, n, "%1n is not a variable", 0, 0);
@@ -3072,7 +3076,7 @@ function checkName(ref m: Compiler, ref n: Node): u64 throws Rejected | Limit {
       try rejectNode(ref m, 201, n, COPY_FORM, 0, 0);
     }
     suggestDeclared(ref m, tokenAt(m, n.at), valuesHere(m, false, fileOf(n.at)), "function");
-    try rejectNode(ref m, 201, n, "%1n is not declared", 0, 0);
+    try rejectNode(ref m, 201, n, "%1n is not declared%1x", 0, 0);
   }
   if (symbol!.broken) {
     try dismiss(ref m);
@@ -3744,7 +3748,7 @@ export function checkUserCall(
       try rejectNode(ref m, 201, call, COPY_FORM, 0, 0);
     }
     suggestDeclared(ref m, tokenAt(m, call.at), valuesHere(m, true, fileOf(call.at)), "function");
-    try rejectNode(ref m, 201, call, "%1n is not declared", 0, 0);
+    try rejectNode(ref m, 201, call, "%1n is not declared%1x", 0, 0);
   }
   if (symbol!.caught) {
     try rejectCaught(ref m, call, symbol);
@@ -3815,13 +3819,8 @@ export function checkArguments(
   let parameter: Symbol | null = callee.params;
   while (parameter !== null && argument !== null) {
     const type: u64 = parameter.type;
-    if (parameter.marked && isStored(type)) {
-      try checkPlace(ref m, ref argument, type, name);
-    } else if (parameter.marked) {
-      const value = argument.first!;
-      try checkAs(ref m, ref value, type);
-      try checkMarked(ref m, argument, name);
-      try changes(ref m, value);
+    if (parameter.marked) {
+      try checkLent(ref m, ref argument, type, name, false);
     } else if (isLinear(type)) {
       try checkArgument(ref m, ref argument, type, name);
     } else {
@@ -3838,6 +3837,26 @@ export function checkArguments(
   if (!right) {
     try dismiss(ref m);
   }
+}
+
+// An argument for a parameter with `ref` before the name. The object of a method has no mark.
+export function checkLent(
+  ref m: Compiler,
+  ref argument: Node,
+  type: u64,
+  callee: u64,
+  isObject: boolean,
+): void throws Rejected | Limit {
+  if (isStored(type)) {
+    try checkPlace(ref m, ref argument, type, callee);
+    return;
+  }
+  const value = argument.first!;
+  try checkAs(ref m, ref value, type);
+  if (!isObject) {
+    try checkMarked(ref m, argument, callee);
+  }
+  try changes(ref m, value);
 }
 
 // An argument for a parameter of this type. Callee is the name of the function.
@@ -3876,6 +3895,10 @@ export function checkArgument(
     if (found !== type) {
       try mismatch(ref m, n, type, found);
     }
+    return;
+  }
+  if (type === (TY_READONLY | TY_U8) && !isLinear(found) && isLiterals(m, found)) {
+    try convertTo(ref m, ref n, found, TY_STRING);
     return;
   }
   if (found === TY_STRING && type === (TY_READONLY | TY_U8)) { // a readable array of bytes

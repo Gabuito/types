@@ -1,0 +1,65 @@
+// Uma fila de eventos: o de menor tempo sai primeiro e deixa outro para depois.
+struct Event {
+  time: u32;
+  id: u32;
+}
+
+function isBefore(a: Event, b: Event): boolean {
+  return a.time < b.time || (a.time === b.time && a.id < b.id);
+}
+
+function add(ref heap: Event[], event: Event): void {
+  heap.push(event);
+  let at: usize = heap.length - 1;
+  while (at > 0) {
+    const parent: usize = (at - 1) / 2;
+    if (!isBefore(heap[at], heap[parent])) break;
+    [heap[at], heap[parent]] = [heap[parent], heap[at]];
+    at = parent;
+  }
+}
+
+function takeFirst(ref heap: Event[]): Event | null {
+  if (heap.length === 0) return null;
+  const last: usize = heap.length - 1;
+  [heap[0], heap[last]] = [heap[last], heap[0]];
+  const first = heap.pop();
+  let at: usize = 0;
+  while (true) {
+    let next: usize = at * 2 + 1;
+    if (next >= heap.length) break;
+    if (next + 1 < heap.length && isBefore(heap[next + 1], heap[next])) next++;
+    if (!isBefore(heap[next], heap[at])) break;
+    [heap[at], heap[next]] = [heap[next], heap[at]];
+    at = next;
+  }
+  return first;
+}
+
+function nextRandom(state: u32): u32 {
+  return wrap<u32>(state * 1664525 + 1013904223);
+}
+
+export function main(): void uses io.out {
+  const heap: Event[] = [];
+  let random: u32 = 1;
+  for (let id: u32 = 0; id < 200000; id++) {
+    random = nextRandom(random);
+    add(ref heap, { time: random >> 12, id });
+  }
+  let sum: u64 = 0;
+  for (let i: u32 = 0; i < 1000000; i++) {
+    const event = takeFirst(ref heap);
+    if (event === null) break;
+    sum = wrap<u64>(sum * 31 + u64(event.time ^ event.id));
+    random = nextRandom(random);
+    add(ref heap, { time: event.time + (random >> 14), id: event.id });
+  }
+  print(sum);
+  while (true) {
+    const event = takeFirst(ref heap);
+    if (event === null) break;
+    sum = wrap<u64>(sum * 31 + u64(event.time ^ event.id));
+  }
+  print(sum);
+}

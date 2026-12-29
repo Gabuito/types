@@ -37,7 +37,7 @@ function f(): void { let a: u8 = 1 §}
 --- found `}`, expected `;`
 === T0102 instrução solta no arquivo
 §let a: u8 = 1;
---- found `let`, expected `import`, a function, `const`, `class`, `interface`, `struct`, `type` or `test`
+--- a file has no variables: declare it in `main` with `let`, and pass it to the functions
 === T0102 nome igual a palavra da gramática
 function f(): void { let §while: u8 = 1; }
 --- `while` is a reserved word, so it cannot be a name
@@ -447,10 +447,15 @@ class E extends Error {}
 function g(): void { throw new E(); }
 function f(): void { try { try g(); } catch (e) { switch (e.kind) { case "E": return; case §"OutOfMemory": return; } } }
 --- nothing in this `try` throws `OutOfMemory`
-=== T0506 case continua
+=== ok o último case só termina
 class E extends Error {}
 function g(): void { throw new E(); }
-function f(): void { try { try g(); } catch (e) { switch (e.kind) { §case "E": print("x"); } } }
+function f(): void { try { try g(); } catch (e) { switch (e.kind) { case "E": print("x"); } } }
+=== T0506 case continua
+class E extends Error {}
+class F extends Error {}
+function g(a: boolean): void { if (a) { throw new E(); } throw new F(); }
+function f(): void { try { try g(true); } catch (e) { switch (e.kind) { §case "E": print("x"); case "F": print("y"); } } }
 --- this `case` must end with `break`, `return`, `throw` or `continue`: it cannot go on to the next
 === T0601 export sem uses, com correção
 export function f(): void { §print("x"); }

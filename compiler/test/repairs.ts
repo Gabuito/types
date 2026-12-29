@@ -1,6 +1,7 @@
 // `types check --fix` em programas certos, estragados ao acaso com enganos que têm correção: sem `;`,
 // sem `try` ou com um a mais, sem parte da assinatura, sem uma conversão, `==`, um `default` a mais, sem `ref`.
 //   1. Se o que fica compila, dá o mesmo resultado que o original. Só com um engano, que por si foi recusado.
+//      Se o engano o fez outra conta, dá o mesmo que esse texto na última versão publicada.
 //   2. Nada some: do que estava escrito, só saem `try`, `ref`, um `default` e o que ele tem.
 //   3. Não aparece nenhum erro de sintaxe, e os outros erros são menos do que eram.
 //   4. O arquivo só muda se algum erro sumiu.
@@ -11,7 +12,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { applyFix, compiler as built, reportsOf, root, workFolder } from "./system.ts";
+import { REFERENCE } from "./differences.ts";
+import { rebuild } from "./released.ts";
+import { applyFix, compiler as built, reportsOf, root, withoutCalls, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "3000" }, compiler: { type: "string", default: built }, keep: { type: "string" }, work: { type: "string" } },
@@ -38,11 +41,20 @@ const start = (command: string[], limit = 10_000) => new Promise<Outcome>((done)
   child.on("close", (code, signal) => done({ exit: code ?? signal ?? "?", stdout: parts[0], stderr: parts[1] }));
 });
 
+const old = join(folder, "published");
+mkdirSync(old);
+const published = rebuild(REFERENCE, old).before;
+
 // ------------------------------------------------------------------ programas
 
 const sources: string[] = [];
+const exhausting = new Set<string>(); // os que pedem de propósito mais memória do que há, e terminam com 105
 for (const name of ["programs.txt", "programs-1.txt", "programs-2.txt"]) {
-  for (const text of readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== .*\n/m).slice(1)) sources.push(text.replace(/^--- [^]*/m, "").replace(/\xc2\xa7 ?/, ""));
+  for (const text of readFileSync(join(import.meta.dirname, name), "latin1").split(/^=== .*\n/m).slice(1)) {
+    const source = text.replace(/^--- [^]*/m, "").replace(/\xc2\xa7 ?/, "");
+    sources.push(source);
+    if (/^--- 105$/m.test(text)) exhausting.add(source);
+  }
 }
 for (const name of readdirSync(join(root, "tests/programs"))) sources.push(readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1"));
 for (const name of ["fuzz", "fuzz-managed", "fuzz-passing"]) {
@@ -153,23 +165,48 @@ const hide = (text: string): { text: string; was: string } | null => {
   const [at, was] = pick(found);
   return { text: `${text.slice(0, at)}missing_${text.slice(at + was.length)}`, was };
 };
+// Sem os parênteses, uma conta ao lado de outro operador pode ser outra: `a * u64(b + c)` vira `a * b + c`. O conserto
+// responde pelo que está escrito, e o que ele escreve é comparado com o mesmo texto na última versão publicada.
+const regrouped = new Set<string>();
+const ORDER = [["?"], ["??"], ["||"], ["&&"], ["|"], ["^"], ["&"], ["===", "!=="], ["<", ">", "<=", ">="], ["<<", ">>"], ["+", "-"], ["*", "/", "%"]];
+const order = (sign: string | undefined) => ORDER.findIndex((level) => level.includes(sign ?? "")); // -1: não é de uma conta
+function regroups(before: string, inside: string, after: string): boolean {
+  let flat = inside;
+  for (let last = ""; last !== flat;) [last, flat] = [flat, flat.replace(/\([^()]*\)|\[[^[\]]*\]/g, "_")];
+  const signs = [...flat.matchAll(/ ([-+*/%&|^<>=!?]+) /g)].map(([, sign]) => order(sign)).filter((one) => one >= 0);
+  const [left, right] = [/([-+*/%&|^<>=!?]+) ?$/.exec(before)?.[1], /^ ([-+*/%&|^<>=!?]+) /.exec(after)?.[1]];
+  const isUnary = left !== undefined && /[-!]$/.test(left) && before.endsWith(left);
+  return signs.length > 0 && (isUnary || (left !== "?" && order(left) >= Math.min(...signs)) || order(right) > Math.min(...signs));
+}
+for (const [before, inside, after, answer] of [
+  ["a * 31 + ", "b ^ c", ");", true], ["a - ", "b + c", ";", true], ["", "b + c", " * d", true], ["-", "b + c", ";", true], ["", "c ? a : b", " + d", true],
+  ["a + ", "b * c", ";", false], ["", "b * c", " + d", false], ["a = ", "b ^ c", ";", false], ["f(", "b ^ c", ")", false], ["a * ", "(b ^ c)", ";", false], ["c ? ", "a + b", " : d", false], ["a += ", "b ^ c", ";", false],
+] as [string, string, string, boolean][]) if (regroups(before, inside, after) !== answer) throw new Error(`regroups errou: ${before}${inside}${after}`);
 // Tira os nomes de tipo de uma conversão, com ou sem os parênteses. É o engano com mais formas.
 const unconvert = (text: string, found: RegExpMatchArray) => {
   const open = found.index! + found[0].length - 1;
   const end = close(text, open);
   const inside = text.slice(open + 1, end);
-  return text.slice(0, found.index) + (/^[\w.[\]()]+$/.test(inside) || below(4) === 0 ? inside : `(${inside})`) + text.slice(end + 1);
+  const isBare = /^[\w.[\]()]+$/.test(inside) || below(4) === 0;
+  const now = text.slice(0, found.index) + (isBare ? inside : `(${inside})`) + text.slice(end + 1);
+  if (isBare && regroups(text.slice(0, found.index), inside, text.slice(end + 1))) regrouped.add(now);
+  return now;
 };
 // Tira as conversões dos dois lados de uma conta: ninguém sabe se faltam nos lados ou no resultado.
 const both = /\b([iu](?:16|32|64))\(([^()]*(?:\([^()]*\))?[^()]*)\) (\*|\+|-|<<|>>|,) \1\((\w+)\)/g;
 const conversion = /\b(?:[iu](?:8|16|32|64)|usize)\((?=[^)])/g;
 const unconvertBoth = (text: string, found: RegExpMatchArray) => `${text.slice(0, found.index)}${found[2]} ${found[3]} ${found[4]}${text.slice(found.index! + found[0].length)}`;
+// `a.slice(0, end)` sem o fim é a lista toda: o consertado faz o que está escrito, e não o que o original fazia.
+const losesEnd = (before: string, after: string) => /\.slice\(0, $/.test(before) && after.startsWith(")");
+const endless = new Set<string>(); // os que perderam esse fim: só eles podem bater no teto de memória
 // Tira um elemento qualquer, até operadores e chaves: nem todos têm correção, e a que houver não pode mudar o resultado.
 const drop = (text: string): string => {
   const found = [...text.matchAll(/"(?:\\.|[^"\\\n])*"|`(?:\\[^]|[^`\\])*`|\/\/[^\n]*|\w+(?:\.\d\w*)?|[-+*/%&|^<>=!?.]+|\S/g)].filter(([word]) => !/^["`]|^\/\//.test(word));
   const [word, at] = ((one) => [one[0], one.index] as const)(pick(found));
   // Um operador que some junto de uma quebra de linha deixa duas instruções que parecem inteiras.
-  return text.slice(0, at) + (/^[-+*/%&|^<>=!?.]+$/.test(word) && below(2) ? "\n" : "") + text.slice(at + word.length);
+  const now = text.slice(0, at) + (/^[-+*/%&|^<>=!?.]+$/.test(word) && below(2) ? "\n" : "") + text.slice(at + word.length);
+  if (losesEnd(text.slice(0, at), text.slice(at + word.length))) regrouped.add(now), endless.add(now);
+  return now;
 };
 const spoil = (text: string): string => {
   if (below(3) === 0) return drop(text);
@@ -243,7 +280,7 @@ function isUnmade(base: string, before: string, wanted: Outcome, got: Outcome): 
 }
 const errorsOf = (one: Outcome) => [...one.stderr.matchAll(/: T(\d{4}) \w+: ([^\n]*)/g)].map((m) => m[1]!);
 const messagesOf = (one: Outcome) => [...one.stderr.matchAll(/: (T\d{4}) \w+: ([^\n]*)/g)].map((m) => `${m[1]} ${m[2]!.replace(/line \d+/g, "line")}`);
-const counts = { "sem erro": 0, consertados: 0, comparados: 0, "já com outro erro antes": 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0, "escondidos por um erro à vista": 0, "conversão que saía dos limites": 0 };
+const counts = { "sem erro": 0, consertados: 0, comparados: 0, "já com outro erro antes": 0, "em parte": 0, iguais: 0, "com outro erro": 0, "cita a função corrigida": 0, "escondidos por um erro à vista": 0, "conversão que saía dos limites": 0, "outra conta": 0, "no teto de memória": 0, "que a versão publicada não compila": 0 };
 const fixed = new Map<string, number>();
 let failures = 0;
 function fail(number: number, detail: string, before: string, after: string): void {
@@ -256,14 +293,17 @@ function fail(number: number, detail: string, before: string, after: string): vo
 }
 const lines = (text: string) => text.replace(/(\.ty:\d+):\d+/g, "$1").replace(/count=\d+/g, ""); // as colunas mudam
 const original = new Map<string, Outcome | null>();
-const behaviour = async (text: string, worker: number, limit?: number): Promise<Outcome | null> => {
+// Um programa que se chama sem fim, com uma lista nova a cada vez, para neste teto e não esgota a máquina.
+const MOST_KB = 2 * 1024 * 1024;
+const isFull = (one: Outcome) => one.exit === 105 || one.exit === "SIGKILL";
+const behaviour = async (text: string, worker: number, limit?: number, by = compiler): Promise<Outcome | null> => {
   const file = join(folder, `run-${worker}.ty`);
   const program = join(folder, `run-${worker}`);
   writeFileSync(file, text, "latin1");
-  const made = await start([compiler, "build", file, "-o", program]);
+  const made = await start([by, "build", file, "-o", program]);
   if (made.exit !== 0) return null;
-  const result = await start([program], limit);
-  return { ...result, stderr: result.stderr.replaceAll(`run-${worker}.ty`, "run.ty") };
+  const result = await start(["/bin/sh", "-c", `ulimit -v ${MOST_KB}; exec "$0"`, program], limit);
+  return { ...result, stderr: withoutCalls(result.stderr, by === compiler ? text : undefined).replaceAll(`run-${worker}.ty`, "run.ty") };
 };
 // Um programa consertado que só esgotou o tempo, com os outros rodando ao lado, roda de novo sozinho, no fim, com
 // mais tempo. Uma resposta errada nunca se repete, e mais de SLOW_LIMIT deles é uma lentidão que não se esconde.
@@ -296,16 +336,35 @@ async function test(number: number, worker: number, { base, before, isAlone }: {
   if (outcome.exit !== 0) return void counts["em parte"]++;
   counts.consertados++;
   if (!isAlone) return; // um segundo engano pode ser aceito sem erro, e aí o programa já é outro
+  if (regrouped.has(before)) {
+    counts["outra conta"]++;
+    const [there, here] = [await behaviour(after, worker, undefined, published), await behaviour(after, worker)];
+    if (here === null) return fail(number, "check aceitou, e build não", before, after);
+    if (there === null) return void counts["que a versão publicada não compila"]++;
+    if (here.exit === "SIGTERM" && there.exit !== "SIGTERM") return void slow.push({ number, before, after, wanted: there, told: first.stderr });
+    if (isFull(here)) {
+      counts["no teto de memória"]++;
+      if (!endless.has(before) || !isFull(there)) return fail(number, `bateu no teto de memória; a versão publicada saiu com ${there.exit}`, before, after);
+    }
+    return compare(number, before, after, there, here, first.stderr);
+  }
   counts.comparados++;
   if (!original.has(base)) original.set(base, await behaviour(base, worker));
-  const wanted = original.get(base);
-  if (!wanted || wanted.exit === "SIGTERM") {
+  let wanted = original.get(base);
+  if (wanted?.exit === "SIGTERM") original.set(base, wanted = await behaviour(base, worker, 60_000)); // com mais tempo, porque há outros ao lado
+  if (!wanted) {
     counts["já com outro erro antes"]++;
     return;
   }
+  if (typeof wanted.exit === "string") return fail(number, `o programa de antes terminou com ${wanted.exit}`, base, base);
   const got = await behaviour(after, worker);
   if (got === null) return fail(number, "check aceitou, e build não", before, after);
   if (got.exit === "SIGTERM") return void slow.push({ number, before, after, wanted, told: first.stderr });
+  // Só o de um caso que termina com 105 de propósito pode terminar com 105, e igual. Nos outros, é o teto.
+  if ((isFull(got) || isFull(wanted)) && !(exhausting.has(base) && got.exit === 105 && wanted.exit === 105)) {
+    counts["no teto de memória"]++;
+    return fail(number, `bateu no teto de memória; o original saiu com ${wanted.exit}`, before, after);
+  }
   if (isUnmade(base, before, wanted, got)) return void counts["conversão que saía dos limites"]++;
   compare(number, before, after, wanted, got, first.stderr);
 }
@@ -369,6 +428,24 @@ const plans = Array.from({ length: Number(options.count) }, () => {
   for (let n = slipsHere; n > 0; n--) before = spoil(before);
   return { base, before, isAlone: slipsHere === 1 };
 });
+{ // da semente 16492116: o consertado dá o que está escrito, e não o que o original dava
+  const base = readFileSync(join(root, "tests/programs/binary-heap/main.ty"), "latin1");
+  const before = base.replace("sum * 31 + u64(event.time ^ event.id)", "sum * 31 + event.time ^ event.id");
+  regrouped.add(before);
+  await test(-1, 0, { base, before, isAlone: true });
+  // da semente 13496998: sem o fim, a função se chama com a lista toda, até acabar a memória
+  const sorting = readFileSync(join(root, "tests/programs/merge-sort/main.ty"), "latin1");
+  const cut = sorting.replace("values.slice(0, middle)", "values.slice(0, )");
+  if (!losesEnd("  const left = sorted(values.slice(0, ", "));") || losesEnd("sorted(values.slice(", "));")) throw new Error("losesEnd errou");
+  regrouped.add(cut);
+  endless.add(cut);
+  await test(-2, 0, { base: sorting, before: cut, isAlone: true });
+  const text = readFileSync(join(folder, "case-0.ty"), "latin1");
+  if (text !== sorting.replace("values.slice(0, middle)", "[...values]")) throw new Error(`o slice sem fim foi consertado de outro jeito: ${text}`);
+  if (counts["no teto de memória"] !== 1) throw new Error("o slice sem fim não bateu no teto de memória");
+  if (counts["outra conta"] !== 2 || counts["que a versão publicada não compila"] !== 0) throw new Error("o caso fixo não foi comparado com a versão publicada");
+}
+if (exhausting.size !== 1) throw new Error(`${exhausting.size} casos terminam com 105, e devia ser um`);
 let next = 0;
 await Promise.all([0, 1, 2, 3].map(async (worker) => {
   while (next < plans.length) {
@@ -388,7 +465,14 @@ if (slow.length > SLOW_LIMIT) {
 for (const { number, before, after, wanted, told } of slow.slice(0, SLOW_LIMIT)) {
   const got = await behaviour(after, 0, 60_000);
   if (got === null) fail(number, "check aceitou, e build não", before, after);
-  else compare(number, before, after, wanted, got, told);
+  else {
+    if (isFull(got)) counts["no teto de memória"]++;
+    compare(number, before, after, wanted, got, told);
+  }
+}
+if (counts["outra conta"] - 2 > Math.ceil(plans.length / 100)) {
+  failures++;
+  console.log(`FALHOU ${counts["outra conta"]} consertos comparados só com a versão publicada, e o limite é 1 em 100`);
 }
 rmSync(folder, { recursive: true, force: true });
 console.log(`${plans.length} programas, ${failures} falhas: ${JSON.stringify(counts)}, erros eliminados: ${JSON.stringify(Object.fromEntries([...fixed].sort()))}`);

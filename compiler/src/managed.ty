@@ -35,6 +35,7 @@ import {
   E_FILLED,
   E_INDEX,
   E_INT,
+  E_GROW,
   E_KEPT,
   E_LAMBDA,
   E_LET,
@@ -138,8 +139,10 @@ import {
   keepSite,
   load,
   loadElement,
+  markCall,
   meet,
   negateRax,
+  noteIndex,
   operandSymbol,
   operandTemp,
   operandToRcx,
@@ -355,6 +358,13 @@ export function compareManaged(
   const how: u64 = n.flag;
   try generateOperands(ref m, ref c, ref a, ref b);
   operandToRcx(ref m, ref c);
+  compareLooked(ref m, ref c, operator, how);
+  const condition: u64 = comparisonCode(operator, true);
+  try jumpIf(ref m, ref c, when ? condition : condition ^ 1, label);
+}
+
+// The same of rax and rcx: leaves the flags.
+export function compareLooked(ref m: Compiler, c: ref u8[], operator: u64, how: u64): void {
   callManaged(
     ref m,
     ref c,
@@ -364,8 +374,6 @@ export function compareManaged(
       : operator <= OP_NE ? RM_TEXT_EQUAL
       : RM_TEXT_ORDER,
   );
-  const condition: u64 = comparisonCode(operator, true);
-  try jumpIf(ref m, ref c, when ? condition : condition ^ 1, label);
 }
 
 // ---------------------------------------------------------------- places
@@ -481,6 +489,7 @@ export function operandElement(
   index: u64,
 ): void throws Limit {
   operandMemory(ref m, array, OBJ_LENGTH);
+  noteIndex(ref m, index, 0);
   encode(ref m, ref c, 0x3b, index, X_W);
   const at: u64 = place.at;
   try defectIf(ref m, ref c, CC_AE, DEFECT_BOUNDS, at);
@@ -842,6 +851,17 @@ function generateFilled(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
   moveImmediate(ref m, ref c, sizeShift(type), RCX);
   moveImmediate(ref m, ref c, arrayKind(type), 8);
   callManaged(ref m, ref c, RM_FILLED);
+  markCall(ref m, n.at);
+}
+
+// The array of n, which is full, gets room for one more element.
+function generateGrow(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
+  const array = n.first!;
+  try generateExpression(ref m, ref c, ref array);
+  emit3(ref m, ref c, 0x48, 0x89, 0xc1); // mov rcx, rax
+  moveImmediate(ref m, ref c, sizeOf(m, elementOf(m, array.type)), RDX);
+  callManaged(ref m, ref c, RM_ARRAY_GROW);
+  markCall(ref m, n.at);
 }
 
 // a.push(b), whose value is the new length.
@@ -868,6 +888,7 @@ function generatePush(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
   try jumpIf(ref m, ref c, CC_C, ready);
   moveImmediate(ref m, ref c, sizeOf(m, element), RDX);
   callManaged(ref m, ref c, RM_ARRAY_GROW);
+  markCall(ref m, n.at);
   bind(ref m, ready);
   operandMemory(ref m, RCX, ARRAY_STORAGE);
   load(ref m, ref c, TY_U64, 8);
@@ -1137,6 +1158,8 @@ export function generateManaged(ref m: Compiler, c: ref u8[], ref n: Node): void
     try generateFilled(ref m, ref c, ref n);
   } else if (kind === E_CONCAT) {
     try generateConcat(ref m, ref c, ref n);
+  } else if (kind === E_GROW) {
+    try generateGrow(ref m, ref c, ref n);
   } else if (kind === E_KEPT) {
     const read = a!;
     try generateExpression(ref m, ref c, ref read);
@@ -1179,6 +1202,7 @@ export function generateManaged(ref m: Compiler, c: ref u8[], ref n: Node): void
     const a4 = a!;
     try generateExpression(ref m, ref c, ref a4);
     callManaged(ref m, ref c, RM_COPY);
+    markCall(ref m, n.at);
   } else if (kind === E_PUSH) {
     try generatePush(ref m, ref c, ref n);
   } else if (kind === E_POP) {

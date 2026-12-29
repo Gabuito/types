@@ -80,6 +80,29 @@ function f(c: Color, d: Color): boolean { return c §< d; }
 type Color = "red" | "blue";
 function f(c: Color): void { switch (c) { case "red": return; §case "blue": } }
 --- this `case` can go on to the next one: end it with `break`, `return`, `throw` or `continue`
+=== ok o último grupo só termina
+type Color = "red" | "blue";
+function f(c: Color): void { switch (c) { case "red": return; case "blue": print(c); } }
+=== T0306 o último grupo só termina, e falta return
+type Color = "red" | "blue";
+function §f(c: Color): u32 { switch (c) { case "red": return 1; case "blue": print(c); } }
+--- `f` can reach its end without a `return`
+=== T0412 liberado no último grupo, que só termina
+type Color = "red" | "blue";
+function f(c: Color): usize throws OutOfMemory { const b: own u8[] = try alloc<u8>(1); switch (c) { case "red": break; case "blue": free(b); } return §b.length; }
+--- `b` was freed on line 2
+--- 2:138 `b` is freed here
+=== T0310 null no fim do último grupo
+type Color = "red" | "blue";
+function f(c: Color, a: string | null): usize { let t = a; switch (c) { case "red": t = "x"; break; case "blue": print(c); } return §t.length; }
+--- `t` may be `null`: compare it with `null` first, or use `??` or `!`
+=== T0302 ref que só responde, também no último grupo
+type Color = "red" | "blue";
+function f(c: Color, ref §n: u32): void { switch (c) { case "red": n = 1; break; case "blue": n = 2; } }
+--- every path assigns `n` before reading it, so it is only an answer: return the value, or a `struct` with all of them
+=== ok ref que o último grupo não troca
+type Color = "red" | "blue";
+function f(c: Color, ref n: u32): void { switch (c) { case "red": n = 1; break; case "blue": print(c); } }
 === T0314 marca que se escreve
 type Bad = { §kind: "a" } | { readonly kind: "b" };
 --- `kind` has a text as its type, so it must be `readonly`
@@ -138,7 +161,7 @@ function g(): void { const f = (§x) => x; }
 --- nothing here tells the type of `x`: write it, as in `(x: u32) => ...`
 === T0201 literal que chama a si mesmo
 function g(): void { const f = (n: u32): u32 => §f(n); }
---- `f` is not declared
+--- `f` is not declared: an arrow function cannot call itself, so declare it as a `function` of the file
 === T0302 print como valor
 function g(names: string[]): void { const f: (x: string) => void = §print; }
 --- `print` is not a function that can be kept as a value: write `(x) => print(x)`
@@ -374,7 +397,7 @@ function g(): void { const f = (a: u8, §a: u8) => 1; }
 --- 1:33 `a` is declared here
 === T0102 função dentro de função
 function g(): void { §function f(): void { } }
---- found `function`, expected an expression
+--- a function cannot be inside another: write `const f = (...) => { ... };`, or declare it outside
 === T0203 capturada const atribuída
 function g(): void { const n: u32 = 1; const f = () => { §n = 2; }; }
 --- `n` is `const`, so it cannot be assigned
@@ -1101,7 +1124,7 @@ function g(): void { const f = (§x) => x; }
 --- nothing here tells the type of `x`: write it, as in `(x: u32) => ...`
 === T0201 14: literal que chama a si mesmo
 function g(): void { const f = (n: u32): u32 => §f(n); }
---- `f` is not declared
+--- `f` is not declared: an arrow function cannot call itself, so declare it as a `function` of the file
 === T0302 14: print como valor
 function f(names: string[]): void { names.map(§print); }
 --- `print` is not a function that can be kept as a value: write `(x) => print(x)`

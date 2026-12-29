@@ -1,5 +1,7 @@
 import {
+  KW_CASE,
   KW_CONST,
+  KW_DEFAULT,
   KW_FALSE,
   KW_FUNCTION,
   KW_IN,
@@ -753,6 +755,8 @@ export function declaredAfter(m: Compiler, token: u64): u64 {
     }
     if (kind === P_LBRACE) {
       inside++;
+    } else if ((kind === KW_CASE || kind === KW_DEFAULT) && inside === 0) {
+      inside = 1; // what follows is a block of its own, up to the end of the switch
     } else if (kind === P_RBRACE && inside !== 0) {
       inside--;
     } else if (

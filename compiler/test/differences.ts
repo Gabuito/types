@@ -10,7 +10,25 @@ const same = (a: Line, b: Line) => a.line === b.line && a.column === b.column &&
 export const show = (one: Line) => `${one.line}:${one.column}: ${one.code} ${one.said}`;
 
 // Só o texto muda, com o mesmo código no mesmo lugar.
-const texts: [section: string, old: RegExp, now: string][] = [];
+// `isNow` recebe os dois textos, o programa e onde nele está o erro, e só aceita a troca exata.
+const MESSAGES = "12 de Types-3, mensagens";
+const later = /^(unknown_name: `(\w+)` is not declared): it is only declared in line (\d+), so declare it before this$/;
+const texts: [name: string, isNow: (old: string, now: string, text: string, at: number) => boolean][] = [
+  // O texto sem --json não escapa mais aspas nem barras.
+  ["barras a mais", (old, now) => now === old.replace(/\\(["\\])/g, "$1")],
+  // Um `catch` sem `switch` mostra a forma, com o nome do erro que está nele.
+  ["catch sem switch", (old, now, text, at) => {
+    const name = /\bcatch\s*\(\s*(\w+)\s*\)\s*\{\s*$/.exec(text.slice(0, at))?.[1];
+    return old.endsWith(", expected `switch`") && now === `${old}: a \`catch\` chooses by the kind of the error, as in \`switch (${name}.kind) { case "Name": ... }\``;
+  }],
+  // Um nome que só é declarado depois: a linha citada vem depois do uso e o declara.
+  ["nome declarado depois", (old, now, text, at) => {
+    const [, start, name, line] = later.exec(now) ?? [];
+    const lines = text.split("\n");
+    const after = lines.map((row, i) => (i + 1 === Number(line) ? row.slice(Math.max(0, at - lines.slice(0, i).join("\n").length - (i > 0 ? 1 : 0))) : "")).join("");
+    return old === start && Number(line) >= text.slice(0, at).split("\n").length && new RegExp(`\\b(?:const|let)\\s+${name}\\b`).test(after);
+  }],
+];
 
 // O erro que sai e os que entram no lugar dele. Cada regra devolve os que ela explica, ou null se não é dela.
 // `near` diz se outro erro está na mesma instrução.
@@ -18,7 +36,11 @@ type Rule = { name: string; section: string; explains: (gone: Line, came: Line[]
 export const rules: Rule[] = [];
 
 // Um programa para cada diferença, com o nome e a seção dela.
-export const examples: [name: string, text: string][] = [];
+export const examples: [name: string, text: string][] = [
+  [`barras a mais, seção ${MESSAGES}`, "export function main(): void uses io.out { print(1 \\ 2); }\n"],
+  [`catch sem switch, seção ${MESSAGES}`, "export function main(): void { try { } catch (e) { return; } }\n"],
+  [`nome declarado depois, seção ${MESSAGES}`, "export function main(): void {\n  const x: i32 = later;\n  const later: i32 = 3;\n}\n"],
+];
 
 export type Compared = { failures: string[]; used: string[] };
 // Compara as duas respostas inteiras ao programa `text`.
@@ -27,17 +49,16 @@ export function compare(before: string, now: string, text: string): Compared {
   let gone = old.filter((one) => !all.some((other) => same(one, other)));
   let came = all.filter((one) => !old.some((other) => same(one, other)));
   const used: string[] = [];
-  for (const [section, pattern, instead] of texts) {
+  const at = (one: Line) => text.split("\n").slice(0, one.line - 1).reduce((sum, row) => sum + row.length + 1, one.column - 1);
+  for (const [name, isNow] of texts) {
     gone = gone.filter((one) => {
-      if (!pattern.test(one.said)) return true;
-      const other = came.find((two) => same(two, { ...one, said: one.said.replace(pattern, instead) }));
+      const other = came.find((two) => two.line === one.line && two.column === one.column && two.code === one.code && isNow(one.said, two.said, text, at(one)));
       if (other === undefined) return true;
       came = came.filter((two) => two !== other);
-      used.push(`texto, seção ${section}`);
+      used.push(`${name}, seção ${MESSAGES}`);
       return false;
     });
   }
-  const at = (one: Line) => text.split("\n").slice(0, one.line - 1).reduce((sum, row) => sum + row.length + 1, one.column - 1);
   const isNear = (one: Line, other: Line) => !/[;{}]/.test(text.slice(Math.min(at(one), at(other)), Math.max(at(one), at(other))));
   gone = gone.filter((one) => {
     for (const rule of rules) {

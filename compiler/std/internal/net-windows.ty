@@ -107,7 +107,7 @@ function setOption(socket: u64, level: u64, option: u64): u64 {
   return answerOf(#call(#imported(SET_OPTION), socket, level, option, addressOf(on), 4, 0));
 }
 
-// Waits until this can be read or written, or until a moment. False if the moment came.
+// Waits until this can be read or written, or until a moment. The answers are those of net-linux.ty.
 export function waitFor(socket: u64, what: u64, deadline: u64): u64 {
   while (true) {
     const entry = zeros(16);

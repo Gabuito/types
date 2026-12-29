@@ -1037,7 +1037,7 @@ function sayAdvice(ref m: Compiler, r: ref u8[], text: string): void {
 }
 
 // What to write in place of the name at the error, if it is of TypeScript.
-function sayInstead(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
+function sayInstead(ref m: Compiler, r: ref u8[], s: ref readonly u8[], isValue: boolean): void {
   const token: u64 = tokenAt(m, m.rejectAt);
   if (isInItself(m, token)) {
     sayAdvice(
@@ -1047,7 +1047,7 @@ function sayInstead(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
     );
     return;
   }
-  const later: u64 = declaredAfter(m, token);
+  const later: u64 = isValue ? declaredAfter(m, token) : 0;
   if (later !== 0) {
     sayAdvice(ref m, ref r, `it is only declared in line ${lineOf(m.tokens[later].at)}, so declare it before this`);
     return;
@@ -1118,8 +1118,8 @@ function sayArgument(
     for (let i: u64 = 0; i < length; i++) {
       sayByte(ref m, ref r, s[value + i], json);
     }
-  } else if (kind === 120) { // x, what does the same as the name at the error
-    sayInstead(ref m, ref r, s);
+  } else if (kind === 120 || kind === 113) { // x, what does the same as the name at the error; q, of a type
+    sayInstead(ref m, ref r, s, kind === 120);
   } else if (kind === 121 || kind === 122) { // y, a method of the type in the second argument; z, of Math
     const type: u64 = kind === 122 ? 0 : m.arguments[1];
     const of = kind === 122 ? "Math"

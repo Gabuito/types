@@ -123,6 +123,9 @@ function f(a: §Person): void { }
 === T0201 arquivo que termina no tipo de uma declaração, igual ao nome dela
 function f(): void { const s: §s
 --- `s` is not declared
+=== T0201 tipo não declarado, com o nome de uma variável declarada depois
+function f(): void { const a: §later = 1; const later: u8 = 1; }
+--- `later` is not declared
 === T0201 tipo não declarado em um campo
 interface P { a: u8; b: §Q | null; }
 --- `Q` is not declared

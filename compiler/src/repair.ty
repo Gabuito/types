@@ -249,7 +249,7 @@ export function mendEquality(ref m: Compiler, word: string): void {
 
 // The same, if there is an error because nothing has this name: std may export what it means.
 export function suggestDeclared(ref m: Compiler, token: u64, near: u64[], wanted: string): void {
-  if (declaredAfter(m, token) !== 0) {
+  if (wanted === "function" && declaredAfter(m, token) !== 0) {
     return;
   }
   suggest(ref m, token, near);

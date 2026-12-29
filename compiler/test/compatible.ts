@@ -177,9 +177,10 @@ if (existsSync(whole)) {
   if (!compare("o compilador", readFileSync(whole, "utf8"), false)) fail("o compilador", "ela não aceita a si mesma");
 } else {
   for (const path of [before, compiler]) {
-    const { status, stderr } = spawnSync(path, ["build", "--internal", "-o", join(folder, "itself")], { cwd: join(old, "build/stages/compiler"), encoding: "latin1", timeout: 60_000 });
+    // A 0.5.0 e as de antes gastam 9 segundos nisto (issue 112), e passaram de 60 com a máquina cheia de outros testes.
+    const { status, signal, stderr } = spawnSync(path, ["build", "--internal", "-o", join(folder, "itself")], { cwd: join(old, "build/stages/compiler"), encoding: "latin1", timeout: 600_000 });
     writeFileSync(file, "");
-    if (status !== 0) fail("o compilador", `${path}: ${stderr.slice(0, 300)}`);
+    if (status !== 0) fail("o compilador", `${path}: ${signal ?? status} ${stderr.slice(0, 300)}`);
   }
 }
 for (const { name, text } of programs) {

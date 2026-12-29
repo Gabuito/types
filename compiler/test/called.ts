@@ -321,7 +321,7 @@ for (let at = 0; at < count && failures.length < 5; at++) {
   }
   most = Math.max(most, stack.length);
   for (const one of [...met, ...(stack.length === 0 ? ["sem chamada"] : []), ...(stack.some((one) => one.shown.startsWith("a function")) ? ["literal"] : [])]) used[one] = (used[one] ?? 0) + 1;
-  const wanted = [line, ...calls, ""].join("\n");
+  const wanted = [line, ...(first.startsWith("D0001") ? ["  index 9, length 3"] : []), ...calls, ""].join("\n");
   if (found !== wanted || made.exit !== 101) {
     const kept = join(folder, `failed-${at}`);
     writeFileSync(`${kept}.ty`, source); writeFileSync(`${kept}.txt`, `${wanted}\n---\n${found}`);

@@ -24,7 +24,7 @@ function expect(name: string, actual: unknown, wanted: unknown) {
   console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 600)}\n  obtido:   ${a?.slice(0, 600)}`);
 }
 
-type Told = { test: string; at: string; result: string; ms?: number; reason?: string; failedAt?: string; calls?: { function: string; at: string }[]; omitted?: number; output?: string };
+type Told = { test: string; at: string; result: string; ms?: number; reason?: string; failedAt?: string; index?: number; length?: number; calls?: { function: string; at: string }[]; omitted?: number; output?: string };
 type End = { passed: number; failed: number; seed: number };
 function types(args: string[], cwd = folder) {
   const variables: Record<string, string> = windows ? {} : { TMPDIR: temporary };
@@ -86,7 +86,9 @@ add("fail", `print("antes"); try err("erros"); §fail("uma\\nduas\\t\\x01\\x7f �
 add("iguais", "const a: Point = { x: 1, y: 2 }; const b: Point = { x: 1, y: 2 }; assertEqual(a, b);", { result: "passed" });
 add("diferentes", "const a: Point = { x: 1, y: 2 }; const b: Point = { x: 1, y: 3 }; §assertEqual(a, b);", failed("D0009 assertion_failed: $.y: 2, expected 3", HERE));
 add("nulo", "const a: string | null = null; §assertEqual(a, \"x\");", failed("D0009 assertion_failed: $: null, expected \"x\"", HERE));
-add("defeito", "const a: u32[] = [1]; let i: usize = 0; while (i < 2) { §a[i] = 1; i++; }", failed("D0001 index_out_of_bounds", undefined));
+add("defeito", "const a: u32[] = [1]; let i: usize = 0; while (i < 2) { §a[i] = 1; i++; }", { ...failed("D0001 index_out_of_bounds", undefined), index: 1, length: 1 });
+add("defeito de set", "const a = new Array<u32>(2).fill(0); const b: [u32; 2] = [1, 2]; let c: [u32; 1] = [0]; print(`${a.length}`); c.§set(b, 0);", failed("D0001 index_out_of_bounds", HERE, "2\n"));
+add("defeito depois de uma linha igual à do índice", `try part("  index 1, length 1\\n"); §fail("x");`, failed("D0009 assertion_failed: x", HERE, "  index 1, length 1\n"));
 add("erro sem campos", "throw new §Plain();", failed("Plain", HERE));
 add("erro com campos", `throw new §Full({ n: -5, text: "a\\"\\n", list: [1, 2], none: null });`, failed(`Full { n: -5, text: "a\\"\\n", list: [1,2], none: null }`, HERE));
 add("campo sem forma em JSON", "throw new §Closed({ n: 1, set: new Set<u32>() });", failed("Closed { n: 1, set: ... }", HERE));
@@ -156,12 +158,12 @@ test("cheia", () => { print("a".repeat(1 << 62)); }) uses io.out;
   const name = 'test "a \\"b\\" at c.ty:1:1"', deep = at("deep", "1:70");
   const { tests } = told(["chamadas.ty"]);
   expect("quem chamou", tests, [
-    { test: 'a "b" at c.ty:1:1', at: "chamadas.ty:2:1", result: "failed", reason: "D0001 index_out_of_bounds", failedAt: "chamadas.ty:1:64", calls: [...new Array(29).fill(deep), at(`a function in ${name}`, "2:66"), at(name, "2:89")], omitted: 11, output: "" },
+    { test: 'a "b" at c.ty:1:1', at: "chamadas.ty:2:1", result: "failed", reason: "D0001 index_out_of_bounds", failedAt: "chamadas.ty:1:64", index: 7, length: 1, calls: [...new Array(29).fill(deep), at(`a function in ${name}`, "2:66"), at(name, "2:89")], omitted: 11, output: "" },
     { test: "cheia", at: "chamadas.ty:3:1", result: "failed", reason: "its process ended with the code 105", calls: [at('test "cheia"', "3:33")], output: "memory exhausted\n" },
   ]);
   const { stdout } = types(["test", "chamadas.ty", "--only", "at c", "--seed", "3"]);
   const line = "    called by deep at chamadas.ty:1:70\n";
-  expect("quem chamou, para uma pessoa", stdout.replace(/\(\d+ ms\)/, "(N ms)"), `FAILED chamadas.ty:2:1 a "b" at c.ty:1:1 (N ms)\n  D0001 index_out_of_bounds at chamadas.ty:1:64\n${line.repeat(24)}    ... 11 more calls\n${line.repeat(5)}    called by a function in ${name} at chamadas.ty:2:66\n    called by ${name} at chamadas.ty:2:89\n0 passed, 1 failed, seed 3\n`);
+  expect("quem chamou, para uma pessoa", stdout.replace(/\(\d+ ms\)/, "(N ms)"), `FAILED chamadas.ty:2:1 a "b" at c.ty:1:1 (N ms)\n  D0001 index_out_of_bounds at chamadas.ty:1:64\n    index 7, length 1\n${line.repeat(24)}    ... 11 more calls\n${line.repeat(5)}    called by a function in ${name} at chamadas.ty:2:66\n    called by ${name} at chamadas.ty:2:89\n0 passed, 1 failed, seed 3\n`);
 }
 
 { // O limite de bytes. Escrever 16 MiB no Wine, com o computador ocupado, passa dos 3000 ms.

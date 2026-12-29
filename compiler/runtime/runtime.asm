@@ -221,10 +221,17 @@ output_failed:
         ud2
 
 ; defect: the program has a bug. Reports it and ends the process. al = its kind, the rest of eax =
-; the number of the file, whose names come one after the other, edx = line, ecx = column
+; the number of the file, whose names come one after the other, edx = line, ecx = column. With 0x80 in
+; al, r8 = the index and r9 = the length that did not agree
 defect:
         ENDING
         movzx   ebx, al
+        btr     ebx, 7
+        setc    r15b
+        jnc     .kept                   ; D0007 has little stack left
+        push    r8
+        push    r9
+.kept:
         shr     eax, 8
         mov     r14d, eax
         mov     r12d, edx
@@ -267,7 +274,19 @@ defect:
         call    os_write
 .end:   lea     rsi, [s_nl]
         call    err_z
-        call    who_called
+        test    r15b, r15b
+        jz      .who
+        lea     rsi, [s_index]
+        call    err_z
+        mov     rax, [rsp+8]
+        call    err_u64
+        lea     rsi, [s_length]
+        call    err_z
+        mov     rax, [rsp]
+        call    err_u64
+        lea     rsi, [s_nl]
+        call    err_z
+.who:   call    who_called
         mov     ebx, EXIT_DEFECT
         call    quit
         ud2
@@ -315,6 +334,8 @@ defect_names: db " index_out_of_bounds", 0
 s_error:      db "error", 0
 s_at:         db " at ", 0
 s_then:       db ": ", 0
+s_index:      db "  index ", 0
+s_length:     db ", length ", 0
 s_colon:      db ":", 0
 s_nl:         db 10, 0
 s_nocpu:      db "this program needs a CPU with SSE4.2", 10, 0

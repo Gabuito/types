@@ -82,7 +82,7 @@ import {
   blankToken,
   blankTypeRecord,
 } from "./shapes.ty";
-import { bindName, closing, resourceNamed } from "./types.ty";
+import { bindName, closing, isOpening, resourceNamed } from "./types.ty";
 
 // ---------------------------------------------------------------- types with a form in JSON
 
@@ -295,7 +295,7 @@ export function copied(m: Compiler, token: u64): Token {
     at: from.at,
     pos: from.pos,
     len: from.len,
-    flag: from.flag,
+    flag: isOpening(from.kind) ? 0 : from.flag,
     value: from.value,
     f64: from.f64,
   };

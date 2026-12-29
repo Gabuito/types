@@ -62,6 +62,7 @@ import {
   LIMITED_KEY,
   LIMITED_NULLABLE,
   LIMITED_NUMERIC,
+  NEVER_CLOSED,
   P_ARROW,
   P_ASSIGN,
   P_BAR,
@@ -317,12 +318,26 @@ export function literalOf(m: Compiler, name: u64): u64 {
 // These read tokens without moving. They return the token after what they look for, or 0 if it
 // is something else. m.skipped tells that this is after the first half of >>.
 
+export function isOpening(kind: u64): boolean {
+  return kind === P_LPAREN || kind === P_LBRACE || kind === P_LBRACKET;
+}
+
 export function closing(m: Compiler, first: u64): u64 {
   let depth: u64 = 0;
   let token: u64 = first;
   while (m.tokens[token].kind !== K_END) {
     const kind: u64 = m.tokens[token].kind;
-    if (kind === P_LPAREN || kind === P_LBRACE || kind === P_LBRACKET || kind === K_HEAD) {
+    if (isOpening(kind) && m.tokens[token].flag !== 0) { // lex already found it
+      if (m.tokens[token].flag === NEVER_CLOSED) {
+        return 0;
+      }
+      token = m.tokens[token].flag;
+      if (depth === 0) {
+        return token;
+      }
+      continue;
+    }
+    if (isOpening(kind) || kind === K_HEAD) {
       depth++;
     } else if (kind === P_RPAREN || kind === P_RBRACE || kind === P_RBRACKET || kind === K_TAIL) {
       if (depth <= 1) {

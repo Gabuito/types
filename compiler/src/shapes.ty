@@ -71,7 +71,7 @@ export interface Token {
   at: u64; // file, line and column: see modules.ty
   pos: u64; // offset in s
   len: u64;
-  flag: u64; // integer: 1 = does not fit in 64 bits; string: its first byte
+  flag: u64; // integer: 1 = does not fit in 64 bits; string: its first byte; ( { [: see NEVER_CLOSED
   value: u64; // integer, f64 bits, name number, or offset of the text of a string
   f64: u64; // integer read as f64; string: length; name: the number of the word that is written there
 }
@@ -884,10 +884,34 @@ export interface DefectStub {
   kind: u64;
   at: u64;
   lines: u64; // of who called, if it is in the code of another function
+  shows: boolean; // the index and the length, which are:
+  index: u64; // the register of the index, or NONE if it is value
+  value: u64;
+  operand: u64; // the operand of the length, with the fields that Compiler has for it
+  base: u64;
+  scaled: u64;
+  scale: u64;
+  offset: u64;
+  immediate: u64;
 }
 
 export function blankDefectStub(): DefectStub {
-  return { next: null, label: 0, kind: 0, at: 0, lines: 0 };
+  return {
+    next: null,
+    label: 0,
+    kind: 0,
+    at: 0,
+    lines: 0,
+    shows: false,
+    index: 0,
+    value: 0,
+    operand: 0,
+    base: 0,
+    scaled: 0,
+    scale: 0,
+    offset: 0,
+    immediate: 0,
+  };
 }
 
 // Target of break and continue.
@@ -995,6 +1019,7 @@ export interface Compiler {
   genTry: TryBlock | null;
   throwStubs: ThrowStub | null;
   defectStubs: DefectStub | null;
+  failing: DefectStub | null; // what the check of an index compares, for the next stub
   slots: u64;
   frame: u64; // size in bytes
   outgoing: u64;
@@ -1207,6 +1232,7 @@ export function blankCompiler(): Compiler {
     genTry: null,
     throwStubs: null,
     defectStubs: null,
+    failing: null,
     slots: 0,
     frame: 0,
     outgoing: 0,

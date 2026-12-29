@@ -301,3 +301,183 @@ function #bigNearest(
   const high = #wordAt(ref w, more, a + size - 1);
   return #nearestBits(high, #wordAt(ref w, more, a + size - 2), true, k, single);
 }
+
+// ---------------------------------------------------------------- exp
+const #EXP_ERROR: f64 = 1.4094628242311558e-18; // 3.25 * 2^-61
+
+function #exp(x: f64): f64 {
+  const bits = bitsOf(x);
+  const e = bits >> 52 & 0x7ff;
+  const down = bits >= #TOP;
+  if (e === 0x7ff) {
+    return #fromBits(bits << 12 !== 0 ? #NOT_A_NUMBER : down ? 0 : #INFINITE);
+  }
+  if (e < 969) { // less than 2^-54
+    return 1.0;
+  }
+  if (x >= 710.0) {
+    return #fromBits(#INFINITE);
+  }
+  if (x <= -746.0) {
+    return 0.0;
+  }
+  let found = x >= -708.0 && x <= 709.0 ? #expFirst(x, 0.0, #EXP_ERROR) : #UNSURE;
+  if (found === #UNSURE) {
+    found = #expSecond(x);
+  }
+  return #fromBits(found === #UNSURE ? #expLast(x, false) : found);
+}
+
+function #expSingle(x: f32): f32 {
+  const wide = f64(x);
+  const found = #exp(wide);
+  return f32(#isBetween(found) ? #fromBits(#expLast(wide, true)) : found);
+}
+
+// Is it halfway between two f32? Then rounding it says nothing of the exact result, which is near.
+function #isBetween(x: f64): boolean {
+  const bits = bitsOf(x);
+  const e = bits >> 52 & 0x7ff;
+  if (e < 873 || e > 1150) { // up to 2^-151, and from 2^128 up
+    return false;
+  }
+  const drop: u64 = e >= 897 ? 29 : 926 - e; // from 29 to 53
+  return ((bits & #FRACTION | #FRACTION + 1) & (1 << drop) - 1) === 1 << drop - 1;
+}
+
+// e^(x + more), with x from -708 to 709 and a small more: the bound of the error is for a result
+// from 1 to 2.
+function #expFirst(x: f64, more: f64, error: f64): u64 {
+  const sum = x * #STEPS + #ROUND;
+  const n = sum - #ROUND;
+  const s = bitsOf(sum);
+  const j = usize(s & 127);
+  const a = x - n * #STEP_A; // exact
+  const b = n * #STEP_B - more;
+  const r = a - b;
+  const r2 = r * r;
+  const high = 0.041666666666666664 + r * 0.008333333333333333 + r2 * 0.001388888888888889;
+  const t = r2 * (0.5 + r * 0.16666666666666666 + r2 * high) - b; // e^r - 1 - a
+  const near = #POWER[j];
+  const rest = #POWER_REST[j];
+  const low = near * a + (near * t + (rest + rest * a));
+  const found = near + (low - error);
+  return found === near + (low + error) ? wrap<u64>(bitsOf(found) + (s >> 7 << 52)) : #UNSURE;
+}
+
+struct #Power {
+  value: #Wide;
+  k: i64;
+}
+
+// e^y, or e^-y, as value * 2^(k-127), where value is from 1 to 2. The exact one is up to 8.5 units
+// more. Y is less than 746.001.
+function #power128(y: #Fixed, down: boolean): #Power {
+  // n steps, and r from 0 to one step
+  const guess = (f64(y.whole) + f64(y.high >> 11) * 1.1102230246251565e-16) * #STEPS;
+  let n = u64(guess) + (down ? 1 : 0);
+  let r: #Wide = { high: 0, low: 0 };
+  while (true) {
+    const p0 = wrap<u64>(n * #STEP[2]);
+    const a1 = wrap<u64>(n * #STEP[1]);
+    const p1 = wrap<u64>(a1 + #multiplyHigh(n, #STEP[2]));
+    const a2 = wrap<u64>(n * #STEP[0]);
+    const p2 = wrap<u64>(a2 + #multiplyHigh(n, #STEP[1]) + (p1 < a1 ? 1 : 0));
+    const p3 = #multiplyHigh(n, #STEP[0]) + (p2 < a2 ? 1 : 0);
+    let rest: #Fixed = { whole: p3, high: p2, low: p1 };
+    if (down) { // n steps - y
+      #takeFrom(ref rest, y.high, y.low);
+      rest.whole = wrap<u64>(rest.whole - y.whole);
+    } else { // y - n steps
+      rest = y;
+      #takeFrom(ref rest, p2, p1);
+      if (p0 !== 0) {
+        #takeFrom(ref rest, 0, 1);
+      }
+      rest.whole = wrap<u64>(rest.whole - p3);
+    }
+    r = { high: rest.high, low: rest.low };
+    const isOver = r.high > #STEP[0] || (r.high === #STEP[0] && r.low > #STEP[1]);
+    if (rest.whole === 0 && !isOver) {
+      break;
+    }
+    n = down !== (rest.whole === 0) ? n + 1 : n - 1;
+  }
+  const s: i64 = down ? -i64(n) : i64(n);
+  const j = usize(down ? wrap<u64>(0 - n) & 127 : n & 127);
+  let i: usize = 10;
+  let h: #Wide = { high: #INVERSE_HIGH[i], low: #INVERSE_LOW[i] };
+  while (i > 0) {
+    i--;
+    h = #plus(#times(r.high, r.low, h), #INVERSE_HIGH[i], #INVERSE_LOW[i]);
+  }
+  h = #times(r.high, r.low, #times(r.high, r.low, h));
+  h = #plus(h, r.high, r.low); // e^r - 1
+  h = #times(#POWER_HIGH[j], #POWER_LOW[j], h);
+  return { value: #plus(h, #POWER_HIGH[j], #POWER_LOW[j]), k: s >> 7 };
+}
+
+function #expSecond(x: f64): u64 {
+  const found = #power128(#fixedOf(x), x < 0.0);
+  const value = #minus(found.value, { high: 0, low: 1 }); // the value can also be a little too large
+  if (value.high < #TOP) {
+    return #UNSURE;
+  }
+  return #rounded(value.high, value.low, 16, found.k);
+}
+
+// v = e^y, or e^-y, elevated to 2^s: from 1 to 2, times 2^k. Y is less than 2^-8.
+function #bigPower(
+  ref w: [u64; #ROOM],
+  ref more: u64[],
+  y: usize,
+  v: usize,
+  term: usize,
+  free: usize,
+  s: u64,
+  down: boolean,
+  size: usize,
+): i64 {
+  #setBig(ref w, ref more, v, { whole: 1, high: 0, low: 0 }, size);
+  #setBig(ref w, ref more, term, { whole: 1, high: 0, low: 0 }, size);
+  for (let i: u64 = 1; ; i++) {
+    #bigProduct(ref w, ref more, term, term, y, free, size);
+    if (!#bigDivide(ref w, ref more, term, term, i, size)) {
+      break;
+    }
+    #bigAdd(ref w, ref more, v, term, down && (i & 1) === 1, size);
+  }
+  let k: i64 = 0;
+  if (#wordAt(ref w, more, v + size) === 0) {
+    #bigTwice(ref w, ref more, v, size);
+    k = -1;
+  }
+  for (let i: u64 = 0; i < s; i++) {
+    #bigProduct(ref w, ref more, v, v, v, free, size);
+    k *= 2;
+    if (#wordAt(ref w, more, v + size) >= 2) {
+      #bigHalve(ref w, ref more, v, 1, size);
+      k++;
+    }
+  }
+  return k;
+}
+
+const #SQUARES: u64 = 18; // 746 / 2^18 is less than 2^-8
+
+function #expLast(x: f64, single: boolean): u64 {
+  for (let size = #FIRST_SIZE; ; size = #nextSize(size)) {
+    const l = size + 1;
+    const v = l;
+    let w: [u64; #ROOM] = new Array<u64>(#ROOM).fill(0);
+    let more = #moreRoom(5 * l);
+    #setBig(ref w, ref more, 0, #fixedOf(x), size);
+    #bigHalve(ref w, ref more, 0, #SQUARES, size); // exact
+    const k = #bigPower(ref w, ref more, 0, v, 2 * l, 3 * l, #SQUARES, x < 0.0, size);
+    #bigHalve(ref w, ref more, v, 1, size);
+    const found = #bigNearest(ref w, more, v, 1, k, single, size);
+    if (found !== #UNSURE) {
+      return found;
+    }
+  }
+}

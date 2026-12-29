@@ -698,31 +698,33 @@ function softmax(ref scores: f32[]): void {
 }
 ```
 
-- The functions take `f64` or `f32`, and the result has the type of the argument. The two arguments of `pow` have the same type. An integer is `T0302`, and a literal takes its type as in `Math.sqrt`. They have no effect, throw nothing and never cause a defect.
+- The functions take `f64` or `f32`, and the result has the type of the argument. The two arguments of `pow` have the same type. An integer is `T0302`. A literal takes its type as in `Math.sqrt` and, in `pow`, as in `Math.min`. They have no effect, throw nothing, and no argument causes a defect.
 - `Math.PI` is always `f64`. `f32(Math.PI)` is the `f32` nearest to π. Assigning to it is `T0203`.
 - **The result is correctly rounded:** it is the number of the type nearest to the exact result, ties to even, rounded once. A result beyond the largest number becomes an infinity, and a very small one is rounded among the subnormals, or to zero, as in the operations of IEEE 754. In `f32`, rounding the correct `f64` a second time can give another number, and is not enough.
 - So there is only one right answer. It is the same on Linux and on Windows, with any processor, with and without the optimizer, computed by the compiler or by the program, and in every later version.
-- JavaScript does not fix the precision of these functions, so the last digits can be different from those of Node. The special values are those of JavaScript:
+- JavaScript does not fix the precision of these functions, so the last digits can be different from those of Node. The special values are those of JavaScript. When two lines serve, the first one wins:
 
 | Call | Result |
 | --- | --- |
-| Any function with `NaN`, except `pow(NaN, 0)` | `NaN` |
+| `pow(x, 0)` and `pow(x, -0)`, with any `x`, also `NaN` | `1` |
+| Any function with `NaN` | `NaN`. In `pow(1, NaN)`, IEEE 754 gives `1` |
 | `exp(0)`, `exp(Infinity)`, `exp(-Infinity)` | `1`, `Infinity`, `0` |
 | `log(1)`, `log(0)` and `log(-0)`, `log(Infinity)` | `0`, `-Infinity`, `Infinity` |
 | `log(x)`, with `x < 0` | `NaN` |
-| `sin(0)`, `sin(-0)`, `cos(0)` and `cos(-0)` | `0`, `-0`, `1` |
+| `sin(0)`, `sin(-0)` | `0`, `-0` |
+| `cos(0)` and `cos(-0)` | `1` |
 | `sin` and `cos` of an infinity | `NaN` |
-| `pow(x, 0)` and `pow(x, -0)`, with any `x`, also `NaN` | `1` |
 | `pow(x, Infinity)` and `pow(x, -Infinity)`, with `x` equal to `1` or `-1` | `NaN`. IEEE 754 gives `1` |
-| `pow(1, NaN)` | `NaN`. IEEE 754 gives `1` |
-| `pow(x, Infinity)`, with `x` between `-1` and `1`; beyond them | `0`; `Infinity` |
-| `pow(x, -Infinity)`, with `x` between `-1` and `1`; beyond them | `Infinity`; `0` |
+| `pow(x, Infinity)`, with `x` strictly between `-1` and `1`; beyond them | `0`; `Infinity` |
+| `pow(x, -Infinity)`, with `x` strictly between `-1` and `1`; beyond them | `Infinity`; `0` |
 | `pow(x, y)`, with a finite `x < 0` and a finite `y` that is not an integer | `NaN` |
 | `pow(x, y)`, with `x` equal to `0`, `-0` or an infinity | `0` or `Infinity`, by the sign of `y`. Negative only if `x` is negative, also `-0`, and `y` is an odd integer |
 
 - A `NaN` that comes out of one of these functions always has the same bits: `0xfff8000000000000` in `f64` and `0xffc00000` in `f32`, those of `0.0 / 0.0`.
 - **Where the code comes from:** it is our own, written in Types from the published algorithms, as the reading of `f64` is, so that [no compiled program requires a notice](../THIRD-PARTY.md#nos-programas-que-você-compila). The tables of numbers are made by a script of the repository, and the validation compares them with what it makes. Code of another project, such as CORE-MATH, is not adapted: its license, MIT, asks for a notice.
-- **How the rounding is decided:** each function computes the result with a bound of its error, written and justified beside the code, and returns only when every number inside of the bound rounds to the same one. If they do not, it computes again with more precision. Before that, it handles the arguments whose exact result is a number of the type or falls halfway between two, because more precision never decides those. In `exp`, `log`, `sin` and `cos` they are only `0` and `1`; `pow` has many, such as `pow(3, 2)`. It also handles those that are so close to one of these that the result is known without computing it, such as `exp(1e-300)`. The last step either has a proof that it always decides, or goes on for as long as needed. It never returns a guess.
+- **How the rounding is decided:** each function computes the result with a bound of its error, written and proved beside the code, and returns only when every number inside of the bound rounds to the same one. If they do not, the next step computes again with more precision. It never returns a guess.
+- **Ties come first.** More precision never decides an exact result that falls halfway between two numbers, so it is found before the steps. In `exp`, `log`, `sin` and `cos` there is none. `pow` has many, also among the subnormals: `pow(2, -1075)` is halfway between zero and the smallest `f64`, and gives `0`. A result that is itself a number of the type, such as that of `pow(3, 2)`, can be found before too, but only to save time.
+- **The last step** either has a proof that it always decides, or doubles its precision until it does. Up to 4,096 bits, its numbers are on the stack. Beyond that they need memory, and if there is none the program ends with 105, as in any other lack of memory. No argument that gets there is known.
 - The code does not use a multiplication fused with an addition, or any instruction that only some processors have, unless the bits are the same without it.
 
 **Similar forms**
@@ -732,9 +734,11 @@ function softmax(ref scores: f32[]): void {
 | `Math.pow(x, y)` | `x ** y`; `x * x` | `**` stays out, and is `T0102`. `x * x` stays: it is multiplication, also on integers |
 | `Math.exp(x)` | `Math.pow(Math.E, x)` | `Math.E` stays out: it is rounded, so raising it to `x` is less exact than `exp`. `Math.exp(1.0)` gives the same number |
 | `Math.log(x)` | `Math.log2`, `Math.log10` | They stay out until a program needs them. `Math.log(x) / Math.log(10)` rounds three times: with `1000`, it gives `2.9999999999999996` |
+| `Math.pow(x, 0.5)` | `Math.sqrt(x)` | Both stay, because `pow` takes any `y`. For a square root, `sqrt` is the way, and the guide says so. They differ only in `-0` and `-Infinity` |
+| `Math.PI` | `3.141592653589793` | Both stay: a literal cannot be refused. The guide only shows `Math.PI` |
 | `Math.sin(x)`, `Math.cos(x)` | `tan`, `atan2`, `tanh` and the others | They stay out until a program needs them |
 
-A name that `Math` does not have is still `T0311`, and the message lists what it has.
+A name that `Math` does not have is still `T0311`, and the message now lists what it has: `` `Math` has no function `tan`: it has `abs`, `ceil`, `cos`, `exp`, `floor`, `log`, `max`, `min`, `pow`, `sin`, `sqrt` and `trunc` ``. For a field, such as `Math.E`, it says that it only has `PI`.
 
 ### Visiting an array that changes
 
@@ -774,19 +778,23 @@ defect D0010 array_grew at main.ty:1:19: `filter` visits only the elements that 
 | A `ref` to a number or a `struct` that only answers, in a function in which a `default` inside of a loop or of another `switch` has a `break` | `T0302`, by the [rule](#3-ref-to-a-scalar-or-a-struct) that refuses the others. 0.5 accepted it by a [defect of the compiler](https://github.com/Gabuito/types/issues/111). The message is that of the others, and says to return the value instead |
 | A number, a `boolean`, a `struct` or a `string` lent to a `ref` parameter of type `T` or `T \| null`, with `T extends {}` | `T0302`, at the argument, by the [same rule](#3-ref-to-a-scalar-or-a-struct). 0.5 accepted it by a [defect of the compiler](https://github.com/Gabuito/types/issues/124): the function cannot change the variable of who called. Take the `ref` away from the parameter and from the call. An object or an array can still be lent |
 
-A search of the text found two programs of the tests that visit elements that `f` adds, both in `compiler/test/programs-2.txt`: the `filter` of `ns` and the test of the element added during the method. The first starts to use `for...of`, with the same output. The second is divided: the part that adds expects `D0010`, and the part that takes away stays. The random programs with managed arrays use the new rule as reference. If the implementation finds another one, it is brought here before the test changes.
+A search of the text found two programs of the tests that visit elements that `f` adds, both in `compiler/test/programs-2.txt`: the `filter` of `ns` and the test of the element added during the method. The first starts to use `for...of`, with the same output. The second is divided: the part that adds expects `D0010`, and the part that takes away stays. The random programs with managed arrays use the new rule as reference. The two tests of `compiler/test/rejected-1.txt` that expect `T0311` in `Math.PI` and in `Math.sin` become accepted, with the result checked, and `Math.E` and `Math.tan` take their places, with the new message. If the implementation finds another test, it is brought here before the test changes.
 
 ### 0.6.0 is ready when
 
-1. **`f32`:** `exp`, `log`, `sin` and `cos` give the right bits for **all** the 2^32 values. `pow` gives them for 100 million random pairs and for the hard ones of item 3.
-2. **`f64`:** the five functions give the right bits for 10 million random arguments each, drawn by their bits, and for as many drawn in the interval where the result is neither zero, one nor an infinity.
-3. **Hard cases:** the published ones, in which the exact result is nearest to the middle of two numbers, with their source; arguments of `sin` and `cos` near the multiples of π/2, also very large ones; the limits of overflow, of the subnormals and of zero; and, in `pow`, every kind of exact result and of tie.
+1. **`f32`:** `exp`, `log`, `sin` and `cos` give the right bits for **all** the 2^32 values. `pow` gives them for the hard pairs of item 3 and for 100 million random **useful** ones: those with a finite result that is neither zero nor one. In at least 10 million of them, `x` is negative and `y` is an integer. To get them, `x` is drawn by its bits, and then `y` in the interval that keeps the result finite and not zero. One million more pairs are drawn only by their bits.
+2. **`f64`:** `exp`, `log`, `sin` and `cos` give the right bits for 10 million random arguments each, drawn by their bits, and for as many drawn where the result is useful: `exp` from -746 to 710, `log` from 0.5 to 2, and `sin` and `cos` from -1,000 to 1,000. `pow` gives them for 10 million useful pairs, drawn as in item 1, at least one million of them with a negative `x`, and for one million drawn only by their bits.
+3. **Hard cases:** the published ones, in which the exact result is nearest to the middle of two numbers, with their source; arguments of `sin` and `cos` near the multiples of π/2, also very large ones; the limits of overflow, of the subnormals and of zero; and, in `pow`, every kind of exact result and of tie, also among the subnormals. If a list comes from another project, its origin and license enter [THIRD-PARTY.md](../THIRD-PARTY.md) first. It stays in the tests, and never in a compiled program.
 4. **The reference** is a calculation with more precision, by a program that shares no code or table with ours, such as MPFR. It is used only in the tests, and is not distributed. For most of the values, a faster one can be used when its own bound of error decides the result; the others go to the slow one.
 5. **The same bits:** a fixed list of one million arguments of each function has the same digest on Linux and on Windows, with and without the optimizer, and when the compiler computes the constants.
-6. **The steps with more precision are tested:** the test counts how many times each step decided. Each step after the first is also run alone, on all the arguments of item 3 and on one million random ones, and gives the same bits. With the first step made to answer without looking at its bound, the test finds a wrong result.
+6. **The bound of each step is true.** On all the arguments of item 3 and on one million random ones of each function, useful as in items 1 and 2:
+   - The real error of each step, measured against the reference, is never larger than the bound that is written. The largest ratio between the two is published.
+   - Each step after the first is also run as if it were the first, going on to the next when it does not decide, and gives the right bits. The test counts how many times each step decided.
+   - With a step made to answer without looking at its bound, the test finds a wrong result.
+   - The proof of each bound, and the proof that the last step decides or goes on, are reviewed by someone who did not write them, before the code enters `main`.
 7. **Each line of the table of special values,** in `f64` and `f32`, has a test, with the bits.
 8. **What it costs:** the time of each function, in `f64` and `f32`, is measured against the C library of the system and published. There is no goal. A program that uses none of the functions has none of their code or tables.
 9. **Visiting:** in one million random programs, in which `f` adds, removes and changes elements, each of the seven methods gives the result of the rule above, and the visited elements and indexes are those of JavaScript, without the calls of `find` and `findIndex` with an index that no longer exists. In one million more, `sort(f)` gives the result of JavaScript or, if and only if the array is longer at the end, `D0010`. Of each million, at least 50,000 end in `D0010`. In every one of the visits that do, 0.5 visits an element that JavaScript does not. No other program changes its result.
 10. **Compatibility:** all previous tests pass, with the changes listed above and no other, and the compiler compiles itself with identical bytes.
 
-Items 1 and 2 take hours, so they run once for each change of the code or tables of a function, and what they gave is written down with the commit. Each validation runs items 3, 5 and 7, and at least 100,000 random arguments of each function.
+Items 1 and 2 take hours, so they run once for each change of the code or tables of a function, and what they gave is written down with the commit. Each validation runs items 3, 5 and 7, and at least 100,000 random arguments of each function and type: nine of every ten useful, as in items 1 and 2, and the others drawn only by their bits.

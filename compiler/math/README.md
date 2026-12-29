@@ -74,6 +74,8 @@ On 29 December 2026, with this code and these tables. The bits and the errors ta
 | `exp`, `log`, `sin`, `cos` | all the 2^32 arguments, each function | 10 million drawn by their bits and 10 million useful ones, each function |
 | `pow` | 150 million useful pairs, a third of them with a negative `x`, and 1 million drawn by their bits | 15 million useful pairs, a third of them with a negative `x`, and 1 million drawn by their bits |
 
+**The published list of hard pairs of `pow`,** [`pow.wc`](https://gitlab.inria.fr/core-math/core-math/-/blob/master/src/binary64/pow/pow.wc) of CORE-MATH, stays out of the repository. All its 1,003,663 pairs give the right bits: in the normal order, starting in the second step, and only with the last one. 13,973 of them are too hard for 128 bits, and the last step decides them. The error of the first step is at most 0.60 of its bound, and in the second the exact result is from 0.048 to 0.93 of its interval. Without the bound of the first step, 71,798 results are wrong. The file is that of 29 December 2026, with SHA-256 `74fd2b124210611d21021706c4ff983cfe60dd264ae3be8bbfbf14fde5fa5084`, and runs with `math.ts --file` and `math-bounds.ts --file`.
+
 The 2^32 arguments were compared with the C library in `f64`, whose error is less than `10^-15` of the result, and MPFR decided those that this error leaves open. The rest runs with `math.ts --draw`.
 
 **The error of each step**, divided by its bound (`math-bounds.ts --count 250000 --slow 250000`, with the seeds 901 to 905). More than one million useful arguments of each function went through each step, one step at a time:
@@ -88,7 +90,7 @@ The 2^32 arguments were compared with the C library in `f64`, whose error is les
 
 - The interval of the second step is from 0 to 1, and it is one-sided: the exact result only has to be inside.
 - The error of the last step is less than a millionth of its bound, which is counted in whole words.
-- These counts have the hard cases, five times, so many more than usual reach the second step. **Without the bound of the first step,** each run finds from 4 to 231 wrong results in some 300,000 arguments. Without that of the second, it finds none: no known argument is that hard for 128 bits.
+- These counts have the hard cases, five times, so many more than usual reach the second step. **Without the bound of the first step,** each run finds from 4 to 231 wrong results in some 300,000 arguments. Without that of the second, it finds none there, but 6,963 in the published list of `pow`, above.
 
 **The time** of a call, with useful arguments (`math-speed.ts`), against the C library of the system, glibc 2.39, on an Intel Xeon of 2.6 GHz:
 

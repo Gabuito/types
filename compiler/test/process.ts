@@ -53,6 +53,11 @@ const output = (text: string) => text.split("|")[3];
 for (const args of [[], [""], ["a", "", "b"], ["com espaço", "\taba", "linha\nnova"], ['as"pas', '"', '""'], ["fim\\", "\\\\", "a b\\", "a b\\\\"], ['\\"', '\\\\"x y\\\\', 'a\\\\\\"b'], ["*", "%PATH%", "$HOME", "`ls`", "a&b", "a>b", "^", "'x'", "!x!"], ["é", "日本", "𝄞"], ["x".repeat(20_000)]]) {
   expect(`argumentos ${JSON.stringify(args).slice(0, 60)}`, [output(said(self, ["args", ...args])), code(said(self, ["args", ...args]))], [args.map((arg) => `<${arg}>`).join("").slice(0, 5000), "0"]);
 }
+// Nada do que o sistema vai ler pode sumir da memória antes da chamada. Os tamanhos mudam o lugar de cada um.
+for (let size = 1; size < 24; size++) {
+  const args = Array.from({ length: size % 5 + 1 }, (_, i) => "x".repeat(size + i));
+  expect(`coleta em cada alocação, ${size}`, output(said(self, ["args", ...args], { variables: { TYPES_GC_STRESS: "1" } })), args.map((arg) => `<${arg}>`).join(""));
+}
 expect("20 mil letras de dois bytes", code(said(self, ["args", "é".repeat(20_000)])), "0");
 expect("entrada", output(said(self, ["cat"], { input: "um\ndois é" })), "um\ndois é");
 expect("sem entrada", said(self, ["cat"]).slice(0, 4), "0|0|");
@@ -224,7 +229,6 @@ int main(int count, char **args) {
   const nowhere = `mkdir "${place}/sumiu"; cd "${place}/sumiu"; rmdir "${place}/sumiu"; exec "$0" "$@"`;
   const gone = (...words: string[]) => run(["/bin/sh", "-c", nowhere, file, "run", ...words], "", { cwd: place }).stdout;
   expect("sem a pasta atual", [gone("bin/echo", "", "", "", "", "oi"), gone("bin/echo", "", "/", "", "", "oi"), gone("/bin/echo", "", "", "", "", "oi"), gone("echo", "", "/", "", "", "oi")], ["falhou: notFound/2\n", "falhou: notFound/0\n", "0|3|0|oi\n|\n", "0|3|0|oi\n|\n"]);
-  expect("coleta em cada alocação", output(said(self, ["args", "a b", "c"], { variables: { TYPES_GC_STRESS: "1" } })), "<a b><c>");
 
   if (run(["strace", "-V"]).exit !== 0) {
     console.log("NÃO RODOU a falha de cada chamada ao sistema: precisa do strace");

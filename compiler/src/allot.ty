@@ -280,13 +280,13 @@ function useAt(
   if (value === 0) {
     return;
   }
+  if (g.owner[value] !== 0) {
+    useAt(g, ref l, folded, g.owner[value], position, block, 0);
+  }
   if (folded[value]) {
     useAt(g, ref l, folded, g.a[value], position + 1, block, weight);
     useAt(g, ref l, folded, g.b[value], position + 1, block, weight);
     return;
-  }
-  if (g.owner[value] !== 0) {
-    useAt(g, ref l, folded, g.owner[value], position, block, 0);
   }
   if (needsPlace(g, folded, value)) {
     addUse(ref l, value, position, block, weight);
@@ -332,6 +332,12 @@ function findUses(g: Graph, ref l: Lives, folded: readonly boolean[], order: rea
       const start: u64 = g.list[i];
       for (let k: u64 = 0; k < g.length[i]; k++) {
         useAt(g, ref l, folded, g.lists[start + k], late ? p + 1 : p, block, weight);
+      }
+      if (op === I_CALL) { // the function that gets an address does not know what it is inside of
+        useAt(g, ref l, folded, g.owner[g.a[i]], p + 1, block, 0);
+        for (let k: u64 = 0; k < g.length[i]; k++) {
+          useAt(g, ref l, folded, g.owner[g.lists[start + k]], p + 1, block, 0);
+        }
       }
     }
     if (g.op[g.last[block]] === I_JUMP) { // what goes to the variables of the next block

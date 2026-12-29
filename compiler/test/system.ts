@@ -25,6 +25,13 @@ process.argv.forEach((word, i) => {
 });
 
 export const wine = process.argv.includes("--wine") ? startWine() : null;
+// Com --collect, os programas compilados com --debug-alloc juntam o lixo em cada alocação: o que o programa ainda usa e o
+// coletor não vê some logo, e não uma vez em milhões.
+export const collect = process.argv.includes("--collect");
+if (collect) {
+  process.env.TYPES_GC_STRESS = "1";
+  wine?.prefix.push("TYPES_GC_STRESS=1");
+}
 export const windows = wine !== null || process.platform === "win32";
 export const exe = windows ? ".exe" : "";
 export const compiler = join(root, windows ? "build/windows-x64/types.exe" : "build/linux-x64/types");

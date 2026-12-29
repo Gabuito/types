@@ -126,6 +126,15 @@ function f(): void { const s: §s
 === T0201 tipo não declarado, com o nome de uma variável declarada depois
 function f(): void { const a: §later = 1; const later: u8 = 1; }
 --- `later` is not declared
+=== T0201 declarada só em outro case, e a do bloco de fora
+function f(k: u8): void {
+  switch (k) { case 0: print(§later); break; case 1: const later: u8 = 1; break; default: break; }
+  const later: u8 = 2;
+}
+--- `later` is not declared: it is only declared on line 3, so declare it before this
+=== T0201 declarada só em outro case
+function f(k: u8): void { switch (k) { case 0: print(§later); break; case 1: const later: u8 = 1; break; default: break; } }
+--- `later` is not declared
 === T0201 tipo não declarado em um campo
 interface P { a: u8; b: §Q | null; }
 --- `Q` is not declared

@@ -16,7 +16,7 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { FUNCTIONS, PLACED, covering } from "./covered.ts";
-import { LAST_CASE, REFERENCE, compare, examples, hidden, linesOf, plain, withoutReadonly, withoutRef } from "./differences.ts";
+import { REFERENCE, compare, examples, linesOf } from "./differences.ts";
 import { rebuild, versions } from "./released.ts";
 import { applyFix, compiler, reportsOf, root, workFolder, type Report } from "./system.ts";
 
@@ -49,25 +49,19 @@ const cases = (name: string, only = /^/) => readFileSync(join(import.meta.dirnam
   const text = whole.slice(whole.indexOf("\n") + 1);
   const title = Buffer.from(whole.slice(0, whole.indexOf("\n")), "latin1").toString().trim();
   const clean = text.replace(/^--- [^]*/m, "").replace("\xc2\xa7", "").replace("#nomain\n", "");
-  const full = plain(clean.includes("function main") ? clean : `${clean}export function main(): void { }\n`);
+  const full = clean.includes("function main") ? clean : `${clean}export function main(): void { }\n`;
   titles.set(full, title);
   return full;
 });
 const known = versions[REFERENCE]!.cases;
 const refusals = known.filter((name) => name.startsWith("rejected"));
 const written = [
-  ...readdirSync(join(root, "tests/programs")).map((name) => plain(readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1"))),
+  ...readdirSync(join(root, "tests/programs")).map((name) => readFileSync(join(root, "tests/programs", name, "main.ty"), "latin1")),
   ...known.filter((name) => name.startsWith("programs")).flatMap((name) => cases(name)),
   ...refusals.flatMap((name) => cases(name, /^ok /)),
 ];
 // Os programas certos que a versão publicada recusa, porque só agora são aceitos. Outro que apareça é uma falha.
-const refused = [
-  "ok ref antes do nome de escalar",
-  "ok ref e leitura",
-  "ok o último case só termina", // 0.5.2
-  "ok o último grupo só termina",
-  "ok ref que o último grupo não troca",
-];
+const refused: string[] = [];
 const missing = new Set<string>();
 const sources = written.filter((text) => {
   writeFileSync(join(folder, "source.ty"), text, "latin1");
@@ -137,9 +131,11 @@ const spoil = (text: string, from: number, to: number): string => {
 // O corpo de cada função declarada no arquivo, sem as chaves.
 const bodies = (text: string): [number, number][] => {
   const list: [number, number][] = [];
-  let depth = 0, start = -1, isFunction = false;
+  let depth = 0, start = -1, isFunction = false, angles = 0;
   for (const { text: word, at } of pieces(text)) {
-    if (depth === 0 && word === "function") isFunction = true;
+    if (depth === 0 && word === "function") [isFunction, angles] = [true, 0];
+    if (depth === 0 && isFunction) angles += word === "<" ? 1 : word === ">" ? -1 : 0;
+    if (depth === 0 && isFunction && angles > 0) continue;
     if (word === "{" && depth++ === 0) start = at + 1;
     if (word === "}" && --depth === 0) {
       if (isFunction && !text.slice(0, start).endsWith("limit")) list.push([start, at]);
@@ -166,7 +162,7 @@ function check(binary: string, file: string, ...more: string[]): Promise<Outcome
 let failures = 0;
 const codes = new Map<string, number>();
 const fixes = new Map<string, number>();
-const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "não suportados": 0, "comparados sem o readonly": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0 };
+const totals = { iguais: 0, aceitos: 0, "com mais de um erro": 0, "com uma diferença da lista": 0, pares: 0, "sem par por um ' solto": 0, "não suportados": 0, "--fix sem efeito": 0, "--fix de tudo": 0, "--fix de uma parte": 0, "correções que --fix não aceita": 0, "correções que passam de um limite": 0, "escondidos por outro erro": 0, "depois dos 100 mostrados": 0 };
 const differences = new Map<string, number>();
 function fail(title: string, text: string, message: string) {
   failures++;
@@ -223,7 +219,14 @@ async function mends(file: string, title: string, whole: string): Promise<void> 
     if (flow.test(report.code) || report.code === "T0509") {
       const before = new Map<string, number>();
       for (const one of reports) before.set(one.code, (before.get(one.code) ?? 0) + 1);
+      // A lista mostra os 100 primeiros, em ordem: sem um deles, entra no fim um que já estava lá e não aparecia.
+      const last = offset(text, reports.at(-1)!.at);
+      const end = reports.length < 100 ? Infinity : offset(text, fix.at) <= last ? last + Buffer.byteLength(fix.insert) - fix.remove : last;
       for (const one of after) {
+        if (offset(fixed, one.at) > end) {
+          totals["depois dos 100 mostrados"]++;
+          continue;
+        }
         const left = (before.get(one.code) ?? 0) - 1;
         before.set(one.code, left);
         if (left < 0 && !flow.test(one.code) && !(report.code === "T0501" && one.code === "T0420" && leavesOpen(fixed, moved, offset(fixed, one.at)))) return fail(title, whole, `a correção traz ${one.code} ${one.at} ${one.message}: ${what}`);
@@ -285,32 +288,12 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     await mends(file, title, plan.whole);
     await fixAll(file, title, plan.whole);
   }
-  // O `ref` que só agora é aceito sai dos dois textos, e o resto tem de receber a mesma resposta.
-  let text = plan.whole;
-  writeFileSync(file, text, "latin1"); // --fix mudou o arquivo
-  let first = await check(old, file);
-  for (let less = withoutRef(first.text, text); less !== null; less = withoutRef(first.text, text)) {
-    text = less;
-    writeFileSync(file, text, "latin1");
-    first = await check(old, file);
-  }
-  let now = text === plan.whole ? found : await check(compiler, file);
-  if (first.status === 3 || now.status === 3) totals["não suportados"]++;
-  let { failures: left, used } = compare(first.text, now.text);
-  // O `readonly` que só agora é um tipo escondia outros erros: sem ele, os dois textos têm de receber a mesma resposta.
-  let less = left.length > 0 || first.status !== now.status ? withoutReadonly(first.text, text) : null;
-  if (less !== null) totals["comparados sem o readonly"]++;
-  for (; less !== null; less = withoutReadonly(first.text, text)) {
-    text = less;
-    writeFileSync(file, text, "latin1");
-    first = await check(old, file);
-    now = await check(compiler, file);
-    ({ failures: left, used } = compare(first.text, now.text));
-  }
+  writeFileSync(file, plan.whole, "latin1"); // --fix mudou o arquivo
+  const first = await check(old, file);
+  if (first.status === 3 || found.status === 3) totals["não suportados"]++;
+  const { failures: left, used } = compare(first.text, found.text);
   for (const one of used) differences.set(one, (differences.get(one) ?? 0) + 1);
-  // O único erro era o do último `case`, que agora pode só terminar.
-  const isAccepted = first.status === 1 && now.status === 0 && linesOf(first.text).every((one) => one.code === LAST_CASE);
-  if (left.length > 0 || (first.status !== now.status && !isAccepted)) return fail(title, text, `de ${first.status} para ${now.status}\n${left.join("\n")}`);
+  if (left.length > 0 || first.status !== found.status) return fail(title, plan.whole, `de ${first.status} para ${found.status}\n${left.join("\n")}`);
   if (used.length > 0) totals["com uma diferença da lista"]++;
   else if (first.status === 0) totals.aceitos++;
   else totals.iguais++;
@@ -347,7 +330,17 @@ async function test(number: number, worker: number, plan: { base: string; whole:
     // Também se a chave a mais, antes, esconde a declaração do nome.
     const wrong = found.errors.find((one) => one.endsWith("T0102"));
     const later = wrong ? text.split("\n").slice(place(wrong)[0]).join("\n") : "";
-    const uses = (name: string | undefined) => name !== undefined && new RegExp(`\\b${name}\\b`).test(instruction);
+    // Direto ou por uma variável, que a declaração quebrada também deixa sem tipo: `const b = a(); print(b.x);`.
+    const uses = (name: string | undefined) => {
+      if (name === undefined) return false;
+      const unknown = new Set([name]);
+      const has = (part: string) => [...part.matchAll(/\w+/g)].some(([word]) => unknown.has(word));
+      for (let size = 0; size !== unknown.size;) {
+        size = unknown.size;
+        for (const [, variable, value] of text.matchAll(/\b(?:const|let) (\w+)\b([^;{}]*)/g)) if (has(value!)) unknown.add(variable!);
+      }
+      return has(instruction);
+    };
     // Ou se o outro erro de sintaxe está na primeira linha da declaração de um nome que a instrução
     // usa: nada que dependa dela é acusado (seção 12). `{ function a` também parece declarar `a`.
     const broken = found.errors.filter((one) => one.endsWith("T0102")).some((one) => {
@@ -366,6 +359,11 @@ async function test(number: number, worker: number, plan: { base: string; whole:
   }
 }
 
+// Um número ímpar de `'` a mais ou a menos na linha de uma crase pode levá-la junto, porque o que vai até o próximo `'` é
+// uma palavra só: o texto da crase fica aberto, e os erros de depois mudam.
+const marks = (text: string) => text.split("\n").filter((line) => line.includes("`")).join("").split("'").length;
+const takesQuote = (text: string, base: string) => (marks(text) - marks(base)) % 2 !== 0;
+let unpaired = 0;
 const plans = Array.from({ length: Number(options.count) }, (_, number) => {
   const isPair = number % 3 === 0;
   const base = sources[below(isPair ? accepted : sources.length)]!;
@@ -385,7 +383,13 @@ const plans = Array.from({ length: Number(options.count) }, (_, number) => {
     const held = (text: string) => text.split("\n").filter((line) => line.includes("`")).join("").replace(/[^{}]/g, "");
     // Na mesma linha, uma chave a mais ou a menos junta as duas funções, porque só o começo de uma linha as separa.
     const joined = sameLine && [a, b].some((text) => ["{", "}"].some((one) => text.split(one).length !== base.split(one).length));
-    if (!joined && a !== base && b !== base && quotes(a) === quotes(base) && quotes(b) === quotes(base) && held(a) === held(base) && held(b) === held(base) && !(sameLine && gap !== 0) && a.split("\n").length === base.split("\n").length) return { base, whole: both, alone: [a, b], names: [...base.matchAll(/function\s+(\w+)/g)].map((m) => m[1]!) };
+    if (!joined && a !== base && b !== base && quotes(a) === quotes(base) && quotes(b) === quotes(base) && held(a) === held(base) && held(b) === held(base) && !(sameLine && gap !== 0) && a.split("\n").length === base.split("\n").length) {
+      if (takesQuote(a, base) || takesQuote(b, base)) {
+        unpaired++;
+        return { base, whole: both, alone: [both], names: [] };
+      }
+      return { base, whole: both, alone: [a, b], names: [...base.matchAll(/function\s+(\w+)/g)].map((m) => m[1]!) };
+    }
   }
   let whole = number % 4 === 1 ? covering(base, [...FUNCTIONS, ...PLACED], below) : base;
   for (let n = 1 + (below(3) ? 0 : below(3)); n > 0; n--) whole = spoil(whole, 0, whole.length);
@@ -397,13 +401,27 @@ for (const [name, whole] of examples) {
   await test(-1, 0, { base: whole, whole, alone: [whole], names: [] });
   if (differences.get(name) !== before + 1) fail(`caso fixo: ${name}`, whole, "não contou como essa diferença");
 }
-const skipped = () => totals["comparados sem o readonly"];
-for (const [i, whole] of hidden.entries()) {
-  const before = skipped();
-  await test(-1, 0, { base: whole, whole, alone: [whole], names: [] });
-  if (skipped() !== before + 1) fail(`caso fixo ${i + 1} sem o readonly`, whole, "não foi comparado assim");
+{ // da semente 4: a primeira linha leva a crase, e o erro da segunda, sozinho, não aparece com os dois
+  const base = "function a(x: string): string { return `'${x}'`; }\nfunction b(): string { return \"f\"; }\n" + "export function main(): void { }\n";
+  const [one, two] = [base.replace("{ return `", "{ ' return `"), base.replace('"f";', '"f""f"')];
+  if (!takesQuote(one, base) || takesQuote(two, base)) throw new Error("a conferência do caso fixo errou");
+  const whole = one.replace('"f";', '"f""f"');
+  await test(-1, 0, { base, whole, alone: [whole], names: [] });
 }
-const fixed = skipped();
+{ // da semente 15039138: as chaves do limite de um tipo não são o corpo da função
+  const text = "function pick<T extends { id: u32; }>(a: T): u32 {\n  return a.id;\n}\n";
+  const list = bodies(text);
+  if (list.length !== 1 || text.slice(...list[0]!) !== "\n  return a.id;\n") throw new Error("o corpo de uma função genérica começou no limite");
+}
+{ // da semente 31: sem saber o que `alloc` é, nada diz o que `a` tem
+  const base = "function pick(alloc: u32): u32 { return alloc; }\nexport function main(): 0 | 1 uses io.out {\n  try {\n    const a = try alloc<u8>(2);\n    print(a.length);\n  } catch (e) { switch (e.kind) { case \"OutOfMemory\": return 1; } }\n  return 0;\n}\n";
+  const one = base.replace("return alloc;", "function alloc;");
+  const two = base.replace("a.length", "a.print");
+  await test(-2, 0, { base, whole: one.replace("a.length", "a.print"), alone: [one, two], names: ["pick", "main"] });
+  if (totals["escondidos por outro erro"] !== 2) throw new Error("a conferência do caso fixo errou");
+}
+totals["sem par por um ' solto"] = unpaired;
+if (unpaired > Math.ceil(plans.length / 100)) fail("limite", "", `${unpaired} pares com um \`'\` que leva uma crase`);
 let next = 0;
 await Promise.all([0, 1, 2, 3].map(async (worker) => {
   while (next < plans.length) {
@@ -411,8 +429,9 @@ await Promise.all([0, 1, 2, 3].map(async (worker) => {
     await test(number, worker, plans[number]!);
   }
 }));
-// No máximo um em cada mil sorteados, para a exceção não crescer sem ninguém ver. O normal é cerca de um em cada dez mil.
-if (skipped() - fixed > Math.ceil(plans.length / 1000)) fail("limite", "", `${skipped() - fixed} programas comparados sem o readonly`);
+// No máximo um em cada mil sorteados, para a exceção não crescer sem ninguém ver.
+// O normal é cerca de um em cada vinte.
+if (totals["escondidos por outro erro"] > Math.ceil(totals.pares / 10) + 5) fail("limite", "", `${totals["escondidos por outro erro"]} erros escondidos pelo outro, em ${totals.pares} pares`);
 const over = totals["correções que passam de um limite"];
 if (over > Math.ceil(plans.length / 1000)) fail("limite", "", `${over} correções levam ao limite de tipos de erro`);
 

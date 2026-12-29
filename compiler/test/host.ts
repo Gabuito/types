@@ -98,7 +98,7 @@ export function main(): 0 | 7 | 9 uses io.in, io.out, io.err, os.args {
 const size = statSync(child).size;
 expect("executar", host(["r", child], "oi!\n"), [7, `${size}\nantes 4\noi!\n`, "filho"]);
 const broken = build("defeito", "export function main(): void { const a: u64 = 0; f(a); }\nfunction f(a: u64): void { const b: u64 = 1 / a; }");
-expect("executar defeito", host(["r", broken]), [101, `${statSync(broken).size}\nantes `, `defect D0003 division_by_zero at ${at("defeito.ty")}:2:45\n`]);
+expect("executar defeito", host(["r", broken]), [101, `${statSync(broken).size}\nantes `, `defect D0003 division_by_zero at ${at("defeito.ty")}:2:45\n  called by main at ${at("defeito.ty")}:1:50\n`]);
 expect("executar o que não é programa", host(["r", at("texto")]), [4, "4\nantes ", ""]);
 expect("executar vazio", host(["r", at("vazio")]), [4, "0\nantes ", ""]);
 if (windows) {

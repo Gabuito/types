@@ -1,0 +1,82 @@
+struct Particle {
+  x: f32;
+  y: f32;
+  z: f32;
+  vx: f32;
+  vy: f32;
+  vz: f32;
+  bounces: u32;
+}
+
+const COUNT: usize = 100000;
+const STEPS: u32 = 500;
+const STEP: f32 = 0.015625;
+const GRAVITY: f32 = 9.75;
+const SIDE: f32 = 10; // as paredes ficam em 0 e em 10, e o chão, em 0
+
+function nextRandom(state: u32): u32 {
+  return wrap<u32>(state * 1664525 + 1013904223);
+}
+
+// Entre 0 e 1.
+function fraction(state: u32): f32 {
+  return f32(state >> 8) / 16777216;
+}
+
+function scatter(): Particle[] {
+  const particles: Particle[] = [];
+  let random: u32 = 7;
+  const next = (): f32 => {
+    random = nextRandom(random);
+    return fraction(random);
+  };
+  for (let i: usize = 0; i < COUNT; i++) {
+    const x = next() * SIDE;
+    const y = next() * SIDE;
+    const z = next() * SIDE;
+    const vx = next() * 4 - 2;
+    const vy = next() * 4 - 2;
+    const vz = next() * 4 - 2;
+    particles.push({ x, y, z, vx, vy, vz, bounces: 0 });
+  }
+  return particles;
+}
+
+function advance(ref p: Particle): void {
+  p.vy -= GRAVITY * STEP;
+  p.x += p.vx * STEP;
+  p.y += p.vy * STEP;
+  p.z += p.vz * STEP;
+  if (p.x < 0 || p.x > SIDE) {
+    p.vx = -p.vx;
+    p.bounces++;
+  }
+  if (p.y < 0) {
+    p.y = -p.y;
+    p.vy = p.vy * -0.875;
+    p.bounces++;
+  }
+  if (p.z < 0 || p.z > SIDE) {
+    p.vz = -p.vz;
+    p.bounces++;
+  }
+}
+
+export function main(): void uses io.out {
+  const particles = scatter();
+  for (let step: u32 = 0; step < STEPS; step++) {
+    for (let i: usize = 0; i < particles.length; i++) {
+      let p = particles[i];
+      advance(ref p);
+      particles[i] = p;
+    }
+  }
+  let bounces: u32 = 0;
+  let energy: f64 = 0;
+  for (const p of particles) {
+    bounces += p.bounces;
+    energy += f64((p.vx * p.vx + p.vy * p.vy + p.vz * p.vz) / 2 + GRAVITY * p.y);
+  }
+  print(bounces);
+  print(energy.toFixed(6));
+}

@@ -1332,6 +1332,100 @@ export function main(): void uses io.out {
 }
 --- 0
 8
+=== último case sem break, em laço, com ref, struct e own
+struct Point { x: i32; y: i32; }
+type Way = "up" | "down" | "stay";
+function way(n: usize): Way { return n % 3 === 0 ? "up" : n % 3 === 1 ? "down" : "stay"; }
+function move(ref p: Point, w: Way, by: i32): void {
+  switch (w) {
+    case "up":
+      p.y += by;
+      break;
+    case "down":
+      p.y -= by;
+      break;
+    case "stay":
+      p = { x: p.x + 1, y: p.y };
+  }
+}
+function walk(ref all: [Point; 7], ref seen: u32[]): i32 {
+  let far: i32 = 0;
+  for (let i: usize = 0; i < all.length; i++) {
+    switch (way(i)) {
+      case "up":
+        if (all[i].x === 3) continue;
+        seen[0] += 1;
+        break;
+      case "down":
+        seen[1] += 1;
+        break;
+      case "stay":
+        move(ref all[i], way(i + 1), 7);
+        seen[2] += 1;
+    }
+    move(ref all[i], way(i), 2);
+    far = Math.max(far, all[i].y);
+  }
+  return far;
+}
+function kept(w: Way): usize throws OutOfMemory {
+  let total: usize = 0;
+  for (let i: usize = 1; i < 4; i++) {
+    const room: own u32[] = try alloc<u32>(i);
+    room.fill(5);
+    switch (w) {
+      case "up":
+        free(room);
+        continue;
+      case "down":
+        total += room.length;
+        free(room);
+        break;
+      case "stay":
+        total += usize(room[i - 1]);
+        free(room);
+    }
+    total += 100;
+  }
+  return total;
+}
+export function main(): void uses io.out {
+  let all: [Point; 7] = new Array<Point>(7).fill({ x: 0, y: 0 });
+  for (let i: usize = 0; i < 7; i++) { all[i] = { x: i32(i), y: i32(i) * 2 }; }
+  let seen: u32[] = [0, 0, 0];
+  print(walk(ref all, ref seen));
+  for (const p of all) { print(`${p.x} ${p.y}`); }
+  print(`${seen[0]} ${seen[1]} ${seen[2]}`);
+  try {
+    print(`${try kept("up")} ${try kept("down")} ${try kept("stay")}`);
+  } catch (e) {
+    switch (e.kind) { case "OutOfMemory": print("memory"); }
+  }
+}
+--- 0
+17
+0 2
+1 0
+3 11
+3 6
+4 6
+6 17
+6 14
+2 2 2
+0 306 315
+=== tirar de um Map com valores f64 e f32
+export function main(): void uses io.out {
+  const m = new Map<string, f64>();
+  const single = new Map<u32, f32>();
+  m.set("a", 1.5);
+  m.set("b", 2.5);
+  single.set(1, 0.5);
+  m.delete("a");
+  single.delete(1);
+  print(`${m.size} ${single.size} ${m.get("b") ?? f64(0)}`);
+}
+--- 0
+1 0 2.5
 === último case sem break
 // O último grupo escrito só termina o `switch`, como em JavaScript. A saída é a do Node com o mesmo programa.
 type Color = "red" | "green" | "blue";
@@ -1554,6 +1648,159 @@ export function main(): void uses io.out {
 --- 0
 7
 21
+=== somas em struct e em [T; N] dentro de laços
+// A soma tem de seguir de uma volta para a outra, esteja o número onde estiver.
+struct Pair { a: u32; b: i64; }
+struct Outer { n: u32; inner: Pair; list: [u32; 3]; }
+function add(ref n: u32, by: u32): void { n += by; }
+function alone(): u32 {
+  let v: Pair = { a: 6, b: 0 };
+  for (let x: u32 = 0; x < 4; x++) { v.a += 100; }
+  return v.a;
+}
+function shown(times: u32): void uses io.out {
+  let v: Outer = { n: 1, inner: { a: 2, b: -3 }, list: [4, 5, 6] };
+  let f: [u32; 2] = [7, 8];
+  let x: u32 = 0;
+  while (x < times) {
+    v.n += 10;
+    v.inner.a = v.inner.a * 2 + 1;
+    v.inner.b -= i64(v.n);
+    v.list[1] += v.inner.a;
+    f[0] += 3;
+    f[x % 2] ^= x;
+    if (x === 1) { v.n += 1; }
+    x++;
+  }
+  print(`${v.n} ${v.inner.a} ${v.inner.b} ${v.list[1]} ${f[0]} ${f[1]}`);
+}
+function lent(): u32 {
+  let v: Pair = { a: 1, b: 1 };
+  const steps: u32[] = [3, 4, 5];
+  for (const by of steps) { add(ref v.a, by); v.b += i64(v.a); }
+  return v.a + u32(v.b);
+}
+function nested(): u32 {
+  let v: Pair = { a: 0, b: 0 };
+  for (let x: u32 = 0; x < 3; x++) {
+    v.b = 0;
+    for (let y: u32 = 0; y < 3; y++) { v.b += 1; v.a += u32(v.b); }
+  }
+  return v.a;
+}
+export function main(): void uses io.out {
+  print(alone());
+  shown(0);
+  shown(3);
+  print(lent());
+  print(nested());
+}
+--- 0
+406
+1 2 -3 5 7 8
+32 23 -67 44 18 9
+39
+18
+=== struct ao lado de uma função guardada, em um laço
+struct Pair { a: i8; b: i8; }
+function work(ref list: i8[], m: i8): i8 {
+  let p: Pair = { a: m, b: 5 };
+  let calls: i8 = 0;
+  const count = (by: i8): void => { calls += by; };
+  for (let i: usize = 1; i < 9; i++) {
+    if (i8(i) < p.b) { count(p.a); }
+  }
+  list.push(calls);
+  return p.b;
+}
+export function main(): void uses io.out {
+  let list: i8[] = [];
+  print(work(ref list, 3));
+  print(list[0]);
+}
+--- 0
+5
+12
+=== divisor que só no fim é uma potência de 2
+// O divisor só é conhecido, e é uma potência de 2, depois que um desvio desaparece.
+function work(): void throws OutOfMemory uses io.out {
+  const own_i32: own i32[] = try alloc<i32>(7);
+  const fs: f64[] = [1.5];
+  let yes: boolean = false;
+  let a: u64 = 102;
+  let b: u64 = 37;
+  let f: f64 = 10;
+  if (b / (a | 1) <= 96 && !yes) { b = a; }
+  f = fs[usize(own_i32[2] & 255)];
+  a = b > 100 ? b - 100 : b & 27;
+  b = a !== 0 ? a % a : a | a & b;
+  print(b);
+  print(f);
+}
+export function main(): 0 | 1 uses io.out {
+  try { try work(); } catch (e) { switch (e.kind) { case "OutOfMemory": return 1; } }
+  return 0;
+}
+--- 0
+0
+1.5
+=== divisão que uma condição do laço protege
+// A condição vale para a divisão mesmo quando ela é igual em todas as voltas.
+function sum(n: usize, d: usize): usize {
+  let total: usize = 0;
+  for (let i: usize = 0; i < 4; i++) {
+    if (d !== 0) {
+      total += n / d - i;
+    }
+  }
+  return total;
+}
+
+export function main(): void uses io.out {
+  const by: usize[] = [5, 0];
+  print(sum(100, by[0]));
+  print(sum(100, by[1]));
+}
+--- 0
+74
+0
+=== comparação de um tipo e soma em outro
+// `a < b` em `u64` não diz nada da soma em `u32`.
+function next(a: u64, b: u64): u32 {
+  if (a < b) {
+    const x: u32 = u32(a);
+    return x §+ 1;
+  }
+  return 0;
+}
+
+export function main(): void uses io.out {
+  const from: u64[] = [4294967295, 5000000000];
+  print(next(from[0], from[1]));
+}
+--- D0002
+=== ref de número em uma função que termina com um erro
+// `x` muda mesmo quando a função não termina.
+class Fail extends Error {}
+
+function bump(ref x: u32): void throws Fail {
+  x += 1;
+  throw new Fail();
+}
+
+export function main(): void uses io.out {
+  let x: u32 = 10;
+  try {
+    try bump(ref x);
+  } catch (e) {
+    switch (e.kind) {
+      case "Fail":
+        print(x);
+    }
+  }
+}
+--- 0
+11
 === genérica: ref do que se pode emprestar (types-4.md, seção 3)
 struct P { x: u32; y: u32; }
 interface B { list: u32[]; n: u32; }
@@ -1597,6 +1844,24 @@ export function main(): void uses io.out {
 a
 7 8 2 9 7 8 7 4 12 6
 12
+=== função guardada que muda o lugar de onde veio o struct
+// `p` é uma cópia, esteja o original em um vetor ou em uma variável tomada.
+struct Point { x: u32; }
+export function main(): void uses io.out {
+  const points: Point[] = [{ x: 1 }];
+  let own: Point = { x: 1 };
+  for (let i: u32 = 0; i < 2; i++) {
+    const change = (p: Point): u32 => { points[0].x = 5 + i; return p.x; };
+    const other = (p: Point): u32 => { own.x = 7 + i; return p.x; };
+    print(change(points[0]));
+    print(other(own));
+  }
+}
+--- 0
+1
+1
+5
+7
 === ref de número em uma função guardada como uma que recebe mais
 // O que se empresta é o lugar, também quando os últimos argumentos ficam de fora.
 struct Pair { a: u8; b: f32; }
@@ -1638,3 +1903,25 @@ export function main(): void uses io.out { apply(half, turn, both, grow); }
 --- 0
 fail
 11 2.5 2.5 true 4 2.5 1 2
+=== comparação sem sinal e soma com sinal
+// `u32(x) < 4294967295` não diz que `x + 1` cabe em `i32`: o maior dele é a metade.
+function a(x: i8): i8 { return u8(x) < 255 ? x + 1 : 0; }
+function b(x: i16): i16 { if (u16(x) >= 65535) { return 0; } return x + 1; }
+function c(x: i64): i64 { return u64(x) < 9223372036854775808 ? x + 1 : 0; }
+function d(x: i32): i32 {
+  if (u32(x) < 4294967295) {
+    return x §+ 1;
+  }
+  return 0;
+}
+export function main(): void uses io.out {
+  const at: i32[] = [126, 2147483647];
+  print(a(i8(at[0]))); print(b(i16(at[0]))); print(c(i64(at[1])));
+  print(d(at[0]));
+  print(d(at[1]));
+}
+--- D0002
+127
+127
+2147483648
+127

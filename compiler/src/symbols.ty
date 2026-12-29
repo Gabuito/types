@@ -1,0 +1,606 @@
+import { SPREAD_AT } from "./defs.ty";
+import { addBytes, addName, partStart, partsUsed } from "./generate.ty";
+import { ELF_BASE, PAGE, PARTS, PE_BASE, PE_CONST, TEXT_AT, alignUp } from "./image.ty";
+import {
+  ROUTINES_LINUX,
+  ROUTINES_WINDOWS,
+  SHAPES_LINUX,
+  SHAPES_WINDOWS,
+  STACKS_LINUX,
+  STACKS_WINDOWS,
+} from "./made.ty";
+import { Compiler, Func } from "./shapes.ty";
+import { isKept } from "./test.ty";
+
+// ================================================================ what debuggers and the system read
+// The name and the size of each function, and how to walk the stack from any instruction of it. For
+// the routines of the runtime, build.sh gets the same from the assembly: see frames.ty.
+
+export interface Tables {
+  readonly walk: u8[]; // .eh_frame, or .pdata and then .xdata, at xdataAt
+  readonly symbols: u8[]; // of ELF or of COFF
+  readonly names: u8[]; // of the symbols, each one with a zero
+  readonly relocations: u8[]; // of Windows, as the two below
+  readonly resources: u8[];
+  readonly xdataAt: usize;
+}
+
+// A piece of the text with a name.
+interface Named {
+  readonly address: u64;
+  readonly end: u64;
+  readonly name: u64; // where it is in the names
+}
+
+// A piece of the runtime with something in the stack.
+interface Piece {
+  readonly address: u64;
+  readonly end: u64;
+  readonly shape: usize; // place in SHAPES
+}
+
+export function buildTables(m: Compiler, s: ref readonly u8[]): Tables {
+  const functions = placedFunctions(m);
+  const names: u8[] = [];
+  const named = nameAll(m, s, functions, ref names);
+  const pieces = piecesUsed(m);
+  if (m.windows === 1) {
+    const at: u64 = alignUp(PE_CONST + TEXT_AT + m.pos, PAGE); // where .pdata goes
+    const shapes: u8[] = [];
+    const entries = windowsEntries(functions, pieces, ref shapes);
+    const xdata: u64 = alignUp(at + u64(entries.length), PAGE);
+    const walk = placeEntries(entries, xdata, shapes);
+    const relocations = windowsRelocations(m);
+    const next: u64 = alignUp(
+      alignUp(xdata + u64(shapes.length), PAGE) + u64(relocations.length),
+      PAGE,
+    );
+    return {
+      walk,
+      symbols: windowsSymbols(named),
+      names,
+      relocations,
+      resources: m.projectName === "" ? [] : versionResource(m, next),
+      xdataAt: entries.length,
+    };
+  }
+  return {
+    walk: linuxFrames(m, functions, pieces),
+    symbols: linuxSymbols(named),
+    names,
+    relocations: [],
+    resources: [],
+    xdataAt: 0,
+  };
+}
+
+function push16(ref out: u8[], value: u64): void {
+  out.push(u8(value & 0xff));
+  out.push(u8(value >> 8 & 0xff));
+}
+
+function push32(ref out: u8[], value: u64): void {
+  push16(ref out, value & 0xffff);
+  push16(ref out, value >> 16 & 0xffff);
+}
+
+function fill(ref out: u8[], to: usize, value: u8): void {
+  while (out.length % to !== 0) {
+    out.push(value);
+  }
+}
+
+function set32(ref out: u8[], at: usize, value: u64): void {
+  for (let i: usize = 0; i < 4; i++) {
+    out[at + i] = u8(value >> u64(i) * 8 & 0xff);
+  }
+}
+
+function word32(bytes: readonly u8[], at: usize): u64 {
+  return u64(bytes[at])
+    | u64(bytes[at + 1]) << 8
+    | u64(bytes[at + 2]) << 16
+    | u64(bytes[at + 3]) << 24;
+}
+
+function word16(text: string, at: usize): u64 {
+  return u64(text[at]) | u64(text[at + 1]) << 8;
+}
+
+// Those with code, in the order of the text: first the raw ones.
+function placedFunctions(m: Compiler): Func[] {
+  const functions: Func[] = [];
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.isRaw) {
+      functions.push(f);
+    }
+  }
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (!f.isRaw && !f.isAbstract && isKept(m, f)) {
+      functions.push(f);
+    }
+  }
+  return functions;
+}
+
+// The end of the part of the runtime where a place is, or 0 if the program does not have that part.
+function usedUntil(m: Compiler, parts: u64, at: u64): u64 {
+  for (let part: u64 = 0; part < PARTS; part++) {
+    if (at < partStart(m, part + 1)) {
+      return (parts >> part & 1) !== 0 ? partStart(m, part + 1) : 0;
+    }
+  }
+  return 0;
+}
+
+// The routines of the runtime are `runtime.` and their name in the assembly.
+function nameAll(
+  m: Compiler,
+  s: ref readonly u8[],
+  functions: readonly Func[],
+  ref names: u8[],
+): Named[] {
+  const named: Named[] = [];
+  const parts: u64 = partsUsed(m);
+  const list = m.windows === 1 ? ROUTINES_WINDOWS : ROUTINES_LINUX;
+  let at: usize = 0;
+  while (at < list.length) {
+    const address: u64 = word16(list, at);
+    const start: usize = at + 2;
+    at = start;
+    while (list[at] !== 0) {
+      at++;
+    }
+    const text = list.slice(start, at);
+    at++;
+    const until: u64 = usedUntil(m, parts, address);
+    if (until !== 0) {
+      const next: u64 = at < list.length ? Math.min(word16(list, at), until) : until;
+      named.push({ address, end: next, name: u64(names.length) });
+      addBytes(ref names, "runtime.");
+      addBytes(ref names, text);
+      names.push(0);
+    }
+  }
+  const made = new Map<u64, u64>(); // those with the same name share the text
+  for (const f of functions) {
+    const isPlain: boolean = f.parent === null && f.test === 0;
+    const known = isPlain ? made.get(f.name) : null;
+    const name: u64 = known ?? u64(names.length);
+    if (known === null) {
+      addName(m, s, f, ref names);
+      names.push(0);
+      if (isPlain) {
+        made.set(f.name, name);
+      }
+    }
+    named.push({ address: f.address, end: f.end, name });
+  }
+  const mover = m.mover;
+  if (mover !== null) {
+    const spread: u64 = mover.address + SPREAD_AT;
+    named.push({ address: mover.address, end: spread, name: u64(names.length) });
+    addBytes(ref names, "runtime.move");
+    names.push(0);
+    named.push({ address: spread, end: m.codeEnd, name: u64(names.length) });
+    addBytes(ref names, "runtime.spread");
+    names.push(0);
+  }
+  return named;
+}
+
+function piecesUsed(m: Compiler): Piece[] {
+  const pieces: Piece[] = [];
+  const parts: u64 = partsUsed(m);
+  const list = m.windows === 1 ? STACKS_WINDOWS : STACKS_LINUX;
+  for (let at: usize = 0; at < list.length; at += 6) {
+    const address: u64 = word16(list, at);
+    if (usedUntil(m, parts, address) !== 0) {
+      pieces.push({ address, end: word16(list, at + 2), shape: usize(word16(list, at + 4)) });
+    }
+  }
+  return pieces;
+}
+
+// ---------------------------------------------------------------- Linux
+
+// .symtab: its first entry is empty.
+function linuxSymbols(named: readonly Named[]): u8[] {
+  const out = new Array<u8>(24).fill(0);
+  for (const one of named) {
+    push32(ref out, one.name + 1); // the names start with an empty one
+    push32(ref out, 0x30002); // a function, only of this file, in .text
+    push32(ref out, ELF_BASE + TEXT_AT + one.address);
+    push32(ref out, 0);
+    push32(ref out, one.end - one.address);
+    push32(ref out, 0);
+  }
+  return out;
+}
+
+const CIE_SIZE: u64 = 24;
+
+// .eh_frame: how to find, from any instruction, the return address (CFA - 8) and the registers that
+// the function keeps in the stack.
+function linuxFrames(m: Compiler, functions: readonly Func[], pieces: readonly Piece[]): u8[] {
+  const out: u8[] = [];
+  push32(ref out, CIE_SIZE - 4);
+  push32(ref out, 0);
+  addBytes(ref out, "\x01zR\0\x01\x78\x10\x01\x03"); // addresses have 32 bits and are not relative
+  addBytes(ref out, "\x0c\x07\x08\x90\x01"); // CFA = rsp + 8, and the return address before it
+  fill(ref out, 4, 0);
+  const text: u64 = ELF_BASE + TEXT_AT;
+  const runtime = startFrame(ref out, text, functions.length > 0 ? functions[0].address : 0);
+  let at: u64 = 0;
+  out.push(0x0a); // DW_CFA_remember_state
+  for (const piece of pieces) {
+    if (piece.address !== at) {
+      goBack(ref out); // nothing in the stack since the end of the last one
+    }
+    advance(ref out, piece.address - at);
+    goBack(ref out);
+    const size: usize = usize(SHAPES_LINUX[piece.shape]);
+    for (let i: usize = 1; i <= size; i++) {
+      out.push(SHAPES_LINUX[piece.shape + i]);
+    }
+    advance(ref out, piece.end - piece.address);
+    at = piece.end;
+  }
+  goBack(ref out);
+  endFrame(ref out, runtime);
+  for (const f of functions) {
+    const start = startFrame(ref out, text + f.address, f.end - f.address);
+    if (f.frame !== 0) {
+      linuxFrame(ref out, f);
+    }
+    endFrame(ref out, start);
+  }
+  const mover = m.mover;
+  if (mover !== null) {
+    const start = startFrame(ref out, text + mover.address, m.codeEnd - mover.address);
+    endFrame(ref out, start); // spread calls move, and both use only the return address
+  }
+  push32(ref out, 0);
+  return out;
+}
+
+function goBack(ref out: u8[]): void {
+  out.push(0x0b); // DW_CFA_restore_state
+  out.push(0x0a); // DW_CFA_remember_state
+}
+
+function startFrame(ref out: u8[], address: u64, size: u64): usize {
+  const start = out.length;
+  push32(ref out, 0);
+  push32(ref out, u64(start) + 4);
+  push32(ref out, address);
+  push32(ref out, size);
+  out.push(0);
+  return start;
+}
+
+function endFrame(ref out: u8[], start: usize): void {
+  fill(ref out, 4, 0);
+  set32(ref out, start, u64(out.length - start) - 4);
+}
+
+function advance(ref out: u8[], size: u64): void {
+  if (size === 0) {
+    return;
+  }
+  if (size < 0x40) {
+    out.push(u8(0x40 | size));
+  } else if (size < 0x100) {
+    out.push(2);
+    out.push(u8(size));
+  } else if (size < 0x10000) {
+    out.push(3);
+    push16(ref out, size);
+  } else {
+    out.push(4);
+    push32(ref out, size);
+  }
+}
+
+function pushNumber(ref out: u8[], value: u64): void {
+  let left: u64 = value;
+  while (left >= 0x80) {
+    out.push(u8(left & 0x7f | 0x80));
+    left = left >> 7;
+  }
+  out.push(u8(left));
+}
+
+function linuxFrame(ref out: u8[], f: Func): void {
+  const REGISTERS: string = "\x03\x04\x05\x06\x0c\x0d\x0e\x0f"; // rbx, rsi, rdi, rbp, r12 to r15
+  let at: u64 = f.start;
+  if (f.frame >= 4096) { // a page at a time: how many are left is in ecx
+    const pages: u64 = f.frame / 4096;
+    advance(ref out, at + 5 - f.address);
+    pageStack(ref out, pages);
+    advance(ref out, 7);
+    pageStack(ref out, pages + 1);
+    advance(ref out, 6);
+    pageStack(ref out, pages);
+    advance(ref out, 2);
+    out.push(0x0c); // DW_CFA_def_cfa: rsp
+    out.push(7);
+    pushNumber(ref out, pages * 4096 + 8);
+    at += 20;
+    advance(ref out, f.framed - at);
+  } else {
+    advance(ref out, f.framed - f.address);
+  }
+  out.push(0x0e); // DW_CFA_def_cfa_offset
+  pushNumber(ref out, f.frame + 8);
+  advance(ref out, f.saved - f.framed);
+  for (let i: u64 = 0; i < f.kept; i++) {
+    out.push(0x80 | REGISTERS[i]); // DW_CFA_offset
+    out.push(u8(i + 2));
+  }
+  advance(ref out, f.left - f.saved);
+  out.push(0x0a);
+  for (let i: u64 = 0; i < f.kept; i++) {
+    out.push(0xc0 | REGISTERS[i]); // DW_CFA_restore
+  }
+  out.push(0x0e);
+  out.push(8);
+  advance(ref out, 1);
+  out.push(0x0b);
+}
+
+// CFA = rsp + 8 + 4096 * (pages - rcx)
+function pageStack(ref out: u8[], pages: u64): void {
+  const code: u8[] = [0x77]; // DW_OP_breg7: its number has a sign
+  let left: u64 = pages * 4096 + 8;
+  while (left >= 0x40) {
+    code.push(u8(left & 0x7f | 0x80));
+    left = left >> 7;
+  }
+  code.push(u8(left));
+  addBytes(ref code, "\x72\0\x0a\0\x10\x1e\x1c"); // rcx * 4096, and the difference
+  out.push(0x0f); // DW_CFA_def_cfa_expression
+  out.push(u8(code.length));
+  for (const byte of code) {
+    out.push(byte);
+  }
+}
+
+// ---------------------------------------------------------------- Windows
+
+// Two entries for each: the function, and its size.
+function windowsSymbols(named: readonly Named[]): u8[] {
+  const out: u8[] = [];
+  for (const one of named) {
+    push32(ref out, 0); // the name is in the table of names, whose size comes first
+    push32(ref out, one.name + 4);
+    push32(ref out, one.address);
+    push16(ref out, 3); // .text
+    push16(ref out, 0x20); // a function
+    push16(ref out, 0x102); // with one more entry
+    push32(ref out, 0);
+    push32(ref out, one.end - one.address);
+    for (let i: u64 = 0; i < 10; i++) {
+      out.push(0);
+    }
+  }
+  return out;
+}
+
+// .pdata: for each piece of code, where it starts and ends, and what is in the stack, which goes to
+// .xdata. An instruction that is in none has only the return address there. The places in .xdata
+// are from its start.
+function windowsEntries(
+  functions: readonly Func[],
+  pieces: readonly Piece[],
+  ref shapes: u8[],
+): u8[] {
+  const text: u64 = PE_CONST + TEXT_AT;
+  const out: u8[] = [];
+  for (let i: usize = 0; i < SHAPES_WINDOWS.length; i++) {
+    shapes.push(SHAPES_WINDOWS[i]);
+  }
+  push32(ref out, text); // the pieces of the runtime are part of this one
+  push32(ref out, text + pieces[0].address);
+  push32(ref out, 0);
+  for (const piece of pieces) {
+    push32(ref out, text + piece.address);
+    push32(ref out, text + piece.end);
+    push32(ref out, u64(piece.shape));
+  }
+  const known = new Map<u64, u64>(); // the functions with the same stack share its shape
+  for (const f of functions) {
+    // With too many instructions before the frame, they are a piece without one.
+    const start: u64 = f.saved - f.address > 255 ? f.start : f.address;
+    if (start !== f.address) {
+      push32(ref out, text + f.address);
+      push32(ref out, text + start);
+      push32(ref out, 0);
+    }
+    const key: u64 = f.frame === 0
+      ? 0
+      : f.frame << 20 | f.kept << 16 | f.saved - start << 8 | f.framed - start;
+    let shape: u64 | null = f.frame === 0 ? 0 : known.get(key);
+    if (shape === null) {
+      shape = u64(shapes.length);
+      windowsShape(ref shapes, f, start);
+      known.set(key, shape);
+    }
+    push32(ref out, text + start);
+    push32(ref out, text + f.end);
+    push32(ref out, shape);
+  }
+  return out;
+}
+
+// UNWIND_INFO: what the start of the function does, from the last to the first.
+function windowsShape(ref out: u8[], f: Func, start: u64): void {
+  const REGISTERS: string = "\x03\x06\x07\x05\x0c\x0d\x0e\x0f"; // rbx, rsi, rdi, rbp, r12 to r15
+  const codes: u8[] = [];
+  for (let i: u64 = 0; i < f.kept; i++) {
+    const place: u64 = f.frame - (i + 1) * 8;
+    const isFar: boolean = place >= 0x80000;
+    codes.push(u8(f.saved - start));
+    codes.push(u8(isFar ? 5 : 4) | REGISTERS[i] << 4); // UWOP_SAVE_NONVOL
+    if (isFar) {
+      push32(ref codes, place);
+    } else {
+      push16(ref codes, place / 8);
+    }
+  }
+  codes.push(u8(f.framed - start));
+  if (f.frame <= 128) {
+    codes.push(u8(2 | f.frame / 8 - 1 << 4)); // UWOP_ALLOC_SMALL
+  } else if (f.frame < 0x80000) {
+    codes.push(1); // UWOP_ALLOC_LARGE
+    push16(ref codes, f.frame / 8);
+  } else {
+    codes.push(0x11);
+    push32(ref codes, f.frame);
+  }
+  out.push(1);
+  out.push(u8(f.saved - start));
+  out.push(u8(codes.length / 2));
+  out.push(0);
+  for (const byte of codes) {
+    out.push(byte);
+  }
+  fill(ref out, 4, 0);
+}
+
+// Both together, with the addresses of .xdata. Those of the runtime also say, at the end, which is
+// the function that they are part of.
+function placeEntries(entries: readonly u8[], xdata: u64, shapes: readonly u8[]): u8[] {
+  const out = [...entries];
+  for (let at: usize = 8; at < entries.length; at += 12) {
+    set32(ref out, at, xdata + word32(entries, at));
+  }
+  const all = [...shapes];
+  let at: usize = 4; // the first one has nothing
+  while (at < SHAPES_WINDOWS.length) {
+    at += 4 + (usize(shapes[at + 2]) + 1) / 2 * 4;
+    set32(ref all, at, word32(entries, 0));
+    set32(ref all, at + 4, word32(entries, 4));
+    set32(ref all, at + 8, xdata);
+    at += 12;
+  }
+  for (const byte of all) {
+    out.push(byte);
+  }
+  return out;
+}
+
+// .reloc: for each page, the places in it with an address of 64 bits. It is never empty, because
+// without it Windows would not choose the address.
+function windowsRelocations(m: Compiler): u8[] {
+  const out: u8[] = [];
+  const text: u64 = PE_CONST + TEXT_AT;
+  let page: u64 = text;
+  let start: usize = 0;
+  startBlock(ref out, page);
+  for (const place of m.relocations) {
+    const at: u64 = text + place;
+    if (at / PAGE * PAGE !== page) {
+      if (out.length > start + 8) {
+        endBlock(ref out, start);
+      } else {
+        out.splice(0, out.length); // nothing in the first one
+      }
+      page = at / PAGE * PAGE;
+      start = out.length;
+      startBlock(ref out, page);
+    }
+    push16(ref out, 0xa000 | at % PAGE); // IMAGE_REL_BASED_DIR64
+  }
+  if (out.length === 8) {
+    push32(ref out, 0);
+  }
+  endBlock(ref out, start);
+  return out;
+}
+
+function startBlock(ref out: u8[], page: u64): void {
+  push32(ref out, page);
+  push32(ref out, 0);
+}
+
+function endBlock(ref out: u8[], start: usize): void {
+  fill(ref out, 4, 0);
+  set32(ref out, start + 4, u64(out.length - start));
+}
+
+// The name and the version that Windows shows. The numbers of the version have 16 bits.
+function versionResource(m: Compiler, address: u64): u8[] {
+  const out: u8[] = [];
+  const version = m.projectVersion;
+  const levels: u64[] = [0x10, 1, 0x409]; // of this kind, the first one, in English
+  for (const next of levels) {
+    push32(ref out, 0);
+    push32(ref out, 0);
+    push32(ref out, 0);
+    push32(ref out, 0x10000);
+    push32(ref out, next);
+    push32(ref out, next === 0x409 ? 0x48 : 0x80000000 + u64(out.length) + 4);
+  }
+  push32(ref out, address + 0x58);
+  push32(ref out, 0); // its size, below
+  push32(ref out, 0);
+  push32(ref out, 0);
+  const info = startValue(ref out, "VS_VERSION_INFO", 52, 0);
+  const numbers = version.split(".").map((one) => (parse<u64>(one) ?? 0) & 0xffff);
+  const high: u64 = numbers[0] << 16 | numbers[1];
+  const low: u64 = numbers[2] << 16;
+  // The version of the file and of the product, a program, without a date.
+  const words: u64[] = [0xfeef04bd, 0x10000, high, low, high, low, 0x3f, 0, 0x40004, 1, 0, 0, 0];
+  for (const word of words) {
+    push32(ref out, word);
+  }
+  const strings = startValue(ref out, "StringFileInfo", 0, 1);
+  const table = startValue(ref out, "040904b0", 0, 1);
+  const file = m.projectName;
+  for (const [
+    i,
+    key,
+  ] of ["FileDescription", "FileVersion", "ProductName", "ProductVersion"].entries()) {
+    const text = i % 2 === 0 ? file : version;
+    const value = startValue(ref out, key, u64(text.length) + 1, 1);
+    pushWide(ref out, text);
+    endValue(ref out, value);
+  }
+  endValue(ref out, table);
+  endValue(ref out, strings);
+  const variables = startValue(ref out, "VarFileInfo", 0, 1);
+  const translation = startValue(ref out, "Translation", 4, 0);
+  push32(ref out, 0x4b00409);
+  endValue(ref out, translation);
+  endValue(ref out, variables);
+  endValue(ref out, info);
+  set32(ref out, 0x4c, u64(out.length) - 0x58);
+  return out;
+}
+
+// A block starts with its size, that of its value, 1 if it is text, and its name.
+function startValue(ref out: u8[], name: string, size: u64, kind: u64): usize {
+  fill(ref out, 4, 0);
+  const start = out.length;
+  push16(ref out, 0);
+  push16(ref out, size);
+  push16(ref out, kind);
+  pushWide(ref out, name);
+  fill(ref out, 4, 0);
+  return start;
+}
+
+function endValue(ref out: u8[], start: usize): void {
+  const size: u64 = u64(out.length - start);
+  out[start] = u8(size & 0xff);
+  out[start + 1] = u8(size >> 8);
+}
+
+// In UTF-16, with a zero. The names and versions of projects are ASCII.
+function pushWide(ref out: u8[], text: string): void {
+  for (let i: usize = 0; i < text.length; i++) {
+    push16(ref out, u64(text[i]));
+  }
+  push16(ref out, 0);
+}

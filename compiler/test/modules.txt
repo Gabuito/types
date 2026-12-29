@@ -118,6 +118,7 @@ export function at(list: readonly u8[], i: usize): u8 {
 }
 --- 101
 defect D0001 index_out_of_bounds at lib/b.ty:2:14
+  called by main at main.ty:2:50
 === o mesmo erro por dois caminhos, com campos, chega ao catch
 //// main.ty
 import { load } from "./b.ty";
@@ -609,6 +610,38 @@ export function main(): void uses io.out { print(down(["a"])); }
 export function down(list: string[]): u64 { return down([list[0]]) + 1; }
 --- 101
 defect D0007 stack_overflow at lib/down.ty:1:17
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  ... MANY more calls
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by down at lib/down.ty:1:52
+  called by main at main.ty:2:50
 === defeito ao ler depois do fim de uma tabela
 //// main.ty
 const TABLE: readonly u8[] = [1, 2];
@@ -617,6 +650,7 @@ export function main(): void uses io.out { print(at(1)); print(at(2)); }
 --- 101
 2
 defect D0001 index_out_of_bounds at main.ty:2:41
+  called by main at main.ty:3:64
 === T0501 função importada que lança
 //// main.ty
 import { load } from "./b.ty";
@@ -1351,6 +1385,47 @@ export function main(): void uses io.out { print(at(4)); }
 export function at(n: usize): u8 { const a: u8[] = [1]; return a[n]; }
 --- 101
 defect D0001 index_out_of_bounds at src/a.ty:1:65
+  called by main at src/main.ty:2:50
+=== quem chamou, com literais, genéricas, sort, uma tabela de funções e um erro pego
+//// main.ty
+import { Lost, pick } from "./lib.ty";
+struct Pair { a: u32; b: u32; }
+interface Tool { run: (x: u32) => u32; }
+function third(x: u32): u32 { return 6 / (x - 3); }
+function pair(x: u32): Pair { return { a: 1, b: third(x) }; }
+function caught(x: u32): u32 {
+  try { return try pick(x, (y) => third(y + 1)); } catch (e) { switch (e.kind) { case "Lost": return third(4); } }
+}
+export function main(): void uses io.out {
+  const tool: Tool = { run: (x) => pair(x).b };
+  const all: u32[] = [caught(9), 5];
+  all.sort((a, b) => {
+    const parts = [a, b].map((one) =>
+      tool.run(one - one + 3));
+    return parts[0] < parts[1] ? -1 : 1;
+  });
+  print(all.length);
+}
+//// lib.ty
+export class Lost extends Error {}
+export function pick<T>(x: T, f: (x: T) => T): T throws Lost { const y = f(x); print2(); throw new Lost(); }
+function print2(): void {}
+--- 101
+defect D0003 division_by_zero at main.ty:4:40
+  called by pair at main.ty:5:49
+  called by a function in main at main.ty:10:36
+  called by a function in main at main.ty:14:12
+  called by a function in main at main.ty:13:26
+  called by main at main.ty:12:7
+=== quem chamou, quando a memória acaba
+//// main.ty
+function twice(text: string): string { return text.repeat(1 << 62); }
+export function main(): void uses io.out { const all: u8[] = [1]; print(all.map((n: u8) => twice(`${n}a`)).length); }
+--- 105
+memory exhausted
+  called by twice at main.ty:1:52
+  called by a function in main at main.ty:2:92
+  called by main at main.ty:2:77
 === check de um projeto olha o que ninguém importa
 //// types.json
 { "name": "loja", "version": "0.1.0", "main": "src/main.ty", "effects": [] }

@@ -41,6 +41,7 @@ start 4-coletor heap.ts
 wait
 start 4-coletor-esforco collector.ts
 start 4-crescimento growth.ts
+start 4-crescimento-codigo growth.ts --build
 start 4-emprestados lent.ts --seed "$seed" --count 6000
 start 4-cortados cut.ts --seed "$seed"
 start 4-numeros numbers.ts --seed "$seed" --count 300
@@ -50,6 +51,9 @@ start 4-troca exchanges.ts --seed "$seed" --count 5000
 start 4-readonly readonly.ts --seed "$seed" --count 20000
 start 4-readonly-estragado readonly.ts --seed "$seed" --count 1200 --rule todas
 start 4-desfaz undo.ts --seed "$seed" --count 1500
+start 4-quem-chamou called.ts --seed "$seed" --count 5000
+start 4-quem-chamou-mais called.ts --seed "$((seed + 100))" --count 5000
+start 4-quem-chamou-estragado called.ts --broken --count 300
 start 4-gerenciados fuzz-managed.ts --seed "$seed" --count 1500
 start 4-passagem fuzz-passing.ts --seed "$seed" --count 1500
 wait
@@ -74,6 +78,8 @@ start 5-manual guide.ts
 start 5-gramaticas grammars.ts --seed "$seed"
 start 5-formato images.ts
 wait
+start 5-depuradores walk.ts --seed "$seed"
+wait
 start 5-genericos generics.ts
 wait
 start 5-colisoes collisions.ts
@@ -84,9 +90,15 @@ start 5-compatibilidade-0.3.0 compatible.ts --old 0.3.0 --seed "$seed"
 start 5-compatibilidade-0.3.1 compatible.ts --old 0.3.1 --seed "$seed"
 start 5-compatibilidade-0.4.0 compatible.ts --old 0.4.0 --seed "$seed"
 start 5-compatibilidade-0.5.0 compatible.ts --old 0.5.0 --seed "$seed"
+start 5-compatibilidade-0.5.1 compatible.ts --old 0.5.1 --seed "$seed"
 start 5-compatibilidade-0.5.2 compatible.ts --old 0.5.2 --seed "$seed"
+start 5-compatibilidade-0.5.3 compatible.ts --old 0.5.3 --seed "$seed"
 start 5-wrap wrap.ts --seed "$seed"
 start 5-otimizado optimized.ts --seed "$seed" --count 3000
+start 5-otimizador optimized.ts --plain --seed "$((seed + 5000))" --count 3000
+start 5-lacos loops.ts --seed "$seed" --count 300
+start 5-lugares places.ts --seed "$seed" --count 1500
+start 5-limites limits.ts
 start 5-metodos methods.ts
 start 5-sem-uso unused.ts --seed "$seed"
 wait
@@ -134,6 +146,7 @@ start 8-copy-wine graphs.ts --wine --seed "$((seed + 1000))" --count 2000
 start 8-troca-wine exchanges.ts --wine --seed "$((seed + 1000))" --count 1000
 start 8-readonly-wine readonly.ts --wine --seed "$((seed + 1000))" --count 1200
 start 8-desfaz-wine undo.ts --wine --seed "$((seed + 1000))" --count 150
+start 8-quem-chamou-wine called.ts --wine --seed "$((seed + 1000))" --count 300
 start 8-gerenciados-wine fuzz-managed.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-passagem-wine fuzz-passing.ts --wine --seed "$((seed + 1000))" --count 100
 start 8-colecoes-wine collections.ts --wine --seed "$((seed + 1000))" --thousands 20

@@ -15,6 +15,13 @@ mkdir -p "$out/seed" "$out/stages" "$out/linux-x64" "$out/windows-x64"
 nasm=(nasm -w+all -f bin -I runtime/)
 "${nasm[@]}" -DWINDOWS=0 runtime/runtime.asm -o "$out/seed/runtime-linux.bin"
 "${nasm[@]}" -DWINDOWS=1 runtime/runtime.asm -o "$out/seed/runtime-windows.bin"
+# How to walk the stack from any instruction of the runtime, and the names of its routines, from what
+# nasm makes of each line of it.
+for system in LINUX=0 WINDOWS=1; do
+  nasm -E -I runtime/ "-DWINDOWS=${system#*=}" runtime/runtime.asm -o "$out/seed/runtime.asm"
+  nasm -f bin "$out/seed/runtime.asm" -l "$out/seed/runtime.lst" -o /dev/null
+  "$previous" run frames.ty <"$out/seed/runtime.lst"
+done >"$out/seed/frames.ty"
 "${nasm[@]}" runtime/move.asm -o "$out/seed/move.bin"
 # For the tests, which compare the two compilers. The seed has its own runtime.
 nasm=(nasm -w+all -f bin -I seed/runtime/)
@@ -75,6 +82,7 @@ sed "s/0\.0\.0/$version/" types.json >"$project/types.json"
   literal RUNTIME_LINUX "$out/seed/runtime-linux.bin"
   literal RUNTIME_WINDOWS "$out/seed/runtime-windows.bin"
   literal MOVE "$out/seed/move.bin"
+  cat "$out/seed/frames.ty"
 } >"$project/src/made.ty"
 
 # Paths in a binary are written from the folder of the project, so they are the same everywhere.
@@ -90,7 +98,8 @@ cp ../stage3 "$out/linux-x64/types"
 cd "$out/stages"
 word() { od -An -tu4 -j "$1" -N 4 types.exe | tr -d ' '; }
 finish() {
-  nasm -w+all -f bin -I "$root/compiler/runtime/" -DPROGRAM='"types.exe"' "-DIMAGE=$(word 0xd0)" "-DINIT=$(word 0xa0)" \
+  nasm -w+all -f bin -I "$root/compiler/runtime/" -DPROGRAM='"types.exe"' "-DINIT=$(word 0xa0)" \
+    "-DADDRESS=$(word 0x2ac)" "-DSIZE_BEFORE=$(word 0x2b0)" "-DPLACE=$(word 0x2b4)" \
     "-DMAJOR=$major" "-DMINOR=$minor" "-DPATCH=$patch" "-DCHECKSUM=$1" "$root/compiler/version.asm" -o "$2"
 }
 finish 0 unsummed.exe

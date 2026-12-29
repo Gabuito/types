@@ -680,6 +680,8 @@ export const E_KEPT: u64 = 59;
 export const E_WRITE: u64 = 60;
 //   E_COPY     a, copied with everything that it reaches
 export const E_COPY: u64 = 61;
+//   E_GROW     room for one more element in the array a, which is full. Only the optimizer makes it
+export const E_GROW: u64 = 62;
 // after an error in it
 //   S_BROKEN  flag 1 = some path in it ends the function
 export const S_BROKEN: u64 = 58;

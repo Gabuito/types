@@ -1,0 +1,50 @@
+function fillInputs(a: ref f32[], b: ref f32[], n: usize): void {
+  for (let i: usize = 0; i < n; i++) {
+    for (let j: usize = 0; j < n; j++) {
+      a[i * n + j] = f32(i + j + 1) / 7;
+      b[i * n + j] = (f32(i) - 2 * f32(j)) / 3;
+    }
+  }
+}
+
+// Linha por linha de b, que é a ordem em que ela está na memória.
+function multiply(a: ref readonly f32[], b: ref readonly f32[], c: ref f32[], n: usize): void {
+  for (let i: usize = 0; i < n; i++) {
+    for (let k: usize = 0; k < n; k++) {
+      const factor = a[i * n + k];
+      for (let j: usize = 0; j < n; j++) {
+        c[i * n + j] += factor * b[k * n + j];
+      }
+    }
+  }
+}
+
+// 3: faltou memória
+export function main(): 0 | 3 uses io.out {
+  const n: usize = 1000;
+  try {
+    const a = try alloc<f32>(n * n);
+    const b = try alloc<f32>(n * n);
+    const c = try alloc<f32>(n * n);
+    fillInputs(ref a, ref b, n);
+    multiply(a, b, ref c, n);
+    let trace: f32 = 0;
+    let total: f64 = 0;
+    for (let i: usize = 0; i < n; i++) {
+      trace += c[i * n + i];
+      for (let j: usize = 0; j < n; j++) {
+        total += f64(c[i * n + j]);
+      }
+    }
+    print(bitsOf(c[0]));
+    print(bitsOf(c[n * n - 1]));
+    print(bitsOf(trace));
+    print(bitsOf(total));
+    return 0;
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        return 3;
+    }
+  }
+}

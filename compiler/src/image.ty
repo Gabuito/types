@@ -3,11 +3,13 @@ import { put32 } from "./encode.ty";
 import { runtimeByte } from "./generate.ty";
 import { COMPILER_VERSION } from "./made.ty";
 import { Compiler } from "./shapes.ty";
+import { Tables } from "./symbols.ty";
 
 // ================================================================ executable files
 // In the file: header | constants of the runtime | text | constants of the program. In memory, the
 // data region comes before the text, and nothing of it is in the file, because it starts with
-// zeros. Each part has only the access that it needs. The values repeat runtime/layout.inc.
+// zeros. After them, what debuggers and the system read: see symbols.ty. Each part has only the access
+// that it needs. The values repeat runtime/layout.inc.
 
 export const PAGE: u64 = 0x1000;
 export const CONST_SIZE: u64 = 0x1000;
@@ -80,18 +82,35 @@ function constantsSize(m: Compiler): u64 {
   return m.pos - m.readOnlyAt;
 }
 
-export function imageSize(m: Compiler): u64 {
+// Where what is in no section of a Windows program starts: the symbols and their names.
+function sectionsEnd(m: Compiler, tables: Tables): u64 {
+  return PE_HEADER
+    + CONST_SIZE
+    + alignUp(m.codeEnd, FILE_ALIGN)
+    + alignUp(constantsSize(m), FILE_ALIGN)
+    + alignUp(u64(tables.xdataAt), FILE_ALIGN)
+    + alignUp(u64(tables.walk.length - tables.xdataAt), FILE_ALIGN)
+    + alignUp(u64(tables.relocations.length), FILE_ALIGN)
+    + alignUp(u64(tables.resources.length), FILE_ALIGN);
+}
+
+export function imageSize(m: Compiler, tables: Tables): u64 {
   if (m.windows === 1) {
-    return PE_HEADER
-      + CONST_SIZE
-      + alignUp(m.codeEnd, FILE_ALIGN)
-      + alignUp(constantsSize(m), FILE_ALIGN);
+    return alignUp(
+      sectionsEnd(m, tables) + u64(tables.symbols.length) + 4 + u64(tables.names.length),
+      2,
+    );
   }
-  return ELF_HEADER + CONST_SIZE + m.pos;
+  return linuxTables(m, tables) + LINUX_SECTIONS * 64;
 }
 
 // Fills an array of imageSize bytes, all zero.
-export function buildImage(m: Compiler, c: ref readonly u8[], image: ref u8[]): void {
+export function buildImage(
+  m: Compiler,
+  c: ref readonly u8[],
+  tables: Tables,
+  image: ref u8[],
+): void {
   const start: u64 = m.windows === 1 ? PE_HEADER : ELF_HEADER;
   for (let i: u64 = IMPORTS_SIZE; i < CONST_SIZE; i++) {
     image[start + i] = u8(runtimeByte(m, i));
@@ -120,15 +139,22 @@ export function buildImage(m: Compiler, c: ref readonly u8[], image: ref u8[]): 
   }
   if (m.windows === 1) {
     windowsImports(m, ref image);
-    windowsHeader(m, ref image);
+    windowsHeader(m, tables, ref image);
   } else {
     linuxHeader(m, ref image);
+    linuxSections(m, tables, ref image);
   }
 }
 
 export function putText(image: ref u8[], pos: u64, text: string): void {
   for (let i: u64 = 0; i < u64(text.length); i++) {
     image[pos + i] = text[i];
+  }
+}
+
+function putBytes(image: ref u8[], pos: u64, bytes: readonly u8[]): void {
+  for (let i: u64 = 0; i < u64(bytes.length); i++) {
+    image[pos + i] = bytes[i];
   }
 }
 
@@ -150,6 +176,92 @@ function linuxHeader(m: Compiler, image: ref u8[]): void {
   linuxSegment(ref image, 176, 1, 5, file, text, code, code, PAGE);
   linuxSegment(ref image, 232, 1, 4, file + from, text + from, size, size, PAGE);
   linuxSegment(ref image, 288, 0x6474e551, 6, 0, 0, 0, 0, 16); // the stack is not executable
+}
+
+const LINUX_SECTIONS: u64 = 9;
+const SECTION_NAMES: string =
+  "\0.runtime\0.bss\0.text\0.rodata\0.eh_frame\0.symtab\0.strtab\0.shstrtab\0";
+
+function linuxFramesAt(m: Compiler): u64 {
+  return alignUp(ELF_HEADER + CONST_SIZE + m.pos, 8);
+}
+
+// Where the list of the sections goes. Before it: the frames, the symbols and the names.
+function linuxTables(m: Compiler, tables: Tables): u64 {
+  const symbols: u64 = alignUp(linuxFramesAt(m) + u64(tables.walk.length), 8);
+  const names: u64 = symbols + u64(tables.symbols.length) + 1 + u64(tables.names.length);
+  return alignUp(names + u64(SECTION_NAMES.length), 8);
+}
+
+// The system does not read this, and does not load the last four.
+function linuxSections(m: Compiler, tables: Tables, image: ref u8[]): void {
+  const table: u64 = linuxTables(m, tables);
+  const text: u64 = ELF_BASE + TEXT_AT;
+  const file: u64 = ELF_HEADER + CONST_SIZE;
+  const from: u64 = m.readOnlyAt;
+  const frames: u64 = linuxFramesAt(m);
+  const framesSize: u64 = u64(tables.walk.length);
+  const symbols: u64 = alignUp(frames + framesSize, 8);
+  const symbolsSize: u64 = u64(tables.symbols.length);
+  const names: u64 = symbols + symbolsSize;
+  const namesSize: u64 = 1 + u64(tables.names.length);
+  const last: u64 = names + namesSize;
+  putBytes(ref image, frames, tables.walk);
+  putBytes(ref image, symbols, tables.symbols);
+  putBytes(ref image, names + 1, tables.names);
+  putText(ref image, last, SECTION_NAMES);
+  put32(ref image, 40, table);
+  put32(ref image, 58, 64 | LINUX_SECTIONS << 16);
+  image[62] = u8(LINUX_SECTIONS - 1); // the one with the names of the others
+  linuxSection(ref image, table, 1, 1, 2, ELF_BASE, ELF_HEADER, CONST_SIZE, 16);
+  linuxSection(
+    ref image,
+    table,
+    2,
+    8,
+    3,
+    ELF_BASE + CONST_SIZE,
+    ELF_HEADER + CONST_SIZE,
+    DATA_SIZE,
+    PAGE,
+  );
+  linuxSection(ref image, table, 3, 1, 6, text, file, m.codeEnd, 16);
+  linuxSection(ref image, table, 4, 1, 2, text + from, file + from, constantsSize(m), PAGE);
+  linuxSection(ref image, table, 5, 1, 0, 0, frames, framesSize, 8);
+  linuxSection(ref image, table, 6, 2, 0, 0, symbols, symbolsSize, 8);
+  put32(ref image, table + 6 * 64 + 40, 7); // its names, and how many are only of this file
+  put32(ref image, table + 6 * 64 + 44, symbolsSize / 24);
+  put32(ref image, table + 6 * 64 + 56, 24);
+  linuxSection(ref image, table, 7, 3, 0, 0, names, namesSize, 1);
+  linuxSection(ref image, table, 8, 3, 0, 0, last, u64(SECTION_NAMES.length), 1);
+}
+
+// Section i, whose name is the one after i zeros.
+function linuxSection(
+  image: ref u8[],
+  table: u64,
+  i: u64,
+  kind: u64,
+  access: u64,
+  address: u64,
+  offset: u64,
+  size: u64,
+  alignment: u64,
+): void {
+  const pos: u64 = table + i * 64;
+  let name: u64 = 0;
+  for (let zeros: u64 = 0; zeros < i; name++) {
+    if (SECTION_NAMES[name] === 0) {
+      zeros++;
+    }
+  }
+  put32(ref image, pos, name);
+  put32(ref image, pos + 4, kind);
+  put32(ref image, pos + 8, access);
+  put32(ref image, pos + 16, address);
+  put32(ref image, pos + 24, offset);
+  put32(ref image, pos + 32, size);
+  put32(ref image, pos + 48, alignment);
 }
 
 function linuxSegment(
@@ -174,7 +286,7 @@ function linuxSegment(
 }
 
 // After the rest of the file, because it has the checksum of everything.
-function windowsHeader(m: Compiler, image: ref u8[]): void {
+function windowsHeader(m: Compiler, tables: Tables, image: ref u8[]): void {
   const code: u64 = m.codeEnd;
   const size: u64 = constantsSize(m);
   const codeStored: u64 = alignUp(code, FILE_ALIGN);
@@ -194,12 +306,11 @@ function windowsHeader(m: Compiler, image: ref u8[]): void {
   );
 
   putText(ref image, PE_COFF, "PE");
-  put32(ref image, PE_COFF + 4, 0x48664); // x86-64, four sections
-  put32(ref image, PE_COFF + 20, 0x2300f0); // executable, large addresses, no relocations
+  put32(ref image, PE_COFF + 4, 0x8664 | (tables.resources.length > 0 ? 8 : 7) << 16);
+  put32(ref image, PE_COFF + 20, 0x2200f0); // executable, large addresses
   // The date stays 0, which says that there is none: the same source makes the same file.
   put32(ref image, PE_OPT, 0x20b | COMPILER_VERSION << 16);
   put32(ref image, PE_OPT + 4, codeStored);
-  put32(ref image, PE_OPT + 8, CONST_SIZE + sizeStored);
   put32(ref image, PE_OPT + 12, DATA_SIZE);
   put32(ref image, PE_OPT + 16, text);
   put32(ref image, PE_OPT + 20, text);
@@ -209,9 +320,8 @@ function windowsHeader(m: Compiler, image: ref u8[]): void {
   put32(ref image, PE_OPT + 36, FILE_ALIGN);
   put32(ref image, PE_OPT + 40, 6); // versions of the system
   put32(ref image, PE_OPT + 48, 6);
-  put32(ref image, PE_OPT + 56, alignUp(readOnly + size, PAGE));
   put32(ref image, PE_OPT + 60, PE_HEADER);
-  put32(ref image, PE_OPT + 68, 0x81000003); // console; data is never executable
+  put32(ref image, PE_OPT + 68, 0x81600003); // console; data is never executable; any address, of 64 bits
   put32(ref image, PE_OPT + 72, 0x800000); // stack
   put32(ref image, PE_OPT + 80, 0x10000);
   put32(ref image, PE_OPT + 88, 0x100000);
@@ -227,6 +337,44 @@ function windowsHeader(m: Compiler, image: ref u8[]): void {
   windowsSection(ref image, 1, ".data", DATA_SIZE, PE_CONST + CONST_SIZE, 0, 0, 0xc0000080);
   windowsSection(ref image, 2, ".text", code, text, codeStored, file, 0x60000020);
   windowsSection(ref image, 3, ".rdata", size, readOnly, sizeStored, file + codeStored, 0x40000040);
+  let address: u64 = alignUp(readOnly + size, PAGE);
+  let offset: u64 = file + codeStored + sizeStored;
+  const { walk, xdataAt, relocations, resources, symbols, names } = tables;
+  for (let i: u64 = 4; i < (resources.length > 0 ? 8 : 7); i++) {
+    const bytes = i === 4 ? walk.slice(0, xdataAt)
+      : i === 5 ? walk.slice(xdataAt)
+      : i === 6 ? relocations
+      : resources;
+    const name: string = i === 4 ? ".pdata" : i === 5 ? ".xdata" : i === 6 ? ".reloc" : ".rsrc";
+    const used: u64 = u64(bytes.length);
+    const stored: u64 = alignUp(used, FILE_ALIGN);
+    windowsSection(
+      ref image,
+      i,
+      name,
+      used,
+      address,
+      stored,
+      offset,
+      i === 6 ? 0x42000040 : 0x40000040,
+    );
+    putBytes(ref image, offset, bytes);
+    if (i !== 5) {
+      const directory: u64 = PE_DIRECTORIES + (i === 4 ? 3 : i === 6 ? 5 : 2) * 8;
+      put32(ref image, directory, address);
+      put32(ref image, directory + 4, used);
+    }
+    address = alignUp(address + used, PAGE);
+    offset += stored;
+  }
+  put32(ref image, PE_OPT + 8, offset - PE_HEADER - codeStored);
+  put32(ref image, PE_OPT + 56, address);
+  put32(ref image, PE_COFF + 12, offset); // the symbols, how many, and their names
+  put32(ref image, PE_COFF + 16, u64(symbols.length) / 18);
+  putBytes(ref image, offset, symbols);
+  offset += u64(symbols.length);
+  put32(ref image, offset, u64(names.length) + 4);
+  putBytes(ref image, offset + 4, names);
   const sum: u64 = checksum(image);
   put32(ref image, PE_SUM, sum);
 }

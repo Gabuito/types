@@ -1,6 +1,7 @@
 // O trabalho do compilador cresce com o tamanho do programa, e não com o quadrado dele. Cada forma da linguagem é
 // escrita em 400 e em 1.600 funções. O que se compara é o número de instruções, que não depende da carga da máquina.
-// Uso: node compiler/test/growth.ts [--compiler ARQUIVO], só no Linux, com o valgrind.
+// Com --build, gera também o código, com o otimizador, e mede uma função só que cresce.
+// Uso: node compiler/test/growth.ts [--build] [--compiler ARQUIVO], só no Linux, com o valgrind.
 import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -28,28 +29,40 @@ function go_${i}(k: u32): u32 { try { return try at_${i}(k); } catch (e) { switc
   "Map": (i) => `function go_${i}(ref m: Map<string, u32>, k: string): u32 { m.set(k, (m.get(k) ?? 0) + 1); return m.get(k)!; }`,
   "textos": (i) => `function go_${i}(p: Point): string { let t = \`\${p.x} \${p.name}\`; t += p.name; return t; }`,
 };
+// Uma função só, com cada vez mais comandos. O otimizador deixa de lado a que passa de 60 mil instruções.
+const bodies: Record<string, (i: number) => string> = {
+  "contas": (i) => `s += a[${i % 7}] * (k + ${i}); if (s > ${i}) { s -= ${i % 9}; }`,
+  "laços": (i) => `for (let i: usize = 0; i < a.length; i++) { a[i] = a[i] + ${i % 5}; }`,
+  "variáveis": (i) => `let v_${i}: u32 = s & ${i}; if (k === ${i}) { v_${i} += ${i > 0 ? `v_${i - 1}` : "k"}; } s ^= v_${i};`,
+  "chamadas": (i) => `s = small(s, ${i});`,
+};
 const SMALL = 400;
 const TIMES = 4;
 const LIMIT = 6; // o normal vai até 4, e o quadrado chega a 16
 
-const { values: options } = parseArgs({ options: { compiler: { type: "string", default: compiler } } });
+const { values: options } = parseArgs({ options: { compiler: { type: "string", default: compiler }, build: { type: "boolean", default: false } } });
 const folder = workFolder("growth");
 const file = join(folder, "many.ty");
 const count = ["valgrind", "--tool=cachegrind", "--cache-sim=no", "--cachegrind-out-file=/dev/null"];
-const work = (form: (i: number) => string, functions: number): number => {
-  writeFileSync(file, `${types}${Array.from({ length: functions }, (_, i) => form(i)).join("\n")}\nexport function main(): void { }\n`);
-  const { exit, stderr } = run([...count, resolve(options.compiler), "check", file], "", { timeoutMs: 600_000 });
+const output = options.build ? ["build", "-o", join(folder, "many")] : ["check"];
+const manyOf = (form: (i: number) => string, times: number) => Array.from({ length: times }, (_, i) => form(i)).join("\n");
+const work = (form: (i: number) => string, times: number, isBody = false): number => {
+  const made = isBody ? `function small(x: u32, y: u32): u32 { return x ^ y; }\nfunction go(ref a: u32[], k: u32): u32 {\nlet s: u32 = 0;\n${manyOf(form, times)}\nreturn s;\n}` : manyOf(form, times);
+  writeFileSync(file, `${types}${made}\nexport function main(): void { }\n`);
+  const { exit, stderr } = run([...count, resolve(options.compiler), ...output, file], "", { timeoutMs: 600_000 });
   const total = /I\s+refs:\s+([\d,]+)/.exec(stderr)?.[1];
   if (exit !== 0 || total === undefined) throw new Error(`não contou: ${exit} ${stderr.slice(0, 600)}`);
   return Number(total.replaceAll(",", ""));
 };
 let failures = 0;
-for (const [name, form] of Object.entries(forms)) {
-  const growth = work(form, SMALL * TIMES) / work(form, SMALL);
+const all = [...Object.entries(forms), ...(options.build ? Object.entries(bodies).map(([name, form]) => [`em uma função, ${name}`, form] as const) : [])];
+for (const [name, form] of all) {
+  const isBody = name.startsWith("em uma função, ");
+  const growth = work(form, SMALL * TIMES, isBody) / work(form, SMALL, isBody);
   const isBad = growth > LIMIT;
   if (isBad) failures++;
   console.log(`${isBad ? "FALHOU " : ""}${name}: ${TIMES} vezes o programa, ${growth.toFixed(1)} vezes o trabalho`);
 }
 rmSync(folder, { recursive: true });
-console.log(`${Object.keys(forms).length} formas, ${failures} falhas`);
+console.log(`${all.length} formas, ${failures} falhas`);
 process.exit(failures ? 1 : 0);

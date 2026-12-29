@@ -331,12 +331,14 @@ os_thread_storage:
 
 ; exhausted: no memory, even after a collection. Ends the process.
 exhausted:
-        and     rsp, -16
+        ENDING
         call    flush
         lea     rsi, [s_exhausted]
         call    err_z
+        call    who_called
         mov     ebx, EXIT_EXHAUSTED
-        jmp     quit
+        call    quit
+        ud2
 
 ; ---------------------------------------------------------------- allocation
 

@@ -11,7 +11,7 @@ const option = (name: string) => {
 };
 
 // Quantos casos sortear: um número errado faria o teste passar sem conferir nada. É conferido aqui, para todos os testes.
-const COUNTS = ["--count", "--layouts", "--moves", "--rounds", "--thousands", "--every", "--defects"];
+const COUNTS = ["--count", "--runs", "--layouts", "--moves", "--rounds", "--thousands", "--every", "--defects"];
 process.argv.forEach((word, i) => {
   const [name, joined] = word.split("=", 2) as [string, string?];
   if (!COUNTS.includes(name) && name !== "--seed") return;
@@ -53,4 +53,28 @@ export function applyFix(text: Buffer, fix: NonNullable<Report["fix"]>, file: st
   for (let i = 1; i < line!; i++) at = text.indexOf(10, at) + 1;
   at += column! - 1;
   return Buffer.concat([text.subarray(0, at), Buffer.from(fix.insert), text.subarray(at + fix.remove)]);
+}
+
+// A saída de erros sem as linhas de quem chamou, que vêm depois da linha de um defeito ou da memória esgotada. Só tira o
+// fim, e só na forma exata. O que elas dizem é conferido em called.ts, modules.ts e tests.ts. Com o texto do programa, de
+// um arquivo só, elas têm que existir se o defeito é fora de main, e a última tem que ser uma chamada escrita nela.
+export function withoutCalls(stderr: string, source?: string): string {
+  const [, before, calls] = /^((?:[^]*\n)?(?:defect D\d{4} [^\n]*|memory exhausted)\r?\n)((?: {2}(?:called by [^\n]+ at [^\n]+:\d+:\d+|\.{3} \d+ more calls)\r?\n)*)$/.exec(stderr) ?? [];
+  if (before === undefined) return stderr;
+  const place = /defect D\d{4} \w+ at [^\n]*?:(\d+):\d+(?:: [^\n]*)?\r?\n$/.exec(before);
+  if (source === undefined || place === null) return before;
+  const plain = source.replace(/"(?:\\[^]|[^"\\\n])*"|\/\/.*|\/\*[^]*?\*\//g, (one) => one.replace(/[^\n]/g, " "));
+  const start = plain.search(/\bexport\s+function\s+main\b/);
+  let end = plain.indexOf("{", start), open = 1;
+  while (open > 0 && ++end < plain.length) open += plain[end] === "{" ? 1 : plain[end] === "}" ? -1 : 0;
+  const lineOf = (at: number): number => plain.slice(0, at).split("\n").length;
+  const inMain = Number(place[1]) >= lineOf(start) && Number(place[1]) <= lineOf(end);
+  const isWhole = calls === "" ? inMain : / {2}called by (?:a function in )?main at [^\n]*\n$/.test(calls!);
+  return isWhole ? before : `${stderr}(não diz quem chamou)\n`;
+}
+
+// O que o otimizador diz que fez em cada programa, com --internal-did: em quantos cada coisa aconteceu.
+export function countDid(counts: Record<string, number>, stderr: string): void {
+  if (/^wrong [1-9]/m.test(stderr)) throw new Error("o grafo tem um valor do tipo errado");
+  for (const [, name, times] of stderr.matchAll(/^([a-z]+) (\d+)$/gm)) if (name !== "wrong") counts[name!] = (counts[name!] ?? 0) + (times === "0" ? 0 : 1);
 }

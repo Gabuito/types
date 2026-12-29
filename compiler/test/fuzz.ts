@@ -6,7 +6,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { run } from "../../tools/lib/process.ts";
-import { compiler, exe, wine, workFolder } from "./system.ts";
+import { compiler, exe, wine, withoutCalls, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -1212,7 +1212,7 @@ for (let seed = first; seed < first + count && failures < 5; seed++) {
   results.push(["run", launch([compiler, "run", file, "--debug-alloc"], machine.failAt)]);
   let bad = false;
   for (const [name, result] of results) {
-    if (result.exit === exit && result.stdout === stdout && result.stderr === stderr) continue;
+    if (result.exit === exit && result.stdout === stdout && withoutCalls(result.stderr, printer.text) === stderr) continue;
     bad = true;
     let at = 0;
     while (at < stdout.length && stdout[at] === result.stdout[at]) at++;

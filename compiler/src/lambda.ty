@@ -8,6 +8,7 @@ import {
   failuresHere,
   find,
   firstToken,
+  lower,
   mention,
   openName,
   rejectNull,
@@ -786,6 +787,7 @@ function wrapFunction(
     const argument = try made(ref m, n, S_EXPRESSION, 0);
     const read = try made(ref m, n, E_NAME, type);
     read.target = symbol;
+    try lower(ref m, ref read, symbol);
     argument.first = read;
     append(ref m, ref call, ref last, argument);
     last = argument;

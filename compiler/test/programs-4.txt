@@ -1554,3 +1554,87 @@ export function main(): void uses io.out {
 --- 0
 7
 21
+=== genérica: ref do que se pode emprestar (types-4.md, seção 3)
+struct P { x: u32; y: u32; }
+interface B { list: u32[]; n: u32; }
+function inc<T>(ref a: u32, b: T): void { a += 5; }
+function turn<T>(b: T, ref p: P): T { p.x += p.y; return b; }
+function first<T>(ref a: [u32; 3], b: T): void { a[0] += a[2]; inc(ref a[1], b); }
+function add<T>(ref a: T[], b: T): void { a.push(b); }
+function both<T>(ref a: u32, ref box: B, b: T): void { box.list.push(a); a += 1; box.n = a; }
+export function main(): void uses io.out {
+  let x: u32 = 1;
+  let p: P = { x: 1, y: 2 };
+  let w: [u32; 3] = [1, 2, 3];
+  const box: B = { list: [7], n: 0 };
+  const boxes: B[] = [box];
+  inc<u8>(ref x, 1);
+  inc(ref p.x, "b");
+  inc(ref w[2], p);
+  print(turn("a", ref p));
+  first(ref w, true);
+  add(ref box.list, u32(9));
+  add<u32>(ref boxes[0].list, 8);
+  both(ref x, ref boxes[0], box);
+  let changed = box.list[0];
+  inc(ref changed, box);
+  box.list[0] = changed;
+  print(`${x} ${p.x} ${p.y} ${w[0]} ${w[1]} ${w[2]} ${box.n} ${box.list.length} ${box.list[0]} ${box.list[3]}`);
+  try {
+    const a = try alloc<u32>(2);
+    a[0] = 3;
+    a[1] = 4;
+    inc<u8>(ref a[1], 1);
+    print(a[0] + a[1]);
+    free(a);
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory": print("memory");
+    }
+  }
+}
+--- 0
+a
+7 8 2 9 7 8 7 4 12 6
+12
+=== ref de número em uma função guardada como uma que recebe mais
+// O que se empresta é o lugar, também quando os últimos argumentos ficam de fora.
+struct Pair { a: u8; b: f32; }
+class Fail extends Error {}
+function add(ref x: u32): void { x += 1; }
+function half(ref x: f64): f64 { x /= 2.0; return x; }
+function turn(ref x: boolean): void { x = !x; }
+function both(ref x: u8, ref y: f32, ref list: u32[]): void throws Fail {
+  x += 1;
+  y += 1.0;
+  list.push(u32(x));
+  if (x > 2) { throw new Fail(); }
+}
+function grow(ref p: Pair, ref w: [i64; 2]): void { p.a += 1; w[1] -= 1; }
+interface Kept { add: (ref x: u32, more: u8) => void; }
+function apply(
+  half: (ref x: f64, more: string) => f64,
+  turn: (ref x: boolean, a: u8, b: u8) => void,
+  both: (ref x: u8, ref y: f32, ref list: u32[], more: u8) => void throws Fail,
+  grow: (ref p: Pair, ref w: [i64; 2], more: u8) => void,
+): void uses io.out {
+  const kept: Kept = { add };
+  let n: u32 = 10;
+  kept.add(ref n, 1);
+  let x: f64 = 5.0;
+  const y = half(ref x, "");
+  let yes: boolean = false;
+  turn(ref yes, 1, 2);
+  let p: Pair = { a: 1, b: 0.5 };
+  let w: [i64; 2] = [1, 2];
+  const list: u32[] = [];
+  try {
+    for (let i: u32 = 0; i < 4; i++) { try both(ref p.a, ref p.b, ref list, 1); }
+  } catch (e) { switch (e.kind) { case "Fail": print("fail"); } }
+  grow(ref p, ref w, 1);
+  print(`${n} ${x} ${y} ${yes} ${p.a} ${p.b} ${w[1]} ${list.length}`);
+}
+export function main(): void uses io.out { apply(half, turn, both, grow); }
+--- 0
+fail
+11 2.5 2.5 true 4 2.5 1 2

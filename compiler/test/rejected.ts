@@ -73,6 +73,11 @@ for (const text of cases) {
       const reports = reportsOf(result.stdout);
       const report = reports.find((one) => `${one.code} ${one.at.slice(file.length + 1)}` === expected) ?? reports[0]!;
       actual = `${report.code} ${report.at.slice(file.length + 1)}`;
+      if (!isSeed && name === "LF") { // a mesma mensagem sem --json, que não escapa nada
+        const shown = spawnSync(compiler, ["check", file], { encoding: "utf8", timeout: 10_000 });
+        const wanted = reports.map((one) => `${one.at}: ${one.code} ${one.error}: ${one.message}\n`).join("");
+        if (shown.stdout + shown.stderr !== wanted) actual += `; em texto: ${shown.stdout}${shown.stderr}`;
+      }
       const other = report.related && `${report.related.at.slice(file.length + 1)} ${report.related.message}`;
       if (!isSeed && (report.message !== message || other !== related)) actual += `\n--- ${report.message}${other ? `\n--- ${other}` : ""}`;
       if (hasFix !== (report.fix !== undefined)) actual += hasFix ? " sem correção" : " com correção";

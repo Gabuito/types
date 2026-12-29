@@ -80,8 +80,9 @@ function setOption(socket: u64, level: u64, option: u64): void {
   ask(CALL_SET, socket, level, option, addressOf(on), 4);
 }
 
-// Waits until one of these can be read or written, or until a moment. False if the moment came.
-export function waitFor(socket: u64, what: u64, deadline: u64): boolean {
+// Waits until this can be read or written, which is 0, or until a moment, which is TIMED_OUT. The system can also
+// refuse to wait, and who asks again and again would never stop: that is the other failure.
+export function waitFor(socket: u64, what: u64, deadline: u64): u64 {
   const entry = zeros(8);
   while (true) {
     put32(ref entry, 0, socket);
@@ -90,13 +91,16 @@ export function waitFor(socket: u64, what: u64, deadline: u64): boolean {
     if (deadline !== NOTHING) {
       const now = steady();
       if (now >= deadline) {
-        return false;
+        return TIMED_OUT;
       }
       ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
     }
     const count: u64 = #call(CALL_POLL, addressOf(entry), 1, ms, 0, 0, 0);
     if (count === 1) {
-      return true;
+      return 0;
+    }
+    if (count !== 0 && count !== INTERRUPTED) {
+      return answerOf(count);
     }
   }
 }
@@ -473,8 +477,8 @@ function exchangeDatagram(question: u8[], server: u8[], deadline: u64, ref answe
   let result = ask(CALL_CONNECT, socket, addressOf(server), sizeOf(server), 0, 0); // only this server can answer
   result = failed(result) ? result : send(socket, addressOf(question), u64(question.length), false);
   while (!failed(result)) {
-    if (!waitFor(socket, TO_READ, deadline)) {
-      result = TIMED_OUT;
+    result = waitFor(socket, TO_READ, deadline);
+    if (failed(result)) {
       break;
     }
     result = receive(socket, addressOf(answer), u64(MESSAGE));
@@ -495,14 +499,15 @@ function exchangeStream(question: u8[], server: u8[], deadline: u64, ref answer:
     return socket;
   }
   const sized: u8[] = [u8(question.length >> 8), u8(question.length & 255), ...question];
-  let result: u64 = waitFor(socket, TO_WRITE, deadline) ? endConnection(socket) : TIMED_OUT;
+  let result: u64 = waitFor(socket, TO_WRITE, deadline);
+  result = failed(result) ? result : endConnection(socket);
   result = failed(result) ? result : send(socket, addressOf(sized), u64(sized.length), false);
   let came: usize = 0;
   let wanted: usize = 2;
   const first = zeros(2);
   while (!failed(result) && came < wanted) {
-    if (!waitFor(socket, TO_READ, deadline)) {
-      result = TIMED_OUT;
+    result = waitFor(socket, TO_READ, deadline);
+    if (failed(result)) {
       break;
     }
     result = came < 2 ? receive(socket, addressOf(first) + u64(came), u64(2 - came)) : receive(socket, addressOf(answer) + u64(came - 2), u64(wanted - came));

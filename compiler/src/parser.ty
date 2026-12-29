@@ -24,6 +24,7 @@ import {
   withoutNull,
 } from "./compound.ty";
 import {
+  CATCH_FORM,
   CONST_PARAMETER,
   E_AND,
   E_APPLY,
@@ -1609,7 +1610,10 @@ function parseTry(ref m: Compiler): Node throws Rejected | Limit {
   }
   try expect(ref m, P_LBRACE);
   statement.op = m.tokens[m.token].at;
-  try expect(ref m, KW_SWITCH);
+  if (peek(m) !== KW_SWITCH) {
+    try rejectExpected(ref m, CATCH_FORM, name);
+  }
+  advance(ref m);
   try expect(ref m, P_LPAREN);
   if (peek(m) !== K_NAME) {
     try rejectExpected(ref m, "%2n", name);

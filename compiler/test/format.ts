@@ -328,7 +328,7 @@ async function check({ name, text }: Source, index: number, builds: boolean): Pr
   };
   // f(ref (a)) é a chamada de uma função ref, e só falta quem a declare: para format, está certo.
   // E em uma função com E extends Error, um catch sem switch depende dos erros que o try pode lançar, que format não procura.
-  const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line) && !(/"found `\(`, expected the name of a variable"/.test(line) && afterRef(line)) && !(/expected `switch`"/.test(line) && undoes(line)));
+  const syntax = checked.stdout.split("\n").some((line) => /"code":"T01/.test(line) && !(/"found `\(`, expected the name of a variable"/.test(line) && afterRef(line)) && !(/expected `switch`: a `catch` chooses by/.test(line) && undoes(line)));
   const formatted = await run("format", "format");
   const now = readFileSync(file("format"), "latin1");
   if (![0, 1, 3].includes(checked.exit as number)) return fail(name, "check", `${checked.exit} ${checked.stderr}`);

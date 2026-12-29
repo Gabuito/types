@@ -742,6 +742,31 @@ export function isInItself(m: Compiler, token: u64): boolean {
   return false;
 }
 
+// The token of a variable with the name at this one, declared after it where it could be seen, or 0.
+export function declaredAfter(m: Compiler, token: u64): u64 {
+  const word: u64 = wordAt(m, token);
+  let inside: u64 = 0; // the blocks open since then, where nothing can be seen from here
+  for (let next: u64 = token + 1; word !== 0; next++) {
+    const kind: u64 = m.tokens[next].kind;
+    if (kind === K_END || kind === KW_FUNCTION) {
+      return 0;
+    }
+    if (kind === P_LBRACE) {
+      inside++;
+    } else if (kind === P_RBRACE && inside !== 0) {
+      inside--;
+    } else if (
+      (kind === KW_CONST || kind === KW_LET)
+      && inside === 0
+      && m.tokens[next - 1].kind !== P_LPAREN // of a for
+      && wordAt(m, next + 1) === word
+    ) {
+      return next + 1;
+    }
+  }
+  return 0;
+}
+
 // The end of the declaration whose name is before this token, if its value has an arrow, or 0.
 function endOfArrow(m: Compiler, from: u64): u64 {
   let token: u64 = from;

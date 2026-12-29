@@ -1,6 +1,6 @@
 # Compilador da Types
 
-Um compilador completo de [Types-3](../docs/types-3.md), com as partes do [Types-4](../docs/types-4.md) que ele lista como prontas, escrito na própria Types: a linguagem, os comandos e a biblioteca `std` da [0.5.2](../docs/versoes/0.5.2.md). Para usar a linguagem, sem construir nada, comece pelo [README](../README.md#install). Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
+Um compilador completo de [Types-3](../docs/types-3.md), com as partes do [Types-4](../docs/types-4.md) que ele lista como prontas, escrito na própria Types: a linguagem, os comandos e a biblioteca `std` da versão em [`version.json`](../version.json). Para usar a linguagem, sem construir nada, comece pelo [README](../README.md#install). Ele gera os arquivos ELF e PE direto, sem montador nem ligador, e compila a si mesmo.
 
 ```
 bash compiler/build.sh      # precisa do NASM e do histórico do Git; gera build/linux-x64/types e build/windows-x64/types.exe
@@ -211,8 +211,6 @@ Um programa válido que passa de um destes limites é recusado com o código 3, 
 | Níveis de aninhamento de blocos e expressões | 2.000 |
 | Operações ou membros em sequência na mesma expressão, como em `a + b + c` ou `a.b.c` | 6.000 |
 | Tamanho de uma função e resultados intermediários de uma expressão | proporcional às tabelas de `defs.ty`: 65 mil desvios e 8 mil valores |
-
-No Windows, o binário carrega em endereço fixo (sem ASLR) e não traz a tabela para desenrolar a pilha (`.pdata`). Os dois estão no [plano](../docs/plano.md#types-4-performance).
 
 No Windows, `runProgram`, que `run` usa, grava o programa em um arquivo temporário, na pasta indicada pela variável `TMP`. O sistema o carrega como qualquer programa, e o arquivo é apagado quando o programa termina. A primeira execução de um arquivo novo é lenta no Windows, e `run` paga esse tempo toda vez; `build` só paga na primeira.
 

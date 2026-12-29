@@ -52,7 +52,7 @@ function f(): void { let a: u8 = try §1; }
 --- found `1`, expected a call that can throw
 === T0102 catch sem switch
 function f(): void { try { } catch (e) { §return; } }
---- found `return`, expected `switch`
+--- found `return`, expected `switch`: a `catch` chooses by the kind of the error, as in `switch (e.kind) { case "Name": ... }`
 === T0102 default não existe
 function f(): void { try { } catch (e) { switch (e.kind) { §default: return; } } }
 --- found `default`, expected `case`
@@ -72,6 +72,24 @@ function f(): void { §g(); }
 === T0201 fora do bloco em que foi declarado
 function f(): u8 { { const x: u8 = 1; } return §x; }
 --- `x` is not declared
+=== T0201 declarada só depois
+function f(): i32 {
+  const x: i32 = §later + 1;
+  const later: i32 = 3;
+  return x + later;
+}
+--- `later` is not declared: it is only declared in line 3, so declare it before this
+=== T0201 declarada só depois, em um bloco de fora, com outra de nome parecido
+function f(): void {
+  let lates: u8 = 0;
+  while (true) { §later = lates; }
+  let later: u8 = 1;
+}
+--- `later` is not declared: it is only declared in line 4, so declare it before this
+=== T0201 declarada depois, mas em outro bloco
+function f(): u8 { const x: u8 = §inner; { const inner: u8 = 1; } for (let inner: u8 = 0; inner < 1; inner++) { } return x; }
+function g(): u8 { const inner: u8 = 1; return inner; }
+--- `inner` is not declared
 === T0201 uso na própria declaração
 function f(): void { const x: u8 = §x; }
 --- `x` is not declared

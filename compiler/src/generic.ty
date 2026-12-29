@@ -87,7 +87,6 @@ import {
   TY_F64,
   TY_I32,
   TY_STRING,
-  TY_U64,
   TY_VOID,
   V_ALL,
   V_ATTEMPT,
@@ -110,7 +109,6 @@ import {
   countList,
   library,
   made,
-  madeNumber,
   moved,
   noteCall,
 } from "./members.ty";
@@ -419,16 +417,16 @@ function checkPassed(
       const base: u64 = withoutNull(type);
       if (
         isParameter(m, withoutNull(asked))
-        && (isStored(base) || base === TY_STRING || isLiterals(m, base))
+        && (isStored(base) || base === TY_STRING || isLiterals(m, base) || isFunctional(m, base))
         && !inInstance(m) // there, the call that gave this type to T was checked
       ) {
         try reject(
           ref m,
           302,
           value.at,
-          "%1n cannot change a %2t that it receives as a type parameter: take the `ref` away from the parameter and from the call",
-          name,
+          "a %1t cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes",
           base,
+          0,
           0,
         );
       }
@@ -1137,7 +1135,7 @@ function callGeneric(
 }
 
 // The same for a method, whose object goes before the other arguments and was already checked.
-// These call f with the elements of an array, and receive the place of the method after f.
+// These call f with the elements of an array, and can end with a defect at the place of who called them.
 export function isVisit(name: u64): boolean {
   return name >= L_MAP && name <= L_SORT_BY && name !== L_FOR_EACH;
 }
@@ -1151,19 +1149,9 @@ export function methodGeneric(
   const said: u64 = n.value;
   const object = n.first!;
   const list = n.second;
-  const visits: boolean = isVisit(name);
-  const count: u64 = library(m, name)!.count - (visits ? 2 : 1);
+  const count: u64 = library(m, name)!.count - 1;
   if (countList(m, list) !== count) {
     try rejectCount(ref m, n, list, count, count);
-  }
-  if (visits) {
-    const place = try made(ref m, n, S_EXPRESSION, 0);
-    place.first = try madeNumber(ref m, n, n.at, TY_U64);
-    let last = list!;
-    while (last.next !== null) {
-      last = last.next!;
-    }
-    last.next = place;
   }
   const link = try made(ref m, n, S_EXPRESSION, 0);
   link.first = object;

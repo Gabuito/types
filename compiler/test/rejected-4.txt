@@ -395,20 +395,28 @@ function f(k: u32, ref §n: u32): void { switch (k) { case 1: switch (k) { case 
 === T0302 número emprestado a um parâmetro de tipo
 function same<T extends {}>(ref x: T): boolean { return true; }
 function f(): void { let n: u32 = 1; same(ref §n); }
---- `same` cannot change a `u32` that it receives as a type parameter: take the `ref` away from the parameter and from the call
+--- a `u32` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
 === T0302 boolean emprestado a um parâmetro de tipo, sem a marca
 function same<T extends {}>(ref x: T): boolean { return true; }
 function f(): void { let n: boolean = true; same(§n); }
---- `same` cannot change a `boolean` that it receives as a type parameter: take the `ref` away from the parameter and from the call
+--- a `boolean` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
 === T0302 string const emprestada a T | null
 function isEmpty<T extends {}>(ref x: T | null): boolean { return x === null; }
 function f(): void { const s: string | null = "a"; isEmpty(ref §s); }
---- `isEmpty` cannot change a `string` that it receives as a type parameter: take the `ref` away from the parameter and from the call
+--- a `string` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
 === T0302 união de textos emprestada a um parâmetro de tipo
 type Way = "up" | "down";
 function same<T extends {}>(ref x: T): boolean { return true; }
 function f(): void { let w: Way = "up"; same<Way>(ref §w); }
---- `same` cannot change a `Way` that it receives as a type parameter: take the `ref` away from the parameter and from the call
+--- a `Way` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
+=== T0302 função emprestada a um parâmetro de tipo
+function same<T extends {}>(ref x: T): boolean { return true; }
+function f(): void { let g: () => void = () => { }; same(ref §g); }
+--- a `() => void` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
+=== T0302 número que uma função dada mudava por um parâmetro de tipo
+function apply<T extends {}>(ref x: T, f: (ref x: T) => void): void { f(ref x); }
+function f(): void { let n: u32 = 7; apply(ref §n, (ref x) => { x++; }); }
+--- a `u32` cannot be lent to a type parameter: take the `ref` away from the parameter and from the call, and return the new value if it changes
 === T0319 struct emprestado a um parâmetro de tipo
 struct P { x: u32; y: u32; }
 function same<T extends {}>(ref x: T): boolean { return true; }

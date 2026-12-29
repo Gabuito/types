@@ -108,7 +108,13 @@ function checkMoved(name: string, bytes: Buffer, pe: Pe) {
       if (value >= low && value < high) found.push(section.address + i);
     }
   }
-  const missing = found.filter((at) => !listed.includes(at) && (pe.sectionAt(at).name === ".rdata" ? at % 8 === 0 : pe.sectionAt(at).name === ".text"));
+  // Os lugares no código-fonte de runtime/calls.inc são números quaisquer: linha 640, coluna 10, é 0x14000000a.
+  const text = pe.sections.find((one) => one.name === ".text")!.address;
+  const list = text + bytes.readUInt32LE(pe.at(pe.sections.find((one) => one.name === ".idata")!.address + 0xc40));
+  const [count, lines] = [bytes.readUInt32LE(pe.at(list)), bytes.readUInt32LE(pe.at(list + 4))];
+  const places = new Set(Array.from({ length: count }, (_, i) => list + 16 + i * 24));
+  if (lines !== 0) for (let at = text + lines + 8; at + 8 <= list; at += 16) places.add(at);
+  const missing = found.filter((at) => !listed.includes(at) && !places.has(at) && (pe.sectionAt(at).name === ".rdata" ? at % 8 === 0 : pe.sectionAt(at).name === ".text"));
   expect(`${name}: endereços que mudam`, [missing, listed.filter((at) => !found.includes(at))], [[], []]);
 }
 

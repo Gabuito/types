@@ -1,9 +1,9 @@
 // What the methods of arrays that receive functions do, and those that only need to work for any
 // element. The compiler makes one copy of each for the types with which it is used.
 // A visit does not go past the length that the array had at the start: if f made it longer, the program
-// stops there, and so it does at the end of sort. The compiler gives at, the place of the name of the method. See docs/types-4.md, section 19.
+// stops there with D0010, and so it does at the end of sort. See docs/types-4.md, section 19.
 
-function #map<T extends Nullable, U extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => U throws E uses F, at: u64): U[]
+function #map<T extends Nullable, U extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => U throws E uses F): U[]
   throws E uses F {
   const made: U[] = [];
   const size = list.length;
@@ -14,12 +14,12 @@ function #map<T extends Nullable, U extends Nullable, E extends Error, F extends
     made.push(try f(list[i], i));
   }
   if (list.length > size) {
-    #report(at, "`map` visits only the elements that were there when it started: add the others after it, or use `for...of`");
+    #report(10, "`map` visits only the elements that were there when it started: add the others after it, or use `for...of`");
   }
   return made;
 }
 
-function #filter<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F, at: u64): T[]
+function #filter<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F): T[]
   throws E uses F {
   const kept: T[] = [];
   const size = list.length;
@@ -33,12 +33,12 @@ function #filter<T extends Nullable, E extends Error, F extends Effect>(list: re
     }
   }
   if (list.length > size) {
-    #report(at, "`filter` visits only the elements that were there when it started: add the others after it, or use `for...of`");
+    #report(10, "`filter` visits only the elements that were there when it started: add the others after it, or use `for...of`");
   }
   return kept;
 }
 
-function #findOne<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F, at: u64): T | null
+function #findOne<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F): T | null
   throws E uses F {
   const size = list.length;
   for (let i: usize = 0; i < size; i++) {
@@ -51,12 +51,12 @@ function #findOne<T extends Nullable, E extends Error, F extends Effect>(list: r
     }
   }
   if (list.length > size) {
-    #report(at, "`find` visits only the elements that were there when it started: add the others after it, or use `for...of`");
+    #report(10, "`find` visits only the elements that were there when it started: add the others after it, or use `for...of`");
   }
   return null;
 }
 
-function #findIndex<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F, at: u64): usize | null
+function #findIndex<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F): usize | null
   throws E uses F {
   const size = list.length;
   for (let i: usize = 0; i < size; i++) {
@@ -68,12 +68,12 @@ function #findIndex<T extends Nullable, E extends Error, F extends Effect>(list:
     }
   }
   if (list.length > size) {
-    #report(at, "`findIndex` visits only the elements that were there when it started: add the others after it, or use `for...of`");
+    #report(10, "`findIndex` visits only the elements that were there when it started: add the others after it, or use `for...of`");
   }
   return null;
 }
 
-function #some<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F, at: u64): boolean
+function #some<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F): boolean
   throws E uses F {
   const size = list.length;
   for (let i: usize = 0; i < size; i++) {
@@ -85,12 +85,12 @@ function #some<T extends Nullable, E extends Error, F extends Effect>(list: read
     }
   }
   if (list.length > size) {
-    #report(at, "`some` visits only the elements that were there when it started: add the others after it, or use `for...of`");
+    #report(10, "`some` visits only the elements that were there when it started: add the others after it, or use `for...of`");
   }
   return false;
 }
 
-function #every<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F, at: u64): boolean
+function #every<T extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => boolean throws E uses F): boolean
   throws E uses F {
   const size = list.length;
   for (let i: usize = 0; i < size; i++) {
@@ -102,7 +102,7 @@ function #every<T extends Nullable, E extends Error, F extends Effect>(list: rea
     }
   }
   if (list.length > size) {
-    #report(at, "`every` visits only the elements that were there when it started: add the others after it, or use `for...of`");
+    #report(10, "`every` visits only the elements that were there when it started: add the others after it, or use `for...of`");
   }
   return true;
 }
@@ -115,7 +115,7 @@ function #forEach<T extends Nullable, E extends Error, F extends Effect>(list: r
   }
 }
 
-function #reduce<T extends Nullable, A extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (total: A, x: T, i: usize) => A throws E uses F, start: A, at: u64): A
+function #reduce<T extends Nullable, A extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (total: A, x: T, i: usize) => A throws E uses F, start: A): A
   throws E uses F {
   let total = start;
   const size = list.length;
@@ -126,14 +126,14 @@ function #reduce<T extends Nullable, A extends Nullable, E extends Error, F exte
     total = try f(total, list[i], i);
   }
   if (list.length > size) {
-    #report(at, "`reduce` visits only the elements that were there when it started: add the others after it, or use `for...of`");
+    #report(10, "`reduce` visits only the elements that were there when it started: add the others after it, or use `for...of`");
   }
   return total;
 }
 
 // Merges runs of a copy, twice as long each time. If f contradicts itself, every element is
 // still in one of the runs.
-function #sortBy<T extends Nullable, N extends Numeric, E extends Error, F extends Effect>(ref list: T[], f: (a: T, b: T) => N throws E uses F, at: u64): T[]
+function #sortBy<T extends Nullable, N extends Numeric, E extends Error, F extends Effect>(ref list: T[], f: (a: T, b: T) => N throws E uses F): T[]
   throws E uses F {
   let from = [...list];
   const length = from.length;
@@ -172,7 +172,7 @@ function #sortBy<T extends Nullable, N extends Numeric, E extends Error, F exten
     to = other;
   }
   if (list.length > length) {
-    #report(at, "`sort` would lose the elements added while it sorted: add them after it");
+    #report(10, "`sort` would lose the elements added while it sorted: add them after it");
   }
   for (let i: usize = 0; i < length; i++) { // f may have removed some
     if (i < list.length) {

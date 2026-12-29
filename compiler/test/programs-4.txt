@@ -1947,3 +1947,13 @@ export function main(): void uses io.out {
 --- D0010
 1 2 3
 4
+=== o que era emprestado a um parâmetro de tipo, como a mensagem ensina
+function isEmpty<T extends {}>(x: T | null): boolean { return x === null; }
+function apply<T extends {}>(x: T, f: (x: T) => T): T { return f(x); }
+export function main(): void uses io.out {
+  let n: u32 = 7;
+  n = apply(n, (x) => x + 1);
+  print(`${n} ${isEmpty(n)}`);
+}
+--- 0
+8 false

@@ -30,14 +30,24 @@ s_more:       db "  ... ", 0
 s_calls:      db " more calls", 10, 0
         TEXT
 
+; last_call: the first place that who_called would write: line eax, column ecx, in the file r8. Zeros if
+; there is none. The first bit of r14 says that this is what is wanted, and the last one, that the place
+; is not to be counted, but told.
+last_call:
+        push    rbp
+        mov     r14d, 1
+        bts     r14, 63
+        jmp     who_called.walk
+
 ; who_called: writes them all. The first time through the stack only counts. Only the first return
 ; address can be of something else, that the function did without a call written in it, so only that
 ; one is looked for before it counts: the stack can have millions. Changes any register but rbp.
 who_called:
         push    rbp
+        xor     r14d, r14d              ; how many there are, or 0 while that is not known
+.walk:
         cmp     qword [C(C_FRAMES)], 0
         je      .r
-        xor     r14d, r14d              ; how many there are, or 0 while that is not known
 .again: xor     ebx, ebx                ; how many came until now
         xor     ebp, ebp                ; 1 after the first
         mov     r13, [D(D_CALLER)]
@@ -65,6 +75,8 @@ who_called:
         test    r14d, r14d
         jz      .up
         call    .tell
+        test    r14, r14
+        js      .told
 .up:    mov     ebp, 1
         mov     eax, [r15+4]
         and     eax, -4
@@ -82,17 +94,24 @@ who_called:
         test    r14d, r14d
         jz      .past
         call    .tell
+        test    r14, r14
+        js      .last
 .past:  mov     eax, [r12+4]
         test    eax, eax
         jnz     .each
-        pop     r15
+.last:  pop     r15
+        test    r14, r14
+        js      .told
         jmp     .up
 .end:   test    r14d, r14d
         jnz     .r
         mov     r14d, ebx
         test    ebx, ebx
         jnz     .again
-.r:     pop     rbp
+.r:     xor     eax, eax
+        xor     ecx, ecx
+        xor     r8d, r8d
+.told:  pop     rbp
         ret
 
 ; The call in the function r15 that returns to r12, or the line r12 if r15 = 0, unless it is one of
@@ -128,6 +147,8 @@ who_called:
         and     eax, 0x7fffff
         mov     edx, [r12]
 .write: shr     r8, 46                  ; file r8, line eax, column ecx and the name at edx
+        test    r14, r14
+        js      .place
         push    r8
         push    rcx
         push    rax
@@ -147,6 +168,7 @@ who_called:
         call    err_place
         lea     rsi, [s_nl]
         jmp     err_z
+.place: ret
 
 ; call_at: line eax and column ecx of the call in the function rdi that returns to r12, or the zero
 ; flag set if none does. Column 0: eax is the number of the first of its lines.

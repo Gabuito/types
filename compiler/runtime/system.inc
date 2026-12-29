@@ -159,24 +159,26 @@ text_plain:
 
 ; #report(kind, text): void, the same, with a text after it. Kind 0 is an error that left a test, and
 ; 255 is nothing wrong: a test starts, so what it prints goes out at once, for who will end it if it
-; takes too long. More than that is a place, that of the method that visits an array that grew.
+; takes too long. DEFECT_GREW is at the last call written in the program that has not returned: f may
+; have called std after the method started.
 report:
         cmp     qword [rsp+8], 255
-        jb      .said
-        ja      .grew
+        jne     .said
         mov     byte [D(D_EAGER)], 1
         ret
 .said:  mov     [D(D_DETAIL)], rax
         mov     rax, [rsp+8]
-        jmp     misuse
-.grew:  mov     [D(D_DETAIL)], rax
-        mov     eax, DEFECT_GREW
-        mov     rdx, [rsp+8]
-        jmp     misuse.at
+        cmp     eax, DEFECT_GREW
+        jne     misuse
+        call    last_call
+        mov     edx, eax
+        shl     r8d, 8
+        lea     eax, [r8+DEFECT_GREW]
+        jmp     defect
 ; #misuse(kind): void, the defect of this kind, at the last call of std in the program
 misuse:
         mov     rdx, [D(D_SITE)]
-.at:    mov     rcx, rdx
+        mov     rcx, rdx
         mov     rdi, rdx
         shr     rdi, 46
         shl     edi, 8

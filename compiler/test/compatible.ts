@@ -12,7 +12,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { convert, toOld } from "./convert.ts";
 import { rebuild, versions } from "./released.ts";
-import { compiler as built, root, withoutCalls, workFolder } from "./system.ts";
+import { compiler as built, grew, root, withoutCalls, workFolder } from "./system.ts";
 
 // As quebras declaradas em docs/types-2.md e, sem correção que as resolva sozinha, em docs/types-3.md. Outra recusa
 // reprova.
@@ -37,8 +37,10 @@ const breaking = [
 // As da 0.6.0, da seção 19 da mesma norma, contra qualquer versão.
 const latest = [
   { name: "ref que só responde, com break no default dentro de um laço ou de outro switch", report: / T0302 \w+: every path assigns `(\w+)` before reading it, so it is only an answer: / },
-  { name: "ref de um valor a um parâmetro de tipo", report: / T0302 \w+: `\w+` cannot change a `[^`]+` that it receives as a type parameter: / },
+  { name: "ref de um valor a um parâmetro de tipo", report: / T0302 \w+: a `[^`]+` cannot be lent to a type parameter: take the `ref` away / },
 ];
+// `array_grew`, com um dos dois motivos da norma.
+const grewAt = new RegExp(`^defect D0010 array_grew at \\S+:\\d+:\\d+: (${["map", "filter", "find", "findIndex", "some", "every", "reduce", "sort"].map((name) => grew(name).replace(/[.]/g, "\\$&")).join("|")})\\n$`);
 
 const { values: options } = parseArgs({
   options: {
@@ -163,7 +165,7 @@ function compare(name: string, text: string, runs: boolean): boolean {
       // Dentro de um wrap, + - e * deixaram de ser conferidos.
       if (!isExact && /\bwrap\s*</.test(text) && then!.stderr.startsWith("defect D0002 ")) excused.set("conta em wrap", (excused.get("conta em wrap") ?? 0) + 1);
       // Da 0.6.0: a função dada ao método deixou o vetor maior.
-      else if (now!.status === 101 && now!.stderr.startsWith("defect D0010 array_grew at ") && then!.stdout.startsWith(now!.stdout)) excused.set("vetor que cresce durante um método", (excused.get("vetor que cresce durante um método") ?? 0) + 1);
+      else if (now!.status === 101 && grewAt.test(now!.stderr) && then!.stdout.startsWith(now!.stdout)) excused.set("vetor que cresce durante um método", (excused.get("vetor que cresce durante um método") ?? 0) + 1);
       else fail(name, `antes ${JSON.stringify(then).slice(0, 300)}, agora ${JSON.stringify(now).slice(0, 300)}`);
     }
   }

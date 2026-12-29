@@ -1,0 +1,303 @@
+// exp, log, pow, sin and cos, correctly rounded: the number nearest to the exact result, ties to
+// even. Each one has three steps. The first is in f64, and answers when the two ends of the bound of
+// its error round to the same number. The second has 128 bits, and the last one 512, which double
+// until they decide. ../math/*.md has the proof of each bound, and ../math/tables.ts writes the numbers.
+// Nothing here depends on the processor: only + - * of f64, and integers.
+//
+// The bits of a result are always those of an f64. In f32, they are those of the f32 that it is.
+
+const #UNSURE: u64 = 0xffffffffffffffff; // of a step: it does not know
+const #TOP: u64 = 0x8000000000000000;
+const #INFINITE: u64 = 0x7ff0000000000000;
+const #NOT_A_NUMBER: u64 = 0xfff8000000000000;
+const #ONE: u64 = 0x3ff0000000000000;
+const #UPPER: u64 = 0xfffffffff8000000; // the first 26 bits of an f64: the square of a number of 26 bits is exact
+const #ROUND: f64 = 6755399441055744.0; // 3 * 2^51: after adding it, the low bits are the nearest integer
+const #SUBNORMAL: f64 = 4503599627370496.0; // 2^52
+
+// ---------------------------------------------------------------- numbers of 128 bits
+struct #Wide {
+  high: u64;
+  low: u64;
+}
+
+// A number from 0 up: the integer part and 128 bits after the point.
+struct #Fixed {
+  whole: u64;
+  high: u64;
+  low: u64;
+}
+
+// The two high words of a * b, from 0 to 3 units less.
+function #times(ah: u64, al: u64, b: #Wide): #Wide {
+  const p = wrap<u64>(ah * b.high);
+  const s = wrap<u64>(p + #multiplyHigh(ah, b.low));
+  const t = wrap<u64>(s + #multiplyHigh(al, b.high));
+  const carry: u64 = (s < p ? 1 : 0) + (t < s ? 1 : 0);
+  return { high: #multiplyHigh(ah, b.high) + carry, low: t };
+}
+
+function #plus(a: #Wide, high: u64, low: u64): #Wide {
+  const l = wrap<u64>(a.low + low);
+  return { high: wrap<u64>(a.high + high + (l < low ? 1 : 0)), low: l };
+}
+
+function #minus(a: #Wide, b: #Wide): #Wide {
+  return { high: wrap<u64>(a.high - b.high - (a.low < b.low ? 1 : 0)), low: wrap<u64>(a.low - b.low) };
+}
+
+function #addTo(ref y: #Fixed, high: u64, low: u64): void {
+  const l = wrap<u64>(y.low + low);
+  const h = wrap<u64>(y.high + high);
+  const sum = wrap<u64>(h + (l < low ? 1 : 0));
+  if (h < high || sum < h) {
+    y.whole = wrap<u64>(y.whole + 1);
+  }
+  y.high = sum;
+  y.low = l;
+}
+
+function #takeFrom(ref y: #Fixed, high: u64, low: u64): void {
+  const h = wrap<u64>(y.high - high);
+  const rest = wrap<u64>(h - (y.low < low ? 1 : 0));
+  if (y.high < high || rest > h) {
+    y.whole = wrap<u64>(y.whole - 1);
+  }
+  y.high = rest;
+  y.low = wrap<u64>(y.low - low);
+}
+
+// |x|, less than 2^52, without what is below 2^-128.
+function #fixedOf(x: f64): #Fixed {
+  const bits = bitsOf(x);
+  const e = bits >> 52 & 0x7ff;
+  const m = bits & #FRACTION | #FRACTION + 1;
+  if (e <= 947) {
+    return { whole: 0, high: 0, low: e < 895 ? 0 : m >> 947 - e };
+  }
+  const shift = e - 947; // m * 2^(e-1075) is m * 2^shift units of 2^-128
+  if (shift < 64) {
+    return { whole: 0, high: m >> 64 - shift, low: m << shift };
+  }
+  if (shift === 64) {
+    return { whole: 0, high: m, low: 0 };
+  }
+  return { whole: m >> 128 - shift, high: m << shift - 64, low: 0 };
+}
+
+// The bits of what is nearest to high:low * 2^(k-127), which has its first bit in the top of high.
+// With more, there is something else after it, less than one unit. In f32, single is true.
+function #nearestBits(high: u64, low: u64, more: boolean, k: i64, single: boolean): u64 {
+  if (k >= 1024) {
+    return #INFINITE;
+  }
+  const least: i64 = single ? -126 : -1022;
+  const drop: u64 = (single ? 40 : 11) + (k < least ? u64(least - k) : 0);
+  if (drop > 64) {
+    return 0;
+  }
+  let kept: u64 = drop === 64 ? 0 : high >> drop;
+  const rest: u64 = drop === 64 ? high : high & (1 << drop) - 1;
+  const half: u64 = 1 << drop - 1;
+  if (rest > half || (rest === half && (low !== 0 || more || (kept & 1) === 1))) {
+    kept++;
+  }
+  if (single) { // exact, and what is beyond the largest f32 becomes infinite when it is converted
+    return bitsOf(f64(kept) * #fromBits(u64(k + i64(drop) + 960) << 52));
+  }
+  return k < least ? kept : (u64(k + 1022) << 52) + kept;
+}
+
+// The same for a number that is from high:low to error more, or UNSURE.
+function #rounded(high: u64, low: u64, error: u64, k: i64): u64 {
+  const last = wrap<u64>(low + error);
+  const top = wrap<u64>(high + (last < low ? 1 : 0));
+  const first = #nearestBits(high, low, true, k, false);
+  if (top === 0) { // it can be 2 or more, whose first bit is another one
+    return first === #nearestBits(#TOP, 0, true, k + 1, false) ? first : #UNSURE;
+  }
+  return first === #nearestBits(top, last, true, k, false) ? first : #UNSURE;
+}
+
+// ---------------------------------------------------------------- numbers of any size
+// A number has size words of fraction and one more, from the least to the most significant, and is
+// where it starts in w. What is beyond ROOM is in more, which is empty up to 4,096 bits.
+const #ROOM: usize = 594;
+const #FIRST_SIZE: usize = 8; // of the last step
+const #LAST_SIZE: usize = 0x8000000; // after it a division would lose bits, but the memory ends before
+
+function #wordAt(ref w: [u64; #ROOM], more: readonly u64[], at: usize): u64 {
+  return at < #ROOM ? w[at] : more[at - #ROOM];
+}
+
+function #setWord(ref w: [u64; #ROOM], ref more: u64[], at: usize, value: u64): void {
+  if (at < #ROOM) {
+    w[at] = value;
+  } else {
+    more[at - #ROOM] = value;
+  }
+}
+
+function #moreRoom(needed: usize): u64[] {
+  return needed > #ROOM ? new Array<u64>(needed - #ROOM).fill(0) : [];
+}
+
+function #nextSize(size: usize): usize {
+  if (size >= #LAST_SIZE) {
+    #exhausted();
+  }
+  return size * 2;
+}
+
+// to = a * b, rounded down, with the whole product in free. None of them is negative.
+function #bigProduct(
+  ref w: [u64; #ROOM],
+  ref more: u64[],
+  to: usize,
+  a: usize,
+  b: usize,
+  free: usize,
+  size: usize,
+): void {
+  for (let i: usize = 0; i < size * 2 + 2; i++) {
+    #setWord(ref w, ref more, free + i, 0);
+  }
+  for (let i: usize = 0; i <= size; i++) {
+    const x = #wordAt(ref w, more, a + i);
+    let carry: u64 = 0;
+    for (let j: usize = 0; j <= size; j++) {
+      const y = #wordAt(ref w, more, b + j);
+      const p = wrap<u64>(x * y);
+      const s = wrap<u64>(p + carry);
+      const t = wrap<u64>(s + #wordAt(ref w, more, free + i + j));
+      #setWord(ref w, ref more, free + i + j, t);
+      carry = #multiplyHigh(x, y) + (s < p ? 1 : 0) + (t < s ? 1 : 0);
+    }
+    #setWord(ref w, ref more, free + i + size + 1, carry);
+  }
+  for (let i: usize = 0; i <= size; i++) {
+    const word = #wordAt(ref w, more, free + size + i);
+    #setWord(ref w, ref more, to + i, word);
+  }
+}
+
+// to = from / by, rounded down. By is less than 2^32. Is the result other than 0?
+function #bigDivide(
+  ref w: [u64; #ROOM],
+  ref more: u64[],
+  to: usize,
+  from: usize,
+  by: u64,
+  size: usize,
+): boolean {
+  let rest: u64 = 0;
+  let isAny = false;
+  let i = size + 1;
+  while (i > 0) {
+    i--;
+    const word = #wordAt(ref w, more, from + i);
+    const a = rest << 32 | word >> 32;
+    const b = (a % by) << 32 | word & 0xffffffff;
+    const now = a / by << 32 | b / by;
+    rest = b % by;
+    isAny = isAny || now !== 0;
+    #setWord(ref w, ref more, to + i, now);
+  }
+  return isAny;
+}
+
+// to = to + b, or to - b. A negative number is in two's complement.
+function #bigAdd(
+  ref w: [u64; #ROOM],
+  ref more: u64[],
+  to: usize,
+  b: usize,
+  less: boolean,
+  size: usize,
+): void {
+  let carry: u64 = less ? 1 : 0;
+  for (let i: usize = 0; i <= size; i++) {
+    const p = #wordAt(ref w, more, to + i);
+    const q = #wordAt(ref w, more, b + i);
+    const s = wrap<u64>(p + (less ? #UNSURE ^ q : q));
+    const t = wrap<u64>(s + carry);
+    carry = s < p || t < s ? 1 : 0;
+    #setWord(ref w, ref more, to + i, t);
+  }
+}
+
+function #isBigNegative(ref w: [u64; #ROOM], more: readonly u64[], a: usize, size: usize): boolean {
+  return #wordAt(ref w, more, a + size) >= #TOP;
+}
+
+// to = |a|
+function #bigModule(ref w: [u64; #ROOM], ref more: u64[], to: usize, a: usize, size: usize): void {
+  const less = #isBigNegative(ref w, more, a, size);
+  for (let i: usize = 0; i <= size; i++) {
+    const word: u64 = less ? 0 : #wordAt(ref w, more, a + i);
+    #setWord(ref w, ref more, to + i, word);
+  }
+  if (less) {
+    #bigAdd(ref w, ref more, to, a, true, size);
+  }
+}
+
+function #bigTwice(ref w: [u64; #ROOM], ref more: u64[], a: usize, size: usize): void {
+  let carry: u64 = 0;
+  for (let i: usize = 0; i <= size; i++) {
+    const word = #wordAt(ref w, more, a + i);
+    #setWord(ref w, ref more, a + i, word << 1 | carry);
+    carry = word >> 63;
+  }
+}
+
+// a = a / 2^count, rounded down, with count from 1 to 63
+function #bigHalve(ref w: [u64; #ROOM], ref more: u64[], a: usize, count: u64, size: usize): void {
+  let carry: u64 = 0;
+  let i = size + 1;
+  while (i > 0) {
+    i--;
+    const word = #wordAt(ref w, more, a + i);
+    #setWord(ref w, ref more, a + i, word >> count | carry);
+    carry = word << 64 - count;
+  }
+}
+
+function #setBig(
+  ref w: [u64; #ROOM],
+  ref more: u64[],
+  to: usize,
+  value: #Fixed,
+  size: usize,
+): void {
+  for (let i: usize = 0; i + 2 < size; i++) {
+    #setWord(ref w, ref more, to + i, 0);
+  }
+  #setWord(ref w, ref more, to + size - 2, value.low);
+  #setWord(ref w, ref more, to + size - 1, value.high);
+  #setWord(ref w, ref more, to + size, value.whole);
+}
+
+// The nearest to a * 2^(k+1), where a has its first bit in the top of the fraction and an error that
+// stays in its first lost words. If the ones between them and the two of the top are not all 0, nor
+// all full, the error does not reach the top, and there is something other than 0 below it.
+function #bigNearest(
+  ref w: [u64; #ROOM],
+  more: readonly u64[],
+  a: usize,
+  lost: usize,
+  k: i64,
+  single: boolean,
+  size: usize,
+): u64 {
+  const first = #wordAt(ref w, more, a + lost);
+  let isClear = first !== 0 && first !== #UNSURE;
+  for (let i = lost + 1; i + 2 < size && !isClear; i++) {
+    isClear = #wordAt(ref w, more, a + i) !== first;
+  }
+  if (!isClear) {
+    return #UNSURE;
+  }
+  const high = #wordAt(ref w, more, a + size - 1);
+  return #nearestBits(high, #wordAt(ref w, more, a + size - 2), true, k, single);
+}

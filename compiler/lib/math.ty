@@ -722,3 +722,219 @@ function #bigTop(
   }
   return #bigNearest(ref w, more, a, lost, k, single, size);
 }
+
+// ---------------------------------------------------------------- pow
+const #LINE_ERROR: f64 = 9.26442286059391e-23; // 1.75 * 2^-74: of the logarithm in the first step
+const #LINE_ERROR_NEAR: f64 = 2.498001805406602e-16; // 2.25 * 2^-53, times |r|^3, near to 1
+
+function #pow(x: f64, y: f64): f64 {
+  return #fromBits(#powBits(x, y, false));
+}
+
+function #powSingle(x: f32, y: f32): f32 {
+  const wide = f64(x);
+  const wideY = f64(y);
+  const found = #pow(wide, wideY);
+  return f32(#isBetween(found) ? #fromBits(#powBits(wide, wideY, true)) : found);
+}
+
+function #powBits(x: f64, y: f64, single: boolean): u64 {
+  const xBits = bitsOf(x);
+  const yBits = bitsOf(y);
+  const xSize = xBits & #TOP - 1;
+  const ySize = yBits & #TOP - 1;
+  const up = yBits < #TOP;
+  if (ySize === 0) {
+    return #ONE;
+  }
+  if (xSize > #INFINITE || ySize > #INFINITE || (ySize === #INFINITE && xSize === #ONE)) {
+    return #NOT_A_NUMBER;
+  }
+  if (ySize === #INFINITE) {
+    return xSize > #ONE === up ? #INFINITE : 0;
+  }
+  const ye = ySize >> 52;
+  const ym = ySize & #FRACTION | #FRACTION + 1;
+  const after: u64 = ye >= 1075 ? 0 : ye < 1023 ? 53 : 1075 - ye; // bits of ym after the point
+  const isWhole = ye >= 1023 && (ym & (1 << after) - 1) === 0;
+  const isOdd = isWhole && ye <= 1075 && (ym >> after & 1) === 1;
+  const sign: u64 = xBits >= #TOP && isOdd ? #TOP : 0;
+  if (xSize === 0 || xSize === #INFINITE) {
+    return (xSize === 0 ? up : !up) ? sign : #INFINITE | sign;
+  }
+  if (xBits >= #TOP && !isWhole) {
+    return #NOT_A_NUMBER;
+  }
+  if (xSize === #ONE) {
+    return #ONE | sign;
+  }
+  const x1 = #partsOf(#fromBits(xSize));
+  const line = #lineOf(x1); // the logarithm of |x|
+  const near = line.near;
+  const head = y * near;
+  if (head >= 710.0) {
+    return #INFINITE | sign;
+  }
+  if (head <= -746.0) {
+    return sign;
+  }
+  if (head < 8.673617379884035e-19 && head > -8.673617379884035e-19) { // 2^-60
+    return #ONE | sign;
+  }
+  if (!single && head >= -708.0 && head <= 709.0) {
+    const yHigh: f64 = #fromBits(yBits & #UPPER);
+    const yLow = y - yHigh;
+    const nearHigh: f64 = #fromBits(bitsOf(near) & #UPPER);
+    const nearLow = near - nearHigh;
+    const exact = yHigh * nearHigh - head + yHigh * nearLow + yLow * nearHigh + yLow * nearLow; // y * near - head
+    const r = Math.abs(x1.r);
+    const isNear = x1.k * #LN2_A + #CLOSE_LOG[x1.i] === 0.0;
+    const error = Math.abs(y) * (isNear ? r * r * r * #LINE_ERROR_NEAR : #LINE_ERROR);
+    const found = #expFirst(head, exact + y * line.low, #EXP_ERROR + 2.0 * error);
+    if (found !== #UNSURE) {
+      return found | sign;
+    }
+  }
+  const e = i64(ye) - 1075;
+  let found = #powExact(x1.m, x1.p, ym, e, up, single);
+  if (found === #UNSURE && !single) {
+    found = #powSecond(x1.m, x1.p, ym, e, up, line);
+  }
+  return (found === #UNSURE ? #powLast(x1.m, x1.p, ym, e, up, line, single) : found) | sign;
+}
+
+// The result, if it is exact in 128 bits. More precision would never decide one that is halfway
+// between two numbers. Here |x| = xm * 2^(p-52), and |y| = ym * 2^ye.
+function #powExact(xm: u64, p: i64, ym: u64, ye: i64, up: boolean, single: boolean): u64 {
+  let m = xm;
+  let e = p - 52;
+  while ((m & 1) === 0) {
+    m = m >> 1;
+    e++;
+  }
+  let n = ym;
+  let f = ye;
+  while ((n & 1) === 0) {
+    n = n >> 1;
+    f++;
+  }
+  while (f < 0) { // y is n / 2^-f, so the result is only rational if the roots are
+    const root = u64(Math.sqrt(f64(m)));
+    if (e % 2 !== 0 || root * root !== m) {
+      return #UNSURE;
+    }
+    m = root;
+    e = e / 2;
+    f++;
+  }
+  if (m === 1) {
+    const k = e * i64(n << u64(f));
+    return #nearestBits(#TOP, 0, false, up ? k : -k, single);
+  }
+  if (!up || f > 6 || n << u64(f) > 80) { // 3^81 has more than 128 bits
+    return #UNSURE;
+  }
+  let high: u64 = 0;
+  let low: u64 = 1;
+  const count = n << u64(f);
+  for (let i: u64 = 0; i < count; i++) {
+    const carry = #multiplyHigh(low, m);
+    const next = wrap<u64>(high * m);
+    const sum = wrap<u64>(next + carry);
+    if (#multiplyHigh(high, m) !== 0 || sum < next) {
+      return #UNSURE;
+    }
+    high = sum;
+    low = wrap<u64>(low * m);
+  }
+  let k = 127 + e * i64(count);
+  while (high < #TOP) {
+    high = high << 1 | low >> 63;
+    low = low << 1;
+    k--;
+  }
+  return #nearestBits(high, low, false, k, single);
+}
+
+function #powSecond(xm: u64, p: i64, ym: u64, ye: i64, up: boolean, line: #Line): u64 {
+  if (ye > 6 || ye <= -128) {
+    return #UNSURE;
+  }
+  // v = the logarithm times ym, in four words, times 2^ye. The exact one is up to slack units more.
+  const y = #log128(xm, p, line);
+  const a0 = wrap<u64>(y.low * ym);
+  const b1 = wrap<u64>(y.high * ym);
+  const a1 = wrap<u64>(b1 + #multiplyHigh(y.low, ym));
+  const b2 = wrap<u64>(y.whole * ym);
+  const a2 = wrap<u64>(b2 + #multiplyHigh(y.high, ym) + (a1 < b1 ? 1 : 0));
+  const a3 = #multiplyHigh(y.whole, ym) + (a2 < b2 ? 1 : 0);
+  let v: #Fixed = { whole: a2, high: a1, low: a0 };
+  let slack = 20 * ym;
+  if (ye > 0) {
+    const c = u64(ye);
+    v = { whole: a2 << c | a1 >> 64 - c, high: a1 << c | a0 >> 64 - c, low: a0 << c };
+    slack = slack << c;
+  } else if (ye < 0) {
+    const c = u64(-ye);
+    if (c > 64) {
+      v = { whole: a3 >> c - 64, high: a2 >> c - 64 | a3 << 128 - c, low: a1 >> c - 64 | a2 << 128 - c };
+    } else if (c === 64) {
+      v = { whole: a3, high: a2, low: a1 };
+    } else {
+      v = { whole: a2 >> c | a3 << 64 - c, high: a1 >> c | a2 << 64 - c, low: a0 >> c | a1 << 64 - c };
+    }
+    slack = (c > 63 ? 0 : slack >> c) + 2;
+  }
+  if (slack >= 0x1000000000000000) {
+    return #UNSURE;
+  }
+  const down = line.near < 0.0 === up;
+  const power = #power128(v, down);
+  let k = power.k;
+  let error = slack + 16;
+  let value = #minus(power.value, { high: 0, low: down ? slack + 1 : 1 });
+  if (value.high < #TOP) {
+    value = #plus(value, value.high, value.low);
+    error = error * 2;
+    k--;
+  }
+  return #rounded(value.high, value.low, error, k);
+}
+
+function #powLast(
+  xm: u64,
+  p: i64,
+  ym: u64,
+  ye: i64,
+  up: boolean,
+  line: #Line,
+  single: boolean,
+): u64 {
+  for (let size = #FIRST_SIZE; ; size = #nextSize(size)) {
+    const l = size + 1;
+    const y = l;
+    const v = 2 * l;
+    const number = 5 * l;
+    const free = 7 * l;
+    let w: [u64; #ROOM] = new Array<u64>(#ROOM).fill(0);
+    let more = #moreRoom(9 * l);
+    #bigLog(ref w, ref more, xm, p, line, size);
+    #bigModule(ref w, ref more, y, 0, size);
+    #bigHalve(ref w, ref more, y, #SQUARES, size);
+    #setBig(ref w, ref more, number, { whole: 1, high: ym << 12, low: 0 }, size);
+    #bigProduct(ref w, ref more, y, y, number, free, size);
+    for (let e = ye + 52; e > 0; e--) {
+      #bigTwice(ref w, ref more, y, size);
+    }
+    for (let e = ye + 52; e < 0; e++) {
+      #bigHalve(ref w, ref more, y, 1, size);
+    }
+    const down = line.near < 0.0 === up;
+    const k = #bigPower(ref w, ref more, y, v, 3 * l, free, #SQUARES, down, size);
+    #bigHalve(ref w, ref more, v, 1, size);
+    const found = #bigNearest(ref w, more, v, 3, k, single, size);
+    if (found !== #UNSURE) {
+      return found;
+    }
+  }
+}

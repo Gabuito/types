@@ -2,7 +2,7 @@
 
 A language with the syntax of TypeScript that compiles to a native program, with no virtual machine and nothing to install next to it. It is made for AI agents and people to write the same code: before anything runs, the compiler says which errors each function can throw and what it uses from the system.
 
-The current version is [0.6.0](docs/versoes/0.6.0.md), for Linux and Windows on x64. **It is still an early version:** until 1.0, a new version can break compatibility, and its notes say what to change.
+The current version is [0.7.0](docs/versoes/0.7.0.md), for Linux and Windows on x64. **It is still an early version:** until 1.0, a new version can break compatibility, and its notes say what to change.
 
 **If you use an older version, update** and compile your programs again. The security advisories say when each one matters:
 
@@ -55,7 +55,7 @@ The compiler is a single file. Download the one for your system from the [latest
 On Linux and WSL:
 
 ```sh
-version=0.6.0   # the one on that page
+version=0.7.0   # the one on that page
 curl -LO "https://github.com/Gabuito/types/releases/download/v$version/types-$version-linux-x64"
 curl -LO "https://github.com/Gabuito/types/releases/download/v$version/SHA256SUMS"
 sha256sum --ignore-missing -c SHA256SUMS
@@ -72,41 +72,43 @@ The next step is [Getting started with Types](docs/getting-started.md), from the
 | Command | What it does |
 | --- | --- |
 | `types check program.ty` | Shows all errors at once. With `--fix`, applies the safe corrections |
-| `types run program.ty` | Compiles and runs |
-| `types build program.ty -o program` | Makes the executable. With `--target windows-x64` or `linux-x64`, also the one for the other system |
+| `types run program.ty` | Compiles and runs. With `--watch`, each time you save, it replaces the functions whose body changed, without stopping the program |
+| `types build program.ty -o program` | Makes the executable. With `--target windows-x64` or `linux-x64`, also the one for the other system. With `--costs` in place of `-o`, it builds nothing and lists each allocation, copy, check and release that is left after the optimizer |
 | `types test` | Runs the tests written next to the code, and shows what failed |
 | `types format` | Puts the code in the only style |
 | `types signatures program.ty` | Shows the errors and effects of each function |
+| `types audit program.ty` | Lists each piece of `raw` code, of the program and of the library modules it uses, with the reason written above it |
 | `types guide` | Prints the manual of the language. `types guide Numbers` shows one section, and `types guide std/fs`, one module of the library |
 
 Without a file, `check`, `run`, `build`, `test` and the others use the project of the current folder, described in `types.json`.
 
 ## For an AI agent
 
-`types guide` is the [manual](https://github.com/Gabuito/types/blob/v0.6.0/compiler/guide.md) that an agent reads before it writes a program: short, with every example tested. It comes inside the compiler, so it always matches the version that is installed. `types help` lists its sections, and `types guide` with the title of one, an error code or other words shows only that part, which takes fewer tokens than reading it whole. With `--json`, the answers of `check`, `build`, `test` and `signatures` come in a form for machines, and an error carries its correction when there is only one.
+`types guide` is the [manual](https://github.com/Gabuito/types/blob/v0.7.0/compiler/guide.md) that an agent reads before it writes a program: short, with every example tested. It comes inside the compiler, so it always matches the version that is installed. `types help` lists its sections, and `types guide` with the title of one, an error code or other words shows only that part, which takes fewer tokens than reading it whole. With `--json`, the answers of `check`, `build`, `test` and `signatures` come in a form for machines, and an error carries its correction when there is only one.
 
 ## What exists and what is missing
 
-| Works in 0.6.0 | Still a [plan](docs/plano.md) |
+| Works in 0.7.0 | Still a [plan](docs/plano.md) |
 | --- | --- |
 | Strong types, with no automatic conversion and no `any` | `unknown` at the border of the program, and `any` only when it runs live |
 | Errors and effects that are declared and checked | Proofs that the code follows a contract |
 | Objects, arrays, `Map`, `Set`, unions, generics and functions as values | `simd` |
-| Data stored by value (`struct`), full copies (`copy`), and `readonly` that protects everything an object reaches | Functions replaced in a running program |
-| Garbage collection, with memory, files and connections of a single owner (`own`) where you want control | Pointers in `raw`, and the use of C libraries |
-| Modules, tests, JSON, files, processes, network and HTTP. `openInside` opens a file from a path that came from outside, and never leaves the folder you give | Threads, `async`, TLS and packages |
-| An HTTP/1.1 server with one thread | The server with many threads, of the [HTTP milestone](docs/marco-http.md) *(in Portuguese)* |
-| Linux and Windows on x64 | Kernels and drivers without an operating system, and GPU |
+| Data stored by value (`struct`), full copies (`copy`), and `readonly` that protects everything an object reaches | Pointers in the `raw` of a program, and the use of C libraries |
+| Garbage collection, with memory, files and connections of a single owner (`own`) where you want control | Threads, `async`, TLS and packages |
+| Modules, tests, JSON, files, processes, network and HTTP. `openInside` opens a file from a path that came from outside, and never leaves the folder you give | The server with many threads, of the [HTTP milestone](docs/marco-http.md) *(in Portuguese)* |
+| An HTTP/1.1 server with one thread | Kernels and drivers without an operating system, and GPU |
+| Functions replaced in a running program (`types run --watch`) | |
+| Linux and Windows on x64 | |
 
-The known limits are in the notes of [0.6.0](docs/versoes/0.6.0.md#limites-conhecidos) and [0.5.0](docs/versoes/0.5.0.md#limites-conhecidos) *(in Portuguese)*, and what is open is in the [issues](https://github.com/Gabuito/types/issues).
+The known limits are in the notes of [0.7.0](docs/versoes/0.7.0.md#limites-conhecidos), [0.6.0](docs/versoes/0.6.0.md#limites-conhecidos) and [0.5.0](docs/versoes/0.5.0.md#limites-conhecidos) *(in Portuguese)*, and what is open is in the [issues](https://github.com/Gabuito/types/issues).
 
 ## Performance
 
-In 24 comparison programs, on Linux, 0.6.0 takes on average 0.37 times the time of Node 22 and 0.74 times that of C without optimization (`clang -O0`). **Against optimized C (`clang -O2`), it loses:** 1.7 times the time on average, and 3.8 times in the worst program. An empty program, which only measures how fast each one starts, is in the record but not in these numbers. The commit of the release generates the same bytes for them. These are geometric means, from the median of 30 rounds of each program on a cloud machine, in the [record of the last commit measured before it](https://github.com/Gabuito/types/blob/historico/commits/a2d3eab5937f1002289172a10d4d91aa41c622f7/README.md). The measurements of each commit of `main` are in [Results and performance](../../tree/historico). Both records are in Portuguese.
+In 24 comparison programs, on Linux, 0.7.0 takes on average 0.36 times the time of Node 22 and 0.80 times that of C without optimization (`clang -O0`). **Against optimized C (`clang -O2`), it loses:** 1.5 times the time on average, and 3.2 times in the worst program. An empty program, which only measures how fast each one starts, is in the record but not in these numbers. The commit of the release generates the same bytes for them. These are geometric means, from the median of 30 rounds of each program on a cloud machine, in the [record of the last commit measured before it](https://github.com/Gabuito/types/blob/historico/commits/6d6c7a0ddc77744d8da5bde9f63be66326be491b/README.md). The measurements of each commit of `main` are in [Results and performance](../../tree/historico). Both records are in Portuguese.
 
 ## Windows
 
-- **0.6.0 was not tested on a real computer with Windows.** It passed the 91 checks in Wine. The [page of the release](https://github.com/Gabuito/types/releases/tag/v0.6.0) *(in Portuguese)* says what ran in a virtual machine with Windows.
+- **0.7.0 was not tested on a real computer with Windows.** It passed the 92 checks in Wine. The [page of the release](https://github.com/Gabuito/types/releases/tag/v0.7.0) *(in Portuguese)* says what ran in a virtual machine with Windows.
 - **In Wine, a swap can deceive `openInside` and `fileResponse`.** If someone replaces a folder with a link and undoes it during the call, they can return a file from outside. In the tests on Linux and in the virtual machine with Windows, this did not happen in a million calls of `openInside`.
 - **Blue screens with no proven cause.** A real computer, with a test version of Windows 11, had three of them while it ran `types run` about 190 times in a row, with 0.2.0 and development versions. [What is known](docs/versoes/0.5.0.md#o-que-ainda-não-se-sabe) *(in Portuguese)*.
 
@@ -114,9 +116,9 @@ In 24 comparison programs, on Linux, 0.6.0 takes on average 0.37 times the time 
 
 | To | Read |
 | --- | --- |
-| Learn | [Getting started with Types](docs/getting-started.md) and the [manual](https://github.com/Gabuito/types/blob/v0.6.0/compiler/guide.md) |
+| Learn | [Getting started with Types](docs/getting-started.md) and the [manual](https://github.com/Gabuito/types/blob/v0.7.0/compiler/guide.md) |
 | See a whole project | [An MCP server](examples/mcp-notes/README.md) that lets an agent read the notes of a folder |
-| Move from one version to another | The notes of [0.6.0](docs/versoes/0.6.0.md), [0.5.3](docs/versoes/0.5.3.md), [0.5.2](docs/versoes/0.5.2.md), [0.5.1](docs/versoes/0.5.1.md), [0.5.0](docs/versoes/0.5.0.md), [0.4.1](docs/versoes/0.4.1.md), [0.4.0](docs/versoes/0.4.0.md), [0.3.1](docs/versoes/0.3.1.md), [0.3.0](docs/versoes/0.3.0.md), [0.2.1](docs/versoes/0.2.1.md), [0.2.0](docs/versoes/0.2.0.md) and [0.1.0](docs/versoes/0.1.0.md) *(in Portuguese)* |
+| Move from one version to another | The notes of [0.7.0](docs/versoes/0.7.0.md), [0.6.0](docs/versoes/0.6.0.md), [0.5.3](docs/versoes/0.5.3.md), [0.5.2](docs/versoes/0.5.2.md), [0.5.1](docs/versoes/0.5.1.md), [0.5.0](docs/versoes/0.5.0.md), [0.4.1](docs/versoes/0.4.1.md), [0.4.0](docs/versoes/0.4.0.md), [0.3.1](docs/versoes/0.3.1.md), [0.3.0](docs/versoes/0.3.0.md), [0.2.1](docs/versoes/0.2.1.md), [0.2.0](docs/versoes/0.2.0.md) and [0.1.0](docs/versoes/0.1.0.md) *(in Portuguese)* |
 | Check an exact rule | [Types-0](docs/types-0.md), [Types-1](docs/types-1.md), [Types-2](docs/types-2.md) and [Types-3](docs/types-3.md): each one adds to the one before. The four, with the parts of [Types-4](docs/types-4.md) that it lists as being in the compiler, are the language of today |
 | See where the language is going | The [specification](docs/especificacao.md) of the whole language and the [plan](docs/plano.md) in stages |
 | Know how it will be judged | The [test with agents](docs/teste-de-agentes.md) against TypeScript, Rust and C, and the [milestone of the HTTP server](docs/marco-http.md), with the [measurements so far](http/README.md) *(in Portuguese)* |

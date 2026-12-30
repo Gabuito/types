@@ -289,9 +289,7 @@ import {
 } from "./defs.ty";
 import { checkHidden, isError } from "./errors.ty";
 import { changes, stores } from "./facts.ty";
-import {
-  sizeShift,
-} from "./generate.ty";
+import { sizeShift } from "./generate.ty";
 import {
   dependsOnContext,
   hasEquality,
@@ -1288,7 +1286,14 @@ function checkPointerMethod(ref m: Compiler, ref n: Node, to: u64): u64 throws R
   const a = n.first!;
   const size: u64 = 1 << sizeShift(to);
   if (!m.inRaw) {
-    try rejectNode(ref m, 302, n, "%1n reaches memory without checks, so it must be inside `raw { }`", 0, 0);
+    try rejectNode(
+      ref m,
+      302,
+      n,
+      "%1n reaches memory without checks, so it must be inside `raw { }`",
+      0,
+      0,
+    );
   }
   a.type = TY_U64;
   if (name === W_READ) {

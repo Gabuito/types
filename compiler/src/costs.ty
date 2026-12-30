@@ -1,0 +1,360 @@
+// types build --costs: what the code does besides what the program says, after the optimizer.
+import {
+  COST_ALLOCATES,
+  COST_CALLS,
+  COST_CHECKS,
+  COST_COPIES,
+  COST_FREES,
+  COST_GROWS,
+  COST_REACHES,
+  DEFECT_BOUNDS,
+  DEFECT_CONVERT,
+  DEFECT_NULL,
+  DEFECT_OVERFLOW,
+  DEFECT_ZERO,
+  K_NAME,
+  KW_NEW,
+  L_APPEND,
+  L_INPUT_TAKE,
+  L_KEYS,
+  L_ROOM,
+  L_SLICE,
+  L_SLICE_ARRAY,
+  L_TEXT,
+  L_TEXT_FLOAT,
+  L_TEXT_OF,
+  L_TEXT_SIGNED,
+  L_TEXT_SINGLE,
+  L_TEXT_UNSIGNED,
+  P_LBRACKET,
+  TR_ARRAY,
+  TR_COLLECTION,
+  TR_FIXED,
+  TR_FUNCTIONAL,
+  TR_INTERFACE,
+  TR_UNION,
+  TY_STRING,
+} from "./defs.ty";
+import { say, sayNumber, sayPlace, sayPlain, sayType } from "./main.ty";
+import { hasRecord, isLinear, typeRecord, withoutNull } from "./compound.ty";
+import { Case, Compiler, Cost, Field, Func } from "./shapes.ty";
+import { fileOf } from "./modules.ty";
+import { sizeOf } from "./struct.ty";
+import { pieceOf } from "./system.ty";
+
+const GROWS: string = "allocates when the array is full";
+const LARGE_COPY: u64 = 64; // a struct up to this size is not told
+
+// What is written in the program counts where it is. What is in the library only counts if it asks
+// for memory, and then where the program calls it.
+export function noteCost(ref m: Compiler, kind: u64, at: u64, amount: u64, type: u64): void {
+  if (!m.costs) {
+    return;
+  }
+  const within = m.within;
+  const owner = within === null ? m.func! : within.func;
+  if (!owner.library) {
+    m.costed.push({
+      kind,
+      at: at === 0 ? m.costAt : at, // what the compiler wrote belongs to what it is part of
+      amount,
+      type,
+      func: null,
+      called: null,
+      aside: m.aside,
+    });
+  } else if (kind <= COST_GROWS || kind === COST_REACHES) {
+    noteLibrary(ref m, null, at);
+  }
+}
+
+export function noteCopy(ref m: Compiler, at: u64, type: u64): void {
+  if (m.costs && sizeOf(m, type) > LARGE_COPY) {
+    noteCost(ref m, COST_COPIES, at, sizeOf(m, type), type);
+  }
+}
+
+// Only what the compiler puts there: after an error it has no place.
+export function noteFree(ref m: Compiler, at: u64, name: u64): void {
+  if (at !== 0) {
+    noteCost(ref m, COST_FREES, at, name, 0);
+  }
+}
+
+// The code calls this function at this place.
+export function noteReach(ref m: Compiler, f: Func, at: u64): void {
+  if (m.costs && (f.library || isAllocator(f.name))) {
+    noteLibrary(ref m, f, at);
+  }
+}
+
+// The code of the library allocates, if f is null, or does what f does.
+function noteLibrary(ref m: Compiler, f: Func | null, at: u64): void {
+  let place: u64 = at === 0 ? m.costAt : at;
+  let called: Func | null = f;
+  let part = m.within;
+  while (part !== null && part.func.library) {
+    called = part.func;
+    place = part.at;
+    part = part.around;
+  }
+  if (part !== null || !m.func!.library) {
+    m.costed.push({
+      kind: COST_CALLS,
+      at: place,
+      amount: 0,
+      type: 0,
+      func: f,
+      called,
+      aside: false,
+    });
+  } else if (f === null) {
+    m.func!.allocates = true;
+  } else {
+    m.reaches.push({ from: m.func!, to: f });
+  }
+}
+
+// The functions of the runtime that ask for memory.
+function isAllocator(name: u64): boolean {
+  return name === L_SLICE
+    || name === L_TEXT
+    || name === L_TEXT_OF
+    || name === L_TEXT_SIGNED
+    || name === L_TEXT_UNSIGNED
+    || name === L_SLICE_ARRAY
+    || name === L_KEYS
+    || name === L_ROOM
+    || name === L_INPUT_TAKE;
+}
+
+function mayAllocate(f: Func): boolean {
+  return f.allocates || isAllocator(f.name);
+}
+
+function spreadAllocations(ref m: Compiler): void {
+  let more: boolean = true;
+  while (more) {
+    more = false;
+    for (const reached of m.reaches) {
+      const from = reached.from;
+      if (!from.allocates && mayAllocate(reached.to)) {
+        from.allocates = true;
+        more = true;
+      }
+    }
+  }
+}
+
+function inPlace(a: Cost, b: Cost): i32 {
+  return a.at !== b.at ? a.at < b.at ? -1 : 1
+    : a.kind !== b.kind ? a.kind < b.kind ? -1 : 1
+    : a.amount !== b.amount ? a.amount < b.amount ? -1 : 1
+    : a.aside === b.aside ? 0
+    : a.aside ? 1
+    : -1;
+}
+
+// One line for each cost, in the order of the files.
+export function writeCosts(
+  ref m: Compiler,
+  s: ref readonly u8[],
+  json: boolean,
+): void throws OutOfMemory uses io.out {
+  const r: own u8[] = try alloc<u8>(s.length * 6 + 65536);
+  spreadAllocations(ref m);
+  const costs = m.costed.filter((cost) => {
+    const func = cost.func;
+    return func === null || mayAllocate(func);
+  });
+  costs.sort(inPlace);
+  let last: Cost | null = null;
+  let told: string[] = []; // at this place: two instances of a generic function often have the same costs
+  for (const cost of costs) {
+    const before = last;
+    if (before === null || before.at !== cost.at) {
+      told = [];
+    } else if (cost.aside && before.kind === cost.kind && before.amount === cost.amount) {
+      continue; // the loop itself has that check too
+    }
+    last = cost;
+    m.pos = 0;
+    if (json) {
+      say(ref m, ref r, "{\"at\":\"");
+    }
+    sayPlace(ref m, ref r, s, cost.at, json);
+    say(ref m, ref r, json ? "\",\"cost\":\"" : " ");
+    sayCost(ref m, ref r, s, cost, json);
+    say(ref m, ref r, json ? "\"}\n" : "\n");
+    const line = pieceOf(r, 0, m.pos);
+    if (!told.includes(line)) {
+      write(line);
+      told.push(line);
+    }
+  }
+}
+
+const MAX_TYPE: u64 = 400;
+
+function sayWhole(
+  ref m: Compiler,
+  r: ref u8[],
+  s: ref readonly u8[],
+  type: u64,
+  json: boolean,
+): void {
+  m.sayEnd = m.pos + MAX_TYPE;
+  sayType(ref m, ref r, s, type, json);
+}
+
+function checkName(kind: u64): string {
+  return kind === DEFECT_BOUNDS ? "an index"
+    : kind === DEFECT_OVERFLOW ? "an overflow"
+    : kind === DEFECT_ZERO ? "a division"
+    : kind === DEFECT_CONVERT ? "a conversion"
+    : kind === DEFECT_NULL ? "a null"
+    : "a shift";
+}
+
+function sayCost(
+  ref m: Compiler,
+  r: ref u8[],
+  s: ref readonly u8[],
+  cost: Cost,
+  json: boolean,
+): void {
+  const kind: u64 = cost.kind;
+  const type: u64 = cost.type;
+  if (kind === COST_CHECKS) {
+    say(ref m, ref r, "checks ");
+    say(ref m, ref r, checkName(cost.amount));
+    say(ref m, ref r, cost.aside ? " before the loop" : "");
+  } else if (kind === COST_FREES) {
+    say(ref m, ref r, "frees");
+    if (cost.amount !== 0) {
+      say(ref m, ref r, ": ");
+      sayPlain(ref m, ref r, s, cost.amount, json);
+    }
+  } else if (kind === COST_REACHES) {
+    say(ref m, ref r, "copy reaches: ");
+    sayReached(ref m, ref r, s, type, json);
+  } else if (kind === COST_GROWS) {
+    say(ref m, ref r, GROWS);
+  } else if (kind === COST_CALLS) {
+    sayCalled(ref m, ref r, s, cost.called!, cost.at, json);
+  } else if (type === TY_STRING) {
+    say(ref m, ref r, "allocates a text");
+  } else if (cost.amount === 0) {
+    say(ref m, ref r, "allocates an array");
+  } else {
+    say(ref m, ref r, kind === COST_COPIES ? "copies " : "allocates ");
+    sayNumber(ref m, ref r, cost.amount);
+    say(ref m, ref r, " bytes: ");
+    const record = !isLinear(type) && hasRecord(type) ? typeRecord(m, type) : null;
+    if (record !== null && record.closure) {
+      say(ref m, ref r, "a function");
+    } else if (
+      record !== null && record.name === 0 && record.kind === TR_INTERFACE && record.first === 0
+    ) {
+      say(ref m, ref r, "a variable that a function keeps");
+    } else {
+      sayWhole(ref m, ref r, s, type, json);
+    }
+  }
+}
+
+function sayCalled(
+  ref m: Compiler,
+  r: ref u8[],
+  s: ref readonly u8[],
+  f: Func,
+  at: u64,
+  json: boolean,
+): void {
+  const name: u64 = f.name;
+  if (
+    (name >= L_TEXT && name <= L_TEXT_UNSIGNED) || name === L_TEXT_FLOAT || name === L_TEXT_SINGLE
+  ) {
+    say(ref m, ref r, "allocates a text");
+    return;
+  }
+  const token: u64 = placeOf(m, at);
+  const isWritten: boolean = m.tokens[token].kind === K_NAME; // the name of a method is not that of its function
+  const pos: u64 = m.tokens[token].pos;
+  const word = isWritten ? pieceOf(s, pos, m.tokens[token].len) : "";
+  if (word === "Map" || word === "Set") {
+    say(ref m, ref r, "allocates a ");
+    say(ref m, ref r, word);
+    return;
+  }
+  if (name === L_APPEND) { // what `...` in an array becomes
+    say(ref m, ref r, GROWS);
+    return;
+  }
+  if (m.tokens[token].kind === P_LBRACKET || m.tokens[token].kind === KW_NEW) { // [...a], and `fill`
+    say(ref m, ref r, "allocates an array");
+    return;
+  }
+  say(ref m, ref r, "allocates in ");
+  say(ref m, ref r, isWritten ? word : "the library");
+}
+
+// The last token that is not after a place.
+function placeOf(m: Compiler, at: u64): u64 {
+  const module = m.modules[fileOf(at)];
+  let low: u64 = module.first;
+  let high: u64 = module.last;
+  while (low < high) {
+    const middle: u64 = low + (high - low + 1) / 2;
+    if (m.tokens[middle].at <= at) {
+      low = middle;
+    } else {
+      high = middle - 1;
+    }
+  }
+  return low;
+}
+
+// The type that is copied, and those of the objects that it leads to.
+function sayReached(
+  ref m: Compiler,
+  r: ref u8[],
+  s: ref readonly u8[],
+  root: u64,
+  json: boolean,
+): void {
+  const found: u64[] = [withoutNull(root)];
+  for (let i: usize = 0; i < found.length; i++) {
+    const type: u64 = found[i];
+    if (!hasRecord(type)) {
+      if (i === 0) {
+        sayWhole(ref m, ref r, s, type, json);
+      }
+      continue;
+    }
+    const record = typeRecord(m, type);
+    const isList: boolean = record.kind === TR_ARRAY || record.kind === TR_FIXED;
+    if (i === 0 || (!isList && record.kind !== TR_COLLECTION && record.kind !== TR_UNION)) {
+      say(ref m, ref r, i === 0 ? "" : ", ");
+      sayWhole(ref m, ref r, s, type, json);
+    }
+    if (record.kind === TR_FUNCTIONAL) {
+      continue;
+    }
+    const inside: u64[] = [record.element, record.values];
+    for (let field: Field | null = record.fields; field !== null; field = field.next) {
+      inside.push(field.type);
+    }
+    if (record.kind === TR_UNION) {
+      for (let entry: Case | null = record.cases; entry !== null; entry = entry.next) {
+        inside.push(entry.type);
+      }
+    }
+    for (const one of inside) {
+      const base: u64 = withoutNull(one);
+      if (one !== 0 && hasRecord(base) && !found.includes(base)) {
+        found.push(base);
+      }
+    }
+  }
+}

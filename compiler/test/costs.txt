@@ -1,0 +1,223 @@
+# types build --costs. Cada caso: o programa e, depois de "--- ", a lista exata, com linha:coluna.
+=== a lista da norma: World, Transform e copy
+struct Transform { cells: [f64; 12]; }
+interface Item { name: string; }
+interface Unit { place: Transform; items: Item[]; }
+interface World { units: Unit[]; name: string; }
+
+export function main(): void uses io.out {
+  const place: Transform = { cells: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0] };
+  const unit: Unit = { place, items: [] };
+  const world: World = { units: [unit], name: "w" };
+  let last = world.units[0].place;
+  last.cells[1] = 2;
+  const other = copy world;
+  print(other.name);
+  print(last.cells[1]);
+}
+--- 
+8:22 allocates 112 bytes: Unit
+8:22 copies 96 bytes: Transform
+8:24 copies 96 bytes: Transform
+8:38 allocates 32 bytes: Item[]
+9:24 allocates 24 bytes: World
+9:33 allocates 56 bytes: Unit[]
+10:25 checks an index
+10:29 copies 96 bytes: Transform
+12:17 copy reaches: World, Unit, Transform, Item
+14:19 allocates a text
+=== conferências, também a que ficou antes do laço
+function at(values: u32[], i: usize, by: u32): u32 {
+  return values[i] + 10 / by;
+}
+
+function sum(values: u32[], n: usize): u32 {
+  let total: u32 = 0;
+  for (let i: usize = 0; i < n; i++) {
+    total = total ^ values[i];
+  }
+  return total;
+}
+
+function find(values: string[], text: string): usize | null {
+  return values.indexOf(text);
+}
+
+export function main(): void uses io.out, os.args {
+  const n = args().length + 1;
+  const values: u32[] = [1, 2, 3];
+  print(at(values, n, u32(n)));
+  print(sum(values, n));
+  print(1 << u32(n));
+  print(find(args(), "x")!);
+}
+--- 
+2:16 checks an index
+2:20 checks an overflow
+2:25 checks a division
+8:27 checks an index before the loop
+18:13 allocates in args
+19:25 allocates 60 bytes: u32[]
+20:23 checks a conversion
+22:11 checks a shift
+23:14 allocates in args
+23:26 checks a null
+=== o que o compilador libera, e o free escrito
+function size(line: ref readonly u8[]): usize {
+  return line.length;
+}
+
+function use(n: usize): usize throws OutOfMemory {
+  const line = try alloc<u8>(n);
+  if (n > 5) {
+    return size(line);
+  }
+  const more: own u8[] = try alloc<u8>(n);
+  free(line);
+  return size(more);
+}
+
+export function main(): 0 | 3 uses io.out, os.args {
+  try {
+    print(try use(args().length + 3));
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        return 3;
+    }
+  }
+  return 0;
+}
+--- 
+6:20 allocates an array
+8:5 frees: line
+10:30 allocates an array
+11:3 frees: line
+12:3 frees: more
+17:19 allocates in args
+=== o que a biblioteca aloca conta onde o programa a chama
+import { readText, FileFailed } from "std/fs";
+
+interface Point { x: u32; y: u32 | null; }
+
+function counter(): () => u32 {
+  let count: u32 = 0;
+  return () => {
+    count = count ^ 1;
+    return count;
+  };
+}
+
+function large(x: u64): u64 | null {
+  return x > 5 ? null : ~x;
+}
+
+export function main(): void uses io.out, fs.read, os.args {
+  const parts = "a,b".split(",");
+  const counts = new Map<string, u32>();
+  counts.set(parts[0], 1);
+  const seen = new Set(parts);
+  print(counts.size + seen.size);
+  parts.push("c");
+  let text = parts.join("");
+  text += "d";
+  print(`${text}${args().length}`);
+  const list = [...parts, "e"];
+  const next = counter();
+  const one: Point = { x: next(), y: null };
+  const big = large(u64(one.x));
+  print(list.map((word) => word.length).length + usize(one.x));
+  print(big ?? 0);
+  try {
+    print(try readText("nothing"));
+  } catch (e) {
+    switch (e.kind) {
+      case "FileFailed":
+        print("failed");
+    }
+  }
+}
+--- 
+6:20 allocates 16 bytes: a variable that a function keeps
+7:10 allocates 24 bytes: a function
+14:25 allocates 16 bytes: u64
+18:23 allocates in split
+19:22 allocates a Map
+20:10 allocates in set
+20:19 checks an index
+21:20 allocates a Set
+22:21 checks an overflow
+23:9 allocates when the array is full
+24:20 allocates in join
+25:3 allocates a text
+26:9 allocates a text
+26:19 allocates in args
+26:26 allocates a text
+27:16 allocates 56 bytes: string[]
+27:16 allocates an array
+27:16 allocates when the array is full
+29:22 allocates 24 bytes: Point
+31:14 allocates in map
+31:48 checks an overflow
+34:15 allocates in readText
+=== textos
+export function main(): void uses io.out, os.args {
+  const parts = args();
+  const text = parts.join("");
+  const n = parts.length;
+  print(text);
+  const other = `${n}`;
+  const more = `a${n}`;
+  print(other);
+  print(more);
+  print(text.toUpperCase());
+  print(text.padStart(5, "x"));
+  print(text.repeat(2));
+  print(text.trim());
+  print(text.slice(1));
+}
+--- 
+2:17 allocates in args
+3:22 allocates in join
+6:20 allocates a text
+7:16 allocates a text
+7:20 allocates a text
+10:14 allocates in toUpperCase
+11:14 allocates in padStart
+12:14 allocates in repeat
+13:14 allocates in trim
+14:14 allocates in slice
+=== uma cópia de 64 bytes não aparece, e a de 72 aparece
+struct Small { cells: [f64; 8]; }
+struct Large { cells: [f64; 9]; }
+interface Both { small: Small; large: Large; }
+
+function half<T extends Numeric>(x: T, y: T): T {
+  return x / y;
+}
+
+export function main(): void uses io.out {
+  const both: Both = { small: { cells: [1, 1, 1, 1, 1, 1, 1, 1] }, large: { cells: [1, 1, 1, 1, 1, 1, 1, 1, 1] } };
+  let small = both.small;
+  let large = both.large;
+  small.cells[0] = 2;
+  large.cells[0] = 2;
+  both.small = small;
+  both.large = large;
+  print(both.small.cells[0] + both.large.cells[0]);
+  let n: u32 = 7;
+  let m: u8 = 7;
+  for (let i: u32 = 1; i < 9; i++) {
+    n = half(n ^ i, i);
+    m = half(m ^ u8(i), u8(i));
+  }
+  print(n);
+  print(m);
+}
+--- 
+6:12 checks a division
+10:22 allocates 152 bytes: Both
+10:22 copies 72 bytes: Large
+12:20 copies 72 bytes: Large
+16:16 copies 72 bytes: Large
+17:29 allocates a text

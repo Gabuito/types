@@ -550,23 +550,24 @@ function atIndex(ref g: Graph, place: Place, index: u64, size: u64): Place {
 
 // ---------------------------------------------------------------- own variables
 
-function hold(ref g: Graph, variable: u64, type: u64, bit: u64): void {
-  const held: Held = { previous: g.held, variable, type, bit };
+function hold(ref g: Graph, variable: u64, type: u64, bit: u64, name: u64): void {
+  const held: Held = { previous: g.held, variable, type, bit, name };
   g.held = held;
 }
 
-function releaseOne(ref g: Graph, variable: u64, type: u64): void {
+function releaseOne(ref g: Graph, variable: u64, type: u64, name: u64): void {
   const value: u64 = read(ref g, variable, TY_U64);
   if (g.op[value] !== I_CONSTANT) { // else it was given to someone
-    const i: u64 = put(ref g, I_RELEASE, TY_VOID, value, 0, 0);
+    const i: u64 = put(ref g, I_RELEASE, TY_VOID, value, 0, name);
     g.scale[i] = type;
+    g.at[i] = g.freeAt;
   }
 }
 
 function releaseUntil(ref g: Graph, until: Held | null): void {
   let held: Held | null = g.held;
   while (held !== until && held !== null) {
-    releaseOne(ref g, held.variable, held.type);
+    releaseOne(ref g, held.variable, held.type, held.name);
     held = held.previous;
   }
 }
@@ -582,7 +583,7 @@ function releaseMask(ref g: Graph, mask: u64): void {
   }
   for (let held: Held | null = g.held; held !== null; held = held.previous) {
     if (held.bit !== NONE && (mask >> held.bit & 1) !== 0) {
-      releaseOne(ref g, held.variable, held.type);
+      releaseOne(ref g, held.variable, held.type, held.name);
       const none: u64 = constant(ref g, 0);
       setVariable(ref g, held.variable, none);
     }
@@ -593,7 +594,10 @@ function releaseMask(ref g: Graph, mask: u64): void {
 
 function throwError(ref g: Graph, error: u64): void {
   const catching = g.catching;
+  const freeAt: u64 = g.freeAt;
+  g.freeAt = 0;
   releaseUntil(ref g, catching === null ? null : catching.held);
+  g.freeAt = freeAt;
   const leaving = g.leaving;
   if (catching === null && leaving !== null) {
     setVariable(ref g, leaving.error, error);
@@ -704,7 +708,7 @@ function putCode(
     addToList(ref g, i, value);
   }
   g.scale[i] = flags;
-  g.at[i] = n.at;
+  g.at[i] = n.at === 0 ? g.costAt : n.at; // a text that += writes has no place
   g.known[i] = type !== TY_VOID && isObject(type);
   appendInstruction(ref g, g.now, i);
   return i;
@@ -1099,6 +1103,8 @@ function copyWhole(ref m: Compiler, ref g: Graph, type: u64, to: Place, from: Pl
   const target: u64 = addressOfPlace(ref g, to);
   const source: u64 = addressOfPlace(ref g, from);
   const i: u64 = put(ref g, I_COPY, TY_VOID, target, source, sizeOf(m, type));
+  g.scale[i] = type;
+  g.at[i] = g.costAt;
   change(ref g, to.part, i);
 }
 
@@ -1133,6 +1139,13 @@ function markNull(ref m: Compiler, ref g: Graph, type: u64, place: Place, value:
 // The value goes to a place that nothing in n can read. Piece is that place, if it is all of one, or
 // 0.
 function wholeInto(ref m: Compiler, ref g: Graph, ref n: Node, place: Place, piece: u64): void {
+  const costAt: u64 = g.costAt;
+  g.costAt = n.at === 0 ? costAt : n.at;
+  wholeTo(ref m, ref g, ref n, place, piece);
+  g.costAt = costAt;
+}
+
+function wholeTo(ref m: Compiler, ref g: Graph, ref n: Node, place: Place, piece: u64): void {
   const kind: u64 = n.kind;
   const type: u64 = n.type;
   const a = n.first;
@@ -1842,8 +1855,16 @@ function callExpression(ref m: Compiler, ref g: Graph, ref n: Node): u64 {
     if (argument.kind === E_NAME) {
       consume(ref g, argument);
     }
-    const i: u64 = put(ref g, I_RELEASE, TY_VOID, value, 0, 0);
+    const i: u64 = put(
+      ref g,
+      I_RELEASE,
+      TY_VOID,
+      value,
+      0,
+      argument.kind === E_NAME ? argument.value : 0,
+    );
     g.scale[i] = from;
+    g.at[i] = n.at;
     return i;
   }
   if (name === W_WRAP) {
@@ -1934,7 +1955,7 @@ function passAll(
       if ((type & TY_MODE) === TY_OWN && value.kind !== E_NAME) { // in case a later argument fails
         const variable: u64 = newVariable(ref g);
         setVariable(ref g, variable, one);
-        hold(ref g, variable, type, NONE);
+        hold(ref g, variable, type, NONE, 0);
       }
     }
     parameter = parameter!.next;
@@ -2195,7 +2216,12 @@ function callPart(
   const caller = around === null ? outside! : around.func;
   const lines: u64 = around === null ? 0 : around.lines;
   g.did[DID_EXPAND] += 1;
-  g.inlined.push({ func: f, lines: caller.library ? lines : addLine(ref m, caller, at, lines) });
+  g.inlined.push({
+    func: f,
+    lines: caller.library ? lines : addLine(ref m, caller, at, lines),
+    at,
+    around,
+  });
   g.inside = u64(g.inlined.length) - 1;
   g.leaving = leaving;
   g.held = null;
@@ -2219,7 +2245,7 @@ function callPart(
       one.variable = newVariable(ref g);
       setVariable(ref g, one.variable, passed.values[k]);
       if ((one.type & TY_MODE) === TY_OWN) {
-        hold(ref g, one.variable, one.type, one.bit);
+        hold(ref g, one.variable, one.type, one.bit, one.name);
       }
     }
     one.shelter = 0;
@@ -2227,11 +2253,14 @@ function callPart(
     k++;
   }
   const body = f.body!;
+  const freeAt: u64 = g.freeAt;
   statement(ref m, ref g, ref body);
+  g.freeAt = body.value;
   if (g.now !== 0) {
     releaseUntil(ref g, null);
     leave(ref g, 0);
   }
+  g.freeAt = freeAt;
   if (g.failed && g.culprit === null) {
     g.culprit = f;
   }
@@ -2271,6 +2300,16 @@ export function statement(ref m: Compiler, ref g: Graph, ref n: Node): void {
   if (g.now === 0 || g.failed) {
     return;
   }
+  const costAt: u64 = g.costAt;
+  const freeAt: u64 = g.freeAt;
+  g.costAt = n.at === 0 ? costAt : n.at;
+  g.freeAt = n.at;
+  statementAt(ref m, ref g, ref n);
+  g.costAt = costAt;
+  g.freeAt = freeAt;
+}
+
+function statementAt(ref m: Compiler, ref g: Graph, ref n: Node): void {
   const kind: u64 = n.kind;
   const a = n.first;
   if (kind === S_ASSIGN) {
@@ -2287,13 +2326,14 @@ export function statement(ref m: Compiler, ref g: Graph, ref n: Node): void {
     const value = a!;
     declare(ref m, ref g, ref symbol, ref value);
     if ((symbol.type & TY_MODE) === TY_OWN) {
-      hold(ref g, symbol.variable, symbol.type, symbol.bit);
+      hold(ref g, symbol.variable, symbol.type, symbol.bit, symbol.name);
     }
   } else if (kind === S_GROUP) {
     statements(ref m, ref g, ref a);
   } else if (kind === S_BLOCK) {
     const held = g.held;
     statements(ref m, ref g, ref a);
+    g.freeAt = n.value;
     leaveScope(ref g, held);
   } else if (kind === S_IF) {
     ifStatement(ref m, ref g, ref n);
@@ -2362,6 +2402,7 @@ function assign(ref m: Compiler, ref g: Graph, ref n: Node): void {
     if (isPlace(value)) {
       const from = locate(ref m, ref g, ref value);
       const to = reach(ref g, step);
+      g.costAt = value.at;
       copyWhole(ref m, ref g, type, to, from);
     } else {
       const piece: u64 = wholeToPiece(ref m, ref g, ref value);
@@ -2581,7 +2622,10 @@ function loopStatement(ref m: Compiler, ref g: Graph, ref n: Node): void {
       startSealed(ref g, fast);
       turnsOf(ref m, ref g, ref n, end, order, guard);
       startSealed(ref g, slow);
+      const aside: boolean = g.aside;
+      g.aside = true;
       turnsOf(ref m, ref g, ref n, end, 0, 0);
+      g.aside = aside;
       g.turns = order;
     } else {
       turnsOf(ref m, ref g, ref n, end, order, 0);
@@ -2933,7 +2977,7 @@ export function buildGraph(ref m: Compiler, ref g: Graph, ref f: Func): void {
     g.known[given] = isWhole(parameter.type) || isObject(parameter.type);
     setVariable(ref g, parameter.variable, given);
     if ((parameter.type & TY_MODE) === TY_OWN) {
-      hold(ref g, parameter.variable, parameter.type, parameter.bit);
+      hold(ref g, parameter.variable, parameter.type, parameter.bit, parameter.name);
     }
     parameter.shelter = 0;
     shelter(ref m, ref g, ref parameter, given);
@@ -2941,6 +2985,7 @@ export function buildGraph(ref m: Compiler, ref g: Graph, ref f: Func): void {
   }
   const body = f.body!;
   statement(ref m, ref g, ref body);
+  g.freeAt = body.value;
   if (g.now !== 0) {
     releaseUntil(ref g, null);
     let result: u64 = 0;

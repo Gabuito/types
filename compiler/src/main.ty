@@ -1,3 +1,4 @@
+import { writeCosts } from "./costs.ty";
 import { writeAudit } from "./audit.ty";
 import {
   checkProgram,
@@ -266,7 +267,7 @@ function isCut(ref m: Compiler, r: ref u8[]): boolean {
   return true;
 }
 
-function sayType(
+export function sayType(
   ref m: Compiler,
   r: ref u8[],
   s: ref readonly u8[],
@@ -527,7 +528,7 @@ function shownName(m: Compiler, name: u64): u64 {
 }
 
 // A name without quotes.
-function sayPlain(
+export function sayPlain(
   ref m: Compiler,
   r: ref u8[],
   s: ref readonly u8[],
@@ -2029,7 +2030,8 @@ const A_PLAIN: u64 = 8; // --internal-plain: without the optimizer, only for the
 const A_DID: u64 = 9; // --internal-did: writes what the optimizer did, only for the tests
 const A_INTERNAL: u64 = 6; // --internal, only for the compiler itself
 const A_FIX: u64 = 7; // --fix
-const A_SIZE: usize = 10;
+const A_COSTS: u64 = 10; // --costs
+const A_SIZE: usize = 11;
 const NO_ARGUMENT: u64 = 0xffffffff;
 
 function argumentLength(a: ref readonly u8[], start: u64): u64 {
@@ -2097,6 +2099,9 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
     ) {
       o[A_PLAIN] = 1;
       at = next;
+    } else if (argumentIs(a, at, "--costs") && command === COMMAND_BUILD) {
+      o[A_COSTS] = 1;
+      at = next;
     } else if (argumentIs(a, at, "--internal-did") && command === COMMAND_BUILD) {
       o[A_DID] = 1;
       at = next;
@@ -2125,13 +2130,17 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
   const path: u64 = o[A_PATH];
   const output: u64 = o[A_OUTPUT];
   if (path === NO_ARGUMENT) { // the project of the current folder
-    return existsProject() && (command !== COMMAND_BUILD || output !== NO_ARGUMENT);
+    return existsProject()
+      && (command !== COMMAND_BUILD || (output !== NO_ARGUMENT) === (o[A_COSTS] === 0));
   }
   if (argumentLength(a, path) > u64(MAX_PATH)) {
     return false;
   }
   if (command !== COMMAND_BUILD) {
     return true;
+  }
+  if (o[A_COSTS] === 1) { // it builds nothing
+    return output === NO_ARGUMENT;
   }
   if (output === NO_ARGUMENT) {
     return false;
@@ -2149,7 +2158,7 @@ function existsProject(): boolean {
 
 export function usage(): void uses io.err {
   writeError(
-    "types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes audit [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes guide [section | std/module | words]\nWithout a file, they use the project of the current folder, which has a types.json.\n",
+    "types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes build [file.ty] --costs [--target linux-x64 | windows-x64] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes audit [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes guide [section | std/module | words]\nWithout a file, they use the project of the current folder, which has a types.json.\n",
   );
   writeError(`${sectionsLine()}\n`);
 }
@@ -2989,7 +2998,7 @@ function execute(
   const windows: boolean = o[A_WINDOWS] === 1;
   const hasFile: boolean = o[A_PATH] !== NO_ARGUMENT;
   const path = hasFile ? pieceOf(a, o[A_PATH], argumentLength(a, o[A_PATH])) : PROJECT_FILE;
-  const target = command === COMMAND_BUILD
+  const target = command === COMMAND_BUILD && o[A_COSTS] === 0
     ? pieceOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT]))
     : "";
   if (isSourceName(target)) {
@@ -3027,7 +3036,7 @@ function execute(
       return 2;
     }
     const files = loading.files;
-    if (command === COMMAND_BUILD && writesOver(target, files)) {
+    if (target !== "" && writesOver(target, files)) {
       writeError("types: the output cannot be one of the files of the program\n");
       return 2;
     }
@@ -3040,6 +3049,7 @@ function execute(
     m.windows = o[A_WINDOWS];
     m.internal = o[A_INTERNAL] === 1;
     m.signatures = command === COMMAND_SIGNATURES;
+    m.costs = o[A_COSTS] === 1;
     try {
       try compile(ref m, ref s, ref c);
     } catch (e) {
@@ -3066,6 +3076,10 @@ function execute(
       return 0;
     }
     if (command === COMMAND_CHECK) {
+      return 0;
+    }
+    if (m.costs) {
+      try writeCosts(ref m, s, json);
       return 0;
     }
     if (o[A_DID] === 1) {

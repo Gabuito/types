@@ -3387,7 +3387,14 @@ function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rej
     const address = (try oneArgument(ref m, call))!;
     try checkAs(ref m, ref address, TY_U64);
     if (!isInteger(element - TY_POINTER)) {
-      try rejectNode(ref m, 302, call, "found %2t, expected an integer type", element - TY_POINTER, 0);
+      try rejectNode(
+        ref m,
+        302,
+        call,
+        "found %2t, expected an integer type",
+        element - TY_POINTER,
+        0,
+      );
     }
     call.value = TY_U64;
     return element;
@@ -3741,8 +3748,25 @@ export function checkUserCall(
   ) {
     return try checkGuess(ref m, ref call, asked);
   }
-  if ((name === L_CALL || name === L_CALL_LONG || name === L_WORD || name === L_PUT || name === L_COPY) && !m.inRaw && m.modules[fileOf(call.at)].isStandard) {
-    try rejectNode(ref m, 302, call, "%1n reaches memory without checks, so it must be inside `raw { }`", 0, 0);
+  if (
+    (
+      name === L_CALL
+      || name === L_CALL_LONG
+      || name === L_WORD
+      || name === L_PUT
+      || name === L_COPY
+    )
+    && !m.inRaw
+    && m.modules[fileOf(call.at)].isStandard
+  ) {
+    try rejectNode(
+      ref m,
+      302,
+      call,
+      "%1n reaches memory without checks, so it must be inside `raw { }`",
+      0,
+      0,
+    );
   }
   const known: u64 = try predefined(ref m, call);
   if (known !== 0) {

@@ -815,12 +815,22 @@ export const RM_CLOSE: u64 = 15;
 export const RM_APPEND: u64 = 16;
 export const RM_MAYBE_EQUAL_F32: u64 = 17;
 export const RM_COPY: u64 = 18;
+export const BOX_SIZE: u64 = 16; // what RM_BOX asks for
 export const RM_FUNCTIONS: u64 = 19; // the first of those called like functions of the program
 export const ARRAY_STORAGE: u64 = 16;
 export const ARRAY_CAPACITY: u64 = 24;
 export const ARRAY_SIZE: u64 = 32;
 export const KIND_ARRAY: u64 = 2;
 export const KIND_REFERENCES: u64 = 3;
+
+// What types build --costs tells, in the order of a place that has many.
+export const COST_ALLOCATES: u64 = 0;
+export const COST_GROWS: u64 = 1;
+export const COST_CALLS: u64 = 2; // a function of the library that may allocate
+export const COST_COPIES: u64 = 3;
+export const COST_REACHES: u64 = 4;
+export const COST_CHECKS: u64 = 5;
+export const COST_FREES: u64 = 6;
 
 // ---------------------------------------------------------------- limits
 export const MAX_SOURCE: usize = 4194304;

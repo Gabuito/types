@@ -1,3 +1,4 @@
+import { noteCopy, noteFree, noteReach } from "./costs.ty";
 import { Allotment, IN_CALLER, IN_REGISTER, IN_SLOT, MADE_AGAIN, NOWHERE } from "./allot.ty";
 import { isFloat, isResource, isWhole, heldBy } from "./compound.ty";
 import {
@@ -771,6 +772,9 @@ function emitOne(
     return;
   }
   m.within = g.inlined[g.within[i]];
+  m.aside = g.isAside[i];
+  m.costAt = g.at[i];
+  m.freeAt = g.at[i];
   const place: u64 = t.place[i];
   if (op === I_CONSTANT || op === I_REAL || op === I_TEXT) {
     if (isIn(place)) {
@@ -896,6 +900,7 @@ function emitOne(
     emit4(ref m, ref c, 0x48, 0x8d, 0x04, 0xd0); // lea rax, [rax + rdx*8]
     settle(ref m, ref c, g, t, e, i, RAX);
   } else if (op === I_RELEASE) {
+    noteFree(ref m, g.at[i], g.value[i]);
     const register: u64 = try registerOf(ref m, ref c, ref g, t, e, a, RAX);
     moveRegister(ref m, ref c, RAX, register);
     if (isResource(g.scale[i])) {
@@ -910,6 +915,7 @@ function emitOne(
     const from: u64 = try registerOf(ref m, ref c, ref g, t, e, b, RAX);
     moveRegister(ref m, ref c, RCX, to);
     moveRegister(ref m, ref c, RAX, from);
+    noteCopy(ref m, g.at[i], g.scale[i]);
     try copyBytes(ref m, ref c, RAX, 0, RCX, 0, g.value[i]);
   } else if (op === I_ROOT) {
     try operandOf(ref m, ref c, ref g, t, e, a, 1);
@@ -1698,6 +1704,7 @@ function emitCallOf(
   }
   keepSite(ref m, ref c, f, g.at[i]);
   try emitCall(ref m, ref c, f);
+  noteReach(ref m, f, g.at[i]);
   markCall(ref m, g.at[i]);
   settle(ref m, ref c, g, t, e, i, 0);
 }

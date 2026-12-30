@@ -1,3 +1,8 @@
+import {
+  noteCost,
+  noteFree,
+  noteReach,
+} from "./costs.ty";
 import { errorsOf, importOf } from "./check.ty";
 import {
   elementOf,
@@ -22,6 +27,8 @@ import {
   ARRAY_CAPACITY,
   ARRAY_SIZE,
   ARRAY_STORAGE,
+  COST_ALLOCATES,
+  COST_CHECKS,
   DEFECT_BOUNDS,
   DEFECT_CONVERT,
   DEFECT_OVERFLOW,
@@ -1048,6 +1055,9 @@ function generateBody(
   ref f: Func,
 ): void throws Limit {
   m.within = null;
+  m.aside = false;
+  m.costAt = f.at;
+  m.freeAt = 0;
   m.held = null;
   m.chain = null;
   m.loop = null;
@@ -1108,6 +1118,7 @@ function generatePlainly(ref m: Compiler, c: ref u8[], ref f: Func): void throws
   const body = f.body!;
   try generateStatement(ref m, ref c, ref body);
   const chain = m.chain;
+  m.freeAt = body.value;
   freeChain(ref m, ref c, chain, null);
   if (f.result === TY_VOID) {
     emit2(ref m, ref c, 0x31, 0xc0); // the exit code of a void main
@@ -1461,6 +1472,7 @@ function chainAdd(ref m: Compiler, symbol: Symbol): void throws Limit {
 }
 
 function freeSymbol(ref m: Compiler, c: ref u8[], symbol: Symbol): void {
+  noteFree(ref m, m.freeAt, symbol.name);
   operandSymbol(ref m, symbol);
   load(ref m, ref c, TY_U64, RAX);
   const type: u64 = symbol.type;
@@ -1603,6 +1615,7 @@ export function throwStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
       }
       operandFrame(ref m, slot);
       encode(ref m, ref c, 0x89, RDX, 0);
+      m.freeAt = 0;
       freeChain(ref m, ref c, from, to);
       operandFrame(ref m, slot);
       encode(ref m, ref c, 0x8b, RDX, 0);
@@ -1675,6 +1688,7 @@ export function defectIf(
   kind: u64,
   at: u64,
 ): void throws Limit {
+  noteCost(ref m, COST_CHECKS, at, kind, 0);
   if (m.checked && kind >= DEFECT_OVERFLOW && kind <= DEFECT_SHIFT) {
     const error: u64 = m.checkedErrors[kind === DEFECT_OVERFLOW ? 0 : kind === DEFECT_ZERO ? 1 : 2];
     m.throwsAt = at;
@@ -1743,6 +1757,9 @@ export function generateStatement(ref m: Compiler, c: ref u8[], ref n: Node): vo
   const kind: u64 = n.kind;
   const a = n.first;
   const regions: u64 = m.regionsUsed;
+  const freeAt: u64 = m.freeAt;
+  m.freeAt = n.at;
+  m.costAt = n.at;
   if (kind === S_ASSIGN) {
     try generateAssign(ref m, ref c, ref n);
   } else if (kind === S_EXPRESSION) {
@@ -1793,9 +1810,11 @@ export function generateStatement(ref m: Compiler, c: ref u8[], ref n: Node): vo
     for (let statement: Node | null = a; statement !== null; statement = statement.next) {
       try generateStatement(ref m, ref c, ref statement);
     }
+    m.freeAt = kind === S_BLOCK ? n.value : n.at;
     leaveScope(ref m, ref c, chain);
   }
   m.regionsUsed = regions;
+  m.freeAt = freeAt;
 }
 
 // Releases the variables declared since the chain was as given.
@@ -3164,9 +3183,11 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
       const symbol = symbolOf(argument)!;
       clearSymbol(ref m, ref c, symbol);
     }
+    noteFree(ref m, n.at, argument.kind === E_NAME ? argument.value : 0);
     callFree(ref m, ref c, from);
   } else if (name === W_ALLOC) {
     const type: u64 = n.note;
+    noteCost(ref m, COST_ALLOCATES, n.at, 0, n.type);
     emit1(ref m, ref c, 0xb9); // mov ecx, size
     emit32(ref m, ref c, sizeOf(m, type));
     callRuntime(ref m, ref c, RT_ALLOC);
@@ -3174,6 +3195,7 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
     const label: u64 = try throwLabel(ref m, ERROR_MEMORY);
     try jumpIf(ref m, ref c, CC_E, label);
   } else if (name === W_READ_INPUT) {
+    noteCost(ref m, COST_ALLOCATES, n.at, 0, n.type);
     callRuntime(ref m, ref c, RT_READ_ALL);
     markCall(ref m, n.at);
     emit4(ref m, ref c, 0x48, 0x83, 0xf8, 0xfe); // cmp rax, -2
@@ -3517,6 +3539,7 @@ export function callUser(
     passTarget(ref m, ref c, target);
   }
   try emitCall(ref m, ref c, f);
+  noteReach(ref m, f, n.at);
   markCall(ref m, n.at);
   takeBack(ref m, ref c, f, n.first);
   m.throwsAt = n.at;

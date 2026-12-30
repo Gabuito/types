@@ -1,0 +1,39 @@
+{
+  "commit": "a9f8a696c9d302f91314c17e6ce4dc3b153096e8",
+  "tree": "86db1132d81fc09a8e29a0056546650bc4054530",
+  "date": "2026-12-30T13:25:37.652Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "1 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "34 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 11139238: 0-errors-11139238: FALHOU 11139238-205: de 1 para 1\n- 1:27: T0201 unknown_name: there is no effect `memory.raw`\n+ 1:27: T0302 type_mismatch: `memory`: pointers and `raw { }` exist only in `std` until Types-6, because nothing checks what they reach\nFALHOU 11139238-2635: de 1 para 1\n- 1:41: T0201 unknown_name: `ptr` is not declared\n+ 1:41: T0302 type_mismatch: `ptr`: pointers and `raw { }` exist only in `std` until Types-6, because nothing checks what they reach\nFALHOU 11139238-3058: de 1 para 1\n- 1:44: T0201 unknown_name: `ptr` is not declared\n+ 1:44: T0302 type_mismatch: `ptr`: pointers and `raw { }` exist only in `std` until Types-6, because nothing checks what they reach\nFALHOU 11139238-3416: de 1 para 1"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

@@ -67,8 +67,10 @@ import {
   L_MISUSE,
   L_ON_STOP,
   L_OWNED,
+  L_PEEK,
   L_PLACE,
   L_PLAIN,
+  L_POKE,
   L_POWER,
   L_REPORT,
   L_ROOM,
@@ -705,8 +707,8 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
     for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
       const name: u64 = FIRST_MANAGED + i <= L_INPUT_TAKE
         ? FIRST_MANAGED + i
-        : i === MANAGED_FUNCTIONS - 1 ? L_ROOM
-        : LAST_MANAGED + 2 + i - MANAGED_FUNCTIONS;
+        : i >= MANAGED_FUNCTIONS - 3 ? L_ROOM + 3 + i - MANAGED_FUNCTIONS
+        : LAST_MANAGED + 4 + i - MANAGED_FUNCTIONS;
       const f = globalSymbol(m, name)!.func!;
       f.address = managed + RT_ENTRY * (RM_FUNCTIONS + i);
     }
@@ -734,6 +736,8 @@ export function partsUsed(m: Compiler): u64 {
     || isPartUsed(m, L_CALL_LONG)
     || isPartUsed(m, L_PLACE)
     || isPartUsed(m, L_WORD)
+    || isPartUsed(m, L_PEEK)
+    || isPartUsed(m, L_POKE)
     || isPartUsed(m, L_WINDOWS)
     || isPartUsed(m, L_MISUSE)
     || isPartUsed(m, L_ENVIRONMENT)

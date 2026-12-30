@@ -78,91 +78,112 @@ function answerOf(result: u64): u64 {
 }
 
 // The first one starts the library of the system, and each other only counts.
-function newSocket(family: u64): u64 {
+function newSocket(family: u64): u64 uses memory.raw {
   const about = zeros(512);
-  const started: u64 = #call(#imported(START), 0x202, addressOf(about), 0, 0, 0, 0) & 0xffffffff;
-  if (started !== 0) {
-    return withCode(OTHER, started);
+  // The system writes to an array with the size that it expects.
+  raw {
+    const started: u64 = #call(#imported(START), 0x202, addressOf(about), 0, 0, 0, 0) & 0xffffffff;
+    if (started !== 0) {
+      return withCode(OTHER, started);
+    }
+    const socket: u64 = #call(#imported(SOCKET), family, 1, 6, 0, 0, 0x81); // for overlapped use, and not inherited
+    if (socket === NOTHING) {
+      return reasonFor(#failure());
+    }
+    return unblocked(socket);
   }
-  const socket: u64 = #call(#imported(SOCKET), family, 1, 6, 0, 0, 0x81); // for overlapped use, and not inherited
-  if (socket === NOTHING) {
-    return reasonFor(#failure());
-  }
-  return unblocked(socket);
 }
 
-function unblocked(socket: u64): u64 {
+function unblocked(socket: u64): u64 uses memory.raw {
   const on: u8[] = [1, 0, 0, 0];
-  const result = answerOf(#call(#imported(SET_MODE), socket, 0x8004667e, addressOf(on), 0, 0, 0)); // FIONBIO
-  setOption(socket, 6, 1); // TCP_NODELAY
-  if (failed(result)) {
-    closeSocket(socket);
-    return result;
+  // The system reads a number from an array that is alive.
+  raw {
+    const result = answerOf(#call(#imported(SET_MODE), socket, 0x8004667e, addressOf(on), 0, 0, 0)); // FIONBIO
+    setOption(socket, 6, 1); // TCP_NODELAY
+    if (failed(result)) {
+      closeSocket(socket);
+      return result;
+    }
   }
   return socket;
 }
 
-function setOption(socket: u64, level: u64, option: u64): u64 {
+function setOption(socket: u64, level: u64, option: u64): u64 uses memory.raw {
   const on: u8[] = [1, 0, 0, 0];
-  return answerOf(#call(#imported(SET_OPTION), socket, level, option, addressOf(on), 4, 0));
+  // The system reads a number from an array that is alive.
+  raw {
+    return answerOf(#call(#imported(SET_OPTION), socket, level, option, addressOf(on), 4, 0));
+  }
 }
 
 // Waits until this can be read or written, or until a moment. The answers are those of net-linux.ty.
-export function waitFor(socket: u64, what: u64, deadline: u64): u64 {
-  while (true) {
-    const entry = zeros(16);
-    put64(ref entry, 0, socket);
-    put32(ref entry, 8, what);
-    let ms: u64 = FAILED;
-    if (deadline !== NOTHING) {
-      const now = steady();
-      if (now >= deadline) {
-        return TIMED_OUT;
+export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.raw {
+  // The system reads and writes in an array that is alive, with the size that it is given.
+  raw {
+    while (true) {
+      const entry = zeros(16);
+      put64(ref entry, 0, socket);
+      put32(ref entry, 8, what);
+      let ms: u64 = FAILED;
+      if (deadline !== NOTHING) {
+        const now = steady();
+        if (now >= deadline) {
+          return TIMED_OUT;
+        }
+        ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
       }
-      ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
-    }
-    const count = answerOf(#call(#imported(POLL), addressOf(entry), 1, ms, 0, 0, 0));
-    if (count !== 0) {
-      return failed(count) ? count : 0;
+      const count = answerOf(#call(#imported(POLL), addressOf(entry), 1, ms, 0, 0, 0));
+      if (count !== 0) {
+        return failed(count) ? count : 0;
+      }
     }
   }
 }
 
 // A new socket on the way to being connected to this address.
-export function beginConnection(place: readonly u8[]): u64 {
+export function beginConnection(place: readonly u8[]): u64 uses memory.raw {
   const socket = newSocket(u64(place[0]));
   if (failed(socket)) {
     return socket;
   }
-  const result = answerOf(#call(#imported(CONNECT), socket, addressOf([...place]), sizeOf(place), 0, 0, 0));
-  if (failed(result) && !isFailure(result, NOT_YET)) {
-    closeSocket(socket);
-    return result;
+  // The system reads the address from an array that is alive, with its size.
+  raw {
+    const result = answerOf(#call(#imported(CONNECT), socket, addressOf([...place]), sizeOf(place), 0, 0, 0));
+    if (failed(result) && !isFailure(result, NOT_YET)) {
+      closeSocket(socket);
+      return result;
+    }
   }
   return socket;
 }
 
 // How that ended, once the socket can be written.
-export function endConnection(socket: u64): u64 {
+export function endConnection(socket: u64): u64 uses memory.raw {
   const error = zeros(4);
   const size: u8[] = [4, 0, 0, 0];
-  const result = answerOf(#call(#imported(GET_OPTION), socket, ANY_LEVEL, 0x1007, addressOf(error), addressOf(size), 0)); // SO_ERROR
-  const code = word32(error, 0);
-  return failed(result) ? result : code === 0 ? 0 : reasonFor(code);
+  // The system writes to arrays no more than the size that it is given.
+  raw {
+    const result = answerOf(#call(#imported(GET_OPTION), socket, ANY_LEVEL, 0x1007, addressOf(error), addressOf(size), 0)); // SO_ERROR
+    const code = word32(error, 0);
+    return failed(result) ? result : code === 0 ? 0 : reasonFor(code);
+  }
 }
 
-export function openListener(place: readonly u8[]): u64 {
+export function openListener(place: readonly u8[]): u64 uses memory.raw {
   const socket = newSocket(u64(place[0]));
   if (failed(socket)) {
     return socket;
   }
   let result = setOption(socket, ANY_LEVEL, 0xfffffffb); // SO_EXCLUSIVEADDRUSE: no other program can take the port
-  if (place[0] === FAMILY_6) {
-    const off = zeros(4);
-    #call(#imported(SET_OPTION), socket, 41, 27, addressOf(off), 4, 0); // IPV6_V6ONLY
+  // The system reads the address from an array that is alive, with its size.
+  raw {
+    if (place[0] === FAMILY_6) {
+      const off = zeros(4);
+      #call(#imported(SET_OPTION), socket, 41, 27, addressOf(off), 4, 0); // IPV6_V6ONLY
+    }
+    result = failed(result) ? result : answerOf(#call(#imported(BIND), socket, addressOf([...place]), sizeOf(place), 0, 0, 0));
+    result = failed(result) ? result : answerOf(#call(#imported(LISTEN), socket, WAITING_LINE, 0, 0, 0, 0));
   }
-  result = failed(result) ? result : answerOf(#call(#imported(BIND), socket, addressOf([...place]), sizeOf(place), 0, 0, 0));
-  result = failed(result) ? result : answerOf(#call(#imported(LISTEN), socket, WAITING_LINE, 0, 0, 0, 0));
   if (failed(result)) {
     closeSocket(socket);
     return result;
@@ -171,43 +192,58 @@ export function openListener(place: readonly u8[]): u64 {
 }
 
 // The next connection that waits. Its address goes to peer.
-export function takeConnection(listener: u64, ref peer: u8[]): u64 {
-  while (true) {
-    const size: u8[] = [28, 0, 0, 0];
-    const result: u64 = #call(#imported(ACCEPT), listener, addressOf(peer), addressOf(size), 0, 0, 0);
-    if (result !== NOTHING) {
-      const socket = unblocked(result);
-      if (!failed(socket)) {
-        return socket;
+export function takeConnection(listener: u64, ref peer: u8[]): u64 uses memory.raw {
+  // The system writes to an array no more than the size that it is given.
+  raw {
+    while (true) {
+      const size: u8[] = [28, 0, 0, 0];
+      const result: u64 = #call(#imported(ACCEPT), listener, addressOf(peer), addressOf(size), 0, 0, 0);
+      if (result !== NOTHING) {
+        const socket = unblocked(result);
+        if (!failed(socket)) {
+          return socket;
+        }
+        continue;
       }
-      continue;
-    }
-    const error: u64 = #failure();
-    if (error !== 10054) { // that connection ended before anyone took it
-      return reasonFor(error);
+      const error: u64 = #failure();
+      if (error !== 10054) { // that connection ended before anyone took it
+        return reasonFor(error);
+      }
     }
   }
 }
 
 // The address of this side.
-export function boundTo(socket: u64): u8[] {
+export function boundTo(socket: u64): u8[] uses memory.raw {
   const place = zeros(28);
   const size: u8[] = [28, 0, 0, 0];
-  #call(#imported(GET_NAME), socket, addressOf(place), addressOf(size), 0, 0, 0);
+  // The system writes to an array no more than the size that it is given.
+  raw {
+    #call(#imported(GET_NAME), socket, addressOf(place), addressOf(size), 0, 0, 0);
+  }
   return place;
 }
 
-export function receive(socket: u64, address: u64, size: u64): u64 {
-  return answerOf(#call(#imported(RECEIVE), socket, address, Math.min(size, MOST_READ), 0, 0, 0));
+export function receive(socket: u64, address: u64, size: u64): u64 uses memory.raw {
+  // Who calls gives the address of a text that is alive and the room in it.
+  raw {
+    return answerOf(#call(#imported(RECEIVE), socket, address, Math.min(size, MOST_READ), 0, 0, 0));
+  }
 }
 
 // more: what follows comes right after, which only Linux can use.
-export function send(socket: u64, address: u64, size: u64, more: boolean): u64 {
-  return answerOf(#call(#imported(SEND), socket, address, Math.min(size, MOST_SENT), 0, 0, 0));
+export function send(socket: u64, address: u64, size: u64, more: boolean): u64 uses memory.raw {
+  // Who calls gives the address of a text that is alive and its size.
+  raw {
+    return answerOf(#call(#imported(SEND), socket, address, Math.min(size, MOST_SENT), 0, 0, 0));
+  }
 }
 
-export function endSending(socket: u64): u64 {
-  return answerOf(#call(#imported(SHUT_DOWN), socket, 1, 0, 0, 0, 0));
+export function endSending(socket: u64): u64 uses memory.raw {
+  // The call gets a handle, not addresses.
+  raw {
+    return answerOf(#call(#imported(SHUT_DOWN), socket, 1, 0, 0, 0, 0));
+  }
 }
 
 // The function that closes a socket, if it is not the one for files.
@@ -215,8 +251,11 @@ export function closerOf(): u64 {
   return #imported(CLOSE_SOCKET);
 }
 
-export function closeSocket(socket: u64): void {
-  #call(#imported(CLOSE_SOCKET), socket, 0, 0, 0, 0, 0);
+export function closeSocket(socket: u64): void uses memory.raw {
+  // The call gets a handle, not addresses.
+  raw {
+    #call(#imported(CLOSE_SOCKET), socket, 0, 0, 0, 0, 0);
+  }
 }
 
 // ---------------------------------------------------------------- many at the same time
@@ -284,21 +323,24 @@ export function forget(ref p: Poller, id: u64): void {
 
 // How many of them have something to do, after waiting up to so many milliseconds, or for as long
 // as it takes if it is NOTHING. numberAt says which ones.
-export function waitAny(ref p: Poller, ms: u64): usize {
+export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
   let left = ms;
   p.ready = [];
-  while (true) {
-    const now = Math.min(left, LONGEST_WAIT);
-    let count: u64 = 0;
-    if (p.count === 0) {
-      #call(#imported(SLEEP), now, 0, 0, 0, 0, 0);
-    } else {
-      count = #call(#imported(POLL), addressOf(p.entries), u64(p.count), now, 0, 0, 0) & 0xffffffff;
-    }
-    p.rang = p.rang || #stops() !== 0;
-    left = left === NOTHING ? left : left - now;
-    if (count !== 0 || left === 0 || p.rang) {
-      break;
+  // The system reads and writes in an array that is alive, up to the size that it is given.
+  raw {
+    while (true) {
+      const now = Math.min(left, LONGEST_WAIT);
+      let count: u64 = 0;
+      if (p.count === 0) {
+        #call(#imported(SLEEP), now, 0, 0, 0, 0, 0);
+      } else {
+        count = #call(#imported(POLL), addressOf(p.entries), u64(p.count), now, 0, 0, 0) & 0xffffffff;
+      }
+      p.rang = p.rang || #stops() !== 0;
+      left = left === NOTHING ? left : left - now;
+      if (count !== 0 || left === 0 || p.rang) {
+        break;
+      }
     }
   }
   for (let i: usize = 0; i < p.count; i++) {
@@ -314,25 +356,31 @@ export function numberAt(p: Poller, i: usize): u64 {
 }
 
 // From now on, Ctrl+C and who asks the program to end only make hasRung say so. A second time ends it.
-export function hangBell(ref p: Poller): void {
+export function hangBell(ref p: Poller): void uses memory.raw {
   p.handler = #onStop(0);
-  #call(#imported(SET_STOP_HANDLER), p.handler, 1, 0, 0, 0, 0);
+  // The system gets the address of a function that is always in the program.
+  raw {
+    #call(#imported(SET_STOP_HANDLER), p.handler, 1, 0, 0, 0, 0);
+  }
 }
 
 export function hasRung(p: Poller): boolean {
   return p.rang;
 }
 
-export function closePoller(ref p: Poller): void {
-  if (p.handler !== 0) {
-    #call(#imported(SET_STOP_HANDLER), p.handler, 0, 0, 0, 0, 0);
+export function closePoller(ref p: Poller): void uses memory.raw {
+  // The call gets a handle, not addresses.
+  raw {
+    if (p.handler !== 0) {
+      #call(#imported(SET_STOP_HANDLER), p.handler, 0, 0, 0, 0, 0);
+    }
   }
 }
 
 // ---------------------------------------------------------------- names
 
 // Adds the addresses that a name has, with this port, until a moment. The name can be an address.
-export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]): u64 {
+export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]): u64 uses memory.raw {
   const numbers = numbersOf(name);
   if (numbers !== null) {
     found.push(placeAt(numbers, port, FAMILY_6));
@@ -349,54 +397,57 @@ export function lookUp(name: string, port: u16, deadline: u64, ref found: u8[][]
     return 0;
   }
   const about = zeros(512);
-  const started: u64 = #call(#imported(START), 0x202, addressOf(about), 0, 0, 0, 0) & 0xffffffff;
-  if (started !== 0) {
-    return withCode(OTHER, started);
-  }
-  const event: u64 = #call(#imported(NEW_EVENT), 0, 0, 0, 0, 0, 0);
-  const overlapped = zeros(32);
-  put64(ref overlapped, 24, event);
-  const hints = zeros(72);
-  put32(ref hints, 8, 1); // SOCK_STREAM
-  const list = zeros(8);
-  const request = zeros(8);
-  // The system writes to these after the call returns: they are used until it says that it ended.
-  let result: u64 = #callLong(#imported(FIND_NAME), [
-    addressOf(wide), 0, 0, 0, addressOf(hints), addressOf(list), 0, addressOf(overlapped), 0, addressOf(request),
-  ]) & 0xffffffff;
-  let isLate: boolean = false;
-  if (result === PENDING) {
-    const now = steady();
-    const ms: u64 = now >= deadline ? 0 : Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
-    isLate = (#call(#imported(WAIT), event, ms, 0, 0, 0, 0) & 0xffffffff) !== 0;
+  // The list that the system gives is read only until it is given back, and it has the shape that the system documents.
+  raw {
+    const started: u64 = #call(#imported(START), 0x202, addressOf(about), 0, 0, 0, 0) & 0xffffffff;
+    if (started !== 0) {
+      return withCode(OTHER, started);
+    }
+    const event: u64 = #call(#imported(NEW_EVENT), 0, 0, 0, 0, 0, 0);
+    const overlapped = zeros(32);
+    put64(ref overlapped, 24, event);
+    const hints = zeros(72);
+    put32(ref hints, 8, 1); // SOCK_STREAM
+    const list = zeros(8);
+    const request = zeros(8);
+    // The system writes to these after the call returns: they are used until it says that it ended.
+    let result: u64 = #callLong(#imported(FIND_NAME), [
+      addressOf(wide), 0, 0, 0, addressOf(hints), addressOf(list), 0, addressOf(overlapped), 0, addressOf(request),
+    ]) & 0xffffffff;
+    let isLate: boolean = false;
+    if (result === PENDING) {
+      const now = steady();
+      const ms: u64 = now >= deadline ? 0 : Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
+      isLate = (#call(#imported(WAIT), event, ms, 0, 0, 0, 0) & 0xffffffff) !== 0;
+      if (isLate) {
+        #call(#imported(STOP_NAME), addressOf(request), 0, 0, 0, 0, 0);
+        #call(#imported(WAIT), event, 0xffffffff, 0, 0, 0, 0);
+      }
+      result = #call(#imported(NAME_RESULT), addressOf(overlapped), 0, 0, 0, 0, 0) & 0xffffffff;
+    }
+    #call(#imported(CLOSE_EVENT), event, 0, 0, 0, 0, 0);
+    const first = word64(list, 0);
+    for (let at = first; at !== 0; at = ptr<u64>(at + 64).read()) {
+      const place: u64 = ptr<u64>(at + 32).read();
+      const family: u64 = place === 0 ? 0 : ptr<u64>(place).read() & 0xffff;
+      if (family === 2) {
+        found.push(placeAt(bytesOf([ptr<u64>(place).read() >> 32], 4), port, FAMILY_6));
+      } else if (family === u64(FAMILY_6)) {
+        found.push(placeAt(bytesOf([ptr<u64>(place + 8).read(), ptr<u64>(place + 16).read()], 16), port, FAMILY_6));
+      }
+    }
+    if (first !== 0) {
+      #call(#imported(FREE_NAMES), first, 0, 0, 0, 0, 0);
+    }
+    if (found.length > 0) {
+      return 0;
+    }
     if (isLate) {
-      #call(#imported(STOP_NAME), addressOf(request), 0, 0, 0, 0, 0);
-      #call(#imported(WAIT), event, 0xffffffff, 0, 0, 0, 0);
+      return TIMED_OUT;
     }
-    result = #call(#imported(NAME_RESULT), addressOf(overlapped), 0, 0, 0, 0, 0) & 0xffffffff;
+    const kind: u64 = result === 10060 ? TIMED_OUT : result === 0 || result === 11001 || result === 11004 ? NO_NAME : OTHER; // WSAHOST_NOT_FOUND and WSANO_DATA
+    return withCode(kind, result);
   }
-  #call(#imported(CLOSE_EVENT), event, 0, 0, 0, 0, 0);
-  const first = word64(list, 0);
-  for (let at = first; at !== 0; at = #word(at + 64)) {
-    const place: u64 = #word(at + 32);
-    const family: u64 = place === 0 ? 0 : #word(place) & 0xffff;
-    if (family === 2) {
-      found.push(placeAt(bytesOf([#word(place) >> 32], 4), port, FAMILY_6));
-    } else if (family === u64(FAMILY_6)) {
-      found.push(placeAt(bytesOf([#word(place + 8), #word(place + 16)], 16), port, FAMILY_6));
-    }
-  }
-  if (first !== 0) {
-    #call(#imported(FREE_NAMES), first, 0, 0, 0, 0, 0);
-  }
-  if (found.length > 0) {
-    return 0;
-  }
-  if (isLate) {
-    return TIMED_OUT;
-  }
-  const kind: u64 = result === 10060 ? TIMED_OUT : result === 0 || result === 11001 || result === 11004 ? NO_NAME : OTHER; // WSAHOST_NOT_FOUND and WSANO_DATA
-  return withCode(kind, result);
 }
 
 function bytesOf(words: readonly u64[], count: usize): u8[] {

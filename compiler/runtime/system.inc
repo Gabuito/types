@@ -107,6 +107,55 @@ word_at:
         mov     rax, [rax]
         ret
 
+; #peek(address, type): any, the integer of this type that is there, extended to 64 bits. The types are
+; numbered as in src/defs.ty: i8 to i64 are 1 to 4, and u8 to usize, 5 to 9.
+peek:
+        mov     rcx, [rsp+8]
+        cmp     eax, 5
+        je      .u8
+        jb      .signed
+        cmp     eax, 7
+        je      .u32
+        jb      .u16
+.whole: mov     rax, [rcx]
+        ret
+.u8:    movzx   eax, byte [rcx]
+        ret
+.u16:   movzx   eax, word [rcx]
+        ret
+.u32:   mov     eax, [rcx]
+        ret
+.signed:
+        cmp     eax, 2
+        je      .i16
+        jb      .i8
+        cmp     eax, 4
+        je      .whole
+        movsxd  rax, dword [rcx]
+        ret
+.i16:   movsx   rax, word [rcx]
+        ret
+.i8:    movsx   rax, byte [rcx]
+        ret
+
+; #poke(address, value, size): void, the first bytes of the value, which are 1, 2, 4 or 8.
+poke:
+        mov     rcx, [rsp+8]
+        mov     rdx, [rsp+16]
+        cmp     eax, 2
+        je      .two
+        jb      .one
+        cmp     eax, 4
+        je      .four
+        mov     [rcx], rdx
+        ret
+.one:   mov     [rcx], dl
+        ret
+.two:   mov     [rcx], dx
+        ret
+.four:  mov     [rcx], edx
+        ret
+
 ; #plain(text, from): usize, the first byte from this one on that a string of JSON cannot have as it
 ; is, or that is not ASCII: a quote, a backslash or a control character. The length if there is none.
 text_plain:

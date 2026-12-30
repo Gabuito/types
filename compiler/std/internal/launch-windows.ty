@@ -126,15 +126,18 @@ function quoted(arg: string): string {
 // ---------------------------------------------------------------- while it runs
 
 // Reads what there is in a pipe, without waiting. False if it passes the limit.
-function receive(ref pipes: u8[], place: usize, ref c: Collected, limit: usize, ref some: boolean[]): boolean {
+function receive(ref pipes: u8[], place: usize, ref c: Collected, limit: usize, ref some: boolean[]): boolean uses memory.raw {
   const count = zeros(8);
   const handle = word64(pipes, place * 8);
   if (handle === 0) {
     return true;
   }
-  if ((#call(#imported(PEEK), handle, 0, 0, 0, addressOf(count), 0) & 0xffffffff) === 0) { // nobody writes to it any more
-    closeEnd(ref pipes, place);
-    return true;
+  // The system writes to the part no more than the room that is left in it.
+  raw {
+    if ((#call(#imported(PEEK), handle, 0, 0, 0, addressOf(count), 0) & 0xffffffff) === 0) { // nobody writes to it any more
+      closeEnd(ref pipes, place);
+      return true;
+    }
   }
   let left = word32(count, 0);
   while (left > 0) {
@@ -153,30 +156,33 @@ function receive(ref pipes: u8[], place: usize, ref c: Collected, limit: usize, 
 }
 
 // Writes what fits of the input, without waiting. Returns how much was already sent.
-function send(ref pipes: u8[], input: string, sent: usize, ref some: boolean[]): usize {
+function send(ref pipes: u8[], input: string, sent: usize, ref some: boolean[]): usize uses memory.raw {
   const handle = word64(pipes, 8);
   if (handle === 0) {
     return sent;
   }
   let place = sent;
   let size = input.length - sent;
-  while (size > 0) {
-    const count = zeros(8);
-    const result: u64 = #call(#imported(WRITE_FILE), handle, addressOfText(input) + u64(place), u64(size), addressOf(count), 0, 0) & 0xffffffff;
-    if (result === 0) { // it does not want to read more
-      closeEnd(ref pipes, 1);
-      return place;
-    }
-    if (word32(count, 0) === 0) { // a part that is larger than the space left does not go at all
-      if (size <= 512) {
+  // The system reads from the text no more than what was not sent of it.
+  raw {
+    while (size > 0) {
+      const count = zeros(8);
+      const result: u64 = #call(#imported(WRITE_FILE), handle, addressOfText(input) + u64(place), u64(size), addressOf(count), 0, 0) & 0xffffffff;
+      if (result === 0) { // it does not want to read more
+        closeEnd(ref pipes, 1);
         return place;
       }
-      size = size > 4096 ? 4096 : 512;
-      continue;
+      if (word32(count, 0) === 0) { // a part that is larger than the space left does not go at all
+        if (size <= 512) {
+          return place;
+        }
+        size = size > 4096 ? 4096 : 512;
+        continue;
+      }
+      some[0] = true;
+      place += usize(word32(count, 0));
+      size = Math.min(input.length - place, size);
     }
-    some[0] = true;
-    place += usize(word32(count, 0));
-    size = Math.min(input.length - place, size);
   }
   if (place === input.length) {
     closeEnd(ref pipes, 1);
@@ -186,7 +192,7 @@ function send(ref pipes: u8[], input: string, sent: usize, ref some: boolean[]):
 
 // Exchanges bytes with the program, after waiting for so many milliseconds at most if there are
 // none. True if it ended, or if there is no more to do with it: then finish must come.
-export function step(ref r: Running, wait: u64): boolean {
+export function step(ref r: Running, wait: u64): boolean uses memory.raw {
   if (r.result !== 0) {
     return true;
   }
@@ -200,25 +206,28 @@ export function step(ref r: Running, wait: u64): boolean {
   const some: boolean[] = [false];
   const end = now + Math.min(wait, (r.deadline - now) / 1_000_000 + 1) * 1_000_000;
   let pause: u64 = 0;
-  while (true) {
-    // What the program wrote before it ended is already in the pipes when this says that it ended.
-    const hasEnded: boolean = (#call(#imported(WAIT), process, pause, 0, 0, 0, 0) & 0xffffffff) === 0;
-    r.sent = send(ref r.pipes, r.order.input, r.sent, ref some);
-    if (!receive(ref r.pipes, 2, ref r.output, r.order.limit, ref some) || !receive(ref r.pipes, 4, ref r.errors, r.order.limit + r.order.more, ref some)) {
-      r.result = TOO_LONG;
-      return true;
+  // The call gets a handle and numbers, not addresses.
+  raw {
+    while (true) {
+      // What the program wrote before it ended is already in the pipes when this says that it ended.
+      const hasEnded: boolean = (#call(#imported(WAIT), process, pause, 0, 0, 0, 0) & 0xffffffff) === 0;
+      r.sent = send(ref r.pipes, r.order.input, r.sent, ref some);
+      if (!receive(ref r.pipes, 2, ref r.output, r.order.limit, ref some) || !receive(ref r.pipes, 4, ref r.errors, r.order.limit + r.order.more, ref some)) {
+        r.result = TOO_LONG;
+        return true;
+      }
+      if (hasEnded) {
+        const code = zeros(8);
+        #call(#imported(GET_CODE), process, addressOf(code), 0, 0, 0, 0);
+        r.code = word32(code, 0);
+        return true;
+      }
+      const time = steady(); // a pause can take longer than what was asked for
+      if (some[0] || time >= end) {
+        return false;
+      }
+      pause = Math.min(pause + 1, Math.min(10, (end - time) / 1_000_000 + 1));
     }
-    if (hasEnded) {
-      const code = zeros(8);
-      #call(#imported(GET_CODE), process, addressOf(code), 0, 0, 0, 0);
-      r.code = word32(code, 0);
-      return true;
-    }
-    const time = steady(); // a pause can take longer than what was asked for
-    if (some[0] || time >= end) {
-      return false;
-    }
-    pause = Math.min(pause + 1, Math.min(10, (end - time) / 1_000_000 + 1));
   }
 }
 
@@ -232,7 +241,7 @@ function refusal(): u64 {
 }
 
 // Creates the process, which does not run yet. Its handle and that of its thread go to `made`.
-function create(path: u8[], line: u8[], folder: u8[] | null, pipes: u8[], ref made: u8[]): u64 {
+function create(path: u8[], line: u8[], folder: u8[] | null, pipes: u8[], ref made: u8[]): u64 uses memory.raw {
   const handles = zeros(24);
   const start = zeros(112); // STARTUPINFOEXW
   put32(ref start, 0, 112);
@@ -245,19 +254,22 @@ function create(path: u8[], line: u8[], folder: u8[] | null, pipes: u8[], ref ma
   const list = zeros(128); // the only handles that it inherits
   const size = zeros(8);
   put64(ref size, 0, 128);
-  if ((#call(#imported(START_LIST), addressOf(list), 1, 0, addressOf(size), 0, 0) & 0xffffffff) === 0
-    || (#callLong(#imported(ADD_TO_LIST), [addressOf(list), 0, 0x20002, addressOf(handles), 24, 0, 0]) & 0xffffffff) === 0) {
-    return asKind(failure(), OTHER);
+  // The texts and structures whose addresses go to the system are in variables until it answers.
+  raw {
+    if ((#call(#imported(START_LIST), addressOf(list), 1, 0, addressOf(size), 0, 0) & 0xffffffff) === 0
+      || (#callLong(#imported(ADD_TO_LIST), [addressOf(list), 0, 0x20002, addressOf(handles), 24, 0, 0]) & 0xffffffff) === 0) {
+      return asKind(failure(), OTHER);
+    }
+    put64(ref start, 104, addressOf(list));
+    const where: u64 = folder === null ? 0 : addressOf(folder);
+    const flags: u64 = 0x80004; // EXTENDED_STARTUPINFO_PRESENT and CREATE_SUSPENDED
+    const result: u64 = #callLong(#imported(CREATE_PROCESS), [addressOf(path), addressOf(line), 0, 0, 1, flags, 0, where, addressOf(start), addressOf(made)]);
+    return (result & 0xffffffff) === 0 ? refusal() : 0;
   }
-  put64(ref start, 104, addressOf(list));
-  const where: u64 = folder === null ? 0 : addressOf(folder);
-  const flags: u64 = 0x80004; // EXTENDED_STARTUPINFO_PRESENT and CREATE_SUSPENDED
-  const result: u64 = #callLong(#imported(CREATE_PROCESS), [addressOf(path), addressOf(line), 0, 0, 1, flags, 0, where, addressOf(start), addressOf(made)]);
-  return (result & 0xffffffff) === 0 ? refusal() : 0;
 }
 
 // Starts a program. If it fails, that is in the result.
-export function begin(order: Order): Running {
+export function begin(order: Order): Running uses memory.raw {
   const running = newRunning(order);
   const reason: u64[] = [0];
   const words: string[] = [quoted(order.name ?? order.program)];
@@ -282,38 +294,41 @@ export function begin(order: Order): Running {
   running.pipes = pipes;
   const made = zeros(24); // PROCESS_INFORMATION
   let result: u64 = 0;
-  for (let i: usize = 0; i < 3 && result === 0; i++) {
-    const at = addressOf(pipes) + u64(i * 16);
-    result = (#call(#imported(CREATE_PIPE), at, at + 8, addressOf(security), 65536, 0, 0) & 0xffffffff) === 0 ? asKind(failure(), OTHER) : 0;
+  // The system reads and writes in arrays that are alive, with the sizes that it expects.
+  raw {
+    for (let i: usize = 0; i < 3 && result === 0; i++) {
+      const at = addressOf(pipes) + u64(i * 16);
+      result = (#call(#imported(CREATE_PIPE), at, at + 8, addressOf(security), 65536, 0, 0) & 0xffffffff) === 0 ? asKind(failure(), OTHER) : 0;
+    }
+    const job: u64 = #call(#imported(CREATE_JOB), 0, 0, 0, 0, 0, 0);
+    if (result === 0) {
+      result = job === 0 ? asKind(failure(), OTHER) : create(path, line, order.directory === null ? null : folder, pipes, ref made);
+    }
+    const theirs: usize[] = [0, 3, 5];
+    for (const place of theirs) {
+      closeEnd(ref pipes, place);
+    }
+    if (result !== 0) {
+      closeHandle(job);
+      running.result = result;
+      return running;
+    }
+    const process = word64(made, 0);
+    running.handles = [process, job];
+    // All that comes from it is in the same job, even if it changes the console or the group.
+    const joined: u64 = #call(#imported(JOIN_JOB), job, process, 0, 0, 0, 0) & 0xffffffff;
+    if (joined === 0) {
+      running.result = asKind(failure(), OTHER);
+      #call(#imported(END), process, 1, 0, 0, 0, 0);
+    } else {
+      #call(#imported(RESUME), word64(made, 8), 0, 0, 0, 0, 0);
+    }
+    closeHandle(word64(made, 8));
+    running.deadline = steady() + order.timeout * 1_000_000;
+    const mode = zeros(4);
+    put32(ref mode, 0, 1); // PIPE_NOWAIT
+    #call(#imported(SET_PIPE), word64(pipes, 8), addressOf(mode), 0, 0, 0, 0);
   }
-  const job: u64 = #call(#imported(CREATE_JOB), 0, 0, 0, 0, 0, 0);
-  if (result === 0) {
-    result = job === 0 ? asKind(failure(), OTHER) : create(path, line, order.directory === null ? null : folder, pipes, ref made);
-  }
-  const theirs: usize[] = [0, 3, 5];
-  for (const place of theirs) {
-    closeEnd(ref pipes, place);
-  }
-  if (result !== 0) {
-    closeHandle(job);
-    running.result = result;
-    return running;
-  }
-  const process = word64(made, 0);
-  running.handles = [process, job];
-  // All that comes from it is in the same job, even if it changes the console or the group.
-  const joined: u64 = #call(#imported(JOIN_JOB), job, process, 0, 0, 0, 0) & 0xffffffff;
-  if (joined === 0) {
-    running.result = asKind(failure(), OTHER);
-    #call(#imported(END), process, 1, 0, 0, 0, 0);
-  } else {
-    #call(#imported(RESUME), word64(made, 8), 0, 0, 0, 0, 0);
-  }
-  closeHandle(word64(made, 8));
-  running.deadline = steady() + order.timeout * 1_000_000;
-  const mode = zeros(4);
-  put32(ref mode, 0, 1); // PIPE_NOWAIT
-  #call(#imported(SET_PIPE), word64(pipes, 8), addressOf(mode), 0, 0, 0, 0);
   if (order.input === "") {
     closeEnd(ref pipes, 1);
   }
@@ -321,14 +336,17 @@ export function begin(order: Order): Running {
 }
 
 // Ends what is left of the program, if it did not end by itself.
-export function finish(ref r: Running): void {
-  if (r.handles.length !== 0) {
-    if (r.result !== 0 || r.order.ends) {
-      #call(#imported(END_JOB), r.handles[1], 1, 0, 0, 0, 0);
-      #call(#imported(WAIT), r.handles[0], 0xffffffff, 0, 0, 0, 0);
+export function finish(ref r: Running): void uses memory.raw {
+  // The calls get handles and numbers, not addresses.
+  raw {
+    if (r.handles.length !== 0) {
+      if (r.result !== 0 || r.order.ends) {
+        #call(#imported(END_JOB), r.handles[1], 1, 0, 0, 0, 0);
+        #call(#imported(WAIT), r.handles[0], 0xffffffff, 0, 0, 0, 0);
+      }
+      closeHandle(r.handles[0]);
+      closeHandle(r.handles[1]);
     }
-    closeHandle(r.handles[0]);
-    closeHandle(r.handles[1]);
   }
   for (let i: usize = 0; i < r.pipes.length / 8; i++) {
     closeEnd(ref r.pipes, i);

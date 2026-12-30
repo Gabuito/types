@@ -66,11 +66,14 @@ function kindFor(code: u64): u64 {
   }
 }
 
-function ask(call: u64, a: u64, b: u64, c: u64, d: u64, e: u64): u64 {
-  while (true) {
-    const result: u64 = #call(call, a, b, c, d, e, 0);
-    if (result !== INTERRUPTED) {
-      return answerOf(result);
+function ask(call: u64, a: u64, b: u64, c: u64, d: u64, e: u64): u64 uses memory.raw {
+  // Who calls gives addresses of what is alive, with its size.
+  raw {
+    while (true) {
+      const result: u64 = #call(call, a, b, c, d, e, 0);
+      if (result !== INTERRUPTED) {
+        return answerOf(result);
+      }
     }
   }
 }
@@ -82,25 +85,28 @@ function setOption(socket: u64, level: u64, option: u64): void {
 
 // Waits until this can be read or written, which is 0, or until a moment, which is TIMED_OUT. The system can also
 // refuse to wait, and who asks again and again would never stop: that is the other failure.
-export function waitFor(socket: u64, what: u64, deadline: u64): u64 {
+export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.raw {
   const entry = zeros(8);
-  while (true) {
-    put32(ref entry, 0, socket);
-    put32(ref entry, 4, what);
-    let ms: u64 = NOTHING;
-    if (deadline !== NOTHING) {
-      const now = steady();
-      if (now >= deadline) {
-        return TIMED_OUT;
+  // The system reads and writes in an array that is alive, with the size that it is given.
+  raw {
+    while (true) {
+      put32(ref entry, 0, socket);
+      put32(ref entry, 4, what);
+      let ms: u64 = NOTHING;
+      if (deadline !== NOTHING) {
+        const now = steady();
+        if (now >= deadline) {
+          return TIMED_OUT;
+        }
+        ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
       }
-      ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
-    }
-    const count: u64 = #call(CALL_POLL, addressOf(entry), 1, ms, 0, 0, 0);
-    if (count === 1) {
-      return 0;
-    }
-    if (count !== 0 && count !== INTERRUPTED) {
-      return answerOf(count);
+      const count: u64 = #call(CALL_POLL, addressOf(entry), 1, ms, 0, 0, 0);
+      if (count === 1) {
+        return 0;
+      }
+      if (count !== 0 && count !== INTERRUPTED) {
+        return answerOf(count);
+      }
     }
   }
 }
@@ -149,19 +155,22 @@ export function openListener(place: readonly u8[]): u64 {
 }
 
 // The next connection that waits. Its address goes to peer.
-export function takeConnection(listener: u64, ref peer: u8[]): u64 {
-  while (true) {
-    const size: u8[] = [28, 0, 0, 0];
-    const result: u64 = #call(CALL_ACCEPT, listener, addressOf(peer), addressOf(size), NO_WAIT, 0, 0);
-    if (result <= NOTHING - 4095) {
-      setOption(result, 6, 1);
-      return result;
-    }
-    switch (NOTHING - result + 1) {
-      case 4: case 64: case 71: case 92: case 95: case 100: case 101: case 103: case 112: case 113:
-        break; // that connection ended before anyone took it
-      default:
-        return answerOf(result);
+export function takeConnection(listener: u64, ref peer: u8[]): u64 uses memory.raw {
+  // The system writes to an array no more than the size that it is given.
+  raw {
+    while (true) {
+      const size: u8[] = [28, 0, 0, 0];
+      const result: u64 = #call(CALL_ACCEPT, listener, addressOf(peer), addressOf(size), NO_WAIT, 0, 0);
+      if (result <= NOTHING - 4095) {
+        setOption(result, 6, 1);
+        return result;
+      }
+      switch (NOTHING - result + 1) {
+        case 4: case 64: case 71: case 92: case 95: case 100: case 101: case 103: case 112: case 113:
+          break; // that connection ended before anyone took it
+        default:
+          return answerOf(result);
+      }
     }
   }
 }
@@ -233,22 +242,25 @@ export function watch(ref p: Poller, socket: u64, id: u64, what: u64, before: u6
 
 // How many of them have something to do, after waiting up to so many milliseconds, or for as long
 // as it takes if it is NOTHING. numberAt says which ones.
-export function waitAny(ref p: Poller, ms: u64): usize {
-  const count: u64 = #call(CALL_POLLER_WAIT, p.handle, addressOf(p.events), u64(MOST_EVENTS), ms === NOTHING ? ms : Math.min(ms, 0x7fffffff), 0, 0);
-  if (failed(answerOf(count))) {
-    return 0;
-  }
-  let kept: usize = 0;
-  for (let i: usize = 0; i < usize(count); i++) {
-    const id = word32(p.events, i * EVENT_SIZE + 4);
-    if (id === BELL) {
-      p.rang = true;
-    } else {
-      put32(ref p.events, kept * EVENT_SIZE + 4, id);
-      kept++;
+export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
+  // The system writes to an array no more than the events that fit in it.
+  raw {
+    const count: u64 = #call(CALL_POLLER_WAIT, p.handle, addressOf(p.events), u64(MOST_EVENTS), ms === NOTHING ? ms : Math.min(ms, 0x7fffffff), 0, 0);
+    if (failed(answerOf(count))) {
+      return 0;
     }
+    let kept: usize = 0;
+    for (let i: usize = 0; i < usize(count); i++) {
+      const id = word32(p.events, i * EVENT_SIZE + 4);
+      if (id === BELL) {
+        p.rang = true;
+      } else {
+        put32(ref p.events, kept * EVENT_SIZE + 4, id);
+        kept++;
+      }
+    }
+    return kept;
   }
-  return kept;
 }
 
 export function numberAt(p: Poller, i: usize): u64 {

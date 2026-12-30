@@ -7,8 +7,11 @@ export function zeros(size: usize): u8[] {
   return new Array<u8>(size).fill(0);
 }
 
-export function addressOf(bytes: u8[]): u64 {
-  return #word(#place(bytes) + 16) + 16;
+export function addressOf(bytes: u8[]): u64 uses memory.raw {
+  // An array has the address of its room 16 bytes after its start, and the numbers 16 after that.
+  raw {
+    return ptr<u64>(#place(bytes) + 16).read() + 16;
+  }
 }
 
 export function addressOfText(text: string): u64 {
@@ -40,28 +43,37 @@ export function put64(ref bytes: u8[], at: usize, value: u64): void {
 }
 
 // The text that these bytes are.
-export function textAt(bytes: readonly u8[], start: usize, end: usize): string {
+export function textAt(bytes: readonly u8[], start: usize, end: usize): string uses memory.raw {
   const text = #text(end - start);
-  for (let i = start; i < end; i++) {
-    #put(text, i - start, bytes[i]);
+  // The text has one byte for each number.
+  raw {
+    for (let i = start; i < end; i++) {
+      #put(text, i - start, bytes[i]);
+    }
   }
   return text;
 }
 
-// One byte of the memory of the process, read with those around it.
-export function byteAt(address: u64): u8 {
-  return u8(#word(address & 0xfffffffffffffff8) >> (address & 7) * 8 & 255);
+// One byte of the memory of the process.
+export function byteAt(address: u64): u8 uses memory.raw {
+  // Who calls gives an address that the system gave.
+  raw {
+    return ptr<u8>(address).read();
+  }
 }
 
 // The text at an address, up to the zero that ends it.
-export function textFrom(address: u64): string {
+export function textFrom(address: u64): string uses memory.raw {
   let length: u64 = 0;
   while (byteAt(address + length) !== 0) {
     length++;
   }
   const text = #text(usize(length));
-  for (let i: u64 = 0; i < length; i++) {
-    #put(text, usize(i), byteAt(address + i));
+  // The text has as many bytes as were counted.
+  raw {
+    for (let i: u64 = 0; i < length; i++) {
+      #put(text, usize(i), byteAt(address + i));
+    }
   }
   return text;
 }

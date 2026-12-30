@@ -109,6 +109,7 @@ import {
   MAX_DEPTH,
   MAX_HEIGHT,
   NONE,
+  ONLY_IN_STD,
   OP_ADD,
   OP_INV,
   OP_NEG,
@@ -176,6 +177,7 @@ import {
   TR_INTERFACE,
   TY_EXIT,
   TY_I32,
+  TY_POINTER,
   TY_VOID,
   USES_ARGS,
   USES_CONNECT,
@@ -207,6 +209,7 @@ import {
   W_LISTEN,
   W_MAIN,
   W_MAP_TYPE,
+  W_MEMORY,
   W_NET,
   W_OF,
   W_OS,
@@ -215,6 +218,7 @@ import {
   W_OVERFLOW,
   W_PARSE,
   W_PROCESS,
+  W_PTR,
   W_RANDOM,
   W_RAW,
   W_READ,
@@ -976,15 +980,23 @@ function parseFunction(ref m: Compiler): void throws Rejected | Limit {
         if (m.tokens[token].kind === KW_CATCH) { // which may need the union of the errors
           m.catches = m.tokens[token + 2].value;
         }
+        if (m.tokens[token].kind === KW_RAW && m.tokens[token + 1].kind === P_LBRACE) {
+          f.hasRaw = true;
+        }
       }
       m.token = end;
     } else {
       m.parsing = f;
       m.locals = null;
       try showParameters(ref m, f);
+      m.hasRaw = false;
       const body = try parseBlock(ref m);
       f.body = body;
+      f.hasRaw = m.hasRaw;
     }
+  }
+  if (f.hasRaw && !f.declaresRaw) {
+    try rejectFunction(ref m, 601, f, "%1n has `raw { }`, so it must declare `uses memory.raw`");
   }
   release(ref m, bindings);
 }
@@ -1003,8 +1015,10 @@ export function parseUses(ref m: Compiler, ref f: Func): void throws Rejected | 
       f.effects = passed.first;
       advance(ref m);
     } else {
+      m.declaresRaw = false;
       const effect: u64 = try parseEffect(ref m);
-      f.vague = f.vague || effect === 0;
+      f.declaresRaw = f.declaresRaw || m.declaresRaw;
+      f.vague = f.vague || (effect === 0 && !m.declaresRaw);
       f.usesDeclared = f.usesDeclared | effect;
     }
     // in the parameters of a function, the comma may come before the next one
@@ -1247,6 +1261,14 @@ function parseEffect(ref m: Compiler): u64 throws Rejected {
   }
   const token: u64 = m.token;
   const word: u64 = token + 2;
+  if (wordAt(m, token) === W_MEMORY && peekNext(m) === P_DOT && wordAt(m, word) === W_RAW) {
+    if (!m.inLibrary && !m.styling) {
+      try rejectToken(ref m, 302, ONLY_IN_STD, 0);
+    }
+    m.declaresRaw = true;
+    m.token = word + 1;
+    return 0;
+  }
   if (peekNext(m) === P_DOT && (m.tokens[word].kind === K_NAME || m.tokens[word].kind > KEYWORD)) {
     const effect: u64 = effectOf(wordAt(m, token), m.tokens[word].value);
     if (effect !== 0) {
@@ -1366,6 +1388,16 @@ function parseStatement(ref m: Compiler): Node | null throws Rejected | Limit {
   }
   if (kind === KW_TRY && peekNext(m) === P_LBRACE) {
     return try parseTry(ref m);
+  }
+  if (kind === KW_RAW && peekNext(m) === P_LBRACE) {
+    if (!m.inLibrary && !m.styling) {
+      try rejectToken(ref m, 302, ONLY_IN_STD, 0);
+    }
+    advance(ref m);
+    m.hasRaw = true;
+    const block = try parseBlock(ref m);
+    block.mark = 1;
+    return block;
   }
   if (kind === KW_CONST || kind === KW_LET) {
     statement = try parseDeclaration(ref m);
@@ -1818,7 +1850,7 @@ function startsCall(m: Compiler): boolean {
 // The predefined alloc or wrap, which have a type after the name. In format, there is no outline to
 // give another number to what the file declares with that name.
 function takesScalar(m: Compiler, name: u64): boolean {
-  return (name === W_ALLOC || name === W_WRAP) && !(m.styling && declares(m, m.module, name));
+  return (name === W_ALLOC || name === W_WRAP || (name === W_PTR && m.inLibrary)) && !(m.styling && declares(m, m.module, name));
 }
 
 // Assignment, ++, -- or call, without the semicolon.
@@ -2827,7 +2859,10 @@ function parseCall(ref m: Compiler): Node throws Rejected | Limit {
   if (takesScalar(m, name)) {
     try expect(ref m, P_LT);
     const type: u64 = name === W_ALLOC ? try parseElement(ref m) : try parseScalar(ref m);
-    call.note = type;
+    call.note = name === W_PTR ? type | TY_POINTER : type;
+    if (name === W_PTR) {
+      call.value = W_WRAP;
+    }
     skipLast(ref m, P_GT);
     try expect(ref m, P_GT);
   } else if (peek(m) === P_LT) {

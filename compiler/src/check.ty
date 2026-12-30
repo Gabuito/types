@@ -21,6 +21,7 @@ import {
   isManaged,
   isNullable,
   isParameter,
+  isPointer,
   isResource,
   isStored,
   isStruct,
@@ -103,6 +104,9 @@ import {
   LIMITED_FIELDS,
   LIMITED_NULLABLE,
   LIMITED_NUMERIC,
+  L_CALL,
+  L_CALL_LONG,
+  L_COPY,
   L_FROM_BITS,
   L_HASH,
   L_IMPORTED,
@@ -110,10 +114,12 @@ import {
   L_MISUSE,
   L_NOTHING,
   L_OWNED,
+  L_PUT,
   L_REPORT,
   L_ROOM,
   L_RUN,
   L_THROWN,
+  L_WORD,
   NONE,
   OP_ADD,
   OP_AND,
@@ -180,6 +186,7 @@ import {
   TY_MODE,
   TY_NULL,
   TY_OWN,
+  TY_POINTER,
   TY_READONLY,
   TY_REF,
   TY_STRING,
@@ -1022,6 +1029,7 @@ function checkFunction(ref m: Compiler, ref f: Func): void throws Rejected | Lim
   m.inTry = 0;
   m.block = 0;
   m.inChecked = false;
+  m.inRaw = false;
   m.inLoop = 0;
   m.inSwitch = 0;
   m.factCount = 0;
@@ -1110,8 +1118,11 @@ export function checkBlock(ref m: Compiler, ref block: Node): void throws Reject
   const scope = m.scope;
   const mark = m.scopeMark;
   const count: u64 = m.factCount;
+  const outside: boolean = m.inRaw;
   m.scopeMark = scope;
+  m.inRaw = outside || block.mark === 1;
   try checkList(ref m, ref block);
+  m.inRaw = outside;
   m.factCount = count;
   m.scopeMark = mark;
   closeNames(ref m, scope);
@@ -3372,6 +3383,15 @@ function checkCall(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rej
     try rejectNode(ref m, 302, call, "%1n is an error, not a function", 0, 0);
   }
   const element: u64 = call.note;
+  if (name === W_WRAP && isPointer(element)) { // ptr<T>(address): the same number
+    const address = (try oneArgument(ref m, call))!;
+    try checkAs(ref m, ref address, TY_U64);
+    if (!isInteger(element - TY_POINTER)) {
+      try rejectNode(ref m, 302, call, "found %2t, expected an integer type", element - TY_POINTER, 0);
+    }
+    call.value = TY_U64;
+    return element;
+  }
   if (name === W_WRAP && !isInteger(element)) {
     try rejectNode(ref m, 302, call, "found %2t, expected an integer type", element, 0);
   }
@@ -3671,7 +3691,11 @@ function checkConversion(ref m: Compiler, ref call: Node): u64 throws Rejected |
   const argument = (try oneArgument(ref m, call))!;
   const wanted: u64 = untyped(m, argument, false) ? type : 0;
   const from: u64 = try checkExpression(ref m, ref argument, wanted);
-  if (!isNumeric(m, from)) {
+  if (isPointer(from) && type === TY_U64) {
+    argument.type = TY_U64;
+    return type;
+  }
+  if (isPointer(from) || !isNumeric(m, from)) {
     try unexpected(ref m, argument, from, "found %1t, expected a number");
   }
   return type;
@@ -3716,6 +3740,9 @@ export function checkUserCall(
     && find(m, name) === null
   ) {
     return try checkGuess(ref m, ref call, asked);
+  }
+  if ((name === L_CALL || name === L_CALL_LONG || name === L_WORD || name === L_PUT || name === L_COPY) && !m.inRaw && m.modules[fileOf(call.at)].isStandard) {
+    try rejectNode(ref m, 302, call, "%1n reaches memory without checks, so it must be inside `raw { }`", 0, 0);
   }
   const known: u64 = try predefined(ref m, call);
   if (known !== 0) {

@@ -509,19 +509,22 @@ function passGap(ref t: Talk): u16 | null {
 }
 
 // Keeps what came of the body or chunk.
-function takeBody(ref t: Talk, last: u16): u16 | null {
+function takeBody(ref t: Talk, last: u16): u16 | null uses memory.raw {
   const came = t.end - t.start;
   const count = u64(came) < t.left ? came : usize(t.left);
-  if (last === WHOLE && t.filled === 0 && u64(count) === t.left) { // all of it at once
-    t.body = t.held.slice(t.start, t.start + count);
-  } else if (count > 0) {
-    if (t.filled + count > t.body.length) {
-      const wanted = usize(Math.min(u64(t.filled) + t.left, u64(Math.max(FIRST_ROOM, Math.max(t.filled + count, t.filled * 2)))));
-      const more = #text(wanted);
-      #copy(more, 0, t.body, 0, t.filled);
-      t.body = more;
+  // The room for the count was just made, and the count is of bytes that are held.
+  raw {
+    if (last === WHOLE && t.filled === 0 && u64(count) === t.left) { // all of it at once
+      t.body = t.held.slice(t.start, t.start + count);
+    } else if (count > 0) {
+      if (t.filled + count > t.body.length) {
+        const wanted = usize(Math.min(u64(t.filled) + t.left, u64(Math.max(FIRST_ROOM, Math.max(t.filled + count, t.filled * 2)))));
+        const more = #text(wanted);
+        #copy(more, 0, t.body, 0, t.filled);
+        t.body = more;
+      }
+      #copy(t.body, t.filled, t.held, t.start, count);
     }
-    #copy(t.body, t.filled, t.held, t.start, count);
   }
   t.filled += count;
   t.left -= u64(count);
@@ -1063,7 +1066,7 @@ function step(ref h: Hall, ref c: Client): boolean {
 }
 
 // Adds what came to what is held. False if nothing did.
-function readMore(ref h: Hall, ref c: Client): boolean {
+function readMore(ref h: Hall, ref c: Client): boolean uses memory.raw {
   if (!c.mayRead) {
     awaitMore(ref h, ref c);
     return false;
@@ -1090,15 +1093,18 @@ function readMore(ref h: Hall, ref c: Client): boolean {
     t.end = size;
     return true;
   }
-  if (t.end + size > t.held.length) {
-    const more = #text((rest + size) * 2); // never the same one: #copy does not move bytes over themselves
-    #copy(more, 0, t.held, t.start, rest);
-    t.held = more;
-    t.seen -= t.start;
-    t.start = 0;
-    t.end = rest;
+  // The room for these bytes was just made, in a text that nobody else has.
+  raw {
+    if (t.end + size > t.held.length) {
+      const more = #text((rest + size) * 2); // never the same one: #copy does not move bytes over themselves
+      #copy(more, 0, t.held, t.start, rest);
+      t.held = more;
+      t.seen -= t.start;
+      t.start = 0;
+      t.end = rest;
+    }
+    #copy(t.held, t.end, h.scratch, 0, size);
   }
-  #copy(t.held, t.end, h.scratch, 0, size);
   t.end += size;
   return true;
 }
@@ -1524,25 +1530,28 @@ export function matchPath(pattern: string, path: string): string[] | null {
 }
 
 // The bytes that each % with two digits is. In a query, + is a space.
-function decoded(text: string, isQuery: boolean): string {
+function decoded(text: string, isQuery: boolean): string uses memory.raw {
   if (!text.includes("%") && !(isQuery && text.includes("+"))) {
     return text;
   }
   const parts: string[] = [];
   let start: usize = 0;
-  for (let i: usize = 0; i < text.length; i++) {
-    const c = text[i];
-    if (isQuery && c === 43) {
-      parts.push(text.slice(start, i));
-      parts.push(" ");
-      start = i + 1;
-    } else if (c === 37 && i + 2 < text.length && digitOf(text[i + 1]) < 16 && digitOf(text[i + 2]) < 16) {
-      const one = #text(1);
-      #put(one, 0, digitOf(text[i + 1]) << 4 | digitOf(text[i + 2]));
-      parts.push(text.slice(start, i));
-      parts.push(one);
-      i += 2;
-      start = i + 1;
+  // One byte goes to a text of one byte.
+  raw {
+    for (let i: usize = 0; i < text.length; i++) {
+      const c = text[i];
+      if (isQuery && c === 43) {
+        parts.push(text.slice(start, i));
+        parts.push(" ");
+        start = i + 1;
+      } else if (c === 37 && i + 2 < text.length && digitOf(text[i + 1]) < 16 && digitOf(text[i + 2]) < 16) {
+        const one = #text(1);
+        #put(one, 0, digitOf(text[i + 1]) << 4 | digitOf(text[i + 2]));
+        parts.push(text.slice(start, i));
+        parts.push(one);
+        i += 2;
+        start = i + 1;
+      }
     }
   }
   parts.push(text.slice(start));

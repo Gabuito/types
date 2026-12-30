@@ -153,6 +153,8 @@ export interface Func {
   at: u64;
   isExport: boolean;
   isRaw: boolean;
+  hasRaw: boolean; // it has raw { }, only in std
+  declaresRaw: boolean; // uses memory.raw
   result: u64;
   count: u64; // number of parameters
   params: Symbol | null; // first parameter symbol, linked by next
@@ -240,6 +242,8 @@ export function blankFunc(): Func {
     at: 0,
     isExport: false,
     isRaw: false,
+    hasRaw: false,
+    declaresRaw: false,
     result: 0,
     count: 0,
     params: null,
@@ -1093,6 +1097,9 @@ export interface Compiler {
   alike: Set<u64>; // those of the message that tell their files, because two have the same text
   sayEnd: u64; // where the text of a type is cut
   styling: boolean; // only the syntax of one file matters
+  hasRaw: boolean; // the function being read has raw { }
+  declaresRaw: boolean; // the effect just read is memory.raw
+  inRaw: boolean; // what is being checked is inside raw { }
   signatures: boolean; // find what literals change
   tracing: boolean; // keep where each function is named
   mentions: Map<u64, boolean>; // those positions, and if it is there as a value
@@ -1306,6 +1313,9 @@ export function blankCompiler(): Compiler {
     alike: new Set<u64>(),
     sayEnd: 0,
     styling: false,
+    hasRaw: false,
+    declaresRaw: false,
+    inRaw: false,
     signatures: false,
     tracing: false,
     mentions: new Map<u64, boolean>(),

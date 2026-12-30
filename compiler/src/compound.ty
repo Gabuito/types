@@ -39,6 +39,7 @@ import {
   TY_MANAGED,
   TY_MODE,
   TY_NULL,
+  TY_POINTER,
   TY_REF,
   TY_STRING,
   TY_U64,
@@ -128,9 +129,14 @@ export function isFloat(type: u64): boolean {
   return type === TY_F64 || type === TY_F32;
 }
 
+// ptr<T>
+export function isPointer(type: u64): boolean {
+  return type >= TY_POINTER;
+}
+
 // The type has a record in m.types.
 export function hasRecord(type: u64): boolean {
-  return type >= TY_MANAGED && !isLinear(type);
+  return type >= TY_MANAGED && !isLinear(type) && type < TY_POINTER;
 }
 
 export function typeRecord(m: Compiler, type: u64): TypeRecord {
@@ -139,12 +145,12 @@ export function typeRecord(m: Compiler, type: u64): TypeRecord {
 
 // A struct, and not `| null`.
 export function isStruct(type: u64): boolean {
-  return type >= TY_VALUE && (type & (TY_MODE | TY_NULL)) === 0;
+  return type >= TY_VALUE && (type & (TY_MODE | TY_NULL)) === 0 && type < TY_POINTER;
 }
 
 // A struct or `| null` of one: its values take as many bytes as they need, and not a register.
 export function isWhole(type: u64): boolean {
-  return type >= TY_VALUE && !isLinear(type);
+  return type >= TY_VALUE && !isLinear(type) && type < TY_POINTER;
 }
 
 // A number, `boolean`, a struct or [T; N]: what is copied by `=`, and `ref` lends the place of.

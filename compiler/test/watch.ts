@@ -1,0 +1,670 @@
+// Troca de funções com o programa rodando (types-4.md, seção 11 e critério 14).
+//   1. Casos: cada linha da seção 11, com o que o comando diz e o que o programa passa a fazer.
+//   2. Trocas sorteadas de várias funções durante as chamadas (--count): cada chamada tem uma só versão do começo ao
+//      fim, e toda chamada que começa depois da primeira com a versão nova já usa a nova.
+//   3. A memória (--views): nenhuma vista do código pode ser escrita, nem o arquivo de onde ele veio.
+//   4. O tempo de uma troca em cem mil linhas (--speed).
+// Uso: node compiler/test/watch.ts [--seed N] [--count N] [--jobs N] [--only TEXTO] [--speed] [--compiler ARQUIVO] [--wine]
+import { type ChildProcess, spawn } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { compiler as built, wine, workFolder } from "./system.ts";
+
+const { values: options } = parseArgs({
+  options: {
+    seed: { type: "string", default: "1" }, count: { type: "string", default: "1000" }, jobs: { type: "string", default: "4" },
+    only: { type: "string", default: "" }, speed: { type: "boolean" }, compiler: { type: "string", default: built }, wine: { type: "boolean" },
+  },
+});
+const compiler = resolve(options.compiler);
+const folder = workFolder("watch");
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+let failed = 0, passed = 0;
+const fail = (name: string, text: string) => {
+  failed++;
+  console.error(`FALHOU ${name}: ${text}`);
+};
+
+// ---------------------------------------------------------------- um programa e o comando que o acompanha
+
+// Os nomes dos arquivos salvos e o que eles têm. null tira o arquivo.
+type Files = Record<string, string | null>;
+
+// As linhas do programa começam com ">" e vão para a saída de erros, que não espera por um bloco cheio. As outras são do comando.
+class Session {
+  readonly folder: string;
+  readonly child: ChildProcess;
+  readonly said: string[] = []; // o que o comando disse e ninguém leu
+  readonly told: string[] = []; // o que o programa disse
+  readonly lines: string[] = []; // e o que escreveu na saída, só nos sorteados
+  exit: number | string | null = null;
+  #rest = "";
+  #wake = () => {};
+
+  constructor(name: string, files: Files, args = ["main.ty"]) {
+    this.folder = join(folder, name.replace(/[^a-z0-9]+/gi, "-"));
+    this.save(files);
+    const command = wine === null ? [compiler] : [...wine.prefix, wine.loader, compiler];
+    this.child = spawn(command[0]!, [...command.slice(1), "run", ...args, "--watch"], { cwd: this.folder, stdio: ["pipe", "pipe", "pipe"] });
+    this.child.stdin!.on("error", () => {});
+    this.child.stderr!.on("data", (bytes) => {
+      const lines = (this.#rest + bytes).split(/\r?\n/);
+      this.#rest = lines.pop()!;
+      for (const line of lines) (line.startsWith(">") ? this.told : this.said).push(line);
+      this.#wake();
+    });
+    let left = "";
+    this.child.stdout!.on("data", (bytes) => {
+      const lines = (left + bytes).split(/\r?\n/);
+      left = lines.pop()!;
+      for (const line of lines) this.lines.push(line);
+      this.#wake();
+    });
+    this.child.on("close", (code, signal) => {
+      this.exit = code ?? signal;
+      this.#wake();
+    });
+  }
+  save(files: Files): void {
+    for (const [path, text] of Object.entries(files)) {
+      const place = join(this.folder, path);
+      mkdirSync(dirname(place), { recursive: true });
+      if (text === null) rmSync(place);
+      else writeFileSync(place, text);
+    }
+  }
+  async until(isDone: () => boolean, what: string, ms = wine === null ? 10_000 : 30_000): Promise<void> {
+    const end = Date.now() + ms;
+    while (!isDone()) {
+      const left = end - Date.now();
+      if (left <= 0) throw new Error(`esperou por ${what}; comando: ${JSON.stringify(this.said)}; programa: ${JSON.stringify(this.told.slice(-5))}; fim: ${this.exit}`);
+      await new Promise<void>((done) => {
+        const timer = setTimeout(done, left);
+        this.#wake = () => { clearTimeout(timer); done(); };
+      });
+    }
+  }
+  // O que o comando diz de uma mudança: a primeira linha e as que vêm logo depois.
+  async answer(): Promise<string> {
+    await this.until(() => this.said.length > 0 || this.exit !== null, "o comando");
+    await sleep(wine === null ? 25 : 80);
+    return this.said.splice(0).join("\n");
+  }
+  // Sem uma linha, só espera a resposta.
+  async ask(line: string | null): Promise<string> {
+    if (line !== null) this.child.stdin!.write(`${line}\n`);
+    await this.until(() => this.told.length > 0 || this.exit !== null, `a resposta de "${line}"`);
+    return this.told.shift() ?? `terminou com ${this.exit}${this.exit === 103 ? this.said.join("\n") : ""}`;
+  }
+  async end(): Promise<void> {
+    this.child.stdin!.end();
+    if (this.exit === null) await this.until(() => this.exit !== null, "o fim");
+  }
+}
+const running = new Set<Session>();
+process.on("exit", () => {
+  for (const one of running) one.child.kill("SIGKILL");
+  rmSync(folder, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------- casos
+
+// Um passo muda um texto por outro em um arquivo ("arquivo: antes => depois"), e o comando diz algo sem o tempo; ou
+// pergunta ao programa ("? linha") e espera a resposta; "! linha" não espera, e "?" espera depois.
+type Step = [does: string | Files, gives: string | RegExp];
+interface Case { name: string; files: Files; steps: Step[]; args?: string[]; exit?: number }
+
+// O programa lê uma linha, e responde com o que as funções dele dão.
+const loop = (answer: string, before = "", head = "") => `${head}
+function next(): string | null {
+  try {
+    return try readLine();
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        return null;
+    }
+  }
+}
+export function main(): void uses io.in, io.err {
+${before}  while (true) {
+    const line = next();
+    if (line === null) {
+      return;
+    }
+    writeError(\`>\${${answer}}\\n\`);
+  }
+}
+`;
+const replaced = (count: number, names: string, rest = "") => `replaced ${count} function${count === 1 ? "" : "s"} in N ms${names === "" ? "" : `: ${names}`}${rest}`;
+const refused = (why: string) => `types: nothing was replaced: ${why}: start the program again`;
+
+const cases: Case[] = [
+  {
+    name: "corpo, comentário e função que volta",
+    files: { "main.ty": `function f(line: string): string {\n  return \`um \${line}\`;\n}\n${loop("f(line)")}` },
+    steps: [
+      ["? a", "um a"],
+      ["um $ => dois $", replaced(1, "f")],
+      ["? a", "dois a"],
+      ["function f => // uma linha\n\nfunction f", "no function changed"],
+      ["return `dois => return   `dois", "no function changed"],
+      ["dois $ => um $", replaced(1, "f")],
+      ["? a", "um a"],
+    ],
+  },
+  {
+    name: "constante usada por duas funções",
+    files: { "main.ty": `const N: u32 = 3;\nconst M: readonly u32[] = [4, 9];\nfunction f(): u32 {\n  return N;\n}\nfunction g(): u32 {\n  return M[0] + (N - N);\n}\nfunction h(): u32 {\n  return 7;\n}\n${loop("f()} ${g()} ${h()")}` },
+    steps: [
+      ["? a", "3 4 7"],
+      ["N: u32 = 3 => N: u32 = 30", replaced(2, "f, g")],
+      ["? a", "30 4 7"],
+      ["[4, 9] => [5, 9]", replaced(1, "g")],
+      ["? a", "30 5 7"],
+    ],
+  },
+  {
+    name: "função nova, e uma que ninguém chama mais",
+    files: { "main.ty": `function f(x: u32): u32 {\n  return x + 1;\n}\nfunction old(x: u32): u32 {\n  return x * 2;\n}\nfunction g(x: u32): u32 {\n  return old(x);\n}\n${loop("f(1)} ${g(5)")}` },
+    steps: [
+      ["? a", "2 10"],
+      ["return x + 1;\n} => return extra(x) + 1;\n}\nfunction extra(x: u32): u32 {\n  return x * 100;\n}", replaced(1, "f", "; added: extra")],
+      ["? a", "101 10"],
+      ["x * 100 => x * 200", replaced(1, "extra")],
+      ["? a", "201 10"],
+      ["return old(x) => return x", replaced(1, "g")],
+      ["function old(x: u32): u32 {\n  return x * 2;\n} => ", "no function changed"],
+      ["? a", "201 5"],
+      ["function g => function old(x: u32): u32 {\n  return x * 3;\n}\nfunction g", replaced(1, "old")],
+      ["return x; => return old(x);", replaced(1, "g")],
+      ["? a", "201 15"],
+    ],
+  },
+  {
+    name: "erros não param o programa",
+    files: { "main.ty": `function f(x: u32): u32 {\n  return x + 1;\n}\n${loop("f(1)")}` },
+    steps: [
+      ["? a", "2"],
+      ["x + 1 => x + true", /^main\.ty:2:12: T0302 /],
+      ["? a", "2"],
+      ["x + true => x +", /T0102/],
+      ["? a", "2"],
+      ["x + => x + 5", replaced(1, "f")],
+      ["? a", "6"],
+    ],
+  },
+  {
+    name: "assinatura escrita, erros e efeitos achados pelo compilador",
+    files: {
+      "main.ty": `class Bad extends Error {}\nfunction f(x: u32): u32 {\n  return x + 1;\n}\nfunction t(x: u32): u32 {\n  if (x > 5) {\n    throw new Bad();\n  }\n  return x;\n}\nfunction g(x: u32): u32 {\n  try {\n    return try t(x);\n  } catch (e) {\n    switch (e.kind) {\n      case "Bad":\n        return 99;\n    }\n  }\n}\n${loop("f(1)} ${g(6)")}`,
+    },
+    steps: [
+      ["? a", "2 99"],
+      ["f(x: u32): u32 => f(y: u32, x: u32 = 2): u32", /T0/],
+      ["f(y: u32, x: u32 = 2): u32 => f(y: u32): u32", /T0201/],
+      ["return x + 1 => return y + 1", refused("the signature of `f` changed")],
+      ["f(y: u32): u32 => f(x: u32): u32", /T0201/],
+      ["return y + 1 => return x + 1", "no function changed"],
+      ["return x + 1; => writeError(\"\");\n  return x + 1;", refused("the signature of `f` changed")],
+      ["writeError(\"\");\n  return x + 1; => return x + 1;", "no function changed"],
+      ["? a", "2 99"],
+      ["x > 5 => x > 6", replaced(1, "t")],
+      ["? a", "2 6"],
+    ],
+  },
+  {
+    name: "tipos",
+    files: {
+      "main.ty": `const N: usize = 3;\ninterface Box {\n  a: u32;\n}\ntype Kind = "x" | "y";\nfunction f(): usize {\n  let row: [u32; N] = [0, 0, 0];\n  row[0] = 1;\n  return row.length;\n}\nfunction b(): u32 {\n  const box: Box = { a: 4 };\n  return box.a;\n}\nfunction k(): Kind {\n  return "x";\n}\n${loop("f()} ${b()} ${k()")}`,
+    },
+    steps: [
+      ["? a", "3 4 x"],
+      ["[0, 0, 0] => [0, 0, 5]", replaced(1, "f")],
+      ["  a: u32; =>   a: u32;\n  c?: u32;", refused("the type `Box` changed")],
+      ["\n  c?: u32; => ", "no function changed"],
+      ["\"x\" | \"y\"; => \"x\" | \"y\" | \"z\";", refused("the type `Kind` changed")],
+      ["\"x\" | \"y\" | \"z\"; => \"x\" | \"y\";", "no function changed"],
+      ["return \"x\" => return \"y\"", replaced(1, "k")],
+      ["? a", "3 4 y"],
+    ],
+  },
+  {
+    name: "N de um campo",
+    files: { "main.ty": `const N: usize = 3;\nstruct Row {\n  cells: [u32; N];\n}\nfunction f(): usize {\n  const row: Row = { cells: [0, 0, 0] };\n  return row.cells.length;\n}\n${loop("f()")}` },
+    steps: [["? a", "3"], [{ "main.ty": `const N: usize = 4;\nstruct Row {\n  cells: [u32; N];\n}\nfunction f(): usize {\n  const row: Row = { cells: [0, 0, 0, 0] };\n  return row.cells.length;\n}\n${loop("f()")}` }, refused("the type `Row` changed")], ["? a", "3"]],
+  },
+  {
+    name: "o que um literal captura, e o que ele guarda",
+    files: {
+      "main.ty": `function make(x: u32): () => u32 {\n  const y = x * 10;\n  const z = x * 100;\n  return () => y + 1;\n}\n${loop("old()} ${make(2)()} ${f(3)()", "  const old = make(1);\n  const f = make;\n")}`,
+    },
+    steps: [
+      ["? a", "11 21 31"],
+      ["y + 1 => y + 2", replaced(1, "make")],
+      ["? a", "11 22 32"],
+      ["=> y + 2 => => y + z", refused("what a function in `make` captures changed")],
+      ["? a", "11 22 32"],
+      ["=> y + z => => y + 3", replaced(1, "make")],
+      ["? a", "11 23 33"],
+    ],
+  },
+  {
+    name: "função guardada pelo nome",
+    files: {
+      "main.ty": `function load(x: u32): u32 {\n  return x;\n}\nconst TABLE_SIZE: u32 = 1;\nfunction twice(f: (x: u32) => u32): u32 {\n  return f(f(1));\n}\n${loop("f(1)} ${kept[0](2)} ${twice(load)} ${line", "  const f = load;\n  const kept: ((x: u32) => u32)[] = [load];\n")}`,
+    },
+    steps: [
+      ["? a", "1 2 1 a"],
+      ["return x; => return x + 5;", replaced(1, "load")],
+      ["? a", "6 7 11 a"],
+      ["f(f(1)) => f(f(2)) + 1", replaced(1, "twice")],
+      ["? a", "6 7 13 a"],
+    ],
+  },
+  {
+    name: "a função que está rodando",
+    files: { "main.ty": `function f(): u32 {\n  return 1;\n}\n${loop("f()} v1 ${line")}` },
+    steps: [
+      ["? a", "1 v1 a"],
+      ["v1 => v2", `${replaced(1, "main")}\nmain is running: its new code is only used in the next call`],
+      ["? a", "1 v1 a"],
+      ["return 1 => return 2", replaced(1, "f")],
+      ["? a", "2 v1 a"],
+    ],
+  },
+  {
+    name: "arquivos que entram e saem, e dois juntos",
+    files: {
+      "main.ty": `import { f } from "./a.ty";\nimport { g } from "./b.ty";\n${loop("f()} ${g()")}`,
+      "a.ty": `export function f(): u32 {\n  return 1;\n}\n`,
+      "b.ty": `export function g(): u32 {\n  return 1;\n}\n`,
+      "c.ty": `export function h(): u32 {\n  return 1;\n}\n`,
+    },
+    steps: [
+      ["? a", "1 1"],
+      [{ "a.ty": "export function f(): u32 {\n  return 2;\n}\n", "b.ty": "export function g(): u32 {\n  return 3;\n}\n" }, replaced(2, "f, g")],
+      ["? a", "2 3"],
+      ["b.ty: return 3 => return 4", replaced(1, "g")],
+      ["? a", "2 4"],
+      ["a.ty: export => import { h } from \"./c.ty\";\nexport", refused("`c.ty` joined the program")],
+      ["a.ty: import { h } from \"./c.ty\";\nexport => export", "no function changed"],
+      [{ "main.ty": loop("line") }, refused("`a.ty` left the program, `b.ty` left the program")],
+      ["? a", "2 4"],
+      [{ "main.ty": `import { f } from "./a.ty";\nimport { g } from "./b.ty";\n${loop("f()} ${g()")}` }, "no function changed"],
+      ["a.ty: return 2 => return 5", replaced(1, "f")],
+      ["? a", "5 4"],
+    ],
+  },
+  {
+    name: "o lugar de um defeito é o do texto de onde o código veio",
+    exit: 101,
+    files: {
+      "main.ty": `function late(x: u32[], i: usize): u32 {\n  return x[i];\n}\nfunction f(line: string, x: u32[]): u32 {\n  return late(x, line.length);\n}\n${loop("f(line, [1, 2])")}`,
+    },
+    steps: [
+      ["? a", "2"],
+      ["function late => // uma\n// duas\n// três\nfunction late", "no function changed"],
+      ["return late(x, line.length) => const n = line.length;\n  return late(x, n)", replaced(1, "f")],
+      ["? a", "2"],
+      ["? abc", "terminou com 101"],
+      ["", "defect D0001 index_out_of_bounds at main.ty:2:11\n  index 3, length 2\n  called by f at main.ty:9:10\n  called by main at main.ty:24:20"],
+    ],
+  },
+  {
+    name: "biblioteca que o programa não usava",
+    files: {
+      "main.ty": `import { sleep } from "std/time";\nfunction f(line: string): string {\n  return line;\n}\nfunction g(x: f64): string {\n  return "";\n}\n${loop("f(line)} ${g(2.0)")}`,
+    },
+    steps: [
+      ["? a", "a "],
+      [`return line; => const seen = new Map<string, u32>();\n  for (const part of line.split(",")) {\n    seen.set(part, (seen.get(part) ?? 0) + 1);\n  }\n  const names = seen.keys().sort().map((one) => \`\${one}\${seen.get(one) ?? 0}\`);\n  return names.join("/").toUpperCase();`, replaced(1, "f")],
+      ["? b,a,b", "A1/B2 "],
+      ["return \"\" => return `${Math.sqrt(x).toFixed(3)} ${Math.sin(x)} ${x / 3}`", replaced(1, "g")],
+      ["? b", `B1 1.414 ${Math.sin(2)} ${2 / 3}`],
+      [".toUpperCase() => .padStart(9, \"-\")", replaced(1, "f")],
+      ["? b,b", `-------b2 1.414 ${Math.sin(2)} ${2 / 3}`],
+    ],
+  },
+  {
+    name: "genéricas",
+    files: {
+      "main.ty": `function largest<T extends Ordered>(list: readonly T[], first: T): T {\n  let most: T = first;\n  for (const one of list) {\n    most = one > most ? one : most;\n  }\n  return most;\n}\nfunction f(): u32 {\n  return largest([1, 5, 2], u32(0));\n}\nfunction g(): string {\n  return "";\n}\n${loop("f()} ${g()")}`,
+    },
+    steps: [
+      ["? a", "5 "],
+      ["return \"\" => return largest([\"b\", \"c\", \"a\"], \"\")", replaced(1, "g", "; added: largest")],
+      ["? a", "5 c"],
+      ["one > most => one < most", replaced(1, "largest")],
+      ["? a", "0 "],
+      ["[1, 5, 2], u32(0) => [7, 5, 6], u32(9)", replaced(1, "f")],
+      ["? a", "5 "],
+    ],
+  },
+  {
+    name: "função em Assembly",
+    files: {
+      "main.ty": `raw x64 function add(a: u64 in rcx, b: u64 in rdx): u64 in rax {\n  mov rax, rcx\n  add rax, rdx\n  add rax, 0\n}\nfunction f(x: u64): u64 {\n  return add(x, 2) + add(3, x);\n}\n${loop("f(10)")}`,
+    },
+    steps: [["? a", "25"], ["add rax, rdx => add rax, rdx\n  add rax, rdx", replaced(1, "add")], ["? a", "37"], ["add(x, 2) => add(x, 1)", replaced(1, "f")], ["? a", "35"]],
+  },
+  {
+    name: "erros novos e tipos novos",
+    files: {
+      "main.ty": `class A extends Error {}\nfunction low(n: usize): u32 throws A {\n  if (n === 1) {\n    throw new A();\n  }\n  return 1;\n}\nfunction f(line: string): string {\n  try {\n    return \`\${try low(line.length)}\`;\n  } catch (e) {\n    switch (e.kind) {\n      case "A":\n        return "A";\n    }\n  }\n}\n${loop("f(line)")}`,
+    },
+    steps: [
+      ["? a", "A"],
+      ["? aa", "1"],
+      [`function f(line => class B extends Error {\n  readonly size: usize;\n}\nfunction high(n: usize): u32 {\n  if (n === 2) {\n    throw new B({ size: n });\n  }\n  return try low(n);\n}\nfunction f(line`, replaced(0, "", "; added: high")],
+      ["${try low(line.length)}`;\n  } catch (e) {\n    switch (e.kind) { => ${try high(line.length)}`;\n  } catch (e) {\n    switch (e.kind) {\n      case \"B\":\n        return `B ${e.size}`;", replaced(1, "f")],
+      ["? aa", "B 2"],
+      ["? a", "A"],
+      ["return \"A\"; => return \"é A\";", replaced(1, "f")],
+      ["? aa", "B 2"],
+      ["? a", "é A"],
+    ],
+  },
+  {
+    name: "recursão entre funções com erros",
+    files: {
+      "main.ty": `class A extends Error {}\nfunction even(n: u32): boolean {\n  if (n > 100) {\n    throw new A();\n  }\n  return n === 0 ? true : try odd(n - 1);\n}\nfunction odd(n: u32): boolean {\n  return n === 0 ? false : try even(n - 1);\n}\nfunction f(n: u32): string {\n  try {\n    return \`\${try even(n)}\`;\n  } catch (e) {\n    switch (e.kind) {\n      case "A":\n        return "A";\n    }\n  }\n}\n${loop("f(4)} ${f(5)} ${f(101)")}`,
+    },
+    steps: [
+      ["? a", "true false A"],
+      ["n > 100 => n > 200", replaced(1, "even")],
+      ["? a", "true false false"],
+      ["if (n > 200) {\n    throw new A();\n  }\n => ", /T0503/],
+      ["? a", "true false false"],
+    ],
+  },
+  {
+    name: "testes no mesmo arquivo",
+    files: { "main.ty": `function f(): u32 {\n  return 1;\n}\nfunction id<T>(x: T): T {\n  return x;\n}\ntest("um", () => {\n  if (id(f()) !== 1) {\n    f();\n  }\n});\nfunction g(): u32 {\n  return 2;\n}\n${loop("f()} ${g()")}` },
+    steps: [["? a", "1 2"], ["!== 1 => !== 3", "no function changed"], ["return 2 => return id(u32(3))", replaced(1, "g", "; added: id")], ["? a", "1 3"], ["return 1 => return 4", replaced(1, "f")], ["? a", "4 3"]],
+  },
+  {
+    name: "JSON, struct e vetores",
+    files: {
+      "main.ty": `import { parseJson } from "std/json";\ninterface Item {\n  name: string;\n  sizes: u32[];\n}\nstruct Point {\n  x: f32;\n  y: f32;\n}\nfunction f(line: string): string {\n  return line;\n}\nfunction g(): f32 {\n  const p: Point = { x: 1, y: 2 };\n  return p.x;\n}\n${loop("f(line)} ${g()")}`,
+    },
+    steps: [
+      ["? a", "a 1"],
+      [{ "main.ty": `import { parseJson } from "std/json";\ninterface Item {\n  name: string;\n  sizes: u32[];\n}\nstruct Point {\n  x: f32;\n  y: f32;\n}\nfunction f(line: string): string {\n  try {\n    const item = try parseJson<Item>(line);\n    return \`\${item.name} \${item.sizes.length}\`;\n  } catch (e) {\n    switch (e.kind) {\n      case "InvalidJson":\n        return "?";\n    }\n  }\n}\nfunction g(): f32 {\n  const p: Point = { x: 1, y: 2 };\n  return p.y * 2;\n}\n${loop("f(line)} ${g()")}` }, /^replaced 2 functions in N ms: f, g(; added: .*)?$/],
+      ['? {"name":"n","sizes":[1,2,3]}', "n 3 4"],
+      ["? nada", "? 4"],
+    ],
+  },
+  {
+    name: "laço sem chamadas",
+    files: {
+      "main.ty": `function f(): u32 {\n  return 1;\n}\nfunction spin(): u32 {\n  let x: u32 = 1;\n  for (let i: u64 = 0; i < 1500000000; i++) {\n    x = (x ^ u32(i & 1023)) % 65521 + 1;\n  }\n  return x;\n}\n${loop("f()} ${spin()} ${f()")}`,
+    },
+    steps: [["! a", ""], ["return 1; => return 2;", replaced(1, "f")], ["?", /^1 \d+ 2$/]],
+  },
+  {
+    name: "o código com que o programa termina",
+    exit: 7,
+    files: { "main.ty": `export function main(): 0 | 7 uses io.in {\n  const line = readAny();\n  return line === null ? 0 : 7;\n}\nfunction readAny(): string | null {\n  try {\n    return try readLine();\n  } catch (e) {\n    switch (e.kind) {\n      case "ReadFailed":\n        return null;\n    }\n  }\n}\n` },
+    steps: [["? a", "terminou com 7"]],
+  },
+  {
+    name: "erro antes de o programa começar",
+    exit: 103,
+    files: { "main.ty": "export function main(): void {\n  const x: u32 = true;\n}\n" },
+    steps: [["", /^main\.ty:2:18: T0302 /]],
+  },
+  {
+    name: "projeto",
+    args: [],
+    files: { "types.json": '{ "name": "p", "version": "1.0.0", "main": "src/main.ty", "effects": ["io.in", "io.err"] }\n', "src/main.ty": `function f(): u32 {\n  return 1;\n}\n${loop("f()")}` },
+    steps: [["? a", "1"], ["src/main.ty: return 1 => return 2", replaced(1, "f")], ["? a", "2"]],
+  },
+];
+
+async function runCase(one: Case): Promise<void> {
+  const files = { ...one.files };
+  const session = new Session(one.name, files, one.args);
+  running.add(session);
+  try {
+    for (const [does, gives] of one.steps) {
+      let got: string;
+      if (does === "?") got = (await session.ask(null)).replace(/^>/, "");
+      else if (typeof does === "string" && does.startsWith("? ")) got = (await session.ask(does.slice(2))).replace(/^>/, "");
+      else if (typeof does === "string" && does.startsWith("! ")) {
+        await sleep(500); // o programa já começou
+        session.child.stdin!.write(`${does.slice(2)}\n`);
+        await sleep(200);
+        got = "";
+      }
+      else {
+        let changes: Files = {};
+        if (typeof does !== "string") changes = does;
+        else if (does !== "") {
+          const [, path = "main.ty", text] = /^(?:([\w/]+\.ty): )?([^]*)$/.exec(does)!;
+          // O último " => " separa, menos quando o texto novo começa com "=>".
+          const at = text!.startsWith("=> ") ? text!.indexOf(" => => ") : text!.indexOf(" => ");
+          const [from, to] = [text!.slice(0, at), text!.slice(at + 4)];
+          if (at < 0 || files[path]!.split(from).length !== 2) throw new Error(`o caso não diz o que mudar: ${does}`);
+          changes = { [path]: files[path]!.replace(from, () => to) };
+        }
+        Object.assign(files, changes);
+        if (does !== "" && session.said.length > 0) throw new Error(`o comando disse sozinho: ${session.said.join("\n")}`);
+        session.save(changes);
+        got = (await session.answer()).replace(/ in \d+ ms/g, " in N ms");
+        if (session.told.length > 0) throw new Error(`o programa respondeu antes da hora: ${session.told}`);
+      }
+      if (typeof gives === "string" ? got !== gives : !gives.test(got)) throw new Error(`${JSON.stringify(does)}\n  esperado: ${gives}\n  obtido:   ${got}`);
+    }
+    await session.end();
+    if (session.exit !== (one.exit ?? 0)) throw new Error(`terminou com ${session.exit}, e não ${one.exit ?? 0}: ${session.said.join("\n")}`);
+    passed++;
+  } catch (error) {
+    fail(one.name, (error as Error).message);
+    session.child.kill("SIGKILL");
+  }
+  running.delete(session);
+}
+
+async function inParallel<T>(list: T[], jobs: number, work: (one: T) => Promise<void>): Promise<void> {
+  const left = [...list];
+  await Promise.all(Array.from({ length: jobs }, async () => {
+    while (left.length > 0) await work(left.shift()!);
+  }));
+}
+
+// ---------------------------------------------------------------- trocas sorteadas
+
+// Cada função do programa tem a sua versão, o número da mudança que a escreveu por último, e a diz quando começa e quando
+// termina, por três textos diferentes no corpo. O que ela faz no meio é sorteado de novo a cada mudança.
+const FUNCTIONS = 14;
+interface Drawn { version: number; name: string; key: string; body: (version: number) => string; kind: "common" | "generic" | "maker" | "extra"; constant: number }
+
+async function runDrawn(seed: number, count: number): Promise<void> {
+  let state = seed * 104_729;
+  const below = (n: number) => { // mulberry32
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) % n;
+  };
+  const constants = [0, 0, 0]; // a versão que cada constante tem: muda todas as funções que a usam
+  const functions: Drawn[] = [];
+  let version = 0;
+  let extras = 0;
+
+  // O corpo de uma função: só chama as que têm número maior, e desce um nível de d quando chama qualquer uma.
+  const drawBody = (index: number, isGeneric: boolean): string => {
+    const lines: string[] = [];
+    const call = () => {
+      const to = functions.length === 0 ? null : functions[below(functions.length)]!;
+      if (to === null || to === functions[index]) return "sum += d;";
+      if (to.kind === "generic") return `if (d > 0) {\n    sum += ${to.name}<${["u32", "string", "u8[]"][below(3)]}>(d - 1${""}, null);\n  }`;
+      if (to.kind === "maker") return below(2) === 0 ? `if (d > 0) {\n    sum += ${to.name}(d - 1)(1);\n  }` : `if (d > 0) {\n    keep(ref kept, ${to.name}(d - 1));\n  }`;
+      return below(3) === 0 ? `if (d > 0) {\n    const other = ${to.name};\n    sum += other(ref kept, d - 1);\n  }` : `if (d > 0) {\n    sum += ${to.name}(ref kept, d - 1);\n  }`;
+    };
+    for (let i = below(4); i >= 0; i--) {
+      const which = below(12);
+      lines.push(
+        which < 5 && !isGeneric ? call()
+          : which === 5 ? `for (let i: u32 = 0; i < ${1 + below(30)}; i++) {\n    sum = sum * 3 % 1009 + i;\n  }`
+          : which === 6 ? `const seen${i} = new Map<string, u32>();\n  seen${i}.set(\`k\${sum}\`, ${below(9)});\n  sum += seen${i}.get("k1") ?? ${below(9)};`
+          : which === 7 ? `const list${i}: u32[] = [${below(9)}, ${below(9)}, sum % 7];\n  list${i}.sort();\n  sum += list${i}[1];`
+          : which === 8 ? `// ${"x".repeat(below(20))}\n${"\n".repeat(below(4))}  sum += ${below(100)};`
+          : which === 9 ? `sleep(${below(3)});`
+          : which === 10 ? `sum += u32(\`\${f64(sum) / ${2 + below(5)}}\`.length);`
+          : `sum = sum % ${1 + below(50)} + ${below(50)};`,
+      );
+    }
+    return lines.join("\n  ");
+  };
+  const textOf = (one: Drawn): string => one.body(one.version);
+  const draw = (index: number, kind: Drawn["kind"], name: string): Pick<Drawn, "body" | "constant"> => {
+    const constant = kind === "common" && below(4) === 0 ? below(3) : -1;
+    const inside = kind === "maker" ? "" : drawBody(index, kind === "generic");
+    const say = (sign: string, v: number) => `write(\`${sign}${name} \${${constant < 0 ? `u32(${v})` : `C${constant}`}}\\n\`);`;
+    const start = kind === "generic" ? `function ${name}<T>(d: u32, x: T | null): u32 uses io.out, time.sleep {`
+      : kind === "maker" ? `function ${name}(d: u32): (x: u32) => u32 uses io.out {`
+      : `function ${name}(ref kept: ((x: u32) => u32 uses io.out)[], d: u32): u32 uses io.out, time.sleep {`;
+    return {
+      constant,
+      body: (v) => kind === "maker"
+        ? `${start}\n  ${say("+", v)}\n  const seen = u32(${v});\n  const made = d;\n  ${say("-", v)}\n  return (x) => {\n    write(\`*${name} \${seen} \${u32(${v})}\\n\`);\n    return x + made;\n  };\n}\n`
+        : `${start}\n  let sum: u32 = d;\n  ${say("+", v)}\n  ${inside}\n  ${say("-", v)}\n  return sum % 1000;\n}\n`,
+    };
+  };
+  for (let i = 0; i < FUNCTIONS; i++) {
+    const kind = i === 3 ? "generic" : i === 5 || i === 6 ? "maker" : "common";
+    functions.push({ version: 0, name: `f${i}`, key: `f${i}`, kind, constant: -1, body: () => "" });
+  }
+  functions.forEach((one, i) => Object.assign(one, draw(i, one.kind, one.name)));
+  const roots = functions.filter((one) => one.kind === "common").slice(0, 4);
+  const program = (): Files => {
+    const parts = functions.map(textOf);
+    return {
+      "main.ty": `import { sleep } from "std/time";
+const C0: u32 = ${constants[0]};
+const C1: u32 = ${constants[1]};
+const C2: u32 = ${constants[2]};
+${parts.join("\n")}
+function keep(ref kept: ((x: u32) => u32 uses io.out)[], f: (x: u32) => u32 uses io.out): void {
+  if (kept.length < 40) {
+    kept.push(f);
+  }
+}
+export function main(): void uses io.out, time.sleep {
+  const kept: ((x: u32) => u32 uses io.out)[] = [];
+  while (true) {
+${roots.map((one) => `    ${one.name}(ref kept, 3);`).join("\n")}
+    for (const one of kept) {
+      one(1);
+    }
+    if (kept.length > 30) {
+      kept.splice(0, 20);
+    }
+    sleep(1);
+  }
+}
+`,
+    };
+  };
+  const name = `sorteio ${seed}`;
+  const session = new Session(name, program(), ["main.ty"]);
+  running.add(session);
+  // O que cada mudança trocou: as versões de todas as funções, por mudança.
+  const versions: Map<string, number>[] = [];
+  const known = () => new Map(functions.map((one) => [one.key, one.constant < 0 ? one.version : constants[one.constant]!]));
+  try {
+    await session.until(() => session.lines.length > 20, "o programa");
+    versions.push(known());
+    for (let i = 0; i < count; i++) {
+      version++;
+      const changed = new Set<Drawn>();
+      const added: string[] = [];
+      if (below(5) === 0) {
+        const which = below(3);
+        constants[which] = version;
+        for (const one of functions) if (one.constant === which) changed.add(one);
+      }
+      for (let n = below(3) + (changed.size === 0 ? 1 : 0); n > 0; n--) {
+        const index = below(functions.length);
+        const one = functions[index]!;
+        
+        Object.assign(one, draw(index, one.kind, one.name), { version });
+        changed.add(one);
+      }
+      if (below(12) === 0 && extras < 60) {
+        const fresh: Drawn = { version, name: `g${++extras}`, key: `g${extras}`, kind: "extra", constant: -1, body: () => "" };
+        functions.push(fresh);
+        Object.assign(fresh, draw(functions.length - 1, "extra", fresh.name));
+        added.push(fresh.name);
+      }
+      // Uma função que usa uma constante diz o número dela, então ele também tem que ser novo.
+      session.save(program());
+      const said = await session.answer();
+      const [, names = ""] = /^replaced \d+ functions? in \d+ ms(?:: ([^;\n]*))?/.exec(said) ?? [];
+      // A genérica só conta nas instâncias que o programa tem: pode não ter nenhuma, ou voltar a ter uma antiga.
+      const without = (list: string[]) => list.filter((one) => one !== "" && one !== "f3").sort().join();
+      const expected = without([...changed].map((one) => one.name));
+      if (!said.startsWith("replaced ") && !(said === "no function changed" && expected === "")) throw new Error(`mudança ${version}: ${said}`);
+      if (without(names.split(", ")) !== expected) throw new Error(`mudança ${version}: trocou ${names}, e não ${expected}`);
+      versions.push(known());
+    }
+    await sleep(60);
+    if (session.exit !== null) throw new Error(`o programa terminou com ${session.exit}: ${session.said.join("\n")}`);
+    checkDrawn(session.lines.slice(0, -1), versions);
+    passed++;
+    drawn.changes += count;
+  } catch (error) {
+    fail(name, (error as Error).message);
+  }
+  session.child.kill("SIGKILL");
+  running.delete(session);
+}
+
+const drawn = { changes: 0, calls: 0, crossed: 0, old: 0 };
+
+// O que o programa escreveu, em ordem: "+f v" quando uma chamada começa, "-f v" quando termina, "*f a b" quando um literal
+// guardado por f roda.
+function checkDrawn(lines: string[], versions: Map<string, number>[]): void {
+  let now = 0; // a mudança mais nova que alguma chamada já mostrou
+  const open: [name: string, version: number, since: number][] = [];
+  for (const [i, line] of lines.entries()) {
+    const [, sign, name, first, second] = /^([+*-])(\w+) (\d+)(?: (\d+))?$/.exec(line) ?? [];
+    if (sign === undefined) throw new Error(`linha ${i}: ${line}`);
+    const version = Number(first);
+    if (sign === "*") {
+      if (first !== second) throw new Error(`linha ${i}: o literal misturou textos: ${line}`);
+      drawn.old += versions[now]!.get(name!) === version ? 0 : 1;
+      continue;
+    }
+    if (sign === "-") {
+      const last = open.pop();
+      if (last === undefined || last[0] !== name || last[1] !== version) throw new Error(`linha ${i}: ${line} termina a chamada ${last}`);
+      drawn.crossed += last[2] === now ? 0 : 1;
+      continue;
+    }
+    drawn.calls++;
+    // A chamada tem que ser do texto de agora, ou de uma mudança que ninguém tinha visto ainda.
+    if (versions[now]!.get(name!) !== version) {
+      const next = versions.findIndex((all, at) => at > now && all.get(name!) === version);
+      if (next < 0) throw new Error(`linha ${i}: ${line} não é o texto da mudança ${now}, em que ${name} tem ${versions[now]!.get(name!)}`);
+      now = next;
+    }
+    open.push([name!, version, now]);
+  }
+}
+
+const isWanted = (name: string) => name.includes(options.only);
+await inParallel(cases.filter((one) => isWanted(one.name)), Number(options.jobs), runCase);
+const total = Number(options.count);
+const each = Math.min(total, 125); // mudanças de cada programa
+const seeds = Array.from({ length: Math.ceil(total / each) }, (_, i) => Number(options.seed) * 1000 + i);
+if (isWanted("sorteio")) {
+  await inParallel(seeds, Number(options.jobs), (seed) => runDrawn(seed, each));
+  console.log(`${drawn.changes} mudanças sorteadas, ${drawn.calls} chamadas, ${drawn.crossed} atravessadas por uma mudança, ${drawn.old} usos de um literal antigo`);
+  if (failed === 0 && (drawn.crossed === 0 || drawn.old === 0)) fail("sorteio", "nenhuma chamada foi atravessada, ou nenhum literal ficou antigo");
+}
+console.log(`${passed} de ${passed + failed} casos da troca`);
+process.exit(failed === 0 ? 0 : 1);

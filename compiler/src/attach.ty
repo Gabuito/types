@@ -23,6 +23,7 @@ export interface Running {
   job: u64; // Windows: ends the program with this process
   path: string; // Windows: the file of the program
   code: u64 | null; // how it ended
+  files: u64[]; // Windows: those that it still has to open
 }
 
 const LINUX_READ: u64 = 0;
@@ -126,29 +127,35 @@ export function leave(code: u64): void {
 // Writes these bytes to a file. False if it fails.
 function writeAll(file: u64, bytes: ref readonly u8[], start: u64, size: u64): boolean {
   const piece = zeros(usize(size < PIECE ? size : PIECE));
-  let at: u64 = 0;
-  while (at < size) {
+  for (let at: u64 = 0; at < size; at += PIECE) {
     const count: u64 = size - at < PIECE ? size - at : PIECE;
     for (let i: u64 = 0; i < count; i++) {
       piece[i] = bytes[start + at + i];
     }
-    let sent: u64 = 0;
-    while (sent < count) {
-      const place: u64 = addressOf(piece) + sent;
-      let result: u64 = 0;
-      if (onWindows()) {
-        const written = zeros(8);
-        const isDone: boolean = (#call(#imported(WINDOWS_WRITE), file, place, count - sent, addressOf(written), 0, 0) & RESULT) !== 0;
-        result = isDone ? word32(written, 0) : 0;
-      } else {
-        result = #call(LINUX_WRITE, file, place, count - sent, 0, 0, 0);
-      }
-      if (result === 0 || isFailure(result)) {
-        return false;
-      }
-      sent += result;
+    if (!writePiece(file, piece, count)) {
+      return false;
     }
-    at += count;
+  }
+  return true;
+}
+
+// The first bytes of the piece.
+function writePiece(file: u64, piece: u8[], count: u64): boolean {
+  let sent: u64 = 0;
+  while (sent < count) {
+    const place: u64 = addressOf(piece) + sent;
+    let result: u64 = 0;
+    if (onWindows()) {
+      const written = zeros(8);
+      const isDone: boolean = (#call(#imported(WINDOWS_WRITE), file, place, count - sent, addressOf(written), 0, 0) & RESULT) !== 0;
+      result = isDone ? word32(written, 0) : 0;
+    } else {
+      result = #call(LINUX_WRITE, file, place, count - sent, 0, 0, 0);
+    }
+    if (result === 0 || isFailure(result)) {
+      return false;
+    }
+    sent += result;
   }
   return true;
 }
@@ -225,12 +232,29 @@ function sendOnLinux(running: Running, order: u8[], file: u64): boolean {
 
 // ---------------------------------------------------------------- Windows
 
+// SECURITY_ATTRIBUTES for a file that only its owner can open: see onlyOwner in
+// std/internal/system-windows.ty.
+function onlyMine(): u8[] {
+  const words: u64[] = [
+    24, 0, 0, 0, 0, 0, 0x90040001, 0, 0, 0, 20, 0x00400002, 2, 0x00140000, 0x1f01ff, 0x101, 0x03000000, 4,
+    0x00240000, 0x1f01ff, 0x501, 0x05000000, 21, 0, 0, 0, 1000,
+  ];
+  const memory = zeros(108);
+  for (let i: usize = 0; i < words.length; i++) {
+    put32(ref memory, i * 4, words[i]);
+  }
+  put64(ref memory, 8, addressOf(memory) + 24);
+  return memory;
+}
+
 // A file in the folder for temporary files that only this user can open. It goes away when this process
 // closes it, and until then nobody can open it to write: this process also only reads it, and looks if
 // it has what it should. Returns 0 if it fails.
 function closedFile(path: string, bytes: ref readonly u8[], start: u64, size: u64): u64 {
   const name = wideOf(path);
-  const written: u64 = #callLong(#imported(WINDOWS_CREATE), [addressOf(name), 0x40000000, 0, 0, 2, 0x100, 0]);
+  const security = onlyMine();
+  removeTemporary(path); // which only had the name, and other people can perhaps open
+  const written: u64 = #callLong(#imported(WINDOWS_CREATE), [addressOf(name), 0x40000000, 0, addressOf(security), 1, 0x100, 0]);
   if (written === WINDOWS_NONE) {
     return 0;
   }
@@ -339,6 +363,7 @@ export function openWires(): Running | null {
     job: 0,
     path: "",
     code: null,
+    files: [],
   };
   const pair = zeros(32);
   if (onWindows()) {
@@ -441,7 +466,7 @@ export function readAnswer(running: Running): u64 | null {
 // Gives a unit to the program: size bytes from its place on, of which the first ones are code. False if
 // that is not possible.
 export function sendUnit(
-  running: Running,
+  ref running: Running,
   c: ref readonly u8[],
   place: u64,
   code: u64,
@@ -462,5 +487,26 @@ export function sendUnit(
     closeFile(file);
     return isSent;
   }
-  return false;
+  const path = temporaryFile();
+  if (path === MISSING) {
+    return false;
+  }
+  const file: u64 = closedFile(path, c, place, size);
+  if (file === 0) {
+    return false;
+  }
+  const name = wideOf(path);
+  for (let i: usize = 0; i < name.length && ORDER + i < order.length; i++) {
+    order[ORDER + i] = name[i];
+  }
+  running.files.push(file);
+  return writePiece(running.wire, order, u64(order.length));
+}
+
+// The program opened the file, or never will.
+export function forget(ref running: Running): void {
+  for (const file of running.files) {
+    closeHandle(file);
+  }
+  running.files = [];
 }

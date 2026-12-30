@@ -35,7 +35,7 @@ import {
   placeRuntime,
 } from "./generate.ty";
 import { blankGraph } from "./graph.ty";
-import { DATA_SIZE, PAGE, UNIT_AT, alignUp } from "./image.ty";
+import { DATA_SIZE, PAGE, PE_CONST, TEXT_AT, UNIT_AT, alignUp } from "./image.ty";
 import { LIMIT_PROGRAM, Limit, limit } from "./memory.ty";
 import { fileOf } from "./modules.ty";
 import { generateRaw } from "./raw.ty";
@@ -109,10 +109,14 @@ export function blankLive(): Live {
   };
 }
 
-// What a unit has to share with the program so that each one can put it where it wants: a view of a
-// file starts in a multiple of this on Windows.
-export function unitPage(windows: boolean): u64 {
-  return windows ? 0x10000 : PAGE;
+// Where a unit can put something with other permissions, from this place on. On Windows, that is a view
+// of a file, which starts in a multiple of 64 KB of the memory. The program itself does.
+export function nextUnit(m: Compiler, place: u64): u64 {
+  if (m.windows === 0) {
+    return alignUp(place, PAGE);
+  }
+  const before: u64 = PE_CONST + TEXT_AT;
+  return alignUp(place + before, 0x10000) - before;
 }
 
 // ---------------------------------------------------------------- numbers
@@ -369,7 +373,7 @@ export function placeTable(
   put32(ref c, table + 16, u64(live.asked.length));
   put32(ref c, table + 20, table + size);
   live.table = table;
-  live.place = alignUp(m.pos, unitPage(m.windows === 1));
+  live.place = nextUnit(m, m.pos);
 }
 
 // The literals and the functions of the library that the new code uses go with it.
@@ -505,7 +509,7 @@ export function placeUnit(
   try placeStubs(ref m, ref c);
   patchCalls(m, ref c);
   m.codeEnd = m.pos;
-  try placeConstants(ref m, ref c, s, unitPage(m.windows === 1));
+  try placeConstants(ref m, ref c, s, nextUnit(m, m.pos));
   try placeFrames(ref m, ref c, s, listed);
   try placeTable(ref m, ref c, start, m.codeEnd);
   takeLent(ref m);

@@ -1,4 +1,4 @@
-import { Running, leave, openWires, pause, readAnswer, sendUnit, startProgram, steady } from "./attach.ty";
+import { Running, forget, leave, openWires, pause, readAnswer, sendUnit, startProgram, steady } from "./attach.ty";
 import { blankKnown, shapeOf } from "./digest.ty";
 import { generateProgram } from "./generate.ty";
 import { buildImage, imageSize } from "./image.ty";
@@ -418,10 +418,17 @@ interface Outcome {
 
 // Null if the program ended.
 function give(ref session: Session, ref m: Compiler, c: ref readonly u8[]): Outcome | null {
+  const outcome = answerTo(ref session, m, c);
+  const running = session.running;
+  forget(ref running);
+  return outcome;
+}
+
+function answerTo(ref session: Session, m: Compiler, c: ref readonly u8[]): Outcome | null {
   const live = session.live;
   const start: u64 = m.unitAt;
   const running = session.running;
-  if (!sendUnit(running, c, start, m.readOnlyAt - start, m.pos - start, live.table)) {
+  if (!sendUnit(ref running, c, start, m.readOnlyAt - start, m.pos - start, live.table)) {
     return { isPlaced: false, running: [] };
   }
   const names: string[] = [];

@@ -27,13 +27,37 @@ for (const text of cases("costs.txt")) {
   const [, name, source, list] = text.match(/^(.*)\n([^]*?)^--- \n([^]*)$/m)!;
   writeFileSync(file, source!);
   const wanted = list!.split("\n").filter(Boolean);
+  const how = name!.endsWith("sem o otimizador") ? ["--internal-plain"] : [];
   for (const target of ["linux-x64", "windows-x64"]) {
-    const result = costs(file, "--target", target);
+    const result = costs(file, "--target", target, ...how);
     expect(`${name} (${target})`, [result.exit, result.stderr, result.stdout.split("\n").filter(Boolean).map((line) => line.slice(file.length + 1))], [0, "", wanted]);
   }
-  const json = costs(file, "--json");
+  const json = costs(file, "--json", ...how);
   expect(`${name} (json)`, json.stdout.split("\n").filter(Boolean).map((line) => JSON.parse(line)), wanted.map((line) => ({ at: `${file}:${line.split(" ", 1)[0]}`, cost: line.slice(line.indexOf(" ") + 1) })));
 }
+
+// Em uma função enorme, o otimizador para de pôr no lugar as funções chamadas nos últimos laços, e a conferência deles
+// volta a ser feita em cada volta. A lista precisa dizer isso.
+const loops = 200;
+writeFileSync(file, `function mix(a: u32, b: u32): u32 {
+  let x: u32 = a ^ b;
+  x = x ^ (x >> 1) ^ (b & 3);
+  x = x ^ (x >> 2) ^ (b & 80);
+  return x;
+}
+
+function all(values: u32[], n: usize): u32 {
+  let total: u32 = 0;
+${Array.from({ length: loops }, (_, i) => `  for (let i: usize = 0; i < n; i++) {\n    total = total ^ mix(values[i], ${i});\n  }\n`).join("")}  return total;
+}
+
+export function main(): void uses io.out, os.args {
+  print(all([1, 2, 3], args().length + 3));
+}
+`);
+const found = costs(file).stdout.split("\n").filter((line) => line.includes("checks an index"));
+const every = found.filter((line) => line.endsWith("checks an index")).length;
+expect("laços de uma função enorme", [found.length, every > 0 && every < loops], [loops, true]);
 
 // ---------------------------------------------------------------- o que se vê rodando
 

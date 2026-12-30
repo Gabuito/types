@@ -1119,7 +1119,7 @@ function generatePlainly(ref m: Compiler, c: ref u8[], ref f: Func): void throws
   try generateStatement(ref m, ref c, ref body);
   const chain = m.chain;
   m.freeAt = body.value;
-  freeChain(ref m, ref c, chain, null);
+  freeChain(ref m, ref c, chain, null, body.mask);
   if (f.result === TY_VOID) {
     emit2(ref m, ref c, 0x31, 0xc0); // the exit code of a void main
   }
@@ -1471,8 +1471,8 @@ function chainAdd(ref m: Compiler, symbol: Symbol): void throws Limit {
   }
 }
 
-function freeSymbol(ref m: Compiler, c: ref u8[], symbol: Symbol): void {
-  noteFree(ref m, m.freeAt, symbol.name);
+function freeSymbol(ref m: Compiler, c: ref u8[], symbol: Symbol, released: boolean): void {
+  noteFree(ref m, released ? 0 : m.freeAt, symbol.name);
   operandSymbol(ref m, symbol);
   load(ref m, ref c, TY_U64, RAX);
   const type: u64 = symbol.type;
@@ -1490,10 +1490,11 @@ function callFree(ref m: Compiler, c: ref u8[], type: u64): void {
   callRuntime(ref m, ref c, RT_FREE);
 }
 
-function freeChain(ref m: Compiler, c: ref u8[], from: Owned | null, to: Owned | null): void {
+// Those in released have 0 by now, so the call does nothing.
+function freeChain(ref m: Compiler, c: ref u8[], from: Owned | null, to: Owned | null, released: u64): void {
   for (let link: Owned | null = from; link !== to; link = link!.previous) {
     const symbol = link!.symbol!;
-    freeSymbol(ref m, ref c, symbol);
+    freeSymbol(ref m, ref c, symbol, symbol.bit !== NONE && (released >> symbol.bit & 1) !== 0);
   }
 }
 
@@ -1506,7 +1507,7 @@ export function freeMask(ref m: Compiler, c: ref u8[], mask: u64): void {
     const symbol = link.symbol!;
     const bit: u64 = symbol.bit;
     if (bit !== NONE && (mask >> bit & 1) !== 0) {
-      freeSymbol(ref m, ref c, symbol);
+      freeSymbol(ref m, ref c, symbol, false);
       clearSymbol(ref m, ref c, symbol);
     }
   }
@@ -1616,7 +1617,7 @@ export function throwStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
       operandFrame(ref m, slot);
       encode(ref m, ref c, 0x89, RDX, 0);
       m.freeAt = 0;
-      freeChain(ref m, ref c, from, to);
+      freeChain(ref m, ref c, from, to, 0);
       operandFrame(ref m, slot);
       encode(ref m, ref c, 0x8b, RDX, 0);
     }
@@ -1802,7 +1803,7 @@ export function generateStatement(ref m: Compiler, c: ref u8[], ref n: Node): vo
     }
     const from = m.chain;
     const to = target!.chain;
-    freeChain(ref m, ref c, from, to);
+    freeChain(ref m, ref c, from, to, n.mask);
     const label: u64 = kind === S_BREAK ? target!.breaks : target!.continues;
     try jump(ref m, ref c, label);
   } else {
@@ -1811,17 +1812,17 @@ export function generateStatement(ref m: Compiler, c: ref u8[], ref n: Node): vo
       try generateStatement(ref m, ref c, ref statement);
     }
     m.freeAt = kind === S_BLOCK ? n.value : n.at;
-    leaveScope(ref m, ref c, chain);
+    leaveScope(ref m, ref c, chain, kind === S_BLOCK ? n.mask : 0);
   }
   m.regionsUsed = regions;
   m.freeAt = freeAt;
 }
 
 // Releases the variables declared since the chain was as given.
-function leaveScope(ref m: Compiler, c: ref u8[], chain: Owned | null): void {
+function leaveScope(ref m: Compiler, c: ref u8[], chain: Owned | null, released: u64): void {
   const from = m.chain;
   m.chain = chain;
-  freeChain(ref m, ref c, from, chain);
+  freeChain(ref m, ref c, from, chain, released);
 }
 
 // if (condition) { x = yes; } else { x = no; }, which is x = condition ? yes : no.
@@ -1923,7 +1924,7 @@ function generateLoop(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
   m.loop = outer;
   const mask: u64 = n.mask;
   freeMask(ref m, ref c, mask);
-  leaveScope(ref m, ref c, chain);
+  leaveScope(ref m, ref c, chain, 0);
 }
 
 function generateReturn(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
@@ -1944,7 +1945,7 @@ function generateReturn(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
   const chain = m.chain;
   if (chain !== null) {
     try pushValue(ref m, ref c, type);
-    freeChain(ref m, ref c, chain, null);
+    freeChain(ref m, ref c, chain, null, n.mask);
     popValue(ref m, ref c, type, 0);
   }
   if (reports(m, f)) {

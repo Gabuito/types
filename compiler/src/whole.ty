@@ -633,6 +633,7 @@ export function valueInto(
     }
     operandTarget(ref m, ref c, target, 0, RCX);
     placeAddress(ref m, ref c, RCX);
+    noteCopy(ref m, value.at, value.type);
     try fillElements(ref m, ref c, value.type, typeRecord(m, type).count);
   } else if (kind === E_CALL) {
     try callUser(ref m, ref c, ref n, target);
@@ -778,6 +779,7 @@ function popInto(ref m: Compiler, c: ref u8[], ref n: Node, target: Bytes): void
   operandMemory(ref m, RAX, OBJ_LENGTH);
   encode(ref m, ref c, 0x89, RDX, X_W);
   operandStorage(ref m, ref c, element, RAX, RDX);
+  noteCopy(ref m, n.at, element);
   try copyOperand(ref m, ref c, target, sizeOf(m, element));
   if (type !== element) {
     markNull(ref m, ref c, type, target, 1);

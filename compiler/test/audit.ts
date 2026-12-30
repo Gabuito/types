@@ -97,6 +97,8 @@ const changes: [name: string, from: string, to: string, code: string, at: string
   ["#copy fora de raw", "raw {\n      #copy(longer", "{    \n      #copy(longer", "T0302", place("fs", "raw {\n      #copy(longer", "#copy")],
   ["ptr lido fora de raw", "raw {\n    return ptr<u8>(address).read();", "{    \n    return ptr<u8>(address).read();", "T0302", place("internal/bytes", "raw {\n    return ptr<u8>", "read")],
   ["raw sem memory.raw", "function byteAt(address: u64): u8 uses memory.raw {", "function byteAt(address: u64): u8                 {", "T0601", place("internal/bytes", "function byteAt", "byteAt")],
+  ["#peek fora de raw", "raw {\n    return ptr<u8>(address).read();", "{    \n    return u8(#peek(address, 5))  ;", "T0302", place("internal/bytes", "raw {\n    return ptr<u8>", "return").replace(/\d+$/, (at) => String(Number(at) + 10))],
+  ["raw em um teste", 'export function byteAt(address: u64): u8 uses memory.raw {\n  // Who calls', 'test("a", () => { raw { } });  export function byteAt(address: u64): u8 {', "T0601", place("internal/bytes", "export function byteAt", "export")],
   ["ptr de um texto", "return ptr<u8>(address).read();", "return ptr<string>(address)  ; ", "T0102", place("internal/bytes", "return ptr<u8>(address)", "u8>")],
   ["ptr de uma fração", "return ptr<u8>(address).read();", "return ptr<f64>(address)     ; ", "T0302", place("internal/bytes", "return ptr<u8>(address)", "ptr")],
   ["ptr sem esse método", "ptr<u8>(address).read()", "ptr<u8>(address).free()", "T0311", place("internal/bytes", "return ptr<u8>(address)", "read")],
@@ -112,6 +114,41 @@ for (const [name, from, to, code, at] of changes) {
   chmodSync(other, 0o755);
   const result = launch([other, "check", file]);
   expect(name, [result.exit, result.stderr.split("\n")[0]!.split(" ").slice(0, 2)], [1, [`${at}:`, code]]);
+}
+
+// ---------------------------------------------------------------- ptr de cada tipo
+
+// Escreve e lê cada largura no meio de oito bytes, que são conferidos um a um.
+const types = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "usize"].map((name) => ({ name, signed: name[0] === "i", bits: name === "usize" ? 64 : Number(name.slice(1)) }));
+const bytes = Array.from({ length: 24 }, (_, i) => (i * 37 + 129) % 256);
+const memory = Buffer.from(bytes);
+const said: string[] = [];
+const lines: string[] = [];
+for (const { name, signed, bits } of types) {
+  const size = bits / 8;
+  const get = (at: number) => (signed ? BigInt.asIntN : BigInt.asUintN)(bits, memory.readBigUInt64LE(at));
+  for (const at of [0, 1]) {
+    lines.push(`    print(ptr<${name}>(start).add(${at}).read());`);
+    said.push(String(get(at * size)));
+  }
+  const value = signed ? -(2n ** BigInt(bits - 1)) + 5n : 2n ** BigInt(bits) - 3n;
+  lines.push(`    ptr<${name}>(start).add(1).write(${value});`, `    print(ptr<${name}>(start + ${size}).read());`, '    print(bytes.map((byte) => `${byte}`).join(" "));');
+  for (let i = 0; i < size; i++) memory[size + i] = Number(BigInt.asUintN(64, value) >> BigInt(8 * i) & 255n);
+  said.push(String(value), [...memory].join(" "));
+}
+writeFileSync(file, `function run(bytes: u8[]): void uses io.out, memory.raw {
+  // The array has 24 bytes, and only the first 16 are reached.
+  raw {
+    const start: u64 = ptr<u64>(#place(bytes) + 16).read() + 16;
+${lines.join("\n")}
+  }
+}
+export function main(): void uses io.out { run([${bytes.join(", ")}]); }
+`);
+const widths = join(folder, `widths${exe}`);
+for (const how of [[], ["--internal-plain"]]) {
+  expect(`ptr de cada tipo ${how}: compilar`, launch([compiler, "build", file, "-o", widths, "--internal", ...how]).stderr, "");
+  expect(`ptr de cada tipo ${how}`, launch([widths]).stdout.trimEnd().split("\n"), said);
 }
 
 // ---------------------------------------------------------------- readText e 100 MB

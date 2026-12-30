@@ -284,7 +284,7 @@ function clear(child: u64, ref children: Children): void {
 // nothing is left when the guard has no child. Until then does it all again, but not forever: one that
 // belongs to another user cannot be ended.
 function endAll(child: u64, isEnded: boolean): void uses memory.raw {
-  // The call gets numbers, not addresses.
+  // The system reads from two arrays that are alive, with the sizes that it expects.
   raw {
     const self: u64 = #call(CALL_PROCESS, 0, 0, 0, 0, 0, 0);
     const path = `/proc/self/task/${self}/children`;

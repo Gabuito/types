@@ -369,7 +369,7 @@ export function hasRung(p: Poller): boolean {
 }
 
 export function closePoller(ref p: Poller): void uses memory.raw {
-  // The call gets a handle, not addresses.
+  // The system gets the address of a function that is there until the program ends, to stop calling it.
   raw {
     if (p.handler !== 0) {
       #call(#imported(SET_STOP_HANDLER), p.handler, 0, 0, 0, 0, 0);

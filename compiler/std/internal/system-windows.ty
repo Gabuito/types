@@ -60,7 +60,7 @@ export function narrowOf(address: u64, length: u64): string uses memory.raw {
     return "";
   }
   const bytes = zeros(usize(length * 3));
-  // The system writes no more bytes than the text has, which it counted itself.
+  // Who calls gives the address of so many units. Each one becomes at most 3 bytes, the room in the array.
   raw {
     const size: u64 = #callLong(#imported(TO_BYTES), [UTF8, 0, address, length, addressOf(bytes), length * 3, 0, 0]) & 0xffffffff;
     return textAt(bytes, 0, usize(size));
@@ -314,7 +314,7 @@ export function openPart(folder: string, path: string): Inside uses memory.raw {
     return { result: file, ofFolder: false };
   }
   let result = whyRefused(file, root, top);
-  // The system reads and writes in arrays that are alive, with the sizes that it expects.
+  // The call gets a handle and numbers, not addresses.
   raw {
     if (!failed(result)) {
       result = #call(#imported(OPEN_AGAIN), file, 0x80000000, ANYONE, 0, 0, 0);

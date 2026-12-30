@@ -410,6 +410,7 @@ src/world.ty:31:1 frees: line
   The other forms, and what a line means:
 
   - `allocates a text`, `allocates a Map`, `allocates a Set`, and `allocates when the array is full`, for `push` and what comes after `...`. A number that may be `null` and does not fit in 63 bits says `allocates 16 bytes: u64`, a function that keeps variables, `allocates 24 bytes: a function`, and each variable that it keeps and that changes, `allocates 16 bytes: a variable that a function keeps`.
+  - `fill`, `set`, `pop` and a `for...of` that copies each element have the line of the copy, with the size of one element, however many there are. What comes after `...` and `slice` only have the allocation.
   - What happens inside the library is not listed line by line. A call to a function of the library or of `std` that can allocate says `allocates in split`, at the place of the call.
   - The checks are of `an index`, `an overflow`, `a division`, `a conversion`, `a shift` and `a null`. One that the optimizer took out of a loop says `checks an index before the loop`: it is made once, and not in each turn.
   - `frees: line` is at the `}`, `return`, `break` or `continue` where the variable ends, or at the `free(line)`. What an error frees on its way out is not listed.

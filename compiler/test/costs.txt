@@ -221,3 +221,142 @@ export function main(): void uses io.out {
 12:20 copies 72 bytes: Large
 16:16 copies 72 bytes: Large
 17:29 allocates a text
+=== pop, fill, set e for...of também copiam; e o que já foi liberado não aparece de novo
+struct Big { cells: [f64; 9]; }
+
+function owned(n: usize, early: boolean): usize throws OutOfMemory {
+  const line = try alloc<u8>(n);
+  const kept = try alloc<u8>(n);
+  if (early) {
+    free(line);
+    return n;
+  }
+  free(line);
+  return kept.length;
+}
+
+export function main(): 0 | 3 uses io.out, os.args {
+  const one: Big = { cells: [n(1), 1, 1, 1, 1, 1, 1, 1, 1] };
+  const list: Big[] = [one, one];
+  let fixed: [Big; 4] = new Array<Big>(4).fill(one);
+  fixed.fill(list[0]);
+  fixed.set(list, 1);
+  let total: f64 = 0;
+  for (const each of list) {
+    list[0].cells[0] = 7;
+    total += each.cells[1];
+  }
+  const last = list.pop();
+  if (last !== null) {
+    total += last.cells[2];
+  }
+  print(total + fixed[2].cells[3]);
+  try {
+    print(try owned(args().length + 3, total > 90));
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        return 3;
+    }
+  }
+  return 0;
+}
+
+function n(x: f64): f64 {
+  return x;
+}
+--- 
+4:20 allocates an array
+5:20 allocates an array
+7:5 frees: line
+8:5 frees: kept
+10:3 frees: line
+11:3 frees: kept
+16:23 allocates 192 bytes: Big[]
+16:23 copies 72 bytes: Big
+16:24 copies 72 bytes: Big
+16:29 copies 72 bytes: Big
+17:48 copies 72 bytes: Big
+18:18 copies 72 bytes: Big
+18:18 checks an index
+19:9 copies 72 bytes: Big
+19:9 checks an index
+21:14 copies 72 bytes: Big
+25:21 copies 72 bytes: Big
+29:15 allocates a text
+31:21 allocates in args
+=== o mesmo, sem o otimizador
+struct Big { cells: [f64; 9]; }
+
+function owned(n: usize, early: boolean): usize throws OutOfMemory {
+  const line = try alloc<u8>(n);
+  const kept = try alloc<u8>(n);
+  if (early) {
+    free(line);
+    return n;
+  }
+  free(line);
+  return kept.length;
+}
+
+export function main(): 0 | 3 uses io.out, os.args {
+  const one: Big = { cells: [n(1), 1, 1, 1, 1, 1, 1, 1, 1] };
+  const list: Big[] = [one, one];
+  let fixed: [Big; 4] = new Array<Big>(4).fill(one);
+  fixed.fill(list[0]);
+  fixed.set(list, 1);
+  let total: f64 = 0;
+  for (const each of list) {
+    list[0].cells[0] = 7;
+    total += each.cells[1];
+  }
+  const last = list.pop();
+  if (last !== null) {
+    total += last.cells[2];
+  }
+  print(total + fixed[2].cells[3]);
+  try {
+    print(try owned(args().length + 3, total > 90));
+  } catch (e) {
+    switch (e.kind) {
+      case "OutOfMemory":
+        return 3;
+    }
+  }
+  return 0;
+}
+
+function n(x: f64): f64 {
+  return x;
+}
+--- 
+4:20 allocates an array
+5:20 allocates an array
+7:5 frees: line
+8:5 frees: kept
+10:3 frees: line
+11:3 frees: kept
+16:23 allocates 192 bytes: Big[]
+16:24 copies 72 bytes: Big
+16:29 copies 72 bytes: Big
+17:48 copies 72 bytes: Big
+18:18 copies 72 bytes: Big
+18:18 checks an index
+19:9 copies 72 bytes: Big
+19:9 checks an index
+21:14 copies 72 bytes: Big
+22:9 checks an index
+25:21 copies 72 bytes: Big
+29:15 allocates a text
+31:21 allocates in args
+31:35 checks an overflow
+=== o número grande que pop guarda, sem o otimizador
+export function main(): void uses io.out, os.args {
+  const list: u64[] = [1, u64(args().length)];
+  const last = list.pop();
+  print(last ?? 7);
+}
+--- 
+2:23 allocates 64 bytes: u64[]
+2:31 allocates in args
+3:21 allocates 16 bytes: u64

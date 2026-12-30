@@ -114,6 +114,8 @@ import {
   L_MISUSE,
   L_NOTHING,
   L_OWNED,
+  L_PEEK,
+  L_POKE,
   L_PUT,
   L_REPORT,
   L_ROOM,
@@ -3755,6 +3757,8 @@ export function checkUserCall(
       || name === L_WORD
       || name === L_PUT
       || name === L_COPY
+      || name === L_PEEK
+      || name === L_POKE
     )
     && !m.inRaw
     && m.modules[fileOf(call.at)].isStandard

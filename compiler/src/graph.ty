@@ -167,8 +167,8 @@ export interface Graph {
   known: boolean[]; // its value is the address of an object, never null
   isCount: boolean[]; // the length of something in memory
   within: u64[]; // the function that it was written in, a number of inlined
-  isAside: boolean[]; // it is in the copy of a loop that has all the checks
-  aside: boolean; // of the ones that are being made
+  isAside: u64[]; // the loop, if it is in the copy of it that has all the checks
+  aside: u64; // of the ones that are being made
   costAt: u64; // the value or statement that they come from, for --costs
   freeAt: u64; // where the variables that end are released, or 0 if by an error
   steady: boolean[]; // a load of what every object of its kind has: it only needs that address
@@ -310,8 +310,8 @@ export function blankGraph(): Graph {
     known: [false],
     isCount: [false],
     within: [0],
-    isAside: [false],
-    aside: false,
+    isAside: [0],
+    aside: 0,
     costAt: 0,
     freeAt: 0,
     steady: [false],
@@ -419,7 +419,7 @@ export function clearGraph(ref g: Graph): void {
   g.failed = false;
   g.culprit = null;
   g.inlined = [null];
-  g.aside = false;
+  g.aside = 0;
   g.inside = 0;
   g.leaving = null;
   g.closures = [];

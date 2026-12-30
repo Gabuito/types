@@ -772,7 +772,7 @@ function emitOne(
     return;
   }
   m.within = g.inlined[g.within[i]];
-  m.aside = g.isAside[i];
+  m.aside = g.isAside[i] !== 0;
   m.costAt = g.at[i];
   m.freeAt = g.at[i];
   const place: u64 = t.place[i];

@@ -396,6 +396,7 @@ function flowStatement(ref m: Compiler, ref n: Node): void throws Limit {
       try flowStatement(ref m, ref statement);
     }
     leaveFiles(ref m, bits, n.value);
+    n.mask = releasedAt(m);
     forgetFrom(ref m, bits);
   } else if (kind === S_BROKEN) {
     m.reached = n.flag === 0 ? m.reached : 0; // or else the end could seem to be reached without a return
@@ -447,8 +448,14 @@ function flowStatement(ref m: Compiler, ref n: Node): void throws Limit {
       leaveFiles(ref m, 0, n.at);
       m.least = 0;
     }
+    n.mask = releasedAt(m);
     m.reached = 0;
   }
+}
+
+// The own variables that have nothing left to release here: all of them, where no path comes.
+function releasedAt(m: Compiler): u64 {
+  return m.reached === 0 ? 0xffffffffffffffff : m.used;
 }
 
 // Own variables numbered from here on are out of scope.

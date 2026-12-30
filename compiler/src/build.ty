@@ -2622,8 +2622,8 @@ function loopStatement(ref m: Compiler, ref g: Graph, ref n: Node): void {
       startSealed(ref g, fast);
       turnsOf(ref m, ref g, ref n, end, order, guard);
       startSealed(ref g, slow);
-      const aside: boolean = g.aside;
-      g.aside = true;
+      const aside: u64 = g.aside;
+      g.aside = order;
       turnsOf(ref m, ref g, ref n, end, 0, 0);
       g.aside = aside;
       g.turns = order;

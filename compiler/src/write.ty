@@ -19,6 +19,7 @@ import {
   typeRecord,
 } from "./compound.ty";
 import { rootOf } from "./copies.ty";
+import { noteCopy } from "./costs.ty";
 import {
   ARRAY_STORAGE,
   DEFECT_BOUNDS,
@@ -214,6 +215,7 @@ function fillArray(
 ): void throws Limit {
   const type: u64 = value.type;
   const kept: u64 = m.tempsUsed;
+  noteCopy(ref m, value.at, type);
   if (isWhole(type)) {
     try borrow(ref m, ref c, ref value);
     try pushValue(ref m, ref c, TY_U64);
@@ -290,6 +292,7 @@ function setArray(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit 
   }
   // r9 = where the source is, r10 = where it ends, and then how many
   const size: u64 = sizeOf(m, isLinear(array.type) ? heldBy(array.type) : elementOf(m, array.type));
+  noteCopy(ref m, at, isLinear(array.type) ? heldBy(array.type) : elementOf(m, array.type));
   copyRegister(ref m, ref c, R9, RAX);
   if (count > 2) {
     operandTemp(ref m, numbers + 2);

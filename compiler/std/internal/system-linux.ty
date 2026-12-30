@@ -182,7 +182,7 @@ export function openFile(path: string, how: u64): u64 uses memory.raw {
   }
   const status = zeros(144);
   const found = ask(CALL_STATUS_OF, file, addressOf(status), 0);
-  // The system reads the path, which is alive and ends with a zero.
+  // The call gets the number of a file, not an address.
   raw {
     if (failed(found) || word32(status, 24) >> 12 !== 8) {
       #call(CALL_CLOSE, file, 0, 0, 0, 0, 0);

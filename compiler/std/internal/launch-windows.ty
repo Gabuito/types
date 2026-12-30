@@ -132,7 +132,7 @@ function receive(ref pipes: u8[], place: usize, ref c: Collected, limit: usize, 
   if (handle === 0) {
     return true;
   }
-  // The system writes to the part no more than the room that is left in it.
+  // The system writes how many bytes wait to an array that is alive, with room for it.
   raw {
     if ((#call(#imported(PEEK), handle, 0, 0, 0, addressOf(count), 0) & 0xffffffff) === 0) { // nobody writes to it any more
       closeEnd(ref pipes, place);
@@ -206,7 +206,7 @@ export function step(ref r: Running, wait: u64): boolean uses memory.raw {
   const some: boolean[] = [false];
   const end = now + Math.min(wait, (r.deadline - now) / 1_000_000 + 1) * 1_000_000;
   let pause: u64 = 0;
-  // The call gets a handle and numbers, not addresses.
+  // The system writes the exit code to an array that is alive, with room for it.
   raw {
     while (true) {
       // What the program wrote before it ended is already in the pipes when this says that it ended.

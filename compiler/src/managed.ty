@@ -948,6 +948,7 @@ function generatePop(ref m: Compiler, c: ref u8[], ref n: Node): void throws Lim
   operandStorage(ref m, ref c, element, RCX, RDX);
   loadElement(ref m, ref c, element);
   if (type !== element) {
+    m.costAt = n.at;
     widen(ref m, ref c, type);
   }
   try jump(ref m, ref c, end);
@@ -1007,6 +1008,7 @@ export function generateEach(ref m: Compiler, c: ref u8[], ref n: Node): void th
     operandStorage(ref m, ref c, element, from, at);
   }
   if (target !== null) {
+    noteCopy(ref m, n.at, element);
     try copyOperand(ref m, ref c, target, sizeOf(m, element));
   } else {
     if (isStored) {

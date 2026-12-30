@@ -179,14 +179,14 @@ function compare(name: string, text: string, runs: boolean): boolean {
     if (changed) conversions++;
     const ran = [compiler, before].map((path, i) => {
       if (i === 1 && changed) writeFileSync(file, text);
-      return call(path, "run");
+      return { ...call(path, "run"), source: readFileSync(file, "latin1") }; // o que rodou: as correções mudam as linhas
     });
-    const [now, then] = ran.map(({ status, signal, stdout, stderr }, i) => {
-      const told = i === 1 || isLatest ? stderr : withoutCalls(stderr, readFileSync(file, "latin1")); // as versões até a 0.5.3 não dizem quem chamou
+    const [now, then] = ran.map(({ status, signal, stdout, stderr, source }, i) => {
+      const told = i === 1 || isLatest ? stderr : withoutCalls(stderr, source); // as versões até a 0.5.3 não dizem quem chamou
       // Uma correção pode mudar a linha e a coluna de um defeito.
       return { status, signal, stdout, stderr: changed ? told.replace(/:\d+:\d+/g, "") : told };
     });
-    if (!isExact && isPastWrap(readFileSync(file, "latin1"), ran[1]!, ran[0]!)) excused.set("sem fim, depois de uma conta em wrap", (excused.get("sem fim, depois de uma conta em wrap") ?? 0) + 1);
+    if (!isExact && isPastWrap(ran[1]!.source, ran[1]!, ran[0]!)) excused.set("sem fim, depois de uma conta em wrap", (excused.get("sem fim, depois de uma conta em wrap") ?? 0) + 1);
     else if (now!.signal !== null || then!.signal !== null) fail(name, `morto por ${now!.signal ?? then!.signal}`);
     else if (JSON.stringify(now) !== JSON.stringify(then)) {
       // Dentro de um wrap, + - e * deixaram de ser conferidos.

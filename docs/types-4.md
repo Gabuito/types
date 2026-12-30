@@ -391,6 +391,9 @@ Each time a file of the program is saved, the whole program is checked again:
 - The state of the program does not change. The position of a defect is that of the text the code came from.
 - **Where the code is:** the program itself loads the new code, in its own process. The compiler never writes into the memory of the program. What can be executed can never be written at the same time: not at that address, not by a second view of the same memory, and not through the file it came from. On Linux, the code comes from a sealed memory file; on Windows, from a file that only this user can open, and that nobody can open to write while it is in use. The old code stays loaded until the end.
 - `types build` has none of this, and neither has `types run` without `--watch`.
+- **What the lines say:** a new function comes after the ones replaced, as in `replaced 1 function in 38 ms: load; added: clean`. A save that changes no function says `no function changed`. A new type or error, which nothing before the change uses, does not stop the change. A module of `std` that the program did not use is a file that joins it.
+- An instance of a generic function that the new text does not use stays as it was, and gets the new code in the change that uses it again.
+- **The new code has 1 GB of addresses on Linux and 512 MB on Windows,** for all the changes together. When it ends, nothing is replaced, and the message says to start again.
 
 ## 12. `types build --costs` and `types audit`
 

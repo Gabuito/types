@@ -277,7 +277,7 @@ function fileErrors(m: Compiler): u64 {
   return errors;
 }
 
-function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
+export function flowFunction(ref m: Compiler, ref f: Func): void throws Limit {
   m.func = f;
   m.used = 0;
   m.freed = 0;

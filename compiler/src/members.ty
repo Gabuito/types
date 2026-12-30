@@ -1943,7 +1943,7 @@ function ask(ref needs: Needs, name: u64): void {
   }
 }
 
-function askAll(ref needs: Needs, first: u64, last: u64): void {
+export function askAll(ref needs: Needs, first: u64, last: u64): void {
   for (let name: u64 = first; name <= last; name++) {
     ask(ref needs, name);
   }

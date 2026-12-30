@@ -1153,6 +1153,7 @@ export interface Compiler {
   testing: boolean; // the program is what runs them
   needsMain: boolean;
   live: Live | null; // types run --watch: what is running
+  changed: Func | null; // the first of the functions that changed, or null if all are new
   unitAt: u64; // where the code being made at once starts
   made: Func[]; // the functions whose code is there, in order
   throwsAt: u64; // what is being generated, if it can throw
@@ -1378,6 +1379,7 @@ export function blankCompiler(): Compiler {
     testing: false,
     needsMain: true,
     live: null,
+    changed: null,
     unitAt: 0,
     made: [],
     throwsAt: 0,

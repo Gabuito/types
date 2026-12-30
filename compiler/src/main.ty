@@ -134,7 +134,7 @@ import {
   realAs,
 } from "./load.ty";
 import { LIBRARY, LIBRARY_SIZES } from "./made.ty";
-import { Needs, askTokens, managedFunctions, needsLibrary } from "./members.ty";
+import { Needs, askAll, askTokens, managedFunctions, needsLibrary } from "./members.ty";
 import {
   LIMIT_DEPTH,
   LIMIT_DIGITS,
@@ -2213,6 +2213,8 @@ export function fileError(what: string, path: ref readonly u8[]): void uses io.e
   writeError("\n");
 }
 
+const ROOM_AGAIN: usize = 0x4000000; // types run --watch: for what files will have, see quick.ty
+
 // The text that the compiler works on: known names, the path and source of each file with zeros
 // after it, and room for strings. The files become the modules of m.
 export function layText(ref m: Compiler, files: Loaded[]): own u8[] throws OutOfMemory {
@@ -2220,6 +2222,7 @@ export function layText(ref m: Compiler, files: Loaded[]): own u8[] throws OutOf
   for (const file of files) {
     size += file.path.length + file.source.length * 2 + 64;
   }
+  size += m.live === null ? 0 : ROOM_AGAIN;
   const s: own u8[] = try alloc<u8>(size);
   putText(ref s, 0, WORDS);
   let to: usize = WORDS.length;
@@ -2251,7 +2254,7 @@ export function reserve(tokens: u64): Compiler {
   return m;
 }
 
-function addTokens(ref m: Compiler, count: u64): void {
+export function addTokens(ref m: Compiler, count: u64): void {
   for (let i: u64 = 0; i <= count; i++) {
     m.tokens.push(blankToken());
   }
@@ -2342,6 +2345,9 @@ function loadLibrary(ref m: Compiler, s: ref u8[]): void throws Limit {
   m.loaded = true;
   try managedFunctions(ref m);
   askTokens(ref m, ref needs, first, last);
+  if (m.live !== null) { // what comes later can need any
+    askAll(ref needs, 0, u64(m.names.length));
+  }
   m.inLibrary = true;
   const place: u64 = u64(m.tokens.length);
   m.first = place;

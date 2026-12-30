@@ -676,6 +676,11 @@ export function checkProgram(ref m: Compiler): void throws Rejected | Limit {
   if (m.testing) {
     findStart(ref m);
   }
+  if (m.live !== null) { // what comes later can call any
+    for (let f: Func | null = m.functions; f !== null; f = f.next) {
+      f.wanted = f.wanted || f.library;
+    }
+  }
   while ((m.loaded || m.tests.length > 0) && reach(ref m)) {}
   if (m.loaded) {
     library(m, L_MISUSE)!.misuses = true;
@@ -733,9 +738,9 @@ export function reach(ref m: Compiler): boolean {
 }
 
 // The same for those that can say that their arguments are wrong.
-function reachMisuse(ref m: Compiler): boolean {
+export function reachMisuse(ref m: Compiler): boolean {
   let changed: boolean = false;
-  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+  for (let f: Func | null = m.changed ?? m.functions; f !== null; f = f.next) {
     if (f.library && f.wanted && !f.misuses && !isVisit(f.name)) { // these look for the place themselves
       for (let call: Call | null = f.calls; call !== null; call = call.next) {
         const callee = call.func!;
@@ -819,7 +824,7 @@ function checkAllowed(ref m: Compiler, f: Func): void throws Rejected {
 // One step of the errors and effects that rise from callee to caller. False when nothing changed.
 export function raiseEffects(ref m: Compiler): boolean {
   let changed: boolean = false;
-  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+  for (let f: Func | null = m.changed ?? m.functions; f !== null; f = f.next) {
     for (let call: Call | null = f.calls; call !== null && f.template === null; call = call.next) {
       if (call.holds) {
         continue;
@@ -903,7 +908,7 @@ export function sourceOf(m: Compiler, call: Call): Func | null {
 }
 
 // Gives a bit to each type parameter of the function that stands for errors or effects.
-function numberPassing(ref m: Compiler, f: Func): void throws Limit {
+export function numberPassing(ref m: Compiler, f: Func): void throws Limit {
   let error: u64 = 1;
   let effect: u64 = PASSES_ERRORS + 1;
   for (

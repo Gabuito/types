@@ -15,11 +15,12 @@ import {
   takeLent,
   undoUnit,
 } from "./live.ty";
-import { Loaded, Loading, loadProgram } from "./load.ty";
+import { Loaded, Loading, loadProgram, readProgram } from "./load.ty";
 import { analyze, fileError, layText, loadProject, reportAll, reportLimit, roomFor } from "./main.ty";
 import { Limit, Rejected } from "./memory.ty";
 import { Link, NO_MODULE } from "./modules.ty";
 import { PROJECT_FILE } from "./project.ty";
+import { Source, quickFor, readChange } from "./quick.ty";
 import { keepRejection } from "./recover.ty";
 import { Compiler, blankCompiler } from "./shapes.ty";
 import { buildTables } from "./symbols.ty";
@@ -39,6 +40,7 @@ export interface Watching {
 interface Watched {
   readonly place: string;
   state: string;
+  isChanged: boolean;
 }
 
 interface Session {
@@ -50,6 +52,8 @@ interface Session {
   files: Watched[];
   since: u64; // when the last change was seen
 }
+
+type Next = "wait" | "again" | "end"; // for the files to change, compile everything, or nothing else
 
 const QUIET: u64 = 20000000; // nanoseconds without a file being saved
 const STEP: u64 = 5; // milliseconds between looks
@@ -80,9 +84,11 @@ export function watch(
     since: 0,
   };
   const c: own u8[] = try alloc<u8>(roomOfUnits());
-  while (!(try version(ref session, ref c))) {
-    if (waitForChange(ref session)) {
-      break;
+  let next: Next = "wait";
+  while (next !== "end") {
+    next = try version(ref session, ref c);
+    if (next === "wait") {
+      next = waitForChange(ref session) ? "end" : "again";
     }
   }
   return session.code;
@@ -97,6 +103,7 @@ function look(ref session: Session): boolean {
     const state = fileState(file.place);
     if (state !== file.state) {
       file.state = state;
+      file.isChanged = true;
       isChanged = true;
     }
   }
@@ -139,7 +146,7 @@ function lookAt(ref session: Session, files: Loaded[]): void {
   for (const file of files) {
     const place = file.place === MISSING ? file.path : file.place;
     if (!file.isStandard && !known.has(place)) {
-      session.files.push({ place, state: fileState(place) });
+      session.files.push({ place, state: fileState(place), isChanged: false });
     }
   }
 }
@@ -180,10 +187,10 @@ function inOrder(files: Loaded[], count: usize, before: string[]): Loaded[] {
 
 // ---------------------------------------------------------------- versions
 
-// Something is wrong before the program starts, or only with this change. True if it did not start.
-function refuse(ref session: Session, code: u64): boolean {
+// Something is wrong, before the program starts or only with this change.
+function refuse(ref session: Session, code: u64): Next {
   session.code = code;
-  return !session.isStarted;
+  return session.isStarted ? "wait" : "end";
 }
 
 function read(
@@ -199,7 +206,7 @@ function read(
       return loading;
     }
     if (session.files.length === 0) {
-      session.files.push({ place: PROJECT_FILE, state: fileState(PROJECT_FILE) });
+      session.files.push({ place: PROJECT_FILE, state: fileState(PROJECT_FILE), isChanged: false });
     }
     return try loadProject(ref m, false, false, edited, onWindows(), "");
   } catch (e) {
@@ -219,20 +226,23 @@ function read(
   return null;
 }
 
-// Compiles the program as it is now, and starts it or gives it what changed. True if there is nothing
-// else to do.
+// Compiles the program as it is now, and starts it or gives it what changed. Then goes
+// on with what the compiler knows of it, for as long as only the bodies of functions change.
 function version(
   ref session: Session,
   c: ref u8[],
-): boolean throws OutOfMemory uses io.out, io.err, fs.read {
+): Next throws OutOfMemory uses io.out, io.err, fs.read {
   const live = session.live;
   let tries: u64 = 0;
   while (true) {
     const m = blankCompiler();
     session.code = 103;
+    for (const file of session.files) {
+      file.isChanged = false;
+    }
     const loading = try read(ref session, ref m);
     if (loading === null) {
-      return !session.isStarted;
+      return session.isStarted ? "wait" : "end";
     }
     lookAt(ref session, loading.files);
     const unread = loading.unread;
@@ -243,12 +253,12 @@ function version(
     const count: usize = usize(m.files);
     const files = inOrder(loading.files, count, live.files);
     const paths: string[] = files.slice(0, count).map((file) => file.path);
+    m.live = live;
     const s: own u8[] = try layText(ref m, files);
     roomFor(ref m, s);
     m.debug = session.watching.debug;
     m.isPlain = session.watching.isPlain;
     m.windows = onWindows() ? 1 : 0;
-    m.live = live;
     m.unitAt = live.place;
     m.pos = live.place;
     const saved = saveLive(live);
@@ -262,26 +272,29 @@ function version(
         try generateProgram(ref m, ref c, s);
         try placeTable(ref m, ref c, 0, m.codeEnd);
         takeLent(ref m);
-        return try start(ref session, ref m, c, s);
+        if (!(try start(ref session, ref m, c, s))) {
+          return "end";
+        }
+        return goOn(ref session, ref m, ref s, ref c, files.slice(0, count));
       }
       const change = compare(live, shape, paths);
       if (change.reasons.length > 0) {
         writeError(`types: nothing was replaced: ${change.reasons.join(", ")}: start the program again\n`);
-        return false;
+        return "wait";
       }
       if (change.changed.length === 0 && change.added.length === 0) {
         writeError("no function changed\n");
-        return false;
+        return "wait";
       }
       try placeUnit(ref m, ref c, s, ref change, true);
       const outcome = give(ref session, ref m, c);
       if (outcome === null) {
-        return false; // the program ended, and the next look will find it
+        return "wait"; // the program ended, and the next look will find it
       }
       if (outcome.isPlaced) {
         keepUnit(ref m, s, shape, change);
         tell(session, change, outcome.running);
-        return false;
+        return goOn(ref session, ref m, ref s, ref c, files.slice(0, count));
       }
     } catch (e) {
       switch (e.kind) {
@@ -306,12 +319,13 @@ function version(
     tries++;
     if (tries === TRIES) {
       writeError("types: nothing was replaced: the program has no room for the new code: start the program again\n");
-      return false;
+      return "wait";
     }
     live.place = saved.place + APART;
   }
 }
 
+// False if it did not start.
 function start(
   ref session: Session,
   ref m: Compiler,
@@ -325,11 +339,76 @@ function start(
   if (!startProgram(ref running, image)) {
     fileError("run", session.watching.path);
     session.code = 2;
-    return true;
+    return false;
   }
   session.isStarted = true;
   session.live.text = readAnswer(running) ?? 0; // if there is none, it ended
-  return false;
+  return true;
+}
+
+// Gives the program each change for which m, that compiled it, is enough.
+function goOn(
+  ref session: Session,
+  ref m: Compiler,
+  s: ref u8[],
+  c: ref u8[],
+  files: Loaded[],
+): Next uses io.err, fs.read {
+  const live = session.live;
+  const quick = quickFor(m);
+  const modules = new Map<string, u64>();
+  for (let i: usize = 0; i < files.length; i++) {
+    if (!files[i].isStandard) {
+      modules.set(files[i].place === MISSING ? files[i].path : files[i].place, u64(i));
+    }
+  }
+  while (!waitForChange(ref session)) {
+    const saved = saveLive(live);
+    try {
+      const sources: Source[] = [];
+      for (const file of session.files) {
+        if (file.isChanged) {
+          const module = modules.get(file.place);
+          if (module === null) {
+            return "again";
+          }
+          sources.push({ module, text: try readProgram(file.place) });
+        }
+      }
+      const change = try readChange(ref m, ref s, ref quick, sources);
+      if (change === null) {
+        return "again";
+      }
+      for (const file of session.files) {
+        file.isChanged = false;
+      }
+      if (change.changed.length === 0 && change.added.length === 0) {
+        writeError("no function changed\n");
+        continue;
+      }
+      try placeUnit(ref m, ref c, s, ref change, false);
+      const outcome = give(ref session, ref m, c);
+      if (outcome === null) {
+        return "wait";
+      }
+      if (!outcome.isPlaced) {
+        undoUnit(ref live, saved);
+        live.place += APART;
+        return "again";
+      }
+      keepUnit(ref m, s, null, change);
+      tell(session, change, outcome.running);
+    } catch (e) {
+      switch (e.kind) {
+        case "Rejected":
+        case "Limit":
+        case "ReadFailed": // the whole compiler says what is wrong
+          undoUnit(ref live, saved);
+          return "again";
+      }
+    }
+  }
+  return "end";
 }
 
 interface Outcome {

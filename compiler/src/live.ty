@@ -36,7 +36,7 @@ import {
 } from "./generate.ty";
 import { blankGraph } from "./graph.ty";
 import { DATA_SIZE, PAGE, UNIT_AT, alignUp } from "./image.ty";
-import { Limit, globalSymbol } from "./memory.ty";
+import { LIMIT_PROGRAM, Limit, limit } from "./memory.ty";
 import { fileOf } from "./modules.ty";
 import { generateRaw } from "./raw.ty";
 import { Compiler, Func, Patch, Symbol } from "./shapes.ty";
@@ -378,10 +378,13 @@ function needAll(
   isText: boolean,
   last: Patch | null,
   ref waiting: Func[],
-): void {
+): void throws Limit {
   for (let fix: Patch | null = isText ? m.stringFixes : m.callFixes; fix !== last && fix !== null; fix = fix.next) {
     let f = fix.func;
     if (f !== null && f.slot === 0 && f.address === 0 && f !== m.mover) {
+      if (isReplaced(f)) { // of the program, and it never had code
+        try limit(ref m, LIMIT_PROGRAM);
+      }
       f.address = 1; // it will have one
       waiting.push(f);
     }
@@ -492,8 +495,8 @@ export function placeUnit(
       try generateFunction(ref m, ref c, ref g, ref f);
     }
     m.made.push(f);
-    needAll(ref m, false, calls, ref waiting);
-    needAll(ref m, true, strings, ref waiting);
+    try needAll(ref m, false, calls, ref waiting);
+    try needAll(ref m, true, strings, ref waiting);
     calls = m.callFixes;
     strings = m.stringFixes;
   }

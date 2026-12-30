@@ -1,6 +1,6 @@
 import { declaredAfter, mendConsole } from "./foreign.ty";
 import { checkCases, checkGuess, checkText, compareCases, onlyCase } from "./cases.ty";
-import { checkCollection, checkHash, checkNothing, checkWalk } from "./collections.ty";
+import { checkCollection, checkHash, checkNothing, checkRoom, checkWalk } from "./collections.ty";
 import {
   doesLess,
   elementOf,
@@ -111,6 +111,7 @@ import {
   L_NOTHING,
   L_OWNED,
   L_REPORT,
+  L_ROOM,
   L_RUN,
   L_THROWN,
   NONE,
@@ -3694,6 +3695,9 @@ export function checkUserCall(
   }
   if (name === L_NOTHING) {
     return checkNothing(ref m, ref call, wanted);
+  }
+  if (name === L_ROOM) {
+    return try checkRoom(ref m, ref call, wanted);
   }
   if (name === L_RUN) {
     return try checkRun(ref m, ref call);

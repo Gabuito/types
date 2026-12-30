@@ -63,6 +63,7 @@ managed:
         ENTRY   flush_now
         ENTRY   on_stop
         ENTRY   stops
+        ENTRY   array_room
         align   ENTRY_SIZE, db 0xcc
         SIZED   managed, (MANAGED_CODE + MANAGED_FUNCTIONS)*ENTRY_SIZE
 

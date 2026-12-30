@@ -1993,3 +1993,82 @@ export function main(): void uses io.out {
 24 1 2, 24 3 4
 24 2 3, 24 4 5
 24 3 4, 24 5 6
+=== map já nasce com lugar para todos, com uma coleta em cada alocação
+interface Pair { readonly name: string; readonly parts: string[]; }
+struct Spot { x: f64; y: f64; at: u32; }
+class Stop extends Error { readonly at: usize; }
+interface Box { readonly text: string; readonly inner: Pair; }
+function numbers(count: usize): usize[] { return new Array<usize>(count).fill(0).map((_, i) => i); }
+function until(list: readonly usize[], end: usize): string[] throws Stop {
+  return try list.map((x) => { if (x === end) { throw new Stop({ at: x }); } return `n${x}`; });
+}
+export function main(): void uses io.out {
+  const list = numbers(300);
+  const texts = list.map((x) => `${x}:${"é".repeat(x % 5)}`);
+  const pairs = list.map((x): Pair => ({ name: `p${x}`, parts: [`a${x}`, `b${x}`] }));
+  const boxes = list.map((x): Box => ({ text: `t${x}`, inner: { name: `i${x}`, parts: [`c${x}`] } }));
+  const rows = list.map((x) => list.slice(0, x % 4).map((y) => `${y * x}`));
+  const maybe = list.map((x) => x % 3 === 0 ? null : `m${x}`);
+  const some = list.map((x): Pair | null => x % 2 === 0 ? null : { name: `s${x}`, parts: [`d${x}`] });
+  const spots = list.map((x): Spot => { const text = `${x}`; return { x: f64(x), y: f64(text.length), at: u32(x) + 1 }; });
+  const holes = list.map((x): Spot | null => x % 2 === 0 ? null : { x: 0.5, y: f64(x), at: 7 });
+  let right: u32 = 0;
+  for (const i of list) {
+    const pair = pairs[i];
+    const one = some[i];
+    if (texts[i] === `${i}:${"é".repeat(i % 5)}` && pair.name === `p${i}` && pair.parts.join("") === `a${i}b${i}`
+      && boxes[i].text === `t${i}` && boxes[i].inner.name === `i${i}` && boxes[i].inner.parts[0] === `c${i}`
+      && rows[i].length === i % 4 && rows[i].every((text, y) => text === `${y * i}`)
+      && (maybe[i] ?? "") === (i % 3 === 0 ? "" : `m${i}`)
+      && spots[i].x === f64(i) && spots[i].y === f64(`${i}`.length) && spots[i].at === u32(i) + 1
+      && (holes[i] === null) === (i % 2 === 0) && (holes[i]?.y ?? f64(i)) === f64(i)
+      && (one === null ? i % 2 === 0 : one.name === `s${i}` && one.parts[0] === `d${i}`)) {
+      right++;
+    }
+  }
+  print(`${right} ${texts.length} ${pairs.length} ${some.length}`);
+  for (const end of [usize(0), 1, 150, 299, 300]) {
+    try {
+      const made = try until(list, end);
+      print(`${made.length} ${made[299]}`);
+    } catch (e) { switch (e.kind) { case "Stop": print(`parou em ${e.at}`); } }
+  }
+  const left = numbers(40);
+  const seen = left.map((x): Pair => { left.pop(); return { name: `v${x}`, parts: [`${left.length}`] }; });
+  print(`${seen.length} ${left.length} ${seen[19].name} ${seen[19].parts[0]}`);
+  seen.push({ name: "fim", parts: ["z"] });
+  print(`${seen.length} ${seen[0].name} ${seen[20].name}${seen[20].parts[0]}`);
+  const none: usize[] = [];
+  const empty = none.map((x) => `${x}`);
+  empty.push("um");
+  const bytes = numbers(20).map((x) => u8(x));
+  bytes.push(200);
+  const halves = numbers(5).map((x) => f32(x) / 2);
+  const flags = numbers(5).map((x) => x % 2 === 0);
+  print(`${empty.join("")} ${bytes.length} ${bytes[19]} ${bytes[20]} ${halves.map((x) => `${x}`).join(" ")} ${flags.map((x) => `${x}`).join(" ")}`);
+}
+--- 0
+300 300 300 300
+parou em 0
+parou em 1
+parou em 150
+parou em 299
+300 n299
+20 20 v19 20
+21 v0 fimz
+um 21 19 200 0 0.5 1 1.5 2 true false true false true
+=== map que encerra no meio, com o vetor novo pela metade
+export function main(): void uses io.out {
+  const list = ["1", "2", "3"];
+  const made = list.map((x, i) => `${x}${list§[i + 1]}`);
+  print(made.length);
+}
+--- D0001
+=== map de struct com a origem que cresce
+struct Pair { name: u32; size: usize; }
+export function main(): void uses io.out {
+  const list: u32[] = [1, 2, 3];
+  const made = list.§map((x): Pair => { list.push(x); return { name: x, size: list.length }; });
+  print(made.length);
+}
+--- D0010

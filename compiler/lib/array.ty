@@ -5,8 +5,8 @@
 
 function #map<T extends Nullable, U extends Nullable, E extends Error, F extends Effect>(list: readonly T[], f: (x: T, i: usize) => U throws E uses F): U[]
   throws E uses F {
-  const made: U[] = [];
   const size = list.length;
+  const made: U[] = #room(size);
   for (let i: usize = 0; i < size; i++) {
     if (i >= list.length) {
       return made;

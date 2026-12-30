@@ -146,6 +146,7 @@ import {
   L_REPEAT,
   L_REPLACE_ALL,
   L_REPORT,
+  L_ROOM,
   L_REVERSE,
   L_REVERSE_ALL,
   L_SAME,
@@ -402,7 +403,7 @@ function becomeMethod(ref m: Compiler, ref n: Node, name: u64): void throws Limi
   try becomeCall(ref m, ref n, name);
 }
 
-function addArgument(ref m: Compiler, ref call: Node, ref value: Node): void throws Limit {
+export function addArgument(ref m: Compiler, ref call: Node, ref value: Node): void throws Limit {
   const link = try made(ref m, call, S_EXPRESSION, 0);
   link.first = value;
   let last: Node | null = call.first;
@@ -1829,6 +1830,7 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_FLUSH, TY_VOID, 0);
   try managedFunction(ref m, L_ON_STOP, word, word);
   try managedFunction(ref m, L_STOPS, word, 0);
+  try managedFunction(ref m, L_ROOM, all, size | size << 8 | word << 16);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;

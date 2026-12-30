@@ -71,6 +71,7 @@ import {
   L_PLAIN,
   L_POWER,
   L_REPORT,
+  L_ROOM,
   L_RUN,
   L_STOPS,
   L_THROWN,
@@ -704,7 +705,8 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
     for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
       const name: u64 = FIRST_MANAGED + i <= L_INPUT_TAKE
         ? FIRST_MANAGED + i
-        : LAST_MANAGED + 1 + i - MANAGED_FUNCTIONS;
+        : i === MANAGED_FUNCTIONS - 1 ? L_ROOM
+        : LAST_MANAGED + 2 + i - MANAGED_FUNCTIONS;
       const f = globalSymbol(m, name)!.func!;
       f.address = managed + RT_ENTRY * (RM_FUNCTIONS + i);
     }

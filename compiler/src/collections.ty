@@ -39,6 +39,7 @@ import {
   L_MAP_GET,
   L_MAP_KEYS,
   L_NEW_MAP,
+  L_ROOM,
   L_SET_ADD,
   L_SET_OF,
   L_SET_OF_FLOATS,
@@ -73,7 +74,9 @@ import {
 } from "./defs.ty";
 import { changes, stores } from "./facts.ty";
 import { checkGeneric, dependsOnContext, isUndecided, keep, restore } from "./generic.ty";
+import { arrayKind } from "./managed.ty";
 import {
+  addArgument,
   asBits,
   becomeCall,
   checkUnmarked,
@@ -82,10 +85,12 @@ import {
   isMethodOf,
   library,
   made,
+  madeNumber,
 } from "./members.ty";
 import { Limit, Rejected, become, reject, rejectNode, tokenAt } from "./memory.ty";
 import { membersOf, mend, suggest } from "./repair.ty";
 import { Compiler, Node, TypeList, blankTypeListEnds, symbolOf, typesOf } from "./shapes.ty";
+import { sizeOf } from "./struct.ty";
 import { appendType } from "./types.ty";
 
 // ================================================================ Map and Set
@@ -464,5 +469,18 @@ export function checkNothing(ref m: Compiler, ref n: Node, wanted: u64): u64 {
   n.kind = E_INT;
   n.value = 0;
   n.first = null;
+  return wanted;
+}
+
+// #room(n): an empty array where n elements fit before it has to grow.
+export function checkRoom(ref m: Compiler, ref call: Node, wanted: u64): u64 throws Rejected | Limit {
+  const count = call.first!.first!;
+  try checkAs(ref m, ref count, TY_USIZE);
+  const element: u64 = elementOf(m, wanted);
+  try becomeCall(ref m, ref call, L_ROOM);
+  for (const value of [sizeOf(m, element), arrayKind(element)]) {
+    const argument = try madeNumber(ref m, call, value, TY_U64);
+    try addArgument(ref m, ref call, ref argument);
+  }
   return wanted;
 }

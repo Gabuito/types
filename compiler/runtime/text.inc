@@ -112,6 +112,13 @@ new_array:
         pop     rbx
         ret
 
+; #room(count, bytes, kind): an empty array with room for them
+array_room:
+        mov     edx, eax
+        mov     ecx, [rsp+16]
+        mov     rax, [rsp+8]
+        jmp     new_array
+
 ; array_bytes: rax = elements, rcx = bytes of each. Returns rax = bytes with the header.
 array_bytes:
         mul     rcx

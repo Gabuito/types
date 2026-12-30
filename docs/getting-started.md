@@ -338,13 +338,11 @@ test("answers the total", () => {
 });
 ```
 
-`simulate` gives a request to `answer` without using the network, which is what a test needs. Inside the folder, `types test` runs both tests, each one in a process of its own and in a random order:
+`simulate` gives a request to `answer` without using the network, which is what a test needs. Inside the folder, `types test` runs both tests, each one in a process of its own and in a random order, and shows only the total and what failed:
 
 ```console
 $ cd shop
 $ types test
-passed src/main.ty:44:1 answers the total (3 ms)
-passed src/orders.ty:20:1 adds the items (2 ms)
 2 passed, 0 failed, seed 543268971
 ```
 

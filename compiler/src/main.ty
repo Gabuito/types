@@ -112,7 +112,7 @@ import { readStyleCommand, style } from "./format.ty";
 import { generateProgram } from "./generate.ty";
 import { isNumeric, isPassing } from "./generic.ty";
 import { didNames } from "./graph.ty";
-import { guide } from "./guide.ty";
+import { guide, sectionsLine } from "./guide.ty";
 import { buildImage, imageSize, putText } from "./image.ty";
 import { isSettled, settleProgram } from "./lambda.ty";
 import { continuesName, countTokens, intern, internWords, lex, startsName } from "./lexer.ty";
@@ -2145,8 +2145,9 @@ function existsProject(): boolean {
 
 export function usage(): void uses io.err {
   writeError(
-    "types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes guide [module]\nWithout a file, they use the project of the current folder, which has a types.json.\n",
+    "types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes guide [section | std/module | words]\nWithout a file, they use the project of the current folder, which has a types.json.\n",
   );
+  writeError(`${sectionsLine()}\n`);
 }
 
 export function fileError(what: string, path: ref readonly u8[]): void uses io.err {

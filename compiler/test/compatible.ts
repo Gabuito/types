@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { convert, toOld } from "./convert.ts";
+import { isInsideWrap, isPastWrap } from "./past.ts";
 import { rebuild, versions } from "./released.ts";
 import { compiler as built, grew, root, withoutCalls, workFolder } from "./system.ts";
 
@@ -61,12 +62,30 @@ const compiler = resolve(options.compiler);
 let state = seed;
 const below = (n: number) => ((state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff) >> 8) % n;
 
+// O sorteio de uma versão antiga ainda escreve, raras vezes, uma comparação que ela mesma lê como uma chamada genérica e
+// recusa (docs/types-2.md). O resto do que ele sorteou serve; qualquer outra falha dele reprova. Diz quantas são, ou null.
+function onlyComparisons(stdout: string, stderr: string): number | null {
+  const known = stdout.match(/^FALHOU semente \d+ \(build\): .*\n  esperado: .*\n  obtido:   código 1, \S+ T0302 type_mismatch: `[^`\n]+` is not a generic function, so it takes no types: /gm) ?? [];
+  const failures = / programas a partir da semente \d+: (\d+) falhas; /.exec(stdout);
+  const isAll = stderr === "" && failures !== null && known.length > 0 && known.length === Number(failures[1]) && known.length === stdout.match(/^FALHOU /gm)!.length;
+  return isAll ? known.length : null;
+}
+
 const folder = workFolder("compatible");
 const old = join(folder, options.old);
 mkdirSync(old);
-const { before, sh } = rebuild(options.old, old);
+const { before } = rebuild(options.old, old);
+let refused = 0; // sorteados que a própria versão antiga recusa
 for (const [test, count] of [["fuzz", 300], ["fuzz-managed", 700]] as const) {
-  sh(`node compiler/test/${test}.ts --seed ${seed} --count ${count} --keep '${join(folder, test)}'`);
+  const args = [`compiler/test/${test}.ts`, "--seed", `${seed}`, "--count", `${count}`, "--keep", join(folder, test)];
+  const { status, stdout, stderr } = spawnSync("node", args, { cwd: old, encoding: "utf8", maxBuffer: 1 << 28 });
+  const known = status === 0 ? 0 : onlyComparisons(stdout, stderr);
+  const kept = existsSync(join(folder, test)) ? readdirSync(join(folder, test)).filter((name) => name.endsWith(".ty")).length : 0;
+  if (known === null || kept !== count) {
+    console.error(`${args.join(" ")}: ${kept} de ${count} programas\n${stdout}${stderr}`);
+    process.exit(1);
+  }
+  refused += known;
 }
 
 // ------------------------------------------------------------------ os programas
@@ -119,14 +138,18 @@ const words = (
 ).split(" ");
 
 const file = join(folder, "program.ty");
-const call = (path: string, command: string) => spawnSync(path, [command, file], { cwd: folder, encoding: "latin1", timeout: 60_000, input: "", maxBuffer: 1 << 28 });
+// Um programa que cresce sem fim termina com 105 em vez de levar a máquina: vale para as duas versões.
+const MOST_KB = 2_097_152;
+const call = (path: string, command: string) => spawnSync("/bin/sh", ["-c", `ulimit -v ${MOST_KB}; exec "$0" "$@"`, path, command, file], { cwd: folder, encoding: "latin1", timeout: 60_000, input: "", maxBuffer: 1 << 28 });
 let tried = 0;
 let accepted = 0;
 let failures = 0;
 let conversions = 0;
 const excused = new Map<string, number>();
+let isExpected = false; // o programa que tem de reprovar
 const fail = (name: string, what: string) => {
   failures++;
+  if (isExpected) return;
   const kept = join(root, `out/compatible-${seed}-${failures}.ty`);
   if (failures <= 10) {
     mkdirSync(join(root, "out"), { recursive: true });
@@ -154,14 +177,17 @@ function compare(name: string, text: string, runs: boolean): boolean {
     else fail(name, again.stderr.trim());
   } else if (runs) {
     if (changed) conversions++;
-    const [now, then] = [compiler, before].map((path, i) => {
+    const ran = [compiler, before].map((path, i) => {
       if (i === 1 && changed) writeFileSync(file, text);
-      const { status, signal, stdout, stderr } = call(path, "run");
+      return call(path, "run");
+    });
+    const [now, then] = ran.map(({ status, signal, stdout, stderr }, i) => {
       const told = i === 1 || isLatest ? stderr : withoutCalls(stderr, readFileSync(file, "latin1")); // as versões até a 0.5.3 não dizem quem chamou
       // Uma correção pode mudar a linha e a coluna de um defeito.
       return { status, signal, stdout, stderr: changed ? told.replace(/:\d+:\d+/g, "") : told };
     });
-    if (now!.signal !== null || then!.signal !== null) fail(name, `morto por ${now!.signal ?? then!.signal}`);
+    if (!isExact && isPastWrap(readFileSync(file, "latin1"), ran[1]!, ran[0]!)) excused.set("sem fim, depois de uma conta em wrap", (excused.get("sem fim, depois de uma conta em wrap") ?? 0) + 1);
+    else if (now!.signal !== null || then!.signal !== null) fail(name, `morto por ${now!.signal ?? then!.signal}`);
     else if (JSON.stringify(now) !== JSON.stringify(then)) {
       // Dentro de um wrap, + - e * deixaram de ser conferidos.
       if (!isExact && /\bwrap\s*</.test(text) && then!.stderr.startsWith("defect D0002 ")) excused.set("conta em wrap", (excused.get("conta em wrap") ?? 0) + 1);
@@ -203,9 +229,50 @@ for (const { name, text } of programs) {
     compare(`${name}, com nomes trocados`, changed, true);
   }
 }
+// O que a de hoje não termina: um programa sorteado que passa de um wrap em que a antiga parava, e um sem wrap, que reprova.
+if (!isExact) {
+  const known = "sem fim, depois de uma conta em wrap";
+  const before = [failures, excused.get(known) ?? 0];
+  const text = readFileSync(join(import.meta.dirname, "past-wrap.txt"), "utf8");
+  compare("past-wrap.txt", text, true);
+  if (failures !== before[0] || excused.get(known) !== before[1]! + 1) fail("past-wrap.txt", "não passou pela exceção");
+  // O mesmo, com um programa que cresce sem escrever: termina no limite de memória.
+  const others = [failures, excused.get("conta em wrap") ?? 0];
+  compare("past-wrap-memory.txt", readFileSync(join(import.meta.dirname, "past-wrap-memory.txt"), "utf8"), true);
+  if (failures !== others[0] || excused.get("conta em wrap") !== others[1]! + 1) fail("past-wrap-memory.txt", "não passou pela exceção");
+  const seen = failures;
+  isExpected = true;
+  compare("sem fim e sem wrap, que tem de reprovar", `export function main(): void uses io.out { while (true) { print("${"x".repeat(1000)}"); } }`, true);
+  isExpected = false;
+  if (failures === seen + 1) failures = seen;
+  else fail("sem fim e sem wrap", "não reprovou");
+
+  // Cada condição da exceção, uma por vez.
+  const source = "const a = wrap<u32>(b + `é)${f(\")\", c - d)}`.length); // wrap<u32>(\nconst e = g * h;\n";
+  const bytes = Buffer.from(source).toString("latin1");
+  const at = (mark: string) => {
+    const lines = bytes.slice(0, bytes.indexOf(mark) + 1).split("\n");
+    return [lines.length, lines.at(-1)!.length] as const;
+  };
+  const then = (mark: string) => ({ signal: null, stdout: "x\n", stderr: `defect D0002 integer_overflow at a.ty:${at(mark).join(":")}\n` });
+  const ended = (code: string, signal = "SIGTERM", stdout = "x\ny") => ({ signal, stdout, stderr: "", error: Object.assign(new Error(), { code }) });
+  const wanted: [string, boolean, boolean][] = [
+    ["+ em um wrap", isInsideWrap(bytes, ...at("+")), true],
+    ["- em um modelo, em um wrap", isInsideWrap(bytes, ...at("- d")), true],
+    ["= antes do wrap", isInsideWrap(bytes, ...at("=")), false],
+    ["* depois de um comentário com wrap", isInsideWrap(bytes, ...at("*")), false],
+    ["o prazo", isPastWrap(bytes, then("+"), ended("ETIMEDOUT")), true],
+    ["o limite de saída", isPastWrap(bytes, then("+"), ended("ENOBUFS")), true],
+    ["fora do wrap", isPastWrap(bytes, then("*"), ended("ETIMEDOUT")), false],
+    ["outra saída", isPastWrap(bytes, then("+"), ended("ETIMEDOUT", "SIGTERM", "y")), false],
+    ["SIGTERM de outro", isPastWrap(bytes, then("+"), { signal: "SIGTERM", stdout: "x\n", stderr: "" }), false],
+    ...["SIGSEGV", "SIGILL", "SIGABRT", "SIGKILL"].map((signal): [string, boolean, boolean] => [signal, isPastWrap(bytes, then("+"), { signal, stdout: "x\n", stderr: "" }), false]),
+  ];
+  for (const [title, got, want] of wanted) if (got !== want) fail(`exceção do wrap: ${title}`, `${got}`);
+}
 if (accepted < tried / 3) fail("total", `só ${accepted} programas aceitos por ela`);
 // Só as que o compilador não sabe trocar: um for com a variável dentro de uma função, ou um forEach em uma expressão.
 if ((excused.get("sem correção") ?? 0) > accepted / 50) fail("total", "programas demais sem correção para uma forma que saiu");
-console.log(`${tried} programas, ${accepted} aceitos pela ${options.old}, ${conversions} passados às formas novas, ${failures} falhas; exceções: ${JSON.stringify(Object.fromEntries(excused))}`);
+console.log(`${tried} programas, ${accepted} aceitos pela ${options.old}, ${conversions} passados às formas novas, ${failures} falhas; ${refused} sorteados de fora, porque a própria ${options.old} os recusa; exceções: ${JSON.stringify(Object.fromEntries(excused))}`);
 rmSync(folder, { recursive: true, force: true });
 process.exit(failures ? 1 : 0);

@@ -1,15 +1,17 @@
 Types has the syntax of TypeScript and other semantics. It compiles to a native program, for Linux and Windows on x64, with no runtime to install. What is not in this guide does not exist: there is no JavaScript library, no `console`, no `Promise`, no `any`. In the examples, `// -> x` is what a line prints, and `// error T0310` marks a line that the compiler refuses.
 
+Sections, each shown alone by `types guide NAME`: Commands; A program; Numbers; Text; Arrays, Map and Set; Objects, null and unions; Functions; Errors; Memory; Built-in functions; Library; Projects and tests; Defects and exit codes; Frequent refusals.
+
 ## Commands
 
 ```
 types check [file.ty] [--fix] [--json]     all errors at once; --fix applies the safe corrections
 types run [file.ty]                        compiles and runs
 types build [file.ty] -o out [--target linux-x64 | windows-x64]
-types test [file.ty ...] [--only text]     runs the test(...) blocks
+types test [file.ty ...] [--only text]     runs the test(...) blocks and shows what failed, with the total
 types signatures [file.ty]                 every function with the errors and effects it has
 types format [file.ty ...] [--check]       the only style
-types guide [std/fs]                       this guide, or the signatures of one module
+types guide [section | std/fs | words]     this guide, one section, the signatures of one module, or what has the words
 types pack file.ty                         the same code in fewer tokens; format undoes it
 ```
 

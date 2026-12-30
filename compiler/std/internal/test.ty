@@ -396,10 +396,10 @@ function tell(report: Report): void {
     }));
     return;
   }
-  print(`${report.result === "passed" ? "passed" : report.result === "failed" ? "FAILED" : "TIMED OUT"} ${report.at} ${oneLine(report.test)} (${report.ms} ms)`);
   if (report.result === "passed") {
     return;
   }
+  print(`${report.result === "failed" ? "FAILED" : "TIMED OUT"} ${report.at} ${oneLine(report.test)} (${report.ms} ms)`);
   const place = report.failedAt;
   print(`  ${report.reason ?? ""}${place === null ? "" : ` at ${place}`}`);
   const index = report.index;

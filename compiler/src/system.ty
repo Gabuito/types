@@ -51,11 +51,11 @@ export function pieceOf(s: ref readonly u8[], start: u64, length: u64): string {
   return text;
 }
 
-function addressOf(bytes: u8[]): u64 {
+export function addressOf(bytes: u8[]): u64 {
   return #word(#place(bytes) + 16) + 16;
 }
 
-function addressOfText(text: string): u64 {
+export function addressOfText(text: string): u64 {
   return #place(text) + 16;
 }
 
@@ -63,14 +63,14 @@ export function zeros(size: usize): u8[] {
   return new Array<u8>(size).fill(0);
 }
 
-function isFailure(result: u64): boolean {
+export function isFailure(result: u64): boolean {
   return result > 0xfffffffffffff000;
 }
 
 // ---------------------------------------------------------------- Windows
 
 // A path in UTF-16, ended by a zero.
-function wideOf(path: string): u8[] {
+export function wideOf(path: string): u8[] {
   const wide = zeros(path.length * 2 + 2);
   #call(#imported(WINDOWS_TO_WIDE), UTF8, 0, addressOfText(path), u64(path.length), addressOf(wide), u64(path.length));
   return wide;
@@ -250,6 +250,26 @@ export function fileIdentity(path: string): string {
     return known === 0 ? MISSING : `${textAt(found, 28, 32)}${textAt(found, 44, 52)}`; // the disk and the file
   }
   return isFailure(#call(LINUX_STATUS, addressOfText(ended), addressOf(found), 0, 0, 0, 0)) ? MISSING : textAt(found, 0, 16);
+}
+
+// What changes when a file is saved, or MISSING if there is none.
+export function fileState(path: string): string {
+  const found = zeros(256);
+  if (onWindows()) {
+    const name = wideOf(path);
+    const handle: u64 = #callLong(#imported(WINDOWS_CREATE), [addressOf(name), 0, 7, 0, 3, 0x2000000, 0]);
+    if (handle === WINDOWS_NONE) {
+      return MISSING;
+    }
+    const known: u64 = #call(#imported(WINDOWS_ABOUT), handle, addressOf(found), 0, 0, 0, 0) & 0xffffffff;
+    #call(#imported(WINDOWS_CLOSE), handle, 0, 0, 0, 0, 0);
+    return known === 0 ? MISSING : textAt(found, 20, 52); // when it was written, its size and which it is
+  }
+  const ended = `${path}\0`;
+  if (isFailure(#call(LINUX_STATUS, addressOfText(ended), addressOf(found), 0, 0, 0, 0))) {
+    return MISSING;
+  }
+  return `${textAt(found, 0, 16)}${textAt(found, 48, 56)}${textAt(found, 88, 120)}`;
 }
 
 // True if this file can be opened to be written. It does not change.

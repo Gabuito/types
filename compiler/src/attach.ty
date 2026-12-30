@@ -1,0 +1,466 @@
+import {
+  MISSING,
+  addressOf,
+  addressOfText,
+  isFailure,
+  onWindows,
+  removeTemporary,
+  temporaryFile,
+  wideOf,
+  zeros,
+} from "./system.ty";
+
+// ================================================================ a program that runs beside the compiler
+// For types run --watch: starts the program, gives it files with new code, and learns how it ended. What
+// they say to each other is in runtime/live.inc. The compiler never touches the memory of the program.
+
+export interface Running {
+  process: u64;
+  wire: u64; // where this process writes, and on Linux also reads
+  answer: u64; // Windows: where it reads
+  theirWire: u64; // the numbers of the other ends, in the program
+  theirAnswer: u64;
+  job: u64; // Windows: ends the program with this process
+  path: string; // Windows: the file of the program
+  code: u64 | null; // how it ended
+}
+
+const LINUX_READ: u64 = 0;
+const LINUX_WRITE: u64 = 1;
+const LINUX_CLOSE: u64 = 3;
+const LINUX_POLL: u64 = 7;
+const LINUX_ACTION: u64 = 13; // rt_sigaction
+const LINUX_PROCESS: u64 = 39; // getpid
+const LINUX_SEND: u64 = 46; // sendmsg
+const LINUX_PAIR: u64 = 53; // socketpair
+const LINUX_FORK: u64 = 57;
+const LINUX_WAIT: u64 = 61; // wait4
+const LINUX_CONTROL: u64 = 72; // fcntl
+const LINUX_PARENT: u64 = 110; // getppid
+const LINUX_OPTION: u64 = 157; // prctl
+const LINUX_CLOCK: u64 = 228; // clock_gettime
+const LINUX_END: u64 = 231; // exit_group
+const LINUX_MEMORY_FILE: u64 = 319; // memfd_create
+const LINUX_RUN: u64 = 322; // execveat
+const SIGNAL_INTERRUPT: u64 = 2;
+const SIGNAL_PIPE: u64 = 13;
+const SIGNAL_END: u64 = 15;
+
+const WINDOWS_EXIT: u64 = 0; // places in IMPORT_NAMES
+const WINDOWS_STANDARD: u64 = 1; // GetStdHandle
+const WINDOWS_WRITE: u64 = 2;
+const WINDOWS_READ: u64 = 3;
+const WINDOWS_CLOSE: u64 = 6;
+const WINDOWS_CREATE: u64 = 9; // CreateFileW
+const WINDOWS_RUN: u64 = 17; // CreateProcessW
+const WINDOWS_WAIT: u64 = 18; // WaitForSingleObject
+const WINDOWS_CODE: u64 = 19; // GetExitCodeProcess
+const WINDOWS_JOB: u64 = 20;
+const WINDOWS_SET_JOB: u64 = 21;
+const WINDOWS_JOIN: u64 = 22; // AssignProcessToJobObject
+const WINDOWS_LIST: u64 = 25; // InitializeProcThreadAttributeList
+const WINDOWS_ADD: u64 = 26; // UpdateProcThreadAttribute
+const WINDOWS_TICKS: u64 = 36; // QueryPerformanceCounter
+const WINDOWS_RATE: u64 = 37;
+const WINDOWS_PIPE: u64 = 46;
+const WINDOWS_NONE: u64 = 0xffffffffffffffff; // INVALID_HANDLE_VALUE
+
+const ORDER: usize = 32; // the bytes of LIVE_ORDER before the path
+const WINDOWS_ORDER: usize = 8224;
+const PIECE: u64 = 0x100000;
+const RESULT: u64 = 0xffffffff; // a BOOL has 32 bits
+
+function put32(ref bytes: u8[], at: usize, value: u64): void {
+  for (let i: usize = 0; i < 4; i++) {
+    bytes[at + i] = u8(value >> u64(i) * 8 & 0xff);
+  }
+}
+
+function put64(ref bytes: u8[], at: usize, value: u64): void {
+  put32(ref bytes, at, value & 0xffffffff);
+  put32(ref bytes, at + 4, value >> 32);
+}
+
+function word32(bytes: u8[], at: usize): u64 {
+  return u64(bytes[at]) | u64(bytes[at + 1]) << 8 | u64(bytes[at + 2]) << 16 | u64(bytes[at + 3]) << 24;
+}
+
+function word64(bytes: u8[], at: usize): u64 {
+  return word32(bytes, at) | word32(bytes, at + 4) << 32;
+}
+
+function closeHandle(handle: u64): void {
+  #call(#imported(WINDOWS_CLOSE), handle, 0, 0, 0, 0, 0);
+}
+
+function closeFile(file: u64): void {
+  #call(LINUX_CLOSE, file, 0, 0, 0, 0, 0);
+}
+
+// Nanoseconds since some moment.
+export function steady(): u64 {
+  const time = zeros(16);
+  if (onWindows()) {
+    const rate = zeros(8);
+    #call(#imported(WINDOWS_TICKS), addressOf(time), 0, 0, 0, 0, 0);
+    #call(#imported(WINDOWS_RATE), addressOf(rate), 0, 0, 0, 0, 0);
+    const ticks: u64 = word64(time, 0);
+    const second: u64 = word64(rate, 0);
+    return ticks / second * 1000000000 + ticks % second * 1000000000 / second;
+  }
+  #call(LINUX_CLOCK, 1, addressOf(time), 0, 0, 0, 0);
+  return word64(time, 0) * 1000000000 + word64(time, 8);
+}
+
+// Ends this process with the code of the program.
+export function leave(code: u64): void {
+  if (onWindows()) {
+    #call(#imported(WINDOWS_EXIT), code, 0, 0, 0, 0, 0);
+  } else {
+    #call(LINUX_END, code, 0, 0, 0, 0, 0);
+  }
+}
+
+// ---------------------------------------------------------------- Linux
+
+// Writes these bytes to a file. False if it fails.
+function writeAll(file: u64, bytes: ref readonly u8[], start: u64, size: u64): boolean {
+  const piece = zeros(usize(size < PIECE ? size : PIECE));
+  let at: u64 = 0;
+  while (at < size) {
+    const count: u64 = size - at < PIECE ? size - at : PIECE;
+    for (let i: u64 = 0; i < count; i++) {
+      piece[i] = bytes[start + at + i];
+    }
+    let sent: u64 = 0;
+    while (sent < count) {
+      const place: u64 = addressOf(piece) + sent;
+      let result: u64 = 0;
+      if (onWindows()) {
+        const written = zeros(8);
+        const isDone: boolean = (#call(#imported(WINDOWS_WRITE), file, place, count - sent, addressOf(written), 0, 0) & RESULT) !== 0;
+        result = isDone ? word32(written, 0) : 0;
+      } else {
+        result = #call(LINUX_WRITE, file, place, count - sent, 0, 0, 0);
+      }
+      if (result === 0 || isFailure(result)) {
+        return false;
+      }
+      sent += result;
+    }
+    at += count;
+  }
+  return true;
+}
+
+// A file that is only in memory, and that nobody can change any more. 0 if it fails.
+function sealedFile(bytes: ref readonly u8[], start: u64, size: u64): u64 {
+  const name = "types\0";
+  let file: u64 = #call(LINUX_MEMORY_FILE, addressOfText(name), 0x13, 0, 0, 0, 0); // CLOEXEC, ALLOW_SEALING, EXEC
+  if (isFailure(file)) { // kernels before 6.3 do not know the last one
+    file = #call(LINUX_MEMORY_FILE, addressOfText(name), 3, 0, 0, 0, 0);
+  }
+  if (isFailure(file)) {
+    return 0;
+  }
+  if (!writeAll(file, bytes, start, size) || isFailure(#call(LINUX_CONTROL, file, 1033, 15, 0, 0, 0))) { // F_ADD_SEALS: all
+    closeFile(file);
+    return 0;
+  }
+  return file;
+}
+
+function setSignal(signal: u64, action: u64): void {
+  const how = zeros(32);
+  put64(ref how, 0, action);
+  #call(LINUX_ACTION, signal, addressOf(how), 0, 8, 0, 0);
+}
+
+function startOnLinux(ref running: Running, image: ref readonly u8[]): boolean {
+  const file: u64 = sealedFile(image, 0, u64(image.length));
+  if (file === 0) {
+    return false;
+  }
+  const name = "types\0";
+  const empty = "\0";
+  const args = zeros(16);
+  put64(ref args, 0, addressOfText(name));
+  const parent: u64 = #call(LINUX_PROCESS, 0, 0, 0, 0, 0, 0);
+  setSignal(SIGNAL_INTERRUPT, 1); // Ctrl+C is for the program: this process ends after it
+  const child: u64 = #call(LINUX_FORK, 0, 0, 0, 0, 0, 0);
+  if (child === 0) {
+    #call(LINUX_OPTION, 1, SIGNAL_END, 0, 0, 0, 0); // PR_SET_PDEATHSIG
+    if (#call(LINUX_PARENT, 0, 0, 0, 0, 0, 0) !== parent) {
+      leave(1);
+    }
+    setSignal(SIGNAL_INTERRUPT, 0);
+    setSignal(SIGNAL_PIPE, 0);
+    #call(LINUX_CONTROL, running.theirWire, 2, 0, 0, 0, 0); // F_SETFD: the program has it
+    #call(LINUX_RUN, file, addressOfText(empty), addressOf(args), #environment(), 0x1000, 0); // AT_EMPTY_PATH
+    leave(126);
+  }
+  closeFile(file);
+  closeFile(running.theirWire);
+  running.process = child;
+  return !isFailure(child);
+}
+
+// Gives the program a file and what to do with it.
+function sendOnLinux(running: Running, order: u8[], file: u64): boolean {
+  const bytes = zeros(16); // struct iovec
+  put64(ref bytes, 0, addressOf(order));
+  put64(ref bytes, 8, u64(ORDER));
+  const files = zeros(24); // struct cmsghdr: SCM_RIGHTS, and one file
+  put64(ref files, 0, 20);
+  put32(ref files, 8, 1);
+  put32(ref files, 12, 1);
+  put32(ref files, 16, file);
+  const message = zeros(56);
+  put64(ref message, 16, addressOf(bytes));
+  put64(ref message, 24, 1);
+  put64(ref message, 32, addressOf(files));
+  put64(ref message, 40, 24);
+  return !isFailure(#call(LINUX_SEND, running.wire, addressOf(message), 0x4000, 0, 0, 0)); // MSG_NOSIGNAL
+}
+
+// ---------------------------------------------------------------- Windows
+
+// A file in the folder for temporary files that only this user can open. It goes away when this process
+// closes it, and until then nobody can open it to write: this process also only reads it, and looks if
+// it has what it should. Returns 0 if it fails.
+function closedFile(path: string, bytes: ref readonly u8[], start: u64, size: u64): u64 {
+  const name = wideOf(path);
+  const written: u64 = #callLong(#imported(WINDOWS_CREATE), [addressOf(name), 0x40000000, 0, 0, 2, 0x100, 0]);
+  if (written === WINDOWS_NONE) {
+    return 0;
+  }
+  const isWritten: boolean = writeAll(written, bytes, start, size);
+  closeHandle(written);
+  // GENERIC_READ and DELETE; others can read and delete; FILE_FLAG_DELETE_ON_CLOSE
+  const file: u64 = #callLong(#imported(WINDOWS_CREATE), [addressOf(name), 0x80010000, 5, 0, 3, 0x4000100, 0]);
+  if (file === WINDOWS_NONE) {
+    removeTemporary(path);
+    return 0;
+  }
+  const piece = zeros(usize(size) + 1);
+  const count = zeros(8);
+  let at: u64 = 0;
+  let more: boolean = isWritten;
+  while (more) {
+    more = (#call(#imported(WINDOWS_READ), file, addressOf(piece) + at, size + 1 - at, addressOf(count), 0, 0) & RESULT) !== 0
+      && word32(count, 0) !== 0;
+    at += more ? word32(count, 0) : 0;
+  }
+  let isSame: boolean = at === size;
+  for (let i: u64 = 0; i < size && isSame; i++) {
+    isSame = piece[i] === bytes[start + i];
+  }
+  if (!isSame) {
+    closeHandle(file);
+    return 0;
+  }
+  return file;
+}
+
+function startOnWindows(ref running: Running, image: ref readonly u8[]): boolean {
+  const path = temporaryFile();
+  if (path === MISSING) {
+    return false;
+  }
+  running.path = path;
+  const name = wideOf(path);
+  const file: u64 = #callLong(#imported(WINDOWS_CREATE), [addressOf(name), 0x40000000, 0, 0, 2, 0x80, 0]);
+  if (file === WINDOWS_NONE) {
+    return false;
+  }
+  const isWritten: boolean = writeAll(file, image, 0, u64(image.length));
+  closeHandle(file);
+  const limits = zeros(144); // JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+  put32(ref limits, 16, 0x2000); // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+  running.job = #call(#imported(WINDOWS_JOB), 0, 0, 0, 0, 0, 0);
+  #call(#imported(WINDOWS_SET_JOB), running.job, 9, addressOf(limits), 144, 0, 0);
+  const start = zeros(112); // STARTUPINFOEXW
+  const handles = zeros(40);
+  let count: u64 = 0;
+  put32(ref start, 0, 112);
+  put32(ref start, 60, 0x100); // STARTF_USESTDHANDLES
+  for (let i: u64 = 0; i < 5; i++) {
+    const handle: u64 = i === 3 ? running.theirWire
+      : i === 4 ? running.theirAnswer
+      : #call(#imported(WINDOWS_STANDARD), 0xfffffff6 - i, 0, 0, 0, 0, 0);
+    if (i < 3) {
+      put64(ref start, usize(80 + i * 8), handle);
+    }
+    let isNew: boolean = handle !== 0 && handle !== WINDOWS_NONE;
+    for (let k: u64 = 0; k < count; k++) {
+      isNew = isNew && word64(handles, usize(k * 8)) !== handle;
+    }
+    if (isNew) {
+      put64(ref handles, usize(count * 8), handle);
+      count++;
+    }
+  }
+  const list = zeros(128); // the only handles that it inherits
+  const size = zeros(8);
+  put64(ref size, 0, 128);
+  #call(#imported(WINDOWS_LIST), addressOf(list), 1, 0, addressOf(size), 0, 0);
+  #callLong(#imported(WINDOWS_ADD), [addressOf(list), 0, 0x20002, addressOf(handles), count * 8, 0, 0]);
+  put64(ref start, 104, addressOf(list));
+  const line = wideOf("p"); // the program sees no arguments
+  const made = zeros(24); // PROCESS_INFORMATION
+  const call: u64[] = [addressOf(name), addressOf(line), 0, 0, 1, 0x80000, 0, 0, addressOf(start), addressOf(made)];
+  let isStarted: boolean = isWritten && (#callLong(#imported(WINDOWS_RUN), call) & RESULT) !== 0;
+  if (!isStarted && isWritten) { // a standard handle that cannot be in the list
+    put32(ref start, 0, 104);
+    call[5] = 0;
+    isStarted = (#callLong(#imported(WINDOWS_RUN), call) & RESULT) !== 0;
+  }
+  closeHandle(running.theirWire);
+  closeHandle(running.theirAnswer);
+  if (!isStarted) {
+    return false;
+  }
+  running.process = word64(made, 0);
+  #call(#imported(WINDOWS_JOIN), running.job, running.process, 0, 0, 0, 0);
+  closeHandle(word64(made, 8));
+  return true;
+}
+
+// ---------------------------------------------------------------- both
+
+// What the program and this process will use to talk. Null if the system has none left.
+export function openWires(): Running | null {
+  const running: Running = {
+    process: 0,
+    wire: 0,
+    answer: 0,
+    theirWire: 0,
+    theirAnswer: 0,
+    job: 0,
+    path: "",
+    code: null,
+  };
+  const pair = zeros(32);
+  if (onWindows()) {
+    const security = zeros(24); // SECURITY_ATTRIBUTES: handles that can be inherited
+    put32(ref security, 0, 24);
+    put32(ref security, 16, 1);
+    for (let i: u64 = 0; i < 2; i++) {
+      const at: u64 = addressOf(pair) + i * 16;
+      if ((#call(#imported(WINDOWS_PIPE), at, at + 8, addressOf(security), 65536, 0, 0) & RESULT) === 0) {
+        return null;
+      }
+    }
+    running.theirWire = word64(pair, 0);
+    running.wire = word64(pair, 8);
+    running.answer = word64(pair, 16);
+    running.theirAnswer = word64(pair, 24);
+    return running;
+  }
+  if (isFailure(#call(LINUX_PAIR, 1, 0x80005, 0, addressOf(pair), 0, 0))) { // AF_UNIX, SOCK_SEQPACKET
+    return null;
+  }
+  running.wire = word32(pair, 0);
+  running.theirWire = word32(pair, 4);
+  return running;
+}
+
+// Starts the program. False if it does not run.
+export function startProgram(ref running: Running, image: ref readonly u8[]): boolean {
+  if (onWindows()) {
+    const isStarted: boolean = startOnWindows(ref running, image);
+    if (!isStarted) {
+      endWith(ref running);
+    }
+    return isStarted;
+  }
+  return startOnLinux(ref running, image);
+}
+
+// Nothing of the program stays in the disk.
+function endWith(ref running: Running): void {
+  if (running.path !== "") {
+    removeTemporary(running.path);
+    running.path = "";
+  }
+}
+
+// Waits for so many milliseconds, or less if the program ends. True if it ended.
+export function pause(ref running: Running, time: u64): boolean {
+  if (running.code !== null) {
+    return true;
+  }
+  const status = zeros(8);
+  if (onWindows()) {
+    if ((#call(#imported(WINDOWS_WAIT), running.process, time, 0, 0, 0, 0) & RESULT) !== 0) {
+      return false;
+    }
+    #call(#imported(WINDOWS_CODE), running.process, addressOf(status), 0, 0, 0, 0);
+    running.code = word32(status, 0);
+    endWith(ref running);
+    return true;
+  }
+  const list = zeros(8); // struct pollfd: the other end closes when the program ends
+  put32(ref list, 0, running.wire);
+  #call(LINUX_POLL, addressOf(list), 1, time, 0, 0, 0);
+  if (word32(list, 4) !== 0) {
+    #call(LINUX_POLL, 0, 0, 1, 0, 0, 0); // it can be ending
+  }
+  if (#call(LINUX_WAIT, running.process, addressOf(status), 1, 0, 0, 0) !== running.process) { // WNOHANG
+    return false;
+  }
+  const how: u64 = word32(status, 0);
+  running.code = (how & 0x7f) === 0 ? how >> 8 & 0xff : 128 + (how & 0x7f);
+  return true;
+}
+
+// The next 8 bytes that the program sends, or null if it ended.
+export function readAnswer(running: Running): u64 | null {
+  const bytes = zeros(8);
+  let at: u64 = 0;
+  while (at < 8) {
+    let count: u64 = 0;
+    if (onWindows()) {
+      const read = zeros(8);
+      const isDone: boolean = (#call(#imported(WINDOWS_READ), running.answer, addressOf(bytes) + at, 8 - at, addressOf(read), 0, 0) & RESULT) !== 0;
+      count = isDone ? word32(read, 0) : 0;
+    } else {
+      count = #call(LINUX_READ, running.wire, addressOf(bytes), 8, 0, 0, 0);
+      if (count === 0xfffffffffffffffc) { // -EINTR
+        continue;
+      }
+    }
+    if (count === 0 || isFailure(count)) {
+      return null;
+    }
+    at += count;
+  }
+  return word64(bytes, 0);
+}
+
+// Gives a unit to the program: size bytes from its place on, of which the first ones are code. False if
+// that is not possible.
+export function sendUnit(
+  running: Running,
+  c: ref readonly u8[],
+  place: u64,
+  code: u64,
+  size: u64,
+  table: u64,
+): boolean {
+  const order = zeros(onWindows() ? WINDOWS_ORDER : ORDER);
+  put64(ref order, 0, place);
+  put64(ref order, 8, code);
+  put64(ref order, 16, size);
+  put64(ref order, 24, table);
+  if (!onWindows()) {
+    const file: u64 = sealedFile(c, place, size);
+    if (file === 0) {
+      return false;
+    }
+    const isSent: boolean = sendOnLinux(running, order, file);
+    closeFile(file);
+    return isSent;
+  }
+  return false;
+}

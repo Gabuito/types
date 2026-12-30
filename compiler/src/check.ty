@@ -499,6 +499,14 @@ export function numberHostErrors(ref m: Compiler): void throws Limit {
       }
     }
   }
+  if (m.live !== null) { // the numbers cannot change when some function comes to use them
+    try numberHostError(ref m, W_WRITE_FAILED);
+    try numberHostError(ref m, W_RUN_FAILED);
+    try numberHostError(ref m, W_INPUT_TOO_LONG);
+    if (m.checkedErrors[0] === 0) {
+      try numberCheckedErrors(ref m);
+    }
+  }
   const written: u64 = globalSymbol(m, W_WRITE_FAILED)!.error;
   hostThrows(ref m, W_SEND_OUTPUT, written);
   const run: u64 = globalSymbol(m, W_RUN_FAILED)!.error;
@@ -531,7 +539,7 @@ function numberCheckedErrors(ref m: Compiler): void throws Limit {
     const symbol = globalSymbol(m, name)!;
     let error: u64 = symbol.kind === SY_ERROR ? symbol.error : 0;
     if (error === 0) {
-      error = try numberError(ref m);
+      error = try numberError(ref m, name);
       if (symbol.kind === SY_ERROR) {
         symbol.error = error;
       }
@@ -543,7 +551,7 @@ function numberCheckedErrors(ref m: Compiler): void throws Limit {
 function numberHostError(ref m: Compiler, name: u64): void throws Limit {
   const symbol = globalSymbol(m, name)!;
   if (symbol.error === 0) {
-    const error: u64 = try numberError(ref m);
+    const error: u64 = try numberError(ref m, name);
     symbol.error = error;
   }
 }

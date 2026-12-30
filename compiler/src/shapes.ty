@@ -8,6 +8,7 @@ import {
   NONE,
 } from "./defs.ty";
 import { BIG_SIZE } from "./lexer.ty";
+import { Live } from "./live.ty";
 import { Module, Pending } from "./modules.ty";
 import { Rejection } from "./recover.ty";
 import { Mend } from "./repair.ty";
@@ -204,6 +205,8 @@ export interface Func {
   callers: u64; // how many calls of it are written
   size: u64; // about how much code it has, or 0 while nobody asked
   shown: u64; // and its name
+  slot: u64; // types run --watch: its number, plus 1, or 0 if it cannot be replaced,
+  stub: u64; // and what calls of it reach: see live.ty
   constant: u64; // and of the object that is its value, when it captures nothing
   length: u64; // raw: size of its code
   token: u64; // raw: first token of the body
@@ -294,6 +297,8 @@ export function blankFunc(): Func {
     callers: 0,
     size: 0,
     shown: 0,
+    slot: 0,
+    stub: 0,
     constant: 0,
     length: 0,
     token: 0,
@@ -377,7 +382,7 @@ export interface Symbol {
   slot: u64; // displacement from the top of the frame
   node: Node | null; // constant: its literal
   func: Func | null; // function: its record
-  token: u64; // parameter: its first token
+  token: u64; // parameter: its first token. Global constant: the one after its name
   error: u64; // error: its number
   fact: u64; // variable that may be null: its number in the sets of facts, or 0
   shield: u64; // how many levels can be changed through it, plus 1; 0 = all
@@ -463,6 +468,7 @@ export interface Name {
   declared: u64; // token of its declaration as a type, until the parser reads it
   generic: boolean; // the file declares a generic function with this name
   count: u64; // value of the global constant of an integer with this name, plus 1, or 0
+  error: u64; // types run --watch: the number that this error has in the program, or 0
 }
 
 export function blankName(): Name {
@@ -479,6 +485,7 @@ export function blankName(): Name {
     declared: 0,
     generic: false,
     count: 0,
+    error: 0,
   };
 }
 
@@ -1145,6 +1152,9 @@ export interface Compiler {
   tests: Test[]; // of the program
   testing: boolean; // the program is what runs them
   needsMain: boolean;
+  live: Live | null; // types run --watch: what is running
+  unitAt: u64; // where the code being made at once starts
+  made: Func[]; // the functions whose code is there, in order
   throwsAt: u64; // what is being generated, if it can throw
   catches: u64; // name of a catch that some case uses, or 0
   caughtType: u64; // union of all the errors, if so
@@ -1367,6 +1377,9 @@ export function blankCompiler(): Compiler {
     tests: [],
     testing: false,
     needsMain: true,
+    live: null,
+    unitAt: 0,
+    made: [],
     throwsAt: 0,
     catches: 0,
     caughtType: 0,

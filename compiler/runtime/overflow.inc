@@ -98,6 +98,26 @@ on_fault:
 
 %endif
 
+; from_table: with types run --watch, what is called takes the address of the function from the table:
+; rax = that function, if rax is one of those. See placeSlots in live.ty.
+from_table:
+        mov     rcx, [D(D_UNIT)]
+        test    rcx, rcx
+        jz      .r
+        mov     edx, [rax]
+        cmp     edx, 0x48515050         ; push rax; push rax; push rcx; mov rax, [D_UNIT]; mov eax, [
+        jne     .other
+        mov     edx, [rax+12]
+        jmp     .found
+.other: and     edx, 0xffffff
+        cmp     edx, 0x158b4c           ; mov r10, [D_UNIT]; mov r10d, [
+        jne     .r
+        mov     edx, [rax+10]
+.found: mov     ecx, [rcx+rdx]
+        lea     rax, [blob]
+        add     rax, rcx
+.r:     ret
+
 ; overflowed: rax = rip, rdx = rsp and rcx = rcx when the stack ended. Returns only if it cannot
 ; say where, and then may have changed any register.
 overflowed:
@@ -128,6 +148,7 @@ overflowed:
         mov     r15, rdi
         mov     [D(D_CALLER)], r13      ; who_called starts after the call that had no place
         mov     [D(D_RETURN)], r8
+        call    from_table
         call    frame_of
         jz      .caller
         test    byte [rdi+4], 1

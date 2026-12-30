@@ -86,6 +86,9 @@ export function placeErrors(ref m: Compiler, s: ref readonly u8[]): void throws 
   }
   let union: TypeRecord | null = null;
   let last: Case | null = null;
+  if (m.live !== null && m.catches === 0) { // some function can come to have a catch
+    m.catches = W_KIND;
+  }
   if (m.catches !== 0) {
     m.caughtType = try newType(ref m, TR_UNION);
     union = typeRecord(m, m.caughtType);

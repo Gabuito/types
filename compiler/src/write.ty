@@ -369,7 +369,7 @@ function callMove(ref m: Compiler, c: ref u8[], entry: u64): void {
 
 export function placeMove(ref m: Compiler, c: ref u8[]): void throws Limit {
   const mover = m.mover;
-  if (mover === null) {
+  if (mover === null || mover.address !== 0) { // the code made before has it
     return;
   }
   try room(ref m, c);

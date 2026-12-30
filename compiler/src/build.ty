@@ -2089,7 +2089,7 @@ function sizeOfCode(ref n: Node): u64 {
 function sizeOfFunction(m: Compiler, ref f: Func): u64 {
   if (f.size === 0) {
     const body = f.body;
-    f.size = f.isRaw || f.isAbstract || f.test !== 0 || f.misuses || f === m.main || body === null
+    f.size = f.slot !== 0 || f.isRaw || f.isAbstract || f.test !== 0 || f.misuses || f === m.main || body === null
       ? NEVER
       : 1 + sizeOfCode(ref body);
     let words: u64 = 0; // of the frame

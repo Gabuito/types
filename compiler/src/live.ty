@@ -1,0 +1,519 @@
+import { Piece, Shape, bodyOf, functionKey, functionName, isReplaced } from "./digest.ty";
+import {
+  KW_CLASS,
+  K_NAME,
+  LAST_ERROR,
+  W_CHECKED,
+  W_INPUT_TOO_LONG,
+  W_OUT_OF_RANGE,
+  W_WRITE_FAILED,
+} from "./defs.ty";
+import { align16, distance, emit1, emit2, emit3, emit32, emit4, put32, room } from "./encode.ty";
+import {
+  generateFunction,
+  lendAll,
+  patchCalls,
+  placeConstants,
+  placeFrames,
+  placeRuntime,
+} from "./generate.ty";
+import { blankGraph } from "./graph.ty";
+import { DATA_SIZE, PAGE, PE_CONST, TEXT_AT, UNIT_AT, alignUp } from "./image.ty";
+import { LIMIT_PROGRAM, Limit, limit } from "./memory.ty";
+import { fileOf } from "./modules.ty";
+import { generateRaw } from "./raw.ty";
+import { Compiler, Func, Patch, Symbol } from "./shapes.ty";
+import { pieceOf } from "./system.ty";
+import { placeMove } from "./write.ty";
+
+// ================================================================ types run --watch
+// The program calls each function that it declares by a stub, a few instructions that take the address
+// of the function from a table: see runtime/live.inc. What changes later is a unit: the functions that
+// changed, those of the library that they need, their constants and a new table, all in one piece of
+// memory after the others. The program puts it there and then uses its table, which replaces them all
+// at once. Places are, as in all the code, distances from the start of the text of the program: the
+// code of every unit is in `c`, at its place, so any of it can reach what came before.
+
+export interface Slot { // a function that can be replaced
+  readonly key: string;
+  readonly name: string;
+  stub: u64;
+  code: u64; // the last one, or 0 before the first
+  body: string; // digests of the text that it came from: see digest.ty
+  captured: string[];
+}
+
+export interface Lent {
+  parameter: Symbol;
+  readonly type: u64;
+}
+
+export interface Live {
+  slots: Slot[];
+  numbers: Map<string, u64>; // of the slot of each function, by its key
+  most: u64; // slots that the program has room to count
+  declared: Map<string, string>; // as in Shape, of everything that there was at some time
+  types: Map<string, string>;
+  files: string[];
+  literals: Map<string, u64>; // the number of each text in types of literals, and the largest one
+  literalCount: u64;
+  errors: Map<string, u64>; // and of each error, by its key
+  errorCount: u64;
+  table: u64; // of the last unit
+  place: u64; // of the next one
+  text: u64; // the address of the text in the program
+  wire: u64; // where the program waits for units, and what it answers with
+  answer: u64;
+  asked: u64[]; // the slots that the last unit changes, in its order
+  lent: Lent[]; // parameters whose type is another one while there is code to make
+}
+
+const STUB: u64 = 32; // bytes
+
+export function blankLive(): Live {
+  return {
+    slots: [],
+    numbers: new Map<string, u64>(),
+    most: 0,
+    declared: new Map<string, string>(),
+    types: new Map<string, string>(),
+    files: [],
+    literals: new Map<string, u64>(),
+    literalCount: LAST_ERROR,
+    errors: new Map<string, u64>(),
+    errorCount: 0,
+    table: 0,
+    place: 0,
+    text: 0,
+    wire: 0,
+    answer: 0,
+    asked: [],
+    lent: [],
+  };
+}
+
+// Where a unit can put something with other permissions, from this place on. On Windows, that is a view
+// of a file, which starts in a multiple of 64 KB of the memory. The program itself does.
+export function nextUnit(m: Compiler, place: u64): u64 {
+  if (m.windows === 0) {
+    return alignUp(place, PAGE);
+  }
+  const before: u64 = PE_CONST + TEXT_AT;
+  return alignUp(place + before, 0x10000) - before;
+}
+
+// ---------------------------------------------------------------- numbers
+// Some numbers are in the code and also in what the program keeps: those of errors and of the texts in
+// types of literals. A new text of the program has to use the same ones.
+
+// The key of an error, which is known before anything is read.
+function errorKey(m: Compiler, s: ref readonly u8[], name: u64): string {
+  const entry = m.names[name];
+  return `${entry.base === 0 ? 0 : entry.module + 1}/${pieceOf(s, entry.pos, entry.len)}`;
+}
+
+// Before the parser, gives them to the new text.
+export function keepNumbers(ref m: Compiler, s: ref readonly u8[]): void {
+  const live = m.live;
+  if (live === null) {
+    return;
+  }
+  m.literalCount = live.literalCount;
+  m.errorCount = live.errorCount === 0 ? m.errorCount : live.errorCount;
+  for (let name: u64 = W_WRITE_FAILED; name <= W_OUT_OF_RANGE; name++) {
+    if (name <= W_INPUT_TOO_LONG || name >= W_CHECKED) {
+      m.names[name].error = live.errors.get(errorKey(m, s, name)) ?? 0;
+    }
+  }
+  for (let token: u64 = m.first; token + 1 < m.last; token++) {
+    if (m.tokens[token].kind === KW_CLASS && m.tokens[token + 1].kind === K_NAME) {
+      const name: u64 = m.tokens[token + 1].value;
+      m.names[name].error = live.errors.get(errorKey(m, s, name)) ?? 0;
+    }
+  }
+}
+
+function noteNumbers(m: Compiler, s: ref readonly u8[], ref live: Live): void {
+  live.literalCount = m.literalCount;
+  live.errorCount = m.errorCount;
+  for (let name: u64 = 1; name < u64(m.names.length); name++) {
+    const entry = m.names[name];
+    if (entry.literal !== 0 && entry.base === 0) {
+      live.literals.set(pieceOf(s, entry.pos, entry.len), entry.literal);
+    }
+  }
+  for (let name: u64 = 1; name < u64(m.names.length); name++) {
+    if (m.names[name].error !== 0) {
+      live.errors.set(errorKey(m, s, name), m.names[name].error);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- comparing
+
+export interface Change {
+  reasons: string[]; // why nothing can be replaced
+  changed: Piece[];
+  added: Piece[];
+}
+
+function shownKey(key: string): string { // without its module
+  const parts = key.split("/");
+  return parts[parts.length - 1];
+}
+
+// What is different in the new text. Nothing of the program is left out: what it no longer has can
+// still be running, so it counts if it comes back.
+export function compare(live: Live, shape: Shape, files: string[]): Change {
+  const change: Change = { reasons: [], changed: [], added: [] };
+  for (const file of files) {
+    if (!live.files.includes(file)) {
+      change.reasons.push(`\`${file}\` joined the program`);
+    }
+  }
+  for (const file of live.files) {
+    if (!files.includes(file)) {
+      change.reasons.push(`\`${file}\` left the program`);
+    }
+  }
+  if (change.reasons.length > 0) {
+    return change;
+  }
+  for (const [key, signature] of shape.declared) {
+    const known = live.declared.get(key);
+    if (known !== null && known !== signature) {
+      change.reasons.push(`the signature of \`${shownKey(key)}\` changed`);
+    }
+  }
+  for (const [key, type] of shape.types) {
+    const known = live.types.get(key);
+    if (known !== null && known !== type) {
+      const isConstant: boolean = key.startsWith("constant ");
+      const name = shownKey(key).replaceAll("constant ", "");
+      change.reasons.push(`the type ${isConstant ? "of " : ""}\`${name}\` changed`);
+    }
+  }
+  for (const piece of shape.functions) {
+    const reason = place(live, piece, ref change);
+    if (reason !== "" && !change.reasons.includes(reason)) {
+      change.reasons.push(reason);
+    }
+  }
+  return change;
+}
+
+// All that is in less is in more, in the same order: literals only came, or only left.
+function isWithin(less: string[], more: string[]): boolean {
+  let at: usize = 0;
+  for (const one of more) {
+    if (at < less.length && less[at] === one) {
+      at++;
+    }
+  }
+  return at === less.length;
+}
+
+// Puts a function in the list where it goes. If it cannot be replaced, returns why.
+export function place(live: Live, piece: Piece, ref change: Change): string {
+  const slot = live.numbers.get(piece.key);
+  if (slot === null) {
+    change.added.push(piece);
+    return "";
+  }
+  const known = live.slots[usize(slot)];
+  if (known.body === piece.body) {
+    return "";
+  }
+  change.changed.push(piece);
+  const isSame: boolean = known.captured.length > piece.captured.length
+    ? isWithin(piece.captured, known.captured)
+    : isWithin(known.captured, piece.captured);
+  return isSame ? "" : `what a function in \`${piece.name}\` captures changed`;
+}
+
+// ---------------------------------------------------------------- code
+
+// The first unit is the whole program. Before its code: every function of the program has a slot.
+export function startLive(
+  ref m: Compiler,
+  s: ref readonly u8[],
+  ref shape: Shape,
+  files: string[],
+  spare: u64,
+): void {
+  const live = m.live!;
+  live.files = files;
+  live.declared = shape.declared;
+  live.types = shape.types;
+  noteNumbers(m, s, ref live);
+  addSlots(ref live, ref shape.functions);
+  live.most = u64(live.slots.length) * 2 + spare;
+}
+
+function addSlots(ref live: Live, ref pieces: Piece[]): void {
+  for (const piece of pieces) {
+    live.numbers.set(piece.key, u64(live.slots.length));
+    live.slots.push({
+      key: piece.key,
+      name: piece.name,
+      stub: 0,
+      code: 0,
+      body: piece.body,
+      captured: piece.captured,
+    });
+    const f = piece.func;
+    f.slot = u64(live.slots.length);
+  }
+}
+
+// The functions of m that the program already has get their numbers.
+function numberFunctions(ref m: Compiler, s: ref readonly u8[], live: Live): void {
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.slot === 0 && isReplaced(f)) {
+      const slot = live.numbers.get(functionKey(m, s, f));
+      if (slot !== null) {
+        f.slot = slot + 1;
+        f.stub = live.slots[usize(slot)].stub;
+      }
+    }
+  }
+}
+
+// Mov reg, [D_UNIT], with the first two bytes of it.
+function emitUnit(ref m: Compiler, c: ref u8[], first: u64, field: u64): void {
+  emit3(ref m, ref c, u8(first), 0x8b, u8(field));
+  const site: u64 = m.pos;
+  emit32(ref m, ref c, distance(site + 4 + DATA_SIZE - UNIT_AT, 0));
+}
+
+function emitText(ref m: Compiler, c: ref u8[], first: u64, field: u64): void {
+  emit3(ref m, ref c, u8(first), 0x8d, u8(field));
+  const site: u64 = m.pos;
+  emit32(ref m, ref c, distance(site + 4, 0));
+}
+
+// What calls of each new function reach. The arguments of a raw function can be in any register, so
+// its stub keeps them all. Overflow.inc knows both by how they start.
+export function placeStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
+  const live = m.live!;
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.slot === 0 || f.stub !== 0) {
+      continue;
+    }
+    try room(ref m, c);
+    while (m.pos % STUB !== 0) {
+      emit1(ref m, ref c, 0xcc);
+    }
+    f.stub = m.pos;
+    live.slots[usize(f.slot - 1)].stub = m.pos;
+    const place: u64 = TABLE + (f.slot - 1) * 4;
+    if (f.isRaw) {
+      emit3(ref m, ref c, 0x50, 0x50, 0x51); // push rax; push rax; push rcx
+      emitUnit(ref m, ref c, 0x48, 0x05); // mov rax, [D_UNIT]
+      emit2(ref m, ref c, 0x8b, 0x80); // mov eax, [rax + place]
+      emit32(ref m, ref c, place);
+      emitText(ref m, ref c, 0x48, 0x0d); // lea rcx, [start of the program]
+      emit3(ref m, ref c, 0x48, 0x01, 0xc8); // add rax, rcx
+      emit4(ref m, ref c, 0x48, 0x89, 0x44, 0x24); // mov [rsp + 16], rax
+      emit1(ref m, ref c, 16);
+      emit3(ref m, ref c, 0x59, 0x58, 0xc3); // pop rcx; pop rax; ret
+    } else {
+      emitUnit(ref m, ref c, 0x4c, 0x15); // mov r10, [D_UNIT]
+      emit3(ref m, ref c, 0x45, 0x8b, 0x92); // mov r10d, [r10 + place]
+      emit32(ref m, ref c, place);
+      emitText(ref m, ref c, 0x48, 0x0d); // lea rcx, [start of the program]
+      emit3(ref m, ref c, 0x49, 0x01, 0xca); // add r10, rcx
+      emit3(ref m, ref c, 0x41, 0xff, 0xe2); // jmp r10
+    }
+  }
+}
+
+const TABLE: u64 = 24; // what a unit says of itself, before the table
+
+// The end of a unit, whose code starts at start and ends at end.
+export function placeTable(ref m: Compiler, c: ref u8[], start: u64, end: u64): void throws Limit {
+  const live = m.live!;
+  align16(ref m, ref c);
+  const table: u64 = m.pos;
+  const size: u64 = TABLE + u64(live.slots.length) * 4;
+  m.pos = table + size;
+  try room(ref m, c);
+  put32(ref c, table, live.table);
+  put32(ref c, table + 4, start);
+  put32(ref c, table + 8, end);
+  put32(ref c, table + 12, m.framesAt);
+  for (let i: usize = 0; i < live.slots.length; i++) {
+    put32(ref c, table + TABLE + u64(i) * 4, live.slots[i].code);
+  }
+  live.asked = [];
+  for (const f of m.made) {
+    if (f.slot !== 0) {
+      const slot = live.slots[usize(f.slot - 1)];
+      const isNew: boolean = slot.code === 0;
+      slot.code = f.address;
+      put32(ref c, table + TABLE + (f.slot - 1) * 4, f.address);
+      if (!isNew) {
+        try room(ref m, c);
+        put32(ref c, m.pos, f.slot - 1);
+        m.pos += 4;
+        live.asked.push(f.slot - 1);
+      }
+    }
+  }
+  put32(ref c, table + 16, u64(live.asked.length));
+  put32(ref c, table + 20, table + size);
+  live.table = table;
+  live.place = nextUnit(m, m.pos);
+}
+
+// The literals and the functions of the library that the new code uses go with it.
+function needAll(
+  ref m: Compiler,
+  isText: boolean,
+  last: Patch | null,
+  ref waiting: Func[],
+): void throws Limit {
+  for (
+    let fix: Patch | null = isText ? m.stringFixes : m.callFixes;
+    fix !== last && fix !== null;
+    fix = fix.next
+  ) {
+    let f = fix.func;
+    if (f !== null && f.slot === 0 && f.address === 0 && f !== m.mover) {
+      if (isReplaced(f)) { // of the program, and it never had code
+        try limit(ref m, LIMIT_PROGRAM);
+      }
+      f.address = 1; // it will have one
+      waiting.push(f);
+    }
+  }
+}
+
+// The parameters are again of the types that calls are checked with.
+export function takeLent(ref m: Compiler): void {
+  const live = m.live!;
+  for (const one of live.lent) {
+    one.parameter.type = one.type;
+  }
+  live.lent = [];
+}
+
+// The program has the new code.
+export function keepUnit(
+  ref m: Compiler,
+  s: ref readonly u8[],
+  shape: Shape | null,
+  change: Change,
+): void {
+  const live = m.live!;
+  noteNumbers(m, s, ref live);
+  for (const piece of change.changed) {
+    const slot = live.slots[usize(piece.func.slot - 1)];
+    slot.body = piece.body;
+    slot.captured = piece.captured;
+  }
+  if (shape !== null) {
+    for (const [key, signature] of shape.declared) {
+      live.declared.set(key, signature);
+    }
+    for (const [key, type] of shape.types) {
+      live.types.set(key, type);
+    }
+  }
+}
+
+export interface Saved {
+  readonly table: u64;
+  readonly place: u64;
+  readonly codes: u64[];
+}
+
+export function saveLive(live: Live): Saved {
+  return { table: live.table, place: live.place, codes: live.slots.map((slot) => slot.code) };
+}
+
+// The program does not have the unit made after that: nothing of it can be used.
+export function undoUnit(ref live: Live, saved: Saved): void {
+  live.table = saved.table;
+  live.place = saved.place;
+  while (live.slots.length > saved.codes.length) {
+    const slot = live.slots.pop()!;
+    live.numbers.delete(slot.key);
+  }
+  for (let i: usize = 0; i < saved.codes.length; i++) {
+    live.slots[i].code = saved.codes[i];
+  }
+}
+
+// Makes the code of what changed. Fresh is true if m never made any: then it does not know where what
+// the program has is, besides the functions with a stub, and makes again those of the library.
+export function placeUnit(
+  ref m: Compiler,
+  c: ref u8[],
+  s: ref readonly u8[],
+  ref change: Change,
+  fresh: boolean,
+): void throws Limit {
+  const live = m.live!;
+  if (fresh) {
+    for (let f: Func | null = m.functions; f !== null; f = f.next) {
+      f.address = 0;
+    }
+    placeRuntime(ref m, ref c);
+  }
+  numberFunctions(ref m, s, live);
+  addSlots(ref live, ref change.added);
+  if (u64(live.slots.length) > live.most) {
+    try limit(ref m, LIMIT_PROGRAM);
+  }
+  const start: u64 = live.place;
+  m.unitAt = start;
+  m.pos = start;
+  try room(ref m, c);
+  m.made = [];
+  m.sites = [];
+  m.lines = [null];
+  m.relocations = [];
+  m.callFixes = null;
+  m.stringFixes = null;
+  try lendAll(ref m);
+  const waiting: Func[] = [];
+  for (const piece of change.changed) {
+    waiting.push(piece.func);
+  }
+  for (const piece of change.added) {
+    waiting.push(piece.func);
+  }
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.isRaw && f.address === 0 && f.library) { // calls need the size of raw functions
+      try generateRaw(ref m, ref c, ref f);
+      m.made.push(f);
+    }
+  }
+  const g = blankGraph();
+  let calls: Patch | null = null; // those already seen
+  let strings: Patch | null = null;
+  for (let i: usize = 0; i < waiting.length; i++) {
+    const f = waiting[i];
+    f.address = 0;
+    if (f.isRaw) {
+      try generateRaw(ref m, ref c, ref f);
+    } else {
+      try generateFunction(ref m, ref c, ref g, ref f);
+    }
+    m.made.push(f);
+    try needAll(ref m, false, calls, ref waiting);
+    try needAll(ref m, true, strings, ref waiting);
+    calls = m.callFixes;
+    strings = m.stringFixes;
+  }
+  try placeMove(ref m, ref c);
+  const listed: u64 = m.pos;
+  try placeStubs(ref m, ref c);
+  patchCalls(m, ref c);
+  m.codeEnd = m.pos;
+  try placeConstants(ref m, ref c, s, nextUnit(m, m.pos));
+  try placeFrames(ref m, ref c, s, listed);
+  try placeTable(ref m, ref c, start, m.codeEnd);
+  takeLent(ref m);
+}

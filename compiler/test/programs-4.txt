@@ -2072,3 +2072,16 @@ export function main(): void uses io.out {
   print(made.length);
 }
 --- D0010
+=== uses no fim de uma lista de tipos que o estilo quebra em linhas
+interface Maker<T> {
+  readonly make: () => T;
+}
+function apply(all: Map<string, Maker<() => u32 uses io.out, // um
+>>): usize {
+  return all.size;
+}
+export function main(): void uses io.out {
+  print(apply(new Map<string, Maker<() => u32 uses io.out>>()));
+}
+--- 0
+0

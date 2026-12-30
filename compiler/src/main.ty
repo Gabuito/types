@@ -1,4 +1,5 @@
 import { writeCosts } from "./costs.ty";
+import { leave } from "./attach.ty";
 import { writeAudit } from "./audit.ty";
 import {
   checkProgram,
@@ -119,6 +120,7 @@ import { guide, sectionsLine } from "./guide.ty";
 import { buildImage, imageSize, putText } from "./image.ty";
 import { isSettled, settleProgram } from "./lambda.ty";
 import { continuesName, countTokens, intern, internWords, lex, startsName } from "./lexer.ty";
+import { keepNumbers } from "./live.ty";
 import {
   Loaded,
   Loading,
@@ -133,7 +135,7 @@ import {
   realAs,
 } from "./load.ty";
 import { LIBRARY, LIBRARY_SIZES } from "./made.ty";
-import { Needs, askTokens, managedFunctions, needsLibrary } from "./members.ty";
+import { Needs, askAll, askTokens, managedFunctions, needsLibrary } from "./members.ty";
 import {
   LIMIT_DEPTH,
   LIMIT_DIGITS,
@@ -207,6 +209,7 @@ import {
 } from "./system.ty";
 import { buildTables } from "./symbols.ty";
 import { closing, survey } from "./types.ty";
+import { watch } from "./watch.ty";
 
 import { replaceText, writeFile, writeText } from "std/fs";
 
@@ -2066,7 +2069,9 @@ const A_DID: u64 = 9; // --internal-did: writes what the optimizer did, only for
 const A_INTERNAL: u64 = 6; // --internal, only for the compiler itself
 const A_FIX: u64 = 7; // --fix
 const A_COSTS: u64 = 10; // --costs
-const A_SIZE: usize = 11;
+const A_WATCH: u64 = 11; // --watch
+const A_SMALL: u64 = 12; // --internal-small: --watch with little room for new code, only for the tests
+const A_SIZE: usize = 13;
 const NO_ARGUMENT: u64 = 0xffffffff;
 
 function argumentLength(a: ref readonly u8[], start: u64): u64 {
@@ -2134,6 +2139,12 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
     ) {
       o[A_PLAIN] = 1;
       at = next;
+    } else if (argumentIs(a, at, "--watch") && command === COMMAND_RUN) {
+      o[A_WATCH] = 1;
+      at = next;
+    } else if (argumentIs(a, at, "--internal-small") && command === COMMAND_RUN) {
+      o[A_SMALL] = 1;
+      at = next;
     } else if (argumentIs(a, at, "--costs") && command === COMMAND_BUILD) {
       o[A_COSTS] = 1;
       at = next;
@@ -2193,7 +2204,7 @@ function existsProject(): boolean {
 
 export function usage(): void uses io.err {
   writeError(
-    "types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes build [file.ty] --costs [--target linux-x64 | windows-x64] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes audit [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes guide [section | std/module | words]\nWithout a file, they use the project of the current folder, which has a types.json.\n",
+    "types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes build [file.ty] --costs [--target linux-x64 | windows-x64] [--json]\ntypes run   [file.ty] [--watch] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes audit [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes guide [section | std/module | words]\nWithout a file, they use the project of the current folder, which has a types.json.\n",
   );
   writeError(`${sectionsLine()}\n`);
 }
@@ -2206,6 +2217,8 @@ export function fileError(what: string, path: ref readonly u8[]): void uses io.e
   writeError("\n");
 }
 
+const ROOM_AGAIN: usize = 0x4000000; // types run --watch: for what files will have, see quick.ty
+
 // The text that the compiler works on: known names, the path and source of each file with zeros
 // after it, and room for strings. The files become the modules of m.
 export function layText(ref m: Compiler, files: Loaded[]): own u8[] throws OutOfMemory {
@@ -2213,6 +2226,7 @@ export function layText(ref m: Compiler, files: Loaded[]): own u8[] throws OutOf
   for (const file of files) {
     size += file.path.length + file.source.length * 2 + 64;
   }
+  size += m.live === null ? 0 : ROOM_AGAIN;
   const s: own u8[] = try alloc<u8>(size);
   putText(ref s, 0, WORDS);
   let to: usize = WORDS.length;
@@ -2244,7 +2258,7 @@ export function reserve(tokens: u64): Compiler {
   return m;
 }
 
-function addTokens(ref m: Compiler, count: u64): void {
+export function addTokens(ref m: Compiler, count: u64): void {
   for (let i: u64 = 0; i <= count; i++) {
     m.tokens.push(blankToken());
   }
@@ -2253,6 +2267,12 @@ function addTokens(ref m: Compiler, count: u64): void {
 // Every phase, from text to code.
 // Rejected means that m.rejections has what is wrong.
 function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejected | Limit {
+  try analyze(ref m, ref s, ref c);
+  try generateProgram(ref m, ref c, s);
+}
+
+// Every phase before the code.
+export function analyze(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejected | Limit {
   m.errorCount = ERROR_READ;
   try internWords(ref m, s);
   try hostFunctions(ref m);
@@ -2274,6 +2294,7 @@ function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejecte
     try outlineModules(ref m, s);
   }
   m.literalCount = LAST_ERROR; // the first numbers are of errors
+  keepNumbers(ref m, s);
   try survey(ref m, s);
   try parseModules(ref m, s);
   checkPending(ref m);
@@ -2289,7 +2310,7 @@ function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejecte
       m.tightAt += 16;
     }
   }
-  if (needsLibrary(m)) {
+  if (m.live !== null || needsLibrary(m)) {
     try loadLibrary(ref m, ref s);
   }
   try checkProgram(ref m);
@@ -2299,7 +2320,6 @@ function compile(ref m: Compiler, s: ref u8[], c: ref u8[]): void throws Rejecte
     try dismiss(ref m);
   }
   try settleProgram(ref m);
-  try generateProgram(ref m, ref c, s);
 }
 
 // The declarations of lib/ that the program can use, after its own. Their text goes to the end of
@@ -2329,6 +2349,9 @@ function loadLibrary(ref m: Compiler, s: ref u8[]): void throws Limit {
   m.loaded = true;
   try managedFunctions(ref m);
   askTokens(ref m, ref needs, first, last);
+  if (m.live !== null) { // what comes later can need any
+    askAll(ref needs, 0, u64(m.names.length));
+  }
   m.inLibrary = true;
   const place: u64 = u64(m.tokens.length);
   m.first = place;
@@ -2385,7 +2408,7 @@ function placeName(
 }
 
 // The files of the project, or null after telling what is wrong in types.json.
-function loadProject(
+export function loadProject(
   ref m: Compiler,
   everything: boolean,
   json: boolean,
@@ -3036,6 +3059,11 @@ function execute(
   const target = command === COMMAND_BUILD && o[A_COSTS] === 0
     ? pieceOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT]))
     : "";
+  if (o[A_WATCH] === 1) {
+    const isPlain: boolean = o[A_PLAIN] === 1;
+    const isSmall: boolean = o[A_SMALL] === 1;
+    leave(try watch({ path, hasFile, debug: o[A_DEBUG], isPlain, isSmall }));
+  }
   if (isSourceName(target)) {
     writeError(
       "types: the output cannot end in `.ty` or be called `types.json`: these are the names of what a program is written in\n",

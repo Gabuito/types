@@ -1,6 +1,6 @@
 import { USES_SSE42 } from "./defs.ty";
 import { put32 } from "./encode.ty";
-import { runtimeByte } from "./generate.ty";
+import { partStart, runtimeByte } from "./generate.ty";
 import { COMPILER_VERSION } from "./made.ty";
 import { Compiler } from "./shapes.ty";
 import { Tables } from "./symbols.ty";
@@ -15,11 +15,13 @@ export const PAGE: u64 = 0x1000;
 export const CONST_SIZE: u64 = 0x1000;
 export const DATA_SIZE: u64 = 0x20000;
 export const TEXT_AT: u64 = 0x21000; // of the text, from the constants of the runtime
+export const UNIT_AT: u64 = 0x9d0; // D_UNIT and D_ACTIVE: see runtime/live.inc
+export const ACTIVE_AT: u64 = 0x9d8;
 export const SITE_AT: u64 = 0x9a0; // D_SITE: where the program last called a function of std
 export const THROWN_AT: u64 = 0x960; // D_THROWN: the fields of the error on its way to a catch
 
 // The constants of the runtime.
-const IAT_AT: u64 = 0x70;
+const IAT_AT: u64 = 0x78;
 const IMPORTS_SIZE: u64 = 0xc00;
 const C_MAIN: u64 = 0xc08;
 const C_FILE: u64 = 0xc10;
@@ -30,6 +32,11 @@ const C_IMPORTS: u64 = 0xc30;
 const C_NETWORK: u64 = 0xc48;
 const C_POWERS: u64 = 0xc38;
 const C_FRAMES: u64 = 0xc40;
+const C_UNIT: u64 = 0xc50;
+const C_FIRST: u64 = 0xc58;
+const C_ACTIVE: u64 = 0xc60;
+const C_WIRE: u64 = 0xc68;
+const C_ANSWER: u64 = 0xc70;
 
 // What the runtime says of itself, in the place of the imports.
 export const PLAN_TEXT: u64 = 0;
@@ -51,7 +58,8 @@ export const PART_HOST: u64 = 9;
 export const PART_ARGS: u64 = 10;
 export const PART_FILES: u64 = 11;
 export const PART_RUN: u64 = 12;
-export const PARTS: u64 = 13;
+export const PART_LIVE: u64 = 13;
+export const PARTS: u64 = 14;
 
 const ELF_HEADER: u64 = 0x1000;
 export const ELF_BASE: u64 = 0x401000; // address of the constants of the runtime
@@ -65,14 +73,15 @@ const PE_DIRECTORIES: u64 = 0x108;
 const PE_SECTIONS: u64 = 0x188;
 const PE_SUM: u64 = 0xd8;
 const FILE_ALIGN: u64 = 0x200;
-export const IMPORTS: u64 = 78;
-const LIBRARIES: u64 = 4;
+export const IMPORTS: u64 = 81;
+const LIBRARIES: u64 = 5;
 const KERNEL_IMPORTS: u64 = 54; // the first ones are from kernel32.dll,
 const CRYPT_IMPORTS: u64 = 55; // one is from bcrypt.dll,
-const SECURITY_IMPORTS: u64 = 57; // two from advapi32.dll, and the last ones from ws2_32.dll
+const SECURITY_IMPORTS: u64 = 57; // two from advapi32.dll,
+const NETWORK_IMPORTS: u64 = 78; // the next ones from ws2_32.dll, and the last ones, for types run --watch, from kernel32.dll again
 // In the order of layout.inc.
 const IMPORT_NAMES: string =
-  "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue GetFinalPathNameByHandleW FindFirstFileW FindNextFileW FindClose GetFileInformationByHandle SetThreadStackGuarantee GetSystemTimePreciseAsFileTime QueryPerformanceCounter QueryPerformanceFrequency Sleep GetEnvironmentVariableW FlushFileBuffers CreateDirectoryW RemoveDirectoryW MoveFileExW SetFileInformationByHandle GetFileAttributesW CreatePipe PeekNamedPipe SetNamedPipeHandleState TerminateJobObject ResumeThread GetFullPathNameW SetConsoleCtrlHandler ReOpenFile BCryptGenRandom GetKernelObjectSecurity SetKernelObjectSecurity WSAStartup WSASocketW closesocket connect bind listen accept send recv shutdown setsockopt getsockopt getsockname ioctlsocket WSAPoll GetAddrInfoExW FreeAddrInfoExW GetAddrInfoExOverlappedResult GetAddrInfoExCancel WSACreateEvent WSACloseEvent ";
+  "ExitProcess GetStdHandle WriteFile ReadFile VirtualAlloc VirtualFree CloseHandle GetEnvironmentVariableA GetFileSizeEx CreateFileW GetFileType GetCommandLineW WideCharToMultiByte MultiByteToWideChar GetTempPathW GetTempFileNameW DeleteFileW CreateProcessW WaitForSingleObject GetExitCodeProcess CreateJobObjectW SetInformationJobObject AssignProcessToJobObject AddVectoredExceptionHandler TerminateProcess InitializeProcThreadAttributeList UpdateProcThreadAttribute TlsAlloc TlsSetValue GetFinalPathNameByHandleW FindFirstFileW FindNextFileW FindClose GetFileInformationByHandle SetThreadStackGuarantee GetSystemTimePreciseAsFileTime QueryPerformanceCounter QueryPerformanceFrequency Sleep GetEnvironmentVariableW FlushFileBuffers CreateDirectoryW RemoveDirectoryW MoveFileExW SetFileInformationByHandle GetFileAttributesW CreatePipe PeekNamedPipe SetNamedPipeHandleState TerminateJobObject ResumeThread GetFullPathNameW SetConsoleCtrlHandler ReOpenFile BCryptGenRandom GetKernelObjectSecurity SetKernelObjectSecurity WSAStartup WSASocketW closesocket connect bind listen accept send recv shutdown setsockopt getsockopt getsockname ioctlsocket WSAPoll GetAddrInfoExW FreeAddrInfoExW GetAddrInfoExOverlappedResult GetAddrInfoExCancel WSACreateEvent WSACloseEvent CreateThread CreateFileMappingW MapViewOfFileEx ";
 
 export function alignUp(value: u64, to: u64): u64 {
   return (value + to - 1) / to * to;
@@ -116,7 +125,19 @@ export function buildImage(
     image[start + i] = u8(runtimeByte(m, i));
   }
   const main = m.main!;
-  put32(ref image, start + C_MAIN, main.address);
+  const live = m.live;
+  if (live === null) {
+    put32(ref image, start + C_MAIN, main.address);
+  } else {
+    put32(ref image, start + C_MAIN, partStart(m, PART_LIVE));
+    put32(ref image, start + C_UNIT, live.table);
+    put32(ref image, start + C_FIRST, main.stub);
+    put32(ref image, start + C_ACTIVE, live.most * 4);
+    put32(ref image, start + C_WIRE, live.wire & 0xffffffff);
+    put32(ref image, start + C_WIRE + 4, live.wire >> 32);
+    put32(ref image, start + C_ANSWER, live.answer & 0xffffffff);
+    put32(ref image, start + C_ANSWER + 4, live.answer >> 32);
+  }
   put32(ref image, start + C_FILE, m.file);
   put32(ref image, start + C_DEBUG, m.debug);
   put32(ref image, start + C_SSE42, main.usesMask & USES_SSE42);
@@ -423,6 +444,7 @@ function firstImport(library: u64): u64 {
     : library === 1 ? KERNEL_IMPORTS
     : library === 2 ? CRYPT_IMPORTS
     : library === 3 ? SECURITY_IMPORTS
+    : library === 4 ? NETWORK_IMPORTS
     : IMPORTS;
 }
 
@@ -498,7 +520,8 @@ function windowsImports(m: Compiler, image: ref u8[]): void {
       const name: string = library === 0 ? "kernel32.dll"
         : library === 1 ? "bcrypt.dll"
         : library === 2 ? "advapi32.dll"
-        : "ws2_32.dll";
+        : library === 3 ? "ws2_32.dll"
+        : "kernel32.dll";
       at = windowsLibrary(ref image, librariesBefore(m, library) * 20, list, size, at, name);
     }
   }

@@ -1,8 +1,4 @@
-import {
-  noteCost,
-  noteFree,
-  noteReach,
-} from "./costs.ty";
+import { noteCost, noteFree, noteReach } from "./costs.ty";
 import { errorsOf, importOf } from "./check.ty";
 import {
   elementOf,
@@ -229,9 +225,11 @@ import {
   receiveCaught,
 } from "./errors.ty";
 import {
+  ACTIVE_AT,
   CONST_SIZE,
   DATA_SIZE,
   ELF_BASE,
+  IMPORTS,
   PAGE,
   PARTS,
   PART_ARGS,
@@ -260,6 +258,7 @@ import {
   alignUp,
   importPlace,
 } from "./image.ty";
+import { placeStubs } from "./live.ty";
 import { RUNTIME_LINUX, RUNTIME_WINDOWS } from "./made.ty";
 import {
   arrayKind,
@@ -384,6 +383,45 @@ export function generateProgram(
   s: ref readonly u8[],
 ): void throws Rejected | Limit {
   placeRuntime(ref m, ref c);
+  try lendAll(ref m);
+  for (let f: Func | null = m.functions; f !== null; f = f.next) { // calls need the size of raw functions
+    if (f.isRaw) {
+      try generateRaw(ref m, ref c, ref f);
+      m.made.push(f);
+    }
+  }
+  const g = blankGraph();
+  const all = m.functions;
+  countCallers(ref all);
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (!f.isRaw && !f.isAbstract && isKept(m, f)) {
+      try generateFunction(ref m, ref c, ref g, ref f);
+      m.made.push(f);
+    }
+  }
+  try placeMove(ref m, ref c);
+  const listed: u64 = m.pos;
+  if (m.live !== null) {
+    try placeStubs(ref m, ref c);
+  }
+  patchCalls(m, ref c);
+  const size: u64 = m.pos;
+  m.codeEnd = size;
+  try placeConstants(ref m, ref c, s, alignUp(m.pos, PAGE));
+  try placeFrames(ref m, ref c, s, listed);
+  for (let i: u64 = 0; i < u64(m.modules.length); i++) {
+    const module = m.modules[i]; // one after the other
+    const pos: u64 = module.path;
+    const length: u64 = module.pathLength;
+    const file: u64 = try placeString(ref m, ref c, s, pos, length);
+    m.file = i === 0 ? file : m.file;
+    if (i + 1 === m.files) {
+      break;
+    }
+  }
+}
+
+export function lendAll(ref m: Compiler): void throws Limit {
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
     try lendParameters(ref m, ref f);
   }
@@ -393,27 +431,24 @@ export function generateProgram(
       try lendParameters(ref m, ref f);
     }
   }
-  for (let f: Func | null = m.functions; f !== null; f = f.next) { // calls need the size of raw functions
-    if (f.isRaw) {
-      try generateRaw(ref m, ref c, ref f);
-    }
-  }
-  const g = blankGraph();
-  const all = m.functions;
-  countCallers(ref all);
-  for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    if (!f.isRaw && !f.isAbstract && isKept(m, f)) {
-      try generateFunction(ref m, ref c, ref g, ref f);
-    }
-  }
-  try placeMove(ref m, ref c);
+}
+
+// The calls of the function f that did not return: 0x81 is one more, and 0x89 one less.
+function countRunning(ref m: Compiler, c: ref u8[], f: Func, operation: u64): void {
+  emit3(ref m, ref c, 0x48, 0x8b, 0x0d); // mov rcx, [D_ACTIVE]
+  const site: u64 = m.pos;
+  emit32(ref m, ref c, distance(site + 4 + DATA_SIZE - ACTIVE_AT, 0));
+  emit2(ref m, ref c, 0xff, u8(operation)); // inc or dec dword [rcx + its place]
+  emit32(ref m, ref c, (f.slot - 1) * 4);
+}
+
+// Fills in the distance to what each call reaches.
+export function patchCalls(m: Compiler, c: ref u8[]): void {
   for (let fix: Patch | null = m.callFixes; fix !== null; fix = fix.next) {
     const site: u64 = fix.site;
-    put32(ref c, site, distance(site + 4, fix.func!.address + fix.entry));
+    const f = fix.func!;
+    put32(ref c, site, distance(site + 4, (f.slot === 0 ? f.address : f.stub) + fix.entry));
   }
-  const size: u64 = m.pos;
-  m.codeEnd = size;
-  try placeConstants(ref m, ref c, s);
 }
 
 // From here on, `ref x: u32` is a parameter of type [u32; 1], which is what its uses say.
@@ -421,18 +456,25 @@ function lendParameters(ref m: Compiler, ref f: Func): void throws Limit {
   for (let parameter: Symbol | null = f.params; parameter !== null; parameter = parameter.next) {
     const type: u64 = parameter.type;
     if (parameter.marked && isStored(type) && !isWhole(type)) {
+      if (m.live !== null) {
+        m.live!.lent.push({ parameter, type });
+      }
       parameter.type = try fixedType(ref m, type, 1, parameter.at);
     }
   }
 }
 
-// What the program only reads goes after its code, from the next page on: it cannot be executed.
-function placeConstants(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): void throws Limit {
-  const start: u64 = alignUp(m.pos, PAGE);
+// What the program only reads goes after its code, from start, in another page: it cannot be executed.
+export function placeConstants(
+  ref m: Compiler,
+  c: ref u8[],
+  s: ref readonly u8[],
+  start: u64,
+): void throws Limit {
   m.pos = start;
   m.readOnlyAt = start;
   try room(ref m, c);
-  if (m.managed && isPartUsed(m, L_POWER)) {
+  if (m.unitAt === 0 && (m.live !== null || (m.managed && isPartUsed(m, L_POWER)))) {
     const from: u64 = planWord(m, PLAN_POWERS);
     const size: u64 = planWord(m, PLAN_POWERS + 4);
     if (start + size + 0x2000 > u64(c.length)) {
@@ -445,11 +487,12 @@ function placeConstants(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): voi
     m.pos = start + size;
   }
   for (let f: Func | null = m.functions; f !== null; f = f.next) {
-    if (f.value && f.captures === null && f.address !== 0) {
+    const code: u64 = f.slot === 0 ? f.address : f.stub;
+    if (f.value && f.captures === null && code !== 0 && f.constant === 0) {
       try room(ref m, c);
       align16(ref m, ref c);
       const place: u64 = m.pos;
-      put32(ref c, place, f.address);
+      put32(ref c, place, code);
       f.constant = place;
       m.pos = place + CLOSURE_SIZE;
     }
@@ -474,25 +517,19 @@ function placeConstants(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): voi
     const address: u64 = try placeConstant(ref m, ref c, s, ref text);
     put32(ref c, site, distance(site + 4, address));
   }
-  try placeFrames(ref m, ref c, s);
-  for (let i: u64 = 0; i < u64(m.modules.length); i++) {
-    const module = m.modules[i]; // one after the other
-    const pos: u64 = module.path;
-    const length: u64 = module.pathLength;
-    const file: u64 = try placeString(ref m, ref c, s, pos, length);
-    m.file = i === 0 ? file : m.file;
-    if (i + 1 === m.files) {
-      break;
-    }
-  }
 }
 
 // For runtime/calls.inc, which finds with it who called what: how many functions there are and, for
 // each one, in the order of the code, its address, its frame, its place in the source, its name and
 // the calls written in it. The frame is odd in the library, whose functions are not the ones to be
 // named. Then, the end of the code.
-function placeFrames(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): void throws Limit {
-  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+export function placeFrames(
+  ref m: Compiler,
+  c: ref u8[],
+  s: ref readonly u8[],
+  end: u64,
+): void throws Limit {
+  for (const f of m.made) {
     if (f.siteEnd > f.siteStart) {
       try room(ref m, c);
       f.shown = try placeShown(ref m, ref c, s, ref f);
@@ -502,30 +539,18 @@ function placeFrames(ref m: Compiler, c: ref u8[], s: ref readonly u8[]): void t
   const lines: u64 = try placeLines(ref m, ref c, s);
   align16(ref m, ref c);
   const list: u64 = m.pos;
-  let count: u64 = 0;
-  let isRaw: boolean = true;
-  while (true) {
-    for (let f: Func | null = m.functions; f !== null; f = f.next) {
-      if (f.isRaw !== isRaw || (!isRaw && (f.isAbstract || !isKept(m, f)))) {
-        continue;
-      }
-      try room(ref m, c);
-      put32(ref c, m.pos + 8, f.address);
-      put32(ref c, m.pos + 12, f.frame + (f.library ? 1 : 0) + (f.inlines ? 2 : 0));
-      put64(ref c, m.pos + 16, f.at);
-      put32(ref c, m.pos + 24, f.shown);
-      put32(ref c, m.pos + 28, f.sitesAt);
-      m.pos += 24;
-      count++;
-    }
-    if (!isRaw) {
-      break;
-    }
-    isRaw = false;
+  for (const f of m.made) {
+    try room(ref m, c);
+    put32(ref c, m.pos + 8, f.address);
+    put32(ref c, m.pos + 12, f.frame + (f.library ? 1 : 0) + (f.inlines ? 2 : 0));
+    put64(ref c, m.pos + 16, f.at);
+    put32(ref c, m.pos + 24, f.shown);
+    put32(ref c, m.pos + 28, f.sitesAt);
+    m.pos += 24;
   }
-  put32(ref c, list, count);
+  put32(ref c, list, u64(m.made.length));
   put32(ref c, list + 4, lines);
-  put32(ref c, m.pos + 8, m.codeEnd);
+  put32(ref c, m.pos + 8, end);
   m.pos += 12;
   m.framesAt = list;
 }
@@ -685,7 +710,9 @@ function inLibrary(m: Compiler): boolean {
 
 // The runtime comes first, always with each part at the same place. The parts that the program does
 // not use are filled with int3, and those after the last that it uses are not there at all.
-function placeRuntime(ref m: Compiler, c: ref u8[]): void {
+export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
+  const live: boolean = m.live !== null;
+  m.managed = m.managed || live;
   const parts: u64 = partsUsed(m);
   let size: u64 = 0;
   for (let part: u64 = 0; part < PARTS; part++) {
@@ -712,8 +739,7 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   }
   if (m.loaded) {
     for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
-      const name: u64 = FIRST_MANAGED + i <= L_INPUT_TAKE
-        ? FIRST_MANAGED + i
+      const name: u64 = FIRST_MANAGED + i <= L_INPUT_TAKE ? FIRST_MANAGED + i
         : i >= MANAGED_FUNCTIONS - 3 ? L_ROOM + 3 + i - MANAGED_FUNCTIONS
         : LAST_MANAGED + 4 + i - MANAGED_FUNCTIONS;
       const f = globalSymbol(m, name)!.func!;
@@ -725,6 +751,9 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
 // The parts of the runtime that the program uses, one bit each: a function that it names, or that
 // it reaches in the library.
 export function partsUsed(m: Compiler): u64 {
+  if (m.live !== null) { // what comes later can use any
+    return (1 << PARTS) - 1;
+  }
   let parts: u64 = 1 << PART_BASE;
   if (m.debug === 1) {
     parts = parts | 1 << PART_ENV;
@@ -816,12 +845,12 @@ function importUsed(ref m: Compiler, c: ref u8[], parts: u64): void {
   }
   for (let i: u64 = 0; i < count; i++) {
     const site: u64 = planWord(m, sites + i * 4);
-    if (hasPart(parts, partOf(m, site & 0xffffff))) {
+    if (m.live === null && hasPart(parts, partOf(m, site & 0xffffff))) { // only types run --watch has some after the first 64
       imports = imports | 1 << (site >> 24);
     }
   }
-  m.imports = imports;
-  m.network = network;
+  m.imports = m.live === null ? imports : ~0;
+  m.network = m.live === null ? network : (1 << (IMPORTS - 64)) - 1;
   for (let i: u64 = 0; i < count; i++) {
     const site: u64 = planWord(m, sites + i * 4);
     const at: u64 = site & 0xffffff;
@@ -946,6 +975,11 @@ function put64(c: ref u8[], pos: u64, value: u64): void {
 
 // Windows changes it, by .reloc, when it puts the program at another address.
 function putAddress(ref m: Compiler, c: ref u8[], pos: u64, address: u64): void {
+  const live = m.live;
+  if (m.unitAt !== 0 && live !== null) { // the program is already in its place
+    put64(ref c, pos, address + live.text);
+    return;
+  }
   put64(ref c, pos, address + (m.windows === 1 ? PE_BASE + PE_CONST : ELF_BASE) + TEXT_AT);
   m.relocations.push(pos);
 }
@@ -974,7 +1008,7 @@ function placeString(
 
 // The size of the frame is only known after the code that uses it, so a function with a frame is
 // generated again if it is not the one that was expected, the same way both times.
-function generateFunction(
+export function generateFunction(
   ref m: Compiler,
   c: ref u8[],
   ref g: Graph,
@@ -995,7 +1029,7 @@ function generateFunction(
   const first = body.first;
   try quickReturns(ref m, ref c, ref f);
 
-  g.isTight = m.pos > 0x10000 + m.tightAt;
+  g.isTight = m.pos - m.unitAt > 0x10000 + m.tightAt;
   const allotment = optimize(ref m, ref g, ref f);
   if (allotment !== null) { // it chose others, also for the functions that are part of this one
     for (const inlined of g.inlined) {
@@ -1077,6 +1111,9 @@ function generateBody(
   f.kept = m.intRegs;
   moveRegisters(ref m, ref c, 0x89, 0x0f11);
   f.saved = m.pos;
+  if (f.slot !== 0) {
+    countRunning(ref m, ref c, f, 0x81); // inc
+  }
   let emission: Emission | null = null;
   if (allotment !== null) {
     emission = try startEmission(ref m, ref c, ref g, allotment, f);
@@ -1088,6 +1125,9 @@ function generateBody(
   dropLastJump(ref m, c);
   const end: u64 = m.returns;
   bind(ref m, end);
+  if (f.slot !== 0) {
+    countRunning(ref m, ref c, f, 0x89); // dec
+  }
   moveRegisters(ref m, ref c, 0x8b, 0x0f10);
   const frame: u64 = m.frame;
   if (frame !== 0) {
@@ -1107,7 +1147,7 @@ function generateBody(
 // It says in edx if it threw. One kept as a value always does, because whoever calls it does not
 // know if it can throw.
 export function reports(m: Compiler, f: Func): boolean {
-  return f.throwsMask !== 0 || f.value;
+  return f.throwsMask !== 0 || f.value || m.live !== null; // later, someone can keep it
 }
 
 // Rax holds the last argument.
@@ -1491,7 +1531,13 @@ function callFree(ref m: Compiler, c: ref u8[], type: u64): void {
 }
 
 // Those in released have 0 by now, so the call does nothing.
-function freeChain(ref m: Compiler, c: ref u8[], from: Owned | null, to: Owned | null, released: u64): void {
+function freeChain(
+  ref m: Compiler,
+  c: ref u8[],
+  from: Owned | null,
+  to: Owned | null,
+  released: u64,
+): void {
   for (let link: Owned | null = from; link !== to; link = link!.previous) {
     const symbol = link!.symbol!;
     freeSymbol(ref m, ref c, symbol, symbol.bit !== NONE && (released >> symbol.bit & 1) !== 0);
@@ -3610,7 +3656,7 @@ export function emitCall(ref m: Compiler, c: ref u8[], f: Func | null): void thr
 function callRaw(ref m: Compiler, c: ref u8[], f: Func, at: u64): void throws Limit {
   const size: u64 = f.length;
   const address: u64 = f.address;
-  if (size > 64) {
+  if (size > 64 || f.slot !== 0) {
     try emitCall(ref m, ref c, f);
     markCall(ref m, at);
   } else { // a short body is copied in place

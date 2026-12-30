@@ -1,0 +1,396 @@
+import { checkBody, checkSignature, numberPassing, raiseEffects, reachMisuse } from "./check.ty";
+import { completeTypes } from "./compound.ty";
+import { K_BAD, K_END, K_NAME, KW_FUNCTION, NEVER_CLOSED } from "./defs.ty";
+import {
+  blankKnown,
+  bodyOf,
+  functionKey,
+  isReplaced,
+  keyOf,
+  pieceFor,
+  signatureFor,
+} from "./digest.ty";
+import { flowFunction } from "./flow.ty";
+import { putText } from "./image.ty";
+import { checkDemands, settleProgram } from "./lambda.ty";
+import { countTokens, lex } from "./lexer.ty";
+import { Change, Live, place } from "./live.ty";
+import { addTokens } from "./main.ty";
+import { Limit, Rejected } from "./memory.ty";
+import { fileOf, renameTokens } from "./modules.ty";
+import { parseProgram } from "./parser.ty";
+import { Call, Compiler, Func, blankToken } from "./shapes.ty";
+import { closing, isOpening, survey } from "./types.ty";
+
+// ================================================================ only what changed
+// Types run --watch reads and checks only the functions whose bodies changed, in the state that the
+// compiler has of all the others, which is what makes a change in a large program take no time. That is
+// the same as reading everything again because what others see of a function is what its signature says:
+// see signatureFor in digest.ty. Anything besides the body of a common function is for the whole
+// compiler, and so is every error: then this returns null, and the state cannot be used any more.
+
+export interface Quick {
+  pieces: Pieces[]; // of each module, or [] if they are as they were read
+}
+
+// The tokens of a module, that are no longer all together: from the first of each pair to the second.
+export interface Pieces {
+  list: u64[];
+}
+
+export interface Source {
+  readonly module: u64;
+  readonly text: string;
+}
+
+// A function whose body is another one.
+interface Replaced {
+  readonly old: Func;
+}
+
+const ROOM: u64 = 0x10000; // that stays free in s
+
+export function quickFor(m: Compiler): Quick {
+  return { pieces: m.modules.map((module) => ({ list: [module.first, module.last] })) };
+}
+
+// The functions that are different with these texts. Each one has a new record in m, and the others
+// know nothing. Null if the whole compiler has to see it.
+export function readChange(
+  ref m: Compiler,
+  s: ref u8[],
+  ref quick: Quick,
+  sources: Source[],
+): Change | null throws Rejected | Limit {
+  const live = m.live!;
+  const change: Change = { reasons: [], changed: [], added: [] };
+  if (m.sameErrors || m.failed) {
+    return null;
+  }
+  const replaced: Replaced[] = [];
+  const firsts: u64[] = []; // the new tokens of each source
+  for (const source of sources) {
+    firsts.push(u64(m.tokens.length));
+    if (!(try readSource(ref m, ref s, ref quick, source, ref replaced))) {
+      return null;
+    }
+  }
+  if (replaced.length === 0) {
+    return change;
+  }
+  const gone = new Set<u64>();
+  for (const one of replaced) {
+    gone.add(one.old.slot);
+    m.names[one.old.name].symbol = null;
+  }
+  unlink(ref m, gone);
+  const before = m.lastFunction!;
+  const { first, last } = m;
+  m.inLibrary = false;
+  m.pending = [];
+  m.complete = 0;
+  for (let i: usize = 0; i < sources.length; i++) {
+    m.first = firsts[i];
+    m.last = i + 1 < firsts.length ? firsts[i + 1] - 1 : u64(m.tokens.length) - 1;
+    const module = m.modules[sources[i].module];
+    module.again = m.first;
+    module.againLast = m.last;
+    try survey(ref m, s);
+    m.module = sources[i].module;
+    m.token = m.first;
+    try parseProgram(ref m, s);
+  }
+  m.first = first;
+  m.last = last;
+  m.complete = 1;
+  if (m.failed || m.pending.length > 0) {
+    return null;
+  }
+  try completeTypes(ref m);
+  for (const one of replaced) {
+    const f = m.names[one.old.name].symbol!.func!;
+    f.slot = one.old.slot;
+    f.stub = one.old.stub;
+    if (one.old === m.main) {
+      m.main = f;
+    }
+  }
+  m.changed = before.next;
+  try checkChanged(ref m);
+  if (m.failed || m.rejections.length > 0) {
+    return null;
+  }
+  const known = blankKnown();
+  for (let f: Func | null = m.changed; f !== null; f = f.next) {
+    if (!isReplaced(f)) {
+      continue;
+    }
+    if (f.template === null && live.declared.get(keyOf(m, s, f.name)) !== signatureFor(m, s, f)) {
+      return null;
+    }
+    const piece = pieceFor(m, s, ref known, f);
+    if (place(live, piece, ref change) !== "") {
+      return null;
+    }
+  }
+  return turnsBack(m, replaced) ? null : change;
+}
+
+// ---------------------------------------------------------------- tokens
+
+// Compares a file with what it was. Where only the place of a token changed, it gets the new one.
+// False if something other than the bodies of functions is different.
+function readSource(
+  ref m: Compiler,
+  s: ref u8[],
+  ref quick: Quick,
+  source: Source,
+  ref replaced: Replaced[],
+): boolean throws Limit {
+  const module = m.modules[source.module];
+  const from: u64 = m.textEnd + 1;
+  const end: u64 = from + u64(source.text.length);
+  if (end + u64(source.text.length) + ROOM > u64(s.length)) {
+    return false;
+  }
+  putText(ref s, from, source.text);
+  for (let i: u64 = end; i < end + 64; i++) {
+    s[i] = 0;
+  }
+  m.textEnd = end + 64;
+  const first: u64 = u64(m.tokens.length);
+  addTokens(ref m, countTokens(s, from, end));
+  const last: u64 = try lex(ref m, ref s, from, end, first, source.module, 1);
+  if (module.broken !== 0) {
+    return false;
+  }
+  renameTokens(ref m, module, first, last);
+
+  const functions = new Map<u64, Func>(); // those that can change, by their first token
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    if (f.kind === 0 && f.parent === null && f.test === 0 && f.template === null && !f.library) {
+      if (fileOf(f.at) === source.module) {
+        functions.set(f.first, f);
+      }
+    }
+  }
+  const pieces = quick.pieces[source.module];
+  const list: u64[] = [];
+  let token: u64 = first;
+  for (let i: usize = 0; i < pieces.list.length; i += 2) {
+    let old: u64 = pieces.list[i];
+    let start: u64 = old; // of what stays together
+    while (old < pieces.list[i + 1]) {
+      const f = functions.get(old);
+      if (f === null) {
+        if (!isSame(m, s, old, token)) {
+          return false;
+        }
+        placeAs(ref m, old, token);
+        old++;
+        token++;
+        continue;
+      }
+      const body: u64 = bodyOf(m, f);
+      const count: u64 = body - old;
+      for (let k: u64 = 0; k < count; k++) {
+        if (token + k >= last || !isSame(m, s, old + k, token + k)) {
+          return false;
+        }
+      }
+      const oldEnd: u64 = closing(m, body);
+      const newEnd: u64 = closing(m, token + count);
+      if (oldEnd === 0 || newEnd === 0) {
+        return false;
+      }
+      let name: u64 = token;
+      while (m.tokens[name].kind !== KW_FUNCTION) {
+        name++;
+      }
+      f.at = m.tokens[name + 1].at;
+      let isEqual: boolean = oldEnd - old === newEnd - token;
+      for (let k: u64 = count; old + k < oldEnd && isEqual; k++) {
+        isEqual = isSame(m, s, old + k, token + k);
+      }
+      if (isEqual) {
+        for (let k: u64 = 0; old + k < oldEnd; k++) {
+          placeAs(ref m, old + k, token + k);
+        }
+      } else {
+        if (f.isRaw || f.isAbstract || f.slot === 0) {
+          return false;
+        }
+        if (start < old) {
+          list.push(start);
+          list.push(old);
+        }
+        list.push(token);
+        list.push(newEnd);
+        start = oldEnd;
+        for (let k: u64 = old; k < oldEnd; k++) { // nobody reads them again, but tokenAt needs an order
+          m.tokens[k].at = m.tokens[token].at;
+        }
+        replaced.push({ old: f });
+      }
+      old = oldEnd;
+      token = newEnd;
+    }
+    if (start < old) {
+      list.push(start);
+      list.push(old);
+    }
+  }
+  if (token !== last) {
+    return false;
+  }
+  keepTokens(ref m, ref list, first, last);
+  pieces.list = list;
+  return true;
+}
+
+// The two tokens say the same, wherever they are.
+function isSame(m: Compiler, s: ref readonly u8[], one: u64, other: u64): boolean {
+  const a = m.tokens[one];
+  const b = m.tokens[other];
+  if (a.kind !== b.kind || a.kind === K_BAD || a.len !== b.len) {
+    return false;
+  }
+  if (a.kind === K_NAME && a.value !== b.value) {
+    return false;
+  }
+  for (let i: u64 = 0; i < a.len; i++) {
+    if (s[a.pos + i] !== s[b.pos + i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function placeAs(ref m: Compiler, to: u64, from: u64): void {
+  m.tokens[to].at = m.tokens[from].at;
+}
+
+// Of the tokens from the first one on, only those of the functions that changed stay, with an end.
+function keepTokens(ref m: Compiler, ref list: u64[], first: u64, last: u64): void {
+  let to: u64 = first;
+  for (let i: usize = 0; i < list.length; i += 2) {
+    const start: u64 = list[i];
+    if (start < first) {
+      continue;
+    }
+    for (let token: u64 = start; token < list[i + 1]; token++) {
+      const one = m.tokens[token];
+      if (isOpening(one.kind) && one.flag !== NEVER_CLOSED) {
+        one.flag -= start - to;
+      }
+      m.tokens[token] = m.tokens[to + token - start];
+      m.tokens[to + token - start] = one;
+    }
+    list[i + 1] -= start - to;
+    list[i] = to;
+    to = list[i + 1];
+  }
+  const end = m.tokens[last];
+  m.tokens[to] = end;
+  while (u64(m.tokens.length) > to + 1) {
+    m.tokens.pop();
+  }
+}
+
+// ---------------------------------------------------------------- functions
+
+// Takes these functions, and the literals in them, out of the program.
+function unlink(ref m: Compiler, gone: Set<u64>): void {
+  let last: Func | null = null; // of those that stay
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    let root = f;
+    while (root.parent !== null) {
+      root = root.parent!;
+    }
+    if (root.slot !== 0 && gone.has(root.slot)) {
+      continue;
+    }
+    if (last === null) {
+      m.functions = f;
+    } else {
+      last.next = f;
+    }
+    last = f;
+  }
+  if (last !== null) {
+    last.next = null;
+  }
+  m.lastFunction = last;
+}
+
+// What the whole compiler does with every function, for those that changed.
+function checkChanged(ref m: Compiler): void throws Rejected | Limit {
+  m.func = null;
+  for (let f: Func | null = m.changed; f !== null; f = f.next) {
+    try numberPassing(ref m, f);
+    checkSignature(ref m, ref f);
+  }
+  for (let f: Func | null = m.changed; f !== null; f = f.next) {
+    try checkBody(ref m, ref f);
+  }
+  if (m.failed || m.sameErrors) {
+    return;
+  }
+  while (raiseEffects(ref m)) {}
+  for (let f: Func | null = m.changed; f !== null; f = f.next) {
+    const generic = f.template;
+    if (generic !== null) {
+      f.throwsMask = generic.throwsMask;
+      f.usesMask = generic.usesMask;
+      f.passes = generic.passes;
+    }
+    f.wanted = true;
+  }
+  checkDemands(ref m);
+  while (reachMisuse(ref m)) {}
+  for (let f: Func | null = m.changed; f !== null; f = f.next) {
+    if (!f.isRaw && f.body !== null) {
+      try flowFunction(ref m, ref f);
+    }
+  }
+  if (!m.failed) {
+    try settleProgram(ref m);
+  }
+}
+
+// Some function that did not change calls one of these, which calls it. What each one throws and uses
+// depends then on the other, and only the whole compiler finds it out from nothing.
+function turnsBack(m: Compiler, replaced: Replaced[]): boolean {
+  const current: (Func | null)[] = new Array<Func | null>(m.live!.slots.length + 1).fill(null);
+  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+    current[usize(f.slot)] = f.slot === 0 ? null : f;
+  }
+  for (const one of replaced) {
+    const start = current[usize(one.old.slot)]!;
+    if (start.throwsMask === 0 && start.usesMask === 0 && start.passes === 0) {
+      continue;
+    }
+    const seen: boolean[] = new Array<boolean>(current.length).fill(false);
+    const waiting: Func[] = [start];
+    for (let i: usize = 0; i < waiting.length; i++) {
+      const caller = waiting[i];
+      for (let f: Func | null = caller; f !== null; f = f.nest) { // the literals in it too
+        for (let call: Call | null = f.calls; call !== null; call = call.next) {
+          const slot: u64 = call.func!.slot;
+          if (slot === 0 && isReplaced(call.func!)) { // a new instance, and what it calls is not known here
+            return true;
+          }
+          if (slot === start.slot && i !== 0) {
+            return true;
+          }
+          const callee = current[usize(slot)];
+          if (callee !== null && !seen[usize(slot)] && slot !== start.slot) {
+            seen[usize(slot)] = true;
+            waiting.push(callee);
+          }
+        }
+      }
+    }
+  }
+  return false;
+}

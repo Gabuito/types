@@ -29,7 +29,9 @@ const running = [...always, ...memory, "CloseHandle", "CreateFileW", "MultiByteT
   "GetTempFileNameW", "GetTempPathW", "InitializeProcThreadAttributeList", "SetInformationJobObject", "UpdateProcThreadAttribute", "WaitForSingleObject"];
 const ours = [...running, ...managed, ...args, ...files, "BCryptGenRandom", "FindClose", "FindFirstFileW", "FindNextFileW", "GetFinalPathNameByHandleW",
   // as de replaceText, com que types format e types check --fix gravam
-  "FlushFileBuffers", "GetKernelObjectSecurity", "RemoveDirectoryW", "SetFileInformationByHandle", "SetKernelObjectSecurity"];
+  "FlushFileBuffers", "GetKernelObjectSecurity", "RemoveDirectoryW", "SetFileInformationByHandle", "SetKernelObjectSecurity",
+  // as de types run --watch
+  "CreatePipe", "QueryPerformanceCounter", "QueryPerformanceFrequency"];
 
 const sockets = [...always, ...managed, "CloseHandle", "MultiByteToWideChar", "QueryPerformanceCounter", "QueryPerformanceFrequency", "WaitForSingleObject",
   "FreeAddrInfoExW", "GetAddrInfoExCancel", "GetAddrInfoExOverlappedResult", "GetAddrInfoExW", "WSACloseEvent", "WSACreateEvent", "WSASocketW", "WSAStartup", "closesocket", "ioctlsocket", "setsockopt"];

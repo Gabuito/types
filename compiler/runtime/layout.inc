@@ -62,6 +62,9 @@ field D_BELL,      0x9b8, 8            ; Linux: what #onStop rings
 field D_STOPS,     0x9c0, 8            ; how many times someone asked the program to end, after #onStop
 field D_RETURN,    0x9c8, 8            ; after a stack overflow, where the last call would return to, or 0:
                                        ; it is at D_CALLER, as of any call of the runtime
+field D_UNIT,      0x9d0, 8            ; types run --watch: the table of the functions, or 0: see live.inc
+field D_ACTIVE,    0x9d8, 8            ; and how many calls of each one did not return, 4 bytes each
+field D_FRAMES,    0x9e0, 8            ; the list where frame_of looked last
 field D_OUTBUF,    0x1000, OUTBUF_SIZE
 field D_BYTES,     0x11000, 256*32     ; the strings of one byte: see text_slice
 field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack overflow is reported
@@ -70,7 +73,7 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 ; In the file that build.sh makes, the first IMPORTS_SIZE bytes are the plan: what the compiler
 ; needs to know about the runtime. In a program the imports are there.
 %define IMPORTS_AT   0x000      ; import directory, one entry for each library and a blank one
-%define IAT_AT       0x070      ; addresses, which the system fills in: for each library, those of
+%define IAT_AT       0x078      ; addresses, which the system fills in: for each library, those of
                                 ; the functions that the program uses, in the order below, and a 0.
                                 ; Then the same list again, for names, and the names
 %define IMPORTS_SIZE 0xc00
@@ -83,7 +86,13 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define C_NETWORK    0xc48      ; q: the same, for those from 64 on
 %define C_POWERS     0xc38      ; q: offset from text of the powers of ten, if they are there
 %define C_FRAMES     0xc40      ; q: offset from text of the list of functions for overflow.inc, 0 = none
-%define C_FIXED      0xc50      ; from here on, the constants of the runtime
+; Only with types run --watch, for live.inc:
+%define C_UNIT       0xc50      ; q: offset from text of the first table
+%define C_FIRST      0xc58      ; q: and of the user's main
+%define C_ACTIVE     0xc60      ; q: bytes for the counts of D_ACTIVE
+%define C_WIRE       0xc68      ; q: where the compiler asks
+%define C_ANSWER     0xc70      ; q: Windows: where it waits for the answer
+%define C_FIXED      0xc80      ; from here on, the constants of the runtime
 
 ; The plan: double words.
 %define PLAN_TEXT    0x00       ; size of the runtime
@@ -110,7 +119,8 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define PART_ARGS    10
 %define PART_FILES   11
 %define PART_RUN     12         ; needs FILES and MEMORY
-%define PARTS        13
+%define PART_LIVE    13         ; for types run --watch; needs MEMORY
+%define PARTS        14
 
 ; --- functions of Windows, by number ---
 %define I_ExitProcess       0
@@ -175,7 +185,11 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define I_SetSecurity       56
 ; From 57 on, they are from ws2_32.dll: see std/internal/net-windows.ty. The runtime calls none, and
 ; a program that imports all the others does not have them for that.
-; Where the address of each is in a program that imports them all.
+; These, only for types run --watch, are from kernel32.dll again.
+%define I_CreateThread      78
+%define I_CreateMapping     79
+%define I_MapView           80
+; Where the address of each is in a program that imports them all. The compiler puts there the right one.
 %define SLOT(i) (IAT_AT + 8*((i) + ((i) >= I_KERNEL) + ((i) >= I_SECURITY)))
 
 ; --- runtime entry points: offsets inside the text, ENTRY_SIZE bytes apart ---

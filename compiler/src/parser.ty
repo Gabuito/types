@@ -671,7 +671,7 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
     m.token = first;
     const symbol = try declareGlobal(ref m, SY_ERROR);
     if (symbol.error === 0) {
-      const error: u64 = try numberError(ref m);
+      const error: u64 = try numberError(ref m, symbol.name);
       symbol.error = error;
     }
     if (peek(m) === P_LBRACE || peek(m) === P_LT || peek(m) === K_NAME) {
@@ -693,6 +693,7 @@ function parseDeclared(ref m: Compiler, s: ref readonly u8[]): void throws Rejec
     m.token = first;
     const symbol = try declareGlobal(ref m, SY_CONST);
     symbol.constant = 1;
+    symbol.token = m.token;
     if (peek(m) === P_ASSIGN) {
       try rejectUntyped(ref m, symbol.name);
     }
@@ -818,11 +819,15 @@ export function memberName(ref m: Compiler): u64 throws Rejected {
   return name;
 }
 
-export function numberError(ref m: Compiler): u64 throws Limit {
+export function numberError(ref m: Compiler, name: u64): u64 throws Limit {
+  if (m.names[name].error !== 0) {
+    return m.names[name].error;
+  }
   m.errorCount += 1;
   if (m.errorCount > LAST_ERROR) {
     try limit(ref m, LIMIT_ERRORS);
   }
+  m.names[name].error = m.errorCount;
   return m.errorCount;
 }
 

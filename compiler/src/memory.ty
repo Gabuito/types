@@ -127,18 +127,11 @@ export function relate(ref m: Compiler, symbol: Symbol): void {
 export function tokenAt(m: Compiler, at: u64): u64 {
   const file: u64 = fileOf(at);
   if (!m.inLibrary && file < u64(m.modules.length)) { // those of a file are in order
-    let low: u64 = m.modules[file].first;
-    let high: u64 = m.modules[file].last;
-    while (low < high) {
-      const middle: u64 = low + (high - low) / 2;
-      if (m.tokens[middle].at < at) {
-        low = middle + 1;
-      } else {
-        high = middle;
-      }
-    }
-    if (m.tokens[low].at === at) {
-      return low;
+    const { again, againLast, first, last } = m.modules[file];
+    const found: u64 = again === 0 ? 0 : tokenIn(m, again, againLast, at);
+    const token: u64 = found === 0 ? tokenIn(m, first, last, at) : found;
+    if (token !== 0) {
+      return token;
     }
   }
   let token: u64 = m.first;
@@ -146,6 +139,21 @@ export function tokenAt(m: Compiler, at: u64): u64 {
     token += 1;
   }
   return token;
+}
+
+// The one between these, which are in order, or 0.
+function tokenIn(m: Compiler, first: u64, last: u64, at: u64): u64 {
+  let low: u64 = first;
+  let high: u64 = last;
+  while (low < high) {
+    const middle: u64 = low + (high - low) / 2;
+    if (m.tokens[middle].at < at) {
+      low = middle + 1;
+    } else {
+      high = middle;
+    }
+  }
+  return m.tokens[low].at === at ? low : 0;
 }
 
 // At a node. The first argument is its token: the program may have written a call in another way.

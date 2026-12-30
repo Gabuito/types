@@ -75,6 +75,7 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `project.ty` | `types.json` |
 | `costs.ty` | `types build --costs`: o que o gerador põe no código além do que o programa diz |
 | `audit.ty` | `types audit`: cada `raw`, com o comentário de cima |
+| `watch.ty`, `quick.ty`, `live.ty`, `digest.ty`, `attach.ty` | `types run --watch`, [abaixo](#a-troca-de-funções): o comando, a leitura só do que mudou, o lugar do código novo, a comparação de dois textos e a conversa com o programa |
 | `system.ty` | Caminhos reais e conteúdo de pastas, em cada sistema |
 
 | Outras pastas | Conteúdo |
@@ -137,6 +138,21 @@ Com `--costs`, o gerador anota cada alocação, cópia, conferência e liberaç�
 As listas do grafo servem a todas as funções, uma depois da outra: fazê-las de novo custava mais que o trabalho delas. `--internal-plain` desliga o otimizador e `--internal-did` escreve o que ele fez. Os dois são só para os testes.
 
 O comando `run` gera os mesmos bytes que `build` gravaria e os executa como outro processo, que herda a entrada, as saídas e o ambiente. O programa inteiro é gerado a cada vez.
+
+### A troca de funções
+
+Com `run --watch`, o programa é outro: toda chamada de uma função declarada passa por um desvio de 32 bytes, que lê o endereço dela em uma tabela, e nenhuma função do programa é expandida em outra. As funções que uma mudança troca saem em uma unidade: o código, as constantes dele, a lista para `called by` e uma tabela inteira nova. Trocar é escrever um endereço só, o da tabela, e por isso todas mudam juntas.
+
+- **Todas as chamadas de um texto só:** quem já começou fica no código antigo, que nunca sai da memória. O desvio lê a tabela a cada chamada, então a seguinte já é do texto novo.
+- **Quem carrega é o programa**, em uma thread que só faz isso (`runtime/live.inc`), e por isso ele pode estar esperando a entrada ou em um laço. O compilador manda a unidade por um arquivo de memória selado, no Linux, ou por um arquivo que só o usuário abre, no Windows. A thread confere que ninguém mais pode escrever nele, põe cada parte já com a permissão dela, e responde quais das funções trocadas estão em execução.
+- **Uma unidade fica depois de tudo que já existe**, no mesmo lugar da memória e do vetor de código do compilador, para que as distâncias já escritas continuem certas. O espaço é de 1 GB no Linux e de 512 MB no Windows. Quando acaba, a mensagem diz para começar de novo. `--internal-small` deixa só 1 MB (18 no Windows), para o teste chegar ao fim dele.
+
+Há dois caminhos, com a mesma resposta:
+
+- **O inteiro** (`version`, em `watch.ty`) analisa o projeto de novo e compara o resumo de cada função, tipo e constante com o do programa que está rodando (`digest.ty`). O resumo não tem posições, para que uma linha a mais não mude o que vem depois dela. Números que o programa guarda, como os dos erros, continuam os mesmos (`keepNumbers`).
+- **O rápido** (`goOn`, com `quick.ty`) só lê de novo os arquivos salvos. Se os símbolos que mudaram estão todos dentro de corpos de funções comuns, só elas são analisadas, geradas e postas em `m`, que fica de uma mudança para outra. Isso equivale a conferir o programa inteiro, porque o resto só depende da assinatura de uma função, com os erros e efeitos que o compilador acha, e ela é conferida. Na dúvida, com uma genérica, uma constante, um erro ou uma assinatura diferente, vale o caminho inteiro, que é também quem escreve toda mensagem de erro. Em um projeto de 100 mil linhas, no Linux, o rápido leva 32 ms na mediana, com a espera de 20 ms, e o inteiro, de 0,4 a 0,5 s.
+
+`check.ty`, `lambda.ty` e `flow.ty` começam em `m.changed` quando ele existe, em vez de na primeira função.
 
 ## O executável
 
@@ -273,6 +289,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `process.ts` | `std/process`: argumentos, entrada, limites, e o fim de todos os descendentes, também dos que saíram do grupo e da sessão, dos que criam o próximo e terminam sem parar, e de uma árvore que cresce até o limite de processos. A mesma conferência com o `strace` |
 | `tests.ts` | `types test` e `std/test`: o que é relatado de cada tipo de falha, também de um processo que termina antes do teste, o fim de tudo se o comando é encerrado por um sinal, a ordem de cada semente, o limite de `--jobs`, as pastas próprias, o binário igual com e sem testes, e `assertEqual` com 400 pares de valores sorteados contra um comparador escrito a partir do documento |
 | `costs.ts` | `types build --costs`: a lista exata dos programas de `costs.txt`, para os dois sistemas. Nos de `programs*.txt`, com e sem o otimizador, onde o programa para com um defeito há a conferência, e quem usa memória com dono tem a alocação |
+| `watch.ts` | `types run --watch`: cada linha da tabela da norma, com o programa em um laço sem chamadas ou esperando a entrada; mil mudanças sorteadas, em que cada chamada confere que correu um texto só, do começo ao fim, e a seguinte, o novo; o fim do espaço, do código e das funções, em que o programa segue com o código que já tinha; e as vistas da memória e o arquivo do código, em que o teste tenta escrever (`watch.c`). Com `--speed`, só no Linux, cem mudanças em um projeto de 100 mil linhas, com mediana de até 100 ms |
 | `audit.ts` | `types audit`, também de toda a `std`, em que cada `raw { }` precisa ter o motivo. O que a `std` não pode é conferido em cópias do compilador com o texto dela trocado. No Linux, `readText` de 100 MB usa até 1,1 vez o tamanho |
 | `alone.ts` | Cada função de `std` chamada em um programa que não faz mais nada: o runtime vai para o executável em partes, e aqui uma que falte aparece |
 | `errors.ts` | Programas estragados ao acaso, com enganos comuns ou qualquer troca, contra a última versão publicada: a resposta é a mesma, com o mesmo texto inteiro, e só difere o que `differences.ts` lista, com a parte da norma que manda mudar. A lista volta a zero quando a referência passa para a versão seguinte. Dois enganos em funções diferentes aparecem os dois. Cada correção, sozinha, elimina o seu erro, e `check --fix` deixa menos erros e nenhuma correção, ou não toca no arquivo. A saída conta cada diferença. Só no Linux |

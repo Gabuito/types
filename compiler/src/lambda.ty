@@ -1047,7 +1047,7 @@ export function joinedFunction(ref m: Compiler, f: Func): Func throws Limit {
 
 // Puts captured variables and boxes in place, and marks the uses of texts that grow, in every function that will have code.
 export function settleProgram(ref m: Compiler): void throws Limit {
-  for (let f: Func | null = m.functions; f !== null; f = f.next) {
+  for (let f: Func | null = m.changed ?? m.functions; f !== null; f = f.next) {
     if (
       !f.isRaw
       && !f.isAbstract

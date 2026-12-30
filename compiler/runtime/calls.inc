@@ -20,6 +20,10 @@
 
 %define FRAME_SIZE  24
 %define LINE_SIZE   16
+%define U_BEFORE    0                   ; of a unit: see live.inc
+%define U_START     4
+%define U_END       8
+%define U_FRAMES    12
 %define CALLS_FIRST 24                  ; with more than CALLS_MOST, only these,
 %define CALLS_LAST  7                   ; these and a line between them
 %define CALLS_MOST  (CALLS_FIRST + 1 + CALLS_LAST)
@@ -84,9 +88,9 @@ who_called:
         jmp     .next
 .part:  push    r15                     ; the lines from the number eax on
         xor     r15d, r15d
-.each:  lea     r12, [blob]
-        mov     ecx, [C(C_FRAMES)]
-        mov     ecx, [r12+rcx+4]
+.each:  mov     rcx, [D(D_FRAMES)]
+        mov     ecx, [rcx+4]
+        lea     r12, [blob]
         shl     eax, 4
         add     r12, rcx
         add     r12, rax
@@ -228,11 +232,30 @@ call_at:
         ret
 
 ; frame_of: rdi = the function of the program with the address rax, in the list of C_FRAMES, or
-; the zero flag set if there is none.
+; the zero flag set if there is none. With types run --watch, each unit has its own list.
 frame_of:
-        lea     rsi, [blob]
-        sub     rax, rsi
-        add     rsi, [C(C_FRAMES)]
+        lea     r8, [blob]
+        sub     rax, r8
+        mov     rsi, [C(C_FRAMES)]
+        mov     rdx, [D(D_UNIT)]
+        test    rdx, rdx
+        jz      .list
+.unit:  mov     ecx, [rdx+U_START]
+        cmp     rax, rcx
+        jb      .before
+        mov     ecx, [rdx+U_END]
+        cmp     rax, rcx
+        jb      .this
+.before:
+        mov     ecx, [rdx+U_BEFORE]
+        xor     edi, edi
+        test    ecx, ecx
+        jz      .end
+        lea     rdx, [r8+rcx]
+        jmp     .unit
+.this:  mov     esi, [rdx+U_FRAMES]
+.list:  add     rsi, r8
+        mov     [D(D_FRAMES)], rsi
         mov     ecx, [rsi]
         add     rsi, 8
         xor     edi, edi

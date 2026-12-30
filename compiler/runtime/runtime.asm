@@ -50,7 +50,7 @@ consts:
         dd      part_base - blob, part_memory - blob, part_input - blob, part_env - blob
         dd      part_managed - blob, part_copy - blob, part_hash - blob, part_system - blob
         dd      part_stop - blob, part_host - blob, part_args - blob, part_files - blob
-        dd      part_run - blob
+        dd      part_run - blob, part_live - blob
         SIZED   consts, PLAN_PARTS + PARTS*4
         times   C_FIXED-($-consts) db 0
 
@@ -579,6 +579,7 @@ u64_digits:
 %include "stop.inc"
         PART    host
 %include "host.inc"
+%include "live.inc"
 text_end:
 
         [section .sites]

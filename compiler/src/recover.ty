@@ -361,7 +361,7 @@ function startsAnother(m: Compiler, token: u64, depth: u64): boolean {
     || kind === KW_FUNCTION
     || kind === KW_CLASS
     || kind === KW_INTERFACE
-    || (kind === KW_RAW && m.tokens[token + 1].kind !== P_LBRACE)
+    || (kind === KW_RAW && (depth === 0 || m.tokens[token + 1].kind !== P_LBRACE))
     || kind === KW_CONST
     || isType
     || isModuleWord(m, token, W_IMPORT);

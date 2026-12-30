@@ -1,0 +1,547 @@
+import {
+  Running,
+  forget,
+  leave,
+  openWires,
+  pause,
+  readAnswer,
+  sendUnit,
+  startProgram,
+  steady,
+} from "./attach.ty";
+import { blankKnown, shapeOf } from "./digest.ty";
+import { generateProgram } from "./generate.ty";
+import { buildImage, imageSize } from "./image.ty";
+import {
+  Change,
+  Live,
+  blankLive,
+  compare,
+  keepUnit,
+  placeTable,
+  placeUnit,
+  saveLive,
+  startLive,
+  takeLent,
+  undoUnit,
+} from "./live.ty";
+import { Loaded, Loading, loadProgram, readProgram } from "./load.ty";
+import {
+  analyze,
+  fileError,
+  layText,
+  loadProject,
+  reportAll,
+  reportLimit,
+  roomFor,
+} from "./main.ty";
+import { LIMIT_PROGRAM, Limit, Rejected } from "./memory.ty";
+import { Link, NO_MODULE } from "./modules.ty";
+import { PROJECT_FILE } from "./project.ty";
+import { Source, quickFor, readChange } from "./quick.ty";
+import { keepRejection } from "./recover.ty";
+import { Compiler, blankCompiler } from "./shapes.ty";
+import { buildTables } from "./symbols.ty";
+import { MISSING, fileState, onWindows, realPath } from "./system.ty";
+
+// ================================================================ types run --watch
+// Runs the program, and each time that its files are saved compiles it again and gives it what changed.
+// See live.ty for the code, and attach.ty for what goes from this process to the program.
+
+export interface Watching {
+  readonly path: string; // of the main file, or of the project
+  readonly hasFile: boolean;
+  readonly debug: u64;
+  readonly isPlain: boolean;
+  readonly isSmall: boolean; // little room for new code and new functions
+}
+
+interface Watched {
+  readonly place: string;
+  state: string;
+  isChanged: boolean;
+}
+
+interface Session {
+  readonly watching: Watching;
+  readonly live: Live;
+  running: Running;
+  isStarted: boolean;
+  code: u64; // of the command, at the end
+  files: Watched[];
+  since: u64; // when the last change was seen
+}
+
+type Next = "wait" | "again" | "end"; // for the files to change, compile everything, or nothing else
+
+const QUIET: u64 = 20000000; // nanoseconds without a file being saved
+const STEP: u64 = 5; // milliseconds between looks
+const APART: u64 = 0x1000000; // how far the next try is if a place is taken
+const TRIES: u64 = 8;
+const SCRATCH: u64 = 0x400000; // for what the analysis assembles only to find its errors
+const NO_ROOM: string =
+  "types: nothing was replaced: the program has no room for the new code: start the program again\n";
+
+// Room for the code of all the units, of which only what is used takes memory.
+function roomOfUnits(isSmall: boolean): usize {
+  if (isSmall) {
+    return onWindows() ? 0x1200000 : 0x100000; // there, the first unit can go APART further
+  }
+  return onWindows() ? 0x20000000 : 0x40000000;
+}
+
+// Returns the code of the program, or that of what is wrong before it starts.
+export function watch(watching: Watching): u64 throws OutOfMemory uses io.out, io.err, fs.read {
+  const running = openWires();
+  if (running === null) {
+    fileError("run", watching.path);
+    return 2;
+  }
+  const session: Session = {
+    watching,
+    live: blankLive(),
+    running,
+    isStarted: false,
+    code: 0,
+    files: [],
+    since: 0,
+  };
+  const c: own u8[] = try alloc<u8>(roomOfUnits(watching.isSmall));
+  let next: Next = "wait";
+  while (next !== "end") {
+    next = try version(ref session, ref c);
+    if (next === "wait") {
+      next = waitForChange(ref session) ? "end" : "again";
+    }
+  }
+  return session.code;
+}
+
+// ---------------------------------------------------------------- files
+
+// False if everything is as it was.
+function look(ref session: Session): boolean {
+  let isChanged: boolean = false;
+  for (const file of session.files) {
+    const state = fileState(file.place);
+    if (state !== file.state) {
+      file.state = state;
+      file.isChanged = true;
+      isChanged = true;
+    }
+  }
+  return isChanged;
+}
+
+// Until the files change and are left alone. True if the program ended.
+function waitForChange(ref session: Session): boolean {
+  const running = session.running;
+  while (!look(ref session)) {
+    if (pause(ref running, STEP)) {
+      session.code = running.code ?? 0;
+      return true;
+    }
+  }
+  session.since = steady();
+  let last: u64 = session.since;
+  while (true) {
+    const quiet: u64 = steady() - last;
+    if (quiet >= QUIET) {
+      return false;
+    }
+    const left: u64 = (QUIET - quiet) / 1000000 + 1;
+    if (pause(ref running, left < STEP ? left : STEP)) {
+      session.code = running.code ?? 0;
+      return true;
+    }
+    if (look(ref session)) {
+      last = steady();
+    }
+  }
+}
+
+// The name that a file has here, always the same one.
+function placeOf(file: Loaded): string {
+  if (file.place !== MISSING) {
+    return file.place;
+  }
+  const place = realPath(file.path);
+  return place === MISSING ? file.path : place;
+}
+
+// True if the file still has what was read.
+function isAsRead(place: string, source: string): boolean uses fs.read {
+  try {
+    return try readProgram(place) === source;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+      case "Limit":
+        return false;
+    }
+  }
+}
+
+// From now on, looks at these files too. One that was there has the state from before it was read. If a
+// new one was saved between that and now, it has no state, and the next look finds it changed.
+function lookAt(ref session: Session, files: Loaded[]): void uses fs.read {
+  const known = new Set<string>();
+  for (const file of session.files) {
+    known.add(file.place);
+  }
+  for (const file of files) {
+    if (file.isStandard) {
+      continue;
+    }
+    const place = placeOf(file);
+    if (!known.has(place)) {
+      const state = fileState(place);
+      const isSame: boolean = isAsRead(place, file.source);
+      session.files.push({ place, state: isSame ? state : "?", isChanged: false });
+    }
+  }
+}
+
+// The files in the order of the program that is running, because its code has their numbers, and then
+// the new ones.
+function inOrder(files: Loaded[], count: usize, before: string[]): Loaded[] {
+  const places = new Map<string, usize>();
+  for (let i: usize = 0; i < count; i++) {
+    places.set(files[i].path, i);
+  }
+  const order: usize[] = [];
+  const isPlaced: boolean[] = files.map((file) => false);
+  for (const path of before) {
+    const place = places.get(path);
+    if (place !== null) {
+      order.push(place);
+      isPlaced[place] = true;
+    }
+  }
+  for (let i: usize = 0; i < files.length; i++) {
+    if (!isPlaced[i]) {
+      order.push(i);
+    }
+  }
+  const numbers: u64[] = files.map((file) => u64(0));
+  for (let i: usize = 0; i < order.length; i++) {
+    numbers[order[i]] = u64(i);
+  }
+  return order.map((i) => {
+    const file = files[i];
+    const links: Link[] = file.links.map((link) => {
+      return link.module === NO_MODULE ? link : { ...link, module: numbers[usize(link.module)] };
+    });
+    return { ...file, links };
+  });
+}
+
+// ---------------------------------------------------------------- versions
+
+// Something is wrong, before the program starts or only with this change.
+function refuse(ref session: Session, code: u64): Next {
+  session.code = code;
+  return session.isStarted ? "wait" : "end";
+}
+
+function read(
+  ref session: Session,
+  ref m: Compiler,
+): Loading | null throws OutOfMemory uses io.out, io.err, fs.read {
+  const watching = session.watching;
+  const edited = new Map<string, string>();
+  try {
+    if (watching.hasFile) {
+      const loading = try loadProgram(watching.path, edited, onWindows());
+      m.files = u64(loading.files.length);
+      return loading;
+    }
+    if (session.files.length === 0) {
+      session.files.push({ place: PROJECT_FILE, state: fileState(PROJECT_FILE), isChanged: false });
+    }
+    return try loadProject(ref m, false, false, edited, onWindows(), "");
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+        fileError("read", watching.path);
+        session.code = 2;
+        break;
+      case "Limit":
+        reportLimit(0);
+        session.code = 104;
+        break;
+      case "OutOfMemory":
+        throw new OutOfMemory();
+    }
+  }
+  return null;
+}
+
+// Compiles the program as it is now, and starts it or gives it what changed. Then goes
+// on with what the compiler knows of it, for as long as only the bodies of functions change.
+function version(
+  ref session: Session,
+  c: ref u8[],
+): Next throws OutOfMemory uses io.out, io.err, fs.read {
+  const live = session.live;
+  let tries: u64 = 0;
+  while (true) {
+    const m = blankCompiler();
+    session.code = 103;
+    for (const file of session.files) {
+      file.isChanged = false;
+    }
+    const loading = try read(ref session, ref m);
+    if (loading === null) {
+      return session.isStarted ? "wait" : "end";
+    }
+    lookAt(ref session, loading.files);
+    const unread = loading.unread;
+    if (unread !== null) {
+      fileError("read", unread);
+      return refuse(ref session, 2);
+    }
+    const count: usize = usize(m.files);
+    const files = inOrder(loading.files, count, live.files);
+    const paths: string[] = files.slice(0, count).map((file) => file.path);
+    m.live = live;
+    const s: own u8[] = try layText(ref m, files);
+    roomFor(ref m, s);
+    m.debug = session.watching.debug;
+    m.isPlain = session.watching.isPlain;
+    m.windows = onWindows() ? 1 : 0;
+    m.unitAt = live.place;
+    m.pos = live.place;
+    const saved = saveLive(live);
+    try {
+      if (live.place + SCRATCH > u64(c.length)) { // an error is shown even with no room for the code
+        const scratch: own u8[] = try alloc<u8>(usize(SCRATCH));
+        m.pos = 0;
+        try analyze(ref m, ref s, ref scratch);
+        m.pos = live.place;
+      } else {
+        try analyze(ref m, ref s, ref c);
+      }
+      const shape = shapeOf(m, s);
+      if (!session.isStarted) {
+        live.wire = session.running.theirWire;
+        live.answer = session.running.theirAnswer;
+        startLive(ref m, s, ref shape, paths, session.watching.isSmall ? 8 : 0x10000);
+        try generateProgram(ref m, ref c, s);
+        try placeTable(ref m, ref c, 0, m.codeEnd);
+        takeLent(ref m);
+        if (!(try start(ref session, ref m, c, s))) {
+          return "end";
+        }
+        return goOn(ref session, ref m, ref s, ref c, files.slice(0, count));
+      }
+      const change = compare(live, shape, paths);
+      if (change.reasons.length > 0) {
+        writeError(
+          `types: nothing was replaced: ${change.reasons.join(", ")}: start the program again\n`,
+        );
+        return "wait";
+      }
+      if (change.changed.length === 0 && change.added.length === 0) {
+        writeError("no function changed\n");
+        return "wait";
+      }
+      try placeUnit(ref m, ref c, s, ref change, true);
+      const outcome = give(ref session, ref m, c);
+      if (outcome === null) {
+        return "wait"; // the program ended, and the next look will find it
+      }
+      if (outcome.isPlaced) {
+        keepUnit(ref m, s, shape, change);
+        tell(session, change, outcome.running);
+        return goOn(ref session, ref m, ref s, ref c, files.slice(0, count));
+      }
+    } catch (e) {
+      switch (e.kind) {
+        case "Rejected":
+          undoUnit(ref live, saved);
+          keepRejection(ref m);
+          try reportAll(ref m, s, false);
+          return refuse(ref session, 103);
+        case "Limit":
+          undoUnit(ref live, saved);
+          if (m.failed) {
+            try reportAll(ref m, s, false);
+            return refuse(ref session, 103);
+          }
+          if (session.isStarted && m.limit === LIMIT_PROGRAM) {
+            writeError(NO_ROOM);
+            return "wait";
+          }
+          reportLimit(m.limit);
+          return refuse(ref session, 104);
+        case "OutOfMemory":
+          throw new OutOfMemory();
+      }
+    }
+    undoUnit(ref live, saved); // something else is there
+    tries++;
+    if (tries === TRIES) {
+      writeError(NO_ROOM);
+      return "wait";
+    }
+    live.place = saved.place + APART;
+  }
+}
+
+// False if it did not start.
+function start(
+  ref session: Session,
+  ref m: Compiler,
+  c: ref readonly u8[],
+  s: ref readonly u8[],
+): boolean throws OutOfMemory uses io.err {
+  const tables = buildTables(m, s);
+  const image: own u8[] = try alloc<u8>(imageSize(m, tables));
+  buildImage(m, c, tables, ref image);
+  const running = session.running;
+  if (!startProgram(ref running, image)) {
+    fileError("run", session.watching.path);
+    session.code = 2;
+    return false;
+  }
+  session.isStarted = true;
+  session.live.text = readAnswer(running) ?? 0; // if there is none, it ended
+  return true;
+}
+
+// Gives the program each change for which m, that compiled it, is enough.
+function goOn(
+  ref session: Session,
+  ref m: Compiler,
+  s: ref u8[],
+  c: ref u8[],
+  files: Loaded[],
+): Next uses io.err, fs.read {
+  const live = session.live;
+  const quick = quickFor(m);
+  const modules = new Map<string, u64>();
+  for (let i: usize = 0; i < files.length; i++) {
+    if (!files[i].isStandard) {
+      modules.set(placeOf(files[i]), u64(i));
+    }
+  }
+  while (!waitForChange(ref session)) {
+    const saved = saveLive(live);
+    try {
+      const sources: Source[] = [];
+      for (const file of session.files) {
+        if (file.isChanged) {
+          const module = modules.get(file.place);
+          if (module === null) {
+            return "again";
+          }
+          sources.push({ module, text: try readProgram(file.place) });
+        }
+      }
+      const change = try readChange(ref m, ref s, ref quick, sources);
+      if (change === null) {
+        return "again";
+      }
+      for (const file of session.files) {
+        file.isChanged = false;
+      }
+      if (change.changed.length === 0 && change.added.length === 0) {
+        writeError("no function changed\n");
+        continue;
+      }
+      try placeUnit(ref m, ref c, s, ref change, false);
+      const outcome = give(ref session, ref m, c);
+      if (outcome === null) {
+        return "wait";
+      }
+      if (!outcome.isPlaced) {
+        undoUnit(ref live, saved);
+        live.place += APART;
+        return "again";
+      }
+      keepUnit(ref m, s, null, change);
+      tell(session, change, outcome.running);
+    } catch (e) {
+      switch (e.kind) {
+        case "Rejected":
+        case "Limit":
+        case "ReadFailed": // the whole compiler says what is wrong
+          undoUnit(ref live, saved);
+          return "again";
+      }
+    }
+  }
+  return "end";
+}
+
+interface Outcome {
+  readonly isPlaced: boolean;
+  readonly running: string[]; // the functions that changed and had calls that did not return
+}
+
+// Null if the program ended.
+function give(ref session: Session, ref m: Compiler, c: ref readonly u8[]): Outcome | null {
+  const outcome = answerTo(ref session, m, c);
+  const running = session.running;
+  forget(ref running);
+  return outcome;
+}
+
+function answerTo(ref session: Session, m: Compiler, c: ref readonly u8[]): Outcome | null {
+  const live = session.live;
+  const start: u64 = m.unitAt;
+  const running = session.running;
+  if (!sendUnit(ref running, c, start, m.readOnlyAt - start, m.pos - start, live.table)) {
+    return { isPlaced: false, running: [] };
+  }
+  const names: string[] = [];
+  for (const slot of live.asked) {
+    const count = readAnswer(running);
+    if (count === null) {
+      return null;
+    }
+    if (count >> 63 !== 0) {
+      return { isPlaced: false, running: [] };
+    }
+    if (count !== 0) {
+      names.push(live.slots[usize(slot)].name);
+    }
+  }
+  const last = readAnswer(running);
+  return last === null ? null : { isPlaced: last === 0, running: names };
+}
+
+// One line for each change, and one for each function that goes on with the old code.
+function tell(session: Session, change: Change, running: string[]): void uses io.err {
+  const replaced = namesOf(change.changed.map((piece) => piece.key));
+  const added = namesOf(change.added.map((piece) => piece.key));
+  const time: u64 = (steady() - session.since + 500000) / 1000000;
+  const count: usize = replaced.length;
+  let line: string = `replaced ${count} function${count === 1 ? "" : "s"} in ${time} ms`;
+  if (count > 0) {
+    line = `${line}: ${replaced.join(", ")}`;
+  }
+  if (added.length > 0) {
+    line = `${line}; added: ${added.join(", ")}`;
+  }
+  writeError(`${line}\n`);
+  for (const name of namesOf(running)) {
+    writeError(`${name} is running: its new code is only used in the next call\n`);
+  }
+}
+
+// Without what tells functions with the same name apart, each one once.
+function namesOf(keys: string[]): string[] {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const key of keys) {
+    const one = key.split("<")[0];
+    if (!seen.has(one)) {
+      seen.add(one);
+      const parts = one.split("/");
+      names.push(parts[parts.length - 1]);
+    }
+  }
+  return names;
+}

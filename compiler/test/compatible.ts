@@ -63,24 +63,29 @@ let state = seed;
 const below = (n: number) => ((state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff) >> 8) % n;
 
 // O sorteio de uma versão antiga ainda escreve, raras vezes, uma comparação que ela mesma lê como uma chamada genérica e
-// recusa (docs/types-2.md). O resto do que ele sorteou serve; qualquer outra falha dele reprova.
-function isOnlyComparison(stdout: string, stderr: string): boolean {
+// recusa (docs/types-2.md). O resto do que ele sorteou serve; qualquer outra falha dele reprova. Diz quantas são, ou null.
+function onlyComparisons(stdout: string, stderr: string): number | null {
   const known = stdout.match(/^FALHOU semente \d+ \(build\): .*\n  esperado: .*\n  obtido:   código 1, \S+ T0302 type_mismatch: `[^`\n]+` is not a generic function, so it takes no types: /gm) ?? [];
   const failures = / programas a partir da semente \d+: (\d+) falhas; /.exec(stdout);
-  return stderr === "" && failures !== null && known.length > 0 && known.length === Number(failures[1]) && known.length === stdout.match(/^FALHOU /gm)!.length;
+  const isAll = stderr === "" && failures !== null && known.length > 0 && known.length === Number(failures[1]) && known.length === stdout.match(/^FALHOU /gm)!.length;
+  return isAll ? known.length : null;
 }
 
 const folder = workFolder("compatible");
 const old = join(folder, options.old);
 mkdirSync(old);
 const { before } = rebuild(options.old, old);
+let refused = 0; // sorteados que a própria versão antiga recusa
 for (const [test, count] of [["fuzz", 300], ["fuzz-managed", 700]] as const) {
   const args = [`compiler/test/${test}.ts`, "--seed", `${seed}`, "--count", `${count}`, "--keep", join(folder, test)];
   const { status, stdout, stderr } = spawnSync("node", args, { cwd: old, encoding: "utf8", maxBuffer: 1 << 28 });
-  if (status !== 0 && !isOnlyComparison(stdout, stderr)) {
-    console.error(`${args.join(" ")}\n${stdout}${stderr}`);
+  const known = status === 0 ? 0 : onlyComparisons(stdout, stderr);
+  const kept = existsSync(join(folder, test)) ? readdirSync(join(folder, test)).filter((name) => name.endsWith(".ty")).length : 0;
+  if (known === null || kept !== count) {
+    console.error(`${args.join(" ")}: ${kept} de ${count} programas\n${stdout}${stderr}`);
     process.exit(1);
   }
+  refused += known;
 }
 
 // ------------------------------------------------------------------ os programas
@@ -268,6 +273,6 @@ if (!isExact) {
 if (accepted < tried / 3) fail("total", `só ${accepted} programas aceitos por ela`);
 // Só as que o compilador não sabe trocar: um for com a variável dentro de uma função, ou um forEach em uma expressão.
 if ((excused.get("sem correção") ?? 0) > accepted / 50) fail("total", "programas demais sem correção para uma forma que saiu");
-console.log(`${tried} programas, ${accepted} aceitos pela ${options.old}, ${conversions} passados às formas novas, ${failures} falhas; exceções: ${JSON.stringify(Object.fromEntries(excused))}`);
+console.log(`${tried} programas, ${accepted} aceitos pela ${options.old}, ${conversions} passados às formas novas, ${failures} falhas; ${refused} sorteados de fora, porque a própria ${options.old} os recusa; exceções: ${JSON.stringify(Object.fromEntries(excused))}`);
 rmSync(folder, { recursive: true, force: true });
 process.exit(failures ? 1 : 0);

@@ -1,0 +1,70 @@
+interface T0 { f2: usize; }
+function newT0(x: T0): T0 { return x; }
+interface T1 { readonly f3: T1 | null; f4: boolean[]; }
+function newT1(x: T1): T1 { return x; }
+function go8(p5: usize | null, p6: f64, p7: f64[]): f64 {
+  let v9: boolean = (p7 === p7) && ((!(false)) ? (u32(8) !== u32(2)) : (false || false));
+  if (false) { return f64((i64(2) + i64(9223372036854775807))); }
+  for (const e10 of p7) {
+    for (const e11 of p7) {
+      const v12: string = (((("bé€,")).includes(("é,"))) ? (v9 ? ("") : ("\\-\t7")) : (false ? ("\t\n\\\"Z") : ("\\"))) + (((`${("\"\n")}`)).padStart(10, ""));
+    }
+    print(show0(p6, 4));
+    if (!((p5 !== p5))) { return Math.floor((f64(u64(1)))); }
+  }
+  const v13: i64[] = new Array<i64>(3).fill((Math.max(i64(9223372036854775807), i64(-9223372036854775808))) | (i64(-4) ^ i64(0)));
+  const v14: u64 = ((v9 ? v9 : v9) ? (u64(0) | u64(8)) : (u64(24) / 7)) >> 6;
+  return f64((wrap<i16>((u16(65535) * u16(65535)))));
+}
+function go15(): string {
+  go8(7, go8(null, 3.0, []), [3.0, 0.1, 5e-324]);
+  switch ((usize(0) >> 2)) {
+  case 7: {
+    for (let n16: usize = 0; n16 < 1; n16++) {
+      if (i8(127) >= i8(9)) { break; }
+    }
+  break; }
+  case 3: {
+    let v17: i64 | null = (f64(0.1) >= f64(-1.0)) ? (i64(u32(8))) % 6 : null;
+  break; }
+  default: {
+  break; }
+  }
+  for (let n18: usize = 0; n18 < 5; n18++) {
+  }
+  print(((((((("éZa")).replaceAll("b0\n€-é\né\n,7.ab-a", "a-"))).slice(2))).replaceAll("é\\\t7.", ((false ? ("") : ("\tZ"))).replaceAll(" Z0bb", ((new Array<string>(1).fill(" \t-."))).join(("\"é-"))))));
+  return `x: ${((u8(6) & u8(9)) !== (parse<u8>("\n0-b\"") ?? (9)))}`;
+}
+export function main(): void uses io.out {
+  if (go15() <= ((f64(1.0)).toFixed(2))) {
+  } else {
+  }
+  const v19: string = go15();
+  const v20: T1[] = new Array<T1>(4).fill((false ? true : false) ? { f4: [], f3: null } : { f3: null, f4: [] });
+  print(show1(v19, 4));
+  for (const e21 of v20) {
+    v20.push({ f4: new Array<boolean>(0).fill(false), f3: e21.f3 });
+  }
+  if (((false ? v19 : ("€\nb"))).startsWith((v19.slice(0, 1)))) { return ; }
+  v20.push({ f4: new Array<boolean>(1).fill(true), f3: { f4: [], f3: null } });
+  v20.push(v20[(Math.abs(usize(9))) % v20.length]);
+  if (v19.includes(("-\t\"\\"))) {
+    let v22: string[] | null = (v19.endsWith(v19)) ? (v20 === v20) ? [v19] : new Array<string>(4).fill(v19) : null;
+    go8(parse<usize>(v19), Math.max(f64(0.5), f64(3.0)), [-1.0, 1.0, 10.71875, 841.0]);
+    if (v22 === v22) { return ; }
+  }
+  print(go15());
+  let v23: string = v19;
+  let v24: string = go15();
+  let v25: string | null = (u8(7) <= u8(41)) ? "\t" : null;
+  print(show1(v19, 4));
+  print(show2(v20, 4));
+  print(show1(v23, 4));
+}
+function show0(x: f64, d: u32): string { return `${x}`; }
+function show1(x: string, d: u32): string { return `'${x}'`; }
+function show4(x: T1 | null, d: u32): string { return x === null ? "null" : show3(x, d); }
+function show6(x: boolean, d: u32): string { return `${x}`; }
+function show5(x: boolean[], d: u32): string { if (d === 0) { return "~"; } const parts: string[] = []; for (const e of x) { parts.push(show6(e, d - 1)); if (parts.length === 6) { break; } } return `${x.length}[${parts.join(",")}]`; }
+function show3(x: T1, d: u32): string { if (d === 0) { return "~"; } return `{f3=${show4(x.f3, d - 1)} f4=${show5(x.f4, d - 1)}}`; }
+function show2(x: T1[], d: u32): string { if (d === 0) { return "~"; } const parts: string[] = []; for (const e of x) { parts.push(show3(e, d - 1)); if (parts.length === 6) { break; } } return `${x.length}[${parts.join(",")}]`; }

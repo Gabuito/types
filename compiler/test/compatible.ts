@@ -62,12 +62,25 @@ const compiler = resolve(options.compiler);
 let state = seed;
 const below = (n: number) => ((state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff) >> 8) % n;
 
+// O sorteio de uma versão antiga ainda escreve, raras vezes, uma comparação que ela mesma lê como uma chamada genérica e
+// recusa (docs/types-2.md). O resto do que ele sorteou serve; qualquer outra falha dele reprova.
+function isOnlyComparison(stdout: string, stderr: string): boolean {
+  const known = stdout.match(/^FALHOU semente \d+ \(build\): .*\n  esperado: .*\n  obtido:   código 1, \S+ T0302 type_mismatch: `[^`\n]+` is not a generic function, so it takes no types: /gm) ?? [];
+  const failures = / programas a partir da semente \d+: (\d+) falhas; /.exec(stdout);
+  return stderr === "" && failures !== null && known.length > 0 && known.length === Number(failures[1]) && known.length === stdout.match(/^FALHOU /gm)!.length;
+}
+
 const folder = workFolder("compatible");
 const old = join(folder, options.old);
 mkdirSync(old);
-const { before, sh } = rebuild(options.old, old);
+const { before } = rebuild(options.old, old);
 for (const [test, count] of [["fuzz", 300], ["fuzz-managed", 700]] as const) {
-  sh(`node compiler/test/${test}.ts --seed ${seed} --count ${count} --keep '${join(folder, test)}'`);
+  const args = [`compiler/test/${test}.ts`, "--seed", `${seed}`, "--count", `${count}`, "--keep", join(folder, test)];
+  const { status, stdout, stderr } = spawnSync("node", args, { cwd: old, encoding: "utf8", maxBuffer: 1 << 28 });
+  if (status !== 0 && !isOnlyComparison(stdout, stderr)) {
+    console.error(`${args.join(" ")}\n${stdout}${stderr}`);
+    process.exit(1);
+  }
 }
 
 // ------------------------------------------------------------------ os programas
@@ -120,7 +133,9 @@ const words = (
 ).split(" ");
 
 const file = join(folder, "program.ty");
-const call = (path: string, command: string) => spawnSync(path, [command, file], { cwd: folder, encoding: "latin1", timeout: 60_000, input: "", maxBuffer: 1 << 28 });
+// Um programa que cresce sem fim termina com 105 em vez de levar a máquina: vale para as duas versões.
+const MOST_KB = 2_097_152;
+const call = (path: string, command: string) => spawnSync("/bin/sh", ["-c", `ulimit -v ${MOST_KB}; exec "$0" "$@"`, path, command, file], { cwd: folder, encoding: "latin1", timeout: 60_000, input: "", maxBuffer: 1 << 28 });
 let tried = 0;
 let accepted = 0;
 let failures = 0;
@@ -216,6 +231,10 @@ if (!isExact) {
   const text = readFileSync(join(import.meta.dirname, "past-wrap.txt"), "utf8");
   compare("past-wrap.txt", text, true);
   if (failures !== before[0] || excused.get(known) !== before[1]! + 1) fail("past-wrap.txt", "não passou pela exceção");
+  // O mesmo, com um programa que cresce sem escrever: termina no limite de memória.
+  const others = [failures, excused.get("conta em wrap") ?? 0];
+  compare("past-wrap-memory.txt", readFileSync(join(import.meta.dirname, "past-wrap-memory.txt"), "utf8"), true);
+  if (failures !== others[0] || excused.get("conta em wrap") !== others[1]! + 1) fail("past-wrap-memory.txt", "não passou pela exceção");
   const seen = failures;
   isExpected = true;
   compare("sem fim e sem wrap, que tem de reprovar", `export function main(): void uses io.out { while (true) { print("${"x".repeat(1000)}"); } }`, true);

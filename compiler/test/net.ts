@@ -308,7 +308,7 @@ if (!windows) {
     const reasons: [string, string, string, number][] = [
       ["socket", "EMFILE", "other", 24], ["connect", "EACCES", "denied", 13], ["connect", "ENETUNREACH", "unreachable", 101], ["connect", "ETIMEDOUT", "timedOut", 110],
       ["sendto", "EPIPE", "closed", 32], ["sendto", "ENOBUFS", "other", 105], ["recvfrom", "ECONNRESET", "closed", 104], ["recvfrom", "EIO", "other", 5],
-      ["shutdown", "ENOTCONN", "closed", 107], ["getsockopt", "EIO", "other", 5],
+      ["shutdown", "ENOTCONN", "closed", 107], ["getsockopt", "EIO", "other", 5], ["poll", "ENOMEM", "other", 12],
     ];
     for (const [call, error, reason, code] of reasons) {
       await serving("127.0.0.1", upper, async (port) => {
@@ -326,6 +326,10 @@ if (!windows) {
     }
     for (const [call, error, reason, code] of [["bind", "EACCES", "denied", 13], ["listen", "EADDRINUSE", "addressInUse", 98], ["socket", "EMFILE", "other", 24]] as const) {
       expect(`${call} com ${error}`, await said(["take", "127.0.0.1", "0"], ["strace", "-o", log, "-e", `inject=${call}:error=${error}:when=1`]), failed(reason, "127.0.0.1:0", code));
+    }
+    { // o sistema que recusa a espera, sempre: quem espera sem prazo termina com a falha, em vez de pedir sem parar
+      const { exit, stdout } = await start(["echo", "127.0.0.1", "1", "3000"], ["strace", "-o", log, "-e", "inject=poll:error=ENOMEM"]).ended;
+      expect("accept com poll que falha", [exit, stdout.startsWith("falhou: other/12 em 127.0.0.1:"), readFileSync(log, "utf8").split("\n").filter((line) => line.startsWith("poll(")).length], [0, true, 1]);
     }
   }
 }

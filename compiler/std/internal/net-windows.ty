@@ -107,8 +107,8 @@ function setOption(socket: u64, level: u64, option: u64): u64 {
   return answerOf(#call(#imported(SET_OPTION), socket, level, option, addressOf(on), 4, 0));
 }
 
-// Waits until this can be read or written, or until a moment. False if the moment came.
-export function waitFor(socket: u64, what: u64, deadline: u64): boolean {
+// Waits until this can be read or written, or until a moment. The answers are those of net-linux.ty.
+export function waitFor(socket: u64, what: u64, deadline: u64): u64 {
   while (true) {
     const entry = zeros(16);
     put64(ref entry, 0, socket);
@@ -117,12 +117,13 @@ export function waitFor(socket: u64, what: u64, deadline: u64): boolean {
     if (deadline !== NOTHING) {
       const now = steady();
       if (now >= deadline) {
-        return false;
+        return TIMED_OUT;
       }
       ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
     }
-    if ((#call(#imported(POLL), addressOf(entry), 1, ms, 0, 0, 0) & 0xffffffff) !== 0) {
-      return true; // if it failed, so will what comes next
+    const count = answerOf(#call(#imported(POLL), addressOf(entry), 1, ms, 0, 0, 0));
+    if (count !== 0) {
+      return failed(count) ? count : 0;
     }
   }
 }

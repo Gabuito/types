@@ -7,7 +7,7 @@ import { spawnSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { compiler as built, countDid, isEnding, workFolder } from "./system.ts";
+import { compiler as built, countDid, exe, isEnding, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
@@ -445,7 +445,7 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++) {
   isShort = chance(30);
   const text = isShort ? short() : program();
   writeFileSync(source, text);
-  const outputs = [join(folder, "plain"), join(folder, "optimized")];
+  const outputs = [join(folder, `plain${exe}`), join(folder, `optimized${exe}`)];
   const builds = outputs.map((output, at) => spawnSync(compiler, ["build", at === 0 ? "--internal-plain" : "--internal-did", source, "-o", output], { encoding: "utf8" }));
   if (builds[0]!.status !== 0 && builds[0]!.stderr === builds[1]!.stderr) {
     refused++;

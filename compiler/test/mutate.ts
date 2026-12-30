@@ -158,23 +158,23 @@ for (let i = 0; i < Number(options.count) && failures < 5; i++, tried++) {
     writeFileSync(file, text, "latin1");
     compared++;
   }
-  // `print` recebe f64 desde Types-1, e a semente o recusa no começo do argumento. Só essa chamada passa a
-  // ser de um nome que nenhum dos dois conhece, e a resposta continua tendo de ser a mesma.
-  // rejected-1.txt confere o uso errado de um `print` de f64.
-  while (isOld) {
-    const found = /:(\d+):(\d+): T0302 type_mismatch: found f64\n/.exec(spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 }).stderr);
-    const at = found ? placeOf(text, found) : 0;
-    const call = /(?<![\w.])print\s*\(\s*$/.exec(text.slice(0, at));
-    if (!found || !call) break;
-    text = `${text.slice(0, call.index)}unknown${text.slice(call.index)}`;
-    writeFileSync(file, text, "latin1");
-    printed++;
-  }
   // Desde a 0.3.1, o nome de uma função predefinida pode ser do programa. Onde é, um nome comum toma o lugar
   // dele, e a resposta continua tendo de ser a mesma. Sem a troca, o programa só pode ser aceito se também é com ela.
   // Volta a cada correção aplicada: o erro que ela tira podia esconder da semente a declaração.
   let covered = ""; // o que foi aceito só antes da troca
   const uncover = () => {
+    // `print` recebe f64 desde Types-1, e a semente o recusa no começo do argumento. Só essa chamada passa a
+    // ser de um nome que nenhum dos dois conhece, e a resposta continua tendo de ser a mesma.
+    // rejected-1.txt confere o uso errado de um `print` de f64.
+    while (isOld) {
+      const found = /:(\d+):(\d+): T0302 type_mismatch: found f64\n/.exec(spawnSync(seedCompiler, ["check", file], { encoding: "utf8", timeout: 5000 }).stderr);
+      const at = found ? placeOf(text, found) : 0;
+      const call = /(?<![\w.])print\s*\(\s*$/.exec(text.slice(0, at));
+      if (!found || !call) break;
+      text = `${text.slice(0, call.index)}unknown${text.slice(call.index)}`;
+      writeFileSync(file, text, "latin1");
+      printed++;
+    }
     // Desde Types-3 o `for` pede a mudança, e a semente aceita sem ela: ele ganha uma chamada que nenhum dos dois
     // conhece, e a resposta continua tendo de ser a mesma. rejected-3.txt confere essa recusa.
     while (isOld) {

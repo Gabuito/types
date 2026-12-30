@@ -305,7 +305,7 @@ for (let at = 0; at < count && failures.length < 5; at++) {
   writeFileSync(join(folder, other), otherSource);
   if (options.save) continue;
   const made = launch([compiler, "run", join(folder, file)]);
-  const found = made.stderr.replaceAll("\r\n", "\n").replaceAll(`${folder}/`, "");
+  const found = made.stderr.replaceAll("\r\n", "\n").replaceAll(join(folder, "/"), "");
   let calls = stack.map((one) => `  called by ${one.shown} at ${text(one.at)}`).reverse();
   let line = `defect ${first} at ${text(place!)}${first.startsWith("D0009") ? ": no" : ""}`;
   if (endless) { // até onde a pilha vai, quem diz é o programa: a conta tem que levar à função da primeira linha

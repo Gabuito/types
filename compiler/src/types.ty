@@ -1112,7 +1112,7 @@ export function describeUnknown(ref m: Compiler, token: u64, file: u64): void {
     m.tokens[token].at,
     isAbsence
       ? "%1k does not exist in Types: write `T | null` for a value that can be missing, or `void` for a function without a result"
-      : "%1k is not declared%1x",
+      : "%1k is not declared%1q",
     token,
     0,
     0,

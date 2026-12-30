@@ -1,3 +1,4 @@
+import { writeAudit } from "./audit.ty";
 import {
   checkProgram,
   errorNumber,
@@ -210,13 +211,13 @@ import { replaceText, writeFile, writeText } from "std/fs";
 // ================================================================ messages
 
 // Text is gathered in r, and m.pos counts it. In JSON, special characters are escaped.
-function say(ref m: Compiler, r: ref u8[], text: string): void {
+export function say(ref m: Compiler, r: ref u8[], text: string): void {
   const pos: u64 = m.pos;
   putText(ref r, pos, text);
   m.pos = pos + u64(text.length);
 }
 
-function sayByte(ref m: Compiler, r: ref u8[], c: u8, json: boolean): void {
+export function sayByte(ref m: Compiler, r: ref u8[], c: u8, json: boolean): void {
   if (c < 32) { // also in text, where a message is one line and what it cites cannot command the terminal
     say(ref m, ref r, "\\u00");
     emit1(ref m, ref r, 48 + c / 16);
@@ -242,7 +243,7 @@ function sayText(
   }
 }
 
-function sayNumber(ref m: Compiler, r: ref u8[], value: u64): void {
+export function sayNumber(ref m: Compiler, r: ref u8[], value: u64): void {
   if (value >= 10) {
     sayNumber(ref m, ref r, value / 10);
   }
@@ -1175,7 +1176,7 @@ function sayPath(
 }
 
 // A position: path:line:column.
-function sayPlace(
+export function sayPlace(
   ref m: Compiler,
   r: ref u8[],
   s: ref readonly u8[],
@@ -1239,7 +1240,7 @@ function dividesAfter(s: ref readonly u8[], from: u64): boolean {
 
 // How many bytes there are from the first comment right above this token, which starts a line, up to
 // it, or 0. A blank line separates the comments of something else.
-function commentsAbove(m: Compiler, s: ref readonly u8[], token: u64): u64 {
+export function commentsAbove(m: Compiler, s: ref readonly u8[], token: u64): u64 {
   const until: u64 = m.tokens[token].pos;
   const module = m.modules[fileOf(m.tokens[token].at)];
   const isFirst: boolean = token === module.first;
@@ -2015,6 +2016,7 @@ const COMMAND_CHECK: u64 = 0;
 const COMMAND_BUILD: u64 = 1;
 const COMMAND_RUN: u64 = 2;
 const COMMAND_SIGNATURES: u64 = 3;
+const COMMAND_AUDIT: u64 = 4;
 
 // What the command line asks for: words of one array.
 const A_COMMAND: u64 = 0;
@@ -2065,6 +2067,8 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
     o[A_COMMAND] = COMMAND_RUN;
   } else if (argumentIs(a, 0, "signatures")) {
     o[A_COMMAND] = COMMAND_SIGNATURES;
+  } else if (argumentIs(a, 0, "audit")) {
+    o[A_COMMAND] = COMMAND_AUDIT;
   } else {
     return false;
   }
@@ -2145,7 +2149,7 @@ function existsProject(): boolean {
 
 export function usage(): void uses io.err {
   writeError(
-    "types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes guide [section | std/module | words]\nWithout a file, they use the project of the current folder, which has a types.json.\n",
+    "types check [file.ty] [--fix] [--json]\ntypes build [file.ty] -o output [--target linux-x64 | windows-x64] [--debug-alloc] [--json]\ntypes run   [file.ty] [--debug-alloc]\ntypes signatures [file.ty] [--json]\ntypes audit [file.ty] [--json]\ntypes test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]\ntypes format [file.ty ...] [--check]\ntypes pack  file.ty\ntypes guide [section | std/module | words]\nWithout a file, they use the project of the current folder, which has a types.json.\n",
   );
   writeError(`${sectionsLine()}\n`);
 }
@@ -3055,6 +3059,10 @@ function execute(
     }
     if (command === COMMAND_SIGNATURES) {
       try writeSignatures(ref m, s, json);
+      return 0;
+    }
+    if (command === COMMAND_AUDIT) {
+      try writeAudit(ref m, s, json);
       return 0;
     }
     if (command === COMMAND_CHECK) {

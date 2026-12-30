@@ -1,0 +1,81 @@
+// types audit: where the program and the modules of std that it uses go without checks, and why.
+import { KW_EXPORT, KW_FUNCTION, KW_RAW, P_LBRACE } from "./defs.ty";
+import { RUNTIME_LINES } from "./made.ty";
+import { commentsAbove, say, sayByte, sayNumber, sayPlace } from "./main.ty";
+import { Compiler } from "./shapes.ty";
+import { pieceOf } from "./system.ty";
+
+// The text of comments, in one line and without what marks them.
+export function reasonIn(comments: string): string {
+  const words: string[] = [];
+  for (const line of comments.split("\n")) {
+    for (const word of line.split(" ")) {
+      if (word !== "" && word !== "//" && word !== "/*" && word !== "*/" && word !== "*") {
+        const start: usize = word.startsWith("//") || word.startsWith("/*") ? 2 : 0;
+        const end: usize = word.length - (word.length > start + 2 && word.endsWith("*/") ? 2 : 0);
+        words.push(word.slice(start, end));
+      }
+    }
+  }
+  return words.join(" ");
+}
+
+function sayText(ref m: Compiler, r: ref u8[], text: string, json: boolean): void {
+  for (let i: usize = 0; i < text.length; i++) {
+    sayByte(ref m, ref r, text[i], json);
+  }
+}
+
+// One line for each `raw`, in the order of the files, and the size of the runtime.
+export function writeAudit(
+  ref m: Compiler,
+  s: ref readonly u8[],
+  json: boolean,
+): void throws OutOfMemory uses io.out {
+  const r: own u8[] = try alloc<u8>(s.length * 6 + 65536);
+  for (let file: u64 = 0; file < m.files; file++) {
+    const module = m.modules[file];
+    let name: string = "";
+    for (let token: u64 = module.first; token < module.last; token++) {
+      const kind: u64 = m.tokens[token].kind;
+      const next: u64 = m.tokens[token + 1].kind;
+      if (kind === KW_FUNCTION) {
+        name = pieceOf(s, m.tokens[token + 1].pos, m.tokens[token + 1].len);
+      }
+      const isFunction: boolean = kind === KW_RAW && m.tokens[token + 2].kind === KW_FUNCTION;
+      if (isFunction || (kind === KW_RAW && next === P_LBRACE)) {
+        if (isFunction) {
+          name = pieceOf(s, m.tokens[token + 3].pos, m.tokens[token + 3].len);
+        }
+        const isExport: boolean = isFunction && token > 0 && m.tokens[token - 1].kind === KW_EXPORT;
+        const start: u64 = isExport ? token - 1 : token;
+        const size: u64 = commentsAbove(m, s, start);
+        const reason = reasonIn(pieceOf(s, m.tokens[start].pos - size, size));
+        m.pos = 0;
+        say(ref m, ref r, json ? "{\"function\":\"" : "");
+        if (json) {
+          sayText(ref m, ref r, name, true);
+          say(ref m, ref r, "\",\"at\":\"");
+        }
+        sayPlace(ref m, ref r, s, m.tokens[token].at, json);
+        if (json) {
+          say(ref m, ref r, reason === "" ? "\",\"reason\":null" : "\",\"reason\":\"");
+          sayText(ref m, ref r, reason, true);
+          say(ref m, ref r, reason === "" ? "}\n" : "\"}\n");
+        } else {
+          say(ref m, ref r, " ");
+          sayText(ref m, ref r, name, false);
+          say(ref m, ref r, ": ");
+          sayText(ref m, ref r, reason === "" ? "no reason" : reason, false);
+          say(ref m, ref r, "\n");
+        }
+        write(pieceOf(r, 0, m.pos));
+      }
+    }
+  }
+  m.pos = 0;
+  say(ref m, ref r, json ? "{\"runtimeLines\":" : "the runtime has ");
+  sayNumber(ref m, ref r, RUNTIME_LINES);
+  say(ref m, ref r, json ? "}\n" : " lines of Assembly\n");
+  write(pieceOf(r, 0, m.pos));
+}

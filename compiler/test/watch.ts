@@ -6,7 +6,7 @@
 //   4. O tempo de uma troca em cem mil linhas (--speed).
 // Uso: node compiler/test/watch.ts [--seed N] [--count N] [--jobs N] [--only TEXTO] [--speed] [--compiler ARQUIVO] [--wine] [--collect]
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { writeLarge } from "../../tools/lib/large.ts";
@@ -67,12 +67,17 @@ class Session {
       this.#wake();
     });
   }
+  // Todos de uma vez, e nenhum pela metade: com a máquina ocupada, 20 ms podem passar no meio, e seriam duas mudanças, a
+  // primeira de um arquivo vazio. A medida do tempo grava direto, como a maioria dos editores.
   save(files: Files): void {
-    for (const [path, text] of Object.entries(files)) {
-      const place = join(this.folder, path);
+    const places = Object.entries(files).map(([path, text]) => [join(this.folder, path), text] as const);
+    for (const [place, text] of places) {
       mkdirSync(dirname(place), { recursive: true });
+      if (text !== null) writeFileSync(`${place}.new`, text);
+    }
+    for (const [place, text] of places) {
       if (text === null) rmSync(place);
-      else writeFileSync(place, text);
+      else renameSync(`${place}.new`, place);
     }
   }
   async until(isDone: () => boolean, what: string, ms = wine === null ? 10_000 : 30_000): Promise<void> {
@@ -569,7 +574,7 @@ async function runDrawn(seed: number, count: number): Promise<void> {
       constant,
       body: (v) => kind === "maker"
         ? `${start}\n  ${say("+", v)}\n  const seen = u32(${v});\n  const made = d;\n  ${say("-", v)}\n  return (x) => {\n    write(\`*${name} \${seen} \${u32(${v})}\\n\`);\n    return x + made;\n  };\n}\n`
-        : `${start}\n  let sum: u32 = d;\n  ${say("+", v)}\n  ${inside}\n  ${say("-", v)}\n  return sum % 1000;\n}\n`,
+        : `${start}\n  let sum: u32 = d;\n  ${say("+", v)}\n  sum += ${v};\n  ${inside}\n  ${say("-", v)}\n  return sum % 1000;\n}\n`,
     };
   };
   for (let i = 0; i < FUNCTIONS; i++) {
@@ -628,7 +633,6 @@ ${roots.map((one) => `    ${one.name}(ref kept, 3);`).join("\n")}
       for (let n = below(3) + (changed.size === 0 ? 1 : 0); n > 0; n--) {
         const index = below(functions.length);
         const one = functions[index]!;
-        
         Object.assign(one, draw(index, one.kind, one.name), { version });
         changed.add(one);
       }
@@ -638,7 +642,8 @@ ${roots.map((one) => `    ${one.name}(ref kept, 3);`).join("\n")}
         Object.assign(fresh, draw(functions.length - 1, "extra", fresh.name));
         added.push(fresh.name);
       }
-      // Uma função que usa uma constante diz o número dela, então ele também tem que ser novo.
+      // Uma função que usa uma constante diz o número dela, então ele também tem que ser novo. O dela mesma está em uma soma: sem
+      // ele, o sorteio poderia repetir o corpo que ela já tinha.
       session.save(program());
       const said = await session.answer();
       const [, names = ""] = /^replaced \d+ functions? in \d+ ms(?:: ([^;\n]*))?/.exec(said) ?? [];
@@ -791,7 +796,7 @@ async function runSpeed(): Promise<void> {
       const next = `${old.slice(0, one.index)}shape.height + ${Number(one[1]) + 100 + i};${old.slice(one.index + one[0].length)}`;
       const before = session.told.at(-1);
       const start = performance.now();
-      session.save({ [path]: next });
+      writeFileSync(join(session.folder, path), next);
       await session.until(() => session.told.at(-1) !== before, "a função nova");
       times.push(performance.now() - start);
       await session.until(() => session.said.length > 0, "o comando");

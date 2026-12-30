@@ -692,7 +692,7 @@ function f<E extends Error>(g: () => void throws E): void throws E { try { try �
 class Bad extends Error {}
 function bad(): void throws Bad { throw new Bad(); }
 function f<E extends Error>(g: () => void throws E): void throws E { try { try bad(); } catch (e) { §throw e; } }
---- found `throw`, expected `switch`
+--- found `throw`, expected `switch`: a `catch` chooses by the kind of the error, as in `switch (e.kind) { case "Name": ... }`
 === T0502 o erro que segue não é declarado, com correção
 class Bad extends Error {}
 function bad(): void throws Bad { throw new Bad(); }
@@ -906,17 +906,17 @@ function f(m: Set<§P>): usize { return m.size; }
 function f<E extends Error>(g: () => void throws E): void {
   try { try g(); } catch (e) { §swicth (e.kind) { } }
 }
---- found `swicth`, expected `switch`
+--- found `swicth`, expected `switch`: a `catch` chooses by the kind of the error, as in `switch (e.kind) { case "Name": ... }`
 === T0102 catch com erros de quem chama: if no lugar de switch
 function f<E extends Error>(g: () => void throws E): void {
   try { try g(); } catch (e) { §if (e.kind) { } }
 }
---- found `if`, expected `switch`
+--- found `if`, expected `switch`: a `catch` chooses by the kind of the error, as in `switch (e.kind) { case "Name": ... }`
 === T0102 catch com erros de quem chama: sem o switch
 function f<E extends Error>(g: () => void throws E): void {
   try { try g(); } catch (e) { §(e.kind) { } }
 }
---- found `(`, expected `switch`
+--- found `(`, expected `switch`: a `catch` chooses by the kind of the error, as in `switch (e.kind) { case "Name": ... }`
 === T0102 catch com erros de quem chama: switch sem o ponto
 function f<E extends Error>(g: () => void throws E): void {
   try { try g(); } catch (e) { switch (e§(kind) { } }

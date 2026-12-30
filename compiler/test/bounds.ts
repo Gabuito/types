@@ -1,27 +1,42 @@
 // O índice e o tamanho que um D0001 mostra, em cada tipo de vetor e em `string`, com cada tipo de índice: em uma
 // leitura, uma gravação, um empréstimo, uma troca, em laços e quando o vetor muda de tamanho no meio do comando.
 // O teste calcula os dois números sozinho. Exige também a linha e a coluna, e a mesma saída inteira, com e sem o
-// otimizador. Não sorteia nada: são todas as combinações. Só no Linux.
+// otimizador. Não sorteia nada: são todas as combinações.
 // Uso: node compiler/test/bounds.ts [--compiler ARQUIVO] [--work PASTA]
 import { spawn } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { compiler as built, workFolder } from "./system.ts";
+import { compiler as built, exe, windows, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({ options: { compiler: { type: "string", default: built }, work: { type: "string" } } });
 const compiler = resolve(options.compiler);
 const folder = workFolder("bounds");
 
-function run(command: string, args: string[]): Promise<{ status: number | null; text: string }> {
+function run(command: string, args: string[], stdout: "pipe" | "ignore" = "pipe"): Promise<{ status: number | null; text: string }> {
   return new Promise((done) => {
-    const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, { stdio: ["ignore", stdout, "pipe"] });
     const parts: Buffer[] = [];
-    child.stdout.on("data", (part: Buffer) => parts.push(part));
-    child.stderr.on("data", (part: Buffer) => parts.push(part));
+    child.stdout?.on("data", (part: Buffer) => parts.push(part));
+    child.stderr!.on("data", (part: Buffer) => parts.push(part));
     child.on("close", (status) => done({ status, text: Buffer.concat(parts).toString() }));
   });
+}
+
+// A saída de erros de cada chamada do programa, com o código dela no fim. No Linux, um só sh faz todas, que é mais rápido.
+async function outputs(program: string, n: bigint, i: bigint, used: Shape[], most: bigint): Promise<string[]> {
+  if (!windows) {
+    const loop = `i=0; while [ $i -lt ${used.length} ]; do "$0" ${n} ${i} $i 2>&1 >/dev/null; echo "= $?"; i=$((i+1)); done`;
+    return (await run("/bin/sh", ["-c", loop, program])).text.split(/(?<=^= \d+\n)/m);
+  }
+  const all: string[] = [];
+  for (const [which, shape] of used.entries()) {
+    const isTried = shape.when === undefined || shape.when(n, i, most);
+    const one = isTried ? await run(program, [`${n}`, `${i}`, `${which}`], "ignore") : null;
+    all.push(one === null ? "" : `${one.text.replaceAll("\r\n", "\n")}= ${one.status}\n`);
+  }
+  return all;
 }
 
 const kinds = ["T[]", "own T[]", "ref T[]", "[T; N]", "string"] as const;
@@ -108,16 +123,15 @@ async function check(kind: Kind, element: string, index: Index): Promise<void> {
     writeFileSync(source, `${lines.join("\n")}\n`);
     const both: string[] = [];
     for (const how of ["--internal-plain", "--internal-did"]) {
-      const made = await run(compiler, ["build", how, source, "-o", `${source}${how}`]);
+      const made = await run(compiler, ["build", how, source, "-o", `${source}${how}${exe}`]);
       if (made.status !== 0) throw new Error(`${kind} de ${element}, ${index}: ${made.text.slice(0, 600)}`);
-      both.push(`${source}${how}`);
+      both.push(`${source}${how}${exe}`);
     }
     programs++;
     for (const n of kind === "[T; N]" ? [fixed] : sizes) {
       for (const i of new Set([0n, 1n, n - 1n, n, n + 1n, 2n * n + 2n, most - 1n, most])) {
         if (i < 0n || i > most) continue;
-        const loop = `i=0; while [ $i -lt ${used.length} ]; do "$0" ${n} ${i} $i 2>&1 >/dev/null; echo "= $?"; i=$((i+1)); done`;
-        const [plain, optimized] = (await Promise.all(both.map((program) => run("/bin/sh", ["-c", loop, program])))).map(({ text }) => text.split(/(?<=^= \d+\n)/m));
+        const [plain, optimized] = await Promise.all(both.map((program) => outputs(program, n, i, used, most)));
         used.forEach((shape, which) => {
           if (shape.when !== undefined && !shape.when(n, i, most)) return;
           runs++;

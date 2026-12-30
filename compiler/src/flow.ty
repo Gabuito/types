@@ -2,6 +2,7 @@ import { checkAnswers } from "./answer.ty";
 import { effectsOf, errorsOf, failuresHere, isReading, passesOf } from "./check.ty";
 import { functionOf, isStored } from "./compound.ty";
 import {
+  CATCH_FORM,
   CALL_MADE,
   ERROR_MEMORY,
   ERROR_READ,
@@ -833,7 +834,7 @@ function checkUndone(ref m: Compiler, n: Node, errors: ErrorScope): void {
   if (((errors.errors | errors.untried) & PASSED) !== 0 || inInstance(m) || f.failed || f.unsure) {
     return;
   }
-  describe(ref m, 102, n.op, "found %1k, expected `switch`", tokenAt(m, n.op), 0, 0);
+  describe(ref m, 102, n.op, `found %1k, expected ${CATCH_FORM}`, tokenAt(m, n.op), n.value, 0);
   keepRejection(ref m);
 }
 

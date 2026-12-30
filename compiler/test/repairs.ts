@@ -14,7 +14,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { REFERENCE } from "./differences.ts";
 import { rebuild } from "./released.ts";
-import { applyFix, compiler as built, reportsOf, root, withoutCalls, workFolder } from "./system.ts";
+import { applyFix, compiler as built, reportsOf, root, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: { seed: { type: "string", default: "1" }, count: { type: "string", default: "3000" }, compiler: { type: "string", default: built }, keep: { type: "string" }, work: { type: "string" } },
@@ -303,7 +303,7 @@ const behaviour = async (text: string, worker: number, limit?: number, by = comp
   const made = await start([by, "build", file, "-o", program]);
   if (made.exit !== 0) return null;
   const result = await start(["/bin/sh", "-c", `ulimit -v ${MOST_KB}; exec "$0"`, program], limit);
-  return { ...result, stderr: withoutCalls(result.stderr, by === compiler ? text : undefined).replaceAll(`run-${worker}.ty`, "run.ty") };
+  return { ...result, stderr: result.stderr.replaceAll(`run-${worker}.ty`, "run.ty") };
 };
 // Um programa consertado que só esgotou o tempo, com os outros rodando ao lado, roda de novo sozinho, no fim, com
 // mais tempo. Uma resposta errada nunca se repete, e mais de SLOW_LIMIT deles é uma lentidão que não se esconde.

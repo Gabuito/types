@@ -107,7 +107,7 @@ import {
 import { emit1 } from "./encode.ty";
 import { placeErrors } from "./errors.ty";
 import { flowProgram } from "./flow.ty";
-import { insteadOf, insteadOfMethod, insteadOfType, isInItself } from "./foreign.ty";
+import { declaredAfter, insteadOf, insteadOfMethod, insteadOfType, isInItself } from "./foreign.ty";
 import { readStyleCommand, style } from "./format.ty";
 import { generateProgram } from "./generate.ty";
 import { isNumeric, isPassing } from "./generic.ty";
@@ -217,7 +217,7 @@ function say(ref m: Compiler, r: ref u8[], text: string): void {
 }
 
 function sayByte(ref m: Compiler, r: ref u8[], c: u8, json: boolean): void {
-  if (json && c < 32) {
+  if (c < 32) { // also in text, where a message is one line and what it cites cannot command the terminal
     say(ref m, ref r, "\\u00");
     emit1(ref m, ref r, 48 + c / 16);
     emit1(ref m, ref r, c % 16 < 10 ? 48 + c % 16 : 87 + c % 16);
@@ -829,11 +829,11 @@ function sayWord(ref m: Compiler, r: ref u8[], list: string, order: u64): void {
   }
 }
 
-function sayName(ref m: Compiler, r: ref u8[], s: ref readonly u8[], name: u64): void {
+function sayName(ref m: Compiler, r: ref u8[], s: ref readonly u8[], name: u64, json: boolean): void {
   const entry = m.names[shownName(m, name)];
   const pos: u64 = entry.pos;
   const length: u64 = entry.len;
-  sayQuoted(ref m, ref r, s, pos, length);
+  sayQuoted(ref m, ref r, s, pos, length, json);
 }
 
 // Text of the source between backquotes. It may have any byte.
@@ -843,16 +843,17 @@ function sayQuoted(
   s: ref readonly u8[],
   pos: u64,
   length: u64,
+  json: boolean,
 ): void {
   say(ref m, ref r, "`");
   for (let i: u64 = 0; i < length && i < MAX_MESSAGE; i++) {
     const c: u8 = s[pos + i];
-    sayByte(ref m, ref r, c < 32 ? 63 : c, true);
+    sayByte(ref m, ref r, c < 32 ? 63 : c, json);
   }
   say(ref m, ref r, "`");
 }
 
-function sayToken(ref m: Compiler, r: ref u8[], s: ref readonly u8[], token: u64): void {
+function sayToken(ref m: Compiler, r: ref u8[], s: ref readonly u8[], token: u64, json: boolean): void {
   if (m.tokens[token].kind === K_END) {
     say(ref m, ref r, "the end of the file");
   } else if (m.tokens[token].kind === K_STRING) {
@@ -864,14 +865,14 @@ function sayToken(ref m: Compiler, r: ref u8[], s: ref readonly u8[], token: u64
   } else {
     const pos: u64 = m.tokens[token].pos;
     const length: u64 = m.tokens[token].len;
-    sayQuoted(ref m, ref r, s, pos, length);
+    sayQuoted(ref m, ref r, s, pos, length, json);
   }
 }
 
 // A kind of token that was expected: a reserved word or punctuation.
-function sayKind(ref m: Compiler, r: ref u8[], s: ref readonly u8[], kind: u64): void {
+function sayKind(ref m: Compiler, r: ref u8[], s: ref readonly u8[], kind: u64, json: boolean): void {
   if (kind > KEYWORD) {
-    sayName(ref m, ref r, s, kind - KEYWORD);
+    sayName(ref m, ref r, s, kind - KEYWORD, json);
     return;
   }
   say(ref m, ref r, "`");
@@ -929,7 +930,7 @@ function nextError(m: Compiler, s: ref readonly u8[], errors: u64, last: u64): u
 }
 
 // The names of the errors of a mask.
-function sayErrors(ref m: Compiler, r: ref u8[], s: ref readonly u8[], errors: u64): void {
+function sayErrors(ref m: Compiler, r: ref u8[], s: ref readonly u8[], errors: u64, json: boolean): void {
   let last: u64 = 0;
   while (true) {
     const next: u64 = nextError(m, s, errors, last);
@@ -939,7 +940,7 @@ function sayErrors(ref m: Compiler, r: ref u8[], s: ref readonly u8[], errors: u
     if (last !== 0) {
       say(ref m, ref r, ", ");
     }
-    sayName(ref m, ref r, s, next);
+    sayName(ref m, ref r, s, next, json);
     last = next;
   }
   if ((errors & PASSED) !== 0) {
@@ -1036,7 +1037,7 @@ function sayAdvice(ref m: Compiler, r: ref u8[], text: string): void {
 }
 
 // What to write in place of the name at the error, if it is of TypeScript.
-function sayInstead(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
+function sayInstead(ref m: Compiler, r: ref u8[], s: ref readonly u8[], isValue: boolean): void {
   const token: u64 = tokenAt(m, m.rejectAt);
   if (isInItself(m, token)) {
     sayAdvice(
@@ -1044,6 +1045,11 @@ function sayInstead(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
       ref r,
       "an arrow function cannot call itself, so declare it as a `function` of the file",
     );
+    return;
+  }
+  const later: u64 = isValue ? declaredAfter(m, token) : 0;
+  if (later !== 0) {
+    sayAdvice(ref m, ref r, `it is only declared on line ${lineOf(m.tokens[later].at)}, so declare it before this`);
     return;
   }
   const name = textAt(m, s, token);
@@ -1056,21 +1062,28 @@ function textAt(m: Compiler, s: ref readonly u8[], token: u64): string {
   return pieceOf(s, m.tokens[token].pos, m.tokens[token].len);
 }
 
-function sayArgument(ref m: Compiler, r: ref u8[], s: ref readonly u8[], kind: u64, at: u64): void {
+function sayArgument(
+  ref m: Compiler,
+  r: ref u8[],
+  s: ref readonly u8[],
+  kind: u64,
+  at: u64,
+  json: boolean,
+): void {
   const value: u64 = m.arguments[at];
   if (kind === 110) { // n
-    sayName(ref m, ref r, s, value);
+    sayName(ref m, ref r, s, value, json);
   } else if (kind === 109) { // m
-    sayPlain(ref m, ref r, s, value, true);
+    sayPlain(ref m, ref r, s, value, json);
   } else if (kind === 116) { // t
     say(ref m, ref r, "`");
     m.sayEnd = m.pos + MAX_TYPE;
-    sayType(ref m, ref r, s, value, true);
+    sayType(ref m, ref r, s, value, json);
     say(ref m, ref r, "`");
   } else if (kind === 107) { // k
-    sayToken(ref m, ref r, s, value);
+    sayToken(ref m, ref r, s, value, json);
   } else if (kind === 112) { // p
-    sayKind(ref m, ref r, s, value);
+    sayKind(ref m, ref r, s, value, json);
   } else if (kind === 111) { // o
     sayOperator(ref m, ref r, value);
   } else if (kind === 100) { // d
@@ -1079,7 +1092,7 @@ function sayArgument(ref m: Compiler, r: ref u8[], s: ref readonly u8[], kind: u
     sayNumber(ref m, ref r, lineOf(value));
     if (fileOf(value) !== fileOf(m.rejectAt)) {
       say(ref m, ref r, " of ");
-      sayPath(ref m, ref r, s, fileOf(value), true);
+      sayPath(ref m, ref r, s, fileOf(value), json);
     }
   } else if (kind === 106) { // j
     say(ref m, ref r, "`");
@@ -1087,12 +1100,12 @@ function sayArgument(ref m: Compiler, r: ref u8[], s: ref readonly u8[], kind: u
       const name: u64 = m.path[i];
       say(ref m, ref r, name === 0 ? "[]" : i === 0 ? "" : ".");
       if (name !== 0) {
-        sayPlain(ref m, ref r, s, name, false);
+        sayPlain(ref m, ref r, s, name, json);
       }
     }
     say(ref m, ref r, "`");
   } else if (kind === 101) { // e
-    sayErrors(ref m, ref r, s, value);
+    sayErrors(ref m, ref r, s, value, json);
   } else if (kind === 117) { // u
     sayEffects(ref m, ref r, value);
   } else if (kind === 118) { // v, the name of a type as that of a variable
@@ -1103,10 +1116,10 @@ function sayArgument(ref m: Compiler, r: ref u8[], s: ref readonly u8[], kind: u
   } else if (kind === 119) { // w
     const length: u64 = m.arguments[at + 1];
     for (let i: u64 = 0; i < length; i++) {
-      sayByte(ref m, ref r, s[value + i], true);
+      sayByte(ref m, ref r, s[value + i], json);
     }
-  } else if (kind === 120) { // x, what does the same as the name at the error
-    sayInstead(ref m, ref r, s);
+  } else if (kind === 120 || kind === 113) { // x, what does the same as the name at the error; q, of a type
+    sayInstead(ref m, ref r, s, kind === 120);
   } else if (kind === 121 || kind === 122) { // y, a method of the type in the second argument; z, of Math
     const type: u64 = kind === 122 ? 0 : m.arguments[1];
     const of = kind === 122 ? "Math"
@@ -1121,11 +1134,11 @@ function sayArgument(ref m: Compiler, r: ref u8[], s: ref readonly u8[], kind: u
     say(ref m, ref r, "`");
     m.sayEnd = m.pos + MAX_TYPE;
     const cases = m.listed;
-    sayCases(ref m, ref r, s, cases, "`, `", true);
+    sayCases(ref m, ref r, s, cases, "`, `", json);
     say(ref m, ref r, "`");
   } else { // s
     const length: u64 = m.arguments[at + 1];
-    sayQuoted(ref m, ref r, s, value, length);
+    sayQuoted(ref m, ref r, s, value, length, json);
   }
 }
 
@@ -1137,7 +1150,7 @@ function sayMessage(ref m: Compiler, r: ref u8[], s: ref readonly u8[], json: bo
     if (c === 37) {
       const at: u64 = m.message[i + 1] - 49;
       const kind: u64 = m.message[i + 2];
-      sayArgument(ref m, ref r, s, kind, at);
+      sayArgument(ref m, ref r, s, kind, at, json);
       i += 3;
     } else {
       sayByte(ref m, ref r, u8(c), json);
@@ -1516,7 +1529,7 @@ function sayAlso(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
     say(ref m, ref r, ",\"also\":{\"at\":\"");
     sayPlace(ref m, ref r, s, m.relatedToo, true);
     say(ref m, ref r, "\",\"message\":\"");
-    sayName(ref m, ref r, s, m.relatedName);
+    sayName(ref m, ref r, s, m.relatedName, true);
     say(ref m, ref r, " is declared here\"}");
   }
 }
@@ -1536,7 +1549,7 @@ function sayRelated(ref m: Compiler, r: ref u8[], s: ref readonly u8[]): void {
     say(ref m, ref r, "the effects that the program can have are here\"}");
     return;
   }
-  sayName(ref m, ref r, s, name);
+  sayName(ref m, ref r, s, name, true);
   say(
     ref m,
     ref r,

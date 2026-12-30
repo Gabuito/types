@@ -88,7 +88,8 @@ export function connect(options: ConnectOptions): own Connection throws NetFaile
     const handle = beginConnection(places[i]);
     let result = handle;
     if (!failed(handle)) { // one that does not answer leaves time for the others
-      result = waitFor(handle, TO_WRITE, now + (deadline - now) / u64(places.length - i)) ? endConnection(handle) : TIMED_OUT;
+      result = waitFor(handle, TO_WRITE, now + (deadline - now) / u64(places.length - i));
+      result = failed(result) ? result : endConnection(handle);
       if (!failed(result)) {
         const connection: Connection = { address: shown(places[i]), spare: "", handle, closer: closerOf(), patience, end: NOTHING };
         return #owned(connection);
@@ -128,7 +129,10 @@ function #listenerAccept(listener: ref Listener): own Connection throws NetFaile
     if (!isFailure(handle, NOT_YET)) {
       throw new NetFailed({ address: l.address, reason: reasonOf(handle), systemCode: systemCodeOf(handle) });
     }
-    waitFor(l.handle, TO_READ, NOTHING);
+    const waited = waitFor(l.handle, TO_READ, NOTHING);
+    if (failed(waited)) {
+      throw new NetFailed({ address: l.address, reason: reasonOf(waited), systemCode: systemCodeOf(waited) });
+    }
   }
 }
 
@@ -150,8 +154,8 @@ function #connectionRead(connection: ref Connection, limit: usize): string throw
     if (!failed(count)) {
       return room.slice(0, usize(count));
     }
-    if (!isFailure(count, NOT_YET) || !waitFor(c.handle, TO_READ, deadline)) {
-      const why = isFailure(count, NOT_YET) ? TIMED_OUT : count;
+    const why = isFailure(count, NOT_YET) ? waitFor(c.handle, TO_READ, deadline) : count;
+    if (failed(why)) {
       throw new NetFailed({ address: c.address, reason: reasonOf(why), systemCode: systemCodeOf(why) });
     }
   }
@@ -167,9 +171,11 @@ function #connectionWrite(connection: ref Connection, text: string): void throws
     if (!failed(count)) {
       sent += usize(count);
       deadline = Math.min(steady() + c.patience, c.end);
-    } else if (!isFailure(count, NOT_YET) || !waitFor(c.handle, TO_WRITE, deadline)) {
-      const why = isFailure(count, NOT_YET) ? TIMED_OUT : count;
-      throw new NetFailed({ address: c.address, reason: reasonOf(why), systemCode: systemCodeOf(why) });
+    } else {
+      const why = isFailure(count, NOT_YET) ? waitFor(c.handle, TO_WRITE, deadline) : count;
+      if (failed(why)) {
+        throw new NetFailed({ address: c.address, reason: reasonOf(why), systemCode: systemCodeOf(why) });
+      }
     }
   }
 }

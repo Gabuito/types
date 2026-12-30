@@ -1,4 +1,4 @@
-import { mendConsole } from "./foreign.ty";
+import { declaredAfter, mendConsole } from "./foreign.ty";
 import { checkCases, checkGuess, checkText, compareCases, onlyCase } from "./cases.ty";
 import { checkCollection, checkHash, checkNothing, checkWalk } from "./collections.ty";
 import {
@@ -1976,7 +1976,9 @@ function assignVariable(ref m: Compiler, ref n: Node): void throws Rejected | Li
   const symbol = find(m, place.value);
   if (symbol === null) {
     try undeclared(ref m, place.value, place.at);
-    suggest(ref m, tokenAt(m, place.at), valuesHere(m, false, fileOf(place.at)));
+    if (declaredAfter(m, tokenAt(m, place.at)) === 0) {
+      suggest(ref m, tokenAt(m, place.at), valuesHere(m, false, fileOf(place.at)));
+    }
     try rejectNode(ref m, 201, place, "%1n is not declared%1x", 0, 0);
   }
   if (symbol!.broken) {

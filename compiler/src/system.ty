@@ -252,18 +252,18 @@ export function fileIdentity(path: string): string {
   return isFailure(#call(LINUX_STATUS, addressOfText(ended), addressOf(found), 0, 0, 0, 0)) ? MISSING : textAt(found, 0, 16);
 }
 
-// What changes when a file is saved, or MISSING if there is none.
+// What changes when a file is saved, or MISSING if there is none. On Windows, it comes from the folder: a
+// file that is open cannot be replaced by another, so opening it here would make some saves fail.
 export function fileState(path: string): string {
-  const found = zeros(256);
+  const found = zeros(FOUND_SIZE);
   if (onWindows()) {
     const name = wideOf(path);
-    const handle: u64 = #callLong(#imported(WINDOWS_CREATE), [addressOf(name), 0, 7, 0, 3, 0x2000000, 0]);
+    const handle: u64 = #call(#imported(WINDOWS_FIRST), addressOf(name), addressOf(found), 0, 0, 0, 0);
     if (handle === WINDOWS_NONE) {
       return MISSING;
     }
-    const known: u64 = #call(#imported(WINDOWS_ABOUT), handle, addressOf(found), 0, 0, 0, 0) & 0xffffffff;
-    #call(#imported(WINDOWS_CLOSE), handle, 0, 0, 0, 0, 0);
-    return known === 0 ? MISSING : textAt(found, 20, 52); // when it was written, its size and which it is
+    #call(#imported(WINDOWS_END), handle, 0, 0, 0, 0, 0);
+    return `${textAt(found, 4, 12)}${textAt(found, 20, 36)}`; // when it was created and written, and its size
   }
   const ended = `${path}\0`;
   if (isFailure(#call(LINUX_STATUS, addressOfText(ended), addressOf(found), 0, 0, 0, 0))) {

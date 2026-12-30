@@ -33,6 +33,21 @@ const fail = (name: string, text: string) => {
 // Os nomes dos arquivos salvos e o que eles têm. null tira o arquivo.
 type Files = Record<string, string | null>;
 
+// No Windows, um arquivo aberto não pode ser trocado por outro, e o comando abre cada um para ler o texto depois de uma
+// mudança: quem salva nesse instante tenta de novo, como fazem os editores. A conta vai na saída.
+let retries = 0;
+function replace(from: string, to: string): void {
+  for (let left = 100; ; left--) {
+    try {
+      return renameSync(from, to);
+    } catch (error) {
+      if (!windows || left === 0 || (error as NodeJS.ErrnoException).code !== "EPERM") throw error;
+      retries++;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+}
+
 // As linhas do programa começam com ">" e vão para a saída de erros, que não espera por um bloco cheio. As outras são do comando.
 class Session {
   readonly folder: string;
@@ -78,7 +93,7 @@ class Session {
     }
     for (const [place, text] of places) {
       if (text === null) rmSync(place);
-      else renameSync(`${place}.new`, place);
+      else replace(`${place}.new`, place);
     }
   }
   async until(isDone: () => boolean, what: string, ms = windows ? 30_000 : 10_000): Promise<void> {
@@ -620,7 +635,7 @@ ${roots.map((one) => `    ${one.name}(ref kept, 3);`).join("\n")}
   const versions: Map<string, number>[] = [];
   const known = () => new Map(functions.map((one) => [one.key, one.constant < 0 ? one.version : constants[one.constant]!]));
   try {
-    await session.until(() => session.lines.length > 20, "o programa");
+    await session.until(() => session.lines.length > 20, "o programa", windows ? 180_000 : 10_000); // a saída vem em blocos, e lá sleep(1) leva 16 ms
     versions.push(known());
     for (let i = 0; i < count; i++) {
       version++;
@@ -945,11 +960,40 @@ async function runEarly(): Promise<void> {
   }
 }
 
+// Enquanto nada muda, o comando não abre os arquivos: trocar um por outro, com calma, nunca é recusado. Só o Windows de
+// verdade recusa. Antes do conserto, eram 6 em 80.
+async function runReplaced(): Promise<void> {
+  const name = "salvo por troca de arquivo";
+  const text = (n: number) => `function f(): u32 {\n  return ${n};\n}\n${loop("f()")}`;
+  const session = new Session(name, { "main.ty": text(0) });
+  running.add(session);
+  const main = join(session.folder, "main.ty");
+  try {
+    if (await session.ask("a") !== ">0") throw new Error("o programa não respondeu");
+    for (let n = 1; n <= 100; n++) {
+      await sleep(200);
+      writeFileSync(`${main}.new`, text(n));
+      // O sleep do sistema acorda junto com o do comando: sem esta espera, a troca cairia sempre no mesmo ponto da volta dele.
+      for (const end = performance.now() + n * 7 % 20; performance.now() < end;);
+      renameSync(`${main}.new`, main);
+      const said = await session.answer();
+      if (!said.startsWith("replaced 1 function in ")) throw new Error(`mudança ${n}: ${said}`);
+    }
+    if (await session.ask("a") !== ">100") throw new Error("o programa não usa a última");
+    passed++;
+  } catch (error) {
+    fail(name, (error as Error).message);
+  }
+  session.child.kill("SIGKILL");
+  running.delete(session);
+}
+
 if (isWanted("espaço")) await runFull();
+if (windows && wine === null && isWanted("troca de arquivo")) await runReplaced();
 if (isWanted("muitas")) await runMany();
 if (isWanted("salvo")) await runEarly();
 if (isWanted("fim")) await runRest();
 if (isWanted("vistas")) await runViews();
 if (options.speed) await runSpeed();
-console.log(`${passed} de ${passed + failed} casos da troca`);
+console.log(`${passed} de ${passed + failed} casos da troca${retries === 0 ? "" : `; ${retries} gravações tentadas de novo`}`);
 process.exit(failed === 0 ? 0 : 1);

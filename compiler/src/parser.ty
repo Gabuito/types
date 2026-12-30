@@ -1262,7 +1262,7 @@ function parseEffect(ref m: Compiler): u64 throws Rejected {
   const token: u64 = m.token;
   const word: u64 = token + 2;
   if (wordAt(m, token) === W_MEMORY && peekNext(m) === P_DOT && wordAt(m, word) === W_RAW) {
-    if (!m.inLibrary && !m.styling) {
+    if (!m.inLibrary && !m.internal && !m.styling) {
       try rejectToken(ref m, 302, ONLY_IN_STD, 0);
     }
     m.declaresRaw = true;
@@ -1390,7 +1390,7 @@ function parseStatement(ref m: Compiler): Node | null throws Rejected | Limit {
     return try parseTry(ref m);
   }
   if (kind === KW_RAW && peekNext(m) === P_LBRACE) {
-    if (!m.inLibrary && !m.styling) {
+    if (!m.inLibrary && !m.internal && !m.styling) {
       try rejectToken(ref m, 302, ONLY_IN_STD, 0);
     }
     advance(ref m);
@@ -1850,7 +1850,7 @@ function startsCall(m: Compiler): boolean {
 // The predefined alloc or wrap, which have a type after the name. In format, there is no outline to
 // give another number to what the file declares with that name.
 function takesScalar(m: Compiler, name: u64): boolean {
-  return (name === W_ALLOC || name === W_WRAP || (name === W_PTR && m.inLibrary))
+  return (name === W_ALLOC || name === W_WRAP || (name === W_PTR && (m.inLibrary || m.internal)))
     && !(m.styling && declares(m, m.module, name));
 }
 

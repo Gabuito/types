@@ -10,6 +10,8 @@ types run [file.ty]                        compiles and runs
 types build [file.ty] -o out [--target linux-x64 | windows-x64]
 types test [file.ty ...] [--only text]     runs the test(...) blocks and shows what failed, with the total
 types signatures [file.ty]                 every function with the errors and effects it has
+types build [file.ty] --costs              builds nothing: the allocations, copies, checks and frees left, by line
+types audit [file.ty]                      each `raw`, in the program and in the std it uses, with its reason
 types format [file.ty ...] [--check]       the only style
 types guide [section | std/fs | words]     this guide, one section, the signatures of one module, or what has the words
 types pack file.ty                         the same code in fewer tokens; format undoes it

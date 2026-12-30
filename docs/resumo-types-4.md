@@ -1,6 +1,6 @@
 # Resumo do Types-4
 
-Este é um resumo. A norma é [types-4.md](types-4.md), em inglês, e vale ela onde os dois diferirem. No compilador estão a 0.4.0, `struct`, `[T; N]`, `ref` em números e `struct`, `fill`, `set`, `f32`, a troca, `copy`, o `catch` que desfaz, os defeitos que dizem quem chamou, os símbolos do executável, o otimizador, ainda sem a velocidade pedida, e a 0.6.0.
+Este é um resumo. A norma é [types-4.md](types-4.md), em inglês, e vale ela onde os dois diferirem. No compilador estão a 0.4.0, `struct`, `[T; N]`, `ref` em números e `struct`, `fill`, `set`, `f32`, a troca, `copy`, o `catch` que desfaz, os defeitos que dizem quem chamou, os símbolos do executável, o otimizador, ainda sem a velocidade pedida, `types build --costs`, `types audit`, `raw` com ponteiros na `std` e a 0.6.0. Falta só a troca de funções com o programa rodando.
 
 - **`struct`:** dados guardados por valor, dentro do vetor ou do objeto. `=` copia, como em um número. Só tem números, `boolean`, outros `struct` e vetores de tamanho fixo, `[T; N]`, com o layout de C. Mudar uma cópia por engano é recusado quando ela está em um `const`, em um `for...of` ou em um parâmetro sem `ref`.
 - **`fill` e `set`:** em `own T[]`, `ref T[]` e `[T; N]`, `a.fill(0)` enche o vetor e `a.set(b, 4)` copia `b` para `a` a partir do elemento 4.
@@ -15,7 +15,7 @@ Este é um resumo. A norma é [types-4.md](types-4.md), em inglês, e vale ela o
 - **Defeitos:** depois da linha de hoje, uma linha para cada função que chamou.
 - **Executáveis:** nomes das funções para os depuradores, endereço aleatório no Windows, e o nome e a versão do projeto.
 - **`types run --watch`:** ao salvar, troca as funções cujo corpo mudou, com o programa rodando.
-- **`types build --costs` e `types audit`:** mostram o que o programa aloca, copia e confere, e onde está o código sem garantias da biblioteca padrão.
+- **`types build --costs` e `types audit`:** mostram o que o programa aloca, copia, confere e libera, depois do otimizador, e cada `raw`, do programa e da biblioteca padrão, com o motivo escrito acima. `ptr<T>`, `raw { }` e o efeito `memory.raw` só existem na `std`: em um programa, são recusados (`T0302`) até o Types-6.
 - **`openInside(folder, path)`:** abre um arquivo só se ele estiver dentro da pasta. `fileResponse` passa a usá-la.
 
 **Deixa de ser aceito na 0.4.0:** `types query` e `types edit`; o nome `f32`; uma chamada genérica em que só a ordem dos casos de uma união dava o tipo; uma função `parse`, `checked`, `Map`, `Set` ou `compare` que só chama a si mesma; e `nome = outro;` em um parâmetro `ref`, que só mudava o nome dentro da função: use `let atual = nome;`. Algumas respostas de `fileResponse` mudam, e a saída de um defeito ganha linhas.

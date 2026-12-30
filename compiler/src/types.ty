@@ -1434,7 +1434,7 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
     && entry.declared === 0
     && !isDeclaredLater(m, token)
   ) {
-    if (!m.inLibrary) {
+    if (!m.inLibrary && !m.internal) {
       try rejectToken(ref m, 302, ONLY_IN_STD, 0);
     }
     advance(ref m);

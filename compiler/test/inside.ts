@@ -222,7 +222,7 @@ const changed = (text: string, ...changes: [string, string][]) => {
   return text;
 };
 const STOPS = windows ? 4 : 5;
-const START = 'export function openPart(folder: string, path: string): Inside {\n';
+const START = `export function openPart(folder: string, path: string): Inside ${windows ? "uses memory.raw " : ""}{\n`;
 const helpers = `
 // STOP=3: na parada 3, cria o arquivo parou e espera o teste, que faz a troca, criar o arquivo siga.
 function stop(number: u64): void {
@@ -246,18 +246,20 @@ if (windows) {
   copy = changed(copy,
     ["  const file = top === null ? OTHER : find(whole);\n", "  stop(1);\n  const file = top === null ? OTHER : find(whole);\n  stop(2);\n"],
     ["  let result = whyRefused(file, root, top);\n", "  let result = whyRefused(file, root, top);\n  const wasSame = isSame(file, folder, path);\n  stop(4);\n"],
-    ["    result = result === NOTHING ? failure() : result;\n", "    result = result === NOTHING ? failure() : result;\n    exchanged = wasSame && !isSame(file, folder, path);\n"],
+    ["      result = result === NOTHING ? failure() : result;\n", "      result = result === NOTHING ? failure() : result;\n      exchanged = wasSame && !isSame(file, folder, path);\n"],
     ["  const place = placeOfHandle(file);\n  const after", "  const place = placeOfHandle(file);\n  stop(3);\n  const after"]);
   copy += `
-function isSame(file: u64, folder: string, path: string): boolean {
+function isSame(file: u64, folder: string, path: string): boolean uses memory.raw {
   const again = find(\`\${folder}/\${path}\`);
   if (failed(again)) {
     return false;
   }
   const one = zeros(56);
   const other = zeros(56);
-  #call(#imported(GET_FACTS), file, addressOf(one), 0, 0, 0, 0);
-  #call(#imported(GET_FACTS), again, addressOf(other), 0, 0, 0, 0);
+  raw {
+    #call(#imported(GET_FACTS), file, addressOf(one), 0, 0, 0, 0);
+    #call(#imported(GET_FACTS), again, addressOf(other), 0, 0, 0, 0);
+  }
   closeHandle(again);
   return word32(one, 28) === word32(other, 28) && word64(one, 44) === word64(other, 44);
 }

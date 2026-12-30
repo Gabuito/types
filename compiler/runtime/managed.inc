@@ -64,6 +64,8 @@ managed:
         ENTRY   on_stop
         ENTRY   stops
         ENTRY   array_room
+        ENTRY   peek
+        ENTRY   poke
         align   ENTRY_SIZE, db 0xcc
         SIZED   managed, (MANAGED_CODE + MANAGED_FUNCTIONS)*ENTRY_SIZE
 

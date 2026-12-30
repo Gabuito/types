@@ -63,6 +63,7 @@ import {
   LIMITED_NULLABLE,
   LIMITED_NUMERIC,
   NEVER_CLOSED,
+  ONLY_IN_STD,
   P_ARROW,
   P_ASSIGN,
   P_BAR,
@@ -98,6 +99,7 @@ import {
   TY_I8,
   TY_MANAGED,
   TY_OWN,
+  TY_POINTER,
   TY_READONLY,
   TY_REF,
   TY_STRING,
@@ -111,6 +113,7 @@ import {
   W_LISTENER,
   W_MAP_TYPE,
   W_NUMBER,
+  W_PTR,
   W_SET_TYPE,
   W_TYPE,
   W_UNDEFINED,
@@ -133,6 +136,7 @@ import {
   peekNext,
   refusePlaced,
   rejectExpected,
+  skipLast,
   syntaxError,
 } from "./parser.ty";
 import {
@@ -1102,6 +1106,10 @@ function isDeclaredLater(m: Compiler, token: u64): boolean {
 }
 
 export function describeUnknown(ref m: Compiler, token: u64, file: u64): void {
+  if (wordAt(m, token) === W_PTR && m.tokens[token + 1].kind === P_LT) {
+    describe(ref m, 302, m.tokens[token].at, ONLY_IN_STD, token, 0, 0);
+    return;
+  }
   const isAbsence: boolean = wordAt(m, token) === W_UNDEFINED;
   if (!isAbsence) {
     suggestDeclared(ref m, token, typesHere(m, file), "interface type");
@@ -1423,6 +1431,21 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
     tellNumber(ref m, token);
     advance(ref m);
     return TY_F64;
+  }
+  if (
+    peekNext(m) === P_LT
+    && wordAt(m, token) === W_PTR
+    && (m.inLibrary || m.internal)
+    && entry.type === 0
+    && entry.declared === 0
+    && !isDeclaredLater(m, token)
+  ) {
+    advance(ref m);
+    advance(ref m);
+    const to: u64 = try parseScalar(ref m);
+    skipLast(ref m, P_GT);
+    try expect(ref m, P_GT);
+    return to | TY_POINTER;
   }
   if (!m.inLibrary && resourceNamed(m, name) !== 0) {
     try rejectToken(

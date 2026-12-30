@@ -89,7 +89,7 @@ function fillFrom(handle: u64, address: u64, size: usize, ref failure: u64[]): u
 }
 
 // All that a regular file has.
-export function readText(path: string): string throws FileFailed uses fs.read {
+export function readText(path: string): string throws FileFailed uses fs.read, memory.raw {
   try checkPath(path);
   const handle = try made(openFile(path, TO_READ), path);
   const size = sizeOfFile(handle);
@@ -103,8 +103,11 @@ export function readText(path: string): string throws FileFailed uses fs.read {
       break;
     }
     const longer = #text(Math.max(read * 2, read + more));
-    #copy(longer, 0, text, 0, read);
-    #copy(longer, read, rest, 0, more);
+    // The longer text has room for what was read and for these.
+    raw {
+      #copy(longer, 0, text, 0, read);
+      #copy(longer, read, rest, 0, more);
+    }
     text = longer;
     read += more;
     read += fillFrom(handle, addressOfText(text) + u64(read), text.length - read, ref failure);
@@ -184,7 +187,7 @@ function fill(ref f: FileReader): boolean throws FileFailed {
 }
 
 // The same in the middle of a line. If it fails, the parts that were taken wait again.
-function fillLine(ref f: FileReader, parts: string[]): boolean throws FileFailed {
+function fillLine(ref f: FileReader, parts: string[]): boolean throws FileFailed uses memory.raw {
   try {
     return try fill(ref f);
   } catch (e) {
@@ -193,8 +196,9 @@ function fillLine(ref f: FileReader, parts: string[]): boolean throws FileFailed
         if (parts.length !== 0) {
           const line = parts.join("");
           const room = #text(Math.max(line.length, ROOM) + 1);
-          for (let i: usize = 0; i < line.length; i++) {
-            #put(room, i, line[i]);
+          // The room is larger than the line.
+          raw {
+            #copy(room, 0, line, 0, line.length);
           }
           f.waiting = room;
           f.start = 0;
@@ -297,14 +301,17 @@ function empty(ref f: FileWriter): void throws FileFailed {
 
 // Writes a text, now or when there is more to write. If a write, a flush or a sync fails, all that
 // come next in this file fail in the same way, and so does closeFile.
-function #writerWrite(file: ref FileWriter, text: string): void throws FileFailed uses fs.write {
+function #writerWrite(file: ref FileWriter, text: string): void throws FileFailed uses fs.write, memory.raw {
   const f = #inside(file);
   try keep(ref f, 0);
   if (text.length > ROOM - f.end) {
     try empty(ref f);
   }
   if (text.length <= ROOM - f.end) {
-    #copy(f.waiting, f.end, text, 0, text.length);
+    // The text fits in what is free.
+    raw {
+      #copy(f.waiting, f.end, text, 0, text.length);
+    }
     f.end += text.length;
     return;
   }

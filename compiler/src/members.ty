@@ -41,6 +41,7 @@ import {
   isLiterals,
   isNullable,
   isParameter,
+  isPointer,
   isResource,
   isStruct,
   isUnion,
@@ -134,8 +135,10 @@ import {
   L_PARSE_I8,
   L_PARSE_SINGLE,
   L_PARSE_USIZE,
+  L_PEEK,
   L_PLACE,
   L_PLAIN,
+  L_POKE,
   L_POW,
   L_POWER,
   L_PUT,
@@ -146,9 +149,9 @@ import {
   L_REPEAT,
   L_REPLACE_ALL,
   L_REPORT,
-  L_ROOM,
   L_REVERSE,
   L_REVERSE_ALL,
+  L_ROOM,
   L_SAME,
   L_SET_ADD,
   L_SET_OF,
@@ -181,6 +184,8 @@ import {
   L_WRITER_SYNC,
   L_WRITER_WRITE,
   NONE,
+  OP_ADD,
+  OP_MUL,
   OP_NE,
   P_CHAIN,
   P_DOT,
@@ -203,6 +208,7 @@ import {
   TY_I64,
   TY_I8,
   TY_LISTENER,
+  TY_POINTER,
   TY_READONLY,
   TY_STRING,
   TY_U32,
@@ -1220,6 +1226,9 @@ export function checkMethod(
   if (type === TY_STRING) {
     return try checkTextMethod(ref m, ref n);
   }
+  if (isPointer(type)) {
+    return try checkPointerMethod(ref m, ref n, type - TY_POINTER);
+  }
   if (isResource(type)) {
     return try checkResourceMethod(ref m, ref n, type);
   }
@@ -1269,6 +1278,62 @@ export function checkMethod(
   digits.value = 100;
   try becomeMethod(ref m, ref n, L_TO_FIXED);
   return TY_STRING;
+}
+
+// p.read(), p.write(x) and p.add(n), with n in elements, for a ptr<T>.
+function checkPointerMethod(ref m: Compiler, ref n: Node, to: u64): u64 throws Rejected | Limit {
+  const name: u64 = n.value;
+  const a = n.first!;
+  const size: u64 = 1 << sizeShift(to);
+  if (!m.inRaw) {
+    try rejectNode(
+      ref m,
+      302,
+      n,
+      "%1n reaches memory without checks, so it must be inside `raw { }`",
+      0,
+      0,
+    );
+  }
+  a.type = TY_U64;
+  if (name === W_READ) {
+    try checkValues(ref m, ref n, 0, 0, 0, 0);
+    try becomeMethod(ref m, ref n, L_PEEK);
+    const kind = try madeNumber(ref m, n, to, TY_U64);
+    try addArgument(ref m, ref n, ref kind);
+    return to;
+  }
+  if (name === W_WRITE) {
+    try checkValues(ref m, ref n, 1, 1, to, 0);
+    try becomeMethod(ref m, ref n, L_POKE);
+    const bytes = try madeNumber(ref m, n, size, TY_U64);
+    try addArgument(ref m, ref n, ref bytes);
+    return TY_VOID;
+  }
+  if (name !== W_ADD) {
+    try rejectNode(ref m, 311, n, "a `ptr` has only `read`, `write` and `add`", 0, 0);
+  }
+  try checkValues(ref m, ref n, 1, 1, TY_U64, 0);
+  let far = n.second!.first!;
+  if (size !== 1) {
+    const whole = try made(ref m, n, E_BINARY, TY_U64);
+    whole.op = OP_MUL;
+    whole.first = far;
+    whole.second = try madeNumber(ref m, n, size, TY_U64);
+    far = whole;
+  }
+  const sum = try made(ref m, n, E_BINARY, TY_U64);
+  sum.op = OP_ADD;
+  sum.first = a;
+  sum.second = far;
+  const link = try made(ref m, n, S_EXPRESSION, 0);
+  link.first = sum;
+  n.kind = E_CALL;
+  n.value = TY_U64; // as in u64(sum), which changes nothing
+  n.flag = 1;
+  n.first = link;
+  n.second = null;
+  return to | TY_POINTER;
 }
 
 // The function of std that does what a method of a file or connection does, or 0.
@@ -1831,6 +1896,8 @@ export function managedFunctions(ref m: Compiler): void throws Limit {
   try managedFunction(ref m, L_ON_STOP, word, word);
   try managedFunction(ref m, L_STOPS, word, 0);
   try managedFunction(ref m, L_ROOM, all, size | size << 8 | word << 16);
+  try managedFunction(ref m, L_PEEK, all, word | word << 8);
+  try managedFunction(ref m, L_POKE, TY_VOID, word | all << 8 | word << 16);
   const fill = library(m, L_INPUT_FILL)!;
   fill.usesMask = USES_IN;
   fill.hostError = ERROR_READ;

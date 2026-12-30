@@ -95,10 +95,12 @@ const whole = types(["guide"]);
 expect(whole.exit === 0 && said(whole) === `# Types ${version}\n\n${text.trim()}\n`, "types guide imprime guide.md com a versão", said(whole).slice(0, 200));
 const modules = readdirSync(join(root, "compiler/std")).filter((name) => name.endsWith(".ty")).map((name) => name.slice(0, -3)).sort();
 for (const name of modules) {
-  const source = readFileSync(join(root, `compiler/std/${name}.ty`), "utf8").replaceAll("\r\n", "\n");
+  // memory.raw é só entre os arquivos da std: quem chama a função não o declara, então a página não o mostra.
+  const source = readFileSync(join(root, `compiler/std/${name}.ty`), "utf8").replaceAll("\r\n", "\n").replaceAll(", memory.raw {", " {").replaceAll(" uses memory.raw {", " {");
   const shown = types(["guide", `std/${name}`]);
   const page = said(shown);
   expect(shown.exit === 0 && page.startsWith(`# std/${name}\n\n`), `types guide std/${name}`, page.slice(0, 200));
+  expect(!page.includes("memory.raw"), `std/${name}: mostra memory.raw`);
   expect(text.includes(`\`std/${name}\``), `guide.md não cita std/${name}`);
   const exported = [...source.matchAll(/^export (function|class|interface|type|const) (\w+)/gm)];
   const listed = [...page.matchAll(/^(function|class|interface|type|const) (\w+)/gm)];

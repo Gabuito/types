@@ -70,6 +70,8 @@ start 5-presas inside.ts
 start 5-montagens mounts.ts
 start 5-testes tests.ts
 start 5-sozinhas alone.ts
+start 5-custos costs.ts
+start 5-auditoria audit.ts
 start 5-biblioteca library.ts
 start 5-exemplos docs.ts
 start 5-paginas pages.ts
@@ -139,6 +141,8 @@ start 8-presas-wine inside.ts --wine --count 3000
 start 8-testes-wine tests.ts --wine
 start 8-estilo-wine format.ts --wine --seed "$seed" --every 5 --count 60
 start 8-sozinhas-wine alone.ts --wine
+start 8-custos-wine costs.ts --wine
+start 8-auditoria-wine audit.ts --wine
 start 8-biblioteca-wine library.ts --wine
 start 8-exemplos-wine docs.ts --wine
 start 8-paginas-wine pages.ts --wine

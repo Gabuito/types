@@ -158,6 +158,7 @@ export function optimize(ref m: Compiler, ref g: Graph, ref f: Func): Allotment 
     shape = improve(ref g);
     const objects = objectsOf(ref g);
     const count: u64 = g.count;
+    const whole: boolean[] = twice.map((one) => false); // the loops that stay as they were written
     for (let loop: u64 = 1; loop < g.loops; loop++) {
       const guard: u64 = g.guard[loop];
       if (
@@ -165,8 +166,14 @@ export function optimize(ref m: Compiler, ref g: Graph, ref f: Func): Allotment 
         && g.op[guard] === I_GUARD
         && !checkAhead(ref g, shape, loop, guard, objects, count)
       ) {
+        whole[g.value[guard]] = true;
         g.op[guard] = I_CONSTANT; // 0: the loop as it was written
         g.value[guard] = 0;
+      }
+    }
+    for (let i: u64 = 0; i < g.count; i++) {
+      if (g.isAside[i] !== 0 && whole[g.isAside[i]]) {
+        g.isAside[i] = 0;
       }
     }
     shape = joinAll(ref g);

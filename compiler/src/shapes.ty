@@ -143,6 +143,25 @@ export interface Line {
 export interface Inlined {
   readonly func: Func;
   readonly lines: u64;
+  readonly at: u64; // the call
+  readonly around: Inlined | null; // what has the call, if it is part of another one too
+}
+
+// What the code does besides what the program says, for types build --costs: one of COST_....
+export interface Cost {
+  readonly kind: u64;
+  readonly at: u64;
+  readonly amount: u64; // bytes, or the name of a variable, or which check
+  readonly type: u64;
+  readonly func: Func | null; // the function of the library that may allocate, and the one that is called here
+  readonly called: Func | null;
+  readonly aside: boolean; // only in the copy of a loop for when the checks before it fail
+}
+
+// A function of the library that calls another.
+export interface Reached {
+  readonly from: Func;
+  readonly to: Func;
 }
 
 // A function.
@@ -153,6 +172,8 @@ export interface Func {
   at: u64;
   isExport: boolean;
   isRaw: boolean;
+  hasRaw: boolean; // it has raw { }, only in std
+  declaresRaw: boolean; // uses memory.raw
   result: u64;
   count: u64; // number of parameters
   params: Symbol | null; // first parameter symbol, linked by next
@@ -190,6 +211,7 @@ export interface Func {
   hostError: u64; // host function: the error it throws, or 0
   extended: boolean; // raw: the result is known to be zero-extended
   library: boolean; // part of the library
+  allocates: boolean; // library: it may ask for memory, if m.costs
   wanted: boolean; // library: the program reaches it
   misuses: boolean; // library: it can say that its arguments are wrong
   imports: u64; // library: the functions of Windows that it calls by itself, one bit each
@@ -240,6 +262,8 @@ export function blankFunc(): Func {
     at: 0,
     isExport: false,
     isRaw: false,
+    hasRaw: false,
+    declaresRaw: false,
     result: 0,
     count: 0,
     params: null,
@@ -277,6 +301,7 @@ export function blankFunc(): Func {
     hostError: 0,
     extended: false,
     library: false,
+    allocates: false,
     wanted: false,
     misuses: false,
     imports: 0,
@@ -1093,7 +1118,16 @@ export interface Compiler {
   alike: Set<u64>; // those of the message that tell their files, because two have the same text
   sayEnd: u64; // where the text of a type is cut
   styling: boolean; // only the syntax of one file matters
+  hasRaw: boolean; // the function being read has raw { }
+  declaresRaw: boolean; // the effect just read is memory.raw
+  inRaw: boolean; // what is being checked is inside raw { }
   signatures: boolean; // find what literals change
+  costs: boolean; // --costs: keep what goes in the next two
+  costed: Cost[];
+  reaches: Reached[];
+  costAt: u64; // what is being generated, for those that do not have a place
+  freeAt: u64; // where the variables that end are released, or 0 if by an error
+  aside: boolean; // the instruction is of a copy of a loop that seldom runs
   tracing: boolean; // keep where each function is named
   mentions: Map<u64, boolean>; // those positions, and if it is there as a value
   repairName: u64; // of the function to call in the correction
@@ -1306,7 +1340,16 @@ export function blankCompiler(): Compiler {
     alike: new Set<u64>(),
     sayEnd: 0,
     styling: false,
+    hasRaw: false,
+    declaresRaw: false,
+    inRaw: false,
     signatures: false,
+    costs: false,
+    costed: [],
+    reaches: [],
+    costAt: 0,
+    freeAt: 0,
+    aside: false,
     tracing: false,
     mentions: new Map<u64, boolean>(),
     repairName: 0,

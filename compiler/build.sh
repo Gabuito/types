@@ -82,6 +82,8 @@ sed "s/0\.0\.0/$version/" types.json >"$project/types.json"
   literal RUNTIME_LINUX "$out/seed/runtime-linux.bin"
   literal RUNTIME_WINDOWS "$out/seed/runtime-windows.bin"
   literal MOVE "$out/seed/move.bin"
+  # What audit says: the lines that are not only comments.
+  echo "export const RUNTIME_LINES: u64 = $(cat runtime/*.inc runtime/*.asm | sed 's/;.*//' | grep -c '[^[:space:]]');"
   cat "$out/seed/frames.ty"
 } >"$project/src/made.ty"
 

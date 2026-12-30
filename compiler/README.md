@@ -73,6 +73,8 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `load.ty` | Os arquivos do programa, a partir do principal |
 | `main.ty` | Comando, arquivos e mensagens de erro |
 | `project.ty` | `types.json` |
+| `costs.ty` | `types build --costs`: o que o gerador põe no código além do que o programa diz |
+| `audit.ty` | `types audit`: cada `raw`, com o comentário de cima |
 | `system.ty` | Caminhos reais e conteúdo de pastas, em cada sistema |
 
 | Outras pastas | Conteúdo |
@@ -129,6 +131,8 @@ O programa não pode notar a diferença, nem em um defeito: o primeiro que acont
 - **As conferências de um laço que conta** são feitas uma vez antes dele (`ahead.ty`). A função é lida de novo, com duas cópias do laço: a rápida, sem elas, só roda se todas passariam. Se não, roda a outra, que é a escrita, e o defeito acontece na volta certa.
 - **Os registradores** (`allot.ty`) vão primeiro para os valores mais usados, contando os laços. Um valor tem um lugar só por toda a vida.
 - **O que o coletor não vê** fica vivo por outro caminho. Um endereço no meio de um objeto diz de qual objeto é (`owner`, no grafo), que vive enquanto o endereço for usado e, em uma chamada, até ela voltar. Em `std` e em `system.ty`, em que um endereço pode ser só um número, o objeto de cada variável fica também no quadro até a função acabar (`shelter`, em `build.ty`).
+
+Com `--costs`, o gerador anota cada alocação, cópia, conferência e liberação no momento em que escreve a instrução (`noteCost`, em `costs.ty`), então a lista é do código que existe, e não de uma previsão. O que é da biblioteca conta no lugar em que o programa a chama. No grafo, cada instrução diz se é da cópia do laço que faz todas as conferências (`isAside`), e a conferência que só existe ali sai como `before the loop`.
 
 As listas do grafo servem a todas as funções, uma depois da outra: fazê-las de novo custava mais que o trabalho delas. `--internal-plain` desliga o otimizador e `--internal-did` escreve o que ele fez. Os dois são só para os testes.
 
@@ -268,6 +272,8 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `mounts.ts` | `fileResponse` e `openInside` no Linux: só devolvem um arquivo que se alcança a partir da pasta, pelas pastas que o contêm. Montagens, também uma que esconde o arquivo, outra raiz, uma pasta fechada, nomes que não são comuns, sem `/proc`, e um arquivo trocado por `rename` 200 mil vezes durante as chamadas |
 | `process.ts` | `std/process`: argumentos, entrada, limites, e o fim de todos os descendentes, também dos que saíram do grupo e da sessão, dos que criam o próximo e terminam sem parar, e de uma árvore que cresce até o limite de processos. A mesma conferência com o `strace` |
 | `tests.ts` | `types test` e `std/test`: o que é relatado de cada tipo de falha, também de um processo que termina antes do teste, o fim de tudo se o comando é encerrado por um sinal, a ordem de cada semente, o limite de `--jobs`, as pastas próprias, o binário igual com e sem testes, e `assertEqual` com 400 pares de valores sorteados contra um comparador escrito a partir do documento |
+| `costs.ts` | `types build --costs`: a lista exata dos programas de `costs.txt`, para os dois sistemas. Nos de `programs*.txt`, com e sem o otimizador, onde o programa para com um defeito há a conferência, e quem usa memória com dono tem a alocação |
+| `audit.ts` | `types audit`, também de toda a `std`, em que cada `raw { }` precisa ter o motivo. O que a `std` não pode é conferido em cópias do compilador com o texto dela trocado. No Linux, `readText` de 100 MB usa até 1,1 vez o tamanho |
 | `alone.ts` | Cada função de `std` chamada em um programa que não faz mais nada: o runtime vai para o executável em partes, e aqui uma que falte aparece |
 | `errors.ts` | Programas estragados ao acaso, com enganos comuns ou qualquer troca, contra a última versão publicada: a resposta é a mesma, com o mesmo texto inteiro, e só difere o que `differences.ts` lista, com a parte da norma que manda mudar. A lista volta a zero quando a referência passa para a versão seguinte. Dois enganos em funções diferentes aparecem os dois. Cada correção, sozinha, elimina o seu erro, e `check --fix` deixa menos erros e nenhuma correção, ou não toca no arquivo. A saída conta cada diferença. Só no Linux |
 | `mistakes.ts` | Cem programas com um engano cada, em `mistakes.txt`, escritos antes das correções, os de `mistakes-std.txt`, com nomes de `std`, e os de `mistakes-ts.txt`, as 62 formas comuns de TypeScript medidas na 0.5.1 e mais oito, com a mensagem inteira: um só erro, no lugar marcado, com a correção, a sugestão ou nenhuma, como o caso diz. Aplicada, o programa escreve o esperado |

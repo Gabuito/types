@@ -1,3 +1,8 @@
+import {
+  noteCost,
+  noteFree,
+  noteReach,
+} from "./costs.ty";
 import { errorsOf, importOf } from "./check.ty";
 import {
   elementOf,
@@ -22,6 +27,8 @@ import {
   ARRAY_CAPACITY,
   ARRAY_SIZE,
   ARRAY_STORAGE,
+  COST_ALLOCATES,
+  COST_CHECKS,
   DEFECT_BOUNDS,
   DEFECT_CONVERT,
   DEFECT_OVERFLOW,
@@ -67,8 +74,10 @@ import {
   L_MISUSE,
   L_ON_STOP,
   L_OWNED,
+  L_PEEK,
   L_PLACE,
   L_PLAIN,
+  L_POKE,
   L_POWER,
   L_REPORT,
   L_ROOM,
@@ -705,8 +714,8 @@ function placeRuntime(ref m: Compiler, c: ref u8[]): void {
     for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
       const name: u64 = FIRST_MANAGED + i <= L_INPUT_TAKE
         ? FIRST_MANAGED + i
-        : i === MANAGED_FUNCTIONS - 1 ? L_ROOM
-        : LAST_MANAGED + 2 + i - MANAGED_FUNCTIONS;
+        : i >= MANAGED_FUNCTIONS - 3 ? L_ROOM + 3 + i - MANAGED_FUNCTIONS
+        : LAST_MANAGED + 4 + i - MANAGED_FUNCTIONS;
       const f = globalSymbol(m, name)!.func!;
       f.address = managed + RT_ENTRY * (RM_FUNCTIONS + i);
     }
@@ -734,6 +743,8 @@ export function partsUsed(m: Compiler): u64 {
     || isPartUsed(m, L_CALL_LONG)
     || isPartUsed(m, L_PLACE)
     || isPartUsed(m, L_WORD)
+    || isPartUsed(m, L_PEEK)
+    || isPartUsed(m, L_POKE)
     || isPartUsed(m, L_WINDOWS)
     || isPartUsed(m, L_MISUSE)
     || isPartUsed(m, L_ENVIRONMENT)
@@ -1044,6 +1055,9 @@ function generateBody(
   ref f: Func,
 ): void throws Limit {
   m.within = null;
+  m.aside = false;
+  m.costAt = f.at;
+  m.freeAt = 0;
   m.held = null;
   m.chain = null;
   m.loop = null;
@@ -1104,7 +1118,8 @@ function generatePlainly(ref m: Compiler, c: ref u8[], ref f: Func): void throws
   const body = f.body!;
   try generateStatement(ref m, ref c, ref body);
   const chain = m.chain;
-  freeChain(ref m, ref c, chain, null);
+  m.freeAt = body.value;
+  freeChain(ref m, ref c, chain, null, body.mask);
   if (f.result === TY_VOID) {
     emit2(ref m, ref c, 0x31, 0xc0); // the exit code of a void main
   }
@@ -1456,7 +1471,8 @@ function chainAdd(ref m: Compiler, symbol: Symbol): void throws Limit {
   }
 }
 
-function freeSymbol(ref m: Compiler, c: ref u8[], symbol: Symbol): void {
+function freeSymbol(ref m: Compiler, c: ref u8[], symbol: Symbol, released: boolean): void {
+  noteFree(ref m, released ? 0 : m.freeAt, symbol.name);
   operandSymbol(ref m, symbol);
   load(ref m, ref c, TY_U64, RAX);
   const type: u64 = symbol.type;
@@ -1474,10 +1490,11 @@ function callFree(ref m: Compiler, c: ref u8[], type: u64): void {
   callRuntime(ref m, ref c, RT_FREE);
 }
 
-function freeChain(ref m: Compiler, c: ref u8[], from: Owned | null, to: Owned | null): void {
+// Those in released have 0 by now, so the call does nothing.
+function freeChain(ref m: Compiler, c: ref u8[], from: Owned | null, to: Owned | null, released: u64): void {
   for (let link: Owned | null = from; link !== to; link = link!.previous) {
     const symbol = link!.symbol!;
-    freeSymbol(ref m, ref c, symbol);
+    freeSymbol(ref m, ref c, symbol, symbol.bit !== NONE && (released >> symbol.bit & 1) !== 0);
   }
 }
 
@@ -1490,7 +1507,7 @@ export function freeMask(ref m: Compiler, c: ref u8[], mask: u64): void {
     const symbol = link.symbol!;
     const bit: u64 = symbol.bit;
     if (bit !== NONE && (mask >> bit & 1) !== 0) {
-      freeSymbol(ref m, ref c, symbol);
+      freeSymbol(ref m, ref c, symbol, false);
       clearSymbol(ref m, ref c, symbol);
     }
   }
@@ -1599,7 +1616,8 @@ export function throwStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
       }
       operandFrame(ref m, slot);
       encode(ref m, ref c, 0x89, RDX, 0);
-      freeChain(ref m, ref c, from, to);
+      m.freeAt = 0;
+      freeChain(ref m, ref c, from, to, 0);
       operandFrame(ref m, slot);
       encode(ref m, ref c, 0x8b, RDX, 0);
     }
@@ -1671,6 +1689,7 @@ export function defectIf(
   kind: u64,
   at: u64,
 ): void throws Limit {
+  noteCost(ref m, COST_CHECKS, at, kind, 0);
   if (m.checked && kind >= DEFECT_OVERFLOW && kind <= DEFECT_SHIFT) {
     const error: u64 = m.checkedErrors[kind === DEFECT_OVERFLOW ? 0 : kind === DEFECT_ZERO ? 1 : 2];
     m.throwsAt = at;
@@ -1739,6 +1758,9 @@ export function generateStatement(ref m: Compiler, c: ref u8[], ref n: Node): vo
   const kind: u64 = n.kind;
   const a = n.first;
   const regions: u64 = m.regionsUsed;
+  const freeAt: u64 = m.freeAt;
+  m.freeAt = n.at;
+  m.costAt = n.at;
   if (kind === S_ASSIGN) {
     try generateAssign(ref m, ref c, ref n);
   } else if (kind === S_EXPRESSION) {
@@ -1781,7 +1803,7 @@ export function generateStatement(ref m: Compiler, c: ref u8[], ref n: Node): vo
     }
     const from = m.chain;
     const to = target!.chain;
-    freeChain(ref m, ref c, from, to);
+    freeChain(ref m, ref c, from, to, n.mask);
     const label: u64 = kind === S_BREAK ? target!.breaks : target!.continues;
     try jump(ref m, ref c, label);
   } else {
@@ -1789,16 +1811,18 @@ export function generateStatement(ref m: Compiler, c: ref u8[], ref n: Node): vo
     for (let statement: Node | null = a; statement !== null; statement = statement.next) {
       try generateStatement(ref m, ref c, ref statement);
     }
-    leaveScope(ref m, ref c, chain);
+    m.freeAt = kind === S_BLOCK ? n.value : n.at;
+    leaveScope(ref m, ref c, chain, kind === S_BLOCK ? n.mask : 0);
   }
   m.regionsUsed = regions;
+  m.freeAt = freeAt;
 }
 
 // Releases the variables declared since the chain was as given.
-function leaveScope(ref m: Compiler, c: ref u8[], chain: Owned | null): void {
+function leaveScope(ref m: Compiler, c: ref u8[], chain: Owned | null, released: u64): void {
   const from = m.chain;
   m.chain = chain;
-  freeChain(ref m, ref c, from, chain);
+  freeChain(ref m, ref c, from, chain, released);
 }
 
 // if (condition) { x = yes; } else { x = no; }, which is x = condition ? yes : no.
@@ -1900,7 +1924,7 @@ function generateLoop(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
   m.loop = outer;
   const mask: u64 = n.mask;
   freeMask(ref m, ref c, mask);
-  leaveScope(ref m, ref c, chain);
+  leaveScope(ref m, ref c, chain, 0);
 }
 
 function generateReturn(ref m: Compiler, c: ref u8[], ref n: Node): void throws Limit {
@@ -1921,7 +1945,7 @@ function generateReturn(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
   const chain = m.chain;
   if (chain !== null) {
     try pushValue(ref m, ref c, type);
-    freeChain(ref m, ref c, chain, null);
+    freeChain(ref m, ref c, chain, null, n.mask);
     popValue(ref m, ref c, type, 0);
   }
   if (reports(m, f)) {
@@ -3160,9 +3184,11 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
       const symbol = symbolOf(argument)!;
       clearSymbol(ref m, ref c, symbol);
     }
+    noteFree(ref m, n.at, argument.kind === E_NAME ? argument.value : 0);
     callFree(ref m, ref c, from);
   } else if (name === W_ALLOC) {
     const type: u64 = n.note;
+    noteCost(ref m, COST_ALLOCATES, n.at, 0, n.type);
     emit1(ref m, ref c, 0xb9); // mov ecx, size
     emit32(ref m, ref c, sizeOf(m, type));
     callRuntime(ref m, ref c, RT_ALLOC);
@@ -3170,6 +3196,7 @@ function generateCall(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
     const label: u64 = try throwLabel(ref m, ERROR_MEMORY);
     try jumpIf(ref m, ref c, CC_E, label);
   } else if (name === W_READ_INPUT) {
+    noteCost(ref m, COST_ALLOCATES, n.at, 0, n.type);
     callRuntime(ref m, ref c, RT_READ_ALL);
     markCall(ref m, n.at);
     emit4(ref m, ref c, 0x48, 0x83, 0xf8, 0xfe); // cmp rax, -2
@@ -3513,6 +3540,7 @@ export function callUser(
     passTarget(ref m, ref c, target);
   }
   try emitCall(ref m, ref c, f);
+  noteReach(ref m, f, n.at);
   markCall(ref m, n.at);
   takeBack(ref m, ref c, f, n.first);
   m.throwsAt = n.at;

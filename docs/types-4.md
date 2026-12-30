@@ -3,7 +3,7 @@
 Types-4 adds to [Types-3](types-3.md) data stored by value (`struct`), an independent copy (`copy`), a way to exchange two places, a `catch` that undoes and lets the error go on, defects that show who called, functions replaced in a running program, and an optimizer. This document sets the rules and only says what changes. What it does not mention stays as in Types-3, [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
 
 - A summary in Portuguese is in [resumo-types-4.md](resumo-types-4.md).
-- **What is in the compiler:** [version 0.4.0](#14-version-040), [`struct`](#2-struct), [`ref` to a scalar or a `struct`](#3-ref-to-a-scalar-or-a-struct) and [reading beside it](#two-places-in-the-same-call), `fill`, `set`, [`f32`](#4-f32), [the exchange](#5-exchanging-two-places), [`copy`](#6-copy), [`readonly` objects](#7-readonly-objects), [the `catch` that undoes](#8-undoing-and-letting-the-error-go-on), [a defect that shows who called](#9-a-defect-shows-who-called), [the executable](#10-the-executable), [the optimizer](#13-the-optimizer), without the speed that it asks for, and [version 0.6.0](#19-version-060). The rest is not there yet, and is refused. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
+- **What is in the compiler:** [version 0.4.0](#14-version-040), [`struct`](#2-struct), [`ref` to a scalar or a `struct`](#3-ref-to-a-scalar-or-a-struct) and [reading beside it](#two-places-in-the-same-call), `fill`, `set`, [`f32`](#4-f32), [the exchange](#5-exchanging-two-places), [`copy`](#6-copy), [`readonly` objects](#7-readonly-objects), [the `catch` that undoes](#8-undoing-and-letting-the-error-go-on), [a defect that shows who called](#9-a-defect-shows-who-called), [the executable](#10-the-executable), [`--costs` and `audit`](#12-types-build---costs-and-types-audit), [the optimizer](#13-the-optimizer), without the speed that it asks for, and [version 0.6.0](#19-version-060). Only [replacing functions](#11-replacing-functions-in-a-running-program) is not there yet, and is refused. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the five documents is refused, never accepted with another meaning.
 - A valid Types-3 program is a valid Types-4 program with the same result, except for what [version 0.4.0](#14-version-040) and [version 0.6.0](#19-version-060) change and [section 16](#16-compatibility) lists. Every program that is no longer accepted is refused with a message, or stops with a defect of its own, and never changes its meaning silently.
 
@@ -407,8 +407,29 @@ src/world.ty:31:1 frees: line
 
   A copy of a `struct` is listed above 64 bytes. An allocation whose size is not known says `allocates an array`, or what it is.
 
-- **`types audit [file.ty] [--json]`** lists each function with `raw`, of the program and of the modules of `std` that it uses, with the comment written above it, or `no reason`, and the number of lines of Assembly of the runtime.
+  The other forms, and what a line means:
+
+  - `allocates a text`, `allocates a Map`, `allocates a Set`, and `allocates when the array is full`, for `push` and what comes after `...`. A number that may be `null` and does not fit in 63 bits says `allocates 16 bytes: u64`, a function that keeps variables, `allocates 24 bytes: a function`, and each variable that it keeps and that changes, `allocates 16 bytes: a variable that a function keeps`.
+  - `fill`, `set`, `pop` and a `for...of` that copies each element have the line of the copy, with the size of one element, however many there are. What comes after `...` and `slice` only have the allocation.
+  - What happens inside the library is not listed line by line. A call to a function of the library or of `std` that can allocate says `allocates in split`, at the place of the call.
+  - The checks are of `an index`, `an overflow`, `a division`, `a conversion`, `a shift` and `a null`. One that the optimizer took out of a loop says `checks an index before the loop`: it is made once, and not in each turn.
+  - `frees: line` is at the `}`, `return`, `break` or `continue` where the variable ends, or at the `free(line)`. What an error frees on its way out is not listed.
+  - A line says what the code at that place can do, not how many times. A function that is never called is not in the program, so it has no lines, and one that becomes part of others is listed where it is written.
+  - It is an error of use with `-o`, and accepts `--target`. In JSON, each line is `{"at":"src/world.ty:12:9","cost":"allocates 48 bytes: World"}`.
+
+- **`types audit [file.ty] [--json]`** lists each function with `raw`, of the program and of the modules of `std` that it uses, with the comment written above it, or `no reason`, and the number of lines of Assembly of the runtime:
+
+```
+src/hash.ty:12:1 rotate: The compiler has no rotation of 32 bits.
+std/fs:107:5 readText: The longer text has room for what was read and for these.
+the runtime has 5639 lines of Assembly
+```
+
+  Each `raw x64` function and each `raw { }` block has its line, with the comment that is right above it, or above the `export`. The modules of `std` are those of the system where the command runs. The lines of Assembly are those that are not only a comment, for both systems. In JSON, each line is `{"function":"readText","at":"std/fs:107:5","reason":"..."}`, with `null` if there is no reason, and the last one is `{"runtimeLines":5639}`.
+
 - **`raw` with pointers, only in `std`:** `ptr<T>` and the effect `memory.raw` exist only in the files of `std`, where each use needs a comment with the reason. In a program they are refused until Types-6: `T0302`, with that reason.
+  - `raw { ... }` is a statement. What reaches memory without checks is refused outside of it: `T0302`. A function that has one declares `uses memory.raw`: `T0601`. The functions that call it do not inherit the effect, because `std` answers for its own blocks, so no program sees it. `types audit` shows them.
+  - `ptr<T>(address)`, where `T` is an integer type, makes a pointer from a `u64`, and `u64(p)` gives the address back. Inside `raw { }`, `p.read()` and `p.write(x)` reach what is there, and `p.add(n)` moves by `n` values, with the check for overflow.
 
 ## 13. The optimizer
 

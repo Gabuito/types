@@ -1286,3 +1286,28 @@ function f(a: f64): f64 { return Math.§pow(a); }
 === T0304 Math.pow de dois literais, sem o tipo
 function f(): void { const a = Math.pow(§2, 3); }
 --- nothing here tells the type of this number: convert it, as in `u32(1)`
+=== T0302 ptr em um programa, no tipo de uma variável
+export function main(): void { const p: §ptr<u8> = 1; }
+--- `ptr`: pointers and `raw { }` exist only in `std` until Types-6, because nothing checks what they reach
+=== T0302 ptr em um programa, no tipo de um parâmetro
+function f(p: §ptr<u8>): void { }
+--- `ptr`: pointers and `raw { }` exist only in `std` until Types-6, because nothing checks what they reach
+=== T0302 ptr em um programa, no tipo de um campo
+interface A { p: §ptr<u64>; }
+--- `ptr`: pointers and `raw { }` exist only in `std` until Types-6, because nothing checks what they reach
+=== T0302 ptr em um programa, a partir de um número
+export function main(): void { const p = §ptr<u8>(1); }
+--- `ptr`: pointers and `raw { }` exist only in `std` until Types-6, because nothing checks what they reach
+=== T0302 raw { } em um programa
+export function main(): void { §raw { } }
+--- `raw`: pointers and `raw { }` exist only in `std` until Types-6, because nothing checks what they reach
+=== T0302 memory.raw em um programa
+function f(): void uses §memory.raw { }
+--- `memory`: pointers and `raw { }` exist only in `std` until Types-6, because nothing checks what they reach
+=== T0302 memory.raw em um programa, depois de outro efeito
+function f(): void uses io.out, §memory.raw { }
+--- `memory`: pointers and `raw { }` exist only in `std` until Types-6, because nothing checks what they reach
+=== ok um programa com os próprios ptr, raw e memory
+interface ptr<T> { value: T; }
+function memory<T>(one: ptr<T>): T { return one.value; }
+export function main(): void { const raw: ptr<u8> = { value: 1 }; let x = memory<u8>(raw); x = 2; }

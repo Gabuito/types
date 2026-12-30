@@ -139,20 +139,29 @@ function tell(pipe: u64, what: u64, value: u64): void {
   ask(CALL_WRITE, pipe, addressOf(message), 16);
 }
 
-function leave(): void {
-  #call(CALL_END, 0, 0, 0, 0, 0, 0);
+function leave(): void uses memory.raw {
+  // The call gets numbers, not addresses.
+  raw {
+    #call(CALL_END, 0, 0, 0, 0, 0, 0);
+  }
 }
 
-function defaultFor(signal: u64): void {
+function defaultFor(signal: u64): void uses memory.raw {
   const action = zeros(32);
-  #call(CALL_SIGNAL_ACTION, signal, addressOf(action), 0, 8, 0, 0);
+  // The system reads the action from an array that is alive, with the size that it expects.
+  raw {
+    #call(CALL_SIGNAL_ACTION, signal, addressOf(action), 0, 8, 0, 0);
+  }
 }
 
 // Becomes the program. If that fails, tells why. Its ends of the pipes are out of the way of 0, 1
 // and 2, so this needs no more files than those.
-function become(pipes: u8[], path: string, args: Arguments, directory: string | null, mask: u8[]): void {
+function become(pipes: u8[], path: string, args: Arguments, directory: string | null, mask: u8[]): void uses memory.raw {
   defaultFor(SIGNAL_PIPE); // this program ignores it
-  #call(CALL_SIGNAL_MASK, 2, addressOf(mask), 0, 8, 0, 0);
+  // The texts and lists whose addresses go to the system are in variables until it answers.
+  raw {
+    #call(CALL_SIGNAL_MASK, 2, addressOf(mask), 0, 8, 0, 0);
+  }
   let result: u64 = 0;
   for (let i: usize = 0; i < 3; i++) {
     const copied = ask(CALL_COPY_TO, i === 0 ? readEnd(pipes, 0) : writeEnd(pipes, i), u64(i), 0);
@@ -169,12 +178,15 @@ function become(pipes: u8[], path: string, args: Arguments, directory: string | 
 }
 
 // Of each process, its number and that of its parent. False if /proc is not that of these processes.
-function processes(self: u64, ref found: u64[], ref parents: u64[]): boolean {
+function processes(self: u64, ref found: u64[], ref parents: u64[]): boolean uses memory.raw {
   const link = zeros(32);
   const path = "/proc/self\0";
-  const size: u64 = #call(CALL_READ_LINK, addressOfText(path), addressOf(link), 32, 0, 0, 0);
-  if (size > 32 || textAt(link, 0, usize(size)) !== `${self}`) {
-    return false;
+  // The system writes to an array no more than its size.
+  raw {
+    const size: u64 = #call(CALL_READ_LINK, addressOfText(path), addressOf(link), 32, 0, 0, 0);
+    if (size > 32 || textAt(link, 0, usize(size)) !== `${self}`) {
+      return false;
+    }
   }
   const names: string[] = [];
   listNames("/proc", ref names);
@@ -271,89 +283,95 @@ function clear(child: u64, ref children: Children): void {
 // that never stops starting others runs out of them. A process without a parent goes to the guard, so
 // nothing is left when the guard has no child. Until then does it all again, but not forever: one that
 // belongs to another user cannot be ended.
-function endAll(child: u64, isEnded: boolean): void {
-  const self: u64 = #call(CALL_PROCESS, 0, 0, 0, 0, 0, 0);
-  const path = `/proc/self/task/${self}/children`;
-  const bytes = zeros(32768);
-  const only = zeros(8);
-  put64(ref only, 0, 1 << (SIGNAL_CHILD - 1));
-  const pause = zeros(16);
-  put64(ref pause, 8, 5_000_000); // nanoseconds
-  const deadline = steady() + LONGEST_END;
-  const children: Children = { hasSome: true, isFirstOne: !isEnded };
-  while (true) {
-    const seen = new Set<u64>();
-    let last: u64[] = [];
-    let isListed = true;
-    let more = true;
-    while (more && steady() < deadline) {
-      for (let i: u32 = 0; i < 10; i++) {
-        clear(child, ref children);
-        strikeChildren(path, SIGNAL_STOP, ref bytes);
+function endAll(child: u64, isEnded: boolean): void uses memory.raw {
+  // The system reads from two arrays that are alive, with the sizes that it expects.
+  raw {
+    const self: u64 = #call(CALL_PROCESS, 0, 0, 0, 0, 0, 0);
+    const path = `/proc/self/task/${self}/children`;
+    const bytes = zeros(32768);
+    const only = zeros(8);
+    put64(ref only, 0, 1 << (SIGNAL_CHILD - 1));
+    const pause = zeros(16);
+    put64(ref pause, 8, 5_000_000); // nanoseconds
+    const deadline = steady() + LONGEST_END;
+    const children: Children = { hasSome: true, isFirstOne: !isEnded };
+    while (true) {
+      const seen = new Set<u64>();
+      let last: u64[] = [];
+      let isListed = true;
+      let more = true;
+      while (more && steady() < deadline) {
+        for (let i: u32 = 0; i < 10; i++) {
+          clear(child, ref children);
+          strikeChildren(path, SIGNAL_STOP, ref bytes);
+        }
+        last = [];
+        isListed = strike(self, self, SIGNAL_STOP, ref last);
+        more = false;
+        for (const process of last) {
+          more = more || !seen.has(process);
+          seen.add(process);
+        }
       }
-      last = [];
-      isListed = strike(self, self, SIGNAL_STOP, ref last);
-      more = false;
       for (const process of last) {
-        more = more || !seen.has(process);
-        seen.add(process);
+        ask(CALL_KILL, process, SIGNAL_KILL, 0);
       }
-    }
-    for (const process of last) {
-      ask(CALL_KILL, process, SIGNAL_KILL, 0);
-    }
-    if (!isListed && children.isFirstOne) { // only the program itself is known
-      ask(CALL_KILL, child, SIGNAL_KILL, 0);
-    }
-    const isDenied = strikeChildren(path, SIGNAL_KILL, ref bytes);
-    let isEnding = true;
-    for (let i: u32 = 0; i < 100 && isEnding && children.hasSome; i++) { // one that was not found can keep ending
-      isEnding = !failed(outcome(#call(CALL_SIGNAL_WAIT, addressOf(only), 0, addressOf(pause), 8, 0, 0)));
-      clear(child, ref children);
-    }
-    if (!children.hasSome || isDenied || steady() >= deadline) {
-      return;
+      if (!isListed && children.isFirstOne) { // only the program itself is known
+        ask(CALL_KILL, child, SIGNAL_KILL, 0);
+      }
+      const isDenied = strikeChildren(path, SIGNAL_KILL, ref bytes);
+      let isEnding = true;
+      for (let i: u32 = 0; i < 100 && isEnding && children.hasSome; i++) { // one that was not found can keep ending
+        isEnding = !failed(outcome(#call(CALL_SIGNAL_WAIT, addressOf(only), 0, addressOf(pause), 8, 0, 0)));
+        clear(child, ref children);
+      }
+      if (!children.hasSome || isDenied || steady() >= deadline) {
+        return;
+      }
     }
   }
 }
 
-function guard(ref pipes: u8[], parent: u64, path: string, args: Arguments, directory: string | null, mask: u8[], ends: boolean): void {
-  #call(CALL_PROCESS_CONTROL, 1, ends ? END_ALL : LEAVE, 0, 0, 0, 0); // PR_SET_PDEATHSIG
-  if (#call(CALL_PARENT, 0, 0, 0, 0, 0, 0) !== parent) {
-    leave();
-  }
-  #call(CALL_PROCESS_CONTROL, 36, 1, 0, 0, 0, 0); // PR_SET_CHILD_SUBREAPER
-  defaultFor(SIGNAL_CHILD); // whoever ignores it never knows how a process ended
-  const child: u64 = #call(CALL_FORK, 0, 0, 0, 0, 0, 0);
-  if (child === 0) {
-    become(pipes, path, args, directory, mask);
-  }
-  const messages = writeEnd(pipes, 3);
-  if (failed(outcome(child))) {
-    tell(messages, NOT_STARTED, asKind(outcome(child), OTHER));
-    leave();
-  }
-  for (let i: usize = 0; i < 7; i++) {
-    closeEnd(ref pipes, i);
-  }
-  const all = zeros(8).fill(255);
-  const status = zeros(8);
-  let isEnded = false;
-  while (true) {
-    const signal: u64 = #call(CALL_SIGNAL_WAIT, addressOf(all), 0, 0, 8, 0, 0);
-    if (signal === LEAVE) {
+function guard(ref pipes: u8[], parent: u64, path: string, args: Arguments, directory: string | null, mask: u8[], ends: boolean): void uses memory.raw {
+  // The calls get numbers, or the address of an array that is alive.
+  raw {
+    #call(CALL_PROCESS_CONTROL, 1, ends ? END_ALL : LEAVE, 0, 0, 0, 0); // PR_SET_PDEATHSIG
+    if (#call(CALL_PARENT, 0, 0, 0, 0, 0, 0) !== parent) {
       leave();
     }
-    if (signal === END_ALL) {
-      endAll(child, isEnded);
+    #call(CALL_PROCESS_CONTROL, 36, 1, 0, 0, 0, 0); // PR_SET_CHILD_SUBREAPER
+    defaultFor(SIGNAL_CHILD); // whoever ignores it never knows how a process ended
+    const child: u64 = #call(CALL_FORK, 0, 0, 0, 0, 0, 0);
+    if (child === 0) {
+      become(pipes, path, args, directory, mask);
+    }
+    const messages = writeEnd(pipes, 3);
+    if (failed(outcome(child))) {
+      tell(messages, NOT_STARTED, asKind(outcome(child), OTHER));
       leave();
     }
-    let ended: u64 = 1;
-    while (signal === SIGNAL_CHILD && ended !== 0 && !failed(ended)) {
-      ended = ask(CALL_WAIT, NOTHING, addressOf(status), 1); // WNOHANG
-      if (ended === child) {
-        isEnded = true;
-        tell(messages, ENDED, word32(status, 0));
+    for (let i: usize = 0; i < 7; i++) {
+      closeEnd(ref pipes, i);
+    }
+    const all = zeros(8).fill(255);
+    const status = zeros(8);
+    let isEnded = false;
+    while (true) {
+      const signal: u64 = #call(CALL_SIGNAL_WAIT, addressOf(all), 0, 0, 8, 0, 0);
+      if (signal === LEAVE) {
+        leave();
+      }
+      if (signal === END_ALL) {
+        endAll(child, isEnded);
+        leave();
+      }
+      let ended: u64 = 1;
+      while (signal === SIGNAL_CHILD && ended !== 0 && !failed(ended)) {
+        ended = ask(CALL_WAIT, NOTHING, addressOf(status), 1); // WNOHANG
+        if (ended === child) {
+          isEnded = true;
+          tell(messages, ENDED, word32(status, 0));
+        }
       }
     }
   }
@@ -390,7 +408,7 @@ function receiveRest(ref pipes: u8[], which: usize, ref c: Collected, limit: usi
 
 // Exchanges bytes with the program, after waiting for so many milliseconds at most if there are
 // none. True if it ended, or if there is no more to do with it: then finish must come.
-export function step(ref r: Running, wait: u64): boolean {
+export function step(ref r: Running, wait: u64): boolean uses memory.raw {
   if (r.result !== 0) {
     return true;
   }
@@ -414,17 +432,20 @@ export function step(ref r: Running, wait: u64): boolean {
   for (let i: usize = 0; i < 4; i++) {
     events.push(word32(list, i * 8 + 4) >> 16);
   }
-  if (events[0] !== 0) {
-    const text = r.order.input;
-    const count: u64 = #call(CALL_WRITE, input, addressOfText(text) + u64(r.sent), u64(text.length - r.sent), 0, 0, 0);
-    if (failed(outcome(count))) {
-      if (count !== TRY_AGAIN && count !== 0xfffffffffffffffc) { // it does not want to read more
-        closeEnd(ref r.pipes, 1);
-      }
-    } else {
-      r.sent += usize(count);
-      if (r.sent === text.length) {
-        closeEnd(ref r.pipes, 1);
+  // The system reads and writes in arrays and texts that are alive, up to the sizes that it is given.
+  raw {
+    if (events[0] !== 0) {
+      const text = r.order.input;
+      const count: u64 = #call(CALL_WRITE, input, addressOfText(text) + u64(r.sent), u64(text.length - r.sent), 0, 0, 0);
+      if (failed(outcome(count))) {
+        if (count !== TRY_AGAIN && count !== 0xfffffffffffffffc) { // it does not want to read more
+          closeEnd(ref r.pipes, 1);
+        }
+      } else {
+        r.sent += usize(count);
+        if (r.sent === text.length) {
+          closeEnd(ref r.pipes, 1);
+        }
       }
     }
   }
@@ -454,7 +475,7 @@ export function step(ref r: Running, wait: u64): boolean {
 }
 
 // Starts a program. If it fails, that is in the result.
-export function begin(order: Order): Running {
+export function begin(order: Order): Running uses memory.raw {
   const running = newRunning(order);
   const failure: u64[] = [0];
   const path = find(order.program, order.directory !== null, ref failure);
@@ -485,30 +506,33 @@ export function begin(order: Order): Running {
       put32(ref pipes, place * 4, other);
     }
   }
-  const self: u64 = #call(CALL_PROCESS, 0, 0, 0, 0, 0, 0);
-  const all = zeros(8).fill(255);
-  const mask = zeros(8);
-  // The guard starts with all the signals blocked, or else the first one would end it.
-  const blocked = outcome(#call(CALL_SIGNAL_MASK, 2, addressOf(all), addressOf(mask), 8, 0, 0));
-  if (failed(blocked)) {
-    running.result = asKind(blocked, OTHER);
-    return running;
+  // The system writes to arrays that are alive, with the sizes that it expects.
+  raw {
+    const self: u64 = #call(CALL_PROCESS, 0, 0, 0, 0, 0, 0);
+    const all = zeros(8).fill(255);
+    const mask = zeros(8);
+    // The guard starts with all the signals blocked, or else the first one would end it.
+    const blocked = outcome(#call(CALL_SIGNAL_MASK, 2, addressOf(all), addressOf(mask), 8, 0, 0));
+    if (failed(blocked)) {
+      running.result = asKind(blocked, OTHER);
+      return running;
+    }
+    const helper: u64 = #call(CALL_FORK, 0, 0, 0, 0, 0, 0);
+    if (helper === 0) {
+      guard(ref pipes, self, path, args, order.directory, mask, order.ends);
+    }
+    #call(CALL_SIGNAL_MASK, 2, addressOf(mask), 0, 8, 0, 0);
+    if (failed(outcome(helper))) {
+      running.result = asKind(outcome(helper), OTHER);
+      return running;
+    }
+    running.handles.push(helper);
+    for (const place of theirs) {
+      closeEnd(ref pipes, place);
+    }
+    running.deadline = steady() + order.timeout * 1_000_000;
+    #call(CALL_FILE_CONTROL, writeEnd(pipes, 0), 4, 0x801, 0, 0, 0); // F_SETFL: writes only what fits
   }
-  const helper: u64 = #call(CALL_FORK, 0, 0, 0, 0, 0, 0);
-  if (helper === 0) {
-    guard(ref pipes, self, path, args, order.directory, mask, order.ends);
-  }
-  #call(CALL_SIGNAL_MASK, 2, addressOf(mask), 0, 8, 0, 0);
-  if (failed(outcome(helper))) {
-    running.result = asKind(outcome(helper), OTHER);
-    return running;
-  }
-  running.handles.push(helper);
-  for (const place of theirs) {
-    closeEnd(ref pipes, place);
-  }
-  running.deadline = steady() + order.timeout * 1_000_000;
-  #call(CALL_FILE_CONTROL, writeEnd(pipes, 0), 4, 0x801, 0, 0, 0); // F_SETFL: writes only what fits
   if (order.input === "") {
     closeEnd(ref pipes, 1); // before another one starts, whose guard would keep it open
   }
@@ -519,19 +543,22 @@ export function begin(order: Order): Running {
 // it go on until it leaves. If it does not in a second, something stops it again and again: if the program has
 // to end, this stops all of it, and the guard does the rest. If that takes too long, ends the guard, and what is
 // left of the program goes on.
-function waitFor(guard: u64, pipes: u8[], isEnding: boolean): void {
-  const self: u64 = #call(CALL_PROCESS, 0, 0, 0, 0, 0, 0);
-  const start = steady();
-  const list = zeros(8);
-  while (ask(CALL_WAIT, guard, 0, 1) === 0) { // WNOHANG
-    const time = steady() - start;
-    if (isEnding && time > PATIENCE) {
-      const stopped: u64[] = [];
-      strike(self, guard, SIGNAL_STOP, ref stopped);
+function waitFor(guard: u64, pipes: u8[], isEnding: boolean): void uses memory.raw {
+  // The system writes to an array that is alive, with the size that it expects.
+  raw {
+    const self: u64 = #call(CALL_PROCESS, 0, 0, 0, 0, 0, 0);
+    const start = steady();
+    const list = zeros(8);
+    while (ask(CALL_WAIT, guard, 0, 1) === 0) { // WNOHANG
+      const time = steady() - start;
+      if (isEnding && time > PATIENCE) {
+        const stopped: u64[] = [];
+        strike(self, guard, SIGNAL_STOP, ref stopped);
+      }
+      ask(CALL_KILL, guard, time < (isEnding ? LONGEST_LEAVE : PATIENCE) ? SIGNAL_CONTINUE : SIGNAL_KILL, 0);
+      put32(ref list, 0, readEnd(pipes, 3)); // it closes when the guard leaves, which ends this wait at once
+      ask(CALL_POLL, addressOf(list), 1, 5);
     }
-    ask(CALL_KILL, guard, time < (isEnding ? LONGEST_LEAVE : PATIENCE) ? SIGNAL_CONTINUE : SIGNAL_KILL, 0);
-    put32(ref list, 0, readEnd(pipes, 3)); // it closes when the guard leaves, which ends this wait at once
-    ask(CALL_POLL, addressOf(list), 1, 5);
   }
 }
 

@@ -1,3 +1,4 @@
+import { noteCopy, noteCost } from "./costs.ty";
 import { negate } from "./check.ty";
 import {
   elementOf,
@@ -16,10 +17,15 @@ import {
 import { rootOf } from "./copies.ty";
 import {
   ARRAY_CAPACITY,
+  ARRAY_SIZE,
   ARRAY_STORAGE,
+  BOX_SIZE,
   COMPARE_MAYBE,
   COMPARE_MAYBE_F32,
   COMPARE_MAYBE_F64,
+  COST_ALLOCATES,
+  COST_GROWS,
+  COST_REACHES,
   DEFECT_BOUNDS,
   DEFECT_CONVERT,
   DEFECT_NULL,
@@ -33,9 +39,9 @@ import {
   E_COPY,
   E_FIELD,
   E_FILLED,
+  E_GROW,
   E_INDEX,
   E_INT,
-  E_GROW,
   E_KEPT,
   E_LAMBDA,
   E_LET,
@@ -256,6 +262,7 @@ function widen(ref m: Compiler, c: ref u8[], type: u64): void {
   emit3(ref m, ref c, 0x48, 0x89, 0xc1); // mov rcx, rax
   emit3(ref m, ref c, 0x48, 0x01, 0xc9); // add rcx, rcx
   emit2(ref m, ref c, base < TY_U8 ? 0x71 : 0x73, 7); // jno or jnc +7
+  noteCost(ref m, COST_ALLOCATES, m.costAt, BOX_SIZE, base);
   callManaged(ref m, ref c, RM_BOX);
   emit2(ref m, ref c, 0xeb, 3); // jmp +3
   emit3(ref m, ref c, 0x48, 0xff, 0xc1); // inc rcx
@@ -271,6 +278,7 @@ function generateWiden(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
     return;
   }
   try generateExpression(ref m, ref c, ref a);
+  m.costAt = n.at;
   widen(ref m, ref c, type);
 }
 
@@ -634,6 +642,7 @@ export function assignPlace(ref m: Compiler, c: ref u8[], ref n: Node): void thr
     }
     if (type === TY_STRING) {
       operandToRcx(ref m, ref c);
+      noteCost(ref m, COST_ALLOCATES, n.at, 0, TY_STRING);
       joinTwo(ref m, ref c);
     } else {
       const at: u64 = n.at;
@@ -642,6 +651,7 @@ export function assignPlace(ref m: Compiler, c: ref u8[], ref n: Node): void thr
   }
   try operandInside(ref m, ref c, place, root);
   if (isWhole(type)) {
+    noteCopy(ref m, value.at, type);
     try storeWhole(ref m, ref c, type);
   } else {
     storePlace(ref m, ref c, place);
@@ -715,6 +725,7 @@ function generateConcat(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
     passValue(ref m, ref c, position, register);
     position++;
   }
+  noteCost(ref m, COST_ALLOCATES, n.at, 0, TY_STRING);
   if (n.flag === 0) {
     callConcat(ref m, ref c, position);
   } else { // to the end of the variable that receives it
@@ -741,6 +752,7 @@ function generateObject(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
   }
   moveImmediate(ref m, ref c, record.size, RCX);
   moveImmediate(ref m, ref c, traced, RDX);
+  noteCost(ref m, COST_ALLOCATES, n.at, record.size, n.type);
   callManaged(ref m, ref c, RM_NEW_OBJECT);
   for (let part: Node | null = n.first; part !== null; part = part.next) {
     try room(ref m, c);
@@ -753,6 +765,7 @@ function generateObject(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
         operandTemp(ref m, part.op);
         load(ref m, ref c, TY_U64, RCX);
       }
+      noteCopy(ref m, value.at, value.type);
       try copyBytes(ref m, ref c, RCX, 0, RAX, offset, sizeOf(m, value.type));
       continue;
     }
@@ -795,6 +808,13 @@ function generateArray(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
   moveImmediate(ref m, ref c, count, RAX);
   moveImmediate(ref m, ref c, size, RCX);
   moveImmediate(ref m, ref c, arrayKind(element), RDX);
+  noteCost(
+    ref m,
+    COST_ALLOCATES,
+    n.at,
+    ARRAY_SIZE + (count === 0 ? 0 : OBJ_DATA + count * size),
+    n.type,
+  );
   callManaged(ref m, ref c, RM_NEW_ARRAY);
   if (count === 0) {
     return;
@@ -811,6 +831,7 @@ function generateArray(ref m: Compiler, c: ref u8[], ref n: Node): void throws L
     load(ref m, ref c, TY_U64, RDX);
     operandMemory(ref m, RDX, OBJ_DATA + i * size);
     if (isWhole(element)) {
+      noteCopy(ref m, value.at, element);
       try copyBytes(ref m, ref c, RAX, 0, RDX, OBJ_DATA + i * size, size);
     } else {
       storeAs(ref m, ref c, element);
@@ -850,6 +871,7 @@ function generateFilled(ref m: Compiler, c: ref u8[], ref n: Node): void throws 
   popValue(ref m, ref c, TY_U64, RDX);
   moveImmediate(ref m, ref c, sizeShift(type), RCX);
   moveImmediate(ref m, ref c, arrayKind(type), 8);
+  noteCost(ref m, COST_ALLOCATES, n.at, 0, n.type);
   callManaged(ref m, ref c, RM_FILLED);
   markCall(ref m, n.at);
 }
@@ -860,6 +882,7 @@ function generateGrow(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
   try generateExpression(ref m, ref c, ref array);
   emit3(ref m, ref c, 0x48, 0x89, 0xc1); // mov rcx, rax
   moveImmediate(ref m, ref c, sizeOf(m, elementOf(m, array.type)), RDX);
+  noteCost(ref m, COST_GROWS, n.at, 0, array.type);
   callManaged(ref m, ref c, RM_ARRAY_GROW);
   markCall(ref m, n.at);
 }
@@ -887,6 +910,7 @@ function generatePush(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
   encode(ref m, ref c, 0x3b, RDX, X_W);
   try jumpIf(ref m, ref c, CC_C, ready);
   moveImmediate(ref m, ref c, sizeOf(m, element), RDX);
+  noteCost(ref m, COST_GROWS, n.at, 0, array.type);
   callManaged(ref m, ref c, RM_ARRAY_GROW);
   markCall(ref m, n.at);
   bind(ref m, ready);
@@ -898,6 +922,7 @@ function generatePush(ref m: Compiler, c: ref u8[], ref n: Node): void throws Li
   m.offset = OBJ_DATA;
   if (isWhole(element)) {
     placeAddress(ref m, ref c, 8);
+    noteCopy(ref m, value.at, element);
     try copyBytes(ref m, ref c, RAX, 0, 8, 0, sizeOf(m, element));
   } else {
     storeAs(ref m, ref c, element);
@@ -923,6 +948,7 @@ function generatePop(ref m: Compiler, c: ref u8[], ref n: Node): void throws Lim
   operandStorage(ref m, ref c, element, RCX, RDX);
   loadElement(ref m, ref c, element);
   if (type !== element) {
+    m.costAt = n.at;
     widen(ref m, ref c, type);
   }
   try jump(ref m, ref c, end);
@@ -982,6 +1008,7 @@ export function generateEach(ref m: Compiler, c: ref u8[], ref n: Node): void th
     operandStorage(ref m, ref c, element, from, at);
   }
   if (target !== null) {
+    noteCopy(ref m, n.at, element);
     try copyOperand(ref m, ref c, target, sizeOf(m, element));
   } else {
     if (isStored) {
@@ -1201,6 +1228,7 @@ export function generateManaged(ref m: Compiler, c: ref u8[], ref n: Node): void
   } else if (kind === E_COPY) {
     const a4 = a!;
     try generateExpression(ref m, ref c, ref a4);
+    noteCost(ref m, COST_REACHES, n.at, 0, n.type);
     callManaged(ref m, ref c, RM_COPY);
     markCall(ref m, n.at);
   } else if (kind === E_PUSH) {

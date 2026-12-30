@@ -162,7 +162,8 @@ function guideOf(name: string, lines: string[]): string {
     }
     notes = [];
   }
-  return parts.join("\n\n");
+  // What the module does without checks is for `types audit`: a program does not declare it.
+  return parts.join("\n\n").replaceAll(", memory.raw", "").replaceAll(" uses memory.raw", "");
 }
 
 function endOfDeclaration(lines: string[], first: usize): usize {

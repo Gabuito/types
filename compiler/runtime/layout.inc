@@ -202,7 +202,7 @@ field D_ALERT,     0x13000, DATA_SIZE - 0x13000 ; Linux: the stack where a stack
 %define HOST_ENTRIES  5
 ; the entries of managed.inc
 %define MANAGED_CODE       19
-%define MANAGED_FUNCTIONS  42
+%define MANAGED_FUNCTIONS  44
 
 ; what std keeps a file or connection in, which close_resource reads: two references, and then
 %define RESOURCE_HANDLE    24

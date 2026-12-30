@@ -348,50 +348,56 @@ function bytesOf(unit: u32): usize {
   return unit < 0x80 ? 1 : unit < 0x800 ? 2 : 3;
 }
 
-function decode(text: string, start: usize, end: usize, shorter: usize): string {
+function decode(text: string, start: usize, end: usize, shorter: usize): string uses memory.raw {
   const result = #text(end - start - shorter);
   let to: usize = 0;
   let at = start;
-  while (at < end) {
-    const c = text[at];
-    if (c !== "\\") {
-      #put(result, to, c);
-      to++;
-      at++;
-      continue;
-    }
-    const escaped = text[at + 1];
-    if (escaped !== "u") {
-      #put(result, to, escaped === "b" ? 8 : escaped === "f" ? 12 : escaped === "n" ? 10 : escaped === "r" ? 13 : escaped === "t" ? 9 : escaped);
-      to++;
-      at += 2;
-      continue;
-    }
-    let point = unitAt(text, at + 2);
-    at += 6;
-    if (point >= 0xd800 && point <= 0xdfff) {
-      point = 0x10000 + ((point & 0x3ff) << 10) + (unitAt(text, at + 2) & 0x3ff);
+  // The text has the size that the reader counted for these same escapes.
+  raw {
+    while (at < end) {
+      const c = text[at];
+      if (c !== "\\") {
+        #put(result, to, c);
+        to++;
+        at++;
+        continue;
+      }
+      const escaped = text[at + 1];
+      if (escaped !== "u") {
+        #put(result, to, escaped === "b" ? 8 : escaped === "f" ? 12 : escaped === "n" ? 10 : escaped === "r" ? 13 : escaped === "t" ? 9 : escaped);
+        to++;
+        at += 2;
+        continue;
+      }
+      let point = unitAt(text, at + 2);
       at += 6;
+      if (point >= 0xd800 && point <= 0xdfff) {
+        point = 0x10000 + ((point & 0x3ff) << 10) + (unitAt(text, at + 2) & 0x3ff);
+        at += 6;
+      }
+      to = putPoint(result, to, point);
     }
-    to = putPoint(result, to, point);
   }
   return result;
 }
 
-function putPoint(result: string, at: usize, point: u32): usize {
-  if (point < 0x80) {
-    #put(result, at, u8(point));
-    return at + 1;
+function putPoint(result: string, at: usize, point: u32): usize uses memory.raw {
+  // Decode left room for the bytes of this character.
+  raw {
+    if (point < 0x80) {
+      #put(result, at, u8(point));
+      return at + 1;
+    }
+    let more: usize = point < 0x800 ? 1 : point < 0x10000 ? 2 : 3;
+    #put(result, at, u8((more === 1 ? 0xc0 : more === 2 ? 0xe0 : 0xf0) | point >> u32(more * 6)));
+    let to = at + 1;
+    while (more > 0) {
+      more--;
+      #put(result, to, u8(0x80 | point >> u32(more * 6) & 63));
+      to++;
+    }
+    return to;
   }
-  let more: usize = point < 0x800 ? 1 : point < 0x10000 ? 2 : 3;
-  #put(result, at, u8((more === 1 ? 0xc0 : more === 2 ? 0xe0 : 0xf0) | point >> u32(more * 6)));
-  let to = at + 1;
-  while (more > 0) {
-    more--;
-    #put(result, to, u8(0x80 | point >> u32(more * 6) & 63));
-    to++;
-  }
-  return to;
 }
 
 // The byte after the number that starts here.
@@ -903,7 +909,7 @@ function fail(t: Target, reason: string): void throws JsonFailed {
 }
 
 // Makes room for so many bytes more.
-function reserve(ref t: Target, more: usize): void throws JsonFailed {
+function reserve(ref t: Target, more: usize): void throws JsonFailed uses memory.raw {
   if (more <= t.text.length - t.used) {
     return;
   }
@@ -911,19 +917,28 @@ function reserve(ref t: Target, more: usize): void throws JsonFailed {
     try fail(t, "the text would have more than 256 MiB");
   }
   const text = #text(Math.min(LARGEST_TEXT, Math.max(t.text.length * 2, t.used + more)));
-  #copy(text, 0, t.text, 0, t.used);
+  // The new text is larger than what is used of the old one.
+  raw {
+    #copy(text, 0, t.text, 0, t.used);
+  }
   t.text = text;
 }
 
-function writeByte(ref t: Target, c: u8): void throws JsonFailed {
+function writeByte(ref t: Target, c: u8): void throws JsonFailed uses memory.raw {
   try reserve(ref t, 1);
-  #put(t.text, t.used, c);
+  // Reserve made room for it.
+  raw {
+    #put(t.text, t.used, c);
+  }
   t.used++;
 }
 
-function writePart(ref t: Target, part: string): void throws JsonFailed {
+function writePart(ref t: Target, part: string): void throws JsonFailed uses memory.raw {
   try reserve(ref t, part.length);
-  #copy(t.text, t.used, part, 0, part.length);
+  // Reserve made room for it.
+  raw {
+    #copy(t.text, t.used, part, 0, part.length);
+  }
   t.used += part.length;
 }
 
@@ -950,22 +965,25 @@ function comma(ref t: Target): void throws JsonFailed {
 }
 
 // The name of a field, which needs no escapes.
-function writeName(ref t: Target, name: string): void throws JsonFailed {
+function writeName(ref t: Target, name: string): void throws JsonFailed uses memory.raw {
   try reserve(ref t, name.length + 4);
-  if (!t.first) {
-    #put(t.text, t.used, ",");
-    t.used++;
+  // Reserve made room for the name, two quotes, a comma and a colon.
+  raw {
+    if (!t.first) {
+      #put(t.text, t.used, ",");
+      t.used++;
+    }
+    t.first = false;
+    #put(t.text, t.used, "\"");
+    #copy(t.text, t.used + 1, name, 0, name.length);
+    t.used += name.length + 1;
+    #put(t.text, t.used, "\"");
+    #put(t.text, t.used + 1, ":");
   }
-  t.first = false;
-  #put(t.text, t.used, "\"");
-  #copy(t.text, t.used + 1, name, 0, name.length);
-  t.used += name.length + 1;
-  #put(t.text, t.used, "\"");
-  #put(t.text, t.used + 1, ":");
   t.used += 2;
 }
 
-function writeText(ref t: Target, text: string): void throws JsonFailed {
+function writeText(ref t: Target, text: string): void throws JsonFailed uses memory.raw {
   let longer: usize = 0;
   let wide = false;
   for (let i = #plain(text, 0); i < text.length; i++) {
@@ -988,53 +1006,59 @@ function writeText(ref t: Target, text: string): void throws JsonFailed {
   try reserve(ref t, text.length + longer + 2);
   const to = t.text;
   let at = t.used;
-  #put(to, at, "\"");
-  at++;
-  if (longer === 0) {
-    #copy(to, at, text, 0, text.length);
-    at += text.length;
-  } else {
-    for (let i: usize = 0; i < text.length; i++) {
-      const c = text[i];
-      if (c >= 32 && c !== "\"" && c !== "\\") {
-        #put(to, at, c);
-        at++;
-        continue;
-      }
-      const letter: u8 = c === 8 ? "b" : c === 9 ? "t" : c === 10 ? "n" : c === 12 ? "f" : c === 13 ? "r" : c < 32 ? "u" : c;
-      #put(to, at, "\\");
-      #put(to, at + 1, letter);
-      at += 2;
-      if (letter === "u") {
-        #put(to, at, "0");
-        #put(to, at + 1, "0");
-        #put(to, at + 2, c < 16 ? "0" : "1");
-        const low: u8 = c & 15;
-        #put(to, at + 3, low < 10 ? low + 48 : low + 87);
-        at += 4;
+  // Reserve made room for the text, its quotes and what the escapes add, counted above.
+  raw {
+    #put(to, at, "\"");
+    at++;
+    if (longer === 0) {
+      #copy(to, at, text, 0, text.length);
+      at += text.length;
+    } else {
+      for (let i: usize = 0; i < text.length; i++) {
+        const c = text[i];
+        if (c >= 32 && c !== "\"" && c !== "\\") {
+          #put(to, at, c);
+          at++;
+          continue;
+        }
+        const letter: u8 = c === 8 ? "b" : c === 9 ? "t" : c === 10 ? "n" : c === 12 ? "f" : c === 13 ? "r" : c < 32 ? "u" : c;
+        #put(to, at, "\\");
+        #put(to, at + 1, letter);
+        at += 2;
+        if (letter === "u") {
+          #put(to, at, "0");
+          #put(to, at + 1, "0");
+          #put(to, at + 2, c < 16 ? "0" : "1");
+          const low: u8 = c & 15;
+          #put(to, at + 3, low < 10 ? low + 48 : low + 87);
+          at += 4;
+        }
       }
     }
+    #put(to, at, "\"");
   }
-  #put(to, at, "\"");
   t.used = at + 1;
 }
 
 // A whole number, given without its sign.
-function writeWhole(ref t: Target, value: u64, negative: boolean): void throws JsonFailed {
+function writeWhole(ref t: Target, value: u64, negative: boolean): void throws JsonFailed uses memory.raw {
   try reserve(ref t, 21);
-  if (negative) {
-    #put(t.text, t.used, "-");
-    t.used++;
-  }
-  let rest = value;
-  let digits: usize = 1;
-  for (let left = rest / 10; left !== 0; left /= 10) {
-    digits++;
-  }
-  t.used += digits;
-  for (let i: usize = 1; i <= digits; i++) {
-    #put(t.text, t.used - i, u8(rest % 10) + 48);
-    rest /= 10;
+  // A u64 has up to 20 digits and one sign, and reserve made room for 21 bytes.
+  raw {
+    if (negative) {
+      #put(t.text, t.used, "-");
+      t.used++;
+    }
+    let rest = value;
+    let digits: usize = 1;
+    for (let left = rest / 10; left !== 0; left /= 10) {
+      digits++;
+    }
+    t.used += digits;
+    for (let i: usize = 1; i <= digits; i++) {
+      #put(t.text, t.used - i, u8(rest % 10) + 48);
+      rest /= 10;
+    }
   }
 }
 
@@ -1049,7 +1073,7 @@ function writeFloat(ref t: Target, value: f64): void throws JsonFailed {
 
 // Writes a number with up to 15 digits, of which up to 8 after the point, as `${}` would. Two decimals
 // like that never have the same f64, so the first one found that has this value is its shortest text.
-function writeShort(ref t: Target, value: f64): boolean throws JsonFailed {
+function writeShort(ref t: Target, value: f64): boolean throws JsonFailed uses memory.raw {
   const size = Math.abs(value);
   if (size >= 1e14 || size < 0.001) {
     return false;
@@ -1073,11 +1097,14 @@ function writeShort(ref t: Target, value: f64): boolean throws JsonFailed {
   const scale = u64(TENS[places]);
   try writeWhole(ref t, digits / scale, value < 0.0);
   try reserve(ref t, places + 1);
-  #put(t.text, t.used, ".");
-  let rest = digits % scale;
-  for (let i = places; i > 0; i--) {
-    #put(t.text, t.used + i, u8(rest % 10) + 48);
-    rest /= 10;
+  // Reserve made room for the point and the places.
+  raw {
+    #put(t.text, t.used, ".");
+    let rest = digits % scale;
+    for (let i = places; i > 0; i--) {
+      #put(t.text, t.used + i, u8(rest % 10) + 48);
+      rest /= 10;
+    }
   }
   t.used += places + 1;
   return true;

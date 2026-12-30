@@ -1,3 +1,4 @@
+import { noteCopy } from "./costs.ty";
 import {
   elementOf,
   isFloat,
@@ -592,6 +593,7 @@ export function valueInto(
   const type: u64 = n.type;
   if (kind === E_NAME || kind === E_FIELD || kind === E_INDEX || kind === E_NARROW) {
     try operandPart(ref m, ref c, ref n);
+    noteCopy(ref m, n.at, type);
     try copyOperand(ref m, ref c, target, sizeOf(m, type));
   } else if (kind === E_INT) { // null, or #nothing() for a type without it: a value that nobody reads, whatever it has
     if (isNullable(type)) {
@@ -631,6 +633,7 @@ export function valueInto(
     }
     operandTarget(ref m, ref c, target, 0, RCX);
     placeAddress(ref m, ref c, RCX);
+    noteCopy(ref m, value.at, value.type);
     try fillElements(ref m, ref c, value.type, typeRecord(m, type).count);
   } else if (kind === E_CALL) {
     try callUser(ref m, ref c, ref n, target);
@@ -671,6 +674,7 @@ export function valueInto(
     testNull(ref m, ref c, a.type);
     try jumpIf(ref m, ref c, CC_E, other);
     operandMemory(ref m, RAX, 0);
+    noteCopy(ref m, n.at, type);
     try copyOperand(ref m, ref c, target, sizeOf(m, type));
     try jump(ref m, ref c, end);
     bind(ref m, other);
@@ -683,6 +687,7 @@ export function valueInto(
     testNull(ref m, ref c, a.type);
     try defectIf(ref m, ref c, CC_E, DEFECT_NULL, n.at);
     operandMemory(ref m, RAX, 0);
+    noteCopy(ref m, n.at, type);
     try copyOperand(ref m, ref c, target, sizeOf(m, type));
   } else if (kind === E_POP) {
     try popInto(ref m, ref c, ref n, target);
@@ -774,6 +779,7 @@ function popInto(ref m: Compiler, c: ref u8[], ref n: Node, target: Bytes): void
   operandMemory(ref m, RAX, OBJ_LENGTH);
   encode(ref m, ref c, 0x89, RDX, X_W);
   operandStorage(ref m, ref c, element, RAX, RDX);
+  noteCopy(ref m, n.at, element);
   try copyOperand(ref m, ref c, target, sizeOf(m, element));
   if (type !== element) {
     markNull(ref m, ref c, type, target, 1);
@@ -919,6 +925,7 @@ export function assignWhole(
     try generateExpression(ref m, ref c, ref value);
     addressOf(ref m, ref c, symbol, RCX);
     operandMemory(ref m, RCX, 0);
+    noteCopy(ref m, value.at, symbol.type);
     try storeWhole(ref m, ref c, symbol.type);
     return;
   }
@@ -930,6 +937,7 @@ export function assignWhole(
     }
     try borrow(ref m, ref c, ref value);
     operandFrame(ref m, symbol.slot);
+    noteCopy(ref m, value.at, symbol.type);
     try storeWhole(ref m, ref c, symbol.type);
     return;
   }
@@ -940,6 +948,7 @@ export function assignWhole(
   }
   operandFrame(ref m, symbol.home);
   placeAddress(ref m, ref c, RCX);
+  noteCopy(ref m, value.at, symbol.type);
   try copyBytes(ref m, ref c, RAX, 0, RCX, 0, sizeOf(m, symbol.type));
   operandSymbol(ref m, symbol);
   encode(ref m, ref c, 0x89, RCX, X_W);
@@ -950,6 +959,7 @@ export function storePart(ref m: Compiler, c: ref u8[], place: Node): void throw
   const root = rootOf(place);
   operandWhole(ref m, ref c, symbolOf(root)!, insideOf(m, place, root), RCX);
   if (isWhole(place.type)) {
+    noteCopy(ref m, place.at, place.type);
     try storeWhole(ref m, ref c, place.type);
   } else {
     storeAs(ref m, ref c, place.type);

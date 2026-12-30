@@ -12,9 +12,12 @@ const CLOCK_REAL: u64 = 0;
 const CLOCK_STEADY: u64 = 1;
 const INTERRUPTED: u64 = 0xfffffffffffffffc; // -EINTR
 
-function clock(which: u64): u8[] {
+function clock(which: u64): u8[] uses memory.raw {
   const time = zeros(16); // seconds and nanoseconds
-  #call(CALL_CLOCK, which, addressOf(time), 0, 0, 0, 0);
+  // The system writes to an array that is alive, with the size that it expects.
+  raw {
+    #call(CALL_CLOCK, which, addressOf(time), 0, 0, 0, 0);
+  }
   return time;
 }
 
@@ -30,7 +33,7 @@ export function steady(): u64 {
   return word64(time, 0) * 1_000_000_000 + word64(time, 8);
 }
 
-export function pause(ms: u32): void {
+export function pause(ms: u32): void uses memory.raw {
   const end = steady() + u64(ms) * 1_000_000;
   const time = zeros(16);
   const seconds = end / 1_000_000_000;
@@ -39,38 +42,47 @@ export function pause(ms: u32): void {
     time[i] = u8(seconds >> u64(i * 8) & 255);
     time[i + 8] = u8(rest >> u64(i * 8) & 255);
   }
-  while (#call(CALL_PAUSE, CLOCK_STEADY, 1, addressOf(time), 0, 0, 0) === INTERRUPTED) { // until the end
+  // The system reads from an array that is alive, with the size that it expects.
+  raw {
+    while (#call(CALL_PAUSE, CLOCK_STEADY, 1, addressOf(time), 0, 0, 0) === INTERRUPTED) { // until the end
+    }
   }
 }
 
 // Fills in the text with bytes that nobody can guess. False if the system has none to give.
-export function drawBytes(text: string): boolean {
+export function drawBytes(text: string): boolean uses memory.raw {
   let done: u64 = 0;
-  while (done < u64(text.length)) {
-    const count: u64 = #call(CALL_RANDOM, addressOfText(text) + done, u64(text.length) - done, 0, 0, 0, 0);
-    if (count === INTERRUPTED) {
-      continue;
+  // The system writes to the text no more than its size.
+  raw {
+    while (done < u64(text.length)) {
+      const count: u64 = #call(CALL_RANDOM, addressOfText(text) + done, u64(text.length) - done, 0, 0, 0, 0);
+      if (count === INTERRUPTED) {
+        continue;
+      }
+      if (count > NOTHING - 4096) {
+        return false;
+      }
+      done += count;
     }
-    if (count > NOTHING - 4096) {
-      return false;
-    }
-    done += count;
   }
   return true;
 }
 
-export function variable(name: string): string | null {
+export function variable(name: string): string | null uses memory.raw {
   if (name === "" || hasZero(name) || name.includes("=")) {
     return null;
   }
-  for (let at: u64 = #environment(); #word(at) !== 0; at += 8) {
-    const start: u64 = #word(at);
-    let i: usize = 0;
-    while (i < name.length && byteAt(start + u64(i)) === name[i]) {
-      i++;
-    }
-    if (i === name.length && byteAt(start + u64(i)) === 61) { // =
-      return textFrom(start + u64(i) + 1);
+  // The list of variables ends with a zero, and is there until the program ends.
+  raw {
+    for (let at: u64 = #environment(); ptr<u64>(at).read() !== 0; at += 8) {
+      const start: u64 = ptr<u64>(at).read();
+      let i: usize = 0;
+      while (i < name.length && byteAt(start + u64(i)) === name[i]) {
+        i++;
+      }
+      if (i === name.length && byteAt(start + u64(i)) === 61) { // =
+        return textFrom(start + u64(i) + 1);
+      }
     }
   }
   return null;
@@ -143,11 +155,14 @@ function kindFor(code: u64): u64 {
 }
 
 // The same call again if a signal interrupted it.
-export function ask(call: u64, a: u64, b: u64, c: u64): u64 {
-  while (true) {
-    const result: u64 = #call(call, a, b, c, 0, 0, 0);
-    if (result !== INTERRUPTED) {
-      return outcome(result);
+export function ask(call: u64, a: u64, b: u64, c: u64): u64 uses memory.raw {
+  // Who calls gives addresses of what is alive, with its size.
+  raw {
+    while (true) {
+      const result: u64 = #call(call, a, b, c, 0, 0, 0);
+      if (result !== INTERRUPTED) {
+        return outcome(result);
+      }
     }
   }
 }
@@ -158,7 +173,7 @@ export function askPath(call: u64, path: string, b: u64, c: u64): u64 {
 }
 
 // How is one of TO_.... Returns the number of the open file.
-export function openFile(path: string, how: u64): u64 {
+export function openFile(path: string, how: u64): u64 uses memory.raw {
   const flags: u64 = how === TO_READ ? NO_WAIT // a pipe without a writer would never open
     : how === TO_CREATE ? 1 | CREATE | EMPTY : how === TO_APPEND ? 1 | CREATE | APPEND : 1 | CREATE | NEW;
   const file = askPath(CALL_OPEN, path, flags | NOT_INHERITED, how === TO_CREATE_PRIVATE ? 0x180 : 0x1b6);
@@ -167,9 +182,12 @@ export function openFile(path: string, how: u64): u64 {
   }
   const status = zeros(144);
   const found = ask(CALL_STATUS_OF, file, addressOf(status), 0);
-  if (failed(found) || word32(status, 24) >> 12 !== 8) {
-    #call(CALL_CLOSE, file, 0, 0, 0, 0, 0);
-    return failed(found) ? found : NOT_FILE;
+  // The call gets the number of a file, not an address.
+  raw {
+    if (failed(found) || word32(status, 24) >> 12 !== 8) {
+      #call(CALL_CLOSE, file, 0, 0, 0, 0, 0);
+      return failed(found) ? found : NOT_FILE;
+    }
   }
   return file;
 }
@@ -287,17 +305,20 @@ const IN_USE: u64 = 0xffffffffffffffe6; // -ETXTBSY
 
 // Creates a file or empties the one that is there, which can be a program that is running: that one
 // goes on, without a name.
-export function openOver(path: string, isProgram: boolean): u64 {
+export function openOver(path: string, isProgram: boolean): u64 uses memory.raw {
   const ended = `${path}\0`;
-  while (true) {
-    const result: u64 = #call(CALL_OPEN, addressOfText(ended), 1 | CREATE | EMPTY | NOT_INHERITED, isProgram ? 0x1ff : 0x1b6, 0, 0, 0);
-    if (result === IN_USE) {
-      const gone = removeFile(path);
-      if (failed(gone)) {
-        return gone;
+  // The system reads the paths, which are alive and end with a zero.
+  raw {
+    while (true) {
+      const result: u64 = #call(CALL_OPEN, addressOfText(ended), 1 | CREATE | EMPTY | NOT_INHERITED, isProgram ? 0x1ff : 0x1b6, 0, 0, 0);
+      if (result === IN_USE) {
+        const gone = removeFile(path);
+        if (failed(gone)) {
+          return gone;
+        }
+      } else if (result !== INTERRUPTED) {
+        return outcome(result);
       }
-    } else if (result !== INTERRUPTED) {
-      return outcome(result);
     }
   }
 }
@@ -339,9 +360,12 @@ function notOnDisk(file: u64): boolean {
 }
 
 // The number is free after this, even if the last part of the file could not be saved.
-export function closeHandle(file: u64): u64 {
-  const result: u64 = #call(CALL_CLOSE, file, 0, 0, 0, 0, 0);
-  return result === INTERRUPTED ? 0 : outcome(result);
+export function closeHandle(file: u64): u64 uses memory.raw {
+  // The call gets a number, not an address.
+  raw {
+    const result: u64 = #call(CALL_CLOSE, file, 0, 0, 0, 0, 0);
+    return result === INTERRUPTED ? 0 : outcome(result);
+  }
 }
 
 // What is at the end of a path, or of the links that it leads to.
@@ -364,29 +388,32 @@ export function lookAt(path: string, ref facts: Facts, follows: boolean): u64 {
 }
 
 // Adds the names in a folder, in any order.
-export function listNames(path: string, ref names: string[]): u64 {
+export function listNames(path: string, ref names: string[]): u64 uses memory.raw {
   const folder = askPath(CALL_OPEN, path, FOLDER | NOT_INHERITED, 0);
   if (failed(folder)) {
     return folder;
   }
   const entries = zeros(32768);
-  while (true) {
-    const size = ask(CALL_LIST, folder, addressOf(entries), 32768);
-    if (size === 0 || failed(size)) {
-      #call(CALL_CLOSE, folder, 0, 0, 0, 0, 0);
-      return size;
-    }
-    let at: usize = 0;
-    while (at < usize(size)) {
-      let end = at + 19;
-      while (entries[end] !== 0) {
-        end++;
+  // The system writes to an array no more than its size.
+  raw {
+    while (true) {
+      const size = ask(CALL_LIST, folder, addressOf(entries), 32768);
+      if (size === 0 || failed(size)) {
+        #call(CALL_CLOSE, folder, 0, 0, 0, 0, 0);
+        return size;
       }
-      const name = textAt(entries, at + 19, end);
-      if (name !== "." && name !== "..") {
-        names.push(name);
+      let at: usize = 0;
+      while (at < usize(size)) {
+        let end = at + 19;
+        while (entries[end] !== 0) {
+          end++;
+        }
+        const name = textAt(entries, at + 19, end);
+        if (name !== "." && name !== "..") {
+          names.push(name);
+        }
+        at += usize(word16(entries, at + 16));
       }
-      at += usize(word16(entries, at + 16));
     }
   }
 }
@@ -404,7 +431,7 @@ export function removeFolder(path: string): u64 {
 }
 
 // A folder never takes the place of anything, but the system would let it replace an empty one.
-export function moveFile(from: string, to: string): u64 {
+export function moveFile(from: string, to: string): u64 uses memory.raw {
   const facts = blankFacts();
   const found = lookAt(from, ref facts, false);
   if (failed(found) || facts.type !== IS_DIRECTORY) {
@@ -412,18 +439,21 @@ export function moveFile(from: string, to: string): u64 {
   }
   const first = `${from}\0`;
   const second = `${to}\0`;
-  const result = outcome(#call(CALL_RENAME_NEW, HERE, addressOfText(first), HERE, addressOfText(second), 1, 0)); // RENAME_NOREPLACE
-  if (!failed(result)) {
-    return 0;
+  // The system reads the paths, which are alive and end with a zero.
+  raw {
+    const result = outcome(#call(CALL_RENAME_NEW, HERE, addressOfText(first), HERE, addressOfText(second), 1, 0)); // RENAME_NOREPLACE
+    if (!failed(result)) {
+      return 0;
+    }
+    // something is there, or the disk does not know how to do it, or the usual call will say what is wrong
+    const place = blankFacts();
+    const there = lookAt(to, ref place, false);
+    if (isFailure(there, NOT_FOUND) || (there === 0 && place.disk === facts.disk && place.number === facts.number)) {
+      return renameFile(from, to);
+    }
+    const kind: u64 = place.type === IS_DIRECTORY ? EXISTS : NOT_DIRECTORY;
+    return there !== 0 ? there : isFailure(result, EXISTS) ? asKind(result, kind) : kind;
   }
-  // something is there, or the disk does not know how to do it, or the usual call will say what is wrong
-  const place = blankFacts();
-  const there = lookAt(to, ref place, false);
-  if (isFailure(there, NOT_FOUND) || (there === 0 && place.disk === facts.disk && place.number === facts.number)) {
-    return renameFile(from, to);
-  }
-  const kind: u64 = place.type === IS_DIRECTORY ? EXISTS : NOT_DIRECTORY;
-  return there !== 0 ? there : isFailure(result, EXISTS) ? asKind(result, kind) : kind;
 }
 
 function renameFile(from: string, to: string): u64 {
@@ -470,18 +500,21 @@ export function shareAs(file: u64, path: string, facts: Facts): u64 {
 
 // Where a path leads if its last part is a link, even if there is nothing there. Null if it goes in
 // circles or cannot be read.
-export function linkEnd(path: string): string | null {
+export function linkEnd(path: string): string | null uses memory.raw {
   let here = path;
-  for (let i: u64 = 0; i < MOST_LINKS; i++) {
-    const bytes = zeros(LINK_SIZE);
-    const ended = `${here}\0`;
-    const size: u64 = #call(CALL_READ_LINK, addressOfText(ended), addressOf(bytes), u64(LINK_SIZE), 0, 0, 0);
-    if (size > u64(LINK_SIZE)) {
-      return here; // not a link, or whatever is wrong with it will be told by who opens it
+  // The system writes to an array no more than its size.
+  raw {
+    for (let i: u64 = 0; i < MOST_LINKS; i++) {
+      const bytes = zeros(LINK_SIZE);
+      const ended = `${here}\0`;
+      const size: u64 = #call(CALL_READ_LINK, addressOfText(ended), addressOf(bytes), u64(LINK_SIZE), 0, 0, 0);
+      if (size > u64(LINK_SIZE)) {
+        return here; // not a link, or whatever is wrong with it will be told by who opens it
+      }
+      const target = textAt(bytes, 0, usize(size));
+      const slash = lastSlash(here);
+      here = target.startsWith("/") ? target : `${here.slice(0, slash)}${target}`;
     }
-    const target = textAt(bytes, 0, usize(size));
-    const slash = lastSlash(here);
-    here = target.startsWith("/") ? target : `${here.slice(0, slash)}${target}`;
   }
   return null;
 }
@@ -498,13 +531,16 @@ function lastSlash(path: string): usize {
 // ---------------------------------------------------------------- this program
 
 // The name that who started this program gave to it, or "".
-export function ownName(): string {
+export function ownName(): string uses memory.raw {
   const first = #environment() - 8; // the zero that ends the arguments
   let count: u64 = 0;
-  while (#word(first - (count + 1) * 8) !== count) { // how many there are comes before them
-    count++;
+  // The arguments are right before the variables, with their count before them, until the program ends.
+  raw {
+    while (ptr<u64>(first - (count + 1) * 8).read() !== count) { // how many there are comes before them
+      count++;
+    }
+    return count === 0 ? "" : textFrom(ptr<u64>(first - count * 8).read());
   }
-  return count === 0 ? "" : textFrom(#word(first - count * 8));
 }
 
 // A path that runs this same program, also if its file has no name.

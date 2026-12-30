@@ -656,7 +656,8 @@ function isEffect(f: Styling): boolean {
   return kindAfter(f, 2) !== P_COLON
     && kindAfter(f, 1) !== KW_REF
     && kindAfter(f, 1) !== P_RPAREN
-    && kindAfter(f, 1) !== P_GT;
+    && kindAfter(f, 1) !== P_GT
+    && kindAfter(f, 1) !== P_SHR;
 }
 
 function effectPiece(ref f: Styling): Doc throws Rejected {

@@ -806,6 +806,40 @@ async function runRest(): Promise<void> {
   running.delete(session);
 }
 
+// Com pouco espaço para o código novo, o fim dele chega depressa: a troca é recusada inteira, e o programa segue com o código
+// que já tinha, também depois de outra tentativa.
+async function runFull(): Promise<void> {
+  const name = "espaço";
+  const text = (n: number) => `function f(): u32 {\n  return ${n};\n}\nfunction g(): u32 {\n  return ${n + 5};\n}\n${loop("f()} ${g()")}`;
+  const session = new Session(name, { "main.ty": text(0) }, ["main.ty", "--internal-small"]);
+  running.add(session);
+  try {
+    let last = 0, refusals = 0;
+    for (let n = 1; refusals < 3; n++) {
+      if (n > 400) throw new Error("o espaço não acabou");
+      if (await session.ask("a") !== `>${last} ${last + 5}`) throw new Error(`antes da mudança ${n}, o programa não usa a ${last}`);
+      session.save({ "main.ty": text(n) });
+      const said = (await session.answer()).replace(/in \d+ ms/, "in N ms");
+      if (said === refused("the program has no room for the new code")) refusals++;
+      else if (said === replaced(2, "f, g") && refusals === 0) last = n;
+      else throw new Error(`mudança ${n}: ${said}`);
+    }
+    if (last === 0) throw new Error("nenhuma mudança coube");
+    if (await session.ask("a") !== `>${last} ${last + 5}`) throw new Error("depois da recusa, o programa mudou");
+    session.save({ "main.ty": `${text(9)}+` }); // e o comando também segue
+    if (!(await session.answer()).includes("T0")) throw new Error("depois da recusa, um erro não foi mostrado");
+    await session.end();
+    if (session.exit !== 0) throw new Error(`fim ${session.exit}`);
+    passed++;
+    console.log(`o espaço acabou depois de ${last} mudanças`);
+  } catch (error) {
+    fail(name, (error as Error).message);
+  }
+  session.child.kill("SIGKILL");
+  running.delete(session);
+}
+
+if (isWanted("espaço")) await runFull();
 if (isWanted("fim")) await runRest();
 if (isWanted("vistas")) await runViews();
 if (options.speed) await runSpeed();

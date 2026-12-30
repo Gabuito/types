@@ -2070,7 +2070,8 @@ const A_INTERNAL: u64 = 6; // --internal, only for the compiler itself
 const A_FIX: u64 = 7; // --fix
 const A_COSTS: u64 = 10; // --costs
 const A_WATCH: u64 = 11; // --watch
-const A_SIZE: usize = 12;
+const A_SMALL: u64 = 12; // --internal-small: --watch with little room for new code, only for the tests
+const A_SIZE: usize = 13;
 const NO_ARGUMENT: u64 = 0xffffffff;
 
 function argumentLength(a: ref readonly u8[], start: u64): u64 {
@@ -2140,6 +2141,9 @@ function parseArguments(a: ref readonly u8[], o: ref u64[]): boolean {
       at = next;
     } else if (argumentIs(a, at, "--watch") && command === COMMAND_RUN) {
       o[A_WATCH] = 1;
+      at = next;
+    } else if (argumentIs(a, at, "--internal-small") && command === COMMAND_RUN) {
+      o[A_SMALL] = 1;
       at = next;
     } else if (argumentIs(a, at, "--costs") && command === COMMAND_BUILD) {
       o[A_COSTS] = 1;
@@ -3056,7 +3060,9 @@ function execute(
     ? pieceOf(a, o[A_OUTPUT], argumentLength(a, o[A_OUTPUT]))
     : "";
   if (o[A_WATCH] === 1) {
-    leave(try watch({ path, hasFile, debug: o[A_DEBUG], isPlain: o[A_PLAIN] === 1 }));
+    const isPlain: boolean = o[A_PLAIN] === 1;
+    const isSmall: boolean = o[A_SMALL] === 1;
+    leave(try watch({ path, hasFile, debug: o[A_DEBUG], isPlain, isSmall }));
   }
   if (isSourceName(target)) {
     writeError(

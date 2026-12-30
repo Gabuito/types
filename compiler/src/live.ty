@@ -454,6 +454,7 @@ export function placeUnit(
   const start: u64 = live.place;
   m.unitAt = start;
   m.pos = start;
+  try room(ref m, c);
   m.made = [];
   m.sites = [];
   m.lines = [null];

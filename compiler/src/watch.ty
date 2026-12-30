@@ -10,6 +10,7 @@ import {
   steady,
 } from "./attach.ty";
 import { blankKnown, shapeOf } from "./digest.ty";
+import { room } from "./encode.ty";
 import { generateProgram } from "./generate.ty";
 import { buildImage, imageSize } from "./image.ty";
 import {
@@ -35,7 +36,7 @@ import {
   reportLimit,
   roomFor,
 } from "./main.ty";
-import { Limit, Rejected } from "./memory.ty";
+import { LIMIT_PROGRAM, Limit, Rejected } from "./memory.ty";
 import { Link, NO_MODULE } from "./modules.ty";
 import { PROJECT_FILE } from "./project.ty";
 import { Source, quickFor, readChange } from "./quick.ty";
@@ -53,6 +54,7 @@ export interface Watching {
   readonly hasFile: boolean;
   readonly debug: u64;
   readonly isPlain: boolean;
+  readonly isSmall: boolean; // little room for new code
 }
 
 interface Watched {
@@ -77,9 +79,14 @@ const QUIET: u64 = 20000000; // nanoseconds without a file being saved
 const STEP: u64 = 5; // milliseconds between looks
 const APART: u64 = 0x1000000; // how far the next try is if a place is taken
 const TRIES: u64 = 8;
+const NO_ROOM: string =
+  "types: nothing was replaced: the program has no room for the new code: start the program again\n";
 
 // Room for the code of all the units, of which only what is used takes memory.
-function roomOfUnits(): usize {
+function roomOfUnits(isSmall: boolean): usize {
+  if (isSmall) {
+    return onWindows() ? 0x1200000 : 0x100000; // there, the first unit can go APART further
+  }
   return onWindows() ? 0x20000000 : 0x40000000;
 }
 
@@ -99,7 +106,7 @@ export function watch(watching: Watching): u64 throws OutOfMemory uses io.out, i
     files: [],
     since: 0,
   };
-  const c: own u8[] = try alloc<u8>(roomOfUnits());
+  const c: own u8[] = try alloc<u8>(roomOfUnits(watching.isSmall));
   let next: Next = "wait";
   while (next !== "end") {
     next = try version(ref session, ref c);
@@ -279,6 +286,7 @@ function version(
     m.pos = live.place;
     const saved = saveLive(live);
     try {
+      try room(ref m, c); // the place can be after the end of c
       try analyze(ref m, ref s, ref c);
       const shape = shapeOf(m, s);
       if (!session.isStarted) {
@@ -327,6 +335,10 @@ function version(
             try reportAll(ref m, s, false);
             return refuse(ref session, 103);
           }
+          if (session.isStarted && m.limit === LIMIT_PROGRAM) {
+            writeError(NO_ROOM);
+            return "wait";
+          }
           reportLimit(m.limit);
           return refuse(ref session, 104);
         case "OutOfMemory":
@@ -336,9 +348,7 @@ function version(
     undoUnit(ref live, saved); // something else is there
     tries++;
     if (tries === TRIES) {
-      writeError(
-        "types: nothing was replaced: the program has no room for the new code: start the program again\n",
-      );
+      writeError(NO_ROOM);
       return "wait";
     }
     live.place = saved.place + APART;

@@ -136,6 +136,7 @@ import {
   peekNext,
   refusePlaced,
   rejectExpected,
+  skipLast,
   syntaxError,
 } from "./parser.ty";
 import {
@@ -1442,6 +1443,7 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
     advance(ref m);
     advance(ref m);
     const to: u64 = try parseScalar(ref m);
+    skipLast(ref m, P_GT);
     try expect(ref m, P_GT);
     return to | TY_POINTER;
   }

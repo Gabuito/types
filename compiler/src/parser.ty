@@ -555,7 +555,7 @@ export function expect(ref m: Compiler, kind: u64): void throws Rejected {
 
 // The ; that ends this statement, or a constant of the file, if it is null.
 // The same after the comma that a list can have at its end.
-function skipLast(ref m: Compiler, close: u64): void {
+export function skipLast(ref m: Compiler, close: u64): void {
   if (peek(m) === P_COMMA && peekNext(m) === close) {
     advance(ref m);
   }

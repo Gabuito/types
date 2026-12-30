@@ -6,7 +6,7 @@ Sections, each shown alone by `types guide NAME`: Commands; A program; Numbers; 
 
 ```
 types check [file.ty] [--fix] [--json]     all errors at once; --fix applies the safe corrections
-types run [file.ty]                        compiles and runs
+types run [file.ty] [--watch]              compiles and runs; --watch replaces the functions changed by each save
 types build [file.ty] -o out [--target linux-x64 | windows-x64]
 types test [file.ty ...] [--only text]     runs the test(...) blocks and shows what failed, with the total
 types signatures [file.ty]                 every function with the errors and effects it has

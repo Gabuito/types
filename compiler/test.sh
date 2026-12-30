@@ -126,6 +126,10 @@ start 5-correcoes fix.ts
 start 5-formas forms.ts
 start 5-palavras words.ts
 wait
+start 5-trocas watch.ts --seed "$seed" --speed
+wait
+start 5-trocas-coleta watch.ts --only sorteio --collect --seed "$((seed + 100))" --count 250
+wait
 start 6-programas-wine programs.ts --wine
 start 7-aleatorios-wine fuzz.ts --wine --seed $((seed + 1000)) --count 100
 start 7-structs-wine structs.ts --wine --seed "$((seed + 1000))" --count 400 --layouts 80
@@ -149,6 +153,8 @@ start 8-paginas-wine pages.ts --wine
 start 8-projetos-wine examples.ts --wine
 start 8-manual-wine guide.ts --wine
 start 8-gramaticas-wine grammars.ts --wine --seed "$((seed + 1000))"
+wait
+start 8-trocas-wine watch.ts --wine --seed "$((seed + 1000))" --count 300
 wait
 start 8-colisoes-wine collisions.ts --wine
 wait

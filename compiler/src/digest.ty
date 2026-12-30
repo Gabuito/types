@@ -339,7 +339,8 @@ function addTypes(
       while (last < end && (kind !== KW_CONST || m.tokens[last].kind !== P_ASSIGN)) {
         last++;
       }
-      const key = `${kind === KW_CONST ? "constant " : ""}${keyOf(m, s, m.tokens[start + 1].value)}`;
+      const key =
+        `${kind === KW_CONST ? "constant " : ""}${keyOf(m, s, m.tokens[start + 1].value)}`;
       shape.types.set(key, digestOf(m, s, ref known, kind === KW_CONST ? start + 2 : start, last));
     }
     token = end;

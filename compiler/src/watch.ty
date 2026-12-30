@@ -1,4 +1,14 @@
-import { Running, forget, leave, openWires, pause, readAnswer, sendUnit, startProgram, steady } from "./attach.ty";
+import {
+  Running,
+  forget,
+  leave,
+  openWires,
+  pause,
+  readAnswer,
+  sendUnit,
+  startProgram,
+  steady,
+} from "./attach.ty";
 import { blankKnown, shapeOf } from "./digest.ty";
 import { generateProgram } from "./generate.ty";
 import { buildImage, imageSize } from "./image.ty";
@@ -16,7 +26,15 @@ import {
   undoUnit,
 } from "./live.ty";
 import { Loaded, Loading, loadProgram, readProgram } from "./load.ty";
-import { analyze, fileError, layText, loadProject, reportAll, reportLimit, roomFor } from "./main.ty";
+import {
+  analyze,
+  fileError,
+  layText,
+  loadProject,
+  reportAll,
+  reportLimit,
+  roomFor,
+} from "./main.ty";
 import { Limit, Rejected } from "./memory.ty";
 import { Link, NO_MODULE } from "./modules.ty";
 import { PROJECT_FILE } from "./project.ty";
@@ -66,9 +84,7 @@ function roomOfUnits(): usize {
 }
 
 // Returns the code of the program, or that of what is wrong before it starts.
-export function watch(
-  watching: Watching,
-): u64 throws OutOfMemory uses io.out, io.err, fs.read {
+export function watch(watching: Watching): u64 throws OutOfMemory uses io.out, io.err, fs.read {
   const running = openWires();
   if (running === null) {
     fileError("run", watching.path);
@@ -279,7 +295,9 @@ function version(
       }
       const change = compare(live, shape, paths);
       if (change.reasons.length > 0) {
-        writeError(`types: nothing was replaced: ${change.reasons.join(", ")}: start the program again\n`);
+        writeError(
+          `types: nothing was replaced: ${change.reasons.join(", ")}: start the program again\n`,
+        );
         return "wait";
       }
       if (change.changed.length === 0 && change.added.length === 0) {
@@ -318,7 +336,9 @@ function version(
     undoUnit(ref live, saved); // something else is there
     tries++;
     if (tries === TRIES) {
-      writeError("types: nothing was replaced: the program has no room for the new code: start the program again\n");
+      writeError(
+        "types: nothing was replaced: the program has no room for the new code: start the program again\n",
+      );
       return "wait";
     }
     live.place = saved.place + APART;

@@ -1,11 +1,4 @@
-import {
-  Piece,
-  Shape,
-  bodyOf,
-  functionKey,
-  functionName,
-  isReplaced,
-} from "./digest.ty";
+import { Piece, Shape, bodyOf, functionKey, functionName, isReplaced } from "./digest.ty";
 import {
   KW_CLASS,
   K_NAME,
@@ -15,17 +8,7 @@ import {
   W_OUT_OF_RANGE,
   W_WRITE_FAILED,
 } from "./defs.ty";
-import {
-  align16,
-  distance,
-  emit1,
-  emit2,
-  emit3,
-  emit32,
-  emit4,
-  put32,
-  room,
-} from "./encode.ty";
+import { align16, distance, emit1, emit2, emit3, emit32, emit4, put32, room } from "./encode.ty";
 import {
   generateFunction,
   lendAll,
@@ -232,8 +215,8 @@ export function place(live: Live, piece: Piece, ref change: Change): string {
   }
   change.changed.push(piece);
   const old = known.captured;
-  const isSame: boolean = old.length !== piece.captured.length
-    || old.every((one, i) => one === piece.captured[i]);
+  const isSame: boolean =
+    old.length !== piece.captured.length || old.every((one, i) => one === piece.captured[i]);
   return isSame ? "" : `what a function in \`${piece.name}\` captures changed`;
 }
 
@@ -336,12 +319,7 @@ export function placeStubs(ref m: Compiler, c: ref u8[]): void throws Limit {
 const TABLE: u64 = 24; // what a unit says of itself, before the table
 
 // The end of a unit, whose code starts at start and ends at end.
-export function placeTable(
-  ref m: Compiler,
-  c: ref u8[],
-  start: u64,
-  end: u64,
-): void throws Limit {
+export function placeTable(ref m: Compiler, c: ref u8[], start: u64, end: u64): void throws Limit {
   const live = m.live!;
   align16(ref m, ref c);
   const table: u64 = m.pos;
@@ -383,7 +361,11 @@ function needAll(
   last: Patch | null,
   ref waiting: Func[],
 ): void throws Limit {
-  for (let fix: Patch | null = isText ? m.stringFixes : m.callFixes; fix !== last && fix !== null; fix = fix.next) {
+  for (
+    let fix: Patch | null = isText ? m.stringFixes : m.callFixes;
+    fix !== last && fix !== null;
+    fix = fix.next
+  ) {
     let f = fix.func;
     if (f !== null && f.slot === 0 && f.address === 0 && f !== m.mover) {
       if (isReplaced(f)) { // of the program, and it never had code
@@ -405,7 +387,12 @@ export function takeLent(ref m: Compiler): void {
 }
 
 // The program has the new code.
-export function keepUnit(ref m: Compiler, s: ref readonly u8[], shape: Shape | null, change: Change): void {
+export function keepUnit(
+  ref m: Compiler,
+  s: ref readonly u8[],
+  shape: Shape | null,
+  change: Change,
+): void {
   const live = m.live!;
   noteNumbers(m, s, ref live);
   for (const piece of change.changed) {

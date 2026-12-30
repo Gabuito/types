@@ -2,19 +2,20 @@
 //   1. Casos: cada linha da seção 11, com o que o comando diz e o que o programa passa a fazer.
 //   2. Trocas sorteadas de várias funções durante as chamadas (--count): cada chamada tem uma só versão do começo ao
 //      fim, e toda chamada que começa depois da primeira com a versão nova já usa a nova.
-//   3. A memória (--views): nenhuma vista do código pode ser escrita, nem o arquivo de onde ele veio.
+//   3. A memória: nenhuma vista do código pode ser escrita, nem o arquivo de onde ele veio.
 //   4. O tempo de uma troca em cem mil linhas (--speed).
-// Uso: node compiler/test/watch.ts [--seed N] [--count N] [--jobs N] [--only TEXTO] [--speed] [--compiler ARQUIVO] [--wine]
-import { type ChildProcess, spawn } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+// Uso: node compiler/test/watch.ts [--seed N] [--count N] [--jobs N] [--only TEXTO] [--speed] [--compiler ARQUIVO] [--wine] [--collect]
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { compiler as built, wine, workFolder } from "./system.ts";
+import { writeLarge } from "../../tools/lib/large.ts";
+import { collect, compiler as built, wine, workFolder } from "./system.ts";
 
 const { values: options } = parseArgs({
   options: {
     seed: { type: "string", default: "1" }, count: { type: "string", default: "1000" }, jobs: { type: "string", default: "4" },
-    only: { type: "string", default: "" }, speed: { type: "boolean" }, compiler: { type: "string", default: built }, wine: { type: "boolean" },
+    only: { type: "string", default: "" }, speed: { type: "boolean" }, collect: { type: "boolean" }, compiler: { type: "string", default: built }, wine: { type: "boolean" },
   },
 });
 const compiler = resolve(options.compiler);
@@ -46,7 +47,7 @@ class Session {
     this.folder = join(folder, name.replace(/[^a-z0-9]+/gi, "-"));
     this.save(files);
     const command = wine === null ? [compiler] : [...wine.prefix, wine.loader, compiler];
-    this.child = spawn(command[0]!, [...command.slice(1), "run", ...args, "--watch"], { cwd: this.folder, stdio: ["pipe", "pipe", "pipe"] });
+    this.child = spawn(command[0]!, [...command.slice(1), "run", ...args, "--watch", ...(collect ? ["--debug-alloc"] : [])], { cwd: this.folder, stdio: ["pipe", "pipe", "pipe"] });
     this.child.stdin!.on("error", () => {});
     this.child.stderr!.on("data", (bytes) => {
       const lines = (this.#rest + bytes).split(/\r?\n/);
@@ -666,5 +667,147 @@ if (isWanted("sorteio")) {
   console.log(`${drawn.changes} mudanças sorteadas, ${drawn.calls} chamadas, ${drawn.crossed} atravessadas por uma mudança, ${drawn.old} usos de um literal antigo`);
   if (failed === 0 && (drawn.crossed === 0 || drawn.old === 0)) fail("sorteio", "nenhuma chamada foi atravessada, ou nenhum literal ficou antigo");
 }
+// ---------------------------------------------------------------- a memória
+
+// Depois de três trocas, o programa tem quatro pedaços de código, cada um com as suas constantes. Ninguém pode escrever
+// por nenhuma dessas vistas, nem pelo arquivo de onde ela veio.
+async function runViews(): Promise<void> {
+  const name = "vistas da memória";
+  const probe = join(folder, wine === null ? "probe" : "probe.exe");
+  execFileSync(wine === null ? "clang" : "x86_64-w64-mingw32-gcc", ["-O1", "-w", "-o", probe, join(import.meta.dirname, "watch.c")], { stdio: "inherit" });
+  const text = (n: number) => `function f(): u32 {\n  return ${n};\n}\n${loop("f()")}`;
+  const look = async (chosen: string[]): Promise<{ lines: string[]; session: Session }> => {
+    const session = new Session(name, { "main.ty": text(0) });
+    running.add(session);
+    await session.ask("a");
+    for (let i = 1; i <= 3; i++) {
+      session.save({ "main.ty": text(i) });
+      const said = await session.answer();
+      if (!said.startsWith("replaced 1 function ")) throw new Error(said);
+    }
+    const [command, ...args] = wine === null ? [probe, String(programOf(session))] : [...wine.prefix, wine.loader, probe, ...chosen];
+    const { stdout } = spawnSync(command!, args, { encoding: "utf8", timeout: 30_000 });
+    return { lines: stdout.split(/\r?\n/).filter(Boolean), session };
+  };
+  const stop = (session: Session) => {
+    session.child.kill("SIGKILL");
+    running.delete(session);
+  };
+  try {
+    const { lines, session } = await look([]);
+    const all = lines.join("\n");
+    const views = lines.filter((line) => line.startsWith("view "));
+    const files = lines.filter((line) => line.startsWith("file "));
+    if (lines.some((line) => line.startsWith("both "))) throw new Error(`código que pode ser escrito, ou que veio de outro lugar:\n${all}`);
+    if (views.filter((line) => / x /.test(line)).length !== 4) throw new Error(`não são quatro pedaços de código:\n${all}`);
+    // A imagem que está rodando nem se abre. Os outros arquivos do Linux se abrem, mas estão selados.
+    if (files.length < 3 || files.some((line) => / escreveu/.test(line)) || files.filter((line) => / recusou/.test(line)).length < 3) throw new Error(`o arquivo:\n${all}`);
+    if (wine === null) {
+      if (views.some((line) => !line.endsWith(" recusou"))) throw new Error(`a memória:\n${all}`);
+      const own = readFileSync(`/proc/${session.child.pid}/maps`, "utf8") + readdirSync(`/proc/${session.child.pid}/fd`).map((one) => {
+        try { return readlinkSync(`/proc/${session.child.pid}/fd/${one}`); } catch { return ""; }
+      }).join("\n");
+      if (own.includes("memfd:")) throw new Error("o comando ainda tem o código do programa");
+    }
+    if (await session.ask("a") !== ">3") throw new Error("o programa mudou");
+    stop(session);
+    for (let i = 0; wine !== null && i < views.length; i++) { // a escrita que é recusada termina o programa
+      const again = await look([String(i)]);
+      if (!again.lines.at(-1)!.startsWith("recusou")) throw new Error(`a vista ${i}:\n${again.lines.join("\n")}`);
+      stop(again.session);
+    }
+    passed++;
+    console.log(`${views.length} vistas do código e das constantes, nenhuma aceita escrita`);
+  } catch (error) {
+    fail(name, (error as Error).message);
+  }
+}
+
+// O processo que o comando começou.
+const programOf = (session: Session): number =>
+  Number(readFileSync(`/proc/${session.child.pid}/task/${session.child.pid}/children`, "utf8").trim().split(" ")[0]);
+
+// ---------------------------------------------------------------- o tempo
+
+// Um projeto de cem mil linhas: da hora em que o arquivo é salvo até o programa usar o texto novo, em cem mudanças.
+async function runSpeed(): Promise<void> {
+  const name = "tempo";
+  const place = join(folder, name);
+  writeLarge(place);
+  const main = join(place, "main.ty");
+  const text = readFileSync(main, "utf8");
+  const calls = [...text.matchAll(/print\(try (run\d+)\(\)\);/g)].map(([, one]) => one!);
+  writeFileSync(main, text.replace('import { Missing }', 'import { sleep } from "std/time";\nimport { Missing }').replace("uses io.out {", "uses io.err, time.sleep {")
+    .replace(/  try \{\n[^]*?\n  \} catch/, `  try {\n    while (true) {\n      let sum: u64 = 0;\n${calls.map((one) => `      sum += u64(try ${one}());\n`).join("")}      writeError(\`>\${sum}\\n\`);\n      sleep(1);\n    }\n  } catch`));
+  const session = new Session(name, {});
+  running.add(session);
+  const times: number[] = [];
+  try {
+    await session.until(() => session.told.length > 0, "o programa");
+    for (let i = 0; i < 100; i++) {
+      const path = `part${(i * 37) % calls.length}.ty`;
+      const old = readFileSync(join(place, path), "utf8");
+      const found = [...old.matchAll(/shape\.height \+ (\d+);/g)];
+      const one = found[(i * 7) % found.length]!;
+      const next = `${old.slice(0, one.index)}shape.height + ${Number(one[1]) + 100 + i};${old.slice(one.index + one[0].length)}`;
+      const before = session.told.at(-1);
+      const start = performance.now();
+      session.save({ [path]: next });
+      await session.until(() => session.told.at(-1) !== before, "a função nova");
+      times.push(performance.now() - start);
+      await session.until(() => session.said.length > 0, "o comando");
+      const said = session.said.splice(0).join("\n");
+      if (!/^replaced 1 function in \d+ ms: area\d+$/.test(said)) throw new Error(said);
+      session.told.splice(0, session.told.length - 1);
+    }
+    times.sort((a, b) => a - b);
+    const median = (times[49]! + times[50]!) / 2;
+    console.log(`cem mil linhas: ${median.toFixed(1)} ms na mediana de 100 mudanças, e ${times[94]!.toFixed(1)} ms em 95 delas`);
+    if (wine === null && median > 100) throw new Error(`${median.toFixed(1)} ms, e o critério é 100`);
+    passed++;
+  } catch (error) {
+    fail(name, (error as Error).message);
+  }
+  session.child.kill("SIGKILL");
+  running.delete(session);
+}
+
+// ---------------------------------------------------------------- o que não tem nada disso, e o fim
+
+async function runRest(): Promise<void> {
+  const name = "sem --watch, e o fim do comando";
+  const text = `function f(): u32 {\n  return 1;\n}\n${loop("f()")}`;
+  const session = new Session(name, { "main.ty": text });
+  running.add(session);
+  try {
+    const start = wine === null ? [compiler] : [...wine.prefix, wine.loader, compiler];
+    const use = (...args: string[]) => spawnSync(start[0]!, [...start.slice(1), ...args], { cwd: session.folder, encoding: "latin1", timeout: 60_000 });
+    // Uma instrução do runtime da troca: os números de clone no Linux, e os de quem abre o código no Windows.
+    const note = wine === null ? "\xbf\x00\x0f\x05\x00" : "\xba\x00\x00\x00\xa0";
+    if (!readFileSync(compiler, "latin1").includes(note)) throw new Error("o runtime mudou");
+    if (use("build", "main.ty", "-o", "plain").status !== 0) throw new Error("types build falhou");
+    if (readFileSync(join(session.folder, "plain"), "latin1").includes(note)) throw new Error("types build deixou a troca no programa");
+    for (const args of [["build", "main.ty", "-o", "plain", "--watch"], ["check", "main.ty", "--watch"]]) {
+      if (use(...args).status !== 2) throw new Error(`${args.join(" ")} não é um erro de uso`);
+    }
+    if (await session.ask("a") !== ">1") throw new Error("o programa não respondeu");
+    if (wine === null) { // o programa não fica sozinho
+      const id = programOf(session);
+      session.child.kill("SIGKILL");
+      await session.until(() => session.exit !== null, "o fim do comando");
+      await sleep(200);
+      if (existsSync(`/proc/${id}`) && !/^State:\s+Z/m.test(readFileSync(`/proc/${id}/status`, "utf8"))) throw new Error("o programa continuou sem o comando");
+    }
+    passed++;
+  } catch (error) {
+    fail(name, (error as Error).message);
+  }
+  session.child.kill("SIGKILL");
+  running.delete(session);
+}
+
+if (isWanted("fim")) await runRest();
+if (isWanted("vistas")) await runViews();
+if (options.speed) await runSpeed();
 console.log(`${passed} de ${passed + failed} casos da troca`);
 process.exit(failed === 0 ? 0 : 1);

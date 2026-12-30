@@ -1,8 +1,4 @@
-import {
-  noteCost,
-  noteFree,
-  noteReach,
-} from "./costs.ty";
+import { noteCost, noteFree, noteReach } from "./costs.ty";
 import { errorsOf, importOf } from "./check.ty";
 import {
   elementOf,
@@ -743,8 +739,7 @@ export function placeRuntime(ref m: Compiler, c: ref u8[]): void {
   }
   if (m.loaded) {
     for (let i: u64 = 0; i < MANAGED_FUNCTIONS; i++) {
-      const name: u64 = FIRST_MANAGED + i <= L_INPUT_TAKE
-        ? FIRST_MANAGED + i
+      const name: u64 = FIRST_MANAGED + i <= L_INPUT_TAKE ? FIRST_MANAGED + i
         : i >= MANAGED_FUNCTIONS - 3 ? L_ROOM + 3 + i - MANAGED_FUNCTIONS
         : LAST_MANAGED + 4 + i - MANAGED_FUNCTIONS;
       const f = globalSymbol(m, name)!.func!;
@@ -1536,7 +1531,13 @@ function callFree(ref m: Compiler, c: ref u8[], type: u64): void {
 }
 
 // Those in released have 0 by now, so the call does nothing.
-function freeChain(ref m: Compiler, c: ref u8[], from: Owned | null, to: Owned | null, released: u64): void {
+function freeChain(
+  ref m: Compiler,
+  c: ref u8[],
+  from: Owned | null,
+  to: Owned | null,
+  released: u64,
+): void {
   for (let link: Owned | null = from; link !== to; link = link!.previous) {
     const symbol = link!.symbol!;
     freeSymbol(ref m, ref c, symbol, symbol.bit !== NONE && (released >> symbol.bit & 1) !== 0);

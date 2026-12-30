@@ -1,6 +1,6 @@
 // Confere types guide: compila e roda cada exemplo de guide.md, com o que a linha diz que escreve
 // (`// -> x`) e cada recusa que ele cita (`// error T0302`), compara as assinaturas de std com o
-// que o módulo exporta e confere o tamanho do texto.
+// que o módulo exporta, pede cada seção e confere o tamanho do texto.
 // Uso: node compiler/test/guide.ts [--wine] [--work PASTA] [--tokens N]
 // O número de tokens vem de o200k_base, que não faz parte do repositório: depois de mudar o texto,
 // quem o contou passa --tokens N, e o arquivo guide.tokens guarda o número com o hash do texto.
@@ -133,7 +133,37 @@ export function main(): void uses io.out, fs.read, fs.write {
 const used = types(["run", "main.ty"]);
 expect(said(used) === "x\n-\n", "os métodos como o guide os mostra", said(used));
 
-for (const args of [["std/none"], ["std/internal/bytes"], ["fs"], ["--all"], ["std/fs", "std/json"]]) {
+// Uma seção pelo título, com qualquer caixa e com ou sem aspas, ou as passagens que têm todas as palavras.
+const titles = [...text.replace(/^```[^]*?^```$/gm, "").matchAll(/^## (.+)$/gm)].map((m) => m[1]!);
+expect(text.includes(`\n\nSections, each shown alone by \`types guide NAME\`: ${titles.join("; ")}.\n\n`), "guide.md lista as suas seções");
+const pieces = titles.map((title, i) => {
+  const start = text.indexOf(`\n## ${title}\n`) + 1;
+  const end = i + 1 < titles.length ? text.indexOf(`\n## ${titles[i + 1]}\n`) : text.length;
+  return text.slice(start, end).trim();
+});
+for (const [i, title] of titles.entries()) {
+  for (const args of [[title], title.toUpperCase().split(" ")]) {
+    const shown = types(["guide", ...args]);
+    expect(shown.exit === 0 && said(shown) === `${pieces[i]}\n`, `types guide ${args.join(" ")}`, said(shown).slice(0, 200));
+  }
+}
+const row = text.split("\n").find((line) => line.startsWith("| `T0310` "))!;
+for (const args of [["T0310", "possibly_null"], ["POSSIBLY_NULL t0310"], ["possibly_null"]]) {
+  const shown = said(types(["guide", ...args]));
+  expect(shown === `## Frequent refusals\n${row}\n`, `types guide ${args.join(" ")}`, shown);
+}
+for (const word of ["the", "fs", "const"]) { // uma palavra comum não traz o guia inteiro
+  const shown = types(["guide", word]);
+  const known = said(shown).trimEnd().split("\n").every((line) => text.includes(line) || /^\(\d+ more: /.test(line));
+  expect(shown.exit === 0 && known && Buffer.byteLength(said(shown)) < 5000, `types guide ${word}`, said(shown));
+}
+for (const args of [["sockets"], ["constx", "const"], [""], [" "]]) {
+  const shown = types(["guide", ...args]);
+  expect(shown.exit === 2 && shown.stdout === "" && shown.stderr.includes(`The sections are: ${titles.join("; ")}`), `types guide ${args.join(" ")}, sem nada`, said(shown));
+}
+expect(said(types(["help"])).endsWith(`\nThe sections are: ${titles.join("; ")}\n`), "types help lista as seções");
+
+for (const args of [["std/none"], ["std/internal/bytes"], ["--all"], ["Text", "--all"], ["std/fs", "std/json"]]) {
   const wrong = types(["guide", ...args]);
   expect(wrong.exit === 2 && wrong.stdout === "" && wrong.stderr !== "", `types guide ${args.join(" ")}`, said(wrong));
 }

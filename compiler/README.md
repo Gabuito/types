@@ -69,7 +69,7 @@ O compilador é um projeto, com `types.json` e um módulo por arquivo de `src/`.
 | `image.ty` | Formatos ELF e PE |
 | `symbols.ty` | O que os depuradores e o Windows leem: nomes, quadros, endereços que mudam, nome e versão |
 | `format.ty` | `types format` e `types pack`: o único estilo |
-| `guide.ty` | `types guide`: `guide.md` e o que cada módulo de `std` exporta, tirado do próprio texto dele |
+| `guide.ty` | `types guide`: `guide.md`, inteiro, por seção ou por palavras, e o que cada módulo de `std` exporta, tirado do próprio texto dele |
 | `load.ty` | Os arquivos do programa, a partir do principal |
 | `main.ty` | Comando, arquivos e mensagens de erro |
 | `project.ty` | `types.json` |
@@ -236,7 +236,7 @@ Se o processo que chamou `runProgram` for encerrado à força, o programa termin
 | `growth.ts` | O trabalho do compilador em programas de tamanhos diferentes, contado em instruções: com quatro vezes o texto, cerca de quatro vezes o trabalho, e não dezesseis. Também com parênteses cada vez mais fundos |
 | `floats.ts` | `f32` contra o `float` do clang: operações, comparações, conversões, escrita e leitura como texto, em um milhão de valores sorteados pelos bits e perto dos limites |
 | `methods.ts` | Cada método que a linguagem oferece, sozinho em um programa, com `.` e com `?.`, também em um valor `null` |
-| `compatible.ts` | Refaz a 0.1.0, a 0.2.1, a 0.3.0, a 0.3.1, a 0.4.0, a 0.5.0, a 0.5.1, a 0.5.2, a 0.5.3 e a 0.6.0 e confere que tudo o que cada uma aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md) e [`types-3.md`](../docs/types-3.md#16-compatibility). Antes, `convert.ts` passa cada programa às formas da 0.3.0, com as correções do próprio compilador. As recusas permitidas estão no arquivo, uma a uma |
+| `compatible.ts` | Refaz a 0.1.0, a 0.2.1, a 0.3.0, a 0.3.1, a 0.4.0, a 0.5.0, a 0.5.1, a 0.5.2, a 0.5.3 e a 0.6.0 e confere que tudo o que cada uma aceita continua aceito, com o mesmo resultado, exceto as quebras declaradas em [`types-2.md`](../docs/types-2.md) e [`types-3.md`](../docs/types-3.md#16-compatibility). Antes, `convert.ts` passa cada programa às formas da 0.3.0, com as correções do próprio compilador. As recusas permitidas estão no arquivo, uma a uma. Se a 0.1.0 ou a 0.2.1 para com `D0002` em uma conta dentro de um `wrap`, que deixou de ser conferida, a de hoje pode seguir e não ter fim (`past.ts`). As duas rodam com até 2 GiB |
 | `wrap.ts` | `wrap<T>` com contas dentro, sorteadas e comparadas com uma conta à parte, de inteiros sem limite. O que continua conferido dentro dele para com o defeito certo |
 | `format.ts` | `types format` e `types pack`, com os textos dos outros testes, os do compilador e os da biblioteca, também com espaços e comentários sorteados: só o espaço e a vírgula final mudam, formatar de novo não muda nada, e o binário é o mesmo |
 | `optimized.ts` | O que o gerador faz mais rápido contra a 0.3.0, que não faz: escolhas sem desvio, valores que esperam em registradores, acessos que só a condição permite e textos que crescem enquanto outros nomes guardam o que eles eram. A saída, o defeito e a posição precisam ser iguais. Com `--plain`, compara o compilador com ele mesmo sem o otimizador, também a lista de quem chamou, e conta em quantos programas cada otimização aconteceu |

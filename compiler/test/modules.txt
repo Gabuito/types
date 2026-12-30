@@ -1576,8 +1576,9 @@ types signatures [file.ty] [--json]
 types test  [file.ty ...] [--only text] [--seed n] [--jobs n] [--timeout ms] [--json]
 types format [file.ty ...] [--check]
 types pack  file.ty
-types guide [module]
+types guide [section | std/module | words]
 Without a file, they use the project of the current folder, which has a types.json.
+The sections are: Commands; A program; Numbers; Text; Arrays, Map and Set; Objects, null and unions; Functions; Errors; Memory; Built-in functions; Library; Projects and tests; Defects and exit codes; Frequent refusals
 === textos, comentários e modelos com cara de import
 //// main.ty
 // import { x } from "./no.ty";

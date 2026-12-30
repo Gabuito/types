@@ -1,5 +1,6 @@
 import { MAX_TEMPLATE, RELATED_DECLARED, RELATED_GIVEN } from "./defs.ty";
 import { from } from "./flow.ty";
+import { fileOf } from "./modules.ty";
 import { Compiler, Func, Node, Symbol } from "./shapes.ty";
 
 // ================================================================ memory and errors
@@ -122,8 +123,24 @@ export function relate(ref m: Compiler, symbol: Symbol): void {
   m.related = RELATED_DECLARED;
 }
 
-// The token at this position of the program.
+// The token at this position of the program: the first, if there are others.
 export function tokenAt(m: Compiler, at: u64): u64 {
+  const file: u64 = fileOf(at);
+  if (!m.inLibrary && file < u64(m.modules.length)) { // those of a file are in order
+    let low: u64 = m.modules[file].first;
+    let high: u64 = m.modules[file].last;
+    while (low < high) {
+      const middle: u64 = low + (high - low) / 2;
+      if (m.tokens[middle].at < at) {
+        low = middle + 1;
+      } else {
+        high = middle;
+      }
+    }
+    if (m.tokens[low].at === at) {
+      return low;
+    }
+  }
   let token: u64 = m.first;
   while (m.tokens[token].at !== at) {
     token += 1;

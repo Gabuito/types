@@ -197,7 +197,6 @@ function canFold(g: Graph, i: u64, load: u64): boolean {
     || g.uses[load] !== 1
     || g.block[load] !== g.block[i]
     || g.a[i] === g.b[i]
-    || g.owner[load] !== 0
   ) {
     return false;
   }

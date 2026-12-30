@@ -17,6 +17,7 @@ import {
   median,
   quantile,
 } from "./lib/model.ts";
+import { largeName, writeLarge } from "./lib/large.ts";
 import { type Outcome, run } from "./lib/process.ts";
 import { type Target, compileReference, levels, names, referenceFile } from "./lib/references.ts";
 import { startWine } from "./lib/wine.ts";
@@ -377,6 +378,21 @@ function checkProgram(name: string): void {
   if (program.benchmark && !options["no-benchmark"]) benchmark(name, program.cases[0]!, runnables);
 }
 
+// O programa de cem mil linhas: o que se mede é o compilador, e não o que ele gera. As instruções dizem de um processador
+// para outro se ele passou a trabalhar mais, e a memória é a do compilador.
+function checkLarge(): void {
+  const id = `${largeName}/build`;
+  if (!compiler) return notRun(id, "não há compilador");
+  const { file, stdout } = writeLarge(join(work, `${largeName}-source`));
+  const built = build(file, largeName);
+  if (unsupported(built.outcome)) return notRun(id, "o compilador ainda não suporta este programa");
+  const result: Case = { name: "base", exit: 0, stdout };
+  if (!record(id, "types", built.ok ? firstMismatch(launch(built.file), [result], "types") : compilerProblem(built.outcome))) return;
+  if (options["no-benchmark"]) return;
+  const command = launch(compiler, ["build", pathFor(file), "-o", pathFor(built.file)]);
+  benchmark(largeName, { name: "base", exit: 0, stdout: "" }, [{ implementation: "types-build", command, binary: built.file }]);
+}
+
 // Linha marcada com "//~ T0000 nome_do_erro": onde e por que o compilador precisa recusar.
 function expectedError(source: string): { line: number; error: string } {
   const lines = readFileSync(source, "utf8").split("\n");
@@ -438,10 +454,15 @@ mkdirSync(work, { recursive: true });
 if (process.platform === "win32") process.env["TMP"] = process.env["TEMP"] = work;
 
 const wanted = options.program;
+const requiredByPlatform: Record<string, string[]> = JSON.parse(readFileSync(join(tests, "required.json"), "utf8"));
+const required = requiredByPlatform[target];
+if (!required) throw new Error(`tests/required.json não tem a plataforma ${target}`);
+// As pastas de teste do próprio comparador não o pedem.
+const isLarge = required.includes(`${largeName}/build`) && (!wanted || wanted.includes(largeName));
 const programs = names(join(tests, "programs")).filter((name) => !wanted || wanted.includes(name));
 const rejected = names(join(tests, "rejected")).filter((name) => !wanted || wanted.includes(name));
-const unknown = wanted?.filter((name) => !programs.includes(name) && !rejected.includes(name)) ?? [];
-if (unknown.length > 0 || programs.length + rejected.length === 0) {
+const unknown = wanted?.filter((name) => !programs.includes(name) && !rejected.includes(name) && !(isLarge && name === largeName)) ?? [];
+if (unknown.length > 0 || (programs.length + rejected.length === 0 && !isLarge)) {
   throw new Error(`não há teste chamado ${unknown.join(", ") || "algum"} em ${tests}`);
 }
 
@@ -449,15 +470,16 @@ for (const name of programs) {
   console.error(`programa ${name}`);
   checkProgram(name);
 }
+if (isLarge) {
+  console.error(`programa ${largeName}`);
+  checkLarge();
+}
 for (const name of rejected) {
   console.error(`recusa ${name}`);
   checkRejected(name);
 }
 
-const requiredByPlatform: Record<string, string[]> = JSON.parse(readFileSync(join(tests, "required.json"), "utf8"));
-const required = requiredByPlatform[target];
-if (!required) throw new Error(`tests/required.json não tem a plataforma ${target}`);
-const selected = [...programs, ...rejected];
+const selected = [...programs, ...rejected, ...(isLarge ? [largeName] : [])];
 const applicable = wanted ? required.filter((id) => id.split("/").some((part) => selected.includes(part))) : required;
 
 // Os resultados vão para um repositório público, e um caminho pode ter o nome de alguém.

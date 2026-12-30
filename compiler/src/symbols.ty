@@ -96,7 +96,7 @@ function set32(ref out: u8[], at: usize, value: u64): void {
   }
 }
 
-function word32(bytes: readonly u8[], at: usize): u64 {
+export function word32(bytes: readonly u8[], at: usize): u64 {
   return u64(bytes[at])
     | u64(bytes[at + 1]) << 8
     | u64(bytes[at + 2]) << 16

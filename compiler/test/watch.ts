@@ -141,6 +141,8 @@ ${before}  while (true) {
 const replaced = (count: number, names: string, rest = "") => `replaced ${count} function${count === 1 ? "" : "s"} in N ms${names === "" ? "" : `: ${names}`}${rest}`;
 const refused = (why: string) => `types: nothing was replaced: ${why}: start the program again`;
 
+const literals = (body: string): Files => ({ "main.ty": `function f(x: u32, y: u32): u32 {\n  ${body}\n}\n${loop("f(1, 10)")}` });
+
 const cases: Case[] = [
   {
     name: "corpo, comentário e função que volta",
@@ -378,6 +380,41 @@ const cases: Case[] = [
       ["? a", "true false false"],
       ["if (n > 200) {\n    throw new A();\n  }\n => ", /T0503/],
       ["? a", "true false false"],
+    ],
+  },
+  {
+    name: "um efeito que só voltaria por uma instância nova",
+    files: { "main.ty": `function f(n: u32): u32 {\n  if (n === 0) {\n    return 0;\n  }\n  writeError("");\n  return 1;\n}\nfunction h<T>(x: T, n: u32): u32 {\n  return n === 0 ? 0 : f(n - 1);\n}\nfunction g(): u32 {\n  return h(true, 2);\n}\n${loop("f(2)} ${g()")}` },
+    steps: [
+      ["? a", "1 1"],
+      ["if (n === 0) {\n    return 0;\n  }\n  writeError(\"\");\n  return 1; => return n === 0 ? 0 : h(u8(0), n - 1);", refused("the signature of `f` changed, the signature of `h` changed, the signature of `g` changed")],
+      ["? a", "1 1"],
+    ],
+  },
+  {
+    name: "literais a mais, a menos e com outra captura",
+    files: literals("const one = (): u32 => x + 1;\n  return one() + y;"),
+    steps: [
+      ["? a", "12"],
+      [literals("const one = (): u32 => x + 1;\n  const two = (): u32 => y + 1;\n  return one() + two();"), replaced(1, "f")],
+      ["? a", "13"],
+      [literals("const two = (): u32 => y + 2;\n  return two();"), replaced(1, "f")],
+      ["? a", "12"],
+      [literals("const one = (): u32 => x + 2;\n  const two = (): u32 => x + y;\n  return one() + two();"), refused("what a function in `f` captures changed")],
+      ["? a", "12"],
+    ],
+  },
+  {
+    name: "instância que o texto novo não usa",
+    files: { "main.ty": `function id<T>(x: T): T {\n  return x;\n}\nfunction f(): u32 {\n  return id(u32(5));\n}\n${loop("f()} ${id(u32(5))")}` },
+    steps: [
+      ["? a", "5 5"],
+      ["${f()} ${id(u32(5))} => ${f()}", /^replaced 1 function in N ms: main\nmain is running/],
+      ["return id(u32(5)); => return 6;", replaced(1, "f")],
+      ["return x; => const y = x;\n  return y;", "no function changed"], // main ainda corre o texto antigo, e a instância também
+      ["? a", "6 5"],
+      ["return 6; => return id(u32(7));", replaced(2, "f, id")],
+      ["? a", "7 5"],
     ],
   },
   {
@@ -694,10 +731,12 @@ async function runViews(): Promise<void> {
     running.delete(session);
   };
   try {
+    // Um programa encerrado à força, como nos outros casos, deixa arquivos na pasta temporária.
+    const left = new Set(wine === null ? [] : spawnSync(wine.prefix[0]!, [...wine.prefix.slice(1), wine.loader, probe, "arquivos"], { encoding: "utf8", timeout: 30_000 }).stdout.split(/\r?\n/).map((line) => line.split(" ")[1]));
     const { lines, session } = await look([]);
     const all = lines.join("\n");
     const views = lines.filter((line) => line.startsWith("view "));
-    const files = lines.filter((line) => line.startsWith("file "));
+    const files = lines.filter((line) => line.startsWith("file ") && !left.has(line.split(" ")[1]));
     if (lines.some((line) => line.startsWith("both "))) throw new Error(`código que pode ser escrito, ou que veio de outro lugar:\n${all}`);
     if (views.filter((line) => / x /.test(line)).length !== 4) throw new Error(`não são quatro pedaços de código:\n${all}`);
     // A imagem que está rodando nem se abre. Os outros arquivos do Linux se abrem, mas estão selados.
@@ -839,7 +878,69 @@ async function runFull(): Promise<void> {
   running.delete(session);
 }
 
+// O mesmo com a lista das chamadas em andamento, que tem um lugar para cada função que o programa já teve.
+async function runMany(): Promise<void> {
+  const name = "muitas funções";
+  const text = (n: number) => `${Array.from({ length: 4 }, (_, i) => `function new${n}x${i}(): u32 {\n  return ${n};\n}\n`).join("")}function f(): u32 {\n  return new${n}x0() + new${n}x1() + new${n}x2() + new${n}x3();\n}\n${loop("f()")}`;
+  const session = new Session(name, { "main.ty": text(0) }, ["main.ty", "--internal-small"]);
+  running.add(session);
+  try {
+    if (await session.ask("a") !== ">0") throw new Error("o programa não respondeu"); // antes disso, uma mudança seria só o primeiro texto
+    let last = 0;
+    for (let n = 1; ; n++) {
+      if (n > 10) throw new Error("a lista não acabou");
+      session.save({ "main.ty": text(n) });
+      const said = await session.answer();
+      if (said === refused("the program has no room for the new code")) break;
+      if (!said.startsWith("replaced 1 function in ")) throw new Error(`mudança ${n}: ${said}`);
+      last = n;
+      if (await session.ask("a") !== `>${n * 4}`) throw new Error(`o programa não usa a mudança ${n}`);
+    }
+    if (last === 0) throw new Error("nenhuma mudança coube");
+    if (await session.ask("a") !== `>${last * 4}`) throw new Error("depois da recusa, o programa mudou");
+    session.save({ "main.ty": text(last).replace("return new", "return 1 + new") });
+    if (!(await session.answer()).startsWith("replaced 1 function in ")) throw new Error("depois da recusa, uma mudança que cabe não entrou");
+    if (await session.ask("a") !== `>${last * 4 + 1}`) throw new Error("a mudança que cabe não corre");
+    passed++;
+  } catch (error) {
+    fail(name, (error as Error).message);
+  }
+  session.child.kill("SIGKILL");
+  running.delete(session);
+}
+
+// Um arquivo salvo enquanto o comando ainda lê os outros, antes de o programa começar: o programa fica com o texto novo.
+async function runEarly(): Promise<void> {
+  const name = "salvo durante a leitura";
+  const files: Files = {};
+  const count = 300;
+  for (let i = 0; i < count; i++) files[`p${i}.ty`] = `export function p${i}(): u32 {\n  return 0;\n}\n`;
+  files["main.ty"] = `${Array.from({ length: count }, (_, i) => `import { p${i} } from "./p${i}.ty";\n`).join("")}${loop(Array.from({ length: count }, (_, i) => `p${i}()`).join(" + "))}`;
+  try {
+    for (let i = 0; i < 24; i++) {
+      const session = new Session(name, files);
+      running.add(session);
+      await sleep(i * (wine === null ? 1 : 25));
+      session.save({ "p0.ty": "export function p0(): u32 {\n  return 1;\n}\n" });
+      const end = Date.now() + 5000;
+      let got = "";
+      while (got !== ">1") {
+        if (Date.now() > end) throw new Error(`salvo depois de ${i} esperas, o programa ainda diz ${got}`);
+        got = await session.ask("a");
+        await sleep(20);
+      }
+      session.child.kill("SIGKILL");
+      running.delete(session);
+    }
+    passed++;
+  } catch (error) {
+    fail(name, (error as Error).message);
+  }
+}
+
 if (isWanted("espaço")) await runFull();
+if (isWanted("muitas")) await runMany();
+if (isWanted("salvo")) await runEarly();
 if (isWanted("fim")) await runRest();
 if (isWanted("vistas")) await runViews();
 if (options.speed) await runSpeed();

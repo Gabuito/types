@@ -202,6 +202,17 @@ export function compare(live: Live, shape: Shape, files: string[]): Change {
   return change;
 }
 
+// All that is in less is in more, in the same order: literals only came, or only left.
+function isWithin(less: string[], more: string[]): boolean {
+  let at: usize = 0;
+  for (const one of more) {
+    if (at < less.length && less[at] === one) {
+      at++;
+    }
+  }
+  return at === less.length;
+}
+
 // Puts a function in the list where it goes. If it cannot be replaced, returns why.
 export function place(live: Live, piece: Piece, ref change: Change): string {
   const slot = live.numbers.get(piece.key);
@@ -214,9 +225,9 @@ export function place(live: Live, piece: Piece, ref change: Change): string {
     return "";
   }
   change.changed.push(piece);
-  const old = known.captured;
-  const isSame: boolean =
-    old.length !== piece.captured.length || old.every((one, i) => one === piece.captured[i]);
+  const isSame: boolean = known.captured.length > piece.captured.length
+    ? isWithin(piece.captured, known.captured)
+    : isWithin(known.captured, piece.captured);
   return isSame ? "" : `what a function in \`${piece.name}\` captures changed`;
 }
 
@@ -228,6 +239,7 @@ export function startLive(
   s: ref readonly u8[],
   ref shape: Shape,
   files: string[],
+  spare: u64,
 ): void {
   const live = m.live!;
   live.files = files;
@@ -235,7 +247,7 @@ export function startLive(
   live.types = shape.types;
   noteNumbers(m, s, ref live);
   addSlots(ref live, ref shape.functions);
-  live.most = u64(live.slots.length) * 2 + 0x10000;
+  live.most = u64(live.slots.length) * 2 + spare;
 }
 
 function addSlots(ref live: Live, ref pieces: Piece[]): void {
@@ -451,6 +463,9 @@ export function placeUnit(
   }
   numberFunctions(ref m, s, live);
   addSlots(ref live, ref change.added);
+  if (u64(live.slots.length) > live.most) {
+    try limit(ref m, LIMIT_PROGRAM);
+  }
   const start: u64 = live.place;
   m.unitAt = start;
   m.pos = start;

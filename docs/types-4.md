@@ -381,8 +381,8 @@ Each time a file of the program is saved, the whole program is checked again:
 | There is an error | It is shown, and the program goes on as it was |
 | A signature, with the errors and effects found by the compiler; a type, also through a constant that is the `N` of a `[T; N]`; what a function literal captures; a file that joins or leaves the program | Nothing is replaced. The message names what changed and says to start again |
 
-- **All at once:** each call runs one text from start to end. A call that had started ends with the old one, and every call of a declared function that starts after the change, also the ones it makes, runs the new one. So during one change, an old `f` can call a new `h`. Waiting for a moment in which no changed function is running could wait forever.
-- A `while (true)` in `main` never ends its call. If a function that is running changed, the message says so: its new code is only used in the next call.
+- **All at once:** each call runs one text from start to end. A call that had started ends with the old one, and every call of a declared function that starts after the change, also the ones it makes, runs the new one. The only exception is an [instance of a generic function](#instances) that the new text does not use. So during one change, an old `f` can call a new `h`. Waiting for a moment in which no changed function is running could wait forever.
+- A `while (true)` in `main` never ends its call. If a function that is running changed, the message says so: its new code is only used in the next call. It looks at the calls as the change starts, and only at declared functions: a function literal, or one in Assembly, that is running is not said.
 - **It does not wait for the program,** which can be reading the input or in a loop without calls: the new code is loaded beside it.
 - A function of the program stored by its name, as in `const f = load;`, follows the new code.
 - After a file is saved, the command waits 20 ms without another being saved. If two files are saved with more time than that between them, and the program is right with only the first, there are two changes.
@@ -390,10 +390,12 @@ Each time a file of the program is saved, the whole program is checked again:
 - Each change writes one line to the error output: `replaced 2 functions in 41 ms: load, parse`.
 - The state of the program does not change. The position of a defect is that of the text the code came from.
 - **Where the code is:** the program itself loads the new code, in its own process. The compiler never writes into the memory of the program. What can be executed can never be written at the same time: not at that address, not by a second view of the same memory, and not through the file it came from. On Linux, the code comes from a sealed memory file; on Windows, from a file that only this user can open, and that nobody can open to write while it is in use. The old code stays loaded until the end.
+- **Time:** [criterion 14](#18-criteria) is met in the project in which it was measured, with a median of 33 ms, but that project has no generic functions. Changing a generic function or a constant checks the whole program: 0.4 to 0.5 s in 100,000 lines.
 - `types build` has none of this, and neither has `types run` without `--watch`.
-- **What the lines say:** a new function comes after the ones replaced, as in `replaced 1 function in 38 ms: load; added: clean`. A save that changes no function says `no function changed`. A new type or error, which nothing before the change uses, does not stop the change. A module of `std` that the program did not use is a file that joins it.
-- An instance of a generic function that the new text does not use stays as it was, and gets the new code in the change that uses it again.
-- **The new code has 1 GB of addresses on Linux and 512 MB on Windows,** for all the changes together. When it ends, nothing is replaced, and the message says to start again.
+- **What the lines say:** a new function comes after the ones replaced, as in `replaced 1 function in 38 ms: load; added: clean`. A save that changes no function says `no function changed`. A new type or error, which nothing before the change uses, does not stop the change, unless it had left the program and came back with another shape. A module of `std` that the program did not use is a file that joins it, and one that it no longer imports is a file that leaves.
+- <a id="instances"></a>An instance of a generic function that the new text does not use stays as it was, and gets the new code in the change that uses it again. Until then, a call that had started with an old text can still call it.
+- **What a literal captures** is compared for the literals that a function already had. New ones do not stop a change, and neither does taking some of them out.
+- **The program and all its changes have 1 GB of addresses on Linux and 512 MB on Windows,** and room for twice the functions that it started with and 65,536 more. When either ends, nothing is replaced, and the message says to start again.
 
 ## 12. `types build --costs` and `types audit`
 

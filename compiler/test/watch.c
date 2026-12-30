@@ -33,9 +33,25 @@ static int changes(HANDLE process, void *place) {
   return ReadProcessMemory(process, place, after, 8, &got) && memcmp(before, after, 8) != 0;
 }
 
+// Tenta abrir para escrever cada arquivo com o nome dos que o compilador faz.
+void try_files(void) {
+  char folder[600], path[1200];
+  WIN32_FIND_DATAA found;
+  GetTempPathA(400, folder);
+  snprintf(path, sizeof path, "%styp*.tmp", folder);
+  HANDLE files = FindFirstFileA(path, &found);
+  for (BOOL more = files != INVALID_HANDLE_VALUE; more; more = FindNextFileA(files, &found)) {
+    snprintf(path, sizeof path, "%s%s", folder, found.cFileName);
+    HANDLE file = CreateFileA(path, GENERIC_WRITE, 7, 0, OPEN_EXISTING, 0, 0);
+    printf("file %s %s %lu\n", found.cFileName, file == INVALID_HANDLE_VALUE ? "recusou" : "escreveu", GetLastError());
+    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
+  }
+}
+
 // Com um número, o próprio programa escreve nessa vista, em outra thread: GetSystemTimeAsFileTime escreve 8 bytes onde
-// lhe dizem. WriteProcessMemory não serve, porque muda a proteção antes.
+// lhe dizem. WriteProcessMemory não serve, porque muda a proteção antes. Com "arquivos", só olha os arquivos.
 int main(int count, char **words) {
+  if (count > 1 && !strcmp(words[1], "arquivos")) return try_files(), 0;
   DWORD id = find_program();
   HANDLE process = OpenProcess(PROCESS_ALL_ACCESS, FALSE, id);
   if (!process) return printf("sem programa\n"), 1;
@@ -63,17 +79,7 @@ int main(int count, char **words) {
       return 0;
     }
   }
-  char folder[600], path[1200];
-  WIN32_FIND_DATAA found;
-  GetTempPathA(400, folder);
-  snprintf(path, sizeof path, "%styp*.tmp", folder);
-  HANDLE files = FindFirstFileA(path, &found);
-  for (BOOL more = files != INVALID_HANDLE_VALUE; more; more = FindNextFileA(files, &found)) {
-    snprintf(path, sizeof path, "%s%s", folder, found.cFileName);
-    HANDLE file = CreateFileA(path, GENERIC_WRITE, 7, 0, OPEN_EXISTING, 0, 0);
-    printf("file %s %s %lu\n", found.cFileName, file == INVALID_HANDLE_VALUE ? "recusou" : "escreveu", GetLastError());
-    if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
-  }
+  try_files();
   return 0;
 }
 #else

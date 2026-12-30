@@ -10,7 +10,6 @@ import {
   steady,
 } from "./attach.ty";
 import { blankKnown, shapeOf } from "./digest.ty";
-import { room } from "./encode.ty";
 import { generateProgram } from "./generate.ty";
 import { buildImage, imageSize } from "./image.ty";
 import {
@@ -43,7 +42,7 @@ import { Source, quickFor, readChange } from "./quick.ty";
 import { keepRejection } from "./recover.ty";
 import { Compiler, blankCompiler } from "./shapes.ty";
 import { buildTables } from "./symbols.ty";
-import { MISSING, fileState, onWindows } from "./system.ty";
+import { MISSING, fileState, onWindows, realPath } from "./system.ty";
 
 // ================================================================ types run --watch
 // Runs the program, and each time that its files are saved compiles it again and gives it what changed.
@@ -54,7 +53,7 @@ export interface Watching {
   readonly hasFile: boolean;
   readonly debug: u64;
   readonly isPlain: boolean;
-  readonly isSmall: boolean; // little room for new code
+  readonly isSmall: boolean; // little room for new code and new functions
 }
 
 interface Watched {
@@ -79,6 +78,7 @@ const QUIET: u64 = 20000000; // nanoseconds without a file being saved
 const STEP: u64 = 5; // milliseconds between looks
 const APART: u64 = 0x1000000; // how far the next try is if a place is taken
 const TRIES: u64 = 8;
+const SCRATCH: u64 = 0x400000; // for what the analysis assembles only to find its errors
 const NO_ROOM: string =
   "types: nothing was replaced: the program has no room for the new code: start the program again\n";
 
@@ -160,16 +160,44 @@ function waitForChange(ref session: Session): boolean {
   }
 }
 
-// From now on, looks at these files too. The state of one that was there is from before it was read.
-function lookAt(ref session: Session, files: Loaded[]): void {
+// The name that a file has here, always the same one.
+function placeOf(file: Loaded): string {
+  if (file.place !== MISSING) {
+    return file.place;
+  }
+  const place = realPath(file.path);
+  return place === MISSING ? file.path : place;
+}
+
+// True if the file still has what was read.
+function isAsRead(place: string, source: string): boolean uses fs.read {
+  try {
+    return try readProgram(place) === source;
+  } catch (e) {
+    switch (e.kind) {
+      case "ReadFailed":
+      case "Limit":
+        return false;
+    }
+  }
+}
+
+// From now on, looks at these files too. One that was there has the state from before it was read. If a
+// new one was saved between that and now, it has no state, and the next look finds it changed.
+function lookAt(ref session: Session, files: Loaded[]): void uses fs.read {
   const known = new Set<string>();
   for (const file of session.files) {
     known.add(file.place);
   }
   for (const file of files) {
-    const place = file.place === MISSING ? file.path : file.place;
-    if (!file.isStandard && !known.has(place)) {
-      session.files.push({ place, state: fileState(place), isChanged: false });
+    if (file.isStandard) {
+      continue;
+    }
+    const place = placeOf(file);
+    if (!known.has(place)) {
+      const state = fileState(place);
+      const isSame: boolean = isAsRead(place, file.source);
+      session.files.push({ place, state: isSame ? state : "?", isChanged: false });
     }
   }
 }
@@ -286,13 +314,19 @@ function version(
     m.pos = live.place;
     const saved = saveLive(live);
     try {
-      try room(ref m, c); // the place can be after the end of c
-      try analyze(ref m, ref s, ref c);
+      if (live.place + SCRATCH > u64(c.length)) { // an error is shown even with no room for the code
+        const scratch: own u8[] = try alloc<u8>(usize(SCRATCH));
+        m.pos = 0;
+        try analyze(ref m, ref s, ref scratch);
+        m.pos = live.place;
+      } else {
+        try analyze(ref m, ref s, ref c);
+      }
       const shape = shapeOf(m, s);
       if (!session.isStarted) {
         live.wire = session.running.theirWire;
         live.answer = session.running.theirAnswer;
-        startLive(ref m, s, ref shape, paths);
+        startLive(ref m, s, ref shape, paths, session.watching.isSmall ? 8 : 0x10000);
         try generateProgram(ref m, ref c, s);
         try placeTable(ref m, ref c, 0, m.codeEnd);
         takeLent(ref m);
@@ -389,7 +423,7 @@ function goOn(
   const modules = new Map<string, u64>();
   for (let i: usize = 0; i < files.length; i++) {
     if (!files[i].isStandard) {
-      modules.set(files[i].place === MISSING ? files[i].path : files[i].place, u64(i));
+      modules.set(placeOf(files[i]), u64(i));
     }
   }
   while (!waitForChange(ref session)) {

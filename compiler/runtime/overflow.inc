@@ -99,7 +99,7 @@ on_fault:
 %endif
 
 ; from_table: with types run --watch, what is called takes the address of the function from the table:
-; rax = that function, if rax is one of those. See placeSlots in live.ty.
+; rax = that function, if rax is one of those. See placeStubs in live.ty.
 from_table:
         mov     rcx, [D(D_UNIT)]
         test    rcx, rcx

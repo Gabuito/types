@@ -377,6 +377,9 @@ function turnsBack(m: Compiler, replaced: Replaced[]): boolean {
       for (let f: Func | null = caller; f !== null; f = f.nest) { // the literals in it too
         for (let call: Call | null = f.calls; call !== null; call = call.next) {
           const slot: u64 = call.func!.slot;
+          if (slot === 0 && isReplaced(call.func!)) { // a new instance, and what it calls is not known here
+            return true;
+          }
           if (slot === start.slot && i !== 0) {
             return true;
           }

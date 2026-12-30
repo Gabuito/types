@@ -1,3 +1,4 @@
+import { word32 } from "./symbols.ty";
 import {
   MISSING,
   addressOf,
@@ -80,10 +81,6 @@ function put32(ref bytes: u8[], at: usize, value: u64): void {
 function put64(ref bytes: u8[], at: usize, value: u64): void {
   put32(ref bytes, at, value & 0xffffffff);
   put32(ref bytes, at + 4, value >> 32);
-}
-
-function word32(bytes: u8[], at: usize): u64 {
-  return u64(bytes[at]) | u64(bytes[at + 1]) << 8 | u64(bytes[at + 2]) << 16 | u64(bytes[at + 3]) << 24;
 }
 
 function word64(bytes: u8[], at: usize): u64 {

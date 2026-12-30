@@ -1196,6 +1196,10 @@ function bareStatement(ref f: Styling): Doc throws Rejected {
   if (kind === P_LBRACE) {
     return try blockPiece(ref f);
   }
+  if (kind === KW_RAW && kindAfter(f, 1) === P_LBRACE) {
+    const word = take(ref f);
+    return listPiece([word, breakPiece(D_SPACE), try blockPiece(ref f)]);
+  }
   if (kind === KW_IF) {
     return try ifPiece(ref f);
   }

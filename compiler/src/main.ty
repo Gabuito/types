@@ -18,6 +18,7 @@ import {
   isLinear,
   isLiterals,
   isNullable,
+  isPointer,
   isResource,
   isView,
   typeRecord,
@@ -310,6 +311,12 @@ export function sayType(
     say(ref m, ref r, grouped ? "(" : "");
     sayType(ref m, ref r, s, element, json);
     say(ref m, ref r, grouped ? ")[]" : "[]");
+    return;
+  }
+  if (isPointer(type)) {
+    say(ref m, ref r, "ptr<");
+    sayWord(ref m, ref r, TYPE_NAMES, type & TY_ELEMENT);
+    say(ref m, ref r, ">");
     return;
   }
   if (mode !== 0) {
@@ -831,7 +838,13 @@ function sayWord(ref m: Compiler, r: ref u8[], list: string, order: u64): void {
   }
 }
 
-function sayName(ref m: Compiler, r: ref u8[], s: ref readonly u8[], name: u64, json: boolean): void {
+function sayName(
+  ref m: Compiler,
+  r: ref u8[],
+  s: ref readonly u8[],
+  name: u64,
+  json: boolean,
+): void {
   const entry = m.names[shownName(m, name)];
   const pos: u64 = entry.pos;
   const length: u64 = entry.len;
@@ -855,7 +868,13 @@ function sayQuoted(
   say(ref m, ref r, "`");
 }
 
-function sayToken(ref m: Compiler, r: ref u8[], s: ref readonly u8[], token: u64, json: boolean): void {
+function sayToken(
+  ref m: Compiler,
+  r: ref u8[],
+  s: ref readonly u8[],
+  token: u64,
+  json: boolean,
+): void {
   if (m.tokens[token].kind === K_END) {
     say(ref m, ref r, "the end of the file");
   } else if (m.tokens[token].kind === K_STRING) {
@@ -872,7 +891,13 @@ function sayToken(ref m: Compiler, r: ref u8[], s: ref readonly u8[], token: u64
 }
 
 // A kind of token that was expected: a reserved word or punctuation.
-function sayKind(ref m: Compiler, r: ref u8[], s: ref readonly u8[], kind: u64, json: boolean): void {
+function sayKind(
+  ref m: Compiler,
+  r: ref u8[],
+  s: ref readonly u8[],
+  kind: u64,
+  json: boolean,
+): void {
   if (kind > KEYWORD) {
     sayName(ref m, ref r, s, kind - KEYWORD, json);
     return;
@@ -932,7 +957,13 @@ function nextError(m: Compiler, s: ref readonly u8[], errors: u64, last: u64): u
 }
 
 // The names of the errors of a mask.
-function sayErrors(ref m: Compiler, r: ref u8[], s: ref readonly u8[], errors: u64, json: boolean): void {
+function sayErrors(
+  ref m: Compiler,
+  r: ref u8[],
+  s: ref readonly u8[],
+  errors: u64,
+  json: boolean,
+): void {
   let last: u64 = 0;
   while (true) {
     const next: u64 = nextError(m, s, errors, last);
@@ -1051,7 +1082,11 @@ function sayInstead(ref m: Compiler, r: ref u8[], s: ref readonly u8[], isValue:
   }
   const later: u64 = isValue ? declaredAfter(m, token) : 0;
   if (later !== 0) {
-    sayAdvice(ref m, ref r, `it is only declared on line ${lineOf(m.tokens[later].at)}, so declare it before this`);
+    sayAdvice(
+      ref m,
+      ref r,
+      `it is only declared on line ${lineOf(m.tokens[later].at)}, so declare it before this`,
+    );
     return;
   }
   const name = textAt(m, s, token);

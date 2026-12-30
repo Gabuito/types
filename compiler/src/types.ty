@@ -1105,6 +1105,10 @@ function isDeclaredLater(m: Compiler, token: u64): boolean {
 }
 
 export function describeUnknown(ref m: Compiler, token: u64, file: u64): void {
+  if (wordAt(m, token) === W_PTR && m.tokens[token + 1].kind === P_LT) {
+    describe(ref m, 302, m.tokens[token].at, ONLY_IN_STD, token, 0, 0);
+    return;
+  }
   const isAbsence: boolean = wordAt(m, token) === W_UNDEFINED;
   if (!isAbsence) {
     suggestDeclared(ref m, token, typesHere(m, file), "interface type");
@@ -1430,13 +1434,11 @@ function parseNamed(ref m: Compiler): u64 throws Rejected | Limit {
   if (
     peekNext(m) === P_LT
     && wordAt(m, token) === W_PTR
+    && (m.inLibrary || m.internal)
     && entry.type === 0
     && entry.declared === 0
     && !isDeclaredLater(m, token)
   ) {
-    if (!m.inLibrary && !m.internal) {
-      try rejectToken(ref m, 302, ONLY_IN_STD, 0);
-    }
     advance(ref m);
     advance(ref m);
     const to: u64 = try parseScalar(ref m);

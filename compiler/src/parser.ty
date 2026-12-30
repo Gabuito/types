@@ -1263,7 +1263,8 @@ function parseEffect(ref m: Compiler): u64 throws Rejected {
   const word: u64 = token + 2;
   if (wordAt(m, token) === W_MEMORY && peekNext(m) === P_DOT && wordAt(m, word) === W_RAW) {
     if (!m.inLibrary && !m.internal && !m.styling) {
-      try rejectToken(ref m, 302, ONLY_IN_STD, 0);
+      describe(ref m, 302, m.tokens[token].at, ONLY_IN_STD, token, 0, 0);
+      keepRejection(ref m);
     }
     m.declaresRaw = true;
     m.token = word + 1;

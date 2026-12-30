@@ -33,13 +33,33 @@ const texts: [name: string, isNow: (old: string, now: string, text: string, at: 
 // O erro que sai e os que entram no lugar dele. Cada regra devolve os que ela explica, ou null se não é dela.
 // `near` diz se outro erro está na mesma instrução.
 type Rule = { name: string; section: string; explains: (gone: Line, came: Line[], near: (one: Line) => boolean) => Line[] | null };
-export const rules: Rule[] = [];
+// Só o que a versão publicada já recusava, no mesmo lugar: agora a recusa diz que é da `std`, até o Types-6.
+const POINTERS = "12 de Types-4, `raw` com ponteiros";
+const pointers: Record<string, string> = {
+  "T0201 unknown_name: `ptr` is not declared": "ptr",
+  "T0201 unknown_name: there is no effect `memory.raw`": "memory",
+  "T0102 syntax_error: `raw` comes before `x64 function`": "raw",
+};
+export const rules: Rule[] = [
+  {
+    name: "ponteiros só na std", section: POINTERS,
+    explains: (gone, came) => {
+      const word = pointers[`${gone.code} ${gone.said}`];
+      const now = came.find((one) => one.line === gone.line && one.column === gone.column && one.code === "T0302"
+        && one.said === `type_mismatch: \`${word}\`: pointers and \`raw { }\` exist only in \`std\` until Types-6, because nothing checks what they reach`);
+      return now === undefined ? null : [now];
+    },
+  },
+];
 
 // Um programa para cada diferença, com o nome e a seção dela.
 export const examples: [name: string, text: string][] = [
   [`barras a mais, seção ${MESSAGES}`, "export function main(): void uses io.out { print(1 \\ 2); }\n"],
   [`catch sem switch, seção ${MESSAGES}`, "export function main(): void { try { } catch (e) { return; } }\n"],
   [`nome declarado depois, seção ${MESSAGES}`, "export function main(): void {\n  const x: i32 = later;\n  const later: i32 = 3;\n}\n"],
+  [`ponteiros só na std, seção ${POINTERS}`, "export function main(): void { const p = ptr<u8>(1); }\n"],
+  [`ponteiros só na std, seção ${POINTERS}`, "function f(): void uses memory.raw { }\nexport function main(): void { }\n"],
+  [`ponteiros só na std, seção ${POINTERS}`, "export function main(): void { raw { } }\n"],
 ];
 
 export type Compared = { failures: string[]; used: string[] };

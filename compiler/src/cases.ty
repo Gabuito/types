@@ -85,8 +85,11 @@ export function tagOf(m: Compiler, record: TypeRecord): Field | null {
 }
 
 export function isTag(m: Compiler, type: u64): boolean {
+  if (!isLiterals(m, type)) {
+    return false;
+  }
   const record = typeRecord(m, type);
-  return isLiterals(m, type) && record.name === 0 && record.count === 1;
+  return record.name === 0 && record.count === 1;
 }
 
 // Every case has one tag, with the same name and another text. Names the cases by their texts.

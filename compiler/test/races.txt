@@ -1,0 +1,984 @@
+# Corridas conhecidas de C, traduzidas: nenhuma pode compilar (types-5.md, seção 14, critério 3).
+# Escolhidas em 31/12/2026, antes da primeira regra. De cada uma: o código esperado e a fonte, o que
+# corre, as declarações, uma linha `***` e o corpo de main. O § marca o lugar do erro.
+# Fontes: DataRaceBench, https://github.com/LLNL/dataracebench
+#   ThreadSanitizer, https://github.com/google/sanitizers/wiki/ThreadSanitizerPopularDataRaces
+#   CVE, https://nvd.nist.gov/vuln/detail/ seguido do número; os outros, pelo nome do programa.
+=== T0323 DataRaceBench DRB001-antidep1-orig-yes.c
+# a[i] = a[i + 1] + 1: a outra parte muda o vizinho
+***
+const a = numbers(1000);
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §a[i] = a[i + 1] + 1;
+    });
+  }
+});
+=== T0323 DataRaceBench DRB003-antidep2-orig-yes.c
+# a mesma dependência em uma matriz
+***
+const a = table(1000);
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §a[i][0] = a[i + 1][0] + 1;
+    });
+  }
+});
+=== T0323 DataRaceBench DRB005-indirectaccess1-orig-yes.c
+# o vetor de índices repete elementos
+***
+const index = places(1000);
+const x = numbers(1000);
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) { const at = §index[i]; x[at] += 1; }
+    });
+  }
+});
+=== T0323 DataRaceBench DRB006-indirectaccess2-orig-yes.c
+# índices repetidos, escritos por uma função
+function add(ref x: i64[], at: usize): void { x[at] += 1; }
+***
+const x = numbers(1000);
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) add(ref §x, i % 7);
+    });
+  }
+});
+=== T0323 DataRaceBench DRB008-indirectaccess4-orig-yes.c
+# dois nomes para o mesmo vetor
+***
+const x = numbers(1000);
+const other = x;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §other[i % 180] += 1;
+    });
+  }
+});
+=== T0323 DataRaceBench DRB009-lastprivatemissing-orig-yes.c
+# x fica com o valor de qualquer das partes
+***
+let x: usize = 0;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §x = i;
+    });
+  }
+});
+print(x);
+=== T0323 DataRaceBench DRB011-minusminus-orig-yes.c
+# --count sem proteção
+***
+let count: usize = 1000;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) if (i % 3 === 0) §count--;
+    });
+  }
+});
+print(count);
+=== T0323 DataRaceBench DRB013-nowait-orig-yes.c
+# lê a[9] antes de a outra tarefa acabar
+***
+const a = numbers(1000);
+try scope((ref tasks) => {
+  try tasks.spawn(() => { for (let i: usize = 0; i < 1000; i++) §a[i] = 5; });
+  try tasks.spawn(() => { print(a[9] + 1); });
+});
+=== T0323 DataRaceBench DRB014-outofbounds-orig-yes.c
+# b[i][j - 1] do C cai na linha de cima, que é da outra parte
+***
+const b = table(1000);
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §b[i][1] = b[i][0];
+    });
+  }
+});
+=== T0323 DataRaceBench DRB016-outputdep-orig-yes.c
+# x é lido e escrito por todas as partes
+***
+const a = numbers(1000);
+let x: u32 = 10;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) { §a[i] = i64(x); x = 5; }
+    });
+  }
+});
+=== T0323 DataRaceBench DRB018-plusplus-orig-yes.c
+# output[n++] com n partilhado
+***
+const output = numbers(1000);
+let n: usize = 0;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) { §output[n] = 1; n++; }
+    });
+  }
+});
+=== T0323 DataRaceBench DRB020-privatemissing-orig-yes.c
+# tmp devia ser de cada thread
+***
+let tmp: i64 = 0;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) { §tmp = i64(i) + 1; print(tmp); }
+    });
+  }
+});
+=== T0323 DataRaceBench DRB022-reductionmissing-orig-yes.c
+# soma sem redução
+***
+const u = numbers(1000);
+let sum: i64 = 0;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §sum += u[i] * u[i];
+    });
+  }
+});
+print(sum);
+=== T0323 DataRaceBench DRB024-sections1-orig-yes.c
+# duas seções escrevem i
+***
+let i: u32 = 0;
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §i = 1; });
+  try tasks.spawn(() => { i = 2; });
+});
+print(i);
+=== T0323 DataRaceBench DRB027-targetparallelfor-orig-yes.c
+# a[i + 1] = a[i] + 1, em outra unidade no original
+***
+const a = numbers(1000);
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §a[i + 1] = a[i] + 1;
+    });
+  }
+});
+=== T0323 DataRaceBench DRB028-taskdependmissing-orig-yes.c
+# as duas tarefas escrevem i, sem ordem entre elas
+interface Box { value: u32; }
+***
+const box: Box = { value: 0 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §box.value = 1; });
+  try tasks.spawn(() => { box.value = 2; });
+});
+print(box.value);
+=== T0323 DataRaceBench DRB029-truedep1-orig-yes.c
+# a[i + 1] depende de a[i]
+***
+const a = numbers(1000);
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) { const before = §a[i]; a[i + 1] = before + 1; }
+    });
+  }
+});
+=== T0323 DataRaceBench DRB031-truedepfirstdimension-orig-yes.c
+# b[i][j] = b[i - 1][j - 1]
+***
+const b = table(1000);
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §b[i + 1][1] = b[i][0];
+    });
+  }
+});
+=== T0323 DataRaceBench DRB033-truedeplinear-orig-yes.c
+# a[2 * i + 1] = a[i] + 1
+***
+const a = numbers(1000);
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §a[(2 * i + 1) % 1000] = a[i] + 1;
+    });
+  }
+});
+=== T0323 DataRaceBench DRB035-truedepscalar-orig-yes.c
+# tmp leva um valor de uma volta a outra
+***
+const a = numbers(1000);
+let tmp: i64 = 10;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) { §a[i] = tmp; tmp = a[i] + i64(i); }
+    });
+  }
+});
+=== T0323 DataRaceBench DRB037-truedepseconddimension-orig-yes.c
+# b[i][j] = b[i][j - 1], as duas partes na mesma linha
+***
+const b = table(10);
+try scope((ref tasks) => {
+  for (const row of b) {
+    try tasks.spawn(() => { §row[1] = row[0]; });
+    try tasks.spawn(() => { row[0] = row[1]; });
+  }
+});
+=== T0323 DataRaceBench DRB039-truedepsingleelement-orig-yes.c
+# todas leem a[0], que uma escreve
+***
+const a = numbers(1000);
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §a[i] = a[i] + a[0];
+    });
+  }
+});
+=== T0323 DataRaceBench DRB073-doall2-orig-yes.c
+# o índice j do laço de dentro é de todas as threads
+***
+let j: usize = 0;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) for (§j = 0; j < 2; j++) print(j);
+    });
+  }
+});
+=== T0323 DataRaceBench DRB074-flush-orig-yes.c
+# soma por um ponteiro que a função recebe
+function f1(ref q: i64): void { q += 1; }
+***
+let sum: i64 = 0;
+try scope((ref tasks) => {
+  for (const part of parts) try tasks.spawn(() => { f1(ref §sum); });
+});
+print(sum);
+=== T0323 DataRaceBench DRB075-getthreadnum-orig-yes.c
+# só uma escreve numThreads, e a outra lê sem esperar
+***
+let numThreads: u32 = 0;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => { if (part === 0) §numThreads = 2; else print(numThreads); });
+  }
+});
+=== T0323 DataRaceBench DRB080-func-arg-orig-yes.c
+# i passado por referência continua partilhado
+function f1(ref q: i64): void { q += 1; }
+***
+let i: i64 = 0;
+try scope((ref tasks) => {
+  for (const part of parts) try tasks.spawn(() => { f1(ref §i); });
+});
+print(i);
+=== T0323 DataRaceBench DRB082-declared-in-func-orig-yes.c
+# a variável static da função passa a ser um objeto recebido
+interface State { q: u64; }
+function foo(ref state: State): void { state.q += 1; }
+***
+const state: State = { q: 0 };
+try scope((ref tasks) => {
+  for (const part of parts) try tasks.spawn(() => { foo(ref §state); });
+});
+=== T0323 DataRaceBench DRB084-threadprivatemissing-orig-yes.c
+# sum0 global devia ser de cada thread
+interface Globals { sum0: usize; sum1: usize; }
+function foo(ref g: Globals, i: usize): void { g.sum0 += i; }
+***
+const globals: Globals = { sum0: 0, sum1: 0 };
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) foo(ref §globals, i);
+    });
+  }
+});
+=== T0323 DataRaceBench DRB088-dynamic-storage-orig-yes.c
+# contador em memória de malloc
+***
+const counter: own u32[] = try alloc<u32>(1);
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §counter[0] += 1;
+    });
+  }
+});
+=== T0411 DataRaceBench DRB089-dynamic-storage2-orig-yes.c
+# a mesma memória de malloc nas duas tarefas
+***
+const counter: own u32[] = try alloc<u32>(1);
+try scope((ref tasks) => {
+  try tasks.spawn(() => { counter[0] += 1; });
+  try tasks.spawn(() => { §counter[0] += 1; });
+});
+=== T0323 DataRaceBench DRB090-static-local-orig-yes.c
+# tmp static é o mesmo para todas
+***
+const a = numbers(1000);
+const tmp = numbers(1);
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) { §tmp[0] = a[i] + i64(i); a[i] = tmp[0]; }
+    });
+  }
+});
+=== T0323 DataRaceBench DRB092-threadprivatemissing2-orig-yes.c
+# sum0 global, usado dentro da região
+***
+let sum0: usize = 0;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §sum0 += i;
+    });
+  }
+});
+print(sum0);
+=== T0323 DataRaceBench DRB095-doall2-taskloop-orig-yes.c
+# j partilhado pelas tarefas de um laço
+***
+const a = table(100);
+let j: usize = 0;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => { for (§j = 0; j < 2; j++) a[part % 100][j] += 1; });
+  }
+});
+=== T0323 DataRaceBench DRB106-taskwaitmissing-orig-yes.c
+# fib usa os resultados antes do taskwait
+function fib(n: u32): u32 throws ThreadFailed uses thread.start {
+  if (n < 2) return n;
+  let i: u32 = 0;
+  let j: u32 = 0;
+  return try scope((ref tasks): u32 => {
+    try tasks.spawn(() => { §i = 1; });
+    try tasks.spawn(() => { j = 2; });
+    return i + j;
+  });
+}
+***
+print(try fib(10));
+=== T0323 DataRaceBench DRB109-orderedmissing-orig-yes.c
+# x++ sem a ordem
+***
+let x: u32 = 0;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §x++;
+    });
+  }
+});
+print(x);
+=== T0323 DataRaceBench DRB111-linearmissing-orig-yes.c
+# j avança em todas as partes
+***
+const a = numbers(1000);
+const c = numbers(1000);
+let j: usize = 0;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) { §c[j] = a[i] * 2; j++; }
+    });
+  }
+});
+=== T0323 DataRaceBench DRB116-target-teams-orig-yes.c
+# as threads principais de dois times escrevem a[50]
+***
+const a = numbers(100);
+try scope((ref tasks) => {
+  try scope((ref others) => {
+    try tasks.spawn(() => { §a[50] *= 2; });
+    try others.spawn(() => { a[50] *= 2; });
+  });
+});
+=== T0323 DataRaceBench DRB117-taskwait-waitonlychild-orig-yes.c
+# espera a tarefa, mas não a que ela abriu
+***
+const a = numbers(4);
+const psum = numbers(4);
+try scope((ref tasks) => {
+  const outer = try tasks.spawn(() => {
+    try scope((ref inner) => { try inner.spawn(() => { §psum[1] = a[2] + a[3]; }); });
+    psum[0] = a[0] + a[1];
+  });
+  psum[2] = psum[1] + psum[0];
+});
+=== T0323 DataRaceBench DRB119-nestlock-orig-yes.c
+# incrA protege, incrB não
+interface Pair { a: u32; b: u32; }
+function incrA(ref p: Pair): void { p.a += 1; }
+function incrB(ref p: Pair): void { p.b += 1; }
+***
+const p: Pair = { a: 0, b: 0 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { incrB(ref §p); });
+  try tasks.spawn(() => { incrA(ref p); incrB(ref p); });
+});
+=== T0323 DataRaceBench DRB123-taskundeferred-orig-yes.c
+# a tarefa altera var sem esperar
+***
+let value: u32 = 0;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §value++;
+    });
+  }
+});
+print(value);
+=== T0323 DataRaceBench DRB124-master-orig-yes.c
+# quem lê não espera quem inicia
+***
+let init: i64 = 0;
+try scope((ref tasks) => {
+  try tasks.spawn(() => { print(§init); });
+  init = 10;
+});
+=== T0323 DataRaceBench DRB129-mergeable-taskwait-orig-yes.c
+# x pode ser da tarefa ou de quem a abriu
+***
+let x: u32 = 2;
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §x++; });
+  print(x);
+});
+=== T0323 DataRaceBench DRB131-taskdep4-orig-omp45-yes.c
+# y não tem quem o ordene
+***
+let x: u32 = 0;
+let y: u32 = 2;
+try scope((ref tasks) => {
+  const first = try tasks.spawn(() => { §x++; });
+  try tasks.spawn(() => { y--; });
+  first.join();
+  print(x + y);
+});
+=== T0323 DataRaceBench DRB136-taskdep-mutexinoutset-orig-yes.c
+# a e c mudam em tarefas que não se excluem
+***
+const s = numbers(4);
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §s[2] += s[0]; });
+  try tasks.spawn(() => { s[2] += s[1]; });
+  try tasks.spawn(() => { s[3] = s[2]; });
+});
+=== T0323 DataRaceBench DRB140-reduction-barrier-orig-yes.c
+# a = 0 do mestre concorre com a redução
+***
+let a: i64 = 5;
+try scope((ref tasks) => {
+  for (const part of parts) try tasks.spawn(() => { §a += i64(part); });
+  a = 0;
+});
+print(a);
+=== T0323 DataRaceBench DRB142-acquirerelease-orig-yes.c
+# o aviso é atômico, mas é escrito antes do valor
+***
+const y = new Atomic<u32>(0);
+let x: u32 = 0;
+try scope((ref tasks) => {
+  try tasks.spawn(() => { y.write(1); §x = 10; });
+  try tasks.spawn(() => { while (y.read() === 0) {} print(x); });
+});
+=== T0323 DataRaceBench DRB150-missinglock1-orig-gpu-yes.c
+# trava só dentro de um time
+***
+const total = numbers(1);
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) { const t = §total[0]; total[0] = t + 1; }
+    });
+  }
+});
+=== T0323 DataRaceBench DRB160-nobarrier-orig-gpu-yes.c
+# falta a barreira entre dois laços
+***
+const b = numbers(8);
+const c = numbers(8);
+try scope((ref tasks) => {
+  try tasks.spawn(() => { for (let i: usize = 0; i < 8; i++) §b[i] += c[i]; });
+  try tasks.spawn(() => { for (let i: usize = 7; i > 0; i--) b[i] = b[i - 1] * 2; });
+});
+=== T0323 DataRaceBench DRB165-taskdep4-orig-omp50-yes.c
+# espera por x, e y continua sem ordem
+interface Pair { x: u32; y: u32; }
+***
+const pair: Pair = { x: 0, y: 2 };
+try scope((ref tasks) => {
+  const first = try tasks.spawn(() => { §pair.x += 1; });
+  first.join();
+  try tasks.spawn(() => { pair.y -= 1; });
+  print(pair.y);
+});
+=== T0323 ThreadSanitizer, Popular Data Races: Simple race
+# var++ em duas threads
+***
+let value: i32 = 0;
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §value++; });
+  try tasks.spawn(() => { value++; });
+});
+=== T0323 ThreadSanitizer, Popular Data Races: Thread-hostile reference counting
+# ref_-- comum decide quem solta
+interface Counted { count: u32; }
+function unref(ref o: Counted): boolean { o.count -= 1; return o.count === 0; }
+***
+const object: Counted = { count: 2 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { if (unref(ref §object)) print("free"); });
+  try tasks.spawn(() => { if (unref(ref object)) print("free"); });
+});
+=== T0323 ThreadSanitizer, Popular Data Races: Race on a complex object
+# dois elementos do mesmo mapa
+***
+const m = new Map<u32, u32>();
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §m.set(123, 1); });
+  try tasks.spawn(() => { m.set(345, 2); });
+});
+=== T0323 ThreadSanitizer, Popular Data Races: Notification
+# espera por um boolean comum
+***
+let done = false;
+try scope((ref tasks) => {
+  try tasks.spawn(() => { while (!§done) {} });
+  try tasks.spawn(() => { done = true; });
+});
+=== T0323 ThreadSanitizer, Popular Data Races: Publishing objects without synchronization
+# o objeto é visto antes de estar pronto
+interface Item { x: u32; }
+interface Slot { item: Item | null; }
+***
+const slot: Slot = { item: null };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §slot.item = { x: 1 }; });
+  try tasks.spawn(() => { while (slot.item === null) {} print(slot.item!.x); });
+});
+=== T0323 ThreadSanitizer, Popular Data Races: Initializing objects without synchronization
+# duas threads criam o mesmo objeto
+interface Item { x: u32; }
+interface Slot { item: Item | null; }
+function init(ref s: Slot): void { if (s.item === null) s.item = { x: 1 }; }
+***
+const slot: Slot = { item: null };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { init(ref §slot); });
+  try tasks.spawn(() => { init(ref slot); });
+});
+=== T0203 ThreadSanitizer, Popular Data Races: Reader lock during a write
+# quem só pode ler, escreve
+interface Settings { port: u32; }
+const settings: Settings = { port: 80 };
+***
+const config = new Shared(copy settings);
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §config.read().port = 1; });
+  try tasks.spawn(() => { print(config.read().port); });
+});
+=== T0323 ThreadSanitizer, Popular Data Races: Race on bit field
+# dois bits da mesma palavra
+interface Flags { bits: u32; }
+***
+const x: Flags = { bits: 0 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §x.bits = x.bits | 1; });
+  try tasks.spawn(() => { x.bits = x.bits | 2; });
+});
+=== T0323 ThreadSanitizer, Popular Data Races: Double-checked locking
+# inited é lido fora da trava
+interface Lazy { inited: boolean; value: u32; }
+***
+const lazy: Lazy = { inited: false, value: 0 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { if (!§lazy.inited) { lazy.value = 5; lazy.inited = true; } });
+  try tasks.spawn(() => { if (lazy.inited) print(lazy.value); });
+});
+=== T0302 ThreadSanitizer, Popular Data Races: Race during destruction
+# o objeto da pilha acaba antes da thread
+interface Kept { task: §Task<void> | null; }
+function leak(): Kept { return { task: null }; }
+***
+const other = leak();
+=== T0323 ThreadSanitizer, Popular Data Races: Data race on vptr
+# a função do objeto muda enquanto é chamada
+interface Actor { act: () => u32; }
+***
+const a: Actor = { act: () => 1 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §a.act(); });
+  try tasks.spawn(() => { a.act = () => 2; });
+});
+=== T0323 ThreadSanitizer, Popular Data Races: Data race on vptr during construction
+# o objeto entra na lista antes de estar pronto
+interface Item { ready: boolean; }
+***
+const list: Item[] = [];
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §list.push({ ready: false }); });
+  try tasks.spawn(() => { for (const item of list) print(item.ready); });
+});
+=== T0411 ThreadSanitizer, Popular Data Races: Race on free
+# uma escreve, a outra solta
+***
+const array: own u32[] = try alloc<u32>(100);
+try scope((ref tasks) => {
+  try tasks.spawn(() => { array[10] += 1; });
+  free(§array);
+});
+=== T0515 ThreadSanitizer, Popular Data Races: Race during exit
+# a thread continua depois do fim de main
+***
+const kept = scope((ref tasks) => tasks.§spawn(() => { print("still here"); }));
+=== T0411 ThreadSanitizer, Popular Data Races: Race on a file descriptor
+# uma escreve, a outra fecha
+***
+const file = try createFile("a.txt");
+try scope((ref tasks) => {
+  try tasks.spawn(() => { try { try writeText(ref file, "x"); } catch (e) { switch (e.kind) { case "FileFailed": break; } } free(file); });
+  free(§file);
+});
+=== T0323 CVE-2016-5195 (Dirty COW)
+# a página copiada é trocada entre a escrita e o uso
+interface Page { data: i64[]; }
+***
+const original = numbers(8);
+const page: Page = { data: original };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §page.data = page.data.slice(0); page.data[0] = 1; });
+  try tasks.spawn(() => { page.data = original; });
+});
+=== T0323 CVE-2014-0196 (n_tty, tty_insert_flip_string)
+# duas escritas calculam o mesmo espaço livre
+interface Buffer { data: i64[]; used: usize; }
+function append(ref b: Buffer, x: i64): void { if (b.used < b.data.length) { b.data[b.used] = x; b.used++; } }
+***
+const b: Buffer = { data: numbers(64), used: 0 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { append(ref §b, 7); });
+  try tasks.spawn(() => { append(ref b, 8); });
+});
+=== T0323 CVE-2017-2636 (n_hdlc)
+# o mesmo buffer vai duas vezes para a lista livre
+interface Hdlc { tbuf: u32 | null; free: u32[]; }
+function release(ref h: Hdlc): void { const b = h.tbuf; if (b !== null) { h.free.push(b); h.tbuf = null; } }
+***
+const h: Hdlc = { tbuf: 5, free: [] };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { release(ref §h); });
+  try tasks.spawn(() => { release(ref h); });
+});
+=== T0323 CVE-2016-8655 (packet_set_ring)
+# a versão muda enquanto o anel é criado
+interface Packet { version: u32; timer: boolean; }
+***
+const po: Packet = { version: 3, timer: false };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { if (§po.version === 3) po.timer = true; });
+  try tasks.spawn(() => { po.version = 1; });
+});
+=== T0323 CVE-2017-15649 (packet fanout)
+# running é lido sem a trava que o muda
+interface Socket { running: boolean; fanout: u32; }
+***
+const po: Socket = { running: true, fanout: 0 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { if (§po.running) po.fanout = 1; });
+  try tasks.spawn(() => { po.running = false; });
+});
+=== T0323 CVE-2017-7533 (inotify e rename)
+# o nome troca de tamanho durante a cópia
+interface Entry { name: string; }
+***
+const entry: Entry = { name: "short" };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { const n = §entry.name.length; print(entry.name.slice(0, n)); });
+  try tasks.spawn(() => { entry.name = "a much longer name"; });
+});
+=== T0323 CVE-2017-10661 (timerfd)
+# might_cancel é mudado por duas threads
+interface Timer { mightCancel: boolean; list: u32; }
+***
+const ctx: Timer = { mightCancel: false, list: 0 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §ctx.mightCancel = !ctx.mightCancel; });
+  try tasks.spawn(() => { if (ctx.mightCancel) ctx.list += 1; });
+});
+=== T0323 CVE-2017-17712 (raw_sendmsg, hdrincl)
+# o mesmo campo é lido duas vezes e muda no meio
+interface Inet { hdrincl: boolean; }
+***
+const inet: Inet = { hdrincl: true };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { if (!§inet.hdrincl) print("init"); if (!inet.hdrincl) print("use"); });
+  try tasks.spawn(() => { inet.hdrincl = false; });
+});
+=== T0323 CVE-2015-7550 (keyctl_read_key)
+# a chave é revogada entre a verificação e a leitura
+interface Key { revoked: boolean; payload: string | null; }
+***
+const key: Key = { revoked: false, payload: "secret" };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { if (!§key.revoked) print(key.payload!); });
+  try tasks.spawn(() => { key.revoked = true; key.payload = null; });
+});
+=== T0323 CVE-2018-1000004 (ALSA sequencer)
+# ioctl troca o vetor que write usa
+interface Pool { cells: i64[]; }
+***
+const pool: Pool = { cells: numbers(8) };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §pool.cells = numbers(2); });
+  try tasks.spawn(() => { print(pool.cells[7]); });
+});
+=== T0323 CVE-2019-18683 (vivid)
+# parar solta o que a thread ainda usa
+interface Device { streaming: boolean; frames: u64; }
+***
+const dev: Device = { streaming: true, frames: 0 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { while (§dev.streaming) dev.frames++; });
+  try tasks.spawn(() => { dev.streaming = false; });
+});
+=== T0323 CVE-2016-2546 (ALSA timer)
+# close e start mudam a mesma lista
+***
+const timers = new Map<u32, u32>();
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §timers.delete(1); });
+  try tasks.spawn(() => { timers.set(1, 5); });
+});
+=== T0323 CVE-2016-6136 (audit)
+# o argumento é lido duas vezes da memória do usuário
+***
+const args = numbers(4);
+try scope((ref tasks) => {
+  try tasks.spawn(() => { if (§args[0] > 0) print(args[0]); });
+  try tasks.spawn(() => { args[0] = 0; });
+});
+=== T0323 CVE-2022-1729 (perf_event_open)
+# dois pedidos entram no mesmo grupo
+interface Group { members: u32[]; }
+***
+const group: Group = { members: [] };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { if (§group.members.length < 1) group.members.push(1); });
+  try tasks.spawn(() => { if (group.members.length < 1) group.members.push(2); });
+});
+=== T0323 Lu e outros, Learning from Mistakes (ASPLOS 2008): MySQL, thd->proc_info
+# testado e depois usado; a outra põe null
+interface Thd { info: string | null; }
+***
+const thd: Thd = { info: "busy" };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { if (§thd.info !== null) print(thd.info!); });
+  try tasks.spawn(() => { thd.info = null; });
+});
+=== T0323 Lu e outros, Learning from Mistakes (ASPLOS 2008): Mozilla, nsThread::Init
+# mThread é usado antes de ser dado
+interface Thread { handle: u32; }
+***
+const thread: Thread = { handle: 0 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { print(§thread.handle); });
+  thread.handle = 7;
+});
+=== T0323 Lu e outros, Learning from Mistakes (ASPLOS 2008): Mozilla, js_DestroyContext
+# a última thread solta os átomos que outra usa
+interface Runtime { contexts: u32; atoms: Map<string, u32>; }
+***
+const rt: Runtime = { contexts: 1, atoms: new Map() };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §rt.contexts--; if (rt.contexts === 0) rt.atoms.clear(); });
+  try tasks.spawn(() => { rt.atoms.set("a", 1); });
+});
+=== T0323 Lu e outros, Learning from Mistakes (ASPLOS 2008): Mozilla, nsZip e mContent
+# dois campos que têm de concordar
+interface Text { content: string; length: usize; }
+***
+const text: Text = { content: "", length: 0 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §text.content = "abc"; text.length = 3; });
+  try tasks.spawn(() => { print(text.content.slice(0, text.length)); });
+});
+=== T0323 Lu e outros, Learning from Mistakes (ASPLOS 2008): MySQL, binlog
+# fechar e abrir o registro deixa um intervalo sem ele
+interface Log { open: boolean; lines: string[]; }
+***
+const log: Log = { open: true, lines: [] };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §log.open = false; log.open = true; });
+  try tasks.spawn(() => { if (log.open) log.lines.push("insert"); });
+});
+=== T0323 Apache httpd, defeito 25520 (ap_buffered_log_writer)
+# outcnt muda entre a cópia e a soma
+interface Buf { text: string; count: usize; }
+function add(ref b: Buf, s: string): void { b.text = b.text + s; b.count += s.length; }
+***
+const buf: Buf = { text: "", count: 0 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { add(ref §buf, "GET /a"); });
+  try tasks.spawn(() => { add(ref buf, "GET /b"); });
+});
+=== T0323 Apache httpd, defeito 21287 (mod_mem_cache)
+# refcount-- e o teste são duas operações
+interface CacheObject { refs: u32; }
+***
+const obj: CacheObject = { refs: 2 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §obj.refs--; if (obj.refs === 0) print("free"); });
+  try tasks.spawn(() => { obj.refs--; if (obj.refs === 0) print("free"); });
+});
+=== T0323 Apache httpd, defeito 45605 (fdqueue)
+# idlers é lido e mudado em lugares diferentes
+interface Queue { idlers: u32; }
+***
+const queue: Queue = { idlers: 1 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { if (§queue.idlers === 0) print("wait"); queue.idlers--; });
+  try tasks.spawn(() => { queue.idlers++; });
+});
+=== T0323 memcached, defeito 127 (incr)
+# ler, somar e escrever sem a trava
+***
+const items = new Map<string, u64>([["n", 0]]);
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §items.set("n", items.get("n")! + 1); });
+  try tasks.spawn(() => { items.set("n", items.get("n")! + 1); });
+});
+=== T0411 pbzip2 0.9.4, fifo->mut
+# main solta a fila que as threads ainda usam
+***
+const fifo: own u32[] = try alloc<u32>(4);
+try scope((ref tasks) => {
+  try tasks.spawn(() => { print(fifo[0]); });
+  print(§fifo[1]);
+});
+=== T0323 aget 0.4, bwritten
+# cada thread soma os seus bytes ao mesmo total
+***
+let bwritten: usize = 0;
+try scope((ref tasks) => {
+  for (const part of parts) {
+    try tasks.spawn(() => {
+      for (let i: usize = part; i < part + 499; i++) §bwritten += 1;
+    });
+  }
+});
+print(bwritten);
+=== T0323 pfscan 1.0, pqueue
+# o tamanho da fila é lido sem a trava
+interface PQueue { items: string[]; closed: boolean; }
+***
+const pq: PQueue = { items: [], closed: false };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { while (§pq.closed === false && pq.items.length === 0) {} });
+  try tasks.spawn(() => { pq.items.push("file"); pq.closed = true; });
+});
+=== T0323 SEI CERT C, CON43-C
+# saldo em duas operações
+interface Account { balance: i64; }
+function debit(ref a: Account, n: i64): void { a.balance -= n; }
+function credit(ref a: Account, n: i64): void { a.balance += n; }
+***
+const account: Account = { balance: 100 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { debit(ref §account, 10); });
+  try tasks.spawn(() => { credit(ref account, 5); });
+});
+=== T0323 SEI CERT C, CON34-C
+# a thread recebe o endereço de uma variável da pilha de outra
+***
+let value: u32 = 42;
+try scope((ref tasks) => {
+  try tasks.spawn(() => { print(§value); });
+  value = 0;
+});
+=== T0323 SEI CERT C, CON32-C
+# campos vizinhos na mesma palavra
+***
+const flags: u8[] = [0, 0];
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §flags[0] = 1; });
+  try tasks.spawn(() => { flags[1] = 1; });
+});
+=== T0324 SEI CERT C, CON30-C
+# o dado de uma thread é entregue a quem a espera, sem dono
+***
+const kept = try scope((ref tasks) => {
+  const task = try tasks.spawn((): i64[] => { const mine = numbers(3); return §mine; });
+  return task.join().length;
+});
+print(kept);
+=== T0323 POSIX, strtok
+# a posição guardada é a mesma para as duas threads
+interface Tokens { text: string; at: usize; }
+function next(ref s: Tokens): void { s.at += 2; }
+***
+const s: Tokens = { text: "a b c", at: 0 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { next(ref §s); });
+  try tasks.spawn(() => { next(ref s); });
+});
+=== T0323 POSIX, rand
+# a semente é partilhada
+interface Seed { value: u32; }
+function random(ref s: Seed): u32 { s.value = (s.value * 75 + 74) % 65537; return s.value; }
+***
+const seed: Seed = { value: 1 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { print(random(ref §seed)); });
+  try tasks.spawn(() => { print(random(ref seed)); });
+});
+=== T0323 POSIX, localtime
+# o resultado fica em um só lugar
+interface Time { hour: u32; }
+***
+const tm: Time = { hour: 0 };
+try scope((ref tasks) => {
+  try tasks.spawn(() => { §tm.hour = 1; print(tm.hour); });
+  try tasks.spawn(() => { tm.hour = 2; print(tm.hour); });
+});
+=== T0323 POSIX, getenv e setenv
+# uma lê o texto que a outra troca
+***
+const env = new Map<string, string>();
+try scope((ref tasks) => {
+  try tasks.spawn(() => { const v = §env.get("TZ"); if (v !== null) print(v); });
+  try tasks.spawn(() => { env.set("TZ", "UTC"); });
+});
+=== T0323 POSIX, pthread_create em um laço, &i
+# todas recebem o endereço do mesmo i
+***
+try scope((ref tasks) => {
+  for (let i: u32 = 0; i < 4; i++) try tasks.spawn(() => { print(§i); });
+});
+=== T0323 POSIX, pthread_create com função que guarda estado
+# a função que abre a thread vem de fora
+***
+const seen: u32[] = [];
+const work = () => { seen.push(1); };
+try scope((ref tasks) => {
+  try tasks.spawn(§work);
+  try tasks.spawn(work);
+});

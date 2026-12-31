@@ -1,36 +1,36 @@
 // What std/net and std/http ask to Windows. net-linux.ty has the same functions.
 import { isName, numbersOf, placeAt, sizeOf } from "std/internal/address";
 import {
-  addressOf, CLOSED, DENIED, failed, IN_USE, isFailure, NO_NAME, NOT_YET, NOTHING, OTHER, put32, put64, REFUSED, TIMED_OUT, UNREACHABLE, withCode,
+  addressOf, CLOSED, DENIED, failed, IDLE, IN_USE, isFailure, NO_NAME, NOT_YET, NOTHING, OTHER, put32, put64, REFUSED, TIMED_OUT, UNREACHABLE, withCode,
   word16, word32, word64, zeros,
 } from "std/internal/bytes";
 import { steady, wideOf } from "std/internal/system";
 
-// Places in the list of src/image.ty: from 56 on, they are from ws2_32.dll.
+// Places in the list of src/image.ty: from 59 on, they are from ws2_32.dll.
 const WAIT: u64 = 18; // WaitForSingleObject
 const SLEEP: u64 = 38;
 const SET_STOP_HANDLER: u64 = 52; // SetConsoleCtrlHandler
-const START: u64 = 57; // WSAStartup
-const SOCKET: u64 = 58; // WSASocketW
-const CLOSE_SOCKET: u64 = 59;
-const CONNECT: u64 = 60;
-const BIND: u64 = 61;
-const LISTEN: u64 = 62;
-const ACCEPT: u64 = 63;
-const SEND: u64 = 64;
-const RECEIVE: u64 = 65;
-const SHUT_DOWN: u64 = 66;
-const SET_OPTION: u64 = 67;
-const GET_OPTION: u64 = 68;
-const GET_NAME: u64 = 69;
-const SET_MODE: u64 = 70; // ioctlsocket
-const POLL: u64 = 71; // WSAPoll
-const FIND_NAME: u64 = 72; // GetAddrInfoExW
-const FREE_NAMES: u64 = 73;
-const NAME_RESULT: u64 = 74; // GetAddrInfoExOverlappedResult
-const STOP_NAME: u64 = 75; // GetAddrInfoExCancel
-const NEW_EVENT: u64 = 76;
-const CLOSE_EVENT: u64 = 77;
+const START: u64 = 59; // WSAStartup
+const SOCKET: u64 = 60; // WSASocketW
+const CLOSE_SOCKET: u64 = 61;
+const CONNECT: u64 = 62;
+const BIND: u64 = 63;
+const LISTEN: u64 = 64;
+const ACCEPT: u64 = 65;
+const SEND: u64 = 66;
+const RECEIVE: u64 = 67;
+const SHUT_DOWN: u64 = 68;
+const SET_OPTION: u64 = 69;
+const GET_OPTION: u64 = 70;
+const GET_NAME: u64 = 71;
+const SET_MODE: u64 = 72; // ioctlsocket
+const POLL: u64 = 73; // WSAPoll
+const FIND_NAME: u64 = 74; // GetAddrInfoExW
+const FREE_NAMES: u64 = 75;
+const NAME_RESULT: u64 = 76; // GetAddrInfoExOverlappedResult
+const STOP_NAME: u64 = 77; // GetAddrInfoExCancel
+const NEW_EVENT: u64 = 78;
+const CLOSE_EVENT: u64 = 79;
 
 const FAILED: u64 = 0xffffffff; // SOCKET_ERROR, in 32 bits
 const FAMILY_6: u8 = 23;
@@ -118,6 +118,7 @@ function setOption(socket: u64, level: u64, option: u64): u64 uses memory.raw {
 
 // Waits until this can be read or written, or until a moment. The answers are those of net-linux.ty.
 export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.raw {
+  let isLoose: boolean = #isLoose();
   // The system reads and writes in an array that is alive, with the size that it is given.
   raw {
     while (true) {
@@ -132,9 +133,14 @@ export function waitFor(socket: u64, what: u64, deadline: u64): u64 uses memory.
         }
         ms = Math.min((deadline - now + 999_999) / 1_000_000, 0x7fffffff);
       }
-      const count = answerOf(#call(#imported(POLL), addressOf(entry), 1, ms, 0, 0, 0));
+      isLoose = isLoose && ms > IDLE;
+      const count = answerOf(#call(#imported(POLL), addressOf(entry), 1, isLoose ? IDLE : ms, 0, 0, 0));
       if (count !== 0) {
         return failed(count) ? count : 0;
+      }
+      if (isLoose) {
+        #settle();
+        isLoose = false;
       }
     }
   }
@@ -322,9 +328,10 @@ export function forget(ref p: Poller, id: u64): void {
 }
 
 // How many of them have something to do, after waiting up to so many milliseconds, or for as long
-// as it takes if it is NOTHING. numberAt says which ones.
+// as it takes if it is NOTHING. numberAt says which ones. It can also be none, and sooner, after giving memory back.
 export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
-  let left = ms;
+  const isLoose = ms > IDLE && #isLoose();
+  let left = isLoose ? IDLE : ms;
   p.ready = [];
   // The system reads and writes in an array that is alive, up to the size that it is given.
   raw {
@@ -339,6 +346,9 @@ export function waitAny(ref p: Poller, ms: u64): usize uses memory.raw {
       p.rang = p.rang || #stops() !== 0;
       left = left === NOTHING ? left : left - now;
       if (count !== 0 || left === 0 || p.rang) {
+        if (count === 0 && isLoose) {
+          #settle();
+        }
         break;
       }
     }

@@ -21,7 +21,8 @@ system_call:
         call    [rbp+16]
         mov     rcx, [gs:0x30]
         mov     ecx, [rcx+0x68]
-        mov     [D(D_FAILURE)], rcx
+        THREAD  r10
+        mov     [r10+TH_FAILURE], rcx
 %else
         mov     rdi, [rbp+24]
         mov     rsi, [rbp+32]
@@ -61,7 +62,8 @@ system_call_long:
         call    [rbp+16]
         mov     rcx, [gs:0x30]
         mov     ecx, [rcx+0x68]
-        mov     [D(D_FAILURE)], rcx
+        THREAD  r10
+        mov     [r10+TH_FAILURE], rcx
         lea     rsp, [rbp-16]
         pop     rdi
         pop     rsi
@@ -73,7 +75,8 @@ system_call_long:
 
 ; #failure(): u64, on Windows, why the last #call failed
 system_failure:
-        mov     rax, [D(D_FAILURE)]
+        THREAD  r10
+        mov     rax, [r10+TH_FAILURE]
         ret
 
 ; #imported(i): u64, on Windows, the address of function i of layout.inc. Only a program with
@@ -215,7 +218,8 @@ report:
         jne     .said
         mov     byte [D(D_EAGER)], 1
         ret
-.said:  mov     [D(D_DETAIL)], rax
+.said:  THREAD  r10
+        mov     [r10+TH_DETAIL], rax
         mov     rax, [rsp+8]
         cmp     eax, DEFECT_GREW
         jne     misuse
@@ -226,7 +230,8 @@ report:
         jmp     defect
 ; #misuse(kind): void, the defect of this kind, at the last call of std in the program
 misuse:
-        mov     rdx, [D(D_SITE)]
+        THREAD  r10
+        mov     rdx, [r10+TH_SITE]
         mov     rcx, rdx
         mov     rdi, rdx
         shr     rdi, 46

@@ -11,7 +11,8 @@ on_exception:
         jne     .other
         push    rbx
         sub     rsp, 32
-        cmp     qword [D(D_FAULTED)], 0 ; the system looks for who handles the other access, and it
+        THREAD  r10
+        cmp     qword [r10+TH_FAULTED], 0 ; the system looks for who handles the other access, and it
         jne     .end                    ; can be that which ends the stack
         mov     rcx, [rcx+8]
         mov     rax, [rcx+0xf8]
@@ -24,7 +25,8 @@ on_exception:
         ud2
 .other: cmp     dword [rax], 0xc0000005
         jne     .next
-        mov     qword [D(D_FAULTED)], 1
+        THREAD  r10
+        mov     qword [r10+TH_FAULTED], 1
 .next:  xor     eax, eax                ; go on searching
         ret
 
@@ -129,7 +131,8 @@ overflowed:
         mov     r14, rcx
         call    frame_of
         jnz     .inside
-        mov     r13, [D(D_CALLER)]
+        THREAD  r10
+        mov     r13, [CALLER]
         test    r13, r13
         jz      .r
         jmp     .back
@@ -146,8 +149,9 @@ overflowed:
         lea     rax, [r12+rax+5]
 .called:
         mov     r15, rdi
-        mov     [D(D_CALLER)], r13      ; who_called starts after the call that had no place
-        mov     [D(D_RETURN)], r8
+        THREAD  r10
+        mov     [CALLER], r13    ; who_called starts after the call that had no place
+        mov     [r10+TH_RETURN], r8
         call    from_table
         call    frame_of
         jz      .caller
@@ -176,9 +180,10 @@ overflowed:
         and     eax, -4
         sub     r13, rax
 %endif
-.here:  mov     [D(D_CALLER)], r13      ; it starts here, which is not after a call
+.here:  THREAD  r10
+        mov     [CALLER], r13    ; it starts here, which is not after a call
         lea     rax, [r12+1]
-        mov     [D(D_RETURN)], rax
+        mov     [r10+TH_RETURN], rax
 
 .who:   test    byte [rdi+4], 1
         jz      .found

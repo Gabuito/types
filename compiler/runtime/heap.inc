@@ -1,16 +1,19 @@
 ; Managed memory: strings, growing arrays and objects.
 ;
 ; A heap belongs to one thread and is a record, HP_..., that only that thread reaches, through
-; its thread storage. Nothing here is a global variable, so heaps in several threads need no
-; locks. A collection looks at the stack and registers of its own thread and at its own heap.
+; its thread storage: it is part of the state of the thread, in layout.inc. Nothing here is a global
+; variable, so heaps in several threads need no locks. A collection looks at the stack and registers of its own thread and at its own heap.
 ;
 ; The heap is one range of addresses, divided in blocks of 64 KB that become usable as they are
 ; needed. Linux reserves the range at the start. Windows gets each piece only when it is needed,
-; right after the last one, in a region where the system puts nothing by itself. A block holds slots of one size, or is part of one large object. Objects
-; never move. Bit maps at the start of each block, with one bit for every 16 bytes, say where
+; right after the last one, in a region where the system puts nothing by itself. A block holds slots of
+; one size, or is part of one large object. Objects never move. Bit maps at the start of each block, with one bit for every 16 bytes, say where
 ; there is an object: one map for those alive after the last collection, another for marking.
 ; After marking, the maps change places, and a slot without a bit is free. Slots are given out
 ; in runs of neighbours, so an allocation usually just moves a pointer.
+;
+; After a collection, the free blocks beyond as many bytes as those alive go back to the system: BS_GONE.
+; They keep their addresses, and are asked for again when they are needed.
 ;
 ; The stack has no maps of its own, so any word in it that is the address of an object keeps
 ; that object alive. Inside objects, every reference is known.
@@ -30,7 +33,7 @@
 %define CLASSES      36
 %define MIN_TRIGGER  0x400000           ; allocated between collections, at least
 %define MARK_ENTRIES 0x10000            ; 16 bytes each
-%define GROW_BLOCKS  16                 ; made usable at a time
+%define GROW_BLOCKS  16                 ; made usable at a time. Windows: each is a piece of its own
 %define MAX_BITS     38                 ; 256 GB of addresses for each heap, or fewer if refused
 %define MIN_BITS     26
 ; Windows: the first heap, at 16 TB; the others, every 256 GB after it. A heap grows where it is, so nobody else may be
@@ -44,8 +47,10 @@
 %define BS_SLOTS     1
 %define BS_LARGE     2
 %define BS_REST      3                  ; not the first block of a large object
+%define BS_GONE      4                  ; free, and its memory is with the system
 
 ; --- the heap record ---
+; The first word is its own address: see layout.inc.
 %define HP_BASE      8                  ; first block
 %define HP_TABLE     16                 ; state of each block
 %define HP_TOP       24                 ; blocks ever used
@@ -64,16 +69,21 @@
 %define HP_STRESS    128                ; 1 = collect at every allocation
 %define HP_LIMIT     136                ; bytes in use must not pass this
 %define HP_COUNT     144                ; collections so far
-%define HP_SELF      152                ; its own address, just below the thread block
-%define HP_THREAD    160                ; Linux: fs points here if there is no C library. The
-                                        ; first word of a thread block is its own address
+%define HP_GONE      152                ; how many blocks are BS_GONE
+%define HP_GIVEN     160                ; bytes given out until the last collection
 %define HP_COPYING   168                ; the stack of graph_copy while it works, or 0
 %define HP_PAGE      176                ; and the last piece of its list
+%define HP_SETTLED   184                ; bytes given out when gc_settle last collected
+%define HP_STARTED   192                ; when this collection started, in nanoseconds: see stats.inc
+%define HP_TIME      200                ; time of all the collections
+%define HP_LONGEST   208                ; and of the longest one
 %define HP_PTR       0x100              ; by class: the current run,
 %define HP_END       (HP_PTR + CLASSES*8)
 %define HP_CURRENT   (HP_END + CLASSES*8) ; its block
 %define HP_AVAILABLE (HP_CURRENT + CLASSES*8) ; and other blocks with free slots
-%define HP_SIZE      (HP_AVAILABLE + CLASSES*8)
+%if HP_SIZE != HP_AVAILABLE + CLASSES*8
+  %error "HP_SIZE in layout.inc is not the size of a heap"
+%endif
 
 ; --- managed objects ---
 ; Every object has at offset 8 its kind, and in the other half of the word how many of its
@@ -90,31 +100,6 @@
 %define ARR_SIZE     32
 ; What may be a reference is 0, an address, or an odd number, which is not an address.
 
-; The heap of this thread, to a register. On Linux it is in the last word of the thread
-; variables of the executable, which end where fs points: a C library in the same process keeps
-; its own data from there on. On Windows it is in the place that TlsAlloc gave.
-; For the places after the first 64, HEAP_FAR has the rest, at label %2, and returns to %3.
-%macro HEAP 3
-  %if WINDOWS
-        mov     %1, [D(D_TLS)]
-        cmp     %1, 64
-        jae     %2
-        mov     %1, [gs:%1*8+0x1480]    ; TlsSlots
-%3:
-  %else
-        mov     %1, [fs:-8]
-  %endif
-%endmacro
-
-%macro HEAP_FAR 3                       ; the same arguments, outside the usual path
-  %if WINDOWS
-%2:     shl     %1, 3
-        add     %1, [gs:0x1780]         ; TlsExpansionSlots
-        mov     %1, [%1-64*8]
-        jmp     %3
-  %endif
-%endmacro
-
 ; ---------------------------------------------------------------- start
 
 ; heap_start: called once, before main. Rax = end of the stack.
@@ -122,22 +107,13 @@ heap_start:
         push    rbx
         push    rsi
         push    rdi
-        push    rax
-%if WINDOWS
-        mov     rbx, rsp
-        and     rsp, -16
-        sub     rsp, 32
-        SYSTEM  TlsAlloc
-        mov     rsp, rbx
-        cmp     eax, -1
-        je      exhausted
-        mov     [D(D_TLS)], rax
-%endif
-        pop     rax
-        call    heap_new
+        lea     rbx, [D(D_THREAD)]
+        call    heap_open
         test    rax, rax
         jz      exhausted
-        mov     rbx, rax
+%if WINDOWS == 0
+        mov     [fs:TH_HEAP], rbx
+%endif
         cmp     qword [C(C_DEBUG)], 0
         je      .r
         lea     rdx, [s_stress]
@@ -163,19 +139,11 @@ s_limit:      db "TYPES_HEAP_LIMIT", 0
 s_exhausted:  db "memory exhausted", 10, 0
         TEXT
 
-; heap_new: makes a heap for this thread. Rax = end of its stack. Returns the heap, or 0.
-heap_new:
-        push    rbx
+; heap_open: fills in the heap at rbx, all zeros. Rax = end of the stack of its thread. Returns rbx, or 0.
+heap_open:
         push    r12
         push    r13
-        mov     r12, rax
-        mov     eax, (HP_SIZE + 4095) & -4096
-        call    os_pages
-        test    rax, rax
-        jz      .r
-        mov     rbx, rax
-        mov     [rbx+HP_SELF], rbx
-        mov     [rbx+HP_STACK], r12
+        mov     [rbx+HP_STACK], rax
         mov     qword [rbx+HP_TRIGGER], MIN_TRIGGER
         mov     qword [rbx+HP_MARKS], B_MAPS
         mov     qword [rbx+HP_USED], B_MAPS + MAP_SIZE
@@ -228,14 +196,12 @@ heap_new:
         test    rax, rax
         jz      .r
         mov     [rbx+HP_TABLE], rax
-        mov     rax, rbx
-        call    os_thread_storage
-        test    rax, rax
-        jz      .r
+%if WINDOWS
+        lock add qword [D(D_HELD)], GROW_BLOCKS*BLOCK
+%endif
         mov     rax, rbx
 .r:     pop     r13
         pop     r12
-        pop     rbx
         ret
 
 %if WINDOWS == 0
@@ -269,9 +235,13 @@ os_reserve:
 %endif
 
 ; os_commit: makes rdx bytes at rax usable, with zeros. Returns 0 if it cannot. On Windows, nobody
-; may be using those addresses yet, not even to reserve them.
+; may be using those addresses yet, not even to reserve them. Os_commit.again is for those that
+; os_uncommit gave back.
 os_commit:
-        push    rbp
+%if WINDOWS
+        mov     r8d, 0x3000             ; MEM_COMMIT | MEM_RESERVE
+%endif
+.with:  push    rbp
         mov     rbp, rsp
         push    rsi
         push    rdi
@@ -279,7 +249,6 @@ os_commit:
 %if WINDOWS
         sub     rsp, 32
         mov     rcx, rax
-        mov     r8d, 0x3000             ; MEM_COMMIT | MEM_RESERVE
         mov     r9d, 4                  ; PAGE_READWRITE
         SYSTEM  VirtualAlloc
 %else
@@ -297,9 +266,14 @@ os_commit:
         pop     rsi
         pop     rbp
         ret
+%if WINDOWS
+.again: mov     r8d, 0x1000             ; MEM_COMMIT
+        jmp     .with
+%endif
 
-; os_thread_storage: rax = heap of this thread from here on. Returns 0 if it cannot.
-os_thread_storage:
+; os_uncommit: gives the memory of rdx bytes at rax back, but not the addresses. On Windows they are part of
+; one piece.
+os_uncommit:
         push    rbp
         mov     rbp, rsp
         push    rsi
@@ -307,30 +281,22 @@ os_thread_storage:
         and     rsp, -16
 %if WINDOWS
         sub     rsp, 32
-        mov     rcx, [D(D_TLS)]
-        mov     rdx, rax
-        SYSTEM  TlsSetValue
+        mov     rcx, rax
+        mov     r8d, 0x4000             ; MEM_DECOMMIT
+        SYSTEM  VirtualFree
 %else
-        cmp     qword [D(D_TLS)], 0
-        jne     .library
-        lea     rsi, [rax+HP_THREAD]
-        mov     [rsi], rsi
-        mov     edi, 0x1002             ; ARCH_SET_FS
-        mov     eax, 158                ; arch_prctl
+        mov     rdi, rax
+        mov     rsi, rdx
+        mov     edx, 4                  ; MADV_DONTNEED
+        mov     eax, 28                 ; madvise
         syscall
-        test    rax, rax
-        setz    al
-        movzx   eax, al
-        jmp     .r
-.library:
-        mov     [fs:-8], rax
-.r:
 %endif
         lea     rsp, [rbp-16]
         pop     rdi
         pop     rsi
         pop     rbp
         ret
+
 
 ; exhausted: no memory, even after a collection. Ends the process.
 exhausted:
@@ -347,9 +313,9 @@ exhausted:
 
         CONST
         align   4, db 0
-class_sizes:    dd 16, 32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512
-                dd 640, 768, 896, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3840, 5120
-                dd 6400, 7936, 8960, 10496, 12800, 15872, 21248, SMALL_LIMIT
+class_sizes:    dw 16, 32, 48, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384, 448, 512
+                dw 640, 768, 896, 1024, 1280, 1536, 1792, 2048, 2560, 3072, 3840, 5120
+                dw 6400, 7936, 8960, 10496, 12800, 15872, 21248, SMALL_LIMIT
 ; %1 = first multiple, %2 = step, %3 = classes from here on, as pairs of largest multiple and class
 %macro CLASS_TABLE 1-*
   %assign %%from %1
@@ -380,7 +346,7 @@ gc_alloc:
         lea     rdx, [class_by_16]
         movzx   ecx, byte [rdx+rax]
 .class: lea     rdx, [class_sizes]
-        mov     r9d, [rdx+rcx*4]
+        movzx   r9d, word [rdx+rcx*2]
 gc_class:                               ; rcx = class, r9 = its size, r11 = heap
         mov     rax, [r11+HP_PTR+rcx*8]
         lea     rdx, [rax+r9]
@@ -410,7 +376,7 @@ gc_refill:
         mov     rbx, r11
         mov     r12, rcx
         mov     r13, r9
-        xor     r15d, r15d              ; 1 = it collected already
+        xor     r15d, r15d              ; 1 = it collected already, 2 = and what is free went back
         cmp     qword [rbx+HP_CAREFUL], 0
         je      .block
         mov     rax, r13
@@ -487,8 +453,11 @@ gc_refill:
         test    rax, rax
         jnz     .got
         ; what was in use may not be any more, even if nothing was given out since the last time
-        test    r15d, r15d
-        jnz     exhausted
+        cmp     r15d, 1
+        ja      exhausted
+        call    gc_give.all
+        mov     r15d, 2
+        jmp     .block
 .collect:
         call    gc_collect
         mov     r15d, 1
@@ -518,7 +487,7 @@ gc_large:
         push    r14
         mov     rbx, r11
         mov     r12, rax
-        xor     r14d, r14d              ; 1 = it collected already
+        xor     r14d, r14d              ; as r15 in gc_refill
         shr     rax, 47                 ; no address space holds more than this
         jnz     exhausted
         cmp     qword [rbx+HP_CAREFUL], 0
@@ -541,9 +510,11 @@ gc_large:
         call    gc_blocks
         test    rax, rax
         jnz     .got
-        test    r14d, r14d              ; as in gc_refill
-        jz      .collect
-        jmp     exhausted
+        cmp     r14d, 1
+        ja      exhausted
+        call    gc_give.all
+        mov     r14d, 2
+        jmp     .take
 .got:   mov     byte [rdx], BS_LARGE
         lea     rdi, [rdx+1]
         lea     rcx, [r13-1]
@@ -606,9 +577,9 @@ gc_blocks:
         mov     rcx, r8
 .look:  cmp     rcx, r9
         jae     .top
-        cmp     byte [rsi+rcx], BS_FREE
+        test    byte [rsi+rcx], 3       ; BS_FREE or BS_GONE
         lea     rcx, [rcx+1]
-        jne     .busy
+        jnz     .busy
         mov     rax, rcx
         sub     rax, r8
         cmp     rax, r12
@@ -621,27 +592,14 @@ gc_blocks:
         ja      .no
         cmp     rdi, [rbx+HP_READY]
         jbe     .ready
-        mov     rdx, [rbx+HP_READY]
-        add     rdx, GROW_BLOCKS
-        cmp     rdx, rdi
-        cmovb   rdx, rdi
-        cmp     rdx, [rbx+HP_BLOCKS]
-        cmova   rdx, [rbx+HP_BLOCKS]
-        push    r8
-        push    rdx
-        mov     rax, [rbx+HP_READY]
-        sub     rdx, rax
-        shl     rdx, 16
-        shl     rax, 16
-        add     rax, [rbx+HP_BASE]
-        call    os_commit
-        pop     rdx
-        pop     r8
-        test    rax, rax
-        jz      .no
-        mov     [rbx+HP_READY], rdx
+        call    gc_grow
+        jc      .no
 .ready: mov     [rbx+HP_TOP], rdi
-.found: cmp     r8, [rbx+HP_LOW]
+.found: cmp     qword [rbx+HP_GONE], 0
+        je      .here
+        call    gc_recall
+        jc      .no
+.here:  cmp     r8, [rbx+HP_LOW]
         jne     .low
         lea     rax, [r8+r12]
         mov     [rbx+HP_LOW], rax
@@ -659,6 +617,155 @@ gc_blocks:
         pop     rdi
         pop     rsi
         ret
+
+; gc_grow: makes the blocks usable up to number rdi, which is not after the last. The carry is set if it cannot.
+; Changes rax, rcx, rdx and r9 to r11.
+gc_grow:
+        push    r8
+        push    r12
+        lea     r12, [rdi+GROW_BLOCKS-1]
+        and     r12, -GROW_BLOCKS       ; as many as there can be is a multiple too
+        mov     rax, r12
+        sub     rax, [rbx+HP_READY]
+        shl     rax, 16
+        call    claim
+        jc      .r
+.piece: mov     rax, [rbx+HP_READY]
+        shl     rax, 16
+        add     rax, [rbx+HP_BASE]
+%if WINDOWS
+        mov     edx, GROW_BLOCKS*BLOCK
+%else
+        mov     rdx, r12
+        sub     rdx, [rbx+HP_READY]
+        shl     rdx, 16
+%endif
+        call    os_commit
+        test    rax, rax
+        jz      .no
+%if WINDOWS
+        add     qword [rbx+HP_READY], GROW_BLOCKS
+        cmp     [rbx+HP_READY], r12
+        jb      .piece
+%else
+        mov     [rbx+HP_READY], r12
+%endif
+        clc
+.r:     pop     r12
+        pop     r8
+        ret
+.no:    sub     r12, [rbx+HP_READY]     ; those that did not come
+        shl     r12, 16
+        lock sub [D(D_HELD)], r12
+        stc
+        jmp     .r
+
+; gc_recall: the r12 free blocks from number r8 on are about to be used: those that went to the system come
+; back. The carry is set if they cannot. Rsi = table. Changes rax, rcx, rdx and r9 to r11.
+gc_recall:
+        push    rdi
+        push    r8
+        lea     rdi, [rsi+r8]
+        xor     eax, eax
+        mov     rcx, r12
+.count: cmp     byte [rdi+rcx-1], BS_GONE
+        jne     .other
+        inc     rax
+.other: dec     rcx
+        jnz     .count
+        shl     rax, 16
+        jz      .all
+        call    claim
+        jc      .r
+        mov     r8, rax
+        lea     rcx, [rdi+r12]
+.next:  cmp     byte [rdi], BS_GONE
+        jne     .past
+%if WINDOWS
+        push    rcx
+        push    r8
+        mov     rax, rdi
+        sub     rax, rsi
+        shl     rax, 16
+        add     rax, [rbx+HP_BASE]
+        mov     edx, BLOCK
+        call    os_commit.again
+        pop     r8
+        pop     rcx
+        test    rax, rax
+        jz      .no
+%endif
+        mov     byte [rdi], BS_FREE
+        dec     qword [rbx+HP_GONE]
+        sub     r8, BLOCK
+.past:  inc     rdi
+        cmp     rdi, rcx
+        jb      .next
+.all:   clc
+.r:     pop     r8
+        pop     rdi
+        ret
+%if WINDOWS
+.no:    lock sub [D(D_HELD)], r8
+        stc
+        jmp     .r
+%endif
+
+; gc_give: the free blocks go back to the system, but the first rax bytes of them. Changes what a call can.
+gc_give:
+        shr     rax, 16
+        cmp     rax, [rbx+HP_TOP]
+        jae     .few
+        push    rsi
+        push    rdi
+        push    r12
+        push    r13
+        mov     r12, rax                ; how many stay
+        mov     rsi, [rbx+HP_TABLE]
+        mov     rdi, [rbx+HP_LOW]       ; no block before it is free
+.next:  cmp     rdi, [rbx+HP_TOP]
+        jae     .r
+        cmp     byte [rsi+rdi], BS_FREE
+        je      .free
+        inc     rdi
+        jmp     .next
+.free:  sub     r12, 1
+        jc      .give
+        inc     rdi
+        jmp     .next
+.give:  xor     r12d, r12d
+        mov     r13, rdi                ; the run goes from r13 to rdi
+.more:  mov     byte [rsi+rdi], BS_GONE
+        inc     rdi
+%if WINDOWS
+        test    edi, GROW_BLOCKS-1      ; the next one is of another piece
+        jz      .run
+%endif
+        cmp     rdi, [rbx+HP_TOP]
+        jae     .run
+        cmp     byte [rsi+rdi], BS_FREE
+        je      .more
+.run:   mov     rdx, rdi
+        sub     rdx, r13
+        add     [rbx+HP_GONE], rdx
+        shl     rdx, 16
+        lock sub [D(D_HELD)], rdx
+        mov     rax, r13
+        shl     rax, 16
+        add     rax, [rbx+HP_BASE]
+        call    os_uncommit
+        jmp     .next
+.r:     pop     r13
+        pop     r12
+        pop     rdi
+        pop     rsi
+.few:   ret
+
+; gc_give.all: collects, and all that is free goes back to the system. Rbx = heap
+.all:
+        call    gc_collect
+        xor     eax, eax
+        jmp     gc_give
 
 ; gc_careful: for tests. Rax = bytes about to be given out, rbx = heap.
 gc_careful:
@@ -694,7 +801,14 @@ gc_collect:
         push    r14
         push    r15
         inc     qword [rbx+HP_COUNT]
-        ; the runs being used end where they are
+        mov     rax, [C(C_CLOCK)]
+        test    rax, rax
+        jz      .start
+        lea     rcx, [blob]
+        add     rax, rcx
+        call    rax                     ; stats_clock
+        mov     [rbx+HP_STARTED], rax
+.start: ; the runs being used end where they are
         xor     ecx, ecx
 .runs:  mov     rax, [rbx+HP_CURRENT+rcx*8]
         test    rax, rax
@@ -752,7 +866,20 @@ gc_collect:
         call    gc_drain
         call    gc_missed
         call    gc_sweep
-        pop     r15
+        mov     rax, [rbx+HP_TRIGGER]   ; what will be given out until the next one
+        call    gc_give
+        mov     rax, [C(C_CLOCK)]
+        test    rax, rax
+        jz      .end
+        lea     rcx, [blob]
+        add     rax, rcx
+        call    rax
+        sub     rax, [rbx+HP_STARTED]
+        add     [rbx+HP_TIME], rax
+        cmp     rax, [rbx+HP_LONGEST]
+        jbe     .end
+        mov     [rbx+HP_LONGEST], rax
+.end:   pop     r15
         pop     r14
         pop     r13
         pop     r12
@@ -957,6 +1084,8 @@ gc_sweep:
         je      .block
         cmp     al, BS_FREE
         je      .free
+        cmp     al, BS_GONE
+        je      .free
         mov     rdi, r15
         shl     rdi, 16
         add     rdi, r12
@@ -1021,7 +1150,9 @@ gc_sweep:
 .free:  mov     [rbx+HP_LOW], r15
         jmp     .block
 .done:  mov     [rbx+HP_LIVE], rbp
-        mov     qword [rbx+HP_SINCE], 0
+        xor     eax, eax
+        xchg    rax, [rbx+HP_SINCE]
+        add     [rbx+HP_GIVEN], rax
         mov     eax, MIN_TRIGGER
         cmp     rbp, rax
         cmova   rax, rbp

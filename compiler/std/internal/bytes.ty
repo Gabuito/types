@@ -3,6 +3,10 @@
 
 export const NOTHING: u64 = 0xffffffffffffffff; // -1, in 64 bits
 
+// Who waits for more milliseconds than this, with much memory that may no longer be in use, stops here to give it back.
+// The rest of the wait comes after that. #isLoose says if it is worth it.
+export const IDLE: u64 = 1000;
+
 export function zeros(size: usize): u8[] {
   return new Array<u8>(size).fill(0);
 }

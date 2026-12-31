@@ -1,6 +1,6 @@
 // What the other modules of std ask to Windows. system-linux.ty has the same functions.
 import {
-  addressOf, addressOfText, asKind, blankFacts, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, Inside, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER,
+  addressOf, addressOfText, asKind, blankFacts, byteAt, DENIED, EXISTS, Facts, failed, FULL, hasZero, IDLE, Inside, INVALID_PATH, IS_DIRECTORY, IS_FILE, IS_OTHER,
   isFailure, NOT_DIRECTORY, NOT_EMPTY, NOT_FILE, NOT_FOUND, NOTHING, OTHER, OUTSIDE, put32, put64, textAt, TO_APPEND, TO_CREATE, TO_CREATE_BESIDE,
   TO_CREATE_PRIVATE, TO_READ, withCode, word16, word32, word64, zeros,
 } from "std/internal/bytes";
@@ -32,9 +32,10 @@ const SET_FACTS: u64 = 44; // SetFileInformationByHandle
 const GET_ATTRIBUTES: u64 = 45; // GetFileAttributesW
 const FULL_PATH: u64 = 51; // GetFullPathNameW
 const OPEN_AGAIN: u64 = 53; // ReOpenFile
-const DRAW: u64 = 54; // BCryptGenRandom
-const GET_SECURITY: u64 = 55; // GetKernelObjectSecurity
-const SET_SECURITY: u64 = 56; // SetKernelObjectSecurity
+const PROCESS_MEMORY: u64 = 55; // K32GetProcessMemoryInfo
+const DRAW: u64 = 56; // BCryptGenRandom
+const GET_SECURITY: u64 = 57; // GetKernelObjectSecurity
+const SET_SECURITY: u64 = 58; // SetKernelObjectSecurity
 
 const UTF8: u64 = 65001;
 const NOT_UTF8: u64 = 8; // MB_ERR_INVALID_CHARS
@@ -98,10 +99,15 @@ export function pause(ms: u32): void uses memory.raw {
   const start = steady();
   const wanted = u64(ms) * 1_000_000;
   let left = u64(ms);
+  let isLoose: boolean = left > IDLE && #isLoose();
   // The call gets a number, not an address.
   raw {
     while (left !== 0) {
-      #call(#imported(SLEEP), Math.min(left, 0x7fffffff), 0, 0, 0, 0, 0);
+      #call(#imported(SLEEP), Math.min(left, isLoose ? IDLE : 0x7fffffff), 0, 0, 0, 0, 0);
+      if (isLoose) {
+        isLoose = false;
+        #settle();
+      }
       const spent = steady() - start;
       left = spent >= wanted ? 0 : (wanted - spent + 999_999) / 1_000_000;
     }
@@ -124,6 +130,16 @@ export function drawBytes(text: string): boolean uses memory.raw {
     }
   }
   return true;
+}
+
+// Bytes that the system counts for this process.
+export function processMemory(): u64 uses memory.raw {
+  const found = zeros(72); // PROCESS_MEMORY_COUNTERS
+  // The system writes to an array that is alive, with the size that it is given. This process is number -1.
+  raw {
+    #call(#imported(PROCESS_MEMORY), NOTHING, addressOf(found), 72, 0, 0, 0);
+  }
+  return word64(found, 16);
 }
 
 export function variable(name: string): string | null uses memory.raw {

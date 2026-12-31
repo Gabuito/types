@@ -19,9 +19,10 @@ function expect(name: string, actual: unknown, wanted: unknown) {
   console.log(`FALHOU ${name}\n  esperado: ${b?.slice(0, 1500)}\n  obtido:   ${a?.slice(0, 1500)}`);
 }
 
-const always = ["AddVectoredExceptionHandler", "ExitProcess", "GetStdHandle", "SetThreadStackGuarantee", "TerminateProcess", "WriteFile"];
-const memory = ["VirtualAlloc", "VirtualFree"];
-const managed = [...memory, "TlsAlloc", "TlsSetValue"];
+const always = ["AddVectoredExceptionHandler", "ExitProcess", "GetStdHandle", "SetThreadStackGuarantee", "TerminateProcess", "TlsAlloc", "TlsSetValue", "WriteFile"];
+// A primeira memória pedida lê o limite do conjunto de processos.
+const memory = ["QueryInformationJobObject", "VirtualAlloc", "VirtualFree"];
+const managed = memory;
 const files = ["CloseHandle", "CreateFileW", "GetFileAttributesW", "GetFileInformationByHandle", "GetFileType", "GetFullPathNameW", "MultiByteToWideChar", "ReadFile", "WideCharToMultiByte"];
 const args = [...memory, "GetCommandLineW", "WideCharToMultiByte"];
 // Nenhuma função que execute código que não veio de um arquivo, como VirtualProtect e MapViewOfFile.
@@ -52,6 +53,8 @@ const programs: [string, string, string[], ...string[]][] = [
   ["ler arquivo", `import { readFile } from "std/fs"; ${main("fs.read, io.out", caught(`const a: own u8[] = try alloc<u8>(9); print(try readFile("x", ref a));`, "OutOfMemory", "FileFailed"))}`, [...always, ...managed, ...files]],
   ["gerenciado", main("io.out", `const a: string[] = ["${phrase}"]; a.push("b"); print(a[0]);`), [...always, ...managed]],
   ["linhas da entrada", main("io.in, io.out", caught(`print((try readLine()) ?? "${phrase}");`, "ReadFailed")), [...always, ...managed, "ReadFile"]],
+  ["coletar memória", `import { collectMemory } from "std/memory"; ${main("memory.collect", "collectMemory();")}`, [...always, ...managed]],
+  ["ler o uso da memória", `import { memoryStats } from "std/memory"; ${main("memory.read, io.out", "print(memoryStats().processBytes);")}`, [...always, ...managed, "CloseHandle", "K32GetProcessMemoryInfo", "QueryPerformanceCounter", "QueryPerformanceFrequency"]],
   ["funções como valores", main("io.out", "const f = (x: u32): u32 => x + 1; print(f(1));"), [...always, ...managed]],
   ["números com vírgula", main("io.out", "print(`${1.5 + f64(1)}`);"), [...always, ...managed]],
   ["Map", main("io.out", "const a = new Map<string, u32>(); a.set(\"x\", 7); print(a.get(\"x\") ?? 0);"), [...always, ...managed, "BCryptGenRandom"]],

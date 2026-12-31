@@ -3,7 +3,7 @@
 Types-5 adds to [Types-4](types-4.md) system threads managed by the code, `async` and `await`, values shared between threads without a data race, control of the managed memory, and an HTTP server with several threads. This document sets the rules and only says what changes. What it does not mention stays as in Types-4, [Types-3](types-3.md), [Types-2](types-2.md), [Types-1](types-1.md) and [Types-0](types-0.md).
 
 - A summary in Portuguese is in [resumo-types-5.md](resumo-types-5.md).
-- **Nothing here is in the compiler yet.** The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
+- **What is in the compiler:** [`std/memory`](#stdmemory), [giving memory back](#giving-memory-back) and [the limit of the process](#the-limit-of-the-process), for the only thread that a program has today. Nothing else here is. The text, the goals and the criteria come first. An example marked as accepted becomes a test when its part is implemented.
 - What is in none of the six documents is refused, never accepted with another meaning.
 - A valid Types-4 program is a valid Types-5 program with the same result, except for what [section 13](#13-compatibility) lists.
 
@@ -360,7 +360,12 @@ The task keeps its own stack while it waits, so `await` is allowed at any depth 
 
 ### Giving memory back
 
-After a collection, the free blocks above the larger of 4 MiB and the bytes still alive go back to the system. A thread that is about to wait, and whose area is more than twice what was alive at the last collection plus 16 MiB, collects before it waits, if the wait takes more than one second. So a server that had a peak and then has no requests also gives the memory back.
+After a collection, the free blocks above the larger of 4 MiB and the bytes still alive go back to the system. A thread that waits for more than one second, with an area above 16 MiB, collects then, once in that wait, if one of these is true:
+
+- since the last time that it did this, it received at least a quarter of what was alive at the last collection, and at least 1 MiB;
+- the area is more than twice what was alive at the last collection plus 16 MiB, and since then it received at least 8 MiB.
+
+So a server that had a peak and then has no requests also gives the memory back, even if a collection had found the peak alive. And one with a large cache does not look at all of it after each request. On Windows, waiting for the standard input does not count.
 
 ### The limit of the process
 

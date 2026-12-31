@@ -260,7 +260,7 @@ text_append:
         ja      .large
         call    class_of
         lea     rdx, [class_sizes]
-        mov     eax, [rdx+rcx*4]
+        movzx   eax, word [rdx+rcx*2]
         jmp     .get
 .large: add     rax, B_DATA + 4095      ; whatever fits in the pages it takes
         and     rax, -4096
@@ -1150,7 +1150,32 @@ input_fill:
         test    rax, rax
         jz      exhausted
         mov     [D(D_INBUF)], rax
-.read:  mov     rax, [D(D_INBUF)]
+%if WINDOWS == 0
+.read:  call    gc_loose                ; if nothing comes for a second, it is time to collect
+        test    eax, eax
+        jz      .now
+        push    rsi
+        push    rdi
+        call    flush
+        mov     eax, 1
+        shl     rax, 32
+        push    rax                     ; struct pollfd: standard input, POLLIN
+        mov     rdi, rsp
+        mov     esi, 1
+        mov     edx, 1000
+        mov     eax, 7                  ; poll
+        syscall
+        pop     rcx
+        pop     rdi
+        pop     rsi
+        test    rax, rax
+        jnz     .now
+        call    gc_settle
+.now:
+%else
+.read:
+%endif
+        mov     rax, [D(D_INBUF)]
         mov     qword [rax+OBJ_LEN], INBUF_SIZE
         call    read_some
         test    rax, rax

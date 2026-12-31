@@ -10,7 +10,7 @@ This plan divides the [specification 0.2](especificacao.md) into small stages af
 | [Types-2](types-2.md) | Unions, functions as values, generics, `Map`, `Set` and errors with fields | The compiler is rewritten with types in place of the array of numbers |
 | [Types-3](types-3.md) | Modules, `types test`, `types guide`, errors with a correction, JSON and files | The compiler is a project with modules, an HTTP server of one thread passes the security tests, and the pilot with agents runs |
 | [Types-4](#types-4-performance) | `struct`, `f32`, optimizer and live function replacement | Up to 1.2 times the time of `clang -O2` |
-| [Types-5](#types-5-concurrency-and-network) | System threads managed by the code, `async` and HTTP server with several threads | Zero data races, and the [HTTP milestone](marco-http.md) measured |
+| [Types-5](types-5.md) | System threads managed by the code, `async` and HTTP server with several threads | Zero data races, and the [HTTP milestone](marco-http.md) measured |
 | **[Test with agents](teste-de-agentes.md)** | Published result | Types wins, by the rules already fixed |
 | [Types-6](#types-6-living-with-what-exists) | C, `raw` with pointers, `https`, packages, `private` and `own` in fields | SQLite is used, a program in C uses Types, and a package from outside is installed |
 | [Types-7](#types-7-borders-with-typescript) | `unknown`, `any` in the runner, `simd`, import of TypeScript and renaming in the whole project | A real TS file is imported and a module runs in Node |
@@ -21,7 +21,7 @@ The test with agents comes after Types-5 because its tasks use modules, threads 
 
 ## Rules for all the stages
 
-1. **Text before the code.** Each stage has a normative document, at the level of detail of `types-0.md`, written before the implementation. Types-1, Types-2, Types-3 and Types-4 are like this. The sections below fix the content, the decisions and the criterion of the others.
+1. **Text before the code.** Each stage has a normative document, at the level of detail of `types-0.md`, written before the implementation. Types-1 to Types-5 are like this. The sections below fix the content, the decisions and the criterion of the others.
 2. **Nothing breaks.** A valid program in one stage is still valid and with the same result in the next ones. The exceptions are new reserved words and, until version 1.0, a form that starts to be read as in TypeScript or a program accepted by a defect of the compiler, within the limits below. Each one is listed in the document of the stage, and the affected program is always refused with a clear message, never changes its meaning in silence. Only what the compiler cannot see can be refused when the program runs instead: with a defect of its own, listed in the document of the stage and in `breaking`.
    - **Accepted by a defect of the compiler:** only if an explicit rule, written in the document of the stage in the commit of the tag of the version that accepted the program, already asked for the refusal. An omission is not enough. The case also enters `breaking`, in `version.json`, with the agreement of the coordinator, and only in a new 0.x version, never in a patch such as 0.2.1.
    - **A form that repeats another:** only by the [single way](especificacao.md#a-single-way), with the decision of the owner of the project, the replacement written in the document of the stage and the break in `breaking`. Only in a new 0.x version. The first ones are in [Types-3](types-3.md#forms-that-leave).
@@ -58,68 +58,13 @@ The first part is [version 0.4.0](types-4.md#14-version-040), with almost everyt
 
 ## Types-5: concurrency and network
 
-**Before writing the document of this stage**
+The rules, the similar forms and the criterion are in [`types-5.md`](types-5.md), with a [summary in Portuguese](resumo-types-5.md): system threads managed by the code, `Shared`, `Mutex`, `Atomic` and `Channel`, `async` and `await` with [a single function to wait](types-5.md#5-waiting), the control of the managed memory, the server with several threads, the defect that ends only one answer, and the body in parts.
 
-- **One thrown error per thread.** Today, the fields of an error on its way to the `catch` are in a single place for the whole process (`D_THROWN`, in the runtime). With two threads, one would receive the error of the other. This place becomes one of each thread. The test: two threads throw and catch, at the same time and one million times each, errors with different fields, with collections in the middle, and each `catch` receives exactly what its thread threw. Everything else that still belongs to the whole process, in the list of the [README of the compiler](../compiler/README.md), also needs a decision: one of each thread, a lock or an atomic operation.
-- **Waiting.** A prototype checks the rule of [a single function to wait](#a-single-function-to-wait) in a server that queries another, before the text is written. It includes a function that waits stored in a value, two queries at the same time with a local `Map`, a package that receives a function that waits, such as that of a transaction, without exporting two versions, and a group of threads that lasts as long as the server, in which the error of one job does not bring down the others and the answer of `serve` can hand work to the group.
-- **How much can be gained.** The [minimal server](marco-http.md#servidor-mínimo) of the HTTP milestone is measured.
+The text changes three decisions that were in this plan, with the reasons in its [table](types-5.md#9-similar-forms): a `Mutex` accepts managed objects, in an area of its own; a cancelled task ends without an error `Cancelled`; and only `scope` throws the error of a task.
 
-**Rules**
+TLS uses a C library already audited and, for this reason, stays for Types-6.
 
-- Those of the section [Concurrency](especificacao.md#concurrency) of the specification: `scope`, `region`, `Shared<T>`, `Mutex<T>`, `Atomic<T>`, `Channel<T>`, collector per thread, `async` and `await`. A `string` that crosses threads is copied.
-- **`Shared<T>`** is only born from a `region` or from `new Shared(copy config)`, with the `copy` written there. This form copies the graph **and the texts** directly to the frozen area: a text created by the program belongs to the area of a thread, and the others cannot point to it. In the opposite direction, `copy` of what is in a `Shared` uses the separate table, because two threads cannot write in the same header. Freezing an object that already exists is not accepted: in `const b = a; new Shared(a); b.age = 31`, the compiler does not know that `b` is the same object. Each area keeps a list of the `Shared` that its objects use, checked at each collection. So a `Shared` stored in an object that died is also let go.
-- **`Mutex<T>`** only takes a copied `string`, `struct`, `own` and `Shared`, and **`Channel<T>`**, also scalars. A `Mutex<Map<K, V>>` would store objects created in the areas of different threads, which rule 3 of the collector forbids. The document of the stage must say how a shared cache is written, for example with an area of its own for each `Mutex`, in which everything enters and leaves by copy.
-- **Memory per request:** the lack of managed memory ends the process. A server must be able to limit the memory of each request and refuse only that one. The collector also returns to the system the memory left over after a peak.
-- **System threads:** each common task of `scope` runs in a real thread of Linux or Windows. There is no single event loop and no virtual machine. `async` exists on top of this, to wait without occupying a thread. Without `threads`, each common task has its own. With `scope({ threads: 4 }, ...)`, at most four run at the same time, and the others wait for their turn.
-- **`async` tasks:** `tasks.spawn(async () => { ... })` runs in the thread of who opened the `scope` and alternates with its siblings only at the `await`s. That is why it can capture common managed objects, such as a local `Map`, does not count in `threads` and does not require `thread.start`. What it read before an `await` can have changed after it.
-- **Management by the code:** nothing is decided in hiding. `std/thread` offers:
-
-| Control | How |
-| --- | --- |
-| Creation and quantity | `scope({ threads, stackSize, cores, priority }, (tasks) => { ... })`, all optional, and `tasks.spawn(f)`. `cpuCount()` says how many cores the process can use |
-| Pinning to cores | `cores: [0, 1]`. A core that does not exist throws `InvalidCores` |
-| Priority | `"low"`, `"normal"` or `"high"`. If the system refuses, it throws `PermissionDenied`, never ignores |
-| Waiting | `task.join()` returns the result or throws the error of the task. `task.join({ timeout })` can throw `TimedOut` |
-| Cancellation | `task.cancel()` asks for the end. Every wait of the task starts to throw `Cancelled`, and a long loop consults `isCancelled()`. No thread is killed by force |
-| Ending | The end of the `scope` finishes what was already accepted. `tasks.cancel()` cancels the rest. In both cases, `scope` only returns when all the threads ended |
-| Observation | `tasks.stats()` with threads, queue and finished tasks |
-
-- Creating a thread requires the effect `thread.start` and can throw `ThreadFailed`: both belong to a `spawn` with a common function.
-- **`Atomic.update(f)`** returns the old value. Without a lock, `f` can run more than once, so it has no effects and does not change any variable from outside.
-- `spawn` and `region` only accept a function literal written there or a function of the program. A function value stored in a variable is refused, because its type does not say what it captured.
-- A common function sent to another thread, or passed to `region`, only captures `Shared`, `Mutex`, `Atomic`, `Channel`, scalars, `string` and transferred `own`. An `own` with managed parts does not cross, neither by capture nor in a `Mutex` or `Channel`: the reference would point to the area of the first thread.
-- **No change by another reference between threads.** In Types-1, the lack of the mark `ref` does not promise that an object stays the same, because it can be changed by another path. This cannot hold between threads: an object reachable by two of them is immutable as a whole or is only accessed with the protection of `Mutex`, `Atomic` or `Channel`, and the compiler refuses the rest. What is inside a `Mutex` cannot leave it by a stored reference.
-- An error in a task cancels the siblings and goes up through the `scope`. The cancellation only happens at waiting points.
-- **HTTP server with several threads:** `serveThreads`, with the parameters of [`serve`](types-3.md#the-answer-function) plus `threads` and `cores`. The answer is a function, common or `async`, that only captures what crosses threads. `serve` still has one thread and starts to also accept an `async` answer. Each thread accepts and serves its own connections, with its managed area, and the ending finishes the answers in progress.
-- **A lock that a defect left behind.** When a defect ends only one answer, the `Mutex` that it held refuses use, because the data may be half done. The document of the stage needs a written way of taking it again, fixing the data and releasing it. If not, a bad request makes a database inside the process useless until it restarts. Locking again in the same thread is a defect, never an endless wait.
-- **A defect does not go through `catch`,** also when it ends only one answer. A connection borrowed from a group is an `own` of the task, so it is closed, and does not go back to the group with an open transaction.
-- **Undoing after `task.cancel()`:** every wait keeps throwing `Cancelled`, also in the `catch`, and there is no extra time. Who has something open on the other side of the network lets the connection go, and the other side undoes it.
-- **Body in parts.** A large file, a proxy and the answer of a language model do not fit in a `string`. The document of the stage decides how `Request` and `Response` take a body that arrives or leaves little by little, and how an answer keeps the connection, for WebSocket. It has to be the same answer function: a second way of answering is refused.
-- **A defect in an answer** today would bring down the whole server, because it ends the process. The document of Types-5 must solve this without leaving memory in an invalid state and without bringing down the other connections. Restarting the process does not serve, because it brings down all of them and goes against the 24 hours without a fall of the milestone. The proposal is to end only the answer: what it created stays for the collector, its `own` values are freed, and a lock that it held starts to refuse use, instead of releasing data half done.
-- TLS uses a C library already audited and, for this reason, stays for Types-6.
-
-### A single function to wait
-
-`std` does not have an `async` version beside each function that waits. The same function serves in both places, and `await` marks the wait, as `try` marks the error:
-
-```ts
-function load(url: string): string throws NetFailed | InvalidResponse uses net.connect {
-  return (try sendRequest({ url })).body;            // waits and occupies the thread
-}
-
-async function loadAsync(url: string): Promise<string> throws NetFailed | InvalidResponse uses net.connect {
-  return (try await sendRequest({ url })).body;      // waits and leaves the thread free
-}
-```
-
-- In an `async` function, a call that can wait requires `await`: it is there, and only there, that it stops and another task goes on. Outside of it, `await` is refused. This also goes for `scope`, which waits for the tasks: `try await scope(...)` in an `async` function, `try scope(...)` in a common one.
-- **Being able to wait is a property of the function, deduced by the compiler.** Who calls something that can wait can wait. In `std`, each function says if it can, such as `sendRequest`, `connection.read`, `connection.write`, `listener.accept`, `sleep`, `run`, `readInput`, `task.join` and those of `Channel` and `Mutex`. A list of effects would not serve: `connection.read` has none, and it is the longest wait of a server. The reading of a file counts as short.
-- **Nothing is hidden.** `types signatures` marks the functions that can wait, `types build --costs`, each call, and the type of a function stored in a value also says it. The prototype chooses how this is written in the type, and what applies to a value of previous stages, without this mark, called in an `async` function. No old program can be refused. The cost is not the same: the first form occupies a thread, and the second keeps the variables of the function while it waits.
-- An `async` function does not call a common function of the program that can wait, because it would hold the thread without this being seen. The message says to make it `async`.
-- `Promise<T>` only appears as the return of an `async` function. It is not a value that is stored, so there is no `then`, `Promise.all` or a forgotten wait. Two things at the same time are two tasks of a `scope`.
-- Which one to write: a common function, unless many waits happen at the same time.
-
-**Similar forms**
+**Similar forms already decided**
 
 | Similar | Decision | Reason |
 | --- | --- | --- |
@@ -130,45 +75,7 @@ async function loadAsync(url: string): Promise<string> throws NetFailed | Invali
 | `serve`, `serveAsync` and `serveThreads` | `serve` and `serveThreads` | The two that stay differ in what the answer can capture. `serveAsync` is `serve` with an `async` answer |
 | `Mutex<u64>` and `Atomic<u64>` | A scalar only in `Atomic`, which gets `update(f)` for any calculation, with an `f` without effects. `Mutex` of a scalar is refused | Without a lock, no task waits for another |
 | `Atomic`, `Mutex`, `Channel` and the result of the task | They stay. The result, with `join`, is the common one; `Channel`, for a sequence; `Mutex` and `Atomic`, for a state that several change | Each one solves a program that the others do not solve |
-| `region` and `new Shared(copy b)` | Both stay | `region` creates without copying; the copy serves for what already exists |
 | `seconds(5)` and `5000` | Only the number, in milliseconds | It is the rule of [`std`](types-3.md#7-standard-library) |
-
-**Accepted:** `parallelSum`, in the specification, and:
-
-```ts
-try scope({ threads: 2, cores: [0, 1], priority: "normal" }, (tasks) => {
-  const task = try tasks.spawn(() => countPrimes(1000000));
-  print(try task.join({ timeout: 5000 }));
-});
-```
-
-**Refused**
-
-| Piece | Reason |
-| --- | --- |
-| `total.update((x) => { count++; return x + 1; })` | The function can run more than once |
-| `echo(ref connection)` in an `async` function, with a common `echo` | `echo` calls `connection.read`, which can wait |
-| `tasks.spawn(() => { list.push(1); })`, with a `list` from outside | A common managed object does not cross threads |
-| `tasks.spawn(f)`, with `f` in a variable | Nobody knows what `f` captured |
-| `new Shared(a)`, with `a` already used by another name | Only `region` or `new Shared(copy a)` create a `Shared` |
-| `new Mutex<Map<string, u32>>(...)` | A managed object would have parts in different areas |
-| Storing outside of the `Mutex` a reference to what it protects | The object would be changed without the lock |
-| Changing an object after putting it in a `Shared` | Another thread can be reading |
-| Using an `own` after sending it | The ownership changed thread |
-| Storing a task outside of its `scope` | The task would survive its owner |
-| `await` with a locked `Mutex` | It would block the other tasks |
-| `new Mutex<u32>(0)` | A scalar goes in `Atomic` |
-| `const p = loadAsync(url);`, without `await` | The task would have no owner. Use `scope` |
-| `sendRequest(options)` without `await`, in an `async` function | It would hold the thread |
-| `priority: "max"` | Outside of the accepted values |
-
-**Ready when**
-
-- Of 100 programs with a data race, translated from known defects in C, none compiles.
-- The concurrency library, whose internal part is `raw`, goes through 24 hours of running with random changes of thread, without a defect.
-- Each line of the management table has a test on Linux and on Windows that checks the effect in the system: number of threads, allowed cores, priority and no live thread after the ending.
-- The [HTTP milestone](marco-http.md) is measured whole, and the result, published. If it is not met, the stage stays open until it is, or until the owner of the project decides something else.
-- The parallel sum with 4 threads is at least 3 times faster than with one, on a machine with 4 free cores.
 
 ## Types-6: living with what exists
 

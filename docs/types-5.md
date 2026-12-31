@@ -113,7 +113,19 @@ Types-3 promises that [a write is never discarded silently](types-3.md#6-resourc
 
 The argument of a shared value can be, or contain, a type parameter only if its limit says that it always serves: `Copyable` for `Shared<T>` and for what is managed in a `Mutex`, such as `Mutex<Map<string, T>>`; `Key`, `Ordered` or `Numeric` for `Channel<T>`; and `Numeric` for `Atomic<T>`. With another one, `T0319`. `T0325` can depend on the argument, so it is also given where the generic is used. An error `E` of a generic is checked where it is used too.
 
+`Copyable` also accepts numbers, so a generic can arrive at a `Shared<u32>` or a `Mutex<u32>`. There they are accepted, because refusing them would need another limit, and they work as the others. Written directly, a scalar is `T0302` in both.
+
 The function given to `lock`, `repair`, `scope` and `tasks.spawn` can also return nothing, and then the call is `void`, or the task `Task<void>`. Only `std` has this: in the generics of the program, `void` is still [not a type argument](types-2.md).
+
+### `own` as a result
+
+The function given to `lock`, `repair`, `scope` and `tasks.spawn` can return an `own`, which moves to who called:
+
+- from `scope`, any `own`, because its body runs in the same thread;
+- from `lock` and `repair`, an `own` that `f` created. That of a `Mutex<own T[]>` stays there, because `f` only has a `ref` to it: to take the content out, copy it to a new one. An `own FileWriter` is `T0323`;
+- from `tasks.spawn`, any `own` except [`FileWriter`](#a-file-that-is-being-written), which `join` gives once. If nobody joins the task, it is freed at the end of the `scope`.
+
+As with nothing, only `std` has this.
 
 ## 3. Shared values
 
@@ -178,6 +190,7 @@ In `f`, and in every function that it reaches, a call that [can wait](#5-waiting
 - **A connection that several tasks use** is in a `Channel<own Connection>`: `receive`, use, `send` back. With more than one in it, it is a group of connections. [What happens if the task ends in the middle](#a-defect-in-a-task) is below.
 - **Two things that have to change together** are in one `Mutex`.
 - **A function with a lock of its own,** of another module, is called after: `lock` returns what it needs. Such a lock is never hidden, because global constants only have values that never change: the object with it is written in `f`.
+- **A library cannot do the `lock` for who gives it a function:** in `m.lock((ref db) => work(ref db))`, `work` is a value from outside, and is `T0323`. The library exports what works on the data, and the program opens the lock: `m.lock((ref db) => transaction(ref db, (ref db) => { ... }))`, with the `transaction` of [Types-4](types-4.md#8-undoing-and-letting-the-error-go-on), because this literal is made inside.
 - **`waits` is part of what a module promises.** Making an exported function wait, or use a lock, refuses the programs that call it in `lock` or without `await` in an `async` function. `types signatures` shows it.
 - **Changing and telling in one step is not possible:** `send` can wait. Two threads can change the data in one order and send in the other. If the order matters, a number that grows, taken in the same `lock`, goes in the message.
 - **Doing something slow only once,** when several tasks ask for it: the first one marks it with the time, lets go, does it and stores it. The others look again. **The mark expires,** because a cancellation or a defect in the middle leaves it there, and no `catch` takes it out. If the limit is shorter than the work, two tasks do it, and nothing else goes wrong:
@@ -202,7 +215,7 @@ while (true) {
 
 ### `Channel<T>`
 
-A queue between threads. `T` is a scalar, `string`, `struct`, `Shared`, `own T[]` or a resource other than `FileWriter`. `own` is accepted as this type argument, and as that of `Mutex` and `Task`, and in no other. A managed object goes in a `Shared`. While it is in the queue, a text belongs to the `Channel`: `send` copies it, and so does `receive`.
+A queue between threads. `T` is a scalar, `string`, `struct`, `Shared`, `own T[]` or a resource other than `FileWriter`. `own` is accepted as this type argument, as that of `Mutex` and `Task`, and as [a result](#own-as-a-result), and in no other. A managed object goes in a `Shared`. While it is in the queue, a text belongs to the `Channel`: `send` copies it, and so does `receive`.
 
 | Method | Meaning |
 | --- | --- |
@@ -211,7 +224,7 @@ A queue between threads. `T` is a scalar, `string`, `struct`, `Shared`, `own T[]
 | `receive(): T throws ChannelClosed` | Waits for a value. Throws only when it is closed **and** empty |
 | `close(): void` | Accepts nothing more. Closing twice does nothing |
 
-- `receive({ timeout: 500 })` and `send(value, { timeout: 500 })` also throw `TimedOut`.
+- `receive({ timeout: 500 })` and `send(value, { timeout: 500 })` also throw `TimedOut`. Zero is `D0008`, there and in `join`, as in every `timeout` of `std`.
 - Each value goes to one receiver. What one task sends, a receiver gets in that order.
 - `own` values still in a channel that nobody reaches are freed.
 - A circle in which each task waits for the next one through a `Channel` is not detected: the program stops there. `timeout` is the way of noticing it.
@@ -558,6 +571,7 @@ The position is that of the captured name in `T0323`, of the value in `T0324`, o
 | `try cache.lock((ref all) => { throw new Bad({ user: all.get(key)! }); })`, with a field `user: User` | `T0323` |
 | `new Channel<own FileWriter>(1)` | `T0323` |
 | `new Mutex<own Connection>(connection)` | `T0323` |
+| `m.lock((ref db) => work(ref db))`, with `work` a parameter | `T0323` |
 | `cache.lock((ref all) => ({ ...all.get(key)! }))`, if `User` has a `string[]` | `T0324` |
 | `cache.lock(find)`, with `function find(ref all: Map<string, User>): User` | `T0324` |
 | `new Mutex<Shared<App>>(app)`, with an `App` that has a `Mutex` | `T0325` |

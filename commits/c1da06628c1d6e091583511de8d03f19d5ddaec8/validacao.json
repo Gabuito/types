@@ -1,0 +1,39 @@
+{
+  "commit": "c1da06628c1d6e091583511de8d03f19d5ddaec8",
+  "tree": "267cc42f0eb10e6ac9cb3687fd66e741aaa64de4",
+  "date": "2026-12-31T18:08:39.798Z",
+  "approved": false,
+  "steps": [
+    {
+      "name": "Tipos das ferramentas",
+      "ok": true,
+      "detail": "5 s"
+    },
+    {
+      "name": "Testes das ferramentas",
+      "ok": true,
+      "detail": "65 s"
+    },
+    {
+      "name": "Compilador reproduzível",
+      "ok": true,
+      "detail": "duas construções idênticas"
+    },
+    {
+      "name": "Testes próprios do compilador",
+      "ok": false,
+      "detail": "semente 12704262: 0-errors-12706280: FALHOU 12706280-3414: continua depois da correção: T0302 /tmp/types-errors-QvQeiS/case-1.ty:23:56 found `u64` and `u32`, expected the same type on both sides {\"at\":\"/tmp/types-errors-QvQeiS/case-1.ty:23:82\",\"remove\":17,\"insert\":\"u64(wrap<u64>(i32(7)))\"}\n  barras a mais, seção 12 de Types-3, mensagens: 14\n  catch sem switch, seção 12 de Types-3, mensagens: 12\n  nome declarado depois, seção 12 de Types-3, mensagens: 2\n  ponteiros só na std, no lugar dele T0302: 12\n  ponteiros só na std, seção 12 de Types-4, `raw` com ponteiros: 12\n4000 programas, 1 falhas em relação à 0.6.0: {\"iguais\":3642,\"aceitos\":326,\"com mais de um erro\":1190,\"com uma diferença da lista\":40,\"pares\":772,\"sem par por um ' solto\":0,\"não suportados\":0,\"--fix sem efeito\":3224,\"--fix de tudo\":252,\"--fix de uma parte\":206,\"correções que --fix não aceita\":1,\"correções que passam de um limite\":0,\"escondidos por outro erro\":44,\"depois dos 100 mostrados\":0}, {\"T0101\":64,\"T0102\":3076,\"T0201\":397,\"T0202\":36,\"T0"
+    },
+    {
+      "name": "Comparação no Linux",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    },
+    {
+      "name": "Comparação no Windows (Wine)",
+      "ok": null,
+      "detail": "não rodou, porque uma etapa anterior falhou"
+    }
+  ],
+  "results": []
+}

@@ -11,7 +11,8 @@ collect_now:
         HEAP_FAR rbx, .far, .got
 
 ; #isLoose(): boolean, if this thread, which is about to wait for long, would do well to collect: it holds
-; more than a little, and the program was given enough since the last time that this could be of use. It pays
+; more than a little, and the program was given enough since the last time that this could be of use. What
+; #collect found alive may not be any more, so that does not count as a time. It pays
 ; for looking at what is alive: a server with a large cache does not do it after each request.
 %define LOOSE_AREA   0x1000000
 %define LOOSE_GIVEN  0x100000

@@ -25,8 +25,9 @@
 %define HP_SIZE      0x580
 %define TH_HEAP      -8                 ; Linux: the address of the heap
 %define TH_CALLER    -16                ; Linux: rsp when the program last called the runtime. On Windows it is in
-                                        ; ArbitraryUserPointer of the thread, which is for the program to use:
-                                        ; one instruction, and not a search for the place that TlsAlloc gave
+                                        ; ArbitraryUserPointer of the thread: one instruction, and not a search for the
+                                        ; place that TlsAlloc gave. The system also writes there, as when it loads a
+                                        ; library, so who reads it checks that it is in the stack
 %define TH_THROWN    -24                ; the fields of the error on its way to a catch: see errors.ty
 %define TH_SITE      -32                ; where the program last called a function of std that can say that
                                         ; it was called in the wrong way: file << 46 | line << 23 | column

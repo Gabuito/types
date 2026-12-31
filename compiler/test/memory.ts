@@ -121,14 +121,16 @@ for (const [first, path] of [["/peak", "/count"], ["/cache", "/count"], ["/cache
 }
 
 // ---------------------------------------------------------------- o limite
-// O que cada um faz com 200 MiB: juntar termina com 105 perto dele, criar sem guardar segue, e alloc é recusado.
+// O que cada um faz com 200 MiB: juntar termina com 105 perto dele, criar sem guardar segue, alloc é recusado, e uma
+// cópia grande usa o que está livre em pedaços menores.
 async function limited(name: string, limit: number, command: (...args: string[]) => string[]) {
-  const [hoard, churn, manual] = await Promise.all(["hoard", "churn", "manual"].map((one) => start(command(program, one))));
+  const [hoard, churn, manual, holes] = await Promise.all(["hoard", "churn", "manual", "holes"].map((one) => start(command(program, one))));
   const near = (value: number) => value > limit * 0.75 && value < limit;
   const last = (text: string) => Number(text.trimEnd().split("\n").at(-1));
   expect(`${name}: juntar`, [hoard!.code, hoard!.errors.startsWith("memory exhausted\n"), near(last(hoard!.out))], [105, true, true], hoard!.out.slice(-60) + hoard!.errors);
   const [total, most] = churn!.out.trimEnd().split(" ").map(Number);
   expect(`${name}: criar sem guardar`, [churn!.code, total, most! < limit], [0, 20000, true], churn!.out + churn!.errors);
+  expect(`${name}: copiar com a memória em pedaços`, [holes!.code, holes!.out], [0, `${80 * MIB + 120}\n`], holes!.errors);
   const lines = manual!.out.trimEnd().split("\n");
   expect(`${name}: alloc`, [manual!.code, lines.at(-1), near(Number(lines.at(-2)))], [0, "recusada", true], manual!.out.slice(-60) + manual!.errors);
 }
@@ -154,6 +156,14 @@ if (!windows) {
     jobs.push(faked("grupo de fora menor", "0::/a/b\n", { "a/b/memory.max": "max\n", "a/memory.max": `${limit}\n` }, limit));
     jobs.push(faked("dentro de um contêiner", "0::/../longe\n", { "memory.max": `${limit}\n` }, limit));
     jobs.push(faked("primeira versão", "5:cpu:/x\n4:memory:/a\n1:name=systemd:/\n", { "memory/a/memory.limit_in_bytes": `${limit}\n`, "memory/memory.limit_in_bytes": "9223372036854771712\n" }, limit));
+  }
+  if (can) {
+    // Mais que os 4095 bytes lidos, e o corte cai antes do primeiro `:` de uma linha, ou dentro de `memory`.
+    const line = "4:memory:/a\n";
+    for (const [name, cut] of [["no número", "123456789:cpu:/x\n"], ["no nome", "7:memory:/x\n"]] as const) {
+      const long = `${line}9:pids:/${"p".repeat(4095 - line.length - 9 - 4)}\n`;
+      jobs.push(faked(`arquivo cortado ${name}`, long + cut.repeat(300), { "memory/a/memory.limit_in_bytes": `${limit}\n` }, limit));
+    }
   }
   // Um grupo de verdade: o sistema encerra quem passa do limite.
   const real = `/sys/fs/cgroup/memory/types-memory-${process.pid}`;

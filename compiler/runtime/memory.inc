@@ -63,7 +63,7 @@ os_unpages:
 
 %define LOOK_FROM   0x400000            ; what a program can have before anybody looks for a limit
 %define NO_LIMIT    0x3fffffffffffffff
-%define LEAST_LIMIT 0x100000
+%define LEAST_LIMIT LOOK_FROM
 %if WINDOWS
 %assign LM_SIZE     200
 %else
@@ -147,7 +147,11 @@ find_limit:
         jle     .known
         lea     r8, [rsp+LM_GROUPS]
         lea     r9, [r8+rax]          ; the end
-        mov     byte [r9], 10
+.whole: cmp     byte [r9-1], 10         ; a line that did not fit whole does not count
+        je      .line
+        dec     r9
+        cmp     r9, r8
+        ja      .whole
 ; A line is `4:memory:/path`, or `0::/path` in the second version of these groups. The limits of the groups
 ; that have this one inside also count. A container can see only its own, and not by this path.
 .line:  cmp     r8, r9

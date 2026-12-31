@@ -53,6 +53,26 @@ function peak(size: u64, seen: boolean): void uses io.out, memory.read, memory.c
   }
 }
 
+interface Whole {
+  values: u8[];
+}
+
+// 120 vetores de 1 MiB, dois de cada três soltos depois: livres, mas em pedaços menores que a cópia de 40 MiB.
+function holes(): void uses io.out {
+  const whole: Whole = { values: new Array<u8>(40 * usize(MIB)).fill(7) };
+  const all: (u8[] | null)[] = [];
+  for (let i: u32 = 0; i < 120; i++) {
+    all.push(new Array<u8>(usize(MIB)).fill(1));
+  }
+  for (let i: usize = 0; i < all.length; i++) {
+    if (i % 3 !== 0) {
+      all[i] = null;
+    }
+  }
+  const other = copy whole;
+  print(`${other.values.length + whole.values.length + all.length}`);
+}
+
 function answer(
   request: Request,
   control: ServerControl,
@@ -223,6 +243,9 @@ export function main(): void
         break;
       case "serve":
         try server();
+        break;
+      case "holes":
+        holes();
         break;
       case "hoard":
         hoard();

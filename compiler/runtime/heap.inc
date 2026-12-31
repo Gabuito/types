@@ -33,7 +33,10 @@
 %define GROW_BLOCKS  16                 ; made usable at a time
 %define MAX_BITS     38                 ; 256 GB of addresses for each heap, or fewer if refused
 %define MIN_BITS     26
-%define HEAP_PLACE   0xc000000000       ; Windows: the first heap; the others, every 256 GB after it
+; Windows: the first heap, at 16 TB; the others, every 256 GB after it. A heap grows where it is, so nobody else may be
+; there. In each process, Windows draws a place below 1 TB for the stacks and another, from 1 to 3 TB, for memory without
+; a chosen address, and goes up from them. Executables and libraries are near 127 TB.
+%define HEAP_PLACE   0x100000000000
 %define HEAP_PLACES  256
 
 ; states of a block, one byte each in the table

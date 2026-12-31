@@ -95,6 +95,31 @@ for (const seen of ["seen", "no"]) {
   });
 }
 
+// Depois de devolver, um servidor não coleta de novo se nada recebeu, nem em quase toda espera se tem muito vivo e pouca
+// carga: seis esperas de mais de um segundo, com um pedido pequeno, ou um que cria 1 MiB, entre elas.
+for (const [first, path] of [["/peak", "/count"], ["/cache", "/count"], ["/cache", "/little"]] as const) {
+  jobs.push(async () => {
+    let asked: Promise<void> | null = null;
+    let counts: number[] = [];
+    await start([program, "serve"], (_, soFar) => {
+      const port = /port (\d+)/.exec(soFar);
+      if (port === null || asked !== null) return;
+      const ask = async (path: string) => Number(await (await fetch(`http://127.0.0.1:${port[1]}${path}`, { headers: { connection: "close" } })).text());
+      asked = (async () => {
+        const before = await ask("/count");
+        await ask(first);
+        const built = await ask("/count");
+        await pause(4000);
+        counts.push(built - before, await ask("/count") - built);
+        const settled = built + counts[1]!;
+        for (let i = 0; i < 6; i++) { await ask(path); await pause(1500); }
+        counts.push(await ask("/count") - settled);
+      })().catch(() => { counts = []; }).finally(() => ask("/stop").catch(() => {}));
+    });
+    expect(`${first} e depois ${path}: coletas na primeira espera e nas seis seguintes`, counts.slice(1), [1, 0], `${counts}`);
+  });
+}
+
 // ---------------------------------------------------------------- o limite
 // O que cada um faz com 200 MiB: juntar termina com 105 perto dele, criar sem guardar segue, e alloc é recusado.
 async function limited(name: string, limit: number, command: (...args: string[]) => string[]) {

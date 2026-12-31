@@ -378,7 +378,7 @@ After a collection, the free blocks above the larger of 4 MiB and the bytes stil
 - since the last time that it did this, it received at least a quarter of what was alive at the last collection, and at least 1 MiB;
 - the area is more than twice what was alive at the last collection plus 16 MiB, and since then it received at least 8 MiB.
 
-So a server that had a peak and then has no requests also gives the memory back, even if a collection had found the peak alive. And one with a large cache does not look at all of it after each request. On Windows, waiting for the standard input does not count.
+So a server that had a peak and then has no requests also gives the memory back, even if a collection had found the peak alive. A thread that received nothing since then does not collect again, however many times it waits. And a server with a large cache and few requests does not look at all of the cache in each wait: with 200 MiB alive, only after another 50 MiB. On Windows, waiting for the standard input does not count.
 
 ### The limit of the process
 

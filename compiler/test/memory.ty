@@ -56,11 +56,21 @@ function peak(size: u64, seen: boolean): void uses io.out, memory.read, memory.c
 function answer(
   request: Request,
   control: ServerControl,
+  ref cache: (Item | null)[],
 ): Response uses io.out, memory.read, memory.collect {
   if (matchPath("/peak", request.path) !== null) {
     peak(300, false);
   } else if (matchPath("/seen", request.path) !== null) {
     peak(300, true);
+  } else if (matchPath("/cache", request.path) !== null) { // muito que fica vivo
+    cache.push(build(200));
+  } else if (matchPath("/little", request.path) !== null) { // 1 MiB que ninguém guarda
+    return textResponse(
+      200,
+      `${new Array<u8>(usize(MIB)).fill(1).length + usize(memoryStats().collections)}`,
+    );
+  } else if (matchPath("/count", request.path) !== null) {
+    return textResponse(200, `${memoryStats().collections}`);
   } else if (request.path === "/stop") {
     control.stop();
   }
@@ -72,7 +82,8 @@ function server(): void
   uses io.out, io.err, net.listen, memory.read, memory.collect {
   const listener = try listen({ host: "127.0.0.1", port: 0 });
   writeError(`port ${listener.port()}\n`);
-  try serve(listener, {}, (request, control) => answer(request, control));
+  const cache: (Item | null)[] = [];
+  try serve(listener, {}, (request, control) => answer(request, control, ref cache));
 }
 
 // Junta memória viva até não caber mais.
